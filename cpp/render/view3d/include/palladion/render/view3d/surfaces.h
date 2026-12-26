@@ -73,7 +73,7 @@ inline constexpr char kWideDrawnSurfaces[] = "engine.surfaces.wide.drawn";
 /// a pane, or at a thing that fades in, is asked for as at anything else. Only of what is lit and not wholly clear. What
 /// lies behind a sample's nearest is in no list. A frame asks for it only where it draws such a surface
 /// (FrameData::front). One parameter more, the last, says of which draws: 0 of those that only fade now, 1 of those that
-/// are never opaque in the scene (scene::Draw3::glass). Neither kind hides the other here, so that a thing which begins to
+/// are never opaque in the scene (scene::Draw3::glass), 2 of clear solids (scene::Clear). No kind hides another here, so that a thing which begins to
 /// fade in before a pane takes no light from it, nor a pane from a thing that turns opaque behind it. The shading of a transparent fragment finds its surface by frontSurface (surfaces.slang).
 /// One port more, the last, `drawn`: none, or the same view's opaque things in form kDrawnForm, which are then not drawn
 /// again; `open` says nothing more then.

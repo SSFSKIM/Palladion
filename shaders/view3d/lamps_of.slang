@@ -42,6 +42,7 @@ struct Lit {
     uint4* materialRest;    // the records of the surfaces that wear a package's material, by Surface::index and by the pixel
     DescriptorHandle<Texture2D<uint4>> materialFirst;
     LitMirror mirror;
+    LitMirror thrown;       // the light that clear solids throw on the surfaces (clear.slang)
 };
 #ifdef VIEW_ALL_ROUND
 Round allArrives(float up) {
@@ -70,14 +71,15 @@ float4 mirrorIn(LitMirror at, int2 p, Surface s) {
 }
 #endif
 Lit* litOf(Shaded* shaded) { return (Lit*)(uint64_t(shaded) - uint64_t(sizeof(Lit))); }
-// The nearest transparent surfaces and what arrives at them, by a draw's class: 1 for one of glass (kFlagGlass). Lies before
-// the Lit where that has either's bit.
+// The nearest transparent surfaces and what arrives at them, by a draw's class (view.h's FrontClass): 1 for one of glass (kFlagGlass),
+// 2 for a clear solid, of which what is seen in it is known. Lies before the Lit where that has a class's bit.
 struct FrontLit {
-    Surfaces surfaces[2];
+    Surfaces surfaces[3];
     LampShares shares[2];
     LitRound around[2];
+    LitMirror clear;
 };
-static const uint kFrontLit = 1u << 8;  // of Lit::kinds: class 0's, and the next bit class 1's
+static const uint kFrontLit = 1u << 8;  // of Lit::kinds: class 0's, and the next bits the others'
 FrontLit* frontOf(Lit* lit) { return (FrontLit*)(uint64_t(lit) - uint64_t(sizeof(FrontLit))); }
 // How much of a lamp arrives at surface `at` of pixel `p`; 1 of one that does not cast.
 bool castsShares(Lit* lit, uint lamp) { return lampPlace(lit->shares.where[lamp >> 2], lamp) != 0u; }

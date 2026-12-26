@@ -93,7 +93,7 @@ inline constexpr char kWideLit[] = "engine.lit3d.wide";
 
 /// The two again for a frame where a package's shader gives surfaces their material (cpp/render/materials): kinds of their own,
 /// so that no other frame's kernels have it in them. Each has one port more, `materials`, after engine.lit3d's: a product in
-/// kMaterialsForm made from the same surfaces, or nothing. Of the wide one the three ports before it are always empty.
+/// kMaterialsForm made from the same surfaces, or nothing. Of the wide one the ports of transparent surfaces are always empty.
 inline constexpr char kMaterialLit[] = "engine.lit3d.materials", kWideMaterialLit[] = "engine.lit3d.materials.wide";
 /// What makes it, of kSurfaces' product and of kWideSurfaces': engine.view3d's port and parameters (a wide one's), the
 /// surfaces, and the textures that shaders of the package make for those materials, in the order of scene::material_calls.

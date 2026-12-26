@@ -80,8 +80,8 @@ bool instance_transform(const scene::Mat4& m, float (&out)[12]) {
   return true;
 }
 
-// Whether a ray that meets it ends there, so that the device alone can cross it.
-bool solid(const scene::Draw3& d) { return !d.translucent && !scene::has_holes(d); }
+// Whether a ray that meets it ends there, so that the device alone can cross it. A clear solid does as `veils` says (Casters::Choice).
+bool solid(const scene::Draw3& d, bool veils) { return (!d.translucent || (scene::bends(d) && !veils)) && !scene::has_holes(d); }
 
 struct HashOfHash {
   std::size_t operator()(const ir::Hash& h) const {
@@ -111,7 +111,7 @@ struct Alike {
 };
 template <class F>
 Alike alike(std::span<const scene::Draw3* const> draws, const std::unordered_map<std::uint32_t, Streams>& streams,
-            const std::function<std::size_t(const ir::Hash&)>& bytes, F&& takes) {
+            const std::function<std::size_t(const ir::Hash&)>& bytes, bool veils, F&& takes) {
   // Whether a group ends with this mesh: a chance as large as its part of a whole group, thrown by its own hash.
   const auto ends = [&](const ir::Hash& mesh, std::size_t size) {
     std::uint32_t thrown;
@@ -128,7 +128,7 @@ Alike alike(std::span<const scene::Draw3* const> draws, const std::unordered_map
   for (std::uint32_t i = 0; i < draws.size(); ++i) {
     const scene::Draw3& draw = *draws[i];
     const bool mesh = draw.kind == scene::Draw3::Kind::Mesh;
-    if ((mesh && !solid(draw)) || draw.copied || draw.model.empty() || !takes(i)) continue;
+    if ((mesh && !solid(draw, veils)) || draw.copied || draw.model.empty() || !takes(i)) continue;
     const std::size_t size = mesh && bytes ? bytes(draw.mesh) : 0;
     if (size > kTogether / 4) continue;
     std::uint64_t sort = 0;  // of a surface: which can lie together
@@ -136,7 +136,7 @@ Alike alike(std::span<const scene::Draw3* const> draws, const std::unordered_map
       if (draw.kernel.u_samples < 2 || draw.kernel.v_samples < 2) continue;
       const Streams& at = streams.at(i);
       if (at.alone) continue;
-      sort = (std::uint64_t(at.node) + 1) << 32 | std::uint64_t(std::max(1u, leaf_steps(draw.kernel))) << 1 | (solid(draw) ? 0u : 1u);
+      sort = (std::uint64_t(at.node) + 1) << 32 | std::uint64_t(std::max(1u, leaf_steps(draw.kernel))) << 1 | (solid(draw, veils) ? 0u : 1u);
     }
     std::uint64_t words[sizeof(scene::Pose) / 8], hash = draw.model.size() ^ sort << 8;
     std::memcpy(words, draw.model.data(), sizeof words);
@@ -148,7 +148,7 @@ Alike alike(std::span<const scene::Draw3* const> draws, const std::unordered_map
         if (s.sort != sort) continue;
         const auto& other = draws[s.last]->model;
         if (other.size() != draw.model.size() || std::memcmp(other.data(), draw.model.data(), other.size() * sizeof(scene::Pose)) != 0) continue;
-        if (!s.full && (solid(draw) || s.last + 1 == i)) out.next[s.last] = i, out.follows[i] = 1;
+        if (!s.full && (solid(draw, veils) || s.last + 1 == i)) out.next[s.last] = i, out.follows[i] = 1;
       }
       s = {hash, sort, i, mesh && ends(draw.mesh, size)};
       break;
@@ -211,7 +211,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   const auto asked = [&](const scene::Draw3& w) { return choice.seen || blocks(w); };
   const auto takes = [&](std::uint32_t i) {
     return asked(*draws[i]) && (choice.only.empty() || choice.only[i]) &&
-           (choice.kind == Kind::Both || solid(*draws[i]) == (choice.kind == Kind::Opaque));
+           (choice.kind == Kind::Both || solid(*draws[i], choice.veils) == (choice.kind == Kind::Opaque));
   };
   std::unordered_map<std::uint32_t, Streams> streams;
   if (std::ranges::any_of(draws, [](const scene::Draw3* draw) { return exprnodes::evaluated(*draw); })) {
@@ -225,7 +225,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   std::vector<std::uint8_t> apart(draws.size());
   for (const scene::Lamp& l : d->scene3->lamps)
     for (const std::uint32_t i : l.stands_in) apart.at(i) = 1;
-  const Alike same = alike(draws, streams, choice.bytes, [&](std::uint32_t i) { return takes(i) && !apart[i]; });
+  const Alike same = alike(draws, streams, choice.bytes, choice.veils, [&](std::uint32_t i) { return takes(i) && !apart[i]; });
   std::size_t moving = 0;
   for (const scene::Draw3* draw : draws) moving += asked(*draw) && draw->model.size() > 1;
   out->placed.reserve(draws.size() + moving * (moment_steps(steps, moments).size() - 1));
@@ -238,7 +238,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       for (std::size_t at = 0; at < sizeof draw; at += 64) __builtin_prefetch(reinterpret_cast<const char*>(draws[i + 8]) + at);
     }
     if (!takes(i) || draw.model.empty() || same.follows[i]) continue;
-    const bool mesh = draw.kind == scene::Draw3::Kind::Mesh, opaque = solid(draw);
+    const bool mesh = draw.kind == scene::Draw3::Kind::Mesh, opaque = solid(draw, choice.veils);
     if (!mesh && (draw.kernel.u_samples < 2 || draw.kernel.v_samples < 2)) continue;  // no triangle
     const std::uint32_t of_leaves = mesh ? 1 : std::max(1u, leaf_steps(draw.kernel));
     std::vector<std::uint32_t> at;  // a surface's steps, in the order of its structures

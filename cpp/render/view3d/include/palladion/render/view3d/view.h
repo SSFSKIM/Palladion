@@ -33,6 +33,10 @@ struct TriangleIds {
 TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint32_t>> triangles, std::size_t draws,
                              std::span<const std::pair<std::uint32_t, std::uint32_t>> copied = {});
 
+// The classes of see-through things whose nearest surfaces are found by themselves: those that only fade now, those that are never
+// opaque in the scene, and clear solids (scene::Draw3::glass, clear). Shaders know them by a draw's flags.
+enum FrontClass : std::uint32_t { kFrontFading, kFrontGlass, kFrontClear, kFrontClasses };
+
 // Chunks that follow one another.
 struct ChunkRange {
   std::uint32_t first = 0, count = 0;
@@ -54,9 +58,9 @@ struct DrawSet {
   static constexpr std::uint32_t kFormula = UINT32_MAX;
   std::vector<std::uint32_t> mesh_of;  // per draw: which of them, or kFormula
   TriangleIds ids;
-  // Where the chunks of DrawList::order's parts begin: fading, films, glass, films_end, others, other_films; before them 0, and
+  // Where the chunks of DrawList::order's parts begin: fading, films, glass, films_end, clear, others, other_films; before them 0, and
   // last the end.
-  std::array<std::uint32_t, 8> parts{};
+  std::array<std::uint32_t, 9> parts{};
   // The chunks of the draws with images, ascending; each range as long as it can be.
   struct Imaged {
     ChunkRange chunks;
@@ -153,13 +157,14 @@ struct FrameData final {
   // The chunks of DrawList's parts. They are numbered whether or not the frame's graph has a node that looks for them, so
   // one that has it later finds the numbers as they are.
   ChunkRange opaque() const { return range(0, 1); }
-  ChunkRange front(bool glass) const { return glass ? range(3, 5) : range(1, 3); }  // engine.surfaces.front's, and with them the
-  bool front_copies(bool glass) const {                                       // copies' of the class, where there are some
-    return std::ranges::any_of(view3d.list->copied, [&](const auto& c) { return c.kind == (glass ? DrawList::Copied::Kind::Glass : DrawList::Copied::Kind::Fading); });
+  // engine.surfaces.front's of a FrontClass, and with them the copies' of the class, where there are some
+  ChunkRange front(std::uint32_t of) const { return of == kFrontClear ? range(5, 6) : of == kFrontGlass ? range(3, 5) : range(1, 3); }
+  bool front_copies(std::uint32_t of) const {
+    return of != kFrontClear && std::ranges::any_of(view3d.list->copied, [&](const auto& c) { return c.kind == (of == kFrontGlass ? DrawList::Copied::Kind::Glass : DrawList::Copied::Kind::Fading); });
   }
-  ChunkRange translucent() const { return range(1, 7); }
-  std::array<ChunkRange, 2> films() const { return {range(2, 4), range(6, 7)}; }
-  std::array<ChunkRange, 2> listed() const { return {range(1, 2), range(4, 6)}; }  // what of the transparent draws is no film
+  ChunkRange translucent() const { return range(1, 8); }
+  std::array<ChunkRange, 2> films() const { return {range(2, 4), range(7, 8)}; }
+  std::array<ChunkRange, 2> listed() const { return {range(1, 2), range(4, 7)}; }  // what of the transparent draws is no film
 
  private:
   FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&,

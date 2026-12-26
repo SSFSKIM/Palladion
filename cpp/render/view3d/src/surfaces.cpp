@@ -86,9 +86,9 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of) {
 const FrameData& data_of(const void* frame) { return *regions::FrameContext::from(frame).producers.view; }
 // What a node of engine.surfaces.front looks for.
 template <class Context>
-bool glass_of(const Context& c) { return c.nodes.front()->params.back().u != 0; }
+U class_of(const Context& c) { return c.nodes.front()->params.back().u; }
 template <class Context>
-ChunkRange front_of(const Context& c) { return data_of(c.frame).front(glass_of(c)); }
+ChunkRange front_of(const Context& c) { return data_of(c.frame).front(class_of(c)); }
 
 // The records of the pixels' other surfaces: three a pixel at most.
 Bytes rest_records(const SizeContext& c) {
@@ -135,9 +135,9 @@ void record(RecordContext& c, Of of) {
       if (of == Of::Under) return id_step::record_under(c, pipelines, c.pipelines[4]);
       if (given(*c.nodes.front(), of == Of::Front)) {
         const auto over = c.pipelines.last(3);
-        return id_step::record_over(c, {over[0], over[1], over[0]}, glass_of(c));
+        return id_step::record_over(c, {over[0], over[1], over[0]}, class_of(c));
       }
-      return id_step::record(c, pipelines, of == Of::Front ? std::optional(glass_of(c)) : std::nullopt, of == Of::Drawn, opened(*c.nodes.front(), of == Of::Front) ? c.pipelines[4] : nullptr);
+      return id_step::record(c, pipelines, of == Of::Front ? std::optional(class_of(c)) : std::nullopt, of == Of::Drawn, opened(*c.nodes.front(), of == Of::Front) ? c.pipelines[4] : nullptr);
     }
     case Initialize:
     case Keep: c.list.copy(c.pass, 0, 0, sizeof(gpu::BumpCounterWords)); return;
@@ -158,7 +158,7 @@ void record(RecordContext& c, Of of) {
     const U bits = f.triangle_ids().bits;
     from = front_of(c).count ? (front_of(c).first << bits) + 1 : UINT32_MAX;
     using Kind = DrawList::Copied::Kind;
-    copies = f.front_copies(glass_of(c)) ? ((f.chunk_count() + Copies::of_frame(c.frame, f).head.first_chunk[U(glass_of(c) ? Kind::Glass : Kind::Fading)]) << bits) + 1 : UINT32_MAX;
+    copies = f.front_copies(class_of(c)) ? ((f.chunk_count() + Copies::of_frame(c.frame, f).head.first_chunk[U(class_of(c) == kFrontGlass ? Kind::Glass : Kind::Fading)]) << bits) + 1 : UINT32_MAX;
   }
   const Find push{e->address(c.uses[kFound + 4][0]), left ? e->address(pool) : 0, e->address(out(SurfacesRest)), e->address(c.uses[1][0]), {0, begin}, {c.width, end}, from, copies,
                   e->handle(c.uses[0][0]), e->handle(out(SurfacesK)), e->handle(out(SurfacesS)), e->handle(out(SurfacesMore))};

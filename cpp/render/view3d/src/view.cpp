@@ -93,7 +93,7 @@ std::shared_ptr<const DrawSet> DrawSet::of(const scene::Scene3& s, std::uint32_t
   for (std::uint32_t r = 0; r < s.runs.size(); ++r) std::fill_n(run_of.begin() + s.runs[r].first, s.runs[r].run->draws.size(), r);
   std::vector<abi::Chunk>& chunks = out->chunks;
   chunks.reserve(ids.chunks);
-  const std::array starts{list->fading, list->films, list->glass, list->films_end, list->others, list->other_films};
+  const std::array starts{list->fading, list->films, list->glass, list->films_end, list->clear, list->others, list->other_films};
   std::size_t part = 0;
   for (std::uint32_t k = 0; k < list->order.size(); ++k) {
     for (; part < starts.size() && k == starts[part]; ++part) out->parts[1 + part] = std::uint32_t(chunks.size());
@@ -1944,14 +1944,14 @@ static void draw(RecordContext& c, const raster_step::Pipelines& pipelines, std:
   if (draw_chunks(c, *e, pipelines, push, f, std::span(chunks.begin(), chunks.size()), which, kStepUses, c.nodes.front()->params[2].u)) e->end();
 }
 
-void record(RecordContext& c, const raster_step::Pipelines& pipelines, std::optional<bool> front, bool keep_depth, gpu::Pipeline* open) {
+void record(RecordContext& c, const raster_step::Pipelines& pipelines, std::optional<U> front, bool keep_depth, gpu::Pipeline* open) {
   const auto& f = frame(c.frame);
-  draw(c, pipelines, {f.opaque(), front ? f.front(*front) : ChunkRange{}}, Copied::Solid | (!front ? Copied::None : *front ? Copied::Glass : Copied::Fading), open, keep_depth, false);
+  draw(c, pipelines, {f.opaque(), front ? f.front(*front) : ChunkRange{}}, Copied::Solid | (!front || *front == kFrontClear ? Copied::None : *front == kFrontGlass ? Copied::Glass : Copied::Fading), open, keep_depth, false);
 }
 void record_under(RecordContext& c, const raster_step::Pipelines& pipelines, gpu::Pipeline* open) { draw(c, pipelines, {frame(c.frame).opaque()}, Copied::Solid, open, false, true); }
 
-void record_over(RecordContext& c, const raster_step::Pipelines& pipelines, bool glass) {
-  draw(c, pipelines, {frame(c.frame).front(glass)}, glass ? Copied::Glass : Copied::Fading, nullptr, false, true);
+void record_over(RecordContext& c, const raster_step::Pipelines& pipelines, U front) {
+  draw(c, pipelines, {frame(c.frame).front(front)}, front == kFrontClear ? Copied::None : front == kFrontGlass ? Copied::Glass : Copied::Fading, nullptr, false, true);
 }
 
 }  // namespace id_step
@@ -2229,7 +2229,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     coverage2d::ensure_layer_form(r);
     i.forms.inputs.push_back({coverage2d::kLayerForm});
   }
-  if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {{kSurfacesForm, kDrawnForm}, {kLampSharesForm}, {kAroundForm}, {kMirrorForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}});
+  if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {{kSurfacesForm, kDrawnForm}, {kLampSharesForm}, {kAroundForm}, {kMirrorForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}, {kMirrorForm}, {kMirrorForm}});
   if (materials) i.forms.inputs.push_back({kMaterialsForm});
   const auto tail32 = tail32_pipeline(device_tail_sort(cls), shaded), tail128 = tail128_pipeline(device_tail_sort(cls), shaded);
   auto& x = i.exec;
@@ -2369,7 +2369,6 @@ static void register_lit(graph::Registry& r, ViewStorage storage, TileResolve ti
     auto wide = *r.implementation(materials ? kMaterialLit : kLit, airy ? "lit.surfaces.opaque.air" : "lit.surfaces.opaque");
     wide.kind = kind, wide.id = airy ? "lit.surfaces.wide.air" : "lit.surfaces.wide", wide.group = "lit.surfaces.wide";
     wide.forms.ids.clear();
-    if (!materials) wide.forms.inputs.resize(lit_step::Front);
     wide.exec.fits = nullptr;
     if (airy) wide.exec.fits = [](const FitContext& c) { return c.within("a frame with nothing in its air", !has_air(c), 0); };
     added = added && r.add_implementation(std::move(wide), &error);

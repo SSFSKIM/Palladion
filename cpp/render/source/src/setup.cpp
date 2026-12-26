@@ -11,6 +11,7 @@
 #include "palladion/graph/forms.h"
 #include "palladion/graph/key.h"
 #include "palladion/graph/today.h"
+#include "palladion/render/clear/clear.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/drawn_cards.h"
 #include "palladion/render/coverage2d/frame_parts.h"
@@ -92,6 +93,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
     view3d::register_lit_kind(r), view3d::register_lit(r);
     if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r), sky::register_mirror(r);
+    if (parts.rays && cls == gpu::DeviceClass::VulkanCore) clear::register_clear(r);
     if (parts.rays && parts.traced) traced::register_traced(r);
   }
   if (parts.folds) {
@@ -196,6 +198,9 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
                                         {sky::kSkyLight, sky::group_of(sky::kQuickQuality)},
                                         {shadows::kLampSharesKind, shadows::group_of(shadows::kQuickRays)}})
         if (line->node == node) line->implementations = {group};
+  if (name == "master-4k")
+    for (auto& line : preset->class_preferences)
+      if (line->node == clear::kClear && !line->implementations.empty()) line->implementations = {clear::clear_group(clear::kClearQualities[2])};
   if (change) change(*preset);
   loop::choose_output(*preset);
   std::string why;

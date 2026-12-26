@@ -29,6 +29,7 @@ set(PALLADION_DIRECTORIES
   cpp/render/shadows                                # C5 shadows
   cpp/render/sky                                    # C5 light from all round
   cpp/render/traced                                 # C12 all the light, by paths
+  cpp/render/clear                                  # C12 what is seen in clear solids
   cpp/render/light                                  # C5 lamps
   cpp/render/overlay2d                              # N4 2D nodes (C12)
   cpp/render/coverage2d                             # N5 2D function (C12)

@@ -50,7 +50,7 @@ void upload(const graph::CpuContext&);
 /// `front`: the nearest of a view's class of transparent surfaces are drawn over the opaque draws (FrameData::front). `keep_depth`: for a later pass, the slot's usage permitting. `open`:
 /// open_pipeline's, where the view is drawn in some tiles alone; the pass's last use is then surfaces.h's OpenTiles (at the
 /// indirect and the vertex stage), and elsewhere the depth is the nearest there is.
-void record(graph::RecordContext&, const raster_step::Pipelines&, std::optional<bool> front = {}, bool keep_depth = false, gpu::Pipeline* open = nullptr);
+void record(graph::RecordContext&, const raster_step::Pipelines&, std::optional<std::uint32_t> front = {}, bool keep_depth = false, gpu::Pipeline* open = nullptr);
 /// The same of what a pixel shows without its nearest draw, in some tiles alone: `pipelines` and `open` are these two, and
 /// after the pass's own uses come OpenTiles, as above, and OpenNear.
 gpu::RenderPipelineDesc under_pipeline(std::string label), open_pipeline(std::string label);
@@ -58,6 +58,6 @@ void record_under(graph::RecordContext&, const raster_step::Pipelines& pipelines
 /// The front things of a class alone, as `record` has them, before the opaque things of a view whose depth the pass's last
 /// use is; `pipelines` are this one's.
 gpu::RenderPipelineDesc over_pipeline(std::string label);
-void record_over(graph::RecordContext&, const raster_step::Pipelines& pipelines, bool glass);
+void record_over(graph::RecordContext&, const raster_step::Pipelines& pipelines, std::uint32_t front);
 
 }  // namespace palladion::render::view3d::id_step

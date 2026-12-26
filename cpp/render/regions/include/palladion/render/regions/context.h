@@ -16,6 +16,7 @@ namespace exprnodes { struct FrameData; }
 namespace view3d { struct FrameData; struct ShutterData; struct Copies; }
 namespace coverage2d { class FrameData; class LayerData; class DrawnCards; class FrameParts; }
 namespace rays { struct FrameData; }
+namespace clear { struct Solids; }
 namespace package { class FrameData; }
 namespace materials { class FrameData; }
 namespace rows { struct FrameData; }
@@ -45,6 +46,7 @@ struct Producers {
   std::shared_ptr<const world2d::FrameWorld> world{};       // for engine.world2d and engine.lens2d
   std::shared_ptr<const coverage2d::DrawnCards> drawn{};    // for engine.cards2d
   std::shared_ptr<const coverage2d::FrameParts> parts{};    // for engine.parts2d
+  std::shared_ptr<const clear::Solids> clear{};             // for engine.clear
 };
 
 class FrameContext final : public CompositeFrame {

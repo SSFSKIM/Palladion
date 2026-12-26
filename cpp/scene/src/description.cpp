@@ -95,6 +95,14 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
   return std::make_shared<const Run3>(std::move(r));
 }
 
+float clear_takes(const Draw3& d) {
+  if (!d.clear) return 0;
+  const float n = d.clear->ior, once = (n - 1) * (n - 1) / ((n + 1) * (n + 1)), even = once + (1 - once) * .0476f;  // Fresnel's by Schlick, over a cosine
+  const auto& c = d.material.base_color;
+  const float keeps = std::clamp(.2126f * c[0] + .7152f * c[1] + .0722f * c[2], 0.f, 1.f);
+  return c[3] * (1 - (1 - even) * std::sqrt(keeps));
+}
+
 const Draw3& Scene3::draw(std::uint32_t number) const {
   const auto after = std::upper_bound(runs.begin(), runs.end(), number, [](std::uint32_t n, const Placed& p) { return n < p.first; });
   const Placed& p = *std::prev(after);

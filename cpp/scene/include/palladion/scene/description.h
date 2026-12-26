@@ -487,6 +487,11 @@ struct Draw3 {
 /// no lamp shines on it and no ray meets it, and still radiance, as the look and the lens take it.
 const Hash& sky_box();
 inline bool shows_sky(const Draw3& d) { return d.kind == Draw3::Kind::Mesh && d.mesh == sky_box(); }
+/// Whether light that goes through it is bent; else a clear one is a film.
+inline bool bends(const Draw3& d) { return d.clear && !d.clear->thin; }
+/// The share that one face of a clear solid takes from light that comes from all sides: what it sends back, and half of what the body
+/// keeps, which has two. For those who ask no ray through it.
+float clear_takes(const Draw3&);
 /// Whether an image cuts holes into it: whether a ray passes is then asked where it meets the surface.
 inline bool has_holes(const Draw3& d) {
   return std::any_of(d.maps.begin(), d.maps.end(), [](const SurfaceMap& m) { return m.kind == schema::SurfaceMapKind::Cut; });

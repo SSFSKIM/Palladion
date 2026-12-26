@@ -190,7 +190,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "arriving", "lit_through", "whole_lamps", "corners", "images", "find_materials", "mirror", "traced", "traced_show", "painted_points"):
+    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "arriving", "lit_through", "whole_lamps", "corners", "images", "find_materials", "mirror", "traced", "clear", "traced_show", "painted_points"):
         emit(name, (here / f"{name}.slang").read_text())
     emit("find_painted", "#define VIEW_PAINTED\n" + (here / "find_materials.slang").read_text())
     opaque = replace(read("opaque"), "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
@@ -431,6 +431,9 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     # All the light of a view (traced.slang), the same two ways.
     for name, first in (("traced_images", "#define VIEW_IMAGES\n"), ("traced_glass", "#define GLASS\n"), ("traced_glass_images", "#define GLASS\n#define VIEW_IMAGES\n")):
         emit(name, "//! targets spirv\n" + first + '#include "traced.slang"\n')
+    # What is seen in clear solids (clear.slang): where all have polished faces, and where some don't.
+    for name, first in (("clear_images", "#define VIEW_IMAGES\n"), ("clear_dull", "#define VIEW_DULL\n"), ("clear_dull_images", "#define VIEW_DULL\n#define VIEW_IMAGES\n")):
+        emit(name, "//! targets spirv\n" + first + '#include "clear.slang"\n')
     # What shades, once more for the surfaces with images (images.slang).
     for name in SHADES:
         (out / f"view_{name}_images.slang").write_text("#define VIEW_IMAGES\n" + (out / f"view_{name}.slang").read_text())

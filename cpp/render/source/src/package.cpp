@@ -13,6 +13,7 @@
 #include "palladion/graph/preset.h"
 #include "palladion/ir/look.h"
 #include "palladion/ir/output_transform.h"
+#include "palladion/render/clear/clear.h"
 #include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/layer.h"
@@ -150,6 +151,11 @@ static bool light_of_two(const scene::FrameDescription& d) {
   return !changing || changing >= kDense;
 }
 
+// Whether it shows something clear, which only a lit view does (clear.h).
+static bool clears(const scene::FrameDescription& d) {
+  return std::ranges::any_of(d.scene3->runs, [](const auto& p) { return p.run->clear; });
+}
+
 std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur) {
   if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments || scene_->shows_world(frame)) return nullptr;
   ir::Diagnostics later;  // what is wrong is said by the description at every step
@@ -160,7 +166,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   if (!still && scene::light_steps(*two->scene3).value_or(2) > 1) return nullptr;  // both views are lit as at one step
   // Where a row is between the two, no renderer works out yet.
   if (!still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; })) return nullptr;
-  if (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)) && !(blur.lit && light_of_two(*two))) return nullptr;
+  if (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3) || clears(*two)) && !(blur.lit && light_of_two(*two))) return nullptr;
   const scene::PathExtent extent = [&](const ir::Hash& path) {
     const auto [at, is_new] = extents_.try_emplace(path);
     if (is_new) at->second = scene::path_extent(resources_of(scene_)(path));
@@ -583,6 +589,19 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         return shadows::add_shares(b, *description, surfaces, scenes, step, whole, opacity);
       };
   }
+  std::shared_ptr<const clear::Solids> solids;
+  if (!roots.samples && !roots.ids_alone && registry_->kind(clear::kClear)) {
+    try {
+      solids = clear::Solids::of(description, resources, mesh_bytes);
+    } catch (const std::invalid_argument& e) {
+      return refuse(e.what());
+    }
+    if (solids) {
+      roots.lit = true;
+      roots.clear = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef front, graph::NodeRef seen, const std::vector<graph::Input>& shares, const std::vector<graph::Input>& around,
+                        const std::vector<graph::Input>& mirrored, std::uint32_t step, std::uint32_t light, bool whole) { return solids->add(b, *description, formulas, front, seen, shares, around, mirrored, step, light, whole); };
+    }
+  }
   const bool worn = description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->shaded; });
   if (worn) {
     if (preset.group(view3d::kMaterialLit).empty())
@@ -748,17 +767,19 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         data.expressions = exprnodes::FrameData::make(*description, brought.formulas);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
-    if (things || !casters.empty()) {
+    if (things || !casters.empty() || solids) {
       std::vector<std::shared_ptr<const rays::Casters>> all;
       if (things) all = things->all();
       for (const rays::Scenes& s : casters)
         for (const auto& c : s.all())
           if (std::ranges::find(all, c) == all.end()) all.push_back(c);
+      if (solids) all.push_back(solids->seen);
       data.rays = std::make_shared<const rays::FrameData>(std::move(all), data.view->residents(), [&](std::uint32_t draw) {
         const auto& m = data.view->mesh(draw);
         return rays::FrameData::Mesh{m, m.place};
       });
     }
+    data.clear = solids;
     if (lit) data.around = lit->around(data.view);
     if (worn || effects)
       data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_,

@@ -44,7 +44,7 @@ Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Dra
         images.hash(m.image).u32(U(m.kind)).raw(m.to_image.data(), sizeof m.to_image).u32(U(m.wrap_u)).u32(U(m.wrap_v));
         images.u32(m.pixelated).u32(m.uv_set).f32(d.cut).f32(d.translucent ? d.material.base_color[3] : 1);
       }
-    out.words.push_back(!open(d) ? 0 : out.images > first ? kImaged | first : takes(d.material.base_color[3]));
+    out.words.push_back(!open(d) ? 0 : out.images > first ? kImaged | first : takes(d.clear ? scene::clear_takes(d) : d.material.base_color[3]));
   });
   const auto of = [](const void* data, std::size_t bytes) { return ir::blake3({static_cast<const std::uint8_t*>(data), bytes}); };
   out.hash = of(out.words.data(), out.words.size() * 4);

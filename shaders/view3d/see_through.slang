@@ -17,6 +17,7 @@ float4 seeColour(VSOut i, bool front, uint m) {
     if ((d.meta.x & kFlagDisplay) != 0u) return d.base;
 #ifdef VIEW_LIT_THROUGH
     shadingAt(int2(i.pos.xy), i.draw, m);
+    if (clearSolid(d.meta.x)) return clearLight(d, i.world, i.nrm, front);
 #endif
     const float3 c = sceneRadiance<kLightsDynamic>(d, i.world, i.nrm, front);
     return float4(select(c >= 0.0, min(c, 65024.0), float3(0.0)), d.base.a);
