@@ -209,6 +209,8 @@ struct NodeGeometry {
                    // the scene sees the whole curve
     Mesh,          // a MeshData resource of the package
     Kernel,        // a ParametricSurface: an ExprGraph resource the evaluator derived (resource())
+    Shape,         // a SampledMesh: `resource` is its ShapeMesh, and `along` where it stands along its samples; or a
+                   // SkinnedMesh: `resource` likewise, and `bent` what its rig makes of it
     Trail,         // a StepTrail (C3 V7, trail.h): a range of its polyline (`resource`, Baked.trails'), not
                    // its points: segments `first`..`last` (nothing when `last` is 0), then the head point's
                    // LineTo where `head` is set; drawn by its hash where whole, else materialised
@@ -223,6 +225,9 @@ struct NodeGeometry {
   bool head = false;
   std::array<double, 2> head_point{};
   Bounds window_bounds{};
+  double along = 0;  // Shape: in samples from the first; between two of them the share of the way is its fraction
+  /// Shape of a SkinnedMesh: what its skin's stages take, each joint's matrix (twelve numbers) and then the others. `along` is then 0.
+  std::shared_ptr<const std::vector<float>> bent;
 };
 
 /// A definition as its user paints with it at an instant (package.fbs PaintUse), a gradient's degenerate cases taken as
@@ -238,6 +243,7 @@ struct EvaluatedPaint {
     Image,  // the image `image`, whose unit square `place` takes on
     Form,   // light on a form: `form`, over `color`
     Field,  // the light between the sets of `field`; `stops`, `interpolation`, `premultiplied` and `place` are its too
+    Shader,  // Shader node `source`, whose own space `place` takes on; `box` is the user's
   };
   struct Stop {
     double place = 0;              // in [0, 1], never falling
@@ -273,7 +279,7 @@ struct EvaluatedPaint {
     double width = 1, height = 1, low = 0, high = 1;
     /// Whether it is there, by the marks' radii.
     bool there(std::span<const double> marks) const {
-      return shape == schema::FormShape::Picture || (marks[4 * from + 3] >= 0 && (shape == schema::FormShape::Swell || marks[4 * to + 3] >= 0));
+      return shape == schema::FormShape::Plane || shape == schema::FormShape::Picture || (marks[4 * from + 3] >= 0 && (shape == schema::FormShape::Swell || marks[4 * to + 3] >= 0));
     }
   };
   struct FormLight {
@@ -294,7 +300,8 @@ struct EvaluatedPaint {
   /// where a height is the square root of that map's area times as much and `rise` more; `alpha` is how much of it is there.
   /// Or in place of a form the `picture` of a node, a Soft paint, that lies `rise` over that form's plane, or where it `lies` over each
   /// place of the form, with a shadow no longer than `far` where that isn't 0. It takes the light that it covers, or as an `inverse` the
-  /// rest, whose picture may be of nothing; that of `lamp`, a node, where it has one.
+  /// rest, whose picture may be of nothing; that of `lamp`, a node, where it has one, and then with `over_all` a place that is higher
+  /// than it is as if right under it.
   struct FormCaster {
     std::shared_ptr<const std::vector<FormPiece>> pieces;
     std::shared_ptr<const EvaluatedPath> marks;
@@ -305,6 +312,12 @@ struct EvaluatedPaint {
     double far = 0;
     bool inverse = false;
     std::uint32_t lamp = kNone;
+    bool over_all = false;
+    /// A picture's sheet: plane, three rows taking the meeting point to its drawing, and (much, crisp, gains,
+    /// clear), all in the lit form's space. Capsules have already been lifted onto theirs.
+    std::shared_ptr<const std::array<double, 20>> stands{};
+    std::vector<std::shared_ptr<const EvaluatedPaint>> softer{};
+    bool shadow = false;
   };
   /// How much of the way to a stroke's middle its light and its shadows are read at (package.fbs FormPaint).
   static double share_of_way(double stroke_share, double torn) { return stroke_share + torn * (1 - stroke_share); }
@@ -344,10 +357,11 @@ struct EvaluatedPaint {
   bool premultiplied = false;
   std::array<double, 6> place{1, 0, 0, 1, 0, 0};  // the gradient's coordinates to the node's local ones
   std::array<double, 3> from{}, to{};              // x, y, radius (0 for a Linear)
+  std::array<double, 4> box{};                     // of a Shader: the least x and y and the greatest, a side over 0 each
   Grain grain;                                     // of a gradient
   // Of a Soft and an Image. `interpolation` is a Soft's too.
   std::uint32_t source = 0;
-  /// Of a Soft that shades a form its SoftPicture: what it is of is then by what it covers, each form in it by its surface alone,
+  /// Of a Soft that shades a form its SoftPicture: what it is of is then by what it covers, or where it isn't `tinted` by its colours, each form in it by its surface alone,
   /// and is followed by that node's Content step and not by its source's. Its source may be none, which shows nothing.
   std::uint32_t shades = kNone;
   std::array<double, 2> sigma{};
@@ -357,7 +371,7 @@ struct EvaluatedPaint {
   bool tinted = false, inverse = false, pixelated = false;
   ir::Hash image;
   std::uint32_t footage = 0xFFFFFFFFu;  // the Footage node whose picture at this instant `image` names (ir/footage.h); a frame shows that of its opening
-  std::array<std::uint32_t, 2> size{};  // the image's, in pixels
+  std::array<double, 2> size{};  // the image's, in pixels; of a view its frame's, in units
   Field field;
   /// Of one that lies on its user's drawing at rest: the net, in the package's resources, and x, y of each of its corners
   /// now, in the user's coordinates. `place` then goes to the drawing at rest; so do a Form's strokes and the places of its
@@ -434,6 +448,9 @@ struct EvaluatedNode {
   std::array<double, 4> paint_box{};
   /// Of a node that uses a gradient; null on any other.
   std::shared_ptr<const NodePaints> paints;
+  /// Of a Copies whose rows come from samples: where each table of the package stands along its own (its SampleTime), as this node
+  /// sees it, in the order of RowTables::nodes, those that its rows aren't made from at 0; null on any other.
+  std::shared_ptr<const std::vector<double>> along;
 
   const std::array<double, 4>& operator[](schema::PropertyId id) const { return properties[std::size_t(id)]; }
 };
@@ -445,6 +462,9 @@ class DomainViews;  // own_time.h
 /// evaluated scene: its nodes are evaluated at this instant of its own time.
 struct DomainState {
   std::int64_t time = 0;  // Flicks
+  /// Its time at the opening of the film's frame that is asked about (package.fbs Node.at_opening): `time` where none is, and
+  /// in a package in which nothing goes by it.
+  std::int64_t opening = 0;
   /// Which of that instant's states (the track-semantics paragraph above): none left out, or the clips that start at
   /// `before`, with `steps` the zero-length ones too, and the clip `self`; `as_of`, the clips in force at that instant.
   std::int64_t before = std::numeric_limits<std::int64_t>::min();
@@ -457,7 +477,7 @@ struct DomainState {
   std::vector<double> reads;
   std::vector<char> has_read;
   bool same_instant(const DomainState& o) const {
-    return time == o.time && before == o.before && self == o.self && steps == o.steps && as_of == o.as_of;
+    return time == o.time && opening == o.opening && before == o.before && self == o.self && steps == o.steps && as_of == o.as_of;
   }
 };
 

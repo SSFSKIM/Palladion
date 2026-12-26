@@ -14,11 +14,19 @@ float viewCosine(float3 n, float3 v) {
     return max(mad(n.z, v.z, mad(n.y, v.y, x)), 1e-4);
 }
 // The share mirrored straight on: 0.04 of every colour where there is no metal, the metal's colour where there is. Held to
-// its range, or each bounce would add to the light (manyBounces).
+// its range, or each bounce would add to the light (manyBounces). `specular` is times those 0.04 (package.fbs, Specular).
 [ForceInline]
-float3 mirroredStraight(float3 base, float metal) {
-    precise float rest = 0.04 * (1.0 - metal);
+float3 mirroredStraight(float3 base, float metal, float specular = 1.0) {
+    precise float rest = min(0.04 * specular, 1.0) * (1.0 - metal);
     return mad(saturate(base), float3(metal), float3(rest));
+}
+
+// And the share mirrored at the edge, where all that has a gloss mirrors everything: less of a surface that is no metal and has
+// less gloss than others, down to none. 1 exactly where `specular` is.
+[ForceInline]
+float mirroredEdge(float metal, float specular) {
+    precise float less = 1.0 - saturate(specular), edge = 1.0 - less * (1.0 - metal);
+    return edge;
 }
 
 // Of GGX with height-correlated Smith visibility, summed over all directions the light comes from.
@@ -51,11 +59,11 @@ MirrorShares mirrorShares(float nv, float width) {
     return o;
 }
 
-// What one bounce mirrors of a light of one from all sides: the albedo of the lobe.
+// What one bounce mirrors of a light of one from all sides: the albedo of the lobe. `f90`: mirroredEdge's.
 [ForceInline]
-float3 mirroredOnce(MirrorShares m, float3 f0) {
-    precise float apart = m.whole - m.edge;
-    return mad(f0, float3(apart), float3(m.edge));
+float3 mirroredOnce(MirrorShares m, float3 f0, float f90 = 1.0) {
+    precise float apart = m.whole - m.edge, edge = m.edge * f90;
+    return mad(f0, float3(apart), float3(edge));
 }
 
 // What to multiply the mirrored part of any light by for what bounces more than once between the slopes of a rough surface:
@@ -115,7 +123,7 @@ float4 openMeans(float4 c[16], float nv, float width) {
     return o;
 }
 [ForceInline]
-float3 mirroredOpen(float3 f0, float width, float3 v, float4 a, float4 b) {
+float3 mirroredOpen(float3 f0, float width, float3 v, float4 a, float4 b, float f90 = 1.0) {
     static const float4 WHOLE[16] = {
         float4(-0.696739, -0.445207, 0.775307, 0.618557), float4(1.70872, 2.83833, -2.50062, -4.5184),
         float4(-1.68003, -4.57275, 3.08815, 8.27435), float4(0.674438, 2.22409, -1.37924, -4.44933),
@@ -140,7 +148,7 @@ float3 mirroredOpen(float3 f0, float width, float3 v, float4 a, float4 b) {
     const float even = a.x * 0.398942;
     const float whole = m.whole * saturate(even + dot(turned, openMeans(WHOLE, nv, width)));
     const float edge = m.edge * saturate(even + dot(turned, openMeans(EDGE, nv, width)));
-    return saturate((f0 * (whole - edge) + edge) / max(mirroredOnce(m, f0), 1e-4));
+    return saturate((f0 * (whole - edge) + edge * f90) / max(mirroredOnce(m, f0, f90), 1e-4));
 }
 
 #endif

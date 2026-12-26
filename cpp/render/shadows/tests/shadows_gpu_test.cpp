@@ -17,6 +17,11 @@ namespace tk = gpu::testkit;
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts()); \
   if (const auto why = view3d::test::surfaces_refusal(*dev); !why.empty()) GTEST_SKIP() << why;
 
+// 1,024 rays a surface to compare with are some billions in a submission: seconds on a Mac without hardware for rays and
+// on a processor, whose watchdogs end them. The shares beside them are the same kernels', which the other tests ask there.
+#define PLD_MANY_RAYS() \
+  if (tk::executor() != "vulkan") GTEST_SKIP() << "1,024 rays a surface outlast the watchdog of " << tk::executor()
+
 const Box kFloor{{0, 0, -.5f}, {8, 8, .5f}};
 
 struct Off {
@@ -89,6 +94,124 @@ TEST(ShadowsGpu, BlockersOfKnownShapeTakeWhatTheyCover) {
       EXPECT_LT(o.worst, .25);
       EXPECT_GT(o.half, 100u);
     }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Balls: one far enough to be a disc, one so near and large that it fills a quarter of the floor's sky, one of no size, one
+// under a cone; behind a plate, and behind glass.
+TEST(ShadowsGpu, ABallsShadowIsWhatHidesIt) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 640, w.ask->height = 360;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  const Box small{{.1f, .05f, .3f}, {.12f, .2f, 1e-4f}}, glass{{-.3f, .1f, .2f}, {.3f, .25f, 1e-4f}, .4f};
+  const std::vector<scene::Lamp> lamps{ball({.3f, -.2f, 2}, .1f), ball({-.2f, 0, .9f}, .5f), ball({.5f, .3f, .8f}, 0)};
+  for (const std::vector<Box>& plates : {std::vector{small}, {small, glass}}) {
+    std::vector<scene::Draw3> draws{box(kFloor)};
+    for (const Box& p : plates) draws.push_back(box(p));
+    const auto d = above(draws, lamps);
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    for (U j = 0; j < lamps.size(); ++j) {
+      const CastLamp l = cast_lamp(lamps[j], 0);
+      const Off o = off(w, [&](std::array<double, 2> at) { return summed(l, at, [&](const double (&v)[3]) { return left(plates, at, v); }, 64); }, j);
+      std::printf("[shadows] %zu plates, a ball of %.2f m: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", plates.size(), lamps[j].value.values[0].radius, o.mean, o.worst, o.pixels, o.half);
+      EXPECT_LT(o.mean, .01);
+      EXPECT_LT(o.worst, j == 2 ? 1.01 : .25);  // a point's edge falls inside a pixel
+      if (j != 2 || plates.size() > 1) EXPECT_GT(o.half, j == 0 && plates.size() == 1 ? 10u : 100u);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A lamp nearly all of which is under a surface's horizon still says of every pixel whether what shows of it is hidden: behind a
+// wall none of the floor is lit, and behind half a wall half of it.
+TEST(ShadowsGpu, OfALampUnderTheHorizonWhatIsAboveItIsAsked) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 640, w.ask->height = 360;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  const Box floor{{0, 0, -.5f}, {1.2f, .9f, .5f}}, whole{{1.4f, 0, 0}, {.01f, 4, 2}}, half{{1.4f, 2, 0}, {.01f, 2, 2}};
+  const std::vector<scene::Lamp> lamps{ball({3, 0, -.11f}, .12f), ball({2.4f, .2f, -.35f}, .5f), sun({1, 0, -.045f}, .1f)};
+  for (const Box& wall : {whole, half}) {
+    const auto d = above({box(floor), box(wall)}, lamps);
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    for (U j = 0; j < lamps.size(); ++j) {
+      const CastLamp l = cast_lamp(lamps[j], 0);
+      const Off o = off(w, [&](std::array<double, 2> at) { return summed(l, at, [&](const double (&v)[3]) { return std::abs(at[1] + v[1] * (wall.at[0] - at[0]) / v[0] - wall.at[1]) < wall.half[1] ? 0. : 1.; }); }, j);
+      std::printf("[shadows] %s wall, lamp %u: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", wall.at[1] == 0 ? "a whole" : "half a", j, o.mean, o.worst, o.pixels, o.half);
+      EXPECT_LT(o.mean, .01);
+      EXPECT_LT(o.worst, .25);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A lamp in a box of its own, solid or glass: the box is in no way of this lamp's light and in that of another, and a plate
+// beyond it is in both.
+TEST(ShadowsGpu, WhatALampStandsInTakesNoneOfItsLight) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 320, w.ask->height = 180;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  const Box plate{{.4f, .1f, .3f}, {.2f, .2f, 1e-3f}};
+  for (const float alpha : {1.f, .5f}) {
+    Box shade{{0, 0, 1}, {.2f, .2f, .2f}, alpha}, second{{0, .1f, .7f}, {.1f, .05f, .02f}, alpha};
+    std::vector<scene::Lamp> bare{ball({0, 0, 1}, .05f), sun({.2f, .1f, 1}, .02f)};
+    ASSERT_NO_FATAL_FAILURE(w.frame(above({box(kFloor), box(plate)}, bare), resources(), formulas(above({}, {}))));
+    const auto want = w.seen;
+    bare[0].stands_in = {1, 2};
+    ASSERT_NO_FATAL_FAILURE(w.frame(above({box(kFloor), box(shade), box(second), box(plate)}, bare), resources(), formulas(above({}, {}))));
+    U floor = 0, dark = 0;
+    double most = 0;
+    for (std::size_t k = 0; k < want.size(); ++k) {
+      if (std::abs(want[k].arrives[3] - 20) > .001f || std::abs(w.seen[k].arrives[3] - 20) > .001f) continue;
+      ++floor, most = std::max(most, double(std::abs(want[k].arrives[0] - w.seen[k].arrives[0])));
+      dark += w.seen[k].arrives[1] < want[k].arrives[1] - .2f;
+    }
+    std::printf("[shadows] a ball in a box of alpha %.1f: %.3f off at most what it gives without, of %u; %u pixels of the sun's light it takes\n", alpha, most, floor, dark);
+    EXPECT_LT(most, .04);
+    EXPECT_GT(dark, 500u);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A plate that is in one lamp's way and not in the other's, whichever of the two is drawn first: each lamp's share is what it
+// would be in a frame of what it meets alone. The two lie in different nodes, and one that meets nothing in a node without a scene.
+TEST(ShadowsGpu, AThingIsInTheWayOfTheLampsThatItIsToldToBe) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 320, w.ask->height = 180;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  const Box plate{{.4f, .1f, .3f}, {.2f, .2f, 1e-3f}}, pane{{-.3f, -.2f, .4f}, {.3f, .2f, 1e-3f}, .5f};
+  const std::vector<scene::Lamp> lamps{ball({0, 0, 1}, .05f), sun({.2f, .1f, 1}, .02f), sun({-.4f, .1f, 1}, .05f)};
+  const auto alone = [&](std::vector<Box> plates, const scene::Lamp& lamp) {
+    std::vector<scene::Draw3> draws{box(kFloor)};
+    for (const Box& p : plates) draws.push_back(box(p));
+    w.ask->node = 0;
+    EXPECT_NO_FATAL_FAILURE(w.frame(above(draws, {lamp}), resources(), formulas(above({}, {}))));
+    return w.seen;
+  };
+  // The floor casts too, on nothing. The first lamp meets both, the second the pane, the third nothing.
+  const std::vector<std::vector<Seen>> want{alone({plate, pane}, lamps[0]), alone({pane}, lamps[1])};
+  const auto d = above({box(kFloor), box(plate), box(pane)}, lamps, 2, {{7, 3}, {7, 1}}, {1, 2, 1});
+  ASSERT_EQ(view3d::share_nodes(*d->scene3).size(), 3u);
+  EXPECT_EQ(view3d::shares_where(*d->scene3), (std::array<U, 2>{1 | 4 << 8 | 7 << 16, 0}));
+  for (U n = 0; n < 3; ++n) {
+    w.ask->node = n;
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(above({}, {}))));
+    U floor = 0, dark = 0;
+    double most = 0;
+    for (std::size_t k = 0; k < w.seen.size(); ++k) {
+      if (std::abs(w.seen[k].arrives[3] - 20) > .001f) continue;
+      const float here = w.seen[k].arrives[0], there = n < 2 ? want[n][k].arrives[0] : 1;
+      if (n == 1 && std::abs(want[n][k].arrives[3] - 20) > .001f) continue;
+      ++floor, dark += here < .9f, most = std::max(most, double(std::abs(here - there)));
+    }
+    std::printf("[shadows] lamp %u of three with a set each: %.4f off at most what it gives alone, of %u, %u of them in shadow\n", n, most, floor, dark);
+    EXPECT_LT(most, .02);
+    if (n < 2) EXPECT_GT(dark, 500u);
+    else EXPECT_EQ(dark, 0u);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -332,6 +455,40 @@ TEST(ShadowsGpu, AClosedRoomIsDark) {
   }
 }
 
+// Nothing is in the way of a sun over a bare floor, up to the horizon, where a pixel is many metres long.
+TEST(ShadowsGpu, ABareFloorIsLitAsFarAsItIsSeen) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 320, w.ask->height = 180;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  for (const float side : {20.f, 200.f, 2000.f})
+    for (const float high : {.3f, 4.6f})
+      for (const float up : {.06f, .8f}) {  // a sun low ahead of the camera, one at its side
+        scene::DescriptionBuilder b;
+        scene::View v;
+        v.frame_size = {16, 9};
+        scene::CameraStep c;
+        const float s = std::sin(.035f), o = std::cos(.035f);  // a little down along the floor
+        c.view_from_world = {1, 0, 0, 0, 0, s, -o, 0, 0, o, s, 0, 0, -o * high, -s * high, 1};
+        c.projection = schema::Projection::Perspective;
+        c.vertical_fov = .6f, c.near = .05f, c.far = 1e5f;
+        v.steps = {c};
+        b.view(v);
+        b.lamp(sun({up > .5f ? .6f : 0.f, up > .5f ? 0.f : 1.f, up}, .0093f));
+        b.draw3(box({{0, 0, -.5f}, {side, side, .5f}}));
+        const auto d = b.finish();
+        w.capacities = {};
+        ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+        U seen = 0, dark = 0;
+        for (const Seen& at : w.seen)
+          if (at.arrives[3] > 0) ++seen, dark += at.arrives[0] < 1;
+        std::printf("[shadows] a floor of %.0f m from %.1f m up, a sun at %.2f: %u pixels see it, %u of them have less\n", 2 * side, high, up, seen, dark);
+        EXPECT_GT(seen, w.ask->width * w.ask->height / 6);
+        EXPECT_EQ(dark, 0u);
+      }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // An edge narrower than a pixel is the share of the pixel that it leaves in the light, whichever way it goes: rays that start
 // from a part of the pixel alone draw it as steps.
 TEST(ShadowsGpu, ASharpEdgeIsEvenAcrossItsPixels) {
@@ -379,6 +536,7 @@ TEST(ShadowsGpu, AShapeThatChangesDoesNotShadeItself) {
   const auto d = above({box(kFloor), sheet}, {sun({.1f, 0, 1}, .02f)});
   const auto packages = exprnodes::Package::open(from, exprnodes::surfaces_of({&d, 1}));
   for (const auto first : {std::optional<U>{}, std::optional<U>{6}}) {
+    if (first && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;  // a shutter of two views is Vulkan's alone
     w.ask->from = first;
     ASSERT_NO_FATAL_FAILURE(w.frame(d, from, packages));
     U on = 0, shaded = 0;
@@ -487,8 +645,10 @@ TEST(ShadowsGpu, TheSameBytesWhateverCameBefore) {
 // shadows, where a surface that asked for itself wherever its window was closed at all had one in 5,600 for four times the rays.
 TEST(ShadowsGpu, AHeapIsNearWhatManyRaysFind) {
   PLD_SHADOWS_OPEN(dev);
+  PLD_MANY_RAYS();
   World w(*dev);
-  w.ask->width = 960, w.ask->height = 540, w.ask->exact = 1024;
+  w.ask->width = 960, w.ask->height = 540;
+  w.ask->exact = dev->deviceClass() == gpu::DeviceClass::AppleTile ? 256 : 1024;  // a Mac ends a frame that takes seconds
   ASSERT_NO_FATAL_FAILURE(w.open(4));
   for (const U step : {0u, 3u}) {
     w.ask->step = step;
@@ -511,6 +671,55 @@ TEST(ShadowsGpu, AHeapIsNearWhatManyRaysFind) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// The same heap, whose five lamps are for some of it each, at their own nodes and over the shutter: as near what many rays find
+// as if they were for all.
+TEST(ShadowsGpu, LampsForSomeThingsAreNearWhatManyRaysFind) {
+  PLD_SHADOWS_OPEN(dev);
+  if (dev->deviceClass() == gpu::DeviceClass::AppleTile && std::getenv("MTL_SHADER_VALIDATION")) GTEST_SKIP() << "with checked shaders 256 rays a surface outlast the watchdog";
+  const auto all = heap(11, 4, 5);
+  const std::vector<ir::DrawLamps> rows{{0b10111, 0b10101}, {0b01101, 0b01111}, {0b11010, 0b11010}};
+  std::vector<std::uint16_t> of(all->scene3->draw_count);
+  std::vector<ir::DrawLamps> used;
+  all->scene3->each_draw([&](U k, const scene::Draw3& w) {
+    if (k % 4 == 0) return;
+    ir::DrawLamps r = rows[k % 4 - 1];
+    if (!w.casts_shadows) r.casts = 31;
+    const auto at = std::ranges::find(used, r);
+    if (at == used.end()) used.push_back(r), of[k] = std::uint16_t(used.size());
+    else of[k] = std::uint16_t(at - used.begin() + 1);
+  });
+  scene::DescriptionBuilder b;
+  b.view(*all->view);
+  for (const auto& l : all->scene3->lamps) b.lamp(l);
+  all->scene3->each_draw([&](U, const scene::Draw3& w) { b.draw3(w); });
+  b.draw_lamps(used, of);
+  const auto d = b.finish();
+  const auto nodes = view3d::share_nodes(*d->scene3);
+  EXPECT_GT(nodes.size(), 2u);
+  World w(*dev);
+  w.ask->width = 960, w.ask->height = 540, w.ask->exact = 512, w.ask->whole = true;
+  if (dev->deviceClass() == gpu::DeviceClass::AppleTile) w.ask->width = 640, w.ask->height = 360, w.ask->exact = 256;  // a Mac ends a frame that takes a second
+  ASSERT_NO_FATAL_FAILURE(w.open(4));
+  for (U n = 0; n < nodes.size(); ++n) {
+    w.ask->node = n;
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    for (U j = 0; j < nodes[n].size(); ++j) {
+      double mean = 0, bias = 0;
+      U far = 0;
+      for (const Seen& s : w.seen) {
+        const double a = s.arrives[j] - s.arrived[j];
+        mean += std::abs(a), bias += a, far += std::abs(a) > .25;
+      }
+      const double size = double(w.seen.size());
+      std::printf("[shadows] node %u, lamp %u: %.4f off, %+.5f on the whole, %u of %.0f by a quarter\n", n, nodes[n][j], mean / size, bias / size, far, size);
+      EXPECT_LT(mean / size, .01);
+      EXPECT_LT(std::abs(bias / size), .002);
+      EXPECT_LT(far, size / 1000);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 /// A panel whose middle is `at`, turned about y by `lean` and then about z by `turn`; without a lean it shines down.
 scene::LampValue stands(std::array<float, 3> at, float lean, float turn) {
   const float a = std::cos(lean), b = std::sin(lean), c = std::cos(turn), s = std::sin(turn);
@@ -522,6 +731,7 @@ scene::LampValue stands(std::array<float, 3> at, float lean, float turn) {
 // wide and low. At two moments of the shutter, and over the whole of it.
 TEST(ShadowsGpu, PanelsThatStandMoveAndCutAreNearWhatManyRaysFind) {
   PLD_SHADOWS_OPEN(dev);
+  PLD_MANY_RAYS();
   auto upright = panel(0, 1.6f, 1), passing = panel(1.5f, .8f, .5f), low = panel(1.4f, 2, 1.2f, -.6f);
   upright.two_sided = true;
   upright.value.values = {stands({.2f, .1f, .3f}, float(M_PI / 2), .4f)};
@@ -563,6 +773,7 @@ TEST(ShadowsGpu, PanelsThatStandMoveAndCutAreNearWhatManyRaysFind) {
 // surfaces ask for themselves.
 TEST(ShadowsGpu, ASecondViewTakesTheFirstOnesLight) {
   PLD_SHADOWS_OPEN(dev);
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "a frame has one view here";
   World w(*dev);
   w.ask->width = 960, w.ask->height = 540, w.ask->exact = 256, w.ask->whole = true, w.ask->step = 3;
   ASSERT_NO_FATAL_FAILURE(w.open(4));

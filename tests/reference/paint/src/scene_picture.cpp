@@ -49,35 +49,45 @@ struct Run {
   std::vector<P2> points;     // those of `degrees`, after the first
   std::vector<int> degrees;
   bool closed = false;
+  std::vector<double> widths{};  // the share of the stroke's width at each point
 };
 bool finite(P2 p) { return std::isfinite(p.x) && std::isfinite(p.y); }
 
+// `widths`: one for each point, or none.
 template <class Verbs, class Points>
-std::vector<Run> runs_of(const Verbs& verbs, std::size_t verb_count, const Points& points, std::size_t point_count) {
+std::vector<Run> runs_of(const Verbs& verbs, std::size_t verb_count, const Points& points, std::size_t point_count,
+                         const std::vector<double>& widths = {}) {
+  struct Fat {
+    P2 p;
+    double width;
+  };
   std::vector<Run> out;
   Run run;                    // being made; its first point is the pen where it began
   bool open = false;          // `run` holds its first point
-  std::optional<P2> pen, start;
+  std::optional<Fat> pen, start;
   std::size_t first_run = 0;  // of this subpath, in `out`
   bool gap = false;           // a segment of this subpath is left out
   std::size_t at = 0;
-  const auto next = [&]() -> P2 {
-    if (at + 2 > point_count) throw Refused("a path with fewer points than its verbs ask");
+  const auto next = [&]() -> Fat {
+    if (at + 2 > point_count || (!widths.empty() && at / 2 >= widths.size())) throw Refused("a path with fewer points than its verbs ask");
     const float x = float(points[at]), y = float(points[at + 1]);  // the definition's points have 32 bits
+    const float width = widths.empty() ? 1 : float(widths[at / 2]);
     at += 2;
-    return {double(x), double(y)};
+    return {{double(x), double(y)}, double(width)};
   };
   const auto finish = [&] {
     if (open) out.push_back(std::move(run));
     run = {};
     open = false;
   };
-  const auto draw = [&](int degree, const std::vector<P2>& to) {
-    if (!open) {
-      run.points.push_back(*pen);
-      open = true;
-    }
-    run.points.insert(run.points.end(), to.begin(), to.end());
+  const auto begin = [&](const Fat& a) {
+    run.points.push_back(a.p);
+    run.widths.push_back(a.width);
+    open = true;
+  };
+  const auto draw = [&](int degree, const std::vector<Fat>& to) {
+    if (!open) begin(*pen);
+    for (const Fat& a : to) run.points.push_back(a.p), run.widths.push_back(a.width);
     run.degrees.push_back(degree);
     pen = to.back();
   };
@@ -86,14 +96,11 @@ std::vector<Run> runs_of(const Verbs& verbs, std::size_t verb_count, const Point
     if (verb == int(S::PathVerb::MoveTo)) {
       // A move that nothing follows draws nothing, but one that is a whole subpath may be a dot: it stays a run of one point.
       finish();
-      const P2 p = next();
-      pen = start = finite(p) ? std::optional(p) : std::nullopt;
+      const Fat p = next();
+      pen = start = finite(p.p) ? std::optional(p) : std::nullopt;
       first_run = out.size();
       gap = false;
-      if (pen) {
-        run.points.push_back(p);
-        open = true;
-      }
+      if (pen) begin(p);
     } else if (verb == int(S::PathVerb::Close)) {
       if (!gap) {
         if (open) run.closed = true;
@@ -101,14 +108,13 @@ std::vector<Run> runs_of(const Verbs& verbs, std::size_t verb_count, const Point
       } else if (start && pen) {
         // The line back to the start, and the first run joined on behind it. The start's run is there unless the first
         // segment was left out.
-        if (!open) {
-          run.points.push_back(*pen);
-          open = true;
-        }
-        if (!(*pen == *start)) draw(1, {*start});
-        if (first_run < out.size() && out[first_run].points.front() == *start && !out[first_run].degrees.empty()) {
+        if (!open) begin(*pen);
+        if (!(pen->p == start->p)) draw(1, {*start});
+        if (first_run < out.size() && out[first_run].points.front() == start->p && !out[first_run].degrees.empty() &&
+            pen->width == start->width) {
           const Run head = out[first_run];
           run.points.insert(run.points.end(), head.points.begin() + 1, head.points.end());
+          run.widths.insert(run.widths.end(), head.widths.begin() + 1, head.widths.end());
           run.degrees.insert(run.degrees.end(), head.degrees.begin(), head.degrees.end());
           out.erase(out.begin() + std::ptrdiff_t(first_run));
         }
@@ -121,14 +127,14 @@ std::vector<Run> runs_of(const Verbs& verbs, std::size_t verb_count, const Point
       gap = false;
     } else {
       const int degree = verb == int(S::PathVerb::LineTo) ? 1 : verb == int(S::PathVerb::QuadTo) ? 2 : 3;
-      std::vector<P2> to;
+      std::vector<Fat> to;
       for (int k = 0; k < degree; ++k) to.push_back(next());
-      if (pen && std::all_of(to.begin(), to.end(), finite)) {
+      if (pen && std::all_of(to.begin(), to.end(), [](const Fat& a) { return finite(a.p); })) {
         draw(degree, to);
       } else {
         finish();
         gap = true;
-        pen = finite(to.back()) ? std::optional(to.back()) : std::nullopt;
+        pen = finite(to.back().p) ? std::optional(to.back()) : std::nullopt;
       }
     }
   }
@@ -167,6 +173,7 @@ struct Maker {
   const standing::Layers* layers = nullptr;                // how nodes stand before the camera (null: all plain flat)
   std::map<std::uint32_t, standing::Seen> apart{};         // the nodes laid down otherwise than by the view group: their maps
   std::vector<std::uint32_t> in_world{};                   // the nodes in the world, left out of this picture, in paint order
+  std::vector<std::uint32_t> order{};                      // the same with the hidden ones among them
 
   // Who is painted beside another node and not in its own place (package.fbs Node.order_by): by that node, those directly
   // before and directly after it, in order; and by themselves.
@@ -281,11 +288,13 @@ struct Maker {
       case Kind::None: return {};
       case Kind::PathResource: {
         const S::PathData& d = data(g.resource);
-        return runs_of(*d.verbs(), d.verbs()->size(), *d.points(), d.points()->size());
+        std::vector<double> widths;
+        if (d.widths()) widths.assign(d.widths()->begin(), d.widths()->end());
+        return runs_of(*d.verbs(), d.verbs()->size(), *d.points(), d.points()->size(), widths);
       }
       case Kind::Path:
         if (!g.path->complete) refuse(i, "a path that is not complete (" + eval::path_refusal(g.path->refusal, scene.time).text + ")");
-        return runs_of(g.path->verbs, g.path->verbs.size(), g.path->points, g.path->points.size());
+        return runs_of(g.path->verbs, g.path->verbs.size(), g.path->points, g.path->points.size(), g.path->widths);
       case Kind::Trail: {
         if (g.last == 0) return {};
         const S::PathData& d = data(g.resource);
@@ -306,16 +315,6 @@ struct Maker {
       case Kind::Kernel: refuse(i, "a surface: 3D");
     }
     return {};
-  }
-
-  // Whether the path's points say that a stroke is not as wide everywhere.
-  bool varies(std::uint32_t i) const {
-    const eval::NodeGeometry& g = scene.nodes[i].geometry;
-    const auto off = [](double w) { return w != 1; };
-    if (g.kind == eval::NodeGeometry::Kind::Path) return std::any_of(g.path->widths.begin(), g.path->widths.end(), off);
-    if (g.kind != eval::NodeGeometry::Kind::PathResource) return false;
-    const auto* widths = flatbuffers::GetRoot<S::PathData>(evaluator.resource(g.resource)->data())->widths();
-    return widths && std::any_of(widths->begin(), widths->end(), off);
   }
 
   static Contour contour(const Run& r, const Affine& m) {
@@ -364,6 +363,7 @@ struct Maker {
     const Affine to_scene = into_scene(i);
     for (const Run& run : runs) {
       Contour k = contour(run, m);
+      if (std::any_of(run.widths.begin(), run.widths.end(), [](double w) { return w != 1; })) k.widths = run.widths;
       const P2 a = on(to_scene, run.points.front()), b = on(to_scene, run.points.back());
       const auto alike = [](double x0, double x1) { return std::fabs(x0 - x1) <= 1e-6 + 1e-5 * std::fabs(x1); };
       k.closed = run.closed || (alike(a.x, b.x) && alike(a.y, b.y));
@@ -372,14 +372,24 @@ struct Maker {
       const bool no_length = std::all_of(k.segments.begin(), k.segments.end(), [&](const Segment& s) {
         return std::all_of(s.p.begin(), s.p.begin() + s.degree, one);
       });
-      if (k.closed && no_length) k.segments.clear();
+      if (k.closed && no_length) {
+        if (k.widths.empty()) k.segments.clear();
+        for (Segment& s : k.segments) s.p.fill(k.start);
+      }
+      // One that comes back as wide as it began is closed; with another width it has two ends there.
+      if (k.closed && !k.widths.empty() && k.widths.front() != k.widths.back()) {
+        const P2 end = k.segments.empty() ? k.start : k.segments.back().end();
+        if (one(end) || (alike(a.x, b.x) && alike(a.y, b.y))) k.closed = false;
+      }
       if (k.closed && !k.segments.empty()) {
         Segment& last = k.segments.back();
         const P2 end = last.end(), gap = end - k.start;
         if (std::hypot(gap.x, gap.y) <= near)
           last.p[std::size_t(last.degree - 1)] = k.start;
-        else
+        else {
           k.segments.push_back({1, {k.start}});
+          if (!k.widths.empty()) k.widths.push_back(k.widths.front());
+        }
       }
       r.contours.push_back(std::move(k));
     }
@@ -470,26 +480,37 @@ struct Maker {
       out->sets.push_back({numbers(i, s.picture), s.distance, s.softness == 255 ? -1 : int(s.softness), s.weight, s.low, s.high, s.softness_high});
     if (!f.grain.is_zero() && f.grain_strength != 0) {
       out->grain = f.grain_strength;
-      with_image(i, p, f.grain, f.grain_place);  // its outermost pixels go on, whatever the image says of its sides
+      p.wrap = {spread_of(f.grain_u), spread_of(f.grain_v)};
+      with_image(i, p, f.grain, f.grain_place);
     }
     p.field = std::move(out);
     return p;
   }
-  Paint formed(std::uint32_t i, const eval::EvaluatedPaint& used, Paint p) const {
+  Paint formed(std::uint32_t i, const eval::EvaluatedPaint& used, Paint p, S::PropertyId own) {
     p.kind = Paint::Kind::Form;
     finite_or_refuse(i, {used.color[0], used.color[1], used.color[2], used.color[3]}, "a colour");
     p.color = used.color;
     const auto& f = *used.form;
     const std::vector<double>& marks = f.marks->points;
+    const bool plane = !f.pieces->empty() && f.pieces->front().shape == S::FormShape::Plane;
+    if ((plane && !f.casters.empty()) || std::any_of(f.casters.begin(), f.casters.end(), [](const auto& c) { return c.stands != nullptr; }))
+      refuse(i, "a cast shadow or light through a drawing on a plane");
+    if (std::ranges::any_of(f.casters, [](const auto& c) { return c.pieces == nullptr; })) refuse(i, "a shadow, or light, by a drawing's picture");
+    if (plane && f.base) refuse(i, "a plane lit over a base paint");
     auto out = std::make_shared<Paint::Form>();
     out->melt = f.melt;
     for (const auto& c : *f.pieces) {
       if (!c.there(marks)) continue;
       using Shape = Paint::Form::Piece::Shape;
       Paint::Form::Piece q;
-      q.shape = c.shape == S::FormShape::Capsule ? Shape::Capsule : c.shape == S::FormShape::Swell ? Shape::Swell : Shape::Picture;
+      switch (c.shape) {
+        case S::FormShape::Capsule: q.shape = Shape::Capsule; break;
+        case S::FormShape::Swell: q.shape = Shape::Swell; break;
+        case S::FormShape::Picture: q.shape = Shape::Picture; break;
+        case S::FormShape::Plane: q.shape = Shape::Plane; break;
+      }
       std::copy_n(marks.begin() + std::ptrdiff_t(4 * std::size_t(c.from)), 4, q.from.begin());
-      if (q.shape == Shape::Capsule) std::copy_n(marks.begin() + std::ptrdiff_t(4 * std::size_t(c.to)), 4, q.to.begin());
+      if (q.shape == Shape::Capsule || q.shape == Shape::Plane) std::copy_n(marks.begin() + std::ptrdiff_t(4 * std::size_t(c.to)), 4, q.to.begin());
       q.flat = c.flat;
       if (q.shape == Shape::Picture) {
         q.from = {0, 0, q.from[2], 0};  // its place is its own
@@ -514,15 +535,42 @@ struct Maker {
       q.from = l.from, q.to = l.to, q.cut = l.cut, q.rim_from = l.rim_from, q.rim_to = l.rim_to, q.grain = l.grain;
       q.lamp = l.lamp;
       q.at = l.at, q.softness = l.softness, q.gain = l.gain, q.reach = l.reach;
+      q.on_base = l.on_base, q.factor = l.factor, q.sheen = l.sheen;
+      q.shadowed = l.shadowed;
+      if (q.on_base) finite_or_refuse(i, {q.factor[0], q.factor[1], q.factor[2], q.sheen}, "a light's colour");
       out->lights.push_back(std::move(q));
+    }
+    out->shadow_reach = f.shadow_reach, out->shadow_softness = f.shadow_softness, out->shadow_lift = f.shadow_lift;
+    out->shadow_spread = f.shadow_spread, out->torn = f.torn;
+    for (const auto& c : f.casters) {
+      Paint::Form::Caster q;
+      q.place = c.place, q.rise = c.rise, q.alpha = c.alpha;
+      for (const auto& o : *c.pieces) {
+        if (o.shape != S::FormShape::Capsule || !o.there(c.marks->points)) continue;
+        auto& to = q.capsules.emplace_back();
+        std::copy_n(c.marks->points.begin() + std::ptrdiff_t(4 * std::size_t(o.from)), 4, to.from.begin());
+        std::copy_n(c.marks->points.begin() + std::ptrdiff_t(4 * std::size_t(o.to)), 4, to.to.begin());
+        to.flat = o.flat;
+      }
+      if (!q.capsules.empty()) out->casters.push_back(std::move(q));
     }
     if (!f.strokes.is_zero()) {
       out->stroke_reach = f.stroke_reach, out->stroke_share = f.stroke_share;
-      if (p.net && f.stroke_share != 0)
+      if (p.net && (f.stroke_share != 0 || f.torn != 0))
         for (const Net::Triangle& t : p.net->triangles)
           if (cross(t.rest[1] - t.rest[0], t.rest[2] - t.rest[0]) == 0) refuse(i, "strokes on a net with a triangle that had no area at rest");
       p.wrap = {spread_of(f.strokes_u), spread_of(f.strokes_v)};
       with_image(i, p, f.strokes, f.strokes_place);
+    }
+    if (f.base) {
+      finite_or_refuse(i, {f.shade[0], f.shade[1], f.shade[2], f.shade_sheen}, "a shade");
+      out->shade = f.shade, out->shade_sheen = f.shade_sheen;
+      auto under = *f.base;
+      if (f.base_at_rest) under.net = used.net, under.corners = used.corners;
+      auto made = paint(i, under, own, {1, 0, 0, 1, 0, 0});
+      if (!made) made.emplace();  // it is seen edge on, or is no paint: the lights have nothing to lie on
+      made->bright = 1;  // which the whole has
+      p.base = std::make_shared<const Paint>(std::move(*made));
     }
     p.form = std::move(out);
     return p;
@@ -575,10 +623,11 @@ struct Maker {
       case Kind::Radial: break;
       case Kind::Form:
         if (!lies()) return std::nullopt;
-        return formed(i, *used, std::move(p));
+        return formed(i, *used, std::move(p), own);
       case Kind::Field:
         if (!lies()) return std::nullopt;
         return fielded(i, *used, std::move(p));
+      case Kind::Shader: refuse(i, "a paint by a shader of the package");
     }
     p.kind = used->kind == Kind::Linear ? Paint::Kind::Linear : Paint::Kind::Radial;
     p.spread = spread_of(used->spread);
@@ -858,7 +907,7 @@ struct Maker {
   std::optional<Paint> blurred(std::uint32_t i, const eval::EvaluatedPaint& used, S::PropertyId own, const Affine& m) {
     if (of == Of::Card) refuse(i, "a blurred picture on a card");
     finite_or_refuse(i, {used.sigma[0], used.sigma[1], used.alpha}, "a blur");
-    if (!(used.sigma[0] > 0 && used.sigma[1] > 0)) refuse(i, "painted with a picture that is blurred along one axis or none");
+    if (!(used.sigma[0] >= 0 && used.sigma[1] >= 0 && used.sigma[0] + used.sigma[1] > 0)) refuse(i, "painted with a picture that is blurred by less than nothing, or by nothing");
     if (used.interpolation == S::Interpolation::OkLab) refuse(i, "a blur in OKLab");
     const auto back = inverse(times(m, used.place));
     if (!back) return std::nullopt;
@@ -969,19 +1018,24 @@ struct Maker {
       d.clips.insert(d.clips.end(), clips.begin(), clips.end());
       d.paint.to_gradient = times(d.paint.to_gradient, *back);
       d.to_edge = times(d.to_edge, *back);
-      d.paint.pointwise = d.paint.image != nullptr;  // a picture of a drawing is a function of the point
+      d.paint.pointwise = d.paint.image != nullptr || d.paint.base != nullptr;  // a picture of a drawing is a function of the point
       out.draws.push_back(std::move(d));
     }
   }
 
   // Whether in the source of an inverse picture the paint counts as opaque, and not as it shows; and the paint so.
-  static bool opaque_there(const std::optional<eval::EvaluatedPaint>* used) {
+  static bool opaque_there(const std::optional<eval::EvaluatedPaint>* used) { return !used || !*used || opaque_there(**used); }
+  static bool opaque_there(const eval::EvaluatedPaint& used) {
     using Kind = eval::EvaluatedPaint::Kind;
-    if (!used || !*used) return true;
-    const Kind kind = (*used)->kind;
-    return kind == Kind::Solid || kind == Kind::Linear || kind == Kind::Radial || kind == Kind::Image || (kind == Kind::Form && (*used)->color[3] > 0);
+    if (used.kind == Kind::Form) return used.color[3] > 0 && (!used.form->base || opaque_there(*used.form->base));  // by what its lights lie on
+    return used.kind == Kind::Solid || used.kind == Kind::Linear || used.kind == Kind::Radial || used.kind == Kind::Image;
   }
   static void make_opaque(Paint& p) {
+    if (p.base) {
+      Paint under = *p.base;
+      make_opaque(under);
+      p.base = std::make_shared<const Paint>(std::move(under));
+    }
     if (p.color[3] > 0) p.color[3] = 1;
     double least = 1, most = 0;
     for (const Paint::Stop& s : p.stops) least = std::min(least, std::clamp(s.color[3], 0.0, 1.0)), most = std::max(most, std::clamp(s.color[3], 0.0, 1.0));
@@ -1064,7 +1118,6 @@ struct Maker {
         out.draws.back().edge = e;
       }
     }
-    if (stroke > 0 && width > 0 && varies(i)) refuse(i, "a line whose width varies along it");
     if (stroke > 0 && width > 0)
       add(stroke_region(i, runs, m, width), n.paints ? &n.paints->stroke : nullptr, S::PropertyId::StrokeColor, stroke);
   }
@@ -1114,7 +1167,7 @@ struct Maker {
   // A node that is painted beside another is in the pictures that hold that one's place. Of the nodes above itself that
   // don't, it keeps what fades their pictures, for what it draws as one, but nothing twice.
   void visitor(std::uint32_t i, std::uint32_t group, const std::vector<std::uint32_t>& clips) {
-    if (!scene.nodes[i].visible) return;
+    if (!scene.nodes[i].visible) return hidden(i);
     const auto in = [](const std::vector<std::uint32_t>& all, std::uint32_t k) { return std::find(all.begin(), all.end(), k) != all.end(); };
     std::vector<std::uint32_t> opacities, layers_over;
     double left = 1;
@@ -1139,7 +1192,7 @@ struct Maker {
     const std::size_t f = faded.size(), l = layered.size();
     if (own || left != 1) {
       left = std::clamp(left, 0.0, 1.0);
-      if (!(left > 0)) return;
+      if (!(left > 0)) return hidden(i);
       Group g;
       g.parent = group;
       g.node = i;
@@ -1154,6 +1207,23 @@ struct Maker {
     layered.resize(l);
   }
 
+  // What doesn't show has its place in paint order, which counts of a ground.
+  void hidden(std::uint32_t i) {
+    if (node(i).world() && node(i).world()->size() > 0 && property(i, S::PropertyId::WorldChoice) != 0) return order.push_back(i);
+    std::vector<std::uint32_t> content;
+    for (std::uint32_t k : children[i])
+      if (node(k).part() == S::Part::Content && !away.contains(k)) content.push_back(k);
+    sort(content);
+    const auto with = [&](auto&& self, std::uint32_t k) -> void {
+      const auto it = beside.find(k);
+      if (it != beside.end())
+        for (std::uint32_t q : it->second[0]) self(self, q);
+      hidden(k);
+      if (it != beside.end())
+        for (std::uint32_t q : it->second[1]) self(self, q);
+    };
+    for (std::uint32_t k : content) with(with, k);
+  }
   void subtree(std::uint32_t i, std::uint32_t group, std::vector<std::uint32_t> clips) {
     const std::size_t f = faded.size(), l = layered.size(), depth = inside.size();
     inside.push_back(i);
@@ -1165,7 +1235,7 @@ struct Maker {
   void shown(std::uint32_t i, std::uint32_t group, std::vector<std::uint32_t> clips) {
     const eval::EvaluatedNode& n = scene.nodes[i];
     const S::Node& s = node(i);
-    if (!n.visible) return;
+    if (!n.visible) return hidden(i);
     if (of != Of::Soft && !(of == Of::Layer && i == card) && s.world() && s.world()->size() > 0 && property(i, S::PropertyId::WorldChoice) != 0) {
       if (layers == nullptr) refuse(i, "stands before the camera in a way of its own, in a frame with 3D or on a card");
       const auto way = layers->way(i);
@@ -1174,10 +1244,39 @@ struct Maker {
       if (way == standing::Layers::Way::World) {
         if (group != 0 || !clips.empty()) refuse(i, "in the world, in a group that shows as one or under a clip");
         in_world.push_back(i);
+        order.push_back(i);
         return;
       }
-      if (way == standing::Layers::Way::Flat) apart.emplace(i, layers->seen(i, scene).value());
+      if (way == standing::Layers::Way::Flat) {
+        const standing::Seen seen = layers->seen(i, scene).value();
+        if (seen.beyond) return through(i, seen, group, std::move(clips));
+        apart.emplace(i, seen);
+      }
     }
+    content(i, group, std::move(clips));
+  }
+  // One that was seen on a plane: drawn as it was laid out, and laid from there by nine numbers.
+  void through(std::uint32_t i, const standing::Seen& seen, std::uint32_t group, std::vector<std::uint32_t> clips) {
+    const auto nine = [](const Affine& m) { return Nine{m[0], m[2], m[4], m[1], m[3], m[5], 0, 0, 1}; };
+    const auto units = inverse(frame);
+    const Nine to = reference::product(reference::product(nine(times(frame, seen.map)), *seen.beyond), nine(units.value()));
+    for (double v : to)
+      if (!std::isfinite(v)) refuse(i, "a place before the camera that is not finite");
+    const auto back = reference::inverse(to);
+    if (!back) return hidden(i);  // from its edge
+    const int tilt = int(out.tilts.size());
+    const std::size_t regions = out.regions.size(), draws = out.draws.size();
+    const double times_before = std::exchange(out.traced_times, 0);
+    out.tilts.push_back(to);
+    apart.emplace(i, standing::Seen{{1, 0, 0, 1, 0, 0}, seen.stroke, 0});
+    content(i, group, std::move(clips));
+    for (std::size_t k = regions; k < out.regions.size(); ++k) out.regions[k].tilt = tilt;
+    for (std::size_t k = draws; k < out.draws.size(); ++k) out.draws[k].tilt = tilt;
+    out.traced_times = std::max(times_before, out.traced_times * largest(*back, out.width, out.height));
+  }
+  void content(std::uint32_t i, std::uint32_t group, std::vector<std::uint32_t> clips) {
+    const eval::EvaluatedNode& n = scene.nodes[i];
+    const S::Node& s = node(i);
     switch (s.kind_type()) {
       case S::NodeKind::Group:
       case S::NodeKind::Path2D:
@@ -1208,7 +1307,8 @@ struct Maker {
       case S::NodeKind::EdgePlace:
       case S::NodeKind::Shader:
       case S::NodeKind::ShaderValue:
-      case S::NodeKind::Table: return;
+      case S::NodeKind::Table:
+      case S::NodeKind::FrameFinish: return;
       case S::NodeKind::Surface:
       case S::NodeKind::Copies:  // of surfaces
         if (of == Of::Soft || ((of == Of::Flat || of == Of::Layer) && n.opacity > 0)) refuse(i, "a surface: 3D");
@@ -1249,7 +1349,7 @@ struct Maker {
       if (g.blend == Blend::Atop && group == 0 && (of == Of::Flat || of == Of::Screen)) g.blend = Blend::Normal;
       if (fades(i)) g.opacity = std::clamp(g.opacity, 0.0, 1.0) * std::clamp(opacity_of(i), 0.0, 1.0);
       finite_or_refuse(i, {g.opacity}, "a group's opacity");
-      if (!(g.opacity > 0)) return;
+      if (!(g.opacity > 0)) return hidden(i);
       if (fades(i))
         for (std::uint32_t k : fading(i)) faded.push_back(k);
       layered.push_back(i);
@@ -1310,6 +1410,7 @@ struct Maker {
   void make(int width, int height) {
     begin();
     size(width, height);
+    if (of == Of::Flat && c.finish() < c.nodes()->size()) refuse(c.finish(), "a finish on the whole frame");  // before 3D it is laid by whoever draws that
     if (c.effects())
       for (std::uint32_t k : *c.effects())
         if (property(k, S::PropertyId::Visible) != 0) refuse(k, "an effect on the whole frame, by a shader of the package's own");
@@ -1328,15 +1429,19 @@ struct Maker {
         for (int q = 0; q < s.degree; ++q) take(s.p[std::size_t(q)]);
     }
     // A miter reaches limit / 2 widths from its corner, a square cap's corner 0.71.
-    const double grow = r.stroke ? r.half_width * std::max(1.5, r.join == Join::Miter ? r.miter_limit : 0) : 0;
+    double widest = 1;
+    for (const Contour& k : r.contours)
+      for (double w : k.widths) widest = std::max(widest, w);
+    const double grow = r.stroke ? r.half_width * widest * std::max(1.5, r.join == Join::Miter ? r.miter_limit : 0) : 0;
     return {b[0] - grow, b[1] - grow, b[2] + grow, b[3] + grow};
   }
 
   // The card of node i, or nothing where it shows nothing.
-  std::optional<Card> make_card(std::uint32_t i, double pixels_per_unit) {
+  std::optional<Card> make_card(std::uint32_t i, double pixels_per_unit, bool above_white) {
     if (!scene.nodes[i].visible) return std::nullopt;
     of = Of::Card;
     card = i;
+    out.above_white = above_white && !lit(i);
     unit = pixels_per_unit;
     frame = {unit, 0, 0, -unit, 0, 0};
     begin();
@@ -1406,9 +1511,10 @@ Picture picture_of(const ir::Container& package, const eval::SceneEvaluator& eva
 }
 
 Picture screen_picture(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,
-                       int width, int height) {
+                       int width, int height, bool above_white) {
   Maker m = maker(package, evaluator, scene);
   m.of = Of::Screen;
+  m.out.above_white = above_white;
   m.make(width, height);
   return std::move(m.out);
 }
@@ -1453,7 +1559,7 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
 
   std::vector<standing::Place> places;                  // of the upright ones
   std::vector<WorldLayer> upright, leaning;
-  std::vector<std::optional<std::uint32_t>> stand, lie;  // the nodes on whose planes they do
+  std::vector<std::optional<std::uint32_t>> stand, lie;  // the node on whose plane they do, and that on which they do
   const auto nine = [](const Affine& m) { return Nine{m[0], m[2], m[4], m[1], m[3], m[5], 0, 0, 1}; };
   const auto lens = [&](double unit) {
     const auto l = layers.lens(middle);
@@ -1475,8 +1581,12 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
     }
     return large;
   };
-  for (std::size_t painted = 0; painted < flat_ones.in_world.size(); ++painted) {
-    const std::uint32_t i = flat_ones.in_world[painted];
+  const auto painted_at = [&](std::uint32_t i) {
+    const auto at = std::find(flat_ones.order.begin(), flat_ones.order.end(), i);
+    if (at == flat_ones.order.end()) flat_ones.refuse(i, "a ground in a group that doesn't show at all");
+    return std::size_t(at - flat_ones.order.begin());
+  };
+  for (const std::uint32_t i : flat_ones.in_world) {
     const bool leans = layers.on_plane(i);
     const auto ground = layers.ground(i);
     const auto seen = leans ? std::optional(standing::Seen{}) : layers.seen(i, middle);
@@ -1484,7 +1594,7 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
     const eval::EvaluatedNode& n = middle.nodes[i];
     WorldLayer l;
     l.node = i;
-    l.painted = painted;
+    l.painted = painted_at(i);
     l.opacity = std::clamp(n.opacity, 0.0, 1.0) * std::clamp(n[S::PropertyId::LayerOpacity][0], 0.0, 1.0) * fade;
     l.brightness = n.brightness;
     if (std::isnan(l.opacity) || !std::isfinite(l.brightness)) flat_ones.refuse(i, "an opacity or a brightness that is not finite");
@@ -1554,7 +1664,7 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
     lies_on_them.traced.insert(lies_on_them.traced.end(), m.out.traced.begin(), m.out.traced.end());
     lies_on_them.traced_times = std::max(lies_on_them.traced_times, large * m.out.traced_times);
     l.picture = std::make_shared<const Picture>(std::move(m.out));
-    (leans ? lie : stand).push_back(ground == i ? std::nullopt : ground);
+    (leans ? lie : stand).push_back(leans ? layers.lies_on(i) : ground);
     if (!leans) places.push_back(layers.place(i, seen->z, middle));
     (leans ? leaning : upright).push_back(std::move(l));
   }
@@ -1574,7 +1684,8 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
       bare.plane = lens(unit);
       for (std::size_t n = 0; n < 3; ++n)
         bare.plane->seen[n] = product(nine(flat_ones.frame), layers.plane_seen(bare.node, layers.smeared(bare.node) ? scenes[n] : middle));
-      bare.painted = all[k].painted;
+      bare.painted = painted_at(bare.node);
+      grounds.push_back(layers.lies_on(bare.node));
       all.push_back(std::move(bare));
     }
     all[k].ground = g;
@@ -1584,12 +1695,12 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
 }
 
 std::vector<Card> cards(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,
-                        double pixels_per_unit) {
+                        double pixels_per_unit, bool above_white) {
   std::vector<Card> out;
   const auto& nodes = *package.package()->composition()->nodes();
   for (std::uint32_t i = 0; i < nodes.size(); ++i)
     if (nodes.Get(i)->embedding() == S::Embedding::PlanarInWorld)
-      if (auto made = maker(package, evaluator, scene).make_card(i, pixels_per_unit)) out.push_back(std::move(*made));
+      if (auto made = maker(package, evaluator, scene).make_card(i, pixels_per_unit, above_white)) out.push_back(std::move(*made));
   return out;
 }
 

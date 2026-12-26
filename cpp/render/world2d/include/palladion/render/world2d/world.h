@@ -24,6 +24,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/coverage2d/drawn_layers.h"
 #include "palladion/render/coverage2d/layer_view.h"
+#include "palladion/render/world2d/planes.h"
 #include "palladion/render/world2d/world_layout.h"
 
 namespace palladion::render::world2d {
@@ -88,13 +89,18 @@ struct FrameWorld {
   std::vector<Copy> copies;           // that are read, once each
   std::shared_ptr<const coverage2d::DrawnLayers> drawn;  // the pictures drawn for the frame; null: none is
   std::vector<std::shared_ptr<const scene::PictureContent>> contents;  // of all kept pictures, those in `drawn` too, once each
+  FramePlanes planes;           // of the layers on planes, whose records are the table's words from here on
+  std::uint32_t planes_at = 0;
   double screens = 0;  // how often the layers cover the frame, as an estimate of the work
   const Copy* copy(const CopyName&) const;
 };
 
+/// Whether a frame's layers in the world, on planes or not, are all that it has in space.
+bool world_alone(const scene::FrameDescription& frame);
 /// A function of the description, its size and the package alone; null: no layer is in the world. It throws
 /// std::invalid_argument for what can't be shown. `cells`: of the kept pictures, for their boxes. `afresh`: contents that are
 /// drawn for the frame all the same.
 std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
-                                              const std::shared_ptr<LayerCells>& cells, std::span<const ir::Hash> afresh = {});
+                                              const std::shared_ptr<LayerCells>& cells, std::span<const ir::Hash> afresh = {},
+                                              coverage2d::bin::PathStore* paths = nullptr, coverage2d::SoftStore* soft = nullptr);
 }  // namespace palladion::render::world2d

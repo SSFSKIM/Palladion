@@ -1,0 +1,198 @@
+// What polished things mirror of those about them, through the frame loop: where a mirror shows a thing stands the picture of
+// that thing drawn there; with nothing in the way nothing changes; few rays come out as many do; and a frame is the same
+// bytes whoever draws it.
+#include <algorithm>
+#include <cmath>
+
+#include "frames.h"
+#include "palladion/gpu/testkit.h"
+#include "scene_build.h"
+#include "surfaces_here.h"
+
+namespace palladion::render::sky::test {
+namespace {
+namespace tk = gpu::testkit;
+using eval::test::constant;
+using P = schema::PropertyId;
+namespace S = schema;
+using V = std::array<double, 3>;
+
+#define PLD_MIRROR_OPEN(dev)                        \
+  gpu::DeviceOptions dev##Options = tk::options();  \
+  dev##Options.rays = true;                         \
+  PLD_GPU_OPEN(dev, dev##Options);                  \
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts()); \
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone"; \
+  if (const auto why = view3d::test::surfaces_refusal(*dev); !why.empty()) GTEST_SKIP() << why;
+
+/// A floor, which the camera, along -z, sees from above; and what stands about it.
+struct Room : eval::test::Package {
+  static constexpr double kFloor = -.6;
+  std::uint32_t block(V at, V half, V color, double metal, double rough, V glow = {}) {
+    std::vector<double> p;
+    for (int k = 0; k < 8; ++k)
+      for (int a = 0; a < 3; ++a) p.push_back((k >> a & 1) ? 1 : -1);
+    const std::vector<std::uint32_t> t{0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5};
+    S::MeshResourceT m;
+    m.data = std::make_unique<S::ResourceRef>(ref(eval::test::mesh_data(p, t)));
+    S::SurfaceT s;
+    s.source.Set(std::move(m));
+    s.double_sided = true;
+    S::NodeKindUnion k;
+    k.Set(std::move(s));
+    const auto n = add(std::move(k), 0, "Mesh", S::Embedding::Inherit, S::RadiometricDomain::SceneReferred);
+    base(n, P::Translation, constant({at[0], at[1], at[2]})), base(n, P::Scale, constant({half[0], half[1], half[2]}));
+    base(n, P::BaseColor, constant({color[0], color[1], color[2]})), base(n, P::Metalness, constant({metal})), base(n, P::Roughness, constant({rough}));
+    if (glow != V{}) base(n, P::Emission, constant({glow[0], glow[1], glow[2]}));
+    return n;
+  }
+  std::uint32_t floor(double rough) { return block({0, kFloor - .5, 0}, {6, .5, 6}, {1, 1, 1}, 1, rough); }
+  Room() {
+    const auto eye = camera();
+    base(eye, P::Translation, constant({0, .4, 6})), base(eye, P::ExposureEv100, constant({0}));
+    const auto sky = light(0, S::LightKind::Sky), fill = light(0, S::LightKind::Fill);
+    base(sky, P::LightColor, constant({.4, .6, 1})), base(sky, P::HorizonColor, constant({.4, .5, .6})), base(sky, P::GroundColor, constant({.3, .3, .3}));
+    base(sky, P::Illuminance, constant({.6})), base(fill, P::Illuminance, constant({.2}));
+  }
+  std::shared_ptr<const scene::OpenedScene> open() {
+    if (!t().root) t().root = frames(16);
+    const auto built = eval::test::build(*this);
+    EXPECT_TRUE(built);
+    ir::Diagnostics d;
+    auto o = built ? scene::OpenedScene::open(built->file, d) : nullptr;
+    EXPECT_TRUE(o) << eval::test::messages(d);
+    return o;
+  }
+};
+constexpr V kGlow{.6, .12, .06};
+using Picture = std::vector<std::uint8_t>;
+constexpr std::uint32_t kWide = 320, kHigh = 180;
+Picture picture(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& scene, const std::string& mirror = {}) {
+  Picture out;
+  FramesAsk ask{.width = kWide, .height = kHigh, .deliver = [&](std::uint32_t, std::span<const std::uint8_t> b) { out.assign(b.begin(), b.end()); }};
+  ask.mirror = mirror;
+  const FramesMade made = make_frames(d, std::make_shared<source::SceneWorkers>(scene), {0}, ask);
+  EXPECT_EQ(made.failure, "");
+  const auto errors = d.errors(0).incidents;
+  for (std::size_t k = 0; k < std::min<std::size_t>(errors.size(), 3); ++k) std::printf("[mirror] %s\n", errors[k].text.c_str());
+  return out;
+}
+const std::string kMany = mirror_group(kMirrorQualities[3]);
+
+TEST(MirrorGpu, AMirrorShowsAThingAsItStandsBehindIt) {
+  PLD_MIRROR_OPEN(dev);
+  Room room, behind;
+  room.floor(.02), room.block({-.8, -.1, 0}, {.6, .3, .3}, {0, 0, 0}, 0, 1, kGlow);
+  behind.block({-.8, 2 * Room::kFloor + .1, 0}, {.6, .3, .3}, {0, 0, 0}, 0, 1, kGlow);
+  const auto shown = room.open(), there = behind.open();
+  ASSERT_TRUE(shown && there);
+  const Picture got = picture(*dev, shown), want = picture(*dev, there);
+  ASSERT_EQ(got.size(), std::size_t(kWide) * kHigh * 4);
+  ASSERT_EQ(want.size(), got.size());
+  const auto red = [&](std::size_t x, std::size_t y) { const auto* p = &want[4 * (y * kWide + x)]; return p[0] > p[2] + 60; };
+  std::uint32_t pixels = 0;
+  int worst = 0;
+  double all = 0;
+  for (std::size_t y = 2; y + 2 < kHigh; ++y)
+    for (std::size_t x = 2; x + 2 < kWide; ++x) {
+      bool inside = true;
+      for (int j = -2; j <= 2; ++j)
+        for (int i = -2; i <= 2; ++i) inside = inside && red(x + std::size_t(i), y + std::size_t(j));
+      if (!inside) continue;
+      ++pixels;
+      for (std::size_t c = 0; c < 3; ++c) {
+        const int off = std::abs(int(got[4 * (y * kWide + x) + c]) - int(want[4 * (y * kWide + x) + c]));
+        worst = std::max(worst, off), all += off / 3.;
+      }
+    }
+  std::printf("[mirror] %u pixels of the thing, %.2f codes apart, %d at worst\n", pixels, all / pixels, worst);
+  EXPECT_GT(pixels, 300u);
+  EXPECT_LE(all / pixels, 1.5);
+  EXPECT_LE(worst, 25) << "a ray far out on the lobe passes the thing now and then";
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+TEST(MirrorGpu, WithNothingInTheWayTheRaysChangeNothing) {
+  PLD_MIRROR_OPEN(dev);
+  Room room;
+  room.floor(.2);
+  const auto scene = room.open();
+  ASSERT_TRUE(scene);
+  const Picture few = picture(*dev, scene);
+  EXPECT_FALSE(few.empty());
+  EXPECT_EQ(few, picture(*dev, scene, kMany));
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A dull mirror of a bright thing and a dark one, on which a lamp's shadow lies.
+TEST(MirrorGpu, FewRaysShowWhatManyDo) {
+  PLD_MIRROR_OPEN(dev);
+  Room room;
+  room.floor(.3), room.block({-1, .1, 0}, {.5, .4, .4}, {0, 0, 0}, 0, 1, kGlow), room.block({1, .1, .5}, {.4, .6, .4}, {.1, .3, .6}, 0, .3), room.block({0, .4, -2}, {.3, .9, .3}, {.9, .7, .3}, 1, .2);
+  room.base(room.light(), P::Illuminance, constant({1}));
+  const auto scene = room.open();
+  ASSERT_TRUE(scene);
+  const Picture many = picture(*dev, scene, kMany);
+  ASSERT_FALSE(many.empty());
+  // Grain that is as fine as a pixel, and what is left of it over 8 x 8, where it would be a patch.
+  const auto off = [&](const Picture& p) {
+    double fine = 0, patch = 0, worst = 0;
+    std::size_t at_x = 0, at_y = 0;
+    std::uint32_t blocks = 0;
+    for (std::size_t y = 0; y + 8 <= kHigh; y += 8)
+      for (std::size_t x = 0; x + 8 <= kWide; x += 8) {
+        double sum[3]{};
+        for (std::size_t j = 0; j < 8; ++j)
+          for (std::size_t i = 0; i < 8; ++i)
+            for (std::size_t c = 0; c < 3; ++c) {
+              const std::size_t at = 4 * ((y + j) * kWide + x + i) + c;
+              const double e = double(p[at]) - many[at];
+              sum[c] += e, fine += e * e;
+            }
+        for (const double s : sum) {
+          patch += s * s / 4096;
+          if (std::abs(s) / 64 > worst) worst = std::abs(s) / 64, at_x = x, at_y = y;
+        }
+        ++blocks;
+      }
+    return std::array{std::sqrt(fine / (192. * blocks)), std::sqrt(patch / (3. * blocks)), worst, double(at_x), double(at_y)};
+  };
+  for (const auto& [how, quality, fine, patch, worst] : {std::tuple{"a film's", 0, 1.3, .8, 10.}, {"a still picture's", 1, 1.3, .8, 10.}, {"a quick look's", 2, 1.5, 1., 12.}}) {
+    const auto [f, p, w, x, y] = off(picture(*dev, scene, mirror_group(kMirrorQualities[quality])));
+    std::printf("[mirror] %-18s %.2f codes by the pixel, %.2f by 8 x 8, %.2f at worst at %.0f, %.0f\n", how, f, p, w, x, y);
+    EXPECT_LE(f, fine) << how;
+    EXPECT_LE(p, patch) << how;
+    EXPECT_LE(w, worst) << how;
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+TEST(MirrorGpu, TheSameBytesWhoeverDraws) {
+  PLD_MIRROR_OPEN(dev);
+  Room room;
+  room.floor(.25);
+  const auto mover = room.block({-1.2, .1, 0}, {.6, .5, .5}, {.7, .2, .1}, 0, .4), pane = room.block({1, .2, 1}, {.5, .6, .1}, {.3, .5, .8}, 0, .3);
+  room.base(pane, P::Opacity, constant({.5}));
+  const auto slide = room.frames(16);
+  room.t().root = slide;
+  room.tween(mover, P::Translation, slide, constant({-1.2, .1, 0}), constant({.4, .3, 1}));
+  const auto scene = room.open();
+  ASSERT_TRUE(scene);
+  auto workers = std::make_shared<source::SceneWorkers>(scene);
+  for (const bool film : {false, true}) {
+    FramesAsk ask{.width = 320, .height = 180, .steps = film ? 8u : 1u, .film = film};
+    const std::vector<std::int64_t> frames{0, 1, 2, 3, 4, 5, 6, 7}, back(frames.rbegin(), frames.rend());
+    const FramesMade all = make_frames(*dev, workers, frames, ask);
+    ASSERT_EQ(all.failure, "");
+    EXPECT_NE(all.bytes[0], all.bytes[7]);
+    ask.workers = 1, ask.window = 1;
+    const FramesMade turned = make_frames(*dev, workers, back, ask), one = make_frames(*dev, workers, {5}, ask);
+    ASSERT_EQ(turned.failure + one.failure, "");
+    for (std::size_t k = 0; k < frames.size(); ++k) EXPECT_EQ(turned.bytes[7 - k], all.bytes[k]) << k << (film ? " of a film" : "");
+    EXPECT_EQ(one.bytes[0], all.bytes[5]);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+}  // namespace
+}  // namespace palladion::render::sky::test

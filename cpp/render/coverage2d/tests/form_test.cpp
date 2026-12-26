@@ -313,6 +313,166 @@ FormUse shaded(std::vector<FormPiece> pieces, std::array<double, 3> lamp, bool f
   return f;
 }
 
+// Trace rays through the drawing to a floor (or turned wall), then from there to the lamp.
+TEST(Form, PlanesMeetRaysFromTheEye) {
+  for (const bool floor : {false, true})
+    for (const bool ortho : {false, true})
+      for (const bool far : {false, true}) {
+        const std::array<double, 3> n = floor ? (ortho ? std::array{0., .8, .6} : std::array{0., 1., 0.}) : std::array{.6, 0., .8};
+        const double r = floor ? -20 : -38;
+        const auto lamp = far ? std::array{0., .6, -.8} : std::array{88., 156., -60.};
+        FormUse f;
+        f.form = scene::make_form(0, {{.shape = Shape::Plane, .from = {n[0], n[1], n[2], r}, .to = {80, 100, ortho ? 0. : .005, 0}}});
+        f.lights = {shows_q(lamp, far)};
+        f.lights[0].reach = 140;
+        const auto shot = shoot(lit(f));
+        double most = 0;
+        for (int y = 2; y < H; y += 3)
+          for (int x = 2; x < W; x += 3) {
+            std::array<double, 3> p{x + .5, y + .5, 0}, ray{ortho ? 0. : p[0] - 80, ortho ? 0. : p[1] - 100, -200};
+            const double along = -(dot(p, n) + r) / std::min(dot(n, ray), -.001);
+            auto v = lamp;
+            if (!far)
+              for (size_t i = 0; i < 3; ++i) v[i] -= p[i] + along * ray[i];
+            const double value = far ? dot(n, v) : dot(n, v) / std::sqrt(dot(v, v)), fall = far ? 1 : 1 / (1 + dot(v, v) / (140 * 140));
+            most = std::max(most, std::fabs(red(shot, x, y) - .5 * (1 + value) * fall));
+          }
+        EXPECT_LT(most, .004) << floor << ortho << far;
+      }
+}
+
+scene::FormCaster pane(double high, bool tinted = true) {
+  scene::Draw2 box = bare();
+  box.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{55, 0}, {105, 0}, {105, 120}, {55, 120}}));
+  box.color = {1, .5, 0, 1};
+  auto content = scene::make_picture_content({box});
+  const auto at = [&](double s) {
+    auto pic = std::make_shared<scene::PictureUse>();
+    pic->soft = scene::make_soft_picture(content, {s, s}, schema::Interpolation::Encoded, tinted, false, !tinted).picture;
+    pic->tinted = tinted;
+    return pic;
+  };
+  scene::FormCaster c;
+  c.lamp = 0, c.shadow = tinted, c.picture = at(1), c.softer = {at(2), at(4), at(8)};
+  c.stands = std::make_shared<const std::array<double, 20>>(std::array<double, 20>{
+      0, 0, 1, -high, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, .8, 1, .04, .5});
+  return c;
+}
+
+// A pixel along the width of a narrow pane near its vanishing point sees many
+// divisions. Across it the same pixel still resolves one pane from the next.
+TEST(Form, ALongFootprintReadsAlongItsLengthOnly) {
+  const FormPiece wall{.shape = Shape::Plane, .from = {0, 0, 1, 0}};
+  auto c = pane(30);
+  auto screen = *c.stands;
+  screen[4] = 32, screen[7] = 80 - 32 * 80.5;
+  screen[17] = .5, screen[18] = 0;
+  c.stands = std::make_shared<const std::array<double, 20>>(screen);
+  std::vector<scene::Draw2> blinds;
+  for (int x = 0; x < 160; x += 8) {
+    auto box = bare();
+    const float a = float(x) - 2;
+    box.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{a, 0}, {a + 4, 0}, {a + 4, 60}, {a, 60}}));
+    blinds.push_back(box);
+  }
+  const auto content = scene::make_picture_content(blinds);
+  const auto at = [&](double s) {
+    auto pic = std::make_shared<scene::PictureUse>();
+    pic->soft = scene::make_soft_picture(content, {s, s}, schema::Interpolation::Encoded, true).picture;
+    pic->tinted = true;
+    return pic;
+  };
+  c.picture = at(.5), c.softer = {at(1), at(2), at(4), at(8)};
+  const auto shot = shoot(lit(shaded({wall}, {0, 0, 1}, true, {c})));
+  for (int x = 79; x <= 81; ++x) {
+    EXPECT_NEAR(red(shot, x, 40), .6, .025);  // .8 of the light, blocked half of the way
+    EXPECT_LT(red(shot, x, 57), .65);
+    EXPECT_GT(red(shot, x, 62), .95);
+  }
+  // The authored softness may end well before the width of a minified pixel.
+  c.softer.clear();
+  screen[4] = screen[9] = 16;
+  screen[11] = 32 - 16 * 60.5;
+  for (int shift = 0; shift < 8; ++shift) {
+    screen[7] = 80 - 16 * 80.5 + shift;
+    c.stands = std::make_shared<const std::array<double, 20>>(screen);
+    const auto far = shoot(lit(shaded({wall}, {0, 0, 1}, true, {c})));
+    EXPECT_NEAR(red(far, 80, 60), .6, .025) << shift;
+  }
+}
+
+TEST(Form, TheSheetAndItsLimbsDarkenOnceAndGlassHasItsOwnColour) {
+  const FormPiece wall{.shape = Shape::Plane, .from = {0, 0, 1, 0}, .to = {}};
+  const auto ball = capsule({80, 60, 30, 10}, {80, 60, 30, 10});
+  auto f = shaded({wall}, {0, 0, 1}, true, {{scene::make_form(0, {ball})}, pane(30)});
+  f.lights[0].shadowed = .5;
+  EXPECT_NEAR(red(shoot(lit(f)), 80, 60), .5, .003);
+  f.casters = {pane(30, false)};
+  const auto glass = shoot(lit(f))[size_t(60 * W + 80)];
+  for (size_t i = 0; i < 3; ++i) EXPECT_NEAR(glass[i], .6 - .2 * double(i), .004);
+  f.lights[0].far = false, f.lights[0].lamp = {80, 60, 20};
+  EXPECT_NEAR(red(shoot(lit(f)), 80, 60), 1, .003);  // beyond the lamp
+  // The sheet still exists beyond its drawing's eye. There is no aperture there.
+  auto c = pane(30);
+  auto screen = *c.stands;
+  screen[14] = -.1;
+  c.stands = std::make_shared<const std::array<double, 20>>(screen);
+  c.shadow = false, c.inverse = true;
+  f.casters = {c}, f.lights[0].lamp[2] = 40;
+  EXPECT_NEAR(red(shoot(lit(f)), 80, 60), .2, .003);
+}
+
+TEST(Form, AShadowFollowsTheGroundUnderAnOverheadLamp) {
+  const FormPiece floor{.shape = Shape::Plane, .from = {0, 1, 0, -20}, .to = {80, 100, .005, 0}};
+  const auto ball = capsule({125, 80, -200, 14}, {125, 80, -200, 14});
+  auto f = shaded({floor}, {0, 1, 0}, true, {{scene::make_form(0, {ball})}});
+  f.shadow_softness = 4;
+  const auto shot = shoot(lit(f));
+  double most = 0, dark = 0;
+  for (int y = 0; y < 100; ++y)
+    for (int x = 0; x < W; ++x) {
+      const double s = 80 / (99.5 - y), d = std::hypot(s * (x - 79.5) - 45, 400 - 200 * s);
+      const double takes = std::clamp(.5 + (14 - d) / 4, 0., 1.);
+      most = std::max(most, std::fabs(red(shot, x, y) - (1 - takes))), dark += takes;
+    }
+  EXPECT_LT(most, .003);
+  EXPECT_GT(dark, 10);
+}
+
+TEST(Form, SheetBetweenTheFloorAndTheLamp) {
+  const FormPiece floor{.shape = Shape::Plane, .from = {0, 1, 0, -20}, .to = {80, 100, .005, 0}};
+  for (const bool far : {true, false})
+    for (const double side : {-1., 1.}) {
+      const auto lamp = far ? std::array{.15, .6, side} : std::array{98., 124., side * 85};
+      auto f = shaded({floor}, lamp, far, {pane(0)});
+      f.lights[0].shadowed = .5;
+      const auto shot = shoot(lit(f));
+      double most = 0, dark = 0;
+      for (int y = 2; y < 52; y += 2)
+        for (int x = 8; x < W; x += 3) {
+          const double scale = 80 / (100 - y - .5);
+          const std::array<double, 3> p{80 + scale * (x + .5 - 80), 20, 200 * (1 - scale)};
+          auto v = lamp;
+          if (!far)
+            for (size_t i = 0; i < 3; ++i) v[i] -= p[i];
+          const double t = -p[2] / v[2];
+          double takes = 0;
+          if (t > 0 && (far || t < 1)) {
+            const double u = p[0] + t * v[0], w = p[1] + t * v[1], blur = std::clamp(.04 * t * std::sqrt(dot(v, v)), 1., 8.);
+            const auto at = [&](double s) {
+              const auto cdf = [&](double x) { return .5 * std::erfc(-x / (s * std::sqrt(2.))); };
+              return (cdf(105 - u) - cdf(55 - u)) * (cdf(120 - w) - cdf(-w));
+            };
+            const double a = std::exp2(std::floor(std::log2(blur)));
+            takes = .4 * std::lerp(at(a), at(a * 2), blur / a - 1);
+          }
+          most = std::max(most, std::fabs(red(shot, x, y) - (1 - takes))), dark += takes;
+        }
+      EXPECT_LT(most, .014) << far << side;
+      EXPECT_GT(dark, 2);
+    }
+}
+
 TEST(Form, ItsShadowIsThatOfThePagesFormulas) {
   std::mt19937 rng(11);
   const auto unit = [&] { return std::uniform_real_distribution<double>(0, 1)(rng); };
@@ -428,6 +588,84 @@ TEST(Form, WhatIsFlatShadesByWhatItCovers) {
   }
   EXPECT_LT(most, 4e-3);
   EXPECT_GT(dark / double(count), .05);
+}
+
+// Glass in the way of one lamp: each colour of what comes through it is less by the glass's own, between what the place is without the
+// lamp and with it; and a place that is higher than the glass is as if right under it.
+TEST(Form, GlassColoursWhatComesThrough) {
+  std::mt19937 rng(29);
+  const auto unit = [&] { return std::uniform_real_distribution<double>(0, 1)(rng); };
+  const auto cdf = [](double x) { return .5 * std::erfc(-x / std::sqrt(2)); };
+  const auto held = [](double x) { return std::clamp(x, 0., 1.); };
+  const auto light = [](double c) { return c <= .04045 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4); };
+  const auto code = [](double v) { return v <= .0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - .055; };
+  double most = 0, turned = 0;
+  size_t higher = 0;
+  for (int k = 0; k < 60; ++k) {
+    const Height ground{0, {capsule({80, 60, -100, 160}, {80, 60, -100, 160})}, {}};
+    const bool far = k % 3 == 2, linear = k % 2;
+    const std::array<double, 3> lamp = far ? std::array{unit() - .5, unit() - .5, .3 + unit()} : std::array{200 * unit() - 20, 160 * unit() - 20, 90 + 100 * unit()};
+    struct Pane {
+      std::array<double, 4> box;
+      std::array<float, 3> colour;
+    };
+    struct Glass {
+      std::vector<Pane> panes;  // beside each other
+      double sigma, x, y, rise, alpha;
+      bool over_all;
+    };
+    std::vector<Glass> all;
+    std::vector<scene::FormCaster> by;
+    for (int n = 1 + k % 2; n; --n) {
+      Glass g{{}, 1 + 3 * unit(), 40 + 80 * unit(), 30 + 60 * unit(), k % 4 ? 62 + 14 * unit() : 45 + 10 * unit(), k % 5 ? 1 : .6, k % 4 == 0 || k % 7 == 0};
+      std::vector<scene::Draw2> content;
+      double at = -40;
+      for (int m = 0; m < 3; ++m) {
+        const double wide = 15 + 15 * unit();
+        const Pane pane{{at, -30, at + wide, 30}, {float(.1 + .9 * unit()), float(.1 + .9 * unit()), float(.1 + .9 * unit())}};
+        at += wide + (m ? 6 : 0);
+        scene::Draw2 box = bare();
+        box.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{float(pane.box[0]), -30}, {float(pane.box[2]), -30}, {float(pane.box[2]), 30}, {float(pane.box[0]), 30}}));
+        box.color = {pane.colour[0], pane.colour[1], pane.colour[2], 1};
+        content.push_back(box), g.panes.push_back(pane);
+      }
+      auto shown = std::make_shared<scene::PictureUse>();
+      shown->soft = scene::make_soft_picture(scene::make_picture_content(std::move(content)), {g.sigma, g.sigma}, linear ? schema::Interpolation::Linear : schema::Interpolation::Encoded, false, false, true).picture;
+      by.push_back({nullptr, {1, 0, 0, 1, g.x, g.y}, g.rise, g.alpha, shown, false, 0, true, 0, g.over_all}), all.push_back(g);
+    }
+    auto f = shaded(ground.pieces, lamp, far, by);
+    f.lights[0].shadowed = 0, f.base = {.2, .1, .3, 1}, f.lights[0].stops = list_of({1, .8, .9, 1}, {1, .8, .9, 1});
+    const auto shot = shoot(lit(f));
+    for (int n = 0; n < 80; ++n) {
+      const int x = int(rng() % W), y = int(rng() % H);
+      const std::array<double, 3> p{x + .5, y + .5, ground(x + .5, y + .5)};
+      std::array<double, 3> v = lamp, comes{1, 1, 1};
+      if (!far)
+        for (size_t i = 0; i < 3; ++i) v[i] -= p[i];
+      for (const Glass& g : all) {
+        const double high = g.over_all ? std::max(g.rise - p[2], 0.) : g.rise - p[2];
+        higher += g.rise < p[2];
+        if (high < 0) continue;
+        const double t = high / v[2], X = p[0] + t * v[0] - g.x, Y = p[1] + t * v[1] - g.y, free = far ? 1 : held(2 - 2 * t);
+        std::array<double, 4> has{};
+        for (const Pane& q : g.panes) {
+          const double covers = (cdf((q.box[2] - X) / g.sigma) - cdf((q.box[0] - X) / g.sigma)) * (cdf((q.box[3] - Y) / g.sigma) - cdf((q.box[1] - Y) / g.sigma));
+          for (size_t i = 0; i < 3; ++i) has[i] += covers * (linear ? light(q.colour[i]) : q.colour[i]);
+          has[3] += covers;
+        }
+        for (size_t i = 0; i < 3; ++i) {
+          const double own = has[3] > 1e-9 ? has[i] / has[3] : 0;
+          comes[i] *= 1 - g.alpha * free + g.alpha * free * has[3] * (linear ? code(own) : own);
+        }
+      }
+      const std::array<double, 3> without{.2, .1, .3}, with{1, .8, .9};
+      for (size_t i = 0; i < 3; ++i) most = std::max(most, std::fabs(shot[size_t(y * W + x)][i] - (without[i] + comes[i] * (with[i] - without[i]))));
+      turned = std::max(turned, std::fabs(comes[0] - comes[1]));
+    }
+  }
+  EXPECT_LT(most, 6e-3);
+  EXPECT_GT(turned, .4);
+  EXPECT_GT(higher, 300u);
 }
 
 // Of two lamps at one place the one is shut out by blinds, and what stands before both takes of both what their shadow leaves it.

@@ -10,7 +10,8 @@ What an author says of them in numbers is held by the nodes: a colour and an opa
 under it, so each animates like any property. `tie` writes how the picture follows from those numbers:
 
 - A length is the scene's, whatever the object is scaled by, so a blur in the object's own coordinates is divided by its
-  scale. (A layer above it does scale it: that is a picture being made larger.)
+  scale, and one of an object that leans is made outside it (`_upright`). (A layer above it does scale it: that is a picture
+  being made larger.)
 - An offset is the scene's too: an object that turns, or whose layer turns, keeps its shadow on the same side. A path
   painted with a picture lies where the source lies, whatever its own translation, and its paint's `place` acts in its own
   coordinates. So its angle and scale are the offset's direction and length, and `place` moves the picture one to the right.
@@ -264,8 +265,6 @@ def _values(cast: Cast, spec, names=None) -> list:
 # -- how they follow from the numbers --------------------------------------------------------------------------------------
 def tie(h) -> None:
     """Writes how the pictures of `h` follow from its numbers and from where it stands now."""
-    from .embed import _card_above
-
     casts = h.__dict__.get("_casts")
     if not casts or h.node is None:
         return
@@ -277,10 +276,9 @@ def tie(h) -> None:
     for kind in casts:
         if casts[kind]:
             _refuse_apart(h, kind)
-    if _card_above(src) is not None:
-        raise NotImplementedError(f"{h!r} lies on a plane in the 3D world, where there is no shadow, glow or blur yet: take it "
-                                  "away, or lay the object flat on the screen")
-    size = [X.maximum(abs(src.read("scale", k)), _LEAST) for k in (0, 1)]
+    if any(casts.values()) and _is_on_a_card(src):
+        refuse_on_a_card(h, [kind for kind in casts if casts[kind]])
+    size = [measure(src, k) for k in (0, 1)]
     away = None
     for cast in _all(casts):
         first, own = cast.draws[0], cast.lengths.read("value", 0)
@@ -417,17 +415,25 @@ def gather(scene) -> None:
     from palladion.timeline.view import replace_reads
 
     root = scene.root
+    leaned, stack = {}, [root]  # the pictures of each node that leans, by the node: `_upright`
+    while stack:
+        n = stack.pop()
+        stack.extend(n.children)
+        if isinstance(n, SoftPicture) and (n.source.clips("skew") or any(is_expr(v) or v for v in n.source.base("skew"))):
+            leaned.setdefault(id(n.source), []).append(n)
     lifted, stack = {}, [root]
     while stack:
         up = stack.pop()
         stack.extend(up.children)
         at = {id(c): c for c in up.children}
-        cast: dict[int, list] = {}  # by the node it is of
+        cast: dict[int, list] = {id(c): [] for c in up.children if id(c) in leaned}  # by the node it is of
         for c in up.children:
             if c.casts is not None and isinstance(getattr(getattr(c, "fill_paint", None), "node", None), SoftPicture):
                 src = c.fill_paint.node.source
                 if id(src) in at and src.group_part in (fb.Part.Content, fb.Part.Mask):
                     cast.setdefault(id(src), []).append(c)
+            elif "fades_as_one" in vars(c):  # what lies beside a part of it fades with it (`timeline.named_order`)
+                cast.setdefault(id(c), [])
         if not cast:
             continue
         mine = {id(c) for cs in cast.values() for c in cs}
@@ -440,13 +446,16 @@ def gather(scene) -> None:
                 continue
             its = [n for n in up.children if n is c or any(n is x for x in cast[id(c)])]
             below, its = [n for n in its if n is not c and _is_atop(n)], [n for n in its if n is c or not _is_atop(n)]
+            whole = len(its) > 1 or id(c) in leaned
             for n in below:  # what they fall on is not in the group
-                _beneath(n, c, faded=len(its) > 1)
+                _beneath(n, c, faded=whole)
             out += below
-            if len(its) == 1:
+            if not whole:
                 out.append(c)
                 continue
             group = _together(c, up, its)
+            if id(c) in leaned:
+                _upright(c, leaned[id(c)])
             lifted[id(c)] = group
             out.append(group)
         up.children[:] = out
@@ -513,23 +522,29 @@ def _together(src, up, nodes: list) -> Group:
     return group
 
 
+def _upright(src, pictures: list) -> None:
+    """Has the `pictures` of `src`, which leans, be of a group that holds it alone and stands where it does: a blur is as wide as
+    it says along the two axes of what it is of, and round only where these are square."""
+    up, group = src.parent, Group(type_name="Upright")
+    group.site, group.parent, group.group_part = src.site, up, src.group_part
+    up.children[next(i for i, c in enumerate(up.children) if c is src)] = group
+    group.children[:], src.parent, src.group_part = [src], group, fb.Part.Content
+    for p in pictures:
+        p.source = group
+        p.blur_sigma = tuple(v * measure(src, k) for k, v in enumerate(p.base("blur_sigma")))
+
+
+def measure(src, k: int):
+    """How long a unit along axis `k` of what a blur is of is outside it."""
+    return X.maximum(abs(src.read("scale", k)), _LEAST)
+
+
 def _above(node) -> tuple | None:
-    """The turn and size of what `node` is drawn in, as (a, b, c, d) in columns; None where that is the scene."""
+    """How what `node` is drawn in lies in the scene, as (a, b, c, d) in columns; None where that is the scene."""
     from .membership import _is_root
 
     up = node.parent
-    if up is None or _is_root(up):
-        return None
-    top = up
-    while top.parent is not None and not _is_root(top.parent):
-        top = top.parent
-    c, s = X.cos(top.read("angle")), X.sin(top.read("angle"))
-    w, h = top.read("scale", 0), top.read("scale", 1)
-    own = (c * w, s * w, -s * h, c * h)
-    if up is top:
-        return own
-    a, b, d, e = (up.read_world(k, frame=top) for k in (0, 1, 4, 5))
-    return (own[0] * a + own[2] * b, own[1] * a + own[3] * b, own[0] * d + own[2] * e, own[1] * d + own[3] * e)
+    return None if up is None or _is_root(up) else tuple(up.read_world(k) for k in (0, 1, 4, 5))
 
 
 def _into(m: tuple | None, x, y) -> tuple:
@@ -656,11 +671,13 @@ def _refuse(h, kind: str) -> None:
     from .membership import owner_of
 
     if h.node is None:
+        if solid := next((m for m in h.get_family() if m.node is not None and m.node.KIND in _SOLID), None):
+            _refuse_solid(h, kind, solid)
         raise ValueError(f"{h!r} has no picture of its own to {'blur' if kind == 'blur' else 'give a ' + kind}: put its members "
                          f"in a `P.Layer(...)`, which has one, or say it of each member")
     if h.node.KIND in _SOLID:
         if kind != "glow" or h.node.KIND != fb.NodeKind.Surface:
-            raise NotImplementedError(f"{h!r}: a {kind} is of what is drawn in 2D")
+            _refuse_solid(h, kind, h)
         from palladion.three_d.air import refuse_glow
 
         return refuse_glow(h)
@@ -670,6 +687,35 @@ def _refuse(h, kind: str) -> None:
     if isinstance(owner_of(h), Typeset):
         raise NotImplementedError(f"{h!r} is a part of {owner_of(h)!r}, which is drawn as one: say `set_{kind}` of the whole, or "
                                   f"of a copy of the part laid over it")
+
+
+def _refuse_solid(h, kind: str, solid) -> None:
+    """`h`, a solid or a group with `solid` in it."""
+    if solid.node.KIND != fb.NodeKind.Surface:
+        raise NotImplementedError(f"{h!r}: a {kind} is of what is drawn in 2D")
+    if kind == "blur":
+        raise NotImplementedError(
+            f"{h!r}: solids have no lens yet, so none is drawn out of focus. Paint what lies behind the others soft: a card there, "
+            "`P.InWorld(P.Rectangle(width=40, height=24, stroke_width=0, fill_opacity=1, fill_color=P.RadialGradient(\"#5b7894\", "
+            "\"#1a2430\")))`, or one that wears a picture which is soft itself, `fill_color=P.ImagePaint(\"soft.png\")`")
+    if kind == "glow":
+        raise ValueError(f"{h!r} is several solids, and each glows by itself: `for solid in group: solid.set_glow()`")
+    raise NotImplementedError(f"{h!r}: a solid's shadow is thrown by the scene's lamps, unless it says `casts_shadows=False`; "
+                              "`set_shadow` is for what is drawn in 2D")
+
+
+def _is_on_a_card(node) -> bool:
+    """Whether a node lies on a plane in the 3D world, or is one, as far as the tree is made."""
+    from .embed import _PLANAR_IN_WORLD, _card_above
+
+    return node.embedding == _PLANAR_IN_WORLD or _card_above(node) is not None
+
+
+def refuse_on_a_card(h, kinds) -> None:
+    raise NotImplementedError(f"{h!r} lies on a plane in the 3D world, where there is no shadow, glow or blur yet: take it away, or "
+                              "lay the object flat on the screen" + (
+                                  "; what is to look soft there is painted so, `fill_color=P.RadialGradient(...)` or "
+                                  "`P.ImagePaint(\"soft.png\")`" if "blur" in kinds else ""))
 
 
 def _refuse_clip(h, kind: str) -> None:
@@ -743,7 +789,8 @@ class EffectsMixin:
         `stuff={"#c98a5a": "skin", "#efe7d6": "hair"}`. `shadow`, from 0 to 1, is how much of the lamps the parts of a drawing
         take from those drawn before them: a beard from the chest, an arm from the sleeve. Of a figure each limb and the head
         throw one wherever they go, and of a group its members, each as one, but for a single shape that lies on another.
-        `casts=[arm, beard]` says by hand which do, and may name what isn't lit with it. `share` is how much of the light reaches it, 1 unless you say: `mouth.set_light(share=.4)`,
+        `casts=[arm, beard]` says by hand which do, and may name what isn't lit with it; on a floor or a wall, `form=P.Ground(...)`, it names
+        what throws one there, in its colours as far as that is `clear`. `share` is how much of the light reaches it, 1 unless you say: `mouth.set_light(share=.4)`,
         with no lamp named, says it of what lies in a hollow, before or after all of the figure is lit; its shade gets darker too. `set_light(None)` ends the
         light. What `fox.light` holds may be animated:
         `fox.light.more.animate.set_value(.3)`."""
@@ -775,6 +822,29 @@ class EffectsMixin:
         if light is None:
             raise AttributeError(f"{self!r} has no light of its own: `set_light(P.Lamp(...))` gives it one")
         return light
+
+    @property
+    def clear(self):
+        """How much of a lamp's light comes through it to a ground that it throws its shadow on (`floor.set_light(sun, form=P.Ground(...),
+        casts=bottle)`), 0 by itself: `bottle.set(clear=.8)`, or of a part, `lamp["shade"].set(clear=.6)`. So much comes through where nothing but its
+        colour takes it, and its shadow has its colours; what isn't clear of the same drawing throws the shadow it has. A number from 0 to 1, or
+        something that follows a value; a copy keeps it. It changes that shadow alone, and not how the drawing looks, for which `opacity` is the word."""
+        return next((m.node.__dict__["clear"] for m in self.get_family() if m.node is not None and "clear" in m.node.__dict__), 0.0)
+
+    @clear.setter
+    def clear(self, much) -> None:
+        from .handle import _guard_edit, is_view
+
+        if is_view(self) or _IN_CALL and CALL.get() is not None:
+            raise NotImplementedError("clear= is said before it is seen: for one that changes give it a value, `bottle.set(clear=t.value)`, and animate that")
+        much = _number("how clear it is", much)
+        if not is_expr(much) and much > 1:
+            raise ValueError(f"how clear it is goes from 0, not at all, to 1, not {much:g}")
+        _guard_edit(self)
+        if not (nodes := [m.node for m in self.get_family() if m.node is not None]):
+            raise ValueError(f"clear=: {self!r} holds nothing that is drawn")
+        for node in nodes:
+            node.__dict__["clear"] = much
 
     def set_edge(self, soft=True, *, grain=0.0, colors=None):
         """Lets its fill end softly at its outline, `soft` units wide, half of it inside: `shade.set_edge(.3)`; by itself, a
@@ -810,6 +880,8 @@ class EffectsMixin:
                                       f"`set_{kind}({'...' if kind == 'blur' else 'blur=t.value' if kind == 'shadow' else 'strength=t.value'})`")
         real = self._real if is_view(self) else self
         _refuse(real, kind)
+        if given is not False and real.node.KIND not in _SOLID and _is_on_a_card(real.node):
+            refuse_on_a_card(real, (kind,))
         if not is_view(self):
             _guard_edit(self)
         ends = say(real, kind, given, changes, later=is_view(self))

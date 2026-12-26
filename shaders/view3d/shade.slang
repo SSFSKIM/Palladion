@@ -80,7 +80,7 @@ float4 triangleColour(uint id, int2 p) {
     if (display && d.meta.w == 0u && !images) return float4(roundHalf3(saturate(d.base.rgb)), 0.0);
     const Placed place = placeOf(chunk);
     const Corners t = cornersOf(id, chunk, place);
-    d.meta.y = place.mirrored ? 1u : 0u;
+    d.meta.y |= place.mirrored ? 1u : 0u;
     const float3 w = t.shares(float2(p) + 0.5, pictureSize()), at = t.point(w);
     d.base.rgb = surfaceColour(d, d.meta.w == 0u ? 0.0 : dot(d.base.rgb, at) + d.params.y);
     float3 normal = place.normal(t.normal(w)), leant;

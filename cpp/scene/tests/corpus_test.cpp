@@ -396,8 +396,12 @@ TEST(SceneCorpus, AHollowInItsOwnShadow) {
   s.form_light(green, lamp, stops, 0.1, 0.1);
   s.paint_with(lit, true, green);
   s.tween(green, P::Opacity, span(5, 6), constant({1}), constant({0.25}));
+  s.tween(green, P::FillColor, span(15, 3), constant({0.2, 0.5, 0.2}), constant({0.5, 0.1, 0.2})), s.base(lit, P::Brightness, constant({0.5}));
   auto& shade = s.cast(wet, leaves);
   shade.picture = s.soft_picture(leaves, {0.1, 0.1}, true), shade.height = 1, shade.lamp = lamp;
+  // The same leaves as glass before the other lamp: by their colours, the lit one's its own.
+  auto& glass = s.cast(wet, leaves);
+  glass.picture = s.soft_picture(leaves, {0.1, 0.1}), glass.height = 1, glass.lamp = candle, glass.inverse = true;
   span.finish(20);
   auto built = build(s);
   ASSERT_TRUE(built);
@@ -454,11 +458,81 @@ TEST(SceneCorpus, AHollowInItsOwnShadow) {
       const auto desc = by.describe(f, {1}, d);
       const Draw2* wet_ = nullptr;
       for (const Draw2* x : desc->overlay[0]->draws)
-        if (x->form && x->form->casters.size() == 3) wet_ = x;
+        if (x->form && x->form->casters.size() == 4) wet_ = x;
+      if (wet_) {
+        const FormCaster &shade = wet_->form->casters[2], &glass = wet_->form->casters[3];
+        EXPECT_TRUE(shade.over_all && glass.over_all && shade.picture->tinted && !glass.picture->tinted && !glass.picture->soft->alpha);
+        const Draw2 &there = shade.picture->soft->content->draws.at(0), &of = glass.picture->soft->content->draws.at(0);
+        EXPECT_EQ(of.color, (f <= 15 ? Vec4{0.2f, 0.5f, 0.2f, there.color[3]} : f >= 18 ? Vec4{0.5f, 0.1f, 0.2f, there.color[3]} : of.color));
+        EXPECT_EQ(there.brightness, 1);
+        EXPECT_EQ(of.brightness, 0.5f);
+      }
       return wet_ ? wet_->form->casters[2].picture->soft->content->draws.at(0).color[3] : -1.f;
     };
     EXPECT_EQ(leaf(alone), leaf(w)) << f;
     EXPECT_NEAR(leaf(w), f <= 5 ? 1 : f >= 11 ? 0.25 : 1 - 0.75 * double(f - 5) / 6, f <= 5 || f >= 11 ? 1e-6 : 0.2) << f;
+  }
+}
+
+// A sheet shadows one lamp and filters another. Its clarity and the width of its softest picture change
+// without moving the glass or the light.
+TEST(SceneCorpus, GlassOverAPlane) {
+  Package s;
+  Spans span{s, {}};
+  const auto wall = s.path(0, unit_square()), glass = s.path(0, unit_square());
+  styled(s, wall), styled(s, glass);
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  S::FormPieceT plane;
+  plane.shape = S::FormShape::Plane, plane.to = 1;
+  const auto ground = s.form({zero.id, zero.id, one.id, s.b.constant(-0.25).id, zero.id, s.b.constant(0.125).id, s.b.constant(0.1).id, zero.id}, {plane});
+  const auto sheet = s.form({zero.id, zero.id, one.id, s.b.constant(-1).id,
+                             one.id, zero.id, zero.id, zero.id, zero.id, one.id, zero.id, zero.id, zero.id, zero.id, zero.id, one.id,
+                             one.id, s.b.constant(0.02).id, s.b.constant(0.04).id, (s.b.time() + 0.5).id}, {plane});
+  const auto paint = s.form_paint(ground, {0.1, 0.2, 0.3}), lamp = s.form_lamp({1, 1, 2});
+  const auto stops = s.stop_list({{0, {1, 1, 1}}, {1, {0, 0, 0}, 0}});
+  s.base(s.form_light(paint, lamp, stops), P::LightShadowed, constant({0.75}));
+  const auto second = s.form_lamp({0, 1, 3});
+  s.form_light(paint, second, stops);
+  s.paint_with(wall, true, paint);
+  auto& c = s.cast(paint, glass);
+  c.picture = s.soft_picture(glass, {0.02, 0.02}, true), c.stands = sheet, c.lamp = lamp, c.shadow = true;
+  c.softer = {s.soft_picture(glass, {0.04, 0.04}, true), s.soft_picture(glass, {0.08, 0.08}, true)};
+  s.tween(c.softer.back(), P::BlurSigma, span(3, 3), constant({0.08, 0.08}), constant({0.12, 0.12}));
+  auto& colour = s.cast(paint, glass);
+  colour.picture = s.soft_picture(glass, {0.02, 0.02}), colour.stands = sheet, colour.lamp = second;
+  span.finish(8);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("glass-over-a-plane", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  std::set<Hash> seen;
+  for (const std::int64_t frame : {0, 6, 2}) {
+    const auto desc = w.describe(frame, {1}, d);
+    ASSERT_TRUE(desc) << messages(d);
+    const auto& f = desc->overlay[0]->draws[0]->form;
+    ASSERT_TRUE(f);
+    ASSERT_EQ(f->form->pieces.size(), 1u);
+    const auto& p = f->form->pieces.front();
+    EXPECT_EQ(p.shape, FormPiece::Shape::Plane);
+    EXPECT_EQ(p.from, (std::array<double, 4>{0, 0, 1, -0.25}));
+    EXPECT_EQ(p.to, (std::array<double, 4>{0, 0.125, 0.1, 0}));
+    ASSERT_EQ(f->casters.size(), 2u);
+    EXPECT_EQ(f->lights.at(0).shadowed, 0.75);
+    const FormCaster& by = f->casters.front();
+    ASSERT_TRUE(by.picture && by.stands && by.shadow && by.lamp == 0);
+    EXPECT_TRUE(by.picture->tinted);
+    const FormCaster& filtered = f->casters.back();
+    ASSERT_TRUE(filtered.picture && filtered.stands && filtered.lamp == 1);
+    EXPECT_NEAR((*filtered.stands)[19], 0.5 + double(frame) / 60, 1e-12);
+    EXPECT_FALSE(filtered.picture->tinted || filtered.inverse || filtered.shadow);
+    ASSERT_EQ(by.softer.size(), 2u);
+    EXPECT_EQ(by.softer[0]->soft->sigma[0], 0.04);
+    EXPECT_EQ(by.softer[1]->soft->sigma[0], frame == 6 ? 0.12 : 0.08);
+    for (const auto& level : by.softer) EXPECT_EQ(level->soft->content, by.picture->soft->content);
+    EXPECT_TRUE(seen.insert(f->hash).second);
   }
 }
 
@@ -2036,6 +2110,8 @@ TEST(SceneCorpus, LampsASkyAndAFillThatMoveWithinTheShutter) {
   s.mesh(0);
   const auto shy = s.mesh(0);
   s.pkg->composition->nodes[shy]->kind.AsSurface()->casts_shadows = false;
+  const auto pair = s.group();
+  s.mesh(pair), s.mesh(pair);
   const auto carrier = s.group();
   s.tween(carrier, P::Translation, span(2, 8), constant({0, 0, 1}), constant({1, 2, 3}));
   const auto panel = s.light(carrier, S::LightKind::Rectangle);
@@ -2043,8 +2119,18 @@ TEST(SceneCorpus, LampsASkyAndAFillThatMoveWithinTheShutter) {
   l.width = 2, l.height = 1, l.two_sided = true;
   s.base(panel, P::Power, constant({900}));
   s.tween(panel, P::LightColor, span(6, 6), constant({1, 1, 1}), constant({0, 0, 0}));  // out
+  const auto shade = s.group(carrier);  // a ball in a thing of its own, which goes along and opens its cone
+  s.mesh(shade);
+  const auto bulb = s.light(carrier, S::LightKind::Ball);
+  s.pkg->composition->nodes[bulb]->kind.AsLight()->stands_in = shade;
+  s.base(bulb, P::Power, constant({400})), s.base(bulb, P::LampRadius, constant({0.05}));
+  s.tween(bulb, P::ConeAngle, span(4, 6), constant({0.5}), constant({6.283185307179586}));
   const auto sun = s.light();
   s.pkg->composition->nodes[sun]->kind.AsLight()->angular_size = 0.2;
+  auto lit = std::make_unique<S::ThingsT>(), casts = std::make_unique<S::ThingsT>();  // each lamp for some of them
+  lit->only = {pair, shy}, casts->but = {pair};
+  s.pkg->composition->nodes[panel]->kind.AsLight()->lights = std::move(lit);
+  s.pkg->composition->nodes[sun]->kind.AsLight()->casts = std::move(casts);
   s.tween(sun, P::Rotation, span(8, 8), constant({1, 0, 0, 0}), constant({0.92388, 0.38268, 0, 0}));
   const auto sky = s.light(0, S::LightKind::Sky);
   s.base(sky, P::LightColor, constant({0.1, 0.2, 0.6}));

@@ -23,3 +23,13 @@ Written 2026-12-24, before the first round.
 - **Nobody who builds hears a round's films before it is read.** After that its page names for each lack the lead whose part it is.
 
 The real films' pictures stay out of the repository. `wide/ROUND/` has each author's script and report, the judges' words and the figures.
+
+## Changed after the first round
+
+Written 2026-12-26, before the second. In the first our films were their authors' best eight seconds beside whatever stood a quarter, half and three quarters through the real one, and two of the ten won against a scientist in a chair ([its page](wide-1.md)).
+
+- **A second opponent, at its best.** Beside the film that it is drawn from, each shot also meets eight seconds of the same field from people whose films may be copied whole (space agencies' and observatories' visualisation studios, Blender's
+  films, institutes that animate biology). An agent sees all of such a film and picks its best eight seconds before any of ours exists.
+- **Those pairs are judged in motion too:** the same strips from both sides, A and B by lot, one more pair of two real ones.
+- **Authors see their pictures drawn on a GPU,** as every user does. Six took soft light out because a processor couldn't draw it in time.
+- **How often ours is preferred over the first opponent is no result any more,** only over the second.

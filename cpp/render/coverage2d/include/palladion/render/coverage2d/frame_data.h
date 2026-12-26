@@ -80,6 +80,7 @@ struct KeepPictures {
 
 class ProcessorFrame;
 class DrawnSoft;
+struct PaintsWith;
 
 class FrameData {
  public:
@@ -128,6 +129,8 @@ class FrameData {
   const FrameLayers::Step* cut(const ir::Hash& step) const;
   // The layers that a step or a run reads as it is; null: none are kept.
   const StepLayers* reads(const ir::Hash& step) const;
+  // What shaders of the package make for the draws of a step or a run (coverage2d::shader_pictures), as its node reads them.
+  const std::vector<ShaderPicture>& shaders(const ir::Hash& step, const regions::FrameContext& context) const;
   // bin::drawn_points of a step; 0 for one the frame does not have.
   uint64_t points(const ir::Hash& step, const regions::FrameContext& context) const;
   uint64_t points(const regions::FrameContext& context) const;  // of all of its steps, equal ones once
@@ -167,7 +170,7 @@ class FrameData {
   // of one of drawn_soft_'s nodes.
   ResidentPlaces resident_;
   std::shared_ptr<const DrawnSoft> drawn_soft_;
-  std::vector<std::pair<std::shared_ptr<const PictureWords>, uint32_t>> standing_;  // with an entity that each paints; until `settle`
+  std::vector<PaintsWith> standing_;  // until `settle`
   LightSteps light_ = LightSteps::Cpu;
   mutable std::once_flag once_, points_once_;
   mutable uint64_t points_ = 0;

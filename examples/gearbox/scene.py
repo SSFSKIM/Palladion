@@ -21,7 +21,7 @@ import numpy as np
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / "python"), str(Path(__file__).resolve().parents[1])]
 
 import palladion  # noqa: E402
-from palladion import MathTex, Mobject, Scene, Text, Wait  # noqa: E402
+from palladion import Lamp, MathTex, Mobject, Scene, Text, Wait  # noqa: E402
 from palladion.core import Light  # noqa: E402
 from palladion.expr import cos, sin, time  # noqa: E402
 from solid import TAU, TO_VIEWER, Orbit, join, lathe, moved, soft_box, solid, turn_z  # noqa: E402
@@ -41,18 +41,16 @@ scene = Scene(fps=60, background="#9b928a")
 view = Orbit(eye=(4.1, -9.1, 1.55), look=(0.12, 0, -0.30), fov_degrees=34.5, closer=1 - 0.005 * time())
 
 # ---------------------------------------------------------------- lamps: all of them, in one place
-# (what stands where, its size in metres, its lumens and its colour in linear light), each shining at the gears.
-LAMPS = {"key": ((-4.8, -3.0, 4.8), (3.2, 3.2), 1050, (1.0, 0.90, 0.78)),  # warm, high on the left
-         "strip": ((5.2, -2.2, 1.4), (1.0, 5.0), 310, (0.62, 0.80, 1.0)),  # cool and narrow, along the right side
-         "card": ((-6.4, -8.2, 0.9), (2.6, 4.2), 295, (1.0, 0.95, 0.88))}  # beside the camera, for the metal to reflect
+# (what stands where, its size in metres, its lumens and its colour), each shining at the gears.
+LAMPS = {"key": ((-4.8, -3.0, 4.8), (3.2, 3.2), 1050, "#fff3e5"),  # warm, high on the left
+         "strip": ((5.2, -2.2, 1.4), (1.0, 5.0), 310, "#cee7ff"),  # cool and narrow, along the right side
+         "card": ((-6.4, -8.2, 0.9), (2.6, 4.2), 295, "#fff9f1")}  # beside the camera, for the metal to reflect
 
 
 def panel(name):
     """One of LAMPS."""
     at, size, power, colour = LAMPS[name]
-    lamp = Light(kind="rectangle", size=size, key=name, casts_shadows=True)
-    lamp.translation, lamp.power, lamp.color = at, power, colour
-    return lamp.aim((0, 0, -0.2 if name == "strip" else 0))
+    return Lamp(at, size=size, power=power, color=colour, aim=(0, 0, -0.2 if name == "strip" else 0), key=name)
 
 
 lamps = [panel(name) for name in LAMPS]
@@ -256,7 +254,7 @@ words = [Text("4.5 turns in,", font_size=36, key="in").move_to((-5.35, 1.75, 0))
          Text("1 turn out", font_size=36, key="out").move_to((-5.53, 1.2, 0)),
          MathTex(r"1 + \frac{56}{16} = 4.5", font_size=40, key="ratio").move_to((-5.45, 0.1, 0))]
 
-scene.add(*(Mobject(n) for n in (*still, *moving, view.camera(), *lamps, fill)), *words)
+scene.add(*(Mobject(n) for n in (*still, *moving, view.camera(), fill)), *lamps, *words)
 scene.timeline = Wait(LENGTH, key="length")
 
 if __name__ == "__main__":

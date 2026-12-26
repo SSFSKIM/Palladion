@@ -885,6 +885,26 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   if (d.blend > schema::BlendMode::MAX) throw std::invalid_argument("coverage2d: an unknown blend mode");
   if (!d.picture || d.paint != scene::PaintKind::Picture) throw std::invalid_argument("coverage2d: a picture's draw without one");
   const scene::PictureUse& use = *d.picture;
+  if (use.view) {
+    const scene::ViewUse& v = *use.view;
+    const float a = d.color[3] * d.opacity;
+    Paint p{{a, a, a, a}, d.entity, PAINT_BLENDS(uint32_t(d.blend)) | PAINT_VIEW | PAINT_RARE};
+    if (net || use.tinted) throw std::invalid_argument("coverage2d: a view as paint is neither tinted nor at rest on what bends");
+    if (a == 0 || !v.width) {  // it stays in the records, and paints nothing
+      p.color = {}, p.what = BLEND_PLUS << 4;
+      return p;
+    }
+    if (a == 1 && p.blend() == BLEND_NORMAL) p.what |= PAINT_OPAQUE;
+    std::array<uint32_t, VIEW_WORDS> w{};
+    for (size_t k = 0; k < 4; ++k) w[VIEW_TURN + k] = real(v.turn[k]);
+    for (size_t k = 0; k < 2; ++k) w[VIEW_FROM + k] = real(v.from[k]);
+    w[VIEW_SIZE] = v.width, w[VIEW_SIZE + 1] = v.height, w[VIEW_INDEX] = v.index;
+    w[VIEW_EXACT] = v.turn == std::array<float, 4>{1, 0, 0, 1} && std::floor(v.from[0]) == v.from[0] && std::floor(v.from[1]) == v.from[1];
+    p.gradient = uint32_t(pictures.size());
+    PlacedPicture& at = pictures.emplace_back();
+    at.view = std::make_shared<const std::array<uint32_t, VIEW_WORDS>>(w), at.reach = {0, 0, width, height};
+    return p;
+  }
   if (!use.soft) return paint_image(d, px, width, height, resources, store.images(), pictures, net);
   const scene::SoftPicture& soft = *use.soft;
   const float a = d.color[3] * d.opacity;
@@ -933,7 +953,7 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   return p;
 }
 
-std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const Affine2d& into, bool nothing, const CpuResources& resources, SoftStore& store) {
+std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const Affine2d& into, bool nothing, const CpuResources& resources, SoftStore& store, double coarser) {
   const scene::SoftPicture& soft = *use.soft;
   if (!soft.growth.even()) throw std::invalid_argument("coverage2d: a form shaded by a picture whose blur grows is not drawn yet");
   auto box = store.box(*soft.content, resources);
@@ -943,11 +963,14 @@ std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const
   constexpr double kMost = 1024;  // cells a side: one with less of a blur is as sharp as these are
   const double least = std::max((*box)[2] - (*box)[0], (*box)[3] - (*box)[1]) / kMost;
   if (!(least > 0) || !std::isfinite(least)) return std::nullopt;
-  const double u = std::max(soft.sigma[0] / ir::kSoftCells, least), v = std::max(soft.sigma[1] / ir::kSoftCells, least);
+  const double u = coarser * std::max(soft.sigma[0] / ir::kSoftCells, least), v = coarser * std::max(soft.sigma[1] / ir::kSoftCells, least);
   constexpr double kAround = ir::kSoftTaps + kEmptyAround;
   const Box cells{std::floor((*box)[0] / u) - kAround, std::floor(-(*box)[3] / v) - kAround, std::ceil((*box)[2] / u) + kAround, std::ceil(-(*box)[1] / v) + kAround};
-  CellsJob job{soft.content, {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, uint32_t(cells[2] - cells[0]), uint32_t(cells[3] - cells[1]), {false, false, 0}, kept_pass(false, false), kept_pass(true, false), true};
+  const bool linear = !use.tinted && soft.light == schema::Interpolation::Linear;
+  CellsJob job{soft.content, {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, uint32_t(cells[2] - cells[0]), uint32_t(cells[3] - cells[1]), {!use.tinted, linear, 0}, kept_pass(false, linear), kept_pass(true, linear), true};
   PlacedCoverage out;
+  out.more = (*box)[2] - (*box)[0] > u || (*box)[3] - (*box)[1] > v;
+  out.sigma = ir::kSoftCells * std::sqrt(u * v * std::fabs(use.place[0] * use.place[3] - use.place[1] * use.place[2]));
   out.picture.place[PICTURE_SIZE] = job.width | job.height << 16, out.picture.place[PICTURE_READS] = 1, out.picture.place[PICTURE_SHARE] = real(1);
   out.picture.kept = store.later(std::move(job), resources);
   out.to = after(after(Affine2d{1 / u, 0, 0, -1 / v, -cells[0] - 1, -cells[1] - 1}, *back), into);
@@ -969,7 +992,7 @@ std::vector<DrawnPicture> pictures_of(const scene::FrameDescription& frame, size
     if (!scene::needs_pictures(*d) || at < hidden || !scene::composed_shows(*d, s.header) || (layers && layers->of(*d))) continue;
     one.edges.clear(), one.forms.clear(), one.gradients.clear(), one.pictures.clear();
     try {
-      paint_draw(*d, to_pixels(*d, s.header, float(width) / frame.view->frame_size[0], width, height), width, height, resources, store, one, s.over_scene);
+      paint_draw(*d, to_pixels(*d, s.header, float(width) / frame.view->frame_size[0], width, height, aside_of(*frame.view, float(width) / frame.view->frame_size[0])), width, height, resources, store, one, s.over_scene);
     } catch (const std::exception&) {  // who draws it says why
       continue;
     }

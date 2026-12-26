@@ -3,6 +3,7 @@ objects (`figure`, `drawn`, `acting`)."""
 
 from __future__ import annotations
 
+import contextlib
 import functools
 from typing import Mapping
 
@@ -48,9 +49,9 @@ def now(values, what: str, later: float = 0.0) -> np.ndarray:
 
 def is_scene(node) -> bool:
     """Whether what lies in a node has the scene's coordinates: its root's, and the 2D camera's view of it."""
-    from palladion.timeline.view import VIEW_TYPE
+    from palladion.timeline.view import _View  # whose type name a `P.View` has too
 
-    return _is_root(node) or node.type_name == VIEW_TYPE and node.parent is not None and _is_root(node.parent)
+    return _is_root(node) or isinstance(node, _View) and node.parent is not None and _is_root(node.parent)
 
 
 def as_it_begins(value, instead: Mapping | None = None) -> float:
@@ -60,6 +61,29 @@ def as_it_begins(value, instead: Mapping | None = None) -> float:
     ev.instead = instead or {}
     with np.errstate(all="ignore"):
         return float(ev.value(value, None))
+
+
+@contextlib.contextmanager
+def beginning():
+    """While held, what is read of an object is as the film begins, wherever the plays of the script have left it. Gives `as_it_begins` for many values
+    at once."""
+    from palladion.mobject import plain_reads
+
+    ev = _reader()("a place", None)
+
+    def number(value) -> float:
+        if not isinstance(value, X.Expr):
+            return float(value)
+        ev.held.append(value)  # what was worked out is kept by the ids of what it is made of
+        with np.errstate(all="ignore"):
+            return float(ev.value(value, None))
+
+    was, plain_reads.HOOK[0] = plain_reads.HOOK[0], None
+    try:
+        with plain_reads.Off():
+            yield number
+    finally:
+        plain_reads.HOOK[0] = was
 
 
 def as_left(value, state) -> float:
@@ -96,6 +120,11 @@ def _reader():
                 return np.float64(target.node._at_rest[target.component])
             if target.channel == "property":
                 return super()._read(target, frame)
+            if target.channel == "rig_number":  # what a solid figure's rig says of a part of it (`figures.stage`)
+                said = self.__dict__.setdefault("rigs", {})
+                if (of := (id(target.node), target.component // 13)) not in said:
+                    said[of] = target.node._figure()._numbers_now(of[1])
+                return np.float64(said[of][target.component % 13])
             from palladion.mobject.plain_reads import _box_component
             from palladion.timeline.settled import _world
 
@@ -190,6 +219,40 @@ def current_value(t: ValueTracker):
     """What a value is at this line, a number or what it follows."""
     state = _script()
     return (t if state is None else state.state(t)).node.base("value")[0]
+
+
+def goes_by(values, nodes) -> bool:
+    """Whether what these values say goes, in the end, by any of these nodes: a dot that follows the belt, by an updater too."""
+    from palladion.animation.captured import _holds
+    from palladion.animation.updaters import _events
+    from palladion.mobject.handle import Mobject
+    from palladion.timeline.presence import _read_targets, _reads_in_scene, _stated_exprs
+
+    seen, todo, them = set(), [t.node for t in _read_targets([v for v in values if isinstance(v, X.Expr)]) if not t.captured], {*map(id, nodes)}
+    while todo:
+        n = todo.pop()
+        if n is None or id(n) in seen:
+            continue
+        seen.add(id(n))
+        above = [n]
+        while above[-1].parent is not None:  # it is where what holds it is
+            above.append(above[-1].parent)
+        if any(id(a) in them for a in above):
+            return True
+        reads = [] if _is_root(n) else _reads_in_scene(n, ())
+        reads += _read_targets([e for a in above[1:] for e in _stated_exprs(a)])
+        todo += [t.node for t in reads if not t.captured]
+        named, met = [e.fn for a in above if (h := getattr(a, "_palladion_owner", None)) is not None for e in _events(h) if e.kind == "add"], set()
+        while named:
+            v = named.pop()
+            if id(v) in met:
+                continue
+            met.add(id(v))
+            if isinstance(v, Mobject):
+                todo.append(v.node)
+            else:
+                named += _holds(v) or ()
+    return False
 
 
 def leaves_of(values) -> dict:

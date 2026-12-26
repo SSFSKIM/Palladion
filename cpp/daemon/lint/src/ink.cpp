@@ -255,9 +255,11 @@ double Ink::hiding(const eval::EvaluatedScene& s, std::uint32_t i) const {
   double thinnest = 1;
   if (n.paints && n.paints->edge) return 0;  // it may be clear about its outline, or by its stops anywhere
   if (n.paints && n.paints->fill) {
-    const eval::EvaluatedPaint& g = *n.paints->fill;
+    const eval::EvaluatedPaint& fill = *n.paints->fill;
+    const eval::EvaluatedPaint& g = fill.form && fill.form->base ? *fill.form->base : fill;  // light leaves the alpha of what it lies on
     if (g.kind == eval::EvaluatedPaint::Kind::None) return 0;
-    if (g.kind == eval::EvaluatedPaint::Kind::Soft || g.kind == eval::EvaluatedPaint::Kind::Image || g.kind == eval::EvaluatedPaint::Kind::Field) return 0;  // it may be clear anywhere
+    if (g.kind == eval::EvaluatedPaint::Kind::Soft || g.kind == eval::EvaluatedPaint::Kind::Image || g.kind == eval::EvaluatedPaint::Kind::Field || g.kind == eval::EvaluatedPaint::Kind::Shader)
+      return 0;  // it may be clear anywhere
     if (g.kind == eval::EvaluatedPaint::Kind::Solid) thinnest = g.color[3];
     for (const auto& stop : g.stops) thinnest = std::min(thinnest, stop.color[3]);
   }

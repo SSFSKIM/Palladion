@@ -69,7 +69,7 @@ bool unlit(Draw2& d) {
   if (!d.form || !d.form->surface || (d.edge && d.rest && !d.form->surface->at_rest) || (d.form->surface->field && d.form->surface->at_rest)) return false;
   if (!std::ranges::all_of(d.form->lights, [](const FormLight& l) { return l.add || l.on_base; })) return false;
   const std::shared_ptr<const FormSurface> under = d.form->surface;
-  d.paint = under->paint, d.color[3] *= under->color[3], d.gradient = under->gradient, d.picture = under->picture, d.field = under->field, d.form = nullptr;
+  d.paint = under->paint, d.color[3] *= under->color[3], d.gradient = under->gradient, d.picture = under->picture, d.field = under->field, d.shader = under->shader, d.form = nullptr;
   if (!under->at_rest) d.rest = nullptr;
   return true;
 }
@@ -135,7 +135,7 @@ std::shared_ptr<const PictureContent> black(const std::shared_ptr<const PictureC
     }
     if (d.picture && d.picture->soft && !d.picture->tinted) {
       auto u = std::make_shared<PictureUse>(*d.picture);
-      u->soft = make_soft_picture(u->soft->content, u->soft->sigma, u->soft->light, true, false, u->soft->growth).picture;
+      u->soft = make_soft_picture(u->soft->content, u->soft->sigma, u->soft->light, true, false, false, u->soft->growth).picture;
       u->tinted = true;
       d.picture = std::move(u);
       same = false;
@@ -161,13 +161,13 @@ std::shared_ptr<const PictureContent> silhouette(const std::shared_ptr<const Pic
     if (seen[i] != Seen::Shown || d.color[3] == 0) continue;
     if (d.form && d.form->surface) {  // light leaves the alpha of what it lies on
       const std::shared_ptr<const FormSurface> under = d.form->surface;
-      d.paint = under->paint, d.color = {0, 0, 0, d.color[3] * under->color[3]}, d.gradient = under->gradient, d.picture = under->picture, d.field = under->field, d.form = nullptr;
+      d.paint = under->paint, d.color = {0, 0, 0, d.color[3] * under->color[3]}, d.gradient = under->gradient, d.picture = under->picture, d.field = under->field, d.shader = under->shader, d.form = nullptr;
       if (!under->at_rest) d.rest = nullptr;
       same = false;
       if (d.color[3] == 0) continue;
     }
     if (d.form && d.form->base[3] == 0) continue;
-    if (d.field || (d.picture && d.picture->soft)) continue;
+    if (d.field || d.shader || (d.picture && d.picture->soft)) continue;
     float least = 1, most = 1;
     if (d.gradient) {
       const auto alpha = [](const GradientStop& s) { return s.color[3]; };
@@ -208,27 +208,29 @@ std::shared_ptr<const PictureContent> make_picture_content(std::vector<Draw2> dr
 }
 
 SoftPaint make_soft_picture(std::shared_ptr<const PictureContent> content, std::array<double, 2> sigma,
-                            schema::Interpolation light, bool tinted, bool inverse, const ir::Growth& growth) {
+                            schema::Interpolation light, bool tinted, bool inverse, bool colours, const ir::Growth& growth) {
   const std::vector<Seen> seen = seen_of(*content);
   SoftPaint out;
-  if (!tinted) out.colour = one_colour(*content, seen);
-  auto p = std::make_shared<SoftPicture>();
-  p->alpha = tinted || out.colour;
-  p->content = p->alpha ? black(content, seen) : std::move(content);
-  if (inverse) p->content = silhouette(p->content, seen);
+  if (!tinted && !colours) out.colour = one_colour(*content, seen);
+  SoftPicture p;
+  p.alpha = tinted || out.colour;
+  p.content = p.alpha ? black(content, seen) : std::move(content);
+  if (inverse) p.content = silhouette(p.content, seen);
+  out.picture = with_blur(std::move(p), sigma, light, growth);
+  return out;
+}
+
+std::shared_ptr<const SoftPicture> with_blur(SoftPicture p, std::array<double, 2> sigma, schema::Interpolation light, const ir::Growth& growth) {
   if (growth.even() && growth.by[0] != 1)
     for (double& s : sigma) s *= growth.by[0] < 0 ? 0 : growth.by[0];
   for (double& s : sigma) s = s == 0 ? 0 : s;  // -0 is 0
-  if (!growth.even() && sigma != std::array<double, 2>{}) {
-    p->growth = growth;
-    for (double& v : p->growth.by) v = v == 0 ? 0 : v;
-    for (double& v : p->growth.horizon) v = v == 0 ? 0 : v;
-  }
-  p->sigma = sigma;
-  p->light = p->alpha || sigma == std::array<double, 2>{} ? schema::Interpolation::Encoded : light;
-  p->hash = soft_picture_hash(*p);
-  out.picture = std::move(p);
-  return out;
+  p.growth = growth.even() || sigma == std::array<double, 2>{} ? ir::Growth{} : growth;
+  for (double& v : p.growth.by) v = v == 0 ? 0 : v;
+  for (double& v : p.growth.horizon) v = v == 0 ? 0 : v;
+  p.sigma = sigma;
+  p.light = p.alpha || sigma == std::array<double, 2>{} ? schema::Interpolation::Encoded : light;
+  p.hash = soft_picture_hash(p);
+  return std::make_shared<const SoftPicture>(std::move(p));
 }
 
 void paint_with(Draw2& d, const SoftPaint& paint, const Affine2d& place, const std::optional<Vec4>& tint, float alpha,
@@ -249,7 +251,7 @@ void paint_with(Draw2& d, const SoftPaint& paint, const Affine2d& place, const s
     const Vec3 c = paint.colour.value_or(Vec3{});
     d.color = {c[0], c[1], c[2], alpha};
   }
-  d.gradient = nullptr, d.field = nullptr, d.form = nullptr, d.rest = nullptr;
+  d.gradient = nullptr, d.field = nullptr, d.form = nullptr, d.shader = nullptr, d.rest = nullptr;
   d.picture = std::move(u);
 }
 

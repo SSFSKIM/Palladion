@@ -335,7 +335,7 @@ struct FinishRun {
     if (shot.finished) {
       std::optional<NodeRef> source, fixed;
       if (shot.finish.spreads() && shot.records.empty()) source = add_finish_source(b, light, shot.finish);
-      if (!shot.fixed.empty()) fixed = b.add("engine.overlay2d", {Value::of(ir::Hash{}), Value::f32s(size)});
+      if (!shot.fixed.empty()) fixed = b.add("engine.overlay2d", {Value::of(ir::Hash{}), Value::f32s(size), Value::f32s(std::array<float, 2>{})});
       shown = add_finish(b, light, source, fixed, shot.finish, shot.frame, shot.halves ? [](NodeRef x) { return x; } : std::function<NodeRef(NodeRef)>{});
     }
     b.picture(shown);

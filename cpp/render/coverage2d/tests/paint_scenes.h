@@ -153,7 +153,7 @@ class PaintScenes {
     if (growing_() % 2) g.horizon = {.6 / half_width * one(), .6 / half_width * one()};
     scene::SoftPaint out = even;
     const scene::SoftPicture& p = *even.picture;
-    out.picture = scene::make_soft_picture(p.content, p.sigma, p.light, p.alpha, false, g).picture;
+    out.picture = scene::make_soft_picture(p.content, p.sigma, p.light, p.alpha, false, false, g).picture;
     return out;
   }
   // Paints `d` with a blurred picture of a few draws, now and then with one inside: from far below a pixel to a third of
@@ -320,10 +320,19 @@ class PaintScenes {
         entity_ = entities;
         auto shown = std::make_shared<scene::PictureUse>(*by.picture);
         if (!shown->tinted || shown->inverse || !shown->soft->growth.even()) shown->soft = scene::make_soft_picture(shown->soft->content, shown->soft->sigma, schema::Interpolation::Encoded, true).picture, shown->tinted = true, shown->inverse = false;
+        const auto own = by.picture->soft;
         const double a = unit() * 6, g = std::exp2(signed_(1));
         const bool lies = pick(2), inverse = !pick(3);
         if (inverse && !pick(4)) shown->soft = scene::make_soft_picture(scene::make_picture_content({}), shown->soft->sigma, schema::Interpolation::Encoded, true).picture;  // of nothing
         f.casters.push_back({nullptr, {g * std::cos(a), g * std::sin(a), -g * std::sin(a), g * std::cos(a), signed_(.5 * unit_), signed_(.5 * unit_)}, lies ? .4 * unit_ * unit() : unit_ * unit(), pick(3) ? 1 : .1 + .9 * unit(), std::move(shown), lies, pick(2) ? .5 * unit_ * unit() : 0, inverse, pick(3) ? -1 : int32_t(pick(uint32_t(f.lights.size())))});
+        scene::FormCaster& made = f.casters.back();
+        if (made.lamp < 0 && pick(2)) made.lamp = int32_t(pick(uint32_t(f.lights.size()))), made.inverse = true;
+        if (made.lamp < 0) continue;
+        made.over_all = !lies && pick(2);
+        if (!made.inverse || !pick(4)) continue;
+        auto glass = std::make_shared<scene::PictureUse>(*made.picture);  // by its colours, one or many, blurred in either light
+        glass->tinted = false, glass->soft = scene::make_soft_picture(own->content, own->sigma, pick(2) ? schema::Interpolation::Linear : schema::Interpolation::Encoded, false, false, true).picture;
+        made.picture = std::move(glass);
       }
       // Each lamp by the first light that it gives, which those that take it alone name.
       for (size_t k = 0; k < f.lights.size(); ++k)
@@ -493,6 +502,50 @@ class PaintScenes {
       out.push_back(PaintScenes(600 + i).scene("forms " + std::to_string(i), 100 + 7 * int(i), 80 + 4 * int(i), i % 4 == 3 ? 24 : 6, i % 3 != 0, i % 3 == 1, i % 8 == 5, false, false, i % 2, true));
     for (uint32_t i = 0; i < 12; ++i)
       out.push_back(PaintScenes(700 + i).scene("edges " + std::to_string(i), 100 + 9 * int(i), 80 + 5 * int(i), i % 4 == 3 ? 24 : 6, i % 3 != 0, i % 3 == 1, i % 6 == 5, i % 4 == 2, false, i % 2, i % 5 == 4, true));
+    // A screen seen from either side, over a receding floor or turned wall. One light
+    // comes from behind, one is near. A shadow shares its lamp with the round limb.
+    for (int i = 0; i < 4; ++i) {
+      scene::Draw2 d;
+      d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-105, -65}, {105, -65}, {105, 65}, {-105, 65}}));
+      d.transform = {1, 0, 0, 1, 0, 0};
+      d.color = {.8f, .2f, .1f, 1}, d.opacity = 1, d.entity = 1;
+      auto pane = d;
+      pane.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-36, -38}, {42, -26}, {38, 45}, {-45, 38}}));
+      const auto content = scene::make_picture_content({pane});
+      const bool tinted = i % 2 == 0;
+      const auto blurred = [&](double width) {
+        auto p = std::make_shared<scene::PictureUse>();
+        p->tinted = tinted;
+        p->soft = scene::make_soft_picture(content, {width, width}, schema::Interpolation::Encoded, tinted, false, !tinted).picture;
+        return p;
+      };
+      scene::FormCaster c;
+      c.picture = blurred(.5), c.softer = {blurred(1), blurred(2), blurred(4), blurred(8)};
+      c.stands = std::make_shared<const std::array<double, 20>>(std::array<double, 20>{
+          .6, 0, .8, -5, 1, 0, 0, 0, 0, 1, -.2, 0, 0, 0, -.005, 1, .9, .5, .04, .7});
+      c.lamp = 0, c.shadow = tinted, c.inverse = i == 3, c.over_all = i == 3;
+      scene::FormUse f;
+      scene::FormPiece surface, ball;
+      surface.shape = scene::FormPiece::Shape::Plane;
+      surface.from = i < 2 ? std::array{0., 1., 0., 33.} : std::array{.6, 0., .8, 25.};
+      surface.to = {0, 40, .005, 0};
+      f.form = scene::make_form(0, {surface}), f.base = {.1f, .2f, .3f, 1};
+      ball.from = {30, 0, 10, 10}, ball.to = {-5, 5, 15, 4};
+      f.casters = {c, {scene::make_form(0, {ball})}};
+      f.shadow_softness = 2, f.shadow_spread = .08;
+      scene::FormLight l;
+      l.stops = scene::make_stop_list({{0, {1, .8f, .5f, 1}}, {1, {.4f, .2f, .1f, .2f}}}, schema::Interpolation::Encoded, false);
+      l.far = i % 2, l.lamp = l.far ? std::array{.1, .8, i == 1 ? -.6 : .6} : std::array{38., 80., 44.};
+      l.shadowed = .7, l.at = .4, l.softness = 1.2;
+      f.lights = {l};
+      d.paint = scene::PaintKind::Form, d.form = scene::make_form_use(std::move(f));
+      scene::DescriptionBuilder db;
+      scene::View view;
+      view.frame_size = {200, 120};
+      db.view(view);
+      db.overlay_step({d});
+      out.push_back({"forms ground " + std::to_string(i), db.finish(), 200, 120});
+    }
     // Alone over the whole frame, and nothing but a blend above an empty rest.
     for (const auto kind : {scene::PaintKind::Linear, scene::PaintKind::Radial}) {
       scene::Draw2 d;

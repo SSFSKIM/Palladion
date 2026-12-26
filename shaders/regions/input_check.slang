@@ -4,7 +4,7 @@
 struct ViewPush {
     uint4* store;
     uint2 extent;
-    uint x;       // high bit: leave a stale index wherever there is no edge
+    uint x;       // high bit: leave a stale index wherever there is no edge; the next: light sent at half the pixel, as S says
     uint id;
     uint2 lo;     // outside [lo, hi) the view is wrong, as a region its reader did not ask for may be
     uint2 hi;
@@ -21,13 +21,13 @@ void csView(uint3 t : SV_DispatchThreadID) {
     uint2 p = t.xy;
     if (any(p >= v.extent)) return;
     uint i = p.y * v.extent.x + p.x;
-    uint x = v.x & 0x7fffffffu;
+    uint x = v.x & 0x3fffffffu;
     bool mover = p.x >= x && p.x < x + 6 && p.y >= 9 && p.y < 19;
     bool edge = p.y == 1u || p.y == 9u;
     bool lit = mover || any(p < v.lo) || any(p >= v.hi);
     float light = lit ? 2.0 : 0.0;
     v.ow[p] = float4(0, 0, 0, 1);
-    v.s[p] = float4(light, 0, 0, 0);
+    v.s[p] = float4(light, 0, 0, (v.x >> 30 & 1u) != 0u ? -0.5 * 0.2627 * light : 1.0);  // else the cover, which is not read
     v.edge[p] = edge ? i + 1u : 0u;
     // One past the store, and indices whose address would wrap or leave the allocation.
     static const uint stale[3] = { v.extent.x * v.extent.y + 1u, 0x7fffffffu, 0xffffffffu };

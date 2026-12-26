@@ -167,9 +167,11 @@ def test_shoulders_that_turn_leave_the_neck_where_it_is(faces) -> None:
 
 def casters(g, f) -> dict:
     """What takes the lamp from each part, by names: of a head its own is "head", hair and all, and "inside" that of its hair. What throws the
-    outline of all of a head is "head", of one layer on it "hair", and what throws its jaw by itself "jaw"."""
+    outline of all of a head is "head", of one layer on it "hair", and what throws its jaw by itself "jaw". The lips shade
+    what is in a mouth besides."""
     views = getattr(f, "views", [f])
-    names = {id(m.node): m.node.key for m in g.get_family() if m.node is not None and m.node.key}
+    others = {id(h.node) for m in g.get_family() if isinstance(m, P.Face) and not any(m is v for v in views) for h in m.get_family()}  # beside it
+    names = {id(m.node): m.node.key for m in g.get_family() if m.node is not None and m.node.key and id(m.node) not in others}
     for i, v in enumerate(views):
         of = f" {i}" if len(views) > 1 else ""
         own = {id(h.node) for h in insides(v)}
@@ -186,7 +188,7 @@ def casters(g, f) -> dict:
         out: dict = {}
         for m in g.get_family():
             if m.node is not None and id(m.node) in names and isinstance(paint := getattr(m.node.fill_paint, "node", None), N.FormPaint):
-                out.setdefault(names[id(m.node)], set()).update(map(name, paint.casters))
+                out.setdefault(names[id(m.node)], set()).update(name(c) for c in paint.casters if not c.inverse)
         return out
 
     return as_written(look, g)
@@ -252,9 +254,9 @@ def named(f, neck: float) -> None:
 
 
 def pictures(f) -> dict:
-    """The pictures that the shadows of what is lit on a head are read from, each by where it is thrown and how high from."""
+    """The pictures that the shadows of what is lit on a head are read from, each by where it is thrown and how high from; but the lips'."""
     return {(id(m), c.height): c.picture for m in f.get_family() if isinstance(paint := getattr(getattr(m.node, "fill_paint", None), "node", None), N.FormPaint)
-            for c in paint.casters if c.picture is not None}
+            for c in paint.casters if c.picture is not None and not c.inverse}
 
 
 def held_by(node) -> list:

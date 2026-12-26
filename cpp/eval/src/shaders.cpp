@@ -1,6 +1,7 @@
 #include "palladion/eval/shaders.h"
 
 #include "palladion/eval/reads.h"
+#include "palladion/ir/light.h"
 #include "palladion/eval/tables.h"
 
 #include <algorithm>
@@ -87,6 +88,7 @@ class Check {
         if (!s || (s->point() != P::FrameEffect && s->point() != P::FrameFilter))
           add(ir::code("SHADER_INVALID"), of, "the scene's effect " + std::to_string(k) + " is " + name_of(comp_, of) +
                                                   (s ? s->point() == P::DataTexel ? ", which makes a texture; an effect is a FrameEffect or a FrameFilter"
+                                                       : s->point() == P::Paint   ? ", which is a shape's paint; an effect is a FrameEffect or a FrameFilter"
                                                                                    : ", which is a surface's material; an effect is a FrameEffect or a FrameFilter"
                                                      : ", which is no Shader"));
       }
@@ -162,8 +164,8 @@ class Check {
     if (s.lamps())
       for (const std::uint32_t l : *s.lamps()) {
         const S::Light* of = l < nodes_.size() ? nodes_.Get(l)->kind_as_Light() : nullptr;
-        if (!of || (of->kind() != S::LightKind::Directional && of->kind() != S::LightKind::Rectangle))
-          wrong(i, "names " + name_of(comp_, l) + " as a lamp, and it is no sun and no panel");
+        if (!of || !ir::is_lamp(of->kind()))
+          wrong(i, "names " + name_of(comp_, l) + " as a lamp, and it is none");
         else if (!lamps.insert(l).second) wrong(i, "names " + name_of(comp_, l) + " twice among its lamps");
       }
     if (!lamps.empty() && !on_surface(s.point())) wrong(i, "names lamps, and is on no surface");
@@ -261,8 +263,14 @@ class Check {
         } else {
           std::vector<char> have(f->elements(), 0);
           if (const auto at = numbers.find(name); at != numbers.end()) {
+            // One row of several numbers, which can only be all of an array of them.
+            const bool listed = at->second.size() == 1 && f->size() == 1 && f->elements() > 1 && at->second[0].value->size() > 1;
             for (const Given& g : at->second) {
-              if (g.value->element() >= f->elements())
+              if (listed && is_whole_array(*f, g.value->size()))
+                std::fill(have.begin(), have.end(), 1);
+              else if (listed)
+                field(g.node, "gives " + is + ", " + std::to_string(g.value->size()) + " numbers"), std::fill(have.begin(), have.end(), 1);
+              else if (g.value->element() >= f->elements())
                 field(g.node, "gives " + element_name(name, g.value->element(), true) + ", and " + is + " has " + std::to_string(f->elements()) + (f->elements() == 1 ? " element" : " elements"));
               else if (g.value->size() != f->size() && !(f->color() && g.value->size() == 4))  // a colour's alpha a float3 leaves
                 field(g.node, "gives " + is + " in " + std::to_string(g.value->size()) + " numbers, not " + std::to_string(f->size()));
@@ -363,8 +371,8 @@ std::vector<std::uint32_t> shaders_of(const S::Composition& comp, std::uint32_t 
 std::vector<std::uint32_t> shaders_in_use(const S::Composition& comp) {
   std::vector<std::uint32_t> from;
   if (comp.effects()) from.assign(comp.effects()->begin(), comp.effects()->end());
-  for (const S::Node* n : *comp.nodes())
-    if (const std::uint32_t shader = material_of(*n); shader != kNoNode) from.push_back(shader);
+  for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i)
+    for (const std::uint32_t shader : shaders_worn(comp, i)) from.push_back(shader);
   return led_to(comp, from);
 }
 

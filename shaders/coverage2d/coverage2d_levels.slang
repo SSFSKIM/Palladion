@@ -31,14 +31,14 @@ void endPoints<let DRAWN : bool>(inout Points below, Points child, float4 let, E
     const float4 k = 1.0f - (1.0f - child.keep) * let * e.opacity;
     if (DRAWN && BLEND_SUMS(e.blend)) below.keep = max(below.keep - (1.0f - k), 0.0f);
     else if (!BLEND_KEEPS(e.blend)) below.keep *= k;
-    if (child.entity != kNobody && let.x != 0.0f) below.entity = child.entity;
+    if (child.entity != kNobody && any(let != 0.0f)) below.entity = child.entity;
 }
 // What a draw does to the positions that it covers.
 void drawPoints<let DRAWN : bool>(inout Points at, uint bits, Drawn d, Row row) {
     if (DRAWN && BLEND_SUMS(d.mode)) {
         const bool4 on = bool4((bits & 1u) != 0u, (bits & 2u) != 0u, (bits & 4u) != 0u, (bits & 8u) != 0u);
         at.keep = select(on, max(at.keep - (1.0f - d.keep), 0.0f), at.keep);
-        if (on.x) at.entity = row.entity();
+        if (bits != 0u) at.entity = row.entity();
     } else at.cover(bits, d.keep, row);
 }
 Points nobody() {

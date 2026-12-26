@@ -554,6 +554,15 @@ struct FrameRenderer::Impl {
     const StepKind kind = step_kind(k, s.entity_requested);
     Composite& comp = composite_of(three_d, kind);
     // CompositeParams' fields in order: those a variant lacks are not bound (composite_common.slang).
+    if (three_d && steps > 1) {  // each of a pixel's four places has its own sums, where something 3D is
+      const uint64_t bytes = 4 * uint64_t(width) * height * 16;
+      for (const auto& [b, label] : {std::pair{&run_ow, "frame.run.ow"}, {&run_s, "frame.run.s"}})
+        if ((*b)->desc.size < bytes) {
+          dev.destroy(*b);
+          *b = nullptr;
+          *b = buffer(bytes, kBufStorage, label);
+        }
+    }
     BindGroupEntry e0[9];
     uint32_t n = 0;
     auto add = [&](BindGroupEntry e) {

@@ -19,7 +19,7 @@ import numpy as np
 
 from palladion import expr as X
 
-from .skeleton import SIDES, Moves, Reach, Skeleton
+from .skeleton import Moves, Reach, Skeleton
 from .stance import breathing
 from .walk import SOFT, Gait, Limbs, Sole, Walk, _Down, _smooth, _through
 
@@ -309,7 +309,7 @@ class Legs(Limbs):
         self.pairs, self.legs_of = tuple(pairs), chains
         self.feet = tuple(c for pair in pairs for c in pair)
         self.legs, self.arms, self.arm_chains, self.hips = tuple(chains[f][:3] for f in self.feet), (), (), 0.0
-        self.back = back if back is not None else next((c for c, js in s.chains.items() if js[0] == s.root and s.own[c] and not c.startswith(SIDES)), None)
+        self.back = back if back is not None else s.back
         self.long = {f: sum(math.hypot(*s.bone(j)) for j in chains[f][1:3]) for f in self.feet}
         self.leg = float(np.mean([s.rest[chains[f][0]][1] - s.rest[chains[f][3]][1] for f in self.feet]))
         #: Whether a leg's upper joint is its own and can slide.

@@ -94,6 +94,7 @@ std::string text_and_paint(const flatbuffers::Vector<flatbuffers::Offset<S::Node
              (g.inverse ? ", \"inverse\": true}" : "}");
     if (g.kind == K::Image) return "{\"image\": \"" + g.image.hex() + "\", \"opacity\": " + num(opacity) + "}";
     if (g.kind == K::Field) return "{\"field\": " + std::to_string(g.field.sets.size()) + ", \"opacity\": " + num(opacity) + "}";
+    if (g.kind == K::Shader) return "{\"shader\": " + json_string(nodes.Get(g.source)->kind_as_Shader()->type_name()->string_view()) + ", \"opacity\": " + num(opacity) + "}";
     return std::string("{\"gradient\": \"") + (g.kind == K::Radial ? "radial" : "linear") + "\", \"opacity\": " + num(opacity) + "}";
   };
   o += ", \"fill\": " + (eval::fill_shows(e[S::PropertyId::FillOpacity][0])

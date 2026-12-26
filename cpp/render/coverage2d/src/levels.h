@@ -191,7 +191,7 @@ class PixelWalk {
     }
     if (!BLEND_KEEPS(end.blend))
       for (size_t j = 0; j < 4; ++j) lets(below.keep[j], end.blend, 1.f - (1.f - top.keep[j]) * let[j] * end.opacity);
-    if (top.entity != kNobody && let[0] != 0) below.entity = top.entity;
+    if (top.entity != kNobody && std::ranges::any_of(let, [](float x) { return x != 0; })) below.entity = top.entity;
     levels_.resize(levels_.size() - 1 - masked);
   }
 
@@ -226,7 +226,7 @@ class PixelWalk {
   }
   void points(const WalkPaint& p, unsigned bits) {
     Level& at = levels_.back();
-    if (bits & 1 && p.entity != kNobody) at.entity = p.entity;
+    if (bits && p.entity != kNobody) at.entity = p.entity;
     for (size_t j = 0; j < 4; ++j) {
       if ((bits >> j) & 1) lets(at.keep[j], p.blend, p.keep[j]);
     }

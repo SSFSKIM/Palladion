@@ -657,7 +657,7 @@ Graph frame_of(const RegistrySnapshot& r, const std::vector<std::optional<std::u
   std::vector<Input> vs, os;
   for (const auto& k : overlays)
     if (k && !overlay.contains(*k))
-      overlay.emplace(*k, b.add("engine.overlay2d", {Value::of(section("overlay " + std::to_string(*k))), Value::f32s(size)}));
+      overlay.emplace(*k, b.add("engine.overlay2d", {Value::of(section("overlay " + std::to_string(*k))), Value::f32s(size), Value::f32s(std::array<float, 2>{})}));
   for (const auto& k : views)
     if (k && !view.contains(*k))
       view.emplace(*k, b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(*k)}, {{}}));
@@ -703,7 +703,7 @@ std::vector<SlotRef> nothing(std::span<const NodeShape>) { return {}; }
 
 /// The whole flat frame, overlay to output, with the ports its composite needs absent.
 std::vector<ChainLink> flat_chain(std::vector<std::uint32_t> absent) {
-  return {{"engine.overlay2d", "standin.tier0", 0, 0, {0, 1, 2}},
+  return {{"engine.overlay2d", "standin.tier0", 0, 0, {0, 1, 2, 3, 4}},
           {"engine.composite", "standin.composite", 1, 1, std::move(absent)},
           {"engine.out.rgba8", "standin.encode", 0}};
 }
@@ -1319,8 +1319,8 @@ TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
                      "shared chain b4f12bb5d40e48c7 5312d87bf6c7aa74",
                      "three segments 68709ffa32e753d0 44fecbb00034b26e",
                      "ids chain 3efcb2e2dcb0784a be5a17a46cbd6c4f",
-                     "today 2d with ids fe8b0bc95bfa7f46 72c65d371de71e21",
-                     "today 3d at one step with ids 56d7eb7b9d440873 3eae695394d695ed",
+                     "today 2d with ids 86c015f4ede1da5a b0218ceb73eda023",
+                     "today 3d at one step with ids 2b819e975b02a694 030895d95b598e4e",
                  }));
   // At eight steps with no ids asked for, the plan is as before too. Every value here is main's own, printed by the
   // same graphs at main without this change (3885a2a97): the plan print's tuning line carries main's stream_steps. Re-pinned
@@ -1328,7 +1328,7 @@ TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
 // plan print changed, and the shape hashes of graphs holding that node with them.
   const Planned eight = plan_of(built(today_3d(*s.snapshot(), 8)), s.preset({}, 8), s.r);
   ASSERT_TRUE(eight.plan) << eight.error;
-  EXPECT_EQ(hash_before_band_bytes(*eight.plan), "9e916ebe94b4e6ac");
+  EXPECT_EQ(hash_before_band_bytes(*eight.plan), "1dc6e0de80715cdf");
 }
 
 // A slot declared lifetime-local (SlotTemplate::lifetime_local) is marked in the plan's print, so the plan's hash
@@ -1555,7 +1555,7 @@ Graph wired(const RegistrySnapshot& r, const std::vector<std::uint32_t>& view_of
     if (!views.contains(v))
       views.emplace(v, b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(v)}, {{}}));
     if (o != kNone && !overlays.contains(o))
-      overlays.emplace(o, b.add("engine.overlay2d", {Value::of(section("overlay " + std::to_string(o))), Value::f32s(size)}));
+      overlays.emplace(o, b.add("engine.overlay2d", {Value::of(section("overlay " + std::to_string(o))), Value::f32s(size), Value::f32s(std::array<float, 2>{})}));
     vs.push_back(Input::of(views.at(v)));
     os.push_back(o == kNone ? Input::absent() : Input::of(overlays.at(o)));
   }
@@ -1589,14 +1589,14 @@ std::vector<FirstSameCase> first_same_cases() {
 /// (their shape hash, plan hash, and the memo key's preset part, whose test line names the output kind, moved), and
 /// the registry's content changed in both worlds (the memo key's registry part).
 /// Re-pinned when engine.view3d gained its list of surfaces: the hashes of a view, and of what reads one, moved. And the same when
-/// engine.overlay2d gained its list of kept layers.
+/// engine.overlay2d gained its list of kept layers, and its views.
 /// Re-pinned with engine.out.surface10: the registry's content alone.
 /// Schema 39 moved the preset part.
 /// Re-pinned with the look film as the presets' own view transform: the memo key's preset part moved, nothing else.
 /// Again with the look the frame's own, the presets' empty, and a parameter of engine.composite: the preset and the
 /// registry parts moved.
 /// And with y10.v2, a form more: the registry part alone.
-/// And with a third port of engine.overlay2d (`soft`): all but the preset and tuning parts, where there is an overlay.
+/// And with a fifth port of engine.overlay2d (`soft`): all but the preset and tuning parts, where there is an overlay.
 TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   std::vector<std::string> got;
   for (const FirstSameCase& c : first_same_cases()) {
@@ -1617,9 +1617,9 @@ TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   // `abreast_bytes` joined the tuning the same way.
   // `engine.view3d`'s stored view without its depth is another form of the registry (its part moved).
   EXPECT_EQ(got, (std::vector<std::string>{
-                     "moving overlay, one view e91b86fba711a60e key e91b86fbab33b9b7a4681a6008f7e0a8 0eec7a6f895b43b1",
-                     "today 3d at eight steps b19b688006706c60 key b19b6880ab33b9b7a4681a6008f7e0a8 9e916ebe94b4e6ac",
-                     "partial repeat e8d765c154ba5ba9 key e8d765c1ab33b9b7a4681a6008f7e0a8 8075f12a159ddc00",
+                     "moving overlay, one view 85b433b46e3a8313 key 85b433b4ab33b9b7a4681a603bcec3b0 556adc4238a69aca",
+                     "today 3d at eight steps 083223948b1dff51 key 08322394ab33b9b7a4681a603bcec3b0 1dc6e0de80715cdf",
+                     "partial repeat 326b17e6b50d1c37 key 326b17e6ab33b9b7a4681a603bcec3b0 36f258eeb45c1b35",
                      "other frames, still 373907566b37022b key 373907563f4f26fda4681a60f848a93c 839c7032862f8dd7",
                  }));
 }
@@ -1940,7 +1940,7 @@ TEST(OrderKey, AShapeParameterChangesIt) {
   const auto make = [&](std::uint32_t m) {
     GraphBuilder b(*s.snapshot());
     const std::array<float, 2> size{64, 64};
-    const NodeRef ov = b.add("engine.overlay2d", {Value::of(ir::blake3({})), Value::f32s(size)});
+    const NodeRef ov = b.add("engine.overlay2d", {Value::of(ir::blake3({})), Value::f32s(size), Value::f32s(std::array<float, 2>{})});
     const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)},
                                {{Input::absent()}, {Input::of(ov)}});
     const NodeRef pic = b.add("t.shaped", {Value::u32(m)}, {{Input::of(comp)}});

@@ -8,6 +8,7 @@
 #include <numbers>
 #include <random>
 
+#include "palladion/render/coverage2d/drawn_soft.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/tier0/pattern.h"
 #include "palladion/scene/pictures.h"
@@ -42,7 +43,7 @@ Draw2 soft(std::vector<Draw2> content, std::array<double, 2> sigma, const scene:
            S::Interpolation light = S::Interpolation::Encoded, bool inverse = false, const ir::Growth& growth = {}) {
   Draw2 d = box(0, 0, 1, 1);
   if (!inverse) d.geometry = scene::GeometryRef::whole();
-  scene::paint_with(d, scene::make_soft_picture(scene::make_picture_content(std::move(content)), sigma, light, tint.has_value(), false, growth), place, tint, 1, inverse);
+  scene::paint_with(d, scene::make_soft_picture(scene::make_picture_content(std::move(content)), sigma, light, tint.has_value(), false, false, growth), place, tint, 1, inverse);
   return d;
 }
 // A frame whose units are pixels, the origin in its middle, y up.
@@ -373,9 +374,9 @@ TEST(Soft, WhereABlurThatGrowsIsNoneItIsTheContent) {
 TEST(Soft, ABlurOfOneWidthIsNoneThatGrows) {
   const auto content = scene::make_picture_content({box(0, 0, 3, 2)});
   const auto plain = scene::make_soft_picture(content, {3, 1.5}, S::Interpolation::Encoded, true).picture;
-  EXPECT_EQ(scene::make_soft_picture(content, {2, 1}, S::Interpolation::Encoded, true, false, {{1.5, 0, 0}, {}}).picture->hash, plain->hash);
-  EXPECT_EQ(scene::make_soft_picture(content, {0, 0}, S::Interpolation::Encoded, true, false, {{1, 2, 0}, {}}).picture->hash, scene::make_soft_picture(content, {0, 0}, S::Interpolation::Encoded, true).picture->hash);
-  EXPECT_NE(scene::make_soft_picture(content, {3, 1.5}, S::Interpolation::Encoded, true, false, {{1, 0, 0}, {.1, 0}}).picture->hash, plain->hash);
+  EXPECT_EQ(scene::make_soft_picture(content, {2, 1}, S::Interpolation::Encoded, true, false, false, {{1.5, 0, 0}, {}}).picture->hash, plain->hash);
+  EXPECT_EQ(scene::make_soft_picture(content, {0, 0}, S::Interpolation::Encoded, true, false, false, {{1, 2, 0}, {}}).picture->hash, scene::make_soft_picture(content, {0, 0}, S::Interpolation::Encoded, true).picture->hash);
+  EXPECT_NE(scene::make_soft_picture(content, {3, 1.5}, S::Interpolation::Encoded, true, false, false, {{1, 0, 0}, {.1, 0}}).picture->hash, plain->hash);
 }
 
 TEST(Soft, ABlurThatGrowsStepsNoPixelInAPushOrAsItGrows) {
@@ -483,6 +484,21 @@ TEST(Soft, ASoftEdgesTilesAreToldInCells) {
     told.look(p, Paints({}, {}, {}, nullptr, placed), 320, 240);
     EXPECT_GT(told.told[1], 0) << other;
   }
+}
+
+// The passes that draw a frame's own pictures have none of what a package's shader paints: whoever makes such a one's cells
+// refuses it by name.
+TEST(Soft, OneOfAShadersPaintIsNotDrawnWithTheFrame) {
+  const auto drawn = [](const Draw2& d) {
+    SoftStore store;
+    std::vector<PlacedPicture> placed;
+    paint_picture(soft({d}, {12, 12}, {1, 0, 0, 1, 0, 0}), {1, 0, 0, -1, 160, 120}, 320, 240, {}, store, placed);
+    return DrawnSoft::make({placed.at(0).kept}, {}, store, nullptr) != nullptr;
+  };
+  Draw2 d = box(-30, -10, 20, 10);
+  EXPECT_TRUE(drawn(d));
+  d.paint = scene::PaintKind::Shader, d.shader = scene::make_shader_use({std::make_shared<scene::ShaderCall>(), {1, 0, 0, 1, 0, 0}, {-30, -10, 20, 10}, {}});
+  EXPECT_FALSE(drawn(d));
 }
 
 TEST(Soft, ABellsWeightsAddUpToOne) {

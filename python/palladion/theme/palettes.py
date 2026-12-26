@@ -6,7 +6,9 @@ colours mix in OKLab. `viridis`, `magma` and `coolwarm` are Matplotlib's maps of
 
 from __future__ import annotations
 
-from .colors import Color, color
+import numpy as np
+
+from .colors import Color, color, linear_to_srgb, srgb_to_linear
 
 DEFAULT_PALETTE = "lagoon"
 
@@ -55,4 +57,27 @@ def palette_stops(palette) -> tuple[tuple[tuple[Color, float], ...], bool]:
     return tuple((c, k / max(len(colors) - 1, 1)) for k, c in enumerate(colors)), False
 
 
-__all__ = ["DEFAULT_PALETTE", "PALETTES", "palette_stops"]
+_LMS = np.array([[.4122214708, .5363325363, .0514459929], [.2119034982, .6806995451, .1073969566], [.0883024619, .2817188376, .6299787005]])
+_LAB = np.array([[.2104542553, .7936177850, -.0040720468], [1.9779984951, -2.4285922050, .4505937099], [.0259040371, .7827717662, -.8086757660]])
+
+
+def oklab_mix(a, b, t: float) -> tuple:
+    """Two linear colours mixed in OKLab."""
+    def lab(c):
+        return _LAB @ np.cbrt(_LMS @ np.array(c, float))
+    m = lab(a) + (lab(b) - lab(a)) * t
+    return tuple(np.clip(np.linalg.solve(_LMS, np.linalg.solve(_LAB, m) ** 3), 0, 1).tolist())
+
+
+def mixed(t: float, stops):
+    """The colour at `t` of a palette's stops, mixed in OKLab; past its ends the end's."""
+    t = min(max(t, stops[0][1]), stops[-1][1])
+    for (a, p), (b, q) in zip(stops, stops[1:]):
+        if t in (p, q):
+            return a if t == p else b
+        if t < q:
+            return linear_to_srgb(oklab_mix(srgb_to_linear(a), srgb_to_linear(b), (t - p) / ((q - p) or 1.0)))
+    return stops[-1][0]
+
+
+__all__ = ["DEFAULT_PALETTE", "PALETTES", "mixed", "oklab_mix", "palette_stops"]

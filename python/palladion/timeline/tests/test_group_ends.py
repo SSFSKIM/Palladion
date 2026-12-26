@@ -5,8 +5,10 @@ the next pinned one (`group_ends.py`), and the compile's questions of a long tim
 from __future__ import annotations
 
 import itertools
+import math
 import random
 import time
+import warnings
 from fractions import Fraction
 
 import pytest
@@ -17,6 +19,7 @@ from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.narration.narration import NarrationCue
 from palladion.timeline import compile as C
 from palladion.timeline import group_ends
+from palladion.timeline.late_cues import LateCueWarning
 from palladion.timeline.solve import SolveRefused
 
 from .test_narrated_plays import narrated  # noqa: F401
@@ -183,8 +186,9 @@ def test_a_scene_no_group_holds_in_has_the_table_its_tree_writes(monkeypatch, ne
 WORDS = "one two three four five six seven eight nine ten".split()
 
 
-def tree(rng: random.Random, voice=None, turned=False):
-    """A random timeline. `turned`: the same with every
+def tree(rng: random.Random, voice=None, turned=False, late=0, sooner=0):
+    """A random timeline, whose pins may each miss their moment by `late`, and ask for one up to `sooner` frames before
+    what stands there can be met. `turned`: the same with every
     `Parallel`'s branches written the other way round. Every maker takes the frame its item starts on and gives the one it
     ends on, as if nothing stretched; pins stand near those, so that most timelines can be met
     and many only by holding a group."""
@@ -221,6 +225,8 @@ def tree(rng: random.Random, voice=None, turned=False):
     def point(t):
         """(a point near frame `t`, no earlier; the frame it is)."""
         kind = rng.random()
+        if sooner:
+            t = max(t - rng.randint(0, sooner), 0)
         if kind < .4 and made:
             x, *edges = rng.choice(early if early and rng.random() < .3 else made)
             k = rng.randrange(2)
@@ -241,10 +247,10 @@ def tree(rng: random.Random, voice=None, turned=False):
         make = rng.choice([leaf, leaf, group, sequential, parallel] if depth else [leaf, leaf, group])
         x, end = make(t, depth - 1)
         if kind < .25:
-            x = x.at(at, late=0) if isinstance(at, NarrationCue) else x.at(at)
+            x = x.at(at, late=late)
         elif kind < .33:
             until, end = point(end)
-            x = x.until(until, late=0) if isinstance(until, NarrationCue) else x.until(until)
+            x = x.until(until, late=late)
         made.append((x, t, end))
         if getattr(x, "length", ("fixed",))[0] != "fixed":
             early.append(made[-1])
@@ -268,11 +274,11 @@ def tree(rng: random.Random, voice=None, turned=False):
         if getattr(beat, "length", ("fixed",))[0] == "fixed":
             beat = fade(f"k{next(count)}", (.2, None))
         until, at = point(at)
-        beat = beat.until(until, late=0) if isinstance(until, NarrationCue) else beat.until(until)
+        beat = beat.until(until, late=late)
         after, end = leaf(at, 0)
         side = S(fade(f"k{next(count)}", seconds() / FPS))
         x, *edges = rng.choice(early or made)
-        side = side.until(x.end + (max(end - edges[1], 0) + rng.choice([0, 0, rng.randint(0, 9)])) / FPS)
+        side = side.until(x.end + (max(end - edges[1], 0) + rng.choice([0, 0, rng.randint(0, 9)])) / FPS, late=late)
         got = [S(beat, after), side]
         return L(*(got[::-1] if turned else got)), end
 
@@ -283,16 +289,22 @@ def tree(rng: random.Random, voice=None, turned=False):
         early.append(made[-1])
         middle, end = sequential(made[-1][2], rng.randint(0, 1))
         last, end = closing(end, 0)
-        x = S(first, middle, last, *([fade(f"k{next(count)}").at((end + rng.randint(0, 20)) / FPS)]
+        x = S(first, middle, last, *([fade(f"k{next(count)}").at((end + rng.randint(0, 20)) / FPS, late=late)]
                                      if rng.random() < .5 else []))
     return x
 
 
+class Unmeetable(AssertionError):
+    """Requirements that put one another later for ever."""
+
+
 class Oracle:
     """The author's timeline as requirements between frames, read off the items themselves:
-    what a build must meet, and the earliest anything can come. It asks the compiler nothing."""
+    what a build must meet, and the earliest anything can come. It asks the compiler nothing.
+    `waits`: a pin is only what comes no earlier than its moment."""
 
-    def __init__(self, root):
+    def __init__(self, root, waits=False):
+        self.waits, self.pins = waits, []  # (its moment's point, its own, how many frames later)
         self.items, self.needs = [], []  # (a, b, n): point b is at least n frames after point a
         self.groups, self.elastic, self.free = [], [], []
         self.walk(root)
@@ -300,6 +312,10 @@ class Oracle:
 
     def same(self, a, b, n) -> None:
         self.needs += [(b, a, n), (a, b, -n)]
+
+    def pin(self, a, b, n) -> None:
+        self.pins.append((b, a, n))
+        self.needs += [(b, a, n)] if self.waits else [(b, a, n), (a, b, -n)]
 
     def walk(self, x) -> None:
         self.items.append(x)
@@ -326,11 +342,11 @@ class Oracle:
         for p, mine in ((x._at, start), (x._until, end)):
             if isinstance(p, NarrationCue):
                 offset = Fraction(p.offset, FLICKS_PER_SECOND) + Fraction(p.later)
-                self.same(mine, (id(p.narration), "start"), round(offset * FPS))
+                self.pin(mine, (id(p.narration), "start"), round(offset * FPS))
             elif p is not None and not isinstance(p, (int, float)):
-                self.same(mine, (id(p.item), p.which), round(p.later * FPS))
+                self.pin(mine, (id(p.item), p.which), round(p.later * FPS))
             elif p is not None:
-                self.same(mine, "zero", round(p * FPS))
+                self.pin(mine, "zero", round(p * FPS))
 
     def lengths(self, span, xs) -> list:
         return [((id(x), "start"), (id(x), "end"), span(x)[1] - span(x)[0]) for x in xs]
@@ -339,9 +355,9 @@ class Oracle:
         at = {(id(x), w): f for x in self.items for w, f in zip(("start", "end"), span(x))} | {"zero": 0}
         return [(a, b, n) for a, b, n in self.needs if at.get(b, 0) < at.get(a, 0) + n]
 
-    def earliest(self, span, xs) -> dict:
+    def earliest(self, span=None, xs=(), more=()) -> dict:
         """Every point as early as it can be, `xs` lasting as long as the build has them."""
-        needs = list(self.needs)
+        needs = [*self.needs, *more]
         for a, b, n in self.lengths(span, xs):
             needs += [(a, b, n), (b, a, -n)]
         at: dict = {}
@@ -351,7 +367,11 @@ class Oracle:
                 return at
             for a, b, n in late:
                 at[b] = max(at.get(b, 0), at.get(a, 0) + n)
-        raise AssertionError("the build met requirements that cannot be met")
+        raise Unmeetable
+
+    def missed(self, at) -> list:
+        """By how many frames each pin comes after its moment."""
+        return [at.get(b, 0) - at.get(a, 0) - n for a, b, n in self.pins]
 
     @staticmethod
     def held(x, at) -> int:
@@ -423,6 +443,95 @@ def test_every_unpinned_action_of_a_random_timeline_comes_as_soon_as_it_can(bloc
         met += wrong is not None
         assert not wrong, f"seed {seed}"
     assert met > STEP / 3
+
+
+def _before_what_it_follows(root, at) -> bool:
+    """Whether some typed `.at`, or one to another's edge, comes before what precedes it has started."""
+    def start(p):
+        return (at.get((id(p.item), p.which), 0) + round(p.later * FPS)) if hasattr(p, "item") else round(p * FPS)
+
+    def ask(x, follows) -> bool:
+        if x._at is not None and not isinstance(x._at, NarrationCue) and start(x._at) < follows:
+            return True
+        for k, y in enumerate(getattr(x, "items", ())):
+            if ask(y, at.get((id(x.items[k - 1]), "start"), 0) if k and isinstance(x, S) else follows):
+                return True
+        return False
+
+    return ask(root, 0)
+
+
+LATE = 5
+
+
+@pytest.mark.parametrize("block", range(16))
+def test_what_cannot_come_at_its_moment_waits_and_moves_nothing_it_is_held_to(block, monkeypatch, narrated,
+                                                                              needs_solver) -> None:
+    """Every pin of a random timeline may be half a second late. Where all can be met, all are. Else none is later than it
+    comes when each action starts as soon as what it follows is over, none could be less late with the others as they are,
+    and only what comes too late for that, or can never be met, is refused."""
+    waited = 0
+    for seed in range(5000 + block * STEP, 5000 + block * STEP + STEP):
+        s, voice = narrated(FPS) if seed % 2 else (P.Scene(fps=FPS), None)
+
+        def built(late):
+            root = tree(random.Random(seed), voice, late=late, sooner=3)
+            with warnings.catch_warnings(record=True) as said:
+                warnings.simplefilter("always")
+                try:
+                    _, span = frames(monkeypatch, root, s, voice)
+                except SolveRefused:
+                    span = None
+            return root, span, sum(m.category is LateCueWarning for m in said)
+
+        exact, met, _ = built(0)
+        root, span, said = built(LATE / FPS)
+        o = Oracle(root, waits=True)
+        if voice is not None:
+            o.same((id(voice), "start"), "zero", 0)
+        fixed = [x for x in o.free if x not in o.elastic]
+        if met is not None:
+            assert not said and placed(root, span) == placed(exact, met), f"seed {seed}"
+            continue
+        if span is None:
+            assert _cannot(o, root, fixed), f"seed {seed}"
+            continue
+        waited += 1
+        lengths = _lengths_of(fixed, span)
+        least = o.earliest(more=lengths)
+        at = {(id(x), w): f for x in o.items for w, f in zip(("start", "end"), span(x))}
+        late = o.missed(at)
+        assert not o.unmet(span) and said == sum(d > 0 for d in late), f"seed {seed}"
+        for k, (d, most) in enumerate(zip(late, o.missed(least), strict=True)):
+            assert 0 <= d <= min(LATE, most), f"seed {seed}"
+            if d:
+                less = [(b, a, -(n + (late[j] if j != k else d - 1))) for j, (a, b, n) in enumerate(o.pins)]
+                with pytest.raises(Unmeetable):
+                    o.earliest(more=lengths + less)
+    assert waited > 1
+
+
+def _lengths_of(items, span=None) -> list:
+    """The lengths of fixed actions, in frames; between two of them, either. A group can be held longer where its members
+    have times of their own: it is as long as in the build `span`."""
+    out = []
+    for x in items:
+        n = round(float(x.length[1]) * FPS, 6)
+        least, most = math.floor(n), math.ceil(n)
+        if span is not None and isinstance(x, P.AnimationGroup):
+            least = most = span(x)[1] - span(x)[0]
+        out += [((id(x), "start"), (id(x), "end"), least), ((id(x), "end"), (id(x), "start"), -most)]
+    return out
+
+
+def _cannot(o, root, fixed) -> bool:
+    """Whether some pin comes too late with every action as soon as it can be, asks for a moment before what precedes it
+    has started, or can't be met at all."""
+    try:
+        least = o.earliest(more=_lengths_of(fixed))
+    except Unmeetable:
+        return True
+    return max(o.missed(least)) > LATE or _before_what_it_follows(root, least)
 
 
 # -- the cost -----------------------------------------------------------------------------------

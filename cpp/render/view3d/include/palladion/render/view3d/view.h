@@ -52,7 +52,7 @@ struct DrawSet {
   };
   std::vector<Mesh> meshes;
   static constexpr std::uint32_t kFormula = UINT32_MAX;
-  std::vector<std::uint32_t> mesh_of;  // per draw: which of them, or kFormula
+  std::vector<std::uint32_t> mesh_of;  // per draw: which of them, or kFormula where its vertices are made for the frame (DrawList::Surface)
   TriangleIds ids;
   // Where the chunks of DrawList::order's parts begin: fading, films, glass, films_end, others, other_films; before them 0, and
   // last the end.
@@ -83,6 +83,7 @@ struct Residence {
   std::vector<std::uint32_t> meshes;   // per DrawSet::meshes: its place in `residents`
   // Where each texture of `residents` is, by how it is read (ResidentKey::layout) and its content.
   std::map<std::pair<std::string, ir::Hash>, std::uint32_t> textures;
+  std::map<ir::Hash, std::uint32_t> faces;  // likewise of the meshes whose points are data over time (shapes/faces.h)
   std::uint32_t chunks = kNowhere;     // the place of DrawSet::chunks
   struct Run {
     std::uint64_t serial = 0;          // scene::Run3::serial of the run that is kept; 0: none
@@ -94,9 +95,14 @@ struct Residence {
   static std::shared_ptr<const Residence> in(std::shared_ptr<const loop::ResidentSet>, std::shared_ptr<const DrawSet>);
 };
 
-// The sets of the last frames of one scene, whose meshes come from one store. Thread-safe: its frames are made on many.
+// The sets of the last frames of one scene, or of the few that a frame shows beside each other, whose meshes come from one
+// store. Thread-safe: its frames are made on many.
 class DrawSets {
  public:
+  void beside(std::size_t scenes) {  // a frame shows so many: the last frames of each are kept
+    std::lock_guard l(m_);
+    most_ = std::max(most_, kKept * scenes);
+  }
   std::shared_ptr<const Residence> of(const scene::Scene3&, std::uint32_t steps3d, const ResourceFn&, loop::ResidentStore&,
                                       std::vector<loop::ResidentRequest> also = {});
   // What frames write anew though it holds still, in bytes, from which on it goes to the device. Less costs a frame less to
@@ -111,6 +117,7 @@ class DrawSets {
     std::vector<std::uint64_t> serials;       // the last frame's, per run
   };
   std::mutex m_;
+  std::size_t most_ = kKept;
   std::vector<std::shared_ptr<const Kept>> kept_;  // the last used last
 };
 
@@ -136,7 +143,7 @@ struct FrameData final {
   struct Mesh : PackedMesh {
     std::uint32_t place;  // in residents()
   };
-  Mesh mesh(std::size_t draw) const {  // not for a surface given as a formula
+  Mesh mesh(std::size_t draw) const {  // not for one whose vertices are made for the frame
     const std::uint32_t at = set->mesh_of.at(draw);
     return {set->meshes.at(at).packed, residence->meshes.at(at)};
   }
@@ -167,7 +174,11 @@ struct FrameData final {
             std::shared_ptr<const CardPictures> = nullptr);
   ChunkRange range(int from, int to) const { return {set->parts[from], set->parts[to] - set->parts[from]}; }
   const loop::ResidentStore* store_;  // of the images' samplers
-  std::vector<std::pair<std::uint32_t, abi::ImageHead>> heads_;  // by entry
+  struct Head {
+    std::uint32_t entry, skin;  // the place in residents() that its corners' own are counted from, or kNowhere
+    abi::ImageHead head;
+  };
+  std::vector<Head> heads_;  // by entry
   struct Image {
     std::uint32_t entry, place, bits;
     std::uint64_t sampler;
