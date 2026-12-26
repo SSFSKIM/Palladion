@@ -1080,7 +1080,7 @@ void csEven(uint3 id : SV_DispatchThreadID) {
     const uint word = g.own[kOwnHead + 2u * at];
     const int2 p = int2(word & 0xffffu, word >> 16);
     const Apart own = aparts()[id.x];
-    const Kept* from = heardApart(g.pass);
+    Kept* from = heardApart(g.pass);
     const Kept mid = from[id.x];
     Kept o = mid;
     const int step = 1 << g.pass;
