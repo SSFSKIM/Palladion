@@ -4877,7 +4877,6 @@ ir::Hash SceneEvaluator::copied_rows(std::uint32_t node, const EvaluatedScene& s
   return ir::blake3(all);
 }
 
-std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads) {
 bool KernelInfo::made() const {
   return std::ranges::any_of(fields, [](const Field& f) { return f.field->made(f.column); });
 }
