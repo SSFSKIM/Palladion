@@ -169,9 +169,12 @@ bool flatsOver(int2 p, inout uint4 words[4], out float4 left) {
     FlatFold fold = FlatFold();
     if (bits.last() < draws->ordered) {  // their records are in order at every pixel
         while (fold.open != 0u && bits.more()) fold.under(flatAt(bits.next(), p, ground), 15u);
-    } else if (!foldFlat(p, ground, 4u, 15u, fold)) {
-        fold = FlatFold();
-        for (uint s = 0; s < 4; ++s) foldFlat(p, ground, s, 1u << s, fold);
+    } else {
+        // For the pixel, and where that doesn't do for each sample: from one place in the kernel.
+        [loop] for (uint n = 0; n < 5u; ++n) {
+            if (n == 1u) fold = FlatFold();
+            if (foldFlat(p, ground, n == 0u ? 4u : n - 1u, n == 0u ? 15u : 1u << (n - 1u), fold) && n == 0u) break;
+        }
     }
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         if ((fold.changed >> s & 1u) == 0u) continue;
