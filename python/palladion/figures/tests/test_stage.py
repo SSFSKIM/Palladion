@@ -76,6 +76,7 @@ def test_it_stands_beside_a_drawn_one(file, pld_ir, tmp_path):  # noqa: F811
     s, solid, flat = P.Scene(fps=FPS), P.Figure(file, alive=0), drawn()
     flat.add(P.Square(.3, fill_opacity=1).set_fill(P.LinearGradient(P.RED, P.BLUE)).move_to(flat["left elbow"]), on="left arm")
     s.add(solid, flat)
+    solid["head"]
     flat.set_pose({"left elbow": 1.2})
     s.play(P.Act(solid, {.5: {"head": {"turn": .4}}}), flat.animate.set_pose({"left elbow": .3}))
     turned = spots(values(s, tmp_path, pld_ir), solid, "head")
