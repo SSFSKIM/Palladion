@@ -1,5 +1,8 @@
 """`P.Stage` (C7): a set beside the scene, which only views show."""
 
+import json
+import subprocess
+
 import numpy as np
 import pytest
 
@@ -243,3 +246,22 @@ def test_what_is_put_on_it_after_a_play_stands_there_from_then_on(pld_ir):
     assert all(e.visible("leaf", f) for f in (30, 90))
     colour = [e.prop("ball", "fill_color", f) for f in (30, 59, 60, 90)]
     assert np.allclose(colour[0], colour[1]) and np.allclose(colour[2], colour[3]) and not np.allclose(colour[1], colour[2], atol=.1)
+
+
+def test_what_surfaces_send_on_is_measured_for_each_room_and_camera(pld_ir):
+    """Once for all the views that see the same so, with all that is there whatever the first of them leaves out."""
+
+    def sent(without: bool):
+        s = P.Scene(fps=60)
+        ball, box = P.Sphere(radius=.6), P.Box(1, 1, 1, color=P.RED)
+        cell, near = P.Stage(ball, box.shift(P.RIGHT)), P.Camera(look_at=P.ORIGIN, distance=4)
+        first = P.View(cell, exclude=ball, width=2) if without else P.View(cell, width=2)
+        s.add(P.Box(1, 1, 1), first, P.View(cell, width=2), P.View(near, width=2), P.View(near, width=3), P.View(width=2))
+        s.wait(.1)
+        package = Evaluated(pld_ir.exe, s, pld_ir.tmp).package
+        dump = json.loads(subprocess.run([pld_ir.exe, "dump", str(package)], capture_output=True, text=True, check=True).stdout)
+        return [g["sent_light"] for g in dump["baked"]["given"]]
+
+    whole, without = sent(False), sent(True)
+    assert len(whole) == len(without) == 2 and all(g["places"] and g["lights"] for g in whole)
+    assert [g["places"] for g in whole] == [g["places"] for g in without]

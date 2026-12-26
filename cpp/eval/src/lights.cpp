@@ -107,6 +107,7 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   };
   std::map<std::uint32_t, First> firsts;  // of each, by the Space it stands in or the scene itself
   const std::vector<std::uint32_t> space = pkg.composition() ? spaces_of(*pkg.composition()) : std::vector<std::uint32_t>{};
+  const bool of_a_view = pkg.composition() && pkg.composition()->laid_for();  // whose own lights stand among those that it leaves out
   each_node(pkg, [&](std::uint32_t i, const S::Node& n) {
     const auto wrong = [&](const ir::DiagnosticCode& code, const std::string& what) {
       refuse(d, code, pkg, i, what);
@@ -150,7 +151,8 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     if (!l) return;
     const K kind = l->kind();
     const std::string name = S::EnumNameLightKind(kind);
-    auto& [environment, sky, fill, automatic, pictured] = firsts[space[i]];
+    First alone;
+    auto& [environment, sky, fill, automatic, pictured] = of_a_view ? alone : firsts[space[i]];
     if (kind == K::Directional) {
       if (!(l->angular_size() >= 0 && l->angular_size() <= std::numbers::pi)) wrong(kLight, "is a sun whose angular_size is not from 0 to pi radians");
     } else if (l->angular_size() != ir::kSunAngularSize) {

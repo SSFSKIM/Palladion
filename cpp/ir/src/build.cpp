@@ -682,13 +682,13 @@ bool sent_light(PackageBuild& build, Diagnostics& diagnostics, unsigned threads)
 }
 
 /// What the bakes above are for each view that gives a tracker another value (view_scene.h), and that its scene can be shown; and
-/// what surfaces send on in each Space that a view sees: writes `baked.given`.
+/// what surfaces send on in each Space and before each other camera that a view sees through: writes `baked.given`.
 bool given_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads) {
   std::vector<std::uint32_t> views;
   for (std::uint32_t i = 0; i < build.object().composition->nodes.size(); ++i)
     if (const auto* f = build.object().composition->nodes[i]->kind.AsFootage(); f && f->view && !f->view->given.empty()) views.push_back(i);
   std::vector<std::uint32_t> lit;
-  if (eval::wants_sent_light(build.view())) lit = eval::views_of_spaces(*build.view().composition()), lit.insert(lit.end(), views.begin(), views.end());
+  if (eval::wants_sent_light(build.view())) lit = eval::views_lit_apart(*build.view().composition()), lit.insert(lit.end(), views.begin(), views.end());
   if (views.empty() && lit.empty()) return true;
   const auto name = [](std::uint32_t i) { return "node " + std::to_string(i) + " (Footage): "; };
   const bool external = !eval::plan_external(build.view()).empty();
@@ -737,7 +737,8 @@ bool given_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads
   }
   baked(build).given = std::move(all);
   for (const std::uint32_t i : lit) {
-    const auto bytes = eval::view_scene(build.view(), i, diagnostics);
+    const bool gives = std::ranges::find(views, i) != views.end();  // then what it leaves out is no other's
+    const auto bytes = gives ? eval::view_scene(build.view(), i, diagnostics) : eval::whole_view_scene(build.view(), i, diagnostics);
     if (!bytes) return false;
     PackageBuild own = build.beside(std::unique_ptr<schema::ScenePackageT>(schema::GetScenePackage(bytes->data())->UnPack()));
     baked(own).sent_light = nullptr;

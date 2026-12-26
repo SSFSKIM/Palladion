@@ -2808,8 +2808,9 @@ table ShaderBuild {
 }
 
 /// What the build bakes for a view that gives a tracker another value (View.given): the scene's own bakes of these kinds, worked
-/// out once more with that value. In place of the scene's in what that view shows. And for one that sees a Space (Group.space), the
-/// first of those that give nothing: what the surfaces there send on of its light, for every view that sees it.
+/// out once more with that value. In place of the scene's in what that view shows. And of those that give nothing, for the first
+/// that sees a Space (Group.space), or through a camera that is not the scene's: what surfaces send on of the light there, for
+/// every view that sees the same so.
 table GivenBakes {
   view:uint (id: 0);  // the Footage
   tracks:[BakedTrack] (id: 1);

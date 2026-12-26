@@ -45,8 +45,11 @@ std::vector<std::uint8_t> given_scene(const schema::ScenePackage& package, std::
 /// The Footage nodes whose views the package's own scene may show, or the one that view `of` sees: never that view, itself or
 /// through others.
 std::vector<std::uint32_t> views_shown(const schema::Composition& comp, std::optional<std::uint32_t> of);
-/// Of each Space that views see, the first that gives no tracker a value: GivenBakes of it hold what is worked out for that room.
-std::vector<std::uint32_t> views_of_spaces(const schema::Composition& comp);
+/// Of the views that give no tracker a value, those that GivenBakes hold sent light for: what surfaces send on is found from where
+/// a camera sees them, so of each Space, and of each camera that is not the scene's, the first.
+std::vector<std::uint32_t> views_lit_apart(const schema::Composition& comp);
+/// The scene of a view with all that is there, whatever the view leaves out: what is measured for it holds for others.
+std::optional<std::vector<std::uint8_t>> whole_view_scene(const schema::ScenePackage& package, std::uint32_t node, ir::Diagnostics& diagnostics);
 
 /// The Footage nodes whose views may hold light above white: 3D light, layers in the world, or flat drawings that shine under
 /// the scene's finish. `package`: one that passes check_views. For a video that goes brighter than its white (PQ), since a
