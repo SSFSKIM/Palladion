@@ -84,7 +84,7 @@ TEST_F(Motion, NoBoundsOrDeformationForcesWhole) {
   d.model.resize(1);
   d.kind = scene::Draw3::Kind::Kernel;
   d.kernel.leaf_count = 2;
-  d.kernel.params.resize(6);
+  d.kernel.params = {0, 0, 1, 0, 2, 0};
   hold(draws);
   EXPECT_EQ(changes(frame, preset, offscreen).backdrop, full);
 }
