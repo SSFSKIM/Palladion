@@ -917,15 +917,18 @@ class Scene:
         One of `height`, `width` and `depth`, in metres, is met exactly, and the other two sides are a guess until it is there;
         `size=(width, depth, height)` is the room that it is to fit into, which it never outgrows and touches on one side. It stands on its
         `origin`, "ground", or "middle", "top" or the name of a part or a place for what hangs, and looks to -y; `front="spout"` says
-        which side that is. `parts=("lid", "knob")` are those that are moved or coloured by their names, `places={"hook": (0, 0, .3)}`
-        points that something hangs on, and `made_of="enamel"`, or `{"kettle": "enamel", "knob": "wood"}`, says what it is of.
+        which side that is. `places={"hook": (0, 0, .3)}` are points that something hangs on, and `made_of="enamel"` says what it is of.
+        What is made from words or a picture comes as one piece: what moves by itself is a thing of its own. Of a `mesh` or a piece from
+        a `library`, `parts=("lid", "knob")` are the nodes that are moved or coloured by their names, and `made_of={"kettle": "enamel",
+        "knob": "wood"}` tells them apart.
 
         `references`: pictures to go by. `picture`: the picture itself, and nothing is drawn; `mesh`: a GLB or glTF file that you have,
         or `library="polyhaven/ArmChair_01"` a finished piece by its name there, and nothing is made but mended and fitted; `turned=90` says that it looks so many degrees to its left of the front. `based_on`:
         another one that this is a state of, `"dented on one side", based_on=kettle`: what isn't said is as that one has it.
         `style`: a sentence on how it looks, in place of a photograph's. `near`: how near a camera comes, in metres, from which
         follows how fine it is; or `limits={"triangles": 60000, "picture": 2048}`, which one near the camera has when nothing is
-        said. `takes`: how many pictures there are to choose from; `seed`, `tier` and `attempt_cap` as an image has them."""
+        said. `takes`: how many pictures there are to choose from, 4 (3 at the final tier, which tries no more) and with a `seed` 1;
+        `seed`, `tier` and `attempt_cap` as an image has them."""
         from palladion.assets import Asset
 
         return Asset(self, "thing", asset_id, words, **more)
@@ -1088,13 +1091,13 @@ class Scene:
     def _handed_over(self, *, for_build: bool, at=None, last: bool = False) -> bytes:
         from palladion.narration.narration import MalformedLockEntry, UnboundSpeech
 
-        malformed = [d for d in self._declared if d.malformed is not None]
+        shares = assets.project.shown() if (assets := sys.modules.get("palladion.assets")) is not None else []
+        malformed = [d for d in [*self._declared, *shares] if d.malformed is not None]
         if malformed:
             raise MalformedLockEntry(malformed)
         unbound = [n for n in self.narrations if n.entry is None]
         if unbound:
             raise UnboundSpeech(unbound)
-        shares = assets.project.shown() if (assets := sys.modules.get("palladion.assets")) is not None else []
         rejected = [g for g in [*self.generated, *shares] if g.rejected]
         if rejected:  # an unbound image or video does not stop the build; an unhonoured entry does
             from palladion.generation.generation import RejectedAssetBlob

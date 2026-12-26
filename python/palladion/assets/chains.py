@@ -50,6 +50,17 @@ def stands(kind: str, body: str | None) -> dict:
     return {"level": "rest", "turned": "-65" if kind == "creature" else "40", "faced": True}
 
 
+TAKES = 4  # pictures to choose from, until somebody says
+
+
+def takes(tier: str, seed, attempt_cap) -> int:
+    """How many pictures to choose from where nobody says: one of a seed, which gives the same again, and never more than may be tried."""
+    from palladion_materializer.formats.manifest import DEFAULT_CAP
+
+    if seed is not None:
+        return 1
+    cap = attempt_cap.get(tier) if isinstance(attempt_cap, dict) else None
+    return min(TAKES, cap if isinstance(cap, int) and cap > 0 else DEFAULT_CAP.get(tier, TAKES))  # another cap is refused as such
 
 
 #: What a modeller finished has nothing to mend: its open undersides and loose screws are meant.
@@ -75,7 +86,7 @@ def steps(kind: str, rid: str, *, words, body, style, front, references, base, p
           library, asked) -> list[dict]:
     """The requests of a thing and its steps, the thing last. `references`, `base`, `picture` and `mesh` are sources that the
     author has: what the picture goes by, the picture of the one that this is another state of, the picture itself, the
-    mesh itself. `asked(step)`: what the author said that reaches it."""
+    mesh itself. `asked(step, ...)`: what the author said that reaches it, and what of a step's own follows from the rest."""
     more_ = {} if attempt_cap is None else {"attempt_cap": attempt_cap}
     out = []
 
@@ -86,7 +97,8 @@ def steps(kind: str, rid: str, *, words, body, style, front, references, base, p
     if library is not None:
         source, name = library.split("/", 1)
         size = {512: "1k", 1024: "1k", 2048: "2k"}.get(form["limits"]["picture"], "4k")
-        mesh = step("mesh", {"kind": "mesh", "spec": {"provider": "library", "model": source, "name": name, "resolution": size}}, approve="on-delivery")
+        mesh = step("mesh", {"kind": "mesh", "spec": {"provider": "library", "model": source, "name": name, "resolution": size}}, approve="on-delivery",
+                    asked=asked("mesh", resolution=size))
     if mesh is None:
         if picture is None:
             spec = {"provider": "open", "model": "flux-2-klein-4b", "aspect": ASPECT["person" if body == "upright" else kind],
