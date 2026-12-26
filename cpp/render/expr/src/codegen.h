@@ -20,10 +20,10 @@ struct V {
 };
 
 enum class Un : std::uint8_t { FNeg, Not, IsNan, IsInf, SignBit, FAbs, UToF, FToU, FloatBits, BitsFloat };
-enum class Bin : std::uint8_t { FAdd, FSub, FMul, FDiv, FLt, FLe, FEq, FMax, And, Or, IAdd, IMul, UDiv, UMod, ULt, UEq };
+enum class Bin : std::uint8_t { FAdd, FSub, FMul, FDiv, FLt, FLe, FEq, FMax, And, Or, IAdd, IMul, UDiv, UMod, ULt, UEq, Xor, Shr };
 enum class Buf : std::uint8_t { Job, Leaves, Aux, Uv, Out };
 
-/// FToU: of a float that is a whole number from 0 to 2^24.
+/// FToU: of a float that is a whole number from 0 to below 2^32.
 class Target {
  public:
   virtual ~Target() = default;
@@ -43,6 +43,10 @@ class Target {
   /// The global invocation id's component k (uint).
   virtual V gid(int k) = 0;
   virtual void return_if(V cond) = 0;
+  /// The texel (x, y) of the texture at `texture` among the surface's own, over all its steps, and a component of it. Only the
+  /// frame's graph has textures: whoever lowers for another target refuses a kernel that reads one (Lowered::textures).
+  virtual std::uint32_t texel(V texture, V x, V y);
+  virtual V component(std::uint32_t texel, std::uint32_t k);
   /// A counted loop: the states' values inside the body (`init` gives their types) and
   /// the iteration number as a float in `index`.
   virtual std::vector<V> loop_begin(std::uint32_t trips, std::span<const V> init, V& index) = 0;

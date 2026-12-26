@@ -8,7 +8,7 @@ target_include_directories(pld_view3d_prepare PRIVATE ../tier1/src)
 pld_test(pld_view3d_prepare_test SOURCES tests/prepare_test.cpp DEPS pld_view3d_prepare pld_perf_w3d)
 pld_test(pld_view3d_plane_place_test SOURCES tests/plane_place_test.cpp DEPS pld_view3d_prepare)
 
-pld_library(pld_view3d SOURCES src/view.cpp src/tile.cpp src/edge_step.cpp src/shutter.cpp src/shutter_motion.cpp src/shutter_glass.cpp src/shutter_lookup.cpp src/tile_sort.cpp src/codes_step.cpp src/moment_step.cpp src/surfaces.cpp src/formula_hits.cpp src/lit.cpp src/images_step.cpp src/takes.cpp src/copies.cpp src/bodies.cpp src/card_pictures.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh pld_coverage2d_node pld_exprnodes
+pld_library(pld_view3d SOURCES src/view.cpp src/tile.cpp src/edge_step.cpp src/shutter.cpp src/shutter_motion.cpp src/shutter_glass.cpp src/shutter_lookup.cpp src/tile_sort.cpp src/codes_step.cpp src/moment_step.cpp src/lines_step.cpp src/surfaces.cpp src/formula_hits.cpp src/lit.cpp src/images_step.cpp src/takes.cpp src/copies.cpp src/lines.cpp src/bodies.cpp src/card_pictures.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh pld_coverage2d_node pld_exprnodes
   DEPS pld_view3d_shaders pld_view3d_formula_shaders pld_view3d_exact_shaders pld_view3d_edge_shaders pld_shutter_shaders pld_light pld_render_pictures pld_loop_outputs pld_rows pld_shapes)
 pld_test(pld_view3d_record_test SOURCES tests/record_test.cpp DEPS pld_view3d pld_perf_w3d pld_gpu_trace)
 
@@ -50,7 +50,7 @@ pld_test(pld_view3d_cards_gpu_test SOURCES tests/cards_gpu_test.cpp DEPS ${_rast
 pld_test(pld_view3d_edges_gpu_test SOURCES tests/edges_gpu_test.cpp DEPS pld_render_sky pld_render_shadows pld_sky_check_shaders pld_package_source pld_loop_engine
   pld_loop_outputs pld_loop_fused_outputs pld_loop_sinks pld_view3d_raster_outputs pld_view3d pld_ir_build pld_eval pld_gpu_testkit LABELS gpu)
 target_include_directories(pld_view3d_edges_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
-set_tests_properties(pld_view3d_edges_gpu_test PROPERTIES TIMEOUT 600)
+set_tests_properties(pld_view3d_edges_gpu_test PROPERTIES TIMEOUT 1800)
 # Light and mist in the air, against small steps on the processor.
 pld_test(pld_view3d_air_gpu_test SOURCES tests/air_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_glow LABELS gpu)
 # Images on surfaces, by every path that shades one.
@@ -66,16 +66,18 @@ target_include_directories(pld_view3d_copies_gpu_test PRIVATE "${CMAKE_SOURCE_DI
 foreach(test pld_view3d_glow_gpu_test pld_view3d_shapes_gpu_test pld_view3d_copies_gpu_test pld_view3d_cuts_gpu_test pld_view3d_cards_gpu_test pld_view3d_air_gpu_test pld_view3d_images_gpu_test pld_view3d_lit_gpu_test pld_view3d_surfaces_gpu_test pld_view3d_raster_test pld_view3d_raster_gpu_test pld_view3d_shutter_test pld_view3d_shutter_gpu_test pld_view3d_glass_gpu_test)
   target_include_directories(${test} PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/loop/tests")
 endforeach()
-# A program that finds none of its kernels compiled by the driver spends about 350 s on that before its first picture.
-set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_shutter_gpu_test pld_view3d_glow_gpu_test pld_view3d_glass_gpu_test pld_view3d_surfaces_gpu_test pld_view3d_lit_gpu_test
-  pld_view3d_cards_gpu_test pld_view3d_air_gpu_test pld_view3d_images_gpu_test pld_view3d_copies_gpu_test PROPERTIES TIMEOUT 1800)
+# A program that finds none of its kernels compiled by the driver spends about 350 s on that before its first picture. Those that make the
+# most pipelines need far longer where the validation layer is on and others use the machine: a first test alone took 801 s on an L4.
+set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_glow_gpu_test pld_view3d_glass_gpu_test pld_view3d_surfaces_gpu_test
+  pld_view3d_cards_gpu_test pld_view3d_air_gpu_test pld_view3d_copies_gpu_test pld_view3d_cuts_gpu_test pld_view3d_shapes_gpu_test PROPERTIES TIMEOUT 1800)
+set_tests_properties(pld_view3d_shutter_gpu_test pld_view3d_lit_gpu_test pld_view3d_images_gpu_test PROPERTIES TIMEOUT 5400)
 if(APPLE)  # Metal reads its validation switches when the process starts
   add_test(NAME pld_view3d_tile_rate_test COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tile_rate.py"
     "${CMAKE_BINARY_DIR}/shaders/view3d/pld_view3d_shaders/view_tile_draw.metal"
     "${CMAKE_BINARY_DIR}/shaders/view3d/pld_view3d_shaders/view_tile_draw_images.metal")
   set_tests_properties(pld_view3d_tile_rate_test PROPERTIES LABELS gpu)
   set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_shutter_gpu_test pld_view3d_glow_gpu_test pld_view3d_glass_gpu_test pld_view3d_surfaces_gpu_test
-    pld_view3d_lit_gpu_test pld_view3d_cards_gpu_test pld_view3d_images_gpu_test pld_view3d_shapes_gpu_test pld_view3d_copies_gpu_test pld_view3d_cuts_gpu_test pld_view3d_air_gpu_test pld_view3d_way_of_gpu_test PROPERTIES ENVIRONMENT
+    pld_view3d_lit_gpu_test pld_view3d_cards_gpu_test pld_view3d_images_gpu_test pld_view3d_shapes_gpu_test pld_view3d_copies_gpu_test pld_view3d_cuts_gpu_test pld_view3d_air_gpu_test pld_view3d_way_of_gpu_test pld_view3d_edges_gpu_test pld_view3d_formula_hits_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()
 

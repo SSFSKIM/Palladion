@@ -21,8 +21,15 @@ inline constexpr std::uint32_t kMostPuffs = 1u << 16;
 inline constexpr std::size_t kCloudColumns = 12;
 std::array<std::uint32_t, kCloudColumns> cloud_columns(const schema::CloudOf& cloud);
 
-/// The properties of a Surface that each copy may have its own of.
-bool own_of_each_copy(schema::PropertyId id);
+/// The same of 2D nodes, whose every copy is a draw of its own in the frame's description.
+inline constexpr std::uint32_t kMostFlatCopies = 1u << 18;
+
+/// By node: whether it is a Copies of 2D nodes, one without a Surface below it. Its rows are worked out on the processor,
+/// each copy's draws written one after another at the Copies' own place in the paint order.
+std::vector<char> flat_copies(const schema::Composition& comp);
+
+/// The properties that each copy may have its own of, of a node of this kind.
+bool own_of_each_copy(schema::NodeKind kind, schema::PropertyId id);
 
 /// What copies have their own of in the material that Shader node `shader` gives them: its ShaderValue nodes whose ShaderElement is
 /// of the row, ascending.
