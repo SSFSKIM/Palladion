@@ -1369,7 +1369,7 @@ JobReply motion_job(const JobRequest& q) {
     if (r.first_frame() < 0 || last < r.first_frame() || last >= frames)
       throw JobError("frames " + std::to_string(r.first_frame()) + " to " + std::to_string(last) + " are not a run of the scene's " +
                      std::to_string(frames) + " frames");
-    motion = lint::motion(*pkg->container().package()->composition(), pkg->evaluator(), r.first_frame(), last);
+    motion = lint::motion(*pkg->container().package(), pkg->evaluator(), r.first_frame(), last);
   }
   std::vector<std::int64_t> frames;
   std::vector<float> picture, part;
