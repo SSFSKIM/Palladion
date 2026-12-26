@@ -220,7 +220,8 @@ TEST(ShadowsGpu, AThingIsInTheWayOfTheLampsThatItIsToldToBe) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// A leaf before the sun: its near side is asked how much light reaches it from behind, where its colour answers to that. The
+// A leaf before a sun or a ball: its near side is asked how much light reaches it from behind, where its colour answers to that or
+// where it is a thin sheet that lets it through. The
 // near side of a slab finds the slab in the way. No other surface asks what it can't be lit by: all of it arrives, as far as
 // such a surface is told.
 TEST(ShadowsGpu, WhatAnswersLightIsAskedFromTheLampsSide) {
@@ -229,25 +230,28 @@ TEST(ShadowsGpu, WhatAnswersLightIsAskedFromTheLampsSide) {
   w.ask->width = 640, w.ask->height = 360;
   ASSERT_NO_FATAL_FAILURE(w.open());
   const Box sheet{{0, 0, -1e-4f}, {8, 8, 1e-4f}}, under{{.1f, .05f, -.8f}, {.3f, .2f, 1e-4f}}, over{{.1f, .05f, .8f}, {.3f, .2f, 1e-4f}};
-  const scene::Vec3 below{.3f, -.2f, -1}, above_{.3f, -.2f, 1};
   const auto answers = std::make_shared<scene::ShaderCall>();
   answers->point = schema::ShaderPoint::PaintedSurface;
-  for (const bool asks : {true, false})
+  const auto lamp = [](bool round, float side) { return round ? ball({.3f, -.2f, 2 * side}, .2f) : sun({.3f, -.2f, side}, .2f); };
+  enum class Asks { Nothing, Answers, LetsThrough };
+  for (const auto& [asks, round] : {std::pair{Asks::Answers, false}, {Asks::Nothing, false}, {Asks::LetsThrough, false}, {Asks::LetsThrough, true}})
     for (const Box& seen : {sheet, kFloor}) {
+      const bool asked = asks != Asks::Nothing;
       std::vector<scene::Draw3> draws{box(seen), box(under)};
-      if (asks) draws[0].shader = answers;
-      const auto d = above(draws, {sun(below, .2f)});
+      if (asks == Asks::Answers) draws[0].shader = answers;
+      if (asks == Asks::LetsThrough) draws[0].material.through = .5f;
+      const auto d = above(draws, {lamp(round, -1)});
       ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
-      const CastLamp mirrored = cast_lamp(sun(above_, .2f), 0);
+      const CastLamp mirrored = cast_lamp(lamp(round, 1), 0);
       const Off o = off(w, [&](std::array<double, 2> at) {
-        if (!asks) return 1.;
+        if (!asked) return 1.;
         return seen.half[2] > .1f ? 0. : summed(mirrored, at, [&](const double (&v)[3]) { return left({over}, at, v); }, 64);
       });
-      std::printf("[shadows] a %s that %s: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", seen.half[2] > .1f ? "slab" : "sheet", asks ? "answers" : "does not", o.mean,
+      std::printf("[shadows] a %s that %s: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", seen.half[2] > .1f ? "slab" : "sheet", !asked ? "does not" : asks == Asks::Answers ? "answers" : round ? "lets a ball's light through" : "lets light through", o.mean,
                   o.worst, o.pixels, o.half);
       EXPECT_LT(o.mean, .01);
       EXPECT_LT(o.worst, .25);
-      if (asks && seen.half[2] < .1f) EXPECT_GT(o.half, 100u);
+      if (asked && seen.half[2] < .1f) EXPECT_GT(o.half, 100u);
     }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
