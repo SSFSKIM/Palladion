@@ -136,6 +136,9 @@ struct Form {
   // A frame that makes such products makes many, each with much scratch: the scheduler lets its own unit write them
   // (Resolution::own_unit), so that they share it, also where other frames wait for them. No key or plan has this.
   bool together = false;
+  // One that many frames read: a job of many frames makes such products ahead of the first frame that needs them, in work of
+  // their own (loop/core.h, StreamSpec::makesFor), so that no frame waits for the rest of another. No key or plan has this.
+  bool ahead = false;
   bool operator==(const Form&) const = default;
 };
 

@@ -415,6 +415,10 @@ std::shared_ptr<const RegistrySnapshot> Registry::freeze(std::string* error) con
   return s;
 }
 
+bool RegistryContent::makes_ahead() const {
+  return std::ranges::any_of(forms_, [](const auto& f) { return f.second->ahead; });
+}
+
 const Form* RegistryContent::form(std::string_view id) const {
   auto it = forms_.find(id);
   return it == forms_.end() ? nullptr : it->second.get();
