@@ -9,15 +9,16 @@ struct TileOut {
     float depth [[depth(any)]];  // a sample behind the opaque surface keeps what it has
 };
 
-// Adds a layer (its key and colour) of draw `draw` at depth z. Of two surfaces at one depth the later draw is in front, and
-// the depth test lets an equal depth pass: a layer drawn earlier than the opaque surface goes one step farther.
-static inline TileOut tileAdd(TileIn at, float z, uint draw, uint3 layer, uint2 p, KernelContext_0 thread* kernelContext) {
+// Adds a layer (its key and colour) of draw `draw` at depth z. Of two surfaces no further apart than `near` the later draw is in front
+// (tier1_depth.slang), and what the depth test asks says so: as much nearer than the layer is, or as much farther. Its own depth
+// orders it among the layers.
+static inline TileOut tileAdd(TileIn at, float z, float near, uint draw, uint3 layer, uint2 p, KernelContext_0 thread* kernelContext) {
     TileOut o;
-    o.header = at.header, o.first = at.first, o.depth = z;
+    o.header = at.header, o.first = at.first, o.depth = saturate(z + near);
     const uint opaque = at.header.y >> 16;
     if (opaque != 0u && draw + 1u < opaque) {
-        if (z == 0.0f) return o;  // nothing is behind the far plane
-        o.depth = as_type<float>(as_type<uint>(z) - 1u);
+        if (z <= near) return o;  // nothing is behind the far plane
+        o.depth = as_type<float>(as_type<uint>(z - near) - 1u);
     }
     const uint4 words = uint4(as_type<uint>(z), layer);
     if (at.header.z == 0u) {
@@ -56,7 +57,7 @@ fragment TileOut fsTileLayer(TileLayerIn in [[stage_in]], TileIn at, float4 pos 
     const uint4 layer = tileLayer_0(pos, in.clip, in.world, in.normal, in.value, in.draw, in.triangle, in.faces, front, &kernelContext);
     const float depth = tileSampleDepth_0(centre, slope, s);
     if ((layer.w >> s & 1u) == 0u) return tileKeep(at, depth);
-    return tileAdd(at, depth, in.draw, layer.xyz, uint2(pos.xy), &kernelContext);
+    return tileAdd(at, depth, tileTouching_0(centre, slope), in.draw, layer.xyz, uint2(pos.xy), &kernelContext);
 }
 
 struct TileCardIn {
@@ -85,5 +86,5 @@ fragment TileOut fsTileCard(TileCardIn in [[stage_in]], TileIn at, float4 pos [[
                                    in.world, front, &kernelContext);
     const float depth = tileSampleDepth_0(z.x, z.yz, s);
     if (layer.w == 0u) return tileKeep(at, depth);
-    return tileAdd(at, depth, layer.x >> 16, layer.xyz, uint2(pos.xy), &kernelContext);
+    return tileAdd(at, depth, tileTouching_0(z.x, z.yz), layer.x >> 16, layer.xyz, uint2(pos.xy), &kernelContext);
 }

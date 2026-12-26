@@ -18,8 +18,8 @@ float sampleDepthAt(float centre, float2 slope, uint s) {
 // what it draws by as much of its slope, and the numbers themselves end somewhere. So it is 1/256 of a pixel, measured
 // across the surface: at any distance and size, and seen from its edge too.
 //
-// Of two that touch, what is seen through (or lies flat on the other, as a card does) is in front of what is opaque, and of
-// two alike the later draw is. Whoever asks which of two surfaces is in front asks by this.
+// Of two that touch the later draw is in front, whatever they are, as of two at one depth (snapshot.fbs): a box on a table, a
+// sheet on a wall, lie on what was there before them. Whoever asks which of two surfaces is in front asks by this.
 [ForceInline]
 float touching(float centre, float2 slope) { return mad(abs(slope.x) + abs(slope.y), 0x1p-8, abs(centre) * 0x1p-20); }
 

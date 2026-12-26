@@ -6,7 +6,7 @@
 [ForceInline]
 void buildNode<let NL : int>(VSOut i, bool front, uint coverage, DepthPlane dp) {
     int2 p = int2(i.pos.xy);
-    uint m = buildMask(p, coverage, dp);
+    uint m = buildMask(p, i.draw, coverage, dp);
     if (m == 0) return;
     buildWrite(p, i.draw << 16, shade<NL>(i, front), dp, m);  // a mesh has no sub-elements
 }

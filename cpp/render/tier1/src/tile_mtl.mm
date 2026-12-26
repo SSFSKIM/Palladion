@@ -141,18 +141,18 @@ static inline uint tilePush(uint4 w, uint head, device atomic_uint* stripes, dev
     return o;
 }
 
-// A translucent fragment's sample (depth zs; key, colour rg, ba; of `draw`) into the tile: the
+// A translucent fragment's sample (depth zs, touching what is no further apart than `near`; key, colour rg, ba; of `draw`) into the tile: the
 // sample's depth goes out as the fragment's depth for the test against the opaque surface, and a
 // sample that fails it keeps its tile contents.
-static inline TileOut tileAppend(TileIn fb, float zs, uint draw, uint3 t, device atomic_uint* stripes, device uint* nodes, float2 pos,
+static inline TileOut tileAppend(TileIn fb, float zs, float near, uint draw, uint3 t, device atomic_uint* stripes, device uint* nodes, float2 pos,
                                  KernelContext_0 thread* kc) {
     TileOut o;
     o.h = fb.h;
     o.s0 = fb.s0;
     const uint od = fb.h.y >> 16;
     const bool earlier = od != 0u && draw + 1u < od;  // an opaque draw later than this one owns the tie
-    if (earlier && zs == 0.0f) { o.depth = 0.0f; return o; }  // nothing is behind the far plane: unchanged
-    o.depth = earlier ? as_type<float>(as_type<uint>(zs) - 1u) : zs;
+    if (earlier && zs <= near) { o.depth = 0.0f; return o; }  // nothing is behind the far plane: unchanged
+    o.depth = earlier ? as_type<float>(as_type<uint>(zs - near) - 1u) : saturate(zs + near);
     const uint4 w = uint4(as_type<uint>(zs), t.x, t.y, t.z);
     const uint n = fb.h.z;
     uint head = fb.h.w;
@@ -175,7 +175,7 @@ static inline TileOut tileAppend(TileIn fb, float zs, uint draw, uint3 t, device
     else if (tileLights == 1) t = tileTranslucentL1_0(pos, in.clip, in.world, in.nrm, in.value, in.draw, front, &kc);
     else if (tileLights == 2) t = tileTranslucentL2_0(pos, in.clip, in.world, in.nrm, in.value, in.draw, front, &kc);
     else t = tileTranslucent_0(pos, in.clip, in.world, in.nrm, in.value, in.draw, front, &kc);
-    return tileAppend(fb, tileSampleDepth_0(zc, slope, sid), in.draw, t, stripes, nodes, pos.xy, &kc);
+    return tileAppend(fb, tileSampleDepth_0(zc, slope, sid), tileTouching_0(zc, slope), in.draw, t, stripes, nodes, pos.xy, &kc);
 }
 
 // vsTileCard's outputs (tier1_tile.slang), matched by their user() names.
@@ -208,7 +208,7 @@ struct TileCardVaryings {
     const uint4 t = tileCard_0(in.glyph, int2(pos.xy), in.xa, in.xb, in.ya, in.yb, in.wa, in.wb, in.cxy, in.cw, in.anchor, in.world, front, &kc);
     const float zs = tileSampleDepth_0(z.x, z.yz, sid);
     if (t.w == 0u) { TileOut o; o.h = fb.h; o.s0 = fb.s0; o.depth = zs; return o; }  // no layer: unchanged
-    return tileAppend(fb, zs, t.x >> 16, t.xyz, stripes, nodes, pos.xy, &kc);
+    return tileAppend(fb, zs, tileTouching_0(z.x, z.yz), t.x >> 16, t.xyz, stripes, nodes, pos.xy, &kc);
 }
 
 // Each reachable overflow node belongs to just this sample. The tile kernel runs after its

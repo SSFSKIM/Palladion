@@ -69,9 +69,9 @@ Flat flatAt(uint k, int2 p, FlatGround ground) {
 #endif
     const float near = touching(f.z.x, f.z.yz);
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
-        const float at = f.depth(s);
+        const float at = f.depth(s), over = at - ground.depth[s];
         if (!(at >= 0.0 && at <= 1.0)) continue;  // nearer or farther than the camera sees
-        if (ground.id[s] == 0u || (ground.id[s] != c.id && at + near >= ground.depth[s])) f.samples |= 1u << s;
+        if (ground.id[s] == 0u || (ground.id[s] != c.id && (abs(over) <= near ? c.draw > drawOf(gRes.shaded, ground.id[s]) : over > 0.0))) f.samples |= 1u << s;
     }
     return f;
 }
