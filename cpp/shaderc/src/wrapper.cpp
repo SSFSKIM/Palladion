@@ -338,7 +338,7 @@ std::string table_type(const wire::FieldT& f, const Table& t) {
   if (!t.entries || f.type > kBool || (f.type == kBool && t.rows > 1)) return {};
   if (t.rows > 1) return "PldTableOfMatrices<" + std::string(f.type == kFloat ? "float" : f.type == kInt ? "int" : "uint") + ", " + std::to_string(t.rows) + ", " + c + ", " + n + ">";
   if (f.type == kBool) return f.size > 1 ? "PldTableOfFlagRows<" + c + ", " + n + ">" : "PldTableOfFlags<" + n + ">";
-  return "PldTable<" + row_type(f) + ", " + n + ">";
+  return "PldTable<" + row_type(f) + ", uint" + (f.size > 1 ? c : "") + ", " + n + ">";
 }
 
 Block block_of(const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool repeats, std::uint8_t point) {

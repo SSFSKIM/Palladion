@@ -7,10 +7,10 @@ module tables;
 
 uint entry(int i, int count) { return min(uint(i), uint(count - 1)); }
 
-public struct PldTable<T, let N : int> {
+public struct PldTable<T, W, let N : int> {
     uint* words;
     public __init(uint* at) { words = at; }
-    public __subscript(int i) -> T { get { return ((T*)words)[int(entry(i, N))]; } }
+    public __subscript(int i) -> T { get { return bit_cast<T>(((W*)words)[int(entry(i, N))]); } }
     public int getCount() { return N; }
 }
 public struct PldTableOfFlags<let N : int> {
@@ -32,7 +32,7 @@ public struct PldTableOfMatrices<T : __BuiltinArithmeticType, let R : int, let C
         get {
             matrix<T, R, C> m;
             const int first = int(entry(i, N)) * R;
-            [ForceUnroll] for (int r = 0; r < R; ++r) m[r] = ((vector<T, C>*)words)[first + r];
+            [ForceUnroll] for (int r = 0; r < R; ++r) m[r] = bit_cast<vector<T, C>>(((vector<uint, C>*)words)[first + r]);
             return m;
         }
     }
