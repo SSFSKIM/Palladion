@@ -379,10 +379,54 @@ void put_planes(CardPictures& p, const std::vector<std::array<std::optional<card
   }
 }
 
+// Those of the pictures that stand in light, as a sharp frame shows them.
+void put_sheets(CardPictures& p, const scene::FrameDescription& d, U width, U height) {
+  const scene::Scene3& s = *d.scene3;
+  const auto in_light = [&](const CardPictures::Card& c) { return s.cards[c.card].domain == schema::RadiometricDomain::SceneReferred; };
+  if (std::ranges::none_of(p.cards, in_light)) return;
+  const SurfaceCamera camera = surface_camera(d.view->steps[0], width, height);
+  for (const CardPictures::Card& c : p.cards) {
+    CardPictures::Sheet& to = p.sheets.emplace_back();
+    if (!in_light(c)) continue;
+    const auto& plane = s.cards[c.card].plane[0];
+    // What is square to its two ways and to its middle, each a place over its fourth number.
+    const auto minor = [&](std::size_t a, std::size_t b, std::size_t c3) {
+      const auto at = [&](std::size_t column, std::size_t row) { return double(plane[column + row]); };
+      return at(0, a) * (at(4, b) * at(12, c3) - at(4, c3) * at(12, b)) - at(0, b) * (at(4, a) * at(12, c3) - at(4, c3) * at(12, a)) + at(0, c3) * (at(4, a) * at(12, b) - at(4, b) * at(12, a));
+    };
+    const std::array<double, 4> n{minor(1, 2, 3), -minor(0, 2, 3), minor(0, 1, 3), -minor(0, 1, 2)};
+    const double size = std::hypot(n[0], n[1], n[2]);
+    if (!(size > 0) || !std::isfinite(size)) continue;
+    double off = -n[3] / size;
+    for (std::size_t a = 0; a < 3; ++a) to.normal[a] = float(n[a] / size), off -= n[a] / size * double(camera.origin[a]);
+    to.off = float(off);
+    // The pixels over which its picture's tiles lie.
+    double lo[2] = {INFINITY, INFINITY}, hi[2] = {-INFINITY, -INFINITY};
+    for (const auto& t : c.shown)
+      for (int corner = 0; corner < 4; ++corner) {
+        const double at[2] = {double(kTile) * (t.x + (corner & 1 ? t.x1 : t.x0)), double(kTile) * (t.y + (corner & 2 ? t.y1 : t.y0))};
+        for (std::size_t a = 0; a < 2; ++a) {
+          const double v = c.pixels[a] * at[0] + c.pixels[2 + a] * at[1] + c.pixels[4 + a];
+          lo[a] = std::min(lo[a], v - 1), hi[a] = std::max(hi[a], v + 1);
+        }
+      }
+    const std::array<double, 2> frame{double(width), double(height)};
+    std::array<U, 2> from{}, up_to{};
+    for (std::size_t a = 0; a < 2; ++a) {
+      from[a] = U(std::clamp(lo[a], 0., frame[a])) / CardPictures::kSheetTile;
+      up_to[a] = (U(std::ceil(std::clamp(hi[a], 0., frame[a]))) + CardPictures::kSheetTile - 1) / CardPictures::kSheetTile;
+    }
+    if (!(lo[0] <= hi[0]) || from[0] >= up_to[0] || from[1] >= up_to[1]) continue;
+    const U across = up_to[0] - from[0], down = up_to[1] - from[1];
+    to.places = p.sheet_places, to.tiles = p.sheet_tiles, to.corner = from[0] | from[1] << 16, to.size = across | down << 16;
+    p.sheet_places += (across + 1) * (down + 1), p.sheet_tiles += across * down;
+  }
+}
+
 using Barred = std::vector<bool>;  // those drawn from their paths whatever they are
 std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U width, U height, const coverage2d::CpuResources& resources,
                                          const std::shared_ptr<coverage2d::LayerCells>& cells, coverage2d::bin::PathStore* paths, coverage2d::SoftStore* soft,
-                                         bool ordered, bool shutter, const Barred& barred) {
+                                         bool ordered, bool shutter, bool lit, const Barred& barred) {
   const auto& scene_cards = d.scene3->cards;
   const std::size_t n = scene_cards.size();
   const U steps = U(scene::scene3_steps(d));
@@ -414,7 +458,7 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
   const auto shown = [&](U c, const std::vector<Affine>& moments) { return reach_of(at[c][seen_at[0]].to, moments, width, height); };
   for (U c = 0; c < n; ++c) {
     const auto& content = *scene_cards[c].content;
-    alone[c] = scene_cards[c].domain == schema::RadiometricDomain::DisplayReferred && only_as_picture(content.draws, content.groups);
+    alone[c] = (lit || scene_cards[c].domain == schema::RadiometricDomain::DisplayReferred) && only_as_picture(content.draws, content.groups);
     for (U s = 0; s < (shutter ? steps : 1); ++s) at[c].push_back(placed(d, c, s, width, height));
     leans[c] = !std::ranges::all_of(at[c], &Placed::parallel);
     if (!leans[c] && shutter && alone[c] && !std::ranges::none_of(at[c], &Placed::seen)) {  // it has no other form
@@ -445,7 +489,7 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
   };
   const auto takes = [&](U c) {
     const auto& card = scene_cards[c];
-    return card.domain == schema::RadiometricDomain::DisplayReferred && !card.content->draws.empty() && (barred.empty() || !barred[c]);
+    return (lit || card.domain == schema::RadiometricDomain::DisplayReferred) && !card.content->draws.empty() && (barred.empty() || !barred[c]);
   };
   std::vector<U> asked = order;
   for (U c = U(n); c-- > 0;)
@@ -636,6 +680,7 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
     if (!o.leans) ++out->upright;
   }
   if (shutter) put_planes(*out, lying, height);
+  if (lit) put_sheets(*out, d, width, height);
   if (!drawn.empty()) out->drawn = std::make_shared<coverage2d::DrawnCards>(std::move(drawn), std::move(inputs));
   return out;
 }
@@ -644,10 +689,11 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
 std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription& d, U width, U height, const coverage2d::CpuResources& resources,
                                                   const std::shared_ptr<coverage2d::LayerCells>& cells, std::shared_ptr<coverage2d::bin::PathStore> paths,
                                                   std::shared_ptr<coverage2d::SoftStore> soft, bool ordered, bool shutter, loop::ResidentStore* store,
-                                                  const FormulaBox& about) {
+                                                  const FormulaBox& about, bool lit) {
+  if (lit && (shutter || !d.view || d.view->steps.empty())) throw std::invalid_argument("cards that stand in light are read as pictures in a sharp frame alone");
   if (!d.scene3 || d.scene3->cards.empty() || (!shutter && scene::moving_steps(d) != 1)) return nullptr;  // lamps alone may change
   Barred barred;
-  auto out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, barred);
+  auto out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, lit, barred);
   if (!shutter) {
     // Of cards that lean in one plane all are pictures or none is: a picture's depth and that of paths don't tie to the bit.
     std::vector<std::pair<U, std::array<double, 3>>> lean;
@@ -662,7 +708,7 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
     if (!barred.empty()) {
       for (const auto& [c, own] : lean)
         if (!out->has(c)) barred[c] = true;  // one that had no room before may have it now
-      out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, barred);
+      out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, lit, barred);
     }
   }
   if (shutter) {
@@ -757,7 +803,7 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
         // Those that had no room are parts of the sheet by now.
         for (U c = 0; c < cards.size(); ++c)
           if (!out->has(c)) barred[c] = true;
-        out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, barred);
+        out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, lit, barred);
       }
     }
   }

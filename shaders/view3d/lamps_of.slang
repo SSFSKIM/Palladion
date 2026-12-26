@@ -49,6 +49,15 @@ struct LitMirror {
     uint room, pad0, pad1, pad2;
 };
 
+// The sheets of a view's cards that stand in light (sheet.slang), by their records, and the places at which their light was asked:
+// of each node of lamps the shares there. Without any all of the light arrives.
+struct SheetShares { uint* cells; uint* pixels; };
+struct LitSheets {
+    uint64_t sheets;  // Sheet*
+    uint64_t pixels;  // LightPlaces*
+    SheetShares shares[8];
+};
+
 // Lies before the view's Shaded, and is written with it (addresses.slang; lit_step::head).
 struct Lit {
     SurfaceCamera* camera;  // the lamps follow it, then the AroundLight if there is light from all round, then the lobes'
@@ -68,6 +77,7 @@ struct Lit {
     uint* throughHeads;     // and those of the see-through fragments that wear one (through.slang): the pixels' heads, the lists'
     ThroughEntry* throughEntries;  // entries and
     uint4* throughLooks;    // a record for each
+    LitSheets sheets;
 };
 #ifdef VIEW_ALL_ROUND
 Round allArrives(float up) {

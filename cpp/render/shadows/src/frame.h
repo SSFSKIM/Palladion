@@ -133,5 +133,6 @@ std::vector<graph::Input> inputs_of(const CastScenes&), copies_of(const Reads&, 
 
 /// placed.cpp's part of register_shadows.
 void register_placed(graph::Registry&);
+void register_sheets(graph::Registry&);  // sheets.cpp
 
 }  // namespace palladion::render::shadows

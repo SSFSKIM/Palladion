@@ -155,6 +155,8 @@ struct Lit {
   Bytes moved = 0;                              // an address, or null
   Mirror mirror;
   Bytes through_heads = 0, through_entries = 0, through_looks = 0;
+  Bytes sheets = 0, sheet_pixels = 0;  // LitSheets: addresses, and of each node of lamps its cells' shares and its pixels'
+  Bytes sheet_shares[kMostNodes][2]{};
 };
 static_assert(sizeof(Lit) == kLitWords * sizeof(Bytes));
 struct FrontLit {  // Front there, by a draw's class (surfaces.h, kFrontSurfaces)
@@ -207,6 +209,11 @@ void front_uses(PassTemplate& pass, const NodeShape& node, U stage) {
   read(pass, node, FrontAround, kRound, stage);
   if (const U port = through_port(node.kind)) read(pass, node, port, kThrough, stage);
 }
+void sheet_uses(PassTemplate& pass, const NodeShape& node) {
+  constexpr U one[] = {0};
+  if (const U port = sheets_port(node.kind)) read(pass, node, port, one, gpu::kStageCompute);
+}
+U sheets_port(std::string_view kind) { return kind == kLit || kind == kLitClean ? U(Materials) + 2 : kind == kMaterialLit || kind == kMaterialLitClean ? U(Materials) + 4 : 0; }
 U through_port(std::string_view kind) { return kind == kMaterialLit || kind == kMaterialLitClean || kind == kWideMaterialLit || kind == kShutterMaterialGlass ? U(Materials) + 1 : 0; }
 bool makes_through(std::string_view kind) { return kind == kThroughMaterials || kind == kWideThroughMaterials; }
 
@@ -297,7 +304,9 @@ Bytes with_glints(const FrameData& f) { return with_lobes(f) + (f.view3d.glints.
 // And the table for gloss that is drawn out.
 Bytes plain_bytes(const FrameData& f) { return with_glints(f) + (drawn_out(*f.source->scene3) ? (light::drawn_table().size_bytes() + 15) / 16 * 16 : 0); }
 }  // namespace
-Bytes bytes(const FrameData& f) { return plain_bytes(f) + reach_bytes(*f.source->scene3); }
+// The records of its sheets come last.
+static Bytes sheets_at(const FrameData& f) { return plain_bytes(f) + reach_bytes(*f.source->scene3); }
+Bytes bytes(const FrameData& f) { return sheets_at(f) + (f.pictures ? f.pictures->sheets.size() * sizeof(CardPictures::Sheet) : 0); }
 Bytes glints_at(const FrameData& f) { return f.view3d.glints.empty() ? sizeof(SurfaceCamera) + f.view3d.lights * sizeof(light::LampRecord) : with_lobes(f); }
 Bytes reach_at(const FrameData& f) { return reach_bytes(*f.source->scene3) ? plain_bytes(f) : 0; }
 
@@ -339,6 +348,7 @@ void put(const FrameData& f, U k, U light, U width, std::byte* to) {
   if (!f.view3d.glints.empty()) std::memcpy(to, &f.view3d.glints.at(light), sizeof(GlintLight)), to += sizeof(GlintLight);
   if (drawn_out(*f.source->scene3)) std::memcpy(to, light::drawn_table().data(), light::drawn_table().size_bytes()), to += plain_bytes(f) - with_glints(f);
   put_reach(*f.source->scene3, to);
+  if (f.pictures && !f.pictures->sheets.empty()) std::memcpy(to + reach_bytes(*f.source->scene3), f.pictures->sheets.data(), f.pictures->sheets.size() * sizeof(CardPictures::Sheet));
 }
 
 std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const FrameData& f, Bytes camera) {
@@ -406,6 +416,12 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   }
   if (const U port = through_port(kind_of(*c.nodes.front())); port && !in.at(port).empty()) {
     lit.through_heads = e.address(use(port, 0, ThroughHeads)), lit.through_entries = e.address(use(port, 0, ThroughEntries)), lit.through_looks = e.address(use(port, 0, ThroughLooks));
+  }
+  if (f.pictures && !f.pictures->sheets.empty()) lit.sheets = camera + sheets_at(f);
+  if (const U port = sheets_port(kind_of(*c.nodes.front())); port && port < in.size() && !in[port].empty()) {
+    lit.sheet_pixels = e.address(use(port, 1, 0));
+    const U nodes = U(in[port].size() - 2) / 2;
+    for (U k = 0; k < nodes && k < kMostNodes; ++k) lit.sheet_shares[k][0] = e.address(use(port, 2 + k, 0)), lit.sheet_shares[k][1] = e.address(use(port, 2 + nodes + k, 0));
   }
   std::vector<Bytes> words(head_words(*c.nodes.front()));
   if (const U fronts = in.size() > Front ? U(in[Front].size()) : 0) {
@@ -475,6 +491,11 @@ void register_lit_kind(Registry& r) {
   entries.name = "entries", entries.kind = gpu::SlotKind::Bytes, entries.record_bytes = 16, entries.defined_by = "heads";
   looks = entries, looks.name = "looks";
   require(r.add_form({.id = kThroughForm, .components = {heads, entries, looks}, .rounding = "", .lies_as_inputs = true}, &error));
+  Component places, told;
+  places.name = "places", places.kind = gpu::SlotKind::Bytes, places.record_bytes = 32;
+  require(r.add_form({.id = kLightPlacesForm, .components = {places}, .rounding = ""}, &error));
+  told.name = "shares", told.kind = gpu::SlotKind::Bytes, told.record_bytes = 8;
+  require(r.add_form({.id = kPlacedLightForm, .components = {told}, .rounding = "", .lies_as_inputs = true}, &error));
   others.record_bytes = kMirrorBytes;
   first.defined_by = "", a.defined_by = others.defined_by = "light";
   a.name = "near", a.format = gpu::Format::R16Float;
@@ -498,6 +519,9 @@ void register_lit_kind(Registry& r) {
   PortDecl materials;
   materials.name = lit_step::kMaterialsPort, materials.list = true;
   k.inputs.insert(k.inputs.end() - 1, view->inputs.at(1));  // the cards' pictures, which lie before the bodies in every kind that has both
+  PortDecl sheets;
+  sheets.name = "sheets", sheets.structure = Structure::Records, sheets.list = true;
+  k.inputs.push_back(sheets);  // lit_step::sheets_port
   PortDecl through;
   through.name = "through", through.list = true;
   if (const NodeKind* of = r.kind(kClean))
@@ -505,12 +529,12 @@ void register_lit_kind(Registry& r) {
       NodeKind clean = k;
       const bool made = id == std::string_view(kMaterialLitClean);
       clean.id = id, clean.params = of->params;
-      if (made) clean.inputs.insert(clean.inputs.end() - 2, {materials, through});
+      if (made) clean.inputs.insert(clean.inputs.end() - 3, {materials, through});
       require(r.add_kind(std::move(clean), &error));
     }
   NodeKind shaded = k;
   shaded.id = kMaterialLit;
-  shaded.inputs.insert(shaded.inputs.end() - 2, {materials, through});
+  shaded.inputs.insert(shaded.inputs.end() - 3, {materials, through});
   require(r.add_kind(std::move(k), &error));
   const NodeKind* surfaces = r.kind(kWideSurfaces);
   wide.id = kWideLit;
@@ -524,7 +548,7 @@ void register_lit_kind(Registry& r) {
   NodeKind shaded_wide = wide;
   require(r.add_kind(std::move(wide), &error));
   shaded_wide.id = kWideMaterialLit;
-  shaded_wide.inputs = shaded.inputs, shaded_wide.inputs.resize(shaded_wide.inputs.size() - 2);  // nor cards, nor what is walked through
+  shaded_wide.inputs = shaded.inputs, shaded_wide.inputs.resize(shaded_wide.inputs.size() - 3);  // nor cards, nor their light, nor what is walked through
   std::vector<PortDecl> lit_ports(shaded_wide.inputs.begin(), shaded_wide.inputs.end() - 1);  // what makes materials reads none, but what the
   lit_ports.back().name = "changes";                                                         // shares go through there
   require(r.add_kind(std::move(shaded), &error));

@@ -13,6 +13,9 @@
 //   params   engine.view3d's
 //   product  engine.view3d's, in the same forms, so whatever reads a stored view reads this one
 //
+// Beside the pictures of cards, engine.view3d's, it has one port more, the last: of the frame's cards that stand in light and are
+// read as pictures (CardPictures::sheets) the products of cpp/render/shadows' add_sheet_light, or nothing, and all light arrives.
+//
 // Transparent surfaces and cards lie over it as over engine.view3d's view, lit by the same functions. All the light arrives
 // at a card, and at a transparent surface that the last three ports say nothing of: one behind another of its class.
 #pragma once
@@ -115,6 +118,9 @@ inline constexpr bool kManyDrawn = false;
 #else
 inline constexpr bool kManyDrawn = true;
 #endif
+
+/// Places that are told their light, whoever has them, and what they are told (cpp/render/shadows, engine.placed_light).
+inline constexpr char kLightPlacesForm[] = "light_places.v1", kPlacedLightForm[] = "placed_light.v1";
 
 /// The lamps of a frame that cast and give light, by their places in Scene3::lamps, ascending.
 std::vector<std::uint32_t> casting_lamps(const scene::Scene3&);

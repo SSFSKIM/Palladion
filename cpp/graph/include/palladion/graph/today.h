@@ -127,6 +127,10 @@ struct TodayRoots {
   /// not drawn from their paths there, where the registry has the nodes for it. The caller gives build_today what they are
   /// made by.
   bool cards = true;
+  /// Where `lit` and some of those cards stand in the scene's light: adds the nodes that say how much of each lamp arrives on them, as
+  /// `shares` has it for surfaces, for the last port of engine.lit3d. `cards`: the pictures' nodes; `seen`: the view's opaque things,
+  /// behind which nobody asks. None: all of it arrives.
+  std::function<std::vector<Input>(GraphBuilder&, const std::vector<Input>& cards, NodeRef seen, std::uint32_t step, bool whole)> sheets{};
   /// Whether some card is left to its paths, and so to the layer of what is transparent in a view: said with the pictures.
   bool cards_in_views = true;
   /// With `ids` and no output: nobody sees the picture. The graph has the shutter's first step alone, whose ids they are, and

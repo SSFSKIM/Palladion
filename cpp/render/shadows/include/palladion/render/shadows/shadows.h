@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "palladion/graph/graph.h"
+#include "palladion/render/view3d/card_pictures.h"
 #include "palladion/graph/registry.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/view3d/lit.h"
@@ -112,18 +113,18 @@ struct LightPlace {
   float at[3];           // in the frame's space, whose origin is Scene3::origin, at the step of the view
   std::uint32_t normal;  // unit, octahedral, 16 bits a side (surfaces.slang's `octahedral`)
   float clear;           // metres along the normal, on the lamp's side, from where its rays start: what is nearer shades nothing
-  std::uint32_t whose;   // what it moves with over the shutter: 0 nothing; 1 + a draw; kPlaceOfCopy | a copy, as engine.copies counts
-  std::uint32_t pad[2];
+  std::uint32_t whose;   // what it moves with over the shutter: 0 nothing; 1 + a draw; kPlaceOfCopy | a copy, as engine.copies counts; ~0: not asked
+  std::uint32_t sides[2];  // 0, or the two sides of the piece of a plane that it stands for (shaders/shadows/light_place.slang)
 };
 static_assert(sizeof(LightPlace) == 32);
 struct LightPlacesHead {
   std::uint32_t groups[3];  // of 64 places, a dispatch's arguments: {(count + 63) / 64, 1, 1}
-  std::uint32_t count, pad[4];
+  std::uint32_t count, rays, pad[3];  // `rays`: 0, or how many each place and lamp has at first, and where those disagree << 16, multiples of 64
 };
 static_assert(sizeof(LightPlacesHead) == 32);
 inline constexpr std::uint32_t kPlaceOfCopy = 1u << 30;
-inline constexpr char kLightPlacesForm[] = "light_places.v1";
-inline constexpr char kPlacedLight[] = "engine.placed_light", kPlacedLightForm[] = "placed_light.v1";
+using view3d::kLightPlacesForm, view3d::kPlacedLightForm;
+inline constexpr char kPlacedLight[] = "engine.placed_light";
 
 /// Adds the nodes that say how much of each lamp arrives at a product's places, in the same order and number as add_shares', for a
 /// frame that casts(): two words a place, 16 bits a lamp of the node, 65535 for all of its light. As seen from the lamp's side: a
@@ -133,6 +134,16 @@ inline constexpr char kPlacedLight[] = "engine.placed_light", kPlacedLightForm[]
 /// Every place asks the same points of a lamp, whatever its number: the light of one hangs on nothing but itself and what casts.
 std::vector<graph::NodeRef> add_placed_light(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef places,
                                              std::span<const CastScenes> scenes, std::uint32_t step, bool whole, std::uint32_t expected);
+
+/// Where the light is asked on the cards of a sharp frame that stand in light and are read as pictures (view3d::CardPictures::sheets), both in
+/// kLightPlacesForm: the corners of the frame's tiles of 8 x 8 pixels over which each lies, for a tile's worth of it; and of the tiles that
+/// those can't answer for, where a shadow's edge is narrow or passes through, the pixels, with a table that says which (shaders/view3d/sheet.slang).
+inline constexpr char kSheetCells[] = "engine.sheet_light.cells", kSheetPixels[] = "engine.sheet_light.pixels";
+/// Those two and what add_placed_light says of each: engine.lit3d's last port. `cards`: the pictures' nodes; `seen`: the view's
+/// kDrawnSurfaces; `scenes` as add_shares has them. Nothing for a frame whose lamps are too many or too different to be asked at places:
+/// all of their light arrives on its cards.
+std::vector<graph::Input> add_sheet_light(graph::GraphBuilder&, const scene::FrameDescription&, const view3d::CardPictures& pictures, const std::vector<graph::Input>& cards,
+                                          graph::NodeRef seen, std::span<const CastScenes> scenes, std::uint32_t step, bool whole);
 
 /// The kinds and their implementations. After view3d::register_lit_kind and rays::register_rays.
 void register_shadows(graph::Registry&);

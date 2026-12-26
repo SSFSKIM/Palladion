@@ -731,6 +731,7 @@ void register_shadows(Registry& r) {
     require(r.add_implementation(std::move(again), &error));
   }
   register_placed(r);
+  register_sheets(r);
 
   const NodeKind& shares = *r.kind(kLampSharesKind);
   NodeKind changed;

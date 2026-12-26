@@ -172,13 +172,6 @@ std::vector<NodeRef> add_placed_light(GraphBuilder& b, const scene::FrameDescrip
 void register_placed(Registry& r) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_placed: " + error); };
-  Component places;
-  places.name = "places", places.kind = gpu::SlotKind::Bytes, places.record_bytes = sizeof(LightPlace);
-  require(r.add_form({.id = kLightPlacesForm, .components = {places}, .rounding = ""}, &error));
-  Component shares;
-  shares.name = "shares", shares.kind = gpu::SlotKind::Bytes, shares.record_bytes = 8;
-  require(r.add_form({.id = kPlacedLightForm, .components = {shares}, .rounding = "", .lies_as_inputs = true}, &error));
-
   NodeKind k;
   k.id = kPlacedLight;
   k.stage = Stage::Data;

@@ -379,6 +379,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(mirror), std::move(front[0]), std::move(front[1]), std::move(front[2])};
       if (!worn.empty()) of.push_back(std::move(made)), of.push_back(std::move(clear));
       of.push_back(cards), of.push_back(bodies(what[2].u));
+      of.push_back(roots.sheets && !cards.empty() ? roots.sheets(b, cards, seen, step, lamps_alone) : std::vector<Input>{});
       v3[k] = b.add(kind, drawn_by, std::move(of));
     }
 

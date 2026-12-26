@@ -2,7 +2,7 @@
 // How much of up to three lamps arrives at places that are no pixel's: the light of a brush mark as a whole, at the mark's own
 // place (shadows.h, engine.placed_light). Every place asks the same points of a lamp at the same moments. So two marks beside each
 // other tell no grain apart, a mark at rest keeps its light from frame to frame, and one that a shadow's edge passes goes over in
-// steps of one point.
+// steps of one point. A place may stand for a piece of a plane (LightPlace::sides): its rays then start all over that, the same way at each.
 //
 //   csPlaced  few rays a place and lamp. Where they agree that is the answer; the others are listed
 //   csMany    those of the list again, by many
@@ -10,17 +10,7 @@
 // Nothing here is the place's own thing: what stands within `clear` of it shades nothing, all else does.
 import palladion.gpu.push;
 #include "trace.slang"
-
-struct LightPlace {
-    float3 at;     // in the space of the frame's points
-    uint normal;   // octahedral, 16 bits a side (surfaces.slang)
-    float clear;   // metres along the normal, towards the lamp, from where rays start
-    uint whose;    // what it moves with over the shutter: 0 nothing; 1 + a draw; or kCopied | a copy, by its place in engine.copies
-    uint pad0, pad1;
-};
-// `groups`: of 64 places, and where they are more than kPlaceRow groups in rows of so many.
-struct LightPlaces { uint3 groups; uint count; uint pad[4]; LightPlace first; };
-static const uint kPlaceRow = 1024u;  // merge_places.slang writes by it
+#include "light_place.slang"
 
 struct Push {
     ShadowFrame* frame;
@@ -40,6 +30,8 @@ uint* copies() { return gPlaced.copies; }
 static const uint kListHead = 8u, kAcross = 1024u;  // groups of csMany in a row
 static const uint kFew = 128u, kMany = 512u;  // the widest thing that the first may all miss hides a twentieth of a sun, of half as many a twelfth
 
+uint fewRays() { return gPlaced.places->rays != 0u ? gPlaced.places->rays & 0xffffu : kFew; }
+uint manyRays() { return gPlaced.places->rays != 0u ? gPlaced.places->rays >> 16 : kMany; }
 float3 normalOf(uint w) { return fromOctahedral(w, 16); }
 Spot spotAt(ShadowFrame* f, LightPlace p) {
     Spot o = {};
@@ -48,6 +40,7 @@ Spot spotAt(ShadowFrame* f, LightPlace p) {
     o.off = kBits * max(large.x, max(large.y, large.z));
     o.lift = o.normal * (p.clear + o.off);
     o.both = true;
+    if (any(p.sides != 0u)) unpackSides(o.normal, p.sides, o.across, o.down);
 #ifdef MOVES
     uint4* moves = (uint4*)(uint64_t(f) + uint64_t(f->moves));
     o.only = kMoments;
@@ -77,19 +70,22 @@ CastPoint pointOf(uint kind, uint k, uint n) {
     a.moment = frac(float(k) * .5497004779 + .5);
     return a;
 }
-// One ray: the light that could come its way, and what does.
-float2 asked(ShadowFrame* f, uint lamp, Spot s, uint k, uint n) {
+// One ray: the light that could come its way, and what does; and how wide the edge is of what it met, or 0.
+float3 asked(ShadowFrame* f, uint lamp, Spot s, uint k, uint n) {
     CastPoint a = pointOf(f->lamp[lamp].kind, k, n);
 #ifdef MOVES
     if (s.only < kMoments) a.moment = (float(s.only) + .5) / float(kMoments);
 #endif
+    // Of a place with sides from anywhere between them, by a third pair of steps that lies even against the lamp's.
+    s.at += s.across * (frac(float(k) * .7548776662 + .5) - .5) + s.down * (frac(float(k) * .5698402910 + .5) - .5);
+    s.across = s.down = 0.0;
     // From the side that the lamp stands on at that moment.
     const float side = sideTo(lampAt(f, lamp, a), spotThen(f, s, momentOf(a)));
     s.at += s.lift * side;
     s.lift = 0.0;
     Asked o = {};
-    ask<Asks::Both, false>(gPlaced.scene, gPlaced.glass, f, lamp, s, a, o);
-    return float2(o.sent, o.arrived);
+    ask<Asks::Both, true>(gPlaced.scene, gPlaced.glass, f, lamp, s, a, o);
+    return float3(o.sent, o.arrived, o.width);
 }
 uint shareOf(float2 v) { return v.x > 0.0 ? uint(saturate(v.y / v.x) * 65535.0 + .5) : 0u; }
 
@@ -100,13 +96,19 @@ void csPlaced(uint3 id : SV_DispatchThreadID) {
     if (i == 0u) gPlaced.list[4] = gPlaced.room, gPlaced.list[5] = gPlaced.places->count;
     if (i >= min(gPlaced.places->count, gPlaced.room)) return;
     ShadowFrame* f = gPlaced.frame;
-    const Spot s = spotAt(f, (&gPlaced.places->first)[i]);
+    const LightPlace place = (&gPlaced.places->first)[i];
+    if (place.whose == kNotAsked) {
+        gPlaced.shares[2u * i] = gPlaced.shares[2u * i + 1u] = 0u;
+        return;
+    }
+    const Spot s = spotAt(f, place);
+    const uint few = fewRays();
     uint2 words = 0u;
     for (uint j = 0; j < f->lamps; ++j) {
         float2 all = 0.0;
         bool some = false, less = false;
-        for (uint k = 0; k < kFew; ++k) {
-            const float2 v = asked(f, j, s, k, kFew);
+        for (uint k = 0; k < few; ++k) {
+            const float2 v = asked(f, j, s, k, few).xy;
             all += v;
             some = some || v.y > 0.0, less = less || v.y < v.x;
             if (some && less) break;
@@ -125,6 +127,7 @@ void csPlaced(uint3 id : SV_DispatchThreadID) {
 }
 
 groupshared float2 groupPart[64];
+groupshared float groupNarrow[64];
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csMany(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
@@ -132,15 +135,23 @@ void csMany(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
     const bool on = n < gPlaced.list[3];
     const uint word = on ? gPlaced.list[kListHead + n] : 0u, i = word >> 2, j = word & 3u;
     float2 part = 0.0;
+    float narrow = 1e30, side = 0.0;
     if (on) {
         ShadowFrame* f = gPlaced.frame;
         const Spot s = spotAt(f, (&gPlaced.places->first)[i]);
-        for (uint k = 0; k < kMany / 64u; ++k) part += asked(f, j, s, thread + 64u * k, kMany);
+        side = sqrt(max(dot(s.across, s.across), dot(s.down, s.down)));
+        const uint many = manyRays();
+        for (uint k = 0; k < many / 64u; ++k) {
+            const float3 v = asked(f, j, s, thread + 64u * k, many);
+            part += v.xy;
+            if (v.z > 0.0) narrow = min(narrow, v.z);
+        }
     }
-    groupPart[thread] = part;
+    groupPart[thread] = part, groupNarrow[thread] = narrow;
     GroupMemoryBarrierWithGroupSync();
     if (thread != 0u || !on) return;
     float2 all = 0.0;  // in one order, or the last bits would differ
-    for (uint t = 0; t < 64u; ++t) all += groupPart[t];
+    for (uint t = 0; t < 64u; ++t) all += groupPart[t], narrow = min(narrow, groupNarrow[t]);
     InterlockedAdd(gPlaced.shares[2u * i + (j >> 1)], shareOf(all) << (16u * (j & 1u)));
+    if (side > 0.0 && narrow < 1e30) InterlockedAdd(gPlaced.shares[2u * i + 1u], edgeCode(narrow, side) << (16u + 5u * j));
 }

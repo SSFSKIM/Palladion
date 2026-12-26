@@ -3,6 +3,9 @@
 // its opaque samples; where it has one they join it.
 #pragma once
 #include "seen.slang"
+#ifdef VIEW_SHEETS  // some cards of the frame stand in light
+#include "sheet_lit.slang"
+#endif
 // A bit for each, in the order of their records. Of more than 32 the first word says which others are not zero.
 struct FlatBits {
     uint* at;
@@ -45,8 +48,11 @@ struct Flat {
     uint samples;
     uint draw;
     LayerSpot spot;
-#ifdef VIEW_AIR
+#if defined(VIEW_AIR) || defined(VIEW_SHEETS)
     int2 pixel;
+#endif
+#ifdef VIEW_SHEETS
+    uint card;
 #endif
     float depth(uint s) { return s < 4u ? sampleDepthAt(z.x, z.yz, s) : z.x; }
 };
@@ -59,8 +65,11 @@ Flat flatAt(uint k, int2 p, FlatGround ground) {
     const CardPicture c = cards[k];
     Flat f;
     f.z = float3(0), f.samples = 0u, f.draw = c.draw, f.spot = cardSpot(gRes.shaded, cards, c, uint2(p));
-#ifdef VIEW_AIR
+#if defined(VIEW_AIR) || defined(VIEW_SHEETS)
     f.pixel = p;
+#endif
+#ifdef VIEW_SHEETS
+    f.card = k;
 #endif
     if ((f.spot.word & 7u) == LAYER_EMPTY) return f;
     f.z = c.depthThere(float2(p) + 0.5);
@@ -74,9 +83,15 @@ Flat flatAt(uint k, int2 p, FlatGround ground) {
     }
     return f;
 }
-// Its light times alpha, display-linear, and its alpha.
-float4 flatLight(Flat f) {
+// Its light times alpha, display-linear, and its alpha; or of a sheet the scene's light, `sent`.
+float4 flatLight(Flat f, out bool sent) {
     float4 v = cardLight(f.spot);
+    sent = false;
+#ifdef VIEW_SHEETS
+    const Sheet sheet = sheetOf(litOf(gRes.shaded), f.card);
+    sent = sheet.lit();
+    if (sent) return sheetLight(sheet, f.draw, uint2(f.pixel), v);
+#endif
 #ifdef VIEW_AIR
     AirHead* air = viewAir();
     v.rgb = airOnShown(air, airSum(air, float2(f.pixel) + 0.5, airDistance(air, f.z.x))).over(v.rgb, v.a);
@@ -87,19 +102,30 @@ float4 flatLight(Flat f) {
 struct FlatFold {
     float3 light[4];
     float left[4];
+#ifdef VIEW_SHEETS
+    float4 sent[4];  // the scene's light that sheets send, and how much of the sample they are
+#endif
     uint open, changed;
     __init() {
         [ForceUnroll] for (uint s = 0; s < 4; ++s) light[s] = float3(0), left[s] = 1.0;
+#ifdef VIEW_SHEETS
+        [ForceUnroll] for (uint s = 0; s < 4; ++s) sent[s] = 0.0;
+#endif
         open = 15u, changed = 0u;
     }
     [mutating] void under(Flat f, uint samples) {
         const uint m = f.samples & samples & open;
         if (m == 0u) return;
-        const float4 v = flatLight(f);
+        bool lit;
+        const float4 v = flatLight(f, lit);
         if (all(v == 0.0)) return;  // beside its paths, in a tile that they cross
         changed |= m;
         [ForceUnroll] for (uint s = 0; s < 4; ++s) {
             if ((m >> s & 1u) == 0u) continue;
+#ifdef VIEW_SHEETS
+            if (lit) sent[s] += left[s] * v;
+            else
+#endif
             light[s] += left[s] * v.rgb;
             left[s] *= 1.0 - v.a;
             if (left[s] <= 0.0) open &= ~(1u << s);
@@ -186,9 +212,18 @@ bool flatsOver(int2 p, inout uint4 words[4], out float4 left) {
         const float through = fold.left[s];
         left[s] = through;
         const float3 o = fold.light[s] + through * ow.rgb;
-        overItsOwn(l, sent, ow, float4(o, through * ow.w));
-        const float3 r = through * l;
-        words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, through * ow.w), packHalf2(r.r, r.g), packHalf2(r.b, through * through * sent));
+        float weight = through * ow.w;
+#ifdef VIEW_SHEETS
+        weight += fold.sent[s].a;
+#endif
+        overItsOwn(l, sent, ow, float4(o, weight));
+        float3 r = through * l;
+        float glows = through * through * sent;
+#ifdef VIEW_SHEETS
+        r += fold.sent[s].rgb;
+        if (sent > 0.0) glows += weight * lightLuminance(fold.sent[s].rgb);  // as filmOver has it
+#endif
+        words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, weight), packHalf2(r.r, r.g), packHalf2(r.b, glows));
     }
     return fold.changed != 0u;
 }
@@ -232,7 +267,8 @@ uint flatsJoin(int2 p, uint cell, uint links) {
             to = node + 4u;
         }
         // Light that was added to it, beyond its alpha, needs some alpha to be a colour of.
-        const float4 v = flatLight(f);
+        bool sent;
+        const float4 v = flatLight(f, sent);  // which of the two its draw says
         const uint alpha = f2h(max(v.a, max(v.r, max(v.g, v.b)) / 4096.0));
         uint fine, light;
         packCardLight(v.rgb / max(h2f(alpha), 1e-7), fine, light);

@@ -66,6 +66,19 @@ struct CardPictures {
   // two at the same depth the later one is in front, either way.
   // With a shutter all are in one order, which holds in both views wherever two of them lie over one another (card_order.h).
   static constexpr std::size_t kMost = 32 * 32, kPlaneBits = 32;
+  // One that stands in the scene's light, as shaders/view3d/sheet.slang has it: the light on it is asked at the corners of the
+  // frame's tiles of kSheetTile, those over which its picture lies.
+  struct Sheet {
+    std::array<float, 3> normal{};
+    float off = 0;                          // from the camera, along that
+    std::uint32_t places = 0, tiles = 0;    // the numbers of its first corner and of its first tile
+    std::uint32_t corner = 0, size = 0;     // in tiles, x | y << 16; no size: it isn't lit, or is not to be seen
+    std::uint32_t across() const { return size & 0xffff; }
+    std::uint32_t down() const { return size >> 16; }
+  };
+  static constexpr std::uint32_t kSheetTile = 8;
+  std::vector<Sheet> sheets;                // of a frame that has some, one for each of `cards`
+  std::uint32_t sheet_places = 0, sheet_tiles = 0;  // of them all
   std::vector<Card> cards;
   std::vector<Plane> planes;                // with a shutter
   std::size_t upright = 0;
@@ -88,7 +101,8 @@ inline bool cards_in_views(const scene::Scene3& s, const CardPictures* pictures)
   return pictures ? std::ranges::find(pictures->pictured, false) != pictures->pictured.end() : !s.cards.empty();
 }
 
-// Those of the frame's cards that are of display-referred light, parallel to the picture or at any angle to it. Null: none.
+// Those of the frame's cards that are of display-referred light, parallel to the picture or at any angle to it; and `lit`, of a
+// sharp frame with nothing in its air, those that stand in the scene's light, which are sheets then. Null: none.
 // An upright card whose content stands still for long enough (scene::Card::still) is read from kept parts, one that changes
 // is drawn for the frame, or left to its paths where the 2D function's front passes don't take it. `ordered`: false has
 // each pixel put them in order by itself, as cards at an angle to one another need, for a test.
@@ -102,6 +116,6 @@ using FormulaBox = std::function<std::optional<std::array<float, 6>>(const scene
 std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
                                                   const coverage2d::CpuResources&, const std::shared_ptr<coverage2d::LayerCells>&,
                                                   std::shared_ptr<coverage2d::bin::PathStore> = {}, std::shared_ptr<coverage2d::SoftStore> = {}, bool ordered = true,
-                                                  bool shutter = false, loop::ResidentStore* store = nullptr, const FormulaBox& about = {});
+                                                  bool shutter = false, loop::ResidentStore* store = nullptr, const FormulaBox& about = {}, bool lit = false);
 
 }  // namespace palladion::render::view3d

@@ -15,6 +15,11 @@ enum Port : std::uint32_t { Formulas, Seen, Shares, AllRound, Mirrored, Front, F
 inline constexpr char kMaterialsPort[] = "materials";
 /// Of a kind that reads what a package's shaders make of see-through fragments (lit.h, kThroughMaterials), that port; or 0.
 std::uint32_t through_port(std::string_view kind);
+/// And the port of a kind that has the light of its cards that stand in light: the places of cells, those of pixels, and the shares of
+/// the first and then of the second, a product for each of share_nodes; or 0.
+std::uint32_t sheets_port(std::string_view kind);
+/// What a pass that lights those cards reads of it.
+void sheet_uses(graph::PassTemplate&, const graph::NodeShape&);
 /// Whether a kind makes them.
 bool makes_through(std::string_view kind);
 inline std::string_view kind_of(const graph::NodeShape& n) { return n.kind; }
@@ -49,7 +54,7 @@ std::uint64_t glints_at(const FrameData&);
 /// lamps_of.slang's Lit, which a pass with `uses` and `front_uses` writes before the view's Shaded, and before it, where the
 /// node has any of the last three ports, its Front, and before that a Lit for each class where it makes looks of such: so many
 /// words of 8 bytes.
-inline constexpr std::uint32_t kLitWords = 47, kFrontWords = 68;
+inline constexpr std::uint32_t kLitWords = 65, kFrontWords = 68;
 template <class Node>
 std::uint32_t head_words(const Node& n) { return kLitWords + (n.inputs.size() <= Front || n.inputs[Front].empty() ? 0 : kFrontWords + (makes_through(kind_of(n)) ? 2 * kLitWords : 0)); }
 std::vector<std::uint64_t> head(const graph::RecordContext&, const gpu::PassEncoder&, const FrameData&, std::uint64_t camera);
