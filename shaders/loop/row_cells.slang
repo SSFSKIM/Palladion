@@ -57,9 +57,16 @@ groupshared uint4 cellParts[64];
 void closeCell<let BLOCKS : uint>(uint2* cells, uint4 part, uint thread, uint cell) {
     if (thread < BLOCKS) cellParts[thread] = part;
     GroupMemoryBarrierWithGroupSync();
+    // The first eight threads add disjoint columns. No thread waits on 64 shared reads in a row.
+    if (thread < 8u) {
+        uint4 column = part;
+        for (uint k = 8u; k < BLOCKS; k += 8u) column += cellParts[thread + k];
+        cellParts[thread] = column;
+    }
+    GroupMemoryBarrierWithGroupSync();
     if (thread != 0u || cells == nullptr) return;
     uint4 sum = uint4(0u);
-    for (uint k = 0; k < BLOCKS; ++k) sum += cellParts[k];
+    for (uint k = 0; k < 8u; ++k) sum += cellParts[k];
     cells[2u * cell] = sum.xy;
     cells[2u * cell + 1u] = packedCodes(sum.zw);
 }
@@ -70,9 +77,16 @@ groupshared uint4 manyParts[256];
 void closeCells<let BLOCKS : uint, let CELLS : uint>(uint2* cells, uint4 part, uint thread, uint cell, uint next, uint there) {
     manyParts[thread] = part;
     GroupMemoryBarrierWithGroupSync();
+    if (thread < 8u * CELLS) {
+        const uint first = BLOCKS * (thread / 8u) + thread % 8u;
+        uint4 column = uint4(0u);
+        for (uint k = 0; k < BLOCKS; k += 8u) column += manyParts[first + k];
+        manyParts[first] = column;
+    }
+    GroupMemoryBarrierWithGroupSync();
     if (thread >= min(CELLS, there) || cells == nullptr) return;
     uint4 sum = uint4(0u);
-    for (uint k = 0; k < BLOCKS; ++k) sum += manyParts[BLOCKS * thread + k];
+    for (uint k = 0; k < 8u; ++k) sum += manyParts[BLOCKS * thread + k];
     const uint at = 2u * (cell + thread * next);
     cells[at] = sum.xy;
     cells[at + 1u] = packedCodes(sum.zw);
