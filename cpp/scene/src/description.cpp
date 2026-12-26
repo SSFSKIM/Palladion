@@ -969,7 +969,8 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       step = with_groups(std::move(stand), step->groups);
     };
     for (auto& step : bare.overlay) plain(step);
-    for (SeenLayer& l : bare.world) plain(l.content);
+    for (SeenLayer& l : bare.world)
+      if (l.content) plain(l.content);  // one that leans has its drawing in its card
     const auto apart = [](const Card& c) { return std::ranges::any_of(c.content->draws, [](const Draw2& x) { return needs_pictures(x) || x.rest; }); };
     if (bare.scene3 && std::ranges::any_of(bare.scene3->cards, apart)) {
       auto scene = std::make_shared<Scene3>(*bare.scene3);

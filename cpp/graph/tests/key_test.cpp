@@ -60,7 +60,7 @@ void register_world_kinds(Registry& r) {
   };
   NodeKind world;
   world.id = kWorld2d, world.stage = Stage::Frame, world.conversion = Conversion::Composite;
-  for (const char* name : {"layers", "copies", "drawn", "planes"}) world.inputs.push_back(port(name, Domain::Data, Structure::Records, Coverage::None, true));
+  for (const char* name : {"layers", "copies", "drawn"}) world.inputs.push_back(port(name, Domain::Data, Structure::Records, Coverage::None, true));
   world.params = {parameter("layers", ParamType::Hash), parameter("background", ParamType::F32, 3), parameter("frame_size", ParamType::F32, 2)};
   world.output = fixed(picture), world.reuse = Reuse::Shared;
   NodeKind over;

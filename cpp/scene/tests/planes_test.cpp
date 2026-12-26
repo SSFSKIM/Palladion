@@ -471,6 +471,7 @@ TEST(ScenePlanes, WhatIsTakenOffItsWallFacesTheCameraAsItWasSeen) {
     EXPECT_FALSE(back.leans);
     ASSERT_TRUE(front.leans);
     EXPECT_FALSE(front.content);
+    EXPECT_EQ(messages(validate_description(*d, 1)), "") << f;
     EXPECT_EQ(front.rank, c.layer->rank);
     EXPECT_EQ(front.ground, f < 14 ? std::ranges::max(d->scene3->cards, {}, [](const Card& c) { return c.layer->ground; }).layer->ground : 0);
     EXPECT_FLOAT_EQ(front.opacity, 1);

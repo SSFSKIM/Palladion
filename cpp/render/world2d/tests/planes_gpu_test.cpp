@@ -44,6 +44,11 @@ struct PlanesGpu : ::testing::Test {
   }
 };
 
+/// The camera goes from its place to another within so many frames about the one that is drawn.
+void travels(Town& t, std::array<double, 3> from, std::array<double, 3> to, int frames = 20) {
+  t.s.tween(t.camera, P::Translation, t.span(0, frames), kit::constant({from[0], from[1], from[2]}), kit::constant({to[0], to[1], to[2]}));
+}
+
 TEST_F(PlanesGpu, SharpPlanesAreWhereTheyAreAndCoverOneAnother) {
   const auto street = [](Town& t) {
     const auto floor = t.floor();
@@ -134,11 +139,6 @@ TEST_F(PlanesGpu, OutOfFocusEachPlaceOfAPlaneHasItsOwnDisc) {
         }}, .1, 4);
 }
 
-/// The camera goes from its place to another within so many frames about the one that is drawn.
-void travels(Town& t, std::array<double, 3> from, std::array<double, 3> to, int frames = 20) {
-  t.s.tween(t.camera, P::Translation, t.span(0, frames), kit::constant({from[0], from[1], from[2]}), kit::constant({to[0], to[1], to[2]}));
-}
-
 TEST_F(PlanesGpu, WhileTheShutterIsOpenPlanesGoByTheirOwnMaps) {
   const auto lens = [](Town& t, double aperture, double focus) {
     t.s.base(t.camera, P::Aperture, kit::constant({aperture})), t.s.base(t.camera, P::FocusDistance, kit::constant({focus}));
@@ -162,6 +162,13 @@ TEST_F(PlanesGpu, WhileTheShutterIsOpenPlanesGoByTheirOwnMaps) {
           t.flags(door, -2, -3, 2, 3, 1, kRed, kStone);
         }, 10, 8}, .3, 16);
   near({"a soft floor in a travel", [&](Town& t) { street(t), lens(t, .4, 16), travels(t, {-1, 0, 20}, {1, 0, 18}); }, 10, 8}, .3, 13);
+  // While nothing of the pane changes, its place among the layers does.
+  for (const double angle : {0., .3})
+    near({angle ? "a boy goes through a pane that is turned" : "a boy goes through a pane", [&](Town& t) {
+            const auto boy = t.layer(13.125);
+            t.box(t.plane(12, {0, 0}, turned(1, angle)), 0, 0, 5, 4, kBlue), t.box(boy, 0, -1, 1.5, 4, kRed);
+            t.s.tween(boy, P::Distance, t.span(8, 4), kit::constant({13.125}), kit::constant({11.125}));
+          }, 10, 8}, .3, 13);
   near({"two walls through one another in a travel", [&](Town& t) {
           t.flags(t.plane(14, {0, 0}, turned(1, .9)), -6, -3, 6, 3, 1, kRed, kStone), t.flags(t.plane(14, {0, 0}, turned(1, -.7)), -6, -3, 6, 3, 1, kBlue, kDark);
           travels(t, {-2, 0, 20}, {2, 0, 20});
@@ -198,6 +205,47 @@ TEST_F(PlanesGpu, WhatIsTakenOffItsWallIsAsItWasSeen) {
     std::printf("taken off%s: mean %.3f  99.9%% %.2f  most %.1f\n", soft ? ", soft" : "", o.mean, o.high, o.most);
     if (!soft) EXPECT_LE(o.most, .6);  // its blur would be even over all of it
     shown(true, true);
+  }
+}
+
+/// What a plane covers says neither how much light it has nor what still passes it: many over one another, light where nothing
+/// covers, and a lamp's own light through the ground that it stands on.
+TEST_F(PlanesGpu, NoLightOfAPlaneIsLost) {
+  const auto adds = [](Town& t, std::uint32_t node) { t.s.pkg->composition->nodes[node]->blend = S::BlendMode::Plus; };
+  const auto lens = [](Town& t) { t.s.base(t.camera, P::Aperture, kit::constant({.3})), t.s.base(t.camera, P::FocusDistance, kit::constant({14})); };
+  // Boards one behind another, each larger than those before it by less than its distance makes it smaller; so many hide the
+  // pixels of the middle. `clear`: they let half of what is behind them through, and some layers stand between them.
+  const auto boards = [](Town& t, bool clear, double angle) {
+    const Rgb of[] = {kRed, kStone, kGreen, kDark, kBlue, {.9, .8, .2}, {.2, .7, .8}, {.6, .3, .7}, {.9, .5, .2}};
+    for (int k = 0; k < 9; ++k) t.box(t.plane(10 + k, {0, 0}, turned(1, angle)), .1 * k, 0, 3 + .5 * k, 3 + .4 * k, of[k], clear ? .5 : 1);
+    if (clear) t.box(t.layer(12.5), 0, 1, 1, 5, kInk), t.box(t.layer(16.5), 0, -1, 7, 1, kStone);
+  };
+  for (const double angle : {0., .5}) {
+    const std::string turned_ = angle ? ", turned" : "";
+    near({("nine boards" + turned_).c_str(), [&](Town& t) { boards(t, false, angle); }}, .1, 13);
+    near({("nine clear boards and two layers" + turned_).c_str(), [&](Town& t) { boards(t, true, angle); }}, .1, 13);
+  }
+  near({"nine boards in a travel", [&](Town& t) { boards(t, false, .5), travels(t, {-1, 0, 20}, {1, 0, 20}); }, 10, 8}, .3, 13);
+  for (const bool soft : {false, true}) {
+    const auto name = [&](const char* of) { return std::string(of) + (soft ? ", soft" : ""); };
+    near({name("a light on a plane of its own").c_str(), [&](Town& t) {
+            const auto glow = t.plane(12, {0, 0}, turned(1, .6));
+            t.box(t.layer(20), 0, 0, 30, 4, kBlue), t.box(glow, 0, 0, 4, 5, {.5, .3, .1}), adds(t, glow);
+            if (soft) lens(t);
+          }}, .15, 13);
+    near({name("a light that goes through a wall").c_str(), [&](Town& t) {
+            const auto glow = t.plane(12, {0, 0}, turned(1, .8));
+            t.box(t.plane(12, {0, 0}, turned(1, -.5)), 0, 0, 8, 3, kBlue), t.box(glow, 0, 0, 6, 5, {.5, .3, .1}), adds(t, glow);
+            if (soft) lens(t);
+          }}, .15, 13);
+    near({name("a lamp that stands on a floor").c_str(), [&](Town& t) {
+            const auto floor = t.floor(), lamp = t.stands(12, floor), mixed = t.stands(15, floor);
+            t.flags(floor, -10, -6, 10, 34, 2, kStone, kDark);
+            t.box(lamp, -2, -2.5, 2, 3, {.4, .3, .1}), adds(t, lamp);  // its light goes on below the line where it stands
+            t.box(mixed, 2, -1.6, .4, 2.6, kRed), adds(t, t.box(mixed, 2, -2.2, 2, 2.4, {.4, .3, .1}));  // so does what shines about a post
+            t.box(t.layer(9), 0, -3, 8, .5, kGreen, .5);
+            if (soft) lens(t);
+          }}, .15, 13);
   }
 }
 
