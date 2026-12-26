@@ -209,7 +209,7 @@ class _Shader(Mobject):
             elif name == "lamps" and any(isinstance(getattr(n, "node", n), Light) or hasattr(getattr(n, "node", None), "_palladion_lamp") for n in (value if isinstance(value, (list, tuple)) else [value])):
                 raise TypeError(f"{what}: {type_name} declares a field `lamps` of its own, so this is that field's value and no lamp. For the lamps "
                                 "that it is told of give the field in values={'lamps': ...}: beside it lamps= is the engine's word; or rename the field")
-            elif callable(value) and not isinstance(value, (type, Mobject, Expr)):
+            elif callable(value) and not isinstance(value, (type, Mobject, Expr, _Act)):
                 formulas[name] = formula.traced(value, what, formula.declared(_params(made, type_name), name))
                 moved += [_Row(f"{name}.given", k, (v,)).node for k, v in enumerate(formulas[name].given)]
             elif value is None and formula.declared(_params(made, type_name), name):
