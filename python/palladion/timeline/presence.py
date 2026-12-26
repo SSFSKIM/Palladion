@@ -1904,7 +1904,7 @@ class PresenceMixin:
                     "MANIM_FORM_UNSUPPORTED",
                     f"{what} acts on {_which(node)}{held}, which is never on screen. "
                     f"Write `Sequential(Add(mob), {what}(mob, ...))` in place of "
-                    f"`{what}(mob, ...)` (mob being {_which(top)}), or add it before the "
+                    f"`{what}(mob, ...)` (mob being {_name(top)}), or add it before the "
                     "timeline with `scene.add(mob)`", *_site(item))
 
     def _play_holding(self, item):

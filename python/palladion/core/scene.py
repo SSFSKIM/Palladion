@@ -470,7 +470,8 @@ class Scene:
                  "_blobs", "_narrations", "_generated", "_sounds", "_claims", "_layout_poses", "_view_group", "effects",
                  "finish", "own_finish", "film_finish", "in_frame",
                  "_default_lamps", "_fills")
-    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "fill_light", "default_camera", "_compiling", "_saved", "_broken")
+    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "fill_light", "default_camera", "_compiling", "_saved", "_broken",
+              "shutter_angle")  # what the last write found, for the run that asked for it
 
     @contextlib.contextmanager
     def compiling(self, also=(), *, last: bool = False):

@@ -166,7 +166,7 @@ def test_a_matching_transform_from_an_object_another_scene_added_names_a_copy_on
         return s, item
 
     s, item = case()
-    message = _refused(s.to_wire, item, r"TransformMatchingShapes acts on Square, which another scene added",
+    message = _refused(s.to_wire, item, r"TransformMatchingShapes acts on Square \(made at [^)]*\), which another scene added",
                        NeverOnScreen)
     assert ("make `a_copy = a.copy()` before the timeline and write `Sequential(Add(a_copy), "
             "TransformMatchingShapes(a_copy, b))` in place of `TransformMatchingShapes(a, b)`") in message
@@ -195,7 +195,7 @@ def test_an_animation_of_an_object_another_scene_added_names_a_copy_on_screen_wh
         return s, item
 
     s, item = case()
-    message = _refused(s.to_wire, item, r"FadeTransform acts on Square, which another scene added", NeverOnScreen)
+    message = _refused(s.to_wire, item, r"FadeTransform acts on Square \(made at [^)]*\), which another scene added", NeverOnScreen)
     assert ("make `sq_copy = sq.copy()` before the timeline and write `Sequential(Add(sq_copy), FadeTransform(sq_copy, "
             "ci, run_time=0.5))` in place of `FadeTransform(sq, ci, run_time=0.5)`") in message
     builds(case(message)[0])
@@ -225,7 +225,7 @@ def test_an_animation_in_a_group_of_an_object_another_scene_added_names_the_grou
         return s, member
 
     s, member = case()
-    message = _refused(s.to_wire, member, r"acts on Square, which another scene added", NeverOnScreen)
+    message = _refused(s.to_wire, member, r"acts on Square \(made at [^)]*\), which another scene added", NeverOnScreen)
     group = {"group": "AnimationGroup(FadeTransform({}, ci), run_time=1)",
              "lagged": "LaggedStart(FadeTransform({}, ci), FadeIn(c2), lag_ratio=0.5)"}[wrap]
     assert (f"make `sq_copy = sq.copy()` before the timeline and write `Sequential(Add(sq_copy), "
@@ -251,7 +251,7 @@ def test_an_animation_in_a_group_inside_a_parallel_names_the_top_level_play_rewr
         return s, member
 
     s, member = case()
-    message = _refused(s.to_wire, member, r"acts on Square, which another scene added", NeverOnScreen)
+    message = _refused(s.to_wire, member, r"acts on Square \(made at [^)]*\), which another scene added", NeverOnScreen)
     assert ("make `sq_copy = sq.copy()` before the timeline and write `Sequential(Add(sq_copy), "
             "Parallel(AnimationGroup(FadeTransform(sq_copy, ci)), FadeIn(c2)))` in place of "
             "`Parallel(AnimationGroup(FadeTransform(sq, ci)), FadeIn(c2))`") in message
