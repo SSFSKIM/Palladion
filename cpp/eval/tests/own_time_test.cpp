@@ -613,6 +613,91 @@ TEST(OwnTime, AStepReadsAThingWhoseTimeIsSteppedAsTheFrameBeforeShowsItUntilThat
   }
 }
 
+// ------------------------------------------------------------------ at the opening of the film's frame
+
+/// Numbers that go by the film's frame (package.fbs Node.at_opening), one in the scene and one in each of a set of layers
+/// with times of every kind, one in another, and who reads them: beside them, in the scene, in a layer further in and in one
+/// that has nothing to do with theirs. `moves`: what goes on within a frame.
+struct Openings {
+  std::vector<std::uint32_t> numbers, readers, moves;
+  explicit Openings(Package& s) {
+    const E t = s.b.time();
+    const std::vector<std::function<void(std::uint32_t)>> times = {
+        [](std::uint32_t) {},
+        [&](std::uint32_t n) { own_time(s, n, t - 0.31); },
+        [&](std::uint32_t n) { own_time(s, n, t * 0.8); },
+        [&](std::uint32_t n) { own_time(s, n, t * 0.5); },
+        [&](std::uint32_t n) { own_time(s, n, t * 2.0); },
+        [&](std::uint32_t n) { own_time(s, n, t - floor(t / 0.35) * 0.35); },
+        [&](std::uint32_t n) { own_time(s, n, 0.7 - t); },
+        [&](std::uint32_t n) { own_time(s, n, select(lt(t, s.b.constant(0.43)), t, s.b.constant(0.43))); },  // stops within a frame
+        [&](std::uint32_t n) { hold(s, n, 2); },
+        [&](std::uint32_t n) { hold(s, n, 2), own_time(s, n, t - 0.31); }};
+    const auto number = [&](std::uint32_t up) {
+      const auto n = tracker(s, up);
+      s.base(n, P::Value, expr({floor(s.b.time() * 200.0).id, s.b.time().id}));
+      s.pkg->composition->nodes[n]->at_opening = true;
+      numbers.push_back(n);
+      return n;
+    };
+    const auto all = number(0);
+    std::vector<std::uint32_t> last{all};
+    for (std::size_t k = 0; k < times.size(); ++k)
+      for (std::size_t j = 0; j < 3; ++j) {  // by itself, and in a layer that is late and in one that is slow
+        const auto around = s.group();
+        if (j > 0) times[j](around);
+        const auto g = s.group(around);
+        times[k](g);
+        const auto n = number(g);
+        readers.push_back(square(s, g, value_of(s, n)));
+        readers.push_back(square(s, 0, value_of(s, n) * 2.0));
+        readers.push_back(square(s, g, value_of(s, all) + value_of(s, last.back())));  // of another layer
+        const auto in = s.group(g);
+        own_time(s, in, t * 0.9);
+        readers.push_back(square(s, in, value_of(s, n)));
+        moves.push_back(square(s, g, s.b.time()));
+        last.push_back(n);
+      }
+    s.t().root = s.frames(26);
+  }
+};
+
+TEST(OwnTime, WhatIsWorkedOutAtTheOpeningIsAsTheFramesStillHasItWhateverTimeIsAroundIt) {
+  Package s(24), plain(24);
+  const Openings a(s), b(plain);
+  for (const std::uint32_t n : b.numbers) plain.pkg->composition->nodes[n]->at_opening = false;
+  const auto built = build(s), without = build(plain);
+  ASSERT_TRUE(built && without);
+  const auto e = evaluator(*built), was = evaluator(*without);
+  ASSERT_TRUE(e && was);
+  std::size_t went = 0, counted = 0;
+  for (std::int64_t f = 0; f < 26; ++f) {
+    const EvaluatedScene still = was->evaluate(f * s.frame), same = e->evaluate(f * s.frame);
+    for (std::uint32_t n = 0; n < still.nodes.size(); ++n) expect_same_own(same.nodes[n], still.nodes[n], "still " + std::to_string(f) + ", node " + std::to_string(n));
+    if (::testing::Test::HasFailure()) return;
+    for (const std::uint32_t angle : {180u, 330u}) {
+      const std::vector<std::int64_t> times = e->step_times(f, {8, angle});
+      std::vector<EvaluatedScene> steps;
+      impl_of(*e).evaluate_steps(times, steps);
+      for (std::size_t k = 0; k < times.size(); ++k) {
+        const EvaluatedScene sc = e->evaluate(times[k]);
+        const std::string where = "frame " + std::to_string(f) + ", step " + std::to_string(k) + ", node ";
+        for (const auto* nodes : {&a.numbers, &a.readers})
+          for (const std::uint32_t n : *nodes) {
+            expect_same_own(sc.nodes[n], still.nodes[n], where + std::to_string(n));
+            expect_same_own(steps[k].nodes[n], still.nodes[n], where + std::to_string(n) + ", of the frame's steps");
+            if (::testing::Test::HasFailure()) return;
+          }
+        for (const std::uint32_t n : a.moves) went += sc.nodes[n].world[12] != still.nodes[n].world[12];
+        const EvaluatedScene before = was->evaluate(times[k]);
+        for (const std::uint32_t n : a.numbers) counted += before.nodes[n][P::Value][0] != still.nodes[n][P::Value][0];
+      }
+    }
+  }
+  EXPECT_GT(went, 5000u);
+  EXPECT_GT(counted, 5000u);  // without it
+}
+
 // ------------------------------------------------------------------ every kind of node, against the same without a hold
 
 /// Two paints to the bit.
@@ -1434,6 +1519,25 @@ TEST(OwnTime, ATimeThatIsNoneIsRefusedWithItsFrame) {
   const auto b = far.group();
   shown_frame(far, b, far.b.param(0) * 1e12);
   EXPECT_TRUE(refused(far).contains("OWN_TIME_INVALID"));
+}
+
+TEST(OwnTime, OnlyTrackersAndGroupsOfThemGoByTheFilmsFrame) {
+  for (const int what : {0, 1, 2, 3, 4}) {
+    Package s(24);
+    s.t().root = s.frames(12);
+    const auto g = s.group(), in = s.group(g);
+    tracker(s, g), tracker(s, in);
+    std::uint32_t marked = what == 0 ? tracker(s) : g, named = marked;
+    if (what == 2) marked = named = square(s, 0, s.b.time());
+    if (what == 3) named = square(s, in, s.b.time());
+    if (what == 4) marked = in, square(s, g, s.b.time());  // beside it
+    s.pkg->composition->nodes[marked]->at_opening = true;
+    ir::Diagnostics d;
+    const bool refused = what == 2 || what == 3;
+    EXPECT_EQ(bool(ir::build_package(s.wire(), d)), !refused) << what << ": " << messages(d);
+    EXPECT_EQ(d.contains("PACKAGE_INVALID"), refused) << what << ": " << messages(d);
+    if (refused) EXPECT_NE(messages(d).find("(node " + std::to_string(named) + ")"), std::string::npos) << messages(d);
+  }
 }
 
 TEST(OwnTime, APictureOfAThingOutsideThatChangesIsRefusedAndOneThatStandsIsNot) {

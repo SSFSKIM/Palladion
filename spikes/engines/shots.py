@@ -2,7 +2,7 @@
 
   python3 spikes/engines/shots.py packages OUT [SHOT ...]      builds them (no GPU)
   python3 spikes/engines/shots.py times OUT ARMS [SHOT ...]    a daemon for each arm, there and back; the first video of each
-                                                               shot is thrown away. ARMS: names below, comma between."""
+                                                               shot is thrown away. ARMS: names below, or folders of another build's palladiond and palladion, comma between."""
 import json, os, re, shutil, statistics, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -10,9 +10,12 @@ ROOT = Path(__file__).resolve().parents[2]
 BIN = ROOT / "build/release/bin"
 LIBRARY = ("tangent four_shapes worked linearity formula row_swap recap unit_circle area_scale mvt gears "
            "physics squeeze flask standing_wave tetrahedron experiment projectile thin_film impulse").split()
-UNSEEN = "vector_spaces rotation accumulation fourier orbits forces cats kirchhoff saddle".split()
+UNSEEN = "vector_spaces rotation accumulation fourier orbits forces cats kirchhoff saddle ivt hub_gear reading_room container_port".split()
 SIZE = ["--size", os.environ["SIZE"]] if "SIZE" in os.environ else []
 ARMS = {  # the trial build's switches
+    # how the encoder's inputs lie (docs/doperpowers/plans/2026-12-26-c12-n4-blocks.md): in rows as the 51st, cells in blocks and
+    # whole pictures from the surface, all in blocks
+    "rows": {"PLD_IN": "rows"}, "cells": {"PLD_IN": "cells"}, "blocks": {}, "tall": {"PLD_IN": "tall"},
     "whole": {"PLD_STRIP_BELOW": "0"},  # two encoders, no strips
     "now": {},                          # two encoders, a session of whole pictures on one engine each
     "one": {"PLD_ONE": "1", "PLD_SPLIT": "1"},  # one encoder, whole pictures split over both engines, as at 4K
@@ -38,6 +41,13 @@ def packages(out, shots):
                 env = {**os.environ, "PALLADION_RUNTIME_DIR": at, "PALLADION_CACHE_DIR": at + "/cache", "PYTHONPATH": str(ROOT / "python")}
                 done = subprocess.run([sys.executable, ROOT / "perf/c11/unseen/1" / name / "scene.py", "--build", "--out", at + "/out"],
                                       env=env, cwd=ROOT, capture_output=True, text=True)
+                subprocess.run([BIN / "palladion", "daemon", "stop"], env=env, capture_output=True)
+                parts = sorted(Path(at).glob("out/*/scene.*.pldn"))  # a film of several packages
+                for part in parts:
+                    shutil.move(part, out / f"{name}-{part.parent.name}.pldn")
+                    print(f"{name}-{part.parent.name}", flush=True)
+                if parts:
+                    continue
                 made = Path(at) / "out/scene.pldn"
                 if not made.exists():
                     print(name, "FAILED", done.stderr[-400:], flush=True)
@@ -53,13 +63,16 @@ def times(out, arms, shots):
     for turn, arm in enumerate(arms + arms[::-1]):
         runtime = Path(tempfile.mkdtemp(prefix="pld-try-", dir=out))
         env = {**os.environ, "PALLADION_RUNTIME_DIR": str(runtime), "PALLADION_DAEMON": str(BIN / "palladiond"),
-               "PALLADION_CACHE_DIR": str(runtime / "cache"), **ARMS[arm]}
+               "PALLADION_CACHE_DIR": str(runtime / "cache"), **ARMS.get(arm, {})}
+        tool = BIN / "palladion"
+        if arm not in ARMS:
+            tool, env["PALLADION_DAEMON"] = Path(arm).resolve() / "palladion", str(Path(arm).resolve() / "palladiond")
         try:
             for name in shots:
                 row = rows.setdefault((name, arm), dict(s=[]))
                 for i in range(3 if turn < len(arms) else 2):
                     at = runtime / "v.mp4"
-                    p = subprocess.run([BIN / "palladion", "master", out / f"{name}.pldn", "--preset", "master-1080p", *SIZE, "--no-cache", "--out", at, "--json"],
+                    p = subprocess.run([tool, "master", out / f"{name}.pldn", "--preset", "master-1080p", *SIZE, "--no-cache", "--out", at, "--json"],
                                        env=env, capture_output=True, text=True)
                     if p.returncode:
                         print(name, arm, "FAILED", p.stderr[-600:], flush=True)
@@ -71,7 +84,7 @@ def times(out, arms, shots):
                 log = "".join(f.read_text(errors="replace") for f in runtime.rglob("*.log"))
                 row["said"] = re.findall(r"trial: (.*)", log)[-1 if arm.startswith("one") else -2:]
         finally:
-            subprocess.run([BIN / "palladion", "daemon", "stop"], env=env, capture_output=True)
+            subprocess.run([tool, "daemon", "stop"], env=env, capture_output=True)
             shutil.rmtree(runtime, ignore_errors=True)
     (out / "times.json").write_text(json.dumps([dict(name=k[0], arm=k[1], **v) for k, v in rows.items()]))
     print("shot frames chunks |", " ".join(arms), "s |", "bytes against the first |", f"what {arms[1 % len(arms)]}'s encoders did")

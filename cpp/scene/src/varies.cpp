@@ -739,8 +739,14 @@ bool Varies::own_varies(std::uint32_t s, Span scene, const Scratch& sc) const {
   const eval::NodePrep& p = e_.nodes[step.node];
   const Span span = span_of(step.node, scene, sc);
   if (!sc.own.empty() && e_.domain_of[step.node] != 0) {
+    // What it sees that goes by the film's frame is as at the frame's opening: another in the next frame though its own
+    // time is the same at both instants, and the same over a frame though that goes on.
+    const auto opened = e_.opened(s);
+    if (opened != EvalImpl::Opened::None &&
+        (scene.all() || !times_.rests(e_.domain_of[step.node], e_.grid.frame_at(scene.t0), e_.grid.frame_at(scene.t1))))
+      return true;
     if (span.t0 == span.t1) return false;  // nothing of its own changes, nor what it sees of the rest
-    if (e_.sees_outside(step)) return true;
+    if (opened != EvalImpl::Opened::All && e_.sees_outside(step)) return true;
   }
   switch (step.kind) {
     case Kind::Property: {
