@@ -106,5 +106,8 @@
 # 80: numbers on a grid that a shader makes as a frame needs them: ColumnSource.Made, Column.maker, least and
 #     greatest.
 # 81 (the number is given at the merge): a surface whose points go on from where its source puts them: Surface.bend.
-version = 81
-fingerprint = "a3f76748f517446c56d08548eab7a11a7259a01e51f96a84d85d999b0bb2df64"
+# 82: what a body is made of, by a shader: ShaderPoint.Matter, and the fields of a BakedShader
+#     that Params doesn't declare. And what a body names as its inside: Inside, Surface.inside, Surface.at_rest and RestSize,
+#     and InsideShare with its image, SurfaceMapKind.Inside.
+version = 82
+fingerprint = "888eef3319785a8f5c2f701b65dd2ad3f594829ba557056b84386fad56cf1b67"

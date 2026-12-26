@@ -1252,6 +1252,7 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::SoftPicture:
     case S::NodeKind::ImagePaint:
     case S::NodeKind::Shader:
+    case S::NodeKind::Inside:
     case S::NodeKind::ShaderValue:
     case S::NodeKind::FieldPaint:
     case S::NodeKind::FieldSet:
@@ -1381,18 +1382,34 @@ bool Preparer::paints(std::uint32_t i) {
   e_.nodes[i].sourced = comp_->nodes()->Get(i)->part() == S::Part::Source || (above && (above->sourced || above->flat_copies()));
   const S::Path2D* path = comp_->nodes()->Get(i)->kind_as_Path2D();
   const S::Surface* surface = comp_->nodes()->Get(i)->kind_as_Surface();
+  const std::uint32_t inside = inside_of(*comp_->nodes()->Get(i));
   if (const std::uint32_t material = material_of(*comp_->nodes()->Get(i)); material != 0xFFFFFFFFu) e_.nodes[i].shader = std::int32_t(material);
-  for (const std::uint32_t shader : shaders_worn(*comp_, i)) {
+  if (const std::uint32_t matter = matter_of(*comp_, *comp_->nodes()->Get(i)); matter != 0xFFFFFFFFu) e_.nodes[i].matter = std::int32_t(matter);
+  const std::uint32_t scale = scale_of(*comp_->nodes()->Get(i));
+  if (const auto shaders = shaders_worn(*comp_, i); !shaders.empty() || inside != 0xFFFFFFFFu || scale != 0xFFFFFFFFu) {
     NodePrep& p = e_.nodes[i];
-    e_.materials = true;
-    for (const std::uint32_t s : shaders_of(*comp_, shader))
-      for (const std::uint32_t c : e_.nodes[s].children)
+    const auto values = [&](std::uint32_t of) {
+      for (const std::uint32_t c : e_.nodes[of].children)
         if (e_.nodes[c].kind == S::NodeKind::ShaderValue) p.shader_values.push_back(c);
-    for (const std::uint32_t f : fields_of(*comp_, shader)) p.shader_values.push_back(f);
+    };
+    const auto takes = [&](std::uint32_t of) {
+      e_.materials = true;
+      for (const std::uint32_t s : shaders_of(*comp_, of)) values(s);
+      for (const std::uint32_t f : fields_of(*comp_, of)) p.shader_values.push_back(f);
+    };
+    for (const std::uint32_t shader : shaders) takes(shader);
+    if (inside != 0xFFFFFFFFu) {
+      p.inside = std::int32_t(inside), values(inside);
+      for (const std::uint32_t c : e_.nodes[inside].children)
+        if (const S::ShaderValue* v = comp_->nodes()->Get(c)->kind_as_ShaderValue())
+          for (std::size_t k = 0; k < 3; ++k)
+            if (v->field() && v->field()->string_view() == std::array{"color", "way", "light"}[k]) p.inside_values[k] = c;
+    }
+    if (scale != 0xFFFFFFFFu) p.shader_values.push_back(scale);
     std::sort(p.shader_values.begin(), p.shader_values.end());
     p.shader_values.erase(std::unique(p.shader_values.begin(), p.shader_values.end()), p.shader_values.end());
+    if (scale != 0xFFFFFFFFu) p.scale_value = p.value_at(scale);
   }
-  if (const std::uint32_t scale = scale_of(*comp_->nodes()->Get(i)); scale != 0xFFFFFFFFu) e_.nodes[i].shader_values = {scale};
   if (KernelInfo& k = e_.nodes[i].kernel; !k.fields.empty()) {
     e_.materials = true;
     for (const KernelInfo::Field& f : k.fields) {
@@ -1899,6 +1916,9 @@ bool Preparer::geometry(std::uint32_t i) {
     }
     case S::NodeKind::Surface: {
       const S::Surface& s = *n.kind_as_Surface();
+      if (p.domain == S::RadiometricDomain::DisplayReferred && !p.cut_by.empty() && matter_of(*comp_, n) != 0xFFFFFFFFu)
+        return invalid(name + ": it is drawn without light (display-referred), and the shader that says what it is made of inside shows by the light that falls on a cut; "
+                              "give its inside a colour", std::int32_t(i));
       p.double_sided = s.double_sided();
       p.closed = s.closed() && !p.double_sided;
       if (const auto* box = s.closed_box(); box && box->size()) {
@@ -1912,6 +1932,9 @@ bool Preparer::geometry(std::uint32_t i) {
       p.casts_shadows = s.casts_shadows();
       p.lights_others = s.lights_others();
       p.body = s.body(), p.body_with = s.body_with();
+      if (const auto* rest = s.at_rest())  // columns
+        for (std::uint32_t c = 0; c < 4; ++c)
+          for (std::uint32_t r = 0; r < 3; ++r) p.at_rest[4 * r + c] = rest->Get(3 * c + r);
       if (s.color_by() && !color_by(i, *s.color_by())) return false;
       const LayersStated layers = p.domain == S::RadiometricDomain::DisplayReferred ? LayersStated{} : layers_stated(i, n, s);
       p.overlaid = layers.any, e_.overlaid = e_.overlaid || layers.any;

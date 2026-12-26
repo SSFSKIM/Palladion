@@ -466,7 +466,7 @@ P.run(scene)
   scene.play(plane.animate.shift(2 * P.LEFT), run_time=2)
   ```
 
-  It goes along with the solid or the model it cuts; that of a `P.Group`, or with `goes_along=False`, stands in the scene. `leave=` names what stays whole. `P.Sphere(inside="#a33a3a")`, `model.set(inside=...)` and `.animate.set(inside=...)` say what colour a solid has inside, else its own; one with a `ShaderMaterial` shows that inside too: [layers, rings, flesh](#a-surface-of-your-own). `cut_by(a, b)` takes away what lies in either, up to four, and a later `cut_by(...)` of the same object takes the place of the one before it, `cut_by(None)` makes it whole, both from that line on; a part's own cut and the group's both act. A model's closed parts are solids too; one whose cut stays hollow has a hole somewhere: `model.closed = True` fills it. An open `Mesh` or `ParametricSurface` is a sheet, cut without a face and shown from both sides, unless you say `closed=True`. A drawing, words, a drawn line (`stroke_width=`), light or mist in the air (`P.Halo`, `P.Haze`) or `P.Copies` cannot be cut yet: name it in `leave=`. A solid's own `glow=` stays that of the whole solid.
+  It goes along with the solid or the model it cuts; that of a `P.Group`, or with `goes_along=False`, stands in the scene. `leave=` names what stays whole. `P.Sphere(inside="#a33a3a")`, `model.set(inside=...)` and `.animate.set(inside=...)` say what colour a solid has inside, else its own; `inside=P.ShaderMatter(...)` says it place by place: [rings, layers, rust](#what-a-thing-is-made-of-inside). One with a `ShaderMaterial` shows that inside too. `cut_by(a, b)` takes away what lies in either, up to four, and a later `cut_by(...)` of the same object takes the place of the one before it, `cut_by(None)` makes it whole, both from that line on; a part's own cut and the group's both act. A model's closed parts are solids too; one whose cut stays hollow has a hole somewhere: `model.closed = True` fills it. An open `Mesh` or `ParametricSurface` is a sheet, cut without a face and shown from both sides, unless you say `closed=True`. A drawing, words, a drawn line (`stroke_width=`), light or mist in the air (`P.Halo`, `P.Haze`) or `P.Copies` cannot be cut yet: name it in `leave=`. A solid's own `glow=` stays that of the whole solid.
 - **How deep a place lies in a solid:** `rock.depth_at(x, y, z)` is how far below its skin, and below 0 how far outside, for numbers or arrays: only what lies inside is drawn by `x, y, z = spots.T; P.Copies(grain, P.Rows(place=spots[rock.depth_at(x, y, z) > .05]))`. The place is counted in the solid as you made it, in metres along its own axes from its middle (from the foot of an extrusion or a `Line3D`, from its own origin a mesh or a model), whatever moves, scales or cuts it later. Of a ball, a box, a cylinder, a cone and a torus it may follow values too, and stand in a formula.
 - **Inside a solid:** a camera in a ball, a box or a tube sees its inside, with nothing said: a room is a `P.Box` with a lamp in it (`P.Box(10, 8, 4)`), and a film may go in through its wall. From outside only the outside is drawn. `double_sided=True` draws both sides always, `double_sided=False` the outside alone, also of a see-through solid. The copies of a solid (`P.Copies`) show their outsides alone.
 - **Round things are round from near too:** a solid is cut into as many sides as its size on the screen needs, by how near the camera comes to it in the scene. Say nothing about it; `resolution=` states a number, for a pencil of six sides.
@@ -1548,6 +1548,33 @@ scene.play(marble.animate.set(grain=.3))
 - **`at.base` is the surface's own `color=`**, so one material goes on many things, each in its colour: `P.Sphere(color=P.RED, material=clay)`, and `ball.animate.set_color(...)` moves it.
 - It is all of the surface's look, so no `color_by=`, image or `roughness=` beside it. Where it does not read `at.base`, a `color=` beside it is the one colour of the light it throws on its neighbours. It cannot move the surface. It is drawn on Linux so far.
 
+### What a thing is made of inside
+
+A log has rings and the ground has layers, and both go on below what is seen. A shader says that place by place: it is told a place in the body, not on its skin.
+
+```slang
+struct Rings : IMatter {
+    struct Params { [Color] float3 early, late; [Range(0.001, 1)] float year; };
+    static Matter at(Params p, InsidePoint at, uint seed) {
+        const float far = length(at.place.xy) / p.year + noise(seed, 3.0 * at.place, 3.0 * at.width, 3);
+        return Matter(lerp(p.early, p.late, smoothstep(0.55, 0.95, frac(far))));
+    }
+};
+```
+
+```python
+wood = P.ShaderMatter("wood.slang", "Rings", early="#d9b27c", late="#9a6a3c", year=.06)
+log = P.Cylinder(radius=.6, height=3, color="#4b3626", inside=wood)     # bark outside, rings where it is cut
+log.cut_by(P.HalfSpace(P.DOWN))
+beam = P.Box(4, .4, .3, material=wood, roughness=.6)                     # carved out of it, all round
+scene.play(wood.animate.set(year=.1))
+```
+
+- **`at.place`** is the place in the body at rest, in metres from its middle and along its own axes, as it was made: what it is made of goes along as the body moves and turns, and is stretched as you scale it. A size that follows a value is what it is made of: a candle of `height=level.value` that burns down loses its layers and squeezes none (count them from its foot, `at.place.z + 0.5 * p.level`). `at.width` is how wide what is asked for is there: a pattern finer than that should fade, as `noise(seed, k * at.place, k * at.width, 5)` does by itself. `at.depth` is how deep it lies below the skin, for rust from the rim inwards: worked out only for a type that reads it, and 0 on the skin itself. `at.seconds` is the time, for what runs through a body.
+- **Return `Matter(colour)`** for what is opaque. `Matter m; m.color = ...; m.light = ...;` says light of its own too, 0 or more. What a type leaves unsaid is as the body states it.
+- **`inside=`** shows where [`cut_by`](#a-scene-in-3d) opens a closed solid or a model, as smooth as its skin (`roughness=`), and is one for as many as you like. **`material=`** is a thing carved out of it: `roughness=` and `metalness=` go beside it.
+- `m.way`, how far light goes in it, is for what is seen into, and is refused by name (`NOT_DRAWN_YET`) until that is drawn.
+
 ### A surface that is painted
 
 A painter chooses the colour of the shade as freely as that of the light. `P.PaintedMaterial` gives a 3D surface such colours, each going over into the next at an edge, and the light and shadow of the scene say where:
@@ -1752,6 +1779,7 @@ scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_t
 | put the camera in a room, or under a painted sky | a `P.Box`; `P.Sphere(radius=400, material=sky, casts_shadows=False)`: [above](#a-scene-in-3d) |
 | paint a shape with a pattern of your own | `P.Circle(fill_color=P.ShaderPaint("look.slang", "Hatch", gap=.25), fill_opacity=1)`: [above](#a-paint-of-your-own) |
 | make a 3D surface of a material of your own | `P.Sphere(material=P.ShaderMaterial("look.slang", "Marble", grain=.7))`: [above](#a-surface-of-your-own) |
+| say what a thing is made of all through: rings of wood, layers of rock, rust from the rim | an `IMatter`, by its `at.place`: `P.ShaderMatter("wood.slang", "Rings", year=.06)`: [above](#what-a-thing-is-made-of-inside) |
 | fill a part of space by a rule of your own: a nebula, a flame, an electron's cloud | `P.ShaderVolume("space.slang", "Nebula", size=2, density=2)`: [above](#something-in-space-of-your-own) |
 | have light surfaces brighten and colour what is near, or a glowing thing light its surroundings | nothing to write, with lamps of your own too; `P.Scene(fill_light=2)` for more of it, `lights_others=` on what glows: [a scene in 3D](#a-scene-in-3d) |
 | move a surface by numbers that a shader works out: a plate, a heightfield | `P.ShaderField("pond.slang", "Ripples", x=(-4, 4), y=(-4, 4), cells=(512, 512), range=(-.2, .2))`: [above](#a-field-that-a-shader-works-out) |

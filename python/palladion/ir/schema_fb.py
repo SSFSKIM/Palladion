@@ -286,6 +286,8 @@ class PropertyId(object):
     MotionBlur = 91
     ScaleRange = 92
     Age = 93
+    RestSize = 94
+    InsideShare = 95
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -431,6 +433,7 @@ class ShaderPoint(object):
     PaintedSurface = 4
     Paint = 5
     AlongRay = 6
+    Matter = 7
 
 
 # What the texture of a DataTexel holds at each texel. Its Texel type is the one with as many components, of floats or
@@ -547,7 +550,8 @@ class SurfaceSource(object):
 # opacity, its alpha: the surface is there where that is at least Surface.cut. Specular multiplies Specular by its alpha.
 # Coat multiplies Coat by its red and CoatRoughness by its green, and CoatNormal leans the coat's normal as Normal the
 # surface's own. Anisotropy multiplies Anisotropy by its blue, and its red and green, 2 rg - 1, are the way of it, turned by
-# AnisotropyTurn, in the tangent's plane. Sheen multiplies Sheen by its colour and SheenRoughness by its alpha.
+# AnisotropyTurn, in the tangent's plane. Sheen multiplies Sheen by its colour and SheenRoughness by its alpha. Inside multiplies
+# InsideShare by its red.
 class SurfaceMapKind(object):
     Color = 0
     MetalRoughness = 1
@@ -560,6 +564,7 @@ class SurfaceMapKind(object):
     CoatNormal = 8
     Anisotropy = 9
     Sheen = 10
+    Inside = 13
 
 
 # Takes away what lies inside it from the solids whose nodes name it (Node.cut_by). It draws nothing. Its node carries it:
@@ -682,9 +687,10 @@ class NodeKind(object):
     FrameFinish = 40
     Footage = 41
     Cutter = 42
-    Rig = 43
-    ColorScale = 44
-    Lines = 45
+    Inside = 43
+    Rig = 44
+    ColorScale = 45
+    Lines = 46
 
 
 # How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -5245,7 +5251,8 @@ def ShaderSamplerEnd(builder):
 
 # A shader the package brings with it, with the values it is called with: the type `type_name` of `source`. It is a
 # definition as a gradient is: it draws nothing of its own, and only what names it uses it (Composition.effects; a field of
-# another shader; Surface.shader). Its ShaderValue children give the fields of the type's Params that are numbers.
+# another shader; Surface.shader). Its ShaderValue children give the fields of the type's Params that are numbers; and of a Matter
+# one named `at.seconds` the time of the body, which counts for nothing where the type doesn't look at it.
 #
 # Visible, its own alone: where it is 0 a FrameEffect or a FrameFilter is left out of the frame, as one that would change
 # nothing should be, since every frame that holds it has a key of its own.
@@ -5452,6 +5459,7 @@ def ShaderEnd(builder):
 
 
 
+# (Or a value of an Inside, which says of what.)
 # The value of a field of a shader's Params, or of one element of a field that is a matrix or an array: `m[element]`, a
 # row of a matrix; the rows of an array of matrices follow one another. A child of its Shader. ShaderElement holds it, in
 # `size` numbers, 1 to 4, which is how many the field's type has. An array of 2 to 4 numbers, `float x[3]`, may be given
@@ -8075,7 +8083,8 @@ class Surface(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
-    # A Shader node of point SurfaceMaterial or PaintedSurface, which gives the look at every point; else 0xFFFFFFFF. Emission
+    # A Shader node of point SurfaceMaterial or PaintedSurface, which gives the look at every point; else 0xFFFFFFFF. (Or of point
+    # Matter: the surface is one that was carved out of it, and its Roughness, Metalness and what the type doesn't give are its own.) Emission
     # is then not read, Metalness and Roughness only for the highlight that a PaintedSurface is told of, and BaseColor is the one
     # colour that a Fill sees. Not on display-referred
     # content, nor beside color_by or maps; a mesh has what the type `reads`. A shader below a Copies may have values of the row
@@ -8174,12 +8183,51 @@ class Surface(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
         return o == 0
 
+    # An Inside: what the body is made of below its skin; else 0xFFFFFFFF. Of a Surface that states `body`, or of a mesh with holes, as
+    # most figures are at the neck and the wrists: light that wanders in it is lost there. Such a one can't be cut (INSIDE_INVALID).
+    # Surface
+    def Inside(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # How its own space lies in that of the body at rest, which has metres: three columns and a place, 12 numbers; absent: the
+    # two are one. The place at rest of p is RestSize times (at_rest of p). What makes a thing is its shape, and is in here: a box's sides,
+    # a model's height; what is done to it later stretches it and isn't. One without a determinant is refused.
+    # Surface
+    def AtRest(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(38))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # Surface
+    def AtRestAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(38))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float64Flags, o)
+        return 0
+
+    # Surface
+    def AtRestLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(38))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Surface
+    def AtRestIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(38))
+        return o == 0
+
     # Where each of its points goes from where its source puts it: x, y and z of Param 0 to 2, both in the surface's own space, of
     # time and reads too; normals follow by its slope. One that it gives no finite place shows nothing, or stays. What asks for a place at rest gets
     # the source's: a colour by X, Y or Z or by a formula, a material's `own`.
     # Surface
     def Bend(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(40))
         if o != 0:
             x = self._tab.Indirect(o + self._tab.Pos)
             obj = ExprRef()
@@ -8188,7 +8236,7 @@ class Surface(object):
         return None
 
 def SurfaceStart(builder):
-    builder.StartObject(17)
+    builder.StartObject(19)
 
 def SurfaceAddSourceType(builder, sourceType):
     builder.PrependUint8Slot(0, sourceType, 0)
@@ -8244,10 +8292,91 @@ def SurfaceAddClosedBox(builder, closedBox):
 def SurfaceStartClosedBoxVector(builder, numElems):
     return builder.StartVector(8, numElems, 8)
 
+def SurfaceAddInside(builder, inside):
+    builder.PrependUint32Slot(16, inside, 4294967295)
+
+def SurfaceAddAtRest(builder, atRest):
+    builder.PrependUOffsetTRelativeSlot(17, flatbuffers.number_types.UOffsetTFlags.py_type(atRest), 0)
+
+def SurfaceStartAtRestVector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
+
 def SurfaceAddBend(builder, bend):
-    builder.PrependUOffsetTRelativeSlot(16, flatbuffers.number_types.UOffsetTFlags.py_type(bend), 0)
+    builder.PrependUOffsetTRelativeSlot(18, flatbuffers.number_types.UOffsetTFlags.py_type(bend), 0)
 
 def SurfaceEnd(builder):
+    return builder.EndObject()
+
+
+
+# What a body is made of below its skin, by the place in the body at rest. A definition, as a Shader is: only what names it uses
+# it (Surface.inside), and many may. Its ShaderValue children, each of three numbers and one at most of a field, hold for the whole
+# body and may change in time:
+#   color   linear, as a material's: what a thick piece of it sends back of even light. Absent: the surface's CutColor,
+#           where that is not stated what its skin has
+#   way     how far light goes in it before it meets something, by channel, in metres of the body at rest; 0, or absent: opaque
+#   light   linear: what it sends itself; opaque, as an Emission. Absent: as the skin glows, and with a shader by its Emission alone,
+#           which of a skin that glows by an image is nothing
+# By place they come from `shader`, and what that leaves unsaid is as they say.
+class Inside(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Inside()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsInside(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def InsideBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Inside
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Inside
+    def Shader(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # How far what is thrown on inside keeps its direction, from -1 to 1 and neither: 0 to all sides alike.
+    # Inside
+    def Forward(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # With a shader: the shortest way, in metres of the body at rest, on which what it says changes, which a march steps by; 0 for
+    # a 64th of the body's longest side.
+    # Inside
+    def Finest(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+def InsideStart(builder):
+    builder.StartObject(3)
+
+def InsideAddShader(builder, shader):
+    builder.PrependUint32Slot(0, shader, 4294967295)
+
+def InsideAddForward(builder, forward):
+    builder.PrependFloat64Slot(1, forward, 0.0)
+
+def InsideAddFinest(builder, finest):
+    builder.PrependFloat64Slot(2, finest, 0.0)
+
+def InsideEnd(builder):
     return builder.EndObject()
 
 
@@ -16587,6 +16716,8 @@ class BakedShader(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # As Params declares them. After them, of a Matter, what its code looks at of what isn't in Params, by names with a dot:
+    # `at.seconds`, a ShaderValue's; `inside.way` and `inside.light`, which whoever asks gives as the body states them.
     # BakedShader
     def Fields(self, j):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))

@@ -20,7 +20,7 @@ from palladion.core import timing as T
 from palladion.core.fields import Axis, SampledField
 from palladion.core.finish import FrameFinish
 from palladion.core.footage import Footage
-from palladion.core.shaders import Shader, ShaderValue
+from palladion.core.shaders import Inside, Shader, ShaderValue
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.mobject.bending import OfCopy
@@ -193,7 +193,8 @@ def one_of(cls: type) -> N.Node:
         Lines: lambda: Lines(Table(1), place="at"),
         ColorScale: lambda: ColorScale([((0, 0, 0), 0), ((1, 1, 1), 1)], missing=(1, 0, 0)),
         Rig: lambda: Rig(b"program", {0: E.time(), 2: 1.5}, [("hand", 3, (0,))]), BentSurface: lambda: BentSurface(Bent(Rig(b"program", {}), 0, b"skin"), mesh=(np.zeros(9), np.arange(3), np.zeros(0))),
-        ShaderValue: lambda: ShaderValue("tint", 0, 3), FrameFinish: lambda: FrameFinish(),
+        ShaderValue: lambda: ShaderValue("tint", 0, 3), Inside: lambda: Inside(Shader((("a.slang", "x"),), "A", matter=True), .1),
+        FrameFinish: lambda: FrameFinish(),
         Shader: lambda: Shader((("a.slang", "struct A {}"),), "A", textures={"grain": np.zeros((2, 3, 4), np.uint8)}, size=(4, 4)),
     }
     assert cls in makers, f"{cls.__name__}: add it here, and check compiling() restores what it holds"

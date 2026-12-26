@@ -461,7 +461,12 @@ std::shared_ptr<Copied> Writer::copied(std::uint32_t i, const Rows3& rows) const
   const std::int32_t shader = prep(i).shader;
   for (std::uint32_t k = 0; k < c.look_of.size(); ++k) {
     const auto [node, property] = c.look_of[k];
-    if (node == i) {
+    if (node == i && property == P::Emission && shader >= 0 && o_.shaders->shaders[std::size_t(o_.shaders->place(std::uint32_t(shader)))].fixed.point == S::ShaderPoint::Matter) {
+      // Its kernel is given it among the shader's numbers (draw3d).
+      const auto [first, size] = o_.shaders->light_words(std::uint32_t(shader));
+      for (std::uint32_t x = 0; x < size; ++x) out->params.push_back({first + x, k, x});
+      if (size) out->looks = rows.looks;
+    } else if (node == i) {
       out->own[std::size_t(std::find(ids.begin(), ids.end(), property) - ids.begin())] = k, out->looks = rows.looks;
     } else if (shader >= 0 && property == P::ShaderElement && prep(node).parent == shader) {
       const auto [first, size] = o_.shaders->words(std::uint32_t(shader), node);
@@ -1184,7 +1189,7 @@ void Writer::edged(Draw2& d, const eval::EvaluatedEdge& from, const std::array<d
 /// The call of Shader node `shader`, by the values that `n`, node `p`, has of what it wears.
 std::shared_ptr<const ShaderCall> Writer::worn(const EvaluatedNode& n, const eval::NodePrep& p, std::uint32_t shader) const {
   return material_at(*o_.shaders, shader, [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
-    return n.paints->shader[std::size_t(std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v) - p.shader_values.begin())][x];
+    return n.paints->shader[p.value_at(v)][x];
   });
 }
 
@@ -4127,7 +4132,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     for (const auto& [place, rgb] : by.stops) stops.push_back({place, {rgb[0], rgb[1], rgb[2], 1}});
     d.color_by = ValueColor{by.value, by.low, by.high, nullptr, share, p.shape ? p.shape_value : p.kernel.value, {}};
     if (by.scale) {
-      const double low = n.paints->shader[0][0], high = n.paints->shader[0][1];
+      const double low = n.paints->shader[p.scale_value][0], high = n.paints->shader[p.scale_value][1];
       d.color_by->low = f32(low), d.color_by->high = f32(high);
       d.color_by->scale = scale_of(*by.scale, low, high, stops);
       if (const auto& none = by.scale->none(); !none)
@@ -4158,9 +4163,14 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     if (m.alpha) d.material.base_color[3] = f32(n.opacity);  // held to 0 .. 1 once the image's is multiplied in
   }
   d.translucent = d.translucent || p.lets_through;
+  const auto given = [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
+    return n.paints->shader[p.value_at(v)][x];
+  };
+  const auto& size = n[P::RestSize];
+  const auto rest = [&] { return eval::at_rest_of(p.at_rest, size[0], size[1], size[2]); };
   if (p.shader >= 0) {
     d.material.emission = {0, 0, 0};
-    d.shader = worn(n, p, std::uint32_t(p.shader));
+    d.shader = material_at(*o_.shaders, std::uint32_t(p.shader), given, {.light = {emission[0], emission[1], emission[2]}, .rest = rest()});
     if (d.shader->point == S::ShaderPoint::SurfaceMaterial) d.material.metalness = 0, d.material.roughness = 1;  // the shader's to say
   }
   d.domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;
@@ -4176,9 +4186,25 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     for (const std::uint32_t c : p.cut_by) d.cut_by.push_back(std::uint32_t(std::ranges::lower_bound(o_.cutters, c) - o_.cutters.begin()));
     const std::uint32_t first = p.body_with != eval::kNone ? p.body_with : i;
     const auto joint = std::ranges::lower_bound(o_.joints, first);
+    if (Draw3::InBody lies{p.at_rest, {f32(size[0]), f32(size[1]), f32(size[2])}}; (p.body || p.body_with != eval::kNone) && lies != Draw3::InBody{}) d.in_body = lies;
     d.body = p.body, d.joint = joint != o_.joints.end() && *joint == first ? std::uint32_t(joint - o_.joints.begin()) + 1 : 0;
     const auto& rgb = n[P::CutColor];
     if (p.body && (p.base.states(std::size_t(P::CutColor)) || p.track[std::size_t(P::CutColor)] >= 0)) d.cut_color = Vec3{f32(rgb[0]), f32(rgb[1]), f32(rgb[2])};
+    if (p.body && p.inside >= 0) {
+      const auto stated = [&](std::size_t k) -> std::optional<std::array<double, 3>> {
+        if (p.inside_values[k] == eval::kNone) return std::nullopt;
+        return std::array{given(p.inside_values[k], {}, 0), given(p.inside_values[k], {}, 1), given(p.inside_values[k], {}, 2)};
+      };
+      const auto color = stated(0), light = stated(2);
+      if (color) d.cut_color = Vec3{f32((*color)[0]), f32((*color)[1]), f32((*color)[2])};
+      if (light) d.cut_light = Vec3{f32((*light)[0]), f32((*light)[1]), f32((*light)[2])};
+      if (p.matter >= 0) {
+        // A skin that glows by an image says nothing of what its body sends inside.
+        const bool pictured = std::ranges::any_of(p.maps, [](const auto& m) { return m.kind == S::SurfaceMapKind::Emission; });
+        const std::array<double, 3> skin = pictured ? std::array<double, 3>{} : std::array{emission[0], emission[1], emission[2]};
+        d.cut_shader = material_at(*o_.shaders, std::uint32_t(p.matter), given, {.light = light.value_or(skin), .rest = rest()});
+      }
+    }
   }
   d.casts_shadows = p.casts_shadows && !p.lets_through && d.domain == S::RadiometricDomain::SceneReferred;
   d.glass = d.translucent && d.domain == S::RadiometricDomain::SceneReferred && (p.lets_through || e_.never_opaque(i));
@@ -4206,7 +4232,7 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
     a.boxed = p.density.boxed, a.low = p.density.low, a.high = p.density.high;
     if (!(a.amount > 0)) return std::nullopt;
     a.shader = material_at(*o_.shaders, std::uint32_t(p.shader), [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
-      return n.paints->shader[std::size_t(std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v) - p.shader_values.begin())][x];
+      return n.paints->shader[p.value_at(v)][x];
     });
     return a;
   }
