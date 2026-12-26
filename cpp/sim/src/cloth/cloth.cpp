@@ -1,0 +1,545 @@
+// A cloth's run: its name, and its steps on the card. How it is solved, and why so: the study's page (cloth.h).
+#include "palladion/sim/cloth.h"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <map>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <utility>
+
+#include "card.h"
+#include "palladion/ir/shape_block.h"
+#include "palladion/shaders/pld_sim_shaders.h"
+#include "palladion/sim/solver_text.h"  // written by CMake: the hash of this directory's text
+#include "record.h"
+#include "tiles.h"
+
+namespace palladion::sim {
+namespace {
+
+using namespace cloth;
+
+// The study's numbers. Each is said there with what it was tried against.
+constexpr double kSoft = .25;       // of the fabric's stretch: nobody sees half a percent, and a step may be twice as long
+constexpr double kSafety = .55;     // of the longest step that the fastest wobble allows
+constexpr double kPeriod = 1e-3;    // seconds: how often pairs are looked for and air is felt
+constexpr double kDamp = .3;        // of a step
+constexpr double kStill = .05, kHard = .12, kSoak = .1, kSqueeze = 1;
+constexpr double kMostGap = .0025, kGapShare = .33;  // metres kept between two sides, and the most of the spacing
+constexpr double kAir = 1.2;        // kg/m3
+constexpr double kAcross = .5 * kAir * 1.6, kAlong = .5 * kAir * .05;
+constexpr float kResting = 2e-5f;   // metres: a sample whose points all lie so near the last one's is that one
+constexpr float kFar = 1e5f;        // where the last sample's points are before there was one
+constexpr std::uint32_t kMostWait = 64;
+constexpr double kFastest = 300;    // metres a second: no cloth is
+
+std::uint32_t whole_tiles(std::uint32_t n) { return (n + 63) / 64 * 64; }
+
+// ---- What holds for the whole run -----------------------------------------------------------------------------------
+
+struct Fixed {
+  Cloth cloth;
+  std::uint32_t tiles = 0, faces = 0, pinned = 0;
+  Bytes constant;  // everything that kernels read and never write
+  struct {
+    std::uint64_t free, tiles, rim, tri, hin, off, gat, otri, oedge, near, face, fold, faces, fgat, foff, pins;
+  } at{};          // where in it
+  double gap = 0, longest = 0, folding = 0, mass = 0;  // the longest small step; radians a second of the fastest bend; a point's median mass
+};
+
+template <class T>
+std::uint64_t put(Bytes& out, const std::vector<T>& v) {
+  out.resize((out.size() + 255) / 256 * 256);
+  const std::uint64_t at = out.size();
+  const auto* p = reinterpret_cast<const std::uint8_t*>(v.data());
+  out.insert(out.end(), p, p + v.size() * sizeof(T));
+  out.resize(std::max<std::uint64_t>(out.size(), at + 16));
+  return at;
+}
+
+Fixed fixed_of(Cloth c) {
+  Fixed out;
+  const ClothMesh& m = c.mesh;
+  if (m.points == 0 || m.faces.empty()) throw std::runtime_error("the cloth has no faces");
+  if (m.pattern.size() != 3 * m.faces.size() || m.start.size() != m.points || (!m.layers.empty() && m.layers.size() != m.faces.size()))
+    throw std::runtime_error("the cloth's pattern, start or layers are not as many as its faces' corners, its points and its faces");
+  for (const auto& f : m.faces)
+    for (const std::uint32_t v : f)
+      if (v >= m.points) throw std::runtime_error("a face of the cloth names a point that there is not");
+  const Edges edges = edges_of(m.faces);
+  const Tiles t = tiles_of(m.points, m.faces, edges);
+  std::vector<double> mass(m.points, 0);
+  std::vector<double> lengths;
+  std::vector<Face> face(m.faces.size());
+  for (std::size_t f = 0; f < m.faces.size(); ++f) {
+    const auto &q0 = m.pattern[3 * f], &q1 = m.pattern[3 * f + 1], &q2 = m.pattern[3 * f + 2];
+    const double ax = q1[0] - q0[0], ay = q1[1] - q0[1], bx = q2[0] - q0[0], by = q2[1] - q0[1], det = ax * by - ay * bx;
+    if (!(std::abs(det) > 1e-14)) throw std::runtime_error("a face of the cloth's pattern has no area");
+    const double area = std::abs(det) / 2 * (m.layers.empty() ? 1 : m.layers[f][0]);
+    face[f] = {{float(by / det), float(-bx / det), float(-ay / det), float(ax / det)}, float(area)};
+    for (const std::uint32_t v : m.faces[f]) mass[v] += c.fabric.weight * area / 3;
+    lengths.insert(lengths.end(), {std::hypot(ax, ay), std::hypot(bx, by), std::hypot(bx - ax, by - ay)});
+  }
+  for (const double w : mass)
+    if (!(w > 0)) throw std::runtime_error("a point of the cloth is in no face");
+  const auto median = [](std::vector<double> v) {
+    std::nth_element(v.begin(), v.begin() + std::ptrdiff_t(v.size() / 2), v.end());
+    return v[v.size() / 2];
+  };
+  const std::vector<std::array<double, 4>> folds = folds_of(m, edges, c.fabric.bend_warp, c.fabric.bend_weft);
+  const Wobble wobble = fastest_of(m, edges, folds, mass, {kSoft * c.fabric.stretch_warp, kSoft * c.fabric.stretch_weft, kSoft * c.fabric.shear});
+  out.gap = std::min(kMostGap, kGapShare * median(lengths)), out.longest = kSafety * 2 / wobble.along, out.folding = wobble.across, out.mass = median(mass);
+
+  const std::uint32_t points = whole_tiles(m.points);
+  std::vector<float> free(points, 0);
+  for (std::size_t v = 0; v < mass.size(); ++v) free[v] = float(1 / mass[v]);
+  std::vector<Face> faces;
+  std::vector<std::array<float, 4>> fold;
+  for (const std::uint32_t f : t.face_of) faces.push_back(face[f]);
+  for (const std::uint32_t h : t.hinge_of) fold.push_back({float(folds[h][0]), float(folds[h][1]), float(folds[h][2]), float(folds[h][3])});
+  std::vector<std::uint32_t> of(points + 1, 0), gat(3 * m.faces.size());  // of each point its faces
+  for (const auto& f : m.faces)
+    for (const std::uint32_t v : f) ++of[v + 1];
+  for (std::uint32_t v = 0; v < points; ++v) of[v + 1] += of[v];
+  std::vector<std::uint32_t> next(of.begin(), of.end() - 1);
+  for (std::size_t k = 0; k < 3; ++k)
+    for (std::size_t f = 0; f < m.faces.size(); ++f) gat[next[m.faces[f][k]]++] = std::uint32_t(f);
+  std::vector<PinnedPoint> pins;
+  std::vector<char> held(m.points, 0);
+  for (std::uint32_t p = 0; p < c.pins.size(); ++p) {
+    if (c.pins[p].at.size() != c.pins[p].points.size()) throw std::runtime_error("a pin of the cloth has not a place for each of its points");
+    for (std::size_t i = 0; i < c.pins[p].points.size(); ++i) {
+      const std::uint32_t v = c.pins[p].points[i];
+      if (v >= m.points) throw std::runtime_error("a pin holds a point that the cloth has not");
+      if (!std::exchange(held[v], 1)) pins.push_back({v, p, c.pins[p].at[i]});
+    }
+  }
+  out.at = {put(out.constant, free), put(out.constant, t.tiles), put(out.constant, t.rim), put(out.constant, t.tri), put(out.constant, t.hin), put(out.constant, t.off),
+            put(out.constant, t.gat), put(out.constant, t.otri), put(out.constant, t.oedge), put(out.constant, t.near), put(out.constant, faces), put(out.constant, fold),
+            put(out.constant, m.faces), put(out.constant, gat), put(out.constant, of), put(out.constant, pins)};
+  out.constant.resize((out.constant.size() + 15) / 16 * 16);
+  out.tiles = std::uint32_t(t.tiles.size()), out.faces = std::uint32_t(m.faces.size()), out.pinned = std::uint32_t(pins.size());
+  out.cloth = std::move(c);
+  return out;
+}
+
+// ---- What a step is given, as bytes ---------------------------------------------------------------------------------
+
+struct GivenHead {
+  std::array<float, 3> gravity;
+  std::uint32_t winds, holds;
+};
+Bytes bytes_of(const ClothGiven& g) {
+  const GivenHead head{g.gravity, std::uint32_t(g.winds.size()), std::uint32_t(g.holds.size())};
+  Bytes out(sizeof head + g.winds.size() * sizeof(ClothGust) + g.holds.size() * sizeof(ClothHold));
+  std::memcpy(out.data(), &head, sizeof head);
+  if (!g.winds.empty()) std::memcpy(out.data() + sizeof head, g.winds.data(), g.winds.size() * sizeof(ClothGust));
+  if (!g.holds.empty()) std::memcpy(out.data() + sizeof head + g.winds.size() * sizeof(ClothGust), g.holds.data(), g.holds.size() * sizeof(ClothHold));
+  return out;
+}
+ClothGiven given_of(std::span<const std::uint8_t> in) {
+  GivenHead head{};
+  if (in.size() < sizeof head) throw std::runtime_error("a cloth's step was given nothing");
+  std::memcpy(&head, in.data(), sizeof head);
+  if (in.size() != sizeof head + head.winds * sizeof(ClothGust) + head.holds * sizeof(ClothHold)) throw std::runtime_error("a cloth's step was given something else");
+  ClothGiven g{head.gravity, std::vector<ClothGust>(head.winds), std::vector<ClothHold>(head.holds)};
+  if (head.winds) std::memcpy(g.winds.data(), in.data() + sizeof head, head.winds * sizeof(ClothGust));
+  if (head.holds) std::memcpy(g.holds.data(), in.data() + sizeof head + head.winds * sizeof(ClothGust), head.holds * sizeof(ClothHold));
+  return g;
+}
+
+// ---- On the card ----------------------------------------------------------------------------------------------------
+
+struct Kernels {
+  std::shared_ptr<gpu::Pipeline> move, rebase, pins, feel, boxes, pairs, args, find, touch, remember, recall, far, store, pack;
+};
+Kernels kernels_on(gpu::Device& d) {
+  const auto make = [&](std::shared_ptr<const gpu::ShaderModule> m, const char* entry) {
+    auto p = d.computePipeline({std::move(m), entry, std::string("sim.") + entry});
+    if (!p) throw std::runtime_error(std::string("the card made no pipeline of the cloth's kernel ") + entry);
+    return p;
+  };
+  using namespace shaders;
+  return {make(cloth_step(), "clothMove"),   make(cloth_slow(), "clothRebase"), make(cloth_slow(), "clothPins"),     make(cloth_slow(), "clothFeel"),   make(cloth_touch(), "clothBoxes"),
+          make(cloth_touch(), "clothPairs"), make(cloth_touch(), "clothArgs"),  make(cloth_touch(), "clothFind"),    make(cloth_touch(), "clothTouch"), make(cloth_touch(), "clothRemember"),
+          make(cloth_touch(), "clothRecall"), make(cloth_pack(), "clothFar"),   make(cloth_pack(), "clothStore"),    make(cloth_pack(), "clothPack")};
+}
+
+// How a step is cut, which hangs on how the last ones went.
+struct Course {
+  std::uint32_t periods = 1;  // of a step
+  std::uint32_t calls = 0, wait = 4, tried = 0;  // steps that went well with so many; after how many fewer are tried; whether this one tries them
+};
+
+struct Kept {  // a state's head; then what lies in the state's first part, in its order
+  char magic[16];
+  std::uint32_t points, touching;
+  Course course;
+  std::uint32_t at;  // the step
+};
+constexpr char kMagic[16] = "pld.cloth/1";
+
+class ClothSolver final : public Solver {
+ public:
+  ClothSolver(const Fixed& f, gpu::Device& d) : f_(f), d_(d), k_(kernels_on(d)), n_(f.cloth.mesh.points), points_(whole_tiles(n_)), h_(f.cloth.step) {
+    constant_ = d.allocate(d.residentBudget(), f.constant.size(), "a cloth's mesh", {});
+    if (!constant_ || constant_->state() == gpu::RangeState::Refused) throw std::runtime_error("the card has no room for the cloth: " + (constant_ ? constant_->refusal() : std::string()));
+    const auto staged = d.stage(constant_);
+    if (!staged || staged->bytes().size() < f.constant.size()) throw std::runtime_error("the card has no room for the cloth: " + (staged ? staged->refusal() : std::string()));
+    std::memcpy(staged->bytes().data(), f.constant.data(), f.constant.size());
+    if (!staged->commit()) throw std::runtime_error("the cloth could not be brought to the card: " + staged->refusal());
+    fewest_ = std::max(1u, std::uint32_t(std::ceil(h_ / kPeriod)));
+    small_ = fewest_ * std::uint32_t(std::ceil(h_ / fewest_ / f.longest));
+    most_pairs_ = std::max(4096u, f.tiles * 24), most_hits_ = std::max(65536u, n_ * 8);
+    cut(fewest_);
+    // Contact's smallest push: finer than `still`, or what lies would toggle between two of them for ever.
+    quantum_ = float(f.mass * f.gap / (dt_ * dt_) * 2e-9);
+    make_room();
+  }
+  ~ClothSolver() override {
+    card_.reset();
+    constant_->retire();
+  }
+
+  void begin() override {
+    course_ = {fewest_, 0, 4, 0}, at_ = 0;
+    cut(fewest_);
+    std::vector<V3> x(points_, V3{});
+    std::copy(f_.cloth.mesh.start.begin(), f_.cloth.mesh.start.end(), x.begin());
+    clear();
+    card_->write(o_.X, raw(x));
+    ready();
+    card_->finish();
+  }
+
+  bool step(std::span<const std::uint8_t> given, const Stop& stop) override {
+    given_ = given_of(given);
+    if (given_.winds.size() > 4 || given_.holds.size() != f_.cloth.pins.size()) throw std::runtime_error("a cloth's step was given more than four winds, or not a hold for each pin");
+    const Course before = course_;
+    const std::uint32_t flip = flip_, turn = turn_;
+    const auto back = [&] {  // to the state before the step
+      flip_ = flip, turn_ = turn;
+      card_->load(), ready();
+    };
+    // A start under strain comes loose slowly: no further in a period than what is looked for.
+    calm_ = at_ * h_ < f_.cloth.calm - 1e-9 ? float(.4 * (2 * f_.gap) * fewest_ / h_) : 0;
+    card_->save();
+    measures_ = {};
+    for (;; ++measures_.again) {
+      if (measures_.again > 40) throw std::runtime_error("a step of the cloth did not come to an end: its points stray however short the periods are");
+      card_->fill(o_.count + 4, 12, 0), card_->fill(o_.count + 44, 16, 0);
+      if (!periods(stop)) {
+        card_->finish();
+        back(), course_ = before, cut(course_.periods);
+        card_->finish();
+        return false;
+      }
+      push(k_.far, {}, {points_ / 64});
+      const std::array<std::uint32_t, 16> count = counts();
+      const std::uint32_t pairs = count[1], hits = count[2];
+      const bool astray = count[3] != 0 && subs_ > 1;
+      if (count[11]) throw std::runtime_error("the table of the cloth's pairs was too small");
+      measures_.fastest = std::sqrt(std::bit_cast<float>(count[12])), measures_.touching = count[7];
+      if (pairs <= most_pairs_ && hits <= most_hits_ && !astray) {
+        if (count[14] || !(measures_.fastest < kFastest))
+          throw std::runtime_error("the cloth blew up: " + (count[14] ? std::to_string(count[14]) + " of its points are no numbers" : "a point goes " + std::to_string(int(measures_.fastest)) + " m/s"));
+        break;
+      }
+      back();
+      if (astray) cut(2 * course_.periods);
+      if (pairs > most_pairs_ || hits > most_hits_) {  // a list that ran over is made longer, so no pair is ever left out
+        const Bytes state = keep();
+        most_pairs_ = std::max(most_pairs_, pairs + pairs / 2), most_hits_ = std::max(most_hits_, hits + hits / 2);
+        const Course course = course_;
+        make_room(), restore(state), course_ = course, cut(course.periods);
+        card_->save();
+      }
+      card_->fill(o_.F, 16ull * points_, 0), card_->fill(o_.room, 4ull * points_, ~0u);
+    }
+    measures_.shortest = h_ / course_.periods;
+    // Periods stay as short as the last step needed, and are tried longer after four steps that went well, or after twice as
+    // many as the last time if that failed.
+    course_.calls = measures_.again || course_.periods != before.periods ? 0 : course_.calls + 1;
+    if (course_.periods > before.periods && course_.tried) course_.wait = std::min(2 * course_.wait, kMostWait);
+    else if (course_.calls == 1 && course_.tried) course_.wait = 4;
+    course_.tried = 0;
+    if (course_.calls >= course_.wait && course_.periods > fewest_) cut(course_.periods / 2), course_.calls = 0, course_.tried = 1;
+    ++at_;
+    return true;
+  }
+
+  std::vector<Block> samples() override {
+    const std::uint32_t groups = points_ / 64, places = 8 * groups, speeds = places + (3 * n_ + 1) / 2;
+    card_->fill(o_.count + 48, 12, 0);
+    push(k_.far, {}, {groups});
+    Push p;
+    p.b[0] = kResting * kResting;
+    push(k_.store, p, {groups});
+    card_->read(o_.count, 64);
+    Push q;
+    q.sub = kHeadWords + places, q.which = kHeadWords + speeds;
+    push(k_.pack, q, {groups}, false, true);
+    const Bytes back = card_->finish();
+    const auto* words = reinterpret_cast<const std::uint32_t*>(back.data());
+    Block out;
+    if (std::bit_cast<float>(words[13]) <= kResting * kResting) {
+      out.same = true;
+      return {out};
+    }
+    if (words[14]) throw std::runtime_error("the cloth blew up: " + std::to_string(words[14]) + " of its points are no numbers");
+    return {packed(back.data() + 4 * kHeadWords, groups, places, speeds)};
+  }
+
+  Bytes keep() override {
+    // Pairs that rub nothing are found again as they were; the others stand in the order of their names.
+    const std::uint32_t touching = std::min(counts()[7], most_hits_);
+    card_->read(flip_ ? o_.S1 : o_.S0, 24ull * points_);
+    for (const auto& [at, bytes] : lying()) card_->read(at, bytes);
+    card_->read(turn_ ? o_.hits1 : o_.hits0, 28ull * touching);
+    Bytes all = card_->finish();
+    std::uint64_t whole = 24ull * points_;
+    for (const auto& [at, bytes] : lying()) whole += bytes;
+    std::vector<Contact> pairs(touching);
+    if (touching) std::memcpy(pairs.data(), all.data() + whole, 28ull * touching);
+    std::erase_if(pairs, [](const Contact& c) { return c.rub == V3{}; });
+    std::sort(pairs.begin(), pairs.end(), [](const Contact& a, const Contact& b) { return std::tie(a.a, a.b, a.c, a.d) < std::tie(b.a, b.b, b.c, b.d); });
+    all.resize(whole);
+    Kept head{};
+    std::memcpy(head.magic, kMagic, sizeof kMagic);
+    head.points = n_, head.touching = std::uint32_t(pairs.size()), head.course = course_, head.at = at_;
+    Bytes out(sizeof head + all.size() + 28 * pairs.size());
+    std::memcpy(out.data(), &head, sizeof head), std::memcpy(out.data() + sizeof head, all.data(), all.size());
+    if (!pairs.empty()) std::memcpy(out.data() + sizeof head + all.size(), pairs.data(), 28 * pairs.size());
+    return out;
+  }
+
+  void restore(std::span<const std::uint8_t> kept) override {
+    Kept head{};
+    std::uint64_t whole = 24ull * points_;
+    for (const auto& [at, bytes] : lying()) whole += bytes;
+    if (kept.size() < sizeof head) throw std::runtime_error("no state of this cloth");
+    std::memcpy(&head, kept.data(), sizeof head);
+    if (std::memcmp(head.magic, kMagic, sizeof kMagic) != 0 || head.points != n_ || kept.size() != sizeof head + whole + 28ull * head.touching) throw std::runtime_error("no state of this cloth");
+    if (head.touching > most_hits_) most_hits_ = head.touching + head.touching / 2, make_room();
+    course_ = head.course, at_ = head.at;
+    cut(course_.periods);
+    clear();
+    std::span<const std::uint8_t> rest = kept.subspan(sizeof head);
+    const auto take = [&](std::uint64_t at, std::uint64_t bytes) { card_->write(at, rest.first(bytes)), rest = rest.subspan(bytes); };
+    take(o_.S0, 24ull * points_);
+    for (const auto& [at, bytes] : lying()) take(at, bytes);
+    take(o_.hits0, 28ull * head.touching);
+    card_->fill(o_.count + 28, 4, head.touching);
+    ready();
+    card_->finish();
+  }
+
+  Measures measures() const override { return measures_; }
+
+ private:
+  static constexpr std::uint32_t kHeadWords = 16;  // of what comes back with a sample: the counts
+
+  template <class T>
+  static std::span<const std::uint8_t> raw(const std::vector<T>& v) { return {reinterpret_cast<const std::uint8_t*>(v.data()), v.size() * sizeof(T)}; }
+
+  // Beside the points' places in the small steps: what the next step hangs on, and where the last sample was.
+  std::array<std::pair<std::uint64_t, std::uint64_t>, 5> lying() const {
+    return {{{o_.X, 12ull * points_}, {o_.many, 4ull * points_}, {o_.way, 12ull * points_}, {o_.loose, 8ull * points_}, {o_.stored, 12ull * points_}}};
+  }
+
+  // A step in so many periods, of not fewer small steps in all.
+  void cut(std::uint32_t periods) {
+    course_.periods = periods, subs_ = (small_ + periods - 1) / periods, dt_ = float(h_ / periods / subs_);
+  }
+
+  void make_room() {
+    card_.reset();
+    std::uint64_t at = 0;
+    const auto of = [&](std::uint64_t bytes) {
+      const std::uint64_t here = at;
+      at = (at + bytes + 255) / 256 * 256;
+      return here;
+    };
+    const std::uint64_t n = points_;
+    o_.S0 = of(24 * n), o_.S1 = of(24 * n), o_.X = of(12 * n), o_.many = of(4 * n), o_.way = of(12 * n), o_.loose = of(8 * n), o_.stored = of(12 * n), o_.count = of(64);
+    o_.hits0 = of(28ull * most_hits_), o_.hits1 = of(28ull * most_hits_);
+    const std::uint64_t kept = at;
+    table_ = std::bit_ceil(2 * most_hits_);
+    o_.F = of(16 * n), o_.push = of(12 * n), o_.w = of(4 * n), o_.from = of(12 * n), o_.room = of(4 * n), o_.pairs = of(8ull * most_pairs_), o_.table = of(4ull * table_), o_.boxes = of(68ull * f_.tiles);
+    Card::Sizes s;
+    s.state = at, s.kept = kept, s.record = 1536 + 196 * std::max<std::size_t>(f_.cloth.pins.size(), 1);
+    s.back = std::max<std::uint64_t>(4ull * (kHeadWords + 8 * (points_ / 64) + 3 * points_), 24 * n + 12 * n + 4 * n + 12 * n + 8 * n + 12 * n + 28ull * most_hits_);
+    s.at_once = std::clamp(3'600'000u / std::max(n_, 1u), 24u, 160u);
+    card_ = std::make_unique<Card>(d_, s, constant_);
+    card_->record = [this](std::span<std::byte> to, const Card::Places& p) { write_record(to, p); };
+    flip_ = turn_ = 0;
+  }
+
+  void clear() {
+    flip_ = turn_ = 0;
+    card_->fill(o_.S0, 24ull * points_, 0), card_->fill(o_.S1, 24ull * points_, 0), card_->fill(o_.X, 12ull * points_, 0), card_->fill(o_.many, 4ull * points_, 16);
+    card_->fill(o_.way, 12ull * points_, 0), card_->fill(o_.loose, 8ull * points_, 0), card_->fill(o_.stored, 12ull * points_, std::bit_cast<std::uint32_t>(kFar));
+    card_->fill(o_.count, 64, 0), card_->fill(o_.F, 16ull * points_, 0), card_->fill(o_.room, 4ull * points_, ~0u);
+  }
+  // The arguments by which the pairs that there are will be read.
+  void ready() {
+    Push p;
+    p.which = 1;
+    push(k_.args, p, {1}, true);
+  }
+
+  void write_record(std::span<std::byte> to, const Card::Places& p) const {
+    Scene s{};
+    const auto state = [&](std::uint64_t at) { return p.state + at; };
+    const auto fixed = [&](std::uint64_t at) { return p.constant + at; };
+    s.S0 = state(o_.S0), s.S1 = state(o_.S1), s.X = state(o_.X), s.many = state(o_.many), s.way = state(o_.way), s.loose = state(o_.loose), s.hits0 = state(o_.hits0), s.hits1 = state(o_.hits1);
+    s.stored = state(o_.stored), s.count = state(o_.count), s.F = state(o_.F), s.push = state(o_.push), s.w = state(o_.w), s.from = state(o_.from), s.room = state(o_.room);
+    s.pairs = state(o_.pairs), s.table = state(o_.table), s.boxes = state(o_.boxes);
+    s.free = fixed(f_.at.free), s.tiles = fixed(f_.at.tiles), s.rim = fixed(f_.at.rim), s.tri = fixed(f_.at.tri), s.hin = fixed(f_.at.hin), s.off = fixed(f_.at.off), s.gat = fixed(f_.at.gat);
+    s.otri = fixed(f_.at.otri), s.oedge = fixed(f_.at.oedge), s.near = fixed(f_.at.near), s.face = fixed(f_.at.face), s.fold = fixed(f_.at.fold), s.faces = fixed(f_.at.faces);
+    s.fgat = fixed(f_.at.fgat), s.foff = fixed(f_.at.foff), s.pins = fixed(f_.at.pins);
+    s.turns = p.turns, s.out = p.back, s.holds = p.record + sizeof(Scene);
+    s.tableN = table_, s.points = points_, s.cloth = n_, s.tileN = s.clothTiles = f_.tiles, s.maxPairs = most_pairs_, s.maxHits = most_hits_, s.base = points_, s.subs = subs_;
+    s.pinN = given_.holds.empty() ? 0 : f_.pinned, s.windN = std::uint32_t(given_.winds.size());
+    const Fabric& b = f_.cloth.fabric;
+    s.kWarp = float(kSoft * b.stretch_warp), s.kWeft = float(kSoft * b.stretch_weft), s.kShear = float(kSoft * b.shear), s.squeeze = float(kSqueeze), s.damp = float(kDamp * h_ / small_);
+    s.foldDamp = f_.folding > 0 ? float(std::min(b.loss, .4 / (h_ / small_ * f_.folding * f_.folding))) : 0;
+    s.dt = dt_, s.gap = s.slack = float(f_.gap), s.mu = float(b.friction), s.hard = float(kHard), s.soak = float(kSoak);
+    s.airN = float(kAcross), s.airT = float(kAlong), s.quantum = quantum_, s.still = float(kStill), s.calm = calm_, s.gravity = given_.gravity;
+    std::copy(given_.winds.begin(), given_.winds.end(), s.winds);
+    std::memcpy(to.data(), &s, sizeof s);
+    if (!given_.holds.empty()) std::memcpy(to.data() + sizeof s, given_.holds.data(), given_.holds.size() * sizeof(ClothHold));
+  }
+
+  void push(const std::shared_ptr<gpu::Pipeline>& kernel, Push p, Card::Groups groups, bool turns = false, bool back = false) {
+    p.flip = flip_, p.turn = turn_;
+    card_->run(kernel, p, groups, turns, back);
+    if (card_->full()) card_->flush();
+  }
+
+  std::array<std::uint32_t, 16> counts() {
+    card_->read(o_.count, 64);
+    const Bytes back = card_->finish();
+    std::array<std::uint32_t, 16> out{};
+    std::memcpy(out.data(), back.data(), std::min(back.size(), sizeof out));
+    return out;
+  }
+
+  bool periods(const Stop& stop) {
+    const std::uint32_t groups = points_ / 64;
+    for (std::uint32_t j = 0; j < course_.periods; ++j) {
+      if (stop && stop()) return false;
+      Push p;
+      p.a[0] = float(h_), p.a[1] = float(j) / float(course_.periods), p.a[2] = float(j + 1) / float(course_.periods), p.a[3] = dt_ * float(subs_);
+      push(k_.rebase, p, {groups});
+      if (f_.pinned && !given_.holds.empty()) push(k_.pins, p, {(f_.pinned + 63) / 64});
+      push(k_.feel, p, {groups});
+      card_->fill(o_.table, 4ull * table_, 0);
+      turn_ ^= 1;
+      push(k_.remember, p, {1, 1});
+      push(k_.boxes, p, {f_.tiles}), push(k_.pairs, p, {f_.tiles});
+      push(k_.args, p, {1}, true);
+      push(k_.find, p, {1, 0});
+      p.which = 1;
+      push(k_.args, p, {1}, true);
+      push(k_.recall, p, {1, 1});
+      for (std::uint32_t i = 0; i < subs_; ++i) {
+        p.sub = i;
+        push(k_.touch, p, {1, 1}), push(k_.move, p, {f_.tiles});
+        flip_ ^= 1;
+      }
+    }
+    return true;
+  }
+
+  // A file of what the card has packed, with its head.
+  Block packed(const std::uint8_t* body, std::uint32_t groups, std::uint32_t places, std::uint32_t speeds) const {
+    ir::ShapeHead h{};
+    std::memcpy(h.magic, ir::kShapeMagic, sizeof h.magic);
+    h.points = n_, h.places = ir::PlaceForm::Groups, h.speeds = ir::SpeedForm::Groups;
+    const auto next = [](std::uint64_t at) { return (at + 255) / 256 * 256; };
+    const std::uint64_t groups_bytes = 32ull * groups, places_bytes = 6ull * n_, speeds_bytes = 4ull * n_;
+    h.groups_at = 256, h.places_at = next(h.groups_at + groups_bytes), h.speeds_at = next(h.places_at + places_bytes), h.bytes = h.speeds_at + speeds_bytes;
+    Block out;
+    out.bytes.assign(h.bytes, 0);
+    std::memcpy(out.bytes.data() + h.groups_at, body, groups_bytes);
+    std::memcpy(out.bytes.data() + h.places_at, body + 4ull * places, places_bytes);
+    std::memcpy(out.bytes.data() + h.speeds_at, body + 4ull * speeds, speeds_bytes);
+    constexpr float inf = std::numeric_limits<float>::infinity();
+    std::array<float, 3> low{inf, inf, inf}, high{-inf, -inf, -inf}, fast{};
+    for (std::uint32_t v = 0; v < n_; ++v) {
+      const ir::ShapePoint p = ir::shape_point(h, out.bytes.data(), v);
+      for (int k = 0; k < 3; ++k) low[k] = std::min(low[k], p.place[k]), high[k] = std::max(high[k], p.place[k]), fast[k] = std::max(fast[k], std::abs(p.speed[k]));
+    }
+    for (int k = 0; k < 3; ++k) h.low[k] = low[k], h.high[k] = high[k];
+    std::memcpy(out.bytes.data(), &h, sizeof h);
+    out.low = low, out.high = high, out.fastest = fast;
+    return out;
+  }
+
+  const Fixed& f_;
+  gpu::Device& d_;
+  const Kernels k_;
+  const std::uint32_t n_, points_;  // the cloth's points, and those with what fills its last tile
+  const double h_;                  // a step's seconds
+  std::shared_ptr<gpu::ResidentRange> constant_;
+  std::unique_ptr<Card> card_;
+  struct {
+    std::uint64_t S0, S1, X, many, way, loose, stored, count, hits0, hits1, F, push, w, from, room, pairs, table, boxes;
+  } o_{};
+  std::uint32_t fewest_ = 1, small_ = 1;  // periods of a step at least, and small steps in it
+  std::uint32_t most_pairs_ = 0, most_hits_ = 0, table_ = 0;
+  Course course_;
+  std::uint32_t subs_ = 1, flip_ = 0, turn_ = 0, at_ = 0;
+  float dt_ = 0, quantum_ = 0, calm_ = 0;
+  ClothGiven given_;
+  Measures measures_;
+};
+
+// ---- The plan -------------------------------------------------------------------------------------------------------
+
+class ClothPlan final : public Plan {
+ public:
+  ClothPlan(Cloth cloth, std::function<ClothGiven(std::uint32_t)> given) : f_(fixed_of(std::move(cloth))), given_(std::move(given)) {
+    settle = f_.cloth.settle, steps = f_.cloth.steps, a_second = std::uint32_t(std::lround(1 / f_.cloth.step));
+  }
+  ir::Hash start() const override {
+    Bytes all;
+    const auto add = [&](const void* p, std::size_t n) { all.insert(all.end(), static_cast<const std::uint8_t*>(p), static_cast<const std::uint8_t*>(p) + n); };
+    const auto number = [&](double v) { add(&v, sizeof v); };
+    const std::string_view text = kClothText;  // this solver's own, and its kernels as they were compiled for every backend
+    add(text.data(), text.size());
+    for (const auto& m : {shaders::cloth_step(), shaders::cloth_slow(), shaders::cloth_touch(), shaders::cloth_pack()}) {
+      const ir::Hash spirv = ir::blake3(m->spirv), msl = ir::blake3({reinterpret_cast<const std::uint8_t*>(m->msl.data()), m->msl.size()});
+      add(spirv.bytes.data(), 32), add(msl.bytes.data(), 32);
+    }
+    const Fabric& b = f_.cloth.fabric;
+    for (const double v : {b.weight, b.stretch_warp, b.stretch_weft, b.shear, b.bend_warp, b.bend_weft, b.friction, b.loss, f_.cloth.step, f_.cloth.calm, double(f_.cloth.settle)}) number(v);
+    const ClothMesh& m = f_.cloth.mesh;
+    number(m.points), number(double(m.faces.size())), number(double(m.layers.size()));
+    add(m.faces.data(), m.faces.size() * 12), add(m.pattern.data(), m.pattern.size() * 16), add(m.start.data(), m.start.size() * 12), add(m.layers.data(), m.layers.size() * 8);
+    for (const ClothPin& p : f_.cloth.pins) number(double(p.points.size())), add(p.points.data(), p.points.size() * 4), add(p.at.data(), p.at.size() * 12);
+    return ir::blake3(all);
+  }
+  Bytes given(std::uint32_t n) const override { return bytes_of(given_(n)); }
+  std::unique_ptr<Solver> solver(gpu::Device* card) const override {
+    if (!card) throw std::runtime_error("cloth is worked out on a card, and there is none");
+    return std::make_unique<ClothSolver>(f_, *card);
+  }
+
+ private:
+  const Fixed f_;
+  const std::function<ClothGiven(std::uint32_t)> given_;
+};
+
+}  // namespace
+
+std::unique_ptr<Plan> cloth_plan(Cloth cloth, std::function<ClothGiven(std::uint32_t)> given) { return std::make_unique<ClothPlan>(std::move(cloth), std::move(given)); }
+
+}  // namespace palladion::sim

@@ -38,6 +38,7 @@ set(PALLADION_DIRECTORIES
   cpp/render/exprnodes                              # N4 expression nodes (C12)
   cpp/render/rows                                   # the values of tables of rows (C5)
   cpp/render/shapes                                 # meshes whose points are data over time (C5)
+  cpp/sim                                           # solvers and their runs (P3)
   cpp/render/pictures                               # a package's pictures as textures (C12 N6)
   cpp/render/package                                # a package's shaders as nodes (C12 N6)
   cpp/render/materials                              # the materials its shaders give surfaces
