@@ -45,6 +45,7 @@ from .formats.jsonio import canonical_bytes
 from .formats.made import sources
 from .formats.lockfile import lock_dir_for
 from .formats.project import assets_script, project_of_directory
+from .formats.recipes import DEFAULT as RECIPES
 
 # Outcomes of the speech step after which the request is bound in this checkout.
 _BOUND = frozenset({"locked", "adopted"})
@@ -101,7 +102,10 @@ class _Shared:
             raise MaterializerError(PROJECT_MISMATCH, "project-requests.json doesn't say which script declared it, and for which scene")
         # All of each declaration but where it stands in the script: another source, tier or number of takes is paid for, too.
         said = {i: sha256_id(canonical_bytes({k: v for k, v in r.items() if k != "origin"})) for i, r in by_id.items()}
-        other = self.materializer.ledger.declare(self.manifest["project"], self.manifest["scene"], d["script"], d["by"], said)
+        # Newer chains and recipes write the same script's requests otherwise, so only what one version of them wrote is compared.
+        script = sha256_id(canonical_bytes({"script": d["script"], "recipes": {n: s.version for n, s in RECIPES.items()},
+                                            "chains": max((r["asked"]["version"] for r in by_id.values() if "asked" in r), default=0)}))
+        other = self.materializer.ledger.declare(self.manifest["project"], self.manifest["scene"], script, d["by"], said)
         if other:
             rid, who = next(iter(sorted(other.items())))
             raise MaterializerError(PROJECT_MISMATCH, f"{self.manifest['scene']}.py declares {rid} otherwise in scene {d['by']} than "
@@ -118,7 +122,7 @@ class _Shared:
         return {i: h for i, h in speech_requests(self.manifest).items() if i in needed}
 
     def materialize(self, kinds: list[str]) -> Report:
-        needed = self.needed()  # a step is named by its thing alone, so that one which stands costs nothing
+        needed = self.needed()  # a step is named by a thing alone, its own or one made from it, so that one which stands costs nothing
         ids = [r["id"] for r in self.manifest["requests"] if r["id"] in needed and ("for" not in r or r["id"] in self.uses)]
         return self.materializer.materialize(self.manifest, self.lock_dir, ids=ids, kinds=kinds) if ids else Report()
 

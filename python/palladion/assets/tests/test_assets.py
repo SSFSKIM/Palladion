@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import textwrap
 
@@ -48,17 +49,25 @@ def test_a_person_is_a_chain_whose_steps_the_materializer_takes(scene):
     assert kinds == [("people/nurse/picture", "image"), ("people/nurse/mesh", "mesh"), ("people/nurse/skeleton", "skeleton"), ("people/nurse", "made")]
     validate_requests(scene.requests)
     first, last = scene.requests[0], scene.requests[-1]
-    assert "A night nurse of fifty with kind eyes. Full-length" in first["spec"]["prompt"] and first["takes"] == 4
+    assert "A night nurse of fifty with kind eyes. Full-length" in first["spec"]["prompt"] and first["takes"] == 1  # a seed gives the same again
     assert last["form"]["extent"][2] == "1.68" and last["form"]["exact"] == "z" and last["form"]["card"] == "person"
     assert not nurse.bound and "not made yet" in str(nurse)
 
 
-def test_a_stand_in_has_the_size_and_the_parts_that_were_stated(scene):
-    kettle = scene.thing("kettle", "an enamel kettle", width=.24, size=(1, .2, .3), parts=("pot", "lid"), made_of="enamel", places={"hook": (0, 0, .3)})
+def test_as_many_pictures_are_asked_for_as_may_be_tried(scene):
+    takes = [scene.thing(f"jug-{i}", "a jug", height=.3, **more).steps[0].request["takes"] for i, more in enumerate(
+        (dict(), dict(tier="final"), dict(attempt_cap={"draft": 2}), dict(tier="final", attempt_cap={"final": 9}), dict(takes=6)))]
+    assert takes == [4, 3, 2, 4, 6]
+
+
+def test_a_stand_in_has_the_size_and_the_parts_that_were_stated(scene, home):
+    (home / "kettle.glb").write_bytes(boxes_glb([Box("pot", (0, 0, 0), (1, 1, 1)), Box("lid", (0, 0, 1), (1, 1, 2))]))
+    kettle = scene.thing("kettle", mesh=home / "kettle.glb", width=.24, size=(1, .2, .3), parts=("pot", "lid"), made_of="enamel", places={"hook": (0, 0, .3)})
     m = P.Model(kettle)
     assert np.allclose(extent(m), (.24, .2, .3), atol=1e-6)
     assert m["lid"].name == "lid" and m["pot"].name == "pot" and m["hook"].name == "hook"
     assert kettle.form["of"] == "enamel" and not any("of" in p for p in kettle.form["parts"])
+    assert [p.get("moves") for p in kettle.form["parts"]] == [True, True, None] and "moves" not in scene.thing("cup", "a cup", height=.1).form["parts"][0]
     with pytest.raises(TypeError, match=r"P\.Model\(kettle\)"):
         scene.add(kettle)
     with pytest.raises(TypeError, match=r"P\.Model\(kettle\)"):
@@ -108,14 +117,22 @@ def test_what_is_said_is_asked_and_what_the_chain_words_is_not(scene, monkeypatc
     assert asked[0][:2] == asked[2][:2] and asked[0][2] != asked[2][2]  # a new limit buys nothing
 
 
+def test_an_origin_said_by_a_word_is_that_whatever_the_thing_is_called(scene):
+    assert scene.thing("ground", "a clod", height=.2, origin="ground").form["origin"] == "ground"
+    assert scene.thing("hook", "a hook", height=.2, origin="hook").form["origin"] == "part:hook"
+
+
 @pytest.mark.parametrize("more, why", [
     (dict(), "one of height=, width= and depth="),
     (dict(size=(1, 1)), "width, depth and height"),
     (dict(height=0), "a length above 0"),
     (dict(height=1, made_of={"lid": "tin"}), "made_of= names 'lid'"),
-    (dict(height=1, parts=("top",)), "no part is called that"),
+    (dict(height=1, places={"top": (0, 0, 1)}), "no part is called that"),
+    (dict(height=1, parts=("lid",)), "as a thing of its own, or bring a file"),
+    (dict(height=1, tier="final", takes=4), "3 attempts at most"),
+    (dict(height=1, seed=3, takes=2), "the same picture every time"),
     (dict(height=1, near=.5, limits={}), "not both"),
-    (dict(height=1, parts=("lid",), places={"lid": (0, 0, 0)}), "named twice"),
+    (dict(height=1, library="polyhaven/cup", parts=("lid",), places={"lid": (0, 0, 0)}), "named twice"),
     (dict(height=1, body="bird"), "is a creature's"),
     (dict(height=1, width=1), "one of height=, width= and depth="),
     (dict(height=1, origin="hook"), "part:<one of its parts>"),
@@ -139,11 +156,13 @@ def test_a_librarys_piece_is_taken_by_its_name_and_not_mended(scene):
     mesh, chair = scene.requests
     assert mesh["spec"] == {"provider": "library", "model": "polyhaven", "name": "ArmChair_01", "resolution": "2k"}
     assert chair["recipe"]["parameters"]["holes"] == "0"
+    near = P.Scene().thing("chair", library="polyhaven/ArmChair_01", height=1.06, near=.3).steps[0].request
+    assert near["spec"]["resolution"] == "4k" and near["asked"] != mesh["asked"]  # so that renewing the chair fetches the finer one
     with pytest.raises(RequestRefused, match='"polyhaven/<name>"'):
         scene.thing("sofa", library="sofa", height=1)
 
 
-def bound(home, scene_requests, lock, blob):
+def bound(home, scene_requests, lock, blob, kind="asset"):
     """The thing's entry as the materializer writes it."""
     from palladion_materializer.formats.lockfile import validate_entry
     from palladion_materializer.formats.made import made_key
@@ -151,7 +170,7 @@ def bound(home, scene_requests, lock, blob):
 
     r = scene_requests[-1]
     store = BlobStore(home / "blobs")
-    pins = [{"role": "mesh", "kind": "asset", "id": r["inputs"][0]["source"]["id"], "key": blob, "blob": blob}]
+    pins = [{"role": "mesh", "kind": kind, "id": r["inputs"][0]["source"].get("id"), "key": blob, "blob": blob}]
     entry = {"kind": "made", "recipe": r["recipe"], "form": r["form"], "inputs": pins, "key": made_key(r["recipe"], r["form"], pins), "blob": blob,
              "size": store.get(blob).stat().st_size, "media": measure(store.get(blob)), "sheet": None, "asked": r["asked"],
              "approval": {"by": "owner", "at": "2026-12-27T00:00:00Z", "blob": blob},
@@ -176,15 +195,124 @@ def test_what_was_made_takes_its_stand_ins_place_and_keeps_the_size_that_is_stat
     assert np.allclose(extent(P.Model(cup)), (.16, .16, .2), atol=1e-6)
 
 
-def test_the_films_own_assets_reach_the_materializer_with_what_this_scene_shows(home, monkeypatch):
+def test_a_thing_whose_file_is_another_now_says_so(home, scene):
+    store = BlobStore(home / "blobs")
+    one, two = (store.put_bytes(boxes_glb([Box("cup", (-w, -w, 0), (w, w, .1))])) for w in (.04, .05))
+    scene.thing("cup", mesh=one, height=.1)
+    bound(home, scene.requests, home / "ward.lock", one, kind="blob")
+    again = P.Scene()
+    again.lock_dir = home / "ward.lock"
+    with pytest.warns(UserWarning, match="its mesh is another now"):
+        again.thing("cup", mesh=two, height=.1)
+
+
+@pytest.fixture
+def film(home, monkeypatch):
+    """The film's own assets, and a scene `ward.py` that reads them."""
     project = Project()
     monkeypatch.setattr(P, "project", project)
     monkeypatch.setattr(sys.modules["palladion.assets"], "project", project)
+    monkeypatch.setattr("palladion.files.beside", lambda site: home / "ward.py")
+    return project
+
+
+def written(home, scene, script="ward.py"):
+    write_requests(scene, home / script, home / "requests.json")
+    at = home / "project-requests.json"
+    return load_manifest(home / "requests.json"), load_manifest(at) if at.exists() else None
+
+
+def test_a_picture_of_the_films_that_a_scene_only_draws_from_is_declared_to_the_materializer(home, scene, film):
+    cast(home, """P.project.thing("kettle", "an enamel kettle", width=.24)""")
+    scene.thing("cup", "a cup in the style of the kettle", height=.1, references=P.project["kettle/picture"])
+    mine, shared = written(home, scene)
+    assert "uses" not in mine and "kettle/picture" in {r["id"] for r in shared["requests"]}
+
+
+def test_one_scene_of_a_films_script_has_what_it_shows_and_what_its_script_shows(home, scene, film, monkeypatch):
+    from palladion.core import invocation
+
+    (home / "film.py").write_text("")
+    cast(home, """
+        for name in ("lamp", "kettle", "cup"):
+            P.project.thing(name, "a " + name, height=.2)
+    """)
+    monkeypatch.setattr(invocation, "scene_script", lambda: home / "film.py")
+    P.Model(P.project["lamp"])  # above the scenes
+    for name, what in (("ward", "kettle"), ("door", "cup")):
+        monkeypatch.setattr(invocation, "scene_name", name)
+        P.Model(P.project[what])
+        scene.lock_dir = home / f"film.{name}.lock"
+        assert written(home, scene, f"film.{name}.py")[0]["uses"] == sorted(["lamp", what])
+        assert {d.asset_id for d in film.shown()} == {"lamp", what}
+
+
+def test_a_state_of_one_whose_picture_the_film_brought_is_drawn_from_that(home, scene, film):
+    cast(home, """
+        portrait = P.project.image("portrait", "a nurse", model="openai/gpt-image-2.6-flare")
+        P.project.person("nurse", height=1.68, picture=portrait)
+    """)
+    winter = scene.person("nurse-winter", "in a long grey winter coat", based_on=P.project["nurse"])
+    assert winter.steps[0].request["conditioning"] == [{"role": "base", "source": {"kind": "asset", "id": "portrait", "scope": "project"}}]
+
+
+def test_a_picture_of_the_films_that_is_another_now_makes_what_is_drawn_from_it_stale(home, scene, film, monkeypatch):
+    from palladion.generation.generation import _status
+    from palladion_materializer.conditioning import Conditioner
+
+    cast(home, """P.project.thing("kettle", "an enamel kettle", width=.24)""")
+    cup = scene.thing("cup", "a cup", height=.1, references=P.project["kettle/picture"])
+    asked = []
+    monkeypatch.setattr(Conditioner, "input_fresh", lambda self, *a, **k: lambda i, pin: asked.append(self.project_lock.path) or False)
+    entry = {"kind": "image", "approval": {"by": "owner"}, "request_hash": "", "asked": cup.steps[0].request["asked"], "tier": "final",
+             "conditioning": [{"role": "reference"}]}
+    monkeypatch.setattr("palladion_materializer.formats.status.honour_entry", lambda *a, **k: None)
+    assert _status(cup.steps[0].request, entry, home / "ward.lock", None).status == "STALE_CONDITIONING"
+    assert asked == [home / "cast.lock"]
+
+
+def test_a_lock_of_another_film_is_refused(home, film):
+    cast(home, """P.project.thing("kettle", "an enamel kettle", width=.24)""")
+    LockDirectory.create(home / "cast.lock", "another", "cast")
+    with pytest.raises(Exception, match="another/cast"):
+        P.project["kettle"]
+
+
+def test_an_entry_of_the_films_that_cannot_be_read_stops_the_scene_that_shows_it(home, scene, film):
+    cast(home, """
+        P.project.thing("kettle", "an enamel kettle", width=.24)
+        P.project.thing("cup", "a cup", width=.1)
+    """)
+    held = LockDirectory.create(home / "cast.lock", "film", "cast")
+    held.asset_path("kettle").parent.mkdir(exist_ok=True)
+    held.asset_path("kettle").write_text("{}")
+    P.project["kettle"]
+    scene.add(P.Model(P.project["cup"]))
+    scene.to_wire()
+    scene.add(P.Model(P.project["kettle"]))
+    with pytest.raises(ValueError, match="invalid: kettle"):
+        scene.to_wire()
+
+
+def test_what_is_declared_is_what_the_script_says_now_whatever_python_kept_of_it(home, film):
+    from importlib.util import cache_from_source, spec_from_file_location
+
+    script, when = home / "cast.py", 1_700_000_000
+    for width in (".24", ".36"):  # as long, in the same second: Python takes the bytecode of the first for the second's
+        cast(home, f"""P.project.thing("kettle", "an enamel kettle", width={width})""")
+        os.utime(script, (when, when))
+        if width == ".24":
+            spec = spec_from_file_location("cast", script)
+            spec.loader.get_code("cast")
+            assert os.path.exists(cache_from_source(str(script)))
+    assert P.project["kettle"].size[0] == .36
+
+
+def test_the_films_own_assets_reach_the_materializer_with_what_this_scene_shows(home, film):
     cast(home, """
         P.project.person("nurse", "a night nurse", height=1.68)
         P.project.thing("kettle", "an enamel kettle", width=.24)
     """)
-    monkeypatch.setattr("palladion.files.beside", lambda site: home / "ward.py")
     s = P.Scene()
     s.lock_dir = home / "ward.lock"
     s.add(P.Model(P.project["kettle"]))
@@ -192,7 +320,6 @@ def test_the_films_own_assets_reach_the_materializer_with_what_this_scene_shows(
     assert cup.steps[0].request["conditioning"][0]["source"] == {"kind": "asset", "id": "kettle/picture", "scope": "project"}
     with pytest.raises(KeyError, match="kettle"):
         P.project["kettel"]
-    write_requests(s, home / "ward.py", home / "requests.json")
-    mine, shared = load_manifest(home / "requests.json"), load_manifest(home / "project-requests.json")
+    mine, shared = written(home, s)
     assert mine["uses"] == ["kettle"] and shared["scene"] == "cast" and shared["declared"]["by"] == "ward"
     assert {"nurse", "kettle", "kettle/mesh"} <= {r["id"] for r in shared["requests"]}

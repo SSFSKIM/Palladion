@@ -72,6 +72,8 @@ common["form"] = {
         "parts": {"type": "array", "items": {
             "type": "object", "additionalProperties": False, "required": ["name"],
             "properties": {"name": {"type": "string", "pattern": r"^[^/#\x00-\x1f]+(?![\s\S])"}, "of": LINE,
+                           "moves": {"const": True, "description": "A part that the author named, to be moved by itself: a node of the file. "
+                                                                   "A row without it, and without a box, is the whole."},
                            "box": {"type": "array", "minItems": 2, "maxItems": 2, "items": TRIPLE}}}},
         "limits": {"type": "object", "additionalProperties": False, "required": list(form.LIMITS),
                    "properties": {k: {"type": "integer", "minimum": 1} for k in form.LIMITS}}}}

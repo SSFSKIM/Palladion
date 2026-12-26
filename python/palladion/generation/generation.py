@@ -288,17 +288,22 @@ def _validator_drop(request: dict, where: str, message: str) -> str | None:
 
 def _status(request: dict, entry, lock_dir, store):
     """C6's binding status, its conditioning inputs checked as C6's driver checks them
-    (`Conditioner.input_fresh`) for the blob and asset sources this verb takes: a changed
-    reference is STALE_CONDITIONING. An input that cannot be read yet (an asset not bound,
+    (`Conditioner.input_fresh`) for the blob and asset sources this verb takes, the project's
+    own in the project's lock: a changed reference is STALE_CONDITIONING. An input that cannot be read yet (an asset not bound,
     a blob not in the store), or a changed image whose pixels cannot be compared here, leaves
     the status unchecked, as the driver leaves an input it cannot read."""
     from palladion_materializer.codes import MaterializerError
     from palladion_materializer.conditioning import Conditioner, ConditioningUnavailable
     from palladion_materializer.formats import LockDirectory, binding_status
+    from palladion_materializer.formats.lockfile import lock_dir_for
+    from palladion_materializer.formats.made import sources
+    from palladion_materializer.formats.project import assets_script, project_of_directory
 
-    if entry is None or not request.get("conditioning"):
+    inputs = sources(request)
+    if entry is None or not inputs:
         return binding_status(request, entry, store)
-    inner = Conditioner(store).input_fresh(request, LockDirectory(lock_dir), remember=False)
+    conditioner = Conditioner(store)
+    inner = conditioner.input_fresh(request, LockDirectory(lock_dir), remember=False)
 
     def fresh(i, pin) -> bool:
         try:
@@ -306,6 +311,8 @@ def _status(request: dict, entry, lock_dir, store):
         except ImportError:  # a changed reference image, whose pixels need the materializer's image
             raise ConditioningUnavailable("no image comparison here") from None  # libraries: unchecked
     try:
+        if any("scope" in i["source"] for i in inputs) and (own := assets_script(project_of_directory(Path(lock_dir).parent).root)):
+            conditioner.project_lock = LockDirectory(lock_dir_for(own))
         return binding_status(request, entry, store, input_fresh=fresh)
     except (ConditioningUnavailable, MaterializerError):
         return binding_status(request, entry, store)
