@@ -44,6 +44,7 @@ std::array<double, 4> turned(double x, double y) {
   const double a = std::sin(x / 2), b = std::cos(x / 2), c = std::sin(y / 2), d = std::cos(y / 2);
   return {d * a, c * b, -c * a, d * b};
 }
+double linear(double e) { return e <= .04045 ? e / 12.92 : std::pow((e + .055) / 1.055, 2.4); }
 struct Room : eval::test::Package {
   enum Sheet { Card, Mesh, None };
   std::shared_ptr<const scene::OpenedScene> open(const Shot& s, Sheet sheet) {
@@ -64,11 +65,12 @@ struct Room : eval::test::Package {
       const U n = path(0, eval::test::unit_square(), S::FillRule::NonZero, S::Embedding::PlanarInWorld);
       pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
       base(n, P::FillColor, constant({s.colour[0], s.colour[1], s.colour[2]})), base(n, P::StrokeOpacity, constant({0}));
-      if (s.opacity < 1) base(n, P::FillOpacity, constant({s.opacity}));
+      base(n, P::FillOpacity, constant({s.opacity}));
       base(n, P::Rotation, constant({q[0], q[1], q[2], q[3]})), base(n, P::Scale, constant({4, 2.5, 1}));
     } else if (sheet == Mesh) {
       const U n = solid({-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0}, {0, 1, 2, 0, 2, 3}, false);
-      base(n, P::BaseColor, constant({s.colour[0], s.colour[1], s.colour[2]})), base(n, P::Roughness, constant({1})), base(n, P::Metalness, constant({0}));
+      base(n, P::BaseColor, constant({linear(s.colour[0]), linear(s.colour[1]), linear(s.colour[2])}));
+      base(n, P::Roughness, constant({1})), base(n, P::Metalness, constant({0})), base(n, P::Specular, constant({0}));  // a card's light is diffuse alone
       if (s.opacity < 1) base(n, P::Opacity, constant({s.opacity}));
       base(n, P::Rotation, constant({q[0], q[1], q[2], q[3]})), base(n, P::Scale, constant({4, 2.5, 1}));
     }
@@ -179,7 +181,9 @@ TEST_F(Sheets, WithoutShadowsShowWhatTheirPathsDo) {
     for (const double opacity : {1., .4}) {
       s.turn = turn, s.opacity = opacity;
       const std::string name = "plain-" + std::to_string(int(turn * 10)) + "-" + std::to_string(int(opacity * 10));
-      const Apart off = apart(draw(s, Room::Card, true, name), draw(s, Room::Card, false, name + "-paths"));
+      const auto card = draw(s, Room::Card, true, name);
+      const Apart off = apart(card, draw(s, Room::Card, false, name + "-paths"));
+      EXPECT_GT(apart(card, draw(s, Room::None, true, name + "-none")).past, .2) << name << ": there is no card";
       std::printf("[sheets] %s: %d codes at most, %.3f in the mean\n", name.c_str(), off.most, off.mean);
       EXPECT_LE(off.mean, .05) << name;
       EXPECT_LE(off.past, .0005) << name;
