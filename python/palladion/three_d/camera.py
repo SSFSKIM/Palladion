@@ -32,6 +32,8 @@ from palladion.plot.camera import CameraFrame
 from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 from palladion.timeline.animation import Animation, Change
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.rate import smooth, smootherstep
 from palladion.turns import as_turn
 
 from . import finish
@@ -386,7 +388,8 @@ class Camera(FrameCamera, Mobject):
         How much light the whole picture gets, in stops: 1 is twice the light, -1 half of it, and
         `scene.camera.animate.set(exposure=-12)` is a fade to black. What is fixed to the frame, as a caption, stays as it is.
         A run with `--at 4 --measure-exposure=clock` prints the exposure that brings `clock` to a middle grey. While none
-        is stated, `--at` says so of a lit frame more than two stops from one; stating 0 ends that.""")
+        is stated, `--at` says so of a lit frame more than two stops from one; stating 0 ends that.
+        `P.measured_exposure(clock)` is that number, measured by each run while the scene is built.""")
     finish = property(lambda self: self._finish.name, lambda self, v: self.set(finish=v), doc="""
         All of these words at once, by a name: "film" is a soft glow, a little more contrast
         and colour, darker corners and grain, for a lit 3D scene. A word said with it or after it goes by what it says. None: no finish.""")
@@ -827,7 +830,8 @@ class Camera(FrameCamera, Mobject):
         what is stated, so that the camera swings round. What is said by what the camera has, `set(at=camera.at + (0, 0, 3))`, is
         that as it is when the animation starts. `scene.camera.animate(run_time=4)` gives the timing, or
         `scene.camera.animate(picture_speed=.25)`: as long as it takes for the picture to go no faster than a quarter of the
-        frame's width a second."""
+        frame's width a second. With neither, a move takes 2 seconds for each time that the picture grows or shrinks e-fold, or a
+        second for each 20 degrees that it turns, whichever is longer; from 1 to 6 seconds."""
         return CameraMove(self)
 
     # -- the scene it is handed over with --------------------------------------------------------
@@ -872,7 +876,8 @@ class Camera(FrameCamera, Mobject):
 
     def _reach_out(self) -> None:
         """What is drawn is no nearer than `near` and no farther than `far`. Where none of them is said, nothing is too far, and
-        the near end leaves room for how near the camera comes, as far as the script tells."""
+        the near end leaves room for how near the camera comes to what it looks at, as far as the script tells; and to any
+        solid else that it passes and would cut, unless it goes through one, which it is to cut (`nearest.nearest`)."""
         node, far = self.node, self._values["distance"]
         if node.near != 0.1 or self._ends:
             return
@@ -890,6 +895,59 @@ class Camera(FrameCamera, Mobject):
             node.near = 0.1 * min(known) / _NEAR_BY
         if 4.0 * max(known, default=20) > CameraNode.UNENDING:
             node.far = 4.0 * max(known)
+        if ways := self._whole_way(moves):
+            from .nearest import nearest, solids
+
+            # What is so near aside in the picture is nearer ahead: 0.4 of it in the corner of a wide one.
+            least = nearest(ways, solids(self._scene.core.root, self._animated()), node.near / 0.4)
+            node.near = min(node.near, least / _NEAR_BY if least < math.inf else node.near)
+
+    def _whole_way(self, moves) -> list:
+        """The ways it goes, one of each of `moves` (`nearest.Way`). None at all where the script doesn't tell: where it follows what
+        is known only as the film plays, or the time, and where moves overlap."""
+        from .nearest import Way
+
+        pose = [*self._turning(), self._values["distance"], self._values["fov"], *self._target]
+        moves, order = _as_they_start([m for m in moves if any(map(m._moves, pose))], self._scene) if moves else ([], None)
+        if order is not None:
+            return []
+        moved, at = self._animated(), ValueTracker(0.0)
+
+        def way(s: Pose, shares) -> Way | None:
+            def places(at_shares):
+                return L.over_time(s.stands, None, moved, self._box_at_rest, {id(at.node): at_shares})
+            return None if places(shares) is None else Way(places, shares)
+
+        s = self._pose(self._stated_base)
+        ways = [way(s, np.zeros(1))]
+        for m in moves:
+            course = Course(self, s, [m], None)
+            on_way, s = course._step(s, m, at.value), course.settled()
+            goes = np.array([float(m.rate_func(p)) for p in np.linspace(0, 1, 129).tolist()] if m.run_time else [m.rate_func(1.0)], float)
+            low, high = goes.min(), goes.max()
+            most = np.abs(np.diff(goes, 2)).max(initial=0.0)  # it may turn back between two of them, that much farther out
+            low, high = low - most * (low not in goes[[0, -1]]), high + most * (high not in goes[[0, -1]])
+            knots = np.linspace(low, high, 65) if m._way is None else np.linspace(0, 1, len(m._evened[1]))
+            ways += way(on_way, np.unique(np.clip([low, *knots, high], low, high))), way(s, np.zeros(1))
+        return [] if None in ways else ways
+
+    def _box_at_rest(self, read) -> float:
+        """What a read of a thing's box gives where the thing stands still for the whole film."""
+        from palladion.mobject.membership import reachable
+        from palladion.mobject.plain_reads import _base_box, _NotNumbers
+
+        moved, n = self._animated(), read.node
+        thing = next((h for h in reachable(list(self._scene._handles)) if h.node is n), None)
+        if thing is None or any(h.node is not None and id(h.node) in moved for h in reachable([thing])):
+            raise LookupError
+        while n is not None:
+            if id(n) in moved:
+                raise LookupError
+            n = n.parent
+        try:
+            return _base_box(thing, read.channel, read.component)
+        except _NotNumbers as e:
+            raise LookupError from e
 
     def _begin_beside(self, scene, layers: bool) -> None:
         """The same of one that views see `scene` through, for whose own picture nothing is said by it."""
@@ -987,6 +1045,18 @@ class Camera(FrameCamera, Mobject):
     def _animated(self) -> set:
         """The nodes that animations of the scene move, by their ids."""
         return {id(h.node) for it in self._scene._timeline_items() for h in getattr(it, "mobjects", ()) if h.node is not None}
+
+    def _box_now(self, read) -> float:
+        """What a read of a thing's box gives as the script has it at this point: where it stands as the next play starts."""
+        from palladion.mobject.membership import reachable
+
+        thing = next((h for h in reachable(list(self._scene._handles)) if h.node is read.node), None)
+        if thing is None:
+            raise LookupError
+        try:
+            return float(thing.get_bounding_box()[0 if read.component < 3 else 2][read.component % 3])
+        except (TypeError, ValueError, NotImplementedError, DiagnosticError) as e:  # it follows a value, or has no one place
+            raise LookupError from e
 
     def _times(self) -> np.ndarray:
         """The moments of the film's frames, up to some while after it can be over."""
@@ -1358,6 +1428,11 @@ class CameraMove(Animation):
         super().__init__(*view._target, *view._values.values(), **timing)
         self._view, self._ends, self._by = view, {}, None
         self._pace = None if picture_speed is None else float(speed)
+        # What nobody stated, nor made every animation's (`Animation.set_default`): how long it takes, then by how far it goes
+        # (`pace.natural`), and its ease.
+        said = {*timing, *getattr(Animation.__dict__["__init__"], "keywords", ())}
+        self._unsaid = "run_time" not in said and picture_speed is None and self._length == ("fixed", 1.0)
+        self._own_ease = "rate_func" not in said and self._rate_func is smooth
         self._way = self._evened = None  # what it goes along, in place of straight to `_to_place`; and that evenly for the eye
         # The place it goes to, the turn, and the azimuth that says which way is up straight above (`Camera._placing`).
         self._to_place = self._to_turn = self._to_home = None
@@ -1373,11 +1448,27 @@ class CameraMove(Animation):
 
     @property
     def length(self):
-        return self._length if self._pace is None else ("fixed", self._takes())
+        by_itself = self._pace is not None or self._unsaid and self._until is None and self._view._scene is not None and self._turns_or_goes()
+        return ("fixed", self._takes()) if by_itself else self._length
 
     @length.setter
     def length(self, value) -> None:
-        self._length, self._pace = value, None
+        self._length, self._pace, self._unsaid = value, None, False
+
+    @property
+    def rate_func(self):
+        """The camera's own ease, Manim's for what is done to the picture alone; or the one that is stated."""
+        return smootherstep if self._own_ease and self._turns_or_goes() else self._rate_func
+
+    @rate_func.setter
+    def rate_func(self, value) -> None:
+        self._rate_func, self._own_ease = value, False
+
+    def _turns_or_goes(self) -> bool:
+        """Whether it moves the camera, and not the lens or the picture alone."""
+        view = self._view
+        return bool(self._by or self._to_place or self._to_turn or self._to_up) or any(
+            t in self._ends for t in (*view._target, *view._values.values()))
 
     def _copy_tree(self, made: dict):
         new = super()._copy_tree(made)
@@ -1398,6 +1489,9 @@ class CameraMove(Animation):
         if self._found is not None and self._found[0] == by:
             self._found = by, placed, self._found[2]
             return self._found[2]
+        if self._found is not None and placed and self._unsaid:  # in a group, which has counted with it
+            self._found = by, placed, self._found[2]
+            return self._found[2]
         if self._found is not None and placed:
             _refuse("camera.animate(picture_speed=...) after another move of the camera in one play: how long it takes goes by where that "
                     "leaves the camera. Play them one after the other, or state its run_time", self.site)
@@ -1412,7 +1506,7 @@ class CameraMove(Animation):
         return self._found[2]
 
     def _timed(self, before: list, starts: float) -> float:
-        view, fine = self._view, np.linspace(0, 1, 241)
+        view, fine = self._view, np.linspace(0, 1, 49 if self._unsaid else 241)
         course = Course(view, view._pose(view._levelled_base), before, None)
         s, of = course.settled(), []
         for p in fine.tolist():
@@ -1420,7 +1514,9 @@ class CameraMove(Animation):
             axes, aside = _axes(n.azimuth, n.elevation, add(n.roll, n.lean)), n.aside
             back, right, up = axes if aside is None else L.turned_aside(axes, aside)
             of += [*n.stands, *n.target, n.fov, *right, *up, *back]
-        found = L.over_time(of, np.array([starts]), view._animated())
+        found = L.over_time(of, np.array([starts]), view._animated(), view._box_now if self._unsaid else None)
+        if found is None and self._unsaid:
+            return 1.0
         if found is None:
             _refuse("camera.animate(picture_speed=...): where this goes from or to is known only as the film plays, and so is how long it "
                     "takes. State its run_time", self.site)
@@ -1428,6 +1524,8 @@ class CameraMove(Animation):
         turned = self._to_turn is not None or self._to_up is not None or any(
             view._values[n] in self._ends for n in ("roll", "seen_x") if n in view._values)
         turns = found[:, 7:].reshape(-1, 3, 3).transpose(0, 2, 1) if turned else None
+        if self._unsaid:
+            return P.natural(found[:, :3], found[:, 3:6], found[:, 6], turns)
         wide, high = view._scene.core.frame_size
         took = P.lasts(self._pace, fine, found[:, :3], found[:, 3:6], found[:, 6], turns, float(wide) / float(high))
         if took is None:
