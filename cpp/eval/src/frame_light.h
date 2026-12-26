@@ -108,6 +108,8 @@ struct FrameReach {
   }
   /// Whether it has to be told anything.
   bool asks() const { return apart_; }
+  /// The lamps that light a node which is neither draw nor card.
+  std::uint64_t lights(std::uint32_t node) const { return sorts_[reach_.sort[node]].lights; }
   void add(std::uint32_t node, bool lit, bool casts) {
     ir::DrawLamps r = sorts_[reach_.sort[node]];
     if (!lit) r.lights = all_;
@@ -152,7 +154,10 @@ class LightSteps {
     }
     if (!e.sent || all) return;  // what surfaces send on is among all the light that is followed
     for (const SentLight::Light& l : e.sent->lights)
-      if (l.of == SentLight::Of::Lamp) from_.push_back(std::size_t(std::ranges::find(lamps_, l.node, &Lamp::node) - lamps_.begin()));
+      if (l.of == SentLight::Of::Lamp) {
+        const auto at = std::ranges::find(lamps_, l.node, &Lamp::node);
+        from_.push_back(at == lamps_.end() ? kNoLight : std::size_t(at - lamps_.begin()));  // none: a view leaves it out
+      }
       else if (l.of == SentLight::Of::Shine) from_.push_back(lamps_.size() + 5 + shines_.size()), shines_.push_back(l.node);
       else from_.push_back(lamps_.size() + std::size_t(l.of) - 1);
     shining_.resize(shines_.size());
@@ -325,7 +330,7 @@ class LightSteps {
     const auto [one, next, share] = s.between(e_.grid, time);
     std::array<std::array<std::array<double, SentLight::kNumbers>, 3>, ir::kMostSentPlaces> sum{};
     for (std::size_t l = 0; l < lights; ++l)
-      for (std::size_t c = 0; c < 3; ++c) {
+      for (std::size_t c = 0; from_[l] != kNoLight && c < 3; ++c) {
         const bool shines = s.lights[l].of == SentLight::Of::Glow || s.lights[l].of == SentLight::Of::Shine;  // whatever fill there is
         const double much = given[from_[l]][c] * (shines ? 1 : scale);
         if (much == 0) continue;
@@ -354,6 +359,7 @@ class LightSteps {
   bool sky_sends_ = false;  // a sky or an environment, whose light things keep off and send on
   std::vector<std::uint32_t> shines_;             // the surfaces that change how they shine
   std::vector<std::array<double, 3>> shining_;    // and how each does in the frame
+  static constexpr std::size_t kNoLight = ~std::size_t(0);
   std::vector<std::size_t> from_;  // of each measured light, which of a step's lights it is of
   std::array<double, 3> origin_{};
   bool parted_ = false;     // one has factors of its own for the matte and the mirrored part

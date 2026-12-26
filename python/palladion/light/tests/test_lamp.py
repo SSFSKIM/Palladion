@@ -584,7 +584,7 @@ def test_a_panel_has_a_place_in_the_world_and_no_distance() -> None:
 
 # -- the scene's light -----------------------------------------------------------------------------------------------------
 def test_it_takes_the_place_of_the_default_lamps(film) -> None:
-    assert len(film(scene_of(P.Box())).lights()) == 3
+    assert len(film(scene_of(P.Box())).lights()) == 2
     f = film(scene_of(P.Box(), P.Lamp(direction=(0, 0, 1))))
     assert len(f.lights()) == 1 and len(f.lights(0, FILL)) == 1
     s = P.Scene(fps=4, fill_light=0)
