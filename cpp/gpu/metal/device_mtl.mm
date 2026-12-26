@@ -1070,6 +1070,7 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
     F.encoderInterop = kInteropVideoToolbox;
     F.timestamps = freq != 0;
     F.limits.maxSlotBytes = device.maxBufferLength;
+    F.limits.textureBorder = opt.textureBorder.value_or(0);  // none known: textures share one heap whatever a test asks
     // Metal has no query for it: Apple's feature set tables give 16384 px for Apple7 to Apple9 (cpp/rhi's reading).
     F.limits.maxTextureExtent = 16384;
     for (auto& d : F.limits.maxDispatch) d = kMetalMaxDispatch;  // device_class.h: none tighter confirmed

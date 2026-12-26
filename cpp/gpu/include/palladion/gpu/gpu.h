@@ -220,6 +220,9 @@ struct DeviceOptions {
     // own (timing it orders its queue), and Metal reads no interval. Tests and tools that read the interval turn it on;
     // a rate is measured with it off (the plan's residue 37).
     bool submissionTiming = false;
+    // DeviceLimits::textureBorder as a test gives it, a power of two of at least 64 KiB, or 0 for none, in place of the
+    // device's own. A small one lets a device with little memory show what a large frame meets.
+    std::optional<uint64_t> textureBorder;
     // Vulkan: how many timestamps one command list may write; those past it are not written. More only for a program that
     // times every dispatch of a frame, which may have hundreds.
     uint32_t timestampsPerList = 64;
@@ -630,7 +633,7 @@ public:
     // limit it changes only as the system's budget is read: as the device opens, at each reclaim step, and once a second
     // while it is lowered. A rise is a marked change, which calls the admissions that wait under the frame budget; a fall
     // calls nobody (Reclaimed::frameBound tells it to who reclaims). It is an estimate's, not a limit: it counts the
-    // memory of the GPU's own heap alone, and a frame larger than it is admitted once no other frame holds any.
+    // memory of the GPU's own heap alone, and a frame larger than it is admitted once none but its asker's hold any.
     virtual uint64_t bound() const { return limit(); }
     virtual uint64_t used() const = 0;
     // Changes the limit, under the device's lock, from any thread (an owner's call). Raising it is a real return: every
@@ -985,8 +988,8 @@ struct SurfaceAnswer {
 // The bound, a share's or what is left (Budget::bound), counts that heap's memory alone, on a discrete GPU neither
 // staging nor readback memory. While it is lowered the device's reclaim thread reads the budget once a second; on a device
 // without one, each Device::reclaim its owner calls does. The bound is an
-// estimate's, so it refuses nothing for good: a frame larger than it waits until no other frame has memory of that
-// heap, and an admitted frame's growth goes by the limit. The budget's rise is a marked change (below).
+// estimate's, so it refuses nothing for good: a frame larger than it, alone or with those its asker holds for the same
+// work (Reservation::beside), waits until no other frame has memory of that heap, and an admitted frame's growth goes by the limit. The budget's rise is a marked change (below).
 // Refusals (the fourth form; Refusal, RoomTicket). Every refusing entry answers with a Refusal, returned with the
 // refusal: None, Wait with a ticket, OwnEvent naming the caller's own event, or Never. An attempt meets its obstacles
 // in its entry's order and the first one met names its ticket, which is called by that obstacle's events alone:
@@ -1133,6 +1136,8 @@ struct SurfaceAnswer {
 enum class FrameKind : uint8_t { Scratch, Stream, Readback, Textures };
 constexpr size_t kFrameKinds = 4;
 
+class Frame;
+
 struct Reservation {
     uint64_t scratch = 0, stream = 0, readback = 0, textures = 0;
     std::vector<std::shared_ptr<Surface>> surfaces;  // the surfaces the frame ends in
@@ -1150,6 +1155,10 @@ struct Reservation {
     bool noLoan = false;
     // A retry of a refused admission presents its refusal's lineage (Admission::refused.lineage()); empty: an arrival.
     Lineage retryOf = {};
+    // The frames that its asker holds for the same work: a picture made of several. Where the system leaves new frames less than
+    // the limit, one that is larger waits until no other frame has memory (Room, "The system's budget"), and these are no
+    // others: they come back only once this one is admitted. Read during the call alone; empty: every frame is another's.
+    std::vector<std::shared_ptr<Frame>> beside = {};
     uint64_t total() const { return scratch + stream + readback + textures; }
 };
 
@@ -2251,6 +2260,8 @@ public:
     virtual uint64_t stagingCharge(uint64_t bytes) const = 0;
     // needOf for this device: a texture as the backend places it (its size and alignment there, which needOf, knowing
     // no device, counts as the texture's bytes), never less than its bytes: need(g) >= needOf(g, class) part by part.
+    // Where the device has a border no texture lies across (DeviceLimits::textureBorder), the textures' part also holds
+    // what record's placement of them leaves free before each, so a frame admitted for it needs no growth for them.
     // A multisampled texture the facts deny (msaaRefusal) is counted at its bytes without asking the driver, and that
     // figure is no promise it can be made: a recording that binds it is refused by name.
     virtual Reservation need(const PassGraph&) = 0;
