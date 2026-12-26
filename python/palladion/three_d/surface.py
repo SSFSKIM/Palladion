@@ -85,6 +85,8 @@ class ParametricSurface(SurfaceHandle):
     `coat=`, `coat_roughness=`, `coat_normal=`, `anisotropy=`, `anisotropy_turn=`, `sheen=` and `sheen_roughness=`, a varnish over it,
     a gloss drawn out one way and the soft rim of cloth, are the properties of these names (`SurfaceHandle`).
     `material=` is a `ShaderMaterial`, which gives all of its look.
+    Light and reflections follow the formula itself, finer than its triangles. One that is very long, as a sum of more than
+    about 190 waves is, takes them from its triangles' corners: a finer `resolution=` makes up for it.
     Both sides are drawn unless `double_sided=False`. `casts_shadows=False`: it keeps no light out."""
 
     def __init__(self, fn, *, u_range=(0, 1), v_range=(0, 1), resolution=32, color=None, color_by=None, palette=None,
