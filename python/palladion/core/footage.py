@@ -9,18 +9,20 @@ import numpy as np
 
 from palladion.ir import schema_fb as fb
 
-from .nodes import Camera, Group, Node, Prop, Tracker
+from .nodes import Camera, Group, Light, Node, Prop, Tracker
 
 
 @dataclasses.dataclass(eq=False)
 class View:
-    """What a camera sees (package.fbs View), by its nodes. `only`, where it is not None, and `but`: each with all under it."""
+    """What a camera sees (package.fbs View), by its nodes. `only`, where it is not None, and `but`: each with all under it.
+    `lamps`: with `only`, the scene's lamps and skies too, those that it has where it states none among them."""
 
     camera: Camera | None = None
     frame: Group | None = None
     size: tuple[float, float] | None = None
     only: tuple[Node, ...] | None = None
     but: tuple[Node, ...] = ()
+    lamps: bool = False
 
 
 class Footage(Tracker):
@@ -73,6 +75,8 @@ def _view(emitter, n: Footage) -> int:
         only, but = (0 if v.only is None else nodes(v.only)), nodes(v.but)
         if v.only is not None and not only:
             raise ValueError(f"{n.label or 'a view'}: nothing of what it is to show is on the scene")
+        if only and v.lamps:
+            only = nodes((*v.only, *(x for x in emitter.nodes if isinstance(x, Light))))
         if only or but:
             fb.ThingsStart(b)
             if only:

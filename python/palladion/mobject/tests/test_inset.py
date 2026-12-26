@@ -162,3 +162,21 @@ def test_what_cannot_be_is_refused():
     s.wait(1)
     with pytest.raises(DiagnosticError, match="a camera of its own"):
         s.to_wire()
+
+
+def test_what_lights_the_things_that_only_names(pld_ir):
+    from palladion.core import Light
+
+    lights = lambda comp, v: [i for i in (v.Sees().Only(k) for k in range(v.Sees().OnlyLength())) if comp.Nodes(i).KindType() == fb.NodeKind.Light]  # noqa: E731
+    lamp = lambda x: P.Mobject(Light(kind="directional", key=x))  # noqa: E731
+    for own in (False, True):  # the lamps of a scene that states none, and its own
+        s = P.Scene(fps=60)
+        ball, box, sun, moon = P.Sphere(), P.Box(1, 1, 1), lamp("sun"), lamp("moon")
+        s.add(ball, box, *((sun, moon) if own else ()), P.View(only=ball, width=3), P.View(only=[ball, sun] if own else ball, width=3))
+        s.wait(1)
+        comp = composition(s)
+        (_, a), (_, b) = views(comp)
+        there = [i for i in range(comp.NodesLength()) if comp.Nodes(i).KindType() == fb.NodeKind.Light]
+        assert lights(comp, a) == there and len(there) == (2 if own else len(there)) and there
+        assert len(lights(comp, b)) == (1 if own else len(there))
+        Evaluated(pld_ir.exe, s, pld_ir.tmp)

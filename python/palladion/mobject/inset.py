@@ -12,7 +12,7 @@ import math
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Footage, Group, ImagePaint, Node, Tracker
+from palladion.core import Footage, Group, ImagePaint, Light, Node, Tracker
 from palladion.core.footage import View as Seen
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
@@ -74,9 +74,9 @@ class View(_Plays):
 
     An object given first says where to look: the view shows what lies in its box, and follows it. One that was never added is not
     drawn and marks the place all the same. An outline without a fill, as this rectangle, is a window: it isn't in the picture itself,
-    and the view has its shape, so a `P.Circle` makes a round magnifier. `only=` shows some objects and nothing else, `exclude=` leaves
-    some out, in place of the window (`exclude=[]`: nothing). A view never shows itself, nor what `fix_in_frame()` holds, unless
-    `only=` names it; through a camera of its own it shows no flat drawing but what `only=` names. The scene's effects and finish are
+    and the view has its shape, so a `P.Circle` makes a round magnifier. `only=` shows some objects and nothing else, under the
+    scene's lamps unless it names one; `exclude=` leaves some out, in place of the window (`exclude=[]`: nothing). A view never shows
+    itself, nor what `fix_in_frame()` holds, unless `only=` names it; through a camera of its own it shows no flat drawing but what `only=` names. The scene's effects and finish are
     not in it.
 
     Without a size it is as large as fits the frame. With `trim`, `speed`, `loop`, `delay` or `time` it shows another moment, as a
@@ -255,6 +255,8 @@ def views(root: Node) -> list[Footage]:
 def place(scene, compiler) -> list[Group]:
     """Writes what each view on the scene sees, by its nodes. The frames of those that have one."""
     root = scene.core.root
+    from palladion.timeline.view import _subtree
+
     frames = []
     own = scene.__dict__.get("_camera_handle")
     for n in views(root):
@@ -270,6 +272,7 @@ def place(scene, compiler) -> list[Group]:
             v.only = _nodes(compiler, s.only, root)
             if not v.only:
                 raise DiagnosticError("VIEW_INVALID", "P.View(only=...): nothing of what it is to show is in the scene", *s.site[:2])
+            v.lamps = not any(isinstance(x, Light) for n in v.only for x in _subtree(n))
         v.but = _nodes(compiler, s.exclude, root)
         if s.window is not None:
             there = any(_attached(x, root) for x in family_nodes([s.window], "P.View"))
