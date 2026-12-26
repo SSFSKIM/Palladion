@@ -51,7 +51,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp, NodeKind
 
 from .animation import _STAND_INS, TRANSFORM, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, played
-from .composition import AnimationGroup, Succession, _called, _finish_of, _has_sequence, _reads_live, _written
+from .composition import AnimationGroup, Succession, _finish_of, _has_sequence, _reads_live, _written
 from .fixed_points import FixedPoints
 from .replacements import _ACTIVE as _REPLACEMENTS
 from .replacements import Replacements
@@ -63,6 +63,7 @@ from . import solve, stale
 from . import moments, moves, stepped, takeover, trails
 from .presence import PresenceMixin, _at_line, _Event, _name
 from .presence import _site as _item_site
+from .stands import Stands, _about_out
 from palladion.expr import Expr
 from palladion.mobject import own_time, spin
 from palladion.mobject.handle import read_only_by, read_only_node, refuse_read_only
@@ -638,14 +639,7 @@ class Compiler(PresenceMixin):
 
         root = self.root_item
         self.touched: dict[int, tuple] = {}  # node id -> (node, the animation that writes it)
-        self.turners: dict[int, list] = {}  # node id -> the animations that turn it
-        self.tilters: dict[int, list] = {}  # node id -> (node, animation, chain) that may turn it out of the plane
-        self.stretchers: dict[int, list] = {}  # node id -> (node, animation) that stretch it unevenly
-        self.deepeners: dict[int, list] = {}  # node id -> (animation, chain) that scale it unevenly in depth alone
-        self.scene_turners: dict[int, list] = {}  # node id -> (animation, chain) that turn it from the scene's coordinates
-        self.space_turners: dict[int, list] = {}  # and those that turn it about any axis (`Change.rigid`)
-        self.frame_turners: dict[int, list] = {}  # node id -> (animation, chain) that turn it
-        self.frame_stretchers: dict[int, list] = {}  # node id -> (node, animation, chain) that stretch it unevenly
+        self.stands = Stands(self)  # what every change of a turn, a lean and a size leaves a node as
         self.extra_exprs: list = []  # expressions of the clips written, for the trackers they read
         self.stood_at: list = []  # (item, interval): from where an object stands otherwise before the camera
         if root is None:  # a still scene: what it reads must still be on it
@@ -727,12 +721,13 @@ class Compiler(PresenceMixin):
         self._updaters("_plan_updaters")
         self.emit_leaves()
         self.properties.make_one(self)  # the clips that overlap, before anything reads them
+        self.stands.settle()  # what is written at length, for a node that may not stand as its short changes need
         self.moves.make_one(self)  # which measures copies of what the others have painted
         self._updaters("_emit_updaters")
         self._check_clocked()
-        self._check_stretches()
-        self._check_tilts()
-        spin.refuse_deep(self._declaring_handles() if self.tilters else (), self.tilters)
+        if self.only is None:
+            self.stands.check()
+        spin.refuse_deep(self._declaring_handles() if self.stands.writes else (), self.stands.tilters)
         self._hooks("_check")
         if "lens" in self.__dict__:
             # Presence needs authored operands. Resolve holds first, while
@@ -841,7 +836,7 @@ class Compiler(PresenceMixin):
         # Only the same writer's scale or turn can own a pivot translation.
         # A sibling's independent offset (e.g. a shifted fade) has no such dependency.
         for c in changes:
-            if c.prop in LINEAR:
+            if c.prop in LINEAR and not c.silent:
                 for writer in c.by or (x,):
                     self._linear_changes.setdefault((id(writer), id(c.node)), set()).add(c.prop)
 
@@ -1980,6 +1975,12 @@ class Compiler(PresenceMixin):
             f"{type(self.current).__name__} cannot apply only part of {_name(c.node)}'s transform about a pivot. "
             "Use suspend_mobject_updating=True or separate the edits in a Sequential")
 
+    def _whole_mode(self, c: Change, interval, mode: _Write) -> _Write:
+        """A map written at length says each of a node's turn, lean and size by all of them, so where a value drives one,
+        the change of every one goes as that one's does."""
+        live = {self._write_mode(c.node, p, interval, by=c.by) for p in LINEAR if resumes_binding(c.node, p)}
+        return mode if not live or c.prop not in LINEAR else _Write.MAP if _Write.MAP in live else live.pop()
+
     def change(self, c: Change, interval) -> None:
         """Writes `c` over `interval`: a tween where it is one, else a clip of progress and
         of the value at the start (AD7), at the author's line of the animation; released
@@ -1987,7 +1988,12 @@ class Compiler(PresenceMixin):
         node = c.node
         if _draws_nothing(node):
             return
+        if c.form is not None:
+            self.stands.note(self.current, c, interval)
+        if c.silent:
+            return
         self._touch(node)
+        given = c
         if c.prop in TRANSFORM and (c := mapped.left_to(
                 c, c.by or (self.current,), Node.base, self.held, self.lens.box_drawings if "lens" in vars(self) else None,
                 self.__dict__.setdefault("_outlines", {}) if self.s._script is None else self.s._script.outlines)) is None:
@@ -2006,6 +2012,8 @@ class Compiler(PresenceMixin):
             mode = _Write.OVERRIDE  # an entrance, an accent: it leaves the place to what moves it by its middle later
         if c.prop == "translation":
             mode = self._pivot_mode(c, interval, mode)
+        elif c.form is not None and c.form.general:
+            mode = self._whole_mode(c, interval, mode)
         if c.prop in _PAINT and (
                 mode is _Write.OVERRIDE or mode is _Write.SKIP and id(interval) in self.brief):
             self._comes_back(c)
@@ -2013,9 +2021,8 @@ class Compiler(PresenceMixin):
             return
         relative = mode is _Write.OFFSET
         release = mode is not _Write.PERSIST
-        self._wrote(node, c.prop, c.stretches, c.from_scene, c.chain, deepens=c.deepens, rigid=c.rigid,
-                    planar=c.level or c.tween is not None and _about_out(c.tween[0]) and _about_out(c.tween[1]),
-                    by=c.by)
+        self._wrote(node, c.prop, by=c.by)
+        self.stands.wrote(self.current, c, given)
         site = self.current.site if self.current is not None else None
         inside = mode in (_Write.MAP, _Write.SET, _Write.KEEP)  # the edit is the binding's, no clip
         if c.tween is not None and not relative and not inside:
@@ -2036,7 +2043,7 @@ class Compiler(PresenceMixin):
 
         finish = c.finish
 
-        delta = None
+        delta = [None]
 
         def edit(p, *cur):
             out = tuple(c.value(p, cur))
@@ -2045,11 +2052,10 @@ class Compiler(PresenceMixin):
             return out
 
         def fn(p, *cur):
-            nonlocal delta
             out = edit(p, *cur)
             if relative:
-                delta = tuple(v - start for v, start in zip(out, cur, strict=True))
-                out = tuple(b + d for b, d in zip(node.base(c.prop), delta, strict=True))
+                delta[0] = tuple(v - start for v, start in zip(out, cur, strict=True))
+                out = tuple(b + d for b, d in zip(node.base(c.prop), delta[0], strict=True))
             if len(out) != n:
                 raise ValueError(f"{type(self.current).__name__}: a change of {c.prop} has {n} component(s), not "
                                  f"{len(out)}")
@@ -2060,8 +2066,10 @@ class Compiler(PresenceMixin):
             self.bound[id(node), c.prop] = self.bound.get((id(node), c.prop), 0) + 1
         else:
             clip = self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
+            if c.form is not None:
+                self.stands.drew(given, clip, fn, delta if relative else None)
             if relative:
-                self.maps.offsets.append((node, clip, clip.expr and delta))  # `fn` leaves delta where it is traced
+                self.maps.offsets.append((node, clip, clip.expr and delta[0]))  # `fn` leaves it where it is traced
         record = self._clip_written(node, c.prop, c.by, None if release and mode is not _Write.KEEP else (
             lambda cur: fn(1.0, *cur)))
         if c.prop in TRANSFORM:
@@ -2246,8 +2254,8 @@ class Compiler(PresenceMixin):
         release = self.released(node, prop, kw["during"], additive=additive)
         if release is None:
             return None
-        self._wrote(node, prop, planar=_about_out(kw.get("start", FROM_CURRENT)) and _about_out(kw.get("to")),
-                    additive=additive)
+        self._wrote(node, prop, additive=additive)
+        self.stands.turned(self.current, node, prop, _about_out(kw.get("start")) and _about_out(kw.get("to")))
         clip = self._exprs(node.tween(prop, site=self.current.site, release=release, **kw))
         if clock is not None:
             self._on_clock(clock, node, prop, clip, additive=additive)
@@ -2264,6 +2272,7 @@ class Compiler(PresenceMixin):
         if release is None:
             return None
         self._wrote(node, prop)
+        self.stands.turned(self.current, node, prop, False)
         clip = self._exprs(node.spring(prop, site=self.current.site, release=release, **kw))
         self._clip_written(node, prop, (), None)  # where a spring settles is the build's
         return clip
@@ -2453,6 +2462,14 @@ class Compiler(PresenceMixin):
         first, second = self._timed(a), self._timed(b)
         frames = None if first is second else self._solved_pair(first, second)
         return frames is not None and frames[0][1] <= frames[1][0] and frames[1][1] > frames[0][0]
+
+    def no_later(self, a: Item, b: Item) -> bool:
+        """Whether `a` is known to start no later than `b`: by the solve this compile read, or as two of one play."""
+        first, second = self._timed(a), self._timed(b)
+        if frames := None if first is second else self._solved_pair(first, second):
+            return frames[0][0] <= frames[1][0]
+        group = self.places[id(a)].parent
+        return type(group) is Parallel and group is self.places[id(b)].parent and a._at is None and b._at is None
 
     def put_in_order(self, a: Item, b: Item) -> str:
         """What to write where `a` and `b` play at the same time and may not: a sentence for a
@@ -2669,8 +2686,9 @@ class Compiler(PresenceMixin):
         `at` (in `Animation._check`): each as `(authors, start, end)`, the components it
         starts from (`held` at its leaf) and those it ends on, each None where that is not
         a number known at compile: each end as the clip writes it (a tween's under its rate),
-        from the value held when it starts where it reads that. `at`'s own clips are not
-        among them."""
+        from the value held when it starts where it reads that. A clip that starts no earlier than
+        `at` is still at its start as `at` starts, and that is both its ends here. `at`'s own clips
+        are not among them."""
         out = []
         components = getattr(type(node), prop).components
 
@@ -2686,7 +2704,8 @@ class Compiler(PresenceMixin):
             if leaf is at or by == (at,) or self.before(leaf, at) or self.before(at, leaf):
                 continue
             cur = self.held(node, prop, at=leaf)
-            out.append((by, known(begin, cur), known(end, cur)))
+            first = known(begin, cur)
+            out.append((by, first, first if self.no_later(at, leaf) else known(end, cur)))
         return out
 
     def _touch(self, node: Node) -> None:
@@ -2704,36 +2723,16 @@ class Compiler(PresenceMixin):
             top = top.parent
         self.core.enroll(top)
 
-    def _wrote(self, node: Node, prop: str, stretches: bool = False, from_scene: bool = False,
-               chain: object = None, planar: bool = False, deepens: bool = False, by: tuple = (),
-               additive: bool = False, rigid: bool = False) -> None:
-        """Who writes a node's property, who turns a node and who stretches it: a stretch
-        along the scene's axes of a node another animation turns is a shear, which its
-        transform cannot hold. A clip on a read-only handle's node by any item but its
+    def _wrote(self, node: Node, prop: str, by: tuple = (), additive: bool = False) -> None:
+        """Who writes a node's property. A clip on a read-only handle's node by any item but its
         owner is refused here (`handle.read_only`)."""
         self._refuse_read_only(node, prop, by or (self.current,))
-        if "_follows" in node.__dict__ and prop in ("translation", "angle", "rotation", "scale"):
+        if "_follows" in node.__dict__ and prop in TRANSFORM:
             stepped.refuse_joint(node, (by or (self.current,))[0])
         self.leaf_writers.setdefault((id(node), prop), []).append(self.current)
         if not additive:
             self.absolute_writers.setdefault((id(node), prop), []).append(self.current)
         self.authors.setdefault((id(node), prop), []).extend(by or (self.current,))
-        if prop in ("angle", "rotation"):
-            self.turners.setdefault(id(node), []).append(self.current)
-        if prop == "rotation" and not planar:  # a writer not known to stay about OUT may tilt it
-            self.tilters.setdefault(id(node), []).append((node, self.current, chain))
-        if stretches:
-            self.stretchers.setdefault(id(node), []).append((node, self.current))
-        if prop in ("angle", "rotation"):
-            self.frame_turners.setdefault(id(node), []).append((self.current, chain))
-        if stretches:
-            self.frame_stretchers.setdefault(id(node), []).append((node, self.current, chain))
-        if from_scene:
-            self.scene_turners.setdefault(id(node), []).append((self.current, chain))
-        if rigid:
-            self.space_turners.setdefault(id(node), []).append((self.current, chain))
-        if deepens:
-            self.deepeners.setdefault(id(node), []).append((self.current, chain))
 
     def _refuse_read_only(self, node: Node, prop: str, writers: tuple) -> None:
         """READ_ONLY_HANDLE, at the writer's line, when `node` is a read-only handle's
@@ -2768,95 +2767,6 @@ class Compiler(PresenceMixin):
             place = self.places.get(id(x))
             x = place.parent if place is not None else None
         return False
-
-    def _check_stretches(self) -> None:
-        """Refuses an uneven stretch of a node another animation turns, unless the stretch
-        is proved to come before every turn: the two in one Sequential or Succession, the
-        stretch's branch listed first (a straight run of the timeline keeps its order;
-        under any other parent the order is left to the solve, and refused)."""
-        for nid, writers in self.stretchers.items():
-            for node, a in writers:
-                others = [t for t in self.turners.get(nid, ()) if t is not a and not self.before(a, t)]
-                if others:
-                    beside = "" if self.before(others[0], a) else (
-                        " Or, to stretch it first: " + self.put_in_order(a, others[0]))
-                    raise NotImplementedError(
-                        f"{_called(a)} stretches {_name(node)} unevenly, and {_called(others[0])} turns "
-                        "it: along the scene's axes the stretch of a turned node is a shear, which a node's transform "
-                        "cannot hold. Stretch it before the timeline (a base edit), or write the shear as a warp "
-                        f"(ApplyMatrix, V5).{beside}")
-        self._check_member_turns()
-
-    def _check_tilts(self) -> None:
-        """Refuses a turn about OUT lowered from the scene's coordinates (an `angle` change
-        with `from_scene`), or a scale uneven in depth alone (`deepens`), not proved to come
-        before every writer of the `rotation` of its node, or of a node it is drawn inside,
-        that is not known to stay about OUT: a node's transform is `T · R · Rz(angle) · S`,
-        so once `R` above or at it is not about OUT, a change of `angle` turns the node
-        about its own normal, not the scene's OUT, and a scale in depth stretches along a
-        tilted axis. Writers are told apart by their chain, so two in one group, which run
-        together, are weighed against each other. A clip of the node's own angle is what
-        that transform draws, and is not refused."""
-        from palladion.mobject.lowering import _chain
-
-        changes = [(nid, a, a_chain, "turns {} about OUT") for nid, ws in self.scene_turners.items()
-                   for a, a_chain in ws]
-        changes += [(nid, a, a_chain, "stretches {} in depth") for nid, ws in self.deepeners.items()
-                    for a, a_chain in ws]
-        for nid, a, a_chain, what in changes:
-            node = self.touched[nid][0]
-            for n in (node, *_chain(node)):
-                later = [t for _, t, t_chain in self.tilters.get(id(n), ())
-                         if not _one_chain(a_chain, t_chain) and not self.before(a, t)]
-                if later:
-                    whose = "its rotation" if n is node else f"the rotation of {_name(n)}, which draws it"
-                    raise NotImplementedError(
-                        f"{_called(a)} {what.format(_name(node))}, and {_called(later[0])} writes "
-                        f"{whose}, which may turn it out of the plane, before it or beside it: that change of a "
-                        "node turned out of the plane is not available yet (its angle would turn it about its own "
-                        "normal, its depth scale stretch it along a tilted axis). Make the change before the "
-                        "rotation is written")
-
-    def _check_member_turns(self) -> None:
-        """Refuses a member's turn taken from the scene's coordinates (`Change.from_scene`)
-        while a node it is drawn inside is stretched unevenly, and a member's uneven stretch
-        while one is turned, unless the member's change is proved to come first: its map is
-        taken into that node's frame as it stands at its start, where it is the same map only
-        while the frame does not turn or stretch the plane unevenly
-        (`lowering._member_changes`). After it, the owner carries it as Manim's points are
-        carried. A clip of a member's own angle asks nothing of the scene's coordinates, and
-        one chain's edits of an owner and its member are ordered by its lowering
-        (`lowering._in_start_frame`)."""
-        from palladion.mobject.lowering import _chain
-
-        def refuse(inner, node, outer, owner, what):
-            raise NotImplementedError(
-                f"{_called(inner)} {what[0].format(_name(node))}, drawn inside {_name(owner)}, and "
-                f"{_called(outer)} {what[1].format(_name(owner))}: through the owner's transform the member's "
-                "change is a shear, which its node cannot hold. Change the member first in a Sequential, or animate "
-                "the owner")
-
-        for nid, turns in self.scene_turners.items():
-            node = self.touched[nid][0]
-            for owner in _chain(node):
-                for _, s, s_chain in self.frame_stretchers.get(id(owner), ()):
-                    for t, t_chain in turns:
-                        if not self.before(t, s) and not _one_chain(t_chain, s_chain):
-                            refuse(t, node, s, owner, ("turns {}", "stretches {} unevenly"))
-        for nid, turns in self.space_turners.items():
-            node = self.touched[nid][0]
-            for owner in _chain(node):
-                stretches = [(s, c) for _, s, c in self.frame_stretchers.get(id(owner), ())]
-                for s, s_chain in stretches + self.deepeners.get(id(owner), []):
-                    for t, t_chain in turns:
-                        if not self.before(t, s) and not _one_chain(t_chain, s_chain):
-                            refuse(t, node, s, owner, ("turns {}", "stretches {} unevenly"))
-        for nid, writers in self.frame_stretchers.items():
-            for node, a, a_chain in writers:
-                for owner in _chain(node):
-                    for t, t_chain in self.frame_turners.get(id(owner), ()):
-                        if not self.before(a, t) and not _one_chain(a_chain, t_chain):
-                            refuse(a, node, t, owner, ("stretches {} unevenly", "turns {}"))
 
     def _check_member_targets(self) -> None:
         """Refuses a `.animate` chain that edits the members of a layout container which a
@@ -2954,7 +2864,8 @@ class Compiler(PresenceMixin):
         writers: dict[tuple, list] = {}
         for index, a, iv in run:
             for c in changes[id(a)]:
-                writers.setdefault((id(c.node), c.prop), []).append((index, a, iv, c))
+                if not c.silent:
+                    writers.setdefault((id(c.node), c.prop), []).append((index, a, iv, c))
         for ws in writers.values():
             _, a, iv, last = ws[-1]
             finishes = [_finish_of(c) for *_, c in ws]
@@ -3241,14 +3152,6 @@ def _draws_nothing(node: Node) -> bool:
     if isinstance(node, trails.TraceNode):  # its line is drawn under it, at the compile
         return False
     return isinstance(node, (Path, ExprPath)) and len(node.points) == 0 and not node.children
-
-
-def _about_out(q) -> bool:
-    """Whether a quaternion value is known to be a turn about OUT (x = y = 0)."""
-    if hasattr(q, "tolist"):  # an array, as the core takes one
-        q = q.tolist()
-    return (isinstance(q, (tuple, list)) and len(q) == 4
-            and all(isinstance(c, (int, float)) and c == 0 for c in q[:2]))
 
 
 def _tween_end(start, end, rate, prop: str):

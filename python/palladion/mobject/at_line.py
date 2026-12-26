@@ -20,7 +20,7 @@ import types
 import weakref
 from dataclasses import dataclass
 
-from palladion.core import PLACING
+from palladion.core import LINEAR, PLACING
 from palladion.expr import _internal
 from palladion.ir.diagnostics import DiagnosticError
 
@@ -262,7 +262,7 @@ def change(handle, name: str, args=(), kwargs=None, *, setter: bool = False):
             chain = chain.set(**{name: args[0]}) if setter else getattr(chain, name)(*args, **kwargs)
             if _paints_what_follows(chain):
                 return _followed(handle, name, args, kwargs, setter)
-            if not _leans(chain) and not (redrawn and chain._ends_nodes):  # a morph has no ends to read
+            if not (redrawn and chain._ends_nodes):  # a morph has no ends to read
                 return chain
         except FilmHolds:
             raise
@@ -293,12 +293,6 @@ class _Unheld(Exception):
     """No play holds the change."""
 
 
-def _turned(real) -> bool:
-    """Whether a play has turned `real`."""
-    node = script().state(real).node
-    return any(node.base(p) != real.node.base(p) for p in ("angle", "rotation"))
-
-
 def _its_own(handle, name: str) -> bool:
     """Whether `handle`'s class says itself what its method `name` does, where what a morph draws knows only what
     every object's does."""
@@ -307,36 +301,6 @@ def _its_own(handle, name: str) -> bool:
     from .animate import _View
 
     return getattr(_View, name, None) is None and getattr(type(handle), name, None) is not getattr(Result, name, None)
-
-
-def _leans(chain) -> bool:
-    """Whether the chain stretches along the scene's axes what stands turned, which no turn and size hold."""
-    import numpy as np
-
-    from palladion.expr import Expr
-
-    from .frame import quaternion_matrix
-    from .lowering import _composed
-
-    state = script()
-    for v in chain._views.views.values() if state is not None else ():
-        if v._real.node is None or not any(op[0] == "affine" for op in v._ops):
-            continue
-        node = state.state(v._real).node
-        A, angle = _composed(v)[0], node.base("angle")
-        held = np.array([angle, *node.base("rotation"), *node.base("scale")], dtype=object)
-        if A.dtype == object or any(isinstance(x, Expr) for x in held):
-            continue
-        angle, held = float(angle), held.astype(float)
-        c, s = np.cos(angle), np.sin(angle)
-        turned = quaternion_matrix(held[1:5]) @ [[c, -s, 0.], [s, c, 0.], [0., 0., 1.]]
-        square, held_so = A.T @ A, (A @ turned @ np.diag(held[5:]))
-        if np.abs(square - square[0, 0] * np.eye(3)).max() < 1e-9:
-            continue  # it turns and sizes evenly
-        square = held_so.T @ held_so
-        if _turned(v._real) or np.abs(square - np.diag(np.diag(square))).max() > 1e-9 * max(1., np.abs(square).max()):
-            return True
-    return False
 
 
 def _worked_out(h, name: str, args, kwargs, setter: bool):
@@ -642,9 +606,10 @@ def _hold_points(a, b, h, name: str) -> None:
     they are no image of `a`'s that a node's transform holds."""
     import numpy as np
 
+    from palladion.paint.node import lie, lies
     from palladion.timeline.mapped import _numbers, _Some
 
-    from .frame import add, affine_vector, even, linear_of, matrix_quaternion, mul, multiplied, numbers
+    from .frame import add, affine_vector, carried, even, leans, linear_of, matmul3, matrix_quaternion, mul, multiplied, numbers
 
     P, Q = a.__dict__.get("_pts"), b.__dict__.get("_pts")
     if P is None or Q is None or P.shape != Q.shape or not len(P) or _same(P, Q) or not numbers(a.node):
@@ -662,12 +627,15 @@ def _hold_points(a, b, h, name: str) -> None:
     (*q, w), own = node.base("rotation"), node.base("angle")
     flat = not np.any(first) and abs(turn[2, 2] - 1.0) < 1e-12
     spin = float(np.arctan2(turn[1, 0], turn[0, 0])) + angle if flat else 0.0
-    if not (flat and spin == 0) and not even(node):
-        raise NotImplementedError(
-            f"{name}(...) stretches {h!r} by a value from this line on, and a play has turned it: the two are a lean, which "
-            f"no turn and size hold. Turn it before the first play, or write {name}(...) before the turn")
-    place = tuple(add(x, y) for x, y in zip(node.base("translation"), affine_vector(linear_of(node), by, (0.0, 0.0, 0.0))))
+    L = linear_of(node)
+    place = tuple(add(x, y) for x, y in zip(node.base("translation"), affine_vector(L, by, (0.0, 0.0, 0.0))))
     b._pts, node.verbs, node.points = P, was.verbs, was.points
+    lie(node, lies(was))
+    if leans(was.base("skew")) or not (flat and spin == 0) and not even(node):
+        node.translation = place
+        node.rotation, node.angle, node.skew, node.scale = carried(
+            *(was.base(prop) for prop in LINEAR), matmul3(L, k * turn), turn=add(own, spin - angle))
+        return
     node.translation, node.scale = place, tuple(mul(k * x, y) for x, y in zip(was.base("scale"), node.base("scale")))
     if flat:
         node.angle = add(own, spin)
@@ -749,8 +717,10 @@ def _same(x, y) -> bool:
 
 
 def _same_place(x, y) -> bool:
-    from palladion.paint.node import InScene
+    from palladion.paint.node import InScene, OnShape
 
+    if isinstance(x, OnShape | None) and isinstance(y, OnShape | None):  # each went with its shape
+        return True
     if isinstance(x, InScene) and isinstance(y, InScene):
         return x.across is y.across and x.moved == y.moved
     return x == y

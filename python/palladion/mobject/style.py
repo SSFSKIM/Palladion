@@ -52,7 +52,7 @@ from palladion import expr as X
 from palladion.core import Lines
 from palladion.core.nodes import CAPS, JOINS, _Path2D
 from palladion.ir import schema_fb as fb
-from palladion.theme.colors import (BLACK, Color, LiveColor, ManimColor, _computed, _live, exact_srgb, is_color, linear_to_srgb,
+from palladion.theme.colors import (BLACK, Color, LiveColor, ManimColor, _computed, _live, exact_srgb, is_color,
                                     srgb_to_linear)
 from palladion.theme.colors import color as _color
 from palladion.paint import node as _gradients
@@ -801,8 +801,10 @@ class StyleMixin:
             if isinstance(now, Paint) and not isinstance(now, Gradient):
                 raise NotImplementedError(f"fade_to on {self!r}, which is painted with {now!r}: lay a shape of the colour over "
                                           "it, as transparent as the picture is to stay")
+            before = _gradients.lies(self.node) if isinstance(now, Gradient) else {}
             self.set_color(faded(now, _color(color), alpha) if isinstance(now, Gradient) else
                            _computed(mm.interpolate_color(now, _color(color), alpha)), family=False)
+            _gradients.lie(self.node, before)
         if family:
             for s in self._submobjects:
                 s.fade_to(color, alpha)
