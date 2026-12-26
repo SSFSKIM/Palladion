@@ -133,16 +133,32 @@ class LoopPictures final : public PicturePath {
 
   using Loose = std::vector<eval::LooseCurves>;  // by the package
 
-  // One frame by the worker that then draws it, which has its values at hand.
+  // One frame under its name.
   std::optional<Shown> describe(std::uint32_t package, std::int64_t frame, ir::Diagnostics& d, Loose& loose) {
+    std::optional<Shown> out = own(package, frame, d, &loose);
+    if (!out || !out->beside) return out;
+    std::array<std::optional<Shown>, graph::kRecordOffsets.size()> read;
+    Near near{};
+    for (std::size_t k = 0; k < near.size(); ++k) {
+      const std::int64_t at = frame + graph::kRecordOffsets[k];
+      if (at < 0 || at >= scene(package)->scene->duration()) continue;
+      if (!(read[k] = own(package, at, d, nullptr))) return std::nullopt;
+      near[k] = &*read[k];
+    }
+    out->key = named(*out, near);
+    return out;
+  }
+
+  // By what it shows itself, from the worker that then draws it, which has its values at hand.
+  std::optional<Shown> own(std::uint32_t package, std::int64_t frame, ir::Diagnostics& d, Loose* loose) {
     ir::Diagnostics said;
     const auto description = scene(package)->describe(frame, by_.blur, said);
     if (!description) {
       for (const ir::Diagnostic& i : said.items()) d.add(*i.code, {}) = i;
       return std::nullopt;
     }
-    add_loose(*description, frame, loose[package]);
-    return shown_by(*scene(package)->scene, *description);
+    if (loose) add_loose(*description, frame, (*loose)[package]);
+    return shown_by(*scene(package)->scene, *description, by_.blur);
   }
 
   std::optional<std::vector<Shown>> describe(std::span<const std::int64_t> frames, ir::Diagnostics& d, Loose& loose) {
