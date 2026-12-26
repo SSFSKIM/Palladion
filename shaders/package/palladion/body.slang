@@ -49,44 +49,28 @@ void bodyBits(uint* r, out uint low[BODY_INNER], out uint high[BODY_INNER]) {
 // What a texel has met of it by the share x of its way, in 1023rds.
 float4 bodyGrownBy(uint low[BODY_INNER], uint high[BODY_INNER], float4 end, float x) {
     uint2 before = uint2(0u), after = uint2(~0u);
-    [ForceUnroll] for (uint k = 0u; k < BODY_INNER; ++k)
-        if (float(low[k] & 1023u) <= x) before = uint2(low[k], high[k]);
-    [ForceUnroll] for (uint k = BODY_INNER; k-- > 0u;)
-        if (float(low[k] & 1023u) > x) after = uint2(low[k], high[k]);
+    bool past = false;
+    [ForceUnroll] for (uint k = 0u; k < BODY_INNER; ++k) {
+        const uint2 here = uint2(low[k], high[k]);
+        const bool beyond = float(here.x & 1023u) > x;
+        before = beyond ? before : here, after = beyond && !past ? here : after, past = past || beyond;
+    }
     const float4 a = bodyShares(before.x, before.y) * end, b = bodyShares(after.x, after.y) * end;
     const float from = float(before.x & 1023u), to = float(after.x & 1023u);
     return lerp(a, b, bodyGrown(a.a, b.a, saturate((x - from) / max(to - from, 1.0))));
 }
-// What a texel has met of it by the distance s.
-float4 bodyBefore(uint* r, float4 end, BodyRange range, float s) {
-    const float first = range.at(r[0] & 0xffffu), last = range.at(r[0] >> 16);
-    if (s >= last) return end;
-    if (s <= first) return float4(0);
-    uint low[BODY_INNER], high[BODY_INNER];
-    bodyBits(r, low, high);
-    return bodyGrownBy(low, high, end, 1023.0 * (s - first) / (last - first));
-}
 // How much of it is seen, cover and light together: a glow covers nothing, and black smoke sends nothing.
 float bodySeen(float4 grown) { return grown.r + grown.g + grown.b + grown.a; }
-// Where a texel has met this much of what is seen of it.
-float bodyReach(uint* r, float4 end, BodyRange range, float share) {
-    const float first = range.at(r[0] & 0xffffu), last = range.at(r[0] >> 16);
-    const float all = bodySeen(end);
-    if (share >= all) return last;
-    uint low[BODY_INNER], high[BODY_INNER];
-    bodyBits(r, low, high);
-    float2 before = float2(0.0), after = float2(1023.0, all);
-    [ForceUnroll] for (uint k = BODY_INNER; k-- > 0u;) {
-        const float4 so = bodyShares(low[k], high[k]) * end;
-        const float2 here = float2(float(low[k] & 1023u), bodySeen(so));
-        if (here.y > share) after = here;
-    }
+// Where a texel has met this much of what is seen of it, in 1023rds of its way: of less than all of it.
+float bodyReach(uint low[BODY_INNER], uint high[BODY_INNER], float4 end, float share) {
+    float2 before = float2(0.0), after = float2(1023.0, bodySeen(end));
+    bool past = false;
     [ForceUnroll] for (uint k = 0u; k < BODY_INNER; ++k) {
-        const float4 so = bodyShares(low[k], high[k]) * end;
-        const float2 here = float2(float(low[k] & 1023u), bodySeen(so));
-        if (here.y <= share) before = here;
+        const float2 here = float2(float(low[k] & 1023u), bodySeen(bodyShares(low[k], high[k]) * end));
+        const bool beyond = here.y > share;
+        before = beyond ? before : here, after = beyond && !past ? here : after, past = past || beyond;
     }
-    return lerp(first, last, lerp(before.x, after.x, saturate((share - before.y) / max(after.y - before.y, 1e-20))) / 1023.0);
+    return lerp(before.x, after.x, saturate((share - before.y) / max(after.y - before.y, 1e-20)));
 }
 
 // A body's product as a view reaches it: the last words of its table (view.cpp, put_table).
@@ -107,23 +91,8 @@ struct BodyTexels {
         const uint2 t = uint2(p) / BODY_SIDE, i = uint2(p) % BODY_SIDE;
         return body.places + bodyRecords(tiles) + (body.places[t.y * across + t.x] * (BODY_SIDE * BODY_SIDE) + i.y * BODY_SIDE + i.x) * BODY_RECORD;
     }
-    float4 before(float2 place, float s) {
-        const float2 u = place * scale - 0.5, f = u - floor(u);
-        const int2 first = int2(floor(u));
-        const float4 share = float4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
-        float4 sum = float4(0);
-        [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
-            const int2 p = clamp(first + int2(k & 1u, k >> 1), int2(0), last);
-            float4 grown = body.whole.Load(int3(p, 0));
-            if (s < far && any(grown > 0.0)) grown = bodyBefore(record(p), grown, range, s);
-            sum += share[k] * grown;
-        }
-        return sum;
-    }
-    // The same by two distances, `a` before `b`, or by the second alone where `a` is not above 0; and by one texel, the `by` of the
-    // way between those that lie nearest: 0 and 1 are they themselves, and many with their `by` spread evenly are their mix.
-    void between(float2 place, float2 by, float a, float b, out float4 first, out float4 second) {
-        const int2 p = clamp(int2(floor(place * scale - 0.5 + by)), int2(0), last);
+    // What the texel p has met of it by the distance `b`; and by `a`, which lies before that, where it is above 0.
+    void met(int2 p, float a, float b, out float4 first, out float4 second) {
         const float4 end = body.whole.Load(int3(p, 0));
         first = second = float4(0);
         if (!any(end > 0.0)) return;
@@ -135,8 +104,11 @@ struct BodyTexels {
         uint low[BODY_INNER], high[BODY_INNER];
         bodyBits(r, low, high);
         const float per = 1023.0 / (to - from);
-        if (within.x) first = bodyGrownBy(low, high, end, (a - from) * per);
-        if (within.y) second = bodyGrownBy(low, high, end, (b - from) * per);
+        [loop] for (uint k = within.x ? 0u : 1u; k < (within.y ? 2u : 1u); ++k) {
+            const float4 so = bodyGrownBy(low, high, end, ((k == 0u ? a : b) - from) * per);
+            if (k == 0u) first = so;
+            else second = so;
+        }
     }
     // How much of it is seen there in all, by the nearest texel.
     float seen(float2 place) { return bodySeen(whole(clamp(int2(floor(place * scale)), int2(0), last))); }
@@ -147,7 +119,18 @@ struct BodyTexels {
         const float4 end = body.whole.Load(int3(p, 0));
         if (!any(end > 0.0)) return float2(far);
         uint* r = record(p);
-        return float2(bodyReach(r, end, range, share.x), bodyReach(r, end, range, share.y));
+        const float from = range.at(r[0] & 0xffffu), to = range.at(r[0] >> 16);
+        uint low[BODY_INNER], high[BODY_INNER];
+        bodyBits(r, low, high);
+        float2 o = float2(to);
+        [loop] for (uint k = 0u; k < 2u; ++k) {
+            const float much = k == 0u ? share.x : share.y;
+            if (!(much < bodySeen(end))) continue;
+            const float at = lerp(from, to, bodyReach(low, high, end, much) / 1023.0);
+            if (k == 0u) o.x = at;
+            else o.y = at;
+        }
+        return o;
     }
 };
 
