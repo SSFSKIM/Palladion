@@ -1,6 +1,6 @@
 """Noon in Syene: from under a palm, past a mother and her child, over a square full of people, to a well.
 
-One camera goes 9.7 m through a painted world. The square is two paintings from above that lie flat (`lay_flat`, `lay_on`);
+One camera goes 9.7 m through a painted world. The square is two paintings from above that lie flat (`lay_on`);
 everybody stands on it (`stand_on`) at a place in metres, drawn in true size; the well is built of planes, its stones round
 the outside, its rim lying at knee height, its inside turned to the light. The lens is open: what the child runs past is
 soft, and the focus stays with him until he reaches what he looks at. Drawn figures stay sharp while the camera moves,
@@ -15,12 +15,11 @@ import os
 import sys
 from pathlib import Path
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[2] / "python"), str(Path(__file__).resolve().parents[1])]
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 
 import numpy as np  # noqa: E402
 
 import palladion as P  # noqa: E402
-import planes  # noqa: E402, F401  the words lay_flat, lay_on, stand_on until the SDK has them
 from palladion import expr as X  # noqa: E402
 
 ART = Path(os.environ.get("PALLADION_MARKET_ART", Path.home() / ".local/share/c4-market/art"))
@@ -103,18 +102,11 @@ def round_wall(square, files, size, radius, top, height, sides, far, brightness)
     return out
 
 
-class HOME:
-    """Where the eye first stands, over the square, and what the frame shows there."""
-
-    _, eye, _, horizon_px = PLACES["camera"][0]
-    ahead = 8 * LENS  # how far ahead of the eye a metre is a unit
-    horizon = 4 - horizon_px / 135
-
-
 def build():
     scene = P.Scene(fps=FPS, background="#fdfaf2")
     camera = scene.camera
-    camera.set(fov=2 * np.arctan(.5 / LENS), lens_shift=(0, -HOME.horizon))
+    camera.fov = 2 * np.arctan(.5 / LENS)
+    ground = P.Ground(below=PLACES["camera"][0][1])  # what lies on it is drawn in metres from where the camera first stands
 
     # The square: its far part painted coarser, its near part finer, both cut open where the well goes down.
     hole = P.Circle(WELL["inner"] + .1).move_to((WELL["x"], WELL["z"], 0))
@@ -125,10 +117,9 @@ def build():
         (w, h), (fx, fy) = of["size"], of["foot"]
         sheet = P.Rectangle(width=w * mpp, height=h * mpp).move_to(((w / 2 - fx) * mpp - EYE_X, of["depth"][0] + (fy - h / 2) * mpp, 0))
         paint = P.ImagePaint(str(ART / name / "0001.png"), width=w * mpp)
-        ground = P.Difference(sheet, hole, fill_color=paint, **FLAT)
-        grounds.append(ground.set_brightness(of["peak"]))
+        grounds.append(P.Difference(sheet, hole, fill_color=paint, **FLAT).set_brightness(of["peak"]))
     square, near = grounds
-    square.lay_flat(below=HOME.eye)
+    square.lay_on(ground)
     near.lay_on(square)
     scene.add(square, near)
 
@@ -138,7 +129,7 @@ def build():
     outside = round_wall(square, ["wall.png"], (1950, 156), WELL["outer"], WELL["rim"], WELL["rim"], 48, False, lit["wall"])
     ring = P.Annulus(inner_radius=WELL["inner"], outer_radius=WELL["outer"], fill_opacity=1, stroke_width=2.5, stroke_color="#2b1a14",
                      fill_color=P.ImagePaint(str(ART / "well" / "rim.png"), width=2 * WELL["outer"]))
-    rim = ring.set_brightness(lit["top"]).move_to((WELL["x"], WELL["z"], 0)).lay_flat(below=HOME.eye - WELL["rim"], near=WELL["z"] - WELL["outer"])
+    rim = ring.set_brightness(lit["top"]).move_to((WELL["x"], WELL["z"], 0)).lay_on(ground.level(WELL["rim"]))
     # Its outline in ink: round the foot, and where the round wall turns away from the eye, which goes with the eye.
     foot = P.Circle(WELL["outer"] + .004, stroke_width=3, stroke_color="#2b1a14").move_to((WELL["x"], WELL["z"], 0)).lay_on(square)
     way = np.array(PLACES["camera"])
@@ -158,11 +149,7 @@ def build():
             continue
         thing, at = painting(name), place_of(name)
         still = dict(motion_blur=False) if of["figure"] else {}
-        if name in ("well-far", "well-left", "well-right") or filled(of["depth"])[0] > 40:
-            thing.stand_on(square, at=at, foot=P.ORIGIN, above=0, **still)
-        else:
-            thing.stand_on(square, at=at, foot=P.ORIGIN, **still)
-        things[name] = thing
+        things[name] = thing.stand_on(square, at=at, foot=P.ORIGIN, **still)
     scene.add(*things.values())
 
     # The way through: in under the palm, past the mother, over the square to the well.
