@@ -167,7 +167,7 @@ Alike alike(std::span<const scene::Draw3* const> draws, const std::unordered_map
 }
 
 // One that a flat grid's structure is worth keeping for.
-bool large(std::span<const Sheet> s) { return s.size() == 1 && !s[0].patches && std::uint64_t(s[0].u - 1) * (s[0].v - 1) >= kSheetFrom; }
+bool large(std::span<const Sheet> s) { return s.size() == 1 && (s[0].patches ? 256ull * s[0].patches : std::uint64_t(s[0].u - 1) * (s[0].v - 1)) >= kSheetFrom; }
 // Or that of its shape at rest.
 bool large(std::span<const Posed> p) { return p.size() == 1 && p[0].corners / 3 >= shapes::kRestFrom; }
 bool large(const Casters::Part& p) { return large(p.sheets) || large(p.posed); }
@@ -431,6 +431,7 @@ void register_kinds(Registry& r) {
   add(std::move(surface));
   NodeKind sheet;
   sheet.id = kSheetRays;
+  // Of so many points each way; or v = 0, and u says how many patches.
   sheet.params = {param("u", ParamType::U32), param("v", ParamType::U32), param("opaque", ParamType::Bool)};
   add(std::move(sheet));
   NodeKind posed;
@@ -477,7 +478,10 @@ NodeRef add_scene(GraphBuilder& b, const Casters& c) {
       std::uint32_t count = 0;
       for (const std::uint32_t k : n.parts) count += std::uint32_t(c.parts[k].sheets.size());
       std::vector<Input> sheet;
-      if (large(p.sheets)) sheet.push_back(Input::of(b.add(kSheetRays, {Value::u32(p.sheets[0].u), Value::u32(p.sheets[0].v), Value::boolean(p.opaque)})));
+      if (large(p.sheets)) {
+        const Sheet& s = p.sheets[0];
+        sheet.push_back(Input::of(b.add(kSheetRays, {Value::u32(s.patches ? s.room() : s.u), Value::u32(s.patches ? 0 : s.v), Value::boolean(p.opaque)})));
+      }
       parts.push_back(Input::of(b.add(kSurfaceRays,
                                       {Value::of(n.hash), Value::u32(std::max(1u, leaf_steps(c.description->scene3->draw(p.draw).kernel))), Value::u32(c.moments), Value::boolean(p.opaque),
                                        Value::u32(count)},

@@ -128,6 +128,25 @@ TEST(Grid, NowhereIsLAboveTheLevelOfThePatchThere) {
   }
 }
 
+// The list follows a curve without a jump: each patch has a side in common with the one before it, or a part of one.
+TEST(Grid, APatchLiesBesideTheOneBeforeItInTheList) {
+  for (const Shape& s : eval::testing::shapes()) {
+    const Grid g = Made(s).grid(s.time, eye_of(s.flight(0), 1080), {});
+    std::size_t apart = 0;
+    for (std::size_t n = 1; n < g.patches.size(); ++n) {
+      std::array<std::array<std::uint64_t, 4>, 2> box;
+      for (std::size_t k = 0; k < 2; ++k) {
+        const Grid::Patch& p = g.patches[n - k];
+        const std::uint64_t w = std::uint64_t(1) << (kUnit - p.level);
+        box[k] = {p.a * w, (p.a + 1) * w, p.b * w, (p.b + 1) * w};
+      }
+      const auto over = [&](std::size_t k) { return std::int64_t(std::min(box[0][k + 1], box[1][k + 1])) - std::int64_t(std::max(box[0][k], box[1][k])); };
+      apart += !((over(0) == 0 && over(2) > 0) || (over(2) == 0 && over(0) > 0));
+    }
+    EXPECT_EQ(apart, 0u) << s.name << ", of " << g.patches.size();
+  }
+}
+
 TEST(Grid, ClosedRangesAreFoundAndOpenOnesAreNot) {
   for (const Shape& s : eval::testing::shapes()) {
     const Made m(s);

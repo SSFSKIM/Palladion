@@ -355,16 +355,28 @@ class Maker {
   void choose() {
     find_most();
     asked_ = 0;
-    const auto walk = [&](const auto& self, const Grid::Patch& p) -> void {
+    // Along Hilbert's curve, on which patches near one another in the list are so on the surface: rays' structures are laid out by
+    // the list (rays.h, kSheetRays). `at`: the corner that it comes in by; it goes to the next one along v, or `along_u`.
+    // `squares`: how often a square of bases is still to be parted down to one.
+    struct Way {
+      bool along_u;
+      U a, b;
+    };
+    const auto walk = [&](const auto& self, const Grid::Patch& p, U squares, Way at) -> void {
       if (asked_ > 32 * std::size_t(rule_.most)) return;
-      if (p.level == kTop || !above(p)) {
+      if (!squares && (p.level == kTop || !above(p))) {
         if (++asked_ <= rule_.most) out_.patches.push_back(p);
         return;
       }
-      for (U k = 0; k < 4; ++k) self(self, {p.level + 1, 2 * p.a + (k & 1), 2 * p.b + (k >> 1)});
+      const auto part = [&](U a, U b, Way next) { self(self, {p.level + (squares ? 0 : 1), 2 * p.a + a, 2 * p.b + b}, squares ? squares - 1 : 0, next); };
+      const U u = at.along_u ? 0 : 1, v = 1 - u;  // first the way that it doesn't go on
+      part(at.a, at.b, {!at.along_u, at.a, at.b});
+      part(at.a ^ u, at.b ^ v, at);
+      part(at.a ^ 1, at.b ^ 1, at);
+      part(at.a ^ v, at.b ^ u, {!at.along_u, at.a ^ 1, at.b ^ 1});
     };
-    for (U b = 0; b < bounds_.range.bases[1]; ++b)
-      for (U a = 0; a < bounds_.range.bases[0]; ++a) walk(walk, {0, a, b});
+    const auto [nu, nv] = bounds_.range.bases;
+    for (U k = 0; k < std::max(nu, nv) / std::min(nu, nv); ++k) walk(walk, {0, nu > nv ? k : 0, nu > nv ? 0 : k}, log2_of(std::min(nu, nv)), {nu > nv, 0, 0});
   }
 
   const Misses& m_;

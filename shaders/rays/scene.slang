@@ -110,6 +110,7 @@ struct CornersPush {
     uint cells;
     uint row;       // points from one row of the grid to the next
     uint fold;      // threads in a row of groups
+    uint room;      // cells of the structure: those past `cells` lie in one point
 };
 [[vk::push_constant]] ConstantBuffer<CornersPush> gCorners;
 
@@ -122,7 +123,15 @@ static const uint kFlagPosition = 4;  // the point has no place, and lies at zer
 [numthreads(64, 1, 1)]
 void csCorners(uint3 id: SV_DispatchThreadID) {
     const uint c = id.y * gCorners.fold + id.x;
-    if (c >= gCorners.cells) return;
+    if (c >= gCorners.room) return;
+    if (c >= gCorners.cells) {
+        const float3 p = point(gCorners.indices[0]);
+        for (uint k = 0; k < 6; ++k) {
+            float* to = gCorners.to + 18 * c + 3 * k;
+            to[0] = p.x, to[1] = p.y, to[2] = p.z;
+        }
+        return;
+    }
     uint* cell = gCorners.indices + 6 * c;
     const uint first = cell[0];
     uint kept = first;
@@ -147,17 +156,33 @@ void csCorners(uint3 id: SV_DispatchThreadID) {
 struct FlatPush {
     float* to;  // as gCorners.to
     uint cells;
-    uint row;
+    uint row;   // points in a row; 0: patches of 16 x 16 cells
+    uint fold;  // threads in a row of groups
 };
 [[vk::push_constant]] ConstantBuffer<FlatPush> gFlat;
+
+// Where the n-th square of Hilbert's curve lies, of 2^16.
+uint2 alongCurve(uint n) {
+    uint2 at = 0;
+    for (uint side = 1u; side < 256u; side *= 2u, n /= 4u) {
+        const uint x = (n >> 1) & 1u, y = (n ^ x) & 1u;
+        if (y == 0u) {
+            if (x == 1u) at = side - 1u - at;
+            at = at.yx;
+        }
+        at += side * uint2(x, y);
+    }
+    return at;
+}
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csFlat(uint3 id: SV_DispatchThreadID) {
-    if (id.x >= gFlat.cells) return;
+    const uint n = id.y * gFlat.fold + id.x;
+    if (n >= gFlat.cells) return;
     const uint across = gFlat.row - 1;
-    const float2 at = float2(id.x % across, id.x / across);
+    const float2 at = gFlat.row != 0u ? float2(n % across, n / across) : float2(16u * alongCurve(n / 256u) + uint2(n % 16u, n / 16u % 16u));
     static const float2 corner[6] = { float2(0, 0), float2(1, 0), float2(0, 1), float2(0, 1), float2(1, 0), float2(1, 1) };
-    float* to = gFlat.to + 18 * id.x;
+    float* to = gFlat.to + 18 * n;
     for (uint k = 0; k < 6; ++k) to[3 * k] = at.x + corner[k].x, to[3 * k + 1] = at.y + corner[k].y, to[3 * k + 2] = 0.0;
 }

@@ -8,6 +8,7 @@
 #include "block_build.h"
 #include "oracle.h"
 #include "palladion/render/loop/engine.h"
+#include "palladion/render/patches/chooser.h"
 #include "scenes.h"
 #include "table_build.h"
 
@@ -108,6 +109,35 @@ TEST(SceneRaysGpu, RaysMeetALargeSurfaceHoweverItIsBuilt) {
       w.chooser.name = way;
       ASSERT_NO_FATAL_FAILURE(expect_the_scene(w, d, std::to_string(steps) + " steps, " + way));
       w.resolver.forget();
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// One that is cut by the picture likewise, from a structure of patches in a plane that has room for more than it has.
+TEST(SceneRaysGpu, RaysMeetASurfaceCutByThePicture) {
+  PLD_RAYS_OPEN(dev);
+  for (const U steps : {1u, 8u}) {
+    World w(*dev, nullptr, steps);
+    ASSERT_NO_FATAL_FAILURE(w.open());
+    auto draws = std::vector<scene::Draw3>();
+    const auto grids = crowd(steps);
+    for (U i = 0; i < grids->scene3->draw_count; ++i) {
+      draws.push_back(grids->scene3->draw(i));
+      if (draws.back().kind == scene::Draw3::Kind::Kernel) draws.back().kernel.bases = {4, 1};
+    }
+    for (const std::uint32_t height : {200u, 2000u}) {
+      const auto d = patches::by_the_picture(frame(draws), resources(), {height});
+      std::vector<Sheet> sheets;
+      for (const auto& p : Casters::of(d, steps)->parts) sheets.insert(sheets.end(), p.sheets.begin(), p.sheets.end());
+      ASSERT_FALSE(sheets.empty());
+      EXPECT_TRUE(std::ranges::all_of(sheets, [](const Sheet& s) { return s.patches && s.room() >= s.patches && 4 * s.room() <= 5 * std::max(s.patches, 13u); }));
+      EXPECT_EQ(height == 2000, 256 * sheets[0].patches >= kSheetFrom);
+      for (const char* way : {kRefitted, kRebuilt}) {
+        w.chooser.name = way;
+        ASSERT_NO_FATAL_FAILURE(expect_the_scene(w, d, std::to_string(steps) + " steps, " + std::to_string(sheets[0].patches) + " patches, " + way));
+        w.resolver.forget();
+      }
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));

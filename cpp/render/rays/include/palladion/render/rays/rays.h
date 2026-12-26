@@ -45,7 +45,9 @@
 //                 places in the product of the node that evaluates them. Small ones that have to be structures of their own
 //                 are still one node: the device builds many at once in the time of one.
 //   kSheetRays    a flat grid's structure of so many points, from which a large formula surface's are refitted in every
-//                 frame: about a tenth of what a build takes, and the same whatever frame was drawn before.
+//                 frame: about a tenth of what a build takes, and the same whatever frame was drawn before. Or, for those
+//                 that are cut by the picture, that of so many patches (Sheet::room) laid out along the curve that their list
+//                 follows. Never refitted from a frame's own, so it is as good at the end of a flight as at its beginning.
 //   kPosedRays    what kSurfaceRays is, of meshes whose points are data over time (engine.shapes): built from the posed points
 //                 and the mesh's own indices as they lie. A large one is refitted, from
 //   kRestRays     its structure at its record's first sample, built once and kept: of no frame, so that what is refitted from it is
@@ -53,7 +55,9 @@
 //   kSceneRays    the structure over both, by where each caster is, so a camera, a lamp or a colour builds nothing.
 // Every implementation needs the device's rays (gpu::RayFacts): a preset without them is refused by that name.
 #pragma once
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -130,6 +134,12 @@ struct Sheet {
   std::uint32_t u = 0, v = 0;
   std::uint32_t patches = 0, edges = 0;  // of one that is cut by the picture (scene::Patches)
   std::uint64_t offset = 0;  // the bytes before its streams, which other surfaces share the product with
+  /// For how many patches its structure is made: past how many there are by a quarter at most, as few sizes as serve a flight.
+  /// The patches that a frame has not lie in one point.
+  std::uint32_t room() const {
+    const std::uint32_t step = std::max(4u, std::bit_floor(patches) / 4);
+    return (patches + step - 1) / step * step;
+  }
 };
 
 /// A mesh whose points are data over time, likewise.
