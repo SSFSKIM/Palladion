@@ -150,6 +150,8 @@ class Stuff(NamedTuple):
 #: on cloth narrow ones, all in marks.
 STUFFS = {"skin": Stuff(2.0, .35, .15, .1, .25), "hair": Stuff(1.0, 1.0, .9, .8), "cloth": Stuff(.85, 1.0, 1.0, .8),
           "fur": Stuff(1.0, 1.0, .9, .8, hairs=True)}
+#: And on what is level, unless its stuff is said: a wall's marks are as large as the wall, and would tear up what falls on it.
+_WALL = Stuff(1.4, .45, .2, .12)
 
 
 # -- forms said by hand ----------------------------------------------------------------------------------------------------
@@ -381,7 +383,7 @@ def lit(h, lamps: tuple, form, palette, shade, more, edge, grain, brush, torn, s
             _refuse(h, "light")
         raise NotImplementedError(f"{h!r} has no shapes, and light is on shapes: a text or an image has none yet")
     said = [_each(v, what, made, shapes) for what, v, made in (("form", form, _form), ("palette", palette, _palette), ("stuff", stuff, _stuff))]
-    said = {id(m.node): (a, b, c or _as_known(m)) for m, a, b, c in zip(shapes, *said)}
+    said = {id(m.node): (a, b, c or (_WALL if isinstance(a, Flat) else _as_known(m))) for m, a, b, c in zip(shapes, *said)}
     out = Light(lamps, ValueTracker(_number("more light", more, None)), ValueTracker(_number("a light's edge", edge)),
                 ValueTracker(_number("how much of the light a shadow takes", shadow)), tuple(_one_color("the shade", shade)))
     grain, brush, torn = (float(_number(what, v)) for what, v in (("a light's grain", grain), ("its brush", brush), ("how torn its borders are", torn)))
