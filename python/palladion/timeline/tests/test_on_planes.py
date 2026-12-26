@@ -4,12 +4,14 @@ by the arithmetic of docs/doperpowers/specs/2026-12-24-c4-leaning-layers-design.
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 import palladion as P
 from palladion.core.nodes import WorldLayer
+from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.values import fold
 
@@ -310,3 +312,111 @@ def test_where_a_place_is_seen_and_what_is_sharp_there() -> None:
     s.to_wire()
     with pytest.raises(DiagnosticError, match="near at one side"):
         s.camera.focus = square
+
+
+# -- among other words -----------------------------------------------------------------------------
+def test_a_camera_zoomed_out_puts_nothing_behind_itself() -> None:
+    far = card(6, 30).lay_flat(below=1, near=1)
+    s = scene(far, fov=90 * D)
+    s.camera.frame.scale(12)
+    r = Record(s)
+    assert r._ground(far)[2] > 0 and r.place(far, (2, -15)) == pytest.approx((2, -1, 1))
+    for x in (card().stand_on(P.Ground(below=1), at=(0, -2)), card(at=(0, -30)).stand_on(P.Ground(below=1))):
+        s = scene(x)
+        s.camera.frame.scale(2)
+        with pytest.raises(DiagnosticError, match="stand_on"):
+            s.to_wire()
+
+
+def test_a_label_named_before_the_card_turns_goes_with_it() -> None:
+    def label(first: bool) -> list:
+        door, mark = card(2, 4, (2, 0)).at_distance(12), P.Dot()
+        if not first:
+            door.rotate(0, axis=P.UP)
+        s = scene(door, mark)
+        mark.always.move_to(s.camera.project(door))
+        s.play(door.animate.rotate(.5, axis=P.UP))
+        s.to_wire(last=True)
+        return [repr(v) for v in mark.node.base("translation")]
+
+    assert label(True) == label(False) and "seen[9]" in label(True)[0]
+
+
+def test_moves_of_the_frame_count_as_moves_of_the_camera() -> None:
+    s = scene(card())
+    s.play(s.camera.frame.animate.scale(.8))
+    with pytest.raises(NotImplementedError, match="has moved"):
+        card().at_distance(left=6, right=60)
+
+
+def test_what_a_layer_holds_is_looked_at_and_its_blend_is_that_of_the_whole() -> None:
+    painted = P.Layer(card(fill_color=P.LinearGradient("#000000", "#ffffff")))
+    with pytest.raises(DiagnosticError, match="only fills and strokes of one colour"):
+        painted.lay_flat(below=1)
+    shade = P.Layer(card(), blend="multiply").lay_flat(below=1)
+    r = Record(scene(shade))
+    held, node = shade.node, r.layer(shade)
+    assert held is not node and (node.blend, held.blend) == (fb.BlendMode.Multiply, fb.BlendMode.Normal)
+    with pytest.raises(DiagnosticError, match="blend"):
+        scene(P.Layer(card(), blend="screen").lay_flat(below=1)).to_wire()
+
+
+def test_a_copy_of_a_part_begins_where_the_whole_has_come() -> None:
+    ground, pair = P.Ground(below=1), P.VGroup(card(), card(at=(1, 0)))
+    pair.stand_on(ground, at=(1, 3))
+    s = scene(pair)
+    s.play(pair.animate.stand_on(ground, at=(5, 10)))
+    one = pair[0].copy()
+    s.add(one)
+    s.wait()
+    r = Record(s)
+    assert one._on_plane.at[0].base == 5 and r.place(one, (0, 0)) - r.place(pair, (0, 0)) == pytest.approx((4, 0, 7))
+
+
+def test_lines_after_a_play_that_have_no_plane_say_so() -> None:
+    x, y = card().at_distance(12), card()
+    s = scene(x, y)
+    s.wait()
+    with pytest.raises(NotImplementedError, match="before a play shows it"):
+        x.at_distance(left=6, right=60)
+    y.at_distance(12)
+    x.at_distance(20)
+    for turns in (lambda: x.animate.rotate(1, axis=P.UP), lambda: y.rotate(1, axis=P.UP), lambda: P.Rotate(y, 1, axis=P.UP)):
+        with pytest.raises(NotImplementedError, match="given its distance after a play|at one distance"):
+            turns()
+
+
+def test_a_turned_one_walks_straight_on_alone() -> None:
+    def film(to):
+        ground = P.Ground(below=1)
+        x = card().stand_on(ground, at=(0, 12)).rotate(1, axis=P.UP)
+        s = scene(x)
+        s.play(x.animate.stand_on(ground, at=to))
+        return s
+
+    film((0, 20)).to_wire()
+    with pytest.raises(DiagnosticError, match="goes only straight on"):
+        film((2, 12)).to_wire()
+    with pytest.raises(DiagnosticError, match="behind where the camera first stands"):
+        film((0, -3)).to_wire()
+
+
+def test_what_is_read_or_stood_on_is_in_the_scene_and_on_its_plane() -> None:
+    label = P.Dot()
+    label.always.move_to(P.Ground(below=1).point_at((1, 12)))
+    with pytest.raises(DiagnosticError, match="nowhere in the scene"):
+        scene(label).to_wire()
+    ground = card()
+    ground.lay_flat(below=1)
+    s = scene(ground, card().lay_on(ground))
+    ground.at_distance(None)
+    with pytest.raises(DiagnosticError, match="taken off its plane"):
+        s.to_wire()
+
+
+def test_the_guides_scene(monkeypatch) -> None:
+    text = (Path(__file__).parents[4] / "docs/authoring.md").read_text().split("### Grounds to stand on")[1]
+    seen = []
+    monkeypatch.setattr(P, "run", lambda s: seen.append(s.to_wire()))
+    exec(compile(text.split("```python\n")[1].split("```")[0], "guide.py", "exec"), {"__name__": "guide"})
+    assert seen

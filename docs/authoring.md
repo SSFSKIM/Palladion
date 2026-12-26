@@ -402,29 +402,33 @@ def lamp():
 scene = P.Scene()
 camera = scene.camera
 sky = cut(P.Rectangle(width=30, height=16), NIGHT).at_distance(400)
-moon = cut(P.Circle(.5), "#fff3c4").move_to((-2.6, 1.6, 0)).at_distance(390)
+moon = cut(P.Circle(.5), "#fff3c4").move_to((.9, 2.5, 0)).at_distance(390)
 sea = cut(P.Rectangle(width=400, height=400), SEA).lay_flat(below=2.4)
-jetty = P.VGroup(*(cut(P.Rectangle(width=3, height=.5), WOOD).shift((0, .56 * k, 0)) for k in range(90))).lay_flat(below=1.6, near=1)
+jetty = P.VGroup(*(cut(P.Rectangle(width=5, height=.5), WOOD).move_to((0, .56 * k, 0)) for k in range(90)))
+jetty.lay_flat(below=1.6, near=1)
+
 lamps, pools = P.VGroup(), P.VGroup()
-for k in range(8):
-    place = (1.35 * (-1) ** k, 4 + 5 * k)
+for k in range(9):
+    place = (1.5 * (-1) ** k, 5 + 5 * k)
     lamps.add(lamp().stand_on(jetty, at=place))
-    pools.add(*(cut(P.Circle(r), GLOW, .13).move_to((*place, 0)) for r in (.5, .9, 1.3)))
+    pools.add(*(cut(P.Circle(r), GLOW, .13).move_to((*place, 0)) for r in (.4, .7, 1)))
 pools.lay_on(jetty)
-girl = P.VGroup(cut(P.Triangle().stretch_to_fit_width(.6).stretch_to_fit_height(1), COAT), cut(P.Circle(.17), IRON).shift((0, .62, 0)))
-girl.stand_on(jetty, at=(.3, 6))
-boat = cut(P.Polygon((-2, 0, 0), (2, 0, 0), (1.5, -.7, 0), (-1.5, -.7, 0)), IRON)
-boat.stand_on(P.Ground(below=2.4), at=(6, 22)).rotate(35 * P.DEGREES, axis=P.UP)
+
+skirt = cut(P.Polygon((-.3, 0, 0), (.3, 0, 0), (0, 1.1, 0)), COAT)
+girl = P.VGroup(skirt, cut(P.Circle(.15), IRON).move_to((0, 1.12, 0))).stand_on(jetty, at=(.3, 9))
+boat = cut(P.Polygon((-2, .7, 0), (2, .7, 0), (1.5, 0, 0), (-1.5, 0, 0)), IRON)
+boat.stand_on(P.Ground(below=2.4), at=(9, 45))
 
 scene.add(sky, moon, sea, jetty, pools, boat, lamps, girl)
-scene.play(camera.animate.travel(14), girl.animate.stand_on(jetty, at=(-.2, 30)), run_time=6)
+scene.play(camera.animate.travel(14), girl.animate.stand_on(jetty, at=(-.2, 30)),
+           boat.animate.rotate(60 * P.DEGREES, axis=P.UP), run_time=6)
 P.run(scene)
 ```
 
-- **`plan.lay_flat(below=1.6)`** is a floor 1.6 under the eye, its lower edge where the camera first stands (`near=2`: 2 ahead of it) and its up leading away; `above=3` is a ceiling. **`cover.lay_on(floor)`** is a plan drawn in the floor's coordinates: a shadow, a puddle, a path. Both keep their coordinates and may lie down after the camera is placed or before.
+- **`plan.lay_flat(below=1.6)`** is a floor 1.6 under the eye, its lower edge where the camera first stands (`near=2`: 2 ahead of it) and its up leading away; `above=3` is a ceiling. **`cover.lay_on(floor)`** is a plan drawn in the floor's coordinates: a shadow, a puddle, a path. Place the camera, its `fov` and its `lens_shift` before these lines or after: they are laid out for where it first stands.
 - **`boy.stand_on(floor, at=(3, 12))`** stands him upright at that place of the plan, on the middle of his lower edge or on `foot=`; `above=2` is a bird. He walks by `boy.animate.stand_on(floor, at=(5, 20))`. **`P.Ground(below=1.6)`** is a ground without a drawing: there `at` is how far to the right and how far ahead.
-- **What is painted in perspective already stays as it is painted**: say how far away its edges are, and it moves rightly with the camera: `houses.at_distance(left=6, right=60)` is a wall, `road.at_distance(bottom=3, top=80)` a road, `water.at_distance(below=2)` a level floor whose horizon is the camera's, `shadow.at_distance(on=water)` lies on it, and `girl.stand_on(water)` stands where she is painted.
-- **A card turns in the world**: `door.at_distance(12)`, then `door.animate.rotate(-80*P.DEGREES, axis=P.UP, about_edge=P.LEFT)` opens it. Without a distance the same words squash the drawing, as they always did.
+- **What is painted in perspective already stays as it is painted**: say how far away its edges are, and it moves rightly with the camera: `houses.at_distance(left=6, right=60)` is a wall, `road.at_distance(bottom=3, top=80)` a road, `water.at_distance(below=2)` a level floor whose horizon is the camera's, `shadow.at_distance(on=water)` lies on it, and `girl.stand_on(water)` stands where she is painted. Say these before the camera first moves.
+- **A card turns in the world**: `door.at_distance(12)`, then `door.animate.rotate(-80*P.DEGREES, axis=P.UP, about_edge=P.LEFT)` opens it towards us. Without a distance the same words squash the drawing, as they always did.
 - **`floor.point_at((3, 12))`** is where a place of a plan is seen, for a label, an arrow or `camera.focus`.
 - On a floor, a wall or a turned card only fills and strokes of one colour are drawn yet; a picture, a gradient or a glow there is refused at its line. What stands upright may have them all.
 

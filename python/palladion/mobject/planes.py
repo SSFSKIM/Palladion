@@ -59,7 +59,7 @@ def of(h) -> OnPlane | None:
 class Ground(Mobject):
     """A level ground without a drawing, to stand and to lie on: `ground = P.Ground(below=1.6)`, 1.6 under the eye. A place on it is
     (how far to the right of where the camera first stands, how far ahead of it): `boy.stand_on(ground, at=(3, 12))`. `above=` is
-    a ceiling. It needs no `scene.add`."""
+    a ceiling. It needs no `scene.add` where something stands or lies on it."""
 
     def __init__(self, below=None, *, above=None):
         super().__init__(Group(type_name="Ground"))
@@ -169,7 +169,10 @@ def refuse_paints(h, word: str, site) -> None:
     """Refuses, at the author's line, a drawing with a paint that no plane shows yet."""
     from .handle import family_nodes
 
-    for n in family_nodes([h], word) if h.node is None or not isinstance(h, Ground) else []:
+    from .world import _below
+
+    tops = [] if isinstance(h, Ground) else family_nodes([h], word)
+    for n in [n for top in tops for n in _below(top)]:
         for use in (getattr(n, "fill_paint", None), getattr(n, "stroke_paint", None), getattr(n, "shader", None), getattr(n, "edge", None)):
             if use is None:
                 continue
@@ -188,7 +191,7 @@ def _first_camera(what: str) -> None:
     from palladion.three_d.camera import Camera
 
     def moves(it) -> bool:
-        return isinstance(getattr(it, "_view", None), Camera) or isinstance(getattr(it, "frame", None), CameraFrame) or any(
+        return isinstance(getattr(it, "_view", None), Camera) or isinstance(getattr(it, "_frame", None), CameraFrame) or any(
             map(moves, (*getattr(it, "items", ()), *getattr(it, "animations", ()))))
 
     if (state := at_line.script()) is not None and any(map(moves, state._scene()._timeline_items())):
@@ -304,7 +307,15 @@ def line(h, ground, at=None, foot=None, above=None, motion_blur=None):
 def is_card(h) -> bool:
     """Whether `rotate` about an axis across the picture turns it in the world, in place of squashing the drawing."""
     real = vars(h).get("_real", h)
-    return vars(real).get("_stands") is not None and vars(real).get("_restood", "world") == "world" and not at_line.is_shadow(real)
+    if at_line.is_shadow(real):
+        return False
+    if (now := vars(real).get("_restood")) is not None:
+        if now == "world":
+            raise NotImplementedError(f"rotate(..., axis=...) of {real!r}, which was given its distance after a play: a card turns in the world where "
+                                      "it has stood at one distance from its first frame on. Say `x.at_distance(d)` before a play shows it, or turn "
+                                      "the drawing before it gets its distance")
+        return False
+    return vars(real).get("_stands") is not None
 
 
 def turned(h, angle, axis, about_point, about_edge) -> tuple:
@@ -347,8 +358,10 @@ def copied(new, memo: dict) -> None:
     if (said := vars(new).get("_on_plane")) is None:
         return
 
-    def mine(trackers) -> tuple:
-        return tuple(memo.get(id(t)) or ValueTracker(t.base) for t in trackers)
+    state = at_line.script()
+
+    def mine(trackers) -> tuple:  # as they are at this line
+        return tuple(memo.get(id(t)) or ValueTracker((t if state is None else state.state(t)).base) for t in trackers)
 
     new._on_plane = replace(said, at=said.at and mine(said.at), turns=said.turns and (*said.turns[:2], *mine(said.turns[2:])), laid=mine(said.laid))
 
@@ -396,9 +409,15 @@ def point_at(h, place) -> Vector:
                          "stands `at=` a place; where the middle of anything is seen says `scene.camera.project(x)`")
     x, y = (fold(v) for v in tuple(place)[:2])
     tx, ty, size = (t.value for t in said.laid)
-    seen = seen_at(world.seen_node(vars(h).get("_real", h)), add(mul(size, x), tx), add(mul(size, y), ty))
+    real = vars(h).get("_real", h)
+    node = world.seen_node(real)
+    node.__dict__["_spot"] = real, call_site()  # refused where it is in no scene
+    seen = seen_at(node, add(mul(size, x), tx), add(mul(size, y), ty))
     out = Spot([*world.on_glass(None, seen[0], seen[1]), 0.0])
     out.ahead = seen.ahead
+    if said.how == "stands" and said.turns is None:  # upright: all of it is as far
+        out.ahead = node.read_seen(6)
+        world.note_turn(real, (out.ahead,), lambda: (seen.ahead,))
     return out
 
 
@@ -488,7 +507,7 @@ class Flat:
         n, (o, way) = np.cross(self.u, self.v), eye.ray(at)
         along = np.dot(n, way)
         t = np.dot(n, self.at - o) / along if abs(along) > 1e-12 else -1.0
-        return float(eye.on + t) if t > 1e-9 else None
+        return float(eye.on + t) if t > 1e-9 and eye.on + t > 1e-9 else None  # before the eye, and before the camera, that counts it
 
     def turn(self) -> tuple:
         """The turn that takes a card before the camera there, x, y, z and w, in the camera's right, up and back."""
@@ -554,6 +573,12 @@ class Planes:
 
     def laid(self, h, said: OnPlane) -> Laid:
         """Where `h` is, and what takes it there."""
+        up = h
+        while (on := of(up).on) is not None:
+            if of(on) is None or not of(on).flat:
+                self.refuse(said, f"{h!r} is on {on!r}, which has been taken off its plane since: lay that down again, `ground.lay_flat(below=1.6)`, "
+                                  "or name another ground")
+            up = on
         out = self._stands(h, said) if said.how == "stands" else Laid(
             "in_plan", anchor=said.turns[1], turn=_about(said.turns)) if said.how == "card" else self._lies(h, said)
         if out.plane != "upright":
@@ -575,6 +600,8 @@ class Planes:
             return Laid("as_seen", anchor=at, distance=far, turn=flat.turn())
         # Where it is as far as the frame a unit of it is one of the frame, and its group is a shift alone.
         far = eye.on + eye.lens / eye.zoom
+        if far <= 1e-9:  # zoomed out so far that this is behind the camera
+            far = eye.lens
         if abs(flat.v[2]) > 1e-3:
             at = np.array([0.0, (far - flat.at[2]) / flat.v[2]])
         elif (far := flat.meets(eye, eye.horizon)) is not None:  # the camera looks straight down
@@ -607,19 +634,27 @@ class Planes:
             self.refuse(said, f"stand_on(..., at=...): {h!r} begins at a place that is known only as the film plays: let it begin at one in numbers")
         ways = np.stack([flat.u, flat.v, eye.up])
         first = flat.at + begins @ ways
-        if first[2] - eye.on <= 1e-9:
+        if first[2] - max(eye.on, 0.0) <= 1e-9:
             self.refuse(said, f"stand_on(..., at=({begins[0]:g}, {begins[1]:g})): that is not ahead of the eye on the first frame, where {h!r} is laid "
                               "out: let it begin farther on")
+        for c in said.at[1].node.clips():
+            if isinstance(c.end, tuple) and not is_expr(to := fold(c.end[0])) and first[2] + (to - begins[1]) * ways[1][2] <= 1e-9:
+                self.refuse(said, f"stand_on(..., at=(..., {to:g})) goes behind where the camera first stands, and no place there is drawn yet: let {h!r} "
+                                  "end before it, or start the camera farther back")
         size, there = eye.size(first[2]), eye.layout(first)
         off = [0.0, 0.0, 0.0]  # how far from there it is at each moment: across, up and ahead
         for tracker, value, begin, way in zip(said.at, values, begins, ways, strict=True):
-            if tracker.node.clips() or is_expr(value):
+            stays = all(isinstance(c.end, tuple) and not is_expr(end := fold(c.end[0])) and abs(end - begin) < 1e-9 for c in tracker.node.clips())
+            if not stays or is_expr(value):
                 by = add(tracker.value, -float(begin))
                 off = [add(o, mul(float(w), by)) if abs(w) > 1e-12 else o for o, w in zip(off, way, strict=True)]
         shift = tuple(add(float(a), mul(size, o)) for a, o in zip(there - size * foot, off, strict=False))
         distance = add(float(first[2]), off[2])
         if said.turns is None:
             return Laid("upright", said.on, False, tuple(there.tolist()), shift, size, distance)
+        if any(map(is_expr, off[:2])):
+            self.refuse(said, f"{h!r} is turned in the world and walks to a side: one that is turned goes only straight on, away from the camera or "
+                              "towards it, yet. Draw it as it looks from there, `x.flip()` for the other side, in place of the turn")
         hinge = there + size * (np.array(said.turns[1]) - foot)
         return Laid("in_plan", None, False, tuple(hinge.tolist()), shift, size, distance, _about(said.turns))
 

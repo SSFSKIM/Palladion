@@ -371,9 +371,13 @@ class Stand(_Say):
 
 def _line(stands: str, method: str):
     """The item of a line after a play, by the method it stands for."""
-    def item(h, distance=None, seen_at=None, motion_blur=None, **leaning):
+    def item(h, distance=..., seen_at=None, motion_blur=None, **leaning):
         from palladion.timeline.animation import Parallel
 
+        if any(v is not None for v in leaning.values()):
+            _too_late("at_distance(left=, right=, ...)")(h)
+        if stands == WORLD and distance is ...:
+            raise TypeError(f"{method}(40): how far ahead of the camera it stands; or None, flat again")
         _whole(h, method)
         _ANY[0] = True
         if stands != WORLD or distance is None:
@@ -386,8 +390,6 @@ def _line(stands: str, method: str):
                 m.__dict__["_restood"] = to
             items = [Stand(m, to) for m in alone or [h]]
             return items[0] if len(items) == 1 else Parallel(*items)
-        if any(v is not None for v in leaning.values()):
-            _too_late("at_distance(left=, right=, ...)")(h)
         if planes.of(h) is not None:
             raise NotImplementedError(f"{method}(...) after a play: {h!r} is on a plane or a ground, and comes off it only into the picture, "
                                       "`x.at_distance(None)`")
@@ -470,6 +472,12 @@ def note_sight(scene, values: tuple, by, *, whole: bool = False, rolled=0.0) -> 
     frame moves, and is asked in the compile where it does, or where something stands at a distance. `whole`: they are for
     such a one already. `rolled`: the camera's roll that they are for; the lines after may say another."""
     scene.__dict__.setdefault("_sights", []).append((values, by, whole, rolled))
+
+
+def note_turn(h, values: tuple, by) -> None:
+    """`values`, read of `h` where it stands upright; `by()` gives them for one that is turned in the world, as a line that comes later
+    may do: the compile asks."""
+    h.__dict__.setdefault("_read_upright", []).append((h, values, by))
 
 
 _PANE = Glass()  # any scene's, for what is asked of a drawing alone
@@ -1188,17 +1196,21 @@ def _one_node(compiler, x: _Layer, entries: list) -> Node:
                     c.group_part != fb.Part.Content for c in a.children):
                 _refuse(f"{_said(x.handle)} is given a distance inside {_name(a)}, which is drawn as one picture and stands at one "
                         "distance: give the whole of it the distance, or take this part out", x.site)
-    if len(nodes) == 1 and not any(e.stands == FIXED for e in entries) and (x.laid is None or x.laid.shift is None):
+    alone = not any(e.stands == FIXED for e in entries)
+    if len(nodes) == 1 and alone:
         if nodes[0].blend not in _BLENDS:
             _refuse(f"{_said(x.handle)} stands at a distance and has a blend that its layer cannot have: layers in the world lie on "
                     'one another normally, add their light (blend="plus") or darken (blend="multiply")', x.site)
-        return nodes[0]
+        if x.laid is None or x.laid.shift is None:
+            return nodes[0]
     parent, = parents.values() if len(parents) == 1 else (None,)
     if parent is None or parent is not compiler.core.root and type(parent) is not Group:
         _refuse(f"{_said(x.handle)} is given a distance, and its parts are placed by different owners, or by a layout: give the "
                 "whole they are in the distance", x.site)
     node = Group(type_name="AtDistance")
     node.site = x.site
+    if len(nodes) == 1 and alone:  # it is the whole that lies on what is behind it
+        node.blend, nodes[0].blend = nodes[0].blend, fb.BlendMode.Normal
     at = min(next(i for i, c in enumerate(parent.children) if c is n) for n in nodes)
     ids = set(map(id, nodes))
     rest = [c for c in parent.children if id(c) not in ids]
@@ -1258,6 +1270,10 @@ def _see(compiler, of: dict, camera) -> None:
         now = 0.0 if camera is None else camera._looks_by()
         if not whole and (of or not still or shifted) or now is not rolled and (is_expr(now) or now != rolled):
             known.update((id(v), X.lift(w)) for v, w in zip(values, by(), strict=True) if is_expr(v))
+    for x in of.values():
+        if (said := planes.of(x.handle)) is not None and said.turns is not None:
+            known.update((id(v), X.lift(w)) for m in x.handle.get_family() for h, values, by in m.__dict__.get("_read_upright", ()) if h is m
+                         for v, w in zip(values, by(), strict=True))
     pane = scene.__dict__.get("_glass")
     if pane is None and not known and not _ASKED[0]:
         return
@@ -1275,6 +1291,8 @@ def _see(compiler, of: dict, camera) -> None:
             r = e.owner
             if r.channel == "seen":
                 by = n if isinstance(r.node, Glass) else r.node
+                if (spot := by.__dict__.get("_spot")) is not None and not _attached(by, scene.core.root):
+                    _refuse(f"point_at(...) of {spot[0]!r}, which is nowhere in the scene: add it, `scene.add(...)`", spot[1])
                 if isinstance(by, Tracker) and not still:  # a value goes by the picture, as what is flat does
                     k = r.component
                     if k > 6:

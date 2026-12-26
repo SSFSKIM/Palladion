@@ -814,7 +814,7 @@ def _rotate(h, angle, axis=None, *, about_point=None, about_edge=None):
 
     if axis is None or np.abs(np.asarray(axis, dtype=float)[:2]).max() <= 1e-9:
         return None
-    if "_stands" in h.__dict__:
+    if "_stands" in h.__dict__ or "_restood" in h.__dict__:
         from . import planes
 
         if planes.is_card(h):

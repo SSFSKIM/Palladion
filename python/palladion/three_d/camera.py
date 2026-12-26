@@ -1224,6 +1224,12 @@ class Camera(FrameCamera, Mobject):
             return point([*world.on_glass(self._scene, seen[0], seen[1]), 0.0])
         a, b, c, d, e, f = (node.read_seen(i) for i in range(6))
         x, y = world.on_glass(self._scene, a * p[0] + c * p[1] + e, b * p[0] + d * p[1] + f)
+
+        def when_turned():
+            seen = world.planes.seen_at(node, p[0], p[1])
+            return world.on_glass(self._scene, seen[0], seen[1])
+
+        world.note_turn(vars(of).get("_real", of), (x, y), when_turned)
         return point([x, y, 0.0])
 
     def project(self, of) -> np.ndarray:

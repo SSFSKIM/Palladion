@@ -54,7 +54,7 @@ class _Turn(Recorded):
         # About OUT or IN the recorded chain turns each node's angle; about any other axis
         # the turn is written directly (`changes`).
         self._axis = a / np.linalg.norm(a) if abs(a[0]) > _TOL or abs(a[1]) > _TOL else None
-        if self._axis is not None and "_stands" in getattr(mobject, "__dict__", ()):
+        if self._axis is not None and not getattr(mobject, "__dict__", {}).keys().isdisjoint(("_stands", "_restood")):
             from palladion.mobject.planes import is_card
 
             if is_card(mobject):

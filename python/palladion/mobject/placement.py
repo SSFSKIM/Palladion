@@ -635,7 +635,7 @@ class Placement:
 
     def rotate(self, angle, axis=C.OUT, *, about_point=None, about_edge=None) -> Placement:
         a, axis_ = _value(angle, "rotate"), _direction(axis)
-        if (axis_[0] or axis_[1]) and "_stands" in vars(vars(self).get("_real", self)) and not _FLIPS[0]:
+        if (axis_[0] or axis_[1]) and not _FLIPS[0] and not vars(vars(self).get("_real", self)).keys().isdisjoint(("_stands", "_restood")):
             from . import planes
 
             if planes.is_card(self):
