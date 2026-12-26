@@ -190,7 +190,25 @@ What it opens beyond these films: any light that a node gives by surface, bounce
 
 By 1 the estimate becomes: materials at every pixel as now (7.7, or 3.8 once they are found once), lamps 11, sky 3.5, shading 2.9. That is 21 to 25 ms in place of 33.7, so a frame of 35 to 39.
 
-## 6. Next
+## 6. The trial: light at half the size, colour at every pixel
+
+Branch `c12/n4-light-by-surface`, on 3d-light's joined head for the 52nd (`c5/light-52`, schema 68), which `c12/on-52nd` doesn't hold yet. `PLD_COARSER=1` turns it on, `PLD_COARSER=shares` has the lamps' shares alone at half the size (section 3), and `PLD_COARSER_CODES` is the limit below.
+
+**What it does,** by nodes:
+
+1. `engine.surfaces.coarser`, `engine.lamp_shares` with `by` 2 and `engine.surfaces.joins`, as in section 3.
+2. `engine.light.places`: each surface of a place gives what it sends back of the light, in two colours of 32 bits without its own: what its matte part sends of white, and what it mirrors for each unit that it mirrors straight on. Beside them its normal and its roughness.
+3. `engine.light.answers`: each surface of the view finds its own colour, roughness and normal as before, and takes the two colours from the places about it that are on its thing. It asks for itself where those places would make it differ by more than the limit in codes of what a screen shows (before exposure and look: to be put right), where its nearest place isn't of its thing, or where its roughness or its leant normal is not theirs.
+4. `engine.lamp_shares.from_coarser` lists rays only for what 3 left, and `engine.lit3d` shades only that.
+
+The sky's light is still asked at every pixel (it has knots already), and so is what is mirrored by rays, which wants every surface's shares: in a frame that has it, 4 can't save its rays. Painted surfaces and the second view of a blurred frame go the way they went.
+
+**First stills** say (one step, 4K, against today's 4K):
+
+- The limit matters little: 4 or 2 codes give the same picture but for a tenth of its differences. So what differs comes from the lamps' shares at half the size, not from the new step. The limit is 2 from here on.
+- **Thin shadows go grey:** in `classroom` the shadows of wires, a pixel wide, came out washed, since four places in one agree. C12-cards found the same in its cells (the advisor, ee3fc684:1101). A place's own rays know how far off the thing is that they met, so they know the edge's width. A place that an edge narrower than two places crosses now says so, and all that it would answer asks for itself. A film for it is made: a net and a thread of 6 to 7 mm in thickness, spread fingers, and print of 17 and 30 pixels on a floor.
+
+## 7. Next
 
 1. `container_port` from 2708 again.
 2. Section 5 as a trial on the 52nd's joined head, light first, with those who own the files.
