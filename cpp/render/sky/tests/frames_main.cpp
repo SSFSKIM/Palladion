@@ -67,6 +67,7 @@ int main(int argc, char** argv) try {
   std::map<std::string, U> keys;
   for (std::size_t k = 0; k < asked.size(); ++k) {
     ir::Diagnostics d;
+    setenv("PLD_FRESH_AT", std::to_string(asked[k]).c_str(), 1);  // fresh.h
     const auto desc = workers->describe(asked[k], {}, d);
     std::string seen;
     if (desc && desc->around)

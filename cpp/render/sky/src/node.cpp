@@ -82,7 +82,7 @@ struct Step {
 constexpr U kList = 1000;
 using rays::parts::Over;
 constexpr U kAsk = kList, kEdge = kList + 16, kNear = kList + 32, kMissing = kList + 32, kKnotsLeft = kList + 48, kLeft = kList;  // of `own` twice, and of `work`
-constexpr U kFreshTiles = kList, kFreshKnots = kList + 16;  // of kFreshForm
+constexpr U kFreshTiles = kList;  // of kFreshForm
 constexpr U kOwnBand = kList + kReportBytes;  // and on, of `own`
 constexpr U kKnots = 8 * view3d::kKnotsApart, kCells = 8 * kCellSide;  // `over`, of the knots
 // Past so much from a knot to the next of what there is of a light, the pixels between look for themselves: what is left out is
@@ -124,7 +124,7 @@ std::vector<Step> make(Form form, bool held, bool fresh = false) {
     else out.push_back({name, asked, Module::Rays, kAsk, with(with(with(seen, scenes), lent), {{Tiles, Read, true}, {Work, Write}, {Edge, ReadWrite}})});
     if (!fresh) out.push_back({"edges", "csEdges", Module::Rays, 64, {{Values, Read}, {Edge, Read}, {Tiles, ReadWrite}}});
     out.push_back({"alone", alone, Module::Rays, fresh ? kAsk : kEdge, with(with(seen, lent), {{Tiles, Read, true}, {Work, Read}, {Edge, Read}, {Own, ReadWrite}})});
-    for (U band = 0; band < (held ? 1 : key ? kBands : kFrameBands); ++band)
+    for (U band = 0; band < (held || fresh ? 1 : key ? kBands : kFrameBands); ++band)
       out.push_back({"own", own, Module::Rays, kOwnBand + 16 * band, with(with(seen, scenes), {{Own, Read, true}, {Work, ReadWrite}})});
     out.push_back({"across", across, Module::Rays, fresh ? kAsk : kNear, with(with(seen, has), {{Tiles, Read, true}, {Work, ReadWrite}, {Edge, Read}})});
     out.push_back({"down", down, Module::Rays, fresh ? kAsk : kEdge, with(with(seen, has), {{Tiles, Read, true}, {Work, ReadWrite}, {Edge, Read}})});
@@ -146,20 +146,18 @@ std::vector<Step> make(Form form, bool held, bool fresh = false) {
     out.push_back({"near", "csNear", Module::Rays, 8, with(with(seen, opens), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Rest, Write}})});
     ask("ask", "csAskMoved", "csAlone", "csOwnMoved", "csAcross", "csDown", {{Scene, Read}, {Of::Moving, Read}, {Still, Read}});
   } else {
-    out.push_back({"clear", "", {}, 0, {{Work, Write}}, gpu::PassKind::Fill});
     const Uses from{{Table, Read}, {KeyViews, Read}, {Of::Now, Read}, {Of::Copies, Read}}, written{{Light, ReadWrite}, {OpenA, ReadWrite}, {OpenB, ReadWrite}};
-    if (fresh) {  // few enough that what the patches don't tell needs no passes of its own
+    if (fresh) {
       out.push_back({"clear", "", {}, 0, {{Edge, Write}}, gpu::PassKind::Fill});
-      out.push_back({"knots", "csKnotsFresh", Module::Take, kFreshKnots, with(with(seen, from), {{Of::Fresh, Read, true}, {Of::Kept, Read}, {Work, ReadWrite}, {Own, ReadWrite}, {Knots, Write}})});
+      out.push_back({"look", "csLookFresh", Module::Take, kFreshTiles, with(with(with(seen, from), written), {{Of::Fresh, Read, true}, {Of::Kept, Read}, {Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Knots, ReadWrite}})});
     } else {
+      out.push_back({"clear", "", {}, 0, {{Work, Write}}, gpu::PassKind::Fill});
       out.push_back({"knots", "csKnots", Module::Take, kKnots, with(with(seen, from), {{Work, ReadWrite}, {Own, ReadWrite}, {Knots, Write}})});
+      out.push_back({"knots left", "csKnotsLeft", Module::Take, kKnotsLeft, with(with(seen, from), {{Own, Read, true}, {Work, ReadWrite}, {Knots, Write}})});
+      out.push_back({"apart", "csApart", Module::Take, 8, with(with(seen, opens), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Work, ReadWrite}, {Knots, ReadWrite}, {Table, Read}})});
+      out.push_back({"missing", "csMissing", Module::Take, kMissing, with(with(with(seen, from), written), {{Own, Read, true}, {Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Work, ReadWrite}, {Knots, Read}})});
+      out.push_back({"left", "csLeft", Module::Take, kLeft, with(with(with(seen, from), written), {{Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Work, Read, true}, {Knots, Read}})});
     }
-    if (!fresh) out.push_back({"knots left", "csKnotsLeft", Module::Take, kKnotsLeft, with(with(seen, from), {{Own, Read, true}, {Work, ReadWrite}, {Knots, Write}})});
-    const Uses apart = with(with(seen, opens), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Work, ReadWrite}, {Knots, ReadWrite}, {Table, Read}});
-    if (fresh) out.push_back({"apart", "csApartFresh", Module::Take, kFreshTiles, with(apart, {{Of::Fresh, Read, true}, {Of::Kept, Read}})});
-    else out.push_back({"apart", "csApart", Module::Take, 8, apart});
-    out.push_back({"missing", fresh ? "csMissingFresh" : "csMissing", Module::Take, kMissing, with(with(with(seen, from), written), {{Own, Read, true}, {Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Work, ReadWrite}, {Knots, Read}})});
-    if (!fresh) out.push_back({"left", "csLeft", Module::Take, kLeft, with(with(with(seen, from), written), {{Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Work, Read, true}, {Knots, Read}})});
     ask("ask", "csAskFresh", "csAlone", fresh ? "csOwnSome" : "csOwnFresh", "csAcross", "csDown", {{Scene, Read}});
   }
   settle();
@@ -701,8 +699,8 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
                 Value::u32(by_), Value::u32(from), Value::of(places)};
   const NodeRef everywhere = b.add(kSkyLight, values_of, {{Input::of(surfaces)}, {Input::of(all)}, keys, moving, seen, copied, {}, {}});
   const char* const trial = std::getenv("PLD_FRESH");
-  if (!trial) return everywhere;
-  const std::vector<Input> fresh{Input::of(b.add("check.fresh", {Value::u32(U(std::stoul(trial)))}, {{Input::of(surfaces)}}))};
+  if (!trial || (alone && *trial == '@')) return everywhere;
+  const std::vector<Input> fresh{Input::of(b.add("check.fresh", {Value::u32(*trial == '@' ? 0 : U(std::stoul(trial))), Value::u32(trial_++)}, {{Input::of(surfaces)}}))};
   std::vector<Input> kept;
   if (!std::getenv("PLD_LONE")) kept.push_back(Input::of(everywhere));
   return b.add(kSkyLight, values_of, {{Input::of(surfaces)}, {Input::of(all)}, keys, moving, seen, copied, fresh, kept});

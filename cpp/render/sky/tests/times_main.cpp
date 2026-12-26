@@ -99,6 +99,7 @@ TEST(Package, Times) {
     if (timing && k == first_timed + range) break;
     if (!timing && k % range == 0 && std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count() >= warm) timing = true, first_timed = k;
     const bool counts = timing && k > first_timed;
+    setenv("PLD_FRESH_AT", std::to_string(frames[k]).c_str(), 1);  // fresh.h
     const auto f = source.describe(0, k);
     ASSERT_TRUE(f->refusal.empty()) << f->refusal;
     InstanceContext ctx;

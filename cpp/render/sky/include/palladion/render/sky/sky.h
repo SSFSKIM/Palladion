@@ -49,11 +49,12 @@ namespace palladion::render::sky {
 ///   cells   words  by 4 x 4 pixels, what a frame needs of them where the light changes evenly (around.slang, KeyPatch)
 inline constexpr char kKeyLight[] = "engine.key_light";
 inline constexpr char kKeyForm[] = "key_light.v4";
-/// Which tiles of 8 x 8 pixels a frame's kSkyLight is asked for, of those that it has: what lies in the others is then nothing.
-/// Words: how many they are, 1, 1, and how many again; the groups of 64 that nine knots of each come to, 1, 1, 0; the tiles,
-/// x | y << 16 each, with room for all that the view has; and a bit for each of these, rows in order.
-inline constexpr char kFreshForm[] = "fresh.tiles.v1";
-inline constexpr std::uint64_t fresh_words(std::uint64_t tiles) { return 8 + tiles + (tiles + 31) / 32; }
+/// Which places of a view a frame is asked for: the light of the others stands already. Words: the groups of 64 places, 1, 1, and
+/// how many places; the tiles of 8 x 8 that have any, 1, 1, and how many again; a bit a place, two words for each tile of the view,
+/// rows in order (view3d's Knots::apart has them so); those tiles, column | row << 16, and the places, x | y << 16, a tile's one
+/// after another, each with room for all that the view has.
+inline constexpr char kFreshForm[] = "fresh.v1";
+inline constexpr std::uint64_t fresh_words(std::uint64_t tiles) { return 8 + 67 * tiles; }
 enum KeyComponent : std::uint32_t { KeyPixels, KeyRest, KeyCells };
 /// Of what moves in a view, in view3d::kAroundForm, its raster half a key view's: what it takes from a still surface near it,
 /// or what arrives at a moving one, as the part of each light that an open surface there has. Inputs: the view's surfaces,
@@ -135,6 +136,7 @@ class Lit {
   std::uint32_t divide_ = 1, by_ = 2;  // a pixel of a key view and of what moves, in the frame's
   std::shared_ptr<const rays::Casters> all_, moving_, still_;  // Casting's
   bool moved_ = false;
+  std::uint32_t trial_ = 0;
   std::vector<Key> keys_;
   std::map<std::uint32_t, Moving> now_;  // by the surfaces' node
   std::optional<graph::NodeRef> all_at_, moving_at_, still_at_;
