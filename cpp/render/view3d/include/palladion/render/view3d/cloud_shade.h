@@ -59,5 +59,6 @@ std::vector<CloudShadeRecord> shade_records(const scene::FrameDescription&, cons
 /// Adds the node that makes them; none where no cloud has any.
 std::optional<graph::NodeRef> add_cloud_shades(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t step);
 void register_cloud_shades(graph::Registry&);  // register_bodies' part
+void ensure_cloud_shade_form(graph::Registry&);  // for who reads them in a registry that may not have them
 
 }  // namespace palladion::render::view3d
