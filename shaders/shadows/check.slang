@@ -25,14 +25,15 @@ struct CheckPush {
     uint4* others;  // Surfaces::rest
     uint* rest0;    // LampShares', of two nodes at most
     uint* rest1;
-    uint where, room, row, column;  // the first: LampShares'; or with kMany, of engine.many_lamps in `first0`, `rest0` and `rest1`, each lamp's place in the scene
+    uint where, room, row, column;  // the first: LampShares'; or with kMany, of engine.many_lamps in `many`, `rest0` and `rest1`, each lamp's place in the scene
     CastScene glass;
     CastScene scene;
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
-    uint2 first0;
-    uint2 first1;
+    DescriptorHandle<Texture2D<uint>> first0;
+    DescriptorHandle<Texture2D<uint>> first1;
+    DescriptorHandle<Texture2D<uint2>> many;
 };
 static const uint kMany = 1u << 31;
 [[vk::push_constant]] ConstantBuffer<CheckPush> gCheck;
@@ -106,13 +107,13 @@ void csCheck(uint3 id : SV_DispatchThreadID) {
     const Surfaces surfaces = { gCheck.others, gCheck.k, gCheck.s, gCheck.more };
     LampShares shares;
     shares.where[0] = gCheck.where, shares.where[1] = 0u, shares.room = gCheck.room;
-    shares.part[0] = { gCheck.rest0, DescriptorHandle<Texture2D<uint>>(gCheck.first0) };
-    shares.part[1] = { gCheck.rest1, DescriptorHandle<Texture2D<uint>>(gCheck.first1) };
+    shares.part[0] = { gCheck.rest0, gCheck.first0 };
+    shares.part[1] = { gCheck.rest1, gCheck.first1 };
     for (uint k = 2; k < 8; ++k) shares.part[k] = shares.part[0];
     const bool many = (gCheck.where & kMany) != 0u;
     ManyShares of;
     of.across = (f->camera.width + 7u) / 8u, of.down = (f->camera.height + 7u) / 8u;
-    of.tiles = (ManyTile*)gCheck.rest1, of.rest = (uint2*)gCheck.rest0, of.first = DescriptorHandle<Texture2D<uint2>>(gCheck.first0);
+    of.tiles = (ManyTile*)gCheck.rest1, of.rest = (uint2*)gCheck.rest0, of.first = gCheck.many;
     of.room = gCheck.room, of.aloneRoom = ~0u;
     of.blocks = uint(sizeof(ManyTile)) * of.across * of.down, of.alone = of.blocks + 4u * 4u * kLampBlockWords * of.across * of.down;
     Seen o = {};

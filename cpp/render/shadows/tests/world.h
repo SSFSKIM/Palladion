@@ -51,7 +51,7 @@ struct Looks {
 struct CheckPush {
   A frame, looks, seen, others, rest[2];
   U where, room, row, column;
-  A glass, scene, k, s, more, first[2];
+  A glass, scene, k, s, more, first[2], many;
 };
 static_assert(sizeof(CheckPush) <= 128 && sizeof(CheckPush) == check::push::check::gCheck::size);
 inline constexpr char kCheck[] = "check.lamp_shares";
@@ -200,7 +200,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     p.others = e->address(in(view3d::SurfacesRest));
     const bool many = view3d::many_lamps(*d.scene3);
     const std::size_t at = 3 + 4 + (many ? 0 : 2 * ask->node), scenes = c.nodes[0]->inputs.at(1).size();
-    p.first[0] = p.first[1] = e->handle(c.uses[at][0]), p.rest[0] = p.rest[1] = e->address(c.uses[at + 1][0]);
+    p.first[0] = p.first[1] = p.many = e->handle(c.uses[at][0]), p.rest[0] = p.rest[1] = e->address(c.uses[at + 1][0]);
     const std::vector<U> asked = view3d::share_nodes(*d.scene3).at(ask->node);
     const std::size_t lamps_here = asked.size();
     for (U j = 0; j < lamps_here; ++j) p.where |= (many ? asked[j] : j + 1) << 8 * j;  // by the place in the node, which the kernel counts by
