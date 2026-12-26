@@ -377,7 +377,7 @@ def test_moves_that_stretch_and_lean_overlap_so_too(pld_ir, tmp_path, seed):
 def test_members_of_one_group_that_overlap_are_taken_so_too(pld_ir, tmp_path, seed):
     rng, s = random.Random(seed), P.Scene(fps=FPS)
     script, targets = _figure(rng, s)
-    lag, items = [0, .3, .6, .5, .15, .25, .45, 1.][seed], []
+    lag, items = [0, .3, .6, .5, .15, .25, .45, 1.][seed % 8], []
     for i in range(3):
         first = i * lag * 10
         items.append(_move(rng, script, targets, 0 if lag < 1 else first, 10, KINDS, begin=first, end=first + 10))

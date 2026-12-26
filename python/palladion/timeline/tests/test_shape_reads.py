@@ -115,3 +115,17 @@ def test_a_label_goes_to_where_a_target_will_stand_from_the_start_or_later(chang
     s.wait(.2)
     at = drawn_box(Evaluated(pld_ir, s, tmp_path), [label])
     np.testing.assert_allclose(((at[0] + at[2]) / 2, at[1]), (3, 1.3 + P.DEFAULT_MOBJECT_TO_MOBJECT_BUFFER), atol=1e-9)
+
+
+def test_a_group_sized_between_two_changes_on_one_line_goes_by_the_first(pld_ir, tmp_path) -> None:  # noqa: F811
+    a, b, s = P.Square(1., key="a").shift(2 * P.LEFT), P.Square(1., key="b").shift(P.RIGHT), P.Scene(fps=10)
+    g = P.VGroup(a, b)
+    s.add(g)
+    s.wait(.1)
+    b.become(P.Square(1.).shift(3 * P.RIGHT))
+    g.scale(2)  # about (.5, 0)
+    b.become(P.Square(1.).shift(5 * P.RIGHT))
+    s.wait(.1)
+    ev = Evaluated(pld_ir, s, tmp_path)
+    np.testing.assert_allclose(drawn_box(ev, [a]), (-5.5, -1, -3.5, 1), atol=1e-6)
+    np.testing.assert_allclose(drawn_box(ev, [b]), (4.5, -.5, 5.5, .5), atol=1e-6)

@@ -702,6 +702,7 @@ class Compiler(PresenceMixin):
         self.member_group: dict[int, AnimationGroup] = {}  # member id -> the outermost lagged group holding it
         self.clock_writes: list = []  # (node, property, member, its group): a clip on a lagged group's clock
         self.item_of: dict[int, Item] = {}  # core interval id -> the item it is
+        self.gave_way: dict[int, tuple] = {}  # (`presence.choose`)
         iv = self.item(root)
         root = played(root)
         if root._at is not None:

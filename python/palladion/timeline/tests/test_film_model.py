@@ -344,7 +344,7 @@ class Film:
             m.foreground
 
 
-@pytest.mark.parametrize("seed", range(0, 200, 10))
+@pytest.mark.parametrize("seed", [*range(0, 200, 10), 270])
 def test_a_random_film_is_what_the_model_has(seed, pld_ir, tmp_path):
     for seed in range(seed, seed + 10):
         film = Film(seed)

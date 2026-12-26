@@ -1645,24 +1645,35 @@ class PresenceMixin:
             c = self.canonical(ev)
             f = frames.get(c)
             key = ("frame", f) if f is not None else ("instant", c)
-            collapsed.pop(key, None)
-            collapsed[key] = (ev, v)
+            before = collapsed.pop(key, None)
+            collapsed[key] = (ev, v, () if before is None else (*before[2], before[:2]))
         current = base
-        for ev, v in collapsed.values():
+        for ev, v, gave_way in collapsed.values():
             if skip_equal and v == current:
                 continue
             item = ev.item
+            if prop == "choice":
+                self.choose(n, ev, v, gave_way)
+                continue
             self.current = item
-            step = self._step_at(ev, 0, "placement")
-            if prop == "choice":  # asked for by what reads the object at one instant (`mapped._Before`)
-                self.item_of[id(step)] = item
-                if (at := self._solved_pair(ev.interval, ev.interval)) is not None:
-                    f = at[0][ev.which == "end"]
-                    self.__dict__.setdefault("_span_frames", {})[id(step)] = f, f
             held = (v, 0.0) if two else v
-            n.tween(prop, start=held, to=held, during=step, site=item.site)
+            n.tween(prop, start=held, to=held, during=self._step_at(ev, 0, "placement"), site=item.site)
             current = v
         self.current = None
+
+    def choose(self, n: Node, ev: _Event, v: float, gave_way=()) -> None:
+        """`n` shows the outline `v` from `ev` on. What reads it at one instant (`mapped._Before`) asks whose step that is, and
+        what earlier ones of its frame gave way to it: `gave_way`, each `(event, outline)`."""
+        was, self.current = self.current, ev.item
+        step = self._step_at(ev, 0, "placement")
+        self.item_of[id(step)] = ev.item
+        if (at := self._solved_pair(ev.interval, ev.interval)) is not None:
+            f = at[0][ev.which == "end"]
+            self.__dict__.setdefault("_span_frames", {})[id(step)] = f, f
+        n.tween("choice", start=v, to=v, during=step, site=ev.item.site)
+        self.current = was
+        if gave_way:
+            self.gave_way[id(step)] = gave_way
 
     def _rank_frames(self, evs: list) -> dict:
         """`canonical instant -> frame` for one node's rank steps at `evs` (`write_ranks`),
