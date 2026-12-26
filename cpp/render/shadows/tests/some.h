@@ -92,17 +92,17 @@ inline void register_some_kept(graph::Registry& r, std::shared_ptr<const Left> l
     give.name = "left", give.kind = gpu::PassKind::Copy;
     give.uses = {{SlotRef::own(0), Read, gpu::kStageCopy}, {out(kept::KeptAsked), Write, gpu::kStageCopy}};
     f.passes.push_back(std::move(give));
-    for (U node = 0; node < n[0].inputs[1].size(); ++node)
-      for (const char* entry : {"others", "pixels"}) {
-        PassTemplate t;
-        t.name = entry;
-        const auto use = [&](SlotRef s, gpu::Access a) { t.uses.push_back({s, a, gpu::kStageCompute}); };
-        use(out(kept::KeptAsked), Read), use(out(kept::KeptShares), ReadWrite), use(out(kept::KeptSharesRest), ReadWrite);
-        use(SlotRef::input(1, std::int32_t(node), view3d::LampSharesLight), Read), use(SlotRef::input(1, std::int32_t(node), view3d::LampSharesRest), Read);
-        use(SlotRef::input(0, 0, view3d::SurfacesK), Read), use(SlotRef::input(0, 0, view3d::SurfacesMore), Read);
-        if (rays::parts::held(pc.device_class)) t.cost = Cost{Cost::Fs::fs(20'000'000'000), {}, {}, 4096};  // not what it takes
-        f.passes.push_back(std::move(t));
-      }
+    const U nodes = U(n[0].inputs[1].size());
+    for (const bool pixels : {false, true}) {
+      PassTemplate t;
+      t.name = pixels ? "pixels" : "others";
+      const auto use = [&](SlotRef s, gpu::Access a) { t.uses.push_back({s, a, gpu::kStageCompute}); };
+      use(out(kept::KeptSharesRest), pixels ? ReadWrite : Write);
+      for (U node = 0; node < nodes; ++node) use(SlotRef::input(1, std::int32_t(node), pixels ? view3d::LampSharesLight : view3d::LampSharesRest), Read);
+      if (pixels) use(out(kept::KeptAsked), Read), use(out(kept::KeptShares), Write), use(SlotRef::input(0, 0, view3d::SurfacesK), Read), use(SlotRef::input(0, 0, view3d::SurfacesMore), Read);
+      if (rays::parts::held(pc.device_class)) t.cost = Cost{Cost::Fs::fs(20'000'000'000), {}, {}, 4096};  // not what it takes
+      f.passes.push_back(std::move(t));
+    }
     return f;
   };
   static const auto nodes_of = [](const auto& c) { return view3d::share_nodes(*regions::FrameContext::from(c.frame).description->scene3); };
@@ -133,14 +133,22 @@ inline void register_some_kept(graph::Registry& r, std::shared_ptr<const Left> l
     if (!c.template_index) return void(c.list.copy(c.pass, 0, 0, bytes(0)));
     gpu::PassEncoder* e = c.open();
     if (!e) return;
-    const U node = (c.template_index - 1) / 2, entry = (c.template_index - 1) % 2;
+    const bool pixels = c.template_index == 2;
+    const U nodes = U(c.nodes[0]->inputs[1].size()), after = 1 + nodes;
     SomePush p{};
-    p.width = c.width, p.height = c.height, p.others = U(std::min(room(c), bytes(4) / 4));
-    p.asked = e->address(c.uses[0][0]) + kept::asked_of_lamps(c.width, c.height, node);
-    p.shares = e->address(c.uses[1][0]) + kept::shares_of_node(c.width, c.height, node), p.rest = e->address(c.uses[2][0]) + 4 * room(c) * node;
-    p.from = e->handle(c.uses[3][0]), p.from_rest = e->address(c.uses[4][0]), p.k = e->handle(c.uses[5][0]), p.more = e->handle(c.uses[6][0]);
-    if (entry) e->dispatch(c.pipelines[1], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
-    else if (p.others) e->dispatch(c.pipelines[0], &p, sizeof p, (p.others + 63) / 64, 1);
+    p.width = c.width, p.height = c.height;
+    for (U node = 0; node < nodes; ++node) {
+      p.rest = e->address(c.uses[0][0]) + 4 * room(c) * node;
+      if (!pixels) {
+        p.others = U(std::min(room(c), bytes(1 + node) / 4)), p.from_rest = e->address(c.uses[1 + node][0]);
+        if (p.others) e->dispatch(c.pipelines[0], &p, sizeof p, (p.others + 63) / 64, 1);
+        continue;
+      }
+      p.others = U(room(c)), p.from = e->handle(c.uses[1 + node][0]);
+      p.asked = e->address(c.uses[after][0]) + kept::asked_of_lamps(c.width, c.height, node), p.shares = e->address(c.uses[after + 1][0]) + kept::shares_of_node(c.width, c.height, node);
+      p.k = e->handle(c.uses[after + 2][0]), p.more = e->handle(c.uses[after + 3][0]);
+      e->dispatch(c.pipelines[1], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
+    }
     e->end();
   };
   require(r.add_implementation(std::move(i), &why));

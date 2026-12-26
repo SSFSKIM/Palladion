@@ -726,7 +726,7 @@ void register_shadows(Registry& r) {
   k.id = kLampSharesKind;
   if (!r.form(kept::kLightKeptForm)) {  // whoever comes first says it: kept.h's
     std::vector<Component> of;
-    for (const char* name : {"asked", "shares", "shares_rest", "knots", "round", "round_rest"}) {
+    for (const char* name : {"asked", "shares", "shares rest", "knots", "round", "round rest"}) {
       Component c;
       c.name = name, c.kind = gpu::SlotKind::Bytes, c.record_bytes = 4;
       of.push_back(c);
