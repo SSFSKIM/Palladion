@@ -59,6 +59,7 @@ void draw2_parts(Encoder& e, const Draw2& d) {
   }
   if (d.field) e.hash(d.field->hash);
   if (d.form) e.hash(d.form->hash);
+  if (d.shader) e.hash(d.shader->hash);
   if (d.edge) e.hash(d.edge->hash);
   if (d.rest) e.hash(d.rest->hash);
 }
@@ -112,6 +113,10 @@ static bool names_output(const ValueColor& c) { return c.value == schema::Surfac
 std::size_t draw3_length(const Draw3& d) {
   std::size_t n = 8 + kDraw3Domain.size() + 1 + 32 + 8 + sizeof(Pose) * d.model.size() + 36 + 3;
   if (d.kind == Draw3::Kind::Shape) n += 8 + 32 * d.shape->samples.size() + 8 + (d.shape->at.size() + 1) * sizeof(Shape::At) + 4 + 1 + 4;
+  if (d.kind == Draw3::Kind::Shape && d.shape->skinned()) {
+    n += 32 + 8;
+    for (const auto& b : d.shape->bent) n += 8 + sizeof(float) * b->size();
+  }
   if (d.kind == Draw3::Kind::Kernel) n += 8 + 4 * d.kernel.outputs.size() + 4 + 8 + 4 * d.kernel.params.size() + 8 + 16;
   if (d.color_by) n += 1 + 8 + 32 + 4 + (names_output(*d.color_by) ? 4 : 0);
   if (d.lines) n += 8 + 16 + 4 + 8;
@@ -143,7 +148,11 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   } else if (d.kind == Draw3::Kind::Shape) {
     static_assert(sizeof(Shape::At) == 12);
     const Shape& s = *d.shape;
-    put(s.mesh), vec(s.samples), vec(s.at), put(s.middle), put(s.step), byte(s.carried), put(s.uv_area);
+    put(s.mesh), vec(s.samples), vec(s.at), put(s.middle), put(s.step), byte((s.carried ? 1u : 0u) | (s.skinned() ? 2u : 0u)), put(s.uv_area);
+    if (s.skinned()) {
+      put(s.skin), put(std::uint64_t(s.bent.size()));
+      for (const auto& b : s.bent) vec(*b);
+    }
   } else {
     const Kernel& k = d.kernel;
     put(k.kernel), vec(k.outputs), put(k.leaf_count), vec(k.params), put(k.u_samples), put(k.v_samples), put(k.domain);
@@ -195,9 +204,13 @@ Hash run3_hash(std::span<const Hash> draws, Bytes* preimage) {
   return e.done();
 }
 
-Hash card_content_hash(std::span<const Draw2> draws, Bytes* preimage) {
-  return draw2_list_hash(kCardContentDomain, draws.size(),
-                         [&](std::size_t r, std::uint8_t* out) { return encode_draw2(draws[r], out); }, preimage);
+Hash card_content_hash(std::span<const Draw2> draws, std::span<const DrawGroup> groups, Bytes* preimage) {
+  const Hash list = draw2_list_hash(kCardContentDomain, draws.size(), [&](std::size_t r, std::uint8_t* out) { return encode_draw2(draws[r], out); },
+                                    groups.empty() ? preimage : nullptr);
+  if (groups.empty()) return list;
+  Encoder e(kCardGroupsDomain, preimage);
+  groups_parts(e, groups);
+  return e.hash(list).done();
 }
 
 Hash card_leaf(const Card& c, Bytes* preimage) {
@@ -205,6 +218,7 @@ Hash card_leaf(const Card& c, Bytes* preimage) {
   e.count(c.plane).raw(c.plane.data(), sizeof(Mat4) * c.plane.size());
   e.u8(std::uint8_t(c.domain)).hash(c.content ? c.content->hash : Hash{});
   if (c.still) e.u8(1);  // else the bytes from before it
+  if (const auto& l = c.layer) e.u8(2).f32(l->opacity).f32(l->brightness).u8(std::uint8_t(l->blend)).f32(l->nearest).u32(l->rank).u32(l->ground);
   return e.done();
 }
 
@@ -214,6 +228,9 @@ Hash view_hash(const View& v, Bytes* preimage) {
   e.count(v.steps);
   for (const CameraStep& s : v.steps)
     e.f32s(s.view_from_world).u8(std::uint8_t(s.projection)).f32(s.vertical_fov).f32(s.ortho_height).f32(s.near).f32(s.far);
+  if (v.middle != Vec2{}) e.f32s(v.middle);
+  if (std::ranges::any_of(v.steps, &CameraStep::lens))  // after the steps, whose number says that it follows
+    for (const CameraStep& s : v.steps) e.f32(s.shift[0]).f32(s.shift[1]).f32(s.aperture).f32(s.focus);
   return e.done();
 }
 
@@ -420,6 +437,7 @@ Hash seen_layer_hash(const SeenLayer& l, Bytes* preimage) {
   e.hash(l.content ? l.content->hash : Hash{}).count(l.seen);
   for (const OverlayHeader& m : l.seen) e.raw(m.transform.data(), sizeof m.transform).raw(&m.stroke_scale, sizeof(double));
   e.f32(l.z).f32(l.blur).f32(l.opacity).f32(l.brightness).u8(std::uint8_t(l.blend));
+  if (l.rank) e.u32(l.rank).u32(l.ground).f32s(l.ends);
   return e.done();
 }
 

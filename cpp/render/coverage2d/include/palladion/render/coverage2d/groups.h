@@ -71,6 +71,8 @@ struct Group {
   bool isolated() const {
     return isolate || opacity < 1 || blend != BLEND_NORMAL || mask != MaskKind::None;
   }
+  // Whether its result lies on what is below as its draws would: an opaque one of them hides that too.
+  bool plain() const { return opacity == 1 && blend == BLEND_NORMAL && mask == MaskKind::None; }
   bool weighs() const { return opacity < 1 || blend != BLEND_NORMAL; }  // else it can only vanish or stay
   uint32_t content_first() const { return first + clipped; }
   uint32_t content_last() const { return mask == MaskKind::None ? last : mask_first; }
