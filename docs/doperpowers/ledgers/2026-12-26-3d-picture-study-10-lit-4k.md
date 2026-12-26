@@ -198,7 +198,7 @@ Branch `c12/n4-light-by-surface`, on 3d-light's joined head for the 52nd (`c5/li
 
 1. `engine.surfaces.coarser`, `engine.lamp_shares` with `by` 2 and `engine.surfaces.joins`, as in section 3.
 2. `engine.light.places`: each surface of a place gives what it sends back of the light, in two colours of 32 bits without its own: what its matte part sends of white, and what it mirrors for each unit that it mirrors straight on. Beside them its normal and its roughness.
-3. `engine.light.answers`: each surface of the view finds its own colour, roughness and normal as before, and takes the two colours from the places about it that are on its thing. It asks for itself where those places would make it differ by more than the limit in codes of what a screen shows (before exposure and look: to be put right), where its nearest place isn't of its thing, or where its roughness or its leant normal is not theirs.
+3. `engine.light.answers`: each surface of the view finds its own colour, roughness and normal as before, and takes the two colours from the places about it that are on its thing. It asks for itself where those places would make it differ by more than the limit in codes of what a screen shows (exposed, but before the look: to be put right), where its nearest place isn't of its thing, or where its roughness or its leant normal is not theirs.
 4. `engine.lamp_shares.from_coarser` lists rays only for what 3 left, and `engine.lit3d` shades only that.
 
 The sky's light is still asked at every pixel (it has knots already), and so is what is mirrored by rays, which wants every surface's shares: in a frame that has it, 4 can't save its rays. Painted surfaces and the second view of a blurred frame go the way they went.
