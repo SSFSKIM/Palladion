@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 
 #include "flag.h"
 #include "palladion/gpu/testkit.h"
@@ -247,6 +248,59 @@ TEST(Cloth, ItLiesOverATableAndOnTheFloorAndIsLifted) {
   EXPECT_GT(on_floor, 20);
   EXPECT_GT(shallow, .001);
   EXPECT_GT(low, .001);
+}
+
+// A table whose top swells and leans while a cloth lies on it, beside a floor that doesn't bend: where it is is asked for by name,
+// each name once, and gone on with it is the same.
+TEST(Cloth, WhatBendsCarriesItAndIsAskedForOnce) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  constexpr std::uint32_t kLong = 40;
+  constexpr float h = 1.f / 60;
+  Cloth c = spread(kLong);
+  std::swap(c.bodies[0], c.bodies[1]);
+  c.bodies[1].bends = true;
+  const ClothBody table = c.bodies[1];
+  const auto name = [](std::uint32_t n) { return ir::blake3(std::array<std::uint8_t, 1>{std::uint8_t(n)}); };
+  const auto high = [](std::uint32_t n, float x) { const float t = n < 10 ? 0 : h * float(n - 10); return t * (.3f + x); };
+  const auto fast = [](std::uint32_t n, float x) { return n < 10 ? 0.f : .3f + x; };
+  std::map<ir::Hash, int> asked;
+  const auto plan = cloth_plan(c, [&](std::uint32_t n) {
+    ClothGiven g;
+    g.holds = {{raised(0, -.25f), {}, raised(0, -.25f), {}, 1}, {raised(0, -.175f), {}, raised(0, -.175f), {}, 1}};
+    g.bends = {{name(n - 1), name(n)}};
+    return g;
+  }, [&](std::uint32_t body, const ir::Hash& which) {
+    EXPECT_EQ(body, 1u);
+    ++asked[which];
+    std::uint32_t n = 0;
+    while (name(n) != which) ++n;
+    ClothPoints q{table.points, std::vector<std::array<float, 3>>(table.points.size())};
+    for (std::size_t v = 0; v < q.at.size(); ++v)
+      if (q.at[v][2] > 0) q.speed[v][2] = fast(n, q.at[v][0]), q.at[v][2] += high(n, q.at[v][0]);
+    return q;
+  });
+  const Folder one, two;
+  EXPECT_TRUE(go(one.at, *plan, *d).whole);
+  EXPECT_EQ(d->errorCount(), 0u) << told(*d);
+  EXPECT_EQ(asked.size(), kLong + 1u);
+  for (const auto& [n, times] : asked) EXPECT_EQ(times, 1);
+  int steps = 0;
+  EXPECT_FALSE(go(two.at, *plan, *d, [&] { return ++steps > 700; }).whole);
+  EXPECT_TRUE(go(two.at, *plan, *d).whole);
+  const auto all = drawn(one.at, *plan);
+  EXPECT_EQ(all, drawn(two.at, *plan));
+  double shallow = 1;
+  int on_table = 0;
+  for (std::uint32_t n = 0; n < all.size(); ++n)
+    for (const ir::ShapePoint& q : points(one.at, all[n])) {
+      const auto [x, y, z] = q.place;
+      if (std::abs(x) > .19f || std::abs(y) > .14f) continue;
+      const double over = double(z) - high(n, x);  // the top is a plane that leans
+      shallow = std::min(shallow, over), on_table += n + 1 == all.size() && over < .006;
+    }
+  std::printf("nearest to the leaning top %.2f mm, %d points on it at the end\n", 1000 * shallow, on_table);
+  EXPECT_GT(shallow, .0005);
+  EXPECT_GT(on_table, 100);
 }
 
 TEST(Cloth, NothingHangsOnWhatTheMemoryHeld) {

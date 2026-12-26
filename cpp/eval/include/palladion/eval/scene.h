@@ -653,6 +653,9 @@ class SceneEvaluator {
   /// it reads, in its kernel's order. Empty for any other node. The kernel itself names none of them: surfaces of one
   /// function have one kernel, whatever each reads.
   std::vector<double> surface_inputs(std::uint32_t node, const EvaluatedScene& scene) const;
+  /// The points of a surface that is given by a formula, in `scene`: x, y and z of each over its grid, along u first, in its own
+  /// units. None for any other node.
+  std::vector<double> surface_points(std::uint32_t node, const EvaluatedScene& scene) const;
 
   /// Whether `node` is a group whose Opacity, with what reaches it from above, fades the picture of what it holds and not
   /// each draw of it (package.fbs Opacity).

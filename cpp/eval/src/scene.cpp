@@ -2759,7 +2759,7 @@ std::array<double, 6> SceneEvaluator::Impl::read_box(const ReadEntry& e, const S
           return LocalPath{{}, {}, {nodes[m].mesh->positions()->data(), nodes[m].mesh->positions()->size()}};
         if (g.kind == NodeGeometry::Kind::Kernel && nodes[m].surface) {
           const StepScene its = seen_by(scene, m);
-          surface_points(*nodes[m].surface, nodes[m].kernel, FrameGrid::seconds(its.time), its.reads, grid);
+          eval::surface_points(*nodes[m].surface, nodes[m].kernel, FrameGrid::seconds(its.time), its.reads, grid);
           return LocalPath{{}, {}, grid};
         }
         if (g.kind == NodeGeometry::Kind::Trail && nodes[m].trail && nodes[m].trail->baked)
@@ -3978,6 +3978,15 @@ void SceneEvaluator::release_scratch() const {
 
 std::vector<double> SceneEvaluator::surface_inputs(std::uint32_t node, const EvaluatedScene& scene) const {
   return impl_->surface_values(node, scene);
+}
+
+std::vector<double> SceneEvaluator::surface_points(std::uint32_t node, const EvaluatedScene& scene) const {
+  std::vector<double> out;
+  const NodePrep& p = impl_->nodes[node];
+  if (!p.surface) return out;
+  const auto [time, reads] = impl_->taken_by(node, scene);
+  eval::surface_points(*p.surface, p.kernel, FrameGrid::seconds(time), reads, out);
+  return out;
 }
 
 bool SceneEvaluator::fades_as_one(std::uint32_t node) const { return impl_->nodes[node].fades; }

@@ -41,11 +41,12 @@ JobReply bake_job(const JobRequest& q) {
   sim::Progress sum;
   std::string device;
   if (q.roots.blobs.empty()) throw JobError("bake was given no blob store to put its samples in");
+  const std::shared_ptr<const ir::Blobs> blobs = blobs_at(q.roots.blobs);
   const OpenedPackages::Package package = opened_packages().open(resolve(q, r.package(), "package"), d);
   if (package && same_package(r.package_hash(), package->container().package_hash, d)) {
     std::vector<BakeRun> runs;
     const eval::SceneEvaluator* evaluator = package->evaluator(d);
-    ok = evaluator && bake_runs(*package->container().package(), package->container(), *evaluator, d, runs);
+    ok = evaluator && bake_runs(*package->container().package(), package->container(), *evaluator, *blobs, d, runs);
     if (ok)
       for (BakeRun& run : runs) {
         Work w{std::move(run), nullptr, nullptr};

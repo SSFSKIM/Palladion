@@ -6,9 +6,12 @@
 #include <algorithm>
 #include <filesystem>
 #include <functional>
+#include <numeric>
 
 #include "bake_build.h"
 #include "bakes.h"
+#include "palladion/ir/shape_block.h"
+#include "palladion/sim/cloth.h"
 
 namespace {
 
@@ -70,7 +73,7 @@ std::vector<ir::Hash> names(const Built& b) {
   ir::Diagnostics d;
   const auto evaluator = palladion::eval::SceneEvaluator::create(*b.container, d);
   std::vector<j::detail::BakeRun> runs;
-  if (!evaluator || !j::detail::bake_runs(*b.container->package(), *b.container, *evaluator, d, runs)) throw std::runtime_error(messages(d));
+  if (!evaluator || !j::detail::bake_runs(*b.container->package(), *b.container, *evaluator, *j::blobs_at(starts().at), d, runs)) throw std::runtime_error(messages(d));
   return runs.at(0).names->names;
 }
 std::vector<ir::Hash> names(Flag f) { return names(build(f)); }
@@ -206,6 +209,117 @@ TEST(Bakes, WhatItTouchesActsOnItAsItMovesAndByItsShapeAlone) {
   EXPECT_NE(refused_with([](Flag& f) { f.set(body(f, false), P::Scale, {0, 0, 0}); }).find("has no size when it begins"), std::string::npos);
   EXPECT_NE(refused_with([](Flag& f) { body(f, false), f.run().reads[2]->what.AsBakeBody()->node = f.pole; }).find("which is no surface"), std::string::npos);
   EXPECT_NE(refused_with([](Flag& f) { body(f, false), f.run().reads[2]->what.AsBakeBody()->node = f.cloth; }).find("which goes where the run itself goes"), std::string::npos);
+}
+
+// Surfaces whose points move by themselves: a formula, z = x + the time where it is told to, and a mesh by its samples.
+void touch(Flag& f, std::uint32_t node) {
+  f.base(node, P::Translation, constant({0, 0, 0}));
+  S::BakeBodyT q;
+  q.node = node;
+  f.run().reads.push_back(std::make_unique<S::BakeReadT>()), f.run().reads.back()->to = 0, f.run().reads.back()->what.Set(std::move(q));
+}
+std::uint32_t hill(Flag& f, bool rises) {
+  const auto u = f.b.param(0), v = f.b.param(1);
+  const std::uint32_t node = f.surface(0, u, v, rises ? u + f.b.time() * f.b.constant(.1) : u);
+  touch(f, node);
+  return node;
+}
+// Four points of a sheet, a sample every other frame, that go up by .1 a sample from the third on.
+std::uint32_t sheet(Flag& f, std::uint32_t many, std::uint32_t still = 2) {
+  S::SampledMeshT m;
+  flatbuffers::FlatBufferBuilder fbb;
+  const std::vector<std::uint32_t> faces{0, 1, 2, 1, 3, 2};
+  m.mesh = std::make_unique<S::ResourceRef>(f.ref(palladion::eval::test::finish(fbb, S::CreateShapeMeshDirect(fbb, 4, &faces))));
+  m.sample_step = 2 * f.frame, m.between = S::ShapeBetween::Mixed;
+  for (std::uint32_t k = 0; k < many; ++k) {
+    ir::ShapeHead h{};
+    std::memcpy(h.magic, ir::kShapeMagic, sizeof h.magic);
+    const float z = .1f * float(k > still ? k - still : 0);
+    h.points = 4, h.places = ir::PlaceForm::Floats, h.places_at = 256, h.bytes = 256 + 48, h.high[0] = h.high[1] = 1, h.low[2] = h.high[2] = z;
+    std::vector<std::uint8_t> bytes(h.bytes);
+    const float at[12] = {0, 0, z, 1, 0, z, 0, 1, z, 1, 1, z};
+    std::memcpy(bytes.data(), &h, sizeof h), std::memcpy(bytes.data() + 256, at, sizeof at);
+    const sim::Digest digest = starts().store.put(bytes);
+    std::uint32_t blob = 0;
+    const auto id = [](const auto& b) { sim::Digest d{}; std::ranges::copy(*b->digest->bytes(), d.begin()); return d; };
+    while (blob < f.pkg->blobs.size() && id(f.pkg->blobs[blob]) != digest) ++blob;
+    if (blob == f.pkg->blobs.size()) {
+      auto b = std::make_unique<S::BlobT>();
+      b->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(digest));
+      b->size = bytes.size(), b->role = "shape";
+      f.pkg->blobs.push_back(std::move(b));
+    }
+    S::ShapeSampleT s;
+    s.points = blob, s.low = std::make_unique<S::Vec3>(0, 0, z), s.high = std::make_unique<S::Vec3>(1, 1, z);
+    m.samples.push_back(std::make_unique<S::ShapeSampleT>(s));
+  }
+  // The package's table is in the order of its digests.
+  std::vector<std::uint32_t> order(f.pkg->blobs.size()), place(order.size());
+  std::iota(order.begin(), order.end(), 0u);
+  std::ranges::sort(order, {}, [&](std::uint32_t i) { return std::vector(f.pkg->blobs[i]->digest->bytes()->begin(), f.pkg->blobs[i]->digest->bytes()->end()); });
+  std::vector<std::unique_ptr<S::BlobT>> sorted;
+  for (std::uint32_t k = 0; k < order.size(); ++k) place[order[k]] = k, sorted.push_back(std::move(f.pkg->blobs[order[k]]));
+  f.pkg->blobs = std::move(sorted);
+  for (auto& s : m.samples) s->points = place[s->points];
+  for (auto& s : f.shape().samples) s->points = place[s->points];
+  S::SurfaceT s;
+  s.source.Set(std::move(m));
+  S::NodeKindUnion k;
+  k.Set(std::move(s));
+  const std::uint32_t node = f.add(std::move(k), 0, "Sheet");
+  f.along_time(node), touch(f, node);
+  return node;
+}
+
+TEST(Bakes, WhatBendsActsOnItByWhereItsPointsAre) {
+  const auto still = names_with([](Flag& f) { hill(f, false); }), rises = names_with([](Flag& f) { hill(f, true); });
+  EXPECT_EQ(rises, names_with([](Flag& f) { hill(f, true); }));
+  EXPECT_EQ(shared(still, rises), 0u);  // one of them has points that may move
+  // Samples: 2 frames each, the last holds. What only a later one says leaves the steps before it.
+  const auto plain = names_with([](Flag& f) { sheet(f, 8); });
+  EXPECT_EQ(plain.size(), 37u);
+  EXPECT_EQ(shared(plain, names_with([](Flag& f) { sheet(f, 9); })), 6u + 15);
+  EXPECT_EQ(shared(plain, names_with([](Flag& f) { sheet(f, 8, 3); })), 6u + 5);
+  EXPECT_EQ(plain, names_with([](Flag& f) { f.set(sheet(f, 8), P::Visible, {0}); }));
+  // One that another run gives.
+  Flag f(kStart);
+  const std::uint32_t node = sheet(f, 8);
+  S::BakeT other(f.run());
+  other.reads.pop_back(), other.gives = {node}, other.step = 2 * f.frame, other.done = 8;
+  S::NodeKindUnion k;
+  k.Set(std::move(other));
+  f.add(std::move(k), 0, "Other");
+  EXPECT_NE(refused(f).find("BAKE_"), std::string::npos);
+}
+
+TEST(Bakes, WhereWhatBendsIsIsReadAsTheSceneHasIt) {
+  for (const bool samples : {false, true}) {
+    Flag f(kStart);
+    if (samples) sheet(f, 8, 0);
+    else hill(f, true);
+    const Built b = build(f);
+    ir::Diagnostics d;
+    const auto evaluator = palladion::eval::SceneEvaluator::create(*b.container, d);
+    const auto blobs = j::blobs_at(starts().at);
+    std::vector<j::detail::BakeRun> runs;
+    ASSERT_TRUE(evaluator && j::detail::bake_runs(*b.container->package(), *b.container, *evaluator, *blobs, d, runs)) << messages(d);
+    // Moment 6 + k is frame k of 30 a second. In the flag's space, which stands at (-1, 0, 2).
+    for (const std::uint32_t k : {1u, 4u, 9u}) {
+      const auto bends = sim::cloth_bends(*runs[0].plan, 6 + k);
+      ASSERT_EQ(bends.size(), 1u);
+      const auto& [begins, ends] = bends[0];
+      const float t0 = float(k - 1) / 30, t1 = float(k) / 30, rate = samples ? 1.5f : .1f;
+      for (const auto& [at, t] : {std::pair{&begins, t0}, std::pair{&ends, t1}}) {
+        ASSERT_EQ(at->at.size(), samples ? 4u : 64u);
+        for (std::size_t v = 0; v < at->at.size(); ++v) {
+          const float x = at->at[v][0] - 1, z = at->at[v][2] + 2;
+          EXPECT_NEAR(z, (samples ? 0 : x) + rate * t, 1e-5) << k << " " << v;
+          EXPECT_NEAR(at->speed[v][2], rate, 1e-3) << k << " " << v;
+          EXPECT_NEAR(at->speed[v][0], 0, 1e-3);
+        }
+      }
+    }
+  }
 }
 
 TEST(Bakes, WhatLiesInAShipFeelsAsMuchOfItsWayAsItIsTold) {

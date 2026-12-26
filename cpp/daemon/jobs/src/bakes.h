@@ -21,9 +21,10 @@ struct BakeRun {
 };
 
 /// Every run of the package, each with what every step of it is given. BAKE_INVALID or BAKE_NOT_DONE_YET at the node whose run
-/// cannot be made. `evaluator` is of the package, whose own samples it doesn't ask for.
-bool bake_runs(const schema::ScenePackage& package, const ir::Container& container, const eval::SceneEvaluator& evaluator, ir::Diagnostics& diagnostics,
-               std::vector<BakeRun>& out);
+/// cannot be made. `evaluator` is of the package, whose own samples it doesn't ask for; `blobs` has the samples of what a run
+/// touches. The runs' plans ask the package, the evaluator and `blobs` for more while they are solved.
+bool bake_runs(const schema::ScenePackage& package, const ir::Container& container, const eval::SceneEvaluator& evaluator, const ir::Blobs& blobs,
+               ir::Diagnostics& diagnostics, std::vector<BakeRun>& out);
 
 /// Puts into the package what the store has of each run, and says so in its Bake. Nothing to do, not even closing the package,
 /// without one. A run's name hangs on what the script says and not on what is worked out, so it is the same in every build.

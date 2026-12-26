@@ -40,6 +40,11 @@ struct ClothBody {
   std::vector<std::array<float, 3>> points;            // in the body's own space, no place twice
   std::vector<std::array<std::uint32_t, 3>> faces;
   bool open = false;
+  bool bends = false;                                  // its points move by themselves too: `points` are those it starts with
+};
+/// Where the points of a body that bends are at one moment, in the body's own space, and how fast each goes there.
+struct ClothPoints {
+  std::vector<std::array<float, 3>> at, speed;
 };
 
 // What a step is given. The kernels take these as they lie (shaders/sim/cloth_scene.slang).
@@ -62,6 +67,7 @@ struct ClothGiven {
   ClothSpace space;
   std::vector<ClothGust> winds;   // 4 at most
   std::vector<ClothHold> holds;   // one for each pin, then one for each body
+  std::vector<std::array<ir::Hash, 2>> bends;  // of each body that bends, the names of its points as the step begins and as it ends
 };
 
 struct Cloth {
@@ -75,7 +81,12 @@ struct Cloth {
   double calm = 0;                // seconds from the start in which no point goes fast: for one that begins under strain
 };
 
-/// `given`: by step, from 1. Throws std::runtime_error where the mesh is none that can be worked out, and says why.
-std::unique_ptr<Plan> cloth_plan(Cloth cloth, std::function<ClothGiven(std::uint32_t)> given);
+/// `given`: by step, from 1. `points`: those of the body `body` that go by a name which a step was given, asked for when the solver
+/// first needs them; a name is made of all that they hang on. Throws std::runtime_error where the mesh is none that can be worked
+/// out, and says why.
+std::unique_ptr<Plan> cloth_plan(Cloth cloth, std::function<ClothGiven(std::uint32_t)> given,
+                                 std::function<ClothPoints(std::uint32_t body, const ir::Hash& name)> points = {});
+/// Of such a plan, where the points of the bodies that bend are as step n begins and as it ends: for whoever looks at a run.
+std::vector<std::array<ClothPoints, 2>> cloth_bends(const Plan& plan, std::uint32_t n);
 
 }  // namespace palladion::sim

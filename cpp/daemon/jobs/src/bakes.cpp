@@ -14,6 +14,7 @@
 
 #include "palladion/eval/time.h"
 #include "palladion/ir/schema.h"
+#include "palladion/ir/shape_block.h"
 #include "palladion/sim/cloth.h"
 
 namespace palladion::daemon::jobs::detail {
@@ -121,11 +122,13 @@ struct Seen {
   std::vector<Mat4> world;                    // of each node asked for
   std::vector<std::array<double, 4>> values;  // of each property asked for
   std::vector<double> there;                  // of each node asked after: 0 hidden, 1 there, and between them as it fades
+  std::vector<std::vector<double>> formulas;  // of each surface asked for, what its points hang on
 };
 class Times {
  public:
-  Times(const eval::SceneEvaluator& e, std::vector<std::uint32_t> nodes, std::vector<std::pair<std::uint32_t, S::PropertyId>> values, std::vector<std::uint32_t> there)
-      : e_(e), nodes_(std::move(nodes)), values_(std::move(values)), there_(std::move(there)) {}
+  Times(const eval::SceneEvaluator& e, std::vector<std::uint32_t> nodes, std::vector<std::pair<std::uint32_t, S::PropertyId>> values, std::vector<std::uint32_t> there,
+        std::vector<std::uint32_t> formulas)
+      : e_(e), nodes_(std::move(nodes)), values_(std::move(values)), there_(std::move(there)), formulas_(std::move(formulas)) {}
   void want(std::int64_t t) { at_.try_emplace(t); }
   void look() {  // at the moments that were asked for since the last time
     std::vector<std::pair<const std::int64_t, Seen>*> all;
@@ -138,6 +141,7 @@ class Times {
         for (const std::uint32_t n : nodes_) all[i]->second.world.push_back(s.nodes[n].world);
         for (const auto& [n, p] : values_) all[i]->second.values.push_back(s.nodes[n][p]);
         for (const std::uint32_t n : there_) all[i]->second.there.push_back(s.nodes[n].visible ? std::clamp(s.nodes[n].opacity, 0., 1.) : 0);
+        for (const std::uint32_t n : formulas_) all[i]->second.formulas.push_back(e_.surface_inputs(n, s));
       }
     };
     std::vector<std::thread> beside;
@@ -153,7 +157,7 @@ class Times {
   const eval::SceneEvaluator& e_;
   const std::vector<std::uint32_t> nodes_;
   const std::vector<std::pair<std::uint32_t, S::PropertyId>> values_;
-  const std::vector<std::uint32_t> there_;
+  const std::vector<std::uint32_t> there_, formulas_;
   std::map<std::int64_t, Seen> at_;
 };
 
@@ -179,72 +183,202 @@ struct Setup {
   const S::Composition& comp;
   const ir::Container& container;
   const eval::SceneEvaluator& evaluator;
+  const ir::Blobs& blobs;
   const S::Bake& bake;
   std::int64_t moment(std::uint32_t n) const { return bake.begin() + (std::int64_t(n) - bake.settle()) * bake.step(); }
   std::uint32_t last() const { return bake.settle() + bake.steps(); }
 };
 
-/// A surface's mesh as something in the way: where it is at the first moment, by `to`, in metres, each place once.
-sim::ClothBody body_of(const Setup& u, std::uint32_t node, const Mat4& to) {
-  const S::Surface& s = *u.comp.nodes()->Get(node)->kind_as_Surface();
-  const S::MeshResource* source = s.source_as_MeshResource();
-  if (!source) not_yet("touches " + called(u.comp, node) + ", whose points " + (s.source_as_SampledMesh() ? "are given over time" : "come from a formula") + "; what it touches is a solid or a mesh as yet");
-  const S::MeshData& mesh = *resource<S::MeshData>(u.container, source->data());
-  const std::uint32_t count = mesh.positions() ? mesh.positions()->size() / 3 : 0, corners = mesh.indices() ? mesh.indices()->size() : 0;
-  std::vector<V3> at(count);
-  V3 low{1e300, 1e300, 1e300}, high{-1e300, -1e300, -1e300};
-  for (std::uint32_t v = 0; v < count; ++v)
-    for (int k = 0; k < 3; ++k) {
-      const auto p = [&](std::uint32_t c) { return mesh.positions()->Get(3 * v + c); };
-      at[v][k] = to[k] * p(0) + to[4 + k] * p(1) + to[8 + k] * p(2) + to[12 + k];
-      if (!std::isfinite(at[v][k])) refuse("touches " + called(u.comp, node) + ", which has a point that is nowhere");
-      low[k] = std::min(low[k], at[v][k]), high[k] = std::max(high[k], at[v][k]);
-    }
-  if (!corners) refuse("touches " + called(u.comp, node) + ", which has no faces");
-  // A corner, a seam of its images: vertices of one place are one point.
-  const double near = 1e-6 * std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]}), cell = 8 * near;
+std::array<float, 12> rows(const Mat4& m, double grain) {
+  std::array<float, 12> out;
+  for (int r = 0; r < 3; ++r)
+    for (int c = 0; c < 4; ++c) out[std::size_t(4 * r + c)] = float(held(m[std::size_t(4 * c + r)], grain));
+  return out;
+}
+
+/// The skin of something in the way, in its own units: its triangles, and where its points are at some moments, the run's first
+/// before the others.
+struct Skin {
+  std::vector<std::array<std::uint32_t, 3>> faces;
+  std::vector<std::vector<V3>> at;
+  double fine = 1e-6;  // of its size: what lies nearer is at one place
+};
+
+/// It as something in the way: where it is at the first moment, by `to`, in metres. Points that lie at one place whenever it is
+/// looked at (a corner, a seam of its images) are one. `picks`: of each of the body's points, which of the skin's it is.
+sim::ClothBody body_of(const std::string& called, const Skin& s, const std::array<float, 12>& to, bool bends, std::vector<std::uint32_t>& picks) {
+  const std::size_t count = s.at[0].size();
+  std::vector<std::vector<V3>> at(s.at.size(), std::vector<V3>(count));
+  double wide = 0;
+  V3 first_low{};
+  for (std::size_t m = 0; m < at.size(); ++m) {
+    V3 low{1e300, 1e300, 1e300}, high{-1e300, -1e300, -1e300};
+    for (std::size_t v = 0; v < count; ++v)
+      for (std::size_t k = 0; k < 3; ++k) {
+        const V3& p = s.at[m][v];
+        at[m][v][k] = to[4 * k] * p[0] + to[4 * k + 1] * p[1] + to[4 * k + 2] * p[2] + to[4 * k + 3];
+        if (!std::isfinite(at[m][v][k])) refuse("touches " + called + ", which has a point that is nowhere");
+        low[k] = std::min(low[k], at[m][v][k]), high[k] = std::max(high[k], at[m][v][k]);
+      }
+    if (m == 0) first_low = low;
+    wide = std::max({wide, high[0] - low[0], high[1] - low[1], high[2] - low[2]});
+  }
+  if (s.faces.empty()) refuse("touches " + called + ", which has no faces");
+  if (!(wide > 0)) refuse("touches " + called + ", which has no size when it begins");
+  const double near = s.fine * wide, cell = 8 * near;
   sim::ClothBody out;
-  std::vector<V3> place;
+  out.bends = bends;
   std::vector<std::uint32_t> point(count);
   std::map<std::array<std::int64_t, 3>, std::vector<std::uint32_t>> there;
   for (std::uint32_t v = 0; v < count; ++v) {
-    const auto of = [&](int k, double off) { return std::int64_t(std::floor((at[v][k] - low[k] + off) / cell)); };
+    const auto of = [&](std::size_t k, double off) { return std::int64_t(std::floor((at[0][v][k] - first_low[k] + off) / cell)); };
     std::uint32_t found = kNone;
     for (std::int64_t x = of(0, -near); x <= of(0, near); ++x)
       for (std::int64_t y = of(1, -near); y <= of(1, near); ++y)
         for (std::int64_t z = of(2, -near); z <= of(2, near); ++z)
           if (const auto it = there.find({x, y, z}); it != there.end())
             for (const std::uint32_t p : it->second)
-              if (length(less(place[p], at[v])) <= near) found = std::min(found, p);
+              if (std::ranges::all_of(at, [&](const std::vector<V3>& a) { return length(less(a[picks[p]], a[v])) <= near; })) found = std::min(found, p);
     if (found == kNone) {
-      found = std::uint32_t(place.size());
-      place.push_back(at[v]), there[{of(0, 0), of(1, 0), of(2, 0)}].push_back(found);
-      out.points.push_back({float(held(at[v][0], kPlace)), float(held(at[v][1], kPlace)), float(held(at[v][2], kPlace))});
+      found = std::uint32_t(picks.size());
+      picks.push_back(v), there[{of(0, 0), of(1, 0), of(2, 0)}].push_back(found);
+      out.points.push_back({float(held(at[0][v][0], kPlace)), float(held(at[0][v][1], kPlace)), float(held(at[0][v][2], kPlace))});
     }
     point[v] = found;
   }
   std::map<std::pair<std::uint32_t, std::uint32_t>, int> sides;  // each, by how many more faces it is passed one way than the other
-  double volume = 0;
-  for (std::uint32_t k = 0; k + 2 < corners; k += 3) {
+  std::vector<double> volume(at.size(), 0);
+  for (const auto& corners : s.faces) {
     std::array<std::uint32_t, 3> f{};
-    for (std::uint32_t j = 0; j < 3; ++j) {
-      const std::uint32_t v = mesh.indices()->Get(k + j);
-      if (v >= count) refuse("touches " + called(u.comp, node) + ", a triangle of which names a vertex that there is not");
-      f[j] = point[v];
+    for (std::size_t j = 0; j < 3; ++j) {
+      if (corners[j] >= count) refuse("touches " + called + ", a triangle of which names a vertex that there is not");
+      f[j] = point[corners[j]];
     }
-    const V3 a = less(place[f[1]], place[f[0]]), b = less(place[f[2]], place[f[0]]), n{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}, o = less(place[f[0]], low);
-    if (length(n) <= near * near) continue;
-    volume += n[0] * o[0] + n[1] * o[1] + n[2] * o[2];
-    for (int j = 0; j < 3; ++j) {
+    if (f[0] == f[1] || f[1] == f[2] || f[2] == f[0]) continue;
+    bool size = bends;
+    for (std::size_t m = 0; m < at.size(); ++m) {
+      const V3 &o = at[m][picks[f[0]]], a = less(at[m][picks[f[1]]], o), b = less(at[m][picks[f[2]]], o), n{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}, q = less(o, first_low);
+      size = size || length(n) > near * near;
+      volume[m] += n[0] * q[0] + n[1] * q[1] + n[2] * q[2];
+    }
+    if (!size) continue;
+    for (std::size_t j = 0; j < 3; ++j) {
       const std::uint32_t p = f[j], q = f[(j + 1) % 3];
       sides[{std::min(p, q), std::max(p, q)}] += p < q ? 1 : -1;
     }
     out.faces.push_back(f);
   }
-  if (out.faces.empty()) refuse("touches " + called(u.comp, node) + ", which has no size when it begins");
-  out.open = std::ranges::any_of(sides, [](const auto& s) { return s.second != 0; });
-  if (!out.open && volume < 0)
+  if (out.faces.empty()) refuse("touches " + called + ", which has no size when it begins");
+  out.open = std::ranges::any_of(sides, [](const auto& side) { return side.second != 0; });
+  if (!out.open && std::ranges::max(volume, {}, [](double v) { return std::abs(v); }) < 0)
     for (auto& f : out.faces) std::swap(f[1], f[2]);
+  return out;
+}
+
+/// Whether something leaps from one place to another at an end of a step rather than going fast there: `end` is how far it would
+/// come in a whole step as fast as it goes there, `other` the same at the other end, `whole` how far it does come. What leaps has no
+/// speed.
+bool leaps(double end, double whole, double other) { return end > 8 * (whole + other) + 1e-9; }
+
+/// A surface whose points move by themselves, as a run reads it: a mesh whose points are given over time, or a formula.
+struct Bent {
+  std::uint32_t node = 0, body = 0;      // which of the cloth's bodies it is
+  const S::SampledMesh* mesh = nullptr;  // null: a formula
+  std::size_t asked = 0;                 // among the values asked of the scene, or among the formulas
+  std::array<float, 12> to{};
+  std::vector<std::uint32_t> picks;
+  std::vector<std::uint8_t> about;       // what the names of its points all begin with
+};
+/// Its points at one moment, and what they need to go on with: of samples how fast they go by, of a formula a moment beside it.
+struct Moment {
+  std::uint32_t sample = 0;
+  double share = 0, rate = 0;       // how far on the way to the next, and how many seconds of samples go by in one
+  bool between = false;             // whether the next one counts
+  std::int64_t at = 0, beside = 0;  // of a formula; the same: it stands
+};
+/// Its points in its own units, and what they change by a second.
+void points_of(const Setup& u, const Bent& b, const Moment& m, std::vector<V3>& at, std::vector<V3>* speed) {
+  if (!b.mesh) {
+    const auto points = [&](std::int64_t t) { return u.evaluator.surface_points(b.node, u.evaluator.evaluate(t)); };
+    const std::vector<double> here = points(m.at), there = speed && m.beside != m.at ? points(m.beside) : here;
+    at.resize(here.size() / 3);
+    if (speed) speed->assign(at.size(), V3{});
+    const double over = 1 / (m.beside == m.at ? 1. : eval::FrameGrid::seconds(m.beside - m.at));
+    for (std::size_t v = 0; v < at.size(); ++v)
+      for (std::size_t k = 0; k < 3; ++k) {
+        at[v][k] = here[3 * v + k];
+        if (speed) (*speed)[v][k] = (there[3 * v + k] - here[3 * v + k]) * over;
+      }
+    return;
+  }
+  const S::ScenePackage& package = *u.container.package();
+  const auto block = [&](std::uint32_t k) {
+    ir::Hash id;
+    std::ranges::copy(*package.blobs()->Get(b.mesh->samples()->Get(k)->points())->digest()->bytes(), id.bytes.begin());
+    ir::Blobs::Held file;
+    try {
+      file = u.blobs.open(id, false);
+    } catch (const std::runtime_error& e) {
+      throw Refused(ir::code("LOCK_BLOB_MISSING"), "touches " + called(u.comp, b.node) + ", whose points can't be read: " + e.what());
+    }
+    std::string why;
+    const auto head = ir::shape_head(file.bytes, file.bytes.size(), why);
+    if (!head) refuse("touches " + called(u.comp, b.node) + ", a sample of which " + why);
+    return std::pair{std::move(file), *head};
+  };
+  const auto [file0, head0] = block(m.sample);
+  const bool between = m.between;
+  const auto [file1, head1] = block(m.sample + between);
+  if (head0.points != head1.points || head0.points <= (b.picks.empty() ? 0 : std::ranges::max(b.picks))) refuse("touches " + called(u.comp, b.node) + ", the samples of which have not as many points as each other");
+  at.resize(head0.points);
+  if (speed) speed->assign(at.size(), V3{});
+  const bool carried = b.mesh->between() == S::ShapeBetween::Carried;
+  const double h = eval::FrameGrid::seconds(b.mesh->sample_step()), w = m.share, w2 = w * w, w3 = w2 * w;
+  for (std::uint32_t v = 0; v < head0.points; ++v) {  // shapes.slang's way between two samples, and its slope
+    const ir::ShapePoint p = ir::shape_point(head0, file0.bytes.data(), v), q = between ? ir::shape_point(head1, file1.bytes.data(), v) : p;
+    for (std::size_t k = 0; k < 3; ++k) {
+      const double a = p.place[k], d = double(q.place[k]) - a, v0 = p.speed[k], v1 = q.speed[k];
+      double x = a + d * w, fast = d / h;
+      if (!between && carried) x = a, fast = v0;
+      else if (carried) x = a + d * (3 * w2 - 2 * w3) + h * (v0 * (w3 - 2 * w2 + w) + v1 * (w3 - w2)), fast = d * 6 * (w - w2) / h + v0 * (3 * w2 - 4 * w + 1) + v1 * (3 * w2 - 2 * w);
+      at[v][k] = x;
+      if (speed) (*speed)[v][k] = fast * m.rate;
+    }
+  }
+}
+/// Its triangles, and what its points are at the run's first moments (none yet).
+Skin skin_of(const Setup& u, std::uint32_t node) {
+  const S::Surface& s = *u.comp.nodes()->Get(node)->kind_as_Surface();
+  Skin out;
+  const auto faces = [&](const flatbuffers::Vector<std::uint32_t>* indices, const flatbuffers::Vector<std::uint32_t>* points) {
+    const std::uint32_t corners = indices ? indices->size() : 0;
+    for (std::uint32_t k = 0; k + 2 < corners; k += 3) {
+      std::array<std::uint32_t, 3> f{};
+      for (std::uint32_t j = 0; j < 3; ++j) {
+        const std::uint32_t v = indices->Get(k + j);
+        f[j] = !points || !points->size() ? v : v < points->size() ? points->Get(v) : kNone;
+      }
+      out.faces.push_back(f);
+    }
+  };
+  if (const S::MeshResource* m = s.source_as_MeshResource()) {
+    const S::MeshData& mesh = *resource<S::MeshData>(u.container, m->data());
+    faces(mesh.indices(), nullptr);
+    std::vector<V3>& at = out.at.emplace_back(mesh.positions() ? mesh.positions()->size() / 3 : 0);
+    for (std::uint32_t v = 0; v < at.size(); ++v)
+      for (std::uint32_t k = 0; k < 3; ++k) at[v][k] = mesh.positions()->Get(3 * v + k);
+  } else if (const S::SampledMesh* m = s.source_as_SampledMesh()) {
+    const S::ShapeMesh& mesh = *resource<S::ShapeMesh>(u.container, m->mesh());
+    faces(mesh.indices(), mesh.vertices());
+    out.fine = 3e-5;  // as finely as the samples say it
+  } else if (const S::ParametricSurface* p = s.source_as_ParametricSurface()) {
+    const std::uint32_t across = p->u_samples();
+    for (std::uint32_t j = 0; j + 1 < p->v_samples(); ++j)
+      for (std::uint32_t i = 0; i + 1 < across; ++i) {
+        const std::uint32_t a = j * across + i;
+        out.faces.push_back({a, a + 1, a + across + 1}), out.faces.push_back({a, a + across + 1, a + across});
+      }
+  }
   return out;
 }
 
@@ -313,7 +447,7 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
   cloth.step = eval::FrameGrid::seconds(b.step()), cloth.steps = b.steps(), cloth.settle = b.settle(), cloth.calm = solver.calm();
 
   // What it reads. Node 0 is the space, where it has one; then for each pin what it goes along with.
-  std::vector<std::uint32_t> nodes, winds, pins, bodies;
+  std::vector<std::uint32_t> nodes, winds, pins, bodies, formulas;
   std::vector<std::pair<std::uint32_t, S::PropertyId>> values;
   const std::int32_t space = b.space() == kNone ? -1 : 0;
   if (space == 0) nodes.push_back(b.space());
@@ -346,7 +480,25 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
   for (const std::uint32_t w : winds) values.push_back({w, S::PropertyId::Velocity}), values.push_back({w, S::PropertyId::Gusts});
   for (const std::uint32_t p : pins) values.push_back({p, S::PropertyId::Strength}), values.push_back({p, S::PropertyId::Slack});
 
-  Times see(u.evaluator, nodes, values, winds);
+  std::vector<Bent> bent;
+  for (std::uint32_t q = 0; q < bodies.size(); ++q) {
+    const S::Surface& s = *u.comp.nodes()->Get(bodies[q])->kind_as_Surface();
+    Bent k;
+    k.node = bodies[q], k.body = q, k.mesh = s.source_as_SampledMesh();
+    if (k.mesh) {
+      for (const S::Node* n : *u.comp.nodes())
+        if (const S::Bake* other = n->kind_as_Bake(); other && other->gives() && std::ranges::find(*other->gives(), bodies[q]) != other->gives()->end())
+          not_yet("touches " + called(u.comp, bodies[q]) + ", which is worked out itself; two that act on each other are not done yet");
+      k.asked = values.size(), values.push_back({bodies[q], S::PropertyId::SampleTime});
+    } else if (s.source_as_ParametricSurface()) {
+      k.asked = formulas.size(), formulas.push_back(bodies[q]);
+    } else {
+      continue;
+    }
+    bent.push_back(std::move(k));
+  }
+
+  Times see(u.evaluator, nodes, values, winds, formulas);
   const std::int64_t before = u.moment(0), after_all = u.moment(u.last()), little = std::max<std::int64_t>(b.step() / 64, 1);
   for (std::uint32_t n = 0; n <= u.last(); ++n) see.want(u.moment(n));
   // How far the air of a wind has gone since the scene began is added up frame by frame, whatever a run's own steps are.
@@ -362,7 +514,7 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
   std::vector<char> goes(nodes.size(), 0);
   for (std::size_t i = 0; i < nodes.size(); ++i)
     for (std::uint32_t n = 1; n <= u.last() && !goes[i]; ++n) goes[i] = !alike(see[u.moment(n)].world[i], see[before].world[i]);
-  if (std::ranges::any_of(goes, [](char g) { return g != 0; })) {
+  if (!bent.empty() || std::ranges::any_of(goes, [](char g) { return g != 0; })) {
     for (std::uint32_t n = 0; n < u.last(); ++n) see.want(u.moment(n) + little), see.want(u.moment(n + 1) - little);
     see.look();
   }
@@ -407,6 +559,12 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
     const auto fast = [&](const Pose& p, const Pose& q, const Pose& axes) { return times(turned_back(axes.turn, less(q.at, p.at)), k); };
     w.v0 = fast(a, pose(t0 + little), a), w.v1 = fast(pose(t1 - little), c, c);
     w.spin0 = times(turn_between(a.turn, pose(t0 + little).turn), k), w.spin1 = times(turn_between(pose(t1 - little).turn, c.turn), k);
+    const double h = eval::FrameGrid::seconds(b.step()), way = b.carry() * length(less(c.at, a.at)), turns = b.carry() * length(turn_between(a.turn, c.turn));
+    const double v0 = h * length(w.v0), v1 = h * length(w.v1), spin0 = h * length(w.spin0), spin1 = h * length(w.spin1);
+    if (leaps(v0, way, v1)) w.v0 = {};
+    if (leaps(v1, way, v0)) w.v1 = {};
+    if (leaps(spin0, turns, spin1)) w.spin0 = {};
+    if (leaps(spin1, turns, spin0)) w.spin1 = {};
     if (b.carry() == 1) {
       w.at = c;
     } else {
@@ -461,7 +619,72 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
       if (!turned) refuse((p < pins.size() ? "is pinned to " : "touches ") + called(u.comp, nodes[std::size_t(with[p])]) + ", which has no size when it begins");
       from_start[p] = *turned;
     }
-  for (std::size_t q = 0; q < bodies.size(); ++q) cloth.bodies.push_back(body_of(u, bodies[q], seen_from(pins.size() + q, before)));
+  // What bends is asked for its points by name, a name being made of all that they hang on.
+  const auto moment = [&](const Bent& k, std::int64_t t, std::int64_t beside, bool leaps) {
+    Moment m;
+    m.at = t, m.beside = leaps ? t : beside;
+    if (!k.mesh) {
+      if (see[t].formulas[k.asked] == see[beside].formulas[k.asked]) m.beside = t;
+      return m;
+    }
+    const std::int64_t step = k.mesh->sample_step(), last = std::int64_t(k.mesh->samples()->size() - 1);
+    const auto along = [&](std::int64_t at) {
+      const double f = std::nearbyint(see[at].values[k.asked][0] * double(eval::kFlicksPerSecond));
+      return !(f > 0) ? 0 : f / double(step) >= double(last) ? last * step : std::int64_t(f);
+    };
+    const std::int64_t here = along(t);
+    m.sample = std::uint32_t(here / step), m.share = double(here % step) / double(step), m.between = m.share > 0;
+    if (m.beside == t) return m;
+    const std::int64_t there = along(beside);
+    m.rate = held(double(there - here) / double(beside - t), kRate);
+    // Points that are mixed go straight from sample to sample, so at one they have two speeds: that of the side where the step is.
+    if (!m.between && there != here && k.mesh->between() == S::ShapeBetween::Mixed) {
+      m.between = true;
+      if (there < here) --m.sample, m.share = 1;
+    }
+    return m;
+  };
+  const auto name = [&](const Bent& k, const Moment& m) {
+    std::vector<std::uint8_t> all = k.about;
+    const auto add = [&](const void* p, std::size_t n) { all.insert(all.end(), static_cast<const std::uint8_t*>(p), static_cast<const std::uint8_t*>(p) + n); };
+    if (k.mesh) {
+      for (std::uint32_t i = m.sample; i <= m.sample + m.between; ++i) add(u.container.package()->blobs()->Get(k.mesh->samples()->Get(i)->points())->digest()->bytes()->data(), 32);
+      add(&m.share, sizeof m.share), add(&m.rate, sizeof m.rate);
+    } else {
+      const auto &here = see[m.at].formulas[k.asked], &there = see[m.beside].formulas[k.asked];
+      const std::int64_t far = m.beside - m.at;
+      add(here.data(), here.size() * sizeof(double)), add(there.data(), there.size() * sizeof(double)), add(&far, sizeof far);
+    }
+    return ir::blake3(all);
+  };
+  for (std::size_t q = 0, next = 0; q < bodies.size(); ++q) {
+    const std::array<float, 12> to = rows(seen_from(pins.size() + q, before), kPlace);
+    Skin skin = skin_of(u, bodies[q]);
+    std::vector<std::uint32_t> picks;
+    if (next == bent.size() || bent[next].body != q) {
+      cloth.bodies.push_back(body_of(called(u.comp, bodies[q]), skin, to, false, picks));
+      continue;
+    }
+    Bent& k = bent[next++];
+    const bool bends = k.mesh ? k.mesh->samples()->size() > 1 : !see[before].formulas[k.asked].empty();
+    for (std::uint32_t i = 0; i <= (bends ? std::min(8u, u.last()) : 0); ++i) {
+      const std::int64_t t = u.moment(std::uint32_t(std::uint64_t(u.last()) * i / std::min(8u, u.last())));
+      points_of(u, k, moment(k, t, t, false), skin.at.emplace_back(), nullptr);
+    }
+    cloth.bodies.push_back(body_of(called(u.comp, bodies[q]), skin, to, bends, picks));
+    k.to = to, k.picks = std::move(picks);
+    const auto add = [&](const void* p, std::size_t n) { k.about.insert(k.about.end(), static_cast<const std::uint8_t*>(p), static_cast<const std::uint8_t*>(p) + n); };
+    add(k.to.data(), sizeof k.to), add(k.picks.data(), k.picks.size() * 4);
+    if (k.mesh) {
+      const std::int64_t of[2] = {k.mesh->sample_step(), std::int64_t(k.mesh->between())};
+      add(of, sizeof of);
+    } else {
+      const S::ParametricSurface& f = *u.comp.nodes()->Get(k.node)->kind_as_Surface()->source_as_ParametricSurface();
+      const double of[6] = {f.u_min(), f.u_max(), f.v_min(), f.v_max(), double(f.u_samples()), double(f.v_samples())};
+      add(of, sizeof of), add(u.evaluator.evaluate(before).nodes[k.node].geometry.resource.bytes.data(), 32);
+    }
+  }
+  std::erase_if(bent, [&](const Bent& k) { return !cloth.bodies[k.body].bends; });
   if (!bodies.empty()) {
     std::vector<char> pinned(points, 0);
     for (const sim::ClothPin& p : cloth.pins)
@@ -472,12 +695,6 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
           refuse("begins with " + std::to_string(std::max<std::size_t>(1, 100 * in / asked)) + " % of it inside " + called(u.comp, bodies[q]) +
                  ", which it touches and so can't get out of. Begin with it outside, as by cloth.next_to(table, P.OUT, buff=.1)");
   }
-  const auto rows = [](const Mat4& m, double grain) {
-    std::array<float, 12> out;
-    for (int r = 0; r < 3; ++r)
-      for (int c = 0; c < 4; ++c) out[std::size_t(4 * r + c)] = float(held(m[std::size_t(4 * c + r)], grain));
-    return out;
-  };
   const auto rate = [&](std::size_t p, std::int64_t a, std::int64_t c) {
     const Mat4 m0 = times(seen_from(p, a), from_start[p]), m1 = times(seen_from(p, c), from_start[p]);
     Mat4 out;
@@ -494,6 +711,7 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
   std::vector<sim::ClothGiven> given(u.last() + 1);
   const S::Vec3* g = b.gravity();
   std::vector<char> free(with.size(), 0);  // the pins that have let go
+  std::map<std::pair<std::uint32_t, ir::Hash>, Moment> named;
   for (std::uint32_t n = 1; n <= u.last(); ++n) {
     sim::ClothGiven& now = given[n];
     const std::int64_t t0 = u.moment(n - 1), t1 = u.moment(n);
@@ -528,9 +746,28 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
         if (moves(p)) {
           h.at0 = rows(times(seen_from(p, t0), from_start[p]), kPlace), h.at1 = rows(times(seen_from(p, t1), from_start[p]), kPlace);
           h.rate0 = rate(p, t0, t0 + little), h.rate1 = rate(p, t1 - little, t1);
+          double whole = 0, first = 0, last = 0;
+          for (std::size_t k = 0; k < 12; ++k) whole = std::hypot(whole, h.at1[k] - h.at0[k]), first = std::hypot(first, h.rate0[k] * cloth.step), last = std::hypot(last, h.rate1[k] * cloth.step);
+          if (leaps(first, whole, last)) h.rate0 = {};
+          if (leaps(last, whole, first)) h.rate1 = {};
         }
       }
       now.holds.push_back(h);
+    }
+    for (const Bent& k : bent) {
+      const auto along = [&](std::int64_t t) { return k.mesh ? std::vector<double>{see[t].values[k.asked][0]} : see[t].formulas[k.asked]; };
+      const std::vector<double> a = along(t0), a1 = along(t0 + little), c1 = along(t1 - little), c = along(t1);
+      const double times = double(b.step()) / double(little);
+      bool leaps0 = false, leaps1 = false;
+      for (std::size_t i = 0; i < a.size(); ++i) {
+        const double first = times * std::abs(a1[i] - a[i]), last = times * std::abs(c[i] - c1[i]), whole = std::abs(c[i] - a[i]);
+        leaps0 = leaps0 || leaps(first, whole, last), leaps1 = leaps1 || leaps(last, whole, first);
+      }
+      auto& ends = now.bends.emplace_back();
+      for (std::size_t end = 0; end < 2; ++end) {
+        const Moment m = end ? moment(k, t1, t1 - little, leaps1) : moment(k, t0, t0 + little, leaps0);
+        ends[end] = name(k, m), named.try_emplace({k.body, ends[end]}, m);
+      }
     }
     const auto finite = [](const auto& all) {
       std::array<float, sizeof all / sizeof(float)> v;
@@ -543,7 +780,23 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
     for (const sim::ClothHold& h : now.holds)
       if (!finite(h)) refuse("is pinned to something, or touches it, that is nowhere at " + std::to_string(eval::FrameGrid::seconds(t1)) + " s");
   }
-  return sim::cloth_plan(std::move(cloth), [given = std::move(given)](std::uint32_t n) { return given.at(n); });
+  const auto points_by_name = [u, bent, named = std::move(named)](std::uint32_t body, const ir::Hash& which) {
+    const Bent& k = *std::ranges::find(bent, body, &Bent::body);
+    const Moment& m = named.at({body, which});
+    std::vector<V3> at, speed;
+    points_of(u, k, m, at, &speed);
+    sim::ClothPoints out;
+    for (const std::uint32_t v : k.picks) {
+      auto &x = out.at.emplace_back(), &fast = out.speed.emplace_back();
+      for (std::size_t r = 0; r < 3; ++r) {
+        x[r] = float(k.to[4 * r] * at[v][0] + k.to[4 * r + 1] * at[v][1] + k.to[4 * r + 2] * at[v][2] + k.to[4 * r + 3]);
+        fast[r] = float(k.to[4 * r] * speed[v][0] + k.to[4 * r + 1] * speed[v][1] + k.to[4 * r + 2] * speed[v][2]);
+        if (!std::isfinite(x[r]) || !std::isfinite(fast[r])) throw std::runtime_error("a point of " + called(u.comp, k.node) + ", which it touches, is nowhere");
+      }
+    }
+    return out;
+  };
+  return sim::cloth_plan(std::move(cloth), [given = std::move(given)](std::uint32_t n) { return given.at(n); }, points_by_name);
 }
 
 // Every place in a package that names a blob by its number (package.fbs, "an index into ScenePackage.blobs").
@@ -567,7 +820,7 @@ void each_blob(S::ScenePackageT& p, F&& f) {
 
 }  // namespace
 
-bool bake_runs(const S::ScenePackage& package, const ir::Container& container, const eval::SceneEvaluator& evaluator, ir::Diagnostics& d, std::vector<BakeRun>& out) {
+bool bake_runs(const S::ScenePackage& package, const ir::Container& container, const eval::SceneEvaluator& evaluator, const ir::Blobs& blobs, ir::Diagnostics& d, std::vector<BakeRun>& out) {
   const S::Composition& comp = *package.composition();
   bool ok = true;
   for (std::uint32_t i = 0; comp.nodes() && i < comp.nodes()->size(); ++i) {
@@ -578,7 +831,7 @@ bool bake_runs(const S::ScenePackage& package, const ir::Container& container, c
       BakeRun run;
       run.state = {i, called(comp, b->gives()->Get(0)), 0, b->steps() + 1, b->settle(), b->begin(), b->step()};
       run.gives.assign(b->gives()->begin(), b->gives()->end());
-      const Setup u{comp, container, evaluator, *b};
+      const Setup u{comp, container, evaluator, blobs, *b};
       const S::ClothSolver* cloth = b->solver_as_ClothSolver();
       if (!cloth) not_yet("has a solver that there is not");
       run.plan = cloth_run(u, *cloth);
@@ -620,8 +873,9 @@ bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir:
   if (!container) return false;
   container->verified = ir::Verify::Full;  // its hashes were computed from these bytes just now
   const std::optional<eval::SceneEvaluator> evaluator = eval::SceneEvaluator::create(*container, d);
+  const std::shared_ptr<const ir::Blobs> blobs = blobs_at(root);
   std::vector<BakeRun> runs;
-  if (!evaluator || !bake_runs(*container->package(), *container, *evaluator, d, runs)) return false;
+  if (!evaluator || !bake_runs(*container->package(), *container, *evaluator, *blobs, d, runs)) return false;
 
   S::ScenePackageT& object = build.object();
   using Key = std::array<std::uint8_t, 32>;
