@@ -406,6 +406,9 @@ struct EvaluatedNode {
   std::array<double, 4> paint_box{};
   /// Of a node that uses a gradient; null on any other.
   std::shared_ptr<const NodePaints> paints;
+  /// Of a Copies whose rows come from samples: where each table of the package stands along its own (its SampleTime), as this node
+  /// sees it, in the order of RowTables::nodes, those that its rows aren't made from at 0; null on any other.
+  std::shared_ptr<const std::vector<double>> along;
 
   const std::array<double, 4>& operator[](schema::PropertyId id) const { return properties[std::size_t(id)]; }
 };

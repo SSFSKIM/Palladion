@@ -1,13 +1,17 @@
 // A program on a line (src/expr_line.h) gives the program's own numbers: the values bit for bit,
 // the enclosures end for end and mark for mark (a zero end may differ in sign), over the
-// reference expressions, a sum whose terms a tracker switches on, and random graphs of every op.
+// reference expressions, a sum whose terms a tracker switches on, and random graphs of every op. What
+// differs in the last bits is left out there and held by itself: its own sine and cosine against the
+// library's, and sums of tables read at one place against the sum of the reads.
 #include <gtest/gtest.h>
 
 #include <bit>
 #include <cmath>
 #include <random>
+#include <string>
 
 #include "../src/expr_line.h"
+#include "../src/line_lanes.h"
 #include "palladion/eval/testing/reference_exprs.h"
 
 namespace palladion::eval {
@@ -21,10 +25,19 @@ bool same(const Interval& a, const Interval& b) {
   return end(a.lo, b.lo) && end(a.hi, b.hi) && a.may_jump == b.may_jump && a.may_be_nan == b.may_be_nan;
 }
 
+/// The kernels with the library's sine and cosine, by the table's rules.
+line::Kernels by_the_rules(const line::Kernels& kernels = line::kernels()) {
+  line::Kernels k = kernels;
+  k.sine = nullptr, k.sine_points = nullptr;
+  return k;
+}
+
 /// `program` and its line over [lo, hi], at 150 points and over 150 neighbouring, nested and wide
 /// boxes: more than one batch. The boxes are of all reads within `wide` of `reads`, where that isn't 0.
 ::testing::AssertionResult agrees(const Program& program, double seconds, std::vector<double> reads, double lo, double hi,
                                   std::size_t* ops = nullptr, double wide = 0) {
+  const line::Kernels rules = by_the_rules();
+  const line::Instead exact(rules);
   std::vector<Interval> read_box;
   for (double v : reads) read_box.push_back(Interval::of(v - wide, v + wide));
   auto line = LineProgram::make(program, seconds, reads, lo, hi, wide > 0 ? read_box : std::span<const Interval>{});
@@ -247,6 +260,286 @@ TEST(LineProgram, RandomGraphsOfEveryOperation) {
   EXPECT_GT(judged, 2'000'000);
   for (const OpRow& row : op_table())
     if (!(row.flags & (kLeaf | kLoop | kOfGrid))) EXPECT_GT(used[static_cast<std::size_t>(row.op)], 100) << row.name;
+}
+
+TEST(LineLanes, EveryBuildOfTheKernelsGivesTheSameBits) {
+  const line::Kernels* const base = line::kernels_named("base");
+  ASSERT_TRUE(base);
+  std::mt19937_64 random(9);
+  const auto table = std::make_shared<const SampledTable>(SampledTable{-3, 3, 2, {0.5, 1, -1, 3, 2, 3, 1.5, 0.25, 0.25, 1, 1, 2}});
+  const auto below = [&](int n) { return int(random() % std::uint64_t(n)); };
+  int builds = 0;
+  for (const char* name : {"avx2", "avx512"}) {
+    const line::Kernels* const build = line::kernels_named(name);
+    if (!build) continue;
+    ++builds;
+    for (int round = 0; round < 400; ++round) {
+      Builder b;
+      std::vector<E> made{b.param(0), b.read(0), b.constant(0.75), b.constant(-3)};
+      for (int k = 0; k < 16; ++k) {
+        const E x = made[std::size_t(below(int(made.size())))], y = made[std::size_t(made.size() - 1 - std::size_t(below(3)))];
+        switch (below(9)) {
+          case 0: made.push_back(x + y); break;
+          case 1: made.push_back(x - y); break;
+          case 2: case 3: made.push_back(x * y); break;
+          case 4: made.push_back(x / y); break;
+          case 5: made.push_back(sin(y)); break;
+          case 6: made.push_back(cos(y)); break;
+          case 7: made.push_back(b.sampled(table, 0, y, std::uint32_t(below(2)))); break;
+          default: made.push_back(exp(-(y * y))); break;
+        }
+      }
+      const std::uint32_t out[2] = {made[made.size() - 2].id, made.back().id};
+      const Program p = compiled(b.graph, out);
+      const std::vector<double> reads{double(below(9)) / 4 - 1};
+      const Interval around[1] = {Interval::of(reads[0] - 0.25, reads[0] + 0.25)};
+      std::vector<double> lo, hi;
+      for (int i = 0; i < 77; ++i) lo.push_back(-4 + 8 * (double(random() % 1000003) / 1000003)), hi.push_back(lo.back() + std::ldexp(1.0, -below(12)));
+      const auto all = [&](const line::Kernels& kernels) {
+        const line::Instead with(kernels, true);
+        std::vector<double> v(4 * lo.size() + 2 * lo.size());
+        std::vector<Jet> jets(4 * lo.size());
+        auto line = LineProgram::make(p, 0, reads, -4, 5), box = LineProgram::make(p, 0, reads, -4, 5, around);
+        line->knots(lo, v.data()), line->points(hi, v.data() + 4 * lo.size());
+        line->jets(lo, hi, jets.data()), box->jets(lo, hi, jets.data() + 2 * lo.size());
+        for (const Jet& j : jets) v.insert(v.end(), {j.e.v.lo, j.e.v.hi, j.e.d.lo, j.e.d.hi, j.bend, j.twist});
+        return v;
+      };
+      const std::vector<double> want = all(*base), got = all(*build);
+      ASSERT_EQ(want.size(), got.size());
+      for (std::size_t i = 0; i < want.size(); ++i) ASSERT_TRUE(same(got[i], want[i])) << name << ", round " << round << ", number " << i << ": " << got[i] << ", not " << want[i];
+    }
+  }
+#if defined(__x86_64__)
+  EXPECT_GE(builds, 1);
+#endif
+}
+
+TEST(LineLanes, SineAndCosineAreWithinAnUlpOfTheLibrarys) {
+  const line::Kernels& k = line::kernels();
+  std::mt19937_64 random(4);
+  double worst = 0, largest = 0;
+  for (int round = 0; round < 20000; ++round) {
+    alignas(64) double x[2 * line::kLanes], s[2 * line::kLanes], c[2 * line::kLanes];
+    const double size = std::ldexp(1.0, int(random() % 48) - 22);
+    for (std::size_t i = 0; i < line::kLanes; ++i) {
+      x[i] = size * (double(random()) * 0x1p-63 - 1), x[line::kLanes + i] = 1;
+      if (round % 3 == 0) x[i] = std::nearbyint(x[i]) * 1.5707963267948966;  // beside a turn, where one of them is nearly 0
+      if (round % 101 == 0 && i < 6) x[i] = std::array<double, 6>{0.0, -0.0, INFINITY, -INFINITY, NAN, 1e300}[i];
+    }
+    k.sine_points(s, x, true, true, line::kLanes), k.sine_points(c, x, false, true, line::kLanes);
+    for (std::size_t i = 0; i < line::kLanes; ++i) {
+      const double sine = std::sin(x[i]), cosine = std::cos(x[i]);
+      if (!std::isfinite(x[i])) {
+        ASSERT_TRUE(std::isnan(s[i]) && std::isnan(c[i])) << x[i];
+        continue;
+      }
+      largest = std::max(largest, std::abs(x[i]));
+      ASSERT_TRUE(std::signbit(x[i]) == std::signbit(s[i]) || x[i] != 0);
+      const auto ulps = [](double got, double want) { return std::abs(got - want) / (std::nextafter(std::abs(want), INFINITY) - std::abs(want)); };
+      worst = std::max({worst, ulps(s[i], sine), ulps(c[i], cosine)});
+      ASSERT_LE(worst, 1) << x[i];
+      EXPECT_EQ(s[line::kLanes + i], c[i]);  // the slopes
+      EXPECT_EQ(c[line::kLanes + i], -s[i]);
+    }
+  }
+  EXPECT_GT(largest, 1e6);
+}
+
+TEST(LineLanes, TheEnclosureOfASineHoldsItsValuesAndIsAsTightAsTheRules) {
+  Builder b;
+  const E t = b.param(0);
+  const std::uint32_t out[2] = {sin(t).id, cos(t).id};
+  const Program p = compiled(b.graph, out);
+  std::mt19937_64 random(6);
+  auto line = LineProgram::make(p, 0, {}, -1e7, 1e7);
+  const line::Kernels rules = by_the_rules();
+  for (int round = 0; round < 300; ++round) {
+    std::vector<double> lo, hi;
+    for (int i = 0; i < 64; ++i) {
+      const double size = std::ldexp(1.0, int(random() % 26) - 3);
+      lo.push_back(size * (double(random()) * 0x1p-63 - 1));
+      if (i % 4 == 0) lo.back() = std::nearbyint(lo.back()) * 1.5707963267948966;
+      hi.push_back(lo.back() + std::ldexp(double(random() % 1024 + 1), -int(random() % 20) - 5));
+    }
+    std::vector<IntervalDual> got(128), want(128);
+    line->enclose(lo, hi, got.data());
+    {
+      const line::Instead exact(rules);
+      line->enclose(lo, hi, want.data());
+    }
+    for (std::size_t i = 0; i < 128; ++i) {
+      const Interval &g = got[i].v, &w = want[i].v;
+      ASSERT_NEAR(g.lo, w.lo, 0x1p-50) << lo[i % 64] << " " << hi[i % 64];
+      ASSERT_NEAR(g.hi, w.hi, 0x1p-50) << lo[i % 64] << " " << hi[i % 64];
+      for (const double share : {0.0, 0.3, 1.0}) {
+        const double x = lo[i % 64] + (hi[i % 64] - lo[i % 64]) * share, v = i < 64 ? std::sin(x) : std::cos(x);
+        if (x <= hi[i % 64]) ASSERT_TRUE(g.lo <= v && v <= g.hi) << x;
+      }
+    }
+  }
+}
+
+/// A sum of reads of tables, at a few places and times numbers, constants and values of the instant, among other terms.
+struct Field {
+  Builder b;
+  E sum;
+  std::size_t reads = 0;
+};
+Field random_field(std::mt19937& random, bool finite) {
+  Field f;
+  Builder& b = f.b;
+  const auto below = [&](int n) { return int(random() % std::uint32_t(n)); };
+  const auto number = [&] { return (below(41) - 20) / 8.0; };
+  std::vector<std::shared_ptr<const SampledTable>> tables;
+  for (int k = 0; k < 3; ++k) {
+    SampledTable t{-2 + 0.5 * (k / 2), 3, std::uint32_t(k == 0 ? 24 : 1 + below(5)), {}};
+    const int count = k < 2 ? 40 : 7 + below(30);
+    for (int i = 0; i < count * int(t.dims); ++i) t.values.push_back(number() * (finite || below(200) ? 1 : 5e307));
+    tables.push_back(std::make_shared<const SampledTable>(std::move(t)));
+  }
+  const E t = b.param(0), places[3] = {t, 0.5 * t + b.read(2), sin(t)};
+  const auto term = [&]() -> E {
+    if (below(8) == 0) return below(2) ? cos(3 * t) : b.constant(number());
+    const int k = below(3);
+    ++f.reads;
+    return b.sampled(tables[std::size_t(k)], std::uint32_t(k), places[below(4) ? 0 : below(3)], std::uint32_t(below(int(tables[std::size_t(k)]->dims))));
+  };
+  std::vector<E> kept;  // read again further on
+  E sum = term();
+  for (int k = 0, n = 2 + below(60); k < n; ++k) {
+    E x = below(12) || kept.empty() ? term() : kept[std::size_t(below(int(kept.size())))];
+    switch (below(6)) {
+      case 0: x = x * b.constant(number()); break;
+      case 1: x = b.read(0) * x; break;
+      case 2: x = x * sin(b.read(1) + k); break;
+      case 3: x = x / b.constant(below(2) ? 3 : -0.75); break;
+      case 4: x = -(x - b.read(1)); break;
+      default: break;
+    }
+    if (below(10) == 0) kept.push_back(x);
+    sum = below(3) ? sum + x : below(2) ? sum - x : x - sum;
+    if (below(25) == 0) sum = 0.5 * sum, kept.push_back(sum);
+  }
+  f.sum = sum;
+  return f;
+}
+
+TEST(LineProgram, ASumOfTablesReadAtOnePlaceIsOneTable) {
+  std::mt19937 random(21);
+  std::size_t reads = 0, left = 0;
+  for (int round = 0; round < 1500; ++round) {
+    Field f = random_field(random, true);
+    const std::uint32_t out[2] = {f.sum.id, (f.sum * f.sum).id};
+    const Program p = compiled(f.b.graph, out);
+    const std::vector<double> at{double(random() % 17) / 4 - 2, double(random() % 9), 0.25};
+    const double wide = std::ldexp(1.0, -int(random() % 6));
+    std::vector<Interval> around;
+    for (const double v : at) around.push_back(Interval::of(v - wide, v + wide));
+    const double lo = -3 + double(random() % 8) / 2, hi = lo + std::ldexp(4.0, -int(random() % 5));
+    auto line = LineProgram::make(p, 0, at, lo, hi), box = LineProgram::make(p, 0, at, lo, hi, around);
+    ASSERT_TRUE(line && box);
+    reads += f.reads, left += line->table_reads();
+    const std::size_t n = 70;
+    std::vector<double> t(n), from(n), to(n), knots(4 * n), points(2 * n);
+    for (std::size_t i = 0; i < n; ++i) {
+      t[i] = lo + (hi - lo) * double(i) / double(n - 1);
+      from[i] = lo + (hi - lo) * double(random() % 1000) / 1000, to[i] = std::min(hi, from[i] + (hi - lo) * std::ldexp(1.0, -int(random() % 12)));
+    }
+    line->knots(t, knots.data()), line->points(t, points.data());
+    for (std::size_t i = 0; i < n; ++i) {
+      Dual want[2];
+      p.evaluate(Point{0, std::span<const double>(&t[i], 1), at}, want);
+      ASSERT_NEAR(knots[i], want[0].v, 1e-9) << "round " << round << " at " << t[i];
+      ASSERT_NEAR(points[i], want[0].v, 1e-9);
+      // At a sample either side's slope is a right one.
+      if (std::abs(knots[2 * n + i] - want[0].d[0]) > 1e-8 * (1 + std::abs(want[0].d[0]))) {
+        Dual beside[2];
+        bool held = false;
+        for (const double step : {-1e-9, 1e-9}) {
+          const double u = t[i] + step;
+          p.evaluate(Point{0, std::span<const double>(&u, 1), at}, beside);
+          held = held || std::abs(knots[2 * n + i] - beside[0].d[0]) < 1e-4 * (1 + std::abs(beside[0].d[0]));
+        }
+        ASSERT_TRUE(held) << "round " << round << " at " << t[i] << ": " << knots[2 * n + i] << ", not " << want[0].d[0];
+      }
+    }
+    // The enclosures hold the values, over any reads in the box, and are no wider than those of the reads one by one.
+    std::vector<IntervalDual> one(2 * n), many(2 * n), apart(2 * n);
+    line->enclose(from, to, one.data()), box->enclose(from, to, many.data());
+    {
+      const line::Instead exact(line::kernels());
+      auto each = LineProgram::make(p, 0, at, lo, hi);
+      each->enclose(from, to, apart.data());
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+      ASSERT_FALSE(one[i].v.may_jump || one[i].v.may_be_nan || many[i].v.may_jump);
+      EXPECT_LE(one[i].v.hi - one[i].v.lo, apart[i].v.hi - apart[i].v.lo + 1e-9) << "round " << round;
+      for (int k = 0; k < 4; ++k) {
+        const double x[1] = {from[i] + (to[i] - from[i]) * k / 3};
+        std::vector<double> reads = at;
+        double v[2];
+        p.evaluate(Point{0, x, reads}, std::span<double>(v));
+        ASSERT_TRUE(one[i].v.lo - 1e-9 <= v[0] && v[0] <= one[i].v.hi + 1e-9) << "round " << round << " over " << from[i] << " " << to[i];
+        for (std::size_t r = 0; r < reads.size(); ++r) reads[r] += wide * (double(random() % 201) / 100 - 1);
+        p.evaluate(Point{0, x, reads}, std::span<double>(v));
+        ASSERT_TRUE(many[i].v.lo - 1e-9 <= v[0] && v[0] <= many[i].v.hi + 1e-9) << "round " << round << " over " << from[i] << " " << to[i];
+      }
+    }
+  }
+  EXPECT_LT(3 * left, reads);  // some thirty reads a sum, of three grids at three places
+}
+
+TEST(LineProgram, ASumOfTablesIsAddedInItsOwnOrder) {
+  // Wherever its tables lie in memory, and however the rest of a scene has its nodes numbered.
+  constexpr int kTables = 12;
+  const auto bits_of = [&](bool turned) {
+    const auto block = std::make_shared<std::vector<SampledTable>>(std::size_t(kTables));
+    std::mt19937 random(5);
+    Builder b;
+    const E t = b.param(0);
+    E places[2];
+    for (const int k : turned ? std::array{1, 0} : std::array{0, 1}) places[k] = k ? 0.5 * t + 0.3 : 0.9 * t;
+    E sum = b.constant(0.1);
+    for (int k = 0; k < kTables; ++k) {
+      SampledTable& table = (*block)[std::size_t(turned ? kTables - 1 - k : k)];
+      table = {-2, 3, 1, {}};
+      for (int i = 0; i < 40; ++i) table.values.push_back(std::uniform_real_distribution<double>(-1, 1)(random));
+      sum = sum + b.sampled({block, &table}, std::uint32_t(k), places[k % 3 == 0]) * b.constant(0.1 * (k + 1));
+    }
+    const std::uint32_t out[1] = {sum.id};
+    const Program p = compiled(b.graph, out);
+    auto line = LineProgram::make(p, 0, {}, -2, 3);
+    EXPECT_EQ(line->table_reads(), 2u);
+    std::vector<double> at, bits(400);
+    for (int i = 0; i < 200; ++i) at.push_back(-2 + 0.025 * i);
+    line->knots(at, bits.data());
+    return bits;
+  };
+  EXPECT_EQ(bits_of(false), bits_of(true));
+}
+
+TEST(LineProgram, ASumOfTablesThatOverflowsIsLeftAsItIs) {
+  std::mt19937 random(22);
+  int beyond = 0;
+  for (int round = 0; round < 300; ++round) {
+    Field f = random_field(random, false);
+    const std::uint32_t out[1] = {f.sum.id};
+    const Program p = compiled(f.b.graph, out);
+    const std::vector<double> at{2, 1, 0.25};
+    auto line = LineProgram::make(p, 0, at, -2, 3);
+    ASSERT_TRUE(line);
+    for (int i = 0; i <= 50; ++i) {
+      const double t[1] = {-2 + i * 0.1};
+      double got[1], want[1];
+      line->points(t, got);
+      p.evaluate(Point{0, t, at}, std::span<double>(want));
+      beyond += !std::isfinite(want[0]);
+      // Finite wherever the reads one by one are; the numbers may differ, as a small term beside such a one is lost or not.
+      ASSERT_TRUE(std::isfinite(got[0]) || !std::isfinite(want[0])) << "round " << round;
+    }
+  }
+  EXPECT_GT(beyond, 0);
 }
 
 }  // namespace

@@ -299,7 +299,7 @@ class ChoiceEncoding:
                 continue
             left, right = min(b[0] for b in inks) - pen, max(b[2] for b in inks) - pen
             wide = left + right if after is None else items[found[after][0]].origin[0] - pen
-            if after == ("unit",) and wide > left + right + 0.1:
+            if after == ("unit",) and wide > left + right + 0.1 and composition.source.startswith("{"):  # TeX's
                 wide = left + right
             cells[g] = Cell(*(round(v, 5) * em for v in (  # a font's own numbers have three places
                 wide, left, min(b[1] for b in inks), right, max(b[3] for b in inks))))
