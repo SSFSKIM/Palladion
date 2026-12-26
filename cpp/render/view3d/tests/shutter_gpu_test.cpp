@@ -25,12 +25,13 @@ struct Drawer {
     EXPECT_TRUE(pl) << why;
   }
   bool wide = false;  // two views by engine.shutter.lookup, and those of a step by engine.lit3d, which shades as theirs do
+  schema::MovingPlaces places = schema::MovingPlaces::resting;
   bool two_moments = false;  // a frame of eight steps that is drawn from two views is described at two, and its overlays at eight
   U width = kWidth, height = kHeight;
   std::vector<std::uint8_t> operator()(Shutter s, bool two_views = false) {
     std::vector<std::uint8_t> out;
     Frame f;
-    Ask ask{.width = width, .height = height, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views, .wide = wide, .lit = wide};
+    Ask ask{.width = width, .height = height, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views, .wide = wide, .lit = wide, .places = places};
     if (s.deep || s.glass || s.edges || s.beside || s.shapes || s.covered_shape)  // more than a cold view's pools take
       ask.pools = {{"nodes", A(width) * height * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(width) * height}};
     if (two_views && two_moments && s.steps == 8) {
@@ -52,7 +53,7 @@ struct Drawer {
   std::vector<std::uint8_t> of(const std::shared_ptr<const scene::FrameDescription>& frame, U steps, bool two_views, const char* transform) {
     std::vector<std::uint8_t> out;
     Frame f;
-    const Ask ask{.width = kWidth, .height = kHeight, .steps = steps, .two_views = two_views, .wide = wide, .lit = wide, .transform = transform};
+    const Ask ask{.width = kWidth, .height = kHeight, .steps = steps, .two_views = two_views, .wide = wide, .lit = wide, .transform = transform, .places = places};
     [&] {
       ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, frame, meshes, store, ask, f));
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out));
@@ -282,6 +283,24 @@ TEST_P(ShutterGpu, WhatComesOutFromUnderAThingIsNotThatThing) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A fence that runs away from the camera: bars as thin as a px and as near each other, before a sky that goes by hardly
+// faster than they do.
+TEST_P(ShutterGpu, AFenceKeepsItsBars) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  set(draw);
+  const auto [ours, steps] = from_exposure(draw, {.fence = true});
+  // Of light, which the look bends, the mean of eight pictures is no picture of a longer exposure: that is held against eight steps.
+  const Shutter light{.fence = true, .sends = true};
+  const double sent = rms(draw(light, true), draw(light));
+  std::printf("[shutter] fence: rms from 64 steps: two views %.3f, eight steps %.3f; of light, two views from eight steps %.3f\n", ours, steps, sent);
+  EXPECT_LT(ours, 1.5);  // 1.66 where motions 2 px apart count as one; of light 2.16
+  EXPECT_LT(sent, 1.85);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // Each step's overlay lies over that step's own part of the light: where nothing else moves the picture is that of eight
 // plain steps, samples and all, and where something does it is about as near a long exposure under the same eight overlays, or nearer.
 TEST_P(ShutterGpu, AnOverlayThatChangesLiesOverItsOwnPartOfTheShutter) {
@@ -360,14 +379,15 @@ TEST_P(ShutterGpu, TheEdgeOfASolidThingBeforeGlassHasNoRim) {
   for (Shutter s : {Shutter{.overlay = true, .edges = true}, {.moving_overlay = true, .edges = true}}) {
     const auto two = draw(s, true), like = s.overlay ? [&] { s.only = 2; return draw(s); }() : draw(s);
     std::size_t differ = 0;
+    int most = 0;
     std::set<std::uint8_t> values;
     for (U y = 80; y < 112; ++y)
       for (U x = 0; x < kWidth / 2 * 4; ++x) {
         const std::size_t i = std::size_t(y) * kWidth * 4 + x;
-        differ += std::abs(int(two[i]) - like[i]) > 1;
+        differ += std::abs(int(two[i]) - like[i]) > 1, most = std::max(most, std::abs(int(two[i]) - like[i]));
         values.insert(like[i]);
       }
-    std::printf("[shutter] still edges before a pane: %zu values differ by more than one code, of %zu kinds\n", differ, values.size());
+    std::printf("[shutter] still edges before a pane: %zu values differ by more than one code, by %d at most, of %zu kinds\n", differ, most, values.size());
     EXPECT_EQ(differ, 0u);
     EXPECT_GT(values.size(), 8u);
   }
@@ -646,7 +666,7 @@ TEST_P(ShutterGpu, ALampThatCrossesIsTheMeanOfItsPlacesPictures) {
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
-  set(draw);
+  set(draw), draw.places = schema::MovingPlaces::full;
   const cf::ToneMap look = cf::tone_map(kLook, cf::kit::Scene::unit_exposure_ev100());
   const U described = draw.two_moments ? 2 : 8;
   for (const auto ground : {Crossing::Black, Crossing::White, Crossing::Grey, Crossing::Wall})
@@ -663,6 +683,28 @@ TEST_P(ShutterGpu, ALampThatCrossesIsTheMeanOfItsPlacesPictures) {
         std::fflush(stdout);
         if (way == 0) EXPECT_LT(ours.most, 1.5);
       }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A spark: a lamp half a pixel wide before nothing.
+TEST_P(ShutterGpu, ASparkIsAsItsLongExposureHasIt) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  set(draw);
+  const cf::ToneMap look = cf::tone_map(kLook, cf::kit::Scene::unit_exposure_ev100());
+  const U described = draw.two_moments ? 2 : 8;
+  for (const float way : {.5f, 1.f, 2.f, 6.f, 20.f}) {
+    const Crossing c{.5f, way, Crossing::Black};
+    for (const auto places : {schema::MovingPlaces::full, schema::MovingPlaces::resting, schema::MovingPlaces::none}) {
+      draw.places = places;
+      const Off ours = off(draw.of(crossing(meshes, c, described), described, true, kLook), c, true, look);
+      std::printf("[shutter] a spark %4.1f px on, places %s: %5.2f codes off its places' pictures, %5.1f at most, %+5.2f in all\n", double(way),
+                  schema::EnumNameMovingPlaces(places), ours.mean, ours.most, ours.light);
+      std::fflush(stdout);
+    }
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

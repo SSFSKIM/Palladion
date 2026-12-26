@@ -264,6 +264,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const auto view_params = [&](std::size_t k) {
     return Params{Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(lamps_alone ? light : steps3 == 1 ? 0 : k))};
   };
+  const Value look = look_param(view.look, has3d && d.finish ? d.finish->exposure : 1);
   if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k) {
       const Params what = view_params(k);
@@ -271,7 +272,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       const bool clean = roots.edges && !roots.ids_alone && steps3 == 1 && registry.kind(kind + ".clean");
       if (clean) kind += ".clean";
       Params drawn_by = what;
-      if (clean) drawn_by.push_back(Value::u32(std::uint32_t(view.look)));
+      if (clean) drawn_by.push_back(look);
       if (!roots.lit) {
         v3[k] = b.add(kind, drawn_by, {surfaces, cards});
         continue;
@@ -327,7 +328,6 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     overlay_in.push_back(ov.empty() ? Input::absent() : at(ov, k));
   }
   if (overlay_in.empty()) overlay_in.push_back(Input::absent());
-  const Value look = look_param(view.look, has3d && d.finish ? d.finish->exposure : 1);
   NodeRef comp;
   // Kept before the lists go into their nodes.
   const auto over = [&](std::size_t k) { return d.overlay.empty() ? Input::absent() : at(ov, k); };

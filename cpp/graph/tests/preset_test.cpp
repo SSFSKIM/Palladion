@@ -272,6 +272,7 @@ TEST(PresetKey, ChangesWithEverySettingTheClassAndAGroupAndNotWithTheNameOrTunin
       {"samples_3d", [](auto& p) { p.settings->samples_3d = 1; }},
       {"shutter_steps", [](auto& p) { p.settings->shutter_steps = 8; }},
       {"shutter_angle", [](auto& p) { p.settings->shutter_angle = 180; }},
+      {"moving_places", [](auto& p) { p.settings->moving_places = S::MovingPlaces::full; }},
       {"view_transform", [](auto& p) { p.settings->view_transform = "ACES 2.1"; }},
       {"output_transform", [](auto& p) { p.settings->output_transform = "Rec.709"; }},
       {"expr_evaluator", [](auto& p) { p.settings->expr_evaluator = S::ExprEvaluator::Kernel; }},

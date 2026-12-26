@@ -12,6 +12,7 @@
 
 #include "lit_step.h"
 #include "palladion/graph/graph.h"
+#include "palladion/graph/today.h"
 #include "palladion/render/coverage2d/sample_layout.h"
 #include "palladion/render/regions/composite_step.h"
 #include "palladion/render/view3d/abi.h"
@@ -114,7 +115,7 @@ std::vector<PassTemplate> passes(const NodeShape& view, const Own& o) {
   std::vector<PassTemplate> all;
   for (const Slot s : {Open, Many, Picked, Parts})
     all.push_back({"clear " + slots()[s].role, gpu::PassKind::Fill, 0, Axis::None, {own(s, Write, copy)}, {}, {}});
-  all.push_back(compute("edges apart", {own(Tiles, Write, cs), out("edge", Read), out("store", Read)}));
+  all.push_back(compute("edges apart", {own(Tiles, Write, cs), out("ow", Read), out("s", Read), out("edge", Read), out("store", ReadWrite)}));
   all.push_back(compute("edges open", {own(Tiles, Read, cs), own(Open, ReadWrite, cs)}));
   all.push_back(compute("edges name", {own(Open, Read, cs | ind), own(Many, ReadWrite, cs), own(Picked, ReadWrite, cs), own(Triangles, Write, cs), {o.ids, Read, cs}}));
   all.push_back(compute("edges name many", {own(Many, Read, cs | ind), own(Picked, ReadWrite, cs), own(Triangles, ReadWrite, cs), {o.ids, Read, cs}}));
@@ -185,7 +186,7 @@ void put_frame(const CpuContext& c, const FrameData& f, float contrast, bool sha
   if (!half) throw std::invalid_argument("view3d: a view with edges, whose frame has not asked for what they read (edge_requests)");
   const abi::EdgeFrame frame{half, contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes, Triangle)), U(room(c.sizes, Pixel)), U(room(c.sizes, Part)),
                              U(rings(f) * sizeof(abi::EdgeRing) / 4), {depth[0], depth[1]}, camera.pixel,
-                             camera.perspective, shades && !asks_air(*f.source), {}};
+                             camera.perspective, shades && !asks_air(*f.source), graph::look_exposure(c.nodes.front()->params.back().u), {}};
   std::memcpy(to, &frame, sizeof frame), to += sizeof frame;
   const auto put = [&](const abi::EdgeRing& r) { std::memcpy(to, &r, sizeof r), to += sizeof r; };
   for (const DrawSet::Mesh& m : f.set->meshes) put({sides.at(m.name), 0, 0});
@@ -271,7 +272,7 @@ void register_clean_kind(Registry& r) {
   NodeKind k = *view;
   k.id = kClean;
   ParamDecl look;
-  look.name = "look", look.type = ParamType::U32;
+  look.name = "look", look.type = ParamType::U32;  // the last one, which put_frame takes
   k.params.push_back(look);
   if (std::string error; !r.add_kind(std::move(k), &error)) throw std::logic_error("register_clean_kind: " + error);
 }

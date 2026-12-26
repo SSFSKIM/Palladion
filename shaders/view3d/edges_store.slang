@@ -19,6 +19,7 @@ struct EdgesStore {
 };
 [[vk::push_constant]] ConstantBuffer<EdgesStore> g;
 uint shownLook() { return g.frame->look; }
+float exposureOfLook() { return g.frame->exposure; }
 float ocioTableAt(uint i) { return ((float*)(g.frame + 1))[g.frame->tables + i]; }
 #include "finished.slang"
 
@@ -45,66 +46,60 @@ struct Mix {
 
 // How much of the pixel each sample that sees a surface keeps of it, which has `a`: no more than the sample's quarter.
 float eachOf(float a, uint by) { return min(a / float(max(countbits(by), 1u)), 0.25); }
+// The four words of one of the pixel's samples, read again where they're wanted: a thread that held them all would leave room
+// for few others.
+uint4 ownWords(int2 p, uint edge, uint s) {
+    if (edge != 0u) return *(uint4*)(g.store + 16u * (edge - 1u) + 4u * s);
+    return wordsOfPixel(g.ow.Load(p), g.s.Load(p));
+}
 void clean(int2 p, uint first, uint count) {
-    uint4 own[4];
     const uint edge = g.edge.Load(p);
-    if (edge != 0u) {
-        uint4* w = (uint4*)(g.store + 16u * (edge - 1u));
-        [ForceUnroll] for (uint s = 0; s < 4; ++s) own[s] = w[s];
-    } else {
-        own[0] = wordsOfPixel(g.ow.Load(p), g.s.Load(p));
-        [ForceUnroll] for (uint s = 1; s < 4; ++s) own[s] = own[0];
-    }
     // How many of its places each part of the pixel gets of a surface. A part is first of what its sample sees, as far as
     // that reaches, and whatever is left of all surfaces goes where there is room, mixed. So the four add up to the places.
     EdgeShare* shares = sharesOf(g.parts, g.frame->pixels) + first;
     uint all = 0u;
     for (uint k = 0; k < count; ++k) all += count2(shares[k].places);
     if (all == 0u) return;
-    float mine[4];
-    [ForceUnroll] for (uint s = 0; s < 4; ++s) mine[s] = 0.0;
+    float4 mine = 0.0;
     for (uint k = 0; k < count; ++k) {
         const uint by = shares[k].by;
         const float each = eachOf(float(count2(shares[k].places)) / float(all), by);
-        [ForceUnroll] for (uint s = 0; s < 4; ++s) if ((by >> s & 1u) != 0u) mine[s] = each;
+        mine = select((by >> uint4(0u, 1u, 2u, 3u) & 1u) != 0u, float4(each), mine);
     }
-    const float open = 1.0 - mine[0] - mine[1] - mine[2] - mine[3];
+    const float open = 1.0 - (mine.x + mine.y + mine.z + mine.w);
     if (!(open > 1e-5)) return;
+    // One without a record gets one: its parts differ now, or it'd be as it was.
+    const uint base = edge != 0u ? 16u * (edge - 1u) : bumpTakeGuarded(g.report, 16u);
+    if (bumpRefused(base)) return;  // the frame is drawn again
     Mix rest = {};
-    for (uint k = 0; k < count; ++k) {
+    [loop] for (uint k = 0; k < count; ++k) {
         const EdgeShare share = shares[k];
         const float a = float(count2(share.places)) / float(all), left = a - eachOf(a, share.by) * float(countbits(share.by));
         if (!(left > 1e-6)) continue;
-        uint4 w = (share.by & 1u) != 0u ? own[0] : (share.by & 2u) != 0u ? own[1] : (share.by & 4u) != 0u ? own[2] : own[3];
-        if (share.by == 0u) w = ((uint4*)shares)[count + share.lent];
+        const uint4 w = share.by == 0u ? ((uint4*)shares)[count + share.lent] : ownWords(p, edge, firstbitlow(share.by));
         rest.add(partsOfWords(w), left / open);
     }
-    uint4 words[4];
-    [ForceUnroll] for (uint s = 0; s < 4; ++s) {
-        words[s] = own[s];
-        const float of = (0.25 - mine[s]) / 0.25;
-        if (!(of > 4e-5)) continue;
+    float4 ow = 0.0, s = 0.0;
+    float3 shown = 0.0;
+    [loop] for (uint j = 0; j < 4; ++j) {
+        uint4 words = ownWords(p, edge, j);
+        words.w &= int(words.w) < 0 ? 0xffffu : ~0u;  // without edges_pick.slang's gap
+        const float its = j == 0u ? mine.x : j == 1u ? mine.y : j == 2u ? mine.z : mine.w, of = (0.25 - its) / 0.25;
         Mix part = rest;
         part.mean.ow *= of, part.mean.s *= of, part.shown *= of;
-        if (mine[s] > 0.0) part.add(partsOfWords(own[s]), mine[s] / 0.25);
-        words[s] = part.words();
+        if (its > 0.0) part.add(partsOfWords(words), its / 0.25);
+        ow += 0.25 * part.mean.ow, shown += 0.25 * part.shown;
+        if (of > 4e-5) words = part.words();
+        *(uint4*)(g.store + base + 4u * j) = words;
+        s += 0.25 * float4(unpackHalf2(words.z), unpackHalf2(words.w));
     }
-
-    float4 ow;
-    float3 l;
-    bool differ;
-    combineSamples(words[0], words[1], words[2], words[3], ow, l, differ);
-    uint its = 0u;
-    if (differ) {
-        const uint base = edge != 0u ? 16u * (edge - 1u) : bumpTakeGuarded(g.report, 16u);
-        if (!bumpRefused(base)) {
-            [ForceUnroll] for (uint s = 0; s < 4; ++s) [ForceUnroll] for (uint k = 0; k < 4; ++k) g.store[base + 4u * s + k] = words[s][k];
-            its = base / 16u + 1u;
-        }
-    }
-    // As resolve_pixel.slang's storeEnd has it.
-    const float sent = 0.25 * (unpackHalf2(words[0].w).y + unpackHalf2(words[1].w).y + unpackHalf2(words[2].w).y + unpackHalf2(words[3].w).y);
-    g.ow.Store(p, ow), g.s.Store(p, float4(l, sent > 0.0 ? -sent : ow.w)), g.edge.Store(p, its);
+    // As resolve_pixel.slang's storeEnd has it, and the pixel's gap as edges_pick.slang has it: the light is the light, for whoever takes it
+    // further, and the parts' own differences are for what lies over some of them.
+    ow = roundHalf4(ow), s.rgb = roundHalf3(s.rgb), s.a = s.a > 0.0 ? -s.a : ow.w;
+    g.ow.Store(p, ow), g.s.Store(p, s), g.edge.Store(p, base / 16u + 1u);
+    if (s.a < 0.0) return;
+    const uint4 gap = gapWords(shown - placePicture(partsOfPixel(ow, s), 1.0));
+    [ForceUnroll] for (uint j = 0; j < 4; ++j) g.store[base + 4u * j + 3u] |= gap[j];
 }
 
 [shader("compute")]
