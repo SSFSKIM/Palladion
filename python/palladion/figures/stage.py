@@ -20,9 +20,10 @@ from palladion.core import Group, Tracker, rigs
 from palladion.core.nodes import P, ReadTarget
 from palladion.expr import read
 from palladion.mobject.copying import SHADOW
+from palladion.mobject.handle import is_view
 from palladion.mobject.owner import Owner
 from palladion.mobject.tracker import ValueTracker
-from palladion.mobject.values import fold
+from palladion.mobject.values import fold, point
 from palladion.rig import holding, looks
 from palladion.rig.holding import Hands
 from palladion.rig.pose import Pose
@@ -1846,9 +1847,20 @@ class Part(Owner):
         return f"<{self.figure!r}[{self.name!r}]>"
 
     def get_center(self):
-        """Where it is at this line of the script."""
+        """Where it is at this line of the script; of its `.live`, at every moment of the film."""
+        if is_view(self) and not self._vs.captured:
+            return point(self._real._stays())
         f = self.figure._itself
         return (f._me.of() or f)._part_now(self.name)  # what stands for the figure in the script's account may not know yet all that has been said of it
+
+    def _world_now(self) -> np.ndarray:
+        """How it stands in the scene at this line of the script, 4 x 4: for what reads its `_stays` there."""
+        f = self.figure._itself
+        A, b = (f := f._me.of() or f)._stands_at()
+        M = np.array(f._bone_now(self.name, self.still)[0], float)
+        M[:3] = A @ M[:3]
+        M[:3, 3] += b
+        return M
 
     def _stays(self) -> tuple:
         """And at every moment, for who goes on being on it (`words.Follows`)."""

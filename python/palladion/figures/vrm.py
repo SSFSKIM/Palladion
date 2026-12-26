@@ -308,6 +308,8 @@ class Source:
                 pictures.setdefault(key := f"metal {shine['index']} {metal:.4g}", np.clip(a + .5, 0, 255).astype(np.uint8))
                 out["metal"] = key
             metal = float(np.median(a)) / 255
+            if metal > .99 and rough > .99 and "metal" not in out:  # all white, a picture that says nothing: wool of dull metal is what it would be
+                metal = 0.0
         elif "metallicRoughnessTexture" in p:  # it says how far a metal, and isn't read
             metal = 0.0
         if leans is not None:

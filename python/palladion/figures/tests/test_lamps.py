@@ -8,7 +8,7 @@ import palladion as P
 from palladion.core import Light
 from palladion.figures import lamps
 
-from .test_stage import file, pld_ir, values  # noqa: F401  (fixtures)
+from .test_stage import file, now, pld_ir, values  # noqa: F401  (fixtures)
 
 D = P.DEGREES
 
@@ -70,14 +70,24 @@ def test_a_lamp_gives_her_face_its_lux(file):  # noqa: F811
     assert float(b.node.power) == pytest.approx(2 * float(a.node.power)) and a.node.casts_shadows
 
 
-def test_a_camera_may_look_at_all_of_a_figure(file, pld_ir, tmp_path):  # noqa: F811
-    """Not only at her head: the light in her eyes lies where the camera sees it, so its middle is that of the body."""
-    s, girl = P.Scene(), P.Figure(file, alive=0).shift((1, 2, 0))
+@pytest.mark.parametrize("what", ["all of her", "her head"])
+def test_a_camera_stays_on_a_figure_and_on_a_part_of_it(file, pld_ir, tmp_path, what):  # noqa: F811
+    """Wherever it goes, in the film and at a line of the script, where a lamp asks which side of her the camera is on. All of her is the middle of her body: the light in her eyes, which a
+    box of what is drawn would have in it, lies where the camera sees it."""
+    s, girl = P.Scene(), P.Figure(file, alive=0).rotate(1.1, axis=P.OUT).shift((1, 2, 0))
     s.add(girl)
-    s.camera.set(look_at=girl, distance=4, azimuth=-90 * D, elevation=0)
+    s.camera.set(look_at=girl if what == "all of her" else girl["head"], distance=2, azimuth=-90 * D + 1.1 + .5, elevation=0)
     mark = Light(kind="fill", key="mark")
     mark.translation = tuple(s.camera.look_at)
-    s.add(girl.lamp(s.camera), P.Mobject(mark))
+    s.add(P.Mobject(mark), first := girl.lamp(s.camera))
+    assert round_her(first, girl)[0] == pytest.approx(45, abs=1e-3)
+    s.play(girl.animate.shift((3, 0, 0)))
     s.play(P.Act(girl, {.5: {"hips": {"shift": (0, .3, 0)}}}))
-    x, y, z = sum(girl.plain.size) / 2
-    assert [float.fromhex(v) for v in values(s, tmp_path, pld_ir)[-1]["mark"]["world"][12:15]] == pytest.approx((1 + x, 2 - .3, z), abs=.05)
+    A, b = girl._stands_at()
+    assert np.allclose(A[:, 0], (math.cos(1.1), math.sin(1.1), 0))
+    rests = girl.plain.rig.bones[girl._goes_with("hips" if what == "all of her" else "head")[0]]["rest"][:3, 3].copy()
+    rests[2] = sum(girl.plain.size)[2] / 2 if what == "all of her" else rests[2]
+    want = A @ (rests - (0, .3, 0)) + b
+    assert now(s.camera.look_at, "a place") == pytest.approx(want, abs=.05)
+    rows = values(s, tmp_path, pld_ir)
+    assert [float.fromhex(v) for v in rows[-1]["mark"]["world"][12:15]] == pytest.approx(want, abs=.05)
