@@ -1191,6 +1191,10 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   u.constants[C_UNNAMED] = u.folds && !fold && solids_only && !grouped;
   const U nd = U(u.draws.size());
   if (u.folds) add_paints(groups,paints);
+  if (!drawn.forms.empty()) for (const Paint& p : paints) {
+    const U direct = DIRECT_FORM(p.what);
+    u.lit |= direct & FORM_EVEN ? FORM_EVEN : direct;
+  }
   u.further = std::ranges::any_of(paints,[](const Paint& p) { return BLEND_FURTHER(p.blend()); }) ||
               std::ranges::any_of(groups.groups,[](const Group& g) { return BLEND_FURTHER(g.blend); });
   u.rows = u.folds ? U(paints.size()) : nd;
