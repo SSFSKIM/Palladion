@@ -88,7 +88,7 @@ class Followers:
             return node.current(name)
 
         goes_along = Along(moves, current)
-        tries = [_Moved(moves, current, lambda r: [r.node], (), seed) for seed in range(2)]
+        tries = [_Moved(moves, current, (), seed) for seed in range(2)]
         for m in carriers:
             if _reads_another(m):
                 goes = {p: _goes_along(m.node, p, tries) for p in props}

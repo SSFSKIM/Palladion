@@ -73,9 +73,9 @@ struct StepBakeStats {
 /// The stage on `package`, the package built so far with the springs baked and every StepClip
 /// without its bake: one BakedTrackData per StepClip (`step` = a frame's Flicks, `dims` = the
 /// property's components, N + 1 samples, no derivatives), sorted by (track, clip). Nothing, with
-/// the diagnostics, when it refuses: BAKE_INPUT_UNAVAILABLE for a step clip on a node that reaches
-/// a bake made after this stage (a Morph), or whose step reads such a node, before any step is
-/// taken; STEP_NOT_FINITE for a step clip whose value at a frame is not finite, or whose change
+/// the diagnostics, when it refuses: BAKE_INPUT_UNAVAILABLE for a step clip that takes, at some frame, what
+/// a node draws while it changes its shape, where that change's captured outline waits for a step clip's value itself
+/// and so has no bake yet (outline_capture.h); STEP_NOT_FINITE for a step clip whose value at a frame is not finite, or whose change
 /// from the frame before overflows on a property mixed per component, at its first such frame: a
 /// refusal ends the loop at the end of its frame, and each clip refused in that same frame keeps
 /// its own diagnostic; BUILD_INTERNAL for a defect. `threads` is accepted for the stage's

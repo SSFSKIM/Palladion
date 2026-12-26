@@ -31,7 +31,6 @@
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/lattice_lines.h"
-#include "palladion/eval/morph_bake.h"
 #include "palladion/eval/paint_order.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/path_place.h"
@@ -56,6 +55,10 @@ using Vec4 = std::array<double, 4>;
 inline constexpr S::PropertyId kTransformProps[] = {S::PropertyId::Translation, S::PropertyId::Rotation,
                                                     S::PropertyId::Angle, S::PropertyId::Skew, S::PropertyId::Scale};
 inline constexpr std::span<const S::PropertyId> kLinearProps = std::span(kTransformProps).subspan(1);
+/// The properties that can change a node's points besides its Choice: with its world transform and its geometry's own
+/// expressions, what a box read depends on.
+inline constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
+                                                   S::PropertyId::DashOffset, S::PropertyId::Geometry};
 inline constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::Opacity,
                                                 S::PropertyId::StrokeScale, S::PropertyId::Brightness};
 
@@ -66,6 +69,26 @@ struct ValueSource {
   std::shared_ptr<const Program> program;  // set when the value varies with time or reads
   bool reads = false;                      // it reads another node (C3 AD6)
   bool time = false;  // it reads time, itself or through a read (facts_through_reads): it varies (K1.e)
+};
+
+/// What the evaluator makes once of a captured outline without its bake (outline_capture.h; captures.h Memo::Kind::Places,
+/// Outline).
+struct OutlineMemo {
+  std::once_flag places_once, once;
+  std::atomic<bool> made[2] = {false, false};
+  std::array<double, 6> way{};  // the place in the plane it is made in (reads.h outline_place) at its start, SVG order
+  struct End {
+    std::array<double, 2> move{};
+    std::vector<std::array<double, 6>> ways;  // its node's place there: one, or one for each of a Glyph's items
+    std::array<double, 6> own{};  // of a drawing of the outline's own node: its place where `ways` are, in its parent
+    std::vector<double> points;               // in Manim's layout, in the drawing node's coordinates
+    std::vector<double> widths;               // the stroke's there, or none
+    std::vector<std::uint32_t> pieces;
+  } ends[2];
+  std::vector<double> matrix;
+  LinearMatrix path;  // its one term's columns are in `matrix`
+  const ir::DiagnosticCode* refusal = nullptr;  // why there is none, and in words
+  std::string why;
 };
 
 /// A node's base values by property: those it sets, and for any other the unset value, one table for every node (a node
@@ -96,13 +119,14 @@ class BaseValues {
 /// at creation, as EXPR_READ_CYCLE, computations that need one another.
 struct ClipMemo {
   std::once_flag start_once, end_once, capture_once;
-  std::atomic<bool> made[3] = {false, false, false};  // by Memo::Kind: computed
+  std::atomic<bool> made[3] = {false, false, false};  // by Memo::Kind (Start, End, Capture): computed
   Vec4 start{}, end{};
   std::vector<double> captured;  // parallel to the clip's captured reads (ClipGraph::Clip)
   // A WarpClip: the geometry at its start (local units) and the node's transform
   // into its embedding then; its geometry after it.
   std::shared_ptr<const EvaluatedPath> warp_start, warp_end;
   Mat4 warp_frame{};
+  std::int32_t warp_drawing = 0;  // the drawing it began on (reads.h drawings_of), of a node that chooses
   // A WarpClip whose map is fixed over the clip (ClipEval::warp_fixed): its one
   // realization, made from the captures alone (fixed_warp).
   std::once_flag fixed_once;
@@ -398,7 +422,7 @@ struct SourcePrep {
   // the tolerance exponent (anything else of the world that sampling comes to read
   // goes in the key, or the curve takes no slot). An instant whose values are the
   // same bits takes it again; any other samples and replaces it. The slot holds the
-  // sampling only: what run_geometry does with it after (morph, warp, trim, dash,
+  // sampling only: what run_geometry does with it after (warp, trim, dash,
   // bounds) runs at every use, and the snapshot cuts it to the view at every draw
   // (drawn_path), never here. A source keeps one entry; those of one formula, drawn by several
   // strokes, keep theirs together (Preparer::shared_curves), so that a frame samples it once. The lock covers the lookup and
@@ -455,6 +479,10 @@ struct SourcePrep {
   // A LinearPath (linear_path.h): as an ExprPath, made into `geometry` once when `per_instant` is not set.
   LinearPathPrep linear;
   bool linear_time = false;  // its values read time, themselves or through a read (K1.e)
+  bool captured = false;     // it is a captured outline (package.fbs OutlineCapture)
+  bool plot = false;         // it is a ParametricCurve or a SampledCurve
+  /// A captured one without its bake: its place in Impl::outlines, whose matrix the evaluator makes (outline_capture.h).
+  std::int32_t outline = -1;
   /// With `ops` on a path resource (a Path2D's, a Glyph's outline): its points, which the
   /// operations cut. At an instant where they are the identity (draws_as_source) the node's
   /// geometry stays the resource, by its hash; elsewhere it is the cut path, inline. A frame
@@ -469,6 +497,23 @@ struct SourcePrep {
   std::shared_ptr<const PaintPrep> fill_paint, stroke_paint;
   std::uint32_t grain_rest = 0xFFFFFFFFu;  // the RestMesh that the grain of its edge lies on
 
+  /// How it is drawn: a Path2D's fill rule and stroke style (package.fbs Path2D), its alternate's look where that states
+  /// one (PathLook), and its trim and dash (path_ops.h). Every other 2D draw strokes with the defaults.
+  S::FillRule fill_rule = S::FillRule::NonZero;
+  S::LineJoin join = S::LineJoin::Miter;
+  S::LineCap cap = S::LineCap::Butt;
+  double miter_limit = 4.0;
+  PathOpsPrep ops;
+  /// The miter limit as a writer writes it: read by a Miter join alone, its default otherwise (snapshot.fbs), so a limit no
+  /// join reads changes no byte; one past float's range as float's largest, which bevels the same corners.
+  float written_miter() const {
+    return join == S::LineJoin::Miter ? float(std::min(miter_limit, double(std::numeric_limits<float>::max())))
+                                      : S::StrokeT{}.miter_limit;
+  }
+
+  /// A frame may cut what it draws to the box about the view (NodePrep::clipped): a plot, but for a dashed one, whose dashes
+  /// are laid along the whole curve and would slide on a clipped remainder as the view moves.
+  bool clips() const { return plot && !ops.dash; }
   /// Its points are made anew at each instant.
   bool per_instant() const { return curve_varies || expr_path.per_instant || linear.per_instant; }
   /// Its expressions read time, themselves or through a read (K1.e).
@@ -552,7 +597,7 @@ struct NodePrep : SourcePrep {
   const Travel* travel_at(std::int64_t frame) const;
 
   bool in_framed_box = false;  // under a box read in a frame (Read.frame): run_geometry's stretch
-  bool clipped_curve = false;  // drawn cut to the box about the view (drawn_path; scene.cpp clips_curve)
+  bool clipped_curve = false;  // some instant may draw it cut to the box about the view (scene.cpp clips_curve; clipped())
   // A ParametricSurface: its kernel, and its points over (u, v) for its bounds.
   std::shared_ptr<const Program> surface;
   std::vector<std::uint32_t> surface_reads;  // the Read leaves its expressions reach
@@ -583,12 +628,7 @@ struct NodePrep : SourcePrep {
   };
   std::optional<LinesPrep> lines;
 
-  // C3 V2's path operations (path_ops.h), morph (morph_bake.h) and glyph item
-  // (glyph_nodes.h); `glyph` is set for a Glyph node.
-  PathOpsPrep ops;
-  bool morph = false;
-  MorphPrep morph_prep;
-  bool glyph = false;
+  bool glyph = false;  // a Glyph node (glyph_nodes.h)
   std::vector<GlyphPrep> glyph_prep;  // per choice: [0] its own item, [k] alternates[k - 1]'s
   /// A node that chooses by its Choice: a Glyph that chooses (C3 AD9), one with alternates or whose
   /// Choice is set or tracked, or a redraw slot (`slot`). Its item at an instant is its Choice's
@@ -603,7 +643,7 @@ struct NodePrep : SourcePrep {
   /// A PathSwitch: its Choice k, 1 <= k <= n, draws alternates[k - 1] as if it were the node's own source (drawn()); 0 is
   /// the empty choice. Its own source is then empty.
   bool switches = false;
-  std::vector<SourcePrep> alternates;
+  std::vector<SourcePrep> alternates;  // a PathSwitch's; a Glyph's outlines, which its choices after its items draw
   /// An entry's local bounds, made once, at its first use (entry()): the PathData's at the identity
   /// place, as a PathResource node's are taken; else its placed points', as an evaluated path's are.
   /// Its placed path is the evaluator's PlacedMemo's, under a byte cap.
@@ -626,24 +666,32 @@ struct NodePrep : SourcePrep {
   /// Slot item k's entry, its bounds made on first use (from `placed`, item k's placed path, where given).
   const Entry& entry(std::uint32_t k, const EvaluatedPath* placed = nullptr) const;
 
-  /// A Glyph's number of choices, and choice k's item (`glyph_prep`'s layout behind these two).
+  /// A Glyph's number of items, and the one whose placement drawing k has: item k, choice 0's for its outlines
+  /// (`glyph_prep`'s layout behind these two).
   std::size_t glyph_choices() const { return glyph_prep.size(); }
-  const GlyphPrep& glyph_item(std::uint32_t k) const { return glyph_prep[k]; }
-  /// The item drawn at an instant whose evaluated node is `n`, an index into `choice_items`, or
-  /// nothing at the empty choice: a glyph's choice k (glyph_nodes.h glyph_choice), a slot's k - 1
-  /// for its Choice k (slot_choice); 0 for a node that does not choose.
+  const GlyphPrep& glyph_item(std::uint32_t k) const { return glyph_prep[k < glyph_prep.size() ? k : 0]; }
+  /// The drawing at an instant whose evaluated node is `n` (reads.h drawings_of), or nothing at the empty choice: a
+  /// glyph's choice k (glyph_nodes.h glyph_choice), its item k in `choice_items` and after those its outlines; a slot's
+  /// item and a switch's alternate k - 1 for its Choice k (slot_choice); 0 for a node that does not choose.
   std::optional<std::uint32_t> chosen(const EvaluatedNode& n) const {
     if (!chooses) return 0;
     if (slot) return slot_choice(n[S::PropertyId::Choice][0], choice_items.size());
     if (switches) return slot_choice(n[S::PropertyId::Choice][0], alternates.size());
-    return glyph_choice(n[S::PropertyId::Choice][0], glyph_choices());
+    return glyph_choice(n[S::PropertyId::Choice][0], glyph_choices() + alternates.size());
   }
-  /// The source drawn at that instant: a switch's alternate, any other node's own (a switch's own, which is empty, at the
-  /// empty choice).
+  /// The Choice that picks drawing k.
+  double choice_of(std::uint32_t k) const { return double(k) + !glyph; }
+  /// The source drawn at that instant: a switch's alternate or a glyph's outline, else the node's own (a switch's own,
+  /// which is empty, at the empty choice).
   const SourcePrep& drawn(const EvaluatedNode& n) const {
-    if (!switches) return *this;
+    if (alternates.empty()) return *this;
     const auto k = chosen(n);
-    return k ? alternates[*k] : *this;
+    return k && *k >= glyph_choices() ? alternates[*k - glyph_choices()] : *this;
+  }
+  /// Whether that instant's drawing is cut to the box about the view (drawn_path): it is a plot, and no fill shows, which
+  /// would close the outline and change with a cut. An outline that is on its way from a plot or to one is none.
+  bool clipped(const EvaluatedNode& n) const {
+    return clipped_curve && drawn(n).clips() && !fill_shows(n[S::PropertyId::FillOpacity][0]);
   }
   /// Whether some source it can draw is one that `f` holds of.
   template <class F>
@@ -653,6 +701,9 @@ struct NodePrep : SourcePrep {
   bool samples_curve() const {
     return any_source([](const SourcePrep& s) { return bool(s.curve); });
   }
+  bool path_ops() const {
+    return any_source([](const SourcePrep& s) { return s.ops.any; });
+  }
   bool source_timed() const {
     return any_source([](const SourcePrep& s) { return s.timed(); });
   }
@@ -660,7 +711,7 @@ struct NodePrep : SourcePrep {
   /// empty choice, nor for a slot's entry that is placed (its geometry is the placed path).
   const S::PathData* path_data_at(const EvaluatedNode& n) const {
     if (!chooses) return path_data;
-    if (switches) return drawn(n).path_data;
+    if (const SourcePrep& s = drawn(n); switches || &s != this) return s.path_data;
     const auto k = chosen(n);
     if (!k || (slot && !choice_items[*k].identity)) return nullptr;
     return choice_items[*k].path_data;
@@ -669,7 +720,7 @@ struct NodePrep : SourcePrep {
   const std::shared_ptr<const EvaluatedPath>& ops_source_at(const EvaluatedNode& n) const {
     static const std::shared_ptr<const EvaluatedPath> none;
     if (!chooses) return ops_source;
-    if (switches) return drawn(n).ops_source;
+    if (const SourcePrep& s = drawn(n); switches || &s != this) return s.ops_source;
     const auto k = chosen(n);
     return k ? choice_items[*k].ops_source : none;
   }
@@ -770,11 +821,6 @@ struct NodePrep : SourcePrep {
   std::int32_t clip = -1, mask = -1;
   S::BlendMode draw_blend() const { return picture ? S::BlendMode::Normal : blend; }
 
-  S::FillRule fill_rule = S::FillRule::NonZero;
-  // A Path2D's stroke style (package.fbs Path2D); every other 2D draw strokes with the defaults.
-  S::LineJoin join = S::LineJoin::Miter;
-  S::LineCap cap = S::LineCap::Butt;
-  double miter_limit = 4.0;
   bool double_sided = false;
   S::Projection projection = S::Projection::Perspective;
   S::LightKind light = S::LightKind::Directional;
@@ -1123,6 +1169,9 @@ class PlacedMemo {
   mutable std::uint64_t made_ = 0;
 };
 
+/// A ValueSource at `t` (Flicks), with the scene's read values (scene.cpp).
+void read(const ValueSource& v, std::int64_t t, std::span<const double> reads, std::uint32_t components, Vec4& out);
+
 /// Whether `step` writes what a frame has once, whatever its shutter's steps, and reads as the shutter opens: which
 /// surfaces and in-world cards show, what a surface is made of, what lies on a card, a shader's values. Not where a
 /// surface or a card stands, nor what a surface's formula is given: those a frame has for each step.
@@ -1176,21 +1225,19 @@ struct SceneEvaluator::Impl {
   std::shared_ptr<const EvaluatedPath> placed_path_of(std::uint32_t i, std::uint32_t k) const;
 
   // Bakes missing, accepted under EvaluatorOptions::defer_missing_bakes: each Spring's
-  // and StepClip's node, property, track and clip, and each Morph's node (prepare_morph
-  // left it no data); the NaN bakes in their place (one sample), and what reaches what; the
+  // and StepClip's node, property, track and clip; the NaN bakes in their place (one sample), and what reaches what; the
   // nodes a snapshot reads (its draws, camera, lights and cards). Empty when every
-  // spring and morph has its bake.
+  // spring and step clip has its bake.
   bool defer_missing_bakes = false;
   struct Unbaked {
     std::uint32_t node = 0, track = 0, clip = 0;
     S::PropertyId property = S::PropertyId::Translation;
-    bool morph = false;  // a Morph path source: `node` alone names it
-    S::ClipContent kind = S::ClipContent::Spring;  // else the clip's: a Spring or a StepClip (C3 AD13)
+    S::ClipContent kind = S::ClipContent::Spring;  // the clip's: a Spring or a StepClip (C3 AD13)
   };
   std::vector<Unbaked> unbaked;
   std::vector<std::vector<std::uint8_t>> nan_bakes;
   std::optional<NodeReach> reach;
-  std::vector<char> masked;  // per node: it reaches an unbaked spring or morph, so its values are NaN (run_step)
+  std::vector<char> masked;  // per node: it reaches an unbaked spring or step clip, so its values are NaN (run_step)
   std::vector<char> box_masked;  // per node: its subtree holds a masked node, so a box read of it is NaN
   std::vector<std::uint32_t> snapshot_nodes;  // what a snapshot reads: its draws, and the camera and lights Tier 1 reads
 
@@ -1235,7 +1282,7 @@ struct SceneEvaluator::Impl {
   /// sample_step's rule: sample 0 is its start (start_of); a sample not yet written records
   /// `step_defect` and gives NaN.
   void step_value(const TrackEval& tr, const ClipEval& c, std::int64_t local, std::span<double> out) const;
-  /// For each unbaked spring or morph one of `from` reaches, BAKE_INPUT_UNAVAILABLE
+  /// For each unbaked spring or step clip one of `from` reaches, BAKE_INPUT_UNAVAILABLE
   /// naming the chain (one traversal); with `all`, `from` is every node and each is
   /// reached from its own. True when none is reached.
   bool missing_bakes(std::span<const std::uint32_t> from, ir::Diagnostics& diagnostics, bool all = false) const;
@@ -1249,19 +1296,25 @@ struct SceneEvaluator::Impl {
     std::uint32_t component = 0;
     bool captured = false;  // read only by captures, at clip starts: never taken in a frame
     std::uint32_t frame = kWorldFrame;  // Read.frame: the node whose coordinates it answers in
+    std::uint32_t drawing = kAnyDrawing;  // Read.drawing
   };
   std::vector<EvalStep> order;
   std::vector<ReadEntry> read_entries;
-  /// The reads that share one computation, by (node, channel, frame): a box's (one subtree
+  /// The reads that share one computation, by (node, channel, frame, drawing): a box's (one subtree
   /// walk serves them all), and a World read's in a frame (one product of locals).
-  std::map<std::tuple<std::uint32_t, S::ReadChannel, std::uint32_t>, std::vector<std::uint32_t>> read_groups;
+  std::map<std::tuple<std::uint32_t, S::ReadChannel, std::uint32_t, std::uint32_t>, std::vector<std::uint32_t>> read_groups;
   std::vector<std::vector<std::uint32_t>> children;
 
   // Captures (captures.h): the clips with the read graph's steps, and each of its
   // steps' position in `order` (-1 for a property step evaluation drops). Set when
-  // the package has reads or a Geometry track.
+  // the package has reads, a Geometry track or a captured outline.
   std::optional<ClipGraph> clip_graph;
   std::vector<std::int32_t> order_of;
+  // The captured outlines without their bakes, as ClipGraph::outlines names them: made when first drawn.
+  std::vector<std::shared_ptr<OutlineMemo>> outlines;
+  std::vector<std::array<std::shared_ptr<const Program>, 2>> outline_moves;  // of each, its ends' moves (OutlineEnd.move)
+  /// In the step stage, a captured outline met without its bake: it waits for the stage's own samples (or null).
+  mutable const ClipGraph::Outline* late_outline = nullptr;
   /// Per step of `order`, its place in `picture_waits`, or -1; empty in a package without a SoftPicture in use.
   std::vector<std::int32_t> picture_waits_at;
   std::vector<PictureWaits> picture_waits;
@@ -1424,15 +1477,6 @@ struct SceneEvaluator::Impl {
   std::vector<std::uint32_t> may_tie;
   /// evaluate_in's AMBIGUOUS_PREDECESSOR diagnostics.
   void ties_in(std::int64_t t, InstantState state, ir::Diagnostics& diagnostics) const;
-  /// The scene at `t` in `state` as evaluate_in gives it for the nodes in `whole` (their properties,
-  /// transforms, geometry and bounds) and for the transforms of those in `placed` and of every
-  /// ancestor of either; the rest of it is not evaluated. It costs the steps those wait for
-  /// (ReadGraph::waits), not the scene's. For a package with a Morph (`waits` is there for it); given
-  /// back to `scratch` with its last holder, which the evaluator outlives.
-  /// `domain`: the one as whose nodes see it, at its own time `t`.
-  std::shared_ptr<const EvaluatedScene> nodes_at(std::int64_t t, InstantState state,
-                                                 std::span<const std::uint32_t> whole,
-                                                 std::span<const std::uint32_t> placed, std::uint32_t domain = 0) const;
   /// The cuts that a curve has in a frame's state at `t`, where it reads `values` (curve_split) and is sampled at
   /// 2^exponent (SourcePrep::TimedCuts), or none.
   std::shared_ptr<const SourcePrep::TimedCuts> timed_cuts(const SourcePrep& curve, std::int64_t t, std::span<const double> values,
@@ -1563,8 +1607,9 @@ struct SceneEvaluator::Impl {
   StaticPlan static_plan;
   void plan_static_path();
   /// The steps of `order` whose values change between instants t0 and t1 of one
-  /// frame (ascending): those whose own inputs change, and those that wait on one.
-  std::vector<std::uint32_t> varying_steps(std::int64_t t0, std::int64_t t1) const;
+  /// frame (ascending): those whose own inputs change, and those that wait on one. With `first`, the scene at t0, a node
+  /// that chooses is asked of what it draws there; else of every drawing it has.
+  std::vector<std::uint32_t> varying_steps(std::int64_t t0, std::int64_t t1, const EvaluatedScene* first = nullptr) const;
   /// The scene at each of a frame's shutter step `times` (FrameSteps): the first in full, each
   /// later one owning only the nodes of the varying steps, which it runs again over the
   /// first's; the first alone when no step varies (the others would equal it).
@@ -1600,18 +1645,32 @@ struct SceneEvaluator::Impl {
   /// one product per node in a state, whatever reads it.
   const Mat4& relative(const StepScene& scene, std::uint32_t n, std::uint32_t frame,
                        const Activation& activation) const;
-  /// Node i's geometry and bounds at `t`; its trim and dash only when `ops` is set.
+  /// Node i's geometry and bounds at `t` into `n`, its evaluated node, whose Choice says what it draws; its trim and dash
+  /// only when `ops` is set.
   /// `points`, `box`: an ExprPath's points at `t` where the caller has them (run_step), else null.
-  void run_geometry(const StepScene& scene, std::uint32_t i, std::int64_t t, const Activation& activation,
+  void run_geometry(const StepScene& scene, EvaluatedNode& n, std::uint32_t i, std::int64_t t, const Activation& activation,
                     bool ops, const std::shared_ptr<EvaluatedPath>* points = nullptr,
                     const Bounds* box = nullptr) const;
+  /// Node i of `scene` as it is where it draws drawing k (reads.h drawings_of) whatever its Choice holds, its transform
+  /// with it; kShown: as it is. Its geometry is still to be made.
+  EvaluatedNode as_drawing(const StepScene& scene, std::uint32_t i, std::int32_t k, const Activation& activation) const;
+  /// `n`, node i as as_drawing gave it, with that drawing's points, its live reads taken into `scene`.
+  void draw(const StepScene& scene, EvaluatedNode& n, std::uint32_t i, const Activation& activation, bool ops) const;
+  /// Its transform in the coordinates of its ancestor-or-self `frame` (relative).
+  Mat4 place_of(const StepScene& scene, const EvaluatedNode& n, std::uint32_t i, std::uint32_t frame,
+                const Activation& activation) const;
+  /// The points of `n`, node i, as they stand, before what run_geometry was not asked for: an inline path, or its path
+  /// resource's; null for geometry without points (a surface, a group).
+  std::shared_ptr<const EvaluatedPath> points_of(const EvaluatedNode& n, std::uint32_t i) const;
+  /// Whether what node i draws at `n` is a curve sampled in cubics (reads.h LocalPath::traced).
+  bool traced(std::uint32_t i, const EvaluatedNode& n) const;
   /// Takes the values of the reads `step` waits for into `scene`, in the state
   /// `activation` evaluates (a layout pose in a read in a frame follows it).
   void take_reads(const EvalStep& step, const StepScene& scene, const Activation& activation) const;
-  /// The reads `step` takes at an instant: those it waits for, but of a PathSwitch's geometry the drawn alternate's.
+  /// The reads `step` takes at an instant: those it waits for, but of a node with alternates the drawn one's.
   std::span<const std::uint32_t> reads_taken(const EvalStep& step, const StepScene& scene) const {
     const NodePrep& p = nodes[step.node];
-    if (step.kind != EvalStep::Kind::Geometry || !p.switches) return step.reads;
+    if (step.kind != EvalStep::Kind::Geometry || p.alternates.empty()) return step.reads;
     return p.drawn(scene.node(step.node)).reads;
   }
   void take_reads(std::span<const std::uint32_t> reads, const StepScene& scene, const Activation& activation) const;
@@ -1623,11 +1682,16 @@ struct SceneEvaluator::Impl {
   double read_value(const ReadEntry& e, const StepScene& scene, const Activation& activation) const;
   /// The base value of node `node`'s `property` at `t`: what holds where no clip of its track
   /// is in force or held, and what a clip that starts from the current value with no
-  /// predecessor starts from. A Morph's fill and stroke (C3 AD15): its bake's at the progress
-  /// `scene` holds for it (morph_bake.h morph_style), over which its own track applies; else
-  /// the node's value as it sets it, its reads taken from `scene`.
+  /// predecessor starts from: the node's value as it sets it, its reads taken from `scene`.
   void base_value(std::uint32_t node, schema::PropertyId property, std::int64_t t, const StepScene& scene,
-                  Vec4& out) const;
+                  Vec4& out) const {
+    const NodePrep& p = nodes[node];
+    if (p.footage && p.footage->own_clock && property == schema::PropertyId::SampleTime) {
+      out = {p.footage->clip.slot_seconds(grid.frame_at(t))};
+      return;
+    }
+    read(p.base[std::size_t(property)], t, scene.reads, property_info(property)->components, out);
+  }
 
   // captures.cpp: what a clip computes once (captures.h).
   /// A clip's start (from the current value) and end values.
@@ -1648,6 +1712,8 @@ struct SceneEvaluator::Impl {
   std::shared_ptr<const EvaluatedPath> warp_at(const TrackEval& tr, const ClipEval& c, std::int64_t t,
                                                const StepScene& scene, const Activation& activation) const;
   std::shared_ptr<const EvaluatedPath> warp_end(const TrackEval& tr, const ClipEval& c) const;
+  /// The drawing a WarpClip of a node that chooses began on: it warps no other.
+  std::int32_t warp_drawing(const TrackEval& tr, const ClipEval& c) const;
   /// A fixed-map warp's points (ClipEval::warp_fixed): one path for the clip and its
   /// hold, from its captures, with no evaluation of the scene at another instant.
   std::shared_ptr<const EvaluatedPath> fixed_warp(const TrackEval& tr, const ClipEval& c) const;
@@ -1662,10 +1728,13 @@ struct SceneEvaluator::Impl {
   /// A shared state dropped from `states`: its scene back to `scratch` when no
   /// computation still holds it.
   void recycle(std::shared_ptr<SharedState> st) const;
-  /// Runs computation `kind` of clip `c`: what it needs first, then its steps in
-  /// its state (a shared one when `share` allows), and `take` on that scene.
-  void in_state(const TrackEval& tr, const ClipEval& c, Memo::Kind kind, bool share,
-                const std::function<void(EvaluatedScene&, const Activation&)>& take) const;
+  /// Runs computation `m`, a clip's or an outline's: what it needs first, then its steps in
+  /// its state, and `take` on that scene, which other computations share: it writes no node.
+  void in_state(const Memo& m, const std::function<void(EvaluatedScene&, const Activation&)>& take) const;
+  // outline_capture.cpp: a captured outline's two computations, and outline `k` made.
+  void make_places(std::uint32_t k) const;
+  void make_outline(std::uint32_t k) const;
+  const OutlineMemo& outline(std::uint32_t k) const;
   /// The computations `plan` needs, made.
   void ensure_needs(const ClipGraph::Plan& plan) const;
   /// `take` on a scene in which the steps of `m`, a layer's computation, have run.
@@ -1711,9 +1780,6 @@ class CapturesIn {
 /// (its captures in place) at its end (scene.cpp).
 void end_value_of(const TrackEval& tr, const ClipEval& ce, const Vec4& start_value,
                   std::span<const double> reads, Vec4& out);
-/// A ValueSource at `t` (Flicks), with the scene's read values (scene.cpp).
-void read(const ValueSource& v, std::int64_t t, std::span<const double> reads, std::uint32_t components, Vec4& out);
-
 /// Whether SceneEvaluator::snapshot takes the static path (K1.e, on by default) or the
 /// reference path: every shutter step evaluated in full and the overlay's steps
 /// compared by canonical encoding, as before it. The same bytes and diagnostics
@@ -1729,7 +1795,7 @@ S::InlinePathT narrowed_path(const EvaluatedPath& p);
 /// stores a trail's head point by itself (N1) narrows it so, and equals the narrowed path there.
 inline S::Vec2f narrowed_point(double x, double y) { return S::Vec2f(static_cast<float>(x), static_cast<float>(y)); }
 /// Node i's Path as the snapshot draws it (frame_snapshot.cpp), before narrowed_path: a
-/// clipped curve (NodePrep::clipped_curve) cut to the box about the view through its world
+/// clipped curve (NodePrep::clipped) cut to the box about the view through its world
 /// transform (curve_clip.h), else its evaluated path itself. The scene keeps the whole
 /// curve for every reader; only the drawing is cut. `to_scene`: the draw's scene map
 /// (draw_scene_map), which the clip's weld tests a cut subpath's ends through (curve_clip.h).
@@ -1747,15 +1813,15 @@ std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, c
 /// and pass it to drawn_path, so what the clip's weld tests and what the stroker reads cannot
 /// drift; and every reuse of a cut keys on it by its bits.
 curve::Affine draw_scene_map(const Mat4& transform, const Mat4* relative);
-/// The half extents of the box drawn_path cuts node i to: curve_clip_half_extents for the
+/// The half extents of the box drawn_path cuts what `drawn` draws to: curve_clip_half_extents for the
 /// composition's frame, grown by the reach of the stroke the snapshot writes (its width,
 /// in frame units, as the writer writes it, halved, times its join's or cap's factor).
-std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const StrokeValues& s, std::uint32_t i);
-/// The reach of node i's stroke as the snapshot writes it, frame units: its width as float32,
+std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const StrokeValues& s, const SourcePrep& drawn);
+/// The reach of a stroke as the snapshot writes it, frame units: its width as float32,
 /// halved, times its join's or cap's factor (a Miter join's limit, sqrt 2 for a square cap, else 1).
-/// Both read of the node's evaluated values only `s` (StrokeValues, scene.h); `i` names its
-/// prepared join, cap and miter limit, and `e` the frame.
-double stroke_reach(const SceneEvaluator::Impl& e, const StrokeValues& s, std::uint32_t i);
+/// Both read of the node's evaluated values only `s` (StrokeValues, scene.h), and its
+/// prepared join, cap and miter limit: `drawn`, the source it draws (NodePrep::drawn).
+double stroke_reach(const StrokeValues& s, const SourcePrep& drawn);
 /// Whether the snapshot cuts a clipped curve once within a frame while its path and world are
 /// unchanged between shutter steps (on by default), or at every step: the same bytes either
 /// way; for tests (curve_clip_test.cpp), which compare the two. And the number of times
@@ -1896,8 +1962,6 @@ std::uint64_t instants_dropped();
 void set_layout(SceneEvaluator& scene, std::uint32_t node,
                 std::vector<std::pair<std::int64_t, std::array<double, 2>>> poses,
                 std::vector<NodePrep::Travel> travels);
-/// The steps nodes_at has run on this thread, for tests that count a bake's work.
-std::uint64_t node_steps_run();
 /// The evaluator's prepared state, for tests (scene.cpp).
 const SceneEvaluator::Impl& impl_of(const SceneEvaluator& e);
 /// For tests: K5.d's form for `e`'s snapshots, and its counts (Impl::rebase).

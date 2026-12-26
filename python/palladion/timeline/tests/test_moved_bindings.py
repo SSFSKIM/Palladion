@@ -5,6 +5,7 @@ import pytest
 
 import palladion as P
 from palladion.animation.tests.golden import Evaluated
+from palladion.animation.tests.ink import corners, outlines
 from palladion.animation.tests.test_transform_owned_build import _run
 from palladion.animation.tests.test_transform_typeset_build import daemon, release  # noqa: F401
 from palladion.core import PLACING
@@ -379,18 +380,6 @@ def test_a_group_of_one_keeps_its_members_binding(pld_ir):
     assert center(build(), "d", -1) == pytest.approx([2, 1, 0])
 
 
-def _ink(ev, frame):
-    """The box of every path on screen."""
-    pts = []
-    for n in ev.nodes:
-        ev.ids[n["id"]] = str(n["id"])
-        at = ev.node(n["id"], frame)
-        if at["visible"] and at.get("geometry", {}).get("kind") in ("Path", "PathResource"):
-            pts.append(ev.points(n["id"], frame))
-    pts = np.concatenate(pts)
-    return pts.min(0), pts.max(0)
-
-
 @pytest.mark.parametrize("make", [
     lambda: P.Arrow(P.LEFT, P.RIGHT, buff=0, key="it"),
     lambda: P.Line(P.LEFT, P.RIGHT, key="it").add_tip(),
@@ -408,8 +397,12 @@ def test_an_object_of_several_nodes_is_placed_as_one(pld_ir, make, run_time):
     s.play(t.animate.set_value(3))
     s.wait(.1)
     ev = build()
-    lo, hi = _ink(ev, 0)
-    now = _ink(ev, -1)
+
+    def box(ev, frame):
+        return corners(np.concatenate([p for _, p, _ in outlines(ev, frame)]))
+
+    lo, hi = box(ev, 0)
+    now = box(ev, -1)
     assert now[1] - now[0] == pytest.approx(hi - lo, abs=1e-6)
     assert (now[0] + now[1]) / 2 == pytest.approx([1, 1, 0], abs=1e-6)
 

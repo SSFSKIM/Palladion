@@ -3,6 +3,8 @@
 # hashes.cpp, bridge.cpp, finish.cpp and validate.cpp `.world` and `.world()` are the layers in the world, and read no node; so they are in frame_snapshot.cpp's run()
 # and in open.cpp (FrameLayers::world), and compare.cpp's are FrameDescription::world, compared for its entities. captures.cpp reads the view group's world and stroke scale, and the camera's
 # world, for a Seen read (Impl::seeing): the steps read_dependencies names. layers.cpp's three are LayerTimes::world. compose.cpp's are an OverlayHeader's, a step's and a layer's (laid_flat).
+# C3 (the change of shape): what makes a captured outline without its bake reads worlds (outline_capture.cpp, scene.cpp
+# place_of), and only an evaluator of the build does: a built package holds every bake. A warp's capture still reads none (E6).
 # lights.cpp reads the place of a panel and of a picture as the sky, for the checks of a whole package alone.
 # C2 (light from a form): a Form's own bounds, which are none, are written; the rest are FormPaint's field stroke_reach.
 cpp/eval/src/bake.cpp 0
@@ -21,7 +23,7 @@ cpp/eval/src/frame_snapshot.cpp 41
 cpp/eval/src/glyph_nodes.cpp 0
 cpp/eval/src/lattice_lines.cpp 0
 cpp/eval/src/lights.cpp 2
-cpp/eval/src/morph_bake.cpp 4
+cpp/eval/src/outline_capture.cpp 2
 cpp/eval/src/path_ops.cpp 0
 cpp/eval/src/plot.cpp 0
 cpp/eval/src/polyline.h 0
@@ -29,7 +31,7 @@ cpp/eval/src/properties.cpp 1
 cpp/eval/src/range.cpp 25
 cpp/eval/src/reads.cpp 10
 cpp/eval/src/resources.cpp 0
-cpp/eval/src/scene.cpp 25
+cpp/eval/src/scene.cpp 27
 cpp/eval/src/scene_impl.h 3
 cpp/eval/src/static_path.cpp 11
 cpp/eval/src/step_bake.cpp 0

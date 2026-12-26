@@ -359,6 +359,78 @@ TEST(SceneWorld, EveryWayOfStandingIsTheEvaluatorsOwn) {
   expect_same("world", *b);
 }
 
+TEST(SceneWorld, AChangeOfShapeInALayerIsTheEvaluatorsOwn) {
+  // In the world, on its way from flat through the world to the frame, and flat: a square that becomes a ring, by a look of
+  // that drawing's own, and then a plot far wider than the frame, which only the flat one is cut to the view in.
+  using V = S::PathVerb;
+  World w;
+  Package& s = w.s;
+  const auto ring = s.path(w.view, path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close, V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close},
+                                             {-2, -2, 2, -2, 2, 2, -2, 2, -1, -1, 1, -1, 1, 1, -1, 1}));
+  s.base(ring, P::Visible, constant({0}));
+  const auto change = w.span(4, 9);
+  const auto t = tracker(s);
+  s.tween(t, P::Value, change, constant({0, 0}), constant({1, 0}));
+  const E a = read(s, t, C::Property, 0, P::Value), zero = s.b.constant(0), x = s.b.param(0);
+  const auto passing = s.group(w.view), flat = s.group(w.view);
+  s.base(passing, P::Distance, constant({8}));
+  w.entry(passing, S::Stands::World, w.span(7, 0));
+  w.entry(passing, S::Stands::Fixed, w.span(16, 2), true);
+  w.choose(passing, 7, 1), w.choose(passing, 16, 2);
+  std::vector<std::uint32_t> nodes;
+  for (const std::uint32_t parent : {w.layer(12), passing, flat}) {
+    const auto node = std::uint32_t(s.pkg->composition->nodes.size());
+    std::vector<S::PathSourceUnion> k(3);
+    S::PathResourceT own;
+    own.data = std::make_unique<S::ResourceRef>(s.ref(unit_square()));
+    k[0].Set(std::move(own));
+    k[1] = s.captured({node, 1}, {ring}, change, {1.0 - a, zero, zero, 1.0 - a, a, zero, zero, a});
+    S::ParametricCurveT plot;
+    plot.x = x.id, plot.y = sin(x).id, plot.t_min = -200, plot.t_max = 200;
+    k[2].Set(std::move(plot));
+    s.path_switch(parent, std::move(k));
+    nodes.push_back(node);
+    auto& ringed = *s.pkg->composition->nodes[node]->kind.AsPath2D()->source.AsPathSwitch()->alternates[1];
+    ringed.look = std::make_unique<S::PathLookT>();
+    ringed.look->fill_rule = S::FillRule::EvenOdd, ringed.look->join = S::LineJoin::Round;
+    styled(s, node, 0.1);
+    s.base(node, P::Choice, constant({1}));
+    s.tween(node, P::Choice, w.span(4, 0), constant({1}), constant({2}));
+    s.tween(node, P::Choice, w.span(18, 0), constant({2}), constant({3}));
+    s.tween(node, P::FillOpacity, w.span(18, 0), constant({1}), constant({0}));
+    s.tween(node, P::TrimEnd, w.span(8, 6), constant({0.4}), constant({1}));
+    s.tween(node, P::Translation, w.span(3, 18), constant({0, 0, 0}), constant({1, 0.5, 0}));
+  }
+  s.tween(w.camera, P::Translation, w.span(0, 20), constant({0, 0, 20}), constant({2, 1, 16}));
+  s.tween(w.view, P::Translation, w.span(2, 18), constant({0, 0, 0}), constant({1, -1, 0}));
+  s.tween(w.view, P::Scale, w.span(2, 18), constant({1, 1, 1}), constant({1.5, 1.5, 1}));
+  w.span.finish(24);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  EXPECT_EQ(b->container->package()->baked()->outlines()->size(), 3u);
+  expect_same("a change of shape", *b);
+  ir::Diagnostics d;
+  Opened o;
+  o.scene = OpenedScene::open(b->file, d);
+  const auto fill_of = [&](std::int64_t f) {
+    const auto y = described(o, f);
+    return y && !y->world.empty() ? y->world.back().content->draws.front()->fill_rule : S::FillRule(9);
+  };
+  EXPECT_EQ(fill_of(2), S::FillRule::NonZero);
+  EXPECT_EQ(fill_of(10), S::FillRule::EvenOdd);
+  const auto points = [](const OverlayStep& step) {
+    std::size_t most = 0;
+    for (const Draw2* x : step.draws)
+      if (x->geometry.path) most = std::max(most, x->geometry.path->points.size());
+    return most;
+  };
+  const auto y = described(o, 20);
+  ASSERT_TRUE(y && !y->world.empty());
+  std::size_t in_the_world = 0;
+  for (const auto& l : y->world) in_the_world = std::max(in_the_world, points(*l.content));
+  EXPECT_GT(in_the_world, 1000u) << "drawn whole in a layer";
+}
+
 TEST(SceneWorld, AnyTreeWithLayersIsTheEvaluatorsOwn) {
   std::size_t world = 0, shown = 0, kept = 0;
   for (std::uint32_t seed = 0; seed < (kSanitized ? 4u : 40u); ++seed) {

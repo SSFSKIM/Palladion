@@ -257,14 +257,13 @@ def change(handle, name: str, args=(), kwargs=None, *, setter: bool = False):
     if (made := _NAMED.get(name)) is not None and (item := made(handle, *args, **kwargs)) is not None:
         return item
     refused = None
-    redrawn = script() is not None and id(handle) in script().redrawn
-    if (name not in _SIZES or scales_plainly(handle)) and not (redrawn and _its_own(handle, name)):  # an arrow keeps its tips
+    if name not in _SIZES or scales_plainly(handle):  # an arrow keeps its tips
         chain = handle.animate(run_time=0)
         try:
             chain = chain.set(**{name: args[0]}) if setter else getattr(chain, name)(*args, **kwargs)
             if _paints_what_follows(chain):
                 return _followed(handle, name, args, kwargs, setter)
-            if not (redrawn and chain._ends_nodes):  # a morph has no ends to read
+            if not (chain._ends_nodes and script() is not None and id(handle) in script().redrawn):  # its ends are not as made
                 return chain
         except FilmHolds:
             raise
@@ -293,16 +292,6 @@ _IDENTITY = frozenset(("parent", "children", "key", "site", "_props", "_clips", 
 
 class _Unheld(Exception):
     """No play holds the change."""
-
-
-def _its_own(handle, name: str) -> bool:
-    """Whether `handle`'s class says itself what its method `name` does, where what a morph draws knows only what
-    every object's does."""
-    from palladion.morph.results import Result
-
-    from .animate import _View
-
-    return getattr(_View, name, None) is None and getattr(type(handle), name, None) is not getattr(Result, name, None)
 
 
 def _worked_out(h, name: str, args, kwargs, setter: bool):
@@ -498,6 +487,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     from palladion import expr as X
     from palladion.animation.follows import Follows, From
     from palladion.core.nodes import ReadTarget
+    from palladion.core.properties import PLACING
     from palladion.paint.node import LightPart, alike, lights
     from palladion.tex.changing import ChangeDecimalToValue
     from palladion.tex.numbers import DecimalNumber
@@ -535,7 +525,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     if unknown:
         moved.node.translation = tuple(v + float(i in unknown) for i, v in enumerate(was.node.base("translation")))
     families, names = [x.get_family() for x in (h, was, now)], _names(now)
-    if len({len(f) for f in families}) > 1:  # drawn by a morph, of other parts than its own
+    if len({len(f) for f in families}) > 1:  # it took a shape of other parts than its own
         raise NotImplementedError(
             f"{name}(...) gives {h!r} a value to go by from this line on, and an earlier play left it drawn as a shape "
             "of other parts: write ReplacementTransform(x, y) for that play, and give y the value")
@@ -581,8 +571,10 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
         if type(a) is not type(b) or any(not _same(vars(a).get(k), vars(b).get(k))
                                          for k in (vars(a).keys() | vars(b).keys()) - _IDENTITY if not k.startswith("_palladion")):
             raise _no_binding(h, name)
-        sets += [(owner, real, prop, other, one) for prop in a.stated_properties().keys() | b.stated_properties().keys()
-                 if not _same(one := goes_by(a, prop), other := goes_by(b, prop))]
+        its = [(owner, real, prop, other) for prop in a.stated_properties().keys() | b.stated_properties().keys()
+               if not _same(goes_by(a, prop), other := goes_by(b, prop))]
+        had = {prop: goes_by(a, prop) for prop in PLACING} if its and hasattr(type(a), "translation") else {}
+        sets += [(*x, had) for x in its]
     if unknown:
         some, place = _Some(0), was.node.base("translation")
         at, other = (_numbers(goes_by(x.node, "translation"), some.leaf) for x in (now, moved))

@@ -552,6 +552,85 @@ struct Package : Scene {
     k.Set(std::move(m));
     return add(std::move(k), parent, "RestMesh");
   }
+  /// What a captured outline goes from or to (package.fbs OutlineEnd).
+  struct End {
+    std::uint32_t node = kNone, choice = kNone;
+    bool at_end = false, point = false;
+    std::vector<E> move = {};
+  };
+  /// An outline the build captures and pairs: x, y of the value of each of its matrix's 4 columns, or 8 with turned ones;
+  /// in the place of node `place` where given.
+  S::PathSourceUnion captured(const End& from, const End& to, std::uint32_t interval, const std::vector<E>& values,
+                              S::MorphRule rule = S::MorphRule::Manim, std::uint32_t place = kNone) {
+    const auto side = [](const End& end) {
+      auto out = std::make_unique<S::OutlineEndT>();
+      out->node = end.node, out->choice = end.choice, out->at_end = end.at_end, out->point = end.point;
+      if (!end.move.empty()) {
+        out->move = std::make_unique<S::ExprRefT>();
+        for (const E& e : end.move) out->move->outputs.push_back(e.id);
+      }
+      return out;
+    };
+    S::LinearPathT l;
+    l.captured = std::make_unique<S::OutlineCaptureT>();
+    l.captured->source = side(from), l.captured->target = side(to);
+    l.captured->interval = interval, l.captured->rule = rule, l.captured->turned = values.size() == 16;
+    l.captured->place = place;
+    l.terms.push_back(std::make_unique<S::LinearTermT>());
+    l.terms.back()->values = std::make_unique<S::ExprRefT>();
+    for (const E& v : values) l.terms.back()->values->outputs.push_back(v.id);
+    S::PathSourceUnion u;
+    u.Set(std::move(l));
+    return u;
+  }
+  /// `node`, a path or a letter of one drawing, or one that became something once, becomes what `target` draws over
+  /// `during`, at an even pace by its own Value (its x, and the second time its y), and is that from then on. Returns the interval of no length at which its Choice turns: `during` follows that.
+  std::uint32_t become(std::uint32_t node, const End& target, std::uint32_t during) {
+    using P = S::PropertyId;
+    S::NodeT& n = *pkg->composition->nodes[node];
+    const bool letter = n.kind.AsGlyph();
+    S::PathSwitchT* had = letter ? nullptr : n.kind.AsPath2D()->source.AsPathSwitch();
+    const std::uint32_t before = letter ? std::uint32_t(n.kind.AsGlyph()->outlines.size()) : had ? 1u : 0u;  // changes
+    auto progress = std::make_unique<S::ReadT>();
+    progress->node = node, progress->channel = S::ReadChannel::Property, progress->property = P::Value, progress->component = before;
+    pkg->composition->reads.push_back(std::move(progress));
+    const E a = b.read(std::uint32_t(pkg->composition->reads.size() - 1)), rest = 1.0 - a, zero = b.constant(0);
+    auto next = std::make_unique<S::PathAlternateT>();
+    next->source = captured({node, before + (letter ? 0u : 1u)}, target, during, {rest, zero, zero, rest, a, zero, zero, a});
+    if (letter) {
+      n.kind.AsGlyph()->outlines.push_back(std::move(next));
+    } else if (had) {
+      had->alternates.push_back(std::move(next));
+    } else {
+      S::Path2DT& path = *n.kind.AsPath2D();
+      S::PathSwitchT drawings;
+      drawings.alternates.push_back(std::make_unique<S::PathAlternateT>());
+      drawings.alternates[0]->source = std::move(path.source);
+      drawings.alternates.push_back(std::move(next));
+      path.source.Set(std::move(drawings));
+      base(node, P::Choice, constant({1}));
+    }
+    const std::uint32_t now = frames(0);
+    const auto choice = constant({before + (letter ? 1.0 : 2.0)});
+    tween(node, P::Choice, now, choice, choice);
+    tween(node, P::Value, during, constant({before ? 1.0 : 0.0, 0}), constant({1, before ? 1.0 : 0.0}));
+    return now;
+  }
+  /// A node whose one drawing is the outline between two nodes', the second as it is at the end of `interval`: at 0 of
+  /// its Value's x the first, at 1 the second.
+  std::uint32_t mixture(std::uint32_t parent, std::uint32_t from, std::uint32_t to, std::uint32_t interval) {
+    const std::uint32_t node = std::uint32_t(pkg->composition->nodes.size());
+    auto r = std::make_unique<S::ReadT>();
+    r->node = node, r->channel = S::ReadChannel::Property, r->property = S::PropertyId::Value;
+    pkg->composition->reads.push_back(std::move(r));
+    const E a = b.read(std::uint32_t(pkg->composition->reads.size() - 1)), rest = 1.0 - a, zero = b.constant(0);
+    std::vector<S::PathSourceUnion> one;
+    one.push_back(captured({from}, {.node = to, .at_end = true}, interval, {rest, zero, zero, rest, a, zero, zero, a}));
+    path_switch(parent, std::move(one));
+    pkg->composition->nodes[node]->type_name = "Mixture";
+    base(node, S::PropertyId::Choice, constant({1}));
+    return node;
+  }
   void lies_on(std::uint32_t path, std::uint32_t net) { pkg->composition->nodes[path]->kind.AsPath2D()->rest = net; }
   std::uint32_t path2d(std::uint32_t parent, S::PathSourceUnion source, std::string type_name) {
     S::Path2DT p;

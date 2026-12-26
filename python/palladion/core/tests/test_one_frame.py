@@ -30,6 +30,19 @@ def holds(a: N.Node, n: N.Node) -> bool:
     return n is a or (n.parent is not None and holds(a, n.parent))
 
 
+def reshape(s: Scene, n: N.Path, source: N.Node, target: N.Node, during, choice: int | None = None) -> None:
+    """`n` shows an outline that goes from what `source` draws to what `target` does over `during`, and stays; to its own
+    drawing, `choice`, where `target` is itself, as that is at the end."""
+    s.add(clock := N.Tracker())
+    clock.tween("value", start=(0., 0.), to=(1., 0.), during=during)
+    p = clock.read("value", 0)
+    ends = N.OutlineEnd(source), N.OutlineEnd(target, choice, at_end=target is n)
+    k = float(N.draw(n, N.Captured(*ends, during, (1 - p, 0., p, 0.))))
+    at = s.beat(0)  # a choice holds for whole frames: it is set at an instant
+    s.constrain(during.start, at.start, lo=0, hi=0)
+    n.tween("choice", start=k, to=k, during=at)
+
+
 def scene(seed: int, painted: bool = False) -> Scene:
     r = random.Random(seed)
     s = Scene(fps=10)
@@ -126,7 +139,7 @@ def scene(seed: int, painted: bool = False) -> Scene:
     for i in range(r.randrange(2, 9)):
         parent = r.choice([None, None, *(n for n in nodes if isinstance(n, N.Group) and n not in boxed)])
         above = [parent] if parent is None or parent.parent is None else [parent, parent.parent, parent.parent.parent]
-        kind, square = r.choice(["path", "path", "path", "drawn", "group", "curve", "morph", "trail"]), [0, 1, 1, 4]
+        kind, square = r.choice(["path", "path", "path", "drawn", "group", "curve", "reshaped", "trail"]), [0, 1, 1, 4]
         paths = [n for n in nodes if isinstance(n, N.Path)]
         key = {"key": f"n{i}"} if r.random() < .5 else {}
         if kind == "drawn":
@@ -136,9 +149,10 @@ def scene(seed: int, painted: bool = False) -> Scene:
         elif kind == "curve":
             a = number()
             n = N.ParametricCurve(lambda t: (t, a * sin(3 * t)), (-1., 1.), **key)
-        elif kind == "morph" and len(paths) > 1:
-            n = N.Morph(*r.sample(paths, 2), during=r.choice(beats), **key)
-            n.tween("morph_progress", start=0., to=1., during=n.during)
+        elif kind == "reshaped" and len(paths) > 1:
+            n = N.Path(square, [(r.random() - .5, r.random() - .5) for _ in range(3)], **key)
+            source, target = r.sample(paths, 2)
+            reshape(s, n, source, *r.choice([(target, r.choice(beats)), (n, r.choice(beats), 1)]))
         elif kind == "trail":
             holder = N.Tracker()
             n = N.StepTrail(holder, holder, keep=r.choice([0, 5]))
@@ -178,7 +192,7 @@ def scene(seed: int, painted: bool = False) -> Scene:
                 turn = slant.uniform(0, .5), slant.choice(places), slant.choice(places)
                 n.follow("paint_order", lambda t: where(t < turn[0], *turn[1:]), during=slant.choice(beats))
         # What draws only a fill or only a stroke until, or after, a change of the other; and what holds a drawing of its own.
-        if isinstance(n, N._Path2D) and not isinstance(n, (N.StepTrail, N.Morph)) and whole.random() < .4:
+        if isinstance(n, N._Path2D) and not isinstance(n, N.StepTrail) and whole.random() < .4:
             bare = whole.choice([p for p in (N.Path.fill_opacity, N.Path.stroke_opacity, N.Path.stroke_width) if not n.clips(p.name)])
             setattr(n, bare.name, 0.)
             if whole.random() < .7:
@@ -318,16 +332,19 @@ def _off(s, first, second, third, a, b) -> None:
                during=s.timeline.children[1])
 
 
-def _morphed(s, first, second, third, a, b) -> None:
-    """A morph's ends are taken at its start and its end, each where it and the morph's group are then."""
+def _reshaped(s, first, second, third, a, b) -> None:
+    """A change of shape takes its ends where it begins, each where it and what draws it are then, and its own drawing
+    as that is where it ends."""
     for x in (a, b):
         for i, during in enumerate((first, second, third)):
             x.tween("scale", start=(1., 1., 1.), to=(2. + i, 1., 1.), during=during)
     for during, moves in ((third, second), (s.timeline.children[1], third)):
         s.add(group := N.Group())
         group.tween("scale", start=(1., 1., 1.), to=(.5, 1., 1.), during=moves)
-        group.add(morph := N.Morph(a, b, during=during))
-        morph.tween("morph_progress", start=0., to=1., during=during)
+        for own in (False, True):
+            group.add(n := N.Path([0, 1, 1, 4], [(0., 0.), (2., 0.), (0., 2.)]))
+            n.fill_opacity = .5
+            reshape(s, n, a, *((n, during, 1) if own else (b, during)))
 
 
 def _lit(s, first, second, third, a, b) -> None:
@@ -495,7 +512,7 @@ def small(made) -> Scene:
     return s
 
 
-@pytest.mark.parametrize("made", [_captured, _hidden, _off, _morphed, _lit, _ranged, _shared, _at_its_end, _masked, _blended_later, _one_draw,
+@pytest.mark.parametrize("made", [_captured, _hidden, _off, _reshaped, _lit, _ranged, _shared, _at_its_end, _masked, _blended_later, _one_draw,
                                   _curves, _glass, _cut, _in_a_row, _late, _held])
 def test_what_a_frame_takes_from_elsewhere(made, tmp_path) -> None:
     assert wrong(small(made), tmp_path) == []

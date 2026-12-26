@@ -385,11 +385,11 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     const bool geometry_varies = g >= 0 && o.varies->step_ever(std::uint32_t(g));
     // A geometry step whose sources N1 states an input list for goes through the worker's memo
     // (D7; worker.cpp geometry_key): a curve (not under a box read in a frame, whose stretch is
-    // its locals'), a per-instant ExprPath or LinearPath, a switch, a morph, or a trim or dash, with no warp. Anything
-    // else is run as it is (D3).
+    // its locals'), a per-instant ExprPath or LinearPath, a node with alternates, or a trim or dash, with no warp.
+    // Anything else is run as it is (D3).
     const bool warped = p.track[std::size_t(schema::PropertyId::Geometry)] >= 0;
     if (geometry_varies && !warped && !p.surface && e.masked.empty() && !(p.samples_curve() && p.in_framed_box) &&
-        (p.per_instant() || p.switches || p.morph || p.ops.any || p.curve))
+        (p.per_instant() || !p.alternates.empty() || p.path_ops() || p.samples_curve()))
       o.geometry_slot[i] = std::int32_t(o.geometry_slots++);
     if (p.embedding != schema::Embedding::Screen || p.sourced) continue;
     o.record_resident[i] = !o.varies->node_varies(i) && !(p.lattice && view_moves);

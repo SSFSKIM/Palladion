@@ -4,12 +4,15 @@
 #include <algorithm>
 #include <cstdint>
 #include <initializer_list>
+#include <map>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "palladion/eval/copies.h"
 #include "palladion/eval/paint_order.h"
+#include "palladion/eval/reads.h"
 #include "palladion/eval/scene.h"
 #include "palladion/ir/schema.h"
 
@@ -42,11 +45,11 @@ struct Elements {
   std::vector<std::int32_t> whole; // the same, and for a box a text was given that text
   std::vector<std::int32_t> axes;  // the outermost axes or number line it belongs to, or -1
   std::vector<char> grid;          // a line of a plane's grid
-  std::vector<char> into_text;     // a morph that ends as part of a text
-  std::vector<char> helper;        // may be there only to be read, morphed or avoided: hidden, it is not missed (off the frame, it is)
+  std::vector<char> helper;        // may be there only to be read, avoided, or an end of a change of shape: hidden, it is not missed (off the frame, it is)
                                    // (2 where that goes for what is in it as well)
 
-  explicit Elements(const S::Composition& c) : nodes(*c.nodes()), ordered(eval::ordered_nodes(c)) {
+  Elements(const S::ScenePackage& pkg, const eval::FrameGrid& times) : nodes(*pkg.composition()->nodes()), ordered(eval::ordered_nodes(*pkg.composition())) {
+    const S::Composition& c = *pkg.composition();
     const std::uint32_t n = nodes.size();
     children.resize(n);
     text.assign(n, -1);
@@ -54,7 +57,6 @@ struct Elements {
     unpainted.assign(n, 0);
     axes.assign(n, -1);
     grid.assign(n, 0);
-    into_text.assign(n, 0);
     helper.assign(n, 0);
     // What is copied in 2D stands nowhere itself, and where its copies do is not looked at.
     const std::vector<char> copies = eval::flat_copies(c);
@@ -90,18 +92,61 @@ struct Elements {
       for (const S::Read* r : *reads)
         if (r->node() != c.view_group())
           help(r->node(), r->channel() == S::ReadChannel::AnchorBox || r->channel() == S::ReadChannel::PointsBox ? 2 : 1);
+    eval::each_captured(c, [&](std::uint32_t i, std::uint32_t k, const S::OutlineCapture& o) {
+      help(i), help(o.source()->node()), help(o.target()->node()), help(o.place(), 1);
+      const std::int32_t drawing = std::int32_t(eval::drawings_of(*nodes[i]) - eval::alternates_of(*nodes[i])->size() + k);
+      const auto* during = pkg.baked()->solved()->Get(o.interval());
+      changes_[{i, drawing}] = {o.source(), o.target(), times.frame_start(during->start()), times.frame_start(during->end())};
+    });
     for (std::uint32_t i = 0; i < n; ++i) {
-      if (const auto* path = nodes[i]->kind_as_Path2D())
-        if (const auto* m = path->source_as_Morph()) {
-          help(i), help(m->source()), help(m->target());
-          // What a transform into a text draws, and goes on drawing after it, is that text.
-          if (m->target() < n && text[m->target()] >= 0) text[i] = whole[i] = text[m->target()], into_text[i] = 1;
-        }
       if (const auto* a = nodes[i]->avoid(); a && a->obstacles())
         for (std::uint32_t o : *a->obstacles()) help(o);
     }
     for (std::uint32_t i = 0; i < n; ++i)  // parents come first
       if (nodes[i]->parent() >= 0 && helper[std::size_t(nodes[i]->parent())] == 2) helper[i] = 2;
+  }
+
+  /// Whose shape node i has at that instant: its own, or where it draws the outline of a change of shape the one that
+  /// change goes to, which it is once the change is over. A letter that has become another is that one.
+  struct Shape {
+    std::uint32_t node;
+    bool changing = false;
+  };
+  Shape shape_of(std::uint32_t i, const eval::EvaluatedScene& s) const {
+    Shape out{i};
+    if (changes_.empty()) return out;
+    std::int32_t drawing = eval::drawing_of(*nodes[i], s.nodes[i][S::PropertyId::Choice][0]);
+    for (auto at = changes_.find({i, drawing}); at != changes_.end(); at = changes_.find({out.node, drawing})) {
+      const S::OutlineEnd& to = *at->second.to;
+      out.changing = out.changing || s.time < at->second.end;
+      if (to.point() || to.node() >= nodes.size()) break;  // it goes to nothing
+      out.node = to.node();
+      if (to.choice() == eval::kNone) break;
+      drawing = eval::drawing_of(*nodes[out.node], to.choice());
+    }
+    return out;
+  }
+
+  /// Calls `take(node)` for whose shape node i shows at that instant: its own, or in a change of shape what it becomes and
+  /// still what it was, which the script goes on naming; but for words that are not yet, or no longer, there to read. What
+  /// began as another change ended was what that one began with.
+  template <class F>
+  void each_shown(std::uint32_t i, const eval::EvaluatedScene& s, F&& take) const {
+    const auto at = changes_.find({i, eval::drawing_of(*nodes[i], s.nodes[i][S::PropertyId::Choice][0])});
+    if (at == changes_.end()) return take(i);
+    if (const std::uint32_t to = shape_of(i, s).node; s.time > at->second.start || text[to] < 0) take(to);
+    bool over = s.time >= at->second.end;
+    const S::OutlineEnd* from = at->second.from;
+    for (std::size_t steps = 0; steps < changes_.size() && from->node() < nodes.size(); ++steps) {
+      const auto earlier = from->point() || from->choice() == eval::kNone
+                               ? changes_.end()
+                               : changes_.find({from->node(), eval::drawing_of(*nodes[from->node()], from->choice())});
+      if (earlier == changes_.end()) {
+        if (!over || text[from->node()] < 0) take(from->node());
+        return;
+      }
+      over = true, from = earlier->second.from;
+    }
   }
 
   // Whether a text of an axis is its name and not one of the numerals along it, which may be typeset as formulas are.
@@ -159,6 +204,13 @@ struct Elements {
     const std::string file = p->file()->str();
     return file.substr(file.find_last_of('/') + 1) + ":" + std::to_string(p->line());
   }
+
+ private:
+  struct Change {
+    const S::OutlineEnd *from, *to;
+    std::int64_t start, end;  // Flicks
+  };
+  std::map<std::pair<std::uint32_t, std::int32_t>, Change> changes_;  // by node and drawing (reads.h drawings_of)
 };
 
 }  // namespace palladion::daemon::lint

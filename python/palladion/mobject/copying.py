@@ -206,6 +206,10 @@ def _name(memo: dict) -> None:
                 n.edged = edged.under(memo)
             if (lamp := n.__dict__.get("_palladion_lamp")) is not None:
                 n._palladion_lamp = memo.get(id(lamp), lamp)
+            if (worn := n.__dict__.get("shader")) is not None and worn.lamps and not SHADOW[0]:  # its lamps that were copied with it
+                had = {id(a): b for a, b in n.__dict__.get("_palladion_lamps", ())}
+                now = [(a, had.get(id(a), a)) for a in worn.lamps]
+                n._palladion_lamps = tuple((a, memo.get(id(b), b)) for a, b in now)
             for name in n.NAMES:
                 use = getattr(n, name)
                 at = use.node if isinstance(use, PaintUse) else use
@@ -252,8 +256,8 @@ def _copy_handle(handle, memo: dict):
             continue
         if name == "_fill_said":  # by the timeline's statements of the original (`animate.fills`)
             continue
-        if name in ("_taken_by", "_read_only", "_named", "_edits", "_points_taken"):  # a copy is a new handle: not
-            # taken, named by no item, and the author's to write
+        if name in ("_taken_by", "_named", "_edits", "_points_taken"):  # a copy is a new handle: not taken, named
+            # by no item, and the author's to write
             new.__dict__.pop(name, None)
             continue
         if name == "_held_handles":  # keyed by node: the copies' nodes
@@ -408,7 +412,7 @@ def _share_declarations(family, memo: dict):
             continue
         new = memo[id(real)]
         if type(real) is not type(new) or real.node.source != new.node.source:
-            continue  # a morph's box may be read from its target, but their glyphs don't correspond
+            continue  # a box may be read from another object's, but their glyphs don't correspond
         new._resolve_for_view()
         for glyph, copied in zip(glyphs, new._glyphs, strict=True):
             _alias(glyph, copied, memo)
