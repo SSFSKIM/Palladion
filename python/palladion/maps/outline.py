@@ -152,10 +152,10 @@ def both_rows(lines: Lines, stretch, cuts, middles) -> tuple[np.ndarray, np.ndar
     """What the points of a film with flat maps of both kinds bring: `sheet_rows`', and last whether a line is a sheet's (1), a map's about a point (2) or both's (0)."""
     data, starts = sheet_rows(lines, stretch, cuts)
     other = about_points(lines, middles)
-    turns = lines.turns if lines.turns is not None else np.zeros(len(lines), bool)
+    changed = other.count[:len(lines)] != lines.count  # round a pole, or with more points near the place opposite to a middle
     data = np.c_[data, np.zeros(len(data))]
-    data[:starts[len(lines)], -1] = np.repeat(turns, lines.count)
-    own = np.r_[turns, np.ones(len(other) - len(lines), bool)]  # what it has otherwise
+    data[:starts[len(lines)], -1] = np.repeat(changed, lines.count)
+    own = np.r_[changed, np.ones(len(other) - len(lines), bool)]  # what it has otherwise
     if not own.any():
         return data.astype(np.float32), starts
     k = np.repeat(own, other.count)
@@ -217,9 +217,10 @@ def sheet_formula(view: pr.View, frame: pr.View | None = None, closed: bool = Tr
 
     def place(lon, lat, detail, clon, clat, mid, half, nx, ny, nz, *_):
         g = _grown(view, detail, pr.how_fine(view, 2 - 2 * pr._dot((nx, ny, nz), view.look)))
-        x = shifted(clon + (lon - clon) * g, view, mid, half)
+        x, y = shifted(clon + (lon - clon) * g, view, mid, half), clat + (lat - clat) * g
         inside = whole | (abs(x) < math.pi)
-        px, py, here = pr.seen(view, pr.on_sheet(view, pr.where(inside, x, pr.held(x, -math.pi, math.pi)), clat + (lat - clat) * g))
+        px, py, here = pr.seen(view, pr.on_sheet(view, pr.where(inside, x, pr.held(x, -math.pi, math.pi)), y))
+        inside = inside & (pr.off_sheet(view.shares, y) < .999)
         return px, py, pr.where(inside, _width(here), 0.0)
 
     def keep(lon, lat, detail, clon, clat, mid, half, nx, ny, nz, mx, my, mz, r):

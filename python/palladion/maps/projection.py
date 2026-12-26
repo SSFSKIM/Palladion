@@ -209,9 +209,19 @@ def spread(shares: dict, c):
 
 def reach_of(shares: dict):
     """How far such a map goes: the ball all round, and as it opens less and less, to the map's own end."""
-    out = PI
+    less = laid_ = 0.0
     for name, w in shares.items():
-        out = out - (PI - MAPS[name].ends[1]) * held(3 * w, 0, 1)
+        less, laid_ = less + w * (PI - MAPS[name].ends[1]), laid_ + w
+    return PI - less * least(3.0, 1 / most(laid_, 1e-6))
+
+
+def off_sheet(shares: dict, lat):
+    """How much of the sheet ends before a latitude: 0, there it is on it, to 1, it lies beyond the end of every map that the sheet is."""
+    out = 0.0
+    for name, w in shares.items():
+        lo, hi = MAPS[name].ends
+        if lo > -PI / 2 + 1e-6 or hi < PI / 2 - 1e-6:
+            out = out + where((lat < lo - 1e-6) | (lat > hi + 1e-6), w, 0.0)
     return out
 
 
@@ -290,14 +300,18 @@ def _opposite(shares: dict, k, e, cut) -> tuple:
     """The Earth's direction of what lies opposite to the eye on a bent sheet, or nothing; and where it lies on the sheet."""
     b = np.arcsin(held(-e[1], -1, 1))
     want = np.arctan2(-e[0], -e[2]) * np.cos(b) / k, b / k
-    x, lat = 1.0, held(want[1], -1.5, 1.5)
+    x, lat, found = 1.0, held(want[1], -1.5, 1.5), 0.0
     if all(MAPS[n].straight for n in shares):  # up the sheet's middle, then out along the parallel, which is straight and evenly divided
         for _ in range(4):
             here, on = chart(shares, x, lat)[1], chart(shares, x, lat + .01)[1]
             lat = held(lat + (want[1] - here) * .01 / most(on - here, 1e-4), -1.6, 1.6)
         x = want[0] / most(chart(shares, 1.0, lat)[0], 1e-3)
     else:
-        x, lat = held(want[0], -3.0, 3.0), held(want[1], -1.3, 1.3)
+        x, lat = x0, lat0 = held(want[0], -3.0, 3.0), held(want[1], -1.3, 1.3)
+        for name, w in shares.items():
+            if MAPS[name].start is not None:
+                p, q = MAPS[name].begin(*want)
+                x, lat = x + w * (p - x0), lat + w * (q - lat0)
         for _ in range(6):
             (p, q), (px, qx), (py, qy) = chart(shares, x, lat), chart(shares, x + .003, lat), chart(shares, x, lat + .003)
             px, qx, py, qy, dp, dq = (px - p) / .003, (qx - q) / .003, (py - p) / .003, (qy - q) / .003, want[0] - p, want[1] - q
@@ -305,8 +319,10 @@ def _opposite(shares: dict, k, e, cut) -> tuple:
             d = where(abs(d) > 1e-3, d, 1e-3)
             x = held(x + held((dp * qy - dq * py) / d, -1, 1), -3.6, 3.6)
             lat = held(lat + held((dq * px - dp * qx) / d, -.5, .5), -1.6, 1.6)
+        p, q = chart(shares, x, lat)
+        found = abs(want[0] - p) + abs(want[1] - q)
     step = k * chart(shares, 1.0, lat)[0] / most(np.cos(b), 1e-3)
-    there = (abs(x) < PI) & (abs(step * x) < PI - LAP) & (abs(lat) < PI / 2)
+    there = (abs(x) < PI) & (abs(step * x) < PI - LAP) & (abs(lat) < PI / 2) & (found < .02)
     c = np.cos(lat)
     lon = held(x, -PI, PI) + cut
     return (tuple(where(there, w, 0.0) for w in (c * np.cos(lon), c * np.sin(lon), np.sin(lat))),

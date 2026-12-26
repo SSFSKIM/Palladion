@@ -93,7 +93,7 @@ float2 place(EarthView v, float2 at, float2 from, int rounds) {
     // The place that lies there on the sheet.
     const float2 ends = charts_ends(v.shares, v.more);
     const float e = 2e-3;
-    float2 g = rounds < 8 ? from : float2(held(want.x, -3.0, 3.0), held(want.y, -1.3, 1.3));
+    float2 g = rounds < 8 ? from : charts_start(v.shares, v.more, want);
     float most = 0.5;
     for (int i = 0; i < clamp(rounds, 1, 8); ++i) {
         const float s = g.y > 0.0 ? -e : e;

@@ -251,7 +251,8 @@ def _even(polygons: list) -> list[list[np.ndarray]]:
                                  "`ogr2ogr -t_srs EPSG:4326 out.geojson in.geojson`")
             r = np.c_[r[:, 0], np.clip(r[:, 1], -90, 90)]
             step = np.diff(r[:, 0])
-            jump = (np.abs(step) > 180) & (np.abs(step) < 359)  # over 180 degrees, not round the Earth
+            pole = np.minimum(np.abs(r[:-1, 1]), np.abs(r[1:, 1])) > 89.9
+            jump = (np.abs(step) > 180) & (np.abs(step) < np.where(pole, 359, 359.9999))  # over 180 degrees, not round the Earth
             if jump.any():
                 r[1:, 0] -= np.cumsum(np.where(jump, np.sign(step) * 360, 0))
             if len(r) > 1 and np.array_equal(r[0], r[-1]):
@@ -288,9 +289,17 @@ def _widest(rings: Lines) -> tuple[float, float]:
     by = np.array([max(math.cos(middle[1]), .05), 1.0])
     p = (ring - middle) * by
     q = np.roll(p, -1, axis=0)
+    clockwise, holes = area(ring) < 0, []
     cross = p[:, 0] * q[:, 1] - q[:, 0] * p[:, 1]
-    area = cross.sum() / 2
-    centre = ((p + q) * cross[:, None]).sum(0) / (6 * area) if abs(area) > 0 else np.zeros(2)
+    whole = cross.sum() / 2
+    centre = ((p + q) * cross[:, None]).sum(0) / (6 * whole) if abs(whole) > 0 else np.zeros(2)
+    for i, (a, b) in enumerate(zip(rings.starts, rings.starts[1:])):  # what is cut out of it keeps a name away as its outline does
+        hole = rings.at[a:b][:: max((b - a) // 100, 1)]
+        if i != k and len(hole) > 2 and (area(hole) < 0) != clockwise:
+            hole = hole - [2 * math.pi * round((hole[:, 0].mean() - middle[0]) / (2 * math.pi)), 0]
+            if (hole.min(0) >= ring.min(0)).all() and (hole.max(0) <= ring.max(0)).all():
+                holes.append((hole - middle) * by)
+    p, q = np.concatenate([p, *holes]), np.concatenate([q, *(np.roll(h, -1, axis=0) for h in holes)])
 
     def room(at: np.ndarray) -> np.ndarray:
         """How far each place is from the outline, below 0 out of it."""

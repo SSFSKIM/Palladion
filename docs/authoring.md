@@ -487,12 +487,12 @@ earth = P.Globe(look_at="Seoul")
 scene.add(earth)
 nearby = P.Projection(distance=lambda c: X.log(1 + 4 * c))                      # about a point: how far out a place `c` radians away is drawn
 scene.play(earth.animate.set(projection=nearby, middle="Seoul"), run_time=3)
-even = P.Projection(lambda lon, lat: (lon * X.cos(lat), lat))                   # a whole map: x, y of a place, in radians, 0 in its middle
-scene.play(earth.animate.set(projection=even, middle=127, look_at=None), run_time=4)
+cone = P.Projection(lambda lon, lat: ((1.9 - lat) * X.sin(.6 * lon), 1.3 - (1.9 - lat) * X.cos(.6 * lon)), latitudes=(-40, 85))   # x, y of a place
+scene.play(earth.animate.set(projection=cone, middle=127, look_at="Asia", zoom=.8), run_time=4)
 P.run(scene)
 ```
 
-  Write it with `X.sin`, `X.sqrt` and their like. `latitudes=(-80, 80)`, in degrees, is as far as a whole map goes, `reach=70 * P.DEGREES` as far as one about a point does. A formula that folds the map over or runs off is refused, with the place where it does.
+  The formula of a whole map takes radians, the longitude counted from its middle, and gives radii of the Earth. Write it with `X.sin`, `X.sqrt` and their like. `latitudes=(-80, 80)`, in degrees, is as far as a whole map goes, `reach=70 * P.DEGREES` as far as one about a point does. A formula that folds the map over or runs off is refused, with the place where it does.
 - **A route followed:** `scene.play(P.Create(way), earth.animate.set(along=way), run_time=8)` keeps the end of the line in the middle while it is drawn, as near as the view was (`zoom=.6` first: a wider look round a town). `look_at=way` is all of it.
 - **A country is a drawing**, `earth["Korea"]` or `earth["대한민국"]`: `set_fill`, `set_stroke`, `shadow=`, `glow=`, `animate`. `earth.others("Korea")` are all but it. `earth["Korea"].copy()` is a still drawing of it, off the map: `scene.add` it, then move, scale or `Transform` it into something else. `earth["Greenland"].true_size()` is such a copy with the shape it has from above and the size it would have at the map's equator, to lay beside another land. Other parts: `earth.sea`, `.coast`, `.borders`, `.rivers`, `.graticule`, `.relief`: each is there once it is asked for.
 - **Colour the lands by a number:** `world.animate.set(color_by={"Korea": 12.1, "Japan": 8.5}, palette="viridis", color_range=(0, 20))`.

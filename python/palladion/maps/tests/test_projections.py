@@ -27,6 +27,7 @@ def test_the_slang_of_a_formula_gives_its_numbers() -> None:
     """What is written for the graphics card is read here as Python, line by line."""
     names = dict(sin=math.sin, cos=math.cos, tan=math.tan, asin=math.asin, acos=math.acos, atan=math.atan, exp=math.exp, log=math.log, sqrt=math.sqrt, max=max, min=min, abs=abs,
                  clamp=lambda v, a, b: min(max(v, a), b), float2=lambda *v: v)
+    P.Projection(lambda x, y: (x * (1 - .1 * y ** 2) + .01 * y ** 3, y + .02 * (2 + y) ** -1.0), _name="powers")
     for name, p in charts.MAPS.items():
         for x, y in PLACES:
             here = dict(names, x=x, y=y) if not p.about else dict(names, x=min(abs(x), p.ends[1]))
@@ -45,10 +46,74 @@ def test_the_slang_of_a_formula_gives_its_numbers() -> None:
 @pytest.mark.parametrize("said, why", [
     (dict(formula=lambda x, y: (x, X.log(X.tan(math.pi / 4 + y / 2)))), "latitudes="), (dict(formula=lambda x, y: (-x, y)), "folds"), (dict(formula=lambda x, y: (x, abs(y))), "folds"),
     (dict(formula=lambda x, y: (x + X.where(x > .5, 1, 0), y)), "is cut"), (dict(formula=lambda x, y: x), "two"), (dict(formula=lambda x, y: (x * P.time(), y)), "changes in time"),
-    (dict(distance=X.tan), "reach="), (dict(distance=X.sin), "reach="), (dict(distance=lambda c: c + 1), "0 in the middle")])
+    (dict(distance=X.tan), "reach="), (dict(distance=X.sin), "reach="), (dict(distance=lambda c: c + 1), "0 in the middle"),
+    (dict(distance=lambda c: c ** 2), "evenly"), (dict(distance=lambda c: 2 * X.tan(c / 2), reach=2.8), "to open into"), (dict(formula=lambda x, y: (x, 3 * y)), "to open into"),
+    (dict(formula=lambda x, y: (x, y + X.where(y > 0, 1, 0))), "is cut")])
 def test_what_is_no_map_is_refused_with_the_word_that_mends_it(said, why) -> None:
     with pytest.raises(ValueError, match=why):
         P.Projection(**said)
+
+
+def test_the_way_back_from_a_cone_begins_near_its_place() -> None:
+    cone = P.Projection(lambda x, y: ((2 - y) * X.sin(.6 * x), 2 - (2 - y) * X.cos(.6 * x)), latitudes=(-60, 85))
+    box, c = cone.start
+    x, y = np.radians([100.0, -70.0]), np.radians([50.0, -20.0])
+    assert np.abs(charts._powers(*charts._in(box, *cone(x, y))) @ c - np.c_[x, y]).max() < .1
+    text = cone.slang("cone")
+    env = {"float2": lambda a, b: np.array([a, b]), "clamp": np.clip, "p": type("p", (), dict(zip("xy", (float(v) for v in cone(x[0], y[0])))))}
+    for line in text[text.index("cone_start"):].splitlines()[1:-1]:
+        line = line.strip().rstrip(";").removeprefix("const float ").removeprefix("float2 ")
+        if line.startswith("u ="):
+            u, v = line.split(", v = ")
+            exec(f"{u}; v = {v}", env)  # noqa: S102 - our own text
+        elif line.startswith("return"):
+            assert eval(line[7:], env) == pytest.approx([x[0], y[0]], abs=.1)  # noqa: S307
+        else:
+            exec(line, env)  # noqa: S102
+    assert charts.MAPS["winkel tripel"].start is None
+
+
+def test_between_two_maps_about_a_point_what_both_show_stays() -> None:
+    assert float(pr.reach_of({"gnomonic": .5, "stereographic": .5})) == pytest.approx(math.radians(100))
+    assert float(pr.reach_of({})) == pytest.approx(math.pi) and float(pr.reach_of({"gnomonic": 1 / 3})) == pytest.approx(math.radians(70))
+
+
+def test_what_lies_beyond_a_map_is_out_of_sight() -> None:
+    for name, there, gone in (("gnomonic", "Seoul", "Brazil"), (P.Projection(lambda x, y: (x, y), latitudes=(-50, 50)), "Seoul", P.Place(lat=70, lon=20))):
+        world = P.WorldMap(name)
+        assert len(world.dots(there)._still()) == 1 and not world.dots(gone)._still(), name
+
+
+def test_the_place_opposite_is_on_an_opening_cone_only_where_the_sheet_reaches_it() -> None:
+    cone = P.Projection(lambda x, y: ((2 - y) * X.sin(.6 * x), 2 - (2 - y) * X.cos(.6 * x)), latitudes=(-60, 85))
+    for w in (.3, .6, .9, 1.0):
+        k = max(1 - w, pr.FLAT)
+        x, y = np.meshgrid(np.linspace(-math.pi, math.pi, 361), np.linspace(-math.pi / 2, math.pi / 2, 181))
+        a, b = pr.chart({cone.name: w}, x, y)
+        c = np.cos(k * b)
+        n = c * np.sin(k * a / c), np.sin(k * b), c * np.cos(k * a / c)
+        for e in np.random.default_rng(1).normal(size=(40, 3)):
+            e /= np.linalg.norm(e)
+            near = np.degrees(np.arccos(np.clip(-sum(p * q for p, q in zip(n, e)), -1, 1)).min())
+            there = float(pr._opposite({cone.name: w}, k, tuple(e), 0.0)[1][2])
+            if not .5 < near < 3:
+                assert there == (near < 1), (w, e, near)
+
+
+def test_a_copy_has_the_ground_of_its_own_map() -> None:
+    from palladion.maps.ground import view_of
+
+    world = P.WorldMap("mercator", relief=True)
+    world.set(projection="robinson")
+    flats = world._shared.flats
+    assert view_of(world, still=True)["shares"][flats.index("robinson")] == 1.0 and sum(view_of(world, still=True)["shares"]) == 1.0
+
+
+def test_a_border_near_the_opposite_place_is_as_round_in_a_film_of_both_kinds() -> None:
+    line = areas.Lines(np.radians([(170.0, -89), (90, -89)]), np.array([np.inf, np.inf]), np.radians([(170.0, -89), (90, -89)]), np.array([0, 2]), False)
+    data, starts = outline.both_rows(line, None, [0.0], [(0.0, math.pi / 2)])
+    kinds = data[starts[:-1].astype(int), -1]
+    assert sorted(set(kinds)) == [1, 2] and np.diff(starts)[kinds == 2].max() > 20
 
 
 def test_names_of_maps() -> None:

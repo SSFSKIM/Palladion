@@ -126,7 +126,7 @@ def view_of(world, still: bool = False) -> dict:
     at, away, way, turn = looking.middle_of(v), 0.0, 0.0, 0.0
     if points:
         away, way, turn = pr.facing(points, (pr.direction(*at), *pr.across(*at)), v["lon"] - v["turn"], v["lat"])
-    slots = [*shares.values(), *[0.0] * charts.MOST][:charts.MOST]
+    slots = [*(shares.get(n, 0.0) for n in world._shared.flats), *[0.0] * charts.MOST][:charts.MOST]  # as `texts` has them
     return dict(place=(v["x"], v["y"], v["lon"] - v["turn"], v["lat"]), scale=(v["size"], bend, v["cut"], v["tilt"]),
                 leans=(v["roll"], turn, sum(points.values()) + 0.0, 0.0), about=(*at, away, way), shares=tuple(slots[:4]), more=tuple(slots[4:]),
                 lens=(looking.EYE, world._frame[1] / 2))

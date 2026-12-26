@@ -23,6 +23,7 @@ class Projection:
 
         P.Projection(lambda lon, lat: (lon * X.cos(lat), lat))                       # from palladion import expr as X
         P.Projection(lambda lon, lat: (lon, X.log(X.tan(math.pi / 4 + lat / 2))), latitudes=(-80, 80))
+        P.Projection(lambda lon, lat: ((1.9 - lat) * X.sin(.6 * lon), 1.3 - (1.9 - lat) * X.cos(.6 * lon)), latitudes=(-40, 85))   # a cone laid flat
 
     The formula takes radians, the longitude counted from the map's `middle`, and gives two lengths, to the right and up, in radii of the Earth. It is asked
     for longitudes from -pi to pi and for the latitudes between `latitudes`, in degrees, beyond which the map ends. It may not fold, two places in
@@ -62,11 +63,9 @@ class Projection:
             raise ValueError(f"P.Projection: the formula gives {len(out)} number{'s'[:len(out) != 1]}, and it is to give " + ("one, a distance" if self.about else "two, how far to the right and how far up"))
         self._trace = out
         self._ops = _in_order(out)
-        self._scale = 1.0
+        self._scale = 1.0  # of a map about a point: one long at the middle, whatever the author's unit
         if _name is None:
             self._ask()
-        if self.about:  # one long at the middle, whatever the author's unit
-            self._scale = 1e-4 / float(self.at(1e-4)) if _name is None else 1.0
         MAPS[self.name] = self
 
     def __repr__(self) -> str:
@@ -101,13 +100,21 @@ class Projection:
         if self.about:
             c = np.linspace(0, self.ends[1], 721)
             r = self.at(c)
-            if not np.isfinite(r).all() or np.abs(r).max() > 20:
-                bad = float(np.degrees(c[~np.isfinite(r) | (np.abs(r) > 20)][0]))
+            one, near = (float(self.at(v)) / v for v in (1e-4, 1e-2))
+            if abs(r[0]) > 1e-9 or not np.isfinite([one, near]).all() or not .5 < near / one < 2 or one < 0:
+                raise ValueError(f"P.Projection(distance=...): the distance is 0 in the middle and grows evenly from there, as `c` does, and this one is {r[0]:g} there, "
+                                 f"{self.at(1e-2):.3g} at .01 and {self.at(1e-4):.3g} at .0001")
+            self._scale = 1 / one
+            r = r / one
+            if not np.isfinite(r).all() or r.max() > 20:
+                bad = float(np.degrees(c[~np.isfinite(r) | (r > 20)][0]))
                 raise ValueError(f"P.Projection(distance=...): {bad:.0f} degrees from the middle it goes beyond 20 radii of the Earth: say where the map ends, reach={max(int(bad) - 10, 5)} * P.DEGREES")
-            if abs(r[0]) > 1e-9 or (np.diff(r) <= 0).any():
-                where = 0 if abs(r[0]) > 1e-9 else float(np.degrees(c[1:][np.diff(r) <= 0][0]))
-                raise ValueError(f"P.Projection(distance=...): the distance is 0 in the middle and grows all the way, and this one is {r[0]:g} there" if not where else
-                                 f"P.Projection(distance=...): the distance grows all the way, and this one no more at {where:.0f} degrees: say where the map ends, reach=")
+            if (np.diff(r) <= 0).any():
+                raise ValueError(f"P.Projection(distance=...): the distance grows all the way, and this one no more at {np.degrees(c[1:][np.diff(r) <= 0][0]):.0f} degrees: say where the map ends, reach=")
+            w = np.linspace(0, 1, 101)
+            c = PI - (PI - self.ends[1]) * np.minimum(3 * w, 1)
+            if ((1 - w) * (w * self.at(c) + (1 - w) * c)).max() > PI + 1e-6:
+                raise ValueError(f"P.Projection(distance=...): its edge lies {r[-1]:.1f} radii of the Earth from the middle, too far for a globe to open into: let the map end nearer, reach=")
             return
         lo, hi = self.ends
         lon, lat = np.linspace(-PI, PI, 145), np.linspace(lo, hi, 91)
@@ -121,6 +128,11 @@ class Projection:
 
         if far.any():
             raise ValueError(f"P.Projection: {place(far)} (degrees) the formula goes beyond 20 radii of the Earth: say where the map ends, latitudes=(-80, 80)")
+        poles = np.where(y == lo, -PI / 2, np.where(y == hi, PI / 2, y))
+        far = np.any([np.abs((1 - w) * (w * b + (1 - w) * poles)) > PI / 2 + 1e-3 for w in np.linspace(0, 1, 41)], axis=0)
+        if far.any():
+            raise ValueError(f"P.Projection: {place(far)} (degrees) a place is drawn {b[tuple(np.argwhere(far)[0])]:.1f} radii of the Earth up, too far for a globe to open into: a radian "
+                             "of the Earth is about 1 long, and latitudes= says where the map ends")
         h = 1e-5
         u, v = np.meshgrid(lon[1:-1] + .003, lat[2:-2] + .002)
         (a0, b0), (ax, bx), (ay, by) = self(u, v), self(u + h, v), self(u, v + h)
@@ -129,15 +141,12 @@ class Projection:
         if (turn < 1e-4).any():
             raise ValueError(f"P.Projection: {place(turn < 1e-4)} (degrees) the formula folds, or shows the Earth from within: two neighbours, one to the east and one to the north, are to be "
                              "drawn to the right and up")
-        for n, (p, q) in enumerate((self(u, v), self(u + (lon[1] - lon[0]), v))):
-            if n == 0:
-                was = p, q
-            else:
-                gone = np.hypot(p - was[0], q - was[1])[:, :-1]
-                slope = np.hypot(ax - a0, bx - b0) / h * (lon[1] - lon[0])
-                x, y = u[:, :-1], v[:, :-1]
-                if (torn := gone > 4 * np.maximum(slope[:, :-1], slope[:, 1:]) + .05).any():
-                    raise ValueError(f"P.Projection: {place(torn)} (degrees) the map is cut, and its parts lie apart. One without cuts inside is drawn; its edge is the meridian opposite to the middle")
+        for along, slope in ((1, np.hypot(ax - a0, bx - b0)), (0, np.hypot(ay - a0, by - b0))):  # to the next place eastwards, and northwards
+            wide = (lon, lat)[1 - along]
+            gone = np.hypot(np.diff(a0, axis=along), np.diff(b0, axis=along))
+            ends = [np.delete(slope, n, axis=along) for n in (0, -1)]
+            if (torn := gone > (4 * np.maximum(*ends) / h * (wide[1] - wide[0]) + .05)).any():
+                raise ValueError(f"P.Projection: {place(torn)} (degrees) the map is cut, and its parts lie apart. One without cuts inside is drawn; its edge is the meridian opposite to the middle")
 
     # -- its sheet
     @functools.cached_property
@@ -179,6 +188,45 @@ class Projection:
                 break
         return float(p[0]), float(p[1])
 
+    @functools.cached_property
+    def start(self) -> tuple | None:
+        """What the shader's way back from a point of the sheet to its place starts from (`chart` in earth.slang): None, the point itself, where eight steps lead to the
+        place from there; else a polynomial of the fifth degree, for instance of a cone laid flat: the sheet's box and what each of `_powers` counts."""
+        lo, hi = self.ends
+        x, y = np.meshgrid(np.linspace(-PI, PI, 61) * .999, lo + (hi - lo) * np.linspace(.005, .995, 61))
+        a, b = self(x, y)
+        if self._missed(a, b, held(a, -3.0, 3.0), held(b, -1.3, 1.3)) < 2e-3:
+            return None
+        box = self.box
+        p = _powers(*_in(box, a, b)).reshape(-1, 21)
+        w = np.sqrt(np.cos(y) + .02).reshape(-1, 1)
+        c = np.linalg.lstsq(p * w, np.c_[x.ravel(), y.ravel()] * w, rcond=None)[0].round(9)
+        if self._missed(a, b, *(held(v.reshape(x.shape), *e) for v, e in zip((p @ c).T, ((-3.1, 3.1), (.97 * lo, .97 * hi))))) > 2e-3:
+            raise ValueError(f"{self!r}: a picture or numbers under its borders, and relief=, need the way back from a point of the map to its place, and eight steps don't find it everywhere. "
+                             "The map is drawn without them, or with latitudes= nearer to its middle")
+        return box, c
+
+    def begin(self, a, b) -> tuple:
+        """About where the place is that lies at (a, b) on the sheet, by `start`; of a point out of the sheet, by the nearest one of its box."""
+        box, c = self.start
+        u, v = (held(w, -1, 1) for w in _in(box, a, b))
+        at = [sum(c[n, i] * u ** p * v ** q for n, (p, q) in enumerate((p, q) for p in range(6) for q in range(6 - p))) for i in (0, 1)]
+        return held(at[0], -3.1, 3.1), held(at[1], .97 * self.ends[0], .97 * self.ends[1])
+
+    def _missed(self, a, b, x, y) -> float:
+        """How far from (a, b) the shader's steps end that start at (x, y): `place` in earth.slang."""
+        e, reach, (lo, hi) = 2e-3, .5, self.ends
+        for i in range(8):
+            s = np.where(y > 0, -e, e)
+            (p, q), (px, qx), (py, qy) = self(x, y), self(x + e, y), self(x, y + s)
+            u, v, px, qx, py, qy = a - p, b - q, (px - p) / e, (qx - q) / e, (py - p) / s, (qy - q) / s
+            d = px * qy - py * qx
+            d = np.where(np.abs(d) > 1e-4, d, 1e-4)
+            reach *= .4 if i > 3 else 1
+            x, y = held(x + held((u * qy - v * py) / d, -1, 1), -PI, PI), held(y + held((v * px - u * qx) / d, -reach, reach), lo, hi)
+        p, q = self(x, y)
+        return float(np.hypot(a - p, b - q).max())
+
     def away(self, r):
         """How far from the middle the place is that is drawn at the distance r."""
         c = np.linspace(0, self.ends[1], 20001)
@@ -208,13 +256,26 @@ class Projection:
                 said[id(e)] = _number(e.value)
             elif e.op == Op.Param:
                 said[id(e)] = "xy"[e.index]
+            elif e.op == Op.Pow and e.args[1].op == Op.Const and float(e.args[1].value).is_integer() and abs(e.args[1].value) <= 16:  # Slang's own takes no base below 0
+                n, base = int(e.args[1].value), said[id(e.args[0])]
+                by = " * ".join([base] * abs(n)) or "1.0"
+                said[id(e)] = t = f"t{len(lines)}"
+                lines.append(f"    const float {t} = {f'1.0 / ({by})' if n < 0 else by};")
             else:
                 said[id(e)] = n = f"t{len(lines)}"
                 lines.append(f"    const {'bool' if e.type == X.Type.Bool else 'float'} {n} = {_RULES[e.op][1].format(*(said[id(a)] for a in e.args))};")
         if self.about:
             return "\n".join([f"float {name}(float x) {{", *lines, f"    return {said[id(self._trace[0])]} * {_number(self._scale)};", "}"])
         a, b = (said[id(e)] for e in self._trace)
-        return "\n".join([f"float2 {name}(float x, float y) {{", *lines, f"    return float2({a}, {b});", "}"])
+        out = [f"float2 {name}(float x, float y) {{", *lines, f"    return float2({a}, {b});", "}"]
+        if self.start is not None:
+            (left, low, right, top), c = self.start
+            u, v = (f"(2.0 * p.{n} - {_number(i + j)}) / {_number(j - i)}" for n, i, j in (("x", left, right), ("y", low, top)))
+            rows = [" + v * (".join(f"float2({_number(c[k, 0])}, {_number(c[k, 1])})" for k in _POWERS[i]) + ")" * (5 - i) for i in range(6)]
+            out += [f"float2 {name}_start(float2 p) {{", f"    const float u = clamp({u}, -1.0, 1.0), v = clamp({v}, -1.0, 1.0);", "    float2 at = " + rows[5] + ";",
+                    *(f"    at = at * u + {rows[i]};" for i in range(4, -1, -1)),
+                    f"    return clamp(at, float2(-3.1, {_number(.97 * self.ends[0])}), float2(3.1, {_number(.97 * self.ends[1])}));", "}"]
+        return "\n".join(out)
 
 
 def module(names) -> str:
@@ -229,13 +290,29 @@ def module(names) -> str:
             *(f"    if ({slot[i]} > 0.0) at += {slot[i]} * chart{i}(q.x, clamp(q.y, {_number(p.ends[0])}, {_number(p.ends[1])}));" for i, p in sheets), "    return at;", "}",
             f"float2 charts_ends({given}) {{",
             *(f"    if ({slot[i]} > 0.999) return float2({_number(p.ends[0])}, {_number(p.ends[1])});" for i, p in sheets), f"    return float2({_number(-PI / 2)}, {_number(PI / 2)});", "}",
+            f"float2 charts_start({given}, float2 p) {{", "    const float2 own = clamp(p, float2(-3.0, -1.3), float2(3.0, 1.3));", "    float2 at = own;",
+            *(f"    if ({slot[i]} > 0.0) at += {slot[i]} * (chart{i}_start(p) - own);" for i, p in sheets if p.start is not None), "    return at;", "}",
             f"float charts_away({given}, float c) {{", "    float r = 0.0;",
             *(f"    if ({slot[i]} > 0.0) r += {slot[i]} * chart{i}(min(c, {_number(p.ends[1])}));" for i, p in points), "    return r;", "}",
-            f"float charts_reach({given}) {{", f"    float end = {_number(PI)};",
-            *(f"    end -= {_number(PI - p.ends[1])} * saturate(3.0 * {slot[i]});" for i, p in points if p.ends[1] < PI - 1e-9), "    return end;", "}", ""]
+            f"float charts_reach({given}) {{", "    float less = 0.0;",
+            *(f"    less += {_number(PI - p.ends[1])} * {slot[i]};" for i, p in points if p.ends[1] < PI - 1e-9),
+            f"    return {_number(PI)} - less * min(3.0, 1.0 / max(charts_all(a, b), 1e-6));", "}", ""]
     return "\n".join(out)
 
 
+def _in(box, a, b) -> tuple:
+    """A point of the sheet from -1 to 1 along each side of its box."""
+    left, low, right, top = box
+    return (2 * a - left - right) / (right - left), (2 * b - low - top) / (top - low)
+
+
+def _powers(u, v) -> np.ndarray:
+    """The products of powers of u and v up to the fifth degree together, those of u's first power after those without it."""
+    return np.stack([u ** i * v ** j for i in range(6) for j in range(6 - i)], axis=-1)
+
+
+#: Which of them have each power of u, by the power of v.
+_POWERS = [list(range(6 * i - i * (i - 1) // 2, 6 * (i + 1) - i * (i + 1) // 2)) for i in range(6)]
 MAPS: dict[str, Projection] = {}
 _COUNT = itertools.count(1)
 

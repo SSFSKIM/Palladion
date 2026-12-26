@@ -59,7 +59,25 @@ def on_map(v, lon, lat, height=0.0):
     """Where a place, or a point above it, is in the picture."""
     if isinstance(v, pr.Both):
         return pr.either(v, lambda one: on_map(one, lon, lat, height))
-    return lifted(v, pr.placed(v, lon, lat), height)
+    if v.o:
+        n, beyond = pr.laid(v, pr.direction(lon, lat))
+        return _within(lifted(v, n, height), beyond)
+    if not v.shares:
+        return lifted(v, pr.direction(lon, lat), height)
+    return _on_sheet(v, pr.turned(lon - v.cut), lat, height)
+
+
+def _within(at: tuple, beyond) -> tuple:
+    """A point of a map about a point, `beyond` radians farther out than the map goes: there it goes out of sight, within half a degree."""
+    x, y, here = at
+    return x, y, pr.where(beyond > 1e-6, pr.least(here, .1 - 10 * beyond), here)
+
+
+def _on_sheet(v, x, lat, height):
+    """A point of a sheet, `x` from its middle meridian: one beyond the map's northern or southern end goes out of sight as the map opens."""
+    a, b, here = lifted(v, pr.on_sheet(v, x, lat), height)
+    off = pr.off_sheet(v.shares, lat)
+    return a, b, here if isinstance(off, float) and off == 0 else pr.where(off > .9, pr.least(here, .999 - off), here)
 
 
 def _chosen(t, limits: list, values: list):
@@ -133,12 +151,12 @@ def route_formula(v, way: Way, start, end, placed, inside=None):
     def place(t, turn):
         lon, lat, high = way.at(start + (end - start) * t)
         if v.o or not v.shares:
-            x, y, here = lifted(v, pr.placed(v, lon, lat), high)
+            x, y, here = on_map(v, lon, lat, high)
             return *placed(x, y), pr.where(abs(turn) > 0, 0.0, wide(x, y, here))  # one copy: all lie in one place
         first = way.legs[0][-1]
         x = lon - first + pr.turned(first - v.cut) + 2 * math.pi * turn
         on_it = abs(x) < math.pi
-        px, py, here = lifted(v, pr.on_sheet(v, pr.held(x, -math.pi, math.pi), lat), high)
+        px, py, here = _on_sheet(v, pr.held(x, -math.pi, math.pi), lat, high)
         # Of a ball one copy: all three lie in one place.
         return *placed(px, py), pr.where((v.k > 1 - 1e-9) & (abs(turn) > 0), 0.0, pr.where(on_it, wide(px, py, here), 0.0))
     return place

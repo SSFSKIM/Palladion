@@ -80,6 +80,17 @@ def test_lands_over_180_degrees_and_round_a_pole() -> None:
         assert cap.turns.all() and cap.at[:, 1].min() * (pole < 0) + cap.at[:, 1].max() * (pole > 0) == pytest.approx(math.radians(pole))
 
 
+def test_a_narrow_land_on_the_180th_meridian() -> None:
+    lands = P.Lands({"Reef": [(179.8, 0), (-179.8, 0), (-179.8, 1), (179.8, 1)]})
+    assert abs(lands.label("Reef")[0]) > 179.9 and np.degrees(lands.rings("Reef").spans[0, 1]) == pytest.approx(.2)
+
+
+def test_a_name_is_not_written_in_a_hole() -> None:
+    square = lambda a, b: [(a, a), (a, b), (b, b), (b, a), (a, a)]  # noqa: E731
+    lands = P.Lands({"type": "Feature", "properties": {"name": "Ring"}, "geometry": {"type": "Polygon", "coordinates": [square(0, 10), square(3, 7)]}})
+    assert areas.inside(np.array([lands.label("Ring")]), [lands.rings("Ring")])[0]
+
+
 def test_files_of_both_kinds(tmp_path) -> None:
     whole = squares("a", "b")
     (tmp_path / "a.geojson").write_text(json.dumps(whole))
