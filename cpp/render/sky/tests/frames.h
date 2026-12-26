@@ -66,6 +66,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   parts.mirrors = !std::getenv("QUICK");  // as --light quick
   parts.lit = true, parts.two_views = ask.film, parts.rows = workers->brought.rows, parts.shaders = workers->brought.shaders, parts.formulas = workers->brought.formulas;
   if (ask.pictures) parts.overlay = "coverage2d";
+  if (const char* overlay = std::getenv("PLD_OVERLAY")) parts.overlay = overlay;  // the arms' branch
   const char* const named = std::getenv("PLD_PRESET");
   if (many)
     parts.outputs = [&](graph::Registry& r) {
