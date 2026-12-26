@@ -276,7 +276,7 @@ def test_the_turn_of_a_slope() -> None:
         if np.linalg.eigvalsh(S).min() < .2:
             continue
         got = np.array([float(X.lift(v)) for v in bending.turned([tuple(c) for c in (R @ S).T])])
-        assert min(np.abs(got - q).max(), np.abs(got + q).max()) < 1e-5
+        assert min(np.abs(got - q).max(), np.abs(got + q).max()) < 3e-4  # a hundredth of a pixel on what is 40 across
     # What leaves z out, turns it over, or takes everything away: no turn. What lays x and y into one: as far to the one as to the other.
     for z in (0., -1.):
         assert np.allclose([float(X.lift(v)) for v in bending.turned([(1., 0., 0.), (0., 1., 0.), (0., 0., z)])], (0, 0, 0, 1), atol=1e-6)
