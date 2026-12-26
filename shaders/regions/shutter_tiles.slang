@@ -14,6 +14,7 @@
 //
 // POSED: one view in the middle of the shutter (view3d/poses.slang). A list is then of the things that a tile shows or that come to
 // it (things.slang), the nearest first, each with a depth from which it is searched, and there is one for each tile and layer.
+import palladion.gpu.push;
 #include "shutter_push.slang"
 #ifdef POSED
 #include "things.slang"
@@ -72,20 +73,20 @@ struct NeedPush {
     TileList* own;
     TileList* lists;
     uint* kinds;
-    uint* second;    // the tiles of the second view that are wanted: a draw's four words, a dispatch's, the tiles (x | y << 16); null: there is none
-    uint* finished;  // the tiles that ALONG_GLASS ones read, tile_list.slang's with one class; null: nobody asks
+    [MayBeNull] uint* second;    // the tiles of the second view that are wanted: a draw's four words, a dispatch's, the tiles (x | y << 16); null: there is none
+    [MayBeNull] uint* finished;  // the tiles that ALONG_GLASS ones read, tile_list.slang's with one class; null: nobody asks
 };
 struct KindsPush {
     Params* p;
     TileList* own;
     TileList* lists;
     uint* kinds;
-    uint* queue;           // tile_list.slang's; null: another node lists them
-    OverlayRef* overlays;  // `moments` of them; null: not known yet, and a tile is listed as one that has something
-    uint* cards;           // each tile's word of the cards that are read as pictures (view3d/moment_cards.slang's CardWord); null: there are none
+    uint* queue;           // tile_list.slang's
+    [MayBeNull] OverlayRef* overlays;  // `moments` of them; null: not known yet, and a tile is listed as one that has something
+    [MayBeNull] uint* cards;  // each tile's word of the cards that are read as pictures (view3d/moment_cards.slang's CardWord); null: there are none
     uint moments;
 };
-struct FilePush { Params* p; uint* kinds; uint* queue; OverlayRef* overlays; uint moments; };
+struct FilePush { Params* p; uint* kinds; uint* queue; [MayBeNull] OverlayRef* overlays; uint moments; };
 [[vk::push_constant]] ConstantBuffer<SweepPush> forSweep;
 [[vk::push_constant]] ConstantBuffer<ClearPush> forClear;
 [[vk::push_constant]] ConstantBuffer<AgainPush> forAgain;

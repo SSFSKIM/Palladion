@@ -263,7 +263,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         for (uint k = 1; k < overlays(); ++k) varies = varies || any(overlayOf(k * kOverlays / overlays(), out, extent.x) != raw);
         if (varies) {
             if (!again) list(g.varied, xy);
-            else shadeOver<kind, true>(tile, xy);
+            else shadeOver<kind, true, ONE_READ>(tile, xy);
             return;
         }
     } else if (g.overlay != nullptr) raw = overlayRecord(g.overlay, (uint4*)g.over, out, extent.x);
@@ -325,7 +325,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     leave(out, closeShown(sum, ov));
 }
 // The same where the overlay is another one at another step, as the other form's shadeOver.
-void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
+void shadeOver<let kind : uint, let again : bool, let places : uint>(uint tile, uint2 xy) {  // `places`: of shutter.slang's, nothing here
     const uint2 out = xy - g.p->margin;
     const uint width = g.p->size.x - 2u * g.p->margin, steps = kOverlays, half = steps / 2u;
     const float2 at = float2(xy) + 0.5;

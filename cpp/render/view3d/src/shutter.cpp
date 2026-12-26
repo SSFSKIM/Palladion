@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -1318,11 +1319,18 @@ float range_of(const scene::CameraStep& c) {
   return c.near > 0 ? std::clamp((c.far - c.near) / c.near, 1.f, 1e4f) : 1e4f;
 }
 float depth_range(const void* frame, U step) { return view3d::depth_range(*regions::FrameContext::from(frame).description->view, step); }
+// How far a pixel's light may lie apart for one look to be its picture (alike.slang's apartOnScreen), where nothing moves far: in films'
+// frames a look at each place then differs by 8 codes of 8 bits or more in under 1 % of the pixels, and no eye tells the two apart in motion.
+constexpr float kApartOnScreen = 1;
+// And how far that is, px over the shutter: where an edge goes farther a pixel's places have seen nearly the same light.
+constexpr float kSlow = 2;
 Params params_of(const void* frame, U width, U height, U steps, const ShutterOptions& with) {
   const auto& f = regions::FrameContext::from(frame);
   const float scale = float(f.height()) / 2160;  // the distances are a 4K picture's
   const bool middle = steps == 3;
-  Params p{width, height, tiles(width), tiles(height), 5 * scale, tolerance(f.height()), kMost, middle ? 8u : 4u, middle ? 1 : kViews, with.follows || middle ? kFollows : 0, with.fits, (width - f.width()) / 2, 2 * scale, 0, {}, {}, {}};
+  Params p{width, height, tiles(width), tiles(height), 5 * scale, tolerance(f.height()), kMost, middle ? 8u : 4u, middle ? 1 : kViews, with.follows || middle ? kFollows : 0, with.fits, (width - f.width()) / 2, 2 * scale, 0, {}, {}, {}, kApartOnScreen, kSlow, {}};
+  if (f.settings.moving_places == schema::MovingPlaces::full) p.slow = std::numeric_limits<float>::max();
+  if (f.settings.moving_places == schema::MovingPlaces::none) p.slow = 0;
   const auto& eye = camera_of(frame, part(0, steps).step);
   if (eye.projection == schema::Projection::Perspective) p.far = eye.near / (eye.far - eye.near);  // prepare.cpp's projection
   for (U v = 0; v < kViews; ++v) {

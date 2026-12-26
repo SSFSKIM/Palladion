@@ -26,7 +26,7 @@ set(_raster_deps pld_view3d_raster_outputs pld_loop_outputs pld_loop_output_refe
 pld_test(pld_view3d_raster_test SOURCES tests/raster_test.cpp DEPS ${_raster_deps})
 pld_test(pld_view3d_raster_gpu_test SOURCES tests/raster_gpu_test.cpp DEPS ${_raster_deps} pld_graph_reuse_check pld_view3d_shaders LABELS gpu)
 # A moving shutter from two views (shutter.h): which frames take it, and its picture.
-pld_test(pld_view3d_shutter_test SOURCES tests/shutter_test.cpp DEPS ${_raster_deps})
+pld_test(pld_view3d_shutter_test SOURCES tests/shutter_test.cpp DEPS ${_raster_deps} pld_shutter_shaders)
 pld_test(pld_view3d_shutter_gpu_test SOURCES tests/shutter_gpu_test.cpp DEPS ${_raster_deps} pld_closedform LABELS gpu)
 # The glow of 3D (glow.h) of frames that move, against the mean of many moments.
 pld_test(pld_view3d_glow_gpu_test SOURCES tests/glow_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_glow LABELS gpu)
@@ -53,7 +53,9 @@ target_include_directories(pld_view3d_copies_gpu_test PRIVATE "${CMAKE_SOURCE_DI
 foreach(test pld_view3d_glow_gpu_test pld_view3d_copies_gpu_test pld_view3d_cards_gpu_test pld_view3d_air_gpu_test pld_view3d_images_gpu_test pld_view3d_lit_gpu_test pld_view3d_surfaces_gpu_test pld_view3d_raster_test pld_view3d_raster_gpu_test pld_view3d_shutter_test pld_view3d_shutter_gpu_test pld_view3d_glass_gpu_test)
   target_include_directories(${test} PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/loop/tests")
 endforeach()
-set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_shutter_gpu_test PROPERTIES TIMEOUT 600)
+# A program that finds none of its kernels compiled by the driver spends about 350 s on that before its first picture.
+set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_shutter_gpu_test pld_view3d_glow_gpu_test pld_view3d_glass_gpu_test pld_view3d_surfaces_gpu_test pld_view3d_lit_gpu_test
+  pld_view3d_cards_gpu_test pld_view3d_air_gpu_test pld_view3d_images_gpu_test pld_view3d_copies_gpu_test PROPERTIES TIMEOUT 1800)
 if(APPLE)  # Metal reads its validation switches when the process starts
   add_test(NAME pld_view3d_tile_rate_test COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tile_rate.py"
     "${CMAKE_BINARY_DIR}/shaders/view3d/pld_view3d_shaders/view_tile_draw.metal"

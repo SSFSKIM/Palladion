@@ -594,12 +594,11 @@ uint finer<let kind : uint>(uint k, uint tile, Starts starts, float lasts, uint 
 bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint tile, float2 at, float t, float lasts, float share, float2 through, inout Starts starts, inout bool moved, uint of, inout Exposure sum) {
     const ViewRef r = g.views[k];
     const float interval = lasts / (r.time.z - r.time.y);
-    Moment moment = { share, through.x, through.y, interval * starts.here, starts.here, past(r, t), interval, 0u };
-    const Motions others = {};
+    Moment moment = { share, through.x, through.y, interval * starts.here, length(starts.here) / (r.time.z - r.time.y) };
     if (kind == PLAIN || kind == ALONG_GLASS || (g.kinds[tile] & kOne) != 0u) {  // the whole tile as one
         moved = moved || any(abs(starts.here) > kStill);
         const Source from = { r, kind == GLASS || kind == ALONG_GLASS ? Over.Whole : Over.Nothing, noLayer(), 0.0, kAll };
-        expose<kind == GLASS, places>(from, at, at - past(r, t) * starts.here, moment, others, of, sum);
+        expose<kind == GLASS, places>(from, at - past(r, t) * starts.here, moment, of, sum);
         return true;
     }
     const bool ofPlace = places == PLACES || (places == BOTH && of != kPixel);
@@ -624,9 +623,10 @@ bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint 
         gather(sum.all, placeFrom(c, d, through.x, kind == GLASS, through.y), share);
         return true;
     }
-    moment.motion = r.motion0.Load(clamped(m.hit.at));
-    moment.way = interval * moment.motion;
-    expose<kind == GLASS, ONE_READ>(sourceOf(r, m.hit.at, m.over, m.layer, m.near, kAll), at, m.hit.at, moment, others, kPixel, sum);
+    const float2 motion = r.motion0.Load(clamped(m.hit.at));
+    moment.way = interval * motion;
+    moment.whole = length(motion) / (r.time.z - r.time.y);
+    expose<kind == GLASS, ONE_READ>(sourceOf(r, m.hit.at, m.over, m.layer, m.near, kAll), m.hit.at, moment, kPixel, sum);
     return true;
 }
 #endif

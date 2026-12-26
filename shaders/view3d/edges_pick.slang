@@ -9,6 +9,7 @@ import palladion.gpu.bump;
 #include "shade.slang"
 uint shownLook() { return g.frame->look; }
 float exposureOfLook() { return g.frame->exposure; }
+float peakOfLook() { return g.frame->peak; }
 float ocioTableAt(uint i) { return ((float*)(g.frame + 1))[g.frame->tables + i]; }
 #include "finished.slang"
 #include "edges.slang"

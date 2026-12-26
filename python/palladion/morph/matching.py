@@ -207,7 +207,7 @@ def _plane_linear(glyph) -> np.ndarray:
     and its owners', read only where it acts on the plane, the glyph's points having no
     depth (a scale in depth that varies in time is not read). A part of it that varies in
     time is refused: Manim keys the points as they stand."""
-    from palladion.mobject.frame import quaternion_matrix
+    from palladion.core.properties import linear_part
     from palladion.mobject.membership import scene_linear
 
     node = glyph.node
@@ -221,11 +221,11 @@ def _plane_linear(glyph) -> np.ndarray:
                 f"{what} is not a number Python holds ({e}): give it a number before the play, or morph the two "
                 "objects with ReplacementTransform") from e
 
-    R = read("its node's rotation", lambda: quaternion_matrix(node.base("rotation")))
+    q = read("its node's rotation", lambda: [float(v) for v in node.base("rotation")])
     a = read("its node's angle", lambda: float(node.base("angle")))
+    across = read("its node's skew", lambda: float(node.base("skew")[0]))
     sx, sy = read("its node's scale", lambda: [float(k) for k in list(node.base("scale"))[:2]])
-    c, s = np.cos(a), np.sin(a)
-    M = (np.asarray(R, dtype=float) @ np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]))[:, :2] * [sx, sy]
+    M = np.array(linear_part(q, a, (across, 0.0, 0.0), (sx, sy, 1.0)))[:, :2]
     A = read("the transform of an owner that draws it", lambda: scene_linear(glyph))
     return M if A is None else np.asarray(A, dtype=float) @ M
 

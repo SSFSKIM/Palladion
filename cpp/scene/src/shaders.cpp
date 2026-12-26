@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "palladion/eval/shaders.h"
+#include "palladion/ir/light.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/shaders.h"
 
@@ -47,9 +48,9 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
     return at = std::move(p);
   };
   const auto place = [&](std::uint32_t node) { return std::uint32_t(std::find(nodes.begin(), nodes.end(), node) - nodes.begin()); };
-  std::map<std::uint32_t, std::uint32_t> lamps;  // the scene's suns and panels, counted from 1
+  std::map<std::uint32_t, std::uint32_t> lamps;  // the scene's lamps, counted from 1
   for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i)
-    if (const S::Light* l = comp.nodes()->Get(i)->kind_as_Light(); l && (l->kind() == S::LightKind::Directional || l->kind() == S::LightKind::Rectangle)) lamps.emplace(i, std::uint32_t(lamps.size() + 1));
+    if (const S::Light* l = comp.nodes()->Get(i)->kind_as_Light(); l && ir::is_lamp(l->kind())) lamps.emplace(i, std::uint32_t(lamps.size() + 1));
   for (const std::uint32_t i : nodes) {
     const S::Shader& s = *comp.nodes()->Get(i)->kind_as_Shader();
     const std::int64_t row = eval::baked_shader(*e.pkg, i);
@@ -92,7 +93,8 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
         p.values.resize(first + f->elements());
         for (const std::uint32_t n : e.nodes[i].children)
           if (const S::ShaderValue* v = comp.nodes()->Get(n)->kind_as_ShaderValue(); v && text(v->field()) == name)
-            p.values[first + v->element()] = {n, f->type(), f->size(), f->range() != nullptr, f->range() ? f->range()->x() : 0, f->range() ? f->range()->y() : 0};
+            for (std::uint32_t k = 0, rows = eval::is_whole_array(*f, v->size()) ? v->size() : 1; k < rows; ++k)
+              p.values[first + v->element() + k] = {n, std::uint8_t(k), f->type(), f->size(), f->range() != nullptr, f->range() ? f->range()->x() : 0, f->range() ? f->range()->y() : 0};
       }
     }
   }
@@ -137,7 +139,7 @@ struct Calls {
     bool finite = true;
     for (const ShaderPrep::Value& v : p.values)
       for (std::uint32_t x = 0; x < v.size; ++x) {
-        double given = value(v.node, S::PropertyId::ShaderElement, x);
+        double given = value(v.node, S::PropertyId::ShaderElement, v.from + x);
         finite = finite && std::isfinite(given) && (v.type != S::ShaderFieldType::Float || std::isfinite(float(given)));
         if (v.held) given = std::isnan(given) ? v.low : std::clamp(given, v.low, v.high);  // the checker counted loops by it
         c->values.push_back(std::isfinite(given) ? eval::field_bits(v.type, given) : 0);

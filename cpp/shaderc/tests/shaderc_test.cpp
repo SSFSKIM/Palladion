@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -337,7 +339,7 @@ TEST(Shaderc, EveryLoopIsCountedToALimit) {
   // Counts that multiply.
   const std::string many = compiled_says(loop("for (int i = 0; i < 1000; ++i)\n  for (int j = 0; j < 1000; ++j)\n   r = r * 0.9 + c * i;"));
   EXPECT_TRUE(many.starts_with("look.slang:8: takes up to ")) << many;
-  EXPECT_NE(many.find("a frame may take seconds"), many.npos) << many;
+  EXPECT_NE(many.find("What a frame takes is not known from that"), many.npos) << many;  // no time is promised or feared
   refused("for (int i = 0; i < 100000; ++i)\n  for (int j = 0; j < 100000; ++j)\n   r = r * 0.9 + c * i;", "and may take 1e+09", 8);
 }
 
@@ -628,6 +630,179 @@ TEST(ShadercPasses, EachPassIsRunOnWhatTheOneBeforeItWrote) {
   // A rule that gives no passes in the small frame it is tried on, and some in every film.
   EXPECT_EQ(tried(in_passes("return int(p.x / step);", "return pass.first ? frame.load(at.pixel) : before.load(at.pixel);"), "E", false, {bits(0.1f)}), "");
   EXPECT_GT(runs, 20u);
+}
+
+// ---- Tables ----
+
+Module module_of(const std::vector<std::uint8_t>& b, bool far = false) {
+  std::vector<std::uint32_t> w(b.size() / 4);
+  std::memcpy(w.data(), b.data(), w.size() * 4);
+  Fault why;
+  auto m = parse(w, why, far);
+  EXPECT_TRUE(m) << why.what;
+  return m ? *m : Module{};
+}
+bool valid(const std::vector<std::uint8_t>& code) {
+  const std::string path = ::testing::TempDir() + "pld_table_" + std::to_string(::getpid()) + ".spv";
+  std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(code.data()), std::streamsize(code.size()));
+  const bool ok = std::system((std::string(PLD_SPIRV_VAL) + " --target-env vulkan1.3 " + path).c_str()) == 0;
+  std::remove(path.c_str());
+  return ok;
+}
+/// Whether code keeps an array in memory of the pixel's own.
+bool copies(const Module& m) {
+  return std::any_of(m.instructions.begin(), m.instructions.end(), [&](const Instruction& i) {
+    if (i.op != 59 || m.operands(i)[0] != 7) return false;  // OpVariable, Function
+    const Type& t = m.types[m.types[i.type].of];
+    return t.kind == Type::Array || (t.kind == Type::Struct && std::any_of(t.members.begin(), t.members.end(), [&](std::uint32_t k) { return m.types[k].kind == Type::Array; }));
+  });
+}
+const std::string kRows = "float3 s = c.rgb;\n for (int i = 0; i < clamp(p.count, 0, 240); ++i) {\n const float4 e = p.rows[i];\n const float d = length(at.position - e.xz);\n s += e.w * exp(-d * d);\n }\n return float4(s, c.a);";
+
+TEST(ShadercTables, ALongTableTakesTheCompilerNoTimeAndAPixelTheRowItReads) {
+  double seconds[3] = {};
+  const int rows[] = {24, 240, 1000};
+  for (int k = 0; k < 3; ++k) {
+    std::string body = kRows;
+    const std::string n = std::to_string(rows[k]);
+    body.replace(body.find("240"), 3, n);
+    const std::string text = effect(body, "float x; [Range(0, " + n + ")] int count; float4 rows[" + n + "]; Tex2D t; Sampler s;");
+    const auto began = std::chrono::steady_clock::now();
+    const auto r = client().ask(compile(text, "E", false, true));
+    seconds[k] = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    ASSERT_TRUE(r->compiled);
+    ASSERT_EQ(said(r->compiled->messages), "");
+    ASSERT_EQ(r->compiled->codes.size(), 2u);
+    EXPECT_FALSE(copies(module_of(r->compiled->codes[0]->code, true)));
+    EXPECT_TRUE(valid(r->compiled->codes[0]->code));
+    const std::string metal(r->compiled->codes[1]->code.begin(), r->compiled->codes[1]->code.end());
+    for (std::size_t at = 0; (at = metal.find("rray", at + 1)) != metal.npos;) {  // all there is of one is where the words lie
+      const std::string line = metal.substr(metal.rfind('\n', at) + 1, metal.find('\n', at) - metal.rfind('\n', at) - 1);
+      EXPECT_NE(line.find("pldWords"), line.npos) << line;
+    }
+    // A round of its loop is what a pixel takes: giving it the table is no work.
+    EXPECT_LT(r->compiled->operations, std::uint64_t(60 * (rows[k] + 2))) << rows[k];
+    std::vector<std::uint32_t> words = {bits(1), std::uint32_t(rows[k])};
+    for (int i = 0; i < 4 * rows[k]; ++i) words.push_back(bits(float(i % 7) * 0.1f));
+    const auto then = std::chrono::steady_clock::now();
+    const auto c = client().ask(check(*r->compiled, words));
+    ASSERT_TRUE(c->checked);
+    EXPECT_EQ(said(c->checked->messages), "");
+    std::printf("%d rows: compiled in %.3f s, tried in %.3f s\n", rows[k], seconds[k], std::chrono::duration<double>(std::chrono::steady_clock::now() - then).count());
+  }
+  EXPECT_LT(seconds[1], 5.0);
+  EXPECT_LT(seconds[2], 10.0);
+}
+
+const std::string kAllKinds = effect(
+    "const int k = int(p.x);\n const float3 v = mul(p.turns[k], p.threes[k]);\n return float4(v.x + p.ones[k + 10], v.y + float(p.whole[k + 20].y), float(p.bits[k]) + (p.flags[k + 3] ? 100.0 : 0.0) + (p.pairs[k].y ? 1000.0 : 0.0), p.few[k % 3] + p.end);",
+    "float x; float3 threes[20]; [Range(-5, 9)] int2 whole[30]; float few[3]; Tex2D t; uint bits[12]; bool flags[9],\n pairless[2]; bool2 pairs[10]; float3x3 turns[11]; Sampler s; float ones[15]; float end;");
+
+TEST(ShadercTables, EveryKindOfEntryIsReadWhereItLies) {
+  const auto r = client().ask(compile(kAllKinds, "E", false, true));
+  ASSERT_TRUE(r->compiled);
+  ASSERT_EQ(said(r->compiled->messages), "");
+  ASSERT_EQ(r->compiled->codes.size(), 2u);
+  EXPECT_FALSE(copies(module_of(r->compiled->codes[0]->code, true)));
+  EXPECT_TRUE(valid(r->compiled->codes[0]->code));
+  // What the examined code makes of the engine's words, in the order of the fields.
+  const Module m = module_of(r->compiled->examined);
+  std::vector<std::uint32_t> words = {bits(4)};
+  for (int i = 0; i < 60; ++i) words.push_back(bits(float(i)));                 // threes[4]: 12 13 14
+  for (int i = 0; i < 60; ++i) words.push_back(std::uint32_t(i % 15 - 5));      // whole[24].y: 49 % 15 - 5 = -1
+  for (int i = 0; i < 3; ++i) words.push_back(bits(0.25f * float(i)));          // few[1]: 0.25
+  for (int i = 0; i < 12; ++i) words.push_back(std::uint32_t(i * 3));           // bits[4]: 12
+  for (int i = 0; i < 11; ++i) words.push_back(i == 7);                         // flags[7]
+  for (int i = 0; i < 20; ++i) words.push_back(i == 9);                         // pairs[4].y
+  for (int i = 0; i < 99; ++i) words.push_back(bits(i / 9 == 4 ? float(i % 9 + 1) : -1.0f));  // turns[4]: 1 to 9 by rows
+  for (int i = 0; i < 15; ++i) words.push_back(bits(i == 14 ? 0.5f : 0.0f));    // ones[14]
+  words.push_back(bits(0.125f));
+  words.resize(words.size() + words.size() % 2);
+  const std::uint32_t handles = 8 + std::uint32_t(words.size());
+  Given given{handles, handles + 8, {}, {}};
+  Runner runner(m, given);
+  std::vector<std::uint32_t> push = {0, 0, 16, 16, 16, 16, 0, 0};
+  push.insert(push.end(), words.begin(), words.end());
+  push.insert(push.end(), {0, 0, 1, 0, 0, 0, 0, 0});
+  const std::vector<RunResource> frame = {{RunTexture{16, 16, 1, [](std::uint32_t, std::uint32_t, std::uint32_t) { return std::array<std::uint32_t, 4>{}; }}, {}}};
+  const Outcome o = runner.run(push, {3, 4, 0}, frame, 100000);
+  ASSERT_FALSE(o.fault) << o.fault->what;
+  ASSERT_TRUE(o.stored);
+  const auto value = [&](int k) { return std::bit_cast<float>(o.bits[std::size_t(k)]); };
+  EXPECT_EQ(value(0), 12.0f + 2 * 13 + 3 * 14 + 0.5f);
+  EXPECT_EQ(value(1), 4.0f * 12 + 5 * 13 + 6 * 14 - 1);
+  EXPECT_EQ(value(2), 12.0f + 100 + 1000);
+  EXPECT_EQ(value(3), 0.375f);
+}
+
+TEST(ShadercTables, AMatrixIsGivenByItsRowsWhateverItsNumbers) {
+  // Every entry says which it is. One that said another would give a root of -1.
+  for (const auto& [type, rows, columns] : {std::tuple{"int", 2, 3}, {"uint", 3, 2}, {"int", 4, 4}, {"float", 2, 3}}) {
+    const std::string r = std::to_string(rows), c = std::to_string(columns), of = type + r + "x" + c;
+    std::vector<std::uint32_t> words;
+    for (int i = 0; i < 9 * rows * columns; ++i) words.push_back(type == std::string("float") ? bits(float(i)) : std::uint32_t(i));
+    EXPECT_EQ(checked_says(effect("const int k = at.pixel.x % 9;\n bool good = true;\n for (int a = 0; a < " + r + "; ++a) for (int b = 0; b < " + c + "; ++b) good = good && int(p.m[k][a][b]) == (k * " + r + " + a) * " + c +
+                                      " + b;\n return c * sqrt(good ? 1.0 : -1.0);",
+                                  of + " m[9];"),
+                           words),
+              "") << of;
+  }
+}
+
+TEST(ShadercTables, WhatIsWrongWithOneIsToldAsOfAnyArray) {
+  const std::string fields = "float x; float4 rows[100]; [Range(0, 9)] int kinds[50];";
+  std::vector<std::uint32_t> words(1 + 400 + 50, bits(0.5f));
+  std::fill(words.end() - 50, words.end(), 7u);
+  // Outside, and a number that is none from what lies in it: at the author's line.
+  words[0] = bits(100);
+  EXPECT_NE(checked_says(effect("const int k = int(p.x);\n return c + p.rows[k];", fields), words).find("look.slang:6: reads or writes element 100 of an array of 100"), std::string::npos);
+  EXPECT_NE(checked_says(effect("const float3 e = p.rows[at.pixel.x % 100].xyz;\n return c + float4(log(e - 1.0), 0.0);", fields), words).find("look.slang:6: returns what is no number (NaN), from the logarithm of a negative number"), std::string::npos);
+  EXPECT_EQ(checked_says(effect("return float4((c + p.rows[at.pixel.x % 100]).rgb * float(p.kinds[at.pixel.y % 50]), 1.0);", fields), words), "");
+  // A limit out of a table that has a range is one, and of one that has none is not.
+  EXPECT_EQ(compiled_says(effect("float4 r = c; for (int i = 0; i < p.kinds[at.pixel.x % 50]; ++i) r *= 0.9; return r;", fields)), "");
+  EXPECT_NE(compiled_says(effect("float4 r = c; for (int i = 0; i < p.n[at.pixel.x % 50]; ++i) r *= 0.9; return r;", "int n[50];")).find("goes round a loop"), std::string::npos);
+}
+
+TEST(ShadercTables, WhateverIsDoneWithATableCompiles) {
+  // Handed on whole, copied, written to in the shader's own copy, taken by a method of Params, or in a file of another form:
+  // where it cannot be read in place it is copied, and an author sees nothing of that.
+  const std::string fields = "float x; float4 rows[100]; int n;";
+  const std::string sum = "float4 sum(float4 of[100], int n) { float4 s = 0.0; for (int i = 0; i < clamp(n, 0, 100); ++i) s += of[i]; return s; }\n";
+  const std::string helper = "struct Q { float4 a[100]; };\n";
+  const std::pair<std::string, bool> all[] = {
+      {effect("return c + sum(p.rows, p.n);", fields, sum), true},
+      {effect("float4 own[100] = p.rows; own[1] = c; return own[at.pixel.x % 100];", fields), true},
+      {effect("p.rows[1] = c; return p.rows[at.pixel.x % 100];", fields), true},
+      {effect("Q q; q.a = p.rows; return q.a[at.pixel.x % 100];", fields, helper), true},
+      {effect("return c + p.rows[at.pixel.x % 100] * float(p.rows.getCount());", fields), false},
+      {effect("return p.rows[uint(at.pixel.x) % 100u];", "float x; float4[100] rows;"), false},
+      {effect("return p.row(at.pixel.x % 100) + c * p.y;", "float x, y;\n /* a; b */ float4 rows[100], more[N]; // c;\n float4 row(int i) { return rows[i] + more[i % N]; }", "static const int N = 50;\n"), false},
+      {effect("return p.rows[at.pixel.x % 100];", "vector<float, 4> rows[(10 + 0) * 10];"), false},
+      {"/* import palladion.shader; */ import \"palladion/shader.slang\"; public struct E : IFrameEffect {\n public struct Params { public float4 rows[100]; }\n public static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return p.rows[at.pixel.x % 100]; }\n};\n", false},
+  };
+  for (const auto& [text, copied] : all) {
+    const auto r = client().ask(compile(text, "E", false, true));
+    ASSERT_TRUE(r->compiled) << text;
+    EXPECT_EQ(said(r->compiled->messages), "") << text;
+    ASSERT_EQ(r->compiled->codes.size(), 2u) << text;
+    EXPECT_EQ(copies(module_of(r->compiled->codes[0]->code, true)), copied) << text;
+    EXPECT_TRUE(valid(r->compiled->codes[0]->code)) << text;
+  }
+}
+
+TEST(ShadercTables, TheRuleOfThePassesAndASurfaceHaveThemToo) {
+  const std::string fields = "float x; int counts[300];";
+  const auto r = client().ask(compile(in_passes("return clamp(p.counts[250], 1, 9);", "return before.load(at.pixel) * float(p.counts[at.pixel.x % 300]);", fields), "E", false, true));
+  ASSERT_EQ(said(r->compiled->messages), "");
+  EXPECT_FALSE(copies(module_of(r->compiled->codes[0]->code, true)));
+  const auto passes = rule(*r->compiled, 301);
+  ASSERT_TRUE(passes);
+  std::vector<std::uint32_t> words(301);
+  words[251] = 6;
+  Fault why;
+  const auto all = passes->run(words, 640, 360, 0.01f, why);
+  ASSERT_TRUE(all) << why.what;
+  EXPECT_EQ(all->each.size(), 6u);
 }
 
 // ---- A surface's material ----

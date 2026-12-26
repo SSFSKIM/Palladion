@@ -34,7 +34,7 @@ list(APPEND _modules "${_gen}/find_surfaces.slang" "${_gen}/sort_cards.slang" "$
 foreach(name opaque build card_build resolve card card_map depth list scene geometry abuf)
   list(APPEND _sources "${_old}/tier1_${name}.slang")
 endforeach()
-list(APPEND _sources "${_old}/half16.slang" "${_old}/../common/palladion/msaa.slang" "${_old}/../common/palladion/tile_list.slang" "${_old}/../common/palladion/mirrored.slang")
+list(APPEND _sources "${_old}/half16.slang" "${_old}/../common/palladion/msaa.slang" "${_old}/../common/palladion/tile_list.slang" "${_old}/../common/palladion/mirrored.slang" "${_old}/../common/palladion/light_colour.slang" "${_old}/../common/palladion/looks.slang")
 # Contraction off: a form that reads the raster in this module's place (view3d/raster_outputs.h) gives the same bits.
 set(_exact "${_gen}/view_opaque_resolve.slang" "${_gen}/view_opaque_shade.slang" "${_gen}/view_shade.slang"
            "${_gen}/view_opaque_shade_images.slang" "${_gen}/view_shade_images.slang"
@@ -43,7 +43,7 @@ set(_poison "${_gen}/view_poison.slang")
 set(_poison_shade "${_gen}/view_poison_shade.slang")
 # What the kernels of pld_view3d_fused_shaders include: named, or a build that changes it compiles them only the next time.
 set(_shared "")
-foreach(name palladion/mirrored scene_types shade shading half16 surfaces lit lamps_of arriving lit_through corners images surface_image places painted_points)
+foreach(name palladion/mirrored palladion/light_colour palladion/looks scene_types shade shading half16 surfaces lit lamps_of arriving lit_through corners images surface_image turning places painted_points)
   list(APPEND _shared "${_gen}/${name}.slang")
 endforeach()
 add_custom_command(OUTPUT ${_modules} ${_edges} ${_exact} "${_poison}" "${_poison_shade}"
@@ -53,12 +53,13 @@ add_custom_command(OUTPUT ${_modules} ${_edges} ${_exact} "${_poison}" "${_poiso
           tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang corners.slang images.slang surface_image.slang surfaces.slang find_surfaces.slang find_materials.slang painted_points.slang lit.slang lamps_of.slang arriving.slang lit_through.slang air.slang developed.slang motion.slang moves.slang moved.slang draw_code.slang
           card_cells.slang card_picture.slang moment_cards.slang card_moments.slang flat_walk.slang card_tiles.slang sort_cards.slang ../coverage2d/coverage2d_layer.slang
           ../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h
+          ../../cpp/render/view3d/include/palladion/render/view3d/turning.h
           edge_types.slang edges.slang edges_plane.slang edges_pick.slang edges_name.slang edges_areas.slang edges_store.slang finished.slang
           ../../cpp/render/coverage2d/include/palladion/render/coverage2d/sample_layout.h
           open.slang tile_draw.slang tile_fold.slang tile_draw.metal tile_fold.metal glass_pixel.slang glass_samples.slang shape.slang fragments.slang place_build.slang see_through.slang seen.slang ../regions/distinct.slang ../regions/things.slang poses.slang ../regions/overlay_record.slang ../regions/alike.slang VERBATIM)
 # NO_CONTRACT, as every module whose numbers reach a picture (tools/shaders/CMakeLists.txt says why).
 pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_modules} tail_args.slang copies.slang
-  addresses.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph")
+  addresses.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/common")
 pld_gpu_shader_library(pld_view3d_exact_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_exact})
 # The composite and an output kind in one pass over a view's triangle numbers (shaders/loop, raster_*): the same shading.
 get_directory_property(_views_gen DIRECTORY "${CMAKE_SOURCE_DIR}/shaders/regions" DEFINITION _gen)

@@ -27,7 +27,7 @@ void csView(uint3 t : SV_DispatchThreadID) {
     bool lit = mover || any(p < v.lo) || any(p >= v.hi);
     float light = lit ? 2.0 : 0.0;
     v.ow[p] = float4(0, 0, 0, 1);
-    v.s[p] = float4(light, 0, 0, (v.x >> 30 & 1u) != 0u ? -0.5 * 0.2126 * light : 1.0);  // else the cover, which is not read
+    v.s[p] = float4(light, 0, 0, (v.x >> 30 & 1u) != 0u ? -0.5 * 0.2627 * light : 1.0);  // else the cover, which is not read
     v.edge[p] = edge ? i + 1u : 0u;
     // One past the store, and indices whose address would wrap or leave the allocation.
     static const uint stale[3] = { v.extent.x * v.extent.y + 1u, 0x7fffffffu, 0xffffffffu };

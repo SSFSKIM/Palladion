@@ -25,6 +25,7 @@ struct Drawer {
     EXPECT_TRUE(pl) << why;
   }
   bool wide = false;  // two views by engine.shutter.lookup, and those of a step by engine.lit3d, which shades as theirs do
+  schema::MovingPlaces places = schema::MovingPlaces::resting;
   bool two_moments = false;  // a frame of eight steps that is drawn from two views is described at two, and its overlays at eight
   bool middle = false;       // and with a step in the middle, for one view there
   bool behind = false;       // which has the surfaces behind its nearest ones too, where other nodes draw it
@@ -32,7 +33,7 @@ struct Drawer {
   std::vector<std::uint8_t> operator()(Shutter s, bool two_views = false) {
     std::vector<std::uint8_t> out;
     Frame f;
-    Ask ask{.width = width, .height = height, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views, .wide = wide, .lit = wide};
+    Ask ask{.width = width, .height = height, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views, .wide = wide, .lit = wide, .places = places};
     if (s.deep || s.glass || s.edges || s.beside || s.shapes || s.covered_shape)  // more than a cold view's pools take
       ask.pools = {{"nodes", A(width) * height * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(width) * height}};
     if (two_views && two_moments && s.steps == 8) {
@@ -66,7 +67,7 @@ struct Drawer {
   std::vector<std::uint8_t> of(const std::shared_ptr<const scene::FrameDescription>& frame, U steps, bool two_views, const char* transform) {
     std::vector<std::uint8_t> out;
     Frame f;
-    const Ask ask{.width = kWidth, .height = kHeight, .steps = steps, .two_views = two_views, .wide = wide, .lit = wide, .transform = transform};
+    const Ask ask{.width = kWidth, .height = kHeight, .steps = steps, .two_views = two_views, .wide = wide, .lit = wide, .transform = transform, .places = places};
     [&] {
       ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, frame, meshes, store, ask, f));
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out));
@@ -418,14 +419,15 @@ TEST_P(ShutterGpu, TheEdgeOfASolidThingBeforeGlassHasNoRim) {
   for (Shutter s : {Shutter{.overlay = true, .edges = true}, {.moving_overlay = true, .edges = true}}) {
     const auto two = draw(s, true), like = s.overlay ? [&] { s.only = 2; return draw(s); }() : draw(s);
     std::size_t differ = 0;
+    int most = 0;
     std::set<std::uint8_t> values;
     for (U y = 80; y < 112; ++y)
       for (U x = 0; x < kWidth / 2 * 4; ++x) {
         const std::size_t i = std::size_t(y) * kWidth * 4 + x;
-        differ += std::abs(int(two[i]) - like[i]) > 1;
+        differ += std::abs(int(two[i]) - like[i]) > 1, most = std::max(most, std::abs(int(two[i]) - like[i]));
         values.insert(like[i]);
       }
-    std::printf("[shutter] still edges before a pane: %zu values differ by more than one code, of %zu kinds\n", differ, values.size());
+    std::printf("[shutter] still edges before a pane: %zu values differ by more than one code, by %d at most, of %zu kinds\n", differ, most, values.size());
     EXPECT_EQ(differ, 0u);
     EXPECT_GT(values.size(), 8u);
   }
@@ -590,8 +592,9 @@ TEST_P(ShutterCodesGpu, AreTheSamplesOfThePassesTheyReplace) {
         bytes[on] = tight(bytes[on], bits, width, height);
       }
       ASSERT_EQ(bytes[0].size(), bytes[1].size());
-      // A kernel of its own rounds a last place its own way here and there: on an L4 up to 169 of 345600 samples of 8 bits,
-      // and nine times as many of 10 bits, whose codes are finer and whose chroma is sharpened.
+      // A kernel of its own rounds a last place its own way here and there, and the look makes up to a hundred times as much of
+      // it (its polynomial's terms cancel). On an L4 that is another code in up to 2193 of 345600 samples of 8 bits, in some of
+      // the frames and hardly in the others: where colours are flat many pixels go over together. It is never more than one code.
       std::size_t samples = 0, differ = 0;
       int most = 0;
       for (std::size_t i = 0, size = bits > 8 ? 2 : 1; i + size <= bytes[0].size(); i += size, ++samples) {
@@ -601,7 +604,7 @@ TEST_P(ShutterCodesGpu, AreTheSamplesOfThePassesTheyReplace) {
       }
       if (differ) std::printf("[codes] %zu of %zu samples differ, at most by %d\n", differ, samples, most);
       EXPECT_LE(most, 1);
-      EXPECT_LE(differ, samples / (bits > 8 ? 100 : 1000));
+      EXPECT_LE(differ, samples / 100);
       EXPECT_GT(std::set(bytes[1].begin(), bytes[1].end()).size(), 16u);
     }
   }
@@ -630,7 +633,7 @@ struct Crossing {
   float wide, way;
   enum Ground { Black, White, Grey, Wall } ground;  // the bare background, or a dim wall
 };
-constexpr const char* kLook = "AgX film";
+constexpr const char* kLook = "film 2";
 constexpr double kLamp[3] = {24, 18, 11}, kWall[3] = {.05, .045, .04};
 constexpr double kTop = 100.3, kBottom = 130.6, kMiddle = 320.2;  // px
 std::shared_ptr<const scene::FrameDescription> crossing(const Meshes& meshes, const Crossing& c, U steps) {
@@ -711,7 +714,7 @@ TEST_P(ShutterGpu, ALampThatCrossesIsTheMeanOfItsPlacesPictures) {
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
-  set(draw);
+  set(draw), draw.places = schema::MovingPlaces::full;
   const cf::ToneMap look = cf::tone_map(kLook, cf::kit::Scene::unit_exposure_ev100());
   const U described = draw.two_moments ? 2 : 8;
   for (const auto ground : {Crossing::Black, Crossing::White, Crossing::Grey, Crossing::Wall})
@@ -728,6 +731,33 @@ TEST_P(ShutterGpu, ALampThatCrossesIsTheMeanOfItsPlacesPictures) {
         std::fflush(stdout);
         if (way == 0) EXPECT_LT(ours.most, 1.5);
       }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A spark: a lamp half a pixel wide before nothing. Of the codes that are left most are the views', which have four samples in a pixel and so one or two
+// of the lamp, and the last pixel of its streak, which none of their samples reaches. `resting` is as `full` up
+// to 1 px and as `none` from 2 px on.
+TEST_P(ShutterGpu, ASparkIsAsItsLongExposureHasIt) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  set(draw);
+  const cf::ToneMap look = cf::tone_map(kLook, cf::kit::Scene::unit_exposure_ev100());
+  const U described = draw.two_moments ? 2 : 8;
+  struct Case { float way; double full, resting, none; };  // the bounds, codes
+  constexpr Case kCases[] = {{.5f, 12, 12, 12}, {1, 8.5, 8.5, 24}, {2, 12.5, 24, 24}, {6, 27, 36.5, 36.5}, {20, 14, 19, 19}};
+  for (const auto& [way, full, resting, none] : kCases) {
+    const Crossing c{.5f, way, Crossing::Black};
+    for (const auto places : {schema::MovingPlaces::full, schema::MovingPlaces::resting, schema::MovingPlaces::none}) {
+      draw.places = places;
+      const Off ours = off(draw.of(crossing(meshes, c, described), described, true, kLook), c, true, look);
+      std::printf("[shutter] a spark %4.1f px on, places %s: %5.2f codes off its places' pictures, %5.1f at most, %+5.2f in all\n", double(way),
+                  schema::EnumNameMovingPlaces(places), ours.mean, ours.most, ours.light);
+      std::fflush(stdout);
+      EXPECT_LT(ours.mean, places == schema::MovingPlaces::full ? full : places == schema::MovingPlaces::resting ? resting : none);
+    }
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
