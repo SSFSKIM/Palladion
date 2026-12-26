@@ -14,10 +14,10 @@ import math
 from dataclasses import dataclass, replace
 
 import palladion as P
-from palladion import expr as X
 from palladion.mobject import world
 from palladion.mobject.handle import Mobject
-from palladion.mobject.values import fold
+from palladion.mobject.values import fold, is_expr
+from palladion.three_d.facing import starts
 
 _scene = [None]
 _plain = {n: getattr(Mobject, n) for n in ("at_distance", "rotate")}
@@ -49,7 +49,8 @@ def _about(axis, angle):
 
 
 def _first(value):
-    return float(fold(value))
+    """A number, or what a value that changes begins with."""
+    return float(starts([value])[0]) if is_expr(fold(value)) else float(fold(value))
 
 
 def _shows(h):
@@ -79,7 +80,7 @@ def lay_on(h, ground, motion_blur=None):
 
 
 def stand_on(h, ground, at=None, foot=None, above=None, motion_blur=None):
-    """`at` may be a function of the seconds, for one who walks, and so may `above`. `foot`: the point of the drawing that is
+    """`at` may hold values that change, for one who walks, and so may `above`. `foot`: the point of the drawing that is
     on the ground, its bottom where nothing is said. `above=1.4`: it doesn't stand there but is that high over the place, a
     lamp or a bird, in its own size too."""
     g, (K, hx, hy) = ground._plane, _eye()
@@ -91,19 +92,16 @@ def stand_on(h, ground, at=None, foot=None, above=None, motion_blur=None):
         _plain["at_distance"](h, ahead, motion_blur=motion_blur)
         h._plane = Plane(on=ground)
         return h
-    x, y = map(_first, at(0.0) if callable(at) else at)
-    up = 0.0 if above is None else _first(above(0.0) if callable(above) else above)
+    x, y = map(_first, at)
+    up = 0.0 if above is None else _first(above)
     ahead = g.ahead + y
     k = K / ahead
     here = x * k + hx, (g.height + up) * k + hy
     h.scale(k, about_point=(*foot, 0)).shift((here[0] - foot[0], here[1] - foot[1], 0))
-    if callable(at) or callable(above):
-        xt, yt = at(X.time()) if callable(at) else at
-        ut = above(X.time()) if callable(above) else up
-        _plain["at_distance"](h, g.ahead + yt, motion_blur=motion_blur)
-        h.shift(((xt - x) * k, (ut - up) * k, 0))
-    else:
-        _plain["at_distance"](h, ahead, motion_blur=motion_blur)
+    goes = any(is_expr(fold(v)) for v in (*at, 0.0 if above is None else above))
+    _plain["at_distance"](h, g.ahead + at[1] if goes else ahead, motion_blur=motion_blur)
+    if goes:
+        h.shift(((at[0] - x) * k, (above - up) * k if above is not None else 0, 0))
     h._plane = Plane(on=ground if above is None else None, anchor=here)
     return h
 

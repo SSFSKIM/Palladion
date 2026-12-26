@@ -237,7 +237,7 @@ def town(floor):
         flakes = [P.Circle(size * rng.uniform(.6, 1.3), fill_color="#eef3ff", fill_opacity=.9, stroke_width=0).move_to((rng.uniform(-half, half), y, 0))
                   for y in rng.uniform(0, high, count)]
         falling.append(P.Layer(*flakes).stand_on(floor, at=(0, z), foot=P.ORIGIN, motion_blur=True,
-                                                 above=lambda t, z=z, speed=speed: EYE - .3 * z - X.lift(t) * speed))
+                                                 above=EYE - .3 * z - X.time() * speed))
     return sky, moon, roofs, *falling
 
 
@@ -332,12 +332,12 @@ def build():
     scene.add(halo, foot.stand_on(bench, **here), flame.stand_on(bench, **here), chimney.stand_on(bench, **here), cup)
 
     # A moth that can't leave the lamp.
-    turn = lambda t: 2.6 * X.lift(t) + .8 * X.sin(1.7 * X.lift(t))
+    turn = 2.6 * X.time() + .8 * X.sin(1.7 * X.time())
     beat = .35 + .65 * X.abs(X.sin(26 * X.time()))
     wing = lambda s: P.Ellipse(width=.05, height=.032, fill_color="#ffe9c4", **FLAT).rotate(.5 * s).shift((s * .024, .008, 0)).stretch(beat, 0, about_point=P.ORIGIN)
     moth = P.VGroup(wing(-1), wing(1), P.Ellipse(width=.012, height=.036, fill_color="#8a6038", **FLAT)).set_brightness(1.6)
-    moth.stand_on(floor, at=lambda t: (LAMP[0] + .3 * X.cos(turn(t)), LAMP[2] + .2 * X.sin(turn(t))), foot=P.ORIGIN,
-                  above=lambda t: LAMP[1] + .16 + .1 * X.sin(1.3 * turn(t)))
+    moth.stand_on(floor, at=(LAMP[0] + .3 * X.cos(turn), LAMP[2] + .2 * X.sin(turn)), foot=P.ORIGIN,
+                  above=LAMP[1] + .16 + .1 * X.sin(1.3 * turn))
     scene.add(moth)
 
     # The door post that we come past.

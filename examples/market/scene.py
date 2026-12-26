@@ -73,13 +73,12 @@ def painting(name):
 
 
 def place_of(name):
-    """Where on the square it stands: numbers, or a function of the seconds for one who goes."""
+    """Where on the square it stands, to the right and ahead: numbers, or values that change for one who goes."""
     of = PLACES["layers"][name]
     x, z = [v - EYE_X for v in filled(of["x"])], filled(of["depth"])
     if np.ptp(x) < 1e-3 and np.ptp(z) < 1e-3:
         return x[0], z[0]
-    xt, zt = over_time(x), over_time(z)
-    return lambda t: (x[0], z[0]) if isinstance(t, float) else (xt(t), zt(t))
+    return over_time(x)(X.time()), over_time(z)(X.time())
 
 
 # -- the well ------------------------------------------------------------------------------------------
