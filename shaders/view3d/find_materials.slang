@@ -82,7 +82,8 @@ MaterialPoint pointOf(Surface s, int2 p, uint reads, uint look) {
     const float3 nx = place.normal(t.normal(wx)) * side / size, ny = place.normal(t.normal(wy)) * side / size;
     at.normalX = nx - at.normal * dot(at.normal, nx), at.normalY = ny - at.normal * dot(at.normal, ny);
     const ImageHead head = ((ImageHead*)(g.tables + g.tables[2]))[look];
-    if (const uint rest = asuint(head.scale); rest != 0u) {
+    const uint rest = asuint(head.scale);
+    if (rest != 0u) {
         uint* places = t.vertices + rest;
         const uint3 k = t.at * asuint(head.shift);
         at.own = float3(asfloat(places[k.x]), asfloat(places[k.x + 1u]), asfloat(places[k.x + 2u])) * w.x +
