@@ -328,7 +328,7 @@ def test_however_the_camera_came_there_a_distance_is_the_same(frames):
     move = s.camera.animate.set(look_at=(1, 5, 0))
     s.play(move)
     s.play(s.camera.animate.set(distance=17))
-    s.play(s.camera.animate(rate_func=P.there_and_back).travel(9))
+    s.play(s.camera.animate(run_time=1, rate_func=P.there_and_back).travel(9))
     s.add(dot().at_distance(30))
     s.play(P.Wait(1))
     f, = frames(s, 35)
