@@ -14,14 +14,21 @@ from typing import Iterable, NamedTuple, Sequence
 import numpy as np
 
 from palladion import expr as X
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.light import form as F
 from palladion.mobject.membership import owner_of
 from palladion.mobject.values import fold
 
+from .reads import as_it_begins
+
 #: The most capsules that stand for one drawing on which something lies, and how thin one may be, of the thickest: the largest are what one lies on.
-MOST, THIN = 3, .3
+MOST, THIN = 4, .3
+#: One that comes out of the others by less than this, of how thick what lies there is, adds nothing to them.
+OUT = .3
 #: An edge that something lies on is straight, and at least so long, of the drawing's size.
-EDGE = .2
+EDGE, STRAIGHT = .2, .002
+#: A drawing that bends does so between the ends of a capsule where what moves its middle strays so far from what moves them.
+BENDS = .12
 
 
 class Capsule(NamedTuple):
@@ -83,6 +90,14 @@ def beside(at, angle, long, body: Capsule, side: int, thick=0.0, m=X):
     return out
 
 
+def at_first(value, instead=None):
+    """What a value is as the film begins, `instead` where that isn't known as it is written."""
+    try:
+        return as_it_begins(X.lift(value))
+    except (DiagnosticError, ValueError, TypeError):
+        return instead
+
+
 class Lies(NamedTuple):
     """A capsule of a drawing, in the scene as expressions: its two ends, how far it has turned, how thick it is there; and whether it is seen, of several drawings one."""
 
@@ -94,8 +109,8 @@ class Lies(NamedTuple):
     seen: object
 
 
-def capsules(paths: Iterable) -> list[Lies]:
-    """Those of drawn paths, on figures or not. What goes together is one body: a head with its hair."""
+def capsules(paths: Iterable, thick: float = 0.0) -> list[Lies]:
+    """Those of drawn paths, on figures or not. What goes together is one body: a head with its hair. `thick`: how thick what lies there is, in the scene."""
     from .drawn import One
     from .parts import Carried, ImageMobject, edge_of, half_stroke
     from .sheet import lying
@@ -127,7 +142,7 @@ def capsules(paths: Iterable) -> list[Lies]:
             continue
         key = id(by), sheet, None if joint is None else joint.name, tuple(map(id, seen))
         groups.setdefault(key, (by, sheet, joint, seen, []))[4].append((lines, bool(getattr(h.node, "fill_rule", 0)), _empty(h), half_stroke(h, None)))
-    return [c for g in groups.values() for c in _of_group(*g)]
+    return [c for g in groups.values() for c in _of_group(*g, OUT * thick)]
 
 
 def _empty(h) -> bool:
@@ -141,16 +156,18 @@ def _hull(points: np.ndarray) -> np.ndarray:
     return points[ConvexHull(points).vertices]
 
 
-def _of_group(by, sheet, joint, seen: Sequence, outlines: list) -> list[Lies]:
-    ways = _ways([o[:2] for o in outlines if not o[2]])
+def _of_group(by, sheet, joint, seen: Sequence, outlines: list, fine: float) -> list[Lies]:
+    node = by.node
+    a, b, c, d, x, y = (node.read_world(i) for i in (0, 1, 4, 5, 12, 13))
+    size = X.sqrt(abs(a * d - b * c) + 1e-18)
+    fine = fine / at_first(size, 1.0)
+    ways = _ways([o[:2] for o in outlines if not o[2]], fine, None if sheet is None else lambda p: np.asarray(by._sheet(sheet).way.weights(p), float))
     for lines, _, empty, half in outlines:
         if empty and half > 0:  # a line by itself is as thick as its stroke
             ways += [((*p, half), (*q, half)) for line in lines for p, q in zip(*(lambda k: (line[k[:-1]], line[k[1:]]))(_few(line, half)))][:LINE]
     if not ways:
         return []
-    out, node = [], by.node
-    a, b, c, d, x, y = (node.read_world(i) for i in (0, 1, 4, 5, 12, 13))
-    size = X.sqrt(abs(a * d - b * c) + 1e-18)
+    out = []
     there = _goes(by, sheet, joint, np.array([end[:2] for way in ways for end in way]))
     there = [(a * p + c * q + x, b * p + d * q + y) for p, q in there]
     shows = True
@@ -172,14 +189,15 @@ LINE = 6
 
 
 def _few(line: np.ndarray, off: float) -> list[int]:
-    """The places of a line, straight between which it goes no farther `off`."""
+    """The places of a line, in however many dimensions, straight between which it goes no farther `off`."""
     out, todo = {0, len(line) - 1}, [(0, len(line) - 1)]
     while todo:
         i, j = todo.pop()
         if j - i < 2:
             continue
         way, q = line[j] - line[i], line[i + 1:j] - line[i]
-        far = np.abs(q[:, 0] * way[1] - q[:, 1] * way[0]) / max(float(np.hypot(*way)), 1e-12) if np.hypot(*way) > 1e-9 else np.hypot(*q.T)
+        f = np.clip(q @ way / max(float(way @ way), 1e-300), 0, 1)
+        far = np.linalg.norm(q - f[:, None] * way, axis=1)
         k = int(far.argmax())
         if far[k] > off:
             out.add(i + 1 + k)
@@ -187,8 +205,9 @@ def _few(line: np.ndarray, off: float) -> list[int]:
     return sorted(out)
 
 
-def _ways(outlines: list) -> list[tuple]:
-    """The capsules of a body, each (x, y, radius) at both its ends: the few that fill it, and one under each long straight edge, which these would leave round."""
+def _ways(outlines: list, fine: float = 0.0, weights=None) -> list[tuple]:
+    """The capsules of a body, each (x, y, radius) at both its ends: the few that fill it, and one under each long straight edge, which these would leave round.
+    `fine`: how far one comes out of the others at least; `weights`: by what the places of one that bends go: a capsule is cut where it does."""
     outlines = [(lines, evenodd) for lines, evenodd in outlines if min(np.ptp(np.vstack(lines), 0)) > 1e-6]
     if not outlines:
         return []
@@ -197,15 +216,19 @@ def _ways(outlines: list) -> list[tuple]:
     inside = np.zeros((grid.rows, grid.cols), bool)
     for lines, evenodd in outlines:
         inside |= grid.inside(lines, evenodd)
-    out = [w for w in F.limbs(grid, inside)]
-    least = THIN * max((r for w in out for *_, r in w), default=0.0)
-    out = [w for w in out if max(w[0][2], w[1][2]) >= least][:MOST]
+    all_of = F.limbs(grid, inside)
+    if weights is not None:
+        all_of = [piece for way in all_of for piece in _cut(way, weights)]
+    most, out = max((r for w in all_of for *_, r in w), default=0.0), []
+    for way in sorted(all_of, key=lambda w: -(w[0][2] + w[1][2]) * (math.dist(w[0][:2], w[1][:2]) + w[0][2] + w[1][2])):
+        if len(out) < MOST and max(way[0][2], way[1][2]) >= THIN * most and (not out or _beyond(way, out) > max(fine, .05 * most)):
+            out.append(way)
     size = float(np.ptp(p, 0).max())
     if len(outlines) == 1:
         edges = []
         for line in outlines[0][0]:
-            k = _few(np.vstack([line, line[:1]]), .01 * size)
-            ring = np.vstack([line, line[:1]])[k]
+            ring = np.vstack([line, line[:1]])
+            ring = ring[_few(ring, STRAIGHT * size)]
             turns = np.sign(np.sum(ring[:-1, 0] * ring[1:, 1] - ring[1:, 0] * ring[:-1, 1]))
             for u, v in zip(ring, ring[1:]):
                 way = v - u
@@ -216,17 +239,33 @@ def _ways(outlines: list) -> list[tuple]:
                 r = min(.25 * long, .06 * size)
                 into = np.array([-way[1], way[0]]) * turns * r
                 a, b = u + way * r + into, v - way * r + into
-                if not any(_holds(w, u + .02 * way * long) and _holds(w, v - .02 * way * long) for w in out):
-                    edges.append((long, ((*map(float, a), r), (*map(float, b), r))))
-        out += [w for _, w in sorted(edges, reverse=True)[:4]]
+                edges.append((long, ((*map(float, a), r), (*map(float, b), r))))
+        for _, way in sorted(edges, reverse=True)[:4]:
+            out += [w for w in ([way] if weights is None else _cut(way, weights)) if _beyond(w, out) > max(fine, .05 * most)]
     return out
 
 
-def _holds(way: tuple, p: np.ndarray) -> bool:
-    (ax, ay, ra), (bx, by, rb) = way
-    dx, dy = bx - ax, by - ay
-    f = min(max(((p[0] - ax) * dx + (p[1] - ay) * dy) / max(dx * dx + dy * dy, 1e-18), 0), 1)
-    return math.hypot(p[0] - ax - f * dx, p[1] - ay - f * dy) >= .94 * (ra + f * (rb - ra)) and math.hypot(p[0] - ax - f * dx, p[1] - ay - f * dy) <= 1.06 * (ra + f * (rb - ra))
+def _cut(way: tuple, weights) -> list[tuple]:
+    """A capsule in pieces, each of which goes as its two ends do."""
+    a, b = (np.array(end) for end in way)
+    w = weights((a + np.linspace(0, 1, 17)[:, None] * (b - a))[:, :2])
+    ends = _few(w, BENDS)
+    at = [tuple(map(float, a + k / 16 * (b - a))) for k in ends]
+    return list(zip(at, at[1:]))
+
+
+def _beyond(way: tuple, others: Sequence[tuple]) -> float:
+    """How far a capsule comes out of others."""
+    a, b = (np.array(end) for end in way)
+    q = (a + np.linspace(0, 1, 9)[:, None] * (b - a))[:, None]
+    turn = np.linspace(0, math.tau, 16, endpoint=False)
+    p = (q[..., :2] + q[..., 2:] * np.stack([np.cos(turn), np.sin(turn)], 1)).reshape(-1, 2)
+    off = np.full(len(p), np.inf)
+    for (ax, ay, ra), (bx, by, rb) in others:
+        d = np.array([bx - ax, by - ay])
+        f = np.clip((p - (ax, ay)) @ d / max(float(d @ d), 1e-300), 0, 1)
+        off = np.minimum(off, np.hypot(*(p - (ax, ay) - f[:, None] * d).T) - ra - f * (rb - ra))
+    return float(off.max())
 
 
 def _goes(by, sheet, joint, points: np.ndarray) -> list[tuple]:

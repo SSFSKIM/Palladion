@@ -21,7 +21,6 @@ import numpy as np
 from palladion import expr as X
 from palladion.mobject.copying import SHADOW
 from palladion.mobject.frame import linear_of
-from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.handle import Mobject
 from palladion.mobject.membership import owner_of
 from palladion.mobject.tracker import ValueTracker
@@ -30,6 +29,7 @@ from palladion.timeline.stepped import Stepped
 
 from .bend import TOLERANCE, Marks, bendables, widths_cut
 from .chain import Chain
+from .contact import at_first, capsules
 from .drawn import Drawings
 from .gaze import GAZE
 from .head import Acting
@@ -42,7 +42,7 @@ from .places import is_place
 from .points import Joint, Mark
 from .pose import Controls, Pose
 from .posed import Posed
-from .reads import Pair, as_it_begins, by_itself, now, write
+from .reads import Pair, by_itself, now, write
 from .sees import Sees
 from .sheet import Sheet, in_reach, lying
 from .skeleton import SIDES, Moves, Placed, Reach, Skeleton, _cos, _list, _sin, hanging
@@ -196,10 +196,8 @@ class Rig(Sees):
         self._unsettled = True
         return self
 
-    def _lain_on(self, chain: str, on: tuple | None) -> list:
-        """The capsules of what a chain may lie on, in the scene as the film has them."""
-        from .contact import capsules
-
+    def _lain_on(self, chain: str, on: tuple | None, thick: float = 0.0) -> list:
+        """The capsules of what a chain may lie on, in the scene as the film has them. `thick`: how thick it lies."""
         own, limbs = set(self.skeleton.along(chain)[1:]), self.skeleton.limbs()
 
         def theirs(h) -> bool:
@@ -232,7 +230,7 @@ class Rig(Sees):
             else:
                 paths = what.get_family()
             (mine if what is self or self in _above(what) else others).extend(paths)
-        return capsules([h for h in mine if theirs(h)] + others)
+        return capsules([h for h in mine if theirs(h)] + others, thick)
 
     def _floor(self, ground: bool | float):
         """How high the ground is in the scene as the film begins; None for none."""
@@ -243,10 +241,7 @@ class Rig(Sees):
         except (ValueError, IndexError):
             return None  # it stands on nothing
         low = self.skeleton.rest[ankle][1] - (self._sole or sole_of(self.limbs.leg)).ankle
-        try:
-            return as_it_begins(X.lift(self._stage().out(self.skeleton.rest[ankle][0], low)[1]))
-        except (DiagnosticError, ValueError, TypeError):
-            return None
+        return at_first(self._stage().out(self.skeleton.rest[ankle][0], low)[1])
 
     def _thick(self, chain: str, n: int) -> list[float]:
         """How far to either side of a chain what is drawn on it reaches, at the end of each of its bones."""

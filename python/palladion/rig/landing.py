@@ -21,7 +21,7 @@ from palladion import expr as X
 from palladion.core import Tracker
 from palladion.mobject.values import fold
 
-from .contact import Lies, nearest
+from .contact import Lies, at_first, nearest
 from .loose import Stage, Swung, swing
 from .spring import Spring
 
@@ -37,8 +37,11 @@ FOLD = -.77
 GIVES = .01
 #: In how many seconds the bones of what lies come to go as fast as those beside them: cloth and rope don't rattle.
 EVENS = .08
-#: In how many seconds what comes to lie on something is limp, and what has left it goes by its springs again.
-SOON = .06
+#: In how many seconds what comes to lie on something is limp, and what has left it goes by its springs again: late, for what hangs over a shoulder leaves it for moments, and
+#: springs that came and went with that would throw it about.
+SOON, LATE = .06, .5
+#: A pose that turns a bone so far from how it hangs (radians) has it and what hangs on it: they go as posed, and none of that is limp. A throw is a pose, and what is posed to lie there does.
+ASKS = 1.0
 #: What lies on something and turns no farther than this in a frame (radians, each bone) stands.
 RESTS = 2e-5
 
@@ -107,16 +110,19 @@ def step(bones: Sequence[tuple], how: Spring, hangs: Hangs, linear: tuple, tilt,
     inwards = lambda x, y: ((d_ * x - c_ * y) / det, (a_ * y - b_ * x) / det)  # noqa: E731
     w = 2 * math.pi * how.frequency
     falls = w * w * sum(sizes) / n * m.sqrt(abs(det)) * h * h  # as fast as a bone of it swings
-    slows, soon, evens = math.exp(-2 * how.damping_ratio * w * h), 1 - math.exp(-h / SOON), 1 - math.exp(-h / EVENS)
+    slows, soon, late, evens = math.exp(-2 * how.damping_ratio * w * h), *(1 - math.exp(-h / v) for v in (SOON, LATE, EVENS))
 
     def way(i: int, turn) -> tuple:
         (x, y), co, si = bones[i], m.cos(turn), m.sin(turn)
         return outwards(co * x - si * y, si * x + co * y)
 
     def small(k, *st):
-        swung, held, lies = [st[SWUNG * i:SWUNG * (i + 1)] for i in range(n)], [st[SWUNG * n + LIES * i:SWUNG * n + LIES * (i + 1)] for i in range(n)], limp * st[-1]
+        swung, held, lies = [st[SWUNG * i:SWUNG * (i + 1)] for i in range(n)], [st[SWUNG * n + LIES * i:SWUNG * n + LIES * (i + 1)] for i in range(n)], []
         between = lambda p, s=(k + 1) / many: p[0] + s * (p[1] - p[0])  # noqa: E731
-        root = tuple(map(between, hangs.root))
+        root, asked = tuple(map(between, hangs.root)), 0.0
+        for turn in hangs.lies:
+            asked = m.maximum(asked, m.minimum(abs(between(turn)) / ASKS, 1.0))
+            lies.append(limp * st[-1] * (1 - asked))
         # As it swings by itself, and as it falls, each place of it from where it was.
         carrier, places, free, ways = between(hangs.carrier), [root], [], []
         x, y = (between(p, k / many) for p in hangs.root)
@@ -129,7 +135,7 @@ def step(bones: Sequence[tuple], how: Spring, hangs: Hangs, linear: tuple, tilt,
             v, was, then = way(i, it.turn), way(i, t), way(i, t + slows * (speed + evens * (beside_it[i] - speed)) * h)
             x, y, gx, gy = x + was[0], y + was[1], gx + (then[0] - was[0]) / h, gy + (then[1] - was[1]) / h
             swings = places[-1][0] + v[0], places[-1][1] + v[1]
-            places.append((swings[0] + lies * (x + gx * h - swings[0]), swings[1] + lies * (y + gy * h - falls - swings[1])))
+            places.append((swings[0] + lies[i] * (x + gx * h - swings[0]), swings[1] + lies[i] * (y + gy * h - falls - swings[1])))
             free.append(it), ways.append(was)
             carrier = it.turn
         long = [_far((0.0, 0.0), way(i, it.turn), m) for i, it in enumerate(free)]
@@ -205,13 +211,13 @@ def step(bones: Sequence[tuple], how: Spring, hangs: Hangs, linear: tuple, tilt,
                 k = m.where(short > GIVES * two, GIVES * two, 0.0) * m.where(x * (by - ay) - y * (bx - ax) > -1e-6 * two, 1.0, -1.0)
                 p[i] = bx - k * y, by + k * x
                 # And folds back on itself so far and no farther.
-                k = more[-1] * .5 * m.maximum(m.sqrt(one * one + two * two + 2 * FOLD * one * two) - g, 0.0)
+                k = more[i - n] * .5 * m.maximum(m.sqrt(one * one + two * two + 2 * FOLD * one * two) - g, 0.0)
                 p[i + 1] = cx + k * x, cy + k * y
                 if i > 1:
                     p[i - 1] = ax - k * x, ay - k * y
             return (*(v for at in p[1:] for v in at), *press, *drag, *q[4 * n:])
 
-        got = m.loop(OFTEN, (*(v for q in places[1:] for v in q), *(0.0,) * (2 * n), *root, *long, *holds, *meets, *capsules, lies), once)
+        got = m.loop(OFTEN, (*(v for q in places[1:] for v in q), *(0.0,) * (2 * n), *root, *long, *holds, *meets, *capsules, *lies), once)
         p = [root, *zip(got[:2 * n:2], got[1:2 * n:2])]
         out, kept, on_something, rounds = [], [], 0.0, 0.0
         for i in range(n):
@@ -223,7 +229,7 @@ def step(bones: Sequence[tuple], how: Spring, hangs: Hangs, linear: tuple, tilt,
                 return m.arctan2(fx * gy - fy * gx, fx * gx + fy * gy)
 
             by_itself, by_all = turned(places), turned(p)
-            speed = it.speed + lies * (by_itself / h - it.speed) + (by_all - by_itself) / h
+            speed = it.speed + lies[i] * (by_itself / h - it.speed) + (by_all - by_itself) / h
             to = it.to + rounds  # the same way, told by as many whole turns as the bone before it
             rounds = -math.tau * m.floor((t + by_all - to) / math.tau + .5)
             out += [t + by_all + rounds, speed, to, *it.was, *it.went]
@@ -231,8 +237,9 @@ def step(bones: Sequence[tuple], how: Spring, hangs: Hangs, linear: tuple, tilt,
             slid = abs(drag) >= rub * press * (1 - 1e-9)
             hx, hy = (m.where(slid, a + along * (b - a), v) for v, a, b in zip((hx, hy), p[i], p[i + 1]))
             kept += [which + bits * now_off, co * (hx - x) + si * (hy - y), co * (hy - y) - si * (hx - x), along]
-            on_something = m.where(press > 0, 1.0, on_something)
-        return (*out, *kept, st[-1] + soon * (on_something - st[-1]))
+            if i or n == 1:  # its first bone always lies on what it hangs from
+                on_something = m.where(press > 0, 1.0, on_something)
+        return (*out, *kept, m.where(on_something > 0, st[-1] + soon * (1 - st[-1]), st[-1] * (1 - late)))
 
     after = m.loop(many, tuple(state), small)
     # What stirs no more stands: a still frame is then one frame, kept. How far it is held goes on, so that nothing creeps by being let stand.
@@ -269,7 +276,7 @@ class Hung(NamedTuple):
     thick: list
 
 
-def writes(chain: Hung, how: Spring, stage: Stage, linear: tuple, ons: Callable[[], list], floor: Callable[[], object], lands: Lands) -> Callable[[float], list]:
+def writes(chain: Hung, how: Spring, stage: Stage, linear: tuple, ons: Callable[[float], list], floor: Callable[[], object], lands: Lands) -> Callable[[float], list]:
     """The steps of a chain that lands, for a `Stepped`; `ons`, `floor`: the capsules it may lie on and how high the ground is, None for none, when the film is written."""
     n = len(chain.bones)
 
@@ -295,12 +302,12 @@ def writes(chain: Hung, how: Spring, stage: Stage, linear: tuple, ons: Callable[
         before = was([*root, chain.carrier, *chain.lies])
         hangs = Hangs(tuple(zip(before[:2], root)), (before[2], chain.carrier), list(zip(before[3:], chain.lies)))
         its = [v if lands.thick is None else lands.thick for v in chain.thick]
-        lying = [(c, [OVER * v * size for v in its]) for c in ons()]
+        lying = [(c, [OVER * v * size for v in its]) for c in ons(OVER * min(its) * at_first(size, 1.0))]
         if (y := floor()) is not None:
             deep = 40.0 * sum(math.hypot(*b) for b in chain.bones)
             lying.append((Lies((-1e3 * deep, y - deep), (1e3 * deep, y - deep), 0.0, deep, deep, True), [v * size for v in its]))
-        at_first = _at_first(chain, stage, linear)
-        on = [On((*was([*c.a, *c.b]), was([c.turn])[0]), (*c.a, *c.b, c.turn), (c.ra, c.rb), _as_drawn(at_first, c, thick), seen=c.seen) for c, thick in lying]
+        joints = _drawn(chain, stage, linear)
+        on = [On((*was([*c.a, *c.b]), was([c.turn])[0]), (*c.a, *c.b, c.turn), (c.ra, c.rb), _as_drawn(joints, c, thick), seen=c.seen) for c, thick in lying]
         state, back = [], []
         for i, (at, went, swung) in enumerate(chain.nodes):
             last = Tracker()
@@ -330,37 +337,27 @@ def writes(chain: Hung, how: Spring, stage: Stage, linear: tuple, ons: Callable[
     return all_of
 
 
-def _at_first(chain: Hung, stage: Stage, linear: tuple) -> list | None:
+def _drawn(chain: Hung, stage: Stage, linear: tuple) -> list | None:
     """Where the chain's joints are in the scene as the film begins; None where that isn't known when it is written."""
-    from .reads import as_it_begins
-
-    try:
-        x, y = (as_it_begins(v) for v in stage.out(*chain.root))
-        a, b, c, d = (as_it_begins(v) for v in linear)
-        out = [(x, y)]
-        for (bx, by), (_, _, swung) in zip(chain.bones, chain.nodes):
-            t = as_it_begins(X.lift(swung.base("value")[0]))
-            p, q = math.cos(t) * bx - math.sin(t) * by, math.sin(t) * bx + math.cos(t) * by
-            x, y = x + a * p + c * q, y + b * p + d * q
-            out.append((x, y))
-        return out
-    except Exception:  # what it goes by has no number yet
+    x, y, a, b, c, d = (at_first(v) for v in (*stage.out(*chain.root), *linear))
+    turns, out = [at_first(swung.base("value")[0]) for _, _, swung in chain.nodes], [(x, y)]
+    if None in (x, y, a, b, c, d, *turns):
         return None
+    for (bx, by), t in zip(chain.bones, turns):
+        p, q = math.cos(t) * bx - math.sin(t) * by, math.sin(t) * bx + math.cos(t) * by
+        x, y = x + a * p + c * q, y + b * p + d * q
+        out.append((x, y))
+    return out
 
 
 def _as_drawn(joints: list | None, c: Lies, thick: Sequence) -> list:
     """How far from a capsule each bone lies: as it was drawn where that was a little nearer, or it would start up as the film begins."""
-    from .reads import as_it_begins
-
-    if joints is None:
-        return list(thick)
-    try:
-        on, r = [as_it_begins(X.lift(v)) for v in (*c.a, *c.b)], [as_it_begins(X.lift(v)) for v in (c.ra, c.rb)]
-        wide = [as_it_begins(X.lift(v)) for v in thick]
-    except Exception:
+    *on, ra, rb = (at_first(v) for v in (*c.a, *c.b, c.ra, c.rb))
+    wide = [at_first(v) for v in thick]
+    if joints is None or None in (*on, ra, rb, *wide):
         return list(thick)
     out = []
     for a, b, t, own in zip(joints, joints[1:], wide, thick):
-        deep, _, up, _ = _deep(a, b, on, r, t, np)
-        out.append(own - deep * (1 + 1e-9) - 1e-9 if 0 < deep < DRAWN * (t + max(r)) and up >= STEEP else own)
+        deep, _, up, _ = _deep(a, b, on, (ra, rb), t, np)
+        out.append(own - deep * (1 + 1e-9) - 1e-9 if 0 < deep < DRAWN * (t + max(ra, rb)) and up >= STEEP else own)
     return out
