@@ -191,8 +191,8 @@ SurfaceCamera camerasPlaces() {
     return v;
 }
 // A mirror's own, which shows what it meets as sharp as that is: every pixel of one sends rays for itself.
-static const float kAlone = .012;
-bool alone(float width) { return g.frame->own != 0u && width < kAlone; }
+static const float kSmoothest = .012;
+bool alone(float width) { return g.frame->own != 0u && width < kSmoothest; }
 uint rayAt(uint2 p) { return (p.y * places().x + p.x) * g.frame->first; }
 
 // What a matte surface of `s`'s colour gets from all round, where `round` says what arrives.
