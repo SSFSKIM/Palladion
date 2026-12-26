@@ -78,6 +78,31 @@ def _round(line: np.ndarray, whose: np.ndarray, p: np.ndarray) -> np.ndarray:
     return np.bincount(whose, np.arctan2(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0], (a * b).sum(1))) / (2 * np.pi)
 
 
+def _seen(line: np.ndarray) -> np.ndarray:
+    """Which of a level's lines, with the inside to their left, are seen from somewhere outside at that level."""
+    mid, way = line.mean(1), _unit(line[:, 1] - line[:, 0])
+    out = np.stack([way[:, 1], -way[:, 0]], 1)
+    a, d = line[:, 0], line[:, 1] - line[:, 0]
+    seen = np.zeros(len(line), bool)
+    for turn in np.radians((0, 25, -25, 50, -50)):
+        c, s = np.cos(turn), np.sin(turn)
+        go = out @ np.array([[c, s], [-s, c]])
+        to = a[None] - (mid + 1e-4 * out)[:, None]
+        det = go[:, None, 0] * d[None, :, 1] - go[:, None, 1] * d[None, :, 0]
+        det = np.where(np.abs(det) < 1e-12, 1e-12, det)
+        t = (to[..., 0] * d[None, :, 1] - to[..., 1] * d[None, :, 0]) / det
+        u = (to[..., 0] * go[:, None, 1] - to[..., 1] * go[:, None, 0]) / det
+        seen |= ~((t > 0) & (u >= 0) & (u <= 1)).any(1)
+    return seen
+
+
+def _about(line: np.ndarray) -> float:
+    """The area that a string about a level's lines would have."""
+    from scipy.spatial import ConvexHull
+
+    return float(ConvexHull(line.reshape(-1, 2)).volume)
+
+
 def skirt(P: np.ndarray, F: np.ndarray, legs: tuple[np.ndarray, np.ndarray], neck: float, step: float = .006) -> Skirt | None:
     """What of a skin goes round both legs at once: `legs` are each a hip, a knee and an ankle at rest. None where each leg is by itself."""
     hip, ankle = min(legs[0][0, 2], legs[1][0, 2]), max(legs[0][2, 2], legs[1][2, 2])
@@ -106,7 +131,18 @@ def skirt(P: np.ndarray, F: np.ndarray, legs: tuple[np.ndarray, np.ndarray], nec
     hem = levels[gaps[-1] + 1] if len(gaps) else levels[0]
     if hip - hem < .18 * (hip - ankle):  # where trousers part
         return None
-    over = levels[(levels >= hip - .02) & (levels >= hem)]
+    # Towards its hem a skirt that has a thickness is two walls, joined where it is slit, and none of them goes round the legs. It is what is seen from outside there,
+    # down to where only shoes are left.
+    whole = _about(lines[hem])
+    for z in np.arange(hem - step, min(P[:, 2].min(), ankle) + step, -step):
+        hit, line, _ = _level(P, F, of, z)
+        if len(hit) < 3 or _about(line) < .6 * whole:
+            break
+        seen = _seen(line)
+        label[hit] = 0
+        np.add.at(label, (hit, np.where(seen, 0, 1)), 1)
+        hem, lines[z] = z, line[seen]
+    over = levels[levels >= max(hip - .02, hem)]
     waist = float(over[np.argmin([girth[z] for z in over])])
     middle = P[F].mean(1)
     kind = np.where(label.any(1), label.argmax(1), -1)
@@ -126,6 +162,12 @@ def skirt(P: np.ndarray, F: np.ndarray, legs: tuple[np.ndarray, np.ndarray], nec
         np.add.at(votes, (a[ask], kind[b[ask]]), 1)
         got = votes.any(1)
         kind[got] = votes[got].argmax(1)
+    for _ in range(4):  # and what stands alone among others goes with them
+        votes = np.zeros((len(F), 3))
+        ask = (kind[b] >= 0) & within[a]
+        np.add.at(votes, (a[ask], kind[b[ask]]), 1)
+        most = votes.argmax(1)
+        kind = np.where(votes.max(1) >= 2, most, kind)
     normal = _unit(np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]]))
     lid = within & (middle[:, 2] < hem + .03) & (normal[:, 2] < -.75) & (kind != 2)
     cloth = within & (kind == 0) & ~lid
@@ -137,6 +179,12 @@ def skirt(P: np.ndarray, F: np.ndarray, legs: tuple[np.ndarray, np.ndarray], nec
     whole = pieces(F, of, apart)
     big = np.bincount(whole[cloth], np.linalg.norm(np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]]), axis=1)[cloth]).argmax()
     cloth &= whole == big
+    # Small places left out in the midst of it are of it.
+    apart = np.zeros(len(E), bool)
+    apart[of[cloth].reshape(-1)] = True
+    left = pieces(F, of, apart)
+    size = np.bincount(left, np.linalg.norm(np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]]), axis=1) / 2)
+    cloth |= (size[left] < .003) & within & (middle[:, 2] > hem + 2 * step)
     return Skirt(cloth, within & (lid | (kind == 1)), float(hem), waist, {z: q for z, q in lines.items() if hem <= z <= waist + .1})
 
 
@@ -445,6 +493,8 @@ def dressed(plain, name: str, says: dict, spaced, meshes) -> Worn:
         inside, outside = np.zeros(len(E), bool), np.zeros(len(E), bool)
         inside[of_[cut]], outside[of_[~cut & ~gone]] = True, True
         waist, rest = E[inside & outside], F[~cut & ~gone]
+        if part is None:
+            waist = waist[P[waist][..., 2].mean(1) > found.waist - .03]
         keep, guide = cut_out(s, ~cut & ~gone), (mesh, cut_out(s, cut), 0)
     spacing, draft = spaced(_area(P, F[cut]))
     meets, holds = [], []
