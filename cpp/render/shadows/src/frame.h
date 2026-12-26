@@ -37,10 +37,12 @@ struct Frame {
   std::uint32_t sheer;  // whether anything translucent casts: 1; and 2 more where some of it moves in the shutter
   std::uint32_t reach, insides;  // bytes from here to put_reach's words, and to put_insides'; 0: none
   std::uint32_t answers;  // bytes from here to put_answers' words, or 0
+  float open;             // how open the filter's window is where a surface no longer asks for itself
+  std::uint32_t pad[3];
   CastLamp lamp[kMoments][kNodeLamps];
   CastPoint point[2][kPoints];
 };
-static_assert(sizeof(Frame) == 64 + 80 + 64 * 24 + 32 * 512);
+static_assert(sizeof(Frame) == 64 + 96 + 64 * 24 + 32 * 512);
 
 /// A lamp as it stands at a shutter step.
 CastLamp cast_lamp(const scene::Lamp&, std::size_t step);

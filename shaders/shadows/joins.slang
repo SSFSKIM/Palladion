@@ -27,34 +27,45 @@ struct JoinPush {
 // 12 bits; and over 15 whether it is lit.
 static const uint kCountAt = 12u, kLitAt = 15u;
 
-uint joinOf(uint* chunks, Surface s, int2 p) {
+// What a tile's pixels ask of the places about them, each looked up once: the first surface of 6 by 6 places.
+static const int kRing = 6;
+groupshared float3 groupAt[kRing * kRing], groupFlat[kRing * kRing];
+groupshared uint groupDraw[kRing * kRing], groupMany[kRing * kRing], groupMore[kRing * kRing];
+
+float3 pointOf(SurfaceCamera c, float2 px, float depth) { return c.origin + sight(c, px) * depth + (c.perspective == 0.0 ? c.across * px.x + c.down * px.y : 0.0); }
+void put(uint* chunks, int2 q, uint i) {
+    groupMany[i] = 0u;
+    const SurfaceCamera d = gJoin.frame->coarse;
+    if (any(q < 0) || any(q >= int2(d.width, d.height))) return;
+    const uint2 key = gJoin.coarseK.Load(int3(q, 0));
+    const uint many = key.y >> 28;
+    if (many == 0u) return;
+    const Surface o = unpackSurface(key, gJoin.coarseS.Load(int3(q, 0)), 0u);
+    groupAt[i] = pointOf(d, float2(q) + o.place, o.depth), groupFlat[i] = o.flat, groupDraw[i] = drawIn(chunks, o.triangle), groupMany[i] = many;
+    groupMore[i] = many > 1u ? gJoin.coarseMore.Load(int3(q, 0)) : 0u;
+}
+uint joinOf(uint* chunks, Surface s, int2 p, int2 ring) {
     if (!s.lit) return 0u;
-    const SurfaceCamera c = gJoin.frame->camera, d = gJoin.frame->coarse;
-    const float2 px = float2(p) + s.place;
-    const float3 way = sight(c, px), at = c.origin + way * s.depth + (c.perspective == 0.0 ? c.across * px.x + c.down * px.y : 0.0);
+    const SurfaceCamera c = gJoin.frame->camera;
+    const float3 at = pointOf(c, float2(p) + s.place, s.depth);
     const float near = 1.5 * c.pixel * (c.perspective != 0.0 ? s.depth : 1.0);
-    const uint bits = chunks[0] & 31u, chunk = (s.triangle - 1u) >> bits;
+    // Things lie on others by less than a pixel, and one's light says nothing of the other's.
+    const uint draw = drawIn(chunks, s.triangle);
     const int2 corner = (p - 1) >> 1;
-    uint word = 1u << kLitAt, draw = ~0u;
+    uint word = 1u << kLitAt;
     [ForceUnroll] for (uint k = 0; k < 4; ++k) {
-        const int2 q = corner + int2(k & 1u, k >> 1);
-        if (any(q < 0) || any(q >= int2(d.width, d.height))) continue;
-        uint2 key = gJoin.coarseK.Load(int3(q, 0)), it = gJoin.coarseS.Load(int3(q, 0));
-        const uint many = key.y >> 28, more = many > 1u ? gJoin.coarseMore.Load(int3(q, 0)) : 0u;
-        for (uint j = 0; j < many; ++j) {
-            if (j != 0u) {
-                const uint4 r = gJoin.coarseOthers[more + j - 1u];
-                key = r.xy, it = r.zw;
-            }
-            // Things lie on others by less than a pixel, and one's light says nothing of the other's.
-            if ((it.y - 1u) >> bits != chunk) {
-                if (draw == ~0u) draw = drawIn(chunks, s.triangle);
-                if (drawIn(chunks, it.y) != draw) continue;
-            }
-            const Surface o = unpackSurface(key, it, 0u);
-            const float2 there = float2(q) + o.place;
-            const float3 other = d.origin + sight(d, there) * o.depth + (d.perspective == 0.0 ? d.across * there.x + d.down * there.y : 0.0);
-            if (abs(dot(other - at, s.flat)) >= near || dot(o.flat, s.flat) <= .9) continue;
+        const int2 q = corner + int2(k & 1u, k >> 1), r = q - ring;
+        const uint i = uint(r.y * kRing + r.x), many = groupMany[i];
+        if (many == 0u) continue;
+        if (groupDraw[i] == draw && abs(dot(groupAt[i] - at, s.flat)) < near && dot(groupFlat[i], s.flat) > .9) {
+            word |= 1u << 3u * k;
+            continue;
+        }
+        for (uint j = 1; j < many; ++j) {
+            const uint4 other = gJoin.coarseOthers[groupMore[i] + j - 1u];
+            if (drawIn(chunks, other.w) != draw) continue;
+            const Surface o = unpackSurface(other.xy, other.zw, 0u);
+            if (abs(dot(pointOf(gJoin.frame->coarse, float2(q) + o.place, o.depth) - at, s.flat)) >= near || dot(o.flat, s.flat) <= .9) continue;
             word |= (j + 1u) << 3u * k;
             break;
         }
@@ -63,21 +74,24 @@ uint joinOf(uint* chunks, Surface s, int2 p) {
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csJoin(uint3 id : SV_DispatchThreadID) {
+void csJoin(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     const SurfaceCamera c = gJoin.frame->camera;
-    if (any(id.xy >= uint2(c.width, c.height))) return;
     uint* chunks = (uint*)(gJoin.frame + 1);
+    const int2 ring = int2(group.xy) * 4 - 1;
+    if (lane < uint(kRing * kRing)) put(chunks, ring + int2(lane % uint(kRing), lane / uint(kRing)), lane);
+    GroupMemoryBarrierWithGroupSync();
+    if (any(id.xy >= uint2(c.width, c.height))) return;
     const int2 p = int2(id.xy);
     const uint2 key = gJoin.k.Load(int3(p, 0));
     const uint count = key.y >> 28;
     uint first = 0u;
-    if (count != 0u) first = joinOf(chunks, unpackSurface(key, gJoin.s.Load(int3(p, 0)), kFirstSurface), p) | count << kCountAt;
+    if (count != 0u) first = joinOf(chunks, unpackSurface(key, gJoin.s.Load(int3(p, 0)), kFirstSurface), p, ring) | count << kCountAt;
     gJoin.joins.Store(p, first);
     if (count < 2u) return;
     const uint more = gJoin.more.Load(int3(p, 0));
     for (uint k = 0; k + 1u < count; ++k) {
         if (more + k >= gJoin.room) break;
         const uint4 r = gJoin.others[more + k];
-        gJoin.rest[more + k] = joinOf(chunks, unpackSurface(r.xy, r.zw, more + k), p);
+        gJoin.rest[more + k] = joinOf(chunks, unpackSurface(r.xy, r.zw, more + k), p, ring);
     }
 }

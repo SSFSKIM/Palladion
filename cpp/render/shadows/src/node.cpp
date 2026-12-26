@@ -257,6 +257,10 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U cop
   f.rays = opacity < .5f ? std::min(rays.shared, 2u) : rays.shared;
   f.own = std::clamp(U(std::ceil(float(rays.own) * opacity)), 4u, rays.own);
   put_points(f);
+  // What is read between places at half the size has to be what is there: a filter as wide as an edge makes them agree on what is
+  // at none of them. So there all but the widest edges are asked for by each place alone.
+  static const char* open = std::getenv("PLD_COARSER_OPEN");  // the trial's
+  f.open = by == 1 ? .5f : open ? std::strtof(open, nullptr) : .95f;
   f.solid = scenes == 2 || (scenes && !some_glass(n)), f.sheer = some_glass(n);
   put_glass(regions::FrameContext::from(c.frame).producers.rays.get(), f);
   f.room = U(c.sizes.output_bytes[0][kRest] / 4);

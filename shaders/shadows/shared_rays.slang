@@ -616,7 +616,7 @@ float3 weightAt(Reach r, int a) {
 // such surface, and the eight about it have other ones, so that where their window is half open they tell more than
 // sixteen of its own, and light that falls through a slit is even along its beam. (At a quarter an edge seen flat flickers as
 // the camera goes.) And where fewer of those that the window has room for are on its surface than the second.
-static const float kOpen = .5, kFull = .6;
+static const float kFull = .6;  // the first is ShadowFrame::open
 static const uint kFirstOwn = 4u;  // of a surface's own
 static const uint kCalm = 16u;     // rays that all agree are enough to ask no more
 
@@ -660,7 +660,7 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
             part[axis] = all / 8.0;
             cover *= part[axis];
         }
-        bool3 asks = (room < kOpen || cover < kFull * room) && width > 0.0;
+        bool3 asks = (room < g.frame->open || cover < kFull * room) && width > 0.0;
         if (g.frame->reach != 0u) {
             const uint mine = lightsOf(g.frame, surfaceIn(x, p, k).triangle);
             asks = asks && bool3((mine & 1u) != 0u, (mine & 2u) != 0u, (mine & 4u) != 0u);

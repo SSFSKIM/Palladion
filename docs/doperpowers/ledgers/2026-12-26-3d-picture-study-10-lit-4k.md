@@ -94,9 +94,26 @@ The lamps' shares alone, one step a frame, palladion-l4, the middle of 40 frames
 - **The read costs too much:** 1.2 to 1.7 ms for each node of three lamps, for it looks for the places anew each time. Which places answer for a surface has no lamp in it. So it is found once a view (`joins.slang`, 12 bits a surface), and each node only reads and mixes four words. Built (bb414ff15d), times still to come.
 - What was at half the size for the lamps can serve the sky by the same words.
 
-## 4. Next
+## 4. Blur: the look-up along the motion is a quarter of it
+
+The same frames as section 1, two views to a frame (the 51st's head), 1080p / 4K, ms:
+
+| | down_landscape | before_play | saddle | reading_room | container_port | mean |
+|---|---:|---:|---:|---:|---:|---:|
+| **All of blur** | .71/2.63 | 1.46/4.57 | 1.16/4.50 | 2.13/10.28 | .70/2.90 | 1.23/4.98 |
+| The look-up itself (`shutter.picture`) | .17/.76 | .24/.98 | .28/1.10 | .23/1.91 | .27/1.20 | .24/1.19 |
+| Things that change their shape, drawn once more for their motion, up to three times | .19/.58 | .82/2.31 | .41/1.79 | 1.32/4.35 | .08/.44 | .56/1.90 |
+| Each pixel's motion (`shutter.moved`) | .25/1.02 | .24/.95 | .23/.89 | .32/.98 | .20/.87 | .25/.94 |
+| Looking for what neither view shows | .03/.07 | .06/.12 | .02/.05 | .02/2.00 | .07/.16 | .04/.48 |
+| The rest | .08/.20 | .09/.22 | .22/.68 | .24/1.03 | .09/.24 | .14/.47 |
+
+- **Coarser steps along the motion can save no more than a part of 1.2 ms** of a 47.5 ms frame. That isn't where 4K's blur goes.
+- More than half is finding the motion, not using it, and most of that is a second to fourth drawing of the same shapes. A motion is known at half the size wherever one thing is seen: it is the smoothest of all that a pixel has. So the same joins as the lamps' (section 3) would do for it, or the triangle that the surfaces already name.
+- The head with one view a frame does without the second view's part. What it leaves is to be measured there.
+
+## 5. Next
 
 1. The times and pictures with the joins; what still swings; the limit between .06 and .25.
 2. Whole films at 1080p and 4K by pass on the 52nd's joined head, all eight, with the head's one lookup of materials (`c12/n6-light-at-place`), packages built from the same tree.
-3. Blur at 4K (4.8 ms), which nobody has: coarser along the motion only and never across it, or it softens the edges that the eye follows; the step told by the motion itself, smoothly, as C4's bound for moving places is (`c4/look-order` e7b3b70553). The bound first, on the present node; the build on the one-view head that replaces it.
+3. **The whole of a pixel's shading by the same rule**, and not the lamps alone: materials, lamps, sky and shading are 34.5 of the 47.5 ms. A place at half the size gets all of them, as a 1080p frame does; the finished light of the four about a pixel decides, in the codes that the eye sees, whether what lies between them will do; the rest is shaded at 4K. First how much of finished 4K pictures is known that way.
 4. Then what is left of authors' materials at 4K: which textures and patterns have any detail there.
