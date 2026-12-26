@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import math
+import os
+import subprocess
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -14,6 +17,7 @@ from palladion.core.lighting import _Start
 from palladion.core.meshes import divided
 from palladion.core.tables import Copies
 from palladion.expr import Op
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import bending
 
 X = P.expr
@@ -341,6 +345,13 @@ def test_what_is_wrong_is_said() -> None:
         town.bent_by(None, stiff=town[0])
     with pytest.raises(TypeError, match="is a drawing"):
         P.Square().bent_by(wave)
+    from palladion.core.fields import Axis, FieldColumn, SampledField
+
+    ground = SampledField(Axis(3, 0, 1), Axis(3, 0, 1))
+    height = FieldColumn(ground, ground.constant("height", np.zeros((3, 3))).name)
+    with pytest.raises(DiagnosticError, match="BEND_UNSUPPORTED.*SampledTable"):
+        town.bent_by(lambda x, y, z: (x, y, z + height.at(x, y)))
+    town.bent_by(lambda x, y, z: (x, y, z * height.at(1, 1)))  # one number for all of it
 
 
 def test_a_copy_has_a_bending_of_its_own(monkeypatch) -> None:
@@ -404,3 +415,17 @@ def test_a_bent_crowd_is_looked_at_all_at_once(monkeypatch):
     asked[0] = 0
     assert scene(256).to_wire() == wire
     assert asked[0] > 10 * steps[1]
+
+
+def test_copies_ride_on_a_curve_of_numbers(tmp_path) -> None:
+    exe = Path(os.environ.get("PALLADION_PLD_IR") or Path(__file__).parents[4] / "build/release/cpp/ir/pld-ir")
+    if not exe.is_file():
+        pytest.skip("no pld-ir (build the release preset, or set PALLADION_PLD_IR)")
+    heights = X.SampledTable(-3, 3, [float(v) for v in np.sin(np.linspace(-3, 3, 60))])
+    s, v = P.Scene(), P.ValueTracker(0)
+    crowd = P.Copies(P.Cone(.1, .4), P.Rows(place=[(k * .5 - 2, 0, 0) for k in range(9)]))
+    s.add(P.Group(crowd).bent_by(lambda x, y, z: (x, y, z + v.value * X.sampled(heights, x))))
+    s.play(v.animate.set_value(1))
+    (tmp_path / "scene.wire").write_bytes(s.to_wire())
+    said = subprocess.run([str(exe), "build", str(tmp_path / "scene.wire"), "-o", str(tmp_path / "scene.pldn")], capture_output=True, text=True)
+    assert said.returncode == 0, said.stdout + said.stderr

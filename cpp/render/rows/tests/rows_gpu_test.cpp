@@ -5,6 +5,7 @@
 #include <cmath>
 #include <random>
 
+#include "palladion/eval/resources.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/graph/graph.h"
 #include "palladion/graph/instance.h"
