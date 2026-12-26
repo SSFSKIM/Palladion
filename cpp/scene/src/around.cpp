@@ -6,6 +6,7 @@
 #include <numbers>
 #include <utility>
 
+#include "palladion/scene/hashes.h"
 #include "readers.h"
 
 namespace palladion::scene::detail {
