@@ -46,21 +46,27 @@ struct Push {
 static_assert(sizeof(Push) == shaders::push::clear::g::size && sizeof(Push) <= gpu::kPushBytes);
 
 // The passes, in order.
-enum class Does : U { Addresses, Clear, Bodies, Seen, Softer, Fill, First, Again, Follow, Groups, Missed, Join, Report };
+enum class Does : U { Addresses, Clear, Bodies, Seen, Softer, Fill, First, Again, Follow, Groups, Missed, Join, Exact, ExactJoin, Report };
 struct Step {
   Does does;
   U pass = 0;  // clear.slang's
 };
-std::vector<Step> steps_of(bool dull) {
+std::vector<Step> steps_of(bool dull, U exact) {
   std::vector<Step> out{{Does::Addresses}, {Does::Clear}, {Does::Bodies}, {Does::Seen}, {Does::Fill}, {Does::First, 0}};
+  if (exact) {
+    for (U k = 0; k < exact; ++k) out.push_back({Does::Exact, k});
+    out.push_back({Does::Again, 1});  // for the other surfaces' count, which the judge asks for
+    out.push_back({Does::Groups, 2}), out.push_back({Does::ExactJoin, exact}), out.push_back({Does::Report});
+    return out;
+  }
   if (dull)
     for (U k = 1; k < kLevels; ++k) out.push_back({Does::Softer, k});
   for (const Step s : {Step{Does::Groups, 0}, Step{Does::Follow, 0}, Step{Does::Again, 1}, Step{Does::Groups, 1}, Step{Does::Follow, 1}, Step{Does::Groups, 2}, Step{Does::Missed, 2}, Step{Does::Join}, Step{Does::Report}}) out.push_back(s);
   return out;
 }
-constexpr const char* kEntries[] = {"csBodies", "csSeen", "csSofter", "csFill", "csFirst", "csAgain", "csFollow", "csGroups", "csMissed", "csJoin"};  // Does' from Bodies on
+constexpr const char* kEntries[] = {"csBodies", "csSeen", "csSofter", "csFill", "csFirst", "csAgain", "csFollow", "csGroups", "csMissed", "csJoin", "csExact", "csExactJoin"};  // Does' from Bodies on
 
-Fragment plan(std::span<const NodeShape> nodes) {
+Fragment plan(std::span<const NodeShape> nodes, U exact) {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy, indirect = cs | gpu::kStageIndirect;
   const NodeShape& n = nodes.front();
   const bool dull = n.param("dull")->u != 0;
@@ -87,8 +93,8 @@ Fragment plan(std::span<const NodeShape> nodes) {
     p.uses.push_back({SlotRef::own(Table), Read, cs}), p.table = U(Table);
     return p;
   };
-  constexpr const char* kNames[] = {"clear.addresses", "clear.lists", "clear.bodies", "clear.seen", "clear.softer", "clear.fill", "clear.first", "clear.again", "clear.follow", "clear.groups", "clear.missed", "clear.join", "clear.report"};
-  for (const Step s : steps_of(dull)) {
+  constexpr const char* kNames[] = {"clear.addresses", "clear.lists", "clear.bodies", "clear.seen", "clear.softer", "clear.fill", "clear.first", "clear.again", "clear.follow", "clear.groups", "clear.missed", "clear.join", "clear.exact", "clear.exact.join", "clear.report"};
+  for (const Step s : steps_of(dull, exact)) {
     if (s.does == Does::Addresses) { f.passes.push_back(id_step::addresses_pass(n, {StepRecord, Records, Addresses, Meshes})); continue; }
     if (s.does == Does::Clear) { f.passes.push_back({kNames[U(s.does)], gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Lists), Write, copy}}, {}, {}}); continue; }
     if (s.does == Does::Report) { f.passes.push_back({kNames[U(s.does)], gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Lists), Read, copy}, {SlotRef::own(Report), Write, copy}}, {}, {}}); continue; }
@@ -107,6 +113,7 @@ Fragment plan(std::span<const NodeShape> nodes) {
         if (dull) of(Soft, Read);
         break;
       case Does::Missed: of(Groups, Read, indirect), of(Lists, Read), of(Bodies, Read), of(Fills, Read), of(Missed, Read), of(Sums, ReadWrite); break;
+      case Does::Exact: of(Sums, ReadWrite), of(Ends, Read), of(Bodies, Read), of(SeenAt, Read); break;
       default:
         of(Sums, Read), of(Ends, Read);
         for (const U part : {view3d::MirrorLight, view3d::MirrorRest, view3d::MirrorNear}) p.uses.push_back({SlotRef::output(graph::Port::Main, part), Write, cs});
@@ -157,7 +164,7 @@ void put(const CpuContext& c, const ClearQuality& q) {
   const Node& n = *c.nodes[0];
   ClearFrame f{};
   if (!n.inputs[Shares].empty()) std::ranges::copy(view3d::shares_where(*context(c.frame).producers.view->source->scene3), f.casts);
-  f.faces = q.faces, f.places = q.places, f.least = f.least_there = .02f, f.shared = .2f, f.more = q.more, f.all = q.all;
+  f.faces = q.faces, f.places = q.places, f.least = f.least_there = float(q.least) / 1000, f.shared = float(q.shared) / 100, f.more = q.more, f.all = q.all;
   f.room = U(c.sizes.output_bytes[0][view3d::MirrorRest] / view3d::kMirrorBytes);
   f.missed = U(c.sizes.slots[Missed] / kMissed);
   f.pixels = U((c.sizes.slots[Sums] / 12 - f.room) / 4);
@@ -165,10 +172,10 @@ void put(const CpuContext& c, const ClearQuality& q) {
   put_frame(c.frame, f, n.params[kStep].u, n.params[kLight].u, c.width, c.stream[Values].data());
 }
 
-void record(RecordContext& c) {
+void record(RecordContext& c, U exact) {
   const Node& n = *c.nodes[0];
   const bool dull = n.params[kDull].u != 0;
-  const Step step = steps_of(dull).at(c.template_index);
+  const Step step = steps_of(dull, exact).at(c.template_index);
   const auto pipelines = view3d::images_step::of_frame(c, !context(c.frame).producers.view->view3d.images.empty());
   switch (step.does) {
     case Does::Addresses: return id_step::record_addresses(c, pipelines[0]);
@@ -224,7 +231,7 @@ void record(RecordContext& c) {
   const auto own = [&](U slot) { return address(SlotRef::own(slot)); };
   const Push p{own(Values), own(Addresses), row.address, own(Lists), own(Bodies), own(SeenAt), own(Soft), own(Fills), own(Sums), own(Missed), own(Ends), own(Groups), step.pass, 0};
   const U entry = U(step.does) - U(Does::Bodies);
-  gpu::Pipeline* pipeline = pipelines[1 + (dull ? std::size(kEntries) : 0) + entry];
+  gpu::Pipeline* pipeline = pipelines[1 + (dull ? std::size(kEntries) - (exact ? 0 : 2) : 0) + entry];
   const U bodies = U(solids_of(c.frame).all.size());
   switch (step.does) {
     case Does::Bodies: e->dispatch(pipeline, &p, sizeof p, (bodies + 15) / 16, 1); break;
@@ -251,7 +258,7 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
 
 }  // namespace
 
-std::string clear_group(const ClearQuality& q) { return std::to_string(q.faces) + "." + std::to_string(q.places) + "." + std::to_string(q.more) + "." + std::to_string(q.all); }
+std::string clear_group(const ClearQuality& q) { return std::to_string(q.faces) + "." + std::to_string(q.places) + "." + std::to_string(q.more) + "." + std::to_string(q.all) + "." + std::to_string(q.least) + "." + std::to_string(q.shared); }
 
 NodeRef Solids::add(GraphBuilder& b, const scene::FrameDescription& d, const std::vector<Input>& formulas, NodeRef front, NodeRef drawn, const std::vector<Input>& shares, const std::vector<Input>& around,
                     const std::vector<Input>& mirrored, const std::vector<Input>& thrown, U step, U light, bool whole) const {
@@ -286,29 +293,33 @@ void register_clear(Registry& r) {
   require(r.add_kind(k, &error));
 
   view3d::ensure_surface_forms(r);
-  const auto addresses = id_step::addresses_pipeline();
-  for (const ClearQuality& quality : kClearQualities) {
-    Implementation i;
-    i.kind = kClear;
-    i.group = i.id = clear_group(quality);
-    i.classes = {gpu::DeviceClass::VulkanCore};
-    i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-    i.forms = {view3d::kMirrorForm, "", {view3d::surface_forms(), {view3d::kSurfacesForm}, {view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm}, {view3d::kAroundForm}, {view3d::kMirrorForm}, {view3d::kMirrorForm}, {rays::kSceneForm}, {rows::kForm}}};
-    auto& x = i.exec;
-    x.modules = {addresses.module, shaders::clear(), shaders::clear_dull()};
-    x.pipelines = {addresses};
-    for (const U dull : {1u, 2u})
-      for (const char* entry : kEntries) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[dull], entry, std::string(dull == 2 ? "clear.dull." : "clear.") + entry});
-    const std::array<std::shared_ptr<const gpu::ShaderModule>, 2> pairs[] = {{shaders::clear(), shaders::clear_images()}, {shaders::clear_dull(), shaders::clear_dull_images()}};
-    view3d::images_step::with_images(x, pairs);
-    x.plan = [](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes); };
-    x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rooms(c).rest * view3d::kMirrorBytes, 0}}; };
-    x.sizes = sizes, x.judge = judge, x.record = record;
-    x.cpu = [quality](const CpuContext& c) { put(c, quality); };
-    require(r.add_implementation(std::move(i), &error));
-  }
+  for (const ClearQuality& quality : kClearQualities) require(r.add_implementation(clear_implementation(quality), &error));
   require(r.prefer(kClear, gpu::DeviceClass::VulkanCore, {clear_group(kClearQualities[0])}, &error));
   register_thrown(r), register_hidden(r);
+}
+
+Implementation clear_implementation(const ClearQuality& quality, const ExactKernels& exact) {
+  const auto addresses = id_step::addresses_pipeline();
+  const U passes = exact.passes;
+  Implementation i;
+  i.kind = kClear;
+  i.group = i.id = passes ? "exact." + std::to_string(passes * quality.faces) : clear_group(quality);
+  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
+  i.forms = {view3d::kMirrorForm, "", {view3d::surface_forms(), {view3d::kSurfacesForm}, {view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm}, {view3d::kAroundForm}, {view3d::kMirrorForm}, {view3d::kMirrorForm}, {rays::kSceneForm}, {rows::kForm}}};
+  auto& x = i.exec;
+  x.modules = {addresses.module, passes ? exact.plain : shaders::clear(), passes ? exact.dull : shaders::clear_dull()};
+  x.pipelines = {addresses};
+  for (const U dull : {1u, 2u})
+    for (const char* entry : std::span(kEntries).first(std::size(kEntries) - (passes ? 0 : 2))) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[dull], entry, std::string(dull == 2 ? "clear.dull." : "clear.") + entry});
+  const std::array<std::shared_ptr<const gpu::ShaderModule>, 2> pairs[] = {{x.modules[1], passes ? exact.plain_images : shaders::clear_images()}, {x.modules[2], passes ? exact.dull_images : shaders::clear_dull_images()}};
+  view3d::images_step::with_images(x, pairs);
+  x.plan = [passes](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes, passes); };
+  x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rooms(c).rest * view3d::kMirrorBytes, 0}}; };
+  x.sizes = sizes, x.judge = judge;
+  x.record = [passes](RecordContext& c) { record(c, passes); };
+  x.cpu = [quality](const CpuContext& c) { put(c, quality); };
+  return i;
 }
 
 }  // namespace palladion::render::clear

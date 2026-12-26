@@ -53,6 +53,13 @@ std::vector<Pair> pairs_of(const void* frame, U step);
 std::size_t most_pairs(const view3d::FrameData&, const Solids&);
 /// Fills in what `f` has of the frame, puts that after it, and it at `to`.
 void put_frame(const void* frame, ClearFrame f, U step, U light, U width, std::byte* to);
+/// engine.clear's implementation of a quality; or, with the check library's kernels (shaders/view3d/clear_exact.slang) and `passes` of `faces` ways each, what is
+/// measured against (tests/also.cpp).
+struct ExactKernels {
+  std::shared_ptr<const gpu::ShaderModule> plain, plain_images, dull, dull_images;
+  U passes = 0;
+};
+graph::Implementation clear_implementation(const ClearQuality&, const ExactKernels& = {});
 /// After register_clear's own kind (thrown.cpp).
 void register_thrown(graph::Registry&);
 void register_hidden(graph::Registry&);  // view3d::kHidden

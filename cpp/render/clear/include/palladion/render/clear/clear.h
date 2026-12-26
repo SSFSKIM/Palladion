@@ -32,13 +32,14 @@ namespace palladion::render::clear {
 inline constexpr char kClear[] = "engine.clear";
 
 /// `faces`: rays for a pixel's first place at most; `places`: for each of its others. A pixel asks at `more` more of its places, 2 or 4, where its
-/// neighbours' ways end elsewhere than its own does, or everywhere with `all`.
+/// neighbours' ways end elsewhere than its own does, or everywhere with `all`. A way that brings less than `least` thousandths is left to the
+/// solid's fill, and one that brings less than `shared` hundredths is followed by one of four neighbours for all of them.
 struct ClearQuality {
-  std::uint32_t faces, places, more, all;
+  std::uint32_t faces, places, more, all, least = 20, shared = 20;
 };
 /// A film's; the quicker one, a little softer in what is seen in a gem; and a still picture's.
 inline constexpr ClearQuality kClearQualities[] = {{24, 12, 2, 0}, {12, 12, 2, 0}, {24, 24, 4, 1}};
-std::string clear_group(const ClearQuality&);  // "24.12.2.0"
+std::string clear_group(const ClearQuality&);  // "24.12.2.0.20.20"
 
 inline constexpr char kThrown[] = "engine.thrown";
 /// `cells`: rays from a lamp, to a side of the square over what a solid fills of its light, each from `parts` squared places of the lamp; fewer
