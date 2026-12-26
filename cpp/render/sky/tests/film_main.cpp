@@ -7,6 +7,7 @@
 //       clock and power when it was done. EVERY: only runs of 8 frames, one every so many frames, each after 4 that don't count.
 //   PLD_WARM=<seconds>: draws the beginning over and over before the time that counts, so that the driver has made its busy
 //       kernels a second time. PLD_WHOLE=1: no pass is timed, the frame's submission alone. PLD_STEPS, PLD_SIZE=WxH.
+//   PLD_PICTURES=<directory>: each frame that counts is read back and left there as <frame>.rgba, four bytes a pixel.
 #include <dlfcn.h>
 
 #include <chrono>
@@ -66,6 +67,7 @@ TEST(Package, Film) {
   const U steps = U(std::stoul(text("PLD_STEPS", "8")));
   const std::string size = text("PLD_SIZE", "1920x1080");
   const bool whole = std::getenv("PLD_WHOLE") != nullptr;
+  const std::string pictures = text("PLD_PICTURES", "");
 
   std::vector<std::int64_t> frames;  // then whether each counts
   std::vector<bool> counted;
@@ -105,7 +107,7 @@ TEST(Package, Film) {
   std::fprintf(stderr, "pipelines %.1f s\n", std::chrono::duration<double>(Clock::now() - made_at).count());
   const auto store = std::make_shared<view3d::TestStore>(*dev);
   source::PackageSource source(std::make_shared<source::SceneWorkers>(scene, brought), all, job.registry, job.preset, store,
-                               graph::TodayRoots{{graph::OutputKind::Nv12}, false, false, steps > 1}, source::ViewBounds::Whole, source::Positions::Frames);
+                               graph::TodayRoots{{pictures.empty() ? graph::OutputKind::Nv12 : graph::OutputKind::Rgba8}, false, false, steps > 1}, source::ViewBounds::Whole, source::Positions::Frames);
   LocalResolver resolver(*dev, dev->derivedBudget());
   struct Roomy final : CapacityTable {
     LocalCapacityTable of;
@@ -156,6 +158,7 @@ TEST(Package, Film) {
       ASSERT_NO_FATAL_FAILURE(run(*dev, *made.instance, ctx, capacities, bytes, again, &times, nullptr, nullptr, &gpu));
       if (again) continue;
       if (warm_up || !counted[k - warming]) break;
+      if (!pictures.empty()) std::ofstream(pictures + "/" + std::to_string(all[k]) + ".rgba", std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
       out << "{\"f\":" << all[k] << ",\"again\":" << tries << ",\"gpu\":" << double(gpu) / 1e3 << ",\"us\":" << std::chrono::duration<double, std::micro>(Clock::now() - before).count()
           << ",\"at\":" << std::chrono::duration<double>(Clock::now() - begun).count() << ",\"mj\":" << card.mj() << ",\"mhz\":" << card.mhz() << ",\"mw\":" << card.mw() << ",\"p\":{";
       std::map<std::string, double> of;
