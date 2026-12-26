@@ -11,6 +11,7 @@
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/tier0/pattern.h"
 #include "palladion/scene/pictures.h"
+#include "palladion/scene/rest.h"
 #include "tiles_told.h"
 
 namespace palladion::render::coverage2d {
@@ -330,6 +331,23 @@ TEST(Soft, TilesAreToldWhereItShowsNothing) {
   }
   EXPECT_GT(all.told[1], .65 * all.are[1]);
   EXPECT_GT(all.told[1], 5000);
+}
+
+// A soft edge is as wide every way in cells, however uneven they are: under a blur far narrower along one axis than along
+// the other its cells there are small, and the edge reaches past what its width in the content would say.
+TEST(Soft, ASoftEdgesTilesAreToldInCells) {
+  for (const double other : {3., .1875}) {
+    Draw2 d = box(-30, -10, -20, 10);
+    d.edge = scene::make_edge({48, {}});
+    // The second draw keeps the picture's window wide enough to hold the first one's edge.
+    const Draw2 picture = soft({d, box(150, -60, 152, 60)}, {3, other}, {1, 0, 0, 1, 0, 0}, Vec4{0, 0, 0, 1});
+    SoftStore store;
+    std::vector<PlacedPicture> placed;
+    const Paint p = paint_picture(picture, {1, 0, 0, -1, 160, 120}, 320, 240, {}, store, placed);
+    Told told;
+    told.look(p, Paints({}, {}, {}, nullptr, placed), 320, 240);
+    EXPECT_GT(told.told[1], 0) << other;
+  }
 }
 
 TEST(Soft, ABellsWeightsAddUpToOne) {

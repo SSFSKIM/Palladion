@@ -554,7 +554,15 @@ static AlphaMap about(const LaterCells& picture) {
   scene::PictureContent one;
   for (const scene::Draw2& d : picture.job.content->draws) {  // what clips or masks adds nothing that isn't there
     one.draws = {d};
-    if (const auto b = content_box(one, picture.resources)) boxes.push_back(widened(mapped(picture.job.to, *b), ir::kSoftTaps + 1, ir::kSoftTaps + 1));
+    one.draws[0].edge.reset();
+    double out = ir::kSoftTaps + 1;
+    if (d.edge) {  // as wide every way in cells (paint_edge), whatever a cell is
+      double most = d.edge->places.empty() ? 1 : 0;
+      for (const auto& p : d.edge->places) most = std::max(most, p.softness);
+      const Affine2d m = after(picture.job.to, widen(d.transform));
+      out += .5 * std::max(d.edge->softness, 0.) * most * std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2]));
+    }
+    if (const auto b = content_box(one, picture.resources)) boxes.push_back(widened(mapped(picture.job.to, *b), out, out));
   }
   return AlphaMap(picture.width, picture.height, boxes);
 }

@@ -41,8 +41,9 @@ class DrawnSoft {
   static constexpr uint32_t kMostSoftTiles = 1 << 15;  // 128 MB of pixels
   static constexpr uint64_t kMostSoftSlot = 1 << 27;   // the bytes of a buffer of its lists
   // Those of `pictures`, each named once, that the passes can draw; null: none. `soft`: for what their contents read.
+  // `most`: the bytes of a buffer that the device binds at once.
   static std::shared_ptr<const DrawnSoft> make(const std::vector<std::shared_ptr<const PictureWords>>& pictures, const CpuResources& resources,
-                                               SoftStore& soft, bin::PathStore* paths);
+                                               SoftStore& soft, bin::PathStore* paths, uint64_t most = UINT64_MAX);
   const std::vector<Picture>& pictures() const { return pictures_; }
   const std::vector<Maker>& makers() const { return makers_; }
   const Maker* find(const ir::Hash& hash) const;
@@ -50,6 +51,9 @@ class DrawnSoft {
   void places(uint32_t ranges, ResidentPlaces& to) const;
 
  private:
+  struct Wanted;
+  struct One;
+  static std::shared_ptr<DrawnSoft> lay_out(std::span<const One> all, const CpuResources& resources, SoftStore& soft, bin::PathStore* paths, uint64_t most);
   std::vector<Picture> pictures_;
   std::vector<Maker> makers_;
 };

@@ -492,7 +492,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   };
   const auto open_coverage = [&](bool device) {
     const auto keep = keep_with(0);
-    coverage = coverage2d::FrameData::open(description, outlines_, reuse_, paths_, soft_, &keep, kept.layers, world.world ? world.world->drawn : nullptr, device);
+    const std::uint64_t most = preset.tuning("slot_bytes_limit").value_or(0);  // 0: no limit
+    coverage = coverage2d::FrameData::open(description, outlines_, reuse_, paths_, soft_, &keep, kept.layers, world.world ? world.world->drawn : nullptr, device,
+                                             most ? most : UINT64_MAX);
   };
   try {
     if (!description->world.empty()) {

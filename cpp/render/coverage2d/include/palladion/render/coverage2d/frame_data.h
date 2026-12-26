@@ -99,11 +99,11 @@ class FrameData {
                                                std::shared_ptr<const DrawnLayers> pictures = nullptr);
   // The same in two parts, for whoever makes the frame's graph between them: engine.overlay2d and engine.layers2d then read
   // the nodes of soft(). `keep`: what is known of a frame's pictures by its store alone is asked for by `settle`. `device`:
-  // those that change are drawn there, not by the CPU.
+  // those that change are drawn there, not by the CPU, and of its buffers it binds `most` bytes at once.
   static std::shared_ptr<FrameData> open(std::shared_ptr<const scene::FrameDescription> frame, std::shared_ptr<OutlineStore> outlines,
                                          std::shared_ptr<CpuReuse> reuse, std::shared_ptr<bin::PathStore> paths, std::shared_ptr<SoftStore> soft,
                                          const KeepPictures* keep, std::shared_ptr<const FrameLayers> layers,
-                                         std::shared_ptr<const DrawnLayers> pictures, bool device);
+                                         std::shared_ptr<const DrawnLayers> pictures, bool device, uint64_t most = UINT64_MAX);
   void settle(LightSteps light, const KeepPictures* keep);
   ~FrameData();
 
