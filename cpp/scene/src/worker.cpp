@@ -93,12 +93,12 @@ int curve_exponent(const detail::EvalImpl& e, const eval::NodePrep& p, const det
 
 namespace detail {
 /// Everything a memoized geometry step reads (its sources' input list, D7): the node (its
-/// constants: the curve's, ExprPath's or LinearPath's program (a switch's drawn alternate's: its Choice says which), the curve's parameter range and declared cuts,
-/// the morph's bake, the path operations and their source, a glyph's items); every value its
-/// live reads took, in the step's order, and the instant if its expressions read time themselves,
+/// constants: the curve's, ExprPath's or LinearPath's program, the curve's parameter range and declared cuts, the path
+/// operations and their source, a glyph's items; of a node with alternates the drawn one's, which its Choice names);
+/// every value its live reads took, in the step's order, and the instant if its expressions read time themselves,
 /// or, of a curve, the values its expressions make of the two (SourcePrep::curve_split) and the box of values it is
 /// cut for, where it is cut for more than the instant's own (SourcePrep::TimedCuts);
-/// a glyph's or a switch's Choice; a morph's progress; a trim's and dash's TrimStart, TrimEnd and DashOffset;
+/// a glyph's or a switch's Choice; a trim's and dash's TrimStart, TrimEnd and DashOffset;
 /// a curve's tolerance exponent. A warp, a box read in a frame and every other source are run as
 /// they are (D3; open.cpp sets which nodes come here).
 /// `sc`: the scene as the node takes it (Impl::seen_by), its reads taken.
@@ -122,15 +122,14 @@ ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::E
       for (const eval::Interval& v : cuts->around) h.u64(bits(v.lo)).u64(bits(v.hi));
   } else {
     const std::span<const std::uint32_t> reads = o.e->reads_taken(step, sc);
-    const bool time = p.switches ? source.own_time : o.varies->geometry_time(i);
+    const bool time = !p.alternates.empty() ? source.own_time : o.varies->geometry_time(i);
     h.u64(reads.size());
     for (std::uint32_t r : reads) h.u64(bits(sc.reads[r]));
     h.u8(time ? 1 : 0);
     if (time) h.u64(std::uint64_t(sc.time));
   }
   if (p.chooses) h.u64(bits(n[P::Choice][0]));
-  if (p.morph) h.u64(bits(n[P::MorphProgress][0]));
-  if (p.ops.any) h.u64(bits(n[P::TrimStart][0])).u64(bits(n[P::TrimEnd][0])).u64(bits(n[P::DashOffset][0]));
+  if (source.ops.any) h.u64(bits(n[P::TrimStart][0])).u64(bits(n[P::TrimEnd][0])).u64(bits(n[P::DashOffset][0]));
   if (source.curve) h.u32(std::uint32_t(exponent));
   return h.done();
 }
@@ -164,6 +163,9 @@ std::size_t bytes_of(const detail::GeometryEffect& g) {
 
 /// What differs between a node with a memo's effect and the same node with the step run (empty
 /// when nothing does).
+bool same_bent(const eval::NodeGeometry& a, const eval::NodeGeometry& b) {
+  return a.bent == b.bent || (a.bent && b.bent && a.bent->size() == b.bent->size() && std::memcmp(a.bent->data(), b.bent->data(), a.bent->size() * sizeof(float)) == 0);
+}
 std::string effect_difference(const eval::EvaluatedNode& a, const eval::EvaluatedNode& b) {
   auto same = [](const auto& x, const auto& y) { return std::memcmp(&x, &y, sizeof x) == 0; };
   if (a.embedding != b.embedding || a.domain != b.domain) return "embedding";
@@ -180,6 +182,8 @@ std::string effect_difference(const eval::EvaluatedNode& a, const eval::Evaluate
       (a.geometry.first != b.geometry.first || a.geometry.last != b.geometry.last || a.geometry.head != b.geometry.head ||
        !same(a.geometry.head_point, b.geometry.head_point) || !same(a.geometry.window_bounds, b.geometry.window_bounds)))
     return "trail";
+  if (!same(a.geometry.along, b.geometry.along)) return "samples";
+  if (!same_bent(a.geometry, b.geometry)) return "how its rig bends it";
   if (!same(a.local_bounds, b.local_bounds) || !same(a.bounds, b.bounds)) return "bounds";
   return {};
 }
@@ -255,11 +259,15 @@ bool same_form(const eval::EvaluatedPaint::Form* a, const eval::EvaluatedPaint::
   if (!a || !b) return a == b;
   const auto bits = [](const auto& x, const auto& y) { return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), sizeof(x[0]) * x.size()) == 0); };
   const auto of = [](const eval::EvaluatedPaint::FormLight& l) {
-    return std::array{l.lamp[0], l.lamp[1], l.lamp[2], l.at, l.softness, l.gain, l.reach, l.from, l.to, l.cut, l.rim_from, l.rim_to, l.grain, l.factor[0], l.factor[1], l.factor[2], l.sheen, double(l.on_base)};
+    return std::array{l.lamp[0], l.lamp[1], l.lamp[2], l.at, l.softness, l.gain, l.reach, l.from, l.to, l.cut, l.rim_from, l.rim_to, l.grain, l.factor[0], l.factor[1], l.factor[2], l.sheen, double(l.on_base), l.shadowed};
   };
-  return a->pieces == b->pieces && bits(a->marks->points, b->marks->points) && bits(std::array{a->melt, a->stroke_reach, a->stroke_share}, std::array{b->melt, b->stroke_reach, b->stroke_share}) &&
+  const auto shades = [&](const eval::EvaluatedPaint::FormCaster& x, const eval::EvaluatedPaint::FormCaster& y) {
+    return x.pieces == y.pieces && bits(x.marks->points, y.marks->points) && bits(x.place, y.place) && bits(std::array{x.rise, x.alpha}, std::array{y.rise, y.alpha});
+  };
+  return a->pieces == b->pieces && bits(a->marks->points, b->marks->points) && bits(std::array{a->melt, a->stroke_reach, a->stroke_share, a->torn}, std::array{b->melt, b->stroke_reach, b->stroke_share, b->torn}) &&
          bits(std::array{a->shade[0], a->shade[1], a->shade[2], a->shade_sheen}, std::array{b->shade[0], b->shade[1], b->shade[2], b->shade_sheen}) && a->base_at_rest == b->base_at_rest &&
          !a->base == !b->base && (!a->base || same_paint(*a->base, *b->base)) &&
+         bits(std::array{a->shadow_reach, a->shadow_softness, a->shadow_lift, a->shadow_spread}, std::array{b->shadow_reach, b->shadow_softness, b->shadow_lift, b->shadow_spread}) && std::ranges::equal(a->casters, b->casters, shades) &&
          a->strokes == b->strokes && a->strokes_u == b->strokes_u && a->strokes_v == b->strokes_v && bits(a->strokes_place, b->strokes_place) &&
          std::ranges::equal(a->lights, b->lights, [&](const auto& x, const auto& y) { return bits(of(x), of(y)) && bits(x.stops, y.stops); });
 }
@@ -287,7 +295,7 @@ bool same_paint(const std::optional<eval::EvaluatedPaint>& a, const std::optiona
          a->interpolation == b->interpolation && a->premultiplied == b->premultiplied && bits(a->place, b->place) &&
          bits(a->from, b->from) && bits(a->to, b->to) && a->source == b->source && bits(a->sigma, b->sigma) &&
          std::bit_cast<std::uint64_t>(a->alpha) == std::bit_cast<std::uint64_t>(b->alpha) &&
-         std::bit_cast<std::uint64_t>(a->brightness) == std::bit_cast<std::uint64_t>(b->brightness) && a->tinted == b->tinted &&
+         std::bit_cast<std::uint64_t>(a->brightness) == std::bit_cast<std::uint64_t>(b->brightness) && bits(a->box, b->box) && a->tinted == b->tinted &&
          a->inverse == b->inverse && a->pixelated == b->pixelated && a->image == b->image && a->size == b->size && a->wrap_u == b->wrap_u &&
          a->wrap_v == b->wrap_v &&
          same_grain(a->grain, b->grain) && same_field(a->field, b->field) && same_form(a->form.get(), b->form.get()) && same_corners(*a, *b);
@@ -341,12 +349,15 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
     }
     if (geometry_stale) continue;
     if (!bits(x.paint_box, y.paint_box)) return at + "paint box";
+    if (!x.along != !y.along || (x.along && !std::ranges::equal(*x.along, *y.along, same))) return at + "where its tables stand";
     if (x.embedding != y.embedding || x.domain != y.domain) return at + "embedding";
     if ((!exempt && !transform_stale && !same_bounds(x.bounds, y.bounds)) || !same_bounds(x.local_bounds, y.local_bounds))
       return at + "bounds";
     if (x.geometry.kind != y.geometry.kind || x.geometry.resource != y.geometry.resource ||
         !x.geometry.path != !y.geometry.path)
       return at + "geometry";
+    if (!same(x.geometry.along, y.geometry.along)) return at + "samples";
+    if (!same_bent(x.geometry, y.geometry)) return at + "how its rig bends it";
     if (x.geometry.kind == eval::NodeGeometry::Kind::Trail &&  // C3 V7: the range, its head and window by bits
         (x.geometry.first != y.geometry.first || x.geometry.last != y.geometry.last ||
          x.geometry.head != y.geometry.head || !bits(x.geometry.head_point, y.geometry.head_point) ||
@@ -381,6 +392,17 @@ bool finite(std::span<const float> v) {
 }  // namespace
 
 struct Worker::State {
+  Views views;  // who describes them, but by default `own_views`, by OpenedScene::views()
+  std::vector<std::optional<Worker>> own_views;
+  std::shared_ptr<const FrameDescription> seen_in(std::uint32_t node, std::int64_t frame, const eval::Shutter& shutter, bool layers, ir::Diagnostics& d) {
+    if (views) return views(node, frame, shutter, layers, d);
+    const auto at = std::ranges::find(o.views, node, &OpenedScene::View::node);
+    if (at == o.views.end()) return nullptr;
+    own_views.resize(o.views.size());
+    auto& by = own_views[std::size_t(at - o.views.begin())];
+    if (!by) by.emplace(at->scene);
+    return by->describe(frame, shutter, d, layers);
+  }
   bool bare = false;  // it describes the key views' scenes (OpenedScene::Impl::key_scenes), which have none themselves
   std::vector<detail::Drawn3> drew;  // of the last frame described: its 3D draws, where a light from all round asks
   std::array<double, 3> origin{};    // and where its space's origin is in the world
@@ -454,6 +476,8 @@ struct Worker::State {
   bool stretch_bound = true;
   bool formulas = true;
   bool memo_gate = true;
+  bool all_light = false;
+  double layer_least = 0;
   eval::FormulaTable table;             // the formulas' values at the instants expected
   std::vector<std::int64_t> expected;   // those instants
 
@@ -477,7 +501,7 @@ struct Worker::State {
   State(std::shared_ptr<const OpenedScene> s, const WorkerOptions& options)
       : scene(std::move(s)), o(scene->impl()), scratch(o.varies->scratch()), resident_view(o),
         time_steps(options.time_steps), stretch_bound(options.stretch_bound), formulas(options.formulas),
-        memo_gate(options.memo_gate) {
+        memo_gate(options.memo_gate), all_light(options.all_light), layer_least(options.layer_least) {
     memos.geometry.bound(options.memo_entries, options.memo_bytes);
     memos.narrow.bound(options.memo_entries, options.memo_bytes);
     memos.cut.bound(options.memo_entries, options.memo_bytes);
@@ -493,8 +517,9 @@ struct Worker::State {
   State(const State&) = delete;
   State& operator=(const State&) = delete;
 
-  static std::shared_ptr<const FrameDescription> describe_in(State&, std::int64_t frame, const eval::Shutter&, ir::Diagnostics&, bool layers = false, bool cards = false);
-  std::shared_ptr<const FrameDescription> oracle(std::int64_t frame, const eval::Shutter&);
+  static std::shared_ptr<const FrameDescription> describe_in(State&, std::int64_t frame, const eval::Shutter&, ir::Diagnostics&, bool layers = false, bool cards = false,
+                                                             std::span<const ir::Hash> drawn = {});
+  std::shared_ptr<const FrameDescription> oracle(std::int64_t frame, const eval::Shutter&, bool layers);
   /// The first of the frames that are alike with `frame` and follow one another up to it (OpenedScene::runs). What goes by a
   /// frame's number goes by this one's, so that they stay alike.
   std::int64_t first_alike(std::int64_t frame, const eval::Shutter& shutter) const;
@@ -540,6 +565,7 @@ struct Worker::State {
     }
     if (step.kind == eval::EvalStep::Kind::Content) {  // the picture of the node shows something else now
       clock.content_at[std::size_t(o.picture_slot[i])] = clock.advance;
+      if (const std::int32_t d = o.draw_slot[i]; d >= 0 && o.e->nodes[i].flat_copies()) clock.changed_at[std::size_t(d)] = clock.advance;  // its draws are its copies'
       return;
     }
     // Nor does a fade of what a node draws as one: the step's groups hold it, made again at every walk.
@@ -865,7 +891,7 @@ Worker::StateParts Worker::state_parts() const {
                x.transform_carried.capacity() + x.paint_carried.capacity() + x.paint_vo.capacity() + x.step.capacity() + x.read.capacity() + x.touched_reads.capacity() * sizeof(std::uint32_t) +
                (s_->rerun.capacity() + s_->fresh.capacity()) * sizeof(std::uint32_t) +
                s_->hops.capacity() * sizeof(State::Hop) + (s_->opening_run.capacity() + s_->joined.capacity()) * sizeof(std::uint32_t);
-  if (const auto h = s_->hold.lock()) out.fixed += h->held3.capacity() * sizeof(h->held3[0]) + h->held_cards.capacity() * sizeof(h->held_cards[0]);
+  if (const auto h = s_->hold.lock()) out.fixed += h->held3.capacity() * sizeof(h->held3[0]) + h->inside3.capacity() * sizeof(h->inside3[0]) + h->held_cards.capacity() * sizeof(h->held_cards[0]);
   for (const State::Hop& h : s_->hops) out.fixed += h.run.capacity() * sizeof(std::uint32_t);  // every hop kept, planned or not
   if (s_->layers) out.fixed += s_->layers->bytes();
   if (s_->cards) out.fixed += s_->cards->bytes();
@@ -876,21 +902,23 @@ Worker::StateParts Worker::state_parts() const {
 
 namespace {
 
-/// Whether light from all round falls on anything of the frame that things darken. All such light has a fill in it: of a sky or
-/// an environment what those things send on (eval's frame_light.h). One without arrives whole.
-bool lit_around(const Scene3& s) {
-  return !s.fill.dark() &&
+/// Whether light from all round falls on anything of the frame that things darken. Such light has a fill in it, or what
+/// those things send on (eval's frame_light.h). A sky or an environment that casts no shadows arrives whole without either.
+bool lit_around(const OpenedScene::Impl& o, const Scene3& s) {
+  return (!s.fill.dark() || !s.sent.places.empty() || (!s.sky.dark() && o.around->times(o).sky_casts())) &&
          std::ranges::any_of(s.runs, [](const Scene3::Placed& p) { return p.run->lit; });
 }
 
 }  // namespace
 
+void Worker::show_views(Views by) { s_->views = std::move(by); }
+
 std::shared_ptr<const FrameDescription> Worker::describe_oracle(std::int64_t frame,
                                                                 const eval::Shutter& shutter) const {
-  return s_->oracle(frame, shutter);
+  return s_->oracle(frame, shutter, false);
 }
 
-std::shared_ptr<const FrameDescription> Worker::State::oracle(std::int64_t frame, const eval::Shutter& shutter) {
+std::shared_ptr<const FrameDescription> Worker::State::oracle(std::int64_t frame, const eval::Shutter& shutter, bool layers) {
   const eval::SceneEvaluator& ev = *o.evaluator;
   if (!shutter.fault().empty() || !ev.grid().frame_in_range(frame)) return nullptr;
   eval::FrameLayers stand(*o.e, frame, shutter, true);
@@ -909,12 +937,15 @@ std::shared_ptr<const FrameDescription> Worker::State::oracle(std::int64_t frame
   ctx.steps = shutter.steps;
   ctx.counts = &counts;
   ctx.oracle = true;
+  ctx.all_light = all_light;
   if (stand.any()) ctx.stand = &stand;
   ctx.opens = opens;
+  ir::Diagnostics unsaid;  // by the frame itself
+  if (!o.views.empty() && !bare) ctx.view = [&](std::uint32_t node, std::int64_t of) { return seen_in(node, of, shutter, layers, unsaid); };
   ctx.opening = [&] { return &opening_view; };
   detail::Writer w(o, views.size(), [&](std::size_t k) -> const Scene* { return views[k].get(); }, times, ctx);
   auto d = w.run(scene);
-  if (d && !bare && lit_around(*d->scene3)) {
+  if (d && !bare && lit_around(o, *d->scene3)) {
     d->around = around_of(*d, w.drawn(), w.origin(), first_alike(frame, shutter));
     if (!d->around) return nullptr;
     d->digest = digest_with(d->digest, *d->around);
@@ -946,7 +977,8 @@ std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d
   };
   auto out = std::make_shared<Around>();
   out->still = still_in(*d.scene3, drawn);
-  out->reach = float(times.reach());
+  out->reach = d.scene3->sent.places.empty() ? float(times.reach()) : d.scene3->sent.near;
+  out->sky = times.sky();
   d.scene3->each_draw([&](std::uint32_t i, const Draw3& draw) {
     const eval::Bounds& held = drawn[i].box;
     if (out->still[i] || draw.domain != schema::RadiometricDomain::SceneReferred || held.empty()) return;
@@ -996,14 +1028,15 @@ std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d
 }
 
 std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, const eval::Shutter& shutter,
-                                                         ir::Diagnostics& diagnostics, bool layers, bool cards) {
-  return State::describe_in(*s_, frame, shutter, diagnostics, layers, cards);
+                                                         ir::Diagnostics& diagnostics, bool layers, bool cards, std::span<const ir::Hash> drawn) {
+  return State::describe_in(*s_, frame, shutter, diagnostics, layers, cards, drawn);
 }
 
 std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std::int64_t frame, const eval::Shutter& shutter,
-                                                                   ir::Diagnostics& diagnostics, bool layers, bool cards) {
+                                                                   ir::Diagnostics& diagnostics, bool layers, bool cards, std::span<const ir::Hash> drawn) {
   const OpenedScene::Impl& o = s.o;
   const eval::SceneEvaluator& ev = *o.evaluator;
+  if (layers) o.begin_layers();
   ir::Diagnostics own;
   std::shared_ptr<const FrameDescription> out, layered;
   std::vector<std::int64_t> times;
@@ -1064,6 +1097,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     ctx.steps = shutter.steps;
     ctx.resident = hold->generation.get();
     ctx.held3 = hold->held3;
+    ctx.inside3 = hold->inside3;
     ctx.held_cards = hold->held_cards;
     ctx.resident_view = &resident;
     ctx.kept = kept;
@@ -1076,18 +1110,30 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     ctx.check = ir::self_check();
     ctx.time = s.time_steps;
     ctx.stretch_bound = s.stretch_bound;
+    ctx.all_light = s.all_light;
     ctx.full = full;
     ctx.clock = &s.clock;
     if (s.pictures.size() < o.picture_slots) s.pictures.resize(o.picture_slots);
     ctx.pictures = s.pictures;
     ctx.inline_guess = &s.inline_guess;
-    if (layers && !s.layers) s.layers = std::make_unique<detail::LayerRule>(o);
-    if (layers) s.layers->under(shutter), ctx.layers = s.layers.get();
+    if (layers && !s.layers) s.layers = std::make_unique<detail::LayerRule>(o, s.layer_least);
+    if (layers) s.layers->under(shutter), s.layers->draw(drawn), ctx.layers = s.layers.get();
     if ((layers || cards) && !o.card_roots.empty()) {
       if (!s.cards) s.cards = std::make_unique<detail::StillCards>(o);
       s.cards->under(shutter), ctx.cards = s.cards.get();
     }
     if (stand && stand->any()) ctx.stand = &*stand;
+    if (!o.views.empty() && !s.bare)
+      ctx.view = [&](std::uint32_t node, std::int64_t of) {
+        ir::Diagnostics said;
+        auto seen = s.seen_in(node, of, shutter, layers, said);
+        for (const ir::Diagnostic& x : said.items()) {
+          ir::Diagnostic& to = own.add(*x.code, {});
+          to = x, to.message = "in the view of node " + std::to_string(node) + ": " + x.message;
+        }
+        if (!seen && !said.has_errors()) own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": the view of node " + std::to_string(node) + " could not be described");
+        return seen;
+      };
     ctx.opens = stand ? stand->opens() : ev.grid().frame_start(frame);
     if (ctx.opens != times[0] && o.varies->opening_varies(ctx.opens, times[0])) ctx.opening = [&] { return s.open(ctx.opens); };
     detail::Writer w(o, m, step, times, ctx);
@@ -1098,9 +1144,11 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       ~Last() { last = records == before ? nullptr : std::move(made); }
     } last{s.last_block, ctx.block, s.counts.records_made};
     auto d = w.run(std::move(hold));
-    eval::settle_incomplete(w.unresolved(), frame, *o.e->pkg->composition(), ev.grid(), own);
-    if (stand) {
-      const bool blends = d && !d->world.empty() && std::ranges::any_of(d->overlay, [](const auto& s) { return blends_with_light(*s); });
+    const bool no_frame = !w.frame_size_fault().empty();  // nothing that was made of it is worth a word more
+    if (no_frame) eval::frame_size_refused(*o.e, frame, w.frame_size_fault(), own), d = nullptr;
+    else eval::settle_incomplete(w.unresolved(), frame, *o.e->pkg->composition(), ev.grid(), own);
+    if (stand && !no_frame) {
+      const bool blends = d && stand->world() && (!d->world.empty() || (d->scene3 && !d->scene3->cards.empty())) && std::ranges::any_of(d->overlay, [](const auto& s) { return blends_with_light(*s); });
       eval::layer_faults(frame, stand->faults(), blends, own);
       if (blends) d = nullptr;
     }
@@ -1113,7 +1161,8 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       // Every transform and every light finite, every panel's sides at right angles (validate_snapshot's rules); where one is not, the snapshot's own
       // check names it, with its message.
       bool ok = true;
-      for (const CameraStep& c : d->view->steps) ok = ok && finite(c.view_from_world);
+      for (const CameraStep& c : d->view->steps)
+        ok = ok && finite(c.view_from_world) && finite(c.shift) && std::isfinite(c.aperture) && std::isfinite(c.focus);
       double far = 0;  // the origin's largest coordinate: within float32 of every place in a run, which then is finite
       for (const double x : d->scene3->origin) far = std::max(far, std::fabs(x));
       for (const Scene3::Placed& p : d->scene3->runs)
@@ -1123,28 +1172,34 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       for (const Card& c : d->scene3->cards)
         for (const Mat4& m4 : c.plane) ok = ok && finite(m4);
       for (const Density& a : d->scene3->densities) {
-        ok = ok && std::isfinite(a.amount) && std::ranges::all_of(a.color, [](float v) { return std::isfinite(v); });
+        ok = ok && std::isfinite(a.amount) && std::ranges::all_of(a.color, [](float v) { return std::isfinite(v); }) && (!a.shader || a.shader->finite);
         for (const Pose& place : a.pose) ok = ok && finite(seen_from(place, d->scene3->origin));
+      }
+      for (const Lines& l : d->scene3->lines) {
+        ok = ok && std::isfinite(l.width) && std::ranges::all_of(l.color, [](float v) { return std::isfinite(v); });
+        for (const Pose& place : l.pose) ok = ok && finite(seen_from(place, d->scene3->origin));
+        for (std::size_t k = 0; l.copied && k < l.copied->below.size(); ++k) ok = ok && finite(l.copied->below[k]);
       }
       for (const Lamp& l : d->scene3->lamps)
         for (const LampValue& v : l.value.values)
           ok = ok && ir::finite_light(v) && (l.kind != schema::LightKind::Rectangle || ir::square_panel(v.place));
       for (const SkyValue& v : d->scene3->sky.values) ok = ok && ir::finite_light(v);
       for (const FillValue& v : d->scene3->fill.values) ok = ok && ir::finite_light(v);
+      for (const ir::SentValue& v : d->scene3->sent.light.values) ok = ok && ir::finite_light(v);
       if (d->scene3->picture)
         for (const PictureValue& v : d->scene3->picture->value.values) ok = ok && ir::finite_light(v);
+      for (const Scene3::Placed& p : d->scene3->runs)
+        for (std::size_t k = 0; p.run->formula && k < p.run->draws.size(); ++k)
+          for (const FrameTexture& t : p.run->draws[k].kernel.textures) ok = ok && (!t.maker() || t.maker()->finite);
       for (const Scene3::Placed& p : d->scene3->runs)
         for (std::size_t k = 0; p.run->shaded && k < p.run->draws.size(); ++k) {
           const Draw3& x = p.run->draws[k];
           if (!x.shader) continue;
           ok = ok && x.shader->finite;
-          if (x.translucent)
-            own.add(ir::code("SHADER_INVALID"), "frame " + std::to_string(frame) + ": a surface with a shader's material (\"" + shader_name(o, *x.shader) + "\") lets light through there (its opacity is " +
-                                                     two_digits(x.material.base_color[3]) + "), and such a material is drawn on what is opaque alone yet: bring it in without a fade, by its size or its place");
         }
       ok = ok && w.effects_finite() && w.overlay_finite() && w.cards_finite();  // every 2D record's, checked where it was written
       if (!ok && !o.e->has_snapshots()) {  // no snapshot holds them, to name the field
-        own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a transform, a light, a gradient, a picture as paint (its place, its blur or what it shows) or a glow's or a mist's colour or strength is not finite, or a shader's value or reach is no number");
+        own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a transform, a light, a gradient, a picture as paint (its place, its blur or what it shows), a glow's or a mist's colour or strength or lines' colour or width is not finite, or a shader's value or reach is no number");
       } else if (!ok) {
         const std::vector<std::uint8_t> bytes = to_snapshot(*d);
         const ir::Diagnostics invalid = ir::validate_snapshot(bytes, shutter.steps, ir::producer_snapshot_checks());
@@ -1155,11 +1210,12 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     if (d && !w.finish_fault().empty()) eval::finish_fault(frame, w.finish_fault(), own);
     if (d && !own.has_errors()) {
       s.drew = w.drawn(), s.origin = w.origin();
-      if (!s.bare && lit_around(*d->scene3)) {
+      if (!s.bare && lit_around(s.o, *d->scene3)) {
         d->around = s.around_of(*d, s.drew, s.origin, s.first_alike(frame, shutter));
         if (!d->around) own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a view of what stands still about it could not be described");
         else d->digest = digest_with(d->digest, *d->around);
       }
+      d->keeps_none = !w.keeps_overlay();
       if (!own.has_errors()) out = std::move(d);
     }
     if (out && (layers || cards)) layered = w.layered(out);
@@ -1169,8 +1225,10 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     // A package with pictures or shaders has no snapshots: the description's oracle alone.
     const bool alone = !o.e->has_snapshots();
     ir::Diagnostics want_d;
-    const auto want = alone ? std::nullopt : ev.snapshot(frame, shutter, want_d);
-    if (!alone && (!want != !out || messages(want_d) != messages(own)))
+    auto want = alone ? std::nullopt : ev.snapshot(frame, shutter, want_d);
+    if (s.all_light && want) want = detail::with_all_light(*want);
+    // With all the light the snapshot alone may refuse a frame, for a fill that isn't asked for.
+    if (!alone && !(s.all_light && !want) && (!want != !out || messages(want_d) != messages(own)))
       defect(frame, shutter.steps,
              std::string("refused ") + (out ? "by the snapshot only" : (want ? "by N1 only" : "by both, differently")) +
                  "\nN1:\n" + messages(own) + "snapshot:\n" + messages(want_d));
@@ -1184,13 +1242,18 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       }
       // Against the description's oracle (D4, D18): the same writer over the full evaluations with
       // nothing kept, equal byte for byte (its digest) and entity for entity.
-      const auto oracle = s.oracle(frame, shutter);
+      const auto oracle = s.oracle(frame, shutter, layers);
       if (!oracle) defect(frame, shutter.steps, "the description's oracle refused a frame the worker described");
       if (const std::string d = detail::compare_with_oracle(*out, *oracle); !d.empty()) defect(frame, shutter.steps, d);
     }
   }
   for (const ir::Diagnostic& x : own.items()) diagnostics.add(*x.code, {}) = x;
-  return layered ? layered : out;
+  const auto& told = layered ? layered : out;
+  if (ir::self_check() && told && told->keeps_none)
+    for (const auto& step : told->overlay)
+      if (std::ranges::any_of(step->draws, [](const Draw2* q) { return q->picture && q->picture->kept > 0; }))
+        defect(frame, shutter.steps, "a draw reads a kept picture where the frame says none does");
+  return told;
 }
 
 }  // namespace palladion::scene

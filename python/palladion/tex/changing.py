@@ -351,7 +351,7 @@ def _end_of(compiler, w, node, prop):
 
     k = getattr(type(node), prop).components
     found = compiler.held(node, prop, at=w)
-    recs = [r for r in compiler.written.get((id(node), prop), ()) if r[0] is w or w in r[1]]
+    recs = [r for r in compiler.records(node, prop) if r[0] is w or w in r[1]]
     if found is None or not recs:
         return None, found
     value = found

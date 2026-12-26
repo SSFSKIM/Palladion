@@ -39,8 +39,11 @@ from palladion import expr as X
 from palladion.compat import idioms
 from palladion.geometry.arc import Circle, Dot
 from palladion.geometry.line import Line
+from palladion.core import PLACING
 from palladion.geometry.polygram import Rectangle, RoundedRectangle
 from palladion.mobject import VGroup, as_point, at_start
+from palladion.mobject.form import LEANED, TILTED, UNEVEN, Form, about_out
+from palladion.mobject.frame import add, affine_vector
 from palladion.mobject.handle import Mobject, family_nodes
 from palladion.mobject.in_frame import goes_with
 from palladion.rate import there_and_back, wiggle
@@ -333,7 +336,7 @@ class Wiggle(ManimAnimation):
     1080p (`read-census/toys4/toys4.jsonl`, the Wiggle runs). A single shape, and points
     given, are Manim's exactly."""
 
-    _mapped_props = ("translation", "angle", "scale")
+    _mapped_props = PLACING
     scale_about_point = ScoreValue(vector=True)
     rotate_about_point = ScoreValue(vector=True)
 
@@ -358,7 +361,7 @@ class Wiggle(ManimAnimation):
         members = h.family_members_with_points()
         for m in members:  # Manim scales each with its own `scale`
             D.own_scale(m, "Wiggle", "scales each drawn member", grows=False)
-        return {"centre": centre, "units": D.placed(h, "Wiggle", D.drawn(h, self.lag_ratio), turns=True)}
+        return {"centre": centre, "units": D.placed(h, "Wiggle", D.drawn(h, self.lag_ratio))}
 
     def changes(self) -> list[Change]:
         made = self._ready()
@@ -372,23 +375,30 @@ class Wiggle(ManimAnimation):
 
     def _node_changes(self, node, i: int, n: int, q, centre, frame) -> list[Change]:
         """Manim's map of each point at member progress `a`, `x -> R(θ)(s (x - q) + q - r) + r`,
-        on the node's transform `T · Rz(angle) · S`: `T -> R(θ)(s (T - q) + q - r) + r`,
+        on the node's transform: `T -> R(θ)(s (T - q) + q - r) + r`,
         the angle turned by θ, the scale times s; the points in the coordinates the node
-        is drawn in (`frame`), where the map is the same."""
-        q = frame.point(q)
-        if self.rotate_about_point is not None:
-            fixed = frame.point(self.rotate_about_point)
-        else:
-            centre = frame.point(centre)
+        is drawn in (`frame`), where the map is the same but inside what leans or stretches."""
+        def shaped(q, fixed, centre):
+            def shape(p):
+                a = self.alpha(p, i, n)
+                t = there_and_back(a)
+                s = (1 - t) * 1 + t * self.scale_value  # Manim's interpolate(1, scale_value, t)
+                theta = wiggle(a, self.n_wiggles) * self.rotation_angle
+                r = fixed if fixed is not None else \
+                    [q[k] + s * (centre[k] - q[k]) for k in range(3)]  # the centre after the scale
+                return s, theta, r
 
-        def shape(p):
-            a = self.alpha(p, i, n)
-            t = there_and_back(a)
-            s = (1 - t) * 1 + t * self.scale_value  # Manim's interpolate(1, scale_value, t)
-            theta = wiggle(a, self.n_wiggles) * self.rotation_angle
-            r = fixed if self.rotate_about_point is not None else \
-                [q[k] + s * (centre[k] - q[k]) for k in range(3)]  # the centre after the scale
-            return s, theta, r
+            return shape
+
+        def at(p, shape=shaped(q, self.rotate_about_point, centre), q=q):
+            s, theta, r = shape(p)
+            stands = [q[k] - s * q[k] - r[k] for k in range(3)]  # where the scale leaves the origin, from there
+            return about_out(theta, s), [add(x, y) for x, y in zip(
+                affine_vector(about_out(theta, kz=1.0), stands, (0.0, 0.0, 0.0)), r, strict=True)], theta
+
+        q = frame.point(q)
+        shape = shaped(q, None if self.rotate_about_point is None else frame.point(self.rotate_about_point),
+                       frame.point(centre) if self.rotate_about_point is None else None)
 
         def translation(p, cur):
             s, theta, r = shape(p)
@@ -403,8 +413,8 @@ class Wiggle(ManimAnimation):
             s = shape(p)[0]
             return tuple(s * c for c in cur)
 
-        return [Change(node, "translation", translation), Change(node, "angle", angle, from_scene=True),
-                Change(node, "scale", scale)]
+        return Form(node, at, [Change(node, "translation", translation), Change(node, "angle", angle, from_scene=True),
+                               Change(node, "scale", scale)], own=(TILTED,), above=(TILTED, UNEVEN, LEANED)).changes()
 
 
 def _cos(v):
@@ -534,7 +544,7 @@ class _SetOpacity(Recorded):
         return 1.0
 
     def changes(self) -> list[Change]:
-        return [Change(c.node, c.prop, c.value, stretches=c.stretches) for c in super().changes()]
+        return [Change(c.node, c.prop, c.value) for c in super().changes()]
 
 
 class Blink(ManimGroup, Succession):

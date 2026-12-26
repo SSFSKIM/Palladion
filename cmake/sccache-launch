@@ -20,19 +20,29 @@ case "${PALLADION_SCCACHE_NICE:-}" in
     unset SCCACHE_SERVER_UDS  # it would take precedence over the port
     ;;
 esac
-# With PALLADION_SCCACHE_SHARED (cmake/Palladion.cmake) checkouts share compiled files: a C, C++ or Objective-C++ compile hears of this checkout and its build directory
-# only by paths relative to the build directory it runs in (../../cpp/x.h, ./cpp/ir/generated/y.h). Then neither the
-# cache's key nor the object nor the dependency file names the checkout, and what one stored is right in every other:
-# the recorded dependencies lead each to its own headers. A path the program itself is to see (-D) stays as it is, and
-# that compile is shared with nobody. rustc is left alone (pld_rust_staticlib shares whole crates by itself).
+# With PALLADION_SHARED_OBJECTS (cmake/Palladion.cmake) checkouts share compiled files. A C, C++ or Objective-C++
+# compile then has two steps. The first writes the source with everything it includes into one file beside the object
+# (macros and conditions as they stand: -frewrite-includes) and the dependency file. The second compiles that file:
+# the key and the object come from one reading of the headers, so an edit, a sync or a checkout meanwhile cannot file
+# one text's object under another's key. Both hear of this checkout and its build directory only by paths relative to
+# the build directory (../../cpp/x.h, ./cpp/ir/generated/y.h), so neither the key nor the object nor the dependency
+# file names the checkout. A path the program itself is to see (-D) stays as it is, and that compile is shared with
+# nobody. rustc is left alone (pld_rust_staticlib shares whole crates by itself).
+#
+# The machine's object store holds such objects by that text, the options and the compiler, and is asked here, before
+# sccache: sccache's server preprocesses even for a hit, and on a busy machine that waits behind everybody's compiles.
+# It is $PALLADION_OBJECT_STORE (default ~/.local/share/palladion-object-store), bounded by $PALLADION_OBJECT_STORE_GB
+# (cmake/object_store.py), and off in CI (`CI` set) and with PALLADION_NO_OBJECT_STORE. An entry is <key>.o and
+# <key>.said: the object's checksum, which a hit verifies (a machine that lost power can hold a file of zeros), and
+# under it what the compiler said.
 S=${PALLADION_SOURCE_DIR:-} B=${PALLADION_BINARY_DIR:-} U=${PALLADION_SOURCE_FROM_BINARY:-}
-case "${1##*/}" in *clang* | cc | c++ | gcc* | g++*) ;; *) S= ;; esac
+case "${1##*/}" in *clang*) ;; *) S= ;; esac
+text=
 if [ -n "$S" ] && [ -n "$B" ] && [ -n "$U" ] && [ "$PWD" -ef "$B" ]; then
-  args=()
+  read_=() compile=() src='' out='' next=''
   for a; do
     o=
     case $a in
-      -D* | -U*) args+=("$a"); continue ;;
       -I/* | -F/*) o=${a:0:2} ;;
       -f*-prefix-map=/*) o=${a%%=*}= ;;
     esac
@@ -41,9 +51,33 @@ if [ -n "$S" ] && [ -n "$B" ] && [ -n "$U" ] && [ "$PWD" -ef "$B" ]; then
       "$B" | "$B"/*) p=.${p#"$B"} ;;
       "$S" | "$S"/*) p=$U${p#"$S"} ;;
     esac
-    args+=("$o$p")
+    a=$o$p
+    case $next in
+      -o) out=$a next='' ; continue ;;
+      -c) src=$a next='' ; continue ;;
+      -MT | -MF | -MQ) read_+=("$a") next='' ; continue ;;
+    esac
+    case $a in
+      -o | -c) next=$a ;;
+      -MD | -MMD) read_+=("$a") ;;
+      -MT | -MF | -MQ) read_+=("$a") next=$a ;;
+      *) read_+=("$a") compile+=("$a") ;;
+    esac
   done
-  set -- "${args[@]}"
+  case $src in
+    -* | '') ;;  # not one compile of one source as CMake writes it: as it came, shared with nobody
+    *.*) [ -z "$out" ] || text=$out.text.${src##*.} ;;
+  esac
+fi
+if [ -n "$text" ]; then
+  # The compile says the warnings, but for one about how a header was found, which only this step can.
+  "${read_[@]}" -Wno-everything -Wnonportable-include-path -E -frewrite-includes -o "$text" "$src" || { r=$?; rm -f "$text"; exit $r; }
+  if LC_ALL=C grep -qE '^[[:space:]]*#[[:space:]]*embed|\.incbin' "$text"; then
+    rm -f "$text"  # these only name the file they take in, so the text isn't all of it: as it came, for this checkout
+    text=
+  else
+    set -- "${compile[@]}" -o "$out" -c "$text"
+  fi
 fi
 # The server keeps the TMPDIR of whichever compile starts it, for every later
 # compile from every checkout, so a caller's own temporary directory, removed when
@@ -53,4 +87,45 @@ fi
 TMPDIR="${SCCACHE_DIR}-tmp"
 [ -d "$TMPDIR" ] || mkdir -p "$TMPDIR"
 export TMPDIR
-exec "$PALLADION_SCCACHE_BIN" "$@"
+[ -n "$text" ] || exec "$PALLADION_SCCACHE_BIN" "$@"
+
+sum() { if [ -x /sbin/sha256sum ]; then /sbin/sha256sum "$@"; else sha256sum "$@"; fi; }
+store=
+if [ -z "${CI:-}${PALLADION_NO_OBJECT_STORE:-}" ]; then
+  cxx=$(command -v "$1") key=
+  if [ -x /usr/bin/xcrun ] && [ "${cxx%/*}" = /usr/bin ]; then  # Apple's stand-in for the chosen Xcode's compiler
+    xcode=${DEVELOPER_DIR:-$(readlink /var/db/xcode_select_link)}
+    cxx=$xcode/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang
+    [ -x "$cxx" ] || cxx=$xcode/usr/bin/clang  # the command line tools
+  fi
+  # The compiler by its file (stat of GNU, then of BSD), what of the environment changes a compile, and the options.
+  file=$(stat -Lc '%s %Y' "$cxx" 2>/dev/null || stat -Lf '%z %m' "$cxx" 2>/dev/null) && read -r key _ < <({
+    printf '%s\0' 1 "$cxx" "$file" "${TOOLCHAINS:-}" "${SDKROOT:-}" "${MACOSX_DEPLOYMENT_TARGET:-}" "$@"
+    cat "$text"
+  } | sum)
+  store=${PALLADION_OBJECT_STORE:-$HOME/.local/share/palladion-object-store}
+  entry=$store/${key:0:2}/$key
+  if [ -n "$key" ] && [ -f "$entry.said" ] && cp "$entry.o" "$out" 2>/dev/null; then
+    read -r want < "$entry.said"
+    read -r have _ < <(sum "$out")
+    if [ "$want" = "$have" ]; then
+      tail -n +2 "$entry.said" >&2
+      touch -c "$entry.o" "$entry.said"
+      rm -f "$text"
+      exit 0
+    fi
+  fi
+fi
+"$PALLADION_SCCACHE_BIN" "$@" 2> "$text.said"
+r=$?
+cat "$text.said" >&2
+# Not with a word of sccache's own (its server went away), which every later hit would repeat.
+if [ $r = 0 ] && [ -n "$store" ] && [ -n "$key" ] && ! grep -q '^sccache: ' "$text.said" && mkdir -p "$store/${key:0:2}" 2>/dev/null; then
+  { sum "$out" | cut -d' ' -f1; cat "$text.said"; } > "$entry.$$.said" 2>/dev/null &&
+    cp "$out" "$entry.$$.o" 2>/dev/null && mv -f "$entry.$$.o" "$entry.o" && mv -f "$entry.$$.said" "$entry.said" ||
+    rm -f "$entry.$$.o" "$entry.$$.said"
+  [ -n "$(find "$store/bounded" -mmin -20 2>/dev/null)" ] ||
+    (python3 "${BASH_SOURCE[0]%/*}/object_store.py" "$store" > /dev/null 2>&1 &)
+fi
+rm -f "$text" "$text.said"
+exit $r

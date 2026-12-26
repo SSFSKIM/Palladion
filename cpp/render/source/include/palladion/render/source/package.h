@@ -5,7 +5,9 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -27,9 +29,12 @@ class CpuReuse;
 class LayerStore;
 class OutlineStore;
 class PictureHistory;
+class ProcessorTally;
 class SoftStore;
 namespace bin { class PathStore; }
 }  // namespace palladion::render::coverage2d
+namespace palladion::render::cuts { class Faced; }
+namespace palladion::ir { class Blobs; }
 namespace palladion::render::exprnodes { class Package; }
 namespace palladion::render::sky { struct KeptViews; }
 namespace palladion::render::view3d { class DrawSets; }
@@ -52,8 +57,12 @@ struct Brought {
   bool world = false;                                  // whether a layer of it may stand in the world (add_world)
   bool finish = false;                                 // whether a frame may have a finish: the engine's own (add_finish)
   bool glows = false;                                  // whether the scene states one, whatever it holds
+  bool layers = false;                                 // whether a surface has something over it or its gloss drawn out (add_layers)
   bool measured = false;                               // whether the job measures its frames (add_meter); no scene says so
+  std::shared_ptr<const ir::Blobs> blobs;              // where the blobs lie that its frames read; null where nobody said
+  bool planes = false;                                 // whether a layer of it may lie on a plane there (add_planes)
 };
+// With what the scenes of its views bring.
 Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene);
 // Of all of them, each once: for the one registry of a job over several scenes.
 Brought join(std::span<const Brought> all);
@@ -79,10 +88,15 @@ struct Blur {
   std::array<std::uint32_t, 2> size{};
   bool lit = false;
   bool middle = false;
+  bool beside = false;  // a frame may share its light with those beside it (graph/neighbours.h)
   bool cards = false;
+  bool all_light = false;  // scene::WorkerOptions'
   bool operator==(const Blur&) const = default;
 };
 bool has_3d(const scene::FrameDescription&);
+// Whether the frame's picture is made from those at graph::kRecordOffsets too. By its description alone, since a frame that
+// is, is named by what those show as well: where one is outside the scene, by itself in its place.
+bool reads_beside(const scene::FrameDescription&, const Blur&);
 // Whether a preset's frames read kept pictures of what stands still on the overlay, wherever a scene has it; and whether it
 // has the nodes for any kept picture, a card's or a layer's in the world.
 bool keeps_layers(const graph::ResolvedPreset&);
@@ -90,13 +104,16 @@ bool reads_layers(const graph::ResolvedPreset&);
 // How a job describes its frames; `two_views`: they may have two.
 Blur blur_of(const graph::ResolvedPreset&, const graph::RegistrySnapshot&, bool only_3d, Kept kept, bool two_views);
 
-// A worker that describes frames so. Which of the two a frame takes follows from the frame alone.
+// A worker that describes frames so. Which of the two a frame takes follows from the frame alone. A view that the frame shows
+// is a frame of its own, and described as one.
 class Describer {
  public:
   explicit Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options = {});
-  std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur&, ir::Diagnostics&);
+  // `drawn`: the kept pictures that the frame draws itself (scene::Worker::describe).
+  std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur&, ir::Diagnostics&, std::span<const ir::Hash> drawn = {});
   // The memory of its descriptions, to count once it is gone too.
   std::shared_ptr<const scene::FrameBlocks> blocks() const { return worker_.blocks(); }
+  bool all_light() const { return all_light_; }
 
  private:
   // Null where the frame has to be described at every step.
@@ -105,7 +122,11 @@ class Describer {
   bool keeps(const Blur& b) const { return b.kept == Kept::All || (b.kept == Kept::Worlds && scene_->has_world()); }
   std::shared_ptr<const scene::OpenedScene> scene_;
   scene::Worker worker_;
+  struct Views;  // that it shows, each with a describer of its own; null for none
+  std::shared_ptr<Views> views_;
+  std::span<const ir::Hash> drawn_;  // while it describes
   std::map<ir::Hash, std::optional<std::array<float, 4>>> extents_;  // of the paths that moved
+  bool all_light_ = false;
   bool flat_ = false;  // the last frame had nothing in the 3D pass: tried first at the next
 };
 
@@ -128,7 +149,7 @@ class SceneWorkers final {
   const std::string name;
   // brought_by(scene), once.
   const Brought brought;
-  std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics);
+  std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn = {});
 
  private:
   const Ahead ahead_;
@@ -136,15 +157,18 @@ class SceneWorkers final {
   std::vector<Describer> idle_;
 };
 
-// The strokes' outlines, the packed paths, the blurred pictures and what is known of the kept layers that N5's overlay has made, named by content alone: a
+// The strokes' outlines, the packed paths, the blurred pictures and what is known of the kept layers that N5's overlay has made, and the cut faces of solids, named by content alone: a
 // program that lives on keeps one set for all its sources, of any package and size, beside each other too, and then an edit's first picture
-// makes only what is new in it. Bounded (32, 128 and 256 MB, and 512 MB of images), what was not used lately leaving first. The same bytes with or
+// makes only what is new in it. Bounded (32, 128 and 256 MB, and 512 MB of images; 640 MB for faces), what was not used lately leaving first. The same bytes with or
 // without them.
 struct OverlayStores {
   std::shared_ptr<coverage2d::OutlineStore> outlines;
   std::shared_ptr<coverage2d::bin::PathStore> paths;
   std::shared_ptr<coverage2d::SoftStore> soft;
   std::shared_ptr<coverage2d::LayerStore> layers;
+  std::shared_ptr<cuts::Faced> cuts;
+  std::shared_ptr<coverage2d::ProcessorTally> refused = {};  // not kept but told: one job's, or null
+  std::uint64_t layer_bytes = 0;  // that a frame's overlay may read of kept pictures; 0: coverage2d::most_layer_bytes, less what the world's layers take
   static OverlayStores make();
   std::size_t bytes() const;  // held now
 };
@@ -158,7 +182,9 @@ class InSteps final {
   // One shot's, whose frames `of` has under its name; both may be nothing.
   InSteps(std::shared_ptr<InSteps> of, std::string shot) : of_(std::move(of)), shot_(std::move(shot)) {}
   void add(const std::string& why, std::size_t steps, const std::string& frame);
-  // A warning for each reason, once.
+  // The views of a scene that may hold more than an sRGB screen shows, in a video that goes brighter than its white.
+  void white(const scene::OpenedScene& scene);
+  // A warning for each reason and each such view, once.
   void tell(ir::Diagnostics&);
 
  private:
@@ -167,10 +193,12 @@ class InSteps final {
     std::set<std::tuple<std::string, std::size_t, std::string>> names;  // shot, length and name of a frame, which may be made more than once
   };
   void add(const std::string& why, std::size_t steps, const std::string& shot, const std::string& frame);
+  void white(const scene::OpenedScene& scene, const std::string& shot);
   const std::shared_ptr<InSteps> of_;
   const std::string shot_;
   std::mutex mutex_;
   std::map<std::string, Frames> why_;
+  std::map<std::tuple<std::string, std::string, std::uint32_t, std::uint64_t>, std::string> white_;  // shot, file, line and entity: the node's name
 };
 
 // From a frame's description to what the loop draws of it: its graph, the plan of that, and what its nodes read on the
@@ -184,17 +212,28 @@ class FrameMaker final {
              OverlayStores kept = {}, std::shared_ptr<graph::PlanMemo> plans = {},
              std::shared_ptr<const graph::ResolvedPreset> flat = {}, Kept whose = Kept::All, std::shared_ptr<InSteps> in_steps = {});
 
-  // `name`: the frame to a person. `describe` gives its description, or null or an error in the diagnostics.
+  // `name`: the frame to a person. `describe` gives its description, or null or an error in the diagnostics; `drawn`: with
+  // these of its kept pictures drawn in the frame, for one that would read too much of them (scene::Worker::describe).
   // `resources`: the content that the description names by hash. `brought`: the code of its own that it is drawn by.
   // `alone`: the job draws nothing else, so the frame makes what it reads of kept layers for itself (coverage2d/frame_parts.h).
+  // `beside`: how many frames share what the device holds for this one, a view and the frame that shows it among them.
   std::shared_ptr<loop::Described> make(
-      std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&)>& describe,
-      regions::ResourceFn resources, const Brought& brought, bool alone = false) const;
+      std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&, std::span<const ir::Hash> drawn)>& describe,
+      regions::ResourceFn resources, const Brought& brought, bool alone = false, std::uint32_t beside = 1) const;
+
+  // Tells whoever asked what the views of a scene that it draws leave out (InSteps::white).
+  void tell_white(const scene::OpenedScene& scene) const;
+  // `own`, the scene's frame `frame` as it made it, which has a record, with the records of those beside it. `frames`: by graph::kRecordOffsets; null outside the scene.
+  std::shared_ptr<loop::Described> beside(const loop::Described& own, std::span<const std::shared_ptr<const loop::Described>> frames, std::int64_t frame) const;
 
   const graph::TodayRoots& roots() const { return roots_; }
   const schema::PresetSettingsT& settings() const { return *preset_->table.settings; }
   // How a frame that it makes is described.
-  Blur blur() const { return blur_of(*preset_, *registry_, flat_ != nullptr, layers_ ? whose_ : Kept::None, roots_.two_views && !roots_.ids); }
+  Blur blur() const {
+    Blur out = blur_of(*preset_, *registry_, flat_ != nullptr, layers_ ? whose_ : Kept::None, roots_.two_views && !roots_.ids && !roots_.samples);
+    if (roots_.samples) out.all_light = true, out.beside = false;
+    return out;
+  }
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }
 
  private:
@@ -204,17 +243,24 @@ class FrameMaker final {
   const graph::TodayRoots roots_;
   const ViewBounds bounds_;
   const Kept whose_;
+  const std::uint64_t layer_bytes_;
   const std::shared_ptr<InSteps> in_steps_;  // null: nobody asks
   const std::shared_ptr<graph::PlanMemo> plans_;  // the caller's for several sources, or its own
   // The caller's, or made with this, because several workers describe at once. One reuse, since a source is one stream.
   std::shared_ptr<coverage2d::OutlineStore> outlines_;
   std::shared_ptr<coverage2d::CpuReuse> reuse_;
   std::shared_ptr<coverage2d::bin::PathStore> paths_;
+  struct Sizes;
+  // This, for the frames of that size that a frame shows as its view `nth`: a stream of their own.
+  std::shared_ptr<const FrameMaker> sized(std::uint32_t width, std::uint32_t height, std::size_t nth) const;
+  std::shared_ptr<Sizes> sizes_;
   std::shared_ptr<sky::KeptViews> key_views_;  // the last ones' data
   std::shared_ptr<view3d::DrawSets> draw_sets_;
+  std::shared_ptr<cuts::Faced> cuts_;
   std::shared_ptr<coverage2d::SoftStore> soft_;
   std::shared_ptr<coverage2d::LayerStore> layers_;  // null: the preset's class reads no kept pictures
   std::shared_ptr<coverage2d::PictureHistory> pictures_;
+  std::shared_ptr<coverage2d::ProcessorTally> refused_;
 };
 
 // Supply the same frozen registry and resolved preset as the EngineJob.
@@ -252,9 +298,16 @@ class PackageSource final : public loop::JobSource {
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return maker_.outlines(); }
 
  private:
+  // A frame without those beside it.
+  std::shared_ptr<const loop::Described> own(std::int64_t frame);
+  // The same, kept for the frames that read it: made once in a job whose frames follow one another.
+  std::shared_ptr<const loop::Described> kept(std::int64_t frame);
+
   const std::shared_ptr<SceneWorkers> workers_;
   const FrameMaker maker_;
   std::vector<scene::OpenedScene::Run> runs_;
+  std::mutex m_;
+  std::deque<std::pair<std::int64_t, std::shared_future<std::shared_ptr<const loop::Described>>>> kept_;  // the last asked for last
 };
 
 }  // namespace palladion::render::source

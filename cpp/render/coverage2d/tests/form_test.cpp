@@ -260,6 +260,146 @@ TEST(Form, LightsTakeThePaintUnderThem) {
   }
 }
 
+// What `c` takes of a lamp from the place (x, y, z), in binary64 and with the point of an axis nearest to the lamp's line searched for.
+struct Shade {
+  double reach, softness, spread = 0;  // the softness a pixel at least
+  double by(const scene::FormCaster& c, std::array<double, 3> p, std::array<double, 3> lamp, bool far) const {
+    const auto& m = c.place;
+    const double det = m[0] * m[3] - m[1] * m[2], scale = std::sqrt(std::fabs(det));
+    std::array<double, 3> v = lamp;
+    if (!far)
+      for (size_t k = 0; k < 3; ++k) v[k] -= p[k];
+    double left = 1;
+    for (const FormPiece& q : c.form->pieces) {
+      const auto turned = [&](double x, double y, double z) { return std::array{scale * (m[3] * x - m[2] * y) / det, scale * (m[0] * y - m[1] * x) / det, z / q.flat}; };
+      const auto u = turned(v[0], v[1], v[2]), at = turned(p[0] - m[4], p[1] - m[5], p[2] - c.rise);
+      const double uu = dot(u, u);
+      const auto ball = [&](double s, bool line, double* off) {
+        const double r = scale * (q.from[3] + s * (q.to[3] - q.from[3]));
+        std::array<double, 3> to;
+        for (size_t k = 0; k < 3; ++k) to[k] = scale * (q.from[k] + s * (q.to[k] - q.from[k])) / (k == 2 ? q.flat : 1) - at[k];
+        double t = dot(to, u) / uu;
+        if (!line) t = std::clamp(t, 0., far ? 1e30 : 1);
+        const double d = std::hypot(to[0] - t * u[0], to[1] - t * u[1], to[2] - t * u[2]);
+        if (off) return *off = d;
+        const double across = std::hypot(v[0], v[1]), way = t * across - std::sqrt(std::max(r * r - d * d, 0.)) * across / std::sqrt(uu);
+        const auto held = [](double x) { return std::clamp(x, 0., 1.); };
+        const double off2 = (u[0] - to[0]) * (u[0] - to[0]) + (u[1] - to[1]) * (u[1] - to[1]) + (u[2] - to[2]) * (u[2] - to[2]);
+        const double free = far ? 1 : held((off2 - r * r) / std::max(8 * r * r, 1e-18));  // the lamp is let by what it touches
+        const double wide = softness + spread * t * across;
+        return free * held((r - d) / wide + .5) * held(2 * r / wide) * held(t * std::sqrt(uu) / softness) * (reach > 0 ? held((reach - way) / (.6 * reach)) : 1);
+      };
+      double lo = 0, hi = 1;
+      for (int k = 0; k < 200; ++k) {
+        const double a = lo + (hi - lo) / 3, b = hi - (hi - lo) / 3;
+        double fa, fb;
+        ball(a, true, &fa), ball(b, true, &fb);
+        (fa <= fb ? hi : lo) = fa <= fb ? b : a;
+      }
+      left *= 1 - c.alpha * std::max({ball(0, false, nullptr), ball(1, false, nullptr), ball((lo + hi) / 2, false, nullptr)});
+    }
+    return 1 - left;
+  }
+};
+// A form whose light of one colour is black where it is shaded.
+FormUse shaded(std::vector<FormPiece> pieces, std::array<double, 3> lamp, bool far, std::vector<scene::FormCaster> by) {
+  FormUse f;
+  f.form = scene::make_form(0, std::move(pieces)), f.base = {0, 0, 0, 1}, f.casters = std::move(by);
+  scene::FormLight l;
+  l.stops = list_of({1, 1, 1, 1}, {1, 1, 1, 1}), l.lamp = lamp, l.far = far, l.shadowed = 1;
+  f.lights = {l};
+  return f;
+}
+
+TEST(Form, ItsShadowIsThatOfThePagesFormulas) {
+  std::mt19937 rng(11);
+  const auto unit = [&] { return std::uniform_real_distribution<double>(0, 1)(rng); };
+  double most = 0, dark = 0;
+  size_t count = 0;
+  Resources r;
+  const auto slant = r.image(1, 1, [](double, double, uint32_t of) { return of == 2 ? .5 : 1; });  // a stroke that leads as far along x as along y
+  for (int k = 0; k < 60; ++k) {
+    const Height ground{0, {capsule({80, 60, -100, 160}, {80, 60, -100, 160})}, {}};
+    const bool far = k % 3 == 2;
+    const std::array<double, 3> lamp = far ? std::array{unit() - .5, unit() - .5, .1 + unit()} : std::array{200 * unit() - 20, 160 * unit() - 20, 70 + 120 * unit()};
+    std::vector<scene::FormCaster> by;
+    for (int n = 1 + int(rng() % 3); n; --n) {
+      std::vector<FormPiece> bodies;
+      std::array<double, 4> last{30 * unit() - 15, 30 * unit() - 15, 10 * unit(), 2 + 8 * unit()};
+      for (int m = 1 + int(rng() % 3); m; --m) {
+        const std::array<double, 4> next{30 * unit() - 15, 30 * unit() - 15, 10 * unit(), 2 + 8 * unit()};
+        bodies.push_back(capsule(last, rng() % 4 ? next : last, rng() % 2 ? 1 : .4 + unit())), last = next;
+      }
+      const double a = 6 * unit(), g = .6 + unit(), h = rng() % 2 ? g : .4 + unit();
+      by.push_back({scene::make_form(0, bodies), {g * std::cos(a), g * std::sin(a), -h * std::sin(a), h * std::cos(a), 30 + 100 * unit(), 30 + 60 * unit()}, 60 + 15 * unit(), rng() % 2 ? 1 : .7});
+    }
+    auto f = shaded(ground.pieces, lamp, far, by);
+    f.shadow_reach = k % 4 ? 20 + 60 * unit() : 0, f.shadow_softness = k % 5 ? 8 * unit() : 0, f.shadow_lift = k % 2 ? 4 * unit() : 0, f.shadow_spread = k % 3 == 1 ? .5 * unit() : 0;
+    const Shade shade{f.shadow_reach, std::max(1., f.shadow_softness), f.shadow_spread};
+    const double way = k % 3 ? 0 : 45, share = k % 2 ? 1 : .4, to = way * share;
+    if (way > 0) f.strokes = slant, f.strokes_place = {double(W), 0, 0, double(H), 0, 0}, f.stroke_reach = way, f.stroke_share = share;
+    const auto shot = shoot(lit(f), r.resources());
+    for (int n = 0; n < 60; ++n) {
+      const int x = int(rng() % W), y = int(rng() % H);
+      const std::array<double, 3> p{x + .5 + to, y + .5 + to, ground(x + .5, y + .5) * (1 - share) + ground(x + .5 + way, y + .5 + way) * share + f.shadow_lift};
+      double want = 1;
+      for (const auto& c : by) want *= 1 - shade.by(c, p, lamp, far);
+      want = 1 - want;
+      most = std::max(most, std::fabs(red(shot, x, y) - (1 - want))), dark += want, ++count;
+    }
+  }
+  EXPECT_LT(most, 2e-3);
+  EXPECT_GT(dark / double(count), .03);
+}
+
+TEST(Form, WhatHasNoSizeToCastWithLeavesTheLightAlone) {
+  const auto dark = [](scene::FormCaster by, double reach = 40) {
+    auto f = shaded({capsule({80, 60, -300, 310}, {80, 60, -300, 310})}, {150, 60, 60}, false, {std::move(by)});
+    f.shadow_reach = reach;
+    return 1 - red(shoot(lit(f)), 70, 60);
+  };
+  const auto of = [](double length) { return scene::make_form(0, {capsule({80, 60, 25, 9}, {80 + length, 60, 25, 9})}); };
+  for (const double length : {0., 1e-9, 1e-7, 1e-6, 1e-5, 1e-4, 1e-2}) EXPECT_NEAR(dark({of(length), {1, 0, 0, 1, 0, 0}, 0, 1}), dark({of(0), {1, 0, 0, 1, 0, 0}, 0, 1}), 1e-2) << length;
+  EXPECT_GT(dark({of(0), {1, 0, 0, 1, 0, 0}, 0, 1}), .5);
+  EXPECT_LT(dark({of(5), {6e-17, 0, 0, 1, 80, 0}, 0, 1}), 1e-3);  // edge-on
+  EXPECT_LT(dark({of(5), {1, 0, 0, 1, 0, 0}, 0, 1}, 1e-12), 1e-3);
+}
+
+// What moves, grows or fades by a little changes its shadow by a little: at joints, through the way to the lamp, from nothing.
+TEST(Form, ItsShadowHasNoStep) {
+  constexpr int kSteps = 240;
+  constexpr double kNone = 0;
+  const auto of = [](std::vector<FormPiece> bodies, double alpha = 1) { return scene::FormCaster{scene::make_form(0, std::move(bodies)), {1, 0, 0, 1, 0, 0}, 0, alpha}; };
+  const std::array<double, 3> lamp{150, 60, 60};
+  const std::function<scene::FormCaster(double)> moves[] = {
+      [&](double u) { const double a = 6.2832 * u; return of({capsule({80, 60, 30, 9}, {80 + 30 * std::cos(a), 60 + 30 * std::sin(a), 30, 9})}); },
+      [&](double u) { const double a = 6.2832 * u; return of({capsule({80, 60, 30, 10}, {80 + 34 * std::cos(a), 60 + 34 * std::sin(a), 38, 3})}); },
+      [&](double u) { const double a = 6.2832 * u; return of({capsule({80, 60, 30, 3}, {80 + 34 * std::cos(a), 60 + 34 * std::sin(a), 30, 10})}); },
+      [&](double u) { const double a = 2.8 * u - 1.4; return of({capsule({60, 60, 25, 9}, {90, 60, 25, 8}), capsule({90, 60, 25, 8}, {90 + 25 * std::cos(a), 60 + 25 * std::sin(a), 25, 6})}); },
+      [&](double u) { return of({capsule({80, 60, 30, 14 * u}, {100, 70, 30, kNone})}); },
+      [&](double u) { return of({capsule({80, 60, 30, 14}, {100, 70, 30, 9})}, 1 - .999 * u); },
+      [&](double u) { return of({capsule({80, 60, -20 + 70 * u, 12}, {100, 50, -20 + 70 * u, 12})}); },
+      [&](double u) { return of({capsule({80, 60, 30, 12}, {80 + 90 * u, 60, 30 + 40 * u, 8})}); },  // an arm that reaches for the lamp, and past it
+  };
+  for (size_t k = 0; k < std::size(moves); ++k) {
+    std::vector<std::array<double, 4>> before;
+    double most = 0, dark = 0;
+    for (int i = 0; i <= kSteps; ++i) {
+      auto f = shaded({capsule({80, 60, -300, 310}, {80, 60, -300, 310})}, lamp, false, {moves[k](double(i) / kSteps)});
+      f.shadow_reach = 40, f.shadow_softness = 6, f.shadow_spread = k % 2 ? .1 : 0;
+      auto shot = shoot(lit(f));
+      for (int y = 10; y < H; y += 5)
+        for (int x = 10; x < W; x += 5) {
+          if (i) most = std::max(most, std::fabs(red(shot, x, y) - red(before, x, y)));
+          dark = std::max(dark, 1 - red(shot, x, y));
+        }
+      before = std::move(shot);
+    }
+    EXPECT_LT(most, .2) << k;
+    EXPECT_GT(dark, .6) << k;
+  }
+}
+
 TEST(Form, StrokesReadTheNormalAtTheirMiddle) {
   Resources r;
   // One stroke: every place's way goes to x = 60, up to 40 of the drawing's units, along x alone.
@@ -276,6 +416,206 @@ TEST(Form, StrokesReadTheNormalAtTheirMiddle) {
     for (size_t k = 0; k < 3; ++k) n[k] = .45 * own[k] + .55 * middle[k];
     EXPECT_NEAR(red(shot, x, y), .5 + .5 * dot(n, {.7, .3, .5}), .008) << x << ' ' << y;
   }
+}
+
+// Marks of a brush, 12 by 6 pixels each and turned a little: a way to its middle, and a number of its own.
+struct Marks {
+  static constexpr int kFine = 4;  // pixels of the picture in one of the output's
+  static constexpr double kReach = 8, kC = .96, kS = .28;
+  static double hairs(int i, int j) { return .5 + .35 * std::sin(12.9898 * i + 78.233 * j); }
+  static std::array<double, 3> at(double x, double y) {  // how far its middle is, and that number less a half
+    const double u = kC * x + kS * y, v = kC * y - kS * x;
+    const int i = int(std::floor(u / 12)), j = int(std::floor(v / 6));
+    const double a = 12 * i + 6 - u, b = 6 * j + 3 - v;
+    return {kC * a - kS * b, kS * a + kC * b, hairs(i, j) - .5};
+  }
+  static bool inside(double x, double y, double by) {
+    double u = kC * x + kS * y, v = kC * y - kS * x;
+    u -= 12 * std::floor(u / 12), v -= 6 * std::floor(v / 6);
+    return u > by && u < 12 - by && v > by && v < 6 - by;
+  }
+  static void put(FormUse& f, Resources& r, double size, std::array<double, 2> fine = {kFine, kFine}) {
+    const std::array<uint32_t, 2> side{uint32_t(std::lround(W * fine[0])), uint32_t(std::lround(H * fine[1]))};
+    const double u = double(W) / side[0], v = double(H) / side[1];
+    f.strokes = r.image(side[0], side[1], [&](double x, double y, uint32_t k) {
+      const auto m = at(x * u, y * v);
+      return k < 2 ? (128 + 127 * m[k] / kReach) / 255 : k == 2 ? m[2] + .5 : 1;
+    });
+    f.strokes_place = {size * u, 0, 0, size * v, 0, 0}, f.stroke_reach = kReach * size;
+  }
+};
+
+// Each stroke by the light and the shadow at its own middle, in the page's formulas.
+TEST(Form, TornBordersRunAlongStrokes) {
+  Resources r;
+  const Height want{0, {capsule({70, 60, 0, 50}, {90, 62, 0, 46})}, {}};
+  const std::array<double, 3> lamp{150, 20, 90};
+  const scene::FormCaster by{scene::make_form(0, {capsule({95, 45, 62, 8}, {120, 60, 66, 10})}), {1, 0, 0, 1, 0, 0}, 0, .8};
+  for (const bool cast : {false, true})
+    for (const double torn : {.4, 1.}) {
+      FormUse f;
+      f.form = scene::make_form(0, want.pieces);
+      scene::FormLight l;
+      l.stops = list_of({1, 1, 1, 1}, {0, 0, 0, 1}), l.lamp = lamp, l.at = cast ? -40 : .6, l.softness = .3, l.grain = .9;
+      f.lights = {l}, f.base = {0, 0, 0, 1};
+      if (cast) f.casters = {by}, f.lights[0].shadowed = 1, f.shadow_softness = 9, f.shadow_lift = .5;
+      Marks::put(f, r, 1), f.stroke_share = .5, f.torn = torn;
+      const auto shot = shoot(lit(f), r.resources());
+      const double w = 1 - .9 * torn, share = .5 + .5 * torn;
+      const Shade shade{0, 9, 0};
+      double most = 0, low = 1, high = 0;
+      for (int y = 20; y < 100; ++y)
+        for (int x = 30; x < 125; ++x) {
+          const double X = x + .5, Y = y + .5;
+          if (!Marks::inside(X, Y, 1.4)) continue;
+          const auto m = Marks::at(X, Y);
+          const double grain = std::round(255 * (m[2] + .5)) / 255 - .5;
+          double is;
+          if (cast) {
+            const std::array<double, 3> p{X + share * m[0], Y + share * m[1], want(X, Y) + share * (want(X + m[0], Y + m[1]) - want(X, Y)) + .5};
+            const double v = std::min(shade.by(by, p, lamp, false) / .8, 1.) - .5;
+            is = 1 - .8 * std::clamp((v + torn * .9 * grain * (1 - 4 * v * v)) / w + .5, 0., 1.);
+          } else {
+            const auto own = want.normal(X, Y), middle = want.normal(X + m[0], Y + m[1]);
+            std::array<double, 3> n, to{lamp[0] - X, lamp[1] - Y, lamp[2] - want(X, Y)};
+            for (size_t k = 0; k < 3; ++k) n[k] = (1 - share) * own[k] + share * middle[k];
+            const double t = (.6 - dot(n, to) / std::sqrt(dot(to, to))) / .3;
+            is = std::clamp(.5 - (t + .9 * grain * std::max(1 - 4 * t * t, 0.)) / w, 0., 1.);
+          }
+          most = std::max(most, std::fabs(red(shot, x, y) - is)), low = std::min(low, is), high = std::max(high, is);
+        }
+      EXPECT_LT(most, torn < 1 ? .06 : .22) << cast << ' ' << torn;  // the edge is a tenth as wide, and averaged over what the form turns in a pixel
+      EXPECT_LT(low, .25);
+      EXPECT_GT(high, .9);
+    }
+}
+
+using Shot = decltype(shoot(bare()));
+
+// How far each of the pictures of `f` is from the mean of one drawn four times as large, where that is no single stroke: as a share of what it
+// would be with one or the other in a pixel.
+std::vector<double> off_by(const FormUse& f, Resources& r, double size, const std::vector<Shot>& shots) {
+  std::vector<double> off(shots.size());
+  double spread = 0;
+  size_t count = 0;
+  for (int j = 0; j < 4; ++j)
+    for (int i = 0; i < 4; ++i) {
+      auto g = f;
+      Marks::put(g, r, 4 * size);
+      g.place = {4, 0, 0, 4, -double(W) * i, -double(H) * j}, g.strokes_place[4] = -double(W) * i, g.strokes_place[5] = -double(H) * j;
+      const auto part = shoot(lit(g), r.resources());
+      for (int y = 0; y < H / 4; ++y)
+        for (int x = 0; x < W / 4; ++x) {
+          const int X = i * W / 4 + x, Y = j * H / 4 + y;
+          if (std::hypot(X - 80, Y - 60) > 42) continue;
+          double mean = 0;
+          for (int b = 0; b < 4; ++b)
+            for (int a = 0; a < 4; ++a) mean += red(part, 4 * x + a, 4 * y + b) / 16;
+          if (mean < .03 || mean > .97) continue;
+          for (size_t k = 0; k < shots.size(); ++k) off[k] += std::pow(red(shots[k], X, Y) - mean, 2);
+          spread += std::pow(std::round(mean) - mean, 2), ++count;
+        }
+    }
+  EXPECT_GT(count, 150u);
+  for (double& v : off) v = std::sqrt(v / spread);
+  return off;
+}
+
+// Where strokes meet, a pixel shows how much of it each takes: a picture is the mean of one drawn four times as large. Those
+// of strokes with numbers, of ones that only their middles tell apart, under a far lamp, of ones smaller than a pixel, and of ones on both sides of a
+// crease, whose mean lies in it.
+TEST(Form, TornBordersHaveNoStairs) {
+  Resources r;
+  for (const int kind : {0, 1, 2, 3, 4}) {
+    const double size = kind == 2 ? 1 / 16. : 1;
+    FormUse f;
+    f.form = scene::make_form(0, {capsule({70, 60, 0, 50}, {90, 62, 0, 46})}), f.base = {0, 0, 0, 1};
+    if (kind == 3) {
+      f = shaded({capsule({80, 60, -300, 310}, {80, 60, -300, 310})}, {.3, .1, 1}, true, {{scene::make_form(0, {capsule({60, 50, 35, 14}, {100, 66, 35, 18})}), {1, 0, 0, 1, 0, 0}, 0, 1}});
+      f.shadow_softness = 12;
+    } else {
+      scene::FormLight l;
+      l.stops = list_of({1, 1, 1, 1}, {0, 0, 0, 1}), l.at = .6, l.softness = .3, l.grain = kind == 1 ? 0 : .9;
+      l.lamp = {150, 20, 90};
+      if (kind == 1) l.far = true, l.lamp = {.6, -.3, .74};
+      f.lights = {l};
+      if (kind == 4) f.form = scene::make_form(0, {capsule({62, 20, 0, 22}, {62, 100, 0, 22}), capsule({98, 20, 0, 22}, {98, 100, 0, 22})}), f.lights[0].grain = 0, f.lights[0].at = .5, f.lights[0].lamp = {80, 60, 120};
+    }
+    f.stroke_share = .5, f.torn = 1, Marks::put(f, r, size);
+    f.strokes_u = f.strokes_v = schema::Spread::Repeat;
+    const auto far = off_by(f, r, size, {shoot(lit(f), r.resources())})[0];
+    // Drawn with one or the other it would be 1.
+    EXPECT_LT(far, .5) << kind;
+  }
+}
+
+// The same whatever the picture measures: one that isn't as many pixels to the output's along both axes is read several times a pixel.
+TEST(Form, TornBordersStayWhereTheyAreInPicturesOfAnySize) {
+  Resources r;
+  FormUse f;
+  scene::FormLight l;
+  l.stops = list_of({1, 1, 1, 1}, {0, 0, 0, 1}), l.at = .6, l.softness = .3, l.grain = .9, l.lamp = {150, 20, 90};
+  f.form = scene::make_form(0, {capsule({70, 60, 0, 50}, {90, 62, 0, 46})}), f.base = {0, 0, 0, 1}, f.lights = {l}, f.stroke_share = .5, f.torn = 1;
+  f.strokes_u = f.strokes_v = schema::Spread::Repeat;
+  const std::vector<std::array<double, 2>> fine{{2, 2}, {2.1, 2}, {2, 2.2}, {3.2, 3}, {3.8, 4}, {5, 4.6}, {2, 3.5}};
+  std::vector<Shot> shots;
+  for (const auto& by : fine) Marks::put(f, r, 1, by), shots.push_back(shoot(lit(f), r.resources()));
+  const auto far = off_by(f, r, 1, shots);
+  for (size_t k = 0; k < fine.size(); ++k) EXPECT_LT(far[k], .55) << fine[k][0] << " by " << fine[k][1];
+}
+
+// Between two strokes on one side of a border a pixel that is nearly all of one is as dark as they are, and no dot of a line along them.
+TEST(Form, NoPixelStandsOutBetweenStrokesOfOneSide) {
+  Resources r;
+  FormUse f;  // nearly level, its border so narrow that no stroke is half over it
+  scene::FormLight l;
+  l.stops = list_of({1, 1, 1, 1}, {0, 0, 0, 1}), l.at = .74, l.softness = .05, l.far = true, l.lamp = {.6, -.3, .74};
+  f.form = scene::make_form(0, {capsule({80, 60, -300, 310}, {80, 60, -300, 310})}), f.base = {0, 0, 0, 1}, f.lights = {l}, f.stroke_share = .5, f.torn = 1;
+  f.strokes_u = f.strokes_v = schema::Spread::Repeat;
+  int out = 0;
+  for (const std::array<double, 2>& fine : {std::array{2., 2.}, {1.3, 1.3}, {2.6, 2.7}}) {
+    Marks::put(f, r, 1, fine);
+    const auto shot = shoot(lit(f), r.resources());
+    for (int y = 1; y < H - 1; ++y)
+      for (int x = 1; x < W - 1; ++x) {
+        double least = 1, most = 0;
+        for (int j = -1; j <= 1; ++j)
+          for (int i = -1; i <= 1; ++i)
+            if (i || j) least = std::min(least, red(shot, x + i, y + j)), most = std::max(most, red(shot, x + i, y + j));
+        out += most - least < .001 && std::fabs(red(shot, x, y) - least) > .02;
+      }
+  }
+  EXPECT_EQ(out, 0);
+}
+
+// Soft borders are read so too: between two strokes on both sides of a crease the mean of their ways leads into it, and drew a line of its light.
+TEST(Form, SoftBordersHaveNoLinesBetweenStrokes) {
+  Resources r;
+  FormUse f;
+  scene::FormLight l;
+  l.stops = list_of({1, 1, 1, 1}, {0, 0, 0, 1}), l.at = .5, l.softness = .3, l.lamp = {80, 60, 120};
+  f.form = scene::make_form(0, {capsule({62, 20, 0, 22}, {62, 100, 0, 22}), capsule({98, 20, 0, 22}, {98, 100, 0, 22})});
+  f.base = {0, 0, 0, 1}, f.lights = {l}, f.stroke_share = .9, Marks::put(f, r, 1), f.strokes_u = f.strokes_v = schema::Spread::Repeat;
+  EXPECT_LT(off_by(f, r, 1, {shoot(lit(f), r.resources())})[0], .3);
+}
+
+// As a shadow goes over the strokes, each darkens once and brightens once.
+TEST(Form, AStrokeFlipsOnce) {
+  Resources r;
+  auto f = shaded({capsule({80, 60, -300, 310}, {80, 60, -300, 310})}, {.3, .1, 1}, true, {});
+  f.shadow_softness = 10, Marks::put(f, r, 1), f.stroke_share = .5, f.torn = .9, f.lights[0].grain = 1;
+  std::vector<int> turns(size_t(W) * H);
+  std::vector<int> dark(size_t(W) * H);
+  for (int k = 0; k <= 160; ++k) {
+    f.casters = {{scene::make_form(0, {capsule({double(k) - 10, 60, 35, 14}, {double(k) - 10, 60, 35, 14})}), {1, 0, 0, 1, 0, 0}, 0, 1}};
+    const auto shot = shoot(lit(f), r.resources());
+    for (size_t i = 0; i < turns.size(); ++i) {
+      const int now = shot[i][0] < .3 ? 1 : shot[i][0] > .7 ? 0 : dark[i];
+      turns[i] += now != dark[i], dark[i] = now;
+    }
+  }
+  EXPECT_LE(*std::max_element(turns.begin(), turns.end()), 2);
+  EXPECT_GT(std::count(turns.begin(), turns.end(), 2), 400);
 }
 
 // The same where the drawing at rest is of another size than what it is posed to: the reach is a length at rest.

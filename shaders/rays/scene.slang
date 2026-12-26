@@ -1,7 +1,8 @@
 // What cpp/render/rays builds its structures from, where a build cannot read it as it lies.
 //   csPlace    the frame's instances (rays.h, Placed) as the records the top structure is built from
 //              (gpu::InstanceRecord), each with the address of its structure.
-//   csCopies   the instances of a draw's copies (rays.h, CopiesOf), one for each row of their table, after those.
+//   csCopies   the instances of copies (rays.h, CopiesOf), after those: one for each row of a table, of the one mesh among those
+//              that share the place which the row shows.
 //   csCorners  a formula surface's triangles at one step as their corners alone, so that a structure is refitted from
 //              step to step: a refit may move corners and change nothing else, and the surface's own indices
 //              (expr.streams.v1) change where a point of it comes to be or ceases to.
@@ -41,7 +42,7 @@ struct CopiesPush {
     uint64_t* structures;
     uint* records;
     uint absent;           // DeviceFacts::rays.absentInstances
-    uint pad;
+    uint count;            // how many of them share a place for each row, which shows one of them at most
 };
 [[vk::push_constant]] ConstantBuffer<CopiesPush> gCopies;
 
@@ -80,11 +81,14 @@ bool thick(inout Matrix m) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csCopies(uint3 id: SV_DispatchThreadID) {
-    const CopiesOf of = *gCopies.of;
     const uint row = id.x;
-    if (row >= of.rows) return;
+    if (row >= gCopies.of[0].rows) return;
+    const uint shown = gCopies.rows[gCopies.of[0].which + row];
+    uint at = 0;
+    while (at + 1 < gCopies.count && gCopies.of[at].child != shown) ++at;
+    const CopiesOf of = gCopies.of[at];
     const uint64_t structure = gCopies.structures[of.what & 0xFFFFFFu];
-    if (gCopies.rows[of.which + row] == of.child) {
+    if (shown == of.child) {
         Matrix m;
         for (uint k = 0; k < 12; ++k) m[k] = asfloat(gCopies.rows[of.matrices + 12 * row + k]);
         m = through(through(of.space, m), of.below);

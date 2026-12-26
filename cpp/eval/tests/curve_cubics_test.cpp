@@ -276,6 +276,72 @@ TEST(CurveCubics, RandomCurvesAreWithinTheirTolerance) {
   EXPECT_GT(chords, 5000u);
 }
 
+/// A curve through a sum of tables read at one place, each times a wave of the read: as a flow or a signal is drawn from what a
+/// script worked out. `cells` is how many of a table's cells it runs through.
+struct SumOfTables {
+  Program p;
+  double t0, t1, cells;
+  bool plain;  // the sum alone, at its own parameter
+};
+SumOfTables sum_of_tables(std::mt19937& random) {
+  const auto below = [&](int n) { return int(random() % std::uint32_t(n)); };
+  Builder b;
+  const E t = b.param(0), r = b.read(0);
+  const int cells = 24 << below(4), terms = 4 + below(50), kind = below(5), rough = below(4);
+  const double from = -3 + 0.1 * below(3), step = (3 - from) / cells;
+  const E place = kind == 1 ? 0.8 * t - 0.3 : t;
+  E sum = 0.1 * r;
+  for (int k = 0; k < terms; ++k) {
+    SampledTable table{from, 3, 1, {}};
+    const double bend = 1 + below(5), turn = below(7), size = 1.5 / terms;
+    for (int i = 0; i <= cells; ++i) {
+      const double x = from + i * step;
+      table.values.push_back(size * (std::cos(bend * x + turn) + (rough == 0 ? (below(101) - 50) / 50.0 : 0)));
+    }
+    sum = sum + b.sampled(std::make_shared<const SampledTable>(std::move(table)), std::uint32_t(k), place) * cos((0.5 + 0.25 * k) * r + turn);
+  }
+  E x = t, y = sum;
+  if (kind == 2) y = sum * max(min(2 * (t + r), b.constant(1)), b.constant(0));  // it comes in from one side
+  if (kind == 3) y = sum * exp(-0.3 * (t * t)) + 0.2 * sin(2 * t - r);
+  if (kind == 4) {  // seen by a camera
+    const E w = 1 + 0.1 * t + 0.15 * sum;
+    x = t / w, y = sum / w;
+  }
+  std::string error;
+  const std::uint32_t outputs[2] = {x.id, y.id};
+  auto p = Program::compile(b.graph, outputs, 1, error);
+  EXPECT_TRUE(p) << error;
+  const double t0 = -3.5 + 0.5 * below(4), t1 = t0 + std::ldexp(5.0, -below(4));
+  const double passed = (std::min(t1, 3.0) - std::max(t0, from)) / step;
+  if (below(3) == 0) return {std::move(*p), t1, t0, passed, kind == 0};
+  return {std::move(*p), t0, t1, passed, kind == 0};
+}
+
+TEST(CurveCubics, ASumOfTablesTakesAPieceFromSampleToSample) {
+  std::mt19937 random(31);
+  for (int round = 0; round < 300; ++round) {
+    const SumOfTables c = sum_of_tables(random);
+    const std::vector<double> reads{double(random() % 200) / 16};
+    EvaluatedPath path;
+    const Drawn d = drawn(c.p, c.t0, c.t1, kTolerance, &path, reads);
+    ASSERT_TRUE(path.complete) << round;
+    EXPECT_LE(d.farthest, 1.001) << "round " << round;
+    if (c.plain) EXPECT_LE(d.chords + d.cubics, 1.1 * c.cells + 12) << "round " << round;
+    // And cut for a box of what it reads.
+    const double wide = std::ldexp(1.0, -int(random() % 8));
+    const Interval around[1] = {Interval::of(reads[0], reads[0] + wide)};
+    const auto cuts = cut_curve(c.p, c.t0, c.t1, around, kTolerance);
+    if (!cuts) continue;
+    for (const double share : {0.0, 0.41, 1.0}) {
+      const std::vector<double> at{share == 1 ? reads[0] + wide : reads[0] + wide * share};
+      std::vector<double> params;
+      const auto of_box = draw_cuts(c.p, c.t0, c.t1, *cuts, at, &params);
+      ASSERT_TRUE(of_box) << round;
+      EXPECT_LE(held(c.p, c.t0, c.t1, kTolerance, *of_box, params, at).farthest, 1.001) << "round " << round << " at " << at[0];
+    }
+  }
+}
+
 std::ptrdiff_t runs(const EvaluatedPath& path) { return std::ranges::count(path.verbs, std::uint8_t(V::MoveTo)); }
 
 TEST(CurveCuts, OfABoxOfReadsHoldAtEachOfThem) {
