@@ -1066,15 +1066,14 @@ class ScriptState:
             since = self._time()
         except _ValueUnknown:
             return order
-        out = Order(play, self._scene().core)
+        out = Order(play, self._scene().core, order.assumed)
         out._same(("time",), (id(play), "start"), round(since * FLICKS_PER_SECOND))
         return out
 
     @staticmethod
     def _ended(leaf, other, order) -> bool:
         """Whether a leaf of the play has ended as another begins."""
-        a, b = leaf.place, other.place
-        return order.before(a, b) or order.has_words and not order.before(b, a) and order.by_words().before(a, b)
+        return order.before(leaf.place, other.place)
 
     def _publish(self, settled: list, leaf, order) -> list:
         """Has the script know the ends in `settled`, `[(a leaf, its cut)]`: of those that are over as a leaf begins, or of all. The rest comes back."""
