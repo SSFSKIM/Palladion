@@ -1863,9 +1863,10 @@ table WarpClip {
 }
 
 /// Who computes a StepClip's samples (C3 AD13): the step stage from its `step` (Traced), or
-/// the builder at the stage's callouts (the external form below). Shipped values never
-/// change meaning.
-enum StepSource : ubyte { Traced = 0, External = 1, Marked = 2, MarkedWithEntryCalls = 3 }
+/// the builder at the stage's callouts (the external form below); or, of a Planned one, which
+/// stands on a Tracker that a NamePlace or a Name of Composition.names gives, the plan of names. It
+/// has no step, no reads and order 0. Shipped values never change meaning.
+enum StepSource : ubyte { Traced = 0, External = 1, Marked = 2, MarkedWithEntryCalls = 3, Planned = 4 }
 
 /// The state a read the builder declares or queries is taken in, at frame k (the stage
 /// plan's head rule 3): Left, the left limit at k; Capture, k with its zero-length writes
@@ -2139,6 +2140,57 @@ table Claim {
 
 // ---------------------------------------------------------------- package
 
+/// Where names stand round the things that they are the names of.
+enum NameStand : ubyte {
+  /// In two columns, left and right of `around`, each level with its place or as near as the others allow. While the
+  /// thing leaves the frame no room for them, as Beside.
+  Margins = 0,
+  Beside = 1,  // near its place, on a short leader, and with it
+  On = 2,      // centred on its place, without a leader
+}
+
+/// What a name leads to, in one of two ways: a point of a node, which what stands before it hides; or a place in the frame
+/// that Trackers give, for what is no solid. None is 0xFFFFFFFF.
+table NamePlace {
+  node:uint = 4294967295 (id: 0);   // it goes with this node. Its own surfaces and those below it hide it only from behind
+  point:Vec3 (id: 1);               // in the node's own space; absent: the build finds one on those surfaces, for the eye to meet
+  at:uint = 4294967295 (id: 2);     // a Tracker: x and y in the frame
+  there:uint = 4294967295 (id: 3);  // a Tracker: above 0 where it can be seen; and, of On, the radius round it that the words
+                                    // have to lie in, no matter how large at 0. Absent: always, and no matter
+  /// Trackers whose values the build writes, each by a track of one Planned StepClip.
+  end:uint = 4294967295 (id: 4);    // x and y in the frame: where a leader ends
+  seen:uint = 4294967295 (id: 5);   // how much it is seen, 0 to 1; and how much it is in the frame
+  copy:uint = 4294967295 (id: 6);   // where `node` is a Copies: the row whose copy alone is meant, without a `point`
+}
+
+table Name {
+  /// What draws the words: its box, which their place doesn't change, is their size, and while it shows they are needed.
+  words:uint = 4294967295 (id: 0);
+  /// Trackers whose values the build writes, as those of a place.
+  at:uint = 4294967295 (id: 1);     // x and y in the frame of the middle of the words
+  show:uint = 4294967295 (id: 2);   // the side that they run to from their leader, 1 right, -1 left, 0 for both; how much they show, 0 to 1
+  places:[NamePlace] (id: 3);       // one at least
+}
+
+/// Names that the build places, over the whole of the time in which they are needed, clear of each other, of those of the
+/// entries before this one and of `around`, so that each stands calmly. One that comes on elsewhere, or changes at a cut,
+/// is nowhere drawn between its two places, inside a frame's shutter neither (BakedTrackData.jumps). What shows is the plan's: a name whose place is
+/// hidden goes in time and comes back after it, but for one so short that it would only flash. What hides a place is the
+/// scene's surfaces, each by its opacity then: not what a shader draws in space, nor 2D content on a card.
+///
+/// The plan sees every value that it writes at 1. So the opacity of a surface may follow one; a camera, where a
+/// named node stands or a Tracker of a place that does is refused.
+table Names {
+  names:[Name] (id: 0);             // the first has the first choice
+  around:[uint] (id: 1);            // nodes, with all below them
+  stand:NameStand (id: 2);
+  keeps_hidden:bool (id: 3);        // a name whose place is hidden stays where it is
+  area:[double] (id: 4);            // x and y of the lowest and of the highest corner of what the words stay in
+  gap:double (id: 5);               // between two names
+  buff:double (id: 6);              // between a margin and the thing
+  fade:double (id: 7);              // seconds in which a name goes
+}
+
 table Composition {
   nodes:[Node] (id: 0);
   expr:ExprGraph (id: 1);
@@ -2194,6 +2246,8 @@ table Composition {
   /// opaque: the path's fill opacity doesn't count, nor whether the path shows. 0xFFFFFFFF (the default) is none. Refused at
   /// validation (PACKAGE_INVALID) where it is no Path2D.
   background_of:uint = 4294967295 (id: 18);
+  /// The names that the build places, in the order in which it does: a later entry keeps clear of the earlier ones.
+  names:[Names] (id: 19);
 }
 
 /// A resource of the package. Its bytes live in the container; `hash` is their

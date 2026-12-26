@@ -54,9 +54,32 @@ void earlierList(Harness& h) {
     h.completeAll();
 }
 
+// Two frames in flight whose recordings use the same bytes and the same image of the queue's memory (gpu.h): the second's
+// writes meet the first's reads and writes.
+void queueMemory(Harness& h) {
+    std::vector<std::shared_ptr<Recording>> keep;
+    for (int i = 0; i < 2; ++i) {
+        Builder b;
+        const uint32_t s = b.scratch(), x = b.texture(kTexStorage | kTexSampled, Format::RGBA8Unorm, 8, 8);
+        b.compute({{s, W, kStageCompute}});
+        b.compute({{s, R, kStageCompute}, {x, W, kStageCompute}});
+        b.render({{x, R, kStageFragment}});
+        auto f = h.admit();
+        keep.push_back(h.record(f, b.build()));
+        f->release();
+    }
+    for (const auto& r : keep) h.submit({{r, 0}});
+    h.completeAll();
+}
+
 }  // namespace
 
 std::string run(Mutation m) {
+    if (m == Mutation::QueueMemory) {
+        Config v = kVulkan, a = kMetal;
+        v.queue = a.queue = true;
+        return judge(v, m, queueMemory) + judge(a, m, queueMemory);
+    }
     const Scenario s = m == Mutation::InList ? inList : m == Mutation::EarlierList ? earlierList : nullptr;
     if (!s) return std::string("no witness here for the mutation ") + mutationName(m);
     constexpr int kRAW = int(sc::Violation::ReadAfterWrite);

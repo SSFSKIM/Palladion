@@ -474,7 +474,7 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
                        std::shared_ptr<const graph::ResolvedPreset> flat, Kept whose, std::shared_ptr<InSteps> in_steps)
     : registry_(std::move(registry)), preset_(std::move(preset)), flat_(std::move(flat)), store_(std::move(store)),
       roots_(std::move(roots)), bounds_(bounds), whose_(whose == Kept::All && preset_ && !keeps_layers(*preset_) ? Kept::Worlds : whose),
-      layer_bytes_(kept.layer_bytes ? kept.layer_bytes : coverage2d::kMostLayerBytes), in_steps_(std::move(in_steps)),
+      layer_bytes_(kept.layer_bytes), in_steps_(std::move(in_steps)),
       plans_(plans ? std::move(plans) : std::make_shared<graph::PlanMemo>()), key_views_(std::make_shared<sky::KeptViews>()),
       draw_sets_(std::make_shared<view3d::DrawSets>()), cuts_(kept.cuts ? kept.cuts : std::make_shared<cuts::Faced>()) {
   if (!registry_ || !preset_ || !preset_->table.settings || !store_)
@@ -653,6 +653,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
                     !dynamic_cast<const std::runtime_error*>(&e);
     return refuse("frame preparation failed: " + why);
   };
+  // The world's layers come first: what they leave, the flat ones may take.
+  const std::uint64_t most = coverage2d::most_layer_bytes(store_->shared_limit());
   coverage2d::FrameReads kept;  // null: no step reads any
   world2d::WorldReads world;
   std::optional<graph::WorldInputs> in_world;
@@ -666,9 +668,14 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::vector<graph::Params> card_parts;
   std::optional<graph::Params> drawn;
   try {
+    if (!description->world.empty()) {
+      world = world2d::read_world(*description, int(settings.output_width), int(settings.output_height), resources, layers, paths_, soft_, most);
+      in_world = world2d::world_inputs(*world.world);
+    }
+    const std::uint64_t flat = layer_bytes_ ? layer_bytes_ : most;
     for (std::vector<ir::Hash> over; layers;) {
       kept = coverage2d::read_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers, paths_, soft_,
-                                     layer_bytes_, alone && !preset.group(coverage2d::kPartsKind).empty());
+                                     flat - std::min(flat, world.bytes), alone && !preset.group(coverage2d::kPartsKind).empty());
       // Layers that take too much together: the frame is described with the draws of the lowest in their place.
       const std::size_t before = over.size();
       for (const ir::Hash& h : kept.drawn)
@@ -680,10 +687,6 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       again = drawn_as(std::move(again)).description;
       if (again->digest == description->digest) break;
       description = std::move(again);
-    }
-    if (!description->world.empty()) {
-      world = world2d::read_world(*description, int(settings.output_width), int(settings.output_height), resources, layers, paths_, soft_);
-      in_world = world2d::world_inputs(*world.world);
     }
     if (kept.layers) read = coverage2d::layered_steps(*kept.layers, kept.parts.get());
     // What draws and lights its two views as nodes of their own takes cards from their paths alone.

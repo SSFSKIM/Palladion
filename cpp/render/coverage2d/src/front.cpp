@@ -245,6 +245,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
   f.judged = {{"front passes", {Found}}};
   f.abreast = what == What::Step;  // a shutter's steps; of layers the scratch of one serves the next (layer_sizes)
   if (layer) plan_pack(f, pc, folds, what == What::Cards);
+  f.node_capacities = what == What::Layer;  // what one part needs says nothing of another, and learned from it would fill the store
   if (several)
     for (PassTemplate& each : f.passes) {
       const U room = shapes.front().param(kCardsRoom)->u;
