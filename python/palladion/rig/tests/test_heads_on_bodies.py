@@ -199,6 +199,42 @@ def test_a_lit_head_shades_its_neck_and_the_coat_and_the_inside_of_its_hair_noth
         assert "coat" in got["head"] and "head" not in got["head"]
 
 
+#: Colours of a head, of its neck as somebody draws it, and of a collar that stands up round that.
+SKINS = {"a shade darker": ("#eab38a", "#c08058", "#e8dcc4"), "the same": ("#eab38a", "#eab38a", "#e8dcc4"), "dark": ("#6b4430", "#4a2c1e", "#8a5a3c"), "pale": ("#f7e0d0", "#d9a892", "#f4f1ea"),
+         "of no man": ("#5078c8", "#38549a", "#7088b8")}
+
+
+@pytest.mark.parametrize("skin", SKINS)
+@pytest.mark.parametrize("by", ["drawn", "painted"])
+@pytest.mark.parametrize("stands", [*STANDS, "body", "views"])
+def test_a_neck_is_skin_however_it_is_painted_and_its_collar_is_not(stands, by, skin) -> None:
+    from palladion import light
+
+    from .test_builds import bust
+
+    head, own, cloth = SKINS[skin]
+    paint = {"drawn": lambda m: m, "painted": painted}[by]
+    shade = P.Rectangle(width=.5, height=.2, fill_color=P.interpolate_color(own, P.BLACK, .15), fill_opacity=1, stroke_width=0).move_to((0, NECK[1] - .1, 0))  # the chin's, on the neck
+    collar = P.Polygon((-.45, FOOT[1] - .4, 0), (-.4, NECK[1] - .08, 0), (.4, NECK[1] - .08, 0), (.45, FOOT[1] - .4, 0), fill_color=cloth, fill_opacity=1, stroke_width=0)
+    coat = P.Rectangle(width=3, height=1, fill_color=cloth, fill_opacity=1, stroke_width=0).move_to((0, FOOT[1] - .8, 0))
+    parts = {k: paint(m) for k, m in {"skull": skull().set_fill(head), "neck": neck().set_fill(own), "whole": together().set_fill(head), "bust": bust().set_fill(own), "shade": shade, "collar": collar, "coat": coat}.items()}
+    if stands in ("body", "views"):
+        body = P.VGroup(*(parts[k] for k in (("neck", "shade", "coat", "collar") if stands == "body" else ("bust", "shade"))))
+        f = _view_of(0.0, [parts["skull"]], **({"collar": FOOT, "body": body} if stands == "body" else {}))
+        f = f if stands == "body" else P.Head(f, _view_of(.6, [paint(skull().set_fill(head))]), collar=FOOT, body=body)
+    else:
+        f = _view_of(0.0, {"given": lambda: [parts["neck"], parts["skull"]], "added": lambda: [parts["skull"]], "one": lambda: [parts["whole"]],
+                           "group": lambda: [P.VGroup(parts["neck"], parts["skull"])]}[stands](), collar=FOOT)
+        if stands == "added":
+            f.add(parts["neck"], behind=True)
+        for k in ("coat", "collar"):
+            f.add(parts[k])
+    f.set_light(P.Lamp((2, 2)))
+    stuffs = {k: {h.node.lit.stuff for h in outlines(m)} for k, m in parts.items() if any(h is x for h in outlines(m)[:1] for x in f.get_family())}
+    skins = {k for k, them in stuffs.items() if them == {light.STUFFS["skin"]}}
+    assert {"coat", "collar"} & set(stuffs) == set(stuffs) - skins and skins >= {"skull", "neck", "whole", "bust", "shade"} & set(stuffs)
+
+
 def test_a_view_of_a_head_that_is_not_seen_shades_none() -> None:
     from .test_builds import FOOT as DOWN
     from .test_builds import build, bust
