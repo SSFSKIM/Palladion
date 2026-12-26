@@ -12,6 +12,7 @@
 #include "palladion/daemon/lint/lint.h"
 #include "palladion/daemon/lint/moments.h"
 #include "scene_build.h"
+#include "shape_build.h"
 
 namespace et = palladion::eval::test;
 namespace ir = palladion::ir;
@@ -248,6 +249,35 @@ TEST(Lint, ACrossingThatComesBackCountsAllItsPasses) {
 }
 
 // ---------------------------------------------------------------- lines and shapes on text
+
+TEST(Lint, WhatBecomesATextIsThatTextOnceItIsThere) {
+  // Four squares away from a text become the letters of another, which is hidden and lies over it: on their way letters of
+  // nothing, and then a text printed over it. Letters that become squares over it are shapes that cover it.
+  for (const bool letters : {false, true}) {
+    SCOPED_TRACE(letters);
+    et::Package p;
+    text(p, 0, 0);
+    const std::uint32_t over = text(p, 0.1, 0.1);
+    const std::uint32_t go = p.frames(30), rest = p.frames(3 * kSecond);
+    std::vector<std::uint32_t> now;
+    if (!letters) p.base(over, P::Visible, constant({0}));
+    for (std::uint32_t k = 1; k <= 4; ++k) {
+      const std::uint32_t square = shape(p, 0.5 * k - 1.25, letters ? 0 : 4, 0.5, 0.5);
+      if (letters) p.base(square, P::Visible, constant({0}));
+      now.push_back(p.become(letters ? over + k : square, {letters ? square : over + k}, go));
+    }
+    p.t().root = p.seq({p.par(now), go, rest});
+    const ir::Diagnostics d = lint_of(p);
+    const std::string found = codes(d);
+    EXPECT_NE(found.find(letters ? "TEXT_STRUCK" : "TEXT_OVERLAP"), std::string::npos) << et::messages(d);
+    EXPECT_EQ(found.find(letters ? "TEXT_OVERLAP" : "TEXT_STRUCK"), std::string::npos) << et::messages(d);
+    for (const ir::Diagnostic& x : d.items())
+      if (std::string(x.code->code) == "TEXT_OVERLAP") {
+        EXPECT_NE(x.message.find("text" + std::to_string(over)), std::string::npos) << x.message;
+        EXPECT_NE(x.message.find("frames 30 to "), std::string::npos) << x.message;
+      }
+  }
+}
 
 TEST(Lint, ALineThroughAText) {
   et::Package p;
@@ -551,6 +581,17 @@ TEST(Lint, AHiddenTextsBackingIsHiddenWithIt) {
   EXPECT_EQ(codes(held(p)), "");
 }
 
+TEST(Lint, APointOfLightInSpaceIsNoDrawingThatNobodySees) {
+  for (const bool deep : {true, false}) {
+    et::Package p;
+    if (deep) p.base(p.camera(), P::Translation, constant({0, 0, 9}));
+    const std::uint32_t star = p.density(S::DensityKind::Point);
+    if (!deep) p.base(star, P::Translation, constant({30, 0, 0}));
+    paint(p, p.path(star, box(.1, .1)), 1, 0);
+    EXPECT_EQ(codes(held(p)), deep ? "" : "OFF_FRAME");
+  }
+}
+
 TEST(Lint, ALettersStrokeCountsAtTheEdge) {
   for (const auto& [opacity, says] : {std::pair{1.0, "TEXT_PAST_FRAME"}, std::pair{0.0, ""}}) {
     et::Package p;  // the outline ends 0.04 inside, its stroke 0.06 past the edge
@@ -841,6 +882,53 @@ TEST(Lint, ASilenceIsToldWhereOnlyAShaderMovesAndSaysSo) {
   }
 }
 
+TEST(Lint, CopiesThatGoTheirWayAreMotionAndStandNowhereElse) {
+  // A mark copied for the rows of a table, itself far outside the frame, whose place along the way is a formula of the time.
+  const auto flow = [](bool moves) {
+    return quiet(9, [&](et::Package& p) {
+      S::TableT t;
+      t.rows = 5;
+      auto at = std::make_unique<S::ColumnT>();
+      at->name = "at", at->kind = S::ColumnKind::Place, at->width = 2, at->source = S::ColumnSource::Formula;
+      at->formula = std::make_unique<S::ExprRefT>();
+      at->formula->outputs = {(p.b.param(0) - 30. + (moves ? p.b.time() * .1 : p.b.constant(0))).id, p.b.constant(-3).id};
+      t.columns.push_back(std::move(at));
+      S::NodeKindUnion k, u;
+      k.Set(std::move(t));
+      S::CopiesT c;
+      c.table = p.add(std::move(k), 0, "Table"), c.place = 0;
+      u.Set(std::move(c));
+      const std::uint32_t copies = p.add(std::move(u), 0, "Copies");
+      const std::uint32_t mark = p.path(copies, box(0.2, 0.2));
+      paint(p, mark, 1, 0);
+      p.base(mark, P::Translation, constant({30, 0, 0}));
+    });
+  };
+  EXPECT_EQ(codes(flow(true)), "");
+  EXPECT_EQ(codes(flow(false)), "DEAD_AIR");
+}
+
+TEST(Lint, ACutThatGoesThroughABodyIsMotion) {
+  const auto cut = [](double to, bool recoloured) {
+    return quiet(9, [&](et::Package& p) {
+      p.camera();
+      const std::uint32_t mesh = p.surface(0, p.b.param(0), p.b.param(1), p.b.param(0));
+      S::NodeKindUnion k;
+      k.Set(S::CutterT{});
+      const std::uint32_t cutter = p.add(std::move(k), 0, "HalfSpace");
+      p.pkg->composition->nodes[mesh]->cut_by = {cutter}, p.pkg->composition->nodes[mesh]->kind.AsSurface()->body = true;
+      p.base(mesh, P::CutColor, constant({1, 0, 0}));
+      const std::uint32_t all = p.frames(10 * kSecond), rest = p.elastic(0);
+      p.t().intervals[p.t().root]->children.push_back(p.seq({all, rest}));
+      p.tween(cutter, P::Translation, all, constant({0, 0, 0}), constant({0, 0, to}));
+      p.tween(mesh, P::CutColor, all, constant({1, 0, 0}), constant({1, recoloured ? 1.0 : 0.0, 0}));
+    });
+  };
+  EXPECT_EQ(codes(cut(1, false)), "");
+  EXPECT_EQ(codes(cut(0, true)), "");
+  EXPECT_EQ(codes(cut(0, false)), "DEAD_AIR");
+}
+
 TEST(Lint, ATextInAGroupFadedAsOneTouchesNothing) {
   const auto under = [](double outer, double inner) {
     et::Package p;
@@ -916,6 +1004,22 @@ TEST(Lint, AShortPauseASceneWithoutSpeechAndAMovingOneAreNotDeadAir) {
   auto wordless = [](et::Package& p) { p.pkg->composition->narrations[0]->words.clear(); };
   EXPECT_EQ(et::messages(quiet(7.8, wordless)), "");
   EXPECT_NE(et::messages(quiet(7.8)), "");
+}
+
+// Water that a data file moves is no rest, though its record stays the same; once it is held it is one.
+TEST(Lint, AMeshWhosePointsAreDataOverTimeMovesAsItsSamplesDo) {
+  const auto still = [](const auto& seconds) {
+    et::Sheet s;
+    s.along(et::expr({seconds(s.b).id}));
+    const auto built = et::build(s);
+    EXPECT_TRUE(built && built->container);
+    const auto e = et::evaluator(*built);
+    std::int64_t frames = 0;
+    for (const lint::Stretch& r : lint::stills(*built->container, *e, {0, 170}, 1)) frames += r.last - r.first + 1;
+    return frames;
+  };
+  EXPECT_EQ(still([](auto& b) { return b.time(); }), 0);
+  EXPECT_EQ(still([](auto& b) { return b.constant(1.5); }), 171);
 }
 
 // A square, and a dot shown only in the frames [from, from + length) of ten seconds, in which "Half" is

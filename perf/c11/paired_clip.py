@@ -1,4 +1,4 @@
-"""Optional validation-only check of the actual HEVC against K9's matching NV12 replay."""
+"""Optional validation-only check of the actual HEVC against a lossless replay of the same package, as NV12."""
 from fractions import Fraction
 import hashlib
 import json
@@ -7,7 +7,10 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+
+import numpy as np
 
 if __package__:
     from . import delivery, evidence, executor, quality, suite
@@ -18,25 +21,35 @@ else:
     import quality
     import suite
 
+sys.path.insert(0, str(suite.ROOT/"examples"/"tools"))
+from encode_check import rgba_frames, yuv420  # noqa: E402
+
 require = evidence.require
 
 
 def match_source(source, video, delivered):
-    """`delivered`: the video's own list. Its render keys and the replay's are made two ways, so they are held to
-    agree on which frames are the same picture."""
+    """`source`, `delivered`: the two videos' own lists. The held positions: those with the picture before them."""
     frames = source["frames"]
-    keys = [f["render_key"] for f in delivered["frames"]]
-    pairs = set(zip(keys, (f["render_key"] for f in frames)))
-    require(source["format"] == "palladion.encode/0" and source["sink"] == "nv12"
+    keys = [f["render_key"] for f in frames]
+    require(source["format"] == "palladion.encode/0" and source["sink"] == "readback"
             and [source["width"], source["height"]] == video["extent"]
             and Fraction(source["rate"]) == Fraction(*video["rate"])
             and all(source[k] == video[k] for k in ("preset_key", "render_epoch"))
             and len(frames) == video["committed"]
             and all(f["frame"] == i and f["source"] in ("rendered", "reused") for i, f in enumerate(frames))
-            and evidence.digest(keys) == video["keys_sha256"]
-            and len(pairs) == len({a for a, _ in pairs}) == len({b for _, b in pairs}),
-            "NV12 replay does not match the delivered timeline")
-    return [i for i, f in enumerate(frames) if f["source"] == "reused"]
+            and keys == [f["render_key"] for f in delivered["frames"]]
+            and evidence.digest(keys) == video["keys_sha256"],
+            "the replay does not match the delivered timeline")
+    # Not by `source`: a chunk's first frame is drawn, inside a hold too.
+    return [i for i in range(1, len(keys)) if keys[i] == keys[i-1]]
+
+
+def convert(movie, extent, out):
+    w, h = extent
+    with out.open("wb") as f:
+        for frame in rgba_frames(movie, w, h):
+            require(len(frame) == w*h*4, "short replay")
+            f.write(yuv420(np.frombuffer(frame, np.uint8).reshape(h, w, 4)))
 
 
 def compare(source, decoded, extent, rate, pts, reused, out, *, budget=128 << 20):
@@ -165,8 +178,9 @@ def capture(folder, rows, out):
         # short enough for the private daemon's Unix-domain socket.
         with tempfile.TemporaryDirectory(prefix="q", dir=env["PALLADION_RUNTIME_DIR"]) as tmp:
             root = Path(tmp)
-            require(shutil.disk_usage(root).free > 3*w*h*video["committed"] + 5*2**30, "quality scratch space")
-            raw, decoded = root/"source.nv12", root/"decoded.nv12"
+            # Two NV12 files, and a lossless video that noise keeps as large as its pixels.
+            require(shutil.disk_usage(root).free > 7*w*h*video["committed"] + 5*2**30, "quality scratch space")
+            lossless, raw, decoded = root/"source.mkv", root/"source.nv12", root/"decoded.nv12"
             rt = root/"rt"
             rt.mkdir(mode=0o700)
             private = dict(env, PALLADION_RUNTIME_DIR=str(rt), PALLADION_CACHE_DIR=str(root/"cache"),
@@ -175,8 +189,8 @@ def capture(folder, rows, out):
             executor.marker(row["host"])
             proc = None
             try:
-                proc = subprocess.run([cli, "encode", package, "--sink", "nv12", "--no-cache",
-                                       "--size", f"{w}x{h}", "--preset", video["preset"], "--out", raw],
+                proc = subprocess.run([cli, "master", package, "--sink", "readback", "--no-cache",
+                                       "--size", f"{w}x{h}", "--preset", video["preset"], "--out", lossless],
                                       env=private, capture_output=True, text=True)
             finally:
                 try:
@@ -192,8 +206,9 @@ def capture(folder, rows, out):
             identity = delivery.device(log)
             require(all(v == row[k] for k, v in identity.items()), "different replay device or validation")
             executor.marker(row["host"])
-            reused = match_source(json.loads((root/"source.nv12.json").read_text()), video,
+            reused = match_source(json.loads((root/"source.mkv.json").read_text()), video,
                                   json.loads((src/"scene.mp4.json").read_text()))
+            convert(lossless, video["extent"], raw)
             pts = decode(src/"scene.mp4", video, decoded)
             measurements = compare(raw, decoded, video["extent"], video["rate"], pts, reused, out/phase)
             result[phase] = dict(clip=video, **measurements)

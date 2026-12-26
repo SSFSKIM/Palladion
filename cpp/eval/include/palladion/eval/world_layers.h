@@ -84,12 +84,12 @@ struct SeeingCamera {
 };
 
 /// The eye itself with the picture's own axes: a point `x` right, `y` up and `z` ahead of it is seen at lens (x, y) / z + shift.
-struct Eye {
+struct Eyepoint {
   Vec3d at{}, right{1, 0, 0}, up{0, 0, 1}, ahead{0, 1, 0};
   double lens = 0;
   Vec2d shift{};
 };
-Eye eye_of(const SeeingCamera& camera);
+Eyepoint eye_of(const SeeingCamera& camera);
 
 /// A plane in the world: where its own origin is, and one unit of each of its coordinates, at right angles. What is `w` times
 /// `origin` + x `u` + y `v` is seen by the camera at see(plane, camera)'s place.

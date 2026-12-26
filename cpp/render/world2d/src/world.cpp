@@ -20,7 +20,6 @@ using graph::Value;
 constexpr double kNoDisc = .7, kAllDisc = 1.4;  // px across: up to here the picture alone, from here on its copies alone
 constexpr double kLeastDisc = .5;               // of the wanted width: what a copy's own disc has at least
 constexpr double kStepped = 6;                  // px: a smaller disc that changes is mixed from two of fixed widths
-constexpr std::uint64_t kMostCopyBytes = std::uint64_t{1} << 30;
 /// Px of a cell of a copy that a disc of so many is made for: a pixel at most for a small one, and an eighteenth of a wide one,
 /// at whose dark side a little light is many codes.
 double cell_of(double disc) { return std::min(std::sqrt((.25 * disc * disc + 4. / 3) / (20. / 3)), std::max(1., disc / 18)); }
@@ -163,6 +162,7 @@ struct Sight {
 struct Maker {
   const int width, height;
   const float unit;  // px of a unit of the frame, as coverage2d counts them
+  const std::array<double, 2> aside;  // coverage2d::aside_of
   const CpuResources& resources;
   const std::shared_ptr<LayerCells>& cells;
   std::span<const ir::Hash> afresh;
@@ -176,7 +176,7 @@ struct Maker {
   std::vector<Reads> moved;
 
   Affine2d pixels(const scene::OverlayHeader& h) const {
-    return after({double(unit), 0, 0, -double(unit), .5 * width, .5 * height}, h.transform);
+    return after({double(unit), 0, 0, -double(unit), .5 * width + aside[0], .5 * height + aside[1]}, h.transform);
   }
   // What a lens copy is made of: units, y up, in which it has a box, cells and so many pixels to one.
   struct Source {
@@ -528,7 +528,7 @@ bool has_planes(const scene::FrameDescription& frame) {
 bool world_alone(const scene::FrameDescription& frame) {
   if (!frame.scene3) return !frame.world.empty();
   const scene::Scene3& s = *frame.scene3;
-  return (!frame.world.empty() || has_planes(frame)) && s.runs.empty() && s.densities.empty() && !scene::lit(s) &&
+  return (!frame.world.empty() || has_planes(frame)) && s.runs.empty() && s.densities.empty() && s.lines.empty() && !scene::lit(s) &&
          std::ranges::all_of(s.cards, [](const scene::Card& c) { return c.layer.has_value(); });
 }
 
@@ -589,7 +589,7 @@ std::vector<double> coarser(std::span<const Blurred> layers, std::uint64_t most)
 }
 
 std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
-                                              const std::shared_ptr<LayerCells>& cells, std::span<const ir::Hash> afresh,
+                                              const std::shared_ptr<LayerCells>& cells, std::span<const ir::Hash> afresh, std::uint64_t most_copies,
                                               coverage2d::bin::PathStore* paths, coverage2d::SoftStore* soft) {
   const bool leans = has_planes(frame);
   if (frame.world.empty() && !leans) return nullptr;
@@ -598,6 +598,7 @@ std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& fra
   scene::Encoder e("palladion.world2d.layers.v1");
   e.count(frame.world);
   for (const auto& l : frame.world) e.hash(l.hash);
+  if (const scene::Vec2& at = frame.view->middle; at != scene::Vec2{}) e.f32(at[0]).f32(at[1]);
   if (leans) e.hash(frame.scene3->hash).hash(frame.view->hash);
   out->hash = e.done();
   out->size = {std::uint32_t(width), std::uint32_t(height)};
@@ -605,7 +606,8 @@ std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& fra
     const double v = double(frame.view->background[i]);
     out->background[i] = float(v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4));
   }
-  Maker make{width, height, float(width) / frame.view->frame_size[0], resources, cells, afresh, *out, {}, {}, {}, {}, {}, {}};
+  const float unit = float(width) / frame.view->frame_size[0];
+  Maker make{width, height, unit, coverage2d::aside_of(*frame.view, unit), resources, cells, afresh, *out, {}, {}, {}, {}, {}, {}};
   if (leans) out->planes = frame_planes(frame, width, height, resources, paths, soft);
   std::vector<Sight> seen;
   for (const auto& l : frame.world) {
@@ -619,23 +621,21 @@ std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& fra
     seen.emplace_back().layer = &l;
     seen.back().plane = std::uint32_t(at - all.begin());
   }
-  // A frame's copies take about a gigabyte at most, half of a 24 GB device's room for what frames share beside the pictures:
-  // counted by what the frame sees of them, so that a pan across the parts' grid changes nothing.
-  std::vector<Blurred> blurred;
+  // The copies are counted by what the frame sees of them and not by whole parts, so that a pan alone doesn't change their
+  // cells. It can change their share, by a fifth (read_world).
+  std::array<std::vector<Blurred>, 2> blurred;  // of pictures drawn for the frame, and of kept ones
   for (const Sight& at : seen) {
-    if (at.plane) {
-      blurred.push_back({});
-      continue;
-    }
+    if (at.plane) continue;  // no copy is made of it here
     const Box own = widened(mapped(at.m, at.box), .5 * at.disc, .5 * at.disc);
     const auto side = [&](std::size_t i) { return std::max(0., std::min(own[i + 2], at.looks[i + 2]) - std::max(own[i], at.looks[i])); };
-    blurred.push_back({at.disc, side(0) * side(1), at.nears && at.disc < kStepped ? 2 : 1});
+    blurred[at.own != nullptr].push_back({at.disc, side(0) * side(1), at.nears && at.disc < kStepped ? 2 : 1});
   }
-  const std::vector<double> coarse = coarser(blurred, kMostCopyBytes);
+  const std::array coarse{coarser(blurred[0], std::uint64_t{1} << 30), coarser(blurred[1], most_copies)};
+  std::array<std::size_t, 2> next{};
   std::vector<std::uint32_t> of;  // by record, its place in the frame's world
-  for (std::size_t i = 0; i < seen.size(); ++i) {
-    make.layer(seen[i], coarse[i]);
-    if (make.records.size() > of.size()) of.push_back(std::uint32_t(seen[i].layer - frame.world.data()));
+  for (const Sight& at : seen) {
+    make.layer(at, at.plane ? 1 : coarse[at.own != nullptr][next[at.own != nullptr]++]);
+    if (make.records.size() > of.size()) of.push_back(std::uint32_t(at.layer - frame.world.data()));
   }
   out->layers = std::uint32_t(make.records.size());
   if (!make.pictures.empty()) {

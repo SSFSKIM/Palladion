@@ -26,6 +26,10 @@ from pathlib import Path
 
 import numpy as np
 
+ROOT = Path(__file__).resolve().parents[2] / "python/palladion/maps"
+sys.path.insert(0, str(ROOT))
+import borders  # noqa: E402 - beside the rest of the package, which a build has no need of
+
 FILES = {
     "ne_10m_admin_0_scale_rank_minor_islands": "33894061cb11124bcb14b998a7b92b5b60cf4fbf4cdf215829880589d0984c1b",
     "ne_10m_admin_0_disputed_areas": "9cafef8b7dfb6b164dc58f218f981f4ace9f716f6c03795d4c62d1ac9f3d50f5",
@@ -39,6 +43,7 @@ UNIT = 1e-4                  # degrees: 11 m
 FINEST = 3.7e-5              # radii: what a point must matter to be kept, 240 m
 STEP = 1.09                  # a point's detail is FINEST * STEP ** code
 TURN = round(360 / UNIT)
+BEND = 10_000                # units, a degree: two neighbours farther apart are bent as the ball is
 WORLDS = ("AR", "BD", "BR", "CN", "DE", "EG", "ES", "FR", "GB", "GR", "ID", "IL", "IN", "IT", "JP", "KO", "MA", "NL", "NP",
           "PK", "PL", "PS", "PT", "RU", "SA", "SE", "TR", "TW", "UA", "US", "VN")
 TONGUES = ("AR", "BN", "DE", "EN", "ES", "FA", "FR", "EL", "HE", "HI", "HU", "ID", "IT", "JA", "KO", "NL", "PL", "PT", "RU",
@@ -67,158 +72,22 @@ def whole(ring) -> np.ndarray:
     return a[np.r_[True, np.any(a[1:] != a[:-1], axis=1)]]
 
 
-def met(rings: list[np.ndarray]) -> list[np.ndarray]:
-    """Rings whose points on the source's cut at 180 degrees have the same latitudes on both sides: it has them up to 160 m
-    apart."""
-    half = TURN // 2
-    y = np.unique(np.concatenate([r[np.abs(r[:, 0]) == half, 1] for r in rings]))
-    first = np.maximum.accumulate(np.where(np.r_[True, np.diff(y) > 20], np.arange(len(y)), 0))
-    out = []
-    for r in rings:
-        r = r.copy()
-        on = np.abs(r[:, 0]) == half
-        r[on, 1] = y[first[np.searchsorted(y, r[on, 1])]]
-        out.append(r[np.r_[True, np.any(r[1:] != r[:-1], axis=1)]])
-    return out
-
-
 def key(p) -> tuple[int, int]:
     """A place, the same on both sides of 180 degrees."""
     return (int(p[0]) % TURN, int(p[1]))
 
 
-def denser(a: np.ndarray) -> np.ndarray:
-    """No two neighbours farther apart than what bends by less than FINEST on the ball: a border along a parallel is a
-    curve there, and its two ends alone don't say so."""
-    d = np.diff(a, axis=0)
-    n = np.maximum(1, np.ceil(np.hypot(*d.T) * (UNIT * np.pi / 180) / np.sqrt(8 * FINEST))).astype(int)
-    if n.max(initial=1) == 1:
-        return a
-    at = np.repeat(np.arange(len(n)), n)
-    share = np.concatenate([np.arange(k) / k for k in n])
-    return np.concatenate([np.round(a[at] + d[at] * share[:, None]).astype(a.dtype), a[-1:]])
-
-
-def detail(a: np.ndarray) -> np.ndarray:
-    """For each point of a line, the largest error at which it is still needed, how far it lies from the straight way
-    between its neighbours in the coarser line, in space: the ball's own bend counts as any other. Infinite at the ends."""
-    out = np.zeros(len(a))
-    out[[0, -1]] = np.inf
-    x, y = (a * (UNIT * np.pi / 180)).T
-    p = np.stack([np.cos(y) * np.cos(x), np.cos(y) * np.sin(x), np.sin(y)], axis=1)
-    stack = [(0, len(a) - 1, np.inf)]
-    while stack:
-        i, j, limit = stack.pop()
-        if j - i < 2:
-            continue
-        q, r, s = p[i + 1:j], p[i], p[j] - p[i]
-        n = float(s @ s)
-        t = np.clip((q - r) @ s / n, 0, 1) if n > 0 else np.zeros(len(q))
-        e = np.linalg.norm(q - r - t[:, None] * s, axis=1)
-        k = int(e.argmax())
-        out[i + 1 + k] = m = min(float(e[k]), limit)
-        stack += [(i, i + 1 + k, m), (i + 1 + k, j, m)]
-    return out
-
-
-def lines_of(pieces: list[tuple[int, np.ndarray]]):
-    """The lines between pieces: (left piece, right piece or -1, points), each once, cut where three meet."""
-    edge: dict[tuple, int] = {}
-    for who, r in pieces:
-        k = [key(p) for p in r]
-        for a, b in zip(k, k[1:]):
-            edge[a, b] = who
-    south = round(-90 / UNIT) + 2
-    half = TURN // 2
-
-    def sides(a, b):
-        if a[1] <= south and b[1] <= south:
-            return None                              # the pole's own line
-        if a[0] == b[0] == half and (abs(a[1]) < round(75 / UNIT) or a[1] < 0):
-            return None                              # the source's cut at 180 degrees
-        left, right = edge.get((a, b), -1), edge.get((b, a), -1)
-        return None if left == right else (left, right)
-
-    ways: dict[tuple, set] = {}
-    inner = set()                                    # where a line begins that an area is cut by in the source alone
-    for (a, b) in edge:
-        if not (s := sides(a, b)):
-            inner |= {a, b}
-        else:
-            mark = frozenset(s)
-            ways.setdefault(a, set()).add((b, mark))
-            ways.setdefault(b, set()).add((a, mark))
-    ends = {p for p, w in ways.items() if len(w) != 2 or len({m for _, m in w}) != 1} | inner
-
-    out, done = [], set()
-    for who, r in pieces:
-        k = [key(p) for p in r[:-1]]
-        n = len(k)
-        if n < 3:
-            continue
-        use = [sides(k[i], k[(i + 1) % n]) for i in range(n)]
-        cut = [i for i in range(n) if k[i] in ends or use[i] is None or use[i - 1] is None]
-        start = cut[0] if cut else min(range(n), key=lambda i: k[i])
-        i = 0
-        while i < n:
-            at = (start + i) % n
-            if use[at] is None:
-                i += 1
-                continue
-            j = i + 1
-            while j < n and not (k[(start + j) % n] in ends or use[(start + j) % n] is None):
-                j += 1
-            line = [k[(start + q) % n] for q in range(i, j + 1)]
-            i = j
-            name = min((line[0], line[1], line[-1]), (line[-1], line[-2], line[0]))
-            if name in done:
-                continue
-            done.add(name)
-            left, right = use[at]
-            p = np.array(line, dtype=np.int64)
-            step = np.diff(p[:, 0])
-            p[1:, 0] = p[0, 0] + np.cumsum((step + half) % TURN - half)
-            out.append((left, right, p))
-    return joined(out)
-
-
-def joined(lines):
-    """Lines between the same two areas that go on in each other, where no other line meets them, made one."""
-    at: dict[tuple, set] = {}
-    lines = dict(enumerate(lines))
-    for i, (_, _, p) in lines.items():
-        for q in (p[0], p[-1]):
-            at.setdefault(key(q), set()).add(i)
-    closed = {i for i, (_, _, p) in lines.items() if key(p[0]) == key(p[-1])}
-    for here, who in at.items():
-        if len(who) != 2 or who & closed:
-            continue
-        i, j = who
-        (a, b, p), (c, d, q) = lines[i], lines[j]
-        if {a, b} != {c, d}:
-            continue
-        if key(p[-1]) != here:
-            a, b, p = b, a, p[::-1]
-        if key(q[0]) != here:
-            c, d, q = d, c, q[::-1]
-        if (a, b) != (c, d):
-            continue
-        p = np.concatenate([p, q[1:] + [round((p[-1, 0] - q[0, 0]) / TURN) * TURN, 0]])
-        lines[i] = a, b, p
-        del lines[j]
-        end = key(p[-1])
-        at[end] = {i if k == j else k for k in at[end]}
-        if key(p[0]) == end:
-            closed.add(i)
-    return list(lines.values())
+def denser(line: np.ndarray) -> np.ndarray:
+    """A line, or an open one, with points between those that are far apart."""
+    return borders.denser(line, np.zeros(len(line), int), BEND, closed=False)[0]
 
 
 def pack(lines: list[np.ndarray], closed_too: bool = True) -> dict[str, np.ndarray]:
     """Points one line after another: the first of each as it is, the others by their step from the one before; how many
     each line has; and each point's detail."""
     steps, codes, counts, firsts = [], [], [], []
-    for p in map(denser, lines):
-        d = detail(p)
+    lines = [denser(p) for p in lines]
+    for p, d in zip(lines, borders.worth(lines, UNIT)):
         keep = d >= FINEST
         p, d = p[keep], d[keep]
         firsts.append(p[0])
@@ -245,7 +114,7 @@ def main(folder: Path, out: Path) -> None:
             ids[name] = len(ids)
             owner.append(p["SR_ADM0_A3"])
         pieces += [(ids[name], whole(r)) for r in parts(g)]
-    pieces = [(w, r) for w, r in zip([w for w, _ in pieces], met([r for _, r in pieces])) if len(r) > 3]
+    pieces = [(w, r[:-1]) for w, r in pieces if len(r) > 3]
     views = {w: list(owner) for w in WORLDS}
     about = {}
     for p, _ in features(folder, "ne_10m_admin_0_disputed_areas"):
@@ -257,7 +126,9 @@ def main(folder: Path, out: Path) -> None:
         else:
             print("no piece for", k, p["BRK_NAME"])
 
-    lines = lines_of(pieces)
+    lines = borders.lines_of(np.concatenate([r for _, r in pieces]), np.repeat(np.arange(len(pieces)), [len(r) for _, r in pieces]),
+                             np.array([w for w, _ in pieces]), UNIT)
+    lines = [(a[0] if a else -1, b[0] if b else -1, p) for a, b, p in lines]  # no two pieces overlap
     kinds = {}
     for p, g in features(folder, "ne_10m_admin_0_boundary_lines_land"):
         for r in parts(g):
@@ -309,4 +180,4 @@ def main(folder: Path, out: Path) -> None:
 
 if __name__ == "__main__":
     main(Path(sys.argv[1]), Path(sys.argv[2]) if len(sys.argv) > 2 else
-         Path(__file__).resolve().parents[2] / "python/palladion/maps/data/world.npz")
+         ROOT / "data/world.npz")

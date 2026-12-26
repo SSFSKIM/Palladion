@@ -106,7 +106,7 @@ class Shot final : public loop::JobSource {
   graph::PlanMemo plans_;
 };
 
-loop::EngineJob prepare(gpu::Device& d, U width, U height, U steps, const ir::Hash& build, view3d::CountLinks counts) {
+loop::EngineJob prepare(gpu::Device& d, U width, U height, U steps, const ir::Hash& build, view3d::CountLinks counts, bool finish) {
   loop::EngineJob job;
   graph::Registry registry;
   graph::register_today_kinds(registry);
@@ -119,6 +119,7 @@ loop::EngineJob prepare(gpu::Device& d, U width, U height, U steps, const ir::Ha
   overlay2d::register_overlay2d(registry);
   loop::register_output_kinds(registry);
   job.registry = registry.freeze();
+  if (finish) job.registry = source::add_finish(*job.registry);
   job.preset = source::make_preset("preview", *job.registry, d, [&](schema::PresetT& preset) {
     preset.settings->output_width = width;
     preset.settings->output_height = height;
@@ -293,7 +294,10 @@ class Film {
     options.core.mutation = arm.rule;
     options.onInstance = [&](loop::JobId, U pos, bool, const graph::Instance& i) {
       Bytes charge = 0;
-      for (const graph::Unit& u : i.units) charge += device.frameCharge(u.reservation);
+      for (const graph::Unit& u : i.units) {
+        const auto share = device.queueCharge(u.reservation);
+        charge += device.frameCharge(u.reservation) + share[0] + share[1];
+      }
       std::lock_guard l(m);
       ++made[pos];
       if (drawn[pos].empty()) charged[pos] = charge;
@@ -385,15 +389,6 @@ int main(int argc, char** argv) try {
   require(cpu || device->facts().executor == gpu::Executor::Hardware, "expected a GPU");
   require(device->validationState().on() == check, "validation is not as asked");
   Film film{*device, {}, {}, {}, number(2), number(3), number(4), number(5)};
-  {
-    const auto build = ir::blake3(ir::read_file(argv[0], why).value());
-    const auto base = [&](view3d::CountLinks counts) { return prepare(*device, film.width, film.height, steps, build, counts); };
-    const loop::EngineJob today = base(view3d::CountLinks::Granted);
-    const U margin = loop::EngineOptions{}.capacityMargin;
-    constexpr auto kAtRetry = loop::Mutation::WindowOpensAtRetry;
-    film.arms = {{"bare", today, 0, kAtRetry}, {"spare", today, margin, kAtRetry}, {"window", today, margin},
-                 {"early", base(view3d::CountLinks::Requested), margin}};
-  }
   if (what == "w3d") {
     film.shot = std::make_shared<const perf::w3d::Workload>(perf::w3d::Options{.frames = 417, .steps = steps});
   } else {
@@ -402,6 +397,15 @@ int main(int argc, char** argv) try {
     for (const auto& item : diag.items()) std::cerr << item.to_json() << '\n';
     require(scene != nullptr, "the package does not open");
     film.package = std::make_shared<source::SceneWorkers>(scene);
+  }
+  {
+    const auto build = ir::blake3(ir::read_file(argv[0], why).value());
+    const auto base = [&](view3d::CountLinks counts) { return prepare(*device, film.width, film.height, steps, build, counts, film.package && film.package->brought.finish); };
+    const loop::EngineJob today = base(view3d::CountLinks::Granted);
+    const U margin = loop::EngineOptions{}.capacityMargin;
+    constexpr auto kAtRetry = loop::Mutation::WindowOpensAtRetry;
+    film.arms = {{"bare", today, 0, kAtRetry}, {"spare", today, margin, kAtRetry}, {"window", today, margin},
+                 {"early", base(view3d::CountLinks::Requested), margin}};
   }
   std::printf("spare %s first=%u count=%u %ux%u steps=%u adapter=%s\n", what.c_str(), film.first, film.count, film.width,
               film.height, steps, device->facts().adapter.c_str());

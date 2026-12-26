@@ -35,10 +35,10 @@ inline constexpr std::uint32_t kLongEnds = 500;  // frames compared at each end 
 // An encoder's surfaces without the encoder: each is let go as its frame is committed.
 class DeviceSink final : public loop::Sink {
  public:
-  DeviceSink(gpu::Device& d, const media::VideoFormat& f, std::uint32_t ring, Capture& capture) : capture_(capture) {
+  DeviceSink(gpu::Device& d, const media::VideoFormat& f, std::uint32_t ring, Capture& capture, std::uint32_t bits = 8) : capture_(capture) {
     gpu::PlaneDesc plane;
     plane.kind = gpu::SlotKind::Bytes;
-    plane.bytes = loop::linear_surface_bytes(f.width, f.height);
+    plane.bytes = loop::linear_surface_bytes(f.width, f.height, bits);
     for (std::uint32_t i = 0; i < ring; ++i) {
       auto x = gpu::exportableSurface(d, {plane}, "rate ring");
       if (!x.surface) throw std::runtime_error("no surface: " + x.what);
@@ -249,6 +249,7 @@ class PassTimes {
   void read(std::size_t keep) {
     for (; waiting_.size() > keep; waiting_.pop_front()) {
       auto& w = waiting_.front();
+      // One whose pools were too small is rejected and drawn again, while a scene is new: that frame's passes are counted then.
       try {
         device_.wait(w.serial);
       } catch (const gpu::SubmissionFailed&) {
@@ -440,6 +441,7 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
   if (first < warm) throw std::invalid_argument("need " + std::to_string(warm) + " preceding warm frames");
   const auto count = base.spec.streams.at(0).positions;
   const bool surface = arm.starts_with("surface");
+  const bool wide = base.preset->table.settings->output_transform != "sRGB";  // an output of 10 bits, in surfaces alone
   auto workers = std::make_shared<SceneWorkers>(scene);
   loop::EngineOptions options;
   options.poolThreads = pool;
@@ -463,7 +465,7 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
     std::vector<std::int64_t> frames(n);
     std::iota(frames.begin(), frames.end(), std::int64_t(start));
     return std::make_shared<PackageSource>(workers, std::move(frames), base.registry, base.preset, engine.residents(),
-        graph::TodayRoots{{surface ? graph::OutputKind::Surface : graph::OutputKind::Rgba8}, false, false, arm.ends_with("2") || arm.ends_with("views2-"), arm.ends_with("lit"),
+        graph::TodayRoots{{wide ? graph::OutputKind::Surface10 : surface ? graph::OutputKind::Surface : graph::OutputKind::Rgba8}, false, false, arm.ends_with("2") || arm.ends_with("views2-"), arm.ends_with("lit"),
                           {arm.ends_with("given2") ? 1u : 0u, 1}}, arm == "regions" ? ViewBounds::Swept : ViewBounds::Whole,
         Positions::Frames);
   };
@@ -502,7 +504,7 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
       };
     std::string why;
     std::shared_ptr<loop::Sink> sink;
-    if (surface) sink = std::make_shared<DeviceSink>(device, format, inFlight + 4, capture);
+    if (surface) sink = std::make_shared<DeviceSink>(device, format, inFlight + 4, capture, wide ? 10 : 8);
     else sink = media::createLoopRawSink(raw, &why);
     if (!sink) throw std::runtime_error(why);
     job.sinks.push_back(sink);

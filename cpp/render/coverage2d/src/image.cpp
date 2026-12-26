@@ -388,12 +388,13 @@ std::optional<ShaderPicture> shader_picture(const scene::Draw2& d, const scene::
   return s;
 }
 
-std::vector<ShaderPicture> shader_pictures(const scene::OverlayStep& step, float unit, int width, int height, const CpuResources& resources) {
+std::vector<ShaderPicture> shader_pictures(const scene::OverlayStep& step, float unit, int width, int height, const CpuResources& resources,
+                                           const std::array<double, 2>& aside) {
   std::vector<ShaderPicture> out;
   for (const scene::Draw2* d : step.draws) {
     const scene::ShaderUse* use = scene::shader_of(*d);
     if (!use || !scene::composed_shows(*d, step.header)) continue;
-    auto s = shader_picture(*d, *use, to_pixels(*d, step.header, unit, width, height), width, height, resources);
+    auto s = shader_picture(*d, *use, to_pixels(*d, step.header, unit, width, height, aside), width, height, resources);
     if (s && std::ranges::none_of(out, [&](const ShaderPicture& o) { return o.same(*s); })) out.push_back(std::move(*s));
   }
   return out;

@@ -394,6 +394,47 @@ TEST_F(ShapesOnTheGpu, WhatARigBends) {
   check(s, [&](std::size_t) -> const Mesh& { return m; }, {2e-6, 2e-3, 1e-6}, 20'000);
 }
 
+// Two of one figure stand alike for a moment, and are told by programs of their own: each one's rest is there, for rays' structure of them
+// goes from the one or the other's.
+TEST_F(ShapesOnTheGpu, TwoThatStandAlikeKeepARestEach) {
+  const Mesh m = grid(70, 70);
+  ASSERT_GE(m.indices.size() / 3, kRestFrom);
+  schema::SkinDataT skin;
+  for (U i = 0; i < m.points; ++i) skin.rest.insert(skin.rest.end(), {float(i % 71) / 70, float(i / 71) / 70, 0});
+  skin.boxes = {0, 0, 0, 1, 1, 0};
+  skin.stages.push_back(std::make_unique<schema::SkinStageT>());
+  skin.stages[0]->joints = std::make_unique<schema::SkinJointsT>();
+  skin.stages[0]->joints->begins = {0};
+  for (U i = 0; i < m.points; ++i) skin.stages[0]->joints->pulls.push_back(schema::SkinPull(0, 1)), skin.stages[0]->joints->begins.push_back(i + 1);
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.Finish(schema::SkinData::Pack(fbb, &skin));
+  const std::vector<std::uint8_t> bytes(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+  const auto faces = m.bytes();
+  std::map<ir::Hash, std::vector<std::uint8_t>> resources{{ir::blake3(faces), faces}, {ir::blake3(bytes), bytes}};
+  const auto at = [](float x) { return std::make_shared<const std::vector<float>>(std::vector<float>{1, 0, 0, 0, 1, 0, 0, 0, 1, x, 0, 0}); };
+  view3d::TestStore store(*dev_);
+  scene::DescriptionBuilder db;
+  scene::View v;
+  v.frame_size = {64, 36}, v.steps.assign(1, scene::CameraStep{});
+  db.view(v);
+  std::vector<scene::Shape> all;
+  for (const float rest : {0.f, .5f, 0.f}) {
+    scene::Shape b;
+    b.mesh = ir::blake3(faces), b.skin = ir::blake3(bytes), b.points = m.points, b.vertices = m.vertex_count(), b.triangles = U(m.indices.size() / 3), b.step = 1;
+    b.at = {{0, 0, 0}}, b.middle = b.at[0], b.bent = {at(1)}, b.bent_rest = at(rest);
+    scene::Draw3 d;
+    d.kind = scene::Draw3::Kind::Shape, d.mesh = b.mesh, d.shape = std::make_shared<const scene::Shape>(b);
+    d.model = {scene::Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+    db.draw3(d);
+    all.push_back(std::move(b));
+  }
+  const auto shown = db.finish();
+  const scene::Scene3* scene = shown->scene3.get();
+  const auto data = FrameData::make(*scene, Residents::of(store, {&scene, 1}, [&](const ir::Hash& h) { return std::span<const std::uint8_t>(resources.at(h)); }, nullptr, true));
+  ASSERT_EQ(groups_of(*scene).size(), 1u);
+  for (const scene::Shape& b : all) EXPECT_NE(data->find(shape_hash(at_rest(b))), nullptr) << (*b.bent_rest)[9];
+}
+
 // What has no side at all still has a normal of length one, and triangles whose sides cancel out take the largest one's.
 TEST_F(ShapesOnTheGpu, NothingHasANormalThatIsNone) {
   Mesh m;

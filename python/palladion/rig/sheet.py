@@ -11,7 +11,7 @@ from typing import Callable, Hashable, NamedTuple, Sequence
 
 import numpy as np
 
-from palladion.core import ImagePaint, LinearGradient, PaintUse, RadialGradient, RestMesh, Tracker
+from palladion.core import BentSurface, ImagePaint, LinearGradient, PaintUse, RadialGradient, RestMesh, Tracker
 from palladion.core.linear import AT_REST, moving, outline_columns
 from palladion.paint.node import _through, outline_box
 
@@ -78,6 +78,11 @@ class Nets:
         if key not in self._of:
             self._of[key] = make(), tuple(outlines)  # kept, or another could come to have the id of one of them
         return self._of[key][0]
+
+
+def changes(node) -> bool:
+    """Whether a path ever has another outline than the one it was given, in its own coordinates: it bends, or is drawn anew."""
+    return isinstance(getattr(node, "points", None), tuple) or node.clips("geometry")
 
 
 @dataclass
@@ -288,7 +293,7 @@ def settle(core, made: dict) -> None:
     while stack:
         node = stack.pop()
         stack.extend(node.children)
-        if node.__dict__.get("bent") is None:
+        if node.__dict__.get("bent") is None or isinstance(node, BentSurface):  # which a solid figure bends
             continue
         if node.rest is None and node.edge is not None and node.edge.grain is not None:
             node.rest = at_rest(core, node, made)
@@ -332,4 +337,4 @@ def in_reach(marks: Marks) -> list[np.ndarray]:
     return [np.eye(len(marks))[k][:, None] * (np.array(way) * marks.spread / 4) for k in range(len(marks)) for way in ((1, 0), (0, 1))]
 
 
-__all__ = ["Lying", "Nets", "Sheet", "Ways", "at_rest", "bring", "cuts", "in_reach", "lying", "ride", "settle", "spread"]
+__all__ = ["Lying", "Nets", "Sheet", "Ways", "at_rest", "bring", "changes", "cuts", "in_reach", "lying", "ride", "settle", "spread"]

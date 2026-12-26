@@ -216,7 +216,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
   using enum gpu::Memory;
   constexpr auto Bytes = gpu::SlotKind::Bytes;
   const bool ids = shapes.front().ids;
-  const U layers = folds && !layer ? layers_of(shapes.front()) : 0;
+  const U layers = folds && !layer ? layers_of(shapes.front()) : 0, views = folds && !layer && what == What::Step ? views_of(shapes.front()) : 0;
   Fragment f;
   f.cpu = true;
   f.slots = {{"constants", Bytes, Stream}, {"draws", Bytes, Stream}, {"paths", Bytes, Stream},
@@ -248,7 +248,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
                         x.access, x.stages});
     }
     if (s.kernel == Edged && !layer) read_shaded(p, shapes.front());
-    if (s.kernel == Edged && layers) read_products(f, p, 0, layers);
+    if (s.kernel == Edged && (layers || views)) read_products(f, p, 0, layers, views);
     f.passes.push_back(std::move(p));
   }
   PassTemplate p;
@@ -262,6 +262,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
   f.abreast = what == What::Step;  // a shutter's steps; of layers the scratch of one serves the next (layer_sizes)
   if (what == What::Step && folds) f.capacities = {kCoverPixels, kCoverChunks};
   if (layer) plan_pack(f, pc, folds, what == What::Cards);
+  f.node_capacities = what == What::Layer;  // what one part needs says nothing of another, and learned from it would fill the store
   if (several)
     for (PassTemplate& each : f.passes) {
       const U room = shapes.front().param(kCardsRoom)->u;
@@ -335,8 +336,9 @@ bool fits_layer(const FitContext& c, bool folds) {
   }
 }
 // The words its product has room for: as counted on the host, or as a pass found, which the largest of another node's may
-// be too, so no more than it can take.
+// be too, so no more than it can take; or that at once (LayerData::whole).
 uint64_t layer_words(const SizeContext& c, const LayerFacts& in) {
+  if (!in.packed && layers(regions::FrameContext::from(c.frame)).whole(layer_name(c.nodes.front()->params).content)) return in.most_words;
   return in.packed ? in.words : std::min<uint64_t>(in.most_words, std::max<uint64_t>(in.words, c.demand(0).value_or(0)));
 }
 std::vector<std::vector<uint64_t>> layer_outputs(const SizeContext& c) {
@@ -636,7 +638,7 @@ Sizes sizes(const SizeContext& c) {
       s.counts.push_back({kCoverPixels, pixels, std::nullopt});  // from which `cpu` lays it out alike
       s.counts.push_back({kCoverChunks, chunks, std::nullopt});
     }
-    if (const size_t layers = product_count(c); layers && u.folds) s.slots.push_back(product_table_bytes(0, layers));
+    if (const size_t layers = product_count(c), views = view_count(c.nodes); (layers || views) && u.folds) s.slots.push_back(product_table_bytes(0, layers, views));
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
     const uint64_t largest = std::max(std::ranges::max(s.slots), regions::overlay_pixel_bytes(c.width, c.height));
     if (largest > limit)

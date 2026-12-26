@@ -195,7 +195,7 @@ CASES = {
     "together_off_list": lambda s, o: [[o.a.animate.shift(T.RIGHT), T.ReplacementTransform(o.b, o.c)]],
     "together_unknown_end": lambda s, o: [[T.FadeIn(o.a, shift=T.UP, rate_func=there_and_back),
                                            o.b.animate.shift(T.UP)]],
-    # a TransformFromCopy beside others where no other one touches its source or target; refused where one does
+    # a TransformFromCopy beside others, one that acts on its source among them
     "tfc_beside_fade_in": lambda s, o: [[T.TransformFromCopy(o.a, o.b), T.FadeIn(o.c, shift=T.UP)]],
     "tfc_beside_write": lambda s, o: [[T.TransformFromCopy(o.a, o.b), T.Write(o.c)]],
     "tfc_source_faded_in": lambda s, o: [[T.TransformFromCopy(o.a, o.b), T.FadeIn(o.a, shift=T.UP)]],
@@ -223,8 +223,6 @@ SEVERAL = {
     "move_along_moving_path": ("dot",),  # the path's own end is its edit's
     "parallel_operand": ("c",),  # c's target reads a, which the play moves
     "parallel_operand_after": ("c",),
-    "tfc_source_faded_in": ("b",),  # another animation touches the source the copy is taken from
-    "tfc_source_written": ("b",),
 }
 # Two that move one object at once each move it here (`moves.py`); the release keeps what the one listed later
 # does: where the object's middle is after them.
@@ -389,16 +387,14 @@ def test_the_stale_operand_records_each_play_made_at_its_own_line():
     assert _close(after["a"]["center"], (1.8, 0.0, 0.0)) and _close(after["b"]["center"], (1.8, 0.0, 0.0))
 
 
-@pytest.mark.parametrize("case,name", [("transform_from_copy", "b"), ("transform_from_copy_there_and_back", "b"),
-                                       ("replacement_transform", "a"),
-                                       ("replacement_transform_there_and_back", "a")])
-def test_a_morphs_aligned_points_are_refused_and_its_box_answers(case, name):
-    """Manim aligns a morph's points to the other shape's (a square's four curves to a
-    triangle's, or back): the box answers the release's (above), a read of the points is
-    refused by name."""
+@pytest.mark.parametrize("case", ["replacement_transform", "replacement_transform_there_and_back"])
+def test_a_replaced_sources_aligned_points_are_refused_and_its_box_answers(case):
+    """Manim leaves a replaced source wearing the target's shape, its points aligned to its own (a
+    square's four curves to a triangle's): the box answers the release's (above), a read of the
+    points is refused by name."""
     s, o, before = _play(case)
-    m = getattr(o, name)
-    _answers_as_the_release(case, name, before[name], _each_read(m, name))
+    m = o.a
+    _answers_as_the_release(case, "a", before["a"], _each_read(m, "a"))
     for read in (lambda: m.get_all_points(), lambda: m.points, lambda: m.get_last_point(),
                  lambda: m.get_nth_curve_points(0), lambda: m.get_num_curves()):
         with pytest.raises(DiagnosticError) as e:
@@ -678,18 +674,14 @@ def test_class_5_a_read_of_state_an_earlier_play_left_unknown_answers_once_that_
     assert r.returncode == 0, r.stderr
 
 
-def test_class_6_a_transform_from_copys_points_are_refused_and_its_box_answers(pld_ir):
-    """After `TransformFromCopy(a, b)`, `b.points` and `b.copy()` are refused, naming the box
-    reads; the box reads it names (get_center, width) answer where Manim leaves `b`, and the
-    scene builds."""
+def test_class_6_a_transform_from_copys_target_answers_with_the_outline_it_draws(pld_ir):
+    """After `TransformFromCopy(a, b)`, `b.points` and `b.copy()` are `b`'s own outline, where Manim
+    leaves it (with points added on the same outline), and the scene builds."""
     s = Scene(fps=10)
     a, b = P.Square(), P.Triangle().shift(2 * P.RIGHT)
     s.add(a, b)
-    before, width = [float(x) for x in b.get_center()], float(b.width)
+    before = np.array(b.points)
     s.play(P.TransformFromCopy(a, b))
-    for read in (lambda: b.points, b.copy):
-        said = _refusal(read)
-        assert "This is a read of a TransformFromCopy's points" in said and "read those instead" in said, said
-    assert _close(b.get_center(), before) and _close(float(b.width), width)
+    assert np.array_equal(b.points, before) and np.array_equal(b.copy().points, before)
     r = pld_ir.build(s)
     assert r.returncode == 0, r.stderr
