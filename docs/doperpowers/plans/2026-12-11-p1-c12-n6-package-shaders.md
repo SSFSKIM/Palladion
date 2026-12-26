@@ -33,6 +33,7 @@ Two things decide whether that is true for an author. **The rules they must know
 - [ ] Left of M9: Metal; a frame that is blurred asks once, at the shutter's middle, with the shares averaged over the shutter, so a fast shadow's drawn edge becomes a smear (3d-light). The page for the exact renderer stands: `docs/doperpowers/specs/2026-12-25-materials-exactly.md`. For the 52nd, agreed with 3d-light and C5-3d-content: light asked at a mark's own place (`ILitAtPlace`), which splits the materials' node in two with the light's own between them.
 - [x] (2026-12-25) M10 on `c12/n6-space`, schema 62 until the 52nd gives its number, over `c12/n6-tones` and C12-densities' `c12/bodies`: what a shader draws in space, `P.ShaderVolume`, on Vulkan. As built: Milestones, M10.
 - [x] (2026-12-25) M11 on `c12/n6-one-walk`: one walk through a body for a blurred frame, clouds and gases alike; its time is still to be measured.
+- [x] (2026-12-26) M13 on `c12/n6-matter`, schema 70 until its landing gives the number: what a body is made of, `P.ShaderMatter`, and a surface carved out of it, on Vulkan. Metal comes with the materials' own. As built: Milestones, M13.
 - [ ] Left of M10: `through` by colour behind it (one share by brightness today; a planet's air reddens itself and not yet the moon behind it); the lens; the light it throws and takes (`casts_shadows`, the lamps asked at a place); mirrors; Metal; `P.ShaderSolid`.
 - [ ] Left of M8: Metal (in the mini's queue), and the leaf in a surface's kernel (Fetch, below).
 
@@ -368,6 +369,19 @@ The page is `docs/doperpowers/specs/2026-12-25-shader-in-space.md` (palladion-ar
 - **Nodes of lamps.** Lamps may have different things in their way (`view3d::share_nodes`, up to eight nodes of three lamps). The port `casts` holds each scene once, and two words of the node's shape say which of them is in the way of which node's lamps (`view3d::scene_of`). The shares of all nodes lie in one buffer, one behind the other.
 - **`facing` of a named lamp is the place's**, a word that was free in `ArrivingLamp`'s record. Its direction is the place's too.
 - **A second record** (`3d-light`): where a shadow goes past within the shutter, what arrives is told twice, at the lamp's least share and at its greatest, with how long it gives which. The wrapper asks the author's code once more there and mixes the two answers (`mixedAnswers`): a drawn edge of light and shade that sweeps over a surface is then the mean of two colours of the author's, and no third one that was never there. Everywhere else a word of zero is read and nothing more. A mark with a place of its own is told its mean.
+
+### M13: what a body is made of (2026-12-26, `c12/n6-matter`)
+
+The point `Matter` of [Inside](../specs/2026-12-25-inside-a-body.md): `static Matter at(Params p, InsidePoint at, uint seed)`, an `IMatter`. The point, its compiler, its trial, `P.ShaderMatter` and its first asker are here; the record `Inside` and the cut are `C5-cut-open`'s.
+
+- **Who asks is a row of a table** (`kAskers`, `cpp/shaderc/src/wrapper.h`): a kernel's name and the function that writes its code round the author's type. `Compile.asks` says which of them a scene needs, and only those are compiled; each code carries its kernel's name. The first is `matter_face.v1`, of `surface_material.v1`'s layout, so that `engine.materials` runs it: a cut face, or a thing's own skin. The march and the wandering light add a row each. One examined kernel serves the trial for all of them.
+- **What isn't read costs nothing.** The build finds out what a type reads and says from its compiled code (`BakedShader.reads`): `at.depth` is a word of the point only for a type that reads it (`kReadsDepth`), and `kGivesWay` is set only where a type can say a way. The time and what the body states for the whole of itself are fields of the shader's row with a dot in their names (`at.seconds`, `inside.way`, `inside.light`), there only where the code looks at them: so a still body's call keeps its hash as the time goes on.
+- **The seed is a number in the compiled code**, not a value: no word of it is read.
+- **Beyond the page:** a surface may name a `Matter` as its `material=`, and is then carved out of it: `P.Box(material=marble, roughness=.2)`. It is the cut face's kernel on a skin, whose depth is 0. A type that can say a way is refused there by name (`NOT_DRAWN_YET`), until what is seen into is drawn.
+- **Refused in the trial, at the author's line:** what is no number, and a way below 0. A way without end (`1.0 / density`) is right and is held to 1e30; a colour is held to 0 to 1.
+- **Tried on** `church_window` (walls and columns of sandstone), `diorama` (34 bodies of two types, strata in what was one colour) and `gearbox` (24 bodies: veins go along with the turning wheels, metal stays metal behind the glass).
+
+**A cut face asks for:** `scene::detail::material_at(plan, shader, value, Stated{way, light})` with the `Inside`'s two; `base_color` of the face's look as the `Inside`'s colour, else the cut's, else the skin's; metalness and roughness the skin's; `at_rest` in the rows of `MaterialLook.own` and in what `find_materials` tells of the footprint, so that `place` and `width` are metres at rest; and `writeDepth(point, reads, depth)` where `reads & kReadsDepth`, by any pass between the finding and the shading.
 
 ## A table along a surface
 
