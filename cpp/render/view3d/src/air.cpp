@@ -322,7 +322,7 @@ double middle_of(std::span<const Marks> marks, const scene::FrameDescription& d,
   return n ? sum / n : 1;
 }
 constexpr double kMostWide = 1.25, kMisplaced = .4, kMostMisplaced = .06, kPixel = 2. / 540;  // of a picture 2 high
-constexpr double kInside = .05, kGone = .1;  // of a body's size
+constexpr double kInside = .05, kEverywhere = .25, kGone = .1;  // of a body's size
 constexpr double kAlong = .97;               // the cosine of 14 degrees
 constexpr double kBeside = .5;               // of a body's size, from an eye in it
 constexpr double kHides = .03;               // of a picture 2 high
@@ -335,10 +335,13 @@ struct Served {
 // The slabs that a step at such a place reads a walk by: from and to which distance, and the middle of one of them. They are as thick
 // as each other in 1 / s, by which what lies there goes through the picture. A body that the eye is in has its first from a
 // twentieth of its size on: what is nearer stands before everything, wide and soft.
+// Of a thing without a size, which is of four of its units here, it is one of them: its slabs would else be spent on what is at
+// hand, and the most of it lies far off. What is nearer goes by the first slab's place, and is misplaced by less than the eye goes meanwhile.
 struct Slabs {
   double near = INFINITY, far = 0;
   bool deep = true;
-  void met(double s, double size) { near = std::min(near, std::max(s, kInside * size)), far = std::max(far, s); }
+  double least = kInside;
+  void met(double s, double size) { near = std::min(near, std::max(s, least * size)), far = std::max(far, s); }
   double of(double s) const { return deep ? 1 / s : s; }
   double at(double share) const { const double u = of(near) + share * (of(far) - of(near)); return deep ? 1 / u : u; }
 };
@@ -354,6 +357,9 @@ struct Slabs {
 // The walk sees as much wider as is asked of it at the picture's edges. Of a body that the eye is in, what lies within half its size
 // of the eye may be asked for from farther out than it saw: then what it saw last goes on to the edge. There it is thin, wide and
 // soft, and the shutter smears it by as much as is missing.
+double least_of(std::span<const Density* const> of) {
+  return std::ranges::any_of(of, [](const Density* c) { return c->shader && !c->boxed; }) ? kEverywhere : kInside;
+}
 std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<const Density* const> of, U first, U last) {
   // Whatever the picture's size, since the graph asks before that is known.
   const AirPicture p{U(std::lround(4096. * d.view->frame_size[0] / d.view->frame_size[1])), 4096};
@@ -383,7 +389,7 @@ std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<
     bool inside = false;
     double off = 0, moved = 0;
     Box box;
-    Slabs all{.deep = a.perspective};
+    Slabs all{.deep = a.perspective, .least = least_of(of)};
     struct Corner {
       V3 from, to;
     };
@@ -406,7 +412,7 @@ std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<
       }
       inside = inside || (one.of->shader && !one.of->boxed);
     }
-    if (inside) box.whole(), all.met(kInside * size, size);
+    if (inside) box.whole(), all.met(0, size);
     if (inside && a.perspective && gone > kGone * size) return {};
     for (const Marks& one : marks) {
       if (one.of->shader && !one.of->boxed) continue;
@@ -562,7 +568,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
   const Across way(own, e, relative(*marks.front().of, d.scene3->origin, read, step), 1);
   a.middle = middle_of(marks, d, own, read);
   if (by.slabs > 1) {
-    Slabs all{.deep = own.perspective};
+    Slabs all{.deep = own.perspective, .least = least_of(of)};
     bool inside = false;
     for (const Marks& one : marks) {
       const Map m = placed(*one.of, d.scene3->origin, read);
@@ -573,7 +579,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
       }
       inside = inside || (one.of->shader && !one.of->boxed);
     }
-    if (inside) all.met(kInside * size, size);
+    if (inside) all.met(0, size);
     a.slabs = by.slabs, a.from = all.near, a.to = all.far;
   }
   for (std::size_t j = 0; j < 3; ++j)
