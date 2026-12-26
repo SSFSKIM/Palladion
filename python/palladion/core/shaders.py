@@ -132,8 +132,9 @@ def write(emitter, n) -> tuple[int, int]:
         fb.ShaderValueAddSize(b, n.size)
         return n.KIND, fb.ShaderValueEnd(b)
     if isinstance(n, Inside):
+        shader = emitter.named(n, n.shader, "is made of")
         fb.InsideStart(b)
-        fb.InsideAddShader(b, emitter.node_index[id(n.shader)])
+        fb.InsideAddShader(b, shader)
         if n.finest:
             fb.InsideAddFinest(b, n.finest)
         return n.KIND, fb.InsideEnd(b)

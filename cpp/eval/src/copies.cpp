@@ -165,6 +165,9 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
   std::set<std::uint32_t> worn;                                // those that a copied surface's material has
   for (std::uint32_t i = 0; i < count; ++i) {
     const S::Surface* f = nodes->Get(i)->kind_as_Surface();
+    if (const std::uint32_t of = matter_of(*comp, *nodes->Get(i)); of < count && over[i] < 0)
+      for (const std::uint32_t v : values_of_the_row(*comp, graph, of))
+        refuse(ir::code("COPIES_INVALID"), v, "gives a shader's field a value of the row, and " + named(*comp, i) + " is made of that inside without being a copy");
     if (!f || f->shader() >= count) continue;
     const auto [at, fresh] = by_row.try_emplace(f->shader());
     if (fresh) at->second = values_of_the_row(*comp, graph, f->shader());

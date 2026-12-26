@@ -355,7 +355,7 @@ TEST(SceneShaders, AClipIsMetWhereALayerOfItsOwnTimeShowsIt) {
     const auto calls = shader_calls(*scene, d);
     ASSERT_TRUE(calls) << messages(d);
     std::set<float> between;
-    for (const auto& c : *calls)
+    for (const auto& [c, _] : *calls)
       if (const float x = number(c->values.at(4)); 0.05f < x && x < 0.95f) between.insert(x);
     EXPECT_GE(between.size(), 5u) << how;
   }
@@ -396,7 +396,7 @@ TEST(SceneShaders, WhatAShaderIsGivenAsItsNumbersMoveIsAmongItsCalls) {
   const auto calls = shader_calls(*scene, d);
   ASSERT_TRUE(calls) << messages(d);
   std::vector<float> amounts, melts, radii;
-  for (const auto& c : *calls) {
+  for (const auto& [c, _] : *calls) {
     if (c->point == At::FrameFilter) radii.push_back(number(c->values.at(0)));
     if (c->point == At::FrameEffect) amounts.push_back(number(c->values.at(4))), melts.push_back(number(c->values.at(6)));
   }
@@ -416,7 +416,7 @@ TEST(SceneShaders, WhatAShaderIsGivenAsItsNumbersMoveIsAmongItsCalls) {
   for (std::int64_t k = 0; k < 3000; ++k)
     if (k == 0 || (k >= 1716 && k < 1748) || (k >= 2110 && k < 2142))
       for (const auto& c : w.describe(k, {1}, d)->effects) drawn.insert(c->hash);
-  for (const auto& c : *calls)
+  for (const auto& [c, _] : *calls)
     if (c->point != At::DataTexel) EXPECT_TRUE(drawn.contains(c->hash)) << number(c->values.back());
 }
 

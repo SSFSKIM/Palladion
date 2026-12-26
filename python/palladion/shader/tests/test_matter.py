@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 import palladion as pl
@@ -92,6 +93,47 @@ def test_what_makes_no_sense_is_refused_by_name(make, says):
 
 def test_the_finest_way_is_kept_for_who_marches():
     assert rust(finest=.002).finest == .002 and rust().finest is None
+
+
+def test_a_copy_is_named_by_what_is_made_of_it_and_a_field_goes_before_the_engines_word(tmp_path):
+    a, b = pl.Sphere(inside=(of := rust(finest=.01))), pl.Sphere()
+    other = of.copy()
+    b.inside = other
+    assert a.inside is of and b.inside is other and b.node.inside.finest == .01
+    (tmp_path / "own.slang").write_text("import palladion.shader;\nstruct Own : IMatter {\n    struct Params { float finest; };\n"
+                                        "    static Matter at(Params p, InsidePoint at, uint seed) { return Matter(p.finest); }\n};\n")
+    own = pl.ShaderMatter(tmp_path / "own.slang", "Own", finest=.15)
+    assert own.finest == .15
+    own.finest = .26
+    assert own.finest == .26 and pl.Sphere(inside=own).node.inside.finest == 0
+
+
+@pytest.mark.parametrize("body, own", [
+    ("Matter m; m.color = p.tint; return m;", False),
+    ("Matter m; m.light = p.tint; return m;", True),
+    ("Matter m; if (m.color == p.tint) m.light = 1.0; return m;", True),
+    ("return Matter(p.tint);", False),
+    ("return Matter();", True),
+])
+def test_whether_the_colour_is_the_bodys_follows_what_the_type_says(tmp_path, body, own):
+    (tmp_path / "it.slang").write_text("import palladion.shader;\nstruct It : IMatter {\n    struct Params { float3 tint; };\n"
+                                       f"    static Matter at(Params p, InsidePoint at, uint seed) {{ {body} }}\n}};\n")
+    ball = pl.Sphere(color=pl.BLUE, material=pl.ShaderMatter(tmp_path / "it.slang", "It", tint="#ff0000"))
+    assert ball.material._own is own
+
+
+def test_its_polish_may_follow_a_value_and_its_glow_is_the_bodys():
+    level = pl.ValueTracker(.2)
+    ball = pl.Sphere(material=rust(), roughness=level.value, metalness=level.value, glow=pl.Glow(white=1))
+    s = pl.Scene()
+    s.add(ball)
+    s.play(level.animate.set_value(.9))
+    w = Worn(s)
+    (at,) = [k for k, n in enumerate(w.nodes) if n.KindType() == fb.NodeKind.Surface and w.table(k, fb.Surface).Shader() != 0xFFFFFFFF]
+    said = {w.nodes[at].Properties(k).Id() for k in range(w.nodes[at].PropertiesLength())}
+    assert {fb.PropertyId.Roughness, fb.PropertyId.Metalness, fb.PropertyId.Emission} <= said
+    with pytest.raises(DiagnosticError, match="roughness"):
+        ball.roughness = pl.ImagePaint(np.zeros((2, 2, 3), np.uint8))
 
 
 def surfaces(w: Worn) -> list:

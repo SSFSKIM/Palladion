@@ -315,6 +315,9 @@ Meshes make(schema::CutterShape shape, std::span<const Part> parts, const Finene
 /// A body's skin at rest for a kernel that asks how deep a place lies. `pieces`: its surfaces, each with how it lies there.
 Bytes skin_of(std::span<const std::pair<const Solid*, std::array<double, 12>>> pieces) {
   std::vector<eval::BodyDepth::Triangle> all;
+  std::size_t count = 0;
+  for (const auto& [solid, _] : pieces) count += solid->triangles().size();
+  all.reserve(count);
   for (const auto& [solid, m] : pieces) {
     const auto at = [&m](const Vec3& p) {
       Vec3 o;
@@ -322,7 +325,6 @@ Bytes skin_of(std::span<const std::pair<const Solid*, std::array<double, 12>>> p
       return o;
     };
     const bool mirrored = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]) < 0;
-    all.reserve(all.size() + solid->triangles().size());
     for (const Solid::Triangle& t : solid->triangles()) {
       const auto& [a, b, c] = t.corners;
       all.push_back({at(solid->point(a)), at(solid->point(mirrored ? c : b)), at(solid->point(mirrored ? b : c))});

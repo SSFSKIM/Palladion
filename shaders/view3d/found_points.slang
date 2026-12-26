@@ -20,7 +20,7 @@ public struct FoundPoint {
     public MaterialPoint at;  // as readMaterialPoint has it before `completed`
     public uint target;       // materialTarget, or kOfRest and a place
     public uint look;
-    public float3 light;      // that comes on top of what the author's code says: of a cut face
+    public float3 light;      // of a cut face, that its body is said to send inside: on top of a surface's own, and in place of what a Matter leaves unsaid
 };
 // Point `i` of a run. `shaded`: the frame's Shaded; `points`: the pool of what the runs list; `draws`: for each draw 1 + its look;
 // `rest`, `k`, `s` and `more`: the view's Surfaces.

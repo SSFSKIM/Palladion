@@ -463,7 +463,7 @@ std::string matter_face(const Kernel& k, const std::vector<std::unique_ptr<wire:
                  "    const float pldDepth = pldAsks ? ((SkinOf*)((uint*)pldView + pldView->deeps) + pldFound.look)->depth(pldFound.at.own) : 0.0;\n" : "") +
          "    const InsidePoint at = insidePoint(completed(pldFound.at, pldPush.view[0], look), " + of(kRestField, "float3x4(0.0)") + ", " + of("at.seconds", "0.0") + ", " + (deep ? "pldDepth" : "0.0") + ");\n"
          "    const Matter said = " + k.type_name + "::at(p, at, " + std::to_string(k.seed) + "u);\n"
-         "    const uint4 record = faceOf(said, look, " + of("inside.way", "0.0") + ", " + of("inside.light", "0.0") + ").packed(pldPush.view[0].exposure);\n" + kStoresRecord + "}\n";
+         "    const uint4 record = faceOf(said, look, " + of("inside.way", "0.0") + ", look.lit() ? pldFound.light : " + of("inside.light", "0.0") + ").packed(pldPush.view[0].exposure);\n" + kStoresRecord + "}\n";
 }
 
 std::string passes_wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables) {

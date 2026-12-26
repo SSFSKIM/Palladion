@@ -887,7 +887,7 @@ public struct Matter {
 
     // For the engine: with what is stated for the whole body where the type says nothing, and all of it held to what it can be.
     public Matter over(float3 color, float3 way, float3 light) {
-        return Matter(saturate(colorSaid ? ofColor : color), min(waySaid ? ofWay : way, kNoEnd), lightSaid ? ofLight : light);
+        return Matter(saturate(colorSaid ? ofColor : color), min(waySaid ? ofWay : way, kNoEnd), lightSaid ? ofLight : max(light, 0.0));
     }
     public property bool saysWay { get { return waySaid; } }
 }

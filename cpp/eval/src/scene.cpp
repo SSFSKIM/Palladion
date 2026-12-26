@@ -1603,6 +1603,9 @@ bool Preparer::geometry(std::uint32_t i) {
     }
     case S::NodeKind::Surface: {
       const S::Surface& s = *n.kind_as_Surface();
+      if (p.domain == S::RadiometricDomain::DisplayReferred && !p.cut_by.empty() && matter_of(*comp_, n) != 0xFFFFFFFFu)
+        return invalid(name + ": it is drawn without light (display-referred), and the shader that says what it is made of inside shows by the light that falls on a cut; "
+                              "give its inside a colour", std::int32_t(i));
       p.double_sided = s.double_sided();
       p.casts_shadows = s.casts_shadows();
       p.body = s.body(), p.body_with = s.body_with();

@@ -505,7 +505,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   if (worn) {
     if (preset.group(view3d::kMaterialLit).empty())
       return refuse("a surface wears a shader of the package (ShaderMaterial), which this engine draws on Vulkan alone so far");
-    roots.lit = !scene::material_calls(*description->scene3).empty();
+    // A body that a Cutter misses wears its inside's shader nowhere.
+    if (!scene::material_calls(*description->scene3).empty()) roots.lit = true;
   }
   // Whether one that is worn states where its light is asked: so it is with the frame's lamps then, if they cast.
   const bool places = worn && brought.shaders && std::ranges::any_of(scene::material_calls(*description->scene3), [&](const auto& c) {

@@ -88,7 +88,7 @@ struct Look {
   float own[3][4]{};  // its last column the surface's own colour
   U values = 0, code = 0, lamps = ~0u;  // the places of the lamps that a painted one names, in the frame's, eight bits each; of a
                                         // Matter's face its metal and its roughness, sixteen each
-  U cut = 0;                            // kCut, kInsideGiven
+  U cut = 0;                            // kCut, kInsideGiven, kInsideLit
 };
 static_assert(sizeof(Look) == 64);
 struct Run {
@@ -96,7 +96,7 @@ struct Run {
 };
 struct Inside {  // of a cut face; found_point.slang's
   float own[3][4];     // rows: from a place in the view's space to the one in the space of the body that it belongs to
-  float light[4] = {};  // what the body sends inside, where its skin's shader gives the face its look
+  float light[4] = {};  // what the body is said to send inside
 };
 // skin_depth.slang's SkinOf, of a draw's look.
 struct Deep {
@@ -645,14 +645,16 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
         for (int a = 0; a < 3; ++a) at += double(out.own[r][a]) * (origin[std::size_t(a)] - pose.at[std::size_t(a)]);
         in.own[r][3] = float(at);
       }
-      if (body.cut_light && draw.shader->point == S::ShaderPoint::SurfaceMaterial) std::ranges::copy(*body.cut_light, in.light);
+      if (body.cut_light) std::ranges::copy(*body.cut_light, in.light);
       put(l.tables + l.insides_at * sizeof(U) + i * sizeof in, in);
     }
     const bool given = draw.inside_of && body.cut_color;
-    for (std::size_t c = 0; c < 3; ++c) out.own[c][3] = given ? (*body.cut_color)[c] : body.material.base_color[c];
-    out.cut = draw.inside_of ? given ? 3 : 1 : 0;
+    // What a Matter leaves unsaid is as its face has it without one, also where images or a value colour the skin.
+    const bool matter = call.of->of->point == S::ShaderPoint::Matter;
+    for (std::size_t c = 0; c < 3; ++c) out.own[c][3] = given ? (*body.cut_color)[c] : (matter ? draw : body).material.base_color[c];
+    out.cut = draw.inside_of ? 1 | (given ? 2 : 0) | (body.cut_light ? 4 : 0) : 0;  // material_points.slang's
     out.values = U((l.values - l.looks) / sizeof(U)) + call.values, out.code = call.code, out.lamps = named;
-    if (call.of->of->point == S::ShaderPoint::Matter) {
+    if (matter) {
       const auto part = [](float v) { return U(std::lround(std::clamp(v, 0.0f, 1.0f) * 65535)); };
       out.lamps = part(draw.material.metalness) | part(draw.material.roughness) << 16;
     }

@@ -1208,6 +1208,9 @@ class _Emitter:
             if n.shader is not None and id(n.shader) not in self.node_index:
                 raise SceneInvalid(self._absent("the material of a surface", n.shader), n.site)
             maps, rest = None, self.at_rest(n)[0]
+            inside = None
+            if n.inside is not None and (first is n or first is None and n.says_body()):
+                inside = self.named(n, n.inside, "is made of inside")
             if rest is not None:
                 fb.SurfaceStartAtRestVector(b, 12)
                 for v in reversed(np.asarray(rest)[:3].T.reshape(-1)):  # columns
@@ -1257,8 +1260,8 @@ class _Emitter:
                 fb.SurfaceAddBodyWith(b, self.node_index[id(first)])
             if n.shader is not None:
                 fb.SurfaceAddShader(b, self.node_index[id(n.shader)])
-            if n.inside is not None and (first is n or first is None and n.says_body()):
-                fb.SurfaceAddInside(b, self.node_index[id(n.inside)])
+            if inside is not None:
+                fb.SurfaceAddInside(b, inside)
             if rest is not None:
                 fb.SurfaceAddAtRest(b, rest)
             return fb.NodeKind.Surface, fb.SurfaceEnd(b)

@@ -388,8 +388,9 @@ class ShaderMatter(_Shader):
     It belongs to the body and not to its skin: rock keeps its layers when it is moved, turned or bent. The fields are given and
     animated as a `ShaderEffect`'s, and what many bodies share is one thing.
 
-    How it shines belongs to the skin. As a surface's `material=` it would be what the surface was carved out of, and is refused by name until
-    a surface can say where it lies in its body.
+    As a solid's `inside=` it shows where the solid is cut open. As its `material=` the solid is carved out of it: its skin, too, has the
+    colour that the matter has there, at a depth of 0. How it shines, `roughness=` and `metalness=`, belongs to the skin in both. What is
+    drawn is opaque yet: one that says a `way` is refused by name.
 
     `finest` is for one that light goes through: the shortest way, in metres, on which what it says changes. Nothing thinner is sure to be
     met; left out, it is a 64th of the body's longest side."""
@@ -404,16 +405,22 @@ class ShaderMatter(_Shader):
             raise ValueError(f"{cls}(finest={finest!r}): a length in metres above 0, which holds for the whole film")
         super().__init__(file, type_name, values, fields, key=key, matter=True, clock=True)
         # Whether the colour can be the body's own (ShaderMaterial): not where each Matter of the source is made with one.
-        self.__dict__.update(finest=None if finest is None else float(finest), _own=_leaves_color([text for _, text in self.node.source], type_name))
+        # A field of that name goes before the engine's word.
+        self.__dict__.update({} if "finest" in self.fields else {"finest": None if finest is None else float(finest)}, _own=_leaves_color([text for _, text in self.node.source], type_name))
 
     _bounces = ShaderMaterial._bounces
 
     def _inside(self):
         """The node by which bodies name it as what they are made of inside, one for all of them."""
-        if (node := self.__dict__.get("_named_inside")) is None or node.shader is not self.node:
-            node = self.__dict__["_named_inside"] = Inside(self.node, self.finest or 0.0, type_name="Inside")
+        if (node := self.__dict__.get("_named_inside")) is None or node._from is not self:
+            node = self.__dict__["_named_inside"] = Inside(self.node, self.__dict__.get("finest") or 0.0, type_name="Inside")
             node._from = self
         return node
+
+    def copy(self):
+        new = super().copy()
+        new.__dict__.pop("_named_inside", None)  # it names this one
+        return new
 
 
 def _said_by(text: str, type_name: str, interfaces: str) -> str:
@@ -434,7 +441,13 @@ def _said_by(text: str, type_name: str, interfaces: str) -> str:
 def _leaves_color(texts, type_name: str) -> bool:
     """Whether the matter `type_name` of these Slang files makes a Matter that may be left without a colour: `Matter m;`, `Matter()`. The build
     finds that out from the code (eval/shaders.h, kUsesBase), and later than the script needs it."""
-    return any(re.search(r"\bMatter\s+\w+\s*(?:[;,\[]|=\s*\{)|\bMatter\s*\(\s*\)|\(\s*Matter\s*\)", _said_by(t, type_name, "IMatter")) for t in texts)
+    for t in (_said_by(t, type_name, "IMatter") for t in texts):
+        if re.search(r"\bMatter\s*\(\s*\)|\(\s*Matter\s*\)", t):
+            return True
+        for name in re.findall(r"\bMatter\s+(\w+)\s*(?:[;,\[]|=\s*\{)", t):  # given its colour a line on
+            if not re.search(rf"\b{name}(?:\s*\[[^\]]*\])?\s*\.\s*color\s*=[^=]", t):
+                return True
+    return False
 
 
 def _reads_base(texts, type_name: str) -> bool:

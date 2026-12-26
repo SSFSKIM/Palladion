@@ -370,9 +370,10 @@ struct Root {
   struct Met {
     std::int64_t frame;
     std::shared_ptr<const ShaderCall> call;
+    std::int64_t last;
   };
   std::vector<Met> met;
-  std::set<Hash> had;
+  std::map<Hash, std::size_t> had;  // in `met`
 };
 
 void numbers_of(const ShaderPlan& plan, std::uint32_t k, const ShaderCall& c, std::vector<float>& out) {
@@ -391,11 +392,11 @@ void numbers_of(const ShaderPlan& plan, std::uint32_t k, const ShaderCall& c, st
 /// them from there is spread over what the scene does with the shader. Two are as far apart as the number that differs most
 /// between them, as a part of all it goes through; and a little apart by their time, which tells those that differ in what
 /// is no number here.
-std::vector<std::shared_ptr<const ShaderCall>> spread(const ShaderPlan& plan, std::uint32_t k, const Root& root, std::size_t most) {
+std::vector<Root::Met> spread(const ShaderPlan& plan, std::uint32_t k, const Root& root, std::size_t most) {
   const std::size_t n = root.met.size();
-  std::vector<std::shared_ptr<const ShaderCall>> out;
+  std::vector<Root::Met> out;
   if (n <= 1 || most <= 1) {
-    if (n) out.push_back(root.met[0].call);
+    if (n) out.push_back(root.met[0]);
     return out;
   }
   std::vector<std::vector<float>> all(n);
@@ -417,7 +418,7 @@ std::vector<std::shared_ptr<const ShaderCall>> spread(const ShaderPlan& plan, st
   };
   std::vector<double> near(n, std::numeric_limits<double>::infinity());
   for (std::size_t next = 0; out.size() < most;) {
-    out.push_back(root.met[next].call);
+    out.push_back(root.met[next]);
     near[next] = -1;
     for (std::size_t i = 0; i < n; ++i)
       if (near[i] >= 0) near[i] = std::min(near[i], apart(next, i));
@@ -498,8 +499,8 @@ class RowValues {
 
 }  // namespace
 
-std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const eval::SceneEvaluator& scene, ir::Diagnostics& diagnostics) {
-  std::vector<std::shared_ptr<const ShaderCall>> out;
+std::optional<std::vector<MetCall>> shader_calls(const eval::SceneEvaluator& scene, ir::Diagnostics& diagnostics) {
+  std::vector<MetCall> out;
   const eval::SceneEvaluator::Impl& e = eval::impl_of(scene);
   const auto plan = detail::shader_plan(e, diagnostics);
   if (!plan) return std::nullopt;
@@ -510,7 +511,9 @@ std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const
   if (plan->effects.empty() && materials.empty()) return out;
   std::map<std::uint32_t, Root> roots;  // by their place in the plan
   const auto meet = [&](std::int64_t frame, std::uint32_t k, const std::shared_ptr<const ShaderCall>& c) {
-    if (Root& r = roots[k]; r.had.insert(c->hash).second) r.met.push_back({frame, c});
+    Root& r = roots[k];
+    if (const auto [at, fresh] = r.had.try_emplace(c->hash, r.met.size()); fresh) r.met.push_back({frame, c, frame});
+    else r.met[at->second].last = frame;
   };
   const ShaderValues values(e, *plan);
   const RowValues by_row(e, *plan);
@@ -541,18 +544,20 @@ std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const
   }
   std::map<std::uint32_t, std::size_t> sharing;  // how many are calls of one code
   for (const auto& [k, _] : roots) ++sharing[plan->shaders[k].fixed.shader];
-  std::vector<std::vector<std::shared_ptr<const ShaderCall>>> each;
-  for (const auto& [k, r] : roots) each.push_back(spread(*plan, k, r, std::max<std::size_t>(kMostMoments / sharing[plan->shaders[k].fixed.shader], 3)));
-  std::set<Hash> had;
-  const auto keep = [&](auto&& self, const std::shared_ptr<const ShaderCall>& c) -> void {
-    if (!had.insert(c->hash).second) return;
+  std::vector<std::vector<Root::Met>> each;
+  std::vector<std::uint32_t> whose;
+  for (const auto& [k, r] : roots) whose.push_back(plan->shaders[k].node), each.push_back(spread(*plan, k, r, std::max<std::size_t>(kMostMoments / sharing[plan->shaders[k].fixed.shader], 3)));
+  std::map<Hash, std::size_t> had;  // in `out`
+  const auto keep = [&](auto&& self, const std::shared_ptr<const ShaderCall>& c) -> MetCall& {
+    if (const auto at = had.find(c->hash); at != had.end()) return out[at->second];
     for (const ShaderCall::Texture& t : c->textures)
       if (t.made) self(self, t.made);
-    out.push_back(c);
+    had.emplace(c->hash, out.size());
+    return out.emplace_back(c);
   };
   for (std::size_t n = 0; n < kMostMoments; ++n)  // the first of each, then the second
-    for (const auto& calls : each)
-      if (n < calls.size()) keep(keep, calls[n]);
+    for (std::size_t r = 0; r < each.size(); ++r)
+      if (n < each[r].size()) keep(keep, each[r][n].call).from.push_back({whose[r], {each[r][n].frame, each[r][n].last}});
   return out;
 }
 

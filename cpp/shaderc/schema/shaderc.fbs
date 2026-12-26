@@ -63,6 +63,9 @@ table CheckValues {
   textures:[CheckTexture];  // by the order of the fields that are textures
   samplers:[CheckSampler];  // likewise
   inside:[float];   // of a Matter, by wrapper.h's kInsideFields: the time, and the way and the light that hold for the whole body
+  /// Likewise: places in the bodies that it is in then, four numbers each, x, y, z at rest in metres and how far below the skin.
+  /// None: how far they reach is not known.
+  places:[float];
 }
 table CheckTexture {
   /// The shader that makes it, or none for an image.
@@ -108,10 +111,8 @@ table Check {
   reads:uint;               // Compiled's
   lamps:ubyte;              // Compiled's
   examined_place:[ubyte];   // Compiled's
-  box:[float];              // of something in space, or of the bodies that a Matter is in, in its own space: its least three
-                            // coordinates and its greatest; none: everywhere
+  box:[float];              // of something in space, in its own space: its least three coordinates and its greatest; none: everywhere
   tables:[CheckTable];
-  extent_known:bool = true;  // of a Matter: whether `box` holds all the bodies that it is in
 }
 table Checked { messages:[Message]; steps:ulong; runs:uint; }
 

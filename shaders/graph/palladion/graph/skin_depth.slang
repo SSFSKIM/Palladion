@@ -16,7 +16,7 @@ public struct SkinOf {
     public uint pad;
     public uint* skin;      // null: the look is a skin itself, or asks nothing
     public uint2 pad2;
-    // Of a place in the body's own space. 0 past the skin, as the middle of a pixel on a face's rim may lie.
+    // Of a place in the body's own space, which lies inside, or a part of a pixel past the skin on a face's rim: how far the skin is.
     public float depth(float3 own) {
         if (skin == nullptr) return 0.0;
         const float4 at = float4(own, 1.0);
@@ -35,31 +35,23 @@ float offEdge(float3 a, float3 b) {
     const float3 along = b - a;
     return squared(a + along * saturate(-dot(a, along) / max(dot(along, along), 1e-30)));
 }
-// The nearest of the triangles seen so far: how far it is, squared, and how far before its plane the place lies, above 0 inside.
-struct Nearest {
-    float off, side;
-    // Where two meet in an edge that is nearest, both have the place on one side, or it lies in the plane of one.
-    [mutating] void add(float off, float side) {
-        if (off < this.off * 0.999999 || (off <= this.off * 1.000001 && abs(side) > abs(this.side))) this.side = side;
-        this.off = min(this.off, off);
-    }
-};
-float offTriangle(float3 a, float3 b, float3 c, float3 n) {
-    const float nn = dot(n, n);
-    if (nn > 0.0 && dot(cross(b - a, n), a) >= 0.0 && dot(cross(c - b, n), b) >= 0.0 && dot(cross(a - c, n), c) >= 0.0) {
-        const float off = dot(a, n);
-        return off * off / nn;
+float offTriangle(float3 a, float3 b, float3 c) {
+    float3 n = cross(b - a, c - a);
+    const float size = length(n);
+    if (size > 0.0) {
+        n /= size;
+        if (dot(cross(b - a, n), a) >= 0.0 && dot(cross(c - b, n), b) >= 0.0 && dot(cross(a - c, n), c) >= 0.0) return dot(a, n) * dot(a, n);
     }
     return min(offEdge(a, b), min(offEdge(b, c), offEdge(c, a)));
 }
 
-// How deep `place` lies, 0 outside.
+// How far `place` is from the skin.
 float offSkin(uint* skin, float3 place, float3 size) {
     if (skin[0] == 0u) return 0.0;
     SkinNode* nodes = (SkinNode*)(skin + 4);
     float* corners = (float*)(skin + 4u + 8u * skin[0]);
     const float3 p = place * size;
-    Nearest best = { 3.4e38, 0.0 };
+    float best = 3.4e38;  // squared
     // Halves of halves, of 2^32 triangles at most, and one at each level waits.
     uint wait[32];
     float off[32];
@@ -70,22 +62,21 @@ float offSkin(uint* skin, float3 place, float3 size) {
             for (uint k = 0u; k < n.count; ++k) {
                 float* t = corners + 9u * (n.first + k);
                 const float3 a = float3(t[0], t[1], t[2]) * size - p, b = float3(t[3], t[4], t[5]) * size - p, c = float3(t[6], t[7], t[8]) * size - p;
-                const float3 n = cross(b - a, c - a);
-                best.add(offTriangle(a, b, c, n), dot(a, n) / max(length(n), 1e-30));
+                best = min(best, offTriangle(a, b, c));
             }
         } else {
             const float a = offBox(nodes[n.first], p, size), b = offBox(nodes[n.first + 1u], p, size);
             const float near = min(a, b), far = max(a, b);
             const uint other = b < a ? 1u : 0u;
-            if (far < best.off) wait[waiting] = n.first + 1u - other, off[waiting] = far, ++waiting;
-            if (near < best.off) {
+            if (far < best) wait[waiting] = n.first + 1u - other, off[waiting] = far, ++waiting;
+            if (near < best) {
                 at = n.first + other;
                 continue;
             }
         }
-        while (waiting != 0u && off[waiting - 1u] >= best.off) --waiting;
+        while (waiting != 0u && off[waiting - 1u] >= best) --waiting;
         if (waiting == 0u) break;
         at = wait[--waiting];
     }
-    return best.side > 0.0 ? sqrt(best.off) : 0.0;
+    return sqrt(best);
 }

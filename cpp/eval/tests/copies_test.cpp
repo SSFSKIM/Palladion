@@ -136,6 +136,16 @@ TEST(Copies, WhatIsWrongIsRefusedByName) {
          s.pkg->composition->nodes[s.first]->kind.AsSurface()->shader = stone;
          s.pkg->composition->nodes[s.mesh(0)]->kind.AsSurface()->shader = stone;
        }},
+      {"is made of that inside without being a copy", [&](Field& s) {
+         const auto stone = by_row(s, s.table);
+         s.shader_of(stone).point = S::ShaderPoint::Matter;
+         s.pkg->composition->nodes[s.first]->kind.AsSurface()->shader = stone;
+         S::NodeKindUnion k;
+         k.Set(S::InsideT{});
+         const auto inside = s.add(std::move(k), 0, "Inside");
+         s.pkg->composition->nodes[inside]->kind.AsInside()->shader = stone;
+         s.pkg->composition->nodes[s.mesh(0)]->kind.AsSurface()->inside = inside;
+       }},
       // Below the Copies, and no surface wears it: nothing reads the value for a copy.
       {"that each copy has its own of", [](Field& s) {
          const auto stone = s.shader(S::ShaderPoint::SurfaceMaterial, "Stone", "stone", s.copies), v = s.shader_value(stone, "rough", {0});

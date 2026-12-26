@@ -38,9 +38,11 @@ public struct MaterialLook {
     public uint values;    // where its values lie, in words from the first look
     public uint code;      // whose material it is, among the frame's
     public uint lamps;     // that a painted surface names: their places among the frame's, eight bits each
-    public uint cut;       // of a cut face kCut, and kInsideGiven
+    public uint cut;       // of a cut face kCut, kInsideGiven and kInsideLit
+    // Whether a light is stated for the body's inside, which a cut face's point brings (found_points.slang).
+    public bool lit() { return (cut & kInsideLit) != 0u; }
 };
-static const uint kCut = 1u, kInsideGiven = 2u;
+static const uint kCut = 1u, kInsideGiven = 2u, kInsideLit = 4u;
 // Points of one material, one after another. Of a painted surface's, which writeMaterialPoint has written, and of see-through
 // fragments, which writeThrough has: the first one's word in the pool, and how many, to kRunPoints. Of all others, kWholeTile: the
 // first surfaces of all of eight by eight pixels, which nobody lists, by the corner's materialPlace; or kPacked: the so many-th
@@ -187,8 +189,9 @@ public MaterialPoint readMaterialPoint(uint* from, uint reads, MaterialView* vie
 
 // ---- What a body is made of at a point of its face ------------------------------------------------------------------------
 // The same record. `rest` is where the surface lies in the body at rest, in metres (palladion/eval/shaders.h, AtRest): what turns the
-// point's `own`, and by way of the look the pixel's, into what an author is told. The look's colour is the one that is stated for the whole body, and its `lamps`, which such a point has none of, the metal and the
-// roughness of the face, 16 bits each: they are the skin's to say.
+// point's `own`, and by way of the look the pixel's, into what an author is told. The look's colour is the one that the face has
+// where the type says none, and its `lamps`, which such a point has none of, the metal and the roughness of the face, 16 bits each:
+// they are the skin's to say.
 
 public InsidePoint insidePoint(MaterialPoint at, float3x4 rest, float seconds, float depth) {
     InsidePoint o;

@@ -209,6 +209,15 @@ class Check {
       if (s.inside() >= nodes_.size() || !nodes_.Get(s.inside())->kind_as_Inside()) inside(i, "is made inside of " + name_of(comp_, s.inside()) + ", which is no Inside");
       else if (s.body_with() != kNoNode) inside(i, "is made inside of " + name_of(comp_, s.inside()) + " beside others that bound its body: the first of them says it for all");
       else if (!s.body() && is_cut(i)) inside(i, "is made inside of " + name_of(comp_, s.inside()) + " and is cut, and bounds no body: with a hole in it nothing says how far its inside goes");
+      else if (is_cut(i)) {
+        // A cut face goes on in the skin's own shader where nothing gives it another look.
+        const S::Shader* skin = s.shader() < nodes_.size() ? nodes_.Get(s.shader())->kind_as_Shader() : nullptr;
+        const std::int64_t row = skin && skin->point() == P::PaintedSurface ? baked_shader(pkg_, s.shader()) : -1;
+        const auto gives = [&](std::string_view f) { return std::ranges::any_of(values_[s.inside()], [&](std::uint32_t v) { return text(nodes_.Get(v)->kind_as_ShaderValue()->field()) == f; }); };
+        if (row >= 0 && nodes_.Get(s.inside())->kind_as_Inside()->shader() == kNoNode && gives("light") &&
+            ((!gives("color") && !states(i, S::PropertyId::CutColor)) || (pkg_.baked()->shaders()->Get(std::uint32_t(row))->reads() & kUsesBase)))
+          add(ir::code("NOT_DRAWN_YET"), i, name_of(comp_, i) + " sends light inside, and its cut faces are painted by " + name_of(comp_, s.shader()) + ", which answers for all that shows there: give its inside a colour or a shader of its own");
+      }
     }
     if (const auto* m = s.at_rest()) {
       const auto at = [&](std::uint32_t k) { return m->Get(k); };

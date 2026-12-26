@@ -13,7 +13,7 @@
 #include <tuple>
 
 #include "palladion/curve/shape_key.h"
-#include "palladion/eval/color_range.h"
+#include "palladion/eval/body_places.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/shaders.h"
@@ -328,29 +328,10 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     if (fresh) at->second = scene::bounds(s, resource);
     return at->second;
   };
-  // Of a shader that draws in space, the box round those of all things that it draws; none where one of them is everywhere. Of what
-  // bodies are made of the box round those whose reach is known, at rest and in metres (eval::AtRest); `known` is false where one's is not.
-  const auto box_of = [&](std::uint32_t row, bool& known) {
+  // Of a shader that draws in space, the box round those of all things that it draws; none where one of them is everywhere.
+  const auto box_of = [&](std::uint32_t row) {
     std::vector<float> box;
-    for (std::uint32_t node = 0; node < comp.nodes()->size(); ++node) {
-      const S::Node* n = comp.nodes()->Get(node);
-      const auto made_of = [&](std::uint32_t shader) { return shader != 0xFFFFFFFFu && eval::baked_shader(pkg, shader) == std::int64_t(row); };
-      if (const S::Surface* s = n->kind_as_Surface(); s && (made_of(s->shader()) || made_of(eval::matter_of(comp, *n)))) {
-        const auto own = eval::surface_extent(*container, *scene, node);
-        if (!own) {
-          known = false;
-          continue;
-        }
-        if (box.empty()) box = {INFINITY, INFINITY, INFINITY, -INFINITY, -INFINITY, -INFINITY};
-        for (const eval::AtRest& rest : eval::at_rest_in(*scene, node))
-          for (int corner = 0; corner < 8; ++corner)
-            for (int r = 0; r < 3; ++r) {
-              double at = rest[std::size_t(4 * r + 3)];
-              for (int a = 0; a < 3; ++a) at += rest[std::size_t(4 * r + a)] * (*own)[std::size_t(a + (corner >> a & 1) * 3)];
-              box[std::size_t(r)] = std::min(box[std::size_t(r)], float(at)), box[std::size_t(3 + r)] = std::max(box[std::size_t(3 + r)], float(at));
-            }
-        continue;
-      }
+    for (const S::Node* n : *comp.nodes()) {
       const S::Density* a = n->kind_as_Density();
       if (!a || a->shader() == 0xFFFFFFFFu || eval::baked_shader(pkg, a->shader()) != std::int64_t(row)) continue;
       if (!a->low()) return std::vector<float>();
@@ -359,6 +340,36 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
       for (std::size_t k = 0; k < 6; ++k) box[k] = k < 3 ? std::min(box[k], own[k]) : std::max(box[k], own[k]);
     }
     return box;
+  };
+  // Of what bodies are made of: places in those that a call is about, as they are when it is made, each body's in turn.
+  std::map<std::int64_t, eval::EvaluatedScene> moments;
+  std::map<std::tuple<std::uint32_t, bool, std::int64_t>, std::vector<eval::BodyPlace>> bodies;
+  const auto places_of = [&](const scene::MetCall& c) {
+    constexpr std::size_t kPlaces = 40, kMostBodies = 4 * kPlaces, kMostStill = 1 << 20, kMostMoving = 1 << 14;  // triangles: a million take seconds, and one that moves is asked again and again
+    std::vector<const std::vector<eval::BodyPlace>*> of;
+    for (const auto& [shader, when] : c.from)
+      for (std::uint32_t node = 0; node < comp.nodes()->size() && of.size() < kMostBodies; ++node)
+        for (const bool inside : {false, true}) {
+          if ((inside ? eval::matter_of(comp, *comp.nodes()->Get(node)) : eval::material_of(*comp.nodes()->Get(node))) != shader) continue;
+          const bool varies = eval::body_varies(*scene, node);
+          for (const std::int64_t frame : when) {
+            const auto [at, fresh] = bodies.try_emplace({node, inside, varies ? frame : 0});
+            if (fresh) {
+              const auto [now, unseen] = moments.try_emplace(varies ? frame : 0);
+              if (unseen) now->second = scene->evaluate(scene->grid().frame_start(now->first));
+              at->second = eval::body_places(*container, *scene, now->second, node, inside, kPlaces, varies ? kMostMoving : kMostStill);
+            }
+            if (!at->second.empty() && std::ranges::find(of, &at->second) == of.end()) of.push_back(&at->second);
+          }
+        }
+    std::vector<float> out;
+    const std::size_t each = of.empty() ? 0 : std::max<std::size_t>(kPlaces / of.size(), 1);
+    for (std::size_t k = 0; k < each; ++k)
+      for (const auto* body : of) {
+        const eval::BodyPlace& p = (*body)[k % body->size()];
+        out.insert(out.end(), {p.at[0], p.at[1], p.at[2], p.depth});
+      }
+    return out;
   };
   // The tables of a question, each once, whatever in it reads them and at however many moments. Of a longer one than kLongest
   // numbers the first rows, the last and some between.
@@ -400,7 +411,7 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     q->lamps = code.lamps;
     q->examined_place = code.examined_place;
     q->frame_height = frame_height;
-    if (c.point == S::ShaderPoint::AlongRay || c.point == S::ShaderPoint::Matter) q->box = box_of(c.shader, q->extent_known);
+    if (c.point == S::ShaderPoint::AlongRay) q->box = box_of(c.shader);
     std::tie(q->width, q->height) = texel ? std::pair(c.width, c.height) : tried(code.passes.empty() ? 360 : 36);
     q->seed = c.seed;
     q->format = std::uint8_t(c.format);
@@ -441,9 +452,11 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     Tables tables;
   };
   std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, S::TexelFormat>, Question> questions;
-  for (const auto& c : *calls) {
+  for (const scene::MetCall& met : *calls) {
+    const auto& c = met.call;
     auto& [source, whole, tables] = questions[{c->shader, c->width, c->height, c->format}];
     auto q = question(question, *c, tables);
+    if (c->point == S::ShaderPoint::Matter) q->scene[0]->places = places_of(met);
     if (!whole) {
       whole = std::make_shared<W::RequestT>();
       source = std::size_t(source_of(*c) - sources_.begin());

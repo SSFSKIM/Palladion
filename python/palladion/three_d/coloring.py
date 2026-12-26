@@ -144,6 +144,8 @@ class SurfaceHandle(Deep, SpaceHandle):
 
     def _set_shine(self, name: str, value) -> None:
         self._free(name)
+        if self.node.shader is not None and isinstance(value, ImagePaint):
+            refuse_beside(type(self).__name__, name, self.node.shader)
         shine(self.node, type(self).__name__, getattr(self, "_closes", (False, False)), **{name: value})
 
     @property
@@ -409,8 +411,8 @@ def surface_look(node, what: str, *, material, color, default, color_by=None, pa
         return
     polished = getattr(getattr(material, "node", None), "matter", False)
     beside = {"color": isinstance(color, ImagePaint), "color_by": color_by is not None, "palette": palette is not None,
-              "color_range": color_range is not None, "metalness": isinstance(metalness, ImagePaint) or metalness != 0.0 and not polished,
-              "roughness": isinstance(roughness, ImagePaint) or roughness != 0.5 and not polished, "normal": normal is not None,
+              "color_range": color_range is not None, "metalness": isinstance(metalness, ImagePaint) or not polished and metalness != 0.0,
+              "roughness": isinstance(roughness, ImagePaint) or not polished and roughness != 0.5, "normal": normal is not None,
               "occlusion": occlusion is not None}
     if (stated := [name for name, is_stated in beside.items() if is_stated]):
         refuse_beside(what, stated[0], material)

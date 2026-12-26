@@ -259,7 +259,8 @@ struct MatterDeep : IMatter {
     struct Params { float3 base, middle, half; float hollow; };
     static Matter at(Params p, InsidePoint at, uint seed) {
         const float3 off = abs(at.place - p.middle), to = p.half - off;
-        float deep = max(min(to.x, min(to.y, to.z)), 0.0);
+        float deep = min(to.x, min(to.y, to.z));
+        if (deep < 0.0) deep = length(max(-to, 0.0));  // a part of a pixel past the rim
         if (p.hollow > 0.0) deep = min(deep, length(max(off - p.hollow * p.half, 0.0)));
         return Matter(abs(at.depth - deep) < 1e-3 ? p.base : float3(1.0, 0.0, 1.0));
     }
@@ -661,12 +662,18 @@ TEST_F(Materials, AnAnswerOfLightIsLight) {
 // A block of a skin and a flesh over the hills, cut open by a plane that leans: by its own two colours, by a shader that has
 // them both, by one that gives the skin alone beside a stated inside, and by one that is told what was stated. And by an Inside: its
 // one colour beside a wrong CutColor, a shader's by place, and one that leaves the colour to what is stated;
-// and by one that is told how deep it lies, in the block and in a `hollow` one.
-enum class Has { Colours, Shader, Skin, Told, Inside, Matter, Left, Deep };
-std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, bool hollow = false, bool glows = false) {
+// and by one that is told how deep it lies, in the block and in a `hollow` one. Or by the one that the whole is Carved out of.
+enum class Has { Colours, Shader, Skin, Told, Inside, Matter, Left, Deep, Carved };
+struct Block {
+  bool hollow = false, glows = false;
+  bool missed = false;  // the plane passes above it
+  bool tinted = false;  // by its corners, and nothing says what colour it has inside
+};
+std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, const Block& ask = {}) {
+  const auto [hollow, glows, missed, tinted] = ask;
   return [=](eval::test::Package& s, U, U) {
     constexpr double kAngle = 0.5, kSize = 0.9, kLean = 0.6, kRough = 1, kHollow = 0.6;
-    const std::vector<double> skin{root10(500), root10(620), root10(400)}, flesh{root10(900), root10(420), root10(300)}, at{0.1, 0.3, 1.2}, on{0.1, 0.3, 1.25};
+    const std::vector<double> skin{root10(500), root10(620), root10(400)}, flesh{root10(900), root10(420), root10(300)}, at{0.1, 0.3, 1.2}, on{0.1, 0.3, missed ? 9 : 1.25};
     schema::MeshDataT m;
     for (int side = 0; side < (hollow ? 12 : 6); ++side)
       for (int k = 0; k < 4; ++k) {
@@ -676,6 +683,7 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, bool 
         const double out = side % 2 ? 1 : -1;  // the hollow's look inwards
         p[a] = out * half[a], p[b] = (k == 1 || k == 2 ? 1 : -1) * (side < 6 ? out : -out) * half[b], p[c] = (k >= 2 ? 1 : -1) * half[c];
         for (const double x : p) m.positions.push_back(float(x));
+        if (tinted) m.colors.insert(m.colors.end(), {0.2f + 0.2f * float(k), 0.5f, 0.9f});
         m.uvs.push_back(0.3f), m.uvs.push_back(0.7f), m.uvs2.push_back(0.2f), m.uvs2.push_back(0.4f);
         if (k == 3)
           for (const U i : {0u, 1u, 2u, 0u, 2u, 3u}) m.indices.push_back(U(4 * side) + i);
@@ -696,8 +704,8 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, bool 
     s.pkg->composition->nodes[n]->cut_by = {cutter};
     Surface& of = *s.pkg->composition->nodes[n]->kind.AsSurface();
     of.body = true;
-    if (has == Has::Inside || has == Has::Matter || has == Has::Deep) s.base(n, P::CutColor, constant({0, 1, 0}));
-    else if (has != Has::Shader) s.base(n, P::CutColor, constant(flesh));
+    const bool wrong = has == Has::Inside || has == Has::Matter || has == Has::Deep;
+    if (!tinted && has != Has::Shader) s.base(n, P::CutColor, constant(wrong ? std::vector<double>{0, 1, 0} : flesh));
     if (has >= Has::Inside || glows) {
       schema::NodeKindUnion i;
       i.Set(schema::InsideT{});
@@ -706,6 +714,10 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, bool 
       if (glows) s.shader_value(inside, "light", {30, 90, 10});
       if (has == Has::Inside) {
         s.shader_value(inside, "color", flesh);
+      } else if (has == Has::Carved) {
+        const U shader = s.shader(At::Matter, "MatterLeft", kLook);
+        s.shader_value(shader, "none", {0});
+        s.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
       } else if (has > Has::Inside) {
         const U shader = s.shader(At::Matter, has == Has::Matter ? "MatterInside" : has == Has::Deep ? "MatterDeep" : "MatterLeft", kLook);
         s.pkg->composition->nodes[inside]->kind.AsInside()->shader = shader;
@@ -748,9 +760,9 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, bool 
 TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
   for (const bool moves : {false, true}) {
     const Ask as{.steps = moves ? 4u : 1u, .frames = moves ? 2u : 1u};
-    const auto drawn = [&](Has has, Pictures& out, bool hollow = false, bool glows = false) {
+    const auto drawn = [&](Has has, Pictures& out, const Block& how = {}) {
       Ask ask = as;
-      ask.more = block(has, moves, hollow, glows);
+      ask.more = block(has, moves, how);
       draw(ask, out);
     };
     Pictures none, own;
@@ -764,14 +776,28 @@ TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
       expect_alike(own, out);
     }
     Pictures plain, deep;
-    ASSERT_NO_FATAL_FAILURE(drawn(Has::Colours, plain, true));
-    ASSERT_NO_FATAL_FAILURE(drawn(Has::Deep, deep, true));
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Colours, plain, {.hollow = true}));
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Deep, deep, {.hollow = true}));
     expect_alike(plain, deep);
-    Pictures inside, told;  // and what glows inside does beside a skin's shader that knows nothing of it
-    ASSERT_NO_FATAL_FAILURE(drawn(Has::Inside, inside, false, true));
-    ASSERT_NO_FATAL_FAILURE(drawn(Has::Told, told, false, true));
+    // And what glows inside does beside a skin's shader that knows nothing of it, and beside a skin of the same stuff.
+    Pictures inside, told, carved;
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Inside, inside, {.glows = true}));
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Told, told, {.glows = true}));
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Carved, carved, {.glows = true}));
     EXPECT_GT(apart(own.at(0), inside.at(0)).second, 1000u);
     expect_alike(inside, told);
+    expect_alike(inside, carved);
+    // A colour that nobody states is the mean of the skin's.
+    Pictures tinted, left;
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Colours, tinted, {.tinted = true}));
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Left, left, {.tinted = true}));
+    EXPECT_GT(apart(own.at(0), tinted.at(0)).second, 1000u);
+    expect_alike(tinted, left);
+    // Where the Cutter takes nothing, no shader is worn, and the frame is lit as ever.
+    Pictures whole, missed;
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Colours, whole, {.missed = true}));
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Left, missed, {.missed = true}));
+    expect_alike(whole, missed);
   }
 }
 
