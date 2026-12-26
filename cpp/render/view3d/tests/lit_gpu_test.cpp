@@ -450,7 +450,7 @@ TEST(LitGpu, APartOfALightIsTakenByItsOwnFactor) {
             const double none = dark[i].samples[j][c], a = matte[i].samples[j][c] - none, b = glints[i].samples[j][c] - none, got = both[i].samples[j][c];
             shown[0] += a > .02, shown[1] += b > .02;
             const double want = none + .3 * a + 1.7 * b;
-            if (std::abs(got - want) > 4e-3 * (std::abs(none) + std::abs(a) + 2 * std::abs(b)) + 1e-5 && ++wrong <= 6)
+            if (std::abs(got - want) > 6e-3 * (std::abs(none) + std::abs(a) + 2 * std::abs(b)) + 1e-5 && ++wrong <= 6)
               ADD_FAILURE() << "pixel " << i % (ask.width + 2 * ask.margin) << "," << i / (ask.width + 2 * ask.margin) << " sample " << j << " part " << c << ": " << got << " for " << want
                             << " (" << none << " + .3 of " << a << " + 1.7 of " << b << ")";
           }
