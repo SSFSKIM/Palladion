@@ -684,7 +684,7 @@ TEST(Lights, MoreLampsThanAFrameHasRoomForAreRefusedByNameWhereTheyShineAtOnce) 
       continue;
     }
     const std::string said = refusal(s);
-    for (const char* what : {"is one of 9 lamps that shine at frame 0", "\"lamp0\", \"lamp1\"", "room for 8"})
+    for (const char* what : {"is one of 65 lamps that shine at frame 0", "\"lamp0\", \"lamp1\"", "\"lamp7\" and 57 more", "room for 64"})
       EXPECT_NE(said.find(what), std::string::npos) << said;
   }
 }

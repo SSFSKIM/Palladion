@@ -75,7 +75,8 @@ struct ManyPlaces {
   std::uint64_t blocks = 0, alone = 0;
   static ManyPlaces of(std::uint32_t width, std::uint32_t height);
 };
-/// Whether a frame's lamps are asked that way: more of them cast, or meet more different things, than the other can hold.
+/// Whether a frame's lamps are asked that way: some of them is a ball, whose shadow in what a surface mirrors lies elsewhere than in what
+/// it scatters, so that a surface needs two shares of it; or there are more, or they meet more different things, than the other can hold.
 bool many_lamps(const scene::Scene3&);
 
 /// The lamps of a frame that cast and give light, by their places in Scene3::lamps, ascending.

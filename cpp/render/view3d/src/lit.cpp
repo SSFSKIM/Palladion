@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -69,9 +68,9 @@ ManyPlaces ManyPlaces::of(U width, U height) {
   return t;
 }
 bool many_lamps(const scene::Scene3& s) {
-  static const U from = std::getenv("PLD_MANY_FROM") ? U(std::atoi(std::getenv("PLD_MANY_FROM"))) : 9;  // TMP
+  // By the lamps that there are and not by those that shine now, so that a frame in which one goes on is made as the one before.
   if (casting_lamps(s).empty()) return false;
-  return s.lamps.size() >= from || s.lamps.size() > kMaxLights || share_nodes(s).size() > kMostNodes;
+  return has(s, schema::LightKind::Ball) || s.lamps.size() > kMaxLights || share_nodes(s).size() > kMostNodes;
 }
 
 std::vector<std::vector<U>> share_nodes(const scene::Scene3& s, U most) {

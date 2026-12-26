@@ -5,6 +5,7 @@
 #include <cstring>
 #include <numbers>
 #include <numeric>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -293,10 +294,12 @@ bool check_lamps(const ir::Container& package, ir::Diagnostics& d) {
     }
     if (shine.size() > ir::kMostLamps) {
       std::string all;
-      for (const std::uint32_t i : shine) {
+      constexpr std::size_t kSaid = 8;
+      for (const std::uint32_t i : std::span(shine).first(std::min(shine.size(), kSaid))) {
         const auto* key = pkg.composition()->nodes()->Get(i)->key();
         all += (all.empty() ? "" : ", ") + (key && key->size() ? "\"" + key->str() + "\"" : "node " + std::to_string(i));
       }
+      if (shine.size() > kSaid) all += " and " + std::to_string(shine.size() - kSaid) + " more";
       const std::string most = std::to_string(ir::kMostLamps);
       refuse(d, ir::code("LIGHT_INVALID"), pkg, shine[ir::kMostLamps],
              "is one of " + std::to_string(shine.size()) + " lamps that shine at frame " + std::to_string(frame) + " (" + all +
