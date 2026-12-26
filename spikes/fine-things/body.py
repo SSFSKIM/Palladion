@@ -6,7 +6,7 @@ import slangpy as spy
 
 from card import FM, Card, U, buf, device, kernel, room
 
-K = {n: kernel("body.slang", n) for n in ("csLook", "csRows", "csSplat", "csCells", "csHalf", "csList", "csOwn", "csRound", "csFrom")}
+K = {n: kernel("body.slang", n) for n in ("csLook", "csRows", "csSplat", "csCells", "csHalf", "csList", "csOwn", "csRound", "csFrom", "csMove", "csSky")}
 T = spy.TextureUsage
 linear = device.create_sampler(min_filter=spy.TextureFilteringMode.linear, mag_filter=spy.TextureFilteringMode.linear, mip_filter=spy.TextureFilteringMode.linear, address_u=spy.TextureAddressingMode.clamp_to_edge, address_v=spy.TextureAddressingMode.clamp_to_edge, address_w=spy.TextureAddressingMode.clamp_to_edge)
 
@@ -48,10 +48,18 @@ class Body:
         have = dict(gA=s.A, gB=s.B, gC=s.C, gD=s.D, gGrid=s.grid, gLinear=linear, gLook=s.look, gRow=s.rows)
         card.run(K["csList"], size, gListOut=list_, gCount=count, **have)
         s.active = int(count.to_numpy().view(np.uint32)[0])
+        s.move = volume(size)
+        for x in range(0, s.active, 1 << 17):
+            card.run(K["csMove"], (min(1 << 17, s.active - x),), dict(rows=min(1 << 17, s.active - x), row=x), gMoveOut=s.move, gList=list_, **have)
+        have["gMove"] = s.move
         L = len(z["lamps"])
+        s.sky = [volume(size) for _ in range(4)]
+        for x in range(0, s.active, 1 << 17):
+            card.run(K["csSky"], (min(1 << 17, s.active - x),), dict(rows=min(1 << 17, s.active - x), row=x), gSkyOut=s.sky, gList=list_, **have)
+        s.fit = room(card.strands * card.points, 16)
         s.near, kn = room(card.strands * card.points, 16), kernel("near.slang", "csNear")
         for a in range(0, card.strands * card.points, 1 << 16):
-            card.run(kn, (min(1 << 16, card.strands * card.points - a),), dict(row=a, spare0=2 * h), gNearOut=s.near)
+            card.run(kn, (min(1 << 16, card.strands * card.points - a),), dict(row=a, spare0=2 * h), gNearOut=s.near, gFitOut=s.fit, **have)
         s.far = volume(size)
         s.light, s.way = [], []
         for k in range(L + 1):
@@ -74,12 +82,14 @@ class Body:
         while len(s.light) < 4:
             s.light.append(volume([4, 4, 4]))
             s.way.append(volume([4, 4, 4]))
-        s.have = have | dict(gLight=s.light, gWay=s.way, gFar=s.far, gNear=s.near)
+        s.have = have | dict(gLight=s.light, gWay=s.way, gFar=s.far, gNear=s.near, gFit=s.fit, gSky=s.sky)
         print(f"{z['name']}: cells {size} of {h * 1000:.2f} mm, {s.active} in use", flush=True)
 
     @staticmethod
     def nested(card, across=160, rounds=(32, 12, 6)):
         """The light found in large cells first, where a round goes far."""
+        import os
+        rounds = tuple(int(x) for x in os.environ["NEST"].split(",")) if "NEST" in os.environ else rounds
         b = None
         for i, n in enumerate(rounds):
             b = Body(card, across >> (len(rounds) - 1 - i), n, b)

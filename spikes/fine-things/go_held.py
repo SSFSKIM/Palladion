@@ -65,7 +65,7 @@ for name in sys.argv[1].split(","):
     told2, ans = told.copy(), room(N, 16)
 
     def answer(what):
-        c.run(ka, (N,), dict(rows=N), gAt=places, gTold=buf(what, 16), gHeld=ans, **{k: v for k, v in b.have.items() if k in ("gRow", "gGrid", "gNear")})
+        c.run(ka, (N,), dict(rows=N), gAt=places, gTold=buf(what, 16), gHeld=ans, **{k: v for k, v in b.have.items() if k in ("gRow", "gGrid", "gNear", "gFit")})
         return ans.to_numpy().view(np.float32).reshape(N, 4)[:, :3].astype(float) @ Y
     say("the truth's light, answered by its three means", np.nan_to_num(answer(told)), o[:, 16, :3] @ Y)
     for what, i in (("much", (0, slice(0, 3))), ("ways", (1, slice(0, 3))), ("square", (1, 3))):
