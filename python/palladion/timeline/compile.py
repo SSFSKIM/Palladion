@@ -179,7 +179,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             from .view import emit
 
             emit(scene, compiler)
-            if "palladion.figures.stage" in sys.modules:
+            if (stage := sys.modules.get("palladion.figures.stage")) is not None and any(isinstance(f, stage.Figure) for f in stage.holding._FIGURES):
                 from palladion.figures import glints
 
                 glints.settle(core)  # by the camera and the lamps as they are now

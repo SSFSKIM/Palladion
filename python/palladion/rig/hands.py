@@ -165,7 +165,7 @@ class DrawnHands(Hands):
         if not holding._ANY[0]:
             return []
         it = self._itself
-        return [(of, n) for of in sorted(holding._HELD, key=lambda h: h.nth) for n, (f, h) in enumerate(of.hands, 1) if h == name and f() is it]
+        return [(of, n) for of in holding.all_held() for n, (f, h) in enumerate(of.hands, 1) if h == name and f() is it]
 
     def _since_taken(self, name: str) -> tuple | None:
         """What a hand's turn is told against since it last took something, and how far the middle of that is from its joint, as the hand is turned."""

@@ -670,12 +670,17 @@ def _gone_with(values):
             yield got
 
 
+def all_held() -> list[Held]:
+    """All that hands have now or then, in the order in which the scripts came to it."""
+    return sorted(_HELD, key=lambda h: h.nth)
+
+
 def rides_on(of: Held) -> list[Held]:
     """The things that hands have now or then by which the own place of one goes: the tray that a cup stands on."""
     out, found = [of], [of]
     while found:
         thing = found.pop().thing()
-        said = [v for h in thing.get_family() if h.node is not None for vs in h.node._props.values() for v in (vs if isinstance(vs, tuple) else (vs,))]
+        said = [e for h in thing.get_family() if h.node is not None for _, es in h.node.authored_exprs() for e in es]
         for other in _gone_with(said):
             if all(other is not o for o in out):
                 out.append(other), found.append(other)
