@@ -5,6 +5,8 @@
 #include <stdexcept>
 #include <variant>
 
+#include "palladion/shaders/pld_mirror_layers_shaders.h"
+#include "palladion/shaders/pld_mirror_shaders.h"
 #include "palladion/shaders/pld_view3d_layers_shaders.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 
@@ -24,6 +26,9 @@ Module layered(const Module& images) {
       {view_lit_around_air_images(), view_lit_around_air_layers()}, {view_opaque_lit_around_air_images(), view_opaque_lit_around_air_layers()},
       {view_lit_materials_around_air_images(), view_lit_materials_around_air_layers()},
       {view_opaque_lit_materials_around_air_images(), view_opaque_lit_materials_around_air_layers()}, {view_lit_see_air_images(), view_lit_see_air_layers()},
+      {sky::shaders::mirror_images(), sky::shaders::mirror_layers()}, {sky::shaders::mirror_glass_images(), sky::shaders::mirror_glass_layers()},
+      {sky::shaders::mirror_materials_images(), sky::shaders::mirror_materials_layers()},
+      {sky::shaders::mirror_materials_glass_images(), sky::shaders::mirror_materials_glass_layers()},
   });
   const auto it = std::ranges::find(pairs, images, [](const auto& p) { return p[0]; });
   return it == pairs.end() ? images : (*it)[1];

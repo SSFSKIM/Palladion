@@ -13,7 +13,7 @@ pld_library(pld_view3d SOURCES src/view.cpp src/tile.cpp src/shutter.cpp src/shu
 pld_test(pld_view3d_record_test SOURCES tests/record_test.cpp DEPS pld_view3d pld_perf_w3d pld_gpu_trace)
 
 # A coat, a sheen and a gloss drawn out over lit surfaces (layers.h).
-pld_library(pld_view3d_layers SOURCES src/layers_step.cpp PUBLIC_DEPS pld_view3d DEPS pld_view3d_shaders pld_view3d_layers_shaders)
+pld_library(pld_view3d_layers SOURCES src/layers_step.cpp PUBLIC_DEPS pld_view3d DEPS pld_view3d_shaders pld_view3d_layers_shaders pld_mirror_shaders pld_mirror_layers_shaders)
 # What bloom and halation start from in a frame with 3D (glow.h).
 pld_library(pld_view3d_glow SOURCES src/glow.cpp PUBLIC_DEPS pld_view3d pld_loop_finish DEPS pld_loop_light_shaders)
 # A frame's light before a look, for who measures it (meter.h).

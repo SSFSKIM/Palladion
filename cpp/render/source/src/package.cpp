@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "palladion/eval/scene.h"
+#include "palladion/graph/neighbours.h"
 #include "palladion/graph/preset.h"
 #include "palladion/ir/look.h"
 #include "palladion/ir/output_transform.h"
@@ -27,6 +28,7 @@
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/shadows/shadows.h"
+#include "palladion/render/sky/mirror.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/copies.h"
@@ -114,12 +116,15 @@ bool reads_layers(const graph::ResolvedPreset& preset) {
 
 bool has_3d(const scene::FrameDescription& d) { return d.scene3 && d.scene3->shows(); }
 
+bool reads_beside(const scene::FrameDescription& d, const Blur& blur) { return blur.beside && has_3d(d); }
+
 Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options)
     : scene_(std::move(scene)), worker_(scene_, options) {}
 
 Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, bool only_3d, Kept kept, bool two_views) {
   const auto& settings = *preset.table.settings;
   Blur out{eval::Shutter::of(settings), only_3d, kept};
+  out.beside = !preset.group(graph::kRecord).empty();
   out.cards = !preset.group(coverage2d::kCardsKind).empty();
   if (!two_views || preset.group(view3d::kShutter).empty()) return out;
   out.size = {settings.output_width, settings.output_height};
@@ -260,6 +265,26 @@ std::vector<scene::OpenedScene::Run> PackageSource::runs_of(std::span<const std:
   return out;
 }
 
+// `runs` of [first, end), of a scene of `duration` frames, where a frame reads those beside it: equal only where those are too.
+static std::vector<scene::OpenedScene::Run> runs_beside(std::span<const scene::OpenedScene::Run> runs, std::int64_t first, std::int64_t end,
+                                                        std::int64_t duration) {
+  const auto run_of = [&](std::int64_t frame) {
+    return std::ranges::upper_bound(runs, frame, {}, &scene::OpenedScene::Run::first) - runs.begin();
+  };
+  const auto same = [&](std::int64_t frame) {  // as the one before
+    if (run_of(frame) != run_of(frame - 1)) return false;
+    return std::ranges::all_of(graph::kRecordOffsets, [&](std::int32_t o) {
+      const auto at = [&](std::int64_t f) { return f + o >= 0 && f + o < duration ? f + o : f; };
+      return run_of(at(frame)) == run_of(at(frame - 1));
+    });
+  };
+  std::vector<scene::OpenedScene::Run> out;
+  for (std::int64_t f = first; f < end; ++f)
+    if (f > first && same(f)) ++out.back().length;
+    else out.push_back({f, 1});
+  return out;
+}
+
 PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<std::int64_t> frames,
                              std::shared_ptr<const graph::RegistrySnapshot> registry,
                              std::shared_ptr<const graph::ResolvedPreset> preset,
@@ -283,7 +308,12 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
       runs_.push_back({frames[at], 1});
     } else {
       while (end < frames.size() && follows(frames[end - 1], frames[end], duration)) ++end;
-      const auto runs = workers_->scene->runs(frames[at], frames[end - 1] + 1, eval::Shutter::of(maker_.settings()));
+      const std::int64_t first = frames[at], last = frames[end - 1] + 1;
+      const auto shutter = eval::Shutter::of(maker_.settings());
+      constexpr std::int64_t kReach = std::max(-graph::kRecordOffsets.front(), graph::kRecordOffsets.back());
+      const auto runs = maker_.blur().beside && first >= 0 && last <= duration
+                            ? runs_beside(workers_->scene->runs(std::max<std::int64_t>(0, first - kReach), std::min(duration, last + kReach), shutter), first, last, duration)
+                            : workers_->scene->runs(first, last, shutter);
       runs_.insert(runs_.end(), runs.begin(), runs.end());
     }
     at = end;
@@ -302,7 +332,55 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   };
   if (stream != 0 || pos >= runs_.size())
     return refused("no package frame at stream " + std::to_string(stream) + ", position " + std::to_string(pos));
-  const auto frame = runs_[pos].first;
+  const std::int64_t frame = runs_[pos].first;
+  if (!maker_.blur().beside) return own(frame);
+  const auto it = kept(frame);
+  if (!it->refusal.empty() || !graph::has_record(*it->graph)) return it;
+  std::vector<std::shared_ptr<const loop::Described>> frames;
+  for (const std::int32_t o : graph::kRecordOffsets) {
+    const std::int64_t at = frame + o;
+    frames.push_back(at >= 0 && at < workers_->scene->duration() ? kept(at) : nullptr);
+    if (!frames.back() || frames.back()->refusal.empty()) continue;
+    auto result = refused(it->name + " reads another: " + frames.back()->refusal);
+    result->name = it->name, result->fault = frames.back()->fault;
+    return result;
+  }
+  return maker_.beside(*it, frames, frame);
+}
+
+std::shared_ptr<const loop::Described> PackageSource::kept(std::int64_t frame) {
+  // Those that the frames being described read, for as many threads as describe at once.
+  constexpr std::size_t kKept = 32;
+  std::promise<std::shared_ptr<const loop::Described>> making;
+  std::shared_future<std::shared_ptr<const loop::Described>> made;
+  decltype(kept_)::value_type gone;  // let go outside the lock
+  {
+    std::lock_guard l(m_);
+    if (const auto it = std::ranges::find(kept_, frame, &decltype(kept_)::value_type::first); it != kept_.end()) {
+      made = it->second;
+      std::rotate(it, it + 1, kept_.end());
+    } else {
+      kept_.emplace_back(frame, making.get_future().share());
+      if (kept_.size() > kKept) gone = std::move(kept_.front()), kept_.pop_front();
+    }
+  }
+  if (made.valid()) return made.get();
+  try {
+    auto out = own(frame);
+    making.set_value(out);
+    return out;
+  } catch (...) {
+    making.set_exception(std::current_exception());
+    throw;
+  }
+}
+
+std::shared_ptr<const loop::Described> PackageSource::own(std::int64_t frame) {
+  auto refused = [](std::string why) {
+    auto result = std::make_shared<loop::Described>();
+    result->refusal = std::move(why);
+    return result;
+  };
   const std::string name = "scene frame " + std::to_string(frame);
   if (frame < 0 || frame >= workers_->scene->duration()) {
     auto result = refused(name + ": outside package duration");
@@ -317,6 +395,28 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       resources_of(workers_->scene, workers_->footage), workers_->brought, runs_.size() == 1);
   result->sizedAs = workers_->name;
   return result;
+}
+
+std::shared_ptr<loop::Described> FrameMaker::beside(const loop::Described& own,
+                                                    std::span<const std::shared_ptr<const loop::Described>> frames, std::int64_t frame) const {
+  auto out = std::make_shared<loop::Described>(own);
+  std::array<graph::Neighbour, graph::kRecordOffsets.size()> near;
+  for (std::size_t k = 0; k < near.size(); ++k) near[k] = {graph::kRecordOffsets[k], frames[k] ? frames[k]->graph.get() : nullptr};
+  const graph::ResolvedPreset& preset = own.preset ? *own.preset : *preset_;
+  if (std::string why = plan_into(*out, graph::beside(*own.graph, *registry_, near, frame), *plans_, preset, *registry_); !why.empty()) {
+    out->refusal = out->name + ", with those beside it: " + why;
+    return out;
+  }
+  std::vector<std::shared_ptr<const loop::ResidentSet>> residents{own.residents};
+  auto& data = out->neighbours.emplace_back();
+  for (std::size_t k = 0; k < near.size(); ++k) {
+    if (std::ranges::none_of(out->graph->nodes(), [&](const graph::Node& n) { return n.frame == near[k].offset; })) continue;
+    data.emplace(near[k].offset, frames[k]->contexts.at(0));
+    out->others.insert(frames[k]->others.begin(), frames[k]->others.end());
+    if (std::ranges::find(residents, frames[k]->residents) == residents.end()) residents.push_back(frames[k]->residents);
+  }
+  if (residents.size() > 1) out->residents = store_->join(residents);
+  return out;
 }
 
 void InSteps::add(const std::string& why, std::size_t steps, const std::string& frame) { add(why, steps, shot_, frame); }
@@ -421,6 +521,11 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::vector<rays::Scenes> casters;  // of each node of the lamps' shares
   std::vector<shadows::CastScenes> scenes;
   std::optional<graph::NodeRef> copied;  // of the frame's copies, once the graph has their node
+  const auto cast_by = [&](graph::GraphBuilder& b) -> const std::vector<shadows::CastScenes>& {
+    if (scenes.empty())
+      for (const rays::Scenes& s : casters) scenes.push_back(shadows::add_scenes(b, s)), scenes.back().copies = copied;
+    return scenes;
+  };
   // A registry without a kind draws the lamps without their shadows and the light from all round with nothing in its way,
   // and the job says so (the daemon's tell_shadows).
   std::optional<sky::Lit> lit;
@@ -433,6 +538,13 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     }
     roots.around = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest,
                        const graph::TodayRoots::FirstView* first) { return lit->add(b, surfaces, step, whole, opacity, nearest, first, copied); };
+    if (registry_->kind(sky::kSkyMirror))
+      roots.mirrored = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around,
+                           const std::vector<graph::Input>& materials, std::uint32_t step, std::uint32_t light, bool whole) {
+        std::vector<std::array<std::optional<graph::NodeRef>, 2>> by_node;
+        for (const shadows::CastScenes& s : cast_by(b)) by_node.push_back({s.opaque, s.translucent});
+        return lit->mirror(b, formulas, surfaces, shares, around, materials, step, light, whole, by_node);
+      };
   }
   // Of a shutter's own two views each knows a draw from the others, and only those that kernels shade a copy from another.
   const bool copies = roots.two_views && description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->copied; });
@@ -448,8 +560,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (!casters.empty())
       roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity,
                           const graph::TodayRoots::FirstView* first) {
-        if (scenes.empty())
-          for (const rays::Scenes& s : casters) scenes.push_back(shadows::add_scenes(b, s)), scenes.back().copies = copied;
+        cast_by(b);
         if (first) return shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, first->shares, first->step, scenes, opacity);
         return shadows::add_shares(b, *description, surfaces, scenes, step, whole, opacity);
       };
@@ -566,6 +677,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     auto built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn ? &*drawn : nullptr, passes, in_world ? &*in_world : nullptr, finish);
     if (!wrong.empty()) return refuse(wrong);
     if (const std::string why = plan_into(*result, std::move(built), *plans_, preset, *registry_); !why.empty()) return refuse(why);
+    if (graph::has_record(*result->graph) && !reads_beside(*description, blur()))
+      return refuse("it has a record to share its light by, and is named as one that has none");
   } catch (const std::invalid_argument& e) {
     return refuse(e.what());
   }
@@ -627,6 +740,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         return rays::FrameData::Mesh{m, m.place};
       });
     }
+    if (lit) data.around = lit->around(data.view);
     if (worn || effects)
       data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_,
                                                                 std::array{std::uint32_t(settings.output_width), std::uint32_t(settings.output_height)});

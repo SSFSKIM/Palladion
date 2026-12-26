@@ -157,6 +157,8 @@ class Registry : public RegistryContent {
                        std::string* error = nullptr);
   bool prefer(std::string_view kind, gpu::DeviceClass c, std::initializer_list<std::string_view> groups,
               std::string* error = nullptr);
+  /// In place of a line: a preset draws no node of the kind on the class, unless it names a group for it itself.
+  bool leave_out(std::string_view kind, gpu::DeviceClass c, std::string* error = nullptr);
   bool add_tuning(TuningField f, std::string* error = nullptr);
   /// A form: refused when its id is empty or taken, it has no component, a texture component has no format or a byte
   /// component no record size, or is in stream memory. A surface form's components are the surface's planes, in order: a
