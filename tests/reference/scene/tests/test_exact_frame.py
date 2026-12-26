@@ -237,7 +237,7 @@ def test_a_picture_as_the_sky(tmp_path):
     picture = np.zeros((8, 16, 3), np.float16)
     picture[:4], picture[5:] = (.5, .25, .125), (.25, .5, 1)
 
-    def scene(*content, options=(), **kw):
+    def scene(*content, options=(), picture=picture, **kw):
         sky = Light(kind="environment", key="sky", picture=picture, **kw)
         sky.color, sky.illuminance = (1.0, 1.0, .5), 0.8
         return draw(tmp_path, *content, sky, camera(), options=options, size=(2, 2))
@@ -258,8 +258,9 @@ def test_a_picture_as_the_sky(tmp_path):
     edge = [min(1, max(0, .5 + a * 8 / np.pi)) for a in (np.arange(4000) + .5) / 4000 * np.pi / 2]
     share = np.mean([e * np.sin(2 * a) for e, a in zip(edge, (np.arange(4000) + .5) / 4000 * np.pi / 2, strict=True)]) * np.pi / 2
     assert np.allclose(lit, encoded(np.array([.4, .2, .05]) * share), atol=4e-3)
-    # A cap as wide as the middles of the upper row, .196 from straight up.
-    _, dim, _ = scene(floor(), caps=[((0, 0, 1), .25, 0.0)], options=("--sky-sent-on", "0", "--tolerance", "0.4"))
+    # Of twice as many rows the upper one's middles lie .098 from straight up, within the cap.
+    fine = np.repeat(picture, 2, axis=0)
+    lit, dim = (scene(floor(), picture=fine, caps=caps, options=("--sky-sent-on", "0", "--tolerance", "0.4"))[1] for caps in ((), [((0, 0, 1), .17, 0.0)]))
     assert (dim < lit).all()
 
 
