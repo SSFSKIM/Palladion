@@ -338,6 +338,21 @@ TEST(SceneLayers, OnlyWhatCostsMoreToDrawThanToReadIsKept) {
   }
 }
 
+// A blur of less than a pixel is drawn anew on every frame that moves it, a wider one once.
+TEST(SceneLayers, OneNarrowBlurIsWorthKeepingAndAWideOneIsNot) {
+  for (const double sigma : {.004, .3}) {
+    Package s;
+    Spans span{s, {}};
+    const auto world = s.group(), shape = sheet(s, world);
+    s.pkg->composition->nodes[shape]->part = S::Part::Source;
+    s.tween(world, P::Translation, span(0, 40), constant({0, 0, 0}), constant({3, 1, 0}));
+    s.whole_picture(world, s.soft_picture(shape, {sigma, sigma}));
+    const Told t = told(s, span, 40);
+    Worker w(t.scene);
+    EXPECT_EQ(layers_of(*described(w, 20, true)->overlay[0]), sigma < .1 ? Sizes{1} : Sizes{}) << sigma;
+  }
+}
+
 // Copies stand where their rows say, and not where what is copied does: things made far apart may all be copied to one place.
 TEST(SceneLayers, ABlurredPictureOfCopiesReachesWhereTheyStand) {
   eval::test::Rows s;

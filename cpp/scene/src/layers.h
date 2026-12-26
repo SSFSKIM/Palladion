@@ -55,6 +55,7 @@ struct LayerPictures {
     float area = 0, each = 0;            // of its box
     float soft = 0, soft_each = 0;       // of the band that its outline's softness covers
     float work = 0;
+    float blur = -1;                     // of a blurred picture: its wider side, in units of its space; 0: of one that is narrow at any size
   };
   std::vector<std::shared_ptr<const PictureContent>> contents;  // the lowest first
   std::vector<SoftPaint> paints;
