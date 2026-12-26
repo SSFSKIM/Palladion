@@ -926,6 +926,25 @@ TEST(SceneHashes, ASurfacesGlossIsInItsHash) {
   EXPECT_EQ(without, usual);
 }
 
+/// So are what a thin sheet lets through, its colour and whose that is; a surface that lets nothing through has none of them there.
+TEST(SceneHashes, WhatGoesThroughASheetIsInItsHash) {
+  World w;
+  Draw3 d = w.m;
+  Bytes own;
+  std::set<Hash> seen = {draw3_hash(d)};
+  const auto another = [&] { return seen.insert(draw3_hash(d, &own)).second && own.size() == draw3_length(d); };
+  d.material.through = .4f;
+  EXPECT_TRUE(another());
+  d.material.through = .5f;
+  EXPECT_TRUE(another());
+  d.material.through_color[2] = .25f;
+  EXPECT_TRUE(another());
+  d.material.through_own = false;
+  EXPECT_TRUE(another());
+  d.material.through = 0;
+  EXPECT_FALSE(another());
+}
+
 /// A surface that throws no shadow is another draw.
 TEST(SceneHashes, AShadowlessSurfaceIsAnotherDraw) {
   World w;

@@ -10,6 +10,7 @@
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/shaders/pld_view3d_control_shaders.h"
+#include "films.h"
 #include "raster_frames.h"
 
 namespace palladion::render::view3d::raster_test {
@@ -460,6 +461,82 @@ TEST(LitGpu, APartOfALightIsTakenByItsOwnFactor) {
       EXPECT_GT(shown[1], 20u);
     }
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A thin sheet sends on what falls on its other side as a plain surface of that colour sends back what falls on it from
+// before: under each kind of lamp, turned over about the sheet's plane, and under light from all round. What it keeps for the side
+// that is lit is the rest. Its share and its colour as numbers or by images, its own colour or another, opaque and see-through.
+TEST(LitGpu, ASheetSendsOnWhatFallsOnItsOtherSide) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Reader read(*dev);
+  Sheets s;
+  const auto mesh = s.square({0, 0, 1}, true);
+  const std::array<float, 3> own{.7f, .5f, .2f}, dyed{.9f, .3f, .6f};
+  constexpr float kShare = .6f;
+  const auto plain = [&](std::array<float, 3> c, float times, bool clear) {
+    scene::Draw3 d = sheet(mesh);
+    d.material = {{c[0] * times, c[1] * times, c[2] * times, clear ? .5f : 1.f}, 0, .7f, {}, 0};  // nothing of it mirrored: that has one side
+    d.translucent = clear;
+    return d;
+  };
+  const auto lit_by = [&](const scene::Draw3& d, int lamp, float side) {
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.background = {0, 0, 0}, v.frame_size = {12, 8};
+    v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -4, 1}, schema::Projection::Orthographic, 1, 4, .1f, 100.f});
+    b.view(v);
+    if (lamp == 0) b.light({{.3f, .5f, side}, {1, .9f, .8f}, 3});
+    if (lamp == 1 || lamp == 2) {
+      scene::Lamp l;
+      l.kind = lamp == 1 ? schema::LightKind::Ball : schema::LightKind::Rectangle, l.casts_shadows = false;
+      scene::LampValue x;
+      x.color = {1, .9f, .8f}, x.strength = 9, x.at = {.6f, -.3f, 1.2f * side}, x.radius = .3f;
+      if (lamp == 2) l.width = 1.5f, l.height = .8f, x.place = {1, 0, 0, 0, 0, side, 0, 0, 0, 0, side, 0, .6f, -.3f, 1.2f * side, 1};  // its light goes towards the sheet
+      l.value = scene::Within<scene::LampValue>::of({&x, 1});
+      b.lamp(l);
+    }
+    if (lamp == 3) b.environment({.35f, .3f, .4f});
+    b.draw3(d);
+    return b.finish();
+  };
+  for (const bool clear : {false, true})
+    for (const int lamp : {0, 1, 2, 3})
+      for (const bool images : {false, true})
+        for (const bool its_own : {true, false}) {
+          SCOPED_TRACE(std::string(clear ? "see-through" : "opaque") + ", lamp " + std::to_string(lamp) + (images ? ", images" : "") + (its_own ? ", its own colour" : ", another"));
+          scene::Draw3 d = plain(own, 1, clear);
+          d.material.through = images ? 1 : kShare, d.material.through_own = its_own;
+          std::array<float, 3> goes = dyed;
+          if (images) {
+            d.maps = {on(Kind::Translucency, s.plain(3, 4, 5, 153)), on(Kind::TranslucentColor, s.plain(243, 149, 203))};
+            for (std::size_t c = 0; c < 3; ++c) goes[c] = float(std::pow((std::array{243, 149, 203}[c] / 255. + .055) / 1.055, 2.4));
+          } else {
+            d.material.through_color = dyed;
+          }
+          if (its_own) for (std::size_t c = 0; c < 3; ++c) goes[c] *= own[c];
+          std::vector<Pixel> front, behind, back, on_through;
+          const Case ask{.width = 96, .height = 64};
+          ASSERT_NO_FATAL_FAILURE(read(lit_by(d, lamp, 1), s, ask, front));
+          ASSERT_NO_FATAL_FAILURE(read(lit_by(d, lamp, -1), s, ask, behind));
+          ASSERT_NO_FATAL_FAILURE(read(lit_by(plain(own, 1 - kShare, clear), lamp, 1), s, ask, back));
+          ASSERT_NO_FATAL_FAILURE(read(lit_by(plain(goes, kShare, clear), lamp, 1), s, ask, on_through));
+          U shown = 0, wrong = 0;
+          for (std::size_t i = 0; i < front.size(); ++i)
+            for (U j = 0; j < 4; ++j)
+              for (U c = 0; c < 7; ++c) {
+                const double kept = back[i].samples[j][c], sent = on_through[i].samples[j][c];
+                const double a = front[i].samples[j][c], b = behind[i].samples[j][c];
+                shown += sent > .01;
+                // Light from all round comes to both sides at once.
+                const double before = lamp == 3 ? kept + sent : kept, after = lamp == 3 ? kept + sent : sent;
+                const bool light = c != 3;  // the opacity
+                if (light && (std::abs(a - before) > 6e-3 * std::abs(before) + 1e-3 || std::abs(b - after) > 6e-3 * std::abs(after) + 1e-3) && ++wrong <= 4)
+                  ADD_FAILURE() << "pixel " << i % ask.width << "," << i / ask.width << " part " << c << ": lit from before " << a << " for " << before << ", from behind " << b << " for " << after;
+              }
+          EXPECT_EQ(wrong, 0u);
+          EXPECT_GT(shown, 1000u);
+        }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
