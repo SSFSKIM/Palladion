@@ -1072,10 +1072,12 @@ TEST_F(PackageTest, ACardIsReadAsAPictureUnlessSomethingElseIsAskedFor) {
 TEST_F(PackageTest, ACardAmongLitSurfacesIsReadAsAPictureHoweverTheFrameIsDrawn) {
   using eval::test::constant;
   using P = schema::PropertyId;
-  constexpr auto c = gpu::DeviceClass::VulkanCore;
-  struct Case { const char* name; std::uint32_t steps; bool moves, dims; const char* view; bool turned = false; };
+  struct Case { const char* name; std::uint32_t steps; bool moves, dims; const char* view; bool turned = false; gpu::DeviceClass device = gpu::DeviceClass::VulkanCore; };
   for (const Case& one : {Case{"sharp", 1, true, true, view3d::kLitClean}, {"moving", 8, true, false, "engine.shutter.lookup"},
-                          {"dimming", 8, false, true, view3d::kLitClean}, {"stretched and turned", 1, false, false, view3d::kLitClean, true}}) {
+                          {"dimming", 8, false, true, view3d::kLitClean}, {"stretched and turned", 1, false, false, view3d::kLitClean, true},
+                          {"sharp on Metal", 1, true, true, view3d::kLit, false, gpu::DeviceClass::AppleTile},
+                          {"stretched and turned on Metal", 1, false, false, view3d::kLit, true, gpu::DeviceClass::AppleTile}}) {
+    const auto c = one.device;
     SCOPED_TRACE(one.name);
     eval::test::Package p;
     p.base(p.camera(), P::Translation, constant({0, 0, 10}));
@@ -1096,7 +1098,7 @@ TEST_F(PackageTest, ACardAmongLitSurfacesIsReadAsAPictureHoweverTheFrameIsDrawn)
     auto device = gpu::trace::TraceDevice::running(c);
     loop::Engine engine(*device, {});
     Parts parts;
-    parts.overlay = "coverage2d", parts.rays = parts.two_views = true;
+    parts.overlay = "coverage2d", parts.rays = true, parts.two_views = c == gpu::DeviceClass::VulkanCore;
     const auto r = make_registry(c, parts);
     auto input = graph::builtin_preset("preview", *r).value();
     input.settings->shutter_steps = one.steps;
