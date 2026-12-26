@@ -145,7 +145,7 @@
       "properties": {
         "card": {"$ref": "#/$defs/name"},
         "exact": {
-          "enum": ["x", "y", "z"]
+          "enum": ["x", "y", "z", "room"]
         },
         "extent": {
           "items": {"$ref": "#/$defs/number"},

@@ -21,19 +21,35 @@ FRAME = {
     "creature": ("The whole animal is in the picture, centred, with empty space around it, standing still with its legs well apart "
                  "from each other, head level and looking ahead, mouth closed, seen from its left side and a little from the "
                  "front, at the height of its shoulder."),
-    "thing": ("The whole object is in the picture, centred, with empty space around it, seen three quarters from the front and a "
-              "little from above."),
+    "thing": ("The whole object is in the picture, centred, with empty space around it, seen three quarters from the front{front} "
+              "and a little from above."),
 }
+FRAME["upright"] = FRAME["person"].replace("soles of the shoes", "soles of the feet")
+FRAME["side"] = "The whole animal is in the picture, centred, with empty space around it, stretched out straight, seen exactly from its left side."
+SAME = {"person": "face, hair and build", "creature": "body, face and markings", "thing": "form and materials"}
 STYLE = {
     "person": "Realistic colour photograph with natural skin and fabric detail.",
     "creature": "Realistic wildlife photograph with fine detail of fur, feather and skin.",
     "thing": "Realistic colour photograph with fine detail of material and wear.",
 }
 ASPECT = {"person": [7, 12], "creature": [5, 4], "thing": [5, 4]}
-#: How the thing stands in its picture, for the recipe that stands it up: how, and the degrees it is turned from its front.
-STANDS = {"person": {}, "creature": {"level": "rest", "turned": "70", "faced": True}, "thing": {"level": "rest", "turned": "40", "faced": True}}
-#: How wide and deep a kind is for its height, until somebody says.
-ROOM = {"person": (.55, .22), "creature": (.45, 1.2), "thing": (1.0, 1.0)}
+#: How wide, deep and high each kind of body is, until somebody says.
+BODIES = {"four-legged": (.45, 1.4, 1.0), "bird": (.4, .8, 1.0), "upright": (.6, .4, 1.0), "fish": (.25, 1.0, .4), "snake": (.15, 1.0, .1)}
+
+
+def room(kind: str, body: str | None) -> tuple:
+    return {"person": (.55, .22, 1.0), "thing": (1.0, 1.0, 1.0)}.get(kind) or BODIES[body]
+
+
+def stands(kind: str, body: str | None) -> dict:
+    """How it stands in its picture, for the recipe that stands it up: by its rest, and turned from its front by so many degrees."""
+    if kind == "person" or body == "upright":
+        return {}
+    if body in ("fish", "snake"):
+        return {"turned": "90", "faced": True}
+    return {"level": "rest", "turned": "70" if kind == "creature" else "40", "faced": True}
+
+
 
 
 def number(value) -> str:
@@ -42,34 +58,45 @@ def number(value) -> str:
     return (text.rstrip("0").rstrip(".") if "." in text else text).replace("-0", "0" if float(value) == 0 else "-0") or "0"
 
 
-def prompt(kind: str, words: str, style: str | None) -> str:
+def prompt(kind: str, words: str, *, body=None, style=None, front=None, same=False) -> str:
     said = words.strip().rstrip(".")
-    return f"{style or STYLE[kind]} {said[:1].upper()}{said[1:]}. {FRAME[kind]} {GROUND}"
+    if same:
+        said = f"The same {'person' if kind == 'person' else 'one'} as in the picture, with exactly the same {SAME[kind]}, now {said}"
+    frame = FRAME["upright" if body == "upright" else "side" if body in ("fish", "snake") else kind]
+    frame = frame.replace("{front}", f", the side with the {front} turned to us" if front else "")
+    return f"{style or STYLE[kind]} {said[:1].upper()}{said[1:]}. {frame} {GROUND}"
 
 
-def steps(kind: str, rid: str, *, words, style, like, picture, mesh, form, tier, takes, seed, stands, asked) -> list[dict]:
-    """The requests of a thing and its steps, the thing last. `like`, `picture` and `mesh` are sources that the author
-    has: what the picture goes by, the picture itself, the mesh itself. `asked(step, *said)`: what the author said of it."""
+def steps(kind: str, rid: str, *, words, body, style, front, references, base, picture, mesh, form, tier, takes, seed, attempt_cap, stands,
+          asked) -> list[dict]:
+    """The requests of a thing and its steps, the thing last. `references`, `base`, `picture` and `mesh` are sources that the
+    author has: what the picture goes by, the picture of the one that this is another state of, the picture itself, the
+    mesh itself. `asked(step)`: what the author said that reaches it."""
+    more_ = {} if attempt_cap is None else {"attempt_cap": attempt_cap}
     out = []
 
     def step(name: str, request: dict, **more) -> dict:
-        out.append({"id": f"{rid}/{name}", **request, "tier": tier, "for": rid, "asked": asked(name), **more})
+        out.append({"id": f"{rid}/{name}", **request, "tier": tier, **more_, "for": rid, "asked": asked(name), **more})
         return {"kind": "asset", "id": f"{rid}/{name}"}
 
     if mesh is None:
         if picture is None:
-            spec = {"provider": "open", "model": "flux-2-klein-4b", "prompt": prompt(kind, words, style), "aspect": ASPECT[kind]}
+            spec = {"provider": "open", "model": "flux-2-klein-4b", "aspect": ASPECT["person" if body == "upright" else kind],
+                    "prompt": prompt(kind, words, body=body, style=style, front=front, same=base is not None)}
             if seed is not None:
                 spec["seed"] = seed
-            conditioning = [{"role": "reference", "source": s} for s in like]
-            picture = step("picture", {"kind": "image", "spec": spec, **({"conditioning": conditioning} if like else {})}, takes=takes)
+            conditioning = [*([{"role": "base", "source": base}] if base else []), *({"role": "reference", "source": s} for s in references)]
+            picture = step("picture", {"kind": "image", "spec": spec, **({"conditioning": conditioning} if conditioning else {})}, takes=takes)
         mesh = step("mesh", {"kind": "mesh", "spec": {"provider": "open", "model": "pixal3d"},
                              "conditioning": [{"role": "view_front", "source": picture}]}, approve="on-delivery")
-    if kind == "person":
-        mesh = step("skeleton", {"kind": "skeleton", "spec": {"provider": "open", "model": "skintokens", "body": "person"},
+    if kind != "thing":
+        rigged = "person" if kind == "person" or body == "upright" else "animal"
+        mesh = step("skeleton", {"kind": "skeleton", "spec": {"provider": "open", "model": "skintokens", "body": rigged},
                                  "conditioning": [{"role": "mesh", "source": mesh}]}, approve="on-delivery")
     from palladion_materializer.formats.recipes import DEFAULT
 
-    out.append({"id": rid, "kind": "made", "recipe": {"name": "thing", "version": DEFAULT["thing"].version, "parameters": stands},
+    recipe = "thing" if kind == "thing" else "figure"
+    parameters = stands if kind == "thing" else {**stands, "body": body or "person"}
+    out.append({"id": rid, "kind": "made", "recipe": {"name": recipe, "version": DEFAULT[recipe].version, "parameters": parameters},
                 "form": form, "inputs": [{"role": "mesh", "source": mesh}], "asked": asked("")})
     return out

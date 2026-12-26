@@ -36,36 +36,42 @@ class Step(_Generated):
 class Asset(Step):
     """A person, a creature or a thing of a film: `kettle = scene.thing("kettle", "an old cream enamel kettle", width=.24)`.
 
-    `P.Model(kettle)` puts it into a scene, and a person as `P.Figure(nurse)` acts. Before it is there, a stand-in has the
-    room, the origin and the names of parts that were stated, so a scene is written and timed before anything is made, and
-    nothing in it moves when the thing arrives. `print(kettle.asked())` says how far it is and what to do next.
+    It is no object of the scene: `P.Model(kettle)` puts one there, as often as you like, and a person or a creature acts as
+    `P.Figure(nurse)`. Before it is there, a stand-in has the room, the origin and the names of parts that were stated, so a
+    scene is written and timed before anything is made. `print(kettle)` says how far it is.
 
-    `bound`: whether it is there. `size`: width, depth and height as stated, in metres."""
+    `bound`: whether it is there. `size`: the width, depth and height that it takes, in metres."""
 
     def __init__(self, owner, kind: str, asset_id: str, words: str | None, *, height=None, width=None, depth=None, size=None,
-                 origin="ground", parts=(), like=(), picture=None, mesh=None, style=None, stands=None, takes=4, triangles=60_000,
-                 pictures=2048, seed=None, tier="draft"):
+                 body=None, origin="ground", front=None, parts=(), places=None, made_of=None, references=(), based_on=None, picture=None,
+                 mesh=None, style=None, stands=None, near=None, limits=None, takes=4, seed=None, tier="draft", attempt_cap=None):
         site = call_site()
-        self._site = site
+        self._called, self._site = asset_id, site
         if words is None and picture is None and mesh is None:
-            self._refuse(asset_id, "say what it is, or give picture= or mesh=")
-        sides = {k: v for k, v in (("height", height), ("width", width), ("depth", depth)) if v is not None}
-        if len(sides) != 1:
-            self._refuse(asset_id, "one of height=, width= and depth=, in metres: what it is scaled to; size=(width, depth, height) "
-                                   "says the room it takes besides")
-        (side, long), = sides.items()
-        extent = _room(kind, _SIDES[side], float(long), size)
-        limits = {"triangles": triangles, "picture": pictures}
-        form = {"extent": [chains.number(v) for v in extent], "exact": "xyz"[_SIDES[side]], "origin": origin, "front": "-y",
-                "parts": _parts(parts, asset_id), "limits": limits}
-        if kind == "person":
-            form["card"] = "person"
-        like = [self._given(owner, s, "like") for s in ([like] if isinstance(like, (str, os.PathLike, _Generated)) else like)]
-        given = {"picture": self._given(owner, picture, "picture"), "mesh": self._given(owner, mesh, "mesh")}
-        stands = dict(chains.STANDS[kind] if mesh is None and stands is None else stands or {})
-        said = {"kind": kind, "words": words, "style": style, "like": like, "seed": seed, **given}
-        whole = {**said, side: chains.number(long), "size": None if size is None else [chains.number(v) for v in size],
-                 "origin": origin, "parts": form["parts"], "limits": limits, "stands": stands}
+            self._refuse("say what it is, or give picture= or mesh=")
+        if kind == "creature":
+            if body not in chains.BODIES:
+                self._refuse(f"body={body!r}: say which kind of body it has, which its stand-in acts with before it is there: "
+                             + ", ".join(map(repr, chains.BODIES)))
+        elif body is not None:
+            self._refuse(f"body= is a creature's; this is a {kind}")
+        extent, exact, self.guessed = _room(self, kind, body, {"width": width, "depth": depth, "height": height}, size)
+        self.limits = _limits(self, extent, near, limits)
+        form = {"extent": [chains.number(v) for v in extent], "exact": exact, "origin": origin, "front": "-y",
+                "parts": _parts(self, parts, places, made_of), "limits": self.limits}
+        if kind != "thing":
+            form["card"] = body or "person"
+        if based_on is not None and not (isinstance(based_on, Asset) and based_on.kind == kind):
+            self._refuse(f"based_on= is another {kind} that was asked for, not {based_on!r}")
+        references = [self._given(owner, s, "references") for s in
+                      ([references] if isinstance(references, (str, os.PathLike, _Generated)) else references)]
+        given = {"picture": self._given(owner, picture, "picture"), "mesh": self._given(owner, mesh, "mesh"),
+                 "base": None if based_on is None else self._picture_of(owner, based_on)}
+        stands = dict(chains.stands(kind, body) if mesh is None and stands is None else stands or {})
+        said = {"kind": kind, "body": body, "words": words, "style": style, "front": front, "references": references, "seed": seed, **given}
+        whole = {**said, "room": [None if v is None else chains.number(v) for v in (width, depth, height)],
+                 "size": None if size is None else [chains.number(v) for v in size],
+                 "origin": origin, "parts": form["parts"], "limits": self.limits, "stands": stands}
 
         def asked(step: str) -> dict:
             from palladion_materializer.formats.jsonio import canonical_bytes
@@ -73,8 +79,8 @@ class Asset(Step):
 
             return {"way": kind, "version": chains.VERSION, "words": sha256_id(canonical_bytes(said if step else whole))}
 
-        requests = chains.steps(kind, asset_id, words=words or "", style=style, like=like, form=form, tier=tier, takes=takes,
-                                seed=seed, stands=stands, asked=asked, **given)
+        requests = chains.steps(kind, asset_id, words=words or "", body=body, style=style, front=front, references=references, form=form,
+                                tier=tier, takes=takes, seed=seed, attempt_cap=attempt_cap, stands=stands, asked=asked, **given)
         for r in requests:
             owner._unique(r["id"])
             _encodable(r, asset_id, *site)
@@ -94,8 +100,18 @@ class Asset(Step):
         owner.generated.extend([*self.steps, self])
         owner._declared.extend([*self.steps, self])
 
-    def _refuse(self, asset_id, message: str):
-        raise RequestRefused("MANIFEST_INVALID", f"{asset_id}: {message}", *self._site)
+    def _refuse(self, message: str):
+        raise RequestRefused("MANIFEST_INVALID", f"{self._called}: {message}", *self._site)
+
+    def _picture_of(self, owner, other: "Asset") -> dict:
+        """The picture that the other one was made from: the same one, changed, is drawn from it."""
+        first = next((s for s in other.steps if s.request["kind"] == "image"), None)
+        if first is not None:
+            return self._given(owner, first, "based_on")
+        source = next((c["source"] for s in other.steps for c in s.request.get("conditioning", ()) if c["role"] == "view_front"), None)
+        if source is None or source["kind"] != "blob" and other.scene is not owner:
+            self._refuse(f"based_on={other.asset_id!r} was made from no picture")
+        return source
 
     def _given(self, owner, what, name: str) -> dict | None:
         """What the author brings: another asset, a blob by its id, or a file beside the script, which goes into the store."""
@@ -104,7 +120,7 @@ class Asset(Step):
         if isinstance(what, _Generated):
             if what.scene is not owner:
                 if not hasattr(what.scene, "_source_for"):
-                    self._refuse(name, f"{name}= is {what.asset_id!r}, an asset of another scene: declare it in the assets script of "
+                    self._refuse(f"{name}= is {what.asset_id!r}, an asset of another scene: declare it in the assets script of "
                                        "the project, where every scene finds it (P.project)")
                 return what.scene._source_for(owner, what, name)
             return {"kind": "asset", "id": what.asset_id}
@@ -115,7 +131,7 @@ class Asset(Step):
         try:
             blob = owner._lock_sources()[1].put_bytes(files.found(what, self._site[0]).read_bytes())
         except files.FileUnread as e:
-            self._refuse(name, f"{name}={os.fspath(what)!r}: {e}")
+            self._refuse(f"{name}={os.fspath(what)!r}: {e}")
         return {"kind": "blob", "blob": blob}
 
     # -- what a scene shows ---------------------------------------------------------------
@@ -137,12 +153,12 @@ class Asset(Step):
     @property
     def scaled(self) -> float:
         """What the file is scaled by to the size that is stated now: 1, unless that changed since the thing was made."""
-        if not self.bound:
+        form = (self.entry.get("form") or {}) if self.bound else {}
+        if not form or (form.get("extent"), form.get("exact")) == (self.form["extent"], self.form["exact"]):
             return 1.0
-        k = "xyz".index(self.form["exact"])
-        was = (self.entry.get("form") or {}).get("exact") == self.form["exact"] and self.entry["form"]["extent"][k]
-        has = float(was or self.entry["media"]["extent"][k])
-        return float(self.form["extent"][k]) / has if has else 1.0
+        has, now = [float(v) for v in self.entry["media"]["extent"]], [float(v) for v in self.form["extent"]]
+        axes = range(3) if self.form["exact"] == "room" else ["xyz".index(self.form["exact"])]
+        return min((now[k] / has[k] for k in axes if has[k] > 0), default=1.0)
 
     def _shown(self) -> tuple[bytes, dict[str, Path]]:
         """`file()`, for a scene that shows it: the project's assets are made for the scenes that do."""
@@ -150,47 +166,91 @@ class Asset(Step):
             used(self)
         return self.file()
 
-    def asked(self) -> str:
-        """How far it is, as text to print: its steps, what stands, what waits for a choice."""
-        words = {"LOCKED": "there", "PLACEHOLDER": "not made yet", "STALE_CONDITIONING": "there, made before a change"}
-        rows = [f"{s.asset_id}: {words.get(s.status.status, s.status.status)}"
-                + (f" ({s.status.reason})" if s.status.reason else "") for s in [*self.steps, self]]
-        w, d, h = self.size
-        return "\n".join([f"{self.asset_id}, a {self.kind}, {w:g} wide, {d:g} deep, {h:g} high", *("  " + r for r in rows)])
+    @property
+    def _not_drawn(self) -> str:
+        return f"{self.asset_id!r} is what was asked for and no object of the scene: " + (
+            f"P.Model({self._called_so}) is one" if self.kind == "thing" else f"P.Figure({self._called_so}) is one that acts, P.Model({self._called_so}) one that stands still")
+
+    @property
+    def _called_so(self) -> str:
+        return self.asset_id.rsplit("/", 1)[-1].replace("-", "_").replace(".", "_")
+
+    def __getitem__(self, name):
+        raise TypeError(f"{self.asset_id!r} is what was asked for; its parts are the model's: model = P.Model({self._called_so}); model[{name!r}]")
+
+    def __str__(self) -> str:
+        """How far it is: its size, its steps, what stands and what waits for a choice."""
+        said = {"LOCKED": "there", "PLACEHOLDER": "not made yet", "STALE_CONDITIONING": "there, made before a change"}
+        rows = [f"{s.asset_id}: {said.get(s.status.status, s.status.status)}" + (f" ({s.status.reason})" if s.status.reason else "")
+                for s in [*self.steps, self]]
+        if self.bound:
+            w, d, h = (float(v) * self.scaled for v in self.entry["media"]["extent"])
+            room = f"{w:.3g} wide, {d:.3g} deep, {h:.3g} high"
+        else:
+            w, d, h = self.size
+            guess = " (two sides are a guess until it is there: size=(width, depth, height) says the room it has)" if self.guessed else ""
+            room = f"a stand-in {w:.3g} wide, {d:.3g} deep, {h:.3g} high{guess}"
+        return "\n".join([f"{self.asset_id}, a {self.kind}: {room}", *("  " + r for r in rows)])
 
 
-def _room(kind: str, axis: int, long: float, size) -> list[float]:
+def _room(asset, kind: str, body, one: dict, size) -> tuple[list[float], str, tuple]:
+    """The room that it takes, which of it is met exactly, and which sides nobody said."""
+    one = {k: float(v) for k, v in one.items() if v is not None}
+    if len(one) > 1 or not one and size is None:
+        asset._refuse("one of height=, width= and depth=, in metres, which it is scaled to; or size=(width, depth, height), the room that it is to fit into")
+    if any(not v > 0 for v in [*one.values(), *(size or ())]):
+        asset._refuse("a length above 0, in metres")
     if size is not None:
         room = [float(v) for v in size]
         if len(room) != 3:
-            raise ValueError(f"size={size!r}: width, depth and height, in metres")
+            asset._refuse(f"size={size!r}: width, depth and height, in metres")
+        if not one:
+            return room, "room", ()
+    (side, long), = one.items()
+    axis = _SIDES[side]
+    if size is not None:
         room[axis] = long
-        return room
-    across, deep = chains.ROOM[kind]
-    each = (across, deep, 1.0)
-    return [round(long * v / each[axis], 4) if i != axis else long for i, v in enumerate(each)]
+        return room, "xyz"[axis], ()
+    each = chains.room(kind, body)
+    return [long if i == axis else round(long * v / each[axis], 4) for i, v in enumerate(each)], "xyz"[axis], (
+        () if kind == "person" else tuple(i for i in range(3) if i != axis))
 
 
-def _parts(parts, asset_id: str) -> list[dict]:
-    """`parts=("lid", "spout")`, or what each is of, `{"lid": "enamel"}`, or both of these and where it is, `{"lid": {"of": "enamel",
-    "box": ((x, y, z), (x, y, z))}}`; a place that something hangs on is a point, `{"hook": (0, 0, .3)}`."""
-    if isinstance(parts, str):
-        parts = (parts,)
-    out = []
-    for name, about in (parts.items() if isinstance(parts, Mapping) else ((p, None) for p in parts)):
-        row = {"name": name}
-        if isinstance(about, str):
-            row["of"] = about
-        elif isinstance(about, Mapping):
-            if "of" in about:
-                row["of"] = about["of"]
-            if "box" in about:
-                row["box"] = [[chains.number(v) for v in c] for c in about["box"]]
-        elif about is not None:
-            at = [chains.number(v) for v in about]
-            row["box"] = [at, list(at)]
-        out.append(row)
-    return out or [{"name": asset_id.rsplit("/", 1)[-1]}]
+def _limits(asset, extent, near, limits) -> dict:
+    """How many triangles and how large pictures it may have: said, or worked out from how near a camera comes, so that a
+    texel is about a pixel of a frame 2160 high there and an edge of a triangle doesn't show in its outline."""
+    if near is not None and limits is not None:
+        asset._refuse("near= or limits=, not both: near= is what limits are worked out from")
+    if limits is not None:
+        if set(limits) - {"triangles", "picture"}:
+            asset._refuse(f"limits={limits!r}: triangles and picture")
+        return {"triangles": 60_000, "picture": 2048, **limits}
+    if near is None:
+        return {"triangles": 60_000, "picture": 2048}
+    if not near > 0:
+        asset._refuse(f"near={near!r}: how near a camera comes to it, in metres")
+    w, d, h = extent
+    seen = 2160 / (.5 * float(near))  # pixels a metre through a lens of 28 degrees
+    side = seen * (1.2 * (w * d + d * h + h * w)) ** .5  # its skin is about that of its box, laid out with gaps
+    picture = next((p for p in (512, 1024, 2048) if p >= side), 4096)
+    return {"triangles": min(max(round(30 * side, -3), 8_000), 250_000).__int__(), "picture": picture}
+
+
+def _parts(asset, parts, places, made_of) -> list[dict]:
+    """`parts=("lid", "knob")`: what can be moved by its name. `places={"hook": (0, 0, .3)}`: where something hangs on it.
+    `made_of="enamel"`, or of each part, `{"lid": "enamel", "knob": "wood"}`."""
+    parts = (parts,) if isinstance(parts, str) else tuple(parts)
+    if taken := [p for p in (*parts, *(places or ())) if p in ("ground", "middle", "top")]:
+        asset._refuse(f"{taken[0]!r} says where an origin is, so no part is called that")
+    whole = asset._called.rsplit("/", 1)[-1]
+    of = {p: made_of for p in parts or (whole,)} if isinstance(made_of, str) else dict(made_of or {})
+    if unknown := [p for p in of if p not in (parts or (whole,))]:
+        asset._refuse(f"made_of= names {unknown[0]!r}, and parts= doesn't")
+    out = [{"name": p, **({"of": of[p]} if p in of else {})} for p in parts or (whole,)]
+    for name, at in (places or {}).items():
+        at = [chains.number(v) for v in at]
+        out.append({"name": name, "box": [at, list(at)]})
+    return out
 
 
 def _validated(owner, requests: list[dict], asset_id: str, site) -> None:

@@ -894,14 +894,16 @@ class Scene:
     def person(self, asset_id: str, words: str | None = None, **more):
         """Asks for a person by what they are: `scene.person("clerk", "a tall clerk of thirty in a grey suit", height=1.85)`, who
         acts as `P.Figure(clerk)`. One who returns in other scenes is declared for the whole film: `P.project.person(...)`.
-        The arguments are `thing`'s."""
+        The same one changed is another: `P.project.person("clerk-winter", "in a long grey coat", based_on=clerk, height=1.85)`.
+        The other arguments are `thing`'s."""
         from palladion.assets import Asset
 
         return Asset(self, "person", asset_id, words, **more)
 
     def creature(self, asset_id: str, words: str | None = None, **more):
-        """Asks for an animal, or a being of fancy, by what it is: `scene.creature("heron", "a grey heron", height=.95)`. The
-        arguments are `thing`'s."""
+        """Asks for an animal, or a being of fancy, by what it is: `scene.creature("heron", "a grey heron", body="bird",
+        height=.95)`, which acts as `P.Figure(heron)`. `body`: "four-legged", "bird", "upright", "fish" or "snake", which its
+        stand-in acts with before it is there. The other arguments are `thing`'s."""
         from palladion.assets import Asset
 
         return Asset(self, "creature", asset_id, words, **more)
@@ -912,15 +914,17 @@ class Scene:
             kettle = scene.thing("kettle", "an old cream enamel kettle, chipped at the spout", width=.24)
             scene.add(P.Model(kettle).shift(...))
 
-        One of `height`, `width` and `depth`, in metres, is what it is scaled to; `size=(width, depth, height)` says the room it
-        takes besides, which a stand-in has until it is there. `origin`: "ground", "middle", "top", or "part:<name>" for what
-        hangs. `parts=("lid", "spout")` names parts of it that are to be moved or coloured by themselves; `{"lid": "enamel"}` says
-        what each is of, `{"hook": (0, 0, .3)}` a place that something hangs on.
+        One of `height`, `width` and `depth`, in metres, is met exactly, and the other two sides are a guess until it is there;
+        `size=(width, depth, height)` is the room that it is to fit into, and nothing shifts when it arrives. It stands on its
+        `origin`, "ground", or "middle", "top", "part:<name>" for what hangs, and looks to -y; `front="spout"` says which side that
+        is. `parts=("lid", "knob")` are those that are moved or coloured by their names, `places={"hook": (0, 0, .3)}` points that
+        something hangs on, and `made_of="enamel"`, or `{"lid": "enamel", "knob": "wood"}`, says what it is of.
 
-        `like`: pictures to go by; `picture`: the picture itself, and nothing is drawn; `mesh`: a GLB file that you have, and
-        nothing is made but fitted. `style`: a sentence on how it looks, in place of a photograph's. `takes`: how many pictures
-        there are to choose from. `triangles`, `pictures`: how fine it may be, 60000 and 2048 for one near the camera.
-        `seed`: of the picture."""
+        `references`: pictures to go by. `picture`: the picture itself, and nothing is drawn; `mesh`: a GLB file that you have, and
+        nothing is made but fitted. `based_on`: another one that this is a state of, `"dented on one side", based_on=kettle`.
+        `style`: a sentence on how it looks, in place of a photograph's. `near`: how near a camera comes, in metres, from which
+        follows how fine it is; or `limits={"triangles": 60000, "picture": 2048}`, which one near the camera has when nothing is
+        said. `takes`: how many pictures there are to choose from; `seed`, `tier` and `attempt_cap` as an image has them."""
         from palladion.assets import Asset
 
         return Asset(self, "thing", asset_id, words, **more)

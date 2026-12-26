@@ -13,6 +13,7 @@ from typing import Any, Mapping
 from ._check import Checker
 
 AXES = ("x", "y", "z")
+EXACT = (*AXES, "room")  # the axis whose length is met exactly; or the whole room, which the thing fits into and touches
 ORIGINS = ("ground", "middle", "top")
 FRONT = "-y"
 LIMITS = {"triangles": 60_000, "picture": 2048}  # what a figure near the camera was seen to need
@@ -45,7 +46,7 @@ def _triple(ck: Checker, value: Any, where: str, *, above: bool = False) -> list
 def check_form(ck: Checker, form: Any, where: str) -> dict:
     ck.obj(form, where, required=("extent", "exact", "origin", "front", "parts", "limits"), optional=("card",))
     _triple(ck, form["extent"], f"{where}.extent", above=True)
-    ck.enum(form["exact"], f"{where}.exact", AXES)
+    ck.enum(form["exact"], f"{where}.exact", EXACT)
     ck.enum(form["front"], f"{where}.front", (FRONT,))
     names = set()
     for i, part in enumerate(ck.lst(form["parts"], f"{where}.parts")):

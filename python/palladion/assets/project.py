@@ -1,6 +1,6 @@
 """`P.project`: the assets that all scenes of a film share, declared in the one script that `palladion.json` names as `"assets"`.
 
-    # cast.py, with "assets": "cast.py" in palladion.json
+    # assets.py, with "assets": "assets.py" in palladion.json
     import palladion as P
     P.project.person("nurse", "a night nurse of fifty with tired, kind eyes, in blue scrubs", height=1.68)
 
@@ -101,7 +101,7 @@ class Project:
         script = assets_script(found.root)
         if script is None:
             raise RequestRefused("PROJECT_NOT_FOUND", f'{found.root / "palladion.json"} names no script of the film\'s assets: add "assets": '
-                                 '"cast.py", and declare them there with P.project.person(...), .creature(...), .thing(...)', *call_site())
+                                 '"assets.py", and declare them there with P.project.person(...), .creature(...), .thing(...)', *call_site())
         if not script.is_file():
             raise RequestRefused("PROJECT_NOT_FOUND", f"{script}, which palladion.json names as the script of the film's assets, isn't there",
                                  *call_site())

@@ -1356,6 +1356,34 @@ fox.sheet({"stands": {}, "crouches": {"hips": {"shift": (0, 0, -.1)}},
 - **`[hangs]`** is what swings by itself: `ears = { bones = ["ear 1", "ear 2"], gives = [.3, .5], swings = [2.4, .25] }`, how much each gives way to the ground, how often a second it swings and how soon it is still (1: at once). It gives way as the figure stands, too: `falls = 0` keeps it at rest as it was modelled. `to` is where the last one ends.
 - A bone that no word moves is told by its own name: `{"b_Head_05": {"turn": (0, .2, 0)}}`.
 
+## People, creatures and things by what they are
+
+You have no model of a kettle, a heron, a nurse? Say what it is and how large. It is there at once as a grey stand-in of that size, so you place it, light it, film it and have it act; it is made when you ask for it, and takes the stand-in's place without anything moving:
+
+```python
+import palladion as P
+
+class Ward(P.Scene):
+    def construct(self):
+        self.set_camera(P.Camera(look_at=(0, 0, .8), distance=5))
+        kettle = self.thing("kettle", "an old cream enamel kettle, chipped at the spout", size=(.26, .18, .22), front="spout", parts=("lid",), made_of="enamel")
+        table = P.Box(1.2, .7, .06, color="#7a5a3c").shift((0, 0, .75))
+        pot = P.Model(kettle).shift((0, 0, .78))
+        self.add(table, pot)
+        self.play(pot["lid"].animate.shift((0, 0, .1)))
+
+P.run(Ward())
+```
+
+- **Which way for what.** What is turned, sawn or bolted, a table, a telescope, a tap, you write as solids: it is exact, light and yours to take apart. What is grown, worn or sculpted, a face, a rabbit, a loaf, a coat, you ask for by words. A GLB file that you have is `P.Model("jug.glb")`, or `mesh="jug.glb"` in a `thing`, if it is to be mended, sized and shared with other scenes.
+- `self.thing(...)` goes where a file goes: `P.Model(kettle)`, as often as you like. `self.person("nurse", "a night nurse of fifty with tired, kind eyes, grey bun, blue scrubs", height=1.68)` and `self.creature("heron", "a grey heron", body="bird", height=.95)` act: `P.Figure(nurse)` ([a solid figure that acts](#a-solid-figure-that-acts)). Describe who or what it is and what it wears, not a pose, a place or a light: those are the scene's.
+- **How large.** `size=(width, depth, height)`, in metres, is the room that it is to fit into, and nothing shifts when it comes. `height=1.68` is met exactly; the other sides are then a guess until it is there. It stands on the ground (`origin="ground"`) or hangs from its `"top"`, and looks to -y.
+- **What is moved by itself is a part**, `parts=("lid",)`, or better a thing of its own: a boat and its oars are two. `places={"hook": (0, 0, .3)}` is a point of it that something hangs on.
+- **How near the camera comes** decides how fine it has to be: `near=.4` for a close-up at 40 centimetres.
+- **To make it,** `palladion-materializer run scene.py`: four pictures of it are drawn, and you pick one (`palladion-materializer approve`). Look at it as a sculptor would: count the fingers, one tail, no limb grown onto the body, no shadow painted into the colours. From the one you pick the solid is made, which you see on a sheet and approve too. `print(kettle)` says how far it is.
+- **One who returns.** What several scenes share is declared once, in the script that `palladion.json` names, `"assets": "assets.py"`: there `P.project.person("nurse", ...)`, with the same arguments, and in every scene `nurse = P.Figure(P.project["nurse"])`. It is made once for the whole film. The same one in another state is `P.project.person("nurse-winter", "in a long grey winter coat", based_on=nurse, height=1.68)`.
+- **Changed your mind?** Other words leave what is there on screen, with a warning, until you have it made anew (`materialize --renew kettle`); another size only scales it.
+
 ## One scene by day and by night
 
 A theme names what a picture is made of: colours, line widths, corners, sizes of type, typefaces, the film's own shadow. A shape says the name.
@@ -1685,6 +1713,7 @@ scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_t
 | show a video, draw over it, stop it, run it by a value | `lake = P.VideoMobject("lake.mov", width=14)`, `lake.animate.set(speed=0)`: [above](#your-own-video) |
 | play a video on a screen in 3D, or in a shape | `color=P.VideoPaint("lake.mov")`: [above](#your-own-video) |
 | magnify a part, show a second camera's picture, compare two moments | `P.View(window, width=4)`, `P.View(P.Camera(...))`, `P.View(time=8, speed=0)`: [above](#a-picture-in-the-picture) |
+| have a person, an animal or a thing that I have no model of | `kettle = scene.thing("kettle", "an old enamel kettle", height=.22)`, `P.Model(kettle)`; `P.Figure(scene.person("nurse", "a night nurse ...", height=1.68))`: [by what they are](#people-creatures-and-things-by-what-they-are) |
 | fill the frame with a generated clip | `scene.play(scene.video("dawn", "a lake at dawn", duration_s=6))`: [above](#a-generated-shot) |
 | join, cut, grow or round shapes | `P.Union(a, b)`, `P.Difference(a, b)`, `P.Outset(a, .1)`, `a.round_corners(.2)`: [above](#shapes-from-shapes) |
 | let bright light bloom, add grain, grade the colours, fade all to black | `scene.camera.set(bloom=1, grain=1, contrast=1.1)`, `scene.camera.animate.set(exposure=-12)`: [above](#glow-colour-and-grain-of-the-whole-picture) |

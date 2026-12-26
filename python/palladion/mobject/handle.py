@@ -1197,7 +1197,7 @@ def family_nodes(mobjects, what: str) -> list[Node]:
         if not isinstance(m, Mobject):
             if isinstance(m, Node):
                 raise TypeError(f"{what} takes handles, not core nodes: wrap it as Mobject(node)")
-            raise TypeError(f"{what}: {type(m).__name__} is not a mobject")
+            raise TypeError(f"{what}: {getattr(m, '_not_drawn', None) or type(m).__name__ + ' is not a mobject'}")
         _walk(m, out)
     seen: set[int] = set()
     kept = []

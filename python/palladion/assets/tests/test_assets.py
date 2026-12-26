@@ -50,15 +50,46 @@ def test_a_person_is_a_chain_whose_steps_the_materializer_takes(scene):
     first, last = scene.requests[0], scene.requests[-1]
     assert "A night nurse of fifty with kind eyes. Full-length" in first["spec"]["prompt"] and first["takes"] == 4
     assert last["form"]["extent"][2] == "1.68" and last["form"]["exact"] == "z" and last["form"]["card"] == "person"
-    assert not nurse.bound and "not made yet" in nurse.asked()
+    assert not nurse.bound and "not made yet" in str(nurse)
 
 
 def test_a_stand_in_has_the_size_and_the_parts_that_were_stated(scene):
-    kettle = scene.thing("kettle", "an enamel kettle", width=.24, size=(1, .2, .3), parts={"lid": {"of": "enamel", "box": ((-.05, -.05, .2), (.05, .05, .3))}, "pot": "enamel"})
+    kettle = scene.thing("kettle", "an enamel kettle", width=.24, size=(1, .2, .3), parts=("pot", "lid"), made_of="enamel", places={"hook": (0, 0, .3)})
     m = P.Model(kettle)
     assert np.allclose(extent(m), (.24, .2, .3), atol=1e-6)
-    assert m["lid"].name == "lid" and m["pot"].name == "pot"
+    assert m["lid"].name == "lid" and m["pot"].name == "pot" and m["hook"].name == "hook"
+    assert [p.get("of") for p in kettle.form["parts"]] == ["enamel", "enamel", None]
+    with pytest.raises(TypeError, match=r"P\.Model\(kettle\)"):
+        scene.add(kettle)
+    with pytest.raises(TypeError, match=r"P\.Model\(kettle\)"):
+        kettle["lid"]
     assert np.allclose(extent(P.Model(kettle, height=.6))[2], .6)
+
+
+def test_a_creature_says_its_body_and_the_refusal_names_those_there_are(scene):
+    with pytest.raises(RequestRefused, match="'four-legged', 'bird'"):
+        scene.creature("heron", "a grey heron", height=.95)
+    heron = scene.creature("heron", "a grey heron", body="bird", height=.95)
+    assert heron.form["card"] == "bird" and heron.request["recipe"]["name"] == "figure" and "a guess" in str(heron)
+
+
+def test_the_room_alone_is_what_it_is_to_fit_into(scene):
+    apple = scene.thing("apple", "an apple", size=(.08, .08, .09))
+    assert apple.form["exact"] == "room" and "guess" not in str(apple)
+    validate_requests(scene.requests)
+
+
+def test_the_nearer_a_camera_comes_the_finer_it_may_be(scene):
+    far, near = (scene.thing(n, "a jug", height=.3, near=m).limits for n, m in (("far", 6), ("near", .3)))
+    assert far["triangles"] < 60_000 < near["triangles"] and far["picture"] < near["picture"] == 4096
+
+
+def test_the_same_one_changed_is_drawn_from_its_picture(scene):
+    nurse = scene.person("nurse", "a night nurse", height=1.68)
+    winter = scene.person("nurse-winter", "in a long grey winter coat", based_on=nurse, height=1.68)
+    picture = winter.steps[0].request
+    assert picture["conditioning"] == [{"role": "base", "source": {"kind": "asset", "id": "nurse/picture"}}]
+    assert "The same person as in the picture" in picture["spec"]["prompt"]
 
 
 def test_what_is_said_is_asked_and_what_the_chain_words_is_not(scene, monkeypatch):
@@ -67,7 +98,7 @@ def test_what_is_said_is_asked_and_what_the_chain_words_is_not(scene, monkeypatc
     one = scene.thing("a", "a cup", height=.1)
     monkeypatch.setitem(chains.FRAME, "thing", "Seen otherwise.")
     two = P.Scene().thing("a", "a cup", height=.1)
-    three = P.Scene().thing("a", "a cup", height=.1, triangles=20_000)
+    three = P.Scene().thing("a", "a cup", height=.1, limits={"triangles": 20_000})
     asked = [[s.request["asked"]["words"] for s in [*x.steps, x]] for x in (one, two, three)]
     assert asked[0] == asked[1]
     assert asked[0][:2] == asked[2][:2] and asked[0][2] != asked[2][2]  # a new limit buys nothing
@@ -75,6 +106,12 @@ def test_what_is_said_is_asked_and_what_the_chain_words_is_not(scene, monkeypatc
 
 @pytest.mark.parametrize("more, why", [
     (dict(), "one of height=, width= and depth="),
+    (dict(size=(1, 1)), "width, depth and height"),
+    (dict(height=0), "a length above 0"),
+    (dict(height=1, made_of={"lid": "tin"}), "names 'lid', and parts= doesn't"),
+    (dict(height=1, parts=("top",)), "no part is called that"),
+    (dict(height=1, near=.5, limits={}), "not both"),
+    (dict(height=1, body="bird"), "is a creature's"),
     (dict(height=1, width=1), "one of height=, width= and depth="),
     (dict(height=1, origin="part:hook"), "part:<one of its parts>"),
     (dict(height=1, picture="no.png"), "there is no file"),
@@ -104,7 +141,7 @@ def bound(home, scene_requests, lock, blob):
     entry = {"kind": "made", "recipe": r["recipe"], "form": r["form"], "inputs": pins, "key": made_key(r["recipe"], r["form"], pins), "blob": blob,
              "size": store.get(blob).stat().st_size, "media": measure(store.get(blob)), "sheet": None, "asked": r["asked"],
              "approval": {"by": "owner", "at": "2026-12-27T00:00:00Z", "blob": blob},
-             "provenance": {"attempt": 1, "client_request_id": "pldn-x", "made_at": "2026-12-27T00:00:00Z", "tools": {}, "machine": None,
+             "provenance": {"attempt": 1, "client_request_id": "pldn-" + "0" * 32, "made_at": "2026-12-27T00:00:00Z", "tools": {}, "machine": None,
                             "cost": {"amount": "0", "unit": "USD"}}}
     held = LockDirectory.create(lock, "film", lock.stem)
     held.write_asset(r["id"], validate_entry(entry))
@@ -137,7 +174,7 @@ def test_the_films_own_assets_reach_the_materializer_with_what_this_scene_shows(
     s = P.Scene()
     s.lock_dir = home / "ward.lock"
     s.add(P.Model(P.project["kettle"]))
-    cup = s.thing("cup", "a cup in the style of the kettle", height=.1, like=P.project["kettle/picture"])
+    cup = s.thing("cup", "a cup in the style of the kettle", height=.1, references=P.project["kettle/picture"])
     assert cup.steps[0].request["conditioning"][0]["source"] == {"kind": "asset", "id": "kettle/picture", "scope": "project"}
     with pytest.raises(KeyError, match="kettle"):
         P.project["kettel"]
