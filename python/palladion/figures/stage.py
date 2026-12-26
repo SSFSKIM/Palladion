@@ -552,10 +552,12 @@ class Figure(Hands, Posable, SpaceHandle):
         blinks = (*blinks, *(at + looks.STARTLED_LIDS for at, much in starts if much > .1))
         seen = [(t, (g, head, b and not any(0 <= t - at < .8 for at, _ in starts), body)) for t, (g, head, b, body) in seen]  # its lids have just been down
         stops, has = [t for t, _, _ in takes], self._in_hands(start, when)
-        laden = lambda hand, t: next((of is not None for at, h, of in reversed(takes) if h == hand and at <= t + 1e-6), hand in has)  # noqa: E731
-        off = self._kept_off(dict.fromkeys(what.of for _, _, what in takes if what is not None))
-        through = lambda keys: F.ways(keys, start, within=within, overlap=overlap, push=push, begins=begins, place=self._place_here, there=self._there_here, stops=stops, off=off, laden=laden)  # noqa: E731
+        had = lambda hand, t: next((what if what is None else holding.holding(what.of) for at, h, what in reversed(takes) if h == hand and at <= t + 1e-6), has.get(hand))  # noqa: E731
+        laden = lambda hand, t: had(hand, t) is not None  # noqa: E731
         late = self._late(overlap)
+        gives = {hand: [u + BOTH_HOLD + .08 for of, u in self._taken_from(hand, takes, late, when) if of is had(hand, u)] for hand in c.hands}
+        off = self._kept_off(dict.fromkeys(what.of for _, _, what in takes if what is not None))
+        through = lambda keys: F.ways(keys, start, within=within, overlap=overlap, push=push, begins=begins, place=self._place_here, there=self._there_here, stops=stops, off=off, laden=laden, gives=gives)  # noqa: E731
         self._fits(plain, takes, start, through, late, when)
         steps = self._through_hands(plain, takes, start, through, late, when) if takes or has else {}
         if takes or has:
@@ -700,7 +702,7 @@ class Figure(Hands, Posable, SpaceHandle):
                             n = int(deep.argmax())
                             if deep[n] < .15 * long * size:
                                 break
-                            u = float(some[n]) - (late(hand, t) - t)
+                            u = max(float(some[n]) - (late(hand, t) - t), before + .12 if a == before else 0.0)  # as it sets out it is where it was
                             on_way = Goal(tuple(float(v) for v in M[n, :3, 3] @ A.T + b + (deep[n] + .1 * long * size) * way), hand)
                             on_way.passes = True
                             plain[u] = {**plain.get(u, {}), (hand, ("on", on_way)): 1.0}

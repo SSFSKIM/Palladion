@@ -134,13 +134,13 @@ class Task:
     heavy: float = 1.0  # how much it weighs for this hand: 1, as much as is felt
     told: bool = False  # whether a pose says by what part of it, or where on it, a hand has it
     away: float = .15  # how much it counts if a hand has it elsewhere than there, by hands' lengths
-
     reach: tuple | None = None  # where the shoulder is from the wrist that would have it `at` there, and how long the arm
 
     def leant(self, L) -> "Task":
         """The same for a hand that is another way round."""
         turned = lambda f: None if f is None else f.turned(L)  # noqa: E731
-        return Task(turned(self.field), self.at @ L, self.weight @ L, self.down @ L, None if self.elbow is None else self.elbow @ L, turned(self.beside), self.heavy, self.told, self.away)
+        return Task(turned(self.field), self.at @ L, self.weight @ L, self.down @ L, None if self.elbow is None else self.elbow @ L, turned(self.beside), self.heavy, self.told, self.away,
+                    None if self.reach is None else (*(np.asarray(self.reach[:3], float) @ L), self.reach[3]))
 
     def arm(self, L) -> np.ndarray | None:
         """Spots of the lower arm next to the hand, for its turns: they are no more in a thing than the hand is."""
