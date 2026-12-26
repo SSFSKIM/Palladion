@@ -616,7 +616,7 @@ class Writer {
   std::vector<std::uint32_t> own3_;  // the nodes of the frame's own draws, run after run
   std::vector<Pose> poses3_;         // and their poses, step after step, each in that order
   std::vector<CutterPlace> exacts3_;  // where the scene has cutters: the same poses in binary64
-  bool boxes_ = false;               // whether the scene has a light that asks for drawn_: one from all round, or a ball in a thing
+  bool boxes_ = false;               // whether the scene has a light that asks for drawn_: one from all round, what surfaces send on, or a ball in a thing
   std::vector<eval::Bounds> boxes3_;  // where so: what holds each of own3_ in its own space over the steps so far
   std::vector<Drawn3> drawn_;
   struct Around3 {  // one of own3_ that shuts a space in, and whether the camera was in it at a step so far

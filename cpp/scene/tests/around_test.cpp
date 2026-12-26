@@ -68,6 +68,21 @@ std::vector<std::shared_ptr<const FrameDescription>> all(const std::shared_ptr<c
   return out;
 }
 
+// Something that shines, and a lamp: what the floor sends on of the two is asked about by where things are, though no sky, fill or
+// ball in a thing is there.
+TEST(SceneAround, WhatSurfacesSendOnUnderALampAloneIsAskedToo) {
+  Room r;
+  r.pkg->composition->nodes[r.sky]->kind.AsLight()->kind = S::LightKind::Directional;
+  r.base(r.thing(1, 0, 2), P::Emission, constant({3, 3, 3}));
+  const auto o = r.open(2);
+  ASSERT_TRUE(o);
+  for (const auto& f : all(o)) {
+    ASSERT_TRUE(f);
+    EXPECT_FALSE(f->scene3->sent.places.empty());
+    EXPECT_EQ(f->around->still.size(), 2u);
+  }
+}
+
 TEST(SceneAround, ASkyThatCastsNoShadowsIsDarkenedOnlyBesideAFill) {
   for (const bool filled : {false, true}) {
     Room r;

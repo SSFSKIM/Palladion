@@ -3409,7 +3409,7 @@ void Writer::tier1_opening(const Scene& s0) {
   scene3_ = std::make_shared<Scene3>();
   boxes_ = std::ranges::any_of(o_.lights, [&](std::uint32_t i) {
     return !ir::is_lamp(prep(i).light) || prep(i).stands_in >= 0;
-  }) || !e_.lamp_reach.sort.empty();
+  }) || !e_.lamp_reach.sort.empty() || e_.sent;
   Scene3& t = *scene3_;
   for (std::uint32_t x = 0; x < o_.parts3.parts.size(); ++x) {
     if (shares_run3(x)) {
