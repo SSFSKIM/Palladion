@@ -613,9 +613,9 @@ constexpr Pass pass_of(U index, bool shaded, bool lists, bool lit, bool pictures
   return lists ? all_passes.at(index) : opaque_passes.at(index + lit);  // whose first is the raster
 }
 
-// Of a view whose edges are cleaned: the first of edge_step's passes, right after its resolve, of a lit one after the second and
-// the cards over both.
-constexpr U edges_from(bool lists, bool lit, bool pictures) { return lists ? pictures ? lit ? 13 : 10 : lit ? 9 : 7 : lit ? 5 : 4; }
+// Of a view whose edges are cleaned: the first of edge_step's passes, right after its resolve, of a lit one after the second. The
+// cards that lie over a lit one's picture come after them: no light goes from beside a card to what it hides.
+constexpr U edges_from(bool lists, bool lit, bool pictures) { return lists ? pictures ? lit ? 12 : 10 : lit ? 9 : 7 : lit ? 5 : 4; }
 // The bytes of a view's report; the counters of the passes that clean its edges begin after it.
 constexpr U report_bytes(bool lists) { return lists ? sizeof(Report) : sizeof(SampleReport); }
 constexpr U edge_counts(bool lists) { return (report_bytes(lists) + 15) / 16 * 16; }
@@ -852,7 +852,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
     const bool pictures = lists && reads_pictures(nodes.front(), lit);
     const U at = edges_from(lists, lit, pictures);
     const auto own = edges_own(lists, lit, pictures);
-    if (own.first != f.slots.size() || f.passes[at - 1].name != (!lit ? "resolve" : pictures ? "cards over" : "resolve left")) throw std::logic_error("view3d: the passes that clean edges lie elsewhere");
+    if (own.first != f.slots.size() || f.passes[at - 1].name != (lit ? "resolve left" : "resolve")) throw std::logic_error("view3d: the passes that clean edges lie elsewhere");
     for (auto& slot : edge_step::slots()) f.slots.push_back(std::move(slot));
     auto passes = edge_step::passes(nodes.front(), own);
     f.passes.insert(f.passes.begin() + at, std::make_move_iterator(passes.begin()), std::make_move_iterator(passes.end()));
