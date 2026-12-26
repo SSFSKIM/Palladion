@@ -131,12 +131,11 @@ def fitted(d, pixel, seen, steps=12000):
 
 pixel = points[:, 2:4] - 0.5
 print("// Written by shaders/shadows/points.py, in parts of 2^24.")
-print("// Over the pixel, from its corner, and over the shutter.")
-print(f"constexpr std::uint32_t kPoints3[{RUN * RUNS}][3] = {{")
-for row in np.floor(points[:, 2:] * 2**24).astype(int):
+print(f"constexpr std::uint32_t kPoints4[{RUN * RUNS}][5] = {{")
+for row in np.floor(points * 2**24).astype(int):
     print("{" + ", ".join(str(v) for v in row) + "},")
 print("};")
-print("// Over the lamp in half sizes from its middle: a disc's, a rectangle's.")
+print("// Where the first two are asked on a lamp, in half sizes from its middle: on a disc, on a rectangle.")
 print(f"constexpr std::int32_t kOnLamp[2][{RUN * RUNS}][2] = {{")
 for d in (fitted(onto_disc(points), pixel, on_disc), fitted(2 * points[:, :2] - 1, pixel, on_square)):
     print("{")

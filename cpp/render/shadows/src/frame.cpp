@@ -97,7 +97,7 @@ void put_lamps(const scene::FrameDescription& d, const Asked& a, Frame& f) {
   for (std::uint32_t m = 1; m < kMoments; ++m) f.turning |= std::memcmp(f.lamp[m], f.lamp[0], sizeof(CastLamp) * a.lamps.size()) != 0;
 }
 
-static_assert(std::size(kPoints3) == kPoints);
+static_assert(std::size(kPoints4) == kPoints);
 std::vector<std::array<std::uint32_t, 2>> insides(const scene::Scene3& s, const std::vector<std::uint32_t>& lamps) {
   std::vector<std::array<std::uint32_t, 2>> out;
   for (std::size_t j = 0; j < lamps.size(); ++j)
@@ -117,9 +117,9 @@ void put_points(Frame& f) {
   const auto part = [](auto v) { return float(double(v) / (1 << 24)); };
   for (std::uint32_t table = 0; table < 2; ++table)
     for (std::uint32_t k = 0; k < kPoints; ++k) {
-      const std::uint32_t(&p)[3] = kPoints3[k];
+      const std::uint32_t(&p)[5] = kPoints4[k];
       const std::int32_t(&on)[2] = kOnLamp[table][k];
-      f.point[table][k] = {.lamp = {part(on[0]), part(on[1])}, .pixel = {part(p[0]) - .5f, part(p[1]) - .5f}, .moment = part(p[2])};
+      f.point[table][k] = {{part(on[0]), part(on[1])}, {part(p[2]) - .5f, part(p[3]) - .5f}, part(p[4]), {}};
     }
 }
 
