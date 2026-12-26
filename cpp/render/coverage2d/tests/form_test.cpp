@@ -430,6 +430,84 @@ TEST(Form, WhatIsFlatShadesByWhatItCovers) {
   EXPECT_GT(dark / double(count), .05);
 }
 
+// Glass in the way of one lamp: each colour of what comes through it is less by the glass's own, between what the place is without the
+// lamp and with it; and a place that is higher than the glass is as if right under it.
+TEST(Form, GlassColoursWhatComesThrough) {
+  std::mt19937 rng(29);
+  const auto unit = [&] { return std::uniform_real_distribution<double>(0, 1)(rng); };
+  const auto cdf = [](double x) { return .5 * std::erfc(-x / std::sqrt(2)); };
+  const auto held = [](double x) { return std::clamp(x, 0., 1.); };
+  const auto light = [](double c) { return c <= .04045 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4); };
+  const auto code = [](double v) { return v <= .0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - .055; };
+  double most = 0, turned = 0;
+  size_t higher = 0;
+  for (int k = 0; k < 60; ++k) {
+    const Height ground{0, {capsule({80, 60, -100, 160}, {80, 60, -100, 160})}, {}};
+    const bool far = k % 3 == 2, linear = k % 2;
+    const std::array<double, 3> lamp = far ? std::array{unit() - .5, unit() - .5, .3 + unit()} : std::array{200 * unit() - 20, 160 * unit() - 20, 90 + 100 * unit()};
+    struct Pane {
+      std::array<double, 4> box;
+      std::array<float, 3> colour;
+    };
+    struct Glass {
+      std::vector<Pane> panes;  // beside each other
+      double sigma, x, y, rise, alpha;
+      bool over_all;
+    };
+    std::vector<Glass> all;
+    std::vector<scene::FormCaster> by;
+    for (int n = 1 + k % 2; n; --n) {
+      Glass g{{}, 1 + 3 * unit(), 40 + 80 * unit(), 30 + 60 * unit(), k % 4 ? 62 + 14 * unit() : 45 + 10 * unit(), k % 5 ? 1 : .6, k % 4 == 0 || k % 7 == 0};
+      std::vector<scene::Draw2> content;
+      double at = -40;
+      for (int m = 0; m < 3; ++m) {
+        const double wide = 15 + 15 * unit();
+        const Pane pane{{at, -30, at + wide, 30}, {float(.1 + .9 * unit()), float(.1 + .9 * unit()), float(.1 + .9 * unit())}};
+        at += wide + (m ? 6 : 0);
+        scene::Draw2 box = bare();
+        box.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{float(pane.box[0]), -30}, {float(pane.box[2]), -30}, {float(pane.box[2]), 30}, {float(pane.box[0]), 30}}));
+        box.color = {pane.colour[0], pane.colour[1], pane.colour[2], 1};
+        content.push_back(box), g.panes.push_back(pane);
+      }
+      auto shown = std::make_shared<scene::PictureUse>();
+      shown->soft = scene::make_soft_picture(scene::make_picture_content(std::move(content)), {g.sigma, g.sigma}, linear ? schema::Interpolation::Linear : schema::Interpolation::Encoded, false, false, true).picture;
+      by.push_back({nullptr, {1, 0, 0, 1, g.x, g.y}, g.rise, g.alpha, shown, false, 0, true, 0, g.over_all}), all.push_back(g);
+    }
+    auto f = shaded(ground.pieces, lamp, far, by);
+    f.lights[0].shadowed = 0, f.base = {.2, .1, .3, 1}, f.lights[0].stops = list_of({1, .8, .9, 1}, {1, .8, .9, 1});
+    const auto shot = shoot(lit(f));
+    for (int n = 0; n < 80; ++n) {
+      const int x = int(rng() % W), y = int(rng() % H);
+      const std::array<double, 3> p{x + .5, y + .5, ground(x + .5, y + .5)};
+      std::array<double, 3> v = lamp, comes{1, 1, 1};
+      if (!far)
+        for (size_t i = 0; i < 3; ++i) v[i] -= p[i];
+      for (const Glass& g : all) {
+        const double high = g.over_all ? std::max(g.rise - p[2], 0.) : g.rise - p[2];
+        higher += g.rise < p[2];
+        if (high < 0) continue;
+        const double t = high / v[2], X = p[0] + t * v[0] - g.x, Y = p[1] + t * v[1] - g.y, free = far ? 1 : held(2 - 2 * t);
+        std::array<double, 4> has{};
+        for (const Pane& q : g.panes) {
+          const double covers = (cdf((q.box[2] - X) / g.sigma) - cdf((q.box[0] - X) / g.sigma)) * (cdf((q.box[3] - Y) / g.sigma) - cdf((q.box[1] - Y) / g.sigma));
+          for (size_t i = 0; i < 3; ++i) has[i] += covers * (linear ? light(q.colour[i]) : q.colour[i]);
+          has[3] += covers;
+        }
+        for (size_t i = 0; i < 3; ++i) {
+          const double own = has[3] > 1e-9 ? has[i] / has[3] : 0;
+          comes[i] *= 1 - g.alpha * free + g.alpha * free * has[3] * (linear ? code(own) : own);
+        }
+      }
+      const std::array<double, 3> without{.2, .1, .3}, with{1, .8, .9};
+      for (size_t i = 0; i < 3; ++i) most = std::max(most, std::fabs(shot[size_t(y * W + x)][i] - (without[i] + comes[i] * (with[i] - without[i]))));
+      turned = std::max(turned, std::fabs(comes[0] - comes[1]));
+    }
+  }
+  EXPECT_LT(most, 6e-3);
+  EXPECT_GT(turned, .4);
+  EXPECT_GT(higher, 300u);
+}
+
 // Of two lamps at one place the one is shut out by blinds, and what stands before both takes of both what their shadow leaves it.
 TEST(Form, WhatTakesOneLampLeavesTheOthers) {
   auto f = shaded({capsule({80, 60, -300, 310}, {80, 60, -300, 310})}, {80, 60, 90}, false, {});

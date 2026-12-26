@@ -195,10 +195,10 @@ std::shared_ptr<const PictureContent> make_picture_content(std::vector<Draw2> dr
 }
 
 SoftPaint make_soft_picture(std::shared_ptr<const PictureContent> content, std::array<double, 2> sigma,
-                            schema::Interpolation light, bool tinted, bool inverse) {
+                            schema::Interpolation light, bool tinted, bool inverse, bool colours) {
   const std::vector<Seen> seen = seen_of(*content);
   SoftPaint out;
-  if (!tinted) out.colour = one_colour(*content, seen);
+  if (!tinted && !colours) out.colour = one_colour(*content, seen);
   auto p = std::make_shared<SoftPicture>();
   p->alpha = tinted || out.colour;
   p->content = p->alpha ? black(content, seen) : std::move(content);

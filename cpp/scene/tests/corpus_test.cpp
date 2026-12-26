@@ -396,8 +396,12 @@ TEST(SceneCorpus, AHollowInItsOwnShadow) {
   s.form_light(green, lamp, stops, 0.1, 0.1);
   s.paint_with(lit, true, green);
   s.tween(green, P::Opacity, span(5, 6), constant({1}), constant({0.25}));
+  s.tween(green, P::FillColor, span(15, 3), constant({0.2, 0.5, 0.2}), constant({0.5, 0.1, 0.2})), s.base(lit, P::Brightness, constant({0.5}));
   auto& shade = s.cast(wet, leaves);
   shade.picture = s.soft_picture(leaves, {0.1, 0.1}, true), shade.height = 1, shade.lamp = lamp;
+  // The same leaves as glass before the other lamp: by their colours, the lit one's its own.
+  auto& glass = s.cast(wet, leaves);
+  glass.picture = s.soft_picture(leaves, {0.1, 0.1}), glass.height = 1, glass.lamp = candle, glass.inverse = true;
   span.finish(20);
   auto built = build(s);
   ASSERT_TRUE(built);
@@ -454,7 +458,15 @@ TEST(SceneCorpus, AHollowInItsOwnShadow) {
       const auto desc = by.describe(f, {1}, d);
       const Draw2* wet_ = nullptr;
       for (const Draw2* x : desc->overlay[0]->draws)
-        if (x->form && x->form->casters.size() == 3) wet_ = x;
+        if (x->form && x->form->casters.size() == 4) wet_ = x;
+      if (wet_) {
+        const FormCaster &shade = wet_->form->casters[2], &glass = wet_->form->casters[3];
+        EXPECT_TRUE(shade.over_all && glass.over_all && shade.picture->tinted && !glass.picture->tinted && !glass.picture->soft->alpha);
+        const Draw2 &there = shade.picture->soft->content->draws.at(0), &of = glass.picture->soft->content->draws.at(0);
+        EXPECT_EQ(of.color, (f <= 15 ? Vec4{0.2f, 0.5f, 0.2f, there.color[3]} : f >= 18 ? Vec4{0.5f, 0.1f, 0.2f, there.color[3]} : of.color));
+        EXPECT_EQ(there.brightness, 1);
+        EXPECT_EQ(of.brightness, 0.5f);
+      }
       return wet_ ? wet_->form->casters[2].picture->soft->content->draws.at(0).color[3] : -1.f;
     };
     EXPECT_EQ(leaf(alone), leaf(w)) << f;

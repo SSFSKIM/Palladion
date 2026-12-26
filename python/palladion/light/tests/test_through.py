@@ -89,13 +89,27 @@ def test_a_lamp_says_what_it_cannot_shine_through() -> None:
         P.Lamp((0, 0), soft=.2)
     with pytest.warns(UserWarning, match="nothing here has a fill"):
         P.Lamp((0, 0), through=P.Square())
-    with pytest.warns(UserWarning, match="not yet its colours"):
-        P.Lamp((0, 0), through=pane().set_fill("#a02020"))
-    with pytest.warns(UserWarning, match="not yet its colours"):
-        P.Lamp((0, 0), through=P.VGroup(pane().set_fill(P.RED), pane().set_fill(P.BLUE)))
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         P.Lamp((0, 0), through=P.VGroup(pane(), pane()), behind=P.NumberPlane())
+
+
+def test_glass_gives_the_light_its_colours(shaded) -> None:
+    man, turns, t = pane(), pane(), P.ValueTracker(0)
+    lead = P.Square(1, fill_opacity=1, color=P.BLACK, stroke_width=0)
+    drawings = {"white": (pane(), True), "black": (P.VGroup(lead.copy(), lead.copy().shift(P.UP)), True), "red": (pane().set_fill("#a02020"), False),
+                "leaded": (P.VGroup(pane(3, 3), lead), False), "turning": (turns, False), "blended": (pane().set_fill((P.RED, P.BLUE)), False),
+                "following": (pane().set_fill(P.interpolate_color(P.WHITE, P.RED, t.value)), False), "lines": (pane().set_stroke(P.BLUE, 4), False)}
+    lamps = {name: P.Lamp((0, 2), through=what) for name, (what, _) in drawings.items()}
+    leaves = P.Lamp((0, 2), behind=pane().set_fill(P.GREEN))
+    man.set_light(*lamps.values(), leaves)
+    scene = P.Scene()
+    scene.add(man)
+    scene.play(turns.animate.set_fill(P.RED), t.animate.set_value(1))
+    casters, = shaded(scene, man)
+    by_lamp = {id(c.lamp): c.picture.tinted for c in casters}
+    assert {name: by_lamp[id(lamp._lamp)] for name, lamp in lamps.items()} == {name: plain for name, (_, plain) in drawings.items()}
+    assert by_lamp[id(leaves._lamp)]  # what is in the way takes all colours alike
 
 
 def test_a_hollow_is_as_dark_as_it_is_deep() -> None:

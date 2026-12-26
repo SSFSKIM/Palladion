@@ -751,7 +751,8 @@ std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const
   const double u = std::max(soft.sigma[0] / ir::kSoftCells, least), v = std::max(soft.sigma[1] / ir::kSoftCells, least);
   constexpr double kAround = ir::kSoftTaps + kEmptyAround;
   const Box cells{std::floor((*box)[0] / u) - kAround, std::floor(-(*box)[3] / v) - kAround, std::ceil((*box)[2] / u) + kAround, std::ceil(-(*box)[1] / v) + kAround};
-  CellsJob job{soft.content, {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, uint32_t(cells[2] - cells[0]), uint32_t(cells[3] - cells[1]), {false, false, 0}, kept_pass(false, false), kept_pass(true, false), true};
+  const bool linear = !use.tinted && soft.light == schema::Interpolation::Linear;
+  CellsJob job{soft.content, {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, uint32_t(cells[2] - cells[0]), uint32_t(cells[3] - cells[1]), {!use.tinted, linear, 0}, kept_pass(false, linear), kept_pass(true, linear), true};
   PlacedCoverage out;
   out.picture.place[PICTURE_SIZE] = job.width | job.height << 16, out.picture.place[PICTURE_READS] = 1, out.picture.place[PICTURE_SHARE] = real(1);
   out.picture.kept = store.later(std::move(job), resources);

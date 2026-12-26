@@ -815,7 +815,7 @@ table FormPaint {
 /// that FormPaint.ground stands within a mark's radius of it, 0 where it is lower or none. Each capsule is lifted at both its
 /// marks by as much more as the ground stands over the line between its heights at the two, so that one that lies on the rim at
 /// both ends does not go through the middle.
-/// What is as flat as paper takes it by what it covers: `picture`, the SoftPicture of `node`, tinted and no inverse, whose blur is how soft
+/// What is as flat as paper takes it by what it covers: `picture`, the SoftPicture of `node`, tinted (but for glass, below) and no inverse, whose blur is how soft
 /// its shadow's edge is. What it is of counts by what it covers, not by its light: in it a FormPaint stands for its surface alone, without
 /// lights and casters. So `node` may be the user, or hold it. It lies `height` over the node's plane, or where it `lies` that high over each
 /// place that it shades, as hair does over a brow: in the units of the space that the node stands in, its parent's, so that a shutter that is
@@ -829,6 +829,9 @@ table FormPaint {
 /// the form's plane sends nothing through it; and one that has no area lets nothing by.
 /// One that names its `lamp` takes that lamp alone, a FormLamp of the paint's, and all of it that it covers: neither a light's LightShadowed
 /// nor the shadow's reach nor how near it lies makes it less. Blinds before the moon don't darken the candle in the room.
+/// Such a one stands over all of the form: with a `height` above 0, a place that is higher takes the lamp as right under it, and one at 0,
+/// an opening's rim, leaves alone what comes out of it. As an `inverse` its picture may have its own colours, not tinted, as glass has: what
+/// comes through is less by them, red, green and blue each, between what the place is without that light and with it.
 table FormCaster {
   node:uint = 4294967295 (id: 0);  // a node of 2D
   form:uint = 4294967295 (id: 1);  // a Form in that node's coordinates; none: that of the fill that the node now draws

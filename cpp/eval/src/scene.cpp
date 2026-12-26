@@ -3075,11 +3075,11 @@ std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& 
   if (c.picture) {
     const EvaluatedNode& def = scene.node(c.picture->node);
     EvaluatedPaint by;
-    by.kind = EvaluatedPaint::Kind::Soft, by.source = c.node, by.shades = c.picture->node, by.tinted = true;
+    by.kind = EvaluatedPaint::Kind::Soft, by.source = c.node, by.shades = c.picture->node, by.tinted = c.picture->tinted, by.interpolation = c.picture->interpolation;
     for (std::size_t k = 0; k < 2; ++k) by.sigma[k] = std::max(def[S::PropertyId::BlurSigma][k], 0.);
     own = own_then_place(*c.picture, def);
     if (!std::isfinite(by.sigma[0]) || !std::isfinite(by.sigma[1])) return std::nullopt;
-    out.picture = std::make_shared<const EvaluatedPaint>(std::move(by)), out.lies = c.lies, out.inverse = c.inverse, out.lamp = c.lamp;
+    out.picture = std::make_shared<const EvaluatedPaint>(std::move(by)), out.lies = c.lies, out.inverse = c.inverse, out.lamp = c.lamp, out.over_all = c.lamp != kNone && !c.lies && c.height > 0;
   } else if (c.pieces) {
     out.pieces = c.pieces;
   } else {

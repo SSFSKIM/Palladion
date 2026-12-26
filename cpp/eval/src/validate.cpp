@@ -912,7 +912,8 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
         if (c.node() >= count || !shows_in_2d(kind(c.node()))) bad(by + ", which draws nothing in 2D");
         else if (c.picture() != kNone) {
           const schema::SoftPicture* soft = c.picture() < count ? nodes->Get(c.picture())->kind_as_SoftPicture() : nullptr;
-          if (!soft || soft->source() != c.node() || !soft->tinted() || soft->inverse()) bad(by + " with " + named(c.picture()) + ", which is no tinted SoftPicture of it");
+          if (!soft || soft->source() != c.node() || soft->inverse()) bad(by + " with " + named(c.picture()) + ", which is no SoftPicture of it");
+          else if (!soft->tinted() && !(c.inverse() && c.lamp() != kNone)) bad(by + " with " + named(c.picture()) + ", whose colours are not tinted, and that no one lamp shines through as an inverse");
           else if (c.form() != kNone) bad(by + " with a form and with a picture");
           else if (c.filled()) bad(by + " by a picture as far as its fill is there, and that is in the picture");
           else if (!(c.far() >= 0)) bad(by + " no farther than a length below 0");
