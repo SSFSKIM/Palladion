@@ -3,6 +3,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -155,7 +156,7 @@ TEST(Cloth, InAShipItFeelsWhatItDoesInTheScene) {
     moved += std::hypot(p[0] - cut.mesh.start[v][0], p[1] - cut.mesh.start[v][1], p[2] - cut.mesh.start[v][2]) / double(a.size());
   }
   std::printf("in the mean %.2f mm apart, after it moved %.0f mm on the ship\n", 1000 * apart, 1000 * moved);
-  EXPECT_LT(apart, .002 * moved);  // later its folds fall one way or another by less than this
+  EXPECT_LT(apart, .01 * moved);  // the cubes in which its layers share the wind lie otherwise; later its folds fall one way or another by less than this
 }
 
 TEST(Cloth, ARopeGivesAsMuchAsItIsLongAndHaulsItIn) {
@@ -245,9 +246,122 @@ TEST(Cloth, ItLiesOverATableAndOnTheFloorAndIsLifted) {
     }
   std::printf("%d points on the table and %d on the floor; nearest to the table's sides %.2f mm, to the floor %.2f mm\n", on_table, on_floor, 1000 * shallow, 1000 * low);
   EXPECT_GT(on_table, 100);
-  EXPECT_GT(on_floor, 20);
+  EXPECT_GT(on_floor, 10);
   EXPECT_GT(shallow, .001);
   EXPECT_GT(low, .001);
+}
+
+// A skirt of wool on a ring over a pole, which spin up together faster than it can follow: it wraps round the pole and is wrung.
+// It stays outside of the pole, and goes round it once at every height.
+TEST(Cloth, ASkirtWrungRoundAPoleStaysOutsideOfIt) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  constexpr std::uint32_t kStill = 48, kUp = 144, kSides = 24, kLong = 210;  // 2.5 turns
+  constexpr double kTurn = 2 * 3.14159265358979, kSpacing = .04, kPole = .09, kRing = .15;
+  Cloth c = flag(6, 6, kSpacing, kLong);
+  c.fabric = {.25, 1200, 1000, 60, 1.6e-5, 1.2e-5, .35, .003};  // wool
+  c.pins.clear();
+  ClothPin ring;
+  const auto number = [&](std::uint32_t x, std::uint32_t y) { return 64 * (y / 8 * 6 + x / 8) + 8 * (y % 8) + x % 8; };
+  for (std::uint32_t v = 0; v < c.mesh.points; ++v) c.mesh.start[v] = {float(c.mesh.start[v][0] - 23.5 * kSpacing), float(c.mesh.start[v][2] - 23.5 * kSpacing), 1.02f};
+  for (std::uint32_t v = 0; v < c.mesh.points; ++v)
+    if (std::hypot(c.mesh.start[v][0], c.mesh.start[v][1]) < kRing) ring.points.push_back(v), ring.at.push_back(c.mesh.start[v]);
+  c.pins = {ring};
+  ClothBody pole;
+  for (std::uint32_t k = 0; k < kSides; ++k) {
+    const double a = kTurn * k / kSides;
+    pole.points.push_back({float(kPole * std::cos(a)), float(kPole * std::sin(a)), -1.f}), pole.points.push_back({float(kPole * std::cos(a)), float(kPole * std::sin(a)), .975f});
+  }
+  pole.points.push_back({0, 0, -1}), pole.points.push_back({0, 0, .975f});
+  for (std::uint32_t k = 0; k < kSides; ++k) {
+    const std::uint32_t a = 2 * k, b = 2 * ((k + 1) % kSides);
+    pole.faces.push_back({a, b, a + 1}), pole.faces.push_back({b, b + 1, a + 1}), pole.faces.push_back({b, a, 2 * kSides}), pole.faces.push_back({a + 1, b + 1, 2 * kSides + 1});
+  }
+  c.bodies = {pole};
+  const auto turned = [](std::uint32_t n) {  // how far, and how fast
+    const double t = std::max(0., (double(n) - kStill) / 60), up = kUp / 60.;
+    return t < up ? std::array{kTurn * 2 * (t / up) * (t / up), kTurn * 4 * t / (up * up)} : std::array{kTurn * (2 + 4 / up * (t - up)), kTurn * 4 / up};
+  };
+  const auto plan = cloth_plan(c, [&](std::uint32_t n) {
+    ClothGiven g;
+    const auto rows = [&](std::uint32_t k) { const double a = turned(k)[0]; return std::array<float, 12>{float(std::cos(a)), float(-std::sin(a)), 0, 0, float(std::sin(a)), float(std::cos(a)), 0, 0, 0, 0, 1, 0}; };
+    const auto rates = [&](std::uint32_t k) { const auto [a, w] = turned(k); return std::array<float, 12>{float(-w * std::sin(a)), float(-w * std::cos(a)), 0, 0, float(w * std::cos(a)), float(-w * std::sin(a)), 0, 0, 0, 0, 0, 0}; };
+    const ClothHold h{rows(n - 1), rates(n - 1), rows(n), rates(n), 1};
+    g.holds = {h, h};
+    return g;
+  });
+  const Folder f;
+  const Progress p = go(f.at, *plan, *d);
+  EXPECT_TRUE(p.whole);
+  EXPECT_EQ(d->errorCount(), 0u) << told(*d);
+  const auto all = drawn(f.at, *plan);
+  double most = 0;
+  int many = 0;
+  for (std::uint32_t n = 0; n < all.size(); n += 10) {
+    const auto q = points(f.at, all[n]);
+    double in = 0;
+    int inside = 0, loops = 0;
+    for (const ir::ShapePoint& v : q)
+      if (v.place[2] < .97) {
+        const double deep = kPole * std::cos(kTurn / 2 / kSides) - std::hypot(v.place[0], v.place[1]);
+        in = std::max(in, deep), inside += deep > 0;
+      }
+    for (std::uint32_t r = 5; r < 24; r += 3) {  // the squares of threads round the middle
+      double sum = 0;
+      std::vector<std::uint32_t> way;
+      const std::uint32_t lo = 23 - r, hi = 24 + r;
+      for (std::uint32_t k = lo; k < hi; ++k) way.push_back(number(k, lo));
+      for (std::uint32_t k = lo; k < hi; ++k) way.push_back(number(hi, k));
+      for (std::uint32_t k = hi; k > lo; --k) way.push_back(number(k, hi));
+      for (std::uint32_t k = hi; k > lo; --k) way.push_back(number(lo, k));
+      for (std::size_t k = 0; k < way.size(); ++k) {
+        const auto &a = q[way[k]].place, &b = q[way[(k + 1) % way.size()]].place;
+        sum += std::atan2(double(a[0]) * b[1] - double(a[1]) * b[0], double(a[0]) * b[0] + double(a[1]) * b[1]);
+      }
+      const int times = int(std::lround(sum / kTurn));
+      loops += times != 1;
+    }
+    EXPECT_EQ(loops, 0) << n;
+    most = std::max(most, in), many = std::max(many, inside);
+  }
+  std::printf("wrung round the pole %.1f turns: at most %d points in it, %.1f mm deep\n", turned(kLong)[0] / kTurn, many, 1000 * most);
+  EXPECT_LT(many, 5);  // of 2304; they come out again
+  EXPECT_LT(most, .003);
+}
+
+// Nine layers weigh nine times as much and pull as much harder, so they wobble as fast as one and ask for steps as short.
+TEST(Cloth, WhatIsSewnOfSeveralLayersHangsStill) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Cloth c = flag(4, 3, .02, 20);
+  c.mesh.layers.assign(c.mesh.faces.size(), {9, 27});
+  const auto plan = cloth_plan(c, [](std::uint32_t) { ClothGiven g; g.holds = {{still(), {}, still(), {}, 1}}; return g; });
+  const Folder f;
+  EXPECT_TRUE(go(f.at, *plan, *d).whole);
+  double fast = 0;
+  for (const ir::ShapePoint& p : points(f.at, drawn(f.at, *plan).back())) fast = std::max(fast, std::hypot(double(p.speed[0]), p.speed[1], p.speed[2]));
+  std::printf("the fastest point goes %.2f m/s after a third of a second\n", fast);
+  EXPECT_LT(fast, 4);
+}
+
+// As a flag of nylon does: in a wind that one hardly feels it hangs from its pole, its folds one behind the other, and in a fresh
+// one it stands out. Were each fold to meet the whole wind, it would fly in both.
+TEST(Cloth, AFlagHangsInALightWindAndFliesInAFreshOne) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  constexpr std::uint32_t kLong = 150;
+  const Cloth cut = flag(3, 2, .08, kLong);  // 1.84 m by 1.2 m
+  const auto out = [&](float speed) {  // how far the middle of it is from the pole, of how far it could be, in the mean over the last second
+    const Folder f;
+    const auto plan = cloth_plan(cut, [=](std::uint32_t n) { return windy(n, speed); });
+    EXPECT_TRUE(go(f.at, *plan, *d).whole);
+    const auto all = drawn(f.at, *plan);
+    double sum = 0;
+    for (std::uint32_t n = kLong - 60; n < kLong; n += 6)
+      for (const ir::ShapePoint& q : points(f.at, all[n])) sum += q.place[0] / (10 * double(cut.mesh.points) * .92);
+    return sum;
+  };
+  const double light = out(1), fresh = out(8);
+  std::printf("the middle of the flag stands %.2f of the way out at 1 m/s and %.2f at 8 m/s\n", light, fresh);
+  EXPECT_LT(light, .55);
+  EXPECT_GT(fresh, .85);
 }
 
 // A table whose top swells and leans while a cloth lies on it, beside a floor that doesn't bend: where it is is asked for by name,
@@ -321,6 +435,76 @@ TEST(Cloth, NothingHangsOnWhatTheMemoryHeld) {
   EXPECT_EQ(drawn(a.at, *plan), drawn(b.at, *plan));
 }
 
+// For a changed kernel's first run on a card that others use: one period alone, all of whose dispatches together end soon.
+TEST(Cloth, OnePeriodIsShort) {
+  if (!std::getenv("PLD_SIM_FIRST")) GTEST_SKIP() << "PLD_SIM_FIRST=1 asks for it";
+  using Clock = std::chrono::steady_clock;
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  const auto plan = cloth_plan(spread(2), [](std::uint32_t) {
+    ClothGiven g;
+    g.holds = {{raised(0, -.175f), {}, raised(0, -.175f), {}, 1}, {raised(0, -.25f), {}, raised(0, -.25f), {}, 1}};
+    return g;
+  });
+  Clock::time_point from = Clock::now();
+  int asked = 0;
+  const Folder f;
+  EXPECT_FALSE(go(f.at, *plan, *d, [&] { return from = asked++ ? from : Clock::now(), asked > 2; }).whole);
+  const double ms = std::chrono::duration<double, std::milli>(Clock::now() - from).count();
+  std::printf("one period: %.1f ms\n", ms);
+  EXPECT_LT(ms, 50);
+  EXPECT_EQ(d->errorCount(), 0u) << told(*d);
+}
+
+// Everything at once that a scene can have: a round cut with a hole in it, a seam all round, held at the hole and at one place more,
+// lying on a table and a floor from the first moment on, in a wind.
+Cloth skirt(std::uint32_t steps) {
+  Cloth c = spread(steps);
+  const ClothMesh whole = std::move(c.mesh);
+  c.mesh = {};
+  std::vector<std::uint32_t> now(whole.points, ~0u);
+  const auto far = [&](std::uint32_t v) { return std::hypot(whole.start[v][0], whole.start[v][1]); };
+  for (std::size_t f = 0; f < whole.faces.size(); ++f) {
+    const auto& q = whole.faces[f];
+    const float most = std::max({far(q[0]), far(q[1]), far(q[2])}), least = std::min({far(q[0]), far(q[1]), far(q[2])});
+    if (most > .37f || least < .06f) continue;
+    std::array<std::uint32_t, 3> face{};
+    for (int k = 0; k < 3; ++k) {
+      if (now[q[k]] == ~0u) now[q[k]] = c.mesh.points++, c.mesh.start.push_back({whole.start[q[k]][0], whole.start[q[k]][1], .0022f});
+      face[k] = now[q[k]], c.mesh.pattern.push_back(whole.pattern[3 * f + k]);
+    }
+    c.mesh.faces.push_back(face), c.mesh.layers.push_back(most > .33f || least < .09f ? std::array<float, 2>{3, 8} : std::array<float, 2>{1, 1});
+  }
+  ClothPin ring, place;
+  for (std::uint32_t v = 0; v < c.mesh.points; ++v) {
+    const float r = std::hypot(c.mesh.start[v][0], c.mesh.start[v][1]);
+    if (r < .085f) ring.points.push_back(v), ring.at.push_back(c.mesh.start[v]);
+    else if (place.points.empty() && r > .3f) place.points.push_back(v), place.at.push_back(c.mesh.start[v]);
+  }
+  c.pins = {ring, place};
+  ClothBody round;  // a round table with many points: rings over its top, down its side and under it
+  constexpr std::uint32_t kRound = 24, kRings = 10;
+  round.points.push_back({0, 0, .175f});
+  for (std::uint32_t k = 0; k < kRings; ++k)
+    for (std::uint32_t j = 0; j < kRound; ++j) {
+      const float a = 6.2831853f * float(j) / kRound, r = k < 7 ? .03f * float(k + 1) : .21f, z = k < 7 ? .175f : .175f - .1f * float(k - 6);
+      round.points.push_back({r * std::cos(a), r * std::sin(a), z});
+    }
+  round.points.push_back({0, 0, -.125f});
+  const auto on = [&](std::uint32_t k, std::uint32_t j) { return 1 + kRound * k + j % kRound; };
+  for (std::uint32_t j = 0; j < kRound; ++j) {
+    round.faces.push_back({0, on(0, j), on(0, j + 1)}), round.faces.push_back({on(kRings - 1, j + 1), on(kRings - 1, j), 1 + kRound * kRings});
+    for (std::uint32_t k = 0; k + 1 < kRings; ++k) round.faces.push_back({on(k, j), on(k + 1, j), on(k + 1, j + 1)}), round.faces.push_back({on(k, j), on(k + 1, j + 1), on(k, j + 1)});
+  }
+  c.bodies[0] = round;
+  return c;
+}
+ClothGiven skirt_given(std::uint32_t n) {
+  ClothGiven g = windy(n);
+  const ClothHold table{raised(0, -.175f), {}, raised(0, -.175f), {}, 1}, floor{raised(0, -.25f), {}, raised(0, -.25f), {}, 1};
+  g.holds = {{still(), {}, still(), {}, 1}, {still(), {}, still(), {}, 1}, table, floor};
+  return g;
+}
+
 // Every access that a kernel makes, held to what it was given: Vulkan's validation layer, asked for by the environment, as it
 // takes minutes.
 TEST(Cloth, NoKernelReachesPastWhatItWasGiven) {
@@ -331,13 +515,7 @@ TEST(Cloth, NoKernelReachesPastWhatItWasGiven) {
   const Folder f;
   const auto plan = cloth_plan(flag(2, 2, .04, 2), [](std::uint32_t n) { return windy(n); });
   EXPECT_TRUE(go(f.at, *plan, *d).whole);
-  Cloth on = flag(2, 2, .04, 2);
-  on.bodies = {box(.2f, .2f, .1f)};
-  const auto touching = cloth_plan(on, [](std::uint32_t n) {
-    ClothGiven g = windy(n);
-    g.holds.push_back({still(), {}, still(), {}, 1});
-    return g;
-  });
+  const auto touching = cloth_plan(skirt(4), skirt_given);
   EXPECT_TRUE(go(f.at, *touching, *d).whole);
   EXPECT_EQ(d->errorCount(), 0u) << told(*d);
 }

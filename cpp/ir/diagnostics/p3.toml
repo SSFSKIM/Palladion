@@ -23,4 +23,4 @@ fix = "Run the script without --draft, which works the simulation out as it will
 [BAKE_FAILED]
 severity = "error"
 summary = "A simulation could not be worked out: what it moves was torn away at a speed that nothing has, again and again, or there was no room to keep it. The text names the step."
-fix = "Look at the last moments that there are (they are in the preview): most often two pins pull one cloth apart, or what holds it jumps from one frame to the next."
+fix = "Look at the last moments that there are (they are in the preview): most often two pins pull one cloth apart, or what holds it jumps from one frame to the next. Where the cloth is balled up, it is mostly wrung by what turns it, or gathered into less room than it needs. If the card has no room, say a larger spacing= for the cloth."

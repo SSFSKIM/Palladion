@@ -40,12 +40,15 @@ struct Scene {
     V3* push;         // what a period keeps: gravity, air
     float* w;         // 1 / mass, 0 of what is held
     V3* from;         // where in u each cloth point began the period
-    uint* room;       // how far the nearest thing is from what the point belongs to, in millionths of the gap
+    uint* room;       // two a cloth point: how far the nearest body is from what the point belongs to, in millionths of the gap and a few more, and how far other cloth
     uint* pairs;      // two a pair of tiles
     uint* table;      // where each pair of the last period lies: a hash of its four points gives its number + 1
     Box* boxes;
     Lump* lumps;
     Rope* rope;       // of each cloth point
+    int* crowd;       // twelve a cube of space, in millionths of a side of it: how much cloth lies there and which way it faces, a symmetric 3 x 3 of areas times normals twice; the sum of areas times normals; that of areas times speeds, a tenth as finely
+    int* ride;        // eight a cloth point: how the bodies near it go, each as much as it is near, and how much that is in all; and so the cloth that is very near together with it
+    float* swing;     // nine a hold: the 3 x 3 that takes a way from one place of its space to another to how much faster the other goes
     uint* away;       // of a body's point, 1: its skin has folded into itself there, no obstacle
     // What never changes.
     float* free;      // 1 / mass of each point that nothing holds
@@ -73,11 +76,13 @@ struct Scene {
     uint* bodyOf;     // of each, which of the holds takes it to the cloth's space; bit 31: its skin is open, so both its sides are outside; ~0: there is no such point
     uint* turns;      // arguments of indirect dispatches: 0 by pairs, 4 by hits
     uint* out;        // a sample in the common form, but its head
-    uint tableN, points, cloth, tileN, clothTiles, bodies, maxPairs, maxHits, base, subs, pinN, windN, ropes, bends;
+    uint tableN, points, cloth, tileN, clothTiles, bodies, maxPairs, maxHits, base, subs, pinN, windN, ropes, bends, holdN, spare;
     float kWarp, kWeft, kShear, squeeze, damp, foldDamp;  // N/m; how much less it resists being pressed; seconds
     float dt;
     float gap, slack, mu, hard, soak;  // contact: metres kept, looked ahead, friction, stiffness and damping as shares
-    float airN, airT;                  // half the air's density times a plate's numbers, across and along
+    float airN, airT;                  // half the air's density times a plate's numbers, across at a small angle, and along
+    float lean, stand;                 // half the air's density times how a wind presses on a sheet: by the angle, and by its square
+    float crowded, even;               // metres: the side of a cube of `crowd`; how much of the wind goes by what the cloth is in the large
     float quantum, still, calm;        // contact's smallest push. still: what cloth loses by rubbing in itself, m/s2 against its way whatever its speed. calm: the fastest a point may go, 0 no limit
     Space space;
     Gust winds[4];
@@ -126,4 +131,7 @@ float3 bodyAt(uint i, float t) {
     const float3 q = G.bends == 0 ? of(G.bodyP[i]) : along(of(G.bodyP[i]), of(G.bodyV[i]), of(G.bodyP1[i]), of(G.bodyV1[i]), P.a.x, t);
     return heldAt(holdOf(i), q, t);
 }
+static const int kCrowd = 32;  // cubes along each axis before they come round again: some five times the cloth's own side
+uint cube(int3 c) { return 12 * uint((c.x & (kCrowd - 1)) + kCrowd * ((c.y & (kCrowd - 1)) + kCrowd * (c.z & (kCrowd - 1)))); }
+static const float kRide = 1e-3;  // m/s
 float3 going(uint v) { return v < G.cloth ? of(G.way[v]) : of(G.S0[v].v); }

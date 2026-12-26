@@ -166,7 +166,7 @@ def test_a_wind_turns_and_a_pin_lets_go_as_everything_is_animated():
     tracks = [(p.comp.Tracks(k).Node(), p.comp.Tracks(k).Property()) for k in range(p.comp.TracksLength())]
     gone = [n for n, prop in tracks if prop == fb.PropertyId.Strength]
     held = [r for r in p.reads(p.of("Bake")[1]) if isinstance(r, fb.BakePin)]
-    assert gone == [held[1].Node()] and len(p.rows(held[1].Points())) == 1
+    assert gone == [held[1].Node()] and len(p.rows(held[1].Points())) >= 3
 
 
 def test_a_line_after_a_play_is_a_moment_of_the_story():
@@ -209,12 +209,31 @@ def test_a_copy_is_a_cloth_of_its_own():
     assert sorted(h.With() for h in held) == sorted([poles[0], poles[0], poles[1]])  # what was copied with it is what it goes along with
 
 
+@pytest.mark.parametrize("shape, area, rims", [
+    (lambda: P.Circle(radius=1), np.pi, 1), (lambda: P.Annulus(.25, 1), np.pi * (1 - .0625), 2), (lambda: P.Polygon((0, 0, 0), (2, 0, 0), (0, 1, 0)), 1, 1)])
+def test_a_drawn_shape_is_a_cut_with_its_curves_and_holes(shape, area, rims):
+    cloth = P.Cloth(shape(), spacing=.05).node.cloth
+    assert cloth.area == pytest.approx(area, rel=.01)
+    rim = cut.rim_edges(cloth.faces)
+    long = np.linalg.norm(cloth.start[rim[:, 0]] - cloth.start[rim[:, 1]], axis=1)
+    assert long.min() > .025 and long.max() < .08
+    group = {int(v): int(v) for v in rim.ravel()}
+    find = lambda v: v if group[v] == v else find(group[v])  # noqa: E731
+    for a, b in rim.tolist():
+        group[find(a)] = find(b)
+    assert len({find(v) for v in group}) == rims
+
+
 def test_what_holds_it_is_an_edge_a_corner_or_a_place():
     flag = P.Cloth(width=2, height=1, spacing=.1)
     at = flag.node.cloth.start
     points = lambda pin: at[pin.node.points]  # noqa: E731
     assert (points(flag.pin(P.OUT))[:, 2] == .5).all() and len(points(flag.pin(P.OUT))) == 21
-    assert points(flag.pin(P.LEFT + P.OUT)).tolist() == [[-1, 0, .5]]
+    corner = points(flag.pin(P.LEFT + P.OUT))  # a patch, sewn up: several points, and more layers that run out
+    assert len(corner) >= 3 and (np.linalg.norm(corner - (-1, 0, .5), axis=1) < .11).all()
+    cloth = flag.node.cloth
+    far = np.linalg.norm(cloth.start[cloth.faces].mean(1) - (-1, 0, .5), axis=1)
+    assert cloth.layers[far < .06, 0].min() > 3 and np.allclose(cloth.layers[(far > .5) & (np.abs(cloth.start[cloth.faces].mean(1)) < (.8, 1, .3)).all(1)], 1)
     flag.shift(3 * P.RIGHT)
     near = points(flag.pin((3, 0, .5)))
     assert len(near) and (np.linalg.norm(near - (0, 0, .5), axis=1) < .11).all()
@@ -235,6 +254,7 @@ def test_what_holds_it_is_an_edge_a_corner_or_a_place():
     (lambda: P.Cloth(width=10, height=10, spacing=.001), "two million points"),
     (lambda: P.Cloth([(0, 0, 0), (1, 0, 0), (0, 1, 1)]), "one of the scene's planes"),
     (lambda: P.Cloth([(0, 0), (1, 0), (0, 1)], width=2), "a cut has its own size"),
+    (lambda: P.Cloth([(0, 0), (1, 0)]), "three at least"),
     (lambda: P.Cloth(width=1, height=1, hem=-1), "metres, a number not below 0"),
     (lambda: P.Cloth(width=1, height=1, inertia=2), "from 0 to 1"),
     (lambda: P.Cloth(width=1, height=1).pin(P.LEFT, slack=-1), "not below 0"),
@@ -248,9 +268,8 @@ def test_what_cannot_be_is_refused_by_name(make, says):
 
 def test_what_no_solver_does_yet_says_so():
     ball = P.Sphere()
-    for make in (lambda: P.Cloth(width=1, height=1, worn_by=ball), lambda: P.Cloth(ball)):
-        with pytest.raises(NotImplementedError, match="yet"):
-            make()
+    with pytest.raises(NotImplementedError, match="yet"):
+        P.Cloth(ball)
 
 
 def test_what_it_touches_is_every_surface_of_what_is_named():

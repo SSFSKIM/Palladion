@@ -24,8 +24,8 @@ class Card {
     std::uint64_t kept = 0;   // of its first bytes there is a second place, to which they can be copied and from which they come back
     std::uint64_t record = 0;  // a small record that every dispatch of a submission reads, written with it
     std::uint64_t back = 0;    // the most that one submission brings back
+    std::uint64_t from = 0;    // the most that one submission writes from here; more is spread over several
     std::uint32_t at_once = 0;  // dispatches in a submission, at most
-    std::uint64_t in = 0;       // the most that one submission writes from here; 0: `kept`
   };
   Card(gpu::Device& device, Sizes sizes, std::shared_ptr<gpu::ResidentRange> constant);
   ~Card();
@@ -80,7 +80,6 @@ class Card {
     std::string failed;
     std::vector<std::uint8_t> back;
   };
-  std::uint64_t in() const { return sizes_.in ? sizes_.in : sizes_.kept; }
   void wait(std::uint32_t most);
   void wait_all();
   void admit();

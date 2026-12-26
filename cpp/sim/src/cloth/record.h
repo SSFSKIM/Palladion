@@ -39,19 +39,19 @@ static_assert(sizeof(ClothGust) == 68 && sizeof(ClothHold) == 204 && sizeof(Clot
 
 struct Scene {
   std::uint64_t S0, S1, X, many, way, loose, hits0, hits1, stored, count;
-  std::uint64_t F, push, w, from, room, pairs, table, boxes, lumps, rope, away;
+  std::uint64_t F, push, w, from, room, pairs, table, boxes, lumps, rope, crowd, ride, swing, away;
   std::uint64_t free, tiles, rim, tri, hin, off, gat, otri, oedge, near, face, fold, faces, fgat, foff, pins;
   std::uint64_t holds, bodyP, bodyV, bodyP1, bodyV1, bodyOf, turns, out;
-  std::uint32_t tableN, points, cloth, tileN, clothTiles, bodies, maxPairs, maxHits, base, subs, pinN, windN, ropes, bends;
+  std::uint32_t tableN, points, cloth, tileN, clothTiles, bodies, maxPairs, maxHits, base, subs, pinN, windN, ropes, bends, holdN, spare;
   float kWarp, kWeft, kShear, squeeze, damp, foldDamp;
   float dt;
   float gap, slack, mu, hard, soak;
-  float airN, airT;
+  float airN, airT, lean, stand, crowded, even;
   float quantum, still, calm;
   ClothSpace space;
   ClothGust winds[4];
 };
-static_assert(sizeof(Scene) == 45 * 8 + 14 * 4 + 17 * 4 + 156 + 4 * 68 && sizeof(Scene) % 8 == 0);
+static_assert(sizeof(Scene) == 48 * 8 + 16 * 4 + 21 * 4 + 156 + 4 * 68 && sizeof(Scene) % 8 == 0);
 
 struct Push {
   std::uint64_t scene = 0;

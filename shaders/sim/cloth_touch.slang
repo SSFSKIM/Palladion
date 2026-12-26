@@ -49,6 +49,7 @@ void clothBoxes(uint i : SV_DispatchThreadID) {
         const uint3 e = bytes3(G.otri[t.otri0 + k]);
         cone = min(cone, dot(axis, normalize(cross(gx[e.y] - gx[e.x], gx[e.z] - gx[e.x]) + 1e-30)));
     }
+    if (!all(abs(lo0) < 1e5) || !all(abs(hi0) < 1e5) || !all(abs(lo1) < 1e5) || !all(abs(hi1) < 1e5)) lo0 = lo1 = 1e30, hi0 = hi1 = -1e30;  // no numbers: near nothing, not near everything
     Box b;
     b.lo0 = to(lo0), b.hi0 = to(hi0), b.lo1 = to(lo1), b.hi1 = to(hi1), b.axis = to(axis), b.cone = cone, b.loose = loose;
     G.boxes[i] = b;
@@ -81,9 +82,11 @@ void clothPairs(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
 [numthreads(1, 1, 1)]
 void clothArgs() {
     const uint o = 4 * P.which, all = P.which == 0 ? G.count[0] : G.count[7];
-    G.turns[o] = P.which == 0 ? min(all, G.maxPairs) : (min(all, G.maxHits) + 63) / 64;
+    // What the step goes on to after something ran over or strayed is no cloth, and says nothing of how long a list has to be.
+    const bool over = G.count[1] > G.maxPairs || G.count[2] > G.maxHits || (G.count[3] != 0 && G.subs > 1);  // periods of one step are taken as they come
+    G.turns[o] = over ? 0 : P.which == 0 ? min(all, G.maxPairs) : (min(all, G.maxHits) + 63) / 64;
     G.turns[o + 1] = 1, G.turns[o + 2] = 1;
-    G.count[1 + P.which] = max(G.count[1 + P.which], all);
+    if (!over) G.count[1 + P.which] = max(G.count[1 + P.which], all);
     G.count[P.which == 0 ? 7 : 0] = 0;
 }
 
@@ -114,8 +117,13 @@ float3 onFace(float3 p, float3 a, float3 b, float3 c) {  // the shares of the cl
         const float w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
         return float3(0, 1 - w, w);
     }
-    const float n = 1 / (va + vb + vc);
-    return float3(va * n == 0 ? 0 : 1 - vb * n - vc * n, vb * n, vc * n);
+    // These are differences of fourth powers of the sides, which on a face two metres long are millimetres off. The rest of the
+    // way, along the face, is small and so told exactly.
+    float v = vb / (va + vb + vc), w = vc / (va + vb + vc);
+    const float3 n = cross(ab, ac), r = ap - v * ab - w * ac;
+    v = max(v + dot(cross(r, ac), n) / dot(n, n), 0), w = max(w + dot(cross(ab, r), n) / dot(n, n), 0);
+    if (!(v + w < 1)) return v + w > 1 ? float3(0, v / (v + w), w / (v + w)) : float3(0, .5, .5);  // beside it after all, and a sliver has no inside
+    return float3(1 - v - w, v, w);
 }
 float2 onEdges(float3 a, float3 b, float3 c, float3 d) {
     const float3 u = b - a, v = d - c, r = a - c;
@@ -123,6 +131,11 @@ float2 onEdges(float3 a, float3 b, float3 c, float3 d) {
     float s = den > 1e-9 * A * E ? saturate((B * f - c1 * E) / den) : .5, t = (B * s + f) / E;
     if (t < 0) t = 0, s = saturate(-c1 / A);
     else if (t > 1) t = 1, s = saturate((B - c1) / A);
+    else if (s > 0 && s < 1 && den > 1e-4 * A * E) {  // as in onFace
+        const float3 d = r + u * s - v * t;
+        const float ud = dot(u, d), vd = dot(v, d);
+        s = saturate(s + (B * vd - E * ud) / den), t = saturate(t + (A * vd - B * ud) / den);
+    }
     return float2(s, t);
 }
 
@@ -236,6 +249,15 @@ void give(uint v, float3 f) {
     const float3 q = clamp(f / G.quantum, -5e8, 5e8);
     for (int k = 0; k < 3; k++) InterlockedAdd(G.F[4 * v + k], int(round(q[k])));
 }
+float3 skin(uint v) {  // which way it faces at a point, of a body
+    float3 n = 0;
+    for (uint j = G.foff[v], e = min(G.foff[v + 1], j + 64); j < e; j++) {
+        const uint f = 3 * G.fgat[j];
+        const float3 a = placeOf(G.faces[f]);
+        n += cross(placeOf(G.faces[f + 1]) - a, placeOf(G.faces[f + 2]) - a);
+    }
+    return normalize(n + 1e-30);
+}
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void clothTouch(uint i : SV_DispatchThreadID) {
@@ -281,23 +303,47 @@ void clothTouch(uint i : SV_DispatchThreadID) {
         float side = (k.b >> 31) != 0 ? -1 : 1;
         if (!known) {
             side = !edges && id.y >= G.cloth && !openAt(id.y) ? 1 : dot(n, d) < 0 ? -1 : 1;  // a closed body's faces look outward
+            const uint2 on = id.x < G.cloth ? id.zw : edges ? id.xy : id.xx;
+            if ((edges || id.x >= G.cloth) && on.x >= G.cloth && !openAt(on.x)) {  // and so do its edges and points, where it is clear which way that is
+                const float faces = dot(n, normalize(skin(on.x) + skin(on.y) + 1e-20)) * (id.x >= G.cloth ? -1 : 1);
+                if (abs(faces) > .3) side = sign(faces);
+            }
             L[i].b = id.y | (side < 0 ? 0x80000000u : 0), L[i].c = id.z | 0x80000000u;
         }
         n *= side, dist = dot(n, d);
-        if (dist < -6 * G.gap) return;
+        // Further behind a body's face is the other side of a thin plate, and not a place that anything got to.
+        if (dist < (id.x >= G.cloth || id.w >= G.cloth ? -1 : -6) * G.gap) return;
     } else {
         dist = length(d);
         if (dist < 1e-9) return;
         n = d / dist;
     }
-    float roll = 0;
-    for (int j = 0; j < 4; j++)
-        if (id[j] >= G.cloth) roll = max(roll, length(v[j]));
-    const float room = max(0, length(d) - roll * G.dt);
+    const bool body = id.x >= G.cloth || id.w >= G.cloth, across = within && !aligned && nn > 1e-24, lost = body && across && dist < 0;
+    const float room = lost ? .1 * G.gap : across ? min(abs(dist), length(d)) : length(d);
     if (room < 2 * G.gap) {
-        const uint r = uint(room / (G.gap * 1e-6));
+        const bool a = id.x >= G.cloth, b = id.w >= G.cloth;
+        const uint r = uint(room / (G.gap * 1e-6)) + 8, kind = a || b ? 0 : 1;  // nothing is ever held for good
+        float3 goes = 0;
+        float much = 0;
+        if (a || b || room < .5 * G.gap) {  // how the body goes, or the two sides together; what is nearest counts most
+            float3 of0 = 0, of1 = 0;
+            for (int j = 0; j < 4; j++)
+                if (c[j] > 0) of0 += c[j] * v[j]; else of1 -= c[j] * v[j];
+            goes = a ? of0 : b ? of1 : .5 * (of0 + of1);
+            if (lost) goes += n * ((a ? -.045 : .045) * G.gap / G.dt);  // what did get into a body comes out, and goes no further in
+            much = clamp(G.gap * G.gap / max(room * room, 1e-20), 1, 100);
+        }
+        float* W = a || b ? G.swing + 9 * holdOf(id[a ? 0 : 3] - G.base) : G.swing;
+        const float3 q = a ? x[0] * c.x + (edges ? x[1] * c.y : 0) : -(x[3] * c.w + x[2] * c.z + (edges ? 0 : x[1] * c.y));  // where the body is touched
         for (int j = 0; j < 4; j++)
-            if (id[j] < G.cloth) InterlockedMin(G.room[id[j]], r);
+            if (id[j] < G.cloth) {
+                InterlockedMin(G.room[2 * id[j] + kind], r);
+                if (much == 0) continue;
+                float3 there = goes;
+                if (a || b) there += float3(dot(float3(W[0], W[1], W[2]), x[j] - q), dot(float3(W[3], W[4], W[5]), x[j] - q), dot(float3(W[6], W[7], W[8]), x[j] - q));
+                const int4 ride = int4(int3(round(clamp(there, -100, 100) / kRide * much)), int(much * 100));
+                for (int e = 0; e < 4; e++) InterlockedAdd(G.ride[8 * id[j] + 4 * kind + e], ride[e]);
+            }
     }
     // A point's share is by all the pairs about to push it, so that they don't all push with full force in the step they meet.
     if (dist < 1.25 * G.gap)
@@ -314,7 +360,7 @@ void clothTouch(uint i : SV_DispatchThreadID) {
     const float3 rv = v[0] * c.x + v[1] * c.y + v[2] * c.z + v[3] * c.w;
     const float vn = dot(rv, n);
     // Cloth doesn't bounce: a pair that parts at 2 cm a second is pushed no more.
-    const float back = 1 - saturate(vn / .02), near = clamp(.25 * G.gap / max(dist, 1e-3 * G.gap), 1, 6);
+    const float back = 1 - saturate(vn / .02), near = clamp(.25 * G.gap / max(dist, 1e-3 * G.gap), 1, body && dist > 0 ? 100 : 6);
     const float f = max(0, share * me / G.dt * (back * G.hard / G.dt * near * min(G.gap - dist, 3 * G.gap) - G.soak * vn));
     // What rubs holds: a spring from where the pair stuck, and a little damping; past friction's limit it slides and the
     // spring goes along.

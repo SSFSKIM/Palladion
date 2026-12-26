@@ -590,14 +590,7 @@ class GasSolver final : public Solver {
   }
   template <class T>
   static std::span<const std::uint8_t> raw(const std::vector<T>& v) { return {reinterpret_cast<const std::uint8_t*>(v.data()), v.size() * sizeof(T)}; }
-  void send(std::uint64_t at, std::span<const std::uint8_t> bytes) {
-    while (!bytes.empty()) {
-      const std::size_t n = std::min<std::size_t>(bytes.size(), kChunk);
-      if (sent_ + n > kChunk) card_->flush(), sent_ = 0;
-      card_->write(at, bytes.first(n)), at += n, sent_ += (n + 15) / 16 * 16;
-      bytes = bytes.subspan(n);
-    }
-  }
+  void send(std::uint64_t at, std::span<const std::uint8_t> bytes) { card_->write(at, bytes); }
   // Bricks as they stand in the list, from what lies by slots.
   std::uint8_t* back(std::uint64_t from, std::uint64_t each, std::uint32_t start, std::uint32_t n, std::uint8_t* to) {
     if (n == 0) return to;
@@ -625,7 +618,7 @@ class GasSolver final : public Solver {
   }
   void make_room(std::uint32_t flows, std::uint32_t bare, std::uint32_t steps) {
     card_.reset();
-    flows_ = flows, pool_ = flows + bare, most_steps_ = steps, sent_ = 0, work_ = 0;
+    flows_ = flows, pool_ = flows + bare, most_steps_ = steps, work_ = 0;
     std::uint64_t at = 0;
     const auto of = [&](std::uint64_t bytes) {
       const std::uint64_t here = at;
@@ -635,7 +628,7 @@ class GasSolver final : public Solver {
     const std::uint64_t all = pool_, times = steps + 1ull, shapes = std::max<std::size_t>(f_.gas.shapes.size(), 1), sources = std::max<std::size_t>(f_.gas.sources.size(), 1);
     o_ = {of(flows * kMoments), of(flows * kMoments), of(all * kStuff), of(all * kStuff), of(all * 36), of(flows * kWay), of(all * sizeof(Brick)), of(all * 8), of(32), of(times * sizeof(Air)), of(times * shapes * sizeof(Pose)), of(times * sources * sizeof(Flow))};
     Card::Sizes s;
-    s.state = at, s.record = sizeof(Scene), s.back = std::max<std::uint64_t>(kChunk, 36 * all + 64), s.at_once = 160, s.in = kChunk;
+    s.state = at, s.record = sizeof(Scene), s.back = std::max<std::uint64_t>(kChunk, 36 * all + 64), s.at_once = 160, s.from = kChunk;
     card_ = std::make_unique<Card>(d_, s, constant_);
     card_->record = [this](std::span<std::byte> to, const Card::Places& p) { write_record(to, p); };
     more_.assign(f_.gas.shapes.size(), 0);
