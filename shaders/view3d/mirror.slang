@@ -100,6 +100,8 @@ struct MirrorFrame {
     uint often;        // how often each thing that those meet is lit
     uint pieces;       // room for the things
     uint mixes;        // passes of csMix
+    float narrow, wide, widePlain;  // from the first width of a lobe on what the places say comes in, at the second it is all there is; a metal's, and what is none's
+    float little;      // what mirrors less than this share of an even light asks nothing, and from two and a half times that on in full
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -246,11 +248,10 @@ float3 evenAt(Round round, Scattering s) {
 // From the first width of a lobe (GGX's alpha) on what the eight numbers say comes in, and at the second it is all there is;
 // a metal's; what is none, whose matte light is most of it, ends before, so that a solid as it comes (roughness .5) asks nothing.
 // And the share of an even light that is mirrored: under the first it is not seen, from the second on it counts in full.
-static const float kNarrow = .15, kWide = .3, kWidePlain = .25, kLittle = .08, kMuch = .2;
-float widest(float3 f0) { return lerp(kWidePlain, kWide, saturate(5.0 * max(f0.r, max(f0.g, f0.b)) - .2)); }
+float widest(float3 f0) { return lerp(g.frame->widePlain, g.frame->wide, saturate(5.0 * max(f0.r, max(f0.g, f0.b)) - .2)); }
 float polished(Scattering s, Lobe lobe) {
     const float mirrors = dot(lobe.reflected * lobe.bounces, float3(1)), share = mirrors / max(mirrors + dot(lobe.matte, float3(1)), 1e-6);
-    return (1.0 - smoothstep(kNarrow, widest(s.f0), s.width)) * smoothstep(kLittle, kMuch, share);
+    return (1.0 - smoothstep(g.frame->narrow, widest(s.f0), s.width)) * smoothstep(g.frame->little, 2.5 * g.frame->little, share);
 }
 
 struct Asking {
@@ -271,7 +272,7 @@ Asking askingOf(uint2 p, Surface f) {
 #ifdef VIEW_MATERIALS
         if (!wearsShader(as))
 #endif
-        if (as.emission.w * as.emission.w >= (as.params.x > 0.0 ? kWide : kWidePlain)) return o;
+        if (as.emission.w * as.emission.w >= (as.params.x > 0.0 ? g.frame->wide : g.frame->widePlain)) return o;
     }
     Look d;
     bool leans, alone;

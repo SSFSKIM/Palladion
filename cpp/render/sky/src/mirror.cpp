@@ -58,8 +58,9 @@ struct MirrorFrame {
   U grid, mine, probes, evens;
   float same, leans;
   U begins, tires, pools, often, pieces, mixes;
+  float narrow, wide, wide_plain, little;
 };
-static_assert(sizeof(MirrorFrame) == 192);
+static_assert(sizeof(MirrorFrame) == 208);
 struct MirrorTable {
   A others, rest, round_rest, k, s, more, part, a, b, light, scene;
   std::array<A, view3d::kMostNodes> casters, veils;
@@ -84,7 +85,7 @@ constexpr A kOwnHead = 128;                                  // bytes
 constexpr U kCount = 4, kRest = 5, kGiven = 6, kLit = 16, kPieces = 19, kPiecesGiven = 20;  // words of it
 
 // From these widths of a lobe on a metal and what is none ask nothing (mirror.slang's).
-constexpr float kWide = .3f, kWidePlain = .25f;
+constexpr float kNarrow = .15f, kWide = .3f, kWidePlain = .25f;
 
 bool makes_record(const Node& n) { return n.kind->id != kSkyMirror; }
 // One place in so many pixels along and down has rays (mirror.slang's places): of a picture up to 810 high each pixel, else about as many as
@@ -277,7 +278,7 @@ void put(const CpuContext& c, const MirrorQuality& q) {
   const Places at = places(n, view);
   std::byte* to = c.stream[Values].data();
   MirrorFrame f{};
-  f.first = q.first, f.own = rays_of(q, makes_record(n)), f.grid = grid_of(c.width, c.height), f.mine = mine_of(c.width, c.height), f.probes = kProbes, f.evens = kEvens, f.same = .03f, f.leans = .05f, f.tires = 2, f.pools = 1, f.often = 1, f.mixes = kMixes, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f, f.seen = q.seen / 10.f, f.times = q.times;
+  f.first = q.first, f.own = rays_of(q, makes_record(n)), f.grid = grid_of(c.width, c.height), f.mine = mine_of(c.width, c.height), f.probes = kProbes, f.evens = kEvens, f.same = .03f, f.leans = .05f, f.tires = 2, f.pools = 1, f.often = 1, f.mixes = kMixes, f.narrow = kNarrow, f.wide = kWide, f.wide_plain = kWidePlain, f.little = .08f, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f, f.seen = q.seen / 10.f, f.times = q.times;
   f.overs = f.grid > 1 ? 4 : 5, f.turns = .5f, f.found = .5f, f.bent = .5f, f.dulls = .5f, f.chance = 2, f.far = .02f, f.slack = .5f, f.patches = 3, f.alike = 3;
   f.turn = makes_record(n) ? n.params[kSet].u : 0, f.records = makes_record(n) ? 0 : U(n.inputs[Told].size() + n.inputs[Others].size());
   f.set = set_of(d.view->steps[std::min<std::size_t>(step, d.view->steps.size() - 1)]);
