@@ -1,0 +1,242 @@
+diff --git a/cpp/render/rays/src/clusters.cpp b/cpp/render/rays/src/clusters.cpp
+index 5acff65995..784adeda2d 100644
+--- a/cpp/render/rays/src/clusters.cpp
++++ b/cpp/render/rays/src/clusters.cpp
+@@ -7,7 +7,11 @@
+ // Anything else that comes in runs of few triangles can be built so: a template a run where runs differ, each with as many
+ // triangles as it has, and a kernel that writes what csTiles does.
+ #include <array>
++#include <algorithm>
+ #include <cstring>
++#include <mutex>
++#include <cstdio>
++#include <cstdlib>
+ 
+ #include "palladion/graph/today.h"
+ #include "palladion/render/exprnodes/form.h"
+@@ -20,6 +24,7 @@ namespace {
+ 
+ using U = std::uint32_t;
+ using A = std::uint64_t;
++inline bool sw(char c) { const char* v = std::getenv("CLV"); return v && std::strchr(v, c); }
+ 
+ // clusters.slang's.
+ constexpr U kAcross = 8, kDown = 4, kShapes = kAcross * kDown, kTemplates = 2 * kShapes, kCorners = 6 * kShapes;
+@@ -173,7 +178,8 @@ Way way(const gpu::Device* device, const void* frame, const Node& n, std::span<c
+   w.tiles = ((w.s.u - 1 + kAcross - 1) / kAcross) * ((w.s.v - 1 + kDown - 1) / kDown);
+   const U steps = U(w.steps.size());
+   w.fill = filling(w.tiles * steps);
+-  w.over = {.work = gpu::ClusterWork::Bottom, .count = steps, .clusters = w.tiles, .fastBuild = true};
++  w.fill.fastBuild = !sw('D');
++  w.over = {.work = gpu::ClusterWork::Bottom, .count = sw('B') ? 1u : steps, .clusters = w.tiles, .fastBuild = !sw('C')};
+   const gpu::ClusterSizes fill = measured(device, w.fill), over = measured(device, w.over);
+   const U align = device->facts().rays.clusters.clusterAlign;
+   const auto room = [&](Capacity c, A first, A most) { return std::min(most, up(c < learned.size() && learned[c] ? *learned[c] : first, align)); };
+@@ -181,15 +187,18 @@ Way way(const gpu::Device* device, const void* frame, const Node& n, std::span<c
+   w.holed = room(Holed, kHoled, fill.each);
+   w.holes = U(std::min<A>(w.tiles, Holes < learned.size() && learned[Holes] ? *learned[Holes] : kHoles));
+   w.each_template = U(measured(device, templates::kMade).each);
+-  w.under = up(over.each, align);
++  w.under = up(over.each, align) * (sw('F') ? 4 : 1);
+   w.structure = up(w.under + w.tiles * w.each + w.holes * w.holed, 256);
+-  w.scratch = std::max(fill.scratch, over.scratch);
++  w.scratch = std::max(fill.scratch, up(over.scratch, 1024) * (sw('B') ? steps : 1)) * (sw('F') ? 4 : 1);
++  static bool said = false;
++  if (!said) said = true, std::fprintf(stderr, "[clv] steps %u tiles %u fill each %llu scratch %llu over each %llu scratch %llu under %llu structure %llu align %u\n", steps, w.tiles, (unsigned long long)fill.each, (unsigned long long)fill.scratch, (unsigned long long)over.each, (unsigned long long)over.scratch, (unsigned long long)w.under, (unsigned long long)w.structure, align);
+   w.corners = 12ull * kCorners * w.holes;
+   if (w.under > ~0u || w.each > ~0u || w.holed > ~0u) throw std::length_error("rays: a surface of too many cells");
+   return w;
+ }
+ 
+-enum Slot : U { Named, Told, Corners, Counted, Scratch, Report };
++enum Slot : U { Named, Told, Corners, Counted, Scratch, Report, SizesF, SizesO, Dump, Names2 };
++struct Seen { Way w; std::uint32_t clusterAlign, bottomAlign, scratchAlign, templateAlign; } g_seen;
+ enum Pass : U { Clear, ClearTold, Name, Tell, Fill, Over, Say };
+ 
+ Fragment plan() {
+@@ -210,6 +219,14 @@ Fragment plan() {
+               pass("cluster_rays.over", kBuild, {use(own(Told), Read, kTold), use(out, ReadWrite), use(own(Scratch), Write)}),
+               pass("cluster_rays.report", gpu::PassKind::Copy, {use(own(Counted), Read, copy), use(own(Report), Write, copy)})};
+   f.judged = {{"cluster_rays", {Report}}};
++  if (sw('P')) {
++    f.slots.push_back({"sizesf", gpu::SlotKind::Bytes, gpu::Memory::Readback}), f.slots.push_back({"sizeso", gpu::SlotKind::Bytes, gpu::Memory::Readback});
++    f.slots.push_back({"dump", gpu::SlotKind::Bytes, gpu::Memory::Readback});
++    f.passes.push_back(pass("cluster_rays.sizesf", kBuild, {use(own(Told), Read, kTold), use(own(SizesF), Write), use(own(Scratch), Write), use(of, Read), use(points, Read), use(own(Corners), Read)}));
++    f.passes.push_back(pass("cluster_rays.sizeso", kBuild, {use(own(Told), Read, kTold), use(own(SizesO), Write), use(own(Scratch), Write), use(out, Read)}));
++    f.passes.push_back(pass("cluster_rays.dump", gpu::PassKind::Copy, {use(own(Told), Read, copy), use(own(Dump), Write, copy)}));
++    f.judged = {{"cluster_rays", {Report, SizesF, SizesO, Dump}}};
++  }
+   f.capacities = {"holes", "each", "holed"};
+   return f;
+ }
+@@ -218,6 +235,15 @@ Sizes sizes(const SizeContext& c) {
+   return sized([&](Sizes& s) {
+     const Way w = way(c.device, c.frame, *c.nodes[0], c.learned);
+     s.slots = {16, w.told(), w.corners * w.steps.size(), sizeof(State), w.scratch, sizeof(State)};
++    if (sw('P')) {
++      const auto& x = c.device->facts().rays.clusters;
++      g_seen = {w, x.clusterAlign, x.bottomAlign, x.scratchAlign, x.templateAlign};
++      s.slots[Scratch] = std::max({s.slots[Scratch], measured(c.device, w.fill).measure, measured(c.device, w.over).measure});
++      s.slots.push_back(4 * w.tiles * w.steps.size()), s.slots.push_back(4 * w.steps.size()), s.slots.push_back(w.told());
++      static bool once = false;
++      if (!once) once = true, std::fprintf(stderr, "[clv] align: template %u cluster %u bottom %u scratch %u; max triangles %u vertices %u geometry %u; measure scratch %llu %llu\n", x.templateAlign, x.clusterAlign, x.bottomAlign, x.scratchAlign, x.maxTriangles, x.maxVertices, x.maxGeometry,
++                                     (unsigned long long)measured(c.device, w.fill).measure, (unsigned long long)measured(c.device, w.over).measure);
++    }
+     s.counts = {{"holes", w.holes, {}}, {"each", w.each, {}}, {"holed", w.holed, {}}};
+     if (c.dispatch_limit && (A(w.tiles) + kGroup - 1) / kGroup > c.dispatch_limit)
+       s.error = "rays: a surface of " + std::to_string(w.streams.cells) + " cells, past what one dispatch covers";
+@@ -233,6 +259,7 @@ std::vector<std::vector<std::uint64_t>> outputs(const SizeContext& c) {
+ void record(RecordContext& c) {
+   if (c.template_index == Clear) return void(c.list.fill(c.pass, 0, sizeof(State), 0));
+   if (c.template_index == Say) return void(c.list.copy(c.pass, 0, 0, sizeof(State)));
++  if (c.template_index == Say + 3) return void(c.list.copy(c.pass, 0, 0, c.sizes.slots[Dump]));
+   if (c.template_index == ClearTold) return void(c.list.fill(c.pass, 0, kLists + 24 * moment_steps(c.nodes[0]->params[1].u, c.nodes[0]->params[2].u).size(), 0));
+   const std::array<std::optional<std::uint64_t>, 3> laid{c.sizes.counts[Holes].total, c.sizes.counts[Each].total, c.sizes.counts[Holed].total};
+   const Way w = way(&c.device, c.frame, *c.nodes[0], laid);
+@@ -243,6 +270,16 @@ void record(RecordContext& c) {
+   const auto templates = [&](U t) { return gpu::StructurePlace{at(t), 0, A(kTemplates) * w.each_template, true}; };
+   const auto told = [&](A offset) { return gpu::BuildSource::slot(at(0), offset); };
+   switch (c.template_index) {
++    case Say + 1: case Say + 2: {
++      const bool fills = c.template_index == Say + 1;
++      const gpu::StructurePlace from = fills ? templates(3) : gpu::StructurePlace{at(3), 0, w.structure * w.steps.size(), true};
++      gpu::ClusterBuild b;
++      b.desc = fills ? &w.fill : &w.over, b.records = told(fills ? w.records() : w.lists());
++      if (fills) b.count = told(0);
++      b.from = {&from, 1}, b.sizes = gpu::ClusterBuild::Sizes{at(1), 0}, b.scratch = at(2);
++      e->buildClusters({&b, 1});
++      break;
++    }
+     case Name: {
+       const std::array both{templates(1), own};
+       e->references(both, at(0), 0);
+@@ -253,7 +290,7 @@ void record(RecordContext& c) {
+       TilesPush p{};
+       p.named = e->address(at(1)), p.sizes = e->address(at(2)), p.told = e->address(at(3)), p.state = e->address(at(5));
+       p.u = w.s.u, p.v = w.s.v, p.steps = U(w.steps.size()), p.holes = w.holes, p.each = U(w.each), p.holed = U(w.holed), p.under = U(w.under);
+-      p.each_template = w.each_template;
++      p.each_template = w.each_template, p.pad = sw('H');
+       for (U k = 0; k < p.steps; ++k) {
+         p.points = streams + w.streams.draw_offset(w.steps[k]);
+         p.flags = streams + w.streams.flags_offset(w.steps[k]);
+@@ -276,7 +313,10 @@ void record(RecordContext& c) {
+       gpu::ClusterBuild b;
+       b.desc = &w.over, b.records = told(w.lists()), b.places = told(w.structures());
+       b.into = {&own, 1}, b.from = {&own, 1}, b.scratch = at(2);
+-      e->buildClusters({&b, 1});
++      if (sw('B')) {
++        const A one = up(measured(&c.device, w.over).scratch, 1024);
++        for (U k = 0; k < w.steps.size(); ++k) b.records = told(w.lists() + 16 * k), b.places = told(w.structures() + 8 * k), b.scratchOffset = k * one, e->buildClusters({&b, 1});
++      } else e->buildClusters({&b, 1});
+     }
+   }
+   e->end();
+@@ -285,6 +325,36 @@ void record(RecordContext& c) {
+ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
+   State s;
+   std::memcpy(&s, words[0].data(), sizeof s);
++  if (sw('P') && words.size() > 3) {
++    const Way& w = g_seen.w;
++    const U steps = U(w.steps.size());
++    const auto* sf = reinterpret_cast<const U*>(words[1].data());
++    const auto* so = reinterpret_cast<const U*>(words[2].data());
++    const std::byte* t = words[3].data();
++    const auto* l = reinterpret_cast<const gpu::ClusterListRecord*>(t + w.lists());
++    const auto* st = reinterpret_cast<const A*>(t + w.structures());
++    const auto* mem = reinterpret_cast<const A*>(t + w.head());
++    const auto* pl = reinterpret_cast<const A*>(t + w.places());
++    const auto* rec = reinterpret_cast<const gpu::ClusterFillRecord*>(t + w.records());
++    const A base = st[0], end = base + w.structure * steps;
++    std::vector<std::pair<A, A>> ranges;
++    U odd = 0, outside = 0, lost = 0, twice = 0, over = 0, zero = 0, most = 0, most_over = 0;
++    for (U k = 0; k < w.tiles * steps; ++k) {
++      ranges.push_back({pl[k], pl[k] + sf[k]}), odd += pl[k] % g_seen.clusterAlign != 0, zero += sf[k] == 0, most = std::max(most, sf[k]);
++      odd += rec[k].from % g_seen.templateAlign != 0;
++    }
++    for (U k = 0; k < steps; ++k) {
++      ranges.push_back({st[k], st[k] + so[k]}), odd += st[k] % g_seen.bottomAlign != 0, most_over = std::max(most_over, so[k]);
++      std::vector<A> a(mem + k * w.tiles, mem + k * w.tiles + std::min(l[k].count, w.tiles)), b(pl + k * w.tiles, pl + (k + 1) * w.tiles);
++      std::ranges::sort(a), std::ranges::sort(b);
++      twice += std::ranges::adjacent_find(a) != a.end();
++      for (const A x : a) lost += !std::ranges::binary_search(b, x);
++      std::fprintf(stderr, "[clv] step %u: structure %#llx takes %u; %u clusters, stride %u, list at +%lld from the first's\n", k, (unsigned long long)st[k], so[k], l[k].count, l[k].stride, (long long)(l[k].clusters - l[0].clusters));
++    }
++    std::ranges::sort(ranges);
++    for (std::size_t k = 0; k < ranges.size(); ++k) outside += ranges[k].first < base || ranges[k].second > end, over += k && ranges[k].first < ranges[k - 1].second;
++    std::fprintf(stderr, "[clv] check: %zu things in [%#llx, %#llx): %u outside, %u over one another, %u not aligned, %u of no size; members not made %u, lists with one twice %u; a cluster takes at most %u of %llu, a structure %u of %llu; templates' most %u and %u; count %u\n", ranges.size(), (unsigned long long)base, (unsigned long long)end, outside, over, odd, zero, lost, twice, most, (unsigned long long)w.each, most_over, (unsigned long long)w.under, s.most, s.most_holed, *reinterpret_cast<const U*>(t));
++  }
+   Judgement j;
+   const auto hold = [&](Capacity c, A demand, A given) { demand > given ? j.overflowed(c, demand) : j.needed(c, demand); };
+   hold(Holes, *std::ranges::max_element(s.counted), s.holes);
+diff --git a/cpp/render/rays/tests/rays_gpu_test.cpp b/cpp/render/rays/tests/rays_gpu_test.cpp
+index 5ce240d6ac..fa25c93028 100644
+--- a/cpp/render/rays/tests/rays_gpu_test.cpp
++++ b/cpp/render/rays/tests/rays_gpu_test.cpp
+@@ -1,5 +1,7 @@
+ // The scene's nodes on a GPU that has rays: whatever way a frame builds them, rays meet what the CPU finds in the
+ // frame's description.
++#include <cstdlib>
++#include <cstring>
+ #include <atomic>
+ #include <mutex>
+ #include <random>
+@@ -70,6 +72,7 @@ void expect_the_scene(World& w, const std::shared_ptr<const scene::FrameDescript
+ #define PLD_RAYS_OPEN(dev)                                                          \
+   gpu::DeviceOptions dev##Options = tk::options();                                  \
+   dev##Options.rays = true;                                                         \
++  if (std::getenv("CLV") && std::strchr(std::getenv("CLV"), 'E')) dev##Options.sync = gpu::SyncMode::Oracle; \
+   PLD_GPU_OPEN(dev, dev##Options);                                                  \
+   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+ 
+@@ -117,9 +120,10 @@ TEST(SceneRaysGpu, RaysMeetALargeSurfaceHoweverItIsBuilt) {
+ TEST(SceneRaysGpu, RaysMeetADenseSurfaceAsTheyMeetItsTriangles) {
+   PLD_RAYS_OPEN(dev);
+   if (!dev->facts().rays.clusters.enabled) GTEST_SKIP() << gpu::clusterRefusal(dev->facts());
+-  for (const U steps : {1u, 8u}) {
++  for (const U steps : {std::getenv("CLS") ? U(std::atoi(std::getenv("CLS"))) : 8u}) {
+     World w(*dev, nullptr, steps), other(*dev, nullptr, steps);
+     other.clusters = false;
++    if (std::getenv("CLV") && std::strchr(std::getenv("CLV"), 'I')) w.clusters = false;
+     ASSERT_NO_FATAL_FAILURE(w.open());
+     ASSERT_NO_FATAL_FAILURE(other.open());
+     const auto count = [&](const World& of) {  // how often it was built over clusters
+@@ -138,12 +142,14 @@ TEST(SceneRaysGpu, RaysMeetADenseSurfaceAsTheyMeetItsTriangles) {
+       U tries = 1;
+       bool seen = true;
+     };
+-    const Case cases[] = {{"whole", dense_ring(steps)}, {"backwards", backwards}, {"torn", dense_ring(steps, .1f, true), 2}, {"glass", dense_ring(steps, .1f, true, true), 2}, {"nowhere", nowhere, 1, false}};
++    const Case cases[] = {{"whole", dense_ring(steps, std::getenv("CLF") ? std::atof(std::getenv("CLF")) : .1f)}, {"backwards", backwards}, {"torn", dense_ring(steps, .1f, true), 2}, {"glass", dense_ring(steps, .1f, true, true), 2}, {"nowhere", nowhere, 1, false}};
+     for (const Case& c : cases) {
+       SCOPED_TRACE(std::string(c.name) + ", " + std::to_string(steps) + " steps");
+       const auto d = frame({draw(meshes().hills, {turned(.15f, .2f, -.3f, 1, 4.4f)}), c.of});
+       Rays rays(11);
+-      w.ask->rays = other.ask->rays = rays.from_camera(*d->view, 200000);
++      w.ask->rays = other.ask->rays = rays.from_camera(*d->view, std::getenv("CLN") ? U(std::atoi(std::getenv("CLN"))) : 200000);
++      if (std::getenv("CLN") && !std::atoi(std::getenv("CLN"))) w.ask->rays.clear(), other.ask->rays.clear();
++      if (std::getenv("CLMASK")) for (auto* a : {w.ask.get(), other.ask.get()}) for (Ray& r : a->rays) r.mask = U(std::atoi(std::getenv("CLMASK")));
+       for (const auto answer : {Answer::Publish, Answer::Keep}) {
+         w.resolver.forget();
+         w.resolver.policy = [=](const ProductRequest&) { return answer; };
+@@ -164,7 +170,10 @@ TEST(SceneRaysGpu, RaysMeetADenseSurfaceAsTheyMeetItsTriangles) {
+       EXPECT_EQ(differ, 0u);
+       w.resolver.policy = {};
+       w.capacities = {};
++      std::fflush(stdout);
++      if (std::getenv("CLONE")) break;
+     }
++    if (std::getenv("CLONE")) continue;
+     // Less room than a cluster takes is found out before anything is written there, and the frame made again.
+     w.capacities.learn({kClusterRays, "cluster_rays", "each", w.preset->key}, 512);
+     auto glass = dense_ring(steps, .1f, true, true);
+diff --git a/shaders/rays/clusters.slang b/shaders/rays/clusters.slang
+index 2df505a5b0..b73cabe8c7 100644
+--- a/shaders/rays/clusters.slang
++++ b/shaders/rays/clusters.slang
+@@ -168,6 +168,7 @@ void csTiles(uint3 id: SV_DispatchThreadID) {
+     if (among) {
+         uint n;
+         InterlockedAdd(list->count, 1, n);
++        if (gTiles.pad != 0) n = k;
+         ((uint64_t*)(members + row * gTiles.step))[n] = place;
+     }
+     ((uint64_t*)(places + row * gTiles.step))[k] = place;
