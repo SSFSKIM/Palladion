@@ -145,6 +145,7 @@ class Scene:
         self._claims: list[tuple] = []  # what the script claims, each with (node, column, name) of what shows it (`palladion/claims.py`)
         self._layout_poses: list[N.LayoutPose] = []
         self._view_group: N.Node | None = None
+        self.shutter_angle = 0  # for how many degrees a run opens the shutter that isn't told: what its nodes say (`Node.smears`), once it is written
         self.effects: list[shaders.Shader] = []  # done to the whole picture, in this order
         self.finish: finish.FrameFinish | None = None  # and before them (`finish.say`), by what the scene says and its film
         self.own_finish, self.film_finish = {}, {}

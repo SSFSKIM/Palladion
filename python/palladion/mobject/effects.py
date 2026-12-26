@@ -727,6 +727,28 @@ class EffectsMixin:
         """Draws it out of focus: the standard deviation of the blur, in units of the scene."""
         return self._set_casts("blur", None, {"blur": _number("a blur", blur)})
 
+    def set_motion_blur(self, angle=180):
+        """Smears it along its own movement, with all it holds, as a camera's open shutter does, while the rest of the picture stays sharp:
+        `scarf.set_motion_blur()`. `angle` says for how much of each frame the shutter is open: 180 degrees, as a film camera's, 360 for all of it;
+        0 or None ends it. It is so for the whole film, and nothing is seen of it where the thing stands still. A camera that moves smears
+        everything with it. For all that moves there is the run's `--shutter-angle 180`."""
+        from .handle import is_view
+
+        if is_view(self) or _IN_CALL and CALL.get() is not None:
+            raise NotImplementedError("set_motion_blur is of the whole film: say it before the first play, `x.set_motion_blur()`")
+        angle = 0 if angle is None else angle
+        if isinstance(angle, bool) or not isinstance(angle, (int, float)) or not 0 <= angle <= 360:
+            raise ValueError(f"set_motion_blur: a shutter is open for 0 to 360 degrees of each frame, not {angle!r}")
+        if self.node is None:
+            for m in self._submobjects:
+                m.set_motion_blur(angle)
+        elif self.node.KIND in _SOLID:
+            raise NotImplementedError(f"{self!r}: motion blur of one thing alone is of what is drawn in 2D. A video with 3D in it has a shutter of its own for all, "
+                                      "`--preset master-1080p`; every other picture has it by `--shutter-angle 180`")
+        else:
+            self.node.smears = angle
+        return self
+
     def get_blur(self):
         said = self.__dict__.get("_said_casts", {}).get("blur")
         return said if said is not None else 0.0

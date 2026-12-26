@@ -553,6 +553,57 @@ def test_what_is_put_beside_a_part_goes_by_what_the_part_reads_in_its_time(pld_i
     assert near(places(pld_ir, s), 2 * (T % .5)) and near(places(pld_ir, s, "beside"), 2 * (T % .5))
 
 
+# -- motion blur of one thing -----------------------------------------------------------------------------------------------------
+
+def _alone(her):
+    return her, her
+
+
+def _grouped_with(her):
+    return P.VGroup(P.Dot(key="beside"), her), her
+
+
+def _a_figures(her):
+    g = P.Rig(joints={"a": (0, 0), "b": (0, -1), "c": (0, -2)}, chains={"arm": "a b c"}, key="her")
+    return g.add(her, on="arm"), g
+
+
+@pytest.mark.parametrize("how, casts", [(_alone, {}), (_grouped_with, {}), (_a_figures, {}), (_alone, {"shadow": True}), (_alone, {"glow": True})])
+def test_motion_blur_of_one_thing_holds_all_that_moves_besides_within_each_frame(how, casts) -> None:
+    whole, her = how(P.Square(key="her" if how is not _a_figures else "part", fill_opacity=1, **casts))
+    s = scene(whole, other := P.Dot(key="other"), held := P.Layer(P.Dot(), frames_held=2, key="held"), P.Dot(key="still"))
+    assert her.set_motion_blur() is her
+    s.play(*(m.animate.shift(P.RIGHT) for m in (whole, other, held)))
+    comp = package(s).Composition()
+    nodes = [comp.Nodes(i) for i in range(comp.NodesLength())]
+    held = {n.Key().decode(): n.ShownFrame() is not None for n in nodes if n.Key()}
+    assert not held["her"] and held["other"] and held["held"] and not held["still"]
+    around = [n for n in nodes if n.ShownFrame() is not None]
+    assert len(around) == (3 if how is _grouped_with else 2) and s.core.shutter_angle == 180
+    her.set_motion_blur(None)
+    assert package(s).Composition().NodesLength() and s.core.shutter_angle == 0
+
+
+def test_a_run_opens_the_shutter_by_the_widest_and_the_others_go_through_less_of_it() -> None:
+    from palladion.runner import Runner
+
+    a, b = P.Dot(key="a").set_motion_blur(90), P.Dot(key="b").set_motion_blur(360)
+    s = scene(a, b)
+    s.play(a.animate.shift(P.UP), b.animate.shift(P.UP))
+    comp = package(s).Composition()
+    own = {n.Key().decode(): n.OwnTime() is not None for n in map(comp.Nodes, range(comp.NodesLength())) if n.Key()}
+    assert own == {"a": True, "b": False}
+    assert Runner(Path("."), "s", Path("."), core=s.core).opened() == (360, 0)
+    assert Runner(Path("."), "s", Path("."), shutter=(45, 0), core=s.core).opened() == (45, 0)
+    for bad, error in ((400, ValueError), ("180", ValueError)):
+        with pytest.raises(error, match="degrees"):
+            a.set_motion_blur(bad)
+    with pytest.raises(NotImplementedError, match="before the first play"):
+        a.animate.set_motion_blur()
+    with pytest.raises(NotImplementedError, match="--shutter-angle"):
+        P.Sphere().set_motion_blur()
+
+
 # -- what is refused -----------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("words, error, says", [

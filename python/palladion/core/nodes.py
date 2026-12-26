@@ -515,6 +515,7 @@ class Node:
     waits = False
     # Of a picture of another object laid beside it (`mobject/effects.py`): "shadow", "glow" or "blur".
     casts: str | None = None
+    smears = 0  # of what is drawn as an open shutter sees it, and nothing else with it: how many degrees that is open (`mobject.own_time`)
     settled = False  # whether a layout itself says where it goes when all of the layout is moved (`LabelColumn`)
     # What is stated of where its numbers or its picture are from, each with a column of a Table (`palladion/claims.py`).
     claims: tuple = ()

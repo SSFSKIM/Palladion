@@ -28,7 +28,8 @@ camera's shutter, 180 degrees, where the frame loop draws them: on Linux so far.
 sharp, and so is every other picture. `--shutter-angle` draws motion blur of that shutter length in every picture and in the video, 1 to
 360 degrees: 360 is the whole frame. `--shutter-steps`, 1 to 8, asks for plain steps instead, for whoever
 wants a certain number of them: over the angle, or over 180 degrees with none given. `--shutter-steps 1` is
-no blur anywhere.
+no blur anywhere. A scene in which something is smeared by itself (`girl.set_motion_blur()`) opens the shutter for that without a flag; a `P.Film`
+of such scenes, and `palladion render` of the package, open it by the flag.
 
 What a run leaves in `--out` (default `<script stem>.out/` beside the script):
 
@@ -572,6 +573,7 @@ class Runner:
     package_hash: str = ""  # the build's: every later request names the package by it (Y8)
     shutter: tuple[int, int] = (0, 0)  # --shutter-angle and --shutter-steps, 0 where not given: of every picture
     look: str = ""  # --look, of every picture too; the scene's own when empty
+    core: object = None  # the scene that is run, for what it says of the shutter once its wire is written
     report: dict = field(default_factory=lambda: {"format": "palladion.run-report/0", "jobs": [], "client": []})
     client: Client | None = None
     label: str = ""
@@ -588,6 +590,10 @@ class Runner:
     # Held while a line is recorded and while a run attaches or detaches: a line from another
     # thread's measurement lands in exactly one run's report.
     _lines: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+
+    def opened(self) -> tuple[int, int]:
+        """The shutter's angle and steps: as the flags say, else as something in the scene is smeared by it (`set_motion_blur`)."""
+        return self.shutter if any(self.shutter) else (round(getattr(self.core, "shutter_angle", 0)), 0)
 
     def connect(self) -> Client:
         if self.client is None:
@@ -721,8 +727,8 @@ class Runner:
         J.RenderSettingsAddWidth(b, size[0])
         J.RenderSettingsAddHeight(b, size[1])
         J.RenderSettingsAddOverlay(b, overlay)  # as frame_path.h's overlay_from_env
-        J.RenderSettingsAddShutterAngle(b, self.shutter[0] if blurred else 0)
-        J.RenderSettingsAddShutterSteps(b, self.shutter[1] if blurred else 0)
+        J.RenderSettingsAddShutterAngle(b, self.opened()[0] if blurred else 0)
+        J.RenderSettingsAddShutterSteps(b, self.opened()[1] if blurred else 0)
         J.RenderSettingsAddLook(b, look)
         return J.RenderSettingsEnd(b)
 
@@ -1105,7 +1111,7 @@ class Runner:
         cmd += ["--bits", str(bits)] if bits else []
         cmd += ["--output-transform", output_transform] if output_transform else []
         cmd += ["--package-hash", self.package_hash] if self.package_hash else []
-        for flag, value in zip(("--shutter-angle", "--shutter-steps"), self.shutter):
+        for flag, value in zip(("--shutter-angle", "--shutter-steps"), self.opened()):
             cmd += [flag, str(value)] if value else []
         cmd += ["--look", self.look] if self.look else []
         cmd += [] if cache else ["--no-cache"]
@@ -1652,11 +1658,11 @@ def runner_of(scene, flags: argparse.Namespace, script_path: Path, out: Path) ->
         if runner.client is not None and (runner.blob_root, runner.needs_blobs) != (blob_root, bool(core.blobs)):
             runner.client.close()  # the script named its store since
             runner.client = None
-        runner.blob_root, runner.needs_blobs = blob_root, bool(core.blobs)
+        runner.blob_root, runner.needs_blobs, runner.core = blob_root, bool(core.blobs), core
         return runner
     runner = Runner(out=out, stem=script_path.stem, project=_project_root(script_path.parent), blob_root=blob_root,
                     needs_blobs=bool(core.blobs), shutter=(flags.shutter_angle, flags.shutter_steps),
-                    look=flags.look or "")
+                    look=flags.look or "", core=core)
     if _run is not None and _run[4].first is not None:  # begun by the plays of a scene that is not the one run
         _run[4].first.stop()
         _run[4].first = None
@@ -1781,6 +1787,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             wire = to_wire()
         _tell_the_time(runner.report)
         runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
+        runner.report["shutter_angle"] = runner.opened()[0]
         if _measured is not None:
             _measured.save()
         runner.report["expression_nodes"] = expression_nodes()

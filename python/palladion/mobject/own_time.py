@@ -11,6 +11,9 @@ round every 1.2 s still walks across the scene, fades in and turns when the scri
 moves one of its parts counts in the walker's time. (Were the layer's own place in it, a loop would never get to the moment at
 which the layer comes on.)
 
+**Motion blur of one thing** (`set_motion_blur`) is a matter of time too: the film's shutter is open and all else holds still within
+each frame (`_hold_the_rest`).
+
 **A speed that changes** goes on from where the thing is, so the time shown is the sum of the speed so far; a change of the
 others counts at once. Between the changes that sum is a line. While a speed eases from one to another it is a table, since
 an ease is any function."""
@@ -345,6 +348,53 @@ class OwnTimeMixin:
 def lower(compiler) -> None:
     """Writes what the layers of the scene say of their time as `Node.own_time` and `Node.shown_frame`, and takes the trackers
     that held it out of the tree."""
+    _words(compiler)
+    _hold_the_rest(compiler.core)
+
+
+def _hold_the_rest(core) -> None:
+    """Where something is smeared along its own movement (`Node.smears`), the shutter is open for the whole picture (`Scene.shutter_angle`, by which
+    a run draws it), so all that moves and isn't in it nor holds it is drawn as it is when the frame begins. One whose shutter is open for less than
+    another's goes through its frame by that much."""
+    smeared, stack = [], [core.root]
+    while stack:
+        n = stack.pop()
+        if n.smears:
+            smeared.append(n)
+        else:
+            stack.extend(n.children)
+    core.shutter_angle = angle = max((n.smears for n in smeared), default=0)
+    if not smeared:
+        return
+    around = set()
+    for n in smeared:
+        if n.smears < angle and n.own_time is None:
+            long, share = int(core.frame) / FLICKS_PER_SECOND, n.smears / angle
+            n.own_time = lambda t, long=long, share=share: t + (share - 1) * (t - long * X.floor(t / long + _SOON))
+        while (n := n.parent) is not None:
+            around.add(id(n))
+    stack = [core.root]
+    while stack:
+        for c in stack.pop().children:
+            if id(c) in around:
+                stack.append(c)
+            elif not (c.smears or c.casts is not None or isinstance(c, Tracker)) and c.shown_frame is None and _changes(c):
+                c.shown_frame = lambda k: k
+
+
+def _changes(node) -> bool:
+    from palladion.timeline.presence import _stated_exprs
+
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        if n.clips() or n.keeps_time() or _stated_exprs(n):
+            return True
+        stack.extend(n.children)
+    return False
+
+
+def _words(compiler) -> None:
     words: dict[int, dict] = {}
     stack = [compiler.core.root]
     while stack:
