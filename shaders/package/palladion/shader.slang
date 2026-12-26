@@ -52,24 +52,50 @@ public float3 random3(uint seed, uint number, int3 cell) {  // three of them at 
 
 // Clouds, smoke, marble, worn paint: a field that goes smoothly up and down about once a unit, 0 to 1 and 0.5 in the mean, with
 // no direction or grid to be seen (Perlin's, 1985). Of several `octaves`, up to 8, each is twice as fine as the one before it and half
-// as strong; those finer than `width`, how wide a pixel or a step is there, fade out and are not worked out. What scales the
-// place scales the width: noise(seed, 3.0 * at.own, 3.0 * width, 5).
-public float noise(uint seed, float3 at, float width = 0.0, int octaves = 1) {
-    float sum = 0.0, share = 1.0;
+// as strong; those finer than `width`, how wide a pixel or a step is there, fade out and are not worked out: they cost no time. What
+// scales the place scales the width: noise(seed, 3.0 * at.place, 3.0 * at.width, 5). On a surface at.noise(3.0, 5) does so by itself.
+public float noise(uint seed, float3 at, float width = 0.0, int octaves = 1) { return saturate(0.5 + rises(seed, at, width, octaves).value); }
+
+// The same before it is held to 0 to 1, how it changes with the place, and what of its change is too fine to be seen: the mean square
+// along any one axis.
+struct Rise {
+    float value;
+    float3 slope;
+    float lost;
+};
+static const float kRise = 0.85, kSteep = 0.248;  // of one octave of strength 1, the mean square of its change along an axis
+Rise rises(uint seed, float3 at, float width, int octaves) {
+    Rise o = { 0.0, float3(0.0), 0.0 };
+    const uint start = seed * 0x85ebca6bu + 0x6a09e667u;
+    float share = kRise, often = 1.0;
     for (int k = 0; k < 8 && k < octaves; ++k) {
         const float seen = resolved(1.0, width);
-        if (seen <= 0.0) break;
-        const float3 cell = floor(at), t = at - cell, w = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
-        float here = 0.0;
-        [ForceUnroll] for (uint c = 0u; c < 8u; ++c) {
-            const int3 corner = int3(int(c & 1u), int(c >> 1 & 1u), int(c >> 2));
-            const float3 side = select(corner == int3(1), w, 1.0 - w);
-            here += side.x * side.y * side.z * dot(random3(seed, uint(k), int3(cell) + corner) * 2.0 - 1.0, t - float3(corner));
+        if (seen <= 0.0) {  // nor any after it: their changes are all as steep
+            o.lost += float(min(octaves, 8) - k) * (kRise * kRise * kSteep);
+            break;
         }
-        sum += share * seen * here;
-        at *= 2.0, width *= 2.0, share *= 0.5;
+        const float3 cell = floor(at), t = at - cell, w = t * t * t * (t * (t * 6.0 - 15.0) + 10.0), d = 30.0 * t * t * (t - 1.0) * (t - 1.0);
+        // A corner's number is made of one for each axis, so eight corners need six of those.
+        const uint3 low = uint3(int3(cell)) * uint3(0x9e3779b1u, 0x85ebca77u, 0xc2b2ae3du), high = low + uint3(0x9e3779b1u, 0x85ebca77u, 0xc2b2ae3du);
+        const uint own = start + uint(k) * 0x9e3779b9u;
+        float here = 0.0;
+        float3 slope = 0.0;
+        [ForceUnroll] for (uint c = 0u; c < 8u; ++c) {
+            const bool3 far = bool3((c & 1u) != 0u, (c & 2u) != 0u, (c & 4u) != 0u);
+            uint h = (far.x ? high.x : low.x) ^ (far.y ? high.y : low.y) ^ (far.z ? high.z : low.z) ^ own;
+            h ^= h >> 15u, h *= 0x2c1b3c6du, h ^= h >> 15u;
+            const float3 leans = float3(uint3(h, h >> 10u, h >> 20u) & 1023u) * (2.0 / 1023.0) - 1.0;
+            const float3 side = select(far, w, 1.0 - w), turn = select(far, d, -d);
+            const float rise = dot(leans, t - select(far, float3(1.0), float3(0.0)));
+            here += side.x * side.y * side.z * rise;
+            slope += side.x * side.y * side.z * leans + rise * float3(turn.x * side.y * side.z, side.x * turn.y * side.z, side.x * side.y * turn.z);
+        }
+        o.value += share * seen * here;
+        o.slope += share * often * seen * slope;
+        o.lost += (1.0 - seen * seen) * (kRise * kRise * kSteep);
+        at *= 2.0, width *= 2.0, share *= 0.5, often *= 2.0;
     }
-    return saturate(0.5 + 0.85 * sum);
+    return o;
 }
 
 // sRGB's curve and its inverse, for each part of a colour: carried on above 1, and below 0 the same curve turned over. What
@@ -520,6 +546,39 @@ public struct MaterialPoint {
 
     // The metres that a pixel covers here, along the way it covers most.
     public property float pixel { get { return steps * sqrt(max(dot(positionX, positionX), dot(positionY, positionY))); } }
+
+    // noise() that goes with the surface, `often` times a unit of its own space, or as often as each part of it says along each axis:
+    // at.noise(float3(1.0, 30.0, 30.0)) is the grain of wood along x. What is finer than the pixel fades. Another `number`, or a place
+    // `moved`, is another cloud.
+    public float noise(float3 often, int octaves = 5, float3 moved = 0.0, uint number = 0u) {
+        return saturate(0.5 + rises(number, often * own + moved, finest(often), octaves).value);
+    }
+    internal float finest(float3 often) { return steps * sqrt(max(dot(often * ownX, often * ownX), dot(often * ownY, often * ownY))); }
+
+    // The normal of a surface that such a noise raises and sinks, `high` metres from its lowest to its highest: hammered metal, plaster,
+    // skin. metalRough(...).withNormal(at.uneven(40.0, 0.002)). What is finer than the pixel makes the surface rougher there, so it neither
+    // sparkles nor turns smooth from afar.
+    public SpreadNormal uneven(float3 often, float high, int octaves = 5, float3 moved = 0.0, uint number = 0u) {
+        const Rise r = rises(number, often * own + moved, finest(often), octaves);
+        const float3 slope = high * often * r.slope;
+        SpreadNormal o = raised(Amount(high * r.value, float2(dot(slope, ownX), dot(slope, ownY))));
+        // The surface's own space may be another size than the scene's.
+        const float size = (dot(ownX, ownX) + dot(ownY, ownY)) / max(dot(positionX, positionX) + dot(positionY, positionY), 1e-30);
+        o.spread = (2.0 / 3.0) * high * high * dot(often, often) * r.lost * size;
+        return o;
+    }
+    // The normal where the surface is `height` metres higher, out of its front, than its mesh: the change from pixel to pixel tilts it.
+    // (Mikkelsen, "Bump Mapping Unparametrized Surfaces on the GPU", 2010.)
+    public SpreadNormal raised(Amount height) {
+        const float3 a = cross(positionY, normal), b = cross(normal, positionX);
+        const float size = dot(positionX, a);
+        const float2 up = height.slope * (front ? 1.0 : -1.0) * (size < 0.0 ? -1.0 : 1.0);
+        const float3 turned = abs(size) * normal - up.x * a - up.y * b;
+        SpreadNormal o;
+        o.direction = dot(turned, turned) > 0.0 ? turned : normal;
+        o.spread = 0.0;
+        return o;
+    }
 
     // A picture upright over (u, v) from 0 to 1, v upwards, filtered to what the pixel covers. (`nonuniform`: one dispatch shades
     // surfaces whose textures differ.)

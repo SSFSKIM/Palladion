@@ -54,6 +54,11 @@ struct Told : ISurfaceMaterial {
     static const uint reads = kReadsUv | kAskedOnce;  // another place of a pixel may lie past the fold or the border
     static float3 placed(Params p, float3 q) { return float3(p.turn.x * q.x - p.turn.y * q.y, p.turn.y * q.x + p.turn.x * q.y, q.z) * p.size; }
     static bool near(float3 a, float3 b, float off) { return all(abs(a - b) <= off); }
+    // Whether the normal leans back from where the height rises, as much as it rises from pixel to pixel.
+    static bool leans(MaterialPoint at, SpreadNormal n, float2 rise) {
+        const float3 slope = at.normal - n.direction / dot(n.direction, at.normal);
+        return all(abs(float2(dot(slope, at.positionX), dot(slope, at.positionY)) * (at.front ? 1.0 : -1.0) - rise) < 1e-3);
+    }
     static Material eval(Params p, MaterialPoint at) {
         // `own` is held to its triangle, and a pixel's place in the picture may lie past a small one's edge.
         bool good = near(at.position, placed(p, at.own) + p.at, 2e-4 + length(at.positionX) + length(at.positionY));
@@ -68,6 +73,20 @@ struct Told : ISurfaceMaterial {
         // (Along the card's fold a pixel's surface leans as its two triangles do together.)
         good = good && near(float3(at.uvX * 4.0, 0.0), float3(at.ownX.xy, 0.0), 4e-3 + 0.1 * length(at.ownX));
         good = good && near(float3(at.uvY * 4.0, 0.0), float3(at.ownY.xy, 0.0), 4e-3 + 0.1 * length(at.ownY));
+        const float2 rise = float2(dot(float3(0.3, -0.2, 0.0), at.ownX), dot(float3(0.3, -0.2, 0.0), at.ownY));
+        good = good && leans(at, at.raised(Amount(0.0, rise)), rise);
+        // The noise of the surface's own space, and the normal of what such a noise raises.
+        const float3 often = float3(3.0, 1.5, 3.0), moved = float3(0.2, 0.0, 7.0), q = often * at.own + moved;
+        const float wide = max(length(often * at.ownX), length(often * at.ownY)), e = 0.01;
+        good = good && abs(at.noise(often, 4, moved, 9u) - noise(9u, q, wide, 4)) < 1e-4;
+        float3 up = 0.0;
+        for (int k = 0; k < 3; ++k) {
+            const float3 way = e * float3(int3(k == 0, k == 1, k == 2));
+            up[k] = 0.05 * often[k] * (noise(9u, q + way, wide, 4) - noise(9u, q - way, wide, 4)) / (2.0 * e);
+        }
+        const SpreadNormal n = at.uneven(often, 0.05, 4, moved, 9u);
+        good = good && leans(at, n, float2(dot(up, at.ownX), dot(up, at.ownY)));
+        good = good && n.spread >= 0.0 && at.uneven(200.0, 0.001, 3).spread > at.uneven(200.0, 0.0005, 3).spread;
         return good ? metalRough(p.base, p.metal, p.rough) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
     }
 };
@@ -1609,7 +1628,9 @@ TEST_F(Materials, OneMaterialMayLieAlongFarMoreEdgesThanTheOthers) {
     ASSERT_NO_FATAL_FAILURE(draw(dressed(false), own));
     Ask ask = dressed(true);
     ASSERT_NO_FATAL_FAILURE(draw(ask, worn));
-    expect_alike(own, worn);
+    const auto [most, many] = apart(own.at(0), worn.at(0));  // up to a dozen panes in a pixel, each rounded: a few are two codes apart
+    EXPECT_LE(most, 2);
+    EXPECT_LE(many, 4u);
     ask.dispatch_ns = 300'000;
     ASSERT_NO_FATAL_FAILURE(draw(ask, parts));
     EXPECT_EQ(worn, parts);
