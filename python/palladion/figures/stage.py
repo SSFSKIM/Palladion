@@ -667,7 +667,9 @@ class Figure(Hands, Posable, SpaceHandle):
         free = 0.0 if lies or chain is not None or on is None else HELD_SO if any((hand, (w, 0)) in says for w in ("fingers", "palm")) else 1.0
         leans = {(hand, ("leans", i)): 0.0 for i in range(3)} if hand in c.hands else {}
         says |= leans
-        weight, down = skin.weight(own(tris)), np.linalg.solve(A, (0.0, 0.0, -1.0))
+        (weight, room), down = skin.weight(own(tris)), np.linalg.solve(A, (0.0, 0.0, -1.0))
+        heavy = float(np.clip(.6 * room / long ** 3, .15, 1.5))
+        away = .5 if goal is not None and (goal.at.of is not thing or any(v for k, v in says.items() if k[0] == hand and isinstance(k[1], tuple) and k[1][0] == "by")) else .15  # it is told where
         beside = self._beside(thing, own, there, 3 * long) if there_ is None else None
         name = F.card.side(F.card.body["hand"], shape.side) if chain is None else chain.limb.bones[-1]
         for _ in range(3):  # where it then goes it may be turned a little otherwise, and so has it otherwise
@@ -691,7 +693,7 @@ class Figure(Hands, Posable, SpaceHandle):
             near = np.linalg.norm(at) < 6 * long
             if not near and (takes is None or lies) or lies and on is None:
                 return None  # it doesn't get there
-            got = _gripped_so(self.plain, hand if chain is not None else shape.side, ways, (own(tris) - there) @ turn, at if near else None, near and on is None, elbow, (weight - there) @ turn, T.unit(down[None] @ turn)[0],
+            got = _gripped_so(self.plain, hand if chain is not None else shape.side, ways, (own(tris) - there) @ turn, at if near else None, near and on is None, elbow, (weight - there) @ turn, T.unit(down[None] @ turn)[0], heavy, away,
                               None if beside is None else (beside - there) @ turn, 0.0 if was_free is None else was_free, tuple(sorted((d, v) for d, v in of("drawing").items() if v)) if lies else ())
             if got is None:
                 return None
@@ -1063,7 +1065,7 @@ class Part(Owner):
         return tuple(self.node.read_world(i) for i in (12, 13, 14))
 
 
-def _gripped_so(plain, side: str, ways, tris, at, still: bool, elbow, weight, down, beside, free: float, flat=()):
+def _gripped_so(plain, side: str, ways, tris, at, still: bool, elbow, weight, down, heavy: float, away: float, beside, free: float, flat=()):
     """How a hand has a thing (`grasp.solved`) by its triangles, `weight` and what lies `beside` it in the hand's own frame, about the place that is to be `at` in the hand (None: in its palm).
     `still`: the hand is not on it, and only its fingers go there. `flat`: how much of which drawings a hand is held in that it only lies on. The new place, the fingers' joints and
     the hand's own turn."""
@@ -1086,7 +1088,7 @@ def _gripped_so(plain, side: str, ways, tris, at, still: bool, elbow, weight, do
             start = palm - near[far.argmin()]
         middle = palm - start
         field = lambda t: skin.Field(t - middle, (0.0, 0.0, 0.0), 3.2 * long, seen_from=None if t is tris else -down)  # noqa: E731
-        task = grasp.Task(field(tris), start + middle, weight - middle, down, elbow, None if beside is None or flat else field(beside))
+        task = grasp.Task(field(tris), start + middle, weight - middle, down, elbow, None if beside is None or flat else field(beside), heavy, away)
         if flat:
             return grasp.lies(task, hand, {f: sum(v * grasp.row(d, f, hand) for d, v in flat) for f in hand.bones}) - middle, {}, (0.0,) * 3
         if still:
@@ -1100,7 +1102,7 @@ def _gripped_so(plain, side: str, ways, tris, at, still: bool, elbow, weight, do
         return got[0] - middle @ L, got[1], tuple(np.asarray(got[2], float).tolist())
 
     keys = [None if v is None else hashlib.sha256(np.asarray(v, float).tobytes()).hexdigest() for v in (tris, at, elbow, weight, down, beside)]
-    return _kept("grip", (plain.file.key, side, ways, still, free, flat, *keys), make)
+    return _kept("grip", (plain.file.key, side, ways, still, free, round(heavy, 6), away, flat, *keys), make)
 
 
 class _Ahead:

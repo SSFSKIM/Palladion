@@ -27,9 +27,8 @@ ALONG = ((.55, .8, 1.0), (.25, .5, .75, 1.0))
 PRESSED = .35
 #: How far closed a finger is that is a hook as a thing is hung on it; and how far to a side in the palm a thing is tried that something lies beside.
 HOOKS, ASIDE = (.3, .6), (-.5, -.25, 0.0, .25, .5)
-#: What counts: a place away from where the pose has the thing, by hands' lengths; the forces that hold it; how well skin rubs; the hand's own turn and the bend of its wrist, by
-#: their squares.
-AWAY, EFFORT, RUBS, TURNED, BENT = .5, .22, .7, .55, 1.5
+#: What counts: the forces that hold a thing; how well skin rubs; the hand's own turn and the bend of its wrist, by their squares; and a finger or a thumb that touches nothing.
+EFFORT, RUBS, TURNED, BENT, IDLE = .22, .7, .55, 1.5, (.06, .3)
 #: What a hand holds a thing by, if a pose doesn't say it: its palm or a hook, with all fingers, or the pads of thumb and forefinger.
 WAYS = ("palm", "pinch")
 
@@ -114,11 +113,13 @@ class Task:
     down: np.ndarray  # which way that goes
     elbow: np.ndarray | None = None
     beside: object = None  # the skin of what lies beside it
+    heavy: float = 1.0  # how much it weighs for this hand: 1, as much as is felt
+    away: float = .15  # how much it counts if a hand has it elsewhere than there, by hands' lengths
 
     def leant(self, L) -> "Task":
         """The same for a hand that is another way round."""
         turned = lambda f: None if f is None else f.turned(L)  # noqa: E731
-        return Task(turned(self.field), self.at @ L, self.weight @ L, self.down @ L, None if self.elbow is None else self.elbow @ L, turned(self.beside))
+        return Task(turned(self.field), self.at @ L, self.weight @ L, self.down @ L, None if self.elbow is None else self.elbow @ L, turned(self.beside), self.heavy, self.away)
 
     def arm(self, L) -> np.ndarray | None:
         """Spots of the lower arm next to the hand, for its turns: they are no more in a thing than the hand is."""
@@ -201,7 +202,7 @@ def _pinches(task, hand, Ls, many=2) -> list:
         arm = task.arm(rows.L)
         deep = (_deep(field, rows, rest, .5 * r["index"]) + _deep(task.beside, rows, rest) + 3 * sum(_deep(x, rows, arm, THICK * long) for x in (field, task.beside))) / long
         middle = rows.of_thing(both[:, None])[:, 0]  # what is between them is the thing
-        cost = 2.6 * (1 - faces) + 14 * miss + 10 * inside + 2 * deep + 8 * np.maximum(field(middle), 0.0) / long + AWAY * np.linalg.norm(middle, axis=1) / long + 3 * (far < r["index"] + r["thumb"])
+        cost = 2.6 * (1 - faces) + 14 * miss + 10 * inside + 2 * deep + 8 * np.maximum(field(middle), 0.0) / long + task.away * np.linalg.norm(middle, axis=1) / long + 3 * (far < r["index"] + r["thumb"])
         good = (faces >= .4) & (miss <= .03)
         near = []
         for k in range(len(Ls)):
@@ -229,17 +230,19 @@ def _pinches(task, hand, Ls, many=2) -> list:
         return []
     rows = Rows(np.concatenate([q.at for _, _, q, _ in best]), np.concatenate([q.L for _, _, q, _ in best]))
     index = np.stack([met["index"] for *_, met in best])
-    for n, f in enumerate(f for f in FINGERS[2:] if f in hand.bones):  # the others go with the forefinger, each a little more closed, until they meet it
-        way = np.stack([shared(a, f, hand) for a in index]) * (1.15 + .15 * n) + .06
-        a = closes(task, rows, hand, f, row("open", f, hand), way)[0]
+    for n, f in enumerate(f for f in FINGERS[2:] if f in hand.bones):  # the others meet it too, or go with the forefinger, each a little more closed
+        begin_, way = row("open", f, hand), np.stack([shared(a, f, hand) for a in index]) * (1.15 + .15 * n) + .06
+        with_it = closes(task, rows, hand, f, begin_, way)[0]
+        a, d, _ = closes(task, rows, hand, f, begin_, np.maximum(1.3 * row("pinch", f, hand), way))
+        meets = d[:, -1] < .15 * hand.flesh[f][1]
         for i, (*_, met) in enumerate(best):
-            met[f] = a[i]
+            met[f] = a[i] if meets[i] else with_it[i]
     return [(cost, q, met) for cost, _, q, met in best]
 
 
 def _round(task, rows, hand, begin: dict) -> tuple:
     """Every finger closed on a thing from the angles that they come with: the angles, and how well they and the thumb touch it."""
-    field, touch, angles, whole = task.field, 0.0, {}, Task(task.field, task.at, task.weight, task.down) if task.beside is None else task
+    field, touch, angles = task.field, 0.0, {}
     for f in (f for f in hand.bones if f != "thumb"):
         n, r, a = len(hand.bones[f]), hand.flesh[f][1], np.broadcast_to(begin[f], (len(rows), len(hand.bones[f]))).copy()
         for _ in range(3):  # straight it is in the thing, or in what that lies on: it lies back
@@ -249,7 +252,7 @@ def _round(task, rows, hand, begin: dict) -> tuple:
             if not deep.any():
                 break
             a[deep] -= np.r_[.16, np.full(n - 1, .05)]
-        angles[f], d, _ = closes(whole, rows, hand, f, a, PAST * row("fist", f, hand))
+        angles[f], d, _ = closes(task, rows, hand, f, a, PAST * row("fist", f, hand))
         touch = touch + _touches(hand, f, d)
     if "thumb" in hand.bones:  # it comes from as far over the palm as is best, over what is there and onto the fingers
         n, m, r = len(rows), len(THUMB) if hand.swings else 1, hand.flesh["thumb"][1]
@@ -375,11 +378,24 @@ def effort(task, one, hand, angles: dict) -> float:
                 f = -n + RUBS * way * v
                 F.append(f)
                 M.append(np.cross(x + side * wide[:, None] * u - task.weight, f) / far)
-    A = np.concatenate([np.concatenate(F).T, np.concatenate(M).T, EFFORT * np.tile(dear, 8)[None]])
+    A = np.concatenate([np.concatenate(F).T, np.concatenate(M).T, task.heavy * EFFORT * np.tile(dear, 8)[None]])
     up = -task.down
     side = T.unit(np.cross(up, (1.0, 0, 0) if abs(up[0]) < .8 else (0, 1.0, 0))[None])[0]
     other = np.cross(up, side)
     return float(sum(much * min(nnls(A, np.r_[up + lean, 0, 0, 0, 0])[1], 1.2) for lean, much in ((0 * side, .4), (.35 * side, .15), (-.35 * side, .15), (.35 * other, .15), (-.35 * other, .15))))
+
+
+def _dear(task, one, hand, angles: dict) -> float:
+    """What a way of having a thing costs besides how it was found: its effort, bones that go through a skin, fingers that touch nothing."""
+    joints = {f: places(hand, f, np.asarray(a, float)[None])[0] for f, a in angles.items()}
+    a = np.concatenate([np.zeros((1, 3)), *(j[:-1] for j in joints.values())])
+    b = np.concatenate([(hand.knuckles - hand.wrist)[None] @ hand.frame, *(j[1:] for j in joints.values())])
+    t = one.of_thing(np.concatenate([a, b]))[0]
+    cost = 2.5 * effort(task, one, hand, angles) + 1.5 * float(sum(f.through(t[:len(a)], t[len(a):]).sum() for f in (task.field, task.beside) if f is not None))
+    for f, j in joints.items():
+        far = float((task.field(one.of_thing(np.concatenate(_spots(j[None]), 1)))).min()) - hand.flesh[f][1]
+        cost += IDLE[f == "thumb"] * min(max(far, 0.0) / (.3 * hand.flesh[f][1]), 1.0)
+    return cost
 
 
 def _tried(task, hand, ways, turned, free) -> list:
@@ -398,7 +414,7 @@ def _tried(task, hand, ways, turned, free) -> list:
         angles, touch = _round(task, rows, hand, {f: a + hooks[:, None] * (row("fist", f, hand) - a) for f, a in flat.items()})
         arm = task.arm(rows.L)
         deep = _deep(task.field, rows, hand.inside, -.02 * long) + _deep(task.beside, rows, hand.inside) + sum(_deep(x, rows, arm, THICK * long) for x in (task.field, task.beside))
-        cost = .5 - .12 * touch + 6 * deep / long + AWAY * np.maximum(np.linalg.norm(rows.at - hand.grip("palm", None), axis=1) / long - .3, 0.0)
+        cost = .5 - .12 * touch + 6 * deep / long + task.away * np.maximum(np.linalg.norm(rows.at - hand.grip("palm", None), axis=1) / long - .3, 0.0)
         order, of = np.argsort(cost, kind="stable"), np.abs(rows.L[:, None] - Ls).sum((2, 3)).argmin(1)
         for k in range(len(Ls)):
             mine = order[of[order] == k]
@@ -409,7 +425,7 @@ def _tried(task, hand, ways, turned, free) -> list:
         bend = 0.0 if task.elbow is None else max(float(np.arccos(np.clip(-T.unit((task.elbow @ L)[None])[0, 0], -1, 1))) - .9, 0.0)
         own = TURNED * a[k] ** 2 / max(free, 1e-9) + BENT * bend * bend
         rows = sorted(got[k], key=lambda g: g[0])[:6]
-        out += [min(((cost + 2.5 * effort(task, one, hand, angles) + own, one, angles, turned[k]) for cost, one, angles in rows), key=lambda g: g[0])] if rows else []
+        out += [min(((cost + _dear(task, one, hand, angles) + own, one, angles, turned[k]) for cost, one, angles in rows), key=lambda g: g[0])] if rows else []
     return out
 
 

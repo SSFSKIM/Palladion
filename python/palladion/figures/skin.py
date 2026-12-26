@@ -84,6 +84,7 @@ class Field:
         fine = max(size / 40, 1e-9)
         bits = [(_cut(t, middle, 1.8 * reach, fine), closed) for t, closed in _bodies(tris)]
         bits = [(t, closed) for t, closed in bits if len(t)]
+        self.tris = tris[np.linalg.norm(np.clip(middle, tris.min(1), tris.max(1)) - middle, axis=1) <= reach]
         self.near = np.concatenate([t.mean(1) for t, _ in bits]) if bits else np.zeros((0, 3))
         if not bits:
             return
@@ -128,8 +129,20 @@ class Field:
     def turned(self, R) -> "Field":
         """The same for places that are told in other ways, `p @ R`."""
         out = copy.copy(self)
-        out.near, out.middle, out.ways = self.near @ R, self.middle @ R, R.T @ self.ways
+        out.near, out.middle, out.ways, out.tris = self.near @ R, self.middle @ R, R.T @ self.ways, self.tris @ R
         return out
+
+    def through(self, a, b) -> np.ndarray:
+        """Whether each way straight from a place to another goes through a skin: what is thinner than a finger has no inside to be found in."""
+        t = self.tris
+        u, v, d = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0], (b - a)[:, None]
+        h = np.cross(d, v)
+        flat = (u * h).sum(-1)
+        f = 1 / np.where(np.abs(flat) < 1e-18, np.inf, flat)
+        s = a[:, None] - t[:, 0]
+        q = np.cross(s, u)
+        x, y, z = f * (s * h).sum(-1), f * (d * q).sum(-1), f * (v * q).sum(-1)
+        return ((np.abs(flat) >= 1e-18) & (x >= 0) & (y >= 0) & (x + y <= 1) & (z > 0) & (z < 1)).any(1)
 
     def out(self, places, by: float):
         """The way straight out of it at places, by how far it is a little to each side."""
@@ -137,8 +150,8 @@ class Field:
         return d / np.maximum(np.linalg.norm(d, axis=-1, keepdims=True), 1e-12)
 
 
-def weight(tris) -> np.ndarray:
-    """Where the weight of what has this skin is: of all that its closed bodies hold, or of its sheets, by how large they are."""
+def weight(tris) -> tuple:
+    """Where the weight of what has this skin is: of all that its closed bodies hold, or of its sheets, by how large they are; and how much room they hold."""
     whole, much = np.zeros(3), 0.0
     bodies = _bodies(tris)
     for t, closed in bodies if any(c for _, c in bodies) else [(t, False) for t, _ in bodies]:
@@ -147,7 +160,7 @@ def weight(tris) -> np.ndarray:
         v = ((t[:, 0] - m) * n).sum(1) / 6 if closed else np.linalg.norm(n, axis=1) / 2 * (0.0 if any(c for _, c in bodies) else 1.0)
         at = (t.sum(1) + m) / 4 if closed else t.mean(1)
         whole, much = whole + (v[:, None] * at).sum(0), much + float(v.sum())
-    return whole / much if much > 1e-18 else np.asarray(tris).reshape(-1, 3).mean(0)
+    return whole / much if much > 1e-18 else np.asarray(tris).reshape(-1, 3).mean(0), much if any(c for _, c in bodies) else 0.0
 
 
 def of_box(half) -> np.ndarray:
