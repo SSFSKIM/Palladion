@@ -216,7 +216,7 @@ class Check {
         const auto gives = [&](std::string_view f) { return std::ranges::any_of(values_[s.inside()], [&](std::uint32_t v) { return text(nodes_.Get(v)->kind_as_ShaderValue()->field()) == f; }); };
         if (row >= 0 && nodes_.Get(s.inside())->kind_as_Inside()->shader() == kNoNode && gives("light") &&
             ((!gives("color") && !states(i, S::PropertyId::CutColor)) || (pkg_.baked()->shaders()->Get(std::uint32_t(row))->reads() & kUsesBase)))
-          add(ir::code("NOT_DRAWN_YET"), i, name_of(comp_, i) + " sends light inside, and its cut faces are painted by " + name_of(comp_, s.shader()) + ", which answers for all that shows there: give its inside a colour or a shader of its own");
+          add(ir::code("NOT_DRAWN_YET"), i, name_of(comp_, i) + " sends light inside, and its cut faces are painted by " + name_of(comp_, s.shader()) + ", which answers for all that shows there: give its inside a " + (gives("color") || states(i, S::PropertyId::CutColor) ? "shader" : "colour or a shader") + " of its own");
       }
     }
     if (const auto* m = s.at_rest()) {

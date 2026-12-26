@@ -405,15 +405,19 @@ class ShaderMatter(_Shader):
             raise ValueError(f"{cls}(finest={finest!r}): a length in metres above 0, which holds for the whole film")
         super().__init__(file, type_name, values, fields, key=key, matter=True, clock=True)
         # Whether the colour can be the body's own (ShaderMaterial): not where each Matter of the source is made with one.
-        # A field of that name goes before the engine's word.
-        self.__dict__.update({} if "finest" in self.fields else {"finest": None if finest is None else float(finest)}, _own=_leaves_color([text for _, text in self.node.source], type_name))
+        self.__dict__.update(_finest=None if finest is None else float(finest), _own=_leaves_color([text for _, text in self.node.source], type_name))
 
     _bounces = ShaderMaterial._bounces
+
+    @property
+    def finest(self):
+        """The shortest way on which it changes, in metres, or None; of a type that has a field of that name the field."""
+        return self.value("finest") if "finest" in self.fields else self._finest
 
     def _inside(self):
         """The node by which bodies name it as what they are made of inside, one for all of them."""
         if (node := self.__dict__.get("_named_inside")) is None or node._from is not self:
-            node = self.__dict__["_named_inside"] = Inside(self.node, self.__dict__.get("finest") or 0.0, type_name="Inside")
+            node = self.__dict__["_named_inside"] = Inside(self.node, self._finest or 0.0, type_name="Inside")
             node._from = self
         return node
 
@@ -444,8 +448,12 @@ def _leaves_color(texts, type_name: str) -> bool:
     for t in (_said_by(t, type_name, "IMatter") for t in texts):
         if re.search(r"\bMatter\s*\(\s*\)|\(\s*Matter\s*\)", t):
             return True
-        for name in re.findall(r"\bMatter\s+(\w+)\s*(?:[;,\[]|=\s*\{)", t):  # given its colour a line on
-            if not re.search(rf"\b{name}(?:\s*\[[^\]]*\])?\s*\.\s*color\s*=[^=]", t):
+        for m in re.finditer(r"\bMatter\s+(\w+)\s*(?:[;,\[]|=\s*\{\s*\})", t):
+            # Given its colour further on in the same block, by a statement that nothing passes by.
+            said = re.compile(rf"(?<=[;}}])\s*{m[1]}\s*\.\s*color\s*=[^=]")
+            rest = "; " + t[m.end():].lstrip("; ")
+            if m[0].endswith((",", "[")) or not any(rest.count("{", 0, a.start() + 1) == rest.count("}", 0, a.start() + 1) and "return" not in rest[:a.start()]
+                                                    for a in said.finditer(rest)):
                 return True
     return False
 

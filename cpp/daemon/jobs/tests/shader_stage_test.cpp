@@ -240,8 +240,11 @@ TEST(ShaderStage, WhatABodyIsMadeOfIsTriedInTheBody) {
   const std::string far = refused(formed("sqrt(9.0 - at.place.z)"));
   EXPECT_NE(far.find("the square root of a negative number"), far.npos) << far;
   EXPECT_EQ(far.find("was not known"), far.npos) << far;
-  const std::string unknown = refused(formed("sqrt(at.place)", true));
-  EXPECT_NE(unknown.find("how far the body reaches was not known"), unknown.npos) << unknown;
+  // One that is nowhere is tried at places that are guessed, and what fails there is said and stops nothing.
+  Film nowhere = formed("sqrt(at.place)", true);
+  ir::Diagnostics guessed;
+  EXPECT_TRUE(build(nowhere, guessed)) << said(guessed);
+  EXPECT_NE(said(guessed).find("how far the body reaches was not known"), std::string::npos) << said(guessed);
 
   // Each is tried in the body that its own numbers are for, and no further than that body goes: a ball's corners are none of it.
   const auto kIn = [](const std::string& says) {
@@ -264,6 +267,22 @@ TEST(ShaderStage, WhatABodyIsMadeOfIsTriedInTheBody) {
   Film sheets = two("sqrt(1.0001 * p.reach - at.place)", false), balls = two("sqrt(1.0001 * p.reach * p.reach - dot(at.place, at.place))", true);
   EXPECT_TRUE(build(sheets, none)) << said(none);
   EXPECT_TRUE(build(balls, none)) << said(none);
+  // On the triangles that are drawn, however fine, and not beside them; and at every shape that the film gives it.
+  const auto sheet = [&](const std::string& says, std::uint32_t samples, bool grows) {
+    Film f;
+    et::Package& s = f.s;
+    s.camera();
+    const std::uint32_t of = s.shader(At::Matter, "In", kIn(says));
+    s.shader_value(of, "reach", {1});
+    const auto u = s.b.param(0) * 6.283185307179586;
+    const auto wide = grows ? 1.0 + sin(s.b.time() * 9.42477796076938) * 0.9 : s.b.param(0) * 0.0 + 1.0;
+    s.pkg->composition->nodes[s.surface(0, cos(u) * wide, sin(u) * wide, s.b.param(1), samples)]->kind.AsSurface()->shader = of;
+    f.grade = of;
+    return f;
+  };
+  Film round = sheet("sqrt(dot(at.place.xy, at.place.xy) - 0.999)", 257, false);
+  EXPECT_TRUE(build(round, none)) << said(none);
+  EXPECT_NE(refused(sheet("sqrt(1.5 - length(at.place.xy))", 33, true)).find("the square root of a negative number"), std::string::npos);
   // What several surfaces bound together is deep, though each is flat.
   const auto box = [&](const std::string& says) {
     Film f;

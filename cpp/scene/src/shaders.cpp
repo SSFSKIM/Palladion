@@ -370,7 +370,7 @@ struct Root {
   struct Met {
     std::int64_t frame;
     std::shared_ptr<const ShaderCall> call;
-    std::int64_t last;
+    std::vector<MetCall::From> from;
   };
   std::vector<Met> met;
   std::map<Hash, std::size_t> had;  // in `met`
@@ -447,7 +447,7 @@ class RowValues {
 
   /// `take` with what `call` of the shader is for the first and the last of the rows that show it in `scene`,
   /// and for some between, others for each `turn`.
-  void at(std::uint32_t shader, const ShaderCall& call, const eval::EvaluatedScene& scene, std::uint32_t turn, const std::function<void(std::shared_ptr<const ShaderCall>)>& take) const {
+  void at(std::uint32_t shader, const ShaderCall& call, const eval::EvaluatedScene& scene, std::uint32_t turn, const std::function<void(std::shared_ptr<const ShaderCall>, std::uint32_t copies, std::uint32_t child)>& take) const {
     constexpr std::uint32_t kRows = 8, kLooks = 64;
     for (const Worn& w : worn_.at(shader)) {
       const S::Copies& c = *e_.pkg->composition()->nodes()->Get(w.copies)->kind_as_Copies();
@@ -470,7 +470,7 @@ class RowValues {
           }
         }
         seal(*o);
-        take(std::move(o));
+        take(std::move(o), w.copies, w.child);
         return true;
       };
       if (!rows) continue;
@@ -510,10 +510,33 @@ std::optional<std::vector<MetCall>> shader_calls(const eval::SceneEvaluator& sce
       if (s >= 0) materials.insert(std::uint32_t(s));
   if (plan->effects.empty() && materials.empty()) return out;
   std::map<std::uint32_t, Root> roots;  // by their place in the plan
-  const auto meet = [&](std::int64_t frame, std::uint32_t k, const std::shared_ptr<const ShaderCall>& c) {
+  // What a Matter's node is asked for: the skins that are carved out of it, and what lies inside of the bodies that name it or whose
+  // cut faces go on in it (render/cuts); of a call that a row makes those of the row's child of its Copies.
+  using Bodies = std::vector<MetCall::Body>;
+  std::map<std::array<std::uint32_t, 3>, std::shared_ptr<const Bodies>> asked;
+  const auto bodies = [&](const ShaderCall& c, std::uint32_t node, std::uint32_t copies, std::uint32_t child) -> const std::shared_ptr<const Bodies>& {
+    auto& at = asked[{node, copies, child}];
+    if (at) return at;
+    auto all = std::make_shared<Bodies>();
+    for (std::uint32_t i = 0; c.point == S::ShaderPoint::Matter && i < e.nodes.size(); ++i) {
+      const eval::NodePrep& p = e.nodes[i];
+      if (copies != eval::kNone && (p.copied != std::int32_t(copies) || p.child != child)) continue;
+      const bool skin = p.shader == std::int32_t(node);
+      if (skin) all->push_back({i, false});
+      const bool coloured = p.base.states(std::size_t(S::PropertyId::CutColor)) || p.track[std::size_t(S::PropertyId::CutColor)] >= 0 || p.inside_values[0] != eval::kNone;
+      if (p.matter == std::int32_t(node) || (skin && p.matter < 0 && p.body && !p.cut_by.empty() && (!coloured || c.uses_base))) all->push_back({i, true});
+    }
+    return at = std::move(all);
+  };
+  const auto meet = [&](std::int64_t frame, std::uint32_t k, const std::shared_ptr<const ShaderCall>& c, std::uint32_t copies = eval::kNone, std::uint32_t child = 0) {
     Root& r = roots[k];
-    if (const auto [at, fresh] = r.had.try_emplace(c->hash, r.met.size()); fresh) r.met.push_back({frame, c, frame});
-    else r.met[at->second].last = frame;
+    const auto [at, fresh] = r.had.try_emplace(c->hash, r.met.size());
+    if (fresh) r.met.push_back({frame, c, {}});
+    auto& from = r.met[at->second].from;
+    const auto& of = bodies(*c, plan->shaders[k].node, copies, child);
+    auto to = std::ranges::find(from, of, &MetCall::From::bodies);
+    if (to == from.end()) to = from.insert(to, {of, {}});
+    if (to->frames.empty() || to->frames.back() != frame) to->frames.push_back(frame);
   };
   const ShaderValues values(e, *plan);
   const RowValues by_row(e, *plan);
@@ -540,13 +563,12 @@ std::optional<std::vector<MetCall>> shader_calls(const eval::SceneEvaluator& sce
     }
     if (of_rows.empty() || (n + 1 < frames.size() && n % (frames.size() / kMostWhole + 1))) continue;
     const eval::EvaluatedScene whole = scene.evaluate(scene.step_times(frame, {})[0]);
-    for (const auto& [k, c] : of_rows) by_row.at(plan->shaders[k].node, *c, whole, std::uint32_t(n), [&](const auto& o) { meet(frame, k, o); });
+    for (const auto& [k, c] : of_rows) by_row.at(plan->shaders[k].node, *c, whole, std::uint32_t(n), [&](const auto& o, std::uint32_t copies, std::uint32_t child) { meet(frame, k, o, copies, child); });
   }
   std::map<std::uint32_t, std::size_t> sharing;  // how many are calls of one code
   for (const auto& [k, _] : roots) ++sharing[plan->shaders[k].fixed.shader];
   std::vector<std::vector<Root::Met>> each;
-  std::vector<std::uint32_t> whose;
-  for (const auto& [k, r] : roots) whose.push_back(plan->shaders[k].node), each.push_back(spread(*plan, k, r, std::max<std::size_t>(kMostMoments / sharing[plan->shaders[k].fixed.shader], 3)));
+  for (const auto& [k, r] : roots) each.push_back(spread(*plan, k, r, std::max<std::size_t>(kMostMoments / sharing[plan->shaders[k].fixed.shader], 3)));
   std::map<Hash, std::size_t> had;  // in `out`
   const auto keep = [&](auto&& self, const std::shared_ptr<const ShaderCall>& c) -> MetCall& {
     if (const auto at = had.find(c->hash); at != had.end()) return out[at->second];
@@ -556,8 +578,11 @@ std::optional<std::vector<MetCall>> shader_calls(const eval::SceneEvaluator& sce
     return out.emplace_back(c);
   };
   for (std::size_t n = 0; n < kMostMoments; ++n)  // the first of each, then the second
-    for (std::size_t r = 0; r < each.size(); ++r)
-      if (n < each[r].size()) keep(keep, each[r][n].call).from.push_back({whose[r], {each[r][n].frame, each[r][n].last}});
+    for (const auto& calls : each)
+      if (n < calls.size()) {
+        auto& from = keep(keep, calls[n].call).from;
+        from.insert(from.end(), calls[n].from.begin(), calls[n].from.end());
+      }
   return out;
 }
 

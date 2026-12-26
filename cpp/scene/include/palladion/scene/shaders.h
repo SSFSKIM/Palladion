@@ -23,11 +23,16 @@ namespace palladion::scene {
 inline constexpr std::size_t kMostMoments = 48;  // of one shader; more where more than 16 nodes share its code
 struct MetCall {
   std::shared_ptr<const ShaderCall> call;
-  struct From {
-    std::uint32_t node;                // the Shader node
-    std::array<std::int64_t, 2> when;  // the first and the last of the frames looked at in which it makes that call
+  /// Of a Matter's: what is asked with it, and in which of the frames that were looked at, ascending.
+  struct Body {
+    std::uint32_t node;  // a Surface: its skin, or with `inside` what it bounds, itself or as the first of several
+    bool inside;
   };
-  std::vector<From> from;  // none for one whose texture alone another reads
+  struct From {
+    std::shared_ptr<const std::vector<Body>> bodies;
+    std::vector<std::int64_t> frames;
+  };
+  std::vector<From> from;
 };
 std::optional<std::vector<MetCall>> shader_calls(const eval::SceneEvaluator& scene, ir::Diagnostics& diagnostics);
 

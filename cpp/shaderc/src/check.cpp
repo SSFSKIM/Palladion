@@ -709,6 +709,7 @@ class Check {
 
   void one(const std::vector<std::uint32_t>& words, std::uint32_t reach, std::array<std::uint32_t, 2> p, std::uint32_t colour, const std::string& with) {
     if (out_->steps > most_ || out_->messages.size() >= 8) return;
+    guessed_ = inside() && shader_.moment().places.empty();
     const Outcome o = shader_.at(words, reach, p[0], p[1], colour);
     out_->steps += o.steps;
     ++out_->runs;
@@ -755,6 +756,7 @@ class Check {
   }
 
   void say(const Fault& f, const std::string& where, bool error = true) {
+    error = error && !guessed_;
     // The first example of each; a refusal takes the place of the advice on the same.
     const auto same = std::find_if(out_->messages.begin(), out_->messages.end(), [&](const auto& m) {
       return m->line == (f.at.line ? f.at.line : q_.type_line) && m->text.starts_with(f.what.substr(0, f.what.find_first_of("0123456789")));
@@ -777,6 +779,7 @@ class Check {
   std::uint64_t most_ = kAllSteps;
   Random random_;
   bool place_ = false;
+  bool guessed_ = false;  // asked at a place that no body is known to have: a fault there is one that may never be met
 };
 
 }  // namespace

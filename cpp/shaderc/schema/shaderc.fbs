@@ -64,7 +64,7 @@ table CheckValues {
   samplers:[CheckSampler];  // likewise
   inside:[float];   // of a Matter, by wrapper.h's kInsideFields: the time, and the way and the light that hold for the whole body
   /// Likewise: places in the bodies that it is in then, four numbers each, x, y, z at rest in metres and how far below the skin.
-  /// None: how far they reach is not known.
+  /// None: how far they reach is not known, and a fault met at a place that is guessed is advice.
   places:[float];
 }
 table CheckTexture {

@@ -107,12 +107,19 @@ def test_a_copy_is_named_by_what_is_made_of_it_and_a_field_goes_before_the_engin
     assert said() == .15
     own.finest = .26
     assert said() == .26 and pl.Sphere(inside=own).node.inside.finest == 0
+    both = pl.ShaderMatter(tmp_path / "own.slang", "Own", values={"finest": .15}, finest=.002)
+    assert pl.Sphere(inside=both).node.inside.finest == .002 and both.fields["finest"][0].node.base("value")[0] == .15
 
 
 @pytest.mark.parametrize("body, own", [
     ("Matter m; m.color = p.tint; return m;", False),
     ("Matter m; m.light = p.tint; return m;", True),
     ("Matter m; if (m.color == p.tint) m.light = 1.0; return m;", True),
+    ("Matter m; if (at.depth > 0.0) m.color = p.tint; return m;", True),
+    ("Matter m; if (at.depth > 0.0) { m.color = p.tint; } return m;", True),
+    ("Matter m; if (at.depth > 0.0) return m; m.color = p.tint; return m;", True),
+    ("Matter m; if (at.depth > 0.0) { m.light = 1.0; } m.color = p.tint; return m;", False),
+    ("Matter m = {}; m.light = p.tint; m.color = p.tint; return m;", False),
     ("return Matter(p.tint);", False),
     ("return Matter();", True),
 ])
@@ -121,6 +128,9 @@ def test_whether_the_colour_is_the_bodys_follows_what_the_type_says(tmp_path, bo
                                        f"    static Matter at(Params p, InsidePoint at, uint seed) {{ {body} }}\n}};\n")
     ball = pl.Sphere(color=pl.BLUE, material=pl.ShaderMatter(tmp_path / "it.slang", "It", tint="#ff0000"))
     assert ball.material._own is own
+    if own:
+        ball.set_color(pl.GREEN)
+        assert ball.node.base("base_color") == pytest.approx(srgb_to_linear(pl.color(pl.GREEN)))
 
 
 def test_its_polish_may_follow_a_value_and_its_glow_is_the_bodys():

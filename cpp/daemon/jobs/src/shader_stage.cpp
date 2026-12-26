@@ -341,30 +341,45 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     }
     return box;
   };
-  // Of what bodies are made of: places in those that a call is about, as they are when it is made, each body's in turn.
-  std::map<std::int64_t, eval::EvaluatedScene> moments;
-  std::map<std::tuple<std::uint32_t, bool, std::int64_t>, std::vector<eval::BodyPlace>> bodies;
-  const auto places_of = [&](const scene::MetCall& c) {
-    constexpr std::size_t kPlaces = 40, kMostBodies = 4 * kPlaces, kMostStill = 1 << 20, kMostMoving = 1 << 14;  // triangles: a million take seconds, and one that moves is asked again and again
+  // Of what bodies are made of: places in some of those that a call is about, in some of the frames that make it. A question tries some
+  // forty places in all, so there are as many bodies: of each call a few, spread over its bodies and its frames together.
+  using Probe = std::tuple<std::int64_t, std::uint32_t, bool>;  // the frame, 0 for what is the same in all, the Surface, inside
+  std::map<Probe, std::vector<eval::BodyPlace>> bodies;
+  std::map<std::uint32_t, std::size_t> matters;  // the calls of a Matter's code
+  for (const scene::MetCall& c : *calls)
+    if (c.call->point == S::ShaderPoint::Matter) ++matters[c.call->shader];
+  std::vector<std::vector<Probe>> probes(calls->size());
+  std::map<std::uint32_t, bool> varies;
+  for (std::size_t c = 0, turn = 0; c < calls->size(); ++c) {
+    const scene::MetCall& met = (*calls)[c];
+    if (met.call->point != S::ShaderPoint::Matter) continue;
+    std::size_t all = 0;
+    for (const auto& f : met.from) all += f.bodies->size() * f.frames.size();
+    for (std::size_t want = std::min(std::clamp<std::size_t>(48 / matters[met.call->shader], 3, 12), all), k = 0; k < want; ++k, ++turn) {
+      const double part = double(turn) * 0.6180339887498949;
+      std::size_t at = all <= want ? k : std::min(std::size_t((part - std::floor(part)) * double(all)), all - 1);
+      auto of = met.from.begin();
+      while (at >= of->bodies->size() * of->frames.size()) at -= of->bodies->size() * of->frames.size(), ++of;
+      const auto [node, inside] = (*of->bodies)[at / of->frames.size()];
+      const auto [same, fresh] = varies.try_emplace(node);
+      if (fresh) same->second = eval::body_varies(*scene, node);
+      const Probe probe{same->second ? of->frames[at % of->frames.size()] : 0, node, inside};
+      if (std::ranges::find(probes[c], probe) == probes[c].end()) probes[c].push_back(probe), bodies.try_emplace(probe);
+    }
+  }
+  std::optional<std::pair<std::int64_t, eval::EvaluatedScene>> now;  // one at a time: a scene is large
+  for (auto& [probe, places] : bodies) {
+    const auto [frame, node, inside] = probe;
+    if (!now || now->first != frame) now.reset(), now.emplace(frame, scene->evaluate(scene->grid().frame_start(frame)));
+    places = eval::body_places(*container, *scene, now->second, node, inside, 40, varies[node] ? 1 << 14 : 1 << 20);  // a million triangles take seconds
+  }
+  now.reset();
+  const auto places_of = [&](std::size_t call) {
     std::vector<const std::vector<eval::BodyPlace>*> of;
-    for (const auto& [shader, when] : c.from)
-      for (std::uint32_t node = 0; node < comp.nodes()->size() && of.size() < kMostBodies; ++node)
-        for (const bool inside : {false, true}) {
-          if ((inside ? eval::matter_of(comp, *comp.nodes()->Get(node)) : eval::material_of(*comp.nodes()->Get(node))) != shader) continue;
-          const bool varies = eval::body_varies(*scene, node);
-          for (const std::int64_t frame : when) {
-            const auto [at, fresh] = bodies.try_emplace({node, inside, varies ? frame : 0});
-            if (fresh) {
-              const auto [now, unseen] = moments.try_emplace(varies ? frame : 0);
-              if (unseen) now->second = scene->evaluate(scene->grid().frame_start(now->first));
-              at->second = eval::body_places(*container, *scene, now->second, node, inside, kPlaces, varies ? kMostMoving : kMostStill);
-            }
-            if (!at->second.empty() && std::ranges::find(of, &at->second) == of.end()) of.push_back(&at->second);
-          }
-        }
+    for (const Probe& p : probes[call])
+      if (const auto& places = bodies[p]; !places.empty()) of.push_back(&places);
     std::vector<float> out;
-    const std::size_t each = of.empty() ? 0 : std::max<std::size_t>(kPlaces / of.size(), 1);
-    for (std::size_t k = 0; k < each; ++k)
+    for (std::size_t k = 0; !of.empty() && k < 64 / of.size() + 1; ++k)
       for (const auto* body : of) {
         const eval::BodyPlace& p = (*body)[k % body->size()];
         out.insert(out.end(), {p.at[0], p.at[1], p.at[2], p.depth});
@@ -452,11 +467,11 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     Tables tables;
   };
   std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, S::TexelFormat>, Question> questions;
-  for (const scene::MetCall& met : *calls) {
-    const auto& c = met.call;
+  for (std::size_t n = 0; n < calls->size(); ++n) {
+    const auto& c = (*calls)[n].call;
     auto& [source, whole, tables] = questions[{c->shader, c->width, c->height, c->format}];
     auto q = question(question, *c, tables);
-    if (c->point == S::ShaderPoint::Matter) q->scene[0]->places = places_of(met);
+    if (c->point == S::ShaderPoint::Matter) q->scene[0]->places = places_of(n);
     if (!whole) {
       whole = std::make_shared<W::RequestT>();
       source = std::size_t(source_of(*c) - sources_.begin());
