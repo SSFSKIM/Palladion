@@ -473,15 +473,16 @@ float thrown(uint draw, float width) {
 }
 
 // A mirror shows what it meets as sharp as that is, with no neighbour to share its rays with: so what lights that thing is asked for by
-// as many rays as it takes to be clean, up to this many, and by one where a lobe is wide enough for a pixel to share with those about it.
-static const uint kProbes = 16u;
-uint probesOf(float width) { return uint(1.5 + float(kProbes - 1u) * (1.0 - smoothstep(.01, .04, width))); }
+// as many rays as it takes to be clean, up to this many, and by one where a lobe is wide enough for a pixel to share with those about it
+// or little of it is seen: `first`, what the surface mirrors of it.
+static const uint kProbes = 24u;
+uint probesOf(float width, float first) { return uint(1.5 + float(kProbes - 1u) * (1.0 - smoothstep(.01, .04, width)) * saturate(4.0 * first)); }
 // The `k`th of the numbers that lie evenly for one ray.
 Numbers probe(Numbers u, uint k) {
     Numbers o = { u.i * kProbes + k, u.pair };
     return o;
 }
-// lampOpen by up to `probes` rays: by four where these agree.
+// lampOpen by up to `probes` rays: by eight where these agree.
 float lampOpens(uint probes, Lamp l, uint lamp, uint part, Met m, Scattering s, float matte, inout Numbers u, uint moment) {
     float open = 0.0;
     uint n = 0u;
@@ -489,8 +490,9 @@ float lampOpens(uint probes, Lamp l, uint lamp, uint part, Met m, Scattering s, 
         Numbers one = u;
         if (probes > 1u) one = probe(u, n);
         open += lampOpen(l, lamp, part, m, s, matte, one, moment);
-        if (++n == probes) u = one;
-    } while (n < probes && (n != 4u || open > 0.0 && open < 4.0));
+        if (probes == 1u) u = one;
+    } while (++n < probes && (n != 8u || open > 0.0 && open < 8.0));
+    if (probes != 1u) u.pair += 5u;
     return open / float(n);
 }
 
@@ -527,103 +529,130 @@ float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u) {
 // as the things it meets are polished and what comes by them would be seen, no more than `steps` of them. After the last a lobe
 // finds the sky where that is open, and of a fill what the nearness of things leaves.
 // `width`: the lobe's that the way was taken from.
+struct Stop {  // a thing met, for what it mirrors
+    Met m;
+    Lobe lobe;
+    float3 round;           // so much of what it sends counts
+    float shines, mirrors;  // how much of that is followed by rays; and how often it was asked for, and not the matte part
+    float width;            // the lobe's that what comes next is seen in
+};
 float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint moment, inout Numbers u) {
     const GlintLight c = *(GlintLight*)sky(), seen = *glints();
     float3 light = 0.0, part = h.before;
     const float first = max(share.r, max(share.g, share.b));
-    for (uint step = 1u;; ++step) {
-        const Met m = metAt(h, from, way, h.far * width);
-        Lobe lobe = lobeOf(m.s);
-        shapeLobe(lobe, m.s, lobes());
-        light += part * m.s.emitted * thrown(h.draw, width);
-        Surface shown;
-        int2 p;
-        const bool inView = (table()->has & 4u) != 0u && shownAt(m, shown, p);
-        // What a lamp gives is met on one way of all that the lobe before takes: it is as wide as the two lobes are together, and as
-        // the thing's normal turns over what that lobe covers of it, so that a small bright one is not left to a few rays.
-        Scattering dull = m.s;
-        const float turns = 2.0 * h.far * width * m.bent * g.frame->bent;
-        dull.width = min(sqrt(dull.width * dull.width + g.frame->dulls * width * width + turns * turns), 1.0);
-        Lobe wider = lobeOf(dull);
-        shapeLobe(wider, dull, lobes());
-        // Its lamps: as they arrive in the view; else one of them, drawn by how much it gives, is asked by a ray.
-        const float2 of = u.next();
-        float3 kept = 0.0;
-        float sum = 0.0;
-        uint which = ~0u;
-        const uint2 mine = g.frame->lights != 0u ? lampsThatLight(words() + g.frame->lights, h.draw) : uint2(~0u);
-        const uint count = g.frame->lamps, probes = probesOf(width);
-        const bool sharp = probes > 1u;  // each lamp is asked, and not one of them
-        for (uint k = 0; k <= count; ++k) {
-            uint asked = k;
-            float3 gives;
-            if (k == count) {
-                if (which == ~0u) break;
-                asked = which, gives = kept * sum;
-            } else {
-                if (!hasLamp(mine, k)) continue;
-                const LampLight one = lampLight<kLitLamps>(dull, wider, lamps()[k]);
-                if (one.cosine <= 0.0) continue;
-                const float3 all = one.total();
-                const float weighs = dot(all, float3(1));
-                if (weighs <= 0.0) continue;
-                const uint place = lampPlace(g.frame->casts[k >> 2], k);
-                if (place == 0u || inView) {
-                    light += part * all * (place != 0u && shown.lit ? lampArrives(table()->shares.part[(place - 1u) / 3u], table()->shares.room, place, p, shown) : 1.0);
-                    continue;
+    // What a mirror shows of a duller thing is asked for by several ways, each from that thing on.
+    uint forks = 1u;
+    Stop fork = (Stop)0;
+    Numbers after = u;
+    for (uint n = 0u; n < forks; ++n)
+        for (uint step = 1u;; ++step) {
+            Stop o = fork;
+            if (n == 0u || step != 1u) {
+                const Met m = metAt(h, from, way, h.far * width);
+                Lobe lobe = lobeOf(m.s);
+                shapeLobe(lobe, m.s, lobes());
+                light += part * m.s.emitted * thrown(h.draw, width);
+                Surface shown;
+                int2 p;
+                const bool inView = (table()->has & 4u) != 0u && shownAt(m, shown, p);
+                // What a lamp gives is met on one way of all that the lobe before takes: it is as wide as the two lobes are together, and as
+                // the thing's normal turns over what that lobe covers of it, so that a small bright one is not left to a few rays.
+                Scattering dull = m.s;
+                const float turns = 2.0 * h.far * width * m.bent * g.frame->bent;
+                dull.width = min(sqrt(dull.width * dull.width + g.frame->dulls * width * width + turns * turns), 1.0);
+                Lobe wider = lobeOf(dull);
+                shapeLobe(wider, dull, lobes());
+                // Its lamps: as they arrive in the view; else one of them, drawn by how much it gives, is asked by a ray, or each by several.
+                const float2 of = u.next();
+                float3 kept = 0.0;
+                float sum = 0.0;
+                uint which = ~0u;
+                const uint2 mine = g.frame->lights != 0u ? lampsThatLight(words() + g.frame->lights, h.draw) : uint2(~0u);
+                const uint count = g.frame->lamps, probes = forks > 1u || step > 2u ? 1u : probesOf(width, first);
+                const bool sharp = probes > 1u;
+                for (uint k = 0; k <= count; ++k) {
+                    uint asked = k;
+                    float3 gives;
+                    if (k == count) {
+                        if (which == ~0u) break;
+                        asked = which, gives = kept * sum;
+                    } else {
+                        if (!hasLamp(mine, k)) continue;
+                        const LampLight one = lampLight<kLitLamps>(dull, wider, lamps()[k]);
+                        if (one.cosine <= 0.0) continue;
+                        const float3 all = one.total();
+                        const float weighs = dot(all, float3(1));
+                        if (weighs <= 0.0) continue;
+                        const uint place = lampPlace(g.frame->casts[k >> 2], k);
+                        if (place == 0u || inView) {
+                            light += part * all * (place != 0u && shown.lit ? lampArrives(table()->shares.part[(place - 1u) / 3u], table()->shares.room, place, p, shown) : 1.0);
+                            continue;
+                        }
+                        if (!sharp) {
+                            sum += weighs;
+                            if (frac(of.x + float(k) * .618034) * sum < weighs) which = k, kept = all / weighs;
+                            continue;
+                        }
+                        gives = all;
+                    }
+                    light += part * gives * lampOpens(sharp ? max(probes * 8u / max(count, 8u), 2u) : 1u, lamps()[asked], asked, (lampPlace(g.frame->casts[asked >> 2], asked) - 1u) / 3u, m, dull, dot(wider.matte, float3(1.0 / 3.14159265)), u, moment);
                 }
-                if (!sharp) {
-                    sum += weighs;
-                    if (frac(of.x + float(k) * .618034) * sum < weighs) which = k, kept = all / weighs;
-                    continue;
+                const float3 round = part * (1.0 - m.shut);
+                const float2 a = u.next();
+                const float shines = polished(m.s, lobe);
+                // What is not in the view gets its light from all round by one ray: a matte way or a mirrored one, as the two count.
+                float mirrors = 1.0;
+                if (inView) {
+                    const LitRound at = { table()->roundRest, table()->part, table()->a, table()->b, table()->roundRoom, table()->roundSize, table()->knots };
+                    Round about = roundIn(at, p, shown, false, 0.0);
+                    about.part = leantSky(about.part, shown.normal.z, m.s.normal.z);
+                    if (shines <= 0.0) {
+                        light += round * allRound(sky(), true, glints(), m.s, lobe, about, 0.0);
+                        break;
+                    }
+                    light += round * lobe.matte * evenAt(about, m.s);
+                } else {
+                    const float matte = dot(lobe.matte, float3(1)), glint = dot(lobe.reflected * lobe.bounces, float3(1));
+                    mirrors = sharp || matte <= 1e-4 * glint ? 1.0 : clamp(glint / max(matte + glint, 1e-9), .1, shines > 0.0 ? 1.0 : .9);
+                    const uint ways = sharp ? matte <= 1e-4 * glint ? 0u : (probes + 2u) / 3u : u.next().x >= mirrors ? 1u : 0u;
+                    float3 comes = 0.0;
+                    for (uint i = 0u; i < ways; ++i) {
+                        Numbers one = u;
+                        float2 b = a;
+                        if (sharp) one = probe(u, i), b = one.next();
+                        comes += lightsAbout(m, b, step, moment, one);
+                        if (!sharp) u = one;
+                    }
+                    if (ways != 0u) light += round * lobe.matte * comes / (float(ways) * (sharp ? 1.0 : 1.0 - mirrors));
+                    if (ways != 0u && !sharp) break;
+                    if (sharp) {
+                        u.pair += 8u;
+                        // As many as the thing's own lobe is wide, and as that is of what it sends.
+                        if (step == 1u) forks = 1u + uint(float(probes / 3u) * smoothstep(.005, .03, m.s.width) * saturate(4.0 * glint / max(matte + glint, 1e-9)) + .5);
+                    }
                 }
-                gives = all;
+                o.m = m, o.lobe = lobe, o.round = round, o.shines = shines, o.mirrors = mirrors, o.width = dull.width;
+                if (step == 1u && forks > 1u) o.round /= float(forks), fork = o, after = u;
             }
-            light += part * gives * lampOpens(max(probes * 8u / max(count, 8u), 1u), lamps()[asked], asked, (lampPlace(g.frame->casts[asked >> 2], asked) - 1u) / 3u, m, dull, dot(wider.matte, float3(1.0 / 3.14159265)), u, moment);
-        }
-        const float3 round = part * (1.0 - m.shut);
-        const float2 a = u.next();
-        const float shines = polished(m.s, lobe);
-        // What is not in the view gets its light from all round by one ray: a matte way or a mirrored one, as the two count.
-        float mirrors = 1.0;
-        if (inView) {
-            const LitRound at = { table()->roundRest, table()->part, table()->a, table()->b, table()->roundRoom, table()->roundSize, table()->knots };
-            Round about = roundIn(at, p, shown, false, 0.0);
-            about.part = leantSky(about.part, shown.normal.z, m.s.normal.z);
-            if (shines <= 0.0) return light + round * allRound(sky(), true, glints(), m.s, lobe, about, 0.0);
-            light += round * lobe.matte * evenAt(about, m.s);
-        } else {
-            const float matte = dot(lobe.matte, float3(1)), glint = dot(lobe.reflected * lobe.bounces, float3(1));
-            mirrors = sharp || matte <= 1e-4 * glint ? 1.0 : clamp(glint / max(matte + glint, 1e-9), .1, shines > 0.0 ? 1.0 : .9);
-            const uint ways = sharp ? matte <= 1e-4 * glint ? 0u : (probes + 1u) / 2u : u.next().x >= mirrors ? 1u : 0u;
-            float3 comes = 0.0;
-            for (uint i = 0u; i < ways; ++i) {
-                Numbers one = u;
-                float2 b = a;
-                if (sharp) one = probe(u, i), b = one.next();
-                comes += lightsAbout(m, b, step, moment, one);
-                if (!sharp) u = one;
+            if (step == 1u && forks > 1u) u = probe(after, n);
+            float3 to;
+            float density;
+            if (!wayOf(mirrorsOf(o.m.s, o.m.flat), o.m.s, u.next(), to, share, density)) break;
+            share *= o.lobe.bounces / o.mirrors;
+            const Hit next = hitOf(o.m.from, to, moment, o.m.s.width);
+            const float3 left = o.round * share * next.before;
+            const float on = step < g.frame->steps && next.far < 1e6 ? o.shines * saturate(first * float(forks) * max(left.r, max(left.g, left.b)) / g.frame->least - 1.0) : 0.0;
+            light += o.round * share * (skyAlong(seen, to) * next.through + seen.fill.rgb * lerp(next.fill, next.through, on));
+            if (on < 1.0 && next.far < 1e6) {  // what it meets is lit as things there are, and less the nearer it is
+                float3 unused, comes;
+                sentOn(o.m.s.position, o.m.s.normal, to, unused, comes);
+                light += left * comes * ((1.0 - on) * (1.0 - .75 * (1.0 - next.fill)));
             }
-            if (ways != 0u) light += round * lobe.matte * comes / (float(ways) * (sharp ? 1.0 : 1.0 - mirrors));
-            if (ways != 0u && !sharp) return light;
+            if (on <= 0.0) break;
+            part = left * on;
+            width = o.width, from = o.m.from, way = to, h = next;
         }
-        float3 to;
-        float density;
-        if (!wayOf(mirrorsOf(m.s, m.flat), m.s, u.next(), to, share, density)) return light;
-        share *= lobe.bounces / mirrors;
-        const Hit next = hitOf(m.from, to, moment, m.s.width);
-        const float3 left = round * share * next.before;
-        const float on = step < g.frame->steps && next.far < 1e6 ? shines * saturate(first * max(left.r, max(left.g, left.b)) / g.frame->least - 1.0) : 0.0;
-        light += round * share * (skyAlong(seen, to) * next.through + seen.fill.rgb * lerp(next.fill, next.through, on));
-        if (on < 1.0 && next.far < 1e6) {  // what it meets is lit as things there are, and less the nearer it is
-            float3 unused, from;
-            sentOn(m.s.position, m.s.normal, to, unused, from);
-            light += left * from * ((1.0 - on) * (1.0 - .75 * (1.0 - next.fill)));
-        }
-        if (on <= 0.0) return light;
-        part = left * on;
-        width = dull.width, from = m.from, way = to, h = next;
-    }
+    return light;
 }
 
 // ---- a surface's own ------------------------------------------------------------------------------------------------
