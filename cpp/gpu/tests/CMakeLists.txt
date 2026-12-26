@@ -170,7 +170,7 @@ foreach(_cls apple vulkan)
   add_test(NAME pld_gpu_battery_flow_${_cls} COMMAND pld_gpu_battery_flow)
   set_tests_properties(pld_gpu_battery_flow_${_cls} PROPERTIES
     ENVIRONMENT "PALLADION_GPU_EXECUTOR=trace-${_cls}")
-  # The same with frames in flight in the queue's memory, as a GPU's device has it by its own choice.
+  # The same with frames in flight in the queue's memory.
   add_test(NAME pld_gpu_battery_flow_${_cls}_queue COMMAND pld_gpu_battery_flow)
   set_tests_properties(pld_gpu_battery_flow_${_cls}_queue PROPERTIES
     ENVIRONMENT "PALLADION_GPU_EXECUTOR=trace-${_cls};PALLADION_GPU_QUEUE_MEMORY=1")
