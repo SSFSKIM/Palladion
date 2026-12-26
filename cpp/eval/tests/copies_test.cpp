@@ -110,6 +110,14 @@ TEST(Copies, WhatIsWrongIsRefusedByName) {
     std::function<void(Field&)> change;
     std::string code = "COPIES_INVALID";
   };
+  // A material one of whose fields is the row's.
+  const auto by_row = [](Field& s, std::uint32_t table) {
+    const auto shader = s.shader(S::ShaderPoint::SurfaceMaterial, "Stone", "stone"), v = s.shader_value(shader, "rough", {0});
+    s.pkg->composition->nodes[v]->properties.clear();
+    const E x = s.b.column(s.reads(table, 1)), none = s.b.constant(0);
+    s.base(v, P::ShaderElement, expr({x.id, none.id, none.id, none.id}));
+    return shader;
+  };
   const Case cases[] = {
       {"which is no Table", [](Field& s) { s.of_copies().table = s.copies; }},
       {"which has 2", [](Field& s) { s.of_copies().turn = 7; }},
@@ -125,7 +133,23 @@ TEST(Copies, WhatIsWrongIsRefusedByName) {
        }},
       {"only 3D surfaces and groups of them can be copied yet", [](Field& s) { s.camera(s.copies); }, "NOT_DRAWN_YET"},
       {"is a surface given by a formula below", [](Field& s) { s.surface(s.copies, s.b.param(0), s.b.param(1), s.b.constant(0)); }, "NOT_DRAWN_YET"},
-      {"wears a package's shader below", [](Field& s) { s.pkg->composition->nodes[s.first]->kind.AsSurface()->shader = s.shader(S::ShaderPoint::SurfaceMaterial, "Stone", "stone"); }, "NOT_DRAWN_YET"},
+      {"wears that shader without being a copy", [&](Field& s) {
+         const auto stone = by_row(s, s.table);
+         s.pkg->composition->nodes[s.first]->kind.AsSurface()->shader = stone;
+         s.pkg->composition->nodes[s.mesh(0)]->kind.AsSurface()->shader = stone;
+       }},
+      // Below the Copies, and no surface wears it: nothing reads the value for a copy.
+      {"that each copy has its own of", [](Field& s) {
+         const auto stone = s.shader(S::ShaderPoint::SurfaceMaterial, "Stone", "stone", s.copies), v = s.shader_value(stone, "rough", {0});
+         s.pkg->composition->nodes[v]->properties.clear();
+         const E x = s.b.column(s.reads(s.table, 1)), none = s.b.constant(0);
+         s.base(v, P::ShaderElement, expr({x.id, none.id, none.id, none.id}));
+       }, "NOT_DRAWN_YET"},
+      {"has a value of the row of", [&](Field& s) {
+         const auto other = s.Rows::table(1);
+         s.constants(other, "grey", Kind::Number, 1, {1}), s.constants(other, "greyer", Kind::Number, 1, {1});
+         s.pkg->composition->nodes[s.first]->kind.AsSurface()->shader = by_row(s, other);
+       }},
       {"has a BaseColor of the row of", [](Field& s) {
          const auto other = s.Rows::table(1);
          s.constants(other, "grey", Kind::Number, 1, {1});

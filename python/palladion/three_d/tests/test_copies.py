@@ -281,3 +281,15 @@ def test_a_fill_reads_a_row_that_reads_another_table() -> None:
 def test_a_mesh_may_let_light_through() -> None:
     glass = P.Mesh([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)], opacity=.5)
     assert np.allclose(glass.node.base("opacity"), .5)
+
+
+def test_a_copy_lets_as_much_light_through_as_its_row_says() -> None:
+    rows = P.Rows(place=AT, tint=[P.RED, P.GREEN, P.BLUE], share=[.2, .5, 1])
+    s = P.Scene()
+    s.add(P.Copies(lambda r: P.Sphere(color=r.tint, opacity=r.share), rows))
+    s.wait(1)
+    ball = next(n for n in nodes_of(s) if n.KindType() == fb.NodeKind.Surface)
+    given = {ball.Properties(k).Id(): ball.Properties(k).ValueType() for k in range(ball.PropertiesLength())}
+    assert given[fb.PropertyId.Opacity] == given[fb.PropertyId.BaseColor] == fb.Value.ExprRef
+    with refused("TABLE_INVALID", "opacity=r.share"):
+        P.Rows(place=AT, tint=[P.ManimColor([1, 0, 0, .3])] * 3)

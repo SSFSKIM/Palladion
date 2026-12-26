@@ -932,6 +932,17 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
       held.kinds.push_back(S::ColumnKind::Number), held.widths.push_back(e->outputs()->size());
       if (!work_out(held.formulas.emplace_back(), *e, 0)) return std::nullopt;
     }
+    const S::Surface* worn = nodes->Get(i)->kind_as_Surface();
+    if (!worn) continue;
+    for (const std::uint32_t v : values_of_the_row(*comp, graph, worn->shader()))
+      for (const S::Property* p : *nodes->Get(v)->properties()) {
+        if (p->id() != S::PropertyId::ShaderElement || out.own_.count({v, p->id()})) continue;
+        const S::ExprRef* e = p->value_as_ExprRef();
+        Held& held = out.tables_.at(table);
+        out.own_[{v, p->id()}] = std::uint32_t(held.formulas.size());
+        held.kinds.push_back(S::ColumnKind::Number), held.widths.push_back(e->outputs()->size());
+        if (!work_out(held.formulas.emplace_back(), *e, 0)) return std::nullopt;
+      }
   }
   return out;
 }
@@ -968,6 +979,11 @@ RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint
       const S::ExprRef* e = p.value_as_ExprRef();
       if (own_of_each_copy(nodes[i]->kind_type(), p.id()) && e && e->outputs() && of_the_row(graph, {e->outputs()->data(), e->outputs()->size()})) take(e);
     }
+    const S::Surface* worn = nodes[i]->kind_as_Surface();
+    if (!worn) continue;
+    for (const std::uint32_t v : values_of_the_row(comp, graph, worn->shader()))
+      for (const S::Property* p : *nodes[v]->properties())
+        if (p->id() == S::PropertyId::ShaderElement) take(p->value_as_ExprRef());
   }
   while (!todo.empty()) {
     const auto outputs = todo.back();

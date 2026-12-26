@@ -71,7 +71,7 @@ def _is_color(v) -> bool:
 
 
 _CLEAR = ("has a colour that lets light through, and a row's colour does not say how much yet.",
-          "Give the colours without an opacity, and leave a copy out by `shown`.")
+          "Give the colours without an opacity and that as a column of its own, `opacity=r.share` on the thing, or leave a copy out by `shown`.")
 
 
 def _array(name: str, given) -> tuple[str, np.ndarray]:

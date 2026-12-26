@@ -193,7 +193,7 @@ class Layer(OwnTimeMixin, Owner):
         return [*([clip] if clip is not None else ()), *self._submobjects, *([mask] if mask is not None else ())]
 
     def _boxed(self, member) -> bool:
-        return not any(member is p for p in self._parts())
+        return super()._boxed(member) and not any(member is p for p in self._parts())
 
     def _member_groups(self, member, groups: list) -> list:
         if "_own_time" not in self.__dict__:

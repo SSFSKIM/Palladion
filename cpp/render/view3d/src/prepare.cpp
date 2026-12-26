@@ -3,6 +3,7 @@
 #include "palladion/eval/tables.h"
 #include "palladion/ir/light_colour.h"
 #include "palladion/render/view3d/abi.h"
+#include "palladion/scene/cutting.h"
 #include "palladion/scene/moments.h"
 #include "palladion/scene/stop_colours.h"
 
@@ -421,21 +422,17 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
     if (at == scales.size()) scale_at.push_back(p.record_count), p.record_count += uint32_t(list.size() + 3) / 4, scales.push_back(std::move(list));
     return scale_at[at];
   };
-  std::vector<uint32_t> own;  // of each draw with entries
-  for (const auto& placed : s.runs)
-    for (size_t i = 0; placed.run->images && i < placed.run->draws.size(); ++i)
-      if (const auto& d = placed.run->draws[i]; !d.maps.empty() || says_more(d)) own.push_back(scale_of(d));
-  uint32_t entries = 0;
+  const uint32_t before_images = p.record_count;
   for (size_t r = 0; r < s.runs.size(); ++r)
-    for (uint32_t i = 0; s.runs[r].run->images && i < s.runs[r].run->draws.size(); ++i)
-      if (const auto& d = s.runs[r].run->draws[i]; !d.maps.empty() || says_more(d)) {
-        const uint32_t first = p.record_count * kImagesARecord + entries;
-        p.images.push_back({s.runs[r].first + i, first, own[p.images.size()]});
-        look_at(p, s.runs[r], r, i).meta[0] |= first << kFirstImageFrom;
-        entries += uint32_t(d.maps.size()) + 1 + (d.lines ? 1 : 0);
+    for (uint32_t i = 0; (s.runs[r].run->images || s.runs[r].run->cut) && i < s.runs[r].run->draws.size(); ++i)
+      if (const auto& d = s.runs[r].run->draws[i]; !d.maps.empty() || says_more(d) || !d.cut_by.empty()) {
+        const uint32_t scale = scale_of(d);  // before the draw's own
+        p.images.push_back({s.runs[r].first + i, p.record_count * kImagesARecord, scale});
+        look_at(p, s.runs[r], r, i).meta[0] |= p.record_count << kFirstImageFrom;
+        const uint32_t entries = uint32_t(d.maps.size()) + 1 + (d.lines ? 1 : 0) + (d.cut_by.empty() ? 0 : 1 + uint32_t(d.cut_by.size()));
+        p.record_count += (entries + kImagesARecord - 1) / kImagesARecord;
       }
-  p.record_count += (entries + kImagesARecord - 1) / kImagesARecord;
-  if (entries && p.record_count > (1u << (32 - kFirstImageFrom)) / kImagesARecord) throw std::invalid_argument("view3d: too many images and lines on surfaces");
+  if (p.record_count > before_images && p.record_count > 1u << (32 - kFirstImageFrom)) throw std::invalid_argument("view3d: too many images, lines and cutters on surfaces");
   p.records.resize(size_t(p.steps3d) * p.record_count);
   for (uint32_t k = 0; k < p.steps3d; ++k)
     for (const auto& on : p.images) {
@@ -455,7 +452,23 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
         for (size_t a = 0; a < 2; ++a) l.every[a] = float(count[a] == 1 ? 1 : count[a] ? count[a] - 1 : 0), l.from[a] = count[a] < 2 ? .5f : 0;
         l.from[0] += l.every[0] * lines->part[0], l.every[0] *= lines->part[1] - lines->part[0];
         l.width = float(double(lines->width) / view.frame_size[1] * height);
-        std::memcpy(to + sizeof l, &l, sizeof l);
+        std::memcpy(to += sizeof l, &l, sizeof l);
+      }
+      if (const scene::Draw3& draw = s.draw(on.draw); !draw.cut_by.empty()) {
+        if (draw.cut_by.size() > 4) throw std::invalid_argument("view3d: more than four cutters on a surface");
+        abi::CutterShapes shapes{};
+        auto* const at = to += sizeof shapes;
+        for (size_t c = 0; c < draw.cut_by.size(); ++c) {
+          const scene::Cutter& cutter = s.cutters.at(draw.cut_by[c]);
+          abi::CutterPlace place{{{}, {}, {0, 0, 0, -1}}};
+          if (const auto into = scene::into_cutter(cutter, draw, k)) {
+            shapes.shape[c] = uint32_t(cutter.shape);
+            for (size_t col = 0; col < 4; ++col)
+              for (size_t row = 0; row < 3; ++row) place.rows[row][col] = float((*into)[3 * col + row]);
+          }
+          std::memcpy(to += sizeof place, &place, sizeof place);
+        }
+        std::memcpy(at, &shapes, sizeof shapes);
       }
     }
   for (std::size_t l = 0; l < lists.size(); ++l) {
@@ -772,7 +785,7 @@ static uint32_t flags_of(const scene::Draw3& d) {
                    (d.domain == schema::RadiometricDomain::DisplayReferred ? kFlagDisplay : 0u) | (d.double_sided ? kFlagDoubleSided : 0u);
   if (scene::shows_sky(d)) flags |= kFlagGlass;  // with kFlagDisplay: light of its own, tier1_scene.slang's kOwnLight
   for (const scene::SurfaceMap& m : d.maps) flags |= 1u << kImageKindsFrom << uint32_t(m.kind);
-  return says_more(d) ? flags | kFlagMore : flags;
+  return flags | (says_more(d) ? kFlagMore : 0u) | (d.cut_by.empty() ? 0u : kFlagOpened);
 }
 // Beside a chunk's run.
 static uint32_t chunk_flags(const scene::Draw3& d) { return flags_of(d) | (d.color_by && !d.color_by->scale ? kFlagColoured : 0u); }
@@ -948,14 +961,14 @@ bool DrawList::takes_films(const scene::Scene3& s) {
 DrawList::Part DrawList::part(const scene::Draw3& d) const {
   if (!d.translucent) return Part::Opaque;
   const bool still = d.model.size() == 1 && (d.kind != scene::Draw3::Kind::Kernel || exprnodes::leaf_steps(d.kernel) == 1);
-  const bool film = films_taken && still && d.material.base_color[3] < kFilm && d.domain != schema::RadiometricDomain::DisplayReferred;
+  const bool film = films_taken && still && !d.shader && d.material.base_color[3] < kFilm && d.domain != schema::RadiometricDomain::DisplayReferred;
   if (d.domain != schema::RadiometricDomain::SceneReferred || !(d.material.base_color[3] > 0)) return film ? Part::OtherFilm : Part::Others;
   return d.glass ? film ? Part::GlassFilm : Part::Glass : film ? Part::FadingFilm : Part::Fading;
 }
 
 DrawList::Images DrawList::images(uint32_t draw) const {
   constexpr uint32_t kCut = 1u << kImageKindsFrom << uint32_t(schema::SurfaceMapKind::Cut), kAny = (1u << (kImageKindsFrom + 6)) - (1u << kImageKindsFrom) | kFlagMore;
-  return flags[draw] & kCut ? Images::Holes : flags[draw] & kAny ? Images::Some : Images::None;
+  return flags[draw] & (kCut | kFlagOpened) ? Images::Holes : flags[draw] & kAny ? Images::Some : Images::None;
 }
 
 uint32_t DrawList::rows_of(const scene::Draw3& d) {

@@ -8,6 +8,7 @@ from palladion.core import Copies as CopiesNode
 from palladion.core import Group
 from palladion.expr import call_site
 from palladion.mobject.constant_points import mapped
+from palladion.mobject.cuts import refuse_copied
 from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.owner import Owner
 from palladion.mobject.values import point
@@ -114,6 +115,8 @@ class Copies(Owner):
         if len(things) > 1 and "which" not in names:
             _refuse("COPIES_INVALID", f"Copies: {len(things)} things, and no column says which of them a row is.",
                     "Give the rows which=, whole numbers from 0.")
+        for m in things:
+            refuse_copied(m)
         self.rows = rows
         node = CopiesNode(rows.table, key=key, type_name="Copies", **{name: name for name in _WORDS if name in names})
         super().__init__(node, *(m if m.node is not None else _One(Group(type_name="Thing"), m) for m in things))

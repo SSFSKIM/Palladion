@@ -127,6 +127,16 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       if (!(a->height() >= 0) || !std::isfinite(a->height())) wrong(kDensity, "has a height that is not a finite number of at least 0");
       if (!haze && a->height() != 0) wrong(kDensity, "states a height, which only a Haze has");
       if (haze && !a->covers()) wrong(kDensity, "is a Haze that covers nothing");
+      if (const bool shader = a->kind() == S::DensityKind::Shader; !shader) {
+        if (a->shader() != 0xFFFFFFFFu || a->low() || a->high() || a->detail() != 1) wrong(kDensity, "states a shader, a box or a detail, which only what a shader draws has");
+      } else {
+        if (!a->covers()) wrong(kDensity, "is drawn by a shader and covers nothing: the shader says what it lets through");
+        if (a->core() != S::DensityT().core) wrong(kDensity, "states a core, which what a shader draws does not have");
+        if (a->detail() != 1 && a->detail() != .5 && a->detail() != .25) wrong(kDensity, "has a detail that is not 1, 0.5 or 0.25");
+        const S::Vec3 *lo = a->low(), *hi = a->high();
+        const auto between = [](double x, double y) { return x < y && std::isfinite(x) && std::isfinite(y); };
+        if (!lo != !hi || (lo && !(between(lo->x(), hi->x()) && between(lo->y(), hi->y()) && between(lo->z(), hi->z())))) wrong(kDensity, "has a box that is not from low to high along each axis");
+      }
       return;
     }
     const S::Light* l = n.kind_as_Light();

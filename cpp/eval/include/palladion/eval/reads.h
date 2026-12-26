@@ -449,6 +449,7 @@ inline std::vector<const schema::PaintUse*> paint_uses(const schema::Node& n) {
 }
 /// The Shader node that gives a surface's material (package.fbs Surface.shader); 0xFFFFFFFF for none, and for any other node.
 inline std::uint32_t material_of(const schema::Node& n) {
+  if (const schema::Density* d = n.kind_as_Density()) return d->shader();
   const schema::Surface* s = n.kind_as_Surface();
   return s ? s->shader() : 0xFFFFFFFFu;
 }
