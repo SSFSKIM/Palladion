@@ -194,7 +194,7 @@ void csLists(uint3 id : SV_DispatchThreadID) {
 
 // ---------------------------------------------------------------- where the first view is enough
 // (As a tile that lists one motion mostly is in both: Params' tolerance is of half the shutter, and enoughIn's of all of it.)
-struct Met { float2 low, high; float most; bool out; };
+struct Met { float2 low, high; float most; bool out, changing; };
 // How far a surface with the motion `v` of a view, at `time` as Params has it, goes from there: the tiles that show it at some
 // time are visited, those within `more` px as well. With more than none of them no read along the way meets another tile:
 // between two of the places at which this looks the way may cross a corner of one.
@@ -226,6 +226,7 @@ struct Meeting : IVisit {
     }
     [mutating] void at(uint2 tile) {
         const List own = forNeed.own[layer * 2u * countOf(forNeed.p) + tile.y * forNeed.p->tiles.x + tile.x];
+        met.changing = met.changing || (own.n & kChanging) != 0u;
         for (uint m = 0; m < min(own.n & 0xffu, kMost); ++m) with(own.v[m]);
     }
     [mutating] void beyond() { met.out = true; }
@@ -271,7 +272,7 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
     const uint layers = (forNeed.kinds[tile] & kSees) != 0u ? 2u : 1u;
     const float3 time = forNeed.p->time[0].xyz;
     Meeting meet;
-    meet.met = {float2(1e30), float2(-1e30), 0.0, false};
+    meet.met = {float2(1e30), float2(-1e30), 0.0, false, false};
     for (uint layer = 0; layer < layers; ++layer) {
         meet.layer = layer;
         const List all = forNeed.lists[slotOf(forNeed.p, 0, layer, 1, tile)];
@@ -281,7 +282,7 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
         }
     }
     const float whole = 1.0 / (time.z - time.y);  // a view's motions are over its own part of the shutter
-    const uint enough = enoughIn(whole * meet.met.most, whole * distance(meet.met.low, meet.met.high), meet.met.out);
+    const uint enough = enoughIn(whole * meet.met.most, whole * distance(meet.met.low, meet.met.high), meet.met.out, meet.met.changing);
     if (enough != 0u) {
         InterlockedOr(forNeed.kinds[tile], enough);
         if (enough == kHeld || layers < 2u || forNeed.finished == nullptr) return;
