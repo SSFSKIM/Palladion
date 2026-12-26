@@ -1798,7 +1798,7 @@ class _Working:
         part into an object drawn as one (`timeline.seats`), and what one thing goes along with (`timeline.carried`)."""
         if (got := self._first.get(id(node))) is None:
             got = math.inf
-            if (seat := getattr(node, SEAT, None)) is not None and seat.path():
+            if (seat := getattr(node, SEAT, None)) is not None and seat.path(self.compiler):
                 got = _frames(self.compiler, seat.item, f"what brings {_node_text(node)} in")[0]
             if (time := getattr(node, CARRIER, None)) is not None:
                 got = 0 if time.since is None else _frames(self.compiler, time.since, "an `attach_to`")[0]

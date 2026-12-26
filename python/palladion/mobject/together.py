@@ -10,6 +10,7 @@ numbers, or what follows something outside the group (`standing`)."""
 
 from __future__ import annotations
 
+import itertools
 from functools import partial
 from types import SimpleNamespace
 
@@ -20,6 +21,17 @@ from palladion.core import PLACING
 
 from .frame import Turned, _is, add, along_axes, is_live, less, mul
 from .values import fold, is_expr, pack
+
+
+_SAID = itertools.count(1)
+
+
+def follows(h, members) -> None:
+    """Notes on each of `members`, what draws `h`, that a value places it from here on: 0 where that was said of the member
+    itself, else a number that `h`, a group, has too (`timeline.led`)."""
+    said = next(_SAID) if h.node is None else 0
+    for x in {id(x): x for x in (*members, *([h] if said else ()))}.values():
+        vars(x)["_follows"] = (*vars(x).get("_follows", ()), said)
 
 
 def _away(same=()) -> SimpleNamespace:

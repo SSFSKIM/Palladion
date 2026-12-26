@@ -1361,6 +1361,10 @@ class Compiler(PresenceMixin):
                 "Play the writers in a Sequential")
         return modes.pop()
 
+    def changed(self, node: Node, prop: str) -> bool:
+        """Whether a play changes `node`'s `prop`, in a clip or in what a line gave it to go by (`Maps`)."""
+        return bool(node.clips(prop)) or (id(node), prop) in self.bound
+
     @staticmethod
     def _one_step(node: Node, prop: str, writers: tuple) -> None:
         raise NotImplementedError(

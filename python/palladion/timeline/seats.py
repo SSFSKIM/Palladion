@@ -20,7 +20,7 @@ from palladion import expr as X
 from palladion.core import Group, Node, Tracker
 from palladion.core.properties import PLACING, linear_part
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.mobject.frame import matrix_quaternion
+from palladion.mobject.frame import is_live, matrix_quaternion
 from palladion.mobject.membership import CARRIER, SEAT, _is_root, register_owner
 from palladion.mobject.values import fold, is_expr
 
@@ -38,9 +38,9 @@ class Seat:
     node: Node
     of: object  # what comes
 
-    def path(self) -> list[Node]:
+    def path(self, compiler) -> list[Node]:
         """Those of them that stand, or are moved, anywhere but where the scene does."""
-        return [n for n in self.above() if hasattr(n, CARRIER) or any(n.clips(p) or p in n.stated_properties() for p in PLACING)]
+        return [n for n in self.above() if hasattr(n, CARRIER) or any(compiler.changed(n, p) or p in n.stated_properties() for p in PLACING)]
 
     def above(self) -> list[Node]:
         """The owner's node, and those that hold it, the scene's root left out."""
@@ -82,13 +82,9 @@ class Seats:
     def _owner(self, h):
         """What draws `h`, a part of it, in its own coordinates; None where nothing does, or a layout, whose items stand
         in slots."""
-        holds = {id(p): p for n in _tops(h) for p in [n.parent]}
-        if len(holds) != 1 or (p := next(iter(holds.values()))) is None:
-            return None
-        if (seat := getattr(p, SEAT, None)) is not None:
-            return seat.owner
-        owner = getattr(p, "_palladion_owner", None)
-        return None if owner is None or getattr(owner, "LAYS_OUT", False) else owner
+        its = [s.owner if (s := getattr(p, SEAT, None)) is not None else getattr(p, "_palladion_owner", None)
+               for p in {id(n.parent): n.parent for n in _tops(h)}.values()]
+        return its[0] if its and its[0] is not None and all(x is its[0] for x in its) and not getattr(its[0], "LAYS_OUT", False) else None
 
     def _take(self, owner, item, source, target, before=None) -> None:
         """`target` comes in the place of `source`, or (None) joins `owner` before its part `before` (None: last)."""
@@ -167,8 +163,9 @@ class Seats:
         """Puts each seat where it takes back what holds it, as that is when the seat is taken: in numbers where those are
         known, else read as the film plays. What another change does to it at that very moment comes after."""
         for seat in self.all:
-            if not (path := seat.path()):
+            if not (path := seat.path(self.compiler)):
                 continue
+            self._refuse_follower(seat, path)
             own = [_known(self.compiler, n, seat.item) for n in path]
             if any(v["scale"] is not None and 0.0 in v["scale"] for v in own):
                 raise SeatRefused("MANIM_FORM_UNSUPPORTED",
@@ -184,6 +181,21 @@ class Seats:
                 self._state(seat, *self._by_script(seat))
             else:
                 self._read(seat, path)
+
+    def _refuse_follower(self, seat: Seat, path: list[Node]) -> None:
+        """What follows something itself says where it is in the scene, and in something that is moved later it would be moved
+        by that besides."""
+        c = self.compiler
+        said = c.bindings.of
+        follows = next((n for n in seat.node.children for prop in PLACING if is_live(*_components(n.base(prop))) or any(
+            live for _, live in said.get((id(n), prop), (n, ()))[1])), None)
+        if follows is not None and any(hasattr(n, CARRIER) or is_live(*_components(n.base(prop))) or any(
+                not c.lens.over(leaf, seat.item) for leaf, *_ in c.written.get((id(n), prop), ())) for n in path for prop in PLACING):
+            raise SeatRefused(
+                "MANIM_FORM_UNSUPPORTED",
+                f"{_said(seat.item)} puts {which(seat.of)} into {which(seat.owner)}, and it follows something itself while the whole "
+                "is moved, turned or sized: it would go by both. Have only one of the two follow, or replace a part by something that "
+                "stands by itself in the whole", *seat.item.site[:2])
 
     @staticmethod
     def _by_script(seat: Seat) -> tuple:
@@ -223,7 +235,7 @@ class Seats:
     def _read(self, seat: Seat, path: list[Node]) -> None:
         for n in path:
             q = [fold(c) for c in n.base("rotation")]
-            if n.clips("rotation") or not all(isinstance(c, (int, float)) and abs(c) <= 1e-12 for c in q[:2]):
+            if self.compiler.changed(n, "rotation") or not all(isinstance(c, (int, float)) and abs(c) <= 1e-12 for c in q[:2]):
                 raise SeatRefused(
                     "MANIM_FORM_UNSUPPORTED",
                     f"{_said(seat.item)} puts {which(seat.of)} into {which(seat.owner)}, which is turned out of the plane of "

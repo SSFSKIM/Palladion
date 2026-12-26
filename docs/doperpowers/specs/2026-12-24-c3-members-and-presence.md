@@ -64,7 +64,11 @@ A table in `presence.py` says when each node comes and goes, made once the timel
 
 - What reads the box or the place of `a`, or of a group it is in, goes over to what stands for it. `b` starts as `a`'s outline in `a`'s place, so nothing jumps. If the follower is `b` itself (`result.always.next_to(formula)`, `R(formula, result)`), it goes on reading `a`'s place, as today. `b.always.next_to(g)` with `a` in `g` is refused by name.
 - What reads a part, a coordinate or a point of `a` (`ax.c2p(...)`, `R(ax, ax2)`) goes on reading `a`, and warns if it is still on the screen afterwards.
-- A group that follows something itself takes with it what comes in.
+- A group, or a layout, that follows something itself (`label.always.next_to(dot)`) takes with it what comes in the place of a member; a layer also what joins it.
+  - `always` said of a group is said of the members it has at that line, before the first play and after. So what `label.add(y)` brings later stands by itself (say it again after the `add`, or have a `P.Layer` follow), and so does what replaces the whole group.
+  - What is said of a member by itself goes to no other: after `a.always.next_to(x)`, `R(a, b)`, `b` stands where it was put.
+  - *As built* (`timeline/led.py`): the new one goes along, by the nodes of `attach_to`, with a node that draws nothing and stands as the follow alone has the old one. A line reads its place until something moves what the group follows, and is refused after that.
+  - *Refused by name:* the old one follows something by itself too, or the new one does in part; the group turns or is sized by a value and a play then moves it (in a layer that works); what follows something itself, brought into a layer that is moved later.
 - **`cup.attach_to(hand)`** is a relation with a beginning and an end (`detach()`, which leaves the cup as it is then). It goes along with the hand's place, turn, size, lean and depth; what is done to the cup meanwhile is done in the hand. Neither touches the order or a group. An action that reaches the hand and the cup reaches the cup only through the hand; one that puts each in a place of its own (`arrange`, `Swap`) is refused.
 
 ### `attach_to`, as it is built

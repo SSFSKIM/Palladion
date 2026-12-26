@@ -34,6 +34,7 @@ class Follows(ManimAnimation):
     def __init__(self, mobject, sets, now, pairs, method: str):
         super().__init__(mobject, run_time=0.0, suspend_mobject_updating=False)
         self._sets, self.target_mobject, self._comes_out_as, self._method = sets, now, pairs, method
+        self._notes: dict = {}  # id of a node -> what `mobject.together.follows` noted of what it draws
 
     _unplaced = ()  # the axes on which it goes by where it stands, which the script does not know
 
@@ -42,12 +43,11 @@ class Follows(ManimAnimation):
         redrawn = {}
         for h, node, prop, value, had in self._sets:
             if prop in PLACING and compiler.shapes.changed(node, self):
+                self._say(compiler, compiler.carriers.leads(node, self), prop, value)
                 redrawn.setdefault(id(node), (node, dict(had), had))[1][prop] = value
                 continue
             letters = [g.node for g in vars(h).get("_glyphs") or ()] if node is h.node and prop in _PAINT else ()
-            for n in letters or (node,):
-                self._sets_of.append((n, prop, _from(value)))
-                compiler.bindings.say(self, n, prop, [v.by if isinstance(v, From) else v for v in value])
+            self._say(compiler, letters or (node, *(compiler.carriers.leads(node, self) if prop in PLACING else ())), prop, value)
         for node, value, had in redrawn.values():
             goes = self._carried(compiler, node, value, had)
             whole = [v for p in LINEAR for v in value[p]]
@@ -55,6 +55,11 @@ class Follows(ManimAnimation):
                 self._sets_of.append((node, prop, fn))
                 by = whole if len(goes) == len(PLACING) and prop in LINEAR else value[prop]  # each part reads the whole map
                 compiler.bindings.say(self, node, prop, [v.by if isinstance(v, From) else v for v in by])
+
+    def _say(self, compiler, nodes, prop: str, value) -> None:
+        for n in nodes:
+            self._sets_of.append((n, prop, _from(value)))
+            compiler.bindings.say(self, n, prop, [v.by if isinstance(v, From) else v for v in value])
 
     def _carried(self, compiler, node, value: dict, had: dict) -> dict:
         """What `node`, which draws another shape than it was made with, goes by where the copy that was edited, made of

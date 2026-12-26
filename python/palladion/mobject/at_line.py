@@ -653,6 +653,12 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     name = f"{'always.' if always else ''}{name}"
     item = Follows(h, sets, now, list(zip(families[0], families[2])), name)
     item._unknown, item._unplaced = unknown, kept
+    for real, a, b in zip(*families, strict=True):
+        if notes := vars(b).get("_follows", ())[len(vars(a).get("_follows", ())):]:
+            if real.node is None:
+                vars(real)["_follows"] = (*vars(real).get("_follows", ()), *notes)
+            else:
+                item._notes[id(real.node)] = notes
     item = _found(item, h, name, (), {}, of=("look" if prop in _PAINT or isinstance(n, LightPart) else "place" for _, n, prop, *_ in sets))
     return item if joins is None else Regrouped(item if sets else None, h, joins, _named(now, names, of, joins))
 

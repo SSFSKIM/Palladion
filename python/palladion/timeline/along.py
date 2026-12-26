@@ -10,6 +10,7 @@ import numpy as np
 from palladion.animation.attach import FIRST, from_the_start
 from palladion.mobject.membership import reachable
 
+from . import led
 from .animation import TRANSFORM
 from .lens import _operands
 from .members import each, swaps
@@ -30,7 +31,9 @@ class _Held:
 class Along:
     def __init__(self, state):
         self.state, self.all, self.begun = state, [], set()
-        self.came: list[tuple] = []  # `(what came into an object drawn as one, that)`
+        self.came: list[tuple] = []  # `(what came into an object drawn as one, that, None)`, or into a group: the member it goes
+        # along as, and what says where the group stands
+        self._lines = led.Lines()
         self.goes: list[tuple] = []  # `(what goes along, with what)` at some time of the play at hand
         self.fresh: set = set()  # the ids of what came in that play in the place of what goes along, as another did for what it goes with
 
@@ -79,52 +82,57 @@ class Along:
                         its = [x for x in h.its if id(x) in ids]
                         h.turn = leaf, self._middle(its), its
         for leaf in unit:
+            self._lines.take(leaf.item)
             if (got := vars(leaf.item).get("_attach")) is not None:
                 self._go(*got)
-            elif self.all and swaps(leaf.item):
+            elif swaps(leaf.item):
                 for moment, change in [(m, c) for m in state.facts.members.moments for c in m.changes if c.went and c.item is leaf.item]:
-                    self._replaced(leaf, moment, change)
+                    if self.all:
+                        self._replaced(leaf, moment, change)
+                    self._joins(change, leaf.item)
             for source, target in swaps(leaf.item):
                 self._comes_in(state.facts.drawn_in(source), target, leaf.item)
 
-    def _comes_in(self, whole, target, item) -> None:
+    def _comes_in(self, whole, target, item, goes_by: list | None = None) -> None:
         if whole is not None:
-            self.came.append((target, whole))
+            self.came.append((target, whole, goes_by))
             self._goes_with([], item)
+
+    def _joins(self, change, item) -> None:
+        """What takes the place of a member of a group that follows something goes along as that does (`timeline.led`)."""
+        went = {id(x): x for s, _ in change.went for x in reachable([s])}
+        for target, its in led.comers(change, went):
+            for x in its:
+                by = next(((h, exprs) for what, h, exprs in self.came if exprs and any(x is m for m in reachable([what]))), None)
+                if by is None and (got := led.lead(x, went, self._lines)) is not None:
+                    by = x, self._lines.exprs(got.source)
+                if by is not None and not any(self._lines.ways(t.node) for t in reachable([target]) if t.node is not None):
+                    self._comes_in(by[0], target, item, by[1])
 
     def _goes_with(self, unit: list, item) -> None:
         """What came into an object drawn as one goes with that, to a place not known here where that follows something that
         `unit`, or time, moves."""
-        moved = {id(x.node) for leaf in unit for h in self.state._may_touch(leaf) for x in reachable([h]) if x.node is not None}
-        for what, whole in self.came:
-            if self._led(whole, moved):
-                self.state.mark_unknown(what, item, f"moves what {whole!r} follows, in which it is since it came")
+        its = {id(x): x for leaf in unit for h in self.state._may_touch(leaf) for x in reachable([h])}
+        its |= {id(x): x for i in [self.writes(set(its))] for what, _ in self.goes for x in reachable(what) if id(x) in i}
+        moved = {id(x.node) for x in its.values() if x.node is not None}
+        for what, whole, goes_by in self.came:
+            if self._led(whole if goes_by is None else goes_by, moved):
+                self.state.mark_unknown(what, item, f"moves what {whole!r} follows, in which it is since it came" if goes_by is None
+                                        else f"moves what the group of {whole!r} follows, in whose place it is")
 
-    def _led(self, whole, moved: set) -> bool:
-        """Whether `whole`, or what holds it, stands by one of the nodes `moved`, by their ids, by time, or by
-        one that an updater may move."""
-        from palladion import expr as X
+    def _led(self, by, moved: set) -> bool:
+        """Whether `by`, an object or expressions, or what holds it, stands by one of the nodes `moved`, by their ids, by time, or
+        by one that an updater may move."""
         from palladion.core.properties import PLACING
         from palladion.mobject.values import is_expr
 
-        from .presence import _above, _read_targets, _stated_exprs, _subtree
+        from .presence import _above
 
-        def runs(e):
-            nonlocal by_time
-            by_time = by_time or e.op == X.Op.Time
-
-        by_time, seen = False, set()
-        exprs = [v for n in _above(self.state.state(whole).node) if hasattr(n, "translation") for prop in PLACING
-                 for v in _components(n.base(prop)) if is_expr(v)]
-        while exprs:
-            X.replace_leaves(tuple(exprs), runs)
-            its = {id(n): n for r in _read_targets(exprs) if not r.captured for n in (*_above(r.node), *_subtree(r.node))
-                   if id(n) not in seen}
-            if by_time or not moved.isdisjoint(its) or its and (self.state.updated or self.state._updater_seen):
-                return True
-            seen |= its.keys()
-            exprs = [e for n in its.values() for e in _stated_exprs(n)]
-        return False
+        exprs = by if isinstance(by, list) else [
+            v for n in _above(self.state.state(by).node) if hasattr(n, "translation") for prop in PLACING
+            for v in _components(n.base(prop)) if is_expr(v)]
+        its, by_time = led.reads(exprs)
+        return by_time or not moved.isdisjoint(its) or bool(its) and bool(self.state.updated or self.state._updater_seen)
 
     def after(self, unit: list) -> None:
         """Has what goes along with something that `unit` moved stand where that took it."""

@@ -301,3 +301,18 @@ def test_written_before_the_first_play_it_holds_from_the_start(then, stage) -> N
     then(hand)  # by which the cup would have gone along
     with pytest.raises(AttachRefused, match="Write that line once both stand in their places"):
         s.wait(.1)
+
+
+def test_the_hand_follows_something_from_a_line(stage, pld_ir, tmp_path) -> None:
+    """What a line gives something to go by is no clip of it, and it moves all the same."""
+    s, hand, cup = stage
+    dot = triangle("dot", 2, 0)
+    s.add(dot)
+    s.wait(.1)
+    hand.always.move_to(dot)
+    s.wait(.1)
+    cup.attach_to(hand)
+    s.play(dot.animate.shift(UP), run_time=.1)
+    s.wait(.1)
+    its, = middles(pld_ir, s, tmp_path, "cup")
+    assert np.allclose(its[-1] - its[0], (0, 1))
