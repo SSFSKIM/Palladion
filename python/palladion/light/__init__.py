@@ -64,6 +64,8 @@ HOLLOW = .4
 #: said to be, and how blurred by the way there, a Gaussian's width as a share of that height; and how far that goes at the most, and is
 #: seen, in such heights.
 LAYER_LIES, LAYER_BLUR, LAYER_FAR, LAYER_REACH = .4, .12, 1.5, 5.0
+#: A sheet of paper lies as high over what is under it as it is thick, or as this share of how large it is.
+SHEET_LIES = .04
 # Of an image of marks: as many pixels as the brush's size is long, but no more than a frame of 4K shows of it, and some even so.
 _PIXELS, _HAIRS, _LINES, _LEAST = 1400, 1024, 2160, 16
 # A level form is a ball so large, in the drawing's lengths, that is squashed to this height: over ten of them it is level to a millionth.
@@ -548,6 +550,7 @@ class Body:
         self.owns: dict = {}
         self.ups: dict = {}
         self.images: dict = {}
+        self.fits: dict = {}
         self.cast: dict = {}  # `limbs` by the order of painting
         self.turned: dict = {}
 
@@ -620,6 +623,13 @@ class Body:
             self.owns[k] = own, *_numbers(z)
         return self.owns[k]
 
+    def filled_by(self, k: int) -> bool:
+        """Whether the capsules that stand for the k-th shape where it throws a shadow fill it, or a fern, a railing, a wheel is as flat as paper."""
+        if k not in self.fits:
+            grid, inside, _ = self.up(k)
+            self.fits[k] = F.unlike(grid, inside, F.limbs(grid, inside)) <= F.UNLIKE
+        return self.fits[k]
+
     def sunk(self, k: int, j: int, depth: float) -> tuple:
         """The k-th shape's heights in a hollow that the j-th is, `depth` deep: the floor's, and for another than that one its own swell on it."""
         if (key := (k, j, depth)) not in self.owns:
@@ -669,7 +679,8 @@ class Body:
             if filled and lines:
                 inside = self.grid.inside(lines, evenodd)
                 lies = ids.count(of) == 1 and (below & inside).sum() >= .97 * inside.sum()
-                if (named or named is None and not lies) and (thick := _thickest(stands := _stands(*self.up(k)))) >= F.NONE * self.whole.max():
+                thick = _thickest(stands := _stands(*self.up(k)))
+                if (named or named is None and not lies) and (thick >= F.NONE * self.whole.max() or named and not self.filled_by(k)):
                     floor = F.held(self.grid, top, thick)
                     out[k] = [[(a, b, F.DEPTH * max(float(self.grid.seen(floor, np.array(a), np.array(b))), 0), *up) for a, b, _, *up in way] for way in stands]
             if filled and lines:
@@ -1175,7 +1186,7 @@ def _cast(core, nodes: list) -> None:
             if others or flats or ridges:
                 paint = node.fill_paint.node
                 reach = max([SHADOW_REACH * t.thick / body.scale for t in others] + [LAYER_REACH * c.height for c in flats] + [c.reach for c in ridges]) * size
-                paint.casters = (*(t.caster(lies=not isinstance(on.form, Flat) and (body.thing is not None or t.of[0] != id(body))) for t in others), *flats, *(c.caster for c in ridges))
+                paint.casters = (*(by for t in others if (by := t.caster(lies=not isinstance(on.form, Flat) and (body.thing is not None or t.of[0] != id(body)))) is not None), *flats, *(c.caster for c in ridges))
                 paint.shadow = reach, reach * SHADOW_SOFT, reach * SHADOW_LIFT, SHADOW_SPREAD
                 if on.form is None and any(c.lies and c.picture is None for c in paint.casters):
                     node.add(ground := _swelled(body.ground, inner))
@@ -1186,7 +1197,11 @@ def _cast(core, nodes: list) -> None:
                 for light in (c for c in paint.children if isinstance(c, FormLight) and id(c.lamp) in near):
                     light.shadowed = on.said.shadow.value
             ways = [] if not body.drawn or on.form is not None and not on.form._throws else body.limbs(tuple(order[id(body)]))[k] if body.thing is None else body.limb if stands[body][1] is node else []
-            if (thick := _thickest(ways) * body.scale) > (0 if body.thing is None else least):
+            if ways and body.thing is None and not body.filled_by(k):
+                high = max(_thickest(ways), SHEET_LIES * max(np.ptp(np.vstack(body.lines[k]), 0)))
+                thrown.append(_Thrown(of, functools.partial(_sheet, node, high * size, made.setdefault((id(body), id(node), "sheet"), {})), high * LAYER_REACH / SHADOW_REACH * body.scale,
+                                      goes, box, high * LAYER_REACH / SHADOW_REACH * _size_of(m), body.turns))
+            elif (thick := _thickest(ways) * body.scale) > (0 if body.thing is None else least):
                 all_of = body.lines[k] if body.thing is None else [line for lines, _ in body.outlines for line in lines]
                 thrown.append(_Thrown(of, functools.partial(_caster, core, node, on, ways, made.setdefault((id(body), id(node)), {})), thick,
                                       goes, _box(all_of, m), _thickest(ways) * _size_of(m), body.turns))
@@ -1205,7 +1220,7 @@ def _let_through(core, nodes: list) -> None:
             casters += screens[id(lamp)]
         if lit.sunk is not None and (rim := by_place.get((id(lit.figure), id(lit.body), lit.sunk[0]))) is not None:
             if id(rim) not in rims:
-                rims[id(rim)] = _rim(rim, lit.sunk[1] * _size_of(_paint._inverse(rim.lit.now(rim))))
+                rims[id(rim)] = _blurred(rim, RIM_SOFT * lit.sunk[1] * _size_of(_paint._inverse(rim.lit.now(rim))))
             if (picture := rims[id(rim)]) is not None:
                 casters += [FormCaster(picture.source, picture=picture, lamp=lamp._lamp, inverse=True) for lamp in lit.lamps]
         if casters:
@@ -1213,18 +1228,21 @@ def _let_through(core, nodes: list) -> None:
             paint.casters = (*paint.casters, *casters)
 
 
-def _rim(node, depth: float) -> SoftPicture | None:
-    """The outline of a hollow, blurred as far as the light from its rim spreads by the time it is down."""
+def _own_scale(node) -> float:
+    """How large the lengths of a node are in what holds it, where that is one number."""
+    m = _paint._base(node, "scale")
+    return 1.0 if any(isinstance(v, Expr) for v in m[:2]) else abs(float(m[0]) * float(m[1])) ** .5
+
+
+def _blurred(node, sigma: float) -> SoftPicture | None:
+    """The outline of a shape as a picture for casters, blurred so far in its own lengths."""
     from palladion.rig import joined
 
     up = node.parent
-    outline = joined.flat(up, [node])
-    if outline is None:
+    if (outline := joined.flat(up, [node])) is None:
         return None
     up.add(picture := SoftPicture(outline, tinted=True))
-    m = _paint._base(node, "scale")
-    size = 1.0 if any(isinstance(v, Expr) for v in m) else abs(float(m[0]) * float(m[1])) ** .5
-    picture.blur_sigma = (RIM_SOFT * depth * size,) * 2
+    picture.blur_sigma = (sigma * _own_scale(node),) * 2
     return picture
 
 
@@ -1381,6 +1399,14 @@ def _caster(core, node, on: Lit, ways: list, made: dict, lies: bool) -> FormCast
             bring(core.root, node, form)
         made[lies] = FormCaster(node, form, lies=lies, filled=True)
     return made[lies]
+
+
+def _sheet(node, high: float, made: dict, lies: bool) -> FormCaster | None:
+    """The outline of a shape as `node` has it now, `high` over whatever it is moved before: for what no few capsules fill."""
+    if "caster" not in made:
+        picture = _blurred(node, LAYER_BLUR * high)
+        made["caster"] = picture and FormCaster(picture.source, picture=picture, height=high * _own_scale(node), lies=True)
+    return made["caster"]
 
 
 def _pieces(a: np.ndarray, b: np.ndarray, at: Sequence[float]) -> list[tuple]:
