@@ -50,7 +50,9 @@ struct Head {
     uint paramsAt;            // words from here
     uint pad[3];
 };
-struct Param { uint at, width; };  // a number of the first row, a word in the draw's `values`; and the words to the next row's
+struct Param { uint at, width; };  // a number of the first row, a word in the draw's `values`; and the words to the next row's, with kBare
+static const uint kBare = 1u << 31;  // it may be infinite or no number: a formula of the shader's goes by it
+uint numberOf(Draw d, Param p, uint row) { return asuint(d.values[p.at + (p.width & ~kBare) * row]); }
 static const uint kShown = 16;     // the word of the product that says how many places there are
 struct Push {
     Draw* draws;
@@ -89,7 +91,8 @@ bool looked(Draw d, uint row) {
             all = all && (asuint(d.values[d.own[k] + (k % 3 == 0 ? 3 * row + j : row)]) & 0x7F800000u) != 0x7F800000u;
     for (uint k = 0; k < d.paramCount; ++k) {
         const Param p = params()[d.params + k];
-        all = all && (asuint(d.values[p.at + p.width * row]) & 0x7F800000u) != 0x7F800000u;
+        // One that isn't there as the shutter opens has no numbers at all.
+        all = all && ((numberOf(d, p, row) & 0x7F800000u) != 0x7F800000u || (p.width & kBare) != 0 && d.which[row] == d.child);
     }
     return all;
 }
@@ -234,7 +237,7 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         own[0] = d.chunk.draw;
         for (uint k = 0; k < d.paramCount; ++k) {
             const Param p = params()[d.params + k];
-            own[1 + k] = asuint(d.values[p.at + p.width * row]);
+            own[1 + k] = numberOf(d, p, row);
         }
     }
     Chunk* chunks = (Chunk*)(gPush.out + head.chunksAt);

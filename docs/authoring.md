@@ -955,7 +955,43 @@ scene.play(look.animate.set(amount=.8))
 - **There is no time.** What moves is a value the scene moves, so a frame that shows the same is drawn once. `random(seed, ...)` holds still from frame to frame; give it a value that moves to make it flicker.
 - **Every loop counts to a limit** with a greatest value: `for (int i = 0; i < 64 && more; ++i)`, or `clamp(p.count, 0, 64)`.
 - **A shader may run many times over**, each pass reading all of what the pass before wrote: a wide glow, a flood of distances, a pattern that grows. Write `IFramePasses` for the frame or `IDataPasses` for a texture, and say how often: `static int passes(Params p, int2 extent, float step) { return ...; }`. The count may follow a value the scene moves. With `IPassSize` a pass has a size of its own, so a wide blur can go down to a small picture and up again. Nothing changes in Python, and there is no `reach=`. [`examples/growth`](../examples/growth/scene.py) has one of each.
+- **A rule that the script has already** needn't be written again in Slang: [give the shader the function](#one-rule-for-the-script-and-the-shader).
 - A mistake is told with the file and line, in the Slang or in the script. Each shader is tried on some pixels with what the scene gives it, at the ends of every animation of its values and between them, so a number that is none is found there, before a blur spreads it.
+
+### One rule for the script and the shader
+
+A flow moves the dots, and the shader paints the same flow behind them. The rule stands in the script once, and a field of `Params` is that function:
+
+```slang
+struct Streaks : IFrameEffect {
+    struct Params { Formula2<float2> way; [Color] float3 ink; };
+    static float4 eval(Params p, FramePoint at, float4 colour, uint seed) {
+        float sum = 0.0;
+        float2 x = at.position;
+        for (int k = 0; k < 24; ++k) {                                 // along the flow, a little at a time
+            const float2 v = p.way.at(x);
+            x += 0.03 * v / max(length(v), 0.001);
+            sum += noise(seed, float3(12.0 * x, 0.0), 0.0, 1) / 24.0;
+        }
+        return float4(lerp(colour.rgb, p.ink, smoothstep(0.45, 0.6, sum)), colour.a);
+    }
+};
+```
+
+```python
+def way(x, y):
+    return -y + push.get_value() * x, x + np.sin(P.time())
+
+field = P.VectorField(lambda p: way(p[0], p[1]))
+scene.camera.add_effects(P.ShaderEffect("look.slang", "Streaks", way=way, ink="#64c1db"))
+scene.play(push.animate.set_value(.4))
+```
+
+- **`Formula1` to `Formula4`** say how many numbers the function takes, `<float>` to `<float4>` how many it gives. A function that gives one number gives it to all of them. With `[Color]` in front of a `float3` or `float4` it gives a colour, as `P.interpolate_color(a, b, v)` or `"#64c1db"`.
+- **The function may go by all that moves**: `P.time()`, a tracker's value, where another thing is. The shader's picture then moves with it, and nothing is compiled again as you change what moves.
+- Write it as for a `VectorField` or a `ParametricSurface`: arithmetic, `np.sin` and the like, `P.expr.where(x > 0, a, b)` in the place of `if`. It holds for the whole film; to change the rule let it go by a tracker.
+- A table or a solved field looked up at the shader's own place isn't a formula: give the shader the numbers (`Tex2D`, `Field2`).
+- With `way=None` there is none, and `p.way.given` is false in the shader, which must have asked.
 
 ### A surface of your own
 
@@ -994,6 +1030,29 @@ scene.play(marble.animate.set(grain=.3))
 - **Numbers of your own on a mesh:** `reads = kReadsColor` gives `at.color`, the mesh's `vertex_colors=`, and `kReadsValue` gives `at.value`, a number for each vertex from `P.Mesh(vertices, faces, values=numbers, material=...)`; both are mixed between the vertices.
 - **`at.base` is the surface's own `color=`**, so one material goes on many things, each in its colour: `P.Sphere(color=P.RED, material=clay)`, and `ball.animate.set_color(...)` moves it.
 - It is all of the surface's look, so no `color_by=`, image or `roughness=` beside it. Where it does not read `at.base`, a `color=` beside it is the one colour of the light it throws on its neighbours. It cannot move the surface. It is drawn on Linux so far.
+
+### What a thing is made of inside
+
+A log has rings and the ground has layers, and both go on below what is seen. A shader says that place by place: it is told a place in the body, not on its skin.
+
+```slang
+struct Rings : IMatter {
+    struct Params { [Color] float3 early, late; [Range(0.001, 1)] float year; };
+    static Matter at(Params p, InsidePoint at, uint seed) {
+        const float far = length(at.place.xy) / p.year + noise(seed, 3.0 * at.place, 3.0 * at.width, 3);
+        return Matter(lerp(p.early, p.late, smoothstep(0.55, 0.95, frac(far))));
+    }
+};
+```
+
+```python
+wood = P.ShaderMatter("wood.slang", "Rings", early="#d9b27c", late="#9a6a3c", year=.06)
+scene.play(wood.animate.set(year=.1))
+```
+
+- **`at.place`** is the place in the body at rest, in metres from its middle, so what it is made of goes along as the body moves, turns and bends. `at.width` is how wide what is asked for is there: a pattern finer than that should fade, as `noise(seed, k * at.place, k * at.width, 5)` does by itself. `at.depth` is how deep it lies below the skin, for rust from the rim inwards: worked out only for a type that reads it, and 0 on the skin itself. `at.seconds` is the time, for what runs through a body.
+- **Return `Matter(colour)`** for what is opaque. `Matter m; m.color = ...; m.light = ...;` says light of its own too, 0 or more. What a type leaves unsaid is as the body states it.
+- It is for the inside of a body. As a surface's `material=` it is refused by name (`NOT_DRAWN_YET`): what a surface wears on its outside is a `P.ShaderMaterial`. So is `m.way`, how far light goes in it, which is for what is seen into.
 
 ### A surface that is painted
 
@@ -1148,7 +1207,9 @@ scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_t
 | brighten or darken a lit scene to the right amount | `python3 scene.py --at 4 --measure-exposure=clock` prints the `scene.camera.exposure` for it: [above](#glow-colour-and-grain-of-the-whole-picture) |
 | draw on twos, repeat a walk, slow a thing down, let it go on later | `P.Layer(..., frames_held=2)`, `loop=1.2, drawings=12`, `speed=.5`, `delay=.4`: [above](#on-twos-round-and-round-slower) |
 | give the whole picture a look of your own | `scene.camera.add_effects(P.ShaderEffect("look.slang", "Vignette", amount=.8))`: [above](#a-look-of-your-own) |
+| have a shader follow the rule by which the script moves things | `P.ShaderEffect("look.slang", "Streaks", way=way)`, a function for a `Formula2<float2>`: [above](#one-rule-for-the-script-and-the-shader) |
 | make a 3D surface of a material of your own | `P.Sphere(material=P.ShaderMaterial("look.slang", "Marble", grain=.7))`: [above](#a-surface-of-your-own) |
+| say what a thing is made of all through: rings of wood, layers of rock, rust from the rim | an `IMatter`, by its `at.place`: `P.ShaderMatter("wood.slang", "Rings", year=.06)`: [above](#what-a-thing-is-made-of-inside) |
 | fill a part of space by a rule of your own: a nebula, a flame, an electron's cloud | `P.ShaderVolume("space.slang", "Nebula", size=2, density=2)`: [above](#something-in-space-of-your-own) |
 | paint a 3D thing in chosen colours of shade and light | `P.Sphere(material=P.PaintedMaterial("#d96a4a", lamp=sun))`, `P.PaintedMaterial(["#6a5c90", "#c79db4", "#ffeec4"])`: [above](#a-surface-that-is-painted) |
 | **On screen** | |

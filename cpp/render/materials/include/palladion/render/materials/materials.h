@@ -61,7 +61,7 @@ class FrameData {
     std::uint32_t draw, call;
   };
   /// copied_materials.slang's, of a look that copies wear: its Fields, counted from the first Wear; the words of its call's
-  /// values and handles; and whether they have colours of their own.
+  /// values and handles; and 1 where they have looks of their own, with 2 where what they wear is a Matter.
   struct Wear {
     std::uint32_t first = 0, count = 0, words = 0, own = 0;
   };

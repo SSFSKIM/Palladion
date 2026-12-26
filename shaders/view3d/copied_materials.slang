@@ -40,8 +40,9 @@ void csCopiedMaterials(uint3 t : SV_DispatchThreadID) {
     const float3 a = cross(y, z), b = cross(z, x), c = cross(x, y);
     const float volume = dot(x, a), one = volume != 0.0 && isfinite(1.0 / volume) ? 1.0 / volume : 0.0;
     float3 base = float3(o.own[0].w, o.own[1].w, o.own[2].w);
-    if (w.own != 0u) {
+    if ((w.own & kOwnLook) != 0u) {
         const Look l = g.looks[place];
+        if ((w.own & kMatter) != 0u) o.lamps = uint(saturate(l.params[0]) * 65535.0 + 0.5) | uint(saturate(l.emission[3]) * 65535.0 + 0.5) << 16;
         base = float3(l.base[0], l.base[1], l.base[2]);
         if ((l.meta[0] & LOOK_SHOWN) == 0u && !LOOK_TURNS_AT_PIXEL(l.meta[0])) base = fromLight(base);  // a shader is told it as stated
     }
@@ -53,7 +54,7 @@ void csCopiedMaterials(uint3 t : SV_DispatchThreadID) {
         uint* to = words + o.values;
         for (uint k = 0u; k < w.words; ++k) to[k] = from[k];
         Field* fields = (Field*)(g.tables + g.wears + 4u * w.first);
-        for (uint k = 0u; k < w.count; ++k) to[fields[k].word] = bitsOf(fields[k], asfloat(own[1u + k]));
+        for (uint k = 0u; k < w.count; ++k) to[fields[k].word] = bitsOf(fields[k], own[1u + k]);
     }
     g.worn[g.first + place] = o;
 }

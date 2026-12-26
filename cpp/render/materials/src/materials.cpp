@@ -104,7 +104,8 @@ struct View {
 static_assert(sizeof(View) == 112);
 struct Look {
   float own[3][4]{};  // its last column the surface's own colour
-  U values = 0, code = 0, lamps = ~0u, pad = 0;  // the places of the lamps that a painted one names, in the frame's, eight bits each
+  U values = 0, code = 0, lamps = ~0u, pad = 0;  // the places of the lamps that a painted one names, in the frame's, eight bits each; of a
+                                                 // Matter's face its metal and its roughness, sixteen each
 };
 static_assert(sizeof(Look) == 64);
 struct Run {
@@ -824,6 +825,10 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
     put_own(draw.model[std::min<std::size_t>(k, draw.model.size() - 1)].turn.data(), out.own);
     for (int k = 0; k < 3; ++k) out.own[k][3] = draw.material.base_color[std::size_t(k)];
     out.values = U((l.values - l.looks) / sizeof(U)) + call.values, out.code = call.code, out.lamps = named;
+    if (call.of->of->point == S::ShaderPoint::Matter) {
+      const auto part = [](float v) { return U(std::lround(std::clamp(v, 0.0f, 1.0f) * 65535)); };
+      out.lamps = part(draw.material.metalness) | part(draw.material.roughness) << 16;
+    }
     // Shadows that the shader cannot observe cost no rays. Open, around and
     // unshaded are independent of lamp visibility. Any aggregate over shadowed
     // light needs all lamps; otherwise the named lamps alone are sufficient.
@@ -1180,7 +1185,7 @@ FrameData::FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_
     Wear& w = wears_.emplace_back();
     if (!draw.copied) return;
     copied_ = true;
-    w.own = std::ranges::any_of(draw.copied->own, [](U k) { return k != UINT32_MAX; });
+    w.own = U(std::ranges::any_of(draw.copied->own, [](U k) { return k != UINT32_MAX; })) | U(draw.shader->point == S::ShaderPoint::Matter) << 1;
     const U call = looks_.back().call;
     w.words = (call + 1 < calls_.size() ? calls_[call + 1].values : value_words_) - calls_[call].values;
     w.first = U(fields_.size()), w.count = U(draw.copied->params.size());
@@ -1194,7 +1199,7 @@ FrameData::FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_
         for (U k = 0; k < U(f->size()) * f->elements(); ++k, ++word)
           if (at != draw.copied->params.end() && at->word == word) {
             const S::Vec2* range = f->range();
-            fields_.push_back({word, U(f->type()) | (range ? 4u : 0u) | (f->color() && k % f->size() != 3 ? 8u : 0u), range ? float(range->x()) : 0, range ? float(range->y()) : 0});
+            fields_.push_back({word, U(f->type()) | (range ? 4u : 0u) | (f->color() && k % f->size() != 3 ? 8u : 0u) | at->bare << 4, range ? float(range->x()) : 0, range ? float(range->y()) : 0});
             ++at;
           }
       }

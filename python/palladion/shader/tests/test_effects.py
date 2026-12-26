@@ -305,8 +305,8 @@ struct Look : IFrameEffect {
         s.camera.add_effects(e, e.copy())
         s.wait(1)
         w = Wire(s)
-        textures = {t.Field().decode(): t for t in (w.shader(w.effects[0]).Textures(i) for i in range(2))}
-        assert w.shader(w.effects[1]).Textures(1).Node() == textures["table"].Node()  # a copy reads the same one
+        textures, copied = ({t.Field().decode(): t for t in (w.shader(k).Textures(i) for i in range(2))} for k in w.effects)
+        assert copied["table"].Node() == textures["table"].Node()  # a copy reads the same one
         grid = w.table(textures["table"].Node(), fb.SampledField)
         assert [grid.Axes(i).Count() for i in range(grid.AxesLength())] == [held.shape[1], held.shape[0]]
         data = fb.ColumnData.GetRootAs(w.wire.resources[grid.Columns(textures["table"].Column()).Data().Index()][1])

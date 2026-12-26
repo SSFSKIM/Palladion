@@ -227,11 +227,12 @@ Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& l
 ///   f32 blur, f32 opacity, f32 brightness, u8 blend).
 Hash seen_layer_hash(const SeenLayer& l, Bytes* preimage = nullptr);
 
-/// H("palladion.scene.shader-program.v1", source, u64-counted type name, module, u64-counted compiler): what decides the
+/// H("palladion.scene.shader-program.v1", source, u64-counted type name, module, u64-counted compiler, and
+/// `formulas` where it is not zero): what decides the
 /// pixels of a shader's code. `source` is its ShaderSource resource's hash, `module` that of palladion.shader as it was
-/// compiled with. Not in it: the code, which differs by target, and what the engine wrote round it (Baked.shader_build).
+/// compiled with. `formulas` is Shader.formula_key. Not in it: the code, which differs by target, and what the engine wrote round it (Baked.shader_build).
 Hash shader_program_hash(const Hash& source, std::string_view type_name, const Hash& module, std::string_view compiler,
-                         Bytes* preimage = nullptr);
+                         const Hash& formulas = {}, Bytes* preimage = nullptr);
 /// H("palladion.scene.field-sample.v1", values, u8 bits, u8 width, u32x3 counts, u32 across): a sample of a field as it lies in
 /// a texture. `values` is the hash of its numbers.
 Hash field_sample_hash(const FieldSample& sample, const Hash& values, Bytes* preimage = nullptr);

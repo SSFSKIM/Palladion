@@ -4,6 +4,10 @@ namespace palladion.shaderc.wire;
 
 table File { path:string; text:string; }
 
+/// A formula that the scene gives a field of Params (package.fbs ShaderFormula), as a Slang function's body: of `float4 x`, and of
+/// pldGiven, which holds what all of the request's formulas are given, one's after another's.
+table Formula { field:string; takes:ubyte; gives:ubyte; given:uint; body:string; }
+
 table Compile {
   files:[File];        // first the one that holds the type
   type_name:string;
@@ -14,6 +18,10 @@ table Compile {
   metal:bool;          // beside the SPIR-V
   material:bool;       // a surface's
   space:bool;          // something in space
+  matter:bool;         // what a body is made of
+  asks:uint = 1;       // then: which of the kernels that ask it are to be made, a bit for each of wrapper.h's kAskers
+  seed:uint;           // and its random numbers' source, which is in the code (scene/hashes.h, shader_seed)
+  formulas:[Formula];  // for each field of Params that is a formula and is given
 }
 
 table Field {
@@ -29,7 +37,7 @@ table Field {
 
 table Message { error:bool; file:string; line:uint; text:string; }
 
-table Code { metal:bool; entry:string; code:[ubyte]; }
+table Code { metal:bool; entry:string; code:[ubyte]; kernel:string; }  // kernel: of a Matter's, whose it is; else empty, Compiled's
 
 table Compiled {
   messages:[Message];
@@ -59,6 +67,7 @@ table CheckValues {
   reach:uint;       // in pixels of the check's extent
   textures:[CheckTexture];  // by the order of the fields that are textures
   samplers:[CheckSampler];  // likewise
+  inside:[float];   // of a Matter, by wrapper.h's kInsideFields: the time, and the way and the light that hold for the whole body
 }
 table CheckTexture {
   /// The shader that makes it, or none for an image.
@@ -104,8 +113,10 @@ table Check {
   reads:uint;               // Compiled's
   lamps:ubyte;              // Compiled's
   examined_place:[ubyte];   // Compiled's
-  box:[float];              // of something in space, in its own space: its least three coordinates and its greatest; none: everywhere
+  box:[float];              // of something in space, or of the bodies that a Matter is in, in its own space: its least three
+                            // coordinates and its greatest; none: everywhere
   tables:[CheckTable];
+  extent_known:bool = true;  // of a Matter: whether `box` holds all the bodies that it is in
 }
 table Checked { messages:[Message]; steps:ulong; runs:uint; }
 

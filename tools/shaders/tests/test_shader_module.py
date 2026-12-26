@@ -531,6 +531,64 @@ def test_an_answer_keeps_its_parts(tmp_path):
     assert list(out) == [1.5, 0.25, 0.0, 1.0, 1.0]  # a shown colour hasn't
 
 
+INSIDE = """
+import palladion.shader;
+export __extern_cpp void inside(int which, float* out) {
+    Matter m;
+    if (which == 1) m = Matter(0.25);
+    if (which == 2) m = Matter(float3(-1.0, 0.5, 3.0), 1.0 / 0.0);
+    if (which == 3) m.way.y = 0.004, m.light = 7.0;
+    const Matter o = m.over(0.75, 0.5, 9.0);
+    const float3 v[3] = { o.color, o.way, o.light };
+    for (uint k = 0u; k < 9u; ++k) out[k] = v[k / 3u][k % 3u];
+    out[9] = float(m.saysWay);
+}
+"""
+
+
+def test_what_a_matter_leaves_unsaid_is_the_bodys(tmp_path):
+    call = on_the_cpu(tmp_path, INSIDE, "inside")
+
+    def said(which: int) -> list[float]:
+        out = (ctypes.c_float * 10)()
+        call(which, out)
+        return list(out)
+
+    assert said(0) == [.75] * 3 + [.5] * 3 + [9.0] * 3 + [0.0]
+    assert said(1) == [.25] * 3 + [.5] * 3 + [9.0] * 3 + [0.0]
+    # Held to what each can be: a colour 0 to 1, and a way without an end one that arithmetic can go on with.
+    assert said(2) == pytest.approx([0.0, .5, 1.0] + [1e30] * 3 + [9.0] * 3 + [1.0])
+    assert said(3) == pytest.approx([.75] * 3 + [0.0, .004, 0.0] + [7.0] * 3 + [1.0])
+
+
+AT_REST = """
+import palladion.shader;
+import palladion.graph.material_points;
+export __extern_cpp void rests(float* out) {
+    MaterialView view = {};
+    view.origin = float3(0.0, 0.0, 10.0), view.ahead = float3(0.0, 0.0, -1.0), view.across = float3(0.01, 0.0, 0.0), view.down = float3(0.0, -0.01, 0.0);
+    view.perspective = 1.0, view.high = 100.0;
+    MaterialLook look = {};  // of a thing that is drawn at twice its size
+    look.own[0] = float4(0.5, 0.0, 0.0, 0.1), look.own[1] = float4(0.0, 0.5, 0.0, 0.2), look.own[2] = float4(0.0, 0.0, 0.5, 0.3);
+    const float3 place = float3(0.25, -0.5, 0.0);
+    MaterialPoint up = {};
+    up.normal = up.flatNormal = float3(0.0, 0.0, 1.0), up.position = 2.0 * place, up.own = place, up.front = true;
+    // Four times as wide as high, turned on its side, and 7 m along.
+    const float3x4 rest = float3x4(float4(0.0, 1.0, 0.0, 7.0), float4(4.0, 0.0, 0.0, 0.0), float4(0.0, 0.0, 1.0, 0.0));
+    const InsidePoint at = insideOf(completed(up, view, look), rest, 3.0, 0.75);
+    const float v[6] = { at.place.x, at.place.y, at.place.z, at.width, at.seconds, at.depth };
+    for (uint k = 0u; k < 6u; ++k) out[k] = v[k];
+}
+"""
+
+
+def test_a_place_and_a_width_are_metres_of_the_body_at_rest(tmp_path):
+    out = (ctypes.c_float * 6)()
+    on_the_cpu(tmp_path, AT_REST, "rests")(out)
+    # A pixel is a tenth of a metre there, half of that in the thing's own space, and along its x four times that at rest.
+    assert list(out) == pytest.approx([6.5, 1.0, 0.0, 0.2, 3.0, 0.75], rel=1e-4)
+
+
 ARRIVING = """
 import palladion.shader;
 import palladion.graph.material_points;

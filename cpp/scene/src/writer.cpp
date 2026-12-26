@@ -407,11 +407,16 @@ std::shared_ptr<Copied> Writer::copied(std::uint32_t i, const Rows3& rows) const
   const std::int32_t shader = prep(i).shader;
   for (std::uint32_t k = 0; k < c.look_of.size(); ++k) {
     const auto [node, property] = c.look_of[k];
-    if (node == i) {
+    if (node == i && property == P::Emission && shader >= 0 && o_.shaders->shaders[std::size_t(o_.shaders->place(std::uint32_t(shader)))].fixed.point == S::ShaderPoint::Matter) {
+      // Its kernel is given it among the shader's numbers (draw3d).
+      const auto [first, size] = o_.shaders->light_words(std::uint32_t(shader));
+      for (std::uint32_t x = 0; x < size; ++x) out->params.push_back({first + x, k, x});
+      if (size) out->looks = rows.looks;
+    } else if (node == i) {
       out->own[std::size_t(std::find(ids.begin(), ids.end(), property) - ids.begin())] = k, out->looks = rows.looks;
     } else if (shader >= 0 && property == P::ShaderElement && prep(node).parent == shader) {
-      const auto [first, size] = o_.shaders->words(std::uint32_t(shader), node);
-      for (std::uint32_t x = 0; x < size; ++x) out->params.push_back({first + x, k, x});
+      const auto [first, size, bare] = o_.shaders->words(std::uint32_t(shader), node);
+      for (std::uint32_t x = 0; x < size; ++x) out->params.push_back({first + x, k, x, bare});
       out->looks = rows.looks;
     }
   }
@@ -3551,7 +3556,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     d.material.emission = {0, 0, 0};
     d.shader = material_at(*o_.shaders, std::uint32_t(p.shader), [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
       return n.paints->shader[std::size_t(std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v) - p.shader_values.begin())][x];
-    });
+    }, {.light = {emission[0], emission[1], emission[2]}});
     if (d.shader->point == S::ShaderPoint::SurfaceMaterial) d.material.metalness = 0, d.material.roughness = 1;  // the shader's to say
   }
   d.domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;

@@ -15,6 +15,7 @@
 #include "palladion/ir/container.h"
 #include "palladion/ir/shader_source.h"
 #include "palladion/shaderc/client.h"
+#include "palladion/shaderc/kernels.h"
 #include "saved_shaders.h"
 #include "scene_build.h"
 #include "shader_stage.h"
@@ -189,6 +190,146 @@ TEST(ShaderStage, EachUseIsTriedWithItsOwnTextures) {
   EXPECT_NE(refused(std::move(i)).find("from a division"), std::string::npos);
 }
 
+TEST(ShaderStage, WhatABodyIsMadeOfIsTriedInTheBody) {
+  // `more` is what it says beside its colour.
+  const auto carved = [](const std::string& says, const std::string& more = "") {
+    Film f;
+    et::Package& s = f.s;
+    s.camera();
+    const std::uint32_t ball = s.mesh(0), of = s.shader(At::Matter, "Rust", "import palladion.shader;\nstruct Rust : IMatter {\n    struct Params { float deep; };\n    static Matter at(Params p, InsidePoint at, uint seed) {\n        return Matter(" + says + more + ");\n    }\n};\n");
+    s.shader_value(of, "deep", {0.1});
+    s.shader_value(of, "at.seconds", {3});  // which counts for nothing where the type doesn't look at it
+    s.pkg->composition->nodes[ball]->kind.AsSurface()->shader = of;
+    f.grade = of;
+    return f;
+  };
+  Film plain = carved("saturate(at.depth / p.deep)");
+  ir::Diagnostics d;
+  const auto built = build(plain, d);
+  ASSERT_TRUE(built) << said(d);
+  const auto c = ir::parse_container(built->file, ir::Verify::Full, d);
+  ASSERT_TRUE(c) << said(d);
+  const S::BakedShader& row = *c->package()->baked()->shaders()->Get(0);
+  EXPECT_EQ(row.point(), At::Matter);
+  EXPECT_EQ(row.reads(), 1u << 5);
+  std::string fields;
+  for (const auto* x : *row.fields()) fields += x->name()->str() + " ";
+  EXPECT_EQ(fields, "deep inside.way inside.light ");
+  ASSERT_EQ(row.codes()->size(), 2u);
+  EXPECT_EQ(row.codes()->Get(0)->kernel()->str(), palladion::shaderc::matter_kernel());
+  // The mesh lies between 0 and 1, and no place outside is asked for.
+  Film within = carved("sqrt(1.001 - abs(at.place))"), beyond = carved("sqrt(0.5 - abs(at.place))"), late = carved("sqrt(2.0 - at.seconds)");
+  ir::Diagnostics none;
+  EXPECT_TRUE(build(within, none)) << said(none);
+  EXPECT_NE(refused(std::move(beyond)).find("the square root of a negative number"), std::string::npos);
+  EXPECT_NE(refused(std::move(late)).find("after 3 s"), std::string::npos);
+  EXPECT_NE(refused(carved("at.depth", ", 0.004")).find("NOT_DRAWN_YET"), std::string::npos);
+  // A formula's body reaches as far as the formula, over the whole film: 0 to 2 by 0 to 4 by 0 to 10.
+  const auto formed = [](const std::string& says, bool nowhere = false) {
+    Film f;
+    et::Package& s = f.s;
+    s.camera();
+    const std::uint32_t of = s.shader(At::Matter, "Rust", "import palladion.shader;\nstruct Rust : IMatter {\n    struct Params { float deep; };\n    static Matter at(Params p, InsidePoint at, uint seed) {\n        return Matter(" + says + ");\n    }\n};\n");
+    s.shader_value(of, "deep", {0.1});
+    const std::uint32_t sheet = s.surface(0, s.b.param(0) * 2.0, s.b.param(1) * 2.0, nowhere ? palladion::eval::log(s.b.param(0) * -1.0 - 1.0) : s.b.param(0) * s.b.time() * 0.0 + s.b.param(1) * 5.0, 5);
+    s.pkg->composition->nodes[sheet]->kind.AsSurface()->shader = of;
+    f.grade = of;
+    return f;
+  };
+  Film reached = formed("sqrt(1.01 - abs(at.place) / float3(2.0, 4.0, 10.0))");
+  EXPECT_TRUE(build(reached, none)) << said(none);
+  const std::string far = refused(formed("sqrt(9.0 - at.place.z)"));
+  EXPECT_NE(far.find("the square root of a negative number"), far.npos) << far;
+  EXPECT_EQ(far.find("was not known"), far.npos) << far;
+  const std::string unknown = refused(formed("sqrt(at.place)", true));
+  EXPECT_NE(unknown.find("how far the body reaches was not known"), unknown.npos) << unknown;
+}
+
+TEST(ShaderStage, AFormulaIsCompiledIntoTheCodeAndWhatItGoesByIsNot) {
+  const std::string text = R"(import palladion.shader;
+struct Tone : IFrameEffect {
+    struct Params { Formula1<float> tone; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return float4(c.rgb * p.tone.at(at.position.x), c.a); }
+};
+struct Vein : IMatter {
+    struct Params { Formula3<float> dark; };
+    static Matter at(Params p, InsidePoint at, uint seed) { return Matter(p.dark.at(at.place)); }
+};
+)";
+  // Two effects of one type, each with a function of its own: x * more + `of`, `more` the scene's.
+  const auto toned = [&](double more, double of, bool root = false) {
+    Film f;
+    for (const double by : {of, 2.0}) {
+      f.grade = f.s.shader(At::FrameEffect, "Tone", text);
+      ev::Builder b;
+      const auto x = b.param(0) * b.param(1), out = root ? sqrt(x) + b.constant(by) : x + b.constant(by);
+      f.s.shader_formula(f.grade, "tone", 1, b.graph, {out.id});
+      f.s.shader_value(f.grade, "tone.given", {more});
+      f.s.pkg->composition->effects.push_back(f.grade);
+    }
+    return f;
+  };
+  ir::Diagnostics d;
+  Film f = toned(0.5, 1);
+  const auto built = build(f, d);
+  ASSERT_TRUE(built) << said(d);
+  const auto c = ir::parse_container(built->file, ir::Verify::Full, d);
+  ASSERT_TRUE(c) << said(d);
+  const auto& rows = *c->package()->baked()->shaders();
+  ASSERT_EQ(rows.size(), 2u);
+  EXPECT_NE(ev::key_of(rows.Get(0)->formula_key()), ev::key_of(rows.Get(1)->formula_key()));
+  EXPECT_EQ(ev::baked_shader(*c->package(), f.grade), 1);
+  ASSERT_EQ(rows.Get(0)->fields()->size(), 1u);
+  EXPECT_EQ(rows.Get(0)->fields()->Get(0)->name()->str(), "tone.given");
+  // Another value of the scene's is tried with each, and no code is made; another number in the function makes one.
+  std::uint64_t before = jobs::detail::ShaderStage::asked();
+  Film moved = toned(0.75, 1);
+  ASSERT_TRUE(build(moved, d)) << said(d);
+  EXPECT_EQ(jobs::detail::ShaderStage::asked(), before + 2);
+  before = jobs::detail::ShaderStage::asked();
+  Film other = toned(0.75, 3);
+  ASSERT_TRUE(build(other, d)) << said(d);
+  EXPECT_EQ(jobs::detail::ShaderStage::asked(), before + 2);  // it is compiled and tried
+  // What the function cannot give where the shader asks is found, at the shader's line.
+  const std::string fault = refused(toned(0.75, 1, true));
+  EXPECT_NE(fault.find("look.slang:4"), fault.npos) << fault;
+  EXPECT_NE(fault.find("the square root of a negative number"), fault.npos) << fault;
+
+  // What it goes by may be infinite at an instant at which it doesn't take it; where it does, the shader's line is told.
+  const auto from_time = [&](bool guarded) {
+    Film f;
+    f.grade = f.s.shader(At::FrameEffect, "Tone", text);
+    ev::Builder b;
+    const auto x = b.param(0) * b.param(1), out = guarded ? select(lt(b.constant(0.5), b.param(2)), sin(x), b.constant(0)) : x;
+    f.s.shader_formula(f.grade, "tone", 1, b.graph, {out.id});
+    const auto t = f.s.b.time(), none = f.s.b.constant(0), one = f.s.b.constant(1);
+    const ev::E given[] = {one / t, select(lt(none, t), one, none)};
+    for (std::uint32_t k = 0; k < (guarded ? 2u : 1u); ++k) {
+      const std::uint32_t v = f.s.shader_value(f.grade, "tone.given", {0}, k);
+      f.s.pkg->composition->nodes[v]->properties.clear();
+      f.s.base(v, P::ShaderElement, et::expr({given[k].id, none.id, none.id, none.id}));
+    }
+    f.s.pkg->composition->effects = {f.grade};
+    return f;
+  };
+  Film guarded = from_time(true);
+  ir::Diagnostics silent;
+  EXPECT_TRUE(build(guarded, silent)) << said(silent);
+  EXPECT_EQ(said(silent), "");
+  const std::string infinite = refused(from_time(false));
+  EXPECT_NE(infinite.find("look.slang:4"), infinite.npos) << infinite;
+  EXPECT_EQ(infinite.find("SHADER_FIELD"), infinite.npos) << infinite;
+
+  Film carved;
+  carved.s.camera();
+  const std::uint32_t ball = carved.s.mesh(0), of = carved.s.shader(At::Matter, "Vein", text);
+  ev::Builder b;
+  const auto dark = b.param(0) * b.param(1);
+  carved.s.shader_formula(of, "dark", 3, b.graph, {dark.id});
+  carved.s.pkg->composition->nodes[ball]->kind.AsSurface()->shader = of;
+  EXPECT_TRUE(build(carved, d)) << said(d);
+}
+
 TEST(ShaderStage, AFaultIsToldWhereItIs) {
   const auto holds = [](const std::string& s, const std::string& what) { EXPECT_NE(s.find(what), s.npos) << "wanted: " << what << "\nsaid: " << s; };
   // The five parts of the checker, each at the shader's line.
@@ -262,8 +403,14 @@ struct Card : ISurfaceMaterial {
     static const uint reads = 0;
     static Material eval(Params p, MaterialPoint at) { return metalRough(0.5 + 0.5 * normalize(p.face), 0.0, sqrt(p.share - 0.1)); }
 };
+struct Ruled : ISurfaceMaterial {
+    struct Params { Formula1<float> rough; };
+    static const uint reads = 0;
+    static Material eval(Params p, MaterialPoint at) { return metalRough(0.5, 0.0, p.rough.at(at.own.x)); }
+};
 )";
-  const auto of = [&](std::vector<float> faces, std::vector<float> shares) {
+  enum class By { Values, Formula, Minding };  // the last knows what to do where what the row gives has no end
+  const auto of = [&](std::vector<float> faces, std::vector<float> shares, By by = By::Values) {
     et::Rows s;
     s.camera();
     const auto rows = std::uint32_t(shares.size());
@@ -277,12 +424,19 @@ struct Card : ISurfaceMaterial {
     c.table = table, c.place = 3, c.shown = 2;
     S::NodeKindUnion kind;
     kind.Set(std::move(c));
-    const std::uint32_t copies = s.add(std::move(kind), 0, "Copies"), shader = s.shader(At::SurfaceMaterial, "Card", text), zero = s.b.constant(0).id;
+    const std::uint32_t copies = s.add(std::move(kind), 0, "Copies"), shader = s.shader(At::SurfaceMaterial, by == By::Values ? "Card" : "Ruled", text), zero = s.b.constant(0).id;
     std::vector<std::uint32_t> way;
     for (std::uint32_t x = 0; x < 3; ++x) way.push_back(s.b.column(s.reads(table, 0, x)).id);
     way.push_back(zero);
     const auto by_row = [&](std::uint32_t value, const std::vector<std::uint32_t>& of) { s.pkg->composition->nodes[value]->properties.clear(), s.base(value, P::ShaderElement, et::expr(of)); };
-    by_row(s.shader_value(shader, "face", {0, 0, 0}), way), by_row(s.shader_value(shader, "share", {0}), {s.b.column(s.reads(table, 1)).id, zero, zero, zero});
+    if (by == By::Values) {
+      by_row(s.shader_value(shader, "face", {0, 0, 0}), way), by_row(s.shader_value(shader, "share", {0}), {s.b.column(s.reads(table, 1)).id, zero, zero, zero});
+    } else {  // 1 / 0 of the first row
+      ev::Builder f;
+      const auto root = sqrt(f.constant(1) / f.param(1) - f.constant(0.1));
+      s.shader_formula(shader, "rough", 1, f.graph, {by == By::Formula ? root.id : select(lt(f.constant(1e6), f.param(1)), f.constant(0.5), root).id});
+      by_row(s.shader_value(shader, "rough.given", {0}), {(s.b.constant(1) / s.b.column(s.reads(table, 1))).id, zero, zero, zero});
+    }
     s.pkg->composition->nodes[s.mesh(copies)]->kind.AsSurface()->shader = shader;
     ir::Diagnostics d;
     const bool ok = jobs::build_package(s.wire(), d).has_value();
@@ -295,6 +449,13 @@ struct Card : ISurfaceMaterial {
   shares.back() = 0.05f;  // the last row's own fault is found
   const std::string told = of(faces, shares);
   EXPECT_NE(told.find("look.slang:5 \"Card\""), told.npos) << told;
+  // And by a formula: 1 / share, which is without end where the first row has 0.
+  EXPECT_PRED_FORMAT2(::testing::IsSubstring, "look.slang:7 \"Ruled\"", of(faces, shares, By::Formula));
+  shares.back() = 0.5f;
+  EXPECT_EQ(of(faces, shares, By::Formula), "");
+  shares[0] = 0;
+  EXPECT_PRED_FORMAT2(::testing::IsSubstring, "look.slang:7 \"Ruled\"", of(faces, shares, By::Formula));
+  EXPECT_EQ(of(faces, shares, By::Minding), "");
 }
 
 TEST(ShaderStage, ATableIsTriedWithItsOwnNumbers) {

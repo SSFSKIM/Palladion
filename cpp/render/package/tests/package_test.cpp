@@ -18,6 +18,8 @@
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/eval/fields.h"
 #include "palladion/eval/shaders.h"
+#include "palladion/eval/expr_program.h"
+#include "palladion/eval/testing/reference_exprs.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
@@ -837,6 +839,144 @@ TEST(PackageGpu, NumbersOnAGridAreWhatTheirDefinitionSays) {
     const Off o = off(now.picture, want, 1.0 / 1024);
     // On the long line a place in 32 bits is up to a few thousandths of a step off, and its samples have nothing to do with one another.
     EXPECT_LE(o.by, k == 0 || k + 1 == g.want.size() ? 6.0 : 1.5) << "effect " << k << " at " << o.at;
+  }
+  EXPECT_TRUE(tk::noErrors(*device));
+}
+
+// Every expression that the evaluators are held to, as a field of a shader: one source, and for each a code of its own.
+const std::string kAsks = R"(import palladion.shader;
+float4 bytes(float v) { return float4(uint4(asuint(v) >> uint4(0u, 8u, 16u, 24u)) & 255u) / 256.0; }
+struct Line : IFrameEffect {
+    struct Params { Formula1<float3> f; float2 u; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        return bytes(p.f.at(p.u.x + p.u.y * ((float(at.pixel.x / 3 + 32 * at.pixel.y) + 0.5) / 1728.0))[at.pixel.x % 3]);
+    }
+};
+struct Sheet : IFrameEffect {
+    struct Params { Formula2<float3> f; float2 u, v; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        return bytes(p.f.at(float2(p.u.x + p.u.y * ((float(at.pixel.x / 3) + 0.5) / 32.0), p.v.x + p.v.y * ((float(at.pixel.y) + 0.5) / 54.0)))[at.pixel.x % 3]);
+    }
+};
+struct Two : IFrameEffect {  // of several one is not there, one gives a colour, and one is handed on
+    struct Params { Formula1<float> missing; [Color] Formula4<float4> ink; Formula1<float> twice, half; };
+    static float most(Formula1<float> f, float x) { return f.at(f.at(x)); }
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        const float x = float(at.pixel.x) / 128.0;
+        if (p.missing.given) return p.missing.at(1.0);
+        return at.pixel.y < 27 ? p.ink.at(float4(x, 0.25, 0.5, 0.75)) : float4(most(p.twice, x), most(p.half, x), p.twice.at(1.0), 1.0);
+    }
+};
+)";
+
+TEST(PackageGpu, AFormulaIsWhatTheScriptsFunctionGives) {
+  const auto all = eval::testing::reference_expressions();
+  const Film film(kFrameHeight, [&](et::Package& s) {
+    std::vector<U> effects;
+    for (const auto& e : all) {
+      const U x = s.shader(At::FrameEffect, e.params == 1 ? "Line" : "Sheet", kAsks);
+      s.shader_formula(x, "f", e.params, e.graph, {e.outputs.begin(), e.outputs.end()});
+      if (std::ranges::any_of(e.graph.nodes, [](const auto& n) { return n.op == eval::ExprOp::Time; })) s.shader_value(x, "f.given", {e.time});
+      s.shader_value(x, "u", {e.u0, e.u1 - e.u0});
+      if (e.params == 2) s.shader_value(x, "v", {e.v0, e.v1 - e.v0});
+      effects.push_back(x);
+    }
+    const U two = s.shader(At::FrameEffect, "Two", kAsks);
+    eval::Builder ink, twice, half;
+    const auto r = ink.param(0), g = ink.param(1), b = ink.param(2), a = ink.param(3) + ink.param(4);  // of the scene's, 0.25
+    s.shader_formula(two, "ink", 4, ink.graph, {r.id, g.id, b.id, a.id});
+    s.shader_value(two, "ink.given", {0.25});
+    const auto by_half = half.param(0) * half.param(1), by_two = twice.param(0) * 2.0;
+    s.shader_formula(two, "half", 1, half.graph, {by_half.id});
+    s.shader_value(two, "half.given", {0.5});
+    s.shader_formula(two, "twice", 1, twice.graph, {by_two.id});
+    effects.push_back(two);
+    s.pkg->composition->effects = effects;
+  });
+  ASSERT_TRUE(film.package) << film.error;
+  PLD_GPU_OPEN(device, tk::options());
+  Drawer drawer(*device, film.package);
+  for (std::size_t k = 0; k < all.size(); ++k) {
+    const auto& e = all[k];
+    Drawer::Drawn now;
+    ASSERT_NO_FATAL_FAILURE(drawer.draw(k + 1, now, 0, film));
+    std::string why;
+    const auto program = eval::Program::compile(e.graph, e.outputs, e.params, why);
+    ASSERT_TRUE(program) << why;
+    double reach = e.extent;
+    for (int r = 0; r < 3; ++r) reach = std::max(reach, e.hi[r] - e.lo[r]);
+    int wrong = 0, seen = 0;
+    std::string first;
+    for (U i = 0; i < kWide * kHigh; ++i) {
+      const U x = i % kWide, y = i / kWide, part = x % 3;
+      U word = 0;
+      for (int b = 0; b < 4; ++b) word |= U(std::lround(now.picture[i][b] * 256)) << 8 * b;
+      const float got = std::bit_cast<float>(word);
+      double at[2] = {e.u0 + (e.u1 - e.u0) * (e.params == 1 ? (x / 3 + 32 * y + 0.5) / 1728 : (x / 3 + 0.5) / 32), e.v0 + (e.v1 - e.v0) * (y + 0.5) / 54};
+      // What it is there and a hair beside it: a place in 32 bits is not quite the one in 64, and may be past an edge.
+      double low = INFINITY, high = -INFINITY;
+      bool number = true;
+      for (int side = -1; side <= 1; ++side) {
+        const double near[2] = {at[0] + side * 2e-7 * (std::fabs(e.u0) + std::fabs(e.u1)), at[1] + side * 2e-7 * (std::fabs(e.v0) + std::fabs(e.v1))};
+        double v[3];
+        program->evaluate(eval::Point{e.time, std::span(near, e.params)}, v);
+        number = number && std::isfinite(v[part]);
+        low = std::min(low, v[part]), high = std::max(high, v[part]);
+      }
+      if (!number || low > 1e3 * reach || high < -1e3 * reach) continue;
+      const double off = std::max({low - got, got - high, 0.0});
+      ++seen;
+      if (off <= 1e-4 * reach + 1e-5 * std::max(std::fabs(low), std::fabs(high))) continue;
+      if (!wrong++) first = std::to_string(x) + ", " + std::to_string(y) + ": " + std::to_string(got) + ", not " + std::to_string(low) + " to " + std::to_string(high);
+    }
+    EXPECT_EQ(wrong, 0) << e.id << " " << e.name << " at " << first;
+    EXPECT_GT(seen, 1000) << e.id;
+  }
+  Drawer::Drawn now;
+  ASSERT_NO_FATAL_FAILURE(drawer.draw(all.size() + 1, now, 0, film));
+  const auto light = [](double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+  for (U y : {3u, 40u})
+    for (U x = 0; x < kWide; x += 5) {
+      const double at = x / 128.0;
+      const Pixel want = y < 27 ? Pixel{float(light(at)), float(light(0.25)), float(light(0.5)), 1} : Pixel{float(4 * at), float(at / 4), 2, 1};
+      for (int c = 0; c < 4; ++c) EXPECT_NEAR(now.picture[y * kWide + x][c], want[c], 2e-3) << x << ", " << y << " part " << c;
+    }
+  EXPECT_TRUE(tk::noErrors(*device));
+}
+
+// At the film's first instant what a formula goes by is infinite, -0 and no number, in branches that it doesn't take there or does.
+TEST(PackageGpu, WhatAFormulaGoesByIsGivenAsItIs) {
+  const Film film(kFrameHeight, [&](et::Package& s) {
+    const U odd = s.shader(At::FrameEffect, "Odd", R"(import palladion.shader;
+struct Odd : IFrameEffect {
+    struct Params { Formula1<float3> f; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return float4(p.f.at(at.position.x), 1.0); }
+};
+)");
+    eval::Builder b;
+    const auto x = b.param(0), late = lt(b.constant(0.5), b.param(1));
+    const auto far = select(late, x * b.param(2), b.constant(0)), turned = b.op(eval::ExprOp::Atan2, b.param(3), x), kept = select(late, x * b.param(4), x);
+    s.shader_formula(odd, "f", 1, b.graph, {far.id, turned.id, kept.id});
+    const auto t = s.b.time(), none = s.b.constant(0);
+    const eval::E given[] = {select(lt(none, t), s.b.constant(1), none), s.b.constant(1) / t, -abs(t), t / t};
+    for (U k = 0; k < 4; ++k) {
+      const U v = s.shader_value(odd, "f.given", {0}, k);
+      s.pkg->composition->nodes[v]->properties.clear();
+      s.base(v, P::ShaderElement, et::expr({given[k].id, none.id, none.id, none.id}));
+    }
+    s.pkg->composition->effects = {odd};
+  });
+  ASSERT_TRUE(film.package) << film.error;
+  EXPECT_EQ(film.frame->effects[0]->values, (std::vector<U>{0, 0x7f800000, 0x80000000, 0x7fc00000}));
+  PLD_GPU_OPEN(device, tk::options());
+  Drawer drawer(*device, film.package);
+  Drawer::Drawn now;
+  ASSERT_NO_FATAL_FAILURE(drawer.draw(1, now, 0, film));
+  for (U x = 0; x < kWide; ++x) {
+    const double at = (x + 0.5 - 0.5 * kWide) * kFrameHeight / kHigh;
+    EXPECT_EQ(now.picture[x][0], 0) << x;
+    EXPECT_NEAR(now.picture[x][1], at < 0 ? -3.14159265 : 0, 2e-3) << x;  // from below, where +0 would come from above
+    EXPECT_NEAR(now.picture[x][2], at, 5e-3) << x;
   }
   EXPECT_TRUE(tk::noErrors(*device));
 }

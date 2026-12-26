@@ -8,5 +8,7 @@ namespace palladion::shaderc {
 const char* surface_kernel();
 /// The written point and the wrapper of a painted surface, including its light-place kernel.
 const char* painted_kernel();
+/// The same of what a body is made of, where a face of it shows.
+const char* matter_kernel();
 
 }  // namespace palladion::shaderc

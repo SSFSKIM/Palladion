@@ -78,7 +78,7 @@ void csTileCopies(uint3 id : SV_DispatchThreadID) {
         uint2* params = (uint2*)((uint*)g.draws + d.params);
         for (uint k = 0u; k < w.count; ++k) {
             const uint2 loc = params[k];
-            to[fields[k].word] = bitsOf(fields[k], d.values[loc.x + loc.y * tile.row]);
+            to[fields[k].word] = bitsOf(fields[k], asuint(d.values[loc.x + loc.y * tile.row]));
         }
     }
     g.worn[g.first + i] = o;

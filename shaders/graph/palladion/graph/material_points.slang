@@ -197,6 +197,26 @@ public MaterialPoint readMaterialPoint(uint* from, uint reads, MaterialView* vie
     return at;
 }
 
+// ---- What a body is made of at a point of its face ------------------------------------------------------------------------
+// The look's colour is the one that is stated for the whole body, and its `lamps`, which such a point has none of, the metal and the
+// roughness of the face, 16 bits each: they are the skin's to say.
+//
+// `at`: the surface's point there, completed; `rest`: where the surface lies in the body at rest, in metres (palladion/eval/shaders.h,
+// AtRest), which turns the point's `own` and the pixel's ways into what an author is told; `depth`: how deep it lies in the body at rest, in metres, which is 0 on its skin.
+public InsidePoint insideOf(MaterialPoint at, float3x4 rest, float seconds, float depth) {
+    InsidePoint o;
+    o.place = mul(rest, float4(at.own, 1.0));
+    const float3 x = mul(rest, float4(at.ownX, 0.0)), y = mul(rest, float4(at.ownY, 0.0));
+    o.width = at.steps * sqrt(max(dot(x, x), dot(y, y)));
+    o.seconds = seconds, o.depth = depth;
+    return o;
+}
+// What is opaque, lit as a surface.
+public Material faceOf(Matter m, MaterialLook look, float3 way, float3 light) {
+    const Matter of = m.over(float3(look.own[0].w, look.own[1].w, look.own[2].w), way, light);
+    return metalRough(of.color, float(look.lamps & 0xffffu) / 65535.0, float(look.lamps >> 16) / 65535.0).emitting(of.light);
+}
+
 // ---- What arrives at a point of a painted surface: what of it its shader looks at, and 4 words for each lamp that it names -------
 //
 // `told`: Code::reads (find_materials.slang), which the compiler found out: a bit for each part of Arriving that is looked at, and in

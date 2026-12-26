@@ -33,6 +33,7 @@ struct Walker {
     V slope, smooth;      // whether it has a slope, and whether that is the samples' or the segment's
   };
   std::map<std::array<std::uint32_t, 3>, Place> places;  // by scope, the table's first column, the argument
+  std::span<const V> arguments{};  // of a formula of a place
 
   V zero() { return T.flit(0.0f); }
   V or_zero(V x) { return x ? x : zero(); }
@@ -214,6 +215,10 @@ struct Walker {
           r.v = T.load(Buf::Leaves, T.bin(Bin::IAdd, leaf_base, T.ulit(L.leaf_slot[x])));
           break;
         case ExprOp::Param:
+          if (L.arguments) {
+            r.v = arguments[n.index];
+            break;
+          }
           r.v = n.index == 0 ? u : v;
           r.t[n.index] = T.flit(1.0f);
           break;
@@ -495,6 +500,18 @@ void walk_kernel(const Lowered& L, const EmitOptions& o, Target& T) {
     put(b, 3 + k, T.sel(finite(D[1][k]), D[1][k], w.zero()));
   }
   T.store(f, flags);
+}
+
+std::vector<V> walk_place(const Lowered& L, std::span<const V> arguments, Target& T) {
+  const EmitOptions none;
+  Walker w{L, none, T, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, arguments};
+  w.val.assign(L.scopes.size(), std::vector<Dual>(L.graph.nodes.size()));
+  w.states.resize(L.scopes.size());
+  w.index.resize(L.scopes.size());
+  w.scope(0);
+  std::vector<V> out;
+  for (std::uint32_t k = 0; k < L.outputs.size(); ++k) out.push_back(w.operand(0, kNone, k, L.outputs[k]).v);
+  return out;
 }
 
 }  // namespace palladion::render::expr::detail

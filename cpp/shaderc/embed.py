@@ -65,6 +65,7 @@ const std::array<EngineModule, {len(modules)}>& modules() {{
 const std::array<unsigned char, 32> kGenerator = {{{", ".join(str(x) for x in h.digest())}}};
 const char* surface_kernel() {{ return "surface_material.v2.{hashlib.sha256(found.encode()).hexdigest()[:8]}"; }}
 const char* painted_kernel() {{ return "painted_surface.{hashlib.sha256(painted.encode()).hexdigest()[:16]}"; }}
+const char* matter_kernel() {{ return "matter_face.v2.{hashlib.sha256(found.encode()).hexdigest()[:8]}"; }}
 }}  // namespace palladion::shaderc
 """
 out.parent.mkdir(parents=True, exist_ok=True)
