@@ -18,7 +18,8 @@ from palladion.film.tests.bench import Bench
 pytestmark = pytest.mark.skipif(not default_daemon().exists(), reason="no palladiond built")
 
 OTHER = """import palladion as P
-s = P.Scene(fps=30, background_color="#203040")
+
+s = P.Scene(fps=30, background="#203040")
 dot = P.Dot(3*P.LEFT)
 s.add(dot)
 s.play(dot.animate(run_time=2, rate_func=P.linear).shift(6*P.RIGHT))

@@ -155,8 +155,8 @@ def test_what_cannot_be_is_refused():
         P.View(width=3, height=3)
     with pytest.raises(ValueError, match="bloom.*finished picture is the scene's"):
         P.View(P.Camera(bloom=1))
-    with pytest.raises(TypeError, match="P.View takes a P.Camera, a P.Stage or an object"):
-        P.View("shots/two.py")
+    with pytest.raises(TypeError, match="P.View takes a P.Camera, a P.Stage, an object"):
+        P.View(3)
     s = P.Scene()
     s.add(ball, P.View(P.Square(), width=3))
     s.wait(1)

@@ -72,7 +72,7 @@ def _run(script: Path, scene: str | None, site: tuple) -> Shot:
         passed = ["--blob-root", flags.blob_root] if flags.blob_root else []
         passed += ["--rehearse"] if flags.rehearse else []
     if name in waiting:
-        raise DiagnosticError("VIEW_INVALID", f"P.View shows {name}, which shows this scene: " + ", which shows ".join([*waiting[waiting.index(name):], name]), *site[:2])
+        raise DiagnosticError("VIEW_SCRIPT_FAILED", f"P.View shows {name}, which shows this scene: " + ", which shows ".join([*waiting[waiting.index(name):], name]), *site[:2])
     # Its picture is its own: of a film it has the look, and what the film does to the whole picture comes once, over this scene's.
     environment = {k: v for k, v in os.environ.items() if k not in (runner.FILM_SHOT, runner.FILM_FRAME, runner.FILM_FINISH)}
     done = subprocess.run([sys.executable, *subprocess._args_from_interpreter_flags(), str(script), *(["--scene", scene] if scene else []), "--out", str(out), *passed],
@@ -80,7 +80,7 @@ def _run(script: Path, scene: str | None, site: tuple) -> Shot:
     built = _built(out) if done.returncode == 0 else None
     if built is None:
         said = "\n    ".join((done.stderr.strip() or done.stdout.strip() or "it left no scene (is there a P.run?)").splitlines()[-12:])
-        raise DiagnosticError("VIEW_INVALID", f"P.View shows {name}, and that script ended with status {done.returncode}:\n    {said}", *site[:2])
+        raise DiagnosticError("VIEW_SCRIPT_FAILED", f"P.View shows {name}, and that script ended with status {done.returncode}:\n    {said}", *site[:2])
     for line in done.stderr.splitlines():
         print(line, file=sys.stderr)
     data = built.package.read_bytes()
