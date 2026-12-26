@@ -132,6 +132,8 @@ class Area:
 
         if at_line.plays(mob, lambda: mob.animate(run_time=0).place_in(self, align, breaks=breaks)):
             return mob
+        if getattr(mob, "_takes_room", None) is not None:
+            return mob._takes_room(self)
         return place(self, mob, align, breaks)
 
     @property

@@ -11,6 +11,7 @@
 
 #include "palladion/eval/expr_path.h"
 #include "palladion/eval/linear_path.h"
+#include "palladion/eval/mapped_path.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
 
@@ -269,11 +270,19 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
                  " (node " + std::to_string(i) + ")" + which + ": " + why);
       };
       linear(path->source_as_LinearPath(), "");
+      const auto mapped = [&](const S::MappedPath* m, const std::string& which) {
+        if (!m) return;
+        if (auto why = mapped_path_refusal(*m, count, resource); !why.empty())
+          refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
+                 " (node " + std::to_string(i) + ")" + which + ": " + why);
+      };
+      mapped(path->source_as_MappedPath(), "");
       if (const auto* s = path->source_as_PathSwitch(); s && s->alternates())
         for (std::uint32_t k = 0; k < s->alternates()->size(); ++k) {
           const S::PathAlternate& a = *s->alternates()->Get(k);
           const std::string which = "'s alternate " + std::to_string(k + 1);
           linear(a.source_as_LinearPath(), which);
+          mapped(a.source_as_MappedPath(), which);
           if (const auto* e = a.source_as_ExprPath())
             if (auto why = expr_path_refusal(*e, count, resource); !why.empty())
               refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +

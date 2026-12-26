@@ -15,6 +15,7 @@
 
 #include "node_parts.h"
 #include "palladion/render/coverage2d/frame_parts.h"
+#include "palladion/render/coverage2d/image.h"
 #include "palladion/render/tier0/strips.h"
 #include "palladion/render/tier0/thread_pool.h"
 #include "resident_pictures.h"
@@ -50,6 +51,27 @@ std::vector<graph::LayeredStep> layered_steps(const FrameLayers& all, const Fram
     to.layers = params(s.laid);
     for (uint32_t r = s.first; r < s.first + s.runs; ++r) to.runs.push_back({all.drawn->overlay[r]->hash, params(all.read[r])});
   }
+  return out;
+}
+
+std::vector<graph::ShaderPaint> shader_paints(std::span<const ShaderPicture> all) {
+  std::vector<graph::ShaderPaint> out;
+  for (const ShaderPicture& s : all) {
+    graph::ShaderPaint& p = out.emplace_back(graph::ShaderPaint{s.call, {}, s.width, s.height});
+    std::ranges::copy(s.turn, p.maps.begin()), std::ranges::copy(s.from, p.maps.begin() + 4), std::ranges::copy(s.box_turn, p.maps.begin() + 8);
+  }
+  return out;
+}
+std::vector<graph::LayeredStep> shaded_steps(const scene::FrameDescription& frame, const FrameLayers* layers, const FrameParts* made, int width, int height,
+                                             const CpuResources& resources) {
+  std::vector<graph::LayeredStep> out = layers ? layered_steps(*layers, made) : std::vector<graph::LayeredStep>(frame.overlay.size());
+  const auto of = [&](const std::shared_ptr<const scene::OverlayStep>& step) {
+    return step ? shader_paints(shader_pictures(*step, float(width) / frame.view->frame_size[0], width, height, resources)) : std::vector<graph::ShaderPaint>{};
+  };
+  for (size_t k = 0; k < out.size(); ++k)
+    if (layers && layers->steps[k].stack)
+      for (size_t r = 0; r < out[k].runs.size(); ++r) out[k].runs[r].paints = of(layers->drawn->overlay[layers->steps[k].first + r]);
+    else out[k].paints = of(frame.overlay[k]);
   return out;
 }
 
@@ -281,7 +303,7 @@ void register_layers2d(graph::Registry& r, const Options& options) {
   const auto require = [&](bool ok) {
     if (!ok) throw std::logic_error("coverage2d: " + error);
   };
-  ensure_layer_form(r);
+  ensure_layer_form(r), regions::add_shader_paint(r);
   Form form{kLayersForm, regions::overlay_tiled_form().components, ""};
   require(r.add_form(std::move(form), &error));
   NodeKind k;
@@ -294,7 +316,9 @@ void register_layers2d(graph::Registry& r, const Options& options) {
   k.params.push_back(p);
   PortDecl in;
   in.name = "layers", in.domain = Domain::Data, in.structure = Structure::Records, in.coverage = graph::Coverage::None, in.list = in.optional = true;
-  k.inputs = {in};
+  PortDecl paints = in;  // what shaders of the package make for the pictures' draws
+  paints.name = "paints";
+  k.inputs = {in, paints};
   k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
   k.reuse = Reuse::Frame;
   require(r.add_kind(std::move(k), &error));

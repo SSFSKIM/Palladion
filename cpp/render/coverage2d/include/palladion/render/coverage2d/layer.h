@@ -39,8 +39,11 @@ inline constexpr char kLayersForm[] = "motion.layers2d.v1";
 
 graph::Params layer_params(const LayerName&);
 LayerName layer_name(std::span<const graph::Value>);
-// What the frame's graph reads (graph::build_today).
+// What the frame's graph reads (graph::build_today): of the kept layers, where there are any, and of what shaders of the package make.
 std::vector<graph::LayeredStep> layered_steps(const FrameLayers&, const FrameParts* made = nullptr);
+std::vector<graph::LayeredStep> shaded_steps(const scene::FrameDescription& frame, const FrameLayers* layers, const FrameParts* made, int width, int height,
+                                             const CpuResources& resources);
+std::vector<graph::ShaderPaint> shader_paints(std::span<const ShaderPicture>);
 
 // What the graph asks of a part in every frame that reads it, whether or not it is made there.
 struct LayerFacts {

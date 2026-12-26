@@ -119,6 +119,8 @@ class FrameData {
   const FrameLayers::Step* cut(const ir::Hash& step) const;
   // The layers that a step or a run reads as it is; null: none are kept.
   const StepLayers* reads(const ir::Hash& step) const;
+  // What shaders of the package make for the draws of a step or a run (coverage2d::shader_pictures), as its node reads them.
+  const std::vector<ShaderPicture>& shaders(const ir::Hash& step, const regions::FrameContext& context) const;
   // bin::drawn_points of a step; 0 for one the frame does not have.
   uint64_t points(const ir::Hash& step, const regions::FrameContext& context) const;
   uint64_t points(const regions::FrameContext& context) const;  // of all of its steps, equal ones once

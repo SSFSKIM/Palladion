@@ -296,7 +296,7 @@ bool same_paint(const std::optional<eval::EvaluatedPaint>& a, const std::optiona
          a->interpolation == b->interpolation && a->premultiplied == b->premultiplied && bits(a->place, b->place) &&
          bits(a->from, b->from) && bits(a->to, b->to) && a->source == b->source && bits(a->sigma, b->sigma) &&
          std::bit_cast<std::uint64_t>(a->alpha) == std::bit_cast<std::uint64_t>(b->alpha) &&
-         std::bit_cast<std::uint64_t>(a->brightness) == std::bit_cast<std::uint64_t>(b->brightness) && a->tinted == b->tinted &&
+         std::bit_cast<std::uint64_t>(a->brightness) == std::bit_cast<std::uint64_t>(b->brightness) && bits(a->box, b->box) && a->tinted == b->tinted &&
          a->inverse == b->inverse && a->pixelated == b->pixelated && a->image == b->image && a->size == b->size && a->wrap_u == b->wrap_u &&
          a->wrap_v == b->wrap_v &&
          same_grain(a->grain, b->grain) && same_field(a->field, b->field) && same_form(a->form.get(), b->form.get()) && same_corners(*a, *b);

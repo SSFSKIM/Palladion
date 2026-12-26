@@ -675,10 +675,11 @@ class Writer {
   /// `light`: what the node's Brightness and all above it give.
   bool painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, S::PropertyId color, float alpha,
                const std::array<double, 2>* q0, double light, LightOf light_of = LightOf::Overlay);
-  bool painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::array<double, 4>& own, std::uint32_t i, float alpha,
+  bool painted_by(Draw2& d, const eval::EvaluatedPaint& g, const EvaluatedNode& n, const std::array<double, 4>& own, std::uint32_t i, float alpha,
                   const std::array<double, 2>* q0);
   bool coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, S::PropertyId color, float alpha,
                 const std::array<double, 2>* q0, double light, LightOf light_of);
+  std::shared_ptr<const ShaderCall> worn(const EvaluatedNode& n, const eval::NodePrep& p, std::uint32_t shader) const;
   void edged(Draw2& d, const eval::EvaluatedEdge& from, const std::array<double, 2>* q0);
   /// painted() with a SoftPicture: `place` its use's, over the geometry as re-based; `sc`: the scene of the draw.
   void blurred(Draw2& d, std::uint32_t i, const eval::EvaluatedPaint& g, const Affine2d& place, const std::array<double, 4>& color,

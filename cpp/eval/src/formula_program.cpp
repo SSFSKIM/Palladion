@@ -100,6 +100,7 @@ void FormulaProgram::Writer::node(const Program& p, std::uint32_t i, const Frame
     case ExprOp::LoopIndex: out = constant(f.k); break;
     case ExprOp::Time: out = of(leaves.time()); break;
     case ExprOp::Read: out = of(leaves.read(n.index)); break;
+    case ExprOp::Param: out = of(leaves.param(n.index)); break;
     default: {
       Name x[kMostOperands];
       for (std::uint32_t k = 0; k < n.count; ++k) x[k] = slot(p, p.operands_[n.first + k], f);

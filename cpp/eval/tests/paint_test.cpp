@@ -376,8 +376,14 @@ TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   const auto gradient = [](Pkg& s) { return s.gradient<Linear>(s.stop_list(red_to_blue()), {0, 0, 0}, {1, 0, 0}); };
   says("", [&](Pkg& s, const Made& m) { over(s, m, gradient(s), S::PaintUnit::Box), light(s, m).on_base = true; });
   says("", [&](Pkg& s, const Made& m) { over(s, m, s.image_paint(image_data(1, 1, {1, 2, 3, 4}))); });
-  says("which is no gradient, ImagePaint or FieldPaint", [&](Pkg& s, const Made& m) { over(s, m, m.paint); });
-  says("which is no gradient, ImagePaint or FieldPaint", [&](Pkg& s, const Made& m) { over(s, m, 9999); });
+  says("which is no gradient, ImagePaint, FieldPaint or Shader", [&](Pkg& s, const Made& m) { over(s, m, m.paint); });
+  says("which is no gradient, ImagePaint, FieldPaint or Shader", [&](Pkg& s, const Made& m) { over(s, m, 9999); });
+  says("is a shader that no stage of this build compiled", [&](Pkg& s, const Made& m) { over(s, m, s.shader(S::ShaderPoint::Paint, "Hatch")), light(s, m).on_base = true; });
+  says("which is no IPaint but a FrameEffect", [&](Pkg& s, const Made& m) { over(s, m, s.shader(S::ShaderPoint::FrameEffect, "Look")); });
+  says("in the shape and in its box; its unit is User", [&](Pkg& s, const Made& m) { over(s, m, s.shader(S::ShaderPoint::Paint, "Hatch"), S::PaintUnit::Box); });
+  says("is painted by a shader, and", [&](Pkg& s, const Made& m) {
+    over(s, m, s.shader(S::ShaderPoint::Paint, "Hatch")), s.paint_with(square(s), true, s.soft_picture(m.user, {0.1, 0.1}));
+  });
   says("lights a blurred picture", [&](Pkg& s, const Made& m) { over(s, m, s.soft_picture(square(s, 0), {0.5, 0})); });
   says("its unit is Rest too", [&](Pkg& s, const Made& m) { over(s, m, gradient(s), S::PaintUnit::Rest); });
   says("below 0 or not finite", [&](Pkg& s, const Made& m) { light(s, m).power = -1; });
@@ -694,6 +700,37 @@ TEST(AtRest, WhatShadesAFormLiesOnItsHeightsWhereTheyHaveGone) {
   EXPECT_NEAR(height(0, 0), 2 + 0.35 * 1.5, 1e-4);  // a picture's cells are 2/3 apart, and it is a tenth wide
   EXPECT_NEAR(height(30, 0), 2 + 0.1 * 1.5, 1e-4);  // the drawing leans by then, its middle a quarter to the right
   EXPECT_EQ(height(0, 1), 0);
+}
+
+// A shader of the package is told its user's own coordinates, through the use's place, and the user's box as it is now.
+TEST(Paints, AShaderIsGivenTheBoxOfWhatItPaints) {
+  Package s;
+  const auto n = square(s), line = s.path(0, path_data({V::MoveTo, V::LineTo}, {0, 1, 4, 1}));
+  s.base(n, P::Scale, constant({3, 3, 3}));
+  const auto hatch = s.shader(S::ShaderPoint::Paint, "Hatch");
+  s.paint_with(n, true, hatch, S::PaintUnit::User, Six{2, 0, 0, 2, 1, 0});
+  s.paint_with(line, false, hatch);
+  s.base(line, P::StrokeWidth, constant({0.2}));
+  s.t().root = s.frames(1);
+  ir::Diagnostics d;
+  const Bytes wire = s.wire();
+  auto pb = ir::PackageBuild::from_wire(wire, d);
+  ASSERT_TRUE(pb) << messages(d);
+  ASSERT_TRUE(ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) && ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d)) << messages(d);
+  add_shaders(*pb, {{"Hatch", {}}});
+  const auto done = pb->finish(d);
+  ASSERT_TRUE(done) << messages(d);
+  const auto file = ir::parse_container(done->file, ir::Verify::Full, d);
+  ASSERT_TRUE(file) << messages(d);
+  const auto e = SceneEvaluator::create(*file, d);
+  ASSERT_TRUE(e) << messages(d);
+  const EvaluatedScene now = e->evaluate(0);
+  const EvaluatedPaint fill = *now.nodes[n].paints->fill, stroke = *now.nodes[line].paints->stroke;
+  EXPECT_EQ(fill.kind, EvaluatedPaint::Kind::Shader);
+  EXPECT_EQ(fill.source, hatch);
+  EXPECT_EQ(fill.place, (Six{2, 0, 0, 2, 1, 0}));
+  EXPECT_EQ(fill.box, (std::array<double, 4>{-1, -1, 1, 1}));
+  EXPECT_EQ(stroke.box, (std::array<double, 4>{0, -1, 4, 3}));  // a level line's is as high as it is long, about it
 }
 
 // The picture lies where its source lies, whatever turns and scales either of them, and a frame of it is no snapshot.
@@ -1134,6 +1171,17 @@ TEST(Paints, WhatCannotBeDrawnIsRefusedByName) {
        }},
       {"a gradient on a card", "PAINT_UNSUPPORTED", "in-world card",
        [&](Package& s) { const auto a = square(s, s.group(0, S::Embedding::PlanarInWorld)); s.paint_with(a, true, linear(s)); }},
+      {"a shader of the frame", "PAINT_INVALID", "which is no IPaint but a FrameEffect",
+       [&](Package& s) { s.paint_with(square(s), true, s.shader(S::ShaderPoint::FrameEffect, "Look")); }},
+      {"a shader in the box", "PAINT_INVALID", "its unit is User",
+       [&](Package& s) { s.paint_with(square(s), false, s.shader(S::ShaderPoint::Paint, "Hatch"), S::PaintUnit::Box); }},
+      {"a shader's under a blur", "PAINT_UNSUPPORTED", "is shown as a picture by a SoftPicture",
+       [&](Package& s) {
+         const auto g = s.group(), a = square(s, g), b = square(s);
+         s.paint_with(a, true, s.shader(S::ShaderPoint::Paint, "Hatch")), s.paint_with(b, true, s.soft_picture(g, {0.1, 0.1}));
+       }},
+      {"a shader's on a card", "PAINT_UNSUPPORTED", "in-world card",
+       [&](Package& s) { const auto a = square(s, s.group(0, S::Embedding::PlanarInWorld)); s.paint_with(a, true, s.shader(S::ShaderPoint::Paint, "Hatch")); }},
       {"a blend of a stop list", "BLEND_UNSUPPORTED", "draws nothing in 2D",
        [&](Package& s) { blend(s, s.stop_list({}), S::BlendMode::Screen); }},
       {"a blend on a card", "BLEND_UNSUPPORTED", "in-world card",

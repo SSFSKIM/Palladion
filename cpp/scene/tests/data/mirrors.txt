@@ -95,7 +95,10 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # shader that reads one does by the list of its fields'.
 # C2 read (schema 80): a form's light waits for its casters' fades, fills and places, and for their forms, which
 # PictureWaits carries to varies.cpp and still.cpp as its lamps'; and a paint's step for the form that they lie on.
-read_graph	906689309bbfe82820362d571cf1c69d
+# C3 maps (schema 82): a path's paint step waits for the values of the shaders that paint it, by the same list
+# (NodePrep::shader_values), which varies.cpp takes through gradient_follows, those under a form's lights too (paint_uses_under, as
+# each_paint has them); they move and thin no path.
+read_graph	fccd207add47949a75100132a20d46db
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
@@ -119,6 +122,8 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # and the cuts it was made of, as before; the memo's key names the same three.
 # C2 read (schema 66): of a node with time of its own those runs are of that time (ReadsAhead::node), and the memo's key asks
 # for them at it.
+# C3 maps read (schema 82): a MappedPath is another source made at its instant: per_instant(), source_timed() and the reads of its
+# formula hold for it as for a sum's, so the key has them; its path is the value.
 # C3 (Copies' tables; N1's read of it is owed): a Copies' step leaves where its tables stand in the node (EvaluatedNode::along); no memo
 # holds it, for a memo holds only what draws in 2D (open.cpp geometry_slot).
 # C2 read (what lies on a lit form): the box of a node that is asked only for what comes near it is that of its control points, which
@@ -127,6 +132,6 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # there (program.h); it goes through no memo, and what a frame says of it is writer.cpp's shape_at.
 # PC read (schema 81): a mesh that a rig bends takes its numbers from the rig's row, which follows from what the rig is told alone; it goes
 # through no memo, and what a frame says of it is writer.cpp's bent_at.
-run_geometry	95a752db62c3419bdf28a3f2d0e314d0
+run_geometry	aba86f65c06463b47fee16ac029feb2e
 run_step's geometry case	52580a7cff3f74fd5fb7e38d0787c542
 warp	4f932bc16783ca59422dd96c69fcdee8

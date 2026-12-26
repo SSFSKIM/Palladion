@@ -230,7 +230,7 @@ class Order:
 
     def since(self, item, edge: str = "start") -> int:
         """How many flicks after the play `item` begins, or ends, at the least."""
-        a, b = (id(self._play), "start"), (id(item), edge)
+        a, b = (id(self.play), "start"), (id(item), edge)
         self._least_after(a, b, T.INT64_MAX)
         return max(self._reach[a][0].get(b, 0), 0)
 

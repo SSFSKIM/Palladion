@@ -761,6 +761,32 @@ TEST(Lint, NothingMovesAndNobodySpeaks) {
   EXPECT_EQ(d.items()[0].line, 40u);  // the move before it
 }
 
+TEST(Lint, AShadersPaintWhoseValuesMoveIsMotion) {
+  const auto hatched = [](double gap, bool lit) {
+    return quiet(9, [&](et::Package& p) {
+      const auto ink = p.shader(S::ShaderPoint::Paint, "Hatch"), value = p.shader_value(ink, "gap", {1});
+      const auto n = shape(p, -3, 0, 1, 1);
+      if (lit) {
+        const std::uint32_t zero = p.b.constant(0).id, one = p.b.constant(1).id;
+        const auto paint = p.form_paint(p.form({zero, zero, zero, one}, {S::FormPieceT{}}), {0, 0, 0});
+        p.form_light(paint, p.form_lamp({1, 1, 1}), p.stop_list({{0, {1, 1, 1}}, {1, {1, 1, 1}, 0}}));
+        auto& base = p.pkg->composition->nodes[paint]->kind.AsFormPaint()->base;
+        base = std::make_unique<S::PaintUseT>(), base->node = ink;
+        p.paint_with(n, true, paint);
+      } else {
+        p.paint_with(n, true, ink);
+      }
+      const std::uint32_t all = p.frames(10 * kSecond), rest = p.elastic(0);
+      p.t().intervals[p.t().root]->children.push_back(p.seq({all, rest}));
+      p.tween(value, P::ShaderElement, all, constant({1, 0, 0, 0}), constant({gap, 0, 0, 0}));
+    }, true, [](ir::PackageBuild& pb) { et::add_shaders(pb, {{"Hatch", {et::shader_field("gap", S::ShaderFieldType::Float)}}}); });
+  };
+  for (const bool lit : {false, true}) {
+    EXPECT_EQ(codes(hatched(5, lit)), "") << lit;
+    EXPECT_EQ(codes(hatched(1, lit)), "DEAD_AIR") << lit;
+  }
+}
+
 TEST(Lint, AGradientThatMovesIsMotion) {
   const auto sky = [](bool moves) {
     return quiet(9, [&](et::Package& p) {

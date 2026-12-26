@@ -9,6 +9,7 @@
 #include <random>
 
 #include "palladion/render/coverage2d/image.h"
+#include "palladion/scene/rest.h"
 #include "tiles_told.h"
 
 namespace palladion::render::coverage2d {
@@ -363,6 +364,64 @@ TEST(Image, AFileThatIsNoneIsSaid) {
   ImageStore store;
   images.all.push_back({1, 2, 3});
   EXPECT_THROW(shoot(images, Images::name(0), {1, 0, 0, 1, 0, 0}, 4, 4, store), std::invalid_argument);
+}
+
+// What a shader is asked to paint: the pixels that a draw can touch, and where its own space and its box lie from their corner.
+struct Shaded {
+  scene::Draw2 d;
+  explicit Shaded(std::vector<scene::Vec2> points, scene::Affine2d place = {1, 0, 0, 1, 0, 0}, std::array<double, 4> box = {0, 0, 40, 20}) {
+    std::vector<uint8_t> verbs(points.size(), 1);
+    verbs[0] = 0;
+    d.geometry = scene::GeometryRef::generated(scene::make_path32(verbs, points));
+    d.transform = {1, 0, 0, 1, 0, 0}, d.color = {0, 0, 0, 1}, d.opacity = 1, d.paint = scene::PaintKind::Shader;
+    d.shader = scene::make_shader_use({std::make_shared<scene::ShaderCall>(), place, box, {}});
+  }
+  std::optional<ShaderPicture> at(const scene::Affine2d& px) const { return shader_picture(d, *d.shader, px, 640, 360, {}); }
+};
+const std::vector<scene::Vec2> kBar{{0, 0}, {40, 0}, {40, 20}, {0, 20}};
+
+TEST(ShaderPicture, IsOfThePixelsThatAFillOrAStrokeCanTouch) {
+  Shaded bar(kBar);
+  const auto fill = bar.at({1, 0, 0, 1, 100, 200});
+  ASSERT_TRUE(fill);
+  EXPECT_EQ((std::array{fill->x, fill->y, fill->width, fill->height}), (std::array<uint32_t, 4>{96, 192, 48, 32}));
+  EXPECT_FALSE(bar.at({1, 0, 0, 1, 700, 0}));
+  EXPECT_EQ(bar.at({1, 0, 0, 1, -30, 350})->x, 0u);
+  // A stroke 6 wide with mitres of up to 4 of that reaches 12 past it, under a map twice as large 24, and no further.
+  bar.d.stroke = scene::Stroke{6};
+  for (const double size : {1., 2.}) {
+    const auto line = bar.at({size, 0, 0, size, 100, 200});
+    ASSERT_TRUE(line);
+    EXPECT_LE(line->x, 100 - 12 * size);
+    EXPECT_GE(line->x + 20, 100 - 12 * size);
+    EXPECT_GE(line->x + line->width, 100 + 52 * size);
+    EXPECT_LE(line->x + line->width, 120 + 52 * size);
+  }
+  bar.d.place = scene::Place::InView, bar.d.placement = {.5, 0, 0, .5, 0, 0}, bar.d.width_in_view = 3, bar.d.transform = {};
+  const auto seen = bar.at({1, 0, 0, 1, 100, 200});  // by a camera that shows it twice as large: 6 wide again
+  ASSERT_TRUE(seen);
+  EXPECT_LE(seen->x, 88u);
+    EXPECT_GE(seen->x + 20, 88u);
+  EXPECT_FALSE(bar.at({1, 0, 0, 1, 700, 0}));
+}
+
+TEST(ShaderPicture, ItsBoxLiesInTheShapesOwnCoordinatesWhateverItsPlace) {
+  const auto told = [](const ShaderPicture& s, double x, double y) {  // at the pixel (x, y)
+    const double u = x - s.x, v = y - s.y;
+    std::array<double, 4> out;
+    for (size_t k = 0; k < 2; ++k) out[k] = s.from[k] + s.turn[k] * u + s.turn[k + 2] * v, out[k + 2] = s.from[k + 2] + s.box_turn[k] * u + s.box_turn[k + 2] * v;
+    return out;
+  };
+  const scene::Affine2d px{2, 0, 0, 2, 100.5, 200.5};
+  // (10, 5) of the bar, a quarter along either side: with a place, and with the bar's origin moved to a corner of it, as it is
+  // for a draw seen from very near.
+  const auto plain = told(*Shaded(kBar).at(px), 120, 210), placed = told(*Shaded(kBar, {5, 0, 0, 5, 10, 0}).at(px), 120, 210);
+  for (size_t k = 0; k < 4; ++k) EXPECT_NEAR(plain[k], (std::array{10., 5., .25, .25})[k], 1e-5) << k;
+  for (size_t k = 0; k < 4; ++k) EXPECT_NEAR(placed[k], (std::array{0., 1., .25, .25})[k], 1e-5) << k;
+  std::vector<scene::Vec2> moved = kBar;
+  for (auto& p : moved) p[0] -= 40, p[1] -= 20;
+  const auto near = told(*Shaded(moved, {1, 0, 0, 1, -40, -20}, {-40, -20, 0, 0}).at({2, 0, 0, 2, 180.5, 240.5}), 120, 210);
+  for (size_t k = 0; k < 4; ++k) EXPECT_NEAR(near[k], plain[k], 1e-5) << k;
 }
 
 }  // namespace

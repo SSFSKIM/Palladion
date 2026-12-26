@@ -160,7 +160,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
         also = () if last else compiler.outside() + ([made] if made is not None else [])
         with core.compiling(also=also, last=last), \
                 contextlib.nullcontext() if at is None else deferring():
-            from palladion import light
+            from palladion import light, maps
             from palladion.paint import edge, grain
             from palladion.mobject.effects import gather, settle_shadows
             from palladion.rig import joined, sheet
@@ -190,6 +190,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             if compiler.traces():  # after the camera and the lens have settled every read's node and frame
                 trails.bind_boxes(core.root)
             gather(core)
+            maps.settle(core)
             joined.settle(core)
             moments.settle(compiler)  # last: every clip, and the frames each plays over
             tokens.settle(scene, compiler)

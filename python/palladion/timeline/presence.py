@@ -2447,8 +2447,12 @@ def _changes(target, memo: dict) -> bool:
 
 
 def _materials(nodes) -> list:
-    """The shaders that surfaces among `nodes` are made of."""
-    return [n.shader for n in nodes if isinstance(n, Surface) and n.shader is not None]
+    """The shaders that surfaces among `nodes` are made of, and that paths among them are painted with."""
+    from palladion.core import Shader
+
+    worn = [n.shader for n in nodes if isinstance(n, Surface) and n.shader is not None]
+    return worn + [u.node for n in nodes for u in (getattr(n, "fill_paint", None), getattr(n, "stroke_paint", None))
+                   if u is not None and isinstance(u.node, Shader)]
 
 
 def _reads_in_scene(root: Node, extra) -> list:

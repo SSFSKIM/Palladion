@@ -6,6 +6,7 @@
 //                     that an overlay under a moving 3D camera keeps its hash. Its inputs are two lists, empty for most: the
 //                     parts of kept layers that the step reads (engine.layer2d, cpp/render/coverage2d's kind); and, of a step
 //                     that is laid of layers and of runs of its other draws, those runs' own engine.overlay2d nodes.
+//                     And a third, of what shaders of the package paint its draws with (package.paint).
 //   engine.view3d     when the 3D section is not empty: the view section's hash, the 3D section's hash, and a step
 //                     selector (0 when scene3_steps is 1, else the step's index; under two_views also scene3_steps
 //                     itself, the mean of the steps' light). Its one input is a list of the products that hold the
@@ -124,8 +125,9 @@ float look_exposure(std::uint32_t param);
 std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s);
 
 /// The kinds of a package's shaders (cpp/render/package registers and runs them): what one does to the whole picture from
-/// each pixel alone and from those round it, and the texture one makes, a kind for each form it may be stored in.
-inline constexpr char kPackageEffect[] = "package.effect", kPackageFilter[] = "package.filter";
+/// each pixel alone and from those round it, the pixels it paints a shape with, and the texture one makes, a kind for each form it
+/// may be stored in.
+inline constexpr char kPackageEffect[] = "package.effect", kPackageFilter[] = "package.filter", kPackagePaint[] = "package.paint";
 const char* package_texel_kind(schema::TexelFormat f);
 /// How a call is made at an output's size (package::Package::passes says it): how many passes a shader that has several
 /// runs, 0 for one that runs once, and whether each gives its picture a size of its own.
@@ -157,15 +159,25 @@ Params package_params(const scene::ShaderCall& call, const ShaderPasses& passes)
 
 /// Whether a description's shutter is one that `two_views` looks up in two views, as far as the graph tells.
 bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots);
+/// What a shader of the package makes for a draw of the overlay (coverage2d::ShaderPicture): the call, and from pixels to the places
+/// it is told, 12 numbers, for so many pixels.
+struct ShaderPaint {
+  std::shared_ptr<const scene::ShaderCall> call;
+  std::array<float, 12> maps{};
+  std::uint32_t width = 0, height = 0;
+};
+
 /// What an overlay step reads: its engine.layer2d nodes, in the order that its paints name them, or the engine.parts2d that
 /// make all of them for this frame alone (coverage2d::StepLayers::makers), and the runs that it is cut
 /// into, each a step of draws with layers of its own (coverage2d::layered_steps).
 struct LayeredStep {
   bool alone = false;  // engine.parts2d
   std::vector<Params> layers;
+  std::vector<ShaderPaint> paints;  // what shaders make for its draws, in the order that its paints name them
   struct Run {
     ir::Hash step;
     std::vector<Params> layers;
+    std::vector<ShaderPaint> paints;
   };
   std::vector<Run> runs;
 };
@@ -190,6 +202,7 @@ struct WorldInputs {
   std::vector<Copy> copies;
   std::optional<Params> drawn;  // of the engine.layers2d that draws those that change; and what they read
   std::vector<Params> drawn_layers;
+  std::vector<ShaderPaint> drawn_paints;
 };
 
 /// Today's graph of a description, with the roots asked for. What the package's shaders do to the frame comes after the

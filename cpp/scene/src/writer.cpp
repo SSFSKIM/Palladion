@@ -207,6 +207,8 @@ bool finite_draws(std::span<const Draw2> draws) {
           return false;
       }
     }
+    if (d.shader && (!d.shader->call->finite || !std::all_of(d.shader->place.begin(), d.shader->place.end(), within) || !std::all_of(d.shader->box.begin(), d.shader->box.end(), within)))
+      return false;
     if (d.edge) {
       const EdgeUse& e = *d.edge;
       if (!within(e.softness) || (e.stops && !shares(*e.stops)) || !std::all_of(e.grain.place.begin(), e.grain.place.end(), within)) return false;
@@ -1085,6 +1087,13 @@ void Writer::edged(Draw2& d, const eval::EvaluatedEdge& from, const std::array<d
   d.edge = make_edge(std::move(e));
 }
 
+/// The call of Shader node `shader`, by the values that `n`, node `p`, has of what it wears.
+std::shared_ptr<const ShaderCall> Writer::worn(const EvaluatedNode& n, const eval::NodePrep& p, std::uint32_t shader) const {
+  return material_at(*o_.shaders, shader, [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
+    return n.paints->shader[std::size_t(std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v) - p.shader_values.begin())][x];
+  });
+}
+
 bool Writer::coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color, float alpha,
                       const std::array<double, 2>* q0, double light, LightOf light_of) {
   d.blend = prep(i).draw_blend();
@@ -1102,12 +1111,12 @@ bool Writer::coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color
     d.color = held(n[color], alpha);
     return true;
   }
-  return painted_by(d, **use, n[color], i, alpha, q0);
+  return painted_by(d, **use, n, n[color], i, alpha, q0);
 }
 
 /// The same by the paint `g`, `own` being the colour that a tinted one takes.
-bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::array<double, 4>& own, std::uint32_t i, float alpha,
-                        const std::array<double, 2>* q0) {
+bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const EvaluatedNode& n, const std::array<double, 4>& own, std::uint32_t i,
+                        float alpha, const std::array<double, 2>* q0) {
   using K = eval::EvaluatedPaint::Kind;
   if (g.kind == K::None) return false;
   if (g.kind == K::Solid) {  // its own alpha and the node's, multiplied as the snapshot's writer does
@@ -1133,6 +1142,15 @@ bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::arra
     d.paint = PaintKind::Picture;
     d.color = g.tinted ? held(own, alpha) : Vec4{0, 0, 0, alpha};
     d.picture = std::move(use);
+    return true;
+  }
+  if (g.kind == K::Shader) {
+    ShaderUse u{worn(n, e_.nodes[i], g.source), g.place, g.box, {}};
+    if (q0)
+      for (std::size_t k = 0; k < 2; ++k) u.place[4 + k] -= (*q0)[k], u.box[k] -= (*q0)[k], u.box[2 + k] -= (*q0)[k];
+    d.paint = PaintKind::Shader;
+    d.color = {0, 0, 0, alpha};
+    d.shader = make_shader_use(std::move(u));
     return true;
   }
   if (g.kind == K::Form) {
@@ -1164,8 +1182,8 @@ bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::arra
                             l.on_base, l.factor, l.sheen, l.shadowed});
     if (from.base) {
       Draw2 under;
-      if (!painted_by(under, *from.base, g.color, i, f.base[3], from.base_at_rest ? nullptr : posed)) under.color = {};
-      f.surface = std::make_shared<const FormSurface>(FormSurface{under.paint, under.color, under.gradient, under.picture, under.field, from.base_at_rest && under.paint != PaintKind::Solid});
+      if (!painted_by(under, *from.base, n, g.color, i, f.base[3], from.base_at_rest ? nullptr : posed)) under.color = {};
+      f.surface = std::make_shared<const FormSurface>(FormSurface{under.paint, under.color, under.gradient, under.picture, under.field, under.shader, from.base_at_rest && under.paint != PaintKind::Solid});
       f.base = {}, f.shade = from.shade, f.shade_sheen = from.shade_sheen;
     }
     if (std::any_of(f.lights.begin(), f.lights.end(), [](const FormLight& l) { return l.shadowed > 0; }))
@@ -2110,10 +2128,11 @@ std::span<const Draw2> Writer::into_block() {
   for (std::size_t x = 0; x < made_.size(); ++x) {
     Draw2* d = new (at + x) Draw2(std::move(made_[x]));
     // What it shares from outside the block is let go with the block: a path (a memo's, a constant one's), the drawing at
-    // rest it lies on, and by its paint, which is its own and goes in the block too, a list of stops or a blurred picture.
+    // rest it lies on, what a shader paints it with, and by its paint, which is its own and goes in the block too, a list of stops
+    // or a blurred picture.
     const bool in_block = holds_nothing(d->geometry.path);
     if (in_block) unhashed_.push_back(d);
-    if ((d->geometry.path && !in_block) || d->rest) b.owns(d);
+    if ((d->geometry.path && !in_block) || d->rest || shader_of(*d)) b.owns(d);
     if (d->gradient) d->gradient = b.make(Gradient(*d->gradient));
     if (d->picture) d->picture = b.make(PictureUse(*d->picture));
     if (d->field) d->field = b.make(FieldUse(*d->field));
@@ -3603,9 +3622,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   }
   if (p.shader >= 0) {
     d.material.emission = {0, 0, 0};
-    d.shader = material_at(*o_.shaders, std::uint32_t(p.shader), [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
-      return n.paints->shader[std::size_t(std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v) - p.shader_values.begin())][x];
-    });
+    d.shader = worn(n, p, std::uint32_t(p.shader));
     if (d.shader->point == S::ShaderPoint::SurfaceMaterial) d.material.metalness = 0, d.material.roughness = 1;  // the shader's to say
   }
   d.domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;

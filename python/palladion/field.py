@@ -497,7 +497,7 @@ class Field(AlongSamples):
 
     **It is read by x, y, z** whatever the array's order: at numbers; at arrays of them, `relief(*np.meshgrid(lon, lat))`; and at
     values that change, `relief(walk.value, 45)`, wherever a formula stands: a counter, a plot of a cut
-    `axes.plot(lambda lon: relief(lon, 45))`, a contour line `axes.plot_implicit_curve(lambda x, y: relief(x, y) - 500)`. A shader
+    `axes.plot(lambda lon: relief(lon, 45))`, a contour line `axes.plot_implicit_curve(lambda x, y: relief(x, y) - 500)`. In colours it is `P.FieldPaint(relief)`, on any shape, on axes and on a map. A shader
     reads it as `Field2<float>` or the like in its `Params`: `P.ShaderEffect("map.slang", "Relief", land=relief)`, there
     `p.land.at(place)`. A field draws nothing by itself and says nothing of where it lies: the shader or the formula that reads
     it works out the place it asks for.
@@ -520,7 +520,7 @@ class Field(AlongSamples):
     What changes with time is `P.Field.from_samples`."""
 
     _CODE = "FIELD_INVALID"
-    _draws_nothing = ("a field draws nothing by itself: give it to a shader, `P.ShaderEffect(\"map.slang\", \"Relief\", land=field)`, "
+    _draws_nothing = ("a field draws nothing by itself: show it in colours, `P.Rectangle(fill_color=P.FieldPaint(field), fill_opacity=1)`, give it to a shader, "
                       "or read it, `field(x, y)`")
 
     def __init__(self, values, *, wrap=None, smooth=True, source=None, unit=None, key: str | None = None, **axes):

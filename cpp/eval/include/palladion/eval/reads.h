@@ -62,6 +62,7 @@
 // which set its sampling's stretch, and a warped node's box the transform its warp
 // captures. They are computed to a fixpoint over the graph.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -98,6 +99,9 @@ void each_point_root(const Path& path, F&& visit) {
   } else if (const auto* l = path.source_as_LinearPath()) {
     if (l->terms())
       for (const auto* t : *l->terms()) ref(t->values());
+  } else if (const auto* m = path.source_as_MappedPath()) {
+    ref(m->map());
+    ref(m->keep());
   } else if (const auto* s = path.source_as_PathSwitch()) {
     if (s->alternates())
       for (const auto* a : *s->alternates()) each_point_root(*a, visit);
@@ -406,6 +410,24 @@ inline std::vector<const schema::PaintUse*> fill_forms(const schema::Composition
 inline std::uint32_t material_of(const schema::Node& n) {
   const schema::Surface* s = n.kind_as_Surface();
   return s ? s->shader() : 0xFFFFFFFFu;
+}
+/// `paint_uses`, and what lies under the lights of each that is a FormPaint.
+inline std::vector<const schema::PaintUse*> paint_uses_under(const schema::Composition& comp, std::uint32_t i) {
+  std::vector<const schema::PaintUse*> out = paint_uses(*comp.nodes()->Get(i));
+  for (std::size_t k = 0, own = out.size(); k < own; ++k)
+    if (const schema::FormPaint* lit = out[k]->node() < comp.nodes()->size() ? comp.nodes()->Get(out[k]->node())->kind_as_FormPaint() : nullptr; lit && lit->base()) out.push_back(lit->base());
+  return out;
+}
+/// The Shader nodes that give a node its look: a surface's material, and what a path's fill and stroke use, by itself or under a
+/// form's lights, each once.
+inline std::vector<std::uint32_t> shaders_worn(const schema::Composition& comp, std::uint32_t i) {
+  const schema::Node& n = *comp.nodes()->Get(i);
+  if (const std::uint32_t material = material_of(n); material != 0xFFFFFFFFu) return {material};
+  std::vector<std::uint32_t> out;
+  if (n.kind_as_Path2D())
+    for (const schema::PaintUse* use : paint_uses_under(comp, i))
+      if (use->node() < comp.nodes()->size() && comp.nodes()->Get(use->node())->kind_as_Shader() && std::find(out.begin(), out.end(), use->node()) == out.end()) out.push_back(use->node());
+  return out;
 }
 /// The Edge of a path's fill; 0xFFFFFFFF for none, and for any other node.
 inline std::uint32_t edge_of(const schema::Node& n) {

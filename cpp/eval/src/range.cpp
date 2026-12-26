@@ -89,6 +89,7 @@
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/expr_path.h"
 #include "palladion/eval/linear_path.h"
+#include "palladion/eval/mapped_path.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/lattice_lines.h"
@@ -1039,6 +1040,31 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
           }
           return;
         }
+        case S::PathSource::MappedPath: {  // mapped_path.h: fixed points alone
+          const auto& src = *path.source_as_MappedPath();
+          const auto bytes = [&](std::uint32_t r) { return container->resource(r); };
+          if (auto why = mapped_path_refusal(src, std::uint32_t(container->resources.size()), bytes); !why.empty())
+            return refused(ir::code("PACKAGE_INVALID"), why);
+          MappedPathPrep m = prepare_mapped_path(src, bytes);
+          Source v;
+          reached(m.map, v.live, v.captured);
+          if (!v.captured.empty()) return refused(ir::code("PACKAGE_INVALID"), "its MappedPath holds a captured read");
+          std::string error;
+          auto program = Program::compile(graph, m.map, m.columns.columns, error);
+          if (!program) return refused(ir::code("PACKAGE_INVALID"), "its MappedPath: " + error);
+          if (!m.keep.empty() || !v.live.empty() || expr_path_varies(facts, m.map))
+            return refused(ir::code("LAYOUT_UNSUPPORTED"), "the points of a MappedPath that changes are not enclosed");
+          m.program = std::make_shared<const Program>(std::move(*program));
+          m.formula = std::make_shared<const RowFormula>(m.program);
+          if (const auto* w = flatbuffers::GetRoot<S::PathVerbs>(bytes(src.verbs()->index()).data())->verbs())
+            p.verbs = {w->data(), w->size()};
+          p.geo = Geo::Expr;
+          p.polyline.points = realize_mapped_path(m, 0, {})->points;
+          p.points = p.polyline.points;
+          for (double x : p.points)
+            if (!std::isfinite(x)) return refused(ir::code("LAYOUT_UNSUPPORTED"), "its MappedPath is not finite");
+          return;
+        }
         case S::PathSource::PathSwitch:
           return refused(ir::code("LAYOUT_UNSUPPORTED"),
                          "a PathSwitch draws the alternate its Choice selects at each instant, which may be a StepClip's "
@@ -1069,7 +1095,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
           p.geo = Geo::None;  // filled with a whole SoftPicture: no geometry
           return;
       }
-      static_assert(S::PathSource::MAX == S::PathSource::PathSwitch, "Impl::geometry: a new PathSource member");
+      static_assert(S::PathSource::MAX == S::PathSource::MappedPath, "Impl::geometry: a new PathSource member");
       return refused(ir::code("LAYOUT_UNSUPPORTED"), "a path source this file does not know");
     }
     case S::NodeKind::Text:

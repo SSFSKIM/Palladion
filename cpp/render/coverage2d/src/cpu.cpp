@@ -186,7 +186,7 @@ struct DrawName {
     // Every field by name: one added to either struct stops the build here
     // until it is in the name or known not to matter.
     [[maybe_unused]] const auto& [geometry, place, transform, scene_map, placement, fill_rule, stroke, width_in_view,
-                                  paint, color, opacity, brightness, gradient, picture, field, form, edge, rest, blend, entity] = d;
+                                  paint, color, opacity, brightness, gradient, picture, field, form, shader, edge, rest, blend, entity] = d;
     std::byte* at = reinterpret_cast<std::byte*>(words.data());
     auto put = [&](const auto& v) { std::memcpy(at, &v, sizeof v), at += sizeof v; };
     // The whole of a picture reaches as far as that does, and a soft edge past its shape.

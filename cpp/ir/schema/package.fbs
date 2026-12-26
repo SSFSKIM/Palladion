@@ -471,6 +471,32 @@ table LinearPath {
   terms:[LinearTerm] (id: 1);
 }
 
+/// An outline whose points go through one formula: `data`, a LinearData, holds a row for each point that `verbs` (a
+/// PathVerbs) consumes, and `map` gives the point from it, Param i being the row's column i (narrow entries widened
+/// first). Its outputs are x and y in local units, and with a third the stroke's width there, as a share of StrokeWidth
+/// from 0 to 1 (PathData.widths; clamped, NaN as 0). So a drawing is laid along a curve or on a surface that moves, or a thousand
+/// points turn as one, for one formula and their numbers.
+///
+/// A point is what the formula gives for its row alone, in binary64. A curve's control points go through it as points
+/// do: whoever writes the data makes it dense enough for what the formula bends. The map may read time and other nodes
+/// live; a captured read is refused. A point that is not finite, trims, dashes and warps: as for an ExprPath. Refused:
+/// two or three outputs not given, a Param past the columns, more than 256 columns, another number of rows than the verbs
+/// consume points.
+///
+/// `keep`, one output of the same Params, says which rows are there at an instant: one where it is not above 0 is left
+/// out as if the data had none, and `map` is not worked out for it. A subpath begins at its first row that is there, and
+/// one without any is none. So an outline has as many points as its size on the screen asks for, and none out of sight.
+/// Beside it the verbs are MoveTo, LineTo and Close, in one piece each, and a trim or a dash goes by length (TrimMode
+/// ArcLength; a dash with a pattern or of equal lengths), since the points it would count come and go; anything else is
+/// refused. It is worked out at each instant as `map` is: who writes it lets it read what holds for whole frames (a
+/// StepClip under SampleMode Hold), and the outline has the same points at every step of a frame's shutter.
+table MappedPath {
+  verbs:ResourceRef (id: 0);
+  data:ResourceRef (id: 1);
+  map:ExprRef (id: 2);
+  keep:ExprRef (id: 3);
+}
+
 /// One of several sources of a path in one node. The node's Choice property selects alternates[k - 1] at an instant
 /// where it is k, 1 <= k <= the number of alternates; at 0 (the base) the node draws nothing, has no geometry and adds
 /// nothing to a box. The path is the chosen source's as if it were the node's own: its points, then the node's warps,
@@ -492,7 +518,8 @@ table PathSwitch {
 /// Geometry sources are an extensible union (FD4): a path deformed through ExprIR
 /// is an appended member, and what a path is does not change.
 union PathSource {
-  PathResource, ParametricCurve, SampledCurve, ExprPath, Morph, LatticeLines, StepTrail, PathChoice, LinearPath, PathSwitch
+  PathResource, ParametricCurve, SampledCurve, ExprPath, Morph, LatticeLines, StepTrail, PathChoice, LinearPath, PathSwitch,
+  MappedPath
 }
 
 /// An alternate of a PathSwitch. What it has of the rest is in place of the Path2D's own while it is chosen; absent, the
@@ -855,6 +882,10 @@ enum ShaderPoint : ubyte {
                     // all of them, in several passes, which states no reach
   SurfaceMaterial = 3,  // ISurfaceMaterial: how each point of a surface scatters light and what it emits (Surface.shader)
   PaintedSurface = 4,   // IPaintedSurface: what each point of a surface shows, from how much light arrives there (likewise)
+  Paint = 5,            // IPaint: the colour of each point of a path's fill or stroke, which uses it as it does a gradient
+                        // (PaintUse). It is told the point in its own space, which PaintUse.place takes to the user's
+                        // coordinates (its unit is User), and in the user's box as PaintUnit.Box has it, and never where
+                        // on the screen it is. Not in what a SoftPicture shows, or on an in-world card
 }
 
 /// What the texture of a DataTexel holds at each texel. Its Texel type is the one with as many components, of floats or

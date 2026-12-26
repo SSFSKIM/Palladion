@@ -94,6 +94,7 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
     _settle_form = None
     _base_warp_scene = None
     _layout_method = None
+    _takes_room = None  # of what is drawn to the room it is given, not scaled to it: `(area) -> itself`
     _held_handles = MappingProxyType({})
 
     def __init__(self, node: Node | None = None, **manim_kwargs):
@@ -527,6 +528,11 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
     def _owns_members(self) -> bool:
         """An owner's members' nodes are its node's children: they come with it."""
         return False
+
+    def _room_box(self):
+        """The box (lo, hi) in its own coordinates of an object that an edit under `.animate` may size otherwise than by its node's
+        transform (a map, whose view opens it), as the edits made so far have it; None of every other."""
+        return None
 
     def _base_box(self, which: str):
         """`(lo, hi)`, two 3-lists of numbers in this handle's own coordinates (where its

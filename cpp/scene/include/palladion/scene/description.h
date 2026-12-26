@@ -111,7 +111,7 @@ struct Stroke {
 };
 
 /// Paint2D's members, in the schema's order (a record's paint kind is the union tag less one), and those no snapshot has.
-enum class PaintKind : std::uint8_t { Solid = 0, Linear = 1, Radial = 2, Picture = 3, Field = 4, Form = 5 };
+enum class PaintKind : std::uint8_t { Solid = 0, Linear = 1, Radial = 2, Picture = 3, Field = 4, Form = 5, Shader = 6 };
 
 /// A gradient's colours by place, sRGB-encoded with straight alpha, places in [0, 1] and never falling; two stops at one
 /// place are a hard edge. How the colours between two stops are found is part of it. Lists are shared by hash.
@@ -151,6 +151,7 @@ struct Gradient {
 };
 
 struct PictureContent;
+struct ShaderCall;
 
 /// A content blurred by a Gaussian (pictures.h makes one). Its name holds no camera and no placement, so a push, a turn
 /// or a move of what it paints is the same picture. `sigma`: the Gaussian's widths along the axes of the content's
@@ -276,7 +277,8 @@ struct FormCaster {
   Affine2d place{1, 0, 0, 1, 0, 0};
   double rise = 0, alpha = 1;
 };
-/// What a form's lights lie on, where they take their colours from it at each place: a gradient, an image, a field or one
+struct ShaderUse;
+/// What a form's lights lie on, where they take their colours from it at each place: a gradient, an image, a field, a shader's paint or one
 /// colour, as a Draw2 has them, with a draw's colour and alpha for it. `at_rest`: it lies on the draw's net.
 struct FormSurface {
   PaintKind paint = PaintKind::Solid;
@@ -284,7 +286,8 @@ struct FormSurface {
   std::shared_ptr<const Gradient> gradient;
   std::shared_ptr<const PictureUse> picture;
   std::shared_ptr<const FieldUse> field;
-  bool at_rest = false;
+  std::shared_ptr<const ShaderUse> shader;
+  bool at_rest = false;  // never a shader's
 };
 /// The paint that a form gives under its lights, laid over one another and over `base` (package.fbs FormPaint). `place`
 /// takes the form's and the lamps' space on to the draw's geometry. `strokes`: an image whose red and green are the way to
@@ -307,6 +310,17 @@ struct FormUse {
   /// Their shadow by each lamp (package.fbs FormPaint), as lengths of the form's; reach 0: without an end.
   std::vector<FormCaster> casters;
   double shadow_reach = 0, shadow_softness = 0, shadow_lift = 0, shadow_spread = 0;
+  Hash hash;
+};
+
+/// The paint of a shader of the package (ShaderPoint::Paint) as `call` gives it its values. `place` takes the space in which the
+/// shader is told a point on to the draw's geometry, whose transform follows; `box` is the shape's there: the least x and y and
+/// the greatest, a side over 0 each. Its pixels follow the two, the draw's own transform and the call alone. `hash` is over all of
+/// it (rest.h).
+struct ShaderUse {
+  std::shared_ptr<const ShaderCall> call;
+  Affine2d place{1, 0, 0, 1, 0, 0};
+  std::array<double, 4> box{0, 0, 1, 1};
   Hash hash;
 };
 
@@ -363,6 +377,7 @@ struct Draw2 {
   std::shared_ptr<const PictureUse> picture;  // the same
   std::shared_ptr<const FieldUse> field;      // the same
   std::shared_ptr<const FormUse> form;        // the same
+  std::shared_ptr<const ShaderUse> shader;    // the same
   std::shared_ptr<const EdgeUse> edge;        // of a fill of any paint but a clip's, whose geometry is not Whole; null: a hard one
   /// Its paint lies on the drawing at rest: the paint's `place` goes there, and not to the draw's geometry. Never on a
   /// solid one without an edge, or on one whose geometry is Whole.
@@ -374,6 +389,8 @@ struct Draw2 {
   float brightness = 1;
   std::uint32_t entity = 0;
 };
+/// The shader of the package that gives it its colours, by itself or under a form's lights; null for none.
+inline const ShaderUse* shader_of(const Draw2& d) { return d.shader ? d.shader.get() : d.form && d.form->surface ? d.form->surface->shader.get() : nullptr; }
 /// Whether pictures are made for what paints it, which nobody needs where it shows nothing.
 inline bool needs_pictures(const Draw2& d) { return d.picture || d.field || d.form || d.edge || (d.gradient && d.gradient->grain.strength != 0); }
 
@@ -870,6 +887,9 @@ struct ShaderCall {
 
 /// The calls that give a frame's surfaces their material (Draw3::shader), each once, in the order of the first draw that wears it.
 std::vector<std::shared_ptr<const ShaderCall>> material_calls(const Scene3&);
+struct FrameDescription;
+/// The calls that paint a frame's 2D draws, those of its layers in the world too: each once, in the order of their first draw.
+std::vector<std::shared_ptr<const ShaderCall>> paint_calls(const FrameDescription&);
 /// Whether a draw's shader is told how much light arrives (IPaintedSurface).
 inline bool answers_light(const Draw3& d) { return d.shader && d.shader->point == schema::ShaderPoint::PaintedSurface; }
 /// A picture that stands in the world, seen by the scene's camera (package.fbs WorldLayer; eval/world_layers.h).

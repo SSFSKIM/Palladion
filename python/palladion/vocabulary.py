@@ -60,6 +60,8 @@ from palladion.film import *  # noqa: F401,F403
 from palladion.film import __all__ as _film
 from palladion.results import *  # noqa: F401,F403
 from palladion.results import __all__ as _results
+from palladion.maps import *  # noqa: F401,F403
+from palladion.maps import __all__ as _maps
 from palladion.compat import *  # noqa: F401,F403,E402 (last: the idioms)
 from palladion.compat import __all__ as _compat
 

@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from palladion import expr as E
-from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, Group, LatticeLines, Light,
+from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, Group, LatticeLines, Light, MappedPath,
                             LinearPath, Morph, ParametricCurve, Path, PathSwitch, Rig, Bent, BentSurface, SampledCurve, Scene, Surface, Table, Copies, Text,
                             Tracker)
 from palladion.core import nodes as N
@@ -164,6 +164,7 @@ def one_of(cls: type) -> N.Node:
         N.Node: lambda: N.Node(), Group: lambda: Group(), Path: lambda: Path(*SQUARE, dash=Dash()),
         ExprPath: lambda: ExprPath([V.MoveTo, V.LineTo], [(0, 0), (E.time(), 1)]),
         LinearPath: lambda: LinearPath([V.MoveTo, V.LineTo], [(np.eye(2), [(1, 0), (E.time(), 1)])], pieces=[1]),
+        MappedPath: lambda: MappedPath([V.MoveTo, V.LineTo], np.array([[0.], [1.]]), (E.param(0), E.time())),
         PathSwitch: lambda: PathSwitch([Path(*SQUARE), ExprPath([V.MoveTo], [(E.time(), 1)])]),
         Morph: lambda: Morph(Path(*SQUARE), Path(*SQUARE), during=s.beat(1)),
         ParametricCurve: lambda: ParametricCurve(lambda t: (t, t), (0.0, 1.0)),

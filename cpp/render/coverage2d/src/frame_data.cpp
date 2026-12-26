@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "node_parts.h"
+#include "palladion/render/coverage2d/image.h"
 #include "palladion/render/coverage2d/layer_view.h"
 #include "palladion/render/coverage2d/on_processor.h"
 #include "palladion/render/coverage2d/soft.h"
@@ -30,7 +31,8 @@ std::vector<bool> PictureHistory::standing(const std::vector<std::pair<Draw, ir:
 
 struct FrameData::Slot {
   ir::Hash hash;
-  std::once_flag once, finish, front_once;
+  std::once_flag once, finish, front_once, shaders_once;
+  std::vector<ShaderPicture> shaders;
   std::atomic<bool> ready{false}, front_ready{false};
   std::atomic<size_t> bytes{0};
   StepData data;
@@ -232,6 +234,16 @@ std::optional<Overlay> FrameData::laid(const ir::Hash& step, const regions::Fram
     if (!runs.back()) return std::nullopt;
   }
   return lay(*of->stack, runs, int(context.settings.output_width), int(context.settings.output_height));
+}
+
+const std::vector<ShaderPicture>& FrameData::shaders(const ir::Hash& step, const regions::FrameContext& context) const {
+  Slot* s = slot(step);
+  if (!s) throw std::invalid_argument("coverage2d: the frame has no overlay step of the node's hash");
+  std::call_once(s->shaders_once, [&] {
+    const int width = int(context.settings.output_width), height = int(context.settings.output_height);
+    s->shaders = shader_pictures(*drawn()->overlay[s->data.step], float(width) / drawn()->view->frame_size[0], width, height, context.resources);
+  });
+  return s->shaders;
 }
 
 uint64_t FrameData::points(const ir::Hash& step, const regions::FrameContext& context) const {

@@ -240,6 +240,9 @@ def _copy_handle(handle, memo: dict):
     got = memo.get(id(handle))
     if got is not None:
         return got
+    if not SHADOW[0] and (frozen := getattr(handle, "_frozen", None)) is not None:  # what follows a formula is copied as it stands
+        new = memo[id(handle)] = frozen()
+        return new
     new = object.__new__(type(handle))  # no pickle restoration: it would link the original's members to it
     memo[id(handle)] = new
     _note_shared(handle, memo)

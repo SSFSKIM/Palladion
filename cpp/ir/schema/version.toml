@@ -72,5 +72,7 @@
 # 81: a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh, ColorBy.of,
 #     and a Surface's SampleTime.
 #     And a figure that a rig bends: Rig, SkinnedMesh, ReadChannel.RigNumber, RigProgram and SkinData with their stages.
-version = 81
-fingerprint = "905b0ffb5853f4d9b5d9754f7478e6035e3725fb9f633ef2ccf2780b5928b86c"
+# 82: a fill or a stroke by a shader: ShaderPoint.Paint, a PaintUse of a Shader.
+#     And an outline whose points go through one formula of numbers they bring (MappedPath).
+version = 82
+fingerprint = "31a050011209509bd41c2a57c60facc1f585ba09a7f19cd3a7cf92f81f292be8"

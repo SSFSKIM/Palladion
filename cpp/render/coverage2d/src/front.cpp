@@ -229,7 +229,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
   for (const Stage& s : stages(folds)) {
     if (s.kernel == FlatIds && !ids) continue;
     if (s.kernel == PicturePlaces) {
-      f.passes.push_back(places_pass(pc.device_class, Draws, Places));
+      f.passes.push_back(places_pass(pc.device_class, Draws, Places, shapes.front()));
       continue;
     }
     PassTemplate p;
@@ -247,6 +247,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
                                            : SlotRef::output(Port::Ids),
                         x.access, x.stages});
     }
+    if (s.kernel == Edged && !layer) read_shaded(p, shapes.front());
     if (s.kernel == Edged && layers) read_products(f, p, 0, layers);
     f.passes.push_back(std::move(p));
   }
@@ -619,6 +620,7 @@ Sizes sizes(const SizeContext& c) {
     else if (!front->upload) s.error = "coverage2d: " + front->upload.refusal;
     else if (ctx.settings.output_width != c.width || ctx.settings.output_height != c.height)
       s.error = "coverage2d: the step was not laid out at the node's size";
+    else s.error = shaded_error(ctx, c.nodes);
     if (!s.error.empty()) return s;
     const Upload& u = front->upload;
     front_sizes(u, s);
@@ -1032,7 +1034,7 @@ Implementation layers2d_member(const Options& o, bool folds) {
   i.kind = kLayersKind;
   i.id = folds ? "coverage2d.layers.groups" : "coverage2d.layers";
   i.group = kGroup;
-  i.forms = {kLayersForm, "", {{kLayerForm}}};
+  i.forms = {kLayersForm, "", {{kLayerForm}, {regions::kShaderPaint}}};
   return front(std::move(i), o, folds, What::Pictures);
 }
 

@@ -73,9 +73,15 @@ Hash form_use_hash(const FormUse& f, Bytes* preimage) {
   return e.done();
 }
 
+Hash shader_use_hash(const ShaderUse& u, Bytes* preimage) {
+  Encoder e(kShaderUseDomain, preimage);
+  e.hash(u.call ? u.call->hash : Hash{}).raw(u.place.data(), sizeof u.place).raw(u.box.data(), sizeof u.box);
+  return e.done();
+}
+
 Draw2 surface_draw(const FormSurface& s, Draw2 d) {
   d.paint = s.paint, d.color = s.color, d.opacity = 1, d.blend = schema::BlendMode::Normal;
-  d.gradient = s.gradient, d.picture = s.picture, d.field = s.field, d.form = nullptr, d.edge = nullptr;
+  d.gradient = s.gradient, d.picture = s.picture, d.field = s.field, d.shader = s.shader, d.form = nullptr, d.edge = nullptr;
   if (!s.at_rest) d.rest = nullptr;
   return d;
 }
@@ -137,6 +143,11 @@ std::shared_ptr<const Form> make_form(double melt, std::vector<FormPiece> pieces
 std::shared_ptr<const FormUse> make_form_use(FormUse form) {
   form.hash = form_use_hash(form);
   return std::make_shared<const FormUse>(std::move(form));
+}
+
+std::shared_ptr<const ShaderUse> make_shader_use(ShaderUse use) {
+  use.hash = shader_use_hash(use);
+  return std::make_shared<const ShaderUse>(std::move(use));
 }
 
 std::shared_ptr<const EdgeUse> make_edge(EdgeUse edge) {

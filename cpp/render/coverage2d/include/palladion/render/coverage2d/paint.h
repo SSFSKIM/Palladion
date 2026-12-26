@@ -131,6 +131,15 @@ struct FieldCells {
   std::vector<uint32_t> words;
 };
 struct LayerView;  // layer_read.h
+// What a shader of the package makes for a draw (graph::kPackagePaint): the frame's pixels from (x, y) on. `turn` is what a place
+// in the shader's space gains by a pixel along x, then along y, `box_turn` the same of its share of the shape's box, and `from`
+// has the two at the first pixel's middle. Where it lies in the frame is no part of what is made.
+struct ShaderPicture {
+  std::shared_ptr<const scene::ShaderCall> call;
+  std::array<float, 4> turn{}, from{}, box_turn{};
+  uint32_t width = 0, height = 0, x = 0, y = 0;
+  bool same(const ShaderPicture& o) const;
+};
 struct PlacedPicture {
   std::array<uint32_t, PICTURE_WORDS> place{};       // a blurred picture's or an image's, without its addresses
   std::shared_ptr<const Later<Cells>> kept, narrow;  // either may be missing
@@ -141,6 +150,7 @@ struct PlacedPicture {
   std::shared_ptr<const ColourList> list;            // of a field's first set
   uint32_t net = 0;                                  // the same: 1 + its place among the nets
   std::shared_ptr<const LayerView> layer;            // it is a kept layer's, and none of the above
+  std::optional<ShaderPicture> shader;               // it is a shader's, and none of the above
   std::array<int, 4> reach{};                        // the pixels it can show in: from, up to
   std::array<const std::shared_ptr<const PictureWords>, PLACE_ADDRESSES> sources() const;  // as its addresses, null where there is none
 };
@@ -180,7 +190,7 @@ struct Paint {
 
   uint32_t kind() const { return what & 15u; }
   uint32_t blend() const { return PAINT_BLEND(what); }
-  bool pictured() const { return kind() >= PAINT_PICTURE && kind() <= PAINT_LAYER; }
+  bool pictured() const { return (kind() >= PAINT_PICTURE && kind() <= PAINT_LAYER) || kind() == PAINT_SHADER; }
   bool whole() const { return edge || kind() == PAINT_PICTURE || kind() == PAINT_LAYER; }  // drawn where it reaches, and not by a shape of its own
   std::array<int, 4> reach(const Placed& of) const;
   bool plain() const { return !(what & PAINT_NOT_PLAIN); }  // solid and normal
@@ -299,11 +309,13 @@ struct PaintTable {
   std::vector<Source> sources;
   std::vector<std::array<uint32_t, PLACE_ADDRESSES>> reads;  // by place and address: 1 + a source; 0: none
   size_t own_words = 0;
+  std::vector<ShaderPicture> shaders;  // those that shaders make, each once
+  std::vector<uint32_t> made;          // by place: 1 + which of them it is; 0: none
   size_t picture_words() const { return places.size() * PICTURE_WORDS + own_words; }
   void reside(const ResidentPlaces& resident);  // which of the sources lie there, and so where the others are
   void put_pictures(std::byte* to) const;  // the places, then the words, which are made here
-  // The addresses of a picture's place, that of the words behind the places and the set's being given.
-  std::array<uint64_t, PLACE_ADDRESSES> addresses(size_t place, uint64_t own, std::span<const uint64_t> resident) const;
+  // The addresses of a picture's place, that of the words behind the places, the set's and those of what shaders make being given.
+  std::array<uint64_t, PLACE_ADDRESSES> addresses(size_t place, uint64_t own, std::span<const uint64_t> resident, std::span<const uint64_t> shaded = {}) const;
 };
 // A draw's soft edge at a pixel, by which its colour is multiplied: the share of it inside, or a list's colour at the depth.
 C4 edge_at(const PlacedEdge& edge, std::span<const PlacedPicture> pictures, int x, int y, const RestPlace& at_rest);

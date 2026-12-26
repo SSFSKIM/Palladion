@@ -5,7 +5,7 @@
 
 // A row, by its paint. Solid: its premultiplied colour in 2^-24, and 1 - alpha as binary32. A gradient: the form T, its
 // opacity, its list's word, and in PAINT_MORE its reach if it is linear, or the word of its place. A blurred picture or an
-// image: its tint, and its place in fours of words. A field: its opacity, its list's word, and in PAINT_MORE its first set's
+// image: its tint, and its place in fours of words; the picture that a shader of the package makes for the draw likewise. A field: its opacity, its list's word, and in PAINT_MORE its first set's
 // place in fours of words. A form: its opacity, and its record's word. What is not a word or said otherwise is binary32.
 #define PAINT_WORDS 8
 #define PAINT_KEEP 4    // solid
@@ -21,6 +21,7 @@
 #define PAINT_LAYER 5u  // a kept layer, whose place is layer_layout.h's
 #define PAINT_FIELD 6u
 #define PAINT_FORM 7u
+#define PAINT_SHADER 9u  // what a shader of the package gives each pixel (SHADED_*)
 #define PAINT_SOFT 8u  // one colour, but for its soft edge: a row as a solid's
 // The blend, its low four bits above the kind, the other two above all else.
 #define PAINT_BLEND(what) ((((what) >> 4) & 15u) | (((what) >> 20) & 48u))
@@ -173,6 +174,12 @@
 #define PICTURE_PER 23     // 1 / the sum of the reads' weights: of the one that lies s from the middle, clamp(HALF - |s|, 0, FLAT)
 #define PICTURE_HALF 24
 #define PICTURE_FLAT 25
+
+// The place of what a shader of the package makes for a draw, its first address that of the frame's pixels that it shows in, row
+// after row: premultiplied and encoded, 16 bits a channel, 65535 being one, red and green in a word, blue and alpha in the next.
+// Whole:
+#define SHADED_CORNER 2  // its first pixel's x | y << 16
+#define SHADED_SIZE 3    // its width | its height << 16
 
 // A field's, one for each of its sets, that follow each other, and in the first what the whole has. A cell is a word: the
 // distance in its low half, the softness in the high one. PICTURE_FROM, PICTURE_TURN and PICTURE_SIZE are as a blurred

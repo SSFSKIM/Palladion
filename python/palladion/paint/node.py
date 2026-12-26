@@ -12,7 +12,10 @@ The shape's own `fill_color` stays a colour, the gradient's in its middle, for w
 
 A picture an author gives (`ImagePaint`) is a node of the shape's too, which holds in numbers how large it is, where and how
 far turned (`images.py`); the picture itself, and whether it is there again past its edges, are fixed. An image that a
-file brought, or an `ImageMobject`'s, has no such author: it is there under any colour (`mobject/svg.py` PaintedShape)."""
+file brought, or an `ImageMobject`'s, has no such author: it is there under any colour (`mobject/svg.py` PaintedShape).
+
+A shader's paint (`shader/effects.py` ShaderPaint) is a node of the scene that shapes share, as surfaces do a material, and is no
+child of any: its fields change, and which shader a shape is painted by is fixed."""
 
 from __future__ import annotations
 
@@ -28,7 +31,7 @@ from palladion.core import GradientStop, PaintUse, Path, StopList
 from palladion.core import ImagePaint as ImageNode
 from palladion.core import LinearGradient as LinearNode
 from palladion.core import RadialGradient as RadialNode
-from palladion.core import SoftPicture, Tracker
+from palladion.core import Shader, SoftPicture, Tracker
 from palladion.core.nodes import MIXES, SPREADS, LatticeLines, _Path2D
 from palladion.core.properties import LINEAR
 from palladion.expr import Expr
@@ -456,14 +459,19 @@ def _values(paint, stops, ends, grain=None) -> list:
 def remove(node, part: str) -> None:
     use = paint_of(node, part)
     if use is not None:
-        node.children[:] = [c for c in node.children if c is not use.node]
-        use.node.parent = None
+        if not isinstance(use.node, Shader):
+            node.children[:] = [c for c in node.children if c is not use.node]
+            use.node.parent = None
         setattr(node, f"{part}_paint", None)
 
 
 def lay(node, part: str, gradient: Paint, count: int = 0, of: PaintUse | None = None) -> None:
     """Paints the `part` of `node` with `gradient`, written as `count` colours at least: its own from then on, whatever
     painted it before. It lies where `of`, a use of one like it, says, where that is given."""
+    if shaded(gradient):
+        remove(node, part)
+        setattr(node, f"{part}_paint", PaintUse(gradient.node))
+        return
     if isinstance(gradient, ImagePaint):
         gradient.on_a_shape()
         remove(node, part)
@@ -496,6 +504,8 @@ def read(node, part: str, value=_base) -> Paint | None:
     """The gradient or an author's picture `node`'s `part` is painted with, each number as `value(node, property)` gives it (their base unless
     said); None where it has none."""
     use = paint_of(node, part)
+    if use is not None and isinstance(use.node, Shader):
+        return use.node._from
     if _pictured(use):
         paint = use.node
         out = paint.said.moved(value(paint, "translation"), value(paint, "angle")[0], value(paint, "scale"),
@@ -524,6 +534,16 @@ def ever(node, prop: str) -> bool:
     return bool(node.clips(prop)) or isinstance(v, Expr) or v != 0
 
 
+def shaded(paint) -> bool:
+    """Whether `paint` is a shader's (`shader.ShaderPaint`)."""
+    return isinstance(paint, Paint) and isinstance(getattr(paint, "node", None), Shader)
+
+
+def fixed(paint) -> bool:
+    """Whether a shape has `paint`, a picture or a shader's, from the start on and turns from no colour into it."""
+    return isinstance(paint, ImagePaint) or shaded(paint)
+
+
 def _pictured(use: PaintUse | None) -> bool:
     """Whether `use` is of a picture that an author gave for a colour."""
     return use is not None and isinstance(use.node, ImageNode) and hasattr(use.node, "said")
@@ -532,7 +552,7 @@ def _pictured(use: PaintUse | None) -> bool:
 def given(node, part: str) -> Paint | None:
     """What a getter answers for a colour of `node`: its gradient or picture, None where one colour paints it."""
     got = read(node, part)
-    if got is None or isinstance(got, ImagePaint) or any(isinstance(v, Expr) for v in got._numbers()):
+    if got is None or fixed(got) or any(isinstance(v, Expr) for v in got._numbers()):
         return got
     if all(s.opacity == 1.0 and tuple(s.color) == tuple(got.stops[0].color) for s in got.stops):
         return None
@@ -553,7 +573,7 @@ def _frame(gradient: Gradient) -> tuple:
     return gradient.in_scene, None if gradient.across is None else id(gradient.across)
 
 
-_FADE_IN = "fade in a copy over it, `P.FadeIn(shape.copy().set_fill(P.ImagePaint(...)))`"
+_FADE_IN = "fade in a copy over it, `P.FadeIn(shape.copy().set_fill(paint))`"
 
 
 def check_pair(node, a: Paint, b: Paint) -> None:
@@ -563,7 +583,9 @@ def check_pair(node, a: Paint, b: Paint) -> None:
         if (why := a.differs(b)) is not None:
             raise NotImplementedError(f"{a!r} does not turn into {b!r} on {who}: they {why}. For another picture, {_FADE_IN}")
         return
-    if isinstance(a, ImagePaint) or isinstance(b, ImagePaint):
+    if shaded(a) and a is b:
+        return
+    if fixed(a) or fixed(b):
         raise NotImplementedError(f"{a!r} does not turn into {b!r} on {who}: {_FADE_IN}")
     if a.radial != b.radial:
         raise NotImplementedError(f"{a!r} does not turn into {b!r} on {who}, one being linear and the other radial: lay a "
@@ -598,7 +620,7 @@ def put(node, part: str, paint) -> None:
         return remove(node, part)
     for g in every[1:]:
         check_pair(node, every[0], g)
-    if isinstance(every[0], ImagePaint):
+    if fixed(every[0]):
         if not own:
             raise NotImplementedError(f"{_named(node)} has a colour now, which does not turn into {every[0]!r}, as an "
                                       f"animation made before says: {_FADE_IN}")
@@ -618,13 +640,13 @@ def expect(node, part: str, gradient, line: int) -> None:
     if _tinted(node, part, gradient):
         return
     now, use = given(node, part), paint_of(node, part)
-    if isinstance(now, ImagePaint) or isinstance(gradient, ImagePaint):
+    if fixed(now) or fixed(gradient):
         if not (isinstance(now, Paint) and isinstance(gradient, Paint)):
             a, b = (repr(p) if isinstance(p, Paint) else "a colour" for p in (now, gradient))
             raise NotImplementedError(f"{a} does not turn into {b} on {_named(node)}: {_FADE_IN}" + (
-                "" if now is None or now.color is None else ". Its ink changes by the same paint in another, `P.ImagePaint(same, color=...)`"))
+                "" if now is None or shaded(now) or now.color is None else ". Its ink changes by the same paint in another, `P.ImagePaint(same, color=...)`"))
         check_pair(node, now, gradient)
-    if not isinstance(gradient, Gradient) and not isinstance(gradient, ImagePaint):
+    if not isinstance(gradient, Gradient) and not isinstance(gradient, ImagePaint):  # a shader's: the same one, which is there
         return
     later = _LATER.setdefault(node, {}).setdefault(part, [])
     if any(gradient is g for _, g in later):
@@ -692,9 +714,12 @@ def _by(node, part: str, line: int) -> Gradient | None:
 def join(morph, source, target, part: str, who: str, line: int) -> None:
     """Gives the node of a morph made at `line` a gradient that both its ends fit into, where either has one."""
     remove(morph, part)
+    uses = [paint_of(n, part) for n in (source, target)]
+    if all(u is not None and isinstance(u.node, Shader) for u in uses) and uses[0].node is uses[1].node:
+        return lay(morph, part, uses[0].node._from)
     for n in (source, target):
         if (use := paint_of(n, part)) is not None and not isinstance(use.node, (LinearNode, RadialNode)):
-            raise NotImplementedError(f"{who}: one of its shapes is painted with a picture, which does not turn into another "
+            raise NotImplementedError(f"{who}: one of its shapes is painted with a picture or by a shader, which does not turn into another "
                                       "shape's paint: fade from one to the other, `P.FadeTransform(a, b)`")
     ends = [g for g in (_by(n, part, line) for n in (source, target)) if g is not None]
     if not ends:
@@ -765,7 +790,7 @@ def _turned(node, gradient: Gradient, captured: bool) -> Gradient:
 def joined(morph, source, target, part: str) -> list:
     """For each number of the gradient of a morph's node, (node, property, components at the source, at the target)."""
     use = paint_of(morph, part)
-    if use is None:
+    if use is None or isinstance(use.node, Shader):
         return []
     count = len(use.node.stop_list().children)
     like, sides = read(morph, part), []
@@ -802,7 +827,7 @@ def between(to, first, last, share) -> None:
             continue
         if len(some) == 2:
             check_pair(to, *some)
-        if isinstance(some[0], ImagePaint):
+        if fixed(some[0]):
             if len(some) < 2 or some[0] != some[1]:
                 raise NotImplementedError(f"{some[0]!r} on a shape between two that are not painted alike: give both the same")
             lay(to, part, some[0])
@@ -875,7 +900,9 @@ def alike(node, other) -> None:
 
 def middle(gradient: Paint):
     """The colour in the middle of `gradient`: the first that is numbers, where its places or colours follow a value. A
-    picture's is the one it paints in, or its mean."""
+    picture's is the one it paints in, or its mean, and a shader's the first that it is given."""
+    if shaded(gradient):
+        return gradient._middle() or Color([.5, .5, .5])
     if isinstance(gradient, ImagePaint):
         if gradient.color is not None:
             return gradient.color

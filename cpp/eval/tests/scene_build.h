@@ -539,6 +539,24 @@ struct Package : Scene {
     u.Set(linear(std::move(verbs), terms));
     return path2d(parent, std::move(u), "LinearPath");
   }
+  S::MappedPathT mapped(std::vector<std::uint8_t> verbs, std::vector<std::uint8_t> data, const std::vector<E>& map,
+                        const std::vector<E>& keep = {}) {
+    S::MappedPathT m;
+    m.verbs = std::make_unique<S::ResourceRef>(ref(std::move(verbs)));
+    m.data = std::make_unique<S::ResourceRef>(ref(std::move(data)));
+    m.map = std::make_unique<S::ExprRefT>();
+    for (const E& v : map) m.map->outputs.push_back(v.id);
+    if (!keep.empty()) m.keep = std::make_unique<S::ExprRefT>();
+    for (const E& v : keep) m.keep->outputs.push_back(v.id);
+    return m;
+  }
+  /// A MappedPath: a LinearData's bytes, a row a point, and x, y (and a width) from its columns as Params.
+  std::uint32_t mapped_path(std::uint32_t parent, std::vector<std::uint8_t> verbs, std::vector<std::uint8_t> data,
+                            const std::vector<E>& map, const std::vector<E>& keep = {}) {
+    S::PathSourceUnion u;
+    u.Set(mapped(std::move(verbs), std::move(data), map, keep));
+    return path2d(parent, std::move(u), "MappedPath");
+  }
   /// A PathSwitch of these sources; its Choice is the caller's to set.
   std::uint32_t path_switch(std::uint32_t parent, std::vector<S::PathSourceUnion> alternates) {
     S::PathSwitchT s;

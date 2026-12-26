@@ -579,6 +579,7 @@ struct Maker {
       case Kind::Field:
         if (!lies()) return std::nullopt;
         return fielded(i, *used, std::move(p));
+      case Kind::Shader: refuse(i, "a paint by a shader of the package");
     }
     p.kind = used->kind == Kind::Linear ? Paint::Kind::Linear : Paint::Kind::Radial;
     p.spread = spread_of(used->spread);

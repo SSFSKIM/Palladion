@@ -257,6 +257,15 @@ void surface_points(const Program& surface, const KernelInfo& k, double seconds,
 
 // ------------------------------------------------------------------ preparation
 
+/// Whether the path, or one it chooses among, is a MappedPath that leaves rows out.
+bool keeps_rows(const S::Path2D& path) {
+  if (const auto* m = path.source_as_MappedPath()) return m->keep() != nullptr;
+  if (const auto* s = path.source_as_PathSwitch(); s && s->alternates())
+    for (const S::PathAlternate* a : *s->alternates())
+      if (const auto* m = a->source_as_MappedPath(); m && m->keep()) return true;
+  return false;
+}
+
 class Preparer {
  public:
   Preparer(SceneEvaluator::Impl& e, ir::Diagnostics& d) : e_(e), d_(d) {}
@@ -1184,15 +1193,16 @@ bool Preparer::paints(std::uint32_t i) {
                         (e_.nodes[i].parent >= 0 && e_.nodes[std::size_t(e_.nodes[i].parent)].sourced);
   const S::Path2D* path = comp_->nodes()->Get(i)->kind_as_Path2D();
   const S::Surface* surface = comp_->nodes()->Get(i)->kind_as_Surface();
-  if (const std::uint32_t shader = material_of(*comp_->nodes()->Get(i)); shader != 0xFFFFFFFFu) {
+  if (const std::uint32_t material = material_of(*comp_->nodes()->Get(i)); material != 0xFFFFFFFFu) e_.nodes[i].shader = std::int32_t(material);
+  for (const std::uint32_t shader : shaders_worn(*comp_, i)) {
     NodePrep& p = e_.nodes[i];
     e_.materials = true;
-    p.shader = std::int32_t(shader);
     for (const std::uint32_t s : shaders_of(*comp_, shader))
       for (const std::uint32_t c : e_.nodes[s].children)
         if (e_.nodes[c].kind == S::NodeKind::ShaderValue) p.shader_values.push_back(c);
     for (const std::uint32_t f : fields_of(*comp_, shader)) p.shader_values.push_back(f);
     std::sort(p.shader_values.begin(), p.shader_values.end());
+    p.shader_values.erase(std::unique(p.shader_values.begin(), p.shader_values.end()), p.shader_values.end());
   }
   if (!path && !(surface && surface->maps())) return true;
   bool ok = true;
@@ -1222,6 +1232,7 @@ bool Preparer::paints(std::uint32_t i) {
     auto out = std::make_shared<NodePrep::PaintPrep>();
     out->node = use->node();
     out->box = use->unit() == S::PaintUnit::Box;
+    out->shader = def.kind_type() == S::NodeKind::Shader;
     if (use->unit() == S::PaintUnit::Rest) out->rest = rest;
     if (const auto* m = use->place()) std::copy_n(m->m()->data(), 6, out->place.begin());
     const auto take = [&](const auto& g) {
@@ -1537,6 +1548,11 @@ bool Preparer::geometry(std::uint32_t i) {
       if (const auto* props = n.properties())
         for (const S::Property* prop : *props)
           declared = declared || prop->id() == S::PropertyId::TrimStart || prop->id() == S::PropertyId::TrimEnd;
+      const S::Dash* dash = path.dash();
+      if (declared && keeps_rows(path) &&
+          (path.trim_mode() != S::TrimMode::ArcLength || (dash && (!dash->pattern() || dash->pattern()->empty()) && !dash->equal_lengths())))
+        return invalid(name + ": a trim or a dash on a MappedPath with `keep`, whose points come and go, goes by length: "
+                              "trim_mode ArcLength, and a dash of equal lengths or with a pattern", std::int32_t(i));
       if (p.lattice && (declared || warped_.count(i)))  // the read path is not what a frame draws
         return invalid(name + ": a LatticeLines path takes no trim, dash or warp", std::int32_t(i));
       if (const S::Morph* m = path.source_as_Morph())
@@ -1802,6 +1818,31 @@ bool Preparer::own_points(std::uint32_t i, const std::string& name, const P& pat
       if (p.geometry.path) p.local_bounds = path_bounds(*p.geometry.path);
       return true;
     }
+    case S::PathSource::MappedPath: {  // mapped_path.h
+      const S::MappedPath& src = *path.source_as_MappedPath();
+      const auto resource = [&](std::uint32_t r) { return e_.container->resource(r); };
+      if (auto why = mapped_path_refusal(src, std::uint32_t(e_.container->resources.size()), resource); !why.empty())
+        return invalid(name + ": " + why, std::int32_t(i));
+      MappedPathPrep& x = p.mapped = prepare_mapped_path(src, resource);
+      x.program = compile(x.map, x.columns.columns, [&] { return name + "'s map"; }, std::int32_t(i));
+      if (!x.program) return false;
+      x.formula = std::make_shared<const RowFormula>(x.program);
+      if (!x.keep.empty()) {
+        x.keep_program = compile(x.keep, x.columns.columns, [&] { return name + "'s keep"; }, std::int32_t(i));
+        if (!x.keep_program) return false;
+        x.keep_formula = std::make_shared<const RowFormula>(x.keep_program);
+      }
+      std::vector<std::uint32_t> both = x.map;
+      both.insert(both.end(), x.keep.begin(), x.keep.end());
+      x.per_instant = expr_path_varies(facts_, both) || reads(both);
+      p.mapped_time = x.per_instant && timed(both);
+      p.geometry.kind = NodeGeometry::Kind::Path;
+      if (!x.per_instant) {
+        p.geometry.path = realize_mapped_path(x, 0.0, {});
+        p.local_bounds = path_bounds(*p.geometry.path);
+      }
+      return true;
+    }
     default:
       return invalid(name + ": a path source that has no points of its own", std::int32_t(i));
   }
@@ -1827,7 +1868,8 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       return true;
     case S::PathSource::PathResource:
     case S::PathSource::ExprPath:
-    case S::PathSource::LinearPath: return own_points(i, name, path, p);
+    case S::PathSource::LinearPath:
+    case S::PathSource::MappedPath: return own_points(i, name, path, p);
     case S::PathSource::ParametricCurve:
     case S::PathSource::SampledCurve:
       p.clipped_curve = true;  // narrowed once the tracks are known (clips_curve)
@@ -1844,6 +1886,8 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
         if (!own_points(i, name + "'s alternate " + std::to_string(k + 1), alt, x)) return false;
         std::vector<std::uint32_t> roots = x.linear.values;
         roots.insert(roots.end(), x.expr_path.points.begin(), x.expr_path.points.end());
+        roots.insert(roots.end(), x.mapped.map.begin(), x.mapped.map.end());
+        roots.insert(roots.end(), x.mapped.keep.begin(), x.mapped.keep.end());
         if (const auto* c = alt.source_as_ParametricCurve()) roots.insert(roots.end(), {c->x(), c->y()});
         x.reads = reads_of(e_.graph, roots);
         x.own_time = own_time(roots);
@@ -1923,7 +1967,7 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       return true;
     }
     default:
-      static_assert(S::PathSource::MAX == S::PathSource::PathSwitch, "Preparer::source: a new PathSource member");
+      static_assert(S::PathSource::MAX == S::PathSource::MappedPath, "Preparer::source: a new PathSource member");
       return invalid(name + ": a Path2D with no source", std::int32_t(i));
   }
 }
@@ -3152,6 +3196,7 @@ std::vector<EvaluatedPaint::Stop> stops_now(std::span<const std::uint32_t> nodes
 }
 
 EvaluatedPaint gradient_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep& use, const EvaluatedNode& user, const StepScene& scene);
+EvaluatedPaint shaded(const NodePrep::PaintPrep& use, const EvaluatedNode& user);
 
 std::array<double, 2> moved(const std::array<double, 6>& m, const std::array<double, 2>& p) { return {m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]}; }
 
@@ -3260,7 +3305,7 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
   const double own = use.place[0] * use.place[3] - use.place[1] * use.place[2];
   if (own == 0) return g;
   EvaluatedPaint::Form f = use.lit;
-  if (use.base) f.base = std::make_shared<const EvaluatedPaint>(gradient_of(e, *use.base, drawn, scene)), f.base_at_rest = use.base->rest != 0xFFFFFFFFu;
+  if (use.base) f.base = std::make_shared<const EvaluatedPaint>(use.base->shader ? shaded(*use.base, drawn) : gradient_of(e, *use.base, drawn, scene)), f.base_at_rest = use.base->rest != 0xFFFFFFFFu;
   const auto lights = [](const auto& v) { return std::array{light_of(unit_value(v[0])), light_of(unit_value(v[1])), light_of(unit_value(v[2]))}; };
   f.shade = lights(def[P::Shade]);
   const EvaluatedNode& form = scene.node(use.form);
@@ -3339,19 +3384,32 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
   return g;
 }
 
+/// A box whose side of nothing, a level line's, is as long as the other, about the line.
+std::array<double, 4> with_sides(std::array<double, 4> b) {
+  const double w = b[2] - b[0], h = b[3] - b[1];
+  if (w >= 0 && w < 1e-9 * h) b[0] -= (h - w) / 2, b[2] = b[0] + h;
+  if (h >= 0 && h < 1e-9 * w) b[1] -= (w - h) / 2, b[3] = b[1] + w;
+  return b;
+}
+
+/// A shader of the package as `user` paints with it: its values are NodePaints::shader.
+EvaluatedPaint shaded(const NodePrep::PaintPrep& use, const EvaluatedNode& user) {
+  EvaluatedPaint g;
+  g.source = use.node;
+  g.place = use.place;
+  g.box = with_sides(user.paint_box);
+  if (g.box[2] - g.box[0] > 0 && g.box[3] - g.box[1] > 0 && g.place[0] * g.place[3] - g.place[1] * g.place[2] != 0) g.kind = EvaluatedPaint::Kind::Shader;
+  return g;
+}
+
 EvaluatedPaint gradient_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep& use, const EvaluatedNode& user, const StepScene& scene) {
   using K = EvaluatedPaint::Kind;
   EvaluatedPaint g;
   if (use.stops.empty() && !use.image) return g;
   g.place = use.image ? own_then_place(use, scene.node(use.node)) : use.place;
   if (use.box) {
-    auto b = user.paint_box;
-    double w = b[2] - b[0], h = b[3] - b[1];
-    // A line along an axis has a box with a side of nothing. A gradient has it as wide there as it is long, about it.
-    if (!use.image && !use.field) {
-      if (w >= 0 && w < 1e-9 * h) b[0] -= (h - w) / 2, w = h;
-      if (h >= 0 && h < 1e-9 * w) b[1] -= (w - h) / 2, h = w;
-    }
+    const auto b = use.image || use.field ? user.paint_box : with_sides(user.paint_box);
+    const double w = b[2] - b[0], h = b[3] - b[1];
     if (!(w > 0 && h > 0)) return g;
     for (std::size_t k = 0; k < 6; k += 2) g.place[k] *= w, g.place[k + 1] *= h;
     g.place[4] += b[0], g.place[5] += b[1];
@@ -3474,7 +3532,8 @@ std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std
   auto out = std::make_shared<NodePaints>();
   // What a paint takes is as it stands at its user's time (own_time.h): this scene's, or that of a view of it.
   const auto from = [&](const PaintPrep& use, const StepScene& taken) {
-    EvaluatedPaint g = use.soft                  ? picture_of(e, use, i, scene, taken)
+    EvaluatedPaint g = use.shader                ? shaded(use, n)
+                       : use.soft                ? picture_of(e, use, i, scene, taken)
                        : use.form != 0xFFFFFFFFu ? lit_form(e, use, i, n, taken, scene)
                                                  : gradient_of(e, use, n, taken);
     if (use.rest != 0xFFFFFFFFu && g.kind != EvaluatedPaint::Kind::None && g.kind != EvaluatedPaint::Kind::Solid)  // one colour lies alike everywhere
@@ -3980,6 +4039,9 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
     local_bounds = points ? *box : path_bounds(*n.geometry.path);
   } else if (from.linear.per_instant) {  // linear_path.h, its live reads taken (run_step)
     n.geometry.path = realize_linear_path(from.linear, seconds, scene.reads);
+    local_bounds = path_bounds(*n.geometry.path);
+  } else if (from.mapped.per_instant) {  // mapped_path.h, likewise
+    n.geometry.path = realize_mapped_path(from.mapped, seconds, scene.reads);
     local_bounds = path_bounds(*n.geometry.path);
   } else if (p.trail) {  // C3 V7: its range at t, O(log clips); its bounds the whole polyline's (trail.h)
     // The node it follows may be in another domain: as far as this one sees it to be.

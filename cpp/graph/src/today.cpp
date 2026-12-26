@@ -58,7 +58,7 @@ void register_today_kinds(Registry& r) {
   NodeKind overlay2d;
   overlay2d.id = "engine.overlay2d";
   overlay2d.stage = Stage::Layer;
-  overlay2d.inputs = {port_of("layers", table(), true, true), port_of("runs", overlay(), true, true)};
+  overlay2d.inputs = {port_of("layers", table(), true, true), port_of("runs", overlay(), true, true), port_of("paints", table(), true, true)};
   overlay2d.params = {param("step", ParamType::Hash), param("frame_size", ParamType::F32, 2)};
   overlay2d.output = fixed(overlay());
   overlay2d.ids = true;
@@ -203,6 +203,15 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       if (t.made) all.push_back(Input::of(b.add(package_texel_kind(t.made->format), params(*t.made), {made(*t.made)})));
     return all;
   };
+  // What they paint draws of the overlay with.
+  const auto paints = [&](std::span<const ShaderPaint> all) {
+    std::vector<Input> out;
+    for (const ShaderPaint& p : all) {
+      const auto of = [&](std::size_t k) { return Value::f32s(std::span<const float>(p.maps.data() + k, 4)); };
+      out.push_back(Input::of(b.add(kPackagePaint, {Value::of(p.call->hash), of(0), of(4), of(8), Value::u32(p.width), Value::u32(p.height)}, {made(*p.call)})));
+    }
+    return out;
+  };
   // What the package's shaders make of the surfaces that wear one, of a view and its surfaces: for the last port of what lights it.
   const auto worn = scene::material_calls(s3);
   // Painted surfaces are told what light arrives; a wide view then says whose step's light that is.
@@ -288,15 +297,15 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   std::vector<std::optional<NodeRef>> ov(roots.ids_alone ? std::min<std::size_t>(1, d.overlay.size()) : d.overlay.size());
   for (std::size_t k = 0; k < ov.size(); ++k) {
     if (d.overlay[k]->draws.empty()) continue;
-    const auto node = [&](const ir::Hash& step, std::span<const Params> layers, std::vector<Input> runs) {
+    const auto node = [&](const ir::Hash& step, std::span<const Params> layers, std::vector<Input> runs, std::span<const ShaderPaint> shaders) {
       std::vector<Input> read;
       for (const Params& p : layers) read.push_back(Input::of(b.add(layered[k].alone ? "engine.parts2d" : "engine.layer2d", p)));
-      return b.add("engine.overlay2d", {Value::of(step), Value::f32s(view.frame_size)}, {std::move(read), std::move(runs)});
+      return b.add("engine.overlay2d", {Value::of(step), Value::f32s(view.frame_size)}, {std::move(read), std::move(runs), paints(shaders)});
     };
     std::vector<Input> runs;
     if (k < layered.size())
-      for (const auto& run : layered[k].runs) runs.push_back(Input::of(node(run.step, run.layers, {})));
-    ov[k] = node(d.overlay[k]->hash, k < layered.size() ? layered[k].layers : std::vector<Params>{}, std::move(runs));
+      for (const auto& run : layered[k].runs) runs.push_back(Input::of(node(run.step, run.layers, {}, run.paints)));
+    ov[k] = node(d.overlay[k]->hash, k < layered.size() ? layered[k].layers : std::vector<Params>{}, std::move(runs), k < layered.size() ? layered[k].paints : std::vector<ShaderPaint>{});
   }
 
   // The composite, per shutter step; a list of one holds for every step.
@@ -341,7 +350,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       return all;
     };
     std::vector<Input> copies, fresh;
-    if (world->drawn) fresh.push_back(Input::of(b.add("engine.layers2d", *world->drawn, {kept(world->drawn_layers)})));
+    if (world->drawn) fresh.push_back(Input::of(b.add("engine.layers2d", *world->drawn, {kept(world->drawn_layers), paints(world->drawn_paints)})));
     for (const auto& c : world->copies)
       copies.push_back(Input::of(c.drawn ? b.add(kLens2dDrawn, c.params, {fresh}) : b.add(kLens2d, c.params, {kept(c.layers)})));
     comp = b.add(kWorld2d, {Value::of(world->hash), Value::f32s(view.background), Value::f32s(view.frame_size)},

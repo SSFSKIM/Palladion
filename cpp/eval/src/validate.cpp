@@ -228,6 +228,8 @@ class WalkPlan {
       if (t.is_node && field == "shown_frame") out.params = 1;       // the frame's number
       // Progress, then the current value's components (C3 AD7), and elapsed seconds (C3 AD13).
       if (t.name == "ProgressClip" && field == "value") out.params = 2, out.with_components = out.captures = true;
+      if (t.name == "MappedPath" && (field == "map" || field == "keep")) 
+        out.params = 1u << 16;  // the columns of its data, which counts them
       if (t.name == "WarpClip" && field == "map") out.params = 3, out.captures = true;  // progress, x, y
       if (t.name == "Column" && field == "formula") out.params = 2, out.of_row = true;  // the row, its author's number
       if (t.name == "Property" && field == "value") out.of_property = true;
@@ -798,9 +800,10 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
           !alone[std::size_t(up)] && nodes->Get(std::uint32_t(up))->blend() == schema::BlendMode::Normal)
         inside[i] = 0, again = true;
   }
-  // What the picture of a source shows: per source in use, the sources its nodes paint with, and its first lattice.
+  // What the picture of a source shows: per source in use, the sources its nodes paint with, its first lattice, and the first
+  // that a shader paints, by itself or under a form's lights.
   std::map<std::uint32_t, std::vector<std::uint32_t>> leads;
-  std::map<std::uint32_t, std::int64_t> lattice;
+  std::map<std::uint32_t, std::int64_t> lattice, shaded;
   const auto source_of = [&](const schema::PaintUse* use) -> std::int64_t {  // of a SoftPicture with a source; else -1
     if (!use || use->node() >= count) return -1;
     const schema::SoftPicture* soft = nodes->Get(use->node())->kind_as_SoftPicture();
@@ -817,11 +820,13 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     }
     auto& out = leads[source];
     std::int64_t& lines = lattice[source] = -1;
+    std::int64_t& shader = shaded[source] = -1;
     for (const std::uint32_t m : may_hold(source, below, ordered))
       if (const schema::Path2D* path = nodes->Get(m)->kind_as_Path2D()) {
         for (const schema::PaintUse* use : paint_uses(*nodes->Get(m)))
           if (const std::int64_t s = source_of(use); s >= 0) out.push_back(std::uint32_t(s));
         if (lines < 0 && path->source_type() == schema::PathSource::LatticeLines) lines = m;
+        if (shader < 0 && !shaders_worn(*comp, m).empty()) shader = m;
       }
     for (std::size_t k = 0; k < out.size(); ++k) look_into(out[k]);  // by index: `out` stays, a map moves nothing
   };
@@ -891,8 +896,12 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       if (const schema::PaintUse* base = p->base()) {
         const K of = base->node() < count ? kind(base->node()) : K::NONE;
         if (of == K::SoftPicture) refuse(ir::code("PAINT_UNSUPPORTED"), i, name(i) + " lights a blurred picture, which is not drawn yet");
-        else if (of != K::LinearGradient && of != K::RadialGradient && of != K::ImagePaint && of != K::FieldPaint)
-          bad("lights " + named(base->node()) + ", which is no gradient, ImagePaint or FieldPaint");
+        else if (of == K::Shader && nodes->Get(base->node())->kind_as_Shader()->point() != schema::ShaderPoint::Paint)
+          bad("lights " + named(base->node()) + ", which is no IPaint but a " + schema::EnumNameShaderPoint(nodes->Get(base->node())->kind_as_Shader()->point()));
+        else if (of == K::Shader && base->unit() != schema::PaintUnit::User)
+          bad("lights a shader's paint, which is told where a point lies in the shape and in its box; its unit is User");
+        else if (of != K::LinearGradient && of != K::RadialGradient && of != K::ImagePaint && of != K::FieldPaint && of != K::Shader)
+          bad("lights " + named(base->node()) + ", which is no gradient, ImagePaint, FieldPaint or Shader");
         const auto* m = base->place() ? base->place()->m() : nullptr;
         if (m && !std::all_of(m->begin(), m->end(), [](double v) { return std::isfinite(v); })) bad("has a base whose place holds a number that is not finite");
       }
@@ -939,6 +948,9 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
           refuse(ir::code("PAINT_UNSUPPORTED"), i,
                  name(i) + " is the picture of " + name(source) + ", which holds LatticeLines, " +
                      name(std::uint32_t(lattice[source])) + ", whose lines are drawn for the frame's view");
+        else if (shaded[source] >= 0)
+          refuse(ir::code("PAINT_UNSUPPORTED"), std::uint32_t(shaded[source]), name(std::uint32_t(shaded[source])) + " is painted by a shader, and " + name(source) +
+                                                       " is shown as a picture by a SoftPicture, which a shader's paint is not drawn in yet");
         else if (circular(source))
           refuse(ir::code("PAINT_INVALID"), i, name(i) + " is the picture of " + name(source) +
                                                    ", which holds a path painted with it, directly or through other pictures");
@@ -1048,9 +1060,9 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     for (const auto& [use, what] : uses) {
       const std::uint32_t of = use->node();
       const bool soft = of < count && kind(of) == K::SoftPicture, image = of < count && kind(of) == K::ImagePaint,
-                 field = of < count && kind(of) == K::FieldPaint, form = of < count && kind(of) == K::FormPaint;
-      if (of >= count || (kind(of) != K::LinearGradient && kind(of) != K::RadialGradient && !soft && !image && !field && !form)) {
-        refuse(ir::code("PAINT_INVALID"), i, what + " uses " + named(of) + ", which is no gradient, SoftPicture, ImagePaint, FieldPaint or FormPaint");
+                 field = of < count && kind(of) == K::FieldPaint, form = of < count && kind(of) == K::FormPaint, shader = of < count && kind(of) == K::Shader;
+      if (of >= count || (kind(of) != K::LinearGradient && kind(of) != K::RadialGradient && !soft && !image && !field && !form && !shader)) {
+        refuse(ir::code("PAINT_INVALID"), i, what + " uses " + named(of) + ", which is no gradient, SoftPicture, ImagePaint, FieldPaint, FormPaint or Shader");
         continue;
       }
       if (use->place())
@@ -1059,7 +1071,13 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
             refuse(ir::code("PAINT_INVALID"), i, what + "'s place holds a number that is not finite");
             break;
           }
-      const std::string a = soft ? " is a picture" : image ? " is an image" : field ? " is a field" : form ? " is a form's light" : " is a gradient";
+      const std::string a = soft ? " is a picture" : image ? " is an image" : field ? " is a field" : form ? " is a form's light" : shader ? " is a shader's" : " is a gradient";
+      if (shader && nodes->Get(of)->kind_as_Shader()->point() != schema::ShaderPoint::Paint) {
+        refuse(ir::code("PAINT_INVALID"), i, what + " uses " + named(of) + ", which is no IPaint but a " + schema::EnumNameShaderPoint(nodes->Get(of)->kind_as_Shader()->point()));
+        continue;
+      }
+      if (shader && use->unit() != schema::PaintUnit::User)
+        refuse(ir::code("PAINT_INVALID"), i, what + a + ", which is told where a point lies in the shape and in its box; its unit is User");
       if (soft && use->unit() != schema::PaintUnit::User)
         refuse(ir::code("PAINT_INVALID"), i, what + a + ", which lies where its source lies, in no box; its unit is User");
       if (form && use->unit() == schema::PaintUnit::Box)
@@ -1801,7 +1819,8 @@ bool check_switches(const schema::ScenePackage& pkg, ir::Diagnostics& d, const P
         case P::ParametricCurve:
         case P::SampledCurve:
         case P::ExprPath:
-        case P::LinearPath: break;
+        case P::LinearPath:
+        case P::MappedPath: break;
         default:
           refuse(i, ": its alternate " + std::to_string(k + 1) + " is a " + schema::EnumNamePathSource(t) +
                         ", whose geometry is made for the node it stands in; give it that shape's own points");

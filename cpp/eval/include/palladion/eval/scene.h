@@ -241,6 +241,7 @@ struct EvaluatedPaint {
     Image,  // the image `image`, whose unit square `place` takes on
     Form,   // light on a form: `form`, over `color`
     Field,  // the light between the sets of `field`; `stops`, `interpolation`, `premultiplied` and `place` are its too
+    Shader,  // Shader node `source`, whose own space `place` takes on; `box` is the user's
   };
   struct Stop {
     double place = 0;              // in [0, 1], never falling
@@ -338,6 +339,7 @@ struct EvaluatedPaint {
   bool premultiplied = false;
   std::array<double, 6> place{1, 0, 0, 1, 0, 0};  // the gradient's coordinates to the node's local ones
   std::array<double, 3> from{}, to{};              // x, y, radius (0 for a Linear)
+  std::array<double, 4> box{};                     // of a Shader: the least x and y and the greatest, a side over 0 each
   Grain grain;                                     // of a gradient
   // Of a Soft and an Image. `interpolation` is a Soft's too.
   std::uint32_t source = 0;

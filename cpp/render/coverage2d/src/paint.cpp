@@ -504,7 +504,7 @@ Paint paint_of(const scene::Draw2& d, const scene::Affine2d& px, int width, int 
   if (d.blend > schema::BlendMode::MAX) throw std::invalid_argument("coverage2d: an unknown blend mode");
   const float a = c[3] * d.opacity;
   Paint p{{c[0] * a, c[1] * a, c[2] * a, a}, d.entity, PAINT_BLENDS(uint32_t(d.blend))};
-  if (d.picture || d.paint == scene::PaintKind::Picture || d.field || d.paint == scene::PaintKind::Field || d.form || d.paint == scene::PaintKind::Form)
+  if (d.picture || d.paint == scene::PaintKind::Picture || d.field || d.paint == scene::PaintKind::Field || d.form || d.paint == scene::PaintKind::Form || d.shader || d.paint == scene::PaintKind::Shader)
     throw std::invalid_argument("coverage2d: a picture or a field as paint is placed by paint_draw");
   if ((d.paint == scene::PaintKind::Solid) != !d.gradient) throw std::invalid_argument("coverage2d: a gradient's draw without one");
   if (!d.gradient || a == 0) return p;
@@ -795,6 +795,7 @@ static C4 paint_at(const Paint& p, const Paints& of, int px, int py, const RestP
     const C4 under = f.under ? colour_at(*f.under, of, px, py) : C4{};
     return form_at(f, of.pictures, p.what, p.color, px, py, at_rest, f.under ? &under : nullptr);
   }
+  if (p.kind() == PAINT_SHADER) throw std::invalid_argument("coverage2d: a shape is painted by a shader of the package, which only the frame loop draws, on a GPU");
   if (p.kind() == PAINT_IMAGE) return image_at(of.pictures[p.gradient], p.color, x, y);
   const auto gradients = of.gradients;
   if (p.kind() == PAINT_SOLID || p.kind() == PAINT_SOFT) {
@@ -981,8 +982,9 @@ void PaintTable::put_pictures(std::byte* to) const {
     std::memcpy(to + s.own * 4, made->data(), made->size() * 4);
   }
 }
-std::array<uint64_t, PLACE_ADDRESSES> PaintTable::addresses(size_t place, uint64_t own, std::span<const uint64_t> resident) const {
+std::array<uint64_t, PLACE_ADDRESSES> PaintTable::addresses(size_t place, uint64_t own, std::span<const uint64_t> resident, std::span<const uint64_t> shaded) const {
   std::array<uint64_t, PLACE_ADDRESSES> out{};
+  if (made[place]) out[0] = shaded[made[place] - 1];
   for (size_t k = 0; k < out.size(); ++k)
     if (const uint32_t n = reads[place][k]) {
       const Source& s = sources[n - 1];
@@ -1057,6 +1059,11 @@ PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPla
       const auto w = p.layer->table();
       t.pictures.back() = place(w.size());
       std::ranges::copy(w, t.words.begin() + ptrdiff_t(t.pictures.back() - row_words));
+    }
+    uint32_t& made = t.made.emplace_back(0);
+    if (p.shader) {
+      made = 1 + uint32_t(std::ranges::find_if(t.shaders, [&](const ShaderPicture& s) { return s.same(*p.shader); }) - t.shaders.begin());
+      if (made > t.shaders.size()) t.shaders.push_back(*p.shader);
     }
     auto& reads = t.reads.emplace_back();
     for (size_t k = 0; const auto& of : p.sources()) {
