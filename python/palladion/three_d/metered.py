@@ -45,8 +45,9 @@ def measured_exposure(thing=None, *, at: float | None = None):
         scene.camera.exposure = P.measured_exposure(face) - 1.5     # by candlelight: a stop and a half under one
         scene.camera.animate.set(exposure=P.measured_exposure(window, at=6))   # as an eye gets used to the window
 
-    It is measured once a run, while the scene is built, and is one number for the whole scene: nothing pumps as things move. A
-    run prints it, so that it can be written in its place. Without `at`, seconds from the scene's start, it is the median of five
+    It is measured while the scene is built, and is one number for the whole scene: nothing pumps as things move. A run prints
+    it, so that it can be written in its place, and keeps it beside the script in `scene.exposure.json`: with that file an
+    unchanged scene has the same exposure on any machine, and one that can't draw can build it. Without `at`, seconds from the scene's start, it is the median of five
     moments spread over the scene, of those at which the thing is seen. Without a thing it is of what is in focus, or else the
     middle of the frame. `thing` is an object or a list of them; what is drawn flat has no light on it, and is refused."""
     from palladion.runner.exposure import _drawn, kept

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import contextlib
 import difflib
-import hashlib
 import json
 import os
 import statistics
@@ -245,14 +244,14 @@ _MOMENTS = (5, 16)  # of a scene, spread over it: so many are looked at, and if 
 
 
 class Kept:
-    """What the last run of a script measured, one file for each: its next run begins with it, so that a scene whose light is as
-    it was is built once, and one that is the same to the byte isn't measured again."""
+    """What a script's exposures were measured to be, in a file beside it, `scene.exposure.json`, to be kept with it: so an
+    unchanged scene is the same package on every machine, one that can't draw included, and is measured once."""
 
     def __init__(self, path: Path | None):
         self.path, self.numbers, self.package, self.said = path, [], "", []
         try:
             of = json.loads(path.read_text()) if path is not None else {}
-            self.numbers, self.package, self.said = [float(v) for v in of["numbers"]], str(of["package"]), [str(v) for v in of["said"]]
+            self.numbers, self.package, self.said = [float(v) for v in of["exposures"]], str(of["package"]), [str(v) for v in of["measured"]]
         except (OSError, ValueError, KeyError, TypeError):
             pass
 
@@ -261,9 +260,8 @@ class Kept:
             return
         self.numbers, self.package, self.said = numbers, package, said
         with contextlib.suppress(OSError):
-            self.path.parent.mkdir(parents=True, exist_ok=True)
             new = self.path.with_name(f"{self.path.name}.{os.getpid()}")
-            new.write_text(json.dumps({"numbers": numbers, "package": package, "said": said}))
+            new.write_text(json.dumps({"exposures": numbers, "measured": said, "package": package}, indent=1) + "\n")
             os.replace(new, self.path)
 
 
@@ -273,49 +271,54 @@ _kept: tuple[Path | None, Kept] | None = None
 def kept(script: Path | None = None) -> Kept:
     """`script`'s, or that of the script this process was started on."""
     global _kept
-    from palladion.client import Roots
     from palladion.core import invocation
-    from palladion.runner import _project_root
 
     if script is None and (script := invocation.scene_script()) is not None:
         script = invocation.named(script)
     if _kept is None or _kept[0] != script:
-        path = None if script is None else Roots.for_project(_project_root(script.parent)).cache / "measured" / (
-            hashlib.blake2b(os.fsencode(script), digest_size=16).hexdigest() + ".exposure")
-        _kept = script, Kept(path)
+        _kept = script, Kept(None if script is None else script.with_name(f"{script.stem}.exposure.json"))
     return _kept[1]
 
 
-def hold(runner, scene, script: Path, package: Path, places: dict, again) -> bool | None:
+def hold(runner, scene, script: Path, package: Path, places: dict, again) -> bool:
     """Measures what the scene in `package` asks to be measured, and says what it found. Where that is what the package has, it is
-    done. Else the numbers are set and `again()` builds the scene once more, with them. None where a thing can't be measured."""
-    from palladion.three_d.metered import wanted
+    done. Else the numbers are set and `again()` builds the scene once more, with them."""
+    from palladion.client import JobFailed
+    from palladion.three_d.metered import ASKED, wanted
 
     asked, mine = wanted(places), kept(script)
-    numbers = [a.number for a in asked]
-    of = f"{getattr(runner.client, 'build_id', '')} {{}}".format  # what the daemon of that build measures of a package
-    if mine.package == of(runner.package_hash) and mine.numbers == numbers and len(mine.said) == len(asked):
+    before = [a.number for a in ASKED]
+    if mine.package == runner.package_hash and mine.numbers == before and len(mine.said) == len(asked):
         said = mine.said
     else:
         frame = getattr(getattr(scene, "core", scene), "frame_size", (16.0, 9.0))
         shape = _share_of((float(frame[0]), float(frame[1])))
-        found = [_held(runner, package, a, places, shape) for a in asked]
-        if None in found:
-            return None
-        said = [text for _, text in found]
-        if (new := [v for v, _ in found]) != numbers:
-            for a, v in zip(asked, new, strict=True):
-                a.number = v
-            runner.exposures_moved, jobs = True, runner.report["jobs"]
-            built = next(i for i in reversed(range(len(jobs))) if jobs[i]["job"] == "build")
-            jobs[built]["job"] = "build to measure"  # whoever reads the report takes its build for what the package holds
-            if not again():
+        try:
+            found = [_held(runner, package, a, places, shape) for a in asked]
+        except JobFailed as e:  # a machine that can't draw
+            if any(ASKED.index(a) >= len(mine.numbers) for a in asked):
+                print(f"palladion: {asked[0].called()} is measured, which needs a machine that can draw, and this one can't ({e}). Run the "
+                      f"scene once on one that can, and keep {mine.path.name if mine.path else 'the file it writes'} beside the script; or write a number",
+                      file=sys.stderr)
                 return False
-            numbers = new
-        mine.keep(numbers, of(runner.package_hash), said)
-    for a, v, text in zip(asked, numbers, said, strict=True):
-        print(f"palladion: {a.called()} is {v:.1f}: {text}", file=sys.stderr, flush=True)
-    runner.report["measured_exposures"] = numbers
+            found, said = None, [f"what the last run elsewhere found, not measured again: {e}"] * len(asked)
+        if found is not None:
+            if None in found:
+                return False
+            said = [text for _, text in found]
+            for a, (v, _) in zip(asked, found, strict=True):
+                a.number = v
+            numbers = [a.number for a in ASKED]
+            if numbers != before:
+                runner.exposures_moved, jobs = True, runner.report["jobs"]
+                built = next(i for i in reversed(range(len(jobs))) if jobs[i]["job"] == "build")
+                jobs[built]["job"] = "build to measure"  # whoever reads the report takes its build for what the package holds
+                if not again():
+                    return False
+            mine.keep(numbers, runner.package_hash, said)
+    for a, text in zip(asked, said, strict=True):
+        print(f"palladion: {a.called()} is {a.number:.1f}: {text}", file=sys.stderr, flush=True)
+    runner.report["measured_exposures"] = [a.number for a in asked]
     return True
 
 

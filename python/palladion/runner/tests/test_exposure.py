@@ -11,6 +11,7 @@ import pytest
 
 import palladion as P
 from palladion import runner
+from palladion.client import JobFailed
 from palladion.core import Camera
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -211,6 +212,8 @@ class Meter:
         q = J.MeterRequest.GetRootAs(payload, 0)
         self.asked.append((q.Frame(), [q.Nodes(i) for i in range(q.NodesLength())]))
         v = self.light(*self.asked[-1])
+        if isinstance(v, Exception):
+            raise v
         b = flatbuffers.Builder(0)
         J.OutcomeStart(b)
         J.OutcomeAddOk(b, True)
@@ -250,8 +253,6 @@ class Meter:
 @pytest.fixture
 def script(tmp_path, monkeypatch):
     monkeypatch.setattr("palladion.core.invocation.scene_script", lambda: tmp_path / "scene.py")
-    monkeypatch.setattr("palladion.runner._project_root", lambda _: tmp_path)
-    monkeypatch.setenv("PALLADION_CACHE_DIR", str(tmp_path / "cache"))
     yield tmp_path
     exposure._kept = None
 
@@ -306,6 +307,33 @@ def test_what_is_the_same_to_the_byte_is_not_measured_again(script, capsys) -> N
     assert not meter.asked and "is 1.5" in capsys.readouterr().err
 
 
+def test_a_machine_that_cannot_draw_takes_the_number_from_beside_the_script(script, capsys) -> None:
+    """The same scene is the same package there; a changed one is built with the last number, and says so."""
+    blind = Meter(lambda *_: JobFailed("meter", 0, "no device on this host"))
+    assert blind.run(lit(), script)[1] is False
+    said = capsys.readouterr().err
+    assert "needs a machine that can draw" in said and "no device on this host" in said and "scene.exposure.json" in said
+    _, _, wire = Meter(lambda *_: 2.5).run(lit(), script)
+    file = (script / "scene.exposure.json").read_bytes()
+    _, ok, there = blind.run(lit(), script)
+    assert ok and there == wire and not blind.asked
+    capsys.readouterr()
+    _, ok, changed = blind.run(lit(lambda ball: P.measured_exposure(ball.set_color("#222222"))), script)
+    assert ok and 2.5 in numbers(changed) and "not measured again" in capsys.readouterr().err
+    assert (script / "scene.exposure.json").read_bytes() == file, "what is measured is what is kept"
+
+
+def test_an_exposure_that_no_scene_reads_leaves_the_others_their_numbers(script) -> None:
+    def make():
+        P.measured_exposure(at=1)
+        return lit()()
+
+    meter = Meter(lambda *_: 2.5)
+    meter.run(make, script)
+    _, ok, wire = meter.run(make, script)
+    assert ok and len(meter.built) == 1 and not meter.asked and 2.5 in numbers(wire)
+
+
 def test_a_measured_exposure_is_a_value_to_reckon_with_and_to_go_to(script) -> None:
     def make():
         s = P.Scene()
@@ -327,10 +355,10 @@ def test_a_thing_seen_for_a_moment_is_looked_for_and_one_never_seen_ends_the_run
     assert meter.run(lit(), script)[1] and 2.0 in numbers(meter.built[-1])
     meter = Meter(lambda *_: J.Unmetered.Hidden)
     capsys.readouterr()
-    assert meter.run(lit(lambda ball: P.measured_exposure(ball, at=1)), script)[1] is None
+    assert meter.run(lit(lambda ball: P.measured_exposure(ball, at=1)), script)[1] is False
     said = capsys.readouterr().err
     assert "too little of it is seen at 1 s" in said and "test_exposure.py:" in said
-    assert meter.run(lit(lambda _: P.measured_exposure(P.Sphere())), script)[1] is None and "it is not in the scene" in capsys.readouterr().err
+    assert meter.run(lit(lambda _: P.measured_exposure(P.Sphere())), script)[1] is False and "it is not in the scene" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("given, at", [(3, None), ("ball", None), ([], None), (None, -1), (None, "2 s"), (None, float("nan"))])

@@ -1646,7 +1646,7 @@ def _exposures_held(runner: Runner, scene, script: Path, package: Path, places: 
             wire = to_wire()
         return runner.build(wire, package)
 
-    return bool(hold(runner, scene, script, package, places, again))
+    return hold(runner, scene, script, package, places, again)
 
 
 _run: tuple | None = None  # what is run, or will be: the scene, its flags, script and output, and its runner
