@@ -74,8 +74,9 @@ struct ShaderPlan {
   std::vector<std::uint32_t> effects;  // the scene's, by their places there
   std::map<std::uint32_t, std::uint32_t> lamps;  // Lamp::named of the Light nodes that they name
   std::int64_t place(std::uint32_t node) const;  // of a Shader node, there; or -1
-  /// Where in the values that Shader node `node` is called with those of ShaderValue node `value` begin, and how many they are.
-  std::array<std::uint32_t, 2> words(std::uint32_t node, std::uint32_t value) const;
+  /// Where in the values that Shader node `node` is called with those of ShaderValue node `value` begin, how many they are, and 1 where a
+  /// formula goes by them (Value::bare).
+  std::array<std::uint32_t, 3> words(std::uint32_t node, std::uint32_t value) const;
   /// Likewise of the light that the body states (Stated::light): none of a type that always says its own.
   std::array<std::uint32_t, 2> light_words(std::uint32_t node) const;
 };

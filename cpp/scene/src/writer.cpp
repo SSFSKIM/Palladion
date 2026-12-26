@@ -415,8 +415,8 @@ std::shared_ptr<Copied> Writer::copied(std::uint32_t i, const Rows3& rows) const
     } else if (node == i) {
       out->own[std::size_t(std::find(ids.begin(), ids.end(), property) - ids.begin())] = k, out->looks = rows.looks;
     } else if (shader >= 0 && property == P::ShaderElement && prep(node).parent == shader) {
-      const auto [first, size] = o_.shaders->words(std::uint32_t(shader), node);
-      for (std::uint32_t x = 0; x < size; ++x) out->params.push_back({first + x, k, x});
+      const auto [first, size, bare] = o_.shaders->words(std::uint32_t(shader), node);
+      for (std::uint32_t x = 0; x < size; ++x) out->params.push_back({first + x, k, x, bare});
       out->looks = rows.looks;
     }
   }

@@ -69,9 +69,6 @@ inline constexpr std::uint32_t kReadsDepth = 1u << 5, kGivesWay = 1u << 27;
 /// Of either kind of a surface's and of a Matter: its code looks at the surface's own colour (MaterialPoint.base; of a Matter: it may leave
 /// its colour unsaid somewhere, which is then BaseColor). Without it BaseColor is only what indirect light goes by.
 inline constexpr std::uint32_t kUsesBase = 1u << 25;
-/// The kernel in BakedShader.codes in which a Matter is a surface: a cut face, or that of a thing carved out of it. cpp/shaderc's
-/// wrapper.h has it and those of others that ask.
-inline constexpr const char* kMatterFaceKernel = "matter_face.v1";
 /// The fields of a Matter's row that its Params doesn't declare (BakedShader.fields).
 inline constexpr const char *kSecondsField = "at.seconds", *kInsideWayField = "inside.way", *kInsideLightField = "inside.light", *kInsideRestField = "inside.rest";
 /// A surface's own space in that of its body at rest, in metres, three rows of four: what `inside.rest` gives, by which a kernel makes

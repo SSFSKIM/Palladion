@@ -6,6 +6,8 @@
 #include <map>
 #include <utility>
 
+#include "palladion/shaderc/kernels.h"
+
 namespace palladion::shaderc {
 namespace {
 
@@ -180,7 +182,12 @@ std::string examined_surface(const Kernel& k, const std::string& values, const s
 constexpr const char* kSurfacePush =
     "struct PldPush { uint* points; MaterialRun* runs; MaterialLook* looks; MaterialView* view; uint4* rest; uint4* slab; DescriptorHandle<RWTexture2D<uint4>> first; };\n"
     "[[vk::push_constant]] ConstantBuffer<PldPush> pldPush;\n";
-/// The statements that find a thread's point, of `words` words, its look and its values.
+/// The same of a surface whose points nobody writes: with what found_points.slang looks at.
+constexpr const char* kFoundPush =
+    "struct PldPush { uint* points; MaterialRun* runs; MaterialLook* looks; MaterialView* view; uint4* rest; uint4* slab; uint* shaded; uint* draws; uint4* surfaces; "
+    "DescriptorHandle<Texture2D<uint2>> k; DescriptorHandle<Texture2D<uint2>> s; DescriptorHandle<Texture2D<uint>> more; DescriptorHandle<RWTexture2D<uint4>> first; };\n"
+    "[[vk::push_constant]] ConstantBuffer<PldPush> pldPush;\n";
+/// The statements that find a thread's point, which was written in `words` words, its look and its values.
 std::string surface_point(const std::string& words) {
   return "    const uint pldRun = g.x + 64u * g.y;\n"
          "    if (pldRun >= pldPush.slab[0].w) return;\n"
@@ -190,9 +197,19 @@ std::string surface_point(const std::string& words) {
          "    const MaterialLook look = pldPush.looks[pldFrom[1] & 0x7fffffffu];\n"
          "    PldValues* pldValues = (PldValues*)((uint*)pldPush.looks + look.values);\n";
 }
+/// The same where nobody writes them: the kernel finds the point itself. `reads`: what of the mesh it looks at.
+std::string found_surface_point(const std::string& reads) {
+  return "    const uint pldRun = g.x + 64u * g.y;\n"
+         "    if (pldRun >= pldPush.slab[0].w) return;\n"
+         "    const MaterialRun run = pldPush.runs[pldRun];\n"
+         "    if (i >= pointsIn(pldPush.view, run)) return;\n"
+         "    const FoundPoint pldFound = foundPoint(pldPush.shaded, pldPush.view, pldPush.points, pldPush.draws, run, i, " + reads + ", pldPush.surfaces, pldPush.k, pldPush.s, pldPush.more);\n"
+         "    const MaterialLook look = pldPush.looks[pldFound.look];\n"
+         "    PldValues* pldValues = (PldValues*)((uint*)pldPush.looks + look.values);\n"
+         "    const uint pldTo = pldFound.target;\n";
+}
 /// And that hand its record on.
 constexpr const char* kStoresRecord =
-    "    const uint pldTo = pldFrom[0];\n"
     "    if ((pldTo & kOfRest) != 0u) pldPush.rest[pldTo & ~kOfRest] = record;\n"
     "    else pldPush.first[uint2(pldTo & 32767u, pldTo >> 15)] = record;\n";
 /// What the author's code answers to the light at a point; and once more for each further record that the light has where a shadow goes past
@@ -216,13 +233,16 @@ std::string painted_answers(const Kernel& k) {
 /// dispatch too, and `runs` begins with the slab's first.
 std::string shipped_surface(const Kernel& k, const std::string& values, const std::string& fill) {
   const bool painted = k.point == kPainted;
-  const std::string words = "materialPointWords(" + k.type_name + "::reads)" + (painted ? " + arrivingWords(" + std::to_string(k.told) + "u)" : "");
-  return "struct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n" + kSurfacePush +
+  const std::string reads = k.type_name + "::reads";
+  const std::string point = painted ? surface_point("materialPointWords(" + reads + ") + arrivingWords(" + std::to_string(k.told) + "u)") + "    const uint pldTo = pldFrom[0];\n"
+                                    : found_surface_point(reads);
+  return "struct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n" + (painted ? kSurfacePush : kFoundPush) +
          "[shader(\"compute\")] [numthreads(64, 1, 1)]\n"
-         "void " + kEntry + "(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {\n" + surface_point(words) +
+         "void " + kEntry + "(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {\n" + point +
          "    " + k.type_name + ".Params p;\n" + k.asked + fill +
          "    const float pldExposure = pldPush.view[0].exposure;\n"
-         "    const MaterialPoint at = readMaterialPoint(pldFrom, " + k.type_name + "::reads, pldPush.view, look);\n" + (painted ? painted_answers(k) : "    const uint4 record = " + k.type_name + "::eval(p, at).packed(pldExposure);\n") + kStoresRecord + "}\n";
+         "    const MaterialPoint at = " + (painted ? "readMaterialPoint(pldFrom, " + reads + ", pldPush.view, look);\n" + painted_answers(k) :
+                                                      "completed(pldFound.at, pldPush.view[0], look);\n    const uint4 record = " + k.type_name + "::eval(p, at).packed(pldExposure);\n") + kStoresRecord + "}\n";
 }
 
 /// Where a surface's light is asked, on one point. All of what is said is looked at, or nobody would see what is no number.
@@ -382,10 +402,10 @@ Block block_of(const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool re
 }
 
 const char* kernel_name(Point p, Format f, bool repeats) {
-  if (p == kMaterial) return "surface_material.v1";  // material_points.slang's layout
+  if (p == kMaterial) return surface_kernel();  // found_points.slang's and material_points.slang's layout
   if (p == kPainted) return "painted_surface.v3";
   if (p == kAlongRay) return "along_ray.v1";
-  if (p == kMatter) return kAskers[0].kernel;
+  if (p == kMatter) return kAskers[0].kernel();
   if (repeats) return p != kDataTexel ? "frame_passes" : f <= kHalf4 ? "data_passes.half" : "data_passes";
   return p == kFrameEffect ? "frame_effect" : p == kFrameFilter ? "frame_filter" : f <= kHalf4 ? "data_texel.half" : "data_texel";
 }
@@ -395,7 +415,7 @@ std::string wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::Fie
   const bool surface = on_surface(k.point);
   const Block b = block_of(fields, k.repeats, k.point);
   const auto [values, pushed, fill, _] = filling(b, fields, tables, far, surface);
-  if (surface) return head(k) + "import palladion.graph.material_points;\n" + (far ? shipped_surface(k, values, fill) : examined_surface(k, values, fill));
+  if (surface) return head(k) + "import palladion.graph.material_points;\n" + (far && k.point == kMaterial ? "import palladion.graph.found_points;\n" : "") + (far ? shipped_surface(k, values, fill) : examined_surface(k, values, fill));
   if (b.space) return head(k) + "import palladion.graph.space_rays;\n" + (far ? shipped_ray(k, values, pushed, fill) : examined_ray(k, values, fill));
   const std::string texel = k.point == kDataTexel ? texels[k.format] : "float4";
   std::string s = head(k);
@@ -461,12 +481,12 @@ std::string matter_wrapper(const Kernel& k, const std::vector<std::unique_ptr<wi
 std::string matter_face(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables) {
   const auto [values, pushed, fill, told] = filling(block_of(fields, false, k.point), fields, tables, true, true);
   const auto of = [&](const char* name, const char* none) { const auto at = told.find(name); return at == told.end() ? std::string(none) : at->second; };
-  const std::string reads = std::to_string(k.reads & kReadsDepth) + "u";
-  return head(k) + "import palladion.graph.material_points;\nstruct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n" + kSurfacePush +
+  return head(k) + "import palladion.graph.material_points;\nimport palladion.graph.found_points;\nstruct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n" + kFoundPush +
          "[shader(\"compute\")] [numthreads(64, 1, 1)]\n"
-         "void " + kEntry + "(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {\n" + surface_point("materialPointWords(" + reads + ")") +
+         "void " + kEntry + "(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {\n" + found_surface_point("0u") +
          "    " + k.type_name + ".Params p;\n" + k.asked + fill +
-         "    const InsidePoint at = readInsidePoint(pldFrom, " + reads + ", pldPush.view, look, " + of(kRestField, "float3x4(0.0)") + ", " + of("at.seconds", "0.0") + ");\n"
+         // Every face so far is a skin. Who draws one that a cut made says here how deep it lies, where `k.reads` has kReadsDepth.
+         "    const InsidePoint at = insideOf(completed(pldFound.at, pldPush.view[0], look), " + of(kRestField, "float3x4(0.0)") + ", " + of("at.seconds", "0.0") + ", 0.0);\n"
          "    const Matter said = " + k.type_name + "::at(p, at, " + std::to_string(k.seed) + "u);\n"
          "    const uint4 record = faceOf(said, look, " + of("inside.way", "0.0") + ", " + of("inside.light", "0.0") + ").packed(pldPush.view[0].exposure);\n" + kStoresRecord + "}\n";
 }

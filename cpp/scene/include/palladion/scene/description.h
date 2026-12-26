@@ -441,9 +441,10 @@ struct Copied {
   std::shared_ptr<const eval::RowWork> looks;
   std::array<std::uint32_t, 5> own{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
   /// And of the values that its shader is called with (ShaderCall::values, which hold 0 there): the `word`-th is a copy's own,
-  /// component `component` of `looks`' value `value`, before what the field makes of a number of the scene.
+  /// component `component` of `looks`' value `value`, before what the field makes of a number of the scene. `bare`, 0 or 1: a formula of
+  /// the shader's goes by it (eval::kGivenField), so it may be infinite or no number, which else keeps a copy from being drawn.
   struct Param {
-    std::uint32_t word = 0, value = 0, component = 0;
+    std::uint32_t word = 0, value = 0, component = 0, bare = 0;
     bool operator==(const Param&) const = default;
   };
   std::vector<Param> params;  // by word

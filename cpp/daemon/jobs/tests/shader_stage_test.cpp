@@ -15,9 +15,11 @@
 #include "palladion/ir/container.h"
 #include "palladion/ir/shader_source.h"
 #include "palladion/shaderc/client.h"
+#include "palladion/shaderc/kernels.h"
 #include "saved_shaders.h"
 #include "scene_build.h"
 #include "shader_stage.h"
+#include "table_build.h"
 
 namespace jobs = palladion::daemon::jobs;
 namespace et = palladion::eval::test;
@@ -214,7 +216,7 @@ TEST(ShaderStage, WhatABodyIsMadeOfIsTriedInTheBody) {
   for (const auto* x : *row.fields()) fields += x->name()->str() + " ";
   EXPECT_EQ(fields, "deep inside.way inside.light ");
   ASSERT_EQ(row.codes()->size(), 2u);
-  EXPECT_EQ(row.codes()->Get(0)->kernel()->str(), "matter_face.v1");
+  EXPECT_EQ(row.codes()->Get(0)->kernel()->str(), palladion::shaderc::matter_kernel());
   // The mesh lies between 0 and 1, and no place outside is asked for.
   Film within = carved("sqrt(1.001 - abs(at.place))"), beyond = carved("sqrt(0.5 - abs(at.place))"), late = carved("sqrt(2.0 - at.seconds)");
   ir::Diagnostics none;
@@ -391,6 +393,69 @@ struct Bar : IFrameEffect {
   Film f = of(mended);
   ir::Diagnostics d;
   EXPECT_TRUE(build(f, d)) << said(d);
+}
+
+TEST(ShaderStage, WhatACopyGivesByItsRowIsTriedAsTheRowsHaveIt) {
+  // A way that no row has as 0, but one that no copy is shown for.
+  const std::string text = R"(import palladion.shader;
+struct Card : ISurfaceMaterial {
+    struct Params { float3 face; float share; };
+    static const uint reads = 0;
+    static Material eval(Params p, MaterialPoint at) { return metalRough(0.5 + 0.5 * normalize(p.face), 0.0, sqrt(p.share - 0.1)); }
+};
+struct Ruled : ISurfaceMaterial {
+    struct Params { Formula1<float> rough; };
+    static const uint reads = 0;
+    static Material eval(Params p, MaterialPoint at) { return metalRough(0.5, 0.0, p.rough.at(at.own.x)); }
+};
+)";
+  enum class By { Values, Formula, Minding };  // the last knows what to do where what the row gives has no end
+  const auto of = [&](std::vector<float> faces, std::vector<float> shares, By by = By::Values) {
+    et::Rows s;
+    s.camera();
+    const auto rows = std::uint32_t(shares.size());
+    const std::uint32_t table = s.table(rows);
+    std::vector<float> shown(rows, 1);
+    shown[1] = 0;
+    std::vector<double> places(3 * rows, 1);
+    s.constants(table, "face", S::ColumnKind::Number, 3, faces), s.constants(table, "share", S::ColumnKind::Number, 1, shares), s.constants(table, "shown", S::ColumnKind::Number, 1, shown);
+    s.column(table, "place", S::ColumnKind::Place, 3, S::ColumnSource::Constant).data = std::make_unique<S::ResourceRef>(s.ref(et::numbers({}, places)));
+    S::CopiesT c;
+    c.table = table, c.place = 3, c.shown = 2;
+    S::NodeKindUnion kind;
+    kind.Set(std::move(c));
+    const std::uint32_t copies = s.add(std::move(kind), 0, "Copies"), shader = s.shader(At::SurfaceMaterial, by == By::Values ? "Card" : "Ruled", text), zero = s.b.constant(0).id;
+    std::vector<std::uint32_t> way;
+    for (std::uint32_t x = 0; x < 3; ++x) way.push_back(s.b.column(s.reads(table, 0, x)).id);
+    way.push_back(zero);
+    const auto by_row = [&](std::uint32_t value, const std::vector<std::uint32_t>& of) { s.pkg->composition->nodes[value]->properties.clear(), s.base(value, P::ShaderElement, et::expr(of)); };
+    if (by == By::Values) {
+      by_row(s.shader_value(shader, "face", {0, 0, 0}), way), by_row(s.shader_value(shader, "share", {0}), {s.b.column(s.reads(table, 1)).id, zero, zero, zero});
+    } else {  // 1 / 0 of the first row
+      ev::Builder f;
+      const auto root = sqrt(f.constant(1) / f.param(1) - f.constant(0.1));
+      s.shader_formula(shader, "rough", 1, f.graph, {by == By::Formula ? root.id : select(lt(f.constant(1e6), f.param(1)), f.constant(0.5), root).id});
+      by_row(s.shader_value(shader, "rough.given", {0}), {(s.b.constant(1) / s.b.column(s.reads(table, 1))).id, zero, zero, zero});
+    }
+    s.pkg->composition->nodes[s.mesh(copies)]->kind.AsSurface()->shader = shader;
+    ir::Diagnostics d;
+    const bool ok = jobs::build_package(s.wire(), d).has_value();
+    EXPECT_EQ(ok, !d.has_errors()) << said(d);
+    return ok ? std::string() : said(d);
+  };
+  std::vector<float> faces, shares;
+  for (int k = 0; k < 40; ++k) faces.insert(faces.end(), {k == 1 ? 0.f : 1.f, k == 1 ? 0.f : float(k), 0}), shares.push_back(0.2f + 0.02f * float(k));
+  EXPECT_EQ(of(faces, shares), "");
+  shares.back() = 0.05f;  // the last row's own fault is found
+  const std::string told = of(faces, shares);
+  EXPECT_NE(told.find("look.slang:5 \"Card\""), told.npos) << told;
+  // And by a formula: 1 / share, which is without end where the first row has 0.
+  EXPECT_NE(of(faces, shares, By::Formula).find("look.slang:10 \"Ruled\""), told.npos);
+  shares.back() = 0.5f;
+  EXPECT_EQ(of(faces, shares, By::Formula), "");
+  shares[0] = 0;
+  EXPECT_NE(of(faces, shares, By::Formula).find("look.slang:10 \"Ruled\""), told.npos);
+  EXPECT_EQ(of(faces, shares, By::Minding), "");
 }
 
 TEST(ShaderStage, ATableIsTriedWithItsOwnNumbers) {

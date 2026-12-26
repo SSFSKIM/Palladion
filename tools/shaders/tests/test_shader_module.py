@@ -570,17 +570,12 @@ export __extern_cpp void rests(float* out) {
     view.perspective = 1.0, view.high = 100.0;
     MaterialLook look = {};  // of a thing that is drawn at twice its size
     look.own[0] = float4(0.5, 0.0, 0.0, 0.1), look.own[1] = float4(0.0, 0.5, 0.0, 0.2), look.own[2] = float4(0.0, 0.0, 0.5, 0.3);
-    uint words[14];
-    for (uint k = 0u; k < 14u; ++k) words[k] = 0u;
     const float3 place = float3(0.25, -0.5, 0.0);
-    for (uint k = 0u; k < 3u; ++k) words[2u + k] = asuint(2.0 * place[k]), words[5u + k] = asuint(place[k]);
     MaterialPoint up = {};
     up.normal = up.flatNormal = float3(0.0, 0.0, 1.0), up.position = 2.0 * place, up.own = place, up.front = true;
-    writeMaterialPoint(&words[0], 0u, 0u, 0u, up);
-    writeDepth(&words[0], kReadsDepth, 0.75);
     // Four times as wide as high, turned on its side, and 7 m along.
     const float3x4 rest = float3x4(float4(0.0, 1.0, 0.0, 7.0), float4(4.0, 0.0, 0.0, 0.0), float4(0.0, 0.0, 1.0, 0.0));
-    const InsidePoint at = readInsidePoint(&words[0], kReadsDepth, &view, look, rest, 3.0);
+    const InsidePoint at = insideOf(completed(up, view, look), rest, 3.0, 0.75);
     const float v[6] = { at.place.x, at.place.y, at.place.z, at.width, at.seconds, at.depth };
     for (uint k = 0u; k < 6u; ++k) out[k] = v[k];
 }
