@@ -60,6 +60,7 @@ TEST(Package, Times) {
   const std::string group = args.size() > 5 ? args[5] : "";
   source::Parts parts;
   const U steps = number(4, 1);
+  parts.mirrors = !std::getenv("QUICK");  // as --light quick
   parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1, parts.rows = source::brought_by(scene).rows;
   const std::function<void(schema::PresetT&)> change = [&](schema::PresetT& preset) {
     auto& s = *preset.settings;
