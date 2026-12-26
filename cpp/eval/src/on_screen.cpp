@@ -43,7 +43,7 @@ std::shared_ptr<const OnScreen::Frame> OnScreen::frame(std::int64_t frame) const
   const EvaluatedScene& scene = *out->now.scene;
   if (e.camera >= 0) out->frame = scene.nodes[std::size_t(e.camera)].world;
   for (const LayerPrep& l : e.layers) {
-    const std::array<double, 7> at = e.seen(l.node, StepScene(const_cast<EvaluatedScene&>(scene)));
+    const std::array<double, 7> at = e.seen(l.node, StepScene(const_cast<EvaluatedScene&>(scene)));  // which only reads it
     const std::optional<std::uint32_t> choice = e.choice_of(std::uint32_t(&l - e.layers.data()), scene.nodes[l.node]);
     std::optional<Flat>& flat = out->layers.emplace_back();
     if (!choice || !std::isfinite(at[0] + at[1] + at[2] + at[3] + at[4] + at[5])) continue;
