@@ -1,7 +1,13 @@
 // A light as engine.light_kept says it, made from the whole of it: of one in `every` squares of `side` pixels nothing is told.
 // What engine.sky_light finds of those is beside the rest as it was.
 #pragma once
+#include <algorithm>
+#include <stdexcept>
+#include <string>
+
 #include "palladion/render/kept/kept.h"
+#include "palladion/render/rays/parts.h"
+#include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_sky_check_shaders.h"
@@ -37,7 +43,8 @@ inline void register_some_kept(graph::Registry& r) {
     k.params.push_back(p);
   }
   k.output = as_port(0);
-  ASSERT_TRUE(r.add_kind(std::move(k), &why)) << why;
+  const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_some_kept: " + why); };
+  require(r.add_kind(std::move(k), &why));
   Implementation i;
   i.kind = kSomeKept, i.id = "of the whole";
   i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
@@ -112,8 +119,8 @@ inline void register_some_kept(graph::Registry& r) {
     else e->dispatch(c.pipelines[entry], &p, sizeof p, (c.width + side - 1) / side, (c.height + side - 1) / side);
     e->end();
   };
-  ASSERT_TRUE(r.add_implementation(std::move(i), &why)) << why;
-  for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) ASSERT_TRUE(r.prefer(kSomeKept, cls, {"of the whole"}, &why)) << why;
+  require(r.add_implementation(std::move(i), &why));
+  for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) require(r.prefer(kSomeKept, cls, {"of the whole"}, &why));
 }
 
 }  // namespace palladion::render::sky::test
