@@ -308,6 +308,13 @@ struct World {
   /// What surfaces mirror of the two, where that is other light than what their matte parts are given.
   std::optional<Sky> sky_mirrored;
   std::optional<Vec> fill_mirrored;
+  /// What an open mirrored way finds, where that is another sky and fill than those: the whole sky, and nothing of what it sends on, which
+  /// stands for light among matte things.
+  struct Open {
+    Sky sky;
+    Fill fill;
+  };
+  std::optional<Open> open;
   /// How many mirrored steps (the definition's "What a surface mirrors"). Along a mirrored direction comes the light of
   /// what stands there, each thing's own with one step less; with none only the sky's and the fill's, and what stands
   /// there is black.

@@ -1424,6 +1424,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     if (all > 0) world.fill.lean = world.fill.lean * (own / all);
   }
   world.all_light = choices.all_light, world.primaries = choices.primaries;
+  if (!choices.all_light && choices.mirror_steps > 0) world.open = World::Open{sky_mirrored, {.radiance = fill_mirrored, .lean = world.fill.lean}};
   if (!choices.all_light) send_on(world.sky, world.fill, choices.sky_sent_on, choices.primaries, &sky_mirrored, &fill_mirrored);
   if (weighed) world.sky_mirrored = sky_mirrored, world.fill_mirrored = fill_mirrored;
   world.fill.reach = choices.fill_reach, world.fill.whole = choices.fill_whole, world.steps = choices.mirror_steps;
