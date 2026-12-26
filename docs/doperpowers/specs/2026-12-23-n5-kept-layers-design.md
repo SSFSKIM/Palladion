@@ -181,7 +181,7 @@ So the store was never the problem: it has a limit, an eighth of the device, giv
 | units in a frame at the most | 1 | 1 | 1 | 71 to 97 |
 | the first frame with layers, after the one before | 5 ms | 98 ms | 8 ms | 271 to 447 ms |
 
-At 1080p the memory is cured. At 4K it is not: a frame's unit may write products only where all that the frame reads is finished, and there the first frame with new parts reads one of the frame before it. The frame loop's lead makes the parts that a described frame is the first to need ahead of it, several from one unit with one pack of scratch (a row of the loop's plan, 2026-12-24); that takes the place of hosting in a master. A lone picture keeps hosting.
+At 1080p the memory is cured. At 4K it was not then ("Many layers, and 4K" has what it is now): a frame's unit may write products only where all that the frame reads is finished, and there the first frame with new parts reads one of the frame before it. The frame loop's lead makes the parts that a described frame is the first to need ahead of it, several from one unit with one pack of scratch (a row of the loop's plan, 2026-12-24); that takes the place of hosting in a master. A lone picture keeps hosting.
 
 Of the 98 ms at 1080p most were the processor's: laying out (that host needs about 2 ms a part) and the driver, which gives memory to an engine that has none yet. The parts are laid out on up to 8 threads since (6fdbef275: 114 parts of a 4K frame in 4.5 ms and not 28, on palladion-cpu).
 
@@ -356,8 +356,8 @@ Not there yet: which entity each cell shows (a second product, wanted by picks),
 | Does a kept layer look right in motion? | the advisor saw no difference in enlarged frames; the owner can overrule on the clips |
 | The host's count of the tiles that need room is 1.7 times what they take (1.0 to 4.0 by layer) | what makes it large: edges under opaque draws, and blurs that turn out smooth. The pack's own count comes back with the frame, so a layer that is made again after an eviction can ask for just that |
 | A zoom makes the layers again at each step of √2: `orbits` zooms 1 : 28 in 600 frames, about ten times | smaller parts, so that only what a frame sees is made; and leaving out what an opaque draw hides |
-| Scratch and time of the frames that make layers in a 4K video | the loop's row on work ahead of a frame. Off by default until then |
-| What one picture alone pays | measured above: too much, so it decides whether layers are switched on |
+| Scratch and time of the frames that make layers in a 4K video | the loop's row on work ahead of a frame. No film measured is slower for it since 2026-12-26, so 4K keeps layers without it |
+| What one picture alone pays | measured above: too much, so `preview` keeps no layers |
 | Many layers made in one run of the passes | the picture alone: the whole frame at that size takes 7 ms in one run, 14 in fourteen |
 | A straight edge that lies level or upright breathed by 0.07 to 0.09 of a pixel's cover as a slow pan carried it across the cells (`C4`, `pld-world2d edge 270 TILT DIR`) | by the CPU's test it is now within 2.5 of 255 wherever it lies, corners included (`Layers.AnEdgeAlongTheCellsIsExactWhereverItLies`); one that leans still moves by what its cells hold |
 | Layers under a draw that multiplies or screens, as a film's shadows do | the other draws' overlay would have to hold a factor by channel, not one; until then those layers are binned, as before |
