@@ -124,6 +124,23 @@ engine.composite                                           ← world2d on a port
 
 **Over the shutter:** the average over the whole open interval, with no gap that shows, no change of sharpness at a tile's edge, and none in time when a movement starts slowly. The layers are laid on one another at each moment and the results are averaged, as the root's rule on coverage and backdrop asks. Averaged each alone first, two pieces of scenery that meet at an edge and move together would let the background through along it, up to a quarter of its light. So all smeared layers in a pixel share the same parts of the interval; inside a part each may be averaged alone. *Advisory:* one count of reads for a layer in a frame, two at least once anything moves, about two a pixel of its fastest movement in view for short streaks and one for long ones, at the middles of equal parts; for streaks longer than about 32 pixels, reads stretched along the movement and not across it.
 
+**Known miss: fast turns and strongly bent paths** (2026-12-26). A tile of 16 × 16 pixels reads one straight grid along its own movement, so where the path bends or turns inside the tile, streaks break at the tiles' edges and thin lines are read beside where they run. It is seen in motion on lettering that turns quickly. Measured in a CPU model of the laying against the average of many exact instants, on a lettered card at 640 × 384, shutter 180 degrees, in codes of 255:
+
+| Movement during the open shutter | mean | 99.9 % | most |
+|---|---|---|---|
+| pan of 40 pixels, straight | .53 | 6.4 | 12 |
+| dolly of 1 % | .66 | 29 | 61 |
+| hand-held, 12 pixels, bent by half a pixel | 1.5 | 21 | 33 |
+| eased pan of 45 pixels, bent by .6 | 1.0 | 23 | 35 |
+| turn of 6 degrees | 1.1 | 17 | 50 |
+| close pass, 40 % nearer, 250 pixels | 3.3 | 49 | 63 |
+| turn of 20 degrees | 5.5 | 65 | 94 |
+| arc of 80 pixels, strongly bent | 9.3 | 76 | 103 |
+
+The straight pan is at the bar of 2 and 6; the others miss it at the 99.9th percentile. The form that replaces it reads along each pixel's own path.
+
+![A lettered card that turns by 20 degrees while the shutter is open: exact, as laid today, and the difference](../ledgers/c4-world-layers/turning-card.png)
+
 **The composite** takes the picture in light as its backdrop: flat and fixed drawings lie on it by today's rule. The finish later comes between what is flat and what is fixed. Whether forms are fused is decided by time on an L4.
 
 ## What shows that it is right
