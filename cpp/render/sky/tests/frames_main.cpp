@@ -1,7 +1,9 @@
 // pld-sky-frames: a package's frames with the light from all round, through the frame loop, as raw RGBA.
 //
-//   pld-sky-frames PACKAGE OUT WIDTH HEIGHT STEPS FRAMES [GROUP [WORKERS [WINDOW]]]
+//   pld-sky-frames PACKAGE OUT WIDTH HEIGHT STEPS FRAMES [GROUP [WORKERS [WINDOW [OVERFLOW [poison|guard]]]]]
 //       FRAMES: first-last or a,b,c. GROUP: one of sky.h's qualities for all the kinds, "-" for the engine's own, or "exact.<rays>" (tests/exact.h).
+//       OVERFLOW: the frame, by the order they are begun in, that is made too small and drawn again; "-": none.
+//       poison, guard: the device's options of those names.
 //       Writes the frames one after another to OUT, and a line of JSON for each on standard output: its number, the hash
 //       of its bytes and its key views; then of the whole, how many key views it has and how often one was lit.
 #include <cstdio>
@@ -33,7 +35,7 @@ std::vector<std::int64_t> frames_of(const std::string& text) {
 }  // namespace
 
 int main(int argc, char** argv) try {
-  require(argc >= 7, "usage: pld-sky-frames PACKAGE OUT WIDTH HEIGHT STEPS FRAMES [GROUP [WORKERS [WINDOW]]]");
+  require(argc >= 7, "usage: pld-sky-frames PACKAGE OUT WIDTH HEIGHT STEPS FRAMES [GROUP [WORKERS [WINDOW [OVERFLOW [poison|guard]]]]]");
   ir::Diagnostics diagnostics;
   const auto scene = scene::OpenedScene::open_file(argv[1], diagnostics);
   for (const auto& item : diagnostics.items()) std::cerr << item.to_json() << '\n';
@@ -44,7 +46,9 @@ int main(int argc, char** argv) try {
 
   std::string why;
   gpu::DeviceOptions options;
-  options.validation = false, options.rays = true;
+  const std::string mode = argc > 11 ? argv[11] : "";
+  require(mode.empty() || mode == "poison" || mode == "guard", "poison or guard, not " + mode);
+  options.validation = options.guard = mode == "guard", options.poison = mode == "poison", options.rays = true;
   auto device = gpu::Device::create(options, &why);
   require(device != nullptr, why);
   require(device->facts().rays.enabled, gpu::rayRefusal(device->facts()));
@@ -54,6 +58,7 @@ int main(int argc, char** argv) try {
   require(to == "-" || out, "cannot write " + to);
   bool written = true;
   sky::test::FramesAsk ask{width, height, steps, group, argc > 8 ? U(std::stoul(argv[8])) : 0, argc > 9 ? U(std::stoul(argv[9])) : 0, steps > 1, {}};
+  if (argc > 10 && std::string(argv[10]) != "-") ask.overflow = U(std::stoul(argv[10]));
   ask.deliver = [&](U, std::span<const std::uint8_t> b) { written = written && (!out || std::fwrite(b.data(), 1, b.size(), out) == b.size()); };
   const auto made = sky::test::make_frames(*device, workers, asked, ask);
   require(made.failure.empty(), made.failure);
@@ -70,8 +75,10 @@ int main(int argc, char** argv) try {
     std::printf("{\"frame\":%lld,\"bytes\":\"%s\",\"weight\":%.4f,\"keys\":[%s]}\n", static_cast<long long>(asked[k]), made.bytes[k].hex().substr(0, 16).c_str(),
                 desc && desc->around ? desc->around->weight : 0.f, seen.c_str());
   }
-  std::printf("{\"frames\":%zu,\"seconds\":%.3f,\"key_views\":%zu,\"lit\":%u,\"room_mb\":%.0f,\"shared_mb\":%.0f,\"taken_mb\":%.0f,\"again\":%u}\n", asked.size(), made.seconds,
-              keys.size(), made.key_lights, double(made.room) / (1 << 20), double(made.shared) / (1 << 20), double(made.taken) / (1 << 20), made.again);
+  std::string again;
+  for (const U at : made.again_at) again += (again.empty() ? "" : ",") + std::to_string(asked[at]);
+  std::printf("{\"frames\":%zu,\"seconds\":%.3f,\"key_views\":%zu,\"lit\":%u,\"room_mb\":%.0f,\"shared_mb\":%.0f,\"taken_mb\":%.0f,\"again\":%u,\"again_at\":[%s]}\n", asked.size(), made.seconds,
+              keys.size(), made.key_lights, double(made.room) / (1 << 20), double(made.shared) / (1 << 20), double(made.taken) / (1 << 20), made.again, again.c_str());
   device->wait(device->mark());
   return 0;
 } catch (const std::exception& e) {

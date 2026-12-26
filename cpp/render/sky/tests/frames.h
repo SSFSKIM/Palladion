@@ -8,6 +8,7 @@
 #include <mutex>
 #include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "exact.h"
@@ -27,6 +28,7 @@ struct FramesAsk {
   bool film = false;  // of more steps than one: blurred as a film's frames are, from two views and over half of each
   std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver;
   float angle = 180;  // of a film's shutter
+  std::uint32_t overflow = ~0u;  // the frame, by the order they are begun in, whose every capacity is one: it overflows and is drawn again
 };
 struct FramesMade {
   std::string failure;            // "" where all came out
@@ -35,8 +37,9 @@ struct FramesMade {
   std::uint32_t key_lights = 0;   // key views lit
   std::uint64_t room = 0;         // bytes of the frame pool that the largest of the frames took, all of its units
   std::uint64_t shared = 0;       // and of the queue's memory, which frames in flight share
-  std::uint64_t taken = 0;        // the most that the frame budget had lent, as a frame was made
+  std::uint64_t taken = 0;        // the most that the frame budget had lent
   std::uint32_t again = 0;        // frames drawn again
+  std::vector<std::uint32_t> again_at;  // and which, by their place in the list
 };
 
 inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source::SceneWorkers>& workers, const std::vector<std::int64_t>& frames, const FramesAsk& ask) {
@@ -59,7 +62,15 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   loop::EngineOptions options;
   options.poolThreads = ask.workers;
   std::mutex m;
-  options.onInstance = [&](loop::JobId, std::uint32_t, bool again, const graph::Instance& i) {
+  std::vector<graph::CapacityId> capacities;
+  std::uint32_t begun = 0;
+  if (ask.overflow != ~0u)
+    options.onContext = [&](graph::InstanceContext& c) {
+      const std::lock_guard lock(m);
+      if (begun++ == ask.overflow)
+        for (const graph::CapacityId& id : capacities) c.demands[id] = 1;
+    };
+  options.onInstance = [&](loop::JobId, std::uint32_t at, bool again, const graph::Instance& i) {
     std::uint32_t lit = 0;
     std::uint64_t room = 0, shared = 0;
     for (const graph::Unit& u : i.units) room += u.reservation.total(), shared += u.reservation.queueScratch + u.reservation.queueTextures;
@@ -67,7 +78,9 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
       for (const std::uint32_t w : u.works) lit += !i.works[w].nodes.empty() && i.works[w].nodes[0]->kind->id == kKeyLight;
     const std::lock_guard lock(m);
     out.key_lights += lit, out.room = std::max(out.room, room), out.shared = std::max(out.shared, shared);
-    out.taken = std::max(out.taken, device.frameBudget().used()), out.again += again;
+    out.again += again;
+    if (again) out.again_at.push_back(at);
+    capacities = i.capacities;
   };
   loop::Engine engine(device, options);
   auto source = std::make_shared<source::PackageSource>(workers, frames, job.registry, job.preset, engine.residents(),
@@ -88,6 +101,9 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   if (ask.window) job.spec.window = ask.window;
   job.source = source;
   job.sinks.push_back(std::move(sink));
+  std::jthread lent([&](std::stop_token end) {
+    for (; !end.stop_requested(); std::this_thread::sleep_for(500us)) out.taken = std::max(out.taken, device.frameBudget().used());
+  });
   const auto start = std::chrono::steady_clock::now();
   engine.add(std::move(job));
   if (!engine.wait(1, 3600s) || !engine.settle(60s)) {
@@ -95,6 +111,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
     std::_Exit(2);
   }
   out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  lent.request_stop(), lent.join();
   if (engine.failure(1) != loop::Failure::None) out.failure = engine.failureText(1);
   return out;
 }
