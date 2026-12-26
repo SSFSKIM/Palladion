@@ -1,23 +1,28 @@
 //! targets spirv
-// What engine.lamp_shares.clouds gave a view, beside the same asked in the clouds themselves: a line from each surface to many points
-// of the lamp, in steps of half a cell. For its tests (cpp/render/shadows/tests/clouds_gpu_test.cpp).
+// What engine.lamp_shares.clouds or engine.many_lamps.clouds gave a view, and what it was made from, beside what the clouds themselves
+// let by: a line from each surface to many points of the lamp, in steps of half a cell. For its tests (cpp/render/shadows/tests/clouds_gpu_test.cpp).
 import palladion.gpu.push;
 #include "../view3d/surfaces.slang"
 #include "../view3d/cloud.slang"
+#include "many_arrives.slang"
 
 struct Lamp { float3 at; float half_u; float3 u; float half_v; float3 v; uint kind; };  // kind: 0 a sun (`at`: the way to it), 1 a rectangle, 3 a ball
 struct Look {
     SurfaceCamera camera;
     float2 one;
-    uint clouds, lamps, exact, pad0, pad1, pad2;
+    uint clouds, lamps, exact;
+    uint many, names;  // whether one product holds many lamps, and which of its the three are, eight bits each
+    uint pad;
     Lamp lamp[3];
 };  // the clouds follow
-struct Seen { float4 picture, exact, arrives, arrived; };  // check.slang's
+struct Seen { float4 picture, before, arrives, arrived; };  // check.slang's
 struct Push {
     Look* look;
     Seen* seen;
-    uint row, pad;
-    DescriptorHandle<Texture2D<uint>> shares;
+    uint row, had;  // `had`: whether there is a `before`
+    DescriptorHandle<Texture2D<uint2>> shares, before;  // a first surface's; without any before, 0
+    ManyTile* tables;
+    ManyTile* tablesBefore;
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<float2>> form;
@@ -25,6 +30,19 @@ struct Push {
     DescriptorHandle<SamplerState> linear;
 };
 [[vk::push_constant]] ConstantBuffer<Push> gCheckClouds;
+
+float3 told(Look* l, DescriptorHandle<Texture2D<uint2>> shares, ManyTile* tables, int2 p, Surface s, float3 here) {
+    if (l->many == 0u) {
+        const uint word = shares.Load(int3(p, 0)).x;
+        return float3(word & 1023u, word >> 10u & 1023u, word >> 20u & 1023u) / 1023.0;
+    }
+    ManyShares of;
+    of.across = (l->camera.width + 7u) / 8u, of.down = (l->camera.height + 7u) / 8u;
+    of.tiles = tables, of.rest = nullptr, of.first = shares, of.room = 0u, of.aloneRoom = ~0u;
+    of.blocks = uint(sizeof(ManyTile)) * of.across * of.down, of.alone = of.blocks + 4u * 4u * kLampBlockWords * of.across * of.down;
+    const ManyKnown known = manyAt(of, l->camera, p, s, here);
+    return float3(known.share(l->names & 255u).x, known.share(l->names >> 8u & 255u).x, known.share(l->names >> 16u & 255u).x);
+}
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -38,13 +56,18 @@ void csCheckClouds(uint3 id : SV_DispatchThreadID) {
     if (k.y >> 28 != 0u) {
         const Surface s = unpackSurface(k, gCheckClouds.s.Load(int3(p, 0)), kFirstSurface);
         const float3 here = surfacePoint(&l->camera, p, s);
-        const uint word = gCheckClouds.shares.Load(int3(p, 0));
-        o.picture = float4(here, 1.0), o.arrives = float4(float3(word & 1023u, word >> 10u & 1023u, word >> 20u & 1023u) / 1023.0, s.depth), o.arrived = float4(0.0, 0.0, 0.0, s.depth);
+        o.picture = float4(here, 1.0), o.before = float4(1.0), o.arrived = float4(0.0, 0.0, 0.0, s.depth);
+        o.arrives = float4(told(l, gCheckClouds.shares, gCheckClouds.tables, p, s, here), s.depth);
+        if (gCheckClouds.had != 0u) o.before.xyz = told(l, gCheckClouds.before, gCheckClouds.tablesBefore, p, s, here);
         float3 right, down;
         sides(l->camera, sight(l->camera, float2(p) + s.place), s.depth, s.flat, right, down);
         const CloudShapes shapes = {l->one, gCheckClouds.form, gCheckClouds.mood, gCheckClouds.noise, gCheckClouds.linear, gCheckClouds.mood};
         for (uint j = 0u; j < l->lamps; ++j) {
-            const Lamp a = l->lamp[j];
+            Lamp a = l->lamp[j];
+            if (a.kind == 3u) {  // as wide from wherever it is seen
+                const float3 off = normalize(a.at - here);
+                a.u = normalize(cross(off, abs(off.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0))), a.v = cross(a.u, off);
+            }
             float got = 0.0;
             for (uint n = 0u; n < l->exact; ++n) {
                 const float part = (float(n) + 0.5) / float(l->exact), turn = 2.39996323 * float(n);
