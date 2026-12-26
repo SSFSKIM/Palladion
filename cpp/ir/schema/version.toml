@@ -73,4 +73,4 @@
 # 71: lines in a 3D scene and points of light: Lines with its LineWidth, and MotionBlur. The rows of its table are taken where the
 #     table stands, as a Copies' are.
 version = 71
-fingerprint = "7f38034ff2e7730c0009a712298b2c12b0c3a2e201281e566bd17c8da4db8346"
+fingerprint = "8bf221012f8f97f2679ccc0021547164588842b2dcadbbb49c669e95ac6197ce"
