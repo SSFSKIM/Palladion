@@ -180,6 +180,129 @@ TEST(WideLight, ASignShinesSidewaysAndItsLightTurnsContinuouslyAcrossTheSheet) {
   EXPECT_LT(jump,.08);
 }
 
+TEST(WideLight, ADisplayShinesThroughItsWallAndNotOnItself) {
+  const auto draw=[](bool wall,bool self,double alpha) {
+    Room s;
+    const auto receiver=s.card(-1,-1,1,1,{});
+    s.lit(receiver,s.plane({0,0,1,0},false));
+    const auto screen=s.card(-2,-2,2,2,{1,0,0});
+    s.pkg->composition->nodes[screen]->part=S::Part::Source;
+    s.base(screen,P::Opacity,constant({alpha}));
+    S::WidePictureT panel;
+    panel.nodes={screen};
+    if(self) panel.nodes.push_back(receiver);
+    panel.strength=s.value(.4);
+    const auto sheet=s.plane({0,0,1,-2},true);
+    s.give(std::move(panel),sheet);
+    if(wall) {
+      const auto node=s.card(-2,-2,2,2,{});
+      s.pkg->composition->nodes[node]->part=S::Part::Source;
+      s.lit(node,s.plane({0,0,1,-2},false));
+      s.surface({node},{0},sheet);
+    }
+    s.finish_room();
+    return linear(shoot(s,128,72).at(64,36)[0]);
+  };
+  const double lit=draw(false,false,1);
+  EXPECT_GT(lit,.1);
+  EXPECT_NEAR(draw(true,false,1),lit,.001);
+  EXPECT_NEAR(draw(true,false,.5),lit*.5,.002);
+  EXPECT_LT(draw(false,true,1),.001);
+}
+
+TEST(WideLight, ABoxTakesTheSkyButNotThroughItsOwnSheet) {
+  Room s;
+  const auto wall=s.card(-4,-3,4,3,{});
+  s.lit(wall,s.plane({0,0,1,0},false));
+  const auto box=s.card(-1,-1,1,1,{});
+  s.pkg->composition->nodes[box]->part=S::Part::Source;
+  auto& block=*s.w.stoppers.emplace_back(std::make_unique<S::WideStopperT>());
+  block.nodes={box},block.stands=s.plane({0,0,1,-.5},true);
+  s.sky({.5,.5,.5});
+  s.finish_room();
+  const auto shot=shoot(s);
+  EXPECT_LT(linear(shot.at(160,90)[0]),.15);
+  EXPECT_GT(linear(shot.at(220,90)[0]),.45);
+}
+
+TEST(WideLight, AStopperTakesTheSkyFromTheWayItCovers) {
+  Room s;
+  s.lit(s.card(-4,-3,4,3,{}),s.plane({0,0,1,0},false));
+  auto& block=*s.w.stoppers.emplace_back(std::make_unique<S::WideStopperT>());
+  const auto n=s.card(-.6,-1,.6,1,{});
+  s.pkg->composition->nodes[n]->part=S::Part::Source;
+  block.nodes={n},block.stands=s.plane({0,0,1,-1},true);
+  S::WideSkyT sky;
+  sky.ways={s.value(1)};
+  for(double v:{0.,0.,1.,0.,0.})s.value(v);
+  sky.ways.push_back(s.value(-1));
+  for(double v:{0.,0.,0.,0.,1.})s.value(v);
+  s.give(std::move(sky));
+  s.finish_room();
+  auto shot=shoot(s);
+  const auto left=shot.at(137,90),right=shot.at(182,90);
+  EXPECT_GT(left[2]-left[0],.045);
+  EXPECT_GT(right[0]-right[2],.045);
+}
+
+TEST(WideLight, AWallIsOneDrawingEvenInPiecesAndUnderAFade) {
+  const auto draw=[](int parts,bool cover,bool clear,double fade) {
+    Room s;
+    s.lit(s.card(-2,-2,2,2,{}),s.plane({0,0,1,0},false));
+    const auto group=s.group();
+    s.pkg->composition->nodes[group]->part=S::Part::Source;
+    s.base(group,P::LayerOpacity,constant({fade}));
+    const auto shape=s.plane({0,.8,.6,.5},false);
+    const auto lamp=s.form_lamp({0,0,1},0,S::FormLampKind::Far);
+    const auto stops=s.stop_list({{0,{.55,0,0}},{1,{.55,0,0}}});
+    std::vector<std::uint32_t> nodes;
+    std::vector<double> gives;
+    for(int i=0;i<parts;++i) {
+      const auto n=s.card(-1.+2.*i/parts,-2.,-1.+2.*(i+1)/parts,-.6,{},group);
+      s.form_light(s.lit(n,shape),lamp,stops);
+      nodes.push_back(n),gives.push_back(1);
+    }
+    if(cover||clear) {
+      const auto top=s.card(-1,-2,1,-.6,{},group);
+      if(clear) s.base(top,P::Opacity,constant({0}));
+      s.lit(top,shape);
+      nodes.push_back(top),gives.push_back(0);
+    }
+    s.surface(nodes,gives,s.plane({0,.8,.6,.5},true));
+    s.finish_room();
+    return linear(shoot(s,128,72).at(64,36)[0]);
+  };
+  const double whole=draw(1,false,false,1);
+  EXPECT_GT(whole,.05);
+  EXPECT_NEAR(draw(100,false,false,1),whole,.002);
+  EXPECT_NEAR(draw(1,true,false,1),0,.001);
+  EXPECT_NEAR(draw(1,true,true,1),whole,.001);
+  EXPECT_NEAR(draw(1,false,false,.5),whole*.5,.002);
+}
+
+TEST(WideLight, TheUnseenRoomTakesTheAngleAndNotTheArea) {
+  // Only the return through the unseen walls reaches a plane facing away
+  // from the patch. A nearby square spans almost the whole hemisphere.
+  const auto draw=[](double z) {
+    Room s;
+    s.lit(s.card(-2,-2,2,2,{}),s.plane({0,0,1,0},false));
+    const auto n=s.card(-1,-1,1,1,{});
+    s.pkg->composition->nodes[n]->part=S::Part::Source;
+    const auto p=s.lit(n,s.plane({0,0,1,z},false));
+    s.base(p,P::LightGain,constant({0}));
+    s.form_light(p,s.form_lamp({0,0,1},0,S::FormLampKind::Far),
+                   s.stop_list({{0,{.5,0,0}},{1,{.5,0,0}}}));
+    s.surface({n},{.25},s.plane({0,0,1,z},true));
+    s.w.closed=.5;
+    s.finish_room();
+    return linear(shoot(s,128,72).at(64,36)[0]);
+  };
+  const auto angle=[](double d) { return 4*std::atan2(1.,d*std::sqrt(2.+d*d)); };
+  const double away=draw(1);
+  EXPECT_GT(away,.01);
+  EXPECT_NEAR(draw(.001),away*angle(.001)/angle(1.),.004);
+}
+
 TEST(WideLight, AShareOfTheSkyOnly) {
   Room s;
   const auto p=s.lit(s.card(-3,-2,3,2,{}),s.plane({0,0,1,0},false));

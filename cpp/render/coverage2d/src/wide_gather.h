@@ -72,29 +72,68 @@ float3 wgThrough(WG_READ room, uint sheet, float3 p, float3 v, float side) {
 // four corners. The sign of the vector area faces from the receiver to the cell.
 float3 wgIntegral(WG_READ room, uint c, float3 p, float3 v, float side, float area) {
   const float r2=wgDot(v,v);
-  if (r2>=25.f*area) return v*((side*area)*WG_INV((3.14159265f*r2)*r2));
+  if (r2>=12.f*area) return v*((side*area)*WG_INV((3.14159265f*r2)*r2));
   float3 a=wgUnit(wgXYZ(room[c+2])-p), b=wgUnit(wgXYZ(room[c+3])-p);
   float3 d=wgUnit(wgXYZ(room[c+4])-p), e=wgUnit(wgXYZ(room[c+5])-p);
   const float3 sum=(wgEdge(a,b)+wgEdge(b,d))+(wgEdge(d,e)+wgEdge(e,a));
   return wgDot(sum,v)<0.f ? sum*(-1.f) : sum;
 }
 
+// The missing sky is the sky seen along the ray from the receiver, not
+// along the ray from the origin to the blocker.
+float3 wgSky(WG_READ room, float3 dir) {
+  float3 light=float3(0.f,0.f,0.f);
+  uint at=uint(room[0].y)+1;
+  while (at<uint(room[0].z)) {
+    const uint stop=at+1+2*uint(room[at].x);
+    ++at;
+    float weight=0.f;
+    float3 sum=float3(0.f,0.f,0.f);
+    for (;at<stop;at+=2) {
+      float d=max(1.e-6f,1.f-wgDot(dir,wgXYZ(room[at])));
+      float w=WG_INV(d*d);
+      weight+=w;
+      sum=sum+wgXYZ(room[at+1])*w;
+    }
+    light=light+sum*WG_INV(weight);
+  }
+  return light;
+}
+
 void wgProbe(WG_READ room, WG_READ field, float4* output, uint site) {
   const uint terms=uint(field[0].w);
   const float3 p=wgXYZ(field[13+site]), n=wgXYZ(field[0]);
   float3 sums[10];
-  for (uint k=0;k<terms;++k) sums[k]=wgXYZ(field[3+k]);
+#ifndef __cplusplus
+  [ForceUnroll]
+#endif
+  for (uint k=0;k<10;++k) sums[k]=wgXYZ(field[3+k]);
   const uint end=1u+6u*uint(room[0].x), omit=uint(field[1].w);
   for (uint s=1;s<end;s+=6) {
     const float side=wgRow(room[s],p);
     float4 run=room[s+5];
     if (field[omit+(s-1u)/6u].x!=0.f || (abs(side)<1.e-5f && run.z!=2.f) || (side<0.f && run.z==0.f)) continue;
-    for (uint c=uint(run.x);c<uint(run.y);c+=6) {
+    uint cursor=uint(run.x);
+    while (cursor<uint(run.y)) {
+      uint c=cursor;
+      cursor+=6;
       float4 cell=room[c];
       float3 delta=wgXYZ(cell)-p;
+      if (room[c+2].w>0.f) {
+        if (wgDot(delta,delta)<room[c+3].w) continue;
+        cursor=uint(room[c+2].w);
+      }
       if (terms==1 && wgDot(n,delta)<=0.f) continue;
       float4 lit=room[c+1];
       float3 value=wgXYZ(lit);
+      if (room[0].z>room[0].y+1.f || run.z==2.f) {
+        float3 sky=wgSky(room,wgUnit(delta));
+        if (run.z==2.f) {
+          float loss=wgSmooth(abs(side)*room[s+4].w)*abs(side)*WG_ROOT(max(wgDot(delta,delta),run.w));
+          sky=(sky+wgXYZ(room[uint(room[0].y)]))*loss;
+        }
+        value=value-sky*float3(lit.w,room[c+4].w,room[c+5].w);
+      }
       for (uint o=1;o<end;o+=6) {
         if (o!=s && field[omit+(o-1u)/6u].x==0.f) value=value*wgThrough(room,o,p,delta,wgRow(room[o],p));
       }
@@ -104,7 +143,7 @@ void wgProbe(WG_READ room, WG_READ field, float4* output, uint site) {
         v=delta*((cell.w*.31830988618f)*((inv*inv)*inv));
       } else {
         v=wgIntegral(room,c,p,delta,abs(side),cell.w);
-        if (lit.w>0.f) v=v*wgSmooth(abs(side)*lit.w);
+        if (run.z==1.f) v=v*wgSmooth(abs(side)*room[s+4].w);
       }
       if (terms==1) {
         sums[0]=sums[0]+value*max(0.f,wgDot(n,v));
@@ -127,7 +166,10 @@ void wgProbe(WG_READ room, WG_READ field, float4* output, uint site) {
       }
     }
   }
-  for (uint k=0;k<terms;++k) output[k]=float4(sums[k].x*field[2].w,sums[k].y*field[2].w,sums[k].z*field[2].w,0.f);
+#ifndef __cplusplus
+  [ForceUnroll]
+#endif
+  for (uint k=0;k<10;++k) if (k<terms) output[k]=float4(sums[k].x*field[2].w,sums[k].y*field[2].w,sums[k].z*field[2].w,0.f);
 }
 #undef WG_READ
 #undef WG_INV

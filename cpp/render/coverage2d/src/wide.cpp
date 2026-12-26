@@ -35,10 +35,21 @@ double smooth(double a) { a = std::clamp(a,0.,1.); return a*a*(3-2*a); }
 struct Cell {
   V at;
   std::array<V,4> corner;
-  double area, width;
+  double area;
   V given, material, sent;
-  double alpha;
+  double alpha, solid;
 };
+// Solid angle seen by the unseen walls from the room's origin. The familiar
+// projected area / distance² breaks down both near that origin and for cells
+// reaching a vanishing line. Two spherical triangles stay finite in both limits.
+double fraction(const Cell& c) {
+  const auto triangle=[](V a,V b,V d) {
+    return std::atan2(std::abs(dot(a,cross(b,d))),1+dot(a,b)+dot(b,d)+dot(d,a));
+  };
+  const auto& q=c.corner;
+  V a=unit(q[0]), b=unit(q[1]), d=unit(q[2]), e=unit(q[3]);
+  return (triangle(a,b,d)+triangle(a,d,e))/pi;
+}
 struct Sheet {
   Kind kind;
   V n;
@@ -97,7 +108,9 @@ std::optional<Sheet> raster(const scene::WideSheet& source, double factor, const
   s.origin = {a[7],a[11],a[15]};
   s.much = std::clamp(a[16],0.,1.), s.clear = std::clamp(a[19],0.,1.);
   const double scale = 32/std::max(width,height);
-  s.w = std::max(1,int(std::ceil(width*scale))), s.h = std::max(1,int(std::ceil(height*scale)));
+  // Preserve resolution along the receding axis of a ground even in a wide frame.
+  const int minimum=s.kind==Kind::Surface ? 8 : 1;
+  s.w = std::max(minimum,int(std::ceil(width*scale))), s.h = std::max(minimum,int(std::ceil(height*scale)));
   s.box = *box, s.dx = width/s.w, s.dy = height/s.h;
   // A physical transition width, independent of how finely this picture is sampled.
   s.thickness = std::max({a[17], .06*std::max(width,height), 1.e-6});
@@ -138,7 +151,6 @@ std::optional<Sheet> raster(const scene::WideSheet& source, double factor, const
     c.at = s.point(x+.5*s.dx,y-.5*s.dy);
     c.corner = {s.point(x,y),s.point(x+s.dx,y),s.point(x+s.dx,y-s.dy),s.point(x,y-s.dy)};
     c.area = .5*length(cross(c.corner[2]-c.corner[0],c.corner[3]-c.corner[1]));
-    c.width = std::sqrt(c.area);
     if (s.project(c.at).z > 0 && c.area > 0 && std::isfinite(c.area)) {
       const auto u=uint32_t(i), v=uint32_t(j);
       c.alpha = double(direct->at(u,v,3))/65535;
@@ -224,6 +236,19 @@ struct Incident {
 
 WideRow row(V v, double w=0) { return {float(v.x),float(v.y),float(v.z),float(w)}; }
 
+// Visibility and projected angles are unchanged when the light moves. A row
+// contains the paths to one receiving cell. An oversized room falls back to
+// the same calculation row by row, without caching a quadratic allocation.
+struct Path {
+  uint32_t sheet, cell;
+  V weight;
+};
+using Exchange = std::vector<std::vector<Path>>;
+struct GeometryCache {
+  std::mutex lock;
+  std::unordered_map<ir::Hash,std::shared_ptr<const Exchange>,NameHash> rows;
+};
+
 struct Transport {
   std::shared_ptr<const std::vector<WideRow>> packed;
   // A draw needs only the sends and the masks, neither materials nor the direct pictures.
@@ -231,6 +256,16 @@ struct Transport {
     auto made = std::make_shared<std::vector<WideRow>>(1+6*sheets.size());
     auto& out = *made;
     out[0].x = float(sheets.size());
+    out[0].y = float(out.size());
+    out.push_back(row(unseen));
+    for (const auto& sky:skies) if (!sky.empty()) {
+      out.push_back({float(sky.size()),0,0,0});
+      for (const auto& point:sky) {
+        out.push_back(row(unit({point[0],point[1],point[2]})));
+        out.push_back(row(V{point[3],point[4],point[5]}*(1-closed)));
+      }
+    }
+    out[0].z = float(out.size());
     for (std::size_t i=0;i<sheets.size();++i) {
       const auto& s=sheets[i];
       const auto at=1+6*i;
@@ -248,15 +283,41 @@ struct Transport {
         out[start+std::size_t((y+1)*(s.w+2)+x+1)]=row(s.kind==Kind::Stopper ? (a-c.given*s.clear)*s.much : a);
       }
       const auto first=out.size();
-      for (const auto& c:s.cells) {
-        if (c.alpha<=0) continue;
-        const V open=unseen+radiance(unit(c.at));
-        const V change=s.kind==Kind::Stopper ? open*(c.given*s.clear-white*c.alpha)*s.much : c.sent-open*c.alpha;
-        if (dot(change,change)==0) continue;
-        out.push_back(row(c.at,c.area));
-        out.push_back(row(change,s.kind==Kind::Surface ? 0 : 1/s.thickness));
-        for (V p:c.corner) out.push_back(row(p));
-      }
+      // Preorder: a distant cell skips its children. Place it at the centroid
+      // of its energy rather than moving a small light to the nearest grid point.
+      const auto get=[&](int x,int y)->const Cell& { return s.cells[std::size_t(y*s.w+x)]; };
+      const auto write=[&](auto&& self,int x,int y,int size)->void {
+        if (x>=s.w || y>=s.h) return;
+        const int x1=std::min(s.w,x+size), y1=std::min(s.h,y+size);
+        V light{}, centre{}, lost{};
+        double area=0, weight=0;
+        for(int j=y; j<y1; ++j) for(int k=x; k<x1; ++k) {
+          const auto& c=get(k,j);
+          if (c.alpha<=0) continue;
+          const V loss=s.kind==Kind::Stopper ? (white*c.alpha-c.given*s.clear)*s.much : white*c.alpha;
+          lost+=loss*c.area;
+          const V sent=s.kind==Kind::Stopper ? V{} : c.sent;
+          const V delta=s.kind==Kind::Picture ? sent : sent-unseen*loss;
+          const double w=c.area*(length(delta)+(skies.empty() ? 0 : length(loss)));
+          light+=delta*c.area, area+=c.area, centre+=c.at*w, weight+=w;
+        }
+        if (!(weight>0 && area>0)) return;
+        const auto n=out.size();
+        centre=centre*(1/weight);
+        out.push_back(row(centre,area));
+        const V removed=lost*(1/area);
+        out.push_back(row(light*(1/area),removed.x));
+        out.push_back(row(get(x,y).corner[0]));
+        out.push_back(row(get(x1-1,y).corner[1]));
+        out.push_back(row(get(x1-1,y1-1).corner[2],removed.y));
+        out.push_back(row(get(x,y1-1).corner[3],removed.z));
+        if(size>1) {
+          for(int k=0;k<4;++k) self(self,x+(k&1)*(size/2),y+(k>>1)*(size/2),size/2);
+          out[n+2].w=float(out.size());
+          out[n+3].w=float(area*16);
+        }
+      };
+      for(int y=0;y<s.h;y+=4) for(int x=0;x<s.w;x+=4) write(write,x,y,4);
       out[at+5]={float(first),float(out.size()),float(s.kind==Kind::Picture ? 2 : s.kind==Kind::Stopper ? 1 : 0),float(s.thickness*s.thickness)};
     }
     if (out.size() >= 1u<<24) throw std::length_error("coverage2d: too many lit sheets");
@@ -284,11 +345,8 @@ struct Transport {
   // Each sheet replaces the open-room radiance over its solid angle. A nearer
   // sheet attenuates that difference, so transparent layers compose in depth
   // order without sorting and opaque surfaces occlude the sky exactly once.
-  Incident gather(V p, V n, bool plane, V right = {1,0,0}, V up = {0,1,0}) const {
-    Incident result;
-    result.terms[0] = unseen;
-    const auto local = [&](V v) { return plane ? v : V{dot(v,right),dot(v,up),v.z}; };
-    for (auto [d,l] : sky) result.add(l,local(d),n,plane);
+  void paths(V p, V n, std::vector<Path>& row) const {
+    row.clear();
     for (const auto& s : sheets) {
       const double side = s.side(p);
       if (std::abs(side)<1.e-7 && s.kind!=Kind::Picture) continue;
@@ -296,7 +354,7 @@ struct Transport {
       for (const auto& c : s.cells) {
         if (!(c.alpha>0)) continue;
         const V delta = c.at-p;
-        if (plane && dot(delta,n)<=0) continue;
+        if (dot(delta,n)<=0) continue;
         const double r2 = dot(delta,delta);
         V v;
         if (s.kind==Kind::Picture) {
@@ -315,15 +373,40 @@ struct Transport {
           const double fade = o.kind == Kind::Surface ? 1. : smooth(std::abs(a)/o.thickness);
           through = through*(white-o.stops(q)*fade);
         }
-        const V open = sky.empty() ? unseen : unseen+radiance(unit(delta));
-        const V change = s.kind == Kind::Stopper ? open*(c.given*s.clear-white*c.alpha)*s.much : c.sent-open*c.alpha;
-        result.add(change*through,local(v),n,plane);
+        row.push_back({uint32_t(&s-sheets.data()),uint32_t(&c-s.cells.data()),through*std::max(0.,dot(v,n))});
       }
     }
-    return result;
   }
 
-  explicit Transport(const scene::WideRoom& room, const CpuResources& resources, SoftStore& store) : skies(room.skies), closed(room.closed) {
+  std::shared_ptr<const Exchange> exchange(GeometryCache& cache) const {
+    scene::Encoder key("palladion.wide.visibility.v1");
+    size_t count=0;
+    for (const auto& s : sheets) {
+      count += s.cells.size();
+      if (count>384) return {};
+      key.u8(uint8_t(s.kind)).u32(uint32_t(s.w)).u32(uint32_t(s.h)).raw(s.box.data(),sizeof s.box)
+         .raw(s.map.data(),sizeof s.map).raw(&s.origin,sizeof s.origin).raw(&s.n,sizeof s.n)
+         .raw(&s.r,sizeof s.r).raw(&s.much,sizeof s.much).raw(&s.clear,sizeof s.clear).raw(&s.thickness,sizeof s.thickness);
+      for (const auto& c : s.cells) {
+        key.raw(&c.alpha,sizeof c.alpha).raw(&c.at,sizeof c.at).raw(c.corner.data(),sizeof c.corner);
+        if (s.kind==Kind::Stopper && s.clear>0) key.raw(&c.given,sizeof c.given);
+      }
+    }
+    auto name=key.done();
+    {
+      std::lock_guard lock(cache.lock);
+      if (auto it=cache.rows.find(name);it!=cache.rows.end()) return it->second;
+    }
+    auto made=std::make_shared<Exchange>();
+    for (const auto& s:sheets) if (s.kind==Kind::Surface)
+      for (const auto& c:s.cells) paths(c.at,s.n,made->emplace_back());
+    std::lock_guard lock(cache.lock);
+    if (cache.rows.size()>=4) cache.rows.clear();
+    cache.rows.try_emplace(name,made);
+    return made;
+  }
+
+  explicit Transport(const scene::WideRoom& room, const CpuResources& resources, SoftStore& store, GeometryCache& cache) : skies(room.skies), closed(room.closed) {
     for (uint32_t i=0; i<room.sheets.size(); ++i)
       if (auto s = raster(room.sheets[i],room.factor,resources,store)) s->index=i, sheets.push_back(std::move(*s));
     if (!room.skies.empty()) {
@@ -336,31 +419,51 @@ struct Transport {
     }
     // Jacobi steps: every surface sees the same previous send, never a partial update.
     auto fine=std::move(sheets);
-    for (const auto& s:fine) sheets.push_back(coarse(s));
+    for (auto& s:fine) {
+      if (s.kind==Kind::Surface && room.closed>0 && std::abs(s.r)>1.e-9)
+        for (auto& c:s.cells) if (c.alpha>0) c.solid=room.closed*fraction(c);
+      sheets.push_back(coarse(s));
+    }
+    const auto matrix=exchange(cache);
+    std::vector<Path> temp;
     std::vector<std::vector<V>> next(sheets.size());
     for (int bounce=0; bounce<=3; ++bounce) {
-      if (bounce==3) sheets=std::move(fine);
+      // A small hot patch may cover a large angle at the room's origin.
+      // Compute this integral on the fine cells even during coarse exchange.
       unseen = {};
-      for (const auto& s : sheets) if (s.kind == Kind::Surface) for (const auto& c : s.cells) {
-        const double d = length(c.at);
-        if (d>1.e-7 && c.alpha>0) unseen += c.sent*(room.closed*std::abs(s.r)*c.area/(2*pi*d*d*d));
-      }
-      if (bounce == 3) { pack(); break; }
+      for (const auto& s : fine) if (s.kind == Kind::Surface)
+        for (const auto& c : s.cells) unseen += c.sent*c.solid;
+      if (bounce == 3) { sheets=std::move(fine); pack(); break; }
+      size_t index=0;
       for (std::size_t k=0;k<sheets.size();++k) {
         const auto& s=sheets[k];
         if(s.kind!=Kind::Surface) continue;
         auto& values=next[k];
         values.clear();
         for (const auto& c:s.cells) {
-          const auto incoming=gather(c.at,s.n,true).terms[0];
+          if (!matrix) paths(c.at,s.n,temp);
+          V incoming=unseen;
+          for (auto [d,l]:sky) incoming+=l*std::max(0.,dot(s.n,d));
+          for (const auto& path:matrix?(*matrix)[index++]:temp) {
+            const auto& src=sheets[path.sheet];
+            const auto& q=src.cells[path.cell];
+            const V open=sky.empty()?unseen:unseen+radiance(unit(q.at-c.at));
+            double blocks=q.alpha;
+            if (src.kind==Kind::Picture) {
+              const double d=std::abs(src.side(c.at));
+              blocks*=smooth(d/src.thickness)*d/std::max(src.thickness,length(q.at-c.at));
+            }
+            const V change=src.kind==Kind::Stopper ? open*(q.given*src.clear-white*q.alpha)*src.much : q.sent-open*blocks;
+            incoming+=change*path.weight;
+          }
           values.push_back({std::max(0.,incoming.x),std::max(0.,incoming.y),std::max(0.,incoming.z)});
         }
       }
       for (std::size_t k=0;k<sheets.size();++k) {
         auto& s=sheets[k];
         if(s.kind!=Kind::Surface) continue;
-        if (bounce==2) prolong(fine[k],s,next[k]);
-        else for(std::size_t j=0;j<s.cells.size();++j) {
+        prolong(fine[k],s,next[k]);
+        if (bounce<2) for(std::size_t j=0;j<s.cells.size();++j) {
           auto& c=s.cells[j];
           c.sent=c.given+c.material*next[k][j];
         }
@@ -373,6 +476,7 @@ struct Transport {
 // No scene pointers survive an entry. A draw can be asked for several times in
 // one frame (visibility, streams, CPU execution), concurrently from several workers.
 struct WideCache {
+  GeometryCache geometry;
   std::mutex lock;
   std::unordered_map<ir::Hash,std::shared_ptr<const Transport>,NameHash> solved;
   std::unordered_map<ir::Hash,std::shared_ptr<const WideField>,NameHash> fields;
@@ -408,7 +512,7 @@ std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene
     if (auto it = cache.solved.find(u.room->hash); it != cache.solved.end()) solve = it->second;
   }
   if (!solve) {
-    solve = std::make_shared<Transport>(*u.room,resources,store);
+    solve = std::make_shared<Transport>(*u.room,resources,store,cache.geometry);
     if (keep) {
       std::lock_guard lock(cache.lock);
       if (cache.solved.size() >= 8) cache.solved.clear();
@@ -418,7 +522,7 @@ std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene
   const Transport& light = *solve;
   const double left=box[0], top=box[1];
   const double width=std::max(.01,box[2]-left), height=std::max(.01,box[3]-top);
-  const double step=std::max(1.,std::max(width,height)/(plane ? 112 : 48));
+  const double step=std::max(1.,std::max(width,height)/(plane ? 112 : 24));
   const auto w=uint32_t(std::ceil(width/step))+1, h=uint32_t(std::ceil(height/step))+1;
   const uint32_t stride=plane?4:40;
   const auto word=[](double v) { return std::bit_cast<uint32_t>(float(v)); };
@@ -456,7 +560,8 @@ std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene
   if (keep) {
     std::lock_guard lock(cache.lock);
     if (cache.held >= 8*1024*1024) cache.fields.clear(), cache.held=0;
-    if (cache.fields.try_emplace(name,field).second) cache.held += field->words()+4*field->input.size();
+    if (cache.fields.try_emplace(name,field).second)
+      cache.held += field->words()+4*(field->input.size()+field->room->size());
   }
   return field;
 }
