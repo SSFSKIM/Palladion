@@ -57,7 +57,11 @@ def spread(x, y, wide, even, boxes, level, bloom, halation):
 
     def mixed(widths):
         each = [mean(s) for s, _ in widths]
-        near = np.minimum.reduce([got / i for i, got in each])
+        far = each[-1][1] / each[-1][0]
+        near = far
+        for i, got in each[:-1]:
+            t = np.clip(got / i / np.maximum(far, 1e-30), 0, 1)
+            near = near * t * (2 - t)
         return sum(share * (got + (1 - i) * near) for (_, share), (i, got) in zip(widths, each))
 
     return bloom * mixed(BLOOM)[..., :3] + halation * mixed(HALATION)[..., 3:] * RED
