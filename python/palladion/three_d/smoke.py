@@ -6,6 +6,7 @@ rolls, thins and drifts apart by itself. Metres, kelvin and seconds."""
 from __future__ import annotations
 
 import math
+import warnings
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -101,6 +102,7 @@ class Smoke(InTheAir):
         if opacity is not None:
             node.opacity = _share(opacity, what, "opacity")
         super().__init__(node, k.color if color is None else color)
+        warnings.warn(f"P.{what}: it is worked out, but no frame shows it yet; P.Cloud with a function that places its puffs draws smoke today", stacklevel=2)
         self._skin, self._across = skin, r
         # Public names: `.animate` gives a chain its own views of what stands in one.
         self.sends, self.warmth = ValueTracker(0), ValueTracker(0)

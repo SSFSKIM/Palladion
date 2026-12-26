@@ -113,3 +113,8 @@ def test_a_draft_is_coarse(monkeypatch):
     p = smoked(P.Smoke())
     bake = p.of("Bake")[1]
     assert bake.Draft() and p.table(fb.GasSolver, bake.Solver()).Cell() == .1
+
+
+def test_it_says_that_no_frame_shows_it_yet():
+    with pytest.warns(UserWarning, match="no frame shows it yet"):
+        P.Smoke((0, 0, 1))
