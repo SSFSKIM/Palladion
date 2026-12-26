@@ -648,11 +648,11 @@ TEST(Lights, LampsWithoutANameAreRefusedByTheLinesThatMadeThem) {
   stage(s, 30);
   for (std::uint32_t k = 0; k <= ir::kMostLamps; ++k) {
     const auto n = panel(s, 100);
-    s.pkg->composition->nodes[n]->provenance = at_line(k < 2 ? 41 + k : 50);  // the last seven by one loop
+    s.pkg->composition->nodes[n]->provenance = at_line(k < 2 ? 41 + k : 50);  // the others by one loop
   }
   s.t().root = s.frames(30);
   const std::string said = refusal(s);
-  EXPECT_NE(said.find("(scene.py:41, scene.py:42, scene.py:50 makes 7)"), std::string::npos) << said;
+  EXPECT_NE(said.find("(scene.py:41, scene.py:42, scene.py:50 makes 63)"), std::string::npos) << said;
 }
 
 TEST(Lights, TheLinesOfASurfaceAreCheckedAndThoseOfAMeshRefused) {
