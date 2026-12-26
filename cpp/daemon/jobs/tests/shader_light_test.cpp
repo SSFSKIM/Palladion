@@ -4,13 +4,17 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <string>
 
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/eval/sent_light.h"
 #include "palladion/ir/container.h"
 #include "scene_build.h"
+#include "shader_stage.h"
 
 namespace jobs = palladion::daemon::jobs;
 namespace et = palladion::eval::test;
@@ -307,6 +311,38 @@ TEST(ShaderLight, TheSameOnAnyNumberOfThreadsAndADearShaderIsNoStop) {
   double without = 0, light = 0, dear = 0;
   bare.light(0, &without), of(0, "Halves", &light), of(0, "Clouds", &dear);
   std::printf("the light's stage: %.1f ms without a shader, %.1f ms with a light one, %.1f ms with a dear one\n", 1e3 * without, 1e3 * light, 1e3 * dear);
+}
+
+/// What the light of a scene takes, whose wire form is the file $WIRE; on $THREADS.
+TEST(ShaderLight, DISABLED_TimesOfAScene) {
+  std::ifstream file(std::getenv("WIRE"), std::ios::binary);
+  const std::vector<std::uint8_t> wire{std::istreambuf_iterator<char>(file), {}};
+  const unsigned threads = std::getenv("THREADS") ? unsigned(std::atoi(std::getenv("THREADS"))) : 0;
+  ir::Diagnostics d;
+  auto b = ir::PackageBuild::from_wire(wire, d);
+  ASSERT_TRUE(b && ir::validate_stage(*b, d)) << said(d);
+  jobs::detail::ShaderStage shaders(*b);
+  ASSERT_TRUE(jobs::typeset_stage(*b, d, {}) && jobs::glyph_stage(*b, d) && ir::solve_stage(*b, d) && ir::resolve_stage(*b, d) && jobs::layout_stage(*b, d) && ir::bake_stage(*b, d) &&
+              shaders.write(*b, d))
+      << said(d);
+  const auto so_far = b->closed_so_far(d);
+  ASSERT_TRUE(so_far) << said(d);
+  const auto c = ir::parse_container(so_far->file, ir::Verify::Structure, d);
+  for (const bool asks : {false, true, true}) {
+    ev::SentLightOptions::Times t;
+    const auto began = std::chrono::steady_clock::now();
+    const auto out = ev::bake_sent_light(*c, d, {.threads = threads, .answers = asks ? shaders.answers() : ev::OpenSurfaceAnswers{}, .times = &t});
+    const double all = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+    ASSERT_TRUE(out) << said(d);
+    std::printf("%s: %.0f ms, of which %.1f asked shaders at %u points in %.2f million steps; gathered %.0f, traced %.0f, fitted %.0f; %u triangles, %zu places, %zu moments\n", asks ? "with shaders" : "without",
+                all, 1e3 * t.asked, t.answers, 1e-6 * double(t.steps), 1e3 * t.gathered, 1e3 * t.traced, 1e3 * t.fitted, t.triangles, out->places.size(), out->frames.size());
+    for (std::size_t l = 0; l < out->lights.size(); ++l) {
+      V3 mean{};
+      for (std::size_t k = 0; k < out->places.size(); ++k)
+        for (std::size_t x = 0; x < 3; ++x) mean[x] += double(out->at(0, l, k)[x][0]) / double(out->places.size());
+      if (mean != V3{}) std::printf("  light %d of node %u: %.4g %.4g %.4g\n", int(out->lights[l].of), out->lights[l].node, mean[0], mean[1], mean[2]);
+    }
+  }
 }
 
 }  // namespace

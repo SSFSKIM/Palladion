@@ -42,7 +42,7 @@ constexpr double kSteep = 1.2;           // how much more or less light than eve
 // Of surfaces that wear a shader, at one moment: rays that find where their colours are asked for, and how often each goes on; points spread over
 // each evenly, for what gives light of its own; and how many cells their answers are kept by.
 constexpr std::uint32_t kAskRays = 1024, kAskDeep = 3, kAskSpread = 512, kAskCells = 512, kAskLeast = 4;
-// The steps that the shaders of one scene are run for in all (the runner's; some 40 million are a second of one processor), and the part of
+// The steps that the shaders of one scene are run for in all (the runner's; some 70 million are a second of one processor), and the part of
 // what is left that one moment may take: a dear shader is asked at fewer points, and at last at none but what it said before.
 constexpr std::uint64_t kAskSteps = 32'000'000, kAskShare = 4;
 constexpr float kDullest = .3f;           // the square of a roughness
@@ -594,7 +594,8 @@ class Gatherer {
 
   /// Of a body that wears a shader, a point spread evenly over it: the `k`-th.
   static Hit spread(const Instant& in, std::uint32_t body, std::uint32_t k);
-  bool closed(const Shape& shape);
+  /// The bodies that wear one, their shapes ready to be asked about.
+  std::vector<std::uint32_t> wearing(const Instant& in);
   SurfacePoint point(const Instant& in, const Hit& h, float wide, const Eye& eye);
   /// Asks each of `hits` of its shader, and says what finding that took.
   std::vector<SurfaceAnswer> answers(const Instant& in, std::span<const Hit> hits, std::span<const float> wide, const Eye& eye);
@@ -788,16 +789,29 @@ Hit Gatherer::spread(const Instant& in, std::uint32_t body, std::uint32_t k) {
   return {0, body, std::uint32_t(std::min<std::ptrdiff_t>(at - s.areas.begin(), std::ptrdiff_t(s.triangles.size()) - 1)), r * (1 - u), r * u};
 }
 
-bool Gatherer::closed(const Shape& s) {
-  const auto [at, fresh] = closed_.try_emplace(&s);
-  if (!fresh) return at->second;
+/// Whether its triangles close round something: then the ways that they face, by their areas, make nothing together.
+bool closes(const Shape& s) {
   std::array<double, 3> sum{};
   double all = 0;
   for (const auto& [i, j, k] : s.triangles) {
     const V3 n = cross(s.points[j] - s.points[i], s.points[k] - s.points[i]);
     sum[0] += double(n.x), sum[1] += double(n.y), sum[2] += double(n.z), all += double(std::sqrt(dot(n, n)));
   }
-  return at->second = std::sqrt(sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]) < 1e-3 * all;
+  return std::sqrt(sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]) < 1e-3 * all;
+}
+
+std::vector<std::uint32_t> Gatherer::wearing(const Instant& in) {
+  std::vector<std::uint32_t> out;
+  std::vector<std::pair<Shape*, bool>> fresh;
+  for (std::uint32_t i = 0; i < in.bodies.size(); ++i) {
+    Shape* const s = in.bodies[i].shape;
+    if (in.looks[in.bodies[i].look].worn < 0 || s->triangles.empty()) continue;
+    out.push_back(i);
+    if (closed_.try_emplace(s).second) fresh.push_back({s, false});
+  }
+  each(fresh.size(), threads_, [&](std::size_t k) { fresh[k].first->measure(), fresh[k].second = closes(*fresh[k].first); });
+  for (const auto& [s, closed] : fresh) closed_[s] = closed;
+  return out;
 }
 
 SurfacePoint Gatherer::point(const Instant& in, const Hit& h, float wide, const Eye& eye) {
@@ -813,7 +827,7 @@ SurfacePoint Gatherer::point(const Instant& in, const Hit& h, float wide, const 
   V3 n = dot(cross(V3{m[0], m[4], m[8]}, V3{m[1], m[5], m[9]}), V3{m[2], m[6], m[10]}) < 0 ? turned * -1.f : turned;
   SurfacePoint out;
   // Of a sheet the side that is seen; of what is closed the outside.
-  if (dot(eye.lens ? x - eye.from : eye.ahead, n) > 0 && !closed(shape)) out.front = false, n = n * -1.f;
+  if (dot(eye.lens ? x - eye.from : eye.ahead, n) > 0 && !closed_.at(&shape)) out.front = false, n = n * -1.f;
   const float tall = std::sqrt(dot(eye.down, eye.down));
   out.frame = eye.lens ? std::max(tall * std::fabs(dot(x - eye.from, unit(cross(eye.across, eye.down)))), 1e-6f) : tall;
   const V3 size = b.to_world.way(shape.box.hi - shape.box.lo);
@@ -921,11 +935,9 @@ void Gatherer::ask(Instant& in, std::span<const Eye> eyes) {
     }
   });
   std::erase_if(met, [](const Hit& h) { return !h.any(); });
-  std::vector<std::uint32_t> wearing;
-  for (std::uint32_t i = 0; i < in.bodies.size(); ++i)
-    if (in.looks[in.bodies[i].look].worn >= 0 && !in.bodies[i].shape->triangles.empty()) wearing.push_back(i), in.bodies[i].shape->measure();
-  for (std::uint32_t k = 0; k < kAskSpread && !wearing.empty(); ++k)
-    met.push_back(spread(in, wearing[wearing.size() > kAskSpread ? std::size_t(k) * wearing.size() / kAskSpread : k % wearing.size()], k / std::uint32_t(std::max<std::size_t>(std::min<std::size_t>(wearing.size(), kAskSpread), 1))));
+  const std::vector<std::uint32_t> all = wearing(in);
+  for (std::uint32_t k = 0; k < kAskSpread && !all.empty(); ++k)
+    met.push_back(all.size() > kAskSpread ? spread(in, all[std::size_t(k) * all.size() / kAskSpread], 0) : spread(in, all[k % all.size()], k / std::uint32_t(all.size())));
 
   struct Asked {
     std::vector<Hit> hits;
@@ -937,18 +949,15 @@ void Gatherer::ask(Instant& in, std::span<const Eye> eyes) {
     const auto [x, n] = tracer.place(h);
     if (finite(x) && finite(n)) a.hits.push_back(h), a.places.push_back({x, n});
   }
-  // What a point of each costs, where that isn't known: a few of them tell.
+  // What a point of each costs, where that isn't known: one of them tells.
   std::vector<Hit> hits;
   std::vector<float> wide;
   std::vector<std::size_t> whose;
   for (std::size_t w = 0; w < of.size(); ++w)
-    for (std::size_t k = 0; k < kAskLeast && !cost_.contains(in.worn[w].node) && !of[w].hits.empty(); ++k)
-      hits.push_back(of[w].hits[(2 * k + 1) * of[w].hits.size() / (2 * kAskLeast)]), wide.push_back(0), whose.push_back(w);
+    if (!cost_.contains(in.worn[w].node) && !of[w].hits.empty()) hits.push_back(of[w].hits[of[w].hits.size() / 2]), wide.push_back(0), whose.push_back(w);
   if (!hits.empty()) {
-    std::map<std::uint32_t, double> sum;
     const auto said = answers(in, hits, wide, eyes[0]);
-    for (std::size_t i = 0; i < said.size(); ++i) sum[in.worn[whose[i]].node] += double(said[i].steps) / kAskLeast;
-    cost_.insert(sum.begin(), sum.end());
+    for (std::size_t i = 0; i < said.size(); ++i) cost_[in.worn[whose[i]].node] = double(said[i].steps);
   }
   hits.clear(), wide.clear(), whose.clear();
   const double may = double(left_ / kAskShare);
@@ -960,6 +969,7 @@ void Gatherer::ask(Instant& in, std::span<const Eye> eyes) {
       worn.cells = before->second;
       continue;
     }
+    if (!left_) continue;
     worn.cells.divide(of[w].places, std::max<std::size_t>(std::size_t(cells), kAskLeast));
     for (const AnswerCells::Cell& c : worn.cells.cells) hits.push_back(of[w].hits[c.place]), wide.push_back(c.wide), whose.push_back(w);
   }
@@ -987,10 +997,9 @@ void Gatherer::ask(Instant& in, std::span<const Eye> eyes) {
 bool Gatherer::shader_shines(Instant& in) {
   std::vector<Hit> hits;
   std::map<int, std::uint32_t> had;
-  for (std::uint32_t i = 0; i < in.bodies.size(); ++i) {
+  for (const std::uint32_t i : wearing(in)) {
     const Look& l = in.looks[in.bodies[i].look];
-    if (l.worn < 0 || !(l.throws > 0) || in.bodies[i].shape->triangles.empty()) continue;
-    in.bodies[i].shape->measure();
+    if (!(l.throws > 0)) continue;
     for (std::uint32_t& k = had[l.worn]; k < 16;) {
       hits.push_back(spread(in, i, k++));
       if (l.own && k % 4 == 0) break;  // of copies some of each

@@ -28,6 +28,8 @@ namespace palladion::shaderc {
 constexpr std::uint64_t kMostSteps = 4'000'000, kAllSteps = 40'000'000;
 // Of a shader with several passes, whose last stands on all before it, the same; and of a texture such a shader makes, for one that reads it.
 constexpr std::uint64_t kPassesSteps = 15'000'000, kMakerSteps = 2'000'000;
+// Of one point of a scene's own, for its answer: about what the compiler advises against (Work::kAdvised).
+constexpr std::uint64_t kSceneSteps = 1'000'000;
 constexpr std::uint32_t kDeepest = 100;  // passes that stand on one another in one try, each a run inside the next's
 
 /// The steps a pixel of a late pass may take, with all it stands on, are spent, or it stands on too many: it is not tried.
@@ -185,7 +187,7 @@ class ShaderRun {
     at_ = {x, y};
     colour_ = colour;
     far_x_ = far_y_ = 0;
-    Outcome o = runner_->run(push, {x, y, 0}, resources_, kMostSteps);
+    Outcome o = runner_->run(push, {x, y, 0}, resources_, scene_ ? kSceneSteps : kMostSteps);
     o.steps += std::exchange(*making_, 0);
     return o;
   }
@@ -325,7 +327,7 @@ class ShaderRun {
       std::uint64_t left;
       std::unordered_map<std::uint64_t, Texel> had;
     };
-    const auto texels = std::make_shared<Texels>(Texels{all ? kMakerSteps : 0, {}});
+    const auto texels = std::make_shared<Texels>(Texels{!all ? 0 : scene_ ? kSceneSteps : kMakerSteps, {}});
     return {q.width, q.height, 1, [from, last, whole, texels, making = making_, absent = absent_](std::uint32_t, std::uint32_t x, std::uint32_t y) {
               std::uint64_t& left = texels->left;
               const auto [t, fresh] = texels->had.try_emplace(std::uint64_t(y) << 32 | x);
