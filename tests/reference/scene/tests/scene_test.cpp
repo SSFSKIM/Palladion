@@ -3285,6 +3285,83 @@ TEST(ExactScene, SolidsCutOpen) {
     }
 }
 
+TEST(ExactScene, ABodyOfSeveralSurfaces) {
+  // A cube whose six sides are surfaces of their own, cut through the middle: the face looks as the first says, glows as it
+  // does, and lies over that of a larger cube about it. Without the first the others are sheets, whose backs show.
+  const auto whole = cube_shape();
+  World w;
+  w.camera = {.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 6}}, .perspective = false, .height = 6};
+  w.cutters = {{Cutter::Shape::HalfSpace, {}}};
+  for (std::size_t k = 0; k < 6; ++k) {
+    auto side = std::make_shared<Shape>(*whole);
+    side->triangles = {whole->triangles[2 * k], whole->triangles[2 * k + 1]};
+    Body b = cut_body(side, {1, 0, 0}, {0, 0.25, 0}, {0});
+    b.node = std::uint32_t(k), b.solid = k == 0, b.with = k ? 0 : -1, b.double_sided = true;
+    w.bodies.push_back(b);
+  }
+  w.bodies.push_back(cut_body(whole, {1, 1, 0}, {0, 0, 1}, {0}));
+  w.bodies.back().place = {{2, 0, 0}, {0, 2, 0}, {0, 0, 2}, {}};
+  EXPECT_EQ(Stage(w).see(0.5, 0.5, 1, Point(1, 0), {}).display, (Vec{0, 0.25, 0}));
+  EXPECT_EQ(Stage(w).see(0.5 + 1.5 / 6, 0.5, 1, Point(1, 0), {}).display, (Vec{0, 0, 1}));
+  w.bodies[0].display_referred = false, w.bodies[0].cut_emission = {0.1, 0.2, 0.3};
+  EXPECT_EQ(Stage(w).see(0.5, 0.5, 1, Point(1, 0), {}).radiance, (Vec{0.1, 0.2, 0.3}));
+  World open = w;
+  open.bodies.pop_back(), open.bodies.erase(open.bodies.begin());
+  for (Body& b : open.bodies) b.with = -1;
+  const Vec seen = Stage(open).see(0.5, 0.5, 1, Point(1, 0), {}).display;
+  EXPECT_TRUE(seen == (Vec{1, 0, 0}) || seen == Vec{}) << seen.x << seen.y << seen.z;  // the far side, unless that was the first
+  EXPECT_FALSE(seen == (Vec{0, 0.25, 0}));
+}
+
+TEST(ExactScene, TheSmallestOfSeveralBodies) {
+  // A ball in a cube whose sides are surfaces of their own, in either order and with each side as the first: the ball's face
+  // shows. Of two equal cubes the later one's does, turned or not. And a side that has faded away still bounds its cube.
+  const auto whole = cube_shape();
+  const Vec outer{0, 0.25, 0}, inner{0, 0, 1};
+  const Camera above{.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0.03, 0.02, 6}}, .perspective = false, .height = 6};
+  const auto at = [&](const World& w, double x) { return Stage(w).see(0.5 + x / 6, 0.5, 1, Point(1, 0), {}).display; };
+  for (const Place& place : {Place{}, Place{{-1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {}}})
+    for (std::size_t first = 0; first < 6; ++first) {
+      World w;
+      w.camera = above, w.cutters = {{Cutter::Shape::HalfSpace, {}}};
+      for (std::size_t k = 0; k < 6; ++k) {
+        auto side = std::make_shared<Shape>(*whole);
+        const std::size_t f = (first + k) % 6;
+        side->triangles = {whole->triangles[2 * f], whole->triangles[2 * f + 1]};
+        Body b = cut_body(side, {1, 0, 0}, outer, {0});
+        b.solid = k == 0, b.with = k ? 0 : -1, b.double_sided = true, b.place = place;
+        w.bodies.push_back(b);
+      }
+      World about = w;
+      w.bodies.push_back(cut_body(ball_shape(16), {1, 1, 0}, inner, {0}));
+      w.bodies.back().place = {{0.7, 0, 0}, {0, 0.7, 0}, {0, 0, 0.7}, {}};
+      EXPECT_EQ(at(w, 0), inner) << first;
+      EXPECT_EQ(at(w, 0.95), outer) << first;
+      std::swap(w.bodies.front().shape, w.bodies[3].shape);
+      EXPECT_EQ(at(w, 0), inner) << first;
+      w.bodies[1].opacity = 0;  // seen from the side that has faded: nothing before the cube, and its face in the cut
+      EXPECT_EQ(at(w, 0.95), outer) << first;
+      EXPECT_EQ(at(w, 1.5), Vec{}) << first;
+      about.cutters[0].place = {{0, 0, -1}, {0, 1, 0}, {1, 0, 0}, {0.5, 0, 0}};  // what is beyond x = 1/2
+      for (std::size_t k = 1; k < 6; ++k) {
+        World gone = about;
+        gone.bodies[k].opacity = 0;
+        gone.camera = {.place = {{0, 1, 0}, {0, 0, 1}, {1, 0, 0}, {6, 0.03, 0.02}}, .perspective = false, .height = 6};
+        EXPECT_EQ(at(gone, 0), outer) << first << ", " << k;
+        EXPECT_EQ(at(gone, 1.5), Vec{}) << first << ", " << k;
+      }
+    }
+  for (const double turn : {0.0, 0.7, 1.1}) {
+    World w;
+    w.camera = above, w.cutters = {{Cutter::Shape::HalfSpace, {}}};
+    w.bodies = {cut_body(whole, {1, 0, 0}, outer, {0}), cut_body(whole, {1, 0, 0}, inner, {0})};
+    for (const std::size_t turned : {0u, 1u}) {
+      w.bodies[turned].place = {{std::cos(turn), std::sin(turn), 0}, {-std::sin(turn), std::cos(turn), 0}, {0, 0, 1}, {}}, w.bodies[1 - turned].place = {};
+      EXPECT_EQ(at(w, 0), inner) << turn;
+    }
+  }
+}
+
 TEST(ExactScene, ARayThroughABodysEdge) {
   // A prism whose back edge and front corner the ray meets exactly: before it in the air a cutter leaves nothing, and in it a
   // face. And a cube along a face's diagonal, where two triangles share each edge that it passes.

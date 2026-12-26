@@ -418,6 +418,27 @@ def test_looks_and_primaries(tmp_path):
     assert np.allclose(np.fromfile(tmp_path / "out" / "picture.f32", "f4"), alone, atol=2e-4)
 
 
+def test_solids_cut_open(tmp_path):
+    # A ball about a smaller one, cut by the half space towards the camera: each shows its own face, the outer one the colour
+    # it states, the inner one what its image's mean makes of its own. The cutter is a child of the ball, and moves with it.
+    import palladion as P
+
+    def balls(**kw):
+        pixels = np.zeros((2, 4, 4), np.uint8)
+        pixels[..., 3], pixels[:, :2, 1] = 255, 255  # half of it green, half black
+        outer, inner = P.Sphere(radius=1.2, color="#ffffff"), P.Sphere(radius=0.6, color=P.ImagePaint(pixels))
+        group = P.Group(outer, inner).shift(0.2 * P.RIGHT)
+        outer.cut_by(P.HalfSpace(P.OUT), cut_color="#ff0000")
+        inner.cut_by(P.HalfSpace(P.OUT))
+        return group
+
+    _, picture, record = draw(tmp_path, balls(), sun(), camera(), size=(64, 64), options=("--leave-out", "overlay"))
+    lit = 2 / math.pi
+    middle, ring = picture[32, 32 + 5], picture[32, 32 + 25]
+    assert np.allclose(middle, [0, encoded(0.5 * lit), 0], atol=2e-3), middle
+    assert np.allclose(ring, [encoded(lit), 0, 0], atol=2e-3), ring
+
+
 def test_a_crop_is_part_of_the_picture(tmp_path):
     _, whole, _ = draw(tmp_path, sheet(), square(opacity=0.5), sun(), camera(), size=WIDE)
     run = subprocess.run([os.environ["PLD_EXACT_FRAME"], tmp_path / "a.pldn", "--frame", "0", "--size", "32x18", "--crop", "10,4,5x7", "--threads", "2",

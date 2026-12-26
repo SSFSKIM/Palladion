@@ -322,12 +322,6 @@ Stage::Stage(World world, const Trees& trees, int threads) : world_(std::move(wo
       for (const std::uint32_t c : body.cut_by)
         if (c >= world_.cutters.size()) throw std::runtime_error(body.name + ": cut by what is not there");
       if (body.solid && rough_by_image(body)) mapped = true;  // its faces have the roughness that is stated
-      double volume = body.volume;
-      if (!(volume > 0)) {
-        const Shape& s = *body.shape;
-        for (const auto& t : s.triangles) volume += dot(s.points[t[0]] - s.points[s.triangles[0][0]], cross(s.points[t[1]] - s.points[s.triangles[0][0]], s.points[t[2]] - s.points[s.triangles[0][0]])) / 6;
-      }
-      volumes_[b] = volume * std::fabs(body.place.determinant());
     }
 
     if (trees.still(body) || body.shape->triangles.empty()) continue;
@@ -347,6 +341,33 @@ Stage::Stage(World world, const Trees& trees, int threads) : world_(std::move(wo
       m.high = {std::max(m.high.x, p.x + stray), std::max(m.high.y, p.y + stray), std::max(m.high.z, p.z + stray)};
     }
     movers_.push_back(std::move(m));
+  }
+  // Those that bound a body together are one, under the first of them where that is drawn.
+  std::map<std::uint32_t, std::size_t> firsts;  // by body, in carved_
+  for (std::uint32_t k = 0; k < movers_.size(); ++k)
+    if (const Body& b = world_.bodies[movers_[k].body]; !b.cut_by.empty() && b.with < 0) firsts[movers_[k].body] = carved_.size(), carved_.push_back({k});
+  for (std::uint32_t k = 0; k < movers_.size(); ++k)
+    if (const Body& b = world_.bodies[movers_[k].body]; !b.cut_by.empty() && b.with >= 0) {
+      if (const auto of = firsts.find(std::uint32_t(b.with)); of == firsts.end()) carved_.push_back({k});
+      else {
+        if (world_.bodies[std::size_t(b.with)].cut_by != b.cut_by) throw std::runtime_error(b.name + ": bounds a body with what is cut by others");
+        carved_[of->second].push_back(k);
+      }
+    }
+  for (const auto& parts : carved_) {
+    // Each part's share is taken about one point: a surface that is open has no volume by itself.
+    std::optional<Vec> about;
+    double volume = 0;
+    for (const std::uint32_t k : parts) {
+      const Body& b = world_.bodies[movers_[k].body];
+      const double side = b.place.determinant() < 0 ? -1 : 1;
+      const auto at = [&](std::uint32_t corner) { return b.place.point(b.shape->points[corner]); };
+      for (const auto& t : b.shape->triangles) {
+        if (!about) about = at(t[0]);
+        volume += side * dot(at(t[0]) - *about, cross(at(t[1]) - *about, at(t[2]) - *about)) / 6;
+      }
+    }
+    volumes_[movers_[parts[0]].body] = volume;
   }
   if (!world_.cards.empty()) by_roughness.insert(1);
   // A lobe's table costs a second or two, and is the same for every scene.
@@ -490,9 +511,9 @@ Stretch stretch(Cutter::Shape shape, const Ray& r) {
 }
 }  // namespace
 
-void Stage::carve(const Mover& mover, const Ray& ray, std::vector<Meeting>& met) const {
-  const Body& body = world_.bodies[mover.body];
-  const Ray own{mover.back.point(ray.from), mover.back.direction(ray.along)};
+void Stage::carve(const std::vector<std::uint32_t>& parts, const Ray& ray, std::vector<Meeting>& met) const {
+  const std::uint32_t first = movers_[parts[0]].body;
+  const Body& body = world_.bodies[first];
   struct Change {
     double at;
     int winds;   // of the surface: what is added past it
@@ -503,8 +524,11 @@ void Stage::carve(const Mover& mover, const Ray& ray, std::vector<Meeting>& met)
   thread_local std::vector<Meeting> skin;
   thread_local std::vector<Stretch> stretches;
   changes.clear(), skin.clear(), stretches.clear();
-  const Frame beside(unit(own.along));
   int winds = 0;
+  for (const std::uint32_t part : parts) {
+  const Mover& mover = movers_[part];
+  const Ray own{mover.back.point(ray.from), mover.back.direction(ray.along)};
+  const Frame beside(unit(own.along));
   mover.tree->walk(own, std::numeric_limits<double>::infinity(), [&](Meeting m, double&) {
     m.body = mover.body;
     const Triangle& t = *m.triangle;
@@ -519,6 +543,7 @@ void Stage::carve(const Mover& mover, const Ray& ray, std::vector<Meeting>& met)
     if (!passes(1 - m.b - m.c, t.b, t.c) || !passes(m.b, t.c, t.a) || !passes(m.c, t.a, t.b)) return;
     changes.push_back({m.at, add, -1, skin.size()}), skin.push_back(m), winds -= add;  // far away it winds around nothing
   });
+  }
   if (skin.empty()) return;
   // Points this close are one: a cutter's surface that lies in the body's own is met there and not beside it.
   const double close = 1e-11 * (1 + largest(ray.from) / length(ray.along));
@@ -556,7 +581,7 @@ void Stage::carve(const Mover& mover, const Ray& ray, std::vector<Meeting>& met)
       const Stretch& s = stretches[std::size_t(by)];
       const Cutter& c = world_.cutters[body.cut_by[std::size_t(by)]];
       const double at = changes[i].at;
-      met.push_back({.at = at, .body = mover.body, .cutter = int(body.cut_by[std::size_t(by)]), .on = ray.from + ray.along * at,
+      met.push_back({.at = at, .body = first, .cutter = int(body.cut_by[std::size_t(by)]), .on = ray.from + ray.along * at,
                      .normal = unit(c.place.normal(at == s.from ? s.in : s.out))});
     }
     i = end;
@@ -570,18 +595,18 @@ void Stage::walk(const Ray& ray, double reach, F&& met) const {
     met(m, r), reach = r;
   });
   std::vector<Meeting> left;  // of those that are cut; `met` may send rays of its own
-  for (const Mover& o : movers_) {
-    const bool cut = !world_.bodies[o.body].cut_by.empty();
-    double near = 0, far = cut ? std::numeric_limits<double>::infinity() : reach;
+  const auto passes = [&](const Mover& o, double far) {
+    double near = 0;
     for (int k = 0; k < 3; ++k) {
       const double d = std::fabs(ray.along[k]) < 1e-300 ? 1e-300 : ray.along[k], a = (o.low[k] - ray.from[k]) / d, b = (o.high[k] - ray.from[k]) / d;
       near = std::max(near, std::min(a, b)), far = std::min(far, std::max(a, b));
     }
-    if (!(near <= far)) continue;
-    if (cut) {
-      carve(o, ray, left);
-      continue;
-    }
+    return near <= far;
+  };
+  for (const auto& parts : carved_)
+    if (std::any_of(parts.begin(), parts.end(), [&](std::uint32_t k) { return passes(movers_[k], std::numeric_limits<double>::infinity()); })) carve(parts, ray, left);
+  for (const Mover& o : movers_) {
+    if (!world_.bodies[o.body].cut_by.empty() || !passes(o, reach)) continue;
     // Its own space keeps the ray's distances: the direction is carried there with its length.
     o.tree->walk({o.back.point(ray.from), o.back.direction(ray.along)}, reach, [&](Meeting m, double& r) {
       m.body = o.body;
@@ -593,7 +618,8 @@ void Stage::walk(const Ray& ray, double reach, F&& met) const {
     // Where several bodies have the face, that of the smallest shows, and of equal ones the later one's.
     const bool hidden = m.cutter >= 0 && std::any_of(left.begin(), left.end(), [&](const Meeting& o) {
       const double a = volumes_[m.body], b = volumes_[o.body];
-      return o.cutter == m.cutter && o.at == m.at && o.body != m.body && (b < a || (b == a && world_.bodies[o.body].order() > world_.bodies[m.body].order()));
+      const bool equal = std::fabs(a - b) <= 1e-9 * std::max(std::fabs(a), std::fabs(b));  // but for rounding, as where one is turned
+      return o.cutter == m.cutter && o.at == m.at && o.body != m.body && (equal ? world_.bodies[o.body].order() > world_.bodies[m.body].order() : b < a);
     });
     if (!hidden) met(m, reach);
   }
@@ -1651,14 +1677,18 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const 
   const Shape& shape = *body.shape;
   Spot s;
   const auto light = [&](const Vec& c) { return body.display_referred ? c : lit_in(world_.primaries, c); };
-  if (hit.cutter >= 0) {  // what a cutter left: the body's roughness and metalness, a colour of its own, and no more
+  if (hit.cutter >= 0) {  // what a cutter left: the body's roughness and metalness, a colour and a glow of its own, and no more
     s.g = dot(hit.normal, v) < 0 ? -hit.normal : hit.normal;
     s.eye = eye, s.body = hit.body, s.at = hit.on + s.g * (1e-9 * (1 + largest(hit.on))), s.kept = lobes_[hit.body].get(), s.color = light(body.cut_color);
     const double metalness = std::clamp(body.metalness, 0.0, 1.0);
     s.roughness = std::clamp(body.roughness, 0.0, 1.0), s.white = body.specular;
     if (!s.kept) s.own.emplace(std::clamp(body.roughness, 0.0, 1.0), *widths_);
     if (body.display_referred) s.color = held(s.color);
-    else made_of(s, s.g, v, metalness), goes_in(s, body, metalness);
+    else {
+      const Vec e = light(body.cut_emission);
+      s.emission = {std::max(e.x, 0.0), std::max(e.y, 0.0), std::max(e.z, 0.0)};
+      made_of(s, s.g, v, metalness), goes_in(s, body, metalness);
+    }
     return s;
   }
   const auto& corner = shape.triangles[hit.triangle->index];

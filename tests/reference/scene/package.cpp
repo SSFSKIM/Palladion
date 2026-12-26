@@ -523,6 +523,17 @@ struct Shaders {
   }
 };
 
+/// The mean over a whole image, as light and weighted by its alpha.
+Vec mean_of(const Image& image) {
+  Vec sum;
+  double weight = 0;
+  for (std::size_t i = 0; i + 3 < image.texels.size(); i += 4) {
+    const double a = image.texels[i + 3] / 255.0;
+    sum += decode(Vec{double(image.texels[i]), double(image.texels[i + 1]), double(image.texels[i + 2])} / 255) * a, weight += a;
+  }
+  return weight > 0 ? sum / weight : Vec{};
+}
+
 Palette palette_of(const schema::ColorBy& by, double share, const schema::ScenePackage& package, std::uint32_t node) {
   Palette p{.low = by.low(), .high = by.high(), .share = std::clamp(share, 0.0, 1.0)};
   switch (by.interpolation()) {
@@ -826,16 +837,42 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     }
   }
   const eval::RowTables::Instant instant{flicks, now.reads}, opened{opening.value_or(flicks), opening ? std::span<const double>(kept_->held.reads) : std::span<const double>(now.reads)};
+  // What takes parts of solids away: by its node, its place among the world's, or none where it takes nothing.
+  std::map<std::uint32_t, std::uint32_t> cutters;
+  for (std::uint32_t i = 0; i < nodes.size(); ++i)
+    if (const schema::Cutter* c = nodes.Get(i)->kind_as_Cutter(); c && now.nodes[i].visible) {
+      const Place place = Place::of(now.nodes[i].world);
+      if (!(std::fabs(place.determinant()) > 0)) continue;
+      using Of = Cutter::Shape;
+      const Of shape = c->shape() == schema::CutterShape::HalfSpace ? Of::HalfSpace
+                       : c->shape() == schema::CutterShape::Box     ? Of::Box
+                       : c->shape() == schema::CutterShape::Ball    ? Of::Ball
+                                                                    : Of::Cylinder;
+      cutters[i] = std::uint32_t(world.cutters.size()), world.cutters.push_back({shape, place});
+    }
+  std::vector<std::set<std::uint32_t>> cut_by(nodes.size());  // of these, by a node and all above it
+  std::map<std::uint32_t, int> body_of;                      // by node, of the world's
+  const auto states = [&](std::uint32_t i, PropertyId id) {
+    if (nodes.Get(i)->properties())
+      for (const schema::Property* p : *nodes.Get(i)->properties())
+        if (p->id() == id) return true;
+    if (scene.tracks())
+      for (const schema::Track* t : *scene.tracks())
+        if (t->node() == i && t->property() == id) return true;
+    return false;
+  };
   std::vector<char> grouped(nodes.size(), 0);  // under a picture of its own: a blend mode, a mask, a clip, a LayerOpacity
-  std::vector<char> cut_open(nodes.size(), 0);   // under a node that names a Cutter
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
     const schema::Node& node = *nodes.Get(i);
     const eval::EvaluatedNode& e = now.nodes[i];
     const std::string name = name_of(node, i);
-    cut_open[i] = (node.parent() >= 0 && cut_open[std::size_t(node.parent())]) || (node.cut_by() && node.cut_by()->size());
     const auto refuse = [&](const char* kind) { out.undrawn[kind].push_back(name); };
     grouped[i] = (node.parent() >= 0 && grouped[std::size_t(node.parent())]) || node.blend() != schema::BlendMode::Normal || node.isolate() ||
                  node.part() != schema::Part::Content || e[PropertyId::LayerOpacity][0] != 1;
+    if (node.parent() >= 0) cut_by[i] = cut_by[std::size_t(node.parent())];
+    if (node.cut_by())
+      for (const std::uint32_t c : *node.cut_by())
+        if (const auto of = cutters.find(c); of != cutters.end()) cut_by[i].insert(of->second);
     const Place place = Place::of(e.world);
     if (node.kind_type() == schema::NodeKind::Camera && !has_camera) {
       has_camera = true;
@@ -972,7 +1009,9 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         const eval::EvaluatedNode& m = then[i];  // its material
         // Lines cover by themselves on a surface that is stated to be see-through, and fade with one that fades.
         const double fade = surface.lines() && node.parent() >= 0 ? then[std::size_t(node.parent())].opacity : 1;
-        if (!eval::opacity_shows(surface.lines() ? fade : m.opacity)) break;
+        // One that has faded away still bounds the body that it is a side of, where that is cut.
+        const bool gone = !eval::opacity_shows(surface.lines() ? fade : m.opacity);
+        if (gone && (cut_by[i].empty() || !body_of.contains(surface.body_with()))) break;
         if (const double own = m[PropertyId::Opacity][0]; surface.lines() && own < 1 && own != stated_opacity(node)) {
           out.undrawn["fading-lines"].push_back(name);
           break;
@@ -980,7 +1019,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         bool drawn = true;
         const auto not_drawn = [&](const char* kind) { refuse(kind), drawn = false; };
         if (grouped[i]) not_drawn("surface in a group that shows as one picture");
-        if (cut_open[i]) not_drawn("surface that a cutter cuts open");
+        if (!cut_by[i].empty() && below[i].copies != ~0u) not_drawn("copies that a cutter cuts open");
         const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel;
         if (!formula && e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
         const bool layered = m[PropertyId::Coat][0] > 0 || m[PropertyId::Anisotropy][0] > 0 || largest(vec(m[PropertyId::Sheen])) > 0 || surface.strand();
@@ -1015,12 +1054,26 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         const schema::ColorBy* by = surface.color_by();
         if (by) body.palette = palette_of(*by, m[PropertyId::ColorByShare][0], *package.package(), i);
         body.node = i, body.place = place;
+        body.cut_by.assign(cut_by[i].begin(), cut_by[i].end()), body.solid = surface.body();
+        if (surface.body_with() != 0xFFFFFFFFu)
+          if (const auto first = body_of.find(surface.body_with()); first != body_of.end()) body.with = first->second;
+        if (body.solid) {
+          Vec colors{1, 1, 1}, glows{1, 1, 1};
+          for (const SurfaceImage& image : body.images) {
+            if (image.kind == SurfaceImage::Kind::Color) colors = mean_of(*image.image);
+            if (image.kind == SurfaceImage::Kind::Emission) glows = mean_of(*image.image);
+          }
+          body.cut_color = body.color * colors, body.cut_emission = body.emission * glows;
+          if (states(i, PropertyId::CutColor)) body.cut_color = vec(m[PropertyId::CutColor]), body.cut_emission = body.cut_color * largest(body.cut_emission);
+          body_of[i] = int(world.bodies.size());
+        }
         if (const schema::SurfaceLines* l = surface.lines(); l && formula) {
           if (choices.grid) throw Refused("--grid, of a surface with lines");
           const double height = scene.frame_size()->y();
           body.lines = SurfaceLines{.count = {l->u(), l->v()}, .from = e[PropertyId::TrimStart][0], .to = e[PropertyId::TrimEnd][0], .color = decode(vec(l->color())),
                                     .opacity = l->opacity(), .width = l->width() / height, .pixel = 1.0 / choices.height};
         }
+        if (gone) body.opacity = 0, body.lines.reset();
         if (formula) formulas.push_back({i, world.bodies.size()});  // once the camera is known
         else {
           const bool numbers = by && by->value() != schema::SurfaceValue::Vertex;

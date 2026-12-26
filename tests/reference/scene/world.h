@@ -126,8 +126,8 @@ struct Body {
   double fade = 1;                   // the part of `opacity` that fades lines too: not stated of the surface but of all above it
   std::vector<std::uint32_t> cut_by;  // of World::cutters
   bool solid = false;                 // it bounds what lies where it winds around more than zero times: where it is cut a face is left
-  Vec cut_color;                      // of these faces, linear
-  double volume = 0;                  // in its own space, by which one shows where several have a face; 0: its triangles'
+  Vec cut_color, cut_emission;        // of these faces, linear
+  int with = -1;                      // of World::bodies: the first of several that bound one body only together, a solid; their faces look as it says
   double cut = 0;                    // where a Cut's alpha is under it there is no surface
   /// Says what it is made of where it is seen, by the eye and in mirrors: then `metalness`, `roughness` and `emission` count for
   /// nothing, and `color` where light is thrown on evenly.
@@ -510,11 +510,12 @@ class Stage {
     Vec low, high;
   };
   /// What is left of a body that is cut, along a ray to its end: its own surface where that bounds something left, and the
-  /// faces of a solid.
-  void carve(const Mover& mover, const Ray& ray, std::vector<Meeting>& met) const;
+  /// faces of a solid. `parts` are its movers, the first of them the one by which its faces look.
+  void carve(const std::vector<std::uint32_t>& parts, const Ray& ray, std::vector<Meeting>& met) const;
   std::vector<Mover> movers_;
+  std::vector<std::vector<std::uint32_t>> carved_;  // of movers: each body that is cut
   std::vector<Place> into_;      // by cutter: from the world to its own space
-  std::vector<double> volumes_;  // by body, where it is cut: in the world
+  std::vector<double> volumes_;  // by body, where it is cut: in the world, with all that bound it
   std::vector<std::shared_ptr<const Lobe>> lobes_;  // by body
   std::shared_ptr<const Lobe> paper_;               // the cards'
   std::shared_ptr<const Widths> widths_;            // where an image gives a roughness
