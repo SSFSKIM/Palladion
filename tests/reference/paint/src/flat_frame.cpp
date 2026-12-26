@@ -6,6 +6,7 @@
 
 #include "palladion/reference/overlay.h"
 #include "palladion/reference/scene_picture.h"
+#include "standing.h"
 
 namespace palladion::reference {
 namespace {
@@ -201,6 +202,14 @@ FlatFrame draw_flat(const ir::Container& package, const eval::SceneEvaluator& ev
   std::vector<Picture> each;
   for (std::int64_t t : instants) each.push_back(picture_of(package, evaluator, evaluator.evaluate(t), width, height));
   return mean_of(std::move(each), width, height, tolerance_codes, only, threads);
+}
+
+std::int64_t finish_time(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t frame, const eval::Shutter& shutter) {
+  const std::int64_t start = evaluator.grid().frame_start(frame);
+  if (shutter.steps < 2) return start;
+  const eval::EvaluatedScene opening = evaluator.evaluate(start);
+  if (!standing::Layers(package, evaluator, opening).any_in_world()) return start;
+  return start + std::int64_t(__int128(shutter.angle) * (evaluator.grid().frame_start(frame + 1) - start) / 720);
 }
 
 BeforeFinish draw_before_finish(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t frame, const eval::Shutter& shutter, int width, int height,

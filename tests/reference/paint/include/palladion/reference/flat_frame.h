@@ -61,6 +61,8 @@ struct BeforeFinish {
   int instants = 1, layers = 0, traced = 0;  // as FlatFrame has them
   double traced_departure = 0;
 };
+/// The instant whose numbers the finish of a frame without 3D has: its opening, and with a layer in the world the middle of its shutter.
+std::int64_t finish_time(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t frame, const eval::Shutter& shutter);
 /// The same frame for a finish, over the shutter or over given instants. Where that lets light come from one place to another, layers in
 /// the world are refused.
 BeforeFinish draw_before_finish(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t frame, const eval::Shutter& shutter, int width, int height,
