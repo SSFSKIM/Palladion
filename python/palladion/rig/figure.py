@@ -11,6 +11,7 @@ The expressions are made again when a new control or a new reach is spoken of (`
 
 from __future__ import annotations
 
+import functools
 import math
 from dataclasses import dataclass, replace
 from typing import Iterable, Mapping, NamedTuple, Sequence
@@ -20,7 +21,9 @@ import numpy as np
 from palladion import expr as X
 from palladion.mobject.copying import SHADOW
 from palladion.mobject.frame import linear_of
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.handle import Mobject
+from palladion.mobject.membership import owner_of
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold
 from palladion.timeline.stepped import Stepped
@@ -30,6 +33,8 @@ from .chain import Chain
 from .drawn import Drawings
 from .gaze import GAZE
 from .head import Acting
+from .landing import Hung, Lands
+from .landing import writes as steps_of
 from .loose import Stage, bone
 from .paces import Legs
 from .parts import Bent, Carried, Limb, all_along, bend, bent_by, dots, edge_of, half_stroke, map_of, outline_of, outlines, part_called
@@ -37,15 +42,15 @@ from .places import is_place
 from .points import Joint, Mark
 from .pose import Controls, Pose
 from .posed import Posed
-from .reads import Pair, by_itself, now, write
+from .reads import Pair, as_it_begins, by_itself, now, write
 from .sees import Sees
-from .sheet import Sheet, in_reach
+from .sheet import Sheet, in_reach, lying
 from .skeleton import SIDES, Moves, Placed, Reach, Skeleton, _cos, _list, _sin, hanging
 from .skin import Added
 from .spring import Spring, following
 from .stance import answer
 from .trunk import Trunk, _up_from
-from .walk import Limbs, Sole
+from .walk import Limbs, Sole, sole_of
 
 #: How far past a limb's last joint its drawing goes at least, in shares of the bone there, for that joint to bend it.
 END = .25
@@ -94,6 +99,7 @@ class Rig(Sees):
         self._sets: dict[str, Drawings] = {}  # its parts that are several drawings, by what its poses call them
         self._trunk, self._goes_by = Trunk.of_figure(self.skeleton), ()  # its body, which goes with the limbs it carries, and the values of that
         self._laid: dict[tuple, tuple] = {}  # along chains: the way that all of one lies on it, by what it was made for, and what lies there, as drawn
+        self._lands: dict[str, tuple] = {}  # of the loose chains that land on things: on what, how high the ground is, and how (`landing.Lands`)
         self._bends: dict[str, tuple] = {}  # the side an elbow or a knee goes to, where somebody has said it: whether, and which
         self._walks: list = []  # its walks as they were written (`acting.Walk`)
         self._sole, self._limbs = sole if sole is None or isinstance(sole, Sole) else Sole(*sole), None
@@ -168,6 +174,87 @@ class Rig(Sees):
             more = "".join(f"; the {what} are {_list(among)}" for what, among in (("marks", self._marks), ("named parts", self._drawn)) if among)
             raise KeyError(e.args[0] + more) from None
         raise KeyError(f"{name!r} is no joint, mark, chain or named part")
+
+    def lands(self, chain: str, *, on=None, ground: bool | float = True, rub: float = .8, limp: float | None = None, thick: float | None = None) -> "Rig":
+        """Has a loose chain land on what is under it and lie there: `hedda.lands("scarf")`, thrown up by a pose, falls over her head and stays until something pulls it off.
+
+        `on`: what it can lie on, by itself the figure's own body, head and arms: names of its parts, joints and chains, and any other object, `on=["head", "coat", cushion]`. It lies on what
+        faces up of it. What it lay before as it was drawn, a scarf before the chest, it isn't held by until it has been off it once. `ground`: how high the floor is; True: where the
+        figure's soles are as the film begins; False: none. `rub`: how much it takes to pull it along, 0 slides; `limp`: how far it hangs there by its whole weight, 1 as cloth
+        and rope, 0 as a tail that keeps its bend; `thick`: how far from its middle it lies on things, as wide as it is drawn unless given."""
+        names = self._sided(chain)
+        for name in names:
+            joints = self.skeleton.along(name)[1:]
+            if not all(j in self._loose for j in joints):
+                raise ValueError(f"lands: {name!r} hangs on no spring: Rig(..., loose={{{chain!r}: P.Spring(1.6, .25)}})")
+            how = self._loose[joints[0]][1]
+            if rub < 0 or limp is not None and not 0 <= limp <= 1:
+                raise ValueError(f"lands: rub is 0 or more and limp between 0 and 1, not {rub} and {limp}")
+            self._lands[name] = (None if on is None else tuple(on) if isinstance(on, (list, tuple)) else (on,)), ground, \
+                Lands(float(rub), min(1.0, 4 * how.weight) if limp is None else float(limp), thick)
+        self._before_edit(self)
+        self._unsettled = True
+        return self
+
+    def _lain_on(self, chain: str, on: tuple | None) -> list:
+        """The capsules of what a chain may lie on, in the scene as the film has them."""
+        from .contact import capsules
+
+        own, limbs = set(self.skeleton.along(chain)[1:]), self.skeleton.limbs()
+
+        def theirs(h) -> bool:
+            """Whether a path of the figure belongs to what the chain may lie on when nobody says: not itself, no hand, no leg, nothing else that hangs loose."""
+            how, holder = getattr(h, "_bent", None), h
+            if how is not None and how.by() is self:
+                names = {*(how.how[0] if isinstance(how.how[0], tuple) else self.skeleton.along(how.how[0])[1:] if how.how[0] in self.skeleton.chains else ())}
+            else:
+                while holder is not None and not isinstance(holder, Carried):
+                    holder = owner_of(holder)
+                if holder is None:
+                    return False
+                names = {holder._joint.name}
+            if on is None and names & self._loose.keys():
+                return False
+            return not names & own and (on is not None or not names <= limbs or how is not None and any(n.split()[-1] in ("shoulder", "elbow") for n in names))
+
+        def _above(m) -> list:
+            out = []
+            while (m := owner_of(m)) is not None:
+                out.append(m)
+            return out
+
+        mine, others = [], []
+        for what in ((self,) if on is None else on):
+            if isinstance(what, str):
+                what = self[what]
+            if isinstance(what, Joint):
+                paths = [m for held in what.rig.get_family() if isinstance(held, Carried) and held._joint is what for m in held.get_family()]
+            else:
+                paths = what.get_family()
+            (mine if what is self or self in _above(what) else others).extend(paths)
+        return capsules([h for h in mine if theirs(h)] + others)
+
+    def _floor(self, ground: bool | float):
+        """How high the ground is in the scene as the film begins; None for none."""
+        if ground is not True:
+            return None if ground is False else ground
+        try:
+            _, _, ankle = self.limbs.legs[0]
+        except (ValueError, IndexError):
+            return None  # it stands on nothing
+        low = self.skeleton.rest[ankle][1] - (self._sole or sole_of(self.limbs.leg)).ankle
+        try:
+            return as_it_begins(X.lift(self._stage().out(self.skeleton.rest[ankle][0], low)[1]))
+        except (DiagnosticError, ValueError, TypeError):
+            return None
+
+    def _thick(self, chain: str, n: int) -> list[float]:
+        """How far to either side of a chain what is drawn on it reaches, at the end of each of its bones."""
+        out = np.zeros(n)
+        for (name, _), (_, takes, *_) in self._laid.items():
+            if name == chain:
+                out = np.maximum(out, np.resize(takes.across, n))
+        return out.tolist()
 
     def mark(self, places: Mapping[str, Sequence[float]] | None = None, *, on, loose: Spring | None = None, **more) -> "Rig":
         """Gives the figure marks, places by which a drawing on it bends: `boy.mark({"front hem": (.2, .5), "back hem": (-.2, .5)},
@@ -483,10 +570,15 @@ class Rig(Sees):
         """The joints follow what has been said of the figure so far."""
         stage, s = self._stage(), self.skeleton
 
+        landing, hung = {j: name for name in self._lands for j in s.along(name)[1:]}, {}
+
         def loose(j, i, how):
             def turned(up, lies):
                 nodes = [t.node for t in self._swings[j]]
                 turn, writes = bone(nodes, i, s.bone(j), (up.x, up.y), up.turn, how, stage, lies, put=write)
+                if j in landing:
+                    hung.setdefault(landing[j], []).append((s.bone(j), up, lies, nodes))
+                    return turn
                 stepped = Stepped(writes)
                 for n in nodes:
                     n._stepped = stepped
@@ -511,6 +603,13 @@ class Rig(Sees):
 
         moves = self._moves()
         placed = s.placed(moves, keep=keep, loose={j: loose(j, *how) for j, how in self._loose.items()})
+        for name, bones in hung.items():
+            on, ground, lands = self._lands[name]
+            chain = Hung([b for b, *_ in bones], (bones[0][1].x, bones[0][1].y), bones[0][1].turn, [v for _, _, v, _ in bones], [v for *_, v in bones], self._thick(name, len(bones)))
+            stepped = Stepped(steps_of(chain, self._loose[s.along(name)[1]][1], stage, tuple(self.node.read_world(i) for i in (0, 1, 4, 5)),
+                                       functools.partial(self._lain_on, name, on), functools.partial(self._floor, ground), lands))
+            for t in (n for *_, nodes in bones for n in nodes):
+                t._stepped = stepped
         if self._goes_by:
             for t, v in zip(self._goes_by, self._trunk.taken(moves, out_by, placed)):
                 write(t.node, "value", v)

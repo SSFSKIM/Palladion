@@ -13,11 +13,16 @@ presses moves the one along the other. So it goes with a head that nods, and doe
 from __future__ import annotations
 
 import math
-from typing import NamedTuple, Sequence
+from typing import Callable, NamedTuple, Sequence
+
+import numpy as np
 
 from palladion import expr as X
+from palladion.core import Tracker
+from palladion.mobject.values import fold
 
-from .loose import Swung, swing
+from .contact import Lies, nearest
+from .loose import Stage, Swung, swing
 from .spring import Spring
 
 #: How many steps a second is cut into.
@@ -40,12 +45,15 @@ RESTS = 2e-5
 
 class On(NamedTuple):
     """Something to lie on, a capsule in the scene, at the frame before (`was`) and at this one (`now`): x, y, x, y of its two ends and how far it has turned. `r`: how thick it is
-    at them, with what lies on it. `steep`: `STEEP`, or -1 for what holds on all sides."""
+    at them. `steep`: `STEEP`, or -1 for what holds on all sides. `thick`: how far from it each bone lies, as thick as is what is drawn on it; less where it was drawn nearer. `seen`:
+    whether it is there now, of several drawings one."""
 
     was: tuple
     now: tuple
     r: tuple
+    thick: Sequence
     steep: float = STEEP
+    seen: object = True
 
 
 class Hangs(NamedTuple):
@@ -66,22 +74,12 @@ def begins(turns: Sequence, places: Sequence[tuple]) -> tuple:
     return *(v for t, p in zip(turns, places) for v in (t, 0.0, t, *p, 0.0, 0.0)), *(-1.0, 0.0, 0.0, 0.0) * len(turns), 0.0
 
 
-def nearest(a, b, c, d, m) -> tuple:
-    """Where two straight lines, a to b and c to d, are nearest one another: how far along each. Where they run beside each other, the middle of the first."""
-    ux, uy, vx, vy, rx, ry = b[0] - a[0], b[1] - a[1], d[0] - c[0], d[1] - c[1], a[0] - c[0], a[1] - c[1]
-    uu, vv, uv, ur, vr = ux * ux + uy * uy + 1e-18, vx * vx + vy * vy + 1e-18, ux * vx + uy * vy, ux * rx + uy * ry, vx * rx + vy * ry
-    even = 1e-3 * uu * vv
-    s = m.clip((uv * vr - ur * vv + .5 * even) / (uu * vv - uv * uv + even), 0.0, 1.0)
-    f = m.clip((uv * s + vr) / vv, 0.0, 1.0)
-    return m.clip((uv * f - ur) / uu, 0.0, 1.0), f
-
-
-def _deep(a, b, on: tuple, r, m) -> tuple:
-    """How deep a bone from a to b is in a capsule, the way out, and how far along the bone."""
+def _deep(a, b, on: tuple, r, thick, m) -> tuple:
+    """How deep a bone from a to b, so `thick`, is in a capsule, the way out, and how far along the bone."""
     s, f = nearest(a, b, on[:2], on[2:4], m)
     dx, dy = a[0] + s * (b[0] - a[0]) - on[0] - f * (on[2] - on[0]), a[1] + s * (b[1] - a[1]) - on[1] - f * (on[3] - on[1])
     d = m.sqrt(dx * dx + dy * dy + 1e-18)
-    return r[0] + f * (r[1] - r[0]) - d, dx / d, dy / d, s
+    return thick + r[0] + f * (r[1] - r[0]) - d, dx / d, dy / d, s
 
 
 def _far(a, b, m):
@@ -144,14 +142,14 @@ def step(bones: Sequence[tuple], how: Spring, hangs: Hangs, linear: tuple, tilt,
             was_on, a, b = m.maximum(code, 0.0) - bits * off, places[i], places[i + 1]
             most, best, now_off = 0.0, (0.0, 0.0, 1.0, .5), 0.0
             for j, on in enumerate(ons):
-                deep, nx, ny, s = _deep(a, b, there[j], on.r, m)
+                deep, nx, ny, s = _deep(a, b, there[j], on.r, on.thick[i], m)
                 up, held_by_it = ny >= on.steep, m.eq(was_on, j + 1.0)
                 was_off = m.eq(m.floor(off / 2 ** j) - 2 * m.floor(off / 2 ** (j + 1)), 1.0)
-                is_off = (deep <= 0) | was_off & up & ~fresh
-                meets.append(m.where(is_off, 1.0, 0.0))
-                now_off = now_off + meets[-1] * 2.0 ** j
+                is_off = (deep <= 0) | was_off & up & ~fresh if on.seen is True else (deep <= 0) | was_off & up & ~fresh & on.seen
+                now_off = now_off + m.where(is_off, 1.0, 0.0) * 2.0 ** j
+                meets.append(m.where(is_off if on.seen is True else is_off & on.seen, 1.0, 0.0))
                 # What held it goes on holding it while it touches; else what it is deepest in.
-                touches = is_off & up & (deep > m.where(held_by_it, -.02 * long[i], 0.0))
+                touches = (is_off if on.seen is True else is_off & on.seen) & up & (deep > m.where(held_by_it, -.02 * long[i], 0.0))
                 much = m.where(held_by_it, 1e6, deep)
                 better = touches & (much > most)
                 most, best = m.where(better, much, most), tuple(m.where(better, v, o) for v, o in zip((j + 1.0, nx, ny, s), best))
@@ -184,7 +182,7 @@ def step(bones: Sequence[tuple], how: Spring, hangs: Hangs, linear: tuple, tilt,
             for i in range(n):
                 which, tx, ty, hx, hy, along = hold[i]
                 for j, on in enumerate(ons):
-                    deep, nx, ny, s = _deep(p[i], p[i + 1], *body[j], m)
+                    deep, nx, ny, s = _deep(p[i], p[i + 1], *body[j], on.thick[i], m)
                     push = m.where((meet[i * len(ons) + j] > 0) & (ny >= on.steep), m.maximum(deep, 0.0), 0.0)
                     move(i, s, push * nx, push * ny)
                     press[i] = press[i] + m.where(m.eq(which, j + 1.0), push, 0.0)
@@ -242,3 +240,127 @@ def step(bones: Sequence[tuple], how: Spring, hangs: Hangs, linear: tuple, tilt,
     for i in range(n):
         still = still & (abs(after[SWUNG * i] - state[SWUNG * i]) < RESTS)
     return tuple(m.where(still, was, now) for was, now in zip(state, after))
+
+
+# -- in a film ------------------------------------------------------------------------------------------------------------
+class Lands(NamedTuple):
+    """How a chain lands, by the author: `rub`, `limp` (`step`), and how thick it lies on a limb, None as it is drawn."""
+
+    rub: float
+    limp: float
+    thick: float | None
+
+
+#: How much of the width of what is drawn on it lies over the edge of a limb: a scarf over a head is seen from its broad side, and half of it lies before the head.
+OVER = .5
+#: What was drawn no deeper in a limb than this share of the two's thickness lies on it as it was drawn.
+DRAWN = .5
+
+
+class Hung(NamedTuple):
+    """A loose chain of a figure as its expressions have it: each bone at rest, what it hangs from (`skeleton.Placed`), how far the pose has it, its three trackers (`loose.bone`), how thick what is
+    drawn on it is there, and how far it had turned as the film begins."""
+
+    bones: list
+    root: tuple
+    carrier: object
+    lies: list
+    nodes: list
+    thick: list
+
+
+def writes(chain: Hung, how: Spring, stage: Stage, linear: tuple, ons: Callable[[], list], floor: Callable[[], object], lands: Lands) -> Callable[[float], list]:
+    """The steps of a chain that lands, for a `Stepped`; `ons`, `floor`: the capsules it may lie on and how high the ground is, None for none, when the film is written."""
+    n = len(chain.bones)
+
+    def all_of(dt: float) -> list:
+        steps: list = []
+        pair = lambda t: (t.read("value", 0), t.read("value", 1))  # noqa: E731
+        size = X.sqrt(abs(linear[0] * linear[3] - linear[1] * linear[2]) + 1e-18)
+
+        def kept(first, second, becomes=None) -> tuple:
+            """What these two numbers were a frame ago; `becomes`: which of the state's numbers they are, else they are what goes by the figure."""
+            if becomes is None and all(isinstance(fold(v), float) for v in (first, second)):
+                return first, second
+            node = Tracker()
+            node.value = first, second
+            steps.append((node, becomes if becomes is not None else (first, second)))
+            return pair(node)
+
+        def was(values: Sequence) -> list:
+            values = [*values, *(0.0,) * (len(values) % 2)]
+            return [v for two in zip(values[::2], values[1::2]) for v in kept(*two)]
+
+        root = stage.out(*chain.root)
+        before = was([*root, chain.carrier, *chain.lies])
+        hangs = Hangs(tuple(zip(before[:2], root)), (before[2], chain.carrier), list(zip(before[3:], chain.lies)))
+        its = [v if lands.thick is None else lands.thick for v in chain.thick]
+        lying = [(c, [OVER * v * size for v in its]) for c in ons()]
+        if (y := floor()) is not None:
+            deep = 40.0 * sum(math.hypot(*b) for b in chain.bones)
+            lying.append((Lies((-1e3 * deep, y - deep), (1e3 * deep, y - deep), 0.0, deep, deep, True), [v * size for v in its]))
+        at_first = _at_first(chain, stage, linear)
+        on = [On((*was([*c.a, *c.b]), was([c.turn])[0]), (*c.a, *c.b, c.turn), (c.ra, c.rb), _as_drawn(at_first, c, thick), seen=c.seen) for c, thick in lying]
+        state, back = [], []
+        for i, (at, went, swung) in enumerate(chain.nodes):
+            last = Tracker()
+            last.value = swung.base("value")[0], 0.0
+            k = SWUNG * i
+            steps += [(swung, (k, k + 1)), (last, (k + 2, None)), (at, (k + 3, k + 4)), (went, (k + 5, k + 6))]
+            state += [*pair(swung), last.read("value", 0), *pair(at), *pair(went)]
+        for i in range(n):
+            k = SWUNG * n + LIES * i
+            for a, first in ((0, -1.0), (2, 0.0)):
+                node = Tracker()
+                node.value = first, 0.0
+                steps.append((node, (k + a, k + a + 1)))
+                back += pair(node)
+        node = Tracker()
+        node.value = 0.0, 0.0
+        steps.append((node, ((SWUNG + LIES) * n, None)))
+        after: list = []
+
+        def now(s, of) -> tuple:
+            if not after:
+                after.append(step(chain.bones, how, hangs, linear, stage.tilt, on, (*state, *back, node.read("value", 0)), dt, s.elapsed, rub=lands.rub, limp=lands.limp))
+            return tuple(0.0 if v is None else after[0][v] if isinstance(v, int) else v for v in of)
+
+        return [(t, lambda s, of=of: now(s, of)) for t, of in steps]
+
+    return all_of
+
+
+def _at_first(chain: Hung, stage: Stage, linear: tuple) -> list | None:
+    """Where the chain's joints are in the scene as the film begins; None where that isn't known when it is written."""
+    from .reads import as_it_begins
+
+    try:
+        x, y = (as_it_begins(v) for v in stage.out(*chain.root))
+        a, b, c, d = (as_it_begins(v) for v in linear)
+        out = [(x, y)]
+        for (bx, by), (_, _, swung) in zip(chain.bones, chain.nodes):
+            t = as_it_begins(X.lift(swung.base("value")[0]))
+            p, q = math.cos(t) * bx - math.sin(t) * by, math.sin(t) * bx + math.cos(t) * by
+            x, y = x + a * p + c * q, y + b * p + d * q
+            out.append((x, y))
+        return out
+    except Exception:  # what it goes by has no number yet
+        return None
+
+
+def _as_drawn(joints: list | None, c: Lies, thick: Sequence) -> list:
+    """How far from a capsule each bone lies: as it was drawn where that was a little nearer, or it would start up as the film begins."""
+    from .reads import as_it_begins
+
+    if joints is None:
+        return list(thick)
+    try:
+        on, r = [as_it_begins(X.lift(v)) for v in (*c.a, *c.b)], [as_it_begins(X.lift(v)) for v in (c.ra, c.rb)]
+        wide = [as_it_begins(X.lift(v)) for v in thick]
+    except Exception:
+        return list(thick)
+    out = []
+    for a, b, t, own in zip(joints, joints[1:], wide, thick):
+        deep, _, up, _ = _deep(a, b, on, r, t, np)
+        out.append(own - deep * (1 + 1e-9) - 1e-9 if 0 < deep < DRAWN * (t + max(r)) and up >= STEEP else own)
+    return out
