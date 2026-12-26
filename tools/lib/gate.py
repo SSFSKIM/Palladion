@@ -89,6 +89,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import areas
 import gate_blobs
 import gate_announce
 import host_hold
@@ -1262,12 +1263,14 @@ def node_env(cfg: Config, host: str, machine: str) -> dict[str, str]:
     return env
 
 
-def part_env(shard: tuple[int, int] | None, of: str = "", all_tests: bool = False) -> dict[str, str]:
+def part_env(shard: tuple[int, int] | None, of: str = "", all_tests: bool = False, changed: str | None = None) -> dict[str, str]:
     """What says which part of its job a node runs: the K-th of N slices of its suites (tools/lib/shard.py; a
-    sharded lane's node, or a half of take_shares), as its host the role whose job it is, and whether tests
-    that nothing changed for since they passed there run too (tools/lib/unchanged.py)."""
+    sharded lane's node, or a half of take_shares), as its host the role whose job it is, whether tests that
+    nothing changed for since they passed there run too (tools/lib/unchanged.py), and the areas that the change
+    under test touches, where that could be told (tools/lib/areas.py)."""
     return {**({"PALLADION_GATE_SHARD": str(shard[0]), "PALLADION_GATE_SHARDS": str(shard[1])} if shard else {}),
-            **({"PALLADION_GATE_HOST": of} if of else {}), **({"PALLADION_ALL_TESTS": "1"} if all_tests else {})}
+            **({"PALLADION_GATE_HOST": of} if of else {}), **({"PALLADION_ALL_TESTS": "1"} if all_tests else {}),
+            **({areas.VAR: changed} if changed is not None else {})}
 
 
 # ------------------------------------------------------------------ build trees across a power loss
@@ -1491,7 +1494,7 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
     env = dict(os.environ)
     env.pop(on.LIVE_ENV, None)  # a job's own tools/on is not the run's sync
     for k in ("PALLADION_CTEST_LABEL_EXCLUDE", "PALLADION_BUILD_LOAD", "PYTEST_XDIST_AUTO_NUM_WORKERS",
-              "PALLADION_GATE_SHARD", "PALLADION_GATE_SHARDS", "PALLADION_ALL_TESTS"):
+              "PALLADION_GATE_SHARD", "PALLADION_GATE_SHARDS", "PALLADION_ALL_TESTS", areas.VAR):
         env.pop(k, None)  # only the node's machine, role and lane set these
     env.update(extra or {})
     rt = runtime_dir(run_id)
@@ -2140,7 +2143,7 @@ def cmd_exec(a) -> int:
             else:
                 status, reason = execute_here(ROOT, a.job, a.host, entries, d, log, a.run_id,
                                               {**node_env(cfg, a.of or a.host, machine),
-                                               **part_env(shards_lib.parse(a.shard) if a.shard else None, a.of, a.all_tests)},
+                                               **part_env(shards_lib.parse(a.shard) if a.shard else None, a.of, a.all_tests, a.changed)},
                                               detached_paths(d, a.token)[0].with_suffix(".job") if a.detached
                                               else None, d / inputs_name(a.epoch) if a.detached else None)
                 if a.expect_commit and synced_commit() != a.expect_commit:
@@ -2443,9 +2446,11 @@ class Machine:
     """Where nodes run: this machine, or a [machine.*] reached over ssh."""
 
     def __init__(self, name: str, ssh: str | None, spec: dict | None = None, commit: str | None = None,
-                 run_id: str = "", epoch: int = 1, landing: bool = False, all_tests: bool = False):
+                 run_id: str = "", epoch: int = 1, landing: bool = False, all_tests: bool = False,
+                 changed: str | None = None):
         self.name = name  # a [machine.*] name, or "local"
         self.all_tests = all_tests  # no test left out for having passed there unchanged
+        self.changed = changed  # the areas the change under test touches; None: can't be told
         self.run_id = run_id
         self.epoch = epoch  # this driver's attempt at the run (1, then one more per resume): run_state
         self.starts = 0  # its node starts on the machine so far
@@ -2746,6 +2751,8 @@ class Machine:
             cmd += ["--of", node.of]
         if self.all_tests:
             cmd += ["--all-tests"]
+        if self.changed is not None:
+            cmd += [f"--changed={self.changed}"]
         # run from the home, not the checkout: a node refuses to start beside processes working there
         launched = time.time()
         r = self.contact([*on_, "--no-sync", f'cd && exec "$OLDPWD"/tools/gate exec {shlex.join(cmd)} --detach'],
@@ -3602,6 +3609,7 @@ def cmd_run(a) -> int:
                             f"{' or, named with --machine, '.join(named_ok)}, where its performance record is kept")
 
     head, dirty = head_and_dirty(ROOT)
+    touched = None if (told := areas.changed(ROOT)) is None else " ".join(told)  # what every job is told (ci/areas.toml)
     if a.post:
         if a.names != ["premerge"] or a.host or a.as_ or a.skip_consumers or a.no_remote or a.lane \
                 or bool(a.run_dir) != a.resume:
@@ -3766,7 +3774,7 @@ def cmd_run(a) -> int:
             first = a.post or a.landing
             machines[name] = Machine("local", None, run_id=run_id, landing=first) if name == "local" else \
                 Machine(name, cfg.machines[name]["ssh"], cfg.machines[name], sync_commit, run_id, epoch, first,
-                        a.all_tests)
+                        a.all_tests, touched)
             if name == "local":
                 machines[name].before = before_here
         return machines[name]
@@ -3913,7 +3921,7 @@ def cmd_run(a) -> int:
                         sys.stdout.write(s)
                 try:
                     status, reason = m.run_node(ROOT, run_dir, run_id, n, d, log, spec_of(n, mkey),
-                                                {**node_env(cfg, n.of or n.host, m.name), **part_env(n.shard, n.of, a.all_tests)})
+                                                {**node_env(cfg, n.of or n.host, m.name), **part_env(n.shard, n.of, a.all_tests, touched)})
                 except Lost as e:
                     m.mark_lost(str(e))
                     status, reason = "lost", str(e)
@@ -4201,7 +4209,7 @@ def cmd_run(a) -> int:
         print("gate: the worktree changed while the run went; nodes run on this machine may have seen the change "
               "(those on other machines ran the commit)", flush=True)
     unrun = {n.key: x for n in nodes.values() if n.status == "pass" and (x := tests_left_out(run_dir, n))}
-    summary = {"run_id": run_id, "commit": head, "dirty": dirty, "changed_during_run": changed,
+    summary = {"run_id": run_id, "commit": head, "dirty": dirty, "changed_during_run": changed, "areas": touched,
                "requested": a.names, "hosts": hosts, "as": here,
                "picks": picks, "lost": lost, "gate_errors": crashed, "ended": ended, "kept": kept,
                "left_out": [{"job": e.name, "entry": e.source, "hosts": e.hosts} for e in dropped],
@@ -4226,9 +4234,13 @@ def cmd_run(a) -> int:
         print(f"gate:   {n.status.upper()} {n.job}@{n.host}: {n.reason}; "
               f"log {node_dir(run_dir, n.host, n.job) / 'log.txt'}")
     for (job, host), ts in unrun.items():
-        print(f"gate: {job}@{host} left out {len(ts)} tests that passed on that machine at "
-              f"{', '.join(sorted({t['passed_at'][:12] for t in ts}))} and that nothing has changed for since "
-              "(summary.json tests_left_out; --all-tests runs them)", flush=True)
+        for why in sorted({t["why"] for t in ts if "why" in t}):
+            print(f"gate: {job}@{host} left out {sum(t.get('why') == why for t in ts)} tests: {why} "
+                  "(summary.json tests_left_out; ci/areas.toml; --all-tests runs them)", flush=True)
+        if there := [t for t in ts if "passed_at" in t]:
+            print(f"gate: {job}@{host} left out {len(there)} tests that passed on that machine at "
+                  f"{', '.join(sorted({t['passed_at'][:12] for t in there}))} and that nothing has changed for since "
+                  "(summary.json tests_left_out; --all-tests runs them)", flush=True)
     if not nodes:
         print("gate: nothing to run for these jobs on these hosts", flush=True)
     if dropped:  # the last line: what was asked for and never ran
@@ -4256,7 +4268,8 @@ EXIT_LOST = 75  # EX_TEMPFAIL: no job failed, a machine stopped answering; the r
 
 
 def tests_left_out(run_dir: Path, n: Node) -> list[dict]:
-    """The tests a node's job left out for having passed on its machine unchanged (tools/lib/unchanged.py)."""
+    """The tests a node's job left out: they passed on its machine unchanged (tools/lib/unchanged.py), or go with an
+    area that the change doesn't touch (tools/lib/areas.py)."""
     with contextlib.suppress(OSError, ValueError):
         return json.loads((node_dir(run_dir, n.host, n.job) / "artifacts/left-out.json").read_text())
     return []
@@ -4283,7 +4296,7 @@ def context_state(mine: list[Node], lost: dict[str, str], unrun: int = 0) -> tup
         desc = (f"{len(mine)} job(s) passed" + (f" on {', '.join(where)}" if where else "")) if mine else \
             "no premerge jobs on this host"
         if unrun:
-            desc += f"; {unrun} tests left out, unchanged since they passed there"
+            desc += f"; {unrun} tests left out, as nothing they read changed"
     return state, (desc + (f"; artifacts of {', '.join(unfetched)} not fetched" if unfetched else ""))[:140]
 
 
@@ -4969,6 +4982,7 @@ def main(argv=None) -> int:
     p.add_argument("--shard", default="")  # K/N: this part of its suites (take_shares)
     p.add_argument("--of", default="")  # the role whose entries it runs, when not --host's
     p.add_argument("--all-tests", action="store_true")
+    p.add_argument("--changed")  # the areas the change under test touches (tools/lib/areas.py)
     p.add_argument("--detach", action="store_true")  # start it detached, and return (detach_node)
     p.add_argument("--detached", action="store_true")  # the detached node itself (exit_detached)
     p.set_defaults(fn=cmd_exec)

@@ -1,0 +1,27 @@
+# What a change touches, for the parts of the gate that go by it (tools/lib/areas.py). The driver of a run compares its head
+# with where it left origin/main and tells every job the areas with a path in that difference ($PALLADION_GATE_CHANGED).
+# Where that can't be told (GitHub's runners, main itself, ctest by hand) every part runs, and `--all-tests` runs every
+# test. So GitHub's Linux check runs all of the tests below on every landing, in both builds.
+
+# An area's paths: a file, or everything under a name that ends in a slash.
+[area]
+exact-renderer = ["tests/reference/scene/", "tests/reference/paint/", "tests/reference/standard/", "tests/reference/CMakeLists.txt", "deps.lock"]
+exact-renderer-reads = ["cpp/ir/", "cpp/eval/", "shaders/package/palladion/shader.slang", "python/palladion/"]
+# What cpp/scene/tools/m4/scene_values.sh compares: with one of these changed it takes the whole length of its workloads.
+frame-values = ["cpp/scene/", "cpp/eval/", "cpp/ir/schema/"]
+
+# By test preset: a ctest label, and the areas of which one must have changed for its tests to run.
+# `exact` is the exact renderer against itself, on pictures and scenes built in its sources: nothing else can change its
+# verdict but the package format and the evaluator, and what a landing breaks there `exact-reads` finds in seconds: the
+# schema against what the renderer knows of, and packages of the SDK through its command. Both are C9's division.
+[tests.release]
+exact = ["exact-renderer"]
+exact-reads = ["exact-renderer", "exact-renderer-reads"]
+[tests.sanitize]
+exact = ["exact-renderer"]
+exact-reads = ["exact-renderer"]
+
+# Labels a role never runs. GitHub's Mac has three cores: the exact renderer's tests took most of its lanes, and draw
+# there what they draw on the mini.
+[never]
+mac-hosted = ["exact", "exact-reads"]
