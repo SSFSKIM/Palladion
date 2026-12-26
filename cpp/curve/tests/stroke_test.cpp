@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "geometry.h"
@@ -1078,6 +1080,46 @@ TEST(StrokeOutline, ACurveThatTurnsAllButRoundKeepsItsEnd) {
   }
 }
 
+// A path to stroke, and how.
+struct AnyStroke {
+  Path path;
+  uint32_t closed;
+  float closing;
+  StrokeStyle style;
+  float tolerance;
+};
+template <class Next>
+AnyStroke any_stroke(Next&& next) {
+  // On a small grid points meet, lines reverse and curves stop; off it nothing does.
+  const float scale = std::ldexp(1.f, int(next(6)) * 3 - 7);
+  const uint32_t cells = next(2) ? 9 : 1u << 20;
+  const float unit = scale * 16 / float(cells);
+  const auto any = [&] { return Point{(float(next(cells)) - float(cells / 2)) * unit, (float(next(cells)) - float(cells / 2)) * unit}; };
+  Path p;
+  uint32_t closed = next(16);
+  for (uint32_t s = 0, subpaths = 1 + next(4) / 2; s < subpaths; ++s) {
+    Point at = any(), handle{};
+    const Point first = at;
+    p.move_to(at);
+    for (uint32_t v = 0, n = next(6); v < n; ++v) {
+      Point c1 = any(), c2 = any(), to = v + 1 == n && next(2) ? first : any();
+      if (next(2)) c1 = {2 * at.x - handle.x, 2 * at.y - handle.y};  // smooth, once there is a handle
+      if (next(8) == 0) c2 = to;
+      if (next(8) == 0) c1 = at;
+      switch (next(4)) {
+        case 0: p.line_to(to), handle = at; break;
+        case 1: p.quad_to(c1, to), handle = c1; break;
+        default: p.cubic_to(c1, c2, to), handle = c2; break;
+      }
+      at = to;
+    }
+    if (next(3) == 0) p.close();
+  }
+  const StrokeStyle st{next(40) ? scale * std::ldexp(1 + float(next(8)) / 8, int(next(9)) - 5) : 0, Cap(next(3)), Join(next(3)), float(next(12)) / 2};
+  const float tolerance = std::ldexp(scale, -int(next(8)) - 1), closing = next(2) ? unit : unit / 256;
+  return {std::move(p), closed, closing, st, tolerance};
+}
+
 // The bits of the outlines: what draws one outline on two machines or keeps one across versions
 // compares them so. (Last changed when the disc around a cusp became the stroke's.)
 class StrokeBits : public testing::TestWithParam<bool> {};
@@ -1092,33 +1134,7 @@ TEST_P(StrokeBits, OfACorpusStay) {
   const auto take = [&](uint32_t w) { digest = (digest ^ w) * 0x100000001b3u; };
   size_t outlines = 0, vertices = 0;
   for (int k = 0; k < 40000; ++k) {
-    // On a small grid points meet, lines reverse and curves stop; off it nothing does.
-    const float scale = std::ldexp(1.f, int(next(6)) * 3 - 7);
-    const uint32_t cells = next(2) ? 9 : 1u << 20;
-    const float unit = scale * 16 / float(cells);
-    const auto any = [&] { return Point{(float(next(cells)) - float(cells / 2)) * unit, (float(next(cells)) - float(cells / 2)) * unit}; };
-    Path p;
-    uint32_t closed = next(16);
-    for (uint32_t s = 0, subpaths = 1 + next(4) / 2; s < subpaths; ++s) {
-      Point at = any(), handle{};
-      const Point first = at;
-      p.move_to(at);
-      for (uint32_t v = 0, n = next(6); v < n; ++v) {
-        Point c1 = any(), c2 = any(), to = v + 1 == n && next(2) ? first : any();
-        if (next(2)) c1 = {2 * at.x - handle.x, 2 * at.y - handle.y};  // smooth, once there is a handle
-        if (next(8) == 0) c2 = to;
-        if (next(8) == 0) c1 = at;
-        switch (next(4)) {
-          case 0: p.line_to(to), handle = at; break;
-          case 1: p.quad_to(c1, to), handle = c1; break;
-          default: p.cubic_to(c1, c2, to), handle = c2; break;
-        }
-        at = to;
-      }
-      if (next(3) == 0) p.close();
-    }
-    const StrokeStyle st{next(40) ? scale * std::ldexp(1 + float(next(8)) / 8, int(next(9)) - 5) : 0, Cap(next(3)), Join(next(3)), float(next(12)) / 2};
-    const float tolerance = std::ldexp(scale, -int(next(8)) - 1), closing = next(2) ? unit : unit / 256;
+    const auto [p, closed, closing, st, tolerance] = any_stroke(next);
     const Path out = stroke_outline(p, {&closed, 1}, closing, st, tolerance, curves);
     for (Verb v : out.verbs()) take(uint32_t(v));
     for (Point q : out.points()) take(std::bit_cast<uint32_t>(q.x)), take(std::bit_cast<uint32_t>(q.y));
@@ -1127,4 +1143,44 @@ TEST_P(StrokeBits, OfACorpusStay) {
   EXPECT_EQ(outlines, 35231u);
   EXPECT_EQ(vertices, curves ? 10690195u : 11209589u);
   EXPECT_EQ(digest, curves ? 14856722079820165103u : 2873635578783302169u);
+}
+
+TEST(StrokeSides, EachLiesBesideItsCubic) {
+  uint32_t state = 11;
+  const auto next = [&](uint32_t n) {
+    state = state * 1664525u + 1013904223u;
+    return uint32_t(uint64_t(state) * n >> 32);
+  };
+  Stroker stroker;
+  size_t sides = 0, wrong = 0;
+  for (int k = 0; k < 40000; ++k) {
+    const auto [path, closed, closing, style, tolerance] = any_stroke(next);
+    std::vector<uint8_t> verbs;
+    std::vector<std::array<float, 2>> points;
+    for (Verb v : path.verbs()) verbs.push_back(uint8_t(v));
+    for (Point q : path.points()) points.push_back({q.x, q.y});
+    const Contours& made = stroker.sides(verbs, points, {1, 0, 0, 1}, {&closed, 1}, closing, style, tolerance);
+    EXPECT_TRUE(made.sides.empty() || made.half == .5f * style.width);
+    size_t contour = 0, before = 0;
+    for (const Contours::Side& s : made.sides) {
+      while (made.ends.at(contour) <= s.end) ++contour;
+      const uint32_t first = contour ? made.ends[contour - 1] : 0;
+      ASSERT_TRUE(s.end > before && s.end > first && s.curve < made.curves.size()) << k;  // one after another, from a point of the contour
+      before = s.end;
+      const auto& c = made.curves[s.curve];
+      ASSERT_TRUE(c.chords > 1 && c.chords < 4096 && !made.controls[s.end] && !made.controls[s.end - 1]) << k;
+      const Point p[4] = {c.p[s.back ? 3 : 0], c.p[s.back ? 2 : 1], c.p[s.back ? 1 : 2], c.p[s.back ? 0 : 3]};
+      for (const auto& [at, a, b] : {std::tuple{s.end - 1, p[0], p[1]}, {s.end, p[2], p[3]}}) {
+        const Point on = at == s.end ? p[3] : p[0];
+        const double x = double(b.x) - a.x, y = double(b.y) - a.y, l = std::hypot(x, y), h = made.half;
+        const Point q = made.points[at];
+        // Two that go on from one another within a quarter of the tolerance, across, have one end.
+        wrong += !(std::hypot(on.x - y / l * h - q.x, on.y + x / l * h - q.y) <= .36 * tolerance + 1e-6 * (h + std::fabs(on.x) + std::fabs(on.y)));
+      }
+      ++sides;
+    }
+  }
+  EXPECT_EQ(wrong, 0u);
+  EXPECT_GT(sides, 10000u);
+  std::printf("%zu sides\n", sides);
 }

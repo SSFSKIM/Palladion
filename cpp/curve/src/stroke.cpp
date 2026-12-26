@@ -42,6 +42,16 @@ struct Vertex {
   // on its left and its right (Fitter).
   bool bent = false;
   Point control[2] = {};
+  // Or on one of Contours::curves, this less one.
+  uint32_t curve = 0;
+  // Or on as many cubics, one going on from another without a join: their ends are Scratch::joints from `first` on, the last
+  // of them this vertex.
+  uint32_t run = 0, first = 0;
+};
+// Between two cubics of a run: where, half the width along the normal on the left, and as Vertex::curve what leads here.
+struct Joint {
+  Point at, off;
+  uint32_t curve;
 };
 // A vertex of a line whose width varies: half the width there, and how fast that grows with the
 // distance, arriving and leaving.
@@ -132,6 +142,13 @@ class CurveFlattener {
     if (!halve(on, n, 0, 1, 0, at)) return false;
     at.pop_back();
     return true;
+  }
+  // Whether the curve stops on its way: at a cusp, or where it goes back along a line.
+  static bool stops(const Point* cp, int n) {
+    V2 q[4];
+    for (int k = 0; k < n; ++k) q[k] = v2(cp[k]);
+    double at[3];
+    return !(n == 4 && never_stops(q)) && cusps(q, n, at);
   }
   static Sample sample(const V2* q, int n, double t) {
     const double u = 1 - t;
@@ -764,9 +781,9 @@ class Outline {
 
  public:
   // `curved`: 0, or how far a quadratic of an arc may miss it.
-  Outline(const StrokeStyle& s, double tolerance, double curved, Contours& out)
+  Outline(const StrokeStyle& s, double tolerance, double curved, const std::vector<Joint>& joints, Contours& out)
       : r_(s.width * 0.5), tol_(tolerance), curved_(curved), join_(s.join), cap_(s.cap),
-        limit2_(s.miter_limit < 1 ? 1.0 : double(s.miter_limit) * double(s.miter_limit)), out_(out) {}
+        limit2_(s.miter_limit < 1 ? 1.0 : double(s.miter_limit) * double(s.miter_limit)), joints_(joints), out_(out) {}
 
   void subpath(PolyOf<X>& poly) {
     std::vector<X>& v = poly.v;
@@ -786,7 +803,7 @@ class Outline {
       if (poly.closed && cap_ != Cap::Round) return;  // Cairo: a closed point is a dot or nothing
       return dot_(v[0].p, cap_);
     }
-    if (!kWide && poly.closed && v.size() == 2 && !v[0].bent && !v[1].bent && turns_back(v[0].in, v[0].out) && turns_back(v[1].in, v[1].out))
+    if (!kWide && poly.closed && v.size() == 2 && !v[0].bent && !v[1].bent && !v[0].curve && !v[1].curve && !v[0].run && !v[1].run && turns_back(v[0].in, v[0].out) && turns_back(v[1].in, v[1].out))
       return there_and_back(poly);
     side(Walk<false>(poly));
     if (poly.closed) flush();
@@ -816,7 +833,8 @@ class Outline {
         const size_t k = closed ? (i ? n - i : 0) : n - 1 - i, after = k + 1 < n ? k + 1 : 0;
         const Vertex& a = v[k];
         const Vertex& step = v[after];  // from there to `a`, backwards
-        return {a.p, a.out * -1.0, a.in * -1.0, a.smooth, a.cusp, step.bent && (closed || after), {step.control[1], {}}};
+        const bool has = closed || after;
+        return {a.p, a.out * -1.0, a.in * -1.0, a.smooth, a.cusp, step.bent && has, {step.control[1], {}}, has ? step.curve : 0, has ? step.run : 0, step.first};
       }
     }
     const X* v;
@@ -881,7 +899,7 @@ class Outline {
   // range) is refused, never written.
   void flush() {
     std::vector<Point>& points = out_.points;
-    if (points.size() - first_ < 3) {
+    if (points.size() - first_ < 3 && (out_.sides.empty() || out_.sides.back().end < first_)) {
       points.resize(first_);
       out_.controls.resize(first_);
       return;
@@ -922,16 +940,16 @@ class Outline {
       const X first = a;
       for (size_t k = 1; k < n; ++k) {
         const X b = walk[k];
-        step(a, b, true);
+        step(a, b, true, Back);
         if (!same_dir(b.in, b.out)) vertex(a, b, k + 1 < n ? walk[k + 1] : first, Back);
         a = b;
       }
-      step(a, first, false);
+      step(a, first, false, Back);
     } else {
       emit(foot(a, a.out));
       for (size_t k = 1; k < n; ++k) {
         const X b = walk[k];
-        step(a, b, true);
+        step(a, b, true, Back);
         if (k + 1 < n && !same_dir(b.in, b.out)) vertex(a, b, walk[k + 1], Back);
         a = b;
       }
@@ -956,8 +974,14 @@ class Outline {
   // clockwise (y up); then the walk a, X, b, a, X, b winds it as the rest. The test is on the
   // triangle itself, not the tangents, so a crossing that rounding puts near the feet is judged
   // by the geometry actually emitted.
-  void step(const X& from, const X& to, bool to_end) {
+  void step(const X& from, const X& to, bool to_end, bool back) {
     const V2 a = foot(from, from.out), b = foot(to, to.in);
+    if (to.run) return along(joints_.data() + to.first, to.run, b, back);
+    if (to.curve) {
+      emit(b);  // also where the side began: a side ends in the point after the one it starts from
+      out_.sides.push_back({uint32_t(out_.points.size() - 1), to.curve - 1, back});
+      return;
+    }
     V2 x;
     if (to.bent) emit(v2(to.control[0]), true);
     else if (crossing(from.p, a, to.p, b, x) && cross(a - x, b - x) > 0) {
@@ -967,6 +991,17 @@ class Outline {
       emit(x);
     }
     if (to_end) emit(b);  // a closed side's last step ends where the side began
+  }
+  // The left side along a run of cubics, to b, as a line or a side for each.
+  void along(const Joint* j, uint32_t n, V2 b, bool back) {
+    const size_t at = out_.points.size();
+    out_.points.resize(at + n), out_.controls.resize(at + n);
+    Point* p = out_.points.data() + at;
+    if (back) for (uint32_t k = 0; k + 1 < n; ++k) p[k] = {j[n - 2 - k].at.x - j[n - 2 - k].off.x, j[n - 2 - k].at.y - j[n - 2 - k].off.y};
+    else for (uint32_t k = 0; k + 1 < n; ++k) p[k] = {j[k].at.x + j[k].off.x, j[k].at.y + j[k].off.y};
+    p[n - 1] = {float(b.x), float(b.y)};
+    for (uint32_t k = 0; k < n; ++k)
+      if (const uint32_t c = j[back ? n - 1 - k : k].curve) out_.sides.push_back({uint32_t(at + k), c - 1, back});
   }
   // Whether segments p-a and q-b cross at a point x inside both.
   static bool crossing(V2 p, V2 a, V2 q, V2 b, V2& x) {
@@ -1125,9 +1160,135 @@ class Outline {
   Join join_;
   Cap cap_;
   double limit2_;
+  const std::vector<Joint>& joints_;
   Contours& out_;
   size_t first_ = 0;  // point of the contour being made
 };
+
+// What an outline is made of beside lines.
+enum class With { Lines, Quads, Sides };
+
+constexpr uint32_t kMostChords = 4000;  // of a side, for coverage2d_bin.slang's records
+
+// The pieces of a curve whose sides can be cut in equal steps of the parameter (Contours::curves).
+//
+// In n steps the middle of a chord lies off the centre line by .75 D / n^2 at most, D the largest second difference of the
+// control points. Where all legs go along the way from end to end, the least of them h far, the tangent turns by at most
+// 2 D / (h n) within a step, which takes half the width r off its arc by r D^2 / (2 h^2 n^2) at most. The two together are
+// no more than the tolerance; the inner ends lie off the side by two thirds of that, so that its area is right.
+class Sides {
+ public:
+  Sides(double r, double tol) : r_(r), tol_(tol) {}
+  struct Piece {
+    Point p[4];
+    uint32_t chords;  // 1: a line; 0: cut it as CurveFlattener does
+  };
+  // The cubic's pieces, in order, to `to`.
+  void cut(const Point* q, std::vector<Piece>& to, int depth = 0) const {
+    const V2 h[3] = {v2(q[1]) - v2(q[0]), v2(q[2]) - v2(q[1]), v2(q[3]) - v2(q[2])}, way = v2(q[3]) - v2(q[0]);
+    const double l = std::sqrt(dot(way, way)), least = std::min({dot(h[0], way), dot(h[1], way), dot(h[2], way)}) / l;
+    Piece out{{q[0], q[1], q[2], q[3]}, 0};
+    int most = 6;
+    if (least > 0x1p-12 * tol_) {  // false where l is 0
+      const V2 a = h[1] - h[0], b = h[2] - h[1];
+      const double d = std::sqrt(std::max(dot(a, a), dot(b, b))), turn = d / least;
+      if (turn <= 2) {
+        const double steps = std::ceil(std::sqrt((.75 * d + .5 * r_ * turn * turn) / tol_));
+        const bool tight = r_ * turn > 1.35 * least;  // it may turn within .9 of its radius
+        if (steps <= 1) out.chords = 1;
+        else if (!tight && steps < kMostChords) out.chords = uint32_t(steps);
+        else if (tight) most = 3;
+      }
+    }
+    if (out.chords || depth >= most) return to.push_back(out);
+    const auto mid = [](Point u, Point v) { return Point{.5f * u.x + .5f * v.x, .5f * u.y + .5f * v.y}; };
+    const Point a = mid(q[0], q[1]), b = mid(q[1], q[2]), c = mid(q[2], q[3]), ab = mid(a, b), bc = mid(b, c), m = mid(ab, bc);
+    const Point left[4] = {q[0], a, ab, m}, right[4] = {m, bc, c, q[3]};
+    cut(left, to, depth + 1);
+    cut(right, to, depth + 1);
+  }
+
+ private:
+  double r_, tol_;
+};
+
+// The same of cubics one after another, eight at once and in binary32, for those that are cut as they are: how many chords
+// each takes (0: Sides::cut is to say), its tangent where it ends, and whether it goes on from the one before without a join.
+// A plotted curve is nearly all of these.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpsabi"  // every function that takes lanes is inlined
+class Cubics {
+ public:
+  // Of n cubics, the first of them from from[0] over from[1] and from[2] to from[3], and the next from there.
+  void take(const Point* from, size_t n, float r, float tol) {
+    const size_t all = (n + 7) / 8;
+    if (lanes_.size() < all) lanes_.resize(all);
+    run()(from, n, r, tol, lanes_.data());
+  }
+  uint32_t chords(size_t i) const { return uint32_t(lanes_[i / 8].chords[i % 8]); }
+  bool joined(size_t i) const { return lanes_[i / 8].joined[i % 8]; }  // i > 0
+  Point end(size_t i) const { return {lanes_[i / 8].end[0][i % 8], lanes_[i / 8].end[1][i % 8]}; }
+
+ private:
+  typedef float F __attribute__((vector_size(32)));
+  typedef int32_t I __attribute__((vector_size(32)));
+  struct alignas(32) Lanes {
+    float end[2][8];
+    int32_t chords[8], joined[8];
+  };
+  using Run = void (*)(const Point*, size_t, float, float, Lanes*);
+  __attribute__((always_inline)) static inline void lanes(const Point* from, size_t n, float r, float tol, Lanes* to) {
+    const auto min = [](F a, F b) __attribute__((always_inline)) { return b < a ? b : a; };
+    const auto root = [](F a) __attribute__((always_inline)) { return __builtin_elementwise_sqrt(a); };
+    float before[2] = {0, 0};
+    for (size_t at = 0; at < n; at += 8, ++to) {
+      alignas(32) Point q[4][8];
+      for (size_t i = 0; i < 8; ++i) std::memcpy(static_cast<void*>(q[0] + i), from + 3 * std::min(at + i, n - 1), 8);
+      for (size_t k = 1; k < 4; ++k)
+        for (size_t i = 0; i < 8; ++i) std::memcpy(static_cast<void*>(q[k] + i), from + 3 * std::min(at + i, n - 1) + k, 8);
+      F x[4], y[4];
+      for (size_t k = 0; k < 4; ++k) {
+        F a, b;
+        std::memcpy(&a, q[k], sizeof a), std::memcpy(&b, q[k] + 4, sizeof b);
+        x[k] = __builtin_shufflevector(a, b, 0, 2, 4, 6, 8, 10, 12, 14), y[k] = __builtin_shufflevector(a, b, 1, 3, 5, 7, 9, 11, 13, 15);
+      }
+      F hx[3], hy[3];
+      for (size_t k = 0; k < 3; ++k) hx[k] = x[k + 1] - x[k], hy[k] = y[k + 1] - y[k];
+      const F wx = x[3] - x[0], wy = y[3] - y[0], ll = wx * wx + wy * wy, l = root(ll);
+      const F g = min(min(hx[0] * wx + hy[0] * wy, hx[1] * wx + hy[1] * wy), hx[2] * wx + hy[2] * wy);  // the least leg along the way, times l
+      const F ax = hx[1] - hx[0], ay = hy[1] - hy[0], bx = hx[2] - hx[1], by = hy[2] - hy[1], aa = ax * ax + ay * ay, bb = bx * bx + by * by;
+      const F d = root(aa < bb ? bb : aa);
+      const I easy = (g > 0x1p-12f * tol * l) & (d * l <= 2 * g);
+      const F turn = d * l / (easy ? g : g * 0 + 1), steps = root((.75f * d + .5f * r * turn * turn) / tol);
+      const I whole = __builtin_convertvector(steps < float(kMostChords) ? steps : steps * 0, I);
+      const I up = whole - (__builtin_convertvector(whole, F) < steps);  // its ceiling
+      const I wide = (r * d * ll <= 1.35f * g * g) & (steps < float(kMostChords));  // it doesn't turn within .9 of its radius
+      const I chords = easy & (steps <= 1 ? up * 0 + 1 : (wide & up));
+      std::memcpy(to->chords, &chords, sizeof chords);
+      const F s = 1 / root(hx[0] * hx[0] + hy[0] * hy[0]), e = 1 / root(hx[2] * hx[2] + hy[2] * hy[2]);
+      const F sx = hx[0] * s, sy = hy[0] * s, ex = hx[2] * e, ey = hy[2] * e;
+      std::memcpy(to->end[0], &ex, 32), std::memcpy(to->end[1], &ey, 32);
+      F px = __builtin_shufflevector(ex, ex, 0, 0, 1, 2, 3, 4, 5, 6), py = __builtin_shufflevector(ey, ey, 0, 0, 1, 2, 3, 4, 5, 6);
+      px[0] = before[0], py[0] = before[1], before[0] = ex[7], before[1] = ey[7];
+      const F across = px * sy - py * sx, way = px * sx + py * sy;
+      const I joined = (way > 0.f) & (r * __builtin_elementwise_abs(across) <= .25f * tol);  // as as_one below
+      std::memcpy(to->joined, &joined, sizeof joined);
+    }
+  }
+  static void plain(const Point* from, size_t n, float r, float tol, Lanes* to) { lanes(from, n, r, tol, to); }
+#if defined(__x86_64__)
+  __attribute__((target("avx2"))) static void avx2(const Point* from, size_t n, float r, float tol, Lanes* to) { lanes(from, n, r, tol, to); }
+#endif
+  static Run run() {
+#if defined(__x86_64__)
+    static const bool found = __builtin_cpu_supports("avx2");
+    if (found) return avx2;
+#endif
+    return plain;
+  }
+  std::vector<Lanes> lanes_;
+};
+#pragma GCC diagnostic pop
 
 // What a stroke needs besides its result, kept from one to the next.
 struct Scratch {
@@ -1135,28 +1296,39 @@ struct Scratch {
   WidePoly wide;
   std::vector<Sample> samples;
   std::vector<double> at;
+  std::vector<Sides::Piece> pieces;
+  Cubics cubics;
+  std::vector<Joint> joints;
   std::vector<uint8_t> verbs;
   std::vector<Point> points;
 };
 
 // Each subpath that draws, flattened and then outlined.
 template <class V, class X>
-void outline_as(std::span<const V> verbs, const Point* pts, const StrokeStyle& style, float tolerance, bool curves,
+void outline_as(std::span<const V> verbs, const Point* pts, const StrokeStyle& style, float tolerance, With with,
                 PolyOf<X>& poly, Scratch& s, Contours& out) {
   constexpr bool kWide = std::is_same_v<X, WideVertex>;
   if (!std::isfinite(style.width) || style.width < 0) throw std::invalid_argument("stroke width must be finite and >= 0");
   if (!(tolerance > 0) || !std::isfinite(tolerance)) throw std::invalid_argument("stroke tolerance must be positive");
   if (style.width == 0) return;
   const CurveFlattener flattener(0.5 * double(style.width), 0.5 * double(tolerance));
-  const double curved = curves ? kCurveTolerance * double(tolerance) : 0;
+  const double curved = with != With::Lines ? kCurveTolerance * double(tolerance) : 0;
+  const Sides sides(0.5 * double(style.width), double(tolerance));
+  if (with == With::Sides) out.half = 0.5f * style.width;
   Fitter fitter(0.5 * double(style.width), curved);
-  Outline<X> to(style, 0.5 * double(tolerance), curved, out);
+  s.joints.clear();
+  Outline<X> to(style, 0.5 * double(tolerance), curved, s.joints, out);
   Point start{}, cur{};
   const float* widths = style.widths.data();  // of the points from here on
   double r_start = 0, r_cur = 0;
   const auto half = [&](float share) { return 0.5 * double(style.width) * double(share); };
   V2 t_in{}, t_first{};  // tangent arriving at the last vertex; leaving the first one
   bool has_in = false;
+  // Between sides, two directions that lie no quarter of the tolerance apart at half the width are one: the pieces of a
+  // plotted curve then have no joins.
+  const auto as_one = [&](V2 u, V2 v) {
+    return with == With::Sides && !kWide && dot(u, v) > 0 && std::fabs(cross(u, v)) * .5 * double(style.width) <= .25 * double(tolerance);
+  };
   auto begin = [&](Point p) {
     poly.begin(v2(p));
     start = cur = p;
@@ -1168,7 +1340,7 @@ void outline_as(std::span<const V> verbs, const Point* pts, const StrokeStyle& s
     if (ts.x == 0 && ts.y == 0) return;  // every point coincides: draws nothing
     if (has_in) poly.v.back().smooth = same_tangent(t_in, ts);
     else t_first = ts;
-    poly.v.back().out = ts;
+    poly.v.back().out = has_in && as_one(t_in, ts) ? t_in : ts;
     t_in = n > 2 ? end_tangent(cp, n) : ts;
     if constexpr (kWide) {
       WideFlattener::curve(cp, n, r, 0.5 * double(tolerance), s.at, s.samples, poly);
@@ -1176,8 +1348,8 @@ void outline_as(std::span<const V> verbs, const Point* pts, const StrokeStyle& s
       cur = cp[n - 1], r_cur = r[n - 1];
       return;
     } else {
-    const bool bent = n > 2 && curves && fitter.fit(cp, n, ts, t_in, poly);
-    if (n > 2 && !bent) {
+    // The points of a curve before its end.
+    const auto lines = [&](const Point* cp, int n) {
       V2 on[4], along;
       s.at.clear();
       if (flattener.parameters(cp, n, on, s.at)) {
@@ -1193,6 +1365,29 @@ void outline_as(std::span<const V> verbs, const Point* pts, const StrokeStyle& s
         for (size_t i = 0; i + 1 < s.samples.size(); ++i)
           if (const Sample& a = s.samples[i]; a.tangent) poly.push(a.p, true, a.t_in, a.t_out, a.cusp);
       }
+    };
+    bool bent = false;
+    if (V2 along; n > 2 && with == With::Sides && !CurveFlattener::stops(cp, n)) {
+      if (!CurveFlattener::straight(cp, n, along)) {
+        const auto third = [](Point a, Point b) { return Point{a.x + (b.x - a.x) * (2.f / 3), a.y + (b.y - a.y) * (2.f / 3)}; };
+        const Point cubic[4] = {cp[0], n == 3 ? third(cp[0], cp[1]) : cp[1], n == 3 ? third(cp[2], cp[1]) : cp[2], cp[n - 1]};
+        s.pieces.clear();
+        sides.cut(cubic, s.pieces);
+        for (const Sides::Piece& p : s.pieces) {
+          if (!p.chords) lines(p.p, 4);
+          const V2 t = &p == &s.pieces.back() ? t_in : end_tangent(p.p, 4);
+          if (p.chords < 2) {
+            poly.push(v2(p.p[3]), true, t, t);
+            continue;
+          }
+          poly.v.push_back(Vertex{v2(p.p[3]), t, t, true, false, false, {}, uint32_t(out.curves.size() + 1)});
+          out.curves.push_back({{p.p[0], p.p[1], p.p[2], p.p[3]}, p.chords});
+        }
+        bent = true;
+      }
+    } else if (n > 2) {
+      bent = with != With::Lines && fitter.fit(cp, n, ts, t_in, poly);
+      if (!bent) lines(cp, n);
     }
     if (bent) poly.v.back().smooth = false;
     else poly.push(v2(cp[n - 1]), false, t_in, {});
@@ -1214,17 +1409,52 @@ void outline_as(std::span<const V> verbs, const Point* pts, const StrokeStyle& s
       if constexpr (kWide) last_slope = poly.v.back().k_in;
       poly.v[0].bent = poly.v.back().bent;
       std::ranges::copy(poly.v.back().control, poly.v[0].control);
+      poly.v[0].curve = poly.v.back().curve, poly.v[0].run = poly.v.back().run, poly.v[0].first = poly.v.back().first;
       poly.v.pop_back();  // the start again
-      poly.v[0].in = t_in;
+      poly.v[0].in = as_one(t_in, t_first) ? t_first : t_in;
       if constexpr (kWide) poly.v[0].k_in = last_slope;
       poly.v[0].smooth = has_in && same_tangent(t_in, t_first);
     }
+  };
+  // The cubics from pts[-1] on that go on from one another without a join, the i-th of those in Scratch::cubics and what
+  // follows; how many. A contour's first piece is none, so that a closed one has two vertices.
+  const auto run = [&](size_t i, size_t n) -> size_t {
+    if (poly.v.size() < 2 || !s.cubics.chords(i)) return 0;
+    size_t m = 1;
+    while (i + m < n && s.cubics.chords(i + m) && s.cubics.joined(i + m)) ++m;
+    if (m < 2) return 0;
+    const float r = .5f * style.width;
+    const size_t first = s.joints.size(), curves = out.curves.size();
+    s.joints.resize(first + m), out.curves.resize(curves + m);
+    Joint* j = s.joints.data() + first;
+    Contours::Curve* c = out.curves.data() + curves;
+    uint32_t made = uint32_t(curves);
+    for (size_t k = 0; k < m; ++k) {
+      const Point* q = pts - 1 + 3 * k;
+      const Point t = s.cubics.end(i + k);
+      const uint32_t chords = s.cubics.chords(i + k);
+      *c = {{q[0], q[1], q[2], q[3]}, chords};
+      c += chords > 1, made += chords > 1;  // of one chord it is a line
+      j[k] = {q[3], {-t.y * r, t.x * r}, chords > 1 ? made : 0};
+    }
+    out.curves.resize(made);
+    const V2 ts = start_tangent(pts - 1, 4);
+    poly.v.back().smooth = same_tangent(t_in, ts);
+    poly.v.back().out = as_one(t_in, ts) ? t_in : ts;
+    cur = pts[3 * m - 1];
+    t_in = end_tangent(pts + 3 * m - 4, 4);
+    Vertex v{v2(cur), t_in, t_in, false, false};
+    v.run = uint32_t(m), v.first = uint32_t(first);
+    poly.add(v);
+    return m;
   };
   bool begun = false, after_close = false;
   auto end = [&] {
     if (begun && poly.drawn) to.subpath(poly);
   };
-  for (V v : verbs) {
+  size_t known = 0, last = 0;  // the cubics [known, last) of the verbs are in Scratch::cubics
+  for (size_t i = 0; i < verbs.size(); ++i) {
+    const V v = verbs[i];
     if (Verb(v) == Verb::Move) {
       end();
       if constexpr (kWide) r_start = r_cur = half(*widths++);
@@ -1245,6 +1475,18 @@ void outline_as(std::span<const V> verbs, const Point* pts, const StrokeStyle& s
       after_close = true;
       continue;
     }
+    if constexpr (!kWide)
+      if (with == With::Sides && Verb(v) == Verb::Cubic) {
+        if (i >= last) {
+          for (known = last = i; last < verbs.size() && Verb(verbs[last]) == Verb::Cubic; ++last) {}
+          if (last - known > 4) s.cubics.take(pts - 1, last - known, .5f * style.width, tolerance);
+        }
+        if (last - known > 4)
+          if (const size_t m = run(i - known, last - known)) {
+            i += m - 1, pts += 3 * m;
+            continue;
+          }
+      }
     const int n = int(Verb(v)) + 1;
     Point cp[4] = {cur};
     double r[4] = {r_cur};
@@ -1256,13 +1498,13 @@ void outline_as(std::span<const V> verbs, const Point* pts, const StrokeStyle& s
   end();
 }
 template <class V>
-void outline(std::span<const V> verbs, size_t points, const Point* pts, const StrokeStyle& style, float tolerance, bool curves,
+void outline(std::span<const V> verbs, size_t points, const Point* pts, const StrokeStyle& style, float tolerance, With with,
              Scratch& s, Contours& out) {
-  if (style.widths.empty()) return outline_as<V, Vertex>(verbs, pts, style, tolerance, curves, s.poly, s, out);
+  if (style.widths.empty()) return outline_as<V, Vertex>(verbs, pts, style, tolerance, with, s.poly, s, out);
   if (style.widths.size() != points) throw std::invalid_argument("stroke: a width for each of the path's points, or none");
   for (float w : style.widths)
     if (!std::isfinite(w) || w < 0) throw std::invalid_argument("stroke: a width at a point must be finite and >= 0");
-  outline_as<V, WideVertex>(verbs, pts, style, tolerance, false, s.wide, s, out);
+  outline_as<V, WideVertex>(verbs, pts, style, tolerance, With::Lines, s.wide, s, out);
 }
 static_assert(int(Verb::Line) == 1 && int(Verb::Quad) == 2 && int(Verb::Cubic) == 3);  // points of each
 
@@ -1372,7 +1614,7 @@ namespace {
 // `closes(n)`: of the n-th subpath that draws something. Appends to `out`.
 template <class V, class Closes, class Near>
 void stroke_closing(std::span<const V> verbs, std::span<const Point> from, Closes&& closes, Near&& near, bool apart_only,
-                    const StrokeStyle& style, float tolerance, bool curves, Scratch& s, Contours& out) {
+                    const StrokeStyle& style, float tolerance, With with, Scratch& s, Contours& out) {
   size_t n = 0, copied = 0;  // verbs of the path as it is stroked, once it differs
   bool same = true;
   drawn_subpaths(verbs, [&](const SubpathClosure& c) {
@@ -1404,14 +1646,14 @@ void stroke_closing(std::span<const V> verbs, std::span<const Point> from, Close
     }
     if (!c.has_close) s.verbs.push_back(uint8_t(Verb::Close));
   });
-  if (same) return outline(verbs, from.size(), from.data(), style, tolerance, curves, s, out);
+  if (same) return outline(verbs, from.size(), from.data(), style, tolerance, with, s, out);
   for (; copied < verbs.size(); ++copied) s.verbs.push_back(uint8_t(verbs[copied]));
-  outline(std::span<const uint8_t>(s.verbs), s.points.size(), s.points.data(), style, tolerance, curves, s, out);
+  outline(std::span<const uint8_t>(s.verbs), s.points.size(), s.points.data(), style, tolerance, with, s, out);
 }
 
 template <class V>
 void stroke_marked(std::span<const V> verbs, std::span<const Point> points, std::span<const uint32_t> closed, float closing,
-                   const StrokeStyle& style, float tolerance, bool curves, Scratch& s, Contours& out) {
+                   const StrokeStyle& style, float tolerance, With with, Scratch& s, Contours& out) {
   if (!(closing >= 0)) throw std::invalid_argument("stroke_outline: negative closing distance");
   const auto closes = [&](size_t n, const SubpathClosure&) {
     if (n / 32 >= closed.size()) throw std::invalid_argument("stroke_outline: a subpath has no closed bit");
@@ -1420,7 +1662,7 @@ void stroke_marked(std::span<const V> verbs, std::span<const Point> points, std:
   const auto near = [&](Point a, Point b) {
     return std::fabs(double(a.x) - double(b.x)) <= closing && std::fabs(double(a.y) - double(b.y)) <= closing;
   };
-  stroke_closing(verbs, points, closes, near, false, style, tolerance, curves, s, out);
+  stroke_closing(verbs, points, closes, near, false, style, tolerance, with, s, out);
 }
 
 }  // namespace
@@ -1451,7 +1693,7 @@ Path stroke_draw(const Path& local, const Affine& to_scene, const Path& device, 
   const auto joined = [&](size_t, const SubpathClosure& s) {
     return closes(lp[s.first].x, lp[s.first].y, lp[s.last].x, lp[s.last].y, to_scene);
   };
-  stroke_closing(std::span(verbs), std::span(device.points()), joined, one_step, true, style, tolerance, false, scratch, out);
+  stroke_closing(std::span(verbs), std::span(device.points()), joined, one_step, true, style, tolerance, With::Lines, scratch, out);
   return path_of(out);
 }
 
@@ -1459,7 +1701,7 @@ Path stroke_outline(const Path& path, std::span<const uint32_t> closed, float cl
                     float tolerance, bool curves) {
   Scratch scratch;
   Contours out;
-  stroke_marked(std::span(path.verbs()), std::span(path.points()), closed, closing, style, tolerance, curves, scratch, out);
+  stroke_marked(std::span(path.verbs()), std::span(path.points()), closed, closing, style, tolerance, curves ? With::Quads : With::Lines, scratch, out);
   return path_of(out);
 }
 
@@ -1467,35 +1709,45 @@ struct Stroker::Impl {
   Scratch scratch;
   std::vector<Point> points;
   Contours out;
+  const Contours& make(std::span<const uint8_t> verbs, std::span<const std::array<float, 2>> points, const std::array<float, 4>& linear,
+                       std::span<const uint32_t> closed, float closing, const StrokeStyle&, float tolerance, With);
 };
 Stroker::Stroker() : impl_(std::make_unique<Impl>()) {}
 Stroker::~Stroker() = default;
 
+const Contours& Stroker::Impl::make(std::span<const uint8_t> verbs, std::span<const std::array<float, 2>> from,
+                                    const std::array<float, 4>& linear, std::span<const uint32_t> closed, float closing,
+                                    const StrokeStyle& style, float tolerance, With with) {
+  if (!is_path(verbs, from.size())) throw std::invalid_argument("stroke_outline: invalid path");
+  points.resize(from.size());
+  bool finite = true;
+  for (size_t i = 0; i < from.size(); ++i) {
+    const auto [x, y] = from[i];
+    const Point p{linear[0] * x + linear[2] * y, linear[1] * x + linear[3] * y};
+    finite = finite && std::isfinite(x) && std::isfinite(y) && std::isfinite(p.x) && std::isfinite(p.y);
+    points[i] = p;
+  }
+  if (!finite) throw std::invalid_argument("stroke_outline: invalid point");
+  out.points.clear(), out.controls.clear(), out.ends.clear(), out.sides.clear(), out.curves.clear();
+  out.half = 0;
+  stroke_marked(verbs, std::span<const Point>(points), closed, closing, style, tolerance, with, scratch, out);
+  return out;
+}
 const Contours& Stroker::outline(std::span<const uint8_t> verbs, std::span<const std::array<float, 2>> points,
                                  const std::array<float, 4>& linear, std::span<const uint32_t> closed, float closing,
                                  const StrokeStyle& style, float tolerance) {
-  if (!is_path(verbs, points.size())) throw std::invalid_argument("stroke_outline: invalid path");
-  auto& s = *impl_;
-  s.points.resize(points.size());
-  bool finite = true;
-  for (size_t i = 0; i < points.size(); ++i) {
-    const auto [x, y] = points[i];
-    const Point p{linear[0] * x + linear[2] * y, linear[1] * x + linear[3] * y};
-    finite = finite && std::isfinite(x) && std::isfinite(y) && std::isfinite(p.x) && std::isfinite(p.y);
-    s.points[i] = p;
-  }
-  if (!finite) throw std::invalid_argument("stroke_outline: invalid point");
-  s.out.points.clear();
-  s.out.controls.clear();
-  s.out.ends.clear();
-  stroke_marked(verbs, std::span<const Point>(s.points), closed, closing, style, tolerance, true, s.scratch, s.out);
-  return s.out;
+  return impl_->make(verbs, points, linear, closed, closing, style, tolerance, With::Quads);
+}
+const Contours& Stroker::sides(std::span<const uint8_t> verbs, std::span<const std::array<float, 2>> points,
+                               const std::array<float, 4>& linear, std::span<const uint32_t> closed, float closing,
+                               const StrokeStyle& style, float tolerance) {
+  return impl_->make(verbs, points, linear, closed, closing, style, tolerance, With::Sides);
 }
 
 Path stroke(const Path& path, const StrokeStyle& style, float tolerance) {
   Scratch scratch;
   Contours out;
-  outline(std::span(path.verbs()), path.points().size(), path.points().data(), style, tolerance, false, scratch, out);
+  outline(std::span(path.verbs()), path.points().size(), path.points().data(), style, tolerance, With::Lines, scratch, out);
   return path_of(out);
 }
 

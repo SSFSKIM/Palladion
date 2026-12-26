@@ -165,6 +165,19 @@ struct Contours {
   std::vector<Point> points;
   std::vector<uint8_t> controls;
   std::vector<uint32_t> ends;
+  // From Stroker::sides only. The line to point `end` stands for the side of a cubic of the centre line: of `chords`, or that
+  // turned round where `back`, at distance `half` on its left. Both ends lie on the curve's own normals. In the points' order.
+  struct Side {
+    uint32_t end, curve;
+    bool back;
+  };
+  struct Curve {
+    std::array<Point, 4> p;
+    uint32_t chords;  // equal steps of the parameter that keep the side within the tolerance: two or more
+  };
+  std::vector<Side> sides;
+  std::vector<Curve> curves;
+  float half = 0;
 };
 // stroke_outline of a path given by its arrays and the linear part (a, b, c, d) of its map, into
 // memory kept from one outline to the next: the result holds until then. Of one thread.
@@ -175,6 +188,12 @@ class Stroker {
   const Contours& outline(std::span<const uint8_t> verbs, std::span<const std::array<float, 2>> points,
                           const std::array<float, 4>& linear, std::span<const uint32_t> closed, float closing,
                           const StrokeStyle& style, float tolerance);
+  // The same outline with the sides of its curves left as such, for whoever cuts them into chords himself (N5's front
+  // passes). A curve comes in as few pieces as can be cut in equal steps. Where it turns nearly as tight as half the width
+  // or stops, and in a line whose width varies, the outline is lines as ever.
+  const Contours& sides(std::span<const uint8_t> verbs, std::span<const std::array<float, 2>> points,
+                        const std::array<float, 4>& linear, std::span<const uint32_t> closed, float closing,
+                        const StrokeStyle& style, float tolerance);
 
  private:
   struct Impl;
