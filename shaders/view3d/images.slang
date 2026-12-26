@@ -112,8 +112,8 @@ PER_PIXEL uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 s
     const uint set = m.bits & 1u;
     const float2 a = cornerUv(head, t.at.x, set), b = cornerUv(head, t.at.y, set) - a,
                  c = cornerUv(head, t.at.z, set) - a;
-    float3 wx, wy;
-    sharesAt(t, float2(pixel) + 0.5, size, wx, wy);
+    float3 wx, wy, n, nx, ny;
+    sharesAt(t, float2(pixel) + 0.5, size, wx, wy, n, nx, ny);
     // A sample stands for a square of half a pixel's side.
     const float2 dx = imageBy(m, b * wx.y + c * wx.z) * 0.5, dy = imageBy(m, b * wy.y + c * wy.z) * 0.5;
     const float2 texels = texelsOf(m);
@@ -125,7 +125,7 @@ PER_PIXEL uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 s
     const uint block = ((pixel.x ^ pixel.y) & 1u) * 2u + (pixel.y & 1u);
     uint cover = 0u;
     for (uint s = 0u; s < 4u; ++s) {
-        const float3 w = t.shares(float2(pixel) + kSamplePlaces[s], size);
+        const float3 at = n + nx * (kSamplePlaces[s].x - 0.5) + ny * (kSamplePlaces[s].y - 0.5), w = at / (at.x + at.y + at.z);
         const float2 over = nonuniform(m.image).SampleGrad(nonuniform(m.sampler), imageAt(m, a + b * w.y + c * w.z), dx, dy).rg;
         const float some = (float((s ^ turn & 3u) * 4u + (block ^ turn >> 2)) + 0.5) / 16.0;
         if (lerp(over.r, over.g, far) >= lerp(m.strength, some, far)) cover |= 1u << s;
@@ -144,12 +144,13 @@ PER_PIXEL void cornerWays(ImageHead head, Corners t, uint set, out float4 a, out
     if (hasTangents(head)) a = cornerTangent(head, t.vertices, t.at.x), b = cornerTangent(head, t.vertices, t.at.y), c = cornerTangent(head, t.vertices, t.at.z);
     else a = b = c = triangleTangent(head, t, set);
 }
-PER_PIXEL CornerFrame cornerFrame(ImageHead head, Corners t, Placed place, float3 w, uint set) {
+// `onto`: with `upright` for its normal, and not the corners'.
+PER_PIXEL CornerFrame cornerFrame(ImageHead head, Corners t, Placed place, float3 w, uint set, bool onto, float3 upright) {
     float4 a, b, e;
     cornerWays(head, t, set, a, b, e);
-    const float3 upright = t.normal(w), on = a.xyz * w.x + b.xyz * w.y + e.xyz * w.z;
+    const float3 on = a.xyz * w.x + b.xyz * w.y + e.xyz * w.z;
     CornerFrame o;
-    o.up = normalize(place.normal(upright));
+    o.up = onto ? upright : normalize(place.normal(t.normal(w)));
     o.along = place.way(on);
     o.along -= o.up * dot(o.up, o.along);
     o.along /= max(length(o.along), 1e-30);
@@ -218,15 +219,17 @@ PER_PIXEL float3 skyAlong(SurfaceImage m, float3 way, float3 wx, float3 wy) {
 }
 
 // `d` gets what its images say at `p`, in pixels of a picture of `size`; params.z the share of the light from all
-// sides that does not arrive. True where an image leans the surface: `normal` is then its normal in the scene.
-PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners t, float3 past, float3 wx, float3 wy, out float3 normal);
-PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t, float2 p, float2 size, out float3 normal) {
+// sides that does not arrive. True where an image leans the surface: `normal` is then its normal in the scene. `onto`: the
+// surface is seen where its corners have the shares `moved`, and not where the triangle is (moved_place.slang), and its normal
+// there, without an image, is `upright`.
+PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners t, float3 past, float3 wx, float3 wy, out float3 normal, bool onto = false, float3 upright = 0.0);
+PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t, float2 p, float2 size, out float3 normal, bool onto = false, float3 moved = 0.0, float3 upright = 0.0) {
     float3 wx, wy, w = sharesAt(t, p, size, wx, wy);
-    return wearImagesAt(d, place, draws, t, w, wx, wy, normal);
+    return wearImagesAt(d, place, draws, t, onto ? moved : w, wx, wy, normal, onto, upright);
 }
 // The same where the corners' shares are `past`, averaged over what `wx` and `wy` change them by.
-PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners t, float3 past, float3 wx, float3 wy, out float3 normal) {
-    const float3 w = nearestIn(past, wx, wy);  // a pixel's centre may lie outside of what it sees
+PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners t, float3 past, float3 wx, float3 wy, out float3 normal, bool onto, float3 upright) {
+    const float3 w = onto ? past : nearestIn(past, wx, wy);  // a pixel's centre may lie outside of what it sees
     normal = 0.0;
 
     SurfaceImage* entry = entriesOf(d, draws);
@@ -288,7 +291,7 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
                 break;
             case ImageKind::Normal: {
                 const float3 lean = c.rgb * 2.0 - 1.0;
-                const CornerFrame f = cornerFrame(head, t, place, w, have);
+                const CornerFrame f = cornerFrame(head, t, place, w, have, onto, upright);
                 normal = leantBy(m, f, lean);
 #ifdef VIEW_LAYERS
                 sLayers.own = f.up;
@@ -313,7 +316,7 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
                 break;
             case ImageKind::CoatNormal: {
                 const float3 lean = c.rgb * 2.0 - 1.0;
-                const CornerFrame f = cornerFrame(head, t, place, w, have);
+                const CornerFrame f = cornerFrame(head, t, place, w, have, onto, upright);
                 sLayers.coatNormal = leantBy(m, f, lean), sLayers.up = f.up;
                 sLayers.coatRoughness = roughenedBy(m, lean, dx, dy, sLayers.coatRoughness);
                 break;
@@ -344,7 +347,7 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
 #ifdef VIEW_LAYERS
     sLayers.sheen = toLight(sLayers.sheen);
     if (sLayers.anisotropy > 0.0) {  // no way at all is the first one
-        const CornerFrame f = cornerFrame(head, t, place, w, 0u);
+        const CornerFrame f = cornerFrame(head, t, place, w, 0u, onto, upright);
         // How far the corners' ways turn from this pixel to the next, as an even spread of so wide an angle.
         float4 ways[3];
         cornerWays(head, t, 0u, ways[0], ways[1], ways[2]);

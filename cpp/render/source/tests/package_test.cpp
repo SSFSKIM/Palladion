@@ -748,8 +748,43 @@ TEST_F(PackageTest, AScenesKernelsJoinTheRegistryUnderOnePreset) {
   EXPECT_EQ(other->group(graph::kExprSurface), exprnodes::kKernelGroup);
   EXPECT_EQ(plain->content_hash(), add_kernels(*registry, std::make_shared<const exprnodes::Package>())->content_hash());
   const auto shared = warm_pipelines(*plain, *one, *device), more = warm_pipelines(*own, *other, *device, shared.get());
-  EXPECT_GT(more->created(), 0u);
-  EXPECT_EQ(more->size(), shared->size() - shared->of(graph::kExprSurface, exprnodes::kKernelImplementation)->size() + more->created());
+  // Its own: those that evaluate it, and those that find a view's hits on it and move them, once for every kind of a view's surfaces.
+  EXPECT_EQ(other->group("engine.surfaces"), exprnodes::kKernelGroup);
+  EXPECT_EQ(more->of("engine.surfaces", "surfaces.ids.kernel")->size(), shared->of("engine.surfaces", "surfaces.ids.kernel")->size() + 1);
+  EXPECT_EQ(more->created(), more->of(graph::kExprSurface, exprnodes::kKernelImplementation)->size() + 2);
+}
+
+// A formula that a card has no registers for is evaluated by a kernel of its own, as every one is, but no hit on it is moved:
+// that would be asked some millions of times a frame, and take most of a second. Its surface looks as its corners' normals say.
+TEST_F(PackageTest, AFormulaTooLargeForTheHitKeepsItsCornersNormals) {
+  const auto device = gpu::trace::TraceDevice::running(cls);
+  // Of the sum of so many waves, each of which moves x, y and z: how many kernels move hits, and how many evaluate.
+  const auto made = [&](int waves) {
+    eval::test::Package p;
+    p.t().root = p.frames(2);
+    p.camera();
+    const eval::E u = p.b.param(0), v = p.b.param(1), t = p.b.time();
+    // All of x before y, and that before z, as a script's formula is written down. In that order what they share would be held
+    // meanwhile, more than a card has room for from some 70 waves on.
+    const auto q = [&](int k) { return u * (.31 * k) + v * (.17 * k) - t * (.7 * k); };
+    eval::E x = u, y = v, z = p.b.constant(0);
+    for (int k = 1; k <= waves; ++k) x = x - sin(q(k)) * (.01 / k);
+    for (int k = 1; k <= waves; ++k) y = y - sin(q(k)) * (.02 / k);
+    for (int k = 1; k <= waves; ++k) z = z + cos(q(k)) * (.03 / k);
+    p.surface(0, x, y, z);
+    auto package = eval::test::build(p);
+    EXPECT_TRUE(package);
+    ir::Diagnostics diag;
+    const SceneWorkers scene(scene::OpenedScene::open(std::move(package->file), diag));
+    const auto own = add_kernels(*registry, scene.brought.formulas);
+    const auto preset = make_preset("master-1080p", *own, *device);
+    const auto lines = warm_pipelines(*own, *preset, *device);
+    return std::pair{lines->of("engine.surfaces", "surfaces.ids.kernel")->size(), lines->of(graph::kExprSurface, exprnodes::kKernelImplementation)->size()};
+  };
+  const auto few = made(24), many = made(96), most = made(300);
+  EXPECT_EQ(few, many);
+  EXPECT_EQ(few.first, most.first + 1);
+  EXPECT_EQ(few.second, most.second);
 }
 
 // Squares at rest in a layer that moves; `stands`: flat until frame 5, and in the world from there on. `shines`: the
@@ -1129,24 +1164,59 @@ TEST_F(PackageTest, ABrightnessInsideAPictureIsItsDraws) {
 }
 
 // A lit surface that changes its shape is described at every step while it is small. A dense one is at two, and each half of the
-// shutter then shows one shape, to the views and to the rays.
+// shutter then shows one shape, to the views and to the rays. A lamp that flickers meanwhile gives a dense one its mean.
 TEST_F(PackageTest, ADenseLitSurfaceThatChangesIsDescribedAtTwoMoments) {
-  for (const std::uint32_t side : {64u, 400u}) {
-    eval::test::Package p;
-    p.t().root = p.frames(10);
-    p.camera(), p.light(0, schema::LightKind::Directional);
-    const auto u = p.b.param(0), v = p.b.param(1);
-    p.surface(0, u, v, u * v * p.b.time(), side);
-    const auto package = eval::test::build(p);
-    ASSERT_TRUE(package);
-    ir::Diagnostics diag;
-    const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
-    ASSERT_TRUE(scene) << eval::test::messages(diag);
-    const auto d = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = true}, diag);
-    ASSERT_TRUE(d) << eval::test::messages(diag);
-    EXPECT_EQ(scene::scene3_steps(*d), side == 64 ? 8u : 2u) << side;
-    EXPECT_EQ(exprnodes::leaf_steps(d->scene3->draw(0).kernel), side == 64 ? 8u : 2u) << side;
-  }
+  for (const bool flickers : {false, true})
+    for (const std::uint32_t side : {64u, 400u}) {
+      eval::test::Package p;
+      p.t().root = p.frames(10);
+      p.camera();
+      const auto lamp = p.light(0, schema::LightKind::Directional);
+      const auto u = p.b.param(0), v = p.b.param(1);
+      p.surface(0, u, v, u * v * p.b.time(), side);
+      if (flickers) p.tween(lamp, schema::PropertyId::Illuminance, p.t().root, eval::test::constant({0}), eval::test::constant({1000}));
+      const auto package = eval::test::build(p);
+      ASSERT_TRUE(package);
+      ir::Diagnostics diag;
+      const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+      ASSERT_TRUE(scene) << eval::test::messages(diag);
+      const auto d = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = true}, diag);
+      ASSERT_TRUE(d) << eval::test::messages(diag);
+      const bool small = side == 64;
+      EXPECT_EQ(scene::scene3_steps(*d), small ? 8u : 2u) << side << flickers;
+      EXPECT_EQ(exprnodes::leaf_steps(d->scene3->draw(0).kernel), small ? 8u : 2u) << side << flickers;
+      EXPECT_EQ(scene::light_steps(*d->scene3), small && flickers ? 8u : 1u) << side;
+      // The mean over the shutter, which is what the lamp gives in its middle, a quarter of a frame after its opening.
+      if (!small && flickers) EXPECT_NEAR(d->scene3->lamps[0].value.at(0).strength, 325, 1e-2);
+    }
+}
+
+// Light that shines between the two moments alone is in neither of their descriptions, nor what stands in its way: a frame that has
+// some is described at every step, as dense as it may be.
+TEST_F(PackageTest, ADenseSurfaceUnderAFlashIsDescribedAtEveryStep) {
+  using schema::LightKind;
+  for (const LightKind kind : {LightKind::Directional, LightKind::Fill, LightKind::Sky})
+    for (const bool flash : {false, true}) {
+      eval::test::Package p;
+      p.t().root = p.frames(10);
+      p.camera();
+      p.base(p.light(0, LightKind::Directional), schema::PropertyId::Illuminance, eval::test::constant({1}));
+      const auto u = p.b.param(0), v = p.b.param(1), late = p.b.time() * 60;  // in frames
+      p.surface(0, u, v, u * v * p.b.time(), 400);
+      const auto shines = flash ? 1000 * eval::max(p.b.constant(0), 1 - eval::abs(late - 3.25) * 10) : p.b.constant(1000);
+      p.base(p.light(0, kind), schema::PropertyId::Illuminance, eval::test::expr({shines.id}));
+      const auto package = eval::test::build(p);
+      ASSERT_TRUE(package);
+      ir::Diagnostics diag;
+      const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+      ASSERT_TRUE(scene) << eval::test::messages(diag);
+      const auto d = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = true}, diag);
+      ASSERT_TRUE(d) << eval::test::messages(diag);
+      EXPECT_EQ(scene::scene3_steps(*d), flash ? 8u : 2u) << int(kind);
+      EXPECT_EQ(scene::light_steps(*d->scene3), flash ? 8u : 1u) << int(kind);
+      EXPECT_EQ(d->scene3->lamps.size(), kind == LightKind::Directional ? 2u : 1u);
+      EXPECT_EQ(d->around != nullptr, kind != LightKind::Directional) << int(kind);
+    }
 }
 
 // A scene that reads its clock could change at any frame, so the scene proves none equal; the caller's keys may.
@@ -1330,7 +1400,8 @@ TEST_F(PackageTest, AMeasuredFrameIsTheMetersOfTheViewOrOfThePicture) {
 }
 
 // A finish in a frame's graph: over the composite, with what is fixed to the frame over it, which the 2D nodes draw as they draw
-// the overlay. Before it begins, the frame is that of the scene without one.
+// the overlay. Before it begins, a flat frame is that of the scene without one; with 3D, which may show light above white, its
+// caption lies over the finish at rest already.
 TEST_F(PackageTest, AFinishStandsOverTheCompositeAndUnderWhatIsFixedToTheFrame) {
   using eval::test::constant;
   using P = schema::PropertyId;
@@ -1362,7 +1433,8 @@ TEST_F(PackageTest, AFinishStandsOverTheCompositeAndUnderWhatIsFixedToTheFrame) 
         const Asked with{.overlay = overlay, .steps = steps};
         const auto f = described(scene, {0, 8}, with), plain = described(bare, {0}, with);
         ASSERT_TRUE(f[0]->graph && f[1]->graph && plain[0]->graph);
-        EXPECT_EQ(f[0]->frameKey, plain[0]->frameKey);
+        if (mesh) EXPECT_TRUE(f[0]->contexts[0]->description->finish && f[0]->contexts[0]->description->finish->fixed);
+        else EXPECT_EQ(f[0]->frameKey, plain[0]->frameKey);
         const auto& d = *f[1]->contexts[0]->description;
         ASSERT_TRUE(d.finish && d.finish->fixed);
         EXPECT_EQ(d.finish->fixed->draws.size(), d.overlay.at(0)->draws.size());

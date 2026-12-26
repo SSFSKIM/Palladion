@@ -8,8 +8,8 @@ target_include_directories(pld_view3d_prepare PRIVATE ../tier1/src)
 pld_test(pld_view3d_prepare_test SOURCES tests/prepare_test.cpp DEPS pld_view3d_prepare pld_perf_w3d)
 pld_test(pld_view3d_plane_place_test SOURCES tests/plane_place_test.cpp DEPS pld_view3d_prepare)
 
-pld_library(pld_view3d SOURCES src/view.cpp src/bodies.cpp src/tile.cpp src/edge_step.cpp src/shutter.cpp src/shutter_motion.cpp src/shutter_glass.cpp src/shutter_lookup.cpp src/tile_sort.cpp src/codes_step.cpp src/moment_step.cpp src/surfaces.cpp src/lit.cpp src/images_step.cpp src/takes.cpp src/copies.cpp src/card_pictures.cpp src/card_order.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh pld_coverage2d_node
-  DEPS pld_view3d_shaders pld_view3d_exact_shaders pld_view3d_edge_shaders pld_shutter_shaders pld_light pld_render_pictures pld_loop_outputs pld_rows pld_shapes)
+pld_library(pld_view3d SOURCES src/view.cpp src/tile.cpp src/edge_step.cpp src/shutter.cpp src/shutter_motion.cpp src/shutter_glass.cpp src/shutter_lookup.cpp src/tile_sort.cpp src/codes_step.cpp src/moment_step.cpp src/surfaces.cpp src/formula_hits.cpp src/lit.cpp src/images_step.cpp src/takes.cpp src/copies.cpp src/bodies.cpp src/card_pictures.cpp src/card_order.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh pld_coverage2d_node pld_exprnodes
+  DEPS pld_view3d_shaders pld_view3d_formula_shaders pld_view3d_exact_shaders pld_view3d_edge_shaders pld_shutter_shaders pld_light pld_render_pictures pld_loop_outputs pld_rows pld_shapes)
 pld_test(pld_view3d_record_test SOURCES tests/record_test.cpp DEPS pld_view3d pld_perf_w3d pld_gpu_trace)
 
 # A coat, a sheen and a gloss drawn out over lit surfaces (layers.h).
@@ -34,8 +34,14 @@ pld_test(pld_view3d_shutter_gpu_test SOURCES tests/shutter_gpu_test.cpp tests/sh
 pld_test(pld_view3d_glow_gpu_test SOURCES tests/glow_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_glow LABELS gpu)
 # What the two views keep of their transparent surfaces and cards, against the same composed on the CPU.
 pld_test(pld_view3d_glass_gpu_test SOURCES tests/glass_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_control_shaders LABELS gpu)
+# Where a pixel's point of a surface that changes its shape is at the shutter's ends (way_of.slang), against shape.slang's raster.
+pld_test(pld_view3d_way_of_gpu_test SOURCES tests/way_of_gpu_test.cpp DEPS pld_view3d pld_view3d_control_shaders pld_gpu_testkit LABELS gpu)
 # What a view's readers get of its pixels' surfaces (surfaces.h), against the scene's triangles.
 pld_test(pld_view3d_surfaces_gpu_test SOURCES tests/surfaces_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_control_shaders LABELS gpu)
+# What a formula answers at a place, by the interpreter and by its own instructions, and where a line meets it.
+pld_test(pld_view3d_formula_hits_gpu_test SOURCES tests/formula_hits_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_place_check_shaders pld_eval_testing LABELS gpu)
+target_include_directories(pld_view3d_formula_hits_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/exprnodes/tests")
+target_compile_definitions(pld_view3d_formula_hits_gpu_test PRIVATE "PLD_SPIRV_VAL=\"${PLD_SPIRV_VAL}\"")
 # The view shaded from them, by known shares of the lamps' light (lit.h).
 pld_test(pld_view3d_lit_gpu_test SOURCES tests/lit_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_layers pld_view3d_control_shaders LABELS gpu)
 # In which order they lie over one another where they stand on, go through and ring one another.
@@ -73,7 +79,7 @@ if(APPLE)  # Metal reads its validation switches when the process starts
     "${CMAKE_BINARY_DIR}/shaders/view3d/pld_view3d_shaders/view_tile_draw_images.metal")
   set_tests_properties(pld_view3d_tile_rate_test PROPERTIES LABELS gpu)
   set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_shutter_gpu_test pld_view3d_glow_gpu_test pld_view3d_glass_gpu_test pld_view3d_surfaces_gpu_test
-    pld_view3d_lit_gpu_test pld_view3d_cards_gpu_test pld_view3d_images_gpu_test pld_view3d_shapes_gpu_test pld_view3d_copies_gpu_test pld_view3d_cuts_gpu_test pld_view3d_air_gpu_test PROPERTIES ENVIRONMENT
+    pld_view3d_lit_gpu_test pld_view3d_cards_gpu_test pld_view3d_images_gpu_test pld_view3d_shapes_gpu_test pld_view3d_copies_gpu_test pld_view3d_cuts_gpu_test pld_view3d_air_gpu_test pld_view3d_way_of_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()
 
