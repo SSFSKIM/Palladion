@@ -802,6 +802,33 @@ TEST(Forms, OnACardWhatStandsOffItHasItsPlaceInTheScene) {
   }
 }
 
+// A far lamp that is a card of its own has no place there, but a direction all the same, which may follow anything.
+TEST(Forms, AFarLampThatIsACardGivesItsDirection) {
+  Package s;
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  const auto card = s.group(0, S::Embedding::PlanarInWorld), user = square(s, card), lamp = s.form_lamp({0, 0, 2}, 0, S::FormLampKind::Far);
+  s.base(s.camera(), P::Translation, constant({0, -5, 0}));
+  s.pkg->composition->nodes[lamp]->embedding = S::Embedding::PlanarInWorld;
+  s.pkg->composition->nodes[lamp]->properties.clear();
+  const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {1, 0, 0});
+  s.form_light(paint, lamp, s.stop_list(red_to_blue()));
+  s.paint_with(user, true, paint);
+  const auto late = square(s);  // after all that the paint waits for otherwise
+  s.base(lamp, P::Translation, expr({read(s, late, C::AnchorBox, 3).id, zero.id, one.id}));
+  s.t().root = s.frames(2);
+  s.tween(late, P::Translation, s.frames(1), constant({0, 0, 0}), constant({7, 0, 0}));
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  for (const int frame : {0, 1}) {
+    const auto scene = e->evaluate(frame * s.frame);
+    const auto& to = scene.nodes[user].paints->fill->form->lights.at(0).lamp;
+    EXPECT_NEAR(to[0] / to[2], frame ? 8 : 1, 1e-12) << frame;
+    EXPECT_NEAR(to[1] / to[2], 0, 1e-12) << frame;
+  }
+}
+
 // Its own transform moves it from there in the user's coordinates, and may change while neither of them does: a shadow
 // that grows as the lamp comes nearer.
 TEST(Pictures, APictureMovesByItself) {

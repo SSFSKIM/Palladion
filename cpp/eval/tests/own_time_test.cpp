@@ -1001,6 +1001,24 @@ TEST(OwnTime, OnACardAFormIsLitByWhatStandsOffItAsInTheSceneWithoutItsTime) {
   expect_as_without(s, g, {n}, {g});
 }
 
+// And by a far lamp that is a card itself: its direction is that of the layer's own time too.
+TEST(OwnTime, AFarLampThatIsACardLightsALayerByItsDirectionThen) {
+  Package s(24);
+  s.camera();
+  const auto g = s.group(0, S::Embedding::PlanarInWorld);
+  const E t = s.b.time(), zero = s.b.constant(0), one = s.b.constant(1);
+  const auto lamp = s.form_lamp({0, 0, 1}, 0, S::FormLampKind::Far);
+  s.pkg->composition->nodes[lamp]->embedding = S::Embedding::PlanarInWorld;
+  s.pkg->composition->nodes[lamp]->properties.clear();
+  s.base(lamp, P::Translation, expr({(t * 2.0).id, t.id, one.id}));
+  const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {0, 0, 1});
+  s.form_light(paint, lamp, s.stop_list({{0, {1, 1, 0}}, {1, {1, 0, 0}, 0}}));
+  const auto n = s.path(g, unit_square());
+  s.base(n, P::FillOpacity, constant({1})), s.paint_with(n, true, paint);
+  s.t().root = s.frames(30);
+  expect_as_without(s, g, {n}, {g});
+}
+
 TEST(OwnTime, WhatStandsOutsideIsLitByALampInALayerWhereThatIsDrawn) {
   // The lamp goes round on threes, half as fast; a shape outside and one in another layer, which is late, have it where it
   // is at the time each of them is at.

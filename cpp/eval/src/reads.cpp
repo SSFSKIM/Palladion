@@ -992,6 +992,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
             const std::uint32_t lamp = light->lamp();
             if (lamp >= count) continue;
             wait(s, lamp, kLampProps);
+            // A far one's Translation is its direction, wherever it stands: one that is a card of its own too, or a layer.
+            if (const auto* of = comp->nodes()->Get(lamp)->kind_as_FormLamp(); of && of->kind() == S::FormLampKind::Far) waits_for(s, prop(lamp, S::PropertyId::Translation));
             lies(s, lamp, i, lit_above(i, lamp, up));
           }
           for (std::uint32_t k = 0; lit->casters() && k < lit->casters()->size(); ++k) {
