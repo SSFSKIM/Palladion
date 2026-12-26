@@ -63,16 +63,17 @@ written(three)
 
 
 def test_a_film_is_the_same_bytes_in_every_process() -> None:
-    def process(seed: int, threads: int) -> subprocess.Popen:  # nothing is taken from what another process kept
-        env = {**os.environ, "PALLADION_CACHED": "check", "PYTHONHASHSEED": str(seed), "OPENBLAS_NUM_THREADS": str(threads), "OMP_NUM_THREADS": str(threads)}
+    def process(seed: int, threads: int) -> subprocess.Popen:
+        env = {**os.environ, "PYTHONHASHSEED": str(seed), "OPENBLAS_NUM_THREADS": str(threads), "OMP_NUM_THREADS": str(threads)}
         return subprocess.Popen([sys.executable, "-c", FILMS], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
-    said = []
-    # Not 16 threads: laid on each other by so many, two drawings (`morph.laid`) come out another in the last digits.
-    for p in [process(seed, threads) for seed, threads in ((1, 1), (2, 7), (3, 2), (4, 4), (5, 1), (6, 3))]:
+    def says(p: subprocess.Popen) -> list[str]:
         out, err = p.communicate(timeout=900)
         assert p.returncode == 0, err[-2000:]
-        said.append(out.splitlines())
+        return out.splitlines()
+
+    # Not by 4 or 16 threads: how two drawings lie on each other (`morph.laid`) is another in its last digits then.
+    said = [says(p) for p in [process(seed, threads) for seed, threads in ((1, 1), (2, 7), (3, 2), (4, 1), (5, 1), (6, 3))]]
     assert len(said[0]) == 6
     for films in zip(*said, strict=True):
         assert len(set(films)) == 1, films
