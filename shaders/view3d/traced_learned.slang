@@ -9,12 +9,18 @@
 #pragma once
 static const uint kCells = 1u << 16, kWaysAcross = 8u, kWays = kWaysAcross * kWaysAcross;
 static const uint kFacings = 54u;
-static const float kHeardUnit = 1024.0, kHeardMost = 64.0, kSquareUnit = 16.0, kBackUnit = 128.0;  // of a radiance that is told, as whole numbers: 65 thousand of the brightest fit
+static const float kHeardUnit = 1024.0, kHeardMost = 64.0, kSquareUnit = 16.0, kBackUnit = 128.0;  // of a radiance that is told, as whole numbers
 struct Heard {             // of each part of the square: the light that came along ways in it, summed, and how many there were
     uint light[kWays], count[kWays];
     uint square[kWays];    // and the sum of its squares
+    uint over[kWays];      // how often the two went past 32 bits: of the light, and of the squares << 16
     uint back, paths;      // what came back in all to paths that went on from here, by the light they found to their end; and how many told it
+    uint backOver;
 };
+// Whether one of the terms of a sum took it past 32 bits: how many do hangs on the sum alone and not on their order.
+uint past(uint before, uint more) { return before + more < before ? 1u : 0u; }
+uint2 halved(uint2 whole) { return uint2(whole.x >> 1 | whole.y << 31, whole.y >> 1); }
+float together(uint2 whole) { return float(whole.x) + 4294967296.0 * float(whole.y); }
 struct Cell {              // and what comes of that
     uint rows[kWaysAcross / 2u], ways[kWays / 2u];  // how the ways to be taken lie: sums up to and with each row, and each part of a row, 16 bits each
     float light;           // the mean of the light over all of them: what a white surface sends back

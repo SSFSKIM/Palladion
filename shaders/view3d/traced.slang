@@ -73,7 +73,8 @@ struct Traced {
 [[vk::push_constant]] ConstantBuffer<Traced> g;
 
 static const uint kLampCasts = 1u << 7;  // of a lamp's flags: things are in its way
-static const uint kMostSteps = 256u;  // paths end by chance long before
+static const uint kMostSteps = 4096u;  // paths end by chance long before: from kLong steps on, one in fifty at each
+static const uint kLong = 64u;
 // Which numbers of a sample say what.
 static const uint kSpot = 0u, kMoment = 1u, kLens = 2u, kSteps = 4u, kEachStep = 4u;
 
@@ -269,9 +270,13 @@ void tell(inout Walk w, float light) {
     if (w.told == 0u) return;
     const uint at = w.told - 1u;
     const float whole = clamp(light + w.ahead, 0.0, kHeardMost), by = unitOf(seedOf(w.path.numbers.seed ^ w.path.numbers.index * 0x9e3779b9u, 0x100u + w.step));
-    InterlockedAdd(g.heard[at / kWays].light[at % kWays], uint(whole * kHeardUnit + by));
-    InterlockedAdd(g.heard[at / kWays].square[at % kWays], uint(whole * whole * kSquareUnit + by));
-    InterlockedAdd(g.heard[at / kWays].count[at % kWays], 1u);
+    Heard* cell = g.heard + at / kWays;
+    const uint k = at % kWays, light = uint(whole * kHeardUnit + by), square = uint(whole * whole * kSquareUnit + by);
+    uint lights, squares;
+    InterlockedAdd(cell->light[k], light, lights), InterlockedAdd(cell->square[k], square, squares);
+    const uint over = past(lights, light) | past(squares, square) << 16;
+    if (over != 0u) InterlockedAdd(cell->over[k], over);
+    InterlockedAdd(cell->count[k], 1u);
     w.told = 0u;
 }
 Walk begun(uint2 p, uint n) {
@@ -373,7 +378,7 @@ bool follow(inout Walk w) {
         w.back = guide.cell + 1u, w.backOf = lightLuminance(sendsOn), w.backBefore = lightLuminance(w.found.light);
     if (w.step == 0u) w.hope = guide.share > 0.0 ? hope : 0.0;
     else {
-        const float goes = clamp(w.hope > 0.0 && guide.share > 0.0 ? hope / w.hope : w.step >= 2u ? max(sendsOn.r, max(sendsOn.g, sendsOn.b)) : 1.0, .05, 1.0);
+        const float goes = clamp(w.hope > 0.0 && guide.share > 0.0 ? hope / w.hope : w.step >= 2u ? max(sendsOn.r, max(sendsOn.g, sendsOn.b)) : 1.0, .05, w.step >= kLong ? .98 : 1.0);
         if (chance.y >= goes) return false;
         w.part /= goes;
     }
@@ -425,9 +430,12 @@ void csPaths(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint inde
         if (follow(w)) continue;
         const float3 got = select(isfinite(w.found.light), w.found.light, 0.0);
         if (w.back != 0u) {
-            const float came = clamp((lightLuminance(got) - w.backBefore) / w.backOf, 0.0, kHeardMost);
-            InterlockedAdd(g.heard[w.back - 1u].back, uint(came * kBackUnit + unitOf(scatterBits(w.path.numbers.seed ^ n))));
-            InterlockedAdd(g.heard[w.back - 1u].paths, 1u);
+            Heard* cell = g.heard + (w.back - 1u);
+            const uint came = uint(clamp((lightLuminance(got) - w.backBefore) / w.backOf, 0.0, kHeardMost) * kBackUnit + unitOf(scatterBits(w.path.numbers.seed ^ n)));
+            uint backs;
+            InterlockedAdd(cell->back, came, backs);
+            if (past(backs, came) != 0u) InterlockedAdd(cell->backOver, 1u);
+            InterlockedAdd(cell->paths, 1u);
         }
         // An array that a number indexes would lie in the slowest memory an L4 has.
         [ForceUnroll] for (uint q = 0u; q < 4u; ++q)

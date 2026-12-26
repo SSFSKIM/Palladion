@@ -409,7 +409,7 @@ TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
     for (int c = 0; c < 3; ++c) {
       const double mean = sum[c] / pixels;
       EXPECT_NEAR(mean, kSky[c], .25) << "channel " << c;  // light off by one in two hundred
-      EXPECT_LE(most[c] - least[c], what == Film::Even::One ? 6 : 12) << "channel " << c;
+      EXPECT_LE(most[c] - least[c], what == Film::Even::One ? 6 : what == Film::Even::Many ? 12 : 48) << "channel " << c;  // a path in the room goes twenty times from wall to wall
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));

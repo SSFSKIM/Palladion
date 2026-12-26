@@ -24,17 +24,19 @@ static const float kSure = 512.0;    // the mean by parts counts as much as so m
 [numthreads(64, 1, 1)]
 void csRecall(uint3 group : SV_GroupID, uint index : SV_GroupIndex) {
     const uint at = group.y * kRows + group.x;
+    Heard* before = g.before;
     if (index == 0u) {
-        uint2 told = 0u;
-        if (g.before != nullptr) told = uint2(g.before[at].back, g.before[at].paths) / 2u;
-        g.now[at].back = told.x, g.now[at].paths = told.y;
+        uint2 back = 0u;
+        uint paths = 0u;
+        if (before != nullptr) back = halved(uint2(before[at].back, before[at].backOver)), paths = before[at].paths / 2u;
+        g.now[at].back = back.x, g.now[at].backOver = back.y, g.now[at].paths = paths;
     }
     for (uint k = index; k < kWays; k += 64u) {
-        uint3 told = 0u;
-        if (g.before != nullptr) told = uint3(g.before[at].light[k], g.before[at].square[k], g.before[at].count[k]);
-        if (g.part < 8u) told /= 2u;
-        while (told.z > kEnough) told /= 2u;
-        g.now[at].light[k] = told.x, g.now[at].square[k] = told.y, g.now[at].count[k] = told.z;
+        uint2 light = 0u, square = 0u;
+        uint count = 0u;
+        if (before != nullptr) light = uint2(before[at].light[k], before[at].over[k] & 0xffffu), square = uint2(before[at].square[k], before[at].over[k] >> 16), count = before[at].count[k];
+        for (bool less = g.part < 8u; less || count > kEnough; less = false) light = halved(light), square = halved(square), count /= 2u;
+        g.now[at].light[k] = light.x, g.now[at].square[k] = square.x, g.now[at].over[k] = light.y | square.y << 16, g.now[at].count[k] = count;
     }
 }
 
@@ -45,7 +47,10 @@ groupshared uint gCount[kWays];
 [numthreads(64, 1, 1)]
 void csLearn(uint3 group : SV_GroupID, uint index : SV_GroupIndex) {
     const uint at = group.y * kRows + group.x;
-    for (uint k = index; k < kWays; k += 64u) gCount[k] = g.now[at].count[k], gLight[k] = float(g.now[at].light[k]) / kHeardUnit, gSquare[k] = float(g.now[at].square[k]) / kSquareUnit;
+    for (uint k = index; k < kWays; k += 64u) {
+        const uint over = g.now[at].over[k];
+        gCount[k] = g.now[at].count[k], gLight[k] = together(uint2(g.now[at].light[k], over & 0xffffu)) / kHeardUnit, gSquare[k] = together(uint2(g.now[at].square[k], over >> 16)) / kSquareUnit;
+    }
     GroupMemoryBarrierWithGroupSync();
     if (index != 0u) return;
     Cell o = {};
@@ -74,7 +79,7 @@ void csLearn(uint3 group : SV_GroupID, uint index : SV_GroupIndex) {
         }
         // By parts it has little noise, but light gets on by one thing in each node; in a white room with a small window it would take
         // dozens of them. What came back to whole paths has all of it.
-        o.light = (float(g.now[at].back) / kBackUnit + mean * kSure) / (float(g.now[at].paths) + kSure), o.heard = heard;
+        o.light = (together(uint2(g.now[at].back, g.now[at].backOver)) / kBackUnit + mean * kSure) / (float(g.now[at].paths) + kSure), o.heard = heard;
     }
     g.cells[at] = o;
 }
