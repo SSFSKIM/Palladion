@@ -251,9 +251,10 @@ TEST(FormulaPlaceGpu, TheSineOfASmallArgumentKeepsItsDigits) {
       {"sinh", call(Op::Sinh), [](double x) { return std::sinh(x); }, 0},
       {"the slope of cosh", call(Op::Cosh), [](double x) { return std::sinh(x); }, 1},
       {"sin(r) / r", [](eval::Builder&, eval::E x) { return eval::sin(x) / x; }, [](double x) { return std::sin(x) / x; }, 0, [](double) { return 5e-6; }},
-      // What rounding to 32 bits leaves of it is some 1e-7 / r.
+      // What rounding to 32 bits leaves of it is some 1e-7 / r, and an L4's sine above the bound of odd_value 1e-4; with that sine
+      // below it too, the slope is off by 5e-2 at 2e-3 and by 12 at 1e-4.
       {"the slope of sin(r) / r", [](eval::Builder&, eval::E x) { return eval::sin(x) / x; },
-       [](double x) { return std::abs(x) < 1e-3 ? -x / 3 : (std::cos(x) - std::sin(x) / x) / x; }, 1, [](double x) { return 1e-5 + 3e-7 / std::abs(x); }},
+       [](double x) { return std::abs(x) < 1e-3 ? -x / 3 : (std::cos(x) - std::sin(x) / x) / x; }, 1, [](double x) { return 1.5e-4 + 3e-7 / std::abs(x); }},
   };
   for (const Row& r : rows) {
     eval::Builder b;
