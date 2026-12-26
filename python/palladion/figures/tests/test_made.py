@@ -175,6 +175,71 @@ def test_a_hook_that_is_level_stays_so():
         assert (S.matrix("hook")[0, 2, 2] > 1 - 1e-6) == level and np.allclose(S.matrix("hook")[0, :3, 3], (.3, -.6, .5), atol=1e-3)
 
 
+def test_pieces_that_lie_edge_to_edge_come_apart():
+    X, F = np.array([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 1, 0), (1, 1, 0), (1, 2, 0), (0, 2, 0)], float), [(0, 1, 2), (0, 2, 3), (4, 5, 6), (4, 6, 7)]
+    f = P.Figure.made("lid", {"a": (0, 0, 0), "b": ("a", (0, 1, 0))}, skins=P.Skin(P.Mesh(X, F), along=("a", "b"), weights=[(1, 0)] * 4 + [(0, 1)] * 4))
+    m, = f.plain.file.skins.meshes.values()
+    assert m.n == 8
+    of = np.bincount(m.weight_point, m.weight * m.weight_group, 8)
+    assert sorted(zip(m.points[:, 1], of)) == [(0, 0), (0, 0), (1, 0), (1, 0), (1, 1), (1, 1), (2, 1), (2, 1)]
+
+
+def crane(level=True, **more):
+    return P.Figure.made("crane", {"post": (0, 0, 0), "boom": ("post", (0, 0, .5)), "stick": ("boom", (0, -.45, .95)), "hook": ("stick", (0, -.95, .6))}, parts={"hook": P.Box(.1, .1, .1).move_to((0, -.95, .6))},
+                         limbs={"hook": {"bones": ("boom", "stick", "hook"), "level": level}}, own={"swing": ["post turn.z 1"], "tips": ["post turn.x 1"], "leans": ["post turn.y 1"], "lifts": ["stick turn.x 1"], "spins": ["hook turn.z 1"]}, **more)
+
+
+@pytest.mark.parametrize("goal", [{}, {"hook": {"at": (.3, -.6, .5)}}])
+def test_a_hook_stays_level_whatever_it_hangs_from(goal, pld_ir, tmp_path):  # noqa: F811
+    pose = {"swing": .7, "tips": .3, "leans": -.2, "lifts": .3, **goal}
+    M = []
+    for level in (True, False):
+        F = crane(level).plain
+        M.append(F.rig(F.said(dict(F.pose(pose).items()), 1), 1).matrix("hook")[0])
+        assert (M[-1][2, 2] > 1 - 1e-6) == level
+    assert np.allclose(M[0][:3, 3], M[1][:3, 3], atol=1e-6)
+    s, f = P.Scene(fps=FPS), crane(loose=False)
+    s.add(f)
+    s.play(P.Act(f, {.4: {**pose, "spins": .5}}))
+    s.wait(.1)
+    q = [float.fromhex(v) for v in values(s, tmp_path, pld_ir)[-1]["at hook, as built"]["properties"]["rotation"]]
+    F = f.plain
+    S = F.rig(F.said(dict(F.pose({**pose, "spins": .5}).items()), 1), 1)
+    x, y, z, w = q  # as its plain form has it
+    assert abs(x) + abs(y) < 1e-6 and np.allclose(S.matrix("hook")[0, :2, 0], (1 - 2 * z * z, 2 * z * w), atol=1e-6)
+    if not goal:  # and goes on being turned by a word
+        assert abs(2 * np.arctan2(z, w)) > .9
+
+
+def test_a_limb_waits_for_the_one_that_it_hangs_from():
+    f = P.Figure.made("two", {"post": (0, 0, 0), "a 1": ("post", (0, 0, .5)), "a 2": ("a 1", (0, -.4, .7)), "a 3": ("a 2", (0, -.8, .5)), "b 1": ("a 3", (0, -.9, .5)), "b 2": ("b 1", (0, -1.0, .8)), "b 3": ("b 2", (0, -1.3, .6)),
+                              "far": ("post", (.5, 0, .2)), "far 2": ("far", (.5, 0, .3)), "far 3": ("far 2", (.5, 0, .4)), "far 4": ("far 3", (.5, 0, .45)), "c 1": ("far 4", (.5, 0, .5)), "c 2": ("c 1", (.5, -.3, .8)), "c 3": ("c 2", (.5, -.6, .5))},
+                      limbs={k: {"bones": tuple(f"{k} {i}" for i in (1, 2, 3))} for k in "abc"}, places={"on c": ("c 3", .5, -.6, .5)})
+    F = f.plain
+    S = F.rig(F.said(dict(F.pose({"a": {"at": "on c"}, "b": {"at": (.4, -.9, .9)}, "c": {"at": (.3, -.4, .6)}}).items()), 1), 1)
+    assert np.allclose(S.matrix("a 3")[0, :3, 3], (.3, -.4, .6), atol=1e-3) and np.allclose(S.matrix("b 3")[0, :3, 3], (.4, -.9, .9), atol=1e-3)
+
+
+def test_one_of_lamps_alone_has_a_middle_and_is_gone_to():
+    f = P.Figure.made("glow", {"a": (0, 0, 0), "b": ("a", (0, 0, 1))}, parts={"b": P.Mobject(Light(kind="rectangle", size=(.1, .1)))}).shift((0, -2, 0))
+    assert np.allclose(np.asarray(f.get_center(), float), (0, -2, .5))
+    cart = P.Figure.made("cart", {"a": (0, 0, .2)}, parts={"a": P.Sphere((0, 0, .2), .2)}, goes={"rolls": ["a"]})
+    assert P.Walk(cart, to=f)._way.far[0][1] < -.5
+    bones = {"hub": (0, 0, .6)} | {f"{s} {k}": (up and f"{s} {up}" or "hub", (x * .2, y, z)) for s, x in (("left", 1), ("right", -1)) for k, up, y, z in (("hip", None, 0, .6), ("knee", "hip", -.05, .3), ("foot", "knee", 0, 0))}
+    legs = P.Figure.made("legs", bones, limbs={f"{s} leg": {"bones": (f"{s} hip", f"{s} knee", f"{s} foot"), "stands": True} for s in ("left", "right")}, body={"hips": "hub"})
+    assert P.Walk(legs, by=1.0)._way.far[0][1] == pytest.approx(-1.0)
+
+
+def test_a_bone_may_be_called_keys():
+    f = P.Figure.made("piano", {"case": (0, 0, 0), "keys": ("case", (0, -.3, .5)), "keys 2": ("keys", (0, -.4, .5))}, parts={"case": P.Box()}, own={"tips": ["keys turn.x 1"], "fat": ["key:fat 1"]},
+                      skins=P.Skin(P.Box(1, .2, .1).move_to((0, -.4, .5)), along=("keys",), shapes={"fat": lambda p: p * (2, 1, 1)}))
+    F = f.plain
+    assert F.rig.bones["keys"]["parent"] == "case"
+    S = F.rig(F.said(dict(F.pose({"tips": .5, "fat": 1.0}).items()), 1), 1)
+    P0 = F.file.skins.points(f.meshes[0], S, "end")[0]
+    assert np.ptp(P0[:, 0]) == pytest.approx(2.0) and np.allclose(S.matrix("keys")[0, :3, 3], (0, -.3, .5)) and S.matrix("keys")[0, 2, 2] < .95
+
+
 def test_two_look_at_each_other_who_are_told_each_other_whole(pld_ir, tmp_path):  # noqa: F811
     s = P.Scene(fps=FPS)
 

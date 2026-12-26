@@ -334,7 +334,7 @@ class Figure(Posable, SpaceHandle):
 
     # -- where it is -----------------------------------------------------------------------
     def _points(self):
-        return np.concatenate([m.points for n, m in self.plain.file.skins.meshes.items() if n not in self.plain.card.hidden])
+        return self.plain.points
 
     def _placed_members(self) -> list:
         return [*super()._placed_members(), *self.__dict__.get("_parts", {}).values()]

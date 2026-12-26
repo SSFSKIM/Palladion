@@ -114,7 +114,7 @@ def legs_of(F) -> tuple:
             ends.append((name, SIDES.index(chain.limb.side), at(chain.limb.bones[0]), np.asarray(chain.end, float), chain.long, None))
     if not ends:
         return ()
-    skin = np.concatenate([m.points for n, m in F.file.skins.meshes.items() if n not in c.hidden])
+    skin = F.points
     for name, i, top, end, long, toes in ends:
         apart = min((float(np.hypot(*(e[3] - end)[:2])) for e in ends if e[0] != name), default=2 * long)
         near = skin[(np.abs(skin[:, 0] - end[0]) < .5 * apart + 1e-9) & (np.abs(skin[:, 1] - end[1]) < .4 * long) & (skin[:, 2] < end[2] + .02 * long)]
@@ -209,6 +209,8 @@ class Path:
         steps = np.diff(at, axis=0)
         self._at, self._s = at, np.r_[0.0, np.cumsum(np.hypot(*steps.T))]
         self.long = float(self._s[-1])
+        #: How far along it the places are that it was made to go through, where that is known (`driven`), and how far to its left who comes to its end is turned.
+        self.stations = self.comes_in = None
         turns = np.unwrap(np.arctan2(steps[:, 0], -steps[:, 1]))
         turns += _wrapped(turns[0]) - turns[0]
         self._turns, self._middles = turns, (self._s[1:] + self._s[:-1]) / 2
@@ -224,49 +226,68 @@ class Path:
         return at + beyond
 
 
-def driven(points, R: float, ends=None) -> Path:
+#: How narrow a bend may get, against the usual one, that spares a wheeled figure a detour, and how much longer a way may be before a narrower one is taken.
+NARROWS, DETOUR = (1.0, .85, .7, .55), 1.25
+
+
+def _bends(at, h: float, to, r: float, s: int, last=None, e: int = 1):
+    """From a place, looking so far to one's left, round a bend of a radius to one side (`s`: 1 left, -1 right) and straight on to another place; where one is to look so far to
+    one's left there, `last`, a number or many, by a bend to the side `e`. How long it is, how far it goes round, which way straight, and how far round the second bend; the
+    first is infinite where there is none such."""
+    side = lambda a: np.stack([np.cos(a), np.sin(a)], -1)  # noqa: E731  what is to the left of who is turned by a
+    v = to - at - s * r * side(h) + (0 if last is None else e * r * side(last))
+    far, lies = np.hypot(v[..., 0], v[..., 1]), s * r if last is None else (s - e) * r
+    there = far >= abs(lies) + 1e-12
+    a = np.arctan2(v[..., 0], -v[..., 1]) + np.arcsin(np.clip(lies / np.maximum(far, 1e-12), -1, 1))
+    round_ = lambda a: np.where((a := a % (2 * math.pi)) > 2 * math.pi - 1e-6, 0.0, a)  # noqa: E731
+    one, two = round_(s * (a - h)), 0 * a if last is None else round_(e * (last - a))
+    return np.where(there, r * (one + two) + np.sqrt(np.maximum(far * far - lies * lies, 0.0)), np.inf), one, a, two
+
+
+def _widest(at, h, to, R: float) -> float:
+    """The radius of a bend from a place to another: as told, and less where that lies inside of it."""
+    d = to - at
+    across = abs(float(d @ (math.cos(h), math.sin(h))))
+    return min(R, .45 * float(d @ d) / across) if across > 1e-9 else R
+
+
+def _shortest(ways: list):
+    """Of `(how long, the radius of its bends, ...)` the shortest one of the widest bends that spares no great detour."""
+    least = min((w[0] for w in ways), default=np.inf)
+    return min((w for w in ways if w[1] == max(v[1] for v in ways if v[0] <= DETOUR * least)), key=lambda w: w[0]) if least < np.inf else None
+
+
+def driven(points, R: float, ends=None, narrows=(1.0,), by=None) -> Path:
     """The way of a body that can't turn where it stands: from where it is and looks through the points, round bends of a radius `R`, or less where the next place
-    is too near for that, and straight between them; at last, where told, turned so far to its left."""
-    side = lambda a: np.array([math.cos(a), math.sin(a)])  # noqa: E731  what is to the left of who is turned by a
-    at, h, out = np.asarray(points[0], float), 0.0, [np.asarray(points[0], float)]
+    is too near for that, and straight between them; at last, where told, turned so far to its left. `narrows`: by how much the bends of the last piece may be narrower
+    than `R`, so that it needn't go all round to come in as told. `by`: that piece's bends where they are known, `(radius, side, side)`."""
+    side = lambda a: np.array([math.cos(a), math.sin(a)])  # noqa: E731
+    points = [np.asarray(p, float) for p in points]
+    at, h, out, comes = points[0], 0.0, [points[0]], [0]
 
     def bend(C, s, r, a, much):
         k = np.linspace(0, much, max(math.ceil(much / .04), 1) + 1)[1:]
         out.extend(C - s * r * side(a + s * v) for v in k)
 
     for i, to in enumerate(points[1:]):
-        to, best = np.asarray(to, float), None
         last = ends if i == len(points) - 2 else None
-        d = to - at
-        across = abs(float(d @ side(h)))
-        r = min(R, .45 * float(d @ d) / across) if across > 1e-9 else R  # so that the place lies outside of the bend
-        for s in (1, -1):
-            C = at + s * r * side(h)
-            for e in (1, -1) if last is not None else (None,):
-                v = to - C if e is None else to + e * r * side(last) - C
-                far, way = float(np.hypot(*v)), math.atan2(v[0], -v[1])
-                lies = s * r if e is None else (s - e) * r
-                if far < abs(lies) + 1e-12:
-                    continue
-                a = way + math.asin(lies / far)
-                one = (s * (a - h)) % (2 * math.pi)
-                one = 0.0 if one > 2 * math.pi - 1e-6 else one
-                two = 0.0 if e is None else (e * (last - a)) % (2 * math.pi)
-                two = 0.0 if two > 2 * math.pi - 1e-6 else two
-                long = r * (one + two) + math.sqrt(max(far * far - lies * lies, 0.0))
-                if best is None or long < best[0]:
-                    best = long, s, C, one, a, e, two
+        r = _widest(at, h, to, R)
+        kinds = [(r, s, 1) for s in (1, -1)] if last is None else [by] if by is not None else [(r * k, s, e) for k in narrows for s in (1, -1) for e in (1, -1)]
+        best = _shortest([(float(way[0]), *kind, *map(float, way[1:])) for kind in kinds for way in [_bends(at, h, to, kind[0], kind[1], last, kind[2])]])
         if best is None:
-            raise ValueError(f"the place {tuple(float(x) for x in to)} is too near for a figure on four legs to come to it turned as it is to be")
-        _, s, C, one, a, e, two = best
-        bend(C, s, r, h, one)
-        if e is not None:
+            raise ValueError(f"the place {tuple(float(x) for x in to)} is too near for a figure that turns as it goes to come to it turned as it is to be")
+        _, r, s, e, one, a, two = best
+        bend(at + s * r * side(h), s, r, h, one)
+        if last is not None:
             D = to + e * r * side(last)
             out.append(D - e * r * side(a))
             bend(D, e, r, a, two)
         out.append(to)
+        comes.append(len(out) - 1)
         at, h = to, a if last is None else last
-    return Path(out, dense=True)
+    path = Path(out, dense=True)
+    path.stations, path.comes_in = np.r_[0.0, np.cumsum(np.hypot(*np.diff(out, axis=0).T))][comes], h
+    return path
 
 
 def _blurred(v, wide):
@@ -544,6 +565,7 @@ class Walk(Animation):
         self._goes = dict(to=to, by=by, facing=facing, through=tuple(through), before=before, first=first, ground=ground)
         waits = [w for w in f._walks if not w._known]
         self._lies = f._feet_now()
+        self._was = self._left_by(waits[-1] if waits else None)
         self._begin(waits[-1].after if waits else f._stands_at())
         f._walks.append(self)
         for n in self._way.rows:
@@ -616,24 +638,35 @@ class Walk(Animation):
         own = lambda p: inward @ (np.asarray(p, float) - b)  # noqa: E731
         if isinstance(g["facing"], str):
             raise ValueError(f"facing: a place or a thing that it looks to at last, or so many radians to its left, not {g['facing']!r}: it sits on nothing")
-        points, by = [np.zeros(3)], g["by"]
+        goes = going.says(F)
+        flies, by = bool(goes.get("flies")), g["by"]
+        if by is not None and by < 0 and g["facing"] is not None and (flies or goes["rolls"] or goes["follows"]):
+            raise ValueError(f"facing: {F.name} turns as it goes ahead, and not backward: walk it back first, and turn it by a walk `to=` a place")
+        points = [np.array([*going.guide(F, goes), 0.0])]
+        apart = lambda p, q: float(np.linalg.norm((p - q)[:3 if flies else 2]))  # noqa: E731
         if g["to"] is not None:
             points += [own(_where(p)) for p in (*g["through"], g["to"])]
             d = points[-1] - points[-2]
-            far = float(np.hypot(*d[:2]))
+            flat = float(np.hypot(*d[:2]))
             room = _before(g["to"], A @ np.array([*d[:2], 0.0]), F, size) / size if g["before"] is None else g["before"] / size
-            if far <= room + 1e-6 and len(points) == 2 and g["facing"] is None:
-                raise ValueError(f"the walk's end is {far * size:.3g} away and it stops {room * size:.3g} before it, so there is nowhere to go: `before=` is how far it stays away")
-            points[-1] = points[-1] - d * max(room / max(far, 1e-9), 0.0) * (1, 1, 0)
+            points[-1] = points[-1] - d * min(room / max(flat, 1e-9), 1.0) * (1, 1, 0)
+            points = [p for i, p in enumerate(points) if not i or apart(p, points[i - 1]) > 1e-6]
+            if len(points) < 2 and g["facing"] is None:
+                raise ValueError(f"the walk's end is {flat * size:.3g} away and it stops {room * size:.3g} before it, so there is nowhere to go: `before=` is how far it stays away")
         elif by is not None and by > 0:
-            points.append(np.array([0.0, -float(by) / size, 0.0]))
-        points = [p for i, p in enumerate(points) if not i or np.hypot(*(p - points[i - 1])[:2]) > 1e-6]
-        before = [w for w in self._figure._walks if w is not self and not w._known]
-        was = before[-1]._way.left if before and hasattr(before[-1]._way, "left") else self._figure._turned_now()
+            points.append(points[0] - (0.0, float(by) / size, 0.0))
         ground = None if g["ground"] is None else lambda x, y: (float(g["ground"](*(A @ np.array([x, y, 0.0]) + b)[:2])) - b[2]) / size
-        how = self._how if len(self._how) == 1 else [going.Travel(*np.mean([dataclasses.astuple(h) for h in self._how], axis=0))]
-        way = going.Way(F, points, float(by) / size if by is not None and by < 0 else None, how[0], ends=self._facing(g["facing"], lambda p: own(p)[:2], points[-1][:2]), ground=ground, was=was)
+        way = going.Way(F, points, float(by) / size if by is not None and by < 0 else None, self._how, ends=self._facing(g["facing"], lambda p: own(p)[:2], points[-1][:2]), ground=ground, was=self._was)
         self._comes(way, A, b)
+
+    def _left_by(self, walk) -> dict:
+        """How its wheels and what follows it are turned after another walk of it, or at this line of the script."""
+        return {} if not self._own else self._figure._turned_now() if walk is None else walk._way.left
+
+    def _as_planned(self, stands, was) -> bool:
+        """Whether it begins as it was worked out to."""
+        same = lambda a, b: np.abs(np.asarray(a, float) - b).max() <= 1e-9  # noqa: E731
+        return all(map(same, stands, self.stood)) and all(same(was.get(n, 0.0), self._was.get(n, 0.0)) for n in {*was, *self._was})
 
     @property
     def there(self) -> float:
@@ -666,9 +699,9 @@ class Walk(Animation):
     def _starts_here(self, state) -> None:
         """The script has come to where the walk starts (`ScriptState`)."""
         now = self._figure._stands_at()
-        lies = self._figure._feet_now()
-        if any(np.abs(np.asarray(a, float) - b).max() > 1e-9 for a, b in zip(now, self.stood)) or lies != self._lies:
-            self.__dict__["_lies"] = lies
+        lies, was = self._figure._feet_now(), self._left_by(None)
+        if not self._as_planned(now, was) or lies != self._lies:
+            self.__dict__.update(_lies=lies, _was=was)
             self._again(now)
             may = self is state._play or type(state._play) in (Parallel, Sequential) and any(x is self for x in state._play.items)
             if may and self._made is not None and self.length == self._made and self._until is None:  # it is as long as its steps take from there
@@ -714,7 +747,8 @@ class Walk(Animation):
             stands = latest.after
         else:
             stands = f._stands_at()
-        if any(np.abs(np.asarray(a, float) - b).max() > 1e-9 for a, b in zip(stands, self.stood)):
+        if not self._as_planned(stands, was := self._left_by(latest)):
+            self.__dict__["_was"] = was
             self._again(stands)
 
     def _check(self, compiler) -> None:
@@ -794,9 +828,12 @@ def _before(of, way, F, size) -> float:
     from .stage import Figure, Part
 
     _, tall, front = going.size_of(F)
+    front = max(front + float(going.guide(F)[1]), 0.0)  # before what of it goes along the way
     half = Goal(of).across() if hasattr(of, "get_center") else None
     if isinstance(of, (Figure, Part)) or half is None or not any(half):
         return size * (front + .6 * tall) if isinstance(of, (Figure, Part)) else 0.0
+    if np.hypot(*way[:2]) < 1e-9:  # it lies straight over it, or under it
+        return 0.0
     d = np.abs(way[:2]) / max(np.hypot(*way[:2]), 1e-9)
     return min(h / x for h, x in zip(half, d) if x > 1e-6) + size * (front + .08 * tall)
 

@@ -98,6 +98,14 @@ def turned(turn, nod, tilt, share=1.0):
     return T.about(2, a) @ T.about(0, -b) @ T.about(1, -c)
 
 
+def _upright(R):
+    """Of a rotation what of it goes round what is up: the same heading, and level."""
+    c, s = R[:, 0, 0] + R[:, 1, 1], R[:, 1, 0] - R[:, 0, 1]
+    far = np.sqrt(c * c + s * s + 1e-18)
+    c, s, no = c / far, s / far, 0.0 * c
+    return np.stack([np.stack([c, -s, no], -1), np.stack([s, c, no], -1), np.stack([no, no, no + 1.0], -1)], -2)
+
+
 def toward(d):
     """How far aside and up a direction of the figure's own space lies."""
     return np.arctan2(d[..., 0], -d[..., 1]), np.arctan2(d[..., 2], np.hypot(d[..., 0], d[..., 1]))
@@ -867,14 +875,17 @@ class Figure:
         return _rolled(-(.65 * over / a)[:, None] * bend) @ F, way
 
     def _by_turns(self, values) -> list:
-        """The limbs that only this figure has, one that goes to a place on another after that, as a hose does that is fast to an arm: `[(name, chain, the bones that its places go with)]`."""
+        """The limbs that only this figure has, one that hangs from another after that, and one that goes to a place on another, as a hose does that is fast to an arm: `[(name, chain,
+        the bones that it hangs from and that its places go with)]`."""
         B, rows, out = self.rig.bones, [], []
         for name, chain in self.chains.items():
             on = {self.card.places[w[1].at][0] for (at, w) in values if at == name and isinstance(w, tuple) and w[0] == "on" and isinstance(w[1].at, str) and w[1].at in self.card.places}
-            rows.append((name, chain, {b for bone in on if bone for b in (bone, *limbs.above(bone, B))}))
+            rows.append((name, chain, up := limbs.above(chain.limb.bones[0], B), up | {b for bone in on if bone for b in (bone, *limbs.above(bone, B))}))
+        waits = lambda k, by: any(rows[k][by] & set(c.limb.bones) for i, (_, c, *_) in enumerate(rows) if i != k)  # noqa: E731
         while rows:
-            k = next((k for k, (_, chain, after) in enumerate(rows) if not any(after & set(c.limb.bones) for i, (_, c, _) in enumerate(rows) if i != k)), 0)  # two that go to each other: as they come
-            out.append(rows.pop(k))
+            k = next((k for by in (3, 2) for k in range(len(rows)) if not waits(k, by)), 0)  # of two that go to each other, one that hangs from none of the rest
+            name, chain, _, after = rows.pop(k)
+            out.append((name, chain, after))
         return out
 
     def _others(self, out, values, n, steps={}, hung=None):
@@ -896,8 +907,16 @@ class Figure:
                     self._turn(out, first, np.swapaxes(A, 1, 2) @ thrown @ A)
                     placed |= {first}
             if not goals and not limb.stands:
+                if limb.level:  # where the body has it, and upright all the same
+                    S, up = self._so_far(out, n) if (limbs.above(last, B) | {last}) & placed else S, B[last]["parent"]
+                    M, back = B[last]["rest"][:3, :3], S.matrix(up)[:, :3, :3] @ B[up]["rest"][:3, :3].T if up else np.repeat(np.eye(3)[None], n, 0)
+                    out.pop(f"{last}|rotation_euler", None)
+                    out[f"{last}|rotation_quaternion"] = T.to_quat(M.T @ np.swapaxes(back, 1, 2) @ _upright(S.matrix(last)[:, :3, :3] @ M.T) @ M)
+                    if "rot_mode" in B[last]["props"]:
+                        out[f"{last}|prop:rot_mode"] = np.zeros(n)
+                    placed |= {last}
                 continue
-            if (limbs.above(first, B) | after) & placed:  # it hangs from another that has been put somewhere, or goes to a place on one
+            if after & placed:  # it hangs from another that has been put somewhere, or goes to a place on one
                 S = self._so_far(out, n)
             placed |= set(limb.bones)
             hangs, above = S.matrix(first)[:, :3, 3], B[first]["parent"]
@@ -937,7 +956,7 @@ class Figure:
                     to = hangs + d * (far / np.maximum(np.linalg.norm(d, axis=1), 1e-9))[:, None]
                 return to
 
-            E = turned(walks.get("turn", 0.0) + 0.0 * total, walks.get("nod", 0.0) + 0.0 * total, 0.0 * total) if walks else body if limb.level and not limb.stands else np.repeat(np.eye(3)[None], n, 0)
+            E = turned(walks.get("turn", 0.0) + 0.0 * total, walks.get("nod", 0.0) + 0.0 * total, 0.0 * total) if walks else _upright(body) if limb.level and not limb.stands else np.repeat(np.eye(3)[None], n, 0)
             for _ in range(4 if holds and not limb.stands else 1):  # how its end is turned goes by where it is
                 turns = chain.bent(hangs, end_at(E if about is None else about @ E), body, told)
                 E = E if limb.stands or limb.level else turns[-1]
@@ -1048,7 +1067,7 @@ class Figure:
             return None
         last = c.body["head"][-1][0]
         x, y, low = numpy.asarray(B[last]["rest"], float)[:3, 3]
-        skin = numpy.concatenate([m.points for n, m in self.file.skins.meshes.items() if n not in c.hidden])
+        skin = self.points
         skin = skin[skin[:, 2] > low]
         over = skin[numpy.hypot(skin[:, 0] - x, skin[:, 1] - y) < .3 * (low - float(numpy.asarray(B[c.body["chest"]]["rest"], float)[2, 3]))]
         if len(over) < 8:
@@ -1078,7 +1097,7 @@ class Figure:
         at = [numpy.asarray(B[c.side(c.body[k], side)]["rest"], float)[:3, 3] for k in ("leg", "shin", "foot") if k in c.body]
         hip, knee, foot = at if len(at) == 3 else (at[0], (at[0] + at[1]) / 2, at[1])
         mid, long = (hip + knee) / 2, float(numpy.linalg.norm(knee - hip))
-        skin = numpy.concatenate([m.points for n, m in self.file.skins.meshes.items() if n not in c.hidden])
+        skin = self.points
         near = skin[(abs(skin[:, 2] - mid[2]) < .12 * long) & (abs(skin[:, 0] - mid[0]) < .10 * long) & (abs(skin[:, 1] - mid[1]) < .5 * long)]
         return long, float(numpy.linalg.norm(foot - knee)), float(mid[1] - near[:, 1].min()) if len(near) else .2 * long
 
@@ -1612,12 +1631,19 @@ class Figure:
         low, high = self.size
         return "\n".join([f"{self.name}, {high[2] - low[2]:.2f} m tall as it stands", *(f"{n}: {', '.join(v)}" for n, v in says.items() if v)])
 
+    @functools.cached_property
+    def points(self):
+        """The points of what is seen of it, at rest; of one that has no mesh, of lamps or of words alone, where its bones begin."""
+        meshes = [m.points for n, m in self.file.skins.meshes.items() if n not in self.card.hidden]
+        return numpy.concatenate(meshes or [numpy.array([b["rest"][:3, 3] for b in self.rig.bones.values() if b["deform"]] or [(0.0, 0.0, 0.0)])])
+
     # -- pictures --------------------------------------------------------------------------
     @functools.cached_property
     def size(self):
         """The corners of the space it fills as it stands, of what is drawn."""
         S = self.state()
-        P = np.concatenate([self.file.skins.points(n, S, "skin")[0] for n in self.file.skins.meshes if n not in self.card.hidden])
+        P = [self.file.skins.points(n, S, "skin")[0] for n in self.file.skins.meshes if n not in self.card.hidden]
+        P = np.concatenate(P) if P else self.points
         return P.min(0), P.max(0)
 
     def view(self, S, of="face", wide=None, aside=.22, up=.02, turns=False):

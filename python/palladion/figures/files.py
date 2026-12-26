@@ -22,11 +22,15 @@ def bone(name, parent, rest, length, **more) -> dict:
 
 
 def rig_data(name, bones, keys, **more) -> dict:
-    """The rig of bones alone. `keys`: the shape keys of each mesh by its name; each is a number of the bone `keys`, that drives it in all that have it."""
+    """The rig of bones alone. `keys`: the shape keys of each mesh by its name; each is a number of a bone of their own, that drives it in all that have it: "keys", or with
+    a number after that where a bone of the figure is called so."""
+    there, holds = {b["name"] for b in bones}, "keys"
+    while holds in there:
+        holds = f"keys {int(holds[5:] or 1) + 1}"
     props = {k: 0.0 for of in keys.values() for k in of}
     drivers = [dict(owner="keys:" + n, path=f'key_blocks["{k}"].value', index=0, type="SCRIPTED", expr="x", mute=False, mods=[], keys=dict(extend="CONSTANT", k=[]),
-                    vars=[dict(name="x", type="SINGLE_PROP", targets=[dict(id=None, path=f'pose.bones["keys"]["{k}"]', bone="keys", channel=None, space=None, mode=None)])]) for n, of in keys.items() for k in of]
-    return dict(name=name, world=AT_REST, bones=[*bones, bone("keys", None, AT_REST, bones[0]["length"], deform=False, props=props)], actions={}, drivers=drivers, shapes={}, **more)
+                    vars=[dict(name="x", type="SINGLE_PROP", targets=[dict(id=None, path=f'pose.bones["{holds}"]["{k}"]', bone=holds, channel=None, space=None, mode=None)])]) for n, of in keys.items() for k in of]
+    return dict(name=name, world=AT_REST, bones=[*bones, bone(holds, None, AT_REST, bones[0]["length"], deform=False, props=props, holds_keys=True)], actions={}, drivers=drivers, shapes={}, **more)
 
 
 def mesh_data(m: dict, called, material: str, volume=False) -> tuple[dict, dict]:
@@ -47,9 +51,10 @@ def mesh_data(m: dict, called, material: str, volume=False) -> tuple[dict, dict]
     return a, dict(groups=[called(b) for b in used], stages=[dict(kind="skin", volume=volume)], keys=[(k, 0.0, 0.0, 1.0) for k, _ in mine], materials=[material], matrix=AT_REST)
 
 
-def welded(P, N, keys=(), alike=.5) -> tuple[np.ndarray, np.ndarray]:
+def welded(P, N, keys=(), alike=.5, goes=None) -> tuple[np.ndarray, np.ndarray]:
     """A model has a point once for each corner whose picture or normal differs; here one of one place and one normal is one again, so that its two sides go
-    together and are shaded as one. Which are kept, and which of these each is. `alike`: the cosine up to which two normals are one."""
+    together and are shaded as one. Which are kept, and which of these each is. `alike`: the cosine up to which two normals are one. `goes`:
+    the share that each bone has in each point; two that go with other bones are two, so that what is laid edge to edge comes apart."""
     what = np.round(np.concatenate([P, *keys], 1) * 2e4).astype(np.int64)
     _, of = np.unique(what, axis=0, return_inverse=True)
     of = of.ravel()
@@ -60,7 +65,7 @@ def welded(P, N, keys=(), alike=.5) -> tuple[np.ndarray, np.ndarray]:
         here = []
         for q in order[a:b]:
             for r in here:
-                if N[firsts[r]] @ N[q] > alike:
+                if N[firsts[r]] @ N[q] > alike and (goes is None or np.abs(goes[firsts[r]] - goes[q]).max() < 1e-3):
                     new[q] = r
                     break
             else:

@@ -90,9 +90,10 @@ class Card:
         if line.startswith("key:"):
             key, much = line[4:].rsplit(" ", 1)
             key = key.strip().replace("*", self.key_sides[side])
-            if key not in self.bones.get("keys", {"props": ()})["props"]:
+            holds = next((n for n, b in self.bones.items() if b.get("holds_keys")), "keys")
+            if key not in self.bones.get(holds, {"props": ()})["props"]:
                 raise KeyError(f"the card's line {line!r}: the figure has no shape key {key!r}")
-            return f"keys|prop:{key}", None, float(much)
+            return f"{holds}|prop:{key}", None, float(much)
         m = _LINE.match(line.strip())
         if m is None:
             raise ValueError(f"the card's line {line!r} isn't one: \"<bone> turn.x .35\"")

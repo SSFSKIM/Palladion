@@ -156,3 +156,116 @@ def test_a_card_that_says_what_is_not_there():
         P.Walk(cart(), facing=1.0)
 
 
+def test_what_goes_by_a_distance_goes_so_far_whatever_leads_it():
+    for by in (1.0, .4, .2, -.3):
+        assert np.allclose(P.Walk(snake(), by=by)._way.far[0], (0, -by, 0), atol=1e-6)
+    way = P.Walk(snake(), to=(0, -2))._way  # and to a place its front goes
+    assert way.far[0][1] == pytest.approx(-1.6, abs=1e-6)
+
+
+def bird(**goes):
+    return P.Figure.made("bird", {"body": (0, 0, 0)}, parts={"body": P.Sphere((0, 0, 0), .1)}, body={"hips": "body"}, goes={"flies": True, "bend": .3, "pace": 1.5, **goes})
+
+
+@pytest.mark.parametrize("weaves", [{}, {"weaves": (.05, .5)}])
+def test_one_flies_straight_up_and_over_its_own_way(weaves):
+    through = [(0, 0, 1), (0, -2, 1), (1.5, -2, .2), (1.5, 0, .2), (0, -.8, 2), (0, -2, 2.5), (0, -2, .5)]
+    way = P.Walk(bird(**weaves), to=(0, -3.5, .5), through=through)._way
+    at = np.stack([way.rows["place", k] for k in "xyz"], 1)
+    k = 0
+    for p in [*through, (0, -3.5, .5)]:  # one after the other, each as high as it is said
+        off = np.linalg.norm(at[k:] - p, axis=1)
+        near = np.nonzero(off < .03 + .1 * bool(weaves))[0]
+        assert len(near), p
+        k += int(near[0])
+    v = np.linalg.norm(np.diff(at, axis=0), axis=1) * 120
+    assert v.max() < 1.5 * 1.7 and np.abs(np.diff(way.rows["place", "turn"])).max() < (.15 if weaves else .06)
+    up = P.Walk(bird(), to=(0, 0, 2), facing=1.0)._way
+    assert np.allclose(up.far[0], (0, 0, 2)) and up.far[1] == pytest.approx(1.0) and ("hips", "nod") not in up.rows
+    assert up.seconds == pytest.approx(P.Walk(bird(), to=(0, -2, 0))._way.seconds)
+    with pytest.raises(ValueError, match="nowhere to go"):
+        P.Walk(bird(), to=(0, 0, 0))
+
+
+def test_wheels_begin_as_the_walk_before_has_left_them(pld_ir, tmp_path):  # noqa: F811
+    turned = lambda w, i: w._way.rows["bone", "back left|x"][i]  # noqa: E731
+    s, f = P.Scene(fps=FPS), cart()
+    s.add(f)
+    first, second = P.Walk(f, by=1.0), P.Walk(f, by=2.0)
+    f.shift((1, 0, 0))
+    s.play(first)
+    assert turned(first, 0) == 0 and turned(first, -1) == pytest.approx(5, abs=1e-3)
+    s.play(second)
+    assert turned(second, 0) == turned(first, -1) and turned(second, -1) == pytest.approx(15, abs=1e-3)
+    s, f = P.Scene(fps=FPS), cart()  # and in one play, whichever was made first
+    s.add(f)
+    late, early = P.Walk(f, by=2.0), P.Walk(f, by=1.0)
+    s.play(late.at(6), early.at(0))
+    values(s, tmp_path, pld_ir)
+    assert turned(early, 0) == 0 and turned(late, 0) == turned(early, -1) == pytest.approx(5, abs=1e-3)
+
+
+def test_what_steers_looks_at_last_where_it_is_told():
+    for to, facing in (((2.5, -3), 0.0), ((2.5, -3), 2.0), ((0, -4), -1.2), ((-3, 1), None)):
+        f = cart()
+        way = P.Walk(f, to=to, facing=facing)._way
+        assert np.allclose(way.far[0][:2], to, atol=1e-6) and np.hypot(*np.diff(way.place, axis=0).T).sum() < 2.2 * np.hypot(*to)
+        if facing is not None:
+            assert (way.far[1] - facing + np.pi) % (2 * np.pi) - np.pi == pytest.approx(0, abs=.01)
+    with pytest.raises(ValueError, match="not backward"):
+        P.Walk(cart(), by=-1, facing=1.0)
+
+
+def stool(n=3):
+    bones, limbs = {"hub": (0, 0, .8)}, {}
+    for i in range(n):
+        c, s = np.sin(2 * np.pi * i / n) * .4, -np.cos(2 * np.pi * i / n) * .4
+        bones |= {f"h{i}": ("hub", (c / 2, s / 2, .8)), f"k{i}": (f"h{i}", (c, s, .5)), f"f{i}": (f"k{i}", (c, s, 0))}
+        limbs[f"leg {i}"] = {"bones": (f"h{i}", f"k{i}", f"f{i}"), "stands": True}
+    return P.Figure.made("stool", bones, parts={"hub": P.Sphere((0, 0, .85), .2)}, limbs=limbs, body={"hips": "hub"}), bones
+
+
+def test_feet_stay_on_a_slope_that_the_body_goes_up():
+    f, bones = stool()
+    slope = lambda x, y: .25 * float(np.clip(-y - .3, 0, 2))  # noqa: E731
+    way = P.Walk(f, to=(0, -2.6), before=0, ground=slope)._way
+    assert way.far[0][2] == pytest.approx(slope(0, -2.6))
+    where = stands(f.plain, way)
+    for i in range(3):
+        p = where(f"f{i}", bones[f"f{i}"][1])
+        still = np.linalg.norm(np.gradient(p[:, :2], axis=0), axis=1) * 120 < 1e-6
+        still[-60:] = False
+        still &= np.linalg.norm(p - p[0], axis=1) > .01  # at last, and at first, it stands as at rest
+        assert still.sum() > 60
+        off = p[still, 2] - np.array([slope(*q) for q in p[still, :2]])
+        assert np.abs(off).max() < .01
+
+
+def test_what_hops_up_a_step_is_on_the_ground_as_it_lands():
+    f = P.Figure.made("spring", {"foot": (0, 0, 0)}, parts={"foot": P.Box(.2, .2, .2).shift((0, 0, .1))}, goes={"hops": {"each": .4, "high": .3}})
+    ground = lambda x, y: .1 * np.floor(-y / .4 + .5)  # noqa: E731
+    way = P.Walk(f, to=(0, -1.6), before=0, ground=ground)._way
+    z = way.rows["place", "z"]
+    for k, (a, b) in enumerate(way.leaps):
+        assert np.interp(b, way.times, z) == pytest.approx(.1 * (k + 1), abs=.02) and np.interp(a, way.times, z) == pytest.approx(.1 * k, abs=.02)
+    assert np.abs(np.diff(z)).max() < .035
+
+
+@pytest.mark.parametrize("hops", [True, {}])
+def test_hops_with_nothing_said_of_them(hops):
+    f = P.Figure.made("block", {"a": (0, 0, 0)}, parts={"a": P.Box(.2, .2, .4).shift((0, 0, .2))}, goes={"hops": hops})
+    way = P.Walk(f, by=1.0)._way
+    assert len(way.leaps) == 5 and way.rows["place", "z"].max() == pytest.approx(.1, abs=1e-3)
+
+
+def test_moods_come_one_after_the_other():
+    def half(f, *moods):
+        way = P.Walk(f, by=4.0, mood=list(moods))._way
+        s = np.hypot(way.rows["place", "x"], way.rows["place", "y"])
+        return np.interp(2.0, s, way.times) / way.seconds, way
+    a, b = half(cart(), "slow", "hurried")[0], half(cart(), "hurried", "slow")[0]
+    assert a > .65 and b < .35
+    spring = lambda: P.Figure.made("spring", {"foot": (0, 0, 0)}, parts={"foot": P.Box(.2, .2, .2)}, goes={"hops": {"each": .4, "high": .2}})  # noqa: E731
+    way = half(spring(), "tired", "happy")[1]
+    tops = [way.rows["place", "z"][(way.times > a) & (way.times < b)].max() for a, b in way.leaps]
+    assert tops[0] == pytest.approx(.1, abs=.01) and tops[-1] == pytest.approx(.3, abs=.01) and (np.diff(tops) > -1e-3).all()

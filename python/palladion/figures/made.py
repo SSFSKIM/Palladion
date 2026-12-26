@@ -300,7 +300,7 @@ def _said(look) -> dict:
 
 def _one(P, N, tris, uv, bones, weights, keys) -> dict:
     own = tris.size == len(P) and (N[::3] == N[1::3]).all()  # shaded flat, but for what lies in one plane
-    firsts, new = files.welded(P, N, [d for _, d in keys], .9999 if own else .5)
+    firsts, new = files.welded(P, N, [d for _, d in keys], .9999 if own else .5, weights)
     faces = new[tris]
     keep = (faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 2] != faces[:, 0])
     return dict(points=P[firsts], normals=N[firsts], faces=faces[keep], uv=uv[tris[keep]].reshape(-1, 2), bones=bones[firsts], weights=weights[firsts], keys=[(k, d[firsts]) for k, d in keys])

@@ -22,6 +22,7 @@ from collections.abc import Mapping
 import numpy as np
 
 from palladion.rig import walk as G
+from palladion.rig.paces import blend, over
 
 from . import turns as T
 
@@ -84,7 +85,7 @@ def says(F) -> dict:
 def of_its_own(F) -> bool:
     """Whether it goes some other way than on pairs of legs."""
     goes = says(F)
-    if any(goes.get(k) for k in ("rolls", "follows", "hops", "flies")):
+    if goes["hops"] is not None or any(goes.get(k) for k in ("rolls", "follows", "flies")):
         return True
     legs = _legs(F)
     by: dict = {}
@@ -101,9 +102,14 @@ def _legs(F) -> dict:
 
 def size_of(F) -> tuple[float, float, float]:
     """How high its lowest point is at rest, how tall it is, and how far before its middle it goes."""
-    P = [m.points for n, m in F.file.skins.meshes.items() if n not in F.card.hidden] or [np.array([b["rest"][:3, 3] for b in F.rig.bones.values()])]
-    P = np.concatenate(P)
+    P = F.points
     return float(P[:, 2].min()), float(np.ptp(P[:, 2])), max(-float(P[:, 1].min()), 0.0)
+
+
+def guide(F, goes=None) -> np.ndarray:
+    """What of it goes along the way, x and y at rest: its middle, or the front of what follows."""
+    chains = (goes or says(F))["follows"]
+    return F.rig.bones[chains[0][0]]["rest"][:2, 3] * (0, 1) if chains else np.zeros(2)
 
 
 def _about(a):
@@ -117,74 +123,95 @@ def _slope(v, t):
 
 
 class Way:
-    """As `walking.Way`: `times`, and the `rows` of the figure's place and of what moves on it, by their names in `Figure.said`. `points`: the places that it goes through, in its
-    own space as it stands at the start; `was`: how its wheels and chains are turned by then."""
+    """As `walking.Way`: `times`, and the `rows` of the figure's place and of what moves on it, by their names in `Figure.said`. `points`: the places that what goes along the way
+    (`guide`) goes through, in its own space as it stands at the start, from where it is on. `how`: its ways of going, one after the other. `was`: how its wheels and chains
+    are turned by then."""
 
-    def __init__(self, F, points, by: float | None, how: Travel, *, ends=None, ground=None, was: dict | None = None):
-        from .walking import Path, _wrapped, driven
+    def __init__(self, F, points, by: float | None, how: list, *, ends=None, ground=None, was: dict | None = None):
+        from .walking import NARROWS, Path, _blurred, _wrapped, driven
 
-        self.F, self.goes, self.how, self.was, self.rows = F, says(F), how, was or {}, {}
+        self.F, self.goes, self.was, self.rows = F, says(F), was or {}, {}
+        #: How it goes at so much of its way, from 0 to 1, and the mean of that.
+        self.manner, self.how = lambda x: over(how, np.asarray(x, float)), blend([(h, 1 / len(how)) for h in how])
         self.low, self.tall, self.front = size_of(F)
         goes, self.legs = self.goes, _legs(F)
         size = np.mean([long for _, long in self.legs.values()]) if self.legs else .5 * self.tall
-        self.pace = float(goes.get("pace", .45 * math.sqrt(GRAVITY * size))) * how.pace
+        self.fast = float(goes.get("pace", .45 * math.sqrt(GRAVITY * size)))
+        self.pace = self.fast * self.how.pace
         hops = goes["hops"] if goes["hops"] is not None else {} if len(self.legs) == 1 else None
-        rolls = bool(goes["rolls"] or goes["follows"] or goes.get("flies"))
+        flies = bool(goes.get("flies"))
+        rolls = bool(goes["rolls"] or goes["follows"] or flies)
         back = by is not None and by < 0
-        P = np.array(points, float)
-        #: What of it goes along the way: its middle, or the front of what follows.
-        guide = self._at(goes["follows"][0][0])[:2] * (0, 1) if goes["follows"] else np.zeros(2)
-        P[0, :2] = guide
+        P, lead = np.array(points, float), guide(F, goes)
+        on = [0]  # the places that lie elsewhere on the ground than the one before
+        for i in range(1, len(P)):
+            on += [i] if np.hypot(*(P[i] - P[on[-1]])[:2]) > 1e-6 else []
+        axle, along = self._axle(), None
         if back:
             path = Path([(0, 0), (0, -1.0)])
             long = by
-        elif len(P) < 2:
+        elif len(on) < 2:
             path, long = Path([(0, 0), (0, -1.0)]), 0.0
         else:
             bend = float(goes.get("bend", max(self._wheelbase() * 1.6, 1.2 * size, sum(self._long(c) for c in goes["follows"]) * .25)))
-            path = driven(P[:, :2], bend, ends) if rolls else Path(P[:, :2])
+
+            def path_to(ends, by=None):
+                path = driven(P[on, :2], bend, ends, NARROWS, by) if rolls else Path(P[on, :2])
+                return self._woven(path, *map(float, goes["weaves"])) if goes.get("weaves") else path
+            path = self._looks(path_to, P[on, :2], bend, axle, ends) if rolls and ends is not None and axle > 1e-6 else path_to(ends)
             long = path.long
+        if flies and not back and len(P) > 1:  # its way is as long as it is in the air, up and down too
+            along = self._flown(np.array([path.stations[on.index(max(j for j in on if j <= i))] for i in range(len(P))]) if len(on) > 1 else np.zeros(len(P)), P[:, 2] - P[0, 2])
+            long = along.long
         if rolls and not long:
             raise ValueError(f"{F.name} turns as it goes: give the walk a place too, `to=`")
-        if goes.get("weaves") and not back:
-            path = self._woven(path, *map(float, goes["weaves"]))
-            long = path.long
-        begins, last = (0.0, 0.0) if back or not long else (float(path.turn(0.0)), float(path.turn(long)))
+        begins, last = (0.0, 0.0) if back or len(on) < 2 else (float(path.turn(0.0)), float(path.turn(path.long)))
         ends = last if ends is None else last + _wrapped(ends - last)
         if hops is not None:
             t, s, up, turn, closed = self._hops(hops, long, begins, last, ends, path)
         else:
             t, s, closed = self._rolls(long, 0.0 if rolls else abs(begins), 0.0 if rolls else abs(ends - last))
             up = 0 * t
-            turn = path.turn(np.clip(s, 0, None)) if long > 0 else 0 * t
+        self.now, over_ground = self._at_times(t, s), s if along is None else along(s)[0]
+        if hops is None:
+            turn = path.turn(np.clip(over_ground, 0, None)) if len(on) > 1 else 0 * t
             if not rolls:  # it turns where it stands before it goes, and once it has come
                 a, b = self._turns
                 turn = np.where(t < a, begins * G._smooth(t / max(a, 1e-9)), turn) + (ends - last) * G._smooth((t - closed + b) / max(b, 1e-9))
+            elif len(on) < 2 and along is not None:  # straight up or down, it comes round on the way
+                turn = ends * G._smooth(s / long)
         turn = turn - turn[0] * (1 - G._smooth(t / .3))  # a bend's first piece is turned already
-        place = path.place(s)
-        if guide.any():
-            place = place + (guide if back else 0) - np.einsum("nij,j->ni", _about(turn)[:, :2, :2], guide)
-        if (axle := self._axle()) > 1e-6 and not back:  # what follows a point of the way with its axle behind that
-            turn = self._towed(place, axle, turn)
-        high = 0 * t
+        place = path.place(over_ground) + (P[0, :2] if len(on) < 2 and not back else 0)
+        if lead.any():
+            place = place + (lead if back else 0) - np.einsum("nij,j->ni", _about(turn)[:, :2, :2], lead)
+        if axle > 1e-6 and not back:  # what follows a point of the way with its axle behind that
+            turn = self._towed(place, axle, turn[0])
+        self.ground, high = None, 0 * t
         if ground is not None:
-            high = np.array([ground(*p) for p in place]) - ground(0.0, 0.0)
-        if goes.get("flies") and P.shape[1] > 2 and long > 0:
-            at = [0.0] + [float(path._s[int(np.hypot(*(path._at - p[:2]).T).argmin())]) for p in P[1:-1]] + [path.long]
-            at = np.maximum.accumulate(np.array(at) + 1e-9 * np.arange(len(at)))
-            high = high + G._through(at, P[:, 2] - P[0, 2], s)
+            level = float(ground(0.0, 0.0))
+            self.ground = lambda x, y: float(ground(x, y)) - level
+            high = np.array([self.ground(*p) for p in place])
+            if hops is not None:  # in the air it goes from where it was to where it lands, whatever lies between
+                lies = np.r_[0.0, [np.interp(b, t, high) for _, b in self.leaps]]
+                high = sum(((v - u) * np.clip((t - a) / (b - a), 0, 1) for (a, b), u, v in zip(self.leaps, lies, lies[1:])), 0 * t)
+            elif self.legs and not rolls:  # a body on legs goes over an edge before and after it, and begins and ends where the ground is
+                near = G._smooth(np.minimum(t, t[-1] - t) / .3)
+                exact = np.where(t < t[-1] / 2, high[0], high[-1])
+                high = exact + (_blurred(high, .12 * RATE) - exact) * near
+        if along is not None:
+            high = high + along(s)[1]
         self.t, self.s, self.turn, self.place = t, s, turn, place
         self.times, self.seconds, self.there = t, float(t[-1]), float(closed)
         self.steps, going = 1, G._smooth(t / .4) * G._smooth((t[-1] - t) / .4)
         rows = self.rows
         rows |= {("place", "x"): place[:, 0], ("place", "y"): place[:, 1], ("place", "z"): high + up, ("place", "turn"): turn}
         if self.legs:
-            self._steps(hops, up, going)
+            self._steps(hops, going, high)
         self._wheels()
         for k, chain in enumerate(goes["follows"]):
             self._follow(chain, high)
         self._leans(going, high)
-        rows |= cycles(F, goes, how, t, s)
+        rows |= cycles(F, goes, self.now, t, s)
         rows["held", ""] = going
         self.rows = {n: np.broadcast_to(np.asarray(v, float), t.shape) for n, v in rows.items() if n[0] in ("place", "bone") or np.ptp(v) > 1e-9 or abs(v[0]) > 1e-9}
         self.left = {n: float(v[-1]) for n, v in self.rows.items() if n[0] == "bone"}
@@ -195,49 +222,76 @@ class Way:
         """An even pace between a start and a stop, with the turns before and after where it makes them on the spot."""
         a, b = (0.0 if x < .02 else .35 + .45 * x for x in (begins, ends))
         self._turns = a, b
-        ease, far, v = EASES * self.how.eases, abs(long), self.pace
-        if far < v * ease:
-            v = math.sqrt(far * v / ease) if far else 0.0
-            ease = far / v if far else 0.0
-        whole = far / v + ease if far else 0.0
+        # `gone`: the seconds that its ways of going would take to there without a start and a stop; it goes through these at one a second.
+        far, x = abs(long), np.linspace(0, 1, 2001)
+        slow = np.broadcast_to(1 / (self.fast * self.manner(x).pace), x.shape)
+        gone = far * np.r_[0.0, np.cumsum((slow[1:] + slow[:-1]) / 2 * np.diff(x))]
+        starts, stops = (EASES * float(self.manner(v).eases) for v in (0.0, 1.0))
+        top = min(1.0, math.sqrt(2 * gone[-1] / (starts + stops)))
+        starts, stops = max(top * starts, 1e-9), max(top * stops, 1e-9)
+        whole = gone[-1] / top + (starts + stops) / 2 if far else 0.0
         t = np.linspace(0, a + whole + b, max(math.ceil((a + whole + b) * RATE), 2) + 1)
         u = t - a
         ramp = lambda x: (lambda y: y ** 3 - y ** 4 / 2)(np.clip(x, 0, 1))  # what a smoothstep comes to  # noqa: E731
-        s = v * ease * (ramp(u / max(ease, 1e-9)) - ramp((u - (whole - ease)) / max(ease, 1e-9))) + v * (np.clip(u - ease, 0, None) - np.clip(u - whole, 0, None)) if far else 0 * t
-        return t, math.copysign(1, long) * np.minimum(s, far), a + whole + b if b else a + whole
+        q = top * (starts * ramp(u / starts) + np.clip(u - starts, 0, None) - stops * ramp((u - whole + stops) / stops) - np.clip(u - whole, 0, None))
+        return t, long * np.interp(q, gone, x) if far else 0 * t, a + whole + b if b else a + whole
+
+    def _at_times(self, t, s) -> Travel:
+        """How it goes at each of these moments."""
+        gone = np.r_[0.0, np.cumsum(np.abs(np.diff(s)))]
+        x = gone / gone[-1] if gone[-1] > 1e-9 else t / t[-1]
+        return Travel(*(np.broadcast_to(np.asarray(v, float), t.shape) for v in dataclasses.astuple(self.manner(x))))
+
+    @staticmethod
+    def _flown(over_ground, high):
+        """A way through the air that goes through places so far along the ground and so high: a function from how far along it one is to both, `long` its length. Where it goes
+        straight up or down it stays over its place, so that it halts for a moment where that begins and ends."""
+        at = np.r_[0.0, np.cumsum(np.hypot(np.diff(over_ground), np.diff(high)))]
+        # Beyond its ends the ground goes on by as it did, and it is level, but for what goes straight up or down.
+        long, more = [at[1] - at[0], at[-1] - at[-2]], lambda y, level: [y[0] - level(y[1] - y[0], at[1] - at[0]), *y, y[-1] + level(y[-1] - y[-2], at[-1] - at[-2])]  # noqa: E731
+        X_, Y_, Z_ = np.r_[-long[0], at, at[-1] + long[1]], more(over_ground, lambda d, _: d), more(high, lambda d, long: d * abs(d / long) ** 3)
+
+        def along(s):
+            return G._through(X_, Y_, s), G._through(X_, Z_, s)
+        along.long = float(at[-1])
+        return along
 
     def _hops(self, hops, long, begins, last, ends, path):
         """Leap after leap: it crouches, flies as long as its height takes and lands; it moves in the air alone, and turns there."""
-        each, high = float(hops.get("each", .5 * self.tall)) * self.how.each, float(hops.get("high", .25 * self.tall)) * self.how.high
+        each, high = float(hops.get("each", .5 * self.tall)), float(hops.get("high", .25 * self.tall))
         n0, n1 = (0 if abs(x) < .5 else math.ceil(abs(x) / 1.3) for x in (begins, ends - last))
-        n = max(round(abs(long) / each), 1) if long else 0
+        n = max(round(abs(long) / (each * self.how.each)), 1) if long else 0
         n1 = max(n1, 1) if not n and not n0 and abs(ends - last) > .02 else n1
-        fly, down, land = 2 * math.sqrt(2 * high / GRAVITY) / self.how.pace ** .5, CROUCHES / self.how.pace, LANDS / self.how.pace
-        falls = np.r_[np.zeros(n0), np.arange(1, n + 1) / max(n, 1) * long, np.full(n1, long)]
+        whole = n0 + n + n1
+        # How it goes in each: those on the spot are as the first on the way, or as the last.
+        how = self.manner(np.clip((np.arange(whole) - n0 + .5) / n, 0, 1) if n else (np.arange(whole) + .5) / max(whole, 1))
+        each, high, pace = (np.broadcast_to(np.asarray(v, float), whole) for v in (how.each, high * how.high, how.pace))
+        fly, down, land = 2 * np.sqrt(2 * high / GRAVITY) / pace ** .5, CROUCHES / pace, LANDS / pace
+        falls = np.r_[np.zeros(n0), np.cumsum(each[n0:n0 + n]) / max(each[n0:n0 + n].sum(), 1e-9) * long, np.full(n1, long)]
         turns = np.r_[begins * np.arange(1, n0 + 1) / max(n0, 1), [float(path.turn(f)) if long > 0 else 0.0 for f in falls[n0:n0 + n]], last + (ends - last) * np.arange(1, n1 + 1) / max(n1, 1)]
         if not n1 and len(turns):
             turns[-1] = ends
         # Between two leaps it lands and crouches at once: what it gives as it lands is the crouch of the next.
-        leaves = down + np.arange(len(falls)) * (fly + down)
-        lands = leaves + fly
-        end = (lands[-1] if len(lands) else 0.0) + land * 2.5
+        lands = np.cumsum(fly + down)
+        leaves = lands - fly
+        end = lands[-1] + land[-1] * 2.5 if whole else 2.5 * LANDS
         t = np.linspace(0, end, max(math.ceil(end * RATE), 2) + 1)
         s, up, turn, was, round_ = 0 * t, 0 * t, 0 * t, 0.0, 0.0
-        for a, b, f, r in zip(leaves, lands, falls, turns):
+        for a, b, f, r, h in zip(leaves, lands, falls, turns, high):
             u = np.clip((t - a) / (b - a), 0, 1)
-            s, up, turn = s + (f - was) * u, up + 4 * high * u * (1 - u), turn + (r - round_) * G._smooth(u)
+            s, up, turn = s + (f - was) * u, up + 4 * h * u * (1 - u), turn + (r - round_) * G._smooth(u)
             was, round_ = f, r
         self.leaps = list(zip(leaves, lands))
         at, v = [0.0], [0.0]
         for i, (a, b) in enumerate(self.leaps):
-            at += [a - .3 * down if not i else (self.leaps[i - 1][1] + a) / 2, a + .12 * fly, a + .55 * fly, b - .02 * fly]
+            at += [a - .3 * down[0] if not i else (self.leaps[i - 1][1] + a) / 2, a + .12 * fly[i], a + .55 * fly[i], b - .02 * fly[i]]
             v += [1.0, -STRETCH, .1, 0.0]
         if self.leaps:
-            at += [self.leaps[-1][1] + .55 * land, end]
+            at += [self.leaps[-1][1] + .55 * land[-1], end]
             v += [GIVES, 0.0]
         self.crouch = G._through(at, v, t) if len(at) > 1 else 0 * t
         if "with" in hops:
-            self.rows["word", hops["with"]] = self.crouch * float(hops.get("much", 1.0)) * self.how.high ** .5
+            self.rows["word", hops["with"]] = self.crouch * float(hops.get("much", 1.0)) * self._at_times(t, s).high ** .5
         return t, s, up, turn, float(lands[-1]) if len(lands) else end
 
     @staticmethod
@@ -247,7 +301,10 @@ class Way:
         s = np.linspace(0, path.long, max(int(path.long / each * 60), 60) + 1)
         aside = _ahead(path.turn(s))[:, ::-1] * (-1, 1)
         off = wide * np.sin(2 * np.pi * s / each) * G._smooth(s / each) * G._smooth((path.long - s) / (.5 * each))
-        return Path(path.place(s) + off[:, None] * aside, dense=True)
+        out = Path(at := path.place(s) + off[:, None] * aside, dense=True)
+        if path.stations is not None:
+            out.stations = np.interp(path.stations, s, np.r_[0.0, np.cumsum(np.hypot(*np.diff(at, axis=0).T))])
+        return out
 
     # -- what rolls ---------------------------------------------------------------------------------
     def _at(self, bone):
@@ -263,9 +320,10 @@ class Way:
         ys = [self._at(b)[1] for b in self.goes["rolls"]]
         return float(np.ptp(ys)) if len(ys) > 1 else 0.0
 
-    def _towed(self, place, axle, tangent):
-        """How far round it is, whose axle never goes to the side."""
-        out, turn = np.empty(len(place)), float(tangent[0])
+    @staticmethod
+    def _towed(place, axle, turn):
+        """How far round it is, whose axle never goes to the side; `turn` as it begins."""
+        out, turn = np.empty(len(place)), float(turn)
         for i, p in enumerate(place):
             if i:
                 d = p - place[i - 1]
@@ -273,6 +331,52 @@ class Way:
                 turn += math.atan2(d[0] * math.cos(turn) + d[1] * math.sin(turn), axle + d[0] * math.sin(turn) - d[1] * math.cos(turn))
             out[i] = turn
         return out
+
+    def _looks(self, path_to, points, R, axle, ends):
+        """The way at whose end it looks where it is to: its axle comes round after its middle, so the way itself goes round further than that. `path_to`: the way that
+        ends turned so, by such bends."""
+        from .walking import NARROWS, _bends, _shortest, _widest, _wrapped, driven
+
+        def comes(path):
+            return self._towed(path.place(np.linspace(0, path.long, max(int(path.long / axle * 60), 200))), axle, 0.0)[-1]
+
+        def lags(behind, long, bend):
+            """How far it is behind the way after a piece of it that goes round by `bend` a metre."""
+            step = long / 40
+            for _ in range(40):
+                a = bend - np.sin(behind) / axle
+                behind = behind + step * (bend - np.sin(behind + step / 2 * a) / axle)
+            return behind
+        before = driven(points[:-1], R) if len(points) > 2 else None
+        at, h, to = points[-2], 0.0 if before is None else before.comes_in, points[-1]
+        late, r, ways = 0.0 if before is None else float(_wrapped(h - comes(before))), _widest(at, h, to, R), []
+        for r, s, e in ((r * k, s, e) for k in NARROWS for s in (1, -1) for e in (1, -1)):
+            tries = np.linspace(-1.5, 1.5, 121)
+            for _ in range(3):  # where it comes round to what it is to be, looked for ever finer
+                long, one, a, two = _bends(at, h, to, r, s, ends + tries, e)
+                straight = np.where(long < np.inf, long, 0.0) - r * (one + two)
+                behind = 2 * np.arctan(np.tan(lags(late, r * one, s / r) / 2) * np.exp(-np.maximum(straight, 0) / axle))
+                off = np.where(long < np.inf, tries - lags(behind, r * two, e / r), np.nan)
+                through = np.nonzero((off[:-1] <= 0) & (off[1:] >= 0) & (np.diff(off) < .3))[0]
+                if not len(through):
+                    break
+                k = through[np.argmin(long[through])]
+                far, tries = tries[k] - off[k] * (tries[k + 1] - tries[k]) / max(off[k + 1] - off[k], 1e-12), np.linspace(tries[k], tries[k + 1], 9)
+                found = float(long[k]), r, s, e, float(far)
+            if len(through):
+                ways.append(found)
+        if (best := _shortest(ways)) is not None:
+            _, *by, more = best
+            for _ in range(4):  # and what weaves, or is cut into straight pieces, comes round a little otherwise
+                path = path_to(ends + more, tuple(by))
+                if abs(short := float(_wrapped(comes(path) - ends))) < 1e-3:
+                    return path
+                more -= short
+            if abs(short) < .02:
+                return path
+        path_to(ends)  # it says so itself where that is too near
+        raise ValueError(f"{self.F.name} has come to that place before its wheels behind have brought it round to what it is to be `facing`: give it more room, by a place before that, `through=`, "
+                         "or a narrower `bend` in its card's [goes]")
 
     def _moved(self, at):
         """How fast a point that goes with the figure moves over the ground, to its left and ahead, for each of `t`."""
@@ -357,8 +461,8 @@ class Way:
             before, X = now, X + np.einsum("nij,j->ni", now, r)
 
     # -- legs that aren't two and two ------------------------------------------------------------------
-    def _steps(self, hops, up, going):
-        """Its feet: all at once as it hops, else one after another; each stays where it is put down, and the rest of the time is in the air."""
+    def _steps(self, hops, going, high):
+        """Its feet: all at once as it hops, else one after another; each stays where it is put down, as high as the ground is there, and the rest of the time is in the air."""
         t, legs = self.t, self.legs
         R = _about(self.turn)
         out = {}
@@ -366,18 +470,20 @@ class Way:
             spans = {n: self.leaps for n in legs}
         else:  # so many steps of each as the way asks, one foot after the other
             size = float(np.mean([long for _, long in legs.values()]))
-            many = max(round(abs(float(self.s[-1])) / (.55 * size * self.how.each)), math.ceil(abs(self.turn).max() / .7), 1)
+            shorter = 1 / self.now.each
+            on = np.hypot(*np.diff(self.place, axis=0).T) * (shorter[1:] + shorter[:-1]) / 2
+            many = max(round(on.sum() / (.55 * size)), math.ceil(abs(self.turn).max() / .7), 1)
             n = len(legs)
             order = sorted(legs, key=lambda k: math.atan2(legs[k][0][0], legs[k][0][1]))
             # By how much of the way is gone, with what it turns on the spot; each cycle has a place for every leg.
-            gone = np.cumsum(np.r_[0.0, np.hypot(*np.diff(self.place, axis=0).T) + .5 * size * np.abs(np.diff(self.turn))])
+            gone = np.cumsum(np.r_[0.0, on * self.how.each + .5 * size * np.abs(np.diff(self.turn))])
             q = gone / max(gone[-1], 1e-9) * (many * n)
             when = lambda x: float(np.interp(x, q, t))  # noqa: E731
             spans = {k: [(when(c * n + i), when(c * n + i + 1)) for c in range(many)] for i, k in enumerate(order)}
-        lift = {n: (.0 if hops is not None else .14 * self.how.high) * long for n, (_, long) in legs.items()}
+        lift, sinks = {n: (.0 if hops is not None else .14 * self.now.high) * long for n, (_, long) in legs.items()}, 0 * t
         for name, (end, _) in legs.items():
-            at, yaw, air = np.repeat(end[None, :2], len(t), 0), 0 * t, 0 * t
-            stood, was = end[:2], 0.0
+            at, yaw, air, level = np.repeat(end[None, :2], len(t), 0), 0 * t, 0 * t, 0 * t
+            stood, was, lies = end[:2], 0.0, 0.0
             for i, (a, b) in enumerate(spans[name]):
                 if b <= a:
                     continue
@@ -389,16 +495,24 @@ class Way:
                 w = u if hops is not None else G._smooth(u)
                 at[go] = stood + (put - stood) * w[:, None]
                 yaw[go] = was + (to - was) * G._smooth(u)
-                air[go] = np.maximum(air[go], 4 * u * (1 - u) * lift[name])
-                stood, was = put, to
+                air[go] = np.maximum(air[go], (4 * u * (1 - u) * (lift[name] if hops is None else 0 * t)[go]))
+                # At last it stands as it does at rest, on level ground.
+                ground = 0.0 if self.ground is None else float(high[-1]) if i + 1 == len(spans[name]) else self.ground(*put)
+                level[go] = lies + (ground - lies) * w
+                stood, was, lies = put, to, ground
             rel = np.einsum("nji,nj->ni", R[:, :2, :2], at - self.place) - end[:2]
-            out |= {(name, "x"): rel[:, 0], (name, "y"): rel[:, 1], (name, "z"): air, (name, "turn"): yaw - self.turn}
+            out |= {(name, "x"): rel[:, 0], (name, "y"): rel[:, 1], (name, "z"): air + level - high, (name, "turn"): yaw - self.turn}
+            sinks = np.maximum(sinks, high - level)
         self.rows |= out
+        if np.ptp(sinks) > 1e-9:  # the body goes down with the foot that stands lowest
+            from .walking import _blurred
+
+            sinks = _blurred(sinks, .08 * RATE) * G._smooth(np.minimum(t, t[-1] - t) / .3)
         if hops is not None:
             low = float(np.mean([long for _, long in legs.values()]))
-            self.rows["hips", "z"] = -.22 * low * np.maximum(self.crouch, 0) * going ** .25
+            self.rows["hips", "z"] = -.22 * low * np.maximum(self.crouch, 0) * going ** .25 - sinks
         else:
-            self.rows["hips", "z"] = -.05 * float(np.mean([long for _, long in legs.values()])) * going
+            self.rows["hips", "z"] = -.05 * float(np.mean([long for _, long in legs.values()])) * going - sinks
 
     # -- what its body does with it ----------------------------------------------------------------------
     def _leans(self, going, high):
@@ -406,7 +520,9 @@ class Way:
         fast, w = np.hypot(*v.T), _slope(self.turn, self.t)
         if self.goes.get("flies"):  # into the bend, and up and down with the way
             self.rows["hips", "tilt"] = -np.arctan2(w * fast, GRAVITY) * going
-            self.rows["hips", "nod"] = -np.arctan2(_slope(high, self.t), np.maximum(fast, .2 * self.pace)) * going
+            climbs, slow = _slope(high, self.t), .2 * self.pace
+            level = G._smooth(2 * fast / np.maximum(np.hypot(fast, climbs), slow))  # and stays level where it goes straight up
+            self.rows["hips", "nod"] = -np.arctan2(climbs, np.maximum(fast, slow)) * level * going
         elif self.goes["rolls"] and "chest" in self.F.card.body:  # what stands on springs over its wheels
             from .walking import _blurred
 
@@ -423,16 +539,18 @@ def _above(bone, bones):
 def cycles(F, goes, how, t, s) -> dict:
     """What goes to and fro for as long as it goes, by the time or by the way: words of its own, and waves along chains."""
     out, there = {}, lambda each: G._smooth(t / (.6 * each)) * G._smooth((t[-1] - t) / (.6 * each))
+    rate = np.broadcast_to(np.asarray(how.pace, float) ** .5, t.shape)
+    beaten = np.r_[0.0, np.cumsum((rate[1:] + rate[:-1]) / 2 * np.diff(t))]  # the seconds that have gone, more of them where it hurries
     for word, of in goes["beats"].items():
         long = of.get("seconds")
-        q = t / long * how.pace ** .5 if long else np.abs(s) / of["metres"]
+        q = beaten / long if long else np.abs(s) / of["metres"]
         out["word", word] = np.sin(2 * np.pi * q) * how.much * there(long or .5)
     for of in goes["waves"].values():
         each, much, chain = float(of.get("each", 1.0)), float(of.get("much", .3)), of["bones"]
         for k, b in enumerate(chain):  # more of it at its end
             share = (k + 1) / len(chain)
             at = ("bone", f"{b}|{of.get('turn', 'z')}")
-            out[at] = out.get(at, 0.0) + much * how.much * share * np.sin(2 * np.pi * (t / each * how.pace ** .5 - float(of.get("long", 1.0)) * k / len(chain))) * there(each)
+            out[at] = out.get(at, 0.0) + much * how.much * share * np.sin(2 * np.pi * (beaten / each - float(of.get("long", 1.0)) * k / len(chain))) * there(each)
     return out
 
 
