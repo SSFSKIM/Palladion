@@ -20,6 +20,7 @@ namespace package { class FrameData; }
 namespace materials { class FrameData; }
 namespace rows { struct FrameData; }
 namespace shapes { class FrameData; }
+namespace kept { struct FrameData; }
 namespace world2d { struct FrameWorld; }
 
 namespace regions {
@@ -47,6 +48,7 @@ struct Producers {
   std::shared_ptr<const coverage2d::DrawnCards> drawn{};    // for engine.cards2d
   std::shared_ptr<const coverage2d::FrameParts> parts{};    // for engine.parts2d
   std::shared_ptr<const shapes::FrameData> shapes{};        // of its meshes whose points are data over time
+  std::shared_ptr<const kept::FrameData> kept{};            // the instants that its light is read from (cpp/render/kept)
   std::shared_ptr<coverage2d::ProcessorFrame> on_processor{};  // where a job counts what the front passes refused
 };
 
