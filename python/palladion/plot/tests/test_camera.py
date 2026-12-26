@@ -44,21 +44,6 @@ def scene(*, before=None, items=None) -> TL.Scene:
     return s
 
 
-class _Direct(Animation):
-    """`view.frame_changes` played directly: what `frame.animate` must equal (named as it is,
-    since the wire records an animation's class name)."""
-
-    def __init__(self, s, run_time=1.0, rate_func=R.smooth, **to):
-        super().__init__(run_time=run_time, rate_func=rate_func)
-        self.s, self.to = s, to
-
-    def changes(self):
-        return V.frame_changes(self.s, rate=self.rate_func, **self.to)
-
-
-Frame = type("FrameAnimation", (_Direct,), {})
-
-
 # -- the handle ------------------------------------------------------------------------------
 def test_scene_camera_is_one_handle() -> None:
     s = TL.Scene()
@@ -127,18 +112,21 @@ def test_a_frame_that_follows_a_value() -> None:
 
 
 # -- the animation ---------------------------------------------------------------------------
-ANIMATED = [
-    (lambda s: s.camera.frame.animate(run_time=1.5).set(width=W / 2).move_to((1, 0.5, 0)), lambda s: Frame(s, run_time=1.5, height=4.0, center=(1.0, 0.5))),
-    (lambda s: s.camera.frame.animate(run_time=1.5).move_to((1, 0.5, 0)).set(height=4), lambda s: Frame(s, run_time=1.5, height=4.0, center=(1.0, 0.5))),
-    (lambda s: s.camera.frame.animate(run_time=1.5).set_height(2), lambda s: Frame(s, run_time=1.5, height=2.0)),
-    (lambda s: s.camera.frame.animate(run_time=1.5, rate_func=R.linear).scale_to_fit_width(W / 8), lambda s: Frame(s, run_time=1.5, rate_func=R.linear, height=1.0)),
+ANIMATED = [  # each chain, and its end's height and centre
+    (lambda f: f.set(width=W / 2).move_to((1, 0.5, 0)), 4.0, (1.0, 0.5)),
+    (lambda f: f.move_to((1, 0.5, 0)).set(height=4), 4.0, (1.0, 0.5)),
+    (lambda f: f.set_height(2), 2.0, (0.0, 0.0)),
+    (lambda f: f.scale_to_fit_width(W / 8), 1.0, (0.0, 0.0)),
 ]
 
 
 @pytest.mark.parametrize("case", range(len(ANIMATED)))
-def test_animate_is_frame_changes(case, one_site) -> None:
-    ours, theirs = ANIMATED[case]
-    assert scene(items=lambda s: [ours(s)]).to_wire() == scene(items=lambda s: [theirs(s)]).to_wire()
+def test_animate_takes_the_frame_to_the_chains_end(pld_ir_build, case) -> None:
+    chain, height, (x, y) = ANIMATED[case]
+    s = scene(items=lambda s: [chain(s.camera.frame.animate(run_time=1))])
+    seen = views(pld_ir_build, s, 12)
+    k = H / height
+    assert seen[0] == pytest.approx((0.0, 0.0, 1.0), abs=1e-6) and seen[-1] == pytest.approx((-k * x, -k * y, k), rel=1e-6)
 
 
 # The pinned Manim (0.20.1), a frame moved to (1, -0.5) at height 6, then the chain played
@@ -226,8 +214,20 @@ def test_stretch_is_refused_and_its_remedy_builds() -> None:
     s.to_wire()
 
 
-# -- the frame's updater (refusal 5, a following camera) -------------------------------------
-REFUSAL_5 = "follows a value that changes"
+# -- the frame's updater (a frame that follows a value) ----------------------------------------
+def follows(s) -> bool:
+    (x, y), h = V.frame_of(s)
+    return any(isinstance(v, V.X.Expr) for v in (x, y, h))
+
+
+def views(pld_ir_build, s, count: int) -> list[tuple]:
+    """Of each frame, where the square of `scene` (or of `s`) has its corner in the picture, and how large it is."""
+    assert pld_ir_build(s).returncode == 0
+    out = []
+    for k in range(count):
+        draws = [d for step in pld_ir_build.snapshot_json(k)["overlay"]["steps"] for d in step["draws"]]
+        out.append(tuple(struct.unpack(">f", bytes.fromhex(draws[0]["transform"]["m"][i].split(":")[1]))[0] for i in (4, 5, 0)))
+    return out
 
 
 def _rod_charges(s, z):
@@ -268,19 +268,19 @@ def _zoom_rig(s, zt):
     frame.add_updater(follow)
 
 
-@pytest.mark.parametrize("pattern", [_rod_charges, _zoom_in, _zoom_rig])
-def test_a_size_that_follows_a_value_is_refused_and_its_remedy_builds(pattern) -> None:
-    t = ValueTracker(0.0)
-    with pytest.raises(NotImplementedError, match=REFUSAL_5) as err:
-        scene(before=lambda s: pattern(s, t))
-    assert str(err.value) == (
-        "camera.frame's width follows a value that changes, which a frame's size cannot. Animate the frame over the "
-        "span in which the value changes: frame.animate.set(width=w), w the width the value reaches at the span's end.")
-    # the remedy, as worded: the frame animated over the span in which the value changes (the
-    # tracker's change), to the width the value reaches there (here 4)
-    s = scene(items=lambda s: [TL.Parallel(t.animate(run_time=2).set_value(1.0),
-                                           s.camera.frame.animate(run_time=2).set(width=4.0))])
-    s.to_wire()
+@pytest.mark.parametrize("pattern,start,width,center", [
+    (_rod_charges, 0.0, lambda z: W + (5 - W) * z, lambda z: (1.5 * z, -.5 * z)),
+    (_zoom_in, 0.0, lambda u: W * (1 - u) + 2 * u, lambda u: (.5 * u, 0)),
+    (_zoom_rig, 1.0, lambda z: W / z, lambda z: (1, .5)),
+])
+def test_a_size_that_follows_a_value_is_that_at_every_frame(pld_ir_build, pattern, start, width, center) -> None:
+    """Three updaters of the owner's Manim scripts, as they stand there."""
+    t = ValueTracker(start)
+    s = scene(before=lambda s: pattern(s, t), items=lambda s: [t.animate(run_time=1, rate_func=R.linear).set_value(start + 1)])
+    for k, (x, y, size) in enumerate(views(pld_ir_build, s, 12)):
+        v = start + min(max(k - 1, 0) / 10, 1)
+        zoom, (cx, cy) = W / width(v), center(v)
+        np.testing.assert_allclose((x, y, size), (-zoom * cx, -zoom * cy, zoom), atol=1e-5, err_msg=f"frame {k}")
 
 
 def test_a_centre_that_follows_a_value_is_a_following_camera() -> None:
@@ -292,7 +292,7 @@ def test_a_centre_that_follows_a_value_is_a_following_camera() -> None:
     s = scene(before=lambda s: s.camera.frame.add_updater(lambda m: m.move_to([car["x"], gy + 0.30, 0])),
               items=lambda s: [s.camera.frame.animate(run_time=1).set(height=8 * 0.34),
                                x.animate(run_time=2).set_value(3.0)])
-    assert V._followed(V.view_group(s))
+    assert follows(s)
     s.to_wire()
 
 
@@ -329,28 +329,25 @@ def test_an_updater_with_dt_is_manims_per_frame_python() -> None:
         TL.Scene().camera.frame.add_updater(lambda m, dt: m.shift(dt * C.RIGHT))
 
 
-def _followed_to_the_end(s, x):
-    """ap1-u6c01 S07_NoLoss's ending: the frame follows `x`, then Manim's `clear_updaters`
-    (refused); `x` keeps moving after it."""
-    s.camera.frame.add_updater(lambda m: m.move_to([x.value, 0, 0]))
-    with pytest.raises(NotImplementedError, match=r"Drop the call, and the camera follows its value to the scene's "
-                                                  r"end\.$"):
-        s.camera.frame.clear_updaters()
-    s.add(square())  # the remedy: the call dropped
-    s.timeline = TL.Sequential(x.animate(run_time=1, rate_func=R.linear).set_value(1.0),  # before Manim's clear
-                               x.animate(run_time=1, rate_func=R.linear).set_value(3.0))  # after it
-
-
-def test_clear_updaters_is_refused_and_dropping_it_builds() -> None:
-    s = TL.Scene(fps=10)
-    _followed_to_the_end(s, ValueTracker(0.0))
-    s.to_wire()
+@pytest.mark.parametrize("after", [False, True], ids=["before a play", "after one"])
+def test_clear_updaters_leaves_the_frame_where_it_is(pld_ir_build, after) -> None:
+    """ap1-u6c01 S07_NoLoss's ending: the value goes on, and the frame does not."""
+    s, x = TL.Scene(fps=10), ValueTracker(0.0)
+    s.add(square())
+    frame = s.camera.frame
+    frame.add_updater(lambda m: m.move_to([x.value, 0, 0]).set(width=W / (1 + x.value)))
+    if after:
+        s.play(x.animate(run_time=1, rate_func=R.linear).set_value(1.0))
+    assert frame.clear_updaters() is frame
+    s.play(x.animate(run_time=1, rate_func=R.linear).set_value(3.0))
+    s.wait(.2)
+    for k, (at, _, size) in enumerate(views(pld_ir_build, s, 22 if after else 12)):
+        v = min(k / 10, 1) if after else 0
+        np.testing.assert_allclose((at, size), (-(1 + v) * v, 1 + v), atol=1e-5, err_msg=f"frame {k}")
 
 
 @pytest.mark.parametrize("before", ["nothing", "an updater to a point", "a following updater, then a point"])
 def test_clear_updaters_when_nothing_follows_does_nothing(before, pld_ir_build) -> None:
-    """Refused only while an updater's centre follows a value (the test above); otherwise
-    there is nothing to stop, and the call returns the frame and the scene builds."""
     s = TL.Scene(fps=10)
     s.add(square())
     frame = s.camera.frame
@@ -361,7 +358,7 @@ def test_clear_updaters_when_nothing_follows_does_nothing(before, pld_ir_build) 
         frame.add_updater(lambda m: m.move_to([x.value, 0, 0]))
         frame.move_to([1.0, 0.5, 0])  # the stated centre replaces the followed one
     assert frame.clear_updaters() is frame
-    assert not V._followed(V.view_group(s))
+    assert not follows(s)
     s.timeline = TL.Sequential(x.animate(run_time=1).set_value(2.0), TL.Wait(0.1))
     assert pld_ir_build(s).returncode == 0
 
@@ -375,18 +372,16 @@ FOLLOWED_STILL = {
 
 
 @pytest.mark.parametrize("edit", list(FOLLOWED_STILL))
-def test_a_stated_centre_that_still_follows_keeps_clear_updaters_refused(edit) -> None:
-    """After a following updater, a stated centre built from the followed one (or another
-    expression) still follows, so `clear_updaters` is still refused."""
+def test_a_stated_centre_that_still_follows_is_let_go_by_clear_updaters(edit) -> None:
+    """After a following updater, a stated centre built from the followed one (or another expression) still follows."""
     s = TL.Scene(fps=10)
     x = ValueTracker(0.0)
     frame = s.camera.frame
     frame.add_updater(lambda m: m.move_to([x.value, 0, 0]))
     FOLLOWED_STILL[edit](frame, x)
-    assert V._followed(V.view_group(s))
-    with pytest.raises(NotImplementedError, match=r"Drop the call, and the camera follows its value to the scene's "
-                                                  r"end\.$"):
-        frame.clear_updaters()
+    assert follows(s)
+    frame.clear_updaters()
+    assert not follows(s)
 
 
 @pytest.mark.parametrize("edit", ["move_to a point", "set_x, the centre followed in x only"])
@@ -400,7 +395,7 @@ def test_a_stated_centre_of_numbers_ends_the_following(edit, pld_ir_build) -> No
         frame.move_to([1.0, 0.5, 0])
     else:
         frame.set_x(2.0)
-    assert not V._followed(V.view_group(s))
+    assert not follows(s)
     assert frame.clear_updaters() is frame
     s.timeline = TL.Sequential(x.animate(run_time=1).set_value(2.0), TL.Wait(0.1))
     assert pld_ir_build(s).returncode == 0
@@ -413,21 +408,8 @@ def test_a_centre_stated_as_an_expression_with_no_updater_clears_nothing() -> No
     x = ValueTracker(0.0)
     frame = s.camera.frame
     frame.move_to([x.value, 0, 0])
-    assert V._followed(V.view_group(s))
+    assert follows(s)
     assert frame.clear_updaters() is frame
-
-
-def test_after_the_dropped_clear_the_camera_still_follows(pld_ir_build) -> None:
-    """The named difference, as a fact: where Manim's camera stops at x = 1, this one follows
-    the value to the scene's end, so the square (at x 0..1) is drawn 3 units left at the end."""
-    s = TL.Scene(fps=10)
-    _followed_to_the_end(s, ValueTracker(0.0))
-    assert pld_ir_build(s).returncode == 0
-    last = int(round(2.0 * 10))
-    snap = pld_ir_build.snapshot_json(last)
-    draws = [d for step in snap["overlay"]["steps"] for d in step["draws"]]
-    tx = [struct.unpack(">f", bytes.fromhex(d["transform"]["m"][4].split(":")[1]))[0] for d in draws]
-    assert tx and all(abs(x - (-3.0)) < 1e-6 for x in tx), tx
 
 
 def test_a_size_held_on_screen_through_the_live_width() -> None:

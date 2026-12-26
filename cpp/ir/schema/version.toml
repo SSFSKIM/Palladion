@@ -64,5 +64,6 @@
 # 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
 # 68: drawings on planes (LayerPlane, OnLayer, WorldLayer.plane, on, on_as; PlaneTurn), and the lens of a frame's camera
 #     (CameraStep.shift, aperture, focus).
-version = 68
-fingerprint = "b0ac44af905a3a6f8942bd282b318a75e5a910d207cc4caae14a430e5fcddd97"
+# 69: which way is up in the picture of a camera near straight above what it looks at: Camera.upright, Upright.
+version = 69
+fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"

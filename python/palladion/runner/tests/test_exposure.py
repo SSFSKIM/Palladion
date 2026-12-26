@@ -11,6 +11,7 @@ import pytest
 
 import palladion as P
 from palladion import runner
+from palladion.core import Camera
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.runner import exposure
@@ -87,7 +88,8 @@ def test_watching_leaves_the_wire_as_it_is_and_nothing_behind() -> None:
     assert core.WRITTEN_CHECKS == before
 
 
-def answered(capsys, thing: str = "", **reply) -> tuple[bool, str, dict]:
+def answered(capsys, thing: str = "", frame: dict | None = None, **reply) -> tuple[bool | None, str, dict]:
+    """What is printed of the daemon's `reply`: about `thing`, or by itself after the drawn `frame`."""
     asked = {}
 
     def job(name, payload, resources=(), reply_root=""):
@@ -103,10 +105,13 @@ def answered(capsys, thing: str = "", **reply) -> tuple[bool, str, dict]:
         b.Finish(J.MeterReplyEnd(b))
         return bytes(b.Output()), .01
 
-    r = SimpleNamespace(report={"jobs": [{"job": "build", "rate": [30, 1], "frames": 90}]}, package_hash="ab", _job=job,
+    r = SimpleNamespace(report={"jobs": [{"job": "build", "rate": [30, 1], "frames": 90}, {"job": "frame", **(frame or {})}]}, package_hash="ab", _job=job,
                         _settings=lambda *a, **k: runner.Runner._settings(SimpleNamespace(look="", shutter=(180, 0)), *a, **k),
                         _record=lambda job, dt, oc, extra: asked.update(extra))
-    ok = exposure.measure(r, "x.pldn", "preview", (0, 0), Fraction(3, 2), thing, [4, 9] if thing else [])
+    if frame is None:
+        ok = exposure.measure(r, "x.pldn", "preview", (0, 0), Fraction(3, 2), thing, [4, 9] if thing else [])
+    else:
+        ok = exposure.suggest(r, "x.pldn", "preview", Fraction(3, 2))
     return ok, capsys.readouterr().err, asked
 
 
@@ -150,3 +155,39 @@ def test_the_flag_goes_with_at_and_with_one_scene(tmp_path, capsys) -> None:
         P.run(P.Film(shot), ["--at", "1", "--measure-exposure", "--out", str(tmp_path / "o")], script=tmp_path / "film.py")
     assert e.value.code == runner.EXIT_USAGE
     assert "--scene NAME --at SECONDS --measure-exposure" in capsys.readouterr().err
+
+
+def test_a_drawn_frame_far_from_a_middle_grey_says_so_by_itself(capsys) -> None:
+    drawn = {"source": "rendered", "size": (1920, 1080)}
+    _, said, asked = answered(capsys, frame=drawn, Exposure=2.6)
+    assert "measures 2.6 stops darker than a middle grey" in said and "scene.camera.exposure" in said and "(2.6 is" in said
+    assert (asked["request"].Settings().Width(), asked["request"].Settings().Height()) == (640, 360), "a small picture of it"
+    assert "measures 2.1 stops lighter" in answered(capsys, frame=drawn, Exposure=-2.1)[1]
+    for quiet in (dict(Exposure=1.9), dict(Exposure=-1.9), dict(None_=J.Unmetered.Drawn), dict(None_=J.Unmetered.Dark)):
+        assert not answered(capsys, frame=drawn, **quiet)[1], quiet
+    assert not answered(capsys, frame=drawn | {"source": "cached"}, Exposure=3.)[1], "it was said when it was drawn"
+
+
+def test_only_a_scene_with_solids_and_no_exposure_of_its_own_is_told(capsys) -> None:
+    def scene(*things, **look):
+        s = P.Scene()
+        s.add(*things)
+        if look:
+            s.camera.set(**look)
+        return s
+
+    assert exposure.unstated(scene(P.Sphere()))
+    assert exposure.unstated(scene(P.Group(P.Circle(), P.Group(P.Sphere())), bloom=1))
+    glowing = scene(P.Sphere(), bloom=1)
+    glowing.to_wire()
+    assert exposure.unstated(glowing)
+    assert not exposure.unstated(scene(P.Circle()))
+    plain, dark = scene(P.Sphere(key="ball")), scene(P.Sphere(key="ball"), exposure=0)
+    assert not exposure.unstated(dark)
+    assert b"palladion.finish" not in dark.to_wire() and b"palladion.finish" not in plain.to_wire()  # and costs nothing
+    core = Camera()
+    core.exposure = -.6
+    assert not exposure.unstated(scene(P.Sphere(), P.Mobject(core)))
+    faded = scene(P.Sphere())
+    faded.play(faded.camera.animate.set(exposure=-12))
+    assert not exposure.unstated(faded)

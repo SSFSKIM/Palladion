@@ -311,6 +311,8 @@ class Writer {
   bool effects_finite() const { return effects_finite_; }
   /// The name of a number of the scene's finish that is none at the frame's start, or nothing.
   const std::string& finish_fault() const { return finish_fault_; }
+  /// What is wrong with the size of the camera's frame at the first step where something is (eval::frame_size_fault), or nothing.
+  const std::string& frame_size_fault() const { return frame_size_fault_; }
 
  private:
   static constexpr std::size_t kResident = std::size_t(-1);  // a scene index: the resident scene
@@ -641,7 +643,7 @@ class Writer {
   };
   std::vector<Sky3> sky3_;  // by step, of a frame whose camera sees one
   std::optional<eval::FinishNumbers> finish_;  // at the opening
-  std::string finish_fault_;
+  std::string finish_fault_, frame_size_fault_;
   std::vector<std::pair<std::uint32_t, Hash>> footage_;  // at the opening too: each Footage node, and its picture there
   /// Has what shows a Footage written again where the picture of this opening is not the last frame's.
   void footage_moved();

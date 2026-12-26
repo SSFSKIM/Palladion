@@ -2,7 +2,9 @@
 // engine.meter says of each pixel (render/view3d/meter.h): its light before the look, and how far away it is.
 //
 // What is measured: the things that are named; else what the lens has in focus; else the middle of the frame. In each, a
-// pixel counts by exp(-2 r^2), r being 1 at the ellipse in the box round it all, or in the frame.
+// pixel counts by exp(-2 r^2), r being 1 at the ellipse in the box round it all, or in the frame. What shines by itself, a
+// lamp, a flame, a screen, says nothing of the light that falls on things, and counts only where it is named, or where
+// nothing else is seen.
 //
 // The mean is that of the lightness, the cube root of light (CIE): between the plain mean, which a few highlights decide on
 // polished metal, and the logarithm's, which its black reflections do. On skin, cloth and paper the three agree. Of the steel
@@ -44,6 +46,13 @@ struct MeterAsk {
   /// the world by a lens, and of no named thing: `flat` has what lies on those in focus.
   bool named = false;
   std::vector<WorldBox> solid;
+  /// Where none is named: what shines by itself, and with how much light of its own.
+  struct Shining {
+    WorldBox box;
+    double light = 0;
+    bool through = false;  // it is not solid
+  };
+  std::vector<Shining> shining;
   std::vector<FlatBox> flat;
 };
 

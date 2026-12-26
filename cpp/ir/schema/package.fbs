@@ -1218,6 +1218,28 @@ table Camera {
   /// How far ahead of it lies the plane on which the frame's units are true (Node.world): 4 / tan(fov / 2) of the lens
   /// it starts with, for a frame 8 high. A constant, so that an animated VerticalFov is a zoom of the lens and no move.
   frame_distance:double = 20 (id: 1);
+  /// Of a camera that may come near straight above or below what it looks at.
+  upright:Upright (id: 2);
+}
+
+/// Which way is up in the picture of a camera near straight above or below what it looks at, which the build finds (cpp/eval
+/// upright.h) from how the camera goes: the Trackers `azimuth`, `elevation`, `roll` (what its author rolls it by, if
+/// anything), `home` (the azimuth its author stated last) and `said` (1 while its angles are the author's own, else 0).
+///
+/// `table` is a SampledFunction of three components over the film's seconds: the cosine and the sine of the azimuth by which
+/// the picture stands, and whether it does so (1) or stands by the camera's own (0). The Tracker `lean` holds the roll that
+/// follows by an expression that reads it, and the camera's Rotation takes that. In the wire form `table` is a stand-in, equal
+/// to no other table of the scene's. The build puts its own in the place of that wherever it is read, and sets `made`; until
+/// then `lean` counts as not baked yet.
+table Upright {
+  azimuth:uint (id: 0);
+  elevation:uint (id: 1);
+  home:uint (id: 2);
+  said:uint (id: 3);
+  lean:uint (id: 4);
+  table:ResourceRef (id: 5);
+  made:bool (id: 6);
+  roll:uint = 4294967295 (id: 7);
 }
 
 /// A small bright spot of a sky's picture that a lamp stands for: a direction in the node's own space, and half its angle

@@ -24,11 +24,11 @@ struct Pixels {
   std::size_t at(std::uint32_t x, std::uint32_t y) const { return std::size_t(y) * ask.width + x; }
 };
 
-// Which pixels show what stands in a box. With `through`, also those that look through it at what is behind: glass, smoke
-// and a flame are not in the distances, which are of what is solid.
-std::vector<char> in_boxes(const Pixels& p, bool through) {
+// Which pixels, of those that `shows` takes, show what stands in a box. With `through`, also those that look through it at
+// what is behind: glass, smoke and a flame are not in the distances, which are of what is solid.
+template <class Shows>
+std::vector<char> in_boxes(const Pixels& p, std::vector<WorldBox> boxes, bool through, Shows shows) {
   const auto& eye = p.ask.eye;
-  std::vector<WorldBox> boxes = p.ask.solid;
   if (boxes.size() > kMostBoxes) {
     for (const WorldBox& b : boxes)
       for (int a = 0; a < 3; ++a) boxes[0].min[a] = std::min(boxes[0].min[a], b.min[a]), boxes[0].max[a] = std::max(boxes[0].max[a], b.max[a]);
@@ -38,7 +38,7 @@ std::vector<char> in_boxes(const Pixels& p, bool through) {
   for (std::uint32_t y = 0; y < p.ask.height; ++y)
     for (std::uint32_t x = 0; x < p.ask.width; ++x) {
       const double d = p.of[p.at(x, y)].distance;
-      if (!(d > 0) && !through) continue;
+      if ((!(d > 0) && !through) || !shows(p.of[p.at(x, y)])) continue;
       std::array<double, 3> from{}, way{};
       for (int a = 0; a < 3; ++a) {
         const double aside = (x + .5) * eye.across[a] + (y + .5) * eye.down[a];
@@ -63,6 +63,20 @@ std::vector<char> in_boxes(const Pixels& p, bool through) {
       }
     }
   return out;
+}
+
+std::vector<char> in_boxes(const Pixels& p, bool through) {
+  return in_boxes(p, p.ask.solid, through, [](const Metered&) { return true; });
+}
+
+// Takes out of `counts` what shows a thing's own light more than any that falls on it; nothing, where little else is left.
+void without_what_shines(const Pixels& p, std::vector<char>& counts, double least) {
+  std::vector<char> left = counts;
+  for (const MeterAsk::Shining& s : p.ask.shining) {
+    const std::vector<char> of = in_boxes(p, {s.box}, s.through, [&](const Metered& m) { return m.light >= .5 * s.light; });
+    for (std::size_t i = 0; i < of.size(); ++i) left[i] &= char(!of[i]);
+  }
+  if (std::ranges::count(left, char(1)) >= std::ptrdiff_t(std::ceil(least * double(left.size())))) counts = std::move(left);
 }
 
 std::vector<char> on_frame(const Pixels& p) {
@@ -132,6 +146,31 @@ void add_boxes(MeterAsk& ask, std::span<const std::uint32_t> named, const schema
   }
 }
 
+// What shines by itself: a surface with an emission, and light that lies in the air.
+void add_shining(MeterAsk& ask, const schema::Composition& of, const eval::EvaluatedScene& now, const scene::FrameDescription& d) {
+  using P = schema::PropertyId;
+  const double exposure = 1 / (1.2 * std::exp2(double(d.view->exposure_ev100)));  // what makes light of a radiance (view3d prepare.cpp)
+  for (std::uint32_t i = 0; i < of.nodes()->size(); ++i) {
+    const eval::EvaluatedNode& n = now.nodes[i];
+    const auto* air = of.nodes()->Get(i)->kind_as_Density();
+    if (!n.visible || (air ? air->covers() : of.nodes()->Get(i)->kind_type() != schema::NodeKind::Surface || n.bounds.empty())) continue;
+    const auto& c = n[air ? P::LightColor : P::Emission];
+    const double light = (.2126 * c[0] + .7152 * c[1] + .0722 * c[2]) * exposure * (air ? n[P::Strength][0] * n.opacity : 1);
+    if (!(light > 0)) continue;
+    MeterAsk::Shining s{{}, light, air || n.opacity < 1};
+    for (int a = 0; a < 3; ++a) {
+      double low = n.bounds.min[a], high = n.bounds.max[a];
+      if (air) {  // its shape is that of its own space: a ball round the middle, or what goes along +z from 0 to 1
+        const double wide = std::abs(n.world[std::size_t(a)]) + std::abs(n.world[4 + std::size_t(a)]), on = n.world[8 + std::size_t(a)];
+        const bool goes = air->kind() == schema::DensityKind::Cone || air->kind() == schema::DensityKind::Shaft;
+        low = n.world[12 + std::size_t(a)] - wide + std::min(on, goes ? 0. : -on), high = n.world[12 + std::size_t(a)] + wide + std::max(on, goes ? 0. : -on);
+      }
+      s.box.min[a] = low - d.scene3->origin[a], s.box.max[a] = high - d.scene3->origin[a];
+    }
+    ask.shining.push_back(s);
+  }
+}
+
 }  // namespace
 
 void see_by(MeterAsk& ask, std::span<const std::uint32_t> named, const schema::Composition& of, const eval::SceneEvaluator& evaluator,
@@ -148,6 +187,7 @@ void see_by(MeterAsk& ask, std::span<const std::uint32_t> named, const schema::C
         if (e && e == l.entity && sharp(l)) in.push_back(i);
     return add_boxes(ask, in, of, evaluator, now, d);
   }
+  if (!ask.named) add_shining(ask, of, now, d);
   const scene::CameraStep& step = d.view->steps[0];
   ask.eye = render::view3d::surface_camera(step, ask.width, ask.height);
   const std::int32_t camera = eval::first_camera(of);
@@ -186,6 +226,7 @@ Metering meter(const MeterAsk& ask, const Ends& ends) {
     if (ask.has_3d && ask.lens > 0) {
       out.of = Metering::Of::Focus;
       counts = in_focus(p);
+      without_what_shines(p, counts, kLeastFocus);
     }
     if (!ask.has_3d && !ask.flat.empty()) {
       out.of = Metering::Of::Focus;
@@ -196,6 +237,7 @@ Metering meter(const MeterAsk& ask, const Ends& ends) {
       counts.assign(p.of.size(), 1);
       // Where nothing stands there is no light to expose for, and a drawing over the frame has none.
       for (std::size_t i = 0; ask.has_3d && i < p.of.size(); ++i) counts[i] = p.of[i].distance > 0;
+      without_what_shines(p, counts, kLeastFocus);
     }
     if ((out.share = share_of(counts)) < kLeastNamed) return none(Metering::None::Empty);
   }

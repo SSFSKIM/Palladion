@@ -628,7 +628,16 @@ def _look(nodes: list, scene) -> None:
     from palladion.timeline.view import frame_height, frame_of
 
     state, high = scene._script, frame_height(scene)
-    near = min(v for v in (frame_of(scene)[1], state and state.nearest) if v)
+    begins = frame_of(scene)[1]
+    if is_expr(begins):  # it follows a value, of which the first is known
+        from palladion.core.lighting import _Unknown
+        from palladion.three_d.camera import _at_start
+
+        try:
+            begins = _at_start(begins)
+        except _Unknown:
+            begins = high
+    near = min(v for v in (begins, state and state.nearest) if v)
     fine, size = _LINES / min(map(float, scene.core.frame_size)) * high / near, {}
     for node in nodes:
         body = node.lit.body.part(node.lit.k)[0]

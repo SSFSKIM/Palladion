@@ -1246,10 +1246,19 @@ class _Emitter:
                 fb.SurfaceAddShader(b, self.node_index[id(n.shader)])
             return fb.NodeKind.Surface, fb.SurfaceEnd(b)
         if isinstance(n, N.Camera):
+            upright = None
+            if (u := n.upright) is not None:
+                fb.UprightStart(b)
+                for name in ("Azimuth", "Elevation", "Home", "Said", "Lean", *(("Roll",) if u.roll is not None else ())):
+                    getattr(fb, "UprightAdd" + name)(b, self.node_index[id(getattr(u, name.lower()))])
+                fb.UprightAddTable(b, fb.CreateResourceRef(b, self.resource(u.table.resource_bytes())))
+                upright = fb.UprightEnd(b)
             fb.CameraStart(b)
             fb.CameraAddProjection(b, n.projection)
             if n.frame_distance != 20:
                 fb.CameraAddFrameDistance(b, float(n.frame_distance))
+            if upright is not None:
+                fb.CameraAddUpright(b, upright)
             return fb.NodeKind.Camera, fb.CameraEnd(b)
         if isinstance(n, N.Glyph):
             alternates = None
