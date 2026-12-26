@@ -805,9 +805,92 @@ TEST_F(PackageTest, OnlyAWorldsOwnSceneReadsKeptPicturesForIt) {
   EXPECT_NE(Describer(flat->scene).describe(6, {.kept = Kept::All}, diag)->digest, Describer(flat->scene).describe(6, {}, diag)->digest)
       << "the case is one that a preset with kept layers draws otherwise";
 
+  // Nor does it wait for what draws layers on planes, which is as much again to compile.
+  EXPECT_FALSE(world->brought.planes);
+  std::string why;
+  const auto held = [&](const std::shared_ptr<const graph::RegistrySnapshot>& r) {
+    const auto preset = make_preset("preview", *r, *device);
+    const auto all = graph::Pipelines::warm(*r, *device, nullptr, &why, 1, &*preset);
+    if (!all) throw std::runtime_error(why);
+    const auto of = [&](const char* kind) { return all->of(kind, "world2d") ? all->of(kind, "world2d")->size() : 0; };
+    return std::array{all->size(), of(graph::kWorld2d), of(graph::kWorld2dPlanes) + of(graph::kPlanes2d) + of(graph::kLens2dPlane)};
+  };
+  const auto upright = held(more), both = held(add_planes(*more));
+  EXPECT_EQ(upright[1], 9u);
+  EXPECT_EQ(upright[2], 0u);
+  EXPECT_EQ(both[1], 9u);
+  EXPECT_EQ(both[0], upright[0] + both[2]);
+
   // Where they are not, such a frame is refused by name, and the others of its scene are drawn.
   EXPECT_NE(drawn(world, 6, usual).refusal.find("LAYER_UNSUPPORTED"), std::string::npos);
   EXPECT_EQ(drawn(world, 4, usual).refusal, "");
+}
+
+// A scene whose only layer lies on a plane has nothing among the upright ones, and is drawn as they are: its plane sharp, in one
+// picture, through the lens where the camera has one.
+TEST_F(PackageTest, ALayerOnAPlaneIsDrawnByTheNodesOfTheWorld) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  const auto scene = [&](double aperture, bool finish = false) {
+    eval::test::Package p;
+    if (finish) {
+      const auto f = p.picture_finish({});
+      p.base(f, P::Bloom, constant({.25})), p.base(f, P::Halation, constant({.2}));
+    }
+    const auto whole = p.frames(10);
+    p.t().root = whole;
+    const auto camera = p.camera();
+    p.base(camera, P::VerticalFov, constant({0.4})), p.tween(camera, P::Translation, whole, constant({-1, 0, 20}), constant({1, 0, 20}));
+    p.base(camera, P::Aperture, constant({aperture})), p.base(camera, P::FocusDistance, constant({14}));
+    const auto view = p.group(), layer = p.group(view), square = p.path(layer, eval::test::unit_square());
+    p.pkg->composition->view_group = view;
+    p.base(square, P::FillOpacity, constant({1}));
+    auto entry = std::make_unique<schema::WorldLayerT>();
+    entry->laid_out_at = std::make_unique<schema::TimeAnchor>(schema::TimeAnchorKind::SceneStart, 0);
+    entry->plane = schema::LayerPlane::InPlan, entry->anchor = std::make_unique<schema::Vec2>(0, 0);
+    p.pkg->composition->nodes[layer]->world.push_back(std::move(entry));
+    p.base(layer, P::Distance, constant({10})), p.base(layer, P::WorldChoice, constant({1}));
+    p.base(layer, P::PlaneTurn, constant({0, std::sin(.4), 0, std::cos(.4)}));
+    const auto package = eval::test::build(p);
+    ir::Diagnostics diag;
+    auto out = package ? scene::OpenedScene::open(package->file, diag) : nullptr;
+    if (!out) ADD_FAILURE() << eval::test::messages(diag);
+    return out;
+  };
+  const auto in_steps = std::make_shared<InSteps>();
+  const auto made = [&](const std::shared_ptr<const scene::OpenedScene>& of, gpu::DeviceClass on) -> std::pair<std::string, std::set<std::string>> {
+    auto device = gpu::trace::TraceDevice::running(on);
+    loop::Engine engine(*device, {});
+    Parts parts;
+    parts.overlay = "coverage2d";
+    auto registry = add_finish(*make_registry(on, parts));
+    if (on == gpu::DeviceClass::VulkanCore) registry = add_two_views(*add_planes(*add_world(*registry)));
+    PackageSource source(std::make_shared<SceneWorkers>(of), {4}, registry, make_preset("preview", *registry, *device, [](schema::PresetT& x) { x.settings->shutter_steps = 8, x.settings->shutter_angle = 180; }), engine.residents(),
+                         {{graph::OutputKind::Rgba8}, false, false, true}, ViewBounds::Whole, Positions::Runs, {}, {}, {}, {}, Kept::Worlds, in_steps);
+    const auto described = source.describe(0, 0);
+    std::set<std::string> kinds;
+    if (described->graph)
+      for (const auto& n : described->graph->nodes()) kinds.insert(n.kind->id);
+    return {described->refusal, kinds};
+  };
+  const auto sharp = scene(0), soft = scene(.5), glowing = scene(0, true);
+  ASSERT_TRUE(sharp && soft && glowing);
+  ASSERT_TRUE(sharp->shows_world(4));
+  const auto [no, of_sharp] = made(sharp, gpu::DeviceClass::VulkanCore);
+  const auto [none, of_soft] = made(soft, gpu::DeviceClass::VulkanCore);
+  EXPECT_EQ(no + none, "");
+  EXPECT_EQ(made(glowing, gpu::DeviceClass::VulkanCore).first, "") << "its glow is found in the world's picture, as one of upright layers is";
+  EXPECT_TRUE(SceneWorkers(sharp).brought.planes);
+  for (const auto* kinds : {&of_sharp, &of_soft}) {
+    EXPECT_TRUE(kinds->contains("engine.cards2d") && kinds->contains(graph::kPlanes2d) && kinds->contains(graph::kWorld2dPlanes) && !kinds->contains(graph::kWorld2d));
+    EXPECT_FALSE(kinds->contains("engine.composite"));
+  }
+  EXPECT_TRUE(!of_sharp.contains(graph::kLens2dPlane) && of_soft.contains(graph::kLens2dPlane));
+  ir::Diagnostics told;
+  in_steps->tell(told);
+  EXPECT_TRUE(told.items().empty()) << "a shutter over planes is one picture, not one for each step: " << eval::test::messages(told);
+  // Where no pass draws it, it is refused by name.
+  EXPECT_NE(made(sharp, gpu::DeviceClass::AppleTile).first.find("LAYER_UNSUPPORTED"), std::string::npos);
 }
 
 // The 3D view reads a card from a picture where nothing is asked for: on Vulkan by "coverage2d", with no kept layer of the

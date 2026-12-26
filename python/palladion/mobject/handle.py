@@ -420,7 +420,8 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
         the same: after `camera.travel(8)`, `at_distance(24)` is 16 ahead of it. `seen_at` names another moment, `move.end` or
         seconds, whose picture you lay it out in; its distance is counted from where the camera is then.
         `motion_blur`: whether motion blurs it; unless said, what only the camera moves blurs, and what moves or changes shape
-        by itself stays sharp.
+        by itself stays sharp. With `True` it is blurred by its own movement too, a group's as well as one object's: `True` on a card
+        with its lettering blurs both as the card turns. Parts that go each its own way are sharp in themselves.
 
         Half-transparent things in the world mix as light does, so mist or a glass pane looks lighter there than flat: give it
         less opacity."""

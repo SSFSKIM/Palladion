@@ -30,6 +30,7 @@
 #include "palladion/scene/rest.h"
 #include "compare.h"
 #include "layers.h"
+#include "lens.h"
 #include "still.h"
 
 namespace palladion::scene::detail {
@@ -306,7 +307,11 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
       if (k == 0) overlay_first_ = incomplete_.size();
       const std::size_t v = unresolved_.size();
       overlay_at(k);
-      if (k == 0) world_ = world_layers(*sc);
+      if (k == 0) {
+        const auto kept = std::pair(camera_steps_, origin_);
+        plane_eyes(), world_ = world_layers(*sc), plane_layers(*sc);
+        if (planes_.empty()) std::tie(camera_steps_, origin_) = kept;
+      }
       gather(v, *sc);
       if (ctx_.layers) layer(k);
     }
@@ -512,6 +517,8 @@ void Writer::sections_at(const Scene& sc) {
       step.ortho_height = f32(n[P::OrthoHeight][0]);
     step.near = f32(n[P::NearClip][0]);
     step.far = f32(n[P::FarClip][0]);
+    const eval::Lens lens = eval::lens_of(p.projection, n, e_.frame_size[1]);
+    step.shift = lens.shift, step.aperture = lens.aperture, step.focus = lens.focus;
     if (sees_sky(*scenes_[0])) {
       // Behind everything that the camera sees: nearly all of the way to `far`, and `far` moved out for it. An orthographic
       // camera, whose every pixel looks the same way, has it so far off that one can't be told from the next.
@@ -1435,13 +1442,16 @@ std::shared_ptr<const PictureContent> Writer::make_content(std::uint32_t source,
   return make_picture_content(std::move(out), std::move(groups), std::move(loose));
 }
 
-std::vector<DrawGroup> Writer::content_drawn(std::uint32_t source, const Scene& sc, KeptPicture* kept, std::vector<Draw2>& out) {
+std::vector<DrawGroup> Writer::content_drawn(std::uint32_t source, const Scene& sc, KeptPicture* kept, std::vector<Draw2>& out,
+                                             const std::optional<Affine2d>& stretch, double width) {
   const bool layer = prep(source).layered;
   const eval::Beside beside(e_.ordered, [&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); });
   eval::GroupRuns runs(e_, beside, source);
   std::vector<double> within(e_.grouped.size(), 1);  // by the group: what fades its picture here
   if (kept) kept->listed.clear();
-  content_walk(source, {kIdentity, 1, 1, 1, layer ? LightOf::World : LightOf::Picture}, sc, beside, kept, out, [&](std::uint32_t i, const Passed& p, std::uint32_t count) {
+  eval::Mat4 place = kIdentity;
+  if (const auto& a = stretch) place[0] = (*a)[0], place[1] = (*a)[1], place[4] = (*a)[2], place[5] = (*a)[3], place[12] = (*a)[4], place[13] = (*a)[5];
+  content_walk(source, {place, 1, 1, width, layer ? LightOf::World : LightOf::Picture}, sc, beside, kept, out, [&](std::uint32_t i, const Passed& p, std::uint32_t count) {
     if (!e_.grouped.empty()) runs.add(e_.group_of[i], count);
     if (prep(i).fades) within[std::size_t(e_.group_of[i])] = p.opacity;
     if (kept && count && layer) kept->listed.push_back({i, std::uint32_t(out.size()) - count, count});
@@ -1563,20 +1573,88 @@ std::vector<SeenLayer> Writer::world_layers(const Scene& sc) {
   if (!ctx_.stand) return out;
   for (eval::FrameLayers::Picture& p : ctx_.stand->pictures()) {
     SeenLayer l;
-    l.content = layer_content(p.node, sc);
-    if (l.content->draws.empty()) continue;
-    for (const Draw2* d : l.content->draws) finite_ = finite_ && finite_draws({d, 1});
+    if (p.leans) {
+      if (!add_plane(*p.leans, CardLayer{.nearest = f32(eval::nearest(e_.frame_distance)), .rank = p.rank}, sc)) continue;
+      l.leans = true;
+    } else {
+      l.content = layer_content(p.node, sc);
+      if (l.content->draws.empty()) continue;
+      for (const Draw2* d : l.content->draws) finite_ = finite_ && finite_draws({d, 1});
+    }
     for (const eval::LayerMap& m : p.seen) l.seen.push_back({m.affine, m.stroke});
     l.z = p.z, l.blur = p.blur, l.opacity = p.opacity, l.brightness = p.brightness;
     l.blend = prep(p.node).blend;
     l.entity = prep(p.node).entity;
-    if (ctx_.layers) {
+    l.rank = p.rank, l.ground = p.ground, l.ends = p.ends;
+    if (ctx_.layers && p.leans) world_kept_.push_back(nullptr);
+    else if (ctx_.layers) {
       const KeptPicture& kept = ctx_.pictures[std::size_t(o_.picture_slot[p.node])];
       world_kept_.push_back(ctx_.layers->kept_content(p.node, p.laid, l, kept.listed, sc, ctx_.frame, ctx_.check));
     }
     out.push_back(make_seen_layer(std::move(l)));
   }
   return out;
+}
+
+std::shared_ptr<const CardContent> Writer::card_layer(const eval::FrameLayers::Plane& p, const Scene& sc) {
+  picture_scene_ = &sc;
+  KeptPicture* kept = ctx_.oracle || ctx_.pictures.empty() || !ctx_.clock ? nullptr : &ctx_.pictures[std::size_t(o_.picture_slot[p.node])];
+  const bool holds = kept && kept->card && content_ran(p.node) <= kept->card_at && kept->stretch == p.stretch && kept->width == p.width;
+  if (holds && !ctx_.check) return kept->card;
+  const std::size_t refused = unresolved_.size();
+  std::vector<Draw2> out;
+  std::vector<DrawGroup> groups = content_drawn(p.node, sc, holds ? nullptr : kept, out, p.stretch, p.width);
+  std::shared_ptr<const CardContent> made = make_card_content(std::move(out), std::move(groups));
+  if (holds) {
+    if (made->hash != kept->card->hash) memo_defect(ctx_, "layer on a plane", p.node);
+    return kept->card;
+  }
+  if (!kept || unresolved_.size() != refused) return made;
+  kept->card_at = ctx_.clock->advance;
+  kept->stretch = p.stretch, kept->width = p.width;
+  if (!kept->card || kept->card->hash != made->hash || !std::ranges::equal(kept->card->draws, made->draws, {}, &Draw2::entity, &Draw2::entity)) kept->card = made;
+  return kept->card;
+}
+
+bool Writer::add_plane(const eval::FrameLayers::Plane& p, const CardLayer& layer, const Scene& sc) {
+  Card c;
+  c.content = card_layer(p, sc);
+  if (c.content->draws.empty()) return false;
+  finite_ = finite_ && finite_draws(c.content->draws);
+  for (const eval::Mat4& m : p.map) {
+    eval::Mat4 at = m;  // from the origin, which counts as often as the last number says
+    for (std::size_t j = 0; j < 16; j += 4)
+      for (std::size_t k = 0; k < 3; ++k) at[j + k] = at[j + k] - origin_[k] * at[j + 3];
+    c.plane.push_back(mat4f(at));
+  }
+  collapse(c.plane);
+  c.layer = layer;
+  c.entity = prep(p.node).entity;
+  planes_.push_back(std::move(c));
+  return true;
+}
+
+void Writer::plane_eyes() {
+  planes_.clear();
+  if (!ctx_.stand || !ctx_.stand->any_plane()) return;
+  const std::vector<eval::FrameLayers::Seer> eyes = ctx_.stand->eyes();
+  if (eyes.empty()) return;
+  for (std::size_t k = 0; k < 3; ++k) origin_[k] = eyes[0].pose[12 + k];
+  camera_steps_.clear();
+  for (const eval::FrameLayers::Seer& e : eyes) {
+    CameraStep step;
+    step.view_from_world = mat4f(eval::inverse(relative(e.pose)));
+    step.projection = S::Projection::Perspective;
+    step.vertical_fov = f32(e.fov), step.near = f32(e.near), step.far = f32(e.far);
+    step.shift = e.lens.shift, step.aperture = e.lens.aperture, step.focus = e.lens.focus;
+    camera_steps_.push_back(step);
+  }
+}
+
+void Writer::plane_layers(const Scene& sc) {
+  if (!ctx_.stand || !ctx_.stand->any_plane()) return;
+  for (const eval::FrameLayers::Plane& p : ctx_.stand->planes())
+    add_plane(p, {p.opacity, p.brightness, prep(p.node).blend, f32(eval::nearest(e_.frame_distance)), p.rank, p.ground}, sc);
 }
 
 template <class R>
@@ -3570,6 +3648,10 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     t.cards[c].plane = std::move(cards3_[c].per_step);
     t.cards[c].leaf = card_leaf(t.cards[c]);
   }
+  for (Card& c : planes_) {
+    c.leaf = card_leaf(c);
+    t.cards.push_back(std::move(c));
+  }
   if (t.develops()) t.air_look = e_.look;
   if (shows_light(t)) {
     if (sky3_.empty()) light = light_->done();
@@ -3746,7 +3828,8 @@ std::shared_ptr<const View> Writer::view(const Scene3& scene3) const {
   auto equal = [](const CameraStep& a, const CameraStep& b) {
     return same_bits(a.view_from_world, b.view_from_world) && a.projection == b.projection &&
            same_bits(a.vertical_fov, b.vertical_fov) && same_bits(a.ortho_height, b.ortho_height) &&
-           same_bits(a.near, b.near) && same_bits(a.far, b.far);
+           same_bits(a.near, b.near) && same_bits(a.far, b.far) && same_bits(a.shift, b.shift) &&
+           same_bits(a.aperture, b.aperture) && same_bits(a.focus, b.focus);
   };
   if (std::all_of(v->steps.begin(), v->steps.end(), [&](const CameraStep& s) { return equal(s, v->steps[0]); }))
     v->steps.resize(1);

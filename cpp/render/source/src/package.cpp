@@ -91,7 +91,7 @@ static graph::NodeRef finished(graph::GraphBuilder& b, const scene::FrameDescrip
       fixed = b.add("engine.overlay2d", {graph::Value::of(s.fixed->hash), graph::Value::f32s(d.view->frame_size), graph::Value::f32s(d.view->middle)}, {{}, {}, {}, std::move(views)});
     }
     if (f.spreads()) {
-      if (has_3d(d) && !seen) throw std::invalid_argument("FINISH_UNSUPPORTED: the glow of 3D that moves is drawn where engine.shutter.lookup is");
+      if (has_3d(d) && !world2d::world_alone(d) && !seen) throw std::invalid_argument("FINISH_UNSUPPORTED: the glow of 3D that moves is drawn where engine.shutter.lookup is");
       source = seen ? view3d::add_glow_light(b, *seen, f, d.view->look) : loop::add_finish_source(b, light, f);
     }
   }
@@ -105,7 +105,7 @@ Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene) {
   for (auto& f : scene->formulas()) keys.push_back({f.kernel, std::move(f.outputs)});
   const auto asks = scene->row_asks();
   std::vector<Brought> all{{exprnodes::Package::open(resources_of(scene), std::move(keys)), package::Package::open(scene->container()),
-                            asks.empty() ? nullptr : rows::Package::open(asks), scene->has_world(), scene->may_finish(), scene->has_finish()}};
+                            asks.empty() ? nullptr : rows::Package::open(asks), scene->has_world(), scene->may_finish(), scene->has_finish(), false, {}, scene->has_planes()}};
   std::vector<const scene::OpenedScene*> seen;
   const auto views = [&](const auto& self, const scene::OpenedScene& of) -> void {
     for (const auto& v : of.views())
@@ -115,7 +115,7 @@ Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene) {
         for (auto& f : v.scene->formulas()) theirs.push_back({f.kernel, std::move(f.outputs)});
         const auto rows = v.scene->row_asks();
         all.push_back({exprnodes::Package::open(resources_of(v.scene), std::move(theirs)), all[0].shaders,
-                       rows.empty() ? nullptr : rows::Package::open(rows), v.scene->has_world(), v.scene->may_finish(), v.scene->has_finish()});
+                       rows.empty() ? nullptr : rows::Package::open(rows), v.scene->has_world(), v.scene->may_finish(), v.scene->has_finish(), false, {}, v.scene->has_planes()});
         self(self, *v.scene);
       }
   };
@@ -136,7 +136,8 @@ Brought join(std::span<const Brought> all) {
     if (b.blobs) blobs = b.blobs;
     if (b.rows) tables.push_back(b.rows);
   }
-  return {exprnodes::Package::join(formulas), package::Package::join(shaders), tables.empty() ? nullptr : rows::Package::join(tables), world, std::ranges::any_of(all, &Brought::finish), std::ranges::any_of(all, &Brought::glows), false, std::move(blobs)};
+  return {exprnodes::Package::join(formulas), package::Package::join(shaders), tables.empty() ? nullptr : rows::Package::join(tables), world, std::ranges::any_of(all, &Brought::finish), std::ranges::any_of(all, &Brought::glows), false, std::move(blobs),
+          std::ranges::any_of(all, &Brought::planes)};
 }
 
 // What it was given, and what it was not: all but where its blobs lie follows from the scene.
@@ -647,7 +648,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     const bool same = of.output_width == settings.output_width && of.output_height == settings.output_height;
     roots.views.push_back({v->graph.get(), std::uint32_t(v->contexts.size()), same ? std::array<std::uint32_t, 2>{} : std::array{of.output_width, of.output_height}});
   }
-  roots.two_views = roots.two_views && !preset_->group(view3d::kShutter).empty() &&
+  const bool layers_only = world2d::world_alone(*description);  // layers there, and nothing else in 3D
+  roots.two_views = roots.two_views && !layers_only && !preset_->group(view3d::kShutter).empty() &&
                     view3d::shutter_draws(*description, settings.output_width, settings.output_height);
   const bool two = looked_up(*description, roots) && registry_->kind(view3d::kShutterLookup) &&
                    view3d::shutter_draws(*description, settings.output_width, settings.output_height);
@@ -755,8 +757,11 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   world2d::WorldReads world;
   std::optional<graph::WorldInputs> in_world;
   std::vector<graph::LayeredStep> read;
-  if (!description->world.empty() && (!layers || preset.group(graph::kWorld2d).empty()))
+  const bool on_planes = description->scene3 && std::ranges::any_of(description->scene3->cards, [](const scene::Card& c) { return c.layer.has_value(); });
+  if ((layers_only || !description->world.empty()) && (!layers || preset.group(on_planes ? graph::kWorld2dPlanes : graph::kWorld2d).empty()))
     return refuse("LAYER_UNSUPPORTED: a layer stands in the world, which only the frame loop on Vulkan draws, with layers kept and without entity ids");
+  if (!layers_only && on_planes)
+    return refuse("LAYER_UNSUPPORTED: a layer lies on a plane beside things in 3D, which no pass draws yet");
   // How far a moving frame's two views reach past it is known before they are nodes. Those of a scene with a finish are nodes
   // in all its frames: its glow reads one.
   const bool wide = two && (roots.lit || roots.wide[0] || brought.glows);
@@ -764,7 +769,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::vector<graph::Params> card_parts;
   std::optional<graph::Params> drawn;
   try {
-    if (!description->world.empty()) {
+    if (layers_only || !description->world.empty()) {
       world = world2d::read_world(*description, int(settings.output_width), int(settings.output_height), resources, layers, paths_, soft_);
       in_world = world2d::world_inputs(*world.world);
     }
@@ -774,7 +779,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     else if (kept.layers) read = coverage2d::layered_steps(*kept.layers, kept.parts.get());
     // What draws and lights its two views as nodes of their own takes cards from their paths alone.
     const graph::Views views = graph::views_of(*description, roots);
-    if (roots.cards && layers_ && !roots.lit && !roots.ids && !preset.group(coverage2d::kCardsKind).empty() && views != graph::Views::Each &&
+    if (roots.cards && !in_world && layers_ && !roots.lit && !roots.ids && !preset.group(coverage2d::kCardsKind).empty() && views != graph::Views::Each &&
         !(views == graph::Views::Two && wide))
       pictures = view3d::card_pictures(*description, settings.output_width, settings.output_height, resources, layers_->cells(), paths_, soft_, true, views == graph::Views::Two, store_.get(),
                                        [&](const scene::Kernel& k, std::uint32_t step) { return brought.formulas ? exprnodes::about(*brought.formulas, k, step) : std::nullopt; });
@@ -828,7 +833,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   } else {
     roots.wide = {};
   }
-  if (in_steps_ && roots_.two_views && !roots_.ids && graph::views_of(*description, roots) == graph::Views::Each && scene::moving_steps(*description) > 1) {
+  if (in_steps_ && !layers_only && roots_.two_views && !roots_.ids && graph::views_of(*description, roots) == graph::Views::Each && scene::moving_steps(*description) > 1) {
     std::string why = preset_->group(view3d::kShutter).empty() ? "this device or preset draws every step" : view3d::shutter_refuses(*description, settings.output_width, settings.output_height);
     if (why.empty() && !graph::looked_up(*description, roots))
       why = "a shutter of " + std::to_string(scene::scene3_steps(*description)) + " steps under 2D of " + std::to_string(description->overlay.size()) + " is not looked up in two views";
@@ -882,9 +887,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         }
       }
       if (node.kind->id == coverage2d::kLayerKind) parts.push_back(coverage2d::layer_name(node.params));
-      if (node.kind->id == coverage2d::kCardsKind) data.drawn = pictures->drawn;
+      if (node.kind->id == coverage2d::kCardsKind) data.drawn = pictures ? pictures->drawn : world.world->planes.cards;
       if (node.kind->id == view3d::kCopies) data.copies = view3d::Copies::of(data.view, margin);
-      if (node.kind->id == graph::kWorld2d) data.world = world.world;
+      if (node.kind->id == graph::kWorld2d || node.kind->id == graph::kWorld2dPlanes) data.world = world.world;
       if (node.kind->id == graph::kExprSurface && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, brought.formulas);
       if (node.kind->id == shapes::kKind && !data.shapes) data.shapes = shapes::FrameData::make(*description->scene3, samples);

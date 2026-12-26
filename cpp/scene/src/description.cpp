@@ -191,6 +191,14 @@ SeenLayer make_seen_layer(SeenLayer l) {
   return l;
 }
 
+std::shared_ptr<const CardContent> make_card_content(std::vector<Draw2> draws, std::vector<DrawGroup> groups) {
+  auto c = std::make_shared<CardContent>();
+  c->draws = std::move(draws);
+  c->groups = std::move(groups);
+  c->hash = card_content_hash(c->draws, c->groups);
+  return c;
+}
+
 namespace {
 Hash step_hash(const OverlayStep& s) { return overlay_step_hash(s.header, s.list, nullptr, s.base, s.groups, s.over_scene, s.above); }
 
@@ -339,15 +347,16 @@ void DescriptionBuilder::origin(const Vec3d& at) { origin_ = at; }
 
 void DescriptionBuilder::card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
                               std::uint32_t entity, bool still) {
-  auto c = std::make_shared<CardContent>();
-  c->draws = std::move(content);
-  c->hash = card_content_hash(c->draws);
-  Card card;
-  card.plane = std::move(plane);
-  card.domain = domain;
-  card.content = std::move(c);
-  card.still = still;
-  card.entity = entity;
+  Card c;
+  c.plane = std::move(plane);
+  c.domain = domain;
+  c.still = still;
+  c.entity = entity;
+  card(std::move(c), std::move(content));
+}
+
+void DescriptionBuilder::card(Card card, std::vector<Draw2> content, std::vector<DrawGroup> groups) {
+  card.content = make_card_content(std::move(content), std::move(groups));
   card.leaf = card_leaf(card);
   scene3_->cards.push_back(std::move(card));
 }
@@ -653,6 +662,10 @@ class Integrity {
   }
 
   void world(const std::string& path, const SeenLayer& l) {
+    if (l.leans) {
+      if (l.content || !l.seen.empty() || !l.rank) fail(path, "with a content or a map beside the card that it is, or without that one's rank");
+      return stands(path, l);
+    }
     if (!l.content) return fail(path + ".content", "absent");
     const OverlayStep& c = *l.content;
     if (c.header || c.base || c.over_scene) fail(path + ".content", "with a header, a base or a mark, which a layer's content has none of");
@@ -679,13 +692,29 @@ class Integrity {
     for (const OverlayHeader& m : l.seen)
       if (!std::isfinite(m.stroke_scale) || !std::all_of(m.transform.begin(), m.transform.end(), [](double x) { return std::isfinite(x); }))
         fail(path + ".seen", "holds a number that is not finite");
+    stands(path, l);
+  }
+
+  void stands(const std::string& path, const SeenLayer& l) {
     if (!(l.z > 0 && std::isfinite(l.z))) fail(path + ".z", "not a number above 0");
+    if (l.rank ? !(std::isfinite(l.ends[0]) && std::isfinite(l.ends[1])) : l.ground || l.ends != std::array<float, 2>{})
+      fail(path + ".rank", "absent beside a ground or distances that it goes with, or these not finite");
     if (!(l.blur >= 0 && std::isfinite(l.blur))) fail(path + ".blur", "below 0, or not a number");
     if (!(l.opacity > 0 && l.opacity <= 1)) fail(path + ".opacity", "not over 0 and at most 1");
     if (!(l.brightness >= 0 && std::isfinite(l.brightness))) fail(path + ".brightness", "below 0, or not a number");
     if (l.blend != schema::BlendMode::Normal && l.blend != schema::BlendMode::Plus && l.blend != schema::BlendMode::Multiply)
       fail(path + ".blend", "a layer in the world is laid down by Normal, Plus or Multiply");
     check(path, l.hash, seen_layer_hash(l), "hash");
+  }
+
+  void layer(const std::string& path, const CardLayer& l) {
+    if (!(l.opacity > 0 && l.opacity <= 1)) fail(path + ".opacity", "not over 0 and at most 1");
+    if (!(l.brightness >= 0 && std::isfinite(l.brightness))) fail(path + ".brightness", "below 0, or not a number");
+    if (l.blend != schema::BlendMode::Normal && l.blend != schema::BlendMode::Plus && l.blend != schema::BlendMode::Multiply)
+      fail(path + ".blend", "a layer in the world is laid down by Normal, Plus or Multiply");
+    if (!(l.nearest > 0 && std::isfinite(l.nearest))) fail(path + ".nearest", "not a number above 0");
+    if (!l.rank) fail(path, "without a rank");
+    if (!l.ground && (l.opacity != 1 || l.brightness != 1 || l.blend != schema::BlendMode::Normal)) fail(path, "with an opacity, a brightness or a blend, which its upright layer has");
   }
 
   void groups(const std::string& path, const OverlayStep& s) {
@@ -877,7 +906,16 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
           in.fail(dj + ".place", "a card's draw is direct; it holds kind " +
                                      std::to_string(unsigned(c.content->draws[j].place)));
       }
-      in.check(at + ".draws", c.content->hash, card_content_hash(c.content->draws), "content hash");
+      in.check(at + ".draws", c.content->hash, card_content_hash(c.content->draws, c.content->groups), "content hash");
+      if (!c.content->groups.empty()) {
+        std::vector<const Draw2*> order;
+        for (const Draw2& x : c.content->draws) order.push_back(&x);
+        OverlayStep s;
+        s.draws = order, s.groups = c.content->groups;
+        in.groups(at, s);
+        if (!c.layer) in.fail(at + ".groups", "of a card that is no layer");
+      }
+      if (const auto& l = c.layer) in.layer(at + ".layer", *l);
       in.check(at, c.leaf, card_leaf(c), "leaf");
     }
     if (light_steps(t))
@@ -885,7 +923,11 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     else
       in.fail("tier1", "its lights do not name their values at the same shutter steps");
   }
-  for (std::size_t k = 0; k < d.world.size(); ++k) in.world("world[" + std::to_string(k) + "]", d.world[k]);
+  for (std::size_t k = 0; k < d.world.size(); ++k) {
+    in.world("world[" + std::to_string(k) + "]", d.world[k]);
+    if (d.world[k].leans && !(d.scene3 && std::ranges::any_of(d.scene3->cards, [&](const Card& c) { return c.layer && !c.layer->ground && c.layer->rank == d.world[k].rank; })))
+      in.fail("world[" + std::to_string(k) + "].leans", "without its card");
+  }
   for (std::size_t k = 0; k < d.effects.size(); ++k) in.shader("effects[" + std::to_string(k) + "]", d.effects[k].get(), Integrity::For::Effect);
   if (d.finish) {
     if (const OverlayStep* s = d.finish->fixed.get()) {
@@ -947,7 +989,8 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
   ir::Diagnostics counted;
   Integrity count(counted);
   const std::size_t n = d.overlay.size();
-  if (n != 1 && !d.world.empty())
+  const bool layers = !d.world.empty() || (d.scene3 && std::ranges::any_of(d.scene3->cards, [](const Card& c) { return c.layer.has_value(); }));
+  if (n != 1 && layers)
     count.fail("overlay.steps", std::to_string(n) + " entries in a frame with a layer in the world, which has one instant");
   else if (n != 1 && n != shutter_steps)
     count.fail("overlay.steps", std::to_string(n) + " entries; a per-step vector holds 1, or " +
@@ -980,14 +1023,29 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       step = with_groups(std::move(stand), step->groups);
     };
     for (auto& step : bare.overlay) plain(step);
-    for (SeenLayer& l : bare.world) plain(l.content);
+    for (SeenLayer& l : bare.world)
+      if (l.content) plain(l.content);  // one that leans has its drawing in its card
+    if (bare.scene3 && std::ranges::any_of(bare.scene3->cards, [](const Card& c) { return c.layer.has_value(); })) {
+      auto scene = std::make_shared<Scene3>(*bare.scene3);
+      for (Card& c : scene->cards) {
+        if (!c.layer) continue;
+        std::vector<const Draw2*> order;
+        for (const Draw2& x : c.content->draws) order.push_back(&x);
+        std::shared_ptr<const OverlayStep> step = make_overlay_step(std::move(order), {}, std::nullopt);
+        plain(step);
+        std::vector<Draw2> shown;
+        for (const Draw2* x : step->draws) shown.push_back(*x);
+        c.content = make_card_content(std::move(shown));
+      }
+      bare.scene3 = std::move(scene);
+    }
     if (bare.finish && bare.finish->fixed) {
       Finish f = *bare.finish;
       plain(f.fixed);
       bare.finish = std::make_shared<const Finish>(std::move(f));
     }
     if (!d.scene3->densities.empty()) {  // nor has it densities: an empty card in the place of each
-      auto scene = std::make_shared<Scene3>(*d.scene3);
+      auto scene = std::make_shared<Scene3>(*bare.scene3);
       for (const Density& a : d.scene3->densities) {
         Card& c = scene->cards.emplace_back();
         for (const Pose& p : a.pose) c.plane.push_back(seen_from(p, d.scene3->origin));

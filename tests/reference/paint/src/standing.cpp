@@ -26,14 +26,26 @@ Affine about(P2 r, double scale, P2 from, P2 to) {
   return {scale * r.x, scale * r.y, -scale * r.y, scale * r.x, to.x - back.x, to.y - back.y};
 }
 
-// What an entry says of a plane, until the schema has it (ids 5 to 7 of its record, and PropertyId.PlaneTurn): nothing.
+// What an entry says of a plane.
 struct OnPlane {
   Drawn drawn = Drawn::Upright;
   std::optional<std::uint32_t> on;
   bool lies = false;
 };
-OnPlane on_plane_of(const S::WorldLayer&) { return {}; }
-Turn turn_of(const eval::EvaluatedNode&) { return {0, 0, 0, 1}; }
+OnPlane on_plane_of(const S::WorldLayer& e) {
+  OnPlane out;
+  switch (e.plane()) {
+    case S::LayerPlane::Upright: break;
+    case S::LayerPlane::AsSeen: out.drawn = Drawn::AsSeen; break;
+    case S::LayerPlane::InPlan: out.drawn = Drawn::InPlan; break;
+  }
+  if (e.on() != 0xFFFFFFFFu) out.on = e.on(), out.lies = e.on_as() == S::OnLayer::Lies;
+  return out;
+}
+Turn turn_of(const eval::EvaluatedNode& n) {
+  const auto& q = n[S::PropertyId::PlaneTurn];
+  return {q[0], q[1], q[2], q[3]};
+}
 
 Nine nine(const Affine& m) { return {m[0], m[2], m[4], m[1], m[3], m[5], 0, 0, 1}; }
 Nine whole(const Seen& l) { return l.beyond ? product(nine(l.map), *l.beyond) : nine(l.map); }
@@ -211,7 +223,7 @@ const Layers::Layout& Layers::layout(std::uint32_t node, std::uint32_t entry) co
   l.turn = turn_of(scene.nodes[node]);
   if (l.drawn != Drawn::Upright && l.stands != S::Stands::World) throw Refused(name(node) + ": on a plane, and not in the world");
   l.eye = eye(scene, l.stands == S::Stands::World);
-  if (l.stands == S::Stands::World) l.distance = positive(distance(scene));
+  if (l.stands == S::Stands::World && !on_plane_of(e).lies) l.distance = positive(distance(scene));  // what lies has no own
   const Seen plain{l.eye.frame, l.eye.stroke, 0};
   if (l.as_seen && entry > 0) {
     const Layout& before = layout(node, entry - 1);
@@ -263,11 +275,13 @@ std::optional<std::uint32_t> Layers::ground(std::uint32_t node) const {
     return plane_of(node, now(node) - 1, [this](std::uint32_t n) { return now(n); }).first;
   }
   if (says.lies) throw Refused(name(node) + ": upright, and lies on another");
-  if (now(*says.on) == 0 || !on_plane_of(record(*says.on, now(*says.on) - 1)).lies) {
-    if (now(*says.on) == 0 || on_plane_of(record(*says.on, now(*says.on) - 1)).drawn == Drawn::Upright) throw Refused(name(node) + ": stands on what isn't on a plane");
-    return says.on;
-  }
+  if (now(*says.on) == 0 || on_plane_of(record(*says.on, now(*says.on) - 1)).drawn == Drawn::Upright) return std::nullopt;
   return plane_of(*says.on, now(*says.on) - 1, [this](std::uint32_t n) { return now(n); }).first;
+}
+
+std::optional<std::uint32_t> Layers::lies_on(std::uint32_t node) const {
+  const OnPlane says = on_plane_of(record(node, now(node) - 1));
+  return says.lies ? says.on : std::nullopt;
 }
 
 std::pair<std::uint32_t, std::uint32_t> Layers::plane_of(std::uint32_t node, std::uint32_t entry, const Choice& choice) const {
@@ -284,24 +298,50 @@ std::pair<std::uint32_t, std::uint32_t> Layers::plane_of(std::uint32_t node, std
 
 std::optional<Nine> Layers::onto_plane(std::uint32_t node, std::uint32_t entry, const Choice& choice) const {
   const Layout& l = layout(node, entry);
-  const auto [top, last] = plane_of(node, entry, choice);
-  if (top == node) return standing::onto_plane(for_plane(l), l.drawn, for_plane(l), l.distance, l.turn);
-  // On the other's plane as it stood when this was laid out.
+  if (plane_of(node, entry, choice).first == node) return standing::onto_plane(for_plane(l), l.drawn, for_plane(l), l.distance, l.turn);
+  // On its ground's plane as it stood when this was laid out,
   const eval::EvaluatedScene& then = moment(l.moment);
-  const auto [was, first] = plane_of(node, entry, choice_at(then));
-  if (was != top || first > last) throw Refused(name(node) + ": lies on another than the one on which it was laid");
-  auto m = standing::onto_plane(for_plane(l), l.drawn, for_plane(layout(top, first)), then.nodes[top][S::PropertyId::Distance][0], turn_of(then.nodes[top]));
-  // Where that one was laid out again, its places go where they are seen on the new plane at that moment.
-  for (std::uint32_t e = first + 1; m && e <= last; ++e) {
-    const Layout& next = layout(top, e);
-    if (next.drawn == Drawn::Upright || layout(top, e - 1).drawn == Drawn::Upright) throw Refused(name(node) + ": lies on what wasn't on a plane all the time");
+  const Choice had = choice_at(then);
+  const auto [top, its] = plane_of(node, entry, had);
+  const std::uint32_t under = *on_plane_of(record(node, entry)).on, first = had(under) - 1, last = choice(under) - 1;
+  std::optional<Nine> m;
+  if (l.drawn == Drawn::InPlan) {
+    // Where it is seen in the frame then, as the layout has that place, and there where the ground's own plan has it.
+    if (on_plane_of(record(under, first)).drawn != Drawn::InPlan) throw Refused(name(node) + ": lies in plan on what is drawn as seen");
+    const auto plan = onto_plane(under, first, had), back = inverse(nine(l.eye.frame));
+    if (plan && back) m = product(product(*plan, *back), whole(l.seen));
+  } else {
+    m = standing::onto_plane(for_plane(l), l.drawn, for_plane(layout(top, its)), then.nodes[top][S::PropertyId::Distance][0], turn_of(then.nodes[top]));
+  }
+  bool same = first == last;
+  for (auto g = on_plane_of(record(under, first)); same && g.lies && g.on; g = on_plane_of(record(*g.on, had(*g.on) - 1))) same = had(*g.on) == choice(*g.on);
+  if (!m || same) return m;
+  // and from there on where the ground has it: its place in the ground's own layout. Where the ground is laid out again, its
+  // places go where they are seen on the new plane at that moment.
+  if (first > last) throw Refused(name(node) + ": lies on what is back at a way to stand from before it was laid there");
+  const auto held = [&](std::uint32_t e, const Choice& chosen) {
+    const auto to = onto_plane(under, e, chosen);
+    if (!to) throw Refused(name(node) + ": lies on what was laid out from its plane's edge, and again");
+    return *to;
+  };
+  const auto undone = [&](const Nine& of) {
+    const auto back = inverse(of);
+    if (!back) throw Refused(name(node) + ": lies on what was laid out again as seen from its edge");
+    return *back;
+  };
+  Nine place = product(undone(held(first, had)), *m);
+  for (std::uint32_t e = first + 1; e <= last; ++e) {
+    if (on_plane_of(record(under, e)).drawn == Drawn::Upright) throw Refused(name(node) + ": lies on what wasn't on a plane all the time");
+    const Layout& next = layout(under, e);
     ir::Diagnostics said;
     const eval::EvaluatedScene until = evaluator_.evaluate_in(next.moment, eval::InstantState::LeftLimit, said);
-    const auto back = inverse(plane_seen(top, e, next.eye, moment(next.moment)));
-    if (!back) throw Refused(name(node) + ": lies on what was laid out again as seen from its edge");
-    m = product(product(*back, plane_seen(top, e - 1, next.eye, until)), *m);
+    const eval::EvaluatedScene& from = moment(next.moment);
+    const auto [old_top, old_entry] = plane_of(under, e - 1, choice_at(until));
+    const auto [new_top, new_entry] = plane_of(under, e, choice_at(from));
+    place = product(product(plane_seen(old_top, old_entry, next.eye, until), held(e - 1, choice_at(until))), place);
+    place = product(undone(product(plane_seen(new_top, new_entry, next.eye, from), held(e, choice_at(from)))), place);
   }
-  return m;
+  return product(held(last, choice), place);
 }
 std::optional<Nine> Layers::onto_plane(std::uint32_t node) const {
   return onto_plane(node, now(node) - 1, [this](std::uint32_t n) { return now(n); });

@@ -433,6 +433,46 @@ def test_scenery_blurs_by_the_camera_and_what_moves_by_itself_is_sharp():
     assert blurs(s) == [0, 1]
 
 
+CARD = dict(width=4, height=2, stroke_width=0, fill_opacity=1)
+
+
+@pytest.mark.parametrize("move", [
+    lambda x: x.animate.rotate(P.PI), lambda x: x.animate.shift((2, 1, 0)), lambda x: x.animate.scale(2).shift(P.UP),
+    lambda x: P.Rotate(x, P.PI, about_point=(1, 1, 0)), lambda x: P.MoveAlongPath(x, P.Arc(radius=3, angle=2)),
+    lambda x: x.animate(path_arc=2).move_to((2, 2, 0))])
+def test_a_group_that_moves_as_one_is_smeared_as_one_object_is(tmp_path, pld_ir, move):
+    def seen(thing) -> list:
+        s = P.Scene(fps=24)
+        s.add(thing.move_to((1, .5, 0)).at_distance(10, motion_blur=True))
+        s.play(move(thing), run_time=1, rate_func=P.linear)
+        wire, package = tmp_path / "s.wire", tmp_path / "s.pldn"
+        wire.write_bytes(s.to_wire())
+        subprocess.run([pld_ir, "build", str(wire), "-o", str(package)], check=True, capture_output=True)
+        got = subprocess.run([pld_ir, "snapshot", str(package), "--frame", "9", "--steps", "8", "--shutter-angle", "180"], check=True,
+                             capture_output=True, text=True).stdout
+        layer, = json.loads(got)["world"]["layers"]
+        card = _map(layer["draws"][0])
+        return [[_on(_map(m), _on(card, p)) for p in ((0, 0), (2, 0), (0, 1))] for m in layer["seen"]]
+
+    one = seen(P.Rectangle(**CARD))
+    assert len(one) == 3 and np.linalg.norm(np.subtract(one[0], one[2]), axis=1).max() > .01
+    lettered = P.VGroup(P.Rectangle(**CARD), P.VGroup(P.Circle(.5, fill_opacity=1), P.Square(.2).shift((1, .7, 0))))
+    assert np.array(seen(lettered)) == pytest.approx(np.array(one), abs=1e-4)
+
+
+def test_parts_that_go_each_their_own_way_stay_sharp(tmp_path, pld_ir):
+    a, b = P.Square(1), P.Square(1).shift(2 * P.RIGHT)
+    s = P.Scene(fps=24)
+    s.add(P.VGroup(a, b).at_distance(10, motion_blur=True))
+    s.play(a.animate.shift(P.UP), b.animate.shift(P.DOWN))
+    wire, package = tmp_path / "s.wire", tmp_path / "s.pldn"
+    wire.write_bytes(s.to_wire())
+    subprocess.run([pld_ir, "build", str(wire), "-o", str(package)], check=True, capture_output=True)
+    got = subprocess.run([pld_ir, "snapshot", str(package), "--frame", "9", "--steps", "8", "--shutter-angle", "180"], check=True,
+                         capture_output=True, text=True).stdout
+    assert len(json.loads(got)["world"]["layers"][0]["seen"]) == 1
+
+
 # -- the lens ------------------------------------------------------------------------------------------
 def test_what_is_in_focus_is_sharp_and_stays_so_as_it_walks(frames):
     near, far = dot().at_distance(8), dot(1).at_distance(40)

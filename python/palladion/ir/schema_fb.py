@@ -278,6 +278,7 @@ class PropertyId(object):
     Sheen = 84
     SheenRoughness = 85
     LightShadowed = 87
+    PlaneTurn = 88
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -299,6 +300,8 @@ class ReadChannel(object):
     # Where the node is seen: components 0-5 its map from the layout's coordinates (Node.world) to the frame's, as
     # Affine2d's; 6 how far ahead of the eye it stands, at its anchor. Of a node without entries, those of the nearest
     # node above it that has some; without one it is plain flat. What is flat or fixed stands on the frame's own plane.
+    # Components 7 to 9 are the map's third row, for x, for y and alone, over which 0-5 are its first two: 0, 0, 1 but for
+    # what is on a plane (WorldLayer.plane), where it gives times how far ahead of the eye a place is.
     # By the same arithmetic that draws a layer, so a focus on it blurs it by 0. It follows the camera's pose and lens,
     # the view group, WorldChoice and Distance, and neither focus nor aperture.
     Seen = 4
@@ -309,7 +312,8 @@ class ReadChannel(object):
     # the part's units, of an uneven one the third in those of its area's square root.
     #
     # Two layers in the world stand on the planes that they were laid down on, at their Distances, wherever the camera
-    # has gone since. Two that are both flat, or both fixed, lie on one plane. Of any other two, each is taken as it
+    # has gone since. For a part on a plane of its own (WorldLayer.plane) in plan, the axes are the plane's, turned as it is
+    # turned then, and the third its normal; one drawn as seen has those of a card that faces its layout's camera at its anchor. Two that are both flat, or both fixed, lie on one plane. Of any other two, each is taken as it
     # lies in its own layout's coordinates, as if both lay flat on one plane, and no Distance counts: where the author
     # saw them, a layer being laid down where its layout has it. For something fixed, whose coordinates are the frame's,
     # that is its place on the screen only while the view group is at rest; by the part's Seen, its map from the layout
@@ -667,10 +671,24 @@ class Stands(object):
 
 
 # What an open shutter makes of a layer in the world: seen at one instant, or smeared by its own movement and the
-# camera's. What moves inside it is never smeared.
+# camera's. A move that takes all that it shows along alike is its own; what moves inside it otherwise is never smeared.
 class LayerShutter(object):
     Sharp = 0
     Blurred = 1
+
+
+# What an entry that stands in the world stands on: a card that faces the camera, or a plane fixed in the world, on which
+# its drawing lies as it was seen from the layout's camera, as a painter draws a floor, or as a plan of it, in true lengths.
+class LayerPlane(object):
+    Upright = 0
+    AsSeen = 1
+    InPlan = 2
+
+
+# What a layer is to its ground: upright on it, and whole before it, or on its plane, which it takes over at every moment.
+class OnLayer(object):
+    Stands = 0
+    Lies = 1
 
 
 class OrderSide(object):
@@ -9897,8 +9915,35 @@ class WorldLayer(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # Not Upright: the plane goes through the anchor, which is where an upright layer's is, Distance ahead, and PlaneTurn
+    # turns it there. From behind it is seen as through glass.
+    # WorldLayer
+    def Plane(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # The node of another layer in the world, its ground; 0xFFFFFFFF: none. Shown or not, it is one.
+    # WorldLayer
+    def On(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # One that Lies takes its ground's plane, shutter, Distance and PlaneTurn, and lies on it: of all things whose ground is
+    # already drawn, or that have none, the one painted first is drawn next. In plan, it comes to where the ground's plan has its
+    # places.
+    # WorldLayer
+    def OnAs(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def WorldLayerStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(8)
 
 def WorldLayerAddStands(builder, stands):
     builder.PrependUint8Slot(0, stands, 0)
@@ -9914,6 +9959,15 @@ def WorldLayerAddAnchor(builder, anchor):
 
 def WorldLayerAddShutter(builder, shutter):
     builder.PrependUint8Slot(4, shutter, 0)
+
+def WorldLayerAddPlane(builder, plane):
+    builder.PrependUint8Slot(5, plane, 0)
+
+def WorldLayerAddOn(builder, on):
+    builder.PrependUint32Slot(6, on, 4294967295)
+
+def WorldLayerAddOnAs(builder, onAs):
+    builder.PrependUint8Slot(7, onAs, 0)
 
 def WorldLayerEnd(builder):
     return builder.EndObject()
@@ -19693,8 +19747,36 @@ class CameraStep(object):
             return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
         return 0.0
 
+    # By how much the lens moves the picture, to the right and up, in heights of the picture (package.fbs LensShift).
+    # Absent where both are 0.
+    # CameraStep
+    def Shift(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec2f()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # The lens's diameter in units of the scene, over 0, of a Perspective camera; absent for none, and then `focus` is too.
+    # CameraStep
+    def Aperture(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return None
+
+    # How far ahead of the eye it focuses, along the axis: over 0, and no nearer than `near`.
+    # CameraStep
+    def Focus(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return None
+
 def CameraStepStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(9)
 
 def CameraStepAddViewFromWorld(builder, viewFromWorld):
     builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(viewFromWorld), 0)
@@ -19713,6 +19795,15 @@ def CameraStepAddNear(builder, near):
 
 def CameraStepAddFar(builder, far):
     builder.PrependFloat32Slot(5, far, 0.0)
+
+def CameraStepAddShift(builder, shift):
+    builder.PrependStructSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(shift), 0)
+
+def CameraStepAddAperture(builder, aperture):
+    builder.PrependFloat32Slot(7, aperture, None)
+
+def CameraStepAddFocus(builder, focus):
+    builder.PrependFloat32Slot(8, focus, None)
 
 def CameraStepEnd(builder):
     return builder.EndObject()

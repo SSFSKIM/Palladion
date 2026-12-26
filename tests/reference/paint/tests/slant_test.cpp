@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <numeric>
 
+#include "../src/order.h"
 #include "world_cases.h"
 
 namespace palladion::reference {
@@ -120,6 +121,7 @@ World random_world(std::uint64_t seed, bool moves) {
     w.layers.push_back(std::move(l));
   }
   const std::size_t uprights = w.layers.size(), planes = r.one_in(2) ? 1 : 2;
+  Stand before{};
   for (std::size_t n = 0; n < planes; ++n) {
     WorldLayer l;
     Plane p;
@@ -129,6 +131,14 @@ World random_world(std::uint64_t seed, bool moves) {
     if (kind == 1) s.u = unit({r.in(-0.2, 0.2), 0, r.one_in(2) ? 1.0 : -1.0}), s.at[0] = r.in(0.5, 3) * (r.one_in(2) ? 1 : -1);  // a wall
     if (kind > 1) s.u = unit({r.in(-1, 1), r.in(-0.3, 0.3), r.in(-1, 1)}), s.v = unit(across(s.u, unit({r.in(-0.5, 0.5), r.in(-0.5, 0.5), -1})));  // any
     if (uprights > 0 && yaw == 0 && pitch == 0 && r.one_in(4)) s = {{0, 0, z[0] + eyes[1].at[2]}, {1, 0, 0}, {0, 1, 0}};  // at one distance with one of them
+    if (n > 0 && r.one_in(2)) {  // beside the first, in its plane
+      s = before;
+      const double x = r.in(-1, 1), y = r.in(-1, 1), turn = r.in(-1, 1);
+      s.at = s.at + x * s.u + y * s.v;
+      const V3 u = s.u;
+      s.u = std::cos(turn) * u + std::sin(turn) * s.v, s.v = std::cos(turn) * s.v + -std::sin(turn) * u;
+    }
+    before = s;
     for (std::size_t k = 0; k < 3; ++k) p.seen[k] = seen(s, eyes[k]);
     const bool plan = r.one_in(2);
     const auto drawing = [&] { return plan ? in_plan(s.at[2] / eye.lens * std::exp(r.in(-0.5, 0.8))) : as_seen(s, eye); };
@@ -336,6 +346,73 @@ TEST(Slant, BehindWhomTheGroundStands) {
   const WorldImage image = draw_layers(World{24, 16, {0, 0, 0}, {first, second, plane}});
   near(image, 5, 5, 1, "both");
   near(image, 18, 5, 1, "the second alone");
+}
+
+// All that is in one plane is one drawing before the lens and the shutter act on it.
+TEST(Slant, OneDrawingBeforeTheLens) {
+  const auto both = [](WorldLayer ground, WorldLayer cover, Blend blend, double opacity) {
+    ground.painted = 0, cover.painted = 1, cover.blend = blend, cover.opacity = opacity;
+    cover.ground = 0;
+    return World{24, 16, {0.5, 0.5, 0.5}, {ground, cover}};
+  };
+  const double lens = 20;
+  const auto tile = picture({box(-1, 4.2, 0.8, 8)});
+  for (const bool moves : {false, true}) {
+    const auto laid = [&](std::shared_ptr<const Picture> p) {
+      WorldLayer l = floor_with(std::move(p), lens, 2);
+      if (moves)
+        for (std::size_t k = 0; k < 3; ++k) l.plane->seen[k] = seen({{0.1 * double(k), -1.6, 0.1 - 0.1 * double(k)}, {1, 0, 0}, {0, 0, 1}}, Eye{});
+      return l;
+    };
+    World alone = both(laid(tile), laid(tile), Blend::Normal, 1);
+    alone.layers.pop_back();
+    const WorldImage ground = draw_layers(alone);
+    // A black patch with the ground's own edges leaves a share of it and of what is behind, and no rim of light.
+    const WorldImage dark = draw_layers(both(laid(tile), laid(picture({box(-1, 4.2, 0.8, 8)}, 0)), Blend::Normal, 0.75));
+    // What multiplies by a half does so to the ground, and where that is clear to the scene behind.
+    const WorldImage half = draw_layers(both(laid(tile), laid(picture({box(-90, 0.8, 90, 1e4)}, encoded(0.5))), Blend::Multiply, 1));
+    const double behind = decoded(0.5);
+    double most = 0;
+    for (int j = 9; j < 16; ++j)
+      for (int i = 0; i < 24; ++i) {
+        const double v = ground.light[(std::size_t(j) * 24 + std::size_t(i)) * 3], cover = (v - behind) / (1 - behind);
+        near(dark, i, j, cover * 0.25 + (1 - cover) * behind, "dark");
+        if (j > 12) near(half, i, j, 0.5 * v, "half");
+        most = std::max(most, std::min(cover, 1 - cover));
+      }
+    EXPECT_GT(most, 0.4) << "it is out of focus";
+  }
+}
+
+TEST(Slant, OnePlaneThatIsSeenFromItsEdgeAtFirst) {
+  World w{24, 16, {0, 0, 0}, {floor_with(picture({box(0, 0, 1, 1)})), floor_with(picture({box(0, 0, 1, 1)}, 0)), floor_with(picture({box(0, 0, 1, 1)}))}};
+  for (std::size_t k = 0; k < 3; ++k) {
+    // The third is beside the two, a little farther to the right.
+    const double turn = 0.5 * M_PI - 0.2 * double(k);
+    for (std::size_t l = 0; l < 3; ++l) w.layers[l].plane->seen[k] = seen({{l == 2 ? 0.1 : 0, 0.3 * double(l % 2), 5}, {std::cos(turn), 0, std::sin(turn)}, {0, 1, 0}}, Eye{});
+    if (k == 0) EXPECT_FALSE(Stance::at(*w.layers[0].plane, 0));
+  }
+  w.layers[1].painted = 1, w.layers[2].painted = 2;
+  EXPECT_EQ(drawings(w), (std::vector<std::vector<std::size_t>>{{0, 1}, {2}}));
+}
+
+TEST(Slant, EachFadesInItsPlaceBeforeTheEye) {
+  // White and black over it, both as much there as f, before white: 1 - f is left.
+  World w{24, 16, {1, 1, 1}, {floor_with(picture({box(-90, 0, 90, 90)})), floor_with(picture({box(-90, 0, 90, 90)}, 0))}};
+  for (WorldLayer& l : w.layers) l.plane->fades = {3, 6};
+  w.layers[1].ground = 0, w.layers[1].painted = 1;
+  const WorldImage image = draw_layers(w);
+  for (int j : {14, 15}) near(image, 7, j, 2 - 32 * std::log((j - 7.0) / (j - 8.0)) / 3, "both fade");
+}
+
+TEST(Slant, APavementDoesntCutWhoStandsOnTheRoadBesideIt) {
+  World w{24, 16, {0, 0, 0}, {at_distance(still(picture({box(0, 0, 24, 16)})), 5), floor_with(picture({box(-90, 0, 0, 90)}, 0.5)), floor_with(picture({box(0, 0, 90, 90)}, 0.7))}};
+  for (auto& column : w.layers[2].plane->seen) column = seen({{0, -1.6, 0}, {1, 0, 0}, {0, 0, 1}}, Eye{});
+  w.layers[1].painted = 1, w.layers[2].painted = 2;
+  near(draw_layers(w), 18, 15, decoded(0.7), "before him, who stands on nothing");
+  w.layers[0].ground = 1;
+  const WorldImage image = draw_layers(w);
+  for (int i : {5, 18}) near(image, i, 15, 1, "whole");
 }
 
 }  // namespace

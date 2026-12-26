@@ -76,6 +76,8 @@ std::shared_ptr<const graph::RegistrySnapshot> add_meter(const graph::RegistrySn
 // The registry with the nodes that draw layers in the world (cpp/render/world2d), for a scene that may have some
 // (Brought::world), and with Parts::layers' own: those are read from kept pictures. All of them are Vulkan's.
 std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySnapshot&);
+// That registry with what draws those of them that lie on planes, for a scene that may have some (Brought::planes).
+std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistrySnapshot&);
 
 // The registry with the nodes that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
 // common they share, their compiled pipelines too.

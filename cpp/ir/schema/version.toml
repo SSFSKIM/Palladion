@@ -83,5 +83,7 @@
 #     SoundClip.from, duration, levels (SoundLevel) and with_picture.
 # 86: a view, what a camera sees as a picture: Footage.view (View, ViewGiven, Things), Read.frame of a
 #     Seen read, Composition.camera and laid_for (Eye).
-version = 86
-fingerprint = "8c0490e42018f662860c1a336310d04fa76ba2c2352e8dbcfd1a73ad3c0f03a8"
+# 87: drawings on planes (LayerPlane, OnLayer, WorldLayer.plane, on, on_as; PlaneTurn), and the lens of a frame's camera
+#     (CameraStep.shift, aperture, focus).
+version = 87
+fingerprint = "760039ffafa24912bc90d4fd0fbb9444c006ca44922ea324070de7b14a02f288"

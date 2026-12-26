@@ -280,6 +280,7 @@ READ_CHANNELS = {"property": fb.ReadChannel.Property, "world": fb.ReadChannel.Wo
 
 
 STANDS = {"world": fb.Stands.World, "flat": fb.Stands.Flat, "fixed": fb.Stands.Fixed}
+PLANES = {"upright": fb.LayerPlane.Upright, "as_seen": fb.LayerPlane.AsSeen, "in_plan": fb.LayerPlane.InPlan}
 
 
 @dataclass(frozen=True)
@@ -292,10 +293,17 @@ class WorldLayer:
     as_seen: bool = False
     blurred: bool = True
     anchor: tuple[float, float] = (0.0, 0.0)
+    plane: str = "upright"  # a card that faces the camera; or a plane, with the drawing "as_seen" or "in_plan"
+    on: Node | None = None  # the node of its ground, another layer in the world
+    lies: bool = False  # on its ground's plane; else it stands on it
 
     def __post_init__(self):
         if self.stands not in STANDS:
             raise ValueError(f"a layer stands in the {', '.join(STANDS)}: not {self.stands!r}")
+        if self.plane not in PLANES:
+            raise ValueError(f"a layer in the world is {', '.join(PLANES)}: not {self.plane!r}")
+        if self.lies and self.on is None:
+            raise ValueError("a layer that lies on a ground (lies=True) names it: on=...")
 
 
 def _takes_one_more(fn: Callable, n: int) -> bool:
@@ -517,6 +525,8 @@ class Node:
     # How the node stands before the camera with all it holds: one of `world`, by its place there from 1; 0, plain flat.
     world_choice = Prop(P.WorldChoice, 1)
     distance = Prop(P.Distance, 1)  # from the camera, while it stands in the world
+    # How its plane is turned about the anchor, a quaternion in the axes of its layout's camera: right, up, back.
+    plane_turn = Prop(P.PlaneTurn, 4, (0.0, 0.0, 0.0, 1.0))
     brightness = Prop(P.Brightness, 1)  # multiplies the light of the node and its subtree
     world: tuple[WorldLayer, ...] = ()
     in_space = False  # draws nothing and has a place in the world (a lamp): it moves and turns as a solid does
@@ -604,7 +614,7 @@ class Node:
             else:
                 parent.children.append(c)
             made[id(n)] = c
-            if c.NAMES or c.order_by:
+            if c.NAMES or c.order_by or any(entry.on is not None for entry in c.world):
                 naming.append(c)
             if c.READS:
                 readers.append(c)
@@ -625,6 +635,8 @@ class Node:
                 c.casters = tuple(replace(by, node=made.get(id(by.node), by.node), form=made.get(id(by.form), by.form)) for by in c.casters)
             if c.order_by:  # beside the copy of a node copied with it
                 c.order_by = tuple((made.get(id(o), o), behind) for o, behind in c.order_by)
+            if any(id(entry.on) in made for entry in c.world):  # on the copy of its ground
+                c.world = tuple(replace(entry, on=made.get(id(entry.on), entry.on)) for entry in c.world)
         for c in readers:
             c.copied(made)
         return out
@@ -976,9 +988,10 @@ class Node:
 
     def read_seen(self, component: int, *, captured: bool = False, through: Node | None = None) -> Expr:
         """Where the camera sees the node: components 0-5 its map from the layout to the frame, 6 how far ahead of the eye
-        it stands (package.fbs ReadChannel.Seen). `through`, a Footage of a view: where that view's camera does, in its frame."""
-        if not 0 <= component < 7:
-            raise ValueError("where a node is seen has 7 components")
+        it stands, 7-9 the third row of that map, by which the first two are divided: 0, 0, 1 off a plane (package.fbs
+        ReadChannel.Seen). `through`, a Footage of a view: where that view's camera does, in its frame."""
+        if not 0 <= component < 10:
+            raise ValueError("where a node is seen has 10 components")
         return read(ReadTarget(self, "seen", P.Translation, int(component), bool(captured), through))
 
     def read_place(self, component: int, part: Node, *, captured: bool = False) -> Expr:

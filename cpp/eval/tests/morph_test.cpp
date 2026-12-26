@@ -2722,8 +2722,9 @@ void expect_near(const std::vector<double>& got, const std::vector<double>& want
 
 // A morph with no paint track of its own draws as before schema version 21: the snapshots of a
 // morph and of a chain, at one and at eight shutter steps, are those the engine gave at the
-// endpoint head (ed4f484f), pinned here. Their frame keys are schema 49's: a member
+// endpoint head (ed4f484f), pinned here. Their frame keys are those of C4's planes: a member
 // added to Draw2D or OverlayStep moves the key of every frame with one (C3 V1's scene_map, C2's blend and groups, C4's brightness),
+// and one added to CameraStep that of every frame (C4's lens: shift, aperture, focus),
 // so ed4f484f's keys no longer reproduce.
 // Schema 41 moved the snapshots and the keys once: a frame without light holds no environment, and the view
 // holds its look. The blurred frames in which something moves (5 and 15 at 8 steps) moved when a shutter's steps came
