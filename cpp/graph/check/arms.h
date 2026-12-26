@@ -164,6 +164,10 @@ void lifetime_captures(const Exec& base, std::vector<std::vector<std::uint8_t>>*
 /// picture's size, dispatch_ns 25 us cutting each stage into chunks. Under reuse its two staging slots are one, each
 /// lifetime begins with a fill, and its bytes equal reuse off's under two per-lifetime fills.
 void cut_write_arm(const Exec& base);
+/// Chunks of different lengths (Count::prefix), on real kernels: g.source -> g.cutstage.uneven, twice, -> g.encode. Their
+/// staging slot, which every chunk writes a part of, is the source's words whole: the picture's bytes are the uncut pass's
+/// with reuse off, and with reuse on under two per-lifetime fills.
+void uneven_arm(const Exec& base);
 /// A component defined only where another says so, on real kernels: g.source, then two inks added to it, each leaving
 /// the pixels of its empty tiles unwritten. The reader that tests the tile gives the CPU's words with reuse off and on,
 /// with no per-lifetime fill and with each of two; the one that skips the test gives other bytes under one fill than

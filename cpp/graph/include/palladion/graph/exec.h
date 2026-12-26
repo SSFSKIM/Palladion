@@ -292,7 +292,8 @@ struct UseTemplate {
 /// A chunk of e units of an axis of extent E is estimated in total at dispatches * fixed + unit * e + sum over counts of
 /// coefficient * min(total, e * per unit), times dispatches for a Count::per_dispatch count, the per-unit figure being
 /// the count's worst unit where its sizes count one (Count::worst) and otherwise its average times kCostMargin
-/// (saturating). So the whole pass (e = E) totals dispatches * fixed + unit * E + every count's total (a per-dispatch
+/// (saturating). Of a count with running totals (Count::prefix) a chunk the bound cut is charged what its own units
+/// hold. So the whole pass (e = E) totals dispatches * fixed + unit * E + every count's total (a per-dispatch
 /// one times dispatches), and a pass on no axis dispatches * fixed + the same counts; its single dispatch, which the
 /// bound holds, is the same with dispatches taken as 1. A dispatch whose extent the GPU writes is estimated at the maximum its argument writer clamps to: that maximum
 /// is the count its sizes give.
@@ -394,7 +395,9 @@ inline constexpr std::string_view kTexels = "texels";
 /// An axis of its own that a pass's work divides along (the plan's Cut axis row): a range of tiles, chunks of a list,
 /// samples. Rows are not declared here: a regional implementation's passes are cut by rows (Executable::regional, L8).
 /// Its extent is the work count `extent` (Sizes::counts). The lowering cuts the pass into the fewest chunks whose
-/// estimates each stay within `dispatch_ns`, every chunk but the last a multiple of `finest` units, and each chunk is
+/// estimates each stay within `dispatch_ns`, every chunk but the last a multiple of `finest` units. They are equally long
+/// but for the last, or where a count has running totals (Count::prefix) each is as long as what it holds allows: a record
+/// callback takes its range from its Chunk, and nothing works one out from another's length. Each chunk is
 /// one record call of at most Cost::dispatches dispatches, the worst of them held to the bound, handed its range (RecordContext::chunk). A later chunk's Write of a slot is recorded as a ReadWrite, so
 /// what an earlier chunk wrote is kept. Chunks never change a byte: a pass that writes partials per chunk declares its
 /// combine, a later template of the fragment that reads them (handed the chunk count). An extent of 0 is no chunk: the
@@ -549,6 +552,21 @@ struct Count {
   /// where one dispatch is held to dispatch_ns, and Cost::dispatches times in totals, as the fixed term is. Default
   /// false: charged once everywhere. Like the rest of Sizes, in no key, hash or print.
   bool per_dispatch = false;
+  /// The running totals along the axis: the units before `end` hold `total`.
+  struct Upto {
+    std::uint64_t end = 0, total = 0;
+    bool operator==(const Upto&) const = default;
+  };
+  /// Where the units differ much, what they hold one by one, so that a dense patch of the axis shortens the chunks that
+  /// lie in it and no others: the running totals of the axis on which the passes this count prices are cut (CutAxis), in
+  /// its order, with an entry for each unit that holds any, `end` the unit after it (more entries say nothing new). A
+  /// chunk is then charged what its own units hold; of a count that each dispatch does again, whose totals are those of
+  /// what one unit asks (it may share another count's), the greatest unit's. Null: as if every unit were the worst one.
+  /// Refused by name, as a Defect, since a wrong one would underprice a dispatch: totals without a `worst`, that go
+  /// back or fall, rise by more than `worst` at a unit, don't end at `total` (whose greatest rise isn't `total`, where
+  /// each dispatch does it again), or run past the axis. Only a class that holds a bound reads them
+  /// (SizeContext::dispatch_bound_ps): elsewhere they aren't counted. The lowering lets go of them once it has cut.
+  std::shared_ptr<const std::vector<Upto>> prefix = {};
   bool operator==(const Count&) const = default;
 };
 

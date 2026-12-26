@@ -997,6 +997,57 @@ void cut_write_arm(const Exec& base) {
   }
 }
 
+void uneven_arm(const Exec& base) {
+  std::string error;
+  Exec ex = lifetime_exec(base, &error);
+  ASSERT_TRUE(ex.pipelines) << error;
+  std::vector<std::uint8_t> whole;
+  struct Case {
+    std::uint64_t dispatch_ns;
+    bool reuse;
+    std::uint32_t fill;
+  };
+  for (const Case& c : {Case{25'000'000, false, 0}, {25'000, false, 0}, {25'000, true, 1}, {25'000, true, 2}}) {
+    const bool cut = c.dispatch_ns == 25'000;
+    Run r = run("uneven." + std::to_string(c.dispatch_ns) + (c.reuse ? ".reuse" + std::to_string(c.fill) : ""),
+                [](const RegistrySnapshot& reg) {
+                  GraphBuilder b(reg);
+                  const NodeRef src = b.add("g.source", {Value::u32(37)});
+                  const NodeRef a = b.add("g.cutstage.uneven", {}, {{Input::of(src)}});
+                  encode(b, b.add("g.cutstage.uneven", {}, {{Input::of(a)}}));
+                  return b.build();
+                },
+                {{"dispatch_ns", c.dispatch_ns}});
+    std::map<std::uint32_t, std::vector<Chunk>> chunks;  // by work, in the order they ran
+    r.waited = [&](const gpu::Device&, const Instance& in, std::uint32_t unit, const gpu::Recording&) {
+      for (const PassSite& s : in.units[unit].passes)
+        if (s.kind == PassSite::Kind::Work && in.works[s.work].implementation == "g.cutstage.uneven" && s.tmpl == 0)
+          chunks[s.work].push_back(s.chunk);
+    };
+    ex.reuse_scratch = c.reuse, ex.lifetime_fill = c.fill;
+    const Outcome o = go(ex, r);
+    EXPECT_EQ(chunks.size(), 2u) << r.name;
+    for (const auto& [work, of] : chunks) {
+      std::uint64_t next = 0, shortest = UINT64_MAX, longest = 0;
+      for (const Chunk& x : of) {
+        EXPECT_EQ(x.begin, next) << r.name;
+        next = x.end, shortest = std::min(shortest, x.end - x.begin), longest = std::max(longest, x.end - x.begin);
+      }
+      EXPECT_EQ(next, std::uint64_t(r.width) * r.height) << r.name;
+      if (cut) EXPECT_GE(of.size(), 8u) << r.name;
+      else EXPECT_EQ(of.size(), 1u) << r.name;
+      if (cut) EXPECT_GT(longest, 8 * shortest) << r.name << ": chunks of one length";
+    }
+    EXPECT_EQ(o.fills(".staging"), c.fill ? 2u : 0u) << r.name;
+    const std::vector<std::uint8_t>* got = picture(o, r.name);
+    if (!got) return;
+    if (!cut) whole = *got;
+    EXPECT_TRUE(*got == whole) << r.name << ": other bytes than the uncut pass's";
+    if (ex.kernels)
+      EXPECT_EQ(picture_differs(*got, [](std::uint32_t x, std::uint32_t y) { return source_texel(x, y, 37); }), 0u) << r.name;
+  }
+}
+
 void defined_arm(const Exec& base) {
   std::string error;
   Exec ex = lifetime_exec(base, &error);

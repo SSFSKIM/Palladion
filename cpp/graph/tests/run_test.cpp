@@ -10,6 +10,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <set>
 #include <string>
 #include <tuple>
@@ -1904,6 +1905,255 @@ std::vector<gpu::Access> accesses_of(const Unit& u, const std::string& kind, std
     }
   }
   return out;
+}
+
+// ---- The running totals of a count (Count::prefix) -----------------------------------------------------------------
+
+/// What t.uneven's items hold: 1 us of work each a unit of `work`, and `depth`, the longest of which each dispatch waits
+/// for, 1 us a unit.
+struct Uneven {
+  std::vector<std::uint64_t> work, depth;
+  std::uint32_t finest = 1;
+  bool totals = true, deep = true;   // whether each count has its running totals
+  bool swept = false;                // a Calibrated row: work to 150 and depth to 9 a chunk, 5 us a unit past them
+  std::vector<Count::Upto> work_as = {}, depth_as = {};  // in place of the true ones
+
+  std::uint64_t sum() const { return std::accumulate(work.begin(), work.end(), std::uint64_t(0)); }
+  std::uint64_t deepest() const { return std::ranges::max(depth); }
+  std::uint64_t work_in(std::uint64_t begin, std::uint64_t end) const {
+    return std::accumulate(work.begin() + std::ptrdiff_t(begin), work.begin() + std::ptrdiff_t(end), std::uint64_t(0));
+  }
+  std::uint64_t depth_in(std::uint64_t begin, std::uint64_t end) const {
+    return *std::max_element(depth.begin() + std::ptrdiff_t(begin), depth.begin() + std::ptrdiff_t(end));
+  }
+};
+const Uneven*& uneven() {
+  static const Uneven* u = nullptr;
+  return u;
+}
+/// With an entry for each unit that holds any, or for every unit.
+std::vector<Count::Upto> totals_of(const std::vector<std::uint64_t>& units, bool every = false) {
+  std::vector<Count::Upto> out;
+  std::uint64_t total = 0;
+  for (std::size_t k = 0; k < units.size(); ++k)
+    if (total += units[k]; units[k] || every) out.push_back({k + 1, total});
+  return out;
+}
+
+/// t.uneven: `in`; one pass along uneven()'s items, in up to 3 dispatches a chunk, and a combine. 1 us a dispatch.
+void register_uneven(Registry& r) {
+  NodeKind k = reaching("t.uneven");
+  k.params = {};
+  k.reach = nullptr;
+  r.add_kind(k);
+  Implementation i = impl("t.uneven", "t.uneven", "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+    Fragment f;
+    f.slots = {bytes("partials")};
+    f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+    const Cost::Fs a_us = Cost::Fs::fs(1'000'000'000), five = Cost::Fs::fs(5'000'000'000);
+    Cost c{a_us, {}, {{"work", a_us}, {"depth", a_us}}};
+    c.dispatches = 3;
+    if (uneven()->swept) {
+      c.provenance = Cost::Provenance::Calibrated;
+      c.swept = {{"fixed", 3, 3}, {"work", 2, 150}, {"depth", 0, 9}};
+      c.swept_run = Cost::RunRange{1, 100};
+      c.provisional = Cost::Terms{five, {}, {{"depth", a_us}, {"work", five}}};  // in another order than the row's
+    }
+    f.passes[0].cost = c;
+    f.passes[0].cut = CutAxis{"items", uneven()->finest, 1};
+    f.passes[1].cost = Cost{a_us, {}, {}};
+    return f;
+  });
+  i.exec.record = capture();
+  i.exec.sizes = [](const SizeContext& c) {
+    const Uneven& u = *uneven();
+    Sizes z;
+    z.counts = {{"items", u.work.size(), 1}, {"work", u.sum(), std::ranges::max(u.work)}, {"depth", u.deepest(), u.deepest(), true}};
+    using All = std::vector<Count::Upto>;
+    if (c.dispatch_bound_ps && u.totals) z.counts[1].prefix = std::make_shared<const All>(u.work_as.empty() ? totals_of(u.work) : u.work_as);
+    if (c.dispatch_bound_ps && u.deep) z.counts[2].prefix = std::make_shared<const All>(u.depth_as.empty() ? totals_of(u.depth, true) : u.depth_as);
+    return z;
+  };
+  add(r, std::move(i));
+  line(r, "t.uneven", {"t.uneven"});
+}
+
+/// Items with little work, and with much a patch of them, or of an odd seed some apart.
+Uneven patchy(std::uint32_t items, std::uint32_t seed, std::uint32_t finest = 1) {
+  Uneven u;
+  u.finest = finest;
+  std::uint32_t x = seed * 2654435761u + 1;
+  for (std::uint32_t k = 0; k < items; ++k) {
+    x = x * 1664525u + 1013904223u;
+    const bool dense = seed % 2 ? k % 37 == seed : k * 32 / items == seed;
+    u.work.push_back((x >> 24) % (dense ? 40 : 3));
+    u.depth.push_back((x >> 16) % (dense ? 12 : 2));
+  }
+  return u;
+}
+
+// The chunks cover the axis once, in order, at multiples of the finest. Each is charged exactly what it holds, is within
+// the bound or as short as a chunk can be, and could be no longer. With no totals a pass is cut as if every unit were the
+// worst one.
+TEST(RunningTotals, EachChunkIsAsLongAsWhatItHoldsAllows) {
+  std::size_t with = 0, without = 0, over = 0;
+  for (const DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
+    Runs w(cls);
+    register_uneven(w.r);
+    for (const std::uint32_t finest : {1u, 3u, 8u})
+      for (const std::uint32_t items : {100u, 1000u, 1025u})
+        for (std::uint32_t seed = 0; seed < 6; ++seed)
+          for (const std::uint64_t bound : {30u, 400u}) {
+            Uneven u = patchy(items, seed, finest);
+            uneven() = &u;
+            SCOPED_TRACE(std::to_string(items) + " items, finest " + std::to_string(finest) + ", seed " + std::to_string(seed) + ", bound " + std::to_string(bound));
+            std::array<std::size_t, 3> chunks{};
+            for (const std::size_t how : {0, 1, 2}) {  // no totals, the work's, both
+              u.totals = how > 0, u.deep = how > 1;
+              const auto m = make(w, chain(*w.snapshot(), {{"t.uneven", {}}}), {{"dispatch_ns", bound * 1000}});
+              ASSERT_TRUE(m->in.instance) << m->in.error;
+              const Unit& unit = frame_unit(*m);
+              EXPECT_EQ(check_unit(unit, cls), "");
+              const auto sites = sites_of(unit, "t.uneven", 0);
+              const PassCut& cut = m->instance().works[sites.at(0)->work].cuts[0];
+              EXPECT_EQ(cut.ends.empty(), !how || cut.most >= items);
+              EXPECT_EQ(cut.chunks(), sites.size());
+              EXPECT_EQ(sites_of(unit, "t.uneven", 1).at(0)->chunk, (Chunk{0, items, 0, std::uint32_t(sites.size())}));
+              chunks[how] = sites.size();
+              std::uint64_t next = 0, longest = 0, above = 0;
+              for (std::uint32_t k = 0; k < sites.size(); ++k) {
+                const Chunk& c = sites[k]->chunk;
+                EXPECT_EQ(c, cut.chunk(k));
+                EXPECT_EQ(c.index, k);
+                EXPECT_EQ(c.count, sites.size());
+                EXPECT_EQ(c.begin, next);
+                EXPECT_EQ(c.begin % finest, 0u);
+                ASSERT_GT(c.end, c.begin);
+                next = c.end, longest = std::max(longest, c.end - c.begin);
+                const std::uint64_t units = c.end - c.begin, one = cut.single(units, k), above_was = above;
+                const std::uint64_t work = u.work_in(c.begin, c.end), deepest = how > 1 ? u.depth_in(c.begin, c.end) : u.deepest();
+                above += one > us(bound);
+                EXPECT_GE(one, us(1 + work + u.depth_in(c.begin, c.end))) << "a chunk that holds more than it is charged";
+                EXPECT_EQ(sites[k]->estimate_ps, cut.at(units, k));
+                if (above > above_was) EXPECT_LE(units, finest) << "over the bound, and no finest chunk";
+                if (!how) continue;
+                EXPECT_EQ(one, us(1 + work + deepest));
+                EXPECT_EQ(sites[k]->estimate_ps, us(3 * (1 + deepest) + work));
+                EXPECT_EQ(cut.charged(units, std::nullopt, k), (std::vector<std::uint64_t>{3, units, work, 3 * deepest}));
+                EXPECT_EQ(cut.charged(units, 1, k), (std::vector<std::uint64_t>{1, units, work, deepest}));
+                if (const std::uint64_t more = std::min<std::uint64_t>(items, c.end + finest); more > c.end)
+                  EXPECT_GT(1 + u.work_in(c.begin, more) + (how > 1 ? u.depth_in(c.begin, more) : u.deepest()), bound) << "a longer one fits";
+              }
+              EXPECT_EQ(next, items);
+              if (how) EXPECT_EQ(cut.most, longest);
+              EXPECT_EQ(m->instance().over_bound_chunks, above);
+              if (how) EXPECT_EQ(cut.over, above != 0);
+              EXPECT_EQ(m->instance().reports.size(), cut.over ? 1u : 0u);
+              for (const Count& n : m->instance().works[sites[0]->work].sizes.counts) EXPECT_FALSE(n.prefix) << n.name << ": kept past the cut";
+              over += how && above;
+            }
+            EXPECT_LE(chunks[1], chunks[0]);
+            EXPECT_LE(chunks[2], chunks[1]);
+            without += chunks[0], with += chunks[2];
+          }
+  }
+  EXPECT_LT(3 * with, without);
+  EXPECT_GT(over, 0u) << "no case has a finest chunk over the bound beside longer ones";
+}
+
+// A chunk of a Calibrated row is held to the swept ranges by its own columns, not the worst that so many units may hold,
+// and one outside them is priced by the provisional figure, whose counts are named in an order of their own.
+TEST(RunningTotals, ACalibratedRowsRangesAreHeldAgainstEachChunksOwnColumns) {
+  Runs w(DeviceClass::AppleTile);
+  register_uneven(w.r);
+  Uneven u;
+  u.swept = true;
+  for (std::uint32_t k = 0; k < 200; ++k) {
+    const bool dense = k / 20 == 5;
+    u.work.push_back(dense ? 7 : k >= 180 ? 0 : 1), u.depth.push_back(dense ? 11 : 1);
+  }
+  uneven() = &u;
+  const auto m = make(w, chain(*w.snapshot(), {{"t.uneven", {}}}), {{"dispatch_ns", 160'000}});
+  ASSERT_TRUE(m->in.instance) << m->in.error;
+  const auto sites = sites_of(frame_unit(*m), "t.uneven", 0);
+  std::size_t inside = 0, outside = 0;
+  for (const PassSite* s : sites) {
+    const std::uint64_t work = u.work_in(s->chunk.begin, s->chunk.end), deepest = u.depth_in(s->chunk.begin, s->chunk.end);
+    if (deepest > 9) {
+      ++outside;
+      EXPECT_EQ(s->provenance, Cost::Provenance::Provisional);
+      EXPECT_NE(s->cost_note.find("depth 11"), std::string::npos) << s->cost_note;
+      EXPECT_EQ(s->estimate_ps, us(3 * (5 + deepest) + 5 * work));
+      EXPECT_LE(5 + deepest + 5 * work, 160u);
+    } else {
+      ++inside;
+      EXPECT_EQ(s->provenance, Cost::Provenance::Calibrated) << s->cost_note;
+      EXPECT_EQ(s->estimate_ps, us(3 * (1 + deepest) + std::max<std::uint64_t>(work, 2)));
+    }
+  }
+  EXPECT_GE(inside, 2u);
+  EXPECT_GE(outside, 5u);
+  // By the worst unit no chunk is inside: each may hold a depth of 11.
+  u.totals = u.deep = false;
+  const auto worst = make(w, chain(*w.snapshot(), {{"t.uneven", {}}}), {{"dispatch_ns", 160'000}});
+  for (const PassSite* s : sites_of(frame_unit(*worst), "t.uneven", 0)) EXPECT_EQ(s->provenance, Cost::Provenance::Provisional);
+  EXPECT_LT(2 * sites.size(), sites_of(frame_unit(*worst), "t.uneven", 0).size());
+}
+
+// The slot that several chunks write is one whole Write still, whatever their lengths.
+TEST(RunningTotals, AChunkOfAnyLengthKeepsWhatTheOnesBeforeItWrote) {
+  Runs w(DeviceClass::AppleTile);
+  register_uneven(w.r);
+  const Uneven u = patchy(300, 4);
+  uneven() = &u;
+  const auto m = make(w, chain(*w.snapshot(), {{"t.uneven", {}}}), {{"dispatch_ns", 100'000}});
+  ASSERT_TRUE(m->in.instance) << m->in.error;
+  const Unit& unit = frame_unit(*m);
+  const auto sites = sites_of(unit, "t.uneven", 0);
+  std::set<std::uint64_t> lengths;
+  for (const PassSite* s : sites) lengths.insert(s->chunk.end - s->chunk.begin);
+  EXPECT_GE(lengths.size(), 3u);
+  const auto writes = accesses_of(unit, "t.uneven", 0, "partials");
+  ASSERT_EQ(writes.size(), sites.size());
+  for (std::size_t k = 0; k < writes.size(); ++k) EXPECT_EQ(writes[k], k ? gpu::Access::ReadWrite : gpu::Access::Write);
+  chunked().clear();
+  Runner run(*w.td);
+  std::string e;
+  const auto out = run.run(m->instance(), m->ctx, &e);
+  ASSERT_FALSE(out.empty()) << e;
+  EXPECT_EQ(all_completed(out), "");
+  run.release();
+  for (const PassSite* s : sites) EXPECT_EQ(chunked()["items#" + std::to_string(s->chunk.index)], s->chunk);
+  EXPECT_EQ(chunked()["combine#0"], (Chunk{0, 300, 0, std::uint32_t(sites.size())}));
+  const auto whole = make(w, chain(*w.snapshot(), {{"t.uneven", {}}}), {{"dispatch_ns", 25'000'000}});
+  ASSERT_EQ(sites_of(frame_unit(*whole), "t.uneven", 0).size(), 1u);
+  EXPECT_EQ(neutral(unit, frame_unit(*whole)), "");
+}
+
+TEST(RunningTotals, TotalsThatCannotBeTrueAreRefusedByName) {
+  Runs w(DeviceClass::AppleTile);
+  register_uneven(w.r);
+  const Uneven good{{3, 0, 5, 2, 0}, {1, 0, 4, 2, 0}};
+  Uneven u = good;
+  uneven() = &u;
+  const auto m = make(w, chain(*w.snapshot(), {{"t.uneven", {}}}), {{"dispatch_ns", 12'000}});
+  ASSERT_TRUE(m->in.instance) << m->in.error;
+  using All = std::vector<Count::Upto>;
+  for (const auto& [work, depth, says] : std::vector<std::tuple<All, All, std::string>>{
+           {{{1, 3}, {3, 8}, {3, 10}}, {}, "'work' has running totals (Count::prefix) that go back, from unit 3 to 3"},
+           {{{1, 3}, {3, 2}, {4, 10}}, {}, "'work' has running totals (Count::prefix) that fall at unit 2"},
+           {{{1, 3}, {4, 10}}, {}, "that rise by 7 at unit 3, more than its worst unit's 5"},
+           {{{1, 3}, {3, 8}}, {}, "that end at 8, and not its 10"},
+           {{{1, 3}, {3, 8}, {4, 10}, {6, 10}}, {}, "up to unit 6, past the 5 of its axis"},
+           {{}, {{1, 1}, {3, 4}, {4, 6}}, "'depth' has running totals (Count::prefix) whose greatest unit holds 3, and not its 4"}}) {
+    u.work_as = work, u.depth_as = depth;
+    const Instantiated in = instantiate(m->ctx);
+    EXPECT_FALSE(in.instance);
+    ASSERT_TRUE(in.refusal);
+    EXPECT_EQ(in.refusal->kind, Refusal::Kind::Defect);
+    EXPECT_NE(in.error.find(says), std::string::npos) << in.error;
+  }
 }
 
 /// Instantiates `g` under `tuning`, expecting no instance.
