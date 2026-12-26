@@ -254,7 +254,7 @@ void csJoinCards(uint3 t : SV_DispatchThreadID) {
     if (more != 0u) gRes.heads[cells + cell] = links + more;
 }
 // After a resolve that knows of no cards, engine.lit3d's, and the edges cleaned: over what is stored of each pixel without a list.
-// What a cleaned one shows besides its mean light (regions/place_picture.slang's gapWords) is below 0 where a C would be, and goes.
+// A cleaned one has the areas of its surfaces, which show through a card as its samples do (areasBehind).
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csCardsOver(uint3 t : SV_DispatchThreadID) {
@@ -266,7 +266,8 @@ void csCardsOver(uint3 t : SV_DispatchThreadID) {
         Acc acc = emptyAcc();
         words[s] = endSample(acc, p, s);
     }
-    if (flatsOver(p, words)) storePixel(words, p, kNoDraw, true);
+    float4 left;
+    if (flatsOver(p, words, left)) storePixel(words, p, kNoDraw, true, left);
 }
 #endif
 #endif
