@@ -115,7 +115,7 @@ void csCheck(uint3 id : SV_DispatchThreadID) {
         const Spot spot = spotOf(f, p, s);
         const float3 base = colours[surfaceDraw(chunks, s)].rgb;
         float3 near = looks->fill, exact = looks->fill;
-        if (k == 0u) o.arrives.w = o.arrived.w = s.depth, draw = surfaceDraw(chunks, s);
+        if (k == 0u) o.arrives.w = o.arrived.w = s.depth, draw = thingIn(chunks, s.triangle), draw = (draw >> 31) != 0u ? looks->draws + ~draw : draw;
         const uint mine = lightsOf(f, s.triangle);
         for (uint j = 0; j < f->lamps; ++j) {
             if ((mine >> j & 1u) == 0u) continue;

@@ -42,7 +42,7 @@ void put(uint* chunks, int2 q, uint i) {
     const uint many = key.y >> 28;
     if (many == 0u) return;
     const Surface o = unpackSurface(key, gJoin.coarseS.Load(int3(q, 0)), 0u);
-    groupAt[i] = pointOf(d, float2(q) + o.place, o.depth), groupFlat[i] = o.flat, groupDraw[i] = drawIn(chunks, o.triangle), groupMany[i] = many;
+    groupAt[i] = pointOf(d, float2(q) + o.place, o.depth), groupFlat[i] = o.flat, groupDraw[i] = thingIn(chunks, o.triangle), groupMany[i] = many;
     groupMore[i] = many > 1u ? gJoin.coarseMore.Load(int3(q, 0)) : 0u;
 }
 uint joinOf(uint* chunks, Surface s, int2 p, int2 ring) {
@@ -51,7 +51,7 @@ uint joinOf(uint* chunks, Surface s, int2 p, int2 ring) {
     const float3 at = pointOf(c, float2(p) + s.place, s.depth);
     const float near = 1.5 * c.pixel * (c.perspective != 0.0 ? s.depth : 1.0);
     // Things lie on others by less than a pixel, and one's light says nothing of the other's.
-    const uint draw = drawIn(chunks, s.triangle);
+    const uint draw = thingIn(chunks, s.triangle);
     const int2 corner = (p - 1) >> 1;
     uint word = 1u << kLitAt;
     [ForceUnroll] for (uint k = 0; k < 4; ++k) {
@@ -65,7 +65,7 @@ uint joinOf(uint* chunks, Surface s, int2 p, int2 ring) {
         bool found = false;
         for (uint j = 1; j < many && !found; ++j) {
             const uint4 other = gJoin.coarseOthers[groupMore[i] + j - 1u];
-            if (drawIn(chunks, other.w) != draw) continue;
+            if (thingIn(chunks, other.w) != draw) continue;
             const Surface o = unpackSurface(other.xy, other.zw, 0u);
             if (abs(dot(pointOf(gJoin.frame->coarse, float2(q) + o.place, o.depth) - at, s.flat)) >= near || dot(o.flat, s.flat) <= .9) continue;
             word |= (j + 1u) << 3u * k, found = true;

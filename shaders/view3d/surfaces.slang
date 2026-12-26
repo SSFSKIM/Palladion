@@ -92,6 +92,11 @@ Surface surfaceAt(Surfaces v, int2 p, uint k) {
 }
 // Whose draw a triangle is, from what view3d::chunk_draws gives of the frame. Of a copy's: the word after all the draws'.
 uint drawIn(uint* chunks, uint triangle) { return chunks[1u + min((triangle - 1u) >> (chunks[0] & 31u), chunks[0] >> 5)]; }
+// The same, but of a copy its chunk, which no other copy has.
+uint thingIn(uint* chunks, uint triangle) {
+    const uint chunk = (triangle - 1u) >> (chunks[0] & 31u), draws = chunks[0] >> 5;
+    return chunk < draws ? chunks[1u + chunk] : ~chunk;
+}
 uint surfaceDraw(uint* chunks, Surface s) { return drawIn(chunks, s.triangle); }
 // The surface's point, in the scene's space; and any other point of its plane, for a line of sight a little aside.
 float3 surfacePoint(SurfaceCamera* c, int2 p, Surface s) {

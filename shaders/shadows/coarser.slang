@@ -52,7 +52,7 @@ void csCoarser(uint3 id : SV_DispatchThreadID) {
             // The point of its plane there, by this product's camera: the view's has the same lines at twice the pixel.
             const float2 px = (float2(q) + s.place) * .5;
             const float3 there = c.origin + sight(c, px) * s.depth + (c.perspective == 0.0 ? c.across * px.x + c.down * px.y : 0.0);
-            const uint draw = surfaceDraw(chunks, s);
+            const uint draw = thingIn(chunks, s.triangle);
             uint g = 0u;
             for (; g < many; ++g)
                 if (who[g] == draw && of[g].lit == s.lit && dot(of[g].flat, s.flat) > .9 && dot(of[g].normal, s.normal) > .9 &&
