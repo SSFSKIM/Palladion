@@ -50,6 +50,7 @@ struct LinePoint {
     float light, blur;          // the share of the shutter that it is seen for
     uint arc[2];                // how far along its line, in 256ths of a pixel
     uint first, last;           // its line's points
+    uint during;                // two halves: from when to when of the time that p0 to p1 are of it is there
 };
 struct LineSlid {
     float a0[2], a1[2];   // where its line stands on the point's cross-section at the opening and at the close,

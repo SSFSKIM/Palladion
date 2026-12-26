@@ -1015,12 +1015,14 @@ void ofPlace(LinedRef* ref, uint2 xy, uint place, inout LineSpot l) {
     const float up = (those >> place & 1u) == 0u ? 0.0 : 4.0 / float(countbits(those));
     l.light *= up, l.cover = min(l.cover * up, 1.0), l.area = min(l.area * up, 1.0);
 }
+// The part of the shutter that the light is of, over which they are laid: all of it, but where the overlay is another one at another step.
+static float2 linesDuring = float2(0.0, 1.0);
 // Returns how much of what is behind them they leave.
 float linesOver(inout Parts p, float m, uint2 xy, uint place) {
     LinedRef* ref = linedRef();
     const int2 on = int2(xy - g.p->margin);
     LineSpot light, drawn;
-    const bool any = lineSpot(ref, 0u, on, light), other = lineSpot(ref, 1u, on, drawn);
+    const bool any = lineSpot(ref, 0u, on, linesDuring, light), other = lineSpot(ref, 1u, on, linesDuring, drawn);
     if (!any && !other) return 1.0;
     if (place < kAllPlaces) ofPlace(ref, xy, place, light), ofPlace(ref, xy, place, drawn);
     float3 O = p.ow.xyz / m, S = p.s.xyz / m;
@@ -1633,6 +1635,7 @@ void shadeOver<let kind : uint, let again : bool, let places : uint>(uint tile, 
                 const OverlayRec ov = unpackOverlay(raw);
                 const float4 q = sampleShares(ov);
                 const float m = end - first == kOverlays && kind != AMONG_CARDS ? 1.0 : float(end - first);
+                linesDuring = float2(first, end) / float(kOverlays);
                 float3 sums = float3(0);
                 for (uint place = by != 0u ? 0u : kPixel; place < (by != 0u ? 4u : 5u); ++place) {
                     Exposure sum = unexposed();
@@ -1671,6 +1674,7 @@ float3 stillOver<P : IPlaces>(P still, uint2 out, uint width) {
         const RunOf<P> sums = { still, end - first == kOverlays ? 1u : end - first };  // all of them: as a frame of one step
         const OverlayRec ov = unpackOverlay(raw);
         const float m = float(sums.steps);
+        linesDuring = float2(first, end) / float(kOverlays);
         picture += float(end - first) * closeRun(sums, m, ov, meanOf(sums, sampleShares(ov), m));
     }
     return picture;

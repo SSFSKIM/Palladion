@@ -131,7 +131,7 @@ Sight sight(Piece i, Cover k, float2 x, float z) {
     const uint2 xy = uint2(x) + g.p->margin;
     const uint tile = xy.y / kTile * g.p->tiles.x + xy.x / kTile, word = g.kinds[tile];
     // A thread is hidden as the thread is, not as the pixel that it is widened to; and it lies before its own middle by half of its width.
-    const float2 at = x - normalize(i.l0.xy + i.l1.xy) * (k.off * (1.0 - k.thin)) + float(g.p->margin);
+    const float2 at = x - across(i) * (k.off * (1.0 - k.thin)) + float(g.p->margin);
     const float half = max(lerp(i.z.z, i.z.w, k.s), 0.5) * (g.head->perspective != 0u ? z : 1.0) / camera.focal, front = z - half;
     const float2 during = i.more.z + i.more.w * (2.0 * k.during - 1.0);  // of the shutter
     const float middle = 0.5 * (during.x + during.y), all_ = max(during.y - during.x, 1e-5);
@@ -172,7 +172,7 @@ Sight sight(Piece i, Cover k, float2 x, float z) {
                 const float f = past(r, t);
                 on = at - f * motionAt<0>(r, at);
                 on = at - f * motionAt<0>(r, on);
-                sheet = at - f * motionAt<1>(r, on);
+                if (layered) sheet = at - f * motionAt<1>(r, on);
             } else if (!still) {
                 on = place<0, false>(v, tile, at, t, starts.own, starts.solid, starts.here, from).at;
                 if (layered) {
