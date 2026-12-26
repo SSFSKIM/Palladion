@@ -1,4 +1,4 @@
-"""A `ShaderMaterial` (`shader/effects.py`) as what a 3D surface is made of (C12 N6; package.fbs Surface.shader)."""
+"""A `ShaderMaterial` or a `ShaderMatter` (`shader/effects.py`) as what a 3D surface is made of (C12 N6; package.fbs Surface.shader)."""
 
 from __future__ import annotations
 
@@ -34,13 +34,13 @@ def refuse_color(what: str, node) -> None:
 def wear_material(node, what: str, material, color=None) -> None:
     """Makes `node` of `material`, or of its own one colour again for None. What the light it throws back is coloured by is
     then the mean of the material's colours, or `color` where it has none or goes by the surface's own (None: as it was)."""
-    from palladion.shader import ShaderMaterial
+    from palladion.shader import ShaderMaterial, ShaderMatter
 
     if material is None:
         node.shader = None
         return
-    if not isinstance(material, ShaderMaterial) or is_view(material):
-        raise TypeError(f"{what}: a material is a P.ShaderMaterial, not {type(material).__name__}")
+    if not isinstance(material, (ShaderMaterial, ShaderMatter)) or is_view(material):
+        raise TypeError(f"{what}: a material is a P.ShaderMaterial, not {type(material).__name__}; or a P.ShaderMatter, what the surface was carved out of")
     from .images import tidy
 
     node.color_by, node.maps, node.cut, node.lines = None, (), 0.0, None

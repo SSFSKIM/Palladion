@@ -57,6 +57,7 @@ const char* kernel_of(S::ShaderPoint p, bool half, bool repeats) {
   if (p == S::ShaderPoint::SurfaceMaterial) return "surface_material.v1";
   if (p == S::ShaderPoint::PaintedSurface) return "painted_surface.v3";
   if (p == S::ShaderPoint::AlongRay) return "along_ray.v1";
+  if (p == S::ShaderPoint::Matter) return eval::kMatterFaceKernel;
   if (repeats) return p != S::ShaderPoint::DataTexel ? "frame_passes" : half ? "data_passes.half" : "data_passes";
   return p == S::ShaderPoint::FrameEffect ? "frame_effect" : p == S::ShaderPoint::FrameFilter ? "frame_filter" : half ? "data_texel.half" : "data_texel";
 }

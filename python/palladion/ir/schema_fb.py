@@ -398,6 +398,7 @@ class ShaderPoint(object):
     SurfaceMaterial = 3
     PaintedSurface = 4
     AlongRay = 6
+    Matter = 7
 
 
 # What the texture of a DataTexel holds at each texel. Its Texel type is the one with as many components, of floats or
@@ -4514,7 +4515,8 @@ def ShaderSamplerEnd(builder):
 
 # A shader the package brings with it, with the values it is called with: the type `type_name` of `source`. It is a
 # definition as a gradient is: it draws nothing of its own, and only what names it uses it (Composition.effects; a field of
-# another shader; Surface.shader). Its ShaderValue children give the fields of the type's Params that are numbers.
+# another shader; Surface.shader). Its ShaderValue children give the fields of the type's Params that are numbers; and of a Matter
+# one named `at.seconds` the time of the body, which counts for nothing where the type doesn't look at it.
 #
 # Visible, its own alone: where it is 0 a FrameEffect or a FrameFilter is left out of the frame, as one that would change
 # nothing should be, since every frame that holds it has a key of its own.
@@ -6809,7 +6811,8 @@ class Surface(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
-    # A Shader node of point SurfaceMaterial or PaintedSurface, which gives the look at every point; else 0xFFFFFFFF. Emission
+    # A Shader node of point SurfaceMaterial or PaintedSurface, which gives the look at every point; else 0xFFFFFFFF. (Or of point
+    # Matter: the surface is one that was carved out of it, and its Roughness, Metalness and what the type doesn't give are its own.) Emission
     # is then not read, Metalness and Roughness only for the highlight that a PaintedSurface is told of, and BaseColor is the one
     # colour that a Fill sees. Not on display-referred
     # content, nor beside color_by or maps; a mesh has what the type `reads`. A shader below a Copies may have values of the row
@@ -13613,6 +13616,8 @@ class BakedShader(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # As Params declares them. After them, of a Matter, what its code looks at of what isn't in Params, by names with a dot:
+    # `at.seconds`, a ShaderValue's; `inside.way` and `inside.light`, which whoever asks gives as the body states them.
     # BakedShader
     def Fields(self, j):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))

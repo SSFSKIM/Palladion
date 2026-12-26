@@ -69,5 +69,7 @@
 # 69 (the number is given at the merge): what a shader draws in space: ShaderPoint.AlongRay, DensityKind.Shader, Density.shader, low,
 #     high and detail.
 # 70 (the number is given at the merge): solids cut open: Cutter and CutterShape, Node.cut_by, Surface.body, Surface.body_with and CutColor.
-version = 70
-fingerprint = "67c17cb38badc6e0f73e7d587137e7b841202efaf1db028fa798ecddb524da96"
+# 71 (the number is given at the merge): what a body is made of, by a shader: ShaderPoint.Matter, and the fields of a BakedShader
+#     that Params doesn't declare.
+version = 71
+fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"

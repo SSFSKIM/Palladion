@@ -1,4 +1,4 @@
-"""`ShaderEffect`, `ShaderMaterial` and `ShaderTexture` (C12 N6): objects without a place, as a `ValueTracker` is, whose values are the fields
+"""`ShaderEffect`, `ShaderMaterial`, `ShaderMatter` and `ShaderTexture` (C12 N6): objects without a place, as a `ValueTracker` is, whose values are the fields
 of a Slang type's `Params`. A field that holds numbers is a tracker over a node of its own (`core/shaders.py`), one for each
 row of a matrix, so whatever moves a tracker moves it. Pictures, textures and samplers hold for the whole film."""
 
@@ -13,7 +13,7 @@ import numpy as np
 from palladion.core import Light, Shader, ShaderValue
 from palladion.core.fields import Axis, FieldColumn, SampledField
 from palladion.core.shaders import REACH_UNITS, WRAPS, Sampler
-from palladion.expr import Expr, call_site, where
+from palladion.expr import Expr, call_site, time, where
 from palladion.ir import schema_fb as fb
 from palladion.mobject import at_line
 from palladion.mobject.handle import Mobject, is_view
@@ -127,7 +127,8 @@ def _inside(opening: str, text: str) -> str | None:
 class _Shader(Mobject):
     """What an effect, a material and a texture share."""
 
-    def __init__(self, file, type_name: str, values, fields: dict, *, key, **core):
+    def __init__(self, file, type_name: str, values, fields: dict, *, key, clock: bool = False, **core):
+        """`clock`: a type that looks at `seconds` is given the time of what it is used for."""
         cls = type(self).__name__
         if not isinstance(type_name, str) or not type_name.isidentifier():
             raise TypeError(f"{cls}: the second argument is the name of a type of the Slang file, not {type_name!r}")
@@ -153,7 +154,7 @@ class _Shader(Mobject):
             elif isinstance(value, ShaderSampler):
                 samplers[name] = value._core
             elif isinstance(value, _Shader):
-                raise TypeError(f"{what}: {'an effect is done to a picture' if isinstance(value, ShaderEffect) else 'a material is what a surface is made of'}"
+                raise TypeError(f"{what}: {'an effect is done to a picture' if isinstance(value, ShaderEffect) else 'a matter is what a body is made of' if isinstance(value, ShaderMatter) else 'a material is what a surface is made of'}"
                                 "; what a shader reads is a ShaderTexture")
             elif name == "lamps" and any(isinstance(n, Light) or isinstance(n, Mobject) and isinstance(n.node, Light) for n in (value if isinstance(value, (list, tuple)) else [value])):
                 raise TypeError(f"{what}: {type_name} declares a field `lamps` of its own, so this is that field's value and no lamp. For the lamps "
@@ -161,7 +162,10 @@ class _Shader(Mobject):
             else:
                 kinds[name], given = _rows(value, what)
                 rows[name] = tuple(_Row(name, k, r) for k, r in enumerate(given))
-        super().__init__(Shader(made, type_name, *(r.node for of in rows.values() for r in of), textures=textures,
+        given = [r.node for of in rows.values() for r in of]
+        if clock and any(re.search(r"\bseconds\b", re.sub(r"//[^\n]*|/\*.*?\*/", " ", text, flags=re.S)) for _, text in made):
+            given.append(_Row("at.seconds", 0, (time(),)).node)  # package.fbs, BakedShader.fields
+        super().__init__(Shader(made, type_name, *given, textures=textures,
                                 samplers=samplers, key=key, type_name=cls, label=type_name, **core))
         self.__dict__.update(_kinds=kinds, _reads=reads, fields=rows)
         self.node._from = self  # of a surface's node, the material an author gave it
@@ -372,6 +376,40 @@ class ShaderMaterial(_Shader):
         return [c for c in given if not any(isinstance(v, Expr) for v in c)]
 
 
+class ShaderMatter(_Shader):
+    """What a body is made of inside, by a shader of your own: `type_name`, an IMatter of the Slang file `file`, which is found from
+    the script's directory. It is told a place in the body, in metres from its middle, how wide what is asked for there is, how deep
+    it lies below the skin and the time, and says the colour there; and where you like how far light goes in it (`way`) and the
+    light that it sends itself.
+
+        rust = P.ShaderMatter("rust.slang", "Rust", deep=.03, iron="#8d9299", rust="#8a4a26")
+        scene.play(rust.animate.set(deep=.2))
+
+    It belongs to the body and not to its skin: rock keeps its layers when it is moved, turned or bent. The fields are given and
+    animated as a `ShaderEffect`'s, and what many bodies share is one thing.
+
+    As a surface's `material=` it is what the surface was carved out of: a bust of marble, whose veins go on where it is cut. The
+    engine lights it, as polished as the surface says. Only what is opaque is drawn so.
+
+    `finest` is for one that light goes through: the shortest way, in metres, on which what it says changes. Nothing thinner is sure to be
+    met; left out, it is a 64th of the body's longest side."""
+
+    _own = False  # it says its colour itself (ShaderMaterial)
+
+    def __init__(self, file, type_name: str, *, finest: float | None = None, values=None, key: str | None = None, **fields):
+        cls = type(self).__name__
+        said = {k: v for k, v in {"finest": finest, "key": key}.items() if v is not None}
+        for name in _field_names(cls, file, type_name, values, said):
+            fields[name] = said[name]
+        finest, key = (None if "finest" in fields else finest), (None if "key" in fields else key)
+        if finest is not None and (isinstance(finest, (bool, Expr)) or not isinstance(finest, (int, float, np.integer, np.floating)) or not 0 < finest < float("inf")):
+            raise ValueError(f"{cls}(finest={finest!r}): a length in metres above 0, which holds for the whole film")
+        super().__init__(file, type_name, values, fields, key=key, matter=True, clock=True)
+        self.__dict__["finest"] = None if finest is None else float(finest)
+
+    _bounces = ShaderMaterial._bounces
+
+
 def _reads_base(texts, type_name: str) -> bool:
     """Whether the material `type_name` of these Slang files reads its point's `base`, by itself or by a function that they hold."""
     for text in texts:
@@ -499,7 +537,7 @@ def turn(scene, effects, on: bool) -> None:
         if not isinstance(e, ShaderEffect) or is_view(e):
             raise TypeError(f"{what} takes ShaderEffects, not {type(e).__name__}" + (
                 ": give it to the effect that reads it, as the field that is a Tex2D" if isinstance(e, ShaderTexture) else
-                ": give it to a surface, as its material=" if isinstance(e, ShaderMaterial) else ""))
+                ": give it to a surface, as its material=" if isinstance(e, (ShaderMaterial, ShaderMatter)) else ""))
         if not on and not (id(e) in held and held[id(e)].on):
             raise ValueError(f"{what}: {e!r} is not on this scene's camera here")
         for n in _makers(e.node):
@@ -543,7 +581,7 @@ def refuse_as_object(what: str, mobjects) -> None:
                             "`scene.camera.remove_effects(effect)`")
         if isinstance(m, ShaderTexture):
             raise TypeError(f"{what}({m!r}): a texture draws nothing: give it to the shader that reads it")
-        if isinstance(m, ShaderMaterial):
+        if isinstance(m, (ShaderMaterial, ShaderMatter)):
             raise TypeError(f"{what}({m!r}): a material draws nothing of its own: give it to a surface, "
                             "`P.Sphere(material=...)`, and add that")
 

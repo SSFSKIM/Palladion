@@ -1082,6 +1082,79 @@ TEST(ShadercSpace, ItIsTriedAlongRays) {
   EXPECT_NE(said(space(effect("return c;"))->compiled->messages).find("E is no IAlongRay, which something in space is: import palladion.space;"), std::string::npos);
 }
 
+// ---- What a body is made of ----
+
+std::string made_of(const std::string& body, const std::string& fields = "float x;") {
+  return "import palladion.shader;\nstruct E : IMatter {\n    struct Params { " + fields + " };\n    static Matter at(Params p, InsidePoint at, uint seed) {\n" + body + "\n    }\n};\n";
+}
+std::unique_ptr<wire::ReplyT> matter(const std::string& text, bool metal = false) {
+  auto q = compile(text, "E", false, metal);
+  q.compile->matter = true, q.compile->seed = 77;
+  return client().ask(q);
+}
+std::string matter_says(const std::string& text, std::vector<std::uint32_t> words = {bits(1)}, std::vector<float> inside = {2, 0, 0, 0, 0, 0, 0}) {
+  const auto r = matter(text);
+  if (!r->compiled || r->compiled->codes.empty()) return "does not compile: " + (r->compiled ? said(r->compiled->messages) : "");
+  auto q = check(*r->compiled, std::move(words));
+  std::erase_if(q.check->fields, [](const auto& f) { return f->name.find('.') != f->name.npos; });  // the engine's own, as the build does
+  q.check->scene[0]->inside = std::move(inside);
+  const auto c = client().ask(q);
+  EXPECT_EQ(c->ended, wire::Ended::Well);
+  return c->checked ? said(c->checked->messages) : "no answer";
+}
+constexpr std::uint32_t kReadsDepth = 1u << 5, kGivesWay = 1u << 27;
+
+TEST(ShadercMatter, WhatItLooksAtIsFoundInItsCode) {
+  struct Case {
+    const char* body;
+    std::uint32_t reads;
+    std::vector<std::string> fields;  // past Params'
+  };
+  const Case cases[] = {
+      // A colour alone: opaque unless the body states a way.
+      {"        return Matter(p.x * noise(seed, at.place, at.width));", 0, {"inside.way", "inside.light"}},
+      {"        return Matter(saturate(at.depth / p.x));", kReadsDepth, {"inside.way", "inside.light"}},
+      {"        Matter m;\n        m.light = p.x * at.seconds;\n        return m;", 0, {"at.seconds", "inside.way"}},
+      {"        return Matter(p.x, 1.0 / max(at.place.x, 0.0));", kGivesWay, {"inside.light"}},
+      {"        return Matter(0.0, p.x, 0.0);", kGivesWay, {}},
+      {"        Matter m;\n        if (at.place.x > 0.0) m.color = p.x;\n        else m.light = p.x;\n        return m;", 0, {"inside.way", "inside.light"}},
+      // It says a way at some places only, and the body's stands at the others.
+      {"        Matter m = Matter(p.x);\n        if (at.depth > 0.1) m.way = 0.01;\n        return m;", kReadsDepth | kGivesWay, {"inside.way", "inside.light"}},
+  };
+  for (const Case& c : cases) {
+    const auto r = matter(made_of(c.body), true);
+    ASSERT_TRUE(r->compiled);
+    ASSERT_EQ(said(r->compiled->messages), "") << c.body;
+    EXPECT_EQ(r->compiled->point, 7);
+    EXPECT_EQ(r->compiled->reads, c.reads) << c.body;
+    std::vector<std::string> more;
+    for (std::size_t k = 1; k < r->compiled->fields.size(); ++k) more.push_back(r->compiled->fields[k]->name);
+    EXPECT_EQ(more, c.fields) << c.body;
+    ASSERT_EQ(r->compiled->codes.size(), 2u);
+    for (const auto& code : r->compiled->codes) EXPECT_EQ(code->kernel, "matter_face.v1");
+    const std::string path = ::testing::TempDir() + "pld_matter_" + std::to_string(::getpid()) + ".spv";
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(r->compiled->codes[0]->code.data()), std::streamsize(r->compiled->codes[0]->code.size()));
+    EXPECT_EQ(std::system((std::string(PLD_SPIRV_VAL) + " --target-env vulkan1.3 " + path).c_str()), 0);
+    std::remove(path.c_str());
+    EXPECT_EQ(matter_says(made_of(c.body)), "") << c.body;
+  }
+}
+
+TEST(ShadercMatter, WhatItCannotBeIsToldAtTheLine) {
+  EXPECT_NE(said(matter(effect("return c;"))->compiled->messages).find("E is no IMatter, which what a body is made of is"), std::string::npos);
+  const std::string below = matter_says(made_of("        return Matter(0.5, at.place.x);"));
+  EXPECT_NE(below.find("look.slang:3: says a `way` of -"), below.npos) << below;
+  EXPECT_NE(below.find("it is how far light goes there before it meets something, 0 for what is opaque (at ("), below.npos) << below;
+  const std::string none = matter_says(made_of("        return Matter(\n            sqrt(-p.x));"));
+  EXPECT_NE(none.find("look.slang:5: returns what is no number (NaN), from the square root of a negative number"), none.npos) << none;
+  // What the scene gives counts: only after a second or two is this one no number.
+  const std::string late = made_of("        return Matter(sqrt(1.0 - at.seconds));");
+  EXPECT_EQ(matter_says(late, {bits(1)}, {.5, 0, 0, 0, 0, 0, 0}), "");
+  EXPECT_NE(matter_says(late).find("after 2 s"), std::string::npos) << matter_says(late);
+  // A loop without an end, and more than one pixel's light is worth, as of every shader.
+  EXPECT_NE(said(matter(made_of("        float s = p.x;\n        while (s > 0.0) s = s * 0.99;\n        return Matter(s);"))->compiled->messages).find("look.slang:6"), std::string::npos);
+}
+
 // ---- Tables of the two that are kernels of their own ----
 
 /// What a table of 240 rows and a texture of numbers give the trial: rows of 0.5, and texels that count up from 0.
@@ -1164,6 +1237,35 @@ TEST(ShadercTables, WhereLightIsAskedHasThemToo) {
   EXPECT_EQ(says(text("k * 8"), 1), "");
   EXPECT_NE(says(text("k * 8 + int(p.x)"), 240).find("look.slang:7: reads or writes element 2"), std::string::npos);
   EXPECT_NE(says(text("k * 8", "log(e.w)"), 1, -1).find("look.slang:8: "), std::string::npos);
+}
+
+TEST(ShadercTables, WhatABodyIsMadeOfHasThemToo) {
+  // Beside what isn't in Params: the time after the table's words, and what the body states.
+  const auto text = [](const std::string& row, const std::string& light = "e.xyz") {
+    return made_of("        const int k = clamp(int(abs(at.place.x) * 29.0), 0, 29);\n        const float4 e = p.rows[" + row + "];\n        Matter m;\n        m.light = (0.5 + 0.5 * sin(at.seconds)) * " + light +
+                       " + sqrt(p.table.Load(int3(k, 0, 0)).x - float(k));\n        return m;", kTwoTables);
+  };
+  const auto r = matter(text("k * 8"), true);
+  ASSERT_TRUE(r->compiled);
+  ASSERT_EQ(said(r->compiled->messages), "");
+  ASSERT_EQ(r->compiled->codes.size(), 2u);
+  read_in_place(*r->compiled->codes[0], *r->compiled->codes[1]);
+  ASSERT_EQ(r->compiled->fields.size(), 5u);
+  EXPECT_EQ(r->compiled->fields[3]->name, "at.seconds");
+  const auto says = [](const std::string& of, float x, float row = 0.5f) {
+    const auto c = matter(of);
+    if (c->compiled->codes.empty()) return said(c->compiled->messages);
+    std::erase_if(c->compiled->fields, [](const auto& f) { return f->name.find('.') != f->name.npos; });
+    auto q = with_tables(*c->compiled, x, row);
+    q.check->box = {-1, -1, -1, 1, 1, 1};
+    q.check->scene[0]->inside = {2, 0, 0, 0, 0, 0, 0};
+    const auto done = client().ask(q);
+    EXPECT_GE(done->checked->runs, 1u);
+    return said(done->checked->messages);
+  };
+  EXPECT_EQ(says(text("k * 8"), 1), "");
+  EXPECT_NE(says(text("k * 8 + int(p.x)"), 240).find("look.slang:6: reads or writes element 2"), std::string::npos) << says(text("k * 8 + int(p.x)"), 240);
+  EXPECT_NE(says(text("k * 8", "log(e.xyz)"), 1, -1).find("look.slang:"), std::string::npos);
 }
 
 TEST(Shaderc, WhatAShaderDoesToTheCompilerEndsThere) {

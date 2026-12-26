@@ -38,8 +38,11 @@ public static const uint kRunPoints = 64u;
 
 // How many words a point has: what the material reads of the mesh comes after the rest, in the order of the bits.
 public uint materialPointWords(uint reads) {
-    return 13u + ((reads & kReadsUv) != 0u ? 5u : 0u) + ((reads & kReadsUv2) != 0u ? 4u : 0u) + ((reads & kReadsColor) != 0u ? 2u : 0u) + ((reads & kReadsValue) != 0u ? 1u : 0u);
+    return 13u + ((reads & kReadsUv) != 0u ? 5u : 0u) + ((reads & kReadsUv2) != 0u ? 4u : 0u) + ((reads & kReadsColor) != 0u ? 2u : 0u) + ((reads & kReadsValue) != 0u ? 1u : 0u) +
+           ((reads & kReadsDepth) != 0u ? 1u : 0u);
 }
+// Of a Matter (palladion/eval/shaders.h, kReadsDepth): its code looks at how deep the place lies in the body.
+public static const uint kReadsDepth = 32u;
 // Where a point's record goes: the first surface of a pixel, or another by its place among the others.
 public static const uint kOfRest = 1u << 31;
 public uint materialTarget(int2 pixel) { return uint(pixel.x) | uint(pixel.y) << 15; }
@@ -94,6 +97,9 @@ public void writeMaterialPoint(uint* to, uint reads, uint target, uint look, Mat
     if ((reads & kReadsValue) != 0u) to[n] = asuint(at.value);
 }
 
+// Of a Matter's point, whose `reads` has kReadsDepth: how deep it lies in the body at rest, in metres. Whoever writes the point says it.
+public void writeDepth(uint* to, uint reads, float depth) { to[materialPointWords(reads) - 1u] = asuint(depth); }
+
 float3 own(MaterialLook look, float3 way) { return float3(dot(look.own[0].xyz, way), dot(look.own[1].xyz, way), dot(look.own[2].xyz, way)); }
 
 // The rest of a point follows from the view and the look.
@@ -143,6 +149,26 @@ public MaterialPoint readMaterialPoint(uint* from, uint reads, MaterialView* vie
     if ((reads & kReadsColor) != 0u) at.color = float4(fromHalves(from[n]), fromHalves(from[n + 1u])), n += 2u;
     if ((reads & kReadsValue) != 0u) at.value = asfloat(from[n]);
     return completed(at, *view, look);
+}
+
+// ---- What a body is made of at a point of its face ------------------------------------------------------------------------
+// The same record, whose `own` is the place in the body at rest, with a look by which a way in the scene is turned into one there.
+// The look's colour is the one that is stated for the whole body, and its `lamps`, which such a point has none of, the metal and the
+// roughness of the face, 16 bits each: they are the skin's to say.
+
+public InsidePoint readInsidePoint(uint* from, uint reads, MaterialView* view, MaterialLook look, float seconds) {
+    const MaterialPoint at = readMaterialPoint(from, 0u, view, look);
+    InsidePoint o;
+    o.place = at.own;
+    o.width = at.steps * sqrt(max(dot(at.ownX, at.ownX), dot(at.ownY, at.ownY)));
+    o.seconds = seconds;
+    o.depth = (reads & kReadsDepth) != 0u ? asfloat(from[materialPointWords(reads) - 1u]) : 0.0;
+    return o;
+}
+// What is opaque, lit as a surface.
+public Material faceOf(Matter m, MaterialLook look, float3 way, float3 light) {
+    const Matter of = m.over(float3(look.own[0].w, look.own[1].w, look.own[2].w), way, light);
+    return metalRough(of.color, float(look.lamps & 0xffffu) / 65535.0, float(look.lamps >> 16) / 65535.0).emitting(of.light);
 }
 
 // ---- What arrives at a point of a painted surface: what of it its shader looks at, and 4 words for each lamp that it names -------

@@ -230,6 +230,27 @@ struct Vertices : ISurfaceMaterial {
         return good ? metalRough(p.base, 0.0, 0.6) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
     }
 };
+// What the two are carved out of. MatterTold is `base` wherever all that it is told holds.
+struct MatterSame : IMatter {
+    struct Params { float3 base; };
+    static Matter at(Params p, InsidePoint at, uint seed) { return Matter(p.base); }
+};
+struct MatterTold : IMatter {
+    struct Params { float3 base; float wide, second; float3 low, high; };
+    static Matter at(Params p, InsidePoint at, uint seed) {
+        bool good = at.depth == 0.0 && abs(at.seconds - p.second) < 1e-5 && seed != 0u;
+        good = good && all(at.place >= p.low) && all(at.place <= p.high) && at.width > 0.3 * p.wide && at.width < 3.0 * p.wide;
+        Matter m;
+        if (good) m.color = p.base;
+        else m.light = 20.0;
+        return m;
+    }
+};
+// Its colour is the surface's own, and so is its light.
+struct MatterLeft : IMatter {
+    struct Params { float none; };
+    static Matter at(Params p, InsidePoint at, uint seed) { return Matter(); }
+};
 struct Paper : IDataTexel {
     struct Params { float cells; };
     typealias Texel = float;
@@ -245,7 +266,7 @@ struct Look {
 };
 const Look kClay{{root10(800), root10(500), root10(300)}, 0, 153. / 255}, kBrass{{root10(900), root10(760), root10(420)}, 1, 51. / 255};
 
-enum class By { Own, Same, Told };
+enum class By { Own, Same, Told, Matter, MatterTold, MatterLeft };
 struct Ask {
   By by = By::Own;
   bool moves = false;
@@ -253,6 +274,7 @@ struct Ask {
   std::uint64_t dispatch_ns = 0;
   std::function<void(eval::test::Package&, U hills, U card)> more = {};
   bool corners = false;  // card_mesh's
+  bool glows = false;      // the hills and the card send light of their own
   bool two_views = false;  // a frame of several steps is blurred from two views of it
 };
 
@@ -297,10 +319,26 @@ std::shared_ptr<const scene::OpenedScene> built(const Ask& ask) {
     else s.base(n, P::Translation, constant(at));
     Surface& of = *s.pkg->composition->nodes[n]->kind.AsSurface();
     of.double_sided = true;
-    if (ask.by == By::Own) {
-      s.base(n, P::BaseColor, constant(look.base));
+    if (ask.by == By::Own || ask.by >= By::Matter) {  // what is carved out of a matter keeps its own metal and roughness
+      s.base(n, P::BaseColor, constant(ask.by == By::Matter || ask.by == By::MatterTold ? std::vector<double>{1, 0, 1} : look.base));
       s.base(n, P::Metalness, constant({look.metal}));
       s.base(n, P::Roughness, constant({look.rough}));
+      if (ask.glows) s.base(n, P::Emission, constant({0.02, 0.1, 0.3}));
+      if (ask.by == By::Own) return;
+      const U shader = of.shader = s.shader(At::Matter, ask.by == By::Matter ? "MatterSame" : ask.by == By::MatterTold ? "MatterTold" : "MatterLeft", kLook);
+      if (ask.by == By::MatterLeft) return void(s.shader_value(shader, "none", {0}));
+      s.shader_value(shader, "base", look.base);
+      if (ask.by == By::Matter) return;
+      const double pixel = 6.5 / kHigh / size;  // roughly, on the thing as it was made
+      s.shader_value(shader, "wide", {pixel});
+      s.shader_value(shader, "low", formula ? std::vector<double>{-2.01, -2.01, -.21} : std::vector<double>{-2.01, -2.01, -.01});
+      s.shader_value(shader, "high", formula ? std::vector<double>{2.01, 2.01, .21} : std::vector<double>{2.01, 2.01, .41});
+      const auto zero = s.b.constant(0);
+      for (const char* clock : {"second", "at.seconds"}) {
+        const U v = s.shader_value(shader, clock, {0});
+        s.pkg->composition->nodes[v]->properties.clear();
+        s.base(v, P::ShaderElement, eval::test::expr({s.b.time().id, zero.id, zero.id, zero.id}));
+      }
       return;
     }
     const U shader = s.shader(At::SurfaceMaterial, ask.by == By::Same ? "Same" : "Told", kLook);
@@ -427,6 +465,30 @@ TEST_F(Materials, APointHoldsWhatTheInterfaceSays) {
   ASSERT_NO_FATAL_FAILURE(draw({}, own));
   ASSERT_NO_FATAL_FAILURE(draw({.by = By::Told}, told));
   expect_alike(own, told);
+}
+
+TEST_F(Materials, WhatIsCarvedOutOfAMatterIsLitAsASurfaceOfItsColour) {
+  Pictures own, same;
+  ASSERT_NO_FATAL_FAILURE(draw({}, own));
+  ASSERT_NO_FATAL_FAILURE(draw({.by = By::Matter}, same));
+  expect_alike(own, same);
+  ASSERT_NO_FATAL_FAILURE(draw({.moves = true, .steps = 4, .frames = 2}, own));
+  ASSERT_NO_FATAL_FAILURE(draw({.by = By::Matter, .moves = true, .steps = 4, .frames = 2}, same));
+  expect_alike(own, same);
+}
+
+TEST_F(Materials, AMatterIsToldItsPlaceItsWidthAndTheTime) {
+  Pictures own, told;
+  ASSERT_NO_FATAL_FAILURE(draw({.frames = 2}, own));
+  ASSERT_NO_FATAL_FAILURE(draw({.by = By::MatterTold, .frames = 2}, told));
+  expect_alike(own, told);
+}
+
+TEST_F(Materials, WhatAMatterLeavesUnsaidIsAsItsBodyStatesIt) {
+  Pictures own, left;
+  ASSERT_NO_FATAL_FAILURE(draw({.glows = true}, own));
+  ASSERT_NO_FATAL_FAILURE(draw({.by = By::MatterLeft, .glows = true}, left));
+  expect_alike(own, left);
 }
 
 TEST_F(Materials, AMovingFrameIsBlurredAsItsOwn) {

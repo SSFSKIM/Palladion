@@ -531,6 +531,36 @@ def test_an_answer_keeps_its_parts(tmp_path):
     assert list(out) == [1.5, 0.25, 0.0, 1.0, 1.0]  # a shown colour hasn't
 
 
+INSIDE = """
+import palladion.shader;
+export __extern_cpp void inside(int which, float* out) {
+    Matter m;
+    if (which == 1) m = Matter(0.25);
+    if (which == 2) m = Matter(float3(-1.0, 0.5, 3.0), 1.0 / 0.0);
+    if (which == 3) m.way.y = 0.004, m.light = 7.0;
+    const Matter o = m.over(0.75, 0.5, 9.0);
+    const float3 v[3] = { o.color, o.way, o.light };
+    for (uint k = 0u; k < 9u; ++k) out[k] = v[k / 3u][k % 3u];
+    out[9] = float(m.saysWay);
+}
+"""
+
+
+def test_what_a_matter_leaves_unsaid_is_the_bodys(tmp_path):
+    call = on_the_cpu(tmp_path, INSIDE, "inside")
+
+    def said(which: int) -> list[float]:
+        out = (ctypes.c_float * 10)()
+        call(which, out)
+        return list(out)
+
+    assert said(0) == [.75] * 3 + [.5] * 3 + [9.0] * 3 + [0.0]
+    assert said(1) == [.25] * 3 + [.5] * 3 + [9.0] * 3 + [0.0]
+    # Held to what each can be: a colour 0 to 1, and a way without an end one that arithmetic can go on with.
+    assert said(2) == pytest.approx([0.0, .5, 1.0] + [1e30] * 3 + [9.0] * 3 + [1.0])
+    assert said(3) == pytest.approx([.75] * 3 + [0.0, .004, 0.0] + [7.0] * 3 + [1.0])
+
+
 ARRIVING = """
 import palladion.shader;
 import palladion.graph.material_points;
