@@ -68,7 +68,13 @@ void gasCarry(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID, uint li : SV_G
             const Flow q = G.pours[min(P.when, G.steps) * G.sourceN + k];
             if ((b.near >> o.shape & 1) == 0 || !(q.amount > 0)) continue;
             const float held = fills(k, P.when, p, h);
-            if (held > 0) s = max(s, held * float2(q.amount, q.heat) * (1 + .35 * airValue(ownPlace(o.shape, P.when, p) / o.size * 4 + float3(0, 0, -4.4 * q.way / o.size), 7)));
+            if (held <= 0) continue;
+            const float2 comes = float2(q.amount, q.heat) * (1 + .35 * airValue(ownPlace(o.shape, P.when, p) / o.size * 4 + float3(0, 0, -4.4 * q.way / o.size), 7));
+            s.x = max(s.x, held * comes.x);
+            // As far from the air's heat as the source's share of the cell takes it, upwards or down; what lies on the other side of the
+            // air's is drawn over by that share, carrying by carrying.
+            if (s.y * comes.y < 0) s.y = lerp(s.y, comes.y, held);
+            else s.y = comes.y < 0 ? min(s.y, held * comes.y) : max(s.y, held * comes.y);
         }
         if (bodyAt(b.near, P.when, p, 0, .3 * h) != 0) s = 0;
     }
