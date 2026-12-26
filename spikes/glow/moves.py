@@ -31,6 +31,9 @@ for f in range(o.frames):
             on = (ids == kept_ids) & (np.abs(w.s["at"] - kept_at).max(-1) < 1e-3) & (ids >= 0) & (light.max(-1) > .002)
             c = d - kept[n]
             c[~on] = 0
+            if on.sum() < 1000:
+                kept[n] = d
+                continue
             by = lambda k: np.linalg.norm(np.stack([uniform_filter(c[..., j], k) for j in range(3)], -1), axis=-1)
             q, b = by(1), by(15)
             where[n] += b

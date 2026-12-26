@@ -4,7 +4,7 @@ import argparse
 from glow import *
 
 BASE = dict(open=.25, corners=.35, reach=.2)
-PLACES = dict(finest=0, maps=2, maprays=16, open=.15, corners=.35, reach=.2, widest=24, sharp=.6)
+PLACES = dict(finest=0, maps=2, maprays=16, open=.15, corners=.35, reach=.2, widest=24, sharp=.6, bend=.1, sure=1., dense=20., own=16, apart=1)
 WAYS = dict(
     form=BASE, soft=BASE | dict(open=.3, soft=.4), coarse=dict(open=.35, corners=.5), fine=dict(open=.15, corners=.25),
     r8=BASE | dict(rays=8), rest=BASE | dict(settle=0),
@@ -14,6 +14,10 @@ WAYS = dict(
     places=PLACES, p8=PLACES | dict(groups=8), pr8=PLACES | dict(rays=8), p8r8=PLACES | dict(rays=8, groups=8), pcoarse=PLACES | dict(open=.25), pfine=PLACES | dict(open=.1), psoft=PLACES | dict(open=.2, soft=.4),
     pgrey=PLACES | dict(colour=0), pc0=PLACES | dict(close=0.), pc24=PLACES | dict(close=.24), pc16o64=PLACES | dict(own=64), sharp6=PLACES | dict(sharp=.6), sharp24=PLACES | dict(sharp=2.4), sharp99=PLACES | dict(sharp=99.), ph=PLACES | dict(held=1), ph16=PLACES | dict(held=1, maps=1), pm1=PLACES | dict(maps=1), w8=PLACES | dict(widest=8), pr8o64=PLACES | dict(rays=8, own=64), po64=PLACES | dict(own=64), pc5=PLACES | dict(corners=.5), pc2=PLACES | dict(corners=.2),
     pnomap=PLACES | dict(maprays=0), pmap3=PLACES | dict(maps=3), pmaps8=PLACES | dict(maprays=8), pmap1=PLACES | dict(maps=1), pmore=PLACES | dict(maprays=64), pfinest1=PLACES | dict(finest=1), pown=PLACES | dict(settle=0, rays=64, own=0, reach=0.),
+    apart=PLACES | dict(apart=1), was=PLACES | dict(bend=0., dense=0., own=32),
+    x1=PLACES | dict(corners=.1), x2=PLACES | dict(corners=.02), x3=PLACES | dict(corners=.02, open=.05), x4=PLACES | dict(settle=0, rays=128, own=0, filter=0, reach=0.), x5=PLACES | dict(corners=.02, open=.03, close=.5, settle=0, rays=256, own=0, filter=0, reach=0.),
+    n12c32=PLACES | dict(bend=.1, sure=1., dense=12., close=.32), n12f1=PLACES | dict(bend=.1, sure=1., dense=12., finest=0, corners=.2),
+    n20=PLACES | dict(bend=.1, sure=1., dense=20.), n20o16=PLACES | dict(bend=.1, sure=1., dense=20., own=16), n12=PLACES | dict(bend=.1, sure=1., dense=12.), n20s2=PLACES | dict(bend=.1, sure=2., dense=20.),
     balls17=17, balls64=64)
 
 

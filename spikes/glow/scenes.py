@@ -793,4 +793,54 @@ class Swarm:
         return camera(c + [4 * np.cos(a), 4 * np.sin(a), .35], c, self.wide, W, H)
 
 
-SCENES = {c.name: c for c in (Hollow, Stream, Screen, Neon, Fire, Cracks, Swarm)}
+# ---- things nearer to the light than the light is long: a face beside a candle, fingers round a lamp's coil
+class Near:
+    name, times, dt, exposure, wide = "near", [.5, 1.5], 1 / 24, 1.0, 26
+    wick, coil = np.array([.135, -.105, 1.25]), np.array([.17, -.02, 1.08])
+
+    def rest(self, t=0):
+        b = Build()
+        v, n, tr = bust()
+        b.add(v + np.float64((0, 0, 1.3)), n, tr, (.62, .47, .38))
+        b.quad((-.5, 1.2, 0), (-.5, -2, 0), (-.5, -2, 3), (-.5, 1.2, 3), (.45, .43, .4))
+        if "hand" not in _kept:
+            def f(p):
+                d = ellipsoid(p, (-.005, .055, -.045), (.02, .02, .045))
+                for k in range(4):
+                    z = -.028 + .021 * k
+                    a = np.radians([80, 20, -45, -95 + 8 * k])
+                    q = np.stack([.036 * np.cos(a) * (1 + .1 * k), .04 * np.sin(a), np.full(4, z) + [0, .004, .003, 0]], 1)
+                    d = blend(d, capsule(p, q[0], q[1], .0095, .009), capsule(p, q[1], q[2], .009, .008), capsule(p, q[2], q[3], .008, .0065), k=.004)
+                return d
+            _kept["hand"] = field(f, (-.07, -.07, -.11), (.08, .1, .07), .002)
+        v, n, tr = _kept["hand"]
+        b.add(v + self.coil + [0, 0, .006 * np.sin(t * 2.5)], n, tr, (.6, .44, .35))
+        a = np.linspace(0, 2 * np.pi, 25)[:-1]
+        for (x, y, z), r, lo, hi, c in ((self.wick, .012, -.2, -.004, (.75, .7, .6)), (self.wick, .0012, -.004, .008, (.05, .05, .05)), (self.coil, .009, -.045, .045, (.55, .52, .48)), (self.coil, .022, -.2, -.046, (.3, .3, .32))):
+            q = np.linspace(lo, hi, 6)
+            b.grid(np.stack([x + r * np.cos(a)[None] + 0 * q[:, None], y + r * np.sin(a)[None] + 0 * q[:, None], np.repeat(z + q[:, None], 24, 1)], -1), c, (False, True))
+            b.grid(np.stack([np.stack([x + k * r * np.cos(a), y + k * r * np.sin(a), np.full(24, z + hi)], -1) for k in (1, .5, .01)]), c, (False, True))
+        return b.arrays()
+
+    def body(self, t):
+        a = np.linspace(0, 2 * np.pi * 7, 169)
+        q = tube(self.coil + np.stack([.017 * np.cos(a), .017 * np.sin(a), np.linspace(-.036, .036, 169)], 1), .0016)
+        z, th = np.linspace(0, 1, 25), np.linspace(0, 2 * np.pi, 17)[:-1]
+        r = .0075 * np.sin(np.pi * z ** .62) * (1 - .35 * z)
+        lean = .012 * z[:, None] ** 1.6 * np.stack([noise(np.stack([z * 1.5 - t * 3, np.full(25, k), np.full(25, t)], -1), 5) for k in (.5, 7.5)], 1)
+        g = np.stack([lean[:, :1] + r[:, None] * np.cos(th), lean[:, 1:] + r[:, None] * np.sin(th), np.repeat((z * .042 + .003)[:, None], 16, 1)], -1) + self.wick
+        v, n, tr = grid(g, (False, True))
+        f = v[tr]
+        m = self.wick + [0, 0, .02]
+        c = np.cross(f[:, 1] - f[:, 0], f[:, 2] - f[:, 0])
+        s = np.sum(c * (f.mean(1) - m), 1) < 0
+        f[s] = f[s][:, ::-1]
+        h = np.clip((f.mean(1)[:, 2] - self.wick[2]) / .045, 0, 1)[:, None]
+        e = 46 * np.array([1, .55, .16]) * (.25 + 1.1 * h)
+        glow = 52 * (.9 + .1 * np.sin(t * 5)) * np.array([1, .3, .06])
+        return np.concatenate([q, f]).reshape(-1, 9).astype(np.float32), np.concatenate([np.tile(glow, (len(q), 1)), e]).astype(np.float32)
+
+    def look(self, t, W, H): return camera((.66, -.62, 1.22), (.1, -.04, 1.17), 40, W, H)
+
+
+SCENES = {c.name: c for c in (Hollow, Stream, Screen, Neon, Fire, Cracks, Swarm, Near)}

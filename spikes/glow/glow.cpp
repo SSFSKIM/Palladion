@@ -330,13 +330,15 @@ extern "C" void exact(World* w, const Spot* s, int W, int H, int n, uint32_t see
                 const V o = p.at + p.g * 1e-4f;
                 const bool cells = b.side > 0;
                 const float na = cells ? n : n / 2, nc = cells ? 0 : shiny ? n / 4 : n / 2, nl = cells ? 0 : shiny ? n / 4 : 0;
-                auto add = [&](V d, const Tri& t, float far) {
+                auto add = [&](V d, const Tri& t, float far, bool byWay = false) {
                     const float c = -dot(t.n, d), nd = dot(p.n, d);
                     if (c <= 0 || nd <= 0) return;
                     const float byArea = grey(t.e) / b.total * far * far / c;
                     float byLobe = 0;
                     if (nl) { const V h = unit(d + p.v); const float nh = std::max(dot(p.n, h), 0.f), q = nh * nh * (lo.a2 - 1) + 1; byLobe = lo.a2 / (PI * q * q) * nh / std::max(4 * dot(p.v, h), 1e-9f); }
-                    const float k = 1 / (na * byArea + nc * nd / PI + nl * byLobe);
+                    const bool turned = dot(p.g, d) <= 0;  // a ray that is bent over its own face doesn't find the light it was sent for: only those sent to the light count
+                    if (turned && byWay) return;
+                    const float k = turned ? 1 / (na * byArea) : 1 / (na * byArea + nc * nd / PI + nl * byLobe);
                     m += t.e * (nd / PI * k);
                     if (shiny) l += lobe(lo, p, d) * t.e * k;
                 };
@@ -375,7 +377,7 @@ extern "C" void exact(World* w, const Spot* s, int W, int H, int n, uint32_t see
                     const V e = bent(d, p.g);
                     const float far = meets(b.rtc, o, e, 0, 1e30f, &t, &u, &v);
                     if (far > 1e29f || blocked(w->rtc, o, e, 1e-4f, far * .9999f)) continue;
-                    add(d, b.tri[t], far);
+                    add(d, b.tri[t], far, true);
                 }
             }
             ((V*)matte_)[i] = m;
@@ -466,6 +468,10 @@ struct Set {
     float astride = 2.5f;  // a cell that the place's horizon cuts counts as so much nearer
     float close = .16f;    // metres: from here on nearer the rays look at the body itself too
     float even = .1f;      // what the closed form misses is even over this part of the distance to the body
+    float bend = 0;        // the filter is held under the width in which the share's mean goes wrong by this part of itself; 0: not
+    float sure = 2;        // .. and by so many deviations of what chance does to it
+    float dense = 0;       // pixels: where that is narrower than this, a place gets rays of its own
+    int apart = 0;         // 1: the filter by rows, then by columns
 };
 struct Piece { uint32_t node; float mix, c; V m, l; };
 struct Pieces { Piece p[1024]; int n = 0; V m, l; float c = 0; int looked = 0; Sym ways; V way; float near = 0; };
@@ -493,9 +499,14 @@ static float cornersLight(const Tri& t, V at, V n) {
 }
 // What a piece brings to a place, as if it were a spread of small faces about its middle: brightness times the solid angle of what faces the place, times the cosine of what stands over the horizon.
 // The part of its surface that a piece turns towards a place, `to` the way from there.
+static int faces_ = 1;
+extern "C" void faces(int n) { faces_ = n; }
 static float facesOf(const Node& q, V to) {
-    const float all = q.bend * std::sqrt(std::max(form(q.nn, to) * (1 - q.even), 0.f));
-    return q.even + std::max(.5f * (all - dot(q.n, to)), q.bend < .9999f ? .01f * all : 0.f);
+    const float two = std::max(form(q.nn, to) * (1 - q.even), 0.f), all = q.bend * std::sqrt(two), up = -dot(q.n, to);
+    if (!faces_) return q.even + std::max(.5f * (all + up), q.bend < .9999f ? .01f * all : 0.f);
+    // Normals about one mean: what is turned away of them falls off fast with the mean's height over the horizon; about none, half of all.
+    const float over = .5f * std::max(all - std::abs(up), 0.f) * std::exp(-.7f * up * up / std::max(two - up * up, 1e-9f));
+    return q.even + std::max(up, 0.f) + over;
 }
 static float wide_ = .5f;
 extern "C" void wide(float f) { wide_ = f; }
@@ -504,7 +515,7 @@ static void bringNode(const Node& q, const Spot& s, const Lobe* lo, V& m, V& l, 
     const float d2 = dot(d, d), dist = std::sqrt(std::max(d2, 1e-12f));
     to = d * (1 / dist), far = dist;
     const float faces = facesOf(q, to);
-    if (faces <= 0) { m = l = {}; return; }
+    if (faces <= 1e-6f) { m = l = {}; return; }
     // The height over the horizon, its mean where cut at 0: the spread taken as even between two heights, so that what lies wholly under the horizon brings nothing.
     const float h = dot(d, s.n), sg = std::sqrt(std::max(form(q.cov, s.n), 0.f)) * 1.7320508f + 1e-9f;
     const V half = (q.high - q.low) * .5f, middle = (q.high + q.low) * .5f - s.at;
@@ -820,7 +831,8 @@ extern "C" void lit(World* w, const Spot* s, int W, int H, const Set* set_, floa
 //  - The body's triangles are summed into cells of a grid that rests in the world, and those by halves of space up to one.
 //  - What the body hides of itself, and what stands closer to a cell than its own size, is found once a frame for each cell of a middle size, by direction; nothing of it is asked again from the picture.
 //  - A lit place sums the cells by closed form, and asks by rays only what other things let by. Which cells it asks is settled by numbers that belong to the pixel and the cell: they hold while the body moves, and a ray is given up or added only where a cell's part has changed.
-static const int kKept = 8;
+static int kKept = 8;
+extern "C" void kept(int n) { kKept = n; }
 static const int kWays = 8;  // directions of a map, a side
 struct Cell {
     Node of;
@@ -904,7 +916,7 @@ extern "C" int cells_make(World* w, int finest, int maps, int rays) {
             if (all <= 0 || rays <= 0) continue;
             // Rays from triangles picked by what they send this way, along ways spread over the map's square.
             float open = 0, back = 0, far = 0;
-            V got[64], behind[64], gotOf[64], behindOf[64];
+            V got[64] = {}, behind[64] = {}, gotOf[64] = {}, behindOf[64] = {};
             int ngot = 0, nbehind = 0;
             for (int r = 0; r < rays; ++r) {
                 const float g = r * .7548777f + radical(d), h = r * .5698403f + radical(hash(d));
@@ -1034,6 +1046,13 @@ static void sumCells(const Body& b, const Spot& s, const Lobe* lo, const Set& se
             const float most = q.w * facesOf(q, unit(d0)), has = grey(sends);
             if (has > most) sends = sends * (most / has);
         }
+        p.close = k.map < cs.own ? std::clamp(2 - 2 * len(d0) / std::max(set.close, 1e-6f), 0.f, 1.f) : 0;
+        if (k.mapped && p.close > 0) {  // the map as a part of what all of it would send, as for a cell below a map
+            const V full = q.light * facesOf(q, unit(d0));
+            by = std::clamp(grey(sends) / std::max(grey(full), 1e-20f), 0.f, 1.f);
+            const float has = std::max(grey(sends), 1e-20f);
+            sends = (sends * (grey(full) / has)) * (1 - p.close) + full * p.close;
+        }
         bringNode(q, s, lo, p.m, p.l, to, far, k.mapped ? &sends : nullptr);
         if (set.corners > 0 && k.leaf && ratio > set.corners) {
             V sum;
@@ -1042,7 +1061,7 @@ static void sumCells(const Body& b, const Spot& s, const Lobe* lo, const Set& se
             p.m = p.m * (1 - z) + sum * z;
         }
         // Close by, where a map of a whole cell says too little, the rays look at the body too.
-        p.close = k.leaf && !k.mapped ? std::clamp(2 - 2 * len(d0) / std::max(set.close, 1e-6f), 0.f, 1.f) : 0, p.out = by;
+        p.out = by;
         const float out = mix * (by + (1 - by) * p.close);
         p.m = p.m * out, p.l = p.l * out;
         p.c = grey(p.m) * white + grey(p.l);
@@ -1073,6 +1092,8 @@ static float bringsTo(const Cells& c, int i, V x, V n) {
     const float sends = k.mapped ? grey(letsOut(c, k.map, to * -1, far)) : k.of.w * facesOf(k.of, to);
     return sends * (std::max(dot(to, n), 0.f) + .3f * k.of.size / far) / d2;
 }
+static int set_weigh = 1;
+extern "C" void weigh(int n) { set_weigh = n; }
 static V placeIn(const Body& b, const Cells& c, int i, float u, V x, V n, bool close, V& tint) {
     auto below = [&](int i) { return c.cell[i].map < c.own; };
     if (below(i) && !close) i = c.mapOf[c.cell[i].map];
@@ -1086,14 +1107,19 @@ static V placeIn(const Body& b, const Cells& c, int i, float u, V x, V n, bool c
         octaOf(unit(x - c.cell[i].of.mid), p, q);
         const size_t at = size_t(c.cell[i].map) * kWays * kWays + std::min(int(q * kWays), kWays - 1) * kWays + std::min(int(p * kWays), kWays - 1);
         if (!c.npoints[at]) return c.cell[i].of.mid;
-        const size_t k = at * kKept + std::min(int(u * c.npoints[at]), int(c.npoints[at]) - 1);
-        tint = c.tints[k];
-        return c.points[k];
+        // Of the kept places, by what each brings: the nearer part of a cell brings more, and it is also the part that an edge before it hides first.
+        const int n8 = c.npoints[at];
+        float by[64], sum = 0;
+        for (int j = 0; j < n8; ++j) { const V d = c.points[at * kKept + j] - x; const float d2 = std::max(dot(d, d), 1e-8f); by[j] = set_weigh ? std::max(dot(d, n), 0.f) / (d2 * std::sqrt(d2)) : 1.f, sum += by[j]; }
+        int j = std::min(int(u * n8), n8 - 1);
+        if (sum > 0) { u *= sum; for (j = 0; j + 1 < n8 && u >= by[j]; ++j) u -= by[j]; }
+        tint = c.tints[at * kKept + j];
+        return c.points[at * kKept + j];
     }
     // On the finest cell's own faces that look this way.
     const Cell& k = c.cell[i];
     float all = 0;
-    auto part = [&](uint32_t t) { const Tri& q = b.tri[t]; const V d = q.a - x; return q.cell ? 1.f : grey(q.e) * std::max(-dot(q.n, d), 0.f) * q.area; };
+    auto part = [&](uint32_t t) { const Tri& q = b.tri[t]; const V d = q.a - x; const float d2 = std::max(dot(d, d), 1e-8f), far = std::sqrt(d2); return (q.cell ? far : grey(q.e) * std::max(-dot(q.n, d), 0.f) * q.area) * (set_weigh ? (std::max(dot(d, n), 0.f) + .1f * k.of.size) / (d2 * d2) : 1.f); };
     for (uint32_t t = k.first; t < k.first + k.count; ++t) all += part(t);
     if (all <= 0) return k.of.mid;
     u *= all;
@@ -1108,6 +1134,8 @@ struct Heard {  // by group of cells: what was asked, and of that what arrives; 
     float n = 0;
     bool open = false, stopped = false;
 };
+static std::vector<uint8_t> ownMask_;
+extern "C" void own_mask(uint8_t* o) { memcpy(o, ownMask_.data(), ownMask_.size()); }
 extern "C" void lit_cells(World* w, const Spot* s, int W, int H, const Set* set_, float* matte_, float* lobe_, float* share_, double* stats) {
     const Set set = *set_;
     const Body& b = w->body;
@@ -1146,7 +1174,7 @@ extern "C" void lit_cells(World* w, const Spot* s, int W, int H, const Set* set_
             const int g = group[a.cell];
             const float mc = grey(a.m) / std::max(grey(p.m), 1e-20f), lc = grey(a.l) / std::max(grey(p.l), 1e-20f);
             const V whole = set.colour ? (a.m + a.l) * (1 / std::max(grey(a.m + a.l), 1e-20f)) : V{1, 1, 1};
-            for (int r = 0; r < 64 && r + t < want; ++r) {
+            for (int r = 0; r < 4096 && r + t < want; ++r) {
                 if (r + t < had) continue;
                 const float u = std::fmod(second(share) + turned(id + 7) + r * .618034f, 1.f);
                 V tint = whole;
@@ -1154,8 +1182,9 @@ extern "C" void lit_cells(World* w, const Spot* s, int W, int H, const Set* set_
                 if (!set.colour) tint = {1, 1, 1};
                 const float far = len(to), rare = 1 / std::min(want, 1.f) / (want > 1 ? std::ceil(want - t) : 1.f), weight = mc * rare;
                 const V d = to * (1 / far), e = bent(d, q.g);
+                if (dot(d, q.n) <= 0) continue;  // under the place's horizon: the sum has left it out, so it says nothing of the rest
                 ++rays;
-                float hit = dot(d, q.n) <= 0 ? 1e30f : meets(w->rtc, from, e, 1e-4f, std::max(far - (a.close > 0 ? .0002f * far : cs.near), 2e-4f)), open = hit < 1e29f ? 0 : 1;
+                float hit = meets(w->rtc, from, e, 1e-4f, std::max(far - (a.close > 0 ? .0002f * far : cs.near), 2e-4f)), open = hit < 1e29f ? 0 : 1;
                 if (open > 0 && a.close > 0) {
                     ++rays;
                     const float self = meets(b.rtc, from, e, 0, far * .9998f - 1e-5f);
@@ -1206,6 +1235,75 @@ extern "C" void lit_cells(World* w, const Spot* s, int W, int H, const Set* set_
     }
     std::vector<V> edge(BW * BH);
     for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) edge[y / 4 * BW + x / 4] += heard[y * W + x].narrow;
+    // How far the share may be told by neighbours, as the rays themselves say: the mean of a window goes wrong by how much the share bends in it, and one-sided by how much it climbs. By blocks of 4 x 4 pixels, along rows and columns.
+    struct Block { V at, g; float asked = 0, seen = 0, n = 0; bool is = false; };
+    std::vector<Block> block(set.bend > 0 ? BW * BH : 0);
+    std::vector<float> bendX(BW * BH, 1e9f), bendY(BW * BH, 1e9f);
+    if (set.bend > 0) {
+        rows(BH, [&](int Y) {
+            for (int X = 0; X < BW; ++X) {
+                Block& o = block[Y * BW + X];
+                static const int from[16] = {5, 6, 9, 10, 1, 2, 4, 7, 8, 11, 13, 14, 0, 3, 12, 15};
+                float step = 0;
+                for (int k : from) {
+                    const int x = X * 4 + k % 4, y = Y * 4 + k / 4;
+                    if (x >= W || y >= H) continue;
+                    const int i = y * W + x;
+                    if (s[i].id < 0 || whole[i].c <= 0) continue;
+                    if (!o.is) { o.is = true, o.at = s[i].at, o.g = s[i].n; const int j = i + (x % 4 < 2 ? 1 : -1), l = i + (y % 4 < 2 ? W : -W); step = 1e-3f; for (int q : {j, l}) if (q >= 0 && q < N && s[q].id >= 0) { const V d = s[q].at - o.at; if (std::abs(dot(d, s[i].g)) < .35f * len(d) + 1e-5f) step = std::max(step, len(d) * 1.5f); } }
+                    if (std::abs(dot(s[i].at - o.at, o.g)) > step || dot(s[i].n, o.g) < .9f) continue;
+                    V a, q;
+                    for (int g = 0; g < kGroups; ++g) a += heard[i].asked[g], q += heard[i].seen[g];
+                    o.asked += grey(a), o.seen += grey(q), o.n += heard[i].n;
+                }
+            }
+        });
+        std::vector<float> rawX(BW * BH, 1e9f), rawY(BW * BH, 1e9f);
+        rows(BH, [&](int Y) {
+            for (int X = 0; X < BW; ++X) {
+                const Block& o = block[Y * BW + X];
+                if (!o.is) continue;
+                struct Band { float asked = 0, seen = 0, n = 0; };
+                auto band = [&](bool alongX, int lo, int hi, int across) {
+                    Band t;
+                    for (int a = lo; a <= hi; ++a) for (int c = -across; c <= across; ++c) {
+                        const int x = X + (alongX ? a : c), y = Y + (alongX ? c : a);
+                        if (x < 0 || y < 0 || x >= BW || y >= BH) continue;
+                        const Block& q = block[y * BW + x];
+                        if (!q.is || dot(q.g, o.g) < .9f || std::abs(dot(q.at - o.at, o.g)) > .12f * len(q.at - o.at) + 1e-3f) continue;
+                        t.asked += q.asked, t.seen += q.seen, t.n += q.n;
+                    }
+                    return t;
+                };
+                for (int k = 0; k < 2; ++k) {
+                    float wide = 24;
+                    static const int in[3] = {1, 0, 0}, lo[3] = {3, 2, 1}, hi[3] = {5, 3, 1}, across[3] = {3, 2, 1};
+                    static const float size[4] = {24, 12, 6, 2};
+                    for (int r = 0; r < 3; ++r) {
+                        const Band c = band(!k, -in[r], in[r], across[r]), a = band(!k, -hi[r], -lo[r], across[r]), b = band(!k, lo[r], hi[r], across[r]);
+                        if (c.asked <= 0) break;
+                        const float C = c.seen / c.asked, A = a.asked > 0 ? a.seen / a.asked : C, B = b.asked > 0 ? b.seen / b.asked : C, m = (a.seen + b.seen + c.seen) / (a.asked + b.asked + c.asked);
+                        const bool two = a.n >= .3f * b.n && b.n >= .3f * a.n;
+                        const float D = two ? std::abs(.5f * (A + B) - C) : (a.n > b.n ? std::abs(A - C) : std::abs(B - C));
+                        const float noise = std::sqrt(std::max(m * (1 - m), .003f) * (1 / std::max(a.n + b.n, 1.f) + 1 / std::max(c.n, 1.f)));
+                        const float most = set.bend * m + .002f + set.sure * noise;
+                        if (D <= most) break;
+                        const float t = std::max(std::sqrt(most / D), size[r + 1] / size[r]);
+                        wide = size[r] * t;
+                        if (t > size[r + 1] / size[r]) break;
+                    }
+                    (k ? rawY : rawX)[Y * BW + X] = wide;
+                }
+            }
+        });
+        rows(BH, [&](int Y) {
+            for (int X = 0; X < BW; ++X) for (int k = 0; k < 2; ++k) {
+                float sum = 0, by = 0;
+                for (int v = -1; v <= 1; ++v) for (int u = -1; u <= 1; ++u) { const int x = X + u, y = Y + v; if (x < 0 || y < 0 || x >= BW || y >= BH) continue; const float q = (k ? rawY : rawX)[y * BW + x]; if (q > 1e8f) continue; const float t = (2 - std::abs(u)) * (2 - std::abs(v)); sum += t / q, by += t; }
+                (k ? bendY : bendX)[Y * BW + X] = sum > 0 ? by / sum : 1e9f;
+            }
+        });
+    }
     struct Window { float x = 1, y = 1, tol = 0; };
     std::vector<Window> window(N);
     auto over = [&](int x, int y, auto&& take) {
@@ -1238,9 +1336,13 @@ extern "C" void lit_cells(World* w, const Spot* s, int W, int H, const Set* set_
             Window& win = window[i];
             win.tol = 1.5f * std::max(len(ax), len(ay)) + 1e-4f;
             win.x = std::clamp(set.reach * wx, 1.f, float(set.widest)), win.y = std::clamp(set.reach * wy, 1.f, float(set.widest));
+            const float bx = bendX[y / 4 * BW + x / 4], by = bendY[y / 4 * BW + x / 4];
+            win.x = std::max(std::min(win.x, bx), 1.f), win.y = std::max(std::min(win.y, by), 1.f);
+            const bool bends = std::min(bx, by) < set.dense;  // here its rays are asked more densely, and told by fewer
+            if (bends) win.x = std::max(std::min(win.x, bx * .5f), 1.f), win.y = std::max(std::min(win.y, by * .5f), 1.f);
             float n = 0;
             over(x, y, [&](int j, float k) { n += k * heard[j].n; });
-            if ((std::min(wx, wy) >= set.least && n >= set.few && whole[i].close < .15f) || set.own <= 0) continue;
+            if ((!bends && std::min(wx, wy) >= set.least && n >= set.few && whole[i].close < .15f) || set.own <= 0) continue;
             const Lobe lo = lobeOf(s[i]);
             sumCells(b, s[i], lobe_ ? &lo : nullptr, set, p);
             ask(i, longShare(x, y), p, float(set.own), 0, mine[i], true, r);
@@ -1248,7 +1350,30 @@ extern "C" void lit_cells(World* w, const Spot* s, int W, int H, const Set* set_
         }
         cast += r;
     });
-    for (int i = 0; i < N; ++i) if (mine[i].n > 0) heard[i] = mine[i];
+    ownMask_.assign(N, 0);
+    for (int i = 0; i < N; ++i) if (mine[i].n > 0) heard[i] = mine[i], ownMask_[i] = 1;
+    // Rows first, each pixel with its own width, then columns: what a card does.
+    struct Sum { V a, q, la, ls; };
+    std::vector<Sum> row(set.apart ? N : 0);
+    auto along = [&](int i, int x, int y, int dx, int dy, float width, auto&& take) {
+        const int R = int(std::ceil(width));
+        for (int u = -R; u <= R; ++u) {
+            const int X = x + u * dx, Y = y + u * dy;
+            if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
+            const int j = Y * W + X;
+            const float k = 1 - std::abs(u) / (width + 1);
+            if (k <= 0 || s[j].id < 0 || std::abs(dot(s[j].at - s[i].at, s[i].g)) > window[i].tol || dot(s[j].n, s[i].n) < .9f || whole[j].c <= 0) continue;
+            take(j, k);
+        }
+    };
+    if (set.apart) rows(H, [&](int y) {
+        for (int x = 0; x < W; ++x) {
+            const int i = y * W + x;
+            if (s[i].id < 0 || whole[i].c <= 0) continue;
+            Sum& o = row[i];
+            along(i, x, y, 1, 0, window[i].x, [&](int j, float k) { o.a += heard[j].asked[0] * k, o.q += heard[j].seen[0] * k, o.la += heard[j].lasked * k, o.ls += heard[j].lseen * k; });
+        }
+    });
     rows(H, [&](int y) {
         for (int x = 0; x < W; ++x) {
             const int i = y * W + x;
@@ -1256,7 +1381,11 @@ extern "C" void lit_cells(World* w, const Spot* s, int W, int H, const Set* set_
             V part, lpart;
             if (s[i].id >= 0 && u.c > 0) {
                 if (state[i]) part = lpart = state[i] == 1 ? V{1, 1, 1} : V{};
-                else {
+                else if (set.apart) {
+                    Sum o;
+                    along(i, x, y, 0, 1, window[i].y, [&](int j, float k) { o.a += row[j].a * k, o.q += row[j].q * k, o.la += row[j].la * k, o.ls += row[j].ls * k; });
+                    part = ::over(o.q, o.a), lpart = grey(o.la) > 0 ? ::over(o.ls, o.la) : part;
+                } else {
                     V asked[kGroups] = {}, seen[kGroups] = {}, a, q, sum, by, la, ls;
                     over(x, y, [&](int j, float k) { la += heard[j].lasked * k, ls += heard[j].lseen * k; for (int g = 0; g < kGroups; ++g) asked[g] += heard[j].asked[g] * k, seen[g] += heard[j].seen[g] * k; });
                     for (int g = 0; g < kGroups; ++g) a += asked[g], q += seen[g];
