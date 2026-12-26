@@ -57,7 +57,7 @@ HANGS = .3
 AT_ONCE = 5
 #: How ill a usual hold may fit a thing, and what it may cost with the force that it takes, so that nothing else is looked for; and of how many that is reckoned.
 USUAL, RECKONED = (1.5, 5.0), 10
-#: What it costs that a hand is where on a thing the one that is given it would have its own.
+#: What it costs that a hand is at a place of a thing that it is to stay off.
 LEAVES = 1.2
 #: From how well fingers lie on a thing on that they are no better there.
 ENOUGH = 3.5
@@ -157,7 +157,7 @@ class Task:
     reach: tuple | None = None  # where the shoulder is from the wrist that would have it `at` there, and how long the arm
     later: arms.Places | None = None  # where the hand has it as it takes it, if a pose doesn't say how it is turned there, and where it brings it
     what: tuple | None = None  # how much it is held for each of `usual.FOR`
-    leaves: np.ndarray | None = None  # the place of it that is left to who is given it
+    leaves: np.ndarray | None = None  # places of it, n x 3, that the hand stays off: what of it is put somewhere, and where who is given it would have it
     stays: bool = False  # nobody carries it: it bears the hand, wherever that has hold of it
     other: tuple | None = None  # another hand has it from the other side: a place and the way through that by which the two mirror each other
 
@@ -506,7 +506,7 @@ def _dear(task, one, hand, angles: dict, idle: bool = True) -> float:
                 cost += IN_CUP * float((deep[in_it] * (task.field.through(p, p + far_) & ~task.field.through(p, p - far_))).max())
     if task.beside is not None:
         _, wide, deep = cleared(task, one, hand, {f: np.asarray(a, float)[None] for f, a in angles.items()})
-        cost += float(sum(OPENED[f == "thumb"] * w[0] for f, w in wide.items()) + 12 * deep[0] / _long(hand))
+        cost += float(sum(OPENED[f == "thumb"] * (1.0 if idle else .3) * w[0] for f, w in wide.items()) + 12 * deep[0] / _long(hand))
     return cost
 
 
@@ -591,7 +591,8 @@ def _as_usual(task, hand, ways, free: float) -> tuple | None:
     def turned(rows, rough=False):
         more = arms.cost(task.later, long, rows.at, rows.L, not rough, arms.ROUND_TO[::3] if rough else arms.ROUND_TO)
         if task.leaves is not None:
-            more = more + LEAVES * np.maximum(1.0 - np.linalg.norm(rows.of_thing(np.array([[(1.0 * long, 0.0, .3 * long)]]))[:, 0] - task.leaves, axis=1) / long, 0.0)
+            fingers = rows.of_thing(np.array([[(1.3 * long, 0.0, .4 * long)]]))
+            more = more + LEAVES * np.maximum(1.0 - np.linalg.norm(fingers - task.leaves, axis=2).min(1) / long, 0.0)
         if at_ease:
             return more
         v = _vector(rows.L)

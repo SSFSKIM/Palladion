@@ -15,9 +15,11 @@ ROUND_TO = np.linspace(-1.5, 1.5, 13)
 #: What counts: a wrist that bends past what is easy (to the palm or the back, to a side), by the square; a lower arm rolled past that; an elbow that goes round from its usual side; an upper arm that is raised.
 BENT, ASIDE, ROLLED, ROUND, RAISED = 1.5, 3.5, 2.2, .22, .5
 #: How far each of these is easy, in radians.
-EASY_BENT, EASY_ASIDE, EASY_ROLLED = .55, .25, 1.05
+EASY_BENT, EASY_ASIDE, EASY_ROLLED = .25, .15, .9
 #: What a hand's length more than the arm is long costs, one that the arm is in a body, and that it hides a face altogether.
 OUT_OF_REACH, IN_WAY, HIDES = 6.0, 2.5, 1.2
+#: That an elbow goes round from where it was in the pose before; and that who holds a thing out has the hand on the other's side of it.
+FROM_THERE, ON_THEIR_SIDE = .15, .8
 #: How thick an arm is, of how long the upper one is.
 THICK = .16
 #: Spots of an arm: along the upper one from the shoulder, along the lower one from the elbow, and along the hand from the wrist, by hands' lengths.
@@ -38,28 +40,29 @@ class Places:
     which: np.ndarray  # n, which place it is: of several rows of one, the ways round that a thing may be there, one counts
     balls: np.ndarray  # n x BALLS x 4, what the arm keeps out of, and how large
     lines: np.ndarray  # n x LINES x 7, a face, the way from it to the camera, and how large the face is
+    toward: np.ndarray  # n x 3, the way to whom it is held out there, or nothing: the hand is on the other side of it
     side: float = 1.0  # a left arm's or a right one's, -1; 0 of a limb that has no such elbow
 
     @classmethod
     def of(cls, rows, side: float) -> "Places | None":
-        """From rows `(shoulder, out, up, (upper, lower), dear, which, balls, lines)`."""
+        """From rows `(shoulder, out, up, (upper, lower), dear, which, balls, lines, toward)`."""
         if not rows:
             return None
         many = lambda v, n, k: np.concatenate([np.reshape(v, (-1, k))[:n], np.zeros((max(n - len(v), 0), k))])  # noqa: E731
-        a, b, c, d, e, f, g, h = zip(*rows)
-        return cls(*(np.array(v, float) for v in (a, b, c, d, e, f)), np.array([many(v, BALLS, 4) for v in g]), np.array([many(v, LINES, 7) for v in h]), side)
+        a, b, c, d, e, f, g, h, i = zip(*rows)
+        return cls(*(np.array(v, float) for v in (a, b, c, d, e, f)), np.array([many(v, BALLS, 4) for v in g]), np.array([many(v, LINES, 7) for v in h]), np.array(i, float), side)
 
     def __len__(self):
         return len(self.which)
 
     def __getitem__(self, i) -> "Places":
-        return replace(self, **{k: getattr(self, k)[i] for k in ("shoulder", "out", "up", "long", "dear", "which", "balls", "lines")})
+        return replace(self, **{k: getattr(self, k)[i] for k in ("shoulder", "out", "up", "long", "dear", "which", "balls", "lines", "toward")})
 
     def turned(self, L) -> "Places":
         """The same for a hand that is another way round, `p @ L`."""
         balls, lines = self.balls.copy(), self.lines.copy()
         balls[..., :3], lines[..., :3], lines[..., 3:6] = balls[..., :3] @ L, lines[..., :3] @ L, lines[..., 3:6] @ L
-        return replace(self, shoulder=self.shoulder @ L, out=self.out @ L, up=self.up @ L, balls=balls, lines=lines)
+        return replace(self, shoulder=self.shoulder @ L, out=self.out @ L, up=self.up @ L, toward=self.toward @ L, balls=balls, lines=lines)
 
     def about(self, p) -> "Places":
         """The same from another place of the thing."""
@@ -69,15 +72,15 @@ class Places:
         return replace(self, shoulder=self.shoulder - p, balls=balls, lines=lines)
 
     def rounded(self, digits: int = 7) -> "Places":
-        return replace(self, **{k: np.round(getattr(self, k), digits) for k in ("shoulder", "out", "up", "long", "dear", "which", "balls", "lines")})
+        return replace(self, **{k: np.round(getattr(self, k), digits) for k in ("shoulder", "out", "up", "long", "dear", "which", "balls", "lines", "toward")})
 
     def bytes(self) -> bytes:
-        return b"".join(np.ascontiguousarray(getattr(self, k)).tobytes() for k in ("shoulder", "out", "up", "long", "dear", "which", "balls", "lines")) + str((self.balls.shape, self.side)).encode()
+        return b"".join(np.ascontiguousarray(getattr(self, k)).tobytes() for k in ("shoulder", "out", "up", "long", "dear", "which", "balls", "lines", "toward")) + str((self.balls.shape, self.side)).encode()
 
 
-def ease(places: Places, long: float, at, L, clear: bool = True, some=ROUND_TO) -> tuple:
+def ease(places: Places, long: float, at, L, clear: bool = True, some=ROUND_TO, was: float | None = None) -> tuple:
     """What each of some ways of having a thing (its place `at` in the hand, m x 3, and the turn `L`) costs an arm at each of `places`, and how far round the elbow then is: `(m x n, m x n)`. `clear`: whether
-    it is to keep out of what is in its way."""
+    it is to keep out of what is in its way. `was`: how far round it was just before."""
     m, n = len(at), len(places)
     turn = lambda v: np.einsum("nj,mjk->mnk", v, L)  # noqa: E731
     shoulder = turn(places.shoulder) + at[:, None]  # all from the wrist, in the hand's frame
@@ -131,8 +134,21 @@ def ease(places: Places, long: float, at, L, clear: bool = True, some=ROUND_TO) 
             off = np.linalg.norm(q - along[..., None] * w[:, :, None, None], axis=-1)
             hidden = np.clip((1.1 * r[:, None, None] + thick[:, None] - off) / np.maximum(r[:, None, None], 1e-9), 0.0, 1.0) * (along > .3 * r[:, None, None]) * (r[:, None, None] > 0)
             cost = cost + HIDES * hidden.max(-1)
+    if was is not None:
+        cost = cost + FROM_THERE * (by - was) ** 2
     best = cost.argmin(-1)
-    return np.take_along_axis(cost, best[..., None], -1)[..., 0] + OUT_OF_REACH * over / long + places.dear, by[best]
+    middle = np.array([long, 0.0, .3 * long]) - at  # the hand, from the thing
+    middle = middle / np.maximum(np.linalg.norm(middle, axis=1, keepdims=True), 1e-9)
+    over = OUT_OF_REACH * over / long + ON_THEIR_SIDE * np.maximum(np.einsum("mk,mnk->mn", middle, turn(places.toward)) + .2, 0.0) * (np.abs(places.toward).sum(1) > 0)
+    return np.take_along_axis(cost, best[..., None], -1)[..., 0] + over + places.dear, by[best]
+
+
+def thing_in_way(points, balls, long: float) -> float:
+    """What it costs that a thing itself, by some points of its skin, is in what an arm keeps out of."""
+    if not len(balls) or not len(points):
+        return 0.0
+    deep = .9 * balls[:, 3] - np.linalg.norm(points[:, None] - balls[None, :, :3], axis=-1)
+    return IN_WAY * float(np.maximum(deep, 0.0).max()) / long
 
 
 def cost(places: Places | None, long: float, at, L, clear: bool = True, some=ROUND_TO) -> np.ndarray:

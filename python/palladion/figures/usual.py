@@ -75,6 +75,8 @@ class Kind:
                 thick.append(np.full(len(s[0]), hand.flesh[f][1]))
                 self.spans.append((n, n + len(s[0]), self.meets[f][k]))
         self.own = np.concatenate(spots)
+        #: How much each spot counts that is in what lies beside the thing, a table: a finger straightens on that, and closes under the thing as it leaves it (`grasp.cleared`).
+        self.gives = np.concatenate([*(np.full(len(x), .5 if f == "thumb" else .12) for f, x in zip([f for f, a in self.angles.items() for k in range(len(a) - (f == "thumb" and hand.swings))], spots)), np.ones(len(hand.inside))])
         self.spots, self.thick = np.concatenate([self.own, hand.inside]), np.concatenate([*thick, np.zeros(len(hand.inside))])
 
 
@@ -274,7 +276,7 @@ def _in_way(task, rows, kind, hand) -> np.ndarray:
     long, arm = grasp._long(hand), task.arm(rows.L)
     out = sum(grasp._deep(f, rows, arm, grasp.THICK * long) for f in (task.field, task.beside)) + np.zeros(len(rows))
     if task.beside is not None:
-        out = out + np.maximum(.6 * kind.thick - rows.far(task.beside, np.broadcast_to(kind.spots, (len(rows), *kind.spots.shape))), 0.0).sum(1)
+        out = out + (kind.gives * np.maximum(.6 * kind.thick - rows.far(task.beside, np.broadcast_to(kind.spots, (len(rows), *kind.spots.shape))), 0.0)).sum(1)
     return 2.5 * out / long
 
 
@@ -290,8 +292,8 @@ def _nearer(task, rows, kind, hand) -> "grasp.Rows":
     G = np.concatenate([np.take_along_axis(g, which[..., None], 1), 1.5 * g * (deep > 0)[..., None]], 1)
     Q = np.concatenate([np.take_along_axis(P, which[..., None], 1), P], 1)
     if task.beside is not None:
-        e = np.maximum(.6 * kind.thick - rows.far(task.beside, P), 0.0) / long
-        r, G, Q = np.concatenate([r, -1.5 * e], 1), np.concatenate([G, 1.5 * rows.out(task.beside, P, .02 * long) * (e > 0)[..., None]], 1), np.concatenate([Q, P], 1)
+        e = 1.5 * kind.gives * np.maximum(.6 * kind.thick - rows.far(task.beside, P), 0.0) / long
+        r, G, Q = np.concatenate([r, -e], 1), np.concatenate([G, 1.5 * kind.gives[:, None] * rows.out(task.beside, P, .02 * long) * (e > 0)[..., None]], 1), np.concatenate([Q, P], 1)
     J = np.concatenate([-G, -np.cross((Q - kind.at) / long, G)], 2)
     x = np.linalg.solve(np.einsum("nmi,nmj->nij", J, J) + np.diag([.06, .06, .06, .25, .25, .25]), -np.einsum("nmi,nm->ni", J, r)[..., None])[..., 0]
     move, turn = np.clip(x[:, :3], -.12, .12) * long, x[:, 3:]
