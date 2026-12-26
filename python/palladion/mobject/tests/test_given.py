@@ -61,7 +61,7 @@ def test_what_is_worked_out_in_steps_is_so_for_its_value(pld_ir):
     s.play(P.Transform(ring, wide, run_time=1, rate_func=P.linear))
     own, one = seen(pld_ir, s)
     given = json.loads(subprocess.run([pld_ir.exe, "dump", str(own.package)], capture_output=True, text=True, check=True).stdout)["baked"]
-    assert len(given["given"]) == 1 and given["given"][0]["morphs"] and given["given"][0]["morphs"] != given["morphs"]
+    assert len(given["given"]) == 1 and given["given"][0]["outlines"] and given["given"][0]["outlines"] != given["outlines"]
 
 
 def refused(pld_ir, scene, why):
