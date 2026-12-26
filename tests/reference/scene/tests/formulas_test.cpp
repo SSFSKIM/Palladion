@@ -5,7 +5,7 @@
 #include <optional>
 #include <random>
 
-#include "made_grids.h"
+#include "formulas.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/fields.h"
 
@@ -76,7 +76,7 @@ struct Grid1or2 {
   }
 };
 
-TEST(ExactMadeGrids, TheMeanOverAWidthIsThatOfWhatLiesBetweenThePlaces) {
+TEST(ExactFormulas, TheMeanOverAWidthIsThatOfWhatLiesBetweenThePlaces) {
   std::mt19937 random(11);
   const auto any = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(random); };
   const std::array pasts{S::Spread::Pad, S::Spread::Reflect, S::Spread::Repeat};
@@ -121,7 +121,7 @@ TEST(ExactMadeGrids, TheMeanOverAWidthIsThatOfWhatLiesBetweenThePlaces) {
 }
 
 // Over nearly nothing it is the number itself, also a million turns away.
-TEST(ExactMadeGrids, OverNearlyNothingItIsTheNumberThere) {
+TEST(ExactFormulas, OverNearlyNothingItIsTheNumberThere) {
   std::mt19937 random(3);
   const Grid1or2 g({{8, S::Spread::Repeat, 0, .5}, {6, S::Spread::Repeat, 0, .5}}, 1, S::ColumnKind::Number, random);
   eval::Builder b;

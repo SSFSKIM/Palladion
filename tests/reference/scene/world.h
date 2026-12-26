@@ -28,11 +28,14 @@ class Formula {
   struct At {
     Vec point, normal;  // the normal towards the front, unit
     double value = 0;   // the number its colour is read by, where it has one
+    Vec lit{};          // the normal that it is lit by, on the same side, where that is another
+    const Vec& lit_by() const { return dot(lit, lit) > 0 ? lit : normal; }
   };
   virtual ~Formula() = default;
   virtual At at(double u, double v) const = 0;
   /// The point and its two derivatives.
   virtual std::array<Vec, 3> moves(double u, double v) const = 0;
+  virtual Vec point(double u, double v) const { return moves(u, v)[0]; }
   /// Whether the surface has the place (u, v).
   virtual bool has(double, double) const { return true; }
 };

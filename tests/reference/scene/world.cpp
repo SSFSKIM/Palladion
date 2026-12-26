@@ -2611,7 +2611,7 @@ Stage::On Stage::on(const Body& body, const Meeting& hit) const {
     const auto along = [&](std::size_t k) { return a[k] * (1 - hit.b - hit.c) + b[k] * hit.b + c[k] * hit.c; };
     o.place = {along(0), along(1)};
     const Formula::At at = shape.formula->at(o.place[0], o.place[1]);
-    if (finite(at.point) && finite(at.normal)) o.own = at.point, n = g = at.normal, o.value = at.value;
+    if (finite(at.point) && finite(at.normal)) o.own = at.point, g = at.normal, n = at.lit_by(), o.value = at.value;
   } else {
     if (!shape.normals.empty())
       if (const Vec m = mixed(shape.normals); dot(m, m) > 0) n = m;
@@ -2696,7 +2696,7 @@ Told Stage::told(const Body& body, const Meeting& hit, const On& o, const Vec& v
       return (change - one * dot(one, change)) / length(w) * side;
     }
     const Formula::At there = shape.formula->at(o.place[0] + d[0], o.place[1] + d[1]);
-    return finite(there.normal) ? (unit(body.place.normal(there.normal)) - o.n) * side : Vec{};
+    return finite(there.normal) ? (unit(body.place.normal(there.lit_by())) - o.n) * side : Vec{};
   };
   t.normal_x = turned(dx), t.normal_y = turned(dy);
   for (std::size_t set = 0; set < 2; ++set) {

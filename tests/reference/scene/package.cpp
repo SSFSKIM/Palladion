@@ -1,5 +1,5 @@
 #include "package.h"
-#include "made_grids.h"
+#include "formulas.h"
 #include "moving.h"
 
 #include <atomic>
@@ -45,24 +45,30 @@ std::string name_of(const schema::Node& n, std::size_t index) {
 /// A ParametricSurface as its expressions give it, in binary64 (Param 0 = u, Param 1 = v).
 class Expression : public Formula {
  public:
-  Expression(eval::Program program, double time, const std::vector<double>& reads, std::array<double, 4> domain, int value)
-      : program_(std::move(program)), time_(time), reads_(reads), domain_(domain), value_(value) {}
+  /// `lit`: of the same three first, with the slopes that it is lit by, where those are others.
+  Expression(eval::Program program, std::optional<eval::Program> lit, double time, const std::vector<double>& reads, std::array<double, 4> domain, int value)
+      : program_(std::move(program)), lit_(std::move(lit)), time_(time), reads_(reads), domain_(domain), value_(value) {}
 
   std::array<Vec, 3> moves(double u, double v) const override {
-    const auto d = duals(u, v);
+    const auto d = duals(program_, u, v);
     return {d[0], d[1], d[2]};
   }
+  Vec point(double u, double v) const override {
+    const std::array<double, 2> params{u, v};
+    std::array<double, 4> out{};
+    program_.evaluate({.time = time_, .params = params, .reads = reads_}, std::span<double>(out.data(), program_.output_count()));
+    return {out[0], out[1], out[2]};
+  }
   At at(double u, double v) const override {
-    const auto d = duals(u, v);
-    Vec n = cross(d[1], d[2]);
-    // A pole, where one of the two directions has no length: its limit from inside the domain.
-    for (double step = 1e-7; step < 1e-2 && !(dot(n, n) > 1e-24 * std::pow(dot(d[1], d[1]) + dot(d[2], d[2]), 2)); step *= 10) {
-      const auto in = duals(u + (0.5 * (domain_[0] + domain_[1]) - u) * step, v + (0.5 * (domain_[2] + domain_[3]) - v) * step);
-      n = cross(in[1], in[2]);
-      n = n / std::max(length(n), 1e-300);
-    }
+    const auto d = duals(program_, u, v);
     // Its front is where S_u × S_v points.
-    return {d[0], n / length(n), value_ < 0 ? 0 : value_ < 3 ? d[0][value_] : d[3].x};
+    const Vec n = up(program_, d, u, v);
+    At out{d[0], n, value_ < 0 ? 0 : value_ < 3 ? d[0][value_] : d[3].x};
+    if (lit_) {
+      const Vec m = up(*lit_, duals(*lit_, u, v), u, v);
+      if (finite(m)) out.lit = dot(m, n) < 0 ? -m : m;
+    }
+    return out;
   }
   bool has(double u, double v) const override {
     const auto in = [](double x, double a, double b) { return x >= std::min(a, b) && x <= std::max(a, b); };
@@ -70,13 +76,24 @@ class Expression : public Formula {
   }
 
  private:
-  std::array<Vec, 4> duals(double u, double v) const {
+  Vec up(const eval::Program& program, const std::array<Vec, 4>& d, double u, double v) const {
+    Vec n = cross(d[1], d[2]);
+    // A pole, where one of the two directions has no length: its limit from inside the domain.
+    for (double step = 1e-7; step < 1e-2 && !(dot(n, n) > 1e-24 * std::pow(dot(d[1], d[1]) + dot(d[2], d[2]), 2)); step *= 10) {
+      const auto in = duals(program, u + (0.5 * (domain_[0] + domain_[1]) - u) * step, v + (0.5 * (domain_[2] + domain_[3]) - v) * step);
+      n = cross(in[1], in[2]);
+      n = n / std::max(length(n), 1e-300);
+    }
+    return n / length(n);
+  }
+  std::array<Vec, 4> duals(const eval::Program& program, double u, double v) const {
     const std::array<double, 2> params{u, v};
     std::array<eval::Dual, 4> out;
-    program_.evaluate({.time = time_, .params = params, .reads = reads_}, std::span<eval::Dual>(out.data(), program_.output_count()));
+    program.evaluate({.time = time_, .params = params, .reads = reads_}, std::span<eval::Dual>(out.data(), program.output_count()));
     return {Vec{out[0].v, out[1].v, out[2].v}, Vec{out[0].d[0], out[1].d[0], out[2].d[0]}, Vec{out[0].d[1], out[1].d[1], out[2].d[1]}, Vec{out[3].v, 0, 0}};
   }
   eval::Program program_;
+  std::optional<eval::Program> lit_;
   double time_;
   std::vector<double> reads_;
   std::array<double, 4> domain_;
@@ -116,26 +133,53 @@ std::vector<double> finer(const std::vector<double>& at, std::size_t parts, F&& 
 /// How far, in pixels, the straight sides and the middles of a formula's cells lie from it.
 struct Departure {
   std::vector<double> u, v;  // the most of those between two lines of u, and of v, by the direction that is to be cut finer
+  std::vector<std::array<float, 2>> cells;  // the same of each, row by row
   double most() const { return std::max(*std::max_element(u.begin(), u.end()), *std::max_element(v.begin(), v.end())); }
 };
-/// A cell in which it ends (a point is not finite, another is) lies as far off as it is large.
+/// A cell in which it ends (a point is not finite, another is) lies as far off as it is large. `before`: what the coarser cells came
+/// to, of which those that are left as they were are not looked at again.
 Departure departure(const schema::ParametricSurface& s, const Formula& formula, const Place& place, const Camera& camera,
-                                const Choices& choices, const Cells& cells) {
+                                const Choices& choices, const Cells& cells, const std::pair<const Cells*, const Departure*>& before = {}) {
   const double u0 = s.u_min(), du = s.u_max() - s.u_min(), v0 = s.v_min(), dv = s.v_max() - s.v_min();
-  const auto point = [&](double i, double j) { return place.point(formula.moves(u0 + du * i, v0 + dv * j)[0]); };
+  const auto point = [&](double i, double j) { return place.point(formula.point(u0 + du * i, v0 + dv * j)); };
   const std::size_t nu = cells.u.size() - 1, nv = cells.v.size() - 1;
-  const auto pixels = [&](const Vec& p) {  // of a metre at p
-    const double depth = std::max(camera.near, dot(camera.place.at - p, camera.place.z));
-    return choices.height / (camera.height * (camera.perspective ? depth : 1));
+  // Of a metre at p. What no picture shows but by its shadow or in a mirror counts by how far off it is: right behind the eye a pixel
+  // has no size.
+  const double tall = camera.height * (.6 + std::fabs(camera.shift[1])), wide = camera.height * (.6 * choices.width / choices.height + std::fabs(camera.shift[0]));
+  const auto pixels = [&](const Vec& p) {
+    if (!camera.perspective) return choices.height / camera.height;
+    const Vec to = p - camera.place.at;
+    const double depth = -dot(to, camera.place.z);
+    const bool seen = depth > 0 && std::fabs(dot(to, camera.place.x)) <= wide * depth && std::fabs(dot(to, camera.place.y)) <= tall * depth;
+    return choices.height / (camera.height * std::max({camera.near, seen ? depth : length(to), 1e-9}));
   };
-  std::vector<std::vector<double>> by_u(nv);  // of each row, by column
-  Departure out{.v = std::vector<double>(nv, 0)};
+  // Which of the coarser cells each is, where it is one.
+  const auto same = [](const std::vector<double>& now, const std::vector<double>* old) {
+    std::vector<std::size_t> out(now.size() - 1, SIZE_MAX);
+    for (std::size_t i = 0, k = 0; old && i + 1 < now.size(); ++i) {
+      while (k + 2 < old->size() && (*old)[k + 1] <= now[i]) ++k;
+      if ((*old)[k] == now[i] && (*old)[k + 1] == now[i + 1]) out[i] = k;
+    }
+    return out;
+  };
+  const std::vector<std::size_t> of_u = same(cells.u, before.first ? &before.first->u : nullptr), of_v = same(cells.v, before.first ? &before.first->v : nullptr);
+  Departure out{.u = std::vector<double>(nu, 0), .v = std::vector<double>(nv, 0), .cells = std::vector<std::array<float, 2>>(nu * nv)};
   each(nv, choices.threads, [&](std::size_t j) {
-    std::vector<double>& off = by_u[j];
-    off.assign(nu, 0);
+    std::array<std::vector<std::optional<Vec>>, 2> corners;  // of this row's two lines
+    for (auto& line : corners) line.resize(nu + 1);
+    const auto corner = [&](std::size_t i, std::size_t up) -> const Vec& {
+      std::optional<Vec>& p = corners[up][i];
+      if (!p) p = point(cells.u[i], cells.v[j + up]);
+      return *p;
+    };
     for (std::size_t i = 0; i < nu; ++i) {
+      std::array<float, 2>& off = out.cells[j * nu + i];
+      if (of_u[i] != SIZE_MAX && of_v[j] != SIZE_MAX) {
+        off = before.second->cells[of_v[j] * (before.first->u.size() - 1) + of_u[i]];
+        continue;
+      }
       const double x = cells.u[i], y = cells.v[j], x1 = cells.u[i + 1], y1 = cells.v[j + 1];
-      const Vec a = point(x, y), b = point(x1, y), c = point(x1, y1), d = point(x, y1);
+      const Vec a = corner(i, 0), b = corner(i + 1, 0), c = corner(i + 1, 1), d = corner(i, 1);
       const int there = finite(a) + finite(b) + finite(c) + finite(d);
       if (there < 4) {
         Vec some;
@@ -150,7 +194,7 @@ Departure departure(const schema::ParametricSurface& s, const Formula& formula, 
           for (const double way : {length(place.direction(moves[1])) * std::fabs(du) * (x1 - x), length(place.direction(moves[2])) * std::fabs(dv) * (y1 - y)})
             if (std::isfinite(way)) size = std::max(size, way);
         }
-        if (there && std::isfinite(size)) off[i] = std::max(off[i], size * pixels(some)), out.v[j] = std::max(out.v[j], size * pixels(some));
+        if (there && std::isfinite(size)) off[0] = off[1] = float(size * pixels(some));
         continue;
       }
       // Not at the middle alone, about which a bend may be even on both sides.
@@ -163,12 +207,11 @@ Departure departure(const schema::ParametricSurface& s, const Formula& formula, 
         return most;
       };
       const double middle = departs(a, c, x, y, x1, y1), along_u = departs(a, b, x, y, x1, y), along_v = departs(a, d, x, y, x, y1);
-      off[i] = std::max({off[i], along_u, along_u >= along_v ? middle : 0}), out.v[j] = std::max({out.v[j], along_v, along_v >= along_u ? middle : 0});
+      off = {float(std::max(along_u, along_u >= along_v ? middle : 0.)), float(std::max(along_v, along_v >= along_u ? middle : 0.))};
     }
   });
-  out.u.assign(nu, 0);
-  for (const std::vector<double>& row : by_u)
-    for (std::size_t i = 0; i < nu; ++i) out.u[i] = std::max(out.u[i], row[i]);
+  for (std::size_t j = 0; j < nv; ++j)
+    for (std::size_t i = 0; i < nu; ++i) out.u[i] = std::max(out.u[i], double(out.cells[j * nu + i][0])), out.v[j] = std::max(out.v[j], double(out.cells[j * nu + i][1]));
   return out;
 }
 
@@ -182,8 +225,10 @@ double take_formula(const schema::ParametricSurface& s, const Place& place, cons
   cells = {even((std::max(2u, s.u_samples()) - 1) * times), even((std::max(2u, s.v_samples()) - 1) * times)};
   double worst = 0;
   int rounds = 0;
+  Cells coarser;
+  Departure of_those;
   for (bool last = choices.grid;;) {
-    const Departure off = departure(s, *body.formula, place, camera, choices, cells);
+    Departure off = departure(s, *body.formula, place, camera, choices, cells, coarser.u.empty() ? std::pair<const Cells*, const Departure*>{} : std::pair<const Cells*, const Departure*>{&coarser, &of_those});
     worst = off.most();
     if (last) break;
     // Only where it is needed: a formula that ends round, as a square root does, asks for ever more there and nowhere else.
@@ -191,10 +236,10 @@ double take_formula(const schema::ParametricSurface& s, const Place& place, cons
     if (worst <= kDeparture || next.u.size() * next.v.size() > kMost || ++rounds == 40) {
       if (choices.finer == 1) break;
       const auto all = [](std::size_t) { return true; };
-      cells = {finer(cells.u, std::size_t(choices.finer), all), finer(cells.v, std::size_t(choices.finer), all)}, last = true;
+      cells = {finer(cells.u, std::size_t(choices.finer), all), finer(cells.v, std::size_t(choices.finer), all)}, last = true, coarser = {};
       continue;
     }
-    cells = std::move(next);
+    coarser = std::exchange(cells, std::move(next)), of_those = std::move(off);
   }
   const std::size_t nu = cells.u.size() - 1, nv = cells.v.size() - 1;
   const double u0 = s.u_min(), du = s.u_max() - s.u_min(), v0 = s.v_min(), dv = s.v_max() - s.v_min();
@@ -208,7 +253,7 @@ double take_formula(const schema::ParametricSurface& s, const Place& place, cons
       body.places[k] = {u, v};
       const Formula::At at = body.formula->at(u, v);
       body.points[k] = at.point;
-      if (choices.grid) body.normals[k] = finite(at.normal) ? at.normal : Vec{}, body.values[k] = at.value;
+      if (choices.grid) body.normals[k] = finite(at.normal) ? at.lit_by() : Vec{}, body.values[k] = at.value;
     }
   });
   const bool turned = [&] {  // corners run counter-clockwise from the front, which is S_u × S_v's side
@@ -1848,7 +1893,12 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     auto program = eval::Program::compile(*graph, outputs, 2, error, facts);
     if (!program) throw std::runtime_error(world.bodies[at].name + ": " + error);
     auto shape = std::make_shared<Shape>();
-    shape->formula = std::make_shared<Expression>(std::move(*program), eval::FrameGrid::seconds(flicks), now.reads,
+    std::optional<eval::Program> lit;
+    if (const Smoothed smooth(*graph, facts, std::span(outputs).first(3)); !smooth.outputs.empty()) {
+      lit = eval::Program::compile(smooth.graph, smooth.outputs, 2, error, smooth.facts);
+      if (!lit) throw std::runtime_error(world.bodies[at].name + ": " + error);
+    }
+    shape->formula = std::make_shared<Expression>(std::move(*program), std::move(lit), eval::FrameGrid::seconds(flicks), now.reads,
                                                   std::array{p.u_min(), p.u_max(), p.v_min(), p.v_max()}, by ? int(by->value()) : -1);
     const auto formula = shape->formula;
     Cells cells;

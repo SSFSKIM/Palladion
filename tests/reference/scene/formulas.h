@@ -1,6 +1,8 @@
-// Formulas over numbers on a grid that a shader makes. The evaluator bounds such numbers and knows none of them. Here they are made
+// What a surface's formula reads besides its own places.
+// Numbers on a grid that a shader makes: the evaluator bounds such numbers and knows none of them. Here they are made
 // for one instant, and a formula's graph then reads them as numbers that were given; where it asks the mean over a width about a
 // place, that is the exact one of what lies between the grid's places, by running sums.
+// Samples along the surface, a table's or a grid's: they stand for a smooth thing, and the surface is lit by another slope of them.
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -30,5 +32,19 @@ struct GridsMade {
 /// field entries from `next` on are free. A mean over less than a 1000th of a step is one over that. The mean of a colour with an
 /// alpha is by it.
 std::uint32_t put_mean(eval::Graph& graph, std::uint32_t& next, const eval::FieldReading& reading, std::span<const std::uint32_t> place, std::uint32_t width);
+
+/// The graph whose slopes give the normal that a surface is lit by (the light page, "A formula that reads samples along the surface"):
+/// the same values, but where one that depends on the surface's place reads a table without corners, or a column on a grid that is mixed
+/// between its places, its slope is mixed between the samples' own. A sample's own slope along an axis is the difference of its two
+/// neighbours by the reading's rule for its ends over how far apart they are; past an end that is held it is 0. Between two samples of
+/// time the slopes are mixed as the values are, along a rate too; what a flow carries has those of the place that it comes from, by the
+/// chain rule through its way, the flow's own slopes mixed as any reading's.
+struct Smoothed {
+  eval::Graph graph;
+  std::vector<eval::NodeFacts> facts;
+  std::vector<std::uint32_t> outputs;  // in it; none where nothing is read so
+
+  Smoothed(const eval::Graph& from, std::span<const eval::NodeFacts> facts, std::span<const std::uint32_t> outputs);
+};
 
 }  // namespace palladion::reference::scene
