@@ -15,7 +15,8 @@ struct EdgeFrame {
     float perspective;  // its
     uint shades;        // whether a surface that no sample sees may be shaded as shade.slang does
     float exposure;     // the finish's, by which the look sees the light (graph::look_param)
-    uint pad[2];
+    float peak;         // the brightest that the display shows, in multiples of white
+    uint pad;
 };
 // Where the triangles on the other sides of a triangle's three are.
 struct EdgeRing {
@@ -87,6 +88,7 @@ struct EdgePlane {
 uint* partsOf(EdgeParts* p) { return (uint*)(p + 1); }
 EdgeShare* sharesOf(EdgeParts* p, uint room) { return (EdgeShare*)(partsOf(p) + (room + 3u) / 4u * 4u); }
 static const uint kPlaneOpen = 2u;    // the one across its side c is not named; twice this: a; four times: b
+static const uint kPlaneLast = 16u;   // there is none across its side c, where the mesh ends; and twice and four times this
 static const uint kPlaneLeaves = 1u;  // an image cuts holes into it, or it is a card's: a pixel with it stays as it is
 
 // The four words of each sample of a pixel that has no record of them: O.r O.g, O.b W, S.r S.g, S.b C (place_picture.slang).

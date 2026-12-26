@@ -7,7 +7,6 @@
 // each of the pixel's four 3D samples keeps means of its own over the steps of a run, and the view runs on those.
 #include "../common/palladion/light_colour.slang"
 #include "alike.slang"
-
 // One place's sums over the instants of a run, or an instant's own values.
 struct Parts {
     float4 ow;  // O: what shows there without the view, the background and in-world content; and W: how much the scene covers

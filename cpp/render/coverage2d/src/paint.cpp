@@ -970,6 +970,16 @@ std::array<uint64_t, PLACE_ADDRESSES> PaintTable::addresses(size_t place, uint64
   return out;
 }
 
+void PaintTable::reside(const ResidentPlaces& resident) {
+  own_words = 0;
+  for (Source& s : sources) {
+    const auto at = resident.find(s.of->name);
+    s.resident = at == resident.end() ? std::nullopt : std::optional(at->second);
+    s.own = own_words;
+    if (!s.resident) own_words += (s.of->words + 3) / 4 * 4;
+  }
+}
+
 // A row's PAINT_MORE.
 static uint32_t more_of(uint32_t kind, uint32_t gradient, uint32_t net, const PaintTable& t) {
   if (kind == PAINT_FIELD) return t.pictures[gradient];
@@ -1037,13 +1047,10 @@ PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPla
       const auto [it, fresh] = known.try_emplace(of->name, uint32_t(t.sources.size() + 1));
       to = it->second;
       if (!fresh) continue;
-      PaintTable::Source s{of, std::nullopt, t.own_words};
-      if (resident)
-        if (const auto at = resident->find(of->name); at != resident->end()) s.resident = at->second;
-      if (!s.resident) t.own_words += (of->words + 3) / 4 * 4;
-      t.sources.push_back(std::move(s));
+      t.sources.push_back({of, std::nullopt, 0});
     }
   }
+  t.reside(resident ? *resident : ResidentPlaces{});
   for (const PlacedForm& f : paints.forms) {
     std::vector<uint32_t> words = f.words;
     if (f.net) words[FORM_NET] = t.nets[f.net - 1];

@@ -42,6 +42,9 @@ table RenderSettings {
   // The video's output (palladion/ir/output_transform.h: "sRGB", "Rec.709", "Display P3", "PQ"); empty is sRGB. The others
   // are for the chunk jobs' hardware sink alone, in samples of 10 bits, by the frame loop; every other job refuses them.
   output_transform: string;
+  // Where the edges of things that move in 3D are developed place by place (preset.fbs, MovingPlaces: "resting", "full",
+  // "none"); empty is the preset's.
+  moving_places: string;
 }
 
 // A package by its file. `hash` as BuildReply.package_hash reports it.

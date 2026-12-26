@@ -46,6 +46,23 @@ constexpr bool shows_on_pq(std::string_view view_transform) {
 // That form's name in the frame pipeline's table is the transform's with this after it.
 constexpr std::string_view kOnPq = " on PQ";
 
+// Where the edges of what moves in 3D are developed place by place, as a command names it (preset.fbs).
+struct MovingPlacesName {
+  schema::MovingPlaces id;
+  std::string_view name;
+};
+inline constexpr std::array kMovingPlaces = {
+    MovingPlacesName{schema::MovingPlaces::resting, "resting"},
+    MovingPlacesName{schema::MovingPlaces::full, "full"},
+    MovingPlacesName{schema::MovingPlaces::none, "none"},
+};
+constexpr std::string_view kMovingPlacesNames = "resting, full, none";
+constexpr const MovingPlacesName* moving_places_of(std::string_view name) {
+  for (const MovingPlacesName& m : kMovingPlaces)
+    if (m.name == name) return &m;
+  return nullptr;
+}
+
 // "film, vivid, soft", for a message that refuses another name.
 constexpr std::string_view kLookNames = "film, vivid, soft";
 

@@ -9,20 +9,24 @@
 //                  memory of the host keep the wide groups, whose neighbouring words it takes together.
 //   csSquareBlocks, csSquareBlocks10  the linear planes over a stored view, in the same squares.
 // csFusedRgba32 and csFusedBlocks32 are the first two for Vulkan, in groups 32 threads wide (kFusedWideGroup).
+import palladion.gpu.push;
 struct FusedBytesPush {
     uint* bytes;      // the product
     float* tables;
-    uint4* samples;
-    uint4* overlay;
+#ifndef FUSED_SHADED  // which finds its scene through it
+    [MayBeNull]
+#endif
+    uint4* samples;  // HAS_VIEW
+    [MayBeNull] uint4* overlay;  // HAS_OVERLAY
     float4 yRow;
     float4 cbRow;
     float2 crRest;
-    uint4* overlayTiles;
+    [MayBeNull] uint4* overlayTiles;  // of a tiled one
     uint extent;
     uint chunk;
     uint flags;       // compose_step.slang's; above them, the words from one luma row to the next (csFusedBlocks)
     uint records;
-    uint2* cells;     // a linear plane's (row_cells.slang), or null
+    [MayBeNull] uint2* cells;  // a linear plane's (row_cells.slang), or null
     DescriptorHandle<Backdrop> ow;
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<uint>> edge;
@@ -87,14 +91,14 @@ void fusedBlocks10<P : IPicture, S : IVideo>(P picture, S video, uint2 t, uint2 
         float3 linear;
         if (flatAbout(uint2(t.x * 4u, pair * 2u), video.topLeft(), linear)) b = flat42(video.encoded(linear));
         else b = block42(picture, source(), video.topLeft(), t.x * 4u, pair * 2u);
-        kept = keep42<64>(rows, b, place, g.bytes, stride(), pair, t.x);
+        kept = keep42<64>(rows, b, video.topLeft(), place, g.bytes, stride(), pair, t.x);
     }
     GroupMemoryBarrierWithGroupSync();
     uint2 part = uint2(0u);
     if (mine) {
         const int2 first = int2(uint2(t.x * 2u, pair) - place * uint2(2u, 1u)), whole = int2(even() / 2u);
         uint2 words[3];
-        write42<64>(kept, place, first, whole, g.bytes, stride(), even().y * stride(), pair, t.x, words);
+        write42<64>(kept, video.topLeft(), place, first, whole, g.bytes, stride(), even().y * stride(), pair, t.x, words);
         part = cellPart10(uint2(t.x, pair), words);
     }
     const uint across = (even().x + 127u) / 128u, row = low(g.chunk) / 2u + 4u * group.y;
@@ -149,12 +153,12 @@ void shadedBlocks10(ShadedPicture picture, uint2 group, uint lane) {
     const bool mine = blockOf(group, lane, t);
     const uint pair = low(g.chunk) + t.y;
     Kept42 kept;
-    if (mine) kept = keep42<8>(rows, block42(picture, source(), false, t.x * 4u, pair * 2u), place, g.bytes, stride(), pair, t.x);
+    if (mine) kept = keep42<8>(rows, block42(picture, source(), false, t.x * 4u, pair * 2u), false, place, g.bytes, stride(), pair, t.x);
     GroupMemoryBarrierWithGroupSync();
     if (mine) {
         const int2 first = int2(uint2(t.x * 2u, pair) - place * uint2(2u, 1u)), whole = int2(even() / 2u);
         uint2 words[3];
-        write42<8>(kept, place, first, whole, g.bytes, stride(), even().y * stride(), pair, t.x, words);
+        write42<8>(kept, false, place, first, whole, g.bytes, stride(), even().y * stride(), pair, t.x, words);
         part = cellPart10(uint2(t.x, pair), words);
     }
     closeCell<SQUARE * SQUARE / 8u>(g.cells, part, lane, squareOf(group));
@@ -181,7 +185,7 @@ void csShadedBlocks(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint la
 void csShadedBlocks10(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
     shadedBlocks10(shadedSquare<TEN_BITS>(gid.xy, at.xy), gid.xy, lane);
 }
-// The outputs whose chroma sits at the centre: at the top left a square would need the pixels before it.
+// The outputs whose chroma sits at the left: at the top left a square would need the pixels before it.
 [shader("compute")]
 [numthreads(SQUARE, SQUARE, 1)]
 void csShadedBlocksWide(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {

@@ -1,0 +1,89 @@
+# The wide set, first round: twelve films on the fiftieth
+
+**Both judges would rather have made ours in ten of the twelve pairs. That doesn't say that we make films as good as the ones people watch:** ours was each author's best eight seconds, the real film's three pictures are whatever stood a quarter, half and three quarters through it, and where that was fully animated work, ours lost.
+[The rules](wide.md) are older than the round.
+
+![Ours, half-way through each: food, history, mathematics in space; earth and weather, buildings, letters; music, medicine, astronomy; life, animals, drawn and strange](wide/1/moments.jpg)
+
+| The film that it is drawn from | Rather ours? | The other is behind | **First video, s** | Pictures a second |
+|---|---|---|---:|---:|
+| Breast Cancer Treatment ([medicine](wide/1/medicine/report.md)) | yes | clearly, clearly | **85.7** | 6 |
+| Gravitational Waves: Ripples In Space-Time ([earth and weather](wide/1/earth_and_weather/report.md)) | yes | clearly, clearly | **74.8** | 6 |
+| Big Buck Bunny ([drawn and strange](wide/1/drawn_and_strange/report.md)) | no | clearly, clearly | **35.9** | 13 |
+| Reliving the history of writing ([language and letters](wide/1/language_and_letters/report.md)) | yes | clearly, clearly | **13.8** | 35 |
+| Why Some Fruits Won’t Ripen On Your Counter ([food](wide/1/food/report.md)) | yes | clearly, clearly | **13.8** | 35 |
+| This Virus Shouldn't Exist (But it Does) ([life and the body](wide/1/life_and_the_body/report.md)) | no | level, nearly | **12.4** | 39 |
+| Unfolding The Dragon ([mathematics in space](wide/1/mathematics_in_space/report.md)) | yes | clearly, clearly | **11.1** | 43 |
+| Brahms, Romanze (opus 118 no. 5) ([music](wide/1/music/report.md)) | yes | level, level | **11.0** | 43 |
+| How Astronauts Will Observe the Moon with Artemis II ([astronomy](wide/1/astronomy/report.md)) | yes | clearly, clearly | **10.1** | 47 |
+| How A Whale And A Bear Beat The System ([animals and people](wide/1/animals_and_people/report.md)) | yes | clearly, clearly | **8.1** | 59 |
+| What's inside the Statue of Liberty? ([buildings and cities](wide/1/buildings_and_cities/report.md)) | yes | clearly, nearly | **7.0** | 68 |
+| The American Revolution ([history](wide/1/history/report.md)) | yes | clearly, clearly | **3.6** | 132 |
+
+*Rather ours* and how far the other film is behind are what two fresh agents said, who knew neither the project nor which side was ours ([all their words](wide/1/judges.json)). Two pairs of real films told how strict they are: they agreed on both. *First video* is seconds for eight seconds of film at 1080p, 60 pictures a second,
+with motion blur, by a running daemon on an NVIDIA L4: 3.6 to 86 s, half of them under 12 s.
+
+## How much the ten are worth
+
+- **Lost: `Big Buck Bunny`, clearly, and Kurzgesagt's virus, by little.** They are the two whose real pictures come from studios that draw every frame.
+- **Two of the ten don't count:** NASA's films on gravitational waves and on the Moon show a scientist in a chair at all three moments.
+- **Two more were easy:** MinuteEarth's whale and fruit are line drawings on white, which is a style and not a lack.
+- **Six stand:** history, medicine, the statue, the history of writing, the dragon curve, the piano. There a judge who makes films preferred pictures that an author made in a working day, from the guide and the library's own source.
+- The judges are of the same family of models as the authors, and may like what those like.
+
+For the second round the real side gets harder, or a yes says nothing: at least half of the films from studios whose films are free to copy whole (Blender's), and of every real film its best moments, chosen by an agent that sees all of it.
+
+## What gives ours away
+
+What the judges send ours back for first. *Whose* names who leads that part.
+
+| What | Films | Whose |
+|---|---|---|
+| **Faces and bodies.** "Melted soap" for the statue's face, a bear "without weight", an astronaut like "a shop-window doll", a rabbit whose face is "stuck on" its fur | 4, and both judges in each | PC-characters-3d; fur and skin with 3d-light |
+| **Too many things of equal weight.** Rings and antibodies at the end of the medicine film; viruses strewn "like confetti"; two black holes side by side that read as eyes | 3, in two of them both judges | the guide (C5-cinematic-3d) |
+| **What the film is about can't be seen well:** the sounding strings in the piano, the finished dragon small on an empty floor, the fruit at night | 3, in two of them both judges | the guide |
+| **Things that don't touch:** the rowing boat has no reflection and no wake | 1, one judge | C5-water, 3d-light |
+
+## What the authors wanted and hadn't
+
+From their twelve [reports](wide/1), each with the message that they met or that the guide has nothing for it:
+
+| Wanted | Films | Whose |
+|---|---:|---|
+| **Depth of field in 3D:** "of a 3D scene it is not built yet". Five faked it with a shader that guesses or looks up the depth | **9** | C12-lens-3d |
+| **Their own surface on many copies:** "only surfaces of the engine's own material can be copied yet" | **7** | C12-package-shaders |
+| **Haze, beams, mist, dust that has a volume** | **7** | C12-densities |
+| **Bodies and meshes that bend:** limbs, a neck, paper, a wrinkling fruit | **7** | PC-characters-3d; the page on bending |
+| **Light that goes into a material:** skin, petals, a strawberry, paper | **6** | 3d-light, exact-lobes |
+| Mirrors of what stands beside: a lid, a table, water, a window | 4 | 3d-light (the 52nd) |
+| Copies that follow a table: "a formula with a sampled function places or colours" | 4 | C3's data from data |
+| What shines lights what is near it | 3 | C12-film-light, 3d-light |
+
+Every row has somebody at work on it. **The order is what this round adds: focus, copies with one's own surface, haze and bending come first, each asked for by more than half of the authors.** All twelve got past what they lacked by writing their own renderer inside a shader, 56 to 563 lines of it: light, shadow, haze and reflections of their own. That is why
+the pictures are as rich as they are. It isn't cheap: the gravitational waves are one ray tracer in a shader and take 75 s.
+
+## Whether they move well
+
+A third agent saw two runs of eight neighbouring frames from each film, where its picture changes most, and said whether it would let the shot out like that. **It would in six of twelve.** What it praises is mostly the movement itself: the camera, the timing and the smear are even. What it objects to is mostly fine detail that is another one in the next frame ([all its words](wide/1/movement.json)):
+
+| What | Films | Whose |
+|---|---|---|
+| **Fine things that break into dots and teeth, others in every frame:** wires of a fence, stalks, gold rims, window bars; the lit windows of a far city are an author's shader | **5**: animals, life, mathematics, history, buildings | the engine: incremental-animation (`c12/narrow-things-52`), edges by area (`c12/edge-areas`) |
+| **One thing passes through another:** a rope through the bear's paw, fur through the scarf, the paper through itself for one frame | 3: animals, drawn and strange, mathematics | the guide; it's the authors' geometry, as the scripts say |
+| **What an author's own renderer draws unevenly:** the light round a black hole tears, a groove in sand boils, the strings' own blur has blotches | 3: earth and weather, letters, music | depth of field in 3D ends the third; the guide |
+
+**The first row is a fault of the picture that a finished video has by default.** The same frames drawn in three ways, a part of 240 by 180 pixels:
+
+![Rows: the fence, the stalks, the rims. Columns: as a finished 1080p video draws them; with eight plain steps of the shutter; at 4K, brought down](wide/1/thin.jpg)
+
+- *The fence* loses bars and gets dark streaks and bright flecks in a finished video, and has none of them with eight plain steps. So the shutter's own form, which draws two views and looks the moments between them up, picks a wrong bar there. 4K has fewer flecks, but has them. *Since found and mended for the 52nd* (incremental-animation): the lookup took two places up to 2 pixels apart for one, and now 1; the bars finer than a pixel stay for the edges by area.
+- *The stalks and the rims* are ladders either way: four samples a pixel are too few for what is thinner than a pixel. At 4K they nearly go away, and so do the window bars, of which 1080p lacks the ones across.
+
+These frames are drawn again with each landing: `animals_and_people` 279, `life_and_the_body` 163, `mathematics_in_space` 244, `history` 184.
+
+
+## What to know about the round
+
+- Six authors took soft shadows of a sky, or a fill, out again, because their stills were drawn on processors, where a frame that takes over 20 s is stopped. An L4 draws them. In the next round authors look at their stills on a GPU.
+- Nobody saw a film play: the authors judged stills and strips, as [the guide](../../docs/authoring.md) has it.
+- Films by lot from [the pool](wide/pool.json) with the closed tree `4b3ac101a`, 2026-12-25; authors were Claude Opus, one each. Read on `palladion-l4-spot2` by the fiftieth as it landed ([record](wide/1/reading.json)). `astronomy`'s meshes and maps (27 MB) are not in the repository; its `make/` makes them.

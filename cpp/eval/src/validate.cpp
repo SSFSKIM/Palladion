@@ -479,7 +479,7 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::BlurSigma: return kind != schema::NodeKind::SoftPicture;
     case schema::PropertyId::ShaderElement: return kind != schema::NodeKind::ShaderValue;
     case schema::PropertyId::ShaderReach: return kind != schema::NodeKind::Shader;
-    case schema::PropertyId::SampleTime: return kind != schema::NodeKind::SampledField && kind != schema::NodeKind::Footage;
+    case schema::PropertyId::SampleTime: return kind != schema::NodeKind::SampledField && kind != schema::NodeKind::Table && kind != schema::NodeKind::Footage;
     case schema::PropertyId::FieldOffset:
     case schema::PropertyId::FieldSoftness: return kind != schema::NodeKind::FieldPaint;
     case schema::PropertyId::FieldWeight: return kind != schema::NodeKind::FieldSet;
@@ -591,7 +591,7 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     }
     if (id == P::ShaderElement || id == P::ShaderReach || id == P::SampleTime) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
-             id == P::ShaderElement ? " is what a ShaderValue gives a shader's field" : id == P::ShaderReach ? " is a Shader's" : " is a SampledField's or a Footage's", "");
+             id == P::ShaderElement ? " is what a ShaderValue gives a shader's field" : id == P::ShaderReach ? " is a Shader's" : " is a Table's, a SampledField's or a Footage's", "");
       continue;
     }
     if (id == P::StopOffset || id == P::GradientFrom || id == P::GradientTo) {
@@ -1179,19 +1179,15 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
           if (const schema::Constant* c = p->id() == P::Brightness ? p->value_as_Constant() : nullptr;
               c && c->values() && c->values()->size() == 1 && c->values()->Get(0) > 1)
             refuse(ir::code("LAYER_INVALID"), i, name(i) + " has a brightness above 1 in a scene without a finish, and stands in no world; there what is flat has no light above white");
-    // Where a layer lies among the others is said by its depth, and what one shows is drawn apart from the frame.
+    // What a layer holds is painted by itself. How two layers stand to one another each frame says (frame_layers.cpp).
     if (const auto* by = n.order_by())
       for (const schema::OrderBy* e : *by) {
         if (e->node() >= count) continue;  // check_orders'
-        const std::uint32_t o = e->node();
-        const std::string why = layer_in[i] >= 0       ? (layer_in[i] == i ? "it has" : name(std::uint32_t(layer_in[i])) + " in it has") + std::string(" entries of its own")
-                                : has(o)               ? "that one has entries of its own"
-                                : layer[i] != layer[o] ? "the two do not lie in one layer"
-                                                       : "";
-        if (why.empty()) continue;
+        const auto holder = [&](std::uint32_t at) { return parent(at) >= 0 ? layer[std::size_t(parent(at))] : -1; };
+        if (holder(i) == holder(e->node())) continue;
         refuse(ir::code("LAYER_UNSUPPORTED"), i,
-               name(i) + " is ordered by " + name(o) + ", and " + why +
-                   "; a node with entries is painted by its distance, and what it holds by itself. Order nodes that lie in the same one");
+               name(i) + " is ordered by " + name(e->node()) + ", and the two do not lie in one layer; what a layer holds is painted by itself. "
+                                                               "Order nodes that lie in the same one");
         break;
       }
     if (const schema::SoftPicture* soft = n.kind_as_SoftPicture(); soft && soft->source() < count && layer_in[soft->source()] >= 0)

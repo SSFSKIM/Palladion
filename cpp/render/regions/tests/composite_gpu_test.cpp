@@ -577,11 +577,11 @@ TEST(RegionsGpu, LightIsSeenAtTheCoverItWasSentAt) {
     ASSERT_NO_FATAL_FAILURE(runner.run(*scene, steps, "test:reinhard-w4", false, false, false, kept));
     runner.sent = false;
     const auto red = [](const Output& o, U x, U y) { return o.picture[y * width + x][0]; };
-    const float two = reinhard_red(2);
+    const float two = reinhard_red(2), encoded = .75f * (1.055f * std::pow(two, 1 / 2.4f) - .055f);
     EXPECT_NEAR(red(plain, 5, 12), two, 1e-6f);
     EXPECT_NEAR(red(kept, 5, 12), reinhard_red(4) / 2, 1e-3f);  // by a C in halves
     EXPECT_EQ(plain.picture[9 * width + 5], kept.picture[9 * width + 5]);
-    EXPECT_NEAR(red(plain, 5, 9), .39394f, 1e-5f);  // .75 at four places, three of them alike, under a quarter of black
+    EXPECT_NEAR(red(plain, 5, 9), std::pow((encoded + .055f) / 1.055f, 2.4f), 1e-5f);  // at four places, three of them alike, under a quarter of black
   }
   EXPECT_TRUE(tk::noErrors(*d));
 }

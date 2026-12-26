@@ -41,9 +41,7 @@ struct Things : eval::test::Package {
       for (int i = 0; i < 3; ++i) p.push_back(at[i] + (k & 1 ? a[i] : 0) + (k & 2 ? b[i] : 0));
     return mesh(p, {0, 1, 2, 1, 3, 2}, color, opacity);
   }
-  U ball(Three at, double r, U rows, Three color) {
-    std::vector<double> p;
-    std::vector<U> t;
+  static void rounded(Three at, double r, U rows, std::vector<double>& p, std::vector<U>& t) {
     for (U y = 0; y <= rows; ++y)
       for (U x = 0; x <= 2 * rows; ++x) {
         const double a = M_PI * y / rows, b = M_PI * x / rows;
@@ -54,6 +52,11 @@ struct Things : eval::test::Package {
         const U i = y * (2 * rows + 1) + x, j = i + 2 * rows + 1;
         t.insert(t.end(), {i, j, i + 1, i + 1, j, j + 1});
       }
+  }
+  U ball(Three at, double r, U rows, Three color) {
+    std::vector<double> p;
+    std::vector<U> t;
+    rounded(at, r, rows, p, t);
     return mesh(p, t, color);
   }
   void eye() {
@@ -98,9 +101,47 @@ class Edges : public ::testing::Test {
     EXPECT_TRUE(tk::noErrors(*dev)) << (dev->errorCount() ? dev->errors(0).incidents.at(0).text : "");
     ASSERT_EQ(made.failure, "");
   }
+  struct Error { double rms = 0, worst = 0; U pixels = 0, x = 0, y = 0; std::vector<double> each; };
+  // Of the samples alone, and of the areas from 16 and from 2 on, against the frame drawn finer, its light averaged: everywhere that the
+  // picture has an edge, and at the worst pixel.
+  void errors(const std::shared_ptr<const scene::OpenedScene>& scene, std::vector<Error>& got) {
+    std::vector<Picture> fine, now;
+    ASSERT_NO_FATAL_FAILURE(draw(scene, tk::options(), {.width = kWidth * kFine, .height = kHeight * kFine, .edges = 0.f}, {0}, fine));
+    if (IsSkipped()) return;
+    std::vector<double> truth(std::size_t(kWidth) * kHeight * 3);
+    for (U y = 0; y < kHeight * kFine; ++y)
+      for (U x = 0; x < kWidth * kFine; ++x)
+        for (U c = 0; c < 3; ++c) truth[(std::size_t(y / kFine) * kWidth + x / kFine) * 3 + c] += light(fine[0][(std::size_t(y) * kWidth * kFine + x) * 4 + c] / 255.) / (kFine * kFine);
+    for (double& v : truth) v = 255 * shown(v);
+    const auto off = [&](U x, U y, U c, U u, U v) { return std::abs(truth[(std::size_t(y) * kWidth + x) * 3 + c] - truth[(std::size_t(v) * kWidth + u) * 3 + c]); };
+    const auto error = [&](const Picture& p) {
+      Error e;
+      double sum = 0;
+      for (U y = 1; y + 1 < kHeight; ++y)
+        for (U x = 1; x + 1 < kWidth; ++x) {
+          double most = 0, step = 0;
+          for (U c = 0; c < 3; ++c) {
+            most = std::max({most, off(x, y, c, x + 1, y), off(x, y, c, x - 1, y), off(x, y, c, x, y + 1), off(x, y, c, x, y - 1)});
+            step = std::max(step, std::abs(truth[(std::size_t(y) * kWidth + x) * 3 + c] - p[(std::size_t(y) * kWidth + x) * 4 + c]));
+          }
+          e.each.push_back(step);
+          if (step > e.worst) e.worst = step, e.x = x, e.y = y;
+          if (most > 16) sum += step * step, ++e.pixels;
+        }
+      e.rms = std::sqrt(sum / std::max(e.pixels, 1u));
+      return e;
+    };
+    keep(fine[0], "truth");
+    for (const float contrast : {0.f, 16.f, 2.f}) {
+      ASSERT_NO_FATAL_FAILURE(draw(scene, tk::options(), {.width = kWidth, .height = kHeight, .edges = contrast}, {0}, now));
+      got.push_back(error(now[0]));
+      keep(now[0], edge_group(contrast));
+      std::printf("[edges] %-9s %5.2f steps of 255 at %u pixels with an edge, at most %5.1f at (%u, %u)\n", edge_group(contrast).c_str(), got.back().rms, got.back().pixels,
+                  got.back().worst, got.back().x, got.back().y);
+    }
+  }
 };
 
-// Against the frame drawn finer, its light averaged: everywhere that the picture has an edge, and at the worst pixel.
 TEST_F(Edges, AreAsExactAsManySamples) {
   Things t;
   t.eye();
@@ -124,47 +165,41 @@ TEST_F(Edges, AreAsExactAsManySamples) {
   const auto scene = t.open();
   ASSERT_TRUE(scene);
 
-  std::vector<Picture> fine, now;
-  ASSERT_NO_FATAL_FAILURE(draw(scene, tk::options(), {.width = kWidth * kFine, .height = kHeight * kFine, .edges = 0.f}, {0}, fine));
-  if (IsSkipped()) return;
-  std::vector<double> truth(std::size_t(kWidth) * kHeight * 3);
-  for (U y = 0; y < kHeight * kFine; ++y)
-    for (U x = 0; x < kWidth * kFine; ++x)
-      for (U c = 0; c < 3; ++c) truth[(std::size_t(y / kFine) * kWidth + x / kFine) * 3 + c] += light(fine[0][(std::size_t(y) * kWidth * kFine + x) * 4 + c] / 255.) / (kFine * kFine);
-  for (double& v : truth) v = 255 * shown(v);
-  const auto off = [&](U x, U y, U c, U u, U v) { return std::abs(truth[(std::size_t(y) * kWidth + x) * 3 + c] - truth[(std::size_t(v) * kWidth + u) * 3 + c]); };
-  struct Error { double rms = 0, worst = 0; U pixels = 0, x = 0, y = 0; std::vector<double> each; };
-  const auto error = [&](const Picture& p) {
-    Error e;
-    double sum = 0;
-    for (U y = 1; y + 1 < kHeight; ++y)
-      for (U x = 1; x + 1 < kWidth; ++x) {
-        double most = 0, step = 0;
-        for (U c = 0; c < 3; ++c) {
-          most = std::max({most, off(x, y, c, x + 1, y), off(x, y, c, x - 1, y), off(x, y, c, x, y + 1), off(x, y, c, x, y - 1)});
-          step = std::max(step, std::abs(truth[(std::size_t(y) * kWidth + x) * 3 + c] - p[(std::size_t(y) * kWidth + x) * 4 + c]));
-        }
-        e.each.push_back(step);
-        if (step > e.worst) e.worst = step, e.x = x, e.y = y;
-        if (most > 16) sum += step * step, ++e.pixels;
-      }
-    e.rms = std::sqrt(sum / std::max(e.pixels, 1u));
-    return e;
-  };
-  keep(fine[0], "truth");
   std::vector<Error> got;
-  for (const float contrast : {0.f, 16.f, 2.f}) {
-    ASSERT_NO_FATAL_FAILURE(draw(scene, tk::options(), {.width = kWidth, .height = kHeight, .edges = contrast}, {0}, now));
-    got.push_back(error(now[0]));
-    keep(now[0], edge_group(contrast));
-    std::printf("[edges] %-9s %5.2f steps of 255 at %u pixels with an edge, at most %5.1f at (%u, %u)\n", edge_group(contrast).c_str(), got.back().rms, got.back().pixels,
-                got.back().worst, got.back().x, got.back().y);
-  }
+  ASSERT_NO_FATAL_FAILURE(errors(scene, got));
+  if (IsSkipped()) return;
   EXPECT_LT(got[1].rms, .33 * got[0].rms);
   EXPECT_LT(got[2].rms, .28 * got[0].rms);
   U worse = 0;  // and nowhere further off than the samples were: the small ball's pixels are too crowded, and stay as they were
   for (std::size_t k = 0; k < got[2].each.size(); ++k) worse += got[2].each[k] > got[0].each[k] + 8;
   EXPECT_EQ(worse, 0u);
+}
+
+// A round thing whose triangles are each of one of many meshes, as one is that has a mesh for each of its colours: at its rim a pixel's
+// samples miss most of the pieces, and none leads to another. Then the pixels are about what the samples made of them, and what lies behind
+// doesn't show through.
+TEST_F(Edges, AThingOfManyPiecesKeepsItsRim) {
+  Things t;
+  t.eye();
+  const double px = 9. * 2 * std::tan(.5 * 50 * M_PI / 180) / kHeight;
+  t.sheet({-12, -8, -1}, {24, 0, 0}, {0, 16, 0}, {.05, .05, .08});
+  constexpr U kMeshes = 24;
+  std::vector<double> p;
+  std::vector<U> all;
+  t.rounded({0, 0, .3}, 70 * px, 90, p, all);
+  std::array<std::vector<U>, kMeshes> each;
+  for (std::size_t k = 0; k < all.size(); k += 3) {
+    auto& to = each[(U(k / 3) * 2654435761u >> 8) % kMeshes];
+    to.insert(to.end(), {all[k], all[k + 1], all[k + 2]});
+  }
+  for (U k = 0; k < kMeshes; ++k) t.mesh(p, each[k], {.7 + .01 * k, .5, .3});
+  t.t().root = t.frames(1);
+  const auto scene = t.open();
+  ASSERT_TRUE(scene);
+  std::vector<Error> got;
+  ASSERT_NO_FATAL_FAILURE(errors(scene, got));
+  if (IsSkipped()) return;
+  for (std::size_t k = 1; k < got.size(); ++k) EXPECT_LT(got[k].rms, 1.05 * got[0].rms);
 }
 
 // A solid of a few pixels whose triangles are far smaller than one: no sample sees most of them, and nobody names them. Its

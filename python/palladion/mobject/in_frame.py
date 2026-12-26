@@ -174,6 +174,9 @@ def sides(root: Node) -> list[Node]:
         else:
             held[id(c)] = inner is not None
     _morphs(trees, top_of, held)
+    for c in root.children:
+        if c.type_name == "Mark":  # a place beside another (`timeline/named_order.py`)
+            held[id(c)] = held[id(c.__dict__[_WITH][0][0][0])]
     out = [c for c in root.children if held[id(c)]]
     _places(root, trees, top_of, held)
     return out

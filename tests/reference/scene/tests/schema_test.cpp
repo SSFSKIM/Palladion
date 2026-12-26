@@ -35,7 +35,7 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                        "expr", "tracks", "timing", "cues", "frame_size", "narrations", "reads", "layout_poses", "view_group", "sounds", "claims",
                        "column_reads"}},
       {"Node", {"parent", "key", "type_name", "kind", "properties", "blend", "part", "isolate", "label",
-                "id", "embedding", "domain", "shown_frame", "own_time",  // as evaluated
+                "id", "embedding", "domain", "shown_frame", "own_time", "at_opening",  // as evaluated
                 "provenance", "layout_item", "avoid", "mask_kind",
                 "order_by", "world"}},
       {"Surface", {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader", "lights_others", "strand", "scale_tilt"}},

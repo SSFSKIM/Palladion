@@ -4,8 +4,8 @@ and `Rotating` move a 3D object by, at the scene's root or drawn inside owners (
 At progress `p` a point goes to `c + f(p) R(u, phi(p)) (x - c) + s(p)`: turned about the axis `u` through `c`, scaled by
 one factor and moved. A node holds `T · R · Rz(angle) · S`, so the turn goes on `R`, whatever way the node stands
 already, and the factor on `S`. Inside owners the axis, the point and the move are taken into the coordinates the
-node is drawn in, read when the animation starts; there it is the same turn as long as no owner stretches unevenly
-(`even`, and the compile for the clips: `Change.rigid`)."""
+node is drawn in, read when the animation starts; there it is the same turn as long as no owner stretches unevenly or
+leans, and is written at length where one may (`form.Form`)."""
 
 from __future__ import annotations
 
@@ -17,7 +17,8 @@ import numpy as np
 from palladion import expr as X
 from palladion.timeline.animation import Change
 
-from .frame import add, affine_vector, even, matrix_quaternion, mul, multiplied, solid, tilted  # noqa: F401
+from .form import LEANED, STRETCHED, Form, around
+from .frame import add, affine_vector, matrix_quaternion, mul, multiplied, solid, tilted, turned  # noqa: F401
 from .values import fold, is_expr
 
 _TOL = 1e-12
@@ -30,10 +31,10 @@ class Turn(NamedTuple):
     angle: float
 
 
-def composed(v, ops):
+def composed(ops) -> tuple | None:
     """The map `x -> A x + b` of a chain that turns out of the plane, with its turn, the point it turns about as it
     stands at the start, and its factor. Turns about one axis add up; turns about several are the one turn that leaves
-    the object as they do, the short way round."""
+    the object as they do, the short way round. None where it also stretches."""
     k, R, b = 1.0, np.identity(3), [0.0, 0.0, 0.0]
     centre, turns = None, []
     for op in ops:
@@ -41,14 +42,9 @@ def composed(v, ops):
             b = [add(b[i], op[1][i]) for i in range(3)]
             continue
         L, about, turn = op[1], op[2], op[3]
-        if L.dtype == object:
-            raise NotImplementedError(f"`.animate` on {v._real!r} sizes it by a length read at the start and turns it in "
-                                      "one chain: write the turn as an animation of its own")
         if turn is None:
             if np.abs(L - L[0, 0] * np.identity(3)).max() > _TOL * max(1.0, abs(L[0, 0])):
-                raise NotImplementedError(f"`.animate` on {v._real!r} turns it and stretches it unevenly, which a node's "
-                                          "transform cannot hold (a shear): write the stretch as an animation of its "
-                                          "own before the turn")
+                return None
             k *= float(L[0, 0])
         else:
             turns.append(turn if isinstance(turn, Turn) else Turn((0.0, 0.0, 1.0), turn))
@@ -90,13 +86,14 @@ def _deep(h) -> bool:
 
 
 def lie_flat(h, turned: bool = True) -> None:
-    """Before what numbers have tilted is `turned` in space by a play: see `stand_apart`. Where a play that turns it in no such
+    """Before what numbers have tilted is `turned` in space by a play, or where its node holds a turn in space already, as a
+    copy's does that was made after such a play: see `stand_apart`. Where a play that turns it in no such
     way, or a line that has it go by a value, has taken its points as they are, they stay so."""
     from .handle import settling
 
     if not _deep(h) or h.__dict__.get("_points_taken"):
         return
-    if turned:
+    if turned or tilted(h.node):
         with settling():
             h._lie_flat()
     else:
@@ -115,18 +112,19 @@ def stand_apart(handles, items) -> None:
     turned = {id(m.node) for h in (*(h for it in items for h in it._turns_in_space()), *(
         h for h in handles if h.__dict__.get("_updaters"))) for m in h.get_family()}
     for h in deep:
-        if any(id(n) in turned or n is not h.node and tilted(n) for n in (h.node, *_chain(h.node))):
+        if any(id(n) in turned or tilted(n) for n in (h.node, *_chain(h.node))) or getattr(h, "_stands_high", False):
             lie_flat(h)
 
 
 def refuse_deep(handles, tilters) -> None:
-    """Once the clips are written: a path that is left with a depth, and that `tilters` turn, which would be drawn squashed."""
+    """Once the clips are written: a path that is left with a depth, and that one of `tilters(node)` turns or leans out of the
+    picture's plane, which would be drawn squashed."""
     from .lowering import _chain
 
     for h in handles:
         if _deep(h):
             for n in (h.node, *_chain(h.node)):
-                for _, item, _ in tilters.get(id(n), ()):
+                for item in tilters(n):
                     raise NotImplementedError(
                         f"{type(item).__name__} at {item.site[0]}:{item.site[1]} turns {h!r} out of the picture's plane, and "
                         "numbers had tilted it before, which gives its points a depth that a drawing in the picture has not"
@@ -150,7 +148,11 @@ def _hand(W):
     return X.where(det < 0.0, -1.0, 1.0) if is_expr(det) else -1.0 if det < 0 else 1.0
 
 
-def changes(node, read, axis, centre, phi, factor=None, slide=None, *, chain=None) -> list[Change]:
+def matrix(axis, angle) -> np.ndarray:
+    return np.asarray(turned([float(x) for x in axis], angle))
+
+
+def changes(node, read, axis, centre, phi, factor=None, slide=None, *, chain=None, captured=True) -> list[Change]:
     """`node`'s part of the turn by `phi(p)` about `axis` through `centre` (both of the scene), times `factor(p)`, and
     moved by `slide(p)`, a vector. `read` is `lowering.member_frame`'s: None at the scene's root."""
     if read is None:
@@ -195,4 +197,12 @@ def changes(node, read, axis, centre, phi, factor=None, slide=None, *, chain=Non
            Change(node, "rotation", rotation, rigid=read is not None, level=level, chain=chain)]
     if factor is not None:
         out.append(Change(node, "scale", lambda p, cur: tuple(mul(s, factor(p)) for s in cur), chain=chain))
-    return out
+    out_way = abs(abs(float(axis[2])) - 1.0) < _TOL
+
+    def at(p):
+        a, k = phi(p), 1.0 if factor is None else factor(p)
+        A = matrix(axis, a)
+        A = A if factor is None else np.array([[mul(k, x) for x in row] for row in A], dtype=object)
+        return A, around(A, centre, None if slide is None else slide(p)), mul(float(axis[2]), a) if out_way else 0.0
+
+    return Form(node, at, out, above=(STRETCHED, LEANED), plane=out_way, captured=captured, chain=chain).changes()

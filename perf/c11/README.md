@@ -2,15 +2,16 @@
 
 C11's record: what was timed and compared, on which scenes, and how far it carries.
 
-**What somebody gets on one NVIDIA L4 at 1080p.** On the forty-ninth landing (2026-12-25), unless a row says another:
+**What somebody gets on one NVIDIA L4 at 1080p.** On the fiftieth landing (2026-12-25), unless a row says another:
 
 | | Seconds | Measured on |
 |---|---:|---|
-| Five minutes of a new author's mathematics | 37, made again 22 | [four shots](unseen-1-49.md) |
-| of their science | 55, again 45 | four |
-| of their 3D | 229, again 210; again without motion blur 82 | four, their light baked |
-| of their illustrated film | 479, again 470; again without motion blur 208 | one film |
-| the same four at 4K | 48, 147, 692 and 1,842 | the same page |
+| Five minutes of a new author's mathematics | 13, made again 11 | [four shots that nobody here had seen](unseen-2.md) |
+| of their science | 20, again 19 | four |
+| of their 3D, under lamps | 389, again 371 | four, with real shadows and motion blur |
+| of their illustrated film | 145, again 151 | one film |
+| at 4K, mathematics, science, 3D and film | 27, 128, 385 and 1,144 | [the first set's shots](unseen-1-50.md), which are known here, with baked light |
+| Eight seconds of a new author's best film, on any subject | 3.6 to 86, half of them under 12 | [twelve films](wide-1.md) |
 | Five minutes of our own library's mathematics, science, 3D and film | 7.5, 10.3, 16 to 31, 28 | [its shots](library/README.md) on the forty-seventh, whose 3D had neither blur nor lamps |
 | An edit, until its picture is there, on the forty-seventh | 0.1 to 0.3 | [three scenes](edit-during-master.md), medians |
 | the same while a film is being made | 0.1 to 0.5, the slowest of 120 0.9 | the same, beside three films |
@@ -21,18 +22,17 @@ C11's record: what was timed and compared, on which scenes, and how far it carri
 daemon that sees the scene for the first time. *Again* is the same video once more, which nobody asks for but which most figures of this record are, the
 library's among them. The two rows on a long film are whole commands, at 30 frames a second.
 
-The thirteen shots were unseen when [the forty-seventh](unseen-1.md) was read. What slowed them has been worked on since, `kirchhoff`, `container_port` and
-`cats` most of all, so the next new author probably waits longer than the table says. A second set will tell.
+The first set's thirteen shots were unseen when [the forty-seventh](unseen-1.md) was read, and everybody has worked on what slowed them since. The second set's say how far that carries: for flat lessons all the way, for 3D under
+lamps not yet, since it stands at four to six times its aim.
 
 **The pictures.** In flat shots 99.9% of the pixels are within 3 of 255 codes of
 the exact picture ([C9's comparison](../../docs/doperpowers/plans/2026-12-24-p1-c9-exact-renderer.md), six of the new
 authors' shots and an example), and in [every one of 264 pictures](renderer-quality.md) the present renderer is nearer to it than the one before.
-3D is held against exact pictures since 2026-12-24, [as a viewer sees it](stretch.md): what `main` draws has no shadow from the sky and is
-plainly off where something hides it; with the light that is being built, two of four scenes differ at thin edges only and two still in polished metal.
+3D is held against exact pictures since 2026-12-24, [as a viewer sees it](stretch.md): on the fiftieth two of four lit scenes differ at thin edges only, and two still in polished metal.
 
-**What it can show.** Thirteen new authors wanted eight things that the library didn't have on the forty-seventh, first of all lamps that cast shadows, then
-gradients ([their notes](unseen/1/notes.md)). A figure holds for the picture that its shots hold: the four 3D shots above bake their light into thousands of
-coloured meshes, so 229 s is no figure for lit 3D. [Each aim names its level](../../docs/doperpowers/specs/2026-12-11-below-package-design.md), and from the second set on each figure does. And [how many things of a kind](counts.md) can move while a video is still made within its aim: thousands of shapes, letters or solid objects, but not four see-through films.
+**What it can show.** Twelve new authors made the best eight seconds they could of twelve films that people watch, and [two judges would rather have made ten of them](wide-1.md) than three plain moments of the real film; they lose to the best animated ones, and
+faces, bodies, glass and water give them away. [In motion](wide-1.md#whether-they-move-well) a third judge would let six of the twelve go out: fine things such as fences and stalks break into dots in five, a fault of the default blur and of four samples a pixel. The authors asked first for depth of field in 3D, their own surfaces on many copies, haze, and bodies that bend. A figure holds for the picture that its shots hold: the first set's 3D bakes its light into thousands of
+coloured meshes, and the second set's has the shadows of one to three lamps. [Each aim names its level](../../docs/doperpowers/specs/2026-12-11-below-package-design.md), and from the second set on each figure does. And [how many things of a kind](counts.md) can move while a video is still made within its aim: thousands of shapes, letters or solid objects, but not four see-through films.
 
 ## How far to trust it
 
@@ -44,9 +44,10 @@ kind of figure carries](confidence.md) has the rest, and what nothing here cover
 
 | Kind | Question | Page |
 |---|---|---|
-| **Scenes by new authors** | What does somebody get whose scene nobody here has seen? | [thirteen shots on the forty-seventh](unseen-1.md), [how such a set is drawn, written and read](unseen.md) |
+| **Scenes by new authors** | What does somebody get whose scene nobody here has seen? | [the second set, on the fiftieth](unseen-2.md), [the first, on the forty-seventh](unseen-1.md), [how such a set is drawn, written and read](unseen.md) |
 | | What do light from all round and lamps' shadows cost them? | [nine films on the fiftieth](unseen-1-light.md) |
-| | What did a landing change for them, once they were known? | [the forty-ninth](unseen-1-49.md), [the forty-eighth](unseen-1-48.md) |
+| | What did a landing change for them, once they were known? | [the fiftieth](unseen-1-50.md), [the forty-ninth](unseen-1-49.md), [the forty-eighth](unseen-1-48.md) |
+| | Is it as good as the films people watch, in any field, and what holds it back? | [twelve films on the fiftieth](wide-1.md), [the rules](wide.md) |
 | **Our own scenes** | What is in the library, and what does each shot ask of a renderer? | [library](library/README.md) |
 | | Does the present renderer's lead hold on shots it wasn't tuned on? | [43 shots](renderer-transfer.md) |
 | | Are its pictures as good, before and after encoding? | [22 shots against the exact area](renderer-quality.md) |
@@ -57,6 +58,7 @@ kind of figure carries](confidence.md) has the rest, and what nothing here cover
 | **Revisions** | How much of a video does an edit encode again? | [32 videos](chunk-edits.md) |
 | | How many frames does an edit leave as they were? | [edits](edits.md), [with other arguments](native-panel.md) |
 | | Does the contact sheet show the edit? | [21 edits](sheet-audit.md) |
+| | Does what outside authors wrote for an earlier landing still build? | [`still_builds.py`](still_builds.py), before each landing closes: on the 51st two of 42 films stopped at a new word of ours, and were cured before it landed |
 | **Hard conditions** | Can an author work while a film is made? | [120 edits beside three films](edit-during-master.md) |
 | | Does a daemon slow down with use? | [250 edits and 80 videos](used-daemon.md) |
 | | What fills the lists of see-through 3D? | [pressure by size](resolution.md) |

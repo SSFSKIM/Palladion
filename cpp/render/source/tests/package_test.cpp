@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "palladion/daemon/jobs/build.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
@@ -474,6 +475,130 @@ std::pair<std::string, std::set<std::string>> graph_of(eval::test::Package& p, g
   return {frame->refusal, kinds};
 }
 
+// A frame as lit as an author can ask for makes all that it stores in one unit of its own, with one verdict; and how many
+// capacities that verdict is on.
+TEST_F(PackageTest, AFullyLitFrameHostsWhatItStores) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  enum : unsigned { Fades = 1, Glass = 2, Wears = 4, Sun = 8, Panels = 16, Sky = 32, Painted = 64, All = 127 };
+  std::size_t most = 0;
+  std::string what;
+  for (const unsigned has : {unsigned(Panels), unsigned(Fades | Glass | Panels), unsigned(Sun | Panels | Sky), unsigned(All & ~Wears & ~Painted), unsigned(All & ~Painted), unsigned(All)})
+    for (const std::uint32_t steps : {1u, 8u})
+      for (const bool two : {false, true}) {
+        if (two && steps == 1) continue;
+        SCOPED_TRACE(::testing::Message() << has << ", " << steps << " steps, " << (two ? "two views" : "one"));
+        eval::test::Package p;
+        const auto span = p.frames(30);
+        p.t().root = span;
+        const auto camera = p.camera();
+        p.base(camera, P::Translation, constant({0, 0, 9}));
+        const auto solid = [&] {
+          const auto n = p.mesh(0);
+          p.pkg->composition->nodes[n]->domain = schema::RadiometricDomain::SceneReferred;
+          return n;
+        };
+        p.tween(solid(), P::Translation, span, constant({0, 0, 0}), constant({3, 0, 0}));
+        if (has & Glass) p.base(solid(), P::Opacity, constant({.1}));
+        if (has & Fades) p.tween(solid(), P::Opacity, span, constant({1}), constant({.2}));
+        if (has & Wears) {
+          const auto n = solid();
+          const auto shader = p.shader(schema::ShaderPoint::SurfaceMaterial, "Plain", R"(import palladion.shader;
+struct Plain : ISurfaceMaterial {
+    struct Params { float3 base; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) { return metalRough(p.base, 0.0, 0.5); }
+};
+)");
+          p.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+          p.shader_value(shader, "base", {.5, .4, .3});
+        }
+        if (has & Painted) {
+          const auto n = solid();
+          const auto shader = p.shader(schema::ShaderPoint::SurfaceMaterial, "Drawn", R"(import palladion.shader;
+struct Drawn : IPaintedSurface {
+    struct Params { float3 ink; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(p.ink * light.together.value); }
+};
+)");
+          p.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+          p.shader_value(shader, "ink", {.2, .4, .6});
+        }
+        const auto light = [&](schema::LightKind kind, P strength, double value) {
+          const auto n = p.light(0, kind);
+          auto& of = *p.pkg->composition->nodes[n]->kind.AsLight();
+          of.casts_shadows = true;
+          if (kind == schema::LightKind::Rectangle) of.width = of.height = 1;
+          p.base(n, strength, constant({value}));
+        };
+        if (has & Sun) light(schema::LightKind::Directional, P::Illuminance, 2);
+        if (has & Panels) light(schema::LightKind::Rectangle, P::Power, 500), light(schema::LightKind::Rectangle, P::Power, 300);
+        if (has & Sky) light(schema::LightKind::Sky, P::Illuminance, 1);
+        ir::Diagnostics diag;
+        auto package = daemon::jobs::build_package(p.wire(), diag);
+        ASSERT_TRUE(package) << eval::test::messages(diag);
+        auto opened_here = scene::OpenedScene::open(std::move(package->file), diag);
+        ASSERT_TRUE(opened_here) << eval::test::messages(diag);
+        const auto shared = std::make_shared<SceneWorkers>(opened_here);
+        auto facts = gpu::trace::factsFor(cls);
+        facts.rays.enabled = true;
+        gpu::DeviceOptions options;
+        options.rays = true;
+        const auto trace = gpu::trace::TraceDevice::create(cls, facts, options);
+        gpu::Device& device = trace->device();
+        loop::Engine engine(device, {});
+        Parts parts;
+        parts.rays = true, parts.two_views = two, parts.overlay = "coverage2d";
+        auto registry = make_registry(cls, parts);
+        if (shared->brought.shaders) registry = add_shaders(*registry, shared->brought.shaders);
+        const auto preset = make_preset("preview", *registry, device, [&](schema::PresetT& t) { t.settings->shutter_steps = steps; });
+        PackageSource source(shared, {3}, registry, preset, engine.residents(), graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, two});
+        const auto frame = source.describe(0, 0);
+        ASSERT_EQ(frame->refusal, "");
+        graph::InstanceContext ctx;
+        ctx.device = &device;
+        ctx.graph = &*frame->graph;
+        ctx.canonical = frame->canonical.get();
+        ctx.plan = frame->plan.get();
+        ctx.registry = registry;
+        ctx.preset = preset.get();
+        ctx.frame = frame->contexts[0]->context();
+        ctx.node_frame = [&](const ir::Hash& node) -> const void* {
+          const auto it = frame->others.find(node);
+          return it == frame->others.end() ? nullptr : it->second->context();
+        };
+        std::string why;
+        ctx.pipelines = graph::Pipelines::warm(*registry, device, nullptr, &why);
+        ASSERT_TRUE(ctx.pipelines) << why;
+        graph::LocalResolver resolver(device, device.derivedBudget());
+        resolver.policy = [](const graph::ProductRequest&) { return graph::Answer::Publish; };
+        resolver.own_unit = [](const graph::ProductRequest&) { return false; };
+        ctx.resolver = &resolver;
+        const auto made = graph::instantiate(ctx);
+        ASSERT_TRUE(made.instance) << made.error;
+        const auto& i = *made.instance;
+        EXPECT_EQ(i.units.size(), 1u);
+        for (const graph::Unit& u : i.units)
+          for (const graph::JudgedSegment& s : u.judged) {
+            std::set<std::uint32_t> caps;
+            for (const graph::JudgedSegment& other : u.judged)
+              if (other.segment == s.segment) caps.insert(i.works[other.work].capacities.begin(), i.works[other.work].capacities.end());
+            if (caps.size() <= most) continue;
+            most = caps.size(), what.clear();
+            for (const auto c : caps) what += " " + i.capacities[c].kind + "/" + i.capacities[c].role;
+          }
+        std::printf("a lit frame of %3u at %u steps%s: %zu units, %zu capacities in all", has, steps, two ? " from two views" : "", i.units.size(), i.capacities.size());
+        std::uint64_t bytes = 0;
+        for (const graph::Unit& u : i.units) bytes += device.frameCharge(u.reservation);
+        std::printf(", %.1f MB\n", double(bytes) / 1e6);
+        for (const auto& r : i.reports) std::printf("  %s\n", r.c_str());
+      }
+  std::printf("at most %zu capacities to a judged segment:%s\n", most, what.c_str());
+  EXPECT_GT(most, 20u) << "every kind of light was there";
+}
+
 // A lamp that casts puts its shadows into the graph where the device has rays. A Vulkan device without refuses the frame by
 // name; a Mac's registry has no such nodes then, and draws the lamp as it did before.
 TEST_F(PackageTest, ALampsShadowsAreInTheGraphOfADeviceWithRays) {
@@ -610,8 +735,9 @@ std::shared_ptr<const scene::OpenedScene> moving_layer(bool stands, double shine
   const auto view = p.group(), layer = p.group(view), square = p.path(layer, eval::test::unit_square());
   p.pkg->composition->view_group = view;
   p.base(square, P::FillOpacity, constant({1}));
-  for (int i = 0; i < 24; ++i) {  // enough for a kept picture to be worth its reads
+  for (int i = 0; i < 24; ++i) {  // enough soft edges for a kept picture to be worth its reads
     const auto more = p.path(layer, eval::test::unit_square());
+    p.edge_with(more, p.edge(.3));
     p.base(more, P::FillOpacity, constant({1}));
     p.base(more, P::Translation, constant({.1 * i - 1, .05 * i, 0}));
   }

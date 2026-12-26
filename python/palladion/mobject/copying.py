@@ -26,6 +26,7 @@ from palladion.core import Node, PaintUse
 from . import stepping as _stepping
 from .stepping import CALL
 from .handle import Mobject, is_view
+from .named_order import HELD, said
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -127,8 +128,9 @@ def _codes(code) -> list:
 
 
 def _kept(handle) -> tuple[list, list]:
-    """What a figure of the author's class keeps in its attributes: what was made in its class's code, and the rest."""
-    own, others = [], []
+    """What a figure of the author's class keeps in its attributes: what was made in its class's code, and the rest, with
+    what any handle only follows (`Mobject._FOLLOWS`)."""
+    own, others = [], [getattr(handle, name) for name in type(handle)._FOLLOWS]
     written = _written(type(handle))
     if written is None:
         return own, others
@@ -157,7 +159,8 @@ def _kept(handle) -> tuple[list, list]:
 
 def _note_shared(handle, memo: dict) -> None:
     """What a figure of the author's class keeps as an attribute, and neither holds nor made in its class's code, is not its
-    own: a clock of the whole scene, the thing it looks at. Its copies keep that same one."""
+    own: a clock of the whole scene, the thing it looks at; nor are the rows that copies stand by. Its copies keep that same
+    one."""
     own, others = _kept(handle)
     family, shared = memo.get(_FAMILY, ()), memo.setdefault(_SHARED, {})
     for v in others:
@@ -200,6 +203,8 @@ def _name(memo: dict) -> None:
                 n.lit = lit.under(memo)
             if (edged := n.__dict__.get("edged")) is not None:
                 n.edged = edged.under(memo)
+            if (lamp := n.__dict__.get("_palladion_lamp")) is not None:
+                n._palladion_lamp = memo.get(id(lamp), lamp)
             for name in n.NAMES:
                 use = getattr(n, name)
                 if isinstance(use, tuple):
@@ -211,6 +216,8 @@ def _name(memo: dict) -> None:
                     setattr(n, name, replace(use, node=new) if isinstance(use, PaintUse) else new)
             if n.order_by:
                 n.order_by = tuple((memo.get(id(o), o), behind) for o, behind in n.order_by)
+            if not SHADOW[0] and (named := said(n)) is not None:
+                setattr(n, HELD, named.in_copy(memo))
 
 
 def _prepare(handle, memo: dict, family=None):
@@ -376,9 +383,16 @@ def own_values(handle, memo: dict, own: bool) -> list:
 
 
 def _alias(real, new, memo: dict):
+    from palladion.paint.node import lights
+
     memo[id(real)] = new
     if real.node is not None and new.node is not None:
         memo[id(real.node)] = new.node
+        if parts := lights(real.node):  # which what goes by its light reads
+            from palladion.three_d.emission import like
+
+            like(new.node, real.node)
+            memo.update(zip(map(id, parts), lights(new.node), strict=True))
 
 
 def _share_declarations(family, memo: dict):
@@ -409,6 +423,15 @@ def copy_at_poses(handle, family, poses: dict, memo: dict, line: int):
     from .animate import fills
     from .slots import copied_at_pose
 
+    # A clock, a field or rows that one of them only follows (`_note_shared`), and which a play has moved: the copy follows
+    # the thing itself, not what stands for it at this line.
+    ours, followed = {id(x) for h in family for x in (h, *h.trackers)}, {}
+    for v in (v for real in family for v in _kept(real)[1] if (v._VALUE or v._draws_nothing) and id(v) not in ours):
+        shadow = poses.get(id(v))
+        if shadow is not None and id(v) not in memo and id(shadow) not in memo:
+            followed.update({id(shadow): v, id(shadow.node): v.node})
+    memo.update(followed)
+
     for real in family:
         shadow = poses.get(id(real))
         if shadow is None or memo.get(id(real)) is real:  # shared with the copy (`own_values`)
@@ -433,6 +456,8 @@ def copy_at_poses(handle, family, poses: dict, memo: dict, line: int):
         for name, v in vars(real).items():
             if name[0] != "_" and name != "node" and (name not in vars(new) or _holds_objects(v)):
                 vars(new)[name] = _copy_value(_as_posed(v, poses), memo)
+    for k in followed:  # a copy of them in the same `copy.deepcopy` is one
+        del memo[k]
     for real in () if SHADOW[0] else family:
         if (late := getattr(real, "_copied_late", None)) is not None and id(real) in poses:
             late(memo[id(real)], memo)
@@ -544,6 +569,7 @@ def rebind_reads(memo: dict) -> None:
     Internal shadows and compiler copies are not new authoring graphs.
     """
     from palladion import expr as X
+    from palladion.core.tables import Table, of_copies
     from palladion.expr.containers import PLAIN, expressions, mapped
 
     leaf = read_in_copy(memo)
@@ -552,12 +578,16 @@ def rebind_reads(memo: dict) -> None:
         if not (isinstance(obj, (Mobject, Node)) or hasattr(type(obj), "in_copy")) or id(obj) in seen or k == id(obj):
             continue
         seen.add(id(obj))
+        for name in obj._FOLLOWS if isinstance(obj, Mobject) else ():  # copied with it after all, by the same `copy.deepcopy`
+            vars(obj)[name] = memo.get(id(vars(obj)[name]), vars(obj)[name])
         for name, value in vars(obj).items():
             if name == "_goes_with":  # the nodes of what it was made about (`in_frame.goes_with`)
                 obj.__dict__[name] = tuple(tuple(tuple(memo.get(id(n), n) for n in nodes) for nodes in way) for way in value)
                 continue
             if type(value) in PLAIN or name[:1] == "_" and isinstance(obj, Node) and name != "_props":
                 continue
+            if name == "columns" and isinstance(obj, Table):
+                value = tuple(c.formula for c in value)
             before = len(roots)
             expressions(value, roots)
             if len(roots) != before:
@@ -565,15 +595,18 @@ def rebind_reads(memo: dict) -> None:
     if roots:
         now = X.replace_leaves(roots, leaf)
         if X.moments_made:
-            from .own_time import of_copies
+            from .own_time import of_copies as of_layers
 
-            now = [of_copies(e, memo) if X.holds(e, X.DRAWN) else e for e in now]
+            now = [of_layers(e, memo) if X.holds(e, X.DRAWN) else e for e in now]
+        if any(isinstance(n, Table) for n in memo.values()):
+            now = of_copies(now, memo)
         changes = {id(e): r for e, r in zip(roots, now, strict=True) if r is not e}
         if changes:
             # The typeset correction and the translation it marks share one tuple.
             containers = {}
             for obj, name, value in fields:
-                vars(obj)[name] = mapped(value, changes, containers)
+                new = mapped(value, changes, containers)
+                vars(obj)[name] = obj.with_formulas(new) if name == "columns" and isinstance(obj, Table) else new
 
 
 def _handles(handle) -> list:
@@ -603,16 +636,9 @@ def _bake(orig, memo: dict, edits: list, held) -> None:
 
     new = memo[id(orig)]
     if new._carries():
-        try:
-            for A, b in edits:
-                new._affine_own(lambda points, A=A: points @ A.T, A, np.zeros(3))
-                new._shift_own(point(b))
-        except TypeError as e:
-            if "shear" not in str(e):
-                raise
-            raise TypeError(f"{type(orig).__name__}.copy(): the composed transform of the owners above it and its "
-                            "own node has a shear, which a node's transform cannot hold: copy the outer owner "
-                            "instead") from e
+        for A, b in edits:
+            new._affine_own(lambda points, A=A: points @ A.T, A, np.zeros(3))
+            new._shift_own(point(b))
         note_shift(new)
     elif new._owns_members():  # a grouping owner holds no transform: its members take the mapping
         for h in held(orig):
