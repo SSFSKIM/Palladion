@@ -289,15 +289,14 @@ Args parse(int argc, char** argv) {
       a.height = positive(v.substr(x + 1), "--size");
     } else if (s == "--shutter-angle") a.shutter_angle = up_to(360, value(), s);
     else if (s == "--shutter-steps") a.shutter_steps = up_to(8, value(), s);
-    else if (s == "--light") {
-      if (const std::string v = value(); v != "all") throw Usage("--light takes all, got " + v);
-      a.all_light = true;
-    } else if (s == "--light-samples") a.light_samples = up_to(1 << 20, value(), s);
     else if (s == "--moving-places") {
       a.moving_places = value();
       if (!palladion::ir::moving_places_of(a.moving_places))
         throw Usage("--moving-places takes one of " + std::string(palladion::ir::kMovingPlacesNames) + ", got " + a.moving_places);
-    }
+    } else if (s == "--light") {
+      if (const std::string v = value(); v != "all") throw Usage("--light takes all, got " + v);
+      a.all_light = true;
+    } else if (s == "--light-samples") a.light_samples = up_to(1 << 20, value(), s);
     else if (s == "--out") a.out = value();
     else if (s == "--blob-root") a.blob_root = value();
     else if (s == "--frame") {

@@ -6,9 +6,9 @@ struct ImageHead {
     uint uv[2];          // the corners' u and v, in words from the draw's vertices: two sets
     uint tangent;        // likewise four a corner
     uint across, down;   // of a surface given as a formula, the samples of its grid instead; 0 for a mesh
-    uint after;          // what comes after them: 1 for SurfaceLines, and twice as many as there are cutters that take part of
-                         // the draw away, for CutterShapes and as many CutterPlaces; its high half: kindsAfter. Of a shader's
-                         // look otherwise (found_point.slang)
+    uint after;          // what comes after them: 1 for SurfaceLines (then SurfaceLayers, which `kindsAfter` says), and twice as many as there
+                         // are cutters that take part of the draw away, for CutterShapes and as many CutterPlaces; its high half:
+                         // kindsAfter. Of a shader's look otherwise (found_point.slang)
     uint color;          // as uv: linear r, g, b and opacity at each corner, or 0
     uint value, stride;  // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
     float scale, shift;  // which make its place in the colours of it
@@ -16,7 +16,8 @@ struct ImageHead {
                          // then the coordinate before the model that it takes for its number
 };
 // What the high half of ImageHead.after holds: 1 where its image is a sky's, which is read by the direction from the middle of
-// what shows it; and 1 << the kind of each of its images whose kind comes after Cut, for which a look's flags have no room.
+// what shows it; and 1 << the kind of each of its images whose kind comes after Cut, for which a look's flags have no room; and
+// kLayersToo (images.slang).
 PER_PIXEL uint kindsAfter(ImageHead h) { return h.after >> 16; }
 PER_PIXEL uint cuttersOf(ImageHead h) { return (h.after & 0xFFFFu) >> 1; }
 

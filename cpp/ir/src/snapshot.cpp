@@ -451,6 +451,7 @@ struct Checker {
       if (has_lamps) fail(at(".lamps"), dark);
       if (t.sky()) fail(at(".sky"), dark);
       if (t.fill()) fail(at(".fill"), dark);
+      if (t.sent()) fail(at(".sent"), dark);
     }
     const At lamps = at(".lamps");
     if (has_lamps)
@@ -467,12 +468,25 @@ struct Checker {
       Within<FillValue> w;
       w.values.clear();
       if (f->values())
-        for (const S::Vec3f* v : *f->values()) w.values.push_back({floats(*v), {}});
-      if (const auto* lean = f->lean(); lean && lean->size() != w.values.size())
-        fail(at(".fill.lean"), "not one for each value");
-      else if (lean)
-        for (flatbuffers::uoffset_t i = 0; i < lean->size(); ++i) w.values[i].lean = floats(*lean->Get(i));
+        for (const S::Vec3f* v : *f->values()) w.values.push_back({floats(*v)});
       within(at(".fill"), w, f->steps());
+    }
+    if (const S::SentAround* s = t.sent()) {
+      const At sent = at(".sent");
+      const std::size_t places = s->places() ? s->places()->size() : 0, each = 3 * SentValue::kNumbers * places, all = s->values() ? s->values()->size() : 0;
+      if (!places || places > kMostSentPlaces) fail(sent(".places"), "not 1 to " + std::to_string(kMostSentPlaces) + " places");
+      else if (all % each) fail(sent(".values"), "not fifteen numbers for each place of a value");
+      else {
+        if (!s->reaches() || s->reaches()->size() != places) fail(sent(".reaches"), "not one for each place");
+        else if (std::ranges::any_of(*s->reaches(), [](float r) { return !(r > 0) || !std::isfinite(r); })) fail(sent(".reaches"), "one that is not finite and above 0");
+        if (!(s->near() > 0) || !std::isfinite(s->near())) fail(sent(".near"), "not finite and above 0");
+        for (const S::Vec3f* p : *s->places())
+          if (!std::isfinite(p->x()) || !std::isfinite(p->y()) || !std::isfinite(p->z())) return fail(sent(".places"), "a place that is not finite");
+        Within<SentValue> w;
+        w.values.assign(all / each, {});
+        for (std::size_t i = 0; i < all; ++i) w.values[i / each].at[i % each / (3 * SentValue::kNumbers)][i / SentValue::kNumbers % 3][i % SentValue::kNumbers] = s->values()->Get(flatbuffers::uoffset_t(i));
+        within(sent, w, s->steps());
+      }
     }
     {
       std::vector<DrawLamps> rows;
@@ -580,7 +594,7 @@ struct Checker {
     const auto held = [&](const char* name, float v, float low, float high = std::numeric_limits<float>::max()) {
       if (!(v >= low && v <= high)) fail(at(name), "outside its range, or no number");
     };
-    held(".bloom", f.bloom(), 0, 1), held(".bloom_from", f.bloom_from(), 0), held(".halation", f.halation(), 0);
+    held(".bloom", f.bloom(), 0, 1), held(".bloom_from", f.bloom_from(), 0), held(".halation", f.halation(), 0), held(".glare", f.glare(), 0), held(".vignette", f.vignette(), 0);
     held(".contrast", f.contrast(), 0), held(".contrast_around", f.contrast_around(), std::numeric_limits<float>::min());
     held(".saturation", f.saturation(), 0), held(".grain", f.grain(), 0), held(".exposure", f.exposure(), std::numeric_limits<float>::min());
     bool tints = false;
@@ -596,7 +610,7 @@ struct Checker {
     if (!grain && f.time() != 0) fail(at(".time"), "stated without grain");
     if (f.overlay_above() && !f.above_white()) fail(at(".overlay_above"), "stated where the picture may not pass white");
     const S::OverlayStep* s = f.fixed();
-    if (!spreads && !tints && !grain && f.contrast() == 1 && f.saturation() == 1 && f.exposure() == 1 && (s || !f.above_white()))
+    if (!spreads && !(f.glare() > 0) && !(f.vignette() > 0) && !tints && !grain && f.contrast() == 1 && f.saturation() == 1 && f.exposure() == 1 && (s || !f.above_white()))
       fail(at, "changes nothing; the section is then absent, or only says that the picture may pass white");
     if (!s) return;
     const At fixed = at(".fixed");
@@ -636,6 +650,16 @@ std::unique_ptr<S::SkyLightT> even_sky(const std::array<float, 3>& radiance) {
   const S::Vec3f r(radiance[0], radiance[1], radiance[2]);
   sky->values.push_back(S::SkyValue(r, r, r));
   return sky;
+}
+
+std::unique_ptr<S::SentAroundT> sent_table(const SentAround& s) {
+  auto out = std::make_unique<S::SentAroundT>();
+  for (const auto& p : s.places) out->places.push_back(S::Vec3f(p[0], p[1], p[2]));
+  out->reaches = s.reaches, out->near = s.near, out->steps = s.light.steps;
+  for (const SentValue& v : s.light.values)
+    for (std::size_t k = 0; k < s.places.size(); ++k)
+      for (const auto& four : v.at[k]) out->values.insert(out->values.end(), four.begin(), four.end());
+  return out;
 }
 
 Diagnostics validate_snapshot(const S::FrameSnapshot& snapshot, std::uint32_t shutter_steps, SnapshotChecks checks) {

@@ -563,7 +563,14 @@ struct Taken {
 };
 std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const CastScenes> scenes, U step, bool whole,
                          float opacity, const Taken* taken, std::span<const NodeRef> changes_of = {}) {
+  if (view3d::many_lamps(*d.scene3)) {
+    if (!changes_of.empty()) throw std::invalid_argument("shadows: what many lamps' shares go through within a shutter is not told");
+    if (!whole && scene::scene3_steps(d) > kMoments) throw std::invalid_argument("shadows: a shutter of more plain steps than moments that rays tell apart");
+    return {add_many(b, d, surfaces, scenes, step, whole, opacity)};
+  }
   const auto nodes = view3d::share_nodes(*d.scene3);
+  if (!nodes.empty() && !view3d::kManyDrawn && d.scene3->lamps.size() > view3d::kMaxLights)
+    throw std::invalid_argument("the scene has " + std::to_string(d.scene3->lamps.size()) + " lamps, and some cast shadows: a Mac draws eight such yet, a Linux GPU 64");
   if (nodes.size() > kMostNodes)
     throw std::invalid_argument("shadows: lamps that cast in " + std::to_string(nodes.size()) + " nodes of " + std::to_string(kNodeLamps) + ", past " + std::to_string(kMostNodes));
   if (scenes.size() != nodes.size()) throw std::invalid_argument("shadows: scenes of " + std::to_string(scenes.size()) + " nodes for " + std::to_string(nodes.size()));
@@ -611,7 +618,7 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
 std::vector<rays::Scenes> scenes_of(const std::shared_ptr<const scene::FrameDescription>& d, U steps, const rays::Casters::Choice& choice) {
   std::vector<rays::Scenes> out;
   std::vector<std::vector<std::uint8_t>> of;
-  for (const auto& lamps : view3d::share_nodes(*d->scene3)) {
+  for (const auto& lamps : view3d::share_nodes(*d->scene3, view3d::many_lamps(*d->scene3) ? 64 : kNodeLamps)) {
     of.push_back(view3d::share_casters(*d->scene3, lamps));
     if (const auto same = std::ranges::find(of, of.back()); same != of.end() - 1) {
       out.push_back(out[std::size_t(same - of.begin())]);
@@ -746,6 +753,7 @@ void register_shadows(Registry& r) {
   of.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * changes::kRecord}}; };
   require(r.add_implementation(std::move(of), &error));
   require(r.prefer(kLampChanges, gpu::DeviceClass::VulkanCore, {"rays"}, &error));
+  register_many(r);
   const std::string first = group_of(kRays[0]);
   // A second view's is Vulkan's alone, as the shutter of two views is.
   for (const char* kind : {kLampSharesKind, kLampSharesFromFirst}) require(r.prefer(kind, gpu::DeviceClass::VulkanCore, {first}, &error));

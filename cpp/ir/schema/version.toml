@@ -73,7 +73,8 @@
 # 71: what a shader draws in space: ShaderPoint.AlongRay, DensityKind.Shader, Density.shader, low,
 #     high and detail.
 # 72: solids cut open: Cutter and CutterShape, Node.cut_by, Surface.body, Surface.body_with and CutColor.
-# 73: a shape that turns into another inside the object, an outline the build captures and pairs
+# 73: in the finish a veil of light and darker corners, Glare and Vignette, and a snapshot's; a point of light: DensityKind.Point.
+#     A shape that turns into another inside the object, an outline the build captures and pairs
 #     (LinearPath.captured, OutlineCapture, OutlineEnd, Baked.outlines), among a Glyph's drawings too (Glyph.outlines), an
 #     alternate's own look (PathLook), a box of one drawing alone (Read.drawing), a warp that belongs to the drawing it
 #     began on, and the widths an outline goes to (PathVerbs.widths_to). Morph, MorphData, MorphBake and the property MorphProgress are gone.

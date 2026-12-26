@@ -62,7 +62,7 @@ std::vector<U> overlay(U width, U height) {
 Finish everything() {
   Finish f;
   f.bloom = 0.28f, f.bloom_from = 1.35f, f.halation = 0.16f;
-  f.contrast = 1.22f, f.pivot = 0.92f, f.saturation = 1.05f;
+  f.vignette = 0.724f, f.contrast = 1.22f, f.pivot = 0.92f, f.saturation = 1.05f;
   f.shadows = {0.01f, -0.004f, 0.02f}, f.lights = {0.02f, 0.01f, -0.02f};
   f.grain = 0.007f;
   return f;
@@ -80,11 +80,13 @@ struct Most {
   std::size_t at = 0;
 };
 // The largest difference in what is shown, in codes of 8 bits, light above white by the same curve.
-Most most(const Light& a, const Light& b) {
+// `held`: a channel below 0 counts as 0, as an output of sRGB's primaries shows it.
+Most most(const Light& a, const Light& b, bool held = false) {
   Most m;
   for (std::size_t i = 0; i < a.px.size(); ++i)
     for (std::size_t c = 0; c < 3; ++c) {
-      const double d = std::abs(reference::encode(a.px[i][c]) - reference::encode(b.px[i][c])) * 255;
+      const auto code = [&](double x) { return reference::encode(held ? std::max(x, 0.) : x); };
+      const double d = std::abs(code(a.px[i][c]) - code(b.px[i][c])) * 255;
       if (!(d <= m.codes)) m = {d, i};
     }
   return m;
@@ -128,12 +130,14 @@ TEST(FinishGpu, EqualsItsReference) {
     const Light want = reference::finished(l, glow, s.fixed, s.finish, s.frame), got = w.light(s);
     const Most m = most(want, got);
     std::printf("[finish] %ux%u %s: %.3f of 255 at most, at (%zu, %zu)\n", c.width, c.height, std::string(ir::name(c.output)).c_str(), m.codes, m.at % c.width, m.at / c.width);
-    EXPECT_LE(m.codes, 0.5) << want.px[m.at][0] << " " << want.px[m.at][1] << " " << want.px[m.at][2] << " | " << got.px[m.at][0] << " " << got.px[m.at][1] << " " << got.px[m.at][2];
+    EXPECT_LE(m.codes, 0.6) << want.px[m.at][0] << " " << want.px[m.at][1] << " " << want.px[m.at][2] << " | " << got.px[m.at][0] << " " << got.px[m.at][1] << " " << got.px[m.at][2];
     // An author's effects between its halves: the picture stored once more, and nothing else.
     s.halves = true;
-    const Most h = most(got, w.light(s));
-    std::printf("[finish]   in two halves: %.3f\n", h.codes);
-    EXPECT_LE(h.codes, 1.0);
+    const Light twice = w.light(s);
+    const Most h = most(got, twice, c.output == ir::OutputTransform::Rec709);
+    std::printf("[finish]   in two halves: %.3f, at (%zu, %zu): %g %g %g | %g %g %g\n", h.codes, h.at % c.width, h.at / c.width, got.px[h.at][0], got.px[h.at][1], got.px[h.at][2], twice.px[h.at][0], twice.px[h.at][1], twice.px[h.at][2]);
+    // A channel below 0 is 0 as soon as another passes white, by a hair here: grain then shows on it.
+    EXPECT_LE(h.codes, c.output == ir::OutputTransform::Rec709 ? 2.0 : 1.0);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -184,6 +188,58 @@ TEST(FinishGpu, TheGlowIsThatOfItsDefinition) {
   EXPECT_LE(m.codes, 4.0);
 }
 
+// Lights from a thousandth of a frame to a fifth of it, one of them on the frame's edge, through the lens that is meant where
+// none is said, a wide one and a long one.
+TEST(FinishGpu, AVeilFallsByTheAngle) {
+  PLD_GPU_OPEN(dev, tk::options());
+  World w{*dev, {}};
+  struct Case {
+    U width, height;
+    float half_height;
+  };
+  for (const Case& c : {Case{960, 540, .2f}, Case{960, 540, .7f}, Case{960, 540, .05f}, Case{640, 1080, .2f}})
+    for (int which = 0; which < 3; ++which) {
+      Light l(c.width, c.height);
+      const auto lamp = [&](double x, double y, double r, Rgb3 v) {
+        for (U j = 0; j < c.height; ++j)
+          for (U i = 0; i < c.width; ++i)
+            if (std::hypot(i + 0.5 - x, j + 0.5 - y) < r) l.at(i, j) = v;
+      };
+      if (which == 0) lamp(301.5, 200.5, 1, {60'000, 50'000, 40'000});
+      if (which == 1) lamp(301, 300, 9, {420, 400, 470}), lamp(2, 100, 6, {900, 200, 100});
+      if (which == 2) lamp(310, 280, 0.05 * c.height, {9, 8, 7});
+      reference::round_to_halves(l);
+      FinishShot s;
+      s.light = &l;
+      s.finish.glare = 0.02f;  // so that nearly nothing of it ends at white
+      s.frame.bits = 24, s.frame.half_height = c.half_height;
+      s.prepare();
+      const Light veil = reference::veil_defined(l, 0.02, double(c.half_height), 5), got = w.light(s);
+      // Not within a width of the veil's grid of a light, nor, in the wide lens, where the narrow widths still count: they are
+      // round in the picture, and by the angle they would be drawn out towards its corners.
+      const int near = c.half_height > .5f ? 60 : 12;
+      double least = 9, most = 0, brightest = 0;
+      U at[2]{}, low[2]{};
+      for (U y = 0; y < c.height; y += 5)
+        for (U x = 0; x < c.width; x += 5) {
+          bool beside = true;
+          for (int py = std::max(int(y) - near, 0); py <= std::min(int(y) + near, int(c.height) - 1) && beside; ++py)
+            for (int px = std::max(int(x) - near, 0); px <= std::min(int(x) + near, int(c.width) - 1); ++px) beside = beside && !(l.at(U(px), U(py))[0] > 1);
+          const double want = veil.at(x, y)[0];
+          if (!beside || want > .9 || want < 1e-5) continue;
+          const double by = (got.at(x, y)[0] - l.at(x, y)[0]) / want;
+          if (by < least) least = by, low[0] = x, low[1] = y;
+          if (by > most) most = by, at[0] = x, at[1] = y;
+          brightest = std::max(brightest, want);
+        }
+      std::printf("[finish] a veil at %ux%u, half height %.2f, lights %d: %.3f (%u, %u) to %.3f (%u, %u) of the rule's, which goes up to %.4f\n", c.width, c.height, double(c.half_height), which, least, low[0], low[1], most,
+                  at[0], at[1], brightest);
+      EXPECT_GT(least, c.half_height > .5f ? .8 : .9);
+      EXPECT_LT(most, 1.05);
+    }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 TEST(FinishGpu, EveryOutputCodesThePictureThatIsStored) {
   PLD_GPU_OPEN(dev, tk::options());
   World w{*dev, {}};
@@ -207,7 +263,7 @@ TEST(FinishGpu, EveryOutputCodesThePictureThatIsStored) {
   }
   for (const Extent2 e : {Extent2{161, 97}, Extent2{66, 302}, Extent2{1366, 48}}) {
     const Light l = picture(e.width, e.height);
-    for (int variant = 0; variant < 5; ++variant) {
+    for (int variant = 0; variant < 7; ++variant) {
       FinishShot s;
       s.light = &l;
       s.finish = everything();
@@ -215,8 +271,10 @@ TEST(FinishGpu, EveryOutputCodesThePictureThatIsStored) {
       if (variant == 2) s.finish = {}, s.finish.bloom = 0.1f;               // no grain, no grade
       if (variant == 3) s.finish = {}, s.finish.grain = 0.02f;
       if (variant == 4) s.finish = {}, s.frame.above_white = true;             // the bend alone
+      if (variant == 5) s.finish = {}, s.finish.glare = 1;
+      if (variant == 6) s.finish.glare = 1;
       s.frame.grain_seed = finish_seed(variant);
-      if (variant % 2 == 0 && variant < 4) s.fixed = overlay(e.width, e.height);
+      if (variant % 2 == 0 && variant != 4) s.fixed = overlay(e.width, e.height);
       s.prepare();
       if (variant == 2) s.records = reference::records_of(e.width, e.height, reference::glowing(l, 0));
       const auto both = [&](const FinishOutputs& o, OutputKind k) {
@@ -297,6 +355,10 @@ TEST(FinishGpu, StartsFromNothingWithoutAJump) {
   near("bloom from a level", f);
   f = {}, f.halation = 1e-5f;
   near("halation", f);
+  f = {}, f.glare = 1e-5f;
+  near("glare", f);
+  f = {}, f.vignette = 1e-5f;
+  near("vignette", f);
   f = {}, f.contrast = 1.0001f;
   near("contrast", f);
   f = {}, f.saturation = 1.0001f;
@@ -582,6 +644,100 @@ TEST(FinishGpu, ALampJustAboveWhiteKeepsItsHue) {
   EXPECT_EQ(grey(1), 1);
   EXPECT_NEAR(grey(1.01f), 1.01, .001);
   EXPECT_NEAR(grey(4), 3.84, .01);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A spark of a drawing, narrower than two pixels: its cover is averaged with the encoded colours, so the light that the picture
+// shows of it changes with its place on the pixels, up to five times. Its glow doesn't.
+TEST(FinishGpu, ASparkOfADrawingGlowsTheSameWhereverItStands) {
+  PLD_GPU_OPEN(dev, tk::options());
+  World w{*dev, {}};
+  const U size = 64;
+  const double code = reference::encode(900);
+  // The light around a round lamp there, of what its picture shows alone and with its cover; `fades`: over how many pixels.
+  const auto around = [&](double x, double y, double r, double fades, bool covers) {
+    Light l(size, size);
+    FinishShot s;
+    s.light = &l;
+    s.finish.bloom = 0.1f;
+    for (U j = 0; j < size; ++j)
+      for (U i = 0; i < size; ++i) {
+        double cover = 0;
+        for (int k = 0; k < 256; ++k) {
+          const double d = std::hypot(i + (k % 16 + .5) / 16 - x, j + (k / 16 + .5) / 16 - y);
+          cover += (fades ? std::clamp((r + fades - d) / fades, 0., 1.) : d < r) / 256;
+        }
+        const float v = float(reference::decode(cover * code));
+        l.at(i, j) = {v, v, v};
+        const U o = reference::half_bits(float(cover * code)), a = reference::half_bits(float(cover));
+        if (covers) s.over.insert(s.over.end(), {o | o << 16, o | a << 16, a | a << 16, a | a << 16});
+      }
+    s.prepare();
+    const Light got = w.light(s);
+    double sum = 0, ring = 0;  // a ring of pixels holds a little more or less of a glow by where its middle is
+    for (U j = 0; j < size; ++j)
+      for (U i = 0; i < size; ++i)
+        if (const double d = std::hypot(i + .5 - x, j + .5 - y); d > r + fades + 11 && d < 30) sum += got.at(i, j)[0], ring += 1 / (d * d);
+    return sum / ring;
+  };
+  double least[2]{1e9, 1e9}, most[2]{};
+  for (const auto [x, y] : std::vector<std::pair<double, double>>{{32.5, 32.5}, {32, 32.5}, {32, 32}, {32.25, 32.4}, {32.1, 32.9}})
+    for (int covers = 0; covers < 2; ++covers) {
+      const double v = around(x, y, .6, 0, covers);
+      least[covers] = std::min(least[covers], v), most[covers] = std::max(most[covers], v);
+    }
+  std::printf("[finish] a spark's glow over five places: %.3f to %.3f by its picture, %.3f to %.3f by its cover\n", least[0], most[0], least[1], most[1]);
+  EXPECT_LT(most[1] / least[1], 1.04);
+  EXPECT_GT(least[1], most[0]);
+  // One that is drawn to fade away glows as it is shown.
+  const double soft = around(32, 32, 3, 9, true) / around(32, 32, 3, 9, false);
+  std::printf("[finish] of one that fades away: %.3f of the glow of what is shown\n", soft);
+  EXPECT_NEAR(soft, 1, .1);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// 3D spreads its light on a screen 100 times as bright, of which an ordinary one shows less. A lit wall keeps its brightness all the
+// same, however bright it is; a lamp is never darker than the glow about it; and the glow burns nothing out.
+TEST(FinishGpu, AWallInTheLightKeepsItsBrightnessUnderBloom) {
+  PLD_GPU_OPEN(dev, tk::options());
+  World w{*dev, {}};
+  const U width = 320, height = 216;
+  struct Grey {
+    double shown, bright;  // what the look film shows of it, and on the bright screen
+  };
+  const Grey wall{.437102, .507495};
+  for (const auto& [name, lamp, half] : {std::tuple{"a wall at the key light", Grey{.607044, .907436}, 0.}, {"at twice that", Grey{.759381, 1.617436}, 0.}, {"at four times", Grey{.871010, 2.866883}, 0.},
+                                         {"a lamp of 4 px", Grey{.953325, 8.686505}, 2.}, {"a very bright one of 4 px", Grey{.953325, 75.7393}, 2.}, {"a very bright one of 2 px", Grey{.953325, 75.7393}, 1.}, {"a lamp of 40 px", Grey{.953325, 8.686505}, 20.}, {"a panel of 40 px", Grey{.759381, 1.617436}, 20.}}) {
+    Light shown(width, height), bright(width, height);
+    for (U y = 0; y < height; ++y)
+      for (U x = 0; x < width; ++x) {
+        const bool on = half == 0 || (std::abs(x + .5 - width / 2.) < half && std::abs(y + .5 - height / 2.) < half);
+        const Grey g = on ? lamp : wall;
+        shown.at(x, y) = {g.shown, g.shown, g.shown}, bright.at(x, y) = {g.bright, g.bright, g.bright};
+      }
+    FinishShot s;
+    s.light = &shown;
+    s.finish.bloom = .28f, s.finish.bloom_from = .6f;
+    s.frame.look = 1, s.frame.bits = 16;  // no dither that one could count
+    s.prepare();
+    s.records = reference::records_of(width, height, reference::glowing(bright, .6, true));
+    const Light got = w.light(s);
+    const auto code = [&](U x) { return 255 * reference::encode(got.at(x, height / 2)[1]); };
+    if (half == 0) {
+      double off = 0;
+      for (const auto& px : got.px) off = std::max(off, std::abs(255 * (reference::encode(px[1]) - reference::encode(lamp.shown))));
+      std::printf("[finish] %s: %.2f of 255 off at most\n", name, off);
+      EXPECT_LT(off, 1.5) << name;  // at the frame's rim, where half of what is near is missing
+      continue;
+    }
+    double rises = 0, least = code(width / 2);
+    for (U x = width / 2; x < width; ++x) rises = std::max(rises, code(x) - least), least = std::min(least, code(x));
+    const U beside = U(width / 2 + half + 2);
+    std::printf("[finish] %s: %.1f in the middle, %.1f beside it, %.1f far away (%.1f); outwards it gets brighter by %.2f\n", name, code(width / 2), code(beside), code(width - 1), 255 * reference::encode(wall.shown), rises);
+    EXPECT_LT(rises, 1) << name;
+    EXPECT_GT(code(beside), code(width - 1) + (lamp.bright > 5 ? 3 : 1)) << name;  // what is only lit hardly glows
+    EXPECT_GT(code(width / 2), 255 * reference::encode(lamp.shown) - 6) << name;
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

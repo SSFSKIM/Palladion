@@ -879,10 +879,10 @@ Worker::StateParts Worker::state_parts() const {
 
 namespace {
 
-/// Whether light from all round falls on anything of the frame that things darken. All such light has a fill in it: of a sky or
-/// an environment what those things send on (eval's frame_light.h). One without arrives whole.
-bool lit_around(const Scene3& s) {
-  return !s.fill.dark() &&
+/// Whether light from all round falls on anything of the frame that things darken. Such light has a fill in it, or what
+/// those things send on (eval's frame_light.h). A sky or an environment that casts no shadows arrives whole without either.
+bool lit_around(const OpenedScene::Impl& o, const Scene3& s) {
+  return (!s.fill.dark() || !s.sent.places.empty() || (!s.sky.dark() && o.around->times(o).sky_casts())) &&
          std::ranges::any_of(s.runs, [](const Scene3::Placed& p) { return p.run->lit; });
 }
 
@@ -918,7 +918,7 @@ std::shared_ptr<const FrameDescription> Worker::State::oracle(std::int64_t frame
   ctx.opening = [&] { return &opening_view; };
   detail::Writer w(o, views.size(), [&](std::size_t k) -> const Scene* { return views[k].get(); }, times, ctx);
   auto d = w.run(scene);
-  if (d && !bare && lit_around(*d->scene3)) {
+  if (d && !bare && lit_around(o, *d->scene3)) {
     d->around = around_of(*d, w.drawn(), w.origin(), first_alike(frame, shutter));
     if (!d->around) return nullptr;
     d->digest = digest_with(d->digest, *d->around);
@@ -950,7 +950,8 @@ std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d
   };
   auto out = std::make_shared<Around>();
   out->still = still_in(*d.scene3, drawn);
-  out->reach = float(times.reach());
+  out->reach = d.scene3->sent.places.empty() ? float(times.reach()) : d.scene3->sent.near;
+  out->sky = times.sky();
   d.scene3->each_draw([&](std::uint32_t i, const Draw3& draw) {
     const eval::Bounds& held = drawn[i].box;
     if (out->still[i] || draw.domain != schema::RadiometricDomain::SceneReferred || held.empty()) return;
@@ -1137,6 +1138,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
           ok = ok && ir::finite_light(v) && (l.kind != schema::LightKind::Rectangle || ir::square_panel(v.place));
       for (const SkyValue& v : d->scene3->sky.values) ok = ok && ir::finite_light(v);
       for (const FillValue& v : d->scene3->fill.values) ok = ok && ir::finite_light(v);
+      for (const ir::SentValue& v : d->scene3->sent.light.values) ok = ok && ir::finite_light(v);
       if (d->scene3->picture)
         for (const PictureValue& v : d->scene3->picture->value.values) ok = ok && ir::finite_light(v);
       for (const Scene3::Placed& p : d->scene3->runs)
@@ -1158,7 +1160,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     if (d && !w.finish_fault().empty()) eval::finish_fault(frame, w.finish_fault(), own);
     if (d && !own.has_errors()) {
       s.drew = w.drawn(), s.origin = w.origin();
-      if (!s.bare && lit_around(*d->scene3)) {
+      if (!s.bare && lit_around(s.o, *d->scene3)) {
         d->around = s.around_of(*d, s.drew, s.origin, s.first_alike(frame, shutter));
         if (!d->around) own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a view of what stands still about it could not be described");
         else d->digest = digest_with(d->digest, *d->around);

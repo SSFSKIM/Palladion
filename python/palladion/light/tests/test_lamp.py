@@ -16,7 +16,7 @@ import palladion as P
 from palladion import core
 from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.animation.tests.golden import Evaluated
-from palladion.core import lighting
+from palladion.core import default_light, lighting
 from palladion.core import nodes as N
 from palladion.core.scene import SceneInvalid
 from palladion.ir import container
@@ -25,7 +25,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear
 
 RECTANGLE, SUN, FILL = fb.LightKind.Rectangle, fb.LightKind.Directional, fb.LightKind.Fill
-WHITE = lighting.LAMPS[0][5]
+ONE, WHITE = (lambda main: (main.lux, main.color))(default_light.SETS[default_light.DEFAULT].lamps[0])  # what a scene without a word has
 
 
 def here() -> int:
@@ -330,6 +330,25 @@ def test_what_glints_of_it_and_what_does_not_are_numbers_that_move() -> None:
         P.Lamp((0, 0), specular=0)
 
 
+def test_its_strength_counts_once_beside_that_of_a_light(film) -> None:
+    """`Light` has a `strength` of its own, which the light that a lamp makes leaves alone."""
+    sun, plain = P.Lamp(direction=(1, 0, 1), illuminance=6, strength=.5), N.Light(kind="directional", key="plain", casts_shadows=False)
+    plain.illuminance, plain.strength = 6, .5
+    s = scene_of(P.Box(), sun, P.Mobject(plain))
+    s.play(sun.strength.animate(rate_func=linear).set_value(1), plain.strength.animate(rate_func=linear).set_value(1))
+    s.wait(.5)
+    f = film(s)
+    for frame, lux in ((0, 3), (2, 4.5), (5, 6)):
+        close([x.illuminance for x in f.lights(frame)], (lux, lux))
+
+
+@pytest.mark.parametrize("fill, said", [(None, 1), (.3, .3), (0, None)])
+def test_lamps_alone_have_the_light_that_things_send_on(film, fill, said) -> None:
+    s = P.Scene(fps=4, fill_light=fill)
+    s.add(P.Box(), P.Lamp(direction=(1, 0, 1)), P.Lamp((0, 0, 5), size=1))
+    close([x.illuminance for x in film(s).lights(0, FILL)], [] if said is None else [said])
+
+
 def test_a_lamp_for_some_things_names_them() -> None:
     scene, ball, floor = P.Scene(), P.Sphere(), P.Box(9, 9, .1)
     group = P.Group(ball, P.Box())
@@ -618,7 +637,7 @@ def test_a_lamp_fades_into_another(film) -> None:
     s.wait(.5)
     f = film(s)
     lux = [sum(lamp.lux((0, 0, 0)) for lamp in f.lights(k)) for k in range(10)]
-    one = lighting.LAMPS[0][6]
+    one = ONE
     close((lux[0], lux[4], lux[8]), (one, 2 * one, one), 2e-2)
     assert min(lux) > .9 * one, lux
 
@@ -630,7 +649,7 @@ def test_a_panel_has_a_place_in_the_world_and_no_distance() -> None:
 
 # -- the scene's light -----------------------------------------------------------------------------------------------------
 def test_it_takes_the_place_of_the_default_lamps(film) -> None:
-    assert len(film(scene_of(P.Box())).lights()) == 3
+    assert len(film(scene_of(P.Box())).lights()) == len(default_light.SETS[default_light.DEFAULT].lamps) > 1
     f = film(scene_of(P.Box(), P.Lamp(direction=(0, 0, 1))))
     assert len(f.lights()) == 1 and len(f.lights(0, FILL)) == 1
     s = P.Scene(fps=4, fill_light=0)
@@ -843,6 +862,6 @@ def test_the_guides_scene_is_lit_as_it_says(film) -> None:
     f = film(said["scene"])
     lit = [[lamp for lamp in f.lights(frame) if lamp.on] for frame in (0, len(f.ev.frames) - 1)]
     assert [len(x) for x in lit] == [2, 2] and [lamp.casts for x in lit for lamp in x] == [True, True, True, False]
-    close(lit[0][0].lux((0, 0, 1)), lighting.LAMPS[0][6], 2e-2)
+    close(lit[0][0].lux((0, 0, 1)), ONE, 2e-2)
     for words in re.findall(r"`(P\.Lamp\([^`]*\))`", guide.split("\n###")[0]):
         eval(words, said)

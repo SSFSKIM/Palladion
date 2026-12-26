@@ -264,6 +264,7 @@ MOVING_PLACES = ("resting", "full", "none")  # the same
 OUTPUT_TRANSFORMS = ("sRGB", "Rec.709", "Display P3", "PQ")  # palladion/ir/output_transform.h's
 FILM_LOOK = "PALLADION_FILM_LOOK"  # in the environment of a film's scene: the look of one that states none
 FILM_FINISH = "PALLADION_FILM_FINISH"  # and what the film says is done to the whole picture (`core/finish.py` film_text)
+FILM_LIGHT = "PALLADION_FILM_LIGHT"  # and the light
 
 
 def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argparse.Namespace:
@@ -1789,6 +1790,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     if core.look is None:
         core.look = os.environ.get(FILM_LOOK) or None
     say_film(core, os.environ.get(FILM_FINISH))
+    core.film_light = os.environ.get(FILM_LIGHT) or None
     runner = runner_of(scene, flags, script_path, out)
     runner.report.update({**_script_of(flags, script_path), "preset": flags.preset, "size": list(size),
                           "look": runner.look,

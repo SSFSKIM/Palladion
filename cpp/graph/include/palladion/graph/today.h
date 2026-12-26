@@ -172,8 +172,8 @@ struct Seen {
   std::vector<Input> surfaces{};
 };
 /// What finishes a frame's picture (loop::add_finish over the description's): given the composite, what adds the package's
-/// effects over a picture, and what the composite saw, it returns what is shown. None is seen of a frame without 3D, nor of
-/// one that engine.shutter draws, whose views are its own.
+/// effects over a picture, and what the composite saw, it returns what is shown. Of a frame without 3D only
+/// the overlay is seen, where one holds for all of it; nothing of one that engine.shutter draws, whose views are its own.
 using FinishBy = std::function<NodeRef(GraphBuilder&, NodeRef light, const std::function<NodeRef(NodeRef)>& effects, const std::optional<Seen>& seen)>;
 /// Whether a call's values are read from memory, as they and its handles are more than a pushed block has room for
 /// (cpp/shaderc/src/wrapper.h block_of).

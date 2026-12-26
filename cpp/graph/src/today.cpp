@@ -381,6 +381,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const auto over = [&](std::size_t k) { return d.overlay.empty() ? Input::absent() : at(ov, k); };
   std::optional<Seen> seen;
   if (has3d && !pair) seen = {at(v3, steps3 / 2), {}, {}, over(ov.size() / 2), {}, view_params(steps3 / 2), surfaces};
+  if (!has3d && ov.size() == 1 && !roots.measured) seen = {.overlay = over(0)};  // the meter takes one without a view for blur
   if (!d.world.empty()) {
     if (!world || has3d || ov.size() > 1) {
       BuildResult r;

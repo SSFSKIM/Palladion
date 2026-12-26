@@ -72,6 +72,10 @@ std::shared_ptr<const graph::RegistrySnapshot> add_rows(const graph::RegistrySna
 // The registry with the finish (render/loop/finish.h), for frames of scenes that have one (Brought::finish).
 std::shared_ptr<const graph::RegistrySnapshot> add_finish(const graph::RegistrySnapshot&);
 
+// The registry whose lit surfaces may have a coat, a sheen or a gloss drawn out (render/view3d/layers.h), for a scene that states
+// one (Brought::layers). As it was on a machine whose surfaces are not lit from their pixels.
+std::shared_ptr<const graph::RegistrySnapshot> add_layers(const graph::RegistrySnapshot&);
+
 // The registry with engine.meter (render/view3d/meter.h), for a job that measures frames (TodayRoots::measured).
 std::shared_ptr<const graph::RegistrySnapshot> add_meter(const graph::RegistrySnapshot&);
 

@@ -15,6 +15,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.frame import is_live
 from palladion.mobject.values import fold
 from palladion.paint.images import ImagePaint
+from palladion.theme.colors import color, srgb_to_linear
 
 
 def _refuse(message: str, fix: str):
@@ -65,7 +66,7 @@ def lay(node, what: str, image: ImagePaint, kind: str, *, closes=(False, False),
     alpha = kind == "color" and image.alpha_cutoff is None and bool((pixels[..., 3] != 255).any())
     if image.alpha_cutoff is not None and kind != "color":
         _refuse(f"{what}({kind}={image!r}): the holes are cut by the image of its colour", "Give alpha_cutoff= to the image in color=.")
-    strength = image.strength if kind in ("normal", "occlusion") else 1.0
+    strength = image.strength if kind in ("normal", "coat_normal", "occlusion") else 1.0
     if not (0 <= strength < float("inf")) or kind == "occlusion" and strength > 1:
         _refuse(f"{what}({kind}={image!r}): a strength of {strength:g}", "A normal's is 0 or more, an occlusion's from 0 to 1.")
     node.maps = tuple(sorted([m for m in node.maps if m.kind != kind] + [SurfaceMap(kind, PaintUse(paint), uv_set, strength, alpha)],
@@ -79,11 +80,17 @@ def lay(node, what: str, image: ImagePaint, kind: str, *, closes=(False, False),
         node.double_sided = True
 
 
+# What lies over a surface, and how its gloss is drawn out: the words that every surface takes beside its other ones.
+OVER = ("coat", "coat_roughness", "coat_normal", "anisotropy", "anisotropy_turn", "sheen", "sheen_roughness")
+
+
 def finish(node, what: str, *, metalness, roughness, specular=1.0, normal=None, occlusion=None, emission=None, emission_strength=1.0,
-           unlit: bool = False, closes=(False, False)) -> None:
-    """How `node` shines, faces and is shut in, each a number or an image, and the light it gives of its own."""
+           unlit: bool = False, closes=(False, False), **over) -> None:
+    """How `node` shines, faces and is shut in, each a number or an image, the light it gives of its own, and what lies over it (OVER)."""
     from .emission import give
 
+    if wrong := [k for k in over if k not in OVER]:
+        raise TypeError(f"{what}() got an unexpected keyword argument {wrong[0]!r}")
     shine(node, what, closes, metalness=metalness, roughness=roughness, specular=specular)
     said = {"unlit": True} if unlit else {}
     if emission is not None:
@@ -92,13 +99,15 @@ def finish(node, what: str, *, metalness, roughness, specular=1.0, normal=None, 
         said["emission_strength"] = emission_strength
     if said:
         give(node, what, closes, **said)
-    for kind, image in (("normal", normal), ("occlusion", occlusion)):
+    for kind, image in (("normal", normal), ("occlusion", occlusion), ("coat_normal", over.pop("coat_normal", None))):
         if image is not None:
             lean(node, what, kind, image, closes)
+    if over:
+        shine(node, what, closes, **over)
 
 
 def lean(node, what: str, kind: str, image, closes=(False, False)) -> None:
-    """Gives `node` its `normal` or `occlusion`, or with None takes it."""
+    """Gives `node` its `normal`, `coat_normal` or `occlusion`, or with None takes it."""
     if image is None:
         node.maps = tuple(m for m in node.maps if m.kind != kind)
         tidy(node)
@@ -109,9 +118,11 @@ def lean(node, what: str, kind: str, image, closes=(False, False)) -> None:
     tidy(node)
 
 
-# Roughness is read from an image's green and metalness from its blue, as glTF has them; a grey image is alike in all. The two
-# are one map, so one that is a number leaves its part at 255 and is the material's.
-_PART = {"roughness": 1, "metalness": 2}
+# Which image says a word, where in it, and where in the author's that is read: roughness from the green and metalness from
+# the blue, as glTF has them; a grey image is alike in all. The two are one map, so one that is a number leaves its part at 255
+# and is the material's. A coat and its roughness are such a pair, and so are the colour of a sheen and its roughness.
+_PART = {"roughness": ("metal_rough", 1, 1), "metalness": ("metal_rough", 2, 2), "coat": ("coat", 0, 0), "coat_roughness": ("coat", 1, 1),
+         "sheen": ("sheen", slice(3), slice(3)), "sheen_roughness": ("sheen", 3, 1)}
 
 
 def _map(node, kind: str):
@@ -130,56 +141,95 @@ def shines_by_image(node) -> bool:
 
 
 def shone(node, name: str):
-    """The image that says `node`'s roughness, metalness or specular, or None where a number does."""
-    if name == "specular":
+    """The image that says `node`'s roughness, metalness, specular or a word of OVER, or None where a number does."""
+    if name not in _PART:
         return worn(node, name) or _map(node, name)
-    on = _map(node, "metal_rough")
-    if on is None or (on.paint.node.pixels[..., _PART[name]] == 255).all():
+    kind, part, _ = _PART[name]
+    on = _map(node, kind)
+    if on is None or (on.paint.node.pixels[..., part] == 255).all():
         return None
     return on.paint.node.__dict__.get("_said", {}).get(name, on)
 
 
 def shine(node, what: str, closes=(False, False), **given) -> None:
-    """Gives `node` its roughness, its metalness and its specular, each a number or an image; what isn't given stays as it is."""
+    """Gives `node` its roughness, its metalness, its specular and what lies over it, each a number (a sheen a colour) or an
+    image; what isn't given stays as it is."""
     if "specular" in given:
         _gloss(node, what, given.pop("specular"), closes)
+    if "anisotropy_turn" in given:
+        node.anisotropy_turn = given.pop("anisotropy_turn")
+    if "anisotropy" in given:
+        _drawn(node, what, given.pop("anisotropy"), closes)
+    for pair in (("roughness", "metalness"), ("coat", "coat_roughness"), ("sheen", "sheen_roughness")):
+        if some := {k: given[k] for k in pair if k in given}:
+            _pair(node, what, pair, some, closes)
+
+
+def _pair(node, what: str, pair: tuple[str, str], given: dict, closes) -> None:
+    """Two words that one image says."""
+    kind = _PART[pair[0]][0]
     images = {k: v for k, v in given.items() if isinstance(v, ImagePaint)}
-    kept = {k: shone(node, k) for k in _PART if k not in given}
+    kept = {k: shone(node, k) for k in pair if k not in given}
     kept = {k: v for k, v in kept.items() if v is not None}
-    on = _map(node, "metal_rough")
+    on = _map(node, kind)
     for k, v in given.items():
-        setattr(node, k, 1.0 if k in images else v)
+        if k == "sheen":
+            v = (1.0, 1.0, 1.0) if k in images else sheen_of(v)
+        setattr(node, k, 1.0 if k in images and k != "sheen" else v)
     if on is None and not images:
         return
     said = {**kept, **images}
     if len(said) == 2:
-        a, b = said["roughness"], said["metalness"]
+        a, b = said[pair[0]], said[pair[1]]
         size = lambda i: (i if isinstance(i, ImagePaint) else i.paint.node).pixels.shape  # noqa: E731
         placed = lambda i: _place(i) if isinstance(i, ImagePaint) else id(i)  # noqa: E731
         if size(a) != size(b) or placed(a) != placed(b):
             named = lambda i: repr(i) if isinstance(i, ImagePaint) else "the model's own"  # noqa: E731
-            _refuse(f"{what}(roughness={named(a)}, metalness={named(b)}): the two are read together, and are not of one size "
+            _refuse(f"{what}({pair[0]}={named(a)}, {pair[1]}={named(b)}): the two are read together, and are not of one size "
                     "and in one place", "Give both images one size, repeat=, offset= and angle=, or one of the two a number.")
     if not said:
-        node.maps = tuple(m for m in node.maps if m.kind != "metal_rough")
+        node.maps = tuple(m for m in node.maps if m.kind != kind)
         tidy(node)
         return
     source = lambda i: i.pixels if isinstance(i, ImagePaint) else i.paint.node.pixels  # noqa: E731
     first = next(iter(said.values()))
-    if len(said) == 2 and source(said["roughness"]) is source(said["metalness"]):
+    if kind == "metal_rough" and len(said) == 2 and source(said["roughness"]) is source(said["metalness"]):
         pixels = source(first)
     else:
         pixels = np.full(source(first).shape, 255, np.uint8)
         for k, i in said.items():
-            pixels[..., _PART[k]] = source(i)[..., _PART[k]]
+            _, to, of = _PART[k]
+            pixels[..., to] = source(i)[..., of if isinstance(i, ImagePaint) else to]
     if isinstance(first, ImagePaint):
-        lay(node, what, first, "metal_rough", closes=closes, pixels=pixels)
-        _map(node, "metal_rough").paint.node._said = said
+        lay(node, what, first, kind, closes=closes, pixels=pixels)
+        _map(node, kind).paint.node._said = said
     else:  # a model's, one of whose two is a number from now on
         paint = first.paint.node.copy()
         paint.pixels = pixels
         node.add(paint)
-        node.maps = tuple(replace(m, paint=replace(m.paint, node=paint)) if m.kind == "metal_rough" else m for m in node.maps)
+        node.maps = tuple(replace(m, paint=replace(m.paint, node=paint)) if m.kind == kind else m for m in node.maps)
+    tidy(node)
+
+
+def sheen_of(value):
+    """A sheen as it is stored, linear: a colour, or a number for a white one so strong."""
+    if is_live(value) or isinstance(value, (int, float)):
+        return (value,) * 3
+    return srgb_to_linear(color(value))
+
+
+def _drawn(node, what: str, value, closes) -> None:
+    """Its `anisotropy`: a number, or an image as glTF has it: how much in its blue, and which way in its red and green."""
+    if node.mesh is not None and node.uvs is None and node.tangents is None:
+        _refuse(f"{what}(anisotropy={value!r}): it has no u and v of its own, along which its gloss could be drawn out",
+                "Give a Mesh uvs=, two numbers for each vertex; a Sphere, a Box without rounded edges, a Cylinder, a Cone, a Torus, a "
+                "ParametricSurface and a Model have them.")
+    if isinstance(value, ImagePaint):
+        lay(node, what, value, "anisotropy", closes=closes)
+        value = 1.0
+    else:
+        node.maps = tuple(m for m in node.maps if m.kind != "anisotropy")
+    node.anisotropy = value
     tidy(node)
 
 

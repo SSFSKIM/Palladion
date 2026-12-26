@@ -39,6 +39,7 @@ def sheet(key="sheet", **kw):
 
 def draw(tmp_path, *content, options=(), size=(8, 4)):
     scene = Scene(fps=60, background=(0.0, 0.0, 0.0))
+    scene.camera.finish = None  # the light itself
     scene.add(*(c if not isinstance(c, (Surface, Light, Camera)) else Mobject(c) for c in content))
     scene.timeline = Wait(1.0, key="length")
     wire, package, out = tmp_path / "a.wire", tmp_path / "a.pldn", tmp_path / "out"
@@ -222,20 +223,18 @@ def test_a_frame_without_3d(tmp_path):
     assert draw(tmp_path, square(), size=WIDE, options=("--leave-out", "overlay"))[0].returncode == 3
 
 
-def test_what_a_sky_sends_on(tmp_path):
-    def room(*options):
+def test_a_lid_under_a_sky(tmp_path):
+    def room():
         sky = Light(kind="environment", key="sky")
         sky.color, sky.illuminance = (1.0, 1.0, 1.0), 0.4
         lid = Surface(positions=[(x, y, 5) for x, y, _ in SHEET["positions"]], indices=SHEET["indices"], key="lid")
         lid.base_color = (0.0, 0.0, 0.0)
         floor = sheet()
         floor.base_color, floor.metalness, floor.roughness = (1.0, 1.0, 1.0), 1.0, 0.0
-        return draw(tmp_path, floor, lid, sky, camera(), options=("--surface", "defined", *options))
+        return draw(tmp_path, floor, lid, sky, camera(), options=("--surface", "defined"))
 
-    for options, share in ((), 0.5), (("--sky-sent-on", "0"), 0.0):
-        _, picture, record = room(*options)
-        assert np.allclose(picture, encoded(0.4 * share) if share else 0, atol=4e-3) and record["sky_sent_on"] == share
-    assert room("--sky-sent-on", "2")[0].returncode == 2
+    _, picture, record = room()  # a black lid sends nothing on, and keeps all of it off
+    assert np.allclose(picture, 0, atol=4e-3) and "sky_sent_on" not in record
 
 
 def test_what_a_surface_mirrors(tmp_path):
@@ -249,9 +248,13 @@ def test_what_a_surface_mirrors(tmp_path):
         s.base_color, s.emission = (0.0, 0.0, 0.0), (0.25, 0.25, 0.25)
         return s
 
-    for rule, light in ((), 0.0), (("--mirror", "sky"), 0.0), (("--mirror", "neighbours"), 0.25):
+    # What shines sends light on, as the package measured it; along its own way a mirror finds the thing itself.
+    for rule, light in ((), None), (("--mirror", "sky"), None), (("--mirror", "neighbours"), 0.25):
         _, picture, record = draw(tmp_path, floor(), ceiling(), sun(), camera(), options=(*rule, "--surface", "defined"))
-        assert np.allclose(picture, encoded(light) if light else 0, atol=1e-3)
+        if light is None:
+            assert encoded(0.15) < np.mean(picture) < encoded(0.26) and record["mirror"] == "sky" and record["mirror_steps"] == 0
+            continue
+        assert np.allclose(picture, encoded(light), atol=0.01)  # the ceiling's own gloss sends a little on of the light that is measured there
         assert record["mirror"] == (rule[1] if rule else "sky") and record["mirror_steps"] == (light > 0)
     run, _, _ = draw(tmp_path, floor(), sun(), camera(), options=("--mirror-steps", "2"))
     assert run.returncode == 2

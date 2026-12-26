@@ -19,7 +19,7 @@ import math
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Camera, FormLamp, Light, Shader, ShaderValue, Tracker, lighting
+from palladion.core import Camera, FormLamp, Light, Shader, ShaderValue, Tracker, default_light, lighting
 from palladion.core import nodes as N
 from palladion.core.scene import SceneInvalid
 from palladion.core.tables import Copies
@@ -40,8 +40,8 @@ from . import form as F
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
 
-ONE = lighting.LAMPS[0][6]  # the lux of `strength=1` on what a lamp is aimed at: what the default key lamp gives
-WHITE = linear_to_srgb(lighting.LAMPS[0][5])  # and its colour
+_KEY = default_light.SETS[default_light.DEFAULT].lamps[0]  # the main lamp of a scene that states none
+ONE, WHITE = _KEY.lux, linear_to_srgb(_KEY.color)  # `strength=1` gives as many lux to what a lamp is aimed at; its colour unless said
 _MADE = [False]  # whether a lamp was ever made here that solids know
 _PLACING = ("translation", "rotation", "angle", "scale", "skew")
 

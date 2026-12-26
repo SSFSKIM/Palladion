@@ -39,6 +39,9 @@ inline constexpr char kLampSharesKind[] = "engine.lamp_shares";
 /// The same product for the second view of a shutter, at about a quarter of the cost: each surface takes the light of the
 /// first view's where it stood there, and only one that finds none asks rays.
 inline constexpr char kLampSharesFromFirst[] = "engine.lamp_shares.from_first";
+/// How much of each of up to 64 lamps arrives, as one product (view3d/lit.h, kManySharesForm), of a frame that has
+/// view3d::many_lamps: at a price that hangs on how many shadows' edges cross at a place, and not on how many lamps there are.
+inline constexpr char kManyLampsKind[] = "engine.many_lamps";
 /// The product's form, and what its reader takes of it, are view3d/lit.h's.
 using view3d::casting_lamps, view3d::kLampChangesForm, view3d::kLampSharesForm, view3d::kMostNodes, view3d::kNodeLamps;
 

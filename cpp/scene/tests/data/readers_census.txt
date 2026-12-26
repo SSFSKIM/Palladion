@@ -6,6 +6,7 @@
 # C3 (the change of shape): what makes a captured outline without its bake reads worlds (outline_capture.cpp, scene.cpp
 # place_of), and only an evaluator of the build does: a built package holds every bake. A warp's capture still reads none (E6).
 # lights.cpp reads the place of a panel and of a picture as the sky, for the checks of a whole package alone.
+# sent_light.cpp places every surface, lamp and camera of the scene itself, at the build alone.
 # C2 (light from a form): a Form's own bounds, which are none, are written; the rest are FormPaint's field stroke_reach.
 cpp/eval/src/bake.cpp 0
 cpp/eval/src/captures.cpp 4
@@ -33,6 +34,7 @@ cpp/eval/src/reads.cpp 10
 cpp/eval/src/resources.cpp 0
 cpp/eval/src/scene.cpp 28
 cpp/eval/src/scene_impl.h 3
+cpp/eval/src/sent_light.cpp 19
 cpp/eval/src/static_path.cpp 11
 cpp/eval/src/step_bake.cpp 0
 cpp/eval/src/time.cpp 0
