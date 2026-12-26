@@ -5,6 +5,7 @@
 //       OUT.jsonl: a line a frame, as pld-lit-film's, and the pixels taken by level; a line a key. EVERY: runs of 12.
 //   PLD_FORM=light|colour  what is read: how much of each lamp and of the light from all round arrives; or the pixel's whole colour
 //   PLD_WITNESS=.06    of the light: what a place in 4 x 4 may be off by (0: none is asked; with PLD_MASK=0), PLD_REACH=1: tiles about it
+//   PLD_LISTS=DIR      of the light: writes what each counted frame's views lack, N-vK.list (a count, then two words an entry), and N.json
 //   PLD_LEVELS=16,8,4  the distances of the keys, the coarse first; "none": today's frame
 //   PLD_MASK=1         what is taken is neither lit nor shaded (0: it is, and the pictures are put together after it)
 //   PLD_KEY_SIZE=2     the keys' sides, in the picture's     PLD_KEY_RAYS=fine|frame
@@ -42,6 +43,7 @@ struct MaskPush { A rest, out_rest, k, s, more, kept, out_k, out_s, out_more; U 
 struct MergePush { A store, out_store, kept, ow, light, edge, out_ow, out_light, out_edge; U width, height, room, show; };
 struct CarryPush { A bytes, k, s, ow, light, colour, plane; U width, height; };
 struct CountPush { A words, k, kept; U width, height; };
+static_assert(sizeof(CountPush) == check::push::study_keep::l::size);
 static_assert(sizeof(KeepPush) == check::push::study_keep::g::size && sizeof(MaskPush) == check::push::study_keep::m::size && sizeof(MergePush) == check::push::study_keep::n::size);
 struct LightKeepPush { A f, others, out_rest, k, s, more, plane_a, shares_a, round_a, plane_b, shares_b, round_b, kept, shares, round; U which, room; };
 struct DecidePush { A kept, shares, round, own[3], part, out_kept; U width, height, nodes, has_round; float threshold; U reach, turn, pad; };
@@ -62,7 +64,7 @@ struct Trial {
   std::vector<std::int64_t> levels;
   std::int64_t last = 0;
   U width = 1920, height = 1080, key_size = 1, nonce = 0;
-  bool sharp = false, show = false, mask = true, count = false, light = false;
+  bool sharp = false, show = false, mask = true, count = false, light = false, lists = false;
   float threshold = 2, witness = 0;
   U reach = 1;
   std::map<std::int64_t, Key> keys;
@@ -503,13 +505,13 @@ void register_trial(Registry& r, std::shared_ptr<Trial> t) {
   {  // Whether it holds: the witnesses.
     NodeKind k;
     k.id = kDecide, k.stage = Stage::Data, k.inputs = {port("seen"), port("kept"), port("shares", true), port("around", true)}, k.output = as_port(0);
-    k.params = {word("turn"), word("count", true), word("nonce")};
+    k.params = {word("turn"), word("count", true), word("nonce"), word("lists", true)};
     Implementation i;
     i.id = "decide", i.forms = {kKeptForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {kLightKeptForm}, {view3d::kLampSharesForm}, {view3d::kAroundForm}}};
-    i.exec.modules = {light_module, module}, i.exec.pipelines = {light_pipeline("csDecide"), pipeline("csCount")};
+    i.exec.modules = {light_module, module}, i.exec.pipelines = {light_pipeline("csDecide"), pipeline("csCount"), pipeline("csLacks")};
     i.exec.plan = [](std::span<const NodeShape> n, const PlanContext&) {
       Fragment f;
-      f.slots = {{"counts"}, {"taken", gpu::SlotKind::Bytes, gpu::Memory::Readback}};
+      f.slots = {{"counts"}, {"taken", gpu::SlotKind::Bytes, gpu::Memory::Readback}, {"lack"}, {"lacks", gpu::SlotKind::Bytes, gpu::Memory::Readback}};
       PassTemplate p, z, m, q;
       p.name = "study.decide";
       for (U c = 0; c < 3; ++c) p.uses.push_back({SlotRef::input(1, 0, c), Read, cs});
@@ -523,19 +525,27 @@ void register_trial(Registry& r, std::shared_ptr<Trial> t) {
         q.name = "study.count", q.kind = gpu::PassKind::Copy, q.uses = {{SlotRef::own(0), Read, cp}, {SlotRef::own(1), Write, cp}};
         f.passes.insert(f.passes.end(), {z, m, q});
       }
+      if (n[0].param("lists")->u) {
+        PassTemplate w, o;
+        w.name = "study.lacks", w.uses = {{SlotRef::own(2), Write, cs}, {SlotRef::input(0, 0, view3d::SurfacesK), Read, cs}, {SlotRef::output(), Read, cs}};
+        o.name = "study.lacks", o.kind = gpu::PassKind::Copy, o.uses = {{SlotRef::own(2), Read, cp}, {SlotRef::own(3), Write, cp}};
+        f.passes.insert(f.passes.end(), {w, o});
+      }
       return f;
     };
     i.exec.outputs = [](const SizeContext&) { return std::vector<std::vector<A>>{{0}}; };
-    i.exec.sizes = [](const SizeContext&) { Sizes s; s.slots = {96, 96}; return s; };
+    i.exec.sizes = [t](const SizeContext& c) { const A all = t->lists ? A(c.width) * c.height * 4 : 16; Sizes s; s.slots = {96, 96, all, all}; return s; };
     i.exec.record = [t](RecordContext& c) {
-      if (c.template_index == 1) return void(c.list.fill(c.pass, 0, 96, 0));
-      if (c.template_index == 3) return void(c.list.copy(c.pass, 0, 0, 96));
+      const U pass = c.template_index == 0 ? 0 : c.template_index + (t->count ? 0 : 3);
+      if (pass == 1) return void(c.list.fill(c.pass, 0, 96, 0));
+      if (pass == 3) return void(c.list.copy(c.pass, 0, 0, 96));
+      if (pass == 5) return void(c.list.copy(c.pass, 0, 0, A(c.width) * c.height * 4));
       auto* e = c.open();
       if (!e) return;
       const auto h = [&](U u) { return e->handle(c.uses[u][0]); };
-      if (c.template_index == 2) {
+      if (pass == 2 || pass == 4) {
         CountPush p{e->address(c.uses[0][0]), h(1), h(2), c.width, c.height};
-        e->dispatch(c.pipelines[1], &p, sizeof p, groups(c.width), groups(c.height));
+        e->dispatch(c.pipelines[pass / 2], &p, sizeof p, groups(c.width), groups(c.height));
         return void(e->end());
       }
       const auto& n = *c.nodes[0];
@@ -660,6 +670,8 @@ TEST(Package, Kept) {
   t->last = scene->duration() - 1, t->key_size = U(std::stoul(text("PLD_KEY_SIZE", "1")));
   t->sharp = text("PLD_SHARP", "0") == "1", t->show = text("PLD_SHOW", "0") == "1", t->mask = text("PLD_MASK", "1") == "1", t->count = text("PLD_COUNT", "1") == "1";
   t->light = text("PLD_FORM", "light") == "light";
+  const std::string lists = text("PLD_LISTS", "");
+  t->lists = !lists.empty();
   t->threshold = std::stof(text("PLD_THRESHOLD", t->light ? ".03" : "2"));
   t->witness = std::stof(text("PLD_WITNESS", "0")), t->reach = U(std::stoul(text("PLD_REACH", "1")));
   if (levels != "none") {
@@ -716,6 +728,7 @@ TEST(Package, Kept) {
   const auto begun = Clock::now();
   std::vector<std::uint8_t> bytes;
   std::shared_ptr<const scene::FrameDescription> shown;
+  std::string lacks_to;
   const auto draw = [&](std::int64_t frame, const std::shared_ptr<const ResolvedPreset>& preset, const auto& pipelines, const graph::TodayRoots& roots, std::ostream* says) {
     source::PackageSource source(workers, {frame}, registry, preset, store, roots, source::ViewBounds::Whole, source::Positions::Frames);
     const auto f = source.describe(0, 0);
@@ -754,6 +767,40 @@ TEST(Package, Kept) {
           *says << "]";
         }
       *says << "]";
+      if (t->lists && !lacks_to.empty()) {
+        // The nodes in the order that the frame has them: the first view, the second in its tiles, the layer under the first.
+        std::map<U, const std::vector<U>*> views;
+        for (const auto& [name, words] : said)
+          if (const auto at = name.find("study.decide#"); at != std::string::npos && words.size() > 1000) views[U(std::stoul(name.substr(at + 13)))] = &words;
+        const auto casting = view3d::casting_lamps(*shown->scene3);
+        const bool round = shown->around != nullptr;
+        std::ofstream about(lacks_to + ".json");
+        about << "{\"frame\":" << frame << ",\"casting\":[";
+        for (std::size_t k = 0; k < casting.size(); ++k) about << (k ? "," : "") << casting[k];
+        about << "],\"round\":" << round << ",\"views\":[";
+        U v = 0;
+        for (const auto& [node, words] : views) {
+          // The wide view is the picture with a margin on every side.
+          U margin = 0;
+          while (A(t->width + 2 * margin) * (t->height + 2 * margin) < words->size()) ++margin;
+          const U width = t->width + 2 * margin;
+          ASSERT_EQ(A(width) * (t->height + 2 * margin), words->size());
+          std::vector<U> list{0};
+          for (std::size_t p = 0; p < words->size(); ++p) {
+            const U w = (*words)[p], surfaces = w & 255, off = w >> 8;
+            const bool unseen = off >> 10 & 1;
+            for (U s = 0; off && s < surfaces; ++s) {
+              for (U k = 0; k < casting.size() && k < 9; ++k) if (unseen || (off >> k & 1)) list.push_back(U(p % width) | U(p / width) << 16), list.push_back(s | casting[k] << 4);
+              if (round && (unseen || (off >> 9 & 1))) list.push_back(U(p % width) | U(p / width) << 16), list.push_back(s | 255u << 4);
+            }
+          }
+          list[0] = U(list.size() / 2);
+          std::ofstream(lacks_to + "-v" + std::to_string(v) + ".list", std::ios::binary).write(reinterpret_cast<const char*>(list.data()), std::streamsize(list.size() * 4));
+          about << (v ? "," : "") << "{\"width\":" << width << ",\"height\":" << t->height + 2 * margin << ",\"margin\":" << margin << ",\"entries\":" << list[0] << "}";
+          ++v;
+        }
+        about << "]}\n";
+      }
       return;
     }
   };
@@ -780,7 +827,7 @@ TEST(Package, Kept) {
     };
     if (t->light) {
       const auto decide = [&, t](GraphBuilder& b, NodeRef seen, NodeRef kept, std::vector<Input> shares, std::vector<Input> around) {
-        return b.add(kDecide, {Value::u32(U(at)), Value::u32(t->count), Value::u32(++t->nonce)}, {{Input::of(seen)}, {Input::of(kept)}, std::move(shares), std::move(around)});
+        return b.add(kDecide, {Value::u32(U(at)), Value::u32(t->count), Value::u32(++t->nonce), Value::u32(t->lists)}, {{Input::of(seen)}, {Input::of(kept)}, std::move(shares), std::move(around)});
       };
       // With PLD_MASK=1 what is read is not asked again. With witnesses all of it is, so that the picture is the form's and the time is not.
       auto known = std::make_shared<std::optional<NodeRef>>();
@@ -819,7 +866,9 @@ TEST(Package, Kept) {
     }
     std::erase_if(t->keys, [&](const auto& of) { return of.first + 70 < f || of.first > f + 70; });
     std::ostringstream line;
+    lacks_to = says && t->lists ? lists + "/" + std::to_string(f) : "";
     ASSERT_NO_FATAL_FAILURE(draw(f, frame_preset, pipelines, roots, &line));
+    lacks_to.clear();
     if (says) out << "{\"f\":" << f << "," << line.str() << "}\n";
   };
   for (std::size_t k = 0; std::chrono::duration<double>(Clock::now() - begun).count() < warm; ++k) ASSERT_NO_FATAL_FAILURE(all(frames[k % std::min<std::size_t>(frames.size(), 48)], false));

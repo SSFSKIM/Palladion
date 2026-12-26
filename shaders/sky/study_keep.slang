@@ -185,6 +185,24 @@ void csStore(uint3 id : SV_DispatchThreadID) {
     c.plane.Store(int2(id.xy), w.zw);
 }
 
+// What a fresh pixel lacks, for the lists that are written out: its surfaces in the low byte, then a bit a part as csKeep has them.
+struct LacksPush {
+    uint* words;
+    DescriptorHandle<Texture2D<uint2>> k;
+    DescriptorHandle<Texture2D<float4>> kept;
+    uint width, height;
+};
+[[vk::push_constant]] ConstantBuffer<LacksPush> l;
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csLacks(uint3 id : SV_DispatchThreadID) {
+    if (any(id.xy >= uint2(l.width, l.height))) return;
+    const int3 p = int3(int2(id.xy), 0);
+    const uint count = l.k.Load(p).y >> 28;
+    const float4 kept = l.kept.Load(p);
+    l.words[id.y * l.width + id.x] = count == 0u ? 0u : count | (kept.a > 0.0 ? 0u : (kept.x > .5 ? 0x7ffu : uint(kept.y + .5)) << 8);
+}
+
 struct CountPush {
     uint* words;   // by level + 1 the pixels taken there; at 0 the fresh ones, at 9 those of several surfaces, at 10 the tiles with a fresh one, at 11 the tiles with a thing in them;
                          // of the light's fresh ones at 12 on those that lack each of nine lamps, at 21 the light from all round, at 22 those no key shows, at 23 by witnesses
