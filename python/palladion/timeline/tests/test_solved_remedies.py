@@ -41,9 +41,9 @@ EDITS = [
     # the LaggedStart fades g0 into t5 and, before that ends, x1 and g1 (which hold the same x0) out
     ("own0503", "a Succession to play them in turn", [("i_a9 = LaggedStart(", "i_a9 = Succession(")], None),
     # the ReplacementTransform of g0 plays beside the group that fades its member x0 out and in
-    ("own0833", "write Transform there", [("i_a6 = ReplacementTransform(", "i_a6 = Transform(")], None),
+    ("own0833", "write Transform there", [("i_a6 = ReplacementTransform(", "i_a6 = Transform(")], LATER_0833),
     ("own0833", "start the fade after it",
-     [("s.timeline = Sequential(Parallel(i_a5, i_a6),", "s.timeline = Sequential(i_a6, i_a5,")], None),
+     [("s.timeline = Sequential(Parallel(i_a5, i_a6),", "s.timeline = Sequential(i_a6, i_a5,")], LATER_0833),
 ]
 
 

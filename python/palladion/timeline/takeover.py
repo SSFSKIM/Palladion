@@ -230,8 +230,8 @@ class Properties:
 
     def record(self, compiler, c, interval, clip, release, record) -> None:
         by = c.by or (compiler.current,)
-        if any(getattr(x, "_changes_shape", False) for x in by):  # it sees itself to what else has the paint (`shapes._put`)
-            return
+        if any(getattr(x, "_changes_shape", False) for x in by) and (c.prop != "opacity" or self.made):
+            return  # it sees itself to what else has the paint (`shapes._put`), but for the fades of what pairs with nothing
         if any(map(_rewrites, by)):
             self.rewritten.setdefault((id(c.node), c.prop), []).append((compiler.current, c, interval, release))
             return

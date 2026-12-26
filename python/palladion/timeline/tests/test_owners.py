@@ -3535,12 +3535,12 @@ _MET = "and Manim's alignment in that play can change the members of"
 BLOCKED: dict[str, str] = {
     # an alignment met in its play by another animation of either side's family (`scenelist._never_edits`
     # aside) records its held side's family, and a matching its parts' (`scenelist._guard`); a later step
-    # through one stops the model. (gen0158 and own0446, whose two also change one object's opacity at once, are
-    # refused for that with no table either, `timeline.takeover`.)
+    # through one stops the model. (gen0158, gen0419, own0446 and own0685, whose two also change one object's
+    # opacity at once, are refused for that with no table either, `timeline.takeover`.)
+    "gen0006": _MET,
     "gen0027": _MET,
     "gen0134": _MET,
     "gen0372": _MET,
-    "gen0419": _MET,
     "gen0551": _MET,
     "gen0581": _MET,
     "own0001": _MET,
@@ -3548,13 +3548,16 @@ BLOCKED: dict[str, str] = {
     "own0115": _MET,
     "own0184": _MET,
     "own0223": _MET,
+    "own0239": _MET,
+    "own0300": _MET,
+    "own0302": _MET,
+    "own0336": _MET,
     "own0457": _MET,
     "own0500": _MET,
     "own0508": _MET,
     "own0609": _MET,
     "own0644": _MET,
     "own0652": _MET,
-    "own0685": _MET,
     "own0827": _MET,
     "own0868": _MET,
     "own0869": _MET,
@@ -3633,8 +3636,8 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
     print(f"\n{refused_scenes} recorded scenes refused ({remedies} remedies), {judged} fades at the end judged, "
           f"{refused_fades} refused, {as_manim} with Manim's members; {len(blocked)} remedied scenes met another "
           "refusal of the SDK")
-    # in 72 fades a selection, or what is on screen, moved Manim's write
-    assert judged >= 500 and refused_fades >= 25 and judged - as_manim <= 72
+    # in 96 fades a selection, or what is on screen, moved Manim's write
+    assert judged >= 900 and refused_fades >= 50 and judged - as_manim <= 100
     for name, e in blocked.items():  # each remedied scene builds, but where a named limit of the SDK refuses it
         if getattr(e, "kind", None) == "unresolved":
             assert e.owner is not None and not e.members and "raises" in _recorded(name)["after"][-1]

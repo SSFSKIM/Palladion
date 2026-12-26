@@ -270,11 +270,10 @@ def test_own0789_ordered_by_the_solve_reaches_the_one_frame_stop(needs_solver) -
 # gen0040, own0081 and own0506: the solve also puts a morph after the animation of its source, which
 # the tree leaves beside it and the check of the change refuses.
 # own0503 and own0544 joined it when what a fade or an accent does beside a replacement
-# came to play on: they were refused before the model was asked. own0886: which of two fades that start together has the
-# opacity, and what it is then as a morph starts, is only known where the frames are.
-NEWLY_DECIDED = {"gen0040", "gen0079", "gen0352", "own0081", "own0120", "own0348", "own0503",
-                 "own0506", "own0544", "own0577", "own0863",
-                 "own0886", "own0890"}
+# came to play on, and own0602 when a fade that plays before a change no longer had to be written
+# before it too: they were refused before the model was asked.
+NEWLY_DECIDED = {"gen0040", "gen0079", "gen0352", "own0081", "own0120", "own0348", "own0503", "own0506",
+                 "own0544", "own0577", "own0602", "own0863", "own0890"}
 
 
 def test_an_absent_indicate_subject_is_not_introduced_by_the_list_replay(needs_solver):
