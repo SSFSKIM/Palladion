@@ -304,10 +304,22 @@ class _Tip(_Rod):
 
 
 class Solids(Owner):
-    """An object made of several solids: a reveal draws them on one after another, itself nothing."""
+    """An object made of several solids: a reveal draws them on one after another, itself nothing. It glows as they do."""
 
     def _has_own_points(self) -> bool:
         return False
+
+    def _set_casts(self, kind: str, given, changes: dict):
+        parts = [p for p in self.submobjects if p._has_own_points()] if kind == "glow" else ()
+        if not parts:
+            return super()._set_casts(kind, given, changes)
+        for part in parts:
+            if isinstance(part, _Sweep):
+                raise NotImplementedError(f"{self!r} has no glow yet, as its angle follows a value: lay a P.Halo(center, radius) where it "
+                                          "should shine")
+        for part in parts:
+            part._set_casts(kind, given, changes)
+        return self
 
 
 class Line3D(_Rod):
@@ -521,7 +533,7 @@ class SolidOfRevolution(Solids):
 
     def __init__(self, profile, axis=C.OUT, angle=C.TAU, *, about_point=C.ORIGIN, color=None, opacity=None, resolution=None,
                  metalness: float = 0.0, roughness: float = 0.5, material=None, casts_shadows: bool = True,
-                 double_sided: bool | None = None, key: str | None = None):
+                 double_sided: bool | None = None, glow=None, key: str | None = None):
         what = type(self).__name__
         turn = fold(angle)
         if not is_expr(turn) and not 0 < turn <= C.TAU * (1 + 1e-9):
@@ -577,6 +589,7 @@ class SolidOfRevolution(Solids):
         node.translation = tuple(middle) if not flat else (float(c[0]), float(c[1]), float(add(c[2], z)))
         node.rotation = tuple(way)
         super().__init__(node, *parts)
+        self._first_effects(None, glow)
 
     @staticmethod
     def _closed(line, what: str):

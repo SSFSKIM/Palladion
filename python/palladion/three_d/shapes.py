@@ -143,7 +143,10 @@ def standing(make, n: int):
     """A cylinder's or a cone's mesh whose middle, here its foot, is the origin: a line drawn on from its start."""
     shape = make(n)
     points, triangles, normals = shape
-    return Shape(points + (0.0, 0.0, 0.5), triangles, normals, shape.uvs, shape.closes)
+    points = points + (0.0, 0.0, 0.5)
+    # u along it and v once round, as on a tube through points (tubes.py): `turned` gives each row its angles in order.
+    round_ = np.concatenate([np.arange(n + 1) / n, (np.arange(n) + 0.5) / n, *[np.arange(n + 1) / n] * 2]) if make is cone else np.tile(np.arange(n + 1) / n, len(points) // (n + 1))
+    return Shape(points, triangles, normals, np.column_stack([points[:, 2], 1 - round_]), (False, True))
 
 
 @functools.lru_cache(64)

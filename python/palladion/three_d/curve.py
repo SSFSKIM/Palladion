@@ -16,7 +16,7 @@ from palladion.mobject.values import as_point, fold, is_expr
 from palladion.theme.colors import PURE_YELLOW
 
 from . import shapes, tubes
-from .coloring import SurfaceHandle, surface_color
+from .coloring import SurfaceHandle, surface_look
 from .roundness import remeshed, rounded
 from .solids import _number, _refuse, _size
 
@@ -54,10 +54,13 @@ class Curve3D(SurfaceHandle):
     it bends and has a corner where it turns by more than 30 degrees; `smooth=False` joins them by straight lines, and
     `closed=True` joins the last to the first. `Create` draws either on.
     `samples=` states how many pieces a function is drawn in; not stated, as many as keep it smooth in a 4K picture.
-    The thickness may follow a value on a curve given by a function."""
+    The thickness may follow a value on a curve given by a function. An image or a `material=` lies on it with u along it,
+    from 0 to 1, and v once round: by length along points, evenly in the function's own number otherwise."""
 
-    def __init__(self, curve, t_range=(0, 1), thickness=0.02, color=PURE_YELLOW, *, closed: bool = False, smooth: bool = True,
-                 samples: int | None = None, metalness: float = 0.0, roughness: float = 0.5, casts_shadows: bool = True,
+    _closes = (False, True)
+
+    def __init__(self, curve, t_range=(0, 1), thickness=0.02, color=None, *, closed: bool = False, smooth: bool = True,
+                 samples: int | None = None, metalness=0.0, roughness=0.5, material=None, casts_shadows: bool = True,
                  key: str | None = None):
         what = type(self).__name__
         r = _size(thickness, what, "thickness")
@@ -71,9 +74,10 @@ class Curve3D(SurfaceHandle):
             node = self._of_function(curve, t_range, r, samples, look, what)
         else:
             node = self._of_points(curve, r, closed, smooth, look, what)
-        surface_color(node, what, color=color, default=PURE_YELLOW, color_by=None, palette=None, color_range=None)
-        node.metalness, node.roughness = metalness, roughness
+        closes = (closed, True)
+        surface_look(node, what, material=material, color=color, default=PURE_YELLOW, metalness=metalness, roughness=roughness, closes=closes)
         super().__init__(node)
+        self._closes = closes
 
     def _of_points(self, points, r, closed: bool, smooth: bool, look: dict, what: str):
         r = _number(r, what, "thickness", "the curve is a fixed shape; animate its colour or opacity, or give the curve as "
@@ -100,7 +104,8 @@ class Curve3D(SurfaceHandle):
             line, at = tubes.bent(line, closed, shapes.OUTLINE_ERROR / shapes.PIXELS_PER_UNIT)
             shares = np.interp(np.append(at, len(apart)) if closed else at, np.arange(len(shares)), shares)
         self._line = line, r, shapes.sides_for(r), closed, shares
-        node = Surface(mesh=tubes.tube(*self._line[:4]).mesh, closed=True, **look)
+        shape = tubes.tube(*self._line[:4])
+        node = Surface(mesh=shape.mesh, uvs=shape.uvs, closed=True, **look)
         rounded(node, r, r, remeshed(lambda k: tubes.tube(tubes.bent(through, closed, shapes.OUTLINE_ERROR / k)[0] if smooth else through,
                                                           r, shapes.sides_for(r, k), closed)))
         return node
@@ -190,9 +195,9 @@ class Curve3D(SurfaceHandle):
                  (("base_color", 3), ("metalness", 1), ("roughness", 1))}
 
         def below(shape, key):
-            part = Surface(mesh=shape.mesh, closed=True, casts_shadows=node.casts_shadows, key=key, type_name="Stretch")
+            part = Surface(mesh=shape.mesh, uvs=shape.uvs, closed=True, casts_shadows=node.casts_shadows, key=key, type_name="Stretch")
             part.base_color, part.metalness, part.roughness = whole["base_color"], whole["metalness"][0], whole["roughness"][0]
-            part.shader = node.shader
+            part.shader, part.maps, part.cut = node.shader, node.maps, node.cut
             node.add(part)
             return part
 
@@ -209,7 +214,7 @@ class Curve3D(SurfaceHandle):
         for piece, (*_, part) in zip(pieces, self._stretches, strict=True):
             own = (corners - np.asarray(piece.place)) @ np.asarray(piece.turn)
             part.closed_box = (*own.min(axis=0), *own.max(axis=0))
-        node.mesh, node.rounder = start.mesh, None
+        node.mesh, node.uvs, node.rounder = start.mesh, start.uvs, None
 
 
 def _at_start(traced, at: np.ndarray) -> np.ndarray | None:

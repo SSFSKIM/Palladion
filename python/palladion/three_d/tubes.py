@@ -119,7 +119,8 @@ def frames(middles: np.ndarray, directions: np.ndarray) -> np.ndarray:
 
 
 def _rings(points: np.ndarray, sides: int, closed: bool) -> tuple:
-    """Each ring: which point it stands at, its middle, its direction, and the ways out from its middle to its points."""
+    """Each ring: which point it stands at, its middle, its direction, and the ways out from its middle to its points; and by how
+    many sides a closed line's last ring has turned against its first."""
     at, directions = rows(points, closed)
     middles = points[at % len(points)]
     across = frames(middles, directions)
@@ -133,10 +134,11 @@ def _rings(points: np.ndarray, sides: int, closed: bool) -> tuple:
     up = np.cross(directions, across)
     cos, sin = shapes._ring(sides)
     out = across[:, None] * cos[:, None] + up[:, None] * sin[:, None]
+    shift = 0
     if closed:
         shift = round(math.atan2(float(np.cross(across[0], across[-1]) @ directions[0]), float(across[0] @ across[-1])) / side)
         out[-1] = out[0][(np.arange(sides + 1) + shift) % sides]
-    return at, middles, directions, out
+    return at, middles, directions, out, shift
 
 
 def _lid(out: np.ndarray, direction: np.ndarray, sign: float) -> np.ndarray:
@@ -180,15 +182,38 @@ def _skin(middles: np.ndarray, out: np.ndarray, radius: float, about: np.ndarray
     return points, shapes._solid_triangles(points, shapes.lattice(*out.shape[:2])), out.reshape(-1, 3)
 
 
+def _along(middles: np.ndarray, radius: float, closed: bool) -> tuple:
+    """How far along the whole tube each ring's middle lies, from 0 to 1 by length with its round ends, and what a length of 1 is."""
+    far = np.r_[0, np.cumsum(np.linalg.norm(np.diff(middles, axis=0), axis=1))]
+    if closed:
+        return far / far[-1], 1 / far[-1]
+    whole = far[-1] + 2 * radius
+    return (radius + far) / whole, 1 / whole
+
+
+def _lid_along(rings: int, radius: float) -> np.ndarray:
+    """How far past the rim each ring of `_lid` lies."""
+    return radius * np.sin(np.arange(1, rings + 1) * math.pi / 2 / rings)
+
+
+def _uvs(along: np.ndarray, sides: int, shift: int = 0) -> np.ndarray:
+    """u and v of rings of `sides`: u along the tube, v once round it, so that an image is seen from outside as it is. `shift`: of
+    `_rings`, made good along the way, so that v comes round to where it began."""
+    return np.stack([np.repeat(along[:, None], sides + 1, 1), 1 - (np.arange(sides + 1) + shift * along[:, None]) / sides], -1)
+
+
 def tube(points: np.ndarray, radius: float, sides: int, closed: bool = False) -> shapes.Shape:
     """A tube of `radius` along straight pieces through `points`, round at its corners and its two ends."""
-    at, middles, directions, out = _rings(points, sides, closed)
+    at, middles, directions, out, shift = _rings(points, sides, closed)
     about = _about(points, at, directions, out, radius, closed)
+    along, one = _along(middles, radius, closed)
     if not closed:
         first, last = _lid(out[0], directions[0], -1.0)[::-1], _lid(out[-1], directions[-1], 1.0)
+        past = one * _lid_along(len(first), radius)
+        along = np.concatenate([along[0] - past[::-1], along, along[-1] + past])
         middles = np.concatenate([np.repeat(middles[:1], len(first), 0), middles, np.repeat(middles[-1:], len(last), 0)])
         out, about = np.concatenate([first, out, last]), np.concatenate([radius * first, about, radius * last])
-    return shapes.Shape(*_skin(middles, out, radius, about))
+    return shapes.Shape(*_skin(middles, out, radius, about), _uvs(along, sides, shift), (closed, True))
 
 
 class Stretch(NamedTuple):
@@ -204,12 +229,16 @@ class Stretch(NamedTuple):
 def stretches(points: np.ndarray, radius: float, sides: int, closed: bool = False) -> tuple:
     """`tube` in pieces that turn by at most `_BEND` each, every one with a round end; the round start before them; and the
     rest of the tube after that start, as one."""
-    at, middles, directions, out = _rings(points, sides, closed)
+    at, middles, directions, out, shift = _rings(points, sides, closed)
+    along, one = _along(middles, radius, closed)
     lid = _lid(out[0], directions[0], -1.0)[::-1]
-    start = shapes.Shape(*_skin(np.repeat(middles[:1], len(lid) + 1, 0), np.concatenate([lid, out[:1]]), radius))
+    past = one * _lid_along(len(lid), radius)
+    start = shapes.Shape(*_skin(np.repeat(middles[:1], len(lid) + 1, 0), np.concatenate([lid, out[:1]]), radius),
+                         _uvs(np.append(along[0] - past[::-1], along[0]), sides, shift))
     lid = _lid(out[-1], directions[-1], 1.0)
     about = np.concatenate([_about(points, at, directions, out, radius, closed), radius * lid])
-    rest = shapes.Shape(*_skin(np.concatenate([middles, np.repeat(middles[-1:], len(lid), 0)]), np.concatenate([out, lid]), radius, about))
+    rest = shapes.Shape(*_skin(np.concatenate([middles, np.repeat(middles[-1:], len(lid), 0)]), np.concatenate([out, lid]), radius, about),
+                        _uvs(np.append(along, along[-1] + past), sides, shift))
     found, a = [], 0
     while at[a] < at[-1]:
         b = a + 1
@@ -223,6 +252,6 @@ def stretches(points: np.ndarray, radius: float, sides: int, closed: bool = Fals
         lid = _lid(out[b], directions[b], 1.0)
         p, t, n = _skin(np.concatenate([middles[a:b + 1], np.repeat(middles[b:b + 1], len(lid), 0)]) - middles[a],
                         np.concatenate([out[a:b + 1], lid]), radius)
-        found.append(Stretch(float(at[a]), float(at[b]), middles[a], q, shapes.Shape(p @ q, t, n @ q)))
+        found.append(Stretch(float(at[a]), float(at[b]), middles[a], q, shapes.Shape(p @ q, t, n @ q, _uvs(np.append(along[a:b + 1], along[b] + past), sides, shift))))
         a = b
     return start, rest, found

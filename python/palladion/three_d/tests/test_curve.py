@@ -172,3 +172,44 @@ def test_a_closed_solid_is_not_drawn_on():
 def test_what_it_cannot_be_is_named(make, says):
     with pytest.raises(DiagnosticError, match=says):
         make()
+
+
+def test_a_tube_says_how_far_along_and_how_far_round_each_point_lies():
+    line = np.array([(0, 0, 0), (1, 0, 0), (1, 3, 0)], float)
+    tube = tubes.tube(line, 0.1, 24)
+    p, uv = np.asarray(tube[0]), tube.uvs.reshape(-1, 2)
+    assert (uv.min(), uv.max()) == (0, 1)
+    whole = 4.2  # with its two round ends
+    second = (p[:, 1] > .2) & (p[:, 1] < 3)
+    assert np.allclose(uv[second, 0], (0.1 + 1 + p[second, 1]) / whole)
+    a, b, c = (p[tube[1][:, k]] for k in range(3))
+    ua, ub, uc = (uv[tube[1][:, k]] for k in range(3))
+    # Seen from outside u and v lie as x and y do.
+    (x, y), (z, w) = (ub - ua).T, (uc - ua).T
+    side = x * w - y * z
+    area = np.linalg.norm(np.cross(b - a, c - a), axis=1)
+    assert (side[area > 1e-6] >= -1e-15).all() and (side > 0).mean() > .9
+    # Drawn on in pieces, each says where it lies on the whole.
+    start, rest, pieces = tubes.stretches(line, 0.1, 24)
+    assert start.uvs.reshape(-1, 2)[:, 0].max() == rest.uvs.reshape(-1, 2)[:, 0].min() == 0.1 / whole
+    assert np.isclose(pieces[-1].shape.uvs.reshape(-1, 2)[:, 0].min(), 1.1 / whole)
+
+
+def test_v_comes_round_on_a_closed_tube_that_turns():
+    t = np.linspace(0, 2 * np.pi, 200, endpoint=False)
+    knot = np.stack([np.sin(t) + 2 * np.sin(2 * t), np.cos(t) - 2 * np.cos(2 * t), -np.sin(3 * t)], -1)
+    tube = tubes.tube(knot, 0.1, 24, True)
+    p, uv = np.asarray(tube[0]).reshape(-1, 25, 3), tube.uvs.reshape(-1, 25, 2)
+    assert uv[0, 0, 0] == 0 and uv[-1, 0, 0] == 1
+    for j in range(24):
+        k = int(np.argmin(np.linalg.norm(p[0, :24] - p[-1, j], axis=1)))
+        assert np.isclose((uv[-1, j, 1] - uv[0, k, 1] + .5) % 1, .5)
+
+
+def test_a_curve_wears_an_image_and_is_drawn_on_in_it():
+    red = P.ImagePaint(np.full((4, 4, 3), (200, 30, 30), np.uint8))
+    through = P.Curve3D([(0, 0, 0), (1, 0, 0), (1, 1, 0)], color=red)
+    for curve in (through, P.Curve3D(lambda t: (t, t * t, 0), color=red, roughness=.2), P.Line3D(color=red)):
+        assert [m.kind for m in curve.node.maps] == ["color"]
+    through._in_stretches()
+    assert all(part.maps == through.node.maps and part.uvs is not None for part in through.node.children if part.KIND == through.node.KIND)

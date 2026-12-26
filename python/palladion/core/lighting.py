@@ -155,7 +155,7 @@ class _Start(_Eval):
         done, stack = set(), [e]
         while stack:
             x = stack[-1]
-            left = [a for a in x.args if id(a) not in done]
+            left = [a for a in x.args if id(a) not in done and id(a) not in self.memo and id(a) not in self.unknown]
             if left:
                 stack.extend(left)
                 continue
