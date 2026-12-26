@@ -21,8 +21,7 @@
 
 namespace palladion::graph {
 
-/// The record's kind. A frame has one only where the preset has a group for it, which a master's has not by default
-/// (Registry::leave_out). Its u32 parameter "set" is 0 for a frame's own,
+/// The record's kind. A frame has one only where the preset has a group for it. Its u32 parameter "set" is 0 for a frame's own,
 /// and its products are Shared (Reuse).
 inline constexpr char kRecord[] = "engine.mirror_record";
 inline constexpr char kRecordPlace[] = "mirror.record";
