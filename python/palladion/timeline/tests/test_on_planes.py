@@ -242,6 +242,43 @@ def test_a_door_opens_and_a_boy_walks_over_time() -> None:
     assert r.layer(boy).world[0].blurred is False
 
 
+def test_what_hangs_over_a_ground_is_no_part_of_it() -> None:
+    ground = P.Ground(below=1)
+    boy, bird = card().stand_on(ground, at=(0, 9)), card().stand_on(ground, at=(0, 9), above=0)
+    r = Record(scene(boy, bird))
+    assert r.layer(boy).world[0].on is not None and r.layer(bird).world[0].on is None
+    assert r.place(boy, (.3, .2)) == pytest.approx(r.place(bird, (.3, .2)))
+
+
+def test_scenes_of_a_film_may_share_a_ground() -> None:
+    ground = P.Ground(below=1)
+    for _ in range(2):
+        a, b = card().stand_on(ground, at=(0, 9)), card().lay_on(ground)
+        s = scene(a, b)
+        s.play(a.animate.stand_on(ground, at=(1, 12)))
+        r = Record(s)
+        assert r.place(a, (0, -.5)) == pytest.approx((0, -1, 9)) and r.layer(a).world[0].on is r.layer(b).world[0].on
+
+
+def test_one_who_stands_at_a_place_walks_along_a_path_on_the_ground() -> None:
+    ground = P.Ground(below=1)
+    boy, still = card().stand_on(ground, at=(0, 10)), card(at=(0, -2)).stand_on(ground)
+    s = scene(boy, still)
+    s.play(P.MoveAlongPath(boy, P.Circle(3).shift((0, 10, 0))))
+    s.play(P.MoveAlongPath(boy, [(3, 10), (0, 14), (-3, 16)]), P.FadeOut(still))
+    s.play(boy.animate.stand_on(ground, at=(0, 9)))
+    s.to_wire(last=True)
+    assert [len(t.node.clips()) for t in boy._on_plane.at] == [3, 3, 0]
+    assert boy._on_plane.went[8][0] == pytest.approx((0, 13), abs=1e-3)  # a quarter of the way round
+    with pytest.raises(NotImplementedError, match="at="):
+        P.MoveAlongPath(still, P.Circle(1))
+    boy = card().stand_on(ground, at=(0, 2))
+    s = scene(boy)
+    s.play(P.MoveAlongPath(boy, P.Circle(3)))
+    with pytest.raises(DiagnosticError, match="behind where the camera first stands"):
+        s.to_wire()
+
+
 def test_a_copy_goes_its_own_way_and_a_copy_of_a_part_lies_with_the_whole() -> None:
     square = P.VGroup(card(6, 30), card(1, 1, (2, 3))).lay_flat(below=1.6)
     boy = card(1, 2).stand_on(square, at=(1, 1))

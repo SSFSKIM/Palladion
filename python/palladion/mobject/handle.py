@@ -458,14 +458,16 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
     def stand_on(self, ground, at=None, *, foot=None, above=None, motion_blur: bool | None = None) -> Mobject:
         """Stands the drawing upright on a ground, which never cuts it. `boy.stand_on(square)`: it looks as it did, and is as far away as the
         ground under its foot. `boy.stand_on(square, at=(3, 12))`: at that place of the square's own drawing (of a `P.Ground(below=1.6)`, 3
-        to the right and 12 ahead), in true size: one unit drawn is one of the world. In a flat picture, `girl.stand_on(ground)` on a
+        to the right and 12 ahead), in true size: one unit drawn is one of the world, and a stroke of width 4 is .04 wide there. In a flat picture, `girl.stand_on(ground)` on a
         painted `P.Ground(-2.6, horizon=.9)`, or on a `ground.level(1.1)`, says for her shadow and the light on her where she stands.
 
         `foot`: the point of the drawing that is on the ground; the middle of its lower edge, if not said. Say it where a shadow or toes
         reach lower: an object of it, `foot=heel`, or a place, as they are on the first frame; on a painted ground also two,
-        `foot=(left, right)`, followed at every moment. `above`: so high over the ground, a bird or
-        a boat's mast, with `at`.
-        One who stands `at` a place walks: `scene.play(boy.animate.stand_on(square, at=(5, 20)))`, or `at=(x.value, y.value)`."""
+        `foot=(left, right)`, followed at every moment. For one drawn with its 0
+        where it stands, `foot=P.ORIGIN`. `above`: with `at`, so high over the ground, a bird or a picture on a wall; it hangs there, and
+        the ground hides what of it is lower.
+        One who stands `at` a place walks: straight there, `scene.play(boy.animate.stand_on(square, at=(5, 20)))`; along a way drawn as
+        the ground is, from above, `P.MoveAlongPath(boy, P.Circle(2).move_to(table))`; or by values, `at=(x.value, y.value)`."""
         from .planes import stand_on
 
         return stand_on(self, ground, at, foot, above, motion_blur)

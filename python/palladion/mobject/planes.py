@@ -44,6 +44,7 @@ class OnPlane:
     places: tuple = ()  # of one that is seen: in the layout, those by which it may stand
     foot: tuple | None = None
     at: tuple | None = None  # the trackers of a place of the ground's plan, and of a height over it
+    hangs: bool = False  # it was given a height over the ground, and is no part of that: the ground hides what of it is lower
     turns: tuple | None = None  # of a card: the axis, the point it goes round, and the tracker of the angle
     went: list = field(default_factory=list)  # where it was sent: of each the place, the height, None as it was, and the line
     laid: tuple = field(default_factory=lambda: tuple(ValueTracker(v) for v in (0.0, 0.0, 1.0)))  # of its group: the shift, the size
@@ -68,6 +69,7 @@ class _Level(Mobject):
 
     def __init__(self, ground):
         super().__init__(Group(type_name="Ground"))
+        self.ground, self.homes = ground, {}  # by the id of a scene, the one that is there
         self._of = f"P.Ground({'below' if ground.below > 0 else 'above'}={abs(ground.below):g})"
         _lay(self, OnPlane("plan", call_site(), height=-ground.below), None, "Ground")
 
@@ -331,7 +333,7 @@ def stand_on(h, ground, at=None, foot=None, above=None, motion_blur=None) -> Mob
             raise ValueError(f"stand_on(foot={foot!r}): the point of the drawing that is on the ground")
     else:
         foot, = _sides(h, "stand_on(...)", (0, -1))
-    return _lay(h, OnPlane("stands", call_site(), on=ground, foot=foot, at=place), motion_blur, "stand_on")
+    return _lay(h, OnPlane("stands", call_site(), on=ground, foot=foot, at=place, hangs=above is not None), motion_blur, "stand_on")
 
 
 def _value(v, name: str):
@@ -349,8 +351,12 @@ def _place(at) -> tuple:
 
 def _goes_there(h, ground, foot, motion_blur) -> bool:
     said = of(h)
-    return said is not None and said.how == "stands" and said.on is vars(ground).get("_real", ground) and said.at is not None and (
+    return said is not None and said.how == "stands" and _same(said.on, vars(ground).get("_real", ground)) and said.at is not None and (
         foot is None and motion_blur is None)
+
+
+def _same(a, b) -> bool:
+    return a is b or isinstance(a, _Level) and isinstance(b, _Level) and a.ground is b.ground
 
 
 def _goes(said: OnPlane, at, above, site) -> list:
@@ -729,7 +735,7 @@ class Planes:
         shift = tuple(add(float(a), mul(size, o)) for a, o in zip(there - size * foot, off, strict=False))
         distance = add(float(first[2]), off[2])
         if said.turns is None:
-            return Laid("upright", said.on, False, tuple(there.tolist()), shift, size, distance)
+            return Laid("upright", None if said.hangs else said.on, False, tuple(there.tolist()), shift, size, distance)
         if any(map(is_expr, off[:2])):
             self.refuse(said, f"{named(h)} is turned in the world and walks to a side: one that is turned goes only straight on, away from the camera or "
                               "towards it, yet. Draw it as it looks from there, `x.flip()` for the other side, in place of the turn")
@@ -753,13 +759,18 @@ def in_one_plan(x, y) -> bool | None:
     return a is not None and b is not None and a.how == b.how == "plan" and _root(x) is _root(y)
 
 
-def grounds(handles) -> list:
-    """Each ground without a drawing that something stands or lies on."""
+def grounds(handles, scene) -> list:
+    """Each ground without a drawing that something stands or lies on. Of one that several scenes of a film use, each has its own."""
     out = {}
     for h in handles:
         said = vars(h).get("_on_plane")
         while said is not None and said.on is not None:
             if isinstance(said.on, _Level):
+                homes = said.on.homes
+                if (mine := homes.get(id(scene))) is None:
+                    mine = homes[id(scene)] = said.on if not homes else _Level(said.on.ground)
+                    mine.homes, mine.home = homes, scene  # which that keeps, and so its id
+                said.on = mine
                 out[id(said.on)] = said.on
             said = of(said.on)
     return list(out.values())
