@@ -62,7 +62,7 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
     const auto twice = [](const auto& p) { return (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]); };
     double area = twice(t.at), before = twice(t.rest);
     // Without a height that single precision can hold beside its length, or without a place.
-    if (const double longest = side(t.at); !(std::fabs(area) >= longest * std::max(1e-3, 1e-6 * longest) && std::fabs(area) <= 1e18)) continue;
+    if (const double longest = side(t.at); !(std::fabs(area) > 0 && std::fabs(area) >= longest * std::max(1e-3, 1e-6 * longest) && std::fabs(area) <= 1e18)) continue;
     if (first == 0) first = before;
     if (before * first < 0) std::swap(t.at[1], t.at[2]), std::swap(t.rest[1], t.rest[2]), std::swap(t.corner[1], t.corner[2]), area = -area, before = -before;
     const double ax = t.at[0][0], ay = t.at[0][1];
