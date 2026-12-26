@@ -31,11 +31,6 @@ constexpr std::uint32_t kFinest = 8;  // the rows of the thinnest strip a pictur
 constexpr gpu::Format kFormats[kTexels] = {gpu::Format::R16Float,  gpu::Format::RG16Float,  gpu::Format::RGBA16Float, gpu::Format::R32Float, gpu::Format::RG32Float,
                                            gpu::Format::RGBA32Float, gpu::Format::R32Uint, gpu::Format::RG32Uint,   gpu::Format::RGBA32Uint};
 std::string texel_form(std::size_t f) { return std::string(package_texel_kind(S::TexelFormat(f))) + ".v1"; }
-std::vector<std::string> texel_forms() {
-  std::vector<std::string> all{pictures::kMapForm};  // and the map of a view
-  for (std::size_t f = 0; f < kTexels; ++f) all.push_back(texel_form(f));
-  return all;
-}
 
 void require(bool ok, const std::string& error) {
   if (!ok) throw std::logic_error("package shaders: " + error);
@@ -101,7 +96,7 @@ std::int64_t pipeline_of(const Impl& im, const Shader& shader) {
 }  // namespace
 
 std::vector<std::string> texel_forms() {
-  std::vector<std::string> all;
+  std::vector<std::string> all{pictures::kMapForm};  // and the map of a view
   for (std::size_t f = 0; f < kTexels; ++f) all.push_back(texel_form(f));
   return all;
 }

@@ -95,7 +95,7 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
           } else if (text(t->field()) == name) {
             const bool footage = !t->image() && e.nodes[t->node()].footage;
             if (footage) p.footage.push_back({std::uint32_t(c.textures.size()), t->node()});
-            c.textures.push_back({t->image() ? hash_of(t->image()) : Hash{}, nullptr, nullptr, nullptr, !f->color() || c.point == S::ShaderPoint::Paint});  // a paint works on colours as they are encoded
+            c.textures.push_back({t->image() ? hash_of(t->image()) : Hash{}, nullptr, nullptr, nullptr, nullptr, !f->color() || c.point == S::ShaderPoint::Paint});  // a paint works on colours as they are encoded
             p.made.push_back(t->image() || footage ? -1 : std::int32_t(place(t->node())));
           }
       } else {
@@ -256,8 +256,8 @@ std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint3
 }
 
 void surface_fields_at(const ShaderPlan& plan, std::uint32_t node, const eval::KernelInfo& kernel, std::span<const double> tables, const PropertyAt& value,
-                       std::vector<FrameTexture>& out) {
-  Calls call{plan, value};
+                       std::vector<FrameTexture>& out, const ViewAt& view) {
+  Calls call{plan, value, view};
   const std::vector<KernelField>& reads = plan.surfaces.at(node);
   for (std::size_t k = 0; k < reads.size(); ++k) {
     const eval::KernelInfo::Field& f = kernel.fields[k];

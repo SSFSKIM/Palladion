@@ -105,6 +105,6 @@ std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint3
 /// Adds what surface `node`'s kernel reads of fields then, eval::KernelInfo::texture_count of them. `tables` are the outputs of
 /// KernelInfo::values.
 void surface_fields_at(const ShaderPlan& plan, std::uint32_t node, const eval::KernelInfo& kernel, std::span<const double> tables, const PropertyAt& value,
-                       std::vector<FrameTexture>& out);
+                       std::vector<FrameTexture>& out, const ViewAt& view = {});
 
 }  // namespace palladion::scene::detail

@@ -480,7 +480,7 @@ void Writer::kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& 
   std::vector<double> tables;
   for (double v : eval::leaf_values(prep(i).kernel, its.time, its.reads, &tables)) params.push_back(f32(v));
   if (!prep(i).kernel.fields.empty())
-    surface_fields_at(*o_.shaders, i, prep(i).kernel, tables, [&](std::uint32_t n, S::PropertyId id, std::uint32_t x) { return sc.node(n)[id][x]; }, textures);
+    surface_fields_at(*o_.shaders, i, prep(i).kernel, tables, [&](std::uint32_t n, S::PropertyId id, std::uint32_t x) { return sc.node(n)[id][x]; }, textures, [&](std::uint32_t f) { return view_of(f); });
 }
 
 /// A mesh whose points are data over time, where it stands along its samples at each step.

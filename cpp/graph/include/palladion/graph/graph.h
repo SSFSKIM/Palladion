@@ -57,6 +57,7 @@
 
 namespace palladion::scene {
 struct ShaderCall;
+struct FrameTexture;
 }
 
 namespace palladion::graph {
