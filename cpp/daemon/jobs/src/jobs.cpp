@@ -181,6 +181,7 @@ void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& f
   if (const ir::OutputTransform output = output_name(s); output != ir::OutputTransform::Srgb && !video)
     throw JobError("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: " + std::string(ir::name(output)) +
                    " is for a finished video of 10 bits, by palladion master or chunks; every other picture is sRGB");
+  if (light_samples(s) > 1u << 20) throw JobError("light_samples: " + std::to_string(light_samples(s)) + " samples a pixel are over the 1048576 that a picture takes");
   if (light_samples(s) && (video || !by_loop))
     throw JobError(std::string("ALL_LIGHT_UNSUPPORTED: ") + (video ? "all the light isn't followed yet in a video, only in pictures" : "all the light is followed by the frame loop alone"));
   if (const std::string overlay = overlay_name(s); !by_loop && !overlay.empty() && overlay != ipc::kTodaysOverlay)

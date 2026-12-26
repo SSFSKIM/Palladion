@@ -34,7 +34,7 @@ struct TracedMoment {
     float4 overhead, horizon, ground;  // the sky, whole
     float near, far;                   // along the camera's axis: what an eye sees lies between
     uint lamps;
-    uint pad;
+    uint bit;                          // as the structures have it
 };
 struct TracedFrame {
     uint first, count;     // the samples to add, by kRows of a picture's rows (unitsBefore)
@@ -43,7 +43,9 @@ struct TracedFrame {
     uint lobes, takes, things;
     uint has;              // 1: `casters`, 2: `veils`, 4: something is shown as written, for which the sum has a place, 8: there is a sum before
     uint reach;            // which lamps light what, and what is in their way (light/reach.slang); 0: every one all
-    uint pad0, pad1, pad2;
+    uint casting;          // for `casters`, by the first draw of a structure where the others of it are, both counted from here
+    uint steps;            // how many of `moment` there are, each for as many samples
+    uint pad;
     float4 background;     // display-linear, as what is shown as written is: linear sRGB; all light is linear Rec. 2020 (light_colour.slang)
     TracedMoment moment[8];
 };
@@ -117,6 +119,10 @@ Hit firstOn(float3 from, float3 way, float begin, float end, Path path, uint ste
     o.draw = drawOf(o.draw, q.CommittedGeometryIndex());
     return o;
 }
+uint casterOf(uint first, uint geometry) {
+    uint* casting = MET_WORDS + g.frame->casting;
+    return geometry == 0u ? first : casting[casting[first] + geometry - 1u];
+}
 // Whether a thing is in a lamp's way.
 bool blocks(uint draw, uint lamp) { return g.frame->reach == 0u || hasLamp(lampsBlockedBy(MET_WORDS + g.frame->reach, draw), lamp); }
 // How much of a lamp's light comes along a way as far as `end`.
@@ -125,7 +131,7 @@ float open(float3 from, float3 way, float end, Path path, uint lamp) {
         RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
         q.TraceRayInline(g.casters, RAY_FLAG_NONE, path.bit, rayOf(from, way, end));
         while (q.Proceed())
-            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && blocks(drawOf(q.CandidateInstanceID(), q.CandidateGeometryIndex()), lamp)) q.CommitNonOpaqueTriangleHit();
+            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && blocks(casterOf(q.CandidateInstanceID(), q.CandidateGeometryIndex()), lamp)) q.CommitNonOpaqueTriangleHit();
         if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) return 0.0;
     } else if ((g.frame->has & 1u) != 0u) {
         RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
@@ -175,8 +181,8 @@ Found follow(uint2 p, uint n) {
     const uint quarter = n & 3u;
     Path path;
     path.numbers = { n >> 2, seedOf(f->seed, seedOf(p.x | p.y << 16, quarter)) };
-    const uint moment = min(uint(path.numbers.pair(kMoment).x * 8.0), 7u);
-    path.bit = 1u << moment, path.moment = &g.frame->moment[moment];
+    path.moment = &g.frame->moment[min(uint(path.numbers.pair(kMoment).x * float(f->steps)), f->steps - 1u)];
+    path.bit = path.moment->bit;
     const TracedMoment now = *path.moment;
     const float2 px = float2(p) + (float2(quarter & 1u, quarter >> 1) + path.numbers.pair(kPlace)) * .5;
     const float3 aside = now.camera.across * px.x + now.camera.down * px.y;

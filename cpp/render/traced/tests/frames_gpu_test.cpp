@@ -38,6 +38,19 @@ struct Film : eval::test::Rows {
     if (opacity < 1) base(n, P::Opacity, constant({opacity}));
     return n;
   }
+  /// A block whose corners are where it stands, so that those of one frame lie in one structure.
+  U slab(std::array<double, 3> at, std::array<double, 3> half, std::array<double, 3> color, bool casts) {
+    const U n = block({0, 0, 0}, {1, 1, 1}, color);
+    std::vector<double> p;
+    for (int k = 0; k < 8; ++k)
+      for (int a = 0; a < 3; ++a) p.push_back(at[a] + ((k >> a & 1) ? half[a] : -half[a]));
+    const std::vector<U> t{0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5};
+    S::MeshResourceT m;
+    m.data = std::make_unique<S::ResourceRef>(ref(eval::test::mesh_data(p, t)));
+    auto& surface = *pkg->composition->nodes[n]->kind.AsSurface();
+    surface.source.Set(std::move(m)), surface.casts_shadows = casts;
+    return n;
+  }
   std::shared_ptr<const scene::OpenedScene> done() {
     const auto built = eval::test::build(*this);
     EXPECT_TRUE(built);
@@ -91,6 +104,31 @@ struct Film : eval::test::Rows {
     auto& of = *pkg->composition->nodes[sun]->kind.AsLight();
     of.lights = std::make_unique<S::ThingsT>(), of.lights->but = {left};
     t().root = par({frames(2)});
+    return done();
+  }
+  /// Three blocks in a row over a floor, of one structure as an eye sees them: the middle one throws no shadow and isn't in the sun's way.
+  std::shared_ptr<const scene::OpenedScene> grouped() {
+    eye_above();
+    const auto sun = light();
+    base(sun, P::Illuminance, constant({3}));
+    base(sun, P::Rotation, constant({std::sin(M_PI / 8), 0, 0, std::cos(M_PI / 8)}));
+    slab({0, 0, -.5}, {12, 9, .5}, {.7, .7, .7}, false);
+    slab({-3, 0, 1}, {.6, .6, .2}, {.7, .7, .7}, true);
+    const U middle = slab({0, 0, 1}, {.6, .6, .2}, {.7, .7, .7}, false);
+    slab({3, 0, 1}, {.6, .6, .2}, {.7, .7, .7}, true);
+    auto& of = *pkg->composition->nodes[sun]->kind.AsLight();
+    of.casts = std::make_unique<S::ThingsT>(), of.casts->but = {middle};
+    t().root = par({frames(2)});
+    return done();
+  }
+  /// A thing that glows in the dark and goes from left to right by six metres while half a frame is open.
+  std::shared_ptr<const scene::OpenedScene> glides() {
+    eye_above();
+    const U glows = block({-6, 0, 0}, {.5, 2, .1}, {0, 0, 0});
+    base(glows, P::Emission, constant({.8, .8, .8}));
+    const auto way = frames(1);
+    t().root = par({way, frames(2)});
+    tween(glows, P::Translation, way, constant({-6, 0, 0}), constant({6, 0, 0}));
     return done();
   }
   /// A lamp within a closed box over a floor, which it stands in or not.
@@ -329,10 +367,43 @@ TEST(TracedFrames, ALampIsForSomeThingsAlone) {
   EXPECT_LT(at(2, 1.3), floor / 2) << "what it lights throws none";
   EXPECT_LT(at(-2, 0, 1.2), 3) << "it lights what it is not for";
   EXPECT_NEAR(at(2, 0, 1.2), floor, 6);
+  ASSERT_NO_FATAL_FAILURE(draw(Film().grouped()));
+  EXPECT_LT(at(-3, 1.3), at(0, -3) / 2);
+  EXPECT_NEAR(at(0, 1.3), at(0, -3), 3) << "what throws no shadow throws one";
+  EXPECT_LT(at(3, 1.3), at(0, -3) / 2) << "a thing's shadow goes by what is said of another one";
   ASSERT_NO_FATAL_FAILURE(draw(Film().boxed(true)));
   EXPECT_GT(at(1, 0), 30) << "a lamp's own bulb is in its way";
   ASSERT_NO_FATAL_FAILURE(draw(Film().boxed(false)));
   EXPECT_LT(at(1, 0), 3) << "light goes through a closed box";
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// However many steps the shutter has, each is open as long as the others.
+TEST(TracedFrames, EachStepOfTheShutterIsOpenAsLong) {
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  const auto scene = Film().glides();
+  ASSERT_TRUE(scene);
+  const auto workers = std::make_shared<source::SceneWorkers>(scene);
+  for (const U steps : {2u, 3u, 5u}) {
+    FramesAsk ask;
+    ask.width = 160, ask.height = 90, ask.samples = 1024, ask.steps = steps;
+    Pixels seen;
+    seen.keep(ask);
+    const auto made = make_frames(*dev, workers, {0}, ask);
+    ASSERT_EQ(made.failure, "");
+    // Along the middle row, where a step's thing lies over no other step's.
+    std::vector<double> bright;
+    for (U k = 0; k < steps; ++k) {
+      const double x = -6 + 6 * (k + .5) / steps;
+      bright.push_back(seen.bytes.at(std::size_t(45 * 160 + int(80 + 10 * x)) * 4 + 1));
+    }
+    const auto [least, most] = std::ranges::minmax(bright);
+    EXPECT_GT(least, 20) << steps;
+    EXPECT_LE(most - least, 4) << steps;
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

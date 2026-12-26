@@ -207,7 +207,7 @@ class FrameMaker final {
   // How a frame that it makes is described.
   Blur blur() const {
     Blur out = blur_of(*preset_, *registry_, flat_ != nullptr, layers_ ? whose_ : Kept::None, roots_.two_views && !roots_.ids && !roots_.samples);
-    out.all_light = roots_.samples != 0;
+    if (roots_.samples) out.all_light = true, out.beside = false;
     return out;
   }
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }

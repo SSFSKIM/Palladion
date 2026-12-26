@@ -9,7 +9,7 @@
 **What has to be true**
 - `classroom` 300 agrees with `C9`'s exact picture of all the light (`--light all --look-at place`, 480x270) within the errors that both state. That scene closes the step: a room, most of whose light is thrown back. `gearbox` and `diorama` 300 are drawn the same way and not tuned on.
 - A frame of several seconds goes to the card in submissions of 0.1 to 0.25 s, no dispatch longer than one of them. Stopped, asked for again, and with an edit drawn in between, it gives the same bytes. An edit waits for one submission at most.
-- The picture states its own error.
+- The picture states its own error. (*Open:* the sum holds what it takes, `Told.squares` and `parts`; nothing reduces and reports it yet.)
 - A label over it, a moving one and a moving camera under the shutter are looked at, and the pictures go to the owner (design, section 9, 6a).
 - Nothing in the package is made for it. What it can't draw yet it refuses by name.
 
@@ -46,6 +46,7 @@ The loop's own next row, "What many frames read is made ahead of them, by work o
 | lines on a surface | `ripple` |
 | drawings or text on cards in the world; layers in the world | none of those tried |
 | a sky that is a picture; a surface that changes its shape while the shutter is open; a lamp that stands in a thing beside more than 64 lamps | none of those tried |
+| drawings that move over 3D that moves, while the shutter is open | labels that go with a moving camera, asked for with blur: one view stands under all of the overlay's steps, so a label's edge would show light of an instant when it wasn't there. It needs a sum for each step (a frame's memory times the steps, one chain after another), and comes with the film |
 | clear solids that bend light | not in the schema yet: they come with `scratch/clear-solids`' form |
 
 Copies that have a colour, a finish or a glow of their own are met with it, by the path tracer and the mirrored rays alike (`rays/met.h`, `met.slang`): the paper dragon of the wide set showed that both gave every copy the first one's.
@@ -54,8 +55,8 @@ Copies that have a colour, a finish or a glow of their own are met with it, by t
 
 **Slices**
 1. *Done.* The two kinds and their kernel on Vulkan; a program that draws a package's frame (`pld-traced-frames`); `classroom` against `C9`: over 43,200 pixels, 480x270 and 16,384 samples, squares of 8x8 pixels differ by .64 codes rms, 1.96 at the 99th percentile and 2.57 at most; the mean by .54, of which `C9` states .33 as its own look's.
-2. *Done.* Each sum by itself: the same bytes in one work or in parts, at every window tried, on a poisoned store, with an edit in between, stopped and gone on from (`TracedFrames.TheSameBytesHoweverASumIsMade`; the loop's rules in `trace_test.cpp`, `*Sum*`). A part's length on an L4 below.
-3. The shutter, a moving label, a camera that moves; `gearbox`, `diorama`: *drawn and looked at*; the pictures go to the owner through Palladion-advisor.
+2. *Done.* Each sum by itself: the same bytes in one work or in parts, at every window tried, on a poisoned store, with an edit in between, stopped and gone on from (`TracedFrames.TheSameBytesHoweverASumIsMade`; the loop's rules in `trace_test.cpp`, `*Sum*`). That holds within a process. Between processes `classroom` at 1080p, drawn 25 times on an L40S beside others, had one code of difference in 1 to 3 of its two million pixels in 11 of them, and once in ten on an L4: always the same few pixels and the same two values, and some far apart always together. So a structure for rays seems not to be built bit for bit the same twice by the driver (not proven). Asking again where a ray goes through an edge changed nothing. A part's length on an L4 below.
+3. The shutter, a camera that moves; `gearbox`, `diorama`: *drawn and looked at*; a moving label over them without blur alone (see what is refused); the pictures go to the owner through Palladion-advisor.
 4. From the command line: *pictures done*. A film next: chunks, the runner's flags, `master`. Metal after `c5/lit-metal-sky`.
 
 **Times on an L4** (`palladion-l4`, alone under `~/locks/measure` with `mark.sh --guard`, 1920x1080, 1,024 samples a pixel, one still; clock and power are means while the card was busy; the scene's structures and the read-back are in the time):

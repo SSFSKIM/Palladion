@@ -417,6 +417,7 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
   const bool worlds = g.device->deviceClass() == gpu::DeviceClass::VulkanCore && preset->group("engine.overlay2d") == render::coverage2d::kGroup;
   blur = source::blur_of(*preset, *drawing.registry, how.only_3d,
                          source::keeps_layers(*preset) ? source::Kept::All : worlds ? source::Kept::Worlds : source::Kept::None, how.two_views);
+  if (samples) blur.all_light = true, blur.beside = false;  // as they are drawn, and so are their keys
   lap("preset");
 }
 
@@ -621,10 +622,12 @@ loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<loop::JobS
 std::shared_ptr<source::SumsSource> LoopRequest::in_parts(const Making& by, std::function<std::shared_ptr<loop::JobSource>(std::uint32_t)> of,
                                                          std::vector<bool> has, loop::Engine& engine) const {
   const std::uint32_t width = preset->table.settings->output_width, height = preset->table.settings->output_height;
+  std::vector<std::uint32_t> ends = render::traced::parts_of(width, height, samples);
+  if (std::uint64_t(has.size()) * ends.size() > UINT32_MAX / 2) throw LoopRefusal("ALL_LIGHT_UNSUPPORTED: " + std::to_string(has.size()) + " pictures of " + std::to_string(samples) + " samples are more work than one job counts");
   if (!render::traced::at_once(width, height, g.device->derivedBudget().limit()))
     throw LoopRefusal("ALL_LIGHT_UNSUPPORTED: this device has no room to keep the light of a picture of " + std::to_string(width) + "x" + std::to_string(height));
   const auto standing = [&engine, preset = by.preset, registry = by.registry, epoch = by.epoch](const loop::Described& d) { return engine.standing(d, *preset, *registry, epoch); };
-  return std::make_shared<source::SumsSource>(source::SumsSource::With{.of = std::move(of), .ends = render::traced::parts_of(width, height, samples), .has = std::move(has), .standing = standing});
+  return std::make_shared<source::SumsSource>(source::SumsSource::With{.of = std::move(of), .ends = std::move(ends), .has = std::move(has), .standing = standing});
 }
 
 void LoopRequest::refuse_on_errors() const {

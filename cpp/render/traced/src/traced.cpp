@@ -43,11 +43,11 @@ struct Moment {
   view3d::SurfaceCamera camera;
   float overhead[4], horizon[4], ground[4];
   float near, far;
-  U lamps, pad;
+  U lamps, bit;  // the shutter's moment that a structure knows it by
 };
 static_assert(sizeof(Moment) == 128);
 struct Frame {
-  U first, count, seed, lamps, lobes, takes, things, has, reach, pad[3];
+  U first, count, seed, lamps, lobes, takes, things, has, reach, casting, steps, pad;
   float background[4];
   Moment moment[rays::kMoments];
 };
@@ -108,9 +108,24 @@ std::vector<U> reach_of(const scene::Scene3& s) {
   return out;
 }
 
+// Whose draw a hit of the opaque casters is: for each first draw of a structure where the others of it are listed. They stand together
+// otherwise than those that a view shows, some of which throw no shadow.
+std::vector<U> casting_of(const rays::Casters& c, U draws) {
+  std::vector<U> out(draws);
+  std::vector<std::uint8_t> follows(draws);
+  for (const U k : c.next)
+    if (k < draws) follows[k] = 1;
+  for (U i = 0; i < draws; ++i) {
+    out[i] = U(out.size());
+    if (!follows[i])
+      for (U k = c.next.at(i); k < draws; k = c.next[k]) out.push_back(k);
+  }
+  return out;
+}
+
 // Where what follows a Frame begins, in bytes.
 struct Places {
-  std::size_t lamps = 0, lobes = 0, takes = 0, reach = 0, things = 0, bytes = 0;  // `takes`, `reach`: 0 for none
+  std::size_t lamps = 0, lobes = 0, takes = 0, reach = 0, casting = 0, things = 0, bytes = 0;  // `takes`, `reach`, `casting`: 0 for none
 };
 Places places(const Node& n, const view3d::FrameData& view) {
   const auto even = [](std::size_t b) { return (b + 15) & ~std::size_t(15); };
@@ -119,7 +134,7 @@ Places places(const Node& n, const view3d::FrameData& view) {
   p.lamps = even(sizeof(Frame)), p.lobes = p.lamps + steps_of(*view.source).size() * view.view3d.lights * sizeof(light::LampRecord);
   p.bytes = even(p.lobes + light::lobe_table().size_bytes());
   if (n.params[kThrough].hash != ir::Hash{}) p.takes = p.bytes, p.bytes = even(p.bytes + taken_by(s).bytes());
-  if (const std::size_t words = reach_of(s).size()) p.reach = p.bytes, p.bytes = even(p.bytes + words * sizeof(U));
+  if (const std::size_t words = reach_of(s).size()) p.reach = p.bytes, p.bytes = even(p.bytes + words * sizeof(U)), p.casting = p.bytes, p.bytes = even(p.bytes + 2 * sizeof(U) * s.draw_count);
   p.things = p.bytes, p.bytes += rays::met::bytes(view);
   return p;
 }
@@ -193,21 +208,29 @@ void put(const CpuContext& c) {
     }
   }
   const double exposure = 1 / (1.2 * std::exp2(double(d.view->exposure_ev100)));
-  for (U m = 0; m < rays::kMoments; ++m) {
-    const U step = rays::moment_step(m, all), k = U(std::ranges::find(steps, step) - steps.begin());
-    Moment& moment = f.moment[m];
-    moment.camera = cameras[k], moment.lamps = U((at.lamps + k * f.lamps * sizeof(light::LampRecord)) / 4);
+  f.steps = U(steps.size());  // each has as many of the samples, however many of the moments show it
+  for (U k = 0; k < f.steps; ++k) {
+    const U step = steps[k];
+    Moment& moment = f.moment[k];
+    U m = 0;
+    while (rays::moment_step(m, all) != step) ++m;
+    moment.camera = cameras[k], moment.lamps = U((at.lamps + k * f.lamps * sizeof(light::LampRecord)) / 4), moment.bit = 1u << m;
     const auto& sky = s.sky.at(step);
     for (std::size_t i = 0; i < 3; ++i)
       moment.overhead[i] = float(sky.overhead[i] * exposure), moment.horizon[i] = float(sky.horizon[i] * exposure), moment.ground[i] = float(sky.ground[i] * exposure);
     const auto& eye = d.view->steps[std::min<std::size_t>(step, d.view->steps.size() - 1)];
-    moment.near = eye.near, moment.far = eye.far;
+    const double unit = view3d::unit_ahead(eye);
+    moment.near = float(eye.near * unit), moment.far = float(eye.far * unit);
   }
   const auto table = light::lobe_table();
   std::memcpy(to + at.lobes, table.data(), table.size_bytes());
   f.lobes = U(at.lobes / 4);
   if (at.takes) taken_by(s).put(&view, to, at.takes), f.takes = U(at.takes / 4);
   if (const auto reach = reach_of(s); !reach.empty()) std::memcpy(to + at.reach, reach.data(), reach.size() * sizeof(U)), f.reach = U(at.reach / 4);
+  if (const auto& opaque = regions::FrameContext::from(c.frame).producers.rays->scenes; at.casting && !n.inputs[Casters].empty()) {
+    const std::vector<U> casting = casting_of(*opaque.at(1), s.draw_count);
+    std::memcpy(to + at.casting, casting.data(), casting.size() * sizeof(U)), f.casting = U(at.casting / 4);
+  }
   f.things = U(at.things / 4);
   const std::vector<U> things = rays::met::things(c.frame, view, *regions::FrameContext::from(c.frame).producers.rays->scenes.at(0));
   std::memcpy(to + at.things, things.data(), things.size() * 4);
@@ -296,6 +319,7 @@ std::string refusal(const scene::FrameDescription& d) {
   has(some([](const scene::Draw3& w) { return w.shader != nullptr; }), "a surface with a shader of the package");
   has(some([](const scene::Draw3& w) { return w.lines.has_value(); }), "lines on a surface");
   has(some([](const scene::Draw3& w) { return w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1; }), "a surface that changes its shape while the shutter is open");
+  has(d.overlay.size() > 1 && steps_of(d).size() > 1, "drawings that move over 3D that moves, while the shutter is open");  // one view stands under all of the overlay's steps
   if (what.empty()) return "";
   std::string all = "ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a frame with ";
   for (std::size_t k = 0; k < what.size(); ++k) all += (k == 0 ? "" : k + 1 < what.size() ? ", " : " and ") + std::string(what[k]);

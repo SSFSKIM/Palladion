@@ -42,7 +42,10 @@ class SumsSource final : public loop::JobSource {
   // make, and are described as that one.
   std::uint32_t begun(std::uint32_t stream, std::uint32_t frame);
   const With with_;
-  std::vector<std::shared_ptr<loop::JobSource>> of_;
+  // The source of a part. A few are kept, those asked for last: each has whole graphs of its frames, as long as their sums.
+  std::shared_ptr<loop::JobSource> of(std::uint32_t part);
+  std::vector<std::pair<std::uint32_t, std::shared_ptr<loop::JobSource>>> kept_;
+  std::vector<std::uint32_t> frames_;  // each frame's, once it is whole
   std::vector<std::uint32_t> first_;  // each frame's first position, and one past the last's
   std::mutex m_;
   std::map<std::uint32_t, std::uint32_t> begun_;  // by frame

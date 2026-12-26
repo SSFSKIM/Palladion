@@ -92,7 +92,7 @@ struct OwnLook {
     uint own[4];        // of the first row, words in it: colour, metalness, roughness, glow; ~0: it is the draw's
 };
 bool numbers(float3 v) { return all((asuint(v) & 0x7F800000u) != 0x7F800000u); }
-// As copies.slang makes a copy's look for the raster.
+// As copies.slang makes a copy's look for the raster, and lookOf takes it.
 void wearOwn(inout Look d, OwnLook* o, uint instance) {
     if (o->work == ~0u) return;
     const uint row = (instance - o->first) % o->rows;
@@ -104,7 +104,7 @@ void wearOwn(inout Look d, OwnLook* o, uint instance) {
     }
     if (o->own[3] != ~0u) {
         const float3 v = words3((uint*)values + o->own[3] + 3u * row);
-        if (numbers(v)) d.emission.rgb = lit && !emissionTurnsAtPixel(d.meta.x) ? toLight(v) : v;
+        if (numbers(v)) d.emission.rgb = (lit && !emissionTurnsAtPixel(d.meta.x) ? toLight(v) : v) * SHADED->step->exposure;
     }
     if (o->own[1] != ~0u && numbers(values[o->own[1] + row])) d.params.x = values[o->own[1] + row];
     if (o->own[2] != ~0u && numbers(values[o->own[2] + row])) d.emission.w = values[o->own[2] + row];
