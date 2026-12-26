@@ -93,7 +93,7 @@ std::array<float, 2> raster_depth(const scene::CameraStep&);
 /// How long one of the camera's own units, which its near and far are in, is along its axis in the scene's.
 double unit_ahead(const scene::CameraStep&);
 
-// The light from all round at a step, pre-exposed, and what the surfaces send on (ir::SentValue): lamps_of.slang's. All floats: add_mean_light.
+// The light from all round at a step, pre-exposed, and what the surfaces send on (ir::SentValue): lamps_of.slang's. All floats, but for `near` and `from`: add_mean_light.
 // The fourth of `overhead`: how many places there are; and of `fill` how far off, in metres, things take from it (scene::Around::reach).
 struct AroundLight {
   float overhead[4], horizon[4], ground[4], fill[4];
@@ -101,13 +101,17 @@ struct AroundLight {
   std::uint64_t near[3][ir::kSentSlabs];              // which places reach into a slab
   float at[ir::kMostSentPlaces][4];                   // where, view-relative; 1 over the square of how far one counts
   float place[ir::kMostSentPlaces][16];               // four numbers a colour; the fifth of each colour, 0
+  float way[ir::kSentWays][4];                        // ir::kSentWay; the fourth of the first: 1 where `from` says what comes along them
+  std::uint32_t from[ir::kMostSentPlaces][ir::kSentWays];  // R9G9B9E5
 };
+/// Three colours as R9G9B9E5 has them: nine bits each, at one exponent, the nearest; what is too much for that as the most.
+std::uint32_t nines_of(const std::array<float, 3>& color);
 // What is mirrored of it, where that is another light than the matte parts get: around_light.slang's. `sent` and `along`, by axis: of
 // what the surfaces send on, for who darkens nothing (ir::OpenLight).
 struct GlintLight {
   float overhead[4], horizon[4], ground[4], fill[4], sent[4], along[3][4];
 };
-static_assert(sizeof(AroundLight) == 128 + 24 * ir::kSentSlabs + 80 * ir::kMostSentPlaces);
+static_assert(sizeof(AroundLight) == 128 + 24 * ir::kSentSlabs + (80 + 4 * ir::kSentWays) * ir::kMostSentPlaces + 16 * ir::kSentWays);
 
 // A card's, its depth plane or a glyph's map (card.h); and what holds the colours and the images of surfaces.
 struct DrawRecord {

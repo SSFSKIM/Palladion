@@ -586,6 +586,14 @@ bool sent_light(PackageBuild& build, Diagnostics& diagnostics, unsigned threads)
   flatbuffers::FlatBufferBuilder fbb;
   fbb.Finish(schema::ColumnData::Pack(fbb, &numbers));
   out->numbers = std::make_unique<schema::ResourceRef>(build.add_resource({fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()}));
+  if (!sent->from.empty()) {
+    schema::ColumnDataT from;
+    from.singles.resize(sent->from.size() * sizeof(eval::SentLight::From) / sizeof(float));
+    std::memcpy(from.singles.data(), sent->from.data(), from.singles.size() * sizeof(float));
+    fbb.Clear();
+    fbb.Finish(schema::ColumnData::Pack(fbb, &from));
+    out->ways = std::make_unique<schema::ResourceRef>(build.add_resource({fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()}));
+  }
   baked(build).sent_light = std::move(out);
   return true;
 }

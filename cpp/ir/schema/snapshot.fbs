@@ -163,6 +163,8 @@ table SentAround {
   values:[float] (id: 2);   // for each distinct value, by place: five numbers for red, five for green, five for blue
   steps:[ushort] (id: 3);
   near:float = 1.2 (id: 4);  // what stands nearer to a surface than this keeps some of it off, above 0; the same in all of a scene's frames
+  /// For each distinct value, by place, then way, then colour: what comes from about there (package.fbs SentLight.ways). Empty: not measured.
+  from:[float] (id: 5);
 }
 
 /// A Tier-1 mesh resource (MeshData).

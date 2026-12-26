@@ -336,6 +336,8 @@ Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage) {
     for (std::size_t k = 0; k < s.sent.places.size(); ++k) {
       e.f32s(s.sent.places[k]).f32(s.sent.reaches[k]);
       for (const auto& four : v.at[k]) e.f32s(four);
+      if (v.sides != 0)
+        for (const auto& way : v.from[k]) e.f32s(way);
     }
   }
   if (s.picture) {

@@ -326,6 +326,20 @@ class LightSteps {
         }
       }
     ir::SentValue v;
+    if (!s.from.empty()) {
+      v.sides = 1;
+      for (std::size_t l = 0; l < lights; ++l) {
+        const bool shines = s.lights[l].of == SentLight::Of::Glow || s.lights[l].of == SentLight::Of::Shine;
+        std::array<float, 3> much;
+        for (std::size_t c = 0; c < 3; ++c) much[c] = float(given[from_[l]][c] * (shines ? 1 : scale));
+        if (much == std::array<float, 3>{}) continue;
+        for (std::size_t k = 0; k < places; ++k) {
+          const auto &a = s.from_ways(one, l, k), &b = s.from_ways(next, l, k);
+          for (std::size_t w = 0; w < ir::kSentWays; ++w)
+            for (std::size_t c = 0; c < 3; ++c) v.from[k][w][c] += much[c] * (a[w][c] + (b[w][c] - a[w][c]) * float(share));
+        }
+      }
+    }
     for (std::size_t k = 0; k < places; ++k)
       for (std::size_t c = 0; c < 3; ++c)
         for (std::size_t x = 0; x < SentLight::kNumbers; ++x) v.at[k][c][x] = float(sum[k][c][x]);

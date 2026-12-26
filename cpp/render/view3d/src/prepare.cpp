@@ -373,6 +373,19 @@ abi::Look& look_at(PreparedView& p, const scene::Scene3::Placed& run, size_t r, 
   return p.looks[p.runs[r].looks + i];
 }
 
+}  // namespace
+uint32_t nines_of(const std::array<float, 3>& color) {
+  const float most = std::min(std::max({color[0], color[1], color[2]}), 65408.F);
+  if (!(most > 0)) return 0;
+  int e = 0;
+  std::frexp(most, &e);  // most < 2^e
+  e = std::max(e, -15);
+  if (std::nearbyint(std::ldexp(most, 9 - e)) > 511) ++e;
+  uint32_t out = uint32_t(e + 15) << 27;
+  for (size_t c = 0; c < 3; ++c) out |= uint32_t(std::nearbyint(std::ldexp(std::clamp(color[c], 0.F, 65408.F), 9 - e))) << 9 * c;
+  return out;
+}
+namespace {
 /// The slabs of the places, by which a point finds those that reach it.
 AroundLight slabs_of(const ir::SentAround& sent) {
   AroundLight out{};
@@ -396,6 +409,17 @@ AroundLight slabs_of(const ir::SentAround& sent) {
     }
   }
   return out;
+}
+
+/// What comes along each way to the places.
+void put_ways(AroundLight& a, const ir::SentAround& sent, const ir::SentValue& v, double exposure) {
+  for (size_t w = 0; w < ir::kSentWays; ++w) std::copy_n(ir::kSentWay[w].data(), 3, a.way[w]);
+  if ((a.way[0][3] = v.sides) == 0) return;
+  for (size_t i = 0; i < sent.places.size(); ++i)
+    for (size_t w = 0; w < ir::kSentWays; ++w) {
+      const auto& x = v.from[i][w];
+      a.from[i][w] = nines_of({float(double(x[0]) * exposure), float(double(x[1]) * exposure), float(double(x[2]) * exposure)});
+    }
 }
 
 void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& view, std::span<const uint32_t> slots, const Pictured& pictured,
@@ -434,6 +458,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
         a.place[i][12 + c] = float(double(at[c][4]) * exposure);
       }
     }
+    put_ways(a, s.sent, s.sent.light.at(k), exposure);
     a.fill[3] = darkened ? darkened->reach : 0;
     p.around.push_back(a);
     if (!apart) continue;
@@ -600,7 +625,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
 }
 
 // The steps' mean light, for one picture of a scene in which nothing else changes.
-void add_mean_light(PreparedView& p) {
+void add_mean_light(PreparedView& p, const scene::Scene3& s, double exposure) {
   StepUniforms mean = p.steps[0];
   double env[3]{}, slope[9]{};
   for (StepUniforms& u : p.steps)
@@ -643,6 +668,17 @@ void add_mean_light(PreparedView& p) {
     of.push_back(mean_of);
   };
   add_mean(p.around), add_mean(p.glints);
+  if (!p.around.empty() && !s.sent.places.empty()) {
+    ir::SentValue mean_from;
+    for (size_t k = 0; k < p.steps3d; ++k) {
+      const ir::SentValue& v = s.sent.light.at(k);
+      mean_from.sides = v.sides;
+      for (size_t i = 0; i < s.sent.places.size(); ++i)
+        for (size_t w = 0; w < ir::kSentWays; ++w)
+          for (size_t c = 0; c < 3; ++c) mean_from.from[i][w][c] += v.from[i][w][c] / float(p.steps3d);
+    }
+    put_ways(p.around.back(), s.sent, mean_from, exposure);
+  }
   p.records.resize(p.records.size() + p.record_count);
   std::copy_n(p.records.begin(), p.record_count, p.records.end() - p.record_count);
 }
@@ -668,7 +704,7 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   if (p.air_draw) p.entities.push_back(0);
   write_surfaces(p, s, kept);
   write_records(p, s, *desc.view, slots, pictured, width, height, desc.around.get());
-  if (p.steps3d > 1 && scene::moving_steps(desc) == 1 && scene::only_dims(s)) add_mean_light(p);
+  if (p.steps3d > 1 && scene::moving_steps(desc) == 1 && scene::only_dims(s)) add_mean_light(p, s, 1.0 / (1.2 * std::exp2(double(desc.view->exposure_ev100))));
   return p;
 }
 

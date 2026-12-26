@@ -294,6 +294,12 @@ class Reader {
       for (std::size_t i = 0; i < each; ++i) v.at[i / (3 * ir::SentValue::kNumbers)][i / ir::SentValue::kNumbers % 3][i % ir::SentValue::kNumbers] = s.values()->Get(flatbuffers::uoffset_t(from + i));
       r.light.values.push_back(v);
     }
+    const std::size_t sides = s.from() ? s.from()->size() : 0, one = 3 * ir::kSentWays * r.places.size();
+    if (sides && sides != one * r.light.values.size()) return fail("tier1.sent.from: not a colour for each way of each place of a value"), std::nullopt;
+    for (std::size_t i = 0; i < sides; ++i) {
+      ir::SentValue& v = r.light.values[i / one];
+      v.from[i % one / (3 * ir::kSentWays)][i / 3 % ir::kSentWays][i % 3] = s.from()->Get(flatbuffers::uoffset_t(i)), v.sides = 1;
+    }
     if (!within(r.light, s.steps(), "tier1.sent")) return std::nullopt;
     return r;
   }

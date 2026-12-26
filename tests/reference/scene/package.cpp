@@ -460,7 +460,11 @@ void sent_on(World& world, const ir::Container& package, const eval::SceneEvalua
     return;
   }
   world.fill.reach = sent->near;
-  for (std::size_t k = 0; k < sent->places.size(); ++k) world.fill.places.push_back({{sent->places[k][0], sent->places[k][1], sent->places[k][2]}, sent->reaches[k], {}});
+  for (std::size_t k = 0; k < sent->places.size(); ++k) world.fill.places.push_back({{sent->places[k][0], sent->places[k][1], sent->places[k][2]}, sent->reaches[k], {}, {}});
+  if (!sent->from.empty()) {
+    for (const auto& w : ir::kSentWay) world.fill.ways.push_back({w[0], w[1], w[2]});
+    for (auto& p : world.fill.places) p.from.assign(ir::kSentWays, {});
+  }
   // Where between two moments it is.
   const auto [from, to, on] = sent->between(evaluator.grid(), now.time);
   using Of = eval::SentLight::Of;
@@ -488,6 +492,13 @@ void sent_on(World& world, const ir::Container& package, const eval::SceneEvalua
       for (std::size_t c = 0; c < 3; ++c)
         for (std::size_t x = 0; x < 5; ++x)
           world.fill.places[k].light[c][x] += by[c] * (double(sent->at(from, l, k)[c][x]) * (1 - on) + double(sent->at(to, l, k)[c][x]) * on);
+    for (std::size_t k = 0; !sent->from.empty() && k < sent->places.size(); ++k)
+      for (std::size_t w = 0; w < ir::kSentWays; ++w) {
+        std::array<double, 3> here;
+        for (std::size_t c = 0; c < 3; ++c) here[c] = by[c] * (double(sent->from_ways(from, l, k)[w][c]) * (1 - on) + double(sent->from_ways(to, l, k)[w][c]) * on);
+        here = ir::from_light(here);
+        world.fill.places[k].from[w] += Vec{here[0], here[1], here[2]};
+      }
   }
   // The package's numbers are light over Rec. 2020 (ir/light_colour.h), and this renderer's light is linear sRGB.
   for (auto& p : world.fill.places)
