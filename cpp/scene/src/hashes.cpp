@@ -299,7 +299,7 @@ Hash clouds_light_hash(const Scene3& s, std::size_t step) {
   }
   const SkyValue& sky = s.sky.at(step);
   const FillValue& fill = s.fill.at(step);
-  return e.f32s(sky.overhead).f32s(sky.horizon).f32s(sky.ground).f32s(fill.color).f32s(fill.lean).done();
+  return e.f32s(sky.overhead).f32s(sky.horizon).f32s(sky.ground).f32s(fill.color).f32s(fill.mirrored).f32(fill.apart).done();
 }
 Hash density_hash(const Scene3& s, const Density& d) {
   Encoder e(kDensityDomain, nullptr);
