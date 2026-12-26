@@ -920,8 +920,8 @@ class Scene:
         which side that is. `parts=("lid", "knob")` are those that are moved or coloured by their names, `places={"hook": (0, 0, .3)}`
         points that something hangs on, and `made_of="enamel"`, or `{"kettle": "enamel", "knob": "wood"}`, says what it is of.
 
-        `references`: pictures to go by. `picture`: the picture itself, and nothing is drawn; `mesh`: a GLB file that you have, and
-        nothing is made but mended and fitted; `turned=90` says that it looks so many degrees to its left of the front. `based_on`:
+        `references`: pictures to go by. `picture`: the picture itself, and nothing is drawn; `mesh`: a GLB or glTF file that you have,
+        or `library="polyhaven/ArmChair_01"` a finished piece by its name there, and nothing is made but mended and fitted; `turned=90` says that it looks so many degrees to its left of the front. `based_on`:
         another one that this is a state of, `"dented on one side", based_on=kettle`: what isn't said is as that one has it.
         `style`: a sentence on how it looks, in place of a photograph's. `near`: how near a camera comes, in metres, from which
         follows how fine it is; or `limits={"triangles": 60000, "picture": 2048}`, which one near the camera has when nothing is

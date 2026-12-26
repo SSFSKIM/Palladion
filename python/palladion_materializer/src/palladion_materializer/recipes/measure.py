@@ -5,6 +5,7 @@ file in the engine's axes."""
 
 from __future__ import annotations
 
+import tempfile
 from decimal import Decimal
 from pathlib import Path
 
@@ -81,6 +82,15 @@ def measure(path: str | Path, container: str = "glb") -> dict:
     except (KeyError, IndexError, TypeError, ValueError, AttributeError, ArithmeticError) as e:
         return {**empty, "unread": f"is broken: {type(e).__name__}: {e}"}
     return media
+
+
+def measure_bytes(files: dict[str, bytes], main: str) -> dict:
+    """``measure`` of files that are at hand by their paths."""
+    with tempfile.TemporaryDirectory(prefix="measured-") as folder:
+        for path, raw in files.items():
+            (at := Path(folder) / path).parent.mkdir(parents=True, exist_ok=True)
+            at.write_bytes(raw)
+        return measure(Path(folder) / main, "files" if len(files) > 1 else "glb")
 
 
 def _pictures(g: Glb, drawn) -> list[dict]:

@@ -66,7 +66,7 @@ def run(folder: str | Path) -> dict:
 def _measured(job: Job, done: Mapping[str, Any]) -> dict:
     main = job.out / done["main"]
     many = len(done["files"]) > 1
-    if main.suffix.lower() != ".glb":
+    if main.suffix.lower() not in (".glb", ".gltf"):
         from ..ingest import probe_image
 
         return {**probe_image(main.read_bytes()), "gives": "picture"}

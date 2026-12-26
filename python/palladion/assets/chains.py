@@ -68,7 +68,7 @@ def prompt(kind: str, words: str, *, body=None, style=None, front=None, same=Fal
 
 
 def steps(kind: str, rid: str, *, words, body, style, front, references, base, picture, mesh, form, tier, takes, seed, attempt_cap, stands,
-          asked) -> list[dict]:
+          library, asked) -> list[dict]:
     """The requests of a thing and its steps, the thing last. `references`, `base`, `picture` and `mesh` are sources that the
     author has: what the picture goes by, the picture of the one that this is another state of, the picture itself, the
     mesh itself. `asked(step)`: what the author said that reaches it."""
@@ -79,6 +79,10 @@ def steps(kind: str, rid: str, *, words, body, style, front, references, base, p
         out.append({"id": f"{rid}/{name}", **request, "tier": tier, **more_, "for": rid, "asked": asked(name), **more})
         return {"kind": "asset", "id": f"{rid}/{name}"}
 
+    if library is not None:
+        source, name = library.split("/", 1)
+        size = {512: "1k", 1024: "1k", 2048: "2k"}.get(form["limits"]["picture"], "4k")
+        mesh = step("mesh", {"kind": "mesh", "spec": {"provider": "library", "model": source, "name": name, "resolution": size}}, approve="on-delivery")
     if mesh is None:
         if picture is None:
             spec = {"provider": "open", "model": "flux-2-klein-4b", "aspect": ASPECT["person" if body == "upright" else kind],

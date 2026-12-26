@@ -14,6 +14,7 @@ from palladion.generation.lock import Malformed, read_lock_entry, relpath
 from . import chains
 
 _SIDES = {"width": 0, "depth": 1, "height": 2}
+LIBRARIES = ("polyhaven",)
 
 
 class Step(_Generated):
@@ -44,11 +45,13 @@ class Asset(Step):
 
     def __init__(self, owner, kind: str, asset_id: str, words: str | None, *, height=None, width=None, depth=None, size=None,
                  body=None, origin=None, front=None, parts=None, places=None, made_of=None, references=(), based_on=None, picture=None,
-                 mesh=None, turned=None, style=None, near=None, limits=None, takes=4, seed=None, tier="draft", attempt_cap=None):
+                 mesh=None, library=None, turned=None, style=None, near=None, limits=None, takes=4, seed=None, tier="draft", attempt_cap=None):
         site = call_site()
         self._called, self._site = asset_id, site
-        if words is None and picture is None and mesh is None:
-            self._refuse("say what it is, or give picture= or mesh=")
+        if words is None and picture is None and mesh is None and library is None:
+            self._refuse("say what it is, or give picture=, mesh= or library=")
+        if library is not None and (kind != "thing" or not isinstance(library, str) or library.partition("/")[0] not in LIBRARIES or not library.partition("/")[2]):
+            self._refuse(f"library={library!r}: a thing's name in " + " or ".join(f'"{n}/<name>"' for n in LIBRARIES))
         if based_on is not None:  # what isn't said is as the other one has it
             if not (isinstance(based_on, Asset) and based_on.kind == kind):
                 self._refuse(f"based_on= is another {kind} that was asked for, not {based_on!r}")
@@ -82,10 +85,10 @@ class Asset(Step):
                       ([references] if isinstance(references, (str, os.PathLike, _Generated)) else references)]
         given = {"picture": self._given(owner, picture, "picture"), "mesh": self._given(owner, mesh, "mesh"),
                  "base": None if based_on is None else self._picture_of(owner, based_on)}
-        stands = chains.stands(kind, body) if mesh is None else {}
+        stands = chains.stands(kind, body) if mesh is None and library is None else {}
         if turned is not None:
             stands["turned"] = chains.number(turned)
-        said = {"kind": kind, "body": body, "words": words, "style": style, "front": front, "references": references, "seed": seed, **given}
+        said = {"kind": kind, "body": body, "words": words, "style": style, "front": front, "references": references, "seed": seed, "library": library, **given}
         whole = {**said, "room": [None if v is None else chains.number(v) for v in (width, depth, height)],
                  "size": None if size is None else [chains.number(v) for v in size],
                  "origin": origin, "parts": rows, "of": of, "limits": self.limits, "stands": stands}
@@ -97,7 +100,7 @@ class Asset(Step):
             return {"way": kind, "version": chains.VERSION, "words": sha256_id(canonical_bytes(said if step else whole))}
 
         requests = chains.steps(kind, asset_id, words=words or "", body=body, style=style, front=front, references=references, form=form,
-                                tier=tier, takes=takes, seed=seed, attempt_cap=attempt_cap, stands=stands, asked=asked, **given)
+                                tier=tier, takes=takes, seed=seed, attempt_cap=attempt_cap, stands=stands, library=library, asked=asked, **given)
         for r in requests:
             owner._unique(r["id"])
             _encodable(r, asset_id, *site)
@@ -146,8 +149,15 @@ class Asset(Step):
         from palladion import files
 
         try:
-            blob = owner._lock_sources()[1].put_bytes(files.found(what, self._site[0]).read_bytes())
-        except files.FileUnread as e:
+            at = files.found(what, self._site[0])
+            data = at.read_bytes()
+            if at.suffix.lower() == ".gltf":  # with the files beside it, as one
+                from palladion_materializer.gathered import gathered
+                from palladion_materializer.standins import pack
+
+                data = pack(*gathered(data, lambda beside: (at.parent / beside).read_bytes()))
+            blob = owner._lock_sources()[1].put_bytes(data)
+        except (files.FileUnread, OSError, ValueError, KeyError, IndexError, TypeError) as e:
             self._refuse(f"{name}={os.fspath(what)!r}: {e}")
         return {"kind": "blob", "blob": blob}
 

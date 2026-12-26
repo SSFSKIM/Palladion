@@ -16,6 +16,9 @@ def default_adapters(config: Config, store: BlobStore, remote: Any) -> list[Adap
     from .recipes import Recipes
 
     out.append(Recipes(store, config.home))
+    from .library import PolyHaven
+
+    out.append(PolyHaven(store))
     if config.card is not None:
         from .open_models import OpenModels
 

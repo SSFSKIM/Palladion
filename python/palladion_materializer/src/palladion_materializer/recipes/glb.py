@@ -12,6 +12,7 @@ from typing import Any, Iterator, NamedTuple
 
 import numpy as np
 
+from ..gathered import gathered
 from ..standins import pack
 
 _TYPES = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
@@ -43,6 +44,8 @@ class Glb:
     @classmethod
     def read(cls, path: str | Path) -> "Glb":
         raw = Path(path).read_bytes()
+        if Path(path).suffix.lower() == ".gltf":
+            return cls._gathered(raw, Path(path).parent)
         try:
             magic, version, _ = struct.unpack_from("<4sII", raw)
             if magic != b"glTF" or version != 2:
@@ -62,11 +65,31 @@ class Glb:
             raise Unread(f"is no GLB: {e}") from None
         if not isinstance(doc, dict):
             raise Unread("says nothing of itself")
-        if packed := {"KHR_draco_mesh_compression", "EXT_meshopt_compression"} & set(doc.get("extensionsRequired", ())):
-            raise Unread(f"is compressed ({', '.join(sorted(packed))})")
+        cls._plain(doc)
         if any("uri" in b for b in doc.get("buffers", ())):
             raise Unread("keeps its tables in another file")
         return cls(doc, data)
+
+    @classmethod
+    def _gathered(cls, raw: bytes, folder: Path) -> "Glb":
+        """A ``.gltf`` with its files beside it, none from elsewhere."""
+        def beside(name: str) -> bytes:
+            at = folder / name
+            if folder.resolve() != folder.resolve().joinpath(name).parents[len(Path(name).parts) - 1]:
+                raise ValueError(f"names a file elsewhere: {name!r}")
+            return at.read_bytes()
+
+        try:
+            doc, data = gathered(raw, beside)
+        except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError) as e:
+            raise Unread(f"is no glTF: {e}") from None
+        cls._plain(doc)
+        return cls(doc, data)
+
+    @staticmethod
+    def _plain(doc: dict) -> None:
+        if packed := {"KHR_draco_mesh_compression", "EXT_meshopt_compression"} & set(doc.get("extensionsRequired", ())):
+            raise Unread(f"is compressed ({', '.join(sorted(packed))})")
 
     def bytes(self) -> bytes:
         self.doc["buffers"] = [{"byteLength": len(self.data)}]

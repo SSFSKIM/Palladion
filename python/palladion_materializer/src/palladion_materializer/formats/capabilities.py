@@ -124,6 +124,13 @@ OPEN: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType({
         spec_fields={**_BASE_FIELDS, "body": "one:person,animal", "fingers": "boolean", "hangs": "boolean", "seed": "integer"}),
 })
 
+# Finished pieces of a library, by their names there; they cost nothing (``adapters/library.py``).
+LIBRARY: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType({
+    ("library", "polyhaven"): ModelCapabilities(
+        kind="mesh", as_is=True, renditions=_ONE, allowed_renditions={"draft": {}, "final": {}},
+        spec_fields={**_BASE_FIELDS, "name": "string", "resolution": "one:1k,2k,4k,8k"}),
+})
+
 DEFAULT: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType(
     {
         # Wan 3.0, the modes S4 measured: text only; first frame; first + last; one or two
@@ -139,6 +146,7 @@ DEFAULT: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType(
         ("openrouter", "openai/gpt-image-2.6-flare"): _GPT_IMAGE,
         ("openrouter", "openai/gpt-image-2.6-sunburst"): _GPT_IMAGE,
         **OPEN,
+        **LIBRARY,
         ("elevenlabs", "eleven_multilingual_v2"): _SPEECH,
         ("elevenlabs", "eleven_flash_v2_5"): _SPEECH,
         ("elevenlabs", "eleven_v3"): ModelCapabilities(
