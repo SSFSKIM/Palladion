@@ -1131,13 +1131,14 @@ class Runner:
 
     def encode(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, narrated: bool,
                sink: str = "hardware", bits: int | None = None, output_transform: str | None = None, cache: bool = True,
-               cache_write: bool = False, held: Held | None = None) -> bool:
+               cache_write: bool = False, held: Held | None = None, scripts: tuple[Path, ...] = ()) -> bool:
         """The finished video: the native `palladion master`, beside this client's palladiond, which needs
         no Python and does the whole of it (the picture in chunks, the sound, the captions). The report has
         its picture as `encode` and, for a narrated scene, the sound and the join as `master`.
         `package` may be a film's file, whose shots' packages it names itself: then there is no hash to
         give, and `package_hash` is empty. `held` is this same call's, begun before (`encode_ahead`):
-        one that failed may have done so only for that, so it says nothing and the video is made now."""
+        one that failed may have done so only for that, so it says nothing and the video is made now.
+        `scripts`: whose comments accept what is found of the finished video (accepted.py)."""
         t0 = time.perf_counter()
         done = held.publish(package) if held is not None else None
         if done is not None:
@@ -1161,6 +1162,14 @@ class Runner:
             result = {"ok": False, "encode": None, "master": {}}
         ok = bool(result["ok"]) and done.returncode == EXIT_OK
         encode, master = result["encode"], result["master"]
+        if encode:
+            from .accepted import OF_A_VIDEO, accepted_of_a_video
+
+            said = encode.get("diagnostics", [])
+            of_it = accepted_of_a_video(said, scripts)
+            if of_it:
+                encode["diagnostics"] = [d for d in said if d["code"] not in OF_A_VIDEO] + of_it
+            self._say(*(d for d in of_it if "accepted" not in d))  # the rest it has printed itself
         seconds -= master.get("held_seconds", 0)
         if not narrated:  # one job: the picture, joined
             join = {"join_seconds": master["join_seconds"]} if "join_seconds" in master else {}
@@ -1948,6 +1957,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             if want_encode and not runner.encode(package, video, flags.preset, size, sink=flags.sink, bits=flags.bits,
                                                  output_transform=flags.output_transform, cache=cache,
                                                  cache_write=cache and flags.cache_write,
+                                                 scripts=(script_path.with_name(runner.report["script"]),),
                                                  narrated=_composition(wire).NarrationsLength() > 0):
                 status = EXIT_ERROR
     except _Stop as e:

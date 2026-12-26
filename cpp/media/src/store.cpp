@@ -182,7 +182,9 @@ std::optional<Entry> EntryDir::link(const EntryDir& from, const std::string& key
     std::optional<Staged> s = stage(error);
     if (!s) return std::nullopt;
     const fs::path record = from.dir_ / key / "record";
-    for (const fs::path& f : {e->file, record}) {
+    std::vector<fs::path> files = {e->file, record};
+    if (const std::string beside = e->fact("beside"); plainName(beside)) files.push_back(from.dir_ / key / beside);
+    for (const fs::path& f : files) {
         std::error_code ec;
         fs::create_hard_link(f, s->path() / f.filename(), ec);
         if (ec) fs::copy_file(f, s->path() / f.filename(), ec);

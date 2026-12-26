@@ -24,6 +24,7 @@
 #include <sys/file.h>
 #include <unistd.h>
 
+#include "alone.h"
 #include "chunks.h"
 #include "job_io.h"
 #include "palladion/curve/shape_key.h"
@@ -32,6 +33,7 @@
 #include "palladion/media/assembly.h"
 #include "palladion/media/sound_work.h"
 #include "palladion/media/store.h"
+#include "said.h"
 
 namespace palladion::daemon::cli {
 
@@ -652,7 +654,9 @@ bool master(Client& client, const MasterOptions& o) {
   std::uint64_t planned = 0;
   for (const Picture& p : *pictures) planned += p.frames();
   if (planned != plan->frames) return say("the daemon planned another number of frames than the package has");
-  const Picture p = together(*pictures);
+  Picture p = together(*pictures);
+  // Looked at while the video is joined and the sound finished, from what is kept beside its chunks.
+  std::future<std::vector<lint::Alone>> alone = std::async(std::launch::async, [&] { return alone_in(plan->film, *pictures); });
 
   word.writing();
   const Beside beside(o.out);
@@ -675,6 +679,17 @@ bool master(Client& client, const MasterOptions& o) {
     const bool words = !plan->utterances.empty();
     if (ok) ok = write(beside.list, listing_of(*plan, *pictures, o.sink));
     if (ok && words) ok = write(beside.captions, media::webVtt(media::captionsOf(plan->utterances, plan->length)));
+    if (ok) {
+      std::vector<std::string> said;
+      try {
+        said = whose_alone(client, plan->film, plan->one, alone.get());
+      } catch (const std::exception& e) {  // the video is made, and is what it is
+        std::fprintf(stderr, "palladion: whether a frame of the video stands alone was not found out: %s\n", e.what());
+      }
+      if (!o.json)
+        for (const std::string& line : lines_of(said)) std::fprintf(stderr, "%s\n", line.c_str());
+      p.diagnostics.insert(p.diagnostics.end(), said.begin(), said.end());
+    }
     if (ok && !word.publish()) return false;
     if (ok) {
       const fs::path captions_path = captions_of(o.out);

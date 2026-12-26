@@ -18,7 +18,7 @@ comment then names the one it means by words of its message (a key, the text, th
 counted apart. Only warnings are accepted: an error stops the run whatever the script says.
 
 A comment that accepts nothing is itself reported (`ACCEPTANCE_UNUSED`), so none outlives what
-it was written for, and so is one with no reason, an unknown code or more than one finding to
+it was written for (but for `FRAME_ALONE`, which an encode finds and lint cannot), and so is one with no reason, an unknown code or more than one finding to
 choose from (`ACCEPTANCE_INVALID`), which accepts nothing. In a script of several scenes
 (`--scene`), an unused comment outside the scene's own function may be another's, and isn't reported.
 """
@@ -30,10 +30,13 @@ import io
 import re
 import sys
 import tokenize
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
 _MARK = re.compile(r"#\s*lint:\s*ok\b\s*(?P<code>[A-Za-z0-9_]*)(?:\[(?P<which>[^\]]*)(?P<closed>\])?)?[\s:,-]*(?P<why>.*)$")
+
+OF_A_VIDEO = ("FRAME_ALONE",)  # what only an encode reports
 
 _PLACE = re.compile(r"\(([^()\s/]+\.py):(\d+)\)")  # as lint names another element's
 
@@ -116,6 +119,15 @@ def _files(diagnostics: list[dict], script: Path) -> tuple[list[Path | None], li
     return where, list(dict.fromkeys([*own, *(f for f in where if f)]))
 
 
+def accepted_of_a_video(diagnostics: list[dict], scripts: Iterable[Path]) -> list[dict]:
+    """Of all an encode said, what it found of its video (`OF_A_VIDEO`), each marked that one of the scripts of its shots
+    accepts. What the scripts' other comments accept is lint's to find."""
+    found = [d for d in diagnostics if d["code"] in OF_A_VIDEO]
+    for script in dict.fromkeys(scripts) if found else ():
+        found = [d if "accepted" in d else marked for d, marked in zip(found, accept(found, script))]
+    return found
+
+
 def accept(diagnostics: list[dict], script: Path, own: tuple[Path, range] | None = None) -> list[dict]:
     """`diagnostics` with the accepted ones marked, and a warning for each comment that accepts
     nothing. A finding is changed only by the mark. `own`: the file and
@@ -169,7 +181,7 @@ def accept(diagnostics: list[dict], script: Path, own: tuple[Path, range] | None
     for m in marks:
         if id(m) in problems:
             out.append(about(m, "ACCEPTANCE_INVALID", problems[id(m)]))
-        elif not m.used and (own is None or m.file == own[0] and m.line in own[1]):
+        elif not m.used and m.code not in OF_A_VIDEO and (own is None or m.file == own[0] and m.line in own[1]):
             others = list(dict.fromkeys(f"{Path(d['file']).name}:{d['line']}" for i, d in enumerate(diagnostics)
                                         if d["code"] == m.code and i not in accepted and d.get("file") and d.get("line")))
             why = "no such finding here"

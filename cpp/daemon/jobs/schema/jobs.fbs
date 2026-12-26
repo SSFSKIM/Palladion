@@ -232,10 +232,20 @@ table KeysReply {
 // lint: the swept checks over the evaluated scene (cpp/daemon/lint), every frame; no device.
 // Its diagnostics are the outcome's, warnings included; `ok` is false only when one is an
 // error. Replay::Yes: it writes nothing.
+// With `alone` nothing is checked but whose those frames are, which a finished video shows alone (the client finds them:
+// cpp/daemon/lint, alone.h).
+struct AloneArea { left: float; top: float; right: float; bottom: float; }  // in parts of the picture
+table AloneFrame {
+  frame: long;           // of the scene
+  cut: bool = false;     // the frame before it or after it is another shot's
+  area: AloneArea;
+  called: string;        // how the message names the frame
+}
 table LintRequest {
   jobs_schema: string;
   package: string;
   package_hash: string;
+  alone: [AloneFrame];
 }
 table LintReply {
   outcome: Outcome;

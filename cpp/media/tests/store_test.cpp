@@ -108,6 +108,17 @@ TEST_F(Store, ALinkedEntryOutlivesTheOneItCameFrom) {
     EXPECT_TRUE(EntryDir::intact(*mine.find("k")));
 }
 
+TEST_F(Store, AFileBesideAnEntrysGoesWhereItGoes) {
+    const EntryDir store = chunkStore(root, "0123456789abcdef0123"), mine(root / "run");
+    std::optional<EntryDir::Staged> s = store.stage(&error);
+    ASSERT_TRUE(s) << error;
+    std::ofstream(s->path() / "stream.hevc") << "hello";
+    std::ofstream(s->path() / "small") << "h";
+    ASSERT_TRUE(store.publish(std::move(*s), "k", "stream.hevc", {{"beside", "small"}}, &error)) << error;
+    ASSERT_TRUE(mine.link(store, "k", &error)) << error;
+    EXPECT_EQ(text(mine.dir() / "k" / "small"), "h");
+}
+
 TEST_F(Store, TheBoundTakesWhatWasUsedLongestAgo) {
     const EntryDir a = chunkStore(root, "aaaaaaaaaaaaaaaaaa"), b = chunkStore(root, "bbbbbbbbbbbbbbbbbb"), s = soundStore(root);
     int hours = 0;

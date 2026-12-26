@@ -40,7 +40,8 @@ target_compile_options(pld_media_clip PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE
 
 # Chunks and the store they are kept in (C7): the plan, the keys and the entries on disk, for the daemon that encodes
 # them and the client that joins them.
-pld_library(pld_media_chunks SOURCES src/chunks.cpp src/store.cpp PUBLIC_DEPS pld_ir pld_media_io)
+find_package(zstd CONFIG REQUIRED)  # small.cpp
+pld_library(pld_media_chunks SOURCES src/chunks.cpp src/store.cpp src/small.cpp DEPS zstd::libzstd_static PUBLIC_DEPS pld_ir pld_media_io)
 target_compile_options(pld_media_chunks PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 set(_media_sources src/convert.cpp src/output.cpp src/readback.cpp src/sink.cpp)
@@ -100,7 +101,7 @@ pld_source_paths(tests/clip_test.cpp PLD_MEDIA_TEST_DATA=${CMAKE_CURRENT_SOURCE_
 pld_source_paths(tests/footage_test.cpp PLD_MEDIA_TEST_DATA=${CMAKE_CURRENT_SOURCE_DIR}/tests/data)
 pld_source_paths(tests/placed_clip_test.cpp PLD_MEDIA_TEST_DATA=${CMAKE_CURRENT_SOURCE_DIR}/tests/data)
 
-pld_test(pld_media_chunks_test SOURCES tests/chunks_test.cpp tests/store_test.cpp DEPS pld_media_chunks)
+pld_test(pld_media_chunks_test SOURCES tests/chunks_test.cpp tests/store_test.cpp tests/small_test.cpp DEPS pld_media_chunks)
 add_executable(pld-chunk-seal tests/chunk_seal.cpp)  # for worker_check.py
 target_compile_options(pld-chunk-seal PRIVATE -Wall -Wextra)
 target_link_libraries(pld-chunk-seal PRIVATE pld_media_chunks)

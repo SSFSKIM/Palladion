@@ -83,6 +83,60 @@ class PartFiles {
 };
 #endif
 
+// Between the engine and the encoder's sink: keeps what each picture is like when it is small, by the frames it stands for.
+class KeepsSmall final : public loop::Sink {
+ public:
+  KeepsSmall(std::shared_ptr<loop::Sink> to, const media::VideoFormat& f)
+      : to_(std::move(to)), across_(loop::places_across(f.width + f.width % 2)), down_(loop::row_bands(f.height + f.height % 2)) {}
+  std::uint32_t ring() const override { return to_->ring(); }
+  bool readsBytes() const override { return to_->readsBytes(); }
+  loop::BytesLayout bytesLayout() const override { return to_->bytesLayout(); }
+  bool takesCounts() const override { return to_->takesCounts(); }
+  std::shared_ptr<gpu::Surface> surface(std::uint32_t index) override { return to_->surface(index); }
+  std::array<std::uint32_t, 2> pictureSize() const override { return to_->pictureSize(); }
+  void onRelease(std::function<void(std::uint32_t)> wake) override { to_->onRelease(std::move(wake)); }
+  void commit(const loop::Output& o) override {
+    {
+      std::lock_guard l(m_);
+      came_.push_back({o.small, o.count});
+    }
+    to_->commit(o);
+  }
+  bool drain() override { return to_->drain(); }
+  std::uint32_t finish() override { return to_->finish(); }
+  std::string failure() const override { return to_->failure(); }
+
+  // The next `count` frames, which have all been committed. None where one's picture is not known: a picture that the loop
+  // shows again says nothing, and is the one before.
+  media::SmallFrames take(std::int64_t count) {
+    std::lock_guard l(m_);
+    media::SmallFrames out(across_, down_);
+    bool known = true;
+    while (count > 0 && !came_.empty()) {
+      Came& c = came_.front();
+      const bool again = !c.small;
+      if (!again) last_ = c.small;
+      const std::uint32_t n = std::uint32_t(std::min<std::int64_t>(c.count, count));
+      known &= last_ && last_->size() == out.size();
+      if (known) out.add(again && out.frames() ? std::span<const std::uint8_t>() : std::span<const std::uint8_t>(*last_), n);
+      count -= n;
+      if ((c.count -= n) == 0) came_.pop_front();
+    }
+    return known && !count ? std::move(out) : media::SmallFrames();
+  }
+
+ private:
+  struct Came {
+    std::shared_ptr<const loop::SmallPicture> small;
+    std::uint32_t count = 0;
+  };
+  const std::shared_ptr<loop::Sink> to_;
+  const std::uint32_t across_, down_;
+  std::mutex m_;
+  std::deque<Came> came_;
+  std::shared_ptr<const loop::SmallPicture> last_;
+};
+
 // The files of a request that names all of them.
 class Listed final : public ChunkSupply {
  public:
@@ -464,6 +518,7 @@ class LoopChunks final : public ChunkPath {
     media::LoopEncoder& encoder;
     PartFiles parts;  // before the sink, which calls it until it has finished
     std::shared_ptr<media::LoopEncoderSink> sink;
+    std::shared_ptr<KeepsSmall> through;  // what the engine is given in its place
     Film film;
     std::vector<ChunkFile*> files;
     loop::JobId id = 0;
@@ -521,6 +576,7 @@ class LoopChunks final : public ChunkPath {
       o.written = [&s](std::uint32_t part) { s.parts.written(part); };
       s.sink = media::createLoopEncoderSink(g_.encoders[encoder], o, &why);
       if (!s.sink) throw JobError("no hardware sink on this device: " + why);
+      s.through = std::make_shared<KeepsSmall>(s.sink, m_.format);
       s.film = film(by, run.engine, surface, by_.in_steps);
       return s;
     };
@@ -539,7 +595,7 @@ class LoopChunks final : public ChunkPath {
         starts.erase(starts.begin(), std::ranges::lower_bound(starts, had));
         return run.extend(s.id, had, {.positions = s.positions, .starts = std::move(starts)});
       }
-      loop::EngineJob job = job_of(by, s.film, s.positions, s.sink);
+      loop::EngineJob job = job_of(by, s.film, s.positions, s.through);
       job.spec.window = by_.window();
       job.spec.streams[0].open = true;
       s.id = run.add(std::move(job));
@@ -568,6 +624,7 @@ class LoopChunks final : public ChunkPath {
         for (const std::uint32_t part : s.parts.take()) {
           by_.refuse_on_errors();
           ChunkFile* const f = s.files[part];
+          f->small = s.through->take(f->count);  // the parts come in the stream's order
           from.whole(*f);
           count(*f, out);
           std::erase(left, f);

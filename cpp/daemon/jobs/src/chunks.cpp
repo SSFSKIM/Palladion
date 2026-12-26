@@ -335,7 +335,7 @@ struct Shelf {
   std::optional<media::EntryDir> kept;
   std::string store_error;  // the first one's
 
-  void publish(media::EntryDir::Staged staged, const std::string& key, std::int64_t frames) {
+  void publish(media::EntryDir::Staged staged, const std::string& key, std::int64_t frames, const media::SmallFrames& small) {
     const auto n = [](auto v) { return std::to_string(v); };
     const media::VideoFormat& format = maker.format;
     media::Facts facts = {{"frames", n(frames)},
@@ -349,6 +349,8 @@ struct Shelf {
                           {"colour_config", maker.colour_config.hex()},
                           {"backend", maker.backend},
                           {"device", maker.device}};
+    // One that cannot be written is only not asked about.
+    if (small.frames() == frames && small.write(staged.path() / media::SmallFrames::kFile)) facts["beside"] = media::SmallFrames::kFile;
     std::string error;
     if (!mine.publish(std::move(staged), key, file, std::move(facts), &error)) throw JobError("chunk_encode: " + error);
     std::string why;
@@ -403,7 +405,8 @@ class PlannedFiles final : public ChunkSupply {
   }
   void whole(ChunkFile& f) override {
     Made& m = static_cast<Made&>(f);
-    shelf_.publish(std::move(m.staged), m.chunk->key, m.count);
+    shelf_.publish(std::move(m.staged), m.chunk->key, m.count, m.small);
+    m.small = {};
     m.published = true;
   }
   bool make_room() override { return room_(); }
@@ -676,7 +679,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
                            .cache = r.cache(),
                            .cache_write = r.cache_write(),
                            .whole = [&](std::size_t i) {
-                             shelf.publish(std::move(todo[i]->staged), todo[i]->key, todo[i]->count);
+                             shelf.publish(std::move(todo[i]->staged), todo[i]->key, todo[i]->count, files[i].small);
                              todo[i]->published = true;
                            },
                            .make_room = [&] { return makes_room(q, start); }},

@@ -32,6 +32,17 @@ namespace palladion::daemon::lint {
 /// The checks over the whole scene, added to `diagnostics`. Runs on a few threads.
 void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, ir::Diagnostics& diagnostics);
 
+/// A frame of a finished video that stands alone (alone.h), of the shot that shows it.
+struct AloneFrame {
+  std::int64_t frame = 0;  // of the scene
+  bool cut = false;        // the frame before it or after it is another shot's
+  double left = 0, top = 0, right = 1, bottom = 1;  // in parts of the picture
+  std::string called;      // how the message names it: a film counts its own frames
+};
+/// Says of each whose it is, as FRAME_ALONE: what of the scene is otherwise in that frame alone, and where the script makes it;
+/// or that nothing is, and the engine is to be looked at.
+void whose(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::span<const AloneFrame> frames, ir::Diagnostics& diagnostics);
+
 /// The layout dump at `frames` (frames of the scene's grid), as one JSON document.
 std::string layout_dump(const ir::Container& package, const eval::SceneEvaluator& evaluator,
                         std::span<const std::int64_t> frames);
