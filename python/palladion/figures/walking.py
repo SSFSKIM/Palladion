@@ -55,6 +55,8 @@ LOWEST, HIGHEST, GIVES, KEEPS = .15, .54, .42, .003
 READY = .22
 #: How high the first foot comes, for its gait; and how far apart the feet are put down in a step on the spot, for how they stand.
 FIRST, WIDER = .5, 1.3
+#: By how much of itself the first step is shorter that goes straight to its side.
+ASIDE = .55
 #: How far the body falls forward as it sets out, in legs.
 FALLS = .036
 #: How far hips and chest go on as the feet have stopped, in legs and in radians.
@@ -295,7 +297,10 @@ class Way:
             if len(gaits) == 1:
                 strides = abs(by) / (gaits[0].stride * limbs.leg)
                 gaits = gaits * max(1, round(strides), math.ceil(strides / G.LONGEST - 1e-9))
-            share = np.cumsum([g.stride for g in gaits])
+            strides = np.array([g.stride for g in gaits], float)
+            if len(strides) > 1 and not n0:  # a first step to the side is a short one, or it stands astride
+                strides[0] *= 1 - ASIDE * abs(math.sin(begins))
+            share = np.cumsum(strides)
             falls = by * share / share[-1]
         else:
             gaits, falls, n1 = [], np.zeros(0), max(n1, 1)
