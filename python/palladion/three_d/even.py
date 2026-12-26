@@ -435,10 +435,10 @@ def finer(points: np.ndarray, faces: np.ndarray, corners: np.ndarray, long: floa
         F, U = np.concatenate(new), np.concatenate(over)
 
 
-def stands_over(P: np.ndarray, F: np.ndarray, points: np.ndarray, way: np.ndarray, fine: float) -> tuple[np.ndarray, np.ndarray]:
+def stands_over(P: np.ndarray, F: np.ndarray, points: np.ndarray, way: np.ndarray, fine: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Of each of some points that lie about a surface the three of its own that it goes with, and how much of the second and the third of them it is and
     how high it stands, along the ways that the surface faces at each of the three (cpp/sim/src/cloth/worn.cpp). `way`: how what the points are of faces
-    there; 0: it doesn't matter."""
+    there; 0: it doesn't matter. Last how far beside its place each comes to stand so, as one does that lies far from all of them."""
     N, across = np.zeros_like(P), _across(P, F)
     for k in range(3):
         np.add.at(N, F[:, k], across)
@@ -454,7 +454,8 @@ def stands_over(P: np.ndarray, F: np.ndarray, points: np.ndarray, way: np.ndarra
     p, u, v = points - a, b - a, c - a
     uu, uv, vv, pu, pv = (u * u).sum(1), (u * v).sum(1), (v * v).sum(1), (p * u).sum(1), (p * v).sum(1)
     det = np.maximum(uu * vv - uv * uv, 1e-300)
-    return T, np.stack([np.clip((vv * pu - uv * pv) / det, -1, 2), np.clip((uu * pv - uv * pu) / det, -1, 2), high], 1)
+    share = np.stack([np.clip((vv * pu - uv * pv) / det, -.5, 1.5), np.clip((uu * pv - uv * pu) / det, -.5, 1.5)], 1)
+    return T, np.concatenate([share, high[:, None]], 1), np.linalg.norm(a + share[:, :1] * u + share[:, 1:] * v - points, axis=1)
 
 
 def laid_flat(points: np.ndarray, faces: np.ndarray, warp: np.ndarray) -> np.ndarray:

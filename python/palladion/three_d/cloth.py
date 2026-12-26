@@ -484,7 +484,7 @@ def _sewn(what: str, thing, spacing, fabric: Fabric) -> _Sewn:
     for k in range(3):
         np.add.at(way, T[:, k], np.cross(D[T[:, 1]] - D[T[:, 0]], D[T[:, 2]] - D[T[:, 0]]))
     flat = laid_flat(e.points, e.faces, np.tile((1e-3, 0., -1.), (len(e.faces), 1)))  # the warp hangs down, and lies along x where it can't
-    return _Sewn(e.points, e.faces, flat, draft, area, D, T, uvs, *stands_over(e.points, e.faces, D, way, .5 * spacing))
+    return _Sewn(e.points, e.faces, flat, draft, area, D, T, uvs, *stands_over(e.points, e.faces, D, way, .5 * spacing)[:2])
 
 
 def _spacing_said(what: str, spacing) -> None:
