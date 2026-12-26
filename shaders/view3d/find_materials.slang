@@ -64,7 +64,7 @@ static const uint kBlockWords = 64u;     // cpp/render/materials/src/materials.c
 static const uint kBlockWords = 32u;
 #endif
 groupshared Atomic<uint> gLeast;         // the least material not done yet
-groupshared Atomic<uint> gMixed;         // 1: some pixel shows more than one surface, or its first one is not of that material
+groupshared Atomic<uint> gMost;
 groupshared Atomic<uint> gMask[8];       // the surfaces of the one at hand
 groupshared uint gFirst;                 // the first word of its points, or kNone
 
@@ -110,27 +110,23 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
         else g.counts[g.tables[0]].max(index + 1u);  // the frame is drawn again
 #endif
     }
-    if (i == 0u) gLeast.store(kNone), gMixed.store(0u);
-    GroupMemoryBarrierWithGroupSync();
-    [ForceUnroll] for (uint k = 0u; k < 4u; ++k)
-        if (code[k] != kNone) gLeast.min(code[k]);
-    GroupMemoryBarrierWithGroupSync();
-    uint mine = gLeast.load();
-    if (mine == kNone) return;
 #ifndef VIEW_THROUGH
-    // Most groups show one surface of one material at every pixel, which is not listed.
-    if (code[0] != mine || count > 1u) gMixed.store(1u);
+    // Most groups show one surface of one material at every pixel, or nothing that wears one.
+    if (i == 0u) gLeast.store(kNone), gMost.store(0u);
     GroupMemoryBarrierWithGroupSync();
-    if (gMixed.load() == 0u) {
-        const Code c = codeOf(mine);
+    gLeast.min(count > 1u ? 0u : code[0]), gMost.max(count > 1u ? kNone : code[0]);
+    GroupMemoryBarrierWithGroupSync();
+    const uint one = gLeast.load();
+    if (one == gMost.load()) {
+        if (one == kNone) return;
+        const Code c = codeOf(one);
         if ((c.reads & kPainted) == 0u) {
             const MaterialRun r = { materialPlace(p, 0u), kRunPoints | kWholeTile };
-            if (i == 0u) addRun(c, mine, r);
+            if (i == 0u) addRun(c, one, r);
             return;
         }
     }
-#else
-    GroupMemoryBarrierWithGroupSync();
+    GroupMemoryBarrierWithGroupSync();  // before the next turn writes what this one read
 #endif
     for (uint turn = 0u; turn < 256u; ++turn) {  // a turn for each material that the group shows
         if (i == 0u) {
@@ -138,12 +134,14 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
             for (uint k = 0u; k < 8u; ++k) gMask[k].store(0u);
         }
         GroupMemoryBarrierWithGroupSync();
-        [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
-            if (code[k] == mine) gMask[2u * k + (i >> 5)].or(1u << (i & 31u));
-            else if (code[k] != kNone) gLeast.min(code[k]);
-        }
+        [ForceUnroll] for (uint k = 0u; k < 4u; ++k)
+            if (code[k] != kNone) gLeast.min(code[k]);
         GroupMemoryBarrierWithGroupSync();
-        const uint next = gLeast.load();
+        const uint mine = gLeast.load();
+        if (mine == kNone) break;
+        [ForceUnroll] for (uint k = 0u; k < 4u; ++k)
+            if (code[k] == mine) gMask[2u * k + (i >> 5)].or(1u << (i & 31u));
+        GroupMemoryBarrierWithGroupSync();
         const Code c = codeOf(mine);
         const uint reads = c.reads & 255u;
 #ifdef VIEW_PAINTED
@@ -214,8 +212,6 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
             writePaintedAsk(to + own, ask);
 #endif
         }
-        if (next == kNone) return;
-        mine = next;
-        GroupMemoryBarrierWithGroupSync();  // before the next turn writes what this one read
+        GroupMemoryBarrierWithGroupSync();
     }
 }

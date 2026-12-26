@@ -3,6 +3,8 @@
 #include <array>
 #include <cstdio>
 
+#include "palladion/shaderc/kernels.h"
+
 namespace palladion::shaderc {
 namespace {
 
@@ -281,7 +283,7 @@ Block block_of(const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool re
 }
 
 const char* kernel_name(Point p, Format f, bool repeats) {
-  if (p == kMaterial) return "surface_material.v2";  // found_points.slang's and material_points.slang's layout
+  if (p == kMaterial) return surface_kernel();  // found_points.slang's and material_points.slang's layout
   if (p == kPainted) return "painted_surface.v2";
   if (p == kAlongRay) return "along_ray.v1";
   if (repeats) return p != kDataTexel ? "frame_passes" : f <= kHalf4 ? "data_passes.half" : "data_passes";
