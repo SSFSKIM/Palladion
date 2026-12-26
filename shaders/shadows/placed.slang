@@ -70,14 +70,25 @@ CastPoint pointOf(uint kind, uint k, uint n) {
     a.moment = frac(float(k) * .5497004779 + .5);
     return a;
 }
+// Where ray k of n starts between a place's two sides, -.5 to .5 of each: a lattice that leaves no strip along either side empty that is
+// wider than 1/n of it. Along other ways every lattice leaves wider ones, as much as 1/sqrt(n), so `turn`, any number of the place's
+// own, mirrors it, swaps its sides and moves it: what one place's rays all miss a neighbour's meet. ~0: as it is.
+float2 startOf(uint k, uint n, uint turn) {
+    float2 at = (float2(uint2(k * 5u, k * 19u) % n) + .5) / float(n);
+    if (turn == ~0u) return at - .5;
+    const uint word = turn * 0x9e3779b1u;
+    if ((word >> 31) != 0u) at = at.yx;
+    if ((word >> 30 & 1u) != 0u) at.x = 1.0 - at.x;
+    return frac(at + float2(word >> 20 & 1023u, word >> 10 & 1023u) / 1024.0) - .5;
+}
 // One ray: the light that could come its way, and what does; and how wide the edge is of what it met, or 0.
-float3 asked(ShadowFrame* f, uint lamp, Spot s, uint k, uint n) {
+float3 asked(ShadowFrame* f, uint lamp, Spot s, uint k, uint n, uint turn = ~0u) {
     CastPoint a = pointOf(f->lamp[lamp].kind, k, n);
 #ifdef MOVES
     if (s.only < kMoments) a.moment = (float(s.only) + .5) / float(kMoments);
 #endif
-    // Of a place with sides from anywhere between them, by a third pair of steps that lies even against the lamp's.
-    s.at += s.across * (frac(float(k) * .7548776662 + .5) - .5) + s.down * (frac(float(k) * .5698402910 + .5) - .5);
+    const float2 start = startOf(k, n, turn);
+    s.at += s.across * start.x + s.down * start.y;
     s.across = s.down = 0.0;
     // From the side that the lamp stands on at that moment.
     const float side = sideTo(lampAt(f, lamp, a), spotThen(f, s, momentOf(a)));
@@ -103,13 +114,16 @@ void csPlaced(uint3 id : SV_DispatchThreadID) {
     }
     const Spot s = spotAt(f, place);
     const uint few = fewRays();
+    const float longer = sqrt(max(dot(s.across, s.across), dot(s.down, s.down)));
     uint2 words = 0u;
     for (uint j = 0; j < f->lamps; ++j) {
         float2 all = 0.0;
         bool some = false, less = false;
+        float narrow = 1e30;
         for (uint k = 0; k < few; ++k) {
-            const float2 v = asked(f, j, s, k, few).xy;
-            all += v;
+            const float3 v = asked(f, j, s, k, few, i);
+            all += v.xy;
+            if (v.z > 0.0) narrow = min(narrow, v.z);
             some = some || v.y > 0.0, less = less || v.y < v.x;
             if (some && less) break;
         }
@@ -117,6 +131,7 @@ void csPlaced(uint3 id : SV_DispatchThreadID) {
             words[j >> 1] |= shareOf(all) << (16u * (j & 1u));
             continue;
         }
+        if (longer > 0.0 && narrow < 1e30) words.y |= edgeCode(narrow, longer) << (16u + 5u * j);  // which csMany's own rays may miss
         uint at;
         InterlockedAdd(gPlaced.list[3], 1u, at);
         gPlaced.list[kListHead + at] = i << 2 | j;
@@ -153,5 +168,8 @@ void csMany(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
     float2 all = 0.0;  // in one order, or the last bits would differ
     for (uint t = 0; t < 64u; ++t) all += groupPart[t], narrow = min(narrow, groupNarrow[t]);
     InterlockedAdd(gPlaced.shares[2u * i + (j >> 1)], shareOf(all) << (16u * (j & 1u)));
-    if (side > 0.0 && narrow < 1e30) InterlockedAdd(gPlaced.shares[2u * i + 1u], edgeCode(narrow, side) << (16u + 5u * j));
+    if (side > 0.0 && narrow < 1e30) {
+        const uint shift = 16u + 5u * j, met = edgeOfPlace(gPlaced.shares[2u * i + 1u], j), code = edgeCode(narrow, side);
+        if (met == 0u || code < met) InterlockedAdd(gPlaced.shares[2u * i + 1u], (code - met) << shift);  // the other lamps' bits stay
+    }
 }

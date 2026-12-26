@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <numbers>
+#include <ranges>
 #include <string>
 #include <vector>
 
@@ -29,6 +31,7 @@ struct Lamp {
 };
 struct Bar {
   D3 at, half;
+  double lean = 0;  // about z, in radians
 };
 struct Shot {
   std::vector<Lamp> lamps{{{.5, .6, 0}}};
@@ -99,6 +102,7 @@ struct Room : eval::test::Package {
       for (int a = 0; a < 3; ++a) p.push_back((k >> a & 1) ? 1 : -1);
     const U n = solid(p, {0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5}, true);
     base(n, P::Translation, constant({b.at[0], b.at[1], b.at[2]})), base(n, P::Scale, constant({b.half[0], b.half[1], b.half[2]}));
+    if (b.lean != 0) base(n, P::Rotation, constant({0, 0, std::sin(b.lean / 2), std::cos(b.lean / 2)}));
     base(n, P::BaseColor, constant({.4, .4, .4}));
   }
 };
@@ -144,23 +148,8 @@ class Sheets : public ::testing::Test {
     o.mean /= double(a.size() / 4 * 3), o.past /= double(a.size() / 4);
     return o;
   }
-  // How far the two are apart where 9 x 9 pixels are averaged, at most, in codes: what an eye sees swim, which a ray's grain is not.
-  static double broad(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
-    double most = 0;
-    if (a.empty() || a.size() != b.size()) return 255;
-    for (U y = 4; y + 4 < kHigh; y += 2)
-      for (U x = 4; x + 4 < kWide; x += 2) {
-        double sum = 0;
-        for (U v = y - 4; v <= y + 4; ++v)
-          for (U u = x - 4; u <= x + 4; ++u) {
-            const std::size_t p = (std::size_t(v) * kWide + u) * 4 + 1;
-            sum += int(a[p]) - int(b[p]);
-          }
-        most = std::max(most, std::abs(sum) / 81);
-      }
-    return most;
-  }
-  // `past`: the most pixels that may be off by more than 12 codes, where the mesh's own rays are few.
+  // `past`: the most pixels that may be off by more than 12 codes, where the mesh's own rays are few. Its soft edges are the coarser of the
+  // two, and what is rough reflects other colours a little more strongly than what is flat paint: exact() is what holds a card to the truth.
   void like_a_mesh(const Shot& s, const std::string& name, double mean, double past) {
     const auto card = draw(s, Room::Card, true, name + "-card"), mesh = draw(s, Room::Mesh, true, name + "-mesh");
     Shot bare = s;
@@ -171,6 +160,81 @@ class Sheets : public ::testing::Test {
     EXPECT_LE(off.past, past) << name;
     EXPECT_GT(shadow.past, 4 * past) << name << ": no shadow falls there to speak of";
   }
+  // The codes of one row of the picture as they must be, and none where a bar stands before the card: of a card that faces the camera under
+  // one lamp, behind bars that go past the picture above and below. Each pixel takes the lamp's light by the part of its disc that the
+  // bars leave, over the pixel; what light looks like comes from pictures of the card without bars, under a lamp of so much of its light.
+  std::vector<double> exact(const Shot& s, U row) {
+    const Lamp& l = s.lamps.at(0);
+    std::vector<std::vector<int>> look(kLooks + 1);
+    for (U k = 0; k <= kLooks; ++k) {
+      Shot part = s;
+      part.bars.clear(), part.lamps[0].lux = std::max(l.lux * look_at(k), 1e-6), part.lamps[0].casts = false;
+      const auto got = draw(part, Room::Card, true, "look");
+      for (U x = 0; x < kWide && !got.empty(); ++x) look[k].push_back(got[(std::size_t(row) * kWide + x) * 4 + 1]);
+    }
+    std::vector<double> out(kWide, -1);
+    if (look[0].empty()) return out;
+    const auto q = turned(-l.turn[0], l.turn[1]);
+    const auto spun = [&](D3 v) {  // by q
+      const D3 u{q[0], q[1], q[2]}, c{u[1] * v[2] - u[2] * v[1] + q[3] * v[0], u[2] * v[0] - u[0] * v[2] + q[3] * v[1], u[0] * v[1] - u[1] * v[0] + q[3] * v[2]};
+      return D3{v[0] + 2 * (u[1] * c[2] - u[2] * c[1]), v[1] + 2 * (u[2] * c[0] - u[0] * c[2]), v[2] + 2 * (u[0] * c[1] - u[1] * c[0])};
+    };
+    const D3 to = spun({0, 0, 1}), across = spun({1, 0, 0}), up = spun({0, 1, 0});
+    std::vector<double> slopes;  // how far to the side a ray goes for each unit towards the camera
+    constexpr int kDisc = 48, kPixel = 16;
+    for (int i = 0; i < kDisc; ++i)
+      for (int j = 0; j < kDisc; ++j) {
+        const double a = (i + .5) / kDisc * 2 - 1, b = (j + .5) / kDisc * 2 - 1, r = std::tan(l.size / 2);
+        if (a * a + b * b < 1) slopes.push_back((to[0] + r * (a * across[0] + b * up[0])) / (to[2] + r * (a * across[2] + b * up[2])));
+      }
+    const double unit = kHigh / (2 * s.eye[2] * std::tan(std::numbers::pi / 8));  // pixels of one at the card
+    const auto hidden = [&](double px) {
+      return std::ranges::any_of(s.bars, [&](const Bar& b) {
+        for (const double z : {b.at[2] - b.half[2], b.at[2] + b.half[2]})
+          if (const double at = (px - kWide / 2.) / unit * (s.eye[2] - z) / s.eye[2] + s.eye[0], edge = 1.5 / unit; std::abs(at - b.at[0]) < b.half[0] + edge) return true;
+        return false;
+      });
+    };
+    for (U x = 0; x < kWide; ++x) {
+      if (hidden(x + .5)) continue;
+      std::size_t left = 0;
+      for (int k = 0; k < kPixel; ++k) {
+        const double at = (x + (k + .5) / kPixel - kWide / 2.) / unit + s.eye[0];
+        for (const double w : slopes)
+          left += std::ranges::none_of(s.bars, [&](const Bar& b) {
+            const double u = at + w * (b.at[2] - b.half[2]) - b.at[0], v = at + w * (b.at[2] + b.half[2]) - b.at[0];
+            return std::min(u, v) < b.half[0] && std::max(u, v) > -b.half[0];
+          });
+      }
+      const double share = double(left) / double(slopes.size() * kPixel), k = std::pow(share, .5) * kLooks;
+      const U low = std::min(U(k), kLooks - 1);
+      const double part = (share - look_at(low)) / (look_at(low + 1) - look_at(low));
+      out[x] = look[low][x] + part * (look[low + 1][x] - look[low][x]);
+    }
+    return out;
+  }
+  static constexpr U kLooks = 12;
+  static double look_at(U k) { return double(k) / kLooks * k / kLooks; }  // closer together where little light shows most
+  // Prints how far a row is from the exact one, and holds it to `mean` and, over nine pixels beside each other, to `broad` codes.
+  void as_exact(const Shot& s, const std::string& name, const std::vector<double>& want, double mean, double broad) {
+    constexpr U kRow = kHigh / 2;
+    const auto got = draw(s, Room::Card, true, name + "-card");
+    ASSERT_FALSE(got.empty());
+    double sum = 0, most = 0, wide = 0;
+    U n = 0;
+    std::vector<double> off(kWide, 0);
+    for (U x = 0; x < kWide; ++x)
+      if (want[x] >= 0) off[x] = got[(std::size_t(kRow) * kWide + x) * 4 + 1] - want[x], sum += std::abs(off[x]), most = std::max(most, std::abs(off[x])), ++n;
+    for (U x = 4; x + 4 < kWide; ++x) {
+      double nine = 0;
+      for (U u = x - 4; u <= x + 4; ++u) nine += off[u];
+      wide = std::max(wide, std::abs(nine) / 9);
+    }
+    std::printf("[sheets] %s against the exact row: %.1f codes at most, %.3f in the mean, %.2f at most over nine pixels\n", name.c_str(), most, sum / n, wide);
+    EXPECT_LE(sum / n, mean) << name;
+    EXPECT_LE(wide, broad) << name;
+  }
+  void as_exact(const Shot& s, const std::string& name, double mean, double broad) { as_exact(s, name, exact(s, kHigh / 2), mean, broad); }
   std::unique_ptr<gpu::Device> dev;
 };
 
@@ -192,37 +256,59 @@ TEST_F(Sheets, WithoutShadowsShowWhatTheirPathsDo) {
 }
 TEST_F(Sheets, HaveTheShadowsThatAMeshHas) {
   const std::vector<Bar> column{{{.6, 0, 1.2}, {.25, 3, .25}}};
-  like_a_mesh({.bars = column}, "column", .3, .004);
-  like_a_mesh({.lamps = {{{.5, .6, 0}, 4, .3}}, .bars = column}, "wide lamp", .4, .004);
-  like_a_mesh({.bars = column, .turn = .9}, "turned", .3, .004);
-  like_a_mesh({.lamps = {{{.5, .6, 0}, 3}, {{-.3, -.8, 0}, 2, .05}}, .bars = column}, "two lamps", .4, .006);
+  like_a_mesh({.bars = column}, "column", 1, .008);
+  like_a_mesh({.lamps = {{{.5, .6, 0}, 4, .3}}, .bars = column}, "wide lamp", 1.2, .012);
+  like_a_mesh({.bars = column, .turn = .9}, "turned", 1, .006);
+  like_a_mesh({.lamps = {{{.5, .6, 0}, 3}, {{-.3, -.8, 0}, 2, .05}}, .bars = column}, "two lamps", 1.2, .01);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
-// What is thinner than the tiles whose corners are asked: threads, and a net that a corner sees as an even grey.
-TEST_F(Sheets, LoseNothingThin) {
-  std::vector<Bar> threads, net;
-  for (int k = 0; k < 5; ++k) threads.push_back({{-1.5 + .6 * k, 0, .5}, {.004 * (k + 1), 3, .004}});
-  for (int k = 0; k < 30; ++k) net.push_back({{-1.5 + .1 * k, 0, .4}, {.02, 2, .01}});
-  like_a_mesh({.bars = threads}, "threads", .3, .006);
-  like_a_mesh({.bars = net}, "net", .8, .02);
-  EXPECT_TRUE(tk::noErrors(*dev));
-}
-
 // The corners stand on the frame, so a camera that moves takes them across the card: the shadow must stay where it lies.
 TEST_F(Sheets, StayStillUnderACameraThatMoves) {
-  const std::vector<Bar> column{{{.6, 0, 1.2}, {.25, 3, .25}}};
-  for (const double wide : {.0093, .12}) {
-    double most = 0;
+  const std::vector<Bar> column{{{.6, 0, 1.2}, {.25, 9, .25}}};
+  for (const double wide : {.0093, .12})
     for (int k = 0; k < 8; ++k) {
-      Shot s{.lamps = {{{.5, .6, 0}, 4, wide}}, .bars = column, .turn = .5};
+      Shot s{.lamps = {{{.5, .6, 0}, 4, wide}}, .bars = column};
       s.eye[0] = .037 * k, s.eye[1] = .013 * k;
-      const std::string name = (wide > .1 ? "wide-" : "sharp-") + std::to_string(k);
-      most = std::max(most, broad(draw(s, Room::Card, true, name + "-card"), draw(s, Room::Mesh, true, name + "-mesh")));
+      as_exact(s, (wide > .1 ? "wide-" : "sharp-") + std::to_string(k), .5, 1.5);
     }
-    std::printf("[sheets] moving, a lamp %.4f wide: %.2f codes at most over 9 x 9 pixels\n", wide, most);
-    EXPECT_LE(most, 3) << wide;
-  }
   EXPECT_TRUE(tk::noErrors(*dev));
+}
+TEST_F(Sheets, HaveTheExactShadow) {
+  const std::vector<Bar> column{{{.6, 0, 1.2}, {.25, 9, .25}}};
+  for (const double wide : {.0093, .05, .3}) as_exact({.lamps = {{{.5, .6, 0}, 4, wide}}, .bars = column}, "column " + std::to_string(wide), .5, 1.5);
+  // Threads from under a third of a pixel's width, and a net of them that a tile's corners see as an even grey.
+  std::vector<Bar> threads, net;
+  for (int k = 0; k < 5; ++k) threads.push_back({{-1.5 + .6 * k, 0, .5}, {.004 * (k + 1), 9, .004}});
+  for (int k = 0; k < 30; ++k) net.push_back({{-1.5 + .1 * k, 0, .4}, {.02, 9, .01}});
+  as_exact({.bars = threads}, "threads", .5, 1.5);
+  as_exact({.bars = net}, "net", 1.5, 3);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+// Threads that lean every way: none of them is lost, wherever a lattice of rays has its wide strips.
+TEST_F(Sheets, LoseNoThread) {
+  for (const double wide : {.012, .024}) {
+    int k = 0;
+    for (const double lean : {.13, .32, .5, .7, .96, 1.25}) {
+      const Bar thread{{-.6, 0, .5}, {wide / 2, 9, .004}, lean};
+      Shot s{.bars = {thread}}, bare;
+      const auto with = draw(s, Room::Card, true, "lean-" + std::to_string(k++)), without = draw(bare, Room::Card, true, "lean-bare"), none = draw(s, Room::None, true, "lean-none");
+      ASSERT_FALSE(with.empty() || without.empty() || none.empty());
+      // Of the rows that its shadow crosses, those in which something is darker by a tenth of what so wide a thread takes.
+      int rows = 0, dark = 0;
+      for (U y = 60; y < 210; ++y) {
+        int most = 0;
+        for (U x = 100; x < 380; ++x) {
+          const std::size_t p = (std::size_t(y) * kWide + x) * 4 + 1;
+          bool clear = true;  // no thread itself about it
+          for (int d = -4; d <= 4; ++d) clear = clear && std::abs(int(none[p + 4 * d]) - int(none[(std::size_t(y) * kWide + 100) * 4 + 1])) < 3;
+          if (clear) most = std::max(most, int(without[p]) - int(with[p]));
+        }
+        ++rows, dark += most >= int(20 * wide / .024);
+      }
+      std::printf("[sheets] a thread %.3f wide that leans by %.2f: its shadow in %d of %d rows\n", wide, lean, dark, rows);
+      EXPECT_GE(dark, rows * 97 / 100) << wide << " " << lean;
+    }
+  }
 }
 
 }  // namespace
