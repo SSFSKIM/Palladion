@@ -636,7 +636,7 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
             if (!s.lit || ownLight(p, s.index).y >= kAlone) continue;
             const Spot spot = spotOf(f, id, s);
             const Skin skin = skinOf(f, s, spot.at);
-            if (spot.both) InterlockedOr(gAnswers, 1u);
+            if (spot.both && !spot.sheet) InterlockedOr(gAnswers, 1u);
             float gives[6], all = 0.0;
             if (turn == 0u) [ForceUnroll] for (uint j = 0; j < kSlots; ++j) gives[j] = j < slots.many ? givesIn(slots, j, skin) : 0.0, all += gives[j];
             [loop] for (uint j = 0; j < slots.many; ++j) {

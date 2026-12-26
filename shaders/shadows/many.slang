@@ -26,8 +26,8 @@ struct ManyThing {
     uint2 lights;    // the lamps that light it
     uint looks;      // its matte part's brightness, how much it mirrors straight on, and its roughness: eight bits each
     uint tint;       // how coloured the light is that it scatters, beside what it mirrors: 0 to 255; and 256 for one that
-                     // answers light by colours of its own, or lets it through, which is asked from a lamp's side (Spot::both); and from bit 16
-                     // on eight of how much it mirrors at a grazing look
+                     // answers light by colours of its own (ShadowFrame::answers), 512 for a sheet that light goes through, both of which are
+                     // asked from a lamp's side (Spot::both); and from bit 16 on eight of how much it mirrors at a grazing look
 };
 ManyLamps* manyOf(ShadowFrame* f) { return (ManyLamps*)(uint64_t(f) + uint64_t(f->reach)); }
 ManyGives givesOf(ShadowFrame* f, uint lamp) { return ((ManyGives*)(uint64_t(f) + uint64_t(manyOf(f)->gives)))[lamp]; }
@@ -54,7 +54,7 @@ Skin skinOf(ShadowFrame* f, Surface s, float3 at) {
     o.nv = max(dot(o.normal, o.toEye), 1e-3);
     o.matte = float(t.looks & 255u) * (1.0 / 255.0), o.mirrors = float(t.looks >> 8 & 255u) * (1.0 / 255.0);
     const float rough = float(t.looks >> 16 & 255u) * (1.0 / 255.0);
-    o.width = max(rough * rough, .002), o.tint = float(t.tint & 255u) * (1.0 / 255.0), o.both = (t.tint >> 8 & 1u) != 0u, o.edge = float(t.tint >> 16) * (1.0 / 255.0);
+    o.width = max(rough * rough, .002), o.tint = float(t.tint & 255u) * (1.0 / 255.0), o.both = (t.tint >> 8 & 3u) != 0u, o.edge = float(t.tint >> 16) * (1.0 / 255.0);
     o.lights = s.lit ? t.lights : 0u, o.gets = 1.0;
     return o;
 }
