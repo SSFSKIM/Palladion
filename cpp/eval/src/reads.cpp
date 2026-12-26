@@ -47,7 +47,7 @@ bool is_slot(const S::Node& n) {
 /// Calls `of` with an eye's camera where it has one, and with its group where it has one: what places it, each with its
 /// ancestors.
 template <class F>
-void each_eye(const S::Composition& comp, const Eye& eye, F&& of) {
+void each_eye(const S::Composition& comp, const Viewer& eye, F&& of) {
   if (eye.camera < comp.nodes()->size()) of(eye.camera);
   if (eye.group < comp.nodes()->size()) of(eye.group);
 }
@@ -265,15 +265,15 @@ bool draws_curve(const S::Node& n) {
   return n.kind_as_Path2D() && curve(*n.kind_as_Path2D());
 }
 
-Eye eye_of(const S::Composition& comp) {
+Viewer eye_of(const S::Composition& comp) {
   return {std::uint32_t(scene_camera(comp)), comp.view_group(), comp.frame_size() ? comp.frame_size()->y() : 0};
 }
-Eye laid_for(const S::Composition& comp) {
+Viewer laid_for(const S::Composition& comp) {
   const S::Eye* e = comp.laid_for();
-  return e ? Eye{e->camera(), e->group(), e->height()} : eye_of(comp);
+  return e ? Viewer{e->camera(), e->group(), e->height()} : eye_of(comp);
 }
-Eye asked_of(const S::Composition& comp, std::uint32_t through) {
-  Eye out = laid_for(comp);
+Viewer asked_of(const S::Composition& comp, std::uint32_t through) {
+  Viewer out = laid_for(comp);
   const S::Footage* f = through < comp.nodes()->size() ? comp.nodes()->Get(through)->kind_as_Footage() : nullptr;
   const S::View* v = f ? f->view() : nullptr;
   if (!v) return out;
