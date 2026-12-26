@@ -119,8 +119,7 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   coverage2d::register_layer2d(r);
   coverage2d::register_cards2d(r);
   for (const char* kind : {coverage2d::kLayerKind, coverage2d::kCardsKind})
-    EXPECT_TRUE(r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) << why;
-  EXPECT_TRUE(r.prefer(coverage2d::kLayerKind, gpu::DeviceClass::AppleTile, {coverage2d::kGroup}, &why)) << why;
+    for (auto cls : kClasses) EXPECT_TRUE(r.prefer(kind, cls, {coverage2d::kGroup}, &why)) << why;
   ShutterOptions with = shutter;
   with.cards = true;
   register_shutter(r, with);

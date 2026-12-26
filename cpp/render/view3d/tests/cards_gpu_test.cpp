@@ -562,7 +562,6 @@ std::array<double, 3> far_colour(Shot::Case what) {
 
 TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   for (const auto& [name, s] : {std::pair<const char*, Shot>{"kept", {.which = Shot::Kept}},
@@ -608,7 +607,7 @@ TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
     // A view that is lit from its surfaces, with all of the light, is the same view, and has the same cards.
     std::vector<std::uint8_t> lit;
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .lit = true, .cards = Ask::Cards::Pictures}, lit));
-    EXPECT_TRUE(draw.ran.contains("lit.surfaces"));
+    EXPECT_TRUE(draw.ran.contains(lit_implementation(dev->deviceClass())));
     int apart = 0;
     for (std::size_t i = 0; i < lit.size(); ++i) apart = std::max(apart, std::abs(int(lit[i]) - pictures[i]));
     std::printf("[cards] %-20s lit: %d of 255 at most\n", name, apart);

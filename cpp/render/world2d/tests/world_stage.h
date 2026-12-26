@@ -214,9 +214,8 @@ class Stage {
     register_capture(r);
     std::string why;
     for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
-      for (const char* kind : {coverage2d::kKind, coverage2d::kLayerKind, coverage2d::kLayersKind})
+      for (const char* kind : {coverage2d::kKind, coverage2d::kLayerKind, coverage2d::kLayersKind, coverage2d::kCardsKind})
         if (!r.prefer(kind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
-    if (!r.prefer(coverage2d::kCardsKind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
     auto out = r.freeze(&why);
     if (!out) throw std::logic_error(why);
     return out;

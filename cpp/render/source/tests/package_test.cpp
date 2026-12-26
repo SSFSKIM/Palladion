@@ -1020,7 +1020,7 @@ TEST_F(PackageTest, ALayerOnAPlaneIsDrawnByTheNodesOfTheWorld) {
   EXPECT_NE(made(sharp, gpu::DeviceClass::AppleTile).first.find("LAYER_UNSUPPORTED"), std::string::npos);
 }
 
-// The 3D view reads a card from a picture where nothing is asked for: on Vulkan by "coverage2d", with no kept layer of the
+// The 3D view reads a card from a picture where nothing is asked for: by "coverage2d", with no kept layer of the
 // overlay's. Not where the frame's ids are asked for, nor by a caller that says no.
 TEST_F(PackageTest, ACardIsReadAsAPictureUnlessSomethingElseIsAskedFor) {
   using eval::test::constant;
@@ -1057,7 +1057,7 @@ TEST_F(PackageTest, ACardIsReadAsAPictureUnlessSomethingElseIsAskedFor) {
         return n.kind->id == "engine.cards2d" || n.kind->id == "engine.layer2d" || n.kind->id == "engine.parts2d";
       });
     };
-    EXPECT_EQ(reads({{graph::OutputKind::Rgba8}, false, false}), c == gpu::DeviceClass::VulkanCore);
+    EXPECT_TRUE(reads({{graph::OutputKind::Rgba8}, false, false}));
     graph::TodayRoots paths{{graph::OutputKind::Rgba8}, false, false};
     paths.cards = false;
     EXPECT_FALSE(reads(paths)) << "nor any of what lies on the screen";
