@@ -70,4 +70,4 @@
 #     high and detail.
 # 70 (the number is given at the merge): solids cut open: Cutter and CutterShape, Node.cut_by, Surface.body, Surface.body_with and CutColor.
 version = 70
-fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"
+fingerprint = "67c17cb38badc6e0f73e7d587137e7b841202efaf1db028fa798ecddb524da96"
