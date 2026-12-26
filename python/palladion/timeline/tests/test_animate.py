@@ -1120,11 +1120,12 @@ def test_animate_fade_to_moves_the_colour_part_of_the_way() -> None:
     np.testing.assert_allclose(pl.prop(sq, P.FillColor, 30), want, atol=1e-12)
 
 
-def test_animate_become_raises_naming_its_form() -> None:
-    from palladion.ir.diagnostics import DiagnosticError
-
-    with pytest.raises(DiagnosticError, match="MANIM_IDIOM.*morph"):
-        square().animate.become(square())
+def test_animate_become_is_an_animation_by_itself() -> None:
+    a = square()
+    with pytest.raises(NotImplementedError, match=r"scene.play\(mob.animate.shift\(...\), mob.animate.become\(other\)\)"):
+        a.animate.shift((1, 0, 0)).become(square())
+    with pytest.raises(AttributeError, match=r"scene.play\(mob.animate.become\(other\), mob.animate.shift\(...\)\)"):
+        a.animate.become(square()).shift((1, 0, 0))
 
 
 def test_the_engine_draws_a_size_read_at_the_start(pld_ir) -> None:

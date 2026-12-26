@@ -137,6 +137,13 @@ class Transform(Morphing):
                          introducer=introducer, key=key)
         _wears_its_fill(self)
 
+    def __getattr__(self, name: str):
+        if vars(self).get("_of_a_chain") and not name.startswith("_") and hasattr(type(self.mobject), name):
+            raise AttributeError(
+                f"`.animate.become(...).{name}(...)`: a change of shape is an animation by itself. Write the two side by side, "
+                f"`scene.play(mob.animate.become(other), mob.animate.{name}(...))`: they go together", name=name, obj=self)
+        return super().__getattr__(name)
+
     @property
     def _reshapes(self):
         return self.mobject

@@ -1209,7 +1209,10 @@ class Shapes:
         from palladion.mobject.lowering import _solve, member_frame
 
         item, c = shape.item, self.compiler
-        apart, stands = (None, False) if not shape.nodes or shape.staggered or self._brief(shape) else self._apart(shape)
+        there = shape.by._stays_there
+        apart, stands = (None, False) if not shape.nodes or not there and (shape.staggered or self._brief(shape)) else self._apart(shape)
+        if there:  # the outlines have the way left out, and nobody goes it
+            apart = None
         what = type(item).__name__
         # What begins at this instant reads where the object stands, and so does what follows a part of it: `b` is put in
         # the other one's place first.

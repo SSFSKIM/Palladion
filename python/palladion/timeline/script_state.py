@@ -2038,8 +2038,9 @@ class ScriptState:
         if d.kind == _REPLACE and "_comes_out_as" in vars(leaf.item):
             return self._edited(leaf.item, leaf.item.target_mobject, leaf.item._comes_out_as)
         if d.kind == _REPLACE:
-            if (pairs := _member_by_member(leaf.item, self._worn(leaf.item))) is not None:
-                self._edited(leaf.item, self._worn(leaf.item), pairs)
+            worn = self._worn(leaf.item)
+            if (pairs := _member_by_member(leaf.item, worn)) is not None:
+                self._edited(leaf.item, worn, pairs)
             else:
                 self._replaced(leaf.item)
             target = d.operands[0] if d.operands else None
@@ -2174,6 +2175,8 @@ class ScriptState:
             target = self.state(item.target_mobject)
             if numbers := _following(target):
                 raise _ShadowUnavailable(numbers[0]._copy_refusal())
+            if getattr(item, "_stays_there", False):  # wherever the plays before it have left the object
+                target = target.copy().move_to(self.state(item.mobject).get_center())
         return target
 
     def _drew(self, item, h, shapes: list, whole: bool) -> None:

@@ -205,6 +205,17 @@ def _pulled_by(c, item, span):
             return item if pin.constraint.lo == pin.offset else None
 
 
+def _longer(item, seconds: float) -> str:
+    """How `item` is to last so many `seconds` more."""
+    if not hasattr(item, "length"):
+        return f"Let what is in it last {seconds:.4g} s longer"
+    kind, least, *most = item.length
+    lasts = math.ceil((float((most or [least])[0]) + seconds) * 10 - 1e-6) / 10
+    how = f"run_time=({float(least):g}, {lasts:g})"
+    return f"Let it last longer, {how}" if kind == "elastic" else \
+        f"Give it a least and a most to last, {how}: it then takes as long as there is"
+
+
 def _message(c, p, d, span) -> tuple:
     """By how much `p.item` misses its moment and what it waited for, and what to write."""
     previous = _before(c, p.item, span)
@@ -216,7 +227,7 @@ def _message(c, p, d, span) -> tuple:
             f"Write .delay(-{lasts}) or more.")
     if d < 0:
         return f"{p} ends {amount} too early.", (
-            f"Increase its run_time by {amount} or add P.Hold() before it in a Sequential.")
+            _longer(p.item, seconds) + ". Or, to have it start later, put a P.Hold() before it in a Sequential.")
     allow = f"late={math.ceil(seconds * 1000) / 1000:g}"
     over = d > T.to_flicks(p.late)
     after = "" if previous is None else (f" after {_name(previous)} (line {previous.site[1]}), which runs until "
@@ -237,7 +248,7 @@ def _message(c, p, d, span) -> tuple:
         if not isinstance(p.point, TimePoint):
             fix += " .at(s) counts from the start of the film, .delay(s) from that of the play."
     elif p.item._until is not None:
-        fix = f"Increase its maximum run_time by {amount} to keep both {'cues' if p.by_word else 'moments'}."
+        fix = f"To keep both {'cues' if p.by_word else 'moments'}: {_longer(p.item, seconds)}."
     else:
         fix = f"Move the {'cue' if p.by_word else 'moment'} {amount} later to reach the start of this play."
     if over:

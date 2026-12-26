@@ -21,8 +21,10 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import PLACING
+from palladion.core.nodes import _Path2D
 from palladion.mobject.frame import add
 from palladion.mobject.values import fold, is_expr
+from palladion.mobject.lag import is_typeset, lag_index, lag_units
 from palladion.mobject.form import LEANED, TILTED, UNEVEN, Form, about_out, around
 from palladion.theme import constants as C
 from palladion.timeline.animation import Change, moved
@@ -32,6 +34,15 @@ from . import _direct as D
 from ._base import ScoreValue
 from ._warp import captured
 from .recorded import Recorded
+
+def _each(h, lag) -> list:
+    """What rises from an edge of its own: the members of a plain group or a layout, the letters of a text that is given a lag."""
+    from palladion.mobject.collection import Group, VGroup
+
+    if is_typeset(h):
+        return lag_units(h) if lag else [h]
+    return list(h.submobjects) if (type(h) in (Group, VGroup) or getattr(h, "LAYS_OUT", False)) and h.submobjects else [h]
+
 
 _IDENTITY = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
 # Manim's `STRAIGHT_PATH_THRESHOLD` (utils/paths.py): a spiral by less is a straight path.
@@ -144,16 +155,49 @@ class GrowFromCenter(GrowFromPoint):
 
 
 class GrowFromEdge(GrowFromPoint):
-    """Puts `mobject` on screen and grows it from the point of its box toward `edge`."""
+    """Puts `mobject` on screen and grows it from the point of its box toward `edge`.
+
+    `stretch=True` (not Manim's) has it rise from that edge at its full width, as a bar does, a solid from `P.IN`. What a
+    `VGroup`, a `Group` or a layout holds then rises each from an edge of its own, one after another with a `lag_ratio`:
+    `P.GrowFromEdge(towers, P.DOWN, stretch=True, lag_ratio=.1)`. A text with a lag rises letter by letter."""
 
     edge = ScoreValue(vector=True)
 
-    def __init__(self, mobject, edge, point_color=None, **kwargs):
-        self.edge = edge
+    def __init__(self, mobject, edge, point_color=None, *, stretch: bool = False, **kwargs):
+        self.edge, self.stretch = edge, stretch
         super().__init__(mobject, None, point_color, **kwargs)
 
     def _start(self, target) -> None:
         target.scale(0, about_edge=self.edge)  # every point at the box's critical point, as Manim's move_to puts it
+
+    def _record(self, target) -> None:
+        if not self.stretch:
+            super()._record(target)
+            return
+        along = [d for d, x in enumerate(self.edge) if x]
+        if not along:
+            raise ValueError("GrowFromEdge(stretch=True): the edge it rises from is a direction, P.DOWN, P.LEFT, or P.IN of a solid")
+        self.__dict__["_by_parts"] = False
+        units = _each(self.mobjects[0], self.lag_ratio)
+        if self.lag_ratio:
+            vars(target)["_order"] = units
+        for unit in units:
+            view = target._views.view(unit)
+            for d in along:
+                view.stretch(0, d, about_edge=self.edge)
+        if self.point_color is not None:
+            target._keeps_pictures = True
+            target.set_color(self.point_color)
+
+    def changes(self) -> list[Change]:
+        out = super().changes()
+        if self.stretch and self.lag_ratio:  # what waits for its turn is flat, and its outline would be seen as a line
+            units = vars(self.target)["_order"]
+            index = lag_index(units)
+            out += [Change(m.node, "stroke_opacity", lambda p, cur, i=index[id(m)]: (X.where(X.lift(self.alpha(p, i, len(units))) > 0, cur[0], 0.),))
+                    for m in self.mobjects[0].family_members_with_points() if id(m) in index and isinstance(m.node, _Path2D)
+                    and not any(c.prop == "stroke_opacity" and c.node is m.node for c in out)]
+        return out
 
     def _arrow_point(self, arrow):
         return D.captured_point(self.target, arrow, self.edge)  # the arrow's box, when it starts

@@ -747,6 +747,7 @@ class Compiler(PresenceMixin):
         self.moves.make_one(self)  # which measures copies of what the others have painted
         self._updaters("_emit_updaters")
         self._check_clocked()
+        self._check_bends()
         if self.only is None:
             self.stands.check()
         spin.refuse_deep(self._declaring_handles() if self.stands.writes else (), self.stands.tilters)
@@ -2387,6 +2388,25 @@ class Compiler(PresenceMixin):
                         f"the group's whole interval whatever its window, and {type(w).__name__} writes it too while "
                         "that interval lasts, where the engine holds one clip of a property at a time: play them one "
                         "after the other in a Succession or a Sequential, so each has its own interval")
+
+    def _check_bends(self) -> None:
+        """Refuses two animations that bend one outline at the same time (a wave, a homotopy), which the engine does by one
+        clip at a time."""
+        for (nid, prop), writers in self.absolute_writers.items():
+            if prop != "geometry" or len(writers) < 2 or nid not in self.touched:
+                continue
+            node, its = self.touched[nid][0], list({id(w): w for w in writers}.values())
+            for i, b in enumerate(its):
+                for a in its[:i]:
+                    if self.before(a, b) or self.before(b, a):
+                        continue
+                    spans = self._solved_pair(self._timed(a), self._timed(b))
+                    if spans is None or max(s for s, _ in spans) >= min(e for _, e in spans):
+                        continue
+                    raise DiagnosticError(
+                        "PROPERTY_CONFLICT", f"{_written(a)} and {_written(b)} bend the outline of {_name(node)} at once, and one "
+                        "outline is bent by one at a time.", *b.site[:2], fix=f"{self.put_in_order(a, b)}. Or make the two one, "
+                        "`P.Homotopy(lambda x, y, z, t: ..., mob)`, whose function does both.")
 
     def _assign_during(self) -> None:
         """Each animation's own interval (`Animation.during`), before any is asked anything."""
