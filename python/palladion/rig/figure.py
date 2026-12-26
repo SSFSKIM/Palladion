@@ -179,9 +179,10 @@ class Rig(Sees):
         """Has a loose chain land on what is under it and lie there: `hedda.lands("scarf")`, thrown up by a pose, falls over her head and stays until something pulls it off.
 
         `on`: what it can lie on, by itself the figure's own body, head and arms: names of its parts, joints and chains, and any other object, `on=["head", "coat", cushion]`. It lies on what
-        faces up of it. What it lay before as it was drawn, a scarf before the chest, it isn't held by until it has been off it once. `ground`: how high the floor is; True: where the
-        figure's soles are as the film begins; False: none. `rub`: how much it takes to pull it along, 0 slides, .4 is hair, 1.5 wool on hair; `limp`: how far it hangs there by its whole weight, 1 as cloth
-        and rope, 0 as a tail that keeps its bend; `thick`: how far from its middle it lies on things, as wide as it is drawn unless given."""
+        faces up of it, while that is on the scene and shows. What it was drawn on or touching it lies on as the film begins; what it hung before, a scarf before the chest, it isn't held by
+        until it has been off it once. `ground`: how high the floor is; True: where the figure's soles are as the film begins; False: none. `rub`: how much it takes to pull it along, 0
+        slides, .4 is hair, 1.5 wool on hair; `limp`: how far it hangs there by its whole weight, 1 as cloth and rope, 0 as a tail that keeps its bend; `thick`: how far from its middle it
+        lies on things, as wide as it is drawn unless given. It bends round no circle smaller than what is drawn on it lets it."""
         # What each of these is, what is drawn on the chain and which spring turns it are asked when the film is written: more may come.
         things = None if on is None else tuple(v if isinstance(v, str) else Named(v) for v in (on if isinstance(on, (list, tuple)) else (on,)))
         for name in self._sided(chain):
