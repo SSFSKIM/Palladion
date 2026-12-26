@@ -126,11 +126,10 @@ class LayerData {
   mutable std::vector<std::shared_ptr<Slot>> slots_;
 };
 
-// What a frame reads, and what makes it. The layers that it reads take at most `most` bytes by their parts' first sizes:
-// where all of them would take more, the largest are drawn in the frame. So what is kept still follows from the package,
-// the frame and its size. A part that turns out larger (LayerFacts::most_words) may take a frame past it while the frame
-// is made again. Null where it reads none.
-// `drawn`: the contents of those largest. A draw of such a picture alone has no draws but its content's, which the CPU then
+// What a frame reads, and what makes it. The layers that it reads take at most `most` bytes, whatever their tiles hold
+// (LayerFacts::most_words): where all of them could take more, the lowest are drawn in the frame. So what is kept still
+// follows from the package, the frame and its size. Null where it reads none.
+// `drawn`: the contents of those drawn. A draw of such a picture alone has no draws but its content's, which the CPU then
 // makes pixels of in every frame: so a frame is described anew without them (scene::Worker::describe), and read again.
 struct FrameReads {
   std::shared_ptr<const FrameLayers> layers;
@@ -138,7 +137,7 @@ struct FrameReads {
   std::shared_ptr<const FrameParts> parts;  // the nodes that make them, where they are made for this frame alone
   std::vector<ir::Hash> drawn = {};
 };
-inline constexpr uint64_t kMostLayerBytes = uint64_t(3) << 29;  // a sixteenth of a 24 GB device, half of its store
+inline constexpr uint64_t kMostLayerBytes = uint64_t(3) << 29;  // a sixteenth of a 24 GB device, half of its store: past that what a zoom makes anew pushes out what the next frame reads
 // `alone`: no other frame is drawn with this one, so it makes what it reads of them by itself (frame_parts.h), and it is the
 // same picture; not where the front passes refuse a part.
 FrameReads read_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources, const std::shared_ptr<LayerStore>& store,

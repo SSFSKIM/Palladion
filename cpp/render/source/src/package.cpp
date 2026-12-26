@@ -487,7 +487,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     for (std::vector<ir::Hash> over; layers;) {
       kept = coverage2d::read_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers, paths_, soft_,
                                      layer_bytes_, alone && !preset.group(coverage2d::kPartsKind).empty());
-      // Layers that take too much together: the frame is described with the draws of the largest in their place.
+      // Layers that take too much together: the frame is described with the draws of the lowest in their place.
       const std::size_t before = over.size();
       for (const ir::Hash& h : kept.drawn)
         if (std::ranges::find(over, h) == over.end()) over.push_back(h);
