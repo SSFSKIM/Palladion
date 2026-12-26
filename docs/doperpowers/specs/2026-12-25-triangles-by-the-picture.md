@@ -95,8 +95,10 @@ The formula is asked once, at `stand(p)`, so points never leave the surface. Thi
 - *The bounds of a long formula are taken over fixed half seconds of its time,* not over a moment, so frames share them. Which half second follows from the frame's time alone.
 - *The card slides, not the evaluating kernel:* a pass writes u and v of every sample first. The evaluators know nothing of patches, so whoever answers for a place later has only to answer.
 - *Where levels change quickly a sliver may turn over* in u and v as its points slide. It is wound by what it is.
-- *A picture of more than 28,000 patches (14 million triangles) gets a wider smallest cell,* by the root of how far past it asked.
-- *At a range's end that closes,* the edge there has the other end's positions to the bit, and keeps its own normals. At a pole the mesh's normal stands where the formula's is a rounding of nought.
+- *A surface that asks for more than 28,000 patches (14 million triangles) gets a wider smallest cell,* by the root of how far past it asked. The limit is each surface's own; nothing bounds the sum of several.
+- *Without perspective* nothing grows with distance, so a surface much larger than the frame would have all of it at the frame's fineness: beside the frame cells grow as they do beside a lens's picture, and then with how far they lie from it.
+- *A tile's way is not always its two ends' distance.* A formula that goes round once or more between two table points comes back to where it was. Where the bound of an edge is more than that distance, seven places on the way say how fast it goes.
+- *At a range's end that closes,* the edge there has the other end's positions to the bit, and keeps its own normals. At a pole, where the formula's normal is a rounding of nought, stands that of all of a patch's cells round it: one cell alone may be a sliver.
 - *The rays' structure* is refitted in every frame from one of a flat arrangement of so many patches, which no frame has a say in. The list of patches follows Hilbert's curve, on the surface as in the plane, so what lies together there does here.
 - *Smallest cell:* 4 pixels where a preset compiles kernels (the masters), 8 where it interprets (the previews).
 - *They keep an even grid of 129 x 129:* a surface with an image that lets light through (a ray finds the image's place by the grid's numbers), and a formula that can't be bounded.

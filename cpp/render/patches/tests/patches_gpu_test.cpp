@@ -328,22 +328,27 @@ TEST_F(Patches, TheNumberOfItsColour) {
 
 // At a sphere's poles the formula has no normal: the ones there point outwards as the mesh's do.
 TEST_F(Patches, APoleHasTheMeshesNormal) {
-  const Asked of{&shape("sphere"), {0}};
-  const Drawn d = drawn(of, Evaluator::Kernel);
-  const Corners c{d.words(), d.layout, 0};
-  std::size_t poles = 0, wrong = 0, undetermined = 0;
-  for (U t = 0; t < 6 * d.layout.cells; ++t) {
-    const U i = c.index(t);
-    const auto p = c.vec(i, 0), n = c.vec(i, 3);
-    undetermined += (c.flags(i) & 8) != 0;
-    poles += (c.flags(i) & 1) != 0;
-    const double r = std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
-    // A pole's own triangles lean by a cell at most; elsewhere it is the formula's.
-    wrong += p[0] * n[0] + p[1] * n[1] + p[2] * n[2] < .995 * r;
+  // From far and near, so that the row beside a pole stands where it is, part of the way, and at the pole itself.
+  for (const double height : {60., 270., 540., 1080., 4320.}) {
+    const Asked of{&shape("sphere"), {0}, height};
+    const Drawn d = drawn(of, Evaluator::Kernel);
+    const Corners c{d.words(), d.layout, 0};
+    std::size_t poles = 0, wrong = 0, undetermined = 0;
+    double least = 1;
+    for (U t = 0; t < 6 * d.layout.cells; ++t) {
+      const U i = c.index(t);
+      const auto p = c.vec(i, 0), n = c.vec(i, 3);
+      undetermined += (c.flags(i) & 8) != 0;
+      poles += (c.flags(i) & 1) != 0;
+      const double by = (p[0] * n[0] + p[1] * n[1] + p[2] * n[2]) / std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+      // A pole's own triangles lean by two cells at most; elsewhere it is the formula's.
+      least = std::min(least, by), wrong += by < .99;
+    }
+    printf("%4g high: %zu corners at a pole; a normal leans by %.2f degrees at most\n", height, poles, std::acos(least) * 180 / 3.14159265358979);
+    EXPECT_GT(poles, 0u) << height;
+    EXPECT_EQ(undetermined, 0u) << height;
+    EXPECT_EQ(wrong, 0u) << height;
   }
-  EXPECT_GT(poles, 0u);
-  EXPECT_EQ(undetermined, 0u);
-  EXPECT_EQ(wrong, 0u);
 }
 
 // However the passes are cut, and drawn again: the same bytes.
