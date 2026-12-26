@@ -9,7 +9,6 @@ is said to be; a creature fills its room. Standard library only, since the SDK c
 
 from __future__ import annotations
 
-import json
 import math
 import struct
 from bisect import bisect_right
@@ -213,8 +212,9 @@ def person(height: float, wide: float | None = None, stout: float = 1.0) -> Body
         for bone, above, at in (("UpperLeg", "hips", HIP), ("LowerLeg", f"{s}UpperLeg", KNEE), ("Foot", f"{s}LowerLeg", ANKLE), ("Toes", f"{s}Foot", TOES)):
             bones[s + bone] = (above, (x * at[0], *at[1:]))
     b = Body(bones)
-    thick, limbs = stout, math.sqrt(stout)
-    trunk = b.tube([((0.0, y, z), (w * (1 + (thick - 1) * _step((0.83 - z) / 0.05)), 0.0, 0.0), (0.0, -d * (1 + (thick - 1) * _step((0.83 - z) / 0.05)), 0.0)) for z, w, y, d in TRUNK],
+    limbs = math.sqrt(stout)
+    more = lambda z: (stout - 1) * _step((0.83 - z) / 0.16)  # most about the belly, and forward more than aside  # noqa: E731
+    trunk = b.tube([((0.0, y - 0.25 * d * more(z), z), (w * (1 + 0.55 * more(z)), 0.0, 0.0), (0.0, -d * (1 + more(z)), 0.0)) for z, w, y, d in TRUNK],
                    [("hips", 0), ("spine", 0.07), ("chest", 0.07), ("upperChest", 0.07), ("neck", 0.03), ("head", 0.03)], around=32, power=2.25)
     s = b.skin()
     for i in trunk:  # the shoulders carry what lies over them
@@ -533,15 +533,16 @@ def _standing(form: Mapping[str, Any]) -> Body:
     (x0, y0, z0), (x1, y1, z1) = room(form)
     wide, deep, high = x1 - x0, y1 - y0, z1 - z0
     if kind in bodies.HUMAN_BODIES:
-        b = person(high, wide if kind == "person" else None, min(max(deep / high / USUAL[kind], 0.7), 1.8))
+        b = person(high, wide if kind == "person" else None, min(max(deep / high / USUAL[kind], 0.8), 1.6))
     else:
         b = CREATURES[kind]()
     points = [p for s in b.skins.values() for p in s.points]
     low, top = ([f(p[k] for p in points) for k in range(3)] for f in (min, max))
-    # A creature fills its room; a person has the height of it, in the middle of the rest as what is made will be.
-    by = [size / (b_ - a_) for size, a_, b_ in zip((wide, deep, high), low, top)]
-    by = [by[2]] * 3 if kind in bodies.HUMAN_BODIES else by
-    b.moved(lambda p: tuple((v - (l + h) / 2) * k if i < 2 else (v - l) * k + z0 for i, (v, l, h, k) in enumerate(zip(p, low, top, by))))
+    # A creature fills its room; a person has the height of it, and stands with the hips over its middle.
+    by, middle = [size / (b_ - a_) for size, a_, b_ in zip((wide, deep, high), low, top)], [(a_ + b_) / 2 for a_, b_ in zip(low, top)]
+    if kind in bodies.HUMAN_BODIES:
+        by, middle = [by[2]] * 3, b.bones["hips"][1]
+    b.moved(lambda p: ((p[0] - middle[0]) * by[0], (p[1] - middle[1]) * by[1], (p[2] - low[2]) * by[2] + z0))
     return b
 
 

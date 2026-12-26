@@ -26,6 +26,9 @@ class RecipeSpec:
     form: bool = True  # whether it fits its result to what the author stated
 
 
+_THING = {"turned": "decimal", "faced": "boolean", "level": "string", "faces": "boolean", "holes": "decimal", "shells": "boolean", "specks": "decimal",
+          "thin": "boolean", "layout": "string", "relief": "boolean", "crease": "decimal"}
+
 DEFAULT: Mapping[str, RecipeSpec] = MappingProxyType({
     # Mends a mesh, brings it within its limits and fits it to its form. All parameters may be left out. How it stands:
     #   turned "0"      degrees about up that the file stands turned;
@@ -42,10 +45,8 @@ DEFAULT: Mapping[str, RecipeSpec] = MappingProxyType({
     #   layout "new"    a new layout with all pictures painted anew; "own" keeps the file's, which smears when thinned much;
     #   relief true     paints what the triangles lose into the normal map;
     #   crease "50"     degrees from which an edge is a hard one.
-    "thing": RecipeSpec(2, "solid", {"mesh": ("solid", 1, 1)}, {
-        "turned": "decimal", "faced": "boolean", "level": "string", "faces": "boolean", "holes": "decimal", "shells": "boolean",
-        "specks": "decimal", "thin": "boolean", "layout": "string", "relief": "boolean", "crease": "decimal"}),
+    "thing": RecipeSpec(2, "solid", {"mesh": ("solid", 1, 1)}, _THING),
     # Fits a mesh on bones as ``thing`` does, and has it act: its bones named by where they are, a card with it.
-    # ``body``: "person", or a creature's kind of body (``standin_figures.BODIES``). The rest is ``thing``'s.
-    "figure": RecipeSpec(1, "solid", {"mesh": ("solid", 1, 1)}, {"turned": "decimal", "faced": "boolean", "level": "string", "body": "string"}),
+    # ``body``: "person", or a creature's kind of body (``bodies.BODIES``). The rest is ``thing``'s.
+    "figure": RecipeSpec(1, "solid", {"mesh": ("solid", 1, 1)}, {**_THING, "body": "string"}),
 })

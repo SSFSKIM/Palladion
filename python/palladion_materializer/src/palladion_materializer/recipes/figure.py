@@ -55,6 +55,10 @@ def make(job: Job) -> dict:
             its = bones.person(tree, called) if body in bodies.HUMAN_BODIES else bones.creature(tree, body)
         except bones.NotFound as e:
             raise NotMade(f"its bones can't be told apart: {e}. Another seed of the skeleton may do") from None
+        if body in bodies.HUMAN_BODIES:  # as its stand-in does, a person stands with the hips over the origin, whatever is held aside
+            aside = its.places[its.names.index("hips")] * (1, 1, 0)
+            its.places = its.places - aside
+            pieces = [p._replace(points=p.points - aside) for p in pieces]
         lost = _tidied(its, pieces, body)
         card = _card(its, pieces, body)
         _written(g, pieces, its, body, sockets, form)
@@ -224,9 +228,12 @@ def _persons(skin: Skin) -> dict[str, Any]:
         return {}
     back = np.gradient(profile, high)
     chin = float(high[below[int(np.argmin(back[below]))]])
-    face = float(np.clip(nose - chin, 0.26 * tall, 0.46 * tall))
+    face = float(np.clip(nose - chin, 0.026 * skin.size, 0.075 * skin.size))
     chin = float(nose - face)
-    eyes, mouth, apart = nose + 0.52 * face, chin + 0.57 * face, 0.255 * min(tall * 1.12, 0.16 * skin.size)
+    eyes, mouth = nose + 0.52 * face, chin + 0.57 * face
+    inside = (x, float(np.interp(eyes, high, profile)) + 0.045 * skin.size, eyes)
+    sides = [hit for s in (1, -1) if (hit := skin.first(inside, (s, 0, 0))) is not None]
+    apart = float(np.clip(0.46 * abs(sides[0][0] - sides[-1][0]), 0.03 * skin.size, 0.08 * skin.size)) if len(sides) == 2 else 0.037 * skin.size
 
     def front(x_: float, z: float) -> np.ndarray:
         hit = skin.first((x_, -10 * skin.size, z), (0, 1, 0))
@@ -262,31 +269,39 @@ def _spots(skin: Skin, body: str) -> dict[str, np.ndarray | None]:
         out["mouth"] = skin.toward(nose - 0.12 * long * way + 1e-3 * skin.size, (0, 0, -1)) if long > 0 else nose
         if out["mouth"] is None or np.linalg.norm(out["mouth"] - nose) > 0.6 * long:
             out["mouth"] = nose
-    skull = 0.3 * long  # from the head's bone to between its eyes
-    if body == "bird":
-        skull = 0.9 * float((skin.at(snouts[0]) - head) @ way) if snouts else 0.1 * long
-    mid = head + skull * way
-    near = heads[np.abs((heads - mid) @ flat) < 0.18 * max(long, 0.02 * skin.size)]
+    # Where a head comes out of its beak or snout: going back from the tip, the first place that is nearly as high as the skull.
+    on = (heads - head) @ way
+    cuts = np.linspace(min(0.0, 0.3 * long), long, 25)
+    rows = [heads[(on >= a) & (on < b), 2] for a, b in zip(cuts, cuts[1:])]
+    thick = np.array([np.ptp(np.quantile(r, (0.04, 0.96))) if len(r) > 3 else 0.0 for r in rows])
+    skull = float(thick.max()) or 0.1 * skin.size
+    base = cuts[int(np.flatnonzero(thick >= 0.7 * skull)[-1])] if thick.any() else 0.3 * long
+    mid = head + (base - 0.12 * skull) * way
+    near = heads[np.abs((heads - mid) @ way) < 0.2 * skull]
     near = near if len(near) > 8 else heads
     low, high = np.quantile(near[:, 2], (0.03, 0.97))
-    across = (near - head) @ left
-    centre = float((across.min() + across.max()) / 2) if body in ("fish", "snake") else float(np.median(across))
+    middle = (near - head) @ left
+    centre, half = float((middle.min() + middle.max()) / 2), float(np.ptp(middle)) / 2
     for s, sign in (("left", 1.0), ("right", -1.0)):
-        eye = {"snake": 0.75, "fish": 0.62}.get(body, 0.66)
-        start = head + centre * left + (mid - head) @ flat * flat * (1.35 if body == "four-legged" else 1.0)
-        start = np.array([start[0], start[1], low + eye * (high - low)])
-        hit = skin.first(start, sign * left)
-        reach = np.quantile(np.abs(across - centre), 0.9)
-        out[f"{s} eye"] = hit if hit is not None and np.linalg.norm(hit - start) < 1.6 * reach else start + sign * reach * left
-    top = mid + centre * left
-    out["forehead"] = skin.toward(top, (0, 0, 1), 1.5 * (high - low))
+        at = head + centre * left + (mid - head) @ flat * flat
+        if body == "four-legged":  # which look ahead, over the snout
+            at = at + sign * 0.5 * half * left
+            at[2] = low + 0.72 * (high - low)
+            hit = skin.first(at + 4 * long * flat, -flat)
+            out[f"{s} eye"] = hit if hit is not None and np.linalg.norm(hit - at) < 1.5 * skull else at
+        else:
+            at[2] = low + {"snake": 0.75, "fish": 0.62}.get(body, 0.6) * (high - low)
+            hit = skin.first(at, sign * left)
+            out[f"{s} eye"] = hit if hit is not None and np.linalg.norm(hit - at) < 1.6 * half else at + sign * half * left
+    top = mid + centre * left - 0.2 * skull * flat
+    out["forehead"] = skin.toward(top, (0, 0, 1), 1.5 * skull)
     if out["forehead"] is None:
         out["forehead"] = np.array([*top[:2], high])
     trunk = [skin.at(n) for n in ["hips", *bodies.row({n: 0 for n in names}, "spine")]]
     fore, mid = trunk[-1], (trunk[0] + trunk[-1]) / 2
-    thick = 0.35 * skin.size
-    out["back"], out["belly"] = skin.toward(mid, (0, 0, 1), thick), skin.toward(mid, (0, 0, -1), thick)
-    out["chest"] = skin.toward(fore - (0, 0, 0.0 if body == "bird" else 0.05 * skin.size), (0, -1, 0), thick) if body in ("four-legged", "bird") else None
+    far = 0.35 * skin.size
+    out["back"], out["belly"] = skin.toward(mid, (0, 0, 1), far), skin.toward(mid, (0, 0, -1), far)
+    out["chest"] = skin.toward(fore - (0, 0, 0.0 if body == "bird" else 0.05 * skin.size), (0, -1, 0), far) if body in ("four-legged", "bird") else None
     if tail := bodies.row({n: 0 for n in names}, "tail"):
         its_tail = skin.of(tail[-1])
         out["tail's end"] = skin.first(skin.at(tail[-1]), (0, 1, 0)) if body == "fish" else None  # between its two halves

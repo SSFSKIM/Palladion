@@ -9,9 +9,12 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.figures import walking as W
+from palladion.figures.tests.test_stage import spots
 from palladion.rig import walk as G
 from palladion.rig.paces import PACES
+from palladion.rig.tests.test_figure import values
 from palladion_materializer import bodies, standin_figures
 from palladion_materializer.blobstore.local import BlobStore
 from palladion_materializer.formats.files import dump_files
@@ -131,6 +134,26 @@ def test_it_walks_through_a_scene(scene):  # noqa: F811
     scene.add(heron)
     scene.play(P.Walk(heron, by=1), P.Act(heron, {.5: {"gaze": (2, -2, 1)}}))
     assert math.isclose(heron.get_center()[1], -1, abs_tol=.25)
+
+
+def test_its_act_is_in_the_package_before_and_after(home, scene, pld_ir, tmp_path):  # noqa: F811
+    """The one script, built twice: a paw is where the act has it with the stand-in, and with what was made."""
+    act = {.3: {"left front paw": {"at": (.12, -.6, .3)}, "gaze": (.5, -2, .5)}}
+
+    def paws(s):
+        fox = P.Figure(asked(s, "four-legged"), alive=0)
+        s.add(fox)
+        fox["left front paw"]
+        s.play(P.Act(fox, act))
+        rows = spots(values(s, tmp_path, pld_ir), fox, "left front paw")
+        want = fox.act(act, alive=0).state([0, .3])
+        bone, M = fox._goes_with("left front paw")
+        assert np.allclose(rows[[0, -1]], (want.matrix(bone) @ M)[:, :3, 3], atol=1e-5)
+        return rows
+
+    before = paws(scene)
+    after = paws(settled(home, scene, "four-legged", lacks=("tail",)))
+    assert np.abs(before[-1] - before[0]).max() > .1 and np.allclose(before[-1], after[-1], atol=.02)
 
 
 def test_one_that_sits_has_its_paws_where_they_stood(scene):  # noqa: F811
