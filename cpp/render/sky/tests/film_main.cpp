@@ -7,6 +7,7 @@
 //       clock and power when it was done. EVERY: only runs of 8 frames, one every so many frames, each after 4 that don't count.
 //   PLD_WARM=<seconds>: draws the beginning over and over before the time that counts, so that the driver has made its busy
 //       kernels a second time. PLD_WHOLE=1: no pass is timed, the frame's submission alone. PLD_STEPS, PLD_SIZE=WxH.
+//       PLD_EACH_STEP=1: no views and no look-up, every step drawn by itself.
 //   PLD_PICTURES=<directory>: each frame that counts is read back and left there as <frame>.rgba, four bytes a pixel.
 #include <dlfcn.h>
 
@@ -65,6 +66,7 @@ TEST(Package, Film) {
   ASSERT_TRUE(out);
   const auto text = [](const char* name, const std::string& otherwise) { const char* v = std::getenv(name); return v ? std::string(v) : otherwise; };
   const U steps = U(std::stoul(text("PLD_STEPS", "8")));
+  const bool two = steps > 1 && !std::getenv("PLD_EACH_STEP");  // else each step is drawn by itself: what a blur is held against
   const std::string size = text("PLD_SIZE", "1920x1080");
   const bool whole = std::getenv("PLD_WHOLE") != nullptr;
   const std::string pictures = text("PLD_PICTURES", "");
@@ -90,7 +92,7 @@ TEST(Package, Film) {
 
   const source::Brought brought = source::brought_by(scene);
   source::Parts parts;
-  parts.lit = true, parts.rays = true, parts.two_views = steps > 1, parts.rows = brought.rows, parts.overlay = coverage2d::kGroup;
+  parts.lit = true, parts.rays = true, parts.two_views = two, parts.rows = brought.rows, parts.overlay = coverage2d::kGroup;
   loop::EngineJob job;
   auto registry = source::make_registry(dev->deviceClass(), parts);
   registry = source::add_kernels(*registry, brought.formulas);
@@ -107,7 +109,7 @@ TEST(Package, Film) {
   std::fprintf(stderr, "pipelines %.1f s\n", std::chrono::duration<double>(Clock::now() - made_at).count());
   const auto store = std::make_shared<view3d::TestStore>(*dev);
   source::PackageSource source(std::make_shared<source::SceneWorkers>(scene, brought), all, job.registry, job.preset, store,
-                               graph::TodayRoots{{pictures.empty() ? graph::OutputKind::Nv12 : graph::OutputKind::Rgba8}, false, false, steps > 1}, source::ViewBounds::Whole, source::Positions::Frames);
+                               graph::TodayRoots{{pictures.empty() ? graph::OutputKind::Nv12 : graph::OutputKind::Rgba8}, false, false, two}, source::ViewBounds::Whole, source::Positions::Frames);
   LocalResolver resolver(*dev, dev->derivedBudget());
   struct Roomy final : CapacityTable {
     LocalCapacityTable of;
