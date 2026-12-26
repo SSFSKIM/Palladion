@@ -1539,6 +1539,7 @@ void Engine::learnFits(const Event& e) {
 }
 
 void Engine::learnSettled(const Event& e) {
+  if (!dev_.options().shareMemory) return;
   const bool again = e.kind == Event::Kind::SegmentDone && e.retry;
   if (!again && !(e.kind == Event::Kind::RecordingDone && e.outcome == Outcome::Completed && !e.retry && e.round == 0)) return;
   std::shared_ptr<const Described> of;
@@ -3049,7 +3050,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
     if (e.lastAsk) of = {.own = true, .bare = true};  // a refusal of this one ends the job
     sized = of;
   }
-  if (!retry) {
+  if (!retry && ctx.placed_by_lifetime) {
     const Shape shape = shapeOf(*desc);
     std::lock_guard l(eM_);
     const auto was = settled_.find(shape);
@@ -3076,7 +3077,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
     const auto make = [&] { made = retry ? graph::retry(*prev, outcomes, ctx) : makeWithViews(e, ctx, *desc, estimate, chosen); };
     make();
     // What it keeps for a retry leaves no room for another of its kind beside it: it keeps its roots alone.
-    if (!retry && !ctx.keep_roots_only && made.instance && !resolver->walk.error && !fitsAFrame(*made.instance, e.job, 2)) {
+    if (!retry && ctx.placed_by_lifetime && !ctx.keep_roots_only && made.instance && !resolver->walk.error && !fitsAFrame(*made.instance, e.job, 2)) {
       made = {};  // its handles go before the next walk asks
       ctx.keep_roots_only = true;
       if (chosen.undo) {
