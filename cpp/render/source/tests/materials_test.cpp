@@ -460,7 +460,7 @@ TEST_F(Materials, PaintIsToldOfTheLightFromAllRound) {
       SCOPED_TRACE((moves ? "moving" : "still") + std::string(over ? ", under a card" : ""));
       Ask ask{.moves = moves, .steps = moves ? 4u : 1u, .frames = moves ? 2u : 1u};
       ask.more = [&](eval::test::Package& s, U hills, U) {
-        const U sky = s.light(0, S::LightKind::Sky), fill = s.light(0, S::LightKind::Fill);
+        const U sky = s.light(0, schema::LightKind::Sky), fill = s.light(0, schema::LightKind::Fill);
         s.base(sky, P::LightColor, constant({.4, .6, 1})), s.base(sky, P::HorizonColor, constant({.7, .8, 1})), s.base(sky, P::GroundColor, constant({.3, .3, .3}));
         s.base(sky, P::Illuminance, constant({1})), s.base(fill, P::Illuminance, constant({.3}));
         const U shader = s.shader(At::PaintedSurface, "Open", kLook);
