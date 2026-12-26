@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 from typing import NamedTuple
 
 import numpy as np
@@ -102,23 +103,71 @@ class Side:
         whole = sum(map(area, found))
         self.lines = sorted((p for p in found if abs(area(p)) > 4e-4 * whole), key=lambda p: -abs(area(p)))
         self.size = float(np.sqrt(max(whole, 0)))
+        self._few, self._near, self._around = {}, {}, None
 
     def smooth(self, wide: float) -> list[np.ndarray]:
         """The outlines of its large pieces without what is thinner than twice this."""
-        from scipy import ndimage
-
-        found = sorted((p for p in lines(ndimage.gaussian_filter(self.cover, wide, mode="constant")) if area(p) > 0), key=area, reverse=True)
+        found = sorted((p for p in lines(smoothed(self.cover, wide)) if area(p) > 0), key=area, reverse=True)
         return [p for p in found if area(p) > .1 * area(found[0])]
 
-    def around(self) -> tuple[list, np.ndarray]:
-        """How much is there on discs of three sizes round each place, and its colours."""
+    def fewer(self, k: int) -> np.ndarray:
+        """Its colours and how much is there, each by itself, on squares k times as large."""
+        if k not in self._few:
+            self._few[k] = np.ascontiguousarray(np.moveaxis(self.rgba, 2, 0)) if k == 1 else halved(self.fewer(k // 2))
+        return self._few[k]
+
+    def seen(self, places: np.ndarray, k: int, which: slice = slice(None)) -> np.ndarray:
+        """Its colours and how much is there, or some of these, at these places, a row for each: on squares k times as large."""
         from scipy import ndimage
 
-        if not hasattr(self, "_around"):
-            much = [ndimage.gaussian_filter(self.cover, r * self.size, mode="constant", truncate=3) for r in (.035, .08, .16)]
-            c = ndimage.gaussian_filter(self.rgba, (.02 * self.size, .02 * self.size, 0), truncate=3)
-            self._around = much, c[..., :3] / np.maximum(c[..., 3:], .05)
+        few = self.fewer(k)
+        if k not in self._near:
+            self._near[k] = np.pad(ndimage.maximum_filter(few[3] > 0, 3), 1)
+        q = (places + .5) / k - .5
+        x, y = np.clip((q + 1.5).astype(int), 0, few.shape[1] + 1).T
+        on = np.nonzero(self._near[k][y, x])[0]  # nothing is anywhere else
+        out, q = np.zeros((len(few[which]), len(q))), q[on].T[::-1]
+        for to, c in zip(out, few[which]):
+            to[on] = ndimage.map_coordinates(c, q, order=1, mode="nearest")
+        return out
+
+    def around(self) -> tuple:
+        """How much is there on discs of three sizes round each place, and its colours: each as a function of places."""
+        if self._around is None:
+            much = [_spread(self, slice(3, 4), r * self.size) for r in (.035, .08, .16)]
+            self._around = [lambda p, f=f: f(p)[0] for f in much], _spread(self, slice(4), .02 * self.size)
         return self._around
+
+
+def halved(field: np.ndarray) -> np.ndarray:
+    """The means over each 2 x 2 squares, of the last two directions."""
+    x = field[..., ::2] + field[..., 1::2]
+    return (x[..., ::2, :] + x[..., 1::2, :]) / 4
+
+
+@functools.lru_cache(16)
+def _bell(n: int, wide: float, reach: float = 4.0) -> np.ndarray:
+    """What each of n places counts at each of them where a line is smoothed over so many, `reach` times as far to each side and no farther."""
+    d = np.abs(np.subtract.outer(np.arange(n), np.arange(n)))
+    far = int(reach * wide + .5)
+    return np.where(d <= far, np.exp(-.5 * (d / wide) ** 2), 0) / np.exp(-.5 * (np.arange(-far, far + 1) / wide) ** 2).sum()
+
+
+def smoothed(field: np.ndarray, wide: float, reach: float = 4.0) -> np.ndarray:
+    """A field smoothed over so many squares, with nothing round it. As a product, which for a wide one is far quicker than walking along each row."""
+    rows, columns = (np.nonzero(field.any(d))[0] for d in (1, 0))
+    if not len(rows):
+        return np.zeros(field.shape)
+    r, c = slice(rows[0], rows[-1] + 1), slice(columns[0], columns[-1] + 1)
+    up, aside = (_bell(n, wide, reach) for n in field.shape)
+    return up[:, r] @ field[r, c].astype(float) @ aside[c]
+
+
+def _spread(side: Side, which: slice, wide: float):
+    """These of a drawing's colours smoothed over so many squares, as a function of places. On larger squares, for as much as nothing is lost by it."""
+    k = next(k for k in (8, 4, 2, 1) if wide >= 2.5 * k or k == 1)
+    smooth = [smoothed(c, np.sqrt(max(wide ** 2 - (k * k - 1) / 12, 0)) / k, 3) for c in side.fewer(k)[which]]
+    return lambda p: [at(c, (p + .5) / k - .5) for c in smooth]
 
 
 class Walk:
@@ -134,9 +183,10 @@ class Walk:
         self.p = p = self.stretch(np.arange(n) * s[-1] / n)
         self.t = _directions(p)
         much, colours = side.around()
-        self.like = np.stack([at(f, p) for f in much], 1)
+        self.like = np.stack([f(p) for f in much], 1)
         inward = p + .03 * side.size * np.stack([-self.t[:, 1], self.t[:, 0]], 1)
-        c = np.stack([at(colours[..., k], inward) for k in range(3)], 1)
+        c = np.stack(colours(inward), 1)
+        c = c[:, :3] / np.maximum(c[:, 3:], .05)
         self.colour = c - c.mean(0)
         # what a jump that ends at i and began k steps before leaves out: how wide it is, how much it cuts off (less than 0 for a gap), and whether it can be made
         k = np.arange(min(n // 2, int(LEAVES / self.step)) + 1)
@@ -206,98 +256,153 @@ def together(a: Walk, b: Walk, far: float | None = None, through: tuple[int, int
          + COLOURED * np.minimum(((a.colour[:, None] - b.colour[None]) ** 2).sum(2) * 4, 1))
     e = np.minimum(e, MOST) + WALKS * np.maximum(np.reshape(a.bad, (-1, 1)), np.reshape(b.bad, (1, -1)))
     near = np.ones((n, m), bool) if far is None else off < far * far
-    stretched = lambda x, y: STRETCHED * (x - y) ** 2 / (x + y + 1e-6)  # noqa: E731
-    small = np.array([(k, l) for k in range(1, 6) for l in range(1, 6) if min(k, l) == 1 or (k, l) in ((2, 3), (3, 2))])
-    beside = [np.arange(1, max(1, int(.4 / w.step)) + 1) for w in (a, b)]  # how far the one walks on while the other jumps
-    ka = [np.nonzero(np.isfinite(p) & jumps)[0] for p in a.price]
-    kb = [np.nonzero(np.isfinite(p) & jumps)[0] for p in b.price]
-    most = max(1, *map(len, kb))
-    lb = np.zeros((m, most), int)
-    for j, q in enumerate(kb):
-        lb[j, :len(q)] = q
-    of = lambda x: np.take_along_axis(x, lb, 1)  # noqa: E731
-    pb, cb, sb = np.where(lb > 0, of(b.price), np.inf), of(b.chord), of(b.cut) > 0
-
-    def run(rows: int, start: int, first: int | None = None):
-        """The costs after each step of the first walk; the second goes round and round, or once from `first` on."""
-        round_ = first is None
-        wide, first = (m, 0) if round_ else (2 * m + 1, first)
-        cost, back = np.full((rows + 1, wide), np.inf), np.zeros((rows + 1, wide, 3), np.int16)
-        cost[0, slice(None) if round_ else 0] = 0
-        whole = (np.arange(wide) + first) % m
-
-        def before(row, q):
-            return cost[row, q % m] if round_ else np.where(q >= 0, cost[row, np.maximum(q, 0)], np.inf)
-
-        for r in range(1, rows + 1):
-            i = (start + r) % n
-            at_ = np.nonzero(near[i][whole])[0]
-            if not len(at_):
-                continue
-            j, on = whole[at_], np.arange(len(at_))
-            here, costs, steps = e[i, j], [], []
-            there = lambda k, q: e[(i - k) % n, (q + first) % m]  # noqa: E731
-            go = small[small[:, 0] <= r]
-            k, l = go[:, 0, None], go[:, 1, None]  # noqa: E741
-            x, y = k * a.step, l * b.step
-            v = before(r - k, at_ - l) + (here + there(k, at_ - l)) * (x + y) / 4 + stretched(x, y)
-            x = v.argmin(0)
-            costs.append(v[x, on])
-            steps.append((go[x, 0], go[x, 1], 0))
-            q = at_[:, None] - lb[j]
-            k = ka[i][ka[i] <= r]
-            if len(k):
-                k2, c, p = (x[:, None, None] for x in (k, a.chord[i, k], a.price[i, k]))
-                l, y = beside[1][:, None], beside[1][:, None] * b.step  # noqa: E741
-                v = (before(r - k2, (at_ - l)[None]) + p + stretched(c, y) + (c + y) / 4 * (here + there(k2, (at_ - l)[None]))).reshape(-1, len(at_))
-                x = v.argmin(0)
-                costs.append(v[x, on])
-                steps.append((k[x // len(l)], beside[1][x % len(l)], 1))
-                y = cb[j][None]
-                v = before(r - k2, q[None]) + p + pb[j][None] + stretched(c, y) + (c + y) / 4 * (here[None, :, None] + there(k2, q[None]))
-                v = np.where((a.cut[i, k] > 0)[:, None, None] == sb[j][None], v, np.inf)  # a lock for a lock, and a gap for a gap
-                v = np.moveaxis(v, 1, 0).reshape(len(at_), -1)
-                x = v.argmin(1)
-                costs.append(v[on, x])
-                steps.append((k[x // most], lb[j, x % most], 3))
-            k = beside[0][beside[0] <= r]
-            k2, x = k[:, None, None], k[:, None, None] * a.step
-            v = before(r - k2, q[None]) + pb[j] + stretched(cb[j], x) + (cb[j] + x) / 4 * (here[None, :, None] + there(k2, q[None]))
-            v = np.moveaxis(v, 1, 0).reshape(len(at_), -1)
-            x = v.argmin(1)
-            costs.append(v[on, x])
-            steps.append((k[x // most], lb[j, x % most], 2))
-            costs = np.stack(costs)
-            best = costs.argmin(0)
-            cost[r, at_] = costs[best, on]
-            for d in range(3):
-                back[r, at_, d] = np.stack([np.broadcast_to(s[d], len(at_)) for s in steps])[best, on]
-        return cost, back
-
     if through is None:
-        cost, back = run(2 * n, 0)  # two times round finds where a good way goes through
-        j = int(cost[-1].argmin())
-        if not np.isfinite(cost[-1, j]):
+        steps = _Steps(a, b, e, near, jumps, 0)
+        cost = steps.costs(2 * n)  # two times round finds where a good way goes through
+        c = int(cost.argmin())
+        if not np.isfinite(cost[c]):
             return None
-        r, on = 2 * n, []
-        while r > 0:
-            k, l, jumps = back[r, j].tolist()  # noqa: E741
-            if not jumps and n // 2 < r <= 3 * n // 2:
-                on.append((e[r % n, j], r % n, j))
-            r, j = r - k, (j - l) % m
+        on = [(e[r % n, j], r % n, j) for r, j, k, l, jumped in steps.back(c) if not jumped and n // 2 < r <= 3 * n // 2]
         if not on:
             return None
         _, *through = min(on)
     start, first = through
-    cost, back = run(n, start, first)
-    if not np.isfinite(cost[n, m]):
+    steps = _Steps(a, b, np.roll(e, (-start, -first), (0, 1)), np.roll(near, (-start, -first), (0, 1)), jumps, start, first)
+    cost = steps.costs(n)
+    if not np.isfinite(cost[m]):
         return None
-    r, c, out = n, m, []
-    while r > 0:
-        k, l, jumps = back[r, c].tolist()  # noqa: E741
-        out.append(Move((start + r) % n, (first + c) % m, jumps, k, l))
-        r, c = r - k, c - l
-    return float(cost[n, m]), out[::-1]
+    return float(cost[m]), [Move((start + r) % n, (first + c) % m, jumped, k, l) for r, c, k, l, jumped in steps.back(m)][::-1]
+
+
+#: The steps two walks may take together without a jump.
+_SMALL = np.array([(k, l) for k in range(1, 6) for l in range(1, 6) if min(k, l) == 1 or (k, l) in ((2, 3), (3, 2))])
+
+
+def _stretching(x, y):
+    return STRETCHED * (x - y) ** 2 / (x + y + 1e-6)
+
+
+class _Steps:
+    """What two walks together cost up to each step of the first (a row) and of the second (a column). The second goes round and round, or once from its place
+    `first` on; `e`, what each pair of places costs, and `near`, whether it may be, begin where the walks begin.
+
+    A row is made from those before it. A jump is looked at only where it could be less than what is found already, by the least that lies before it."""
+
+    def __init__(self, a: Walk, b: Walk, e: np.ndarray, near: np.ndarray, jumps: bool, start: int, first: int | None = None):
+        n, m = e.shape
+        self.a, self.b, self.start, self.first, self.round = a, b, start, first or 0, first is None
+        self.rows, self.wide = n, m if self.round else m + 1
+        self.beside = [np.arange(1, max(1, int(.4 / w.step)) + 1) for w in (a, b)]  # how far the one walks on while the other jumps
+        i, k = np.nonzero(np.isfinite(a.price) & jumps)
+        cuts = np.searchsorted(i, np.arange(n + 1))
+        self.ka = [k[x:y] for x, y in zip(cuts, cuts[1:])]
+        columns = (np.arange(self.wide) + self.first) % m
+        i, self.jl = np.nonzero(np.isfinite(b.price[columns]) & jumps)  # every jump of the second: to which column, over how many, and what it is like
+        j, self.jc, self.of = columns[i], i, np.searchsorted(i, np.arange(self.wide + 1))
+        self.jprice, self.jchord, self.jpart = b.price[j, self.jl], b.chord[j, self.jl], b.cut[j, self.jl] > 0
+        # with so many rows and columns before the first that no step reaches past them
+        self.over = max([5, *self.beside[0], *(int(k[-1]) for k in self.ka if len(k))])
+        self.left = max([5, *self.beside[1], self.jl.max(initial=0)])
+        self.e = e[np.ix_(np.arange(-self.over, n + 1) % n, np.arange(-self.left, self.wide) % m)]
+        self.near = near[np.ix_(np.arange(n + 1) % n, np.arange(self.wide) % m)]
+        k, l = _SMALL.T  # noqa: E741
+        x, y = k * a.step, l * b.step
+        self.x, self.y = (x + y) / 4, _stretching(x, y)
+
+    def costs(self, rows: int) -> np.ndarray:
+        """What it costs up to each column of the last row."""
+        a, b, over, left, wide = self.a, self.b, self.over, self.left, self.wide
+        W = left + wide
+        cost, least = np.full((over + rows + 1, W), np.inf), np.full((over + rows + 1, wide), np.inf)
+        self.cost = cost
+        cost[over, slice(None) if self.round else left] = 0
+        around = np.arange(-left, 0) % wide  # a short walk is gone round more than once by the longest step
+        here, flat, E = np.arange(wide), cost.reshape(-1), self.e.reshape(-1)
+        small = left + here - (_SMALL @ (W, 1))[:, None]
+        walk0, walk1 = self.beside
+        x0, y1 = walk0 * a.step, walk1 * b.step
+        beside = np.lib.stride_tricks.sliding_window_view(cost, len(walk1), 1)[:, left - len(walk1):][:, :wide]  # the columns before each
+        beside[over].min(1, out=least[over])
+        jto, js = self.jc, left + self.jc - self.jl  # to and from where the second jumps
+        for r in range(1, rows + 1):
+            row = (r - 1) % self.rows + 1  # of what a pair costs
+            on = self.near[row]
+            at_ = np.nonzero(on)[0]
+            if not len(at_):
+                continue
+            lo, hi, up, ue = int(at_[0]), int(at_[-1]) + 1, (over + r) * W, (over + row) * W
+            e = self.e[over + row, left:]
+            q = small[:, lo:hi]
+            v = (E.take(q + ue) + e[lo:hi]) * self.x[:, None] + self.y[:, None]
+            v += flat.take(q + up)
+            best = np.full(wide, np.inf)
+            v.min(0, out=best[lo:hi])
+            best[~on] = -np.inf  # nothing is less
+            i = (self.start + r) % a.n
+            k = self.ka[i]
+            if len(k):
+                p, c = a.price[i, k], a.chord[i, k]
+                s, t = np.nonzero(least[over + r - k] + p[:, None] < best)
+                if len(s):
+                    z = (left + t - k[s] * W)[:, None] - walk1
+                    d = c[s][:, None]
+                    v = flat.take(z + up) + p[s][:, None] + _stretching(d, y1) + (d + y1) / 4 * (e[t][:, None] + E.take(z + ue))
+                    np.minimum.at(best, t, v.min(1))
+            if self.of[hi] > self.of[lo]:
+                js_, jto_ = js[self.of[lo]:self.of[hi]], jto[self.of[lo]:self.of[hi]]
+                price, to = self.jprice[self.of[lo]:self.of[hi]], best[jto_]
+                s = np.nonzero(cost[over + r - len(walk0):over + r].min(0)[js_] + price < to)[0]
+                if len(s):
+                    z, t = js_[s][:, None] - walk0 * W, jto_[s]
+                    d = self.jchord[self.of[lo]:self.of[hi]][s][:, None]
+                    v = flat.take(z + up) + price[s][:, None] + _stretching(d, x0) + (d + x0) / 4 * (e[t][:, None] + E.take(z + ue))
+                    np.minimum.at(best, t, v.min(1))
+                if len(k):
+                    part, before = a.cut[i, k] > 0, cost[over + r - k] + p[:, None]
+                    both = np.stack([before[~part].min(0, initial=np.inf), before[part].min(0, initial=np.inf)])  # a lock for a lock, and a gap for a gap
+                    is_ = self.jpart[self.of[lo]:self.of[hi]]
+                    s = np.nonzero(both[is_ * 1, js_] + price < best[jto_])[0]
+                    if len(s):
+                        z, t = js_[s][:, None] - k * W, jto_[s]
+                        d = self.jchord[self.of[lo]:self.of[hi]][s][:, None]
+                        v = flat.take(z + up) + p + price[s][:, None] + _stretching(c, d) + (c + d) / 4 * (e[t][:, None] + E.take(z + ue))
+                        np.minimum.at(best, t, np.where(is_[s][:, None] == part, v, np.inf).min(1))
+            best[~on] = np.inf
+            cost[over + r, left:] = best
+            if self.round:
+                cost[over + r, :left] = best[around]
+            beside[over + r].min(1, out=least[over + r])
+        return cost[-1, left:]
+
+    def back(self, c: int):
+        """The steps that led to this column of the last row, the last one first: row, column, over how many of each, and which of them jumped."""
+        a, b, over, left = self.a, self.b, self.over, self.left
+        r = len(self.cost) - 1 - over
+        while r > 0:
+            row, i = (r - 1) % self.rows + 1, (self.start + r) % a.n
+            k, l = _SMALL.T  # noqa: E741
+            v = (self.cost[over + r - k, left + c - l] + self.y + self.x * (self.e[over + row, left + c] + self.e[over + row - k, left + c - l]))
+            x = int(v.argmin())
+            if v[x] <= self.cost[over + r, left + c] + 1e-9:  # no jump was less, as nearly everywhere
+                k, l = _SMALL[x].tolist()  # noqa: E741
+                yield r, c, k, l, 0
+                r, c = r - k, (c - l) % self.wide if self.round else c - l
+                continue
+            ka, on = self.ka[i], slice(self.of[c], self.of[c + 1])
+            lb, gaps = self.jl[on], a.cut[i, ka][:, None] > 0
+            pa, ca, pb, cb = a.price[i, ka][:, None], a.chord[i, ka][:, None], self.jprice[on], self.jchord[on]
+            found = []
+            for k, l, x, y, price, jumped in ((ka[:, None], self.beside[1], ca, self.beside[1] * b.step, pa, 1),
+                                              (ka[:, None], lb, ca, cb, pa + np.where(gaps == self.jpart[on], pb, np.inf), 3),
+                                              (self.beside[0][:, None], lb, self.beside[0][:, None] * a.step, cb, pb, 2)):  # noqa: E741
+                v = (self.cost[over + r - k, left + c - l] + price + _stretching(x, y)
+                     + (x + y) / 4 * (self.e[over + row, left + c] + self.e[over + row - k, left + c - l]))
+                if v.size:
+                    x = int(v.argmin())
+                    found.append((float(v.flat[x]), int(np.broadcast_to(k, v.shape).flat[x]), int(np.broadcast_to(l, v.shape).flat[x]), jumped))
+            _, k, l, jumped = min(found, key=lambda f: f[0])  # noqa: E741
+            yield r, c, k, l, jumped
+            r, c = r - k, (c - l) % self.wide if self.round else c - l
 
 
 def along(p: np.ndarray, q: np.ndarray, band: int, turned: float = 60.0, keep: float = .15) -> np.ndarray:
@@ -309,17 +414,28 @@ def along(p: np.ndarray, q: np.ndarray, band: int, turned: float = 60.0, keep: f
         y = np.vstack([np.repeat(x[:1], 3, 0), x, np.repeat(x[-1:], 3, 0)])
         return _unit(y[6:] - y[:-6])
 
-    j = np.arange(n)[:, None] + np.arange(-band, band + 1)
-    there, j = (j >= 0) & (j < n), np.clip(j, 0, n - 1)
-    e = np.where(there, ((p[:, None] - q[j]) ** 2).sum(2) + turned * (1 - (directions(p)[:, None] * directions(q)[j]).sum(2)), np.inf)
-    old, back = np.full(wide + 2, np.inf), np.zeros((n, wide), np.int8)  # with one more at each end
-    old[1 + band] = e[0, band]
-    for i in range(1, n):  # from one row to the next the same column is one place on
-        three = np.stack([old[1:-1], old[2:] + keep, old[:-2] + keep])
-        back[i] = best = three.argmin(0)
-        old[1:-1] = three[best, np.arange(wide)] + e[i]
+    # what a pair costs, |p - q|^2 + turned (1 - t . u): for each place of the first those of the second within the band, a few rows at a time
+    one = np.column_stack([-2 * p, -turned * directions(p), (p ** 2).sum(1) + turned])
+    two = np.zeros((n + 2 * band, 6))
+    two[:, 5] = np.inf
+    two[band:band + n] = np.column_stack([q, directions(q), np.ones(n), (q ** 2).sum(1)])
+    e = np.empty((n, wide))
+    for i in range(0, n, 128):
+        x, y = one[i:i + 128], two[i:i + 128 + 2 * band]
+        whole = x @ y[:, :5].T + y[:, 5]
+        e[i:i + 128] = np.lib.stride_tricks.as_strided(whole, (len(x), wide), (whole.strides[0] + whole.strides[1], whole.strides[1]))
+    cost = np.full((n, wide + 2), np.inf)  # with one more at each end
+    cost[0, 1 + band] = e[0, band]
+    for old, new, more in zip(cost, cost[1:, 1:-1], e[1:], strict=False):  # from one row to the next the same column is one place on
+        np.minimum(old[2:], old[:-2], out=new)
+        new += keep
+        np.minimum(new, old[1:-1], out=new)
+        new += more
     x, out = band, np.empty(n, int)
     for i in range(n - 1, -1, -1):
         out[i] = min(max(i + x - band, 0), n - 1)
-        x = min(max(x + (0, 1, -1)[back[i, x]], 0), wide - 1)
+        if i:
+            low, here, high = cost[i - 1, x:x + 3].tolist()
+            x += 0 if here <= min(low, high) + keep else 1 if high <= low else -1
+            x = min(max(x, 0), wide - 1)
     return out
