@@ -410,6 +410,60 @@ TEST(LitGpu, ALampLightsOnlyWhatItIsFor) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// The picture is linear in what the second lamp, the sky and the fill give each of a surface's two parts: with both factors at
+// once it is what each part has alone, added up.
+TEST(LitGpu, APartOfALightIsTakenByItsOwnFactor) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Reader read(*dev);
+  for (const auto& [name, scene, ask] : kCases) {
+    if (scene.air || scene.steps > 1) continue;
+    for (const bool round : {false, true}) {
+      SCOPED_TRACE(std::string(name) + (round ? ", from all round" : ", a lamp"));
+      const auto desc = describe(meshes, scene, ask.width, ask.height);
+      const auto with = [&](float matte, float mirrored) {
+        auto d = std::make_shared<scene::FrameDescription>(*desc);
+        auto s = std::make_shared<scene::Scene3>(*desc->scene3);
+        if (round) {
+          scene::SkyValue sky{{.3f, .5f, 1}, {.6f, .6f, .7f}, {.2f, .15f, .1f}};
+          sky.mirrored = {sky.overhead, sky.horizon, sky.ground}, sky.apart = 1;
+          for (auto* part : {&sky.overhead, &sky.horizon, &sky.ground}) for (float& v : *part) v *= matte;
+          for (auto& part : sky.mirrored) for (float& v : part) v *= mirrored;
+          s->sky.values = {sky};
+          s->fill.values = {{{.2f * matte, .1f * matte, .1f * matte}, {0, 0, -.3f}, {.2f * mirrored, .1f * mirrored, .1f * mirrored}, 1}};
+        } else {
+          for (scene::LampValue& v : s->lamps[1].value.values) v.specular = mirrored, v.diffuse = matte;
+        }
+        s->hash = scene::scene3_hash(*s);
+        d->scene3 = s;
+        return std::shared_ptr<const scene::FrameDescription>(d);
+      };
+      std::vector<Pixel> dark, matte, glints, both;
+      ASSERT_NO_FATAL_FAILURE(read(with(0, 0), meshes, ask, dark));
+      ASSERT_NO_FATAL_FAILURE(read(with(1, 0), meshes, ask, matte));
+      ASSERT_NO_FATAL_FAILURE(read(with(0, 1), meshes, ask, glints));
+      ASSERT_NO_FATAL_FAILURE(read(with(.3f, 1.7f), meshes, ask, both));
+      U wrong = 0, shown[2]{};
+      for (std::size_t i = 0; i < both.size(); ++i)
+        for (U j = 0; j < 4; ++j)
+          for (U c = 0; c < 7; ++c) {
+            const double none = dark[i].samples[j][c], a = matte[i].samples[j][c] - none, b = glints[i].samples[j][c] - none, got = both[i].samples[j][c];
+            shown[0] += a > .02, shown[1] += b > .02;
+            const double want = none + .3 * a + 1.7 * b;
+            if (std::abs(got - want) > 4e-3 * (std::abs(none) + std::abs(a) + 2 * std::abs(b)) + 1e-5 && ++wrong <= 6)
+              ADD_FAILURE() << "pixel " << i % (ask.width + 2 * ask.margin) << "," << i / (ask.width + 2 * ask.margin) << " sample " << j << " part " << c << ": " << got << " for " << want
+                            << " (" << none << " + .3 of " << a << " + 1.7 of " << b << ")";
+          }
+      std::printf("[lit] %s, %s: %u parts of samples with matte light and %u with glints, %u wrong\n", name, round ? "from all round" : "a lamp", shown[0], shown[1], wrong);
+      EXPECT_EQ(wrong, 0u);
+      EXPECT_GT(shown[0], 100u);
+      EXPECT_GT(shown[1], 20u);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 TEST(LitGpu, EachLampIsTakenByItsShareAtEachSurface) {
   PLD_GPU_OPEN(dev, tk::options());
   const Meshes meshes;

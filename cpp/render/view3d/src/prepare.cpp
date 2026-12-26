@@ -375,7 +375,8 @@ abi::Look& look_at(PreparedView& p, const scene::Scene3::Placed& run, size_t r, 
 void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& view, std::span<const uint32_t> slots, const Pictured& pictured,
                    uint32_t width, uint32_t height, bool darkened) {
   // By a sky that differs by side a surface is shaded as by one that is darkened, of which all arrives.
-  const bool around = darkened || std::ranges::any_of(s.sky.values, [](const ir::SkyValue& v) { return v.overhead != v.ground || v.horizon != v.ground; });
+  const bool apart = lit_apart(s);
+  const bool around = darkened || apart || std::ranges::any_of(s.sky.values, [](const ir::SkyValue& v) { return v.overhead != v.ground || v.horizon != v.ground; });
   const double exposure = 1.0 / (1.2 * std::exp2(double(view.exposure_ev100)));
   const double aspect = double(width) / height;
   p.steps.reserve(p.steps3d);
@@ -389,6 +390,13 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       a.ground[c] = float(double(sky.ground[c]) * exposure), a.fill[c] = float(double(fill.color[c]) * exposure), a.lean[c] = fill.lean[c];
     }
     p.around.push_back(a);
+    if (!apart) continue;
+    for (size_t c = 0; c < 3; ++c) {
+      if (sky.apart != 0)
+        for (auto [to, k] : {std::pair{a.overhead, 0}, {a.horizon, 1}, {a.ground, 2}}) to[c] = float(double(sky.mirrored[size_t(k)][c]) * exposure);
+      if (fill.apart != 0) a.fill[c] = float(double(fill.mirrored[c]) * exposure);
+    }
+    p.glints.push_back(a);
   }
   const uint32_t cards = uint32_t(s.cards.size());
   p.record_count = p.planes() + cards + uint32_t(p.glyphs.size());
@@ -543,14 +551,15 @@ void add_mean_light(PreparedView& p) {
         break;
       }
   p.steps.push_back(mean);
-  if (!p.around.empty()) {
+  for (std::vector<AroundLight>* of : {&p.around, &p.glints}) {
+    if (of->empty()) continue;
     using Words = std::array<float, sizeof(AroundLight) / 4>;
     std::array<double, sizeof(AroundLight) / 4> sum{};
-    for (const AroundLight& a : p.around)
+    for (const AroundLight& a : *of)
       for (size_t k = 0; k < sum.size(); ++k) sum[k] += std::bit_cast<Words>(a)[k];
     Words all;
     for (size_t k = 0; k < sum.size(); ++k) all[k] = float(sum[k] / p.steps3d);
-    p.around.push_back(std::bit_cast<AroundLight>(all));
+    of->push_back(std::bit_cast<AroundLight>(all));
   }
   p.records.resize(p.records.size() + p.record_count);
   std::copy_n(p.records.begin(), p.record_count, p.records.end() - p.record_count);
@@ -710,6 +719,11 @@ void widen(float (&clip)[16], uint32_t width, uint32_t height, const std::array<
   }
 }
 
+bool lit_apart(const scene::Scene3& s) {
+  const auto apart = [](const auto& v) { return v.apart != 0; };
+  return std::ranges::any_of(s.sky.values, apart) || std::ranges::any_of(s.fill.values, apart);
+}
+
 abi::Place place_of(const scene::Pose& pose) {
   abi::Place p{};
   for (int c = 0; c < 3; ++c)
@@ -722,7 +736,8 @@ static uint32_t flags_of(const scene::Draw3& d) {
   uint32_t flags = (d.translucent ? kFlagTranslucent | (d.glass ? kFlagGlass : 0u) : 0u) |
                    (d.domain == schema::RadiometricDomain::DisplayReferred ? kFlagDisplay : 0u) | (d.double_sided ? kFlagDoubleSided : 0u);
   if (scene::shows_sky(d)) flags |= kFlagGlass;  // with kFlagDisplay: light of its own, tier1_scene.slang's kOwnLight
-  for (const scene::SurfaceMap& m : d.maps) flags |= 1u << kImageKindsFrom << uint32_t(m.kind);
+  for (const scene::SurfaceMap& m : d.maps)
+    if (m.kind <= schema::SurfaceMapKind::Cut) flags |= 1u << kImageKindsFrom << uint32_t(m.kind);
   return says_more(d) ? flags | kFlagMore : flags;
 }
 // Beside a chunk's run.
@@ -740,7 +755,7 @@ abi::Look look_of(const scene::Draw3& d) {
   std::copy_n(mat.emission.data(), 3, l.emission);
   if (!emission_turns_at_pixel(flags_of(d))) ir::turn_to_light(l.emission);  // none of what is shown as it is
   l.emission[3] = mat.roughness;
-  l.params[0] = mat.metalness;
+  l.params[0] = mat.metalness, l.params[3] = mat.specular - 1;
   l.meta[0] = flags_of(d) | (d.shader ? kWearsShader : 0u);
   return l;
 }

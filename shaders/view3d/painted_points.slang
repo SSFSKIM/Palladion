@@ -21,7 +21,7 @@ float3 matteLight(Lamp lamp, float3 at, float3 normal, PixelOn pixel) {
 
 Scattering seenFrom(Look d, float3 at, float3 normal, Footprint turns) {
     const float3 toEye = SHADED->step[0].camPos.w > 0.5 ? normalize(SHADED->step[0].camPos.xyz - at) : SHADED->step[0].camBack.xyz;
-    Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, 0.0, at, normal, toEye);
+    Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, 0.0, at, normal, toEye, specularOf(d));
     s.width = widthInPixel(s.width, turns);
     return s;
 }

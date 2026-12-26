@@ -9,7 +9,7 @@ struct Case {
     float3 normal;
     float roughness;
     float3 eye;
-    uint pad;
+    float more;  // what its Specular is over 1
     float3 base;
     uint pad1;
     Lamp lamp;
@@ -41,7 +41,7 @@ void csLamps(uint3 t : SV_DispatchThreadID) {
     // As a view's shading does: the normal it interpolated and the way to the camera, normalized.
     const float3 n = normalize(c.normal);
     const float3 v = normalize(c.eye - c.position);
-    const Scattering s = metalRough(c.base, c.metal, c.roughness, emitted, c.position, n, v);
+    const Scattering s = metalRough(c.base, c.metal, c.roughness, emitted, c.position, n, v, 1.0 + c.more);
     const Lobe lobe = lobeOf(s, table);
     const LampLight light = lampLight<kLampAll>(s, lobe, c.lamp);
     r.diffuse = float4(light.diffusePart(), 0.0);
@@ -83,7 +83,7 @@ static const float3 kAround = float3(0.3, 0.4, 0.55);
 void csTotal(uint3 t : SV_DispatchThreadID) {
     if (t.x >= gCases.count) return;
     const Case c = gCases.cases[t.x];
-    const Scattering s = metalRough(c.base, c.metal, c.roughness, kEmitted, c.position, normalize(c.normal), normalize(c.eye - c.position));
+    const Scattering s = metalRough(c.base, c.metal, c.roughness, kEmitted, c.position, normalize(c.normal), normalize(c.eye - c.position), 1.0 + c.more);
     const Lobe lobe = lobeOf(s);
     float3 sum = s.emitted;
     sum += evenLight(s, lobe, kAround).total();

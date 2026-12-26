@@ -24,7 +24,7 @@ class Mesh(SurfaceHandle):
     from the front). `normals` is "flat", a facet a triangle, unless given: "smooth", which shades an
     edge as round up to a `crease` of 30 degrees or the one stated, in radians (`crease=45*P.DEGREES`),
     or one normal a vertex, as an imported model has them.
-    `uvs` (n x 2, v upwards) says where on an image each vertex lies: `color`, `roughness` and `metalness` may each be an
+    `uvs` (n x 2, v upwards) says where on an image each vertex lies: `color`, `roughness`, `metalness` and `specular` may each be an
     `ImagePaint`, and `normal` and `occlusion` are.
     `opacity` below 1 lets light through; a closed mesh then shows its far side with `double_sided=True`.
     `color_by="height"` (or "x", "y") with `palette` and `color_range` colours it by value, as `ParametricSurface`, and
@@ -34,7 +34,7 @@ class Mesh(SurfaceHandle):
     `material` is a `ShaderMaterial`, which gives all of its look."""
 
     def __init__(self, vertices, faces, *, normals=None, crease: float | None = None, color=None, color_by=None, palette=None,
-                 color_range=None, vertex_colors=None, uvs=None, opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, double_sided: bool = False,
+                 color_range=None, vertex_colors=None, uvs=None, opacity=None, metalness=0.0, roughness=0.5, specular=1.0, normal=None, occlusion=None, double_sided: bool = False,
                  casts_shadows: bool = True, material=None, key: str | None = None):
         if material is not None and vertex_colors is not None:
             refuse_beside(type(self).__name__, "vertex_colors", material)
@@ -42,7 +42,7 @@ class Mesh(SurfaceHandle):
         node = Surface(values=own, colors=None if vertex_colors is None else _linear(vertex_colors), positions=vertices, indices=faces, normals=normals, crease=crease, double_sided=double_sided,
                        casts_shadows=casts_shadows, key=key, type_name="Mesh", uvs=uvs)
         surface_look(node, type(self).__name__, material=material, color=color, default=BLUE if vertex_colors is None else WHITE, color_by=color_by, palette=palette,
-                     color_range=color_range, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion)
+                     color_range=color_range, metalness=metalness, roughness=roughness, specular=specular, normal=normal, occlusion=occlusion)
         if opacity is not None:
             node.opacity = opacity
         super().__init__(node)

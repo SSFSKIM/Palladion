@@ -60,6 +60,20 @@ def test_it_dims_turns_and_takes_a_colour_over_time():
     assert tracks == {fb.PropertyId.Illuminance, fb.PropertyId.Angle, fb.PropertyId.LightColor}
 
 
+def test_a_sky_may_be_seen_and_mirrored_and_light_nothing_and_its_suns_with_it():
+    plain, kept = P.Scene(sky="#9db8d8"), P.Scene(sky="#9db8d8")
+    kept.sky.diffuse = 0
+    assert kept.sky.diffuse == 0 and (kept.sky.specular, plain.sky.diffuse) == (1, 1)
+    words = {"diffuse", "specular"}
+    assert not words & plain.sky.node.stated_properties().keys() and words & kept.sky.node.stated_properties().keys() == {"diffuse"}
+    scene = P.Scene(sky=P.SkyPicture(harbour(), specular=.5))
+    scene.add(P.Box())
+    assert scene.sky.specular == .5
+    scene.play(scene.sky.animate.set(diffuse=0), run_time=1)
+    tracks = [t.Property() for t in _tracks(scene)]
+    assert tracks == [fb.PropertyId.LightDiffuse]
+
+
 def _tracks(scene):
     c = package(scene).Composition()
     return [c.Tracks(i) for i in range(c.TracksLength())]
