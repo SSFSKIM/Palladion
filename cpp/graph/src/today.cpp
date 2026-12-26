@@ -210,7 +210,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       for (Input& i : made(*c)) textures.push_back(std::move(i));
     std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}};
     if (painted) {
-      of.push_back(shares), of.push_back(around), of.resize(8);
+      of.push_back(shares), of.push_back(around), of.resize(9);
       if (wide) what.push_back(Value::u32(light));
     }
     of.push_back(std::move(textures));
