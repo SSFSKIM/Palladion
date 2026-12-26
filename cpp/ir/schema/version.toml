@@ -94,6 +94,7 @@
 #     Seen read, Composition.camera and laid_for (Eye).
 #     Drawings on planes (LayerPlane, OnLayer, WorldLayer.plane, on, on_as; PlaneTurn), and the lens of a frame's camera
 #     (CameraStep.shift, aperture, focus).
-# 77 (the number is given at the merge): a surface whose points go on from where its source puts them: Surface.bend.
-version = 77
-fingerprint = "2f73a25baad838c52adb5868f4378d0481ded55e085569d11f61ece0591d8d75"
+# 77: clouds: DensityKind.Cloud, CloudOf (balls of mist by the rows of a Table), Density.detail, low and high of one, and Age.
+# 78 (the number is given at the merge): a surface whose points go on from where its source puts them: Surface.bend.
+version = 78
+fingerprint = "5e94793d64dceedbb97c05968127625f88fe39b25747295f6db2d0bb8d04b960"

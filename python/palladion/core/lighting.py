@@ -165,7 +165,7 @@ def _places(order: list[tuple[N.Node, int]]) -> list[np.ndarray | None]:
     start, places = _Start(), []
     for n, parent in order:
         try:
-            place = start.placed(n) if parent < 0 else places[parent] @ start.placed(n)
+            place = start.placed(n) if parent < 0 else _in(places[parent], start.placed(n))
         except (_Unknown, RecursionError, TypeError):
             place = None
         places.append(place)
@@ -280,7 +280,7 @@ def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
         above = inherited[parent] if parent >= 0 else (0, 0)
         inherited.append((n.embedding or above[0], n.domain or above[1]))
         try:
-            place = start.placed(n) if parent < 0 else places[parent] @ start.placed(n)
+            place = start.placed(n) if parent < 0 else _in(places[parent], start.placed(n))
         except (_Unknown, RecursionError, TypeError, ValueError):
             place = None
         places.append(place)
