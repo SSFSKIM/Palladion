@@ -157,6 +157,7 @@ float3 shown(float3 v) {
     return select(v < .0031308, 12.92 * v, 1.055 * pow(max(v, 1e-6), 1.0 / 2.4) - .055);
 }
 // Radiance with alpha 1, or display-linear light with alpha 0; an alpha of -1: this surface asks for itself.
+static uint why;  // which rule had it ask, for what is told
 float4 answerOf(Lit* lit, Surface f, int2 p, uint word) {
     Look d;
     bool leans, alone;
@@ -167,6 +168,7 @@ float4 answerOf(Lit* lit, Surface f, int2 p, uint word) {
 #endif
     if (!f.lit) return float4(roundHalf3(d.base.rgb), ownLight(chunkOf(SHADED, f.triangle).looks) ? 1.0 : 0.0);
     const float4 asks = float4(0, 0, 0, -1);
+    why = 0u;
     if ((word & 0xfffu) == 0u || (word >> 16 & 1u) != 0u) return asks;
     const int2 corner = (p - 1) >> 1;
     float3 low = 1e9, high = 0.0, sum = 0.0, normal = 0.0;
@@ -182,6 +184,7 @@ float4 answerOf(Lit* lit, Surface f, int2 p, uint word) {
             const uint at = g.coarseMore.Load(int3(q, 0)) + which - 2u;
             v = at < g.lightRoom ? g.lightRest[at] : 0u;
         }
+        why = 1u;
         if (v.w == 2u) return asks;
         if (v.w == 0u) continue;
         const float w = ((k & 1u) != (uint(p.x) & 1u) ? 3.0 : 1.0) * ((k >> 1) != (uint(p.y) & 1u) ? 3.0 : 1.0);
@@ -189,19 +192,24 @@ float4 answerOf(Lit* lit, Surface f, int2 p, uint word) {
         low = min(low, one), high = max(high, one), sum += one * w;
         normal += fromOctahedral(v.z, 11) * w, rough += float(v.z >> 22) * w, weight += w;
     }
+    why = 2u;
     if (weight < 9.0) return asks;  // the nearest is not of it, so it ends between them
     const float3 apart = shown(high + s.emitted) - shown(low + s.emitted);
+    why = 3u;
     if (max(apart.x, max(apart.y, apart.z)) > g.limit / 255.0) return asks;
     const float own = sqrt(s.width);
+    why = 4u;
     if (abs(rough / weight / 1023.0 - own) > .02 + .1 * own) return asks;
     // A highlight on a round thing may be narrower than a place, and those about it agree that there is none: where their normals
     // turn by a good part of the lobe's own width, no four of them say where it lies.
     normal /= weight;
     const float turns = max(1.0 - dot(normal, normal), 0.0), lobe = max(.3 * s.width, .003);
+    why = 5u;
     if (turns > lobe * lobe) return asks;
     if (leans) {
         const float3 off = normal - s.normal;
         const float most = .015 + .06 * s.width;
+        why = 6u;
         if (dot(off, off) > most * most) return asks;
     }
     return float4(roundHalf3(s.emitted + sum / weight), 1.0);
@@ -209,7 +217,7 @@ float4 answerOf(Lit* lit, Surface f, int2 p, uint word) {
 // What csAnswer says of a frame, by tiles of 8 x 8, after how many records it wanted: surfaces that ask for themselves, all lit
 // surfaces, and those whose places are known not to do before any light is asked; then of the tiles where these are more than
 // half, and of those where the ones that ask are, how many there are, their surfaces, and which of those ask.
-groupshared Atomic<uint> gAsk, gAll, gKnown;
+groupshared Atomic<uint> gAsk, gAll, gKnown, gWhy[7];
 bool knownToAsk(uint word) {
     if ((word >> 16 & 1u) != 0u) return true;
     return (word & 0xfffu) == 0u;
@@ -222,6 +230,7 @@ bool nearestIsOther(uint word, int2 p) {
 [numthreads(8, 8, 1)]
 void csAnswer(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     if (lane == 0u) gAsk.store(0u), gAll.store(0u), gKnown.store(0u);
+    if (lane < 7u) gWhy[lane].store(0u);
     GroupMemoryBarrierWithGroupSync();
     if (all(id.xy < uint2(g.size & 0xffffu, g.size >> 16))) {
         const int2 p = int2(id.xy);
@@ -233,7 +242,7 @@ void csAnswer(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
             const Surface f = surfaceAt(lit->surfaces, p, k);
             const uint w = k == 0u ? word : g.joinsRest[f.index];
             const float4 a = answerOf(lit, f, p, w);
-            if (a.w < 0.0) ++ask;
+            if (a.w < 0.0) ++ask, gWhy[why].add(1u);
             if (f.lit) ++all, known += knownToAsk(w) || nearestIsOther(w, p) ? 1u : 0u;
             if (k == 0u) first = a;
             else if (f.index < g.room) g.answersRest[f.index] = uint2(packHalf2(a.x, a.y), packHalf2(a.z, a.w));
@@ -246,6 +255,7 @@ void csAnswer(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     }
     GroupMemoryBarrierWithGroupSync();
     if (lane != 0u) return;
+    [ForceUnroll] for (uint r = 0; r < 7; ++r) if (gWhy[r].load() != 0u) InterlockedAdd(g.told[10u + r], gWhy[r].load());
     const uint ask = gAsk.load(), all = gAll.load(), known = gKnown.load();
     if (all == 0u) return;
     InterlockedAdd(g.told[1], ask), InterlockedAdd(g.told[2], all), InterlockedAdd(g.told[3], known);
