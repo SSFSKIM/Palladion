@@ -339,7 +339,7 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
     return s;
   }
   // Further records: along the edges of what goes past, at a guess at first. A place in Work is told in words.
-  const Bytes further = changes_in(node) ? std::max<Bytes>(std::min(8 * pixels, c.learned[places_of(node) ? 4 : 3].value_or(std::max<Bytes>(pixels / 16, 4096))), 1) : 0;
+  const Bytes further = changes_in(node) ? std::max<Bytes>(std::min(8 * pixels, c.learned[places_of(node) ? 4 : 3].value_or(std::max<Bytes>(pixels / 16, 256))), 1) : 0;
   if (blocks * kBlockWords + further * kFurtherStride > UINT32_MAX) {
     s.error = "what arrives at a view's painted surfaces within the shutter exceeds guarded pool addressing";
     return s;

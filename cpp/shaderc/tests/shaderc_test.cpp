@@ -1159,6 +1159,12 @@ TEST(ShadercMatter, WhatItCannotBeIsToldAtTheLine) {
   EXPECT_NE(said(matter(made_of("        float s = p.x;\n        while (s > 0.0) s = s * 0.99;\n        return Matter(s);"))->compiled->messages).find("look.slang:6"), std::string::npos);
 }
 
+TEST(ShadercSpace, AMarchGoesAlongARayWithoutAnEnd) {  // of a thing without a size, before the sky
+  const std::string fog = "        March m = march(ray, 64);\n        for (int i = 0; i < 64 && m.goes; ++i) {\n            const float n = noise(seed, m.place, m.width, 5);\n"
+                          "            m.add(0.2 * n, p.x * exp(-max(m.place.z, 0.0)) * saturate(3.0 * (n - 0.3)));\n        }\n        return m.along;";
+  EXPECT_EQ(space_says(in_space(fog), {bits(1)}, false), "");
+}
+
 // ---- Tables of the two that are kernels of their own ----
 
 /// What a table of 240 rows and a texture of numbers give the trial: rows of 0.5, and texels that count up from 0.
