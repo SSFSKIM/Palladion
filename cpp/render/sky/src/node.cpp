@@ -87,6 +87,7 @@ constexpr U kKnots = 8 * view3d::kKnotsApart, kCells = 8 * kCellSide;  // `over`
 // Past so much from a knot to the next of what there is of a light, the pixels between look for themselves: what is left out is
 // then a code at most in classroom and diorama, but for one pixel in 500.
 constexpr float kFine = .04f;
+constexpr float kTileRays = 4096;  // of a tile of a key view, by those of its surfaces that ask for themselves
 Over over_of(const Step& s) { return s.over >= kList ? Over::List : s.over == 64 ? Over::Whole : Over::Rows; }
 
 enum class Form : U { Key, Moving, Frame };  // of a node: a key view, what moves in a view, a frame's view
@@ -500,6 +501,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
   f.camera = camera(step), f.by = 1;
   if (form == Form::Key) {
     f.mask = (1u << kMoments) - 1, f.reach = std::abs(n.params[kReach].f[0]), f.flags = n.params[kReach].f[0] < 0 ? kNoSky : 0;
+    f.fine = std::getenv("PLD_TILE_RAYS") ? std::stof(std::getenv("PLD_TILE_RAYS")) : kTileRays;
   } else {
     const bool alone = n.params[kAlone].u != 0, open = form == Form::Frame && n.inputs[Keys].empty() && !alone && !d.around->keys.empty();
     put_values(d, step, n.params[kWhole].u != 0, open, form == Form::Moving || !n.inputs[Now].empty(), f);
