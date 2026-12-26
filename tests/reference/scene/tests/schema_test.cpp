@@ -30,27 +30,29 @@ Names values(const std::string& name) {
 TEST(ExactSceneSchema, EveryFieldIsKnown) {
   // Drawn or refused in package.cpp, but for those said to be no picture's.
   const std::map<const char*, Names> known = {
-      {"Composition", {"nodes", "background", "background_of", "look", "generated", "effects", "finish",
+      {"Composition", {"nodes", "background", "background_of", "look", "generated", "effects", "finish", "camera",
                        // read by the evaluator, or of 2D, sound and time
                        "expr", "tracks", "timing", "cues", "frame_size", "narrations", "reads", "layout_poses", "view_group", "sounds", "claims",
-                       "column_reads", "names"}},
+                       "column_reads", "names",
+                       "laid_for"}},  // the engine's own, of a view, which a surface that wears one is refused for
       {"Node", {"parent", "key", "type_name", "kind", "properties", "blend", "part", "isolate", "label",
                 "id", "embedding", "domain", "shown_frame", "own_time", "at_opening",  // as evaluated
                 "provenance", "layout_item", "avoid", "mask_kind",
                 "order_by", "world", "cut_by"}},
       {"Surface", {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader", "lights_others", "strand", "scale_tilt",
-                   "body", "body_with",  // of what a Cutter leaves, which is refused,
+                   "body", "body_with",  // of what a Cutter leaves, which is refused
                    "closed", "closed_box"}},
-      {"ColorBy", {"value", "formula", "palette", "interpolation", "automatic", "low", "high", "scale",
-                   "of"}},  // of a SampledMesh, which is refused
+      {"ColorBy", {"value", "formula", "palette", "interpolation", "automatic", "low", "high",
+                   "scale",  // refused
+                   "of"}},   // of a SampledMesh, which is refused
       {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples"}},
       {"MeshResource", {"data"}},
       {"MeshData", {"positions", "normals", "indices", "values", "colors",
                     "uvs", "uvs2", "tangents"}},  // of Surface.maps
-      {"Camera", {"projection", "frame_distance"}},
-      {"Light", {"kind", "angular_size", "width", "height", "two_sided", "casts_shadows", "automatic", "mean_color", "area", "middle", "reach",
-                 "picture", "unseen", "caps",     // of the first the rest
-                 "stands_in", "lights", "casts"}},  // of a Ball the first
+      {"Camera", {"projection", "frame_distance", "upright"}},
+      {"Light", {"kind", "angular_size", "width", "height", "two_sided", "casts_shadows", "automatic", "mean_color", "area", "middle", "reach", "stands_in",
+                 "lights", "casts", "picture", "unseen", "caps"}},  // of the picture the rest
+      {"Lines", {"table", "place", "line", "dots", "closed", "width_in", "cap", "covers", "casts_shadows", "most_smear", "width", "color", "light", "shown", "start", "end", "along"}},
       {"Things", {"only", "but"}},
       {"SkyCap", {"direction", "half_angle", "level"}},
   };
@@ -59,8 +61,10 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
 
 TEST(ExactSceneSchema, EveryValueIsKnown) {
   const std::map<std::string, Names> known = {
+      {"LineWidth", {"Frame", "Space"}},
+      {"LineCap", {"Butt", "Round", "Square"}},
       {"LightKind", {"Directional", "Environment", "Rectangle", "Sky", "Fill", "Ball"}},
-      {"SurfaceSource", {"NONE", "ParametricSurface", "MeshResource", "SampledMesh"}},
+      {"SurfaceSource", {"NONE", "ParametricSurface", "MeshResource", "SampledMesh", "SkinnedMesh"}},
       {"SurfaceMapKind", {"Color", "MetalRoughness", "Normal", "Occlusion", "Emission", "Cut", "Specular", "Coat", "CoatNormal", "Anisotropy", "Sheen"}},
       {"SurfaceValue", {"X", "Y", "Z", "Formula", "Vertex"}},
       {"Interpolation", {"Encoded", "Linear", "OkLab"}},
@@ -72,22 +76,21 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
       {"NodeKind",
        {"NONE", "Group", "FlexContainer", "GridContainer", "Tracker", "Camera", "Light", "Surface", "Path2D", "Text", "Equation", "Glyph",
         "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture", "ImagePaint", "Shader", "ShaderValue",
-        "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "Cutter", "SampledField", "Density", "FrameFinish", "ColorScale", "Lines",
+        "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "Cutter", "SampledField", "Density", "FrameFinish", "Lines",
         "Footage",  // its picture, which no package holds, is refused where a surface wears it
-        "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode"}},  // refused
+        "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode", "Rig"}},  // refused
       {"PropertyId",
-       {"Translation", "Rotation", "Angle", "Scale", "Opacity", "Visible", "BaseColor", "Metalness", "Roughness", "Emission", "CutColor", "LightColor", "Strength",
-        "Illuminance", "VerticalFov", "OrthoHeight", "NearClip", "FarClip", "ExposureEv100", "ColorByShare", "Power", "HorizonColor",
+       {"Translation", "Rotation", "Angle", "Scale", "Opacity", "Visible", "BaseColor", "Metalness", "Roughness", "Emission", "LightColor", "Strength",
+        "Illuminance", "VerticalFov", "OrthoHeight", "NearClip", "FarClip", "ExposureEv100", "ColorByShare", "Power", "LampRadius", "ConeAngle", "ConeSoftness", "HorizonColor",
+        "MotionBlur", "LightSpecular", "LightDiffuse", "Specular", "Coat", "CoatRoughness", "Anisotropy", "AnisotropyTurn", "Sheen", "SheenRoughness",
         "GroundColor", "LayerOpacity", "Skew", "FocusDistance", "Aperture", "LensShift",
-        "LampRadius", "ConeAngle", "ConeSoftness",  // of a Ball
-        "LightSpecular", "LightDiffuse", "Specular", "Coat", "CoatRoughness", "Anisotropy", "AnisotropyTurn", "Sheen", "SheenRoughness",
         // of 2D and of definitions
         "ZIndex", "FillColor", "FillOpacity", "StrokeColor", "StrokeOpacity", "StrokeWidth", "Value", "StrokeScale", "TrimStart", "TrimEnd",
-        "DashOffset", "Geometry", "Choice", "PaintRank", "StopOffset", "GradientFrom", "GradientTo", "BlurSigma",
+        "DashOffset", "MorphProgress", "Geometry", "Choice", "PaintRank", "StopOffset", "GradientFrom", "GradientTo", "BlurSigma",
         "ShaderElement", "ShaderReach", "Order", "FieldOffset", "FieldSoftness", "FieldWeight", "FormMelt", "LampReach", "LightGain", "LightAt",
         "LightSoftness", "WorldChoice", "Distance", "Brightness", "EdgeSoftness", "Grain", "SampleTime", "Strength", "Shade",
-        "Bloom", "BloomFrom", "Halation", "Contrast", "ContrastAround", "Saturation", "TintDarks", "TintLights", "FilmGrain", "Exposure", "Glare", "Vignette", "ScaleRange",
-         "MotionBlur"}},  // of a Lines, which is refused
+        "Bloom", "BloomFrom", "Halation", "Contrast", "ContrastAround", "Saturation", "TintDarks", "TintLights", "FilmGrain", "Exposure",
+        "CutColor", "LightShadowed", "PlaneTurn", "Age", "Glare", "Vignette"}},
   };
   for (const auto& [name, names] : known) EXPECT_EQ(values(name), names) << name;
 }
