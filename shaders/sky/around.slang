@@ -21,6 +21,7 @@
 // While a frame is worked on its product says of a surface that waits for rays kWaits overhead, or kWaitsMoving, and of any
 // other what it has, which stands beside the rays of its neighbours in the filter as it is. A surface that no light falls on
 // is kNoLight, and no neighbour takes from it.
+import palladion.gpu.push;
 #include "../view3d/surfaces.slang"
 #include "../view3d/copied.slang"
 #include "parts.slang"
@@ -179,12 +180,16 @@ CopiedPlaces* placesOf(From* f) { return (CopiedPlaces*)(uint64_t(f) + 128u); } 
 struct Push<Light> {
     SkyFrame* frame;
     uint* lists;    // kHead words, then three lists of tiles; of a frame's, among the former where its knots are
+    [MayBeNullIn("csAcross csDown csSettle")]  // inList's part
     uint* own;      // kOwnHead words, then the surfaces that ask for themselves, two words each
+    [MayBeNullIn("csNear")]  // the same
     uint4* work;    // Found by pixel and then by Surface::index; as much again between the filter's two passes; and as much as
                     // that for their Opens. csKnots says what a frame's first have in it
+    [MayBeNullIn("csOwnAll csOwnMoved csOwnFresh csExact")]  // a number to them
     uint* edge;     // to *Own*, which band they are; else by 4 x 4: how far off what is in the way stands, metres, two halves:
                     // for the sky, for a fill. Less than 0 where the rays agree; 0 where nothing is in the way
     uint4* others;  // Surfaces::rest
+    [MayBeNullIn("csExact")]  // but in its last turn
     uint4* rest;    // the product's
 #ifdef TAKE
     uint64_t from;  // From

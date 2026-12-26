@@ -1,12 +1,13 @@
 //! targets spirv
 // The picture of a sum of light (traced.slang's csSum), in the form that a view is stored in (graph/forms.h): a pixel's quarters are
 // its four samples, each with its light, how much of it that covers, and what is shown beside.
+import palladion.gpu.push;
 #include "half16.slang"
 struct Quarters { float4 of[4]; };
 struct Told { float squares, parts; uint samples, pad; };
 struct Show {
     Quarters* light;
-    Quarters* shown;     // 0: beside light there is only the background
+    [MayBeNull] Quarters* shown;     // 0: beside light there is only the background
     Told* told;
     uint* store;         // sixteen words a pixel, each pixel's own place
     DescriptorHandle<WTexture2D<float4>> ow, s;
