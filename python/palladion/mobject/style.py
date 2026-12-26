@@ -60,6 +60,7 @@ from . import manim_math as mm
 from . import at_line, plain_reads
 from . import stepping as _stepping
 from .making_order import SEQ
+from .named_order import HELD, Beside
 from .frame import authored
 from .stepping import CALL
 from .values import fold, is_expr, pack
@@ -744,6 +745,9 @@ class StyleMixin:
         self._put_z_index(z_index_value)
         if self.node is not None and _handle._authored_method() in ("set_z_index", "z_index", "set"):
             self.node._z_site = X.call_site()
+            for m in self.get_family()[1:] if family else ():  # said of this one, and of them through it
+                if m.node is not None:
+                    m.node.__dict__.pop("_z_site", None)
         return self
 
     def _put_z_index(self, value) -> None:
@@ -766,26 +770,40 @@ class StyleMixin:
         self.set_z_index(value)
 
     def set_order(self, order=None, *, in_front_of=None, behind=None):
-        """`set_order("front")` puts the object in front of what it is drawn among and `set_order("back")`
-        behind it: the scene's objects of its `z_index`, or, for a part of an object drawn as one, the other
-        parts. Said of one that is not on screen yet, it says where it comes on."""
-        if in_front_of is not None or behind is not None:
-            raise NotImplementedError(
-                "set_order(in_front_of=...) and set_order(behind=...), an order by a named object, are not built yet. "
-                'For now: `x.set_order("front")`, `x.set_order("back")` or `x.set_z_index(n)` on the two')
-        if order not in ("front", "back"):
-            raise ValueError(f'set_order takes "front" or "back", not {order!r}')
+        """`cup.set_order(in_front_of=hand)` draws it directly over `hand`, and `arm.set_order(behind=friend)` directly under
+        `friend`, wherever that lies, in a group of its own or not and whatever the `z_index` of either. It is then in the
+        picture the other is in, and fades and is cut with that. It holds until `cup.set_order()` gives it its own place
+        again, or another word says where it lies.
+
+        `set_order("front")` puts it in front of what it is drawn among and `set_order("back")` behind that: the scene's
+        objects of its `z_index`, or, for a part of an object drawn as one, the other parts. Said of one that is not on
+        screen yet, it says where it comes on."""
+        if (order is not None) + (in_front_of is not None) + (behind is not None) > 1:
+            raise TypeError("set_order says one place: `set_order(in_front_of=y)`, `set_order(behind=y)`, "
+                            '`set_order("front")`, `set_order("back")`, or `set_order()` for its own place again')
+        if order not in (None, "front", "back"):
+            raise ValueError(f'set_order takes "front" or "back", or an object, `in_front_of=y` or `behind=y`, not {order!r}')
         if _IN_CALL and (call := CALL.get()) is not None:
             call.refuse_edit(self, "the order")
         refuse_solids(self, "set_order")
+        named = None if order is not None or in_front_of is behind is None else Beside.of(
+            behind if in_front_of is None else in_front_of, in_front_of is None)
         _guard_family(self, not self._owns_members())
-        self._put_order(order)
+        self._put_beside(named)
+        if order is not None:
+            self._put_order(order)
         return self
 
     def _put_order(self, order: str) -> None:
         when = next(SEQ)
         for k, m in enumerate(drawn(self)):
             m.node._order_said = when, order, k
+
+    def _put_beside(self, named: Beside | None) -> None:
+        for m in drawn(self):
+            vars(m.node).pop(HELD, None)
+            if named is not None:
+                setattr(m.node, HELD, named)
 
     def set_blend(self, mode: str):
         """How what it draws meets what lies below it: "normal", "plus" (light added), "screen", "multiply", "darken",

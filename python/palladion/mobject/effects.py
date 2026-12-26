@@ -428,6 +428,8 @@ def gather(scene) -> None:
                 src = c.fill_paint.node.source
                 if id(src) in at and src.group_part in (fb.Part.Content, fb.Part.Mask):
                     cast.setdefault(id(src), []).append(c)
+            elif "fades_as_one" in vars(c):  # what lies beside a part of it fades with it (`timeline.named_order`)
+                cast.setdefault(id(c), [])
         if not cast:
             continue
         mine = {id(c) for cs in cast.values() for c in cs}
