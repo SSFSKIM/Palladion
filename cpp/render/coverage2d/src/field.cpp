@@ -189,11 +189,6 @@ Paint paint_draw(const scene::Draw2& draw, const Affine2d& picture, int wide, in
   if (plane && p.kind() != PAINT_SOLID) {
     at = to.nets.lean(*plane, picture, at);
     if (!at) return {{}, d.entity, BLEND_PLUS << 4};
-    if (p.whole()) {  // where the picture shows it, and not where it lies at rest
-      const Box on = widened(mapped(picture, plane->shown), 1, 1);
-      const auto cut = [](double v, int most) { return int(std::clamp(v, 0., double(most))); };
-      (p.edge ? to.edges[p.edge - 1].reach : to.pictures[p.gradient].reach) = {cut(std::floor(on[0]), wide), cut(std::floor(on[1]), high), cut(std::ceil(on[2]), wide), cut(std::ceil(on[3]), high)};
-    }
   }
   if (net && p.kind() != PAINT_SOLID) p.what |= PAINT_BENT | PAINT_RARE, p.net = at;
   if (p.edge) to.edges.back().kind = p.kind(), to.edges.back().gradient = p.gradient, to.edges.back().net = p.net;

@@ -215,7 +215,7 @@ Row cross(const Row& a, const Row& b) { return {a[1] * b[2] - a[2] * b[1], a[2] 
 
 // The draw as its paint is laid out (scene::OnPlane): in the drawing's axes, as large as the picture shows its nearest part.
 // Null: the picture shows nothing of it.
-std::shared_ptr<const scene::OnPlane> on_plane(const scene::Draw2& d, const PlaneMap& map, const std::vector<Row>& keep, const CpuResources& resources) {
+std::shared_ptr<const scene::OnPlane> on_plane(const scene::Draw2& d, const PlaneMap& map, const std::vector<Row>& keep, const CpuResources& resources, scene::Path32* rim) {
   const auto box = draw_box(d, resources);
   if (!box) return nullptr;
   const auto some = corners(keep, *box);
@@ -245,6 +245,20 @@ std::shared_ptr<const scene::OnPlane> on_plane(const scene::Draw2& d, const Plan
   for (size_t k = 0; k < 3; ++k) {
     const double x = back[k][0] * by, y = back[k][1] * by, one = back[k][2] * by;
     out->back[k] = out->frame[0] * x + out->frame[4] * one, out->back[3 + k] = out->frame[3] * y + out->frame[5] * one, out->back[6 + k] = one;
+  }
+  if (rim) {
+    // Clip the reach, not the soft shape a second time. A cut in the drawing is a line in the picture too.
+    std::vector<Row> cuts{{out->back[6], out->back[7], out->back[8]}};
+    for (const Row& k : keep) {
+      Row cut;
+      for (size_t i = 0; i < 3; ++i) cut[i] = by * (k[0] * back[i][0] + k[1] * back[i][1] + k[2] * back[i][2]);
+      cuts.push_back(cut);
+    }
+    for (const At p : corners(cuts, maps::widened(seen, 1, 1))) {
+      rim->verbs.push_back(uint8_t(rim->points.empty() ? curve::Verb::Move : curve::Verb::Line));
+      rim->points.push_back({float(p.x), float(p.y)});
+    }
+    if (!rim->points.empty()) rim->verbs.push_back(uint8_t(curve::Verb::Close));
   }
   out->least = .25 * near / far;
   // A pixel covers as much of the drawing as w cubed over the determinant. One in which the draw shows may have its middle beside it.
@@ -288,24 +302,24 @@ std::optional<PlaneDrawing> plane_drawing(const scene::PictureContent& content, 
   for (size_t i = 0; i < content.draws.size(); ++i) {
     const scene::Draw2& d = content.draws[i];
     if (d.place != scene::Place::Direct) return std::nullopt;
-    // What a paint, or a soft edge, is laid out in. A draw that covers all that these reach needs no outline of its own.
+    // What a paint, or a soft edge, is laid out in. A whole paint gets the plane's outline.
     std::shared_ptr<const scene::Rest> rest;
     if (d.paint != scene::PaintKind::Solid || d.edge) {
-      auto plane = d.color[3] * d.opacity > 0 ? on_plane(d, map, keep, resources) : nullptr;
-      const bool whole = d.edge || d.geometry.kind == scene::GeometryRef::Kind::Whole;
-      if (plane && whole) out.box = {std::min(out.box[0], plane->shown[0]), std::min(out.box[1], plane->shown[1]), std::max(out.box[2], plane->shown[2]), std::max(out.box[3], plane->shown[3])};
+      auto rim = whole_pixels(d) ? std::make_shared<scene::Path32>() : nullptr;
+      auto plane = d.color[3] * d.opacity > 0 ? on_plane(d, map, keep, resources, rim.get()) : nullptr;
+      if (plane && rim) out.box = {std::min(out.box[0], plane->shown[0]), std::min(out.box[1], plane->shown[1]), std::max(out.box[2], plane->shown[2]), std::max(out.box[3], plane->shown[3])};
       if (plane) {
         auto r = std::make_shared<scene::Rest>();
         r->plane = std::move(plane), r->hash = name(i);
         rest = std::move(r);
       }
       if (!rest && content.groups.empty()) continue;
-      if (whole) {
+      if (rim) {
         scene::Draw2 drawn = d;
-        static const auto none = std::make_shared<const scene::Path32>();
-        if (d.geometry.kind != scene::GeometryRef::Kind::Whole) drawn.geometry = {scene::GeometryRef::Kind::Generated, name(i), none};
+        rim->hash = name(i);
+        drawn.geometry = scene::GeometryRef::generated(std::move(rim));
         drawn.transform = {1, 0, 0, 1, 0, 0}, drawn.stroke.reset(), drawn.rest = rest;
-        if (!rest) unpainted(drawn), drawn.geometry = {scene::GeometryRef::Kind::Generated, name(i), none};
+        if (!rest) unpainted(drawn);
         made->draws.push_back(std::move(drawn));
         continue;
       }

@@ -208,7 +208,7 @@ TEST(PlaneDraw, TheHorizonCutsASoftFillAndAWholeBlur) {
     auto d = fill({0, 1, 1, 1}, {{0, 0}, {96, 0}, {96, 96}, {0, 96}});
     if (blur) {
       auto inner = scene::make_picture_content({d});
-      d.geometry = {scene::GeometryRef::Kind::Whole, {}, {}};
+      d.geometry = scene::GeometryRef::whole();
       scene::paint_with(d, scene::make_soft_picture(inner, {2, 2}, schema::Interpolation::Encoded, false), {1, 0, 0, 1, 0, 0}, {});
     } else {
       scene::EdgeUse edge;
