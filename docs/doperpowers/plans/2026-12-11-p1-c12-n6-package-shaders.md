@@ -424,7 +424,7 @@ On the painted bay (frames 48–50, 1920 by 1080, L4 with shadows, one frame at 
 
 - **The footprint of a tile texel** follows its two sides. In a flat tile, the three words that usually hold changes of the normal hold the two world vectors instead. One of the four free bits in the plane normal says so. The wrapper takes the vectors back to the copy's own coordinates too and reports zero change in normal. `painted_surface.<digest>` comes from `shaderc::painted_kernel()` on both sides: `cpp/shaderc/embed.py` takes the written-point module, shader interface, tables, and wrapper. A package with another layout is refused and must be built again.
 
-**As measured** (quiet L4, PLD_RAYS=1; 1920 × 1080, `pld-first-3d`, lit, ms of `engine.materials.lit`, means of frames 10–21, each row both ways within one measurement lock). Before → after (packages rebuilt for the new kernel name); the control in the last two columns uses the same paint with the pixel's own lamp, no mark table.
+**As measured** (through the lamp pruning, before the review fixes and the formula-fields merge; quiet L4, PLD_RAYS=1; 1920 × 1080, `pld-first-3d`, lit, ms of `engine.materials.lit`, means of frames 10–21, each row both ways within one measurement lock). Before → after (packages rebuilt for the new kernel name); the control in the last two columns uses the same paint with the pixel's own lamp, no mark table.
 
 | sample | own places, sharp | own places, eight steps | control, sharp | control, eight steps |
 |---|---:|---:|---:|---:|

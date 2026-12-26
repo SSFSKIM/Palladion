@@ -12,14 +12,25 @@ Stands standsAt(float* matrices, uint row) {
     s.x = float3(a.x, b.x, c.x), s.y = float3(a.y, b.y, c.y), s.z = float3(a.z, b.z, c.z), s.at = float3(a.w, b.w, c.w);
     return s;
 }
+// In a row of zero thickness, recover the turn with the axis missing
+// from both moments restored at the geometric mean scale of the others.
+// The turn is applied to the original axes, leaving the thickness zero.
+float3 thirdAxis(float3 a, float3 b) {
+    const float3 n = cross(a, b);
+    return n * rsqrt(max(length(n), 1e-30));
+}
 // Between two of its places, or beyond them: it goes straight on, and turns evenly.
 Stands between(Stands a, Stands b, float f) {
     Stands o;
     o.at = lerp(a.at, b.at, f), o.x = lerp(a.x, b.x, f), o.y = lerp(a.y, b.y, f), o.z = lerp(a.z, b.z, f);
     // The turn from the one to the other, r, times how much it grows, s.
-    const float3 u = cross(a.y, a.z), v = cross(a.z, a.x), w = cross(a.x, a.y);
-    const float volume = dot(a.x, u);
-    const float large = length(a.x) * length(a.y) * length(a.z);
+    Stands start = a;
+    if (all(a.x == 0.0) && all(b.x == 0.0)) start.x = thirdAxis(a.y, a.z), b.x = thirdAxis(b.y, b.z);
+    else if (all(a.y == 0.0) && all(b.y == 0.0)) start.y = thirdAxis(a.z, a.x), b.y = thirdAxis(b.z, b.x);
+    else if (all(a.z == 0.0) && all(b.z == 0.0)) start.z = thirdAxis(a.x, a.y), b.z = thirdAxis(b.x, b.y);
+    const float3 u = cross(start.y, start.z), v = cross(start.z, start.x), w = cross(start.x, start.y);
+    const float volume = dot(start.x, u);
+    const float large = length(start.x) * length(start.y) * length(start.z);
     if (!(abs(volume) > 1e-6 * large)) return o;
     float3 r[3];  // rows
     [ForceUnroll] for (uint k = 0; k < 3; ++k) r[k] = (u * b.x[k] + v * b.y[k] + w * b.z[k]) / volume;

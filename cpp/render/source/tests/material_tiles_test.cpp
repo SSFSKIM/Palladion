@@ -182,7 +182,7 @@ struct Cards : eval::test::Rows {
     };
     schema::CopiesT c;
     c.table = of, c.place = 0, c.turn = 1;
-    c.size = numbers("size", 3, [probe](const Row& r, U k) { return k == 2 && r.thin && probe == Probe::Ordinary ? 0.0 : r.size; });
+    c.size = numbers("size", 3, [](const Row& r, U k) { return k == 2 && r.thin ? 0.0 : r.size; });
     if (probe == Probe::Turning) {
       // At 1/4 and 3/4 of the frame the row is just shy of half a turn apart.
       const U angle = numbers("angle", 1, [](const Row& r, U) { return r.roll; });
