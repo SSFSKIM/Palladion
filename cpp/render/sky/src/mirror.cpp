@@ -386,7 +386,7 @@ void add_members(Registry& r, bool worn) {
     Implementation i;
     i.kind = kind;
     i.group = mirror_group(quality), i.id = worn ? i.group + ".materials" : i.group;
-    i.classes = {gpu::DeviceClass::VulkanCore};
+    i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
     i.forms = {tells ? kRecordForm : view3d::kMirrorForm, "", {view3d::surface_forms(), {view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm}, {view3d::kAroundForm, view3d::kKnottedForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}, {view3d::kMaterialsForm}}};
     if (!tells) i.forms.inputs.insert(i.forms.inputs.end(), 2, {kRecordForm});
@@ -495,7 +495,8 @@ void register_mirror(Registry& r) {
   require(r.add_kind(k, &error));
 
   add_members(r, false);
-  for (const char* kind : {kSkyMirror, kMirrorRays, kRecord}) require(r.prefer(kind, gpu::DeviceClass::VulkanCore, {mirror_group(kMirrorQualities[0])}, &error));
+  for (const char* kind : {kSkyMirror, kMirrorRays, kRecord})
+    for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) require(r.prefer(kind, cls, {mirror_group(kMirrorQualities[0])}, &error));
 }
 
 void add_mirror_materials(Registry& r) {

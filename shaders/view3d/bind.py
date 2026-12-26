@@ -427,7 +427,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
             for images in ("", "_images"):
                 first = "".join(f"#define {on}\n" for at, on in ((materials, "VIEW_MATERIALS"), (glass, "GLASS"), (images, "VIEW_IMAGES")) if at)
                 if first:
-                    emit("mirror" + materials + glass + images, "//! targets spirv\n" + first + '#include "mirror.slang"\n')
+                    emit("mirror" + materials + glass + images, first + '#include "mirror.slang"\n')
     # What shades, once more for the surfaces with images (images.slang).
     for name in SHADES:
         (out / f"view_{name}_images.slang").write_text("#define VIEW_IMAGES\n" + (out / f"view_{name}.slang").read_text())

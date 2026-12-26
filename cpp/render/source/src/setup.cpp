@@ -90,9 +90,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   if (parts.lit && (parts.rays || cls == gpu::DeviceClass::VulkanCore)) {
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
     view3d::register_lit_kind(r), view3d::register_lit(r);
-    if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r);
-    // Its kernels are not on Metal yet: there polished things mirror the sky and the lamps alone.
-    if (parts.rays && cls == gpu::DeviceClass::VulkanCore) sky::register_mirror(r);
+    if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r), sky::register_mirror(r);
   }
   if (parts.folds) {
     parts.folds(r);
@@ -183,12 +181,16 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
     throw std::runtime_error("no built-in preset \"" + std::string(name) + "\" (built-in:" + known + ")");
   }
   if (name == "preview" && device.deviceClass() == gpu::DeviceClass::AppleTile)
-    for (auto& line : preset->class_preferences)
+    for (auto& line : preset->class_preferences) {
       for (const auto& [node, group] : {std::pair<std::string_view, std::string>{sky::kKeyLight, sky::group_of(sky::kQuickKeyQuality)},
                                         {sky::kSkyNow, sky::group_of(sky::kQuickNowQuality)},
                                         {sky::kSkyLight, sky::group_of(sky::kQuickQuality)},
+                                        {sky::kSkyMirror, sky::mirror_group(sky::kQuickMirror)},
+                                        {sky::kMirrorRays, sky::mirror_group(sky::kQuickMirror)},
                                         {shadows::kLampSharesKind, shadows::group_of(shadows::kQuickRays)}})
         if (line->node == node) line->implementations = {group};
+      if (line->node == graph::kRecord) line->implementations.clear();  // a frame looked at alone has none beside it to share rays with
+    }
   if (change) change(*preset);
   loop::choose_output(*preset);
   std::string why;

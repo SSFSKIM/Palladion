@@ -1,4 +1,3 @@
-//! targets spirv
 // What a view's polished surfaces mirror, by rays along their lobes: how much of the light from all round arrives, where the
 // eight numbers that the sky's node says of a place (sky/parts.slang's Opens) can't tell, since the lobe is narrower than
 // those hold; and what the things that stand in its way send (cpp/render/sky/mirror.h says what goes in and comes out). The
@@ -135,7 +134,7 @@ struct Record {
     SurfaceCamera camera;
     Told at[1];
 };
-Told* toldBy(Record* r) { return (Told*)(&r->camera + 1); }
+Told* toldBy(Record* r) { return (Told*)((SurfaceCamera*)r + 1); }  // the camera is the first of it
 // And where that is.
 struct Side {
     float depth;

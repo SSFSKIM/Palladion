@@ -22,7 +22,6 @@ using V = std::array<double, 3>;
   dev##Options.rays = true;                         \
   PLD_GPU_OPEN(dev, dev##Options);                  \
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts()); \
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone"; \
   if (const auto why = view3d::test::surfaces_refusal(*dev); !why.empty()) GTEST_SKIP() << why;
 
 /// A floor, which the camera, along -z, sees from above; and what stands about it.
