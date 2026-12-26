@@ -81,4 +81,4 @@
 #     shadow of one part on another: FormPaint.casters (FormCaster) and its shadow_ fields, LightShadowed, FormPaint.torn; and the W3C
 #     document's other blend modes. Named so while they are not on main.
 version = 76
-fingerprint = "4325df64c5c439f430d5d8b806d6956ff4c286e0a329a69208f2f15e838bfa6a"
+fingerprint = "a00f4839c3d464efc97991e17b9d467b5096982b2ab400e816fa9c3f9d3c6a7e"

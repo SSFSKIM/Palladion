@@ -195,6 +195,32 @@ def even(points: np.ndarray, faces: np.ndarray, spacing: float, lines: np.ndarra
             L = np.concatenate([L[~gone], np.stack([E[both, 0], new[both]], 1), np.stack([new[both], E[both, 1]], 1)])
         return True
 
+    def needles() -> np.ndarray:
+        """Triangles that are hardly any higher than nothing."""
+        long = np.linalg.norm(P[F] - P[np.roll(F, 1, 1)], axis=2).max(1)
+        return np.linalg.norm(_across(P, F), axis=1) < _NONE * spacing * long
+
+    def shave() -> bool:
+        """Takes away needles that lie along a rim with their longest side."""
+        nonlocal F, piece, L
+        E, of, count, line, long = table()
+        side = long[of].argmax(1)
+        rows = np.arange(len(F))
+        on = np.zeros(len(P), bool)
+        on[L.reshape(-1)] = True
+        go = needles() & (count[of[rows, side]] == 1) & ~on[F[rows, (side + 2) % 3]]
+        tip, first = F[rows, (side + 2) % 3], np.full(len(P), len(F))
+        np.minimum.at(first, tip[go], rows[go])
+        go &= first[tip] == rows
+        if not go.any():
+            return False
+        a, b, c = F[go, side[go]], F[go, (side[go] + 1) % 3], tip[go]
+        n = len(P)
+        gone = np.isin(np.minimum(L[:, 0], L[:, 1]) * n + np.maximum(L[:, 0], L[:, 1]), np.minimum(a, b) * n + np.maximum(a, b))
+        L = np.concatenate([L[~gone], np.stack([a, c], 1), np.stack([c, b], 1)])
+        F, piece = F[~go], piece[~go]
+        return True
+
     def draw_together(rng) -> bool:
         nonlocal P, F, piece, L
         E, of, count, line, long = table()
@@ -240,7 +266,8 @@ def even(points: np.ndarray, faces: np.ndarray, spacing: float, lines: np.ndarra
         G = to[F]
         whole = (G[:, 0] != G[:, 1]) & (G[:, 1] != G[:, 2]) & (G[:, 2] != G[:, 0])
         before, after = _across(P, F), _across(Q, G)
-        bad = whole & ((before * after).sum(1) < .2 * np.linalg.norm(before, axis=1) * np.linalg.norm(after, axis=1))
+        # How a needle lies says nothing: what it turns to doesn't matter.
+        bad = whole & ~needles() & ((before * after).sum(1) < .2 * np.linalg.norm(before, axis=1) * np.linalg.norm(after, axis=1))
         if bad.any():  # those that would turn a triangle over don't
             wrong = np.zeros(n, bool)
             wrong[F[bad].reshape(-1)] = True
@@ -281,7 +308,8 @@ def even(points: np.ndarray, faces: np.ndarray, spacing: float, lines: np.ndarra
         cos = lambda o, p, q: (_unit(P[p] - P[o]) * _unit(P[q] - P[o])).sum(1)  # noqa: E731
         angle = np.arccos(np.clip(cos(c, a, b), -1, 1)) + np.arccos(np.clip(cos(d, a, b), -1, 1))
         N = _across(P, F)
-        flat = (_unit(N[f0]) * _unit(N[f1])).sum(1) > .8
+        thin = needles()
+        flat = ((_unit(N[f0]) * _unit(N[f1])).sum(1) > .8) | thin[f0] | thin[f1]
         there = np.isin(np.minimum(c, d) * n + np.maximum(c, d), E[:, 0] * n + E[:, 1])
         one, other = _across(P, np.stack([a, d, c], 1)), _across(P, np.stack([d, b, c], 1))
         both = N[f0] + N[f1]
@@ -345,8 +373,8 @@ def even(points: np.ndarray, faces: np.ndarray, spacing: float, lines: np.ndarra
     for _ in range(6):
         if not turn(rng):
             break
-    for _ in range(12):  # what the last steps have laid upon each other
-        if not (np.linalg.norm(P[F] - P[np.roll(F, 1, 1)], axis=2) < _NONE * spacing).any() or not draw_together(rng):
+    for _ in range(24):  # what the last steps have left of needles
+        if not needles().any() or not any([draw_together(rng), turn(rng), shave()]):
             break
 
     N = np.zeros_like(P)
@@ -370,6 +398,28 @@ def over_corners(e: Even, old_points: np.ndarray, old_faces: np.ndarray, values:
         on, share = Onto(old_points, old_faces[mine], .5 * spacing)(e.points[e.faces[rows, cols]])
         out[rows, cols] = (share[..., None] * values[mine[on]]).sum(1)
     return out
+
+
+def stands_over(P: np.ndarray, F: np.ndarray, points: np.ndarray, way: np.ndarray, fine: float) -> tuple[np.ndarray, np.ndarray]:
+    """Of each of some points that lie about a surface the three of its own that it goes with, and how much of the second and the third of them it is and
+    how high it stands, along the ways that the surface faces at each of the three (cpp/sim/src/cloth/worn.cpp). `way`: how what the points are of faces
+    there; 0: it doesn't matter."""
+    N, across = np.zeros_like(P), _across(P, F)
+    for k in range(3):
+        np.add.at(N, F[:, k], across)
+    N = _unit(N)
+    T = F[Onto(P, F, fine)(points, way)[0]]
+    high = np.zeros(len(points))
+    for _ in range(12):  # in the plane that lies so high
+        a, b, c = (P[T[:, k]] + high[:, None] * N[T[:, k]] for k in range(3))
+        n = _unit(np.cross(b - a, c - a))
+        off = ((points - a) * n).sum(1)
+        high += np.clip(off, -.01, .01)
+    a, b, c = (P[T[:, k]] + high[:, None] * N[T[:, k]] for k in range(3))
+    p, u, v = points - a, b - a, c - a
+    uu, uv, vv, pu, pv = (u * u).sum(1), (u * v).sum(1), (v * v).sum(1), (p * u).sum(1), (p * v).sum(1)
+    det = np.maximum(uu * vv - uv * uv, 1e-300)
+    return T, np.stack([np.clip((vv * pu - uv * pv) / det, -1, 2), np.clip((uu * pv - uv * pu) / det, -1, 2), high], 1)
 
 
 def laid_flat(points: np.ndarray, faces: np.ndarray, warp: np.ndarray) -> np.ndarray:

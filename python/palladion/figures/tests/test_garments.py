@@ -64,6 +64,21 @@ def test_it_is_held_where_it_lies_close_and_never_by_the_legs():
     assert np.allclose(g.shares.sum(1), 1)
 
 
+def test_what_is_drawn_is_the_garment_as_it_was_made():
+    f, skirt = dancer()
+    g = f._clothes["skirt"].cloth
+    m = f.plain.file.skins.meshes["skirt"]
+    assert len(g.drawn) == len(m.points) and len(g.drawn_faces) == len(m.face_sizes) and skirt.node.shape.constant.uvs is not None
+    # Each of its points stands over three of the cloth's where it was, in the place that the solver works out (worn.cpp).
+    N = np.zeros_like(g.points)
+    for k in range(3):
+        np.add.at(N, g.faces[:, k], np.cross(g.points[g.faces[:, 1]] - g.points[g.faces[:, 0]], g.points[g.faces[:, 2]] - g.points[g.faces[:, 0]]))
+    N /= np.linalg.norm(N, axis=1, keepdims=True)
+    w = np.concatenate([1 - g.over[:, :2].sum(1, keepdims=True), g.over[:, :2]], 1)
+    at = (w[..., None] * (g.points + 0)[g.on]).sum(1) + g.over[:, 2:] * (w[..., None] * N[g.on]).sum(1)
+    assert np.abs(at - g.drawn).max() < 1e-3
+
+
 def test_its_flat_form_is_as_large_as_it_was_made_and_it_begins_outside_of_what_it_meets():
     f, _ = dancer()
     g = f._clothes["skirt"].cloth

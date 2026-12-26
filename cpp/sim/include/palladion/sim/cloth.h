@@ -73,8 +73,16 @@ struct ClothGiven {
   std::vector<std::array<ir::Hash, 2>> bends;  // of each body that bends, and then of each pin that is led, the names of its points as the step begins and as it ends
 };
 
+/// What is drawn of it, where that is another mesh than the one that is worked out: finer, or with a thickness. Of each of its points three of the
+/// cloth's, and how much of the second and of the third it is and how high it stands over them, along the ways that the cloth faces there, in
+/// what the samples are drawn in. None: the cloth's own points are.
+struct ClothWorn {
+  std::vector<std::array<std::uint32_t, 3>> among;
+  std::vector<std::array<float, 3>> shares;
+};
 struct Cloth {
   ClothMesh mesh;
+  ClothWorn worn;
   Fabric fabric;
   std::vector<ClothPin> pins;     // a point in two of them is the first one's
   std::vector<ClothBody> bodies;

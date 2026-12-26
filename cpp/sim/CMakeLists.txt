@@ -23,7 +23,7 @@ file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/gen/palladion/sim/solver_text
   CONTENT "#pragma once\nnamespace palladion::sim {\ninline constexpr char kClothText[] = \"cloth/1 @PLD_CLOTH_HASH@ @PLD_COMPILER@\", kGasText[] = \"gas/1 @PLD_GAS_HASH@ @PLD_COMPILER@\";\n}\n" @ONLY)
 
 pld_library(pld_sim
-  SOURCES src/run.cpp src/cloth/card.cpp src/cloth/cloth.cpp src/cloth/tiles.cpp src/gas/bricks.cpp src/gas/distances.cpp src/gas/gas.cpp
+  SOURCES src/run.cpp src/cloth/card.cpp src/cloth/cloth.cpp src/cloth/tiles.cpp src/cloth/worn.cpp src/gas/bricks.cpp src/gas/distances.cpp src/gas/gas.cpp
   DEPS pld_curve pld_sim_shaders
   PUBLIC_DEPS pld_ir pld_gpu)
 target_include_directories(pld_sim PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gen")

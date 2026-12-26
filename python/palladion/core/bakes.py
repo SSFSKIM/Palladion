@@ -68,6 +68,16 @@ class Fabric:
 
 
 @dataclass(eq=False)
+class Over:
+    """What is drawn of a cloth where that is a finer mesh than the one that is worked out, or one with a thickness: each of its points lies among three of
+    the cloth's, by the shares of the second and the third, and stands so high over them (package.fbs ClothPart)."""
+
+    among: np.ndarray  # n x 3, the drawn mesh's points in its author's order
+    shares: np.ndarray  # n x 3
+    order: object  # the cloth's own points and triangles as they are kept (shapes.Constant)
+
+
+@dataclass(eq=False)
 class Cloth:
     """What is said of a surface that is cloth: `Surface.cloth`. Its points are `Surface.shape`'s, at the start."""
 
@@ -80,6 +90,7 @@ class Cloth:
     pins: list[Pin] = field(default_factory=list)
     draft: bool = False  # its points lie further apart than its fabric asks, for a quick look
     touches: tuple[Node, ...] = ()  # what it can't go through: every surface of each
+    over: Over | None = None
     met: tuple[Node, ...] = ()  # and what whoever wears it is told to sit on
     faces: np.ndarray | None = None  # n x 3, of the author's points
     area: float = 0.0  # m2
@@ -252,11 +263,15 @@ def write(emitter, n: Tracker) -> tuple[int, int]:
 def _cloth(emitter, n: Bake, read) -> int:
     from .scene import SceneInvalid
 
-    b, cloth, held = emitter.b, n.gives.cloth, n.gives.shape.constant
+    b, cloth, drawn = emitter.b, n.gives.cloth, n.gives.shape.constant
+    held = drawn if cloth.over is None else cloth.over.order
     pattern, start = _numbers(emitter, cloth.pattern[held.triangles] if cloth.apart else held.source(cloth.pattern)), _numbers(emitter, cloth.start[held.numbers])
     layers = None if cloth.layers is None else _numbers(emitter, cloth.layers[held.triangles])
     at = np.empty(len(held.numbers), np.int64)
     at[held.numbers] = np.arange(len(held.numbers))
+    own = None
+    if cloth.over is not None:
+        own = [_rows(emitter, held.vertices[held.indices].reshape(-1)), _rows(emitter, at[cloth.over.among[drawn.numbers]].reshape(-1)), _numbers(emitter, cloth.over.shares[drawn.numbers])]
     for h in cloth.pins:
         if h.held_to is not None and id(h.held_to) not in emitter.node_index:
             raise SceneInvalid(emitter._absent("what a cloth is pinned to", h.held_to), n.site)
@@ -292,6 +307,10 @@ def _cloth(emitter, n: Bake, read) -> int:
     fb.ClothPartAddFabric(b, fabric)
     if cloth.apart:
         fb.ClothPartAddOfCorners(b, True)
+    if own is not None:
+        fb.ClothPartAddFaces(b, fb.CreateResourceRef(b, own[0]))
+        fb.ClothPartAddAmong(b, fb.CreateResourceRef(b, own[1]))
+        fb.ClothPartAddShares(b, fb.CreateResourceRef(b, own[2]))
     if layers is not None:
         fb.ClothPartAddLayers(b, fb.CreateResourceRef(b, layers))
     parts = emitter.vector(fb.ClothSolverStartPartsVector, [fb.ClothPartEnd(b)])

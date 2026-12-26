@@ -97,6 +97,8 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
         const S::ClothPart& p = *cloth->parts()->Get(k);
         const std::string which = "cloth " + std::to_string(k) + " ";
         if (!p.pattern() || !p.start()) wrong(which + "has no pattern or no start");
+        if ((p.faces() == nullptr) != (p.among() == nullptr) || (p.faces() == nullptr) != (p.shares() == nullptr) || (p.faces() && !p.of_corners()))
+          wrong(which + "is another mesh than what is drawn of it, and doesn't say how the two lie together");
         const S::Fabric* f = p.fabric();
         if (!f || !over(f->weight()) || !over(f->stretch_warp()) || !over(f->stretch_weft()) || !over(f->shear()) || !not_below(f->bend_warp()) ||
             !not_below(f->bend_weft()) || !not_below(f->friction()) || !not_below(f->loss()))

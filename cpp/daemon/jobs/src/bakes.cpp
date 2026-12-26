@@ -561,8 +561,12 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
   const S::ShapeMesh& mesh = *resource<S::ShapeMesh>(u.container, drawn.mesh());
 
   sim::Cloth cloth;
-  const std::uint32_t points = mesh.points(), corners = mesh.indices() ? mesh.indices()->size() : 0;
-  const std::uint32_t vertices = mesh.vertices() && mesh.vertices()->size() ? mesh.vertices()->size() : points;
+  // Its triangles are the mesh's that is drawn, or its own.
+  const auto* own = part.faces() ? resource<S::RowList>(u.container, part.faces())->rows() : nullptr;
+  const auto* laid = part.faces() ? resource<S::ColumnData>(u.container, part.start())->singles() : nullptr;
+  if (part.faces() && (!own || !own->size() || own->size() % 3 || !laid || laid->size() % 3)) refuse("is of triangles or points that are not three numbers each");
+  const std::uint32_t points = own ? laid->size() / 3 : mesh.points(), corners = own ? own->size() : mesh.indices() ? mesh.indices()->size() : 0;
+  const std::uint32_t vertices = own ? points : mesh.vertices() && mesh.vertices()->size() ? mesh.vertices()->size() : points;
   const std::span<const float> pattern = singles(u.container, part.pattern(), std::size_t(2) * (part.of_corners() ? corners : vertices), "the pattern");
   const std::span<const float> start = singles(u.container, part.start(), std::size_t(3) * points, "the start");
   cloth.mesh.points = points;
@@ -571,9 +575,9 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
   for (std::uint32_t k = 0; k + 2 < corners; k += 3) {
     std::array<std::uint32_t, 3> face{};
     for (std::uint32_t j = 0; j < 3; ++j) {
-      const std::uint32_t v = mesh.indices()->Get(k + j);
+      const std::uint32_t v = own ? own->Get(k + j) : mesh.indices()->Get(k + j);
       if (v >= vertices) refuse("is of a mesh with a triangle that names a vertex there is not");
-      face[j] = vertices == points && (!mesh.vertices() || !mesh.vertices()->size()) ? v : mesh.vertices()->Get(v);
+      face[j] = own || (vertices == points && (!mesh.vertices() || !mesh.vertices()->size())) ? v : mesh.vertices()->Get(v);
       const std::size_t flat = part.of_corners() ? k + j : v;
       cloth.mesh.pattern.push_back({pattern[2 * flat], pattern[2 * flat + 1]});
     }
@@ -585,6 +589,14 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
     std::memcpy(cloth.mesh.layers.data(), layers.data(), layers.size_bytes());
     for (const auto& l : cloth.mesh.layers)
       if (!(l[0] > 0) || !(l[1] >= 0)) refuse("has a triangle of no layers, or one that bends as no cloth does");
+  }
+  if (own) {
+    const auto* among = resource<S::RowList>(u.container, part.among())->rows();
+    const std::span<const float> shares = singles(u.container, part.shares(), std::size_t(3) * mesh.points(), "the places of what is drawn");
+    if (!among || among->size() != 3 * mesh.points()) refuse("has something drawn of it whose points don't lie among three of its own each");
+    cloth.worn.among.resize(mesh.points()), cloth.worn.shares.resize(mesh.points());
+    for (std::uint32_t v = 0; v < mesh.points(); ++v)
+      for (std::uint32_t k = 0; k < 3; ++k) cloth.worn.among[v][k] = among->Get(3 * v + k), cloth.worn.shares[v][k] = shares[3 * v + k];
   }
   const S::Fabric& f = *part.fabric();
   cloth.fabric = {f.weight(), f.stretch_warp(), f.stretch_weft(), f.shear(), f.bend_warp(), f.bend_weft(), f.friction(), f.loss()};

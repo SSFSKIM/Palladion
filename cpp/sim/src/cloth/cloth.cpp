@@ -20,6 +20,7 @@
 #include "palladion/sim/solver_text.h"  // written by CMake: the hash of this directory's text
 #include "record.h"
 #include "tiles.h"
+#include "worn.h"
 
 namespace palladion::sim {
 namespace {
@@ -112,6 +113,10 @@ Fixed fixed_of(Cloth c) {
   for (const auto& f : m.faces)
     for (const std::uint32_t v : f)
       if (v >= m.points) throw std::runtime_error("a face of the cloth names a point that there is not");
+  if (c.worn.among.size() != c.worn.shares.size()) throw std::runtime_error("what is drawn of the cloth doesn't say of each point where on it that is");
+  for (const auto& a : c.worn.among)
+    for (const std::uint32_t v : a)
+      if (v >= m.points) throw std::runtime_error("what is drawn of the cloth names a point that the cloth has not");
   const Edges edges = edges_of(m.faces);
   Tiles t = tiles_of(m.points, m.faces, edges);
   std::vector<double> mass(m.points, 0);
@@ -398,7 +403,8 @@ class ClothSolver final : public Solver {
       return {out};
     }
     if (words[14]) throw std::runtime_error("the cloth blew up: " + std::to_string(words[14]) + " of its points are no numbers");
-    return {packed(back.data() + 4 * kHeadWords, groups, places, speeds)};
+    Block all = packed(back.data() + 4 * kHeadWords, groups, places, speeds);
+    return {f_.cloth.worn.among.empty() ? std::move(all) : worn_by(f_.cloth.worn, f_.cloth.mesh.faces, all)};
   }
 
   Bytes keep() override {
@@ -699,6 +705,8 @@ class ClothPlan final : public Plan {
     const ClothMesh& m = f_.cloth.mesh;
     number(m.points), number(double(m.faces.size())), number(double(m.layers.size()));
     add(m.faces.data(), m.faces.size() * 12), add(m.pattern.data(), m.pattern.size() * 16), add(m.start.data(), m.start.size() * 12), add(m.layers.data(), m.layers.size() * 8);
+    const ClothWorn& w = f_.cloth.worn;
+    number(double(w.among.size())), add(w.among.data(), w.among.size() * 12), add(w.shares.data(), w.shares.size() * 12);
     for (const ClothBody& b : f_.cloth.bodies) number(double(b.points.size())), number(double(b.faces.size())), number(b.open), number(b.bends), add(b.points.data(), b.points.size() * 12), add(b.faces.data(), b.faces.size() * 12);
     for (const ClothPin& p : f_.cloth.pins) number(double(p.points.size())), number(p.led), number(double(p.far.size())), add(p.points.data(), p.points.size() * 4), add(p.at.data(), p.at.size() * 12), add(p.far.data(), p.far.size() * 4);
     return ir::blake3(all);

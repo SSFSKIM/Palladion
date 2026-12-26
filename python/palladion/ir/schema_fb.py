@@ -10737,8 +10737,38 @@ class ClothPart(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # ClothPart
+    def Faces(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ClothPart
+    def Among(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ClothPart
+    def Shares(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def ClothPartStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(8)
 
 def ClothPartAddPattern(builder, pattern):
     builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(pattern), 0)
@@ -10754,6 +10784,15 @@ def ClothPartAddLayers(builder, layers):
 
 def ClothPartAddOfCorners(builder, ofCorners):
     builder.PrependBoolSlot(4, ofCorners, 0)
+
+def ClothPartAddFaces(builder, faces):
+    builder.PrependStructSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(faces), 0)
+
+def ClothPartAddAmong(builder, among):
+    builder.PrependStructSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(among), 0)
+
+def ClothPartAddShares(builder, shares):
+    builder.PrependStructSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(shares), 0)
 
 def ClothPartEnd(builder):
     return builder.EndObject()

@@ -1751,6 +1751,12 @@ table ClothPart {
   layers:ResourceRef (id: 3);     // ColumnData, singles: two for each triangle: how many layers lie there, and how many times as stiff they
                                   // bend, as a hem's or a cuff's; absent: 1 and 1
   of_corners:bool (id: 4);        // `pattern` has two for each corner of each triangle: a shape that no flat piece makes, its triangles laid flat one by one
+  // Where the cloth that is worked out is another mesh than the one that is drawn, which may be finer, have a thickness and seams in its pictures:
+  faces:ResourceRef (id: 5);      // RowList: three points for each triangle of the cloth, as `start` counts them, each 64 of which lie together;
+                                  // `pattern` is then of corners, and `layers` and the pins' points are of these too
+  among:ResourceRef (id: 6);      // RowList: for each point of the node's mesh three of the cloth's
+  shares:ResourceRef (id: 7);     // ColumnData, singles: three for each: how much of the second and of the third of these it is, and how high it
+                                  // stands over them, in the node's units, along the ways that the cloth faces there
 }
 
 /// What a fabric is by measure: along the warp and along the weft.

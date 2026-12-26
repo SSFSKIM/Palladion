@@ -361,6 +361,27 @@ TEST(Cloth, ANeedleOfATriangleDoesntSetThePace) {
   EXPECT_GT(needle, .3 * even);
 }
 
+// A form that no flat piece makes has each of its triangles laid flat by itself, anywhere in the plane.
+TEST(Cloth, ItsTrianglesMayBeLaidFlatOneByOne) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Cloth c = flag(2, 2, .02, 30);
+  const auto last = [&](const Cloth& cut) {
+    const auto plan = cloth_plan(cut, [](std::uint32_t n) { return windy(n); });
+    const Folder f;
+    EXPECT_TRUE(go(f.at, *plan, *d).whole);
+    return points(f.at, drawn(f.at, *plan).back());
+  };
+  const auto whole = last(c);
+  for (std::size_t f = 0; f < c.mesh.faces.size(); ++f)
+    for (std::size_t k = 0; k < 3; ++k) c.mesh.pattern[3 * f + k][0] += double(f % 7) / 8, c.mesh.pattern[3 * f + k][1] -= double(f % 5) / 4;
+  const auto apart = last(c);
+  double off = 0;
+  for (std::size_t v = 0; v < whole.size(); ++v)
+    for (int k = 0; k < 3; ++k) off = std::max(off, std::abs(double(whole[v].place[k]) - apart[v].place[k]));
+  std::printf("in half a second of wind %.4f mm from where it is in one piece\n", 1000 * off);
+  EXPECT_LT(off, 1e-3);
+}
+
 // As a flag of nylon does: in a wind that one hardly feels it hangs from its pole, its folds one behind the other, and in a fresh
 // one it stands out. Were each fold to meet the whole wind, it would fly in both.
 TEST(Cloth, AFlagHangsInALightWindAndFliesInAFreshOne) {
