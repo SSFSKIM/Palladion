@@ -17,7 +17,7 @@ def whole(p: Path, had: set[str] | None = None) -> str:
         return text
     had = {p.name} if had is None else had
     source = Path(__file__).resolve().parents[2] / "shaders"  # trial: what lights a surface
-    dirs = [p.parent] + [d / "common" for d in p.resolve().parents if (d / "common/palladion").is_dir()] + [source / "view3d", source]
+    dirs = [p.parent] + [d / "common" for d in p.resolve().parents if (d / "common/palladion").is_dir()] + [q.parent for q in modules if q.name == "found_points.slang"] + [source / "view3d", source]
 
     def included(m: re.Match) -> str:
         found = next((d / m[1] for d in dirs if (d / m[1]).exists()), None)

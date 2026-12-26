@@ -909,10 +909,14 @@ Compiler::Compiler() : files_(std::make_unique<Files>()) {
   d.searchPathCount = 1;
   d.fileSystem = files_.get();
   d.defaultMatrixLayoutMode = SLANG_MATRIX_LAYOUT_COLUMN_MAJOR;
-  // Trial: PLD_FUSED=1, or =around, or =suns.
+  // Trial: PLD_FUSED=1, or with `around` and `suns` in it.
   const char* fused = std::getenv("PLD_FUSED");
-  const slang::PreprocessorMacroDesc macros[] = {{"PLD_FUSED", "1"}, {fused && std::string_view(fused) == "around" ? "VIEW_AROUND" : "VIEW_SUNS", "1"}};
-  if (fused) d.preprocessorMacros = macros, d.preprocessorMacroCount = std::string_view(fused) == "1" ? 1 : 2;
+  const std::string_view how = fused ? fused : "";
+  std::vector<slang::PreprocessorMacroDesc> macros;
+  if (fused) macros.push_back({"PLD_FUSED", "1"});
+  if (how.contains("around")) macros.push_back({"VIEW_AROUND", "1"});
+  if (how.contains("suns")) macros.push_back({"VIEW_SUNS", "1"});
+  d.preprocessorMacros = macros.data(), d.preprocessorMacroCount = SlangInt(macros.size());
   d.compilerOptionEntries = options.data();
   d.compilerOptionEntryCount = std::uint32_t(options.size());
   if (SLANG_FAILED(global_->createSession(d, session_.writeRef()))) throw std::runtime_error("the Slang compiler makes no session");

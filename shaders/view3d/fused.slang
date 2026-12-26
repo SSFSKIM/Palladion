@@ -17,7 +17,9 @@ public uint4 fusedLight(uint* shaded, MaterialView* view, FoundPoint found, uint
     const Surface f = found.on;
     if (view->through != 0u || !f.lit) return record;
     const MaterialRecord r = unpackMaterial(record, f.normal);
-    if (r.alone) return record;
+    // Bit 28 is free in a record of light alone: the trial's resolve passes such a tile by.
+    const uint whole = found.whole ? 1u << 28 : 0u;
+    if (r.alone) return uint4(record.x | whole, record.yzw);
     Shaded* v = (Shaded*)shaded;
     Lit* lit = litOf(v);
     const float3 at = surfacePoint(lit->camera, found.p, f);
@@ -29,5 +31,5 @@ public uint4 fusedLight(uint* shaded, MaterialView* view, FoundPoint found, uint
     s.width = widthInPixel(s.width, 0.0, r.spread);
     const FusedArrives arriving = { lit, f, found.p, leans };
     const float3 light = roundHalf3(litLight(lit, s, f.flat, v->step[0].env.rgb, r.open, drawOf(v, f.triangle), arriving));
-    return uint4(1u << 31, asuint(light.x), asuint(light.y), asuint(light.z));
+    return uint4(1u << 31 | whole, asuint(light.x), asuint(light.y), asuint(light.z));
 }

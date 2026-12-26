@@ -22,6 +22,7 @@ public struct FoundPoint {
     public uint look;
     internal Surface on;
     internal int2 p;
+    internal bool whole;  // one of a tile that one material fills
 };
 // Point `i` of a run. `shaded`: the frame's Shaded; `points`: the pool of what the runs list; `draws`: for each draw 1 + its look;
 // `rest`, `k`, `s` and `more`: the view's Surfaces.
@@ -48,7 +49,7 @@ public FoundPoint foundPoint(uint* shaded, MaterialView* view, uint* points, uin
         on = surfaceAt(all, p, place >> 30);
         o.target = place >> 30 == 0u ? materialTarget(p) : kOfRest | on.index;
     }
-    o.on = on, o.p = p;
+    o.on = on, o.p = p, o.whole = view->through == 0u && (run.count & kWholeTile) != 0u;
     Shaded* v = (Shaded*)shaded;
     const Chunk chunk = chunkOf(v, on.triangle);
     const uint look = draws[chunk.draw] - 1u;
