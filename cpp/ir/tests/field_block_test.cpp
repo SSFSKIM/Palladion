@@ -40,7 +40,7 @@ TEST(FieldBlock, WhatIsWrittenIsReadAgainWhereverItLies) {
   for (int z = -20; z < 20; ++z)
     for (int y = -20; y < 20; ++y)
       for (int x = -30; x < 30; ++x) {
-        const FieldCell c = field_cell(*h, file.data(), {x, y, z});
+        const FieldCell c = field_cell(*h, file.data(), 0, {x, y, z}).value_or(FieldCell{});
         off = std::max(off, std::abs(c.numbers[0] - 2 * heap(x, y, z)));
         EXPECT_NEAR(c.numbers[1], 30 * heap(x, y, z), .2);
         if (heap(x, y, z) > 0) {
@@ -73,13 +73,43 @@ TEST(FieldBlock, ABricksHighestIsNotBelowAnyOfItsCells) {
   }
 }
 
+// A slope over two levels, the finer one only where x < 0: it is the slope everywhere, across the seam too.
+TEST(FieldBlock, LevelsGoOverIntoEachOther) {
+  FieldMoment m;
+  m.cell = .1f, m.flows = true;
+  const auto slope = [](double x, double y, double z) { return 5 + x + .5 * y - .25 * z; };
+  for (std::uint32_t level = 0; level < 2; ++level)
+    for (int z = -2; z < 2; ++z)
+      for (int y = -2; y < 2; ++y)
+        for (int x = -2; x < (level ? 2 : 0); ++x) {
+          FieldBrick b;
+          b.at = {x, y, z}, b.level = level;
+          const double cell = .1 * (1 << level);
+          for (int c = 0; c < 512; ++c) b.cells.push_back(float(slope((8 * x + c % 8 + .5) * cell, (8 * y + c / 8 % 8 + .5) * cell, (8 * z + c / 64 + .5) * cell)));
+          for (auto& v : b.flow) v = {1, 0, -2};
+          m.bricks.push_back(std::move(b));
+        }
+  const std::vector<std::uint8_t> file = field_block(m);
+  std::string why;
+  const auto h = field_head(file, file.size(), why);
+  ASSERT_TRUE(h) << why;
+  EXPECT_EQ(h->levels, 2u);
+  EXPECT_EQ(h->level[0].bricks, 32u); EXPECT_EQ(h->level[1].bricks, 64u);
+  for (double x = -1.5; x < 1.5; x += .037)
+    for (double y = -1.45; y < 1.5; y += .31) {
+      const FieldCell c = field_at(*h, file.data(), {x, y, .3 * y});
+      EXPECT_NEAR(c.numbers[0], slope(x, y, .3 * y), .02) << x << " " << y;
+      EXPECT_NEAR(c.speed[2], -2, 1e-3);
+    }
+}
+
 TEST(FieldBlock, NothingIsAFileTooAndWhatIsNoneIsRefused) {
   std::string why;
   FieldMoment empty;
   empty.cell = 1;
   const std::vector<std::uint8_t> none = field_block(empty);
   ASSERT_TRUE(field_head(none, none.size(), why)) << why;
-  EXPECT_EQ(field_cell(*field_head(none, none.size(), why), none.data(), {0, 0, 0}).numbers[0], 0);
+  EXPECT_EQ(field_at(*field_head(none, none.size(), why), none.data(), {0, 0, 0}).numbers[0], 0);
   const std::vector<std::uint8_t> file = field_block(moment());
   const auto wrong = [&](auto&& change) {
     std::vector<std::uint8_t> f = file;
@@ -94,7 +124,7 @@ TEST(FieldBlock, NothingIsAFileTooAndWhatIsNoneIsRefused) {
   EXPECT_TRUE(wrong([](FieldHead& h) { h.bytes += 4; }));
   EXPECT_TRUE(wrong([](FieldHead& h) { h.channels = 5; }));
   EXPECT_TRUE(wrong([](FieldHead& h) { h.flow_at += 256; }));
-  EXPECT_TRUE(wrong([](FieldHead& h) { h.across[0] = 70000; }));
+  EXPECT_TRUE(wrong([](FieldHead& h) { h.level[0].across[0] = 70000; }));
   EXPECT_TRUE(wrong([](FieldHead& h) { h.cell = 0; }));
   EXPECT_TRUE(wrong([](FieldHead& h) { h.table_at = h.ranges_at; }));
 }

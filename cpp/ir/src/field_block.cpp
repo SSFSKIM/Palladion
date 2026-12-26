@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <tuple>
 
 namespace palladion::ir {
 
@@ -24,12 +25,19 @@ std::optional<FieldHead> field_head(std::span<const std::uint8_t> bytes, std::ui
   if (h.bytes != file) return refuse("says " + std::to_string(h.bytes) + " bytes and has " + std::to_string(file));
   if (h.channels == 0 || h.channels > kMostFieldChannels) return refuse("has " + std::to_string(h.channels) + " channels");
   if (!(h.cell > 0) || !std::isfinite(h.cell) || !(h.fastest >= 0) || !std::isfinite(h.fastest)) return refuse("has cells of no size, or a flow of no speed");
-  std::uint64_t table = 1;
-  for (const std::uint32_t n : h.across) {
-    if (n > 65536) return refuse("has a box too large to be one");
-    table *= n;
+  if (h.levels > kMostFieldLevels || (h.levels == 0) != (h.bricks == 0)) return refuse("has " + std::to_string(h.levels) + " levels for " + std::to_string(h.bricks) + " bricks");
+  std::uint64_t table = 0, bricks = 0;
+  for (std::uint32_t k = 0; k < h.levels; ++k) {
+    std::uint64_t box = 1;
+    for (const std::uint32_t n : h.level[k].across) {
+      if (n > 65536) return refuse("has a box too large to be one");
+      box *= n;
+    }
+    if (box > 1u << 30 || h.level[k].bricks > box) return refuse("has more bricks than its box, or a box too large to be one");
+    if (h.level[k].table != table) return refuse("has a level whose table does not follow the one before");
+    table += box, bricks += h.level[k].bricks;
   }
-  if (table > 1u << 30 || h.bricks > table) return refuse("has more bricks than its box, or a box too large to be one");
+  if (table > 1u << 30 || bricks != h.bricks) return refuse("has not as many bricks as its levels");
   const auto inside = [&](std::uint64_t at, std::uint64_t all, bool there) {
     if (!there) return at == 0;
     return at >= sizeof(FieldHead) && at % 256 == 0 && at <= file && all <= file - at;
@@ -40,30 +48,37 @@ std::optional<FieldHead> field_head(std::span<const std::uint8_t> bytes, std::ui
     return refuse("has a stream that does not lie in it");
   if (some && bytes.size() == file) {
     std::uint32_t next = 0;
-    for (std::uint64_t k = 0; k < table; ++k) {
-      std::uint32_t at;
-      std::memcpy(&at, bytes.data() + h.table_at + 4 * k, 4);
-      if (at != kNoBrick && at != next++) return refuse("has a table that does not name its bricks one after another");
+    const char* const wrong = "has a table that does not name its bricks one after another";
+    for (std::uint32_t l = 0; l < h.levels; ++l) {
+      const FieldLevel& v = h.level[l];
+      const std::uint64_t box = std::uint64_t(v.across[0]) * v.across[1] * v.across[2];
+      const std::uint32_t end = next + v.bricks;
+      for (std::uint64_t k = 0; k < box; ++k) {
+        std::uint32_t at;
+        std::memcpy(&at, bytes.data() + h.table_at + 4 * (v.table + k), 4);
+        if (at != kNoBrick && (at != next++ || at >= end)) return refuse(wrong);
+      }
+      if (next != end) return refuse(wrong);
     }
-    if (next != h.bricks) return refuse("has a table that does not name its bricks one after another");
   }
   return h;
 }
 
-FieldCell field_cell(const FieldHead& h, const std::uint8_t* bytes, std::array<std::int32_t, 3> cell) {
+std::optional<FieldCell> field_cell(const FieldHead& h, const std::uint8_t* bytes, std::uint32_t level, std::array<std::int32_t, 3> cell) {
+  if (level >= h.levels) return std::nullopt;
+  const FieldLevel& v = h.level[level];
   FieldCell out;
-  if (!h.bricks) return out;
   std::uint64_t place = 0, in = 0, piece = 0;
-  for (int a = 2; a >= 0; --a) {
-    const std::int64_t brick = (std::int64_t(cell[a]) >> 3) - h.first[a];
-    if (brick < 0 || brick >= std::int64_t(h.across[a])) return out;
+  for (std::size_t a = 3; a-- > 0;) {
+    const std::int64_t brick = (std::int64_t(cell[a]) >> 3) - v.first[a];
+    if (brick < 0 || brick >= std::int64_t(v.across[a])) return std::nullopt;
     const std::uint64_t c = std::uint64_t(cell[a] & 7);
-    place = place * h.across[a] + std::uint64_t(brick), in = in * 8 + c, piece = piece * 2 + c / 4;
+    place = place * v.across[a] + std::uint64_t(brick), in = in * 8 + c, piece = piece * 2 + c / 4;
   }
   const auto read = [&]<class T>(T& to, std::uint64_t at) { std::memcpy(&to, bytes + at, sizeof to); };
   std::uint32_t at;
-  read(at, h.table_at + 4 * place);
-  if (at == kNoBrick) return out;
+  read(at, h.table_at + 4 * (v.table + place));
+  if (at == kNoBrick) return std::nullopt;
   for (std::uint32_t k = 0; k < h.channels; ++k) {
     FieldRange r;
     read(r, h.ranges_at + (std::uint64_t(at) * h.channels + k) * sizeof r);
@@ -77,58 +92,116 @@ FieldCell field_cell(const FieldHead& h, const std::uint8_t* bytes, std::array<s
   return out;
 }
 
+namespace {
+FieldCell at_level(const FieldHead& h, const std::uint8_t* bytes, std::uint32_t level, std::array<double, 3> place) {
+  for (; level < h.levels; ++level) {
+    const double cell = double(h.cell) * double(1u << level);
+    std::array<std::int32_t, 3> own{}, first{};
+    std::array<double, 3> share{};
+    for (std::size_t a = 0; a < 3; ++a) {
+      const double q = place[a] / cell;
+      own[a] = std::int32_t(std::floor(q)), first[a] = std::int32_t(std::floor(q - .5)), share[a] = q - .5 - first[a];
+    }
+    if (!field_cell(h, bytes, level, own)) continue;
+    FieldCell out;
+    for (int i = 0; i < 8; ++i) {
+      std::array<std::int32_t, 3> c{};
+      std::array<double, 3> middle{};
+      double w = 1;
+      for (std::size_t a = 0; a < 3; ++a) {
+        const int far = i >> a & 1;
+        c[a] = first[a] + far, middle[a] = (c[a] + .5) * cell, w *= far ? share[a] : 1 - share[a];
+      }
+      const std::optional<FieldCell> there = field_cell(h, bytes, level, c);
+      const FieldCell v = there ? *there : at_level(h, bytes, level + 1, middle);
+      for (std::size_t k = 0; k < kMostFieldChannels; ++k) out.numbers[k] += float(w * v.numbers[k]);
+      for (std::size_t k = 0; k < 3; ++k) out.speed[k] += float(w * v.speed[k]);
+    }
+    return out;
+  }
+  return {};
+}
+}  // namespace
+FieldCell field_at(const FieldHead& h, const std::uint8_t* bytes, std::array<double, 3> place) { return at_level(h, bytes, 0, place); }
+
+FieldFrame field_frame(std::span<const FieldPlace> bricks, float cell, std::uint32_t channels, bool flows) {
+  FieldFrame out;
+  FieldHead& h = out.head;
+  std::memset(&h, 0, sizeof h);
+  std::memcpy(h.magic, kFieldMagic, sizeof h.magic);
+  h.cell = cell, h.channels = channels, h.bricks = std::uint32_t(bricks.size()), h.bytes = sizeof h;
+  std::ranges::fill(h.factor, 1.f);
+  if (bricks.empty()) return out;
+  out.order.resize(bricks.size());
+  for (std::uint32_t i = 0; i < bricks.size(); ++i) out.order[i] = i;
+  std::ranges::sort(out.order, {}, [&](std::uint32_t i) { return std::tuple(bricks[i].level, bricks[i].at[2], bricks[i].at[1], bricks[i].at[0]); });
+  std::uint32_t number = 0;
+  h.levels = bricks[out.order.back()].level + 1;
+  for (std::uint32_t l = 0; l < h.levels; ++l) {
+    FieldLevel& v = h.level[l];
+    v.table = std::uint32_t(out.table.size());
+    std::uint32_t end = number;
+    std::array<std::int32_t, 3> low{}, high{};
+    for (; end < out.order.size() && bricks[out.order[end]].level == l; ++end)
+      for (std::size_t a = 0; a < 3; ++a) {
+        const std::int32_t x = bricks[out.order[end]].at[a];
+        low[a] = end == number ? x : std::min(low[a], x), high[a] = end == number ? x : std::max(high[a], x);
+      }
+    if (end == number) continue;
+    for (std::size_t a = 0; a < 3; ++a) v.first[a] = low[a], v.across[a] = std::uint32_t(high[a] - low[a] + 1);
+    v.bricks = end - number;
+    out.table.resize(v.table + std::size_t(v.across[0]) * v.across[1] * v.across[2], kNoBrick);
+    for (; number < end; ++number) {
+      const auto& at = bricks[out.order[number]].at;
+      out.table[v.table + std::size_t(at[0] - low[0]) + v.across[0] * (std::size_t(at[1] - low[1]) + v.across[1] * std::size_t(at[2] - low[2]))] = number;
+    }
+  }
+  const auto stream = [&](std::uint64_t bytes) {
+    const std::uint64_t at = (h.bytes + 255) / 256 * 256;
+    h.bytes = at + bytes;
+    return at;
+  };
+  h.table_at = stream(4 * out.table.size()), h.ranges_at = stream(sizeof(FieldRange) * h.bricks * channels), h.cells_at = stream(kCells * h.bricks * channels);
+  if (flows) h.flow_at = stream(sizeof(FieldFlow) * kPieces * h.bricks);
+  h.bytes = (h.bytes + 3) / 4 * 4;
+  return out;
+}
+
 std::vector<std::uint8_t> field_block(FieldMoment m) {
   std::erase_if(m.bricks, [](const FieldBrick& b) { return std::ranges::none_of(b.cells, [](float x) { return x > 0; }); });
-  std::ranges::sort(m.bricks, {}, [](const FieldBrick& b) { return std::array{b.at[2], b.at[1], b.at[0]}; });
-  FieldHead h{};
-  std::memcpy(h.magic, kFieldMagic, sizeof h.magic);
-  h.cell = m.cell, h.channels = m.channels, h.bricks = std::uint32_t(m.bricks.size());
-  std::ranges::copy(m.factor, h.factor);
-  std::vector<std::uint8_t> out(sizeof h);
-  if (h.bricks) {
-    std::array<std::int32_t, 3> low = m.bricks[0].at, high = low;
+  float fastest = 0;
+  if (m.flows)
     for (const FieldBrick& b : m.bricks)
-      for (std::size_t a = 0; a < 3; ++a) low[a] = std::min(low[a], b.at[a]), high[a] = std::max(high[a], b.at[a]);
-    for (std::size_t a = 0; a < 3; ++a) h.first[a] = low[a], h.across[a] = std::uint32_t(high[a] - low[a] + 1);
-    std::vector<std::uint32_t> table(std::size_t(h.across[0]) * h.across[1] * h.across[2], kNoBrick);
-    std::vector<FieldRange> ranges;
-    std::vector<std::uint8_t> cells;
-    std::vector<FieldFlow> flow;
-    if (m.flows)
-      for (const FieldBrick& b : m.bricks)
-        for (const auto& v : b.flow)
-          for (const float x : v) h.fastest = std::max(h.fastest, std::abs(x));
-    for (std::size_t i = 0; i < m.bricks.size(); ++i) {
-      const FieldBrick& b = m.bricks[i];
-      table[std::size_t(b.at[0] - low[0]) + h.across[0] * (std::size_t(b.at[1] - low[1]) + h.across[1] * std::size_t(b.at[2] - low[2]))] = std::uint32_t(i);
-      for (std::uint32_t k = 0; k < m.channels; ++k) {
-        const std::span<const float> all(b.cells.data() + k * kCells, kCells);
-        const float least = std::ranges::min(all), most = std::ranges::max(all);
-        FieldRange r{least, (most - least) / 255};
-        while (r.low + 255 * r.step < most) r.step = std::nextafter(r.step, std::numeric_limits<float>::infinity());
-        ranges.push_back(r), h.most[k] = std::max(h.most[k], r.low + 255 * r.step);
-        for (const float x : all) cells.push_back(r.step > 0 ? std::uint8_t(std::clamp(std::lround((x - r.low) / r.step), 0l, 255l)) : std::uint8_t(0));
-      }
-      if (h.fastest > 0)
-        for (const auto& v : b.flow) {
-          FieldFlow f{};
-          for (std::size_t a = 0; a < 3; ++a) f.speed[a] = std::int16_t(std::lround(v[a] / h.fastest * 32767));
-          flow.push_back(f);
-        }
+      for (const auto& v : b.flow)
+        for (const float x : v) fastest = std::max(fastest, std::abs(x));
+  std::vector<FieldPlace> places;
+  for (const FieldBrick& b : m.bricks) places.push_back({b.at, b.level});
+  FieldFrame f = field_frame(places, m.cell, m.channels, fastest > 0);
+  FieldHead& h = f.head;
+  std::ranges::copy(m.factor, h.factor);
+  h.fastest = fastest;
+  std::vector<std::uint8_t> out(h.bytes, 0);
+  const auto put = [&](std::uint64_t at, const auto& v) { std::memcpy(out.data() + at, &v, sizeof v); };
+  if (!f.table.empty()) std::memcpy(out.data() + h.table_at, f.table.data(), 4 * f.table.size());
+  for (std::uint64_t i = 0; i < f.order.size(); ++i) {
+    const FieldBrick& b = m.bricks[f.order[i]];
+    for (std::uint32_t k = 0; k < m.channels; ++k) {
+      const std::span<const float> all(b.cells.data() + k * kCells, kCells);
+      const float least = std::ranges::min(all), most = std::ranges::max(all);
+      FieldRange r{least, (most - least) / 255};
+      while (r.low + 255 * r.step < most) r.step = std::nextafter(r.step, std::numeric_limits<float>::infinity());
+      put(h.ranges_at + (i * m.channels + k) * sizeof r, r), h.most[k] = std::max(h.most[k], r.low + 255 * r.step);
+      for (std::uint64_t c = 0; c < kCells; ++c)
+        out[h.cells_at + (i * m.channels + k) * kCells + c] = r.step > 0 ? std::uint8_t(std::clamp(std::lround((all[c] - r.low) / r.step), 0l, 255l)) : std::uint8_t(0);
     }
-    const auto stream = [&](const auto& all) {
-      if (all.empty()) return std::uint64_t(0);
-      out.resize((out.size() + 255) / 256 * 256);
-      const std::uint64_t at = out.size();
-      const auto* from = reinterpret_cast<const std::uint8_t*>(all.data());
-      out.insert(out.end(), from, from + all.size() * sizeof all[0]);
-      return at;
-    };
-    h.table_at = stream(table), h.ranges_at = stream(ranges), h.cells_at = stream(cells), h.flow_at = stream(flow);
-    out.resize((out.size() + 3) / 4 * 4);
+    if (h.fastest > 0)
+      for (std::uint64_t p = 0; p < kPieces; ++p) {
+        FieldFlow w{};
+        for (std::size_t a = 0; a < 3; ++a) w.speed[a] = std::int16_t(std::lround(b.flow[p][a] / h.fastest * 32767));
+        put(h.flow_at + (i * kPieces + p) * sizeof w, w);
+      }
   }
-  h.bytes = out.size();
-  std::memcpy(out.data(), &h, sizeof h);
+  put(0, h);
   return out;
 }
 
