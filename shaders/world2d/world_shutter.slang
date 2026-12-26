@@ -16,7 +16,7 @@
 
 static const uint kReads = 2816u, kRows = 60u, kBlock = 8u, kSums = 480u;
 static const float kOff = 0.125f;       // px, times the grain
-static const uint kMostReads = 4096u;  // of a layer by a tile. Twice as many take twice as long on a way of a frame's width, for .2 of a code
+static const uint kMostReads = 4096u;  // of a layer by a tile, in all its pieces together twice as many. Twice of either takes twice as long, for .2 of a code
 groupshared uint2 sRead[kReads];    // by row, along the movement: what is seen there; then the sum of those of its block so far
 groupshared float4 sSum[kSums];     // by row: of all blocks before each
 
@@ -109,7 +109,7 @@ Path pathOf(uint4* L, float2 corner, float grain, uint which, uint many) {
     p.s0 = floor((at + s.x) / p.ds - 0.499f) * p.ds - at;
     p.cols = min(uint(ceil((s.y - p.s0) / p.ds + 0.499f)), fits);
     p.blocks = (p.cols + kBlock - 1u) / kBlock;
-    p.each = min(max(uint(ceil(p.ds / grain - 0.01f)), 1u), max(kMostReads / (p.rows * p.cols), 1u));
+    p.each = min(max(uint(ceil(p.ds / grain - 0.01f)), 1u), max((many == 1u ? kMostReads : 2u * kMostReads / many) / (p.rows * p.cols), 1u));
     return p;
 }
 
