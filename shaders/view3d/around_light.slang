@@ -16,6 +16,7 @@ struct SkyPicture {
 // between its texels' middles.
 static const float kSkyWidths = 4.7;  // pictures.h
 // What comes along a lobe of it with nothing in the way.
+[ForceInline]  // as openAround
 float3 pictureAlong(SkyPicture p, Along of) {
     const float3 d = float3(dot(p.turn[0].xyz, of.way), dot(p.turn[1].xyz, of.way), dot(p.turn[2].xyz, of.way));
     const float2 at = float2(.5 + atan2(d.x, d.y) / 6.28318531, acos(clamp(d.z, -1.0, 1.0)) / 3.14159265);

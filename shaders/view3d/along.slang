@@ -6,6 +6,7 @@ struct Along {
 };
 // What a surface of normal `n` mirrors to the eye, by GGX's `width`: the way that the lobe's middle has once the surface shuts out
 // what is under it.
+[ForceInline]  // as around_light.slang's openAround
 Along alongLobe(float3 n, float3 toEye, float width) {
     const float nv = dot(n, toEye), left = 1.0 - width;
     Along o;
