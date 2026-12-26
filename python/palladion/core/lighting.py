@@ -11,7 +11,7 @@ import numpy as np
 from palladion.core import nodes as N
 from palladion.core.tables import NUMBER, ROW, Copies
 from palladion.core.timing import FLICKS_PER_SECOND
-from palladion.expr import Expr, Op, _Eval
+from palladion.expr import STOPS, Expr, Op, _Eval
 from palladion.ir import schema_fb as fb
 
 # The clean set, three large lamps that shine at the middle of what the camera first sees: where each stands, in degrees
@@ -148,7 +148,7 @@ class _Start(_Eval):
     def __init__(self) -> None:
         super().__init__()
         self.reading: set = set()
-        self.unknown: set[int] = set()
+        self.unknown: dict[int, str] = {}  # and why, where that is said
 
     def at_start(self, e: Expr) -> np.float64:
         """`e`, its operands before it, so that a long sum is not a deep recursion; of a choice only what is chosen."""
@@ -165,8 +165,8 @@ class _Start(_Eval):
                 continue
             try:
                 self.value(x, None)
-            except _Unknown:  # which an arm not taken may be
-                self.unknown.add(id(x))
+            except _Unknown as why:  # which an arm not taken may be
+                self.unknown[id(x)] = str(why)
         return self.value(e, None)
 
     def _chosen(self, x: Expr, done: set) -> tuple[Expr, ...]:
@@ -182,7 +182,12 @@ class _Start(_Eval):
         if e.op == Op.Time:
             return np.float64(0.0)
         if e.op in (Op.Param, Op.Column) or id(e) in self.unknown:
-            raise _Unknown
+            raise _Unknown(self.unknown.get(id(e), ""))
+        if e.op == STOPS:
+            try:
+                return super().value(e, frame)
+            except NotImplementedError as why:  # when its stops are isn't known yet
+                raise _Unknown(str(why)) from None
         if e.op != Op.Read:
             return super().value(e, frame)
         r = e.owner

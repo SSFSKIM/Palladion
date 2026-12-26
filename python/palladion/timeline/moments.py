@@ -106,8 +106,8 @@ def settle(compiler) -> None:
                 setattr(node, name, w)
         moments.reader = node
         if isinstance(node, Table):  # an `ago` in a formula of a row stays, and the writer refuses it: what a row was is not known here
-            node.columns = tuple(c if not c.formula or any(X.holds(e, X.AT, X.DRAWN) for e in c.formula) or
-                                 (f := moments.settled(c.formula)) is c.formula else replace(c, formula=f) for c in node.columns)
+            node.columns = tuple(c if not c.formula else replace(c, formula=tuple(
+                e if X.holds(e, X.AT, X.DRAWN) else moments.settled(e) for e in c.formula)) for c in node.columns)
         for clip in node.clips():
             fields = (clip.start, clip.end, clip.rate, clip.expr, clip.spring)
             new = moments.settled(fields, clip)

@@ -18,6 +18,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import plain_reads
 from palladion.paint.gradients import LinearGradient, Stop
 from palladion.plot.regions import at_base
+from palladion.three_d.facing import starts
 from palladion_materializer.blobstore.local import BlobStore
 
 from .oneframe_plugin import Builder, compare
@@ -276,6 +277,7 @@ def test_a_stop_may_follow_a_value() -> None:
     (dict(places={0: 1, 1: 2}, time=P.Wait(1)), r"time=X\.time\(since=go\)"),
     (dict(places={0: 1, 1: 2}, time=P.ValueTracker(1)), r"get_value\(\)"),
     (dict(places={0: 1, 1: 2}, time="now"), "a number or a formula"),
+    (dict(places={0: 1, 1: 2}, time=math.nan), "not nan"),
 ], ids=lambda v: v if isinstance(v, str) else "")
 def test_what_is_refused_in_the_authors_words(given, says) -> None:
     with pytest.raises((TypeError, ValueError), match=f"(?s)(stops|blurple).*{says}" if says != "blurple" else says):
@@ -488,8 +490,57 @@ def test_before_the_build_a_moment_is_not_known() -> None:
     assert X.holds(beside.get_left()[0], X.STOPS)
     square = P.Square(P.stops({0: 1, go.end: 3}))
     assert float(at_base(square.width, "a square")) == 1
-    with pytest.raises(NotImplementedError, match=r"only the build knows when that is"):
-        at_base(P.stops({go.start: 0, go.end: 1}, time=X.time() + 5), "a value")
+    for unknown in (P.stops({go.start: 0, go.end: 1}, time=X.time() + 5), P.stops({go.start - 1: 0, go.end: 1}), P.stops({-2: 0, go.end: 1})):
+        with pytest.raises(NotImplementedError, match=r"(?s)test_stops\.py:\d+: what it is at .* only the build knows when those are.*first stop"):
+            at_base(unknown, "a value")
+        assert starts([unknown, 1.0]) is None  # as the axes of a 3D scene ask it of the camera
+    assert starts([P.stops({go.start + 1: 5, go.end: 1})]) == [5]
+
+
+def test_a_camera_whose_start_only_the_build_knows(pld_ir) -> None:
+    """All of it may be moving as the film begins; where a drawing stands in the world the angle it sees says how large that is
+    drawn, and is to be known."""
+    def scene(thing, **camera):
+        s = P.Scene(fps=10)
+        go = P.Wait(1)
+        s.camera.set(**{k: P.stops({t(go) if callable(t) else t: v for t, v in places.items()}) for k, places in camera.items()})
+        s.add(thing)
+        s.play(go)
+        return s
+
+    end = lambda go: go.end
+    early = lambda go: go.start - 1
+    assert pld_ir.build(scene(P.Sphere(), distance={-2: 5, end: 9}, azimuth={early: 0, end: 1}, elevation={-1: 0, end: 1})).returncode == 0
+    drawn = lambda: P.Square().at_distance(9)
+    assert pld_ir.build(scene(drawn(), fov={0: .4, end: 1.2})).returncode == 0
+    for first in (-2, early):
+        with pytest.raises(DiagnosticError, match=r"(?s)SOLID_INVALID: camera\.fov: .*test_stops\.py:\d+.*first stop"):
+            scene(drawn(), fov={first: .4, end: 1.2}).to_wire()
+
+
+@pytest.mark.parametrize("first", ["0", "go.start"])
+def test_an_updater_writes_stops_at_moments(pld_ir, first) -> None:
+    s = P.Scene(fps=FPS)
+    go = P.Wait(1)
+    x = P.stops({0 if first == "0" else go.start: 0, go.end: 3})
+    s.add(set_ := P.Dot(key="set").add_updater(lambda m: m.move_to([x, 0, 0])),
+          grows := P.Dot(P.UP, key="grows").add_updater(lambda m, dt: m.shift([x * dt, 0, 0])))
+    s.wait(.5)
+    s.play(go)
+    s.wait(.5)
+    film, begins = Evaluated(pld_ir.exe, s, pld_ir.tmp), 0 if first == "0" else .5
+    middle = lambda key, f: (film.points(key, f)[:, 0].min() + film.points(key, f)[:, 0].max()) / 2
+    v = at(P.stops({begins: 0, 1.5: 3}), np.arange(len(film.frames)) / FPS)
+    np.testing.assert_allclose([middle("set", f) for f in range(1, len(v))], v[1:], atol=1e-7)
+    np.testing.assert_allclose(middle("grows", len(v) - 1), v[1:].sum() / FPS, atol=1e-6)
+
+
+def test_an_ago_in_a_row_is_what_is_refused_not_the_stops_beside_it() -> None:
+    s, t, go = P.Scene(fps=FPS), P.ValueTracker(0), P.Wait(1)
+    s.add(t, P.Copies(P.Cube(1), P.Rows(2, place=lambda r: (P.stops({go.start: 0, go.end: 3}), X.ago(t.get_value(), .5), r.number))))
+    s.play(go)
+    with pytest.raises(NotImplementedError, match=r"^ago\(\.\.\.\) in a value the timeline"):
+        s.to_wire()
 
 
 # -- a frame alone, and what a layer does ------------------------------------------------------------------------------

@@ -214,7 +214,10 @@ def _clock(time):
     if not _numeric(time):
         raise TypeError(f"stops: time= is the seconds that are read, a number or a formula (`X.time() - row.late`), not {_a(time)}"
                         + (": write its `.get_value()`" if hasattr(time, "get_value") else ""))
-    return fold(time)
+    time = fold(time)
+    if isinstance(time, float) and math.isnan(time):
+        raise ValueError("stops: time= is the seconds that are read, not nan")
+    return time
 
 
 # -- colours ------------------------------------------------------------------------------------------------------------
@@ -302,6 +305,10 @@ def _curve(t: list[float], v: list, clock, ratio: bool):
     return X.clip(out, min(v), max(v)) if all(type(x) is float for x in v) else out  # rounding ends at the outermost stops
 
 
+class NotYet(NotImplementedError):
+    """What a value is hangs on when something plays, and that isn't known yet."""
+
+
 class Course:
     """When the stops of one `P.stops` are, and how it goes between them."""
 
@@ -333,9 +340,11 @@ class Course:
         return _curve(t, [fold(v) for v in values], clock, self.ratio)
 
     def before(self, clock: float, first: float) -> float:
-        """What it is at `clock` where that is known before the film is built: what it starts as."""
-        start = self.times[0] if isinstance(self.times[0], float) else 0.0
-        if clock <= start:
+        """What it is at `clock` where that is known before the film is built: at its first stop or before that. A moment lies
+        at 0 s or later, one with seconds taken from it (`go.start - 1`) maybe earlier."""
+        t = self.times[0]
+        if clock <= (t if isinstance(t, float) else 0.0 if t.later >= 0 else -math.inf):
             return first
-        raise NotImplementedError(f"what P.stops({{...}}) is at {clock:g} s: its stops are at {self!r}, and only the build knows when that is. "
-                                  "Read it from the object that shows it, `.live`, or give the stops in seconds")
+        raise NotYet(f"P.stops({{...}}) at {self.site[0]}:{self.site[1]}: what it is at {clock:g} s is needed before the film is built, and its "
+                     f"stops are at {self!r}: only the build knows when those are. Give what it starts as as the first stop, "
+                     "`{0: 5, go.end: 9}`")
