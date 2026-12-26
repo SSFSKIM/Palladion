@@ -1222,6 +1222,8 @@ class Placement:
 
     def set(self, **kwargs) -> Placement:
         light = {w: kwargs.pop(w) for w in ("emission", "emission_strength", "unlit") if w in kwargs}
+        if "opacity" in kwargs and not hasattr(self, "opacity"):  # which an attribute of that name would not change
+            self.set_opacity(kwargs.pop("opacity"))
         for attr, value in kwargs.items():
             setattr(self, attr, value)
         if light:  # together, in whatever order they are written

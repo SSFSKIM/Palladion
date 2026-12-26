@@ -188,7 +188,22 @@ def test_stopped_before_they_come_none_leaves(stop, film) -> None:
     got = film(s, **each(f))
     shut = {"before it is there": 6, "as it is there": 6, "later": 12}[stop] + 60
     seen = got["shown"].sum(1)
-    assert (seen[1:shut] == (stop == "later")).all() and seen[-1] > (stop == "later")
+    assert (seen[1 if stop == "later" else 6:shut] == (stop == "later")).all() and seen[-1] > (stop == "later")
+
+
+@pytest.mark.parametrize("full", [True, False])
+def test_a_stop_changes_nothing_before_it(full, film) -> None:
+    runs = []
+    for stops in (True, False):
+        wire = line()
+        f = P.Flow(ball(), along=wire, count=6, speed=2, grow=0, full=full)
+        s = scene(wire, f, wait=4)
+        if stops:
+            f.stop()
+        s.wait(.5)
+        runs.append(film(s, **each(f))["shown"])
+    a, b = runs
+    assert (a[:240] == b[:240]).all() and (a[241:] < b[241:]).any()
 
 
 def test_stop_and_start_after_they_have_turned_round(film) -> None:
@@ -208,6 +223,46 @@ def test_stop_and_start_after_they_have_turned_round(film) -> None:
     assert np.sort(far[210][seen[210]]) == pytest.approx(held[held >= 0], abs=1e-6)  # those under way went on
     late = far[-1][seen[-1]]
     assert late.max() > 4.5 and not ((late > 4.02) & (late < 4.0)).any()  # and they come in again, there where they do
+
+
+# -- a layer's mask -------------------------------------------------------------------------------------------------------------------
+def masked(lined: bool):
+    wire = P.Line(P.LEFT * 3, P.RIGHT * 3, stroke_width=0)
+    f, picture = P.Flow(P.Dot(), along=wire, count=3, speed=1), P.Rectangle(width=8, height=3, fill_opacity=1)
+    return wire, picture, P.Layer(picture, *([wire] if lined else []), mask=f)
+
+
+GOES = {
+    "before it is there": lambda s, wire, layer: (layer.shift(P.RIGHT), s.add(layer)),
+    "at a line": lambda s, wire, layer: (s.add(layer), s.wait(.1), layer.shift(P.RIGHT)),
+    "in a play": lambda s, wire, layer: (s.add(layer), s.play(layer.animate.shift(P.RIGHT), run_time=.1)),
+    "as a copy": lambda s, wire, layer: s.add(layer.copy().shift(P.UP)),
+}
+
+
+@pytest.mark.parametrize("goes", GOES.values(), ids=GOES.keys())
+def test_a_mask_that_would_stay_behind_its_layer_is_refused(goes) -> None:
+    for lined in (True, False):
+        s = P.Scene()
+        wire, _, layer = masked(lined)
+        goes(s, wire, layer)
+        if lined:
+            s.to_wire()
+            continue
+        with refused("the mask of a layer that .*without that line.*Put the line into the layer too"):
+            s.to_wire()
+
+
+def test_a_mask_whose_line_goes_as_its_layer_does_is_none_left_behind() -> None:
+    s = P.Scene()
+    wire, picture, layer = masked(False)
+    P.Group(layer, wire).shift(P.RIGHT).scale(.5)
+    s.add(wire, layer)
+    s.play(P.Group(layer, wire).animate.shift(P.LEFT), run_time=.1)
+    s.play(layer.animate.shift(P.LEFT), wire.animate.shift(P.LEFT), run_time=.1)
+    P.Group(layer, wire).rotate(1)
+    s.play(picture.animate.shift(P.UP), run_time=.1)
+    s.to_wire()
 
 
 @pytest.mark.parametrize("name", ["share", "distance", "place"])

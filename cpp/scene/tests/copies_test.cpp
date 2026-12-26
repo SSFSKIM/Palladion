@@ -725,9 +725,9 @@ TEST(FlatCopies, AreWhereTheirTableStandsAlongItsSamples) {
   S::NodeKindUnion u;
   u.Set(std::move(c));
   const std::uint32_t copies = s.add(std::move(u), 0, "Copies");
-  styled(s, s.path(copies, unit_square()));
+  styled(s, s.path(copies, unit_square()), 0);
   const std::uint32_t follows = s.path(0, unit_square());
-  styled(s, follows);
+  styled(s, follows, 0);
   s.base(follows, P::Translation, expr({read(s, copies, C::PointsBox, 0, P::Translation, false, eval::kWorldFrame).id, s.b.constant(0).id, s.b.constant(0).id}));
   span.finish(30);
   const auto built = build(s);

@@ -73,8 +73,8 @@ read_dependencies	91141994ac665c0e703df85f0e8bd462
 progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
 # C2 read (schema 42): a box read counts its group's content, no clip or mask of it; both regions take content_of.
 # C3 read (copies of 2D nodes, c3/flow-engine): the rows of a flat Copies are its Content step's own geometry; where they lie
-# among samples it has the time of them, which varies.cpp takes from CopiesPrep::sampled_until.
-facts_through_reads	8ce0b9ef6d0bc7102bc207c2d44783e8
+# among samples it has the time of its tables' SampleTime, whose steps varies.cpp finds before the Copies' Geometry step.
+facts_through_reads	c2ade5871c18f69e9da9a827721c4f6e
 # N1 D2 read (c12/n1-eval-open): read_graph orders its steps through earliest_ready_order, the heap's order exactly,
 # and walks only the roots that reach a read; every edge, every step's reads and the order are the same.
 # C2 read: a SoftPicture's own transform joins what its step follows (gradient_follows, which varies.cpp uses, and presence).
@@ -98,7 +98,7 @@ facts_through_reads	8ce0b9ef6d0bc7102bc207c2d44783e8
 # C3 (schema 70; N1's read of it is owed): a surface coloured by a ColorScale waits, as its paint, for that scale's ScaleRange
 # (gradient_follows by NodePrep::shader_values, the same list varies.cpp takes); no surface moves or thins by it.
 # C3 (c3/flow as it met schema 70): a flat Copies follows where its tables stand along the samples as one of solids does.
-read_graph	0
+read_graph	f825119caac8b84414521b0d07f42958
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

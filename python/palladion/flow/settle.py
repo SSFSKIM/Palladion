@@ -20,12 +20,13 @@ from palladion.core.nodes import Updater
 from palladion.core.reach import interval_frames
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import Expr, Op
+from palladion.ir import schema_fb as fb
 from palladion.mobject.animate import FLOWS
 from palladion.mobject.own_time import Word
 from palladion.mobject.values import fold, is_expr
 from palladion.timeline.presence import _subtree
 
-from .start import Begins, stands
+from .start import Begins, placed, stands
 from .ways import _refuse
 
 _AWAY = 1e30  # the rate of a flow that is not on the scene
@@ -83,6 +84,7 @@ def _settle(compiler, node, course, updaters: list) -> None:
     course.refresh(node)
     if compiler.only is None:
         _refuse_bent(compiler, course)
+        _refuse_left_behind(compiler, course)
     course.frame.of(node if not _stands_still(node) or not _as_made(node) else None)
     course.lay(_stands_still)
     course.settled = compiler
@@ -268,6 +270,44 @@ def _refuse_bent(compiler, course) -> None:
                     "only once that is worked out.", "Let them flow along `line.copy()`, which keeps the shape and need not be on the scene. For "
                     "a line that bends while they flow, draw it by values that change, `P.Line(a.live.get_center(), b.live.get_center())` or "
                     "`ax.plot(lambda x: k.value * x**2)`: they follow it. A move, a turn and a size need nothing.")
+
+
+def _refuse_left_behind(compiler, course) -> None:
+    """Refuses the mask of a layer that goes somewhere without the line on which the mask's things stay."""
+    mask = course.seen
+    while mask is not None and mask.group_part != fb.Part.Mask:
+        mask = mask.parent
+    if mask is None or mask.parent is None or course.kept is not None or not hasattr(compiler, "authors"):
+        return
+    layer = [mask.parent, *_above(mask.parent)]
+    for k, way in enumerate(course.ways):
+        line = [] if way.node is None else [way.node, *_above(way.node)]
+        if any(n is mask.parent for n in line):
+            continue
+        alone = "" if course.masked is None or _went_alike(*course.masked[k], stands(mask.parent), placed(way)) else "was moved"
+        if not alone:
+            moves, goes = (_moved_by(compiler, a, b) for a, b in ((layer, line), (line, layer)))
+            alone = next((f"moves{f' at {w.site[0]}:{w.site[1]}' if getattr(w, 'site', None) else ''}"
+                          for w, span in moves if all(w is not v and span != other for v, other in goes)), "")
+        if alone:
+            _refuse(f"the things that flow along {way.said} are the mask of a layer that {alone} without that line: they stay where the "
+                    "line is, so the layer would not show where it goes.", "Put the line into the layer too, `layer.add(line)`; one of "
+                    "`stroke_width=0` is not drawn. Or leave the layer where it is and move what it shows, `picture.animate.shift(...)`.")
+
+
+def _went_alike(layer, line, layer_now, line_now) -> bool:
+    """Whether a line has gone as a layer has since the one stood so, 3 by 4, and the other had these points; true where that isn't known."""
+    if line.shape != line_now.shape or not all(np.isfinite(M).all() for M in (layer, line, layer_now, line_now)) or not abs(np.linalg.det(layer[:, :3])) > 1e-12:
+        return True
+    by = np.vstack((layer_now, (0, 0, 0, 1))) @ np.linalg.inv(np.vstack((layer, (0, 0, 0, 1))))
+    return bool(np.allclose(line @ by[:3, :3].T + by[:3, 3], line_now, atol=1e-6))
+
+
+def _moved_by(compiler, these: list, others: list) -> list:
+    """What moves one of `these` nodes that is none of the `others`, and from which frame to which."""
+    frames, _ = interval_frames(compiler.core, compiler.table_frames, compiler.known_frames)
+    found = {id(w): w for n in these if all(n is not m for m in others) for p in PLACING for w in compiler.writers(n, p)}
+    return [(w, frames[id(i)] if (i := compiler.intervals.get(id(w))) is not None else None) for w in found.values()]
 
 
 def _bends(item) -> list:

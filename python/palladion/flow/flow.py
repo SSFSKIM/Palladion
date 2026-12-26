@@ -16,7 +16,7 @@ from palladion.mobject import at_line
 from palladion.mobject.animate import FLOWS
 from palladion.mobject.frame import add, inverse, linear_of, map_rows, mul
 from palladion.mobject.handle import Mobject, is_view
-from palladion.mobject.plain_reads import line
+from palladion.mobject.plain_reads import Off, line
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import Lin, fold, is_expr, lin_reduce, point
 from palladion.rows import Row, Rows, of_a_row
@@ -24,7 +24,7 @@ from palladion.three_d.copies import Copies, Copy
 
 from . import course as C
 from .arrange import arrange
-from .start import stands, starts
+from .start import placed, stands, starts
 from .ways import _refuse, ways
 
 _TAKEN = {"place": ("where each is, the line says.", "Its distance from the start is `at=`, that from the line `offset=`."),
@@ -80,13 +80,16 @@ class Flow(Copies):
 
     **The path**, `along=`: any object that draws a line (a shape, a plotted function, a `Curve3D`), the points of one, or several,
     in a group or a list. Each stroke is a way of its own; one that begins on another goes on from it in step, so what comes down
-    a trunk goes into its branches. The path may move, turn, grow or change its shape: `speed` stays what it is in scene units,
-    and each thing keeps its share of the way, so none of them jumps. On a closed line they go round for ever, on an open one
-    they come in again at the start.
+    a trunk goes into its branches. The path may move, turn and grow: `speed` stays what it is in scene units, and each thing keeps
+    its share of the way, so none of them jumps. (Under a quarter of the length that it had they go no faster.) A function's line
+    may change its shape too; what a `Transform` changes has no things on it meanwhile. On a closed line they go round for ever, on
+    an open one they come in again at the start.
 
-    **How many:** `count=` in all, or `gap=` scene units from one to the next; neither, and there are two of their own lengths
-    between. They come evenly, or with `evenly=False` at random, no two on one another (`seed=` gives another order).
-    `at=[0, .4, 1.1]` says how far from the start each is as the scene begins.
+    **How many:** `count=` in all, over every stroke, or `gap=` scene units from one to the next; neither, and there are two of
+    their own lengths between. They come evenly, or with `evenly=False` at random, no two on one another (`seed=` gives another
+    order). `at=[0, .4, 1.1]` says how far from the start each is as they come on the scene; those go the whole route, from the trunk
+    into a branch as the same ones. Of the others each stroke has its own, so a colour that differs by row changes at a joint, and
+    where each has a speed of its own the strokes go by themselves.
 
     **`speed=`**, scene units a second: a number, a value that changes, one a row, or a function: `speed=lambda c: .5 + c.share`.
     A function may go by the place and by the row and by a value, where it is their product. Below 0 they go backwards, and
@@ -95,7 +98,8 @@ class Flow(Copies):
     **`width=`** of the vessel, a number or a function of the place (`c.share`, `c.distance`, `c.place`), spreads them over it.
     As much flows through every part of it, so they are slower and closer where it is wide, and `speed` is that at its start.
     Where the line bends within a smaller radius than half the width, its inner side folds over itself and they crowd there.
-    **`offset=`** is how far to the left of the line they go, in space also `(left, up)`: lanes.
+    **`offset=`** is how far to the left of the line they go, in space also `(left, up)`: lanes. Both are lengths of the drawing: a
+    group of the path and the flow that is scaled takes them with it.
 
     **How they stand:** `turn="along"` as a rigid thing whose ends are on the line; `"upright"` turned to where they go and
     otherwise level (in space); a number, or whatever a row's `turn` takes: `turn=0` is as the thing comes. `size=` and `shown=`
@@ -110,7 +114,8 @@ class Flow(Copies):
     `c.distance`. `cells[17]` is one of them, to follow: `label.always.next_to(cells[17])`, `scene.camera.set(look_at=cells[17])`.
 
     They stay on their path: a shift or a turn said of the flow itself moves none of them (move the path, or both in a
-    group); a size makes each larger where it is."""
+    group); a size makes each larger where it is. The box of the flow, by which others stand beside it, is that of its line and of
+    what goes there, so it doesn't change as they go. A copy goes on from where the flow is at that line."""
 
     def __init__(self, thing, along, *, count: int | None = None, gap: float | None = None, speed=1.0, at=None, evenly: bool = True,
                  seed: int = 0, width=None, offset=0.0, turn="along", size=1.0, shown=True, grow: float | None = None, full: bool = True,
@@ -203,6 +208,7 @@ class Course:
                     "Let a solid flow there, P.Sphere(radius=.1), or draw the line flat.")
         self.columns, self.own = columns, dict(size=size, shown=shown, offset=offset, turn=turn)
         self.past, self.author, self.kept = None, self, None  # of a copy (`_made_from`, `kept_by`)
+        self.masked = None  # `masks`
         if how["count"] is None and how["gap"] is None and how["at"] is None:  # as many as there are rows of a column
             how["count"] = next((len(v) for v in (*columns.values(), *self.own.values()) if isinstance(v, (list, np.ndarray)) and np.ndim(v)), None)
         self.width = width
@@ -737,18 +743,18 @@ class Course:
         first, table = self.first, self.track.table
         road = _where(row, first)
         share = [(row - float(f)) / k.samples for f, k in zip(first, t, strict=True)]
-        made = [table.read("made at", d) for d in range(3)]
+        made = [table.cell("made at", d) for d in range(3)]
         shape = [tuple(map(X.lift, w.formula(u))) if w.formula is not None else made for w, u in zip(self.ways, share, strict=True)]
         if any(w.formula is not None for w in self.ways):
             C.put(self.track, "place", formula=[_among(road, [p[d] for p in shape]) for d in range(3)])
         if self.wide:
-            made_at, here = ([table.read(name, d) for d in range(3)] for name in ("there", "place"))
+            made_at, here = ([table.cell(name, d) for d in range(3)] for name in ("there", "place"))
             place = [_among(road, list(v)) for v in zip(*(made_at if k.way.formula is None else self._made_at(k, here) for k in t), strict=True)]
-            half = X.substitute((self.half,), {_SHARE: table.read("share"), _DISTANCE: table.read("distance"),
+            half = X.substitute((self.half,), {_SHARE: table.cell("share"), _DISTANCE: table.cell("distance"),
                                                **{_PLACE + d: X.lift(place[d]) for d in range(3)}})
             C.put(self.track, "half", formula=half)
-            ratio = table.read("half") / table.read("half", row=_among(road, [float(f) for f in first]))
-            C.put(self.track, "slow", formula=[table.read("apart") * (ratio if self.flat else ratio * ratio)])
+            ratio = table.cell("half") / table.cell("half", row=_among(road, [float(f) for f in first]))
+            C.put(self.track, "slow", formula=[table.cell("apart") * (ratio if self.flat else ratio * ratio)])
 
     def groups(self, worlds=None) -> list:
         """The trackers of how far has been gone, each with how much longer its ways are than they were made. Ways that go on
@@ -836,7 +842,7 @@ class Course:
         for name in ("track", "roads", "rows"):
             rows = object.__new__(Rows)
             rows.__dict__.update(getattr(self, name).__dict__)
-            own[id(rows.table)] = rows.table = rows.table.copy()
+            own[id(rows.table)] = rows.node = rows.table.copy()
             setattr(new, name, rows)
         for n in (*self.goings, *self.totals, *self.frame.nodes):
             own[id(n)] = n.copy()
@@ -898,6 +904,12 @@ class Course:
         keep(tuple(map(X.lift, follows)))
         node.course, _ = self._own(copies, True)
         node.course.kept, node.course.seen, node.table = copies, self.seen, node.course.rows.table
+
+    def masks(self, layer) -> None:
+        """These have become the mask of a layer, `layer` its node, or part of that: where it and their lines stand, by which `settle`
+        knows whether the one then went without the others."""
+        with Off():
+            self.masked = [(stands(layer), placed(w)) for w in self.ways]
 
     def seat(self, row, what: str) -> tuple:
         """What a row's thing has of `what`, one of `formulas`, as values of its own that anything of the scene may follow: said
@@ -983,7 +995,7 @@ class Course:
         of = {}
         for name in ("own size", "own offset"):
             column = next((c for c in self.rows.table.columns if c.name == name), None)
-            got = None if column is None else starts([self.rows.table.read(name, i) for i in range(column.width)], (rows, rows))
+            got = None if column is None else starts([self.rows.table.cell(name, i) for i in range(column.width)], (rows, rows))
             of[name] = 0.0 if got is None or not np.isfinite(got).all() else float(np.abs(got).max())
         half = None if self.half is None else max(float(self.tracks[k].half.max()) for k in ways)
         aside = max(self.length, self.across) / 2 * (of["own size"] or 1.0) + of["own offset"]

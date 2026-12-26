@@ -98,7 +98,7 @@ class Begins:
     def of(self, column: int, component: int) -> np.ndarray | None:
         if (column, component) not in self.said:
             t = self.table
-            got = starts((t.read(t.columns[column].name, component),), (np.arange(t.rows), np.arange(t.rows)), self.kept)
+            got = starts((t.cell(t.columns[column].name, component),), (np.arange(t.rows), np.arange(t.rows)), self.kept)
             self.said[column, component] = None if got is None else got[0]
         return self.said[column, component]
 
@@ -114,6 +114,13 @@ def stands(node) -> np.ndarray:
     return A
 
 
+def placed(way) -> np.ndarray:
+    """The points of a way in the scene as they stand at this line; of one that a function makes, four that go with its node."""
+    M, a = stands(way.node), np.vstack((np.zeros(3), np.eye(3))) if way.points is None else np.asarray(way.points, float)
+    a = a if a.shape[1] == 3 else np.column_stack((a, np.zeros(len(a))))
+    return a @ M[:, :3].T + M[:, 3]
+
+
 def _number(v) -> float:
     v = fold(v)
     if not is_expr(v):
@@ -122,4 +129,4 @@ def _number(v) -> float:
     return math.nan if got is None else float(got[0])
 
 
-__all__ = ["Begins", "stands", "starts"]
+__all__ = ["Begins", "placed", "stands", "starts"]
