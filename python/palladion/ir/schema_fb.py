@@ -584,23 +584,23 @@ class Projection(object):
 # Cone and Shaft are light alone, which goes along the node's local +Z from 0 to 1 and ends there softly. Cone: round that axis,
 # from the radius `core`, a lamp's, to 1, and as much weaker as it is wider; a beam where `core` is 1. Shaft: a window's, from
 # -1 to 1 along +X and +Y, with sides that are soft over `core` of that.
-# Shader: what a shader of the package draws, for each line of sight between two distances. Its light is in cd/m2, or what is
-# shown where the domain is DisplayReferred; Strength times Opacity, up to 1, is how much of it there is. It covers by what the
-# shader lets through.
 # Point: a point of light, a star or a far lamp. It is
 # drawn as a Ball 5 of 1080 parts of the frame's height across, times its scale, and Strength is the light that comes from it to the camera, not
 # how bright it is where it is: 1 is, in a lens of 22.6 degrees, as bright in its middle as its LightColor says. From 10000 on
 # it grows instead. So it is the same at every distance and size of the picture, and in a longer lens the same light on a smaller
 # piece of the sky. A drawing may lie under it, which stands for it in a scene without a camera or with layers in the world, where
 # the Point is nothing; in any other the drawing is.
+# Shader: what a shader of the package draws, for each line of sight between two distances. Its light is in cd/m2, or what is
+# shown where the domain is DisplayReferred; Strength times Opacity, up to 1, is how much of it there is. It covers by what the
+# shader lets through.
 class DensityKind(object):
     Ball = 0
     Halo = 1
     Haze = 2
     Cone = 3
     Shaft = 4
-    Point = 5
     Shader = 6
+    Point = 7
 
 
 # How the values of two samples of a Column mix, x the earlier's, y the later's and w the way between them, and what
