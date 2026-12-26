@@ -11,6 +11,7 @@ over, on its way already."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from numbers import Real
 
@@ -69,7 +70,10 @@ class When:
 
     def overlap(self, a, b) -> bool:
         """Whether it is known that `a` isn't over as `b` begins."""
-        return a in self and b in self and self.sure(b)[0] and self.frames(a)[1] > self.frames(b)[0]
+        if a not in self or b not in self:
+            return False
+        near = 0 if self.sure(b)[0] else 1 if isinstance(b._at, Real) and self.begins() is not None else math.inf  # a second of the scene is known but for its rounding
+        return self.frames(a)[1] > self.frames(b)[0] + near
 
     def own(self, item) -> tuple[float, float]:
         """The frames, whole or not, at which the item's own time starts and ends."""
