@@ -5,18 +5,18 @@
 //
 // Light is averaged over the shutter, the picture over the pixel's area (root I4, "The picture at a place of the pixel"). So
 // each of the pixel's four 3D samples keeps means of its own over the steps of a run, and the view runs on those.
+#include "../common/palladion/light_colour.slang"
 #include "alike.slang"
 // One place's sums over the instants of a run, or an instant's own values.
 struct Parts {
     float4 ow;  // O: what shows there without the view, the background and in-world content; and W: how much the scene covers
     float4 s;   // S: the scene's light; and C: at each instant W times the light's luminance
 };
-float luminanceOf(float3 light) { return dot(light, float3(0.2126, 0.7152, 0.0722)); }
 // An instant's, with its C: the one place that says what C is. The light of surfaces counts by the cover W, in which a shown
 // thing before them (a card, an unlit pane) has taken its share and a lit half-opaque one has not. A density sends more
 // light than it covers: `stored` is C where the view keeps one (the eighth half of a sample's record), 0 where it doesn't.
 Parts placeWith(float4 ow, float3 s, float stored = 0.0) {
-    return { ow, float4(s, stored > 0.0 ? stored : ow.w * luminanceOf(s)) };
+    return { ow, float4(s, stored > 0.0 ? stored : ow.w * lightLuminance(s)) };
 }
 void gather(inout Parts to, Parts p, float share = 1.0) { to.ow += share * p.ow; to.s += share * p.s; }
 // What a pixel shows beside the picture of its mean light: the mean of its places' pictures, less that. A view that has looked at its
@@ -41,7 +41,7 @@ bool gapOf(uint4* samples, out float3 gap) {
 // Where nothing changed o is W, and opacity stays opacity.
 float3 placePicture(Parts p, float m) {
     const float3 shown = p.ow.xyz / m;
-    const float W = p.ow.w / m, y = luminanceOf(p.s.xyz);
+    const float W = p.ow.w / m, y = lightLuminance(p.s.xyz);
     const float o = y > 0.0 ? saturate(p.s.w / y) : W;
     float3 k = float3(1);
     if (abs(o - W) > 1.0 / 65536.0) k = saturate(shown / max(1.0 - W, 1.0 / 65536.0));
@@ -110,7 +110,7 @@ Mean meanOf<P : IPlaces>(P p, float4 q, float m) {
         if (j != 0u) a = p.place(j);
         same = same && all(a.ow == first.ow) && all(a.s == first.s);
         gather(mean.p, a, q[j]);
-        mean.may = mean.may && a.s.w == a.ow.w * luminanceOf(a.s.xyz);
+        mean.may = mean.may && a.s.w == a.ow.w * lightLuminance(a.s.xyz);
         if (a.ow.w <= 0.0) continue;
         mean.low = min(mean.low, a.s.xyz / a.ow.w);
         mean.high = max(mean.high, a.s.xyz / a.ow.w);

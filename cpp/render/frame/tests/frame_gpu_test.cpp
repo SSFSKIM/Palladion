@@ -47,6 +47,8 @@
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/ir/hash.h"
+#include "palladion/ir/light_colour.h"
+#include "palladion/ir/look.h"
 #include "palladion/render/frame/view_transform.h"
 #include "palladion/rhi/shader.h"
 #include "palladion/rhi/testing.h"
@@ -442,9 +444,11 @@ Recompute recompute(rhi::Device& dev, const fr::FrameOutput& out, const Y10Captu
       }
       for (size_t j = 0; j < 4; ++j) {
         cf::Exposure& e = run[j];
-        for (size_t c = 0; c < 3; ++c) e.O[c] += three_d ? px.O[j][c] : bg[c], e.S[c] += px.S[j][c];
+        // The closed forms work over sRGB's primaries, the brightness that they weigh with too.
+        const cf::Rgb light = palladion::ir::from_light(cf::Rgb{px.S[j][0], px.S[j][1], px.S[j][2]});
+        for (size_t c = 0; c < 3; ++c) e.O[c] += three_d ? px.O[j][c] : bg[c], e.S[c] += light[c];
         e.W += px.W[j];
-        e.C += px.W[j] * (0.2126 * px.S[j][0] + 0.7152 * px.S[j][1] + 0.0722 * px.S[j][2]);
+        e.C += px.W[j] * (0.2126 * light[0] + 0.7152 * light[1] + 0.0722 * light[2]);
       }
       ++m;
       prev = rec;
@@ -1194,8 +1198,7 @@ TEST_P(FrameGpuTest, EachOpenColorIOViewIsWithinOneCodeOfItsCpuProcessorOnK4sPat
   const std::map<std::string, oc::View> cpu = {
       {"AgX", {PLD_FRAME_COLOUR_DIR "/agx.ocio", "Linear Rec.709 (sRGB)", "sRGB - Display", "AgX"}},
       {"ACES 2.1",
-       {"ocio://cg-config-v5.0.0_aces-v2.1_ocio-v2.6", "Linear Rec.709 (sRGB)", "sRGB - Display", "ACES 2.0 - SDR 100 nits (Rec.709)"}},
-      {"AgX film", {PLD_FRAME_COLOUR_DIR "/agx.ocio", "Linear Rec.709 (sRGB)", "sRGB - Display", "AgX film"}}};
+       {"ocio://cg-config-v5.0.0_aces-v2.1_ocio-v2.6", "Linear Rec.709 (sRGB)", "sRGB - Display", "ACES 2.0 - SDR 100 nits (Rec.709)"}}};
   const std::vector<oc::Patch> patches = oc::patches();
   const uint32_t W = oc::kPatchWidth, H = uint32_t(patches.size()) / W;
   kit::Scene s(W, H, 1);
@@ -1208,7 +1211,7 @@ TEST_P(FrameGpuTest, EachOpenColorIOViewIsWithinOneCodeOfItsCpuProcessorOnK4sPat
   size_t seen = 0;
   for (const fr::ViewTransformEntry& v : fr::view_transforms()) {
     if (v.kind != fr::ViewTransformKind::OpenColorIO) {
-      if (v.name.starts_with("test:")) continue;  // the closed-form fixtures hold it
+      if (v.name.starts_with("test:") || v.name.ends_with(palladion::ir::kOnPq)) continue;  // the closed-form fixtures hold it, and pld_looks_gpu_test
       SCOPED_TRACE(std::string(v.name));
       cf::Built b;
       s.finish(b, std::string(v.name), 4);

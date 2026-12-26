@@ -23,6 +23,7 @@
 // (engine.out.surface's linear plane, shaders/loop). The tiles that one read at a time answers and no overlay touches are
 // written so by csStill, csAlong and csAlongGlass, all others by csCodes from the picture that their kernels stored. The
 // samples are the same either way, but for a code here and there where a driver rounds one kernel's last places otherwise.
+import palladion.gpu.push;
 #ifdef MOTION
 #define GIVEN
 #endif
@@ -103,24 +104,27 @@ struct LookupPush {
     float* tables;
     Params* p;
     ViewRef* views;
+    [MayBeNullIn("csStill csAlong csAlongGlass csGeneral csGlass csPlain csCovered csAmong csAmongStill csOver csOverGlass csOverCards")]  // read under UNDER
     uint* counts;   // the hidden pixels (list()); csCount's sums
 #ifdef CODES
     uint2* cells;   // of 16 x 16 (row_cells.slang)
 #else
-    uint* over;     // a tiled overlay's tiles (overlay_record.slang)
+    [MayBeNull] uint* over;  // a tiled overlay's tiles, or null (overlay_record.slang)
 #endif
+    [MayBeNullIn("csStill csAlong csAlongGlass csGeneral csGlass csPlain csCovered csAmong csAmongStill csOver csOverGlass csOverCards")]  // read under UNDER
     uint* given;    // the tiles where what lies under the nearest surfaces is drawn: a draw's four words, a dispatch's, the tiles (x | y << 16)
     List* lists;    // [layer][view][near, far][tile]
     uint* kinds;    // [tile]
 #ifdef CODES
     uint* bytes;    // the output's
 #else
-    uint4* overlay; // the shutter's one overlay, or null; with several, `overlays`
+    [MayBeNull] uint4* overlay;  // the shutter's one overlay, or null; with several, `overlays`
 #endif
     uint* queue;    // the tiles by what draws them: tile_list.slang's
     uint flags;
     uint which;     // the list (listOf)
     OverlayRef* overlays;
+    [MayBeNullIn("csStill csAlong csAlongGlass csGeneral csGlass csPlain csCovered csAmong csAmongStill")]  // read with several overlays
     uint* varied;   // the pixels where the steps' overlays differ, as the hidden ones are listed
     DescriptorHandle<RWTexture2D<float4>> picture;
     DescriptorHandle<Texture2D<float4>> drawn;  // the same for csCodes to read
@@ -149,7 +153,7 @@ void csRefs() {
 #endif
 }
 
-struct OverlayPush { OverlayRef* to; uint4* pixels; uint4* tiles; };
+struct OverlayPush { OverlayRef* to; [MayBeNull] uint4* pixels; [MayBeNull] uint4* tiles; };  // csOverlays reads through neither
 [[vk::push_constant]] ConstantBuffer<OverlayPush> put;
 [shader("compute")]
 [numthreads(1, 1, 1)]
@@ -536,7 +540,7 @@ Exposure unexposed() {
 // the lamp for a part of the time, and C is the light. Where the light ends in the pixel, or goes by no more than half of one, a part of its places
 // had none.
 float3 onePicture(Exposure e, float m, out bool near) {
-    const float half = 0.5 * (abs(e.across) + abs(e.down)), light = luminanceOf(e.all.s.xyz), even = saturate(1.0 - 3.0 * half / max(light, 1e-20)) * saturate(2.0 * e.way - 1.0);
+    const float half = 0.5 * (abs(e.across) + abs(e.down)), light = lightLuminance(e.all.s.xyz), even = saturate(1.0 - 3.0 * half / max(light, 1e-20)) * saturate(2.0 * e.way - 1.0);
     Parts all = e.all;
     all.s.w = lerp(all.s.w, max(all.s.w, light), even * saturate(e.bare / m));
     const float3 seen = placePicture(all, m);
@@ -667,7 +671,7 @@ void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3
         if (both && j == 0u) first = a.xyz;
         else if (both && any(abs(a.xyz - first) > 0.01)) shows = true;
         if (!innermost(j)) continue;
-        const float light = 0.5 * luminanceOf(both ? b : a.xyz);
+        const float light = 0.5 * lightLuminance(both ? b : a.xyz);
         across += (j & 3u) == 2u ? light : -light;
         down += j > 8u ? light : -light;
     }
@@ -1283,11 +1287,11 @@ void codes(uint2 tile, uint i) {
     uint2 part = uint2(0u);
     if (CODES == 10) {
         Kept42 kept;
-        if (mine) kept = keep42<8>(to.rows, block42(picture, to.extent, false, 4u * block.x, 2u * block.y), place, g.bytes, to.stride, block.y, block.x);
+        if (mine) kept = keep42<8>(to.rows, block42(picture, to.extent, false, 4u * block.x, 2u * block.y), false, place, g.bytes, to.stride, block.y, block.x);
         GroupMemoryBarrierWithGroupSync();
         uint2 words[3];
         if (mine) {
-            write42<8>(kept, place, int2(picture.origin / 2u), int2(even / 2u), g.bytes, to.stride, chroma, block.y, block.x, words);
+            write42<8>(kept, false, place, int2(picture.origin / 2u), int2(even / 2u), g.bytes, to.stride, chroma, block.y, block.x, words);
             part = cellPart10(block, words);
         }
     } else if (mine) part = cellPart(block, nv12Block(picture, to.extent, to.rows, g.bytes, to.stride, chroma, block.y, block.x));
@@ -1347,7 +1351,7 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
         float4 ow = c;
         float3 s = d;
         apart(ow, s);
-        cover += w * ow.w * luminanceOf(s);
+        cover += w * ow.w * lightLuminance(s);
         held += w;
         if ((k - first) % few != few - 1 && k != last) continue;
         const float both = held;
@@ -1355,13 +1359,13 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
         [ForceUnroll] for (uint i = 0; i < 2u; ++i) {
             const float2 on = float2(column - 0.5 * float(few - 1), line + (i == 0u ? -0.5 : 0.5));
             readAlong<whole>(r, between, (clamp(steep ? on.yx : on, float2(0.0), edge) + 0.5) * texel, c, d);
-            aside[i] += both * luminanceOf(oneLight() ? c.xyz : d);
+            aside[i] += both * lightLuminance(oneLight() ? c.xyz : d);
         }
     }
     float4 c;
     float3 d;
     close<kTwoLights>(all, c, d);
-    const float light = luminanceOf(oneLight() ? c.xyz : d);
+    const float light = lightLuminance(oneLight() ? c.xyz : d);
     sum.across = aside[0] - light, sum.down = aside[1] - light;
     sum.across *= 2.0, sum.down *= 2.0;
     sum.way = distance(a, b);

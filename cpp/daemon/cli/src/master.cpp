@@ -666,7 +666,7 @@ bool master(Client& client, const MasterOptions& o) {
     q.rate = plan->rate;
     q.sound = track.file, q.soundSamples = track.samples;
     q.output = beside.finished.string();
-    q.output_transform = ir::output_transform_of(o.output_transform).value_or(ir::OutputTransform::Srgb);
+    q.output_transform = ir::output_transform_of(o.output_transform).value_or(ir::OutputTransform::Srgb), q.bits = p.bits;
     if (!media::assemble(q, &error)) ok = say(error);
     const auto write = [&](const fs::path& file, const std::string& text) {
       return ir::write_file_atomic(file, std::span(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()), error) ||

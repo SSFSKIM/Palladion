@@ -545,8 +545,9 @@ TEST_P(ShutterCodesGpu, AreTheSamplesOfThePassesTheyReplace) {
         bytes[on] = tight(bytes[on], bits, width, height);
       }
       ASSERT_EQ(bytes[0].size(), bytes[1].size());
-      // A kernel of its own rounds a last place its own way here and there: on an L4 up to 169 of 345600 samples of 8 bits,
-      // and nine times as many of 10 bits, whose codes are finer and whose chroma is sharpened.
+      // A kernel of its own rounds a last place its own way here and there, and the look makes up to a hundred times as much of
+      // it (its polynomial's terms cancel). On an L4 that is another code in up to 2193 of 345600 samples of 8 bits, in some of
+      // the frames and hardly in the others: where colours are flat many pixels go over together. It is never more than one code.
       std::size_t samples = 0, differ = 0;
       int most = 0;
       for (std::size_t i = 0, size = bits > 8 ? 2 : 1; i + size <= bytes[0].size(); i += size, ++samples) {
@@ -556,7 +557,7 @@ TEST_P(ShutterCodesGpu, AreTheSamplesOfThePassesTheyReplace) {
       }
       if (differ) std::printf("[codes] %zu of %zu samples differ, at most by %d\n", differ, samples, most);
       EXPECT_LE(most, 1);
-      EXPECT_LE(differ, samples / (bits > 8 ? 100 : 1000));
+      EXPECT_LE(differ, samples / 100);
       EXPECT_GT(std::set(bytes[1].begin(), bytes[1].end()).size(), 16u);
     }
   }
@@ -585,7 +586,7 @@ struct Crossing {
   float wide, way;
   enum Ground { Black, White, Grey, Wall } ground;  // the bare background, or a dim wall
 };
-constexpr const char* kLook = "AgX film";
+constexpr const char* kLook = "film 2";
 constexpr double kLamp[3] = {24, 18, 11}, kWall[3] = {.05, .045, .04};
 constexpr double kTop = 100.3, kBottom = 130.6, kMiddle = 320.2;  // px
 std::shared_ptr<const scene::FrameDescription> crossing(const Meshes& meshes, const Crossing& c, U steps) {

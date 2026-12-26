@@ -48,7 +48,7 @@ static const uint GLASS = 4u, GLASS_MOVES = 8u, ABOVE = 16u, GLASS_DISPLAY = 32u
 // Its background is not used here.
 struct Unused { float* tables; uint flags; };
 static const Unused g = { nullptr, 0u };
-float3 ocioViewTransform(uint view, float3 x) { return x; }
+float3 viewLight(uint view, float3 x) { return x; }
 #define OWN_LOOK
 float3 toneMap(float3 x) { return lookLight(gLight.flags >> 8, x * gLight.exposure) / gLight.exposure; }
 float exposureOfLook() { return gLight.exposure; }

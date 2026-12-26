@@ -6,6 +6,7 @@
 #include <numbers>
 #include <numeric>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "frame_light.h"
@@ -36,6 +37,8 @@ void each_node(const S::ScenePackage& pkg, Each&& each) {
   for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) each(i, *nodes->Get(i));
 }
 
+constexpr std::uint32_t kNobody = 0xFFFFFFFFu;
+
 bool zero(const S::Vec3* v) { return !v || (v->x() == 0 && v->y() == 0 && v->z() == 0); }
 
 }  // namespace
@@ -61,7 +64,7 @@ std::vector<NodePrep::SkyImage::Part> sky_parts(const S::ImageData& image, std::
       const std::array<double, 3> to{flat * round[x][0], flat * round[x][1], z};
       for (const auto& cap : caps)
         if (to[0] * cap[0] + to[1] * cap[1] + to[2] * cap[2] > std::cos(cap[3]))
-          if (const double bright = luminance(c); bright > cap[4])
+          if (const double bright = ir::light_luminance(ir::to_light(c)); bright > cap[4])
             for (double& k : c) k *= cap[4] / bright;
       const std::size_t at = std::size_t(row) * across + std::uint32_t(std::uint64_t(x) * across / w);
       all[at] += share;
@@ -141,7 +144,22 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     } else if (l->width() != 0 || l->height() != 0 || l->two_sided()) {
       wrong(kLight, "states a size or a second side, which a Rectangle has and " + name + " has not");
     }
+    if (l->stands_in() != kNobody) {
+      const auto& nodes = *pkg.composition()->nodes();
+      if (kind != K::Ball) wrong(kLight, "stands in a node, which a Ball can and " + name + " can't");
+      else if (l->stands_in() >= nodes.size()) wrong(kLight, "stands in node " + std::to_string(l->stands_in()) + ", which there is not");
+    }
     if (!l->casts_shadows() && kind == K::Fill) wrong(kLight, "is a Fill that states casts_shadows: what is near darkens every one");
+    for (const auto& [things, what] : {std::pair{l->lights(), "lights"}, std::pair{l->casts(), "casts"}}) {
+      if (!things) continue;
+      if (!ir::is_lamp(kind)) wrong(kLight, std::string("states what it ") + what + ", which a lamp can and " + name + " can't: it comes from all round");
+      for (const auto* ids : {things->only(), things->but()}) {
+        if (ids && !ids->size()) wrong(kLight, std::string("states what it ") + what + " by a list of nothing");
+        for (flatbuffers::uoffset_t k = 0; ids && k < ids->size(); ++k)
+          if (ids->Get(k) >= pkg.composition()->nodes()->size()) wrong(kLight, std::string("states what it ") + what + " by node " + std::to_string(ids->Get(k)) + ", which there is not");
+      }
+    }
+    if (l->casts() && !l->casts_shadows()) wrong(kLight, "states what casts its shadows, and has none");
     const S::Vec3* c = l->mean_color();
     const S::Vec3* middle = l->middle();
     if (l->automatic()) {
@@ -193,7 +211,7 @@ bool may_misplace_lamps(const S::ScenePackage& pkg) {
   each_node(pkg, [&](std::uint32_t i, const S::Node& n) {
     const S::Light* l = n.kind_as_Light();
     if (l && l->picture()) skies.push_back(i);
-    if (!l || (l->kind() != S::LightKind::Rectangle && l->kind() != S::LightKind::Directional)) return;
+    if (!l || !ir::is_lamp(l->kind())) return;
     ++lamps;
     if (l->kind() == S::LightKind::Rectangle) panels.push_back(i);
   });
@@ -224,7 +242,7 @@ bool check_lamps(const ir::Container& package, ir::Diagnostics& d) {
     const S::Light* l = n.kind_as_Light();
     if (l && l->kind() == S::LightKind::Rectangle) panels.push_back(i);
     if (l && l->picture()) skies.push_back(i);
-    if (l && (l->kind() == S::LightKind::Rectangle || l->kind() == S::LightKind::Directional)) lamps.push_back(i);
+    if (l && ir::is_lamp(l->kind())) lamps.push_back(i);
   });
   if (lamps.size() <= ir::kMostLamps) lamps.clear();
   if (panels.empty() && lamps.empty() && skies.empty()) return true;
@@ -271,17 +289,31 @@ bool check_lamps(const ir::Container& package, ir::Diagnostics& d) {
       const EvaluatedNode& n = scene.nodes[i];
       const auto& color = n[S::PropertyId::LightColor];
       const double much = n[e.nodes[i].light == S::LightKind::Directional ? S::PropertyId::Illuminance : S::PropertyId::Power][0];
+      if (e.nodes[i].light == S::LightKind::Ball && !(n[S::PropertyId::ConeAngle][0] > 0)) continue;
       if (n.visible && much != 0 && (color[0] != 0 || color[1] != 0 || color[2] != 0)) shine.push_back(i);
     }
     if (shine.size() > ir::kMostLamps) {
-      std::string all;
+      // Each by its key, else by the line of the script that made it; those of one line, as a loop makes them, as one.
+      std::vector<std::pair<std::string, int>> named;
       for (const std::uint32_t i : shine) {
-        const auto* key = pkg.composition()->nodes()->Get(i)->key();
-        all += (all.empty() ? "" : ", ") + (key && key->size() ? "\"" + key->str() + "\"" : "node " + std::to_string(i));
+        const S::Node& n = *pkg.composition()->nodes()->Get(i);
+        const auto* at = n.provenance();
+        std::string name = "node " + std::to_string(i);
+        if (n.key() && n.key()->size()) {
+          name = "\"" + n.key()->str() + "\"";
+        } else if (at && at->file() && at->file()->size() && at->line() > 0) {
+          const std::string file = at->file()->str();
+          name = file.substr(file.find_last_of('/') + 1) + ":" + std::to_string(at->line());
+        }
+        const auto same = std::ranges::find(named, name, &std::pair<std::string, int>::first);
+        same == named.end() ? void(named.emplace_back(name, 1)) : void(++same->second);
       }
+      std::string all;
+      for (const auto& [name, count] : named)
+        all += (all.empty() ? "" : ", ") + name + (count > 1 ? " makes " + std::to_string(count) : "");
       const std::string most = std::to_string(ir::kMostLamps);
       refuse(d, ir::code("LIGHT_INVALID"), pkg, shine[ir::kMostLamps],
-             "is one of " + std::to_string(shine.size()) + " suns and rectangles that shine at frame " + std::to_string(frame) + " (" + all +
+             "is one of " + std::to_string(shine.size()) + " lamps that shine at frame " + std::to_string(frame) + " (" + all +
                  "), and a frame has room for " + most + ", whether they cast shadows or not; make one rectangle, as large and with their power "
                  "together, of those that stand side by side, as the panes of a window do, and leave out those whose light the others give");
       return false;

@@ -51,7 +51,8 @@
 // package's); --package-hash refuses a file that holds another package than the caller built, and
 // --build-id a palladiond of another build. --hold makes everything and gives the files their names only at the line
 // "publish" on standard input, which stays open; at any other, or at its end before that, the run stops and an earlier
-// video stays (master.h).
+// video stays (master.h). What it says on standard error may wait for its end, but for the lines that begin with "note"
+// and a tab: why it takes long.
 // Both take a film as well (cpp/daemon/cli/film.h), a list of packages: one video, its frames counted from the first
 // shot's first, its sound mixed once.
 // --bits: of the video's samples. 10 (HEVC Main 10) shows slow gradients without bands, on players that know it, and is
@@ -61,8 +62,8 @@
 // are the loop's or fail.
 // --output-transform: what the video's samples are, and its tags with them: sRGB (the default), Rec.709 (gamma 2.4, for
 // whoever is told to deliver that), "Display P3" or PQ (HDR10: graphics white at 203 nits, the peak at 1,000). All but sRGB
-// have 10 bits, come from the hardware sink and are the frame loop's or fail, and PQ of a scene with 3D light is refused
-// until its looks are made. The picture is the same one in each: no colour outside sRGB can be written yet.
+// have 10 bits, come from the hardware sink and are the frame loop's or fail. The picture is the same one in each but for
+// 3D light on PQ: from a middle grey up its looks open to the display's peak (docs/doperpowers/specs/2026-12-25-c4-film-look.md).
 // The frame loop draws master's video, or the present renderer where the loop does not (FRAME_LOOP_REFUSED says why, and
 // --json's "renderer" who drew); $PALLADION_FRAME_PATH=loop or =present names one, and chunks goes by the same rule
 // (ipc/frame_path.h). --cache-write asks for the present one, whose frame cache it fills.
@@ -773,6 +774,9 @@ int main(int argc, char** argv) {
   }
   try {
     cli::ClientOptions o;
+    o.note = [&](const std::string& what) {
+      std::fprintf(stderr, "%spalladion: %s: %s\n", a.hold ? "note\t" : "", a.command.c_str(), what.c_str());
+    };
     if (!a.package.empty())
       o.roots = cli::Roots::for_project(a.project.empty() ? project_of(a.package) : a.project,
                                         a.package.parent_path(), a.blob_root);

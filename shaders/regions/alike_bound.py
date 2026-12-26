@@ -1,6 +1,9 @@
 """How far the mean of four samples' pictures lies from the picture of their mean, at worst: where alike.slang's numbers are from.
 
-    python alike_bound.py [LOOK...]      numpy alone; prints codes of 10 bits (PQ's for a look on PQ), of which half a one is the bound
+    python alike_bound.py [LOOK...]      numpy alone; prints codes of 10 bits, of which half a one is the bound
+
+A look on PQ is measured in the same codes, sRGB's, carried on above white: what can be seen there is as large a share of the light as
+beside it, whatever the file counts in.
 
 A search: random colours of light and four samples of each, then again and again about the worst that it has found. A look that is
 changed, or a new one, is run through it, and the constants follow. Exposure is only another brightness here.
@@ -16,7 +19,8 @@ P3 = np.array([[0.822461968714362, 0.177538031285638, 0], [0.033194198850962, 0.
 INSET = np.array([[0.856627153315983, 0.0951212405381588, 0.0482516061458583], [0.137318972929847, 0.761241990602591, 0.101439036467562], [0.11189821299995, 0.0767994186031903, 0.811302368396859]])
 OUTSET = np.array([[0.899796955911611, 0.0871996192028351, 0.013003424885555], [0.11142098895748, 0.875575586156966, 0.0130034248855548], [0.11142098895748, 0.0871996192028349, 0.801379391839686]])
 SATURATION = np.array([[1.141732, -0.128736, -0.012996], [-0.038268, 1.051264, -0.012996], [-0.038268, -0.128736, 1.167004]])
-Y0, S0 = 0.2148482042, 0.8424002094
+Y0, S0, S0_SOFT = 0.2148482042, 0.8424002094, 0.7927609
+PEAK_PQ = 1000 / 203
 
 
 def curve(x, low, power):
@@ -26,10 +30,12 @@ def curve(x, low, power):
     return np.maximum(p, 0) ** (power * 2.2)
 
 
-def film_curve(x, peak):
-    y = curve(x, -12.969008, 1.2)
+def film_curve(x, peak): return longer(x, peak, curve(x, -12.969008, 1.2), S0)
+
+
+def longer(x, peak, y, slope):
     if peak == 1: return y
-    n = S0 / (1 - Y0 / peak)
+    n = slope / (1 - Y0 / peak)
     z = np.maximum(x, 1e-10) ** n
     return np.where(x > 0.18, peak * z / (z + 0.18**n * (peak / Y0 - 1)), y)
 
@@ -39,9 +45,10 @@ def film_1(light, peak=1.0):
     return np.clip(np.maximum(v @ (np.linalg.inv(OUTSET) @ SATURATION).T, 0) ** 2.2 @ NARROW.T, 0, peak)
 
 
-def soft(light):
-    v = curve(np.maximum(light, 0) @ INSET.T, -12.47393, 1.0) ** (1 / 2.2)
-    return np.clip(np.maximum(v @ np.linalg.inv(OUTSET).T, 0) ** 2.2 @ NARROW.T, 0, 1)
+def soft(light, peak=1.0):
+    x = np.maximum(light, 0) @ INSET.T
+    v = longer(x, peak, curve(x, -12.47393, 1.0), S0_SOFT) ** (1 / 2.2)
+    return np.clip(np.maximum(v @ np.linalg.inv(OUTSET).T, 0) ** 2.2 @ NARROW.T, 0, peak)
 
 
 def ease(x):
@@ -68,26 +75,25 @@ def film_2(light, peak=1.0, p3=False):
     return out
 
 
-def vivid(light):
+def vivid(light, peak=1.0):
     c = np.maximum(light @ NARROW.T, 0)
     x = c.min(-1, keepdims=True)
     c = c - np.where(x < 0.08, x - 6.25 * x * x, 0.04)
-    p, d = c.max(-1, keepdims=True), 0.24
-    n = 1 - d * d / np.maximum(p + d - 0.76, d)
+    p, d = c.max(-1, keepdims=True), peak - 0.76
+    n = peak - d * d / np.maximum(p + d - 0.76, d)
     s = c * (n / np.maximum(p, 1e-9))
-    return np.clip(np.where(p >= 0.76, s + (n - s) * (1 - 1 / (0.15 * np.maximum(p - n, 0) + 1)), c), 0, 1)
+    return np.clip(np.where(p >= 0.76, s + (n - s) * (1 - 1 / (0.15 * np.maximum(p - n, 0) + 1)), c), 0, peak)
 
 
 def srgb(v): return 1023 * np.where(v <= 0.0031308, 12.92 * v, 1.055 * np.maximum(v, 1e-12) ** (1 / 2.4) - 0.055)
 
 
-def pq(v):
-    y = np.maximum(v @ WIDE.T * 203 / 10000, 0) ** 0.1593017578125
-    return 1023 * ((0.8359375 + 18.8515625 * y) / (1 + 18.6875 * y)) ** 78.84375
+def wide(v): return srgb(v @ WIDE.T)  # over the primaries that a PQ file has
 
 
 LOOKS = {
-    "film-1": (film_1, srgb), "film-2": (film_2, srgb), "film-2 on PQ": (lambda c: film_2(c, 1000 / 203, True), pq), "soft": (soft, srgb), "vivid": (vivid, srgb),
+    "film-1": (film_1, srgb), "film-2": (film_2, srgb), "film-2 on PQ": (lambda c: film_2(c, PEAK_PQ, True), wide),
+    "soft": (soft, srgb), "soft on PQ": (lambda c: soft(c, PEAK_PQ), wide), "vivid": (vivid, srgb), "vivid on PQ": (lambda c: vivid(c, PEAK_PQ), wide),
     "reinhard": (lambda c: np.clip(np.maximum(c, 0) * (1 + np.maximum(c, 0) / 16) / (1 + np.maximum(c, 0)), 0, 1), srgb),
 }
 

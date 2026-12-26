@@ -38,7 +38,8 @@ constexpr std::string_view name(OutputTransform t) { return kOutputTransforms[st
 // For a message that refuses another name.
 constexpr std::string_view kOutputTransformNames = "sRGB, Rec.709, Display P3, PQ";
 
-// Why no PQ video is made of 3D light: the curves that take it to white were chosen for a screen whose peak is white.
-constexpr std::string_view kNoPqSceneLight = "no look takes 3D light to its peak yet; 3D drawn unlit and flat drawings have it";
+// Why no PQ video is made of 3D light by a view transform that is none of the looks (palladion/ir/look.h, shows_on_pq): its
+// curve was made for a screen whose peak is white.
+constexpr std::string_view kNoPqSceneLight = "its view transform ends at white; on PQ, 3D light is shown by the looks film, vivid and soft";
 
 }  // namespace palladion::ir

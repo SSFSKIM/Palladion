@@ -16,7 +16,9 @@
 // at a card, and at a transparent surface that the last three ports say nothing of: one behind another of its class.
 #pragma once
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include "palladion/graph/registry.h"
@@ -43,26 +45,37 @@ enum LampSharesComponent : std::uint32_t { LampSharesLight, LampSharesRest };
 inline constexpr char kAroundForm[] = "around.v3";
 enum AroundComponent : std::uint32_t { AroundLightPart, AroundA, AroundB, AroundRest };
 inline constexpr std::uint32_t kAroundBytes = 16;  // of a record of the last
-inline constexpr std::uint32_t kNodeLamps = 3, kMostNodes = 3;  // lamps a node, nodes a frame
+inline constexpr std::uint32_t kNodeLamps = 3, kMostNodes = 8;  // lamps a node, nodes a frame
 /// arrives.slang's.
 struct LampShares {
-  std::uint32_t where = 0;  // four bits a lamp of the frame's: 0, or 1 + its place among those that cast
-  std::uint32_t room = 0;   // words of every `rest`
+  std::array<std::uint32_t, 2> where{};  // eight bits a lamp of the frame's: 0, or 1 + kNodeLamps times its node + its place there
+  std::uint32_t room = 0, pad = 0;       // words of every `rest`
   struct Part {
     std::uint64_t rest = 0, first = 0;  // an address, a handle
   };
   std::array<Part, kMostNodes> part;
 };
-static_assert(sizeof(LampShares) == 56);
+static_assert(sizeof(LampShares) == 144);
 
 /// The lamps of a frame that cast and give light, by their places in Scene3::lamps, ascending.
 std::vector<std::uint32_t> casting_lamps(const scene::Scene3&);
-/// Whether a frame has a rectangle; and whether it has any lamp that engine.lit3d alone draws, shadows aside: one, or a sun
+/// Whether a frame has a lamp of a size, a rectangle or a ball; and whether it has any lamp that engine.lit3d alone draws, shadows aside: one, or a sun
 /// of a stated width, whose highlight is as wide.
 bool has_panel(const scene::Scene3&);
 bool needs_lit(const scene::Scene3&);
-/// LampShares::where, for products that hold casting_lamps in order, kNodeLamps each.
-std::uint32_t shares_where(const scene::Scene3&);
+/// Those lamps by the nodes that make their shares, kNodeLamps at most each: a node's rays meet one scene, so its lamps have
+/// the same things in their way, but for what one stands in (scene::Lamp::stands_in). All of them in order where every
+/// lamp has everything in its way.
+std::vector<std::vector<std::uint32_t>> share_nodes(const scene::Scene3&);
+/// What is in the way of a node's lamps, a byte a draw; empty: all that casts.
+std::vector<std::uint8_t> share_casters(const scene::Scene3&, std::span<const std::uint32_t> lamps);
+/// LampShares::where, for products that hold share_nodes.
+std::array<std::uint32_t, 2> shares_where(const scene::Scene3&);
+
+/// shaders/light/reach.slang's table of which lamps light what: its bytes, a multiple of 16, and none where every lamp
+/// lights everything.
+std::size_t reach_bytes(const scene::Scene3&);
+void put_reach(const scene::Scene3&, std::byte* to);
 
 /// engine.lit3d's opaque part alone, of kWideSurfaces and of shares made from it, in the same form and on the
 /// surfaces' raster, as data that a reader looks up where it likes. Transparent surfaces and cards are not in it. It has

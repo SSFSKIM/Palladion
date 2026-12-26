@@ -252,6 +252,7 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
       d.entity = samples;
       if (scene.images)
         for (const auto kind : schema::EnumValuesSurfaceMapKind()) {
+          if (kind > schema::SurfaceMapKind::Cut) break;  // not drawn yet
           scene::SurfaceMap m;
           m.kind = kind, m.image = meshes.pattern;
           m.to_image = {1, 0, 0, -1, 0, 1};
@@ -515,7 +516,7 @@ inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::v
           const auto verdict = judge(*f.inst.instance, n, event.segment(), *raw);
           again |= verdict.retry;
           EXPECT_FALSE(verdict.reject);
-          for (const auto& [i, demand] : std::span(verdict.demands).first(verdict.count))
+          for (const auto& [i, demand] : verdict.demands)
             if (demands) demands->emplace_back(f.inst.instance->capacities.at(i).role, demand), f.capacities.learn(f.inst.instance->capacities.at(i), demand);
           const Work& w = f.inst.instance->works[j.work];
           for (const loop::RowCells& of : loop::kRowCells)

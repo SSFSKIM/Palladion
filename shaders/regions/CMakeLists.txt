@@ -24,6 +24,13 @@ target_sources(pld_motion_shaders PRIVATE "${_gen}/tables.cpp")
 target_include_directories(pld_motion_shaders PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/frame/src")
 pld_gpu_shader_library(pld_regions_check_shaders NAMESPACE palladion::render::regions::check NO_CONTRACT
   SOURCES cluster_check.slang input_check.slang)
+# Each view over a list of colours.
+file(RELATIVE_PATH _looks_impl "${_gen}" "${CMAKE_CURRENT_SOURCE_DIR}/looks_check.slang")
+file(CONFIGURE OUTPUT "${_gen}/looks_check.slang" CONTENT
+  "#include \"views.slang\"\n#include \"${_looks_impl}\"\n")
+pld_gpu_shader_library(pld_looks_check_shaders NAMESPACE palladion::render::regions::looks NO_CONTRACT
+  SOURCES "${_gen}/looks_check.slang")
+add_dependencies(pld_looks_check_shaders pld_motion_shaders)
 
 # The folds that add several shutter steps in a pass.
 file(RELATIVE_PATH _views_impl "${_gen}" "${CMAKE_CURRENT_SOURCE_DIR}/compose_views.slang")
