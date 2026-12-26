@@ -114,8 +114,19 @@ class Vent(Tracker):
 
 
 def among(said: Cloth | Smoke, made: dict) -> Cloth | Smoke:
-    """The same of a copy: what was copied with it, `made` by the original's id, is what it touches."""
-    return replace(said, touches=tuple(made.get(id(q), q) for q in said.touches))
+    """The same of a copy: what was copied with it, `made` by the original's id, is what it touches and hangs from."""
+    of = lambda things: tuple(made.get(id(q), q) for q in things)  # noqa: E731
+    if isinstance(said, Smoke):
+        return replace(said, touches=of(said.touches))
+    copies, pins = {id(q) for q in made.values()}, []
+    for p in said.pins:
+        if id(p) in made:
+            p = made[id(p)]
+        elif id(p) not in copies and id(p.held_to) in made:  # a garment's, which nobody has but its cloth
+            p, was = Pin(p.points, made[id(p.held_to)], on=p.on, type_name=p.type_name), p
+            p.strength, p.slack = was.base("strength"), was.base("slack")
+        pins.append(p)
+    return replace(said, touches=of(said.touches), met=of(said.met), pins=pins)
 
 
 @dataclass(frozen=True)

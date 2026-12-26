@@ -79,7 +79,7 @@ def _text(names: tuple = ()) -> str:
 def _skins(file, name, levels):
     """A mesh's skin and its faces, as bytes that every figure of this file shares."""
     def make():
-        look = file.looks.get(name, {})
+        look = file.looks.get(file.skins.mesh(name).of, {})
         k = record.skin(file.skins, name, levels, look.get("low", (0, 0)), look.get("tiles", (1, 1)))
         sizes, corners, _ = file.skins.cage(name)
         start = np.cumsum(sizes) - sizes
@@ -102,14 +102,20 @@ def _dressed(plain, name, says, meshes):
     from palladion.three_d import cloth
 
     of = says.get("of", "cotton")
-    fabric, spacing = of if isinstance(of, cloth.Fabric) else cloth.Fabric(of), says.get("spacing")
+    fabric, spacing, what = of if isinstance(of, cloth.Fabric) else cloth.Fabric(of), says.get("spacing"), f"Figure's {name!r}"
+    cloth.numbers_said(what, **{k: says[k] for k in ("inertia", "hem", "spacing") if k in says})
     where = {k: says[k] for k in ("mesh", "part") if k in says}
     by = (plain.file.key, name, where, meshes, repr(fabric), spacing, cloth.spaced_for(1e6, fabric, spacing), Path(cloth.__file__).with_name("even.py").read_bytes())
-    got = _kept("garment", by, lambda: garments.dressed(plain, name, where, lambda area: cloth.spaced_for(area, fabric, spacing), meshes))
+    got = _kept("garment", by, lambda: garments.dressed(plain, name, where, lambda area: cloth.spacing_for(what, area, fabric, spacing), meshes))
     for n, (A, meta) in got.unseen.items():
         if n not in plain.file.skins.unseen:
             plain.file.skins.hide(n, A, meta)
     return got
+
+
+def _cut_out(file, mesh, keep):
+    """The bytes of a mesh without what is cloth of it, by all of its garments."""
+    return _kept("cut", (file.key, mesh, hashlib.sha256(np.packbits(keep).tobytes()).hexdigest()), lambda: garments.cut_out(garments.skin_of(file, mesh), keep))
 
 
 def _bends(node, by, rest):
@@ -246,12 +252,12 @@ class Figure(Hands, Posable, SpaceHandle):
             if w.mesh in worn:
                 s = _freed(worn[w.mesh])
             else:
-                s = Surface(mesh=_NONE, uvs=np.zeros(6), key=w.name if w.keep else w.mesh, type_name="Mesh")
+                s = Surface(mesh=_NONE, uvs=np.zeros(6), key=w.mesh if w.keep is None else w.name, type_name="Mesh")
             garments.put_on(s, w, bent, says[w.name], [t.node for of in getattr(F.file, "parts", {}).values() for t in of if _has_skin(t.node)])
             if w.mesh not in worn:
-                _look(F.file, s, w.mesh, 0, w.mesh in F.card.clear, F.card.inside)
+                _look(F.file, s, w.mesh, int(F.file.skins.meshes[w.mesh].slot.max(initial=0)), w.mesh in F.card.clear, F.card.inside)
             s.double_sided = True
-            cut[w.mesh] = w.keep
+            cut[w.mesh] = w.keep if cut.get(w.mesh) is None else cut[w.mesh] & w.keep
             self._drawn.append(s)
             node.add(s)
         for part, mesh in enumerate(self.meshes[:unseen]):
@@ -259,7 +265,7 @@ class Figure(Hands, Posable, SpaceHandle):
                 continue
             skin, own, rest, slots = _skins(F.file, mesh, levels)
             if mesh in cut:
-                own = [cut[mesh]]
+                own = [_cut_out(F.file, mesh, cut[mesh])]
             if mesh in worn:  # a solid of the script's, which is bent from now on
                 node.add(_bends(worn[mesh], rigs.Bent(self.rig, part, skin, own[0], 0), rest))
                 self._drawn.append(worn[mesh])

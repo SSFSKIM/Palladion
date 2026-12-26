@@ -401,6 +401,36 @@ def welded(points: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarra
     return points[first], F[keep], keep
 
 
+def sewn_up(points: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    """The same triangles as one sheet where two rims lie on each other all along an edge: a point that is there twice, for a picture's border or for a
+    crease that is shaded sharp, is one. What only touches, or lies on something of its own, stays two."""
+    fine = 1e-6 * max(float(np.ptp(points[faces], axis=(0, 1)).max(initial=0)), 1e-300)
+    place = np.unique(np.round(points / fine).astype(np.int64), axis=0, return_inverse=True)[1].reshape(-1)
+    n = len(points)
+    a, b = faces.reshape(-1).astype(np.int64), np.roll(faces, -1, 1).reshape(-1).astype(np.int64)
+    key = np.minimum(a, b) * n + np.maximum(a, b)
+    _, of, count = np.unique(key, return_inverse=True, return_counts=True)
+    a, b = (x[count[of.reshape(-1)] == 1] for x in (a, b))
+    lo, hi = np.minimum(place[a], place[b]), np.maximum(place[a], place[b])
+    order = np.argsort(lo * n + hi, kind="stable")
+    key = (lo * n + hi)[order]
+    begin = np.flatnonzero(np.append(True, key[1:] != key[:-1])) if len(key) else np.zeros(0, int)
+    pair = begin[np.diff(np.append(begin, len(key))) == 2]
+    x, y = order[pair], order[pair + 1]
+    good = (place[a[x]] == place[b[y]]) & (lo[x] != hi[x])  # they go along it opposite ways, as the two sides of a sheet do
+    x, y = x[good], y[good]
+    if not len(x):
+        return faces
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    i, j = np.concatenate([a[x], b[x]]), np.concatenate([b[y], a[y]])
+    whose = connected_components(coo_matrix((np.ones(len(i)), (i, j)), (n, n)), directed=False)[1]
+    first = np.full(whose.max() + 1, n)
+    np.minimum.at(first, whose, np.arange(n))
+    return first[whose][faces]
+
+
 # What a triangle becomes where its first edge, its first two or all three are halved: of each new corner how much it is of the old three.
 _A, _B, _C = np.eye(3)
 _HALVED = {1: ((_A, (_A + _B) / 2, _C), ((_A + _B) / 2, _B, _C)),

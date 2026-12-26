@@ -17,6 +17,7 @@ class Mesh:
             setattr(self, k.replace(".", "_"), v)
         self.keys = [(*k, A[f"key{i}.at"], A[f"key{i}.by"]) for i, k in enumerate(meta["keys"])]
         self.n = len(self.points)
+        self.of = meta.get("of", name)  # the figure's mesh that it is another form of: whose drivers move its keys, and whose picture lies on it
 
 
 class Skins:
@@ -37,7 +38,7 @@ class Skins:
         return self.meshes.get(name) or self.unseen[name]
 
     def hide(self, name, A, meta):
-        """Takes a mesh among those that are not seen."""
+        """Takes a mesh among those that are not seen. What is worked out of one goes by its name, so another is called otherwise."""
         m = self.unseen[name] = Mesh(name, A, meta)
         self._bind(m)
 
@@ -84,7 +85,7 @@ class Skins:
     def key_values(self, m, state):
         out = []
         for name, v, lo, hi, _, _ in m.keys:
-            x = state.driven(f'key_blocks["{name}"].value', 0, "keys:" + m.name)
+            x = state.driven(f'key_blocks["{name}"].value', 0, "keys:" + m.of)
             out.append(np.full(state.n, v) if x is None else np.clip(x, lo, hi))
         return out
 

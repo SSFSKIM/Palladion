@@ -118,3 +118,145 @@ def test_it_meets_what_its_figure_is_told_to_sit_on():
     k = [i for i, n in enumerate(got.nodes) if n.KindType() == fb.NodeKind.Surface]
     met = [r.Node() for r in got.reads(got.of("Bake")[1]) if isinstance(r, fb.BakeBody)]
     assert len(met) == 6 and set(met) <= set(k)
+
+
+def plain_dancer(skirt=None, change=None, **more):
+    """The dancer as its record has it, for a test that says something of its meshes that a script can't."""
+    from palladion.figures.figure import Figure
+    from palladion.figures.made import Made
+
+    skirt = skirt or cone(.45, .95, .30, .14)
+    skirt.node.key = "skirt"
+    more = {"shapes": None} | more
+    skin = P.Skin(skirt, along=("hips",), weights=np.ones((len(skirt.node.mesh[0]) // 3, 1)), shapes=more.pop("shapes"))
+    made = Made("dancer", BONES, None, skin, **({"body": {"hips": "hips", "leg": "leg.*", "shin": "shin.*", "foot": "foot.*"}} | more))
+    m = made.skins.meshes["skirt"]
+    if change:
+        change(made, m)
+        made.key = (*made.key, np.random.default_rng().integers(1 << 60))
+    return Figure(made), skirt
+
+
+def thick(made, m):
+    m.meta = m.meta | {"stages": [*m.meta["stages"], dict(kind="solidify", thickness=.012, least=1.0, offset=-1, even=False, rim=True)]}
+    m.thick = np.ones(m.n)
+
+
+def test_another_spacing_has_guides_of_its_own():
+    plain, _ = plain_dancer(cone(.45, .95, .30, .14))
+    a, b = (P.Figure(plain, cloth={"skirt": {"spacing": s}})._clothes["skirt"] for s in (.05, .03))
+    K = plain.file.skins
+    legs = [{n for n in w.unseen if n.startswith(garments.LEGS)} for w in (a, b)]
+    assert a.guide[0] == b.guide[0] and legs[0] == legs[1] and len(legs[0]) == 0  # a mesh of its own has the solids for its legs
+    f, _ = dancer()
+    g = P.Figure(f.plain, cloth={"skirt": {"spacing": .03}})
+    names = [set(w._clothes["skirt"].unseen) for w in (f, g)]
+    assert names[0] == names[1]
+    for w in (a, b):
+        for n, (A, _) in w.unseen.items():
+            assert np.array_equal(K.unseen[n].points, A["points"])
+
+
+def test_what_it_meets_goes_by_what_it_is():
+    plain, _ = plain_dancer()
+    K, there = plain.file.skins, {}
+    got = [garments._hidden(K, there, "cloth: coat", garments._met(plain.file, "skirt", s)) for s in (.05, .03, .05)]
+    assert got[0] == got[2] != got[1] and len(K.unseen[got[0]].points) < len(K.unseen[got[1]].points)
+
+
+def test_a_hand_is_looked_for_in_meshes_that_are_thick_or_partly_hidden():
+    def change(made, m):
+        thick(made, m)
+        m.meta["stages"].append(dict(kind="mask"))
+        m.hidden = m.points[:, 2] > .94
+
+    plain, _ = plain_dancer(change=change, body={"hips": "hips", "leg": "leg.*", "shin": "shin.*", "foot": "foot.*", "hand": "foot.*"})
+    m = plain.file.skins.meshes["skirt"]
+    assert len(plain.file.skins.points("skirt", plain.state(), "cage")[0]) != m.n
+    assert garments._mitten(plain, "foot.L", ["skirt"], .02) is None and garments._mitten(plain, "hips", ["skirt"], .02) is not None
+
+
+def test_a_thickness_is_drawn_and_not_worked_out():
+    flat = P.Figure(plain_dancer()[0], cloth="cotton")._clothes["skirt"].cloth
+    g = P.Figure(plain_dancer(change=thick)[0], cloth="cotton")._clothes["skirt"].cloth
+    assert len(g.points) == len(flat.points) and g.area == pytest.approx(flat.area)
+    E, _, count = edges_of(g.drawn_faces, len(g.drawn))
+    assert (count == 2).mean() > .98  # shut all round, but for the picture's border
+    assert garments._area(g.drawn, g.drawn_faces) == pytest.approx(2 * flat.area, rel=.05)
+    assert g.over[:, 2].min() == pytest.approx(-.012, abs=.004) and len(g.uv) == len(g.drawn_faces)
+
+
+def test_its_picture_and_its_keys_are_the_garments():
+    def change(made, m):
+        made.looks["skirt"] |= dict(low=[0, 0], tiles=[2, 1])
+        m.slot = np.ones_like(m.slot)
+
+    plain, _ = plain_dancer(change=change, shapes={"wide": lambda p: p * (1.2, 1.2, 1)}, own={"wide": ["key:wide 1"]})
+    f = P.Figure(plain, cloth="cotton")
+    K, w = plain.file.skins, f._clothes["skirt"]
+    assert w.cloth.uv[..., 0].max() == pytest.approx(.5) and w.cloth.uv[..., 1].max() == pytest.approx(1)
+    S = plain.state({"wide": .7})
+    assert K.mesh(w.guide[0]).of == "skirt"
+    real, seen = S.driven, []
+    S.driven = lambda path, i, owner: seen.append(owner) or real(path, i, owner)
+    assert [np.allclose(a, b) for a, b in zip(K.key_values(K.mesh(w.guide[0]), S), K.key_values(K.mesh("skirt"), S), strict=True)] == [True] and K.key_values(K.mesh("skirt"), S)[0][0] == pytest.approx(.7)
+    assert seen == ["keys:skirt"] * 2
+
+
+def test_one_that_is_shaded_flat_is_one_sheet_all_the_same():
+    s = cone(.45, .95, .30, .14)
+    v, f = s.node.mesh[0].reshape(-1, 3), s.node.mesh[1].reshape(-1, 3)
+    g = P.Figure(plain_dancer(P.Mesh(v, f))[0], cloth="cotton")._clothes["skirt"].cloth
+    E, of, count = edges_of(g.faces, len(g.points))
+    assert len(np.unique(garments.pieces(g.faces, of, count != 2))) == 1
+    rims = g.points[E[count == 1]][..., 2]
+    assert (((rims > .94) | (rims < .46)).all())
+    assert garments._area(g.drawn, g.drawn_faces) == pytest.approx(g.area, rel=.02)  # none of it is taken for a crumb
+
+
+def test_two_garments_of_one_skin_and_no_body_under_them():
+    a, b, c = cone(.45, .95, .30, .14), cone(1.2, 1.35, .09, .08), cone(.95, 1.2, .14, .10)
+    points, faces, parts = [], [], []
+    for k, s in enumerate((a, b, c)):
+        v, f = s.node.mesh[0].reshape(-1, 3), s.node.mesh[1].reshape(-1, 3)
+        faces.append(f + sum(map(len, points))), points.append(v), parts.append(np.full(len(f), k))
+    whole = P.Mesh(np.concatenate(points), np.concatenate(faces), normals="smooth")
+
+    def change(made, m):
+        made.skins.meshes["figure"] = made.skins.meshes.pop("skirt")
+        made.looks["figure"] = made.looks["skirt"]
+        made.worn.clear()
+        m.name = m.of = "figure"
+        m.meta = m.meta | {"parts": ["gown", "scarf", "rest"]}
+        m.part = np.concatenate(parts)
+
+    plain, _ = plain_dancer(whole, change)
+    plain.card.data["cloth"] = {"gown": {"mesh": "figure", "part": "gown"}, "scarf": {"mesh": "figure", "part": "scarf", "of": "wool"}}
+    f = P.Figure(plain)
+    gown, scarf = (f._clothes[n] for n in ("gown", "scarf"))
+    assert any(n.startswith(garments.LEGS) for n, *_ in gown.meets) and not any(n.startswith(garments.LEGS) for n, *_ in scarf.meets)
+    drawn = next(s for s in f._drawn if s.key == "figure")
+    left = plain.file.skins.meshes["figure"].part[gown.keep & scarf.keep]
+    assert (left == 2).sum() == (np.concatenate(parts) == 2).sum() and (left == 1).sum() < .5 * (np.concatenate(parts) == 1).sum()
+    from palladion.figures.stage import _cut_out
+
+    assert drawn.bent.mesh == _cut_out(plain.file, "figure", gown.keep & scarf.keep)
+
+
+def test_a_copy_wears_its_own():
+    f, skirt = dancer()
+    g = f.copy().shift((2, 0, 0))
+    of = lambda who: next(n for n in who.node.children if n.__dict__.get("cloth") is not None).cloth  # noqa: E731
+    for who in (f, g):
+        assert all(p.held_to.parent is who.node for p in of(who).pins) and len(of(who).pins) == 1
+        assert all(t.parent is not None for t in of(who).touches)
+    s = P.Scene(fps=24)
+    s.add(g)
+    s.wait(1)
+    assert Package(s).count("Bake") == 1
+
+
+@pytest.mark.parametrize("says, what", [({"spacing": -.01}, "spacing"), ({"spacing": 0}, "spacing"), ({"spacing": 1e-7}, "two million"), ({"hem": -1}, "hem"), ({"inertia": 2}, "inertia")])
+def test_numbers_that_are_none_are_refused(says, what):
+    with pytest.raises(Exception, match=what):
+        dancer(says)
