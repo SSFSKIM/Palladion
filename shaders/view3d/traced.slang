@@ -389,7 +389,6 @@ bool follow1(inout Walk w) {
     }
     // What such a path meets is taken as rougher than it is, less so with each sample: a polished thing's glint on what stands about it is
     // found by few paths otherwise, and stands as a dot. It leaves out how sharp such light is, and gives all of it.
-    if (w.soft && (f->tried & 0x20000u) != 0u) m.s.width = max(m.s.width, .5 * pow(1.0 + float(w.path.numbers.index) / 16.0, -1.0 / 6.0));
     if (w.step == 0u) w.found.lit = true, w.found.shown = 0.0;
     w.begin = 0.0, w.end = 1e6;
     w.found.light += w.part * m.s.emitted;
@@ -397,6 +396,15 @@ bool follow1(inout Walk w) {
     Lamp* lamps = (Lamp*)(MET_WORDS + now->lamps);
     const LobeTableAt table = { (uint4*)(MET_WORDS + f->lobes) };
     Lobe lobe = lobeOf(m.s, table);
+    if (w.soft && (f->tried & 0x20000u) != 0u) {
+        const uint start = f->tried >> 20u & 15u;
+        const float wide = (start == 0u ? .5 : .05 * float(start)) * pow(1.0 + float(w.path.numbers.index) / 16.0, -1.0 / 6.0);
+        if (wide > m.s.width) {
+            const Lobe sharp = lobe;
+            m.s.width = wide, lobe = lobeOf(m.s, table);
+            if ((f->tried & 0x40000u) != 0u) lobe.bounces = sharp.bounces * sharp.reflected / max(lobe.reflected, 1e-6), lobe.matte = sharp.matte;  // as much light as before, any way it lies
+        }
+    }
     const uint2 mine = f->reach != 0u ? lampsThatLight(MET_WORDS + f->reach, h.draw) : uint2(~0u);
     const Ways ways = waysOf(m.s, lobe);
     const uint at = kSteps + kEachStep * w.step;
