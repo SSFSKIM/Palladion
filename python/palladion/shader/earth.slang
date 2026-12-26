@@ -56,8 +56,8 @@ float2 place_about(EarthView v, float k, float E, float N, float Z) {
     const float want = atan2(sqrt(S * S + B * B), H) / k, w = v.about.w + atan2(B, S), end = charts_reach(v.shares, v.more);
     float c = clamp(want, 0.0, end);
     for (int i = 0; i < 8; ++i) {
-        const float s = c > 0.5 * end ? -2e-3 : 2e-3, here = away(v, c);
-        c = clamp(c + clamp((want - here) * s / (abs(away(v, c + s) - here) > 1e-7 ? away(v, c + s) - here : s), -0.6, 0.6), 0.0, end);
+        const float s = min(2e-3, 0.1 * end) * (c > 0.5 * end ? -1.0 : 1.0), here = away(v, c);
+        c = clamp(c + clamp((want - here) * s / (abs(away(v, c + s) - here) > 1e-9 ? away(v, c + s) - here : s), -0.6, 0.6), 0.0, end);
     }
     const float so = sin(v.about.y), co = cos(v.about.y), sc = sin(c), cc = cos(c);
     const float east = sin(w) * sc, on = cc * co - so * sc * cos(w), up = so * cc + co * sc * cos(w);

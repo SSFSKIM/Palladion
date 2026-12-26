@@ -211,7 +211,8 @@ class Projection:
                 a, b = self(x, held(y, *self.ends))
                 return w * a + (1 - w) * x * np.cos(y), w * b + (1 - w) * y
 
-            a, b = sheet(*np.meshgrid(np.linspace(-PI, PI, 61) * .999, lo + (hi - lo) * np.linspace(.005, .995, 61)))
+            t = np.linspace(-.999, .999, 61)
+            a, b = sheet(*np.meshgrid(PI * np.r_[t, t ** 3], lo + (hi - lo) * np.linspace(.005, .995, 61)))
             x, y = x0, y0 = held(a, -3.0, 3.0), held(b, -1.3, 1.3)
             if self.start is not None:
                 x, y = (o + w * (v - o) for o, v in zip((x0, y0), self.begin(a, b)))
@@ -227,7 +228,7 @@ class Projection:
                 d = np.where(np.abs(d) > 1e-4, d, 1e-4)
                 reach *= .6 if i > 3 else 1
                 x, y = held(x + held((u * qy - v * py) / d, -1, 1), -PI, PI), held(y + held((v * px - u * qx) / d, -reach, reach), lo, hi)
-            if (best > .02).mean() > .02:
+            if (best > .02).mean() > .02 or w == 1 and best.max() > .05:
                 return False
         return True
 
@@ -237,20 +238,6 @@ class Projection:
         u, v = (held(w, -1, 1) for w in _in(box, a, b))
         at = [sum(c[n, i] * u ** p * v ** q for n, (p, q) in enumerate((p, q) for p in range(6) for q in range(6 - p))) for i in (0, 1)]
         return held(at[0], -3.1, 3.1), held(at[1], .97 * self.ends[0], .97 * self.ends[1])
-
-    def _missed(self, a, b, x, y) -> float:
-        """How far from (a, b) the shader's steps end that start at (x, y): `place` in earth.slang."""
-        e, reach, (lo, hi) = 2e-3, .5, self.ends
-        for i in range(8):
-            s = np.where(y > 0, -e, e)
-            (p, q), (px, qx), (py, qy) = self(x, y), self(x + e, y), self(x, y + s)
-            u, v, px, qx, py, qy = a - p, b - q, (px - p) / e, (qx - q) / e, (py - p) / s, (qy - q) / s
-            d = px * qy - py * qx
-            d = np.where(np.abs(d) > 1e-4, d, 1e-4)
-            reach *= .4 if i > 3 else 1
-            x, y = held(x + held((u * qy - v * py) / d, -1, 1), -PI, PI), held(y + held((v * px - u * qx) / d, -reach, reach), lo, hi)
-        p, q = self(x, y)
-        return float(np.hypot(a - p, b - q).max())
 
     def away(self, r):
         """How far from the middle the place is that is drawn at the distance r."""

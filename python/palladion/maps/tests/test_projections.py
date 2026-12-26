@@ -74,6 +74,7 @@ def test_the_way_back_from_a_cone_begins_near_its_place() -> None:
 
 
 def test_a_formula_whose_way_back_is_not_found_is_drawn_without_a_ground() -> None:
+    assert not P.Projection(lambda x, y: (X.atan(4.4 * (x - .03)), y)).found
     steep = P.Projection(lambda x, y: (X.atan(50 * x), y), latitudes=(-60, 85))
     assert P.WorldMap(steep).dots("Seoul")._still()
     with pytest.raises(ValueError, match="without them"):
