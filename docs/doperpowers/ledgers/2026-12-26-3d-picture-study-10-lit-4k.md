@@ -156,7 +156,7 @@ Lamps, materials, sky and shading are 33.7 of a 4K frame's 47.5 ms. How much of 
 | gearbox | 5.6 | 15 | .06 / .02 / 0 | 0 |
 | near | .3 | 1 | .02 / .01 / .01 | 0 |
 
-- `container_port` is too good and too bad at once: the tool takes all copies of a thing for one, so a place mixed several containers. By copies it is being measured again.
+- `container_port` is the worst, also when each copy is a thing of its own (measured again, the same to the digit). Its errors are as large as its colours, so I take them for lines and marks narrower than a place, which agreement doesn't see; not looked at.
 - Fresh pixels are scattered: by whole tiles two to three times as much would be asked. So they go by a list, as surfaces do that ask for themselves.
 
 What it would come to, by the means of section 1, ms a 4K frame (an estimate, nothing of it is built):
@@ -177,11 +177,20 @@ That makes the frame some 32 ms, against 31 for twice today's 1080p. Materials f
 - **A view of which only some pixels are asked is one too:** the same surfaces with nothing in the pixels that are answered. Study 16 measured what the nodes cost on such a view.
 - What is new: the light of each surface at half the size as a product, the mask from it (by how it will look, in codes), and a resolve that takes an answered surface's light in place of shading it.
 
-What it opens beyond these films: any light that a node gives by surface, bounced light and clouds' shadows included, costs a quarter where it is smooth, and 8K costs a 4K frame and its edges. Where it ends: a picture that is all detail (a field of grass, a fine print at its own size) has no smooth pixels, pays for both sizes, and must fall back to today's way, told by the last frame's count.
+What it opens beyond these films: any light that a node gives by surface, bounced light and clouds' shadows included, costs a quarter where it is smooth, and 8K costs a 4K frame and its edges. Where it ends: a picture that is all detail (a field of grass, a fine print at its own size) has no smooth pixels and pays for both sizes.
+
+**Settled with the advisor (ee3fc684:1093), and it changes the above:**
+
+1. **Light at half the size, colour at every pixel, first.** Agreement in space proves light and not colour: a line one pixel wide lies between two places that agree, and `container_port` shows it. For our materials a surface's radiance is `base colour * P + Q` exactly, metal included, with P and Q of the light and of what else the material says. So P and Q come from half the size and the colour from the pixel. Where roughness, metal or a bent normal differ from the places', the surface is shaded at the pixel. Materials at half the size are a second step, behind a switch of their own, only where something says that there is no detail.
+2. **Which way a tile goes is told by this frame alone,** never by the last one's count: a frame is a function of its package, number and settings. A tile where most would ask for themselves goes the full way and skips the half one.
+3. The surfaces' product has three parameters from the start: how many pixels one of its pixels is wide, the instant, the margin. Light at key instants (study 16) needs the same product.
+4. To be bounded for 1080p as well, and shown over 48 frames beside the stills, with one film more that has fine print and thin lines on its surfaces.
+
+By 1 the estimate becomes: materials at every pixel as now (7.7, or 3.8 once they are found once), lamps 11, sky 3.5, shading 2.9. That is 21 to 25 ms in place of 33.7, so a frame of 35 to 39.
 
 ## 6. Next
 
 1. The pictures and times with cure 2; then 48 frames of `forces` from 36 and `container_port` from 2708 by 3d-light's measure.
-2. Section 5 by copies, and then as a trial on the 52nd's joined head, the lit view and materials first, with those who own them.
+2. Section 5 as a trial on the 52nd's joined head, light first, with those who own the files.
 3. Whole films at 1080p and 4K by pass on that head, all eight, packages built from the same tree.
 4. Textures at 4K: where the light is smooth but the material has detail, only the material is asked.
