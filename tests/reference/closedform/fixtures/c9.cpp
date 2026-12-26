@@ -130,6 +130,7 @@ Built edges(const std::vector<Step2D3D>& steps, const Rgb& background) {
   for (std::uint32_t y = 0; y < H; ++y)
     for (std::uint32_t x = 0; x < W; ++x) {
       std::vector<Step> pixel;
+      std::vector<kit::Over> over;  // the first step's, by which a pixel has its id
       for (const Step2D3D& st : steps) {
         Step r;
         for (const Point& p : kSample) {
@@ -141,13 +142,22 @@ Built edges(const std::vector<Step2D3D>& steps, const Rgb& background) {
             std::vector<bool> inside;
             for (const Point& p : kSample) inside.push_back(contains(l.at, {x + p[0], y + p[1]}));
             r.overlay = kit::solid_overlay(l.color, 1, f, inside);
+            if (&st == &steps[0]) over.push_back({l.entity, inside});
           }
         pixel.push_back(std::move(r));
       }
       b.expect.linear.push_back(resolve(pixel, tm));
-      const Point first{x + kSample[0][0], y + kSample[0][1]};
-      const Shape *label = at(steps[0].labels, first), *lit = at(steps[0].lit, first);
-      b.expect.entity.push_back(label ? label->entity : lit ? lit->entity : 0);
+      if (steps.size() == 1) {
+        const Rgb behind{srgb_decode(background[0]), srgb_decode(background[1]), srgb_decode(background[2])};
+        Rgb shown = behind;
+        for (const Shape& l : steps[0].lit)
+          if (const double f = fraction(l.at, x, y); f > 0)
+            for (int c = 0; c < 3; ++c) shown[c] += f * (tm(l.color)[c] - behind[c]);
+        const bool labelled = std::ranges::any_of(steps[0].labels, [&](const Shape& l) { return fraction(l.at, x, y) > 0; });
+        b.expect.by_area.push_back(labelled ? b.expect.linear.back() : shown);
+      }
+      const Shape* lit = at(steps[0].lit, {x + kSample[0][0], y + kSample[0][1]});
+      b.expect.entity.push_back(kit::pixel_entity(over, lit ? lit->entity : 0));
     }
   return b;
 }

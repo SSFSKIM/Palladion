@@ -111,7 +111,7 @@ struct Stroke {
 };
 
 /// Paint2D's members, in the schema's order (a record's paint kind is the union tag less one), and those no snapshot has.
-enum class PaintKind : std::uint8_t { Solid = 0, Linear = 1, Radial = 2, Picture = 3, Field = 4, Form = 5 };
+enum class PaintKind : std::uint8_t { Solid = 0, Linear = 1, Radial = 2, Picture = 3, Field = 4, Form = 5, Shader = 6 };
 
 /// A gradient's colours by place, sRGB-encoded with straight alpha, places in [0, 1] and never falling; two stops at one
 /// place are a hard edge. How the colours between two stops are found is part of it. Lists are shared by hash.
@@ -151,6 +151,9 @@ struct Gradient {
 };
 
 struct PictureContent;
+struct ShaderCall;
+
+struct FrameDescription;
 
 /// A content blurred by a Gaussian (pictures.h makes one). Its name holds no camera and no placement, so a push, a turn
 /// or a move of what it paints is the same picture. `sigma`: the Gaussian's widths along the axes of the content's
@@ -165,13 +168,27 @@ struct SoftPicture {
   Hash hash;
 };
 
+/// What a camera sees of a scene, as a picture: a frame of its own. `size`: of its frame, in its own units, which is the
+/// picture's space, x to the right and y down from its first corner.
+///
+/// Who draws the frame sets the rest (render/source/views.h), for one size of the output and in no hash: which of the
+/// frame's views it is, `turn` and `from`, which take a pixel's number to one of the view's picture, and that one's size.
+struct ViewUse {
+  std::shared_ptr<const FrameDescription> frame;
+  Vec2 size{};
+  std::uint32_t index = 0, width = 0, height = 0;  // width 0: nothing of it shows
+  std::array<float, 4> turn{1, 0, 0, 1};           // what x, then y, gain by a pixel along x, then along y
+  std::array<float, 2> from{};
+};
+
 /// A picture as a draw is painted with it: a blurred one, or an image of the package by its resource's hash, whose space
 /// is its pixels, x to the right and y down from its first corner. `place` takes the picture's space to the draw's
 /// geometry, whose transform follows. A blurred picture is clear past its reach; past an image's edges, across and along,
 /// its outermost pixels go on, or it is there again or mirrored.
 struct PictureUse {
   std::shared_ptr<const SoftPicture> soft;  // null: an image
-  Hash image;                               // zero for a blurred one
+  Hash image;                               // zero for a blurred one; of a view its name: its frame's digest
+  std::shared_ptr<const ViewUse> view;      // null: one of the others
   Affine2d place{1, 0, 0, 1, 0, 0};
   bool tinted = false;     // the draw's colour, times the picture's alpha; else the picture's own colours
   bool inverse = false;    // of a tinted one: one less the alpha
@@ -266,8 +283,18 @@ struct FormLight {
   bool on_base = false;
   std::array<double, 3> factor{1, 1, 1};  // of linear light
   double sheen = 0;
+  double shadowed = 0;  // how much of it FormUse::casters take
 };
-/// What a form's lights lie on, where they take their colours from it at each place: a gradient, an image, a field or one
+/// What takes the lamps from a form (package.fbs FormCaster): the capsules of `form`, whose other pieces it hasn't. `place`
+/// takes its space to that of the form it shades, where a height is the square root of that map's area times as much and `rise`
+/// more. `alpha`: how much of it is there.
+struct FormCaster {
+  std::shared_ptr<const Form> form;
+  Affine2d place{1, 0, 0, 1, 0, 0};
+  double rise = 0, alpha = 1;
+};
+struct ShaderUse;
+/// What a form's lights lie on, where they take their colours from it at each place: a gradient, an image, a field, a shader's paint or one
 /// colour, as a Draw2 has them, with a draw's colour and alpha for it. `at_rest`: it lies on the draw's net.
 struct FormSurface {
   PaintKind paint = PaintKind::Solid;
@@ -275,7 +302,8 @@ struct FormSurface {
   std::shared_ptr<const Gradient> gradient;
   std::shared_ptr<const PictureUse> picture;
   std::shared_ptr<const FieldUse> field;
-  bool at_rest = false;
+  std::shared_ptr<const ShaderUse> shader;
+  bool at_rest = false;  // never a shader's
 };
 /// The paint that a form gives under its lights, laid over one another and over `base` (package.fbs FormPaint). `place`
 /// takes the form's and the lamps' space on to the draw's geometry. `strokes`: an image whose red and green are the way to
@@ -294,7 +322,21 @@ struct FormUse {
   Hash strokes;
   Affine2d strokes_place{1, 0, 0, 1, 0, 0};
   schema::Spread strokes_u = schema::Spread::Pad, strokes_v = schema::Spread::Pad;  // past their edges
-  double stroke_reach = 0, stroke_share = 0;
+  double stroke_reach = 0, stroke_share = 0, torn = 0;
+  /// Their shadow by each lamp (package.fbs FormPaint), as lengths of the form's; reach 0: without an end.
+  std::vector<FormCaster> casters;
+  double shadow_reach = 0, shadow_softness = 0, shadow_lift = 0, shadow_spread = 0;
+  Hash hash;
+};
+
+/// The paint of a shader of the package (ShaderPoint::Paint) as `call` gives it its values. `place` takes the space in which the
+/// shader is told a point on to the draw's geometry, whose transform follows; `box` is the shape's there: the least x and y and
+/// the greatest, a side over 0 each. Its pixels follow the two, the draw's own transform and the call alone. `hash` is over all of
+/// it (rest.h).
+struct ShaderUse {
+  std::shared_ptr<const ShaderCall> call;
+  Affine2d place{1, 0, 0, 1, 0, 0};
+  std::array<double, 4> box{0, 0, 1, 1};
   Hash hash;
 };
 
@@ -351,6 +393,7 @@ struct Draw2 {
   std::shared_ptr<const PictureUse> picture;  // the same
   std::shared_ptr<const FieldUse> field;      // the same
   std::shared_ptr<const FormUse> form;        // the same
+  std::shared_ptr<const ShaderUse> shader;    // the same
   std::shared_ptr<const EdgeUse> edge;        // of a fill of any paint but a clip's, whose geometry is not Whole; null: a hard one
   /// Its paint lies on the drawing at rest: the paint's `place` goes there, and not to the draw's geometry. Never on a
   /// solid one without an edge, or on one whose geometry is Whole.
@@ -362,6 +405,8 @@ struct Draw2 {
   float brightness = 1;
   std::uint32_t entity = 0;
 };
+/// The shader of the package that gives it its colours, by itself or under a form's lights; null for none.
+inline const ShaderUse* shader_of(const Draw2& d) { return d.shader ? d.shader.get() : d.form && d.form->surface ? d.form->surface->shader.get() : nullptr; }
 /// Whether pictures are made for what paints it, which nobody needs where it shows nothing.
 inline bool needs_pictures(const Draw2& d) { return d.picture || d.field || d.form || d.edge || (d.gradient && d.gradient->grain.strength != 0); }
 
@@ -375,9 +420,10 @@ struct Kernel {
   Vec4 domain{};  // u_min, u_max, v_min, v_max
 };
 
-/// A mesh whose points are data over time (package.fbs SampledMesh), at each shutter step.
+/// A mesh whose points are data over time (package.fbs SampledMesh) or come from a rig (SkinnedMesh), at each shutter step.
 struct Shape {
-  /// Between samples `from` and `to` of `samples`, `share` of the way; at a sample both are it and the share is 0.
+  /// Between samples `from` and `to` of `samples`, `share` of the way; at a sample both are it and the share is 0. Of a skin likewise
+  /// between two of `bent`, whose numbers are mixed.
   struct At {
     std::uint32_t from = 0, to = 0;
     float share = 0;
@@ -394,6 +440,13 @@ struct Shape {
   bool carried = false;       // schema::ShapeBetween::Carried
   float uv_area = 0;          // SampledMesh.uv_area
   std::uint32_t value = 0xFFFFFFFFu;  // which of the numbers at each point the draw's shader reads, which says itself whether it does
+  /// Of a mesh that a rig bends: its skin, a SkinData of the package or derived (eval/skin.h), and what the skin's stages take, as
+  /// eval::NodeGeometry::bent has it. Then there are no samples, and `bent_rest` says how it stands with all that the rig is told at
+  /// rest, in place of `rest`.
+  Hash skin;
+  std::vector<std::shared_ptr<const std::vector<float>>> bent;
+  std::shared_ptr<const std::vector<float>> bent_rest;
+  bool skinned() const { return !bent.empty(); }
   /// Of the mesh: how many there are of each.
   std::uint32_t points = 0, vertices = 0, triangles = 0;
 };
@@ -608,17 +661,61 @@ struct Run3 {
 std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> leaves = {}, FrameBlock* block = nullptr,
                                       std::uint64_t serial = 0);
 
-/// An in-world card's content section: its 2D draws in paint order and their hash.
+using MaskKind = schema::MaskKind;
+
+/// A run of a step's draws, or of a card's, [first, last), that shows as one: its picture is faded, blended, clipped and masked whole. A
+/// clip is the first draw of its group, a fill whose paint shows nowhere. A mask is its last draws, from `mask_first` on
+/// (0 without a mask), whose alpha or luminance the group's picture is multiplied by.
+struct DrawGroup {
+  std::uint32_t first = 0, last = 0, mask_first = 0;
+  MaskKind mask = MaskKind::None;
+  bool clipped = false;
+  bool isolate = false;  // its draws blend among themselves alone, though nothing else sets it apart
+  schema::BlendMode blend = schema::BlendMode::Normal;
+  float opacity = 1;
+
+  /// Whether its draws meet nothing but one another before it is laid down. A clip alone does not do that.
+  bool isolated() const {
+    return ir::isolates(isolate, opacity, blend, mask);
+  }
+  bool operator==(const DrawGroup&) const = default;
+};
+
+/// What a card shows: its 2D draws in paint order, their groups, which a layer's alone has, and their hash.
 struct CardContent {
   std::vector<Draw2> draws;
+  std::vector<DrawGroup> groups;
   Hash hash;
 };
 
-/// An in-world card (InWorldCard).
+/// What a card has that is a layer on a plane (package.fbs WorldLayer.plane), beside what an in-world card has. It is laid
+/// down as light, as a SeenLayer is: its colour to linear, times `opacity` and `brightness`, by `blend`. planes.h says how it is
+/// seen, and how the frame's layers cover one another.
+struct CardLayer {
+  float opacity = 1, brightness = 1;  // over 0 and at most 1; at least 0
+  schema::BlendMode blend = schema::BlendMode::Normal;
+  /// Nearer to the eye than this none of it is shown, and all of it from twice that on; evenly between, by the distance of
+  /// each of its points. `opacity` doesn't hold that.
+  float nearest = 0;
+  /// Its place among the layers in the world, from 1: of all whose ground has one already, or that lie on none, the one
+  /// painted first comes next. What something shown lies or stands on has one, shown or not.
+  std::uint32_t rank = 0;
+  /// Names its plane, which all in one plane at every step of the shutter share: the rank of the first ground there, its own
+  /// or another's, shown or not. 0: it lies on none, but is the picture of the upright layer of its rank (SeenLayer::leans),
+  /// which lays it down: all but `nearest` is then as if left out.
+  std::uint32_t ground = 0;
+  bool operator==(const CardLayer&) const = default;
+};
+
+/// An in-world card (InWorldCard), or a layer on a plane, whose content is taken at one instant, the middle of the shutter.
 struct Card {
-  std::vector<Mat4> plane;  // per shutter step
+  /// Per shutter step, from the content's (x, y, 0, 1) to the scene. Of a layer the last row need not be 0, 0, 0, 1: a place
+  /// where it gives nothing above 0 isn't shown. No such map takes the content to a line or a point; seen by the camera it
+  /// may, where the plane stands edge-on to the eye.
+  std::vector<Mat4> plane;
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   std::shared_ptr<const CardContent> content;
+  std::optional<CardLayer> layer;
   /// Its content stands still for so many frames about this one that a picture of it, made once, is worth keeping. Said
   /// where the frame is described with kept layers, or for a reader of cards as pictures (Worker::describe).
   bool still = false;
@@ -673,12 +770,21 @@ struct CameraStep {
   Mat4 view_from_world{};
   schema::Projection projection = schema::Projection::Perspective;
   float vertical_fov = 0, ortho_height = 0, near = 0, far = 0;
+  std::array<float, 2> shift{};  // by how much the lens moves the picture, to the right and up, in heights of the picture; of a
+                                 // part of a picture also by what the part lies aside of the whole one's middle (View::middle)
+  float aperture = 0;            // the lens's diameter in units of the scene, of a Perspective camera; 0: none, and no focus
+  float focus = 0;               // how far ahead of the eye it focuses, along the axis; no nearer than `near`
+  /// Whether it has a lens of its own: what has none keeps the hash from before there was one.
+  bool lens() const { return shift[0] != 0 || shift[1] != 0 || aperture != 0; }
 };
 
 /// The view section (ViewSection).
 struct View {
   Vec3 background{};
   Vec2 frame_size{};
+  /// Where the middle of `frame_size` lies in the frame that things are laid out in, y up: not at its middle where a picture
+  /// shows a part of it, a view's (render/source/views.h). What a camera sees moves with it.
+  Vec2 middle{};
   float exposure_ev100 = 0;
   std::vector<CameraStep> steps;  // per shutter step
   /// Film in a frame without scene-referred 3D content. The composite alone reads it, so it is in the frame's digest and
@@ -804,26 +910,6 @@ struct OverlayHeader {
   Affine2d transform{};
   double stroke_scale = 1;
   bool operator==(const OverlayHeader&) const = default;
-};
-
-using MaskKind = schema::MaskKind;
-
-/// A run of a step's draws, [first, last), that shows as one: its picture is faded, blended, clipped and masked whole. A
-/// clip is the first draw of its group, a fill whose paint shows nowhere. A mask is its last draws, from `mask_first` on
-/// (0 without a mask), whose alpha or luminance the group's picture is multiplied by.
-struct DrawGroup {
-  std::uint32_t first = 0, last = 0, mask_first = 0;
-  MaskKind mask = MaskKind::None;
-  bool clipped = false;
-  bool isolate = false;  // its draws blend among themselves alone, though nothing else sets it apart
-  schema::BlendMode blend = schema::BlendMode::Normal;
-  float opacity = 1;
-
-  /// Whether its draws meet nothing but one another before it is laid down. A clip alone does not do that.
-  bool isolated() const {
-    return ir::isolates(isolate, opacity, blend, mask);
-  }
-  bool operator==(const DrawGroup&) const = default;
 };
 
 /// Draws that show as one picture, in a space of their own (y up) that no camera enters: each is Direct, its transform
@@ -956,6 +1042,9 @@ struct ShaderCall {
 std::vector<std::shared_ptr<const ShaderCall>> material_calls(const Scene3&);
 /// And of what shaders draw in space.
 std::vector<std::shared_ptr<const ShaderCall>> space_calls(const Scene3&);
+struct FrameDescription;
+/// The calls that paint a frame's 2D draws, those of its layers in the world too: each once, in the order of their first draw.
+std::vector<std::shared_ptr<const ShaderCall>> paint_calls(const FrameDescription&);
 /// Whether a draw's shader is told how much light arrives (IPaintedSurface).
 inline bool answers_light(const Draw3& d) { return d.shader && d.shader->point == schema::ShaderPoint::PaintedSurface; }
 /// A picture that stands in the world, seen by the scene's camera (package.fbs WorldLayer; eval/world_layers.h).
@@ -973,17 +1062,32 @@ inline bool answers_light(const Draw3& d) { return d.shader && d.shader->point =
 ///
 /// The picture is laid down as light: its colour to linear, times `opacity` and `brightness`, on what is behind it by
 /// `blend`, which is Normal, Plus or Multiply.
+///
+/// A layer on a plane fixed in the world is no picture of this kind but a card of the 3D section (CardLayer), seen by the
+/// frame's camera, which then stands where the layers' eye does.
 struct SeenLayer {
   std::shared_ptr<const OverlayStep> content;
   std::vector<OverlayHeader> seen;
   float z = 0, blur = 0;
   float opacity = 1, brightness = 1;  // over 0 and at most 1; at least 0
   schema::BlendMode blend = schema::BlendMode::Normal;
+  /// In a frame with a layer on a plane alone: its place among all of them, from 1 (CardLayer::rank); and
+  /// the plane it stands on (CardLayer::ground), 0 for none.
+  /// There also how far off it is as the shutter opens and as it closes, with `z` in the middle on a parabola, as its maps go;
+  /// of one that is sharp both are `z`.
+  std::uint32_t rank = 0, ground = 0;
+  std::array<float, 2> ends{};
+  /// Its drawing lies in perspective, as one does that was taken off a plane as it was seen there: it is the card of its rank,
+  /// which faces the camera at `z`. Here are no content and no maps then; and `opacity` doesn't hold how it fades before the
+  /// lens, which is by CardLayer::nearest.
+  bool leans = false;
   std::uint32_t entity = 0;  // the layer's node; in no hash
   Hash hash;
 };
 /// A layer with its hash.
 SeenLayer make_seen_layer(SeenLayer l);
+/// A card's content with its hash.
+std::shared_ptr<const CardContent> make_card_content(std::vector<Draw2> draws, std::vector<DrawGroup> groups = {});
 /// What is done to the whole picture at the frame's start (package.fbs FrameFinish), in a frame where it changes something.
 /// `fixed`: the drawings that lie over it, taken out of the overlay, as they are at the shutter's step in its middle or just
 /// after that; null for none. It has no base and is not over_scene. `earlier`: of a frame described at two steps, where what is
@@ -1084,6 +1188,8 @@ class DescriptionBuilder {
   void card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
             std::uint32_t entity = 0, bool still = false);
   void density(Density d);
+  /// The same with what else a card has given in `card`; a layer's content may have groups.
+  void card(Card card, std::vector<Draw2> content, std::vector<DrawGroup> groups = {});
   /// The next layer in the world, from the back, with a content made before (one may stand in many frames).
   void world_layer(SeenLayer l);
   /// The same with its content given: draws that are Direct, in paint order, and their groups.

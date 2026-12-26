@@ -174,6 +174,55 @@ TEST(Neighbours, SeveralReadersReadTheSameRecords) {
   EXPECT_EQ(std::ranges::count_if(g.nodes(), [](const Node& n) { return n.kind->id == kRecord; }), 5);
 }
 
+// A frame that shows a view (graph.h, contexts): the view is drawn from its own rays, whatever the frame's are, and one of what
+// the frame itself shows has its picture.
+TEST(Neighbours, AViewReadsItsOwnRecordAlone) {
+  Records w;
+  NodeKind k = *w.r.kind("t.mix");
+  k.id = "t.shows";
+  for (PortDecl& p : k.inputs) p.other_contexts = true;
+  std::string e;
+  ASSERT_TRUE(w.r.add_kind(k, &e)) << e;
+  ASSERT_TRUE(w.r.add_implementation(impl("t.shows", "t.shows", "", w.r.implementation("t.mix", "t.mix")->forms, generic), &e)) << e;
+  for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) ASSERT_TRUE(w.r.prefer("t.shows", c, {"t.shows"}, &e)) << e;
+  const auto showing = [&](std::optional<float> light, float seen, std::array<std::uint32_t, 2> size) {
+    GraphBuilder b(*w.snapshot());
+    const NodeRef view = b.graft(w.frame(seen, 0), 1, size), own = b.graft(w.frame(light, 0));
+    const NodeRef shown = b.add("t.shows", {}, {{Input::of(own)}, {Input::of(view)}});
+    b.picture(shown);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(shown)}}));
+    return built(b.build());
+  };
+  EXPECT_FALSE(has_record(showing(std::nullopt, .1f, {64, 32})));
+  std::vector<Graph> scene;
+  for (int f = 0; f < 9; ++f) scene.push_back(showing(.1f * float(f), .5f, {64, 32}));
+  const Graph g = w.among(scene, 4);
+  std::vector<std::vector<Read>> read(2);
+  std::set<ir::Hash> before, after;
+  for (const Node& n : scene[4].nodes())
+    if (n.context) before.insert(n.hash);
+  for (const Node& n : g.nodes()) {
+    if (n.context) {
+      after.insert(n.hash);
+      EXPECT_EQ(n.extent, (std::array<std::uint32_t, 2>{64, 32}));
+    }
+    if (n.kind->id != "t.reader") continue;
+    for (const std::size_t port : {1, 2})
+      for (const Input& in : n.inputs[port]) {
+        const Node& r = g.nodes()[in.node.index];
+        EXPECT_EQ(r.context, n.context);
+        read[n.context].push_back({in.offset, r.params[0].f[0], r.params[1].u});
+      }
+  }
+  EXPECT_EQ(read[0], (std::vector<Read>{{0, .4f, 4}, {-3, .1f, 1}, {-1, .3f, 3}, {1, .5f, 0}, {3, .7f, 2}}));
+  EXPECT_EQ(read[1], (std::vector<Read>{{0, .5f, 0}}));
+  EXPECT_EQ(after, before);
+  // Of the same content and size it is the frame's own picture; under another label, only what is under that.
+  const Graph same = showing(.5f, .5f, {});
+  EXPECT_TRUE(std::ranges::all_of(same.nodes(), [](const Node& n) { return !n.context; }));
+  EXPECT_EQ(read_by(w.among(std::vector<Graph>(9, same), 4)).size(), 5u);
+}
+
 TEST(Neighbours, WhatHasNoRecordOrNoReaderIsRefused) {
   const Records w;
   EXPECT_FALSE(has_record(w.frame(std::nullopt, 0)));

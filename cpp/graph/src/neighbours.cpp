@@ -12,7 +12,7 @@ namespace palladion::graph {
 namespace {
 std::optional<std::uint32_t> record_of(const Graph& g) {
   for (std::uint32_t i = 0; i < g.nodes().size(); ++i)
-    if (g.nodes()[i].frame == 0 && g.nodes()[i].place == kRecordPlace) return i;
+    if (g.nodes()[i].frame == 0 && g.nodes()[i].context == 0 && g.nodes()[i].place == kRecordPlace) return i;
   return std::nullopt;
 }
 Params with_set(const Node& record, std::uint32_t set) {
@@ -35,9 +35,17 @@ BuildResult beside(const Graph& g, const RegistrySnapshot& registry, std::span<c
   std::vector<NodeRef> added;
   bool read = false;
   std::vector<Input> same, other;  // of this frame's content; of others'
+  std::optional<NodeRef> alone;    // the record as `g` has it, for a view of the same content, which reads none beside it
+  const auto recorded = [&](std::uint32_t set) {
+    std::vector<std::vector<Input>> reads = record.inputs;
+    for (auto& port : reads)
+      for (Input& in : port)
+        if (in.from == Input::From::Node) in.node = added[in.node.index];
+    return b.again(record, with_set(record, set), std::move(reads), {});
+  };
   const auto set_at = [&](std::int32_t offset) { return std::uint32_t(((frame + offset) % kRecordSets + kRecordSets) % kRecordSets); };
   for (const Node& n : g.nodes()) {
-    if (n.frame || n.context) throw std::invalid_argument("a frame's own graph holds a node of another");
+    if (n.frame) throw std::invalid_argument("a frame's own graph holds a node of another");
     std::vector<std::vector<Input>> inputs = n.inputs;
     std::optional<std::pair<std::size_t, std::size_t>> own;  // the port, and the element, that reads the record
     std::optional<std::size_t> others;
@@ -46,6 +54,11 @@ BuildResult beside(const Graph& g, const RegistrySnapshot& registry, std::span<c
       for (std::size_t e = 0; e < inputs[p].size(); ++e) {
         Input& in = inputs[p][e];
         if (in.from != Input::From::Node) continue;
+        if (in.node.index == *at && n.context) {
+          if (!alone) alone = recorded(0);
+          in.node = *alone;
+          continue;
+        }
         if (in.node.index == *at && n.kind->inputs[p].list) own = {p, e};
         in.node = added[in.node.index];
       }
@@ -62,11 +75,7 @@ BuildResult beside(const Graph& g, const RegistrySnapshot& registry, std::span<c
             other.push_back(Input::frame(f.offset, kRecordPlace, b.graft(*f.graph, kRecordPlace, f.offset, 0, with_set(content, set))));
             continue;
           }
-          std::vector<std::vector<Input>> reads = record.inputs;
-          for (auto& port : reads)
-            for (Input& in : port)
-              if (in.from == Input::From::Node) in.node = added[in.node.index];
-          sets.emplace(set, Input::of(b.add(record.kind->id, with_set(record, set), std::move(reads))));
+          sets.emplace(set, Input::of(recorded(set)));
         }
         for (const auto& [set, in] : sets) same.push_back(in);
       }
@@ -74,7 +83,7 @@ BuildResult beside(const Graph& g, const RegistrySnapshot& registry, std::span<c
       port.insert(port.erase(port.begin() + std::ptrdiff_t(own->second)), same.begin(), same.end());
       inputs[*others] = other;
     }
-    added.push_back(b.add(n.kind->id, &n == &record ? with_set(n, set_at(0)) : n.params, std::move(inputs), n.place));
+    added.push_back(b.again(n, &n == &record ? with_set(n, set_at(0)) : n.params, std::move(inputs), n.place));
   }
   if (!read) throw std::invalid_argument("nothing that reads a frame's record reads other frames");
   b.picture(added[g.picture_index()]);
