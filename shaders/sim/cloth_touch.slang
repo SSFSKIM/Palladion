@@ -367,7 +367,10 @@ void clothTouch(uint2 id2 : SV_DispatchThreadID) {
         if (any(rub != 0)) L[i].rub = to(0);
         return;
     }
-    const float iw = dot(c * c, w);
+    // The pair is as heavy as what it takes to part it. But no point of it is ever to go faster than the pair is to part: where all its
+    // others are held and the place lies close by one of them, it would be thrown as many times as far as its share is small.
+    const float4 part = abs(c) * w;
+    const float iw = max(dot(c * c, w), max(max(part.x, part.y), max(part.z, part.w)));
     if (iw <= 0) return;
     const float me = 1 / iw, share = min(1, 4. / most);
     const float3 rv = v[0] * c.x + v[1] * c.y + v[2] * c.z + v[3] * c.w;
