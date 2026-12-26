@@ -279,7 +279,9 @@ TEST(PaintedGpu, OnACardInThePicturesPlaneAsFlat) {
       ASSERT_EQ(own.size(), want.size());
       const Off o = off(d.name + (still ? " kept" : " drawn"), got, own);
       std::printf("[painted] %-14s %s: %.3f of 255 rms, %.1f at %u,%u\n", d.name.c_str(), still ? "kept " : "drawn", o.rms, o.most, o.x, o.y);
-      if (!still) EXPECT_LE(o.most, 1.1);
+      // A kept picture averages smaller cells. Two borders in one pixel can differ by 88 codes there.
+      if (still) EXPECT_LT(o.rms, 8);
+      else EXPECT_LE(o.most, 1.1);
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));

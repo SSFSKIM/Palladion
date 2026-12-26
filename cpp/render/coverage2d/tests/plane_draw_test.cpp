@@ -199,6 +199,27 @@ TEST(PlaneDraw, ABlurOnAWideGroundTakesNoMoreCellsThanANarrowOne) {
   }
 }
 
+// The outer loop reaches five million pixels each way. The hole and its soft edge lie in view.
+TEST(PlaneDraw, ASoftBackdropKeepsItsWindingAtALargeScale) {
+  constexpr uint32_t W = 160, H = 120;
+  PlaneMap map;
+  map.x = {5000, 0, W / 2}, map.y = {0, -2500, H / 2}, map.w = {0, 0, 1};
+  auto d = fill({0, 1, 1, 1, 4, 0, 1, 1, 1, 4}, {{-1000, -1000}, {1000, -1000}, {1000, 1000}, {-1000, 1000},
+                                                 {-.004f, -.008f}, {-.004f, .008f}, {.004f, .008f}, {.004f, -.008f}});
+  scene::EdgeUse edge;
+  edge.softness = .002;
+  d.edge = scene::make_edge(edge);
+  const auto drawing = plane_drawing(*scene::make_picture_content({d}), map, {0, 0, W, H}, {});
+  ASSERT_TRUE(drawing);
+  SoftStore soft;
+  const Cells got = draw_cells({drawing->content, {1, 0, 0, 1, 0, 0}, W, H, {true, false, 0}, {}, {}}, {}, soft);
+  EXPECT_GT(got.at(10, 10, 3), 65000u);
+  EXPECT_GT(got.at(W - 2, H - 2, 3), 65000u);
+  EXPECT_EQ(got.at(W / 2, H / 2, 3), 0u);
+  EXPECT_GT(got.at(W / 2 + 20, H / 2, 3), 32768u);
+  EXPECT_LT(got.at(W / 2 + 20, H / 2, 3), 55000u);
+}
+
 // At the layout camera the drawing has no perspective, but a corner lies beyond the horizon.
 TEST(PlaneDraw, TheHorizonCutsASoftFillAndAWholeBlur) {
   constexpr uint32_t W = 96, H = 96;
