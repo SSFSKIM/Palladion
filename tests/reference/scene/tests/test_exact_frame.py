@@ -441,9 +441,9 @@ def test_solids_cut_open(tmp_path):
     def balls(**kw):
         pixels = np.zeros((2, 4, 4), np.uint8)
         pixels[..., 3], pixels[:, :2, 1] = 255, 255  # half of it green, half black
-        outer, inner = P.Sphere(radius=1.2, color="#ffffff"), P.Sphere(radius=0.6, color=P.ImagePaint(pixels))
+        outer, inner = P.Sphere(radius=1.2, color="#ffffff", inside="#ff0000"), P.Sphere(radius=0.6, color=P.ImagePaint(pixels))
         group = P.Group(outer, inner).shift(0.2 * P.RIGHT)
-        outer.cut_by(P.HalfSpace(P.OUT), cut_color="#ff0000")
+        outer.cut_by(P.HalfSpace(P.OUT))
         inner.cut_by(P.HalfSpace(P.OUT))
         return group
 
