@@ -15,7 +15,9 @@ LISTS = """
 cmake_minimum_required(VERSION 3.28)
 project(t CXX)
 enable_testing()
+file(WRITE "${CMAKE_BINARY_DIR}/places.h" "// ${CMAKE_SOURCE_DIR}/pure.cpp\n")
 add_library(pure STATIC pure.cpp)
+target_include_directories(pure PUBLIC "${CMAKE_BINARY_DIR}")
 add_executable(pure_test pure_test.cpp)
 target_link_libraries(pure_test pure)
 add_test(NAME pure.One COMMAND pure_test one)
@@ -30,7 +32,7 @@ PRESETS = {"version": 6, "configurePresets": [{"name": "rel", "generator": "Ninj
 
 @pytest.fixture
 def tree(checkout, tmp_path):
-    for rel, text in (("CMakeLists.txt", LISTS), ("CMakePresets.json", json.dumps(PRESETS)), ("pure.h", "int pure();\n"),
+    for rel, text in (("CMakeLists.txt", LISTS), ("CMakePresets.json", json.dumps(PRESETS)), ("pure.h", '#include "places.h"\nint pure();\n'),
                       ("pure.cpp", '#include "pure.h"\nint pure() { return 1; }\n'),
                       # a gtest assertion names its file: by the checkout's own place
                       ("pure_test.cpp", '#include "pure.h"\n#include <cstdlib>\n#include <cstdio>\n'
@@ -74,10 +76,11 @@ def test_a_test_that_passed_here_is_left_out_until_something_it_reads_changes(tr
     write(checkout, "other_test.cpp", "int main() { return 0; } // not theirs\n")
     assert ctest(tree)[1:] == (OTHER, PURE)
     # a header, the source of a library it links, a flag, the test's own command: each is something it reads
-    for rel, text, says in (("pure.h", "int pure();  // now\n", "<checkout>/pure.h changed"),
+    flagged = LISTS + "target_compile_definitions(pure PRIVATE X=1)\n"
+    for rel, text, says in (("pure.h", '#include "places.h"\nint pure();  // now\n', "<checkout>/pure.h changed"),
                             ("pure.cpp", '#include "pure.h"\nint pure() { return 2 - 1; }\n', "<checkout>/pure.cpp changed"),
-                            ("CMakeLists.txt", LISTS + "target_compile_definitions(pure PRIVATE X=1)\n", "its commands"),
-                            ("CMakeLists.txt", LISTS.replace("pure_test two", "pure_test twice"), "its test")):
+                            ("CMakeLists.txt", flagged, "its commands"),
+                            ("CMakeLists.txt", flagged.replace("pure_test two", "pure_test twice"), "have not passed here as they are")):
         write(checkout, rel, text)
         r, ran, left = ctest(tree)
         assert r.returncode == 0 and "pure.Two" in ran and "pure.Two" not in left and says in r.stdout, (rel, r.stdout)

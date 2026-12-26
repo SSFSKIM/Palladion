@@ -537,8 +537,9 @@ def halves_problems(run_dir: Path, job: str, of: str, role: str) -> list[str]:
 
 def run_order(cfg: Config, nodes: dict) -> list[tuple[str, str]]:
     """The order a machine takes its nodes in, among those that are ready: first the jobs a landing's faults
-    have most often been in (PRECHECK) and what they need, so that a fault is heard of early; then those whose
-    artifacts another role waits for; then the rest, each as planned."""
+    have most often been in (PRECHECK) and what they need, the one with the shortest limit before the others,
+    so that a fault is heard of early; then those whose artifacts another role waits for; then the rest, each
+    as planned."""
     after: dict[tuple[str, str], list[Node]] = {k: [] for k in nodes}
     for n in nodes.values():
         for d in n.deps:
@@ -557,7 +558,8 @@ def run_order(cfg: Config, nodes: dict) -> list[tuple[str, str]]:
 
     for k in nodes:
         visit(k)
-    return sorted(nodes, key=lambda k: (not first[k], not feeds[k]))  # stable
+    return sorted(nodes, key=lambda k: (0, sum(e.timeout for e in nodes[k].entries)) if first[k] else
+                  (1, not feeds[k]))  # stable
 
 
 def entries_key(entries: list[Entry]) -> str:
@@ -3705,6 +3707,7 @@ def cmd_run(a) -> int:
         rec = json.loads(st.read_text())
         if (rec.get("status") == "pass"
                 and (rec.get("selection") == selection_key(n.groups) or rec.get("entries") == entries_key(n.entries))
+                and not (a.all_tests and tests_left_out(run_dir, n))
                 and rec.get("machine") == n.machine  # a record that does not say where it ran is rerun
                 and rec.get("shard") == (list(n.shard) if n.shard else None)):  # nor one of another slice
             if cut := sorted(set(presets_built([e.run for e in n.entries])) & cut_trees(n.machine)):
@@ -4282,7 +4285,7 @@ def post_statuses(cfg: Config, nodes: dict, hosts: list[str], here: list[str], h
         if not mine:  # a status says jobs ran: with none planned there is nothing to say
             print(f"gate: not posting {ctx!r}: no job of {', '.join(chosts)} was planned", flush=True)
             continue
-        state, desc = context_state(mine, lost or {}, sum(len((unrun or {}).get(n.key, [])) for n in mine))
+        state, desc = context_state(mine, lost or {}, sum(len((unrun or {}).get((n.job, n.host), [])) for n in mine))
         r = subprocess.run(["gh", "api", "-X", "POST", f"repos/{{owner}}/{{repo}}/statuses/{head}",
                             "-f", f"state={state}", "-f", f"context={ctx}", "-f", f"description={desc}",
                             "--silent"], cwd=ROOT, capture_output=True, text=True)

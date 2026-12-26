@@ -119,7 +119,10 @@ class Reader:
         key = str(p)
         if key not in self.hashes:
             try:
-                self.hashes[key] = hashlib.sha256(p.read_bytes()).hexdigest()
+                data = p.read_bytes()
+                if key.startswith(f"{self.build}/"):  # a generated file may list the checkout's own by their full paths
+                    data = data.replace(os.fsencode(os.path.realpath(ROOT)), b"<checkout>")
+                self.hashes[key] = hashlib.sha256(data).hexdigest()
             except OSError as e:
                 raise CannotTell(f"{self.placed(key)} cannot be read ({e.strerror})") from None
         return self.hashes[key]
@@ -148,7 +151,7 @@ class Reader:
             commands = ninja(self.build, "-t", "commands", name)
             # Objects, and the archives the graph makes of them, stand for what they are made from, which is read
             # instead: their own bytes may name the checkout. Any other archive (Cargo's) is read itself.
-            made = set(objects) | set(re.findall(r"\bar \S+ (\S+\.a) ", commands))
+            made = set(objects) | set(re.findall(r"/(?:llvm-)?ar(?:-\d+)? qc (\S+\.a) ", commands))
             out: dict[str, str] = {}
             for x in {*files, *map(str, read)} - made:
                 p = Path(os.path.normpath(self.build / x))
@@ -229,8 +232,9 @@ class Unchanged:
         if not last:
             return "no pass of theirs is recorded on this machine"
         names = sorted(k for k in {*last, *parts} if last.get(k) != parts.get(k))
-        if not names:
-            return "this reading last ran here without a pass, or too long ago"
+        if names in ([], ["its test"]):
+            return "they have not passed here as they are, or too long ago"
+        names = [x for x in names if x != "its test"]
         return f"{', '.join(names[:4])}{f' and {len(names) - 4} more' if len(names) > 4 else ''} changed since they last passed here"
 
     def passed(self, names: set[str]) -> None:

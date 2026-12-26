@@ -245,8 +245,8 @@ def run_ctest(args: list[str], log: Path | None) -> int:
         for line in p.stdout:
             f.write(line)
             f.flush()
-            if b"***" in line:
-                sys.stdout.buffer.write(line)
+            if b"***" in line:  # on a line of its own, whatever the job's other suite has written of one
+                sys.stdout.buffer.write(b"\n" + line)
                 sys.stdout.flush()
     return p.wait()
 
@@ -268,7 +268,7 @@ def whole_suite(args: list[str], log: Path | None) -> int:
     tests = tests_of(args)
     un = unchanged.Unchanged(tests, build, preset_of(args))
     for x in un.lines:
-        print(f"=== notice: {os.environ.get('PALLADION_GATE_JOB', 'ctest')} {x}", flush=True)
+        print(f"{chr(10) if log else ''}=== notice: {os.environ.get('PALLADION_GATE_JOB', 'ctest')} {x}", flush=True)
     if un.left_out and os.environ.get("PALLADION_ARTIFACTS"):
         out = Path(os.environ["PALLADION_ARTIFACTS"]) / "left-out.json"
         were = json.loads(out.read_text()) if out.is_file() else []
