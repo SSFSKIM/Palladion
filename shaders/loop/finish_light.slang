@@ -163,7 +163,7 @@ bool darkTile(uint2 p, uint width, float least) {
     return bright * gLight.exposure <= least;
 }
 bool dark(int2 corner, float least) {
-    if (gLight.lines != 0u) return false;
+    if (gLight.lines != 0u || (gLight.flags & 64u) != 0u) return false;
     const int2 extent = int2(int(gLight.extent & 0xffffu), int(gLight.extent >> 16)), view = extent + 2 * int(gLight.margin);
     const uint2 from = uint2(max(corner + int(gLight.margin), 0)), to = uint2(min(corner + int(gLight.margin) + 3, view - 1));
     if (!darkTile(from, uint(view.x), least)) return false;

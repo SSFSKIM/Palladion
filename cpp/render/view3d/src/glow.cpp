@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -191,6 +192,8 @@ Implementation implementation(bool two) {
     const std::string_view shown = ir::shown_by(f.settings.view_transform, f.description->view->look);
     for (const ir::Look& l : ir::kLooks)
       if (l.view_transform == shown) p.flags |= U(l.id) << kLookShift;
+    static const bool all = std::getenv("PLD_GLOW_ALL");  // TRIAL: every cell is read
+    if (all) p.flags |= 64;
     if (f.description->overlay_above) p.flags |= kAbove;
     p.extent = c.width | c.height << 16;
     p.level = n.params[Level].f[0], p.exposure = n.params[Exposure].f[0];
