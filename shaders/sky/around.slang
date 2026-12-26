@@ -156,6 +156,12 @@ void patchAt(KeyPatch v, float2 px, out float4 light, out Opens opens) {
     opens.a *= by, opens.b *= by;
 }
 
+// The light of tiles that a frame is not asked for, as another product has it; no `rest`: nothing is known of them.
+struct KeptLight {
+    uint4* knots;
+    uint4* rest;
+    DescriptorHandle<Texture2D<float4>> light, a, b;
+};
 // What a frame takes from.
 struct From {
     KeyPixel* keyPixels[2];
@@ -175,11 +181,12 @@ struct From {
     uint draws, pad;   // how many there are: the word of every copy's chunk (surfaces.slang, drawIn)
     uint4* knots;      // the product's (Knots::at)
     uint* fresh;       // kFreshForm's words, or 0
+    KeptLight kept;    // what lies in the tiles that aren't asked for
 };
 CopiedPlaces* placesOf(From* f) { return (CopiedPlaces*)(uint64_t(f) + 128u); }  // Metal takes no field's address
 struct Push<Light> {
     SkyFrame* frame;
-    uint* lists;    // kHead words, then three lists of tiles; of a frame's, among the former where its knots are
+    uint* lists;    // kHead words, then three lists of tiles; of a frame's, among the former where its knots are and what else csApart has
     uint* own;      // kOwnHead words, then the surfaces that ask for themselves, two words each
     uint4* work;    // Found by pixel and then by Surface::index; as much again between the filter's two passes; and as much as
                     // that for their Opens. csKnots says what a frame's first have in it
@@ -217,7 +224,8 @@ struct Push<Light> {
 static const uint kKnotsAt = 14u;  // of `lists`: csApart says there where they are, for the kernels with rays, whose block is full
 static const uint kKnotted = 16u;  // of SkyFrame::flags
 static const uint kSomeTiles = 32u;  // the same: the frame is asked for some tiles alone (sky.h's kFreshForm)
-static const uint kFreshAt = 12u, kFreshHead = 8u;  // of `lists`, as kKnotsAt; and the words before the tiles
+static const uint kFreshAt = 12u, kKeptAt = 16u;  // of `lists`, as kKnotsAt
+static const uint kFreshHead = 8u;  // words before the tiles
 #ifdef TAKE
 uint4* knotted() { return ((From*)g.from)->knots; }
 uint* freshTiles() { return ((From*)g.from)->fresh; }
@@ -288,7 +296,7 @@ Opens times(Opens x, float share) {
 // node.cpp's.
 static const uint kBands = 16u, kFrameBands = 4u, kBand = 1u << 18, kFrameBand = 1u << 21;  // surfaces
 static const uint kBandSizes = 16u;                    // of `own`: the bands' arguments, 4 words each
-static const uint kHead = 16u, kOwnHead = kBandSizes + 4u * kBands;  // words
+static const uint kHead = 32u, kOwnHead = kBandSizes + 4u * kBands;  // words
 static const uint kKeptWords = 6u;                     // of one of a key view's other surfaces: k, light and Opens
 static const uint kAsk = 0u, kEdge = 1u, kNear = 2u;   // the lists of tiles, their dispatches' arguments 4 words each
 static const uint kOwnCount = 4u, kOwnRest = 5u, kOwnGiven = 6u;  // of `own`, after its dispatch's arguments
@@ -364,7 +372,21 @@ Found foundAt(uint at) {
 }
 #endif
 #ifndef KEEP
+KeptLight* kept() { return (KeptLight*)(g.lists + kKeptAt); }
+Knots keptKnots() {
+    Knots o = { kept()->knots, uint2(g.frame->camera.width, g.frame->camera.height) };
+    return o;
+}
+bool isKnown(int2 p) { return asksFor(p) || uint64_t(kept()->rest) != 0u; }
 float4 productAt(int2 p, uint index) {
+    if (!asksFor(p)) {
+        if (index != kFirstSurface) return roomFor(index) ? aroundOf(kept()->rest[index].xy) : 0.0;
+        if (uint64_t(kept()->knots) == 0u || keptKnots().apart(p)) return kept()->light.Load(int3(p, 0));
+        float4 part;
+        Opens opens;
+        keptKnots().between(p, part, opens);
+        return part;
+    }
     if (index != kFirstSurface) return roomFor(index) ? aroundOf(g.rest[index].xy) : 0.0;
     if (isBetween(p)) {
         float4 part;
@@ -375,6 +397,14 @@ float4 productAt(int2 p, uint index) {
     return lightAt(p);
 }
 Opens productOpens(int2 p, uint index) {
+    if (!asksFor(p)) {
+        if (index != kFirstSurface) return opensOf(kept()->rest[index].zw);
+        if (uint64_t(kept()->knots) == 0u || keptKnots().apart(p)) return opensAt(kept()->a, kept()->b, p);
+        float4 part;
+        Opens opens;
+        keptKnots().between(p, part, opens);
+        return opens;
+    }
     if (index != kFirstSurface) return opensOf(g.rest[index].zw);
     if (isBetween(p)) {
         float4 part;
@@ -761,10 +791,11 @@ void leave(bool knots, uint2 what) {
     left()[o] = what;
 }
 uint knotOf(Surface s) { return kKnot | ((g.frame->flags & kMoved) != 0u && ofItsOwn(drawOf(s)) ? kKnotOwn : 0u); }
-void knot<let Quick : bool>(uint2 at) {
+// `Quick`: the first look, by the patches; it leaves what they don't tell to a second.
+void knot<let Quick : bool, let First : bool = Quick>(uint2 at) {
     const uint2 p = at * kKnotsApart;
     uint4* to = knotted() + knotsOf().first() + at.y * knotsOf().count().x + at.x;
-    if (Quick) *to = 0u, *knotAt(at) = 0u;
+    if (First) *to = 0u, *knotAt(at) = 0u;
     const Pixel x = pixelAt(int2(p));
     if (x.count == 0u) return;
     const Surface s = surfaceIn(x, int2(p), 0u);
@@ -791,7 +822,7 @@ void csKnotsFresh(uint3 id : SV_DispatchThreadID) {
     const uint tile = fresh[kFreshHead + id.x / 9u], which = id.x % 9u;
     const uint2 on = uint2(which % 3u, which / 3u), at = uint2(tile & 0xffffu, tile >> 16) * 2u + on;
     if (any(at >= knotsOf().count()) || (any(on > 1u) && asksFor(int2(at * kKnotsApart)))) return;
-    knot<true>(at);
+    knot<false, true>(at);
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -865,6 +896,7 @@ void apart(uint2 group, uint2 lane, uint at, bool head) {
     if (head && at == 0u) {
         openLists();
         *(uint**)(g.lists + kFreshAt) = freshTiles();
+        *(KeptLight*)(g.lists + kKeptAt) = ((From*)g.from)->kept;
         g.own[kMissing + 1u] = g.own[kMissing + 2u] = 1u;
         *(uint4**)(g.lists + kKnotsAt) = knotted();
     }
@@ -948,6 +980,12 @@ void look<let Quick : bool>(uint2 what) {
 void csMissing(uint3 id : SV_DispatchThreadID) {
     id.x += 64u * g.part.x;
     if (id.x < g.own[kMissing + 3u]) look<true>(missing()[id.x]);
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csMissingFresh(uint3 id : SV_DispatchThreadID) {
+    id.x += 64u * g.part.x;
+    if (id.x < g.own[kMissing + 3u]) look<false>(missing()[id.x]);
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -1372,7 +1410,7 @@ float2 weightAt(Reach r, int a) {
 bool lent<let Whole : bool>(bool all, int2 p, uint index, float asks, float3 open, bool between, out Found o) {
     o = (Found)0;
     if (!all) {
-        if (!asksFor(p)) return false;
+        if (!isKnown(p)) return false;
         const float4 has = productAt(p, index);
         if (has.w < 0.0 || (has.x == kWaitsMoving.x) != (asks == kWaitsMoving.x)) return false;
         if (has.x >= 0.0) {
