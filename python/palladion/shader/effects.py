@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from palladion.core import Light, Shader, ShaderValue
-from palladion.core.fields import FieldColumn, SampledField
+from palladion.core.fields import Axis, FieldColumn, SampledField
 from palladion.core.shaders import REACH_UNITS, WRAPS, Sampler
 from palladion.expr import Expr, _internal, call_site, where
 from palladion.field import Field, for_shader
@@ -100,6 +100,24 @@ def _field_names(cls: str, file, type_name: str, values, given: dict) -> set:
     return set()
 
 
+def _reads_texture(made, type_name: str, name: str) -> bool:
+    """Whether `Params` declares the field as a Tex2D: of an array with two sides that is a table of one number a texel, and
+    else it is the rows of an array or of a matrix."""
+    for _, text in made:
+        text = re.sub(r"//[^\n]*|/\*.*?\*/", " ", text, flags=re.S)
+        if (of := _inside(rf"\bstruct\s+{type_name}\b[^{{;]*{{", text)) and (params := _inside(r"\bstruct\s+Params\b[^{;]*{", of)):
+            return re.search(rf"\bTex2D\s+(?:\w+\s*,\s*)*{name}\s*[;,=]", params) is not None
+    return False
+
+
+def _table(values: np.ndarray) -> FieldColumn:
+    """A table as the engine takes it, exact and with no smaller copies: numbers on a grid whose places are its texels."""
+    height, width = values.shape[:2]
+    field = SampledField(Axis(width, 0.0, 1.0), Axis(height, 0.0, 1.0), type_name="Table")
+    field.constant("numbers", values)
+    return field.column("numbers")
+
+
 def _inside(opening: str, text: str) -> str | None:
     """What stands between the brace that `opening` ends with and the one that closes it."""
     if (at := re.search(opening, text)) is None:
@@ -167,8 +185,9 @@ class _Shader(Mobject):
                 reads[name], textures[name] = value, value.node
             elif isinstance(value, os.PathLike) or isinstance(value, str) and Path(value).suffix.lower() in source.PICTURES:
                 textures[name] = source.pixels(source.found(value, what, site), what)
-            elif isinstance(value, np.ndarray) and value.ndim == 3:
-                textures[name] = source.checked(value, what)
+            elif isinstance(value, np.ndarray) and (value.ndim == 3 or value.ndim == 2 and _reads_texture(made, type_name, name)):
+                value = value if value.ndim == 3 else value[..., None]
+                textures[name] = source.checked(value, what) if value.dtype == np.uint8 and value.shape[2] in (3, 4) else _table(source.table(value, what))
             elif (grid := for_shader(value, what)) is not None:
                 reads[name], textures[name] = grid
             elif isinstance(value, FieldColumn):
@@ -316,12 +335,13 @@ class ShaderEffect(_Shader):
         scene.camera.add_effects(grade)
         scene.play(grade.animate.set(amount=.8))
 
-    Each field of the type's `Params` is given by its name: a number, a colour, a vector or an array of numbers (a list), a
-    matrix or an array of vectors (a list of its rows), a picture (its path, or a height x width x 4 array of uint8), a
-    `ShaderTexture`, a `ShaderSampler`, or a `Field` or one column of it, `gas["heat"]`, for a `Field2<float>` or the like. Any
-    name will do, also a word of the engine's own, such as `reach`: the field goes first, and the engine's word is meant only
-    where the field is given in `values={"reach": 2}`. `grade.amount` reads one as it changes, for another object's expression,
-    and so does `grade.value("amount")`; one that holds numbers can move, a picture can't.
+    Each field of the type's `Params` is given by its name, also where that is a word of the engine's own, such as `reach`: the field goes
+    first, and the engine's word is meant only where the field is given in `values={"reach": 2}`. A field takes a number, a colour, a vector
+    (up to 4 numbers), an array of numbers (a list), a matrix or an array of vectors (a list of its rows), a picture (its path, or a height x
+    width x 4 array of uint8), a table of numbers (an array of floats, height x width x 1 to 4), a `ShaderTexture`, a `ShaderSampler`, or a
+    `Field` or one column of it, `gas["heat"]`, for a `Field2<float>` or the like.
+    `grade.amount` reads one as it changes, for another object's expression, and so does `grade.value("amount")`; one that holds numbers can
+    move, a picture can't.
 
     An IFrameFilter reads the pixels round its own, as far as its `reach`: in the frame's units, or with
     `reach_unit="pixels"` in pixels of whatever size is drawn. Leave an effect that does nothing for a while out of the
@@ -384,7 +404,8 @@ class ShaderMaterial(_Shader):
 
     It is the whole look: a surface that wears one takes no `color_by=`, no image, no `roughness=`. A `color=` beside it is the
     one colour that the light it throws back onto its neighbours has; left out, that is the mean of the material's colours.
-    The surface keeps its shape and its shadow, and is opaque.
+    The surface keeps its shape. It is opaque unless the material says otherwise (`.withOpacity(share)`) or the surface has an
+    `opacity` below 1. One whose material can let light through throws no shadow.
 
     An IPaintedSurface in its place answers the light itself: it is told how much arrives at each point, and says what the
     picture shows there. `lamps=` names those that it is told of apart, suns, rectangles and balls, one or a list of up to four:
