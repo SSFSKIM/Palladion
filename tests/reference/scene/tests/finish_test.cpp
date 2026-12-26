@@ -104,7 +104,7 @@ TEST(ExactFinish, ManyPlacesInAPixel) {
       const std::size_t before = u.seen.size();
       batches[0].write(u.seen);
       EXPECT_GT(u.seen.size(), before);
-      EXPECT_LE(u.seen.size() - before, 96 * Places::kNumbers);
+      EXPECT_LE(u.seen.size() - before, 72 * Places::kNumbers);
       u.seen_count.push_back(float((u.seen.size() - before) / Places::kNumbers)), u.seen_from.push_back(float(many));
       for (int k = 0; k < 3; ++k) u.value[p * 3 + std::size_t(k)] = float(mean[k]);
     }
@@ -117,7 +117,8 @@ TEST(ExactFinish, ManyPlacesInAPixel) {
       const Vec light = bent(pq ? to_rec2020(mean) : mean, output.peak);
       for (std::size_t k = 0; k < 3; ++k) {
         const double off = 255 * (double(out.value[p * 3 + k]) - encode(std::clamp(light[int(k)], 0.0, output.peak))), error = double(out.error[p * 3 + k]);
-        squares += off * off, stated += error * error, most = std::max(most, std::fabs(off) / error);
+        squares += off * off, stated += error * error, most = std::max(most, std::fabs(off) / (error + 0.01));
+        EXPECT_LT(std::fabs(off), 5 * error + 0.05) << pq << ": " << light.x << ", " << light.y << ", " << light.z << ", " << k << ", stated " << error;
       }
     }
     EXPECT_LT(squares, 1.5 * stated) << pq << ": off by " << std::sqrt(squares / (3 * side * side)) << " codes, stated " << std::sqrt(stated / (3 * side * side));
