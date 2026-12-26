@@ -129,12 +129,12 @@ class Scene:
         another one is refused, naming how to set it on the theme. `plane_lines` is how
         the scene's NumberPlanes draw their lines (`plot/plane.py`, which reads it):
         "lattice", lines generated for the camera's view where a plane can be, or "manim",
-        Manim's fixed lines for every plane. A scene with surfaces and no `Light` gets a set
+        Manim's fixed lines for every plane. A scene with surfaces and no lamp gets a set
         of lamps for its first view (`core/lighting.py`); stating any lamp, or
         `default_lights=False`, leaves the light to you. `look` is how the light of its
         3D content becomes colour: "film" (contrast), "vivid" (surface colours nearly as written) or
         "soft"; not given, its film's, else "film". `fill_light=0` leaves out the faint light from all
-        round that is part of that set (a scene with a lamp of its own gets none yet). `camera` is a `Camera` to see it by; without one it has its own.
+        round that is part of that set, and that a scene lit by `P.Lamp`s alone gets beside them. `camera` is a `Camera` to see it by; without one it has its own.
         `sky` is what lights the scene from all round and stands behind it, a `SkyPicture`, the name of its file, or a colour:
         `scene.sky`, there throughout and no part of `scene.mobjects`."""
         _refuse_words(gone)

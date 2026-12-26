@@ -296,7 +296,7 @@ _CONVERSIONS = ("float()", "int()", "an integer use", "bool()", "format()", "rou
 _REACTIVE_GENERIC = "keep it an expression (attach it to a property, or use where() for a choice)"
 _REACTIVE_FORMS: dict[str, str] = {}
 
-# Three nodes of Python's own, which no package holds: the timeline's compile writes each out in the
+# Four nodes of Python's own, which no package holds: the timeline's compile writes each out in the
 # engine's operations once the solve has said when everything plays (`timeline/moments.py`).
 # - `AT` is its first operand as it is at the second, a time (`ago`). A third, a `DRAWN`, says which
 #   layer's part reads it there.
@@ -304,11 +304,14 @@ _REACTIVE_FORMS: dict[str, str] = {}
 # - `DRAWN` is the time at which its owner, a layer that keeps time of its own (`mobject/own_time.py`'s
 #   `Keeper`), is drawn at its operand, a time around that: the layer itself (index 0, by `frames_held`),
 #   or what it holds (index 1, by the other words), whose operand is the layer's time.
+# - `STOPS` is the value at its first operand, a time, of the curve through the others, which it is at its owner's
+#   moments (`timeline/through_stops.py`'s `Course`).
 # All read the time, and their operands are operands like any other, so whatever looks for what an
 # expression reads finds it.
-DRAWN, AT, SINCE = 253, 254, 255
-_OP_NAMES.update({DRAWN: "drawn", AT: "at", SINCE: "since"})
-_MOMENTS = {DRAWN: "where a layer with time of its own is drawn", AT: "ago(...)", SINCE: "time(since=...)"}
+STOPS, DRAWN, AT, SINCE = 252, 253, 254, 255
+MOMENTS = STOPS, DRAWN, AT, SINCE
+_OP_NAMES.update({STOPS: "stops", DRAWN: "drawn", AT: "at", SINCE: "since"})
+_MOMENTS = {STOPS: "P.stops(...) at moments of the script", DRAWN: "where a layer with time of its own is drawn", AT: "ago(...)", SINCE: "time(since=...)"}
 moments_made = False  # whether this process made one: a compile looks for them only then
 
 
@@ -705,13 +708,21 @@ def sign(a) -> Expr:
     return where(a > 0, 1.0, where(a < 0, -1.0, a * 0.0 + 0.0))  # the last: 0, and NaN for a NaN
 
 
-def smoothstep(a, *, over=(0, 1)) -> Expr:
-    """From 0 to 1 as `a` goes over the range `over`, starting and ending at rest, and held beyond it:
-    `X.smoothstep(distance, over=(3, 1))` is 0 from 3 away on, and 1 within 1."""
+def smoothstep(*args, over=None) -> Expr:
+    """From 0 to 1 as a value goes over a range, starting and ending at rest, and held beyond it, as in every shading
+    language: `X.smoothstep(1, 3, distance)` is 0 within 1, and 1 from 3 away on; `X.smoothstep(3, 1, distance)` is the other
+    way round. `X.smoothstep(a)` goes over 0 to 1, `X.smoothstep(a, over=(1, 3))` over the range named."""
+    if len(args) not in (1, 3) or len(args) == 3 and over is not None:
+        raise TypeError("smoothstep takes where it begins, where it ends and the value, `X.smoothstep(1, 3, distance)`; or the "
+                        "value alone, which goes from 0 to 1 or over the range named, `X.smoothstep(distance, over=(1, 3))`")
+    over = args[:2] if len(args) == 3 else (0, 1) if over is None else tuple(over)
     lo, hi = (_f64(v) for v in over)
     if lo is hi:
-        raise ValueError(f"smoothstep goes over a range between two different values, not {tuple(over)!r}")
-    t = clip((_f64(a) - lo) / (hi - lo), 0.0, 1.0)
+        raise ValueError(f"smoothstep goes over a range between two different values, not {over!r}")
+    if len(args) == 3 and lo.op != Op.Const and hi.op == Op.Const and _f64(args[2]).op == Op.Const:  # as `clip` has it
+        raise ValueError(f"the value stands last in smoothstep, `X.smoothstep({hi.value:g}, {_f64(args[2]).value:g}, value)`: here "
+                         "it is a number, and where it begins is what changes")
+    t = clip((_f64(args[-1]) - lo) / (hi - lo), 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
 
 
@@ -1173,6 +1184,8 @@ class _Eval:
             v = _f(e.owner.table.worked_out(e.owner, [self.value(a, frame) for a in e.args]))
         elif e.op == Op.Sampled:
             v = _sampled_value(e.owner, e.index, self.value(e.args[0], frame))
+        elif e.op == STOPS:
+            v = _f(e.owner.before(float(self.value(e.args[0], frame)), self.value(e.args[1], frame)))
         else:
             v = _f(_EVAL[e.op](*(self.value(a, frame) for a in e.args)))
         memo[id(e)] = v

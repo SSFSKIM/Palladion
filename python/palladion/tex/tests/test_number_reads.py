@@ -254,6 +254,24 @@ def test_an_edit_that_goes_by_a_number_with_no_known_value_leaves_no_known_end()
         d.get_center()
 
 
+def test_a_number_that_goes_through_stops_is_read_at_the_time_of_the_line() -> None:
+    n = number(P.stops({0: 0, 2: 100, 3: 100, 4: 7}))
+    s = started(n)
+    for seconds, value in ((1., 50.), (1.5, 100.), (2., 7.)):
+        s.wait(seconds)
+        assert n.width == pytest.approx(width_at(value), abs=1e-5)
+
+
+def test_a_number_that_goes_through_stops_at_moments_is_refused_after_a_play() -> None:
+    go = P.Wait(1.)
+    n = number(P.stops({0: 5, go.end: 10}))
+    assert n.width == pytest.approx(width_at(5.), abs=1e-5)
+    s = started(n)
+    s.play(go)
+    with pytest.raises(DiagnosticError, match="stops at moments of the script"):
+        n.get_right()
+
+
 def test_seconds_since_an_action_that_is_yet_to_play_begin_at_none() -> None:
     d = P.Dot()
     s = started(d)
