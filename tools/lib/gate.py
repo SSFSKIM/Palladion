@@ -3949,6 +3949,9 @@ def cmd_run(a) -> int:
         lock's install and a slot free (it is then contacted, and its nodes start without another
         first contact); None, with the reason in `notes`, when it is passed over. Its hold is gone then, so
         no other pick of the attempt asks it again: the contact could wake a paid machine that nothing holds."""
+        if name in passed_over:
+            notes.append(f"{name} was passed over for other roles")
+            return None
         m = machine(name)
         t0 = time.monotonic()
         try:
@@ -4012,8 +4015,6 @@ def cmd_run(a) -> int:
                 continue
             if name in prior_lost or machine(name).lost:
                 notes.append(f"{name} was lost")
-            elif name in passed_over:
-                notes.append(f"{name} was passed over for the others")
             elif (s := probe(name, roles, notes)) is not None:
                 rec.update(machine=name, how="apart", probe_s=s)
                 return
@@ -4031,7 +4032,7 @@ def cmd_run(a) -> int:
             rec.update(machine=overrides[key], how="named", reason=f"--machine {roles[0]}={overrides[key]}")
         elif timed_in[key]:
             rec.update(how="timed", reason=f"the run has a timed node, which runs only on {fallback}")
-        elif old and old.get("machine") in cfg.machines and old["machine"] not in prior_lost:
+        elif old and old.get("machine") in cfg.machines and old["machine"] not in {*prior_lost, *passed_over}:
             rec.update(machine=old["machine"], how=old.get("how", "default"),
                        reason=f"the pick of the run resumed ({old.get('reason', '')})")
         elif key in main_of:

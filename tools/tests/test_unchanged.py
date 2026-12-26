@@ -107,6 +107,18 @@ def test_a_failure_takes_away_an_older_pass(tree):
     assert ctest(tree)[2] == PURE
 
 
+def test_a_failure_where_nothing_can_be_told_takes_away_an_older_pass_too(tree):
+    checkout, _ = tree
+    ctest(tree)
+    assert ctest(tree)[2] == PURE
+    header = (checkout / "pure.h").read_text()
+    write(checkout, "pure.h", header + "// newer than the program\n")
+    r, ran, _ = ctest(tree, build=False, BREAK="1")
+    assert r.returncode and ran == ALL and "is not built from the checkout" in r.stdout, r.stdout
+    write(checkout, "pure.h", header)
+    assert ctest(tree)[1:] == (ALL, [])
+
+
 def test_a_program_that_is_not_built_from_the_files_as_they_are_records_nothing(tree):
     """A checkout that holds another commit's build (a resumed build's pass) and this commit's files."""
     checkout, _ = tree

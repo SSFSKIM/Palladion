@@ -208,8 +208,23 @@ def test_a_card_passed_over_for_the_first_role_is_not_asked_again_for_the_second
     (machines / "main.down").touch()
     shutil.rmtree(machines / "pref/.local/share/palladion-deps")  # it answers, without the install
     r, s, _ = run(cards, tmp_path, "premerge", "--landing", "--host", "g,x")
-    assert s["picks"][1]["how"] == "beside" and "pref was passed over" in s["picks"][1]["reason"], r.stdout + r.stderr
+    assert s["picks"][1]["how"] == "beside" and "pref was passed over for other roles" in s["picks"][1]["reason"], r.stdout + r.stderr
     assert sum(" df " in c for c in ssh_calls(machines, "pref")) == 1, ssh_calls(machines, "pref")
+
+
+def test_a_resume_does_not_go_back_to_a_card_it_has_just_passed_over(cards, tmp_path):
+    checkout, machines, env = cards
+    commit_all(checkout, env)
+    r, s, rd = run(cards, tmp_path, "precheck", "--landing", "--host", "g,x", run_dir="resumed")
+    assert r.returncode == 0 and [p["machine"] for p in s["picks"]] == ["main", "pref"], r.stdout + r.stderr
+    (machines / "main.down").touch()
+    s["lost"] = {"main": "gone"}  # as the attempt before would have said it
+    (rd / "summary.json").write_text(json.dumps(s))
+    shutil.rmtree(machines / "pref/.local/share/palladion-deps")
+    before = len(ssh_calls(machines, "pref"))
+    r = gate(cards, "run", "premerge", "--landing", "--host", "g,x", "--as", "c", "--run-dir", str(rd), "--resume")
+    assert sum(" df " in c for c in ssh_calls(machines, "pref")[before:]) == 1, r.stdout + r.stderr
+    assert "x -> main" in r.stdout and "pref was passed over for other roles" in r.stdout, r.stdout + r.stderr
 
 
 def test_a_machine_is_let_go_when_the_run_has_nothing_left_for_it(cards, tmp_path):

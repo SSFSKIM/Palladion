@@ -18,28 +18,27 @@ how = json.loads((pathlib.Path({root!r}) / "how.json").read_text())
 name, out = sys.argv[1] if not sys.argv[1].startswith("--") else pathlib.Path(__file__).parent.name, pathlib.Path(sys.argv[sys.argv.index("--out") + 1])
 if how.get(name) == "no package":
     sys.exit("TypeError: a word the SDK has not")
+if how.get(name) == "endless package":
+    import time; time.sleep(60)
 out.mkdir(parents=True)
 (out / "scene.pldn").write_text(name)
 '''
-# One frame in four is drawn on; `daemon start` leaves a process whose pid it says, as the real one does.
+# A quarter of each frame is drawn on. It leaves a daemon, as the real one does, which `daemon stop` ends.
 PALLADION = '''#!{python}
 import json, os, pathlib, signal, subprocess, sys, time
 import numpy as np
 a, at, root = sys.argv[1:], lambda k: sys.argv[sys.argv.index(k) + 1], pathlib.Path({root!r})
 pid = pathlib.Path(os.environ["PALLADION_RUNTIME_DIR"]) / "pid"
-if a[0] == "daemon":
-    if a[1] == "start":
-        if not pid.exists():
-            pid.write_text(str(subprocess.Popen(["sleep", "300"], stdin=-3, stdout=-3, stderr=-3, start_new_session=True).pid))
-            (pid.parent / "palladiond.sock.log").write_text("the daemon's own words")
-        print("palladiond pid", pid.read_text(), "(build 00) at", pid)
-    elif pid.exists():
-        try:
-            os.kill(int(pid.read_text()), signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+if a[0] == "daemon":  # stop
+    if pid.exists():
+        os.kill(int(pid.read_text()), signal.SIGKILL)
         pid.unlink()
+        with (root / "stopped").open("a") as f:
+            print(*a[2:], file=f)
     sys.exit(0)
+if not pid.exists():
+    pid.write_text(str(subprocess.Popen(["sleep", "300"], stdin=-3, stdout=-3, stderr=-3, start_new_session=True).pid))
+    (pid.parent / "palladiond.sock.log").write_text("the daemon's own words")
 said = pathlib.Path(a[1])
 film = json.loads(said.read_text())["shots"][0] if a[0] == "master" else None
 name = (said.parent / film["package"]).read_text() if film else said.read_text()
@@ -49,8 +48,10 @@ with (root / "asked").open("a") as f:
 if how == "refused" or how == "no film" and film:
     sys.exit("palladion: error RENDER_FAILED: vkCmdPushConstants pushed a null pointer")
 if how == "hangs":
-    pid.unlink()
     time.sleep(60)
+if how == "dies once":
+    print("palladiond pid 5 went away while running job render, which may have executed; the job is replayable, so running it again", file=sys.stderr)
+renderer = "present" if how == "another renderer" else "loop"
 w, h = map(int, at("--size").split("x"))
 p = np.full((h, w, 4), 30, np.uint8)
 if how != "empty":
@@ -61,10 +62,11 @@ if film:
     count = film["end"] - film["first"] - (how == "short")
     subprocess.run([{ffmpeg!r}, "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", at("--size"), "-r", "24", "-i", "-", "-c:v", "mpeg4", out],
                    input=p.tobytes() * count, check=True)
+    print(json.dumps({{"ok": True, "encode": {{"renderer": renderer, "loop_refused": "a word of the refusal" if renderer != "loop" else None}}}}))
 else:
     out.mkdir(parents=True)
     (out / "f.rgba").write_bytes(p.tobytes())
-    (out / "frames.json").write_text(json.dumps({{"frames": [{{"frame": int(at("--frames")), "file": "f.rgba", "blake3": ""}}]}}))
+    (out / "frames.json").write_text(json.dumps({{"renderer": renderer, "frames": [{{"frame": int(at("--frames")), "file": "f.rgba", "blake3": ""}}]}}))
 '''
 
 
@@ -91,10 +93,11 @@ def ask(tmp_path):
 
     def go(*scenes, **how):
         (root / "how.json").write_text(json.dumps(how))
-        (root / "asked").unlink(missing_ok=True)
+        for f in ("asked", "stopped"):
+            (root / f).unlink(missing_ok=True)
         out = tmp_path / "out"
         shutil.rmtree(out, ignore_errors=True)
-        code = ("import sys; sys.path.insert(0, 'tests/landing'); import first; first.FIRST_S = first.LIMIT_S = 8; sys.exit(first.main())")
+        code = ("import sys; sys.path.insert(0, 'tests/landing'); import first; first.FIRST_S = first.LIMIT_S = first.Bounded.limit = 8; sys.exit(first.main())")
         p = subprocess.run([sys.executable, "-c", code, "--out", out, *scenes], cwd=root, capture_output=True, text=True,
                            env={**os.environ, "PYTHONPATH": f"{root}/python", "__GL_SHADER_DISK_CACHE_PATH": "kept"})
         return p, out, (root / "asked").read_text().splitlines() if (root / "asked").exists() else []
@@ -111,8 +114,10 @@ def test_each_scene_is_a_still_and_a_film_and_is_kept_to_be_looked_at(ask):
 
 @pytest.mark.parametrize("how, still, film", [
     ("refused", "pushed a null pointer", "pushed a null pointer"), ("no film", "", "pushed a null pointer"), ("hangs", "not drawn after 8 s", "not drawn after 8 s"),
-    ("empty", "drawn, and empty", "drawn, and empty at frames 12, 13"), ("short", "", "its video has 11 frames of 12")])
-def test_what_is_not_drawn_is_named_and_the_rest_is_drawn(ask, how, still, film):
+    ("empty", "drawn, and empty", "drawn, and empty at frames 12, 13"), ("short", "", "its video has 11 frames of 12"),
+    ("dies once", "drawn at the second try alone", "drawn at the second try alone"),
+    ("another renderer", "by the renderer 'present'", "not by the frame loop: a word of the refusal")])
+def test_what_is_not_drawn_is_named_and_the_rest_is_drawn(ask, tmp_path, how, still, film):
     p, out, _ = ask("default", "view", default=how)
     lines = p.stdout.splitlines()
     assert p.returncode == 1, p.stdout + p.stderr
@@ -120,11 +125,14 @@ def test_what_is_not_drawn_is_named_and_the_rest_is_drawn(ask, how, still, film)
         assert any(x.startswith(f"FAILED default {what}: ") and why in x if why else x.startswith(f"drawn default {what} ") for x in lines), p.stdout
     assert any(x.startswith("drawn view film") for x in lines), p.stdout
     assert (out / "daemon-0.log").read_text() == "the daemon's own words"
+    # one that hangs is stopped each time, and the next question has a new one; the last is stopped at the end
+    assert (tmp_path / "checkout/stopped").read_text().split("\n") == [*(["--wait 5"] * 2 if how == "hangs" else []), "", ""]
 
 
-def test_a_scene_without_a_package_says_what_the_sdk_said(ask):
-    p, _, asked = ask("default", "view", default="no package")
-    assert p.returncode == 1 and "FAILED default still: no package: TypeError: a word the SDK has not" in p.stdout, p.stdout + p.stderr
+@pytest.mark.parametrize("how, why", [("no package", "TypeError: a word the SDK has not"), ("endless package", "not ended after 8 s")])
+def test_a_scene_without_a_package_says_what_the_sdk_said(ask, how, why):
+    p, _, asked = ask("default", "view", default=how)
+    assert p.returncode == 1 and f"FAILED default still: no package: {why}" in p.stdout, p.stdout + p.stderr
     assert [x.split()[0] for x in asked] == ["view", "view"]
 
 

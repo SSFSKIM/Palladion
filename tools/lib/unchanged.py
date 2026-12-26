@@ -209,7 +209,7 @@ class Unchanged:
         self.build, self.preset, self.env, self.now = build, preset, env, now
         self.left_out: dict[str, dict] = {}
         self.lines: list[str] = []
-        self.keys: dict[str, tuple[str, str, dict]] = {}  # test -> (program, digest, parts)
+        self.keys: dict[str, tuple[str, str, dict]] = {}  # test -> (program, digest, parts); none where one can't be told
         self.tests = [t for t in tests if t.get("command") and Path(t["command"][0]).name in programs()] if kept_here(env) else []
         if not self.tests:
             return
@@ -254,14 +254,17 @@ class Unchanged:
         return f"{', '.join(names[:4])}{f' and {len(names) - 4} more' if len(names) > 4 else ''} changed since they last passed here"
 
     def forget(self) -> None:
-        """Before ctest starts: no record of what it is about to run stands, until it passes again."""
-        for program in {k[0] for k in self.keys.values()}:
-            keys = {k[1] for t, k in self.keys.items() if k[0] == program and t not in self.left_out}
+        """Before ctest starts: no record of what it is about to run stands, until it passes again. Of a test whose
+        reading could not be told that is every record it has."""
+        for program in {Path(t["command"][0]).name for t in self.tests}:
+            runs = {t["name"] for t in self.tests if Path(t["command"][0]).name == program and t["name"] not in self.left_out}
+            keys = {self.keys[t][1] for t in runs if t in self.keys}
             path = record_path(self.preset, program)
             with alone(path):
                 rec = load(path)
-                if keys & set(rec["passed"]):
-                    store(path, {**rec, "passed": {k: v for k, v in rec["passed"].items() if k not in keys}})
+                keep = {k: v for k, v in rec["passed"].items() if k not in keys and (self.keys or v["test"] not in runs)}
+                if keep != rec["passed"]:
+                    store(path, {**rec, "passed": keep})
 
     def passed(self, names: set[str]) -> None:
         """Record the tests of `names` (those ctest ran and passed), if what they read is still what it was."""
