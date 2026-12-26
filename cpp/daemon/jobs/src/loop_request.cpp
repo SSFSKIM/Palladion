@@ -195,7 +195,7 @@ bool keeps_layers(const gpu::Device& device, const W::RenderSettings* s) {
   if (device.deviceClass() != gpu::DeviceClass::VulkanCore || overlay_of(s) != render::coverage2d::kGroup) return false;
   const std::string preset = preset_name(s);
   const std::uint64_t most = preset == "master-1080p" ? 1920 * 1088 : preset == "master-4k" ? 4096 * 2176 : 0;
-  return std::uint64_t(s->width()) * s->height() <= most;
+  return most && std::uint64_t(s->width()) * s->height() <= most;
 }
 
 // A registry names the epoch, so the frames and chunks of two functions never share a key.
