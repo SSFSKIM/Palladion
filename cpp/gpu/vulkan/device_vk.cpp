@@ -59,9 +59,9 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
-#include <fstream>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -353,6 +353,17 @@ std::string jsonEscape(const std::string& s) {
         else o += ch;
     }
     return o;
+}
+
+// PALLADION_GPU_PIPELINES names a file: a line of JSON there for each pipeline made, with how long it took and what the driver
+// says of its code (VK_KHR_pipeline_executable_properties: on NVIDIA its registers and bytes). To study; it makes the driver
+// keep more, so a timed run goes without.
+const std::string& pipelineLog() {
+    static const std::string path = [] {
+        const char* p = std::getenv("PALLADION_GPU_PIPELINES");
+        return std::string(p ? p : "");
+    }();
+    return path;
 }
 
 // The drivers stay loaded between devices (cpp/rhi's driver pin, carried): an instance made once and never destroyed,
@@ -2190,16 +2201,6 @@ struct Specialised {
     const VkSpecializationInfo* get() const { return entries.empty() ? nullptr : &info; }
 };
 
-// PALLADION_GPU_PIPELINES names a file: a line of JSON there for each pipeline made, with how long it took and what the driver
-// says of its code (VK_KHR_pipeline_executable_properties: on NVIDIA its registers and bytes). To study; it makes the driver
-// keep more, so a timed run goes without.
-const std::string& pipelineLog() {
-    static const std::string path = [] {
-        const char* p = std::getenv("PALLADION_GPU_PIPELINES");
-        return std::string(p ? p : "");
-    }();
-    return path;
-}
 void VkBackend::logPipeline(VkPipeline p, const ShaderModule& m, const std::string& label, const std::string& what, uint64_t ns,
                             const VkPipelineCreationFeedback& fb) {
     if (!tellsCode) return;
