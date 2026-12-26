@@ -80,7 +80,7 @@ const std::vector<Step>& steps() {
         {"down", "csDown", kList + 4, with(keys, {{Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Between, Read}, {Light, ReadWrite}, {Rest, ReadWrite}}), false, false, Seen}};
     if (by_some() >= 0) {
       out[0].entry = "csSome", out[0].over = 16;
-      out.insert(out.begin() + 1, {{"lacking", "csLacking", 64, {{Values, Read}, {Seen, Read}, {Tiles, ReadWrite}}},
+      out.insert(out.begin() + 1, {{"lacking", "csLacking", 64, with(seen, {{Seen, Read}, {Tiles, ReadWrite}, {Own, ReadWrite}})},
                                    {"lacked", "csLacked", kList + 20, with(seen, {{Tiles, Read, true}, {Own, ReadWrite}, {Spare, ReadWrite}, {Width, ReadWrite}, {Seen, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}}), false, false, Edge}});
     }
     return out;
@@ -378,7 +378,7 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   std::array<U, kOwnHead / 4> w{};
   std::memcpy(w.data(), words[0].data(), kOwnHead);
   static const bool say = std::getenv("PLD_SAY_SHARES") != nullptr;  // the trial's
-  if (say) std::fprintf(stderr, "tiles need %u edge %u near %u need_through %u through %u lacking %u own %u\n", w[8], w[9], w[10], w[11], w[12], w[14], w[kOwnCount] + w[kOwnThrough + kOwnCount]);
+  if (say) std::fprintf(stderr, "tiles need %u edge %u near %u need_through %u through %u lacking %u own %u; empty %u shown %u triangle %u plane %u even %u\n", w[8], w[9], w[10], w[11], w[12], w[14], w[kOwnCount] + w[kOwnThrough + kOwnCount], w[15], w[20], w[21], w[22], w[23]);
   Judgement j;
   const auto hold = [&](U capacity, U demand, U given) {
     if (demand > given) j.overflowed(capacity, demand);

@@ -361,10 +361,49 @@ void csSome(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
     write(seen, int2(b), packSeen(low.x, high.x) | packSeen(low.y, high.y) << 10 | packSeen(low.z, high.z) << 20 | mark);
 }
 // By csNeed's own rule, of fewer rays and so from a little further about; and where one near by met what is translucent.
+// The trial's counters, for study 10: of the tiles that show anything, how many are of one triangle alone, of one plane alone, and
+// of the latter how many have every lamp arrive alike; and how many show nothing.
+void countTile(uint2 tile) {
+    const SurfaceCamera c = g.frame->camera;
+    bool whole = true, one = true, plane = true, none = true;
+    Surface of = {};
+    float3 ways = 0.0;
+    float lies = 0.0, near = 0.0;
+    for (uint n = 0; n < 64u; ++n) {
+        const uint2 id = tile * 8u + uint2(n & 7u, n >> 3);
+        if (any(id >= size())) continue;
+        const Pixel x = pixelAt(int2(id));
+        if (x.count != 0u) none = false;
+        if (x.count != 1u) { whole = false; continue; }
+        const Surface s = surfaceIn(x, int2(id), 0u);
+        if (s.samples != 15u) whole = false;
+        const float2 px = float2(id) + s.place;
+        if (n == 0u) {
+            of = s, ways = float3(dot(c.across, s.flat), dot(c.down, s.flat), dot(c.ahead, s.flat));
+            near = .25 * c.pixel * (c.perspective != 0.0 ? s.depth : 1.0);
+        }
+        const float aside = ways.x * px.x + ways.y * px.y, at = c.perspective != 0.0 ? s.depth * (ways.z + aside) : s.depth * ways.z + aside;
+        if (n == 0u) lies = at;
+        one = one && s.triangle == of.triangle, plane = plane && s.back == of.back && dot(s.flat, of.flat) > .9999 && dot(s.normal, of.normal) > .9999 && abs(at - lies) < near;
+    }
+    if (none) { InterlockedAdd(g.own[15], 1u); return; }
+    InterlockedAdd(g.own[20], 1u);
+    if (whole && one) InterlockedAdd(g.own[21], 1u);
+    if (!whole || !plane) return;
+    InterlockedAdd(g.own[22], 1u);
+    uint3 low = kNone, high = 0u;
+    for (int k = 0; k < 16; ++k) {
+        const uint w = read(seen, clamp(int2(tile) * 2 + int2(k & 3, k >> 2) - 1, 0, int2(blocks()) - 1));
+        const uint3 v = uint3(w & 1023u, w >> 10 & 1023u, w >> 20 & 1023u);
+        low = min(low, v), high = max(high, select(v == kNone, uint3(0u), v));
+    }
+    if (!any(low != kNone && (high == kDiffer || high > low + 2u))) InterlockedAdd(g.own[23], 1u);
+}
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csLacking(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= tilesOf())) return;
+    countTile(id.xy);
     const int2 b = int2(id.xy) * 2, last = int2(blocks()) - 1;
     const int about = 1 + int(g.frame->sheer >> 8 & 7u);
     uint3 low = kNone, high = 0u;
