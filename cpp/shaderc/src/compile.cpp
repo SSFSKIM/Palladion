@@ -916,6 +916,7 @@ Compiler::Compiler() : files_(std::make_unique<Files>()) {
   slang::IModule* published = session_->loadModule("palladion/shader", why.writeRef());
   slang::IModule* engine = published ? session_->loadModule("palladion/graph/rounding", why.writeRef()) : nullptr;
   if (engine) engine = session_->loadModule("palladion/graph/material_points", why.writeRef());
+  if (engine) engine = session_->loadModule("palladion/graph/found_points", why.writeRef());
   if (!engine) throw std::runtime_error("the engine's shader modules do not compile: " + blob_text(why));
   // One shader through to both targets, so that what the compiler loads when it first needs it is there for every child.
   wire::CompileT warm;

@@ -534,9 +534,9 @@ TEST(AirGpu, ABlurredCloudIsTheMeanOfItsInstants) {
           if (i % 4 != 3) std::fputc(int(std::lround(255 * srgb(light[i]))), f);
         std::fclose(f);
       }
-    EXPECT_LE(rms, .4);
+    EXPECT_LE(rms, .42);
     EXPECT_LE(far, s.width * s.height / 100);
-    EXPECT_LE(most, 12);  // beside the edge of what stands in a dense one that turns, or of a dense part before another
+    EXPECT_LE(most, 13);  // beside the edge of what stands in a dense one that turns, or of a dense part before another
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

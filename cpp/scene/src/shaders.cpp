@@ -407,6 +407,75 @@ std::vector<std::shared_ptr<const ShaderCall>> spread(const ShaderPlan& plan, st
   return out;
 }
 
+/// The numbers that the copies of a surface give its shader by their rows (Copied::params), as some of the rows have them.
+class RowValues {
+ public:
+  RowValues(const eval::SceneEvaluator::Impl& e, const ShaderPlan& plan) : e_(e), plan_(plan) {
+    for (const eval::NodePrep& p : e.nodes) {
+      if (p.shader < 0 || p.copied < 0) continue;
+      Worn w{std::uint32_t(p.copied), p.child, {}};
+      const std::uint32_t shader = std::uint32_t(p.shader);
+      for (const ShaderPrep::Value& v : plan.shaders[std::size_t(plan.place(shader))].values)
+        if (const std::uint32_t column = e.rows->own(v.node, S::PropertyId::ShaderElement); column != eval::kNone) w.values.push_back({v, plan.words(shader, v.node)[0], column});
+      auto& all = worn_[shader];
+      if (!w.values.empty() && std::ranges::none_of(all, [&](const Worn& o) { return o.copies == w.copies && o.child == w.child; })) all.push_back(std::move(w));
+    }
+    std::erase_if(worn_, [](const auto& w) { return w.second.empty(); });
+  }
+  bool of(std::uint32_t shader) const { return worn_.contains(shader); }
+
+  /// `take` with what `call` of the shader is for the first and the last of the rows that show it in `scene`,
+  /// and for some between, others for each `turn`.
+  void at(std::uint32_t shader, const ShaderCall& call, const eval::EvaluatedScene& scene, std::uint32_t turn, const std::function<void(std::shared_ptr<const ShaderCall>)>& take) const {
+    constexpr std::uint32_t kRows = 8, kLooks = 64;
+    for (const Worn& w : worn_.at(shader)) {
+      const S::Copies& c = *e_.pkg->composition()->nodes()->Get(w.copies)->kind_as_Copies();
+      const std::uint32_t rows = e_.rows->table(c.table())->rows();
+      const auto [time, reads] = e_.taken_by(w.copies, scene);
+      const eval::RowTables::Instant now{time, reads};
+      const auto number = [&](std::uint32_t column, std::uint32_t row, std::span<double> out) { return e_.rows->value(c.table(), column, row, now, out); };
+      std::set<std::uint32_t> had;
+      const auto tried = [&](std::uint32_t row) {
+        double one = 0;
+        std::array<double, 4> v{};
+        if (!had.insert(row).second || (c.shown() != eval::kNone && !(number(c.shown(), row, {&one, 1}) && one != 0))) return false;
+        if (c.which() != eval::kNone ? !(number(c.which(), row, {&one, 1}) && std::floor(one + 0.5) == w.child) : w.child != 0) return false;
+        auto o = std::make_shared<ShaderCall>(call);
+        for (const auto& [to, word, column] : w.values) {
+          if (!number(column, row, std::span(v).first(e_.rows->width(c.table(), column)))) return false;
+          for (std::uint32_t x = 0; x < to.size; ++x) {
+            if (!std::isfinite(v[x])) return false;  // as a row does that has no such number
+            o->values[word + x] = eval::field_bits(to.type, to.held ? std::clamp(v[x], to.low, to.high) : v[x]);
+          }
+        }
+        seal(*o);
+        take(std::move(o));
+        return true;
+      };
+      if (!rows) continue;
+      std::uint32_t met = tried(0);
+      met += tried(rows - 1);
+      for (std::uint32_t k = 0; k < kLooks && met < kRows && had.size() < rows; ++k) {
+        const double part = 0.6180339887498949 * (double(turn) * kLooks + k + 1);
+        met += tried(std::min(rows - 1, std::uint32_t((part - std::floor(part)) * rows)));
+      }
+    }
+  }
+
+ private:
+  struct Worn {
+    std::uint32_t copies, child;
+    struct Value {
+      ShaderPrep::Value to;
+      std::uint32_t word, column;
+    };
+    std::vector<Value> values;
+  };
+  const eval::SceneEvaluator::Impl& e_;
+  const ShaderPlan& plan_;
+  std::map<std::uint32_t, std::vector<Worn>> worn_;  // by the Shader node
+};
+
 }  // namespace
 
 std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const eval::SceneEvaluator& scene, ir::Diagnostics& diagnostics) {
@@ -423,14 +492,19 @@ std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const
     if (Root& r = roots[k]; r.had.insert(c->hash).second) r.met.push_back({frame, c});
   };
   const ShaderValues values(e, *plan);
-  constexpr std::size_t kMostFrames = 512;
-  for (const std::int64_t frame : values.frames(std::max<std::int64_t>(scene.duration() - 1, 0), kMostFrames)) {
+  const RowValues by_row(e, *plan);
+  constexpr std::size_t kMostFrames = 512, kMostWhole = 64;  // of the whole scene, whose reads the rows' formulas take
+  const auto frames = values.frames(std::max<std::int64_t>(scene.duration() - 1, 0), kMostFrames);
+  for (std::size_t n = 0; n < frames.size(); ++n) {
+    const std::int64_t frame = frames[n];
     bool here = true;
+    std::vector<std::pair<std::uint32_t, std::shared_ptr<const ShaderCall>>> of_rows;
     values.at(scene.step_times(frame, {})[0], [&](const detail::PropertyAt& value) {
       const auto call = [&](std::uint32_t k) {
         const auto c = detail::material_at(*plan, plan->shaders[k].node, value);
         here = here && c->finite;
-        meet(frame, k, c);
+        if (by_row.of(plan->shaders[k].node)) of_rows.push_back({k, c});  // which holds 0 for what a row gives
+        else meet(frame, k, c);
       };
       for (const std::uint32_t k : plan->effects)
         if (value(plan->shaders[k].node, S::PropertyId::Visible, 0) != 0) call(k);
@@ -440,6 +514,9 @@ std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const
       diagnostics.add(ir::code("SHADER_FIELD"), "frame " + std::to_string(frame) + " gives a shader's field or its reach a value that is no finite number");
       return std::nullopt;
     }
+    if (of_rows.empty() || (n + 1 < frames.size() && n % (frames.size() / kMostWhole + 1))) continue;
+    const eval::EvaluatedScene whole = scene.evaluate(scene.step_times(frame, {})[0]);
+    for (const auto& [k, c] : of_rows) by_row.at(plan->shaders[k].node, *c, whole, std::uint32_t(n), [&](const auto& o) { meet(frame, k, o); });
   }
   std::map<std::uint32_t, std::size_t> sharing;  // how many are calls of one code
   for (const auto& [k, _] : roots) ++sharing[plan->shaders[k].fixed.shader];

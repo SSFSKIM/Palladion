@@ -15,6 +15,7 @@
 #include <thread>
 
 #include "palladion/shaderc/client.h"
+#include "palladion/shaderc/kernels.h"
 #include "palladion/shaderc/passes.h"
 #include "palladion/shaderc/spirv.h"
 
@@ -876,7 +877,7 @@ TEST(Shaderc, AMaterialCompilesForBothTargets) {
   ASSERT_EQ(said(c.messages), "");
   EXPECT_EQ(c.point, 3);
   EXPECT_EQ(c.reads, 3u);
-  EXPECT_EQ(c.kernel, "surface_material.v1");
+  EXPECT_EQ(c.kernel, surface_kernel());
   ASSERT_EQ(c.codes.size(), 2u);
   EXPECT_GT(c.operations, 100u);
   EXPECT_GE(c.texture_reads, 21u);
