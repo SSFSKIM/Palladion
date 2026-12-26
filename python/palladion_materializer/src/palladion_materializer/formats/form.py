@@ -44,7 +44,9 @@ def _triple(ck: Checker, value: Any, where: str, *, above: bool = False) -> list
 
 
 def check_form(ck: Checker, form: Any, where: str) -> dict:
-    ck.obj(form, where, required=("extent", "exact", "origin", "front", "parts", "limits"), optional=("card",))
+    ck.obj(form, where, required=("extent", "exact", "origin", "front", "parts", "limits"), optional=("card", "of"))
+    if "of" in form:  # what the whole of it is of, where a part doesn't say otherwise
+        ck.string(form["of"], f"{where}.of")
     _triple(ck, form["extent"], f"{where}.extent", above=True)
     ck.enum(form["exact"], f"{where}.exact", EXACT)
     ck.enum(form["front"], f"{where}.front", (FRONT,))

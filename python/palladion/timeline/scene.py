@@ -894,7 +894,7 @@ class Scene:
     def person(self, asset_id: str, words: str | None = None, **more):
         """Asks for a person by what they are: `scene.person("clerk", "a tall clerk of thirty in a grey suit", height=1.85)`, who
         acts as `P.Figure(clerk)`. One who returns in other scenes is declared for the whole film: `P.project.person(...)`.
-        The same one changed is another: `P.project.person("clerk-winter", "in a long grey coat", based_on=clerk, height=1.85)`.
+        The same one changed is another: `P.project.person("clerk-winter", "in a long grey coat", based_on=clerk)`.
         The other arguments are `thing`'s."""
         from palladion.assets import Asset
 
@@ -915,13 +915,14 @@ class Scene:
             scene.add(P.Model(kettle).shift(...))
 
         One of `height`, `width` and `depth`, in metres, is met exactly, and the other two sides are a guess until it is there;
-        `size=(width, depth, height)` is the room that it is to fit into, and nothing shifts when it arrives. It stands on its
-        `origin`, "ground", or "middle", "top", "part:<name>" for what hangs, and looks to -y; `front="spout"` says which side that
-        is. `parts=("lid", "knob")` are those that are moved or coloured by their names, `places={"hook": (0, 0, .3)}` points that
-        something hangs on, and `made_of="enamel"`, or `{"lid": "enamel", "knob": "wood"}`, says what it is of.
+        `size=(width, depth, height)` is the room that it is to fit into, which it never outgrows and touches on one side. It stands on its
+        `origin`, "ground", or "middle", "top" or the name of a part or a place for what hangs, and looks to -y; `front="spout"` says
+        which side that is. `parts=("lid", "knob")` are those that are moved or coloured by their names, `places={"hook": (0, 0, .3)}`
+        points that something hangs on, and `made_of="enamel"`, or `{"kettle": "enamel", "knob": "wood"}`, says what it is of.
 
         `references`: pictures to go by. `picture`: the picture itself, and nothing is drawn; `mesh`: a GLB file that you have, and
-        nothing is made but fitted. `based_on`: another one that this is a state of, `"dented on one side", based_on=kettle`.
+        nothing is made but mended and fitted; `turned=90` says that it looks so many degrees to its left of the front. `based_on`:
+        another one that this is a state of, `"dented on one side", based_on=kettle`: what isn't said is as that one has it.
         `style`: a sentence on how it looks, in place of a photograph's. `near`: how near a camera comes, in metres, from which
         follows how fine it is; or `limits={"triangles": 60000, "picture": 2048}`, which one near the camera has when nothing is
         said. `takes`: how many pictures there are to choose from; `seed`, `tier` and `attempt_cap` as an image has them."""

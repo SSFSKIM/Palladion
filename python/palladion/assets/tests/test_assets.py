@@ -58,7 +58,7 @@ def test_a_stand_in_has_the_size_and_the_parts_that_were_stated(scene):
     m = P.Model(kettle)
     assert np.allclose(extent(m), (.24, .2, .3), atol=1e-6)
     assert m["lid"].name == "lid" and m["pot"].name == "pot" and m["hook"].name == "hook"
-    assert [p.get("of") for p in kettle.form["parts"]] == ["enamel", "enamel", None]
+    assert kettle.form["of"] == "enamel" and not any("of" in p for p in kettle.form["parts"])
     with pytest.raises(TypeError, match=r"P\.Model\(kettle\)"):
         scene.add(kettle)
     with pytest.raises(TypeError, match=r"P\.Model\(kettle\)"):
@@ -86,7 +86,11 @@ def test_the_nearer_a_camera_comes_the_finer_it_may_be(scene):
 
 def test_the_same_one_changed_is_drawn_from_its_picture(scene):
     nurse = scene.person("nurse", "a night nurse", height=1.68)
-    winter = scene.person("nurse-winter", "in a long grey winter coat", based_on=nurse, height=1.68)
+    winter = scene.person("nurse-winter", "in a long grey winter coat", based_on=nurse)
+    assert winter.form["extent"] == nurse.form["extent"]
+    lamp = scene.thing("lamp", "a tin lamp", height=.3, places={"hook": (0, 0, .3)}, origin="hook", made_of={"lamp": "tin"})
+    bent = scene.thing("lamp-bent", "bent", based_on=lamp)
+    assert lamp.form["origin"] == bent.form["origin"] == "part:hook" and bent.form["of"] == "tin" and bent.form["parts"][0]["name"] == "lamp-bent"
     picture = winter.steps[0].request
     assert picture["conditioning"] == [{"role": "base", "source": {"kind": "asset", "id": "nurse/picture"}}]
     assert "The same person as in the picture" in picture["spec"]["prompt"]
@@ -108,12 +112,13 @@ def test_what_is_said_is_asked_and_what_the_chain_words_is_not(scene, monkeypatc
     (dict(), "one of height=, width= and depth="),
     (dict(size=(1, 1)), "width, depth and height"),
     (dict(height=0), "a length above 0"),
-    (dict(height=1, made_of={"lid": "tin"}), "names 'lid', and parts= doesn't"),
+    (dict(height=1, made_of={"lid": "tin"}), "made_of= names 'lid'"),
     (dict(height=1, parts=("top",)), "no part is called that"),
     (dict(height=1, near=.5, limits={}), "not both"),
+    (dict(height=1, parts=("lid",), places={"lid": (0, 0, 0)}), "named twice"),
     (dict(height=1, body="bird"), "is a creature's"),
     (dict(height=1, width=1), "one of height=, width= and depth="),
-    (dict(height=1, origin="part:hook"), "part:<one of its parts>"),
+    (dict(height=1, origin="hook"), "part:<one of its parts>"),
     (dict(height=1, picture="no.png"), "there is no file"),
 ])
 def test_what_cannot_be_is_refused_at_the_line_and_leaves_the_scene_as_it_was(scene, more, why):

@@ -163,6 +163,7 @@
           "required": ["triangles", "picture"],
           "type": "object"
         },
+        "of": {"minLength": 1, "type": "string"},
         "origin": {"minLength": 1, "type": "string"},
         "parts": {
           "items": {

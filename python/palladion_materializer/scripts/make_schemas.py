@@ -68,7 +68,7 @@ common["form"] = {
     "description": "What the author states of a thing before it exists, in metres and the engine's axes. Layout reads extent.",
     "properties": {
         "extent": TRIPLE, "exact": {"enum": list(form.EXACT)}, "origin": LINE, "front": {"const": form.FRONT},
-        "card": {"$ref": "#/$defs/name"},
+        "card": {"$ref": "#/$defs/name"}, "of": LINE,
         "parts": {"type": "array", "items": {
             "type": "object", "additionalProperties": False, "required": ["name"],
             "properties": {"name": {"type": "string", "pattern": r"^[^/#\x00-\x1f]+(?![\s\S])"}, "of": LINE,

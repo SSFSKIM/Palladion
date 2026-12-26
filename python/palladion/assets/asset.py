@@ -43,12 +43,27 @@ class Asset(Step):
     `bound`: whether it is there. `size`: the width, depth and height that it takes, in metres."""
 
     def __init__(self, owner, kind: str, asset_id: str, words: str | None, *, height=None, width=None, depth=None, size=None,
-                 body=None, origin="ground", front=None, parts=(), places=None, made_of=None, references=(), based_on=None, picture=None,
-                 mesh=None, style=None, stands=None, near=None, limits=None, takes=4, seed=None, tier="draft", attempt_cap=None):
+                 body=None, origin=None, front=None, parts=None, places=None, made_of=None, references=(), based_on=None, picture=None,
+                 mesh=None, turned=None, style=None, near=None, limits=None, takes=4, seed=None, tier="draft", attempt_cap=None):
         site = call_site()
         self._called, self._site = asset_id, site
         if words is None and picture is None and mesh is None:
             self._refuse("say what it is, or give picture= or mesh=")
+        if based_on is not None:  # what isn't said is as the other one has it
+            if not (isinstance(based_on, Asset) and based_on.kind == kind):
+                self._refuse(f"based_on= is another {kind} that was asked for, not {based_on!r}")
+            was = based_on._told
+            if height is width is depth is size is None:
+                height, width, depth, size = (was[k] for k in ("height", "width", "depth", "size"))
+            if near is limits is None:
+                near, limits = was["near"], was["limits"]
+            body, origin, front, parts, places, made_of, style = (was[k] if v is None else v for k, v in (
+                ("body", body), ("origin", origin), ("front", front), ("parts", parts), ("places", places), ("made_of", made_of), ("style", style)))
+            if isinstance(made_of, Mapping):  # the whole goes by the thing's own name
+                theirs, mine = (n.rsplit("/", 1)[-1] for n in (based_on.asset_id, asset_id))
+                made_of = {mine if k == theirs else k: v for k, v in made_of.items()}
+        self._told = dict(height=height, width=width, depth=depth, size=size, near=near, limits=limits, body=body, origin=origin, front=front,
+                          parts=parts, places=places, made_of=made_of, style=style)
         if kind == "creature":
             if body not in chains.BODIES:
                 self._refuse(f"body={body!r}: say which kind of body it has, which its stand-in acts with before it is there: "
@@ -57,21 +72,23 @@ class Asset(Step):
             self._refuse(f"body= is a creature's; this is a {kind}")
         extent, exact, self.guessed = _room(self, kind, body, {"width": width, "depth": depth, "height": height}, size)
         self.limits = _limits(self, extent, near, limits)
-        form = {"extent": [chains.number(v) for v in extent], "exact": exact, "origin": origin, "front": "-y",
-                "parts": _parts(self, parts, places, made_of), "limits": self.limits}
+        rows, of = _parts(self, parts or (), places or {}, made_of)
+        origin = f"part:{origin}" if origin in {r["name"] for r in rows} else origin or "ground"
+        form = {"extent": [chains.number(v) for v in extent], "exact": exact, "origin": origin, "front": "-y", "parts": rows,
+                "limits": self.limits, **({"of": of} if of else {})}
         if kind != "thing":
             form["card"] = body or "person"
-        if based_on is not None and not (isinstance(based_on, Asset) and based_on.kind == kind):
-            self._refuse(f"based_on= is another {kind} that was asked for, not {based_on!r}")
         references = [self._given(owner, s, "references") for s in
                       ([references] if isinstance(references, (str, os.PathLike, _Generated)) else references)]
         given = {"picture": self._given(owner, picture, "picture"), "mesh": self._given(owner, mesh, "mesh"),
                  "base": None if based_on is None else self._picture_of(owner, based_on)}
-        stands = dict(chains.stands(kind, body) if mesh is None and stands is None else stands or {})
+        stands = chains.stands(kind, body) if mesh is None else {}
+        if turned is not None:
+            stands["turned"] = chains.number(turned)
         said = {"kind": kind, "body": body, "words": words, "style": style, "front": front, "references": references, "seed": seed, **given}
         whole = {**said, "room": [None if v is None else chains.number(v) for v in (width, depth, height)],
                  "size": None if size is None else [chains.number(v) for v in size],
-                 "origin": origin, "parts": form["parts"], "limits": self.limits, "stands": stands}
+                 "origin": origin, "parts": rows, "of": of, "limits": self.limits, "stands": stands}
 
         def asked(step: str) -> dict:
             from palladion_materializer.formats.jsonio import canonical_bytes
@@ -236,21 +253,25 @@ def _limits(asset, extent, near, limits) -> dict:
     return {"triangles": min(max(round(30 * side, -3), 8_000), 250_000).__int__(), "picture": picture}
 
 
-def _parts(asset, parts, places, made_of) -> list[dict]:
-    """`parts=("lid", "knob")`: what can be moved by its name. `places={"hook": (0, 0, .3)}`: where something hangs on it.
-    `made_of="enamel"`, or of each part, `{"lid": "enamel", "knob": "wood"}`."""
+def _parts(asset, parts, places, made_of) -> tuple[list[dict], str | None]:
+    """The rows of its parts and points, and what the whole is of. `parts=("lid", "knob")`: what can be moved by its name.
+    `places={"hook": (0, 0, .3)}`: where something hangs on it. `made_of="enamel"`, or where a part is of something else,
+    `{"kettle": "enamel", "knob": "wood"}`, the whole by the thing's own name."""
     parts = (parts,) if isinstance(parts, str) else tuple(parts)
-    if taken := [p for p in (*parts, *(places or ())) if p in ("ground", "middle", "top")]:
-        asset._refuse(f"{taken[0]!r} says where an origin is, so no part is called that")
     whole = asset._called.rsplit("/", 1)[-1]
-    of = {p: made_of for p in parts or (whole,)} if isinstance(made_of, str) else dict(made_of or {})
-    if unknown := [p for p in of if p not in (parts or (whole,))]:
-        asset._refuse(f"made_of= names {unknown[0]!r}, and parts= doesn't")
-    out = [{"name": p, **({"of": of[p]} if p in of else {})} for p in parts or (whole,)]
-    for name, at in (places or {}).items():
+    if taken := [p for p in (*parts, *places) if p in ("ground", "middle", "top")]:
+        asset._refuse(f"{taken[0]!r} says where an origin is, so no part is called that")
+    names = (*parts, *places)
+    if twice := [p for i, p in enumerate(names) if p in names[:i]]:
+        asset._refuse(f"{twice[0]!r} is named twice in parts= and places=")
+    of = {whole: made_of} if isinstance(made_of, str) else dict(made_of or {})
+    if unknown := [p for p in of if p not in (*parts, whole)]:
+        asset._refuse(f"made_of= names {unknown[0]!r}: a part that parts= names, or the whole, {whole!r}")
+    rows = [{"name": p, **({"of": of[p]} if p in of else {})} for p in parts or (whole,)]
+    for name, at in places.items():
         at = [chains.number(v) for v in at]
-        out.append({"name": name, "box": [at, list(at)]})
-    return out
+        rows.append({"name": name, "box": [at, list(at)]})
+    return rows, of.get(whole)
 
 
 def _validated(owner, requests: list[dict], asset_id: str, site) -> None:

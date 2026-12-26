@@ -1358,7 +1358,7 @@ fox.sheet({"stands": {}, "crouches": {"hips": {"shift": (0, 0, -.1)}},
 
 ## People, creatures and things by what they are
 
-You have no model of a kettle, a heron, a nurse? Say what it is and how large. It is there at once as a grey stand-in of that size, so you place it, light it, film it and have it act; it is made when you ask for it, and takes the stand-in's place without anything moving:
+You have no model of a kettle, a heron, a nurse? Say what it is and how large. It is there at once as a grey stand-in of that size, so you place it, light it, film it and have it act; it is made when you ask for it, and then stands where the stand-in stood:
 
 ```python
 import palladion as P
@@ -1371,13 +1371,13 @@ scene.play(pot["lid"].animate.shift((0, 0, .1)))
 P.run(scene)
 ```
 
-- **Which way for what.** What is turned, sawn or bolted, a table, a telescope, a tap, you write as solids: it is exact, light and yours to take apart. What is grown, worn or sculpted, a face, a rabbit, a loaf, a coat, you ask for by words. A GLB file that you have is `P.Model("jug.glb")`, or `mesh="jug.glb"` in a `thing`, if it is to be mended, sized and shared with other scenes.
+- **Which way for what.** What is turned, sawn or bolted, a table, a telescope, a tap, you write as solids, in a function that returns a group and that every scene can import: it is exact, light and yours to take apart. What is grown, worn or sculpted, a face, a rabbit, a loaf, a coat, you ask for by words. A GLB file that you have is `P.Model("jug.glb")`, or `mesh="jug.glb"` in a `thing`, if it is to be mended, sized and shared with other scenes.
 - `scene.thing(...)` goes where a file goes: `P.Model(kettle)`, as often as you like. `scene.person("nurse", "a night nurse of fifty with tired, kind eyes, grey bun, blue scrubs", height=1.68)` and `scene.creature("heron", "a grey heron", body="bird", height=.95)` act: `P.Figure(nurse)` ([a solid figure that acts](#a-solid-figure-that-acts)). Describe who or what it is and what it wears, not a pose, a place or a light: those are the scene's.
-- **How large.** `size=(width, depth, height)`, in metres, is the room that it is to fit into, and nothing shifts when it comes. `height=1.68` is met exactly; the other sides are then a guess until it is there. It stands on the ground (`origin="ground"`) or hangs from its `"top"`, and looks to -y.
+- **How large.** `size=(width, depth, height)`, in metres, is the room that it is to fit into: it is never larger, and touches it on one side at least. `height=1.68` is met exactly; the other sides are then a guess until it is there. It stands on the ground (`origin="ground"`) or hangs from its `"top"`, or from a part by its name, and looks to -y. What you placed by its sides (`next_to(pot, P.UP)`) follows them when it comes, so look once more then.
 - **What is moved by itself is a part**, `parts=("lid",)`, or better a thing of its own: a boat and its oars are two. `places={"hook": (0, 0, .3)}` is a point of it that something hangs on.
 - **How near the camera comes** decides how fine it has to be: `near=.4` for a close-up at 40 centimetres.
 - **To make it,** `palladion-materializer run scene.py`: four pictures of it are drawn, and you pick one (`palladion-materializer approve`). Look at it as a sculptor would: count the fingers, one tail, no limb grown onto the body, no shadow painted into the colours. From the one you pick the solid is made, which you see on a sheet and approve too. `print(kettle)` says how far it is.
-- **One who returns.** What several scenes share is declared once, in the script that `palladion.json` names, `"assets": "assets.py"`: there `P.project.person("nurse", ...)`, with the same arguments, and in every scene `nurse = P.Figure(P.project["nurse"])`. It is made once for the whole film. The same one in another state is `P.project.person("nurse-winter", "in a long grey winter coat", based_on=nurse, height=1.68)`.
+- **One who returns.** What several scenes share is declared once, in the script that `palladion.json` names, `"assets": "assets.py"`: there `P.project.person("nurse", ...)`, with the same arguments, and in every scene `nurse = P.Figure(P.project["nurse"])`. It is made once for the whole film. The same one in another state is `P.project.person("nurse-winter", "in a long grey winter coat", based_on=nurse)`, who has her size and face without your saying so.
 - **Changed your mind?** Other words leave what is there on screen, with a warning, until you have it made anew (`materialize --renew kettle`); another size only scales it.
 
 ## One scene by day and by night
