@@ -208,13 +208,13 @@ def warm(directory, size, blobs):
                 shutil.copytree(made, compiled, dirs_exist_ok=True)
 
 
-def read(which, directory, sizes, names=None, watched=False, sharp=False, lean=False):
+def read(which, directory, sizes, names=None, watched=False, sharp=False, lean=False, edges=None):
     from . import film
     chosen = json.loads((SETS/which/"set.json").read_text())
     if names:
         chosen["shots"] = {n: chosen["shots"][n] for n in names}
     directory.mkdir()
-    flags = ("--shutter-steps", "1") if sharp else ()
+    flags = (*(("--shutter-steps", "1") if sharp else ()), *(("--edges", edges) if edges else ()))
     record = dict(film.host(), set=which, flags=flags, shots=chosen["shots"], complete=False, sizes={})
     save = lambda: (directory/"reading.json").write_text(json.dumps(record, indent=1) + "\n")
     for size in sizes:
@@ -533,6 +533,7 @@ if __name__ == "__main__":
     p.add_argument("--shots", nargs="+", help="only these: before and after a change, once the set is read")
     p.add_argument("--load", action="store_true", help="one more video of each, untimed, while the GPU, its encoder and the processors are watched")
     p.add_argument("--sharp", action="store_true", help="without the motion blur that a finished video's 3D has from the forty-eighth on: beside readings from before it")
+    p.add_argument("--edges", choices=("samples", "areas", "every"), help="how sharp frames have the edges of solids, from the fifty-second on; a video's default is samples")
     p.add_argument("--lean", action="store_true", help="without the video of 8 bits and the one after all the other shots: half the time")
     p = sub.add_parser("pictures", help="untimed: a reading's flat pictures against the exact area")
     p.add_argument("directory", type=Path)
@@ -555,7 +556,7 @@ if __name__ == "__main__":
         for family, topics in draw(args.tree, args.used).items():
             print(family, *topics, sep="\n  ")
     elif args.command == "read":
-        read(args.set, args.directory.resolve(), args.sizes, args.shots, args.load, args.sharp, args.lean)
+        read(args.set, args.directory.resolve(), args.sizes, args.shots, args.load, args.sharp, args.lean, args.edges)
     elif args.command == "pictures":
         pictures(args.directory.resolve(), args.jobs, args.shots)
     elif args.command == "pack":
