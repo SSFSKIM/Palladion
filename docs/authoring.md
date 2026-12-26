@@ -460,6 +460,8 @@ P.run(scene)
 - **`strength=1` is a well exposed picture** by that lamp alone, measured once as it comes on, so there is no number to find; a second lamp is usually weaker. `power=` in lumens (a panel) or `illuminance=` in lux says in units how it is made. Whatever its unit, **`strength` is how strongly it burns: 1 as it was made, 0 off**: `lamp.strength = P.stops({0: 0, 1.2: 1})` lights it slowly, `lamp.animate.set(strength=0)` puts it out.
 - **Every number is its own**, in `.animate.set(...)` as in `lamp.set(strength=1 + .1*X.sin(9*P.time()))`, which flickers. It moves, fades and is copied as a dot is. A lamp is no shape: from one to another it is `P.FadeTransform(a, b)`.
 - **It casts shadows**, softer the larger it is; `casts_shadows=False` takes them away, for the whole film. `P.Scene(fill_light=0)` leaves out the little light from all round.
+- **What glints of it and what doesn't:** `P.Lamp((2, -6, 3), size=.4, aim=ball, diffuse=0)` only sets a glint, as the light in an eye; with `specular=0` it brightens the dark side and leaves no spot on what is polished. Both may be any number and move: `key.animate.set(specular=.2)`.
+- **A lamp for some things:** `P.Lamp((2, -6, 5), size=(1, 1), aim=ball, only=[ball, door])` lights those and all that is in them, `exclude=floor` everything but the floor, for the whole film. Nobody sees where its light ends, for its shadows on what it lights are thrown by what it lights.
 - **A highlight where you want it:** `glint.mirror_in(door, at=point, distance=4)` stands a panel where the camera sees it in the door at that point, as in a mirror; `glint.always.mirror_in(...)` keeps it there while camera and door move. It throws no shadows then unless it says `casts_shadows=True`, for the place is often below the floor.
 - **A drawing beside solids** is lit by the same lamp, from where the camera sees it: `scene.add(key)`, and `fox.set_light(key)` ([below](#light-on-a-drawing)). A lamp that is only given to the drawing and not added stands in the picture, x to the right and y up, as in a scene of drawings.
 
@@ -1175,6 +1177,8 @@ scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_t
 | let a lamp glow in 3D, show its cone of light or the sun's through a window, fill the air with mist | `glow=True`, `P.Halo`, `P.LightCone`, `P.LightShaft`, `P.Haze`: [a scene in 3D](#a-scene-in-3d) |
 | lift a thing off the page, let it glow, blur it | `shadow=True`, `glow=True`, `.set_blur(.2)`: [above](#shadows-glows-focus) |
 | light solids by a lamp of your own | `scene.add(P.Lamp((-4, -5, 6), size=(2, 2), aim=ball))`: [above](#a-lamp-of-your-own) |
+| light the eyes and not the face, or fill without a spot | `P.Lamp((2, -6, 3), size=.4, aim=ball, diffuse=0)`, `specular=0`: [above](#a-lamp-of-your-own) |
+| light one thing and not what stands round it | `P.Lamp((2, -6, 5), size=1, aim=ball, only=ball)`, `exclude=floor`: [above](#a-lamp-of-your-own) |
 | light a drawing by a lamp | `drawing.set_light(P.Lamp(candle))`: [above](#light-on-a-drawing) |
 | let a fill end softly, in one place more than in another, or in grain | `shade.set_edge([(P.LEFT, 0), (P.DOWN, .3)], grain=.6)`: [above](#soft-edges-washes-grain) |
 | throw a shadow on the wall or the ground | `P.CastShadow(man, lamp)`, `P.CastShadow(man, ground=y)`: [above](#shadows-glows-focus) |

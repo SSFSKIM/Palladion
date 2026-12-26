@@ -315,6 +315,60 @@ def test_it_casts_shadows_unless_it_says_not_to(film) -> None:
             P.Lamp(**where, casts_shadows="soft")
 
 
+def test_what_glints_of_it_and_what_does_not_are_numbers_that_move() -> None:
+    plain, fill = P.Lamp((-3, -4, 5), size=2), P.Lamp(direction=(1, 0, 1), specular=0)
+    assert (plain.specular.base, plain.diffuse.base, fill.specular.base) == (1, 1, 0)
+    scene = P.Scene()
+    scene.add(P.Sphere(), plain, fill)
+    scene.play(plain.animate.set(diffuse=0), run_time=1)
+    comp = package(scene.to_wire())
+    words = {fb.PropertyId.LightDiffuse, fb.PropertyId.LightSpecular}
+    stated = [p.Id() for i in range(comp.NodesLength()) for n in [comp.Nodes(i)] for p in map(n.Properties, range(n.PropertiesLength())) if p.Id() in words]
+    moved = {t.Property() for t in map(comp.Tracks, range(comp.TracksLength()))} & words
+    assert stated.count(fb.PropertyId.LightSpecular) == 1 and moved <= words and (moved or fb.PropertyId.LightDiffuse in stated)
+    with pytest.raises(ValueError, match="size="):
+        P.Lamp((0, 0), specular=0)
+
+
+def test_a_lamp_for_some_things_names_them() -> None:
+    scene, ball, floor = P.Scene(), P.Sphere(), P.Box(9, 9, .1)
+    group = P.Group(ball, P.Box())
+    scene.add(floor, group, P.Lamp((-3, -4, 5), size=2, only=group), P.Lamp(direction=(1, 0, 1), exclude=[floor]))
+    comp = package(scene.to_wire())
+    lamps = []
+    for i in range(comp.NodesLength()):
+        if comp.Nodes(i).KindType() == fb.NodeKind.Light:
+            light = fb.Light()
+            light.Init(comp.Nodes(i).Kind().Bytes, comp.Nodes(i).Kind().Pos)
+            if light.Kind() != FILL:
+                lamps.append((light.Lights().OnlyLength(), light.Lights().ButLength()))
+    assert lamps == [(2, 0), (0, 1)]
+    with pytest.raises(ValueError, match="one of them"):
+        P.Lamp((0, 0, 3), size=1, only=ball, exclude=floor)
+    with pytest.raises(ValueError, match="a thing of the scene"):
+        P.Lamp((0, 0, 3), size=1, only="ball")
+    with pytest.raises(SceneInvalid, match="lights"):
+        lone = P.Scene()
+        lone.add(P.Sphere(), P.Lamp((0, 0, 3), size=1, only=P.Box()))
+        lone.to_wire()
+
+
+def test_a_copied_lamp_lights_what_was_copied_with_it() -> None:
+    ball, floor = P.Sphere(key="ball"), P.Box(9, 9, .1, key="floor")
+    lamp = P.Lamp((-3, -4, 5), size=2, only=[ball, floor])
+    group = P.Group(ball, lamp)
+    twin, alone = group.copy(), lamp.copy()
+    assert twin[1].only == (twin[0], floor) and alone.only == lamp.only == (ball, floor)
+    s = scene_of(floor, group, twin, alone)
+    s.to_wire()
+    ball, floor, late = P.Sphere(), P.Box(9, 9, .1), P.Scene(fps=4)  # what a frame doesn't hold yet is no reason to refuse it
+    late.add(floor, P.Lamp((-3, -4, 5), size=2, only=ball), P.Lamp(direction=(1, 0, 1), exclude=ball))
+    late.wait(1)
+    late.play(P.FadeIn(ball))
+    for at in (0, Fraction(3, 2)):
+        late.to_wire(at=at)
+
+
 def test_its_colour_is_a_colour_like_any(film) -> None:
     lamp = P.Lamp((0, 0, 4), size=(1, 1), color="#ff8040")
     s = scene_of(P.Box(), lamp)
