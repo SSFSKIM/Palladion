@@ -187,6 +187,28 @@ TEST(Jobs, AnotherOutputThanSrgbIsRefusedWhereNothingMakesIt) {
   EXPECT_FALSE(fs::exists(out));
 }
 
+// The light of a picture is a word that there is, and the quick one leaves out what all the light is asked for to follow.
+TEST(Jobs, ALightThatThereIsNoneOfIsRefused) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn", out = daemon.dir / "render";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  for (const auto& [light, samples, why] : {std::tuple{"fast", 0u, "no light \"fast\": full, quick"}, std::tuple{"all", 0u, "no light \"all\""},
+                                            std::tuple{"quick", 16u, "light: \"quick\" leaves light out"}}) {
+    SCOPED_TRACE(why);
+    const auto settings = [&](flatbuffers::FlatBufferBuilder& b) {
+      return W::CreateRenderSettingsDirect(b, "preview", 0, 0, nullptr, 0, 0, nullptr, nullptr, nullptr, samples, light);
+    };
+    flatbuffers::FlatBufferBuilder f, r, p;
+    f.Finish(W::CreateFrameRequestDirect(f, schema_id(), pkg.c_str(), hash.c_str(), settings(f), 0, out.c_str()));
+    expect_refused([&] { daemon.call<W::FrameReply>("frame", f); }, why);
+    r.Finish(W::CreateRenderRequestDirect(r, schema_id(), pkg.c_str(), settings(r), out.c_str(), nullptr, true, false, hash.c_str()));
+    expect_refused([&] { daemon.call<W::RenderReply>("render", r); }, why);
+    p.Finish(W::CreateChunkPlanRequestDirect(p, schema_id(), pkg.c_str(), hash.c_str(), settings(p)));
+    expect_refused([&] { daemon.call<W::ChunkPlanReply>("chunk_plan", p); }, why);
+  }
+  EXPECT_FALSE(fs::exists(out));
+}
+
 // Nor does the present renderer draw with a 2D function that only the loop has.
 TEST(Jobs, ThePresentRendererRefusesAnother2DFunction) {
   Daemon daemon;

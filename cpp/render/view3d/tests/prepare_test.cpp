@@ -605,8 +605,8 @@ TEST(View3dPrepare, ImagesOnSurfacesAreEntriesPastTheRecords) {
   const auto g = of({glossy, alone});
   ASSERT_EQ(g.images.size(), 2u);
   EXPECT_EQ(g.images[1].first, g.images[0].first + 5);
-  EXPECT_EQ(g.looks[0].meta[0] & ~kFlagDisplay, kFlagMore | (1u << 0 | 1u << 5) << kImageKindsFrom | g.images[0].first << kFirstImageFrom);
-  EXPECT_EQ(g.looks[1].meta[0] & ~kFlagDisplay, kFlagMore | g.images[1].first << kFirstImageFrom);
+  EXPECT_EQ(g.looks[0].meta[0] & ~kFlagDisplay, kFlagMore | (1u << 0 | 1u << 5) << kImageKindsFrom | g.images[0].first / kImagesARecord << kFirstImageFrom);
+  EXPECT_EQ(g.looks[1].meta[0] & ~kFlagDisplay, kFlagMore | g.images[1].first / kImagesARecord << kFirstImageFrom);
 }
 
 // Films are blended into what is behind them, and go with it while the shutter is open.
