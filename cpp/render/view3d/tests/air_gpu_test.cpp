@@ -52,6 +52,7 @@ struct AirShot {
   D3 dolly{}, drift{};
   double spin = 0;
   int instant = -1;  // of the steps, this alone
+  std::array<float, 2> shift{};  // of the lens, in heights of the picture
 };
 constexpr double kEye = 9, kFov = .9, kFar = 100, kOrtho = 8.1;  // so that no cube ends right at a sample
 
@@ -96,7 +97,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     const double t = when(k), c = std::cos(t * s.pan), q = std::sin(t * s.pan);
     const D3 eye = t * s.dolly + D3{0, 0, kEye};
     v.steps.push_back({{float(c), 0, float(-q), 0, 0, 1, 0, 0, float(q), 0, float(c), 0, float(-(c * eye[0] + q * eye[2])), float(-eye[1]), float(q * eye[0] - c * eye[2]), 1},
-                       s.ortho ? schema::Projection::Orthographic : schema::Projection::Perspective, s.ortho ? 0 : float(kFov), s.ortho ? float(kOrtho) : 0, .1f, float(kFar)});
+                       s.ortho ? schema::Projection::Orthographic : schema::Projection::Perspective, s.ortho ? 0 : float(kFov), s.ortho ? float(kOrtho) : 0, .1f, float(kFar), s.shift});
   }
   b.view(v);
   for (const Cube& c : s.cubes) {
@@ -206,7 +207,7 @@ D3 neutral(D3 c) {  // Khronos PBR Neutral, by its specification
   return c;
 }
 D3 seen(const AirShot& s, double px, double py) {
-  const double qx = 2 * px / s.width - 1, qy = 1 - 2 * py / s.height, wide = double(s.width) / s.height;
+  const double wide = double(s.width) / s.height, qx = 2 * px / s.width - 1 - 2 * s.shift[0] / wide, qy = 1 - 2 * py / s.height - 2 * s.shift[1];
   const double half = s.ortho ? kOrtho / 2 : std::tan(kFov / 2);
   const Line l = s.ortho ? Line{{qx * half * wide, qy * half, kEye}, {0, 0, -1}} : Line{{0, 0, kEye}, {qx * half * wide, qy * half, -1}};
   struct Hit {
@@ -414,6 +415,8 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
       {"shown lights of a colour before what shines", {with_shining(), {glow(kShown, 1.2, .6), density(Kind::Halo, false, kShown, {.1f, .55f, 1}, 1.5f, placed({-1.2, .2, 1}, {2.5, 2.5, 2.5}), .2f)}}},
       {"what shines behind mist and lights of both kinds", {with_shining(), {glow(kScene, 1.2, .6), density(Kind::Halo, false, kShown, {1, .3f, .1f}, 1, placed({-1.2, .2, 1}, {2.5, 2.5, 2.5}), .2f), puff(kShown, -.8, 1), low(kScene)}}},
       {"a bright lamp in a shown mist", {with_glass(), {density(Kind::Halo, false, kScene, {1, .8f, .5f}, 30, placed({.4, .2, -1}, {3, 3, 3}), .1f), density(Kind::Haze, true, kShown, {.05f, .06f, .08f}, .22f, {})}}},
+      {"a moved lens", {with_glass(), {low(kShown), halo(kShown), puff(kShown, 1.6, 1), cone(kShown, .25f)}, false, 160, 90, kBackground, {.2f, -.15f}}},
+      {"a moved lens, parallel lines of sight", {with_glass(), {low(kShown), halo(kShown), puff(kShown, 1.6, 1)}, true, 160, 90, kBackground, {-.2f, .1f}}},
       {"both kinds", {with_glass(), {glow(kScene, 1.2, .6), even(kShown), low(kScene), halo(kShown)}}},
       {"a cloud over nothing", {{}, {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap)}}},
       {"a cloud and glass", {with_glass(), {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap)}}},
@@ -628,7 +631,7 @@ TEST(AirGpu, AStopMoreIsAllLightsDoubled) {
   for (const char* look : {"Khronos PBR Neutral", "AgX", "film 2"}) {
     const Ask ask{.width = s.width, .height = s.height, .transform = look};
     Ask exposing = ask;
-    exposing.finish = [](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>&) {
+    exposing.finish = [](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>&, auto) {
       loop::Finish f;
       f.exposure = 2;
       return loop::add_finish(b, light, std::nullopt, {}, f, {});

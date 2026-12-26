@@ -6,7 +6,7 @@ It follows the evaluator's own rule for what gives a value at an instant (`ClipI
 cpp/eval/include/palladion/eval/captures.h), backwards from what shows at the frame: of a
 property's clips, the one that runs there, else the last that ended and holds, and what that one
 starts from; every read of an expression at the instant it is taken (a captured one at its
-clip's start); the outlines a change of shape goes between where the build takes them. What depends on every frame before
+clip's start); a morph's source and target at its two ends. What depends on every frame before
 it (a step, a spring, a trail, a layout with its poses) is taken whole. A clip that has ended is
 written as its end (`DeferredClip.ended`). Some things the engine decides once for the whole scene,
 by what a node ever does or holds (whether a curve is ever filled, whether anything in a group ever
@@ -28,7 +28,7 @@ from palladion.expr import Expr, Graph, Op
 from . import nodes as N
 from . import timing as T
 from .bounds import Bounds
-from .scales import ColorScale
+from .rigs import Bent, Rig
 from .shaders import Shader
 from .tables import Copies, Lines, Table, may_read
 
@@ -141,10 +141,11 @@ def _exprs(*values) -> list:
 
 class Reached:
     """What frame `at` of `core`'s scene needs: `nodes`, and `clips`, each whole or as its end.
-    `traced`: the node types drawn from every frame before (a trail)."""
+    `traced`: the node types drawn from every frame before (a trail). `drawings`: of a read of a
+    box, the nodes whose boxes may be read for it instead."""
 
-    def __init__(self, core, frames: dict, at: int, *, traced: tuple = ()):
-        self.core, self.frames, self.at, self.traced = core, frames, at, traced
+    def __init__(self, core, frames: dict, at: int, *, traced: tuple = (), drawings: Callable = lambda read: ()):
+        self.core, self.frames, self.at, self.traced, self.drawings = core, frames, at, traced, drawings
         self.nodes: dict[int, N.Node] = {}
         self.clips: dict[int, list] = {}  # id(clip) -> [the clip, whether it is needed whole]
         self.targets: list = []  # the reads met
@@ -406,16 +407,22 @@ class Reached:
             for at in self._drawn(n.parent) if n.keeps_time() else (t,):
                 self.need(n.parent, at)
         self._read(n, [x for v in n.written(n._props).values() for x in _exprs(v)], t, t)
-        self._read(n, N.outline_exprs(n), t, t)
+        self._read(n, _exprs(*(v for v in (getattr(n, "points", None), getattr(n, "components", None))
+                               if isinstance(v, tuple))), t, t)
         if isinstance(n, (N.Text, N.Equation, Shader)):  # a glyph node takes its ink from the text it is in
-            for c in (*n.children, *((*n.makers(), *n.lamps) if isinstance(n, Shader) else ())):
+            for c in (*n.children, *(n.makers() if isinstance(n, Shader) else ())):
                 self._need_seen(n, c, t)
-        if isinstance(n, ColorScale):
-            self.need(n.children[0], t, inside=True)  # its colours
         if isinstance(n, Table):  # which is written whole, a column that nothing reads too
             self._read(n, n.expressions(), t, t)
         elif isinstance(n, (Copies, Lines)):  # and worked out at the time of what copies by it, or is a line through it
             self._read(n, n.table.expressions(), t, t)
+        if isinstance(n, Rig):
+            self._read(n, _exprs(n.expressions()), t, t)
+        if isinstance(bent := getattr(n, "bent", None), Bent):
+            self.need(bent.rig, t)
+        if isinstance(n, N.Camera) and n.upright is not None:  # the build finds it by where the camera comes from and goes
+            for x in n.upright.nodes()[:-1]:
+                self.need(x, ALL)
         if n.NAMES:  # what paints it; of a picture, all that its source draws
             for c in n.named():
                 self._need_seen(n, c, t, inside=isinstance(n, N.SoftPicture))
@@ -459,27 +466,25 @@ class Reached:
         """What `n` takes over the whole timeline, or at instants of its own."""
         if n.keeps_time() and (exprs := [e for e in (n.shown_frame, n.own_time) if e is not None and X.holds(e, Op.Read)]):
             self._read(n.parent, exprs, ALL, ALL)
-        for d in getattr(n, "drawings", ()):  # what the build captures, whether it is drawn at the frame or not
-            start, end = self.frames[id(d.during)]
-            self.need(n, start)
-            for x in (d.source, d.target):
-                self._read(n, _exprs(x.move), start, start)
-                if x.node is not None:
-                    self._need_seen(n, x.node, start, inside=x.point)
-                    if x.at_end:
-                        self._need_seen(n, x.node, end)
-            if d.place is not None:
-                self._need_seen(n, d.place, start)
+        if isinstance(n, N.Morph):
+            start, end = self.frames[id(n.during)]
+            self._need_seen(n, n.source, start)
+            self._need_seen(n, n.target, end)
+            if n.parent is not None:  # the build takes both in its coordinates, each at its instant
+                self._need_seen(n, n.parent, start)
+                self._need_seen(n, n.parent, end)
         for e in n.world:  # each is laid out for the camera of its moment, and may begin as the frame before showed it
             t = self._moment(e.moment)
             self._sight(n, t)
             self.need(n, t)
             if t > 0:
                 self.need(n, t - 1)
+            if e.on is not None:  # a ground is one whether it is shown or not
+                self.need(e.on, ALL)
         if isinstance(n, N.StepTrail):
             self.need(n.holder, ALL)
         if isinstance(n, N.Surface):
-            if n.color_by is not None and n.color_scale is None and n.color_by.range is None:
+            if n.color_by is not None and n.color_by.range is None:
                 self.need(n, ALL)  # the build finds the range over every frame that shows it
             up = n
             while up is not None:  # one that is never opaque is glass (`never_opaque`, cpp/eval/src/captures.cpp)
@@ -548,6 +553,9 @@ class Reached:
             self._need_seen(n, r.node, at, inside=box)
             if r.frame is not None:
                 self._need_seen(n, r.frame, at)
+            if box:
+                for c in self.drawings(r):
+                    self._need_seen(n, c, at, inside=True)
         for c in rows:
             self._need_seen(n, c.table, t)
             self._read(n, c.table.expressions(), t, captured)  # a formula is worked out at the time of who reads it
@@ -599,8 +607,8 @@ class Reached:
         if self._clip(n, c, whole, t if t < end else end, start) and not c.additive:
             if c.kind != "tween" or isinstance(c.start, N.FromCurrent):
                 self._starts.append((n, clips, x))
-        if c.kind == "warp":
-            self._need_seen(n, n, start)  # its outline and place then
+        if c.kind == "warp" or (isinstance(n, N.Morph) and start < t):
+            self._need_seen(n, n, start)  # its outline and place then; a morph's base paint is its progress's
 
     def _clip(self, n: N.Node, c: N.Clip, whole: bool, t: int, captured: int) -> bool:
         """Needs `c`, of `n`, and what it reads at frame `t`; False where that was asked before."""

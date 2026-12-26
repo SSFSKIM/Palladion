@@ -30,10 +30,11 @@ Names values(const std::string& name) {
 TEST(ExactSceneSchema, EveryFieldIsKnown) {
   // Drawn or refused in package.cpp, but for those said to be no picture's.
   const std::map<const char*, Names> known = {
-      {"Composition", {"nodes", "background", "background_of", "look", "generated", "effects", "finish",
+      {"Composition", {"nodes", "background", "background_of", "look", "generated", "effects", "finish", "camera",
                        // read by the evaluator, or of 2D, sound and time
                        "expr", "tracks", "timing", "cues", "frame_size", "narrations", "reads", "layout_poses", "view_group", "sounds", "claims",
-                       "column_reads", "names"}},
+                       "column_reads", "names",
+                       "laid_for"}},  // the engine's own, of a view, which a surface that wears one is refused for
       {"Node", {"parent", "key", "type_name", "kind", "properties", "blend", "part", "isolate", "label",
                 "id", "embedding", "domain", "shown_frame", "own_time", "at_opening",  // as evaluated
                 "provenance", "layout_item", "avoid", "mask_kind",
@@ -47,7 +48,8 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
       {"MeshResource", {"data"}},
       {"MeshData", {"positions", "normals", "indices", "values", "colors",
                     "uvs", "uvs2", "tangents"}},  // of Surface.maps
-      {"Camera", {"projection", "frame_distance"}},
+      {"Camera", {"projection", "frame_distance",
+                  "upright"}},  // what the build finds a roll by, which is in what is evaluated
       {"Light", {"kind", "angular_size", "width", "height", "two_sided", "casts_shadows", "automatic", "mean_color", "area", "middle", "reach",
                  "picture", "unseen", "caps",     // of the first the rest
                  "stands_in", "lights", "casts"}},  // of a Ball the first
@@ -60,7 +62,7 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
 TEST(ExactSceneSchema, EveryValueIsKnown) {
   const std::map<std::string, Names> known = {
       {"LightKind", {"Directional", "Environment", "Rectangle", "Sky", "Fill", "Ball"}},
-      {"SurfaceSource", {"NONE", "ParametricSurface", "MeshResource", "SampledMesh"}},
+      {"SurfaceSource", {"NONE", "ParametricSurface", "MeshResource", "SampledMesh", "SkinnedMesh"}},
       {"SurfaceMapKind", {"Color", "MetalRoughness", "Normal", "Occlusion", "Emission", "Cut", "Specular", "Coat", "CoatNormal", "Anisotropy", "Sheen"}},
       {"SurfaceValue", {"X", "Y", "Z", "Formula", "Vertex"}},
       {"Interpolation", {"Encoded", "Linear", "OkLab"}},
@@ -74,7 +76,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
         "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture", "ImagePaint", "Shader", "ShaderValue",
         "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "Cutter", "SampledField", "Density", "FrameFinish", "ColorScale", "Lines",
         "Footage",  // its picture, which no package holds, is refused where a surface wears it
-        "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode"}},  // refused
+        "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode", "Rig"}},  // refused
       {"PropertyId",
        {"Translation", "Rotation", "Angle", "Scale", "Opacity", "Visible", "BaseColor", "Metalness", "Roughness", "Emission", "CutColor", "LightColor", "Strength",
         "Illuminance", "VerticalFov", "OrthoHeight", "NearClip", "FarClip", "ExposureEv100", "ColorByShare", "Power", "HorizonColor",
@@ -86,8 +88,9 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
         "DashOffset", "Geometry", "Choice", "PaintRank", "StopOffset", "GradientFrom", "GradientTo", "BlurSigma",
         "ShaderElement", "ShaderReach", "Order", "FieldOffset", "FieldSoftness", "FieldWeight", "FormMelt", "LampReach", "LightGain", "LightAt",
         "LightSoftness", "WorldChoice", "Distance", "Brightness", "EdgeSoftness", "Grain", "SampleTime", "Strength", "Shade",
-        "Bloom", "BloomFrom", "Halation", "Contrast", "ContrastAround", "Saturation", "TintDarks", "TintLights", "FilmGrain", "Exposure", "Glare", "Vignette", "ScaleRange",
-         "MotionBlur"}},  // of a Lines, which is refused
+        "Bloom", "BloomFrom", "Halation", "Contrast", "ContrastAround", "Saturation", "TintDarks", "TintLights", "FilmGrain", "Exposure",
+        "CutColor", "LightShadowed", "PlaneTurn", "Glare", "Vignette", "ScaleRange",
+        "MotionBlur"}},  // of a Lines, which is refused
   };
   for (const auto& [name, names] : known) EXPECT_EQ(values(name), names) << name;
 }

@@ -15,7 +15,7 @@ from palladion.mobject.values import point
 from palladion.rows import Row, Rows, of_a_row
 
 
-_WORDS = {"place": ({"place"}, (3,), "a point a row"), "turn": ({"turn"}, (4,), "an angle about z, or quaternion(angle, axis)"),
+_WORDS = {"place": ({"place"}, (3,), "a point a row"), "turn": ({"turn"}, (4,), "an angle about z, what P.turn gives, or a 3 by 3 rotation matrix"),
           "size": ({"number"}, (1, 3), "one number a row, or one along each axis"),
           "shown": ({"number", "whole"}, (1,), "true or false"), "which": ({"number", "whole"}, (1,), "a whole number a row, from 0")}
 _LATER = {"delay": "how long after the others each begins", "speed": "how fast each one's time runs"}

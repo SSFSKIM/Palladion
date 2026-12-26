@@ -700,7 +700,7 @@ TEST(JobsGpu, AllTheLightIsForPicturesAndNamesWhatItCannotFollow) {
   const fs::path plain = daemon.dir / "plain.pldn", mist = daemon.dir / "mist.pldn", out = daemon.dir / "picture.png";
   const std::string plain_hash = write_package(plain, lit_by_a_panel(false, true)), mist_hash = write_package(mist, lit_by_a_panel(true));
   const auto settings = [](flatbuffers::FlatBufferBuilder& b, std::uint32_t samples) {
-    return W::CreateRenderSettingsDirect(b, "preview", 320, 180, nullptr, 0, 0, nullptr, nullptr, nullptr, samples);
+    return W::CreateRenderSettingsDirect(b, "preview", 320, 180, nullptr, 0, 0, nullptr, nullptr, nullptr, nullptr, samples);
   };
   const auto draw = [&](const fs::path& of, const std::string& hash, std::uint32_t samples, const char* renderer = nullptr) {
     flatbuffers::FlatBufferBuilder b;
@@ -729,6 +729,9 @@ TEST(JobsGpu, AllTheLightIsForPicturesAndNamesWhatItCannotFollow) {
   expect_refused([&] { draw(mist, mist_hash, 16); }, "ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a frame with light or mist in the air");
   EXPECT_FALSE(fs::exists(out));
   expect_refused([&] { draw(plain, plain_hash, 16, "present"); }, "ALL_LIGHT_UNSUPPORTED");
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), plain.c_str(), plain_hash.c_str(), settings(b, 16), "readback", "loop"));
+  expect_refused([&] { daemon.call<W::ChunkPlanReply>("chunk_plan", b); }, "ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a video, only in pictures");
 }
 
 // A polished block beside a red one, under a sky that what stands in its way shuts out: the metal mirrors the red.
@@ -778,7 +781,7 @@ TEST(JobsGpu, QuickLightMirrorsNoThingsAndSharesNoFrames) {
   const fs::path lit = daemon.dir / "lit.pldn", flat = daemon.dir / "flat.pldn", out = daemon.dir / "picture.png";
   const std::string lit_hash = write_package(lit, metal_beside_red()), flat_hash = write_package(flat, sliding_square(2));
   const auto settings = [](flatbuffers::FlatBufferBuilder& b, const char* light, const char* preset = "preview") {
-    return W::CreateRenderSettingsDirect(b, preset, 320, 180, nullptr, 0, 0, nullptr, nullptr, nullptr, 0, light);
+    return W::CreateRenderSettingsDirect(b, preset, 320, 180, nullptr, 0, 0, nullptr, nullptr, nullptr, nullptr, 0, light);
   };
   struct Drawn {
     std::string epoch, key, bytes;

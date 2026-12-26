@@ -12,6 +12,7 @@
 // views. It sweeps what moves through the whole shutter, and a fixture's expectation is of steps that stand still, as
 // a number of steps asked for is drawn (`--shutter-steps`): c9-label-on-emitter's red ends 10 px further. It needs a closed form
 // of its own.
+// By a video's preset, so without edges by area (view3d/view.h, kClean), which `areas` judges by what the fixtures state for them.
 // One fixture is known to miss, by a bound that nothing else fits in (known_miss, below).
 // Writes DIR/frames/<name>.png, for the comparison between hosts, and DIR/results.json. On the device that
 // $PALLADION_GPU_ADAPTER names, or the host's GPU, always under its validation: on Metal export MTL_DEBUG_LAYER=1
@@ -46,6 +47,7 @@
 #include "palladion/render/exprnodes/package.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/lit.h"
 #include "palladion/scene/bridge.h"
 
 namespace {
@@ -134,7 +136,7 @@ class OneFrame final : public loop::JobSource {
 struct Loop {
   std::unique_ptr<gpu::Device> device;
   std::shared_ptr<const graph::RegistrySnapshot> registry;
-  std::shared_ptr<const graph::Pipelines> pipelines;
+  std::shared_ptr<const graph::Pipelines> pipelines[2];  // without edges by area, and with
   ir::Hash epoch;
   std::string overlay = coverage2d::kGroup;  // the 2D function: the daemon's, where nobody names another
   std::set<std::string> forms;               // every fused form of the registry, by its id
@@ -157,7 +159,7 @@ struct Loop {
       if (f->runs_on(device->deviceClass())) forms.insert(f->id);
   }
 
-  std::shared_ptr<const graph::ResolvedPreset> preset(const cf::Bytes& asked, bool fused) const {
+  std::shared_ptr<const graph::ResolvedPreset> preset(const cf::Bytes& asked, bool fused, bool areas) const {
     schema::PresetT fixture;
     flatbuffers::GetRoot<schema::Preset>(asked.data())->UnPackTo(&fixture);
     return source::make_preset("master-1080p", *registry, *device, [&](schema::PresetT& p) {
@@ -165,6 +167,11 @@ struct Loop {
       fixture.settings->expr_evaluator = p.settings->expr_evaluator;
       fixture.settings->tier0_mode = p.settings->tier0_mode;
       p.settings = std::move(fixture.settings);
+      for (auto& line : p.class_preferences) {
+        if (!view3d::cleans(line->node)) continue;
+        line->implementations.clear();
+        if (areas) line->implementations.push_back(view3d::edge_group(2));
+      }
       auto t = std::make_unique<schema::TuningEntryT>();
       t->name = "unfused";
       t->value = !fused;
@@ -177,12 +184,13 @@ struct Loop {
     std::set<std::string> forms;
   };
   // An engine of its own for each, so that no frame reads what another made of the same content.
-  Drawn draw(const cf::RenderInput& in, bool fused, bool ids) {
+  Drawn draw(const cf::RenderInput& in, bool fused, bool ids, bool areas = false) {
     loop::EngineJob job;
     job.registry = registry;
-    job.preset = preset(in.preset, fused);
-    if (!pipelines) pipelines = source::warm_pipelines(*registry, *job.preset, *device);
-    job.pipelines = pipelines;
+    job.preset = preset(in.preset, fused, areas);
+    auto& made = pipelines[areas];
+    if (!made) made = source::warm_pipelines(*registry, *job.preset, *device, pipelines[!areas].get());
+    job.pipelines = made;
     job.renderEpoch = epoch;
     Drawn out;
     std::mutex m;
@@ -245,6 +253,49 @@ bool known_miss(const cf::Result& r, const std::string& overlay) {
   return std::ranges::all_of(r.worst, [&](const cf::WorstPixel& w) {
     return std::abs(w.got - w.expected) <= r.tolerance_codes || (w.y == 50 && w.x >= 40 && w.x < 40 + 4 * 48 && (w.x - 40) % 48 == 0);
   });
+}
+
+// The fixtures that state what they show by area, drawn so. A pixel that a drawing covers in part shows what its samples see, by the same bytes as
+// without areas. Any other has the shares of 64 places, and so the light of its surfaces to within two of them; or what its samples see, where nothing
+// finds an edge to clean, as in a thing of a single pixel. How many failed.
+int areas(Loop& loop, const std::vector<std::string>& names, const std::function<void(const std::string&, const cf::Rendered&)>& save) {
+  int failed = 0;
+  for (const cf::Fixture& f : cf::fixtures()) {
+    if (!names.empty() && std::ranges::find(names, f.name) == names.end()) continue;
+    cf::Built b;
+    try {
+      b = f.build();
+    } catch (const std::exception&) {
+      continue;  // cf::run has said so
+    }
+    const cf::Expectation& e = b.expect;
+    if (e.by_area.empty()) continue;
+    const cf::RenderInput in{f.name, b.snapshot, b.preset, b.resources};
+    const cf::Bytes plain = loop.draw(in, true, false).bytes;
+    const cf::Rendered by{e.width, e.height, loop.draw(in, true, false, true).bytes, std::nullopt};
+    save(f.name + ".areas", by);
+    U cleaned = 0, wrong = 0, said = 0;
+    for (U i = 0; i < e.by_area.size(); ++i) {
+      const auto off = [&](const cf::Rgb& to) {
+        double most = 0;
+        for (int c = 0; c < 3; ++c) most = std::max(most, std::abs(cf::srgb_decode(by.rgba8[4 * i + c] / 255.) - to[c]));
+        return most;
+      };
+      const bool same = std::equal(&by.rgba8[4 * i], &by.rgba8[4 * i] + 4, &plain[4 * i]);
+      if (same || (e.by_area[i] != e.linear[i] && off(e.by_area[i]) <= 2. / 64)) {
+        cleaned += !same;
+        continue;
+      }
+      ++wrong;
+      if (said++ < 4)
+        std::printf("  pixel (%u, %u): %d, by area %.1f, by its samples %.1f, without areas %d\n", i % e.width, i / e.width, by.rgba8[4 * i],
+                    255 * cf::srgb_encode(e.by_area[i][0]), 255 * cf::srgb_encode(e.linear[i][0]), plain[4 * i]);
+    }
+    const bool pass = !wrong && cleaned;
+    std::printf("%-36s %s  %u pixels by area, %u wrong\n", (f.name + ", edges by area").c_str(), pass ? "pass" : "FAIL", cleaned, wrong);
+    failed += !pass;
+  }
+  return failed;
 }
 
 std::string joined(const std::set<std::string>& names) {
@@ -330,6 +381,7 @@ int run(int argc, char** argv) {
     }
   }
   std::ofstream(fs::path(out) / "results.json") << cf::to_json(results);
+  if (loop.registry->kind(view3d::kClean) && loop.device->deviceClass() == gpu::DeviceClass::VulkanCore) failed += areas(loop, names, save);
 
   // The fixtures speak for the forms they took. One that no fixture takes any more would go unjudged and nobody hear of it.
   std::string unjudged;

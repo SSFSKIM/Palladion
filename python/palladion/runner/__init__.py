@@ -264,6 +264,7 @@ class _Parser(argparse.ArgumentParser):
 
 LOOKS = ("film", "vivid", "soft")  # palladion/ir/look.h's
 MOVING_PLACES = ("resting", "full", "none")  # the same
+EDGES = ("samples", "areas", "every")  # the same
 LIGHTS = ("full", "quick")  # RenderSettings.light's
 OUTPUT_TRANSFORMS = ("sRGB", "Rec.709", "Display P3", "PQ")  # palladion/ir/output_transform.h's
 FILM_LOOK = "PALLADION_FILM_LOOK"  # in the environment of a film's scene: the look of one that states none
@@ -318,6 +319,10 @@ def _parser(strict: bool) -> _Parser:
     p.add_argument("--moving-places", choices=MOVING_PLACES, default=None,
                    help="with motion blur, whether the pixel at a bright edge in 3D is developed place by place: only where it "
                         "moves by little (resting, the default), everywhere (full: smoother streaks for finals, slower) or not (none)")
+    p.add_argument("--edges", choices=EDGES, default=None,
+                   help="how the edges of solids are drawn where a frame is sharp (on Linux): by four samples a pixel (samples, the "
+                        "default of a video and of every picture that shows one), by how much of the pixel each surface has where the edge "
+                        "can be seen (areas), or so at every edge (every, a still's of a master preset; the cleanest and slowest for a final video)")
     p.add_argument("--light", choices=LIGHTS, default=None,
                    help="quick: metal and gloss mirror none of the things beside them and show the sky, the lamps and the "
                         "light's mean at their place, for looks while working (default: full)")
@@ -620,6 +625,7 @@ class Runner:
     shutter: tuple[int, int] = (0, 0)  # --shutter-angle and --shutter-steps, 0 where not given: of every picture
     look: str = ""  # --look, of every picture too; the scene's own when empty
     moving_places: str = ""  # --moving-places, the preset's when empty
+    edges: str = ""  # --edges, a picture's or a video's when empty
     light: str = ""  # --light, full when empty
     report: dict = field(default_factory=lambda: {"format": "palladion.run-report/0", "jobs": [], "client": []})
     client: Client | None = None
@@ -767,7 +773,7 @@ class Runner:
     def _settings(self, b: flatbuffers.Builder, preset: str, size: tuple[int, int], *, blurred: bool = True) -> int:
         name, overlay = b.CreateString(preset), b.CreateString(os.environ.get("PALLADION_2D", ""))
         look = b.CreateString(self.look)
-        places = b.CreateString(self.moving_places)
+        places, edges = b.CreateString(self.moving_places), b.CreateString(self.edges)
         light = b.CreateString(self.light)
         J.RenderSettingsStart(b)
         J.RenderSettingsAddPreset(b, name)
@@ -778,6 +784,7 @@ class Runner:
         J.RenderSettingsAddShutterSteps(b, self.shutter[1] if blurred else 0)
         J.RenderSettingsAddLook(b, look)
         J.RenderSettingsAddMovingPlaces(b, places)
+        J.RenderSettingsAddEdges(b, edges)
         J.RenderSettingsAddLight(b, light)
         return J.RenderSettingsEnd(b)
 
@@ -812,7 +819,14 @@ class Runner:
     def sheet(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, cache: bool = True,
               frames: list[int] | None = None, first_cell: int = 1, run: tuple[int, int] | None = None) -> bool:
         """At most twelve even cells; with `run`, from its first frame to its last, or
-        one for each of `frames`: these two captioned, and numbered from `first_cell`."""
+        one for each of `frames`: these two captioned, and numbered from `first_cell`. A run that goes past the
+        scene's end stops there, saying so."""
+        if run and (frames_built := next((j["frames"] for j in reversed(self.report["jobs"]) if j["job"] == "build"), 0)):
+            last = frames_built - 1
+            if run[1] > last:
+                print(f"palladion: --strip {run[0]}-{run[1]} is past the scene's last frame, {last}: this is "
+                      f"{min(run[0], last)}-{last}", file=sys.stderr)
+                run = min(run[0], last), last
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
         ph, by = b.CreateString(self.package_hash), b.CreateString(renderer_asked())
@@ -1197,6 +1211,7 @@ class Runner:
             cmd += [flag, str(value)] if value else []
         cmd += ["--look", self.look] if self.look else []
         cmd += ["--moving-places", self.moving_places] if self.moving_places else []
+        cmd += ["--edges", self.edges] if self.edges else []
         cmd += ["--light", self.light] if self.light else []
         cmd += [] if cache else ["--no-cache"]
         cmd += ["--cache-write"] if cache_write else []
@@ -1779,7 +1794,7 @@ def runner_of(scene, flags: argparse.Namespace, script_path: Path, out: Path) ->
         return runner
     runner = Runner(out=out, stem=script_path.stem, project=_project_root(script_path.parent), blob_root=blob_root,
                     needs_blobs=_reads_blobs(core), shutter=(flags.shutter_angle, flags.shutter_steps),
-                    look=flags.look or "", moving_places=flags.moving_places or "", light=flags.light or "")
+                    look=flags.look or "", moving_places=flags.moving_places or "", edges=flags.edges or "", light=flags.light or "")
     if _run is not None and _run[4].first is not None:  # begun by the plays of a scene that is not the one run
         _run[4].first.stop()
         _run[4].first = None
@@ -1924,6 +1939,10 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                     drawn = False
                 if not drawn and not of_film:  # a film asks for its picture again, once it knows what it shows
                     status = EXIT_ERROR
+                if drawn and things is None and not of_film:
+                    from .exposure import suggest, unstated
+                    if unstated(scene):
+                        suggest(runner, package, flags.preset, flags.at)
             if things is not None:
                 try:
                     named = things.nodes(flags.measure_exposure) if flags.measure_exposure else []

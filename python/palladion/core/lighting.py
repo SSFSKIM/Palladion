@@ -87,7 +87,8 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
     """The lamps to write after the nodes of `order` (each with its parent's place in it), under the scene's root; none where
     it holds nothing that light falls on. Those of the set `named` (`default_light.SETS`), whatever lamps are stated beside
     them, but nothing from all round where that is stated. With none named, and no lamp of any kind stated, shown or not,
-    those of `film`, else `default_light.DEFAULT`'s, or where the scene is `clean`, the "clean" ones; beside a stated one an automatic fill at the
+    those of `film`, else `default_light.DEFAULT`'s, or where the scene is `clean`, the "clean" ones, and where a figure acts
+    `default_light.FIGURE`'s; beside a stated one an automatic fill at the
     most (DEFAULT_FILL, or where every one is a `P.Lamp`, or where `fill` asks for it). `fill` is how many times as strong what comes from all round is, None as it is. `frames()`: where the intervals of the timeline lie and how long it is, in seconds."""
     from palladion.core import default_light
 
@@ -95,7 +96,8 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
     lamps = {fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball}
     if named is not None or not stated:
         name = named or film or ("clean" if clean else default_light.DEFAULT)
-        out = default_light.lamps(order, default_light.SETS[name], frames, around=not stated - lamps)
+        what = default_light.FIGURE if not (named or film or clean) and any(n.KIND == fb.NodeKind.Rig for n, _ in order) else default_light.SETS[name]
+        out = default_light.lamps(order, what, frames, around=not stated - lamps)
         if fill is None:
             return out
         for n in out:

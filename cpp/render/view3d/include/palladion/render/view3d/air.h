@@ -75,8 +75,10 @@ std::vector<BodyArea> body_areas(const scene::FrameDescription&, const AirPictur
 
 /// The lines of sight of a step's camera, in the view's own world: at the distance s along the view and the place q of the
 /// picture, -1 to 1 and up, at eye + s (ahead + q.x across + q.y up) in perspective, and eye + s ahead + q.x across + q.y up else.
+/// The lens shows that place at q + moved.
 struct AirSight {
   std::array<double, 3> eye, across, up, ahead;
+  std::array<double, 2> moved;
   bool perspective;
 };
 AirSight air_sight(const scene::FrameDescription&, const AirPicture&, std::uint32_t step);
