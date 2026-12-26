@@ -2,10 +2,12 @@
 // refusals. Nothing a kernel computes is checked here (compose_gpu_test.cpp).
 #include <algorithm>
 #include <map>
+#include <numeric>
 #include <set>
 #include <thread>
 
 #include "../../view3d/tests/store.h"
+#include "chunk_work.h"
 #include "kept_scenes.h"
 #include "layers2d_fixture.h"
 #include "node_fixture.h"
@@ -175,6 +177,118 @@ TEST(CoverageNode, AChunkMayRunFromOneListIntoTheNext) {
     for (uint32_t i = 0; i < n; ++i) all[i] = i;
     EXPECT_EQ(seen.tiles[list], all) << list;
   }
+}
+
+// Tiles for each of the eight lists: draws with and without complex pixels, in groups below one another, some with soft
+// edges, and most of them in one place.
+Frame leveled(int width, int height) {
+  std::vector<scene::Draw2> draws;
+  for (uint32_t i = 0; i < 90; ++i) {
+    const float t = float(i), near = i < 60 ? 6.f : 60.f;
+    draws.push_back(square(i % 3 ? 4.f : 11.f, {.8f, .6f, -.6f, .8f, near * std::sin(2.4f * t), near * .6f * std::cos(1.7f * t)}, {1, .5f, 0, .5f}, i + 1));
+    if (i > 80) draws.back().edge = scene::make_edge({.softness = 2});
+  }
+  return testing::KeptScenes::frame(std::move(draws), width, height, {{.first = 5, .last = 40, .opacity = .5f}, {.first = 10, .last = 30, .opacity = .5f}, {.first = 12, .last = 20, .opacity = .5f}});
+}
+// The composite's cut in the one work of `member` that the instance has, and its template.
+std::pair<const graph::PassTemplate*, const graph::PassCut*> compose_cut(const graph::Instance& in, std::string_view member) {
+  for (const graph::Work& w : in.works)
+    if (w.implementation == member)
+      for (size_t p = 0; p < w.cuts.size(); ++p)
+        if (w.fragment->passes[p].name == kComposePass) return {&w.fragment->passes[p], &w.cuts[p]};
+  throw std::logic_error("no composite in the instance");
+}
+
+// Every chunk is charged what the tiles hold that it dispatches, to the unit: every tile's record lies first on the axis,
+// then each list as it is dispatched, a tile with complex pixels in two of them, and one picture behind the other.
+TEST(CoverageNode, AChunkIsChargedWhatItsOwnTilesHold) {
+  const Frame d = leveled(160, 96);
+  for (const DeviceClass cls : kClasses)
+    for (const uint64_t bound : {101'000, 130'000, 400'000, 2'000'000}) {
+      SCOPED_TRACE(std::string(gpu::className(cls)) + ", " + std::to_string(bound));
+      auto dev = gpu::trace::TraceDevice::running(cls);
+      Seen seen;
+      NodeFrame f(*dev, registry(watched(records(), seen)), d, nothing(), {160, 96}, 1, {{"dispatch_ns", bound}});
+      ASSERT_TRUE(f.error.empty()) << f.error;
+      const auto in = graph::instantiate(f.ic);
+      ASSERT_TRUE(in.instance) << in.error;
+      const StepData* step = f.data->find(d->overlay[0]->hash);
+      const TileLists& l = step->lists;
+      const std::map<std::string, uint32_t> lists{{"edged", l.edged.count}, {"few", l.few.count}, {"many", l.many.count}, {"drawn", l.drawn.count},
+                                                  {"complex", l.complex.count}, {"few complex", l.few_complex.count}, {"many complex", l.many_complex.count},
+                                                  {"drawn complex", l.drawn_complex.count}};
+      for (const auto& [name, count] : lists) ASSERT_GT(count, 0u) << name;
+      const auto [pass, cut] = compose_cut(*in.instance, kRecords);
+      ChunkWork held;
+      add_chunk_work(held, *pass, *cut, axis_work({&step, 1}), bound * 1000, !cut->ends.empty());
+      EXPECT_EQ(held.wrong, "");
+      if (cls == DeviceClass::AppleTile) EXPECT_EQ(cut->chunks() > 1, bound < 2'000'000);
+      if (cut->chunks() > 1) EXPECT_FALSE(cut->ends.empty());
+      Recorded r = record_unit(f, *in.instance, 0);
+      ASSERT_TRUE(r.error.empty()) << r.error;
+      r.frame->release();
+      std::map<uint32_t, uint64_t> units;  // by chunk
+      for (const auto& c : seen.calls) units[c.chunk.index] += c.push.count;
+      EXPECT_EQ(units.size(), cut->chunks());
+      for (const auto& [k, n] : units) EXPECT_EQ(n, cut->chunk(k).end - cut->chunk(k).begin) << k;
+      for (const auto& [name, count] : lists) {
+        std::vector<uint32_t> every(count);
+        std::iota(every.begin(), every.end(), 0);
+        EXPECT_EQ(seen.tiles[name], every) << name;
+      }
+    }
+  const std::vector<LayerPicture> list{{d->overlay[0], 160, 96, 1}, {leveled(48, 80)->overlay[0], 48, 80, 1}, {d->overlay[0], 160, 96, 1}};
+  const auto drawn = DrawnLayers::make(list, coverage2d::testing::scene_images, nullptr);
+  size_t looked = 0;
+  for (const uint64_t bound : {101'000, 130'000, 400'000, 4'000'000}) {
+    auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
+    PicturesWorld world(*dev, records(), false, {{"dispatch_ns", bound}});
+    world.look = [&](const graph::Instance& in, const FrameData& data) {
+      ++looked;
+      const std::array steps{data.find_picture(0), data.find_picture(1), data.find_picture(2)};
+      const auto [pass, cut] = compose_cut(in, "coverage2d.layers.records");
+      ChunkWork held;
+      add_chunk_work(held, *pass, *cut, axis_work(steps), bound * 1000, !cut->ends.empty());
+      EXPECT_EQ(held.wrong, "") << bound;
+      EXPECT_EQ(cut->ends.empty(), bound == 4'000'000) << bound;
+    };
+    EXPECT_EQ(run_pictures(world, drawn, coverage2d::testing::scene_images, {}, false).error, "");
+  }
+  EXPECT_EQ(looked, 4u);
+}
+
+// A frame whose work lies in one place is cut there and hardly elsewhere. Without a bound nothing is cut or counted.
+TEST(CoverageNode, ADenseSpotShortensNoChunkBesideIt) {
+  uint64_t chunks = 0, before = 0;
+  for (const auto& [d, size] : {std::pair{knots(3000, 3), Size{1920, 1080}}, {leveled(320, 180), Size{320, 180}}})
+    for (const DeviceClass cls : kClasses) {
+      SCOPED_TRACE(std::string(gpu::className(cls)) + ", " + std::to_string(size.width));
+      auto dev = gpu::trace::TraceDevice::running(cls);
+      uint64_t least = 0, whole = 0;  // the estimate of the worst tile, and of the pass
+      const auto check = [&](uint64_t bound_ns) {
+        SCOPED_TRACE(bound_ns);
+        NodeFrame f(*dev, registry(records()), d, nothing(), size, 1, {{"dispatch_ns", bound_ns}});
+        ASSERT_TRUE(f.error.empty()) << f.error;
+        const auto in = graph::instantiate(f.ic);
+        ASSERT_TRUE(in.instance) << in.error;
+        const StepData* step = f.data->find(d->overlay[0]->hash);
+        const auto [pass, cut] = compose_cut(*in.instance, kRecords);
+        least = cut->single(1), whole = cut->single(cut->extent);
+        ChunkWork held;
+        add_chunk_work(held, *pass, *cut, axis_work({&step, 1}), bound_ns * 1000, !cut->ends.empty());
+        EXPECT_EQ(held.wrong, "");
+        EXPECT_EQ(held.over, 0u);
+        EXPECT_EQ(cut->ends.empty(), !bound_ns || whole <= bound_ns * 1000);
+        if (cut->ends.empty()) return;
+        uint64_t equal = 1;  // the longest chunk that is within the bound anywhere
+        while (cut->single(equal + 1) <= bound_ns * 1000) ++equal;
+        chunks += held.chunks, before += (cut->extent - 1) / equal + 1;
+      };
+      if (cls == DeviceClass::VulkanCore) check(0);  // Metal always holds one
+      check(25'000'000);
+      for (const uint64_t part : {2, 5, 20}) check((least + (whole - least) / part) / 1000 + 1);
+    }
+  EXPECT_GT(before, 3 * chunks);
 }
 
 TEST(CoverageNode, TheStreamsHoldWhatTheCpuHalfWrites) {

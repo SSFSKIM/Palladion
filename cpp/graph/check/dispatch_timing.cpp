@@ -495,9 +495,9 @@ RunTimes run_times(const gpu::Device& device, const Instance& instance, std::uin
           const PassSite& s = u.passes[p];
           const std::optional<std::uint32_t> times =
               r.recorded ? std::optional<std::uint32_t>((*recorded)[p]) : std::nullopt;
-          const std::vector<std::uint64_t> col = c.charged(s.units, times);
+          const std::vector<std::uint64_t> col = c.charged(s.units, times, s.chunk.index);
           for (std::size_t k = 0; k < col.size() && k < sums.size(); ++k) sums[k] = sat_add(sums[k], col[k]);
-          r.chunk_columns.push_back(c.charged(s.units, 1));
+          r.chunk_columns.push_back(c.charged(s.units, 1, s.chunk.index));
         }
         for (std::size_t k = 0; k < names.size(); ++k) r.columns.push_back({names[k], sums[k]});
       }

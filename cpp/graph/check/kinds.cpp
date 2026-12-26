@@ -1322,27 +1322,39 @@ void register_lifetime(Registry& r) {
   }
   // g.cutstage: a picture through own scratch written by one whole Write that the time rule cuts (CutAxis over
   // "records", the picture's texels, finest 64; 1 us and 10 ns a record), each chunk writing its records' range, then
-  // read back whole. Not declared: two in one unit share the scratch under the cut-Write rule.
-  {
-    g.kind(stage6("g.cutstage", {port("in", display())}, {}));
+  // read back whole. Not declared: two in one unit share the scratch under the cut-Write rule. g.cutstage.uneven: the same
+  // kernels, priced as if a sixteenth of the records, in one place, were kDense times as dear as each other one, which it
+  // says by running totals (Count::prefix), so that its chunks differ in length.
+  for (const bool uneven : {false, true}) {
+    const std::string id = uneven ? "g.cutstage.uneven" : "g.cutstage";
+    g.kind(stage6(id, {port("in", display())}, {}));
     Implementation i;
-    i.kind = i.id = "g.cutstage";
+    i.kind = i.id = id;
     i.forms = {"g.f32", "", {}};
-    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+    i.exec.plan = [uneven](std::span<const NodeShape>, const PlanContext&) {
       Fragment f;
       SlotTemplate staging;
       staging.role = "staging";
       f.slots = {staging};
       f.passes = {pass("stage", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
                   pass("unstage", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
-      f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000), {}};
+      f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(uneven ? 0 : 10'000'000), {}};
+      if (uneven) f.passes[0].cost->counts = {{"work", Cost::Fs::fs(10'000'000)}};
       f.passes[0].cut = CutAxis{"records", 64, std::nullopt};
       return f;
     };
-    i.exec.sizes = [](const SizeContext& c) {
+    i.exec.sizes = [uneven](const SizeContext& c) {
       Sizes s;
       const std::uint64_t n = std::uint64_t(c.width) * c.height;
       s.counts = {{"records", n, std::nullopt}};
+      if (uneven) {
+        constexpr std::uint64_t kDense = 20;
+        const std::uint64_t first = n / 3, last = first + n / 16;
+        std::vector<Count::Upto> totals;
+        for (std::uint64_t r = 0, total = 0; r < n; ++r) totals.push_back({r + 1, total += r >= first && r < last ? kDense : 1});
+        s.counts.push_back({"work", totals.back().total, kDense});
+        if (c.dispatch_bound_ps) s.counts.back().prefix = std::make_shared<const std::vector<Count::Upto>>(std::move(totals));
+      }
       s.slots = {n * 16};
       return s;
     };
@@ -1361,7 +1373,7 @@ void register_lifetime(Registry& r) {
       });
     };
     g.impl(std::move(i), {{kinds, "csToBytes"}, {kinds, "csFromBytes"}});
-    g.line("g.cutstage", "g.cutstage");
+    g.line(id, id);
   }
   // g.tiles: 16x16 tiles, `pixels` (whole tiles, so more than the picture) defined only where `tiles` marks one stored.
   Component pixels = records("pixels", 16, gpu::Memory::Scratch);

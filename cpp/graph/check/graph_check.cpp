@@ -91,6 +91,8 @@ void runs_at_sizes(const Exec& ex) {
 }
 PLD_ARM(Runs, runs_at_sizes)
 
+PLD_ARM(ChunksAsLongAsTheirWorkAllows, uneven_arm)
+
 PLD_ARM(DefinedByAnother, defined_arm)
 
 PLD_ARM(TableAPassWritesAsItIsRecorded, table_arm)

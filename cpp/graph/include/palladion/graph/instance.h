@@ -139,9 +139,11 @@
 //     regional work the time rule cuts is a run of one node (RunSite::kAlone), whatever `band_bytes` is.
 // The bound on one dispatch (exec.h, Cost and CutAxis; tuning `dispatch_ns`). When a work is sized, each emitted pass's
 //     estimate is made from its counts; a pass on an axis of its own is cut into the fewest chunks whose worst single
-//     dispatch stays within the bound (PassCut::single), at multiples of its finest chunk, each one record call of at
+//     dispatch stays within the bound (PassCut::single), at multiples of its finest chunk, equally long or, where its
+//     counts have running totals (Count::prefix), each as long as what it holds allows, each one record call of at
 //     most Cost::dispatches dispatches handed its range (PassSite::chunk), a later chunk's Write kept as a ReadWrite. A
-//     pass above the bound at its finest cut lowers one over-bound chunk per finest unit, on every class, recorded
+//     pass above the bound at its finest cut lowers one over-bound chunk per finest unit (by running totals, one where a
+//     finest chunk itself is above it, and longer ones beside it), on every class, recorded
 //     (PassCut::over, Instance::over_bound_chunks, the print and a named report); a compute dispatch above its class's
 //     hard ceiling (hard_dispatch_ns, registry.h) is refused by name (Refusal::Kind::DispatchBound: cured only by a
 //     finer cut axis or another preset, never by a retry; the loop fails the position by name and stops the job), and
@@ -464,7 +466,7 @@ std::uint32_t lifetime_fill_pattern(std::uint32_t fill, std::uint32_t lifetime);
 float lifetime_fill_texel(std::uint32_t fill, std::uint32_t lifetime, gpu::Format format);
 
 /// How one pass template of a work is cut under dispatch_ns (Cost, CutAxis): the extent of its axis (rows of the
-/// raster for a regional work, its CutAxis's count otherwise, 1 with no axis) and the most units one chunk may hold.
+/// raster for a regional work, its CutAxis's count otherwise, 1 with no axis) and its chunks.
 struct PassCut {
   /// The pass writes own slots only, and this frame has none of them (Sizes::absent): it is not emitted, and the rest of
   /// this says nothing.
@@ -472,9 +474,16 @@ struct PassCut {
   enum class Axis : std::uint8_t { None, Rows, Own };
   Axis axis = Axis::None;
   std::uint64_t extent = 1;
-  std::uint64_t most = 1;   // the most units one chunk may hold within the bound (the extent where nothing bounds it)
+  std::uint64_t most = 1;   // the most units one chunk may hold within the bound (the extent where nothing bounds it);
+                            // with `ends`, the units of the longest
+  /// Where running totals cut an axis of its own (Count::prefix), so that its chunks are as long as what they hold
+  /// allows: each chunk's end, in order, the last one the extent. Empty: each chunk has `most` units but the last.
+  std::vector<std::uint64_t> ends;
+  /// With `ends`: chunk by chunk, what it holds of each of `terms` (of a per-dispatch one, what a dispatch does).
+  std::vector<std::uint64_t> held;
   bool estimated = false;   // the template declares a Cost
-  /// The template-level flag: its finest chunk is above the bound, so it is cut at that chunk. Whether an emitted chunk
+  /// The template-level flag: its finest chunk is above the bound, so it is cut at that chunk (with `ends`: some chunk is
+  /// above it, and is a finest one). Whether an emitted chunk
   /// is itself over the bound (a remainder chunk may be within it) is the per-site check: Instance::over_bound_chunks
   /// and the print's "chunk over" or "chunk within". Above its class's hard ceiling it is refused (hard_dispatch_ns).
   bool over = false;
@@ -501,13 +510,18 @@ struct PassCut {
   /// The dispatches a run the calibration swept (Cost::swept_run); none for a Provisional Cost. Moves no pricing.
   std::optional<Cost::RunRange> swept_run;
   /// The provisional figure a chunk outside the swept ranges is priced with as well (Cost::provisional), its counts
-  /// resolved like `terms`.
+  /// resolved like `terms` and in their order.
   struct Provisional {
     Cost::Fs fixed, unit;
     std::vector<Term> terms;
     bool operator==(const Provisional&) const = default;
   };
   std::optional<Provisional> provisional;
+  /// How many chunks an axis of its own is cut into (none at an extent of 0), and one of them.
+  std::uint64_t chunks() const;
+  Chunk chunk(std::uint64_t k) const;
+  // What follows prices a chunk of `units` units: chunk `chunk` of the pass, which holds what `held` says of it. Without
+  // `chunk`, or `held`, the most that so many units may hold, anywhere on the axis.
   /// Where a chunk sits against the swept ranges, from its charged columns at the declared dispatches: inside them
   /// (each term below its minimum taken at the minimum), or outside, the first term above its maximum named by index
   /// (as `swept`) with its column. Without ranges every chunk is inside.
@@ -517,25 +531,26 @@ struct PassCut {
     std::uint64_t value = 0;  // outside: its column
     std::vector<std::pair<std::uint32_t, std::uint64_t>> clamped;  // inside: each term below its minimum, its column
   };
-  Fit fit(std::uint64_t units) const;
+  Fit fit(std::uint64_t units, std::optional<std::uint32_t> chunk = std::nullopt) const;
   /// A chunk of `units` units, in picoseconds rounded up once after summation: fixed and per-dispatch counts
   /// `dispatches` times, unit and other count terms once (saturating), each ranged term at least its minimum;
   /// outside the ranges (fit) the larger of that and the provisional figure. What the site's estimate and every
   /// total built from it hold. Never decreasing in `units`.
-  std::uint64_t at(std::uint64_t units) const;
+  std::uint64_t at(std::uint64_t units, std::optional<std::uint32_t> chunk = std::nullopt) const;
   /// The same charge before the final ps ceiling, for exact comparison with a fitted row. Saturates at
   /// UINT64_MAX picoseconds expressed in fs.
-  unsigned __int128 at_fs(std::uint64_t units) const;
+  unsigned __int128 at_fs(std::uint64_t units, std::optional<std::uint32_t> chunk = std::nullopt) const;
   /// The worst single dispatch of that chunk (also rounded up to ps): fixed and per-dispatch counts once, with
   /// the unit and other count terms (saturating), priced as `at` prices the chunk. What dispatch_ns holds, and
   /// a DispatchBound refusal names.
-  std::uint64_t single(std::uint64_t units) const;
+  std::uint64_t single(std::uint64_t units, std::optional<std::uint32_t> chunk = std::nullopt) const;
   /// The charged columns of that chunk over `times` dispatches (none: the declared `dispatches`), which `at` prices at
   /// the declared count and `single` at 1: the fixed term's multiplier (`times`), the units (0 with no axis, where the
-  /// unit term is not charged), then per term of `terms` its charged count (min(total, per_unit x units), times `times`
+  /// unit term is not charged), then per term of `terms` its charged count (min(total, per_unit x units), or what the chunk holds, times `times`
   /// for a per-dispatch count), saturating. Before the site's final fs-to-ps rounding and any range adjustments,
   /// the calibration prices the same columns at each chunk's recorded count (dispatch_timing.h, RunTime::columns).
-  std::vector<std::uint64_t> charged(std::uint64_t units, std::optional<std::uint32_t> times = std::nullopt) const;
+  std::vector<std::uint64_t> charged(std::uint64_t units, std::optional<std::uint32_t> times = std::nullopt,
+                                     std::optional<std::uint32_t> chunk = std::nullopt) const;
 };
 
 /// A node of the instance's own lowering, or a fused form's chain.
@@ -585,8 +600,8 @@ struct PassSite {
   /// Kind::LifetimeFill: the word its Fill writes over its one use's slot (lifetime_fill_pattern), or, of a texture, the
   /// bits of the binary32 value it is cleared to (lifetime_fill_texel).
   std::uint32_t pattern = 0;
-  /// The units of its axis its estimate is taken at (PassCut::at): its rectangle's rows, its chunk's extent, or 1 with
-  /// no axis; 0 where not `estimated`. In no key, print or plan.
+  /// The units of its axis its estimate is taken at (PassCut::at, with its chunk's index): its rectangle's rows, its
+  /// chunk's extent, or 1 with no axis; 0 where not `estimated`. In no key, print or plan.
   std::uint64_t units = 0;
   /// Its estimate's status, where `estimated`: its Cost's provenance (Cost::Provenance), except Provisional for a
   /// chunk of a Calibrated Cost outside its swept ranges (PassCut::fit). What case (f)'s print says of the figure. In no
