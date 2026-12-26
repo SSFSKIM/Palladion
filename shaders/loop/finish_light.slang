@@ -3,6 +3,7 @@
 // and the overlay that the composite reads, and gives the 3D light the look of a screen 100 times as bright (look_light.slang).
 #include "palladion/look_light.slang"
 #include "palladion/glow_source.slang"
+#include "../view3d/lined.slang"
 
 struct LightParams {
     uint3* records;
@@ -35,6 +36,8 @@ struct LightParams {
     DescriptorHandle<Texture2D<float4>> glassLight;    // the transparent layer alone: its radiance, and the coverage of what has it
     DescriptorHandle<Texture2D<float4>> glassDisplay;  // with GLASS_DISPLAY, its display-linear light, and what it takes of the light behind it
     float range;                                       // what makes glassNear's depth the raster's (view3d/draw_code.slang)
+    uint pad;
+    LinedRef* lined;                                   // the lines, which are in none of the views; with LINED
 };
 struct LightPush {
     uint64_t p;       // LightParams: Metal takes no pushed pointer to handles
@@ -42,7 +45,7 @@ struct LightPush {
 };
 [[vk::push_constant]] ConstantBuffer<LightPush> gPush;
 #define gLight (*(LightParams*)gPush.p)
-static const uint GLASS = 4u, GLASS_MOVES = 8u, ABOVE = 16u, GLASS_DISPLAY = 32u;  // above: overlayOver's
+static const uint GLASS = 4u, GLASS_MOVES = 8u, ABOVE = 16u, GLASS_DISPLAY = 32u, LINED = 64u;  // above: overlayOver's
 
 // What compose_step.slang asks of its kernel: its look is this one, of light that is exposed, which it gives back as light that isn't.
 // Its background is not used here.
@@ -71,7 +74,8 @@ float2 mostOf(Places p, float4 q) {
     return sum;
 }
 View solidView() { const View v = { gLight.samples, gLight.stored, 1u, gLight.ow, gLight.s, gLight.edge }; return v; }
-Light lightAt(uint2 at, uint2 xy, bool inFrame) {
+// `lined`: with the lines, of which `drawn` are shown as they are.
+Light lightAt(uint2 at, uint2 xy, bool inFrame, bool lined, LineSpot lines, LineSpot drawn) {
     const uint width = gLight.extent & 0xffffu;
     const OverlayRec ov = unpackOverlay(inFrame && (gLight.flags & HAS_OVERLAY) != 0u ? overlayRecord(gLight.overlay, gLight.overlayTiles, xy, width) : uint4(0u));
     Light to = { float3(0.0), float3(0.0), true };
@@ -80,13 +84,21 @@ Light lightAt(uint2 at, uint2 xy, bool inFrame) {
         to.plain = false;
         return to;
     }
+    const float4 shares = sampleShares(ov);
     Places places;
     // Two calls: threads of one group that take one view and the other must not share a texture's handle.
     if ((gLight.flags & GLASS) != 0u && gLight.glassNear.Load(int3(at, 0)).y != 0.0) {
         const View whole = { gLight.glassSamples, gLight.glassStored, 1u, gLight.glassOw, gLight.glassS, gLight.glassEdge };
-        places = contribution(whole, at);
-    } else places = contribution(solidView(), at);
-    const float4 shares = sampleShares(ov);
+        places = contribution(whole, at, shares);
+    } else places = contribution(solidView(), at, shares);
+    if (lined)
+        for (uint j = 0; j < (places.apart ? 4u : 1u); ++j) {
+            const Parts p = places.at[j];
+            float3 O = p.ow.xyz, S = p.s.xyz;
+            float W = p.ow.w, C = p.s.w;
+            linesLaid(lines, drawn, O, W, S, C);
+            places.at[j] = { float4(O, W), float4(S, C) };
+        }
     const float2 bright = mostOf(places, shares);
     // What can't glow is most of a frame.
     if ((bright.x + LOOK_MOST * bright.y) * gLight.exposure <= gLight.level && all(ov.o == 0.0)) return to;
@@ -98,6 +110,8 @@ Light lightAt(uint2 at, uint2 xy, bool inFrame) {
     to.seen = to.plain ? to.all : overlayOver(float3(0.0), ov.a, B, above) * gLight.exposure;
     return to;
 }
+
+Light lightAt(uint2 at, uint2 xy, bool inFrame) { return lightAt(at, xy, inFrame, false, (LineSpot)0, (LineSpot)0); }
 
 uint cellsAcross() { return ((gLight.extent & 0xffffu) + 3u) / 4u; }
 
@@ -237,7 +251,18 @@ void csGlowMoved(uint3 t : SV_DispatchThreadID) {
         if (any(on < 0) || any(on >= view)) continue;
         const Light light = lightAt(uint2(on), uint2(xy), all(xy >= 0) && all(xy < extent));
         // Over 200 is brighter than any look is.
-        const float4 glow = min(glowOf(light.all, gLight.level), 200.0);
+        float4 glow = min(glowOf(light.all, gLight.level), 200.0);
+        // The lines' pictures are of the whole shutter, as far as they go in it: what they add stays where they are, and what they hide of the rest
+        // goes on without it.
+        if ((gLight.flags & LINED) != 0u && all(xy >= 0) && all(xy < extent)) {
+            LineSpot lines, drawn;
+            const bool any = lineSpot(gLight.lined, 0u, xy, lines), other = lineSpot(gLight.lined, 1u, xy, drawn);
+            if (any || other) {
+                const float4 whole = min(glowOf(lightAt(uint2(on), uint2(xy), true, true, lines, drawn).all, gLight.level), 200.0);
+                still.add(at, max(whole - glow, 0.0), float2(0.0), float2(0.0));
+                glow = min(glow, whole);
+            }
+        }
         if (all(glow == 0.0)) continue;
         const float4 seen = light.plain ? glow : min(glowOf(light.seen, gLight.level), glow);
         if (!light.plain) still.add(at, glow - seen, float2(0.0), float2(0.0));

@@ -569,8 +569,8 @@ class LinesOnTheGpu : public ::testing::Test {
     if (device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on Vulkan alone so far";
   }
 
-  /// The first frame, in RGB of 8 bits.
-  static void draw(const Shot& s, std::vector<std::uint8_t>& out, double* exposure = nullptr) {
+  /// The first frame, in RGB of 8 bits. `views`: a shutter looked up in few views of the solid things, as a film's is; else each step drawn.
+  static void draw(const Shot& s, std::vector<std::uint8_t>& out, double* exposure = nullptr, bool views = false) {
     Drawing drawing(s);
     ir::Diagnostics d;
     std::shared_ptr<const scene::OpenedScene> scene;
@@ -584,7 +584,7 @@ class LinesOnTheGpu : public ::testing::Test {
     }
     const auto workers = std::make_shared<SceneWorkers>(scene);
     Parts parts;
-    parts.rays = device->facts().rays.enabled;
+    parts.rays = device->facts().rays.enabled, parts.two_views = views, parts.lit = parts.lit || views;
     auto registry = make_registry(device->deviceClass(), parts);
     if (workers->brought.rows) registry = add_rows(*registry, workers->brought.rows);
     const auto preset = make_preset("preview", *registry, *device, [&](S::PresetT& p) {
@@ -598,7 +598,7 @@ class LinesOnTheGpu : public ::testing::Test {
     job.registry = registry, job.preset = preset;
     job.pipelines = begin_pipelines(*registry, *preset, *device);
     job.renderEpoch = render_epoch({}, *registry, *device);
-    const auto source = std::make_shared<PackageSource>(workers, frames, registry, preset, engine.residents());
+    const auto source = std::make_shared<PackageSource>(workers, frames, registry, preset, engine.residents(), graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, views});
     job.spec.id = 1;
     job.spec.streams.push_back({source->positions(), 0});
     job.source = source;
@@ -615,21 +615,37 @@ class LinesOnTheGpu : public ::testing::Test {
     ASSERT_EQ(out.size() % (std::size_t(s.shape.width) * s.shape.height), 0u);
   }
 
-  /// Draws it, and with PLD_LINES_PICTURES=<directory> leaves both pictures there.
+  /// Draws it, one that moves both ways (the worst of the two is returned; PLD_LINES_ONLY=steps or views for one of them), and with
+  /// PLD_LINES_PICTURES=<directory> leaves the pictures there.
   static Off against(const Shot& s, const std::string& name, U instants = 64) {
-    Off o;
-    std::vector<std::uint8_t> got;
+    Off worst;
+    const char* only = std::getenv("PLD_LINES_ONLY");
+    std::vector<std::uint8_t> got[2];
     double exposure = 1;
-    draw(s, got, &exposure);
-    if (::testing::Test::HasFatalFailure()) return o;
-    const U channels = U(got.size() / (std::size_t(s.shape.width) * s.shape.height));
+    const auto wanted = [&](bool views) { return s.steps == 1 ? !views : !only || !*only || std::string_view(only) == (views ? "views" : "steps"); };
+    for (const bool views : {false, true})
+      if (wanted(views)) draw(s, got[views], &exposure, views);
+    if (::testing::Test::HasFatalFailure()) return worst;
     const auto want = exact(s, exposure, s.steps == 1 ? 1 : instants);
     Shot bare = s;
     bare.strands.clear(), bare.copies.clear();
     const auto without = exact(bare, exposure, s.steps == 1 ? 1 : 8);
-    std::vector<std::uint8_t> a, b, plain;
-    draw(bare, plain);
-    if (::testing::Test::HasFatalFailure()) return o;
+    for (const bool views : {false, true}) {
+      if (!wanted(views)) continue;
+      std::vector<std::uint8_t> plain;
+      draw(bare, plain, nullptr, views);
+      if (::testing::Test::HasFatalFailure()) return worst;
+      const Off o = compared(s, name + (views ? ".views" : ""), got[views], plain, want, without);
+      worst.most = std::max(worst.most, o.most), worst.mean = std::max(worst.mean, o.mean);
+      if (std::fabs(o.light) >= std::fabs(worst.light)) worst.light = o.light;
+      if (o.bad >= worst.bad) worst.bad = o.bad, worst.pixels = o.pixels;
+    }
+    return worst;
+  }
+  static Off compared(const Shot& s, const std::string& name, const std::vector<std::uint8_t>& got, const std::vector<std::uint8_t>& plain, const std::vector<D3>& want, const std::vector<D3>& without) {
+    Off o;
+    const U channels = U(got.size() / (std::size_t(s.shape.width) * s.shape.height));
+    std::vector<std::uint8_t> a, b;
     double sum = 0, light = 0, off = 0;
     for (std::size_t i = 0; i < want.size(); ++i) {
       double most = 0, touched = 0, edge = 0;  // edge: how much the rest of the scene is off by itself, whose edges have four samples a pixel
@@ -777,6 +793,33 @@ TEST_F(LinesOnTheGpu, BehindSolidsAndGlass) {
 TEST_F(LinesOnTheGpu, BehindSolidsAndGlassInMotion) {
   const Off o = against(crossing(false, 8), "stage-motion");
   EXPECT_LT(o.mean, 6);
+}
+/// Something goes by before them, faster than it is wide, and glass with it; they rest, or go as well.
+Shot passed_by(bool light, bool moves) {
+  Shot s;
+  s.steps = 8, s.ground = {.05, .06, .09};
+  for (U k = 0; k < 9; ++k) {
+    Strand l{.px = .7 + .5 * (k % 3)};
+    for (U i = 0; i < 12; ++i) l.from.push_back(seen_at(s.shape, 3 + 14 * i, 6 + 9.7 * k + 2 * std::sin(1.1 * i + k), 9));
+    if (moves) l.to = moved(l.from, [&](D3 p) { return p + D3{.1, .3 * std::cos(k), 0}; });
+    l.light = light, l.colour = light ? D3{3, 2 + .3 * k, 1.2} : D3{.9, .85, .3 + .06 * k};
+    s.strands.push_back(l);
+  }
+  const auto panel = [&](double x0, double y0, double x1, double y1, double z, D3 c, double alpha, D3 goes) {
+    const D3 a = seen_at(s.shape, x0, y1, z), b = seen_at(s.shape, x1, y1, z), d = seen_at(s.shape, x0, y0, z);
+    s.panels.push_back({a, b - a, d - a, c, alpha, goes});
+  };
+  const double px = 9 / (s.shape.height / 2. / std::tan(kFov / 2));  // of the world, about, there
+  panel(18, 9, 24, 80, 7, {.7, .15, .1}, 1, {22 * px, 0, 0});        // narrow and fast, before them
+  panel(70, 12, 98, 78, 7, {.12, .3, .5}, 1, {-9 * px, 5 * px, 0});  // broad, before them
+  panel(108, 5, 134, 85, 12, {.75, .7, .6}, 1, {14 * px, 0, 0});     // behind them
+  panel(52, 20, 66, 70, 8, {.2, .5, .3}, .5, {10 * px, 0, 0});       // glass before them
+  return s;
+}
+TEST_F(LinesOnTheGpu, BehindWhatGoesBy) {
+  for (const bool light : {false, true})
+    for (const bool moves : {false, true})
+      EXPECT_LT(against(passed_by(light, moves), std::string(light ? "light-" : "") + (moves ? "both-pass" : "passed-by")).mean, 6);
 }
 TEST_F(LinesOnTheGpu, OfLight) {
   EXPECT_LT(against(crossing(true, 1), "light").mean, 6);

@@ -1,20 +1,20 @@
 // What lines in space are drawn from (scene::Lines, package.fbs Lines): the product of engine.lines, which cpp's lines.h
 // describes. Lengths across the picture are pixels of the view, whose margin is in them.
 #pragma once
-static const uint kNone = 0xFFFFFFFFu;
+static const uint LINE_NONE = 0xFFFFFFFFu;
 static const uint LINE_PLACE = 0u, LINE_SHOWN = 1u, LINE_START = 2u, LINE_END = 3u;  // scene::Lines::Of
 static const uint LINE_LINE = 4u, LINE_WIDTH = 5u, LINE_COLOR = 6u, LINE_LIGHT = 7u, LINE_ALONG = 8u;
 static const uint LINE_DOTS = 1u, LINE_CLOSED = 2u, LINE_COVERS = 4u, LINE_SPACE = 8u, LINE_LIT = 16u, LINE_ENCODED = 32u, LINE_ALPHA = 64u;
 static const uint LINE_CAP = 8u;  // the bits from here on: LineCap
 
 struct LinesHead {
-    uint draws, points, steps, ordered;  // `points`: of all draws, at one step
+    uint draws, points, steps, ordered;  // `points`: of all draws, at one step; `steps`: how many pictures the shutter's part into
     uint camerasAt, drawsAt, stepsAt, pointsAt, slidAt, orderAt;  // in words from the head
     float2 middle;       // of the view, px
     uint perspective, moves;  // `moves`: the camera is not where it was at another step
     float2 size;         // of the view, px
     uint lies, liesAt;   // how many points, at one step, are looked at for what they lie on, and which those are
-    uint pad[2];
+    uint given, pad;     // the steps of the shutter at which the rows and the cameras are known: `steps`, or more where one picture has all of it
 };
 struct LineCamera {
     float4 view[3], back[3];  // from the scene, from its origin on, to what the camera sees (x to the right, y down, z ahead), and back
@@ -26,7 +26,7 @@ struct LineDraw {
     float* looks;
     float* matrices;  // of copies, and which child each shows; null where it is drawn once
     uint* which;
-    uint at[9];       // words from places or looks to each value of the first row, kNone: none
+    uint at[9];       // words from places or looks to each value of the first row, LINE_NONE: none
     uint stride[4];   // of the first four, words from a step to the next
     uint matrixStride, whichStride, child;
     uint first, count, rows, flags;
@@ -34,7 +34,7 @@ struct LineDraw {
     float width;      // px, or units of its space
     float most, blur;
     uint shown;       // 1: shown as it is, else light
-    uint lies, pad[3];  // where its points begin among those that are looked at for what they lie on; kNone: they aren't
+    uint lies, pad[3];  // where its points begin among those that are looked at for what they lie on; LINE_NONE: they aren't
 };
 struct LineStep {
     float4 space[3];    // from where its rows are counted from to what the camera sees; of copies from where their matrices lead to
@@ -54,18 +54,24 @@ struct LinePoint {
 struct LineSlid {
     float a0[2], a1[2];   // where its line stands on the point's cross-section at the opening and at the close,
     float arc[2];         // and how far along itself that is, from its first end
-    float stay;           // 1 where it keeps to its own place, since the line turns too much on the way
+    uint slides;          // two halves: linesAlong's, how far along itself its line has gone there since the opening, and till the close; 0 where the point keeps to its own place
     float whole[2];       // from its first end to its last; of a line without ends, past kEndless
     uint draw;            // with LINE_ROUND, where its line's last row is joined to its first
 };
 static const uint LINE_ROUND = 1u << 31;
 static const float kEndless = 65536.0;
+// Where one picture has the whole shutter, so many targets have the light and the cover of a part of it each: two lines that pass a pixel one
+// after the other do not hide one another, and those that lie there together do.
+static const uint LINE_PARTS = 4u;
 
 LineCamera* lineCameras(LinesHead* h) { return (LineCamera*)((uint*)h + h->camerasAt); }
 LineDraw* lineDraws(LinesHead* h) { return (LineDraw*)((uint*)h + h->drawsAt); }
 LineStep* lineSteps(LinesHead* h) { return (LineStep*)((uint*)h + h->stepsAt); }
 LinePoint* linePoints(LinesHead* h) { return (LinePoint*)((uint*)h + h->pointsAt); }
 LineSlid* lineSlid(LinesHead* h) { return (LineSlid*)((uint*)h + h->slidAt); }
+// The one of `given` that a time of the shutter is in, and the camera in the middle of a picture's part.
+uint givenAt(LinesHead* h, float time) { return min(uint(max(floor(time * float(h->given)), 0.0)), h->given - 1u); }
+LineCamera lineCamera(LinesHead* h, uint step) { return lineCameras(h)[h->steps == h->given ? step : givenAt(h, (float(step) + 0.5) / float(h->steps))]; }
 LineDraw lineDraw(LinesHead* h, LineSlid s) { return lineDraws(h)[s.draw & ~LINE_ROUND]; }
 bool lineRound(LineSlid s) { return (s.draw & LINE_ROUND) != 0u; }
 

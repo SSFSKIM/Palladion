@@ -32,6 +32,8 @@ struct Shutter {
   bool ground = false;    // nothing but a still wall that fills the picture, with small cubes on it
   bool wires = false;     // nothing but upright and level wires, .8 to 2.2 px thick at 1080 rows, that cross a still wall slantwise
   bool together = false;  // and the wall goes with them, but for 2 px: so near that they count as one motion, and too far to be read as one
+  bool fence = false;     // nothing but rows of upright bars .7 to 2.3 px thick at 1080 rows and 4 to .36 px apart, and a wall behind, that all go by about as fast
+  bool sends = false;     // and they send that light, brighter, under the look; the bars go sideways by about their distance
   bool beside = false;    // a bright wall that goes right, from behind a dark still pane to beside it, and bars before both that go up
   bool haze = false;      // mist in the air
   int appears = 0;        // nothing but a wall and what is hidden by a scale of 0: a line that is drawn on (1), or is complete in the shutter's midst (2); or a thing that shrinks to nothing in it (3)
@@ -45,9 +47,12 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
   std::vector<float> times;
   for (U k = 0; k < s.steps; ++k)
     if (s.only < 0 || int(k) == s.only) times.push_back(s.way * (s.from + (s.to - s.from) * (float(k) + .5f) / float(s.steps)));
-  for (float t : s.pan ? times : std::vector{0.f}) {
+  for (float t : s.pan || s.fence ? times : std::vector{0.f}) {
     const float a = .12f * t;
-    if (s.ortho) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, s.upward ? 0 : .6f * t, s.upward ? -.6f * t : 0, -9, 1}, schema::Projection::Orthographic, 0, 8, .1f, 12000.f});
+    if (s.fence) {  // 2 px right and 3.6 down, or .9 left and .7 up
+      const float right = (s.sends ? -.9f : 2) * t / 1118, down = (s.sends ? -.7f : 3.6f) * t / 1118;
+      v.steps.push_back({{1, 0, right, 0, 0, 1, -down, 0, -right, down, 1, 0, 9 * right, -9 * down, -9, 1}, schema::Projection::Perspective, .9f, 0, .1f, 100.f});
+    } else if (s.ortho) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, s.upward ? 0 : .6f * t, s.upward ? -.6f * t : 0, -9, 1}, schema::Projection::Orthographic, 0, 8, .1f, 12000.f});
     else v.steps.push_back({{std::cos(a), 0, std::sin(a), 0, 0, 1, 0, 0, -std::sin(a), 0, std::cos(a), 0, 0, 0, -9, 1},
                             schema::Projection::Perspective, .9f, 0, .1f, 100.f});
   }
@@ -94,6 +99,23 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
         b.overlay_step({d});
       }
   };
+  if (s.fence) {
+    const auto shown = [&](const ir::Hash& mesh, const std::vector<scene::Mat4>& model, scene::Vec4 colour) {
+      scene::Draw3 d;
+      d.mesh = mesh;
+      d.model.assign(model.begin(), model.end());
+      d.domain = s.sends ? schema::RadiometricDomain::SceneReferred : schema::RadiometricDomain::DisplayReferred;
+      d.material = s.sends ? scene::Material{{0, 0, 0, 1}, 0, 1, {4 * colour[0] * colour[0], 4 * colour[1] * colour[1], 4 * colour[2] * colour[2]}} : scene::Material{colour, 0, .45f, {}};
+      d.double_sided = true;
+      b.draw3(d);
+    };
+    std::vector<scene::Mat4> goes;  // the camera goes past them: the nearest bars go 3.7 px less to the right
+    for (float t : times) goes.push_back({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -.09f * t, .022f * t, -18, 1});
+    shown(meshes.fence, goes, {.3f, .16f, .1f, 1});
+    shown(meshes.cube, {scene::Mat4{90, 0, 0, 0, 0, 60, 0, 0, 0, 0, .1f, 0, 0, 0, -86, 1}}, {.95f, .65f, .3f, 1});
+    overlays();
+    return b.finish();
+  }
   if (s.edges || s.beside || s.wires || s.appears) {
     // A box from its middle and half its sides, which goes up by `up` and right by `right` during the shutter.
     const auto box = [&](scene::Vec3 at, scene::Vec3 half, scene::Vec4 colour, float right = 0, float up = 0, bool glass = false) {

@@ -204,6 +204,12 @@ bool shownThen<let kind : uint, let again : bool>(uint k, uint tile, float2 at, 
 }
 
 // The picture of a run of steps from their mean, under the overlay: closeRun without a look.
+// What lines lie over (shutter.slang), of which none is light.
+float3 linesOver(float3 shown, uint2 xy) {
+    LineSpot l;
+    if (!lined() || !lineSpot(linedRef(), 1u, int2(xy - g.p->margin), l)) return shown;
+    return l.light + (1.0 - saturate(l.light - l.cover)) * (1.0 - min(l.cover * l.much, 1.0)) * shown;
+}
 float3 closeShown(float3 shown, OverlayRec ov) { return ov.a == 1.0 ? srgbDecode(ov.o) : underOverlay(shown, ov); }
 float3 shownUnder(Samples c, OverlayRec ov) {
     const float4 q = sampleShares(ov);
@@ -232,7 +238,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         for (uint k = 1; k < overlays(); ++k) varies = varies || any(overlayOf(k * kOverlays / overlays(), out, extent.x) != raw);
         if (varies) {
             if (!again) list(g.varied, xy);
-            else shadeOver<kind, true>(tile, xy);
+            else shadeOver<kind, true, ONE_READ>(tile, xy);
             return;
         }
     } else if (g.overlay != nullptr) raw = overlayRecord(g.overlay, (uint4*)g.over, out, extent.x);
@@ -243,7 +249,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         return;
     }
     if (kind == COVERED) {
-        leave(out, closeShown(CardsOver(out).light(), ov));
+        leave(out, closeShown(linesOver(CardsOver(out).light(), xy), ov));
         return;
     }
     const float2 at = float2(xy) + 0.5;
@@ -291,10 +297,10 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         if (over) sum *= CardsOver(out).mean();
     }
     if (over) sum += CardsOver(out).light();
-    leave(out, closeShown(sum, ov));
+    leave(out, closeShown(linesOver(sum, xy), ov));
 }
 // The same where the overlay is another one at another step, as the other form's shadeOver.
-void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
+void shadeOver<let kind : uint, let again : bool, let places : uint>(uint tile, uint2 xy) {  // `places`: of shutter.slang's, nothing here
     const uint2 out = xy - g.p->margin;
     const uint width = g.p->size.x - 2u * g.p->margin, steps = kOverlays, half = steps / 2u;
     const float2 at = float2(xy) + 0.5;
@@ -323,7 +329,7 @@ void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
             ++run;
             const uint4 next = j + 1u < steps ? overlayOf(j + 1u, out, width) : uint4(0u);
             if (j + 1u < steps && all(next == raw)) continue;
-            picture += float(run) * closeShown(sum / float(run), unpackOverlay(raw));
+            picture += float(run) * closeShown(linesOver(sum / float(run), xy), unpackOverlay(raw));
             sum = float3(0);
             run = 0u;
             raw = next;
@@ -340,7 +346,7 @@ void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         picture = float3(0);
         for (uint j = 0; j < steps; ++j) {
             const OverlayRec ov = unpackOverlay(overlayOf(j, out, width));
-            picture += closeShown(shownUnder(still, ov), ov);
+            picture += closeShown(linesOver(shownUnder(still, ov), xy), ov);
         }
     }
     leave(out, picture / float(steps));

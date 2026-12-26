@@ -82,10 +82,10 @@ const ViewLines& lines_of(const void* frame) {
 
 enum Slot : U { Input, Draws, Sums, Keys, Moved, Counts, Lying };
 /// From Count on for each of two digits.
-enum Pass : U { Head, Points, Scan, Blocks, Superblocks, Finish, Slide, Lie, Over, Count = Over + 3, Total, TotalBlocks, TotalSuperblocks, Place };
+enum Pass : U { Head, Points, Scan, Blocks, Superblocks, Finish, Along, Slide, Lie, Over, Count = Over + 3, Total, TotalBlocks, TotalSuperblocks, Place };
 constexpr U kDigit = Place - Count + 1;
-constexpr std::array kEntries{"linesHead", "linesPoints", "linesScan", "linesFinish", "linesSlide", "linesLying", "linesOver", "linesCount", "linesTotal", "linesPlace"};
-constexpr std::array kEntryOf{0u, 1u, 2u, 2u, 2u, 3u, 4u, 5u, 6u, 6u, 6u, 7u, 8u, 8u, 8u, 9u};  // of each pass
+constexpr std::array kEntries{"linesHead", "linesPoints", "linesScan", "linesFinish", "linesAlong", "linesSlide", "linesLying", "linesOver", "linesCount", "linesTotal", "linesPlace"};
+constexpr std::array kEntryOf{0u, 1u, 2u, 2u, 2u, 3u, 4u, 5u, 6u, 7u, 7u, 7u, 8u, 9u, 9u, 9u, 10u};  // of each pass
 
 Bytes input_bytes(const ViewLines& l) { return Bytes(l.words()) * 4; }
 U key_blocks(const ViewLines& l) { return l.head.ordered ? l.head.steps * over(l.head.points, kKeys) : 0; }  // each has 256 counts
@@ -104,7 +104,7 @@ Fragment plan(const NodeShape& node) {
     PassTemplate t;
     t.name = name, t.uses = std::move(uses);
     t.uses.push_back({SlotRef::output(Port::Main), p == Head ? Write : ReadWrite, cs});
-    if (p == Points || p == Slide) {
+    if (p == Points || p == Along || p == Slide) {
       t.uses.push_back({SlotRef::own(Draws), Read, cs}), t.table = Draws;
       for (U k = 0; k < node.inputs[0].size(); ++k) t.uses.push_back({SlotRef::input(0, std::int32_t(k)), Read, cs});
     }
@@ -120,7 +120,8 @@ Fragment plan(const NodeShape& node) {
   pass(Blocks, "lines.blocks", {sums}, "superblocks", 48'000'000);
   pass(Superblocks, "lines.superblocks", {sums}, nullptr, 0);
   pass(Finish, "lines.finish", {{SlotRef::own(Sums), Read, cs}}, "units", 12'000'000);
-  pass(Slide, "lines.slide", {}, "units", 48'000'000);
+  pass(Along, "lines.along", {}, "units", 48'000'000);
+  pass(Slide, "lines.slide", {}, "units", 24'000'000);
   for (const char* name : {"lines.lying", "lines.over.1", "lines.over.2", "lines.over.3"}) {  // nothing of it where none are looked at
     PassTemplate t;
     t.name = name, t.uses = {{SlotRef::own(Lying), f.passes.size() == Lie ? Write : ReadWrite, cs}, {SlotRef::output(Port::Main), Read, cs}};
@@ -206,7 +207,7 @@ void record(RecordContext& c) {
   }
   abi::LinesPush push{address(SlotRef::output(Port::Main)), 0, address(SlotRef::own(Input)), address(SlotRef::own(Sums)),
                       U(c.chunk.begin), U(c.chunk.end), pass >= Scan && pass <= Superblocks ? pass - Scan : 0, all.words()};
-  if (pass == Points || pass == Slide) {
+  if (pass == Points || pass == Along || pass == Slide) {
     const TableRow row = c.table(*e);
     if (row.bytes.empty()) return;  // the recording is refused
     const auto rows_at = [&](U work) { return e->address(c.uses[c.uses.size() - all.works.size() + work][0]); };
@@ -236,13 +237,13 @@ std::uint64_t ViewLines::bytes() const {
   return (all + 3) / 4 * 16;  // the form's records
 }
 
-std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d, U width, U height, U margin) {
+std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d, U width, U height, U margin, bool whole) {
   if (!has_lines(d)) return nullptr;
   const scene::Scene3& s = *d.scene3;
   auto out = std::make_shared<ViewLines>();
   const U steps = U(scene::scene3_steps(d)), own = height - 2 * margin;  // the frame's height
   abi::LinesHead& h = out->head;
-  h.steps = steps, h.middle[0] = float(width) / 2, h.middle[1] = float(height) / 2, h.size[0] = float(width), h.size[1] = float(height);
+  h.steps = whole ? 1 : steps, h.given = steps, h.middle[0] = float(width) / 2, h.middle[1] = float(height) / 2, h.size[0] = float(width), h.size[1] = float(height);
   const auto& cameras = d.view->steps;
   h.perspective = cameras.front().projection == schema::Projection::Perspective;
   h.moves = steps > 1 && cameras.size() > 1;
@@ -291,7 +292,7 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
     } else {
       a.count = l.rows, points += l.rows;
     }
-    if (const Bytes most = std::min<Bytes>(kMostLinePoints, Bytes(kBlock) * kBlock * kBlock / steps); points > most) {
+    if (const Bytes most = std::min<Bytes>(kMostLinePoints, Bytes(kBlock) * kBlock * kBlock / h.steps); points > most) {
       std::string whose;
       for (const Lines& x : s.lines) whose += (whose.empty() ? "" : ", ") + std::to_string(Bytes(x.rows) * (x.copied ? rows::layout_of(*x.copied->places).rows : 1)) + " of entity " + std::to_string(x.entity);
       throw std::invalid_argument("lines: a frame of " + std::to_string(steps) + " shutter steps draws at most " + std::to_string(most) +
@@ -357,10 +358,10 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
   return out;
 }
 
-NodeRef add_lines(GraphBuilder& b, const scene::FrameDescription& d, U width, U height, U margin) {
+NodeRef add_lines(GraphBuilder& b, const scene::FrameDescription& d, U width, U height, U margin, bool whole) {
   std::vector<graph::Input> rows;
-  for (const auto& w : ViewLines::of(d, width, height, margin)->works) rows.push_back(graph::Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
-  return b.add(kLines, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(width), Value::u32(height), Value::u32(margin)}, {rows});
+  for (const auto& w : ViewLines::of(d, width, height, margin, whole)->works) rows.push_back(graph::Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
+  return b.add(kLines, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(width), Value::u32(height), Value::u32(margin), Value::u32(whole)}, {rows});
 }
 
 void register_lines_kind(Registry& r) {
@@ -380,7 +381,7 @@ void register_lines_kind(Registry& r) {
     p.name = std::move(name), p.type = type;
     return p;
   };
-  k.params = {param("view", ParamType::Hash), param("scene3", ParamType::Hash), param("width", ParamType::U32), param("height", ParamType::U32), param("margin", ParamType::U32)};
+  k.params = {param("view", ParamType::Hash), param("scene3", ParamType::Hash), param("width", ParamType::U32), param("height", ParamType::U32), param("margin", ParamType::U32), param("whole", ParamType::U32)};
   k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
   k.ids = false;
   k.reuse = Reuse::Shared;
