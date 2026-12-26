@@ -4,7 +4,7 @@ import pytest
 
 import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
-from palladion.figures import stage, vrm
+from palladion.figures import skin, stage, vrm
 from palladion.rig import holding
 from palladion.rig.tests.test_figure import values
 
@@ -230,3 +230,33 @@ def test_a_machines_hand_holds_out_what_it_gives_until_the_other_has_it(file, pl
     M = _frames(values(s, tmp_path, pld_ir), "ball")
     given = M[round(1.45 * FPS):round(2.2 * FPS)]
     assert np.allclose(given[:, :3, 3], out, atol=3e-3) and np.allclose(_turns(given), _turns(given[:1]), atol=1e-2)
+
+
+def test_what_is_aimed_goes_round_so_that_the_arm_has_it_easy_and_it_stands_as_it_did(file):
+    """A ring that lies flat is brought to the mouth by an edge of it that has to look the other way for that: it is not turned upside down, nor is the hand between it and the face."""
+    s, girl = P.Scene(), P.Figure(file, alive=0)
+    at = np.array((-.15, -.38, 1.1))
+    ring = P.Torus(.035, .012).move_to(at)
+    s.add(girl, ring)
+    s.play(P.Act(girl, {.8: {R: {"at": ring, "holds": ring}}, 1.6: {R: {"at": "mouth", "with": tuple(at + (0, -.047, 0)), "aims": "back"}}}))
+    turn = np.array([holding.turned(holding.holding(ring).now()[1], v) for v in np.eye(3)]).T
+    assert np.allclose(turn @ (0, -1, 0), (0, 1, 0), atol=.03) and turn[2, 2] > .6
+    F, S = girl.plain, girl._state_now()
+    wrist = S.matrix(F.card.side(F.card.body["hand"], "right"))[0, :3, 3]
+    assert wrist[1] < ring.get_center()[1] + .05
+    assert skin.round_about(skin.of(P.Cylinder(radius=.005, height=.15)), np.zeros(3), (0, 0, 1)) < .15 < .6 < skin.round_about(skin.of(P.Torus(.035, .012)), np.zeros(3), (0, 1, 0))
+
+
+def test_a_thing_comes_back_to_ones_other_hand_from_where_another_has_it(file, pld_ir, tmp_path):  # noqa: F811
+    """All in one play: her right hand has it, he takes it and brings it elsewhere, her left hand takes it there. The script knows where it is then, as the film has it."""
+    s, girl, boy = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Figure(file, alive=0)
+    boy.rotate(np.pi, axis=(0, 0, 1), about_point=(0, 0, 0)).shift((-.2, -.9, 0))
+    ring = P.Torus(.035, .012, key="ring").move_to((-.2, -.35, 1.15))
+    s.add(girl, boy, ring)
+    s.play(P.Act(girl, {.6: {R: {"at": ring, "holds": ring}}, 1.2: {R: {"at": (-.2, -.45, 1.3)}}, 2.6: {R: {"at": "right side"}}, 3.6: {L: {"at": ring, "holds": ring}}, 4.4: {L: {"at": (.1, -.35, 1.2)}}}),
+           P.Act(boy, {1.8: {R: {"at": ring, "holds": ring}}, 2.6: {R: {"at": (-.02, -.45, 1.15), "palm": "up"}}, 4.4: {R: {"at": "right side"}}}))
+    s.wait(.1)
+    now_ = holding.holding(ring).now()
+    turn = np.array([holding.turned(now_[1], v) for v in np.eye(3)]).T
+    M = _frames(values(s, tmp_path, pld_ir), "ring")
+    assert np.allclose(M[-1, :3, 3], (.1, -.35, 1.2), atol=5e-3) and np.allclose(_turns(M)[-1], turn, atol=.05)

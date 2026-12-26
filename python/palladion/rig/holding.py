@@ -457,9 +457,9 @@ class Hands:
         """Has a hand that takes a thing at a second close on it as that then is, moved so; whether it is held in another way for it."""
         return False
 
-    def _brings(self, plain: Mapping, hand: str, of: "Held", grip: list, start: Mapping, after: float, until: float, lies=None, use=None) -> list | None:
+    def _brings(self, plain: Mapping, hand: str, of: "Held", grip: list, start: Mapping, after: float, until: float, lies=None, use=None, stands=None) -> list | None:
         """Has the poses of `plain` after a second and until another say how the hand is held that has the thing, which `lies` there so (`IN`), and is in `use` (`USE`): what
-        of that changes, `[(a pose's second, the ten numbers)]`."""
+        of that changes, `[(a pose's second, the ten numbers)]`. `stands(t)`: how it stands at a pose, as `_foresees` has it."""
         raise NotImplementedError
 
     def _takes_apart(self, keys) -> tuple:
@@ -537,6 +537,7 @@ class Hands:
             acts = [(w, plans) for w, plans in of.plans.items() if w is not when and w.play == when.play]
             return [(n, when.own(w.seconds(t)), lambda s, where=where, w=w: where(w.own(when.seconds(s)))) for w, plans in acts for n, t, where in plans if of.hands[n - 1][0]() is not it]
 
+        taken = {}  # when a hand took what it has
         told, takes, theirs, since = takes, [], dict(has), {}  # a hand that is said again to hold what it has goes on holding it as it did
         for t, hand, what in told:
             of = None if what is None else holding(what.of)
@@ -557,7 +558,7 @@ class Hands:
 
         def on_its_way(hand, of, after, until):
             until = min([until, *(t for _, t, _ in of_others(of) if t > after)])  # by then another has it
-            for t, use in self._brings(plain, hand, of, value(of, hand, GRIP), start, after, until, value(of, hand, IN), value(of, hand, USE)) or ():
+            for t, use in self._brings(plain, hand, of, value(of, hand, GRIP), start, after, until, value(of, hand, IN), value(of, hand, USE), lambda t: ahead.then(late(hand, t), lies)) or ():
                 step(late(hand, t), of, hand, USE, use)
 
         def number_of(of, t) -> float:
@@ -570,9 +571,9 @@ class Hands:
             """The second at which a hand has the thing no more, for all that this figure does."""
             return min((t for t, h, what in takes if t > after and (h == hand or what is not None and held(what.of) is of)), default=math.inf)
 
+        ahead = self._foresees(plain, start, through)
         for hand, of in has.items():
             on_its_way(hand, of, -1.0, next_of(hand, of, -1.0))
-        ahead = self._foresees(plain, start, through)
         had = [(-math.inf, of, hand) for hand, of in has.items()]  # and when each hand took what
         for t, hand, what in takes:
             comes = late(hand, t)
@@ -588,7 +589,11 @@ class Hands:
             of = holding(what.of)
             n, number = of.number(it, hand), number_of(of, comes)
             of.takings[when].setdefault(n, []).append(number)
-            if (other := next((h for h, o in has.items() if o is of), None)) is not None:  # out of its other hand
+            if (other := next((h for h, o in has.items() if o is of), None)) is not None and any(taken.get(other, -1.0) < u <= comes for _, u, _ in of_others(of)):
+                del has[other]  # another figure took it from that one meanwhile, and has it
+                other = None
+                lies.pop(of, None)
+            if other is not None:  # out of its other hand
                 there = on(ahead.at(other, stands), pose(value(of, other, IN)))
                 self._fits_there(plain, hand, t, there)
                 stands = ahead.then(comes, {**lies, (of, hand): there})  # on it where the other hand has it
@@ -609,7 +614,7 @@ class Hands:
             step(comes, of, hand, GRIP, self._gripped(stands, hand, what, of, hand_at, there))
             step(comes, of, hand, USE, REST[USE])
             step(comes, of, hand, TOOK, [number])
-            lies[of], has[hand] = there, of
+            lies[of], has[hand], taken[hand] = there, of, comes
             self._taken_at[hand, t] = of, there
             on_its_way(hand, of, t, next_of(hand, of, t))
             had.append((comes, of, hand))

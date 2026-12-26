@@ -46,6 +46,9 @@ AT_LEAST, ALMOST = .12, .25
 OUT_OF_REACH = 6.0
 #: Where a hand brings a thing: what it costs that an elbow goes round to a side for it, by the square of that, and an upper arm that is raised, by its sine from half down on; how far a wrist bends easily, and what a hand's length of it in its own face costs.
 ROUND, RAISED, EASY, IN_FACE = .35, .5, .5, 2.0
+#: Of what is aimed, about the line that is aimed, how many ways round are tried; what it costs that it doesn't stand as it was made to stand, on its side, where that shows; and that it is
+#: rolled at all, and how far once it has been aimed.
+ROLLED, STANDS, ROLLS_ROUND = 16, .8, (.25, .8)
 #: How far above a thing's weight it is held where it hangs, by hands' lengths.
 HANGS = .3
 #: How many turns of a hand are tried in one go.
@@ -146,7 +149,7 @@ class Task:
     told: bool = False  # whether a pose says by what part of it, or where on it, a hand has it
     away: float = .15  # how much it counts if a hand has it elsewhere than there, by hands' lengths
     reach: tuple | None = None  # where the shoulder is from the wrist that would have it `at` there, and how long the arm
-    later: np.ndarray | None = None  # where the hand brings it: a row of 15 for each place, all as the thing is turned: from its own place the shoulder, the way the elbow goes out, from its place the head, which way is up; and how long upper and lower arm are, and how much room a head takes
+    later: np.ndarray | None = None  # where the hand brings it: a row of 17 for each place, all as the thing is turned: from its own place the shoulder, the way the elbow goes out, from its place the head, which way is up; and how long upper and lower arm are, and how much room a head takes. Two more: what that place costs besides, and which place it is: of several rows of one, the ways round that a thing may be there, one counts
 
     stays: bool = False  # nobody carries it: it bears the hand, wherever that has hold of it
     other: tuple | None = None  # another hand has it from the other side: a place and the way through that by which the two mirror each other
@@ -507,7 +510,7 @@ def used(task, hand, at, L) -> np.ndarray:
     bends there, an arm too short for it, a head in the way. Who takes a cup to drink from it takes it as it will be held at the mouth."""
     if task.later is None or not len(task.later):
         return np.zeros(len(at))
-    long, (shoulder, way, head, up), (upper, lower, room) = _long(hand), (np.einsum("kj,njm->nkm", task.later[:, i:i + 3], L) for i in (0, 3, 6, 9)), task.later[:, 12:].T
+    long, (shoulder, way, head, up), (upper, lower, room, more, which) = _long(hand), (np.einsum("kj,njm->nkm", task.later[:, i:i + 3], L) for i in (0, 3, 6, 9)), task.later[:, 12:].T
     shoulder, head = shoulder + at[:, None], head + at[:, None]  # all from the wrist, in the hand's frame
     d = -shoulder
     far = np.linalg.norm(d, axis=-1)
@@ -529,7 +532,8 @@ def used(task, hand, at, L) -> np.ndarray:
     bent = BENT * np.maximum(bend - EASY, 0.0) ** 2 + ROUND * by * by + RAISED * np.maximum((elbow * up).sum(-1) + .5, 0.0)
     spots = np.linspace(-.6, 1.6, 8)[:, None] * (long, 0.0, 0.0)  # the lower arm's end, the hand and its fingers
     deep = np.maximum(room[:, None] - np.linalg.norm(spots - head[..., None, :], axis=-1), 0.0).max(-1)
-    return (bent + OUT_OF_REACH * over / long + IN_FACE * deep / long).max(1)
+    cost = bent + OUT_OF_REACH * over / long + IN_FACE * deep / long + more
+    return np.max([cost[:, which == k].min(1) for k in np.unique(which)], 0)
 
 
 def _tried(task, hand, ways, turned, free, best_yet=np.inf) -> list:
@@ -649,7 +653,7 @@ def found(hand, ways, tris, at, still: bool | str, elbow, weight, down, heavy: f
     near = None if beside is None or flat else field(beside)
     task = Task(field(tris), start + middle, weight - middle, down, elbow, near if near is not None and len(near.near) else None, heavy, away > .15, away,
                 None if reach is None or at is None else (*(np.asarray(reach[:3]) - at + start), reach[3]),
-                None if later is None else later - np.r_[middle, 0.0, 0.0, 0.0, middle, np.zeros(6)], stays, None if other is None else (other[0] - middle, other[1]))
+                None if later is None else later - np.r_[middle, 0.0, 0.0, 0.0, middle, np.zeros(8)], stays, None if other is None else (other[0] - middle, other[1]))
     if flat:
         if (on_it := lies(task, hand, {f: sum(v * row(d, f, hand) for d, v in flat) for f in hand.bones})) is not None:
             return on_it - middle, {}, nothing

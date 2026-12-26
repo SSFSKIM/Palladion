@@ -181,6 +181,18 @@ def weight(tris) -> tuple:
     return whole / much if much > 1e-18 else np.asarray(tris).reshape(-1, 3).mean(0), much if any(c for _, c in bodies) else 0.0
 
 
+def round_about(tris, at, way) -> float:
+    """How much the look of what has this skin changes as it is rolled about a line through `at` along `way`: 0 for a pen about its own, 1 where that is a quarter of its size and more."""
+    p = np.asarray(tris, float).mean(1) - at
+    p = p[np.linspace(0, len(p) - 1, min(len(p), 600)).astype(int)]
+    size, worst = float(np.linalg.norm(p, axis=1).max()), 0.0
+    for a in (.5 * np.pi, .8 * np.pi):
+        c, s, k = np.cos(a), np.sin(a), np.asarray(way, float) / np.linalg.norm(way)
+        q = p * c + np.cross(k, p) * s + (p @ k)[:, None] * k * (1 - c)
+        worst = max(worst, float(np.linalg.norm(q[:, None] - p[None], axis=-1).min(1).mean()))
+    return min(worst / max(.12 * size, 1e-12), 1.0)
+
+
 def of_box(half) -> np.ndarray:
     """The triangles of a body squared off a little, of what has a size and no skin that is known."""
     u, v = np.meshgrid(np.linspace(-np.pi / 2, np.pi / 2, 17), np.linspace(-np.pi, np.pi, 33), indexing="ij")
