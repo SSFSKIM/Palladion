@@ -468,7 +468,7 @@ TEST(LitGpu, APartOfALightIsTakenByItsOwnFactor) {
 }
 
 std::shared_ptr<const scene::FrameDescription> dressed(const Meshes& meshes, Scene scene, const Case& ask, std::function<void(scene::Draw3&)> change) {
-  scene.dress = std::move(change);
+  scene.dress = &change;
   return describe(meshes, scene, ask.width, ask.height);
 }
 double farthest(const std::vector<Pixel>& a, const std::vector<Pixel>& b, U* differ = nullptr) {

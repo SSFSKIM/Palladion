@@ -1,0 +1,3 @@
+# on the build machine, inside tools/env: runs suites, the GPU ones by Mesa's CPU driver
+export VK_DRIVER_FILES=$PALLADION_LAVAPIPE_ICD PALLADION_GPU_ADAPTER=llvmpipe PALLADION_GPU_EXECUTOR=lavapipe PALLADION_SELF_CHECK=1
+mkdir -p c1t; for t in $*; do while [ $(jobs -rp | wc -l) -ge ${J:-4} ]; do sleep 1; done; n=${t%%:*}; f=${t#*:}; [ "$f" = "$t" ] && f='*'; b=$(find build/release -name $n -type f | head -1); ( nice timeout 2400 $b --gtest_filter="$f" > c1t/$n.log 2>&1; echo "== $n $?"; grep -a "^\[  FAILED\|Failure\|^\[shadows\]\|^\[lit\]\|^\[  PASSED\|SKIPPED\|error:" c1t/$n.log | cut -c1-260 | sort -u -s | head -${M:-60} ) & done; wait

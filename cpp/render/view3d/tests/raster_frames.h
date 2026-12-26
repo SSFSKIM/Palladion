@@ -2,6 +2,7 @@
 // forms that read a view's raster (raster_outputs.h). The view, the composite and the output kinds are the production
 // ones; the overlay is a fixture kernel whose records take every branch of the composite's arithmetic.
 #pragma once
+#include <functional>
 #include <flatbuffers/flatbuffers.h>
 #include <gtest/gtest.h>
 
@@ -168,7 +169,7 @@ struct Scene {
   bool matte = false;  // no surface mirrors much
   U pile = 0;  // that many transparent cubes about one place, some of which let nothing through
   bool air = false;  // a glow, a cloud and a mist, of scene light and as it is shown
-  std::function<void(scene::Draw3&)> dress = {};  // done to each lit draw
+  const std::function<void(scene::Draw3&)>* dress = nullptr;  // done to each lit draw
 };
 
 /// Lit and display-referred draws over one another, some mirrored, behind and past the frame's edge, over a background
@@ -176,7 +177,7 @@ struct Scene {
 inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, const Scene& scene, U width, U height) {
   scene::DescriptionBuilder b;
   const auto add = [&](scene::Draw3& d) {
-    if (scene.dress && d.domain == schema::RadiometricDomain::SceneReferred) scene.dress(d);
+    if (scene.dress && d.domain == schema::RadiometricDomain::SceneReferred) (*scene.dress)(d);
     b.draw3(d);
   };
   scene::View v;
