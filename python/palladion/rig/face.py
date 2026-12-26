@@ -261,6 +261,7 @@ class Piece(NamedTuple):
     inside: str | None = None
     filled: float = 1.0
     line: Line | None = None
+    share: float = 1.0  # how much of a light reaches it (`set_light`)
 
     def paint(self, node) -> None:
         """Paints the core's node that draws it."""
@@ -497,15 +498,26 @@ class Features:
                       for w in (way * (max(way * (edge - p[0]), 0) + .30 * high),)]
             return into + (3 * u + l) / 4, into + (u + 3 * l) / 4, round_
 
+        def under(s) -> np.ndarray:
+            """Where the tongue ends below: past the lower lip, along what of it lies between the tongue's two ends."""
+            if s["tongue"] is s["lower"]:
+                return s["lower"]
+            lip = along(curve(s["lower"]), 16)[0]
+            ends = [np.argmin(np.linalg.norm(lip - p, axis=1)) for p in s["tongue"][[0, -1]]]
+            if aside:  # there it goes on past the front of the jaw, where the drawing ends
+                ends[front] = [0, len(lip) - 1][front]
+            at = np.linspace(*ends, len(s["lower"]))
+            return np.stack([np.interp(at, np.arange(len(lip)), lip[:, k]) for k in (0, 1)], axis=1) - (0, .25 * high)
+
         def inside(s) -> tuple[list, np.ndarray]:
             if aside is None:
                 return Between(s["upper"], s["lower"])
             a, b = (curve(s[n] if way > 0 else s[n][::-1]) for n in ("upper", "lower"))  # each from the corner to the front
             return [_V.MoveTo, *[_V.CubicTo] * (len(a) // 3 + 1 + len(b) // 3), _V.Close], np.r_[a, ends(s)[:2], b[::-1]]
 
-        self._add("mouth inside", part, inside, made, ink.mouth)
-        self._add("tongue", part, lambda s: Between(s["tongue"], s["lower"]), made, ink.tongue, "mouth inside")
-        self._add("teeth", part, lambda s: Between(s["upper"], s["teeth"]), made, ink.teeth, "mouth inside")
+        self._add("mouth inside", part, inside, made, ink.mouth, share=.4)
+        self._add("tongue", part, lambda s: Between(s["tongue"], under(s)), made, ink.tongue, "mouth inside", share=.5)
+        self._add("teeth", part, lambda s: Between(s["upper"], s["teeth"]), made, ink.teeth, "mouth inside", share=.7)
         self._add("bite", part, lambda s: Stroke(s["bite"], press([.0, .5, .5, .5, .0], five) * ("bite" in s["s"])), made, ink.line, "mouth inside")
         self._add("lower lip", part, lambda s: Stroke(s["lower"], press([.55, .9, 1, 1, 1, .9, .55])), made, ink.line)
         self._add("upper lip", part, lambda s: Stroke(s["upper"], press([.6, .95, 1, 1, 1, .95, .6])), made, ink.line)

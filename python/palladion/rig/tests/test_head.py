@@ -43,6 +43,14 @@ def test_it_stands_as_it_was_said_and_shows_what_it_is_told() -> None:
     assert f["left brow"].get_center()[1] > f["right brow"].get_center()[1] + .04
 
 
+@pytest.mark.parametrize("shape", ["laugh", "grin", "oh", "yawn"])
+def test_a_tongue_ends_where_it_meets_the_lip(shape) -> None:
+    """From there to the corner of the mouth lies the dark, and no sliver of tongue."""
+    f = face()
+    f.set(mouth=shape)
+    assert f["tongue"].get_right()[0] < .72 * f["mouth inside"].get_right()[0] and f["tongue"].get_left()[0] < .8 * f["mouth inside"].get_left()[0]
+
+
 def test_its_features_are_painted_in_colours_or_gradients() -> None:
     white, iris = P.LinearGradient("#b99a86", "#f3e6d6"), P.LinearGradient("#1c0a08", "#8a4a24")
     f = face(ink={"white": white, "iris": iris, "brow": "#7a3010", "line": "#200c08"})

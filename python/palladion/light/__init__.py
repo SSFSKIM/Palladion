@@ -57,6 +57,8 @@ SHADOW_STANDS, SHADOW_LIES = 1.2, .2
 #: said to be, and how blurred by the way there, a Gaussian's width as a share of that height; and how far that goes at the most, and is
 #: seen, in such heights.
 LAYER_LIES, LAYER_BLUR, LAYER_FAR, LAYER_REACH = .4, .12, 1.5, 5.0
+#: How much of what lights the shade is left where none of the lamps' light reaches: into a hollow it comes from every side.
+HOLLOW = .4
 # Of an image of marks: as many pixels as the brush's size is long, but no more than a frame of 4K shows of it, and some even so.
 _PIXELS, _HAIRS, _LINES, _LEAST = 1400, 1024, 2160, 16
 
@@ -327,6 +329,31 @@ def lit(h, lamps: tuple, form, palette, shade, more, edge, grain, brush, torn, s
         raise NotImplementedError(f"{_paint._named(odd.node)} has no fixed outline to swell into a form: say its form, `set_light(lamp, form=P.Form(...))`")
     light_bodies(bodies, said, out, grain, brush, torn, others)
     return out
+
+
+def reached(h, share) -> None:
+    """Says how much of the light reaches the shapes of an object, whatever they are or will be lit by. A shape keeps what is said of
+    itself alone, and what is said of more, one times the other."""
+    from palladion.mobject.effects import _refuse
+
+    share = _number("the share of the light that reaches it", share)
+    if isinstance(h, Place):
+        raise NotImplementedError(f"{h!r} is a place, and nothing is drawn by it: say `share=` of what is drawn there, as of "
+                                  "`face[\"mouth inside\"]`, `face[\"tongue\"]` and `face[\"teeth\"]`")
+    if not (shapes := [m for m in _shapes(h) if not isinstance(m, Place)]):
+        if h.node is not None:
+            _refuse(h, "light")
+        raise NotImplementedError(f"{h!r} has no shapes, and light is on shapes: a text or an image has none yet")
+    for m in shapes:
+        own, whole = m.node.__dict__.get("light_share", (1.0, 1.0))
+        m.node.light_share = (share, whole) if m is h and len(shapes) == 1 else (own, share)
+
+
+def _share_of(node):
+    """How much of the light reaches a shape; None where all of it does."""
+    own, whole = node.__dict__.get("light_share", (1.0, 1.0))
+    share = own * whole
+    return share if is_expr(share) or share != 1 else None
 
 
 def _objects(h, shapes: list, casts) -> tuple[dict, list[Lit]]:
@@ -730,7 +757,7 @@ def _swelled(swell: tuple, inner: tuple) -> FormNode:
     return FormNode([piece], [(0.0, 0.0, 0.0, 0.0)])
 
 
-def _light(lamp, name: str, border: tuple, lit: Lit, grain: float, turned: tuple = (0.0, 0.0)) -> FormLight:
+def _light(lamp, name: str, border: tuple, lit: Lit, grain: float, share, turned: tuple = (0.0, 0.0)) -> FormLight:
     at, soft, gain, cut, cover = border
     if name == "light":
         at = _BORDERS["seam"][0] + lit.stuff.seam
@@ -745,7 +772,7 @@ def _light(lamp, name: str, border: tuple, lit: Lit, grain: float, turned: tuple
             s.fill_color = color[:3]
         stops.append(s)
     out = FormLight(lamp._lamp, StopList(*stops), ends=_ENDS, cut=cut, grain=grain, rim=turned, on_base=F.ON_BASE[name] if color is None else None)
-    out.at, out.softness, out.gain = at - lit.said.more.value, soft * lit.stuff.edge * lit.said.edge.value, gain
+    out.at, out.softness, out.gain = at - lit.said.more.value, soft * lit.stuff.edge * lit.said.edge.value, gain if share is None else gain * share
     return out
 
 
@@ -762,12 +789,12 @@ def _made(node) -> None:
         node.add(drawn := ImagePaint(pixels))
         grid = body.grid
         strokes = PaintUse(drawn, _paint._through(inner, (grid.size[0], 0.0, 0.0, grid.size[1], grid.x0, grid.y0)), "user")
-    key, *others = lit.lamps
+    (key, *others), share = lit.lamps, _share_of(node)
     torn = lit.torn if strokes is not None else 0.0
     grain = _GRAIN * (1 + _TEARS * torn) * lit.grain if strokes is not None else 0.0
-    node.add(paint := FormPaint(form, *(_light(lamp, "other", _OTHER, lit, grain) for lamp in others),
-                                *(_light(key, name, border, lit, grain) for name, border in _BORDERS.items()),
-                                *(_light(lamp, "rim", _RIM, lit, grain, _TURNED) for lamp in others if lamp.far),
+    node.add(paint := FormPaint(form, *(_light(lamp, "other", _OTHER, lit, grain, share) for lamp in others),
+                                *(_light(key, name, border, lit, grain, share) for name, border in _BORDERS.items()),
+                                *(_light(lamp, "rim", _RIM, lit, grain, share, _TURNED) for lamp in others if lamp.far),
                                 strokes=strokes, reach=_MARKS * max(lit.brush, 1e-4) * reach, share=_SHARE, torn=torn))
     paint.by = lit
 
@@ -1153,14 +1180,17 @@ def _now(node) -> tuple:
 
 def _on(node, paint) -> None:
     """Has the light on a shape shine on what is there, or on nothing where a palette says it all."""
-    lit = paint.by
+    lit, dark = paint.by, lambda c: c[:3]  # noqa: E731
+    if (share := _share_of(node)) is not None:
+        around = HOLLOW + (1 - HOLLOW) * (X.minimum(share, 1.0) if is_expr(share) else min(share, 1.0))
+        dark = lambda c: tuple(v * around for v in c[:3])  # noqa: E731
     if lit.palette is None:
         paint.fill_color, own = _now(node), node.fill_paint
         if own is not None:  # it lies as it did on the shape
             paint.base_paint = own if not callable(own.place) else replace(own, place=lambda _: own.placed(node))
-        paint.shade, paint.shade_sheen = lit.said.shade[:3], F.SHADE_SHEEN
+        paint.shade, paint.shade_sheen = dark(lit.said.shade), F.SHADE_SHEEN
         return
-    paint.fill_color = lit.palette.shade[:3]
+    paint.fill_color = dark(lit.palette.shade)
     for light in (c for c in paint.children if isinstance(c, FormLight) and c.on_base is not None):
         # Another lamp shines on the shape's own colour, which the palette's shade has taken the place of.
         color = tuple(map(fold, F.shone_on(_now(node), light.lamp.fill_color, light.on_base)))
