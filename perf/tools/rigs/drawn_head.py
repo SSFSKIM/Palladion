@@ -134,9 +134,9 @@ if __name__ != "drawn_head":
     scene = P.Scene(fps=24, background="#f3e3c8")
     scene.add(woman)
     woman.set(turn=0)
-    scene.play(P.Act(woman, {4.5: {"turn": 2 * math.pi, "happy": .8}}))
+    scene.play(P.Act(woman, {(0, 4.5): {"turn": 2 * math.pi, "happy": .8}}))
     for change in sorted((m[0] for m in woman._met if m[0] > 0), reverse=True):
-        scene.play(P.Act(woman, {1.0: {"turn": change + 2 * math.pi, "nod": .1}}))
+        scene.play(P.Act(woman, {(0, 1.0): {"turn": change + 2 * math.pi, "nod": .1}}))
         scene.wait(.5)
     scene.play(P.Act(woman, {.6: {"turn": 2 * math.pi, "surprised": .8, "nod": 0}}))
     scene.wait(.4)

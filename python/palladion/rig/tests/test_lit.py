@@ -547,3 +547,22 @@ def test_a_head_turns_in_the_light_whichever_of_its_drawings_shows(size) -> None
             own = np.array(now([1.0 * v for v in s.view._lamp(("art", s.view._on_skin), lamp)], "a lamp"), float)
             own = frame(*s.view.form.view).T @ level(own, s.way * tilt)
             assert np.allclose(own / np.linalg.norm(own) * (s.way, 1, 1), want, atol=1e-6), (turn, s.at)
+
+
+@pytest.mark.parametrize("place", [(1.3, 1.15, 1.35), (-1.5, 1, 2.5), (.3, -2, 1.5)])
+def test_a_near_lamp_lights_two_views_of_a_head_alike_where_they_change(place) -> None:
+    """The way to it is measured from a drawing's plane, so without `head.FARTHER` they are .3 of the light apart."""
+    from types import SimpleNamespace
+
+    from .test_turnaround import view
+
+    lamp = SimpleNamespace(far=False, read_world=lambda i: float(place[i - 12]))
+    h, face = P.Head(view(0), view(.8)), [(x, y) for y in (.6, .1, -.5) for x in (-.7, -.45, -.2, 0, .2, .45)]
+    h.set(turn=.4)._settle()
+    lights = []
+    for v in h.views[:2]:
+        own = np.array(now([1.0 * c for c in v._lamp(("art", v._on_skin), lamp)], "a lamp"), float)
+        p = np.array(v.form.at(v.form.lifted(face)))
+        n, way = np.c_[-v.form.slope(p), np.ones(len(p))], own - np.c_[p, np.zeros(len(p))]
+        lights.append((n * way).sum(1) / np.linalg.norm(n, axis=1) / np.linalg.norm(way, axis=1))
+    assert np.abs(lights[0] - lights[1]).max() < .16

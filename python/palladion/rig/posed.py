@@ -291,6 +291,10 @@ class Posed(Posable, Layer):
         """From which side that was drawn, of something that is drawn from several: a lamp is at another place for each (`_lamp`)."""
         return None
 
+    def _lamp_farther(self) -> float:
+        """How much farther off than it is `_lamp` has a near lamp, whose reach is then as much larger."""
+        return 1.0
+
     def _size_seen(self):
         """How large a length of its own is in the scene."""
         a, b, c, d = (self.node.read_world(i) for i in (0, 1, 4, 5))

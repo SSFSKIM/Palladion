@@ -67,7 +67,7 @@ LAGS = .45
 #: How fast an eye on the far side gets narrower on the way to a view from the side, half of which has none of it.
 NARROWS = 2.4
 #: From where on a lock that goes back to its root is gone, `near` being .5 where the two views change.
-GONE = .44
+GONE = .4
 #: How far an eye turns, aside and up, when `look` is 1.
 ASIDE, UP = .62, .48
 #: A head drawn from farther aside than this, in radians, has its features told as they are drawn: the middle of the face is nearly its edge.
@@ -81,6 +81,9 @@ NOSE = .15
 #: How thick its jaw is over a neck of the same drawing, in the same, and how high that stands out of the light's form, in its own thickness:
 #: less than all of it, so that light from the front leaves the chin itself alone.
 JAW, JAW_UP = .3, .8
+#: Light looks at a drawing as flat, and by a near lamp each view of a head would be lit from elsewhere. So the lamp shines on a place as deep in front of the
+#: head's middle as its face lies on the whole, a share of the form's depth, and from this much farther off, by a reach as much larger (`light._turn_lamps`).
+DEEP, FARTHER = .6, 2.0
 #: And how high its chin lies over its neck, for the shadow that it throws there, in the same.
 CHIN = .45
 #: The line of the skin along open lips, as a piece of the mouth.
@@ -1287,10 +1290,16 @@ class Face(Acting):
             u, v, w = lamp.read_world(12) - x, lamp.read_world(13) - y, lamp.read_world(14)
             middle = self.form.frame(turn, X)[1]
         way = (d * u - c * v) / det - middle[0], (a * v - b * u) / det - middle[1], w / size
+        if not lamp.far and self._head is not None:
+            up = way[2] - X.minimum(DEEP * float(self.form.radii[2]), .5 * way[2])
+            way = FARTHER * way[0], FARTHER * way[1], FARTHER * up
         # Its tilt is seen in the drawing itself, which goes round in the plane with it: only its turn and its nod are not.
         tilt = (1.0, 0.0) if _none(turn.roll) else (X.cos(turn.roll), X.sin(turn.roll))
         own = self.form.light((tilt[0] * way[0] + tilt[1] * way[1], tilt[0] * way[1] - tilt[1] * way[0], way[2]), Turn(turn.yaw, turn.pitch), X)
         return tuple(map(fold, (tilt[0] * own[0] - tilt[1] * own[1] + middle[0], tilt[1] * own[0] + tilt[0] * own[1] + middle[1], own[2])))
+
+    def _lamp_farther(self) -> float:
+        return 1.0 if self._head is None else FARTHER
 
     def _stuff(self, path) -> str | None:
         """Skin on the head itself and its features; before it, behind it and what is loose: hair."""
