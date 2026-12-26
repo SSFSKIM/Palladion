@@ -3964,7 +3964,7 @@ class RefusingDevice final : public CountingDevice {
       l.unlock();
       return CountingDevice::computePipeline(d);
     }
-    cv_.wait(l, [&] { return refused_; });
+    EXPECT_TRUE(cv_.wait_for(l, std::chrono::seconds(60), [&] { return refused_; })) << "no other thread came to " << later_;
     if (throws) throw std::runtime_error("the driver gave up");
     return nullptr;
   }

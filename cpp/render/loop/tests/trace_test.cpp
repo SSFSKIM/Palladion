@@ -113,6 +113,16 @@ struct EngineTestPeer {
     if (here) e.destroy(std::move(o));
   }
   static void evict(Engine& e) { e.evictProducts(); }
+  // Whether what each of the next `n` positions of the job's one stream wants is noted down.
+  static bool described(Engine& e, JobId job, std::uint32_t n, std::uint32_t positions) {
+    std::uint32_t head = 0;
+    e.read([&](const Core& c) { head = c.committed(job, 0); });
+    std::set<std::uint32_t> of;
+    std::lock_guard l(e.eM_);
+    for (const auto& [key, want] : e.wants_)
+      if (std::get<0>(want.at) == job && std::get<2>(want.at) >= head) of.insert(std::get<2>(want.at));
+    return of.size() >= std::min(n, positions - head);
+  }
   /// The stored products of chains that are for later (graph::Form::for_later) and wanted by a described position: how many of its chain
   /// were made before each, and whether somebody holds it.
   static std::map<std::uint32_t, bool> chained(Engine& e) {
@@ -3728,19 +3738,9 @@ TEST(TraceLoop, AViewThatComesBackIsPublishedAtItsSecondSight) {
   static_assert((kApart - 1) * kSteps > 64);
   // The memory is as long as two windows of what is described at the time, so no frame ends before the window ahead of it is
   // described: on a slow host that was less, and the view was forgotten and drawn again.
-  std::mutex m;
-  std::condition_variable more;
-  std::set<std::uint32_t> described;
   ShotRig w;
-  w.onDescribe = [&](std::uint32_t p) {
-    const std::lock_guard l(m);
-    described.insert(p);
-    more.notify_all();
-  };
   w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
-    const std::uint32_t pos = segs.front().pos;  // the first is described alone
-    std::unique_lock l(m);
-    more.wait_for(l, 2s, [&] { return !pos || described.size() >= std::min(pos + kWindow - 1, kPositions); });
+    if (segs.front().pos) within(5s, [&] { return EngineTestPeer::described(*w.r.engine, 1, kWindow, kPositions); });  // the first is described alone
     return Decision{};
   };
   const ViewOf view = [](std::uint32_t p, std::uint32_t) { return p % kApart ? "moving " + std::to_string(p) : "held"; };

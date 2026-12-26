@@ -49,6 +49,9 @@ def test_what_a_change_touches_is_told_from_where_it_left_the_trunk(repo, monkey
     assert areas.changed(repo) == ["reads"]
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "2")
+    write(repo, "ref/a.cpp", "an edit since")
+    assert areas.changed(repo) == ["exact", "reads"] and areas.changed(repo, git(repo, "rev-parse", "HEAD")) == ["reads"]
+    git(repo, "checkout", "-q", "ref/a.cpp")
     git(repo, "mv", "ref/a.cpp", "elsewhere.cpp")  # gone from there
     assert areas.changed(repo) == ["exact", "reads"]
     # what the trunk has gained since is not this change's
@@ -66,6 +69,12 @@ def test_what_a_change_touches_is_told_from_where_it_left_the_trunk(repo, monkey
     assert areas.changed(repo) is None
     shutil.rmtree(repo / ".git")
     assert areas.changed(repo) is None
+
+
+@pytest.mark.parametrize("ran,now,stands", [(None, None, True), (None, "a", True), ("a", "a", True), ("a b", "a", True), ("", "", True),
+                                            ("a", None, False), ("", None, False), ("a", "a b", False), ("", "a", False)])
+def test_a_pass_stands_only_where_it_left_out_no_more_than_would_be_now(ran, now, stands):
+    assert areas.covers(ran, now) is stands
 
 
 def test_a_test_is_left_out_only_where_the_change_is_known(tmp_path):

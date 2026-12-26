@@ -3609,7 +3609,8 @@ def cmd_run(a) -> int:
                             f"{' or, named with --machine, '.join(named_ok)}, where its performance record is kept")
 
     head, dirty = head_and_dirty(ROOT)
-    touched = None if (told := areas.changed(ROOT)) is None else " ".join(told)  # what every job is told (ci/areas.toml)
+    told = areas.changed(ROOT, None if dirty else head)
+    touched = None if told is None else " ".join(told)  # what every job is told (ci/areas.toml)
     if a.post:
         if a.names != ["premerge"] or a.host or a.as_ or a.skip_consumers or a.no_remote or a.lane \
                 or bool(a.run_dir) != a.resume:
@@ -3721,6 +3722,7 @@ def cmd_run(a) -> int:
         if (rec.get("status") == "pass"
                 and (rec.get("selection") == selection_key(n.groups) or rec.get("entries") == entries_key(n.entries))
                 and not (a.all_tests and tests_left_out(run_dir, n))
+                and areas.covers(rec.get("changed"), touched)  # nor one that left out what this change may touch
                 and rec.get("machine") == n.machine  # a record that does not say where it ran is rerun
                 and rec.get("shard") == (list(n.shard) if n.shard else None)):  # nor one of another slice
             if cut := sorted(set(presets_built([e.run for e in n.entries])) & cut_trees(n.machine)):
@@ -3937,7 +3939,7 @@ def cmd_run(a) -> int:
                     n.cause = "lost"
                 write_status(d, {"job": n.job, "host": n.host, "machine": n.machine, "status": status,
                                  "reason": reason, "seconds": n.seconds, "run_s": n.run_s, "commit": head,
-                                 "selection": selection_key(n.groups), "entries": entries_key(n.entries),
+                                 "selection": selection_key(n.groups), "entries": entries_key(n.entries), "changed": touched,
                                  **({"shard": list(n.shard)} if n.shard else {}),
                                  **({"foreign_wait_s": n.foreign_wait_s} if n.foreign_wait_s is not None else {})})
                 report(n)

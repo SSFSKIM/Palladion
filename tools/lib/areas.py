@@ -33,19 +33,25 @@ def touched(areas: dict[str, list[str]], paths: list[str]) -> list[str]:
     return sorted(a for a, of in areas.items() if any(p == x or x.endswith("/") and p.startswith(x) for x in of for p in paths))
 
 
-def changed(root: Path) -> list[str] | None:
-    """The areas that the files of the checkout `root`, as they are, differ in from where its head left the trunk. None
-    without git or the trunk, and where the head is the trunk's own: what a landing changed is in it already."""
+def changed(root: Path, commit: str | None = None) -> list[str] | None:
+    """The areas that `commit`, or without one the files of the checkout `root` as they are, differ in from where it left
+    the trunk. None without git or the trunk, and where it is the trunk's own: what a landing changed is in it already."""
     def git(*args: str) -> str:
         return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout
     if not (root / ".git").exists() or os.environ.get("GITHUB_ACTIONS") == "true":
         return None
     try:
-        base = git("merge-base", "HEAD", TRUNK).strip()
-        paths = [p for p in (git("diff", "--name-only", "--no-renames", "-z", base) + git("ls-files", "--others", "--exclude-standard", "-z")).split("\0") if p]
+        base = git("merge-base", commit or "HEAD", TRUNK).strip()
+        names = git("diff", "--name-only", "--no-renames", "-z", base, *([commit] if commit else []))
+        paths = [p for p in (names + ("" if commit else git("ls-files", "--others", "--exclude-standard", "-z"))).split("\0") if p]
     except (subprocess.CalledProcessError, FileNotFoundError):
         return None
     return touched(load(root).get("area", {}), paths) if paths else None
+
+
+def covers(ran: str | None, now: str | None) -> bool:
+    """Whether what a job left out when it was told `ran` may be left out where it would be told `now` (None: nothing)."""
+    return ran is None or now is not None and set(now.split()) <= set(ran.split())
 
 
 def left_out(tests: list[dict], preset: str | None, env=os.environ, root: Path = ROOT) -> dict[str, str]:
