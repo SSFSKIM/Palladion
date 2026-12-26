@@ -601,7 +601,8 @@ class Node:
                     setattr(c, name, new)
             if isinstance(c, FormPaint):
                 c.casters = tuple(replace(by, node=made.get(id(by.node), by.node), form=made.get(id(by.form), by.form), picture=made.get(id(by.picture), by.picture),
-                                                  lamp=made.get(id(by.lamp), by.lamp)) for by in c.casters)
+                                                  lamp=made.get(id(by.lamp), by.lamp), stands=made.get(id(by.stands), by.stands),
+                                                  softer=tuple(made.get(id(p), p) for p in by.softer)) for by in c.casters)
             if c.order_by:  # beside the copy of a node copied with it
                 c.order_by = tuple((made.get(id(o), o), behind) for o, behind in c.order_by)
         for c in readers:
@@ -1276,7 +1277,7 @@ class FormPiece:
         self.size, self.place, self.low, self.high = size, place, float(low), float(high)
 
 
-FORM_SHAPES = {"capsule": fb.FormShape.Capsule, "swell": fb.FormShape.Swell, "picture": fb.FormShape.Picture}
+FORM_SHAPES = {"capsule": fb.FormShape.Capsule, "swell": fb.FormShape.Swell, "picture": fb.FormShape.Picture, "plane": fb.FormShape.Plane}
 
 
 class Form(_Paint):
@@ -1315,7 +1316,8 @@ class FormCaster:
     it `lies`. `filled`: it is there as far as its fill is. Or a `picture` of `node`, tinted: a flat thing that takes them by what it
     covers, `height` over `node`'s plane, or over whatever it is moved before where it `lies`, with a shadow no longer than `far` where that
     isn't 0, both in the units of what `node` stands in, whatever its own scale is; as an `inverse` it takes what the picture leaves. Its
-    `node` may be what is painted, or hold it. With a `lamp` it takes that one alone, and wholly."""
+    `node` may be what is painted, or hold it. With a `lamp` it takes that one alone, and wholly unless it is a `shadow`.
+    `stands` is its sheet (a Plane), `softer` its further pictures in order of increasing blur."""
 
     node: Node
     form: Form | None = None
@@ -1327,6 +1329,9 @@ class FormCaster:
     far: float = 0.0
     inverse: bool = False
     lamp: FormLamp | None = None
+    stands: Form | None = None
+    softer: tuple[SoftPicture, ...] = ()
+    shadow: bool = False
 
 
 class FormPaint(_Paint):
@@ -1339,20 +1344,21 @@ class FormPaint(_Paint):
     what its softness gains by each unit it has gone; `ground`: a Form that a caster lies on, None for `form`."""
 
     KIND = fb.NodeKind.FormPaint
-    NAMES = ("form", "strokes", "base_paint", "ground")
+    NAMES = ("form", "strokes", "base_paint", "ground", "stands")
     fill_color = Prop(P.FillColor, 3)
     shade = Prop(P.Shade, 3)
 
     def __init__(self, form: Form, *children: Node, strokes: PaintUse | None = None, reach: float = 0.0, share: float = 0.0,
                  base: PaintUse | None = None, shade_sheen: float = 0.0, casters: Iterable[FormCaster] = (),
-                 shadow: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0), ground: Form | None = None, torn: float = 0.0, **kw):
+                 shadow: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0), ground: Form | None = None, torn: float = 0.0,
+                 stands: Form | None = None, **kw):
         super().__init__(*children, **kw)
-        self.casters, self.shadow, self.ground = tuple(casters), shadow, ground
+        self.casters, self.shadow, self.ground, self.stands = tuple(casters), shadow, ground, stands
         self.form, self.strokes, self.reach, self.share, self.torn = form, strokes, float(reach), float(share), float(torn)
         self.base_paint, self.shade_sheen = base, float(shade_sheen)
 
     def named(self) -> list[Node]:
-        return super().named() + [n for c in self.casters for n in (c.node, c.form, c.picture, c.lamp) if n is not None]
+        return super().named() + [n for c in self.casters for n in (c.node, c.form, c.picture, c.lamp, c.stands, *c.softer) if n is not None]
 
 
 class FormLight(Node):
