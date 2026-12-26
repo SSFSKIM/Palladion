@@ -1,7 +1,10 @@
 // What a cleaned pixel shows: the light of each of its surfaces, by its share of the 64 places. Nothing is lit or shaded
 // again: a surface shows what the pixel's own samples that see it have stored, with the films, the cards and the air over
-// them, or what the nearest sample does that sees it (edges_areas.slang). The pixel is stored as a resolve stores it, in four
-// parts, each first of what its sample sees: so what is laid over the samples meets there what it met before.
+// them, or what the nearest sample does that sees it (edges_areas.slang).
+//
+// The samples keep what they see. What lies over the pixel and covers them unlike lets each through by its own share, and has to
+// meet there what is there (root I4). Whoever shows the pixel as one takes the areas' mean, with what they show beside its picture
+// (place_picture.slang, gapWords).
 import palladion.gpu.bump;
 #include "half16.slang"
 #include "tier1_list.slang"
@@ -19,101 +22,55 @@ struct EdgesStore {
 };
 [[vk::push_constant]] ConstantBuffer<EdgesStore> g;
 uint shownLook() { return g.frame->look; }
+float exposureOfLook() { return g.frame->exposure; }
+float peakOfLook() { return g.frame->peak; }
 float ocioTableAt(uint i) { return ((float*)(g.frame + 1))[g.frame->tables + i]; }
 #include "finished.slang"
 
-// The mean of several lights that shows about what the mean of their pictures is: weighted by this.
-float shownWeight(float3 light) { return 1.0 / (1.0 + max(light.r, max(light.g, light.b))); }
-
-// Several lights in one part of a pixel. A mean of lights does not show the mean of the pictures, and least where a colour is
-// strong, whose other channels the look takes away: what is missing, or too much, lies beside it as light that is shown
-// already.
-struct Mix {
-    Parts mean;
-    float3 shown, one;  // the pictures' mean, and the lights' by shownWeight, over
-    float weights;      // these
-    uint sent;          // whether one of them keeps a C of its own
-    [mutating] void add(Parts v, float share) {
-        gather(mean, v, share), shown += share * placePicture(v, 1.0);
-        if (v.ow.w > 0.0) {
-            const float3 l = v.s.rgb / v.ow.w;
-            const float w = share * v.ow.w * shownWeight(l);
-            one += w * l, weights += w;
-        }
-        if (abs(v.s.w - v.ow.w * luminanceOf(v.s.rgb)) > 0.0) sent = 1u;
-    }
-    uint4 words() {
-        Parts p = mean;
-        if (sent == 0u && weights > 0.0) p.s.rgb = roundHalf3(p.ow.w * one / weights), p.s.w = p.ow.w * luminanceOf(p.s.rgb);
-        if (sent != 0u || weights > 0.0) p.ow.rgb += shown - placePicture(p, 1.0);
-        const float4 ow = roundHalf4(p.ow);
-        const float3 l = roundHalf3(p.s.rgb);
-        return uint4(packHalf2(ow.r, ow.g), packHalf2(ow.b, ow.w), packHalf2(l.r, l.g), packHalf2(l.b, sent != 0u ? p.s.w : 0.0));
-    }
-};
-
-static const uint kPieces = 8u, kLights = 4u + kPieces;
+// The four words of one of the pixel's samples.
+uint4 ownWords(int2 p, uint edge, uint s) {
+    if (edge != 0u) return *(uint4*)(g.store + 16u * (edge - 1u) + 4u * s);
+    return wordsOfPixel(g.ow.Load(p), g.s.Load(p));
+}
 void clean(int2 p, uint first, uint count) {
-    // The lights: its own samples', and those that are lent.
-    uint4 light[kLights];
     const uint edge = g.edge.Load(p);
-    if (edge != 0u) {
-        uint* w = g.store + 16u * (edge - 1u);
-        [ForceUnroll] for (uint s = 0; s < 4; ++s) light[s] = uint4(w[4u * s], w[4u * s + 1u], w[4u * s + 2u], w[4u * s + 3u]);
-    } else {
-        light[0] = wordsOfPixel(g.ow.Load(p), g.s.Load(p));
-        [ForceUnroll] for (uint s = 1; s < 4; ++s) light[s] = light[0];
-    }
     EdgeShare* shares = sharesOf(g.parts, g.frame->pixels) + first;
-    float all = 0.0, has[kPieces];
-    uint by[kPieces], lent[kPieces];
-    for (uint k = 0; k < count; ++k) {
+    uint all = 0u;
+    for (uint k = 0; k < count; ++k) all += count2(shares[k].places);
+    if (all == 0u) return;
+    // Several lights have a mean, and whoever takes the picture for light, a lens or the glow round a lamp, has it whole. But its picture
+    // is not the mean of theirs, which is what the pixel shows.
+    Parts mean = { float4(0), float4(0) };
+    float3 shown = 0.0;
+    bool sent = false, as_it_is = true;
+    [loop] for (uint k = 0; k < count; ++k) {
         const EdgeShare share = shares[k];
-        by[k] = share.by, lent[k] = 4u + share.lent, has[k] = float(count2(share.places)), all += has[k];
-        if (share.by == 0u) light[lent[k]] = ((uint4*)shares)[count + share.lent];
+        if (count2(share.places) == 0u) continue;  // whose light nobody knew, and nobody wrote (edges_areas.slang)
+        // Of a surface that several samples see each has as much.
+        const float each = float(count2(share.places)) / (float(all) * float(max(countbits(share.by), 1u)));
+        as_it_is = as_it_is && share.by != 0u && abs(each - 0.25) < 1e-5;
+        uint left = share.by;
+        do {
+            const Parts v = partsOfWords(share.by == 0u ? ((uint4*)shares)[count + share.lent] : ownWords(p, edge, firstbitlow(left)));
+            gather(mean, v, each), shown += each * placePicture(v, 1.0);
+            sent = sent || abs(v.s.w - v.ow.w * lightLuminance(v.s.rgb)) > 0.0;
+            left &= left - 1u;
+        } while (left != 0u);
     }
-    // How many of its places each part of the pixel gets of a surface. A part is first of what its sample sees, as far as
-    // that reaches, and whatever is left of all surfaces goes where there is room, mixed. So the four add up to the places.
-    float mine[4], room[4], left[kPieces];
-    [ForceUnroll] for (uint s = 0; s < 4; ++s) mine[s] = 0.0, room[s] = 0.25;
-    for (uint k = 0; k < count; ++k) {
-        const float a = has[k] / all, each = a / float(max(countbits(by[k]), 1u));
-        float given = 0.0;
-        [ForceUnroll] for (uint s = 0; s < 4; ++s)
-            if ((by[k] >> s & 1u) != 0u) mine[s] = min(each, 0.25), room[s] = 0.25 - mine[s], given += mine[s];
-        left[k] = a - given;
-    }
-    const float open = room[0] + room[1] + room[2] + room[3];
-    Mix rest = {};
-    if (open > 1e-5)
-        for (uint k = 0; k < count; ++k)
-            if (left[k] > 1e-6) rest.add(partsOfWords(light[by[k] != 0u ? firstbitlow(by[k]) : lent[k]]), left[k] / open);
-    uint4 words[4];
-    for (uint s = 0; s < 4; ++s) {
-        words[s] = light[s];
-        if (!(room[s] > 1e-5)) continue;
-        Mix part = rest;
-        const float of = room[s] / 0.25;
-        part.mean.ow *= of, part.mean.s *= of, part.shown *= of, part.one *= of, part.weights *= of;
-        if (mine[s] > 0.0) part.add(partsOfWords(light[s]), mine[s] / 0.25);
-        words[s] = part.words();
-    }
-
-    float4 ow;
-    float3 l;
-    bool differ;
-    combineSamples(words[0], words[1], words[2], words[3], ow, l, differ);
-    uint its = 0u;
-    if (differ) {
-        const uint base = edge != 0u ? 16u * (edge - 1u) : bumpTakeGuarded(g.report, 16u);
-        if (!bumpRefused(base)) {
-            [ForceUnroll] for (uint s = 0; s < 4; ++s) [ForceUnroll] for (uint k = 0; k < 4; ++k) g.store[base + 4u * s + k] = words[s][k];
-            its = base / 16u + 1u;
-        }
-    }
+    // One with a C of its own, light in the air that counts for more than it covers, has no room for the gap: it stays as its samples have it.
+    if (as_it_is || sent) return;
+    // One without a record gets one, for the samples no longer are the pixel.
+    const uint base = edge != 0u ? 16u * (edge - 1u) : bumpTakeGuarded(g.report, 16u);
+    if (bumpRefused(base)) return;  // the frame is drawn again
     // As resolve_pixel.slang's storeEnd has it.
-    const float sent = 0.25 * (unpackHalf2(words[0].w).y + unpackHalf2(words[1].w).y + unpackHalf2(words[2].w).y + unpackHalf2(words[3].w).y);
-    g.ow.Store(p, ow), g.s.Store(p, float4(l, sent > 0.0 ? -sent : ow.w)), g.edge.Store(p, its);
+    const float4 ow = roundHalf4(mean.ow), s = float4(roundHalf3(mean.s.rgb), ow.w);
+    const uint4 gap = gapWords(shown - placePicture(partsOfPixel(ow, s), 1.0), true);
+    [ForceUnroll] for (uint j = 0; j < 4; ++j) {
+        uint4 words = ownWords(p, edge, j);
+        words.w = (words.w & 0xffffu) | gap[j];
+        *(uint4*)(g.store + base + 4u * j) = words;
+    }
+    g.ow.Store(p, ow), g.s.Store(p, s), g.edge.Store(p, base / 16u + 1u);
 }
 
 [shader("compute")]
@@ -125,5 +82,5 @@ void csStore(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         g.counts->asked = {named->triangles, g.pixels->count, g.parts->shares}, g.counts->cut = named->cut;
     if (n >= min(g.pixels->count, g.frame->pixels)) return;
     const uint at = ((EdgePixel*)(named + 1))[n].at, part = partsOf(g.parts)[n];
-    if (part != 0u) clean(int2(at & 0xffffu, at >> 16u), part & 0xfffffffu, min(part >> 28u, kPieces));
+    if (part != 0u) clean(int2(at & 0xffffu, at >> 16u), part & 0xfffffffu, part >> 28u);
 }

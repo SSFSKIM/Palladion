@@ -330,9 +330,12 @@ private:
             // Rule 10.
             if (d.kind == SlotKind::Texture && (d.texture.usage & kTexTransient)) {
                 if (!frame || d.kept || d.carried) return void(fail(10, slot(s) + " is transient and not a frame-local slot of one graph"));
-                const PassKind k = us.size() == 1 ? g_.passes[passOf[s][0]].kind : PassKind::Compute;
-                if (us.size() != 1 || (k != PassKind::Render && k != PassKind::Native) || first != Access::Write)
-                    return void(fail(10, slot(s) + " is transient and not one Write of one render or native pass"));
+                bool whole = !us.empty();
+                for (size_t k = 0; whole && k < us.size(); ++k) {
+                    const PassKind kind = g_.passes[passOf[s][k]].kind;
+                    whole = g_.uses[us[k]].access == Access::Write && (kind == PassKind::Render || kind == PassKind::Native);
+                }
+                if (!whole) return void(fail(10, slot(s) + " is transient and has a use that is no Write of a render or native pass"));
             }
         }
     }

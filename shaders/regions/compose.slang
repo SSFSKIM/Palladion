@@ -1,20 +1,21 @@
 // Adds one shutter step in each pass.
+import palladion.gpu.push;
 #include "compose_common.slang"
 
 struct CompositePush {
-    Run* runs;
+    [MayBeNull] Run* runs;  // not read with FIRST, nor written with LAST
     float* tables;
     uint* tiles;
-    uint4* samples;
-    uint4* overlay;
-    uint4* overlayTiles;  // overlay_record.slang
-    uint* ids;
+    [MayBeNull] uint4* samples;  // HAS_VIEW
+    [MayBeNull] uint4* overlay;  // HAS_OVERLAY
+    [MayBeNull] uint4* overlayTiles;  // of a tiled one (overlay_record.slang)
+    [MayBeNull] uint* ids;  // IDS
     uint extent;   // this, lo and hi: x in the low half, y in the high one
     uint records;  // in every view's store: a larger edge names none
     uint flags;    // eight bits of flags, eight of view transform, sixteen of shutter steps
     uint lo;
     uint hi;
-    uint rest;     // where the runs' other places begin (compose_common.slang)
+    uint rest;     // where the runs' other places lie (compose_common.slang)
     DescriptorHandle<Texture2D<float4>> ow;
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<uint>> edge;
@@ -64,7 +65,7 @@ void compose<let single : bool>(uint3 tid, uint3 gid) {
     uint4 raw = uint4(0u);
     if ((g.flags & HAS_OVERLAY) != 0u) raw = overlayRecord(g.overlay, g.overlayTiles, xy, extent.x);
     const View view = {g.samples, g.records, g.flags & HAS_VIEW, g.ow, g.s, g.edge};
-    const Places step = contribution(view, xy);
+    const Places step = contribution(view, xy, liesEven(unpackOverlay(raw)));
     Open run;
     if (first || held) run = opened(step, raw);
     else {

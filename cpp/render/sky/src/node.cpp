@@ -179,6 +179,9 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   Fragment f;
   f.cpu = true;
   f.slots = {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"tiles"}, {"own"}, {"work"}, {"edge"}, {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}};
+  // Every node's first pass that uses it writes it whole, and none has a pool in it: a frame's nodes work one after another in
+  // one room (at 4K 680 MB each).
+  f.slots[U(Of::Work)].lifetime_local = true;
   if (form == Form::Frame) f.slots.push_back({"from", gpu::SlotKind::Bytes, gpu::Memory::Stream});
   for (const Step& s : steps(form)) {
     PassTemplate p;
@@ -280,7 +283,8 @@ Sizes sizes(const SizeContext& c) {
     if (c.width != (view.width + 2 * margin + by - 1) / by || c.height != (view.height + 2 * margin + by - 1) / by) throw std::invalid_argument("sky: the node's data is of another size");
     if (form != Form::Key && (!view.source->around || (form == Form::Frame && view.source->around->keys.size() < n.inputs[Keys].size())))
       throw std::invalid_argument("sky: the frame's light from all round is not the node's");
-    s.slots = {frame_bytes(n, view), kTilesHead + 3 * 4 * tiles, kOwnHead + 8 * own, 4 * 16 * (pixels + rest) + 4096,
+    const A part = pixels / 8 + 1, room = (pixels + rest + part - 1) / part * part;  // by eighths: alike in all of a frame's nodes, so that they share it
+    s.slots = {frame_bytes(n, view), kTilesHead + 3 * 4 * tiles, kOwnHead + 8 * own, 4 * 16 * room + 4096,
                4 * A((c.width + 3) / 4) * ((c.height + 3) / 4), kOwnHead, sizeof(From)};
     s.slots.resize(c.fragment.slots.size());
   } catch (const std::exception& e) {
@@ -475,7 +479,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
     after = view3d::chunk_draws(view);
     const auto moves = [&](U i, const scene::Draw3& w) { return w.domain == schema::RadiometricDomain::SceneReferred && !d.around->still[i]; };
     bool copies = false;  // the last word is all of theirs
-    d.scene3->each_draw([&](U i, const scene::Draw3& w) { copies = copies || (w.copied && !w.flat && moves(i, w)); });
+    d.scene3->each_draw([&](U i, const scene::Draw3& w) { copies = copies || (w.copied && !w.apart() && moves(i, w)); });
     if (copies) after.back() |= 1u << 31;
     for (std::size_t k = 1; k + 1 < after.size(); ++k)
       if (moves(after[k], d.scene3->draw(after[k]))) after[k] |= 1u << 31;
@@ -489,7 +493,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
   if (n.params[kThrough].hash != ir::Hash{}) {
     f.through = U(even(after.size()));
     after.resize(f.through);
-    taken_by(*d.scene3).put(&view, to, sizeof f + after.size() * 4);
+    taken_by(*d.scene3).put(&view, step, to, sizeof f + after.size() * 4);
   }
   std::memcpy(to, &f, sizeof f);
   std::memcpy(to + sizeof f, after.data(), after.size() * 4);
@@ -518,7 +522,7 @@ U divide_of(const ResolvedPreset& p) {
 
 Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U steps, const std::function<std::size_t(const ir::Hash&)>& bytes) {
   const scene::Around& a = *d->around;
-  const auto of = [&](std::span<const std::uint8_t> only) { return rays::Casters::of(d, steps, kMoments, {.blockers = true, .only = only, .bytes = bytes}); };
+  const auto of = [&](std::span<const std::uint8_t> only) { return rays::Casters::of(d, steps, kMoments, {.only = only, .bytes = bytes}); };
   Casting out;
   out.all = of({});
   if (!out.all) return out;
@@ -530,7 +534,7 @@ Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U s
   out.still = out.moves ? of(a.still) : out.all;
   if (out.moves) out.moving = of(moving);
   if (out.still)
-    for (const scene::KeyView& k : a.keys) out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.blockers = true, .bytes = bytes}));
+    for (const scene::KeyView& k : a.keys) out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.bytes = bytes}));
   return out;
 }
 

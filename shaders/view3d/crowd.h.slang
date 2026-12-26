@@ -6,12 +6,14 @@
 // evenly from its opening to its close. A slice of the shutter lies between two of them.
 #pragma once
 #include "surface_image.slang"
+#include "palladion/light_colour.slang"
 static const uint kCrowdPoses = 5;     // the most: four slices
 static const uint kCrowdBatches = 4;   // behind what is nearest and has weight
 static const uint kCrowdLevels = 16;   // depths of the coarse layer
 static const uint kCrowdBins = 256;    // of the copies' areas, in their order
-static const uint kCrowdLook = 13;     // words of a copy after its poses: what the picture's colours are times, how much of the picture shows; what comes
-                                       // to them wherever it shows, its draw and kCrowdShown; what its other picture is times, and its row; which piece
+static const uint kCrowdLook = 16;     // words of a copy after its poses: what the picture's colours are times as light, how much of the picture shows; what
+                                       // comes to them wherever it shows, its draw and kCrowdShown; what its other picture is times, and its row; which
+                                       // piece; and what the picture's colours are times as they are stated
 static const uint kCrowdGrids = 5;     // each twice as wide as the one before (crowdCell)
 static const uint kCrowdShown = 0x80000000u;  // it is shown light
 
@@ -39,8 +41,8 @@ struct CrowdDraw {
     uint whichStride, matrixStride;    // words from a step to the next
     uint rows, child, rowSteps;
     uint firstUnit, units, firstPose;
-    uint own[4];                       // copies.slang's
-    uint2 pad;
+    uint own[5];                       // copies.slang's
+    uint pad;
     float4 base, emission, params;     // the look's
 };
 struct CrowdWear {                     // what the copies of a draw show

@@ -30,6 +30,8 @@ Operations on filled shapes whose results are curves, and SVG import, for the 2D
 - `src/bin/pld-vector.rs`: the same on the command line: shape operations over SVG path data,
   `pld-vector svg FILE`, which lists a file as imported (`--lower`: what of it is refused or altered), and
   `pld-vector package OUT FILE`.
+- `inputs/`: links to what the crate reads from outside its directory, for the key of the store of built crates
+  (`cmake/rust_prebuilt.py`); a new path outside it needs a link here.
 - `vendor/linesweeper/`: the sweep over Bézier curves, with three faults fixed (`PATCHES.md`).
 - `vendor/usvg/`: reads the file; its `PATCHES.md` says what is kept that it would resolve away.
 - `tests/svg_set.rs`: a second, independent reading of a directory of real files (`PLD_SVG_SET=DIR cargo test

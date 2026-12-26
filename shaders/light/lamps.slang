@@ -91,17 +91,20 @@ static const uint kLampSun = 1u;          // with one
 static const uint kLampRectangle = 2u;
 static const uint kLampSky = 3u;
 static const uint kLampEven = 4u;    // the constant environment, and the fill: equal on all sides
-static const uint kLampSphere = 5u;  // no scene states one yet; it is the sun's function at another direction per point
+static const uint kLampSphere = 5u;
 
-static const uint kLampTwoSided = 1u;
+static const uint kLampTwoSided = 1u;  // of a Rectangle
+static const uint kLampCone = 2u;      // of a Sphere: it is held to a cone
 
 // One lamp, 64 bytes; lamps.h's LampRecord. A sky's height above the horizon is along +Z.
 struct Lamp {
     float3 at;     // Directional, Sun: unit, towards the lamp. Rectangle, Sphere: its middle
     uint kind;
-    float3 x;      // Rectangle: from the middle to the edge along its local X. Sky: the colour at the horizon
+    float3 x;      // Rectangle: from the middle to the edge along its local X. Sky: the colour at the horizon. Sphere: the way
+                   // that a cone goes, unit
     float size;    // Sun: the disc's radius as a chord of the unit sphere, 2 sin(angle / 4). Sphere: its radius
-    float3 y;      // Rectangle: the same along local Y. Sky: the colour below the horizon
+    float3 y;      // Rectangle: the same along local Y. Sky: the colour below the horizon. Sphere: twice what the cosine at a
+                   // cone's rim is less than 1, and how much of that the light falls off over
     uint flags;
     float3 light;  // Directional, Sun: illuminance. Rectangle: luminance. Sky: the colour overhead. Even: its radiance.
                    // Sphere: illuminance at one metre
@@ -188,15 +191,53 @@ LampLight directionLight(Scattering s, Lobe lobe, float3 l, float3 illuminance) 
     return o;
 }
 
+// The light of an ellipse of even brightness, middle `p` and any two half axes that make it, `a1` and `a2`, on what is at the
+// origin. As a vector it goes along `w`; along a unit n it is, as a share of the half sphere by the cosine,
+// size |away dot(n, w)| sqrt(scale) / (mu dot(w, w)). It is found at the root mu of
+//   beside^T (M + mu)^-1 beside + away^2 / mu = 1   (M the ellipse's shape, beside and away the origin before its plane),
+// by three steps, each through the circle that agrees with the ellipse at the last mu; exact for a circle.
+struct EllipseLight {
+    float3 w;
+    float size, away, mu, scale, radius2;
+};
+[ForceInline]
+EllipseLight ellipseLight(float3 p, float3 a1, float3 a2) {
+    EllipseLight o;
+    float3 area = cross(a1, a2);
+    o.size = sqrt(max(dot(area, area), 1e-30));
+    float3 facing = area / o.size;
+    o.away = dot(p, facing);
+    float away2 = o.away * o.away;
+    float3 beside = p - facing * o.away;
+    float trace = dot(a1, a1) + dot(a2, a2), square = o.size * o.size;
+    float3 q = beside * trace - a1 * dot(a1, beside) - a2 * dot(a2, beside);
+
+    float off2 = dot(beside, beside);
+    o.radius2 = 0.5 * trace, o.mu = 1.0, o.scale = 1.0;
+    o.w = 0.0;
+    [ForceUnroll] for (int i = 0; i < 4; ++i) {
+        float b = o.radius2 - away2 - off2;
+        float root = sqrt(b * b + 4.0 * o.radius2 * away2);
+        o.mu = max(b < 0.0 ? 0.5 * (root - b) : 2.0 * o.radius2 * away2 / max(b + root, 1e-30), 1e-20);
+        o.scale = 1.0 / (o.mu * o.mu + o.mu * trace + square);
+        o.w = (q + beside * o.mu) * o.scale;
+        if (i < 3) {
+            float value = dot(beside, o.w), k = value / max(dot(o.w, o.w), 1e-30);
+            off2 = value * k;
+            o.radius2 = max(k - o.mu, 0.0);
+        }
+    }
+    o.w += facing * (o.away / o.mu);
+    return o;
+}
+
 // GGX over a disc of directions round l: the mean of D V nl over the disc, so that a polished surface shows the disc and
 // a rough one the highlight of a point. `vh` is that of the half vector in the middle of the light that comes back.
 //
 // The half vectors toEye + l of a disc of directions l end on a flat disc. GGX is the cosine lobe with its slopes shrunk
 // by `a`, so stretching space by 1 / a along the surface makes of D the plain cosine lobe and of the disc an ellipse,
-// and what D holds between the half vectors is the light of that ellipse on a surface. It is found at the root mu of
-//   p' (M + mu)^-1 p + away^2 / mu = 1   (M the ellipse's shape, p and away the origin beside and before its plane),
-// by three steps, each through the circle that agrees with the ellipse at the last mu; exact for a circle. This keeps a
-// low sun's streak its true length: along the plane of view half vectors lie closer than across it.
+// and what D holds between the half vectors is the light of that ellipse on a surface (ellipseLight). This keeps a low
+// sun's streak its true length: along the plane of view half vectors lie closer than across it.
 // V and nl are taken where the light comes from in the middle. The disc's part below the horizon is cut away. For
 // the real sun all of it is within 3% of the highlight's middle; a disc far wider loses light at views lower than its
 // radius (0.2 wide, seen at 3 degrees: 13%), and never sends back more than it gets.
@@ -226,31 +267,9 @@ float ggxOverDisc(Scattering s, float3 l, float nl, float chord, out float vh) {
     p = (p - n * pn) * inverse + n * pn;
     float3 a1 = g * (-up * sine * inverse) + n * (level * sine);
     float3 a2 = cross(n, g) * (sine * inverse);
-    float3 area = cross(a1, a2);
-    float size = sqrt(max(dot(area, area), 1e-30));
-    float3 facing = area / size;
-    float away = dot(p, facing), away2 = away * away;
-    float3 beside = p - facing * away;
-    float trace = dot(a1, a1) + dot(a2, a2), square = size * size;
-    float3 q = beside * trace - a1 * dot(a1, beside) - a2 * dot(a2, beside);
-
-    float off2 = dot(beside, beside), radius2 = 0.5 * trace, mu = 1.0, scale = 1.0;
-    float3 w = 0.0;
-    [ForceUnroll] for (int i = 0; i < 4; ++i) {
-        float b = radius2 - away2 - off2;
-        float root = sqrt(b * b + 4.0 * radius2 * away2);
-        mu = max(b < 0.0 ? 0.5 * (root - b) : 2.0 * radius2 * away2 / max(b + root, 1e-30), 1e-20);
-        scale = 1.0 / (mu * mu + mu * trace + square);
-        w = (q + beside * mu) * scale;
-        if (i < 3) {
-            float value = dot(beside, w), k = value / max(dot(w, w), 1e-30);
-            off2 = value * k;
-            radius2 = max(k - mu, 0.0);
-        }
-    }
-    w += facing * (away / mu);
-    float wn = dot(n, w);
-    float share = size * abs(away * wn) * sqrt(scale) / (mu * max(dot(w, w), 1e-30));
+    const EllipseLight e = ellipseLight(p, a1, a2);
+    const float3 w = e.w;
+    const float wn = dot(n, w), share = e.size * abs(e.away * wn) * sqrt(e.scale) / (e.mu * max(dot(w, w), 1e-30));
 
     // Back from the stretched space: the half vector in the middle of that light, and the direction it mirrors.
     float3 h = normalize(((w - n * wn) * s.width + n * wn) * (wn < 0.0 ? -1.0 : 1.0));
@@ -258,7 +277,7 @@ float ggxOverDisc(Scattering s, float3 l, float nl, float chord, out float vh) {
     vh = saturate(dot(v, h));
     float from = 2.0 * vh * nh - s.nv;
     // That direction near the horizon stands for a spread of them, of which only those above count.
-    float spread = c * sqrt(mu / (mu + radius2));
+    float spread = c * sqrt(e.mu / (e.mu + e.radius2));
     if (from < spread) {
         float above = max(from + spread, 0.0);
         from = above * above / (4.0 * spread);
@@ -268,7 +287,7 @@ float ggxOverDisc(Scattering s, float3 l, float nl, float chord, out float vh) {
     return min(back, 1.0) / (kLampPi * chord * chord);
 }
 
-// Light from a disc of directions round l: a sun, a sphere lamp. `chord` is the disc's radius, `illuminance` what a
+// Light from a disc of directions round l: a sun. `chord` is the disc's radius, `illuminance` what a
 // surface facing it gets. It sets through the horizon over the disc's width.
 [ForceInline]
 LampLight discLight(Scattering s, Lobe lobe, float3 l, float chord, float3 illuminance) {
@@ -297,7 +316,7 @@ interface ILobeTable {
 };
 struct LobeTableAt : ILobeTable {
     uint4* cells;
-    uint4 cell(uint index) { return cells[index]; }
+    [ForceInline] uint4 cell(uint index) { return cells[index]; }  // or Slang breaks off on a Metal module that inlines the rest
 };
 static const uint kLobeCells = 32u;
 static const float kLobeRange = 2.5;
@@ -380,6 +399,9 @@ float3 parallelogramFlux(float3 c, float3 x, float3 y) {
 // The same for one that the horizon of `n` cuts; h holds the heights of c, x and y above it. What lies below is cut away
 // exactly: an edge keeps its plane and loses angle, and one more edge runs along the horizon from where the outline goes
 // down to where it comes up.
+#ifdef PER_PIXEL  // a view's tile fragments, where a call is a cost (view3d/tile_draw.slang)
+PER_PIXEL
+#endif
 float3 parallelogramFluxCut(float3 c, float3 x, float3 y, float3 h, float3 n) {
     float3 xy = cross(x, y), cx = cross(c, x), cy = cross(c, y);
     const float3 e[4] = { xy + cx, xy + cy, xy - cx, xy - cy };
@@ -445,6 +467,102 @@ LampLight rectangleLight(Scattering s, Lobe lobe, float3 middle, float3 x, float
     return o;
 }
 
+// ---- a ball ----------------------------------------------------------------------------------------------------------
+
+// What a pixel covers of a surface: its two sides on the surface's plane. Nothing: a point.
+struct PixelOn {
+    float3 across, down;
+};
+[ForceInline]
+PixelOn pointOn() {
+    PixelOn o;
+    o.across = o.down = float3(0.0);
+    return o;
+}
+
+// How much of a ball's light falls on a surface, by what a surface that faces it gets, where nothing cuts it: `nl`, the cosine
+// of the way to its middle, as long as all of it is above the surface's horizon, and less where that cuts it. `s2`: the
+// square of the sine of the angle that its radius is seen under. Exact.
+[ForceInline]
+float ballCosine(float nl, float s2) {
+    const float s = sqrt(s2), u = nl / s;
+    if (u >= 1.0) return nl;
+    if (u <= -1.0) return 0.0;
+    const float c = sqrt(1.0 - s2), q = s * sqrt(1.0 - u * u) / c, q2 = q * q;
+    // The angle whose tangent is q, less q: from its own terms where these are nearly one.
+    const float less = q > 0.4 ? atan(q) - q : q * q2 * (-1.0 / 3.0 + q2 * (0.2 + q2 * (-1.0 / 7.0 + q2 * (1.0 / 9.0 - q2 * (1.0 / 11.0)))));
+    return max(nl * acos(clamp(-u * c * rsqrt(max(1.0 - nl * nl, 1e-12)), -1.0, 1.0)) + q + less / s2, 0.0) * (1.0 / kLampPi);
+}
+
+// What of its light a cone lets go along `way`, unit, from its middle: 1 inside, 0 outside, a smooth step over the cosine
+// between, and the mean of that over the pixel, or a sharp rim would be a line of steps. `x` is the lamp's axis, `y` its rim.
+[ForceInline]
+float smoothStepSum(float t) { return t <= 0.0 ? 0.0 : t >= 1.0 ? t - 0.5 : t * t * t * (1.0 - 0.5 * t); }
+[ForceInline]
+float coneLets(Lamp lamp, float3 way, float one, PixelOn pixel) {
+    // Twice what the cosine is less than 1, from the difference, which keeps a narrow cone's digits.
+    const float3 off = way - lamp.x;
+    const float cosine = dot(way, lamp.x), in = lamp.y.x - dot(off, off);
+    const float2 turns = 2.0 * one * float2(dot(pixel.across, lamp.x) - cosine * dot(pixel.across, way), dot(pixel.down, lamp.x) - cosine * dot(pixel.down, way));
+    const float half = 0.5 * length(turns), gap = max(lamp.y.y, 1e-9);
+    if (half < 0.02 * gap || half <= 0.0) {
+        const float t = saturate(in / gap);
+        return lamp.y.y > 0.0 ? t * t * (3.0 - 2.0 * t) : (in >= 0.0 ? 1.0 : 0.0);
+    }
+    const float low = (in - half) / gap, high = (in + half) / gap;
+    if (low >= 1.0) return 1.0;
+    if (high <= 0.0) return 0.0;
+    return saturate((smoothStepSum(high) - smoothStepSum(low)) * gap / (2.0 * half));
+}
+
+// The mirrored part of a wide ball is the lobe over it, as a rectangle's is: that holds within 0.03 of the light at any width.
+// That of a narrow one is a disc's, which is exact there and keeps the outline that a polished surface shows. By the square of
+// the sine of its half angle, 15 to 25 degrees: from there on, and at which the first alone counts.
+static const float kWideFrom = 0.067, kWideAt = 0.18;
+
+// An evenly bright ball. `intensity`: what a surface at one metre that faces it gets.
+[ForceInline]
+LampLight ballLight(Scattering s, Lobe lobe, Lamp lamp, PixelOn pixel) {
+    const float3 to = lamp.at - s.position;
+    const float real2 = max(dot(to, to), 1e-30), r2 = lamp.size * lamp.size;
+    // A point inside it gets what the ball's own surface has there.
+    const float one = rsqrt(real2), one2 = 1.0 / max(real2, r2 * 1.0001), s2 = clamp(r2 * one2, 1e-8, 0.9999);
+    const float3 l = to * one;
+    const float nl = dot(s.normal, l), sine = sqrt(s2), cosine = sqrt(1.0 - s2);
+    if (nl <= -sine) return noLight();
+    float lets = 1.0;
+    if ((lamp.flags & kLampCone) != 0u) {
+        lets = coneLets(lamp, -l, one, pixel);
+        if (lets <= 0.0) return noLight();
+    }
+    LampLight o;
+    o.light = lamp.light * (one2 * lets);
+    o.cosine = 1.0;
+    o.diffuse = matteOfLamp(lobe.matte) * ballCosine(nl, s2);
+    o.mirrored = 0.0;
+    // And that of one that the surface's horizon cuts, or nearly: a disc knows no horizon.
+    const float wide = max(smoothstep(kWideFrom, kWideAt, s2), 1.0 - smoothstep(1.0, 1.5, nl / sine));
+    if (wide < 1.0) {
+        const float chord2 = 2.0 * s2 / (1.0 + cosine);
+        float vh;
+        const float disc = ggxOverDisc(s, l, nl, sqrt(chord2), vh);  // of the disc's own area, which is less than its sine's square says
+        const float g = 1.0 - vh, g2 = g * g;
+        o.mirrored = (s.f0 + (1.0 - s.f0) * (g2 * g2 * g)) * lobe.bounces * (disc * (chord2 / s2) * (1.0 - wide));
+    }
+    if (wide > 0.0) {
+        const float3 a = normalize(abs(l.x) < 0.7 ? float3(0.0, l.z, -l.y) : float3(-l.z, 0.0, l.x)), b = cross(l, a);
+        const float3 p = float3(dot(lobe.row0, l), dot(lobe.row1, l), dot(lobe.row2, l)) * cosine;
+        const float3 pa = float3(dot(lobe.row0, a), dot(lobe.row1, a), dot(lobe.row2, a)) * sine;
+        const float3 pb = float3(dot(lobe.row0, b), dot(lobe.row1, b), dot(lobe.row2, b)) * sine;
+        const EllipseLight e = ellipseLight(p, pa, pb);
+        const float length1 = rsqrt(max(dot(e.w, e.w), 1e-30));
+        // As a vector it is that of a ball so large and so high over the lobe's floor, which cuts it alike.
+        const float flux = clamp(e.size * abs(e.away) * sqrt(e.scale) * length1 / e.mu, 1e-8, 0.9999);
+        o.mirrored += lobe.reflected * lobe.bounces * (flux * ballCosine(e.w.z * length1, flux) * wide / (kLampPi * s2));
+    }
+    return o;
+}
+
 // ---- light from all round ------------------------------------------------------------------------------------------
 
 // Equal from every side: today's constant environment, and a fill. A white surface in it is white: metal exactly,
@@ -500,7 +618,7 @@ LampLight skyLight(Scattering s, Lobe lobe, float3 overhead, float3 horizon, flo
 // A set of kinds, for a kernel built for the lamps a frame has: 1 << kLampSun | 1 << kLampRectangle.
 static const uint kLampAll = 0x3Fu;
 // Whether a set of kinds needs the lobe's shape. Where it does not, lobeOf without a table will do.
-bool lampsNeedShape(uint kinds) { return (kinds & (1u << kLampRectangle | 1u << kLampSky)) != 0u; }
+bool lampsNeedShape(uint kinds) { return (kinds & (1u << kLampRectangle | 1u << kLampSky | 1u << kLampSphere)) != 0u; }
 
 [ForceInline]
 bool isLamp<let KINDS : uint>(Lamp lamp, uint kind) {
@@ -509,20 +627,17 @@ bool isLamp<let KINDS : uint>(Lamp lamp, uint kind) {
 }
 
 // The light of one lamp. KINDS names the kinds that can come; the others cost nothing. With one kind alone nothing is
-// asked of lamp.kind.
+// asked of lamp.kind. `pixel`: read for a ball's cone alone.
 [ForceInline]
-LampLight lampLight<let KINDS : uint>(Scattering s, Lobe lobe, Lamp lamp) {
+LampLight lampLight<let KINDS : uint>(Scattering s, Lobe lobe, Lamp lamp, PixelOn pixel) {
     if (isLamp<KINDS>(lamp, kLampDirectional)) return directionLight(s, lobe, lamp.at, lamp.light);
     if (isLamp<KINDS>(lamp, kLampSun)) return discLight(s, lobe, lamp.at, lamp.size, lamp.light);
     if (isLamp<KINDS>(lamp, kLampRectangle))
         return rectangleLight(s, lobe, lamp.at, lamp.x, lamp.y, (lamp.flags & kLampTwoSided) != 0u, lamp.light);
     if (isLamp<KINDS>(lamp, kLampSky)) return skyLight(s, lobe, lamp.light, lamp.x, lamp.y);
     if (isLamp<KINDS>(lamp, kLampEven)) return evenLight(s, lobe, lamp.light);
-    if (isLamp<KINDS>(lamp, kLampSphere)) {
-        float3 to = lamp.at - s.position;
-        float d2 = max(dot(to, to), max(lamp.size * lamp.size * 1.0001, 1e-12)), one = rsqrt(d2);
-        float sine2 = lamp.size * lamp.size * one * one;
-        return discLight(s, lobe, to * one, sqrt(2.0 * sine2 / (1.0 + sqrt(1.0 - sine2))), lamp.light * (one * one));
-    }
+    if (isLamp<KINDS>(lamp, kLampSphere)) return ballLight(s, lobe, lamp, pixel);
     return noLight();
 }
+[ForceInline]
+LampLight lampLight<let KINDS : uint>(Scattering s, Lobe lobe, Lamp lamp) { return lampLight<KINDS>(s, lobe, lamp, pointOn()); }

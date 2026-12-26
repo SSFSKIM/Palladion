@@ -133,10 +133,11 @@ FilmSource::Opened FilmSource::open(const Shot& s, const std::vector<std::int64_
     throw std::runtime_error("its package is not the one that its " + std::to_string(s.duration) + " frames were planned from");
   // What its two sources keep is one, where the caller keeps nothing.
   const OverlayStores kept = with_.kept.outlines || asked.empty() ? with_.kept : OverlayStores::make();
+  const auto in_steps = with_.in_steps ? std::make_shared<InSteps>(with_.in_steps, s.name) : nullptr;
   const auto source = [&](const std::vector<std::int64_t>& frames, Positions positions, std::span<const ir::Hash> keys) {
     return frames.empty() ? nullptr
                           : std::make_shared<PackageSource>(workers, frames, with_.registry, with_.preset, with_.store, with_.roots,
-                                                            ViewBounds::Whole, positions, keys, kept, plans_, with_.flat, with_.whose);
+                                                            ViewBounds::Whole, positions, keys, kept, plans_, with_.flat, with_.whose, in_steps);
   };
   return {source(s.frames, Positions::Runs, s.keys), source(asked, Positions::Frames, {})};
 }
@@ -202,6 +203,7 @@ std::shared_ptr<loop::Described> FilmSource::mixed(const Passage& p, const std::
     pictures[side] = graph::Input::of(b.graft(*frame->graph, std::uint32_t(out->contexts.size())));
     flat[out->contexts.size()] = frame->preset != nullptr;
     out->contexts.push_back(frame->contexts.at(0));
+    out->neighbours.push_back(frame->neighbours.empty() ? decltype(frame->neighbours)::value_type{} : frame->neighbours[0]);
     // By the nodes' hashes, which a graft keeps; a node that both have is one, made from either's.
     out->others.insert(frame->others.begin(), frame->others.end());
     // Two pictures are sized as a pair. Their views are drawn in turn, and the pool of see-through layers is one memory for

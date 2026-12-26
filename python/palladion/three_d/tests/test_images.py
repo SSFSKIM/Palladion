@@ -138,6 +138,24 @@ def test_the_mean_light_of_an_image():
     assert np.allclose(mean_light(p, True), (.5, 0, .1))
 
 
+def test_a_surface_that_wears_a_video_counts_as_grey_in_the_light_of_the_scene():
+    from palladion.core import Footage, PaintUse
+    from palladion.core import ImagePaint as Node
+    from palladion.core.nodes import SurfaceMap
+
+    def mean(kinds):
+        ball = P.Sphere(color=P.WHITE)
+        for kind in kinds:
+            paint = Node(None, footage=(video := Footage(clip="gen/clip")))
+            ball.node.add(paint.add(video))
+            ball.node.maps += (SurfaceMap(kind, PaintUse(paint)),)
+        from palladion.core.lighting import _mean_color, _metal, _Start
+
+        return _mean_color(_Start(), ball.node, {}), _metal(_Start(), ball.node)
+
+    assert np.allclose(mean(["color", "metal_rough"])[0], .18 * mean([])[0]) and mean(["metal_rough"])[1] == mean([])[1]
+
+
 def test_a_scene_with_images_builds():
     class Shown(P.Scene):
         def construct(self):

@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -261,6 +262,65 @@ TEST(CurveReuse, WhatReachesTheCurveAsTheSameNumberIsReused) {
   expect_reuse(b, 22, 30, false, "in it");
 }
 
+/// The formula of `e` written again: nodes of its own, as a script makes them each time it writes one.
+E again(Package& s, E e) {
+  std::vector<std::uint32_t> at;
+  const std::uint32_t outputs[1] = {e.id};
+  Graph& g = s.b.graph;
+  const Graph part = part_of(g, outputs, at, [](ExprNode&) {});
+  const std::uint32_t from = std::uint32_t(g.nodes.size());
+  for (ExprNode n : part.nodes) {
+    for (std::uint32_t* o : {&n.a, &n.b, &n.c})
+      if (*o != kNone) *o += from;
+    for (std::uint32_t& o : n.args) o += from;
+    g.nodes.push_back(std::move(n));
+  }
+  return {&s.b, at[0] + from};
+}
+
+TEST(CurveReuse, TheStrokesOfOneFormulaSampleItOnce) {
+  Package s;
+  Spans span{s, {}};
+  const auto r = tracker(s), small = s.group();
+  s.base(r, P::Value, constant({0.25, 0}));
+  s.base(small, P::Scale, constant({0.125, 0.125, 1}));
+  s.tween(r, P::Value, span(5, 20), from_current(), constant({1, 0}));
+  span.finish(30);
+  const E t = s.b.param(0), v = read(s, r, C::Property, 0, P::Value);
+  const E y = s.b.loop(3, {0 * t}, [&](E k, std::span<const E> sum) { return std::vector<E>{sum[0] + sin((k + 1) * 3 * t)}; })[0] * v;
+  std::vector<std::uint32_t> strokes;
+  for (int k = 0; k < 4; ++k) strokes.push_back(s.curve(0, again(s, t), again(s, y), -1, 1));
+  const auto far = s.curve(small, again(s, t), again(s, y), -1, 1);  // at a size of its own
+  const auto other = s.curve(0, again(s, t), again(s, y * 2), -1, 1), shorter = s.curve(0, again(s, t), again(s, y), -1, 0.5);
+  const auto still = s.curve(0, again(s, t), again(s, sin(4 * t)), -1, 1), beside = s.curve(0, again(s, t), again(s, sin(4 * t)), -1, 1);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  const SceneEvaluator::Impl& impl = impl_of(*e);
+  EXPECT_EQ(impl.nodes[strokes[0]].curve, impl.nodes[strokes[3]].curve);
+  EXPECT_EQ(impl.nodes[strokes[0]].last, impl.nodes[far].last);
+  EXPECT_NE(impl.nodes[strokes[0]].last, impl.nodes[other].last);
+  EXPECT_NE(impl.nodes[strokes[0]].last, impl.nodes[shorter].last);
+  EXPECT_EQ(impl.nodes[still].samplings, impl.nodes[beside].samplings);
+  for (std::int64_t f = 0; f < 30; ++f) {
+    const std::uint64_t before = curve_samplings();
+    const EvaluatedScene scene = e->evaluate(e->grid().frame_start(f));
+    const auto path = [&](std::uint32_t node) { return scene.nodes[node].geometry.path; };
+    if (f > 0) EXPECT_EQ(curve_samplings() - before, f > 5 && f <= 25 ? 4u : 0u) << f;
+    for (const std::uint32_t k : strokes) EXPECT_EQ(path(k), path(strokes[0])) << f;
+    EXPECT_NE(path(far), path(strokes[0]));
+    EXPECT_LT(path(far)->verbs.size(), path(strokes[0])->verbs.size());
+    EXPECT_EQ(path(still), path(beside));
+    // As each has it alone.
+    const ReuseOff off;
+    const EvaluatedScene fresh = evaluator(*built)->evaluate(e->grid().frame_start(f));
+    for (const std::uint32_t k : {strokes[1], far, other, shorter, still}) {
+      EXPECT_EQ(fresh.nodes[k].geometry.path->points, path(k)->points) << f;
+      EXPECT_EQ(fresh.nodes[k].geometry.path->verbs, path(k)->verbs) << f;
+    }
+  }
+}
+
 /// How many of the frames [from, to) draw the curve cut as the run of frames about it is.
 int in_runs(const Built& built, std::uint32_t node, std::int64_t from, std::int64_t to) {
   const auto e = evaluator(built);
@@ -272,17 +332,37 @@ int in_runs(const Built& built, std::uint32_t node, std::int64_t from, std::int6
     const EvaluatedScene scene = e->evaluate(t);
     std::vector<double> values(p.curve_split->instant.output_count());
     p.curve_split->instant.evaluate(Point{FrameGrid::seconds(t), {}, scene.reads}, std::span<double>(values));
-    const auto held = impl.timed_cuts(p, t, values, p.last->exponent);
+    const auto held = impl.timed_cuts(p, t, values, p.last->latest().exponent);
     if (!held) continue;
     ++out;
-    // Every vertex is where its cuts say, and the curve's own point there.
+    // Every vertex is where its cuts say, and the curve's own point there (a sine may differ by an ulp of its own, expr_line.h).
     const EvaluatedPath& path = *scene.nodes[node].geometry.path;
     EXPECT_EQ(path.verbs.size(), held->cuts->t.size()) << f;
     const auto [x, y] = curve_at(p, values, held->cuts->t.back());
-    EXPECT_EQ(path.points[path.points.size() - 2], x) << f;
-    EXPECT_EQ(path.points.back(), y) << f;
+    EXPECT_DOUBLE_EQ(path.points[path.points.size() - 2], x) << f;
+    EXPECT_DOUBLE_EQ(path.points.back(), y) << f;
   }
   return out;
+}
+
+TEST(CurveReuse, TheStrokesOfAFormulaOfTheTimeAloneSampleItOnce) {
+  Package s;
+  Spans span{s, {}};
+  span.finish(30);
+  const E t = s.b.param(0), y = sin(3 * t + 2 * s.b.time());
+  const auto line = s.curve(0, again(s, t), again(s, y), -1, 1), glow = s.curve(0, again(s, t), again(s, y), -1, 1);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  EXPECT_EQ(impl_of(*e).timed_curves.size(), 1u);
+  for (std::int64_t f = 0; f < 30; ++f) {
+    const std::uint64_t before = curve_samplings();
+    const EvaluatedScene scene = e->evaluate(e->grid().frame_start(f));
+    EXPECT_EQ(curve_samplings() - before, 1u) << f;
+    EXPECT_EQ(scene.nodes[line].geometry.path, scene.nodes[glow].geometry.path) << f;
+  }
+  EXPECT_GT(in_runs(*built, glow, 0, 30), 24);
 }
 
 TEST(CurveReuse, ACurveThatMovesIsCutOnceForEightFrames) {
@@ -309,6 +389,58 @@ TEST(CurveReuse, ACurveThatMovesIsCutOnceForEightFrames) {
   EXPECT_EQ(in_runs(*built, by_tracker, 32, 48), 0);
   EXPECT_EQ(in_runs(*built, pole, 0, 48), 0);
   for (const auto n : {by_time, by_tracker, by_place, pole}) reuse_by_frame(*built, n, 48);
+}
+
+TEST(CurveReuse, ACurveInALayerIsCutForRunsOfTheLayersTime) {
+  // At 64 frames a second, in the scene and in a layer that is late by sixteen: of the time, of a tracker outside, of one
+  // in the layer. And one that reads a tracker in a layer further in, whose clips run in a time of its own.
+  Package s(64);
+  Spans span{s, {}};
+  const auto late = [&](std::uint32_t parent, const E& seconds) {
+    const auto g = s.group(parent);
+    s.pkg->composition->nodes[g]->own_time = std::make_unique<S::ExprRefT>();
+    s.pkg->composition->nodes[g]->own_time->outputs = {seconds.id};
+    return g;
+  };
+  const auto layer = late(0, s.b.time() - 0.25), inner = late(layer, s.b.time() * 2.0);
+  const auto outside = tracker(s), inside = tracker(s, layer), further = tracker(s, inner);
+  for (const auto r : {outside, inside, further}) {
+    s.base(r, P::Value, constant({0.25, 0}));
+    s.tween(r, P::Value, span(5, 27), from_current(), constant({1, 0}));
+  }
+  span.finish(64);
+  const E t = s.b.param(0);
+  const auto curve = [&](std::uint32_t parent, const E& by) { return s.curve(parent, t, sin(3 * t + 2 * by), -3, 3); };
+  const auto value = [&](std::uint32_t r) { return read(s, r, C::Property, 0, P::Value); };
+  const std::array here{curve(0, s.b.time()), curve(0, value(outside))}, there{curve(layer, s.b.time()), curve(layer, value(outside))};
+  const auto of_its_own = curve(layer, value(inside)), of_the_inner = curve(layer, value(further));
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  for (std::int64_t f = 16; f < 64; ++f) {
+    const auto now = e->evaluate(e->grid().frame_start(f)), then = e->evaluate(e->grid().frame_start(f - 16));
+    const auto same = [&](std::uint32_t a, std::uint32_t b) {
+      EXPECT_EQ(now.nodes[a].geometry.path->verbs, then.nodes[b].geometry.path->verbs) << f;
+      EXPECT_EQ(now.nodes[a].geometry.path->points, then.nodes[b].geometry.path->points) << f;
+    };
+    for (std::size_t k = 0; k < here.size(); ++k) same(there[k], here[k]);
+    same(of_its_own, here[1]);
+  }
+  // In how many runs the first 32 frames of a curve's own time are cut.
+  const auto runs = [&](std::uint32_t n) {
+    const SceneEvaluator::Impl& impl = impl_of(*e);
+    const NodePrep& p = impl.nodes[n];
+    std::set<std::array<std::int64_t, 2>> out;
+    for (std::int64_t f = 0; f < 32; ++f) {
+      const EvaluatedScene scene = impl.evaluate(e->grid().frame_start(f), {}, impl.domain_of[n]);
+      std::vector<double> values(p.curve_split->instant.output_count());
+      p.curve_split->instant.evaluate(Point{FrameGrid::seconds(scene.time), {}, scene.reads}, std::span<double>(values));
+      if (impl.timed_cuts(p, scene.time, values, p.last->latest().exponent)) out.insert(*impl.run_about(*p.timed_curve, f));
+    }
+    return out.size();
+  };
+  for (const std::uint32_t n : {there[0], there[1], of_its_own}) EXPECT_EQ(runs(n), 4u);
+  EXPECT_EQ(runs(of_the_inner), 0u);
 }
 
 TEST(CurveReuse, ARestHasOnePathWhereverItBeginsAndEnds) {

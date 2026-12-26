@@ -80,6 +80,14 @@ inline std::vector<std::uint8_t> path_verbs(const std::vector<S::PathVerb>& verb
   for (S::PathVerb x : verbs) v.push_back(std::uint8_t(x));
   return finish(fbb, S::CreatePathVerbsDirect(fbb, &v, &pieces));
 }
+/// The same, with a stroke's width at each point.
+inline std::vector<std::uint8_t> verbs_with_widths(const std::vector<S::PathVerb>& verbs, const std::vector<float>& widths) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  std::vector<std::uint8_t> v;
+  for (S::PathVerb x : verbs) v.push_back(std::uint8_t(x));
+  return finish(fbb, S::CreatePathVerbsDirect(fbb, &v, nullptr, &widths));
+}
 /// A LinearData resource: `entries` a column after another, as doubles or (`narrow`) as floats.
 inline std::vector<std::uint8_t> linear_data(std::uint32_t rows, const std::vector<double>& entries, bool narrow = false) {
   flatbuffers::FlatBufferBuilder fbb;
@@ -106,6 +114,11 @@ inline std::vector<std::uint8_t> image_data(std::uint32_t width, std::uint32_t h
 inline std::vector<std::uint8_t> number_data(std::uint32_t width, std::uint32_t height, std::uint8_t channels, const std::vector<std::uint16_t>& numbers) {
   flatbuffers::FlatBufferBuilder fbb;
   return finish(fbb, S::CreateImageDataDirect(fbb, width, height, nullptr, &numbers, channels));
+}
+/// An ImageData of 16-bit floats, three a pixel: a sky's picture.
+inline std::vector<std::uint8_t> half_data(std::uint32_t width, std::uint32_t height, const std::vector<std::uint16_t>& halves, std::uint8_t channels = 3) {
+  flatbuffers::FlatBufferBuilder fbb;
+  return finish(fbb, S::CreateImageDataDirect(fbb, width, height, nullptr, nullptr, channels, &halves));
 }
 /// How far each place of `size` is from the line x = `at`, over `width` cells: 0 and 65535 stand for -100 and 100.
 inline std::vector<std::uint8_t> line_data(std::uint32_t width, double size, double at) {
@@ -237,6 +250,31 @@ struct Package : Scene {
     k.Set(std::move(p));
     return add(std::move(k), parent, "ImagePaint");
   }
+  /// A Footage of a file of 120 frames at 30 a second, 64 by 36, and an ImagePaint that shows node `of`.
+  std::uint32_t footage(std::uint32_t parent = 0, std::function<void(S::FootageT&)> with = {}) {
+    S::FootageT f;
+    f.file = std::make_unique<S::ClipFileT>();
+    f.file->blob = std::uint32_t(pkg->blobs.size());
+    f.file->frames = 120, f.file->rate = std::make_unique<S::Rational>(30, 1), f.file->width = 64, f.file->height = 36;
+    f.file->primaries = 1, f.file->transfer = 1, f.file->matrix = 1;
+    std::array<std::uint8_t, 32> bytes;
+    bytes.fill(std::uint8_t(pkg->blobs.size() + 1));
+    auto blob = std::make_unique<S::BlobT>();
+    blob->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(bytes));
+    blob->role = "footage";
+    pkg->blobs.push_back(std::move(blob));
+    if (with) with(f);
+    S::NodeKindUnion k;
+    k.Set(std::move(f));
+    return add(std::move(k), parent, "Footage");
+  }
+  std::uint32_t video_paint(std::uint32_t of, std::uint32_t parent = 0) {
+    S::ImagePaintT p;
+    p.footage = of;
+    S::NodeKindUnion k;
+    k.Set(std::move(p));
+    return add(std::move(k), parent, "ImagePaint");
+  }
   /// A FieldPaint of `stops`, `size` wide and high, and a FieldSet of it (package.fbs).
   std::uint32_t field_paint(std::uint32_t stops, std::array<double, 2> size, std::uint32_t parent = 0) {
     S::FieldPaintT p;
@@ -331,6 +369,14 @@ struct Package : Scene {
     if (place) use->place = std::make_unique<S::Affine2d>(flatbuffers::span<const double, 6>(*place));
     S::Path2DT& p = *pkg->composition->nodes[node]->kind.AsPath2D();
     (fill ? p.fill_paint : p.stroke_paint) = std::move(use);
+  }
+  /// The scene's FrameFinish node, named by the composition. `over`: the nodes fixed to the frame.
+  std::uint32_t picture_finish(std::vector<std::uint32_t> over = {}, std::uint32_t parent = 0) {
+    S::FrameFinishT f;
+    f.over = std::move(over);
+    S::NodeKindUnion k;
+    k.Set(std::move(f));
+    return pkg->composition->finish = add(std::move(k), parent, "FrameFinish");
   }
   // -- shaders (package.fbs Shader)
   /// The type `type` of a source of one file.

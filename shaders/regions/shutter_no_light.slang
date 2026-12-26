@@ -29,7 +29,7 @@ float3 shownAbout<let glass : bool>(ViewRef r, float2 at) {
 
 // A way through a view. Its mean along that line is a fixed weight for each texel about it: along the line's longer side a
 // column of texels has exactly the weight that the cubic filter has when it goes along the line (integral()); across, the
-// column is read between two texels, where the line passes it. A way that shrinks goes over into the pixel itself, so nothing
+// column is read where the line passes it. A way that shrinks goes over into the pixel itself, so nothing
 // changes over between a short one and none.
 struct Way {
     bool steep;  // its columns are rows
@@ -57,7 +57,7 @@ struct Way {
         return int3(clamp(steep ? to.yx : to, int2(0), int2(g.p->size) - 1), 0);
     }
 };
-// What such a way shows, each column by the hardware's filter. `whole`: the finished picture, as lightAlong has it.
+// What such a way shows, each column by the same filter (Column). `whole`: the finished picture, as lightAlong has it.
 float3 shownAlong<let whole : bool>(ViewRef r, float2 from, float2 to) {
     const Way way = Way(from, to);
     const DescriptorHandle<SamplerState> between = ((Filter*)(g.overlays + kOverlays))->between;
@@ -66,9 +66,12 @@ float3 shownAlong<let whole : bool>(ViewRef r, float2 from, float2 to) {
     const float2 texel = 1.0 / float2(room), edge = float2(g.p->size - 1u);  // the textures may have more than the view, which nobody wrote
     Sum sum = Sum();
     for (int k = way.first; k <= way.last; ++k) {
-        const float place = way.across(k);
-        const float2 on = (clamp(way.steep ? float2(place, float(k)) : float2(float(k), place), float2(0.0), edge) + 0.5) * texel;
-        sum.add(way.weight(k), true, (whole ? r.sharpOw.SampleLevel(between, on, 0.0) : r.ow.SampleLevel(between, on, 0.0)).xyz);
+        const Column over = Column(way.across(k));
+        const float w = way.weight(k);
+        [loop] for (uint i = 0; i < over.reads; ++i) {
+            const float2 to = float2(float(k), over.places[i]), on = (clamp(way.steep ? to.yx : to, float2(0.0), edge) + 0.5) * texel;
+            sum.add(w * over.weights[i], i == 0u, (whole ? r.sharpOw.SampleLevel(between, on, 0.0) : r.ow.SampleLevel(between, on, 0.0)).xyz);
+        }
     }
     return sum.mean();
 }
@@ -146,10 +149,10 @@ bool shownThen<let kind : uint, let again : bool>(uint k, uint tile, float2 at, 
     float2 goes;
     if (kind == PLAIN || kind == ALONG_GLASS || (g.kinds[tile] & kOne) != 0u) {
         moved = moved || any(abs(starts.here) > kStill);
-        m = { { at - past(r, t) * starts.here, 0.0, 0.0, kNothing, true }, kind == GLASS ? Over.Whole : Over.Nothing, noLayer(), 0.0 };
+        m = { { at - past(r, t) * starts.here, 0.0, 0.0, kNothing, true }, kind == GLASS ? Over.Whole : Over.Nothing, noLayer(), 0.0, 0.0, k };
         goes = interval * starts.here;
     } else {
-        if (!middleAt<kind>(k, tile, at, t, lasts, share, 1.0, starts, moved, m, sum)) return true;
+        if (!middleAt<kind>(k, tile, at, t, lasts, share, starts, moved, m, sum)) return true;
         goes = m.hit.any ? interval * r.motion0.Load(clamped(m.hit.at)) : float2(0);
     }
     float its;
@@ -158,7 +161,7 @@ bool shownThen<let kind : uint, let again : bool>(uint k, uint tile, float2 at, 
         float3 d;
         backgroundLight<kind == GLASS>(m.over, m.layer, c, d);
         sum += share * c.xyz;
-    } else if (kind == GLASS) sum += share * shownOf<true>(sourceOf(r, m.hit.at, m.over, m.layer, m.near, false), m.hit.at, goes, {Take.All, float2(0), 0.0}, its);
+    } else if (kind == GLASS) sum += share * shownOf<true>(sourceOf(r, m.hit.at, m.over, m.layer, m.near, kNowhere), m.hit.at, goes, {Take.All, float2(0), 0.0}, its);
     else if (longWay(goes)) sum += share * shownAlong<false>(r, m.hit.at - 0.5 * goes, m.hit.at + 0.5 * goes);
     else sum += share * shownAbout<false>(r, m.hit.at);
     return true;
@@ -196,7 +199,7 @@ bool shownThen<let kind : uint, let again : bool>(uint k, uint tile, float2 at, 
     if (kind == PLAIN || kind == ALONG_GLASS || (g.kinds[tile] & kOne) != 0u) {
         moved = moved || any(abs(starts.here) > kStill);
         const float2 place = at - f * starts.here, goes = interval * starts.here;
-        const Source from = {r, Over.Whole, noLayer(), 0.0, false};
+        const Source from = {r, Over.Whole, noLayer(), 0.0, kNowhere};
         if (kind == GLASS) sum += share * shownOf<true>(from, place, goes, {Take.All, float2(0), 0.0}, its);
         else if (longWay(goes)) sum += share * shownAlong<false>(r, place - 0.5 * goes, place + 0.5 * goes);
         else sum += share * shownAbout<false>(r, place);
@@ -215,7 +218,7 @@ bool shownThen<let kind : uint, let again : bool>(uint k, uint tile, float2 at, 
         const bool edge = longWay(goes) && !allGoesBy(of, found.at, goes, found.motion);
         near = solidNear(of, clamped(found.at));
         const Taken taken = {edge ? Take.Unhidden : Take.All, found.motion, near};
-        if (kind == GLASS || edge) seen = shownOf<kind == GLASS>(sourceOf(of, found.at, found.over, found.layer, found.near, false), found.at, goes, taken, its);
+        if (kind == GLASS || edge) seen = shownOf<kind == GLASS>(sourceOf(of, found.at, found.over, found.layer, found.near, kNowhere), found.at, goes, taken, its);
         else if (longWay(goes)) seen = shownAlong<false>(of, found.at - 0.5 * goes, found.at + 0.5 * goes);
         else seen = shownAbout<false>(of, found.at);
     }
@@ -223,7 +226,7 @@ bool shownThen<let kind : uint, let again : bool>(uint k, uint tile, float2 at, 
     float2 place, goes;
     Taken passing = {Take.Itself, float2(0), near};
     if (passes(r, starts, at, f, interval, found.motion, passing, place, goes)) {
-        const float3 light = shownOf<kind == GLASS>(sourceOf(r, place, found.over, found.layer, found.near, false), place, goes, passing, its);
+        const float3 light = shownOf<kind == GLASS>(sourceOf(r, place, found.over, found.layer, found.near, kNowhere), place, goes, passing, its);
         seen = lerp(seen, light, its);
     }
     sum += share * seen;
@@ -232,11 +235,7 @@ bool shownThen<let kind : uint, let again : bool>(uint k, uint tile, float2 at, 
 
 #endif
 // The picture of a run of steps from their mean, under the overlay: closeRun without a look.
-float3 closeShown(float3 shown, OverlayRec ov) {
-    if (ov.a == 1.0) return srgbDecode(ov.o);
-    if (ov.a == 0.0 && all(ov.o == 0.0)) return shown;
-    return overlayOver(ov.o, ov.a, shown);
-}
+float3 closeShown(float3 shown, OverlayRec ov) { return ov.a == 1.0 ? srgbDecode(ov.o) : underOverlay(shown, ov); }
 float3 shownUnder(Samples c, OverlayRec ov) {
     const float4 q = sampleShares(ov);
     float3 sum = float3(0);
@@ -264,7 +263,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         for (uint k = 1; k < overlays(); ++k) varies = varies || any(overlayOf(k * kOverlays / overlays(), out, extent.x) != raw);
         if (varies) {
             if (!again) list(g.varied, xy);
-            else if (kind != AMONG_CARDS && kind != AMONG_STILL) shadeOver<kind, true>(tile, xy);  // among cards those are csHiddenOverCards'
+            else shadeOver<kind, true, ONE_READ>(tile, xy);
             return;
         }
     } else if (g.overlay != nullptr) raw = overlayRecord(g.overlay, (uint4*)g.over, out, extent.x);
@@ -307,7 +306,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
             Starts starts = startsOf<kind>(k, tile, xy);
             for (uint i = 0; i < n; ++i) {
                 float through = 1.0;
-                if (over) through = cards.through(part.x + share * float(i) / float(n), part.x + share * float(i + 1u) / float(n));
+                if (over) through = cards.through(part.x + share * float(i) / float(n), part.x + share * float(i + 1u) / float(n)).x;
                 if (!shownThen<kind, again>(k, tile, at, part.x + share * (float(i) + 0.5) / float(n), lasts, lasts * through, starts, moved, sum)) hidden = true;
             }
         }
@@ -326,7 +325,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     leave(out, closeShown(sum, ov));
 }
 // The same where the overlay is another one at another step, as the other form's shadeOver.
-void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
+void shadeOver<let kind : uint, let again : bool, let places : uint>(uint tile, uint2 xy) {  // `places`: of shutter.slang's, nothing here
     const uint2 out = xy - g.p->margin;
     const uint width = g.p->size.x - 2u * g.p->margin, steps = kOverlays, half = steps / 2u;
     const float2 at = float2(xy) + 0.5;

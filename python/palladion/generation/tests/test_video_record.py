@@ -13,6 +13,7 @@ import pytest
 from flatbuffers import number_types as N
 
 from palladion.core.timing import FLICKS_PER_SECOND
+from palladion.core.tests.test_paints import kind_of
 from palladion.generation.tests.test_generation import BLOB, IMAGE_MODEL, _bind, _request, here
 from palladion.ir import schema_fb as fb
 from palladion.ir.container import read
@@ -41,6 +42,8 @@ def timing(comp) -> list[tuple]:
     out = []
     for i in range(t.IntervalsLength()):
         iv = t.Intervals(i)
+        if iv.Label() == b"presence":  # one for each node of a picture, which a clip and a plate have not alike
+            continue
         out.append((iv.Min(), iv.Preferred(), iv.Max(), iv.Weight(), iv.Group(),
                     tuple(iv.Children(j) for j in range(iv.ChildrenLength()))))
     return out
@@ -122,6 +125,46 @@ def test_a_file_the_engine_cannot_decode_is_refused_at_the_videos_line(tmp_path,
         s.to_wire()
     assert (e.value.code, e.value.line) == ("CLIP_NOT_READABLE", line)
     assert "gen/clip" in str(e.value) and why in str(e.value)
+
+
+def drawn(s: Scene) -> list[tuple]:
+    """(its paint, the node of what it paints) of each picture in the scene's wire."""
+    _, comp, _ = package(s)
+    nodes = [comp.Nodes(i) for i in range(comp.NodesLength())]
+    return [(kind_of(n, fb.ImagePaint), nodes[n.Parent()]) for n in nodes if n.KindType() == fb.NodeKind.ImagePaint], nodes
+
+
+def test_a_video_fills_the_frame_while_it_plays_and_its_plate_until_it_is_bound(tmp_path) -> None:
+    s, intro, outro, _ = two_videos(tmp_path, bind=True)
+    [(clip, _), (plate, _)], nodes = drawn(s)
+    assert clip.Data() is None and plate.Footage() == NONE
+    footage = kind_of(nodes[clip.Footage()], fb.Footage)
+    assert (footage.Clip(), footage.File()) == (0, None)
+    stated = [nodes[clip.Footage()].Properties(i).Id() for i in range(nodes[clip.Footage()].PropertiesLength())]
+    assert fb.PropertyId.SampleTime not in stated  # the slot's own clock
+    assert outro.mobject.node.fill_paint.node.pixels.shape == (360, 640, 4)
+    assert intro.introduces() == intro.removes() == (intro.mobject,)
+
+
+def test_a_wider_video_covers_the_frame_and_is_cut_at_its_sides(tmp_path) -> None:
+    s = scene(tmp_path)
+    wide, high = s.core.frame_size
+    v = s.video("gen/tall", "a tower", duration_s=2, aspect=[9, 16])
+    a, _, _, d, x, y = v.mobject.node.fill_paint.place
+    assert a == pytest.approx(wide) and d == pytest.approx(wide * 16 / 9, rel=.01) and (x, y) == pytest.approx((-a / 2, -d / 2))
+
+
+def test_a_video_fills_the_frame_wherever_the_camera_has_it(pld_ir, tmp_path) -> None:
+    from palladion import Dot
+
+    s = scene(tmp_path)
+    v, dot = s.video("gen/clip", "push in", duration_s=2), Dot()
+    s.camera.frame.set_width(7).move_to([1, 2, 0])
+    s.add(dot)
+    s.play(v)
+    s.play(s.camera.frame.animate.scale(.5))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
 
 
 def test_an_entry_from_before_with_a_range_alone_still_binds() -> None:

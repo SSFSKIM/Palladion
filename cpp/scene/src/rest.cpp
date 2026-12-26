@@ -31,7 +31,7 @@ Hash field_hash(const FieldUse& f, Bytes* preimage) {
     real(s.weight), real(s.low), real(s.high), real(s.softness_high);
   }
   e.u8(f.keeps_width).hash(f.grain);
-  if (!f.grain.is_zero()) e.raw(f.grain_place.data(), sizeof f.grain_place), real(f.grain_strength);
+  if (!f.grain.is_zero()) e.u8(std::uint8_t(f.grain_u)).u8(std::uint8_t(f.grain_v)).raw(f.grain_place.data(), sizeof f.grain_place), real(f.grain_strength);
   return e.done();
 }
 
@@ -56,12 +56,21 @@ Hash form_use_hash(const FormUse& f, Bytes* preimage) {
   e.hash(f.form ? f.form->hash : Hash{}).raw(f.place.data(), sizeof f.place).f32s(f.base);
   e.count(f.lights);
   for (const FormLight& l : f.lights) {
-    e.hash(l.stops ? l.stops->hash : Hash{}).u8(std::uint8_t(l.far | l.add << 1)).raw(l.lamp.data(), sizeof l.lamp);
+    e.hash(l.stops ? l.stops->hash : Hash{}).u8(std::uint8_t(l.far | l.add << 1 | l.on_base << 2)).raw(l.lamp.data(), sizeof l.lamp);
     for (const double v : {l.from, l.to, l.at, l.softness, l.gain, l.cut, l.reach, l.rim_from, l.rim_to, l.grain}) real(v);
+    if (l.on_base) e.raw(l.factor.data(), sizeof l.factor), real(l.sheen);
   }
   e.hash(f.strokes);
   if (!f.strokes.is_zero()) e.u8(std::uint8_t(f.strokes_u)).u8(std::uint8_t(f.strokes_v)).raw(f.strokes_place.data(), sizeof f.strokes_place), real(f.stroke_reach), real(f.stroke_share);
+  if (f.surface) e.hash(draw2_hash(surface_draw(*f.surface, {}))).u8(f.surface->at_rest).raw(f.shade.data(), sizeof f.shade), real(f.shade_sheen);
   return e.done();
+}
+
+Draw2 surface_draw(const FormSurface& s, Draw2 d) {
+  d.paint = s.paint, d.color = s.color, d.opacity = 1, d.blend = schema::BlendMode::Normal;
+  d.gradient = s.gradient, d.picture = s.picture, d.field = s.field, d.form = nullptr, d.edge = nullptr;
+  if (!s.at_rest) d.rest = nullptr;
+  return d;
 }
 
 Hash edge_hash(const EdgeUse& f, Bytes* preimage) {

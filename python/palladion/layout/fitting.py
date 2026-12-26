@@ -29,7 +29,7 @@ from palladion.expr import call_site
 from palladion.mobject.collection import Group
 from palladion.mobject.frame import authored, frame_of, matmul3, mul
 from palladion.mobject.handle import Mobject, _guard_edit, is_view
-from palladion.mobject.membership import item_group, members_now, owner_of, reachable, scene_linear, to_scene
+from palladion.mobject.membership import item_group, members_now, owner_of, reachable, scene_linear, steady, to_scene
 from palladion.mobject.placement import put
 from palladion.mobject.plain_reads import placing
 from palladion.mobject.together import standing
@@ -454,7 +454,8 @@ class _Stack:
                   for t, room in self.types]
         while True:
             self._put(chosen, scale)
-            said, nudge, high = self._misses()
+            with steady():
+                said, nudge, high = self._misses()
             lower = self._lower(chosen, scale, high) if high > _SLACK else None
             if lower is None:
                 break

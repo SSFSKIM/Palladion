@@ -5,7 +5,9 @@
 
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <map>
 #include <set>
@@ -15,6 +17,7 @@
 #include "caption.h"
 #include "jobs_fixture.h"
 #include "loop_seam.h"
+#include "palladion/gpu/gpu.h"
 #include "palladion/media/process.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/rhi/rhi.h"
@@ -35,6 +38,17 @@ bool have_device() {
   if (rhi::createDevice(b, {})) return true;
   const char* v = std::getenv("PALLADION_REQUIRE_GPU");
   if (v && std::string(v) == "1") ADD_FAILURE() << "no " << rhi::backendName(b) << " device";
+  return false;
+}
+
+// The frame loop's, which the CPU's driver can be too, by name (PALLADION_GPU_ADAPTER=llvmpipe).
+bool have_loop_device() {
+  palladion::gpu::DeviceOptions o;
+  if (const char* name = std::getenv("PALLADION_GPU_ADAPTER")) o.adapter = name;
+  std::string why;
+  if (palladion::gpu::Device::create(o, &why)) return true;
+  const char* v = std::getenv("PALLADION_REQUIRE_GPU");
+  if (v && std::string(v) == "1") ADD_FAILURE() << why;
   return false;
 }
 
@@ -197,6 +211,15 @@ TEST(JobsGpu, ASheetOfARunOfFramesHasBothItsEndsAndNoMoreCellsThanFrames) {
     flatbuffers::FlatBufferBuilder b;
     b.Finish(W::CreateSheetRequestDirect(b, schema_id(), pkg.c_str(), size(b, 160, 90), out.c_str(), 4, 4, 160,
                                          hash.c_str(), true, nullptr, true, 1, first, last));
+    const auto* r = daemon.call<W::SheetReply>("sheet", b);
+    EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    EXPECT_EQ(Frames(r->frames()->begin(), r->frames()->end()), want);
+  }
+  // Nor has one of a whole scene, a picture's or a short one's.
+  for (const auto& [length, want] : {std::pair{1, Frames{0}}, std::pair{3, Frames{0, 1, 2}}}) {
+    const std::string of = write_package(pkg, sliding_square(length));
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateSheetRequestDirect(b, schema_id(), pkg.c_str(), size(b, 160, 90), out.c_str(), 12, 4, 160, of.c_str()));
     const auto* r = daemon.call<W::SheetReply>("sheet", b);
     EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
     EXPECT_EQ(Frames(r->frames()->begin(), r->frames()->end()), want);
@@ -387,57 +410,118 @@ TEST(JobsGpu, ATier1PackageRendersAndKnownPixelsPickTheirNodes) {
   for (const auto& [box, key] : boxes)
     for (std::uint32_t y = std::uint32_t(box[1] * h); y < std::uint32_t(box[3] * h); y += 2)
       for (std::uint32_t x = std::uint32_t(box[0] * w); x < std::uint32_t(box[2] * w); x += 2) flat.insert(flat.end(), {x, y});
-  flatbuffers::FlatBufferBuilder b;
-  b.Finish(W::CreatePickRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", w, h), 0,
-                                      &flat, hash.c_str()));
-  const auto* r = daemon.call<W::PickReply>("pick", b);
-  ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
-  EXPECT_EQ(r->backend_errors(), 0u);
-  std::map<std::string, std::uint32_t> hits;  // key -> pixels picked
-  std::set<std::int32_t> glyph_items;
-  for (const W::Picked* p : *r->picked()) {
-    if (p->entity() == 0) continue;
-    const std::string key = p->key() ? p->key()->str() : "";
-    const std::string type = p->type() ? p->type()->str() : "";
-    if (type == "Glyph") {
-      // A glyph names its item and the equation's source line.
-      EXPECT_GE(p->sub_element(), 0);
-      EXPECT_EQ(p->line(), dt::kEquation.line);
-      glyph_items.insert(p->sub_element());
-      ++hits[dt::kEquation.key];
-      continue;
+  for (const char* renderer : {"loop", "present"}) {
+    SCOPED_TRACE(renderer);
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreatePickRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", w, h), 0,
+                                        &flat, hash.c_str(), renderer));
+    const auto* r = daemon.call<W::PickReply>("pick", b);
+    ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    EXPECT_EQ(r->renderer()->str(), renderer);
+    EXPECT_EQ(r->backend_errors(), 0u);
+    std::map<std::string, std::uint32_t> hits;  // key -> pixels picked
+    std::set<std::int32_t> glyph_items;
+    for (const W::Picked* p : *r->picked()) {
+      if (p->entity() == 0) continue;
+      const std::string key = p->key() ? p->key()->str() : "";
+      const std::string type = p->type() ? p->type()->str() : "";
+      if (type == "Glyph") {
+        // A glyph names its item and the equation's source line.
+        EXPECT_GE(p->sub_element(), 0);
+        EXPECT_EQ(p->line(), dt::kEquation.line);
+        glyph_items.insert(p->sub_element());
+        ++hits[dt::kEquation.key];
+        continue;
+      }
+      ++hits[key];
+      EXPECT_EQ(p->sub_element(), -1) << key;
+      for (const auto* id : {&dt::kSurface, &dt::kCardText, &dt::kLabel})
+        if (key == id->key) EXPECT_EQ(p->line(), id->line) << key;
     }
-    ++hits[key];
-    EXPECT_EQ(p->sub_element(), -1) << key;
-    for (const auto* id : {&dt::kSurface, &dt::kCardText, &dt::kLabel})
-      if (key == id->key) EXPECT_EQ(p->line(), id->line) << key;
-  }
-  EXPECT_GE(hits[dt::kSurface.key], 1u);
-  EXPECT_GT(hits[dt::kCardText.key], 5u);
-  EXPECT_GT(hits[dt::kLabel.key], 5u);
-  EXPECT_GT(hits[dt::kEquation.key], 5u);
-  EXPECT_EQ(hits.size(), 4u) << "nothing else was picked in the elements' boxes";
-  EXPECT_GE(glyph_items.size(), 3u) << "several glyphs, each its item";
-  // The surface's centre pixel.
-  EXPECT_EQ(r->picked()->Get(0)->key()->str(), dt::kSurface.key);
-  EXPECT_EQ(r->picked()->Get(0)->line(), dt::kSurface.line);
+    EXPECT_GE(hits[dt::kSurface.key], 1u);
+    EXPECT_GT(hits[dt::kCardText.key], 5u);
+    EXPECT_GT(hits[dt::kLabel.key], 5u);
+    EXPECT_GT(hits[dt::kEquation.key], 5u);
+    EXPECT_EQ(hits.size(), 4u) << "nothing else was picked in the elements' boxes";
+    EXPECT_GE(glyph_items.size(), 3u) << "several glyphs, each its item";
+    // The surface's centre pixel.
+    EXPECT_EQ(r->picked()->Get(0)->key()->str(), dt::kSurface.key);
+    EXPECT_EQ(r->picked()->Get(0)->line(), dt::kSurface.line);
 
-  // Compare a small, out-of-order query to the sweep. The next daemon call replaces the reply.
-  const auto other = r->picked()->size() - 1;
-  const std::vector<std::uint32_t> expected = {r->picked()->Get(other)->entity(), r->picked()->Get(0)->entity(),
-                                               r->picked()->Get(other)->entity()};
-  auto pick = [&](const std::vector<std::uint32_t>& points) {
-    flatbuffers::FlatBufferBuilder q;
-    q.Finish(W::CreatePickRequestDirect(q, schema_id(), pkg.c_str(), size(q, w, h), 0, &points, hash.c_str()));
-    return daemon.call<W::PickReply>("pick", q);
+    // Compare a small, out-of-order query to the sweep. The next daemon call replaces the reply.
+    const auto other = r->picked()->size() - 1;
+    const std::vector<std::uint32_t> expected = {r->picked()->Get(other)->entity(), r->picked()->Get(0)->entity(),
+                                                 r->picked()->Get(other)->entity()};
+    auto pick = [&](const std::vector<std::uint32_t>& points) {
+      flatbuffers::FlatBufferBuilder q;
+      q.Finish(W::CreatePickRequestDirect(q, schema_id(), pkg.c_str(), size(q, w, h), 0, &points, hash.c_str(), renderer));
+      return daemon.call<W::PickReply>("pick", q);
+    };
+    const auto* few = pick({flat[2 * other], flat[2 * other + 1], centre[0], centre[1], flat[2 * other], flat[2 * other + 1]});
+    ASSERT_TRUE(few->outcome()->ok()) << diagnostics(few->outcome());
+    ASSERT_EQ(few->picked()->size(), expected.size());
+    for (std::uint32_t i = 0; i < expected.size(); ++i) EXPECT_EQ(few->picked()->Get(i)->entity(), expected[i]);
+    EXPECT_EQ(few->picked()->Get(1)->key()->str(), dt::kSurface.key);
+    EXPECT_EQ(few->backend_errors(), 0u);
+    expect_refused([&] { pick({0, 0, w, 0}); }, "outside the");
+  }
+}
+
+// Two sheets that shine by themselves, .045 four metres away on the left and .72 eight away on the right, and a drawing over
+// them. At an EV100 of -log2(1.2) their light is as they were given it.
+TEST(JobsGpu, AMeterGivesTheExposureOfWhatIsNamedOrInFocus) {
+  if (!have_loop_device()) GTEST_SKIP();
+  using P = S::PropertyId;
+  et::Package p;
+  p.t().root = p.frames(4);
+  const auto shine = [&](double x, double z, double size, double light) {
+    const std::uint32_t m = p.mesh(0);
+    p.base(m, P::Translation, et::constant({x, -size / 4, z}));
+    p.base(m, P::Scale, et::constant({size, size, size}));
+    p.base(m, P::BaseColor, et::constant({0, 0, 0}));
+    p.base(m, P::Emission, et::constant({light, light, light}));
+    return m;
   };
-  const auto* few = pick({flat[2 * other], flat[2 * other + 1], centre[0], centre[1], flat[2 * other], flat[2 * other + 1]});
-  ASSERT_TRUE(few->outcome()->ok()) << diagnostics(few->outcome());
-  ASSERT_EQ(few->picked()->size(), expected.size());
-  for (std::uint32_t i = 0; i < expected.size(); ++i) EXPECT_EQ(few->picked()->Get(i)->entity(), expected[i]);
-  EXPECT_EQ(few->picked()->Get(1)->key()->str(), dt::kSurface.key);
-  EXPECT_EQ(few->backend_errors(), 0u);
-  expect_refused([&] { pick({0, 0, w, 0}); }, "outside the");
+  const std::uint32_t near = shine(-1.6, -4, 2, .045), far = shine(.4, -8, 4, .72), behind = shine(0, 5, 2, 1);
+  const std::uint32_t over = p.path(0, et::unit_square());
+  p.base(over, P::FillOpacity, et::constant({1}));
+  p.base(over, P::Translation, et::constant({-6, 3, 0}));
+  const std::uint32_t camera = p.camera();
+  p.base(camera, P::ExposureEv100, et::constant({-std::log2(1.2)}));
+  p.base(camera, P::Aperture, et::constant({.2}));
+  p.base(camera, P::FocusDistance, et::constant({4}));
+  p.base(p.picture_finish(), P::Exposure, et::constant({-1.5}));
+  ir::Diagnostics d;
+  const auto built = ir::build_package(p.wire(), d);
+  ASSERT_TRUE(built) << et::messages(d);
+  Daemon daemon;
+  const fs::path file = daemon.dir / "light.pldn";
+  const std::string hash = write_package(file, built->file);
+  const auto meter = [&](std::vector<std::uint32_t> nodes) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateMeterRequestDirect(b, schema_id(), file.c_str(), hash.c_str(), W::CreateRenderSettingsDirect(b, "preview", 640, 360), 1, &nodes));
+    const auto* r = daemon.call<W::MeterReply>("meter", b);
+    EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    EXPECT_EQ(r->backend_errors(), 0u);
+    return r;
+  };
+  const auto* r = meter({near});
+  EXPECT_EQ(r->none(), W::Unmetered::No);
+  EXPECT_EQ(r->of(), W::Metered::Named);
+  EXPECT_NEAR(r->light(), .045, 1e-3);
+  EXPECT_DOUBLE_EQ(r->exposure(), 2);
+  EXPECT_NEAR(r->stated(), -1.5, 1e-3) << "beside the new one, which is the whole of it";
+  EXPECT_NEAR(r->nearest(), 4, .03);
+  EXPECT_NEAR(r->farthest(), 4, .03);
+  EXPECT_GT(r->share(), .02);
+  EXPECT_DOUBLE_EQ(meter({far})->exposure(), -2);
+  EXPECT_EQ(meter({near, far})->of(), W::Metered::Named);
+  r = meter({});
+  EXPECT_EQ(r->of(), W::Metered::Focus);
+  EXPECT_DOUBLE_EQ(r->exposure(), 2);
+  EXPECT_EQ(meter({behind})->none(), W::Unmetered::Hidden);
+  EXPECT_EQ(meter({over})->none(), W::Unmetered::Flat);
+  expect_refused([&] { meter({1000}); }, "node 1000 is none");
 }
 
 // The square moves a unit a frame: under a whole frame's blur its picture covers more of the row than it does at any instant.
@@ -448,11 +532,11 @@ TEST(JobsGpu, APickIsOfTheFramesOpeningWhateverTheBlur) {
   const std::string hash = write_package(pkg, sliding_square(6));
   std::vector<std::uint32_t> row;
   for (std::uint32_t x = 0; x < 320; ++x) row.insert(row.end(), {x, 90});
-  auto pick = [&](std::uint32_t angle, std::uint32_t steps) {
+  auto pick = [&](std::uint32_t angle, std::uint32_t steps, const char* renderer) {
     flatbuffers::FlatBufferBuilder b;
     b.Finish(W::CreatePickRequestDirect(
         b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", 320, 180, nullptr, angle, steps), 3, &row,
-        hash.c_str()));
+        hash.c_str(), renderer));
     const auto* r = daemon.call<W::PickReply>("pick", b);
     EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
     std::vector<std::uint32_t> entities;
@@ -460,10 +544,182 @@ TEST(JobsGpu, APickIsOfTheFramesOpeningWhateverTheBlur) {
       for (const W::Picked* p : *r->picked()) entities.push_back(p->entity());
     return entities;
   };
-  const auto sharp = pick(0, 0);
-  ASSERT_EQ(sharp.size(), 320u);
-  EXPECT_NE(std::count(sharp.begin(), sharp.end(), 0u), 320) << "the row crosses the square";
-  EXPECT_EQ(pick(360, 4), sharp);
+  for (const char* renderer : {"loop", "present"}) {
+    SCOPED_TRACE(renderer);
+    const auto sharp = pick(0, 0, renderer);
+    ASSERT_EQ(sharp.size(), 320u);
+    EXPECT_NE(std::count(sharp.begin(), sharp.end(), 0u), 320) << "the row crosses the square";
+    EXPECT_EQ(pick(360, 4, renderer), sharp);
+    EXPECT_EQ(pick(360, 0, renderer), sharp);  // which the loop draws of two views on Vulkan
+  }
+}
+
+// A camera 20 units ahead of a frame 8 high goes 2 to the right over frames 0 to 4. A square at x = 4 stands 10 before it, and
+// one of twice its size at x = 1 stands 40 before it: both are in the frame's middle at the end, the near one over the other.
+std::vector<std::uint8_t> squares_in_the_world() {
+  using P = S::PropertyId;
+  et::Package p;
+  const auto way = p.frames(4, "way");
+  p.t().root = p.seq({way, p.frames(2, "after")});
+  const auto camera = p.camera();
+  p.base(camera, P::VerticalFov, et::constant({2 * std::atan(4.0 / 20)}));
+  p.tween(camera, P::Translation, way, et::constant({0, 0, 20}), et::constant({2, 0, 20}));
+  const auto view = p.group();
+  p.pkg->composition->view_group = view;
+  for (const auto& [distance, x, size] : {std::array{10., 4., 1.}, std::array{40., 1., 2.}}) {
+    const auto layer = p.group(view), square = p.path(layer, et::unit_square());
+    auto entry = std::make_unique<S::WorldLayerT>();
+    entry->laid_out_at = std::make_unique<S::TimeAnchor>(S::TimeAnchorKind::SceneStart, 0);
+    p.pkg->composition->nodes[layer]->world.push_back(std::move(entry));
+    p.base(layer, P::WorldChoice, et::constant({1}));
+    p.base(layer, P::Distance, et::constant({distance}));
+    p.base(square, P::Translation, et::constant({x, 0, 0}));
+    p.base(square, P::Scale, et::constant({size, size, 1}));
+    p.base(square, P::FillOpacity, et::constant({1}));
+  }
+  ir::Diagnostics d;
+  std::optional<ir::BuiltPackage> built = ir::build_package(p.wire(), d);
+  if (!built) throw std::runtime_error("the test package does not build: " + et::messages(d));
+  return std::move(built->file);
+}
+
+TEST(JobsGpu, APickFindsWhatStandsInTheWorldWhereTheCameraSeesIt) {
+  if (!have_device()) GTEST_SKIP();
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, squares_in_the_world());
+  // In units of the frame, from its middle; 40 pixels each.
+  const auto pick = [&](std::uint32_t frame, std::vector<std::array<double, 2>> places) {
+    std::vector<std::uint32_t> at;
+    for (const auto& [x, y] : places) at.insert(at.end(), {std::uint32_t(320 + 40 * x), std::uint32_t(180 - 40 * y)});
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreatePickRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", 640, 360), frame, &at,
+                                        hash.c_str(), "loop"));
+    const auto* r = daemon.call<W::PickReply>("pick", b);
+    EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    std::vector<std::uint32_t> entities;
+    if (r->picked())
+      for (const W::Picked* p : *r->picked()) entities.push_back(p->entity());
+    return entities;
+  };
+  const auto before = pick(0, {{4, 0}, {1, 0}, {-2, 0}}), after = pick(4, {{0, 0}, {1.5, 0}, {4, 0}});
+  ASSERT_EQ(before.size(), 3u);
+  EXPECT_NE(before[0], 0u);
+  EXPECT_NE(before[1], 0u);
+  EXPECT_NE(before[0], before[1]);
+  EXPECT_EQ(before[2], 0u);
+  EXPECT_EQ(after, before);
+}
+
+// A triangle that a rectangle lights, which no pass but the lit view's draws light of, and which casts a shadow.
+std::vector<std::uint8_t> lit_by_a_panel() {
+  using P = S::PropertyId;
+  et::Package p;
+  p.t().root = p.frames(2);
+  const auto camera = p.camera(), mesh = p.mesh(0), panel = p.light(0, S::LightKind::Rectangle);
+  p.base(camera, P::VerticalFov, et::constant({2 * std::atan(4.0 / 20)}));
+  p.base(camera, P::Translation, et::constant({0, 0, 20}));
+  p.base(mesh, P::Scale, et::constant({3, 3, 1}));
+  p.base(panel, P::Translation, et::constant({0, 0, 5}));
+  p.base(panel, P::Power, et::constant({900}));
+  auto& of = *p.pkg->composition->nodes[panel]->kind.AsLight();
+  of.width = of.height = 1;
+  ir::Diagnostics d;
+  std::optional<ir::BuiltPackage> built = ir::build_package(p.wire(), d);
+  if (!built) throw std::runtime_error("the test package does not build: " + et::messages(d));
+  return std::move(built->file);
+}
+
+TEST(JobsGpu, WhoseAPixelIsNeedsNoLight) {
+  if (!have_device()) GTEST_SKIP();
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn", out = daemon.dir / "render";
+  const std::string hash = write_package(pkg, lit_by_a_panel());
+  const std::vector<std::uint32_t> at{360, 140, 280, 220};  // in the triangle, and beside it
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreatePickRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", 640, 360), 0, &at, hash.c_str(), "loop"));
+  const auto* r = daemon.call<W::PickReply>("pick", b);
+  ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+  ASSERT_EQ(r->picked()->size(), 2u);
+  const std::uint32_t triangle = r->picked()->Get(0)->entity();
+  EXPECT_NE(triangle, 0u);
+  EXPECT_EQ(r->picked()->Get(1)->entity(), 0u);
+  flatbuffers::FlatBufferBuilder q;
+  const std::vector<std::int64_t> frames{0};
+  q.Finish(W::CreateRenderRequestDirect(q, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(q, "preview", 640, 360), out.c_str(), &frames,
+                                        true, true, hash.c_str()));
+  const auto* whole = daemon.call<W::RenderReply>("render", q);
+  ASSERT_TRUE(whole->outcome()->ok()) << diagnostics(whole->outcome());
+  std::ifstream f(out / "frames" / "000000.entity", std::ios::binary);
+  const std::string ids(std::istreambuf_iterator<char>(f), {});
+  ASSERT_EQ(ids.size(), 640u * 360 * 4);
+  std::uint32_t id = 0;
+  std::memcpy(&id, ids.data() + 4 * (640 * 140 + 360), 4);
+  EXPECT_EQ(id, triangle);
+}
+
+// Two equal squares at one place: the first shows for two frames, then the second for two.
+std::vector<std::uint8_t> traded_squares() {
+  et::Package p;
+  std::uint32_t squares[2];
+  for (std::uint32_t& n : squares) {
+    n = p.path(0, et::unit_square());
+    p.base(n, S::PropertyId::FillColor, et::constant({0.2, 0.6, 1.0}));
+    p.base(n, S::PropertyId::FillOpacity, et::constant({1.0}));
+  }
+  p.base(squares[1], S::PropertyId::Visible, et::constant({0}));
+  const std::uint32_t first = p.frames(2, "first"), second = p.frames(2, "second");
+  p.t().root = p.seq({first, second});
+  p.tween(squares[0], S::PropertyId::Visible, second, et::constant({0}), et::constant({0}));
+  p.tween(squares[1], S::PropertyId::Visible, second, et::constant({1}), et::constant({1}));
+  ir::Diagnostics d;
+  std::optional<ir::BuiltPackage> built = ir::build_package(p.wire(), d);
+  if (!built) throw std::runtime_error("the test package does not build: " + et::messages(d));
+  return std::move(built->file);
+}
+
+// Frames that look the same share a key, a picture and what the loop keeps for it. Whose pixels they are is each frame's own.
+TEST(JobsGpu, FramesThatLookTheSameHaveIdsOfTheirOwn) {
+  if (!have_device()) GTEST_SKIP();
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, traded_squares());
+  constexpr std::uint32_t w = 160, h = 90;
+  const auto read = [](const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+  std::map<std::string, std::vector<std::string>> of;
+  for (const std::string renderer : {"loop", "present"}) {
+    SCOPED_TRACE(renderer);
+    const fs::path out = daemon.dir / renderer;
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateRenderRequestDirect(b, schema_id(), pkg.c_str(), size(b, w, h), out.c_str(), nullptr, true, true, hash.c_str(), true, renderer.c_str()));
+    const auto* r = daemon.call<W::RenderReply>("render", b);
+    ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    EXPECT_EQ(r->backend_errors(), 0u);
+    std::vector<std::string>& ids = of[renderer];
+    for (int f = 0; f < 4; ++f) {
+      const std::string name = "00000" + std::to_string(f);
+      EXPECT_EQ(read(out / "frames" / (name + ".rgba")), read(out / "frames/000000.rgba")) << f;
+      ids.push_back(read(out / "frames" / (name + ".entity")));
+      ASSERT_EQ(ids.back().size(), 4u * w * h);
+    }
+    EXPECT_TRUE(ids[0] == ids[1] && ids[2] == ids[3]);
+    EXPECT_NE(ids[1], ids[2]) << "the second square has the first one's id";
+    const std::vector<std::uint32_t> centre = {w / 2, h / 2};
+    std::uint32_t picked[2];
+    for (int k = 0; k < 2; ++k) {
+      flatbuffers::FlatBufferBuilder q;
+      q.Finish(W::CreatePickRequestDirect(q, schema_id(), pkg.c_str(), size(q, w, h), 1 + k, &centre, hash.c_str(), renderer.c_str()));
+      const auto* p = daemon.call<W::PickReply>("pick", q);
+      ASSERT_TRUE(p->outcome()->ok()) << diagnostics(p->outcome());
+      picked[k] = p->picked()->Get(0)->entity();
+    }
+    EXPECT_TRUE(picked[0] && picked[1] && picked[0] != picked[1]) << picked[0] << " " << picked[1];
+  }
+  // The square's edges lie between pixels here, so the two renderers have to agree on every pixel.
+  EXPECT_TRUE(of["loop"] == of["present"]);
 }
 
 // The render manifest's "tier1" (palladion frame's: whether the frame ran the 3D pass): on every line when no frame

@@ -23,8 +23,8 @@ enum Slot : U { Motions, Values, Refs };
 enum Pass : U { Views, Hides };
 
 struct HidesPush {
-  Push lookup;  // whose `picture` the kernel calls `about`
-  Address none = 0, then = 0;
+  Push lookup;  // whose `picture` the kernel calls `about`; its `drawn` is `picture` there, which nobody reads
+  Address then = 0;
 };
 static_assert(sizeof(HidesPush) == 128);
 

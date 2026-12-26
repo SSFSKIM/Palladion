@@ -1,5 +1,5 @@
 // The storyboard (C8): what a scene shows and when, as Markdown, for an agent to read beside
-// contact sheets of the same frames. Three tables:
+// contact sheets of the same frames:
 //
 // - Pictures: a row per settled frame (moments.h), or per even step of time for what moves without
 //   rest or stands too long; each is a cell of the sheets: the time since
@@ -11,6 +11,8 @@
 //   it, its source line, the elements it changes, the spoken word the script pinned it to, and else
 //   the action whose end or start holds its start. The sound effects are rows among them, each at the
 //   event it is for.
+// - Claims, where the script says some: what the film presents as true (package.fbs Claim), by what shows it, with the
+//   cells that do; those said to be measured or computed without a source or a model first. Nothing about them is a finding.
 // - Findings: lint's (lint.h), each with the cells in its time, or none when no cell falls in it.
 //
 // Read from the package and its evaluation alone; no device.

@@ -41,6 +41,7 @@ struct Varying {
     nointerpolation float4 by : BY;       // CrowdHead's words of a copy
     nointerpolation float3 beside : BESIDE;
     nointerpolation float3 glow : GLOW;
+    nointerpolation float3 tint : TINT;
     nointerpolation uint4 what : WHAT;    // its draw; its slice, or in the coarse layer its level; which piece it is, and the bits of a square's side
 };
 // Rows by which a pixel (x, y, 1) is taken to q.
@@ -64,7 +65,7 @@ Varying vsCrowd(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
     Varying o = {};
     o.at = float4(0, 0, -1, 1);
     o.by = float4(words[0], words[1], words[2], words[3]);
-    o.beside = float3At(words + 4), o.glow = float3At(words + 8);
+    o.beside = float3At(words + 4), o.glow = float3At(words + 8), o.tint = float3At(words + 13);
     const uint piece = asuint(words[12]);
     o.what = uint4(asuint(words[7]) & ~kCrowdShown, coarse ? (i - found()->fine) * kCrowdLevels / found()->coarse : instance, piece, 0);
     // Of the coarse layer's levels the k-th holds the copies from k N / kCrowdLevels on (crowdArguments).
@@ -206,9 +207,12 @@ Shown shown(Varying i, float2 at, bool hides) {
     float4 c = 1.0;
     if ((flags & kCrowdPicture) != 0)
         c = nonuniform(d->picture).SampleGrad(nonuniform(d->read), pictureAt(d->u, d->v, s.at), pictureBy(d->u, d->v, s.along), pictureBy(d->u, d->v, s.across));
-    float3 light = c.rgb * i.by.rgb + c.a * i.beside;
+    float3 light = c.rgb * i.tint;
+    if (lookTurnsAtPixel(flags)) light = toLight(light);
+    light = light * i.by.rgb + c.a * i.beside;
+    if ((flags & kCrowdSame) != 0) light += toLight(c.rgb * i.glow);
     if ((flags & kCrowdGlow) != 0)
-        light += c.a * i.glow * nonuniform(d->glow).SampleGrad(nonuniform(d->readGlow), pictureAt(d->u2, d->v2, s.at), pictureBy(d->u2, d->v2, s.along), pictureBy(d->u2, d->v2, s.across)).rgb;
+        light += toLight(c.a * i.glow * nonuniform(d->glow).SampleGrad(nonuniform(d->readGlow), pictureAt(d->u2, d->v2, s.at), pictureBy(d->u2, d->v2, s.along), pictureBy(d->u2, d->v2, s.across)).rgb);
     // Of one that stands still, of how much of the pixel its light is all there is: where its opacity changes over the pixel, less.
     const float vary = ddx(c.a) * ddx(c.a) + ddy(c.a) * ddy(c.a);
     r.touched = s.cover * c.a * c.a / max(c.a * c.a + vary / 12.0, 1e-12);

@@ -1,0 +1,875 @@
+{
+ "side2": {
+  "of": "middle",
+  "lamps": [
+   {
+    "kind": "directional",
+    "name": "key",
+    "round": -65,
+    "up": 30,
+    "lux": 9,
+    "color": [
+     1,
+     0.88,
+     0.72
+    ],
+    "shadows": true,
+    "wide": 0.3
+   },
+   {
+    "kind": "directional",
+    "name": "rim",
+    "round": 140,
+    "up": 22,
+    "lux": 2.2,
+    "color": [
+     0.55,
+     0.72,
+     1.0
+    ],
+    "shadows": true,
+    "wide": 0.02
+   },
+   {
+    "kind": "fill",
+    "lux": 0.4,
+    "color": [
+     0.8,
+     0.87,
+     1.0
+    ]
+   }
+  ]
+ },
+ "evening": {
+  "of": "middle",
+  "lamps": [
+   {
+    "kind": "directional",
+    "name": "key",
+    "round": -50,
+    "up": 18,
+    "lux": 9,
+    "color": [
+     1,
+     0.62,
+     0.33
+    ],
+    "shadows": true,
+    "wide": 0.02
+   },
+   {
+    "kind": "directional",
+    "name": "rim",
+    "round": 150,
+    "up": 22,
+    "lux": 1.4,
+    "color": [
+     0.5,
+     0.6,
+     1
+    ],
+    "shadows": true,
+    "wide": 0.02
+   },
+   {
+    "kind": "sky",
+    "lux": 0.7,
+    "color": [
+     0.36,
+     0.52,
+     0.95
+    ],
+    "horizon": [
+     0.85,
+     0.62,
+     0.6
+    ],
+    "ground": [
+     0.28,
+     0.22,
+     0.2
+    ],
+    "shadows": true
+   }
+  ]
+ },
+ "backlit": {
+  "of": "middle",
+  "lamps": [
+   {
+    "kind": "directional",
+    "name": "key",
+    "round": 160,
+    "up": 24,
+    "lux": 11,
+    "color": [
+     1,
+     0.8,
+     0.58
+    ],
+    "shadows": true,
+    "wide": 0.05
+   },
+   {
+    "kind": "directional",
+    "name": "front",
+    "round": -60,
+    "up": 24,
+    "lux": 1.8,
+    "color": [
+     0.82,
+     0.9,
+     1
+    ],
+    "shadows": false,
+    "wide": 0.02
+   },
+   {
+    "kind": "fill",
+    "lux": 0.45
+   }
+  ]
+ },
+ "night": {
+  "of": "middle",
+  "lamps": [
+   {
+    "kind": "directional",
+    "name": "moon",
+    "round": -150,
+    "up": 30,
+    "lux": 2.6,
+    "color": [
+     0.5,
+     0.68,
+     1
+    ],
+    "shadows": true,
+    "wide": 0.03
+   },
+   {
+    "kind": "directional",
+    "name": "lamp",
+    "round": 70,
+    "up": 14,
+    "lux": 0.9,
+    "color": [
+     1,
+     0.62,
+     0.3
+    ],
+    "shadows": true,
+    "wide": 0.2
+   },
+   {
+    "kind": "fill",
+    "lux": 0.1,
+    "color": [
+     0.5,
+     0.65,
+     1
+    ]
+   }
+  ]
+ },
+ "face-90-astronomy": {
+  "lamps": [
+   {
+    "kind": "directional",
+    "name": "key",
+    "world": -62,
+    "up": 35,
+    "lux": 8,
+    "color": [
+     1,
+     0.88,
+     0.74
+    ],
+    "shadows": true,
+    "wide": 0.35
+   },
+   {
+    "kind": "directional",
+    "name": "rim",
+    "world": 118,
+    "up": 30,
+    "lux": 2.0,
+    "color": [
+     0.55,
+     0.72,
+     1.0
+    ],
+    "shadows": true,
+    "wide": 0.2
+   },
+   {
+    "kind": "fill",
+    "lux": 0.5,
+    "color": [
+     0.85,
+     0.9,
+     1.0
+    ]
+   }
+  ]
+ },
+ "face-45-astronomy": {
+  "lamps": [
+   {
+    "kind": "directional",
+    "name": "key",
+    "world": -17,
+    "up": 35,
+    "lux": 8,
+    "color": [
+     1,
+     0.88,
+     0.74
+    ],
+    "shadows": true,
+    "wide": 0.35
+   },
+   {
+    "kind": "directional",
+    "name": "rim",
+    "world": 163,
+    "up": 30,
+    "lux": 2.0,
+    "color": [
+     0.55,
+     0.72,
+     1.0
+    ],
+    "shadows": true,
+    "wide": 0.2
+   },
+   {
+    "kind": "fill",
+    "lux": 0.5,
+    "color": [
+     0.85,
+     0.9,
+     1.0
+    ]
+   }
+  ]
+ },
+ "face+0-astronomy": {
+  "lamps": [
+   {
+    "kind": "directional",
+    "name": "key",
+    "world": 28,
+    "up": 35,
+    "lux": 8,
+    "color": [
+     1,
+     0.88,
+     0.74
+    ],
+    "shadows": true,
+    "wide": 0.35
+   },
+   {
+    "kind": "directional",
+    "name": "rim",
+    "world": 208,
+    "up": 30,
+    "lux": 2.0,
+    "color": [
+     0.55,
+     0.72,
+     1.0
+    ],
+    "shadows": true,
+    "wide": 0.2
+   },
+   {
+    "kind": "fill",
+    "lux": 0.5,
+    "color": [
+     0.85,
+     0.9,
+     1.0
+    ]
+   }
+  ]
+ },
+ "face+45-astronomy": {
+  "lamps": [
+   {
+    "kind": "directional",
+    "name": "key",
+    "world": 73,
+    "up": 35,
+    "lux": 8,
+    "color": [
+     1,
+     0.88,
+     0.74
+    ],
+    "shadows": true,
+    "wide": 0.35
+   },
+   {
+    "kind": "directional",
+    "name": "rim",
+    "world": 253,
+    "up": 30,
+    "lux": 2.0,
+    "color": [
+     0.55,
+     0.72,
+     1.0
+    ],
+    "shadows": true,
+    "wide": 0.2
+   },
+   {
+    "kind": "fill",
+    "lux": 0.5,
+    "color": [
+     0.85,
+     0.9,
+     1.0
+    ]
+   }
+  ]
+ },
+ "face+90-astronomy": {
+  "lamps": [
+   {
+    "kind": "directional",
+    "name": "key",
+    "world": 118,
+    "up": 35,
+    "lux": 8,
+    "color": [
+     1,
+     0.88,
+     0.74
+    ],
+    "shadows": true,
+    "wide": 0.35
+   },
+   {
+    "kind": "directional",
+    "name": "rim",
+    "world": 298,
+    "up": 30,
+    "lux": 2.0,
+    "color": [
+     0.55,
+     0.72,
+     1.0
+    ],
+    "shadows": true,
+    "wide": 0.2
+   },
+   {
+    "kind": "fill",
+    "lux": 0.5,
+    "color": [
+     0.85,
+     0.9,
+     1.0
+    ]
+   }
+  ]
+ },
+ "face-90-buildings_and_cities": {
+  "lamps": [
+   {
+    "kind": "directional",
+    "name": "key",
+    "world": -180,
+    "up": 35,
+    "lux": 8,
+    "color": [
+     1,
+     0.88,
+     0.74
+    ],
+    "shadows": true,
+    "wide": 0.35
+   },
+   {
+    "kind": "directional",
+    "name": "rim",
+    "world": 0,
+    "up": 30,
+    "lux": 2.0,
+    "color": [
+     0.55,
+     0.72,
+     1.0
+    ],
+    "shadows": true,
+    "wide": 0.2
+   },
+   {
+    "kind": "fill",
+    "lux": 0.5,
+    "color": [
+     0.85,
+     0.9,
+     1.0
+    ]
+   }
+  ]
+ },
+ "face-45-buildings_and_cities": {
+  "lamps": [
+   {
+    "kind": "directional",
+    "name": "key",
+    "world": -135,
+    "up": 35,
+    "lux": 8,
+    "color": [
+     1,
+     0.88,
+     0.74
+    ],
+    "shadows": true,
+    "wide": 0.35
+   },
+   {
+    "kind": "directional",
+    "name": "rim",
+    "world": 45,
+    "up": 30,
+    "lux": 2.0,
+    "color": [
+     0.55,
+     0.72,
+     1.0
+    ],
+    "shadows": true,
+    "wide": 0.2
+   },
+   {
+    "kind": "fill",
+    "lux": 0.5,
+    "color": [
+     0.85,
+     0.9,
+     1.0
+    ]
+   }
+  ]
+ },
+ "face+0-buildings_and_cities": {
+  "lamps": [
+   {
+    "kind": "directional",
+    "name": "key",
+    "world": -90,
+    "up": 35,
+    "lux": 8,
+    "color": [
+     1,
+     0.88,
+     0.74
+    ],
+    "shadows": true,
+    "wide": 0.35
+   },
+   {
+    "kind": "directional",
+    "name": "rim",
+    "world": 90,
+    "up": 30,
+    "lux": 2.0,
+    "color": [
+     0.55,
+     0.72,
+     1.0
+    ],
+    "shadows": true,
+    "wide": 0.2
+   },
+   {
+    "kind": "fill",
+    "lux": 0.5,
+    "color": [
+     0.85,
+     0.9,
+     1.0
+    ]
+   }
+  ]
+ },
+ "face+45-buildings_and_cities": {
+  "lamps": [
+   {
+    "kind": "directional",
+    "name": "key",
+    "world": -45,
+    "up": 35,
+    "lux": 8,
+    "color": [
+     1,
+     0.88,
+     0.74
+    ],
+    "shadows": true,
+    "wide": 0.35
+   },
+   {
+    "kind": "directional",
+    "name": "rim",
+    "world": 135,
+    "up": 30,
+    "lux": 2.0,
+    "color": [
+     0.55,
+     0.72,
+     1.0
+    ],
+    "shadows": true,
+    "wide": 0.2
+   },
+   {
+    "kind": "fill",
+    "lux": 0.5,
+    "color": [
+     0.85,
+     0.9,
+     1.0
+    ]
+   }
+  ]
+ },
+ "face+90-buildings_and_cities": {
+  "lamps": [
+   {
+    "kind": "directional",
+    "name": "key",
+    "world": 0,
+    "up": 35,
+    "lux": 8,
+    "color": [
+     1,
+     0.88,
+     0.74
+    ],
+    "shadows": true,
+    "wide": 0.35
+   },
+   {
+    "kind": "directional",
+    "name": "rim",
+    "world": 180,
+    "up": 30,
+    "lux": 2.0,
+    "color": [
+     0.55,
+     0.72,
+     1.0
+    ],
+    "shadows": true,
+    "wide": 0.2
+   },
+   {
+    "kind": "fill",
+    "lux": 0.5,
+    "color": [
+     0.85,
+     0.9,
+     1.0
+    ]
+   }
+  ]
+ },
+ "face-90-drawn_and_strange": {
+  "lamps": [
+   {
+    "kind": "directional",
+    "name": "key",
+    "world": -180,
+    "up": 35,
+    "lux": 8,
+    "color": [
+     1,
+     0.88,
+     0.74
+    ],
+    "shadows": true,
+    "wide": 0.35
+   },
+   {
+    "kind": "directional",
+    "name": "rim",
+    "world": 0,
+    "up": 30,
+    "lux": 2.0,
+    "color": [
+     0.55,
+     0.72,
+     1.0
+    ],
+    "shadows": true,
+    "wide": 0.2
+   },
+   {
+    "kind": "fill",
+    "lux": 0.5,
+    "color": [
+     0.85,
+     0.9,
+     1.0
+    ]
+   }
+  ]
+ },
+ "face-45-drawn_and_strange": {
+  "lamps": [
+   {
+    "kind": "directional",
+    "name": "key",
+    "world": -135,
+    "up": 35,
+    "lux": 8,
+    "color": [
+     1,
+     0.88,
+     0.74
+    ],
+    "shadows": true,
+    "wide": 0.35
+   },
+   {
+    "kind": "directional",
+    "name": "rim",
+    "world": 45,
+    "up": 30,
+    "lux": 2.0,
+    "color": [
+     0.55,
+     0.72,
+     1.0
+    ],
+    "shadows": true,
+    "wide": 0.2
+   },
+   {
+    "kind": "fill",
+    "lux": 0.5,
+    "color": [
+     0.85,
+     0.9,
+     1.0
+    ]
+   }
+  ]
+ },
+ "face+0-drawn_and_strange": {
+  "lamps": [
+   {
+    "kind": "directional",
+    "name": "key",
+    "world": -90,
+    "up": 35,
+    "lux": 8,
+    "color": [
+     1,
+     0.88,
+     0.74
+    ],
+    "shadows": true,
+    "wide": 0.35
+   },
+   {
+    "kind": "directional",
+    "name": "rim",
+    "world": 90,
+    "up": 30,
+    "lux": 2.0,
+    "color": [
+     0.55,
+     0.72,
+     1.0
+    ],
+    "shadows": true,
+    "wide": 0.2
+   },
+   {
+    "kind": "fill",
+    "lux": 0.5,
+    "color": [
+     0.85,
+     0.9,
+     1.0
+    ]
+   }
+  ]
+ },
+ "face+45-drawn_and_strange": {
+  "lamps": [
+   {
+    "kind": "directional",
+    "name": "key",
+    "world": -45,
+    "up": 35,
+    "lux": 8,
+    "color": [
+     1,
+     0.88,
+     0.74
+    ],
+    "shadows": true,
+    "wide": 0.35
+   },
+   {
+    "kind": "directional",
+    "name": "rim",
+    "world": 135,
+    "up": 30,
+    "lux": 2.0,
+    "color": [
+     0.55,
+     0.72,
+     1.0
+    ],
+    "shadows": true,
+    "wide": 0.2
+   },
+   {
+    "kind": "fill",
+    "lux": 0.5,
+    "color": [
+     0.85,
+     0.9,
+     1.0
+    ]
+   }
+  ]
+ },
+ "face+90-drawn_and_strange": {
+  "lamps": [
+   {
+    "kind": "directional",
+    "name": "key",
+    "world": 0,
+    "up": 35,
+    "lux": 8,
+    "color": [
+     1,
+     0.88,
+     0.74
+    ],
+    "shadows": true,
+    "wide": 0.35
+   },
+   {
+    "kind": "directional",
+    "name": "rim",
+    "world": 180,
+    "up": 30,
+    "lux": 2.0,
+    "color": [
+     0.55,
+     0.72,
+     1.0
+    ],
+    "shadows": true,
+    "wide": 0.2
+   },
+   {
+    "kind": "fill",
+    "lux": 0.5,
+    "color": [
+     0.85,
+     0.9,
+     1.0
+    ]
+   }
+  ]
+ },
+ "side4": {
+  "of": "middle",
+  "lamps": [
+   {
+    "kind": "directional",
+    "name": "key",
+    "round": -75,
+    "up": 32,
+    "lux": 9,
+    "color": [
+     1,
+     0.88,
+     0.72
+    ],
+    "shadows": true,
+    "wide": 0.25
+   },
+   {
+    "kind": "directional",
+    "name": "rim",
+    "round": 140,
+    "up": 22,
+    "lux": 1.6,
+    "color": [
+     0.55,
+     0.72,
+     1.0
+    ],
+    "shadows": true,
+    "wide": 0.02
+   },
+   {
+    "kind": "fill",
+    "lux": 0.22,
+    "color": [
+     0.8,
+     0.87,
+     1.0
+    ]
+   }
+  ]
+ },
+ "side5": {
+  "of": "middle",
+  "lamps": [
+   {
+    "kind": "directional",
+    "name": "key",
+    "round": -105,
+    "up": 34,
+    "lux": 10,
+    "color": [
+     1,
+     0.88,
+     0.72
+    ],
+    "shadows": true,
+    "wide": 0.25
+   },
+   {
+    "kind": "directional",
+    "name": "front",
+    "round": 25,
+    "up": 18,
+    "lux": 1.3,
+    "color": [
+     0.8,
+     0.87,
+     1.0
+    ],
+    "shadows": false,
+    "wide": 0.02
+   },
+   {
+    "kind": "fill",
+    "lux": 0.22,
+    "color": [
+     0.8,
+     0.87,
+     1.0
+    ]
+   }
+  ]
+ }
+}

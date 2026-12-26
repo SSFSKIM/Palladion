@@ -69,7 +69,7 @@ constexpr std::uint32_t crowd_slab(bool more, bool under, bool second) { return 
 
 namespace abi {
 // crowd.h.slang's.
-inline constexpr std::uint32_t kCrowdPoses = 5, kCrowdBatches = 4, kCrowdLevels = 16, kCrowdBins = 256, kCrowdLook = 13, kCrowdGrids = 5;
+inline constexpr std::uint32_t kCrowdPoses = 5, kCrowdBatches = 4, kCrowdLevels = 16, kCrowdBins = 256, kCrowdLook = 16, kCrowdGrids = 5;
 inline constexpr std::uint32_t kCrowdPicture = 1u << 28, kCrowdGlow = 1u << 29, kCrowdSame = 1u << 30, kCrowdOneSided = 1u << 31;
 inline constexpr std::uint32_t kHoldsLight = 1, kHoldsShown = 2, kHoldsSecond = 4;
 struct CrowdHead {
@@ -109,8 +109,8 @@ struct CrowdDraw {
   std::uint32_t which_stride, matrix_stride;
   std::uint32_t rows, child, row_steps;
   std::uint32_t first_unit, units, first_pose;
-  std::uint32_t own[4];
-  std::uint32_t pad[2];
+  std::uint32_t own[5];
+  std::uint32_t pad;
   float base[4], emission[4], params[4];
 };
 static_assert(sizeof(CrowdDraw) == 128);

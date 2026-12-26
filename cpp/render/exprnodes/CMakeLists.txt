@@ -26,8 +26,8 @@ pld_test(pld_exprnodes_test
   DEPS pld_exprnodes pld_exprnodes_shaders pld_exprnodes_control_shaders pld_gpu_trace
        pld_gpu_testkit pld_eval_testing pld_motion_composite)
 target_include_directories(pld_exprnodes_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-target_compile_definitions(pld_exprnodes_test PRIVATE "PLD_SPIRV_VAL=\"${PLD_SPIRV_VAL}\""
-                                                      "PLD_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
+target_compile_definitions(pld_exprnodes_test PRIVATE "PLD_SPIRV_VAL=\"${PLD_SPIRV_VAL}\"")
+pld_source_paths(tests/provisional_test.cpp PLD_SOURCE_DIR=${CMAKE_SOURCE_DIR})
 
 # The harness (each surface's streams against its formula on the CPU, D21's cuts, the negative controls): a GPU executable
 # run through cpp/gpu/testkit/run_battery.sh by the n4-expr jobs, never a host-default ctest.

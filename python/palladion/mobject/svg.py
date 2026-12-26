@@ -20,7 +20,7 @@ import numpy as np
 
 from palladion.core import Group, GradientStop, ImagePaint, LinearGradient, PaintUse, RadialGradient, SoftPicture, StopList, WholePicture
 from palladion.core import Path as PathNode
-from palladion.core.nodes import Prop
+from palladion.core.nodes import LinearPath, Prop
 from palladion.expr import call_site
 from palladion.ir import schema_fb as fb
 from palladion.paint import node as _gradients
@@ -76,7 +76,7 @@ class SVGShape(PaintedShape):
 
     def _lower_to_node(self) -> None:
         super()._lower_to_node()
-        if self._widths is None:
+        if self._widths is None or type(self.node) is LinearPath:  # one that bends has them at its own points
             return
         if len(self._widths) != len(self._pts):
             self._made_even()
@@ -361,14 +361,12 @@ def shapes(part) -> list:
 
 
 def _file(given) -> tuple[str, bytes]:
-    path = Path(os.fspath(given)).expanduser()
-    tried = [path]
-    if not path.is_absolute():  # beside the script too
-        tried.append(Path(call_site()[0]).parent / path)
-    for p in tried:
-        if p.is_file():
-            return str(given), p.read_bytes()
-    raise FileNotFoundError(f"no file {str(given)!r}" + (f", neither here nor beside the script ({tried[1]})" if len(tried) > 1 else ""))
+    from palladion import files
+
+    try:
+        return str(given), files.found(given, call_site()[0]).read_bytes()
+    except files.FileUnread as e:
+        raise FileNotFoundError(f"{str(given)!r}: {e}. Put it beside the script, or in a directory there") from None
 
 
 __all__ = ["SVGMobject", "SvgWarning"]

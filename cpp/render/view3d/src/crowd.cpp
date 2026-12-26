@@ -285,7 +285,7 @@ CrowdNodes add_crowd_on(GraphBuilder& b, const scene::FrameDescription& d, U wid
 }
 
 bool has_crowd(const scene::FrameDescription& d) {
-  return d.scene3 && std::ranges::any_of(d.scene3->runs, [](const auto& placed) { return placed.run->apart > 0; });
+  return d.scene3 && std::ranges::any_of(d.scene3->runs, [](const auto& placed) { return placed.run->crowd; });
 }
 
 CrowdPlan CrowdPlan::of(const scene::FrameDescription& d, U width, U height, bool parted) {
@@ -293,8 +293,8 @@ CrowdPlan CrowdPlan::of(const scene::FrameDescription& d, U width, U height, boo
   p.parted = parted;
   bool light = false, shown = false;
   for (const auto& placed : d.scene3->runs)
-    for (std::size_t k = 0; placed.run->apart && k < placed.run->draws.size(); ++k)
-      if (const scene::Draw3& draw = placed.run->draws[k]; draw.flat) {
+    for (std::size_t k = 0; placed.run->crowd && k < placed.run->draws.size(); ++k)
+      if (const scene::Draw3& draw = placed.run->draws[k]; draw.apart()) {
         (draw.domain == schema::RadiometricDomain::DisplayReferred ? shown : light) = true;
         p.low = p.low || takes_low(draw);
       }
@@ -338,7 +338,7 @@ std::shared_ptr<const Crowd> Crowd::of(std::shared_ptr<const FrameData> view, co
   Bytes units = 0;
   double count[2] = {}, own[2] = {};  // of those of light, and of those shown
   s.each_draw([&](U i, const scene::Draw3& draw) {
-    if (!draw.flat) return;
+    if (!draw.apart()) return;
     const scene::FlatPicture& flat = *draw.flat;
     const eval::RowWork& w = *draw.copied->places;
     const rows::Layout l = rows::layout_of(w);

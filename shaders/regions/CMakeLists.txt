@@ -24,6 +24,13 @@ target_sources(pld_motion_shaders PRIVATE "${_gen}/tables.cpp")
 target_include_directories(pld_motion_shaders PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/frame/src")
 pld_gpu_shader_library(pld_regions_check_shaders NAMESPACE palladion::render::regions::check NO_CONTRACT
   SOURCES cluster_check.slang input_check.slang)
+# Each view over a list of colours.
+file(RELATIVE_PATH _looks_impl "${_gen}" "${CMAKE_CURRENT_SOURCE_DIR}/looks_check.slang")
+file(CONFIGURE OUTPUT "${_gen}/looks_check.slang" CONTENT
+  "#include \"views.slang\"\n#include \"${_looks_impl}\"\n")
+pld_gpu_shader_library(pld_looks_check_shaders NAMESPACE palladion::render::regions::looks NO_CONTRACT
+  SOURCES "${_gen}/looks_check.slang")
+add_dependencies(pld_looks_check_shaders pld_motion_shaders)
 
 # The folds that add several shutter steps in a pass.
 file(RELATIVE_PATH _views_impl "${_gen}" "${CMAKE_CURRENT_SOURCE_DIR}/compose_views.slang")
@@ -63,6 +70,10 @@ file(CONFIGURE OUTPUT "${_gen}/shutter_given_posed_one.slang" CONTENT
 foreach(_name shutter_given_posed shutter_given_posed_one)
   file(CONFIGURE OUTPUT "${_gen}/${_name}_crowd.slang" CONTENT "#define CROWD\n#include \"${_name}.slang\"\n")
 endforeach()
+# The kernels for cards where none leans.
+foreach(_name shutter shutter_one shutter_shown)
+  file(CONFIGURE OUTPUT "${_gen}/${_name}_upright.slang" CONTENT "#define UPRIGHT\n#include \"${_name}.slang\"\n")
+endforeach()
 # Their picture's kernels again, for the tiles that no overlay has anything in.
 foreach(_name shutter shutter_one shutter_shown shutter_given shutter_given_one shutter_posed shutter_posed_one shutter_posed_shown shutter_given_posed shutter_given_posed_one)
   file(CONFIGURE OUTPUT "${_gen}/${_name}_bare.slang" CONTENT "#define BARE\n#include \"${_name}.slang\"\n")
@@ -81,7 +92,7 @@ file(CONFIGURE OUTPUT "${_gen}/shutter_motion.slang" CONTENT
 pld_gpu_shader_library(pld_shutter_shaders NAMESPACE palladion::render::regions::shaders NO_CONTRACT
   SOURCES "${_gen}/shutter.slang" "${_gen}/shutter_one.slang" "${_gen}/shutter_shown.slang" "${_gen}/shutter_given.slang" "${_gen}/shutter_given_one.slang"
           "${_gen}/shutter_motion.slang" "${_gen}/shutter_bare.slang" "${_gen}/shutter_one_bare.slang" "${_gen}/shutter_shown_bare.slang" "${_gen}/shutter_given_bare.slang"
-          "${_gen}/shutter_given_one_bare.slang" ${_codes} shutter_tiles.slang
+          "${_gen}/shutter_given_one_bare.slang" "${_gen}/shutter_upright.slang" "${_gen}/shutter_one_upright.slang" "${_gen}/shutter_shown_upright.slang" ${_codes} shutter_tiles.slang
           "${_gen}/shutter_posed.slang" "${_gen}/shutter_posed_one.slang" "${_gen}/shutter_posed_bare.slang" "${_gen}/shutter_posed_one_bare.slang" "${_gen}/shutter_posed_shown.slang" "${_gen}/shutter_posed_shown_bare.slang" "${_gen}/shutter_tiles_posed.slang"
           "${_gen}/shutter_given_posed.slang" "${_gen}/shutter_given_posed_one.slang" "${_gen}/shutter_given_posed_bare.slang" "${_gen}/shutter_given_posed_one_bare.slang"
           "${_gen}/shutter_given_posed_crowd.slang" "${_gen}/shutter_given_posed_one_crowd.slang" "${_gen}/shutter_posed_hides.slang"

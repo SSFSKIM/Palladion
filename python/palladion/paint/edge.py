@@ -109,7 +109,7 @@ _FIXED = ("an edge that is soft by a direction on {}, whose outline is not fixed
 
 def _box(shapes: list) -> tuple:
     """The box in the scene of what these draw, as half its width and height and its middle."""
-    ends = [(x - w, y - v, x + w, y + v) for w, _, _, v, x, y in (_paint._outline_box(n, _paint._inverse(p), what=_FIXED) for n, p in shapes)]
+    ends = [(x - w, y - v, x + w, y + v) for w, _, _, v, x, y in (_paint.outline_box(n, _paint._inverse(p), what=_FIXED) for n, p in shapes)]
     x0, y0 = (min(e[k] for e in ends) for k in (0, 1))
     x1, y1 = (max(e[k] for e in ends) for k in (2, 3))
     return (x1 - x0) / 2, (y1 - y0) / 2, (x0 + x1) / 2, (y0 + y1) / 2

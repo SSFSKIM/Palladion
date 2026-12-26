@@ -40,6 +40,7 @@ namespace palladion::eval {
 struct ExprPathPrep {
   std::vector<std::uint8_t> verbs;         // PathVerb values
   std::shared_ptr<const std::vector<std::uint32_t>> pieces;  // null: no curve was cut (PathVerbs.pieces)
+  std::vector<double> widths;             // the stroke's at each point, or none (PathVerbs.widths)
   std::vector<std::uint32_t> points;       // its outputs, x and y per point
   std::shared_ptr<const Program> program;  // `points` compiled, no parameter
   bool per_instant = false;                // realized at each instant, not once

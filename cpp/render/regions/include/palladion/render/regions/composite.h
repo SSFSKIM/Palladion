@@ -40,8 +40,13 @@ graph::Form overlay_tiled_form();
 inline constexpr char kPicture[] = "motion.display-linear.v1";  // RGBA32Float
 // What a package's effect makes of the picture (cpp/render/package), RGBA16Float: whoever reads the picture reads either.
 inline constexpr char kPackagePicture[] = "package.picture.v1";
-/// Its form, for whoever writes or reads it: once in a registry, whichever of them is registered first.
+// And what a frame's layers in the world are laid down in (cpp/render/world2d), the same but for how it is made: in the
+// frame's own unit (graph::Form::together), because all the parts that it reads would else need units before its own.
+inline constexpr char kWorldPicture[] = "world2d.picture.v1";
+/// Both forms, for whoever writes or reads one: once in a registry, whichever of them is registered first.
 void add_package_picture(graph::Registry& r);
+/// All that a reader of the picture reads.
+std::vector<std::string> picture_forms();
 inline constexpr char kPicking[] = "motion.picking.v1";         // uint32 Readback
 
 // Only a Tier 0 resolve with the same settings across the shutter may
@@ -62,6 +67,9 @@ class CompositeFrame {
   U height() const { return height_; }
   U steps() const { return steps_; }
   U view() const { return view_; }
+  // The view transform in a pushed block's flags, and that it sees its light by an exposure (compose_step.slang, EXPOSED).
+  U look() const { return view_ | (above_ ? 0x40 : 0) | (view_ && exposed_ ? 0x80 : 0); }
+  bool finished() const { return exposed_ || above_; }  // whether it is light that a finish has still to make a picture of
   ir::OutputTransform output() const { return output_; }  // the video's, which the output kinds alone read
   bool single_run() const { return single_run_; }
   bool local() const { return !tiles_.empty(); }
@@ -77,7 +85,7 @@ class CompositeFrame {
  private:
   U width_, height_, steps_, view_, active_ = 0;
   ir::OutputTransform output_ = ir::OutputTransform::Srgb;
-  bool single_run_ = false;
+  bool single_run_ = false, exposed_ = false, above_ = false;
   Rect middle_{};
   std::vector<U> tiles_;  // one-based run slots by tile, then compact tile indices
 };

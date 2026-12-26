@@ -33,10 +33,18 @@ groups = ["premerge"]
 timeout = 10
 
 [[job]]
-# The mini's frames (Metal) of that job against the L4's (Vulkan), every pixel within one code; a frame that one host alone
-# has fails.
+# The mini's frames (Metal) of that job against the L4's (Vulkan), every pixel within one code; the lit sphere, 3D whose
+# light the two compilers round each in its own way, by FD15's rule for 3D (its ids aside, which the job keeps for no frame).
+# A frame that one host alone has fails.
 name = "loop-closedform-xbackend"
 hosts = ["cross"]
 consumes = [{ job = "loop-closedform", hosts = ["mac", "l4"] }]
-run = 'cmake --preset release > /dev/null && cmake --build --preset release --target pld-compare > /dev/null && build/release/bin/pld-compare dir "$PALLADION_GATE_INPUTS/loop-closedform/mac/loop-closedform/frames" "$PALLADION_GATE_INPUTS/loop-closedform/l4/loop-closedform/frames" --profile within-1 --json "$PALLADION_ARTIFACTS/loop-closedform-xbackend.json"'
+run = '''
+cmake --preset release > /dev/null && cmake --build --preset release --target pld-compare > /dev/null || exit 1
+compare="$PWD/build/release/bin/pld-compare" lit=c9-lit-sphere.png rc=0
+cd "$PALLADION_GATE_INPUTS/loop-closedform" || exit 1
+mkdir -p lit/mac lit/l4 && mv mac/loop-closedform/frames/$lit lit/mac/ && mv l4/loop-closedform/frames/$lit lit/l4/ || exit 1
+"$compare" dir mac/loop-closedform/frames l4/loop-closedform/frames --profile within-1 --json "$PALLADION_ARTIFACTS/loop-closedform-xbackend.json" || rc=$?
+"$compare" image lit/mac/$lit lit/l4/$lit --max-code 8 --max-fraction-over 1:0.0001 --json "$PALLADION_ARTIFACTS/lit-xbackend.json" || rc=$?
+exit $rc'''
 groups = ["xbackend", "premerge"]

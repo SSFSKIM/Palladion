@@ -13,6 +13,7 @@
 #include "palladion/render/coverage2d/bin.h"
 #include "palladion/render/coverage2d/layer_view.h"
 #include "palladion/render/coverage2d/node.h"
+#include "palladion/render/coverage2d/plane_draw.h"
 #include "palladion/render/coverage2d/soft.h"
 
 namespace palladion::render::coverage2d {
@@ -25,7 +26,18 @@ struct DrawnCard {
   std::shared_ptr<const scene::PictureContent> content;
   std::array<double, 6> to{};  // its space, y up, to the frame's pixels
   LayerPlace place;            // counted in the frame's own tiles of 16 x 16 pixels
+  // A drawing on a plane: its means over a pixel are of light. `content` is then laid on the pixels already, but for its
+  // rows near the horizon, each strip of which is a drawing of its own, whose tiles are all drawn and none kept.
+  bool light = false;
+  PlaneStrips strips;
+  struct Strip {
+    std::shared_ptr<const scene::PictureContent> content;
+    LayerPlace place;
+  };
+  std::vector<Strip> rows;
 };
+// Of a drawing seen through `map` in a frame of the size; of no tiles where it shows nothing. Nullopt: as plane_drawing.
+std::optional<DrawnCard> plane_card(const scene::PictureContent&, const PlaneMap& map, int width, int height, const CpuResources&);
 // Where a content of this box shows in a frame of the size. Of no tiles: nowhere.
 LayerPlace drawn_place(const std::array<double, 4>& box, const std::array<double, 6>& to, int width, int height);
 
@@ -33,15 +45,17 @@ class DrawnCards {
  public:
   struct Input {
     bin::Upload upload;
+    std::vector<bin::Upload> rows;  // of the strips
     uint64_t first = 0;  // of its words in the product, in bytes
     uint32_t words = 0;  // after its tiles'
   };
-  // What the front passes draw a card from; its upload holds why where they don't take it.
+  // What the front passes draw a card from; its upload holds why where they don't take it, or a strip of it.
   static Input lay(const DrawnCard&, const CpuResources&, bin::PathStore* = nullptr, SoftStore* = nullptr);
   DrawnCards(std::vector<DrawnCard> cards, std::vector<Input> laid);  // of cards that they take
   const std::vector<DrawnCard>& cards() const { return cards_; }
   const std::vector<Input>& laid() const { return laid_; }
   uint64_t bytes() const { return bytes_; }
+  size_t drawings() const;       // with the strips
   graph::Params params() const;  // the node's: a hash of all that it draws, and kCardsRoom
  private:
   std::vector<DrawnCard> cards_;

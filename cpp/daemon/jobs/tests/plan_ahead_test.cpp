@@ -12,6 +12,7 @@
 #include "jobs_fixture.h"
 #include "mixed.h"
 #include "palladion/media/chunks.h"
+#include "palladion/render/loop/engine.h"
 #include "plan_ahead.h"
 
 namespace palladion::daemon::jobs::detail {
@@ -43,6 +44,22 @@ std::vector<std::uint8_t> moves_and_rests(int beats, std::int64_t length, double
   return std::move(built->file);
 }
 
+// A triangle in 3D at `x` of each frame.
+std::vector<std::uint8_t> placed_3d(const std::vector<double>& x) {
+  et::Package p;
+  std::vector<std::uint32_t> each;
+  for (std::size_t f = 0; f < x.size(); ++f) each.push_back(p.frames(1));
+  p.t().root = p.seq(each);
+  p.camera();
+  const std::uint32_t mesh = p.mesh(0);
+  for (std::size_t f = 0; f < x.size(); ++f)
+    p.tween(mesh, S::PropertyId::Translation, each[f], et::constant({x[f], 0, 0}), et::constant({x[f], 0, 0}));
+  ir::Diagnostics d;
+  std::optional<ir::BuiltPackage> built = ir::build_package(p.wire(), d);
+  if (!built) throw std::runtime_error("the test package does not build: " + et::messages(d));
+  return std::move(built->file);
+}
+
 struct Film : ::testing::Test {
   Daemon files;  // for its directory
   std::vector<ChunkPackage> packages;
@@ -50,6 +67,8 @@ struct Film : ::testing::Test {
   std::map<std::string, int> looked;
   std::set<std::string> kept;  // the store
   std::atomic<bool> somebody_draws{false};
+  std::function<void()> before_a_frame;  // is described, on its thread
+  render::source::Blur blur;
 
   std::uint32_t add(const std::vector<std::uint8_t>& package) {
     const fs::path at = files.dir / (std::to_string(packages.size()) + ".pldn");
@@ -62,13 +81,16 @@ struct Film : ::testing::Test {
   static std::string name(std::span<const ir::Hash> keys) { return media::chunkKey("a stream", {}, keys).hex(); }
   static constexpr media::CutRule kRule{.window = 20, .longest = 60};
   PlanAhead::With with(std::vector<PlanAhead::Part> parts) {
-    return {.packages = packages, .parts = std::move(parts), .blur = {}, .rule = kRule, .name = name,
+    return {.packages = packages, .parts = std::move(parts), .blur = blur, .rule = kRule, .name = name,
             .there = [this](const PlanAhead::Chunk& c) {
               std::lock_guard l(m);
               ++looked[c.key];
               return kept.contains(c.key);
             },
-            .give_way = [this] { return somebody_draws.load(); }};
+            .give_way = [this] {
+              if (before_a_frame) before_a_frame();
+              return somebody_draws.load();
+            }};
   }
   PlanAhead::Part shot(std::uint32_t package, std::int64_t first = 0, std::int64_t end = 0) const {
     return {package, first, (end ? end : packages[package].facts.frames) - first, {}};
@@ -80,7 +102,7 @@ struct Film : ::testing::Test {
     ir::Diagnostics d;
     std::vector<ir::Hash> out;
     eval::LooseCurves loose;
-    for (const Shown& s : describe_frames(opened_scene(packages[package].file), frames, {}, d, loose).value()) out.push_back(s.key);
+    for (const Shown& s : describe_frames(opened_scene(packages[package].file), frames, blur, d, loose).value()) out.push_back(s.key);
     return out;
   }
   std::vector<ir::Hash> keys_of(const PlanAhead::Part& p) const {
@@ -161,14 +183,137 @@ TEST_F(Film, TheChunksAreThoseOfTheWholePlan) {
         if (k && keys[k] == keys[k - 1]) continue;  // of a hold, which is drawn at its first frame
         const auto description = plan.description(p.package, p.first + std::int64_t(k));
         ASSERT_TRUE(description) << part << ' ' << k;
-        EXPECT_EQ(shown_by(*opened_scene(packages[p.package].file), *description).key, keys[k]);
+        EXPECT_EQ(shown_by(*opened_scene(packages[p.package].file), *description, {}).key, keys[k]);
         EXPECT_FALSE(plan.description(p.package, p.first + std::int64_t(k))) << "given twice";
       }
     }
 }
 
+// However unevenly the threads get on, and whatever they take over from one another, every frame is one thread's.
+TEST_F(Film, EveryFrameIsDescribedOnce) {
+  std::atomic<int> described{0};
+  std::atomic<unsigned> seed{0};
+  before_a_frame = [&] {
+    thread_local std::mt19937 random(++seed);
+    ++described;
+    std::this_thread::sleep_for(std::chrono::microseconds(random() % 8 ? random() % 100 : random() % 4000));
+  };
+  for (const std::int64_t frames : {3, 40, 41, 230, 900}) {
+    SCOPED_TRACE(frames);
+    const std::uint32_t a = add(moves_and_rests(1, frames, 2));
+    described = 0;
+    PlanAhead plan(with({shot(a)}));
+    all_of(plan);
+    EXPECT_EQ(described, frames);
+    EXPECT_TRUE(plan.whole(0));
+    EXPECT_TRUE(std::ranges::equal(plan.keys(0), keys_of(a)));
+  }
+  // Those too that a shot's first and last frames are only made from, wherever a block is taken apart: of these, no
+  // description is kept.
+  blur.beside = true;
+  static int made = 0;  // each is another package, as above
+  for (int round = 0; round < 40; ++round) {
+    SCOPED_TRACE(round);
+    ++made;
+    const int first = round % 5, frames = 1 + round * 7 % 60, after = round % 4;
+    std::vector<double> x;
+    for (int f = 0; f < first + frames + after; ++f) x.push_back(f + .001 * made);
+    const std::uint32_t a = add(placed_3d(x));
+    described = 0;
+    PlanAhead plan(with({shot(a, first, first + frames)}));
+    all_of(plan);
+    EXPECT_EQ(described, std::min(first, 3) + frames + std::min(after, 3));
+    EXPECT_TRUE(plan.whole(0));
+    EXPECT_TRUE(std::ranges::equal(plan.keys(0), keys_of(shot(a, first, first + frames))));
+    for (int f = 0; f < int(x.size()); ++f) EXPECT_EQ(plan.description(a, f) != nullptr, f >= first && f < first + frames) << f;
+  }
+}
+
+// A film of 40 frames is more than two threads' work, and what one thread is slow at is not left to it.
+TEST_F(Film, NoThreadIsLeftWithTheRest) {
+  const std::size_t processors = render::loop::usableCpus();
+  if (processors < 4) GTEST_SKIP() << "too few processors";
+  std::map<std::thread::id, int> of;
+  std::mutex mine;
+  std::thread::id slow;
+  before_a_frame = [&] {
+    bool is_slow;
+    {
+      std::lock_guard l(mine);
+      if (of.empty()) slow = std::this_thread::get_id();
+      is_slow = slow == std::this_thread::get_id();
+      ++of[std::this_thread::get_id()];
+    }
+    std::this_thread::sleep_for(is_slow ? 40ms : 2ms);
+  };
+  {
+    PlanAhead plan(with({shot(add(moves_and_rests(1, 40, 2)))}));
+    all_of(plan);
+  }
+  EXPECT_GT(of.size(), 2u);
+  of.clear();
+  {
+    PlanAhead plan(with({shot(add(moves_and_rests(1, std::int64_t(48 * processors), 2)))}));
+    all_of(plan);
+  }
+  EXPECT_LT(of[slow], 24);  // a whole block, as it had at the start
+}
+
+// A frame that shares its light with those beside it is named by them too: by an edit of one, those that read it change their
+// names and no others, a still stretch has one but for its start, and a plan that is made ahead names every frame, of a part
+// whose frames read some outside it too, as the whole plan does.
+TEST_F(Film, AFrameIsNamedByTheFramesItIsMadeFrom) {
+  std::vector<double> x;
+  for (int f = 0; f < 70; ++f) x.push_back(f < 20 ? .1 * f : f < 40 ? 2 : 2 - .1 * (f - 39));
+  const std::uint32_t a = add(placed_3d(x));
+  const std::vector<ir::Hash> themselves = keys_of(a);
+  blur.beside = true;
+  const std::vector<ir::Hash> names = keys_of(a);
+  std::set<std::size_t> same;  // as the frame before
+  for (std::size_t f = 1; f < names.size(); ++f)
+    if (names[f] == names[f - 1]) same.insert(f);
+  std::set<std::size_t> rest;
+  for (std::size_t f = 24; f < 37; ++f) rest.insert(f);  // 23 is the first that reads nothing of the move before, 36 the last of the next
+  EXPECT_EQ(same, rest);
+
+  x[50] += 7;
+  const std::vector<ir::Hash> edited = keys_of(add(placed_3d(x)));
+  std::set<std::size_t> renamed;
+  for (std::size_t f = 0; f < names.size(); ++f)
+    if (names[f] != edited[f]) renamed.insert(f);
+  EXPECT_EQ(renamed, (std::set<std::size_t>{47, 49, 50, 51, 53}));
+
+  // One frame's name by itself, as an author's picture has it, and of some that lie apart.
+  ir::Diagnostics d;
+  eval::LooseCurves loose;
+  const std::vector<std::int64_t> some{0, 23, 24, 69, 68, 41};
+  for (const std::int64_t f : some)
+    EXPECT_EQ(describe_frames(opened_scene(packages[a].file), std::span(&f, 1), blur, d, loose).value()[0].key, names[std::size_t(f)]) << f;
+  const auto apart = describe_frames(opened_scene(packages[a].file), some, blur, d, loose).value();
+  for (std::size_t k = 0; k < some.size(); ++k) EXPECT_EQ(apart[k].key, names[std::size_t(some[k])]) << some[k];
+
+  // Of a package that nobody has planned, so that the plan ahead describes what it needs.
+  using M = W::MixedFrame;
+  x[50] += 1;
+  const std::uint32_t fresh = add(placed_3d(x)), other = add(placed_3d(std::vector<double>(x.rbegin(), x.rend())));
+  PlanAhead::Part passage;
+  for (int k = 0; k < 6; ++k) passage.mixed.push_back(M(30 + k, k, k + 1, 7, fresh, other, 0, W::Over::Picture));
+  passage.count = 6;
+  // (The first part is described from frame 7 on, 24 at a time, so a thread begins inside the still stretch.)
+  const std::vector<PlanAhead::Part> parts{shot(fresh, 10, 60), passage, shot(other, 6, 33)};
+  PlanAhead plan(with(parts));
+  all_of(plan);
+  EXPECT_FALSE(plan.failed(d));
+  for (std::size_t i = 0; i < parts.size(); ++i) EXPECT_TRUE(std::ranges::equal(plan.keys(i), keys_of(parts[i]))) << i;
+  EXPECT_NE(names, themselves);
+}
+
 // A frame that cannot be described ends the plan there: what stands before it is still to be made, in every part.
 TEST_F(Film, WhatComesBeforeAFrameWithoutADescriptionIsPlanned) {
+  before_a_frame = [] {
+    thread_local std::mt19937 random(std::random_device{}());
+    std::this_thread::sleep_for(std::chrono::microseconds(random() % 3000));
+  };
   const std::uint32_t good = add(moves_and_rests(7, 25, 2)), bad = add(moves_and_rests(9, 26, 1e39));
   const std::vector<PlanAhead::Part> parts{shot(good), shot(bad), shot(good, 10)};
   PlanAhead plan(with(parts));
@@ -178,6 +323,7 @@ TEST_F(Film, WhatComesBeforeAFrameWithoutADescriptionIsPlanned) {
   EXPECT_TRUE(d.has_errors());
   EXPECT_TRUE(plan.whole(0));
   EXPECT_FALSE(plan.whole(1));
+  EXPECT_GE(plan.keys(1).size(), 208u);  // all before the last move, whoever had them
   EXPECT_EQ(plan.chunks(0).size(), cut(parts[0]).size());
   EXPECT_GE(plan.chunks(1).size(), 2u);  // of the 208 frames before the last move
   std::size_t of_the_second = 0;

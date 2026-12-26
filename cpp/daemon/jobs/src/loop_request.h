@@ -17,6 +17,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -31,18 +32,20 @@
 #include "palladion/render/source/setup.h"
 #include "palladion/render/tier0/thread_pool.h"
 #include "render_job.h"
+#include "squeeze.h"
 
 namespace palladion::daemon::jobs::detail {
 
 // What the frames of one 2D function are drawn with, and of one form of motion blur: plain steps, or two views of what
 // moves in 3D with a lookup (render/view3d/shutter.h). Each has an epoch of its own, so their frames never share a key.
 struct Drawing {
-  using Name = std::tuple<std::string, bool, bool>;  // the function's, two_views, and whether with what draws layers in the world
-  bool two_views = false;
+  using Name = std::tuple<std::string, bool, bool, bool>;  // the function's, two_views, one_view, and whether with what draws layers in the world
+  bool two_views = false;  // or, where a frame has it, from one view in the middle of the shutter (Name's one_view)
   std::shared_ptr<const graph::RegistrySnapshot> registry;  // every scene's part, which names the frames' epoch
   std::shared_ptr<const graph::RegistrySnapshot> plain;     // with no formula's kernels: a scene's that has none
-  // The plain one's by the groups a preset chose, being made since the first request for one that will draw, beside the
-  // frames (graph::Pipelines::begin). The process's end waits for no thread of it (palladiond.cpp).
+  // The plain one's by the groups a preset chose, being made since the first request for one that will draw: what frames
+  // ask for beside them, and the rest while no request is there (graph::Pipelines::begin). The process's end waits for no
+  // thread of it (palladiond.cpp).
   std::map<std::string, std::shared_ptr<const graph::Pipelines>> pipelines;
 };
 
@@ -54,6 +57,9 @@ class Presence {
   void leave(bool video);
   std::uint32_t videos() const { return videos_; }
   std::uint32_t pictures() const { return pictures_; }
+  // Whether nobody is in, and nobody has been for half a second: one command asks in several requests. For work that would
+  // take processors from who draws (graph::Pipelines::begin).
+  bool idle() const;
   // Alone at once, or not at all: from outside, or from a request (`inside`), which stays in.
   bool try_alone(bool inside);
   // From outside: alone once those in it have left, or not at all where one of them makes a video.
@@ -71,20 +77,27 @@ class Presence {
  private:
   void step_out();
   void step_in();
-  std::mutex m_;
+  mutable std::mutex m_;
   std::condition_variable cv_;
   std::uint32_t in_ = 0, wanted_ = 0;
+  std::chrono::steady_clock::time_point left_ = {};  // when the last one did
   std::atomic<std::uint32_t> pictures_{0};
   std::atomic<std::uint32_t> videos_{0};  // one that is out for a moment is one still
   bool alone_ = false;
 };
 
+class LoopRequest;
+
 struct LoopGpu {
   std::unique_ptr<gpu::Device> device;
-  std::string kept_in;  // where the device's pipelines wait for the next daemon; empty: nowhere
   Presence presence;  // each request is in for its whole life
   std::atomic<std::chrono::steady_clock::duration> last_video{};  // when it had made one (loop_draws_pictures)
-  std::atomic<const char*> held{nullptr};  // the job that the load guard may hold back, which the log then names
+  // The request whose job the load guard may hold back: it is told, by the engine's thread, and may be over by then.
+  struct Held {
+    std::mutex m;
+    const LoopRequest* request = nullptr;
+    std::optional<bool> told;  // the last it was told: whether it is held back
+  } held;
 
   std::mutex m;  // what is below: each of it is stable once made, but for a thread that is alone
   std::map<Drawing::Name, Drawing> drawings;  // each made when first asked for
@@ -105,7 +118,7 @@ struct LoopGpu {
 
 class LoopRequest {
  public:
-  enum class For : bool { Pictures, Video };
+  enum class For : std::uint8_t { Pictures, Video, Openings };  // the last: pictures without the settings' blur
   // `job` opens the messages. What is given outlives the request. `draws_3d`: whether a package of it does
   // (PackageFacts), which decides only what it waits for.
   LoopRequest(const JobRequest&, const char* job, const W::RenderSettings*, For, Laps* = nullptr, bool draws_3d = true);
@@ -121,12 +134,13 @@ class LoopRequest {
   } const in;
   const W::RenderSettings* const settings;
   // How motion blur is drawn, and of what (loop_request.cpp, blur_of); the shutter itself is in `blur`.
-  struct How { bool two_views = false, only_3d = false; } const how;
+  struct How { bool two_views = false, only_3d = false, one_view = false; } const how;
   Drawing& drawing;  // of the 2D function asked for
   std::shared_ptr<const graph::ResolvedPreset> preset;
   ir::Hash render_epoch;
   std::string device;  // the backend and the adapter
   render::source::Blur blur;  // as it is drawn
+  const std::shared_ptr<render::source::InSteps> in_steps = std::make_shared<render::source::InSteps>();  // of its frames
 
   void lap(const char* part) const {
     if (laps_) (*laps_)(part);
@@ -149,11 +163,17 @@ class LoopRequest {
   // Has the engine give the device back what nobody reads, once the other requests are over. This one may have no job, and
   // asks for the engine again afterwards. False where no request had left anything since it last did.
   bool let_go();
-  // A stream's window in the engine: this machine's.
-  static std::uint32_t window();
+  // A stream's window in the engine: this machine's, and fewer frames where they are blurred. Each of those
+  // holds about a gigabyte at 1080p: more at once keep the GPU no busier, and wait for memory that the driver has to make.
+  std::uint32_t window() const;
+  static std::uint32_t widest_window();
   // One stream of the source's positions into a sink. A master is what the load guard holds back on a busy host.
   render::loop::EngineJob job_of(const Making&, std::shared_ptr<render::loop::JobSource>, std::uint32_t positions,
                                  std::shared_ptr<render::loop::Sink>, render::loop::Class = render::loop::Class::Master) const;
+
+  // Why the job takes longer, or that it no longer does, for who waits for it and for the log: a clause whose subject is
+  // the job. Any thread, while the request is there.
+  void note(const std::string& what) const;
 
   // Errors the backend has reported since the request began.
   std::uint32_t errors() const { return std::uint32_t(g.device->errorCount() - errors_); }
@@ -168,6 +188,7 @@ class LoopRequest {
   std::shared_ptr<const graph::ResolvedPreset> preset_on(const graph::RegistrySnapshot&, bool flat = false) const;
   std::shared_ptr<const graph::Pipelines> pipelines(bool world = false) const;
   Laps* const laps_;
+  const For what_;
   const bool draws_3d_;
   const std::uint64_t errors_;
 };
@@ -184,6 +205,7 @@ class Running {
   render::loop::JobId add(render::loop::EngineJob job);
   void extend(render::loop::JobId, std::uint32_t had, render::loop::StreamMore);  // its first stream, which had so many positions
   void wait();    // until the last job has ended
+  void look();    // tells the request where its frames wait for memory; to be called now and then
   void settle();  // until nothing of any is left: ends the daemon where that does not come
   // Throws where this job did not end well, or the last one where none is named. A LoopRefusal where it asked for what the
   // loop cannot make, or never has the memory for, and nothing failed (loop::Engine::faulted).
@@ -193,6 +215,7 @@ class Running {
  private:
   LoopRequest& by_;
   std::vector<render::loop::JobId> jobs_;
+  Squeeze squeeze_;
 };
 
 }  // namespace palladion::daemon::jobs::detail

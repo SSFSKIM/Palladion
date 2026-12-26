@@ -30,6 +30,7 @@ struct Box {
   float opacity = 1;
   bool lit = true;       // else it is a picture's, which no light falls on
   bool endless = false;  // the frame knows no box about it
+  bool casts = true;
 };
 const Box kFloor{{0, 0, -.5f}, {60, 60, .5f}};
 scene::Draw3 draw_of(const Box& b) {
@@ -38,7 +39,7 @@ scene::Draw3 draw_of(const Box& b) {
   w.model = {scene::Mat4{b.half[0], 0, 0, 0, 0, b.half[1], 0, 0, 0, 0, b.half[2], 0, b.at[0], b.at[1], b.at[2], 1}};
   w.domain = b.lit ? schema::RadiometricDomain::SceneReferred : schema::RadiometricDomain::DisplayReferred;
   w.material.base_color = {.5f, .5f, .5f, b.opacity};
-  w.translucent = b.opacity < 1, w.casts_shadows = true;
+  w.translucent = b.opacity < 1, w.casts_shadows = b.casts;
   return w;
 }
 /// Seen from straight above, from `high` over the floor, `tall` metres of it.
@@ -162,16 +163,17 @@ TEST(SkyGpu, AnOpenFloorGetsAllOfTheSky) {
   PLD_SKY_OPEN(dev);
   std::printf("[sky] device %s\n", tk::validationTag(*dev).c_str());
   World w(*dev);
-  for (const bool moves : {false, true}) {
-    Box floor = kFloor;
-    floor.moves = moves;
+  for (const int what : {0, 1, 2}) {  // it alone; it moves; or it lies in a box that casts no shadow, and so keeps no light out
+    Box floor = kFloor, about{{0, 0, 0}, {80, 80, 20}};
+    floor.moves = what == 1;
+    about.casts = false;
     std::vector<Arrives> got;
     std::vector<Opens> opens;
-    ASSERT_NO_FATAL_FAILURE(w(frame({floor}, from(10, 4), {from(10, 4)}), resources(), got, &opens));
+    ASSERT_NO_FATAL_FAILURE(w(frame(what == 2 ? std::vector{floor, about} : std::vector{floor}, from(10, 4), {from(10, 4)}), resources(), got, &opens));
     for (const Opens& a : opens)
-      for (int c = 0; c < 8; ++c) ASSERT_NEAR(a[c], c ? 0 : 2.5066283, 4e-3) << moves << ", sum " << c;
+      for (int c = 0; c < 8; ++c) ASSERT_NEAR(a[c], c ? 0 : 2.5066283, 4e-3) << what << ", sum " << c;
     for (const Arrives& a : got) {
-      ASSERT_NEAR(a[0], 2. / 3, 1e-3) << moves;
+      ASSERT_NEAR(a[0], 2. / 3, 1e-3) << what;
       ASSERT_NEAR(a[1], 1. / 3, 1e-3);
       ASSERT_NEAR(a[2], 0, 1e-3);
       ASSERT_EQ(a[3], 1);

@@ -92,9 +92,19 @@ struct TodayRoots {
     std::uint32_t step = 0;
   };
   std::function<std::vector<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, const FirstView* first)> shares{};
+  /// What those shares, asked `whole`, go through within the shutter at the surfaces that answer light by colours of their own: a node for
+  /// each, or none where nothing goes past (cpp/render/shadows, engine.lamp_changes).
+  std::function<std::vector<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, std::span<const Input> shares)> changes{};
   /// And where `lit`: adds the node that says how much of the light from all round arrives there (cpp/render/sky), of the
   /// same view. None, or none added: all of it. `nearest`: of the view's nearest transparent surfaces. `first`: as `shares` has it.
   std::function<std::optional<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest, const FirstView* first)> around{};
+  /// And where painted surfaces' shaders state places for their light: how those are asked, for the last parameters of the nodes that
+  /// make their looks (view3d::PlacedBits), and the nodes of what casts, for those nodes' port. Nothing where no shader does.
+  struct Placed {
+    std::uint32_t how = 0, opaque = ~0u, sheer = ~0u;
+    std::vector<Input> casts;
+  };
+  std::function<Placed(GraphBuilder&, std::uint32_t step, bool whole)> placed{};
   /// Where either is: they are asked again for the view's nearest transparent surfaces that are lit, an engine.surfaces.front
   /// of those that fade and one of those of glass, where the step has them.
   /// The edges of a sharp frame's 3D, which is one view, are cleaned: by the kinds of cpp/render/view3d that have .clean at
@@ -111,14 +121,34 @@ struct TodayRoots {
     std::vector<Input> copies, slabs, coarse, hides;  // the last with a coarse layer where something moves: what stands before it
   };
   std::function<Crowd(GraphBuilder&, NodeRef surfaces, NodeRef need, std::optional<NodeRef> glass)> crowd{};
+  /// Adds what is laid over the frame's finished picture, and gives that back; `view`: its 3D, by the shutter's step. For
+  /// tests of what frames share, by kinds of their own. None: nothing.
+  std::function<NodeRef(GraphBuilder&, const scene::FrameDescription&, std::span<const Input> view, NodeRef picture)> over{};
+  /// Adds what is walked through, clouds, as a step of the 3D section sees it (view3d::add_bodies), of a frame that has some.
+  std::function<std::vector<NodeRef>(GraphBuilder&, std::uint32_t step)> bodies{};
+  /// And of a frame in which something is walked through: the step whose walk serves this one (view3d::walk_of), of those by
+  /// their order; each its own without.
+  std::function<std::uint32_t(std::uint32_t body, std::uint32_t step)> walk_of{};
   /// The cards that can be are read by the 3D view as pictures (view3d::card_pictures), kept or drawn for the frame, and
-  /// not drawn from their paths there. The caller asks for them, and gives build_today what they are made by.
-  bool cards = false;
+  /// not drawn from their paths there, where the registry has the nodes for it. The caller gives build_today what they are
+  /// made by.
+  bool cards = true;
+  /// With `ids` and no output: nobody sees the picture. The graph has the shutter's first step alone, whose ids they are, and
+  /// no frame filter. Its frame key is then its own, and not the frame's.
+  bool ids_alone = false;
+  /// A frame that is measured, not shown: engine.meter's numbers are in the place of its picture (render/view3d/meter.h),
+  /// before its effects and its finish. Asked for without two views.
+  bool measured = false;
 };
 
 /// The roots of `roots` on `picture`: one node for each output asked for, each reading it, and the ids, of `ids` where that
 /// is another: a picture that shaders of the package changed since.
 void add_roots(GraphBuilder& b, NodeRef picture, const TodayRoots& roots, std::optional<NodeRef> ids = {});
+
+/// The parameter "look" of the composite and of engine.shutter: the look, and in its upper half the exposure by which that sees
+/// light (a half; 0 for 1), which it then gives back as without: a finish multiplies all of the picture by it (add_finish).
+Value look_param(schema::Look look, float exposure = 1);
+float look_exposure(std::uint32_t param);
 
 /// Adds the nodes of the surfaces given as a formula: the list that every reader of them takes as its input.
 std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s);
@@ -134,6 +164,20 @@ struct ShaderPasses {
   bool sized = false;
 };
 using PassesOf = std::function<ShaderPasses(const scene::ShaderCall&)>;
+/// One view of a frame with 3D and the overlay over it, as the frame's composite reads them, for what asks for the light
+/// before a look has ended it at white. Either `view`, of the picture's size, in the middle of the shutter; or `wide`, a view
+/// with a margin (engine.lit3d.wide), a quarter into it, with `motion`, how each pixel moves (engine.shutter.need), and over
+/// it `glass` where the frame has something transparent.
+struct Seen {
+  Input view, wide, glass, overlay, motion;
+  /// Of `view`: what engine.view3d is given of it, its parameters and the scene's surfaces, for who draws the same view for more.
+  Params what{};
+  std::vector<Input> surfaces{};
+};
+/// What finishes a frame's picture (loop::add_finish over the description's): given the composite, what adds the package's
+/// effects over a picture, and what the composite saw, it returns what is shown. None is seen of a frame without 3D, nor of
+/// one that engine.shutter draws, whose views are its own.
+using FinishBy = std::function<NodeRef(GraphBuilder&, NodeRef light, const std::function<NodeRef(NodeRef)>& effects, const std::optional<Seen>& seen)>;
 /// Whether a call's values are read from memory, as they and its handles are more than a pushed block has room for
 /// (cpp/shaderc/src/wrapper.h block_of).
 bool package_values_in_memory(const scene::ShaderCall& call, bool repeats);
@@ -185,9 +229,9 @@ struct WorldInputs {
 /// them, which comes after. `world`: of a description with layers in the world, which is refused without; its frame has no
 /// 3D, and one overlay for the whole shutter. Such a frame has no engine.composite: engine.world2d takes the background's
 /// place, and engine.over2d the composite's, where the overlay draws anything. Without `passes` every shader runs once,
-/// which changes no hash.
+/// which changes no hash. `finish`: for a description that has one or may pass white.
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {},
                         std::span<const LayeredStep> layered = {}, std::span<const Params> pictures = {},
-                        const Params* drawn = nullptr, const PassesOf& passes = {}, const WorldInputs* world = nullptr);
+                        const Params* drawn = nullptr, const PassesOf& passes = {}, const WorldInputs* world = nullptr, const FinishBy& finish = {});
 
 }  // namespace palladion::graph

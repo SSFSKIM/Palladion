@@ -111,6 +111,32 @@ TEST(Conform, ChromaIsReadWhereItSits) {
     }
 }
 
+// The renderer's bytes against the definition, on noise: every tag that takes the short way, odd sizes, both depths.
+TEST(Conform, ThePicturesBytesAreTheDefinitions) {
+    std::mt19937 r(5);
+    constexpr uint32_t kW = 37, kH = 21, kCw = 19, kCh = 11;
+    const ColourMatch match = {0.95f, 0.02f, 0, 0.01f, 0.01f, 1.03f, -0.02f, 0, 0, 0, 0.9f, 0.05f};
+    for (const int bits : {8, 10})
+        for (const uint8_t matrix : {1, 6, 9})
+            for (const uint8_t location : {0, 1, 2})
+                for (const uint8_t primaries : {1, 12})
+                    for (const bool full : {false, true}) {
+                        const size_t each = bits == 10 ? 2 : 1;
+                        std::vector<uint8_t> luma(kW * kH * each), chroma(2 * kCw * kCh * each);
+                        for (auto* plane : {&luma, &chroma})
+                            for (uint8_t& v : *plane) v = uint8_t(r());
+                        const ClipPlanes p{kW, kH, bits, luma.data(), kW * each, chroma.data(), 2 * kCw * each};
+                        const ClipColour c{primaries, 13, matrix, full, location};
+                        const std::vector<float> want = toRgb(p, c, match);
+                        std::vector<uint8_t> got(kW * kH * 4);
+                        toRgba(p, c, match, got.data());
+                        for (size_t i = 0; i < kW * kH; ++i) {
+                            for (size_t k = 0; k < 3; ++k) ASSERT_NEAR(got[4 * i + k], want[3 * i + k] * 255, 0.502) << i << " " << bits << " " << int(matrix) << " " << int(location);
+                            ASSERT_EQ(got[4 * i + 3], 255);
+                        }
+                    }
+}
+
 TEST(Conform, TheMatchUndoesADrift) {
     std::mt19937 r(3);
     std::uniform_real_distribution<float> u(0.1f, 0.9f), noise(-0.01f, 0.01f);

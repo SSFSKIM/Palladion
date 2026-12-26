@@ -37,10 +37,10 @@ struct Film {
 static const Film kNoFilm = { float4(0), float4(0), 1.0, 0.0, 0.0 }, kNothingYet = { float4(0), float4(0), 0.0, 0.0, 0.0 };
 Parts lay(Film f, Parts p) {
     Parts q;
-    const float light = luminanceOf(f.s.xyz);
+    const float light = lightLuminance(f.s.xyz);
     q.ow = f.through * p.ow + f.ow;
     q.s.xyz = f.through * p.s.xyz + f.s.xyz;
-    q.s.w = f.s.w + f.left() * p.s.w + f.beside * luminanceOf(p.s.xyz) + p.ow.w * max((f.through + f.ow.w) * light - f.s.w, 0.0);
+    q.s.w = f.s.w + f.left() * p.s.w + f.beside * lightLuminance(p.s.xyz) + p.ow.w * max((f.through + f.ow.w) * light - f.s.w, 0.0);
     return q;
 }
 // Two as one, `f` before `b`: on whatever lies behind it is the two in turn.
@@ -49,12 +49,6 @@ Film lay(Film f, Film b) {
     Film to = { q.ow, q.s, f.through * b.through, f.beside * b.through + f.left() * b.beside, 0.0 };
     to.dim = to.through - to.beside - f.left() * b.left();
     return to;
-}
-Places lay(Film f, Places p) {
-    p.at[0] = lay(f, p.at[0]);
-    if (p.apart)
-        [ForceUnroll] for (uint j = 1; j < 4; ++j) p.at[j] = lay(f, p.at[j]);
-    return p;
 }
 void gather(inout Film to, Film f, float share) {
     to.ow += share * f.ow;
@@ -71,14 +65,14 @@ Film filmOf(float4 slab, float4 second, uint holds, bool still, CrowdHead* head)
         f.dim = cover * (1.0 - shown);
         return f;
     }
-    const float light = luminanceOf(slab.rgb);
+    const float light = lightLuminance(slab.rgb);
     float w = cover, sent = still ? cover : max(head->own, cover);
     f.ow.xyz = float3(0);
     if ((holds & kHoldsShown) != 0u) {
         f.ow.xyz = second.rgb;
-        w *= light / max(light + luminanceOf(second.rgb), 1e-9);
+        w *= light / max(light + lightLuminance(second.rgb), 1e-9);
         f.dim = (cover - w) * (1.0 - shown);
-    } else if ((holds & kHoldsSecond) != 0u && !still) sent = max(luminanceOf(second.rgb) / max(light, 1e-9), cover);
+    } else if ((holds & kHoldsSecond) != 0u && !still) sent = max(lightLuminance(second.rgb) / max(light, 1e-9), cover);
     sent = min(sent, 1.0);
     f.ow.w = w;
     f.s = float4(slab.rgb, sent * light);
@@ -87,7 +81,7 @@ Film filmOf(float4 slab, float4 second, uint holds, bool still, CrowdHead* head)
 }
 // The transparent layer at an instant.
 Film filmOf(Layer l) {
-    const float light = luminanceOf(l.s);
+    const float light = lightLuminance(l.s);
     const Film f = { l.ow, float4(l.s, l.ow.w * light), l.through, l.ow.w * l.through, max(1.0 - l.through - l.ow.w, 0.0) * l.through };
     return f;
 }
@@ -192,16 +186,18 @@ Film crowdFrom<let behind : bool>(float from, float to) {
 }
 
 // lightAt() with the copies. What is behind the transparent layer is laid where that is read (Source).
-bool crowdLight<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, float lasts, float share, inout Starts starts, inout bool moved, inout Exposure sum) {
+bool crowdLight<let kind : uint, let again : bool, let places : uint>(uint k, uint tile, float2 at, float t, float lasts, float share, inout Starts starts, inout bool moved, uint place, inout Exposure sum) {
+    if ((places == ONE_READ || (places == BOTH && place == kPixel)) && sum.missed) return true;
     const float from = max(t - 0.5 * lasts, 0.0), to = min(t + 0.5 * lasts, 1.0);
     if (kind == GLASS && gCrowd.any) gBehind = crowdFrom<true>(from, to);
     Exposure one = unexposed();
-    const bool found = lightAt<kind, again>(k, tile, at, t, lasts, 1.0, 1.0, starts, moved, one);
-    const Places p = lay(crowdFrom<false>(from, to), placesOf(one));
-    if (!p.apart) gather(sum.every, p.at[0], share);
-    else
-        [ForceUnroll] for (uint j = 0; j < 4u; ++j) gather(sum.at[j], p.at[j], share);
-    sum.apart = sum.apart || p.apart;
+    const bool found = lightAt<kind, again, places>(k, tile, at, t, lasts, 1.0, float2(1, 0), starts, moved, place, one);
+    const Film f = crowdFrom<false>(from, to);
+    gather(sum.all, lay(f, one.all), share);
+    sum.across += share * f.through * one.across, sum.down += share * f.through * one.down;
+    sum.way = max(sum.way, one.way);
+    if (f.through == 1.0) sum.bare += share * one.bare;
+    sum.missed = sum.missed || one.missed, sum.parted = sum.parted || one.parted;
     return found;
 }
 bool crowdBehind() { return gCrowd.any; }
@@ -210,23 +206,30 @@ bool crowdBehind() { return gCrowd.any; }
 float sentBehind(float W, float light) {
     const bool seen = gPane.x * gBehind.through > 1e-3;
     const float solid = seen ? saturate(((W - gPane.y) / gPane.x - gBehind.ow.w) / gBehind.through) : 0.0;
-    const float its = seen ? max((light - gPane.z) / gPane.x - luminanceOf(gBehind.s.xyz), 0.0) / gBehind.through : 0.0;
+    const float its = seen ? max((light - gPane.z) / gPane.x - lightLuminance(gBehind.s.xyz), 0.0) / gBehind.through : 0.0;
     const Parts behind = { float4(0, 0, 0, solid), float4(its, its, its, solid * its) }, all = lay(gBehind, behind);
-    return gPane.x * gPane.x * (all.s.w - all.ow.w * luminanceOf(all.s.xyz));
+    return gPane.x * gPane.x * (all.s.w - all.ow.w * lightLuminance(all.s.xyz));
 }
 float3 paneAt(ViewRef r, Middle m) {
-    if (m.over == Over.Found) return float3(m.layer.through, m.layer.ow.w, luminanceOf(m.layer.s));
+    if (m.over == Over.Found) return float3(m.layer.through, m.layer.ow.w, lightLuminance(m.layer.s));
     const int3 on = clamped(m.hit.at);
     const float its = r.near1.Load(on).x;
     if (m.over != Over.Own || its <= 0.0 || its >= m.near) return float3(1.0, 0.0, 0.0);
     float4 display = float4(0);
     if ((g.flags & DISPLAY_GLASS) != 0u) display = r.display.Load(on);
     const Layer l = layerOf(r.glass.Load(on), display);
-    return float3(l.through, l.ow.w, luminanceOf(l.s));
+    return float3(l.through, l.ow.w, lightLuminance(l.s));
 }
 
 // A pixel over which nothing moves but the copies: the view's samples, and with copies behind it its glass by itself.
 struct Rest { Places of; Film pane; };
+Places standing<let glass : bool>(uint2 xy) {
+    const StillPlaces still = { glass, xy, float2(1, 0), float3(0) };
+    Places all;
+    all.apart = true;
+    [ForceUnroll] for (uint j = 0; j < 4u; ++j) all.at[j] = still.place(j);
+    return all;
+}
 Rest crowdRest<let glass : bool>(uint2 xy) {
     Rest to;
     to.pane = kNoFilm;
@@ -235,9 +238,13 @@ Rest crowdRest<let glass : bool>(uint2 xy) {
         float4 display = float4(0);
         if ((g.flags & DISPLAY_GLASS) != 0u) display = r.display.Load(int3(xy, 0));
         to.pane = filmOf(layerOf(r.glass.Load(int3(xy, 0)), display));
-        to.of = placesOf(samplesOf<false>(xy));
-    } else to.of = stillPlaces<glass>(xy);
+        to.of = standing<false>(xy);
+    } else to.of = standing<glass>(xy);
     return to;
+}
+Places lay(Film f, Places p) {
+    [ForceUnroll] for (uint j = 0; j < 4; ++j) p.at[j] = lay(f, p.at[j]);
+    return p;
 }
 // `on`: where some sharp copy stands, else where none does.
 Places crowdOver(Rest rest, float from, float to, bool on) {
@@ -263,18 +270,18 @@ float3 crowdStill<let glass : bool>(uint2 xy, OverlayRec ov) {
 }
 #ifndef BARE
 // The same under overlays that change: the sum of its steps.
-float3 crowdStillOver<let glass : bool>(uint2 xy, uint2 out, uint width, uint steps) {
+float3 crowdStillOver<let glass : bool>(uint2 xy, uint2 out, uint width) {
     const Rest rest = crowdRest<glass>(xy);
     float3 picture = float3(0);
     [loop] for (uint i = 0; i < 2u; ++i) {
         const float share = i == 0u ? gCrowd.touched : 1.0 - gCrowd.touched;
         if (share <= 0.0) continue;
-        for (uint first = 0; first < steps;) {
+        for (uint first = 0; first < kOverlays;) {
             const uint4 raw = overlayOf(first, out, width);
             uint end = first + 1u;
-            while (end < steps && all(overlayOf(end, out, width) == raw)) ++end;
+            while (end < kOverlays && all(overlayOf(end, out, width) == raw)) ++end;
             const float run = float(end - first);
-            picture += share * run * closeRun(crowdOver(rest, float(first) / float(steps), float(end) / float(steps), i == 0u), 1.0, unpackOverlay(raw));
+            picture += share * run * closeRun(crowdOver(rest, float(first) / float(kOverlays), float(end) / float(kOverlays), i == 0u), 1.0, unpackOverlay(raw));
             first = end;
         }
     }

@@ -87,6 +87,49 @@ TEST(Composite, TheFoldsOfSeveralViewsJoinTheGroupAfterItsDefault) {
   }
 }
 
+// The kernels are told how far the sums of the other three places lie from the runs, which Metal's validation makes more than
+// they can be told where the two are buffers of their own.
+TEST(Composite, OnMetalTheOtherPlacesSumsLieBehindTheRuns) {
+  using namespace graph;
+  Registry r;
+  register_today_kinds(r);
+  register_engine_forms(r);
+  register_composite(r);
+  register_composite_views(r);
+  schema::PresetSettingsT p;
+  p.output_width = 65, p.output_height = 33, p.shutter_steps = 9, p.samples_3d = 4;
+  p.view_transform = "test:reinhard-w4";
+  const CompositeFrame frame({}, p);
+  const std::vector<InputShape> views(9);
+  NodeShape shape;
+  shape.inputs = {views, {InputShape{}}};
+  Node node;
+  node.inputs = {std::vector<Input>(9, Input::absent()), {Input::absent()}};
+  const Node* nodes[] = {&node};
+  for (const auto* member : r.members("engine.composite", "motion.composite")) {
+    std::uint64_t bytes[2] = {};
+    std::size_t slots[2] = {};
+    for (const bool metal : {false, true}) {
+      PlanContext pc;
+      pc.shutter_steps = 9;
+      pc.device_class = metal ? gpu::DeviceClass::AppleTile : gpu::DeviceClass::VulkanCore;
+      const Fragment f = member->exec.plan({&shape, 1}, pc);
+      SizeContext c{.nodes = nodes, .fragment = f, .width = 65, .height = 33, .frame = &frame};
+      const Sizes s = member->exec.sizes(c);
+      ASSERT_EQ(s.error, "");
+      ASSERT_EQ(s.slots.size(), f.slots.size());
+      slots[metal] = f.slots.size();
+      const std::size_t runs = std::size_t(std::ranges::find(f.slots, "runs", &SlotTemplate::role) - f.slots.begin());
+      for (std::size_t i = runs; i < s.slots.size(); ++i) bytes[metal] += (s.slots[i] + 255) / 256 * 256;
+      for (const PassTemplate& pass : f.passes)
+        for (const UseTemplate& use : pass.uses)
+          if (use.slot.space == SlotRef::Space::Own) EXPECT_LT(use.slot.index, f.slots.size());
+    }
+    EXPECT_EQ(slots[0], slots[1] + 1);
+    EXPECT_EQ(bytes[0], bytes[1]);
+  }
+}
+
 TEST(Composite, AFrameWithFewerStepsThanTheGraphIsRefused) {
   using namespace graph;
   Registry r;
@@ -205,7 +248,7 @@ TEST(Composite, IncludeOldFootprintsOnceAndKeepHoles) {
   };
   const CompositeFrame full(d, p, bounds);
   EXPECT_FALSE(full.local());
-  EXPECT_EQ(full.run_bytes(), 65 * 33 * (64 + 96));
+  EXPECT_EQ(full.run_bytes(), 65 * 33 * 64);
   const CompositeFrame sparse(d, p, bounds, true);
   ASSERT_TRUE(sparse.local());
   // Even two active tiles can require the whole rectangle. The other
@@ -220,7 +263,7 @@ TEST(Composite, IncludeOldFootprintsOnceAndKeepHoles) {
   const CompositeFrame outside(d, p, always(Rect{}), true);
   EXPECT_TRUE(outside.middle_bounds().empty());
   ASSERT_EQ(sparse.active(), 2u);
-  EXPECT_EQ(sparse.run_bytes(), 2 * 8 * 8 * (32 + 96));
+  EXPECT_EQ(sparse.run_bytes(), 2 * 8 * 8 * 32);
   auto words = sparse.tiles();
   ASSERT_EQ(words.size(), 47u);
   EXPECT_EQ(words[45], 0u);
@@ -230,7 +273,7 @@ TEST(Composite, IncludeOldFootprintsOnceAndKeepHoles) {
   // but no closed runs or previous overlay records.
   const CompositeFrame moving(d, p, {}, true);
   EXPECT_FALSE(moving.local());
-  EXPECT_EQ(moving.run_bytes(), 65 * 33 * (32 + 96));
+  EXPECT_EQ(moving.run_bytes(), 65 * 33 * 32);
   d.overlay.resize(8);
   const CompositeFrame varying(d, p, bounds, true);
   EXPECT_FALSE(varying.local());

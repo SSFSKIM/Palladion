@@ -721,9 +721,9 @@ RayDesc rayOf(float3 from, float3 way, float end) {
 }
 #ifdef GLASS
 // What a candidate takes. Rays that share an answer are about a ninth of a radian apart: 256 over the half sphere.
-uint takes(uint draw, uint triangle, float2 corner, float3x4 placed, float t) {
+uint takes(uint draw, uint triangle, float2 corner, float3 at, float3x4 placed, float t) {
     const uint word = after(g.frame)[g.frame->through + draw];
-    return imaged(word) ? takenAt(uint64_t(g.frame), word, triangle, corner, placed, .11 * t) : word;
+    return imaged(word) ? takenAt(uint64_t(g.frame), word, triangle, corner, at, placed, .11 * t) : word;
 }
 // The translucent layers on a way: the four nearest in their order, and those past them as one that stands where its first
 // does. Of layers in one place the lesser is first, so that all of it is the same in whichever order the structure gives them.
@@ -756,7 +756,7 @@ Layers layersTo(CastScene scene, float3 from, float3 way, float end, float reach
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && q.CandidateTriangleRayT() < end) {
             const float t = q.CandidateTriangleRayT();
-            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), t);
+            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + t * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), t);
             if (take != 0u) add(l, t, take, reach);
         }
     return l;
@@ -777,7 +777,7 @@ Met meet(CastScene scene, float3 from, float3 way) {
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             const float t = q.CandidateTriangleRayT();
-            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), t);
+            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + t * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), t);
             if (take == 0u) continue;
             if (take >= kTakesAll) {  // it blocks, as a wall does
                 q.CommitNonOpaqueTriangleHit();
@@ -1243,7 +1243,9 @@ void settle(bool all, uint2 id) {
     DescriptorHandle<RWTexture2D<uint2>>(g.keptK).Store(p, x.count == 0u || surfaceIn(x, p, 0u).lit ? x.first : uint2(asuint(1e30), x.first.y));
     const uint pixels = size().x * size().y;
     if (x.count > 1u) g.keptRest[uint(p.y) * size().x + uint(p.x)] = x.more;
-    if (x.count == 0u) setLight(p, 0.0);
+    // All of the product, also where nothing shows: a frame reads it filtered (fromKey), and the sampler, which rounds its place,
+    // may touch the texel beside those that were looked at. That one's weight is 0, and still a NaN there would come through.
+    if (x.count == 0u) setLight(p, 0.0), setOpens(p, (Opens)0);
 #endif
     for (uint k = 0; k < x.count; ++k) {
         const Surface s = surfaceIn(x, p, k);

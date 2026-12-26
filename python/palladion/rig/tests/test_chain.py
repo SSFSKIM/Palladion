@@ -63,6 +63,25 @@ def test_a_bent_limb_keeps_its_width_and_does_not_fold() -> None:
     assert np.allclose(_held(x, np)[x <= FREE], 1) and (np.diff(x * _held(x, np)) >= 0).all() and (x * _held(x, np)).max() < 1
 
 
+@pytest.mark.parametrize("across", [0, .18])
+def test_a_limb_folded_all_the_way_is_whole_round_its_joint(across) -> None:
+    chain = Chain(ARM, round=.24, across=across)
+    s, r = np.linspace(0, 2, 201), .17
+    sides = [np.c_[s, 0 * s + d] for d in (0, r, -r)]
+    left = []
+    for a in (*np.linspace(165, 179, 15), 179.9, 180, 180.1, *np.linspace(181, 195, 15)):
+        for spin in (0, .7):  # wherever it points: what cancels then doesn't cancel to the last bit
+            c = np.array([[np.cos(spin), np.sin(spin)], [-np.sin(spin), np.cos(spin)]])
+            go = chain.moved(turned(ARM, np.radians(a)) @ c)
+            middle, *both = ((p + chain.weights(p) @ go) @ c.T for p in sides)
+            far = [(p - middle)[100] for p in both]
+            assert max(np.linalg.norm(v) for v in far) > .99 * r, a  # the elbow is there
+            assert max((p[100] - (1, 0)) @ (np.cos(np.radians(a) / 2 - np.pi / 2), np.sin(np.radians(a) / 2 - np.pi / 2)) for p in both) > 0
+        left.append(far[0])
+    steps = np.linalg.norm(np.diff(left, axis=0), axis=1)
+    assert steps.max() < .16 * r and np.linalg.norm(left[17] - left[16]) < .02 * r  # and neither side of it jumps
+
+
 def test_a_bone_drawn_out_makes_the_limb_longer_and_thinner() -> None:
     chain = Chain(ARM, round=.2, volume=1)
     pose = np.array([(0, 0), (1.5, 0), (3, 0)])
@@ -111,3 +130,25 @@ def test_the_engine_bends_it_as_python_does(pld_ir, tmp_path) -> None:  # noqa: 
         at = np.array([float.fromhex(x) for x in f["hand"]["properties"]["value"]])
         got = np.array([float.fromhex(x) for x in f["limb"]["geometry"]["points"]]).reshape(-1, 2)
         assert np.allclose(got, b.bent(chain.moved([(0, 0), (1, 0), at])), atol=1e-6), k
+
+
+def test_what_is_wide_against_its_bones_bends_over_several_of_them_at_once() -> None:
+    """A fox's tail: no notch on the inside of it, where each bend by itself would be narrower than the tail."""
+    tail = [(0, 0), (.5, .1), (1, 0), (1.5, -.1), (2, 0)]
+    chain = Chain(tail, across=.3)
+    assert (chain.round > .45).all() and len(chain.stretches) == 1
+    s = np.linspace(.02, 1.98, 197)
+    p, way, _, _ = chain.middle(s)
+    wide = .3 * np.sin(np.pi * s / 2)[:, None] * np.c_[-way[:, 1], way[:, 0]]
+    for turns in ((.4, .4, .4), (.6, .6, .5), (.5, -.5, .5)):
+        for side in (1, -1):
+            for flip in (1, -1):
+                q = p + side * wide
+                q = q + chain.weights(q) @ chain.moved(turned(tail, *(flip * a for a in turns)))
+                d = np.diff(q, axis=0)
+                turn = np.arctan2(d[:-1, 0] * d[1:, 1] - d[:-1, 1] * d[1:, 0], (d[:-1] * d[1:]).sum(1))
+                assert np.abs(turn).max() < .25, (turns, side, flip)
+    share = chain._shares(np.linspace(-.1, 2.1, 300))[0]
+    assert share.min() > -1e-12 and np.allclose(share.sum(1), 1)
+    uneven = Chain([(0, 0), (.2, 0), (1.5, 0), (1.7, 0), (3, 0)], across=.3)
+    assert uneven._shares(np.linspace(0, 3, 300))[0].min() > -1e-12

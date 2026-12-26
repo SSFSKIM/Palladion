@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import contextlib
 import math
-from functools import partial
+from dataclasses import replace
+from functools import cache, partial, reduce
 from typing import NamedTuple
 
 import numpy as np
@@ -21,22 +22,42 @@ from palladion.core import LINEAR, PLACING
 from palladion.expr import call_site
 from palladion.timeline.animation import Change
 
+from .form import DEEP, LEANED, TILTED, TURNED, Form
 from .frame import _decompose, add, is_live, less, matmul3, matrix, mul, quaternion_matrix
 from .handle import Mobject
-from .values import fold, is_expr
+from .values import fold, is_expr, pack
 
 _UNTURNED = (0.0, 0.0, 0.0, 1.0)
 _NEAR = 1e-6
+
+
+class Drawn(NamedTuple):
+    """What an object was drawn as by a play (`Transform`), or by a line that gives it another shape: the script state's."""
+
+    by: int  # the animation, by its place among all that were made
+    at: list  # the transforms of the drawing's parts as that left them
+    of: int | None = None  # `by` of the drawing it is, whose points lines of the script have edited since; None for `h`'s own
 
 
 class _Part(NamedTuple):
     """What a placement holds of one node: the values of its transform (`PLACING`), and what is drawn under it."""
 
     handle: object
+    shape: object  # the handle that draws: another than `handle`, a copy, where a play had drawn that anew
     outline: object
     at: dict
     middle: tuple  # where the middle of the whole object was, in the node's own coordinates
     above: object  # the node that held it, in whose coordinates `at` is; None for the scene
+    by: int | None = None  # `Drawn.by`, of a part of what a play had drawn anew
+    left: dict | None = None  # and the transform that play left it
+    of: int | None = None  # `Drawn.of`
+
+
+class _Unit(NamedTuple):
+    """The placement of what a play drew as another object: of each part of that drawing."""
+
+    handle: object
+    parts: list
 
 
 class Pose:
@@ -59,18 +80,25 @@ def taken(h) -> Pose:
         raise TypeError(f"the placement of {h._real!r} is what it is on a line of the script: write "
                         "`home = mob.placement` there, then `mob.animate.set(placement=home)`")
     middle = None
-    with contextlib.suppress(NotImplementedError, TypeError):  # of a turned text
-        middle = h.get_center()  # refused here where what the plays did to it is not known
     with plain_reads.Off():
-        stands = _standing_there(h)._carriers()
-        carriers = [m for m in stands if not _redrawn(m)]
-        if stands and not carriers:
-            raise _drawn_anew(h, "`y.placement`", "the placement is that of what is drawn")
-        places = [{p: _numbers(_now(m).node.base(p)) for p in PLACING} for m in carriers]
+        stands = _standing(h)
+    with contextlib.suppress(NotImplementedError, TypeError):  # of a turned text
+        # Refused here where what the plays did to it is not known: asked of the parts where a play drew one anew, since a
+        # group is not known by the members that such a one has.
+        boxes = [h] if all(drawn is None or m is h for m, drawn, _ in stands) else [m for m, *_ in stands]
+        low, high = (zip(*(x.get_critical_point(np.full(3, side)) for x in boxes)) for side in (-1.0, 1.0))
+        middle = boxes[0].get_center() if len(boxes) == 1 else pack([
+            (reduce(X.minimum, a) + reduce(X.maximum, b)) / 2 if is_live(*a, *b) else (min(a) + max(b)) / 2 for a, b in zip(low, high)])
+    with plain_reads.Off():
+        found = _drawings(stands)
+        places = [_place(x) for _, _, x, _ in found]
         if middle is None:
             middle = [sum(x) / len(places) if not is_live(*x) else 0.0 for x in zip(*(at["translation"] for at in places))] or [0.0] * 3
-        parts = [_Part(m, _outline(m), at, _middle(m, at, middle, alone=len(carriers) == 1), _above(m.node))
-                 for m, at in zip(carriers, places, strict=True)]
+        parts = []
+        for (m, drawn, x, left), at in zip(found, places, strict=True):
+            x = m if drawn is None else x
+            parts.append(_Part(m, x, _outline(x), at, _middle(x, at, middle, alone=len(found) == 1), _above(x.node),
+                               drawn and drawn.by, left, drawn and drawn.of))
     return Pose(h, parts, call_site())
 
 
@@ -88,26 +116,63 @@ def _above(node):
     return None if node.parent is None or _is_root(node.parent) else node.parent
 
 
-def _standing_there(h):
-    """`h` with what now stands in the place of a member that a play replaced (`ReplacementTransform(h[0], y)`)."""
-    from palladion.mobject import plain_reads
-
-    slots = getattr(plain_reads.HOOK[0], "_occupants", None)
-    return h if slots is None else slots.view(h)
+def _place(m) -> dict:
+    return {p: _numbers(m.node.base(p)) for p in PLACING}
 
 
-def _redrawn(m) -> bool:
-    """Whether a play before this line of the script drew `m` as another object, and its node no longer says where it is."""
+def places(h) -> list:
+    """The transforms of what draws `h`, for `Drawn`."""
+    return [_place(m) for m in h._carriers()]
+
+
+def _standing(h) -> list:
+    """What stands in `h` at the script's line, a play's replacement of a member in its place: `(handle, None, [it as the
+    plays left it])`, and for what a play drew as another object, a member, `h` or a group in it, `(handle, its Drawn, what
+    draws it now)`."""
     from palladion.mobject import plain_reads
 
     state = plain_reads.HOOK[0]
-    return state is not None and id(m) in state.worn
+    drawn = {} if state is None else state.drawn
+    slots = getattr(state, "_occupants", None)
+    root = h if slots is None or id(h) in drawn else slots.view(h)
+    carriers, out, seen, stack = {id(m) for m in root._carriers()}, [], set(), [root]
+    while stack:
+        m = stack.pop()
+        if id(m) in seen:
+            continue
+        seen.add(id(m))
+        if id(m) in drawn:
+            out.append((m, drawn[id(m)], state.state(m)._carriers()))
+            continue
+        if id(m) in carriers:
+            out.append((m, None, [_now(m)]))
+            if m._owns_members() and m.RIGID:
+                continue
+        stack += reversed(m._geometry_children())
+    return out
 
 
-def _drawn_anew(real, instead: str, why: str) -> Exception:
+def _drawings(stands) -> list:
+    """Of what `_standing` gives: `(handle, its Drawn, one of what draws it, the transform the play left that)`."""
+    out = []
+    for m, drawn, shapes in stands:
+        if drawn is not None and len(drawn.at) != len(shapes):
+            raise _regrouped(m)
+        out += [(m, drawn, x, left) for x, left in zip(shapes, [None] * len(shapes) if drawn is None else drawn.at)]
+    return out
+
+
+def _regrouped(real) -> Exception:
+    return NotImplementedError(f"placement: a play drew {real!r} as another object, and its members have been changed since: where "
+                               "that stands is not followed yet. Use `ReplacementTransform(x, y)` there, and change the members "
+                               "of `y` instead")
+
+
+def _drawn_anew(real) -> Exception:
     return NotImplementedError(
-        f"set(placement=...): {real!r} has been drawn as another object since (`Transform(x, y)`, `x.become(y)`), and {why}. "
-        f"Write that change as `ReplacementTransform(x, y)` and then {instead}")
+        f"set(placement=...): {real!r} has been drawn as another object since (`Transform(x, y)`, `x.become(y)`), and where that "
+        "stands and how large it is are its own. Take the placement after that change, or write it as "
+        "`ReplacementTransform(x, y)` and then `y.animate.set(placement=...)`")
 
 
 def _numbers(v) -> tuple:
@@ -159,17 +224,8 @@ def _linear(at) -> np.ndarray:
 
 def _parted(M) -> dict:
     """The turn, the lean and the size that make the numbers `M`."""
-    try:
-        q, angle, scale = _decompose(M, "set(placement=...)")
-        return {"rotation": q, "angle": (angle,), "skew": (0.0, 0.0, 0.0), "scale": scale}
-    except TypeError:  # it leans
-        Q, U = np.linalg.qr(M)
-        side = np.sign(np.diag(U)) * (1.0, 1.0, np.linalg.det(Q) * np.prod(np.sign(np.diag(U))))  # `Q` is to be a turn
-        Q, U = Q * side, U * side[:, None]
-        size = np.diag(U)
-        q, angle, _ = _decompose(Q, "set(placement=...)")
-        return {"rotation": q, "angle": (angle,), "skew": tuple(float(U[i, j] / size[j]) for i, j in ((0, 1), (0, 2), (1, 2))),
-                "scale": tuple(size.tolist())}
+    q, angle, skew, scale = _decompose(M, "set(placement=...)")
+    return dict(zip(LINEAR, (q, (angle,), skew, scale), strict=True))
 
 
 def _dot(M, v) -> list:
@@ -190,22 +246,54 @@ def _targets(real, pose) -> list:
     if not isinstance(pose, Pose):
         raise TypeError(f"placement= takes a placement, `home = mob.placement`, not {pose!r}: to a point or an object it is "
                         "`move_to`, into an area `place_in`")
-    carriers, held = real._carriers(), {id(p.handle): p for p in pose._parts}
-    if not any(id(m) in held for m in carriers):
-        carriers = _standing_there(real)._carriers()
-    gone = {id(m) for m in carriers if _redrawn(m)}  # what was drawn as another goes along with the others
-    if any(id(m) in held for m in carriers):
-        found = [(m, None if id(m) in gone or id(m) not in held else _since(m, _there(m, held[id(m)]))) for m in carriers]
+    held, stands = {}, _standing(real)
+    for p in pose._parts:
+        held.setdefault(id(p.handle), []).append(p)
+    for box in real._carriers():  # a layout is one, though its items stand by themselves once a play replaced one of them
+        if id(box) in held and getattr(box, "LAYS_OUT", False) and all(box is not m for m, *_ in stands):
+            inside = {id(m) for m, *_ in _standing(box)}
+            if inside <= {id(m) for m, *_ in stands}:
+                stands = [(box, None, [_now(box)]), *(x for x in stands if id(x[0]) not in inside)]
+    if any(id(m) in held for m, *_ in stands):
+        found = []
+        for m, drawn, shapes in stands:
+            parts = held.get(id(m))
+            if parts is not None and drawn is not None and parts[0].by != drawn.by and parts[0].of == drawn.of:
+                parts = _edited(parts, drawn, shapes)
+            if parts is None or parts[0].by != (drawn and drawn.by):
+                found.append((m, None))  # it came since, or was drawn as another: it goes along with the others
+            else:
+                found.append((m, _since(m, _there(m, parts[0])) if drawn is None else _Unit(m, parts)))
     elif pose._of is real:
+        if any(drawn is not None for _, drawn, _ in stands):
+            raise _drawn_anew(real)
         raise ValueError(f"set(placement=...): {real!r} holds none of what it held when its placement was taken, and a group "
                          "stands where its members do: take the placement after the change")
-    elif not carriers or len(carriers) != len(pose._parts):
-        raise _unlike(real, pose)
     else:
-        found = [(m, None if id(m) in gone else _since(m, _alike(m, p, real, pose))) for m, p in zip(carriers, pose._parts)]
+        mine = _drawings(stands)
+        if not mine or len(mine) != len(pose._parts):
+            raise _unlike(real, pose)
+        units = {}
+        for (m, drawn, x, left), p in zip(mine, pose._parts):
+            x = m if drawn is None else x
+            target = _since(x, _alike(x, p, real, pose))._replace(handle=m, shape=x, by=drawn and drawn.by, left=left)
+            units.setdefault(id(m), []).append(target)
+        found = [(m, units[id(m)][0] if drawn is None else _Unit(m, units[id(m)])) for m, drawn, _ in stands]
     if all(target is None for _, target in found):
-        raise _drawn_anew(real, "`y.animate.set(placement=...)`", "where that stands and how large it is are its own")
+        raise _drawn_anew(real)
     return found
+
+
+def _edited(parts, drawn, shapes) -> list | None:
+    """`parts` for the drawing that a line has made of them since by another set of points: a stretch of what stands turned,
+    a shear. None where no move, turn or size takes those back."""
+    if not len(parts) == len(shapes) == len(drawn.at) or not all(
+            isinstance(outline, np.ndarray) for x, p in zip(shapes, parts) for outline in (p.outline, _outline(x))):
+        return None
+    try:
+        return [_since(x, p)._replace(by=drawn.by, left=left) for x, p, left in zip(shapes, parts, drawn.at)]
+    except ValueError:
+        return None
 
 
 def _there(m, part):
@@ -254,19 +342,19 @@ def _alike(m, part, real, pose):
 
     mine, other, above = _outline(m), part.outline, _above(m.node)
     if above is not part.above:
-        raise ValueError(f"set(placement=...): {m!r} and {part.handle!r} are not in one group, so where the one stands is "
+        raise ValueError(f"set(placement=...): {real!r} and {pose._of!r} are not in one group, so where the one stands is "
                          "not where the other would: take the placement of a copy, `mob.copy().placement`")
     if isinstance(above, _Container) or isinstance(m.node, Glyph):
         raise ValueError(f"set(placement=...): {m!r} and {part.handle!r} have each a place of its own in {_name(above)}, and a "
                          "placement says how far from it one stands: `a.animate.move_to(b)` brings one to where the other is")
-    alike = [type(x) for x in m.get_family()] == [type(x) for x in part.handle.get_family()] and (
+    alike = [type(x) for x in m.get_family()] == [type(x) for x in part.shape.get_family()] and (
         len(mine) == len(other) if isinstance(m, VMobject) else mine == other)
     if not alike:
         raise _unlike(real, pose)
     if is_live(*(v for p in PLACING for v in part.at[p])):
         raise ValueError(f"set(placement=...): {part.handle!r} follows a value, and {m!r} would not: to where it is as the "
                          "animation starts, `a.animate.move_to(b)`")
-    if isinstance(mine, str) and (k := part.handle.node.style.font_size / m.node.style.font_size) != 1:
+    if isinstance(mine, str) and (k := part.shape.node.style.font_size / m.node.style.font_size) != 1:
         part = part._replace(at={**part.at, "scale": tuple(mul(k, s) for s in part.at["scale"])},
                              middle=tuple(c / k for c in part.middle))
     return part
@@ -290,7 +378,7 @@ def _since(m, part) -> _Part:
     if now.shape == then.shape and np.allclose(now, then, atol=1e-12):
         return part
     fit = _map(now, then) if now.shape == then.shape else None
-    if fit is None and part.handle is m:
+    if fit is None and part.shape is m:
         raise ValueError(f"set(placement=...): the points of {m!r} have been changed since its placement was taken, and not "
                          "by a move, a turn or a size: take the placement after that")
     if fit is None:
@@ -302,7 +390,7 @@ def _since(m, part) -> _Part:
                          "placement after the edit")
     M = np.asarray(_linear(part.at), dtype=float)
     at = {"translation": tuple(add(t, v) for t, v in zip(part.at["translation"], (M @ b).tolist())), **_parted(M @ L)}
-    return part._replace(handle=m, outline=now, at=at, middle=tuple(np.linalg.solve(L, np.array(part.middle) - b).tolist()))
+    return part._replace(handle=m, shape=m, outline=now, at=at, middle=tuple(np.linalg.solve(L, np.array(part.middle) - b).tolist()))
 
 
 def _map(now, then) -> tuple | None:
@@ -383,11 +471,16 @@ def record(view, pose) -> None:
     # Recorded again on what the film has drawn for its objects by then: the targets the author's line found.
     targets = _targets(real, pose) if again is None else again[len(given)]
     given.append(targets)
-    targets, leads = (targets, {}) if again is None else _on_what_stands(real, targets)
-    first = next(((m, t) for m, t in targets if t is not None), None)
+    found, leads = _on_what_stands(real, targets) if again is not None else ([], {})
+    for m, target in targets if again is None else ():
+        if isinstance(target, _Unit):  # what the play drew for it is known to the film alone (`unsettled`)
+            found += zip(m._carriers(), [*target.parts, *[None] * len(m._carriers())])
+        else:
+            found.append((m, target))
+    first = next(((m, t) for m, t in found if t is not None), None)
     if first is None:
-        raise _drawn_anew(chain.__dict__.get("_placements_of", real), "`y.animate.set(placement=...)`", "where that stands and how large it is are its own")
-    for m, target in targets:
+        raise _drawn_anew(chain.__dict__.get("_placements_of", real))
+    for m, target in found:
         v = views.view(m)
         if v._ops:
             raise NotImplementedError(f"`.animate` moves {real!r} before `set(placement=...)` in one chain, which would put it "
@@ -395,20 +488,89 @@ def record(view, pose) -> None:
         v._ops.append(("pose", target, leads.get(id(m), first), next(_SEQ)))
 
 
+def unsettled(chain) -> str:
+    """Why where `chain` puts an object is not known at the script's line, or "" where it is."""
+    several = [m for targets in chain._placements for m, t in targets if isinstance(t, _Unit) and
+               (m.node is None or len(m._carriers()) > 1)]
+    return f"puts back {several[0]!r}, which an earlier play drew as another object" if several else ""
+
+
 def _on_what_stands(real, targets) -> tuple:
-    """`targets` of what is drawn by then in the place of an object, `real`: what a play drew anew goes along with the
-    others, and what a layout holds with the layout (`Beside`). Gives those, and by id what each goes along with."""
+    """`targets` of what is drawn by then in the place of an object, `real` (`timeline.lens`). What a morph drew is put back
+    as the drawing it was when the placement was taken; what a play drew anew since goes along with the others, and what a
+    layout holds with the layout (`Beside`). Gives those, and by id what each goes along with."""
     known, leads, at = {id(m): t for m, t in targets}, {}, {}
+    left = {id(m) for m, t in targets if isinstance(t, _Unit)}
     stack = [(real, None)]
     while stack:
         m, lead = stack.pop()
-        if (beside := vars(m).get("_beside")) is not None and (target := known.get(id(beside.layout))) is not None:
+        origin, version = vars(m).get("_drawn_for", (None, None))
+        target = known.get(id(origin))
+        if isinstance(target, _Unit):
+            if version is None:
+                raise _regrouped(origin)
+            if version.play._made_seq == target.parts[0].by:
+                of = _parts_of_drawing(version, target, origin)
+                for x in m._carriers():  # another node than those is of a member that a later play drew anew
+                    if (part := of.get(id(x.node))) is not None:
+                        at[id(x)] = _of_drawing(x, part, origin)
+                        lead = lead or (x, at[id(x)])
+            left.discard(id(origin))
+        elif (beside := vars(m).get("_beside")) is not None and (target := known.get(id(beside.layout))) is not None:
             at[id(beside)] = target = partial(beside.target, target)  # once the clips before it are written
             lead = beside, target
         if lead is not None:
             leads[id(m)] = lead
         stack += [(c, lead) for c in m._geometry_children()]
-    return [(m, at.get(id(m), known.get(id(m)))) for m in real._carriers()], leads
+    found = [(m, at.get(id(m), known.get(id(m)))) for m in real._carriers()]
+    if left:
+        raise _drawn_anew(next(m for m, _ in targets if id(m) in left))
+    return found, leads
+
+
+def _parts_of_drawing(version, unit, origin) -> dict:
+    """By the id of each node that a play drew for `unit`, the part of it that this is of: a text's are its glyphs."""
+    from .membership import owner_of
+
+    pairs, wholes, of = version.play._ready(), [], {}
+    for r in version.drawings:
+        if not r.contributes(1.0):
+            continue
+        whole = pairs[r.index].target.handle
+        while (owner := owner_of(whole)) is not None and owner.RIGID and owner._owns_members():
+            whole = owner
+        if not wholes or wholes[-1] is not whole:
+            wholes.append(whole)
+        of[id(r.node)] = len(wholes) - 1
+    if len(wholes) != len(unit.parts):
+        raise NotImplementedError(f"set(placement=...): {version.play!r} drew {origin!r} in {len(wholes)} parts, of which its "
+                                  f"placement holds {len(unit.parts)}: use `ReplacementTransform(x, y)` there and put `y` back")
+    return {k: unit.parts[i] for k, i in of.items()}
+
+
+def _placed_by_another(node) -> bool:
+    """Whether anything that holds `node` has a place, a turn or a size: the group a morph draws its parts in has none."""
+    while (node := _above(node)) is not None:
+        if any(node.clips(p) or not _same(v, w) for p in PLACING for v, w in zip(
+                _numbers(node.base(p)), (1.0,) * 3 if p == "scale" else _UNTURNED if p == "rotation" else (0.0,) * 3)):
+            return True
+    return False
+
+
+def _of_drawing(m, part, origin) -> _Part:
+    """`part` of `origin` as a play had drawn it anew, for `m`, which draws that in the film: since the play both have been
+    moved alike."""
+    now = _place(m)
+    if _placed_by_another(m.node) or is_live(*(v for at in (now, part.at, part.left) for p in PLACING for v in at[p])):
+        raise NotImplementedError(f"set(placement=...): an earlier play drew {origin!r} as another object, and that follows a value "
+                                  "or stands inside another object: it is not put back yet. Use `ReplacementTransform` there, "
+                                  "and put its target back")
+    (M, a), (S, b), (N, c) = ((np.asarray(_linear(x), dtype=float), np.array(x["translation"], dtype=float))
+                              for x in (part.at, part.left, now))
+    L = M @ np.linalg.inv(S)
+    to, place = L @ N, L @ (c - b) + a
+    middle = np.linalg.solve(to, M @ np.array(part.middle) + a - place)
+    return part._replace(handle=m, at={"translation": tuple(place.tolist()), **_parted(to)}, middle=tuple(middle.tolist()))
 
 
 class Beside(Mobject):
@@ -490,11 +652,22 @@ def _on_its_points(m, target):
     return _since(m, target) if isinstance(target, _Part) and "_laid_flat" in vars(m.node) else target
 
 
-def check(chain) -> None:
+def check(chain, compiler) -> None:
     """Of a chain that puts something back, once every clip is written."""
     for v in chain._views.views.values():
-        if isinstance(v._real, Beside) and v._ops and v._ops[0][0] == "pose":
+        if not v._ops or v._ops[0][0] != "pose":
+            continue
+        _, target, (lead, to), _ = v._ops[0]
+        if isinstance(v._real, Beside):
             v._real.check(chain)
+        elif target is None and not callable(to) and not is_live(*to.at["scale"]):
+            held, lean = (compiler.held(lead.node, p, at=chain) for p in ("scale", "skew"))
+            sizes = [t / h for t, h in zip(to.at["scale"], held)] if held is not None and all(held) else [1.0]
+            if max(sizes) - min(sizes) > 1e-9 * max(map(abs, sizes)) or lean is not None and max(map(abs, lean)) > 1e-9:
+                raise NotImplementedError(
+                    f"set(placement=...): {v._real!r} came into the group since the placement was taken, or was drawn as another "
+                    f"object, and goes along with {lead!r}, which has been stretched since: undo the stretch first "
+                    "(`stretch(1 / k, 0)`), or put each back by itself")
 
 
 def changes(v, node, r_of) -> list[Change]:
@@ -504,22 +677,37 @@ def changes(v, node, r_of) -> list[Change]:
     chain, captured = v._vs.builder, v._vs.captured
     if target is None:
         return _along(v, node, first.node, there, r_of)
-    way = _Way(node, target, r_of, captured)
-    props = ["translation", "scale", *["angle"] * way.spins, *["rotation"] * way.turned, *["skew"] * way.leans]
     there = fold(r_of(1.0)) == 1.0  # it ends there, wherever it comes from: known also where that is not
-    return [Change(node, p, getattr(way, p), chain=chain, places=True, keeps=tuple(filter(is_expr, target.at[p])),
-                   destination=tuple(target.at[p]) if there and not is_live(*target.at[p]) else None) for p in props]
+    return [replace(c, keeps=tuple(filter(is_expr, target.at[c.prop])),
+                    destination=tuple(target.at[c.prop]) if there and not is_live(*target.at[c.prop]) else None)
+            for c in _Back(_Way(node, target, r_of, captured), chain, captured).changes()]
+
+
+class _Back(Form):
+    """A `_Way` as one map: it writes the turn and the lean of its node too, where an animation before it may leave it any."""
+
+    def __init__(self, way, chain, captured):
+        props = {"translation": True, "scale": True, "angle": way.spins, "rotation": way.turned, "skew": way.leans}
+        super().__init__(way.node, None, [Change(way.node, p, getattr(way, p), chain=chain, places=True) for p, its in props.items() if its],
+                         own=(set() if way.spins else {TURNED}) | (set() if way.leans else {LEANED}) | (
+                             set() if way.turned else {TILTED, DEEP}), captured=captured, chain=chain)
+        self.way = way
+
+    def _made(self, prop, p, cur) -> tuple:
+        return tuple(getattr(self.way.whole(not self.flat), prop)(p, cur))
 
 
 class _Way:
-    """How a node goes from where it is as the animation starts to `target`."""
+    """How a node goes from where it is as the animation starts to `target`. `known`: whether it writes `angle`, `rotation`
+    and `skew`, where that is not to be found out."""
 
-    def __init__(self, node, target, r_of, captured):
+    def __init__(self, node, target, r_of, captured, known=None):
         self.node, self.r_of, self.to, self.middle = node, r_of, target.at, target.middle
         self.now = {p: tuple(node.read(p, i, captured=captured) for i in range(getattr(type(node), p).components))
                     for p in PLACING}
-        # Written only where there may be one: a stretch of what a play has turned is refused, whatever that left.
-        self.spins, self.turned, self.leans = map(self._may_be_any, ("angle", "rotation", "skew"))
+        # Written only where there may be one, as far as that is known yet: see `_Back`.
+        self.spins, self.turned, self.leans = known or map(self._may_be_any, ("angle", "rotation", "skew"))
+        self.whole = cache(lambda turned: _Way(node, target, r_of, captured, (True, turned or self.turned, True)))
         if not self.spins:
             self.now["angle"] = 0.0,
         if not self.turned:
@@ -529,8 +717,13 @@ class _Way:
 
     def _may_be_any(self, prop) -> bool:
         """Whether any of the first three of `prop` may be other than 0, now or at the end."""
+        from palladion.mobject import plain_reads
+
+        node, state = self.node, plain_reads._CUT[0]
+        if state is not None:  # at the script's line no clip is written, and the script's state holds what the plays left
+            node = state.state(state.cut.handles[id(node)]).node
         return bool(self.node.clips(prop)) or any(is_expr(x) or abs(x) > 1e-12 for at in (
-            self.to[prop], _numbers(self.node.base(prop))) for x in at[:3])
+            self.to[prop], _numbers(node.base(prop))) for x in at[:3])
 
     def _between(self, p, prop, cur):
         r = self.r_of(p)
@@ -544,11 +737,12 @@ class _Way:
 
     def angle(self, p, cur):
         """It ends on the target's own angle, and starts whole turns from where it is, the nearest way."""
-        if not self.spins:
-            return cur
+        return (add(self.to["angle"][0], mul(less(1.0, self.r_of(p)), self.off(cur))),) if self.spins else cur
+
+    def off(self, cur):
+        """How far it is turned from its target as it starts."""
         off = less(cur[0], self.to["angle"][0])
-        off = less(off, mul(math.tau, X.floor(add(off / math.tau, .5))))
-        return (add(self.to["angle"][0], mul(less(1.0, self.r_of(p)), off)),)
+        return less(off, mul(math.tau, X.floor(add(off / math.tau, .5))))
 
     def rotation(self, p, cur):
         r, to = self.r_of(p), self.to["rotation"]
@@ -563,8 +757,12 @@ class _Way:
                         "skew": self.skew(p, self.now["skew"]) if self.leans else self.now["skew"],
                         "rotation": self.rotation(p, self.now["rotation"]) if self.turned else _UNTURNED})
 
+    def starts(self, cur) -> list:
+        """Where its middle is as it starts."""
+        return [add(c, v) for c, v in zip(cur, _dot(_linear(self.now), self.middle))]
+
     def middle_at(self, p, cur) -> list:
-        start = [add(c, v) for c, v in zip(cur, _dot(_linear(self.now), self.middle))]
+        start = self.starts(cur)
         end = [add(c, v) for c, v in zip(self.to["translation"], _dot(_linear(self.to), self.middle))]
         r = self.r_of(p)
         return [add(a, mul(r, less(b, a))) for a, b in zip(start, end)]
@@ -587,10 +785,10 @@ def _along(v, node, lead, target, r_of) -> list[Change]:
         raise NotImplementedError(f"set(placement=...): {v._real!r} came into the group since the placement was taken, or was "
                                   "drawn as another object, and goes along with the others only where they turn in the "
                                   "picture's plane and stand in one group: take it out, or put it back by itself")
-    start = way.middle_at(0.0, way.now["translation"])
+    start = way.starts(way.now["translation"])  # (not what the rate gives at 0, which may be another place)
 
     def turn(p):
-        return less(way.angle(p, way.now["angle"])[0], way.angle(0.0, way.now["angle"])[0])
+        return mul(-way.r_of(p), way.off(way.now["angle"])) if way.spins else 0.0
 
     def size(p):
         return way.scale(p, way.now["scale"])[0] / way.now["scale"][0]

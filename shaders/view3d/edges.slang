@@ -10,9 +10,9 @@
 struct Edges {
     Shaded* shaded;
     EdgeFrame* frame;
-    EdgeCounts* counts;
     uint2* tiles;         // of each its pixels whose samples differ
     EdgeList* open;
+    EdgeList* many;       // those of them with many triangles
     EdgeList* pixels;
     uint* triangles;      // of each tile the EdgePlanes, and then which of them touch each pixel
     EdgeParts* parts;
@@ -35,6 +35,11 @@ static const uint kTouches = 16u;  // in the place of a plane
 int2 cornerOf(uint tile) { const uint across = tilesOf().x; return int2(tile % across, tile / across) * 8; }
 #include "surfaces.slang"  // octahedral
 bool has(int2 p) { return all(p >= int2(g.from)) && all(p < int2(g.to)); }
+
+static const float kKey = 0.97;   // triangles of one draw whose planes' normals agree so far, and whose depths agree, are one surface
+static const float kReach = 1.5;  // to so many pixels' sides
+// Of a pixel's side at this depth of the raster, how much depth the raster has.
+float sideOf(float z) { return g.frame->perspective != 0.0 ? g.frame->pixel * max(z - g.frame->depth.x, 0.0) : g.frame->pixel * abs(g.frame->depth.y); }
 
 // Where the raster's four samples lie: the standard places.
 static const float2 kEdgeSamples[4] = { float2(.375, .125), float2(.875, .375), float2(.125, .625), float2(.625, .875) };

@@ -46,7 +46,7 @@ The names are `C3`'s (2026-12-23). `distance` and not `depth`, which in Manim is
 
 **10. A layer may lean.** A depth at its top edge and another at its bottom make a floor, a ceiling, a street wall or a table top. It moves in perspective, and its blur changes along it.
 
-**11. A second camera is a value of the same kind.** A *view* is a drawing that shows the scene through one. A zoomed inset is a view whose frame is smaller; two views side by side are a split screen. Views do not show views.
+**11. A second camera is a value of the same kind.** A *view* is a set of things, a camera and a moment, shown through a drawing. A zoomed inset is a view whose frame is smaller; two views side by side are a split screen. The record, what a view shows and who builds it are on [the page about views](2026-12-25-views.md) (2026-12-25, `C7-media-assembly`): a view is a picture wherever a picture can stand, views show views, and only a circle is refused.
 
 **The finish** (bloom, halation, grain, grade), where an author asks for one, covers everything but what is fixed to the frame, such as captions. The film contrast that 3D light gets by default stays on the world alone.
 
@@ -104,7 +104,7 @@ scene.play(scene.camera.animate.set(exposure=-2))
 - **All move in a play,** with 2D alone too. What is fixed to the frame is under none of them, so a fade to black by `exposure` leaves the captions, and its docstring says so.
 - **`exposure` is the whole picture's:** 3D light is multiplied before its look, drawn light as light, the background with it. The bare property of that name on the core's camera node, which acts on 3D alone and which no script uses, isn't offered on `scene.camera`.
 - **For a whole video** the same words are given once where `look` is given for the film; a scene's own win, word by word.
-- **A second camera** (`P.View(camera)`) refuses them by name for now.
+- **A second camera** (`P.View(camera)`) refuses them by name until the first step of that page is in.
 
 **The record:** a node of its own kind, `Finish`, which draws nothing and holds the numbers of the table's last column as properties; `Composition.finish` names it, at most one. So values, clips, tracks and reads work on it as on any node. The frame's description holds them beside the effects, where they are part of the frame's name; a frame whose finish changes nothing has the name, the bytes and the time of one without. The mark that a picture may hold light above white, and so has the bend, is one for the whole scene and not each frame's: a finish that fades in would otherwise start the bend with a jump.
 
@@ -112,7 +112,7 @@ scene.play(scene.camera.animate.set(exposure=-2))
 
 1. Standing layers with depth, `camera.frame`, travel, aperture and focus, 2D alone.
 2. Leaning layers, and 3D in the same space.
-3. Views.
+3. Views, by [their own page](2026-12-25-views.md).
 
 ## Open, with who decides
 

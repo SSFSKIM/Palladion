@@ -276,7 +276,7 @@ class ThreeDAxes(Owner):
     def _choose_sides(self, camera) -> None:
         """The side of each axis its numbers stand on, by how it is seen as the scene starts: from the camera's angles
         alone where it looks at a thing that Python cannot place."""
-        angles = starts(camera._values[n].base for n in ("azimuth", "elevation"))
+        angles = starts([*(camera._values[n].base for n in ("azimuth", "elevation")), camera._rolled()])
         stands = starts([camera._values["distance"].base, *(t.base for t in camera._target)])
         for axis, side, toward in zip(self.axes, self._sides, self._toward):
             ends = starts([c for z in (0.0, axis._reach) for c in axis._on(z)])
@@ -428,7 +428,11 @@ def _project(p, angles, stands) -> tuple:
     ca, sa, ce, se = math.cos(angles[0]), math.sin(angles[0]), math.cos(angles[1]), math.sin(angles[1])
     v = np.asarray(p, float) - (0.0 if stands is None else stands[1:])
     deep = 1.0 if stands is None else max(stands[0] - v @ (ce * ca, ce * sa, se), 1e-3)
-    return v @ (-sa, ca, 0.0) / deep, v @ (-se * ca, -se * sa, ce) / deep
+    x, y = v @ (-sa, ca, 0.0) / deep, v @ (-se * ca, -se * sa, ce) / deep
+    if not angles[2]:
+        return x, y
+    c, s = math.cos(angles[2]), math.sin(angles[2])
+    return c * x - s * y, s * x + c * y
 
 
 __all__ = ["ThreeDAxes"]

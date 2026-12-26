@@ -17,7 +17,7 @@ struct Look {
 };
 
 inline constexpr std::array kLooks = {
-    Look{schema::Look::Film, "film", "AgX film"},              // AgX with more contrast and saturation around the same middle grey
+    Look{schema::Look::Film, "film", "film 2"},                // AgX with more contrast and saturation around the same middle grey, whose strong colours keep theirs in the lights
     Look{schema::Look::Vivid, "vivid", "Khronos PBR Neutral"},  // a surface in white light keeps the colour it was given
     Look{schema::Look::Soft, "soft", "AgX"},                   // AgX alone: low contrast, highlights that fade to white
 };
@@ -35,6 +35,61 @@ constexpr std::string_view shown_by(std::string_view asked, schema::Look look) {
   for (const Look& l : kLooks)
     if (l.id == look) return l.view_transform;
   return {};
+}
+
+// Whether a video in PQ can show light by that transform: the looks alone have a form for a display that is brighter than white.
+constexpr bool shows_on_pq(std::string_view view_transform) {
+  for (const Look& l : kLooks)
+    if (l.view_transform == view_transform) return true;
+  return false;
+}
+// That form's name in the frame pipeline's table is the transform's with this after it.
+constexpr std::string_view kOnPq = " on PQ";
+
+// Where the edges of what moves in 3D are developed place by place, as a command names it (preset.fbs).
+struct MovingPlacesName {
+  schema::MovingPlaces id;
+  std::string_view name;
+};
+inline constexpr std::array kMovingPlaces = {
+    MovingPlacesName{schema::MovingPlaces::resting, "resting"},
+    MovingPlacesName{schema::MovingPlaces::full, "full"},
+    MovingPlacesName{schema::MovingPlaces::none, "none"},
+};
+constexpr std::string_view kMovingPlacesNames = "resting, full, none";
+constexpr const MovingPlacesName* moving_places_of(std::string_view name) {
+  for (const MovingPlacesName& m : kMovingPlaces)
+    if (m.name == name) return &m;
+  return nullptr;
+}
+
+// How the edges of solids are drawn where a frame is sharp, as a command names it: by the four samples of a pixel; by how much of the pixel each
+// surface has, where a viewer can see the edge; or so at every edge.
+enum class Edges : std::uint8_t { samples, areas, every };
+struct EdgesName {
+  Edges id;
+  std::string_view name;
+};
+inline constexpr std::array kEdges = {EdgesName{Edges::samples, "samples"}, EdgesName{Edges::areas, "areas"}, EdgesName{Edges::every, "every"}};
+constexpr std::string_view kEdgesNames = "samples, areas, every";
+constexpr const EdgesName* edges_of(std::string_view name) {
+  for (const EdgesName& e : kEdges)
+    if (e.name == name) return &e;
+  return nullptr;
+}
+
+// How many views of the scene motion blur in 3D is drawn from, as a command names it (render/view3d/shutter.h).
+enum class BlurViews : std::uint8_t { two, one };
+struct BlurViewsName {
+  BlurViews id;
+  std::string_view name;
+};
+inline constexpr std::array kBlurViews = {BlurViewsName{BlurViews::two, "two"}, BlurViewsName{BlurViews::one, "one"}};
+constexpr std::string_view kBlurViewsNames = "two, one";
+constexpr const BlurViewsName* blur_views_of(std::string_view name) {
+  for (const BlurViewsName& v : kBlurViews)
+    if (v.name == name) return &v;
+  return nullptr;
 }
 
 // "film, vivid, soft", for a message that refuses another name.

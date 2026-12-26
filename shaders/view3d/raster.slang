@@ -1,3 +1,4 @@
+import palladion.gpu.push;
 #include "shade.slang"
 // A draw command is of the triangles of a range of chunks (shade.slang), with those that the last chunk of each draw
 // lacks: rasterCorner finds a vertex's place from its number. One of cards has the three Slug arrays, and its glyphs' own
@@ -21,7 +22,7 @@ struct Raster {
     uint* nodes;
 #endif
     Shaded* shaded;  // of a build whose fragments light what is transparent (lit_through.slang)
-    Chunk* others;   // of the two that `chunks` may be, the other
+    [MayBeNull] Chunk* others;  // of the two that `chunks` may be, the other; null where nothing is copied
 #if defined(VIEW_UNDER) && defined(VIEW_IDS)
     DescriptorHandle<Texture2D<uint2>> nearest;   // in y, one more than each pixel's nearest draw, which is left out; 0: none. VIEW_BEHIND: in x its depth, a float's bits
 #elif defined(VIEW_UNDER)

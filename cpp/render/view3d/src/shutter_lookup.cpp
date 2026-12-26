@@ -37,10 +37,10 @@ enum Slot : U { Tables, Values, Refs, Motions, Chunks, BelowMotion, BelowNear, V
 enum Pass : U { ShapesBelow, ClearBelow, MoveBelow, Finish, Views, MarkCrowd, ClearQueue, File, ClearVaried, Shade, ShadeOver, Codes };
 constexpr const char* kNames[] = {"shapes.under", "clear.under", "moved.under", "finish", "views.given", "crowd", "clear.queue", "tiles", "clear.varied", "picture", "overlays", "codes"};
 enum Pipeline : U { CsRefs, CsOverlays, CsMovedUnder, CsFinish, CsFinishOne, Tiles, Pictures = Tiles + tile_sort::kPipelines /* one for each kind, by the lights and then for bare tiles */,
-                    CsOver = Pictures + 4 * tile_sort::kBoth, CsOverGlass, CsOverOne, CsOverGlassOne, DrawShape, DrawShapeCopies, kPipelines };
+                    CsOver = Pictures + 4 * tile_sort::kBoth, CsOverGlass, CsPlaces, CsPlacesGlass, CsOverOne, CsOverGlassOne, CsPlacesOne, CsPlacesGlassOne, DrawShape, DrawShapeCopies, kPipelines };
 // Of one view in the middle, in the place of the last two: for the tiles with copies of flat pictures, by the lights.
-enum CrowdPipeline : U { CsCrowdTiles = DrawShape, CrowdPictures, CrowdOver = CrowdPictures + tile_sort::kCrowdKinds, kCrowdEnd = CrowdPictures + 2 * (tile_sort::kCrowdKinds + 2) };
-constexpr const char* kCrowdPictures[] = {"csStill", "csGeneral", "csGlass", "csOver", "csOverGlass"};
+enum CrowdPipeline : U { CsCrowdTiles = DrawShape, CrowdPictures, CrowdOver = CrowdPictures + tile_sort::kCrowdKinds, kCrowdEnd = CrowdPictures + 2 * (tile_sort::kCrowdKinds + 4) };
+constexpr const char* kCrowdPictures[] = {"csStill", "csGeneral", "csGlass", "csOver", "csOverGlass", "csPlaces", "csPlacesGlass"};
 constexpr U kCrowdForms = U(std::size(kCrowdPictures));
 
 // shutter_crowd.slang's CrowdRef, and crowd_tiles.slang's push.
@@ -81,9 +81,9 @@ struct Member {
   U codes_pipelines() const { return middle ? U(kCrowdEnd) : draws_shapes() ? kPipelines : DrawShape; }
 };
 struct Asked {
-  bool below, several, glass, shapes, codes, middle, crowd, low, hidden;
+  bool below, glass, shapes, codes, middle, crowd, low, hidden;
   template <class N>
-  Asked(const N& n, const Member& m) : below(!n.inputs[Below].empty()), several(n.inputs[Overlay].size() > 1), glass(!n.inputs[Layer].empty()), shapes(m.draws_shapes()), codes(m.bits > 0), middle(m.middle),
+  Asked(const N& n, const Member& m) : below(!n.inputs[Below].empty()), glass(!n.inputs[Layer].empty()), shapes(m.draws_shapes()), codes(m.bits > 0), middle(m.middle),
                                      crowd(!n.inputs[Copies].empty()), low(!n.inputs[Coarse].empty()), hidden(!n.inputs[Hidden].empty()) {}
 };
 std::vector<Pass> order(const Asked& a) {
@@ -94,10 +94,7 @@ std::vector<Pass> order(const Asked& a) {
   if (a.glass) out.push_back(Finish);
   out.push_back(Views);
   if (a.crowd) out.push_back(MarkCrowd);
-  for (Pass p : {ClearQueue, File}) out.push_back(p);
-  if (a.several) out.push_back(ClearVaried);
-  out.push_back(Shade);
-  if (a.several) out.push_back(ShadeOver);
+  for (Pass p : {ClearQueue, File, ClearVaried, Shade, ShadeOver}) out.push_back(p);
   if (a.codes) out.push_back(Codes);
   return out;
 }
@@ -201,7 +198,8 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
       }
       case MoveBelow: {
         auto p = compute({own(Motions, Read, cs), own(Chunks, Read, cs), {motion(ViewTiles), Read, indirect}, own(BelowNear, member.middle ? ReadWrite : Write, cs)}, 1, 50'000);
-        if (!member.middle) p.uses.push_back(own(BelowMotion, Write, cs)), shape_uses(p, nodes.front(), cs);
+        if (!member.middle) p.uses.push_back(own(BelowMotion, Write, cs));
+        shape_uses(p, nodes.front(), cs);
         if (member.draws_shapes()) p.uses.push_back(own(Shapes, Read, cs));
         for (U k : {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}) p.uses.push_back({SlotRef::input(Below, 0, k), Read, cs});
         return p;
@@ -238,16 +236,16 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
       }
       case Shade: {
         auto p = picture(tile_sort::lists(tile_sort::with_overlays({.glass = asked.glass, .crowd = asked.crowd}, overlays)), Write);
-        if (asked.several) p.uses.push_back(own(Varied, ReadWrite, cs));
+        p.uses.push_back(own(Varied, ReadWrite, cs));
         if (member.bits) codes_step::add_uses(p, codes, Write);
         return p;
       }
       case ShadeOver: {
-        auto p = picture(1, ReadWrite);
+        auto p = picture(overlays.size() > 1 ? 2 : 1, ReadWrite);
         p.uses.push_back(own(Varied, Read, indirect));
         return p;
       }
-      case Codes: return codes_step::pass(codes, SlotRef::own(Values), SlotRef::own(Queue), {.glass = asked.glass, .laden = !overlays.empty(), .crowd = asked.crowd});
+      case Codes: return codes_step::pass(codes, SlotRef::own(Values), SlotRef::own(Queue), SlotRef::own(Varied), {.glass = asked.glass, .laden = !overlays.empty(), .crowd = asked.crowd});
     }
     throw std::logic_error("shutter lookup: no such pass");
   };
@@ -302,7 +300,7 @@ Sizes sizes(const SizeContext& c, const Member& member) {
   s.extents[FinishedS] = asked.glass ? std::array<U, 2>{width, height} : std::array<U, 2>{1, 1};
   s.extents[FinishedOw] = asked.glass && !one_light(c.frame) ? std::array<U, 2>{width, height} : std::array<U, 2>{1, 1};
   s.slots[Queue] = tile_sort::queue_bytes(Address(tiles(width)) * tiles(height));
-  s.slots[Varied] = asked.several ? 16 + Address(c.width) * c.height * 4 : 16;
+  s.slots[Varied] = pixels_bytes(c.width, c.height, Address(tiles(width)) * tiles(height));
   if (member.draws_shapes()) {
     s.slots[ShapeMeshes] = shape_meshes(*f.producers.view);
     s.extents[Shapes] = s.extents[ShapeDepth] = {width, height};
@@ -345,7 +343,7 @@ void record(RecordContext& c, const Member& member) {
   const U steps = node.params[Steps].u, overlays = U(node.inputs[Overlay].size());
   const U width = c.width + 2 * data.margin, height = c.height + 2 * data.margin;
   switch (pass) {
-    case ClearVaried: c.list.fill(c.pass, 0, 16, 0); return;
+    case ClearVaried: c.list.fill(c.pass, 0, kPixelHead, 0); return;
     case ClearQueue: c.list.fill(c.pass, 0, tile_sort::kHead, 0); return;
     case ClearBelow: {
       const gpu::Attachment target{.use = 0};
@@ -362,8 +360,9 @@ void record(RecordContext& c, const Member& member) {
     const auto seen = [&](U component) { return SlotRef::input(Below, 0, component); };
     const auto& eye = camera_of(c.frame, part(0, steps).step);
     const auto depth = raster_depth(eye);
+    const CopiedChunks copied = copied_chunks(c, *e);
     const PosedMoved p{by.address(SlotRef::own(Motions)), by.address(SlotRef::own(Chunks)), by.address(seen(SurfacesRest)), 0, 0,
-                       {depth[0], depth[1]}, eye.projection == schema::Projection::Perspective ? 1u : 0u, ~0u, by.address(motion(ViewTiles)),
+                       {depth[0], depth[1]}, eye.projection == schema::Projection::Perspective ? 1u : 0u, copied.count ? copied.count : ~0u, by.address(motion(ViewTiles)), copied.chunks,
                        by.handle(seen(SurfacesK)), by.handle(seen(SurfacesS)), by.handle(seen(SurfacesMore)), by.handle(SlotRef::own(BelowNear)), 0};
     e->dispatchIndirect(c.pipelines[CsMovedUnder], &p, sizeof p, by.use(motion(ViewTiles)), 16);
     e->end();
@@ -392,7 +391,7 @@ void record(RecordContext& c, const Member& member) {
   }
   const U codes = member.codes_slots();
   if (pass == Codes) {
-    codes_step::record(by, c.pipelines[member.codes_pipelines() + codes_step::pipelines(2) - 1], codes, SlotRef::own(Values), SlotRef::own(Queue), {.glass = asked.glass, .laden = overlays > 0, .crowd = asked.crowd});
+    codes_step::record(by, c.pipelines[member.codes_pipelines() + codes_step::pipelines(2) - 1], codes, SlotRef::own(Values), SlotRef::own(Queue), SlotRef::own(Varied), {.glass = asked.glass, .laden = overlays > 0, .crowd = asked.crowd});
     e->end();
     return;
   }
@@ -466,20 +465,26 @@ void record(RecordContext& c, const Member& member) {
     return;
   }
   Push p;
-  p.flags = f.view() << 8 | 1 | (asked.below ? kUnder : 0) | overlays << 16;
+  p.flags = f.look() << 8 | 1 | (asked.below ? kUnder : 0) | overlays << 16;
   p.tables = by.address(SlotRef::own(Tables)), p.params = by.address(SlotRef::own(Values)), p.views = refs, p.overlays = refs + kOverlaysAt;
   p.lists = by.address(motion(ViewLists)), p.kinds = by.address(motion(ViewKinds)), p.queue = by.address(SlotRef::own(Queue));
   if (asked.glass) p.flags |= kKept | (display_glass(c.frame) ? kDisplayGlass : 0);
-  if (asked.several) p.varied = by.address(SlotRef::own(Varied));
-  else {
+  p.varied = by.address(SlotRef::own(Varied));
+  if (overlays <= 1) {
     p.overlay = by.overlay(Overlay, 0, regions::OverlayPixels);
     p.over = by.overlay(Overlay, 0, regions::OverlayTiles);
   }
   p.picture = by.handle(member.bits ? SlotRef::own(codes + codes_step::kPicture) : SlotRef::output());
   const bool one = one_light(c.frame);
   const U crowds = CrowdPictures + (one ? kCrowdForms : 0);
-  if (pass == ShadeOver) e->dispatchIndirect(c.pipelines[(asked.crowd ? crowds + tile_sort::kCrowdKinds : CsOver + (one ? 2 : 0)) + (asked.glass ? 1 : 0)], &p, sizeof p, by.use(SlotRef::own(Varied)), 0);
-  else {
+  if (pass == ShadeOver) {
+    const auto pixels = [&](Pipeline k, Address at) {
+      const U form = asked.crowd ? crowds + tile_sort::kCrowdKinds + (k == CsPlaces ? 2 : 0) : k + (one ? CsOverOne - CsOver : 0);
+      e->dispatchIndirect(c.pipelines[form + (asked.glass ? 1 : 0)], &p, sizeof p, by.use(SlotRef::own(Varied)), at);
+    };
+    if (overlays > 1) pixels(CsOver, 0);
+    pixels(CsPlaces, kPlaces);
+  } else {
     Push coded;
     if (member.bits) coded = codes_step::at_once(by, codes, p);
     const auto drawn = tile_sort::with_overlays({.glass = asked.glass, .crowd = asked.crowd}, by, Overlay, overlays);
@@ -519,7 +524,7 @@ Executable lookup_executable(bool shapes, bool middle, const ShutterOptions& wit
   for (const auto& [module, of] : {std::pair{lookup, named}, {lookup_one, named + "one."}, {bare, named + "bare."}, {bare_one, named + "one.bare."}})
     for (const char* entry : std::span(tile_sort::kPictures).first(tile_sort::kBoth)) x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, of + entry});
   for (const auto& [module, of] : {std::pair{lookup, named}, {lookup_one, named + "one."}})
-    for (const char* entry : {"csOver", "csOverGlass"}) x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, of + entry});
+    for (const char* entry : {"csOver", "csOverGlass", "csPlaces", "csPlacesGlass"}) x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, of + entry});
   if (member.draws_shapes()) x.modules.push_back(shaders::view_shape()), x.modules.push_back(shaders::view_shape_copies()), x.pipelines.push_back(shape_pipeline()), x.pipelines.push_back(shape_copies_pipeline());
   if (middle) {
     const auto marks = shaders::crowd_tiles(), all = shutter_given_posed_crowd(), all_one = shutter_given_posed_one_crowd();
@@ -545,7 +550,9 @@ Executable lookup_executable(bool shapes, bool middle, const ShutterOptions& wit
   return x;
 }
 
-const char* lookup_id(bool shapes, bool middle) {
+const char* lookup_id(bool shapes, bool middle, bool one) {
+  if (!one && middle) return shapes ? "shutter.given.crowd" : "shutter.given.crowd.rigid";
+  if (one && !middle) return shapes ? "shutter.given.middle.two" : "shutter.given.middle.two.rigid";
   return middle ? shapes ? "shutter.given.middle" : "shutter.given.middle.rigid" : shapes ? "shutter.given" : "shutter.given.rigid";
 }
 
@@ -573,12 +580,13 @@ void register_shutter_lookup(Registry& r, const ShutterOptions& with) {
   require(r.add_kind(std::move(k), &error));
 
   // Members: the first for the frames without a surface that changes its shape, and the same two for one view in the middle.
-  for (const bool middle : {false, true}) for (const bool shapes : {false, true}) {
-    if (middle && !with.given_middle()) break;
+  // And of the frames with copies of flat pictures, which have one view whatever the preset names for the others.
+  for (const bool one : {false, true}) for (const bool middle : {false, true}) for (const bool shapes : {false, true}) {
+    if ((one && !with.middle) || (middle && !one && !with.crowds)) break;
     Implementation i;
     i.kind = kShutterLookup;
-    i.id = lookup_id(shapes, middle);
-    i.group = "shutter.given";
+    i.id = lookup_id(shapes, middle, one);
+    i.group = one ? kOneViewGiven : kTwoViewsGiven;
     i.classes = {gpu::DeviceClass::VulkanCore};
     if (shapes) i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
                            {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
@@ -588,7 +596,7 @@ void register_shutter_lookup(Registry& r, const ShutterOptions& with) {
     i.exec = lookup_executable(shapes, middle, with);
     require(r.add_implementation(std::move(i), &error));
   }
-  require(r.prefer(kShutterLookup, gpu::DeviceClass::VulkanCore, {"shutter.given"}, &error));
+  require(r.prefer(kShutterLookup, gpu::DeviceClass::VulkanCore, {with.middle ? kOneViewGiven : kTwoViewsGiven}, &error));
 }
 
 }  // namespace palladion::render::view3d

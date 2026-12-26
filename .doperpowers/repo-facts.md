@@ -15,13 +15,16 @@ requirements and never relaxes a plan.
   one install. Packages are built once per recipe under `<platform>/pkgs/`. A published
   install never changes, so a branch that changes the lock leaves every other install
   usable.
-- Builds keep the typesetting crate's outputs (its library and test executables) in
+- Builds keep the Rust crates' outputs (libraries, programs and test executables) in
   `~/.local/share/palladion-rust-store/`, one entry per content key, so a checkout whose crate
-  matches one already built links them and runs no Cargo. One entry is about 373 MB on macOS
-  and 461 MB on Linux; the store stays under 5 GB (`$PALLADION_RUST_STORE_GB`) by evicting
-  the least recently used entries. Deleting the directory whole is always safe: the next
-  build rebuilds in its tree. `$PALLADION_RUST_STORE` moves it; `PALLADION_NO_RUST_STORE=1`
-  turns it off (it is off under `CI`).
+  matches one already built links them and runs no Cargo. The store stays under 12 GB on Linux
+  and 5 GB on macOS (`$PALLADION_RUST_STORE_GB`) by evicting the least recently used entries;
+  one of the typesetting crate is 1.5 GB on Linux. Deleting the directory whole is always safe:
+  the next build rebuilds in its tree. `$PALLADION_RUST_STORE` moves it;
+  `PALLADION_NO_RUST_STORE=1` turns it off (it is off under `CI`).
+- What `pld_shaderc.py` makes of a shader module is kept the same way, by the content of every
+  file the module reads, in `~/.local/share/palladion-shader-store/` (4 GB,
+  `$PALLADION_SHADER_STORE_GB`; `$PALLADION_SHADER_STORE`; `PALLADION_NO_SHADER_STORE=1`).
 - A new dependency goes in your own fragment, `deps.d/<child>.lock`, in `deps.lock`'s
   format. Never edit `deps.lock` itself.
 - A system package only some machines need (a CPU Vulkan driver for the machines without a GPU)
@@ -67,15 +70,14 @@ requirements and never relaxes a plan.
     whatever starts it. So a command run outside `tools/env`, which never reads this file,
     gets the default.
   - `PALLADION_FRAME_PATH` says who draws a video (`palladion master`, `palladion chunks`,
-    `scene.py --encode`) and a picture (`palladion frame`, `sheet`, `storyboard` and `preview`,
-    a script's own frame and sheets). Unset: the frame loop (C12), and the present
+    `scene.py --encode`) and a picture (`palladion frame`, `sheet`, `storyboard`, `pick` and
+    `preview`, a script's own frame and sheets). Unset: the frame loop (C12), and the present
     renderer for what the loop refuses, which a line with `FRAME_LOOP_REFUSED` in the daemon's
     log says, and of a video standard error and `--json`'s `loop_refused` too. A package that
     only the loop can draw (a gradient, a group that shows as one, a blend mode) has its
     `render` and `keys` by the loop as well. `present`: the
     present renderer. `loop`: the loop alone, whose refusal is an error, and `render` and `keys`
-    are the loop's too, while `pick`, `encode` and `render --entity` are refused there so far:
-    these five are the present renderer's where the variable isn't `loop`. So the
+    are the loop's too: these two are the present renderer's where the variable isn't `loop`. So the
     render key that `frame` prints isn't the one `keys` gives; its `renderer` says who drew.
     The loop keeps no frame cache. One daemon serves unset and
     `present`; `loop` has its own, by its socket's name, and `palladion daemon status` and
@@ -132,9 +134,13 @@ requirements and never relaxes a plan.
   `pld_rust_staticlib` (`cmake/Palladion.cmake`). Children never edit the top-level
   `CMakeLists.txt` or `cmake/`.
 - All C, C++ and Objective-C++ code compiles with `-ffp-contract=off -fno-fast-math` (root `I3`).
-- The compiler cache (sccache) is shared by every checkout on a machine. Its keys include the
-  checkout's path, so it serves hits only to the checkout that stored them. A new worktree's
-  first build on a host is therefore cold.
+- The compiler cache (sccache) and what it holds are shared by every checkout on a machine: a C++
+  file compiled in one is not compiled again in another whose preprocessed source and options are
+  the same. `cmake/sccache-launch` gives the cache one self-contained text for each compile, with paths
+  relative to the build directory.
+  A definition that holds the checkout's absolute path (`-DX="${CMAKE_SOURCE_DIR}/..."`) keeps its
+  file out of the sharing: give it to the one source that reads it, with `pld_source_paths`
+  (`cmake/Palladion.cmake`), not to a target of many.
   - An incremental build trusts the dependencies each compile recorded.
   - The `build` and `build-sanitize` jobs end with `tools/lib/py tools/lib/check_build_deps.py
     build/<preset>`, which fails if any recorded dependency lies outside this checkout, the
@@ -249,6 +255,8 @@ requirements and never relaxes a plan.
   - The hosted check `premerge (linux)` runs the role's premerge on parallel runners, its lanes
     (`ci_lanes` in `ci/hosts.toml`), and its last job passes only when the lanes together ran all
     of it (`tools/gate ci-verify`). A new premerge job on `linux` joins the lane without `jobs`.
+    A landing's pull request keeps what its runs compile, on both hosted platforms and also when a run fails or is
+    superseded, so its next run compiles only what changed; its branch is known by its name, `c1/<nn>-landing`.
     Rerun one lane locally with `tools/gate run premerge --host linux --as linux --skip-consumers
     --no-remote --lane <lane> [--shard K/N]`. `unit` and `unit-sanitize` run there in shards:
     their ctest goes through `tools/lib/shard.py` and their pytest takes `--shard`, which run the

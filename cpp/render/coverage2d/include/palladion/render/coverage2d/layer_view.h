@@ -5,9 +5,12 @@
 //  * The cells are counted from the origin of the content's space, x to the right and y down, in tiles of 16 x 16, and
 //    cut into parts of LAYER_PART tiles each way, which are drawn alone. How many there are to a unit goes in steps of the
 //    square root of 2 as a layer comes nearer (layer_cells), so that a long zoom makes few; along x and along y it may differ.
-//  * A pixel is 2 to 2.83 cells wide and high, in whose every cell there is a slope that keeps its mean: 5 or 6 cells
-//    along each axis count. One that lies askew takes every cell by the same weight along both of its own axes, over their
-//    sum. It reads the tile that its middle lies in and no other, since each has its neighbours' cells around it.
+//  * A pixel is 2 to 2.83 cells wide and high; in a large frame (fine_frame), whose pixels are smaller to the eye, 1.41 to 2,
+//    at half the memory and the making. It takes the cells between its ends whole, and of the two that it ends in a
+//    share, by where the cells about them say that an edge or a slope lies in them (held_to): an edge that lies level or
+//    upright is exact wherever it lies. First along x, then along y.
+//  * One that lies askew has a slope in every cell that keeps its mean, and takes each by the same weight along both of its own axes, over their sum.
+//  * A pixel reads the tile that its middle lies in and no other, since each has its neighbours' cells around it.
 //  * Only a map that slides, mirrors, scales, turns by a right angle, or turns by any and scales evenly, is read so, and nothing over 3D, where a pixel's four samples
 //    can differ. Any other draw of a kept content is drawn on the frame's own pixels, as one that is not kept.
 #pragma once
@@ -31,9 +34,12 @@ struct LayerName {
   int32_t x = 0, y = 0;  // the part
   bool operator==(const LayerName&) const = default;
 };
-// The cells a unit of a layer shown `zoom` times as large as at rest, where a unit is `rest` pixels: twice as many as
-// pixels at rest, and then the first of the ladder at which a pixel is at least two cells wide.
-float layer_cells(double rest, double zoom);
+// The cells a unit of a layer shown `zoom` times as large as at rest, where a unit is `rest` pixels: the first of a ladder
+// of steps of the square root of 2, one of which is twice the pixels at rest, at which a pixel is at least 2 cells wide, or
+// 1.41 if not `fine`.
+float layer_cells(double rest, double zoom, bool fine = true);
+// Whether a frame of this many pixels takes 2: the frame itself, whatever part of it or of a layer is asked for.
+inline constexpr bool fine_frame(int64_t width, int64_t height) { return width * height <= 2560 * 1600; }
 
 // `box`: content_box of the content. Nullopt: the part shows nothing.
 std::optional<LayerPlace> layer_place(const std::array<double, 4>& box, std::array<float, 2> cells, int x, int y);
@@ -76,9 +82,9 @@ struct StepLayers {
   std::vector<uint32_t> makers;
   std::vector<std::pair<uint32_t, uint64_t>> made;
   std::shared_ptr<const LayerView> of(const scene::Draw2&) const;
-  // The view of a content that `m` takes to pixels, and its parts among the names; `rest`: layer_cells. Null: the map is
-  // none that a layer is read through.
-  std::shared_ptr<const LayerView> lay(const std::shared_ptr<const scene::PictureContent>& content, const std::array<double, 6>& m, double rest,
+  // The view of a content that `m` takes to pixels, and its parts among the names; `rest`, `fine`: layer_cells. Null: the
+  // map is none that a layer is read through.
+  std::shared_ptr<const LayerView> lay(const std::shared_ptr<const scene::PictureContent>& content, const std::array<double, 6>& m, double rest, bool fine,
                                        int width, int height, const CpuResources& resources, const std::shared_ptr<LayerCells>& cells);
 };
 
@@ -89,14 +95,14 @@ struct StepLayers {
 // Where a draw blends by what lies below it (by any mode but the normal one and plus, which take one factor of all that is
 // below) it is one run with everything below, whose layers are among its draws. There are at most kMostRuns: past that the
 // lowest are one, as there. A pixel's overlay is rounded to halves once more for its runs.
-inline constexpr uint32_t kMostRuns = 4;
+inline constexpr uint32_t kMostRuns = 8;
 struct LayerStack {
   std::vector<Paint> paints;  // the layers', the front one last
   std::vector<PlacedPicture> pictures;
   std::optional<C4> base;       // under all, and so not under the runs; null: the lowest run has it, or there is none
   bool turned = false;          // whether a layer is
   std::vector<uint32_t> under;  // by run, the lowest first: how many of the layers lie under it
-  std::vector<uint32_t> words;  // as the kernel reads it (coverage2d_stack.slang): the layers' rows, the base's, their places
+  std::vector<uint32_t> words;  // as the kernel reads it (coverage2d_stack.slang): the layers' rows, the base's, their places, `under`
 };
 // What they show, from what each run does.
 Overlay lay(const LayerStack& stack, std::span<const Overlay* const> runs, int width, int height);

@@ -56,6 +56,7 @@ _stepping.register(globals())
 
 
 _NONE3 = (None, None, None)
+_TIMED = Op.Time, *X.MOMENTS
 
 
 def _prop_named(node, pid: int) -> Prop:
@@ -82,7 +83,7 @@ class _AtBase(X._Eval):
             if v is None:
                 v = self.memo[id(e)] = self._read(e.owner, frame)
             return v
-        if self.when is not None and e.op in (Op.Time, X.AT, X.SINCE):
+        if self.when is not None and e.op in _TIMED:
             return np.float64(self.when(e))
         if e.op == Op.Time:
             return np.float64(0.0)

@@ -111,6 +111,10 @@ bool check_generated(const schema::ScenePackage& package, ir::Diagnostics& diagn
 /// and a gain a mix can take. Otherwise PACKAGE_INVALID, one diagnostic for each.
 bool check_sounds(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
+/// The videos that stand in the picture (C7; package.fbs Footage, ImagePaint.footage): each a bound generated clip or a file,
+/// and an ImagePaint an image or one of those. Otherwise FOOTAGE_INVALID.
+bool check_footage(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+
 /// C6's asset id grammar (the materializer's `Checker.asset_id`, formats/_check.py): one or more
 /// '/'-separated segments of [a-z0-9][a-z0-9._-]*, at most 200 characters in all, no segment
 /// ending in ".json".

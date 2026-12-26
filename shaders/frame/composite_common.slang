@@ -23,6 +23,7 @@
 // the build writes, which defines both and includes the build's view_transforms.slang (OpenColorIO's
 // GPU code for each view, shaders/frame/CMakeLists.txt) ahead of the module.
 #pragma once
+#include "../common/palladion/light_colour.slang"
 #include "../tier1/half16.slang"
 
 #define COMPOSITE_ONE 0   // the step of a one-step frame: the target written
@@ -88,17 +89,20 @@ float srgbDecode1(float x) {
 float3 srgbEncode(float3 v) { return float3(srgbEncode1(v.x), srgbEncode1(v.y), srgbEncode1(v.z)); }
 float3 srgbDecode(float3 v) { return float3(srgbDecode1(v.x), srgbDecode1(v.y), srgbDecode1(v.z)); }
 
-float reinhardW4(float x) { return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
+float3 reinhard(float3 light) {  // of a channel over sRGB's primaries
+    const float3 x = fromLight(light);
+    return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0);
+}
 // TM: display-linear colour of pre-exposed scene radiance x. An OpenColorIO view yields its
-// display's sRGB-encoded values (clamped to [0, 1] by the display), decoded here.
+// display's sRGB-encoded values (clamped to [0, 1] by the display), decoded by viewLight.
 // Without Tier-1 content W' is 0 at every pixel, so TM's value is multiplied by 0 and not taken.
 float3 toneMap(float3 x) {
 #if !COMPOSITE_BACKDROP
     return float3(0);
 #else
     uint v = gC.u.view.x;
-    if (v == kViewReinhardW4) return float3(reinhardW4(x.x), reinhardW4(x.y), reinhardW4(x.z));
-    if (v >= kViewOcioFirst) return srgbDecode(ocioViewTransform(v, x));
+    if (v == kViewReinhardW4) return reinhard(x);
+    if (v >= kViewOcioFirst) return viewLight(v, x);
     return float3(0);  // kViewNone: only a frame whose W' is 0 at every pixel runs without one
 #endif
 }
@@ -120,6 +124,7 @@ OverlayRec overlayAt(uint step, uint pix) {
     return r;
 }
 
+float exposureOfLook() { return 1.0; }
 #include "../regions/place_picture.slang"
 
 // One run's contribution before its share: B, then the encoded overlay composite with its two identities.
@@ -129,7 +134,8 @@ float3 closeRun(Places p, float m, OverlayRec ov) {
     float4 q = float4(1.0) - ov.b;
     const float all_ = q.x + q.y + q.z + q.w;
     q = all_ > 0.0 ? q / all_ : float4(0.25);
-    const float3 B = pixelPicture(p, q, m);
+    const Held places = { p };
+    const float3 B = pixelPicture(places, q, m, p.apart ? meanOf(places, q, m) : onlyOf(p.at[0]));
     if (ov.a == 0.0) return B;
     return srgbDecode(ov.o + (1.0 - ov.a) * srgbEncode(B));
 }
@@ -168,16 +174,12 @@ void accumulate(int2 p, uint pix, Places step, OverlayRec ov) {
     bool split = false;
     if (k > 0u) {
         const Places prev = openRun(pix);
-        const bool runs = (gC.u.overlay.w & kFlagRuns) != 0u;
-        float4 before = float4(0);
-        if (runs || COMPOSITE_STEP == COMPOSITE_LAST) before = gC.frameOut[pix];
-        from = uint(before.w);
-        acc = before.xyz;
-        if (runs) {
+        if ((gC.u.overlay.w & kFlagRuns) != 0u) {
             OverlayRec last = overlayAt(gC.u.overlay.z, pix);
             split = any(last.raw != ov.raw);
             if (split) {
-                acc += (float(k - from) / float(n)) * closeRun(prev, float(k - from), last);
+                const float4 before = gC.frameOut[pix];  // w: the step that the run began at
+                acc = before.xyz + (float(k - uint(before.w)) / float(n)) * closeRun(prev, float(k - uint(before.w)), last);
                 from = k;
             }
         }
@@ -187,6 +189,11 @@ void accumulate(int2 p, uint pix, Places step, OverlayRec ov) {
         }
     }
 #if COMPOSITE_STEP == COMPOSITE_LAST
+    if (k > 0u && !split) {
+        const float4 before = gC.frameOut[pix];
+        acc = before.xyz;
+        from = uint(before.w);
+    }
     const float m = float(k + 1u - from);
     writeFinal(p, acc + (m / float(n)) * closeRun(run, m, ov));
 #else

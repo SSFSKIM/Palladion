@@ -1,6 +1,6 @@
 # Cards as pictures: drawn content standing in 3D
 
-> **Parent:** `C12` (`2026-12-11-below-package-design.md`), beside the kept layers of `N5` (`2026-12-23-n5-kept-layers-design.md`), whose picture it reads. Status: steps 1, 2 and, of step 4, `engine.shutter` are built and timed on an L4, switched off (`graph::TodayRoots::cards`), 2026-12-24. Owner: `C12-cards`.
+> **Parent:** `C12` (`2026-12-11-below-package-design.md`), beside the kept layers of `N5` (`2026-12-23-n5-kept-layers-design.md`), whose picture it reads. Status: steps 1, 2 and, of step 4, `engine.shutter` are built and timed on an L4, and on by default (`graph::TodayRoots::cards`, off: from their paths), 2026-12-25. Owner: `C12-cards`.
 
 ## What it is for
 
@@ -29,7 +29,7 @@ Of 29 cards in `branch`, 17 never change their content and hold nearly all the a
 - *Kept:* `engine.layer2d`, a product for each part, shared by all frames, as in `N5`.
 - *Drawn:* `engine.cards2d`, one node a frame, which draws every changing card in view in **one run** of the front passes: each pass has a dispatch for each card, on a ground of its own, and nothing waits between them, so no kernel had to change. One product holds the words of all. A card parallel to the picture is drawn on the frame's own pixels, one cell each, which is exact, a quarter of the cells, and one fetch to read; any other at the density of a kept one.
 
-**3. Cells follow the angle.** The two sizes in a picture's name go up the √2 ladder separately, so a floor or a turned wall has fewer cells along the axis that is foreshortened. Where the scale changes across a card, near and far take different steps of the ladder, each a product of its own. A pixel picks its step from its own footprint, so the choice is a function of the card and the camera. Where it passes from one step to the next, both are read and mixed over a narrow band, so that no line travels across a floor with the camera; how wide the band must be, and what its second read costs, is decided on a scene of fine lines in motion. The steps made for a card are bounded from its corners in view, and a test holds that no pixel asks for another.
+**3. Cells follow the angle** (rule 12 has it in full). The two sizes in a picture's name go up a ladder separately, so a floor or a turned wall has fewer cells along the axis that is foreshortened. Where the scale changes across a card, near and far take different steps of the ladder, each a product of its own. A pixel picks its step from its own footprint, so the choice is a function of the card and the camera. Where it passes from one step to the next, both are read and mixed over a narrow band, so that no line travels across a floor with the camera; how wide the band must be, and what its second read costs, is decided on a scene of fine lines in motion. The steps made for a card are bounded from its corners in view, and a test holds that no pixel asks for another.
 
 **4. One reading rule** (binding). A pixel's footprint on the card is the parallelogram of the map's slopes at its middle. Every cell counts by its place along the footprint's two sides (`N5`'s turned read with a general 2 x 2 matrix in place of a turn), over the sum. Where the footprint is longer than a tile's border allows, which happens only for a skewed one, up to 16 such reads lie along it. Both passes of rule 5 call this one function with the same pixel.
 
@@ -63,6 +63,25 @@ Reading a slide once, with a filter stretched along it, would lose what is behin
 **10. Its shadow.** The picture's alpha is the card's shape for light as well, but not the camera's picture: that one follows the camera's distance and holds only what is in view, so a shadow made of it would have blocks, change with the camera, and miss a card behind it. A card that casts has a picture for light: whole, at cells that follow from the card's size alone (512 along the longer side to begin with), made when its content changes. It is another name of `engine.layer2d`, in the same words. A ray stops at the card's one quad, reads the tile's word and, where that is neither empty nor opaque, the alpha there; a shadow map drops what is below a level. `3d-light` builds that reader and asks for the mean alpha a tile. Which cards cast is the author's to say (`casts_shadows`, not unless asked).
 
 **11. Entities.** An entry has the card's entity. A frame asked for its entities (selection, checks) draws them as today, path by path, beside the picture.
+
+**12. A card at an angle, and a drawing in plan** (binding: the description, the place at a pixel, what a read means; the passes provisional). Agreed with `C4` and the advisor on 2026-12-24: one object, one record, one reader for a card that leans in a 3D scene and for a [drawing on a plane of a drawn world](2026-12-24-c4-leaning-layers-design.md). The upright card keeps rules 3 to 7 and their speed.
+
+- *The description* gains no field. `scene::Card::plane` takes a place `(x, y, 0, 1)` of the drawing to the scene at each step, and it may be projective: the card's pose times a constant map `M` of nine numbers from the drawing to its plane, in `M`'s natural scale. The pose is affine, so the matrix's last row is `M`'s third. Where that row gives no more than 0 the drawing isn't shown. A card whose map has lost its rank isn't in the frame.
+- *The place at a pixel.* Let `H` be the 3 x 3 part of the view's matrix times `Card::plane`: columns for `x`, `y` and 1, rows for the pixel's two places and the distance ahead of the eye, `z`. With `l` the last row, `H (x, y, 1) = z · l(x, y, 1) · (pixel, 1)`. So `adj(H) · (pixel, 1)` is the drawing's place in natural scale, and `1/z = (l · adj(H)) · (pixel, 1) / det(H)`. For each of the eight moments the CPU keeps those nine numbers, the three of `l · adj(H)`, and `det(H)`: all are polynomials in the pose, so nothing leaps where a plane passes through its edge-on place, and between moments they are mixed and divided afterwards. A pixel shows the plane where `1/z > 0` and the third number of its place, over `det(H)`, is above 0. The sign of `det(H)` says which side is seen: the back shows the drawing mirrored. `1/z` is handed on where it is negative too, beyond the horizon, for `C4`'s order.
+- *Order and depth.* `1/z` is linear across the picture, so which of two planes is nearer changes along one straight line. A depth as a raster has it is `a + b/z`, linear too.
+- *Drawn for the frame, through the map.* The drawing's paths go through `H` onto the picture's own pixels, and what comes out is a flat drawing like any other: `engine.cards2d` draws it beside the upright cards that change, with exact cover, one cell a pixel, one fetch to read it. A drawing that changes is no special case. A straight line stays one; a curve stays a curve of its degree where that is off by less than 0.03 px, and is halved otherwise; a stroke is the fill of its outline in the drawing. What lies behind the eye, or past the picture, is cut in the drawing's own coordinates, before the map, along lines that are lines of the drawing too, so no number grows without a bound.
+
+  Kept cells were tried first and lost: a floor to the horizon at 1080p asks for 45 pairs of cell sizes in 80 to 116 parts, 330 to 470 million cells, and 17 to 37 cells a pixel to read. The picture has 2 million pixels.
+- *The mean is of light,* at every size and place (`C4`'s rule 1): a shape's edge mixes, as light, what was there with the shape laid over all of it, its opacity acting on encoded values as it always does; and a pixel's fragments are averaged as light. So a sharp and a soft part of one floor have one brightness.
+- *Rows near the horizon* hold more and more of the drawing's shapes to a pixel. There a pixel's 64 sample places say too little, and all lines of a grid share a few tiles, which take 512 draws. So the rows where shapes that cover a tenth of them or more are less than two cells deep are drawn at 2 to 64 cells a pixel across the horizon, one along it, in strips that lie along the horizon whatever its slope (a shear, which leaves the map projective), and averaged as light into the same picture. Each strip goes from one power of the root of two in pixels from the horizon to another, so they follow the camera without a step in time; which cells each takes follows from the drawing, the map and the frame's size alone. Who reads the picture sees one cell a pixel everywhere.
+- *Order in a shutter.* Up to 16 cards that lean go into the one order of rule 7, each to where it is right to all that it lies over or under in either view; the CPU finds it from their outlines and depths. One that goes through another card by more than a quarter of a pixel has no such place and is drawn from its paths. Against what a view shows, the depth measured there is compared with the card's plane at that same pixel and moment, once, and the pixel keeps a bit for each leaning card, whether it lies behind, beside the ranks of the upright ones. The order says nothing of cards that don't lie over one another (a floor, and what is seen above its horizon), so a thing takes its place among the cards that have something at the pixel at that moment. (A first plan had each card's `1/z` decide at every pixel and moment. The order costs less, and only cards that cut one another lose by it.)
+- *The other moments* read the same picture, drawn as the first view has it and past its edge by as far as the frame reads it: a pixel goes through one map a moment, nine numbers, to the cells, and between moments these are mixed and divided afterwards. The read between cells is rule 7's cubic. Where the map changes the size by more than 4 times over the frame, or reaches more than a frame's width past its edge, the card is drawn from its paths. Still open: a read whose filter weighs the cubic exactly along the path.
+- *Sharp frames.* The resolve finds the order of cards at the pixel by their planes (rule 5), and cards in one plane have one depth, to the bit, and keep the scene's order. A leaning card's opaque tiles are read there too and not drawn as runs, so far: what lies behind an opaque floor is still shaded.
+- *At rest* (plane, drawing and camera) it is a stored product, as an overlay is.
+- *Kept cells in the drawing's coordinates* remain for what rays ask (rule 10), and for a still drawing so heavy that drawing it costs more than reading it: later, by a rule from the package and the frame, with timing behind it.
+- *What lies on a plane or stands on it* (`Lies`, `Stands`) goes by `C4`'s order, not by depth. In a 3D scene two cards in one plane keep the scene's order, as in rule 5.
+
+Order of building: the description and the place, with a test in binary64 over random poses, maps and moments; solid fills and strokes on sharp frames, against pictures of 64 times the pixels; the rows near the horizon; the shutter; images, then gradients (their places need the map's inverse, and an image on a floor its long footprint, up to 16 reads along it); then `C4`'s `world2d` calls the same. The map runs on the CPU, draw by draw. It may move into the front passes, whose affine map a draw it would replace, if many paths under a moving camera ask for it.
 
 ## What it costs
 
@@ -110,6 +129,26 @@ The clocks dipped in 9 of 123 samples; an earlier run gave `branch` 1.17. Its pa
 
 Eight cards of one flat colour take 0.97 and 1.31, little less than eight full of drawing, so most of the cost is finding a card's record and tile, not reading its cells. With the depth in the record and not worked out at each pixel, 32 flat cards whose order is found at the pixel went from 15.1 to 9.4, and busy ones from 11.9 to 10.6.
 
+**Floors** (step 3), 1080p, an L4 (`palladion-l4-spot2`), 120 frames, the camera moving, ms a frame:
+
+| | sharp, paths | sharp, pictures | blurred, paths | blurred, pictures |
+|---|---|---|---|---|
+| 400 lines to the horizon, one draw | 16.3 | 1.43 | 29.0 | 2.65 |
+| the same, a draw each | 43.2 | 1.48 | 83.8 | 2.72 |
+| 6400 stones, four draws | 11.0 | 1.03 | 19.9 | 1.65 |
+| the same, a draw each | 1.56 | 2.18 (the GPU's 1.04; the rest is the CPU handing over 6400 draws a frame) | 4.13 | 2.24 |
+
+The four shots with it on the 51st, the same way, frames from 460 on (`drops`: 360):
+
+| | sharp, paths | sharp, pictures | blurred, paths | blurred, pictures |
+|---|---|---|---|---|
+| `branch` | 14.3 | 2.24 (the GPU's 1.47) | 20.6 | 4.03 |
+| `echoed` | 13.3 | 1.75 | 16.4 | 2.71 |
+| `trick` | 8.59 | 3.27 | 11.7 | 5.45 |
+| `drops` | 2.21 | 1.07 | 3.95 | 2.71 |
+
+`trick` would take 2.1 and 3.3 with every card drawn anew in every frame: its camera moves along the view, a card's cells grow by the root of two at a time, and the frames in flight wait for each part that this makes. The frame loop is to be asked for such parts ahead (`N4`).
+
 **In the 50th** (9f837ffedd, 2026-12-24, L4 `palladion-l4-spot` beside other jobs, so only good for a rough comparison; blurred frames described at two moments):
 
 | ms a frame | paths | pictures | `shutter.picture` of it |
@@ -144,12 +183,12 @@ The kernel for tiles where nothing moves gave 0.3 to 0.4 of that by itself: 14% 
 
 1. GPU trial on `branch` and `trick`: kept pictures and tile lists read by `engine.view3d`, parallel cards alone. It answers the 0.7 ms. If it does not, this page changes before anything else is built.
 2. `engine.cards2d`, and the writer's word for what stands still.
-3. Any angle: sizes for each axis, steps along a card, the skewed read, against exact pictures, in motion.
+3. Any angle: drawn for the frame through the plane's map (rule 12), against exact pictures, in motion.
 4. `engine.shutter`, `engine.lit3d`, Metal.
 5. Groups and paints of the package on cards, and the refusals gone.
 6. Focus, with `C4`.
 
-Each step lands switched off, as `engine.lit3d` did; one line switches it on after step 5, so that no card changes its look before then. Before that line the owner sees one pair of pictures for rule 1, a stack of see-through discs as light and as encoded values.
+Steps 1, 2 and `engine.shutter`'s landed switched off and were switched on together (2026-12-25), after four shots of the owner's films had been compared at 1080p with frames of 64 moments, with 4K frames averaged down, and in motion. A frame that casts a card's shadow, or shows its card in nodes that light two views, still draws it from its paths: that is step 5.
 
 ## Accepted when
 

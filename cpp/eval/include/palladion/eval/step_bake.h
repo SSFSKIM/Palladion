@@ -22,6 +22,14 @@
 // steps its reads wait for, not the scene: each frame's reads share one scene of that frame,
 // whose steps run on demand.
 //
+// A step clip of a node with time of its own, or below one (package.fbs Node.shown_frame), runs along that time, frame by
+// frame, whatever a frame shows of it: k is a frame of it, and what the step reads outside is as it is then. Another
+// domain's step clips are reached at the time where the reader finds them, which may be any frame: each domain's clips run
+// whole before those of a domain that can reach them. Where two can reach one another they go frame by frame together, and
+// so do a domain's own that it reaches by way of another time, or by what says one (`own_time` by the value of a tracker
+// that is stepped): what is not written by then is taken as the frame before shows it, and BAKE_INPUT_UNAVAILABLE where it
+// isn't written there either, one of the two running ahead.
+//
 // Across hosts: the samples are in the package, so render hosts agree. A build is
 // bit-identical across hosts when the step and everything it reads use only correctly
 // rounded operations (add, subtract, multiply, divide, sqrt, comparisons, select, floor,

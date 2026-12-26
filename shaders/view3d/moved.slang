@@ -1,6 +1,7 @@
 // What engine.shutter.motion (view3d/shutter.h) takes from a view's surfaces (surfaces.slang): each pixel's nearest one, by how
 // near it is and its draw, and its motion on the screen over the view's part of the shutter. A group is a tile, whose
 // distinct motions it lists. And the same of the layer under the nearest surfaces, for engine.shutter.lookup, in its tiles.
+import palladion.gpu.push;
 #include "half16.slang"
 #include "palladion/msaa.slang"
 #include "draw_code.slang"
@@ -35,10 +36,9 @@ struct MovedPush {
     float2 depth;    // the raster's depth at a distance (view3d::raster_depth)
     uint flags;      // 1: in perspective; from bit 1 on how many layers there are
     uint count;      // of `chunks`; the copies' come after them
+    [MayBeNullIn("csMoved csMovedShapes")]
     uint* tiles;     // the tiles that the view is drawn in, x | y << 16 after eight words, or null: all of them
-#ifndef POSED        // which has no copies
-    Chunk* copies;
-#endif
+    [MayBeNull] Chunk* copies;  // null: there are none
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
@@ -61,7 +61,9 @@ uint2 sizeOf() { return g.size; }
 // The nearest of a pixel's surfaces: its chunk and how far away it is. False where there is none. POSED: `samples` are those of
 // all surfaces that are of its thing.
 #ifdef POSED
-uint setAt(uint triangle) { return setsOf(g.posed)[g.chunks[1u + ((triangle - 1u) >> (g.chunks[0] & 31u))]]; }
+float depthAt(float away) { return g.depth.x + ((g.flags & 1u) != 0u ? g.depth.y / max(away, 1e-6) : g.depth.y * away); }
+uint drawAt(uint chunk) { return chunk < g.count ? g.chunks[1u + chunk] : g.copies[chunk - g.count].draw; }
+uint setAt(uint triangle) { return setsOf(g.posed)[drawAt((triangle - 1u) >> (g.chunks[0] & 31u))]; }
 #endif
 bool nearestAt(int2 xy, out uint chunk, out float away, out uint samples) {
     const uint2 k = g.k.Load(int3(xy, 0));
@@ -83,19 +85,16 @@ bool nearestAt(int2 xy, out uint chunk, out float away, out uint samples) {
         }
 #ifdef POSED
         const uint set = setAt(triangle);
-        if (setAt(s.y) != set) samples = 0u;
+        if (setAt(s.y) != set || !goesOn(away, asfloat(k.x))) samples = 0u;
         for (uint i = 0; i + 1u < count; ++i) {
             const uint4 r = g.rest[first + i];
-            if (setAt(r.w) == set) samples |= r.z >> 22 & 15u;
+            if (setAt(r.w) == set && goesOn(away, asfloat(r.x))) samples |= r.z >> 22 & 15u;
         }
 #endif
     }
     chunk = (triangle - 1u) >> (g.chunks[0] & 31u);
     return true;
 }
-#ifdef POSED
-float depthAt(float away) { return g.depth.x + ((g.flags & 1u) != 0u ? g.depth.y / max(away, 1e-6) : g.depth.y * away); }
-#endif
 float2 moved<let shapes : bool>(int2 xy, uint i = 0u) {
     uint2 near = uint2(0);
     float2 motion = float2(0);
@@ -103,7 +102,7 @@ float2 moved<let shapes : bool>(int2 xy, uint i = 0u) {
     float away;
     if (nearestAt(xy, chunk, away, samples)) {
 #ifdef POSED
-        const uint draw = g.chunks[1u + chunk], set = setsOf(g.posed)[draw];
+        const uint draw = drawAt(chunk), set = setsOf(g.posed)[draw];
         const float depth = depthAt(away);
         bool curved;
         float2 from;
@@ -180,7 +179,7 @@ void csMovedUnder(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     const uint2 xy = underAt(gid.x, lid.xy);
     uint chunk, samples;
     float away;
-    if (all(xy < sizeOf()) && nearestAt(int2(xy), chunk, away, samples)) g.near.Store(xy, keepShown(depthAt(away), samples, setsOf(g.posed)[g.chunks[1u + chunk]]));
+    if (all(xy < sizeOf()) && nearestAt(int2(xy), chunk, away, samples)) g.near.Store(xy, keepShown(depthAt(away), samples, setsOf(g.posed)[drawAt(chunk)]));
 }
 #else
 void under<let shapes : bool>(uint group, uint2 place) {

@@ -33,7 +33,7 @@ OpaqueOut opaque<let NL : int>(VSOut i, bool front) {
     d.base.rgb = surfaceColour(d, i.value);
     holdMaterial(d);
     OpaqueOut o;
-    if ((d.meta.x & kFlagDisplay) != 0) o.color = float4(roundHalf3(d.base.rgb), 0.0);
+    if ((d.meta.x & kFlagDisplay) != 0) o.color = float4(roundHalf3(d.base.rgb), ownLight(d.meta.x) ? 1.0 : 0.0);
     else o.color = float4(roundHalf3(sceneRadiance<NL>(d, i.world, i.nrm, front)), 1.0);
     o.draw = i.draw + 1u;
     return o;

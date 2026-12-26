@@ -64,6 +64,16 @@ struct SurfaceImage {
   std::array<double, 4> at(double u, double v) const;
 };
 
+/// Lines of constant u and of constant v on a formula's surface (package.fbs SurfaceLines): ink in the surface, which
+/// covers by itself where that is see-through, for the eye and in mirrors; in no light's way.
+struct SurfaceLines {
+  std::array<std::uint32_t, 2> count{};  // evenly over the range that they are counted over, both ends among them
+  double from = 0, to = 1;               // where in that range of u the surface's own begins and ends
+  Vec color;                             // linear
+  double opacity = 1;
+  double width = 0, pixel = 0;  // a line's and a pixel's, as shares of the picture's height
+};
+
 /// What a body is made of, in its own space.
 struct Shape {
   std::vector<Vec> points;
@@ -82,6 +92,17 @@ struct Shape {
   std::array<double, 4> domain{0, 1, 0, 1};  // u from and to, v from and to
 };
 
+/// Takes what lies in it away from the bodies that name it (docs/doperpowers/specs/2026-12-24-solids-cut-open.md).
+struct Cutter {
+  enum class Shape : std::uint8_t {
+    HalfSpace,  // z > 0
+    Box,        // |x|, |y|, |z| < 1/2
+    Ball,       // |p| < 1/2
+    Cylinder,   // x² + y² < 1/4, |z| < 1/2
+  } shape = Shape::HalfSpace;
+  Place place;  // pressed flat it takes nothing away
+};
+
 struct Body {
   std::string name;
   std::uint32_t node = 0;  // of the package
@@ -95,6 +116,12 @@ struct Body {
   Vec emission;
   bool double_sided = false, casts_shadows = true;
   std::vector<SurfaceImage> images;  // color, metalness, roughness, emission and opacity are held to their range after them
+  std::optional<SurfaceLines> lines;
+  double fade = 1;                   // the part of `opacity` that fades lines too: not stated of the surface but of all above it
+  std::vector<std::uint32_t> cut_by;  // of World::cutters
+  bool solid = false;                 // it bounds what lies where it winds around more than zero times: where it is cut a face is left
+  Vec cut_color;                      // of these faces, linear
+  double volume = 0;                  // in its own space, by which one shows where several have a face; 0: its triangles'
   double cut = 0;                    // where a Cut's alpha is under it there is no surface
 };
 
@@ -172,6 +199,7 @@ enum class Surfaces : std::uint8_t {
 struct World {
   Surfaces surfaces = Surfaces::Defined;
   std::vector<Body> bodies;
+  std::vector<Cutter> cutters;
   std::vector<Card> cards;
   std::vector<Lamp> lamps;
   Sky sky;
@@ -180,6 +208,9 @@ struct World {
   /// what stands there, each thing's own with one step less; with none only the sky's and the fill's, and what stands
   /// there is black.
   int steps = 0;
+  /// The definition's "All the light": along every direction, of the matte part as of the mirrored one, comes the whole light
+  /// of what stands there, and so on. The fill then counts for nothing, and `steps` neither.
+  bool all_light = false;
   Camera camera;
   Vec background;  // display-linear
   std::string look = "film";
@@ -252,6 +283,7 @@ class Stage {
 
  private:
   struct Spot;
+  struct Eye;
   /// A body or a card that a ray meets.
   struct Met {
     double at;
@@ -267,11 +299,26 @@ class Stage {
   void put_cards(const Ray& ray, double end, bool mirrored, std::vector<Met>& met) const;
   /// What shows of `met` towards `v`: `opacity` is a card's too, and with `display` only the spot's colour counts. False
   /// where a card has nothing there.
-  bool shown(const Met& met, const Ray& ray, const Vec& v, Spot& spot, double& opacity, bool& display) const;
+  bool shown(const Met& met, const Ray& ray, const Vec& v, const Eye& eye, Spot& spot, double& opacity, bool& display) const;
   /// Adds the light of all that stands along `way`, of so many steps, to `light`, and gives what that lets through.
-  double neighbours(const Spot& spot, const Vec& way, const Point& point, std::uint32_t pair, int steps, Vec& light) const;
+  /// `density` is that with which `way` was chosen (see `aim`).
+  double neighbours(const Spot& spot, const Vec& along, double density, const Point& point, std::uint32_t pair, int steps, Vec& light) const;
+  /// All that the ray from a spot along `way` meets as far as the nearest opaque thing, in its order, and from where it is seen.
+  Eye ahead(const Spot& spot, const Vec& way, std::vector<Met>& met) const;
+  /// With World::all_light: what comes along `way`, in the spot's frame, by one path that goes on from thing to thing.
+  Vec gathered(const Spot& spot, const Vec& along, double density, const Point& point, std::uint32_t pair) const;
+  /// What glows may be too small for the directions of a surface to meet it, so one more goes to a point of it: `along`, in
+  /// the spot's frame, chosen with `density`, brings `light` over that density. Both ways of meeting it share what it sends
+  /// by how likely each is to (Veach's power heuristic). False where it does not see it.
+  bool aim(const Spot& spot, Pair pick, Pair place, Vec& along, Vec& light, double& density) const;
+  /// The share of what a direction met that is its own, and the density with which `aim` would have chosen it.
+  double own_share(const Spot& spot, const Vec& along, const Met& met, const Vec& way, double density) const;
   Vec lamp_light(const Spot& spot, const Lamp& lamp, Pair pair, const Vec& mirrored_way, double mirrored_density) const;
-  Spot spot(const Meeting& meeting, const Vec& v) const;
+  Spot spot(const Meeting& meeting, const Vec& v, const Eye& eye) const;
+  /// How much of a formula surface's place the ink of its lines covers.
+  double inked(const Body& body, const Meeting& meeting, const Eye& eye) const;
+  /// How opaque a body is where the eye meets it, its lines' ink included.
+  double seen_opacity(const Body& body, const Meeting& meeting, const Eye& eye) const;
   Spot spot(const Card& card, const Vec& at, const Vec& color, const Vec& v) const;
   /// The rest of a spot that has its place, normals, colour and lobe.
   void made_of(Spot& spot, const Vec& shading_normal, const Vec& v, double metalness) const;
@@ -285,8 +332,8 @@ class Stage {
   };
   Around around(const Spot& spot, const Vec& way) const;
   bool own_grain(const Spot& spot, const Vec& way, const Meeting& meeting) const;
-  /// Calls `met(Meeting, reach)` for all that a ray meets of every body, as Tree::walk does; the meeting's triangle has
-  /// the body's place among the world's bodies.
+  /// Calls `met(Meeting, reach)` for all that a ray meets of every body, as Tree::walk does, with the body's place among
+  /// the world's bodies; and for the faces of those that are cut.
   template <class F>
   void walk(const Ray& ray, double reach, F&& met) const;
   World world_;
@@ -298,10 +345,23 @@ class Stage {
     Place back;  // from the world to the shape
     Vec low, high;
   };
+  /// What is left of a body that is cut, along a ray to its end: its own surface where that bounds something left, and the
+  /// faces of a solid.
+  void carve(const Mover& mover, const Ray& ray, std::vector<Meeting>& met) const;
   std::vector<Mover> movers_;
+  std::vector<Place> into_;      // by cutter: from the world to its own space
+  std::vector<double> volumes_;  // by body, where it is cut: in the world
   std::vector<std::shared_ptr<const Lobe>> lobes_;  // by body
   std::shared_ptr<const Lobe> paper_;               // the cards'
   std::shared_ptr<const Widths> widths_;            // where an image gives a roughness
+  /// The triangles that glow, in the world, where what stands about a thing is looked for.
+  struct Glowing {
+    Triangle triangle;
+    std::uint32_t body;
+    double upto;  // the sum of their weights as far as this one: of area times emission
+  };
+  std::vector<Glowing> glowing_;
+  std::vector<double> glow_;    // by body: its emission's luminance, or 0 where `aim` passes it over
   std::vector<double> grain_;                       // by body: how far off a formula's triangles may meet its own points
   bool skylit_ = false, filled_ = false;
 };

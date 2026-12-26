@@ -32,7 +32,7 @@ Flat flatOf(uint tile) {
       if (ordered) d = gWork[ents+G2_ENT_WORDS*(at0+d)];
       const uint db = d*G2_DRAW_WORDS;
       const Drawn one = solidOf(fixedColor(db),1.0f-asfloat(gDraws[db+14u]),whatOf(db));
-      colour = blend(one.mode,colour,one.color);
+      colour = blend<true>(one.mode,colour,one.color);
       keep *= one.keep.x;
       r.entity = gDraws[db+15u];
     }
@@ -67,7 +67,7 @@ bool covered(uint tile, out uint4 y5) {
     if (next == ~0u) break;
     const uint db = (of.ordered ? gWork[ents+G2_ENT_WORDS*next] : next)*G2_DRAW_WORDS;
     const Drawn one = solidOf(fixedColor(db),1.0f-asfloat(gDraws[db+14u]),whatOf(db));
-    colour = blend(one.mode,colour,one.color);
+    colour = blend<true>(one.mode,colour,one.color);
     keep *= one.keep.x;
     from = next+1u;
   }

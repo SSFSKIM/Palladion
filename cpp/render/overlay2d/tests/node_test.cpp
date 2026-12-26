@@ -89,8 +89,7 @@ TEST(Overlay2dNode, OneImplementationInGroupTier0WithTheLineOnEachClass) {
     ASSERT_TRUE(pr) << e;
     EXPECT_EQ(pr->group(kKind), "tier0");
   }
-  // The modules lack the noContract mark (D5, D14).
-  for (const auto& m : i->exec.modules) EXPECT_FALSE(m->noContract) << m->id;
+  for (const auto& m : i->exec.modules) EXPECT_TRUE(m->noContract) << m->id;
 }
 
 TEST(Overlay2dNode, TheOverlayFormIsTheCompositesAndThePushedBlockIs96Bytes) {

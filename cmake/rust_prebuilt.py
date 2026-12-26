@@ -55,7 +55,9 @@ import time
 from pathlib import Path
 
 FORMAT = 3  # raise when what an entry holds or what keys it changes
-STORE_GB = 5  # about ten entries: one is 461 MB on Linux, release with tests (2026-12-09)
+# On Linux an entry of palladion_typeset is 1.5 GB, release with tests, one of palladion_vector 0.2 GB (2026-12-25);
+# a Mac's disk is the smaller one.
+STORE_GB = 5 if sys.platform == "darwin" else 12
 # Never inputs to the build: Cargo's own output at the crate's root, and Python's caches, which
 # the crate's layout scripts leave beside themselves when their tests run. A `target` anywhere
 # else (a vendored crate's source directory, say) is an input like any other.

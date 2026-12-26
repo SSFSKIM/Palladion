@@ -154,18 +154,49 @@ cp {tmp_path}/all/$at.png "$to"; echo "{{\\"tier1\\": $has}}"
     for name in ("drawn", "halved", "file"):
         found = stretch.folder(tmp_path/"out"/name)
         assert sorted(found) == list(range(7, 16)) and all(np.abs(p-grey[k]).max() <= 1 for k, (p, _) in found.items()), name
+    stretch.file(tmp_path/"tree", tmp_path/"scene.pldn", tmp_path/"movie.mkv", 7, 2, tmp_path/"small", screen="32x18")
+    seen = {name: stretch.folder(tmp_path/"small"/name)[7][0] for name in ("drawn", "halved", "file")}
+    assert all(p.shape == (18, 32, 3) and np.abs(p-seen["drawn"]).max() <= 2 for p in seen.values()) and np.ptp(seen["drawn"]) > 100
+
+
+def test_a_files_colour_is_spread_from_where_the_file_says_it_lies(tmp_path):
+    # One column of colour samples is red. They lie on the left of their two pixels, so the red is as wide on either side of that pixel.
+    tools = tmp_path/"tree/build/release/bin"
+    tools.mkdir(parents=True)
+    stretch.write_png(tmp_path/"grey.png", np.full((36, 64, 3), 128, "u1"))
+    (tools/"palladion").write_text(f"""#!/bin/sh
+[ "$1" = frame ] || exit 0
+while [ "$1" != --png ]; do shift; done
+cp {tmp_path}/grey.png "$2"; echo '{{"tier1": false}}'
+""")
+    (tools/"palladion").chmod(0o755)
+    red = np.full((18, 32), 512, "<u2")
+    red[:, 16] = 700
+    raw = np.full((36, 64), 500, "<u2").tobytes()+np.full((18, 32), 512, "<u2").tobytes()+red.tobytes()
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p10le", "-s", "64x36", "-r", "60", "-i", "-", "-chroma_sample_location", "left", "-c:v", "ffv1", tmp_path/"movie.mkv"], input=raw, check=True)
+    stretch.file(tmp_path/"tree", tmp_path/"scene.pldn", tmp_path/"movie.mkv", 0, 1, tmp_path/"out")
+    line = stretch.folder(tmp_path/"out/file")[0][0][18, :, 0]
+    assert line.argmax() == 32 and abs(line[31]-line[33]) <= 1 and line[31]-line[0] == pytest.approx((line[32]-line[0])/2, abs=1.5)
 
 
 def test_the_page_says_what_the_stills_scored():
     from statistics import mean
     page, d = (stretch.HERE.parent/"stretch.md").read_text(), json.loads((stretch.HERE.parent/"stretch/lit-stills.json").read_text())
-    for scene in ("diorama", "gearbox", "classroom"):
-        old, new = ([v for k, v in stills.items() if k.startswith(scene)] for stills in (d["before"]["stills"], d["stills"]))
-        under = lambda v: sum(t["score"] < 9.75 for t in v["tiles"])
-        cells = [f"{mean(v['whole'] for v in old):.2f} → **{mean(v['whole'] for v in new):.2f}**", f"{min(v['worst'] for v in old):.2f} → **{min(v['tiles'][0]['score'] for v in new):.2f}**",
-                 f"{mean(v['under'] for v in old):.0f} → {mean(map(under, new)):.0f}", *(f"{mean(v['parts'][k] for v in old):.2f} → {mean(v['parts'][k] for v in new):.2f}" for k in ("edges", "others"))]
-        assert f"| `{scene}`, {len(new)} | " + " | ".join(cells) + " |" in page
+    for scene in ("diorama", "hub_gear", "gearbox", "classroom"):
+        v = [v for k, v in d["stills"].items() if k.startswith(scene)]
+        assert (f"| `{scene}`, {len(v)} | **{mean(x['whole'] for x in v):.2f}** | **{min(x['tiles'][0]['score'] for x in v):.2f}** | {mean(sum(t['score'] < 9.75 for t in x['tiles']) for x in v):.0f} | "
+                f"{mean(x['parts']['edges'] for x in v):.2f} | {mean(x['parts']['others'] for x in v):.2f} |") in page
+    mirror = json.loads((stretch.HERE.parent/"stretch/mirror.json").read_text())["seen"]
+    for row, name in (("only the sky, the engine", "the engine"), ("only the sky, exact", "only the sky, exact"), ("one neighbour, and the sky in that", "1 neighbour(s)"), ("two neighbours in a row", "2 neighbour(s)")):
+        assert f"| {row} | " + " | ".join("{whole:.2f}, **{place:.2f}**".format(**mirror[f"{s}, {name}"]) for s in ("gearbox", "classroom")) + " |" in page
     for scene, j in json.loads((stretch.HERE.parent/"stretch/moving.json").read_text())["stretches"].items():
         seen, paused, changing = j["seen"], j["seen"]["paused"], j["parts"]["changing"]
         assert (f"| `{scene}` | {seen['whole']:.2f} | **{seen['place']:.2f}** | {paused['whole']:.2f}, {paused['place']:.2f} | {changing['whole']:.2f}, {changing['place']:.2f} | "
                 f"{j['perfect']['place']:.2f} |") in page
+    shots = json.loads((stretch.HERE.parent/"stretch/files.json").read_text())["shots"]
+    seen = lambda name, k: shots[name][k]["seen"]
+    for name in shots:
+        assert f"| `{name}` | " + " | ".join(f"{seen(name, f'file, {k}')['whole']:.2f} | {b}{seen(name, f'file, {k}')['place']:.2f}{b} | {seen(name, f'halved, {k}')['place']:.2f}" for k, b in (("bilinear", "**"), ("bicubic", ""))) + " |" in page
+    assert len(shots) == 13 and all(seen(n, f"file, {k}")["place"] < 9.75 for n in shots for k in ("bilinear", "bicubic")) and sum(seen(n, "halved, bilinear")["place"] < 9.75 for n in shots) == 11
+    own = {n: seen(n, "halved, bilinear")["place"]-seen(n, "file, bilinear")["place"] for n in shots}
+    assert set(sorted(own, key=own.get)[-2:]) == {"saddle", "reading_room"} and min(own.values()) > .03 and sorted(own.values())[-3] < .255

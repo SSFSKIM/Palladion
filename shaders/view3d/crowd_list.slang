@@ -59,20 +59,27 @@ bool thereAlways(CrowdDraw d, uint row) {
         if (d.which[s * d.whichStride + row] != d.child) return false;
     return true;
 }
-// copies.slang's `looked`, and what it finds.
-bool lookOf(CrowdDraw d, uint row, out Look look) {
+// copies.slang's `looked`, and what it finds: colours are light, but where an image is worn, whose colours are turned with them.
+bool lookOf(CrowdDraw d, uint flags, uint row, out Look look) {
     look = {};
     look.base = d.base, look.emission = d.emission, look.params = d.params;
     bool all = true;
-    for (uint k = 0; k < 4; ++k)
+    float shows = 1;
+    for (uint k = 0; k < 5; ++k)
         for (uint j = 0; d.own[k] != kNoOwn && j < (k % 3 == 0 ? 3 : 1); ++j) {
             const float v = d.values[d.own[k] + (k % 3 == 0 ? 3 * row + j : row)];
             all = all && (asuint(v) & 0x7F800000u) != 0x7F800000u;
             if (k == 0) look.base[j] = v;
             else if (k == 1) look.params.x = v;
             else if (k == 2) look.emission.w = v;
-            else look.emission[j] = v;
+            else if (k == 3) look.emission[j] = v;
+            else shows = saturate(v);
         }
+    look.base.w *= shows;
+    if ((flags & kFlagDisplay) == 0) {
+        if (d.own[0] != kNoOwn && !lookTurnsAtPixel(flags)) look.base.rgb = toLight(look.base.rgb);
+        if (d.own[3] != kNoOwn && !emissionTurnsAtPixel(flags)) look.emission.rgb = toLight(look.emission.rgb);
+    }
     return all;
 }
 float2 onto(float3 p) { return crowdOnto(gPush.head, p); }
@@ -92,7 +99,7 @@ void crowdKeys(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const uint row = (unit - d.firstUnit) * 64 + thread.x;
     if (row >= d.rows || !thereAlways(d, row)) return;
     Look look;
-    if (!lookOf(d, row, look)) return;
+    if (!lookOf(d, wear.flags, row, look)) return;
     const CrowdHead head = *gPush.head;
     // Where it is over the whole shutter, and how far what is on it goes.
     float2 lo = 1e30, hi = -1e30, first[4], shift = 0;
@@ -204,10 +211,10 @@ void crowdPieces(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         }
 }
 
-// The light at a copy's middle, which all of it takes: what its picture's colours are times, what comes to them wherever it
-// shows, and what the other picture is times. The one place that reads the colours of these copies.
-void lightOf(uint flags, Look look, Leaf l, out float3 by, out float3 beside, out float3 glow) {
-    by = saturate(look.base.rgb), beside = 0.0, glow = 0.0;
+// The light at a copy's middle, which all of it takes: what its picture's colours are times as they are stated, and then as
+// light, what comes to them wherever it shows, and what the picture that it gives off is times.
+void lightOf(uint flags, Look look, Leaf l, out float3 by, out float3 beside, out float3 glow, out float3 tint) {
+    by = saturate(look.base.rgb), beside = 0.0, glow = 0.0, tint = 1.0;
     if ((flags & kFlagDisplay) != 0) return;
     const CrowdHead head = *gPush.head;
     const float3 at = l.corner + 0.5 * (l.across + l.up);
@@ -215,6 +222,7 @@ void lightOf(uint flags, Look look, Leaf l, out float3 by, out float3 beside, ou
     if (dot(n, at) > 0) n = -n;  // the side that is seen
     const float3 world = float3(dot(head.scene[0], float4(at, 1)), dot(head.scene[1], float4(at, 1)), dot(head.scene[2], float4(at, 1)));
     n = float3(dot(head.scene[0].xyz, n), dot(head.scene[1].xyz, n), dot(head.scene[2].xyz, n));
+    if (lookTurnsAtPixel(flags)) tint = look.base.rgb, look.base.rgb = 1.0;
     const float3 colour = look.base.rgb, given = max(look.emission.rgb, 0.0) * SHADED->step[0].exposure;
     look.base.w = 1;
     holdMaterial(look);
@@ -225,11 +233,11 @@ void lightOf(uint flags, Look look, Leaf l, out float3 by, out float3 beside, ou
         look.base.rgb = 0.0, black = sceneRadiance<kLightsDynamic>(look, world, n, true);
     }
     by = whole - black, beside = black;
-    if ((flags & kCrowdSame) != 0) by += given;
-    else if ((flags & kCrowdGlow) != 0) glow = given;
+    if ((flags & (kCrowdSame | kCrowdGlow)) != 0) glow = given;
     else beside += given;
 }
 
+float largest(float3 v) { return max(max(v.x, v.y), max(v.z, 0.0)); }
 [numthreads(64, 1, 1)]
 void crowdWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const uint i = (gPush.base + group.y * kFold + group.x) * 64 + thread.x, fine = found()->fine;
@@ -253,14 +261,14 @@ void crowdWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         [ForceUnroll] for (uint j = 0; j < 3; ++j) to[9 * k + j] = l.corner[j], to[9 * k + 3 + j] = l.across[j], to[9 * k + 6 + j] = l.up[j];
     }
     Look look;
-    lookOf(d, row, look);
-    float3 by, beside, glow;
-    lightOf(flags, look, middle, by, beside, glow);
+    lookOf(d, flags, row, look);
+    float3 by, beside, glow, tint;
+    lightOf(flags, look, middle, by, beside, glow, tint);
     to = to + 9 * head.poses;
-    [ForceUnroll] for (uint j = 0; j < 3; ++j) to[j] = by[j], to[4 + j] = beside[j], to[8 + j] = glow[j];
+    [ForceUnroll] for (uint j = 0; j < 3; ++j) to[j] = by[j], to[4 + j] = beside[j], to[8 + j] = glow[j], to[13 + j] = tint[j];
     to[3] = saturate(look.base.w);
-    const float3 most = max(by, 0.0) + max(beside, 0.0) + max(glow, 0.0);
-    InterlockedMax(found()->brightest, asuint(min(max(most.x, max(most.y, most.z)), 65504.0)));
+    // As a colour is turned into light no channel of it is more than the largest was.
+    InterlockedMax(found()->brightest, asuint(min(largest(by) * largest(tint) + largest(beside) + largest(glow), 65504.0)));
     ((uint*)to)[7] = index | ((flags & kFlagDisplay) != 0 ? kCrowdShown : 0), ((uint*)to)[11] = row, ((uint*)to)[12] = cell;
     if (i >= fine) return;
     // How much of the picture its box takes, for the batches.

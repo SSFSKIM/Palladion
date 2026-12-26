@@ -57,7 +57,7 @@ enum TextureUsage : uint32_t {
     kTexDepthTarget = 1u << 3,  // a render pass's depth attachment
     kTexCopySrc = 1u << 4,
     kTexCopyDst = 1u << 5,
-    // Lives within one pass (rule 10): memoryless on apple_tile (tile memory), ordinary memory on vulkan_core.
+    // What it holds lives within one pass (rule 10): memoryless on apple_tile (tile memory), ordinary memory on vulkan_core.
     kTexTransient = 1u << 6,
 };
 
@@ -215,6 +215,9 @@ struct PassGraph {
     std::vector<PassDecl> passes;       // in execution order
     std::vector<ListDecl> lists;        // consecutive runs of passes; together, every pass once
     std::vector<SegmentDecl> segments;  // consecutive runs of lists; together, every list once
+    // Its segments may be submitted apart, so what one leaves for another stays in the frame's own memory (gpu.h, "The
+    // queue's memory"). Not in the shape: the derivation is the same.
+    bool pieces = false;
     friend bool operator==(const PassGraph&, const PassGraph&) = default;
 };
 
@@ -267,8 +270,8 @@ Hash128 shapeOf(const PassGraph&);
 //     use is at kStageStructure, or a Write of a byte slot at kStageCopy (compacted sizes). A Structure slot is used in
 //     a Build pass, or as a Read at kStageCompute alone.
 //  9. A pass flagged kPassNoAddress has no use of a Bytes slot.
-// 10. A texture slot whose usage has kTexTransient is frame-local, neither kept nor carried, and used by exactly one
-//     Render or Native pass, as a Write.
+// 10. A texture slot whose usage has kTexTransient is frame-local, neither kept nor carried, and used by Render and Native
+//     passes alone, by each as a Write: what a pass left in it is gone before the next.
 std::string validate(const PassGraph&);
 // The same, naming slots and passes by their labels where `labels` has them.
 std::string validate(const PassGraph&, const GraphLabels&);

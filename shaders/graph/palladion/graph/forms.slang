@@ -43,6 +43,9 @@ public float roundHalf(float x) {
     return asfloat((b & 0x80000000u) | bits);
 }
 public float4 roundHalf4(float4 v) { return float4(roundHalf(v.x), roundHalf(v.y), roundHalf(v.z), roundHalf(v.w)); }
+// The same by a name that shaders/tier1/half16.slang doesn't have: its roundHalf goes by the device's cast, which a driver may
+// drop, and hides this one from a file that includes both.
+public float formHalf(float x) { return roundHalf(x); }
 
 // ---- 8-bit unsigned normalized (RGBA8Unorm, R8Unorm, RG8Unorm) -----------------------------------------------------
 

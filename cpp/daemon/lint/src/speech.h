@@ -3,6 +3,7 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -10,6 +11,14 @@
 #include "palladion/ir/schema.h"
 
 namespace palladion::daemon::lint {
+
+// 1:02.3
+inline std::string clock(double seconds) {
+  const auto tenths = static_cast<long long>(seconds * 10 + 1e-6);
+  char b[48];
+  std::snprintf(b, sizeof b, "%lld:%02lld.%lld", tenths / 600, tenths / 10 % 60, tenths % 10);
+  return b;
+}
 
 struct Speech {
   struct Word {
@@ -72,6 +81,25 @@ struct Speech {
       }
     }
     return out;
+  }
+
+  // Where a silence lies among the words: `, after "worked beside it" and before "It has never"`. Empty where no word's time is known.
+  std::string around(std::int64_t from, std::int64_t to) const {
+    std::vector<const Word*> before, after;  // three of each, by time
+    for (const Clip& c : clips)
+      for (const Word& w : c.words) (w.t1 <= from ? before : after).push_back(&w);
+    std::erase_if(after, [&](const Word* w) { return w->t0 < to; });
+    const auto by_time = [](const Word* a, const Word* b) { return a->t0 < b->t0; };
+    std::stable_sort(before.begin(), before.end(), by_time), std::stable_sort(after.begin(), after.end(), by_time);
+    if (before.size() > 3) before.erase(before.begin(), before.end() - 3);
+    if (after.size() > 3) after.resize(3);
+    const auto quoted = [](const char* where, const std::vector<const Word*>& words) {
+      std::string out;
+      for (const Word* w : words) out += (out.empty() ? "" : " ") + std::string(w->word);
+      return out.empty() ? out : std::string(where) + "\"" + out + "\"";
+    };
+    const std::string a = quoted("after ", before), b = quoted("before ", after);
+    return a.empty() && b.empty() ? "" : ", " + a + (a.empty() || b.empty() ? "" : " and ") + b;
   }
 
   // The word being said at `t`, of several the one begun last, or none.

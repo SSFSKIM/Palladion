@@ -37,7 +37,7 @@ static_assert(kMostLevels == 16);  // coverage2d_levels.slang's kMostBelow
 
 constexpr uint32_t kPipelines = 6;       // of plain steps
 constexpr uint32_t kPaintPipelines = 4;  // of the others: they write the ids or not as `base` says
-constexpr uint32_t kLevelPipelines = 4;  // more of the others'
+constexpr uint32_t kLevelPipelines = 6;  // more of the others'
 constexpr char kPrefillPass[] = "coverage2d.prefill";
 static_assert(sizeof(Y5) == 16 && regions::kOverlayTile == kTile);
 
@@ -150,12 +150,12 @@ Sizes sizes(const SizeContext& c, Fill&& fill) {
 uint64_t tiles_of(const TileLists& l) { return uint64_t(l.tiles_x) * ((l.height + kTile - 1) / kTile); }
 // Each tile is in one list of those that write its record, by whose counts the passes go on: empty if so.
 std::string lists_error(const TileLists& l) {
-  const uint64_t tiles = tiles_of(l), flat = uint64_t(l.empty.count) + l.flat.count, edged = uint64_t(l.edged.count) + l.few.count + l.many.count;
+  const uint64_t tiles = tiles_of(l), flat = uint64_t(l.empty.count) + l.flat.count, edged = uint64_t(l.edged.count) + l.few.count + l.many.count + l.drawn.count;
   if (l.empty.first == 0 && flat + edged == tiles) return {};
   return "coverage2d: the lists hold " + std::to_string(flat) + " + " + std::to_string(edged) + " of " + std::to_string(tiles) + " tiles";
 }
 std::vector<Count> list_counts(const TileLists& l) {
-  const uint32_t edged = l.edged.count + l.few.count + l.many.count, complex = l.complex.count + l.few_complex.count + l.many_complex.count;
+  const uint32_t edged = l.edged.count + l.few.count + l.many.count + l.drawn.count, complex = l.complex.count + l.few_complex.count + l.many_complex.count + l.drawn_complex.count;
   const ListWork &e = l.edged_work, &x = l.complex_work;
   return {{kTiles, tiles_of(l) + edged + complex, 1},
           {kEdgedTiles, edged, std::min(edged, 1u)},
@@ -220,7 +220,7 @@ uint64_t compose(gpu::PassEncoder& e, const RecordContext& c, const Options& o, 
     if (o.observe) o.observe({name, each, c.pass, c.chunk, p, p.columns, rows});
     e.dispatch(c.pipelines[pipeline], &p, sizeof p, p.columns, rows);
   };
-  const uint64_t flat = uint64_t(l.empty.count) + l.flat.count, records = flat + l.edged.count + l.few.count + l.many.count;
+  const uint64_t flat = uint64_t(l.empty.count) + l.flat.count, records = flat + l.edged.count + l.few.count + l.many.count + l.drawn.count;
   uint64_t at = base + records;
   dispatch("records", half, l.flat.first, base, records, 64);
   if (ids) dispatch("flat ids", half + 1, l.flat.first, base, flat);
@@ -229,9 +229,9 @@ uint64_t compose(gpu::PassEncoder& e, const RecordContext& c, const Options& o, 
     at += list.count;
   };
   drawn_list("edged", l.plain ? 2 + ids : kPipelines + 2, l.edged);
-  drawn_list("few", levels, l.few), drawn_list("many", levels + 2, l.many);
+  drawn_list("few", levels, l.few), drawn_list("many", levels + 2, l.many), drawn_list("drawn", levels + 4, l.drawn);
   drawn_list("complex", l.plain ? 4 + ids : kPipelines + 3, l.complex);
-  drawn_list("few complex", levels + 1, l.few_complex), drawn_list("many complex", levels + 3, l.many_complex);
+  drawn_list("few complex", levels + 1, l.few_complex), drawn_list("many complex", levels + 3, l.many_complex), drawn_list("drawn complex", levels + 5, l.drawn_complex);
   return at;
 }
 
@@ -239,7 +239,7 @@ void record_records(RecordContext& c, const Options& o) {
   if (c.tmpl.name == kPrefillPass) return record_prefill(c, o);
   const TileLists& l = drawn(c.frame, c.nodes).step.lists;
   if (c.tmpl.name == kPlacesPass)
-    return record_places(c, l.paints, 4 * l.places, c.pipelines[kPipelines + kPaintPipelines + kLevelPipelines]);
+    return record_places(c, l.paints, 4 * l.places, c.pipelines[kPipelines + kPaintPipelines + kLevelPipelines], frame_data(regions::FrameContext::from(c.frame)).residents().get());
   uint32_t next = kUseRest;
   const std::vector<UseTemplate>& uses = c.tmpl.uses;
   const bool ids = uses.size() > kUseRest && uses[kUseRest].slot == SlotRef::output(Port::Ids);
@@ -343,7 +343,7 @@ void record_pictures(RecordContext& c, const Options& o) {
   if (c.tmpl.name == kPlacesPass) {
     std::vector<PlacesOf> places;
     for (const PictureStreams& s : all) places.push_back({&s.step.lists.paints, s.at[2] + 4 * s.step.lists.places, s.at[3]});
-    return record_places(c, places, c.pipelines[kPipelines + kPaintPipelines + kLevelPipelines], true);
+    return record_places(c, places, c.pipelines[kPipelines + kPaintPipelines + kLevelPipelines], frame_data(regions::FrameContext::from(c.frame)).residents().get());
   }
   gpu::PassEncoder* e = c.open();
   if (!e) return;
@@ -447,22 +447,21 @@ const DrawnLayers& parts::drawn_layers(const regions::FrameContext& ctx) {
   if (!all) throw std::invalid_argument("coverage2d: the frame has no pictures of layers");
   return *all;
 }
-void parts::record_places(RecordContext& c, const PaintTable& table, uint64_t at, gpu::Pipeline* pipeline, bool residents) {
+void parts::record_places(RecordContext& c, const PaintTable& table, uint64_t at, gpu::Pipeline* pipeline, const loop::ResidentSet* residents) {
   const PlacesOf one{&table, at, 0};
   record_places(c, {&one, 1}, pipeline, residents);
 }
-void parts::record_places(RecordContext& c, std::span<const PlacesOf> all, gpu::Pipeline* pipeline, bool residents) {
+void parts::record_places(RecordContext& c, std::span<const PlacesOf> all, gpu::Pipeline* pipeline, const loop::ResidentSet* residents) {
   std::vector<uint64_t> resident;
   if (std::ranges::all_of(all, [](const PlacesOf& p) { return p.table->places.empty(); })) {  // every pass is opened
     if (gpu::PassEncoder* e = c.open()) e->end();
     return;
   }
-  if (residents)
-    if (const auto& set = frame_data(regions::FrameContext::from(c.frame)).residents()) {
-      const auto pins = set->pin(c);
-      if (pins.size() != set->size()) return;  // the recording is refused
-      resident.assign(pins.begin(), pins.end());
-    }
+  if (residents) {
+    const auto pins = residents->pin(c);
+    if (pins.size() != residents->size()) return;  // the recording is refused
+    resident.assign(pins.begin(), pins.end());
+  }
   gpu::PassEncoder* e = c.open();
   if (!e) return;
   for (const PlacesOf& of : all) {
@@ -499,7 +498,7 @@ static void add_records(Implementation& i, const Options& o) {
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "coverage2d." + std::string(e)});
   for (const char* e : {"coverage_records", "coverage_flat_ids", "coverage_edged_ids", "coverage_complex_ids"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{paints, e, "coverage2d." + std::string(e) + ".paint"});
-  for (const char* e : {"coverage_few", "coverage_few_complex", "coverage_many", "coverage_many_complex"})
+  for (const char* e : {"coverage_few", "coverage_few_complex", "coverage_many", "coverage_many_complex", "coverage_drawn", "coverage_drawn_complex"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{paints, e, "coverage2d." + std::string(e)});
   i.exec.pipelines.push_back(places_kernel(i.exec.modules));
 }

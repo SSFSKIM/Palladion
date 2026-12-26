@@ -1,4 +1,4 @@
-# The camera's (C4): layers in the world.
+# The camera's (C4): layers in the world, its finish.
 
 [LAYER_INVALID]
 severity = "error"
@@ -14,3 +14,13 @@ fix = "Give a distance greater than the camera has come, or leave the thing wher
 severity = "error"
 summary = "A layer in the world, or a brightness, where it is not drawn yet: beside 3D content, with a blend other than Normal, Plus and Multiply, or in a layer whose place cannot be followed."
 fix = "Do what the text names: take the 3D content out, choose another blend, or set the distance by a play."
+
+[FINISH_INVALID]
+severity = "error"
+summary = "A scene's FrameFinish holds what cannot be: there are two, or one that Composition.finish does not name, or it lies inside a drawing, holds something, names drawings that are not fixed to the frame, states what is not a finish's, or a number of it is no finite number."
+fix = "One finish for a scene, at its root, with finite numbers: scene.camera.set(bloom=1, grain=1) writes it."
+
+[FINISH_UNSUPPORTED]
+severity = "error"
+summary = "A drawing fixed to the frame blends with the picture in a way that the finish does not have: it lies over the finished picture, and only a normal blend and plus do."
+fix = "Take its blend mode away, or do not fix it to the frame (fix_in_frame), and it lies under the finish."

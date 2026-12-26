@@ -272,7 +272,7 @@ TEST(Validate, Rule9APassHandedNoAddressUsesNoBytes) {
     expectRule(b.build(), 9);
 }
 
-TEST(Validate, Rule10ATransientTextureIsOneWriteOfOneRenderOrNativePass) {
+TEST(Validate, Rule10EveryPassWritesATransientTextureAnewARenderOrNativeOne) {
     const uint32_t usage = kTexColorTarget | kTexTransient;
     {
         Builder b;  // kept
@@ -282,11 +282,18 @@ TEST(Validate, Rule10ATransientTextureIsOneWriteOfOneRenderOrNativePass) {
         expectRule(b.build(), 10);
     }
     {
-        Builder b;  // two passes
+        Builder b;  // two passes, the second of which reads what the first left
         const uint32_t t = b.texture(usage);
         b.render({{t, W, kStageColorTarget}});
         b.render({{t, RW, kStageColorTarget}});
         expectRule(b.build(), 10);
+    }
+    {
+        Builder b;  // and two that each begin anew
+        const uint32_t t = b.texture(usage);
+        b.render({{t, W, kStageColorTarget}});
+        b.render({{t, W, kStageColorTarget}});
+        expectValid(b.build());
     }
     {
         Builder b;  // a compute pass

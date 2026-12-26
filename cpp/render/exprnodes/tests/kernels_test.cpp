@@ -1,5 +1,6 @@
 // The expression modules without a GPU (D17): the generated module takes the 56-byte block at every entry; the Kernel
-// evaluator's MSL compiles and its SPIR-V is valid for Vulkan 1.3; a module's id carries its structure and emit options.
+// evaluator's MSL compiles and its SPIR-V is valid for Vulkan 1.3; every operation of both is rounded by itself; a module's
+// id carries its structure and emit options.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -7,6 +8,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <set>
 
 #include "fixtures.h"
 #include "palladion/render/expr/emit.h"
@@ -25,7 +27,7 @@ std::vector<std::shared_ptr<const gpu::ShaderModule>> generated() {
 
 TEST(ExprModules, EveryEntryTakesTheFiftySixByteBlockAndSixtyFourThreads) {
   for (const auto& m : generated()) {
-    EXPECT_FALSE(m->noContract) << m->id;
+    EXPECT_TRUE(m->noContract) << m->id;
     for (const char* e : {"exprInterpretFused", "exprFixupFused", "exprFlagsFused"}) {
       EXPECT_EQ(gpu::pushBytesOf(*m, e), sizeof(ExprPush)) << m->id << " " << e;
       EXPECT_EQ(gpu::groupThreadsOf(*m, e), 64u) << m->id << " " << e;
@@ -106,13 +108,35 @@ TEST(ExprModules, TheSpirvTargetIsValid) {
   }
 }
 
+// The mark is what the code says (kernels.h): NoContraction on every result of the kernels' floating-point arithmetic, and
+// Metal's contraction off before anything else.
+TEST(ExprModules, EveryOperationOfAKernelIsRoundedByItself) {
+  const std::set<std::uint32_t> arithmetic = {127, 129, 131, 133, 136, 140, 141, 142, 148};  // OpFNegate to OpDot, those of floats
+  std::size_t operations = 0;
+  for (const SurfaceCase& c : corpus_cases()) {
+    auto l = lowered(c);
+    if (!l) continue;
+    const std::vector<std::uint32_t> words = kernel_spirv(*l, production_emit_options());
+    std::set<std::uint32_t> marked, results;
+    for (std::size_t i = 5; i < words.size(); i += words[i] >> 16) {
+      const std::uint32_t op = words[i] & 0xFFFF;
+      if (op == 71 /*OpDecorate*/ && words[i + 2] == 42 /*NoContraction*/) marked.insert(words[i + 1]);
+      if (arithmetic.contains(op)) results.insert(words[i + 2]);
+    }
+    EXPECT_EQ(marked, results) << c.name;
+    operations += results.size();
+    EXPECT_TRUE(kernel_msl(*l, production_emit_options()).starts_with("#pragma METAL fp contract(off)\n")) << c.name;
+  }
+  EXPECT_GT(operations, 1000u);
+}
+
 TEST(ExprModules, AKernelModuleIsNamedByItsStructureAndOptions) {
   const auto cases = two_orders();
   auto l = lowered(cases[0]);
   ASSERT_TRUE(l);
   const auto m = kernel_module(*l, production_emit_options());
-  EXPECT_EQ(m->id, "exprnodes.kernel." + l->structure.hex() + ".fast1.deriv0");
-  EXPECT_FALSE(m->noContract);
+  EXPECT_EQ(m->id, "exprnodes.kernel." + l->structure.hex() + ".fast1.deriv0.nocontract");
+  EXPECT_TRUE(m->noContract);
   ASSERT_EQ(m->entries.size(), 1u);
   EXPECT_EQ(m->entries[0].name, expr::kKernelEntry);
   EXPECT_EQ(m->entries[0].threads[0], 64u);

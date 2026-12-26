@@ -184,7 +184,7 @@ TEST(Fields, WhatDoesNotHoldTogetherIsRefusedByName) {
          s.shader_grid(s.shader(S::ShaderPoint::FrameEffect, "A", "a"), "f", f, 0);
        }},
       {"lies under a SampledField", [](Package& s, U f) { s.group(f); }},
-      {"is a SampledField's", [](Package& s, U) { s.base(s.group(), P::SampleTime, constant({1})); }},
+      {"is a Table's, a SampledField's or a Footage's", [](Package& s, U) { s.base(s.group(), P::SampleTime, constant({1})); }},
   };
   for (const Case& c : cases) {
     Package s;

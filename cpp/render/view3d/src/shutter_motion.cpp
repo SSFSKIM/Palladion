@@ -289,16 +289,16 @@ void record(RecordContext& c, Member member) {
     const auto seen = [&](U component) { return SlotRef::input(Seen, 0, component); };
     const auto& eye = camera_of(c.frame, q.step);
     const auto depth = raster_depth(eye);
+    const CopiedChunks copied = copied_chunks(c, *e);
     if (a.middle) {
       PosedMoved p{by.address(SlotRef::own(Motions)), by.address(SlotRef::own(Chunks)), by.address(seen(SurfacesRest)), own, lists + kAllThings * Address(n),
-                   {depth[0], depth[1]}, (eye.projection == schema::Projection::Perspective ? 1u : 0u) | a.layers() << 1, ~0u, 0,
+                   {depth[0], depth[1]}, (eye.projection == schema::Projection::Perspective ? 1u : 0u) | a.layers() << 1, copied.count ? copied.count : ~0u, 0, copied.chunks,
                    by.handle(seen(SurfacesK)), by.handle(seen(SurfacesS)), by.handle(seen(SurfacesMore)), by.handle(out(ViewNear)), by.handle(out(ViewMotion))};
       if (shapes) p.shapes = by.handle(SlotRef::own(Shapes)), p.deep = by.handle(SlotRef::own(ShapeDeep));
       e->dispatch(c.pipelines[CsMoved], &p, sizeof p, tiles(c.width), tiles(c.height));
       e->end();
       return;
     }
-    const CopiedChunks copied = copied_chunks(c, *e);
     Moved p{by.address(SlotRef::own(Motions)), by.address(SlotRef::own(Chunks)), by.address(seen(SurfacesRest)), own + view * Address(n) * kList,
             c.width, c.height, q.scale, tolerance(data.view->height), {depth[0], depth[1]}, (eye.projection == schema::Projection::Perspective ? 1u : 0u) | a.layers() << 1, copied.count, 0, copied.chunks,
             by.handle(seen(SurfacesK)), by.handle(seen(SurfacesS)), by.handle(seen(SurfacesMore)), by.handle(out(ViewNear)), by.handle(out(ViewMotion)),
@@ -418,7 +418,7 @@ void register_shutter_motion(Registry& r, const ShutterOptions& with) {
         x.pipelines.push_back(gpu::ComputePipelineDesc{lookup, entry, std::string("shutter.motion.") + entry});
       x.pipelines.push_back(gpu::ComputePipelineDesc{glasses, "csGlassMotion", "shutter.given.csGlassMotion"});
       std::ranges::copy(tile_sort::pipelines(middle), std::back_inserter(x.pipelines));
-      if (shapes) x.modules.push_back(shaders::view_shape()), x.modules.push_back(shaders::view_shape_copies()), x.pipelines.push_back(shape_pipeline(middle)), x.pipelines.push_back(shape_copies_pipeline());
+      if (shapes) x.modules.push_back(shaders::view_shape()), x.modules.push_back(shaders::view_shape_copies()), x.pipelines.push_back(shape_pipeline(middle)), x.pipelines.push_back(shape_copies_pipeline(middle));
       x.plan = [member](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes, asked(nodes.front(), member)); };
       x.outputs = [member](const SizeContext& c) { return outputs(c, member); };
       x.sizes = [member](const SizeContext& c) { return sizes(c, member); };
