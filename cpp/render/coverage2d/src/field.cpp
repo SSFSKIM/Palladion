@@ -117,7 +117,7 @@ Paint paint_field(const scene::Draw2& d, const Affine2d& px, int width, int heig
   if (!f.grain.is_zero()) {
     const ImageSides sides{f.grain, f.grain_u, f.grain_v};
     if (!store.images().extent(sides, resources).opaque) throw std::invalid_argument("coverage2d: a grain's numbers in an image with alpha");
-    if (auto of = place_image(sides, false, after(px, f.grain_place), resources, store.images(), net && net->leans)) {
+    if (auto of = place_image(sides, false, after(px, f.grain_place), resources, store.images(), net && net->leans, net && net->within)) {
       grain = uint32_t(pictures.size() * (PICTURE_WORDS / 4));
       pictures.push_back(std::move(*of));
     }
@@ -179,7 +179,7 @@ Paint paint_draw(const scene::Draw2& draw, const Affine2d& picture, int wide, in
             : d.picture ? paint_picture(d, map, width, height, resources, store, to.pictures, points, net, std::move(layer))
                         : paint_of(d, map, width, height, to.gradients, net);
   if (d.gradient && (p.kind() == PAINT_LINEAR || p.kind() == PAINT_RADIAL))
-    if (const auto [image, strength] = place_grain(d.gradient->grain, map, resources, store, to.pictures, plane); strength > 0) {
+    if (const auto [image, strength] = place_grain(d.gradient->grain, map, resources, store, to.pictures, net); strength > 0) {
       PlacedGradient& g = to.gradients[p.gradient];
       g.grain = image, g.strength = strength;
       for (const scene::GradientStop& s : d.gradient->stops->stops) g.stops.push_back(s.place);

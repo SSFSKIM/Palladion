@@ -79,7 +79,7 @@ Paint paint_shader(const scene::Draw2& draw, const scene::ShaderUse& use, const 
 Paint paint_image(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
                   ImageStore& store, std::vector<PlacedPicture>& pictures, const PlacedNet* net = nullptr);
 // An image placed alone, `to_px` taking its space to pixels, y down; nullopt: it can't be read there. With `spread` it is for image_spread.
-std::optional<PlacedPicture> place_image(const ImageSides& image, bool pixelated, const scene::Affine2d& to_px, const CpuResources& resources, ImageStore& store, bool leans = false);
+std::optional<PlacedPicture> place_image(const ImageSides& image, bool pixelated, const scene::Affine2d& to_px, const CpuResources& resources, ImageStore& store, bool leans = false, bool bent = false);
 // Its colour at the pixel of number (x, y), which need not be whole, tint and opacity in it.
 C4 image_at(const PlacedPicture& image, const std::array<float, 4>& tint, float x, float y);
 C4 image_at(const PlacedPicture& image, const std::array<float, 4>& tint, const PixelPlace& place);

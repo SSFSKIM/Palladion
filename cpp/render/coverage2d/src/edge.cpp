@@ -237,7 +237,7 @@ bool paint_edge(const scene::Draw2& d, const Affine2d& px, int width, int height
   PlacedEdge out;
   auto& w = out.words;
   w.assign(EDGE_HEADER, 0);
-  if (const auto [at, strength] = place_grain(e.grain, net ? net->frame : px, resources, store, to.pictures, net && net->leans); strength > 0)
+  if (const auto [at, strength] = place_grain(e.grain, net ? net->frame : px, resources, store, to.pictures, net); strength > 0)
     w[EDGE_GRAIN] = 1 + at * (PICTURE_WORDS / 4), w[EDGE_STRENGTH] = word(strength);
 
   // The cells, large enough that a soft edge, which many pieces reach, is not listed more finely than it is read.
@@ -360,14 +360,15 @@ bool paint_edge(const scene::Draw2& d, const Affine2d& px, int width, int height
 }
 
 PlacedGrain place_grain(const scene::Grain& grain, const Affine2d& px, const CpuResources& resources, SoftStore& store,
-                        std::vector<PlacedPicture>& pictures, bool leans) {
+                        std::vector<PlacedPicture>& pictures, const PlacedNet* net) {
+  const bool leans = net && net->leans;
   if (grain.image.is_zero()) return {};
   const Affine2d map = after(px, grain.place);
   // An image seen so small that a pixel holds several of its own has no grain left to break anything up with.
   const double wide = std::sqrt(std::fabs(map[0] * map[3] - map[1] * map[2]));
   const float strength = float(std::min(grain.strength, 1.) * (leans ? 1. : std::min(2 * wide, 1.)));  // on a plane that differs (grain_at)
   if (!(strength > 0)) return {};
-  auto of = place_image({grain.image, grain.wrap_u, grain.wrap_v}, false, map, resources, store.images(), leans);
+  auto of = place_image({grain.image, grain.wrap_u, grain.wrap_v}, false, map, resources, store.images(), leans, net && net->within);
   if (!of) return {};
   pictures.push_back(std::move(*of));
   return {uint32_t(pictures.size() - 1), strength};

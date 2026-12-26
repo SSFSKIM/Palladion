@@ -456,7 +456,7 @@ Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int heig
     return p;
   }
 
-  PlacedPicture at = *place_image(image, use.pixelated, to_px, resources, store, net && net->leans);
+  PlacedPicture at = *place_image(image, use.pixelated, to_px, resources, store, net && net->leans, net && net->within);
   at.place[IMAGE_FLAGS] |= (use.tinted ? IMAGE_TINTED : 0) | (use.inverse ? IMAGE_INVERSE : 0);
   for (size_t i = 0; i < 4; ++i) p.color[i] = use.tinted && i < 3 ? d.color[i] * a : a;
   at.reach = {0, 0, width, height};
@@ -467,7 +467,7 @@ Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int heig
   return p;
 }
 
-std::optional<PlacedPicture> place_image(const ImageSides& image, bool pixelated, const Affine2d& to_px, const CpuResources& resources, ImageStore& store, bool leans) {
+std::optional<PlacedPicture> place_image(const ImageSides& image, bool pixelated, const Affine2d& to_px, const CpuResources& resources, ImageStore& store, bool leans, bool bent) {
   const auto back = inverse(to_px);  // pixels to the image's space
   if (!back) return std::nullopt;
   const auto [W, H, copies, opaque, alphas] = store.extent(image, resources);
@@ -483,7 +483,8 @@ std::optional<PlacedPicture> place_image(const ImageSides& image, bool pixelated
   // A copy with two pixels to the output's, for its spread: a cubic B-spline over them is as wide as the output's pixel is.
   const double two = image.spread ? 2 : 1;
   const double least = std::fabs(t[0] * t[3] - t[1] * t[2]) / most, side = std::max({1., least / two, most / kLongest / two});
-  const uint32_t k = std::min(copies - 1, uint32_t(std::ilogb(side)));
+  // A bent net's mean stretch says nothing about the finest triangle that the pixel may meet.
+  const uint32_t k = leans && bent ? 0 : std::min(copies - 1, uint32_t(std::ilogb(side)));
   const double unit = std::ldexp(1, -int(k)), own = side * unit;  // of copy k
   const double share = k + 1 < copies ? fine((own * own - 1) / 3) : 0;
   const double long_ = std::max(1., fine(most / (two * side))), beside = std::ceil((long_ - 1) / 2), reads = 2 * beside + 1;
@@ -607,7 +608,7 @@ Lean lean_of(const PlacedPicture& p, const RestPlace& at, Weigh how) {
   l.share = l.level + 1 < w[IMAGE_COPIES] ? std::min((own * own - 1.f) * (1.f / 3), 1.f) : 0.f;
   l.side = two * side, l.long_ = std::max(1.f, l.e.most * reads::inverse(l.side));
   const float across = (std::fabs(m[0]) + std::fabs(m[2])) * unit, down = (std::fabs(m[1]) + std::fabs(m[3])) * unit;
-  l.sharp = {std::max(1.f, reads::inverse(across + 0x1p-20f)), std::max(1.f, reads::inverse(down + 0x1p-20f))};
+  l.sharp = {reads::inverse(across + 0x1p-20f), reads::inverse(down + 0x1p-20f)};  // clamped at each copy
   return l;
 }
 // The pixel's middle in the image.

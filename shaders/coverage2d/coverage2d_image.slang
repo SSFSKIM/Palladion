@@ -137,7 +137,7 @@ Lean leanOf(uint4* place, float4 turn, bool spread) {
     l.side = two * side;
     l.long_ = max(1.0f, e.most * inverse(l.side));
     const float2 over_ = (abs(m.xy) + abs(m.zw)) * unit;
-    l.sharp = max(float2(1.0f), float2(inverse(over_.x + asfloat(0x35800000u)), inverse(over_.y + asfloat(0x35800000u))));  // 2^-20
+    l.sharp = float2(inverse(over_.x + asfloat(0x35800000u)), inverse(over_.y + asfloat(0x35800000u)));  // 2^-20
     return l;
 }
 Seen imageLean(uint4* place, RestPlace rest, bool spread) {
