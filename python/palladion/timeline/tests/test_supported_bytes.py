@@ -52,8 +52,9 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # wire dumps (`pld-ir dump`, its ops by name) equal to the wire before it.
 # foundation_seams' and circle_area's were retaken at schema 37, which puts a narration's text and
 # words in its clip; the other scenes' did not move.
-# foundation_seams' was retaken when its sun got casts_shadows=False, and when an environment that states
-# none came to say so in its wire.
+# foundation_seams' was retaken when its sun got casts_shadows=False, when an environment that states
+# none came to say so in its wire, and when the sun was said with P.Lamp, whose light has the lamp's
+# place, a bare group, beside it.
 # ranked_dice's and birthday's were retaken when a text took the arrow its face lacks from Noto Sans Math,
 # whose strokes are as heavy as its letters, and no longer from the equations' face.
 # Every one but foundation_seams', circle_area's and odd_sum's was retaken when a change of shape came into the object itself
@@ -61,7 +62,7 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # paint and order it drew.
 DIGESTS = {
     "linux": {
-        "foundation_seams": "37efc15a09229c18e949a25478fa7575ad53fb354ac6db5ea06872064ab7f29e",
+        "foundation_seams": "4fb71b103b795f9b4dcd0b92f3bd5f3b136f5ec79484c47c71ca09f3dcc57327",
         "expr_surface": None,  # its wire follows the host's BLAS kernel (the note above)
         # Native expressions stay live through the fades. Compared with the previous wire, the
         # only tracks removed were the released translation holds for vertex and rider and the

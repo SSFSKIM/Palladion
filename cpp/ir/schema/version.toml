@@ -62,9 +62,11 @@
 # 66: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
 # 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
-# 68: a shape that turns into another inside the object, an outline the build captures and pairs
+# 68: where a Table stands along its samples is its node's SampleTime, as a SampledField's is, and no longer an expression
+#     of its own (Table.sample_time).
+# 69: a shape that turns into another inside the object, an outline the build captures and pairs
 #     (LinearPath.captured, OutlineCapture, OutlineEnd, Baked.outlines), among a Glyph's drawings too (Glyph.outlines), an
 #     alternate's own look (PathLook), a box of one drawing alone (Read.drawing), a warp that belongs to the drawing it
 #     began on, and the widths an outline goes to (PathVerbs.widths_to). Morph, MorphData, MorphBake and the property MorphProgress are gone.
-version = 68
-fingerprint = "fec97143fd7ea850b06ece575b82478ce179f1f8d192e7a7b242c8aac3c6405c"
+version = 69
+fingerprint = "e70263dc60dff153bd8d50f5d5a52cdfdf0afb556fed0ddd4fe172fbd9e20ce4"

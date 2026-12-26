@@ -196,7 +196,9 @@ bool varies(const SceneEvaluator::Impl& e, std::uint32_t s, Span span, std::span
             (v.transform && (first ? bool(p.drawn(first->nodes[step.node]).curve) : p.samples_curve())) ||
             (!held(e, step.node, span, domains) &&
              (first ? reads_vary(e, p.drawn(first->nodes[step.node]), varies)
-                    : p.any_source([&](const SourcePrep& s) { return reads_vary(e, s, varies); })));
+                    : p.any_source([&](const SourcePrep& s) { return reads_vary(e, s, varies); }))) ||
+            // Copies stand by the rows of their tables, at the moment each is at (package.fbs SampleTime).
+            (p.copies && std::ranges::any_of(p.copies->tables, [&](std::uint32_t t) { return varies[t].has(S::PropertyId::SampleTime); }));
       v.geometry = out;
       return out;
     case Kind::Gradient:

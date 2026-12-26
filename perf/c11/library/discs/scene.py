@@ -16,8 +16,8 @@ the workaround follows the arrow):
   2*atan(4/20), placed at focal distance 20 from the frame centre along (phi, theta) and turned
   by Manim's rotation, so it projects exactly as Manim's ThreeDCamera (no exponential
   projection). phi and theta are ValueTrackers, so `move_camera` is a play of their `.animate`.
-  Lights: the core `Light` nodes (an environment and a sun from Manim's light source
-  direction, -7, -9, 10); Manim's Cairo shading (0.5 (n.l)^3 added to the sRGB colour) has no
+  Lights: a `Lamp` far away in Manim's light source direction, -7, -9, 10, and the core's
+  environment; Manim's Cairo shading (0.5 (n.l)^3 added to the sRGB colour) has no
   counterpart: the lit variant used Tier 1; this shot is unlit.
 - `ThreeDAxes` is not exported (NameError; the coverage table lists it as `same`, pending V7).
   `Line3D` is not exported (NameError). -> Both are tubes (`ParametricSurface`), the axes
@@ -221,20 +221,10 @@ class ManimCamera3D:
 
 def lights():
     """Manim's light source (9 DOWN + 7 LEFT + 10 OUT) as a sun, and an environment."""
-    b = np.array([-7.0, -9.0, 10.0])
-    b /= np.linalg.norm(b)
-    up = np.array([0.0, 0.0, 1.0])
-    r = np.cross(up, b)
-    r /= np.linalg.norm(r)
-    m = np.column_stack([r, np.cross(b, r), b])
-    w = np.sqrt(max(0.0, 1.0 + np.trace(m))) / 2
-    q = ((m[2, 1] - m[1, 2]) / (4 * w), (m[0, 2] - m[2, 0]) / (4 * w), (m[1, 0] - m[0, 1]) / (4 * w), w)
-    sun = Light(kind="directional", key="sun")
-    sun.rotation = tuple(float(c) for c in q)
-    sun.illuminance = 1.5
+    sun = Lamp(direction=(-7, -9, 10), illuminance=1.5, color=WHITE, casts_shadows=False, key="sun")
     sky = Light(kind="environment", key="sky")
     sky.illuminance = 1.0
-    return sun, sky
+    return sun, Mobject(sky)
 
 
 # ---------------------------------------------------------------- style.py: cues
@@ -288,7 +278,7 @@ class Beat:
     # ThreeDScene, as the core camera node
     def set_camera_orientation(self, phi, theta):
         self.camera3d = ManimCamera3D(phi, theta)
-        self.add(Mobject(self.camera3d.node), *[Mobject(n) for n in lights()])
+        self.add(Mobject(self.camera3d.node), *lights())
 
     def move_camera(self, phi=None, theta=None, run_time=1.0):
         anims = []

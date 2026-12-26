@@ -24,6 +24,8 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import FormLamp, FormLight, Group, Tracker
+from palladion.core.fields import SampledField
+from palladion.core.tables import Copies, Table, worked_out
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr.containers import expressions, mapped
 from palladion.ir import schema_fb as fb
@@ -401,10 +403,16 @@ def _bring_in(root) -> None:
         return n if n is not root and (isinstance(n, Tracker) or any(isinstance(c, FormLamp) for c in n.children)) else None
 
     def reading(n) -> list:
-        own = [e for e in _stated_exprs(n) if e is not n.shown_frame and e is not n.own_time]
-        clips = [x for c in n.clips() for v in (c.start, c.end, c.rate, *c.expr) for x in (v if isinstance(v, tuple) else (v,))]
+        """The nodes that `n` is as it is by, at its own time. A table's formulas are had at the time of who reads its rows."""
+        if isinstance(n, Table):
+            own = [e for _, es in n.authored_exprs() for e in es]
+        else:
+            own = [e for e in _stated_exprs(n) if e is not n.shown_frame and e is not n.own_time]
+        own += [x for c in n.clips() for v in (c.start, c.end, c.rate, *c.expr) for x in (v if isinstance(v, tuple) else (v,)) if is_expr(x)]
+        tables, formulas = worked_out(own, [n.table] if isinstance(n, Copies) else ())
         lamp = [n.lamp] if isinstance(n, FormLight) else []
-        return [*(r.node for r in _read_targets([*own, *(x for x in clips if is_expr(x))])), *lamp]
+        rows = [t for t in tables if not isinstance(t, SampledField)]  # a read of a field has its moment by it
+        return [*(r.node for r in _read_targets([*own, *formulas])), *rows, *lamp]
 
     asked, stack = [], [(root, ())]
     while stack:
@@ -423,7 +431,7 @@ def _bring_in(root) -> None:
         if (n := value(n)) is None:
             continue
         if id(n) not in known:
-            of = [r.node for r in _reads_in_scene(n, ())]
+            of = reading(n) if isinstance(n, Table) else [r.node for r in _reads_in_scene(n, ())]
             values = [v for m in of if (v := value(m)) is not None and v is not n]
             known[id(n)] = n, values, {id(d) for m in of for d in layers.get(id(m), ())}
         new = {id(d) for d in at} - followed.setdefault(id(n), set())
@@ -662,7 +670,7 @@ class _Film:
             stack.extend(() if n.keeps_time() else n.children)
             clips += [(self._span(c)[0], c, n) for c in n.clips()]
         clips = [c for c in clips if c[0] > 0]
-        if not clips or X.holds(inner.own_time, X.Op.Read, X.DRAWN, X.AT, X.SINCE):
+        if not clips or X.holds(inner.own_time, X.Op.Read, *X.MOMENTS):
             return
         from palladion.core.reach import _at as at_time
         from palladion.ir.diagnostics import DiagnosticError
