@@ -5,10 +5,12 @@ for a in sys.argv[1:]:
     n, t, c = a.split(":")
     s = scenes.SCENES[n]()
     x, y = map(float, c.split(","))
-    w = World(s, 480, 270, (x, y, x + .25, y + .25)).at(float(t))
-    e = shown(w.picture(w.exact(8192)), s.exposure)
-    on = w.s["id"] >= 0
     i, j = round(y * 1080), round(x * 1920)
+    x, y = j / 1920, i / 1080  # on whole pixels of the card's picture
+    w = World(s, 480, 270, (x, y, x + .25, y + .25)).at(float(t))
+    light = w.exact(8192)
+    e = shown(w.picture(light), s.exposure)
+    on = (w.s["id"] >= 0) & (light.max(-1) > .002)
     r = [("exact", e)]
     for name in ("processor", "", "-fast"):
         f = OUT / (f"card-{n}.npz" if name == "processor" else f"lit-{n}{name}.npz")

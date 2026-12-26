@@ -1,7 +1,7 @@
 #!/bin/bash
 # On the host: the whole pictures small, then quarters of 1080p pictures, still and in motion.
 P=../venv/bin/python
-W=${1:-places,tree}
+W=${1:-places,fast,tree}
 for s in stream hollow screen neon fire cracks swarm near; do $P compare.py $s --exact 8192 --out=-s --ways $W; done
 for s in stream hollow neon; do $P compare.py $s --exact 8192 --out=-g --gloss .3,.45,.6 --ways $W; done
 $P compare.py stream --big .42,.55 --out=-a --times .25,1.55,4.0 --exact 8192 --ways $W

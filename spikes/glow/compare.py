@@ -18,6 +18,7 @@ WAYS = dict(
     f1=PLACES | dict(fair=.02), f2=PLACES | dict(fair=.05), f3=PLACES | dict(fair=.02, fairMost=6., fairLeast=3.), f4=PLACES | dict(open=.25, fair=.02, fairMost=3., fairLeast=3.), f5=PLACES | dict(open=.2, fair=.05, fairMost=4., fairLeast=3.),
     r1=PLACES | dict(rays=1), r2=PLACES | dict(rays=2), r1o8=PLACES | dict(rays=1, own=8), r2o8=PLACES | dict(rays=2, own=8), r1f=PLACES | dict(rays=1, few=100.), r1s=PLACES | dict(rays=1, sure=.7),
     fast=PLACES | dict(rays=2, own=8),
+    old=PLACES | dict(bend=0., dense=0., own=32, apart=0, fair=0., faces=0, weigh=0), oldf=PLACES | dict(faces=0), oldw=PLACES | dict(weigh=0), oldc=PLACES | dict(fair=0.),
     x6=PLACES | dict(close=.5), x7=PLACES | dict(open=.05), x8=PLACES | dict(corners=.02, open=.05, close=99., settle=0, rays=128, own=0, filter=0, reach=0., apart=0), pmore1=PLACES | dict(maps=1, maprays=64),
     x1=PLACES | dict(corners=.1), x2=PLACES | dict(corners=.02), x3=PLACES | dict(corners=.02, open=.05), x4=PLACES | dict(settle=0, rays=128, own=0, filter=0, reach=0.), x5=PLACES | dict(corners=.02, open=.03, close=.5, settle=0, rays=256, own=0, filter=0, reach=0.),
     n12c32=PLACES | dict(bend=.1, sure=1., dense=12., close=.32), n12f1=PLACES | dict(bend=.1, sure=1., dense=12., finest=0, corners=.2),
@@ -26,10 +27,13 @@ WAYS = dict(
 
 
 def way(w, name, lobes=False):
-    if name.startswith("wide"):
+    if isinstance(name, str) and name.startswith("wide"):
         L.wide(ctypes.c_float(float(name[4:])))
         name = "sharp6"
     k = WAYS[name] if isinstance(name, str) else name
+    if isinstance(k, dict):
+        k = dict(k)
+        L.faces(k.pop("faces", 1)), L.weigh(k.pop("weigh", 1))
     if isinstance(k, int):
         w.stats = {}
         return w.balls(k)
