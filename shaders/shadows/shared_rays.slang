@@ -1017,7 +1017,7 @@ void csOwnAgain() {
 [numthreads(64, 1, 1)]
 void csTake(uint3 id : SV_DispatchThreadID) {
     ShadowFrame* f = g.frame;
-    const uint* from = (uint*)(uint64_t(f) + uint64_t(f->asked));
+    uint* from = (uint*)(uint64_t(f) + uint64_t(f->asked));
     if (id.x < 6u * tilesOf().x * tilesOf().y + f->askedMany) g.tiles[tileList(5u) + id.x] = from[id.x];
     if (id.x == 0u) g.tiles[kAskedMany] = f->askedMany;
 }
