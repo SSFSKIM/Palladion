@@ -78,6 +78,8 @@ def _parts(thing) -> list[_Part]:
 def _surfaces(node, real, handled: set) -> list:
     """The surfaces of a handle's own node and of the core's nodes under it that no handle has: as they stand at this line, and the
     film's."""
+    if real is None:
+        return []
     out = [(node, real)] if isinstance(real, Surface) and not getattr(real, "casts", None) else []
     if len(node.children) == len(real.children):
         for n, r in zip(node.children, real.children, strict=True):
