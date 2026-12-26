@@ -5208,7 +5208,8 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
         if (!Pipelines::fill(now)) {
           std::vector<gpu::Pipeline*> used;
           (void)see_pass(u, p, work, now, device, used);
-          if (const std::string refused = inst.pipelines->await(used); !refused.empty()) return fail(pass_name(u, p) + ": " + refused);
+          if (!used.empty())
+            if (const std::string refused = inst.pipelines->await(used); !refused.empty()) return fail(pass_name(u, p) + ": " + refused);
           Pipelines::fill(now);
           for (gpu::Pipeline*& x : now)
             if (Pipelines::stands_in(x)) x = nullptr;  // none that the pass uses; the layer refuses a null one by name

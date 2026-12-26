@@ -35,6 +35,7 @@
 #include "made_ranges.h"
 #include "no_load_guard.h"
 #include "palladion/render/loop/engine.h"
+#include "palladion/render/loop/pipelines_ahead.h"
 #include "palladion/render/loop/tally_view.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/tier0/strips.h"
@@ -2681,9 +2682,9 @@ struct Held {
     r.engine->settle(10s);
     r.engine.reset();
   }
-  std::shared_ptr<const graph::Pipelines> begin(const graph::Pipelines* base = nullptr) {
+  std::shared_ptr<const graph::Pipelines> begin(const graph::Pipelines* base = nullptr, std::function<bool()> idle = {}) {
     std::string e;
-    auto set = graph::Pipelines::begin(*r.w.snapshot(), device, base, &e, 2);
+    auto set = graph::Pipelines::begin(*r.w.snapshot(), device, base, &e, 2, nullptr, std::move(idle));
     EXPECT_TRUE(set) << e;
     begun.push_back(set);
     return set;
@@ -2727,6 +2728,72 @@ TEST(TraceLoop, AFrameWaitsForItsOwnPipelinesAndNoThreadWaitsWithIt) {
   EXPECT_EQ(h.device.made(), needed);
   EXPECT_FALSE(set->complete());
   EXPECT_FALSE(h.needs.contains(2));
+}
+
+TEST(PipelinesAhead, LooksAtBothEndsAndThenEverCloser) {
+  EXPECT_TRUE(places_to_look(0, 4).empty());
+  EXPECT_EQ(places_to_look(1, 4), (std::vector<std::int64_t>{0}));
+  EXPECT_EQ(places_to_look(3, 4), (std::vector<std::int64_t>{0, 2}));
+  EXPECT_EQ(places_to_look(3, 0), (std::vector<std::int64_t>{0, 2, 1}));  // each
+  EXPECT_EQ(places_to_look(17, 4), (std::vector<std::int64_t>{0, 16, 8, 4, 12}));
+  for (const std::int64_t count : {2, 5, 64, 65, 1000, 3477})
+    for (const std::int64_t closest : {1, 7, 10}) {
+      std::vector<std::int64_t> all = places_to_look(count, closest);
+      std::ranges::sort(all);
+      EXPECT_EQ(std::ranges::adjacent_find(all), all.end()) << count << ", " << closest << ": one is looked at twice";
+      EXPECT_EQ(all.front(), 0);
+      EXPECT_EQ(all.back(), count - 1);
+      for (std::size_t i = 1; i < all.size(); ++i) EXPECT_LE(all[i] - all[i - 1], closest) << count << ", " << closest;
+    }
+}
+
+// A film whose later frames are of another kind: what those use is begun while nothing of it is drawn, though somebody
+// draws and nobody asked, and then its frames ask for nothing that is not there.
+TEST(TraceLoop, WhatAFilmWillDrawWithLaterIsMadeBeforeItComesThere) {
+  Held h;
+  const auto set = h.begin(nullptr, [] { return false; });
+  graph::GraphBuilder b(*h.r.w.snapshot());
+  const std::array<float, 2> size{64, 64};
+  const graph::NodeRef over = b.add("engine.overlay2d", {graph::Value::of(ir::Hash{}), graph::Value::f32s(size)});
+  const graph::NodeRef flat = b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0, 0, 0}), graph::Value::f32s(size), graph::Value::u32(0)},
+                                    {{graph::Input::absent()}, {graph::Input::of(over)}});
+  b.picture(flat);
+  b.root(graph::RootKind::Output, b.add("engine.out.rgba8", {}, {{graph::Input::of(flat)}}));
+  const auto g = std::make_shared<const graph::Graph>(graph::test::built(b.build()));
+  EngineJob job = jobAt(h.r, 1, Class::Master, 64, 40, 2, std::make_shared<TestSink>(0, Consumer::Eager));
+  graph::test::Planned p = graph::test::plan_of(*g, *job.preset, h.r.w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  struct TwoKinds final : JobSource {
+    std::shared_ptr<JobSource> first, then;
+    std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override { return (pos < 30 ? first : then)->describe(s, pos); }
+  };
+  const auto film = std::make_shared<TwoKinds>();
+  film->first = std::make_shared<TodaySource>(g, std::make_shared<const graph::Canonical>(std::move(p.canonical)), p.plan);
+  film->then = std::exchange(job.source, film);
+  job.pipelines = set;
+  const auto labels = [&](std::uint32_t pos) {
+    std::set<std::string> out;
+    for (const gpu::Pipeline* x : h.r.engine->unmade(job, pos)) out.insert(x->label());
+    return out;
+  };
+  const std::set<std::string> early = labels(0), late = labels(39);
+  ASSERT_FALSE(early.empty());
+  ASSERT_FALSE(std::ranges::includes(early, late)) << "its frames are all of one kind";
+  std::set<std::string> all = early;
+  all.insert(late.begin(), late.end());
+  EXPECT_TRUE(h.device.await_held(0).empty()) << "to ask what a frame uses makes nothing";
+  {
+    std::promise<void> seen;
+    const PipelinesAhead ahead(*h.r.engine, job, 40, 2, [&] { seen.set_value(); });  // once: a promise takes no second
+    const std::multiset<std::string> held = h.device.await_held(all.size());
+    EXPECT_EQ(std::set(held.begin(), held.end()), all);
+    EXPECT_EQ(seen.get_future().wait_for(10s), std::future_status::ready);
+  }
+  h.device.let(all);
+  h.r.engine->add(std::move(job));
+  ASSERT_TRUE(h.r.engine->wait(1, 10s));
+  EXPECT_EQ(h.r.engine->failure(1), Failure::None) << h.r.engine->failureText(1);
+  EXPECT_EQ(h.device.made(), all) << "a frame used more than was said, or less";
 }
 
 // One that the device refuses ends the jobs whose frames need it, by name and as an error; the others are drawn, and so is

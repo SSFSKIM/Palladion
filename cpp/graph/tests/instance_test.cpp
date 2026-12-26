@@ -4146,6 +4146,124 @@ TEST(Beside, TheRestAreMadeByFewAndNoneIsBegunWhileAFrameWaits) {
   device.let_all();
 }
 
+/// `n` different ones of the set's, as a frame would name them.
+std::vector<gpu::Pipeline*> some_of(const RegistrySnapshot& registry, const Pipelines& set, std::size_t n) {
+  std::vector<gpu::Pipeline*> out;
+  for (const auto& i : registry.implementations())
+    if (const auto* of = set.of(*i))
+      for (gpu::Pipeline* p : *of)
+        if (out.size() < n && std::ranges::find(out, p) == out.end()) out.push_back(p);
+  EXPECT_EQ(out.size(), n);
+  return out;
+}
+
+TEST(Beside, WhatNobodyAsksForIsMadeWhileNobodyDraws) {
+  World w;
+  HoldingDevice device(w.td->device());
+  std::string e;
+  std::atomic<bool> idle{false};
+  const auto set = Pipelines::begin(*w.snapshot(), device, nullptr, &e, 2, nullptr, [&] { return idle.load(); });
+  ASSERT_TRUE(set) << e;
+  ASSERT_GT(set->size(), 6u);
+  const auto quiet = [] { std::this_thread::sleep_for(std::chrono::milliseconds(150)); };
+  quiet();
+  EXPECT_TRUE(device.await_held(0).empty()) << "one is begun, and somebody draws";
+  // A frame's own are made all the same, and end nothing of that.
+  const std::vector<gpu::Pipeline*> wanted = some_of(*w.snapshot(), *set, 2);
+  const std::set<std::string> labels{wanted[0]->label(), wanted[1]->label()};
+  device.let(labels);
+  EXPECT_EQ(set->await(wanted), "");
+  quiet();
+  EXPECT_TRUE(device.await_held(0).empty());
+  EXPECT_EQ(device.made(), labels);
+  // The drawing over, they come, by as many threads as was said.
+  idle = true;
+  const std::multiset<std::string> under_way = device.await_held(2);
+  EXPECT_EQ(under_way.size(), 2u);
+  // It begins again: those under way end, and no other is begun.
+  idle = false;
+  device.let({under_way.begin(), under_way.end()});
+  while (device.made().size() < 4) std::this_thread::yield();
+  quiet();
+  EXPECT_TRUE(device.await_held(0).empty());
+  device.let_all();
+  idle = true;
+  EXPECT_TRUE(completes(*set));
+}
+
+TEST(Beside, WhatNobodyAsksForIsLetGoOfWithItsSetThoughSomebodyDraws) {
+  World w;
+  HoldingDevice device(w.td->device());
+  std::string e;
+  std::atomic<bool> idle{false};
+  const auto plain = Pipelines::begin(*w.snapshot(), device, nullptr, &e, 1, nullptr, [&] { return idle.load(); });
+  ASSERT_TRUE(plain) << e;
+  // A request's own, of a package's code: nobody has them once it is over.
+  std::vector<std::weak_ptr<int>> its;
+  for (int request = 0; request < 3; ++request) {
+    Registry more(*w.snapshot());
+    const auto code = std::make_shared<int>(request);
+    its.push_back(code);
+    fused(more, "t.fuse.offset_tint", {{"t.offset", "t.offset", 0}, {"t.tint", "t.tint", 0}}, true, nullptr, false, false,
+          [&code](const std::string&, Executable& x) {
+            x.plan = [code, plan = std::move(x.plan)](std::span<const NodeShape> s, const PlanContext& c) { return plan(s, c); };
+          });
+    const auto registry = more.freeze();
+    const auto set = Pipelines::begin(*registry, device, plain.get(), &e, 1);
+    ASSERT_TRUE(set) << e;
+    ASSERT_EQ(set->created(), 1u);
+  }
+  ASSERT_EQ(its.size(), 3u);
+  for (const auto& i : its) EXPECT_TRUE(i.expired()) << "its code is still held";
+  EXPECT_TRUE(device.made().empty());
+  idle = true;
+  device.let_all();
+  EXPECT_TRUE(completes(*plain));
+  EXPECT_EQ(device.created, plain->size()) << "one was made for nobody";
+}
+
+TEST(Beside, WhoWaitsForAllGetsThemHoweverLongOthersDraw) {
+  World w;
+  HoldingDevice device(w.td->device());
+  std::string e;
+  const auto set = Pipelines::begin(*w.snapshot(), device, nullptr, &e, 2, nullptr, [] { return false; });
+  ASSERT_TRUE(set) << e;
+  std::atomic<bool> told{false};
+  set->settled([&](const std::string&) { told = true; });  // who only listens has nothing made
+  device.let_all();
+  std::this_thread::sleep_for(std::chrono::milliseconds(150));
+  EXPECT_FALSE(told);
+  EXPECT_TRUE(device.made().empty());
+  EXPECT_EQ(set->await_all(), "");
+  EXPECT_TRUE(completes(*set));
+  while (!told) std::this_thread::yield();
+  EXPECT_EQ(device.created, set->size());
+}
+
+TEST(Beside, WhatALaterFrameWillUseIsMadeBesideWhatOneWaitsFor) {
+  World w;
+  HoldingDevice device(w.td->device());
+  std::string e;
+  const auto set = Pipelines::begin(*w.snapshot(), device, nullptr, &e, 1, nullptr, [] { return false; });
+  ASSERT_TRUE(set) << e;
+  const std::vector<gpu::Pipeline*> all = some_of(*w.snapshot(), *set, 3);
+  std::promise<std::string> there;
+  set->first(std::span(all).first(1), [&](const std::string& refused) { there.set_value(refused); });
+  EXPECT_EQ(device.await_held(1).size(), 1u);
+  set->later(all);  // one of them is under way
+  EXPECT_EQ(device.await_held(3), (std::multiset<std::string>{all[0]->label(), all[1]->label(), all[2]->label()}));
+  // A frame that comes to one waits for that very creation.
+  std::promise<std::string> came;
+  set->first(std::span(all).last(1), [&](const std::string& refused) { came.set_value(refused); });
+  device.let({all[2]->label()});
+  EXPECT_EQ(came.get_future().get(), "");
+  device.let({all[0]->label(), all[1]->label()});
+  EXPECT_EQ(there.get_future().get(), "");
+  while (device.made().size() < 3) std::this_thread::yield();
+  EXPECT_EQ(device.created, 3u);
+  device.let_all();
+}
+
 TEST(Beside, SetsThatShareABaseMakeEachPipelineOnce) {
   World w;
   const auto A = w.snapshot();

@@ -31,35 +31,6 @@ using namespace std::chrono_literals;
 // An engine has nothing left to do once its jobs ended, so one that has not settled by then never will.
 constexpr auto kSettles = 60s;
 
-// The folder under the first request's cache root for the pipelines of the daemons to come, made here. Every build's are in
-// it, since most of one build's are the last one's too; past the bound all go, and the next daemon compiles once more.
-// They are saved with a preset's, once a daemon as a rule: a file rewritten for each formula edited is worth less. Until a
-// preset's are all made, each request that ends saves what there is (~LoopRequest), for a daemon may end any time.
-std::string pipelines_folder([[maybe_unused]] const std::filesystem::path& cache_root) {
-#ifndef __APPLE__  // whose system keeps a program's by itself, and whose layer would save them only at a close
-  // A build's whole set is 161 MB on an L4, and the driver reads all at a daemon's start, which takes it a second. Too low
-  // a bound for one build has every other daemon write all of them again.
-  constexpr std::uintmax_t kBound = 512u << 20;
-  if (cache_root.empty()) return {};
-  namespace fs = std::filesystem;
-  const fs::path dir = cache_root / "pipelines";
-  std::error_code ec;
-  fs::create_directories(dir, ec);
-  if (ec) return {};
-  std::uintmax_t bytes = 0;
-  std::vector<fs::path> files;
-  for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-    std::error_code gone;  // another daemon's, moved to its place meanwhile
-    if (const auto size = it->file_size(gone); !gone) bytes += size, files.push_back(it->path());
-  }
-  if (bytes > kBound)
-    for (const fs::path& f : files) fs::remove(f, ec);
-  return dir.string();
-#else
-  return {};
-#endif
-}
-
 // The last video's encoders, with their rings of surfaces.
 void drop_encoders([[maybe_unused]] LoopGpu& g) {
 #ifdef PLD_LOOP_ENCODER
@@ -117,7 +88,7 @@ LoopGpu& loop_state() {
 }
 
 // The daemon's one device on this path. Never destroyed, as gpu()'s is not: the process's end releases it.
-LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
+LoopGpu& loop_gpu() {
   LoopGpu& g = loop_state();
   const std::lock_guard l(g.m);
   if (g.device) return g;
@@ -132,7 +103,9 @@ LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
   // A machine's cap on what the frames of a job may take, in MB, where others need the device's memory too.
   if (const std::string mb = setting("PALLADION_LOOP_FRAMES_MB"); !mb.empty())
     o.budgets.frame = std::max<std::uint64_t>(1, std::strtoull(mb.c_str(), nullptr, 10)) << 20;
-  o.pipelineCache = pipelines_folder(cache_root);
+  o.pipelineCache = kept_pipelines();
+  // A build's whole set is 161 MB on an L4, and two builds share most of theirs.
+  if (!o.pipelineCache.empty()) let_go_of_old(o.pipelineCache, std::uintmax_t(2) << 30);
   o.rays = true;  // where it has them
   // In bytes; also for the checks (cpp/media/tests/loop_check.py): a package whose meshes do not fit.
   o.budgets.resident = std::strtoull(setting("PALLADION_RESIDENT_LIMIT").c_str(), nullptr, 10);
@@ -147,19 +120,23 @@ LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
   if (device->errorCount())
     throw JobError("the device reported " + std::to_string(device->errorCount()) + " error(s) while it was created");
   g.device = std::move(device);
-  g.kept_in = o.pipelineCache;
+#ifdef __APPLE__
+  g.keeps = true;  // the system does
+#else
+  g.keeps = !o.pipelineCache.empty();
+#endif
   std::thread([&g = g] { rest(g); }).detach();
   return g;
 }
 
 }  // namespace
 
-bool loop_traces_rays([[maybe_unused]] const std::filesystem::path& cache_root) {
+bool loop_traces_rays() {
 #ifdef __APPLE__
   return false;
 #else
   try {
-    return loop_gpu(cache_root).device->facts().rays.enabled;
+    return loop_gpu().device->facts().rays.enabled;
   } catch (const JobError&) {  // no device: the present renderer draws, or says why not
     return false;
   }
@@ -236,11 +213,6 @@ void when_made(const LoopGpu& g, const graph::Pipelines& set, std::uint64_t befo
   });
 }
 
-void keep(const LoopGpu& g) {
-  if (!g.kept_in.empty() && !g.device->savePipelines())
-    std::fprintf(stderr, "palladiond: the pipelines could not be kept in %s\n", g.kept_in.c_str());
-}
-
 // A preset's pipelines, on their way since the first request for them, and begun again where one of them was refused.
 std::shared_ptr<const graph::Pipelines> pipelines_for(LoopGpu& g, Drawing& by, const graph::ResolvedPreset& preset) {
   const std::lock_guard l(g.m);
@@ -252,14 +224,13 @@ std::shared_ptr<const graph::Pipelines> pipelines_for(LoopGpu& g, Drawing& by, c
   for (const auto& [_, drawing] : g.drawings)
     for (const auto& [__, other] : drawing.pipelines) base = other.get();
   const std::uint64_t before = g.device->errorCount();
-  auto set = source::begin_pipelines(*by.plain, preset, *g.device, base);
+  auto set = source::begin_pipelines(*by.plain, preset, *g.device, base, 0, [&g] { return g.presence.idle(); });
   when_made(
       g, *set, before,
       [&g, size = set->size(), made = set->created(), overlay = std::string(preset.group("engine.overlay2d")),
        formulas = schema::EnumNameExprEvaluator(preset.table.settings->expr_evaluator)](double seconds) {
         std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made: %s, formulas by %s\n",
                      size, seconds, made, overlay.c_str(), formulas);
-        keep(g);
       });
   return by.pipelines[groups] = std::move(set);
 }
@@ -293,8 +264,15 @@ void Presence::leave(bool video) {
   {
     const std::lock_guard l(m_);
     --in_, --(video ? videos_ : pictures_);
+    left_ = std::chrono::steady_clock::now();
   }
   cv_.notify_all();
+}
+
+bool Presence::idle() const {
+  constexpr auto kBetween = 500ms;
+  const std::lock_guard l(m_);
+  return !in_ && !wanted_ && std::chrono::steady_clock::now() - left_ >= kBetween;
 }
 
 bool Presence::try_alone(bool inside) {
@@ -421,7 +399,7 @@ T& timed(Laps* laps, const char* part, T& made) {
 
 LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::RenderSettings* settings, For what, Laps* laps,
                          bool draws_3d)
-    : q(request), job(name), g(timed(laps, "device", loop_gpu(q.roots.cache))), in(g.presence, what), settings(settings),
+    : q(request), job(name), g(timed(laps, "device", loop_gpu())), in(g.presence, what), settings(settings),
       how(blur_of(*g.device, what, settings)), drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings), how.two_views))),
       laps_(laps), what_(what), draws_3d_(draws_3d), errors_(g.device->errorCount()) {
   preset = preset_on(*drawing.plain);
@@ -548,11 +526,13 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     std::fprintf(stderr, "palladiond: drawing with the package's shaders %s\n", names.c_str());  // the clients read it (lost_the_gpu)
   }
   if (brought.rows) {
-    const auto start = std::chrono::steady_clock::now();
     out.registry = source::add_rows(*out.registry, brought.rows);
     out.preset = preset_on(*out.registry);
-    out.pipelines = source::warm_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
-    std::fprintf(stderr, "palladiond: the tables' %zu pipelines were ready in %.3f s\n", out.pipelines->created(), seconds_since(start));
+    const std::uint64_t before = g.device->errorCount();
+    out.pipelines = source::begin_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
+    when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
+      std::fprintf(stderr, "palladiond: the tables' %zu pipelines were ready in %.3f s\n", made, seconds);
+    });
     lap("tables");
   }
   if (how.only_3d) out.flat = preset_on(*out.registry, true);
@@ -614,12 +594,6 @@ LoopRequest::~LoopRequest() {
   keeps |= in.video && g.encoders[0] != nullptr;  // which a video's request alone may touch
 #endif
   if (keeps) g.last_request = std::chrono::steady_clock::now();
-  // On a thread that neither the answer nor the process's end waits for.
-  const auto unfinished = [](const auto& d) { return std::ranges::any_of(d.second.pipelines, [](const auto& p) { return !p.second->complete(); }); };
-  if (!g.kept_in.empty() && std::ranges::any_of(g.drawings, unfinished)) try {
-      std::thread([&g = g] { keep(g); }).detach();
-    } catch (const std::system_error&) {  // the set's end saves them
-    }
 }
 
 std::uint32_t LoopRequest::widest_window() { return loop::defaultWindow(loop::defaultPoolThreads(loop::usableCpus()), 1); }

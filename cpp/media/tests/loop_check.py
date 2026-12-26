@@ -16,7 +16,8 @@ with a surface given as a formula, which the `master` presets draw with code of 
 - a 4K video is encoded in strips (NVENC): most of its pictures, each close to the lossless one, also after one of
   its chunks is made again by itself;
 - a job the loop does not have yet, and a renderer or a 2D function nobody knows: refused by name;
-- the next daemon finds the last one's pipelines in the cache directory, and a file of them cut short costs it a compile;
+- the next daemon finds the last one's pipelines, of another project too and though that one was killed; one whose file was
+  cut short it makes again;
 - a frame whose meshes the device has no room for ends its request by their name, and the daemon draws the next one;
 - its daemon ends when it is told to, or is idle, with an encoder open;
 - --cache-write says that nothing was stored;
@@ -642,16 +643,7 @@ def main() -> int:
         its, p3, log = daemon("barely")
         run("lint", packages["both"], env=its)
         run("daemon", "stop", env=its)
-        # A daemon that ends before a set is made leaves what its requests used.
-        its, p6, log = daemon("early", PALLADION_CACHE_DIR=str(scratch / "early"))
-        meanwhile &= first_picture("early", its).returncode == 0
-        for _ in range(500):
-            if sys.platform == "darwin" or any((scratch / "early/pipelines").glob("*.bin")):
-                break
-            time.sleep(0.02)
-        meanwhile &= sys.platform == "darwin" or any((scratch / "early/pipelines").glob("*.bin"))
-        run("daemon", "stop", env=its)
-        daemons, without = [p, p2, p3, p5, p6], "not asked"
+        daemons, without = [p, p2, p3, p5], "not asked"
         if sys.platform != "darwin":  # where the system names the device, and no variable can take it away
             its, p4, log = daemon("none", PALLADION_GPU_ADAPTER="no such device")
             without = run("lint", packages["both"], env=its).returncode == 0
@@ -663,6 +655,45 @@ def main() -> int:
         hold(fine and ahead == (1, 1) and meanwhile and without and not any(bad),
              f"a new daemon opens the device once, beside its first job: {ahead}, for a picture at once: {meanwhile}, with {made} pipelines for a preview and a master, without a "
              f"device: {without} ({bad})")
+
+        # What a daemon made is there for the next one, of whatever project, though it was killed at once. A Mac's system
+        # keeps a program's by itself, and the CPU's driver keeps none.
+        if sys.platform != "darwin":
+            took, files = [], lambda: {f: f.read_bytes() for f in (scratch / "user/palladion/pipelines").rglob("*.bin")}
+            sound = True
+            for turn in ("killed", "after"):
+                its, p, log = daemon(turn, PALLADION_CACHE_DIR=str(scratch / turn), XDG_CACHE_HOME=str(scratch / "user"))
+                t = time.perf_counter()
+                sound &= first_picture(turn, its).returncode == 0
+                took.append(time.perf_counter() - t)
+                if "llvmpipe" in log.read_text():
+                    left = {}
+                    run("daemon", "stop", env=its)
+                    break
+                if turn == "killed":
+                    p.kill()
+                    p.wait()
+                    left = files()
+                    cut = max(left, key=lambda f: len(left[f]), default=None)
+                    if cut:
+                        os.truncate(cut, len(left[cut]) // 2)
+                else:
+                    def whole() -> bool:
+                        now = files()
+                        # The driver's data for the one made anew may be a few bytes longer or shorter than before.
+                        return bool(left) and all(len(now[f]) > len(b) // 2 if f == cut else now[f] == b for f, b in left.items())
+
+                    # The one cut short may be of no use to this picture: then it is made anew while nobody asks.
+                    for _ in range(9000):
+                        if whole():
+                            break
+                        time.sleep(0.02)
+                    sound &= whole()
+                    run("daemon", "stop", env=its)
+                    sound &= not ends(p)
+            if left or not sound:
+                hold(sound, f"a killed daemon leaves its {len(left)} pipelines, {sum(map(len, left.values())) / 1e6:.1f} MB, to the next one, which writes the one "
+                            f"cut short whole again: a first picture in {took[0]:.2f} s, then {took[1]:.2f}")
 
         # The ways a daemon ends, each with an encoder open where the device has one. `daemon stop` kills one that does not.
         # Of a preset other than the one that a new daemon opens with, so that the log tells whose pipelines are ready.
@@ -677,41 +708,31 @@ def main() -> int:
                 time.sleep(0.02)
             raise SystemExit(f"{log}: the pipelines were never ready:\n{log.read_text()[-3000:]}")
 
-        kept = list((scratch / "cache/pipelines").glob("*"))  # the first daemon's, which drew with this preset too
-        was = kept[0].stat() if kept else None
         its, p, log = daemon("told")
         made = run(*master, "--size", a.size, env=its).returncode == 0
         found = ready(log)
         stopped = [run("daemon", "stop", env=its)]
         bad = [ends(p)]
-        # A Mac's system keeps a program's by itself, and the CPU's driver keeps none.
-        keeps = sys.platform != "darwin" and "llvmpipe" not in log.read_text()
-        now = kept[0].stat() if kept else None
-        same = bool(kept) and now.st_size == was.st_size  # it may write the same again: a driver doesn't always say what it found
-        size = f" ({was.st_size} bytes, then {now.st_size})" if kept and not same else ""
-        if kept:  # (what is written then is this preset's alone, and the first daemon's had more)
-            os.truncate(kept[0], was.st_size // 2)
-        its, p, log = daemon("idle", PALLADION_DAEMON_IDLE_EXIT="20")  # (making its pipelines is no work that keeps a daemon)
+        its, p, log = daemon("idle", PALLADION_DAEMON_IDLE_EXIT="3")
         made &= run(*master, "--size", a.size, env=its).returncode == 0
-        again = ready(log)
-        bad.append(ends(p, 60))
-        hold(len(kept) == (sys.platform != "darwin") and (same or not keeps) and
-             (not kept or kept[0].stat().st_size != was.st_size // 2) and "error" not in log.read_text(),
-             f"a second daemon's pipelines were ready in {found:.2f} s{', all found in the file of the first' * keeps}{size}, and in "
-             f"{again:.2f} s from a file cut short, written whole again")
+        bad.append(ends(p))
         during = True
         if encoder:  # the CPU takes longer over a chunk than `daemon stop` waits for one
+            # Long enough: an L4 that has its pipelines draws 440 such frames in 1.2 s.
+            longer = [b.beats("longer", [(1, 900), (2, 900)]) if x is packages["shapes"] else x for x in master]
             its, p, log = daemon("during")
-            client = subprocess.Popen([str(x) for x in (BIN / "palladion", *master, "--size", "3840x2160")], env=its,
+            client = subprocess.Popen([str(x) for x in (BIN / "palladion", *longer, "--size", "3840x2160")], env=its,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            while client.poll() is None and not re.search(MASTERS, log.read_text()):
+            # What no frame asks for is made while nobody draws, so the log doesn't tell when this one does.
+            while client.poll() is None and "palladiond: device: " not in log.read_text():
                 time.sleep(0.02)
+            time.sleep(1.5)
             during = client.poll() is None
             stopped.append(run("daemon", "stop", env=its))
             bad.append(ends(p))
             client.wait()  # it goes on with a daemon of its own
         hold(made and during and not any(bad) and not any("killed" in x.stdout + x.stderr for x in stopped),
-             f"the loop's daemon ends in order: told to after a master, idle after one{', told to during one' * encoder} "
+             f"the loop's daemon ends in order: told to after a master, whose set of pipelines was ready in {found:.2f} s, idle after one{', told to during one' * encoder} "
              f"({bad}, drawn: {made}, stopped while it drew: {during}, {[(x.stdout + x.stderr).strip()[-120:] for x in stopped]})")
         measured.update(encoder=encoder, failed=failed)
         (a.out / "loop-check.json").write_text(json.dumps(measured, indent=2) + "\n")

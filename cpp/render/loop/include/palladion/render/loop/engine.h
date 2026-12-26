@@ -268,6 +268,11 @@ class Engine {
   // for the next one soon, on a thread of its own: a full store would make that one's every frame wait for frees.
   void requestEnded();
 
+  // The pipelines that a position of `job` would use and that its set has not made: what it asks for once it has its turn,
+  // but for what depends on what other frames made or needed. It is described for that, on this thread, which may be any.
+  // It takes nothing from the frames that run, and the job may be one that is never added. Nothing where it can't be told.
+  std::vector<gpu::Pipeline*> unmade(const EngineJob& job, std::uint32_t pos) const;
+
   void add(EngineJob job);
   // More of an open stream of the job (StreamSpec::open; `stream` counts within it). The source answers for each
   // position from here on. A stream that has drawn all it has holds nothing but what its sink does, and ends once it is
@@ -394,8 +399,8 @@ class Engine {
   // quickly once it may have an attempt. It claims, pins and asks for nothing, and what it finds wrong is the attempt's to say.
   void layOut(const Ahead& a);
   void dropAhead(JobId job);  // what a stopped job still has to lay out
-  // What an instance of the description is made from, but for what an attempt adds. Under eM_.
-  graph::InstanceContext contextOf(const JobRt& job, const Described& d) const;
+  // What an instance of the description is made from, but for what an attempt adds.
+  graph::InstanceContext contextOf(const EngineJob& job, const Described& d) const;
   void execStream(StreamRt& s, const Effect& e);
 
   void doLoad(const Effect& e);

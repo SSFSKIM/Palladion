@@ -186,8 +186,11 @@ struct DeviceOptions {
     bool rays = false;
     bool transferQueue = false;  // staged copies above the route's threshold go to the transfer queue, where one exists
     BudgetLimits budgets;
-    // A directory, which is there, for the pipeline cache by content hash; empty: none. A file cut short, damaged or
-    // another driver's costs what no file costs.
+    // A directory, which is there, for the pipelines by what they are; empty: none. On Vulkan a file for each, in a folder
+    // for each device and driver: written as the pipeline is made, so nothing is lost with a process that ends any way,
+    // and what one process has made the next finds, those beside it too, of this build or another. When a file is read
+    // its time says so, to the hour, for who takes away the ones that nobody uses. A file cut short, damaged or another
+    // driver's costs what no file costs. On Metal one archive, written as the device closes.
     std::string pipelineCache;
     std::string adapter;        // pick a device by name (the CPU driver is asked for by name, never fallen to)
     // Which API: none given, Metal on macOS and Vulkan elsewhere (Vulkan on macOS is the KosmicKrisp pre-flight).
@@ -2397,11 +2400,6 @@ public:
     virtual std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) = 0;
     // Null, with an error counted, on a device without tile kernels too (DeviceFacts::tile).
     virtual std::shared_ptr<Pipeline> tilePipeline(const TilePipelineDesc&) = 0;
-    // Writes the pipeline cache's file now, for an owner that never closes its device: a close writes it by itself. From
-    // any thread, beside creations and frames. Writes nothing where every pipeline made since the last time was found in
-    // the cache. False where there is no such file: none asked for, a write that failed, and on Metal, whose archive is
-    // written only at the close.
-    virtual bool savePipelines() { return false; }
 
     // The reclaim step, on the calling thread (Budget, "Release"): what is retired is freed, what a batch or a lowered
     // limit sent to its free (Release, "Room") among it; on a device's refusal, and while a wait on the device stands,

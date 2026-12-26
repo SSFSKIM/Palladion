@@ -73,11 +73,7 @@ timeout = 15
 name = "loop-check"
 hosts = ["mac", "l4"]
 needs = ["build"]
-# The driver keeps what it compiles for it in a folder of its own, as for gpu-smoke (k0.toml).
-run = '''
-export __GL_SHADER_DISK_CACHE_PATH="$HOME/.cache/palladion/driver-tests" __GL_SHADER_DISK_CACHE_SIZE=8589934592
-mkdir -p "$__GL_SHADER_DISK_CACHE_PATH"
-python3 cpp/media/tests/loop_check.py --out "$PALLADION_ARTIFACTS"'''
+run = 'python3 cpp/media/tests/loop_check.py --out "$PALLADION_ARTIFACTS"'
 groups = ["premerge"]
 timeout = 40
 
