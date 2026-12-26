@@ -91,9 +91,9 @@ title = P.Text("a box, moved", font_size=40, key="title")
 title.shift(P.UP * 3)
 s.timeline = P.Parallel(solid, P.Sequential(P.Wait(0.5), P.FadeIn(title, run_time=0.5)))
 '''
-# The same without light from all round, which is darker where things stand in its way: on a device that traces rays the
-# frame loop alone draws that, and the present renderer takes over nothing (frame_keys.h, lamp_that_casts).
-SUNLIT = SOLID.replace("(slab, camera, sun, sky)", "(slab, camera, sun)") + BOTH
+# The same without what the frame loop alone draws, where the present renderer takes over nothing: a finish, which every lit
+# scene has, and light from all round, which is darker where things stand in its way (frame_keys.h, lamp_that_casts).
+SUNLIT = SOLID.replace("(slab, camera, sun, sky)", "(slab, camera, sun)") + "s.camera.finish = None\n" + BOTH
 # Still but for frame 270, and it reads the clock at every frame. The two waits meet at frame 180: a cut inside the first row.
 CLOCK = '''
 s.add(P.Mobject(core.Surface(positions=corners - (0, 0, 3), indices=faces, key="stepping"))

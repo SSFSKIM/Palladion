@@ -304,7 +304,7 @@ struct Witness {
                 admittedBesideDeviceWait = 0, foreignReturns = 0, reopenedOnWait = 0, deviceNonWinner = 0, deviceRevokedRange = 0, productEvictions = 0, deviceWhileLone = 0,
                 freshAfterRevoke = 0, freshAfterCancel = 0, stoppedPastReader = 0,
                 lateTrust = 0, admitAfterCharge = 0, productWaits = 0, pinnedDuringPressure = 0,
-                keptPlacements = 0, placementRetries = 0, evictionOnly = 0, delayedCallbacks = 0, ownSteps = 0, idlePoints = 0,
+                keptPlacements = 0, placementRetries = 0, evictionOnly = 0, delayedCallbacks = 0, lateRooms = 0, ownSteps = 0, idlePoints = 0,
                 bindWakes = 0, deviceLosts = 0,
                 // A commit's check that ran while the core's stop of its job was queued (the stop came too late).
                 stoppedButCommitted = 0,
@@ -602,6 +602,7 @@ class World {
   std::map<NeedKey, Need> needs;
   std::map<Req, Wait3> waits3;
   std::vector<Req> ready;
+  std::map<Req, AttemptId> besideRoom;  // a Reclaim's: the winner whose room had come by then, and nobody had said so
   bool pressure = false;  // the device refused memory and no reclaim step has run since
   bool devicePressed() const;
   bool nothingInFlight() const;

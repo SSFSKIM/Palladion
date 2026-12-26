@@ -101,41 +101,20 @@ struct StateScene {
   }
 };
 
-/// Refusal 7 for one node (step_bake.h): whether it reaches a bake made after this stage (a
-/// Morph without its bake), its subtree too for a box read. A node is taken with what it reaches
-/// (its ancestors and its values' reads: NodeReach), not its children; and with what says at which
-/// time the nodes of `reader`'s domain find all that (own_time.h). Adds each diagnostic to `why`;
-/// true when it reaches none.
-inline bool reaches_no_later_bake(const SceneEvaluator& evaluator, std::uint32_t reader, std::uint32_t node, bool subtree,
-                                  ir::Diagnostics& why) {
-  const SceneEvaluator::Impl& e = impl_of(evaluator);
-  if (e.unbaked.empty()) return true;
-  const auto none_later = [&](std::uint32_t n, bool box) {
-    const std::uint32_t one[1] = {n};
-    return box ? evaluator.bakes_available(one, why) : e.missing_bakes(one, why);
-  };
-  if (!none_later(node, subtree)) return false;
-  if (e.domains.empty()) return true;
-  std::set<std::pair<std::uint32_t, bool>> asked{{node, subtree}};
-  std::vector<std::pair<std::uint32_t, bool>> ask{{node, subtree}};
-  while (!ask.empty()) {
-    const auto [n, box] = ask.back();
-    ask.pop_back();
-    std::vector<std::uint32_t> all{n};
-    for (std::size_t k = 0; box && k < all.size(); ++k) all.insert(all.end(), e.content[all[k]].begin(), e.content[all[k]].end());
-    for (std::size_t k = all.size(); k-- > 0;)
-      if (const auto reached = e.reach->reached(all[k], why)) all.insert(all.end(), reached->begin(), reached->end());
-    for (const std::uint32_t m : all)
-      for (std::uint32_t d = e.domain_of[m]; !TimeDomains::holds(e, d, e.domain_of[reader]); d = e.domains[d].parent)
-        for (const auto* reads : {&e.domains[d].shown_reads, &e.domains[d].own_reads})
-          for (const std::uint32_t r : *reads) {
-            const auto& read = e.read_entries[r];
-            const std::pair next{read.node, read.channel == S::ReadChannel::AnchorBox || read.channel == S::ReadChannel::PointsBox};
-            if (!asked.insert(next).second) continue;
-            if (!none_later(next.first, next.second)) return false;
-            ask.push_back(next);
-          }
-  }
+/// Whether what step clip `at` just took at frame `k` drew a captured outline that is not made
+/// before this stage, since what it is made from takes a step clip's value or a trail's points itself. Its points are
+/// then NaN; adds the diagnostic.
+inline bool met_late_outline(const SceneEvaluator::Impl& e, const StepClipPlan& at, std::int64_t k, ir::Diagnostics& d) {
+  if (!e.late_outline) return false;
+  const S::Composition& comp = *e.pkg->composition();
+  const ClipGraph::Outline& o = *e.late_outline;
+  ir::Diagnostic& diag =
+      at_clip(d, ir::code("BAKE_INPUT_UNAVAILABLE"), comp, at,
+              "a StepClip takes at frame " + std::to_string(k) + " what " + node_name(comp, o.node) + " draws while it changes its shape (its captured outline " +
+                  std::to_string(o.alternate + 1) + ", frames " + std::to_string(o.start) + " to " +
+                  std::to_string(o.end) + "), and what that change goes from or to follows a step clip or a trail "
+                  "itself, so it is made after the step clips");
+  diag.time_start = e.grid.frame_start(k);
   return true;
 }
 

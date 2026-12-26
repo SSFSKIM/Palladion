@@ -1379,6 +1379,20 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoin
           fireMarks();
           if (markTrusts.empty()) ++witness_.lateTrust;
         }
+        // The room of the frame budget that the layer's own thread made, and its call is still to come: the ticket named here
+        // is registered again before the answer is posted, and is called there and then.
+        const auto called = std::ranges::find(ready, e.probe);
+        if (e.probe && called != ready.end()) {
+          Event room;
+          room.kind = Event::Kind::Room;
+          room.req = e.probe;
+          waits3.erase(e.probe);
+          ready.erase(called);
+          ++witness_.lateRooms;
+          post(room);
+        }
+        for (const Req q : ready)
+          if (const auto w = waits3.find(q); !r.flag && w != waits3.end() && w->second.att == core.winnerAttempt()) besideRoom[e.req] = w->second.att;
         post(r);
         if (!wake && (evicted || delayed)) memoryReturned();
         break;
@@ -3041,7 +3055,14 @@ void World::apply(Core& core, const Action& a) {
       // As sure to come: the frame of a dead attempt, though an effect on it has still to return its lease first.
       const bool frameComes = std::ranges::any_of(frames, [&](const auto& f) { return !f.second.released && core.attemptDead(f.second.att); });
       const std::uint64_t revokedBefore = counters(core).revocations, fallbacksBefore = counters(core).poolFallbacks;
+      AttemptId served = 0;  // its room was there before this answer that nothing was freed
+      if (const auto b = besideRoom.find(e.req); e.kind == Event::Kind::Reclaimed && b != besideRoom.end()) {
+        if (!core.attemptDead(b->second)) served = b->second;
+        besideRoom.erase(b);
+      }
       core.step(e, out);
+      if (served && core.attemptDead(served))
+        violation = "room: the winner begins again for want of room that had come";
       if (freeComes && counters(core).revocations != revokedBefore)
         violation = "return: a position was revoked for memory that a free on its way back may give";
       if (frameComes && counters(core).poolFallbacks != fallbacksBefore)
@@ -4853,6 +4874,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
       for (const Part& c : x.parts) w.push_back(part(c, 0x1d26000000000000ull));
     }
     for (Req r : ready) w.push_back(0x1d27000000000000ull), R(r);
+    for (const auto& [r, att] : besideRoom) w.push_back(0x1d28000000000000ull ^ att), R(r);
     for (const NeedKey& k : overtaken)
       w.insert(w.end(), {std::uint64_t(std::get<0>(k)) ^ 0x1d28000000000000ull, hk(std::get<1>(k)), std::get<2>(k)});
   }

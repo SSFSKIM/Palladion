@@ -56,7 +56,9 @@ std::uint64_t threadCpuNs() { return cpuNs(CLOCK_THREAD_CPUTIME_ID); }
 // The engine's test seams: refusal evidence, ticket lifetimes and the gap after a commit check.
 struct EngineTestPeer {
   static bool reclaimFreed(const gpu::Reclaimed& r) { return Engine::reclaimFreed(r); }
-  static void slowThreads(Engine& e, std::chrono::microseconds post, std::chrono::microseconds letGo) { e.slowThreads(post, letGo); }
+  static void slowThreads(Engine& e, std::chrono::microseconds post, std::chrono::microseconds letGo, std::chrono::microseconds room = {}) {
+    e.slowThreads(post, letGo, room);
+  }
   static void handoff(Engine& e, const gpu::RoomTicket& ticket) {
     e.registerPlacement({}, ticket);
     Event a;
@@ -4479,7 +4481,8 @@ Charge needWith(std::uint32_t views, std::uint64_t bytes, std::optional<bool> qu
 }
 
 // An earlier job's heavy frame leaves sizes with which a light one fits at one view a pass and not at eight. It is drawn
-// at its own sizes with eight, and so are the frames after it.
+// at its own sizes with eight, and so are the frames after it. Also where the device's own thread frees the heavy frame's
+// memory and is slow to say so: the loop's reclaim then finds nothing more to free, which is no sign that nothing came back.
 TEST(TraceLoop, ASizeOfAnEarlierJobCostsNoViews) {
   constexpr std::uint64_t kBytes = 4 * kMiB;
   const auto heavy = [](FoldRig& w) {
@@ -4501,13 +4504,17 @@ TEST(TraceLoop, ASizeOfAnEarlierJobCostsNoViews) {
   const std::uint64_t most = heavy(roomy);
   ASSERT_GT(most, light + kMiB);
   ASSERT_LT(most, light + 7 * kBytes);
-  FoldRig w({{8, kBytes}}, frameBudget((light + most) / 2));
-  heavy(w);
-  EXPECT_EQ(w.run(3, 1, Class::Master, 0, {}, 2), Failure::None);
-  std::map<std::uint32_t, std::string> drawn;
-  for (const FoldRig::Made& x : w.made) drawn[x.pos] = x.member;
-  for (const auto& [pos, member] : drawn) EXPECT_EQ(member, ".views8") << "position " << pos;
-  EXPECT_EQ(drawn.size(), 3u);
+  for (const auto late : {0us, 5000us}) {
+    SCOPED_TRACE(late.count());
+    FoldRig w({{8, kBytes}}, frameBudget((light + most) / 2));
+    heavy(w);
+    EngineTestPeer::slowThreads(*w.r.engine, 0us, 0us, late);
+    EXPECT_EQ(w.run(3, 1, Class::Master, 0, {}, 2), Failure::None);
+    std::map<std::uint32_t, std::string> drawn;
+    for (const FoldRig::Made& x : w.made) drawn[x.pos] = x.member;
+    for (const auto& [pos, member] : drawn) EXPECT_EQ(member, ".views8") << "position " << pos;
+    EXPECT_EQ(drawn.size(), 3u);
+  }
 }
 
 // Two frames at once, a frame's time not known yet: each member runs with just the room for two of it, and the next one

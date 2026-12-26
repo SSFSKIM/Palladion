@@ -737,7 +737,7 @@ struct Effect {
   Lane lane = Lane::Scheduler;
   JobId job = 0;
   AttemptId att = 0;
-  Req probe;  // Reclaim under Device pressure: the kept ticket to recheck before judgement
+  Req probe;  // Reclaim: the winner's kept ticket, to be checked again before a judgement (flag: under Device pressure)
   std::vector<Req> detach;  // obsolete Device product subscriptions (the marks may never move)
   Req req;
   std::uint32_t stream = 0, pos = 0, unit = 0, round = 0;

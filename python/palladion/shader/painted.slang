@@ -1,6 +1,7 @@
 // P.PaintedMaterial (effects.py): how light a place is, from the lamps, from what is all round and from a little grain, laid out in
 // up to eight colours, or in four that follow from one.
 import palladion.shader;
+// advice: off
 
 static const uint kMost = 8u;
 

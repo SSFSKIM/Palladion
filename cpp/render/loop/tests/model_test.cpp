@@ -2183,6 +2183,28 @@ TEST(NamedCase, PoolWaitIdleOtherSize) {
     if (thread) EXPECT_EQ(r.witness.poolFallbacks, 0u);
   }
 }
+// pool-room-said-late: the winner holds its product's frame and waits for its own, whose room an idle chunk of another size
+// takes. The layer's own thread frees that chunk and is slow to call. A reclaim of the core's in between frees nothing, and is
+// no proof that nothing comes: the ticket is registered again before its answer.
+WorldConfig roomSaidLate() {
+  WorldConfig w = world("pool-room-said-late", 5);
+  w.pooled = true;
+  w.core.reclaimThread = true;
+  w.initialIdle = {{0, 2}};
+  JobPlan j = job(1, 1, 3);
+  j.positions[0].reads = {kK};
+  w.products[kK] = UnitPlan{};
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(NamedCase, PoolRoomSaidLate) {
+  const Result r = run(roomSaidLate());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.lateRooms, 0u);
+}
+TEST(Mutant, SkipRoomRecheck) { expectRed(roomSaidLate(), Mutation::SkipTicketRecheck, "room:"); }
 TEST(Mutant, NoReclaim) { expectRed(poolWaitIdleOtherSize(false), Mutation::NoReclaim, "return: stranded frame ticket"); }
 
 // ---- M2: what the edit gate holds (the first stopping point's review) ---------------------------------------------

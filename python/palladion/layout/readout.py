@@ -25,7 +25,7 @@ from palladion.mobject.baseline import MIDDLE
 from palladion.mobject.copying import LATER, SHADOW, in_copy
 from palladion.mobject.frame import Placed, frame_of
 from palladion.mobject.handle import Mobject, is_taken, is_view
-from palladion.mobject.membership import held, owner_of
+from palladion.mobject.membership import held, looking, owner_of
 from palladion.mobject.owner import Owner
 from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import fold, is_expr
@@ -353,7 +353,8 @@ class _Line:
             x, self.base = self._drawn(0.)
             self.room = room + [x, self.base, x, self.base]
         else:
-            self.room = np.array([*mob.get_corner(DL)[:2], *mob.get_corner(UR)[:2]], dtype=float)
+            with looking():
+                self.room = np.array([*mob.get_corner(DL)[:2], *mob.get_corner(UR)[:2]], dtype=float)
             if isinstance(mob, Typeset):
                 self.base = self._drawn(mob._digits_bottom() if isinstance(mob, DecimalNumber) else 0.)[1]
 

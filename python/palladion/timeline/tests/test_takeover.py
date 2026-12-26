@@ -425,6 +425,15 @@ def test_paint_beside_a_change_into_another_object_is_refused_by_name(needs_solv
     assert e.value.code == "PROPERTY_CONFLICT" and ".at(first.end)" in str(e.value)
 
 
+def test_a_fade_beside_the_fade_of_a_part_that_matches_nothing_is_refused_by_name(needs_solver):
+    s, a = P.Scene(fps=FPS), _square()
+    s.add(a)
+    s.play(P.TransformMatchingShapes(a, P.Circle(), run_time=1), P.FadeOut(a, run_time=1).delay(.5))
+    with pytest.raises(DiagnosticError, match="changes the opacity of Square 'a' while TransformMatchingShapes") as e:
+        s.to_wire()
+    assert e.value.code == "PROPERTY_CONFLICT" and ".at(first.end)" in str(e.value)
+
+
 def test_a_part_that_comes_in_while_the_whole_leaves_is_refused_by_name(needs_solver):
     from palladion.layout import Flex
 

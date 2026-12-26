@@ -93,12 +93,12 @@ int curve_exponent(const detail::EvalImpl& e, const eval::NodePrep& p, const det
 
 namespace detail {
 /// Everything a memoized geometry step reads (its sources' input list, D7): the node (its
-/// constants: the curve's, ExprPath's or LinearPath's program (a switch's drawn alternate's: its Choice says which), the curve's parameter range and declared cuts,
-/// the morph's bake, the path operations and their source, a glyph's items); every value its
-/// live reads took, in the step's order, and the instant if its expressions read time themselves,
+/// constants: the curve's, ExprPath's or LinearPath's program, the curve's parameter range and declared cuts, the path
+/// operations and their source, a glyph's items; of a node with alternates the drawn one's, which its Choice names);
+/// every value its live reads took, in the step's order, and the instant if its expressions read time themselves,
 /// or, of a curve, the values its expressions make of the two (SourcePrep::curve_split) and the box of values it is
 /// cut for, where it is cut for more than the instant's own (SourcePrep::TimedCuts);
-/// a glyph's or a switch's Choice; a morph's progress; a trim's and dash's TrimStart, TrimEnd and DashOffset;
+/// a glyph's or a switch's Choice; a trim's and dash's TrimStart, TrimEnd and DashOffset;
 /// a curve's tolerance exponent. A warp, a box read in a frame and every other source are run as
 /// they are (D3; open.cpp sets which nodes come here).
 /// `sc`: the scene as the node takes it (Impl::seen_by), its reads taken.
@@ -122,15 +122,14 @@ ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::E
       for (const eval::Interval& v : cuts->around) h.u64(bits(v.lo)).u64(bits(v.hi));
   } else {
     const std::span<const std::uint32_t> reads = o.e->reads_taken(step, sc);
-    const bool time = p.switches ? source.own_time : o.varies->geometry_time(i);
+    const bool time = !p.alternates.empty() ? source.own_time : o.varies->geometry_time(i);
     h.u64(reads.size());
     for (std::uint32_t r : reads) h.u64(bits(sc.reads[r]));
     h.u8(time ? 1 : 0);
     if (time) h.u64(std::uint64_t(sc.time));
   }
   if (p.chooses) h.u64(bits(n[P::Choice][0]));
-  if (p.morph) h.u64(bits(n[P::MorphProgress][0]));
-  if (p.ops.any) h.u64(bits(n[P::TrimStart][0])).u64(bits(n[P::TrimEnd][0])).u64(bits(n[P::DashOffset][0]));
+  if (source.ops.any) h.u64(bits(n[P::TrimStart][0])).u64(bits(n[P::TrimEnd][0])).u64(bits(n[P::DashOffset][0]));
   if (source.curve) h.u32(std::uint32_t(exponent));
   return h.done();
 }
@@ -566,6 +565,7 @@ struct Worker::State {
     }
     if (step.kind == eval::EvalStep::Kind::Content) {  // the picture of the node shows something else now
       clock.content_at[std::size_t(o.picture_slot[i])] = clock.advance;
+      if (const std::int32_t d = o.draw_slot[i]; d >= 0 && o.e->nodes[i].flat_copies()) clock.changed_at[std::size_t(d)] = clock.advance;  // its draws are its copies'
       return;
     }
     // Nor does a fade of what a node draws as one: the step's groups hold it, made again at every walk.
@@ -1175,6 +1175,11 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
         ok = ok && std::isfinite(a.amount) && std::ranges::all_of(a.color, [](float v) { return std::isfinite(v); }) && (!a.shader || a.shader->finite);
         for (const Pose& place : a.pose) ok = ok && finite(seen_from(place, d->scene3->origin));
       }
+      for (const Lines& l : d->scene3->lines) {
+        ok = ok && std::isfinite(l.width) && std::ranges::all_of(l.color, [](float v) { return std::isfinite(v); });
+        for (const Pose& place : l.pose) ok = ok && finite(seen_from(place, d->scene3->origin));
+        for (std::size_t k = 0; l.copied && k < l.copied->below.size(); ++k) ok = ok && finite(l.copied->below[k]);
+      }
       for (const Lamp& l : d->scene3->lamps)
         for (const LampValue& v : l.value.values)
           ok = ok && ir::finite_light(v) && (l.kind != schema::LightKind::Rectangle || ir::square_panel(v.place));
@@ -1184,6 +1189,9 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       if (d->scene3->picture)
         for (const PictureValue& v : d->scene3->picture->value.values) ok = ok && ir::finite_light(v);
       for (const Scene3::Placed& p : d->scene3->runs)
+        for (std::size_t k = 0; p.run->formula && k < p.run->draws.size(); ++k)
+          for (const FrameTexture& t : p.run->draws[k].kernel.textures) ok = ok && (!t.maker() || t.maker()->finite);
+      for (const Scene3::Placed& p : d->scene3->runs)
         for (std::size_t k = 0; p.run->shaded && k < p.run->draws.size(); ++k) {
           const Draw3& x = p.run->draws[k];
           if (!x.shader) continue;
@@ -1191,7 +1199,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
         }
       ok = ok && w.effects_finite() && w.overlay_finite() && w.cards_finite();  // every 2D record's, checked where it was written
       if (!ok && !o.e->has_snapshots()) {  // no snapshot holds them, to name the field
-        own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a transform, a light, a gradient, a picture as paint (its place, its blur or what it shows) or a glow's or a mist's colour or strength is not finite, or a shader's value or reach is no number");
+        own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a transform, a light, a gradient, a picture as paint (its place, its blur or what it shows), a glow's or a mist's colour or strength or lines' colour or width is not finite, or a shader's value or reach is no number");
       } else if (!ok) {
         const std::vector<std::uint8_t> bytes = to_snapshot(*d);
         const ir::Diagnostics invalid = ir::validate_snapshot(bytes, shutter.steps, ir::producer_snapshot_checks());
@@ -1217,8 +1225,10 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     // A package with pictures or shaders has no snapshots: the description's oracle alone.
     const bool alone = !o.e->has_snapshots();
     ir::Diagnostics want_d;
-    const auto want = alone ? std::nullopt : ev.snapshot(frame, shutter, want_d);
-    if (!alone && (!want != !out || messages(want_d) != messages(own)))
+    auto want = alone ? std::nullopt : ev.snapshot(frame, shutter, want_d);
+    if (s.all_light && want) want = detail::with_all_light(*want);
+    // With all the light the snapshot alone may refuse a frame, for a fill that isn't asked for.
+    if (!alone && !(s.all_light && !want) && (!want != !out || messages(want_d) != messages(own)))
       defect(frame, shutter.steps,
              std::string("refused ") + (out ? "by the snapshot only" : (want ? "by N1 only" : "by both, differently")) +
                  "\nN1:\n" + messages(own) + "snapshot:\n" + messages(want_d));

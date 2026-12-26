@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 
 from palladion import ORIGIN, PI, InWorld, Polygon, Scene, ValueTracker, VGroup
+from palladion.animation.tests.golden import Evaluated
 from palladion.core.nodes import Group
 from palladion.mobject import RecordedBoxes, using_measure_provider
 from palladion.mobject.frame import linear_of
@@ -34,8 +35,8 @@ def corner(name: str, color: str = "#ffffff") -> Polygon:
     return Polygon(*CORNERS, color=color, fill_opacity=1, key=name)
 
 
-def drawn(pld_ir, scene, frame: int = 0) -> dict:
-    """By its shape's name, the 2 x 3 map the engine draws its points through at `frame`."""
+def drawn(pld_ir, scene) -> dict:
+    """By its shape's name, the 2 x 3 map the engine draws its points through in the first frame."""
     def number(x):
         import struct
         return struct.unpack(">f", bytes.fromhex(x[4:]))[0] if isinstance(x, str) else x
@@ -46,7 +47,7 @@ def drawn(pld_ir, scene, frame: int = 0) -> dict:
         built = subprocess.run([pld_ir.exe, "build", wire, "-o", package], capture_output=True, text=True)
         assert built.returncode == 0, built.stdout + built.stderr
         nodes, shot = (json.loads(subprocess.run([pld_ir.exe, *args], capture_output=True, text=True, check=True).stdout)
-                       for args in (("dump", package), ("snapshot", package, "--frame", str(frame))))
+                       for args in (("dump", package), ("snapshot", package, "--frame", "0")))
     out = {}
     for one in shot["overlay"]["steps"][0].get("draws", ()):
         a, b, c, e, x, y = map(number, one["transform"]["m"])
@@ -118,7 +119,7 @@ def test_any_plain_edits_of_a_nested_figure_are_drawn_as_their_product(pld_ir, s
             assert np.abs(corners(maps[name], np.asarray(h._local_points(False))[[0, 4, 8]]) - at[name][:, :2]).max() < 1e-5
 
 
-@pytest.mark.parametrize("seed", range(24))
+@pytest.mark.parametrize("seed", [*range(24), 37, 64, 141, 161])  # (the last four: an edit by numbers after one by a value)
 def test_any_edits_by_values_are_drawn_as_their_product(pld_ir, seed: int) -> None:
     """Turns, stretches and leans that follow values, among edits by numbers, where the values start and on their way."""
     rng = np.random.default_rng(100 + seed)
@@ -150,16 +151,15 @@ def test_any_edits_by_values_are_drawn_as_their_product(pld_ir, seed: int) -> No
         edits.append((h, lambda p, M=_edit(rng, h): M))
     scene.add(layer, b)
     scene.play(*(v.animate.set_value(e) for v, e in zip(by, ends, strict=True)), run_time=1, rate_func=lambda p: p)
+    film = Evaluated(pld_ir.exe, scene, pld_ir.tmp)
     for frame in (0, 3, 7):
-        now = drawn(pld_ir, scene, frame)
         for name, above in (("a", (a, layer)), ("b", (b,))):
             at = CORNERS
             for h, scene_map in edits:
                 if any(h is x for x in above):
                     M, t = scene_map(frame / 10)
                     at = at @ M.T + t
-            own = np.asarray(above[0]._local_points(False), dtype=float)[[0, 4, 8]]
-            assert np.abs(corners(now[name], own) - at[:, :2]).max() < 2e-5
+            assert np.abs(film.points(name, frame)[[0, 4, 8], :2] - at[:, :2]).max() < 2e-5
 
 
 @pytest.fixture

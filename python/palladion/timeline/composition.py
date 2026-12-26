@@ -375,33 +375,6 @@ class AnimationGroup(Animation):
         why = (f"{type(a).__name__}, a member of {group}, writes {c.prop} from state it reads live, and the group "
                "holds what it wrote outside its window (before it begins, what it wrote at the group's start; after, "
                "what it wrote last), which one clip of the group cannot read back.")
-        read = _live_nodes(c)
-        if hasattr(type(a), "_families") and c.prop == "opacity" and read:
-            # A morph reads its ends' opacity live where another animation changes one while the group
-            # plays (a fade beside it); beside the group it would meet the morph's own refusal of an
-            # end's opacity changing while it plays, so that animation is what moves, after the group.
-            x = " and ".join(_node_name(n) for n in read)
-            members = ", ".join(_written(m) for m in self.animations)
-            ws = [w for n in read for w in _writers_beside(self, a, n)]
-            w = ws[0] if ws else None
-            if w is not None and type(w).__name__ == "FadeOut":
-                form = (f"`Sequential({group}({members}), FadeOut(x))` in place of `Parallel(FadeOut(x), "
-                        f"{group}({members}))`, x being {x} and each animation as written")
-                who = "the FadeOut beside the group"
-            elif w is not None:
-                form = (f"`Sequential({group}({members}), {_written(w)})` in place of the two side by side, each as "
-                        "written")
-                shown = "`.animate`" if type(w).__name__ == "AnimationBuilder" else type(w).__name__
-                who = f"the {shown} beside the group"
-            else:
-                form = (f"`Sequential({group}({members}), w)` in place of the two side by side, w being that "
-                        "animation and each as written")
-                who = "an animation beside the group"
-            raise LiveMemberRefused(
-                "MANIM_FORM_UNSUPPORTED",
-                f"{why} It reads the opacity of {x}, which {who} changes while the morph plays. Play that "
-                f"animation after the group instead: {form}. That plays it as a play of its own after the group, "
-                "where it overlapped the group, so the scene is longer by its run time", file, line)
         raise LiveMemberRefused(
             "MANIM_FORM_UNSUPPORTED",
             f"{why} Put the member beside the group in a Parallel: `Parallel({group}({others}), {member})` in place "
@@ -621,57 +594,6 @@ def _live(c: Change) -> bool:
     n = getattr(type(c.node), c.prop).components
     out = c.value(X.param(0), tuple(X.param(i + 1) for i in range(n)))
     return _reads_live([x for x in out if isinstance(x, X.Expr)])
-
-
-def _live_nodes(c: Change) -> list:
-    """The nodes whose properties a change's value reads live (not captured at the clip's
-    start), in the order first met."""
-    from palladion.ir.schema_fb import ExprOp
-
-    n = getattr(type(c.node), c.prop).components
-    stack = [x for x in c.value(X.param(0), tuple(X.param(i + 1) for i in range(n))) if isinstance(x, X.Expr)]
-    seen, out = set(), []
-    while stack:
-        e = stack.pop()
-        if id(e) in seen:
-            continue
-        seen.add(id(e))
-        if e.op == ExprOp.Read and not e.owner.captured and all(m is not e.owner.node for m in out):
-            out.append(e.owner.node)
-        stack.extend(e.args)
-    return out
-
-
-def _writers_beside(group, member, node) -> list:
-    """The animations outside `group` that the timeline plays while it plays (none proved
-    before or after it) and whose changes write `node`'s opacity: what a morph `member`
-    reads live. Asked of the compile the member was planned in; leaves only, a morph left
-    out (its changes are its hand-over's)."""
-    compiler = getattr(member, "_compiler", None)
-    if compiler is None:
-        return []
-
-    def inside(x, g) -> bool:
-        while x is not None:
-            if x is g:
-                return True
-            place = compiler.places.get(id(x))
-            x = place.parent if place is not None else None
-        return False
-
-    out = []
-    for w in compiler.items:
-        if getattr(w, "items", None) or isinstance(w, AnimationGroup) or hasattr(type(w), "_families"):
-            continue
-        if inside(w, group) or inside(group, w) or compiler.before(w, group) or compiler.before(group, w):
-            continue
-        try:
-            changes = w.changes()
-        except Exception:  # noqa: BLE001 (one whose changes need its own compile step: not named)
-            continue
-        if any(c.node is node and c.prop == "opacity" for c in changes):
-            out.append(w)
-    return out
 
 
 def _node_name(n) -> str:
