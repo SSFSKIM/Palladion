@@ -1,6 +1,6 @@
 //! targets spirv
-// The least and the greatest share of each lamp that a surface has within the shutter, and for how much of it the share goes from the one
-// to the other (goes_by.slang has the words), beside its mean, which is what the shares hold
+// How far each lamp's share goes to either side of its mean within the shutter, and for how much of it the share goes from its least to
+// its greatest (goes_by.slang has the words); the mean itself is what the shares hold
 // (shadows.h, engine.lamp_changes). Who shows colours of his own for so much light needs it: the picture is the mean of those
 // colours and not the colour of the mean, and under a shadow that goes by fast the mean is a light that was never there.
 //
@@ -89,12 +89,13 @@ void csChanging(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
     if (at == 0u && groupRest != 0u) InterlockedMax(gChanges.list[kOwnRest], groupRest);
 }
 
-// Points over a lamp that are even where they are few: a spiral over a disc, a lattice over a square.
-float2 pointOn(uint kind, uint k) {
+// Points over a lamp that are even where they are few: a spiral over a disc, a lattice over a square. `own`: a pixel's, 0 to 1, by which they
+// are turned or shifted: what sixteen can't tell of a slow change, a pixel's neighbours do (painted_points.slang, variedAt).
+float2 pointOn(uint kind, uint k, float own) {
     const float part = (float(k) + .5) / float(kAsked);
-    if (kind != kCastSun && kind != kCastBall) return float2(part, frac(float(k) * .618033989 + .5)) * 2.0 - 1.0;
+    if (kind != kCastSun && kind != kCastBall) return float2(frac(part + own * .754877666), frac(float(k) * .618033989 + own)) * 2.0 - 1.0;
     float2 turn;
-    sincos(float(k) * 2.39996323, turn.y, turn.x);
+    sincos(float(k) * 2.39996323 + own * 6.28318531, turn.y, turn.x);
     return turn * sqrt(part);
 }
 
@@ -108,6 +109,7 @@ void csChanges(uint3 id : SV_DispatchThreadID) {
     const int2 p = int2(px);
     const Surface s = surfaceOf(p, k, k != 0u ? gChanges.more.Load(int3(p, 0)) : 0u);
     const Spot spot = spotOf(f, px, s);
+    const float own = frac(dot(float2(px), float2(.754877666, .569840291)));
     uint2 word = 0u;
     for (uint j = 0u; j < f->lamps; ++j) {
         if ((what >> (2u + j) & 1u) == 0u) continue;
@@ -116,7 +118,7 @@ void csChanges(uint3 id : SV_DispatchThreadID) {
             Asked o = {};
             for (uint n = 0u; n < kAsked; ++n) {
                 CastPoint a = {};
-                a.lamp = pointOn(f->lamp[j].kind, n), a.moment = (float(m) + .5) / float(kMoments);
+                a.lamp = pointOn(f->lamp[j].kind, n, own), a.moment = (float(m) + .5) / float(kMoments);
                 ask<Asks::Both, false>(gChanges.scene, gChanges.glass, f, j, spot, a, o);
             }
             if (o.sent <= 0.0) continue;
@@ -126,7 +128,9 @@ void csChanges(uint3 id : SV_DispatchThreadID) {
         if (high - low <= .02) continue;
         // Of a share that goes evenly from the least to the greatest the mean of (share - least) (greatest - share) is a sixth of the
         // square of the whole way; while it stands at either it is nothing.
-        const GoesBy by = { low, high, saturate(6.0 * ((low + high) * sum - squares - moments * low * high) / (moments * (high - low) * (high - low))) };
+        const float mean = sum / moments;
+        const bool whole = high - low >= .5;
+        const GoesBy by = { mean - low, high - mean, saturate(6.0 * ((low + high) * sum - squares - moments * low * high) / (moments * (high - low) * (high - low))), whole && low <= .02, whole && high >= .98 };
         word |= packed(by, j);
     }
     if (k == 0u) gChanges.first.Store(p, word);

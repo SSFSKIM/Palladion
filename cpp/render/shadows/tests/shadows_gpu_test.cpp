@@ -895,7 +895,6 @@ TEST(LampChanges, AreTheLeastAndTheGreatestShare) {
       for (U x = 2; x < 640; x += 5) {
         const std::size_t k = std::size_t(y) * 640 + x;
         const auto at = place(*w.ask, x, y);
-        const double least = (w.changed[2 * k] & 127) / 127., most_of_it = (w.changed[2 * k] >> 7 & 127) / 127., turning = (w.changed[2 * k] >> 14 & 127) / 127.;
         if (std::abs(w.seen[k].arrives[3] - 20) > .001f) continue;  // a plate
         double low = 1, high = 0, sum = 0, squares = 0;
         for (U m = 0; m < 8; ++m) {
@@ -912,6 +911,9 @@ TEST(LampChanges, AreTheLeastAndTheGreatestShare) {
         unseen += missed;
         if (missed) continue;
         ++changing;
+        const U word = w.changed[2 * k];
+        const double least = word >> 19 & 1 ? 0 : sum - (word & 127) / 127., most_of_it = word >> 20 & 1 ? 1 : sum + (word >> 7 & 127) / 127.;
+        const double turning = (word >> 14 & 31) / 31.;
         const double off = std::max(std::abs(low - least), std::abs(high - most_of_it));
         mean += off, most = std::max(most, off), wrong += off > .15;
         over += std::abs(std::clamp(6 * ((low + high) * sum - squares - low * high) / ((high - low) * (high - low)), 0., 1.) - turning);
