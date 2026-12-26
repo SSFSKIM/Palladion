@@ -32,12 +32,13 @@ static_assert(offsetof(SourcePush, picture) == spread_push::gSource::offset::pic
 struct alignas(8) GridPush {
   std::uint64_t spread, records;
   U from, to;
-  std::uint64_t veil, input, middle, wide, output;
+  std::uint64_t veil, input, middle, wide, output, near;
 };
 static_assert(sizeof(GridPush) == spread_push::g::size);
 static_assert(offsetof(GridPush, veil) == spread_push::g::offset::veil);
 static_assert(offsetof(GridPush, input) == spread_push::g::offset::input);
-static_assert(offsetof(GridPush, output) == spread_push::g::offset::output);
+static_assert(offsetof(GridPush, near) == spread_push::g::offset::near);
+static_assert(sizeof(GridPush) == shaders::push::finish_veil::g::size);
 struct GrainPush {
   std::uint64_t tile;
   U seed;
@@ -53,12 +54,12 @@ struct StorePush {
 static_assert(sizeof(StorePush) == shaders::push::finish_store::g::size);
 
 // finish_picture.slang's flags.
-enum Flag : U { kLight = 1, kFilm = 2, kSpread = 4, kGrade = 8, kWide = 16, kCorners = 32 };
+enum Flag : U { kLight = 1, kFilm = 2, kSpread = 4, kGrade = 8, kWide = 16, kCorners = 32, kShoulder = 64 };
 constexpr U kBoth = kLight | kFilm;
 
 enum Port : U { kPicturePort, kSourcePort, kFixedPort };
 enum Param : U { kStages, kSpreads, kGrains, kValues, kSeed, kOutput, kVeils, kLook, kLens };  // the last: the veil's amount, the camera's half height, and the corners'
-enum Value_ : U { kBloom, kLevel, kHalation, kContrast, kPivot, kSaturation, kShadows, kLights = kShadows + 3, kGrain = kLights + 3, kDither, kExposure, kPeak, kValueCount };  // the last: of the output, for the contrast, which the light half has too
+enum Value_ : U { kBloom, kLevel, kHalation, kContrast, kPivot, kSaturation, kShadows, kLights = kShadows + 3, kGrain = kLights + 3, kDither, kExposure, kPeak, kValueCount };  // the last: of the output, for the light half, which has no other word of it
 
 constexpr U groups(std::uint64_t n, U size) { return U((n + size - 1) / size); }
 void require(bool ok, const std::string& why) {
@@ -191,7 +192,7 @@ void add_passes(Fragment& f, const Shape& s, gpu::DeviceClass cls) {
   veil(2);
   pass("wide", cost(cls, kCoarse, 950), {{own(s.spread), Read}, {own(s.wide), Read}, {own(s.wide_blurred), Write}});
   veil(3);
-  pass("gather", cost(cls, kCells, 80), {{own(s.spread), Read}, {own(s.across), Read}, {own(s.middle_blurred), Read}, {own(s.wide_blurred), Read}, {own(s.glow), Write}});
+  pass("gather", cost(cls, kCells, 80), {{own(s.spread), Read}, {own(s.across), Read}, {own(s.middle_blurred), Read}, {own(s.wide_blurred), Read}, {own(s.narrow), Read}, {own(s.glow), Write}});
   if (s.veils) f.passes.back().uses.push_back({own(s.veil), Read, gpu::kStageCompute});
 }
 // What the pass that finishes reads, in the order in which finish_row does.
@@ -245,10 +246,12 @@ const float* values(const Node& n) { return n.params[kValues].f.data(); }
 // The pipelines before the finishing pass's own.
 enum Pipeline : U { kSplat, kDown, kAcross, kBlur, kGather, kGatherVeil, kVeilWidePipe, kVeilPipe, kGrainPipe, kPipelines };
 void add_pipelines(Executable& x, const std::string& id) {
-  const auto spread = shaders::finish_spread(), grain = shaders::finish_grain();
+  const auto spread = shaders::finish_spread(), veil = shaders::finish_veil(), grain = shaders::finish_grain();
   x.modules.push_back(spread);
+  x.modules.push_back(veil);
   x.modules.push_back(grain);
-  for (const char* entry : {"csSplat", "csDown", "csBlurAcross", "csBlur", "csGather", "csGatherVeil", "csVeilWide", "csVeil"}) x.pipelines.push_back(gpu::ComputePipelineDesc{spread, entry, id + "." + entry});
+  for (const char* entry : {"csSplat", "csDown", "csBlurAcross", "csBlur", "csGather", "csGatherVeil"}) x.pipelines.push_back(gpu::ComputePipelineDesc{spread, entry, id + "." + entry});
+  for (const char* entry : {"csVeilWide", "csVeil"}) x.pipelines.push_back(gpu::ComputePipelineDesc{veil, entry, id + "." + entry});
   x.pipelines.push_back(gpu::ComputePipelineDesc{grain, "csGrain", id + ".csGrain"});
 }
 
@@ -322,8 +325,9 @@ void record_pass(RecordContext& c, const Shape& s, U index, std::size_t first) {
       break;
     default:
       p.input = handle(1), p.middle = handle(2), p.wide = handle(3);
-      p.output = handle(4);
-      if (s.veils) p.veil = handle(5), p.from = design_veil(c.width, c.height, 1).cell / d.cell;
+      p.near = handle(4);
+      p.output = handle(5);
+      if (s.veils) p.veil = handle(6), p.from = design_veil(c.width, c.height, 1).cell / d.cell;
       run(s.veils ? kGatherVeil : kGather, p, groups(narrow[0], 8), groups(narrow[1], 8));
   }
   e->end();
@@ -370,6 +374,13 @@ std::uint64_t finish_row(RecordContext& c, gpu::PassEncoder& e, const Shape& s, 
   std::copy_n(v + kShadows, 3, r.shadows);
   r.shadows[3] = v[kExposure];
   std::copy_n(v + kLights, 3, r.lights);
+  r.lights[3] = v[kHalation];
+  if (const U look = n.params[kLook].u; s.glows() && look) {
+    r.flags |= kShoulder;
+    r.shows = v[kPeak];
+    std::memcpy(r.shoulder_at, design_shoulder(look, r.shows).data(), sizeof r.shoulder_at);
+    r.shoulder = to.address + offsetof(abi::FinishRow, shoulder_at);
+  }
   Finish grade;
   grade.contrast = r.contrast, grade.saturation = r.saturation;
   std::copy_n(r.shadows, 3, grade.shadows.begin());
@@ -648,7 +659,7 @@ NodeRef add_finish(GraphBuilder& b, NodeRef light, std::optional<NodeRef> source
       v[kExposure] = f.exposure;
       v[kBloom] = f.bloom, v[kLevel] = f.bloom_from, v[kHalation] = f.halation;
       v[kContrast] = f.contrast, v[kPivot] = f.pivot, v[kSaturation] = f.saturation;
-      if (f.contrast > 1 && frame.output != ir::OutputTransform::Srgb) v[kPeak] = output_block(frame.output)[9];
+      if ((f.contrast > 1 || ((spreads || veils) && frame.look)) && frame.output != ir::OutputTransform::Srgb) v[kPeak] = output_block(frame.output)[9];
       std::ranges::copy(f.shadows, v.begin() + kShadows);
       std::ranges::copy(f.lights, v.begin() + kLights);
     }
@@ -656,7 +667,7 @@ NodeRef add_finish(GraphBuilder& b, NodeRef light, std::optional<NodeRef> source
     if (last && !f.none()) v[kGrain] = f.grain, v[kDither] = 0.9f / float((1u << frame.bits) - 1);
     return b.add(kFinish,
                  {Value::u32(stages), Value::boolean(spreads), Value::boolean(grains), Value::f32s(v), Value::u32(grains ? U(frame.grain_seed ^ frame.grain_seed >> 32) : 0),
-                  Value::u32(last ? U(frame.output) : 0), Value::boolean(veils), Value::u32(veils ? frame.look : 0),
+                  Value::u32(last ? U(frame.output) : 0), Value::boolean(veils), Value::u32(veils || spreads ? frame.look : 0),
                   Value::f32s(std::array{veils ? f.glare : 0.f, veils ? frame.half_height : 0.f, first ? f.vignette : 0.f})},
                  {{Input::of(over)}, {(spreads || veils) && source ? Input::of(*source) : Input::absent()}, {last && fixed ? Input::of(*fixed) : Input::absent()}});
   };
@@ -728,6 +739,50 @@ abi::SpreadBlock design_spread(U width, U height, float bloom, float halation) {
   const double all[5] = {kBloomWidths[0].width, kBloomWidths[1].width, kBloomWidths[2].width, kHalationWidths[0].width, kHalationWidths[1].width};
   for (int i = 0; i < 5; ++i) d.across[i][0] = float(1 / std::sqrt(2 * std::max(all[i] * all[i] * unit - read, 0.05)));
   return d;
+}
+
+namespace {
+// What a look makes of a grey (shaders/common/palladion/looks.slang), whose peak is `peak`: of `film` and `soft` AgX's curve, of `vivid`
+// Khronos's shoulder.
+double grey_shown(U look, double x, double peak) {
+  if (look == 2) {
+    const double start = 0.8 - 0.04, d = peak - start, c = x - (x < 0.08 ? x - 6.25 * x * x : 0.04);
+    return c < start ? c : peak - d * d / (c + d - start);
+  }
+  const bool film = look == 1;
+  const double low = film ? -12.969008 : -12.47393, l = std::log2(std::max(x, 1e-10));
+  if (peak > 1 && x > 0.18) {
+    const bool pq = peak < 50;
+    const double slope = film ? (pq ? 0.880816295 : 0.844213988) : (pq ? 0.828911104 : 0.794465718), z = std::exp2(slope * (l + 2.4739312));
+    return peak * z / (z + (pq ? 21.92832 : 464.444896));
+  }
+  const double t = std::clamp((l - low) / 16.499999, 0., 1.);
+  double y = 0;
+  for (const double c : {-17.86, 78.01, -126.7, 92.06, -28.72, 4.361, -0.1718, 0.002857}) y = y * t + c;
+  return std::pow(std::max(y, 0.), film ? 1.2 * 2.2 : 2.2);
+}
+}  // namespace
+
+const std::array<std::array<float, abi::kShoulder>, 2>& design_shoulder(U look, float peak) {
+  using Table = std::array<std::array<float, abi::kShoulder>, 2>;
+  constexpr double kBright = 100;
+  const auto make = [](U look, double peak) {
+    Table t{};
+    // The light of which a grey is `v` there.
+    const auto light = [&](double v, double at) {
+      double from = -20, to = 20;
+      for (int i = 0; i < 60; ++i) (grey_shown(look, std::exp2((from + to) / 2), at) < v ? from : to) = (from + to) / 2;
+      return std::exp2(to);
+    };
+    for (U i = 0; i < abi::kShoulder; ++i) {
+      const double v = 1 - double(i) / (abi::kShoulder - 1);
+      t[0][i] = float(grey_shown(look, light(peak * (1 - v * v), peak), kBright));
+      t[1][i] = float(grey_shown(look, light(std::exp2(-4 + 11.0 * i / (abi::kShoulder - 1)), kBright), peak));
+    }
+    return t;
+  };
+  static const std::array<std::array<Table, 2>, 3> all{{{make(1, 1), make(1, 1000.0 / 203)}, {make(2, 1), make(2, 1000.0 / 203)}, {make(3, 1), make(3, 1000.0 / 203)}}};
+  return all.at(std::clamp(look, 1u, 3u) - 1)[peak > 1];
 }
 
 abi::VeilBlock design_veil(U width, U height, float half_height) {

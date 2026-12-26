@@ -8,9 +8,10 @@
 #include "palladion/glow_source.slang"
 #include "../regions/overlay_record.slang"
 
-static const uint FINISH_LIGHT = 1u, FINISH_FILM = 2u, FINISH_SPREAD = 4u, FINISH_GRADE = 8u, FINISH_WIDE = 16u, FINISH_CORNERS = 32u;
+static const uint FINISH_LIGHT = 1u, FINISH_FILM = 2u, FINISH_SPREAD = 4u, FINISH_GRADE = 8u, FINISH_WIDE = 16u, FINISH_CORNERS = 32u, FINISH_SHOULDER = 64u;
 static const uint GRAIN_TILE = 256u;  // px
 static const uint GRAIN_BLOCK = 64u;
+static const uint SHOULDER = 64u;  // the nodes of each of `shoulder`'s two tables
 
 struct Finish {
     DescriptorHandle<Texture2D<float4>> picture;
@@ -24,7 +25,7 @@ struct Finish {
     uint flags;
     float bloom, level, contrast, pivot;
     float saturation, grainAmount, dither, peak;
-    float4 shadows, lights;  // three numbers each
+    float4 shadows, lights;  // three numbers each; then the exposure, and halation's share
     uint width, seed;
     // How a pixel reads the glow, by its place in its cell: the sampler's two reads along an axis, in cells from its own, and what
     // the second counts for. Behind an address, so that no pixel copies all of them.
@@ -33,7 +34,9 @@ struct Finish {
     float4 fromOutput[3];
     float2 middle, corners;  // half of the picture's sides, px, and by what a squared way from there comes to a half at its edge
     float vignette;
-    float top, pad0, pad1;   // the code of the brightest that the screen shows; of a `contrast` above 1 `pivot` is what its curve is moved by
+    float top;               // the code of the brightest that the screen shows; of a `contrast` above 1 `pivot` is what its curve is moved by
+    float* shoulder;         // FINISH_SHOULDER (shoulderUp, shoulderDown)
+    float shows;             // the brightest that the output shows, in either half
 };
 
 float encodeOne(float x) {
@@ -52,13 +55,45 @@ float lumaOf(float3 v) { return (v.x * 0.2126 + v.y * 0.7152) + v.z * 0.0722; }
 
 // The glow's grid between its cells (finish.h, glow_read), in four of the sampler's reads: straight lines between them would show
 // as bands.
-float3 glowAt(Finish* f, uint2 xy) {
+float4 glowAt(Finish* f, uint2 xy) {
     const uint2 cell = xy >> f.glowShift, in_ = xy - (cell << f.glowShift);
     const float4 x = f.glowRead[in_.x], y = f.glowRead[in_.y];
     const float2 low = (float2(cell) + float2(x.x, y.x)) * f.glowTexel, high = (float2(cell) + float2(x.y, y.y)) * f.glowTexel;
-    const float3 top = f.glow.SampleLevel(f.smooth, low, 0).rgb * (1.0 - x.z) + f.glow.SampleLevel(f.smooth, float2(high.x, low.y), 0).rgb * x.z;
-    const float3 bottom = f.glow.SampleLevel(f.smooth, float2(low.x, high.y), 0).rgb * (1.0 - x.z) + f.glow.SampleLevel(f.smooth, high, 0).rgb * x.z;
+    const float4 top = f.glow.SampleLevel(f.smooth, low, 0) * (1.0 - x.z) + f.glow.SampleLevel(f.smooth, float2(high.x, low.y), 0) * x.z;
+    const float4 bottom = f.glow.SampleLevel(f.smooth, float2(low.x, high.y), 0) * (1.0 - x.z) + f.glow.SampleLevel(f.smooth, high, 0) * x.z;
     return top * (1.0 - y.z) + bottom * y.z;
+}
+
+// ---- The spread over 3D. What 3D spreads is its light on a screen 100 times as bright (look_light.slang), of which this one shows
+// much less, by the shoulder of the look: a lit wall that is .9 there is .6 here. So there the light is added too, and taken away:
+// the picture goes up by that shoulder, gets what is spread and loses what it spread itself, and comes down again. A wide even
+// surface so stays as it is, a wall beside a lamp nears white and never burns out, and a lamp isn't darker than its glow.
+//
+// `shoulder` holds both ways for a grey, of the look and the screen that it is (finish.cpp, design_shoulder).
+
+// What the brightest channel of the picture is on the bright screen.
+float shoulderUp(Finish* f, float s) {
+    const float v = (1.0 - sqrt(saturate(1.0 - s / f.shows))) * float(SHOULDER - 1u);
+    const uint i = min(uint(v), SHOULDER - 2u);
+    return max(lerp(f.shoulder[i], f.shoulder[i + 1u], v - float(i)), s);
+}
+// And back.
+float shoulderDown(Finish* f, float h) {
+    const float v = clamp((log2(max(h, 1e-6)) + 4.0) * (float(SHOULDER - 1u) / 11.0), 0.0, float(SHOULDER - 1u));
+    const uint i = min(uint(v), SHOULDER - 2u);
+    return lerp(f.shoulder[SHOULDER + i], f.shoulder[SHOULDER + i + 1u], v - float(i)) * min(max(h, 0.0) * 16.0, 1.0);
+}
+// `glow`: what is spread, and how much bloom took of the light near there, for each unit of it. A drawing over the 3D looks like 3D here, but lost only
+// what it shows; so no more is taken than was near.
+float3 spreadShown(Finish* f, float3 x, float4 glow) {
+    const float s = max(max(x.x, x.y), x.z), to = max(max(glow.x, glow.y), glow.z);
+    const float h = s > 1e-4 ? shoulderUp(f, s) : max(s, 0.0), white = max(f.level, 1.0);
+    const float3 own = s > 1e-4 ? x * (h / s) : x;
+    // The curve is a grey's, and a colour's own is a little off it: where a surface is wide, what was near is right to the number.
+    const float lost = f.bloom * min(1.2 * max(h - f.level, 0.0), glow.w) + f.lights.w * min(1.2 * max(h - white, 0.0), max(glow.w - (white - f.level), 0.0));
+    const float3 up = own + (lost < to ? glow.rgb * (1.0 - lost / to) : (to - lost) * own / max(h, 1e-4));
+    const float most = max(max(up.x, up.y), up.z);
+    return up * (max(s + (shoulderDown(f, most) - shoulderDown(f, h)), 0.0) / max(most, 1e-6));
 }
 
 // What a lens lets through towards the picture's corners: q is 0 in the middle, 1 in the middle of a side and 2 in a corner, and the
@@ -170,8 +205,10 @@ float3 finishedLight(Finish* f, uint2 xy) {
     if ((f.flags & FINISH_LIGHT) != 0u) {
         if ((f.flags & FINISH_SPREAD) != 0u) {
             // The light that is spread is missing where it came from: what the picture itself has above the level, never more than
-            // it has. Where 3D glows brighter than it is shown, that is less than the glow, and nothing turns dark.
-            x = x - f.bloom * glowOf(x, f.level).rgb + glowAt(f, xy);
+            // it has.
+            const float4 glow = glowAt(f, xy);
+            if ((f.flags & FINISH_SHOULDER) != 0u) x = spreadShown(f, x, glow);
+            else x = x - f.bloom * glowOf(x, f.level).rgb + glow.rgb;
         }
         if ((f.flags & FINISH_CORNERS) != 0u) x *= cornersAt(f, xy);
         if ((f.flags & FINISH_GRADE) != 0u) x = graded(f, x);

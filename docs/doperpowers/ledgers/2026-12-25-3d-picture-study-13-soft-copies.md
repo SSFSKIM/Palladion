@@ -6,7 +6,7 @@ The question, from [the design](../specs/2026-12-24-c12-3d-picture-design.md) (s
 
 - **7 to 75 times as fast with the shutter open at 1080p** in the nine scenes drawn so, and nearer to the exact picture in seven of them. 36,000 snowflakes: 29 ms today, 1.6 here, error 4.7 and 2.1 steps of 255. 47,000 sparks: 146 and 1.9 ms, 26.7 and 5.6 steps. (The two times don't measure the same thing: see *Times*.)
 - **Large soft puffs go to a layer of a quarter of the size,** in one slice: 207 ms today, 0.74 here, 0.18 of a step off. At 4K today's engine refuses that scene.
-- **Not better:** the painted bay with a camera that runs is 2.0 steps off where today is 1.4. A field of grass that covers the picture 16 times over is right, and with 13.4 ms still too slow; blended from the front it came down to about a third on a shared card (below), and that is the way the engine should take where many layers close a place.
+- **Not better:** the painted bay with a camera that runs is 2.0 steps off where today is 1.4. A field of grass that covers the picture 16 times over is right, and with 13.4 ms still too slow; blended from the front in batches it takes 6.2 (below), and that is the way the engine should take where many layers close a place.
 
 ## The form
 
@@ -71,11 +71,23 @@ palladion-l4, 2026-12-25, under the lock, processes warmed for 12 s or a whole f
 
 *A trap in taking today's times:* a daemon keeps what it has drawn. My first rows gave today 1.1 ms for sharp confetti, because the camera hardly moved; every run now has a film of its own.
 
-**The grass.** Its time goes to blades that nobody sees. Throwing out what stands behind a nearest blade that is opaque through the whole slice was measured first, and it isn't enough: 9.7 to 9.4 ms in one run, 13.4 to 12.2 in another. One blade alone closes 63 % of the touched pixels through a slice; the crowd together closes 97 %. The rest of the way is to blend from the front, in batches, and to shut the pixels that are full between two batches, so that the depth test throws out what comes later. On the shared card, where other jobs ran beside it, the grass goes from 15.4 ms to 6.2 with four batches and 4.8 with eight, and with one slice from 9.4 to 3.0. These rows sort by middles alone, without the parting at the nearest copy; the error is the same with and without batches (2.09 and 2.09 open, 2.67 and 2.67 sharp), since a pixel is shut only when less than 1/512 gets through. With the parting, batches behind it bring a slice's pass from 2.3 to about 0.4 ms there; a clean row on palladion-l4 and the check that this picture is unchanged too are queued, not taken.
+**The grass.** Its time goes to blades that nobody sees. Throwing out what stands behind a nearest blade that is opaque through the whole slice was measured first, and it isn't enough: 9.7 to 9.4 ms in one run, 13.4 to 12.2 in another. One blade alone closes 63 % of the touched pixels through a slice; the crowd together closes 97 %. The rest of the way is to blend from the front, in batches, and to shut the pixels that are full between two batches, so that the depth test throws out what comes later. On the shared card, where other jobs ran beside it, the grass goes from 15.4 ms to 6.2 with four batches and 4.8 with eight, and with one slice from 9.4 to 3.0. These rows sort by middles alone, without the parting at the nearest copy; the error is the same with and without batches (2.09 and 2.09 open, 2.67 and 2.67 sharp), since a pixel is shut only when less than 1/512 gets through.
+
+Clean rows of the whole form, with the parting, on palladion-l4 at 1080p (ms at the clocks the card chose, 1100 to 1470 MHz, 66 to 78 W; the last column holds the picture of eight batches against the one of none):
+
+| Scene | no batches | 1 | 2 | 4 | 8 | largest difference, steps of 255 | pixels off by over half a step, in a million |
+|---|---|---|---|---|---|---|---|
+| Grass | 13.4 | 12.1 | 9.2 | 6.8 | **6.2** | 11.8 | 221 |
+| Leaves | 2.92 | 2.88 | 2.89 | 3.01 | 3.33 | 32.7 | 6844 |
+| Bay | 3.04 | 3.38 | 3.45 | 3.55 | 3.90 | 1.6 | 81 |
+| Snow | 1.57 | 1.91 | 1.98 | 2.14 | 2.43 | 0.04 | 0 |
+| Cells | 2.90 | 3.35 | 3.57 | 3.97 | 4.80 | 0.2 | 0 |
+
+So the batches halve the grass and cost everybody else, and the picture is *not* quite unchanged, which this page first claimed. The differences are there with one batch already and hardly grow with more, so they come from the shutting and not from the order: 1/512 of a bright light behind a dark leaf is several steps where the picture is dark. The engine therefore shuts a pixel only where the slab's cover is 1 to the last bit, where the blend adds nothing at all; what that costs the grass is measured there, not here.
 
 ## Tried and left
 
-- *Batches from the front everywhere:* they pay only where many layers close a place. Nothing in the smoke (1.26 to 1.18 ms), slower in the bay. So the number of batches has to come from how many screens the crowd covers; the picture doesn't depend on it.
+- *Batches from the front everywhere:* they pay only where many layers close a place. Nothing in the smoke (1.26 to 1.18 ms), slower in the bay. So the number of batches has to come from how many screens the crowd covers.
 - *Shutting pixels behind one opaque copy only:* see *the grass*.
 - *Two stretches a copy in place of one:* dearer than two slices and no better.
 - *A shorter first pass with corners of its own:* its depth differs in the last bits, and copies lose against themselves. All passes share one vertex shader.

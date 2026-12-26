@@ -81,6 +81,31 @@ def _rows(value, what: str) -> tuple[str, list[tuple]]:
     return "rows", rows
 
 
+def _field_names(cls: str, file, type_name: str, values, given: dict) -> set:
+    """Which of `given`, keywords that are words of the engine's own, are fields of the shader's here. What the author's `Params`
+    declares goes first, so that no word that the engine comes to know breaks a script written before; but where `values` has
+    that field, the keyword is the engine's."""
+    names = {name for name in given if not (values and name in values)}
+    if not names or not isinstance(type_name, str) or not type_name.isidentifier():
+        return set()
+    for _, text in source.closure(source.found(file, f"{cls}'s first argument", call_site()[0])):
+        text = re.sub(r"//[^\n]*|/\*.*?\*/", " ", text, flags=re.S)
+        if (of := _inside(rf"\bstruct\s+{type_name}\b[^{{;]*{{", text)) and (params := _inside(r"\bstruct\s+Params\b[^{;]*{", of)):
+            return {name for name in names if re.search(rf"[\w>\]]\s+(?:\w+\s*(?:\[[^\]]*\]\s*)*,\s*)*{name}\s*(?:\[[^\]]*\]\s*)*[;,=]", params)}
+    return set()
+
+
+def _inside(opening: str, text: str) -> str | None:
+    """What stands between the brace that `opening` ends with and the one that closes it."""
+    if (at := re.search(opening, text)) is None:
+        return None
+    depth, end = 1, at.end()
+    while end < len(text) and depth:
+        depth += {"{": 1, "}": -1}.get(text[end], 0)
+        end += 1
+    return text[at.end():end - 1]
+
+
 class _Shader(Mobject):
     """What an effect, a material and a texture share."""
 
@@ -111,6 +136,9 @@ class _Shader(Mobject):
             elif isinstance(value, _Shader):
                 raise TypeError(f"{what}: {'an effect is done to a picture' if isinstance(value, ShaderEffect) else 'a material is what a surface is made of'}"
                                 "; what a shader reads is a ShaderTexture")
+            elif name == "lamps" and any(isinstance(n, Light) or isinstance(n, Mobject) and isinstance(n.node, Light) for n in (value if isinstance(value, (list, tuple)) else [value])):
+                raise TypeError(f"{what}: {type_name} declares a field `lamps` of its own, so this is that field's value and no lamp. For the lamps "
+                                "that it is told of give the field in values={'lamps': ...}: beside it lamps= is the engine's word; or rename the field")
             else:
                 kinds[name], given = _rows(value, what)
                 rows[name] = tuple(_Row(name, k, r) for k, r in enumerate(given))
@@ -201,6 +229,10 @@ class ShaderTexture(_Shader):
     `file` is found from the script's directory. Each field of the type's `Params` is given by its name (`ShaderEffect`)."""
 
     def __init__(self, file, type_name: str, *, size, values=None, key: str | None = None, **fields):
+        if _field_names("ShaderTexture", file, type_name, values, {"size": size}):
+            raise ValueError(f"ShaderTexture(size=...): {type_name} declares a field `size` too. Give that one in values={{'size': ...}}, and size= is the texture's, in texels")
+        if key is not None and _field_names("ShaderTexture", file, type_name, values, {"key": key}):
+            fields["key"], key = key, None
         try:
             w, h = (int(n) if n == int(n) else 0 for n in size)
         except (TypeError, ValueError):
@@ -219,7 +251,8 @@ class ShaderEffect(_Shader):
         scene.camera.add_effects(grade)
         scene.play(grade.animate.set(amount=.8))
 
-    Each field of the type's `Params` is given by its name: a number, a colour, a vector (up to 4 numbers), a matrix or an
+    Each field of the type's `Params` is given by its name, also where that is a word of the engine's own, such as `reach`: the field goes
+    first, and the engine's word is meant only where the field is given in `values={"reach": ...}`. A field takes a number, a colour, a vector (up to 4 numbers), a matrix or an
     array (its rows), a picture (its path, or a height x width x 4 array of uint8), a `ShaderTexture` or a `ShaderSampler`.
     `grade.amount` reads one as it changes, for another object's expression, `grade.value("width")` one whose name every
     object has; one that holds numbers can move, a picture can't.
@@ -230,6 +263,10 @@ class ShaderEffect(_Shader):
 
     def __init__(self, file, type_name: str, *, reach=None, reach_unit: str = "frame", values=None, key: str | None = None,
                  **fields):
+        said = {"reach": reach, "reach_unit": None if reach_unit == "frame" else reach_unit, "key": key}
+        for name in _field_names("ShaderEffect", file, type_name, values, {k: v for k, v in said.items() if v is not None}):
+            fields[name] = said[name]
+        reach, reach_unit, key = (None if "reach" in fields else reach), ("frame" if "reach_unit" in fields else reach_unit), (None if "key" in fields else key)
         if reach_unit not in REACH_UNITS:
             raise ValueError(f"ShaderEffect(reach_unit={reach_unit!r}): {' or '.join(map(repr, REACH_UNITS))}")
         super().__init__(file, type_name, values, fields, key=key, reach_unit=REACH_UNITS[reach_unit])
@@ -292,6 +329,10 @@ class ShaderMaterial(_Shader):
 
     def __init__(self, file, type_name: str, *, lamps=(), values=None, key: str | None = None, **fields):
         cls = type(self).__name__
+        said = {} if isinstance(lamps, (tuple, list)) and not len(lamps) else {"lamps": lamps}
+        for name in _field_names(cls, file, type_name, values, said | ({} if key is None else {"key": key})):
+            fields[name] = lamps if name == "lamps" else key
+        lamps, key = (() if "lamps" in fields else lamps), (None if "key" in fields else key)
         lamps = [n.node if isinstance(n, Mobject) else n for n in ([lamps] if isinstance(lamps, (Light, Mobject)) else lamps)]
         for lamp in lamps:
             if not isinstance(lamp, Light) or lamp.light_kind not in (fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball):

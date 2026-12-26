@@ -116,6 +116,7 @@ def leave_out_later(scene, at: Fraction) -> int:
         item = getattr(p, "item", None) or getattr(p, "narration", None)
         if id(item) in gone or id(item) in short and p.which == "end":
             return 0
+    scene.__dict__["_left_out"] = scene._timeline_handles()  # they are in the film all the same (three_d/finish.py)
     for group, places in ends.later.values():
         sites = group._sites
         if len(sites) == len(group.items):

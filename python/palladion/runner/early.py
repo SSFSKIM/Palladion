@@ -58,7 +58,6 @@ def wire(scene, runner, at: Fraction, *, whole: bool = False) -> bytes:
     if getattr(scene, "core", scene) is scene:  # the core's own, whose timeline is solved already
         return scene.to_wire(at=at)
     report = runner.report
-    scene.__dict__["_left_out"] = scene._timeline_handles()  # they are in the film all the same
     if not whole and (left := leave_out_later(scene, at)):
         report["left_out"] = left
     try:

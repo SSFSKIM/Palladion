@@ -114,21 +114,112 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) ->
     return out
 
 
-def is_a_picture(order: list[tuple[N.Node, int]]) -> bool:
+def is_a_picture(order: list[tuple[N.Node, int]], camera: N.Node | None = None, frame: tuple[float, float] = (16.0, 9.0)) -> bool:
     """Whether the scene of `order` is a picture of lit things, as almost every scene is that light falls on: such a one gets a
     film's finish of itself (`finish.OF_A_LIT_SCENE`). Drawings aren't, nor surfaces that keep their own colours, nor
-    `clean_mathematics`. Asked once, of the whole scene, before any of it is drawn."""
-    return any(_lit_solids(order)) and not clean_mathematics(order)
+    `clean_mathematics`; nor a page whose solids are seen in a view alone (`P.View`), by the scene's `camera` and its `frame`. Asked
+    once, of the whole scene, before any of it is drawn."""
+    if not any(_lit_solids(order)) or clean_mathematics(order):
+        return False
+    return not any("seeing" in vars(n) for n, _ in order) or _in_the_frame(order, camera, frame)
+
+
+def on_a_pale_page(order: list[tuple[N.Node, int]], background: tuple[float, float, float], camera: N.Node | None, frame: tuple[float, float]) -> bool:
+    """Whether what is lit stands before a bare page that is nearly white, and not in a place: no ground, wall or sky is in any of the
+    frame's corners as the scene starts."""
+    r, g, b = background
+    if .2126 * r + .7152 * g + .0722 * b <= .5 or any(isinstance(n, N.Light) and (n.light_kind == fb.LightKind.Sky or n.picture is not None) for n, _ in order):
+        return False
+    if (seen := _through(order, camera, frame)) is None:
+        return True
+    for _, points in _placed(order, [n if isinstance(n, N.Surface) else None for n, _ in order]):
+        x, y, ahead = seen(points)
+        if not (ahead > 0).any():
+            continue
+        if not (ahead > 0).all():  # it goes past the camera
+            return False
+        if any((x * i).max() >= 1 and (y * j).max() >= 1 and (x * i).min() <= 1 and (y * j).min() <= 1 for i in (1, -1) for j in (1, -1)):
+            return False
+    return True
+
+
+def _in_the_frame(order: list[tuple[N.Node, int]], camera: N.Node | None, frame: tuple[float, float]) -> bool:
+    """Whether the scene's own camera, as the scene starts, has something lit before it, and no page over that: a filled rectangle as
+    large as the frame, under a view. Where the authored values don't tell, it hasn't."""
+    start, page = _Start(), False
+    for (n, _), place in zip(order, _places(order), strict=True):
+        if "seeing" in vars(n) and page:
+            return False
+        if isinstance(n, N.Path) and n.embedding != fb.Embedding.PlanarInWorld and place is not None and _filled(start, n):
+            points = n.points.reshape(-1, 2) @ place[:2, :2].T + place[:2, 3]
+            page = page or all((points * corner >= np.array(frame) * (.5 - 1e-6)).all(axis=1).any() for corner in ((1, 1), (1, -1), (-1, 1), (-1, -1)))
+    if (seen := _through(order, camera, frame)) is None:
+        return False
+    for _, points in _placed(order, _lit_solids(order)):
+        x, y, ahead = seen(points)
+        if (ahead > 0).any() and not ((ahead > 0).all() and any((v > 1).all() for v in (x, -x, y, -y))):  # no side of the frame has all of it beyond
+            return True
+    return False
+
+
+def _places(order: list[tuple[N.Node, int]]) -> list[np.ndarray | None]:
+    """Where each node stands in the world as the scene starts, or None."""
+    start, places = _Start(), []
+    for n, parent in order:
+        try:
+            place = start.placed(n) if parent < 0 else places[parent] @ start.placed(n)
+        except (_Unknown, RecursionError, TypeError):
+            place = None
+        places.append(place)
+    return places
+
+
+def _through(order: list[tuple[N.Node, int]], camera: N.Node | None, frame: tuple[float, float]):
+    """How the scene's own camera sees points as the scene starts: x and y, 1 at the edges of its `frame`, and how far ahead. None where
+    the authored values don't tell."""
+    eye, at = next(((n, p) for (n, _), p in zip(order, _places(order), strict=True) if isinstance(n, N.Camera) and camera in (None, n)), (None, None))
+    if at is None or not abs(np.linalg.det(at)) > 1e-12:
+        return None
+    start, flat, into = _Start(), eye.projection == fb.Projection.Orthographic, np.linalg.inv(at)
+    try:
+        tall = start.component(eye, N.P.OrthoHeight, 0) / 2 if flat else math.tan(start.component(eye, N.P.VerticalFov, 0) / 2)
+    except _Unknown:
+        return None
+
+    def seen(points):
+        x, y, z = (points @ into[:3, :3].T + into[:3, 3]).T
+        high = tall if flat else np.maximum(np.abs(z), 1e-9) * tall
+        return x / (high * frame[0] / frame[1]), y / high, -z
+    return seen
+
+
+def _filled(start: _Start, n: N.Path) -> bool:
+    try:
+        return n.fill_paint is None and start.component(n, N.P.FillOpacity, 0) * start.component(n, N.P.Opacity, 0) > .99
+    except _Unknown:
+        return False
 
 
 def clean_mathematics(order: list[tuple[N.Node, int]]) -> bool:
-    """Whether what is lit in the scene of `order` is mathematics on a bare page, which stays as clean as its paper: every solid is
-    one of mathematics' own words, a function's surface, an axis, a cube, in plain colours, and nothing lies under it or stands
-    behind it. A mesh, an image, a material, a shine that is stated, a floor, a sky or mist makes a picture of it."""
-    lit = [n for n in _lit_solids(order) if n is not None]
-    return bool(lit) and all(map(_plain, lit)) and not any(
-        isinstance(n, N.Density) and n.covers or isinstance(n, N.Light) and (n.light_kind == fb.LightKind.Sky or n.picture is not None)
-        for n, _ in order) and not _floor(order)
+    """Whether what is lit in the scene of `order` is mathematics on a bare page, which stays as clean as its paper: something in it is
+    drawn from a formula or coloured by its values, and all else is there to read that by: axes, lines, a plain floor, and plain bodies
+    as markers, a ball on a surface, an arrow. What is made to be looked at makes a picture of it: a model, a mesh that is no marker,
+    an image, a shader, colours of its own, metal, a shine, a sky, mist or anything else with an inside. So does a scene of bodies
+    alone. A stated roughness doesn't."""
+    lit = _lit_solids(order)
+    solids = [n for n in lit if n is not None]
+    if not any(n.mathematics == "formula" or n.color_by is not None for n in solids) or not all(map(_bare, solids)) or any(
+            isinstance(n, N.Density) or isinstance(n, N.Light) and (n.light_kind == fb.LightKind.Sky or n.picture is not None) for n, _ in order):
+        return False
+    meshes = [n for n in solids if not n.mathematics and n.color_by is None]
+    if not meshes:
+        return True
+    placed = _placed(order, lit)
+    floor = _floor(placed)
+    # How far each goes in its longest direction and across that: an axis is long and thin.
+    far = {id(n): np.sort(np.ptp(at @ np.linalg.eigh(np.cov(at.T))[1], axis=0))[::-1] for n, at in placed if len(at) > 1}
+    widest = max((far[id(n)][0] for n in solids if (n.mathematics == "formula" or n.color_by is not None) and id(n) in far), default=0.0)
+    return all(n is floor or id(n) in far and far[id(n)][1] <= 0.25 * widest for n in meshes)
 
 
 def _lit_solids(order: list[tuple[N.Node, int]]) -> list[N.Surface | None]:
@@ -140,26 +231,19 @@ def _lit_solids(order: list[tuple[N.Node, int]]) -> list[N.Surface | None]:
     return out
 
 
-def _plain(n: N.Surface) -> bool:
-    """Whether `n` is of mathematics' own words, and nothing is said of what it is made of."""
+def _bare(n: N.Surface) -> bool:
+    """Whether nothing is said of what `n` is made of but its colour and how rough it is."""
     def said(prop, *rest) -> bool:
         return any(isinstance(v, Expr) or v != at_rest for v, at_rest in zip(n._props.get(prop, rest), rest, strict=True))
 
-    return n.mathematics and n.shader is None and not n.maps and not (
-        said(N.P.Metalness, 0.0) or said(N.P.Roughness, 0.5) or said(N.P.Emission, 0.0, 0.0, 0.0))
+    return n.shader is None and not n.maps and n.colors is None and not (said(N.P.Metalness, 0.0) or said(N.P.Emission, 0.0, 0.0, 0.0))
 
 
-def _floor(order: list[tuple[N.Node, int]]) -> bool:
-    """Whether a flat solid lies under all the others as the scene starts and reaches past them on every side. A function's surface is
-    none: it may be a plane that is spoken of. What the authored values do not place is left out."""
-    start, places, boxes = _Start(), [], []
-    for (n, parent), lit in zip(order, _lit_solids(order), strict=True):
-        try:
-            place = start.placed(n) if parent < 0 else places[parent] @ start.placed(n)
-        except (_Unknown, RecursionError, TypeError):
-            place = None
-        places.append(place)
-        if lit is None or place is None:
+def _placed(order: list[tuple[N.Node, int]], lit: list[N.Surface | None]) -> list[tuple[N.Surface, np.ndarray]]:
+    """Of each lit solid some of its points in the world as the scene starts. What the authored values do not place is left out."""
+    out = []
+    for (n, _), solid, place in zip(order, lit, _places(order), strict=True):
+        if solid is None or place is None:
             continue
         try:
             own = n.mesh[0].reshape(-1, 3) if n.mesh is not None else _grid(n)[0]
@@ -168,18 +252,24 @@ def _floor(order: list[tuple[N.Node, int]]) -> bool:
         with np.errstate(all="ignore"):
             at = own[::len(own) // 4096 + 1] @ place[:3, :3].T + place[:3, 3]
         if len(at := at[np.isfinite(at).all(axis=1)]):
-            boxes.append((at.min(axis=0), at.max(axis=0), n.mesh is not None))
-    if len(boxes) < 2:
-        return False
-    low, high = np.array([b[0] for b in boxes]), np.array([b[1] for b in boxes])
-    for k in np.flatnonzero([b[2] for b in boxes]):
+            out.append((n, at))
+    return out
+
+
+def _floor(placed: list[tuple[N.Surface, np.ndarray]]) -> N.Surface | None:
+    """The flat solid that lies under all the others and reaches past them on every side, if there is one. A function's surface is none:
+    it may be a plane that is spoken of."""
+    if len(placed) < 2:
+        return None
+    low, high = np.array([at.min(axis=0) for _, at in placed]), np.array([at.max(axis=0) for _, at in placed])
+    for k in np.flatnonzero([n.mesh is not None for n, _ in placed]):
         wide, tall = (high[k] - low[k])[:2], high[k][2] - low[k][2]
-        rest = np.arange(len(boxes)) != k
+        rest = np.arange(len(placed)) != k
         first, last = low[rest].min(axis=0), high[rest].max(axis=0)
         if tall <= 0.25 * wide.min() and high[k][2] <= first[2] + 0.05 * (last[2] - first[2]) and (
                 low[k][:2] < first[:2]).all() and (high[k][:2] > last[:2]).all():
-            return True
-    return False
+            return placed[k][0]
+    return None
 
 
 def _camera_stands(order: list[tuple[N.Node, int]]) -> tuple[float, float]:

@@ -3778,10 +3778,11 @@ bool SceneEvaluator::bakes_available(std::span<const std::uint32_t> nodes, ir::D
 
 const FrameGrid& SceneEvaluator::grid() const { return impl_->grid; }
 std::int64_t SceneEvaluator::duration() const { return impl_->duration; }
-bool SceneEvaluator::draws_3d() const {
-  if (impl_->sees_sky()) return true;
-  for (std::size_t i = 0; i < impl_->nodes.size(); ++i)
-    if (const NodePrep& p = impl_->nodes[i]; p.kind == schema::NodeKind::Surface || impl_->holds_density(i) || p.card == std::int32_t(i)) return true;
+bool SceneEvaluator::draws_3d() const { return impl_->draws_3d(); }
+bool SceneEvaluator::Impl::draws_3d() const {
+  if (sees_sky()) return true;
+  for (std::size_t i = 0; i < nodes.size(); ++i)
+    if (const NodePrep& p = nodes[i]; p.kind == schema::NodeKind::Surface || holds_density(i) || p.card == std::int32_t(i)) return true;
   return false;
 }
 std::int32_t SceneEvaluator::colored_by_vertices() const {

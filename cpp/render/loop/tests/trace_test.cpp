@@ -1175,6 +1175,47 @@ TEST(TraceLoop, RefusedAdmissionAsRoomWaitsForEver) {
   EXPECT_FALSE(refusedAdmission(false, true, 0, Mutation::DeviceAdmitAsRoom).ended);
 }
 
+// Others hold most of the card, so the system leaves the process less than a frame needs: new frames are held to an
+// estimate's bound, far below the frame budget. A frame of several units has one of them, and the bound refuses the
+// next, with nothing else to wait for. The estimate refuses nothing for good (gpu.h): the job delivers whatever is left
+// it, and no position starts over and over.
+TEST(TraceLoop, AFrameOfSeveralUnitsIsMadeWhereTheSystemLeavesLessThanItNeeds) {
+  std::uint64_t most = 0;
+  {
+    Rig r;
+    r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
+      most = std::max(most, r.w.td->framePool().bytes);
+      return Decision{};
+    };
+    r.start(3, 1);
+    ASSERT_EQ(r.end(), Failure::None) << r.failureText();
+  }
+  ASSERT_GT(most, 0u);
+  bool held = false;
+  for (int eighths = 1; eighths <= 16; ++eighths) {
+    Rig r;
+    const std::uint64_t left = most * std::uint64_t(eighths) / 8;
+    r.w.td->memoryBudget(left);
+    r.w.td->device().reclaim();
+    held |= r.w.td->device().frameBudget().bound() < most;
+    r.start(3, 2);
+    const bool ended = r.engine->wait(kJob, 5s);
+    std::uint64_t cold = 0, unwinds = 0;
+    r.engine->read([&](const Core& c) { cold = counters(c).cold, unwinds = counters(c).selfUnwinds; });
+    std::printf("[trace] %d/8 of a frame left, bound %llu: %s, %llu cold, %llu unwound\n", eighths,
+                (unsigned long long)r.w.td->device().frameBudget().bound(), ended ? name(r.engine->failure(kJob)) : "WAITING",
+                (unsigned long long)cold, (unsigned long long)unwinds);
+    EXPECT_TRUE(ended) << eighths << "/8 of a frame left: still at it after " << cold << " cold attempts";
+    if (!ended) {
+      r.engine->cancel(kJob);
+      continue;
+    }
+    EXPECT_EQ(r.engine->failure(kJob), Failure::None) << r.failureText();
+    EXPECT_LE(cold, 12u) << eighths << "/8";
+  }
+  EXPECT_TRUE(held);
+}
+
 // The device refuses a resident range, or the staging copy of one it granted, beside a range a store outside the loop
 // made: the layer answers Wait for ever, and no attempt holds anything another could give back. The owner's judgement
 // ends the job by name, and no request outlives it.

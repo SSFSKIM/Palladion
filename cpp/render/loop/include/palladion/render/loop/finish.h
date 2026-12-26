@@ -118,8 +118,8 @@ inline constexpr std::array<SpreadWidth, 2> kHalationWidths{{{7, 0.7}, {20, 0.3}
 inline constexpr double kVeil = 10, kVeilCore = 0.25;
 
 namespace abi {
-inline constexpr std::uint32_t kSpreadReach = 12, kGlowPad = 2, kGrainTile = 256;
-/// finish_spread.slang's Kernel and Spread.
+inline constexpr std::uint32_t kSpreadReach = 12, kGlowPad = 2, kGrainTile = 256, kShoulder = 64;
+/// finish_grids.slang's Kernel and Spread.
 struct SpreadKernel {
   std::uint32_t reach, pad;
   float at[kSpreadReach + 1][2];
@@ -135,7 +135,7 @@ struct alignas(8) SpreadBlock {
 };
 static_assert(sizeof(SpreadKernel) == 112 && sizeof(SpreadBlock) == 432);
 inline constexpr std::uint32_t kVeilWide = 8;
-/// finish_spread.slang's Veil.
+/// finish_grids.slang's Veil.
 struct alignas(8) VeilBlock {
   std::uint32_t extent[2], cells[2];
   std::int32_t grid[3][2];
@@ -155,19 +155,25 @@ struct alignas(16) FinishRow {
   std::uint32_t glow_shift;
   std::uint32_t flags;
   float bloom, level, contrast, pivot, saturation, grain_amount, dither, peak;
-  float shadows[4], lights[4];  // the exposure after the shadows
+  float shadows[4], lights[4];  // the exposure after the shadows, halation after the lights
   std::uint32_t width, seed;
   std::uint64_t glow_read_at;  // of glow_read, which the shader's struct ends before
   float to_output[3][4], from_output[3][4];
   float middle[2], corners[2];  // half of the picture's sides, and by what a squared way from there, px, is 1 at its edge (finish_picture.slang)
-  float vignette, top, pads[2];
+  float vignette, top;
+  std::uint64_t shoulder;  // of design_shoulder
+  float shows, pads[3];
   float glow_read[16][4];
+  float shoulder_at[2][kShoulder];
 };
-static_assert(sizeof(FinishRow) == 528);
+static_assert(sizeof(FinishRow) == 1056);
 }  // namespace abi
 
 /// The spread of a picture of this extent.
 abi::SpreadBlock design_spread(std::uint32_t width, std::uint32_t height, float bloom, float halation);
+/// For 3D with this look (FinishFrame's number) on an output whose brightest is `peak`: what a grey that it shows is on a screen 100
+/// times as bright, whose light the spread takes, and back (finish_picture.slang, shoulderUp and shoulderDown, which say the nodes).
+const std::array<std::array<float, abi::kShoulder>, 2>& design_shoulder(std::uint32_t look, float peak);
 /// The veil's over one, seen as FinishFrame says.
 abi::VeilBlock design_veil(std::uint32_t width, std::uint32_t height, float half_height);
 /// What the four cells about a place count for in it, the place `t` past the second of them. A cubic spline's weights shake a

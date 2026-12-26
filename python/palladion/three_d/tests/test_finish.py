@@ -64,6 +64,7 @@ def test_the_words_are_the_engines_numbers_and_none_is_no_finish(finishes):
     plain.camera.set(bloom=0, exposure=0)
     plain.wait(1)
     assert finishes(plain, 3)[0][0] is None
+    assert "FrameFinish" not in Model(plain.to_wire()).types  # nor the bend that one has on PQ at every moment
     untouched = scene(dot())
     untouched.wait(1)
     assert "FrameFinish" not in Model(untouched.to_wire()).types
@@ -188,7 +189,7 @@ def test_a_finish_by_its_name_gives_way_to_a_word(finishes):
     s.camera.finish = None  # a line after a play
     s.wait(1)
     half, end = (x for x, _ in finishes(s, 5, 12))
-    assert half["bloom"] == pytest.approx(.14) and end is None
+    assert half["bloom"] == pytest.approx(.07) and end is None
     s = scene(dot())
     s.camera.finish = "film"
     s.camera.finish = None
@@ -213,12 +214,16 @@ def test_a_picture_of_lit_things_has_a_films_finish_and_mathematics_on_a_bare_pa
     of_words = of(stone(), bloom=0)
     assert not of_words.get("bloom") and of_words["contrast"] == whole["contrast"]
     assert of(stone(), finish=None) is None and of(dot()) is None and of(P.Cube(), finish="film") == whole
-    # mathematics: its own words in plain colours, on a bare page
+    # mathematics: what a formula draws, and what one reads it by, on a bare page
     ax = P.ThreeDAxes()
     assert of(ax, ax.plot_surface(lambda x, y: P.expr.sin(x) * y), P.Sphere(color=P.RED)) is None
-    for more in (stone(), P.Cube(metalness=1), P.Box(9, 9, .1).shift(2 * P.IN)):
-        assert of(P.Cube(), more) == whole, more
+    assert of(P.Cube()) == of(P.Cube(), P.Sphere()) == whole  # bodies alone
     assert "FrameFinish" in Model(scene(P.Cube(), P.Haze(1 / 40)).to_wire()).types
+    # a floor, a rough surface and a ball of one's own on it leave it clean; a thing to look at and metal don't
+    hill = P.ParametricSurface(lambda u, v: (u, v, P.expr.sin(u) * v), color_by="height", roughness=.8)
+    assert of(hill.copy(), P.Box(9, 9, .1).shift(2 * P.IN), stone().scale(.2)) is None
+    for more in ((stone(),), (P.Box(9, 9, .1, metalness=1).shift(2 * P.IN),), (P.Box(9, 9, .1).shift(2 * P.IN), stone())):
+        assert of(hill.copy(), *more) == whole, more
     # a play moves a word from what the scene has; and what a later play brings decides from the first frame on, for one frame alone too
     s = scene(stone())
     s.play(s.camera.animate(rate_func=P.linear).set(vignette=0))
@@ -234,6 +239,30 @@ def test_a_picture_of_lit_things_has_a_films_finish_and_mathematics_on_a_bare_pa
     assert {**got, "fixed": 0} == {**whole, "fixed": 0, "time": got.get("time")} and under == 0
     (first, _), = finishes(alone, 5, at=Fraction(1, 2))
     assert {**first, "fixed": 0} == {**got, "fixed": 0}
+
+
+def test_before_a_pale_page_the_corners_stay(finishes):
+    def corners(background, *things):
+        s = P.Scene(fps=10, background=background)
+        s.add(stone(), *things)
+        s.wait(1)
+        return finishes(s, 5)[0][0].get("vignette")
+
+    assert not corners("#f2efe8") and not corners(P.WHITE)
+    assert corners("#101820") and corners(P.WHITE, P.Box(90, 90, .1).shift(2 * P.IN))  # a ground is a place
+    assert not corners(P.WHITE, P.Box(3, 3, .1).shift(2 * P.IN))
+
+
+@pytest.mark.skipif(not hasattr(P, "View"), reason="there are no views yet")
+def test_a_page_whose_solids_a_view_alone_shows_has_none():
+    def has(*under, at=(0, 0, 0)):
+        thing = P.Cube().shift(at)
+        view = P.View(P.Camera(look_at=thing, distance=6), width=4, height=3).to_corner(P.UR)
+        return "FrameFinish" in Model(scene(thing, *under, view).to_wire()).types
+
+    page = P.Rectangle(width=16, height=9, fill_color=P.WHITE, fill_opacity=1)
+    assert has() and has(page.copy().scale(.5))
+    assert not has(page) and not has(at=(0, 60, 0))
 
 
 @pytest.mark.parametrize("words, says", [
