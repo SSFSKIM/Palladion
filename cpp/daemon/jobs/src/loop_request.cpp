@@ -164,6 +164,7 @@ LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const
 // preview is the exact drawing, in half the time that a picture with its layers takes
 // (docs/doperpowers/specs/2026-12-23-n5-kept-layers-design.md).
 bool keeps_layers(const gpu::Device& device, const W::RenderSettings* s) {
+  if (std::getenv("PLD_KEEP_NONE")) return false;  // TRIAL
   if (device.deviceClass() != gpu::DeviceClass::VulkanCore || overlay_of(s) != render::coverage2d::kGroup) return false;
   const std::string preset = preset_name(s);
   const std::uint64_t most = preset == "master-1080p" ? 1920 * 1088 : preset == "master-4k" ? 4096 * 2176 : 0;
