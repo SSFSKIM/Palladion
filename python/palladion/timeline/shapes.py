@@ -44,6 +44,7 @@ from palladion.mobject.handle import Mobject
 from palladion.mobject.membership import members_now
 from palladion.paint import node as gradients
 
+from . import mapped
 from .animation import Change
 from .onstage import OnStage
 
@@ -54,6 +55,7 @@ _SEEN = ("fill_opacity", "stroke_opacity")
 _SHARED = frozenset((*PAINT, "brightness", "trim_start", "trim_end", "dash_offset", "geometry"))
 _GOES_WITH = frozenset((*PLACING, "opacity"))  # and what is drawn beside a leaf has from the leaf that holds it
 _PAINTS = (N.LinearGradient, N.RadialGradient, N.StopList, N.GradientStop)  # what a leaf's gradient is made of, under it
+_LOOK = ("fill_rule", "join", "cap", "miter_limit")  # how a node draws an outline (`core.nodes.Captured.look`)
 NOWHERE = 1e-9  # a way shorter than this is none
 REACH = 1024.0  # a way's middles are taken within this far of the scene's (a graph with a pole reaches past all numbers a frame holds)
 _FAR = 1e9  # the edge of a box that has nothing in it
@@ -130,7 +132,7 @@ class Shape:
     @property
     def staggered(self) -> bool:
         """Whether each part has a progress of its own, so that the object goes there by no one way."""
-        return bool(self.by.lag_ratio) or any(p.source.when is not None for p in self.pairs)
+        return bool(self.by.lag_ratio) and len(self.pairs) > 1 or any(p.source.when is not None for p in self.pairs)
 
     def goes(self, node) -> set:
         """Along which axes its way moves `node`, before any clip is written: both where that is not known then."""
@@ -447,7 +449,7 @@ class Shapes:
         for pair in shape.pairs:
             pair.captured = N.Captured(
                 self._end(pair.source, False), self._end(pair.target, drawer == "target" and pair.own), clock.interval,
-                shape.shares(shape.moving, pair.index), turned=bool(arc), look=self._look(pair), site=item.site)
+                shape.shares(shape.moving, pair.index), turned=bool(arc), site=item.site)
             pair.choice = N.draw(pair.node, pair.captured)
             self._place(pair)
         self._at_once(shape)
@@ -653,25 +655,29 @@ class Shapes:
                 return pair.choice
         return self.own(node)
 
-    @staticmethod
-    def _look(pair: Pair):
+    def _look(self, pair: Pair):
         """How the outline is drawn: the target's fill rule, ends and corners from the first frame on, since the picture
         keeps them when the change is over; those of the source where the target has no stroke. None: as the node's."""
         source, target = (leaf_of(e) for e in (pair.source, pair.target))
-        names = ("fill_rule", "join", "cap", "miter_limit")
-        plain = PathSwitch([])
-        of = next((n for n in (source, target) if isinstance(n, N._Path2D)), plain)
-        look = [getattr(of, k) for k in names]
+        item, plain = pair.shape.item, PathSwitch([])
+        look = list(self._drawn_as(next((n for n in (source, target) if isinstance(n, N._Path2D)), plain), item))
         if isinstance(target, N._Path2D):
-            look[0] = target.fill_rule
-            if not (isinstance(w := target.base("stroke_width"), (int, float)) and w == 0):
-                look[2] = target.cap
-                if look[1] != target.join:
-                    look[1], look[3] = target.join, target.miter_limit
+            its = self._drawn_as(target, item)
+            look[0] = its[0]
+            if (self._held(target, "stroke_width", item) or (1.0,))[0] != 0:
+                look[2] = its[2]
+                if look[1] != its[1]:
+                    look[1], look[3] = its[1], its[3]
         mine = pair.node if isinstance(pair.node, N._Path2D) else plain
-        if getattr(mine, "dash", None) is None and look == [getattr(mine, k) for k in names]:
+        if getattr(mine, "dash", None) is None and look == [getattr(mine, k) for k in _LOOK]:
             return None
         return tuple(look)
+
+    def _drawn_as(self, node, item) -> tuple:
+        """The `_LOOK` of what `node` draws as `item` begins: its own, or that of the outline an earlier change gave it."""
+        choice = self.drawing(node, item) if id(node) in self._of else None
+        got = next((p.captured.look for p in self._of.get(id(node), ()) if p.choice == choice), None)
+        return got or tuple(getattr(node, k) for k in _LOOK)
 
     def went(self, made: int) -> tuple:
         """How far the way of a change of shape goes in the scene, x and y, for what is written before that is known; `made`:
@@ -777,6 +783,7 @@ class Shapes:
         self._shared()
         for shape in self.all:  # before these say themselves that they write outlines
             self._refuse_warps(shape)
+            self._refuse_poses(shape)
         for shape in self.all:
             self._refuse_lost(shape)
             for pair in shape.pairs if shape.stays else ():  # who asks for its points finds they are not as made
@@ -784,12 +791,14 @@ class Shapes:
                     c.authors.setdefault((id(pair.node), "geometry"), []).append(shape.item)
         for shape in self.all:
             c.current = shape.item
+            self._refuse_lights(shape)
             for pair in shape.pairs:
                 d = pair.captured
                 for role in ("source", "target"):
                     e = getattr(d, role)
                     if e.node is not None and not e.point:
                         setattr(d, role, replace(e, choice=self.drawing(e.node, shape.item)))
+                d.look = self._look(pair)
             c.tween(shape.progress, "value", start=(0.0, 0.0), to=(1.0, 0.0), during=shape.clock)
             moved = len(self._moved)
             self._way(shape)
@@ -908,6 +917,57 @@ class Shapes:
                         f"{_said(w)} bends the outline of {_name(n)} while {_said(item)} changes its shape: one outline goes "
                         "one way. Play one after the other, `Sequential(...)`, or change into the bent shape, "
                         "`Transform(x, y.copy().apply_function(f))`", *w.site[:2])
+
+    def _refuse_lights(self, shape: Shape) -> None:
+        """What is drawn inside a leaf is as bright as that: refuses parts with no partner that would not be."""
+        item, inside = shape.item, {id(p.node): p.leaves[0] for its in self._parts.values() for p in its if len(p.leaves) == 1}
+        inside.update((id(p.node), p.leaves[0]) for p in shape.pairs if len(p.leaves) == 1)
+        if not any(id(p.node) in inside for p in shape.pairs) or not any(map(self._bright, shape.pairs)):
+            return
+
+        def held(n):
+            return 1.0 if n is None else self._held(n, "brightness", item) or (id(n),)
+
+        def lit(pair) -> tuple:
+            return tuple(held(leaf_of(e)) for e in (pair.source, pair.target))
+
+        by = {id(p.node): p for p in shape.pairs}
+        for p in shape.pairs:
+            if (leaf := inside.get(id(p.node))) is None:
+                continue
+            of = by.get(id(leaf))
+            if lit(p) != (lit(of) if of is not None else (held(leaf),) * 2):
+                raise DiagnosticError(
+                    "MANIM_FORM_UNSUPPORTED",
+                    f"{_said(item)}: the parts of {shape.by.target_mobject!r} or of {shape.by.mobject!r} differ in brightness, and "
+                    "one of them that has no partner is drawn inside another, as bright as that. " + (
+                        "Write `ReplacementTransform(x, y)`, where each part is y's own, or give them one brightness"
+                        if shape.stays else "Give them one brightness, or fade from one to the other"), *item.site[:2])
+
+    def _refuse_poses(self, shape: Shape) -> None:
+        """What the outlines are taken in is the pose of what draws them, as the change begins. One that an accent or an entrance
+        gives for the moment would leave them off by as much when it is over; and where each part has a time of its own the way
+        to the target is in the outlines, which a turn or a size of the object meanwhile would turn and size with them."""
+        c, item = self.compiler, shape.item
+        for n in {id(n): n for p in shape.pairs for n in _above(p.node)}.values():
+            for w in c.moves.of.get(id(n), ()):
+                if w.item is item or getattr(w.item, "_changes_shape", False) or c._holds(w.item, item) or (
+                        got := c._solved_pair(w.interval, shape.clock.interval)) is None:
+                    continue
+                ((a, b), (start, end)), (lo, hi) = got, w.change.window
+                if a + lo * (b - a) < start < a + hi * (b - a) and mapped.ends_as_it_starts(w.change) and \
+                        not mapped.ends_as_it_starts(w.change, (start - a) / (b - a)):
+                    raise DiagnosticError(
+                        "MANIM_FORM_UNSUPPORTED",
+                        f"{_said(w.item)} moves, turns or sizes {_name(n)} for a moment, and {_said(item)} begins while it does: "
+                        "what that ends as would be off by as much when the first is over. Start the change with it, "
+                        f"`.at(first.start)`, or after it", *item.site[:2])
+                if shape.staggered and any(n is x for x in shape.nodes) and w.change.prop != "translation" and a < end and start < b:
+                    raise DiagnosticError(
+                        "MANIM_FORM_UNSUPPORTED",
+                        f"{_said(w.item)} turns or sizes {_name(n)} while its parts go to the shape of another one after the "
+                        f"other ({_said(item)}, lag_ratio=): the way there would turn with them. Leave out lag_ratio, or turn "
+                        "and size it before or after", *w.item.site[:2])
 
     def _shared(self) -> None:
         """What an animation writes on a leaf that has a part with no partner it writes on that too, where it acts on what
@@ -1566,8 +1626,12 @@ class Shapes:
     @staticmethod
     def _shines(pair: Pair) -> bool:
         """Whether `pair`'s node says how bright it is: not what a leaf holds, which shines as that does."""
-        ends = [n for e in (pair.source, pair.target) if (n := leaf_of(e)) is not None]
-        return (pair.own or len(pair.leaves) > 1) and any(n.clips("brightness") or n.base("brightness") != 1 for n in ends)
+        return (pair.own or len(pair.leaves) > 1) and Shapes._bright(pair)
+
+    @staticmethod
+    def _bright(pair: Pair) -> bool:
+        return any(n.clips("brightness") or isinstance(v := n.base("brightness"), Expr) or v != 1
+                   for e in (pair.source, pair.target) if (n := leaf_of(e)) is not None)
 
     def _gradients(self, shape: Shape, pair: Pair, own: str | None) -> None:
         """What the gradients of `pair`'s node hold, from one end's to the other's."""
