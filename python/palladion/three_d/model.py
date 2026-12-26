@@ -152,6 +152,8 @@ def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool) -> ModelSurfa
         m.color, 0.0 if hidden else m.opacity, m.metalness, m.roughness)
     if m.specular != 1:
         node.specular = m.specular
+    for word, value in m.over:
+        setattr(node, word, value)
     if any(m.emission):
         node.emission = m.emission
     laid: dict = {}

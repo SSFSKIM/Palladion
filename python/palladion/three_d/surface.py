@@ -78,12 +78,14 @@ class ParametricSurface(SurfaceHandle):
     put while the surface moves. State it where colours are to be read as numbers: a longer scene can have another range.
     `lines=` are thin lines of constant u and of constant v on it: (10, 36) divides it into 10 cells along u and 36 along v,
     True into as many as fit its shape, and a `P.SurfaceLines` says their colour and width too. A surface coloured by value has them, one of a stated colour has none, and `lines=False` takes them away.
+    `coat=`, `coat_roughness=`, `coat_normal=`, `anisotropy=`, `anisotropy_turn=`, `sheen=` and `sheen_roughness=`, a varnish over it,
+    a gloss drawn out one way and the soft rim of cloth, are the properties of these names (`SurfaceHandle`).
     `material=` is a `ShaderMaterial`, which gives all of its look.
     Both sides are drawn unless `double_sided=False`. `casts_shadows=False`: it keeps no light out."""
 
     def __init__(self, fn, *, u_range=(0, 1), v_range=(0, 1), resolution=32, color=None, color_by=None, palette=None,
                  color_range=None, lines=None, metalness=0.0, roughness=0.5, specular=1.0, normal=None, occlusion=None, double_sided: bool = True,
-                 casts_shadows: bool = True, material=None, key: str | None = None, checkerboard_colors=None):
+                 casts_shadows: bool = True, material=None, key: str | None = None, checkerboard_colors=None, **over):
         if checkerboard_colors:
             refuse_checkerboard(f"{type(self).__name__}(checkerboard_colors=...)")
         if material is not None and lines:
@@ -94,7 +96,7 @@ class ParametricSurface(SurfaceHandle):
                        casts_shadows=casts_shadows, key=key, type_name="ParametricSurface")
         surface_look(node, type(self).__name__, material=material, color=color, default="height", color_by=color_by,
                      palette=palette, color_range=color_range, metalness=metalness, roughness=roughness, specular=specular, normal=normal,
-                     occlusion=occlusion)
+                     occlusion=occlusion, **over)
         if material is None:
             node.lines = _lines(node, type(self).__name__, lines, node.color_by is not None)
         super().__init__(node)

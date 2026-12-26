@@ -95,18 +95,19 @@ class _Closed(SurfaceHandle):
 
 class Solid(_Closed):
     """A mesh drawn moved, turned and stretched: what the solids below are. `color`, `roughness`, `metalness` and `specular`
-    are each one for all of it or an `ImagePaint`; `normal` and `occlusion` are images (`three_d/images.py`). `material` is a
-    `ShaderMaterial` in place of them all."""
+    are each one for all of it or an `ImagePaint`; `normal` and `occlusion` are images (`three_d/images.py`). `coat`, `coat_roughness`,
+    `coat_normal`, `anisotropy`, `anisotropy_turn`, `sheen` and `sheen_roughness`, a varnish over it, a gloss drawn out one way and the soft
+    rim of cloth, are the properties of these names (`SurfaceHandle`). `material` is a `ShaderMaterial` in place of them all."""
 
     _closes = (False, False)
 
     def __init__(self, shape, *, place=(0., 0., 0.), turn=(0., 0., 0., 1.), size=(1., 1., 1.), color=None, default=BLUE,
                  opacity=None, metalness=0.0, roughness=0.5, specular=1.0, normal=None, occlusion=None, material=None,
-                 casts_shadows: bool = True, glow=None, key: str | None = None):
+                 casts_shadows: bool = True, glow=None, key: str | None = None, **over):
         what = type(self).__name__
-        node = Surface(mesh=shape.mesh, uvs=shape.uvs, casts_shadows=casts_shadows, key=key, type_name=what.lstrip("_"))
+        node = Surface(mesh=shape.mesh, uvs=shape.uvs, tangents=self._ways(shape), casts_shadows=casts_shadows, key=key, type_name=what.lstrip("_"))
         surface_look(node, what, material=material, color=color, default=default, metalness=metalness, roughness=roughness,
-                     specular=specular, normal=normal, occlusion=occlusion, closes=shape.closes)
+                     specular=specular, normal=normal, occlusion=occlusion, closes=shape.closes, **over)
         if opacity is not None:
             node.opacity = opacity
             _see_through(node, opacity)
@@ -114,6 +115,10 @@ class Solid(_Closed):
         super().__init__(node)
         self._closes = shape.closes
         self._first_effects(None, glow)
+
+    def _ways(self, shape):
+        """The way in which its gloss would be drawn out at each point, where its u and v don't say one: its node's `tangents`."""
+        return None
 
 
 class Sphere(Solid):
@@ -428,13 +433,26 @@ class Extrusion(Solid):
 
 
 class _Turned(Solid):
-    pass
+    def _ways(self, shape):
+        """Round the axis it is turned about, as a lathe's marks lie; of a flat side through that, away from it."""
+        if shape.uvs is not None or not len(shape[2]):
+            return None
+        points, normals = np.asarray(shape[0]), np.asarray(shape[2])
+        out = np.zeros((len(points), 4))
+        for way in (np.column_stack([points[:, 0], points[:, 1], np.zeros(len(points))]), np.column_stack([-points[:, 1], points[:, 0], np.zeros(len(points))])):
+            way = way - normals * np.einsum("ij,ij->i", way, normals)[:, None]
+            size = np.linalg.norm(way, axis=1)
+            sure = size > 1e-6 * max(np.abs(points).max(), 1e-30)
+            out[sure, :3] = way[sure] / size[sure, None]
+        out[~out[:, :3].any(1), 0] = 1.0  # on the axis
+        out[:, 3] = 1.0
+        return out.reshape(-1)
 
 
 class _Sweep(_Closed):
     """The side of a solid of revolution whose angle follows a value: a stretch of the profile without corners, turned."""
 
-    def __init__(self, arc, angle, n: int, color, opacity, metalness, roughness, specular, material, casts_shadows, key):
+    def __init__(self, arc, angle, n: int, color, opacity, metalness, roughness, specular, material, casts_shadows, key, **over):
         def at(powers, t):
             out = powers[-1]
             for c in powers[-2::-1]:
@@ -445,7 +463,7 @@ class _Sweep(_Closed):
                        u_range=(0, 1), v_range=(-1, 1), samples=(n + 1, arc.sides + 1), casts_shadows=casts_shadows,
                        key=key, type_name="Sweep")
         surface_look(node, "SolidOfRevolution", material=material, color=color, default=BLUE, metalness=metalness, roughness=roughness,
-                     specular=specular)
+                     specular=specular, **over)
         if opacity is not None:
             node.opacity = opacity
             _see_through(node, opacity)
@@ -464,7 +482,7 @@ class SolidOfRevolution(Solids):
 
     def __init__(self, profile, axis=C.OUT, angle=C.TAU, *, about_point=C.ORIGIN, color=None, opacity=None, resolution=None,
                  metalness: float = 0.0, roughness: float = 0.5, specular: float = 1.0, material=None, casts_shadows: bool = True,
-                 key: str | None = None):
+                 key: str | None = None, **over):
         what = type(self).__name__
         turn = fold(angle)
         if not is_expr(turn) and not 0 < turn <= C.TAU * (1 + 1e-9):
@@ -496,7 +514,7 @@ class SolidOfRevolution(Solids):
         far = max(float(line.points[:, 0].max()) for line, _ in lines)
         n = _even(_sides(resolution, far, what))
         look = dict(color=ink if color is None else color, material=material, opacity=opacity, metalness=metalness, roughness=roughness, specular=specular,
-                    casts_shadows=casts_shadows)
+                    casts_shadows=casts_shadows, **over)
         try:
             parts = self._swept(pieces, turn, n, look) if is_expr(turn) else [
                 _Turned(Shape(*shapes.join(*(shapes.revolved(p[0], p[1:], float(min(turn, C.TAU)), n) for p in pieces))),
