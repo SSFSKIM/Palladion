@@ -220,6 +220,9 @@ struct DeviceOptions {
     // own (timing it orders its queue), and Metal reads no interval. Tests and tools that read the interval turn it on;
     // a rate is measured with it off (the plan's residue 37).
     bool submissionTiming = false;
+    // DeviceLimits::textureBorder as a test gives it, a power of two of at least 64 KiB, or 0 for none, in place of the
+    // device's own. A small one lets a device with little memory show what a large frame meets.
+    std::optional<uint64_t> textureBorder;
     // Vulkan: how many timestamps one command list may write; those past it are not written. More only for a program that
     // times every dispatch of a frame, which may have hundreds.
     uint32_t timestampsPerList = 64;
@@ -2257,6 +2260,8 @@ public:
     virtual uint64_t stagingCharge(uint64_t bytes) const = 0;
     // needOf for this device: a texture as the backend places it (its size and alignment there, which needOf, knowing
     // no device, counts as the texture's bytes), never less than its bytes: need(g) >= needOf(g, class) part by part.
+    // Where the device has a border no texture lies across (DeviceLimits::textureBorder), the textures' part also holds
+    // what record's placement of them leaves free before each, so a frame admitted for it needs no growth for them.
     // A multisampled texture the facts deny (msaaRefusal) is counted at its bytes without asking the driver, and that
     // figure is no promise it can be made: a recording that binds it is refused by name.
     virtual Reservation need(const PassGraph&) = 0;

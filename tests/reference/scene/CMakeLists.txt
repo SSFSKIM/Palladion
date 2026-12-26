@@ -17,6 +17,7 @@ target_compile_definitions(pld-exact-frame PRIVATE PALLADION_AGX_OCIO="${CMAKE_S
 set_target_properties(pld-exact-frame PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 pld_test(pld_reference_scene_test SOURCES tests/scene_test.cpp tests/schema_test.cpp DEPS pld_reference_scene LABELS reference)
+set_tests_properties(pld_reference_scene_test PROPERTIES TIMEOUT 2400)  # over 600 s on a hosted runner
 add_test(NAME pld_exact_frame_python
   COMMAND "${PALLADION_PYTHON3}" -m pytest -q "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 set_tests_properties(pld_exact_frame_python PROPERTIES LABELS reference
