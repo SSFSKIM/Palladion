@@ -62,6 +62,10 @@
 # 66: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
 # 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
-# 68: groups, blends and every paint on a card (InWorldCard.groups in the snapshot).
-version = 68
-fingerprint = "9de36e16f57df5e570b3ef1406a51f33f8be580ebf00ebe32cc79bd79710f381"
+# 68 (the number is given at the merge): 3D light. A lamp at a place: LightKind.Ball with LampRadius, ConeAngle and ConeSoftness, and
+#     Light.stands_in. What a lamp is for: Things, Light.lights and Light.casts. LightSpecular and LightDiffuse. A surface's Specular,
+#     Coat, CoatRoughness, Anisotropy, AnisotropyTurn, Sheen and SheenRoughness with their images, and Surface.strand and scale_tilt.
+#     What surfaces send on of the light: SentLight, Baked.sent_light and Surface.lights_others. In a snapshot the same.
+# 69 (likewise): groups, blends and every paint on a card (InWorldCard.groups in the snapshot).
+version = 69
+fingerprint = "TODO"

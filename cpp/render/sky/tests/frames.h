@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "choose.h"
 #include "exact.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/loop/fused_outputs.h"
@@ -24,7 +25,7 @@ namespace palladion::render::sky::test {
 
 struct FramesAsk {
   std::uint32_t width = 1920, height = 1080, steps = 1;
-  std::string group{};  // for all the kinds; the engine's own where empty; or "exact.<rays>" (exact.h)
+  std::string group{};  // choose.h's; or "exact.<rays>" (exact.h)
   std::uint32_t workers = 0, window = 0;        // 0: the engine's
   bool film = false;  // of more steps than one: blurred as a film's frames are, from two views and over half of each
   std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver{};
@@ -55,8 +56,9 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
     s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps, s.shutter_angle = ask.film ? ask.angle : s.shutter_angle;
     for (auto& line : preset.class_preferences)
       if (ask.edges && view3d::cleans(line->node)) line->implementations = {view3d::edge_group(*ask.edges)};
+    if (!many) return choose(preset, ask.group);
     for (auto& line : preset.class_preferences)
-      if (!ask.group.empty() && (line->node == kSkyLight || (!many && (line->node == kSkyNow || line->node == kKeyLight)))) line->implementations = {ask.group};
+      if (line->node == kSkyLight) line->implementations = {ask.group};
   }, parts);
   loop::EngineOptions options;
   options.poolThreads = ask.workers;

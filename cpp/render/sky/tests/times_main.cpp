@@ -2,7 +2,7 @@
 //
 //   pld-sky-times PACKAGE FRAMES [WIDTH HEIGHT [STEPS [GROUP]]]
 //       FRAMES: first-last. STEPS: past 1, blurred as a film's
-//       frames are. GROUP: one of sky.h's qualities, or of shadows.h's rays. A line of JSON on standard output: of the frames in which
+//       frames are. GROUP: choose.h's. A line of JSON on standard output: of the frames in which
 //       no key view was lit, each node's milliseconds, the middle of theirs, and each pass's; and
 //       the middle of what the key views cost, where one was; the mean of all frames, and the slowest; and how many of each kind of
 //       structure and of key views were built in one; and each node by itself, where a frame has several of a kind; and what
@@ -16,9 +16,9 @@
 
 #include "palladion/ir/container.h"
 #include "palladion/render/source/package.h"
-#include "palladion/render/shadows/shadows.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/lit.h"
+#include "choose.h"
 #include "world.h"
 
 namespace palladion::render::sky::test {
@@ -64,8 +64,7 @@ TEST(Package, Times) {
     for (auto& line : preset.class_preferences)
       if (const char* edges = std::getenv("EDGES"); edges && view3d::cleans(line->node))
         line->implementations = {view3d::edge_group(std::strtof(edges, nullptr))};
-      else if (group.starts_with("shared_rays") ? (line->node == shadows::kLampSharesKind || line->node == shadows::kLampSharesFromFirst) : !group.empty() && (line->node == kSkyLight || line->node == kSkyNow || line->node == kKeyLight))
-        line->implementations = {group};
+    choose(preset, group);
   }, parts);
   const auto store = std::make_shared<view3d::TestStore>(*dev);
   source::PackageSource source(std::make_shared<source::SceneWorkers>(scene), frames, job.registry, job.preset, store,

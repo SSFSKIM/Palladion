@@ -1,9 +1,10 @@
 // N4's display-linear picture: the arithmetic of one step's contribution and of closing a run, the one copy. Y10 stores
 // exactly rounded samples at edges; the summary averages are not an equivalent source, for the view runs on each sample.
 //
-// For a kernel in a module with NO_CONTRACT, compiled after the generated views.slang (ocioViewTransform). It declares
+// For a kernel in a module with NO_CONTRACT, compiled after the generated views.slang (viewLight). It declares
 // its push block `g` with `float* tables` (the linear background, the exposure where there is one, then the view transforms'
 // tables) and `uint flags` (HAS_VIEW, HAS_OVERLAY; bits 8 to 13 the view transform; OVERLAY_ABOVE, EXPOSED). composite.h's composite_step::Inputs has the values.
+#include "../common/palladion/light_colour.slang"
 #include "../tier1/half16.slang"
 #include "overlay_record.slang"
 #include "overlay_over.slang"
@@ -27,10 +28,13 @@ bool ofFinish(uint flag) { return false; }
 bool ofFinish(uint flag) { return (g.flags & flag) != 0u; }
 #endif
 float ocioTableAt(uint i) { return g.tables[4u + i]; }
-float reinhardW4(float x) { return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
+float3 reinhard(float3 light) {  // of a channel over sRGB's primaries
+    const float3 x = fromLight(light);
+    return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0);
+}
 float3 viewTransform(float3 x) {
-    if ((g.flags >> 8 & 0x3fu) == 1u) return float3(reinhardW4(x.x), reinhardW4(x.y), reinhardW4(x.z));
-    return srgbDecode(ocioViewTransform(g.flags >> 8 & 0x3fu, x));
+    if ((g.flags >> 8 & 0x3fu) == 1u) return reinhard(x);
+    return viewLight(g.flags >> 8 & 0x3fu, x);
 }
 #ifndef OWN_LOOK  // of a kernel that has a toneMap of its own (finish_light.slang)
 // Under a finish's exposure the look sees its light so, and gives it back as light that has none: whoever finishes the picture

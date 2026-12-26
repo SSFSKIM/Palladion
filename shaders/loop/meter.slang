@@ -26,7 +26,7 @@ static const uint ABOVE = 4u;
 // What compose_step.slang asks of its kernel. No look and no background is used here.
 struct Unused { float* tables; uint flags; };
 static const Unused g = { nullptr, 0u };
-float3 ocioViewTransform(uint view, float3 x) { return x; }
+float3 viewLight(uint view, float3 x) { return x; }
 #include "../regions/compose_step.slang"
 
 static const float LIGHT_FROM = 16.0, LIGHT_STEPS = 128.0, FAR_FROM = 8.0, FAR_STEPS = 170.0;  // meter.h's
@@ -49,7 +49,7 @@ void csMeter(uint3 t : SV_DispatchThreadID) {
         light = float3(0.0);
         [ForceUnroll] for (uint j = 0; j < 4u; ++j) {
             const Parts at = placeAt(places, j);
-            light += shares[j] * (at.ow.xyz + at.s.xyz);
+            light += shares[j] * (at.ow.xyz + fromLight(at.s.xyz));
         }
         if (ov.a != 0.0 || any(ov.o != 0.0)) light = overlayOver(ov.o, ov.a, light, (gMeter.flags & ABOVE) != 0u);
         if (ov.a <= 0.5) distance = gMeter.distance.Load(int3(int2(xy), 0));

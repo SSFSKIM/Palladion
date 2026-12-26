@@ -550,7 +550,7 @@ float3 onePicture(Exposure e, float m, out bool near) {
         if (j != 0u) {
             const float3 across = j < 3u ? e.across : -e.across;  // two and two that lie across from each other
             p.s.xyz = max(s + ((j & 1u) != 0u ? 0.5 : -0.5) * (across + e.down), 0.0);
-            p.s.w *= luminanceOf(p.s.xyz) / max(luminanceOf(s), 1e-20);
+            p.s.w *= lightLuminance(p.s.xyz) / max(lightLuminance(s), 1e-20);
         }
         const float3 of = placePicture(p, m);
         if (j == 0u) seen = of;
@@ -1362,7 +1362,7 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
         float4 ow = c;
         float3 s = d;
         apart(ow, s);
-        cover += w * ow.w * luminanceOf(s);
+        cover += w * ow.w * lightLuminance(s);
         held += w;
         if ((k - first) % few != few - 1 && k != last) continue;
         const float both = held;

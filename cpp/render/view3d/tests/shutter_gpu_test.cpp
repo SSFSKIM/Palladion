@@ -584,7 +584,7 @@ struct Crossing {
   float wide, way;
   enum Ground { Black, White, Grey, Wall } ground;  // the bare background, or a dim wall
 };
-constexpr const char* kLook = "AgX film";
+constexpr const char* kLook = "film 2";
 constexpr double kLamp[3] = {24, 18, 11}, kWall[3] = {.05, .045, .04};
 constexpr double kTop = 100.3, kBottom = 130.6, kMiddle = 320.2;  // px
 std::shared_ptr<const scene::FrameDescription> crossing(const Meshes& meshes, const Crossing& c, U steps) {
