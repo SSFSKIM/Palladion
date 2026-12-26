@@ -383,6 +383,32 @@ struct Drawer {
   }
 };
 
+// Both the cards under glass and the ones clear of it must be drawn exactly once across a cut through their rows.
+TEST(CardsGpu, ACutLeavesTheSameCardsUnderGlassAndBesideIt) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::AppleTile) GTEST_SKIP() << "Metal cuts the cards' passes into rows";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  for (bool lit : {false, true}) {
+    SCOPED_TRACE(lit);
+    // At 5K, one dispatch for the whole view is over the hard ceiling. Plan it without allocating its pools.
+    Frame large;
+    const Shot one{.which = Shot::Drawn, .cards = 1, .width = 5120, .height = 2880};
+    ASSERT_NO_FATAL_FAILURE(instantiate_frame(*dev, draw.reg, draw.pl, describe(meshes, one), meshes, draw.store,
+                                              {.width = one.width, .height = one.height, .lit = lit, .cards = Ask::Cards::Pictures}, large));
+    const Shot shot{.which = Shot::Drawn, .glass = true, .pile = 1, .width = 512, .height = 288};
+    const auto frame = describe(meshes, shot);
+    Ask ask{.width = shot.width, .height = shot.height, .lit = lit, .cards = Ask::Cards::Pictures};
+    std::vector<std::uint8_t> whole, parts;
+    ASSERT_NO_FATAL_FAILURE(draw(frame, ask, whole));
+    ask.dispatch_ns = 100'000;
+    ASSERT_NO_FATAL_FAILURE(draw(frame, ask, parts));
+    EXPECT_TRUE(draw.ran.contains("coverage2d.cards"));
+    EXPECT_EQ(parts, whole);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A Mac without ray tracing draws the full light of a panel in the raster. When a card moves that shading into
 // the resolve, the panel must still light both the hills and the glass.
 TEST(CardsGpu, ACardLeavesTheWholeLightOfAPanelOnTheOtherSurfaces) {

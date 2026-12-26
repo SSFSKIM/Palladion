@@ -875,6 +875,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
          own(Shaded, Read, cs), own(DrawId, Read, cs), own(Depth, Read, cs), own(runs, Read, cs)}, {}, {}};
       use_surfaces(join, nodes.front(), cs, picture_port(nodes.front()));
       join.cost = shades.cost;
+      if (apple) join.cut = shades.cut;
       f.passes.insert(f.passes.begin() + Resolve + 1, std::move(join));
       f.passes.insert(f.passes.begin(), std::move(sort));
       f.passes.insert(f.passes.begin(), PassTemplate{"clear bins", Fill, 0, Axis::None, {own(runs, Write, copy)}, {}, {}});
@@ -934,6 +935,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
           over.uses.push_back(own(Meshes, Read, cs)), over.table = Meshes;
         }
         over.cost = f.passes[resolves].cost;
+        if (apple) over.cut = f.passes[resolves].cut;
         f.passes.insert(f.passes.begin() + resolves + 2, std::move(over));
       }
     }
@@ -1582,6 +1584,18 @@ abi::Resolve shaded_order(abi::Resolve p) {
   return p;
 }
 
+// On Metal even one card can put a 5K view past the dispatch ceiling. Its two passes take whole rows,
+// firstRow to width as in csPixelsLimited, with the last group's extra threads turned away (VIEW_CARD_ROWS).
+void card_rows(RecordContext& c, gpu::PassEncoder& e, U pipeline, abi::Resolve push) {
+  push = shaded_order(push);
+  U rows = c.height;
+  if (c.tmpl.cut) {
+    push.first_row = U(c.chunk.begin), push.width = U(c.chunk.end);
+    rows = push.width - push.first_row;
+  }
+  e.dispatch(c.pipelines[pipeline], &push, sizeof push, (c.width + 7) / 8, (rows + 7) / 8);
+}
+
 // The cards of the pixels that have a list join it.
 void join_cards(RecordContext& c, bool lit) {
   const auto& f = frame(c.frame);
@@ -1592,8 +1606,7 @@ void join_cards(RecordContext& c, bool lit) {
   abi::Resolve push{};
   push.step = addr(0), push.draws = addr(1), push.heads = addr(2), push.nodes = addr(3), push.report = addr(4) + offsetof(Report, samples);
   push.opaque_color = addr(5) + shaded_at(c, lit), push.opaque_draw = e->handle(c.uses[6][0]), push.opaque_depth = e->handle(c.uses[7][0]);
-  push = shaded_order(push);
-  e->dispatch(c.pipelines[in_air(f, c.pipelines) + JoinLists], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
+  card_rows(c, *e, in_air(f, c.pipelines) + JoinLists, push);
   e->end();
 }
 
@@ -1643,8 +1656,7 @@ void cards_over(RecordContext& c, bool lines) {
   push.opaque_color = addr(4) + shaded_at(c, true), push.opaque_draw = tex(5, 0), push.opaque_depth = tex(6, 0);
   push.ow = tex(8, 0), push.s = tex(8, 1), push.edge = tex(8, 2), push.store = e->address(c.uses[8][3]), push.entity = ~Bytes{0};
   if (lines && !(push.lines = put_lines(c, *e, false))) return;
-  push = shaded_order(push);
-  e->dispatch(c.pipelines[in_air(f, c.pipelines) + CardResolve], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
+  card_rows(c, *e, in_air(f, c.pipelines) + CardResolve, push);
   e->end();
 }
 
@@ -2555,7 +2567,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   }
   if (shaded && cards) {
     const std::size_t first = x.modules.size();
-    x.modules.insert(x.modules.end(), {shaders::sort_cards(), shaders::view_card_ids(), pictures_only ? shaders::view_shade_cards_metal() : shaders::view_shade_cards()});
+    x.modules.insert(x.modules.end(), {shaders::sort_cards(), shaders::view_card_ids(), metal ? shaders::view_shade_cards_metal() : shaders::view_shade_cards()});
     x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[first], "csSortCards", "view3d.sort_cards"});
     auto q = id_step::pipeline("view3d.card.surfaces");
     q.module = x.modules[first + 1], q.vertex = "vsTiles", q.fragment = "fsTileId";
