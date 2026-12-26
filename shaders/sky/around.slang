@@ -25,6 +25,7 @@ import palladion.gpu.push;
 #include "../view3d/surfaces.slang"
 #include "../view3d/copied.slang"
 #include "parts.slang"
+#include "../kept/product.slang"
 #include "../rays/let_by.slang"
 #include "../rays/nearest.slang"
 
@@ -54,6 +55,7 @@ static const uint kOpen = 2u;   // nothing that stands still is in anything's wa
 static const uint kParts = 4u;  // the product is what an open surface's light is to be multiplied by, not that light
 static const uint kFront = 8u;  // the nearest see-through surfaces, which are in no key view: all of them ask as what moves does
 static const uint kNoSky = 32u;  // only a fill's light is asked for: what stands past its reach is not looked for, and Opens is told of what it leaves
+static const uint kSomeTiles = 64u;  // another product has the light of all places but some, whose tiles ask
 static const float4 kWaits = float4(-1, 0, 0, 0), kWaitsMoving = float4(-2, 0, 0, 0), kNoLight = float4(0, 0, 0, -1);
 static const float kOfMoving = 2.0;  // engine.sky_now adds it to the fill's part where it is a moving surface's own light
 
@@ -72,7 +74,7 @@ struct SkyFrame {
     float reach;      // metres: what stands further off takes nothing of a fill
     float weight;     // of the second key view
     uint through;     // as `draws`; 0: nothing is translucent
-    uint flags;       // kMoved, kOpen, kParts, kFront, kNoSky
+    uint flags;       // kMoved, kOpen, kParts, kFront, kKnotted, kNoSky, kSomeTiles
     uint by;          // the view's surfaces are those of every `by`th pixel each way
     uint carry;       // as `draws`: three rows a draw, which take a point of its to where it was in the view that `now` is of;
                       // 0: nothing has moved since
@@ -176,6 +178,9 @@ struct From {
     CopiedPlaces places;  // `then`: that view's
     uint draws, pad;   // how many there are: the word of every copy's chunk (surfaces.slang, drawIn)
     uint4* knots;      // the product's (Knots::at)
+    uint* asked;       // engine.light_kept's (kept/product.slang): the sky's section of its records,
+    uint4* round;      // what is known of the pixels that stand apart, by rows, and kWaits of those that are asked for,
+    uint keptRoom, pad2;  // and how many records it has of the others
 };
 CopiedPlaces* placesOf(From* f) { return (CopiedPlaces*)(uint64_t(f) + 128u); }  // Metal takes no field's address
 struct Push<Light> {
@@ -186,7 +191,7 @@ struct Push<Light> {
     [MayBeNullIn("csNear")]  // the same
     uint4* work;    // Found by pixel and then by Surface::index; as much again between the filter's two passes; and as much as
                     // that for their Opens. csKnots says what a frame's first have in it
-    [MayBeNullIn("csOwnAll csOwnMoved csOwnFresh csExact")]  // a number to them
+    [MayBeNullIn("csOwnAll csOwnMoved csOwnFresh csOwnSome csExact")]  // a number to them
     uint* edge;     // to *Own*, which band they are; else by 4 x 4: how far off what is in the way stands, metres, two halves:
                     // for the sky, for a fill. Less than 0 where the rays agree; 0 where nothing is in the way
     uint4* others;  // Surfaces::rest
@@ -282,6 +287,8 @@ Opens times(Opens x, float share) {
 // ends, and all of a key view's in one may be a tenth of a second. A band is 67 million rays, and the last has all the rest.
 // node.cpp's.
 static const uint kBands = 16u, kFrameBands = 4u, kBand = 1u << 18, kFrameBand = 1u << 21;  // surfaces
+static const uint kTogether = 8u, kSomeBand = 1u << 18;  // of kSomeTiles: so many surfaces a group, whose lanes divide each one's rays,
+                                                         // since a pass of few takes as long as its longest lane
 static const uint kBandSizes = 16u;                    // of `own`: the bands' arguments, 4 words each
 static const uint kHead = 16u, kOwnHead = kBandSizes + 4u * kBands;  // words
 static const uint kKeptWords = 6u;                     // of one of a key view's other surfaces: k, light and Opens
@@ -317,6 +324,7 @@ bool inList(inout uint group, uint which, uint2 part) {
     group += part.x;
     return part.y == 0u || group < g.lists[4u * which];
 }
+uint listOf(uint which) { return (g.frame->flags & kSomeTiles) != 0u ? kAsk : which; }  // few tiles are not sorted by their edges
 uint2 wordsOf(uint64_t v) { return uint2(uint(v), uint(v >> 32)); }
 float2 edgeAt(int2 b) {
     const uint w = g.edge[b.y * int(blocks().x) + b.x];
@@ -896,6 +904,27 @@ void csApart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
     GroupMemoryBarrierWithGroupSync();
     for (uint k = from; k < count; ++k) missing()[groupFirst + its + k - from] = uint2(id.x | id.y << 16, k);
 }
+// Of light that another product has: the knots and the others' records are copied, and here the pixels that stand apart; and a
+// tile where any place is asked for is listed. Nothing is looked up: what isn't known waits already.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csTakeKept(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
+    group.y += g.part.x, id.y += 8u * g.part.x;
+    From* of = (From*)g.from;
+    if (all(id.xy == 0u)) {
+        openLists();
+        g.own[kOwnRest] = of->keptRoom;
+        *(uint4**)(g.lists + kKnotsAt) = knotted();
+    }
+    if (at == 0u) {
+        Asked asked = { of->asked, size(), kBitsOfRound };
+        if (asked.any(group.xy)) list(kAsk, group.xy);
+    }
+    const int2 p = int2(id.xy);
+    if (any(id.xy >= size()) || !knotsOf().apart(p)) return;
+    const uint4 is = of->round[id.y * size().x + id.x];
+    setProduct(p, kFirstSurface, aroundOf(is.xy), opensOf(is.zw));
+}
 void look<let Quick : bool>(uint2 what) {
     const uint2 px = uint2(what.x & 0xffffu, what.x >> 16);
     const Surface s = surfaceIn(pixelAt(int2(px)), int2(px), what.y);
@@ -1181,15 +1210,23 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, float2 turn, SkyPoint a,
         o.met += float2(noSky() ? 0.0 : 1.0, m.near < reach ? 1.0 : 0.0);
     }
 }
-Rays rayed(Ask whose, bool moving, Spot s, uint first, uint count, float2 turn = float2(1, 0)) {
+Rays asked(Ask whose, bool moving, Spot s, uint first, uint count, float2 turn = float2(1, 0)) {
     const float3x3 axes = openFrame(s.normal);
     Rays o = {};
     for (uint q = 0; q < count; ++q) ask(whose, moving, s, axes, turn, g.frame->point[(first + q) % kPoints], o);
+    return o;
+}
+// What `count` of them say together.
+void average(Ask whose, bool moving, Spot s, uint count, inout Rays o) {
     const float each = whose == Ask::Moved && !moving ? felt(s) : 1.0, asked = o.sum.asked.x + o.sum.asked.y + o.sum.asked.z;
     // Those under the plane are as open as the others are.
     if (asked > 0.0) o.sum.opens = plus(o.sum.opens, o.under, noSky() ? o.sum.free / o.sum.whole : (o.sum.out.x + o.sum.out.y + o.sum.out.z) / asked);
     o.sum.opens = times(o.sum.opens, each / float(count));
     o.sum.out *= each / float(count), o.sum.free *= each / float(count), o.sum.asked /= float(count), o.sum.whole /= float(count);
+}
+Rays rayed(Ask whose, bool moving, Spot s, uint first, uint count, float2 turn = float2(1, 0)) {
+    Rays o = asked(whose, moving, s, first, count, turn);
+    average(whose, moving, s, count, o);
     return o;
 }
 
@@ -1415,7 +1452,8 @@ void alone(bool all, uint2 id) {
         uint o;
         InterlockedAdd(g.own[kOwnCount], 1u, o);
         if (o >= g.frame->list) continue;
-        if ((o & 63u) == 0u) InterlockedAdd(g.own[kBandSizes + 4u * min(o / (all ? kBand : kFrameBand), (all ? kBands : kFrameBands) - 1u)], 1u);
+        const bool some = !all && (g.frame->flags & kSomeTiles) != 0u;
+        if ((o & (some ? kTogether - 1u : 63u)) == 0u) InterlockedAdd(g.own[kBandSizes + 4u * min(o / (all ? kBand : some ? kSomeBand : kFrameBand), (all ? kBands : kFrameBands) - 1u)], 1u);
         g.own[kOwnHead + 2u * o] = id.x | id.y << 16;
         g.own[kOwnHead + 2u * o + 1u] = k | (row ? 1u : column ? 2u : 3u) << 2;
     }
@@ -1428,7 +1466,8 @@ void csAloneAll(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
-    if (inList(group.x, kEdge, g.openB)) alone(false, tileAt(kEdge, group.x) * 8u + lane.xy);
+    const uint from = listOf(kEdge);
+    if (inList(group.x, from, g.openB)) alone(false, tileAt(from, group.x) * 8u + lane.xy);
 }
 
 // Those that share on hold four sets of directions between them, the others all the same one: others would leave a pattern.
@@ -1454,10 +1493,37 @@ void csOwnMoved(uint3 id : SV_DispatchThreadID) { own<Ask::Moved>(id.x); }
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csOwnFresh(uint3 id : SV_DispatchThreadID) { own<Ask::Fresh>(id.x); }
+groupshared Rays groupRays[64];
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csOwnSome(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+    const uint kLanes = 64u / kTogether, id = (group.x + g.openB.x) * kTogether + uint(uint64_t(g.edge)) * kSomeBand + lane / kLanes, part = lane % kLanes;
+    groupRays[lane] = {};
+    const bool some = id < min(g.own[kOwnCount], g.frame->list);
+    const uint at = some ? g.own[kOwnHead + 2u * id] : 0u, what = some ? g.own[kOwnHead + 2u * id + 1u] : 0u, goes = what >> 2;
+    const uint2 px = uint2(at & 0xffffu, at >> 16);
+    const Surface s = surfaceIn(pixelAt(int2(px)), int2(px), what & 3u);
+    if (some && s.lit) {
+        const uint set = goes == 1u ? px.x & 3u : goes == 2u ? px.y & 3u : 0u, each = (g.frame->own + kLanes - 1u) / kLanes, first = part * each;
+        if (first < g.frame->own) groupRays[lane] = asked(Ask::Fresh, false, spotOf(px, s), 16u * set + first, min(each, g.frame->own - first));
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (part != 0u || !some || !s.lit) return;
+    Rays r = groupRays[lane];
+    for (uint k = 1u; k < kLanes; ++k) {
+        const Rays v = groupRays[lane + k];
+        r.sum.out += v.sum.out, r.sum.asked += v.sum.asked, r.sum.free += v.sum.free, r.sum.whole += v.sum.whole;
+        r.sum.opens = plus(r.sum.opens, v.sum.opens, 1.0), r.under = plus(r.under, v.under, 1.0);
+    }
+    average(Ask::Fresh, false, (Spot)0, g.frame->own, r);  // which asks a spot of what moves alone
+    r.sum.goes = goes;
+    keepFound(workAt(int2(px), s.index), r.sum);
+}
 
 void gather(bool all, bool down, uint group, uint2 lane) {
-    if (!inList(group, down ? kEdge : kNear, all ? g.openB : wordsOf(uint64_t(g.own)))) return;
-    const uint2 id = tileAt(down ? kEdge : kNear, group) * 8u + lane;
+    const uint from = listOf(down ? kEdge : kNear);
+    if (!inList(group, from, all ? g.openB : wordsOf(uint64_t(g.own)))) return;
+    const uint2 id = tileAt(from, group) * 8u + lane;
     if (any(id >= size())) return;
     const int2 p = int2(id), way = down ? int2(0, 1) : int2(1, 0);
     const float2 wide = wideNear(p);

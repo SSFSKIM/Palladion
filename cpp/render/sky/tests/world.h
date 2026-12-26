@@ -13,6 +13,7 @@
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_sky_check_shaders.h"
 #include "raster_frames.h"
+#include "some.h"
 
 namespace palladion::render::sky::test {
 using namespace graph;
@@ -161,6 +162,8 @@ struct World {
   U width = 320, height = 180, steps = 1, step = 0;
   bool whole = false;
   bool front = false;  // of the nearest see-through surfaces that fade, in place of the opaque ones
+  bool goes_on = false, as_key = false;  // the light is a second node's, which has the first one's (as one that is kept, or as a key's)
+  U asked = 0, asked_side = 1;           // and asks for one in so many squares of so many pixels
   U room = 0;  // where not 0, what each capacity begins with
   U attempts = 0;
 
@@ -176,7 +179,7 @@ struct World {
     rays::register_rays(r);
     view3d::register_key_surfaces(r);
     register_sky(r), register_mirror(r);
-    register_reader(r);
+    register_reader(r), register_some_kept(r);
     std::string why;
     registry = r.freeze(&why);
     EXPECT_TRUE(registry) << why;
@@ -202,8 +205,13 @@ struct World {
     Params what{Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(step)};
     if (front) what.push_back(Value::u32(0));
     const auto surfaces = b.add(front ? view3d::kFrontSurfaces : view3d::kSurfaces, std::move(what), {{}});
-    const auto light = lit.add(b, surfaces, step, whole, 1, front);
+    auto light = lit.add(b, surfaces, step, whole, 1, front);
     ASSERT_TRUE(light);
+    if (goes_on) {
+      const auto most = b.add(kSomeKept, {Value::u32(asked), Value::u32(asked_side)}, {{Input::of(surfaces)}, {Input::of(*light)}});
+      light = lit.add(b, surfaces, step, whole, 1, false, nullptr, {}, Lit::Goes{most, as_key});
+      ASSERT_TRUE(light);
+    }
     b.picture(b.add(kRead, {}, {{Input::of(*light)}}));
     const auto built = b.build();
     ASSERT_TRUE(built.graph) << built.errors.at(0).message;

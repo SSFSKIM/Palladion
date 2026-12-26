@@ -6,6 +6,7 @@
 #include <string>
 
 #include "../src/frame.h"
+#include "palladion/render/kept/kept.h"
 #include "palladion/render/rays/parts.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
@@ -30,7 +31,7 @@ inline void register_exact(graph::Registry& r, std::uint32_t rays) {
   Implementation i;
   i.kind = kSkyLight, i.id = exact_group(rays);
   i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
-  i.forms = {view3d::kAroundForm, "", {{view3d::kSurfacesForm}, {rays::kSceneForm}, {kKeyForm}, {view3d::kAroundForm}, {view3d::kSurfacesForm}, {view3d::kCopiesForm}}};
+  i.forms = {view3d::kAroundForm, "", {{view3d::kSurfacesForm}, {rays::kSceneForm}, {kKeyForm}, {view3d::kAroundForm}, {view3d::kSurfacesForm}, {view3d::kCopiesForm}, {kept::kLightKeptForm}}};
   auto& x = i.exec;
   x.modules = {check::check(), check::check_glass()};
   for (const auto& m : x.modules) x.pipelines.push_back(gpu::ComputePipelineDesc{m, "csExact", "sky_light.exact"});
