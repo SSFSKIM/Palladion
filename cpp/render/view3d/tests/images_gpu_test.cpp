@@ -72,6 +72,48 @@ TEST(ImagesGpu, AColourIsTheImageAtEachPlace) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Triangles as long as the square and two pixels high: many a pixel's centre lies past the edge of one that it sees, and has the
+// image's colour of there all the same, not that of a place far along the triangle.
+TEST(ImagesGpu, LongThinTrianglesHaveTheImageWhereItLies) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const auto image = s.image(256, 4, [](U x, U) { return std::array<U, 4>{x, 255 - x, 128, 255}; });
+  constexpr int kStrips = 24;
+  const double turn = .1, c = std::cos(turn), n = std::sin(turn);
+  std::vector<double> p, normal, uv;
+  std::vector<U> at;
+  for (int k = 0; k <= kStrips; ++k)
+    for (const double x : {-1., 1.}) {
+      const double y = 2. * k / kStrips - 1;
+      p.insert(p.end(), {.9 * (c * x - n * y), .9 * (n * x + c * y), 0}), normal.insert(normal.end(), {0, 0, 1}), uv.insert(uv.end(), {(x + 1) / 2, (y + 1) / 2});
+      if (k < kStrips && x < 0) at.insert(at.end(), {U(2 * k), U(2 * k + 1), U(2 * k + 3), U(2 * k), U(2 * k + 3), U(2 * k + 2)});
+    }
+  flatbuffers::FlatBufferBuilder fb;
+  fb.Finish(schema::CreateMeshDataDirect(fb, &p, &normal, &uv, &at));
+  const auto mesh = s.keep(fb);
+  for (const Path& path : paths(*dev)) {
+    SCOPED_TRACE(path.name);
+    scene::Draw3 d = sheet(mesh, false);
+    d.maps.push_back(on(Kind::Color, image));
+    d.translucent = path.lists;
+    const Bytes got = films.picture(s, {d}, path.how);
+    ASSERT_FALSE(got.empty());
+    int off = 0, seen = 0;
+    double most = 0;
+    for (int y = 0; y < 64; ++y)
+      for (int x = 0; x < int(kWidth); ++x) {
+        const double a = (x + .5 - 48) / 24 / .9, b = (32 - y - .5) / 24 / .9, u = c * a + n * b, v = c * b - n * a;
+        if (std::max(std::abs(u), std::abs(v)) > .93) continue;
+        const double want = std::clamp((u + 1) * 128 - .5, 0., 255.), have = got[(std::size_t(y) * kWidth + std::size_t(x)) * 4];
+        ++seen, off += std::abs(have - want) > 2.5, most = std::max(most, std::abs(have - want));
+      }
+    EXPECT_GT(seen, 1000);
+    EXPECT_EQ(off, 0) << "of " << seen << ", by up to " << most << " codes";
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A sky's picture behind everything: each pixel has what lies its way, wherever the camera looks and however the sky is turned.
 TEST(ImagesGpu, ASkysPictureLiesAllRound) {
   PLD_GPU_OPEN(dev, tk::options());
