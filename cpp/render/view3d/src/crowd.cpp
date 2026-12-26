@@ -1,4 +1,5 @@
 #include "palladion/render/view3d/crowd.h"
+#include "palladion/render/view3d/bracket.h"
 
 #include <flatbuffers/flatbuffers.h>
 
@@ -188,20 +189,6 @@ M4 back(const M4& m) {
   }
   out[15] = 1;
   return out;
-}
-
-// The bracket of a list of values over the shutter in which a moment lies, sixteenths of it, and that moment as
-// scene::Between counts it: the first at 4, the second at 12.
-struct Bracket {
-  std::size_t a = 0, b = 0;
-  double at = 4;
-};
-Bracket bracket(std::size_t n, bool middle, double sixteenths) {
-  if (n < 2) return {};
-  const auto time = [&](std::size_t k) { return n == 3 && middle ? 4. + 4. * double(k) : (2. * double(k) + 1) * 8 / double(n); };
-  std::size_t k = 0;
-  while (k + 2 < n && time(k + 1) <= sixteenths) ++k;
-  return {k, k + 1, 4 + 8 * (sixteenths - time(k)) / (time(k + 1) - time(k))};
 }
 
 // The space of the camera at a moment: right, down and ahead of it in the scene's units, as wide at a distance as the picture
