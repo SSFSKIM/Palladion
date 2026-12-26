@@ -229,9 +229,45 @@ Six stills at 4K, one step, the same frame by three ways: as today; with the lam
 
 And of the lamps' part alone: it pays where lamps are dear (`gearbox` 6.1 ms, `hub_gear` 2.4, `container_port` 1.4) and not where they are cheap, since the product and the joins are 1.2 to 1.6 ms a view whatever the lamps cost. 3d-light's mirrored rays (`c5/mirrors-coarse`, in the 52nd) go by places too and need neither: a place is one pixel of the view that stands for those about it, and the pass that spreads it finds for each pixel the places of its own thing. The lamps can go the same way.
 
-## 7. Next
+## 7. First rays by one pixel in 2 x 2: dropped as well
 
-1. `container_port` from 2708 again.
-2. Section 5 as a trial on the 52nd's joined head, light first, with those who own the files.
-3. Whole films at 1080p and 4K by pass on that head, all eight, packages built from the same tree.
-4. Textures at 4K: where the light is smooth but the material has detail, only the material is asked.
+Branch `c12/n4-lamps-by-places`, on the 52nd's own `csFirst` (`PLD_BY_SOME`). One pixel in 2 x 2 sends its first ray to the lamps, another one of the four from place to place so that every row and column of a tile has two; the others on its plane take what it found. Tiles whose rays differ, in them or in the two blocks about them, then send all that they lack. Everything after that runs as it did.
+
+4K stills, one step, palladion-l4-spot, all lamps' passes in ms, today / trial, and of it the first pass and the tiles that lack rays:
+
+| | all | first | lacking |
+|---|---:|---:|---:|
+| classroom | 3.64 / 3.80 | 1.70 / 1.42 | .41 |
+| wires | 2.05 / 1.81 | 1.34 / .95 | .15 |
+| fine | 4.67 / 4.13 | 2.26 / 1.24 | .67 |
+| gearbox | 17.05 / 16.84 | 5.79 / 3.10 | 2.99 |
+
+- Three quarters of the rays are gone and only 16 to 46% of the pass. **At 4K a first ray costs less than reading the pixel's surface and writing its two words.** Section 6 says the same of shading.
+- The picture nearly held: .009 to .15% of the pixels off by more than 4 codes from today's. `wires` has shadows of one to two pixels, faint, under a camera that drifts by a third of a pixel a frame: 13 tiles of 12 pixels came or went by more than 2 codes over two frames.
+
+## 8. Where a 4K frame goes on the 52nd
+
+`c12/52-joined` at b3aeb0d5ce with this page's film tool, blurred, the packages built from the same tree, runs of 8 frames, every 240th (`fine` every 60th); palladion-l4 alone, ms a frame, 1080p / 4K. `hub_gear` and `forces` are the authors' own, whose lamps throw no shadows; sections 1 to 6 had them with shadows switched on.
+
+| | classroom | gearbox | hub_gear | forces | fine |
+|---|---:|---:|---:|---:|---:|
+| **Whole** | 15.6 / 36.7 | 28.3 / 76.2 | 21.9 / 60.5 | 6.7 / 20.6 | 9.3 / 29.3 |
+| times | 2.4 | 2.7 | 2.8 | 3.1 | 3.2 |
+| Lamps | 1.6 / 4.7 | 7.7 / 24.7 | .2 / .2 | 0 | 1.9 / 6.6 |
+| Sky and fill | 2.5 / 5.1 | 4.0 / 7.8 | 2.9 / 7.6 | 0 | .7 / 2.2 |
+| Mirrored | 6.9 / 10.7 | 8.9 / 14.3 | 7.4 / 11.6 | 0 | 3.0 / 6.1 |
+| Surfaces | 1.3 / 4.8 | 1.8 / 6.3 | 3.2 / 9.2 | 2.0 / 6.5 | 1.0 / 3.8 |
+| Shading | 1.6 / 5.9 | 1.7 / 7.0 | 2.1 / 6.3 | .7 / 2.6 | 1.2 / 4.6 |
+| Blur | .7 / 2.6 | 3.3 / 13.0 | 5.0 / 22.3 | 3.1 / 8.5 | .6 / 2.7 |
+| Out | .4 / 1.1 | .4 / 1.1 | .4 / 1.1 | .4 / 1.1 | .4 / 1.1 |
+| The rest | .6 / 1.9 | .5 / 1.9 | .7 / 2.3 | .6 / 1.8 | .6 / 2.1 |
+
+- **Mirrored rays by places did for 4K what this study was after:** `classroom` 79 to 37 ms, `gearbox` had no room for a 4K frame before. They cost 1.6 times 1080p's, not 4.
+- **The aim, twice, is 5.6 to 19.6 ms a frame away.** The greatest single excess is blur: past twice 1080p's it takes 12.4 ms in `hub_gear` and 6.5 in `gearbox`. Then the lamps in `gearbox` (9.3, of it the first rays 4.0 and what is asked through glass 2.9), shading (1.2 to 3.6) and surfaces (1.9 to 2.8).
+- In `hub_gear` blur goes by shot: the look-up along the motion is 1.3 to 24 ms at 4K (.4 to 6.2 at 1080p), and the pixels under an overlay that moves over it up to 13 ms, where 1080p has .3 or less.
+
+## 9. Next
+
+1. Blur at 4K, with incremental-animation, whose code it is and who is bringing one view a frame: where a thing moves by many pixels its picture is smooth along the way, so neither every pixel nor every texel of the way needs a look.
+2. Passes that touch every pixel. A tile that is one plane of one thing, all lit or all dark, needs a word where it now has 64 pixels' records: how many such tiles the films have is to be counted first.
+3. Textures at 4K, as section 5 has it.
