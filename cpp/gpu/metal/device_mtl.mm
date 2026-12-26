@@ -419,6 +419,8 @@ public:
     ListStructures<MtlStructure> structures;                // the objects its commands name
     id<MTLCommandBuffer> built;                             // open between Build passes: `cmd` is nil meanwhile
     id<MTLAccelerationStructureCommandEncoder> building;    // a Build pass's
+    id<MTLFence> buildsFence;                               // what each of those leaves for the next; the list's own, for
+                                                            // `built` holds nothing that it names
     Turn turn;
 };
 
@@ -2324,7 +2326,8 @@ StructureSizes MtlBackend::structureSizes(const StructureDesc& d) const {
                                                        : bottomDescriptor(d, nullptr)];
     // What it takes of its heap.
     const uint64_t placed = [device heapAccelerationStructureSizeAndAlignWithSize:z.accelerationStructureSize].size;
-    return {placed, z.buildScratchBufferSize, d.refit ? z.refitScratchBufferSize : 0, {}};
+    // A refit is a build here (buildBottom), and takes the scratch of one.
+    return {placed, z.buildScratchBufferSize, d.refit ? z.buildScratchBufferSize : 0, {}};
 }
 
 // Made with no lock held, then published; a thread that lost the race lets its own go.
@@ -2385,12 +2388,15 @@ id<MTLAccelerationStructureCommandEncoder> MtlList::buildEncoder() {
     }
     countEncoder();
     building = [built accelerationStructureCommandEncoder];
-    // A Build pass after another: all of that one first, whatever stage Metal builds a structure in.
-    constexpr MTLStages all = MTLStageAccelerationStructure | MTLStageDispatch | MTLStageBlit;
-    if (!first) [building barrierAfterQueueStages:all beforeStages:all];
+    // A Build pass after another: all of that one first.
+    if (!first) [building waitForFence:buildsFence];
     return building;
 }
 void MtlList::endBuildEncoder() {
+    if (building) {
+        if (!buildsFence) buildsFence = [b.device newFence];
+        [building updateFence:buildsFence];
+    }
     [building endEncoding];
     building = nil;
 }
@@ -2407,29 +2413,24 @@ void MtlList::endBuilds() {
 
 void MtlList::buildBottom(std::span<const BottomView> builds) {
     Pool pool;
-    std::vector<std::pair<const MtlStructure*, const MtlStructure*>> objects;  // into, from
+    std::vector<const MtlStructure*> objects;
     for (const BottomView& v : builds) {
-        objects.push_back({structure(v.into), v.from ? structure(*v.from) : nullptr});
-        if (!objects.back().first || (v.from && !objects.back().second)) return;  // noted: the core refuses the recording
+        objects.push_back(structure(v.into));
+        if (!objects.back()) return;  // noted: the core refuses the recording
     }
+    // What a frame refits (`from`) is built anew: no way of refitting on this queue was found that never leaves a structure
+    // with holes that rays go through. Seven refitted from one, on the mini's M2 Pro with macOS 27.0, in runs of
+    // SceneRaysGpu.TheLoopsFramesMeetWhatEachMeetsAlone: copied and then refitted in place, 40 of 1,693 failed with fences between
+    // the encoders, 19 of 1,488 with an event's signal and wait, 52 of 2,000 with an encoder for each; refitted straight into their
+    // own places behind a fence, none of 2,723, and then one of another test's, in a single run of its suite. Built anew none of
+    // 1,704 did. At 1080p and 8 steps a formula's surface takes 17 to 26 ms so, and 10 refitted.
     id<MTLAccelerationStructureCommandEncoder> e = buildEncoder();
-    // A refit is in place, after a copy where the structure goes elsewhere: Metal's own refit into another structure
-    // gave, in one frame out of three and whatever the barriers, structures that rays go through (the mini's M2 Pro,
-    // macOS 27.0, seven refitted from one).
-    bool copied = false;
-    for (const auto& [into, from] : objects)
-        if (from && from != into) [e copyAccelerationStructure:from->object toAccelerationStructure:into->object], copied = true;
-    if (copied) endBuildEncoder(), e = buildEncoder();
     for (size_t i = 0; i < builds.size(); ++i) {
         const BottomView& v = builds[i];
-        const auto [into, from] = objects[i];
-        MTLAccelerationStructureDescriptor* d = bottomDescriptor(*v.desc, &v.triangles);
-        id<MTLBuffer> scratch = bufferOf(v.scratch.slot.buffer);
-        const uint64_t at = v.scratch.slot.offset + v.scratch.offset;
-        if (from)
-            [e refitAccelerationStructure:into->object descriptor:d destination:into->object scratchBuffer:scratch scratchBufferOffset:at];
-        else
-            [e buildAccelerationStructure:into->object descriptor:d scratchBuffer:scratch scratchBufferOffset:at];
+        [e buildAccelerationStructure:objects[i]->object
+                           descriptor:bottomDescriptor(*v.desc, &v.triangles)
+                        scratchBuffer:bufferOf(v.scratch.slot.buffer)
+                  scratchBufferOffset:v.scratch.slot.offset + v.scratch.offset];
     }
 }
 
