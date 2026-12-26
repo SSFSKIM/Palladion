@@ -32,6 +32,7 @@ constexpr double kPeriod = 1e-3;    // seconds: how often pairs are looked for a
 constexpr double kDamp = .3;        // of a step
 constexpr double kStill = .05, kHard = .12, kSoak = .1, kSqueeze = 1;
 constexpr double kMostGap = .0025, kGapShare = .33;  // metres kept between two sides, and the most of the spacing
+constexpr double kAhead = .5;       // of the spacing: how far a point may leave its straight way in a period before the step is done again with shorter ones
 constexpr double kAir = 1.2;        // kg/m3
 constexpr double kAcross = .5 * kAir * 1.6, kAlong = .5 * kAir * .05;
 constexpr float kResting = 2e-5f;   // metres: a sample whose points all lie so near the last one's is that one
@@ -57,7 +58,7 @@ struct Fixed {
   };
   std::vector<Bending> bending;
   std::vector<std::array<float, 3>> body;  // the bodies' points as they stand there, those that bend as they start
-  double gap = 0, longest = 0, folding = 0, mass = 0;  // the longest small step; radians a second of the fastest bend; a point's median mass
+  double gap = 0, ahead = 0, longest = 0, folding = 0, mass = 0;  // the longest small step; radians a second of the fastest bend; a point's median mass
 };
 
 template <class T>
@@ -101,7 +102,7 @@ Fixed fixed_of(Cloth c) {
   };
   const std::vector<std::array<double, 4>> folds = folds_of(m, edges, c.fabric.bend_warp, c.fabric.bend_weft);
   const Wobble wobble = fastest_of(m, edges, folds, mass, {kSoft * c.fabric.stretch_warp, kSoft * c.fabric.stretch_weft, kSoft * c.fabric.shear});
-  out.gap = std::min(kMostGap, kGapShare * median(lengths)), out.longest = kSafety * 2 / wobble.along, out.folding = wobble.across, out.mass = median(mass);
+  out.gap = std::min(kMostGap, kGapShare * median(lengths)), out.ahead = std::max(out.gap, kAhead * median(lengths)), out.longest = kSafety * 2 / wobble.along, out.folding = wobble.across, out.mass = median(mass);
 
   const std::uint32_t points = whole_tiles(m.points);
   std::vector<float> free(points, 0);
@@ -496,7 +497,7 @@ class ClothSolver final : public Solver {
     const Fabric& b = f_.cloth.fabric;
     s.kWarp = float(kSoft * b.stretch_warp), s.kWeft = float(kSoft * b.stretch_weft), s.kShear = float(kSoft * b.shear), s.squeeze = float(kSqueeze), s.damp = float(kDamp * h_ / small_);
     s.foldDamp = f_.folding > 0 ? float(std::min(b.loss, .4 / (h_ / small_ * f_.folding * f_.folding))) : 0;
-    s.dt = dt_, s.gap = s.slack = float(f_.gap), s.mu = float(b.friction), s.hard = float(kHard), s.soak = float(kSoak);
+    s.dt = dt_, s.gap = float(f_.gap), s.slack = float(f_.ahead), s.mu = float(b.friction), s.hard = float(kHard), s.soak = float(kSoak);
     s.airN = float(kAcross), s.airT = float(kAlong), s.quantum = quantum_, s.still = float(kStill), s.calm = calm_, s.space = given_.space;
     std::copy(given_.winds.begin(), given_.winds.end(), s.winds);
     std::memcpy(to.data(), &s, sizeof s);

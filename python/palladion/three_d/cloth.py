@@ -154,11 +154,11 @@ class Cloth(SurfaceHandle):
     along with, `(P.LEFT, pole)`; or a list of these. `cloth.pin(place, to=yard)` does the same later in the script,
     and `cloth.release(...)` lets go, at that line of the story.
 
-    `touches` is what it lies on, meets and can't go through, one or a list: solids, meshes and groups of them, as the scene moves
-    them, seen or hidden. It meets itself in any case. Nothing else stops it: a floor that isn't named lets it fall.
+    `touches` is what it lies on, meets and can't go through, one or a list: solids, meshes, surfaces and groups of them, as the scene moves
+    and bends them, seen or hidden. It meets itself in any case. Nothing else stops it: a floor that isn't named lets it fall.
 
     In a group it is worked out in that group: `ship.add(flag)`, and it feels the ship's way as wind and its starts, stops and turns.
-    `inertia=0` leaves that out, so that the ship may be moved without working it out anew; a number between is as much of it.
+    `inertia=0` leaves that out, so that the ship may be moved without working it out anew; a number between is as much of it, and 1, all of it, is what there is.
 
     `settle` is how many seconds it has been moving when the scene begins; left out, two where it is pinned in a wind, which it
     then flies in already, and none else. `hem` is how wide the seam all round it is, metres, three layers sewn together, which keeps

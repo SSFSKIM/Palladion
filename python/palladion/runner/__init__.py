@@ -327,7 +327,7 @@ def _parser(strict: bool) -> _Parser:
     p.add_argument("--strict", action="store_true",
                    help="lint, and fail on any warning the script does not accept (`# lint: ok CODE why`)")
     p.add_argument("--rehearse", action="store_true",
-                   help="play unbound narration as silence with estimated word times, before buying it "
+                   help="play unbound narration as silence with estimated word times, before buying it; --draft is for simulations "
                         "(default --out <stem>.rehearsal.out)")
     p.add_argument("--at", type=_seconds, default=None, metavar="SECONDS",
                    help="the frame shown at this time, written first (<stem>.frame.png)")
@@ -341,8 +341,9 @@ def _parser(strict: bool) -> _Parser:
                    help="the script's theme of this name (`NIGHT = P.Theme(...)`) in place of the one it gives its scenes "
                         "(default --out <stem>.NAME.out)")
     p.add_argument("--draft", action="store_true",
-                   help="works simulations out coarsely, in a fraction of the time: their large shapes go as they will, their folds are not "
-                        "those of the final; for trying out wind, pins and timing (default --out <stem>.draft.out)")
+                   help="what is worked out before the first frame, as cloth is, is worked out coarsely, in a fraction of the time: its large "
+                        "shapes go as they will, its fine ones are not those of the final (--rehearse is for speech that isn't "
+                        "bought yet; default --out <stem>.draft.out)")
     p.add_argument("--blob-root", default=None,
                    help="the blob store the build checks the package's blobs in; it may not bind the "
                         "scene's speech differently from the store the scene used (default: the "
