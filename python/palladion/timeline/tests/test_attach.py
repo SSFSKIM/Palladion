@@ -402,3 +402,42 @@ def test_it_goes_along_from_the_start_with_a_group_that_changes_later(stage, pld
     s.wait(.1)
     its, = middles(pld_ir, s, tmp_path, "cup")
     assert np.allclose(its[-1], [2.5, 1.3])
+
+
+@pytest.mark.parametrize("attached", [False, True])
+@pytest.mark.parametrize("lasts", [0, .2])
+def test_a_line_finds_a_follower_before_what_the_lines_after_it_do(attached, lasts, stage, pld_ir, tmp_path) -> None:
+    """The label follows the hand, whose place another takes: that one is moved at the same frame, or takes it then."""
+    s, hand, cup = stage
+    label, new = triangle("label", 0, 0).next_to(hand, RIGHT), triangle("new", 1, 1)
+    label.always.next_to(hand, RIGHT)
+    s.add(label)
+    s.wait(.1)
+    goes = P.Polygon.attach_to if attached else P.Polygon.move_to
+    if lasts:
+        s.play(P.ReplacementTransform(hand, new), run_time=lasts)
+        goes(cup, label)
+        new.shift(RIGHT)
+    else:
+        goes(cup, label)
+        s.play(P.ReplacementTransform(hand, new), run_time=0)
+    s.wait(.1)
+    its, those = middles(pld_ir, s, tmp_path, "cup", "label")
+    then = those[-1] - (1, 0) if lasts else those[0]  # where the label was at the line
+    assert not np.allclose(those[-1], then) and np.allclose(its[-1], its[0] + those[-1] - then if attached else then)
+
+
+def test_a_line_does_not_say_where_it_is_once_what_the_other_follows_moves(stage) -> None:
+    """The label follows the hand, whose place another takes; so does the other's cup, and where that is is known until then."""
+    s, hand, cup = stage
+    label, new, other = triangle("label", 0, 0).next_to(hand, RIGHT), triangle("new", 1, 1), triangle("other", 0, -1)
+    label.always.next_to(hand, RIGHT)
+    s.add(label)
+    s.play(P.ReplacementTransform(hand, new), run_time=.2)
+    cup.attach_to(label)
+    s.add(other)
+    s.play(P.ReplacementTransform(cup, other), run_time=.2)
+    assert np.allclose(other.get_center()[:2], [.5, -.7])
+    s.play(new.animate.shift(RIGHT), run_time=.2)
+    with pytest.raises(DiagnosticError, match="to a place that is not known here"):
+        other.get_center()

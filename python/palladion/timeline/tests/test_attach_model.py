@@ -269,7 +269,10 @@ class Film:
             self.do("attach", *r.choice([("c", "h"), ("c", "h"), ("d", "c"), ("d", "h"), ("c", "L"),
                                          *([("c", "w"), ("d", "w")] if self.beside else ()), *([("d", "p")] if "p" in self.parts else ())]))
         elif how == "detach":
-            self.do("detach", r.choice("cd"))
+            x = r.choice("cd")
+            if self.said[-1:] and self.said[-1][0] == "change" and self.said[-1][1][4] == 0:
+                self.do("wait")  # let go at the frame of a change of no length it stands wrong where the other moved then too
+            self.do("detach", x)
         elif "p" not in self.names:
             self.do("joins", self.some())
         elif (p := self.names["p"]) not in self.along.values() and all(p not in its for its in self.group.values()):

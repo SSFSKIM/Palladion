@@ -160,7 +160,11 @@ class Along:
             v for n in _above(self.state.state(by).node) if hasattr(n, "translation") for prop in PLACING
             for v in _components(n.base(prop)) if is_expr(v)]
         its, by_time = led.reads(exprs)
-        return by_time or not moved.isdisjoint(its) or bool(its) and bool(self.state.updated or self.state._updater_seen)
+        facts, now = self.state.facts, {}
+        for m in (m for moment in facts.members.moments for c in moment.changes for s, _ in c.went for m in reachable([s])):
+            if m.node is not None and id(m.node) in its:  # what has taken the place of one that is read
+                now |= {id(x.node): x for x in reachable([facts.members.name(m, facts)]) if x.node is not None}
+        return by_time or not moved.isdisjoint(its.keys() | now.keys()) or bool(its) and bool(self.state.updated or self.state._updater_seen)
 
     def after(self, unit: list) -> None:
         """Has what goes along with something that `unit` moved stand where that took it."""

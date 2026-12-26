@@ -75,7 +75,6 @@ class Carriers:
         self._aside: list[tuple] = []
         self._depth: dict[int, int] = {}
         self._lines = led.Lines()
-        self._went: dict[int, object] = {}  # id of what draws something that another takes the place of -> that
         self._leads: dict[int, list] = {}  # id of what draws a member of a group -> `(its lead, the lines that has gone by)`
 
     # -- when -------------------------------------------------------------------------------------------
@@ -91,7 +90,6 @@ class Carriers:
         self._following = {id(n) for item in c.items if isinstance(item, Follows) for _, n, prop, value, _ in item._sets
                            if prop in PLACING and is_live(*(v.by if isinstance(v, From) else v for v in _components(value)))}
         changes = {id(change.item): change for moment in lens.members.moments for change in moment.changes if change.went}
-        self._went = {id(m.node): m for change in changes.values() for s, _ in change.went for m in s.get_family() if m.node is not None}
         events: list[tuple] = []
         for change in changes.values():
             lens._put(events, (change.item, lens.late(change.item)))
@@ -321,11 +319,6 @@ class Carriers:
         raise AttachRefused(f"{_said(item)} moves {which(time.what)} and {what}{which(time.by)}, with which it goes along"
                             f"{what and ', goes by'}, each by a way of its own. Move the second and have the first go along, or end that "
                             "before (`x.detach()`)", item.site)
-
-    def stands(self, n: Node, item) -> list[Node]:
-        """What draws in the place of `n` as `item` begins (`followers`)."""
-        lens, h = self.compiler.lens, self._went.get(id(n))
-        return [n] if h is None else [x.node for x in _draws(lens.members.name(h, lens.moment(item)))] or [n]
 
     def _time(self, n: Node, item) -> Carried | None:
         """By which `n`, or what holds it, goes along with something as `item` begins."""
@@ -612,7 +605,7 @@ class _Stood(_Anywhere):
         return (was := cls(carriers, edit, p)), cls(carriers, edit, p, was), p
 
     def read(self, r) -> tuple:
-        its = self.carriers.stands(r.node, self.item) if r.channel.endswith("_box") else [r.node]
+        its = self.carriers.compiler.lens.stands(r.node, self.item) if r.channel.endswith("_box") else [r.node]
         if len(its) == 1 and its[0] is r.node:
             return super().read(r)
         return tuple(map(min if r.component < 3 else max, zip(*(super(_Stood, self).read(replace(r, node=n)) for n in its), strict=True)))

@@ -23,7 +23,7 @@ from __future__ import annotations
 import math
 import random
 from dataclasses import dataclass, replace
-from functools import cmp_to_key, partial
+from functools import cmp_to_key, partial, reduce
 from types import SimpleNamespace
 
 import numpy as np
@@ -1139,11 +1139,15 @@ class _Before:
         shapes = self.compiler.__dict__.get("shapes")
         ways = () if shapes is None else shapes.ways  # what holds one is written at this instant, from what it finds
 
+        def before(r):
+            return X.read(replace(r, node=self._copy(r), frame=r.frame and self.copies[id(r.frame)])) if self._reached(r, but) else X.read(r)
+
         def leaf(e):
-            if e.op == X.Op.Read and which(e.owner) and id(e.owner.node) not in ways and self._reached(e.owner, but):
-                r = e.owner
-                node = self._copy(r)
-                return X.read(replace(r, node=node, frame=r.frame and self.copies[id(r.frame)]))
+            if e.op != X.Op.Read or not which(e.owner) or id(e.owner.node) in ways:
+                return None
+            if (its := self._stand_ins(e.owner)) == [e.owner]:
+                return before(e.owner) if self._reached(e.owner, but) else None
+            return reduce(X.minimum if e.owner.component < 3 else X.maximum, map(before, its)) if any(self._reached(r, but) for r in its) else None
 
         return X.replace_leaves(exprs, leaf)
 
@@ -1198,7 +1202,22 @@ class _Before:
         clear |= seen
         return False
 
+    def _stand_ins(self, r) -> list:
+        """The live read `r` of a box by those of what has taken the place of its node as the instant comes (`followers`)."""
+        item = self.compiler.item_of.get(id(self.interval))
+        if r.captured or item is None or not r.channel.endswith("_box") or r.drawing is not None:
+            return [r]
+        return [r if n is r.node else replace(r, node=n) for n in self.compiler.lens.stands(r.node, item)]
+
+    def _gives_way(self, r) -> bool:
+        """Whether another takes the place of what the live read `r` is of, at this frame and after this instant."""
+        lens = self.compiler.lens
+        return not r.captured and any(self._here(iv) and self._late(iv) for iv in (
+            lens.interval(change.item) for change in lens.went.get(id(r.node), (None, ()))[1]))
+
     def _reaches(self, r, but, clear, seen) -> bool:
+        if self._gives_way(r):
+            return True
         parts = []
         if r.channel == "property":
             parts.append((r.node, (r.node.property_names()[r.property],)))
@@ -1220,7 +1239,7 @@ class _Before:
                 seen.add(key)
                 if self._changed(node, prop, but):
                     return True
-                if any(not x.captured and self._reaches(x, but, clear, seen) for x in self._sources(node, prop, key[2])):
+                if any(not x.captured and self._reaches(y, but, clear, seen) for x in self._sources(node, prop, key[2]) for y in self._stand_ins(x)):
                     return True
         return False
 
