@@ -111,6 +111,8 @@ class VideoPaint(ImagePaint):
     `loop=True` plays it over and over, `loop=8` with 8 seconds a round, and `delay=1` has it wait. `time=` a value shows the second
     of the file that the value says: `time=4 + 2*x.value`. A clip of `scene.video` is painted as a file is, its plate until it is bought."""
 
+    SHOWS = ("color",)  # what of a surface it can be
+
     def __init__(self, video, *, trim=None, speed=1, loop=False, delay=0, time=None, color=None, **place):
         if color is not None:
             raise ValueError("a video is painted in its own colours: color= is an ImagePaint's")
@@ -128,10 +130,14 @@ class VideoPaint(ImagePaint):
         # As opaque as it is, and as large.
         self.pixels = file.plate if file.plate is not None else np.broadcast_to(np.full(4, 255, np.uint8), (high, wide, 4))
 
+    def shown(self) -> Footage:
+        """The node of the package that has its pictures: of each use a new one, whose clock is its wearer's."""
+        return self.playing.footage()
+
     def node(self, pixels=None, **how) -> Node:
         if self.playing.file.plate is not None:
             return super().node(pixels, **how)
-        shown = self.playing.footage()
+        shown = self.shown()
         return Node(None, footage=shown, **how).add(shown)
 
     def differs(self, other) -> str | None:

@@ -17,7 +17,7 @@ from palladion.core import Footage, Group, ImagePaint, Light, Node, Tracker
 from palladion.core.footage import View as Seen
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.paint.videos import Playing, _finite
+from palladion.paint.videos import Playing, VideoPaint, _finite
 
 from . import stage as _stage
 from .handle import Mobject, family_nodes, is_view
@@ -185,9 +185,15 @@ class View(_Plays):
             self.set_points((at - (low + high) / 2) * (2 * x / (high[0] - low[0]), 2 * y / (high[1] - low[1]), 0))
         else:
             self.set_points_as_corners([(-x, -y, 0), (x, -y, 0), (x, y, 0), (-x, y, 0), (-x, -y, 0)])
-        shown = Footage(view=Seen(), label=repr(self))
-        shown.playing, shown.seeing, shown.live, shown.shown_by = self.playing, self.seeing, not says and other is None, self
+        self._live = not says and other is None
+        shown = self._footage()
         self._shows(ImagePaint(None, footage=shown, type_name="View").add(shown), 2 * x, 2 * y)
+
+    def _footage(self) -> Footage:
+        """A node of the package that has its picture."""
+        shown = Footage(view=Seen(), label=repr(self))
+        shown.playing, shown.seeing, shown.live, shown.shown_by = self.playing, self.seeing, self._live, self
+        return shown
 
     def _stage(self) -> Stage | None:
         """The stage that it sees."""
@@ -251,6 +257,41 @@ class View(_Plays):
         x, y = a * u + c * v + e, b * u + d * v + f
         world = [self.node.read_world(k) for k in (0, 1, 4, 5, 12, 13)]
         return point([world[0] * x + world[2] * y + world[4], world[1] * x + world[3] * y + world[5], 0.0])
+
+
+class ViewPaint(VideoPaint):
+    """What a camera sees of this scene as a colour, as `P.VideoPaint` has a video: a mirror's or a monitor's picture on a thing in 3D,
+    or in a shape's fill.
+
+        screen = P.Box(3.2, .1, 1.8, color=P.BLACK, emission=P.ViewPaint(P.Camera(look_at=door, distance=6)))   # a monitor
+        poster = P.Box(3.2, .1, 1.8, color=P.ViewPaint("shots/area.py"))                                       # lit by the room
+        lens = P.Circle(1, fill_color=P.ViewPaint(leaf, only=leaf, width=2), fill_opacity=1)
+
+    It takes what `P.View` takes to say what is seen and when, `ratio=` for how many times as wide as high its picture is, and lies as an
+    `ImagePaint` does, by the same words but `color=` and `crop=`. Of a surface it is the colour or the emission; what of its light falls
+    on other things is a mean grey's. It doesn't show what wears it. A shader reads one as a texture:
+    `P.ShaderPaint("glass.slang", "Rain", behind=P.ViewPaint())`."""
+
+    SHOWS = ("color", "emission")
+
+    def __init__(self, through=None, *, camera=None, only=None, exclude=None, given=None, scene: str | None = None, ratio: float | None = None, trim=None, speed=None, loop=None,
+                 delay=None, time=None, color=None, **place):
+        if color is not None or place.get("crop") is not None:
+            raise ValueError("P.ViewPaint is painted in its own colours, and whole: color= and crop= are an ImagePaint's")
+        if ratio is not None and (is_expr(ratio) or not math.isfinite(ratio) or ratio <= 0):
+            raise ValueError(f"P.ViewPaint(ratio=): how many times as wide as high its picture is, a number above 0, not {ratio!r}")
+        size = {} if ratio is None else {"width": float(ratio), "height": 1.0}
+        self._view = View(through, camera=camera, only=only, exclude=exclude, given=given, scene=scene, trim=trim, speed=speed, loop=loop, delay=delay, time=time, **size)
+        super().__init__(None, **place)
+
+    def _take(self, _) -> None:
+        del self._says
+        self.playing, self.name = self._view.playing, self._view._what
+        # As opaque as it is, and of its proportions.
+        self.pixels = np.broadcast_to(np.full(4, 255, np.uint8), (1000, max(1, round(1000 * self._view.seeing.ratio)), 4))
+
+    def shown(self) -> Footage:
+        return self._view._footage()
 
 
 def _given(given) -> tuple:
@@ -318,25 +359,46 @@ def _framed(seeing: Seeing, box) -> tuple:
 
 
 # -- before the scene is handed over ------------------------------------------------------------------------------------
-def _all(handles) -> list[View]:
-    """The views among what a scene holds, and those that stand on the stages which these show."""
-    out, seen, left = [], set(), list(handles)
+def _all(handles, effects=()) -> list[View]:
+    """The views among what a scene holds, on its things and in its effects, and those that stand on the stages which these show."""
+    out, seen, left = [v for e in effects for v in _worn(e)], set(), list(handles)
+    left += [stage for v in out if (stage := v._stage()) is not None]
     while left:
         for m in left.pop().get_family():
             if id(m) in seen:
                 continue
             seen.add(id(m))
-            if isinstance(m, View):
-                out.append(m)
-                if (stage := m._stage()) is not None:
-                    left.append(stage)
+            for v in [m] if isinstance(m, View) else _worn(m.node):
+                if not any(v is x for x in out):
+                    out.append(v)
+                    if (stage := v._stage()) is not None:
+                        left.append(stage)
+    return out
+
+
+def _worn(node) -> list[View]:
+    """Those that a thing of this node is painted with, or that a shader reads which it wears."""
+    from palladion.core.shaders import Shader
+
+    out, left, seen = [], [node], set()
+    while left:
+        n = left.pop()
+        if n is None or id(n) in seen:
+            continue
+        seen.add(id(n))
+        if isinstance(n, Footage):
+            out += [n.shown_by] if "seeing" in vars(n) else []
+            continue
+        left += [use.node for use in (getattr(n, "fill_paint", None), getattr(n, "stroke_paint", None)) if use is not None]
+        left += n.children if isinstance(n, ImagePaint) else [c for c in n.children if isinstance(c, ImagePaint)]
+        left += n.makers() if isinstance(n, Shader) else [x for x in (getattr(n, "shader", None),) if isinstance(x, Shader)]
     return out
 
 
 def settle(scene, layers: bool) -> list[View]:
     """Before the scene is handed over: the stages that it has to do with are on it, each with the cameras it is seen by, and those
     are ready, as the scene's own is. Its views. `layers`: some of the scene stands in the world."""
-    views = _all([*scene._handles, *scene._timeline_handles()]) if _ANY[0] else []
+    views = _all([*scene._handles, *scene._timeline_handles()], scene.core.effects) if _ANY[0] else []
     for stage in _stage.used(scene, views):
         if not any(m is stage for m in scene._handles):
             scene._handles.append(stage)
@@ -564,4 +626,4 @@ def _successors(compiler, copies: bool) -> tuple[list, list, set]:
     return wholes, parts, drawn
 
 
-__all__ = ["View"]
+__all__ = ["View", "ViewPaint"]
