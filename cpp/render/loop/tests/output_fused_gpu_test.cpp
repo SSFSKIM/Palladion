@@ -211,7 +211,7 @@ void frame(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg,
     its->exposure = 1.5f;
     d->finish = its, d->above_white = true;
     desc = d;
-    finish = [&](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>& seen) {
+    finish = [&](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>& seen, auto) {
       Finish f;
       f.exposure = 1.5f, f.bloom = .2f, f.bloom_from = .6f, f.contrast = 1.2f, f.saturation = 1.1f, f.grain = .01f, f.vignette = .4f;
       std::optional<NodeRef> fixed;

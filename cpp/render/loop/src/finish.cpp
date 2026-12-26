@@ -554,10 +554,10 @@ FusedForm composed(FusedOutput o) {
   f.classes = two.classes;
   const auto module = planar(o) ? shaders::finished_planes() : shaders::finished_bytes(), squares = shaders::finished_squares();
   f.exec.modules = {module};
-  if (pass::squares(o)) f.exec.modules.push_back(squares);
-  for (gpu::ComputePipelineDesc p : pass::pipelines(o, module, f.id)) {
-    if (p.module != module) p.module = squares;
-    f.exec.pipelines.push_back(std::move(p));
+  for (gpu::ComputePipelineDesc p : pass::pipelines(o, module, f.id)) f.exec.pipelines.push_back(std::move(p));
+  if (linear(o)) {  // over a stored view in squares, right behind those, as fused_output has it
+    f.exec.modules.push_back(squares);
+    f.exec.pipelines.push_back({squares, bits_of(o) == 10 ? "csSquareBlocks10" : "csSquareBlocks", f.id + ".stored"});
   }
   const std::size_t pipelines = f.exec.pipelines.size();
   add_pipelines(f.exec, f.id);
