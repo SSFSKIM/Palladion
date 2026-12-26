@@ -8,10 +8,12 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.rig.face import Run
 from palladion.rig.reads import now
 from palladion.rig.turnaround import OVER
 
+from .test_figure import values
 from .test_turnaround import NECK, view
 
 COLOURS = dict(fill_opacity=1, stroke_width=0)
@@ -43,6 +45,10 @@ def head(hair: bool = True, nape=None, **kw) -> P.Head:
     if nape is not None:
         views[0].add(nape, over=1.3, behind=True, loose=P.Spring(2.4, .3))
     return P.Head(*views, **kw)
+
+
+def number(v) -> float:
+    return float.fromhex(v) if isinstance(v, str) else float(v)
 
 
 def outline(m) -> np.ndarray:
@@ -132,7 +138,7 @@ def test_hair_behind_a_view_is_behind_the_next_where_that_has_none() -> None:
         assert np.mean(shown) > .95, at
 
 
-def test_the_one_comes_over_the_other_and_nothing_is_ever_seen_through(changed) -> None:
+def test_a_head_that_stops_shows_one_view_whole(changed) -> None:
     ones = [next(o for o in changed if o[0] is v) for v in changed.views]
 
     def there(turn: float) -> tuple:
@@ -142,13 +148,26 @@ def test_the_one_comes_over_the_other_and_nothing_is_ever_seen_through(changed) 
     turns = np.linspace(-1.7, 1.7, 341)
     there_, back = [there(t) for t in turns], [there(t) for t in turns[::-1]][::-1]
     assert there_ == back  # a frame is a function of the turn alone
+    sides = [s.at for s in changed._sides]
     for turn, now_ in zip(turns, there_):
-        near = min(abs(turn - at) for at, *_ in changed._met)
-        assert len(now_) == (2 if near < OVER - .005 else 1) or abs(near - OVER) < .006, turn
-        assert max(m for _, m in now_) == 1, turn  # one of the two is always whole
-    for before, after in zip(there_, there_[1:]):
-        a, b = dict(before), dict(after)
-        assert all(abs(a.get(k, 0) - b.get(k, 0)) < .35 for k in {*a, *b}), (before, after)  # over .01 radians
+        (k, much), = now_
+        assert much == 1 and abs(sides[k] - turn) < min(abs(at - turn) for at in sides) + .02, turn
+
+
+def test_the_one_comes_over_the_other_and_nothing_is_ever_seen_through(pld_ir, tmp_path) -> None:  # noqa: F811
+    h, s, t = head(hair=False), P.Scene(fps=50), P.ValueTracker(-1.7)
+    h.set(turn=t.value)
+    for k, v in enumerate(h.views):
+        next(o for o in h if o[0] is v).node.key = f"view {k}"
+    s.add(h)
+    s.play(t.animate(run_time=3.4, rate_func=P.linear).set_value(1.7))
+    met = 0
+    for f in values(s, tmp_path, pld_ir):
+        them = [f[f"view {k}"]["properties"] for k in range(len(h.views))]
+        much = [number(p.get("layer_opacity", [1])[0]) for p in them if number(p.get("visible", [1])[0])]
+        assert max(much) == 1 and len(much) < 3  # one of the two is always whole
+        met += len(much) == 2 and min(much) < 1
+    assert met >= len(h._met)
 
 
 def test_a_head_of_shapes_without_hair_or_of_features_alone_changes_too() -> None:

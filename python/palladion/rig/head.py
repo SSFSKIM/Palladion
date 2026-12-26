@@ -1016,17 +1016,21 @@ class Face(Acting):
         for says, places in self.features.comes_to(part, MOST):  # by how far the chin goes for them
             opens.setdefault(tuple(float(fold(v)) for v in self._jaw(0.0, says)), []).append(places)
         way, opens = self._ways[how][0], {jaw: np.unique(np.concatenate(them), axis=0) for jaw, them in opens.items()}
+        rest = []
         for turned in ((0.0, 0.0, 0.0), *POSES):
             for jaw, places in opens.items():
                 pose, turn = self._pose(how, turned, jaw)
                 rows, middle = self.form.frame(turn, np)
                 points = places @ np.array(rows[:2], float).T + np.array(middle, float)
                 out.append((np.concatenate([way.moved(*pose), *none]), points[ConvexHull(points).vertices]))
+                if not any(turned):
+                    rest.append(points)
         if halfway:  # it goes as the skin does that it is on
-            places, all_of = np.unique(np.concatenate([*opens.values()]), axis=0), self._bending_by(how)[0]
+            points = np.unique(np.concatenate(rest), axis=0)
+            weights = self._bending_by(how)[0].weights(points)
             for pose in halfway:
-                points = places + all_of.weights(places) @ pose
-                out.append((pose, points[ConvexHull(points).vertices]))
+                there = points + weights @ pose
+                out.append((pose, there[ConvexHull(there).vertices]))
         return tuple(out)
 
     def _throws(self, path) -> bool:

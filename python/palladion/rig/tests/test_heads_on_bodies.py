@@ -164,7 +164,8 @@ def test_shoulders_that_turn_leave_the_neck_where_it_is(faces) -> None:
 
 
 def casters(g, f) -> dict:
-    """What takes the lamp from each part, by names: of a head its own is "head", hair and all, and "inside" that of its hair."""
+    """What takes the lamp from each part, by names: of a head its own is "head", hair and all, and "inside" that of its hair. What is laid on the head throws
+    its outline on it and the lips shade what is in a mouth, by pictures, which are left out."""
     views = getattr(f, "views", [f])
     names = {id(m.node): m.node.key for m in g.get_family() if m.node is not None and m.node.key}
     for i, v in enumerate(views):
@@ -177,7 +178,7 @@ def casters(g, f) -> dict:
         out: dict = {}
         for m in g.get_family():
             if m.node is not None and id(m.node) in names and isinstance(paint := getattr(m.node.fill_paint, "node", None), N.FormPaint):
-                out.setdefault(names[id(m.node)], set()).update(names[id(c.node)] for c in paint.casters)
+                out.setdefault(names[id(m.node)], set()).update(names[id(c.node)] for c in paint.casters if c.picture is None)
         return out
 
     return as_written(look, g)

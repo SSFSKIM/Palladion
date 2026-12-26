@@ -89,4 +89,4 @@
 #     FormCaster.picture, height, far, inverse and lamp. Floors and walls: FormShape.Plane, FormPaint.stands and FormCaster.stands,
 #     softer and shadow.
 version = 88
-fingerprint = "c8a9bf5fabf18ca88f5dc85e17888b98031045882d4e3c3e147572ff0a6b4c23"
+fingerprint = "c02f9fe7610c617329a1971064610f0e0152bd88ffeacac4bf174c300cffdd9e"

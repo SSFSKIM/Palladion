@@ -190,7 +190,6 @@ Beside Reader::from(const Rgba& c, std::uint32_t k, P2 p) const {
     return out;
   }
   out.grain = c.b;
-  const Paint::Form& f = *paint_.form;
   if (share_ == 0 || plane_) return out;  // the same normal at every stroke's middle
   const P2 way = way_of(c);
   const Where middle = where(k, p + (net_ ? net_->way_now(k, way) : way), rest(k, p) + way);

@@ -380,8 +380,7 @@ def test_a_sun_goes_round_and_never_through_the_middle(film) -> None:
     s = scene_of(P.Box(), sun)
     s.play(sun.direction.animate(rate_func=linear).set_value(round_the(2, -150, 60)))  # 40 degrees on, past half way round
     s.play(sun.animate(rate_func=linear).set(direction=(1, 0, 0)))  # straight
-    sun.direction.set_value((0, 0, 3))
-    s.wait(.25)
+    s.play(sun.animate(run_time=.25).set(direction=(0, 0, 3)))
     s.play(sun.direction.animate(rate_func=linear).set_value(round_the(2, 30, 0)))  # straight above it is turned as where it goes
     twin = sun.copy()
     s.play(P.FadeIn(twin, run_time=.25))
@@ -391,7 +390,7 @@ def test_a_sun_goes_round_and_never_through_the_middle(film) -> None:
     for frame, turn, high in ((0, 170, 20), (1, 180, 30), (2, 190, 40), (3, 200, 50), (11, 30, 45), (13, 30, 0)):
         close(way(frame), round_the(2, turn, high), 1e-5)
     a, b = round_the(2, -150, 60), np.array((1, 0, 0))
-    close(way(4), a, 1e-5), close(way(6), (a + b) / np.linalg.norm(a + b), 1e-5), close(way(8), (0, 0, 1), 1e-5)
+    close(way(4), a, 1e-5), close(way(6), (a + b) / np.linalg.norm(a + b), 1e-5), close(way(8), b, 1e-5), close(way(9), (0, 0, 1), 1e-5)
     close(way(16), round_the(2, 30, 0), 1e-5), close(-f.lights(16)[1].way, round_the(2, 40, 0), 1e-5)
 
 
@@ -422,7 +421,7 @@ def test_what_shapes_light_on_drawings_is_refused_on_solids() -> None:
     with pytest.raises(NotImplementedError, match="where it is made"):
         sun.through = pane()
     sun.soft = .1
-    s = scene_of(fox)
+    s = scene_of(P.Circle(1, color=P.RED, fill_opacity=1).set_light(sun))
     s.play(sun.animate.set(soft=.2))
     assert sun.soft is not None
 

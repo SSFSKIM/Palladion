@@ -999,6 +999,7 @@ def place(core, compiler) -> None:
         if lamp.node.parent is None and id(lamp.node) not in comes:  # what holds one is not shown for it (`settle`)
             core.root.add(lamp.node)
             compiler.__dict__.setdefault("_for_drawings", set()).add(id(lamp.node))
+            lamp._upright = 1  # also in a scene of solids
         lamp.begins()
         for screen in lamp._screens:
             if screen.node.parent is None:
@@ -1214,7 +1215,6 @@ def _cast(core, nodes: list) -> None:
                 thrown.append(_Thrown(of, throws, wide * on.body.scale, goes, _box(all_of, m), wide * _size_of(m), body.turns))
 
 
-
 #: How wide a straight edge is that is as soft as a Gaussian of width 1.
 _RAMP = 12 ** .5
 
@@ -1347,10 +1347,6 @@ def _as_it_lies(node, high: float, sheet: Sheet | None, eye, number: Callable) -
 def _high(some: list) -> float:
     """How high over the page the middle is of what was lit at once."""
     return max((F.DEPTH * float(lit.body.whole.max()) * lit.body.scale / 2 for lit in {id(lit.body): lit for lit in some if lit.form is None and lit.body.drawn}.values()), default=0.0)
-
-
-#: How wide a straight edge is that is as soft as a Gaussian of width 1.
-_RAMP = 12 ** .5
 
 
 def _seen(root) -> set:
