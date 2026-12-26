@@ -104,13 +104,14 @@ def placed(g: Glb, form: Mapping[str, Any], ask: Mapping[str, Any]) -> dict[str,
     points, faces = np.concatenate([p for p, _ in drawn]), np.concatenate([f + s for (_, f), s in zip(drawn, shift)])
     used, faces = np.unique(faces, return_inverse=True)
     points, faces = points[used], faces.reshape(-1, 3)
-    said, turned = {}, float(ask["turned"])
+    said, turned = [], float(ask["turned"])
     back = {"none": lambda *_: np.eye(3), "rest": stand.at_rest, "flat": stand.thinnest}[ask["level"]](points, faces)
     if ask["level"] != "none":
-        said["levelled"] = f"it leaned by {np.degrees(np.arccos(np.clip(back[1, 1], -1, 1))):.1f} degrees"
+        said.append(f"leaned by {np.degrees(np.arccos(np.clip(back[1, 1], -1, 1))):.1f} degrees")
     if ask["faced"]:
         by = stand.aside(points @ back.T, faces, turned)
-        said["faced"] = "alike on no side, left as it was" if by is None else f"it stood turned by {by:.1f} degrees"
+        said.append(f"alike on no side, so taken as turned by {turned:g} degrees" if by is None else f"turned by {by:.1f} degrees" + (
+            ", to the other side than was told" if by * turned < 0 and abs(turned) > stand.ASIDE else ""))
         turned = turned if by is None else by
     back = stand.about_up(-turned) @ back
     points = points @ back.T
@@ -131,7 +132,7 @@ def placed(g: Glb, form: Mapping[str, Any], ask: Mapping[str, Any]) -> dict[str,
     nodes.append({"name": "thing", "children": g.roots(), "scale": [scale] * 3, "rotation": _quaternion(back),
                   "translation": [float(v) for v in -at * scale]})
     g.doc["scenes"], g.doc["scene"] = [{"nodes": [len(nodes) - 1]}], 0
-    return said
+    return {"stood": ", ".join(said)} if said else {}
 
 
 def _quaternion(m: np.ndarray) -> list[float]:

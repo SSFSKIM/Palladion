@@ -9,6 +9,7 @@ from .rays import across, dot
 
 LEAN = 40.0  # degrees that a thing is stood up by, at most
 ASIDE = 35.0  # and that it is turned by to face us
+CLEARLY = 0.7  # a plane is the better one where the halves lie this much nearer to each other's image
 ALIKE = 0.035  # of its size: two sides that are further from each other's mirror image are not alike
 
 
@@ -72,9 +73,10 @@ def thinnest(points: np.ndarray, faces: np.ndarray) -> np.ndarray:
     return _onto_up(up if up[1] > 0 else -up)
 
 
-def aside(points: np.ndarray, faces: np.ndarray, near: float) -> float | None:
-    """By how many degrees about up it stands turned, within ``ASIDE`` of ``near``, by the plane that it is most alike on both
-    sides of; None where it is alike on no side."""
+def aside(points: np.ndarray, faces: np.ndarray, told: float) -> float | None:
+    """By how many degrees about up it stands turned, by the plane that it is most alike on both sides of, within ``ASIDE`` of what
+    was told: to that side, or to the other where the plane there is clearly the better one, since a thing drawn three quarters may
+    look either way. None where it is alike on no side."""
     from scipy.spatial import cKDTree
 
     p = spread(points, faces, 4000)
@@ -89,12 +91,16 @@ def aside(points: np.ndarray, faces: np.ndarray, near: float) -> float | None:
             best = min(best, float(far.mean()))
         return best
 
-    tries = near + np.arange(-ASIDE, ASIDE + 1, 5)
-    value = {float(d): odd(d) for d in tries}
-    d = min(value, key=value.get)
-    for step in (2, 0.5):
-        around = {float(d + step * k): odd(d + step * k) for k in range(-3, 4)}
-        d = min(around, key=around.get)
-    # As alike from every side, a vase or a ball has no front to find.
-    best, usual = odd(d), float(np.median(list(value.values())))
-    return d if best < ALIKE * size and best < 0.8 * usual and abs(d - near) <= ASIDE + 1 else None
+    def beside(near: float) -> tuple[float, float | None]:
+        value = {float(d): odd(d) for d in near + np.arange(-ASIDE, ASIDE + 1, 5)}
+        d = min(value, key=value.get)
+        for step in (2, 0.5):
+            around = {float(d + step * k): odd(d + step * k) for k in range(-3, 4)}
+            d = min(around, key=around.get)
+        # As alike from every side, a vase or a ball has no front to find.
+        best, usual = odd(d), float(np.median(list(value.values())))
+        good = best < ALIKE * size and best < 0.8 * usual and abs(d - near) <= ASIDE + 1
+        return (best, d) if good else (np.inf, None)
+
+    here, other = beside(told), beside(-told) if told else (np.inf, None)
+    return other[1] if other[0] < CLEARLY * here[0] else here[1]

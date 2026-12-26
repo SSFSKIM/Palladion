@@ -461,12 +461,20 @@ def test_what_was_drawn_from_above_and_three_quarters_stands_up_and_faces_us(tmp
     done, g = made(tmp_path / "job", source, {"extent": ["1", "2", "1"], "origin": "ground"}, level="rest", faced=True, turned=told)
     d = one(g)
     assert np.allclose(d.points - d.points.min(0), p - p.min(0), atol=0.02), done["tools"]
-    assert "leaned by 20.0" in done["tools"]["levelled"] and abs(float(done["tools"]["faced"].split()[-2]) - 50) <= 1
+    lean, by = done["tools"]["stood"].split(", ")
+    assert lean == "leaned by 20.0 degrees" and abs(float(by.split()[-2]) - 50) <= 1
+
+
+def test_a_chair_that_looks_to_the_other_side_than_told_is_found_there(tmp_path):
+    p, f = joined(box((-0.5, 0, -0.5), (0.5, 0.4, 0.5)), box((-0.5, 0.4, -0.5), (0.5, 1.8, -0.3)))
+    source = file(tmp_path / "in.glb", {"points": p @ turn("y", 45).T, "faces": f})
+    done, g = made(tmp_path / "job", source, {"extent": ["1", "1", "1.8"], "origin": "ground"}, faced=True, turned="-40")
+    assert np.allclose(one(g).points, p, atol=0.02) and done["tools"]["stood"].endswith("degrees, to the other side than was told")
 
 
 def test_what_is_alike_on_all_sides_or_on_none_is_left_as_it_was(tmp_path):
     jar, _ = made(tmp_path / "job", file(tmp_path / "in.glb", dict(zip(("points", "faces"), ball()[:2]))), faced=True, turned="10")
-    assert "left as it was" in jar["tools"]["faced"]
+    assert jar["tools"]["stood"] == "alike on no side, so taken as turned by 10 degrees"
 
 
 def test_a_boat_is_laid_the_way_it_is_thinnest_with_its_bones(tmp_path):

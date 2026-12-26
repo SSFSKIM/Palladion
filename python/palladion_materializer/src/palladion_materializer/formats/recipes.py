@@ -29,7 +29,8 @@ class RecipeSpec:
 DEFAULT: Mapping[str, RecipeSpec] = MappingProxyType({
     # Mends a mesh, brings it within its limits and fits it to its form. All parameters may be left out. How it stands:
     #   turned "0"      degrees about up that the file stands turned;
-    #   faced false     finds that angle, near the one told, by the plane it is most alike on both sides of;
+    #   faced false     finds that angle, within 35 of the one told or, where that is clearly better, of its opposite, by the plane
+    #                   it is most alike on both sides of;
     #   level "none"    "rest" stands it on its widest foot, "flat" lays it the way it is thinnest (a boat, a tray).
     # What is mended, before anything else:
     #   faces true      triangles there twice, or turned over;
