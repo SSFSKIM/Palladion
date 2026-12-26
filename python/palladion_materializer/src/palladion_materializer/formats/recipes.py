@@ -29,4 +29,7 @@ class RecipeSpec:
 DEFAULT: Mapping[str, RecipeSpec] = MappingProxyType({
     # Fits a mesh to its form: its size, origin and front. ``turned``: degrees about up that the file stands turned.
     "thing": RecipeSpec(1, "solid", {"mesh": ("solid", 1, 1)}, {"turned": "decimal"}),
+    # Fits a mesh on bones as ``thing`` does, and has it act: its bones named by where they are, a card with it.
+    # ``body``: "person", or a creature's kind of body (``standin_figures.BODIES``). The rest is ``thing``'s.
+    "figure": RecipeSpec(1, "solid", {"mesh": ("solid", 1, 1)}, {"turned": "decimal", "faced": "boolean", "level": "string", "body": "string"}),
 })
