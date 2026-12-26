@@ -1,0 +1,97 @@
+// What a frame's nodes are told of the instants that its light is read from, and how a place of one picture is found at
+// another instant (shaders/kept/there.slang).
+#pragma once
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <vector>
+
+#include "palladion/eval/tables.h"
+#include "palladion/render/view3d/abi.h"
+#include "palladion/render/view3d/prepare.h"
+#include "palladion/render/view3d/view.h"
+#include "palladion/scene/description.h"
+
+namespace palladion::render::kept {
+
+inline constexpr std::uint32_t kMostKeys = 6, kMostLevels = 3, kNoPart = 255, kNoMap = 0xFFFFFFFFu;
+
+/// A key as those that read it have it: the scene at its instant, in whose view it is a picture of this size, its margin with it.
+struct Seen {
+  std::shared_ptr<const scene::FrameDescription> seen;
+  std::uint32_t width = 0, height = 0;
+};
+/// Of a view that reads keys (regions::Producers::kept). Of a span `keys` are the one that its picture is not of, and that one.
+struct FrameData {
+  struct Level {
+    std::uint32_t before = 0, after = 0;  // of `keys`
+    std::uint32_t map = kNoMap;           // 0 or 1: which of the two their span's map is of; kNoMap: one key alone answers
+    float weight = 0;                     // how far to the second
+    bool operator==(const Level&) const = default;
+  };
+  std::vector<Seen> keys;
+  std::vector<Level> levels;  // the coarsest first
+};
+
+// there.slang's.
+struct KeyPlace {
+  view3d::SurfaceCamera camera;
+  float ahead[4], x[4], y[4];
+};
+static_assert(sizeof(KeyPlace) == 112);
+struct Carried {
+  float row[3][4];
+  std::uint32_t there = 0, copied = 0, pad[2]{};
+};
+static_assert(sizeof(Carried) == 64);
+struct CopiedThere {
+  std::uint64_t which = 0, matrices = 0;
+  float space[3][4], below[3][4];
+  std::uint32_t child = 0, rows = 0, pad[2]{};
+};
+static_assert(sizeof(CopiedThere) == 128);
+struct Finder {
+  view3d::SurfaceCamera camera;
+  std::uint32_t draws = 0, chunks = 0, carried = 0, keys = 0;
+  std::uint32_t stride[kMostKeys]{}, pad[2]{};
+  KeyPlace key[kMostKeys];
+  std::uint32_t part[kMostKeys][6];
+};
+static_assert(sizeof(Finder) == 64 + 16 + 32 + 112 * kMostKeys + 24 * kMostKeys);
+struct Tables {
+  struct Light {
+    std::uint64_t lamps = 0, round = 0;
+  } key[kMostKeys];
+  std::uint64_t span[kMostLevels]{};
+  std::uint64_t copies = 0;
+  view3d::abi::CopiedPlaces places;
+};
+static_assert(offsetof(Tables, places) == 16 * kMostKeys + 8 * kMostLevels + 8);
+
+/// The copies of a draw that stand elsewhere at a key's instant: Carried::copied counts them. The addresses are left out.
+struct CopiedIn {
+  CopiedThere there;
+  std::uint32_t key = 0;
+  std::shared_ptr<const eval::RowWork> rows;
+};
+/// By draw of `from`, which draw it is there: a thing is known by its node and its place among that node's draws.
+std::vector<std::uint32_t> draws_there(const scene::Scene3& from, const scene::Scene3& there);
+inline constexpr std::uint32_t kNotThere = 0xFFFFFFFFu;
+
+std::vector<CopiedIn> copied_there(const scene::FrameDescription&, std::uint32_t step, std::span<const Seen> keys);
+/// Whose rows those are, each once.
+std::vector<std::shared_ptr<const eval::RowWork>> works_there(std::span<const CopiedIn>);
+
+/// uint4 a pixel of a key's first component, for lamps in so many nodes.
+constexpr std::uint32_t stride_of(std::uint32_t nodes) { return nodes <= 2 ? 1 : 1 + (nodes - 2 + 3) / 4; }
+/// The nodes of a scene's lamps' shares, or none where they are asked for another way (view3d::many_lamps).
+std::vector<std::vector<std::uint32_t>> nodes_of(const scene::Scene3&);
+
+/// What a kernel finds places by, from a picture of `d` at `step`, seen by `camera`, in the keys: Finder and what comes after it,
+/// to `to`. finder_bytes of it, a multiple of 16.
+std::size_t finder_bytes(const view3d::FrameData&, std::size_t keys);
+void put_finder(const view3d::FrameData&, std::uint32_t step, const view3d::SurfaceCamera& camera, std::span<const Seen> keys, std::byte* to);
+
+}  // namespace palladion::render::kept
