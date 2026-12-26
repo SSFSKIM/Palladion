@@ -142,6 +142,7 @@ class Jobs {
     Made made;
     loop::EngineJob& job = made.job;
     job.registry = source::add_kernels(*base, brought.formulas);
+    if (brought.finish) job.registry = source::add_finish(*job.registry);
     if (brought.shaders) job.registry = source::add_shaders(*job.registry, brought.shaders);
     if (brought.rows) job.registry = source::add_rows(*job.registry, brought.rows);
     const auto preset = [&](U steps) {
