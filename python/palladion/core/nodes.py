@@ -1170,7 +1170,10 @@ class PaintUse:
 
 SURFACE_MAPS = {"color": fb.SurfaceMapKind.Color, "metal_rough": fb.SurfaceMapKind.MetalRoughness,
                 "normal": fb.SurfaceMapKind.Normal, "occlusion": fb.SurfaceMapKind.Occlusion,
-                "emission": fb.SurfaceMapKind.Emission, "cut": fb.SurfaceMapKind.Cut, "specular": fb.SurfaceMapKind.Specular}
+                "emission": fb.SurfaceMapKind.Emission, "cut": fb.SurfaceMapKind.Cut, "specular": fb.SurfaceMapKind.Specular,
+                "coat": fb.SurfaceMapKind.Coat, "coat_normal": fb.SurfaceMapKind.CoatNormal,
+                "anisotropy": fb.SurfaceMapKind.Anisotropy, "sheen": fb.SurfaceMapKind.Sheen}
+LEANING = ("normal", "coat_normal", "anisotropy")  # those that lie by the tangents of a mesh
 
 
 @dataclass(frozen=True)
@@ -2232,8 +2235,13 @@ class Surface(Node):
     trim_start = Prop(P.TrimStart, 1)
     trim_end = Prop(P.TrimEnd, 1)
     specular = Prop(P.Specular, 1)  # how much white gloss it has: 1 that of paint, glass or skin; a metal has its own
-    coat, coat_roughness, anisotropy, anisotropy_turn = _Later(), _Later(), _Later(), _Later()
-    sheen, sheen_roughness, strand, scale_tilt = _Later(), _Later(), _Later(), _Later()
+    coat = Prop(P.Coat, 1)  # how much of it lies under a clear coat
+    coat_roughness = Prop(P.CoatRoughness, 1)
+    anisotropy = Prop(P.Anisotropy, 1)  # how far its gloss is drawn out one way: along the way u grows, or
+    anisotropy_turn = Prop(P.AnisotropyTurn, 1)  # turned by so much from there towards v
+    sheen = Prop(P.Sheen, 3)  # the soft rim of fibres that stand off it, linear
+    sheen_roughness = Prop(P.SheenRoughness, 1)
+    strand, scale_tilt = _Later(), _Later()
 
     def __init__(self, fn: Callable | None = None, *children: Node, u_range=(0.0, 1.0), v_range=(0.0, 1.0),
                  samples=None, positions=None, indices=None, normals=None, crease: float | None = None,

@@ -28,6 +28,7 @@ from palladion.theme.colors import BLUE, WHITE
 
 from . import shapes
 from .coloring import SurfaceHandle, surface_look
+from .images import OVER
 from .shapes import Shape
 
 _LIVE_SIDES = 128  # of a round thing whose size is not known when it is made
@@ -95,8 +96,9 @@ class _Closed(SurfaceHandle):
 
 class Solid(_Closed):
     """A mesh drawn moved, turned and stretched: what the solids below are. `color`, `roughness`, `metalness` and `specular`
-    are each one for all of it or an `ImagePaint`; `normal` and `occlusion` are images (`three_d/images.py`). `material` is a
-    `ShaderMaterial` in place of them all.
+    are each one for all of it or an `ImagePaint`; `normal` and `occlusion` are images (`three_d/images.py`). `coat`, `coat_roughness`,
+    `coat_normal`, `anisotropy`, `anisotropy_turn`, `sheen` and `sheen_roughness`, a varnish over it, a gloss drawn out one way and the soft
+    rim of cloth, are the properties of these names (`SurfaceHandle`). `material` is a `ShaderMaterial` in place of them all.
 
     `emission=P.YELLOW`, or an `ImagePaint`, is light of its own, added to what the lamps make of it, and `emission_strength=`
     how much: at 1 it is as bright as a thing of that colour in full light, at 4 a lamp in a lit room; what is above 1 blooms,
@@ -111,12 +113,12 @@ class Solid(_Closed):
 
     def __init__(self, shape, *, place=(0., 0., 0.), turn=(0., 0., 0., 1.), size=(1., 1., 1.), color=None, default=BLUE,
                  opacity=None, metalness=0.0, roughness=0.5, specular=1.0, normal=None, occlusion=None, emission=None, emission_strength=1,
-                 unlit: bool = False, material=None, casts_shadows: bool = True, lights_others: float = 1, glow=None, key: str | None = None):
+                 unlit: bool = False, material=None, casts_shadows: bool = True, lights_others: float = 1, glow=None, key: str | None = None, **over):
         what = type(self).__name__
-        node = Surface(mesh=shape.mesh, uvs=shape.uvs, casts_shadows=casts_shadows, lights_others=lights_others, key=key, type_name=what.lstrip("_"))
+        node = Surface(mesh=shape.mesh, uvs=shape.uvs, tangents=self._ways(shape), casts_shadows=casts_shadows, lights_others=lights_others, key=key, type_name=what.lstrip("_"))
         surface_look(node, what, material=material, color=color, default=default, metalness=metalness, roughness=roughness, specular=specular,
                      normal=normal, occlusion=occlusion, emission=emission, emission_strength=emission_strength, unlit=unlit,
-                     closes=shape.closes)
+                     closes=shape.closes, **over)
         if opacity is not None:
             node.opacity = opacity
             _see_through(node, opacity)
@@ -124,6 +126,10 @@ class Solid(_Closed):
         super().__init__(node)
         self._closes = shape.closes
         self._first_effects(None, glow)
+
+    def _ways(self, shape):
+        """The way in which its gloss would be drawn out at each point, where its u and v don't say one: its node's `tangents`."""
+        return None
 
 
 class Sphere(Solid):
@@ -274,10 +280,30 @@ class _Tip(_Rod):
 
 
 class Solids(Owner):
-    """An object made of several solids: a reveal draws them on one after another, itself nothing."""
+    """An object made of several solids: a reveal draws them on one after another, itself nothing. How it shines and what lies over
+    it (`roughness`, `coat`, ...) is said to all of them at once, and read of the first."""
 
     def _has_own_points(self) -> bool:
         return False
+
+
+def _of_all(name: str) -> property:
+    def parts(self):
+        return [m for m in self.get_family() if isinstance(m, SurfaceHandle)]
+
+    def read(self):
+        return getattr(parts(self)[0], name)
+
+    def write(self, value) -> None:
+        for m in parts(self):
+            setattr(m, name, value)
+
+    return property(read, write, doc=getattr(SurfaceHandle, name).__doc__)
+
+
+for _name in ("roughness", "metalness", "specular", *OVER):
+    setattr(Solids, _name, _of_all(_name))
+del _name
 
 
 class Line3D(_Rod):
@@ -442,7 +468,20 @@ class Extrusion(Solid):
 
 
 class _Turned(Solid):
-    pass
+    def _ways(self, shape):
+        """Round the axis it is turned about, as a lathe's marks lie; of a flat side through that, away from it. On the axis there
+        is no way, and none is said: the corners about it say theirs, however few the triangles are."""
+        if shape.uvs is not None or not len(shape[2]):
+            return None
+        points, normals = np.asarray(shape[0]), np.asarray(shape[2])
+        out = np.zeros((len(points), 4))
+        for way in (np.column_stack([points[:, 0], points[:, 1], np.zeros(len(points))]), np.column_stack([-points[:, 1], points[:, 0], np.zeros(len(points))])):
+            way = way - normals * np.einsum("ij,ij->i", way, normals)[:, None]
+            size = np.linalg.norm(way, axis=1)
+            sure = size > 1e-6 * max(np.abs(points).max(), 1e-30)
+            out[sure, :3] = way[sure] / size[sure, None]
+        out[:, 3] = 1.0
+        return out.reshape(-1)
 
 
 class _Sweep(_Closed):
@@ -477,7 +516,7 @@ class SolidOfRevolution(Solids):
 
     def __init__(self, profile, axis=C.OUT, angle=C.TAU, *, about_point=C.ORIGIN, color=None, opacity=None, resolution=None,
                  metalness: float = 0.0, roughness: float = 0.5, specular: float = 1.0, emission=None, emission_strength=1, unlit: bool = False,
-                 material=None, casts_shadows: bool = True, lights_others: float = 1, key: str | None = None):
+                 material=None, casts_shadows: bool = True, lights_others: float = 1, key: str | None = None, **over):
         what = type(self).__name__
         turn = fold(angle)
         if not is_expr(turn) and not 0 < turn <= C.TAU * (1 + 1e-9):
@@ -510,7 +549,7 @@ class SolidOfRevolution(Solids):
         n = _even(_sides(resolution, far, what))
         look = dict(color=ink if color is None else color, material=material, opacity=opacity, metalness=metalness, roughness=roughness,
                     specular=specular, emission=emission, emission_strength=emission_strength, unlit=unlit, casts_shadows=casts_shadows,
-                    lights_others=lights_others)
+                    lights_others=lights_others, **over)
         try:
             parts = self._swept(pieces, turn, n, look) if is_expr(turn) else [
                 _Turned(Shape(*shapes.join(*(shapes.revolved(p[0], p[1:], float(min(turn, C.TAU)), n) for p in pieces))),

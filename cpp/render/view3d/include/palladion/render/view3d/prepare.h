@@ -36,7 +36,7 @@ inline constexpr std::uint32_t kWearsShader = 1u << kFirstImageFrom;
 // Of a look's meta[1]: the surface is in light's way.
 inline constexpr std::uint32_t kCasts = 2;
 inline bool says_more(const scene::Draw3& d) {
-  return d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z) ||
+  return d.lines || d.layers || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z) ||
          (!d.maps.empty() && d.maps.back().kind > schema::SurfaceMapKind::Cut);  // in the order of their kinds
 }
 static_assert(LOOK_SHOWN == kFlagDisplay && LOOK_SAYS_MORE == kFlagMore && LOOK_COLOUR_IMAGE == 1u << kImageKindsFrom << std::uint32_t(schema::SurfaceMapKind::Color) &&
@@ -204,6 +204,9 @@ inline constexpr std::uint8_t kKeptPlaces = 1, kKeptLooks = 2;
 abi::Place place_of(const scene::Pose&);
 /// Whether what surfaces mirror of the light from all round is another than what their matte parts get (ir::SkyValue::apart).
 bool lit_apart(const scene::Scene3&);
+/// Whether a surface has something over it or its gloss drawn out; and whether one has the latter.
+bool has_layers(const scene::Scene3&);
+bool drawn_out(const scene::Scene3&);
 abi::Look look_of(const scene::Draw3&);  // but for a surface's colours by value and its images, which a step's records have
 
 struct PreparedView {

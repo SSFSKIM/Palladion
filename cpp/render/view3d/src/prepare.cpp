@@ -401,7 +401,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
                    uint32_t width, uint32_t height, const scene::Around* darkened) {
   // By a sky that differs by side a surface is shaded as by one that is darkened, of which all arrives.
   const bool apart = lit_apart(s);
-  const bool around = darkened || apart || std::ranges::any_of(s.sky.values, [](const ir::SkyValue& v) { return v.overhead != v.ground || v.horizon != v.ground; });
+  const bool around = darkened || apart || has_layers(s) || std::ranges::any_of(s.sky.values, [](const ir::SkyValue& v) { return v.overhead != v.ground || v.horizon != v.ground; });
   const double exposure = 1.0 / (1.2 * std::exp2(double(view.exposure_ev100)));
   const double aspect = double(width) / height;
   p.steps.reserve(p.steps3d);
@@ -477,7 +477,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
         const uint32_t first = p.record_count * kImagesARecord + entries;
         p.images.push_back({s.runs[r].first + i, first});
         look_at(p, s.runs[r], r, i).meta[0] |= first << kFirstImageFrom;
-        entries += uint32_t(d.maps.size()) + 1 + (d.lines ? 1 : 0);
+        entries += uint32_t(d.maps.size()) + 1 + (d.lines ? 1 : 0) + (d.layers ? 1 : 0);
       }
   p.record_count += (entries + kImagesARecord - 1) / kImagesARecord;
   if (entries && p.record_count > (1u << (32 - kFirstImageFrom)) / kImagesARecord) throw std::invalid_argument("view3d: too many images and lines on surfaces");
@@ -500,6 +500,11 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
         for (size_t a = 0; a < 2; ++a) l.every[a] = float(count[a] == 1 ? 1 : count[a] ? count[a] - 1 : 0), l.from[a] = count[a] < 2 ? .5f : 0;
         l.from[0] += l.every[0] * lines->part[0], l.every[0] *= lines->part[1] - lines->part[0];
         l.width = float(double(lines->width) / view.frame_size[1] * height);
+        std::memcpy(to += sizeof l, &l, sizeof l);
+      }
+      if (const auto& layers = s.draw(on.draw).layers) {
+        const abi::SurfaceLayers l{layers->coat, layers->coat_roughness, layers->anisotropy, layers->turn, {layers->sheen[0], layers->sheen[1], layers->sheen[2]}, layers->sheen_roughness, {}};
+        static_assert(sizeof l == sizeof(abi::SurfaceImage));
         std::memcpy(to + sizeof l, &l, sizeof l);
       }
     }
@@ -780,6 +785,14 @@ void widen(float (&clip)[16], uint32_t width, uint32_t height, const std::array<
   }
 }
 
+bool has_layers(const scene::Scene3& s) {
+  return std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->layers; });
+}
+bool drawn_out(const scene::Scene3& s) {
+  return std::ranges::any_of(s.runs, [](const auto& placed) {
+    return placed.run->layers && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& d) { return d.layers && d.layers->anisotropy > 0; });
+  });
+}
 bool lit_apart(const scene::Scene3& s) {
   const auto apart = [](const auto& v) { return v.apart != 0; };
   return std::ranges::any_of(s.sky.values, apart) || std::ranges::any_of(s.fill.values, apart);

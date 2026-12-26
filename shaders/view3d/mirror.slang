@@ -229,7 +229,17 @@ Asking askingOf(uint2 p, Surface f) {
         const float3 w = max(c.shares(float2(p) + f.place, pictureSize()), 0.0), n = normalize(place.normal(c.normal(w)));
         if (dot(n, n) > .5) s.normal = dot(n, s.normal) < 0.0 ? -n : n, s.nv = viewCosine(s.normal, s.toEye);
     }
+#ifdef VIEW_LAYERS
+    // A coat's rays, where there is one: it is the smooth one, and what lies under it takes what they find as far as it mirrors
+    // alike (lamps_of.slang's allRound). A gloss drawn out one way has no rays of its own yet.
+    const float3 matte = s.diffuse;
+    if (sHeld.coat > 0.0) s = layersOver(s, sHeld).coat, s.f0 *= sHeld.coat, s.f90 *= sHeld.coat;
+    else if (sHeld.anisotropy > 0.0) return o;
+    Lobe lobe = lobeOf(s);
+    if (sHeld.coat > 0.0) lobe.matte = matte;
+#else
     const Lobe lobe = lobeOf(s);
+#endif
     o.weight = polished(s, lobe);
     if (o.weight <= 0.0) return o;
     if (leans) round.part = leantSky(round.part, f.normal.z, s.normal.z);

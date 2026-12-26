@@ -19,6 +19,11 @@ SHADES = ["opaque", "coded", "under", "see", "glass_see", "tile_draw", "shade", 
           "lit_materials_air", "opaque_lit_materials_air", "lit_materials_around_air", "opaque_lit_materials_around_air",
           *(f"shaded_tail_{size}" for size in ("32", "128", "512", "4096", "parallel32", "parallel128"))]
 
+# Those that light a surface in light from all round, for frames in which one has something over it or its gloss drawn out
+# (images.slang's SurfaceLayers): CMakeLists.txt and layers_step.cpp list them too.
+LAYERED = ["lit_around", "opaque_lit_around", "lit_left_around", "lit_materials_around", "opaque_lit_materials_around", "lit_left_materials_around", "lit_see",
+           "lit_around_air", "opaque_lit_around_air", "lit_materials_around_air", "opaque_lit_materials_around_air", "lit_see_air"]
+
 
 def replace(text, old, new):
     if text.count(old) != 1:
@@ -440,12 +445,16 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
                 first = "".join(f"#define {on}\n" for at, on in ((materials, "VIEW_MATERIALS"), (glass, "GLASS"), (images, "VIEW_IMAGES")) if at)
                 if first:
                     emit("mirror" + materials + glass + images, "//! targets spirv\n" + first + '#include "mirror.slang"\n')
+                if images:  # and with coats
+                    emit("mirror" + materials + glass + "_layers", "//! targets spirv\n#define VIEW_LAYERS\n" + first + '#include "mirror.slang"\n')
     # All the light of a view (traced.slang), the same two ways.
     for name, first in (("traced_images", "#define VIEW_IMAGES\n"), ("traced_glass", "#define GLASS\n"), ("traced_glass_images", "#define GLASS\n#define VIEW_IMAGES\n")):
         emit(name, "//! targets spirv\n" + first + '#include "traced.slang"\n')
     # What shades, once more for the surfaces with images (images.slang).
     for name in SHADES:
         (out / f"view_{name}_images.slang").write_text("#define VIEW_IMAGES\n" + (out / f"view_{name}.slang").read_text())
+    for name in LAYERED:
+        (out / f"view_{name}_layers.slang").write_text("//! targets spirv\n#define VIEW_LAYERS\n" + (out / f"view_{name}_images.slang").read_text())
 
 
 if __name__ == "__main__":

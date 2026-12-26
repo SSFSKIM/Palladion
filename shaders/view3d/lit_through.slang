@@ -96,6 +96,10 @@ float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
         arriving.many = (arriving.found || arriving.far) && (lit->kinds & kManyLit << 1) != 0u;
         if (arriving.many) arriving.known = manyAt(arriving.front->many[arriving.side], *lit->camera, sPixel, arriving.at, surfacePoint(lit->camera, sPixel, arriving.at));
     }
+#ifdef VIEW_LAYERS
+    return litLight(lit, s, layersHeld(n, any(sLayers.own != 0.0) ? normalize(sLayers.own) * (back ? -1.0 : 1.0) : n, back), n, gScene.step.env.rgb, 1.0 - d.params.z, sThing, arriving);
+#else
     return litLight(lit, s, n, gScene.step.env.rgb, 1.0 - d.params.z, sThing, arriving);
+#endif
 }
 #define sceneRadiance litRadiance

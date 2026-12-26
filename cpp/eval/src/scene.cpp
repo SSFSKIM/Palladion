@@ -430,6 +430,12 @@ class Preparer {
   bool sum(std::uint32_t i, const std::string& what, SourcePrep& p);
   bool surface(std::uint32_t i, const S::ParametricSurface& s);
   bool color_by(std::uint32_t i, const S::ColorBy& c);
+  struct LayersStated {
+    bool any = false, drawn_out = false;  // a coat, a sheen or an anisotropy; the last alone, where it is or may come to be over 0
+  };
+  /// By its properties, its images and the tracks that move it.
+  LayersStated layers_stated(std::uint32_t i, const S::Node& n, const S::Surface& s);
+  std::optional<std::map<std::uint32_t, LayersStated>> layers_moved_;  // what tracks move, by node
   /// Node i's path resource as the source of its path operations (NodePrep::ops_source); a
   /// candidate for the frame's choice of route when it can switch between the resource and its
   /// cut (Impl::ops_on_resources): undashed, its trim tracked or an expression. A dashed one is
@@ -1638,6 +1644,12 @@ bool Preparer::geometry(std::uint32_t i) {
       p.casts_shadows = s.casts_shadows();
       p.lights_others = s.lights_others();
       if (s.color_by() && !color_by(i, *s.color_by())) return false;
+      const LayersStated layers = p.domain == S::RadiometricDomain::DisplayReferred ? LayersStated{} : layers_stated(i, n, s);
+      p.overlaid = layers.any, e_.overlaid = e_.overlaid || layers.any;
+      if (p.overlaid && s.shader() != 0xFFFFFFFFu) {
+        d_.add(ir::code("NOT_DRAWN_YET"), name + ": it has a shader's material and a coat, a sheen or a gloss drawn out, which lie over a surface without one alone yet");
+        return false;
+      }
       if (const S::SurfaceLines* l = s.lines(); l && s.shader() == 0xFFFFFFFFu)  // a shader gives all of a look
         p.lines = NodePrep::LinesPrep{l->u(), l->v(), {float(l->color()->x()), float(l->color()->y()), float(l->color()->z()), float(l->opacity())}, float(l->width())};
       const std::int64_t row = s.shader() != 0xFFFFFFFFu ? baked_shader(*e_.pkg, s.shader()) : -1;
@@ -1668,7 +1680,7 @@ bool Preparer::geometry(std::uint32_t i) {
         for (std::uint32_t k = 0; s.maps() && k < s.maps()->size(); ++k) {
           const S::SurfaceMap& m = *s.maps()->Get(k);
           const auto* uvs = m.uv_set() ? mesh->uvs2() : mesh->uvs();
-          const bool leans = m.kind() == S::SurfaceMapKind::Normal;
+          const bool leans = m.kind() == S::SurfaceMapKind::Normal || m.kind() == S::SurfaceMapKind::CoatNormal || m.kind() == S::SurfaceMapKind::Anisotropy;
           if (!uvs || !uvs->size() || (leans && (!mesh->tangents() || !mesh->tangents()->size()))) {
             d_.add(ir::code("SURFACE_MAP_INVALID"), name + ": its mesh has no " + (uvs && uvs->size() ? "tangents" : "coordinates") +
                                                         " for its " + S::EnumNameSurfaceMapKind(m.kind()) + " image");
@@ -1676,6 +1688,10 @@ bool Preparer::geometry(std::uint32_t i) {
           }
         }
         const auto given = [](const auto* of) { return of && of->size(); };
+        if (layers.drawn_out && !given(mesh->tangents())) {
+          d_.add(ir::code("SURFACE_MAP_INVALID"), name + ": its gloss is drawn out one way (anisotropy), and its mesh has no tangents, which say which way that is");
+          return false;
+        }
         if ((reads & kReadsUv) && !given(mesh->uvs())) return lacks("(u, v), and its mesh has none");
         if ((reads & kReadsUv2) && !given(mesh->uvs2())) return lacks("a second set of (u, v), and its mesh has none");
         if ((reads & kReadsColor) && !given(mesh->colors())) return lacks("a colour of each vertex (kReadsColor), and its mesh has none");
@@ -2022,6 +2038,30 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
   p.geometry = {NodeGeometry::Kind::Kernel, k.hash, nullptr};
   if (!p.surface_varies) p.local_bounds = surface_bounds(*p.surface, k, 0.0);
   return true;
+}
+
+Preparer::LayersStated Preparer::layers_stated(std::uint32_t i, const S::Node& n, const S::Surface& s) {
+  using P = S::PropertyId;
+  const auto state = [](LayersStated& to, P id, bool some) {
+    if (id < P::Coat || id > P::SheenRoughness) return;
+    to.any = true, to.drawn_out = to.drawn_out || (id == P::Anisotropy && some);
+  };
+  if (!layers_moved_) {
+    layers_moved_.emplace();
+    if (comp_->tracks())
+      for (const S::Track* t : *comp_->tracks())
+        if (t->property() >= P::Coat && t->property() <= P::SheenRoughness) state((*layers_moved_)[t->node()], t->property(), true);
+  }
+  const auto moved = layers_moved_->find(i);
+  LayersStated out = moved == layers_moved_->end() ? LayersStated{} : moved->second;
+  if (n.properties())
+    for (const S::Property* v : *n.properties()) {
+      const S::Constant* c = v->value_as_Constant();
+      state(out, v->id(), !c || !c->values() || c->values()->size() != 1 || c->values()->Get(0) > 0);
+    }
+  if (s.maps())  // each multiplies what is stated
+    for (const S::SurfaceMap* m : *s.maps()) out.any = out.any || m->kind() > S::SurfaceMapKind::Specular;
+  return out;
 }
 
 bool Preparer::tracks() {

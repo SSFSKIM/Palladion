@@ -1176,19 +1176,19 @@ class _Emitter:
                 st, src = fb.SurfaceSource.ParametricSurface, fb.ParametricSurfaceEnd(b)
             else:
                 # What images and a shader lie by, where there are some: the same mesh without any keeps its bytes.
-                by_normal = [m for m in n.maps if m.kind == "normal"]
-                laid = n.maps or n.shader is not None
-                skin = (n.uvs, n.uvs2, n.tangents if by_normal or n.shader is not None else None) if laid else (None, None, None)
+                sets = [m.uv_set for m in n.maps if m.kind in N.LEANING] or [0] * (n.stored("anisotropy") is not None or bool(n.clips("anisotropy")))  # its tangents are of the first's
+                laid = n.maps or sets or n.shader is not None
+                skin = (n.uvs, n.uvs2, n.tangents if sets or n.shader is not None else None) if laid else (None, None, None)
                 skin += (n.values if n.shader is not None or n.color_by is not None and n.color_by.value == "vertex" else None,
                          None if n.colors is None else n.colors.astype(np.float32))
-                made = bool(by_normal and n.tangents is None and (n.uvs, n.uvs2)[by_normal[0].uv_set] is not None)
+                made = bool(sets and n.tangents is None and (n.uvs, n.uvs2)[sets[0]] is not None)
                 # of arrays that the scene's nodes keep alive
-                shared = (*map(id, n.mesh), *(a is not None and id(a) for a in (*skin[:4], n.colors)), made and by_normal[0].uv_set + 1)
+                shared = (*map(id, n.mesh), *(a is not None and id(a) for a in (*skin[:4], n.colors)), made and sets[0] + 1)
                 r = self._mesh_index.get(shared)
                 if r is None:
                     positions, indices, normals = n.mesh
                     if made:
-                        positions, indices, normals, *skin = meshes.with_tangents(n.mesh, skin, by_normal[0].uv_set)
+                        positions, indices, normals, *skin = meshes.with_tangents(n.mesh, skin, sets[0])
                     fields = [(fb.MeshDataAddPositions, positions), (fb.MeshDataAddIndices, indices)]
                     if normals.size:  # none: no field, so a flat mesh's bytes are what they were before it
                         fields.append((fb.MeshDataAddNormals, normals))

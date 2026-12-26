@@ -405,6 +405,15 @@ struct SurfaceMap {
 };
 
 /// Thin lines on a kernel surface (package.fbs SurfaceLines).
+/// What lies over a surface, and how its gloss is drawn out (package.fbs Coat to SheenRoughness), as stated: held to its range
+/// once the images are multiplied in. Of a surface that states any of it, at 0 as well, so that none comes or goes while it moves.
+struct SurfaceLayers {
+  float coat = 0, coat_roughness = 0;
+  float anisotropy = 0, turn = 0;
+  Vec3 sheen{};  // linear, as an author states a colour
+  float sheen_roughness = 0;
+  bool operator==(const SurfaceLayers&) const = default;
+};
 struct SurfaceLines {
   std::uint32_t u = 0, v = 0;  // how many of constant u and v
   Vec4 color{};                // sRGB-encoded, straight alpha
@@ -469,6 +478,7 @@ struct Draw3 {
   std::shared_ptr<const ShaderCall> shader;
   std::shared_ptr<const Copied> copied;  // null: drawn once. No FrameSnapshot holds one
   std::optional<SurfaceLines> lines;  // Kind::Kernel alone; no FrameSnapshot holds them
+  std::shared_ptr<const SurfaceLayers> layers;  // null: none. No FrameSnapshot holds them
   bool vertex_colors = false;    // its mesh has a colour at each vertex, which multiplies base_color; no FrameSnapshot holds one
   bool translucent = false;
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
@@ -520,6 +530,7 @@ struct Run3 {
   bool formula = false;      // is a kernel surface,
   bool coloured = false;     // has a colour by value,
   bool images = false;       // or images on it, lines, or a colour by numbers or colours of its own,
+  bool layers = false;       // a layer over it, or a gloss drawn out (SurfaceLayers),
   bool shaded = false;       // or a shader's material
   bool copied = false;       // is drawn for the rows of a table
   double reach = 0;          // the largest coordinate of a place in it; infinity where one or a matrix is not finite

@@ -9,11 +9,15 @@
 #include "palladion/light_colour.slang"
 #include "corners.slang"
 #include "surface_image.slang"
+#ifdef VIEW_LAYERS
+#include "light/layers.slang"
+#endif
 static const uint kImageKinds = 63u;  // of meta.x >> 2
 static const uint kFlagMore = 2048u;  // of meta.x, and a chunk's: its entries say more than its images
 static const uint kFirstImageFrom = 12u;  // of meta.x, above every flag (prepare.h)
 static const uint kCutKind = 32u;   // among them, 1 << ImageKind.Cut
-enum ImageKind : uint { Color = 0, MetalRough = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5, Specular = 6 };
+enum ImageKind : uint { Color = 0, MetalRough = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5, Specular = 6, Coat = 7, CoatNormal = 8, Anisotropy = 9, Sheen = 10 };
+static const uint kLayersToo = 1u << 31;  // of ImageHead.kinds: SurfaceLayers come last
 
 struct ImageHead {
     uint uv[2];          // the corners' u and v, in words from the draw's vertices: two sets
@@ -24,7 +28,7 @@ struct ImageHead {
     uint value, stride;  // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
     float scale, shift;  // which make its place in the colours of it
     uint kinds;          // 1 where its image is a sky's, which is read by the direction from the middle of what shows it; and 1 << the
-                         // kind of each of its images whose kind comes after Cut, for which a look's flags have no room
+                         // kind of each of its images whose kind comes after Cut, for which a look's flags have no room; and kLayersToo
 };
 
 struct SurfaceLines {
@@ -34,6 +38,46 @@ struct SurfaceLines {
     float width;         // px
     uint pad[3];
 };
+
+// What lies over it and how its gloss is drawn out, as stated (cpp's scene::SurfaceLayers).
+struct SurfaceLayers {
+    float coat, coatRoughness, anisotropy, turn;
+    float3 sheen;
+    float sheenRoughness;
+    uint pad[4];
+};
+#ifdef VIEW_LAYERS
+// The same at a place, with its images: 0 everywhere of a surface that states none.
+struct LayersHere {
+    float coat, coatRoughness;
+    float3 coatNormal;  // in the scene, not yet unit; 0: the surface's own before an image leans it
+    float3 sheen;
+    float sheenRoughness;
+    float anisotropy;
+    float3 along;       // the way in which its gloss is drawn out, in the scene
+    float turns;        // Layers.turns
+    float3 own;         // the surface's normal before an image leans it, not yet unit; 0 where none does
+    float3 up;          // the same, from which the coat's leans
+};
+static LayersHere sLayers = {};
+// Held, for a surface shaded with `normal`; `turned`: its normal as an image or its corners have it was turned about for that.
+Layers layersHeld(float3 normal, float3 own, bool turned) {
+    Layers o;
+    o.coat = saturate(sLayers.coat), o.coatRoughness = saturate(sLayers.coatRoughness);
+    o.sheen = saturate(sLayers.sheen), o.sheenRoughness = clamp(sLayers.sheenRoughness, 0.01, 1.0);
+    o.coatNormal = own;
+    if (any(sLayers.coatNormal != 0.0)) {
+        // Leant from `own`, which is of all of the pixel that is on the surface, and not from the one triangle's: a level image is no image.
+        const float side = turned ? -1.0 : 1.0;
+        o.coatNormal = normalize(own + side * (normalize(sLayers.coatNormal) - normalize(sLayers.up)));
+    }
+    const float3 along = sLayers.along - normal * dot(normal, sLayers.along);
+    const float size2 = dot(along, along);
+    o.anisotropy = size2 > 1e-8 ? saturate(sLayers.anisotropy) : 0.0;
+    o.along = size2 > 1e-8 ? along * rsqrt(size2) : 0.0, o.turns = sLayers.turns;
+    return o;
+}
+#endif
 
 // Whether a package's shader gives its material, whose record engine.materials holds (prepare.h, kWearsShader): of a look
 // without images, whose first entry's place the bit takes.
@@ -131,6 +175,43 @@ PER_PIXEL uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 s
     return cover;
 }
 
+// The way in which u grows at a place, `along`, and the side on which v does, as an image that leans a surface needs them. All in the
+// scene, so that a surface that is stretched unevenly leans as far as another.
+struct CornerFrame {
+    float3 up, along;  // unit
+    float side;
+};
+PER_PIXEL CornerFrame cornerFrame(ImageHead head, Corners t, Placed place, float3 w) {
+    const float4 a = cornerTangent(head, t.vertices, t.at.x), b = cornerTangent(head, t.vertices, t.at.y),
+                 e = cornerTangent(head, t.vertices, t.at.z);
+    const float3 upright = t.normal(w), on = a.xyz * w.x + b.xyz * w.y + e.xyz * w.z;
+    CornerFrame o;
+    o.up = normalize(place.normal(upright));
+    o.along = place.way(on);
+    o.along -= o.up * dot(o.up, o.along);
+    o.along /= max(length(o.along), 1e-30);
+    o.side = (a.w + b.w + e.w < 0.0 ? -place.side : place.side);  // most of the three: at a pole no way says one
+    return o;
+}
+// The image's two ways, by u and v: what it says of a direction goes along them, however it lies.
+PER_PIXEL float2 alongImage(SurfaceImage m, float2 way) {
+    const float2 right = m.u.xy / max(length(m.u.xy), 1e-30), upwards = m.v.xy / -max(length(m.v.xy), 1e-30);
+    return right * way.x + upwards * way.y;
+}
+PER_PIXEL float3 leantBy(SurfaceImage m, CornerFrame f, float3 lean) {
+    const float2 by = alongImage(m, lean.xy) * m.strength;
+    return f.along * by.x + cross(f.up, f.along) * (f.side * by.y) + f.up * lean.z;
+}
+// Where a pixel covers many of the image's normals their mean is short by as much as they differ, and the surface as much
+// rougher (Toksvig). A little is left out: 8 bits do not hold a length of one.
+PER_PIXEL float roughenedBy(SurfaceImage m, float3 lean, float2 dx, float2 dy, float roughness) {
+    const float2 texels = texelsOf(m);
+    const float covers = max(length(dx * texels), length(dy * texels));
+    const float r = clamp(length(lean) + 0.01, 0.1, 1.0), held = saturate(roughness), rough = held * held;
+    const float wider = min(2.0 * (1.0 - r) / r * m.strength * m.strength * saturate(covers - 1.0), 0.18);  // as widthInPixel's
+    return wider > 0.0 ? sqrt(sqrt(min(rough * rough + wider, 1.0))) : roughness;
+}
+
 // How much of a square pixel lies on the lines at the whole numbers of `at`, which changes by `by` from this pixel to the
 // next ones: as a stroke's edge has it, by the way across the line. Where the lines come so close that their widths would
 // run together they fade, and are gone before they could beat with the pixels.
@@ -189,8 +270,18 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
     uint have = 2u;
     float2 uv = 0.0, ux = 0.0, uy = 0.0;
     // The cut's entry is the last of the flags' kinds, and nothing here reads it.
-    const uint told = d.meta.x >> 2 & kImageKinds;
-    for (uint kinds = head.kinds == 0u ? told & ~kCutKind : told | head.kinds; kinds != 0u; kinds &= kinds - 1u) {
+    const uint told = d.meta.x >> 2 & kImageKinds, more = head.kinds & ~kLayersToo;
+#ifdef VIEW_LAYERS
+    float2 drawnTo = float2(1.0, 0.0);
+    float sinTurn = 0.0, cosTurn = 1.0;
+    if ((head.kinds & kLayersToo) != 0u) {
+        const SurfaceLayers l = *(SurfaceLayers*)(entry + 1 + countbits(told) + countbits(more) + (head.lines != 0u ? 1 : 0));
+        sLayers.coat = l.coat, sLayers.coatRoughness = l.coatRoughness, sLayers.sheen = l.sheen, sLayers.sheenRoughness = l.sheenRoughness;
+        sLayers.anisotropy = l.anisotropy;
+        sinTurn = sin(l.turn), cosTurn = cos(l.turn);
+    }
+#endif
+    for (uint kinds = more == 0u ? told & ~kCutKind : told | more; kinds != 0u; kinds &= kinds - 1u) {
         const SurfaceImage m = *++entry;
         if ((kinds & ~(kinds - 1u)) == kCutKind) continue;
         if ((m.bits & 1u) != have) {
@@ -213,26 +304,12 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
                 break;
             case ImageKind::Normal: {
                 const float3 lean = c.rgb * 2.0 - 1.0;
-                const float4 a = cornerTangent(head, t.vertices, t.at.x), b = cornerTangent(head, t.vertices, t.at.y),
-                             e = cornerTangent(head, t.vertices, t.at.z);
-                // In the scene, so that a surface that is stretched unevenly leans as far as another.
-                const float3 upright = t.normal(w), on = a.xyz * w.x + b.xyz * w.y + e.xyz * w.z;
-                const float3 up = normalize(place.normal(upright));
-                float3 along = place.way(on);
-                along -= up * dot(up, along);
-                along /= max(length(along), 1e-30);
-                const float side = a.w * place.side;
-                // The image's two ways, by u and v: it leans along them, however it lies.
-                const float2 right = m.u.xy / max(length(m.u.xy), 1e-30), upwards = m.v.xy / -max(length(m.v.xy), 1e-30);
-                const float2 by = (right * lean.x + upwards * lean.y) * m.strength;
-                normal = along * by.x + cross(up, along) * (side * by.y) + up * lean.z;
-                // Where a pixel covers many of the image's normals their mean is short by as much as they differ, and
-                // the surface as much rougher (Toksvig). A little is left out: 8 bits do not hold a length of one.
-                const float2 texels = texelsOf(m);
-                const float covers = max(length(dx * texels), length(dy * texels));
-                const float r = clamp(length(lean) + 0.01, 0.1, 1.0), held = saturate(d.emission.w), rough = held * held;
-                const float wider = min(2.0 * (1.0 - r) / r * m.strength * m.strength * saturate(covers - 1.0), 0.18);  // as widthInPixel's
-                if (wider > 0.0) d.emission.w = sqrt(sqrt(min(rough * rough + wider, 1.0)));
+                const CornerFrame f = cornerFrame(head, t, place, w);
+                normal = leantBy(m, f, lean);
+#ifdef VIEW_LAYERS
+                sLayers.own = f.up;
+#endif
+                d.emission.w = roughenedBy(m, lean, dx, dy, d.emission.w);
                 leans = true;
                 break;
             }
@@ -246,11 +323,30 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
             case ImageKind::Specular:
                 d.params.w = specularOf(d) * c.a - 1.0;
                 break;
+#ifdef VIEW_LAYERS
+            case ImageKind::Coat:
+                sLayers.coat *= c.r, sLayers.coatRoughness *= c.g;
+                break;
+            case ImageKind::CoatNormal: {
+                const float3 lean = c.rgb * 2.0 - 1.0;
+                const CornerFrame f = cornerFrame(head, t, place, w);
+                sLayers.coatNormal = leantBy(m, f, lean), sLayers.up = f.up;
+                sLayers.coatRoughness = roughenedBy(m, lean, dx, dy, sLayers.coatRoughness);
+                break;
+            }
+            case ImageKind::Anisotropy: {
+                drawnTo = alongImage(m, c.rg * 2.0 - 1.0), sLayers.anisotropy *= c.b;
+                break;
+            }
+            case ImageKind::Sheen:
+                sLayers.sheen *= c.rgb, sLayers.sheenRoughness *= c.a;
+                break;
+#endif
             default: break;
         }
     }
     if (head.lines != 0u) {  // a formula's, whose u and v are one set
-        const SurfaceLines l = *(SurfaceLines*)((SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom) + 1 + countbits(told) + countbits(head.kinds));
+        const SurfaceLines l = *(SurfaceLines*)((SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom) + 1 + countbits(told) + countbits(more));
         const float2 a = cornerUv(head, t.vertices, t.at.x, 0u), b = cornerUv(head, t.vertices, t.at.y, 0u) - a,
                      c = cornerUv(head, t.vertices, t.at.z, 0u) - a;
         // Lines run on past the triangle's edge, or they would break where two meet. Where a triangle is seen so much from
@@ -261,5 +357,23 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
         d.base.rgb = lerp(d.base.rgb, l.color, (along + across - along * across) * l.opacity);
     }
     if (lookTurnsAtPixel(d.meta.x)) d.base.rgb = toLight(d.base.rgb);  // whole now
+#ifdef VIEW_LAYERS
+    sLayers.sheen = toLight(sLayers.sheen);
+    if (sLayers.anisotropy > 0.0) {  // no way at all is the first one
+        const CornerFrame f = cornerFrame(head, t, place, w);
+        // How far the corners' ways turn from this pixel to the next, as an even spread of so wide an angle.
+        const float3 a = cornerTangent(head, t.vertices, t.at.x).xyz, b = cornerTangent(head, t.vertices, t.at.y).xyz, c = cornerTangent(head, t.vertices, t.at.z).xyz;
+        // By how long the way is here: about a pole, which has none, its corners' run together as they do to the middle of a ring.
+        const float3 on = a * w.x + b * w.y + c * w.z;
+        const float size2 = max(dot(on, on), 1e-30);
+        float3 ax = a * wx.x + b * wx.y + c * wx.z, ay = a * wy.x + b * wy.y + c * wy.z;
+        ax -= on * (dot(ax, on) / size2), ay -= on * (dot(ay, on) / size2);
+        sLayers.turns = min(max(dot(ax, ax), dot(ay, ay)) / (12.0 * size2), 0.5);
+        const float held = dot(drawnTo, drawnTo);  // short where a pixel covers an image's different ways
+        if (held < 1e-4) drawnTo = float2(1.0, 0.0);
+        else sLayers.turns = max(sLayers.turns, saturate(0.98 - held) * 0.5);
+        sLayers.along = f.along * (drawnTo.x * cosTurn - drawnTo.y * sinTurn) + cross(f.up, f.along) * (f.side * (drawnTo.x * sinTurn + drawnTo.y * cosTurn));
+    }
+#endif
     return leans;
 }

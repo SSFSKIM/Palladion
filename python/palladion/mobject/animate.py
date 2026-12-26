@@ -2038,8 +2038,11 @@ class _View:
         return self._get_number(name)
 
     def _set_shine(self, name: str, value) -> None:
-        from palladion.three_d.images import shone
+        from palladion.three_d.images import ImagePaint, sheen_of, shone
 
+        if name == "sheen" and not isinstance(value, ImagePaint) and shone(self._real.node, name) is None:
+            self._values[name] = tuple(map(fold, sheen_of(value)))
+            return
         if self._real._shine(name) is None or shone(self._real.node, name) is not None or not (isinstance(fold(value), (int, float)) or is_expr(fold(value))):
             raise NotImplementedError(f"`.animate` sets the {name} of {self._real!r}: from a number to a number, not from or "
                                       f"to an image yet. Give it the image before the timeline, `it.set({name}=...)`")
