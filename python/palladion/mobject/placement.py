@@ -335,7 +335,7 @@ class Placement:
     def get_bounding_box(self):
         """OpenGL Mobject's: the lower-left, middle and upper-right corners of what
         placement reduces, as a 3×3 array (zeros with no points)."""
-        with looking():
+        with looking() if type(self).get_critical_point is Placement.get_critical_point else steady():  # else its own, which may edit
             return pack([self.get_critical_point(d) for d in ((-1, -1, -1), (0, 0, 0), (1, 1, 1))])
 
     def get_center_of_mass(self):

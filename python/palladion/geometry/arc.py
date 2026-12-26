@@ -301,7 +301,9 @@ class TipableVMobject(VMobject):
 
     def _may_have(self, name: str) -> bool:
         """False only where `hasattr` would be, which costs more: a name missed is looked for among Manim's idioms."""
-        return name in self.__dict__ or "_real" in self.__dict__ or hasattr(type(self), name)
+        cls = type(self)
+        return (name in self.__dict__ or "_real" in self.__dict__ or hasattr(cls, name)
+                or getattr(cls, "__getattr__", None) is not getattr(TipableVMobject, "__getattr__", None))
 
     def pop_tips(self) -> VGroup:
         start, end = self.get_start_and_end()

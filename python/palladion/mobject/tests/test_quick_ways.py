@@ -554,15 +554,30 @@ def test_what_one_asker_looks_at_is_worked_out_once_and_not_kept(monkeypatch) ->
     assert group.height == pytest.approx(4) and reading.groups is None
 
 
-def test_a_read_that_edits_is_seen_by_the_next_one() -> None:
+@pytest.mark.parametrize("edit", [lambda m: m.shift(3 * P.RIGHT), lambda m: setattr(m.node, "translation", (3., 0., 0.))], ids=["handle", "node"])
+def test_a_read_that_edits_is_seen_by_the_next_one(edit) -> None:
     class Shy(VGroup):
         def get_critical_point(self, direction):
             if super().get_critical_point(P.ORIGIN)[0] < 3:
-                self[0].shift(3 * P.RIGHT)
+                edit(self[0])
             return super().get_critical_point(direction)
 
     low, _, high = Shy(P.Square()).get_bounding_box()
     assert (low[0], high[0]) == (pytest.approx(2), pytest.approx(4))
+
+
+def test_a_tip_that_a_class_finds_its_own_way_is_a_tip() -> None:
+    class Mine(P.Line):
+        def __getattr__(self, name):
+            if name == "tip" and "mine" in self.__dict__:
+                return self.mine
+            return super().__getattr__(name)
+
+    line = Mine()
+    assert not line.has_tip()
+    line.mine = P.Triangle()
+    line.add(line.mine)
+    assert line.has_tip() and not line.has_start_tip()
 
 
 # -- whole films --------------------------------------------------------------------------------
