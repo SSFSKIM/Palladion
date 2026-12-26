@@ -68,7 +68,7 @@ namespace {
 /// The ray at (x, y) of the picture, in the world.
 std::pair<Vec3, Vec3> ray(const Eye& eye, const Mat4& frame, double x, double y) {
   const double k = eye.flat ? 1 / eye.lens : kFar / eye.lens;
-  const Vec3 to = through(frame, {x * k, y * k, -kFar});
+  const Vec3 to = through(frame, {(x - eye.shift[0]) * k, (y - eye.shift[1]) * k, -kFar});
   return {eye.from(to), to};
 }
 }  // namespace

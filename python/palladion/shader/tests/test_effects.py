@@ -309,18 +309,46 @@ def test_a_field_with_a_word_of_the_constructors_goes_through_values():
 GOES = {"Paper": r"Tex2D.*paper=texture", "Stone": r"material=material", "Smear": r"camera\.add_effects\(effect\)"}
 
 
-@pytest.mark.parametrize("given", [
+# Where a flat shape's paint goes, a colour or a gradient; and where one colour goes, or a picture.
+PAINTED = [
     lambda x: pl.Square(fill_color=x), lambda x: pl.Square(color=x), lambda x: pl.Line(pl.LEFT, pl.RIGHT, stroke_color=x),
     lambda x: pl.Square().set_fill(x), lambda x: pl.Square().set_color(x), lambda x: setattr(pl.Square(), "fill_color", x),
-    lambda x: pl.Square().animate.set_fill(x), lambda x: pl.Square().animate.set(fill_color=x), lambda x: pl.VGroup(pl.Square()).set_color(x),
+    lambda x: pl.VGroup(pl.Square()).set_color(x),
+]
+ONE_COLOUR = [
     lambda x: pl.LinearGradient(pl.RED, x), lambda x: pl.color_gradient([x, pl.RED], 3), lambda x: pl.interpolate_color(pl.RED, x, .5),
-    lambda x: pl.Sphere(color=x), lambda x: pl.Curve3D(lambda t: (t, t, t), color=x), lambda x: pl.Text("a", color=x),
-    lambda x: pl.Scene(background=x), lambda x: pl.Square(shadow=pl.Shadow(color=x)), lambda x: pl.ImageMobject(x), lambda x: pl.ImagePaint(x),
-])
+    lambda x: pl.Sphere(color=x), lambda x: pl.Curve3D(lambda t: (t, t, t), color=x),
+    lambda x: pl.Scene(background=x), lambda x: pl.ImageMobject(x), lambda x: pl.ImagePaint(x),
+]
+# And where a paint is known as one and then refused, in words of its own.
+NO_PAINT = [
+    (lambda x: pl.Text("a", color=x), "is painted with one colour"), (lambda x: pl.Square(shadow=pl.Shadow(color=x)), "is painted with one colour"),
+    (lambda x: pl.Square().animate.set_fill(x), "a colour does not turn into ShaderPaint"),
+    (lambda x: pl.Square().animate.set(fill_color=x), "a colour does not turn into ShaderPaint"),
+]
+
+
+def _texture():
+    return pl.ShaderTexture(LOOK, "Paper", size=(8, 8), cell=2)
+
+
+@pytest.mark.parametrize("given", [*PAINTED, *ONE_COLOUR, *(given for given, _ in NO_PAINT)])
 def test_a_shader_is_no_colour_and_no_picture_and_says_where_it_goes(given):
-    for made in (pl.ShaderTexture(LOOK, "Paper", size=(8, 8), cell=2), pl.ShaderMaterial(LOOK, "Stone"), smear()):
+    for made in (pl.ShaderMaterial(LOOK, "Stone"), smear(), *([_texture()] if given in ONE_COLOUR else [])):
         with pytest.raises(TypeError, match=f"is no (colour|picture).*({GOES[made.node.type_of]})"):
             given(made)
+
+
+@pytest.mark.parametrize("given, says", NO_PAINT)
+def test_a_texture_is_no_paint_there(given, says):
+    with pytest.raises((TypeError, NotImplementedError, DiagnosticError), match=says):
+        given(_texture())
+
+
+@pytest.mark.parametrize("given", PAINTED)
+def test_a_texture_goes_where_a_flat_shapes_paint_goes(given):
+    """What it is there: test_paints.py, test_a_texture_goes_where_a_colour_goes."""
+    given(_texture())
 
 
 def test_where_a_texture_goes_is_true():

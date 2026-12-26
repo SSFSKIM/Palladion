@@ -117,6 +117,7 @@ M4 projection(const S::CameraStep& c, double aspect) {
     p.at(2, 2) = n / (f - n);
     p.at(2, 3) = n * f / (f - n);
     p.at(3, 2) = -1;
+    if (c.shift()) p.at(0, 2) = -2 * c.shift()->x() / aspect, p.at(1, 2) = -2. * c.shift()->y();  // of w, the distance ahead
   } else {
     const double h = c.ortho_height();
     p.at(0, 0) = 2.0 / (h * aspect);
@@ -124,6 +125,7 @@ M4 projection(const S::CameraStep& c, double aspect) {
     p.at(2, 2) = 1.0 / (f - n);
     p.at(2, 3) = f / (f - n);
     p.at(3, 3) = 1;
+    if (c.shift()) p.at(0, 3) = 2 * c.shift()->x() / aspect, p.at(1, 3) = 2. * c.shift()->y();
   }
   return p;
 }
@@ -518,8 +520,9 @@ void light_uniforms(const S::Tier1Section& t, std::uint32_t step, double exposur
   std::size_t places = 0;
   if (const S::SentAround* s = t.sent()) {
     places = s->places()->size();
-    const std::size_t from = 12 * places * (s->steps() && s->steps()->size() ? s->steps()->Get(step) : 0);
-    for (std::size_t i = 0; i < 12 * places; ++i) sent.at[i / 12][i / 4 % 3][i % 4] = s->values()->Get(flatbuffers::uoffset_t(from + i));
+    constexpr std::size_t kEach = ir::SentValue::kNumbers;
+    const std::size_t from = 3 * kEach * places * (s->steps() && s->steps()->size() ? s->steps()->Get(step) : 0);
+    for (std::size_t i = 0; i < 3 * kEach * places; ++i) sent.at[i / (3 * kEach)][i / kEach % 3][i % kEach] = s->values()->Get(flatbuffers::uoffset_t(from + i));
   }
   const auto open = ir::OpenLight::of(around, fill, sent, places);
   for (std::size_t c = 0; c < 3; ++c) u.env[c] = float(open.level[c] * exposure);

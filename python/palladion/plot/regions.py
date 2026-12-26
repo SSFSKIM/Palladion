@@ -39,9 +39,10 @@ from palladion import expr as X
 from palladion.core import ExprPath
 from palladion.core.nodes import FromCurrent, Prop
 from palladion.expr import Expr
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp as Op
 from palladion.ir.schema_fb import PathVerb
-from palladion.mobject import Mobject, VMobject
+from palladion.mobject import Mobject, VMobject, at_line
 from palladion.mobject.frame import Placed, frame_of
 from palladion.mobject.handle import _authored_method
 from palladion.mobject.membership import member_read, to_scene
@@ -121,6 +122,17 @@ def at_base(values, who: str, held=None, when=None) -> np.ndarray:
     with np.errstate(all="ignore"):
         out = [float(ev.value(v, None)) if isinstance(v, Expr) else float(v) for v in a.reshape(-1)]
     return np.array(out, dtype=float).reshape(a.shape)
+
+
+def at_script(values, other=None):
+    """`values` as the plays before this line of the script leave them, numbers; `other` where only the build knows."""
+    from palladion.timeline.script_state import _ValueUnknown
+
+    state = at_line.script()
+    try:
+        return at_base(values, "") if state is None else at_base(values, "", state._left_at, state._when)
+    except (_ValueUnknown, DiagnosticError, NotImplementedError, ValueError):
+        return other
 
 
 class MovingRegion(Mobject):

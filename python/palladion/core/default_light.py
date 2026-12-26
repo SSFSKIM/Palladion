@@ -72,13 +72,20 @@ SETS = {
     "night": Set((Far("main", -150, 30, 2.6, (.50, .68, 1.0), .06), Far("lamp", 70, 14, .9, (1.0, .62, .30), .2)),
                  least=(.1, (.50, .65, 1.0))),
 }
+# Where a figure acts, whose face is what one looks at: the main lamp stands before it, to one side and above, so that both eyes
+# are lit and the nose throws its shadow on the further cheek; the edge, from behind on the other side, parts hair and shoulder
+# from the ground.
+FIGURE = Set((Far("main", -46, 34, 4.6, (1.0, .93, .84), .51),
+              Far("edge", 142, 34, 3.2, (.60, .76, 1.0), .44, casts=False),
+              Far("fill", 34, -4, 1.1, (.74, .82, 1.0), .46, casts=False, of_camera=True)),
+             least=(.2, (.92, .95, 1.0)), sent=False)
 # What each looks like, for who asks for another.
 SAID = {"day": "one warm lamp from the side and a cool edge, which a lit scene has without a word",
         "clean": "even and nearly white, as a mathematical surface on a bare page has it",
         "evening": "a low sun, and a sky with a pink horizon",
         "backlit": "the main lamp behind things, for leaves, fur, glass and mist",
         "night": "blue and dim, with one warm lamp, for things that glow"}
-# The set of a scene that states no lamp.
+# The set of a scene that states no lamp; FIGURE where a figure is in it.
 DEFAULT = "day"
 
 STEP = math.radians(15)  # a shot whose camera moves turns the lamps by whole steps, so that a small change of a move turns none
