@@ -29,7 +29,8 @@ Coefficients coefficients(Evaluator ev) {
   //     Tape 150.3 ps and Kernel 1.24 ps under these counts at 8f43426cb; Tape 320, Kernel 10);
   //   per seam word scanned (the flags pass's seam copy, kSeamScan): no row isolates it; the 2^20-sample flags rows
   //     (0.063 ms at most) hold 2,048 copy threads each reading 32 seam words, so a read costs at most 0.96 ns even if
-  //     the whole pass were the scan; 2 ns.
+  //     the whole pass were the scan; 2 ns. A fold's corner is charged as such a word: on an L4 it takes 0.27 ns where most
+  //     samples lie on folds (Check.WhatAFoldTakes, 2^20 samples folded both ways), and the mini's fix-up takes 2.6 times the L4's.
   //   per operation of the deepest thread, once a dispatch (kDepth, total = worst = the operations a sample): the
   //     mini's sweep, gate run 20261215-033611-c12-n4-2d-mini-8c300af-38610 (8c300aff9), its operations points (S5
   //     E09, S5 E15 and epicycles 200 at 128 x 128, one step, 4 to 65 units a chunk) show an evaluate dispatch lasting
@@ -84,9 +85,11 @@ std::vector<graph::Count> counts_of(std::span<const Work> surfaces) {
     units[1] = sat_add(units[1], extent(Pass::Fixup, l, side));
     units[2] = sat_add(units[2], folds);
     evaluations = sat_add(evaluations, sat_mul(sat_mul(l.count, l.steps), operations));
-    // Of the folds' threads those of the last two lines each way look (expr_folds.slang), no more than two for each of the seam's.
+    // Of the folds' threads those of the last two lines each way look (expr_folds.slang), no more than two for each of the seam's;
+    // and each may write a corner for every side.
     scan = sat_add(scan, sat_mul(sat_mul(sat_add(sat_mul(s, l.steps), std::min(folds, sat_mul(2 * s, l.steps))), group), s));
-    worst_scan = std::max(worst_scan, sat_mul(group, s));
+    scan = sat_add(scan, sat_mul(sat_mul(folds, group), l.sides()));
+    worst_scan = std::max(worst_scan, sat_mul(group, s + (folds ? l.sides() : 0)));
     deepest = std::max(deepest, operations);
   }
   return {{kGroups, units[0], std::nullopt},
