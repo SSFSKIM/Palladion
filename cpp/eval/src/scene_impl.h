@@ -825,12 +825,14 @@ struct NodePrep : SourcePrep {
   S::LineJoin join = S::LineJoin::Miter;
   S::LineCap cap = S::LineCap::Butt;
   double miter_limit = 4.0;
+  bool sheet = false;  // a Surface that bounds nothing, whose two sides are told apart
   bool double_sided = false, closed = false;  // a Surface's; closed only where it is not double_sided (inside.h)
   Bounds closed_box;                          // of a closed one that is a side of something: round the whole; else empty
   bool body = false;                   // a Surface that bounds a body, or is the first of those that do together
   std::uint32_t body_with = kNone;     // of another of them, that first one
   std::vector<std::uint32_t> cut_by;   // the Cutters that act on the node, by itself and all above it, ascending
   S::CutterShape cutter = S::CutterShape::HalfSpace;
+  std::vector<std::uint32_t> marks;    // of a Surface what lies painted on it: places in Impl::marks, ascending
   /// The box that the camera is in or not, of a closed one, `n`, at the time and with the reads that it sees.
   Bounds closed_in(const EvaluatedNode& n, std::int64_t time, std::span<const double> reads) const;
   S::Projection projection = S::Projection::Perspective;
@@ -1252,6 +1254,18 @@ struct SceneEvaluator::Impl {
   std::vector<NodeFacts> facts;  // of the graph's nodes (validate)
   std::vector<NodePrep> nodes;
   LampReach lamp_reach;
+  /// What of a SurfaceMark holds for good; its look, its place and its order are its node's at the frame.
+  struct Mark {
+    std::uint32_t node = 0;
+    std::int64_t laid_at = 0;  // the instant
+    bool sticks = true, sheer = false, multiplies = false;
+    S::MarkSides sides = S::MarkSides::Front;
+    std::array<double, 2> size{};  // 0: it has no edge and no picture
+    double near = 0, far = 0, full = 0, none = 0, soft = 0;
+    std::array<bool, 7> states{};  // by Mark::kStates: its node does, or a track moves it; of BaseColor an image too
+    static constexpr std::array kStates{S::PropertyId::BaseColor, S::PropertyId::Metalness, S::PropertyId::Roughness, S::PropertyId::Emission, S::PropertyId::Coat, S::PropertyId::CoatRoughness, S::PropertyId::Opacity};
+  };
+  std::vector<Mark> marks;  // in the nodes' order
   std::vector<Ordered> ordered;  // the nodes with an order_by (NodePrep::ordered)
   /// The nodes with an `ops_source` that can switch between the resource and its cut, ascending.
   std::vector<std::uint32_t> ops_on_resources;
@@ -1400,7 +1414,7 @@ struct SceneEvaluator::Impl {
   bool shapes = false;
   /// A surface has a bend, and is coloured by where it is at rest, which none holds either.
   bool bends = false;
-  bool has_snapshots() const { return !pictures && !effects && !materials && !shapes && !bends && !rows && !densities && !cutters && !planes && sky_picture < 0; }
+  bool has_snapshots() const { return !pictures && !effects && !materials && !shapes && !bends && !rows && !densities && !cutters && marks.empty() && !planes && sky_picture < 0; }
   /// The scene's FrameFinish node, or -1; and by entity, whether that is of what it says is fixed to the frame (finish.h
   /// over_finish), empty for none.
   std::int32_t finish = -1;

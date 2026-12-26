@@ -11,6 +11,7 @@
 #include "corner_values.slang"
 #include "cutter.slang"
 #include "surface_image.slang"
+#include "marks.slang"
 #ifdef VIEW_LAYERS
 #include "light/layers.slang"
 #endif
@@ -74,6 +75,8 @@ Layers layersHeld(float3 normal, float3 own, bool turned) {
     return o;
 }
 #endif
+// Where what follows a draw's images and lines begins: its layers, its cutters and what is painted onto it.
+PER_PIXEL uint pastImages(Look d, ImageHead head) { return 1u + countbits(d.meta.x >> 2 & kImageKinds) + countbits(furtherKinds(head)) + (head.bits & kHeadLines); }
 PER_PIXEL SurfaceImage* entriesOf(Look d, DrawRec* draws) { return (SurfaceImage*)draws + kImagesARecord * (d.meta.x >> kFirstImageFrom); }
 
 // What cuts holes into a draw: an image, cutters. The raster of triangles' numbers (ids.slang), which is made once, asks too.
@@ -89,7 +92,13 @@ bool wearsShader(Look d) { return (d.meta.x & (kImageKinds << 2 | kFlagMore)) ==
 PER_PIXEL bool hasImages(uint flags) { return (flags & (kImageKinds << 2 | kFlagMore)) != 0u; }  // or what else the entries say
 PER_PIXEL bool leansBy(uint flags) { return (flags >> 2 & 1u << uint(ImageKind.Normal)) != 0u; }
 PER_PIXEL bool isCut(uint flags) { return isHoled(flags) || isOpened(flags); }  // not all its samples show
+// What is painted onto the surface that wearImages was asked of last. A path that shades several forgets it before each.
+static Marked sMarked = unmarked();
+PER_PIXEL void forgetMarks() { sMarked = unmarked(); }
+PER_PIXEL float3 underShade(float3 light) { return light * sMarked.shade; }
 #else
+PER_PIXEL void forgetMarks() {}
+PER_PIXEL float3 underShade(float3 light) { return light; }
 PER_PIXEL bool hasImages(uint flags) { return false; }
 PER_PIXEL bool leansBy(uint flags) { return false; }
 PER_PIXEL bool isCut(uint flags) { return false; }
@@ -179,7 +188,7 @@ PER_PIXEL float roughenedBy(SurfaceImage m, float3 lean, float2 dx, float2 dy, f
 PER_PIXEL uint openCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size) {
     SurfaceImage* entry = entriesOf(d, draws);
     const ImageHead head = *(ImageHead*)entry;
-    entry = entry + 1u + countbits(d.meta.x >> 2 & kImageKinds) + countbits(furtherKinds(head)) + (head.bits & kHeadLines) + (head.bits >> 31);  // the last for SurfaceLayers
+    entry = entry + pastImages(d, head) + (head.bits >> 31);  // the last for SurfaceLayers
     const CutterShapes shapes = *(CutterShapes*)entry;
     CutterPlace* places = (CutterPlace*)(entry + 1);
     float3 wx, wy;
@@ -217,6 +226,13 @@ PER_PIXEL float3 skyAlong(SurfaceImage m, float3 way, float3 wx, float3 wy) {
     return nonuniform(m.image).SampleGrad(nonuniform(m.sampler), uv, clamp(dx, -0.5, 0.5), clamp(dy, -0.5, 0.5)).rgb;
 }
 
+// What is painted onto a look whose images are counted in.
+PER_PIXEL void wearMarks(inout Look d, Marked m) {
+    d.base.rgb = d.base.rgb * m.times + m.plus;
+    d.params.x = saturate(d.params.x) * m.metal.x + m.metal.y;
+    d.params.w *= m.bare;  // paint mirrors as most things do
+    d.emission = float4(d.emission.rgb * m.glowTimes + m.glow, saturate(d.emission.w) * m.rough.x + m.rough.y);
+}
 // `d` gets what its images say at `p`, in pixels of a picture of `size`; params.z the share of the light from all
 // sides that does not arrive. True where an image leans the surface: `normal` is then its normal in the scene.
 PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners t, float3 past, float3 wx, float3 wy, out float3 normal);
@@ -228,7 +244,10 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
 PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners t, float3 past, float3 wx, float3 wy, out float3 normal) {
     const float3 w = nearestIn(past, wx, wy);  // a pixel's centre may lie outside of what it sees
     normal = 0.0;
-
+#ifdef VIEW_IMAGES
+    forgetMarks();
+#endif
+    const float stated = d.base.a;
     SurfaceImage* entry = entriesOf(d, draws);
     const ImageHead head = *(ImageHead*)entry;
     if ((head.bits & kHeadSky) != 0u) {  // past its edge a face of the box goes on to where the next one's points lie the same way
@@ -341,8 +360,26 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
         d.base.rgb = lerp(d.base.rgb, l.color, (along + across - along * across) * l.opacity);
     }
     if (lookTurnsAtPixel(d.meta.x)) d.base.rgb = toLight(d.base.rgb);  // whole now
+#ifdef VIEW_IMAGES
+    if ((head.bits & kHeadMarks) != 0u) {
+        MarkList* list = (MarkList*)(entriesOf(d, draws) + pastImages(d, head) + (head.bits >> 31) + ((d.meta.x & kFlagOpened) != 0u ? 1u + (head.bits >> kHeadCuts & 7u) : 0u));
+        const MarkSpot own = { t.point(w), t.normal(w), t.point(wx), t.point(wy) };
+        const MarkSpot scene = { place.point(own.at), place.normal(own.normal), place.way(own.x), place.way(own.y) };
+        sMarked = marksAt(list, own, scene, t.front != place.mirrored, (d.meta.x & LOOK_SHOWN) != 0u);
+        wearMarks(d, sMarked);
+        // Paint hides what lies behind a pane, and goes as the pane goes: what an image leaves out has none, and what fades takes it along.
+        const float pane = saturate(stated * list->glass);
+        if (pane > 0.0) d.base.a *= (1.0 - (1.0 - pane) * sMarked.bare) / pane;
+    }
+#endif
 #ifdef VIEW_LAYERS
     sLayers.sheen = toLight(sLayers.sheen);
+#ifdef VIEW_IMAGES
+    if (sMarked.any) {
+        sLayers.coat = saturate(sLayers.coat) * sMarked.coat.x + sMarked.coat.y, sLayers.coatRoughness = saturate(sLayers.coatRoughness) * sMarked.coatRough.x + sMarked.coatRough.y;
+        sLayers.sheen *= sMarked.bare;
+    }
+#endif
     if (sLayers.anisotropy > 0.0) {  // no way at all is the first one
         const CornerFrame f = cornerFrame(head, t, place, w, 0u);
         // How far the corners' ways turn from this pixel to the next, as an even spread of so wide an angle.

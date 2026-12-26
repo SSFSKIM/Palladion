@@ -653,6 +653,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       if (r.lines) throw std::invalid_argument("a snapshot holds no lines on surfaces");
       if (r.layers || r.material.specular != 1) throw std::invalid_argument("a snapshot holds no gloss of a surface but by its metalness and roughness");
       if (!r.cut_by.empty()) throw std::invalid_argument("a snapshot holds no solid that is cut");
+      if (!r.marks.empty()) throw std::invalid_argument("a snapshot holds nothing painted onto surfaces");
       for (const Pose& p : r.model) draw->model.push_back(mat4f(seen_from(p, t->origin)));
       draw->material = std::make_unique<S::MaterialT>();
       draw->material->base_color = vec4f(r.material.base_color);

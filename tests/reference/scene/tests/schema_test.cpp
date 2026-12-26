@@ -76,7 +76,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
         "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture", "ImagePaint", "Shader", "ShaderValue",
         "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "Cutter", "SampledField", "Density", "FrameFinish",
         "Footage",  // its picture, which no package holds, is refused where a surface wears it
-        "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode", "Rig"}},  // refused
+        "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode", "Rig", "SurfaceMark"}},  // refused
       {"PropertyId",
        {"Translation", "Rotation", "Angle", "Scale", "Opacity", "Visible", "BaseColor", "Metalness", "Roughness", "Emission", "CutColor", "LightColor", "Strength",
         "Illuminance", "VerticalFov", "OrthoHeight", "NearClip", "FarClip", "ExposureEv100", "ColorByShare", "Power", "HorizonColor",

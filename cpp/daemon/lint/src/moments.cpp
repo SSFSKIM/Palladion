@@ -145,7 +145,7 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
       children[std::size_t(up)].push_back(i);
     if (in_part[i] || fades[i]) acts.push_back(i);
     if (nodes[i]->kind_type() == S::NodeKind::Camera || nodes[i]->kind_type() == S::NodeKind::Light ||
-        nodes[i]->kind_type() == S::NodeKind::Cutter)
+        nodes[i]->kind_type() == S::NodeKind::Cutter || nodes[i]->kind_type() == S::NodeKind::SurfaceMark)
       view.push_back(i);
   }
 

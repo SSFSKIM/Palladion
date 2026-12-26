@@ -18,7 +18,7 @@ float4 seeColour(VSOut i, bool front, uint m, out bool shown) {
     d.base.rgb = surfaceColour(d, i.value);
     wearAt(d, i);
     holdMaterial(d);
-    if ((d.meta.x & kFlagDisplay) != 0u) return d.base;
+    if ((d.meta.x & kFlagDisplay) != 0u) return float4(underShade(d.base.rgb), d.base.a);
 #ifdef VIEW_LIT_THROUGH
     shadingAt(int2(i.pos.xy), i.draw, m);
 #endif
@@ -30,12 +30,32 @@ float4 seeColour(VSOut i, bool front, uint m, out bool shown) {
         const MaterialRecord r = unpackMaterial(lit->throughLooks[worn - 1u], i.nrm);
         d.base.a *= r.opacity;
         shown = r.shown;
-        if (r.alone) return float4(select(r.emitted >= 0.0, min(r.emitted, 65024.0), float3(0.0)), d.base.a);
+        if (r.alone) {
+            float3 e = r.emitted;
+#ifdef VIEW_IMAGES
+            if (sMarked.any) {  // as scatteringOf has it (lit.slang)
+                e *= sMarked.times;
+                const float covers = 1.0 - sMarked.bare;
+                if (r.shown) e += sMarked.plus;
+                else if (covers > 0.0) {
+                    const float by = 1.0 / covers;
+                    d.base.rgb = sMarked.plus * by, d.params = float4(saturate(sMarked.metal.y * by), d.params.yz, 0.0);
+                    d.emission = float4(sMarked.glow * by, saturate(sMarked.rough.y * by));
+                    e += covers * sceneRadiance<kLightsDynamic>(d, i.world, i.nrm, front);
+                }
+                e = underShade(e);
+            }
+#endif
+            return float4(select(e >= 0.0, min(e, 65024.0), float3(0.0)), d.base.a);
+        }
         d.base.rgb = r.base, d.params.x = r.metal, d.emission = float4(r.emitted, r.roughness), d.params.z = 1.0 - r.open;
+#ifdef VIEW_IMAGES
+        if (sMarked.any) wearMarks(d, sMarked);
+#endif
         sNormal = r.normal, sBent = r.bent, sSpread = r.spread;
     }
 #endif
-    const float3 c = sceneRadiance<kLightsDynamic>(d, i.world, i.nrm, front);
+    const float3 c = underShade(sceneRadiance<kLightsDynamic>(d, i.world, i.nrm, front));
     return float4(select(c >= 0.0, min(c, 65024.0), float3(0.0)), d.base.a);
 }
 #ifdef VIEW_AIR

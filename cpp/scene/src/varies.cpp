@@ -499,6 +499,20 @@ std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> n
     if (const Kind k = e_.order[s].kind; k == Kind::Transform || k == Kind::Paint || k == Kind::Geometry ||
         (k == Kind::Gradient && std::ranges::any_of(e_.nodes[e_.order[s].node].maps, thins)))
       own[e_.order[s].node].push_back(s);
+  // What is painted onto a surface that may let light through stops some of it.
+  const auto lets_by = [&](std::uint32_t i) {
+    if (e_.nodes[i].lets_through || std::ranges::any_of(e_.nodes[i].maps, thins)) return true;
+    for (std::int32_t m = std::int32_t(i); m >= 0; m = e_.nodes[std::size_t(m)].parent) {
+      const eval::NodePrep& p = e_.nodes[std::size_t(m)];
+      if (const std::size_t k = std::size_t(P::Opacity); p.track[k] >= 0 || p.base[k].program || (p.base.states(k) && p.base[k].values[0] < 1)) return true;
+    }
+    return false;
+  };
+  std::map<std::uint32_t, std::vector<std::uint32_t>> looks;
+  for (const auto& mark : e_.marks) looks[mark.node];
+  if (!looks.empty())
+    for (std::uint32_t s : ever_)
+      if (const auto at = looks.find(e_.order[s].node); at != looks.end()) at->second.push_back(s);
   // Surfaces that bound one body together have its cut faces from all of them, by the first.
   std::map<std::uint32_t, std::vector<std::uint32_t>> bodies;
   for (std::uint32_t i = 0; i < e_.nodes.size(); ++i)
@@ -513,6 +527,10 @@ std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> n
     stack = own[nodes[n]];
     const auto& own_cuts = e_.nodes[nodes[n]].cut_by;
     for (const std::uint32_t c : own_cuts) stack.insert(stack.end(), own[c].begin(), own[c].end());
+    for (const std::uint32_t m : lets_by(nodes[n]) ? std::span<const std::uint32_t>(e_.nodes[nodes[n]].marks) : std::span<const std::uint32_t>()) {
+      const auto& of = looks[e_.marks[m].node];
+      stack.insert(stack.end(), of.begin(), of.end());
+    }
     if (!own_cuts.empty() && !bodies.empty()) {
       const std::uint32_t with = e_.nodes[nodes[n]].body_with;
       if (const auto body = bodies.find(with != eval::kNone ? with : nodes[n]); body != bodies.end())

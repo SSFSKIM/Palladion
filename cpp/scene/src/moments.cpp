@@ -507,6 +507,12 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
           to.shape = std::move(shape);
         }
         if (d.kind == Draw3::Kind::Kernel) between(to.kernel);
+        for (DrawMark& m : to.marks)
+          if (m.into.size() == 2) {
+            CutterPlace mean;
+            for (std::size_t n = 0; n < mean.size(); ++n) mean[n] = (m.into[0][n] + m.into[1][n]) / 2;
+            m.into.insert(m.into.begin() + 1, mean);
+          }
       }
       run.leaves = from.leaves, run.meshes = from.meshes;
       run.opaque = from.opaque, run.steps = 3, run.reach = from.reach;

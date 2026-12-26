@@ -38,8 +38,12 @@ inline constexpr std::uint32_t kWearsShader = 1u << 13;
 inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 14;
 // Of a look's meta[1]: the surface is in light's way.
 inline constexpr std::uint32_t kCasts = 2;
+/// Of a draw's entries, whose first is its head: how many come before what is painted onto it (abi::MarkList).
+inline std::uint32_t before_marks(const scene::Draw3& d) {
+  return 1 + std::uint32_t(d.maps.size()) + (d.lines ? 1 : 0) + (d.layers ? 1 : 0) + (d.cut_by.empty() ? 0 : 1 + std::uint32_t(d.cut_by.size()));
+}
 inline bool says_more(const scene::Draw3& d) {
-  return d.lines || d.layers || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z) ||
+  return d.lines || d.layers || (!d.marks.empty() && !d.shader) || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z) ||
          (!d.maps.empty() && d.maps.back().kind > schema::SurfaceMapKind::Cut);  // in the order of their kinds
 }
 static_assert(LOOK_SHOWN == kFlagDisplay && LOOK_SAYS_MORE == kFlagMore && LOOK_COLOUR_IMAGE == 1u << kImageKindsFrom << std::uint32_t(schema::SurfaceMapKind::Color) &&
@@ -211,6 +215,9 @@ struct DrawList {
 // Of a run of draws, what lies on the device already and is not prepared: bits of what prepare_view is given for each.
 inline constexpr std::uint8_t kKeptPlaces = 1, kKeptLooks = 2;
 abi::Place place_of(const scene::Pose&);
+/// Of what is painted onto a draw: the way to it at a step from the draw's own space, or from where the view's places are counted.
+abi::CutterPlace mark_place(const scene::DrawMark&, const scene::Vec3d& origin, std::size_t step);
+abi::MarkShape mark_shape(const scene::Mark&);
 /// Whether what surfaces mirror of the light from all round is another than what their matte parts get (ir::SkyValue::apart).
 bool lit_apart(const scene::Scene3&);
 /// Whether a surface has something over it or its gloss drawn out; and whether one has the latter.

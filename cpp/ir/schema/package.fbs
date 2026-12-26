@@ -1393,6 +1393,54 @@ enum CutterShape : ubyte {
 }
 table Cutter { shape:CutterShape (id: 0); }
 
+/// Something painted onto surfaces, which has no thickness: asked at a place in space, it says how much of it is there, its
+/// cover, and of what it is made (docs/doperpowers/specs/2026-12-25-marks.md). It draws nothing itself. Its node places it; its
+/// properties are a Surface's (MARK_INVALID names those that it has) and its colour is BaseColor times its Color map; its
+/// cover is Opacity times that map's alpha, and what its source leaves of it.
+///
+/// Which point of a surface is asked: where it lay when the mark was laid, `laid_at`, so that the mark goes along with whatever it
+/// lies on; or, where it doesn't `stick`, where it lies now. What holds both, the node next above the mark and the surface, counts
+/// as of now in both cases, and so does the mark's own transform below that.
+///
+/// A mark covers what it lies on, in the order: those that don't stick and multiply last, then by ZIndex, then by the scene's order.
+/// Paint is whole: what it doesn't state is that of plain paint, Metalness 0, Roughness 0.5, no Coat, no Emission. One that is
+/// `sheer` changes only what it states and lets the rest show. Where its node's blend is Multiply, its colour multiplies the one below; of one that also
+/// doesn't stick, the light that leaves the surface, its highlights too. On display-referred content it is a colour alone.
+enum MarkLay : ubyte { Flat = 0, Round = 1, FromPoint = 2 }
+/// Its picture lies in x and y of the node's space, centred on its origin, y upwards, and what is painted faces +z. Round: about the y
+/// axis at `radius`, its middle towards +z. FromPoint: seen from the origin along -z. A place counts where its z lies from
+/// `near` to `far`, and by how its surface's outward normal there leans from +z, wholly up to the angle `full`, in radians, and not at all from
+/// `none` on. That normal is the smooth one that its corners say, never one that an image leans.
+table Thrown {
+  lay:MarkLay (id: 0);
+  size:Vec2 (id: 1);                   // in units; FromPoint: at a distance of 1. Absent: it has no edge and no picture
+  radius:double (id: 2);               // Round
+  near:double = -inf (id: 3);
+  far:double = inf (id: 4);
+  full:double = 1.0471975511965976 (id: 5);
+  none:double = 1.3962634015954636 (id: 6);
+}
+/// Along a curve in space: `curve` is a Path2D node with Embedding Curve3D, whose Trim the mark takes, `width` a number of the node's reads and
+/// Param 0, the way along it from 0 to 1, and nothing farther than `reach` off it counts.
+table Along { curve:uint = 4294967295 (id: 0); width:ExprRef (id: 1); reach:double (id: 2); }
+/// By the place itself, x, y and z of Param 0 to 2 in the node's space: how much of it is there, from 0 to 1.
+table Everywhere { cover:ExprRef (id: 0); }
+union MarkSource { Thrown, Along, Everywhere }
+/// Of a sheet, a Surface that bounds no body and isn't closed: the side that faces the mark, the other, where the picture is mirrored as
+/// ink that has come through, or both. Of a body the outward side counts always, seen from either.
+enum MarkSides : ubyte { Front = 0, Back = 1, Both = 2 }
+table SurfaceMark {
+  on:Things (id: 0);                   // the Surfaces among them; absent: every one of its own space
+  source:MarkSource (id: 2);
+  laid_at:TimeAnchor (id: 3);          // absent: the scene's start
+  sticks:bool = true (id: 4);
+  sheer:bool (id: 5);
+  maps:[SurfaceMap] (id: 6);           // laid as the source says, over (0, 0) to (1, 1); one at most of each kind
+  shader:uint = 4294967295 (id: 7);
+  soft:double (id: 8);                 // how far its edge fades inwards, in units of the node's space
+  sides:MarkSides (id: 9);
+}
+
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }
 
 /// A value tracker (C3 AD6): a node with no geometry whose one property, Value, other
@@ -1780,7 +1828,7 @@ union NodeKind {
   Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
   Edge, EdgePlace, Copies, SampledField,
   Density, FrameFinish, Footage, Cutter,
-  Rig,
+  Rig, SurfaceMark,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that

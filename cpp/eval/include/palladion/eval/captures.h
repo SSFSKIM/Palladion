@@ -139,6 +139,9 @@ struct ClipIndex {
 
 /// The clips of a package as captures see them: spans, predecessors, and the reads
 /// of each clip's expressions, with the order of evaluation's steps.
+/// The instant of an anchor that a package's own timing has.
+std::int64_t moment_of(const schema::TimeAnchor& at, const schema::ScenePackage& package, std::span<const schema::SolvedInterval> solved);
+
 class ClipGraph {
  public:
   struct Clip {

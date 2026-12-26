@@ -400,6 +400,52 @@ AroundLight slabs_of(const ir::SentAround& sent) {
   return out;
 }
 
+}  // namespace
+abi::CutterPlace mark_place(const scene::DrawMark& m, const scene::Vec3d& origin, size_t step) {
+  const scene::CutterPlace& into = m.into.size() == 1 ? m.into[0] : m.into.at(step);
+  abi::CutterPlace place{};
+  for (size_t row = 0; row < 3; ++row) {
+    double at = into[9 + row];
+    for (size_t col = 0; col < 3; ++col) {
+      place.rows[row][col] = float(into[3 * col + row]);
+      if (m.from_scene) at += into[3 * col + row] * origin[col];
+    }
+    place.rows[row][3] = float(at);
+  }
+  return place;
+}
+abi::MarkShape mark_shape(const scene::Mark& m) {
+  const auto held = [](float v) { return std::clamp(v, -1e30F, 1e30F); };
+  return {{m.size[0] / 2, m.size[1] / 2}, held(m.near), held(m.far), m.soft, m.full, m.none, {}};
+}
+namespace {
+// What is painted onto a draw, after `to`: its images' handles come with the others' (FrameData::put_images).
+std::byte* put_marks(const scene::Draw3& d, const scene::Vec3d& origin, size_t step, double exposure, std::byte* to) {
+  const auto put = [&](const auto& v) {
+    static_assert(sizeof v == sizeof(abi::SurfaceImage));
+    std::memcpy(to += sizeof v, &v, sizeof v);
+  };
+  put(abi::MarkList{uint32_t(d.marks.size()), d.sheet ? 1u : 0u, d.glass && d.shared_fade > 0 ? 1 / d.shared_fade : 0, {}});
+  for (const scene::DrawMark& on : d.marks) {
+    const scene::Mark& m = *on.mark;
+    put(mark_place(on, origin, step));
+    abi::MarkLook look{{m.color[0], m.color[1], m.color[2]}, m.opacity, {m.emission[0], m.emission[1], m.emission[2]}, std::clamp(m.metalness, 0.F, 1.F), std::clamp(m.roughness, 0.F, 1.F), m.coat, m.coat_roughness, 0};
+    ir::turn_to_light(look.emission);
+    for (float& e : look.emission) e = float(std::max(e, 0.F) * exposure);
+    look.bits = (m.colors ? abi::kMarkColours : 0) | (m.metals ? abi::kMarkMetals : 0) | (m.roughens ? abi::kMarkRoughens : 0) | (m.glows ? abi::kMarkGlows : 0) | (m.coats ? abi::kMarkCoats : 0) |
+                (m.sheer ? abi::kMarkSheer : 0) | (m.multiplies ? abi::kMarkMultiplies : 0) | (m.shades ? abi::kMarkShades : 0) | (m.image ? abi::kMarkPictured : 0) | (on.from_scene ? abi::kMarkFromScene : 0) |
+                (m.sides != schema::MarkSides::Back ? abi::kMarkFront : 0) | (m.sides != schema::MarkSides::Front ? abi::kMarkBack : 0);
+    put(look), put(mark_shape(m));
+    abi::SurfaceImage image{};
+    if (m.image) {
+      const auto& t = m.image->to_image;
+      image = {{t[0], t[2], t[4]}, 1, {t[1], t[3], t[5]}, m.image->alpha ? 2u : 0u, 0, 0};
+    }
+    put(image);
+  }
+  return to;
+}
+
 void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& view, std::span<const uint32_t> slots, const Pictured& pictured,
                    uint32_t width, uint32_t height, const scene::Around* darkened) {
   // By a sky that differs by side a surface is shaded as by one that is darkened, of which all arrives.
@@ -476,10 +522,10 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
   const uint32_t before_images = p.record_count;
   for (size_t r = 0; r < s.runs.size(); ++r)
     for (uint32_t i = 0; (s.runs[r].run->images || s.runs[r].run->cut) && i < s.runs[r].run->draws.size(); ++i)
-      if (const auto& d = s.runs[r].run->draws[i]; !d.maps.empty() || says_more(d) || !d.cut_by.empty()) {
+      if (const auto& d = s.runs[r].run->draws[i]; !d.maps.empty() || says_more(d) || !d.cut_by.empty() || !d.marks.empty()) {
         p.images.push_back({s.runs[r].first + i, p.record_count * kImagesARecord});
         look_at(p, s.runs[r], r, i).meta[0] |= p.record_count << kFirstImageFrom;
-        const uint32_t entries = uint32_t(d.maps.size()) + 1 + (d.lines ? 1 : 0) + (d.layers ? 1 : 0) + (d.cut_by.empty() ? 0 : 1 + uint32_t(d.cut_by.size()));
+        const uint32_t entries = before_marks(d) + (d.marks.empty() ? 0 : 1 + 4 * uint32_t(d.marks.size()));
         p.record_count += (entries + kImagesARecord - 1) / kImagesARecord;
       }
   if (p.record_count > before_images && p.record_count > 1u << (32 - kFirstImageFrom)) throw std::invalid_argument("view3d: too many images, lines and cutters on surfaces");
@@ -525,6 +571,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
         }
         std::memcpy(at, &shapes, sizeof shapes);
       }
+      if (const scene::Draw3& draw = s.draw(on.draw); !draw.marks.empty()) to = put_marks(draw, s.origin, k, exposure, to);
     }
   for (std::size_t l = 0; l < lists.size(); ++l) {
     auto table = scene::linear_table(*lists[l]->color_by->stops, lists[l]->color_by->share, lists[l]->material.base_color, kColours);
@@ -865,7 +912,8 @@ static uint32_t flags_of(const scene::Draw3& d) {
   return flags | (says_more(d) ? kFlagMore : 0u) | (d.cut_by.empty() ? 0u : kFlagOpened);
 }
 // Beside a chunk's run.
-static uint32_t chunk_flags(const scene::Draw3& d) { return flags_of(d) | (d.color_by ? kFlagColoured : 0u); }
+// The look of a shader's surface doesn't say that it is painted, by which it is told to be one (images.slang, wearsShader): its chunks do.
+static uint32_t chunk_flags(const scene::Draw3& d) { return flags_of(d) | (d.color_by ? kFlagColoured : 0u) | (d.marks.empty() ? 0u : kFlagMore); }
 abi::Look look_of(const scene::Draw3& d) {
   abi::Look l{};
   const auto& mat = d.material;
@@ -1049,7 +1097,7 @@ DrawList::Part DrawList::part(const scene::Draw3& d) const {
   if (!d.translucent) return Part::Opaque;
   const bool still = d.model.size() == 1 && (d.kind != scene::Draw3::Kind::Kernel || exprnodes::leaf_steps(d.kernel) == 1) &&
                      (d.kind != scene::Draw3::Kind::Shape || shapes::steps_of(*d.shape) == 1);
-  const bool film = films_taken && still && !d.shader && d.material.base_color[3] < kFilm && d.domain != schema::RadiometricDomain::DisplayReferred;
+  const bool film = films_taken && still && d.marks.empty() && !d.shader && d.material.base_color[3] < kFilm && d.domain != schema::RadiometricDomain::DisplayReferred;
   if (d.domain != schema::RadiometricDomain::SceneReferred || !(d.material.base_color[3] > 0)) return film ? Part::OtherFilm : Part::Others;
   return d.glass ? film ? Part::GlassFilm : Part::Glass : film ? Part::FadingFilm : Part::Fading;
 }

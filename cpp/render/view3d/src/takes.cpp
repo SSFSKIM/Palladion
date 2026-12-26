@@ -20,6 +20,13 @@ constexpr std::size_t aligned(std::size_t bytes) { return (bytes + 15) / 16 * 16
 bool lets(const scene::Draw3& d, const scene::SurfaceMap& m) {
   return m.kind == schema::SurfaceMapKind::Cut || (m.kind == schema::SurfaceMapKind::Color && m.alpha && d.translucent);
 }
+// What of what is painted onto a pane stops light: paint, not what is sheer or multiplies. What only fades takes its paint along.
+std::vector<const scene::DrawMark*> stops(const scene::Draw3& d) {
+  std::vector<const scene::DrawMark*> out;
+  for (const scene::DrawMark& m : d.marks)
+    if (d.glass && !m.mark->sheer && !m.mark->multiplies && m.mark->opacity > 0) out.push_back(&m);
+  return out;
+}
 }  // namespace
 
 U takes(float opacity) {
@@ -37,7 +44,7 @@ Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Dra
   };
   if (std::ranges::none_of(s.runs, some)) return out;
   out.words.reserve(s.draw_count);
-  scene::Encoder images("palladion.rays.images.v1"), cutters("palladion.rays.cutters.v1");
+  scene::Encoder images("palladion.rays.images.v1"), cutters("palladion.rays.cutters.v1"), painted("palladion.rays.marks.v1");
   s.each_draw([&](U, const scene::Draw3& d) {
     U first = out.images;
     if (open(d))
@@ -48,9 +55,18 @@ Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Dra
         images.u32(m.pixelated).u32(m.uv_set).f32(d.cut).f32(d.translucent ? d.material.base_color[3] : 1).f32(d.shape ? d.shape->uv_area : 0);
       }
     const U word = !open(d) ? 0 : out.images > first ? kImaged | first : d.translucent ? takes(d.material.base_color[3]) : kAll;
-    if (!open(d) || d.cut_by.empty()) return out.words.push_back(word);
+    const auto stopping = open(d) ? stops(d) : std::vector<const scene::DrawMark*>{};
+    if (!open(d) || (d.cut_by.empty() && stopping.empty())) return out.words.push_back(word);
     out.words.push_back(kImaged | kOpened | U(out.cuts.size()));
     out.cuts.push_back({U(out.words.size()) - 1, word});
+    for (const scene::DrawMark* m : stopping) {
+      const scene::Mark& of = *m->mark;
+      ++out.marks;
+      painted.u32(U(out.words.size())).u32(word).f32(of.opacity * d.shared_fade).f32s(of.size).f32(of.near).f32(of.far).f32(of.soft).f32(of.full).f32(of.none).u32(U(d.sheet) | U(m->from_scene) << 1);
+      painted.count(m->into).raw(m->into.data(), sizeof(scene::CutterPlace) * m->into.size()).present(of.image.has_value());
+      if (m->from_scene) painted.raw(s.origin.data(), sizeof s.origin);
+      if (of.image) painted.hash(of.image->image).raw(of.image->to_image.data(), sizeof of.image->to_image).u32(U(of.image->wrap_u)).u32(U(of.image->wrap_v)).u32(of.image->pixelated);
+    }
     for (const U c : d.cut_by) {
       const scene::Cutter& cutter = s.cutters.at(c);
       cutters.u32(U(cutter.shape)).u32(word);
@@ -64,6 +80,7 @@ Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Dra
   out.hash = of(out.words.data(), out.words.size() * 4);
   if (out.images) out.hash = images.hash(out.hash).done();
   if (!out.cuts.empty()) out.hash = cutters.hash(out.hash).done();
+  if (out.marks) out.hash = painted.hash(out.hash).done();
   return out;
 }
 
@@ -71,11 +88,12 @@ bool Takes::at_most(U most) const {
   return std::ranges::all_of(words, [&](U w) { return w <= most; });
 }
 
-std::size_t Takes::bytes() const { return aligned(words.size() * 4) + images * sizeof(abi::RayImage) + cuts.size() * sizeof(abi::RayCuts); }
+std::size_t Takes::bytes() const { return aligned(words.size() * 4) + images * sizeof(abi::RayImage) + cuts.size() * sizeof(abi::RayCuts) + marks * sizeof(abi::RayMark); }
 
 void Takes::put(const FrameData* f, U step, std::byte* base, std::size_t at) const {
   if ((images || !cuts.empty()) && !f) throw std::invalid_argument("view3d: surfaces that let light through in part, of no frame's data");
   const std::size_t records = at + aligned(words.size() * 4), opened = records + images * sizeof(abi::RayImage);
+  std::size_t mark_at = opened + cuts.size() * sizeof(abi::RayCuts);
   static_assert(sizeof(abi::RayImage) % 16 == 0 && sizeof(abi::RayCuts) % 16 == 0);
   // A word as the kernel has it, the images of its draw written.
   const auto told = [&](U w, U draw) {
@@ -102,6 +120,10 @@ void Takes::put(const FrameData* f, U step, std::byte* base, std::size_t at) con
         ++r.count;
       }
       r.next = told(cuts[n].next, U(i));
+      r.first = U(mark_at - to);
+      const auto stopping = stops(d);
+      for (std::size_t m = 0; m < d.marks.size(); ++m)
+        if (std::ranges::find(stopping, &d.marks[m]) != stopping.end()) f->put_ray_mark(U(i), U(m), step, base + mark_at), mark_at += sizeof(abi::RayMark), ++r.marks;
       std::memcpy(base + to, &r, sizeof r);
       w = kImaged | kOpened | U(to / 16);
     } else {
@@ -109,6 +131,26 @@ void Takes::put(const FrameData* f, U step, std::byte* base, std::size_t at) con
     }
     std::memcpy(base + at + 4 * i, &w, 4);
   }
+}
+
+void FrameData::put_ray_mark(U draw, U which, U step, std::byte* to) const {
+  const scene::Draw3& d = source->scene3->draw(draw);
+  const scene::DrawMark& m = d.marks[which];
+  abi::RayMark r{};
+  r.to = mark_place(m, source->scene3->origin, step), r.shape = mark_shape(*m.mark), r.opacity = m.mark->opacity * d.shared_fade;
+  r.bits = (m.mark->image && m.mark->image->alpha ? 1u : 0u) | (d.sheet ? 2u : 0u) | (m.from_scene ? 4u : 0u);
+  if (r.bits & 1u) {
+    const auto on = std::ranges::lower_bound(view3d.images, draw, {}, &PreparedView::Images::draw);
+    const U entry = on->first + before_marks(d) + 4 * which + 4;
+    const auto image = std::ranges::lower_bound(images_, entry, {}, &Image::entry);
+    const auto& t = m.mark->image->to_image;
+    r.image = {{t[0], t[2], t[4]}, 1, {t[1], t[3], t[5]}, image->bits, residents()->handle(image->place), image->sampler};
+  }
+  if (d.kind == scene::Draw3::Kind::Mesh && !m.from_scene) {
+    const Mesh mesh = this->mesh(draw);
+    r.mesh = residents()->address(mesh.place), r.indices = U(mesh.index_offset / 4);
+  }
+  std::memcpy(to, &r, sizeof r);
 }
 
 void FrameData::put_ray_images(U draw, std::byte* to) const {

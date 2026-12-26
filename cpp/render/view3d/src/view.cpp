@@ -299,6 +299,7 @@ ImageRead read_as(const scene::Draw3& d, const scene::SurfaceMap& m) {
   if (m.kind == M::Cut) return {pictures::Kind::Cut, least_alpha(d.cut)};
   return {m.kind == M::Color || m.kind == M::Emission || m.kind == M::Sheen ? pictures::Kind::Color : m.kind == M::Normal || m.kind == M::CoatNormal ? pictures::Kind::Normals : pictures::Kind::Numbers, std::uint8_t(0)};
 }
+const ImageRead kColourRead{pictures::Kind::Color, std::uint8_t(0)};  // as what is painted onto a surface has its image
 // `also`, and after it the faces of its meshes whose points are data over time, and what the images on the scene's surfaces are read
 // from: by how they are, each once and in order.
 std::vector<loop::ResidentRequest> with_content(const scene::Scene3& s, const ResourceFn& resources, std::vector<loop::ResidentRequest> also) {
@@ -307,6 +308,10 @@ std::vector<loop::ResidentRequest> with_content(const scene::Scene3& s, const Re
   for (const auto& placed : s.runs)
     for (std::size_t i = 0; placed.run->images && i < placed.run->draws.size(); ++i)
       for (const scene::Draw3& d = placed.run->draws[i]; const scene::SurfaceMap& m : d.maps) shown[read_as(d, m)].push_back(m.image);
+  for (const auto& placed : s.runs)
+    for (std::size_t i = 0; placed.run->images && i < placed.run->draws.size(); ++i)
+      for (const scene::DrawMark& m : placed.run->draws[i].marks)
+        if (m.mark->image) shown[kColourRead].push_back(m.mark->image->image);
   for (auto& [read, images] : shown) {
     std::ranges::sort(images);
     images.erase(std::ranges::unique(images).begin(), images.end());
@@ -391,18 +396,24 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
     for (const scene::SurfaceMap& m : draw.maps)
       if (m.kind > schema::SurfaceMapKind::Cut) head.bits |= 1u << (abi::kHeadLater + std::uint32_t(m.kind) - std::uint32_t(schema::SurfaceMapKind::Cut) - 1);
     if (draw.layers) head.bits |= abi::kHeadLayers;
+    if (!draw.marks.empty()) head.bits |= abi::kHeadMarks;
     heads_.push_back({on.first, skin_at, head});
     std::uint32_t entry = on.first;
-    for (const scene::SurfaceMap& m : draw.maps) {
-      const ImageRead read = read_as(draw, m);
+    const auto shows = [&](std::uint32_t entry, const ImageRead& read, const scene::SurfaceMap& m) {
       const auto at = residence->textures.find({pictures::layout_name(read.first, read.second), m.image});
       if (at == residence->textures.end()) throw std::invalid_argument("view3d: image " + m.image.hex() + " is none of the frame's");
       const gpu::TextureDesc& t = residents()->layout(at->second).texture;
       const auto wrap = [](schema::Spread s) {
         return s == schema::Spread::Repeat ? gpu::Wrap::Repeat : s == schema::Spread::Reflect ? gpu::Wrap::Mirror : gpu::Wrap::Clamp;
       };
-      images_.push_back({++entry, at->second, (m.uv_set ? 1u : 0u) | (m.alpha ? 2u : 0u) | (t.width - 1) << 2 | (t.height - 1) << 16,
+      images_.push_back({entry, at->second, (m.uv_set ? 1u : 0u) | (m.alpha ? 2u : 0u) | (t.width - 1) << 2 | (t.height - 1) << 16,
                          store_->sampler({wrap(m.wrap_u), wrap(m.wrap_v), m.pixelated})});
+    };
+    for (const scene::SurfaceMap& m : draw.maps) shows(++entry, read_as(draw, m), m);
+    entry = on.first + before_marks(draw) + 4;  // the first mark's
+    for (const scene::DrawMark& m : draw.marks) {
+      if (m.mark->image) shows(entry, kColourRead, *m.mark->image);
+      entry += 4;
     }
   }
 }

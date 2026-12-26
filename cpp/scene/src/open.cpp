@@ -382,6 +382,17 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     if (e.holds_density(i)) o.densities.push_back(i);
     if (p.density.cloud) open_cloud(o, i);
   }
+  std::map<std::int64_t, eval::EvaluatedScene> then;  // the moments at which marks were laid
+  for (const std::uint32_t i : o.parts3.nodes)
+    for (const std::uint32_t k : e.nodes[i].marks) {
+      const auto& mark = e.marks[k];
+      if (!mark.sticks) continue;
+      auto at = then.find(mark.laid_at);
+      if (at == then.end()) at = then.emplace(mark.laid_at, e.evaluate(mark.laid_at)).first;
+      // A mark that isn't in what is copied lies on the copies where the Copies' own space has them.
+      const std::int32_t copies = e.nodes[mark.node].copied == e.nodes[i].copied ? -1 : e.nodes[i].copied;
+      o.laid.emplace(std::pair{k, i}, detail::among(e, at->second, copies >= 0 ? std::uint32_t(copies) : i, detail::holds_both(e, mark.node, i)));
+    }
   std::vector<char> ages(o.clouds.empty() ? 0 : count, 0);  // whose Age isn't 1 for good
   for (const auto& [i, cloud] : o.clouds) ages[i] = o.resident.nodes[i][schema::PropertyId::Age][0] != 1;
   for (std::uint32_t s = 0; !o.clouds.empty() && s < e.order.size(); ++s)
@@ -390,8 +401,10 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     if (ages[i] && !cloud.always && cloud.cloud) cloud.always = cloud_box(*cloud.puffs);
   const std::span<const char> varying = o.varies->nodes_varying();
   std::vector<char> drawn_varying(varying.begin(), varying.end());  // what is copied, with the rows that it is copied for
-  for (const std::uint32_t i : o.parts3.nodes)
+  for (const std::uint32_t i : o.parts3.nodes) {
     if (e.nodes[i].copied >= 0) drawn_varying[i] |= varying[std::size_t(e.nodes[i].copied)];
+    for (const std::uint32_t m : e.nodes[i].marks) drawn_varying[i] |= varying[e.marks[m].node];
+  }
   o.parts3.part(drawn_varying);
   o.varies->index_presence(o.resident, &o.parts3);
   o.card_times = std::make_shared<const std::vector<detail::StillTimes>>(detail::card_times(o));

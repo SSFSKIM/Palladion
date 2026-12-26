@@ -126,6 +126,7 @@ Met metAt(Hit h, float3 from, float3 way, float wide) {
     uint* things = MET_WORDS + MET_THINGS;
     const uint id = things[3u * h.draw];
     const Chunk chunk = id != 0u ? chunkOf(SHADED, id) : *(Chunk*)(things + things[3u * h.draw + 1u]);
+    forgetMarks();
     Look d = lookOf(chunk);
 #ifdef MET_ROWS
     if (id == 0u) wearOwn(d, (OwnLook*)(things + things[3u * h.draw + 1u] + 7u), h.instance);
@@ -157,6 +158,7 @@ Met metAt(Hit h, float3 from, float3 way, float wide) {
     o.bent = sqrt(.5 * (dot(turnsX, turnsX) + dot(turnsY, turnsY)));
     normal = normalize(normal);
     if (!front) normal = -normal;
+    d.base.rgb = underShade(d.base.rgb), d.emission.rgb = underShade(d.emission.rgb);
     holdMaterial(d);
     o.front = front, o.sided = (chunk.looks & kFlagDoubleSided) != 0u, o.shown = (chunk.looks & kFlagDisplay) != 0u, o.colour = d.base.rgb;
     const float3 at = from + way * h.far;

@@ -29,8 +29,8 @@ void each_use(const S::Node& n, F&& f) {
   };
   if (const S::Path2D* path = n.kind_as_Path2D())
     each_drawing(*path, [&](const auto& d) { use(d.fill_paint()), use(d.stroke_paint()); });
-  if (const S::Surface* s = n.kind_as_Surface(); s && s->maps())
-    for (const S::SurfaceMap* m : *s->maps()) use(m->paint());
+  if (const auto* maps = maps_of(n))
+    for (const S::SurfaceMap* m : *maps) use(m->paint());
 }
 /// What draws or shines by itself, as a group or a definition does not.
 bool draws(const S::Node& n) {

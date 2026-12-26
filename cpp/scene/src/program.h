@@ -80,6 +80,16 @@ struct Carry {
 };
 Carry carry_of(const EvalImpl& e, const OpenOptions& options);
 
+/// The nearest node above or at both, or eval::kNone; and where `node` is in its space, by the nodes' own transforms.
+inline std::uint32_t holds_both(const EvalImpl& e, std::uint32_t a, std::uint32_t b) {
+  return std::uint32_t(eval::common_above(a, b, [&](std::uint32_t m) { return e.nodes[m].parent; }));
+}
+inline eval::Mat4 among(const EvalImpl& e, const eval::EvaluatedScene& scene, std::uint32_t node, std::uint32_t above) {
+  eval::Mat4 m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  for (std::uint32_t j = node; j != above; j = std::uint32_t(e.nodes[j].parent)) m = eval::multiply(scene.nodes[j].local, m);
+  return m;
+}
+
 /// The plan's D21: how the package's 3D objects go together in a frame's runs (Run3). Every frame has the same borders,
 /// which is what lets frames share a run; no hash of a frame tells them. A run holds what shows of its objects, and one of
 /// which nothing shows is not in the frame.
@@ -634,6 +644,9 @@ struct OpenedScene::Impl {
   std::shared_ptr<const std::vector<detail::StillTimes>> card_times;  // when what each shows changes, in its own space
   std::vector<std::uint32_t> lights;
   std::vector<std::uint32_t> cutters;
+  /// Where a surface lay when a mark that sticks to it was laid (eval's Impl::marks), by the mark's place there and the surface: from its
+  /// own space to that of what holds both, or, of one that lies on what is copied, from the Copies'.
+  std::map<std::pair<std::uint32_t, std::uint32_t>, eval::Mat4> laid;
   std::vector<std::uint32_t> joints;  // the first of each body that several Surfaces bound, ascending
   std::vector<std::uint32_t> densities;
   /// Of those that are Clouds: its rows, and the cloud of them at the age 1, for one whose rows never change, else null; where all of it ever is, if its Age isn't 1 for good or its node says so; and of rows that move by samples

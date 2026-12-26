@@ -476,9 +476,9 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     }
     case schema::PropertyId::LightSpecular:
     case schema::PropertyId::LightDiffuse: return kind != schema::NodeKind::Light;
-    case schema::PropertyId::Specular:
     case schema::PropertyId::Coat:
-    case schema::PropertyId::CoatRoughness:
+    case schema::PropertyId::CoatRoughness: return kind != schema::NodeKind::Surface && kind != schema::NodeKind::SurfaceMark;
+    case schema::PropertyId::Specular:
     case schema::PropertyId::Anisotropy:
     case schema::PropertyId::AnisotropyTurn:
     case schema::PropertyId::Sheen:
@@ -1695,6 +1695,76 @@ bool check_cuts(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     if (kind == K::Path2D || kind == K::Text || kind == K::Equation || kind == K::Glyph || kind == K::VolumeField)
       refuse(i, std::string(" is ") + (kind == K::VolumeField ? "a density" : "drawn in 2D") + " below a node that is cut, and only solids can be cut yet",
              ir::code("CUT_UNSUPPORTED"));
+  }
+  return ok;
+}
+
+/// What lies painted on surfaces (package.fbs SurfaceMark). What it lies on, and whether that can be drawn, is the evaluator's (Preparer::marks).
+bool check_marks(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  const schema::Composition* comp = pkg.composition();
+  const auto* nodes = comp ? comp->nodes() : nullptr;
+  bool ok = true;
+  const std::uint32_t intervals = comp && comp->intervals() ? comp->intervals()->size() : 0, cues = comp && comp->cues() ? comp->cues()->size() : 0;
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    const schema::SurfaceMark* m = n.kind_as_SurfaceMark();
+    if (!m) continue;
+    const auto refuse = [&](const std::string& what, const ir::DiagnosticCode& code) {
+      Context ctx;
+      ctx.node = i;
+      locate(d.add(code, "node " + std::to_string(i) + " (" + schema::EnumNameNodeKind(n.kind_type()) + ")" + what), pkg, ctx);
+      ok = false;
+    };
+    const auto invalid = [&](const std::string& what) { refuse(what, ir::code("MARK_INVALID")); };
+    const auto later = [&](const std::string& what) { refuse(what, ir::code("NOT_DRAWN_YET")); };
+    const auto named = [&](const flatbuffers::Vector<std::uint32_t>* of) {
+      if (!of) return;
+      if (!of->size()) invalid(" names none of the things that it lies on");
+      for (const std::uint32_t t : *of)
+        if (t >= nodes->size()) invalid(" lies on node " + std::to_string(t) + ", which there is not");
+    };
+    if (m->on()) named(m->on()->only()), named(m->on()->but());
+    if (const schema::TimeAnchor* at = m->laid_at();
+        at && (at->kind() > schema::TimeAnchorKind::MAX ||
+               ((at->kind() == schema::TimeAnchorKind::IntervalStart || at->kind() == schema::TimeAnchorKind::IntervalEnd) && at->index() >= intervals) ||
+               (at->kind() == schema::TimeAnchorKind::Cue && at->index() >= cues)))
+      invalid(" is laid at an interval or a cue that the timing does not have");
+    if (n.blend() != schema::BlendMode::Normal && n.blend() != schema::BlendMode::Multiply)
+      invalid(std::string(" blends by ") + schema::EnumNameBlendMode(n.blend()) + "; a mark lies over what is below it or multiplies it");
+    if (m->sides() > schema::MarkSides::MAX) invalid(" lies on no side there is");
+    if (!(m->soft() >= 0 && std::isfinite(m->soft()))) invalid(" has an edge that fades over " + shortest(m->soft()) + ", which is not 0 or more");
+    if (m->shader() != kNone) later(" wears a shader, which nothing draws on a mark yet");
+    const schema::Thrown* t = m->source_as_Thrown();
+    if (m->source_type() == schema::MarkSource::NONE || (m->source_type() == schema::MarkSource::Thrown && !t)) invalid(" says nothing of where it lies");
+    else if (!t) later(m->source_type() == schema::MarkSource::Along ? " lies along a curve, which nothing draws yet" : " lies by a formula of the place, which nothing draws yet");
+    if (t) {
+      if (t->lay() > schema::MarkLay::MAX) invalid(" is thrown in no way there is");
+      else if (t->lay() != schema::MarkLay::Flat) later(t->lay() == schema::MarkLay::Round ? " lies round an axis, which nothing draws yet" : " is thrown from a point, which nothing draws yet");
+      if (const schema::Vec2* s = t->size(); s && !(s->x() > 0 && s->y() > 0 && std::isfinite(s->x()) && std::isfinite(s->y())))
+        invalid(" is " + shortest(s->x()) + " by " + shortest(s->y()) + " units large, which are not two lengths above 0");
+      if (!(t->near() < t->far())) invalid(" counts from " + shortest(t->near()) + " to " + shortest(t->far()) + " along its throw, which is nowhere");
+      if (!(t->full() >= 0 && t->full() <= t->none() && t->none() <= 3.1415926536)) invalid(" fades from an angle of " + shortest(t->full()) + " to " + shortest(t->none()) + ", which do not follow one another from 0 to pi");
+    }
+    for (std::uint32_t k = 0; m->maps() && k < m->maps()->size(); ++k) {
+      const schema::SurfaceMap& map = *m->maps()->Get(k);
+      if (map.kind() != schema::SurfaceMapKind::Color) {
+        map.kind() > schema::SurfaceMapKind::MAX ? invalid(" has an image of no kind there is") : later("'s " + std::string(schema::EnumNameSurfaceMapKind(map.kind())) + " image is drawn by nothing yet; its Color image is");
+        continue;
+      }
+      if (k) invalid(" has two images of its colour");
+      if (t && !t->size()) invalid(" has an image and no size for it");
+      const schema::PaintUse* use = map.paint();
+      const schema::ImagePaint* image = use && use->node() < nodes->size() ? nodes->Get(use->node())->kind_as_ImagePaint() : nullptr;
+      if (!use || use->node() >= nodes->size()) {
+        invalid("'s image names no definition");
+      } else if (!image) {
+        refuse(std::string("'s image is a ") + schema::EnumNameNodeKind(nodes->Get(use->node())->kind_type()) + "; of the paints only an ImagePaint can lie on a surface yet", ir::code("PAINT_UNSUPPORTED"));
+      } else {
+        if (image->tinted() || use->unit() != schema::PaintUnit::User) invalid("'s image is tinted, or lies in a box: a surface has neither");
+        if (use->place() && !std::ranges::all_of(*use->place()->m(), [](double v) { return std::isfinite(v); })) invalid("'s image has a place that is not finite");
+      }
+      if (map.strength() != 1 || map.uv_set() != 0) invalid("'s image has a strength, or a set of coordinates, which it has not");
+    }
   }
   return ok;
 }
@@ -3396,6 +3466,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_rigs(pkg, diagnostics) && members;
   members = check_maps(pkg, diagnostics) && members;
   members = check_cuts(pkg, diagnostics) && members;
+  members = check_marks(pkg, diagnostics) && members;
   members = check_not_drawn_yet(pkg, diagnostics) && members;
   members = check_lights(pkg, diagnostics) && members;
   members = check_shaders(pkg, diagnostics) && members;

@@ -512,6 +512,16 @@ class Writer {
   template <class T, class Holds, class Make>
   const Standing<T>* shared(Standing<T>& held, SharedStanding<T>& all, WorkerCounts::Shared& counts, std::int64_t t1, Holds&& holds, Make&& make);
   eval::Mat4 placed(const Scene& sc, std::uint32_t i) const;
+  /// What lies painted on surface i as a frame opens, the lowest first, and where at a step (DrawMark::into).
+  struct Marks3 {
+    std::uint32_t node = 0, run = 0, draw = 0;
+    std::vector<std::uint32_t> which;  // in eval's Impl::marks
+    std::vector<DrawMark> marks;       // as many
+  };
+  Marks3 marks(const Scene& sc, std::uint32_t i) const;
+  void lay_marks(const Scene& sc, Marks3& m) const;
+  /// The same with its places once each where they are one, on `d`; without those that lie wholly off it.
+  void put_marks(const Scene& sc, Marks3&& m, Draw3& d) const;
   Pose pose(const Scene& sc, std::uint32_t i) const;
   /// What a Copies' draws share: its rows worked out once for the frame, their looks at its instant alone.
   struct Rows3 {
@@ -655,6 +665,7 @@ class Writer {
     std::vector<Mat4> below;
   };
   std::vector<Copied3> copied3_;
+  std::vector<Marks3> marks3_;  // of the frame's own draws
   struct Placed {  // a card's transform per step
     std::uint32_t node = 0;
     std::vector<Mat4> per_step;

@@ -409,6 +409,12 @@ void each_drawing(const schema::Path2D& path, F&& visit) {
   if (s && s->alternates())
     for (const schema::PathAlternate* a : *s->alternates()) visit(*a);
 }
+/// The images on a surface, or on what is painted onto surfaces; null for none.
+inline const flatbuffers::Vector<flatbuffers::Offset<schema::SurfaceMap>>* maps_of(const schema::Node& n) {
+  if (const schema::SurfaceMark* m = n.kind_as_SurfaceMark()) return m->maps();
+  const schema::Surface* s = n.kind_as_Surface();
+  return s ? s->maps() : nullptr;
+}
 /// The uses of definitions a node paints with (package.fbs PaintUse).
 inline std::vector<const schema::PaintUse*> paint_uses(const schema::Node& n) {
   std::vector<const schema::PaintUse*> out;
@@ -417,8 +423,8 @@ inline std::vector<const schema::PaintUse*> paint_uses(const schema::Node& n) {
       for (const schema::PaintUse* use : {drawing.fill_paint(), drawing.stroke_paint()})
         if (use) out.push_back(use);
     });
-  if (const schema::Surface* s = n.kind_as_Surface(); s && s->maps())
-    for (const schema::SurfaceMap* m : *s->maps())
+  if (const auto* maps = maps_of(n))
+    for (const schema::SurfaceMap* m : *maps)
       if (m->paint()) out.push_back(m->paint());
   return out;
 }

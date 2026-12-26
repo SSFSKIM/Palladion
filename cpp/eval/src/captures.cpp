@@ -83,6 +83,13 @@ std::int32_t constant_choice(const Graph& graph, S::Value type, const void* v) {
 
 // ------------------------------------------------------------------ the clip graph
 
+std::int64_t moment_of(const S::TimeAnchor& at, const S::ScenePackage& pkg, std::span<const S::SolvedInterval> solved) {
+  if (at.kind() == S::TimeAnchorKind::Cue)
+    return FrameGrid(pkg.frame_rate()->num(), pkg.frame_rate()->den()).nearest_frame(pkg.composition()->cues()->Get(at.index())->time());
+  if (at.kind() == S::TimeAnchorKind::SceneStart || at.index() >= solved.size()) return 0;
+  return at.kind() == S::TimeAnchorKind::IntervalStart ? solved[at.index()].start() : solved[at.index()].end();
+}
+
 ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph steps,
                      std::span<const S::SolvedInterval> solved, std::span<const Predecessor> predecessors)
     : steps_(std::move(steps)) {
@@ -119,13 +126,8 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
     Layer& l = layers_.emplace_back();
     l.node = i;
     for (const S::WorldLayer* e : *n.world()) {
-      const S::TimeAnchor& at = *e->laid_out_at();  // checked at validation, as its index is
-      std::int64_t moment = 0;
-      if (at.kind() == S::TimeAnchorKind::Cue)
-        moment = FrameGrid(pkg.frame_rate()->num(), pkg.frame_rate()->den()).nearest_frame(comp.cues()->Get(at.index())->time());
-      else if (at.kind() != S::TimeAnchorKind::SceneStart && at.index() < solved.size())
-        moment = at.kind() == S::TimeAnchorKind::IntervalStart ? solved[at.index()].start() : solved[at.index()].end();
-      l.entries.push_back({moment, e->as_seen(), e->plane() != S::LayerPlane::Upright});
+      l.entries.push_back({moment_of(*e->laid_out_at(), pkg, solved),  // checked at validation, as its index is
+                           e->as_seen(), e->plane() != S::LayerPlane::Upright});
     }
     std::int32_t base = 0;
     if (const auto* props = n.properties())

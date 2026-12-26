@@ -459,6 +459,7 @@ class Preparer {
   bool pictures_seen();
   void groups();
   void lamp_reach();
+  bool marks(const S::ScenePackage& pkg);
   void rows();
   void layers(const S::ScenePackage& pkg);
   void shared_curves();
@@ -756,6 +757,7 @@ bool Preparer::run() {
   }
   groups();
   lamp_reach();
+  if (!marks(pkg)) return false;
   if (e_.defer_missing_bakes)  // a Morph without its bake is deferred as a Spring is (EvaluatorOptions)
     for (std::uint32_t i = 0; i < count; ++i)
       if (e_.nodes[i].morph && !e_.nodes[i].morph_prep.data) e_.unbaked.push_back({.node = i, .morph = true});
@@ -880,7 +882,7 @@ bool Preparer::run() {
     // uses (the first) and the lights.
     for (std::uint32_t i = 0; i < count; ++i) {
       const NodePrep& p = e_.nodes[i];
-      if (p.kind == S::NodeKind::Surface || p.kind == S::NodeKind::Density || p.card == std::int32_t(i) || p.draws_2d()) e_.snapshot_nodes.push_back(i);
+      if (p.kind == S::NodeKind::Surface || p.kind == S::NodeKind::SurfaceMark || p.kind == S::NodeKind::Density || p.card == std::int32_t(i) || p.draws_2d()) e_.snapshot_nodes.push_back(i);
       p.each_paint([&](const NodePrep::PaintPrep& use) {
         e_.snapshot_nodes.push_back(use.node);
         e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use.stops.begin(), use.stops.end());
@@ -922,6 +924,75 @@ bool Preparer::run() {
   timed_curves();
   // In the step stage no sample is written yet that a layout may follow: the baked package's evaluator makes the check.
   return !e_.unbaked.empty() || e_.step_stage || e_.check_layouts(d_);
+}
+
+/// What lies painted on which surface (package.fbs SurfaceMark), once every node and track is there.
+bool Preparer::marks(const S::ScenePackage& pkg) {
+  using P = S::PropertyId;
+  const auto& nodes = *comp_->nodes();
+  const std::uint32_t count = std::uint32_t(e_.nodes.size());
+  bool ok = true;
+  const auto refuse = [&](std::uint32_t i, const std::string& what) {
+    add(ir::code("NOT_DRAWN_YET"), node_name(i) + what, std::int32_t(i));
+    ok = false;
+  };
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const S::SurfaceMark* m = nodes.Get(i)->kind_as_SurfaceMark();
+    if (!m) continue;
+    const S::Thrown& from = *m->source_as_Thrown();  // checked at validation
+    Impl::Mark mark;
+    mark.node = i;
+    const auto* sv = pkg.baked() ? pkg.baked()->solved() : nullptr;
+    if (m->laid_at()) mark.laid_at = moment_of(*m->laid_at(), pkg, sv && sv->size() ? std::span<const S::SolvedInterval>(sv->Get(0), sv->size()) : std::span<const S::SolvedInterval>{});
+    mark.sticks = m->sticks(), mark.sheer = m->sheer(), mark.multiplies = nodes.Get(i)->blend() == S::BlendMode::Multiply, mark.sides = m->sides();
+    if (from.size()) mark.size = {from.size()->x(), from.size()->y()};
+    mark.near = from.near(), mark.far = from.far(), mark.full = from.full(), mark.none = from.none(), mark.soft = m->soft();
+    const NodePrep& p = e_.nodes[i];
+    for (std::size_t k = 0; k < mark.kStates.size(); ++k) {
+      const std::size_t id = std::size_t(mark.kStates[k]);
+      mark.states[k] = p.base.states(id) || p.track[id] >= 0;
+    }
+    mark.states[0] = mark.states[0] || !p.maps.empty();
+    // Those of `only`, or all, but for those of `but`, each with what is below it. Parents precede their children.
+    const S::Things* on = m->on();
+    std::vector<char> in(count, !on || !on->only());
+    for (std::uint32_t j = 0; on && j < count; ++j) {
+      const std::int32_t up = e_.nodes[j].parent;
+      if (up >= 0) in[j] = in[std::size_t(up)];
+      if (on->only() && std::ranges::find(*on->only(), j) != on->only()->end()) in[j] = 1;
+      if (on->but() && std::ranges::find(*on->but(), j) != on->but()->end()) in[j] = 0;
+    }
+    bool any = false;
+    for (std::uint32_t j = 0; j < count; ++j) {
+      NodePrep& s = e_.nodes[j];
+      if (!in[j] || s.kind != S::NodeKind::Surface) continue;
+      if (p.copied >= 0 && (s.copied != p.copied || s.child != p.child)) {
+        if (on && on->only()) refuse(i, " lies below what is copied, and is to lie on " + node_name(j) + ", which is not part of the same copy: marks by the rows of a table are not drawn yet");
+        continue;
+      }
+      if (mark.sticks && (s.skin || s.bend || (s.shape && s.shape->blocks.size() > 1) || (s.surface && s.surface_varies)))
+        refuse(i, " sticks to " + node_name(j) + ", whose shape changes, and what sticks to such a thing is not drawn yet; sticks=False lays it where the thing passes");
+      if (mark.sticks && s.copied >= 0 && p.copied < 0) {  // which row it lies on is told by the place alone, so none may go another way than the rest
+        const NodePrep::CopiesPrep& rows = *e_.nodes[std::size_t(s.copied)].copies;
+        bool moves = timed(rows.outputs) || reads(rows.outputs) || !rows.tables.empty();
+        for (std::int32_t k = std::int32_t(j); k != s.copied; k = e_.nodes[std::size_t(k)].parent)
+          for (const P id : kTransformProps) moves = moves || e_.nodes[std::size_t(k)].track[std::size_t(id)] >= 0 || e_.nodes[std::size_t(k)].base[std::size_t(id)].program;
+        if (moves) refuse(i, " sticks to the copies of " + node_name(j) + ", which go their own ways or change, and what sticks to such copies is not drawn yet; put it below what is copied, or let it slide with sticks=False");
+      }
+      any = true;
+      s.marks.push_back(std::uint32_t(e_.marks.size()));
+      if ((mark.states[4] || mark.states[5]) && s.domain != S::RadiometricDomain::DisplayReferred) {
+        if (s.shader >= 0) refuse(i, " has a coat and lies on " + node_name(j) + ", whose material a shader gives, and a coat on such a surface is not drawn yet");
+        s.overlaid = e_.overlaid = true;
+      }
+    }
+    if (e_.rows && p.copied >= 0)
+      for (const P id : {P::BaseColor, P::Metalness, P::Roughness, P::Emission, P::Opacity, P::Coat, P::CoatRoughness})
+        if (e_.rows->own(i, id) != kNone) refuse(i, " takes its " + std::string(property_info(id)->name) + " from the row it is copied for, which is not drawn yet");
+    if (!any && on && on->only()) refuse(i, " lies on nothing that is a surface, and only surfaces take a mark yet");
+    e_.marks.push_back(mark);
+  }
+  return ok;
 }
 
 /// What each lamp lights and what stands in its way, by node (LampReach). Parents precede their children.
@@ -1229,6 +1300,7 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::SampledField:
     case S::NodeKind::FrameFinish:
     case S::NodeKind::Footage:
+    case S::NodeKind::SurfaceMark:  // marks() has what it says, once every node is there
       return true;
     case S::NodeKind::Rig:
       return rig(i);
@@ -1341,7 +1413,8 @@ bool Preparer::paints(std::uint32_t i) {
     std::sort(p.shader_values.begin(), p.shader_values.end());
     p.shader_values.erase(std::unique(p.shader_values.begin(), p.shader_values.end()), p.shader_values.end());
   }
-  if (!path && !(surface && surface->maps())) return true;
+  const auto* maps = maps_of(*comp_->nodes()->Get(i));
+  if (!path && !maps) return true;
   bool ok = true;
   const auto grained = [&](const S::PaintUse* use, EvaluatedPaint::Grain& to) {
     if (!use) return true;
@@ -1511,9 +1584,9 @@ bool Preparer::paints(std::uint32_t i) {
     return out;
   };
   NodePrep& p = e_.nodes[i];
-  if (surface) {
-    p.cut = float(surface->cut());
-    for (const S::SurfaceMap* m : *surface->maps())
+  if (maps) {
+    p.cut = surface ? float(surface->cut()) : 0;
+    for (const S::SurfaceMap* m : *maps)
       if (auto paint = of(m->paint())) p.maps.push_back({m->kind(), std::move(paint), m->uv_set(), m->alpha(), float(m->strength())});
     return ok;
   }
@@ -1795,6 +1868,7 @@ bool Preparer::geometry(std::uint32_t i) {
       const S::Surface& s = *n.kind_as_Surface();
       p.double_sided = s.double_sided();
       p.closed = s.closed() && !p.double_sided;
+      p.sheet = !s.closed() && !s.body() && s.body_with() == kNone;
       if (const auto* box = s.closed_box(); box && box->size()) {
         if (!s.closed() || box->size() != 6) return invalid(name + ": closed_box is six numbers, of a closed surface", std::int32_t(i));
         for (std::uint32_t k = 0; k < 3; ++k) {

@@ -4,6 +4,7 @@
 #pragma once
 #include "../view3d/cutter.slang"
 #include "../view3d/surface_image.slang"
+#include "../view3d/mark_cover.slang"
 
 // In whole numbers, whose sum is the same in any order: half the light; and all of it, which blocks as a wall does.
 static const uint kTakes = 1u << 20, kTakesAll = 1u << 30;
@@ -25,27 +26,56 @@ struct RayImage {
 struct RayCuts {  // view3d/abi.h's
     uint count, shape[4];
     uint next;  // what is left of the surface takes this: a word without cutters
-    uint pad[2];
+    uint marks;  // what is painted onto it, as many RayMarks from `first` bytes behind this on
+    uint first;
     CutterPlace places[4];
 };
+struct RayMark {  // view3d/abi.h's: of a mark whose paint stops light
+    CutterPlace to;
+    MarkShape shape;
+    SurfaceImage image;
+    uint* mesh;      // six words a vertex, a place and a normal; 0 where a ray can't tell the normal: then it counts whichever way it leans
+    uint indices;    // and to the indices, in words
+    uint bits;       // kRayMark...
+    float opacity;
+    uint pad[3];
+};
+static const uint kRayMarkPictured = 1u, kRayMarkSheet = 2u, kRayMarkFromScene = 4u;
+// How much of a place paint leaves free.
+float bareAt(RayMark* marks, uint count, uint triangle, float2 corner, float3 at, float3x4 placed, float wide) {
+    float bare = 1.0;
+    for (uint k = 0u; k < count; ++k) {
+        const RayMark m = marks[k];
+        const bool scene = (m.bits & kRayMarkFromScene) != 0u;
+        const float3 q = m.to.into(scene ? mul(placed, float4(at, 1.0)) : at);
+        // How far `wide` metres of the scene reach in the mark, along each of its axes.
+        float larger = 1.0;
+        if (!scene) larger = pow(max(abs(dot(placed[0].xyz, cross(placed[1].xyz, placed[2].xyz))), 1e-30), 1.0 / 3.0);
+        const float3 reach = (wide / larger) * float3(length(m.to.rows[0].xyz), length(m.to.rows[1].xyz), length(m.to.rows[2].xyz));
+        const float3 x = float3(reach.x, 0.0, 0.0), y = float3(0.0, reach.y, 0.0);
+        float share = markWithin(m.shape, q, x, y) * m.opacity;
+        if (share > 0.0 && uint64_t(m.mesh) != 0u) {
+            uint* corners = m.mesh + m.indices + 3u * triangle;
+            const float3 w = float3(1.0 - corner.x - corner.y, corner);
+            float3 n = 0.0;
+            [ForceUnroll] for (uint c = 0u; c < 3u; ++c) {
+                float* v = (float*)(m.mesh + 6u * corners[c]);
+                n += w[c] * float3(v[3], v[4], v[5]);
+            }
+            const float leans = markLeans(m.to, n);
+            share *= markFacing(m.shape, (m.bits & kRayMarkSheet) != 0u ? abs(leans) : leans);
+        }
+        if (share > 0.0 && (m.bits & kRayMarkPictured) != 0u) share *= markPicture(m.image, m.shape, q, x, y).a;
+        bare *= 1.0 - share;
+    }
+    return bare;
+}
 
 // A draw's word: with the upper bit, where its images are, in sixteens of a byte from `base`; with the one below it too, its
 // cutters; else what it takes.
 bool imaged(uint word) { return (word >> 31) != 0u; }
-// `corner`: how much the triangle's second and third corner count at the place, and `at`: where that is in the mesh;
-// `placed`: from the mesh to the scene.
-// `wide`: how far the rays that share an answer are apart there. As far as it is less than a texel each asks the image
-// itself; past that, what the image says of its smaller copies, or a mesh of leaves far off would be noise.
-uint takenAt(uint64_t base, uint word, uint triangle, float2 corner, float3 at, float3x4 placed, float wide) {
-    if ((word >> 30) == 3u) {
-        RayCuts* cuts = (RayCuts*)(base + 16u * uint64_t(word & 0x3fffffffu));
-        for (uint c = 0u; c < cuts->count; ++c) {
-            const CutterPlace p = cuts->places[c];
-            if (inCutter(cuts->shape[c], p.into(at), p.least(abs(at)))) return 0u;
-        }
-        word = cuts->next;
-        if (!imaged(word)) return word;
-    }
+// By the images whose word it is.
+uint takenByImages(uint64_t base, uint word, uint triangle, float2 corner, float3 at, float3x4 placed, float wide) {
     float share = 1.0;
     for (RayImage* h = (RayImage*)(base + 16u * uint64_t(word & 0x3fffffffu));; ++h) {
         const SurfaceImage m = h->image;
@@ -85,4 +115,26 @@ uint takenAt(uint64_t base, uint word, uint triangle, float2 corner, float3 at, 
         if (h->more == 0u) break;
     }
     return share > 0.998 ? kTakesAll : uint(-log2(1.0 - max(share, 0.0)) * float(kTakes) + 0.5);
+}
+// `corner`: how much the triangle's second and third corner count at the place, and `at`: where that is in the mesh;
+// `placed`: from the mesh to the scene.
+// `wide`: how far the rays that share an answer are apart there. As far as it is less than a texel each asks the image
+// itself; past that, what the image says of its smaller copies, or a mesh of leaves far off would be noise.
+uint takenAt(uint64_t base, uint word, uint triangle, float2 corner, float3 at, float3x4 placed, float wide) {
+    if ((word >> 30) == 3u) {
+        RayCuts* cuts = (RayCuts*)(base + 16u * uint64_t(word & 0x3fffffffu));
+        for (uint c = 0u; c < cuts->count; ++c) {
+            const CutterPlace p = cuts->places[c];
+            if (inCutter(cuts->shape[c], p.into(at), p.least(abs(at)))) return 0u;
+        }
+        word = cuts->next;
+        if (cuts->marks != 0u) {  // painted, it stops what the paint does and of the rest what it stops itself
+            const float bare = bareAt((RayMark*)((uint64_t)cuts + cuts->first), cuts->marks, triangle, corner, at, placed, wide);
+            const uint own = imaged(word) ? takenByImages(base, word, triangle, corner, at, placed, wide) : word;
+            if (bare < 0.002) return kTakesAll;
+            return min(own + uint(-log2(bare) * float(kTakes) + 0.5), kTakesAll);
+        }
+        if (!imaged(word)) return word;
+    }
+    return takenByImages(base, word, triangle, corner, at, placed, wide);
 }

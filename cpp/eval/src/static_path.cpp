@@ -274,10 +274,11 @@ bool read_at_opening(std::span<const NodePrep> nodes, const EvalStep& step) {
   const NodePrep& p = nodes[step.node];
   const bool property = step.kind == Kind::Property;
   if (is_shader(p.kind) || p.kind == S::NodeKind::FrameFinish || p.kind == S::NodeKind::Footage) return property;
-  if (p.kind == S::NodeKind::Surface &&
+  if ((p.kind == S::NodeKind::Surface || p.kind == S::NodeKind::SurfaceMark) &&
       (step.kind == Kind::Paint || step.kind == Kind::Gradient ||
        (property && (step.property == P::BaseColor || step.property == P::Emission || step.property == P::Metalness ||
-                     step.property == P::Roughness || step.property == P::ColorByShare || step.property == P::CutColor))))
+                     step.property == P::Roughness || step.property == P::ColorByShare || step.property == P::CutColor || step.property == P::Coat ||
+                     step.property == P::CoatRoughness || step.property == P::ZIndex))))
     return true;
   if (p.kind == S::NodeKind::Density && (step.kind == Kind::Paint || step.kind == Kind::Gradient || (property && (step.property == P::LightColor || step.property == P::Strength || step.property == P::Age)) || step.kind == Kind::Geometry)) return true;
   if (p.copies && p.copies->looks) return step.kind == Kind::Geometry;  // what its rows make of the surfaces below it

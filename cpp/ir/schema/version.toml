@@ -96,5 +96,6 @@
 #     (CameraStep.shift, aperture, focus).
 # 77: clouds: DensityKind.Cloud, CloudOf (balls of mist by the rows of a Table), Density.detail, low and high of one, and Age.
 # 78 (the number is given at the merge): a surface whose points go on from where its source puts them: Surface.bend.
-version = 78
+# 79 (the number is given at the merge): what is painted onto surfaces: SurfaceMark, MarkLay, MarkSides, MarkSource (Thrown, Along, Everywhere).
+version = 79
 fingerprint = "5e94793d64dceedbb97c05968127625f88fe39b25747295f6db2d0bb8d04b960"

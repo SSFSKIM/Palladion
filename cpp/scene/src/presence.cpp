@@ -132,7 +132,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
   const auto unknown = [&] {
     if (parts)
       for (Parts3::Part& p : parts->parts)
-        for (std::uint32_t x = p.begin; x < p.end; ++x) p.always |= node_varies(parts->nodes[x]) || (e_.nodes[parts->nodes[x]].copied >= 0 && node_varies(std::uint32_t(e_.nodes[parts->nodes[x]].copied)));
+        for (std::uint32_t x = p.begin; x < p.end; ++x) p.always |= std::ranges::any_of(e_.nodes[parts->nodes[x]].marks, [&](std::uint32_t m) { return node_varies(e_.marks[m].node); }) || node_varies(parts->nodes[x]) || (e_.nodes[parts->nodes[x]].copied >= 0 && node_varies(std::uint32_t(e_.nodes[parts->nodes[x]].copied)));
   };
   auto off = [&](std::string why) {
     presence_off_ = std::move(why);
@@ -696,6 +696,17 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
         if (const std::int32_t over = e_.nodes[parts->nodes[k]].copied; over >= 0)
           if (const std::int32_t s = geometry_step[std::size_t(over)]; s >= 0 && slot_of[std::size_t(s)] >= 0)
             start.emplace_back(std::uint32_t(x), std::uint32_t(slot_of[std::size_t(s)]));
+    if (!e_.marks.empty()) {  // and what lies painted on it
+      std::vector<std::vector<std::uint32_t>> items_of(e_.marks.size());
+      std::map<std::uint32_t, std::size_t> mark_at;
+      for (std::size_t m = 0; m < e_.marks.size(); ++m) mark_at.emplace(e_.marks[m].node, m);
+      for (std::uint32_t j = 0; j < slots; ++j)
+        if (const auto at = mark_at.find(e_.order[ever_[j]].node); at != mark_at.end()) items_of[at->second].push_back(opacity_of[j] >= 0 ? std::uint32_t(opacity_of[j]) : j);
+      for (std::size_t x = 0; x < parts->parts.size(); ++x)
+        for (std::uint32_t k = parts->parts[x].begin; k < parts->parts[x].end; ++k)
+          for (const std::uint32_t m : e_.nodes[parts->nodes[k]].marks)
+            for (const std::uint32_t item : items_of[m]) start.emplace_back(std::uint32_t(x), item);
+    }
     std::sort(start.begin(), start.end());
     // Following is seldom more than a few items an object. Past these, a table shared by all has its readers walk it whole.
     std::size_t visits = 64 * std::size_t(items) + (std::size_t(1) << 20);

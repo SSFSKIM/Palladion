@@ -161,8 +161,8 @@ PER_PIXEL Look lookAt(VSOut i) {
 PER_PIXEL bool culled(uint faces, bool front) { return (faces & (front ? 1u : 2u)) != 0u; }
 // What the images on the draw make of its look and of the normal at a fragment.
 PER_PIXEL void wearAt(inout Look d, inout VSOut i) {
-    if (!hasImages(d.meta.x)) return;
     const Chunk chunk = chunkAt(i.triangle);
+    if (!hasImages(chunk.looks)) return;
     const Placed place = placeOf(gScene.runs, chunk.places, chunk.place, gScene.step);
     uint own;
     const Corners t = cornersIn(i.triangle, chunk, place, own);
@@ -188,6 +188,8 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     geom = replace(geom, "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
     worn = ("    d.base.rgb = surfaceColour(d, i.value);\n", "    d.base.rgb = surfaceColour(d, i.value);\n    wearAt(d, i);\n")
     geom = replace(geom, *worn)
+    geom = replace(geom, "return float4(d.base.rgb * alpha, alpha);", "return float4(underShade(d.base.rgb) * alpha, alpha);")
+    geom = replace(geom, "sceneRadiance<NL>(d, i.world, i.nrm, front) * alpha", "underShade(sceneRadiance<NL>(d, i.world, i.nrm, front)) * alpha")
     # A view of engine.lit3d lights what is transparent as it lights the rest.
     emit("tier1_geometry", replace(geom, "// A surface's own colour at a point:", '''#ifdef VIEW_LIT_THROUGH
 #include "lit_through.slang"
@@ -202,7 +204,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("edge_types", "edges", "edges_plane", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "around_light", "arriving", "lit_through", "whole_lamps", "corners", "corner_values", "triangles", "images", "cutter", "found_point", "found_points", "find_materials", "mirror", "traced", "traced_show", "painted_points", "painted_asks", "through_surface"):
+    for name in ("edge_types", "edges", "edges_plane", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "around_light", "arriving", "lit_through", "whole_lamps", "corners", "corner_values", "triangles", "images", "marks", "mark_cover", "cutter", "found_point", "found_points", "find_materials", "mirror", "traced", "traced_show", "painted_points", "painted_asks", "through_surface"):
         emit(name, (here / f"{name}.slang").read_text())
     emit("find_painted", "#define VIEW_PAINTED\n" + (here / "find_materials.slang").read_text())
     emit("find_through", "#define VIEW_PAINTED\n#define VIEW_THROUGH\n" + (here / "find_materials.slang").read_text())
@@ -214,6 +216,8 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("through", (here / "through.slang").read_text())
     opaque = replace(read("opaque"), "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
     opaque = replace(opaque, *worn)
+    opaque = replace(opaque, "roundHalf3(d.base.rgb)", "roundHalf3(underShade(d.base.rgb))")
+    opaque = replace(opaque, "roundHalf3(sceneRadiance<NL>(d, i.world, i.nrm, front))", "roundHalf3(underShade(sceneRadiance<NL>(d, i.world, i.nrm, front)))")
     opaque += """
 struct CutOut {
     float4 color : SV_Target0;

@@ -565,6 +565,27 @@ struct Copied {
 /// A Tier-1 draw (Tier1Draw): a mesh by its hash, a kernel surface, or a mesh whose points are data over time.
 struct ShaderCall;
 
+/// What lies painted on surfaces (package.fbs SurfaceMark), as it looks at a frame, its values as they are stated.
+struct Mark {
+  std::array<float, 3> color{}, emission{};
+  float opacity = 1, metalness = 0, roughness = .5F, coat = 0, coat_roughness = 0;
+  bool colors = true, metals = true, roughens = true, glows = true, coats = true;  // which of them it changes: all, but of a sheer one what it states
+  bool sheer = false, multiplies = false;
+  bool shades = false;  // it multiplies the light that leaves the surface
+  schema::MarkSides sides = schema::MarkSides::Front;
+  std::array<float, 2> size{};       // 0: no edge
+  float near = 0, far = 0, soft = 0;  // near and far may be infinite
+  float full = 0, none = 0;          // cosines
+  std::optional<SurfaceMap> image;   // of kind Color, over (0, 0) to (1, 1) of its size
+};
+/// One that lies on a draw. `into`: at each shutter step, or at all of them, from the draw's own space to the mark's, or where it is
+/// `from_scene`, as of one that lies on what is copied and not in it, from the scene's.
+struct DrawMark {
+  std::shared_ptr<const Mark> mark;
+  std::vector<CutterPlace> into;
+  bool from_scene = false;
+};
+
 struct Draw3 {
   enum class Kind : std::uint8_t { Mesh = 0, Kernel = 1, Shape = 2 };
   Kind kind = Kind::Mesh;
@@ -598,6 +619,11 @@ struct Draw3 {
   std::uint32_t joint = 0;
   std::optional<Vec3> cut_color;
   std::vector<CutterPlace> exact{};  // `model` as Cutter::exact is; of a draw that is cut alone
+  /// What lies painted on it, the lowest first; no FrameSnapshot holds any. `sheet`: it bounds no body and isn't closed, so its two
+  /// sides are told apart. `shared_fade`: of `glass` that has some, how much of its opacity fades what lies on it too.
+  std::vector<DrawMark> marks;
+  bool sheet = false;
+  float shared_fade = 1;
   /// Of a cut face that wears its body's `shader`, which it does unless `cut_color` states a colour that the shader's code
   /// doesn't look at: the body's draw in the scene, in whose own space the shader is told its places. No FrameSnapshot holds one.
   std::optional<std::uint32_t> inside_of;
@@ -649,7 +675,7 @@ struct Run3 {
   bool formula = false;      // is a kernel surface,
   bool sampled = false;      // is a Shape,
   bool coloured = false;     // has a colour by value,
-  bool images = false;       // or images on it, lines, or a colour by numbers or colours of its own,
+  bool images = false;       // or images on it, something painted onto it, lines, or a colour by numbers or colours of its own,
   bool layers = false;       // a layer over it, or a gloss drawn out (SurfaceLayers),
   bool cut = false;          // or names a cutter,
   bool shaded = false;       // or a shader's material
