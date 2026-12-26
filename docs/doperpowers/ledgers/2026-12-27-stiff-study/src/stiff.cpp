@@ -40,7 +40,7 @@ V back(const M& m, V v) { return m.r[0] * v.x + m.r[1] * v.y + m.r[2] * v.z; }
 // ---- Shapes ------------------------------------------------------------------------------------------------------------
 struct Mesh { vector<V> p; vector<array<int, 3>> f; };
 struct Shape {
-  Mesh mesh;
+  Mesh mesh; int kind = 3; V size;     // 0 a ball, 1 a can, 2 a box, as the engine has them
   function<F(V)> exact;         // the distance to its skin
   V lo, hi;                     // of its skin
   F r = .001f, part = 1, reach = 0;       // its balls' radius; how far its skin is from its middle
@@ -140,7 +140,7 @@ Shape box(V h, F r, F space, int cells) {
   for (int i = 0; i < 8; i++) s.mesh.p.push_back({i & 1 ? h.x : -h.x, i & 2 ? h.y : -h.y, i & 4 ? h.z : -h.z});
   s.mesh.f = {{0, 2, 1}, {1, 2, 3}, {4, 5, 6}, {5, 7, 6}, {0, 1, 4}, {1, 5, 4}, {2, 6, 3}, {3, 6, 7}, {0, 4, 2}, {2, 4, 6}, {1, 3, 5}, {3, 7, 5}};
   s.exact = [h](V p) { V d{fabs(p.x) - h.x, fabs(p.y) - h.y, fabs(p.z) - h.z}; V o{max(d.x, F(0)), max(d.y, F(0)), max(d.z, F(0))}; return len(o) + min(max({d.x, d.y, d.z}), F(0)); };
-  finish(s, space, cells); return s;
+  finish(s, space, cells); s.kind = 2, s.size = h; return s;
 }
 /// A closed line in (r, z) turned round z, counterclockwise; a line that begins and ends at r = 0 is closed by the axis.
 Shape turned(vector<array<F, 2>> line, F r, F space, int cells, int sides) {
@@ -161,9 +161,9 @@ Shape ball(F R, F r, F space, int cells) {
   vector<array<F, 2>> l; const int n = 24; for (int k = 0; k <= n; k++) { F a = -F(M_PI) / 2 + F(M_PI) * k / n; l.push_back({k == 0 || k == n ? 0 : R * cos(a), R * sin(a)}); }
   Shape s = turned(l, r, space, 0, 48); s.exact = [R](V p) { return len(p) - R; };
   // one ball of its own size does for all others
-  s.points = {V{}}; s.rods.clear(); s.r = R; s.part = 1; (void)cells; return s;
+  s.points = {V{}}; s.rods.clear(); s.r = R; s.part = 1; s.kind = 0, s.size = {R, 0, 0}; (void)cells; return s;
 }
-Shape disc(F R, F h, F r, F space, int cells, int sides = 48) { return turned({{0, -h}, {R, -h}, {R, h}, {0, h}}, r, space, cells, sides); }
+Shape disc(F R, F h, F r, F space, int cells, int sides = 48) { Shape s = turned({{0, -h}, {R, -h}, {R, h}, {0, h}}, r, space, cells, sides); s.kind = 1, s.size = {R, h, 0}; return s; }
 Shape ring(F R, F in, F h, F r, F space, int cells) { return turned({{in, -h}, {R, -h}, {R, h}, {in, h}}, r, space, cells, 40); }
 
 // ---- What there is -----------------------------------------------------------------------------------------------------
@@ -347,9 +347,16 @@ int main(int c, char** v) {
   if (o.count("norods")) for (auto& x : w.shapes) x.rods.clear();
   l.W = num("w", l.W), l.H = l.W * 9 / 16; const int fps = num("fps", 30), subs = lround(1 / (w.T * fps)); const string dir = o.count("out") ? o["out"] : "";
   size_t pts = 0; for (auto& b : w.bodies) pts += w.shapes[b.shape].parts(); printf("%s: %zu bodies, %zu parts, step %.3f ms, %d a frame\n", scene.c_str(), w.bodies.size(), pts, w.dt * 1e3, subs * w.base);
+  if (o.count("dump")) {  // for the engine's own solver (cpp/sim/tools/pld_sim_stiff.cpp)
+    FILE* f = fopen(o["dump"].c_str(), "w"); fprintf(f, "%zu %zu %.9g %.9g %.9g %.9g\n", w.shapes.size(), w.bodies.size(), secs, w.g.x, w.g.y, w.g.z); const bool mesh = num("mesh", 0);
+    for (auto& s : w.shapes) { fprintf(f, "%d %.9g %.9g %.9g %zu %zu\n", mesh && s.kind != 0 ? 3 : s.kind, s.size.x, s.size.y, s.size.z, s.mesh.p.size(), s.mesh.f.size()); for (V p : s.mesh.p) fprintf(f, "%.9g %.9g %.9g\n", p.x, p.y, p.z); for (auto& t : s.mesh.f) fprintf(f, "%d %d %d\n", t[0], t[1], t[2]); }
+    for (auto& b : w.bodies) fprintf(f, "%d %.9g %.9g %.9g %.9g  %.9g %.9g %.9g  %.9g %.9g %.9g %.9g  %.9g %.9g %.9g  %.9g %.9g %.9g  %.9g\n", b.shape, b.m, b.mu, b.e, b.roll, b.x.x, b.x.y, b.x.z, b.q.w, b.q.x, b.q.y, b.q.z, b.v.x, b.v.y, b.v.z, b.w.x, b.w.y, b.w.z, b.there ? 0 : b.from);
+    fclose(f); return 0; }
+  FILE* poses = o.count("poses") ? fopen(o["poses"].c_str(), "rb") : nullptr;
   auto t0 = chrono::steady_clock::now(); vector<V> was; vector<V> first; for (auto& b : w.bodies) first.push_back(b.x);
   for (int f = 0; f <= secs * fps; f++) {
-    if (f) for (int s = 0; s < subs; s++) w.go();
+    if (poses) { vector<float> n(13 * w.bodies.size()); if (fread(n.data(), 4, n.size(), poses) != n.size()) break; for (size_t i = 0; i < w.bodies.size(); i++) { Body& b = w.bodies[i]; const float* p = &n[13 * i]; b.x = {p[0], p[1], p[2]}, b.q = norm({p[6], p[3], p[4], p[5]}), b.v = {p[7], p[8], p[9]}, b.w = {p[10], p[11], p[12]}, b.R = mat(b.q); if (!b.there && float(f) / fps >= b.from) b.there = true; } }
+    else if (f) for (int s = 0; s < subs; s++) w.go();
     if (!dir.empty()) { char n[64]; snprintf(n, 64, "/f%04d.ppm", f); draw(w, l, dir + n); }
     if (f % max(1, int(fps * num("say", .5))) == 0) { double e = 0; F fast = 0, moved = 0, mx = 0; int up = 0;
       for (size_t i = 0; i < w.bodies.size(); i++) { auto& b = w.bodies[i]; if (!b.im || !b.there) continue; V L = back(b.R, b.w); e += .5 * b.m * dot(b.v, b.v) + .5 * (b.i.x * L.x * L.x + b.i.y * L.y * L.y + b.i.z * L.z * L.z) - b.m * dot(w.g, b.x); fast = max(fast, len(b.v) + len(b.w) * w.shapes[b.shape].reach); if (was.size()) mx = max(mx, len(b.x - was[i])); moved = max(moved, len(b.x - first[i])); up++; }

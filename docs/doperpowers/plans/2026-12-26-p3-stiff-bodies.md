@@ -82,9 +82,15 @@ A first form: `P.Loose(things, of="wood")` around solids, meshes and groups that
 
 Speed on an L4 beside other jobs: twenty blocks and a ball, 4 s of film in 2.5 s; 313 bricks and a ball, 3 s of film in 3.7 s.
 
-## The schema and the job, as planned
+## The schema, the job and the words as built (2026-12-27)
 
-- `StiffSolver { things:[StiffThing] }` in `BakeSolver`; `StiffThing { looks:[uint]` the Surfaces it is made of, `like:uint` or an earlier thing whose shape it has, `lead:uint` a node that isn't drawn and has the thing's own transform tracks: where it is until it is let go, `loose:long` the flicks from which it is, `mass, density, friction, bounce, roll, speed, spin }`.
-- `Bake.space` is the Loose group, whose children the things are, so that a thing's Translation and Rotation are its row's in that space. What stays (`touches=`) comes as `BakeBody`, posed by the scene.
-- What the run gives is a Table with the Sampled columns place (Place, 3), turn (Turn, x y z w, 4), speed and spin (Numbers, the rates of the two). The solver's sample is one block of thirteen numbers a row; the job cuts the samples that there are into `ColumnData` of 64 moments each, as a table is loaded in pieces.
-- A thing's shape in its own space: the scene's meshes under it at the first moment, by the inverse of its own pose there, its scale kept; welded, as `body_of` does it for cloth. Kinds that are told by numbers (Ball, Can, Box) where the Surface is one.
+- `StiffSolver`, `StiffThing` (`of`, `within`, `to`, `rows`, `lead`, `goes`, `masses`, `middle`, `size`, `starts`, the stuff's numbers), `BakeBody.friction` and `.bounce` in `package.fbs`. What a run gives is one Table with the Sampled columns place, turn, speed and spin; the build cuts the samples that there are into pieces of 64 moments, and writes where the things begin where there are none yet.
+- **A node's value may be a row's of a table** (`cpp/eval`: `ValueSource.rows`, `RowTables::evaluate`): any property, of a column that the table holds itself, along the scene's time. A formula's column and a table with a `sample_time` are refused still.
+- **A thing keeps its node.** As the wire is written (`core/bakes.py`, `_let_loose`), its translation, turn and angle, with their clips, go to a node beside it that draws nothing, its *lead*, and its own are "the lead's while its pin holds it, else the row's". So everything that a script did by hand stays a hand's, and what reads the thing (`.live`, the camera, a cable) reads where it is.
+- The row's place is that of the thing's middle where its origin is far from it: between two samples a place goes on a curve, and one far beside a turning thing would wobble.
+- Held: `BakePin` with rows. A step is led if the pin holds just before its end. Let go as fast as it was led; `goes` says another speed (`StiffLed::How::Thrown`). What isn't on yet, or is off again, isn't there (`Away`). What is moved by hand while it is loose is refused with the time.
+- Balls, cans and boxes are told by their points, so that they touch as what they are.
+- `BAKE_OVERLAP`, a warning, names pairs that begin in each other and how deep.
+- Words (`three_d/loose.py`): `P.Loose(*things, touches=, held=, together=, kind=, mass=, bounce=, friction=, velocity=, spin=)`, `.release(*things)`. Made after a play, things are loose from that line on. A group is its members, each loose by itself, however deep; `together=` names groups that hold together as one.
+
+*Not done yet, each refused by name:* loose `P.Copies` (the schema has `starts` and `size` for it), `.hold()` after a release, things that touch figures or cloths, things in a space that moves, `together=` after a play. *Not done and not said:* a wind doesn't move them; a copy of a loose thing isn't loose.
