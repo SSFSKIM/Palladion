@@ -171,9 +171,10 @@ scene.play(
                   1.5: {R_: {"at": (AX, NEAR), "round": rope}, L_: {"at": (AX, FURTHER), "round": rope}, "chest": 9 * D, "head": 12 * D, "hips": {"shift": (-.22, .0)}},
                   (1.75, 3.1): {R_: {"at": (AX - .12, -.85)}, L_: {"at": (AX - .12, -.17)}, "chest": 8 * D, "head": 8 * D, "hips": {"shift": (-.2, -.26)}},
                   3.9: {"head": 13 * D, "chest": 4 * D}}, within=.75, arc=0),
+    P.Act(smith, {1.4: {"breath": {"deep": .8}}, 3.75: {"breath": "sigh"}}), P.Act(boy, {3.3: {"breath": {"gasp": .7}}}),
     P.Act(has, {1.5: 1}, within=0), blinks(boy, "eye", 1.2, 3.0), blinks(smith, "eyes", 1.0, 3.6),
     P.Succession(P.Wait(.3), frame.animate(run_time=3, rate_func=P.smooth).set(width=13.3).move_to((-.4, .05, 0))))
-scene.wait(.6)
+scene.wait(.2)
 
 if __name__ == "__main__":
     P.run(scene)

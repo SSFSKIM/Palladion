@@ -70,6 +70,9 @@ class _Number:
     def _elsewhere(self, start: Pose, poses) -> None:
         return None
 
+    def _spelled(self, moments: list) -> list:
+        return moments
+
     def _ways_through(self, keys, start, **how) -> dict:
         return act(keys, start, **how)
 
@@ -436,7 +439,7 @@ def _said(rig, poses, fps: float) -> list[_Said]:
             rig._mine(p)
             out.append(_Said(t + float(gone / fps) if gone else t, p, begins, float(frames / fps), n))
             gone += frames
-    return out
+    return rig._spelled(out)
 
 
 def _until_the_next(them: list) -> list[tuple]:

@@ -15,7 +15,7 @@ import numpy as np
 
 from palladion import expr as X
 
-from . import gaze
+from . import breath, gaze
 from .places import AT_ONCE, STEP, Round, is_amount, is_place, shared, through
 from .places import told as _place
 from .skeleton import SIDES, Skeleton, _list, _near
@@ -98,6 +98,9 @@ class Controls:
         if gaze.GAZE in says and self.sees:  # it is the face's, and said beside it
             says = {**{n: v for n, v in says.items() if n != gaze.GAZE}, self.sees: {**_told(says.get(self.sees)), gaze.GAZE: says[gaze.GAZE]}}
         for name, v in says.items():
+            if name == breath.BREATH and self._has_breath:
+                out.update(breath.told(v, number))
+                continue
             if name in self.whole:
                 out.update(self._expression(name, v, number, own))
                 continue
@@ -228,17 +231,22 @@ class Controls:
                              (f"one of {_list([*s.carriers, *(c for c, js in s.own.items() if set(js) & set(s.carriers))])}" if s.carriers else "and this figure has none"))
         return on[-1]
 
+    @property
+    def _has_breath(self) -> bool:
+        return bool(self.skeleton.chains) and not any(breath.BREATH in names for names in (self.skeleton.rest, self.skeleton.chains, self.marks, self.whole, self.drawings, self.pairs))
+
     def names(self) -> list[str]:
         """All that a pose may speak of."""
         s = self.skeleton
         looks = [gaze.GAZE] if self.sees else []
+        looks += [breath.BREATH] if self._has_breath else []
         return [n for n in (*s.rest, *s.chains, *self.marks, *self.whole, *looks, *self.pairs, *self.drawings) if n != "root" or len(s.rest) > 1]
 
     def named(self, name: str) -> tuple[str, ...]:
         """The joints and parts a name stands for, any name a pose may say; for one of a whole's numbers its controls."""
         if name in self.whole:
             return (*self.parts[name], *([name] if name in self.numbers else ()))
-        if name in self.marks or name == gaze.GAZE and self.sees:
+        if name in self.marks or name == gaze.GAZE and self.sees or name == breath.BREATH and self._has_breath:
             return (name,)
         if name in self.pairs or name in self.drawings:
             return self.pairs.get(name, (name,))
@@ -333,6 +341,8 @@ class Controls:
 
     def value_at_rest(self, control) -> float:
         name, what = control
+        if name == breath.BREATH and self._has_breath:
+            return breath.REST.get(what, 0.0)
         if is_place(what) or name in (gaze.GAZE, "holds") or what[0] in ("holds", "round", "curl"):
             return 0.0
         if isinstance(what, str):
@@ -548,7 +558,8 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
         # A number of a part has times of its own if they are told, by the control or by its name alone.
         own = c, c[1][1] if isinstance(c[1], tuple) and c[1][0] == "number" else c, c[0]
         longest = next((at_most[n] for n in own if n in at_most), others)
-        behind = 0.0
+        breathes = c[0] == breath.BREATH and of._has_breath
+        longest, behind = breath.TURNS if breathes and longest is None else longest, 0.0
         chain, k = ("", 0) if is_place(c[1]) else late.get(c[0], ("", 0))
         if isinstance(overlap, _Mapping):
             behind = alone[told] if (told := next((n for n in own if n in alone), None)) is not None else k * chains.get(chain, 0.0) + sum(v for j, v in more.items() if late[j][0] == chain and 0 < late[j][1] <= k)
@@ -585,7 +596,7 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
                         still.add(x[-1])
                 if t in (to := jumps.get(c, {})):
                     x.append(x[-1] + AT_ONCE), y.append(to[t])
-        if push and not (is_place(c[1]) and is_amount(c[1])):
+        if push and not breathes and not (is_place(c[1]) and is_amount(c[1])):
             x, y = _pushed(x, y, push * (1.0 if isinstance(c[1], str) and not is_place(c[1]) else .5), still)
         x, y = np.array(x), np.array(y)
         out[c] = Way(x, y, _slopes(x, y), first)

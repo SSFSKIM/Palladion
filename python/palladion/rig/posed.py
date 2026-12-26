@@ -175,6 +175,10 @@ class Posable(Mobject):
         """The pose with all that follows from what it says for controls that it doesn't name."""
         return pose
 
+    def _spelled(self, moments: list) -> list:
+        """An act's poses at their moments with those that follow from one of them, a sigh's (`breath`)."""
+        return moments
+
     # What an act asks of it.
     def _starts(self, poses: Sequence[Pose]) -> Pose:
         """Where it stands at this line, of all that an act of these poses may move."""
