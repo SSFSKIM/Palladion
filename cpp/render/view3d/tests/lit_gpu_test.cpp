@@ -283,7 +283,8 @@ TEST(LitGpu, WithAllLightArrivingItIsTheViewWithoutShadow) {
     ASSERT_EQ(lit.size(), today.size());
     const U across = ask.width + 2 * ask.margin;
     // Seen from its side a pixel spans several of an image's texels, and the least difference in its place tells.
-    const U few = scene.images ? 8 : 0;
+    // And where a surface turns much within a pixel it is the mean of its places there, and the view's own shading has its middle's.
+    const U few = scene.images ? 8 : scene.formula ? 24 : 0;
     U compared = 0, wrong = 0, edges = 0, far = 0;
     double most = 0;
     for (std::size_t i = 0; i < lit.size(); ++i) {
