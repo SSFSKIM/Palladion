@@ -149,9 +149,9 @@ int finish_of_parts(const std::string& from, const std::string& out, int threads
   int height = 0, parts = 0;
   std::size_t effects = 0;
   std::int64_t opens = 0;
-  if (!(in >> word >> parts) || word != "parts" || parts != kParts)
+  if (!(in >> word >> parts) || word != "parts" || parts < 2 || parts > kParts)
     throw std::runtime_error("the parts in " + from + "/unfinished are written " + (in && word == "parts" ? "in form " + std::to_string(parts) : "without a form's number") + " and this finishes form " + std::to_string(kParts) + ": draw them again");
-  if (!(in >> word >> u.width >> word >> height >> word >> u.cells >> word >> u.half_tan >> word >> screen >> word >> bends >> word >> look >> word >> primaries >> word >> effects >> word >> opens >> word >> drawn_from)) throw std::runtime_error("no about.txt of a frame before its finish");
+  if (!(in >> word >> u.width >> word >> height >> word >> u.cells >> word >> u.half_tan >> word >> screen >> word >> bends >> word >> look >> word >> primaries) || (parts > 2 && !(in >> word >> effects >> word >> opens)) || (parts > 3 && !(in >> word >> drawn_from))) throw std::runtime_error("no about.txt of a frame before its finish");
   const scene::Finish finish = scene::read_finish(about.substr(std::size_t(in.tellg())));
   const auto get = [&](const char* name) {
     const std::string path = from + "/unfinished/" + name + ".f32";
@@ -173,6 +173,7 @@ int finish_of_parts(const std::string& from, const std::string& out, int threads
   std::shared_ptr<const eval::OpenedPackage> opened;  // what its effects read lies in it
   scene::EffectsAt by;
   if (effects) {
+    if (parts < 4) throw std::runtime_error("parts that do not say which package's effects they are to have: draw them again");
     if (package.empty()) throw Refused("the parts of a frame that the package's own shaders change: name the package beside --finish-of");
     ir::Diagnostics said;
     opened = eval::OpenedPackage::open(reference::read_file(package), said);
