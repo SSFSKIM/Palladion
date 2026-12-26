@@ -188,6 +188,41 @@ TEST(Lit, StrokesOnATriangleThatHadNoAreaAreNamed) {
   EXPECT_THROW(b.draw(), Refused);
 }
 
+TEST(Lit, APoolOnTheGroundEndsAtTheHorizon) {
+  Box b;
+  const auto n = [&](double v) { return b.s.b.constant(v).id; };
+  S::FormPieceT plane;
+  plane.shape = S::FormShape::Plane, plane.to = 1;
+  // 0.8 y + 0.6 z = 0.22, eye at (0.25, -1, 2), horizon y = 0.5.
+  const auto form = b.s.form({n(0), n(0.8), n(0.6), n(-0.22), n(0.25), n(-1), n(0.5), n(0)}, {plane});
+  const auto paint = b.s.form_paint(form, {0, 0, 0});
+  // The ray through the pixel centre (0.6, 0.2) meets the ground at (0.5125, -0.1, 0.5).
+  // One unit along the normal from there, in the frame's units.
+  const auto lamp = b.s.form_lamp({3 * 0.5125, 3 * 0.7, 3 * 1.1});
+  b.s.base(lamp, P::LampReach, constant({3}));
+  b.s.form_light(paint, lamp, b.s.stop_list({{0, {1, 1, 1}}}));
+  b.s.paint_with(b.node, true, paint);
+  const FlatFrame f = b.draw();
+  EXPECT_NEAR(at(f, 0.6, 0.2).v, 0.5, 1e-3);
+  EXPECT_NEAR(at(f, 0.6, 0.8).v, 0, 1e-6);
+}
+
+TEST(Lit, LightThroughASheetIsNamedRatherThanDrawnAsTheBareLamp) {
+  Box b;
+  const auto z = b.s.b.constant(0).id, one = b.s.b.constant(1).id;
+  const auto paint = b.s.form_paint(b.s.form({z, z, z, one}, {S::FormPieceT{}}), {0, 0, 0});
+  const auto lamp = b.s.form_lamp({0, 0, 6});
+  b.s.form_light(paint, lamp, b.dark_to_light());
+  b.s.paint_with(b.node, true, paint);
+  S::FormPieceT plane;
+  plane.shape = S::FormShape::Plane, plane.to = 1;
+  auto& c = b.s.cast(paint, b.node);
+  c.stands = b.s.form({z, z, one, b.s.b.constant(-1).id, one, z, z, z, z, one, z, z, z, z, z, one, one, z, z, z}, {plane});
+  c.lamp = lamp, c.inverse = true;
+  c.picture = b.s.soft_picture(b.node, {0.1, 0.1}, true);
+  EXPECT_THROW(b.draw(), Refused);
+}
+
 TEST(Lit, ABallUnderAFarLampAndANearOne) {
   const auto ball = [](Box& b) {
     S::FormPieceT piece;

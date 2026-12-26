@@ -481,15 +481,24 @@ struct Maker {
     p.color = used.color;
     const auto& f = *used.form;
     const std::vector<double>& marks = f.marks->points;
+    const bool plane = !f.pieces->empty() && f.pieces->front().shape == S::FormShape::Plane;
+    if ((plane && !f.casters.empty()) || std::any_of(f.casters.begin(), f.casters.end(), [](const auto& c) { return c.stands != nullptr; }))
+      refuse(i, "a cast shadow or light through a drawing on a plane");
+    if (plane && f.base) refuse(i, "a plane lit over a base paint");
     auto out = std::make_shared<Paint::Form>();
     out->melt = f.melt;
     for (const auto& c : *f.pieces) {
       if (!c.there(marks)) continue;
       using Shape = Paint::Form::Piece::Shape;
       Paint::Form::Piece q;
-      q.shape = c.shape == S::FormShape::Capsule ? Shape::Capsule : c.shape == S::FormShape::Swell ? Shape::Swell : Shape::Picture;
+      switch (c.shape) {
+        case S::FormShape::Capsule: q.shape = Shape::Capsule; break;
+        case S::FormShape::Swell: q.shape = Shape::Swell; break;
+        case S::FormShape::Picture: q.shape = Shape::Picture; break;
+        case S::FormShape::Plane: q.shape = Shape::Plane; break;
+      }
       std::copy_n(marks.begin() + std::ptrdiff_t(4 * std::size_t(c.from)), 4, q.from.begin());
-      if (q.shape == Shape::Capsule) std::copy_n(marks.begin() + std::ptrdiff_t(4 * std::size_t(c.to)), 4, q.to.begin());
+      if (q.shape == Shape::Capsule || q.shape == Shape::Plane) std::copy_n(marks.begin() + std::ptrdiff_t(4 * std::size_t(c.to)), 4, q.to.begin());
       q.flat = c.flat;
       if (q.shape == Shape::Picture) {
         q.from = {0, 0, q.from[2], 0};  // its place is its own

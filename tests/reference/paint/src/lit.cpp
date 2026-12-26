@@ -69,6 +69,8 @@ Reader::Reader(const Paint& paint, bool above_white) : paint_(paint), above_whit
   if (paint.kind == Paint::Kind::Field) {
     ramp(paint.stops, paint.space, paint.premultiplied);
   } else {
+    const auto& pieces = paint.form->pieces;
+    if (!pieces.empty() && pieces.front().shape == Piece::Shape::Plane) plane_ = &pieces.front();
     for (const auto& l : paint.form->lights) ramp(l.stops, l.space, l.premultiplied);
   }
 }
@@ -165,7 +167,7 @@ Beside Reader::from(const Rgba& c, std::uint32_t k, P2 p) const {
   }
   out.grain = c.b;
   const Paint::Form& f = *paint_.form;
-  if (f.stroke_share == 0) return out;
+  if (f.stroke_share == 0 || plane_) return out;  // the same normal at every stroke's middle
   const auto one = [&](double v) { return f.stroke_reach * (255 * v - 128) / 127; };
   const P2 way{one(c.r), one(c.g)};
   out.middle = normal(where(k, p + (net_ ? net_->way_now(k, way) : way), rest(k, p) + way));
@@ -221,14 +223,28 @@ void Reader::states(P2 p, const Beside& beside, std::vector<State>& out) const {
   const Paint::Form& f = *paint_.form;
   const std::uint32_t k = triangle(p);
   const Where w = where(k, p, rest(k, p));
-  const Height h = height(w);
-  const double own = (paint_.image ? 1 - f.stroke_share : 1) / std::sqrt(1 + dot(h.slope, h.slope));
-  const std::array<double, 3> n{beside.middle[0] - own * h.slope.x, beside.middle[1] - own * h.slope.y, beside.middle[2] + own};
+  P2 here = w.now;
+  double z;
+  std::array<double, 3> n;
+  if (plane_) {
+    // From the drawing towards the eye, per unit of height. Do not go through infinity and back past the horizon.
+    const auto& a = plane_->from;
+    const auto& eye = plane_->to;
+    const P2 up = eye[2] * (P2{eye[0], eye[1]} - here), xy{a[0], a[1]};
+    z = -(dot(xy, here) + a[3]) / std::max(a[2] + dot(xy, up), 1e-6);
+    here = here + z * up;
+    n = {a[0], a[1], a[2]};
+  } else {
+    const Height h = height(w);
+    z = h.h;
+    const double own = (paint_.image ? 1 - f.stroke_share : 1) / std::sqrt(1 + dot(h.slope, h.slope));
+    n = {beside.middle[0] - own * h.slope.x, beside.middle[1] - own * h.slope.y, beside.middle[2] + own};
+  }
   for (const auto& l : f.lights) {
     std::array<double, 3> to = l.lamp;
     double fall = 1;
     if (!l.far) {
-      to = {to[0] - w.now.x, to[1] - w.now.y, to[2] - h.h};
+      to = {to[0] - here.x, to[1] - here.y, to[2] - z};
       const double far = std::sqrt(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]);
       if (l.reach > 0) fall = 1 / (1 + (far / l.reach) * (far / l.reach));
       for (double& v : to) v = far > 0 ? v / far : 0;
@@ -336,7 +352,7 @@ double Reader::detail(P2 low, P2 high, const Affine& m, int level, const Beside*
   };
   std::vector<Bend> bends;
   double many = 0;
-  if (paint_.form && !paint_.form->lights.empty()) outline_small(low, high, m, level, chords, many);
+  if (paint_.form && !plane_ && !paint_.form->lights.empty()) outline_small(low, high, m, level, chords, many);
   for (std::size_t l = 0; l < nine[0].size(); ++l) {
     bool uneven = false;
     const auto range = [&](double State::*of, double much) {

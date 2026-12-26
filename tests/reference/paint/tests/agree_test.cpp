@@ -167,6 +167,34 @@ TEST(Agree, Strokes) { agree({.strokes = true, .gradients = false, .groups = fal
 TEST(Agree, Gradients) { agree({.strokes = false, .gradients = true, .groups = false}, 200001, 100, 12); }
 TEST(Agree, Groups) { agree({.strokes = true, .gradients = true, .groups = true}, 300001, 20, 12); }
 
+TEST(Planes, TheNormalIsThePlanesNotTheSlopeOfItsDepthInThePicture) {
+  Picture f;
+  f.width = f.height = 1;
+  f.regions.push_back({{{{0, 0}, {{1, {P2{1, 0}}}, {1, {P2{1, 1}}}, {1, {P2{0, 1}}}}, true}}});
+  Paint& p = f.draws.emplace_back().paint;
+  p.kind = Paint::Kind::Form;
+  p.color = {0, 0, 0, 1};
+  p.to_gradient = {1, 0, 0, 1, -0.25, -0.5};  // the pixel's centre is (0.25, 0)
+  auto form = std::make_shared<Paint::Form>();
+  p.form = form;
+  auto& plane = form->pieces.emplace_back();
+  plane.shape = Paint::Form::Piece::Shape::Plane;
+  auto& light = form->lights.emplace_back();
+  light.stops = {{0, {0, 0, 0, 1}}, {1, {1, 1, 1, 1}}};
+  light.at = 0.6, light.softness = 1;
+  // Both lamps are one reach away with a cosine of 0.6: half the light, midway along the ramp.
+  const auto check = [&] {
+    EXPECT_NEAR(at_point(f, {0.5, 0.5}, false).r, 0.25, 1e-12);
+    EXPECT_NEAR(Overlay(f).at(0.5, 0.5).r, 0.25, 1e-12);
+  };
+  plane.from = {0, 1, 0, 2}, plane.to = {0, 1, 0.5, 0};  // P = (0.75, -2, -4)
+  light.lamp = {0.75, 1, 0}, light.reach = 5;
+  check();
+  plane.from = {0, 0.6, 0.8, 0.8}, plane.to = {};  // an eye infinitely far away: P = (0.25, 0, -1)
+  light.lamp = {0.25, 1, -1}, light.reach = 1;
+  check();
+}
+
 // A smoothed image drawn a little smaller than it is, much smaller, and out of all proportion.
 TEST(Images, DrawnSmaller) {
   Picture f;

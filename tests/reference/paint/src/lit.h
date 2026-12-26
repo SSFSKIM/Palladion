@@ -59,6 +59,7 @@ class Reader {
 
   const Paint& paint_;
   bool above_white_;
+  const Paint::Form::Piece* plane_ = nullptr;  // in place of heights
   std::optional<NetReader> net_;
   std::array<double, 6> back_{};       // from the paint's space to the drawing's
   std::vector<mix::Ramp> ramps_;       // a Field's one, or by light

@@ -644,6 +644,7 @@ double height(const Paint::Form& f, P2 p, P2 rest) {
 Straight formed(const Paint& g, P2 p, bool pixels, double white) {
   const Paint::Form& f = *g.form;
   const P2 user = through(g.to_gradient, p);
+  const auto* plane = !f.pieces.empty() && f.pieces.front().shape == Paint::Form::Piece::Shape::Plane ? &f.pieces.front() : nullptr;
   // The normal at a place of the drawing, `t` being the triangle that says how it is bent, `lies` its place at rest: from
   // the heights beside it.
   double size = 1;
@@ -668,6 +669,10 @@ Straight formed(const Paint& g, P2 p, bool pixels, double white) {
     return height(f, s, through(g.from_rest, rest));
   };
   const auto normal = [&](const Place& a, double n[3]) {
+    if (plane) {
+      std::copy_n(plane->from.begin(), 3, n);
+      return;
+    }
     const double e = 1e-6 * size;
     const double x = (high(a, {e, 0}) - high(a, {-e, 0})) / (2 * e), y = (high(a, {0, e}) - high(a, {0, -e})) / (2 * e), l = std::sqrt(x * x + y * y + 1);
     n[0] = -x / l, n[1] = -y / l, n[2] = 1 / l;
@@ -689,8 +694,17 @@ Straight formed(const Paint& g, P2 p, bool pixels, double white) {
     normal({now, centre.rest + way, centre.t}, middle);
     for (int q = 0; q < 3; ++q) n[q] = (1 - f.stroke_share) * n[q] + f.stroke_share * middle[q];
   }
-  const P2 here = through(g.from_rest, user);
-  const double z = high(own, {0, 0});
+  P2 here = through(g.from_rest, user);
+  double z;
+  if (plane) {
+    const auto& e = plane->to;
+    const double x = here.x - e[0], y = here.y - e[1];
+    const double d = n[2] - e[2] * (n[0] * x + n[1] * y);
+    z = -(n[0] * here.x + n[1] * here.y + plane->from[3]) / std::fmax(d, 1e-6);
+    here = here - (z * e[2]) * P2{x, y};
+  } else {
+    z = high(own, {0, 0});
+  }
   double alpha = clip(g.color[3]), c[3];
   for (int q = 0; q < 3; ++q) c[q] = clip(g.color[std::size_t(q)]) * alpha;
   for (const auto& l : f.lights) {
@@ -699,7 +713,7 @@ Straight formed(const Paint& g, P2 p, bool pixels, double white) {
       q = n[0] * l.lamp[0] + n[1] * l.lamp[1] + n[2] * l.lamp[2];
     } else {
       const double x = l.lamp[0] - here.x, y = l.lamp[1] - here.y, up = l.lamp[2] - z, far = std::hypot(x, y, up);
-      q = (n[0] * x + n[1] * y + n[2] * up) / far;
+      if (far > 0) q = (n[0] * x + n[1] * y + n[2] * up) / far;
       if (l.reach > 0) strength *= l.reach * l.reach / (l.reach * l.reach + far * far);
     }
     double share = clip(strength - l.cut);
