@@ -137,7 +137,7 @@ struct TodayRoots {
   /// view over the whole shutter that `traced` adds. The frame is then described with all_light, and none of what stands for that light is
   /// asked for.
   std::uint32_t sums = 0;
-  std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas)> traced{};
+  std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas, const std::vector<Input>& textures)> traced{};
   /// The pictures of the views that the overlay shows (scene::ViewUse), in the order that its paints count them: each a graph
   /// of its own frame, whose contexts follow one another from 1 on.
   struct View {

@@ -50,7 +50,7 @@ class Frames {
         of += " [";
         for (const std::uint32_t w : u.works) {
           const std::string kind = i.works[w].nodes.empty() ? "-" : i.works[w].nodes[0]->kind->id;
-          sums += kind == kLightSum, of += (of.back() == '[' ? "" : " ") + kind.substr(kind.find('.') + 1);
+          sums += is_sum(kind), of += (of.back() == '[' ? "" : " ") + kind.substr(kind.find('.') + 1);
         }
         of += "]";
       }
@@ -88,6 +88,7 @@ class Frames {
     job.registry = source::make_registry(device_.deviceClass(), parts);
     if (workers_->brought.finish) job.registry = source::add_finish(*job.registry);
     if (parts.formulas) job.registry = source::add_kernels(*job.registry, parts.formulas);
+    if (workers_->brought.shaders) job.registry = source::add_shaders(*job.registry, workers_->brought.shaders);
     job.preset = source::make_preset("preview", *job.registry, device_, [&](schema::PresetT& preset) {
       auto& s = *preset.settings;
       s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps;

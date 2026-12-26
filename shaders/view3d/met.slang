@@ -11,6 +11,7 @@
 //   MET_TAKES    with GLASS: from there, view3d::Takes
 //   MET_ROWS     if at all: a uint64_t*, the addresses of products of engine.rows. Then after a copied one's Chunk comes an OwnLook, and a
 //                copy met has its own colour, metalness, roughness and glow; without it all have the draw's
+//   MET_HOLDS    if at all: no surface sends back more than comes to it, or light that goes on and on between two would grow
 #pragma once
 #include "../rays/let_by.slang"
 
@@ -185,6 +186,9 @@ Met metAt(Hit h, float3 from, float3 way, float wide) {
     normal = normalize(normal);
     if (!front) normal = -normal;
     holdMaterial(d);
+#ifdef MET_HOLDS
+    d.base.rgb = min(d.base.rgb, 1.0);
+#endif
     o.front = front, o.sided = (chunk.looks & kFlagDoubleSided) != 0u, o.shown = (chunk.looks & kFlagDisplay) != 0u, o.colour = d.base.rgb;
     const float3 at = from + way * h.far;
     o.specular = specularOf(d);

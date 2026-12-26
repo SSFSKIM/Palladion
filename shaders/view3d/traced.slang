@@ -34,6 +34,7 @@ import palladion.gpu.push;
 #define MET_THINGS g.frame->things
 #define MET_TAKES g.frame->takes
 #define MET_ROWS g.rows
+#define MET_HOLDS
 #include "view3d/met.slang"
 #include "view3d/traced_learned.slang"
 #ifdef ASKS

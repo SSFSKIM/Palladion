@@ -12,9 +12,11 @@
 #include "../../view3d/src/images_step.h"
 #include "../../view3d/src/lit_step.h"
 #include "palladion/graph/forms.h"
+#include "palladion/graph/today.h"
 #include "palladion/ir/look.h"
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/light/lamps.h"
+#include "palladion/render/materials/asked.h"
 #include "palladion/render/rays/met.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
@@ -35,14 +37,22 @@ using A = std::uint64_t;
 using enum gpu::Access;
 namespace id_step = view3d::id_step;
 
-enum Param : U { kViewHash, kScene, kStep, kThrough, kShown, kLook, kPart };  // the first three are engine.view3d's, which id_step reads
-enum Port : U { Formulas, Seen, Casters, Veils, Rows, Before };
-enum Slot : U { StepRecord, Records, Addresses, Meshes, Values, RowsAt, More, Pieces, Work };
+enum Param : U { kViewHash, kScene, kStep, kThrough, kShown, kLook, kPart, kRounds };  // the first three are engine.view3d's, which id_step reads; the last one's kLightSumMaterials' alone
+enum Port : U { Formulas, Seen, Casters, Veils, Rows, Before, Textures };  // likewise
+enum Slot : U { StepRecord, Records, Addresses, Meshes, Values, RowsAt, More, Pieces, Work, kAsked };  // from there on materials::Asked's
 enum Part : U { Light, Shown, Squares, PlacesOf, StateOf, Learned };
 constexpr U kCells = 1 << 16, kCellRows = 512, kWaysAcross = 8;  // traced_learned.slang's
 constexpr A kHeard = 16 * kWaysAcross * kWaysAcross + 12, kCell = 2 * kWaysAcross * (kWaysAcross + 1) + 8, kLearned = kCells * (kHeard + kCell);
 constexpr U kDispatches = 4, kBins = 256, kPiece = 32, kPieces = 16384;  // traced_state.slang's
 enum Pass : U { WriteAddresses, Clear, Begin, Groups, Recall, Paths, Measure, Round, Level, Learn };
+// Where surfaces wear shaders, Paths is so many passes: for each round of the list's places a first wave of paths, and then kWaves times how many asked
+// (materials::Asked), what the shaders say, and a further wave.
+enum Wave : U { AskedGroups, Answers, Further, kInWave };
+constexpr U kWaves = 64;             // even: a round begins with the lists of turn 0, which the last groups of the one before have made empty
+constexpr U kRoundOf = 1 << 14, kMostRounds = 16, kWaits = 64, kAskersAcross = 128;  // traced_state.slang's and traced.slang's
+constexpr U kAskedPiece = 8;         // samples that one thread follows there: in a room each asks five or ten times
+constexpr U kAskedSamples = 4 << 20; // and a node's of all pixels
+constexpr U in_round() { return 1 + kInWave * kWaves; }
 
 // traced.slang's.
 struct Moment {
@@ -61,13 +71,20 @@ struct Frame {
 };
 static_assert(sizeof(Frame) == 64 + 8 * 176);
 constexpr U kLampCasts = 1u << 7;  // of a lamp's flags
+constexpr float kMostSent = 2;  // of a base colour
 constexpr A kQuarters = 64, kSquare = 4;  // bytes of a pixel's records
 constexpr A kPlace = 12, kMore = 16, kInPieces = 8;  // and of eight by eight pixels'
-constexpr A kWork = 16 + 16 * kDispatches + 4 * kBins;
+constexpr A kWork = 16 + 16 * kMostRounds + 4 * kBins;
 struct Push {
   A frame, shaded, light, shown, squares, more, pieces, work, seen, casters, veils, rows, heard, cells;
-  U dispatch, none;
+  U dispatch, wave;
 };
+struct AskingPush : Push {
+  A asks;
+};
+static_assert(sizeof(AskingPush) == shaders::push::traced_asks::g::size && sizeof(AskingPush) <= gpu::kPushBytes);
+enum WaveBits : U { kTurn = 1, kResumes = 2, kAsksNoMore = 4 };
+constexpr U kInRounds = 1u << 31;  // of SumsPush::look
 static_assert(sizeof(Push) == shaders::push::traced::g::size && sizeof(Push) <= gpu::kPushBytes);
 struct SumsPush {
   A light, shown, squares, places, state, before_light, before_shown, before_squares, before_places, before_state, in_pieces, pieces, work;
@@ -92,8 +109,12 @@ constexpr U kSamples = 16 << 20;
 static_assert(kPieces >= 2 * kSamples / 64 / kPiece);  // each place's last may be a small one
 // Of each pixel by the first node: enough to tell how far off eight by eight of them are, and for a large picture as many as it has time for:
 // the second node brings each place to eight (traced_sums.slang, kFewest).
-U first_samples(A width, A height) { return U(std::clamp<A>(kSamples / (width * height), 4, 8)) / 4 * 4; }
+U first_samples(A width, A height, A all) { return U(std::clamp<A>(all / (width * height), 4, 8)) / 4 * 4; }
 A places_of(A width, A height) { return ((width + 7) / 8) * ((height + 7) / 8); }
+// The most groups of samples that a node's list has where shaders are asked: each place's last, and those that are full.
+A most_groups(A width, A height) { return places_of(width, height) + kAskedSamples / 64 / kAskedPiece; }
+static_assert(kPieces >= 2 * kAskedSamples / 64 / kAskedPiece);
+materials::Asked::Room room_of(A width, A height) { return {.slots = 64 * std::min<A>(most_groups(width, height), kRoundOf), .own = kWaits}; }
 
 view3d::Takes taken_by(const scene::Scene3& s) {
   return view3d::takes_of(s, [](const scene::Draw3&) { return true; });
@@ -170,13 +191,15 @@ Places places(const Node& n, const view3d::FrameData& view) {
   return p;
 }
 
-Fragment plan(std::span<const NodeShape> nodes) {
+Fragment plan(std::span<const NodeShape> nodes, const materials::Asked* asked) {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
   const NodeShape& n = nodes.front();
   Fragment f;
   f.cpu = true;
   const auto view = id_step::slots();
   f.slots = {view[0], view[1], view[id_step::kAddresses], {"meshes", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"rows", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"more"}, {"pieces"}, {"work"}};
+  if (asked)
+    for (auto& slot : asked->slots()) f.slots.push_back(std::move(slot));
   const auto pass = [](const char* name) { return PassTemplate{name, gpu::PassKind::Compute}; };
   const auto uses = [&](PassTemplate& p, std::initializer_list<Part> parts, gpu::Access how) {
     for (const U part : parts) p.uses.push_back({SlotRef::output(graph::Port::Main, part), how, cs});
@@ -197,6 +220,8 @@ Fragment plan(std::span<const NodeShape> nodes) {
   auto recall = pass("light.recall");
   uses(recall, {Learned}, Write), before(recall, {Learned});
   f.passes.push_back(std::move(recall));
+  if (asked)
+    for (auto& p : asked->begin(n)) f.passes.push_back(std::move(p));
   auto paths = pass("light.paths");
   paths.uses = id_step::uses(n);
   paths.uses.front().slot = SlotRef::own(Addresses);
@@ -207,7 +232,19 @@ Fragment plan(std::span<const NodeShape> nodes) {
   for (U r = 0; r < n.inputs[Rows].size(); ++r) paths.uses.push_back({SlotRef::input(Rows, std::int32_t(r)), Read, cs});
   paths.uses.push_back({SlotRef::own(More), Read, cs}), paths.uses.push_back({SlotRef::own(Work), Read, cs | gpu::kStageIndirect});
   paths.uses.push_back({SlotRef::own(Pieces), Write, cs}), uses(paths, {Light, Shown, Squares, Learned}, ReadWrite), before(paths, {Learned});
-  f.passes.push_back(std::move(paths));
+  if (asked) {
+    std::ranges::find(paths.uses, SlotRef::own(Pieces), &UseTemplate::slot)->access = ReadWrite;
+    paths.uses.push_back({SlotRef::own(kAsked + materials::Asked::Work), ReadWrite, cs});
+    PassTemplate further = paths;
+    further.name = "light.further";
+    further.uses.push_back({SlotRef::own(kAsked + materials::Asked::Groups), Read, cs | gpu::kStageIndirect});
+    for (U round = 0; round < n.param("rounds")->u; ++round) {
+      f.passes.push_back(paths);
+      for (U wave = 0; wave < kWaves; ++wave) f.passes.push_back(asked->groups()), f.passes.push_back(asked->answers(n)), f.passes.push_back(further);
+    }
+  } else {
+    f.passes.push_back(std::move(paths));
+  }
   auto measure = pass("light.measure");
   uses(measure, {Light, Shown, Squares, PlacesOf}, ReadWrite);
   measure.uses.push_back({SlotRef::own(More), Read, cs}), measure.uses.push_back({SlotRef::own(Pieces), Read, cs});
@@ -228,7 +265,7 @@ std::vector<std::vector<A>> outputs(const SizeContext& c) {
   const Node& n = *c.nodes[0];
   return {{pixels * kQuarters, n.params[kShown].u ? pixels * kQuarters : kQuarters, pixels * kSquare, places_of(c.width, c.height) * kPlace, told_bytes(n.params[kPart].u + 1), kLearned}};
 }
-Sizes sizes(const SizeContext& c) {
+Sizes sizes(const SizeContext& c, const materials::Asked* asked) {
   const Sizes view = id_step::sizes(c);
   Sizes s;
   s.error = view.error;
@@ -237,10 +274,13 @@ Sizes sizes(const SizeContext& c) {
              places_of(c.width, c.height) * (kInPieces + kMore) + kPieces * kMore, kPieces * 64 * (kSquare + (c.nodes[0]->params[kShown].u ? 2 : 1) * kQuarters), kWork};
   if (c.dispatch_limit && std::max<A>((std::max(c.width, c.height) + 7) / 8, (places_of(c.width, c.height) + 63) / 64) > c.dispatch_limit) s.error = "all the light: a larger picture than one dispatch covers";
   else if (c.slot_bytes_limit && A(c.width) * c.height * kQuarters > c.slot_bytes_limit) s.error = "all the light: a slot exceeds the contiguous byte limit";
+  else if (asked && c.nodes[0]->params[kRounds].u != rounds(c.width, c.height)) s.error = "all the light: the graph was made for a picture of another size";
+  else if (asked) asked->sizes(c, room_of(c.width, c.height), s);
   return s;
 }
 
-void put(const CpuContext& c) {
+void put(const CpuContext& c, const materials::Asked* asked) {
+  if (asked) asked->put(c, room_of(c.width, c.height), c.nodes[0]->params[kStep].u);
   id_step::upload(c);
   const Node& n = *c.nodes[0];
   const auto& view = view_of(c.frame);
@@ -313,11 +353,29 @@ A address_of(const RecordContext& c, const gpu::PassEncoder& e, const SlotRef& a
   return handle ? e.handle(use) : e.address(use);
 }
 
-void record(RecordContext& c) {
+// Where shaders are asked the pipelines are those of `traced.paths`, but for the paths' own: without images and with them.
+void record(RecordContext& c, const materials::Asked* asked) {
   const Node& n = *c.nodes[0];
-  const U pass = c.template_index;
+  U pass = c.template_index, round = 0, wave = 0;  // the paths' own `wave`, from 0 to kWaves
+  if (asked) {
+    const U before = n.inputs[Textures].empty() ? 1 : 2, rounds = n.params[kRounds].u;
+    if (pass >= Paths && pass < Paths + before) return asked->record_begin(c, pass - Paths);
+    if (pass >= Paths + before + rounds * in_round()) {
+      pass -= before + rounds * in_round() - 1;
+    } else if (pass >= Paths) {
+      const U at = pass - Paths - before;
+      round = at / in_round(), pass = Paths;
+      if (const U in = at % in_round()) {
+        wave = (in - 1) / kInWave + 1;
+        const U turn = (wave - 1) & 1, what = (in - 1) % kInWave;
+        if (what == AskedGroups) return asked->record_groups(c, room_of(c.width, c.height), turn, kAskersAcross);
+        if (what == Answers) return asked->record_answers(c, room_of(c.width, c.height), turn);
+      }
+    }
+  }
   if (pass == Clear) return void(c.list.fill(c.pass, 0, kWork, 0));
-  const auto pipelines = view3d::images_step::of_frame(c, !view_of(c.frame).view3d.images.empty());
+  const bool images = !view_of(c.frame).view3d.images.empty();
+  const auto pipelines = asked ? c.pipelines : view3d::images_step::of_frame(c, images);
   if (pass == WriteAddresses) return id_step::record_addresses(c, pipelines[0]);
   gpu::PassEncoder* e = c.open();
   if (!e) return;
@@ -333,7 +391,8 @@ void record(RecordContext& c) {
   if (pass != Paths) {
     const auto& back = background_of(*view_of(c.frame).source->view);
     const SumsPush p{sum(Light), shown ? sum(Shown) : 0, sum(Squares), sum(PlacesOf), sum(StateOf), before(Light), shown ? before(Shown) : 0, before(Squares), before(PlacesOf), before(StateOf), own(More), own(Pieces), own(Work),
-                     kSamples, c.width | c.height << 16, n.params[kLook].u | first_samples(c.width, c.height) << 8, {back[0], back[1], back[2]}};
+                     asked ? kAskedSamples : kSamples, c.width | c.height << 16, n.params[kLook].u | first_samples(c.width, c.height, asked ? kAskedSamples : kSamples) << 8 | (asked ? kAskedPiece << 16 | kInRounds : kPiece << 16),
+                     {back[0], back[1], back[2]}};
     const U wide = (c.width + 7) / 8, high = (c.height + 7) / 8;
     gpu::Pipeline* const by = pipelines[3 + (pass < Paths ? pass - Begin : pass - Measure + 2)];
     if (pass == Begin || pass == Measure) e->dispatch(by, &p, sizeof p, wide, high);
@@ -346,11 +405,22 @@ void record(RecordContext& c) {
     const A at = address_of(c, *e, SlotRef::input(Rows, std::int32_t(k)));
     std::memcpy(table.bytes.data() + k * sizeof at, &at, sizeof at);
   }
-  Push p{own(Values), own(Addresses), sum(Light), sum(Shown), sum(Squares), own(More) + places_of(c.width, c.height) * kInPieces, own(Pieces), own(Work), scene(Seen), scene(Casters), scene(Veils), table.address, sum(Learned), before(Learned) ? before(Learned) + kCells * kHeard : 0, 0, 0};
+  AskingPush p{{own(Values), own(Addresses), sum(Light), sum(Shown), sum(Squares), own(More) + places_of(c.width, c.height) * kInPieces, own(Pieces), own(Work), scene(Seen), scene(Casters), scene(Veils), table.address, sum(Learned), before(Learned) ? before(Learned) + kCells * kHeard : 0, round, wave ? kResumes : 0}, 0};
   const auto work = std::ranges::find(c.tmpl.uses, SlotRef::own(Work), &UseTemplate::slot);
+  if (asked) {
+    p.wave |= wave == kWaves ? kAsksNoMore : wave & kTurn, p.asks = own(kAsked + materials::Asked::Work);
+    gpu::Pipeline* const by = pipelines[images ? 2 : 1];
+    if (!wave) {
+      e->dispatchIndirect(by, &p, sizeof p, c.uses[std::size_t(work - c.tmpl.uses.begin())].at(0), 16 * (1 + round));
+    } else {
+      const auto groups = std::ranges::find(c.tmpl.uses, SlotRef::own(kAsked + materials::Asked::Groups), &UseTemplate::slot);
+      e->dispatchIndirect(by, &p, sizeof p, c.uses[std::size_t(groups - c.tmpl.uses.begin())].at(0), asked->over_all(c.frame, room_of(c.width, c.height), c.sizes));
+    }
+    return e->end();
+  }
   // Each place, and each piece of one, is one group's alone, so these run into one another; and the card's others come between them.
   for (; p.dispatch < kDispatches; ++p.dispatch)
-    e->dispatchIndirect(pipelines[1 + (n.params[kThrough].hash != ir::Hash{} ? 1 : 0)], &p, sizeof p, c.uses[std::size_t(work - c.tmpl.uses.begin())].at(0), 16 * (1 + p.dispatch));
+    e->dispatchIndirect(pipelines[1 + (n.params[kThrough].hash != ir::Hash{} ? 1 : 0)], &p, sizeof(Push), c.uses[std::size_t(work - c.tmpl.uses.begin())].at(0), 16 * (1 + p.dispatch));
   e->end();
 }
 
@@ -381,6 +451,7 @@ void record_show(RecordContext& c) {
 
 }  // namespace
 
+U rounds(U width, U height) { return U((most_groups(width, height) + kRoundOf - 1) / kRoundOf); }
 U at_once(U width, U height, A limit) {
   const A sum = A(width) * height * (2 * kQuarters + kSquare) + places_of(width, height) * kPlace + kLearned;
   return U(std::clamp<A>(limit / 4 * 3 / sum, 1, 3) - 1);  // the rest is for the scene's structures; two keep the card busy: a part is long
@@ -402,7 +473,9 @@ std::string refusal(const scene::FrameDescription& d) {
   has(!d.world.empty(), "layers in the world");
   has(s.picture.has_value(), "a sky that is a picture");
   has(s.lamps.size() > ir::kMostLampBits && std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return !l.stands_in.empty(); }), "a lamp that stands in a thing beside more than 64 lamps");
-  has(some([](const scene::Draw3& w) { return w.shader != nullptr; }), "a surface with a shader of the package");
+  if (const char* why = materials::Asked::refusal(s)) what.push_back(why);
+  // Light that is sent on as more than came would never end. A little more, as a colour that springs past white has it, is held at all of it.
+  has(some([](const scene::Draw3& w) { return std::ranges::any_of(w.material.base_color, [](float k) { return k > kMostSent; }); }), "a surface that sends back more light than comes to it (a base colour above 1)");
   has(some([](const scene::Draw3& w) { return w.layers != nullptr; }), "a coat, a sheen or a gloss drawn out one way on a surface");
   has(some([](const scene::Draw3& w) { return w.lines.has_value(); }), "lines on a surface");
   has(some([](const scene::Draw3& w) { return (w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1) || (w.kind == scene::Draw3::Kind::Shape && shapes::steps_of(*w.shape) > 1); }), "a surface that changes its shape while the shutter is open");
@@ -429,7 +502,7 @@ std::vector<std::shared_ptr<const rays::Casters>> Things::all() const {
   return out;
 }
 
-NodeRef add_view(GraphBuilder& b, const scene::FrameDescription& d, const Things& things, const std::vector<Input>& formulas, std::string_view view_transform, U sums) {
+NodeRef add_view(GraphBuilder& b, const scene::FrameDescription& d, const Things& things, const std::vector<Input>& formulas, const std::vector<Input>& textures, std::array<U, 2> size, std::string_view view_transform, U sums) {
   const auto scene = [&](const std::shared_ptr<const rays::Casters>& c) { return c ? std::vector{Input::of(rays::add_scene(b, *c))} : std::vector<Input>{}; };
   if (!things.seen) throw std::invalid_argument("ALL_LIGHT_UNSUPPORTED: a frame whose 3D shows no surface");
   const auto seen = scene(things.seen), casters = scene(things.casters.opaque), veils = scene(things.casters.translucent);
@@ -442,9 +515,13 @@ NodeRef add_view(GraphBuilder& b, const scene::FrameDescription& d, const Things
     if (l.view_transform == ir::shown_by(view_transform, d.view->look)) look = l.id;
   std::vector<Input> before;
   sums = std::max(sums, 1u);
-  for (U part = 0; part < sums; ++part)
-    before = {Input::of(b.add(kLightSum, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(steps / 2), Value::of(through), Value::boolean(shown), Value::u32(U(look)), Value::u32(part)},
-                              {formulas, seen, casters, veils, rows, before}))};
+  const bool asks = !scene::material_calls(*d.scene3).empty();
+  for (U part = 0; part < sums; ++part) {
+    Params params{Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(steps / 2), Value::of(through), Value::boolean(shown), Value::u32(U(look)), Value::u32(part)};
+    std::vector<std::vector<Input>> inputs{formulas, seen, casters, veils, rows, before};
+    if (asks) params.push_back(Value::u32(rounds(size[0], size[1]))), inputs.push_back(textures);
+    before = {Input::of(b.add(asks ? kLightSumMaterials : kLightSum, std::move(params), std::move(inputs)))};
+  }
   return b.add(kView, {Value::f32s(background_of(*d.view)), Value::boolean(shown), Value::u32(sums)}, {before});
 }
 
@@ -475,7 +552,14 @@ void register_traced(Registry& r) {
   sum.params = view->params;
   sum.params.push_back(param("through", ParamType::Hash)), sum.params.push_back(param("shown", ParamType::Bool)), sum.params.push_back(param("look", ParamType::U32)), sum.params.push_back(param("part", ParamType::U32));
   sum.output = fixed(sum_type), sum.reuse = Reuse::Shared;
+  NodeKind asked = sum;
+  asked.id = kLightSumMaterials;
+  asked.params.push_back(param("rounds", ParamType::U32)), asked.params.back().shape = true;
+  PortDecl textures;
+  textures.name = "textures", textures.structure = Structure::PerPixel, textures.list = true;
+  asked.inputs.push_back(std::move(textures));
   require(r.add_kind(std::move(sum), &error));
+  require(r.add_kind(std::move(asked), &error));
   NodeKind show;
   show.id = kView, show.stage = Stage::Scene, show.conversion = view->conversion;
   PortDecl of;
@@ -502,8 +586,8 @@ void register_traced(Registry& r) {
     for (const char* entry : {"csRecall", "csLearn"}) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[4], entry, std::string("traced.") + entry});
     const std::array<std::shared_ptr<const gpu::ShaderModule>, 2> pairs[] = {{shaders::traced(), shaders::traced_images()}, {shaders::traced_glass(), shaders::traced_glass_images()}};
     view3d::images_step::with_images(x, pairs);
-    x.plan = [](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes); };
-    x.outputs = outputs, x.sizes = sizes, x.cpu = put, x.record = record;
+    x.plan = [](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes, nullptr); };
+    x.outputs = outputs, x.sizes = [](const SizeContext& c) { return sizes(c, nullptr); }, x.cpu = [](const CpuContext& c) { put(c, nullptr); }, x.record = [](RecordContext& c) { record(c, nullptr); };
     require(r.add_implementation(std::move(i), &error));
     require(r.prefer(kLightSum, gpu::DeviceClass::VulkanCore, {"traced.paths"}, &error));
   }
@@ -525,6 +609,32 @@ void register_traced(Registry& r) {
   x.record = record_show;
   require(r.add_implementation(std::move(i), &error));
   require(r.prefer(kView, gpu::DeviceClass::VulkanCore, {"traced.show"}, &error));
+}
+
+void add_materials(Registry& r, const std::shared_ptr<const package::Package>& package) {
+  const Implementation* plain = r.kind(kLightSumMaterials) ? r.implementation(kLightSum, "traced.paths") : nullptr;
+  if (!plain || !package || std::ranges::none_of(package->shaders(), [](const auto& s) { return s.point == schema::ShaderPoint::SurfaceMaterial; })) return;
+  constexpr gpu::DeviceClass cls = gpu::DeviceClass::VulkanCore;
+  Implementation i;
+  i.kind = kLightSumMaterials, i.id = "traced.paths", i.classes = plain->classes, i.needs = plain->needs, i.forms = plain->forms;
+  std::vector<std::string> texels;
+  for (int f = int(schema::TexelFormat::MIN); f <= int(schema::TexelFormat::MAX); ++f) texels.push_back(std::string(graph::package_texel_kind(schema::TexelFormat(f))) + ".v1");
+  i.forms.inputs.push_back(texels);
+  auto& x = i.exec;
+  const auto addresses = id_step::addresses_pipeline();
+  x.modules = {addresses.module, shaders::traced_asks(), shaders::traced_asks_images(), shaders::traced_sums(), shaders::traced_learn()};
+  x.pipelines = {addresses, gpu::ComputePipelineDesc{x.modules[1], "csPaths", "traced.paths.asks"}, gpu::ComputePipelineDesc{x.modules[2], "csPaths", "traced.paths.asks.images"}};
+  for (const char* entry : {"csBegin", "csGroups", "csMeasure", "csRound", "csLevel"}) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], entry, std::string("traced.") + entry});
+  for (const char* entry : {"csRecall", "csLearn"}) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[4], entry, std::string("traced.") + entry});
+  const auto asked = std::make_shared<const materials::Asked>(package, x, cls, kAsked, Textures);
+  x.plan = [asked](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes, asked.get()); };
+  x.outputs = outputs;
+  x.sizes = [asked](const SizeContext& c) { return sizes(c, asked.get()); };
+  x.fits = [asked](const FitContext& c) { return asked->fits(c, room_of(c.width, c.height)); };
+  x.cpu = [asked](const CpuContext& c) { put(c, asked.get()); };
+  x.record = [asked](RecordContext& c) { record(c, asked.get()); };
+  std::string error;
+  if (!r.add_implementation(std::move(i), &error) || !r.prefer(kLightSumMaterials, cls, {"traced.paths"}, &error)) throw std::logic_error("traced::add_materials: " + error);
 }
 
 }  // namespace palladion::render::traced

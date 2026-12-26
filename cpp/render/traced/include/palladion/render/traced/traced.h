@@ -1,12 +1,15 @@
 // All the light of a frame's 3D, by paths followed to their end (shaders/view3d/traced.slang): slow and right, the engine's
 // highest level. What lies over the 3D, the look and the outputs are any frame's, over a view in the form that they read.
 //
-// Two kinds.
+// Three kinds.
 //   engine.light_sum   what the samples so far have found, for each quarter of a pixel: light and how much of the quarter shows
 //                      some, what is shown as written, and by how much each place may be off. Its input of its own kind is the sum
 //                      before it, whose places that are furthest off get its samples: about as many in all for every node, so that one takes
 //                      an L4 60 to 120 ms. It is shared: a frame that was stopped goes on from the last sum there is, and one that is
 //                      to be better from one that was good enough.
+//   engine.light_sum.materials  the same where surfaces wear shaders of the package: paths are followed in waves, and between them
+//                      the authors' code says what the surfaces are that they met (materials/asked.h). A path that meets more of them than there
+//                      are waves goes on over their looks' plain colours.
 //   engine.traced3d    the 3D view of a sum: engine.view3d's product, a quarter a sample. It says to who asked for the frame how
 //                      good the sum is (State): whoever wants a picture as good as that asks for one sum after another, and nobody
 //                      need know how many samples a scene takes (source/sums.h).
@@ -16,6 +19,7 @@
 //
 // It wants a frame described with all_light (scene::WorkerOptions): a sky gives all of its light, and there is no fill.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -26,12 +30,14 @@
 
 #include "palladion/graph/graph.h"
 #include "palladion/graph/registry.h"
+#include "palladion/render/package/node.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::traced {
 
-inline constexpr char kLightSum[] = "engine.light_sum", kView[] = "engine.traced3d";
+inline constexpr char kLightSum[] = "engine.light_sum", kLightSumMaterials[] = "engine.light_sum.materials", kView[] = "engine.traced3d";
+constexpr bool is_sum(std::string_view kind) { return kind == kLightSum || kind == kLightSumMaterials; }
 inline constexpr char kSumForm[] = "traced.sum.v3";
 
 /// What a sum says of itself, in codes of 255 as the picture shows them, by places of eight by eight pixels: a place is off by the root of
@@ -74,11 +80,15 @@ struct Things {
   std::vector<std::shared_ptr<const rays::Casters>> all() const;  // `seen` first: of a regions::Producers' rays it is the first scene
 };
 /// The view of the first so many of a frame's sums, one at least. `formulas`: the surfaces given as a formula, as graph::formula_surfaces adds
-/// them. `view_transform`: the preset's, which may show the frame by another look than its own (ir::shown_by): grain is judged as that
+/// them; `textures`: those that the surfaces' shaders make (graph::made_textures), one shader's after another's. `size`: the picture's. `view_transform`: the preset's, which may show the frame by another look than its own (ir::shown_by): grain is judged as that
 /// shows it. A finish's exposure is not in it: pictures that differ in that alone share their sums. The frame must show some surface.
-graph::NodeRef add_view(graph::GraphBuilder&, const scene::FrameDescription&, const Things&, const std::vector<graph::Input>& formulas, std::string_view view_transform, std::uint32_t sums);
+graph::NodeRef add_view(graph::GraphBuilder&, const scene::FrameDescription&, const Things&, const std::vector<graph::Input>& formulas, const std::vector<graph::Input>& textures, std::array<std::uint32_t, 2> size, std::string_view view_transform, std::uint32_t sums);
+/// How many rounds a node has whose surfaces wear shaders.
+std::uint32_t rounds(std::uint32_t width, std::uint32_t height);
 
 /// After view3d's and rays' kinds. Vulkan with rays alone.
 void register_traced(graph::Registry&);
+/// And for a package whose shaders surfaces wear: after that.
+void add_materials(graph::Registry&, const std::shared_ptr<const package::Package>&);
 
 }  // namespace palladion::render::traced
