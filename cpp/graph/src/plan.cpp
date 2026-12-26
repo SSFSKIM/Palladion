@@ -1058,7 +1058,7 @@ std::vector<std::string> check_declared_costs(const RegistrySnapshot& registry, 
                          const std::vector<const NodeKind*>& kinds, const FusedForm* fusion) {
     if (!exec.plan) return;
     try {
-      const Fragment f = told(exec.plan(shapes, ctx), shapes, reg);
+      const Fragment f = told(exec.plan(shapes, ctx), shapes, registry);
       if (std::string e = check_cost(f, exec.regional, cls); !e.empty()) out.push_back(who + ": " + e);
       if (fusion)
         if (std::string e = unread_input(f, shapes, kinds, *fusion); !e.empty()) out.push_back(who + ": " + e);
