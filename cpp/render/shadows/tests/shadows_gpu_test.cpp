@@ -102,6 +102,32 @@ TEST(ShadowsGpu, BlockersOfKnownShapeTakeWhatTheyCover) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A label painted on a pane of glass takes the light that falls on it, and the glass beside it what it did.
+TEST(ShadowsGpu, WhatIsPaintedOnGlassIsInItsShadow) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 640, w.ask->height = 360;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  const Box pane{{-.1f, .1f, .5f}, {.4f, .3f, 1e-4f}, .4f}, label{pane.at, {.2f, .15f, 1e-4f}};
+  scene::Mark m;
+  m.size = {1, 1}, m.near = -3, m.far = 3, m.full = .5f, m.none = .17f;
+  scene::Draw3 glass = box(pane);
+  glass.glass = true;
+  glass.marks = {{std::make_shared<const scene::Mark>(m), {{1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}}, false}};
+  const std::vector<scene::Lamp> lamps{sun({.3f, -.2f, 1}, .1f), panel(2, .3f, .3f, .8f)};
+  const auto d = above({box(kFloor), glass}, lamps);
+  ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+  for (U j = 0; j < lamps.size(); ++j) {
+    const CastLamp l = cast_lamp(lamps[j], 0);
+    const Off o = off(w, [&](std::array<double, 2> at) { return summed(l, at, [&](const double (&v)[3]) { return left({pane, label}, at, v); }, 64); }, j);
+    std::printf("[shadows] a label on glass, lamp %u: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", j, o.mean, o.worst, o.pixels, o.half);
+    EXPECT_LT(o.mean, .01);
+    EXPECT_LT(o.worst, .25);
+    EXPECT_GT(o.half, 100u);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // Balls: one far enough to be a disc, one so near and large that it fills a quarter of the floor's sky, one of no size, one
 // under a cone; behind a plate, and behind glass.
 TEST(ShadowsGpu, ABallsShadowIsWhatHidesIt) {
