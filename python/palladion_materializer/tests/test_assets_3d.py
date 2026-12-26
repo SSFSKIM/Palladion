@@ -563,7 +563,8 @@ def test_an_approval_that_meets_the_policys_own_write_loses_neither(env, monkeyp
 
         def claim(attempt, complete):
             go.touch()
-            assert policy.wait(60) == 0
+            out, err = policy.communicate(timeout=60)
+            assert policy.returncode == 0, out + err
             return real(attempt, complete)
 
         monkeypatch.setattr(it, "walk", lambda *_: None)  # it found nothing to do, before
