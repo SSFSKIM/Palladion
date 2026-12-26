@@ -147,7 +147,7 @@ class Curve3D(SurfaceHandle):
         slope = _slope(traced, None if ts is None else ts[0] + (ts[-1] - ts[0]) * np.linspace(0, 1, n + 1))
         self._formula = lambda start, end: _tube(traced, slope, at, r, n, away, start, end)
         return Surface(self._formula(0.0, 1.0), u_range=(0, 1), v_range=(0, 1), samples=(n + 2 * _ENDS + 1, sides + 1),
-                       closed=True, **look)
+                       shuts=True, **look)
 
     def _part(self, start, end):
         return self._formula(start, end)
