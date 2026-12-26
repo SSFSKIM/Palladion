@@ -65,7 +65,7 @@ const std::vector<Step>& steps() {
     return std::vector<Step>{
         {"clear", "", 0, {{Tiles, Write}}},
         {"clear", "", 0, {{Own, Write}}},
-        {"begin", "", 0, {{KeptAsked, Read}, {Tiles, ReadWrite}}, false, Step::GoesOn},
+        {"begin", "", 0, {{KeptAsked, Read}, {Tiles, Write}}, false, Step::GoesOn},
         {"begin", "", 0, {{KeptRest, Read}, {Rest, Write}}, false, Step::GoesOn},
         {"begin", "csBegin", 8, {{Values, Read}, {K, Read}, {More, Read}, {KeptShares, Read}, {Tiles, ReadWrite}, {Own, ReadWrite}, {Light, Write}}, false, Step::GoesOn},
         {"gather", "csGather", 64, {{Values, Read}, {Tiles, ReadWrite}, {Spare, Write}}, false, Step::GoesOn},
