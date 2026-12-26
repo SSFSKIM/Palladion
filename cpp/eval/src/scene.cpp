@@ -1020,9 +1020,11 @@ void Preparer::layers(const S::ScenePackage& pkg) {
     take(l.node, K::Transform, {P::WorldChoice, P::Distance, P::LayerOpacity, P::PlaneTurn});
     take(l.node, K::Paint);  // with it the StrokeScale of all above
     if (std::ranges::none_of(l.entries, [](const auto& x) { return x.blurred || x.lies; })) continue;
+    if (e_.nodes[l.node].flat_copies()) take(l.node, K::Geometry);
     std::vector<std::uint32_t> below = e_.nodes[l.node].children;  // where the parts stand (FrameLayers::together)
     for (std::size_t k = 0; k < below.size(); ++k) {
       take(below[k], K::Transform), take(below[k], K::Paint);
+      if (e_.nodes[below[k]].flat_copies()) take(below[k], K::Geometry);
       below.insert(below.end(), e_.nodes[below[k]].children.begin(), e_.nodes[below[k]].children.end());
     }
   }
@@ -1476,13 +1478,19 @@ bool Preparer::paints(std::uint32_t i) {
         return pieces;
       };
       if (!(out->lit.pieces = pieces_of(g->form()))) return nullptr;
+      const auto stand_of = [&](std::uint32_t n) {  // how the planes stand that the user and `n` lie on
+        std::vector<std::uint32_t> all = layers_under(*comp_, i);
+        for (const std::uint32_t l : layers_under(*comp_, n))
+          if (std::ranges::find(all, l) == all.end()) all.push_back(l);
+        return all;
+      };
       for (const std::uint32_t at : e_.nodes[use->node()].children) {
         const auto* l = comp_->nodes()->Get(at)->kind_as_FormLight();
         if (!l) continue;
         NodePrep::PaintPrep::LightPrep& one = out->lights.emplace_back();
         one.node = at, one.lamp = l->lamp();
         one.common = lit_above(i, l->lamp(), [&](std::uint32_t m) { return e_.nodes[m].parent; });
-        one.apart = lie_apart(*comp_, i, l->lamp());
+        if ((one.apart = lie_apart(*comp_, i, l->lamp()))) one.layers = stand_of(l->lamp());
         one.stops = e_.nodes[l->stops()].children;
         one.light.interpolation = l->interpolation(), one.light.premultiplied = l->premultiplied(), one.light.add = l->add();
         one.light.far = comp_->nodes()->Get(l->lamp())->kind_as_FormLamp()->kind() == S::FormLampKind::Far;
@@ -1498,7 +1506,8 @@ bool Preparer::paints(std::uint32_t i) {
         NodePrep::PaintPrep::CasterPrep& one = out->casters.emplace_back();
         one.node = c.node(), one.form = c.form(), one.raise = c.raise(), one.filled = c.filled(), one.lies = c.lies();
         one.common = common_above(i, c.node(), [&](std::uint32_t m) { return e_.nodes[m].parent; });
-        one.apart = lie_apart(*comp_, i, c.node()), one.placed = placed(c.node());
+        if ((one.apart = lie_apart(*comp_, i, c.node()))) one.layers = stand_of(c.node());
+        one.placed = placed(c.node());
         if (c.form() == kNone) continue;
         auto own = std::make_shared<std::vector<EvaluatedPaint::FormPiece>>();
         for (const S::FormPiece* q : *comp_->nodes()->Get(c.form())->kind_as_Form()->pieces())
@@ -3287,10 +3296,8 @@ std::array<double, 6> SceneEvaluator::Impl::read_box(const ReadEntry& e, const S
       const std::uint32_t child = rows.child(r);
       if (child >= of.size() || of[child] == kNone) continue;
       const RowMap row = rows.map(r);
-      Mat4 at = kIdentity, held;
-      for (int j = 0; j < 3; ++j)
-        for (int k = 0; k < 4; ++k) at[std::size_t(4 * k + j)] = row.m[j][k];
-      at = multiply(base, at);
+      Mat4 held;
+      const Mat4 at = multiply(base, row.whole());
       std::array<double, 6> one;
       if (p.flat) {
         one = subtree_box(of[child], anchors, scene, content, path,

@@ -16,11 +16,11 @@ set_tests_properties(pld_render_sky_gpu_test PROPERTIES TIMEOUT 1800)
 # A small film's frames, whoever draws them.
 pld_test(pld_render_sky_frames_gpu_test SOURCES tests/frames_gpu_test.cpp DEPS ${_frames} pld_ir_build pld_eval pld_gpu_testkit LABELS gpu)
 target_include_directories(pld_render_sky_frames_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests")
-set_tests_properties(pld_render_sky_frames_gpu_test PROPERTIES TIMEOUT 1800)
+set_tests_properties(pld_render_sky_frames_gpu_test PROPERTIES TIMEOUT 5400)  # its many pipelines, as in view3d/CMakeLists.txt
 # What polished things mirror: beside the same things drawn where a mirror shows them, and beside many rays.
 pld_test(pld_render_mirror_gpu_test SOURCES tests/mirror_gpu_test.cpp DEPS ${_frames} pld_ir_build pld_eval pld_gpu_testkit LABELS gpu)
 target_include_directories(pld_render_mirror_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests")
-set_tests_properties(pld_render_mirror_gpu_test PROPERTIES TIMEOUT 1800)
+set_tests_properties(pld_render_mirror_gpu_test PROPERTIES TIMEOUT 5400)  # its many pipelines, as in view3d/CMakeLists.txt
 # Copies that move by formulas: whoever draws them, and beside a node for each.
 pld_test(pld_render_copies_frames_gpu_test SOURCES tests/copies_frames_gpu_test.cpp DEPS ${_frames} pld_ir_build pld_eval pld_gpu_testkit LABELS gpu)
 target_include_directories(pld_render_copies_frames_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")

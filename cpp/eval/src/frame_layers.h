@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -130,6 +131,8 @@ class FrameLayers {
   std::optional<Drawing> drawing(std::uint32_t l, double width);
   /// Plane::map from the places at each moment, or at the middle for one that is sharp.
   std::vector<Mat4> over_the_shutter(bool sharp, const std::function<std::optional<Mat4>(std::int64_t)>& map_at);
+  /// Where the copies of `node`, a Copies of 2D nodes, stand at `t`, and which of its children each shows.
+  CopiedRows copied(std::uint32_t node, std::int64_t t);
   /// The one move, in the layer's own space, that takes all of what layer l shows from where it stands in the middle of the shutter to
   /// where it stands at `t`: a group's, which is written on each of its parts. The identity where they part.
   std::array<double, 6> together(std::uint32_t l, std::int64_t t);
@@ -172,6 +175,7 @@ class FrameLayers {
     std::optional<std::optional<SeeingCamera>> camera;
   };
   std::vector<Instant> instants_;
+  std::map<std::pair<std::uint32_t, std::int64_t>, RowColumns::Kept> rows_;  // copied's, by the node and the instant
   std::vector<std::pair<std::uint32_t, std::string>> faults_;
 };
 

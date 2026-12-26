@@ -1,5 +1,6 @@
 #include <stdlib.h>
 
+#include <atomic>
 #include <cmath>
 #include <functional>
 #include <future>
@@ -16,6 +17,7 @@
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
 #include "palladion/graph/key.h"
+#include "palladion/ir/footage.h"
 #include "palladion/ir/look.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/coverage2d/frame_data.h"
@@ -75,6 +77,94 @@ class PackageTest : public ::testing::Test {
   std::shared_ptr<const graph::RegistrySnapshot> registry;
   std::shared_ptr<const graph::ResolvedPreset> preset;
 };
+
+// The frames of one video, and which of them were asked for.
+class Video final : public ir::PictureSource {
+ public:
+  explicit Video(ir::FootageClip clip) : clip_(std::move(clip)) {}
+  std::optional<Extent> extent(const ir::Hash& name) const override {
+    return clip_.frame_of(name) ? std::optional(Extent{clip_.width(), clip_.height(), true}) : std::nullopt;
+  }
+  std::shared_ptr<const std::vector<std::uint8_t>> pixels(const ir::Hash&) const override {
+    ++read;
+    return std::make_shared<const std::vector<std::uint8_t>>(std::size_t(clip_.width()) * clip_.height() * 4, std::uint8_t(255));
+  }
+  mutable std::atomic<int> read = 0;
+
+ private:
+  const ir::FootageClip clip_;
+};
+
+// A video's frames are no resources: they are made when somebody asks for one. What comes between a frame's description and what
+// draws it, and hands on more resources than it was given, hands on those that are made too.
+TEST(PackageVideo, AFrameKeepsItsVideosPicturesOnAPageAndOnABodyThatIsCutToo) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  static constexpr auto cls = gpu::DeviceClass::VulkanCore;
+  for (const std::string kind : {"a page", "a body", "a cut body"}) {
+    SCOPED_TRACE(kind);
+    eval::test::Package p;
+    p.t().root = p.frames(10);
+    const std::uint32_t shown = p.footage(), video = p.video_paint(shown);
+    if (kind == "a page") {
+      p.paint_with(p.path(0, eval::test::unit_square()), true, video);
+    } else {
+      p.camera(), p.light();
+      schema::MeshDataT m;  // a cube, by its corners
+      for (int k = 0; k < 8; ++k)
+        for (int a = 0; a < 3; ++a) m.positions.push_back(k >> a & 1 ? 1.f : -1.f);
+      for (int k = 0; k < 8; ++k) m.uvs.push_back(float(k & 1)), m.uvs.push_back(float(k >> 1 & 1));
+      m.indices = {0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5};
+      const std::uint32_t body = p.mesh(0);
+      flatbuffers::FlatBufferBuilder b;
+      b.ForceDefaults(true);
+      p.resources.back() = eval::test::finish(b, schema::MeshData::Pack(b, &m));
+      p.base(body, P::Translation, constant({0, 0, -8}));
+      auto& surface = *p.pkg->composition->nodes[body]->kind.AsSurface();
+      surface.body = true;
+      auto map = std::make_unique<schema::SurfaceMapT>();
+      map->kind = schema::SurfaceMapKind::Color;
+      map->paint = std::make_unique<schema::PaintUseT>();
+      map->paint->node = video;
+      surface.maps.push_back(std::move(map));
+      if (kind == "a cut body") {
+        schema::NodeKindUnion k;
+        k.Set(schema::CutterT{});
+        const std::uint32_t cutter = p.add(std::move(k), 0, "HalfSpace");
+        p.base(cutter, P::Translation, constant({0, 0, -8}));
+        p.pkg->composition->nodes[body]->cut_by = {cutter};
+      }
+    }
+    auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const auto scene = scene::OpenedScene::open(std::move(package->file), diag);
+    ASSERT_TRUE(scene) << eval::test::messages(diag);
+    const auto* footage = scene->container().package()->composition()->nodes()->Get(shown)->kind_as_Footage();
+    ASSERT_TRUE(footage);
+    const auto clip = ir::footage_of(*scene->container().package(), *footage);
+    ASSERT_TRUE(clip);
+    const auto source = std::make_shared<const Video>(*clip);
+    const auto workers = std::make_shared<SceneWorkers>(scene, Brought{}, "", SceneWorkers::Ahead{}, source);
+    Parts parts;
+    parts.overlay = coverage2d::kGroup;
+    const auto registry = make_registry(cls, parts);
+    auto resolved = graph::resolve_preset(graph::builtin_preset("preview", *registry).value(), *registry, cls, gpu::trace::factsFor(cls));
+    ASSERT_TRUE(resolved);
+    auto device = gpu::trace::TraceDevice::running(cls);
+    loop::Engine engine(*device, {});
+    PackageSource frames(workers, {3}, registry, std::make_shared<const graph::ResolvedPreset>(std::move(*resolved)), engine.residents());
+    const auto frame = frames.describe(0, 0);
+    ASSERT_TRUE(frame->refusal.empty()) << frame->refusal;
+    const auto& made = frame->contexts.at(0)->resources;
+    const auto extent = made.made(clip->picture(clip->frame_at(3 / 60.0)));
+    ASSERT_TRUE(extent) << "the frame has lost its video";
+    EXPECT_EQ(extent->width, clip->width());
+    EXPECT_FALSE(made.made(clip->name)) << "what is no frame of it";
+    // The cut face has the mean colour of what its body wears.
+    EXPECT_EQ(source->read > 0, kind == "a cut body");
+  }
+}
 
 TEST_F(PackageTest, ArbitraryPositionsAndRepeatedFramesKeepTheirOwnValuesAndPins) {
   auto device = gpu::trace::TraceDevice::running(cls);

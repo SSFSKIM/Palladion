@@ -1394,6 +1394,7 @@ Bytes copied_chunks_at(const RecordContext& c, const FrameData& f, Bytes product
 bool push_table(RecordContext& c, gpu::PassEncoder& e, abi::Raster& push, const FrameData& f, U first, U step);
 bool card_push(RecordContext& c, gpu::PassEncoder& e, const FrameData& f, abi::Raster& push, U first, U step) {
   if (body_words(f) && !push_table(c, e, push, f, first, step)) return false;  // what lies before a card is read by it
+  if (!push.meshes) push.meshes = push.draws;  // no bodies, so nothing is read there: but every card's kernel with air names it
   push.first = 0, push.bits = f.triangle_ids().bits;
   push.chunks = chunks_at(f, f.residents() ? f.residents()->pin(c) : std::span<const Bytes>{}, push.draws);
   if (f.chunk_count() && !push.chunks) return false;
