@@ -166,7 +166,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_rows(const graph::RegistrySna
 std::shared_ptr<const graph::RegistrySnapshot> add_finish(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
   loop::register_finish(r);
-  view3d::register_glow_light(r);
+  view3d::register_glow_light(r, reads_cards(base));
   return r.freeze();
 }
 
