@@ -11,6 +11,7 @@
 #include "palladion/eval/color_range.h"
 #include "palladion/eval/lights.h"
 #include "palladion/eval/morph_bake.h"
+#include "palladion/eval/opened_package.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/resources.h"
 #include "palladion/eval/scene.h"
@@ -135,7 +136,7 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
     if (count(pkg.entities()) ||
         (baked && (count(baked->solved()) || count(baked->resolved_from()) || count(baked->tracks()) ||
                    count(baked->typeset()) || count(baked->layout()) || count(baked->layout_travel()) ||
-                   count(baked->morphs()) || count(baked->trails()) || count(baked->color_ranges()) ||
+                   count(baked->morphs()) || count(baked->trails()) || count(baked->color_ranges()) || count(baked->given()) ||
                    count(baked->shaders()) || baked->shader_build()))) {
       invalid(diagnostics, "the wire carries baked results or an entity table, which only the build writes (FD4)");
       return std::nullopt;
@@ -179,6 +180,13 @@ const schema::ScenePackage& PackageBuild::view() {
     stale_ = false;
   }
   return *schema::GetScenePackage(packed_.data());
+}
+
+PackageBuild PackageBuild::beside(std::unique_ptr<schema::ScenePackageT> package) const {
+  PackageBuild out;
+  out.package_ = std::move(package);
+  out.resources_ = resources_, out.hashes_ = hashes_, out.laid_out = laid_out;
+  return out;
 }
 
 std::uint32_t PackageBuild::add_resource(std::vector<std::uint8_t> bytes) {
@@ -564,6 +572,65 @@ bool lamps(PackageBuild& build, Diagnostics& diagnostics) {
   return eval::check_lamps(*package, diagnostics);
 }
 
+/// What the bakes above are for each view that gives a tracker another value (view_scene.h), and that its scene can be shown: writes
+/// `baked.given`.
+bool given_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads) {
+  std::vector<std::uint32_t> views;
+  for (std::uint32_t i = 0; i < build.object().composition->nodes.size(); ++i)
+    if (const auto* f = build.object().composition->nodes[i]->kind.AsFootage(); f && f->view && !f->view->given.empty()) views.push_back(i);
+  if (views.empty()) return true;
+  const auto name = [](std::uint32_t i) { return "node " + std::to_string(i) + " (Footage): "; };
+  const bool external = !eval::plan_external(build.view()).empty();
+  const bool any = build.object().baked && (!build.object().baked->tracks.empty() || !build.object().baked->morphs.empty() || !build.object().baked->trails.empty() || !build.object().baked->color_ranges.empty());
+  std::vector<std::unique_ptr<schema::GivenBakesT>> all;
+  for (const std::uint32_t i : views) {
+    if (external) {
+      diagnostics.add(code("VIEW_UNSUPPORTED"), name(i) + "its view gives a tracker another value, and an updater of this scene is run in Python, once, with the scene's own value");
+      return false;
+    }
+    if (any) {
+      const auto bytes = eval::view_scene(build.view(), i, diagnostics);
+      if (!bytes) return false;
+      PackageBuild own = build.beside(std::unique_ptr<schema::ScenePackageT>(schema::GetScenePackage(bytes->data())->UnPack()));
+      const auto first = std::uint32_t(build.resource_count());
+      schema::BakedT& made = baked(own);
+      made.tracks.clear(), made.morphs.clear(), made.trails.clear(), made.color_ranges.clear(), made.given.clear();
+      if (!spring_bakes(own, diagnostics, threads) || !step_bakes(own, diagnostics, threads, nullptr, nullptr) || !trail_bakes(own, diagnostics) ||
+          !morph_bakes(own, diagnostics) || !color_ranges(own, diagnostics))
+        return false;
+      auto g = std::make_unique<schema::GivenBakesT>();
+      g->view = i;
+      const auto take = [&](std::unique_ptr<schema::ResourceRef>& r) {
+        if (r && r->index() >= first) {
+          const auto b = own.resource(r->index());
+          *r = schema::ResourceRef(build.add_resource({b.begin(), b.end()}));
+        }
+      };
+      schema::BakedT& of = baked(own);
+      for (auto& t : of.tracks) take(t->data);
+      for (auto& m : of.morphs) take(m->data);
+      for (auto& t : of.trails) take(t->path);
+      g->tracks = std::move(of.tracks), g->morphs = std::move(of.morphs), g->trails = std::move(of.trails), g->color_ranges = std::move(of.color_ranges);
+      all.push_back(std::move(g));
+    }
+  }
+  baked(build).given = std::move(all);
+  const auto so_far = build.closed_so_far(diagnostics);
+  if (!so_far) return false;
+  const auto opened = eval::OpenedPackage::open(so_far->file, diagnostics, eval::OpenedPackage::Bytes::Known);
+  if (!opened) return false;
+  for (const std::uint32_t i : views) {
+    Diagnostics said;
+    const auto scene = eval::OpenedPackage::view(opened, i, said);
+    if (scene && scene->evaluator(said)) continue;
+    std::string why;
+    for (const Diagnostic& d : said.items()) why += (why.empty() ? "" : "; ") + d.message;
+    diagnostics.add(code("VIEW_UNSUPPORTED"), name(i) + "with the values that its view gives, the scene can't be worked out: " + why);
+    return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, eval::StepCallout* step_callout,
@@ -592,7 +659,7 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
     if (!eval::check_deferred_choices(*package, build.deferred_choices, diagnostics, &unchecked)) return false;
     build.deferred_choices = std::move(unchecked);  // finish() refuses a build that leaves one unchecked
   }
-  return true;
+  return given_bakes(build, diagnostics, threads);
 }
 
 bool entity_stage(PackageBuild& build, Diagnostics& diagnostics) {

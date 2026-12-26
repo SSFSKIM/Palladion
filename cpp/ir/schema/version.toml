@@ -71,5 +71,6 @@
 # 70: a view, what a camera sees as a picture: Footage.view (View, ViewGiven, Things), Read.frame of a
 #     Seen read, Composition.camera and laid_for (Eye).
 # 71: a place beside the scene that only views show: Group.space (Space).
-version = 71
-fingerprint = "ea3a6d81463878d718d6fabdf47b4538fc8ec452b082ba607a3ead0f94e4b0a5"
+# 72: a view with other values of trackers: View.given is drawn, and what the build bakes for it is GivenBakes, Baked.given.
+version = 72
+fingerprint = "67525450b748f13011cceb761411de5465f10755959c93e474014fb1b28194bb"
