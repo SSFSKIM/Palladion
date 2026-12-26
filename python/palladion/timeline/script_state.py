@@ -983,6 +983,9 @@ class ScriptState:
         for leaf in acting:
             if leaf.tangle is not None and isinstance(leaf.item, ReplacementTransform):
                 self._slots(leaf, False)  # the others may meet either shape, whichever is taken first
+        for leaf in acting:
+            if (comes := getattr(leaf.item, "_in_play", None)) is not None:
+                comes(self.plays, 0.0 if order is None else self._since(leaf, order), lambda point: self._about(point, order))
         waiting = self._fits(acting, order)
         filled = self._filled()
         for unit in units:
@@ -1005,6 +1008,31 @@ class ScriptState:
                         cut.publish()
             self._goes_by(unit)
         self._answers.clear()
+
+    @staticmethod
+    def _about(point, order) -> float:
+        """How many seconds after its play a word or an item's edge is at the least."""
+        from palladion.core.timing import FLICKS_PER_SECOND
+
+        item = getattr(point, "narration", None) or point.item
+        since = 0 if order is None else order.since(item, getattr(point, "which", "start"))
+        return (since + (getattr(point, "offset", None) or 0)) / FLICKS_PER_SECOND + float(point.later)
+
+    @staticmethod
+    def _since(leaf, order) -> float:
+        """How many seconds after its play a leaf begins at the least."""
+        from palladion.core.timing import FLICKS_PER_SECOND
+
+        from .composition import AnimationGroup
+
+        within = leaf.span[0] * float(leaf.place.run_time or 0) if leaf.span and leaf.span[0] else 0.0
+        item = leaf.place
+        while id(item) in order.places:  # the members of a group share its clock
+            group = order.places[id(item)][0]
+            if isinstance(group, AnimationGroup) and (part := group._part_of(item)) is not None:
+                within += part[0] * float(group.run_time or 0)
+            item = group
+        return order.since(leaf.place) / FLICKS_PER_SECOND + within
 
     def _fits(self, acting, order) -> dict:
         """Checks each motion into an area (`layout/moving_in.py`) that starts from what stands before the play.
@@ -1818,7 +1846,7 @@ class ScriptState:
                 return _partway(r)
             return _Decision.partial(_touched(item), _POINTS, "leaves its points aligned to another shape's, which "
                                                               "this build does not follow at the script's line")
-        if getattr(kind, "_SETS_VALUES", False):  # values, each with where it is as the play ends (`Change.destination`)
+        if getattr(kind, "_SETS_VALUES", False) or getattr(kind, "_SETS_PLACE", False):  # values, each with where it is as the play ends (`Change.destination`), and a place
             r = _ends(item, 1.0, end)
             return _NOOP_DECISION if r == 0.0 else _partway(r) if r is None or end is not None and r != 1.0 else \
                 _Decision.edit(item.mobjects[0], ())

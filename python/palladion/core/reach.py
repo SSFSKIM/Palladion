@@ -28,6 +28,7 @@ from palladion.expr import Expr, Graph, Op
 from . import nodes as N
 from . import timing as T
 from .bounds import Bounds
+from .rigs import Bent, Rig
 from .shaders import Shader
 from .tables import Copies, Table, may_read
 
@@ -413,6 +414,10 @@ class Reached:
             self._read(n, n.expressions(), t, t)
         elif isinstance(n, Copies):  # and worked out at the time of what copies by it
             self._read(n, n.table.expressions(), t, t)
+        if isinstance(n, Rig):
+            self._read(n, _exprs(n.expressions()), t, t)
+        if isinstance(bent := getattr(n, "bent", None), Bent):
+            self.need(bent.rig, t)
         if n.NAMES:  # what paints it; of a picture, all that its source draws
             for c in n.named():
                 self._need_seen(n, c, t, inside=isinstance(n, N.SoftPicture))

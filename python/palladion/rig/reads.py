@@ -96,6 +96,11 @@ def _reader():
                 return np.float64(target.node._at_rest[target.component])
             if target.channel == "property":
                 return super()._read(target, frame)
+            if target.channel == "rig_number":  # what a solid figure's rig says of a part of it (`figures.stage`)
+                said = self.__dict__.setdefault("rigs", {})
+                if (of := (id(target.node), target.component // 13)) not in said:
+                    said[of] = target.node._figure()._numbers_now(of[1])
+                return np.float64(said[of][target.component % 13])
             from palladion.mobject.plain_reads import _box_component
             from palladion.timeline.settled import _world
 

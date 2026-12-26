@@ -69,5 +69,8 @@
 #     shadow_spread and ground, FormCaster.lies; LightShadowed. FormPaint.torn: borders of light that run along strokes.
 #     And the W3C document's other blend modes: BlendMode.ColorDodge, ColorBurn, HardLight, Difference, Exclusion, Hue, Saturation,
 #     Color, Luminosity and PlusLighter.
-version = 80
-fingerprint = "6a6c13b3471926b7dd353f40fe054017b066b60730f214e80087ad7ed184a7b5"
+# 81: a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh, ColorBy.of,
+#     and a Surface's SampleTime.
+#     And a figure that a rig bends: Rig, SkinnedMesh, ReadChannel.RigNumber, RigProgram and SkinData with their stages.
+version = 81
+fingerprint = "905b0ffb5853f4d9b5d9754f7478e6035e3725fb9f633ef2ccf2780b5928b86c"

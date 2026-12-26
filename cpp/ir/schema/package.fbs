@@ -126,9 +126,9 @@ enum PropertyId : ushort {
   LensShift = 58,     // 2: of a Camera, by how much its lens moves the picture, in units of the frame. Base 0
   EdgeSoftness = 59,  // 1: of an Edge, how wide it is, in its user's units; of an EdgePlace, a share of that. Below 0 counts as 0
   Grain = 60,        // 1: how far a grain breaks up an Edge, or the ways between a gradient's colours, from 0 to 1
-  SampleTime = 61,    // 1: of a Table or a SampledField, the seconds along its samples, the first at 0. Unread where it has none. Of a
-                      // Footage, the seconds along it, its first frame at 0; stated nowhere, of one that is a generated
-                      // clip's, its slot's own clock (table Footage)
+  SampleTime = 61,    // 1: of a Table, a SampledField or a Surface of a SampledMesh, the seconds along its samples, the first
+                      // at 0. Unread where a table or a field has none. Of a Footage, the seconds along it, its first frame at 0; stated
+                      // nowhere, of one that is a generated clip's, its slot's own clock (table Footage)
   Strength = 62,      // 1: of a Density, how much of it there is (Density says of what). Base 1; below 0 counts as 0
   Shade = 63,         // 3: of a FormPaint, sRGB-encoded: what the place that no light reaches keeps of its colour. Base 1, 1, 1
   // Of a FrameFinish (which says what they are); every one but BloomFrom, ContrastAround and Exposure is held to 0 and more.
@@ -190,6 +190,10 @@ enum ReadChannel : ubyte {
   /// is while the camera moves. A WorldChoice that names no entry counts as 0 here. NaN only for a part that has no
   /// size.
   PlaceIn = 5,
+  /// Number `component` of a Rig's program (RigProgram.outputs, Rig.readings): a bone's place, turn and size in the figure's own space,
+  /// for a node that a hand holds or that stands at the eyes. It waits for the inputs of the rig that reach that number, and
+  /// for no other: who looks at the letter in her hand makes no circle. No frame.
+  RigNumber = 6,
 }
 
 /// An entry of Composition.reads, which a Read leaf names by its index.
@@ -1149,7 +1153,61 @@ table ParametricSurface {
 /// A triangle mesh: a MeshData resource.
 table MeshResource { data:ResourceRef (id: 0); }
 
-union SurfaceSource { ParametricSurface, MeshResource }
+/// The points of a SampledMesh at one moment: a blob that holds a block of palladion/ir/shape_block.h, role "shape".
+table ShapeSample {
+  points:uint (id: 0);          // an index into ScenePackage.blobs
+  low:Vec3 (id: 1);             // the box round its places
+  high:Vec3 (id: 2);
+}
+
+/// What a point does between two samples. Carried: it is a point of the thing itself, and goes along the curve that has
+/// both samples' places and their speeds. Mixed: the points are a grid's, through which the thing moves, so places are
+/// mixed evenly, and the speeds are the thing's own.
+enum ShapeBetween : ubyte { Carried = 0, Mixed = 1 }
+
+/// A mesh whose points are data over time: water, cloth, a skin, a simulation, a surface that was solved elsewhere. Where
+/// it lies along its samples is the node's SampleTime, or the scene's time where that is absent; before the first and
+/// after the last it holds still. A frame reads the samples round its moments and no other.
+table SampledMesh {
+  mesh:ResourceRef (id: 0);     // a ShapeMesh
+  samples:[ShapeSample] (id: 1);  // one at least
+  sample_step:long (id: 2);     // flicks from one sample to the next, over 0
+  between:ShapeBetween (id: 3);
+  values:[string] (id: 4);      // the names of the numbers that every block has at each point, 4 at most, unique
+}
+
+/// A figure's rig: what moves its bones and its skins, as steps over numbers. A definition, as a Table is: it draws nothing.
+/// Its place in the tree is where the figure stands: a surface that it bends (SkinnedMesh), and a node that takes a bone's
+/// place from it (ReadChannel.RigNumber), have the same parent.
+///
+/// The inputs are the only way in. No step reads the time, a node, a column or a field, and a program with one that does is
+/// refused: so what a bone waits for, what a frame's hash holds and what many figures share follow from the inputs alone.
+/// Below a Copies, `values` may read the copy's row, a phase or a height of its own; until the engine works that out it is
+/// refused by name.
+table Rig {
+  program:ResourceRef (id: 0);  // a RigProgram
+  inputs:[uint] (id: 1);        // which of the program's inputs are told, ascending; every other is at rest
+  values:ExprRef (id: 2);       // an output for each of them; absent where none is told
+  readings:[RigReading] (id: 3);  // what may be read of it (ReadChannel.RigNumber); in turn they are all of the program's outputs
+}
+/// Some of a rig's numbers that are read together: of a bone its place (3), its turn (a quaternion, w first) and its size (3).
+table RigReading {
+  name:string (id: 0);          // unique in its rig
+  count:uint (id: 1);
+  waits:[uint] (id: 2);         // the inputs that reach them, by their place in Rig.inputs, ascending: the program's steps say the same
+}
+
+/// A mesh that a rig bends. Its points are in the surface's own space, as the rig gives them: beside the rig it stands where the
+/// figure stands, and anywhere else it is the same pose at another place, a statue of it.
+table SkinnedMesh {
+  mesh:ResourceRef (id: 0);     // a ShapeMesh of the points that the skin's stages leave; absent where the last of them divides faces
+  skin:ResourceRef (id: 1);     // a SkinData
+  rig:uint = 4294967295 (id: 2);  // the Rig
+  part:uint (id: 3);            // RigProgram.parts': which of them bends it
+  slot:uint (id: 4);            // SkinDivide.slots': which of them this is; else 0
+}
+
+union SurfaceSource { ParametricSurface, MeshResource, SampledMesh, SkinnedMesh }
 
 /// A colour of a palette at a place from 0 to 1: sRGB-encoded, opaque (the surface's Opacity is its alpha).
 struct PaletteStop { place:double; color:Vec3; }
@@ -1167,6 +1225,7 @@ table ColorBy {
   automatic:bool (id: 4);
   low:double (id: 5);
   high:double (id: 6);
+  of:uint (id: 7);                    // of Vertex on a SampledMesh, which of its values; else 0
 }
 
 /// Thin lines of constant u and v on a ParametricSurface, evenly spaced over its domain with both ends: `u` of the
@@ -1482,6 +1541,7 @@ union NodeKind {
   Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
   Edge, EdgePlace, Copies, SampledField,
   Density, FrameFinish, Footage,
+  Rig,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that

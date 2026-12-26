@@ -5,6 +5,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <map>
 #include <queue>
 #include <set>
 #include <unordered_map>
@@ -34,7 +35,7 @@ constexpr S::PropertyId kStandProps[] = {S::PropertyId::WorldChoice, S::Property
 /// world transform and its geometry's own expressions: what a box read depends on.
 constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
                                             S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
-                                            S::PropertyId::Geometry};
+                                            S::PropertyId::Geometry, S::PropertyId::SampleTime};
 /// What a Morph path computes from its MorphProgress besides its points: the style between its
 /// endpoints' (morph_bake.h). Each is that property's own step, after the progress's.
 constexpr S::PropertyId kMorphStyleProps[] = {S::PropertyId::FillColor, S::PropertyId::FillOpacity,
@@ -114,7 +115,11 @@ struct Roots {
           append_node(g, ps->y());
           append_node(g, ps->z());
           if (const S::ColorBy* c = s->color_by(); c && c->value() == S::SurfaceValue::Formula) append_node(g, c->formula());
+        } else if (const S::SkinnedMesh* k = s->source_as_SkinnedMesh()) {
+          if (const S::Rig* rig = k->rig() < nodes->size() ? nodes->Get(k->rig())->kind_as_Rig() : nullptr) append(g, rig->values());
         }
+      } else if (const S::Rig* rig = n.kind_as_Rig()) {
+        append(g, rig->values());
       } else if (const S::Form* f = n.kind_as_Form()) {
         append(g, f->values());
       } else if (const S::RestMesh* net = n.kind_as_RestMesh(); net && net->terms()) {
@@ -273,6 +278,7 @@ void read_targets(const S::Composition& comp, const S::Read& read, std::span<con
     each_eye(comp, [&](std::uint32_t m) { out.push_back({m, kWorldFrame}); });
     return;
   }
+  if (read.channel() == S::ReadChannel::RigNumber) return out.push_back({read.node(), read.node()});  // its inputs, wherever it stands
   if (!is_box(read.channel())) {
     if (read.node() != read.frame()) out.push_back({read.node(), read.frame()});
     return;
@@ -327,6 +333,7 @@ std::optional<std::string> read_entry_invalid(const S::Composition& comp, std::u
   if (frame == kWorldFrame)
     return channel == S::ReadChannel::PlaceIn ? std::optional<std::string>("a PlaceIn read names no part (frame) to answer for") : std::nullopt;
   if (channel == S::ReadChannel::Seen) return "a Seen read names a frame; it answers in the frame's own coordinates";
+  if (channel == S::ReadChannel::RigNumber) return "a RigNumber read names a frame; it answers in the figure's own space";
   if (channel == S::ReadChannel::PlaceIn)
     return frame < nodes ? std::nullopt : std::optional("a PlaceIn read's part, node " + std::to_string(frame) + ", does not exist");
   const std::string at =
@@ -345,6 +352,7 @@ std::vector<std::size_t> read_dependencies(const S::Composition& comp, std::uint
                                            std::span<const std::vector<std::uint32_t>> children,
                                            std::span<const char> unplaced) {
   using K = EvalStep::Kind;
+  if (channel == S::ReadChannel::RigNumber) return {};  // what its inputs read: read_graph has that
   std::vector<std::size_t> out;
   auto parent_of = [&](std::uint32_t m) { return comp.nodes()->Get(m)->parent(); };
   // What a node's local transform is made of (scene.cpp local_of): its transform
@@ -418,6 +426,7 @@ std::uint32_t read_components(S::ReadChannel channel, S::PropertyId property) {
     case S::ReadChannel::PointsBox: return 6;
     case S::ReadChannel::Seen: return 7;
     case S::ReadChannel::PlaceIn: return 3;
+    case S::ReadChannel::RigNumber: return kMostRigNumbers;
     default: return 0;
   }
 }
@@ -516,6 +525,9 @@ void each_source(const S::Composition& comp, const ReadAt& e, std::span<const st
       return;
     case S::ReadChannel::PlaceIn:
       for (const std::uint32_t n : {e.node, e.frame}) of_world(n, layout_space(comp, n)), of_layer(n);
+      return;
+    case S::ReadChannel::RigNumber:
+      geometry(e.node);
       return;
     default: {
       std::vector<std::uint32_t> sub;
@@ -725,6 +737,72 @@ std::vector<std::uint32_t> earliest_ready_order(const StepLists& deps, const Ste
   return order;
 }
 
+std::optional<std::vector<std::uint32_t>> rig_inputs(const S::Rig& rig, std::uint32_t component) {
+  std::uint32_t at = 0;
+  for (std::uint32_t k = 0; rig.readings() && k < rig.readings()->size(); ++k) {
+    const S::RigReading& of = *rig.readings()->Get(k);
+    if (component >= at && component - at < of.count()) {
+      std::vector<std::uint32_t> out;
+      for (std::uint32_t w = 0; of.waits() && w < of.waits()->size(); ++w) out.push_back(of.waits()->Get(w));
+      return out;
+    }
+    at += of.count();
+  }
+  return std::nullopt;
+}
+
+std::optional<RigWaits> rig_waits(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostics& d) {
+  const S::Composition* comp = pkg.composition();
+  const auto* reads = comp ? comp->reads() : nullptr;
+  RigWaits made;
+  auto &out = made.all, &own = made.own;
+  const auto is_rig = [&](std::uint32_t r) { return reads->Get(r)->channel() == S::ReadChannel::RigNumber; };
+  bool any = false;
+  for (std::uint32_t r = 0; reads && r < reads->size() && !any; ++r) any = is_rig(r);
+  if (!any) return made;
+  out.resize(reads->size()), own.resize(reads->size());
+  std::map<std::pair<std::uint32_t, std::vector<std::uint32_t>>, std::vector<std::uint32_t>> known;  // the numbers of a bone wait for the same
+  const std::vector<char> reading = reading_nodes(graph);
+  for (std::uint32_t r = 0; r < reads->size(); ++r) {
+    const S::Rig* rig = is_rig(r) ? comp->nodes()->Get(reads->Get(r)->node())->kind_as_Rig() : nullptr;  // else check_rigs has refused it
+    const auto inputs = rig ? rig_inputs(*rig, reads->Get(r)->component()) : std::nullopt;
+    if (!inputs || !rig->values() || !rig->values()->outputs()) continue;
+    const auto [at, fresh] = known.try_emplace({reads->Get(r)->node(), *inputs});
+    if (fresh) {
+      std::vector<std::uint32_t> roots;
+      for (const std::uint32_t k : *inputs)
+        if (k < rig->values()->outputs()->size()) roots.push_back(rig->values()->outputs()->Get(k));
+      at->second = reads_of(graph, roots, reading);
+      std::erase_if(at->second, [&](std::uint32_t q) { return reads->Get(q)->captured(); });
+    }
+    own[r] = at->second;
+  }
+  std::vector<char> state(reads->size(), 0);  // 1: being gone through, 2: done
+  std::function<bool(std::uint32_t)> go = [&](std::uint32_t r) {
+    if (state[r] == 2) return true;
+    if (state[r] == 1) {
+      d.add(ir::code("EXPR_READ_CYCLE"), "a bone of " + node_name(*comp, reads->Get(r)->node()) + " follows itself: an input that moves it reads where it is");
+      return false;
+    }
+    state[r] = 1;
+    for (const std::uint32_t q : own[r]) {
+      if (!is_rig(q)) {
+        out[r].push_back(q);
+      } else {
+        if (!go(q)) return false;
+        out[r].insert(out[r].end(), out[q].begin(), out[q].end());
+      }
+    }
+    std::sort(out[r].begin(), out[r].end());
+    out[r].erase(std::unique(out[r].begin(), out[r].end()), out[r].end());
+    state[r] = 2;
+    return true;
+  };
+  for (std::uint32_t r = 0; r < reads->size(); ++r)
+    if (is_rig(r) && !go(r)) return std::nullopt;
+  return made;
+}
+
 std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostics& d) {
   ReadGraph out;
   const S::Composition* comp = pkg.composition();
@@ -919,6 +997,14 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   for (std::uint32_t r = 0; r < read_count; ++r) {
     const S::Read& e = *reads->Get(r);
     read_deps[r] = read_dependencies(*comp, e.node(), e.channel(), e.property(), e.frame(), children, out.unplaced);
+  }
+  const auto rigs = rig_waits(pkg, graph, d);
+  if (!rigs) return std::nullopt;
+  for (std::uint32_t r = 0; r < rigs->all.size(); ++r) {
+    std::vector<std::size_t>& all = read_deps[r];
+    for (const std::uint32_t q : rigs->all[r]) all.insert(all.end(), read_deps[q].begin(), read_deps[q].end());  // none of them a rig's
+    std::sort(all.begin(), all.end());
+    all.erase(std::unique(all.begin(), all.end()), all.end());
   }
   for (std::uint32_t i = 0; i < count; ++i) {
     for (S::PropertyId p : kTransformProps) waits_for(transform(i), prop(i, p));
@@ -1363,7 +1449,7 @@ std::array<double, 6> box_of(std::uint32_t node, bool anchors, const NodeAt& at,
       }
       continue;
     }
-    if (n.geometry.kind == NodeGeometry::Kind::Mesh || n.geometry.kind == NodeGeometry::Kind::Kernel) {
+    if (n.geometry.kind == NodeGeometry::Kind::Mesh || n.geometry.kind == NodeGeometry::Kind::Kernel || n.geometry.kind == NodeGeometry::Kind::Shape) {
       const Mat4& w = in_frame ? in_frame(m) : n.world;
       // As a trail's: a mesh's own box serves where each output coordinate takes one input coordinate,
       // and a formula's points always do, whose own box is an enclosure and may be larger.

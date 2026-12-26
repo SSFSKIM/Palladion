@@ -62,7 +62,7 @@ using eval::kPaintProps;
 using eval::kTransformProps;
 inline constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
                                                    S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
-                                                   S::PropertyId::Geometry, S::PropertyId::Choice};
+                                                   S::PropertyId::Geometry, S::PropertyId::Choice, S::PropertyId::SampleTime};
 
 /// D19 at open (carry.cpp): the nodes under the view group, its read nodes, and whether the decision
 /// holds for the package. With it on, D5's pass carries two flags down the tree where it carried one:

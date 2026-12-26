@@ -66,8 +66,10 @@ frame_snapshot.cpp	69fc6c244316c3f4c9b0550a59c54df7
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 # C12 (schema 68, varies.cpp written with it): a step that sees outside its domain only what goes by the film's frame
 # (Node.at_opening) does not vary within one; from frame to frame varies.cpp asks whether its own time rests (OwnTimes::rests).
-static_path.cpp	8f4c0a652a9662178b5922b007aed816
-read_dependencies	91141994ac665c0e703df85f0e8bd462
+static_path.cpp	7cd5ebe7f018f75409cd448ab5d724dd
+# PC read (schema 81): a read of a rig's number waits for the inputs that reach it (rig_waits), and a surface that a rig bends for all that
+# its rig is told; varies.cpp takes such a read as one that varies always.
+read_dependencies	8b3264c22cbe511821b6f9d093927125
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
 progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
@@ -93,7 +95,7 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # shader that reads one does by the list of its fields'.
 # C2 read (schema 80): a form's light waits for its casters' fades, fills and places, and for their forms, which
 # PictureWaits carries to varies.cpp and still.cpp as its lamps'; and a paint's step for the form that they lie on.
-read_graph	4b10cf3fc6dc70227268714306a57cc5
+read_graph	906689309bbfe82820362d571cf1c69d
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
@@ -121,6 +123,10 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # holds it, for a memo holds only what draws in 2D (open.cpp geometry_slot).
 # C2 read (what lies on a lit form): the box of a node that is asked only for what comes near it is that of its control points, which
 # the memo's value holds as it does the tight one; which of the two is known at the opening.
-run_geometry	cfedc3f130f0cf9511ecf59002521d9d
+# C5 read (schema 81): a mesh whose points are given over time stands where its SampleTime says, a geometry property here as
+# there (program.h); it goes through no memo, and what a frame says of it is writer.cpp's shape_at.
+# PC read (schema 81): a mesh that a rig bends takes its numbers from the rig's row, which follows from what the rig is told alone; it goes
+# through no memo, and what a frame says of it is writer.cpp's bent_at.
+run_geometry	95a752db62c3419bdf28a3f2d0e314d0
 run_step's geometry case	52580a7cff3f74fd5fb7e38d0787c542
 warp	4f932bc16783ca59422dd96c69fcdee8

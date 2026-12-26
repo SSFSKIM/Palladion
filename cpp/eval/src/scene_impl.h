@@ -43,6 +43,7 @@
 #include "palladion/eval/trail.h"
 #include "form_ground.h"
 #include "palladion/ir/footage.h"
+#include "rigs.h"
 
 namespace palladion::eval {
 
@@ -557,6 +558,22 @@ struct NodePrep : SourcePrep {
   bool surface_varies = false;
   bool surface_time = false;  // it reads time, itself or through a read (K1.e)
   KernelInfo kernel;
+  /// A mesh whose points are given over time (package.fbs SampledMesh).
+  struct ShapePrep {
+    std::vector<ir::Hash> blocks;  // the blobs' SHA-256, sample after sample
+    std::vector<Bounds> boxes;
+    std::int64_t step = 0;         // flicks
+    bool carried = false;
+    std::uint32_t points = 0, vertices = 0, triangles = 0;
+    /// Where it stands so many seconds along its samples, counted in samples; at the first before it, and the last after it.
+    double along(double seconds) const;
+    /// The box round it there: between two samples as far between their boxes.
+    Bounds box(double along) const;
+  };
+  std::shared_ptr<const ShapePrep> shape;
+  std::shared_ptr<const RigPrep> rig;    // of a Rig
+  std::shared_ptr<const SkinPrep> skin;  // of a surface that one bends
+  std::uint32_t shape_value = kNone;  // which of its values its colour by value follows
   /// A Surface coloured by value (package.fbs ColorBy), its range found where the build found it.
   struct ColorByPrep {
     S::SurfaceValue value = S::SurfaceValue::Z;
@@ -646,7 +663,7 @@ struct NodePrep : SourcePrep {
     return any_source([](const SourcePrep& s) { return bool(s.curve); });
   }
   bool source_timed() const {
-    return any_source([](const SourcePrep& s) { return s.timed(); });
+    return any_source([](const SourcePrep& s) { return s.timed(); }) || (skin && skin->rig->timed);
   }
   /// The points a box read or a capture takes of its path resource at that instant: none at the
   /// empty choice, nor for a slot's entry that is placed (its geometry is the placed path).
@@ -1162,7 +1179,8 @@ struct SceneEvaluator::Impl {
   S::Look look = S::Look::Film;
   std::array<double, 2> frame_size{};
   double curve_tolerance = 0;                             // frame units (scene.cpp)
-  std::map<ir::Hash, std::vector<std::uint8_t>> derived;  // kernels
+  std::map<ir::Hash, std::vector<std::uint8_t>> derived;  // kernels, and skins whose faces are divided with their meshes
+  std::map<ir::Hash, OpenedSkin> skins;                   // by the package's
   std::array<bool, kPropertyCount> active{};               // properties evaluation computes (scene.cpp)
   bool blends = false;  // some node's blend is not Normal
   /// The nodes that are a picture, a clip or a mask, or may stand beside another, ascending; per node the innermost of
@@ -1258,6 +1276,9 @@ struct SceneEvaluator::Impl {
   /// The reads that share one computation, by (node, channel, frame): a box's (one subtree
   /// walk serves them all), and a World read's in a frame (one product of locals).
   std::map<std::tuple<std::uint32_t, S::ReadChannel, std::uint32_t>, std::vector<std::uint32_t>> read_groups;
+  /// Of the reads of rigs' numbers: what their inputs read, and what of the rig's program gives each (by read; empty without any).
+  std::vector<std::vector<std::uint32_t>> rig_reads;
+  std::vector<std::shared_ptr<const RigPartOf>> rig_parts;
   std::vector<std::vector<std::uint32_t>> children;
 
   // Captures (captures.h): the clips with the read graph's steps, and each of its
@@ -1283,7 +1304,9 @@ struct SceneEvaluator::Impl {
   bool densities = false;
   /// A surface's material is a shader's, which none holds either.
   bool materials = false;
-  bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !densities && sky_picture < 0; }
+  /// A mesh whose points are given over time, which none holds either.
+  bool shapes = false;
+  bool has_snapshots() const { return !pictures && !effects && !materials && !shapes && !rows && !densities && sky_picture < 0; }
   /// The scene's FrameFinish node, or -1; and by entity, whether that is of what it says is fixed to the frame (finish.h
   /// over_finish), empty for none.
   std::int32_t finish = -1;
@@ -1638,6 +1661,8 @@ struct SceneEvaluator::Impl {
   /// does not declare (the external step stage, step_bake.h) is taken through this, as
   /// take_reads takes a declared one.
   double read_value(const ReadEntry& e, const StepScene& scene, const Activation& activation) const;
+  /// Read `r`'s number of a rig, what its inputs read having been taken.
+  double rig_number(std::uint32_t r, const StepScene& scene) const;
   /// The base value of node `node`'s `property` at `t`: what holds where no clip of its track
   /// is in force or held, and what a clip that starts from the current value with no
   /// predecessor starts from. A Morph's fill and stroke (C3 AD15): its bake's at the progress

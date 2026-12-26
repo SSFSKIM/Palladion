@@ -122,12 +122,21 @@ def member_read(handle) -> None:
         h = o
 
 
+HELD = [False]  # whether anything lies in a hand of a solid figure at some time of the film (`figures.holding`)
+
+
+def _in_hand(h, groups: list) -> list:
+    """Points of what is round `h` as a hand has them that holds it."""
+    got = h.__dict__.get("_lent") if HELD[0] else None
+    return groups if got is None else got.groups(groups)
+
+
 def to_scene(handle, groups: list) -> list:
     """`handle`'s own point groups, in its owner's coordinates, mapped up the chain of
     owners above it to the scene's."""
-    h = handle
+    h, groups = handle, _in_hand(handle, groups)
     while (o := owner_of(h)) is not None:
-        groups = o._member_groups(h, groups)
+        groups = _in_hand(o, o._member_groups(h, groups))
         h = o
     return groups
 
@@ -138,7 +147,7 @@ _PROBE = np.vstack([np.zeros(3), np.identity(3)])
 def scene_affine(handle):
     """`(A, b)` with `x_scene = A x + b` for `handle`'s own coordinates (`b` may hold
     expressions), read through the same chain as every read; None when no owner holds it."""
-    if owner_of(handle) is None:
+    if owner_of(handle) is None and not (HELD[0] and "_lent" in handle.__dict__):
         return None
     (a, off), = to_scene(handle, [(_PROBE.copy(), (None, None, None))])
     return _affine(a, off)
@@ -154,6 +163,9 @@ def scene_edits(handle) -> list:
     if A.dtype != object:
         return [(A, b)]
     out, h, still = [], handle, [0.0, 0.0, 0.0]
+    if HELD[0]:
+        (a, off), = _in_hand(h, [(_PROBE.copy(), (None, None, None))])
+        out = [_affine(a, off)]
     while (o := owner_of(h)) is not None:
         (a, off), = o._member_groups(h, [(_PROBE.copy(), (None, None, None))])
         A, b = _affine(a, off)
@@ -220,6 +232,9 @@ def scene_linear(handle):
     from .frame import matmul3
 
     A, h = None, handle
+    if HELD[0] and "_lent" in h.__dict__:
+        (a, off), = _in_hand(h, [(_PROBE.copy(), (None, None, None))])
+        A = _affine(a, off)[0]
     while (o := owner_of(h)) is not None:
         M = o._member_linear(h)
         A = M if A is None else matmul3(M, A)

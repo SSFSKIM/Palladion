@@ -73,6 +73,9 @@ class _Number:
     def _ways_through(self, keys, start, **how) -> dict:
         return act(keys, start, **how)
 
+    def _by_order(self) -> dict:
+        return {}
+
     def _value_of(self, way, t) -> None:
         return None
 
@@ -160,7 +163,7 @@ class Act(Animation):
         self._poses = self._timed(self._thought())  # until the words' times are known
         hands = dict.fromkeys(c[0] for m in self._moments for c, v in m.pose.items() if c[1] == "reach" and v)
         about = {h: at for h in hands if arc and (at := rig._round(h)) is not None}
-        self._how, self._rig = {**how, "about": about, "arc": arc}, rig
+        self._how, self._rig = {**how, "about": about, "arc": arc, **rig._by_order()}, rig
         self._work_out(rig._starts([m.pose for m in self._moments]))
         self._moves()
         super().__init__(subject, run_time=(0, None) if self._cued else self.seconds if run_time is None else run_time, rate_func=rate_func, key=key)
@@ -230,10 +233,27 @@ class Act(Animation):
         self.__dict__.update(_begins=begins, _ends=ends, _last=last)
         return out
 
+    def _in_play(self, play: int, later: float, about) -> None:
+        """The script has come to the play in which the act is, `later` seconds after its begin at the least, before any act of it starts there. `about`: how
+        many seconds after the play begins a word or an item's edge is, as near as is known before the timeline is."""
+        when = self._how.get("when")
+        if when is None or not when.matters(self._start, [m.pose for m in self._moments]):
+            return
+        if self._cued:  # who takes a thing first goes by the words too
+            self.__dict__["_poses"] = self._timed(lambda point, last: max(about(point) - later, last + 1e-3 if last else 0.0))
+            when.comes(play, later)
+            self._work_out(self._start)
+        else:
+            when.comes(play, later, self.length[1] / self.seconds if self.seconds else 1.0)
+
     def _starts_here(self, state) -> None:
         """The script has come to where the act starts (`ScriptState`): what stands where every pose of it has it is no part of it,
         and another play may move that."""
-        if (stand := self._rig._elsewhere(self._start, [m.pose for m in self._moments])) is not None:
+        poses = [m.pose for m in self._moments]
+        stand = self._rig._elsewhere(self._start, poses)
+        if stand is None and (when := self._how.get("when")) is not None and when.matters(self._start, poses):
+            stand = self._rig._starts(poses)
+        if stand is not None:
             self._goes_from(stand, state)
             self._moves()
         said = self._rig._all_said()
@@ -483,10 +503,18 @@ class Walk(Animation):
 
     It takes the time its steps take, the arms' coming to rest included; `run_time` plays it in another. A walk is added to
     the pose, so she walks and waves; while her feet are on the ground it is the walk that has her legs. One walk begins
-    where the one before it ended, or broke off."""
+    where the one before it ended, or broke off.
+
+    **A solid figure** (`P.Figure`) walks over the ground of the scene: `to=` a place or a thing, before which it stops with room for its knees (`before=` says how far from its
+    middle), `through=` places on the way, which then is a curve. It turns to where it goes, on the spot first where that is behind it, and at last to what it is `facing=`; with
+    `facing=` alone it turns where it stands, and `to=chair, facing="away"` has it stand before the chair with its back to it, to sit down there. `by=` is straight ahead, below 0 backward. `ground`: the ground's height at a place of the scene, `lambda x, y: ...`."""
 
     _SETS_VALUES = True
     _known = False
+
+    def __new__(cls, rig=None, *args, **more):
+        solid = getattr(rig, "_walk", None)  # one with bones in the round has a walk of its own (`figures.walking`)
+        return super().__new__(cls) if solid is None or isinstance(rig, Rig) else solid(*args, **more)
 
     def __init__(self, rig: Rig, to=None, *, by: float | None = None, mood: str | Mapping[str, float] | G.Gait | Paces | Sequence = "usual", push: float = 1.0, stand=..., first: str | None = None,
                  ground=None, facing: str | None = None, run_time=None, rate_func=linear, key: str | None = None, **gait):
@@ -544,18 +572,10 @@ class Walk(Animation):
 
     def _by_step(self, by: float) -> list:
         """How it goes, as its legs are told it: on two, of several ways one after the other, a gait for each step."""
-        if len(self._how) == 1 or isinstance(self._rig.limbs, Legs):
+        if isinstance(self._rig.limbs, Legs):
             return self._how
-        leg, steps, far = self._rig.limbs.leg, [], abs(by)
-        sole = self._rig._sole or G.sole_of(leg)
-        while True:
-            steps = [over(self._how, (k + .5) / (len(steps) + 1)) for k in range(len(steps) + 1)]
-            long = leg * sum(g.stride for g in steps)
-            # A step ends on the foot that the next one leaves, so it goes no farther than that one's gait lets the legs reach.
-            fits = all(leg * g.stride * far / long <= G.farthest(on, leg, sole) for g, on in zip(steps, [*steps[1:], steps[-1]]) if on.double >= 0)
-            if long >= far - .5 * leg * self._how[-1].stride and fits or long > 2 * far + leg * steps[0].stride:
-                break
-        return steps
+        leg = self._rig.limbs.leg
+        return by_step(self._how, leg, self._rig._sole or G.sole_of(leg), abs(by))
 
     def _stands(self) -> dict:
         """The figure's walking numbers at this line of the script."""
@@ -644,6 +664,20 @@ class Walk(Animation):
             out.append(Change(rig._step(n).node, "value", lambda p, cur, i=i: (X.sampled(self._table, self.alpha(p), i), 0.0),
                               destination=(after[n], 0.0)))
         return out
+
+
+def by_step(how: list, leg: float, sole, far: float) -> list:
+    """Of several ways of going on two legs, one after the other, a gait for each step of a way so `far`; of one, that one."""
+    if len(how) == 1:
+        return how
+    steps: list = []
+    while True:
+        steps = [over(how, (k + .5) / (len(steps) + 1)) for k in range(len(steps) + 1)]
+        long = leg * sum(g.stride for g in steps)
+        # A step ends on the foot that the next one leaves, so it goes no farther than that one's gait lets the legs reach.
+        fits = all(leg * g.stride * far / long <= G.farthest(on, leg, sole) for g, on in zip(steps, [*steps[1:], steps[-1]]) if on.double >= 0)
+        if long >= far - .5 * leg * how[-1].stride and fits or long > 2 * far + leg * steps[0].stride:
+            return steps
 
 
 def _same(a: dict, b: dict) -> bool:

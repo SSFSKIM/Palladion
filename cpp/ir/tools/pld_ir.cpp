@@ -418,6 +418,13 @@ int evaluate(int argc, char** argv) {
         case Kind::PathResource: line += "\"PathResource\",\"resource\":\"" + n.geometry.resource.hex() + "\""; break;
         case Kind::Mesh: line += "\"Mesh\",\"resource\":\"" + n.geometry.resource.hex() + "\""; break;
         case Kind::Kernel: line += "\"Kernel\",\"resource\":\"" + n.geometry.resource.hex() + "\""; break;
+        case Kind::Shape:
+          line += "\"Shape\",\"resource\":\"" + n.geometry.resource.hex() + "\",\"along\":" + hex_floats(&n.geometry.along, 1);
+          if (n.geometry.bent) {
+            const std::vector<double> bent(n.geometry.bent->begin(), n.geometry.bent->end());
+            line += ",\"bent\":" + hex_floats(bent, bent.size());
+          }
+          break;
         case Kind::Trail:  // a range of its polyline (trail.h): segments first..last, last 0 for none
           line += "\"Trail\",\"resource\":\"" + n.geometry.resource.hex() + "\",\"first\":" +
                   std::to_string(n.geometry.first) + ",\"last\":" + std::to_string(n.geometry.last);

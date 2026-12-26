@@ -36,6 +36,7 @@ even a pin to the child's own start.
 from __future__ import annotations
 
 import contextlib
+import sys
 from dataclasses import dataclass, replace
 from enum import Enum, auto
 from fractions import Fraction
@@ -180,6 +181,10 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             from .view import emit
 
             emit(scene, compiler)
+            if (held := sys.modules.get("palladion.figures.holding")) is not None and held._FIGURES:
+                from palladion.figures import glints
+
+                glints.settle(core)  # by the camera and the lamps as they are now
             if "lens" in compiler.__dict__:
                 compiler.lens.bind_live_boxes()
             if compiler.traces():  # after the camera and the lens have settled every read's node and frame
@@ -786,8 +791,13 @@ class Compiler(PresenceMixin):
         """How each object stands before the camera, and the lamps by the solids, once every clip is written (`mobject/world.py`,
         `light/lamp.py`)."""
         from palladion import light
+        from palladion.mobject import membership
         from palladion.mobject.world import place
 
+        if membership.HELD[0]:
+            from palladion.figures import holding
+
+            holding.place(self)
         place(self)
         light.stand(self)
 

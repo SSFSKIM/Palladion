@@ -256,7 +256,8 @@ class ReadTarget:
 
 READ_CHANNELS = {"property": fb.ReadChannel.Property, "world": fb.ReadChannel.World,
                  "anchor_box": fb.ReadChannel.AnchorBox, "points_box": fb.ReadChannel.PointsBox,
-                 "seen": fb.ReadChannel.Seen, "place_in": fb.ReadChannel.PlaceIn}
+                 "seen": fb.ReadChannel.Seen, "place_in": fb.ReadChannel.PlaceIn,
+                 "rig_number": fb.ReadChannel.RigNumber}
 
 
 STANDS = {"world": fb.Stands.World, "flat": fb.Stands.Flat, "fixed": fb.Stands.Fixed}
@@ -2237,6 +2238,11 @@ class Surface(Node):
     cut = 0.0
     whole = None  # a function's components from before it was drawn on bit by bit: what the default lamps are fitted to
     uvs = uvs2 = tangents = values = colors = None  # of a mesh, flat arrays
+    # Of a mesh whose points are data over time (`core/shapes.py`): its record, and which of its values `color_by` "vertex" is.
+    # `mesh` and the rest then are its first moment's.
+    shape = shape_value = None
+    bent = None  # of one that a rig bends (`core/rigs.py`)
+    sample_time = Prop(P.SampleTime, 1)  # and the seconds along its samples
     base_color = Prop(P.BaseColor, 3)
     metalness = Prop(P.Metalness, 1)
     roughness = Prop(P.Roughness, 1)
