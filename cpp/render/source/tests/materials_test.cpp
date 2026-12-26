@@ -327,6 +327,28 @@ struct BoardExactly : IPaintedSurface {
         return shown(sum / 256.0);
     }
 };
+// The same pattern as what lamps light, and as each pixel shows it.
+struct ShinesBoard : ISurfaceMaterial {
+    struct Params { float rings, cells, line; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) {
+        const Board.Params q = { p.rings, p.cells, p.line };
+        return metalRough(Board.seen(q, at.own.xy), 0.0, 0.5);
+    }
+};
+struct ShinesBoardExactly : ISurfaceMaterial {
+    struct Params { float rings, cells, line; };
+    static const uint reads = kAskedOnce;
+    static Material eval(Params p, MaterialPoint at) {
+        const Board.Params q = { p.rings, p.cells, p.line };
+        float3 sum = 0.0;
+        for (uint k = 0u; k < 256u; ++k) {
+            const float2 way = (float2(k & 15u, k >> 4) + 0.5) / 16.0 - 0.5;
+            sum += Board.seen(q, at.own.xy + at.ownX.xy * way.x + at.ownY.xy * way.y);
+        }
+        return metalRough(sum / 256.0, 0.0, 0.5);
+    }
+};
 // What the two are carved out of. MatterTold is `base` wherever all that it is told holds.
 struct MatterSame : IMatter {
     struct Params { float3 base; };
@@ -646,7 +668,7 @@ const auto kPaint = [](const std::string& type, const auto& values, std::vector<
       else if (s.pkg->composition->nodes[n]->kind.AsCamera()) s.base(n, P::ExposureEv100, constant({exposure}));
     const std::vector<U> named = lamps(s);
     for (const U n : {hills, card}) {
-      const U shader = s.shader(type == "Shines" ? At::SurfaceMaterial : At::PaintedSurface, type, kLook);
+      const U shader = s.shader(type.starts_with("Shines") ? At::SurfaceMaterial : At::PaintedSurface, type, kLook);
       s.shader_of(shader).lamps = named;
       for (const auto& [name, value] : values) s.shader_value(shader, name, value);
       s.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
@@ -718,6 +740,9 @@ TEST_F(Materials, AHardEdgeInAMaterialIsDrawnWithoutSteps) {
     ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Board", values, +none)}, drawn));
     ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("BoardExactly", values, +none)}, exact));
     EXPECT_LE(apart(name, drawn, exact), rms) << name;
+    ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("ShinesBoard", values, +none)}, drawn));
+    ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("ShinesBoardExactly", values, +none)}, exact));
+    EXPECT_LE(apart(std::string(name) + ", lit", drawn, exact), rms) << name;
   }
   // By what a mesh's corners hold, which a formula's surface has none of.
   const auto contours = [&](const std::string& type) {

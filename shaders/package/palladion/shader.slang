@@ -824,6 +824,49 @@ public struct AnswersMean {
     }
 }
 
+// What light a surface sends back straight on, unscattered (light/lamps.slang's mirroredStraight).
+static const float kMirrored = 0.04;
+float3 mirroredOf(float3 base, float metal) { return kMirrored * (1.0 - metal) + base * metal; }
+// For the engine: the mean of the materials that one surface has at several places of a pixel, as a material. What it scatters and what
+// it mirrors are the means of theirs, so that a gold line on black has the light of both in its pixels. Its highlight is as wide as
+// theirs together, and wider by how far their normals lie apart: what is finer than a pixel is a rougher surface.
+public struct MaterialsMean {
+    public float3 scattered, mirrored, light, normal;
+    public float4 more;  // the square of the highlight's width, `open`, 1 - metal; and how many of them lamps light, and 32 more for each normal of the author's
+    public float places;
+    public __init() { scattered = mirrored = light = normal = 0.0, more = 0.0, places = 0.0; }
+    // `normal`: the point's own.
+    [mutating] public void add(Material m, float exposure, float3 pointNormal) {
+        light += min(max(m.radiance, 0.0) * exposure, 4000.0);  // sixteen of them are a half's
+        places += 1.0;
+        if (m.alone) return;
+        const float width = max(m.roughness * m.roughness, 0.002);
+        scattered += m.base * (1.0 - m.metal), mirrored += mirroredOf(m.base, m.metal);
+        normal += m.bends ? normalize(m.bent.direction) : pointNormal;
+        more += float4(min(width * width + (m.bends ? max(m.bent.spread, 0.0) : 0.0), 1.0), m.open, 1.0 - m.metal, m.bends ? 33.0 : 1.0);
+    }
+    public Material mean() {
+        Material m = metalRough(0.0, 0.0, 1.0);
+        m.radiance = light / max(places, 1.0);
+        const uint counts = uint(more.w + 0.5), of = counts & 31u;
+        m.alone = of == 0u;
+        if (m.alone) return m;
+        // The base and the metal that send back as much of both. Of the two there may be, the one like theirs.
+        const float3 s = scattered / places, f = mirrored / places, eye = float3(0.2126, 0.7152, 0.0722);
+        const float part = dot(s, eye), all = part + dot(f, eye), root = sqrt(max(all * all - 4.0 * kMirrored * part, 0.0));
+        const float theirs = more.z / float(of), other = (all + root) / (2.0 * kMirrored);
+        float dull = saturate(2.0 * part / max(all + root, 1e-6));
+        if (other <= 1.0 && abs(other - theirs) < abs(dull - theirs)) dull = other;
+        m.metal = 1.0 - dull, m.base = max(s + f - kMirrored * dull, 0.0);
+        m.open = more.y / float(of);
+        float width = more.x / float(of);
+        const float size = length(normal) / float(of);
+        if (counts >= 32u && size > 1e-3) m.bends = true, m.bent.direction = normal, width += 2.0 * saturate(1.0 - size);
+        m.roughness = sqrt(sqrt(min(width, 1.0)));
+        return m;
+    }
+}
+
 // For the engine: an answer as an eye takes it, near enough to compare two; 1/255 is a code. `light` is as exposed, and is brought within
 // what a picture shows.
 public float4 seenAnswer(float3 colour, bool light, float share) {
@@ -831,6 +874,21 @@ public float4 seenAnswer(float3 colour, bool light, float share) {
     return float4(sqrt(shown) * share, share);
 }
 public float4 seenAnswer(Answer a, float exposure) { return seenAnswer(a.light ? a.colour * exposure : a.colour, a.light, a.share); }
+// And a surface that lamps light, as far as its look can be told before they have: in a light from one side, which a normal of the
+// author's meets otherwise. `light`: its own, as exposed.
+float4 seenSurface(float3 base, float metal, float roughness, bool bent, float3 normal, float3 light) {
+    const float2 way = bent ? float2(dot(normal, float3(0.36, 0.48, 0.8)), dot(normal, float3(0.8, -0.6, 0.0))) * 0.5 + 0.5 : 0.5;
+    const float3 own = max(light, 0.0), sent = (base * (1.0 - metal) + mirroredOf(base, metal)) * (0.35 + 0.65 * way.x);
+    return float4(sqrt(saturate(sent + own / (1.0 + max(own.x, max(own.y, own.z))))), 0.4 * roughness + 0.3 * metal + 0.3 * way.y);
+}
+public float4 seenAnswer(Material m, float exposure) {
+    const float3 light = toLight(m.radiance) * exposure;
+    if (m.alone) return seenAnswer(light, true, m.share);
+    return seenSurface(saturate(toLight(m.base)), m.metal, m.roughness, m.bends, m.bends ? normalize(m.bent.direction) : float3(0.0), light);
+}
+public float4 seenAnswer(MaterialRecord r) {
+    return r.alone ? seenAnswer(r.emitted, !r.shown, r.opacity) : seenSurface(r.base, r.metal, r.roughness, r.bent, r.normal, r.emitted);
+}
 public bool answersPart(float4 seen, float4 other) {
     const float4 off = abs(seen - other);
     return max(max(off.x, off.y), max(off.z, off.w)) > 8.0 / 255.0;

@@ -1,5 +1,5 @@
-// Which points of painted surfaces are asked again. An author writes a hard edge, step() or frac() or a drawn line, and the surface's
-// shader is asked once a pixel, so that a pixel through which the edge goes shows one side of it alone. Here, after the authors' kernels
+// Which points of surfaces that wear an author's shader are asked again. An author writes a hard edge, step() or frac() or a drawn line,
+// and the shader is asked once a pixel, so that a pixel through which the edge goes shows one side of it alone. Here, after the authors' kernels
 // have answered, each answer is compared with those of the pixels beside it on the same surface. Where it bends, which an even slope
 // doesn't, the point is listed, and is worked out at up to 16 places of the pixel (material_points.slang). What lies between the pixels'
 // middles is found by their second places (probeWay): a thin line is met by some of the pixels along it, and those between two of them
@@ -39,10 +39,7 @@ bool within(int2 p) { return all(p >= 0) && all(p < sizeOf()); }
 uint askedAt(int2 p) { return g.asked[uint(p.y) * uint(sizeOf().x) + uint(p.x)]; }
 
 // An answer as an eye takes it (seenAnswer).
-float4 seen(uint4 record) {
-    const MaterialRecord r = unpackMaterial(record, float3(0.0, 0.0, 1.0));
-    return seenAnswer(r.emitted, !r.shown, r.opacity);
-}
+float4 seen(uint4 record) { return seenAnswer(unpackMaterial(record, float3(0.0, 0.0, 1.0))); }
 // Whose surface it is: the draw, and which copy.
 uint2 whose(uint triangle) {
     const Chunk chunk = chunkOf(SHADED, triangle);
@@ -126,15 +123,17 @@ bool onLine(uint2 t) {
     return false;
 }
 
-void list(uint at, Surface s, bool parts, float4 here) {
-    const uint code = g.looks[g.points[at + 1u] & 0x7fffffffu].code;
+// `asked`: writeAsked's of the surface `k` of the pixel.
+void list(uint asked, int2 p, uint k, Surface s, float4 here) {
+    const bool parts = (asked & kParts) != 0u, byLook = (asked & kByLook) != 0u;
+    const uint word = (asked & ~(kParts | kByLook)) - 1u, code = g.looks[byLook ? word : g.points[word + 1u] & 0x7fffffffu].code;
     const Twice twice = g.twice[code];
     if (twice.asks == 0u) return;
     uint* counts = (uint*)g.view + (g.view->againListed + code);
     const uint place = ((Atomic<uint>*)counts)->add(1u), room = g.view->againRoom;
     if (place >= room) return;  // the frame is drawn again
     uint* entry = g.points + (g.view->again + kAgainWords * (room * code + place));
-    entry[0] = at, entry[2] = seenWord(here), entry[1] = againWord(s.samples, countbits(s.seen) == countbits(s.samples) ? 0u : 1u + firstbitlow(s.seen), parts);
+    entry[0] = byLook ? materialPlace(p, k) : word, entry[2] = seenWord(here), entry[1] = againWord(s.samples, countbits(s.seen) == countbits(s.samples) ? 0u : 1u + firstbitlow(s.seen), parts);
     if (place % kRunPoints != 0u) return;
     const uint next = place / kRunPoints;
     const MaterialRun one = { next, kAgain | code };
@@ -203,6 +202,6 @@ void csBends(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_G
         const bool hasC = beside(surfaces, p - int2(0, 1), mine, c), hasD = beside(surfaces, p + int2(0, 1), mine, d);
         const bool sure = (k == 0u && line) || (!hasA && !hasB && !hasC && !hasD);  // or nothing tells of it
         const float bent = max(bend(here, hasA, a, hasB, b), bend(here, hasC, c, hasD, d));
-        if (sure || bent >= kBend) list((of & ~kParts) - 1u, s, (of & kParts) != 0u, here);
+        if (sure || bent >= kBend) list(of, p, k, s, here);
     }
 }

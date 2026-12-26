@@ -156,7 +156,7 @@ public MaterialPoint heldPoint(MaterialPoint at, uint reads, uint none) {
 // A surface's answer at one place of a pixel is not the pixel's where an edge that the author drew goes through it. bends.slang
 // finds those pixels, and their points are worked out again at up to 16 places within what the surface covers of the pixel; the
 // mean is their answer. The run of such points is marked kAgain, with whose material it is, and says which of its list: kAgainWords
-// each, where the point is, what againWord has, and the pixel's own answer (seenWord).
+// each, where the point is, which is its materialPlace where nobody wrote it, what againWord has, and the pixel's own answer (seenWord).
 //
 // First come the four places that lie farthest out. Where they answer as the pixel's middle did, no edge goes through it, and that is all:
 // so it is beside every edge. The other twelve of those pixels where they don't are shared out among the group's threads.
@@ -202,6 +202,17 @@ public void addPacked(inout AnswersMean m, uint4 v) {
     const float2 a = fromHalves(v.x), b = fromHalves(v.y), c = fromHalves(v.z);
     m.shown += float3(a, b.x), m.light += float3(b.y, c), m.covers += fromHalves(v.w);
 }
+public struct PackedMaterials { uint4 a, b; };
+public PackedMaterials packedMean(MaterialsMean m) {
+    const PackedMaterials o = { uint4(halves(m.scattered.x, m.scattered.y), halves(m.scattered.z, m.mirrored.x), halves(m.mirrored.y, m.mirrored.z), halves(m.light.x, m.light.y)),
+                                uint4(halves(m.light.z, m.normal.x), halves(m.normal.y, m.normal.z), halves(m.more.x, m.more.y), halves(m.more.z, m.more.w)) };
+    return o;
+}
+public void addPacked(inout MaterialsMean m, PackedMaterials v) {
+    const float2 a = fromHalves(v.a.x), b = fromHalves(v.a.y), c = fromHalves(v.a.z), d = fromHalves(v.a.w), e = fromHalves(v.b.x);
+    m.scattered += float3(a, b.x), m.mirrored += float3(b.y, c), m.light += float3(d, e.x), m.normal += float3(e.y, fromHalves(v.b.y));
+    m.more += float4(fromHalves(v.b.z), fromHalves(v.b.w));
+}
 // What no pixel's own answer tells: a line much thinner than a pixel lies between their middles, and one that comes and goes as the
 // camera moves is the worst there is. So a point is asked at a second place of its pixel too, only to see whether the answers part. The
 // place is another for each of four by four pixels, so that a line of a quarter of a pixel's width, whichever way it runs, is met by one
@@ -214,7 +225,8 @@ public float2 probeWay(uint target) {
 // What a point that is asked leaves for bends.slang, a word for each of the view's `pixels`, `width` in a row: one more than where the point
 // lies in the pool, and whether its two answers part. Then for each pixel, where they do, the second as seenWord has it; and then the
 // first word again for each further surface of the pixels.
-public static const uint kParts = 1u << 31;
+// A point that nobody wrote says its look in place of the first, with kByLook.
+public static const uint kParts = 1u << 31, kByLook = 1u << 30;
 public void writeAsked(uint* asked, uint width, uint pixels, uint target, uint at, bool parts, uint second) {
     const uint place = (target & kOfRest) != 0u ? 2u * pixels + (target & ~kOfRest) : (target >> 15) * width + (target & 32767u);
     asked[place] = at + 1u | (parts ? kParts : 0u);
