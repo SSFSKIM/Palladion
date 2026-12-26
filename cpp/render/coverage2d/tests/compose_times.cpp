@@ -4,7 +4,7 @@
 // run it alone on the machine, with the clocks held (tools/measure
 // --hold-clocks), without validation (PALLADION_GPU_NO_VALIDATION=1).
 //
-//   pld-n5-compose-times LAPS PACKAGES|- [CAPTURE...|knot:POINTS[xCOPIES]...|paint:NAME|FILE.draws|FILE.blurs|FILE.wire|FILE.pldn@FRAME...]
+//   pld-n5-compose-times LAPS PACKAGES|- [CAPTURE...|knot:POINTS[xCOPIES]...|paint:NAME|stack:KIND|FILE.draws|FILE.blurs|FILE.wire|FILE.pldn@FRAME...]
 //
 // A knot is a line of POINTS turning about inside 40 pixels, so all of it is in
 // a few tiles: the front passes' slowest kernel. COPIES of it are apart.
@@ -35,6 +35,7 @@
 #include "paint_scenes.h"
 #include "video_frames.h"
 #include "form_stream.h"
+#include "groups_fixture.h"
 #include "wire_file.h"
 
 using namespace palladion::render::coverage2d;
@@ -214,6 +215,12 @@ int main(int argc, char** argv) try {
           if (!frame) throw std::runtime_error("no such paint: " + file);
           measure(file + (solid ? " solid" : ""), frame, size, [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; });
         }
+      continue;
+    }
+    if (file.starts_with("stack:")) {  // a small frame of a thousand draws over one another, by its kind; the fifth, of curves
+      const int kind = std::stoi(file.substr(6));
+      const auto s = kind < 4 ? palladion::render::coverage2d::testing::stacked(kind) : palladion::render::coverage2d::testing::loops();
+      measure(file, palladion::render::coverage2d::testing::frame_of(s), {uint32_t(s.width), uint32_t(s.height)}, [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; });
       continue;
     }
     if (unsigned points = 0, copies = 1; std::sscanf(file.c_str(), "knot:%ux%u", &points, &copies) >= 1) {

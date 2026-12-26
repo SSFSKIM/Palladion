@@ -36,7 +36,7 @@ from palladion.mobject.vmobject import VMobject
 from palladion.timeline.stepped import Stepped
 
 from .bend import TOLERANCE, Bendable, bendables, cubics
-from .ending import ENDS, Ending, ended, ending, narrowed
+from .ending import ENDS, Ending, ended, ending
 from .expressions import EXPRESSIONS
 from .face import BACK, BROWS, EYES, LOWER, OPENING, OPENS, Drawn, Features, Ink, Line, Piece, Run
 from .form import Alike, Form, Turn, _none, leaning
@@ -55,11 +55,14 @@ from .sheet import Sheet
 from .skeleton import SIDES, Placed
 from .skin import Added, Later, Pull, Together
 from .spring import Spring, following
+from .tone import alike, largest, painted_at, paints, shades, tone
 
 _V = fb.PathVerb
 #: What a face is called in its own poses, and the numbers these have besides the shapes of its features: how far the head has turned, to
 #: positive x, up and counterclockwise; how far the lids are down; where the eyes look, from -1 to 1 of what they can.
 ALONE, NUMBERS = "face", {"turn": 0.0, "nod": 0.0, "tilt": 0.0, "blink": 0.0, "look x": 0.0, "look y": 0.0}
+#: How fast an eye on the far side gets narrower on the way to a view from the side, half of which has none of it.
+NARROWS = 2.4
 #: How far an eye turns, aside and up, when `look` is 1.
 ASIDE, UP = .62, .48
 #: A head drawn from farther aside than this, in radians, has its features told as they are drawn: the middle of the face is nearly its edge.
@@ -68,6 +71,8 @@ ASLANT = .95
 NOSE = .15
 #: How deep what is drawn behind a head lies on its far side, beside what lies before it.
 FAR = -.6
+#: How much there is of a shape of a feature at the most, as an act may go past it.
+MOST = 1.15
 #: Poses at the ends of what a drawing is good for, for which its curves are cut: its turn, its nod and its tilt.
 POSES = (.42, 0, 0), (-.42, 0, 0), (0, .32, .2), (0, -.32, -.2), (.3, .2, 0), (-.3, -.2, 0)
 #: How far before the picture what is looked at is thought to be, in widths of the head: a thing one head beside the eyes is then some 20 degrees off.
@@ -86,7 +91,8 @@ class Spot(Place):
 
 class Does(NamedTuple):
     """What a face does: how its head is turned, where its eyes look, from -1 to 1, and how far its lids are down over all else they do. `lean`: how
-    far its upright line is tilted; `tall`: how much higher than drawn its mouth opens; `stands`: how far the upper end of its neck is turned in the picture and the body about its own line (`neck.Stand`)."""
+    far its upright line is tilted; `tall`: how much higher than drawn its mouth opens; `stands`: how far the upper end of its neck is turned in the
+    picture and the body about its own line (`neck.Stand`)."""
 
     turn: Turn
     look: tuple
@@ -108,6 +114,9 @@ class Acting(Sees):
 
     #: How it stands on its neck, how far each frame the body comes after its turn, and a body drawn by itself: its way of bending, the values and the paths.
     _stand, _turning, _body = None, None, None
+
+    #: The neck among what it stands on, as somebody last asked (`_find_neck`), and what it then was found by.
+    _neck = None
 
     def _acts(self, features: Features, expressions: Mapping, centre, radii, eyes, alive: float, **rest) -> None:
         """Before the layer is made. `centre`, `radii`: its head's form; `eyes`: the place between its eyes, from which it looks; `rest`: numbers
@@ -357,11 +366,32 @@ class Acting(Sees):
 
     def _stuff(self, path) -> str | None:
         """Of what it stands on, what has a colour of the head itself is skin: the neck, and not the coat."""
-        own = lambda h: None if h.node.fill_paint is not None else h.node.base("fill_color")  # noqa: E731
-        heads = [own(h) for f in self._faces() for h in outlines(f._skin) if h._bent is not None and h._bent.how[1][2] != "body"]
-        colour = own(path)
-        if colour is not None and any(c is not None and all(a is b or not isinstance(a, X.Expr) and not isinstance(b, X.Expr) and a == b for a, b in zip(c, colour)) for c in heads):
+        heads = [h for f in self._faces() for h in outlines(f._skin) if h._bent is not None and h._bent.how[1][2] != "body"]
+        if any(alike(path, h) for h in heads):
             return "skin"
+        has = tuple((id(h.node), id(h.node.fill_paint), *(id(v) if isinstance(v, X.Expr) else v for v in h.node.base("fill_color"))) for h in (*heads, *self._below()))
+        if self._neck is None or self._neck[0] != has:
+            self._neck = has, *self._find_neck(heads)
+        _, neck, skin = self._neck
+        if neck and (any(h is path for h in neck) or shades(tone(path), skin) and paints(neck[0], painted_at(path)).all()):
+            return "skin"
+
+    def _find_neck(self, heads: Sequence) -> tuple[list, np.ndarray | None]:
+        """Of what it stands on the neck, which each view of a head has again: the one that goes up the highest behind the jaw, in the colour of the
+        head or a shade of it. None where the head is drawn in one with it. And that colour."""
+        if not heads:
+            return [], None
+        skin, foot, (M, t) = tone(largest(heads)), self._stand.collar, place_of(self)
+        along = (foot + np.linspace(0, 2.5, 126)[:, None] * (self._stand.neck - foot)) @ M.T + t  # from its foot, .5 to 1 by the jaw, and on behind that
+        if self._body is None and any(paints(h, along[5:12]).any() for h in heads):
+            return [], skin
+        up = [(int(np.flatnonzero(there).max()), h) for h in self._below() if shades(tone(h), skin) and (there := paints(h, along)).any()]
+        high = max((k for k, _ in up), default=0)
+        return [h for k, h in up if k == high] if high > 32 else [], skin
+
+    def _below(self) -> list:
+        """The paths of what it stands on."""
+        return [] if self._body is None else list(self._body[2])
 
     def _faces(self) -> Sequence["Face"]:
         """The drawings of its head."""
@@ -463,6 +493,7 @@ class Face(Acting):
         self._art: dict[tuple, list] = {}  # the paths bent in each way: their outlines, and the maps to its coordinates
         # As one view of a head: those beside it, by which it goes toward them, and what each feature was last bent by.
         self._next_views, self._shared, self._bent_as, self._endings = (), {}, {}, {}
+        self._comes: dict[tuple, tuple] = {}  # where each feature comes to in all that it does
         self._pairs: dict = {}
         self._live: dict = {}  # the values of each feature that anything moves, as its outlines are made for them
         self._pieces: dict[str, list] = {}  # by whose values they take: the path, its matrices, its points at rest
@@ -645,8 +676,9 @@ class Face(Acting):
 
     def _part_of(self, *key) -> Pair:
         """A value of this view's or of one beside it by so much as it goes there (`_go`), worked out once for all that reads it: `("left", what, sides, c)` what
-        is left of a value of its own that goes to those `sides`; `("to", side, whether the other's, what, c)`; `("much", side, x or y)`, and as
-        `Ending` counts it, `("all", ...)` and `("ahead", ...)` like `"to"`, and `("steps", side, x or y)`."""
+        is left of a value of its own that goes to those `sides`; `("to", side, whether the other's, what, c)`; `("much", side, x or y)`; `("flat", side, what,
+        c)`, what of it is aside and goes as it gets narrower, None for a place itself; and as `Ending` counts it,
+        `("all", ...)` and `("ahead", ...)` like `"to"`, and `("steps", side, x or y)`."""
         if key not in self._shared:
             self._shared[key] = self._own(Pair())
         return self._shared[key]
@@ -655,8 +687,8 @@ class Face(Acting):
         """The value of a way of bending or of a feature, whatever is beside it."""
         return self._ways[what][1][c] if what in self._ways else self._pairs[what, c]
 
-    def _go(self, near: Sequence) -> None:
-        """`near`: how much of the way it goes to each of the views beside it."""
+    def _go(self, near: Sequence, lean=0.0) -> None:
+        """`near`: how much of the way it goes to each of the views beside it; `lean`: how far its upright line is tilted."""
         for (kind, *key), v in self._shared.items():
             if kind in ("much", "steps"):
                 side, k = key
@@ -666,6 +698,12 @@ class Face(Acting):
                 what, sides, c = key
                 left, raw = 1.0 - sum((near[k] for k in sides), 0.0), self._raw(what, c).node
                 value = left * raw.read("value", 0), left * raw.read("value", 1)
+            elif kind == "flat":
+                side, what, c = key
+                x, y = ((1.0 - c, float(c)) if what is None else (self._raw(what, c).node.read("value", k) for k in (0, 1)))
+                u, v_ = (1.0, 0.0) if _none(lean) else (X.cos(lean), X.sin(lean))
+                far = X.minimum(1.0, NARROWS * near[side]) * (u * x + v_ * y)
+                value = far * u, far * v_
             else:
                 side, others, what, c = key
                 b, much = self._next_views[side], near[side] if kind == "to" else 1.0 if kind == "all" else self._endings[side].steps(near[side])
@@ -729,11 +767,12 @@ class Face(Acting):
             elif self._on_skin in b.toward:
                 toward, others, what = b.toward[self._on_skin]
                 w, its = rows(verbs, rest, toward), rows(verbs, rest, self._ways[self._on_skin][0])
-                if whose != "mouth" and b.view.features.aside:  # on the far side of the face
-                    x = np.concatenate([p[3][:, 0] for p in self._pieces[whose.removesuffix(" look")]])
-                    thin = narrowed(rest, (x.min() + x.max()) / 2)
-                    w, its, less = thin @ w, thin @ its, 2 * (thin - np.identity(len(rest)))
-                    add(side, False, whose, live, less @ matrix[:, live], less @ rest)
+                if whose != "mouth" and b.view.features.aside:  # on the far side of the face: it gets narrower and has no width where that comes
+                    of = whose.removesuffix(" look")
+                    _, white, middle, at, _ = self._pieces[of][0]  # all of an eye together, to the middle of its white
+                    w, its = (np.tile(rows(white, at, way).mean(0), (len(rest), 1)) for way in (toward, self._ways[self._on_skin][0]))
+                    columns.append(np.c_[np.tile(middle[:, self._live[of]].mean(0), (len(rest), 1)), -matrix[:, live], at.mean(0) - rest])
+                    values += [self._part_of("flat", side, name_, c) for name_, on_ in ((of, self._live[of]), (whose, live), (None, (0, 1))) for c in on_]
                 add(side, others, what, range(len(toward) - 2), w[:, 2:], w[:, :2])
                 add(side, False, self._on_skin, range(len(self._ways[self._on_skin][1])), -its)
         own = [self._part_of("left", whose, tuple(met), c) if met else self._pairs[whose, c] for c in live]
@@ -746,7 +785,8 @@ class Face(Acting):
         for side, e in self._endings.items():
             on, of = self._next_views[side].view._live.get("mouth", ()), len(e.rest)
             there = np.zeros((n, 3 * len(on) + 2 * len(live) + 4))
-            there[at:at + of] = np.concatenate([e.theirs[:, on], e.to[:, on], np.tile(e.ahead[on], (of, 1)), e.own[:, live], -e.own[:, live], -e.apart, np.tile(e.way, (of, 1))], 1)
+            its = e.theirs[:, on], e.to[:, on], np.tile(e.ahead[on], (of, 1)), e.own[:, live], -e.own[:, live], -e.apart, np.tile(e.way, (of, 1))
+            there[at:at + of] = np.concatenate(its, 1)
             columns.append(there)
             values += [*(self._part_of(kind, side, True, "mouth", c) for kind in ("all", "to", "ahead") for c in on), *(self._pairs["mouth", c] for c in live),
                        *(self._part_of("to", side, False, "mouth", c) for c in live), *(self._part_of(kind, side, i) for kind in ("much", "steps") for i in (0, 1))]
@@ -788,17 +828,16 @@ class Face(Acting):
 
     def _poses(self, how) -> list:
         """Poses at the ends of what the drawing is good for, for which its curves are cut."""
-        way, _, late = self._ways[how]
-        out = []
-        for (yaw, pitch, roll), open_ in zip(POSES, (0, 0, 0, 1, 1, 1)):
-            turn, jaw = Turn(yaw, pitch, roll), (0.0, -open_ * .1 * self.form.radii[1])
-            if isinstance(way, UnderJaw) or how[2] == "body":
-                (x, y), upper, round_ = self._stand.poses(yaw, pitch, roll)
-                below = upper, (self._collar_now(np), round_)
-                out.append(below if how[2] == "body" else ((turn._replace(x=x, y=y), jaw), below))
-            else:
-                out.append(((turn, Turn(1.4 * yaw, 1.4 * pitch, roll + .3)) if late is not None else turn, jaw))
-        return out
+        return [self._pose(how, turn, (0.0, -open_ * .1 * self.form.radii[1]))[0] for turn, open_ in zip(POSES, (0, 0, 0, 1, 1, 1))]
+
+    def _pose(self, how, at: Sequence[float], jaw: tuple) -> tuple[tuple, Turn]:
+        """One in numbers, by the head's turn, its nod and its tilt, and how far its chin goes; and the turn with the way its neck carries it."""
+        (yaw, pitch, roll, *_), (way, _, late), turn = at, self._ways[how], Turn(*at)
+        if isinstance(way, UnderJaw) or how[2] == "body":
+            (x, y), upper, round_ = self._stand.poses(yaw, pitch, roll)
+            below, turn = (upper, (self._collar_now(np), round_)), turn._replace(x=x, y=y)
+            return below if how[2] == "body" else ((turn, jaw), below), turn
+        return ((turn, Turn(1.4 * yaw, 1.4 * pitch, roll + .3)) if late is not None else turn, jaw), turn
 
     @staticmethod
     def _mouth_from(places: np.ndarray, eyes: Mapping) -> np.ndarray:
@@ -965,6 +1004,59 @@ class Face(Acting):
             return super()._lies(how)
         return "body" if whose == "art" and k[2] == "body" else "face", k if whose == "art" else self._on_skin
 
+    def _below(self) -> list:
+        return super()._below() + [h for how, them in self._art.items() if how[2] == "body" for h, *_ in them]
+
+    def _by_itself(self, how) -> Sequence | None:
+        """Its features move on the head."""
+        whose = how[0].removesuffix(" look")
+        if whose in ("art", "body"):
+            return None
+        if (of := (whose, self._ways[self._on_skin][0], len(self._next_views))) not in self._comes:
+            self._comes[of] = self._comes_to(whose)
+        return self._comes[of]
+
+    def _comes_to(self, part: str) -> tuple:
+        """Where a feature comes to in each of its shapes, its lids up and down, with the head straight and turned: what is drawn on the head itself is
+        moved by there, and a ring round the feature. So too where the head changes to a view beside this one."""
+        how, opens, out = self._on_skin, self._opens(part), []
+        sides = [b for b in self._next_views if how in b.toward]
+        none = [np.zeros((len(b.toward[how][0]), 2)) for b in sides]
+        for turned in ((0.0, 0.0, 0.0), *POSES):
+            for jaw, places in opens.items():
+                moved, points = self._there(turned, jaw, places)
+                out.append((np.concatenate([moved, *none]), _ring(points)))
+        for k, b in enumerate(sides):
+            theirs, (toward, others, what), (turn, turned) = b.called(part), b.toward[how], b.turns
+            has = b.view._opens(theirs) if any(p.part == theirs for p in b.view.features.pieces) else {}
+            for n, (jaw, places) in enumerate(opens.items()):
+                moved, points = self._there(turn, jaw, places)
+                wide, them = list(has.items())[min(n, len(has) - 1)] if has else ((0.0, 0.0), None)  # it opens as far in the one as in the other
+                its = b.view._there(turned, wide, them if has else places[:1], what)[0] @ b.M.T if others else moved
+                half = np.concatenate([moved / 2, *none[:k], np.eye(2) / 2, its / 2, *none[k + 1:]])
+                if has:
+                    q = _ring(b.view._there(turned, wide, them)[1]) @ b.M.T + b.t
+                    points = ((_ring(points)[:, None] + q) / 2).reshape(-1, 2)
+                else:
+                    at = self._there((0.0, 0.0, 0.0), (0.0, 0.0), places)[1]
+                    points = points + self._bending_by(how)[0].weights(at) @ half - self._ways[how][0].weights(at) @ moved
+                out.append((half, _ring(points)))
+        return tuple(out)
+
+    def _opens(self, part: str) -> dict[tuple, np.ndarray]:
+        """The places of a feature's outlines in all its shapes, in the head's own space, by how far the chin goes for them."""
+        out = {}
+        for says, places in self.features.comes_to(part, MOST):
+            out.setdefault(tuple(float(fold(v)) for v in self._jaw(0.0, says)), []).append(places)
+        return {jaw: np.unique(np.concatenate(them), axis=0) for jaw, them in out.items()}
+
+    def _there(self, at: Sequence[float], jaw: tuple, places: np.ndarray, how: tuple | None = None) -> tuple[np.ndarray, np.ndarray]:
+        """What bends it by the way `how`, or what lies on its skin, in a pose, and where places of the head's own space are then."""
+        how = self._on_skin if how is None else how
+        pose, turn = self._pose(how, at, jaw)
+        rows_, middle = self.form.frame(turn, np)
+        return self._ways[how][0].moved(*pose), places @ np.array(rows_[:2], float).T + np.array(middle, float)
+
     def _throws(self, path) -> bool:
         """The inside of its hair lies under that and throws nothing."""
         return not any(path is s for inside, _ in self._linings for s in inside.shapes)
@@ -1023,14 +1115,16 @@ class Face(Acting):
 
 
 class Beside(NamedTuple):
-    """A view beside another in a head: `M`, `t` take its places to that one's; `swapped`: its left is that one's right. `toward`: for each way in which something is laid on that one the
-    `meets.Toward` by which it goes to this one, whether the values of that are this one's, and by which name."""
+    """A view beside another in a head: `M`, `t` take its places to that one's; `swapped`: its left is that one's right. `toward`: for each way in which
+    something is laid on that one the `meets.Toward` by which it goes to this one, whether the values of that are this one's, and by which name. `turns`: how
+    that one and this are turned where the two change."""
 
     view: "Face"
     M: np.ndarray
     t: np.ndarray
     swapped: bool
     toward: Mapping[tuple, tuple]
+    turns: tuple[Turn, Turn]
 
     def called(self, name: str) -> str:
         """What this view calls a feature of the other."""
@@ -1098,6 +1192,13 @@ def _as_cubics(verbs: bytes) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple]
         out += [v] if v in (_V.MoveTo, _V.CubicTo) else [_V.CubicTo] if v == _V.LineTo else [_V.CubicTo, _V.Close]
         at += takes.get(v, 0)
     return np.array(out, np.uint8), np.array(outline), np.array(own), tuple(breaks)
+
+
+def _ring(points: np.ndarray) -> np.ndarray:
+    """The places round all of these."""
+    from scipy.spatial import ConvexHull
+
+    return points[ConvexHull(points).vertices]
 
 
 def _four(verbs) -> np.ndarray:

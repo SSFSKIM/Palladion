@@ -268,6 +268,73 @@ def test_each_part_of_a_figure_takes_the_lamp_from_those_behind_it() -> None:
         said.set_light(P.Lamp((3, 3)), casts=said["hand"])  # a place
 
 
+def _reaching(kind: str) -> tuple:
+    """Two arms drawn apart, and the pose in which one comes to lie on the other: bent along their chains, or by marks."""
+    if kind == "marks":
+        marks = {"left": lambda x: (x - .7, 0), "right": lambda x: (x + .7, 0), "top": lambda x: (x, .3)}
+        bars = [P.Drawings({"one": P.Rectangle(width=1.4, height=.3, fill_opacity=1, key=k).shift((x, 0, 0))}, marks={"one": {n: at(x) for n, at in marks.items()}})
+                for k, x in (("left arm", -4), ("right arm", 4))]
+        return P.VGroup(*bars), lambda much: [b[n].shift((-k * 4 * much, 0, 0)) for b, k in zip(bars, (-1, 1)) for n in marks]
+    r = Rig(joints={"hips": (0, 0), "chest": (0, 1.2), "neck": (0, 1.5), "head": (0, 1.9), "shoulder": (.45, 1.2), "elbow": (1.1, 1.2), "hand": (1.8, 1.2)},
+            chains={"body": "hips chest neck head", "arm": "chest shoulder elbow hand"}, sides=("arm",))
+    for side in ("left", "right"):
+        r.add(Limb(width=.18, key=f"{side} arm"), on=f"{side} arm")
+    return r, lambda much: r.set_pose({"left shoulder": -3.0 * much, "right shoulder": 2.6 * much})
+
+
+@pytest.mark.parametrize("kind", ["chains", "marks"])
+def test_limbs_that_were_drawn_apart_shade_one_another_when_they_meet(kind) -> None:
+    lamp = P.Lamp((3, 3))
+    for order in ("light, pose", "pose, light", "light, act"):
+        r, pose = _reaching(kind)
+        s = P.Scene(fps=10)
+        s.add(r)
+        for step in order.split(", "):
+            if step == "light":
+                r.set_light(lamp)
+            elif step == "pose":
+                pose(1)
+            elif kind == "chains":
+                s.play(P.Act(r, {.5: {"left shoulder": -3.0, "right shoulder": 2.6}}))
+            else:
+                s.play(*(b.animate.shift(k * 4 * P.RIGHT) for b, k in zip(r, (1, -1))))
+        parts = {m.node.key: m.node for m in r.get_family() if m.node is not None and m.node.key}
+
+        def look() -> dict:
+            return {k: {c.node.key for c in n.fill_paint.node.casters} for k, n in parts.items() if k.endswith("arm")}
+
+        got = as_written(look, scene=s)
+        assert sorted(map(len, got.values())) == [0, 1], (order, got)
+
+
+def test_a_figure_shades_itself_alike_whenever_it_was_lit_and_scaled() -> None:
+    lamp = P.Lamp((3, 3))
+
+    def shaded(*steps) -> tuple:
+        """What throws a shadow on the coat, how far that reaches and how thick the sleeve's capsules are, in the coat's own lengths."""
+        r = Rig(joints={"hips": (0, 0), "chest": (0, 1), "neck": (0, 1.5), "head": (0, 2), "shoulder": (.4, 1.3), "elbow": (.5, .6), "hand": (.55, 0)},
+                chains={"body": "hips chest neck head", "arm": "chest shoulder elbow hand"})
+        coat, sleeve = Limb(width=(.9, .8, .5), color=P.RED, key="coat"), Limb(width=(.26, .2), color=P.BLUE, key="sleeve")
+        r.add(coat, on="body").add(sleeve, on="arm")
+        does = {"scale": lambda: r.scale(4), "less": lambda: r.scale(.25), "sleeve": lambda: sleeve.set_light(lamp), "all": lambda: r.set_light(lamp, casts=[sleeve]),
+                "coat": lambda: coat.set_light(lamp, casts=[sleeve])}
+        for step in steps:
+            does[step]()
+
+        def look() -> tuple:
+            paint = coat.node.fill_paint.node
+            return [c.node.key for c in paint.casters], *paint.shadow, *now([v for c in paint.casters for v in c.form.components], "a mark")
+
+        names, *numbers = as_written(look, r)
+        assert names == ["sleeve"]
+        return numbers
+
+    plain = shaded("sleeve", "coat")
+    for steps in (("sleeve", "scale", "coat"), ("scale", "sleeve", "coat"), ("sleeve", "coat", "scale"), ("sleeve", "less", "coat"), ("scale", "sleeve", "less", "coat"),
+                  ("all",), ("all", "scale"), ("scale", "all"), ("sleeve", "scale", "all"), ("all", "scale", "sleeve", "coat")):
+        assert np.allclose(shaded(*steps), plain, rtol=2e-2, atol=1e-3), steps
+
+
 def test_what_throws_a_shadow_lies_on_the_form_of_what_is_seen() -> None:
     r = _holding()
     coat = next(m for m in r.get_family() if m.node is not None and m.node.key == "coat")
