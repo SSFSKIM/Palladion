@@ -50,7 +50,8 @@ class Smooth:
 
 
 class Lies(NamedTuple):
-    """A drawing as it lies in the head at the turn where its view changes places with another: `way` bends it by `moved`, and `M`, `t` take it into the head."""
+    """A drawing as it lies in the head at the turn where its view changes places with another: `way` bends it by `moved`, None not at all, and `M`, `t` take
+    it into the head."""
 
     way: object
     moved: np.ndarray
@@ -98,6 +99,8 @@ class Toward:
     def __init__(self, across: Smooth, A: np.ndarray, b: np.ndarray, rest: Smooth, other, M: np.ndarray, t: np.ndarray, own: np.ndarray, others: np.ndarray):
         self.across, self.A, self.b, self.rest, self.other, self.M, self.t = across, A, b, rest, other, M, t
         self.off: Smooth | None = None  # how far each place is from any that the other drawing has there
+        self.ear = None  # what of the drawing goes behind the rest (`edge.Ear`), and how what is no painting goes there
+        self.flat: Toward | None = None
         #: Where the two change places, half of the way: what is left of the drawing's own values, and these.
         self.halfway = own / 2, np.concatenate([np.eye(2) / 2, others @ M.T / 2])
 
@@ -110,6 +113,13 @@ class Toward:
     def moves(self, much, values: Sequence[tuple]) -> list[tuple]:
         (a, b), (c, d) = self.M.tolist()
         return [(much, 0.0), (0.0, much), *((much * (a * x + b * y), much * (c * x + d * y)) for x, y in values)]
+
+    def rows(self, verbs, points: np.ndarray, whole: bool) -> np.ndarray:
+        """The weights of the points of an outline. `whole`: it is a drawing by itself that lies under the rest of the head."""
+        if self.ear is None:
+            return rows(verbs, points, self)
+        # The way breaks where the ear begins, so a handle goes by where it is itself and not by the slope at its end.
+        return self.weights(self.ear.out(points)) if whole and self.ear.holds(points) else self.flat.weights(points)
 
     def same(self, points) -> np.ndarray:
         """The places of the other drawing."""
@@ -170,10 +180,17 @@ def met(first: Sequence, second: Sequence, marks: Sequence[tuple] = (), outline:
     return Met(lay(_Shown(first, outline), _Shown(second, outline), marks))
 
 
-def toward(its: Lies, other: Lies, between: Met, way: int, about: np.ndarray, hides: Callable | None = None,
-           within: tuple[np.ndarray, float] | None = None) -> Toward:
-    """How a drawing goes toward another, `way` 1 from the first of the two that were `met`; `about`: places all of it lies between. `hides`: takes places
-    that are out of sight where the two change, an ear on the far side, to the edge they go behind; `within`: about which place it is so much smaller then."""
+def toward(its: Lies, other: Lies, between: Met, way: int, about: np.ndarray, ear=None, within: tuple[np.ndarray, float] | None = None) -> Toward:
+    """How a drawing goes toward another, `way` 1 from the first of the two that were `met`; `about`: places all of it lies between. `ear`: one on the far
+    side, which is out of sight where the two change (`edge.Ear`); `within`: about which place it is so much smaller then."""
+    out = _toward(its, other, between, way, about, None if ear is None else ear.behind, within)
+    if ear is not None:
+        out.ear, out.flat = ear, _toward(its, other, between, way, about, ear.flat, within)
+    return out
+
+
+def _toward(its: Lies, other: Lies, between: Met, way: int, about: np.ndarray, hides: Callable | None, within: tuple | None) -> Toward:
+    """`hides`: takes places that are out of sight where the two change to where they are then, in the drawing."""
     low, high = about.min(0), about.max(0)
     cell = max(float((high - low).max()), 1e-6) * 1.1 / TOLD
     size = np.maximum(np.ceil((high - low) * 1.1 / cell).astype(int), 4)
@@ -202,10 +219,10 @@ def toward(its: Lies, other: Lies, between: Met, way: int, about: np.ndarray, hi
     return out
 
 
-def _squares(places: np.ndarray) -> tuple[np.ndarray, float, np.ndarray]:
+def _squares(places: np.ndarray, count: int = SQUARES) -> tuple[np.ndarray, float, np.ndarray]:
     """The squares that these places lie on: from where on, how large each is, and how many aside and up."""
     low, high, most = places.min(0), places.max(0), 8
-    cell = max(float((high - low).max()), 1e-6) * 1.12 / SQUARES
+    cell = max(float((high - low).max()), 1e-6) * 1.12 / count
     size = np.maximum(np.ceil((high - low) * 1.12 / cell / most).astype(int), 2) * most
     return (low + high) / 2 - size * cell / 2, cell, size
 
@@ -233,10 +250,11 @@ def out_of_sight(it: Sequence, between: Met, others: Sequence[tuple], way: int) 
 
 
 class Painted:
-    """A path of a view, a picture or a shape in its colour. `shape`: its outline in the view's own coordinates; `hides`: takes what of it is not to be seen elsewhere."""
+    """A path of a view, a picture or a shape in its colour. `shape`: its outline in the view's own coordinates, which `by` takes its own to; `hides`: takes
+    what of it is not to be seen elsewhere."""
 
-    def __init__(self, h, shape):
-        self.h, self.shape, self.use, self.hides = h, shape, picture_of(h), None
+    def __init__(self, h, shape, by: tuple | None = None):
+        self.h, self.shape, self.use, self.hides, self.by = h, shape, picture_of(h), None, by or (h._bent.M, h._bent.t)
         self._few: dict = {}  # its pixels, fewer
 
     def but(self, hides: Callable[[np.ndarray], np.ndarray]) -> "Painted":
@@ -254,8 +272,13 @@ class Painted:
                 a *= np.clip(1 - np.linalg.norm(self.hides(q[on]) - q[on], axis=1) / cell, 0, 1)[:, None]
             out[on] = a
             return out.reshape(size[1], size[0], 4)
-        points = self.shape.points + self.shape.weights @ lies.moved if self.hides is None else self.hides(self.shape.points)
-        points, out = points @ lies.M.T + lies.t if self.hides is None else lies.there(points), np.zeros((size[1], size[0], 4))
+        if lies.way is None:
+            points = self.shape.points
+        elif self.hides is None:
+            points = (self.shape.points + self.shape.weights @ lies.moved) @ lies.M.T + lies.t
+        else:
+            points = lies.there(self.hides(self.shape.points))
+        out = np.zeros((size[1], size[0], 4))
         fill, line = _colour(self.h, "fill"), _colour(self.h, "stroke")
         if fill[3] > 0:
             out += covered([(self.shape.verbs, points)], (*low, *(low + size * cell)), (int(size[1]), int(size[0])))[::-1, :, None] * fill[3] * np.array([*fill[:3], 1.0])
@@ -275,8 +298,8 @@ class Painted:
 
     def _at(self, points: np.ndarray, cell: float) -> np.ndarray:
         """A picture's colours at places of the drawing, evened out over squares of this side."""
-        place, b, pixels = self.use.place, self.h._bent, self.use.node.pixels
-        m, at = np.reshape(place[:4], (2, 2)) @ b.M.T, b.M @ place[4:] + b.t
+        place, (M, t), pixels = self.use.place, self.by, self.use.node.pixels
+        m, at = np.reshape(place[:4], (2, 2)) @ M.T, M @ place[4:] + t
         wide = cell * pixels.shape[1] / float(np.linalg.norm(m[0]))  # how many pixels a square has
         stride = max(1, int(wide / 3))
         block = max(1, round(wide / stride))

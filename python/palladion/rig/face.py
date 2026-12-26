@@ -603,13 +603,16 @@ class Features:
         """How far down the chin is in a pose, in the drawing's units: a mouth that opens takes it along. Seen from the side it goes back besides (`BACK`)."""
         return sum((pose.get(("mouth", ("drawing", n)), 0.0) * v for n, v in self._jaw.items() if v), 0.0)
 
-    def values(self, pose: Mapping, *, look=(0.0, 0.0), blink=0.0, turn: Sequence = Turn(), tall: float = 1.0, m=X) -> dict[str, list[tuple]]:
+    def values(self, pose: Mapping, *, look=(0.0, 0.0), blink=0.0, turn: Sequence = Turn(), tall: float = 1.0, sits: Mapping[str, np.ndarray] | None = None,
+               m=X) -> dict[str, list[tuple]]:
         """What each feature's outlines are multiplied by: for the parts, and for `"right eye look"` and the other. `pose` as
         `pose.Controls` keeps it, `{(part, ("drawing", name)): how much}`, in numbers or expressions; `look` -1 to 1 to positive
-        x and up, `blink` 1 with the lids shut; `tall` how much higher than drawn a mouth opens."""
-        out, frame = {}, self.form.frame(turn, m)
+        x and up, `blink` 1 with the lids shut; `tall` how much higher than drawn a mouth opens; `sits`: how far in the head's own space each part is
+        from the form."""
+        out, on = {}, self.form.frame(turn, m)
         first = {p.part: p.draws for p in self.pieces if isinstance(p.draws, Alike)}
         for part, draws in first.items():
+            frame = on if sits is None or part not in sits else (on[0], [at + sum(float(v) * k for v, k in zip(sits[part], r)) for at, r in zip(on[1], on[0])])
             w = {n: pose.get((part, ("drawing", n)), 0.0) for n in draws.names[1:]}
             if part.endswith("eye"):
                 half = self._size[part]

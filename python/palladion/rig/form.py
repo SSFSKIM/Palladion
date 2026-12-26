@@ -5,6 +5,10 @@ along an arc and is foreshortened, as what is painted on a ball does. Turning a 
 so the bend is three columns whose values are the matrix's, exact for any turn. What stands out of the form, a nose, is raised
 from it. It holds for some 25 degrees either way from the view it was drawn in; past that the head has another drawing (`turnaround`).
 
+**The edge of what is drawn is where the form turns away from us**, whatever shape it is drawn in: a cheek, a jaw. What is beyond it comes round as
+the head turns, and the edge stays about where it was. So what lies there has no depth, and only what is well within it has all the form's
+(`Form.edged`).
+
 **What lies on it is told as it is seen from the front**, by which a mouth is as wide on every face. Seen from the side the middle of the
 face is an edge and has no place from there: what lies on a form with `side` is told as it is drawn.
 
@@ -21,7 +25,8 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import LinearPath
 
-
+#: How far within its edge what is drawn has all the depth of its form, in halves of the head's width.
+ROUNDS = .45
 
 class Turn(NamedTuple):
     """How a head stands against how it was drawn, in radians and the drawing's units: further round to positive x, further up,
@@ -62,7 +67,7 @@ class Form:
         if len(r) not in (2, 3) or min(r) <= 0:
             raise ValueError(f"radii: a form is some width, height and perhaps depth, all above 0, not {tuple(radii)}")
         self.radii, self.raised = np.array([*r, r[0]][:3]), tuple((np.array(tuple(p)[:2], float) - self.centre, float(h), float(w)) for p, h, w in raised)
-        self.upright, self.soft, self.side = float(upright), False, side
+        self.upright, self.soft, self.side, self.edge = float(upright), False, side, None
         self._rest = np.array(rotation(*self.view))
         self._back = np.linalg.inv(np.vstack([self._rest, np.cross(*self._rest)]))
         self.neck = self.centre if neck is None else np.array(tuple(neck)[:2], float)
@@ -75,7 +80,13 @@ class Form:
         """The form of what lies over it, hair or a hat. What stands out past its rim, as hair does, bends on without a kink. `far`: how deep it is
         beside that, below 0 on the far side of the head, which goes the other way."""
         out = object.__new__(Form)
-        out.__dict__.update(self.__dict__, radii=self.radii * by, raised=(), soft=True, far=far)
+        out.__dict__.update(self.__dict__, radii=self.radii * by, raised=(), soft=True, far=far, edge=None)
+        return out
+
+    def edged(self, within) -> "Form":
+        """The form of a drawing whose edge is where it turns away. `within`: how far within that a place lies, `within(points)`, 0 at it."""
+        out = object.__new__(Form)
+        out.__dict__.update(self.__dict__, edge=within)
         return out
 
     def frame(self, turn: Sequence = Turn(), m=np) -> tuple[list, list]:
@@ -86,6 +97,14 @@ class Form:
             c, s = m.cos(roll), m.sin(roll)
             r = [[c * a - s * b for a, b in zip(*r)], [s * a + c * b for a, b in zip(*r)]]
         return r, [float(self.neck[i]) + at[i] - sum((r[i][k] * float(self._about[k]) for k in (1, 2)), r[i][0] * float(self._about[0])) for i in (0, 1)]
+
+    def lower(self, point) -> np.ndarray:
+        """How much less deep what is drawn at a place lies than the whole form does there, for its edge is near: a way in the head's own space, of which
+        nothing is seen in the view it was drawn in."""
+        p = np.asarray(point, float).reshape(1, 2) - self.centre
+        whole = object.__new__(Form)
+        whole.__dict__.update(self.__dict__, edge=None)
+        return float(self._depth(p)[0][0] - whole._depth(p)[0][0]) * np.cross(*self._rest)
 
     def _depth(self, p: np.ndarray, raised=()) -> tuple[np.ndarray, np.ndarray]:
         """How far towards the viewer the form is at places counted from its centre, and how that changes along x and y. It is
@@ -102,6 +121,12 @@ class Form:
             z = np.where(inside, c * (1 - .5 * s - .125 * two - .375 * two * two), 0.0)
             d = np.where(inside, c * (-.5 - .25 * s - 1.5 * two * s), 0.0)
         d = d[:, None] * np.stack([2 * x / a, k * up * np.sign(p[:, 1]) / b], 1)
+        if self.edge is not None:
+            at, h = p + self.centre, 1e-3 * a
+            share = lambda q: 1 - (1 - np.clip(self.edge(q)[:, 0] / (ROUNDS * a), 0, 1)) ** 2  # noqa: E731
+            more = np.stack([(share(at + e) - share(at - e)) / (2 * h) for e in ((h, 0.0), (0.0, h))], 1)
+            s = share(at)
+            z, d = z * s, d * s[:, None] + z[:, None] * more
         for at, high, wide in raised:
             g = high * np.exp(-((p - at) ** 2).sum(1) / (2 * wide * wide))
             z, d = z + g, d - g[:, None] * (p - at) / (wide * wide)
