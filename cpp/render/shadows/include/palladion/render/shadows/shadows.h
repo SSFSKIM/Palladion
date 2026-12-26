@@ -100,10 +100,11 @@ std::vector<graph::NodeRef> add_shares_from_first(graph::GraphBuilder&, const sc
 
 /// The same product once the frame's clouds have kept their part of each lamp's light (view3d/cloud_shade.h): the shares times what
 /// the clouds let by to each surface, or that alone where nothing else is in the lamps' way. The clouds stand as the step has them.
-inline constexpr char kLampSharesClouds[] = "engine.lamp_shares.clouds";
-/// Whether a frame has clouds that do: a lamp casts, and one is lit. TODO(C12-densities): not yet of a frame that has many_lamps.
+/// The second is of engine.many_lamps' product.
+inline constexpr char kLampSharesClouds[] = "engine.lamp_shares.clouds", kManyLampsClouds[] = "engine.many_lamps.clouds";
+/// Whether a frame has clouds that do: a lamp casts, and one is lit.
 bool clouds_cast(const scene::FrameDescription&);
-/// Of a view's `shares`, add_shares' or add_shares_from_first's (or none: then a node for each of view3d::share_nodes), those that its
+/// Of a view's `shares`, add_shares' or add_shares_from_first's (or none: then a node for each of view3d::share_nodes, or the one of view3d::many_lamps), those that its
 /// readers take. A second view takes its light from the first one's as they were, without the clouds.
 std::vector<graph::NodeRef> add_clouds(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, std::span<const graph::NodeRef> shares,
                                        std::uint32_t step);

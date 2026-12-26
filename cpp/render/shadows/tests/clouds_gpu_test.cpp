@@ -1,4 +1,4 @@
-// The shadows of clouds (engine.clouds.shade, engine.lamp_shares.clouds) on a GPU, against lines through the clouds themselves.
+// The shadows of clouds (engine.clouds.shade, engine.lamp_shares.clouds, engine.many_lamps.clouds) on a GPU, against lines through the clouds themselves.
 #include <cstdlib>
 #include <fstream>
 
@@ -28,26 +28,32 @@ struct Lamp {
 struct Look {
   view3d::SurfaceCamera camera;
   float one[2];
-  U clouds, lamps, exact, pad[3];
+  U clouds, lamps, exact, many, names, pad;
   Lamp lamp[3];
 };
 static_assert(sizeof(Look) == 96 + 3 * 48);
 struct Push {
   A look, seen;
-  U row, pad;
-  A shares, k, s, form, mood, noise, linear;
+  U row, had;
+  A shares[2], tables[2], k, s, form, mood, noise, linear;
 };
 static_assert(sizeof(Push) == check::push::check_clouds::gCheckClouds::size);
 constexpr char kCheckClouds[] = "check.clouds";
 
+// Which lamps the check looks at: three at most.
+std::vector<U> asked(const scene::Scene3& s) {
+  std::vector<U> out = view3d::many_lamps(s) ? view3d::casting_lamps(s) : view3d::share_nodes(s).at(0);
+  out.resize(std::min<std::size_t>(out.size(), 3));
+  return out;
+}
 const view3d::FrameData& view_of(const void* frame) { return *regions::FrameContext::from(frame).producers.view; }
 
 void register_check_clouds(Registry& r, std::shared_ptr<const Ask> ask) {
   std::string why;
   NodeKind k;
   k.id = kCheckClouds, k.stage = Stage::Frame, k.conversion = Conversion::Ingest;
-  PortDecl surfaces, shares, shapes, noise;
-  surfaces.name = "surfaces", shares.name = "shares", shapes.name = "shapes", noise.name = "noise";
+  PortDecl surfaces, shares, shapes, noise;  // `shares`: what the clouds left, and what there was before them where anything else casts
+  surfaces.name = "surfaces", shares.name = "shares", shares.list = true, shapes.name = "shapes", noise.name = "noise";
   k.inputs = {surfaces, shares, shapes, noise};
   ParamDecl nonce;
   nonce.name = "nonce", nonce.type = ParamType::U32;
@@ -58,10 +64,10 @@ void register_check_clouds(Registry& r, std::shared_ptr<const Ask> ask) {
   ASSERT_TRUE(r.add_kind(std::move(k), &why)) << why;
   Implementation i;
   i.kind = kCheckClouds, i.id = "check", i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {"check.seen", "", {{view3d::kSurfacesForm}, {kLampSharesForm}, {view3d::kCloudShapesForm}, {view3d::kCloudNoiseForm}}};
+  i.forms = {"check.seen", "", {{view3d::kSurfacesForm}, {kLampSharesForm, view3d::kManySharesForm}, {view3d::kCloudShapesForm}, {view3d::kCloudNoiseForm}}};
   i.exec.modules = {check::check_clouds()};
   i.exec.pipelines = {gpu::ComputePipelineDesc{check::check_clouds(), "csCheckClouds", "check.clouds"}};
-  i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+  i.exec.plan = [](std::span<const NodeShape> n, const PlanContext&) {
     using enum gpu::Access;
     constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
     Fragment f;
@@ -69,8 +75,11 @@ void register_check_clouds(Registry& r, std::shared_ptr<const Ask> ask) {
     f.slots = {{"look", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"seen"}};
     f.passes = {{"check.clouds", gpu::PassKind::Compute, 0, Axis::None,
                  {{SlotRef::own(0), Read, cs}, {SlotRef::own(1), Write, cs}, {SlotRef::input(0, 0, view3d::SurfacesK), Read, cs}, {SlotRef::input(0, 0, view3d::SurfacesS), Read, cs},
-                  {SlotRef::input(1, 0, view3d::LampSharesLight), Read, cs}, {SlotRef::input(2), Read, cs}, {SlotRef::input(3), Read, cs}}, {}, {}},
+                  {SlotRef::input(2), Read, cs}, {SlotRef::input(3), Read, cs}}, {}, {}},
                 {"check.clouds.back", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(1), Read, copy}, {SlotRef::output(), Write, copy}}, {}, {}}};
+    for (U e = 0; e < n[0].inputs[1].size(); ++e)
+      for (const U part : {U(view3d::ManyLight), U(view3d::ManyTables)})
+        if (part == view3d::ManyLight || n[0].inputs[1][e].form == view3d::kManySharesForm) f.passes[0].uses.push_back({SlotRef::input(1, std::int32_t(e), part), Read, cs});
     return f;
   };
   i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{A(c.width) * c.height * sizeof(Seen)}}; };
@@ -86,7 +95,9 @@ void register_check_clouds(Registry& r, std::shared_ptr<const Ask> ask) {
     Look l{};
     l.camera = view3d::surface_camera(d.view->steps[0], ask->width, ask->height);
     l.one[0] = 1.f / float(atlas.width), l.one[1] = 1.f / float(atlas.height), l.clouds = U(s.densities.size()), l.exact = ask->exact;
-    for (const U k : view3d::share_nodes(s).at(0)) {
+    l.many = view3d::many_lamps(s);
+    for (const U k : asked(s)) {
+      l.names |= k << 8 * l.lamps;
       const CastLamp a = cast_lamp(s.lamps[k], 0);
       Lamp& to = l.lamp[l.lamps++];
       for (int j = 0; j < 3; ++j) to.at[j] = a.kind ? a.at[j] : -a.away[j], to.u[j] = a.u[j], to.v[j] = a.v[j];
@@ -103,8 +114,14 @@ void register_check_clouds(Registry& r, std::shared_ptr<const Ask> ask) {
     auto* e = c.open();
     if (!e) return;
     Push p{};
-    p.look = e->address(c.uses[0][0]), p.seen = e->address(c.uses[1][0]), p.k = e->handle(c.uses[2][0]), p.s = e->handle(c.uses[3][0]), p.shares = e->handle(c.uses[4][0]);
-    p.form = e->handle(c.uses[5][0]), p.mood = e->handle(c.uses[5][1]), p.noise = e->handle(c.uses[6][0]), p.linear = view_of(c.frame).smooth();
+    p.look = e->address(c.uses[0][0]), p.seen = e->address(c.uses[1][0]), p.k = e->handle(c.uses[2][0]), p.s = e->handle(c.uses[3][0]);
+    const bool many = view3d::many_lamps(*regions::FrameContext::from(c.frame).description->scene3);
+    p.had = c.nodes[0]->inputs.at(1).size() > 1;
+    for (U k = 0; k <= p.had; ++k) {
+      p.shares[k] = e->handle(c.uses[6 + k * (many ? 2 : 1)][0]);
+      if (many) p.tables[k] = e->address(c.uses[7 + 2 * k][0]);
+    }
+    p.form = e->handle(c.uses[4][0]), p.mood = e->handle(c.uses[4][1]), p.noise = e->handle(c.uses[5][0]), p.linear = view_of(c.frame).smooth();
     for (; p.row < c.height; p.row += 8) e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, 1);
     e->end();
   };
@@ -126,6 +143,7 @@ struct Shot {
   std::vector<scene::Lamp> lamps;
   float tall = 0;  // seen from straight above, so many metres high; 0: from `eye`, a little down
   std::array<float, 3> eye{};
+  bool solids = false;  // whether the boxes cast, too
 };
 Puff puff(double size, std::array<double, 3> at) {
   Puff p;
@@ -164,21 +182,39 @@ std::shared_ptr<const scene::FrameDescription> describe(const Shot& s) {
   }
   return b.finish();
 }
-void shaded(World& w, const std::shared_ptr<const scene::FrameDescription>& d) {
+// `solids`: whether what else casts does.
+void shaded(World& w, const std::shared_ptr<const scene::FrameDescription>& d, bool solids) {
   w.seen.clear(), w.times.clear(), w.reports.clear();
   GraphBuilder b(*w.registry);
   const NodeRef surfaces = b.add(view3d::kSurfaces, {Value::of(d->view->hash), Value::of(d->scene3->hash), Value::u32(0)}, {formula_surfaces(b, *d->scene3)});
+  std::vector<std::shared_ptr<const rays::Casters>> casters;
+  std::vector<NodeRef> before;
+  if (solids) {
+    rays::Casters::Choice choice;
+    choice.bytes = [](const ir::Hash& mesh) { return resources()(mesh).size(); };
+    const auto found = scenes_of(d, 1, choice);
+    std::vector<CastScenes> scenes;
+    for (const auto& s : found) {
+      scenes.push_back(add_scenes(b, s));
+      for (const auto& c : s.all())
+        if (std::ranges::find(casters, c) == casters.end()) casters.push_back(c);
+    }
+    before = add_shares(b, *d, surfaces, scenes, 0, false);
+  }
   ASSERT_TRUE(clouds_cast(*d));
-  const auto shares = add_clouds(b, *d, surfaces, {}, 0);
-  ASSERT_EQ(shares.size(), view3d::share_nodes(*d->scene3).size());
+  const auto shares = add_clouds(b, *d, surfaces, before, 0);
+  ASSERT_EQ(shares.size(), view3d::many_lamps(*d->scene3) ? 1 : view3d::share_nodes(*d->scene3).size());
+  std::vector<Input> told{Input::of(shares[0])};
+  if (solids) told.push_back(Input::of(before[0]));
   const auto shapes = view3d::add_cloud_shapes(b, *d->scene3, view3d::cloud_atlas(*d->scene3));
-  b.picture(b.add(kCheckClouds, {Value::u32(0)}, {{Input::of(surfaces)}, {Input::of(shares[0])}, {shapes[0]}, {shapes[1]}}));
-  w.drawn(b, d, resources(), formulas(d), {});
+  b.picture(b.add(kCheckClouds, {Value::u32(0)}, {{Input::of(surfaces)}, told, {shapes[0]}, {shapes[1]}}));
+  w.drawn(b, d, resources(), formulas(d), casters);
 }
 const Box kLand{{0, 0, -5}, {20000, 20000, 5}};
 
 // A cloud's shadow is what lines through the cloud to the lamp say: small and sharp or far below and soft, of a sun, of a wide
-// one and of a panel, on the land, on what stands in the cloud and on what is before it, for one cloud and for several.
+// one and of a panel, on the land, on what stands in the cloud and on what is before it, for one cloud and for several; and where solids cast
+// too, that much of what they leave.
 TEST(CloudShadowsGpu, AShadowIsWhatTheCloudLetsBy) {
   PLD_CLOUDS_OPEN(dev);
   if (tk::executor() != "vulkan") GTEST_SKIP() << "lines through clouds outlast the watchdog of " << tk::executor();
@@ -206,9 +242,15 @@ TEST(CloudShadowsGpu, AShadowIsWhatTheCloudLetsBy) {
   shots["turned"] = {{kLand}, {puff(20, {0, 0, 40})}, {real({.5f, .2f, 1})}, 140};
   shots["turned"].puffs[0].turn = .6, shots["turned"].puffs[0].scale = {1.4, .8, .9}, shots["turned"].puffs[0].shown = 1;
   shots["horizon"] = {{kLand}, {puff(200, {-300, 1500, 700}), puff(150, {500, 2600, 800}), puff(260, {-900, 5000, 900}), puff(200, {1200, 7000, 900})}, {real({.4f, .5f, .8f})}, 0, {0, 0, 120}};
+  const std::vector<Box> town{kLand, {{0, 0, 20}, {4, 4, 20}}, {{-24, 3, 30}, {3, 3, 30}}, {{30, -8, 50}, {4, 4, 50}}};
+  shots["town"] = {town, {puff(20, {0, 0, 40})}, {real({.5f, .2f, 1}), real({-.4f, .5f, 1}, .03f)}, 140, {}, true};
+  // Lamps of a kind that one product holds: with nothing else in their way, and with it.
+  const std::vector<Box> room{kLand, {{-3, 1, 1}, {.5f, .5f, 1}}, {{2, -2, .6f}, {.6f, .6f, .6f}}};
+  shots["ball"] = {{kLand}, {puff(1, {0, 0, 4})}, {ball({1, 0, 12}, .4f)}, 14};
+  shots["balls and a sun"] = {room, {puff(1, {0, 0, 4})}, {ball({4, 0, 12}, .4f), real({-.3f, .4f, 1}), ball({-5, 2, 9}, .2f)}, 14, {}, true};
   const char* out = std::getenv("PLD_CLOUD_SHADOWS");  // where pictures of them go
   for (const auto& [name, shot] : shots) {
-    ASSERT_NO_FATAL_FAILURE(shaded(w, describe(shot))) << name;
+    ASSERT_NO_FATAL_FAILURE(shaded(w, describe(shot), shot.solids)) << name;
     ASSERT_EQ(w.seen.size(), std::size_t(w.ask->width) * w.ask->height);
     const std::size_t lamps = shot.lamps.size();
     double mean = 0, worst = 0, in = 0;
@@ -216,11 +258,11 @@ TEST(CloudShadowsGpu, AShadowIsWhatTheCloudLetsBy) {
     for (const Seen& s : w.seen)
       if (s.picture[3] > 0)
         for (std::size_t j = 0; j < lamps; ++j) {
-          const double e = std::abs(double(s.arrives[j]) - s.arrived[j]);
+          const double e = std::abs(double(s.arrives[j]) - s.arrived[j] * s.exact[j]);  // `exact`: what there was before the clouds
           mean += e, worst = std::max(worst, e), in += s.arrived[j] < .98, off.push_back(e);
         }
     std::ranges::sort(off);
-    std::printf("[clouds' shadows] %-9s %.4f off on the mean, 99 in 100 %.4f, %.3f at most; %.0f pixels in shade\n", name.c_str(), mean / double(off.size()), off[off.size() * 99 / 100], worst, in);
+    std::printf("[clouds' shadows] %-15s %.4f off on the mean, 99 in 100 %.4f, %.3f at most; %.0f pixels in shade\n", name.c_str(), mean / double(off.size()), off[off.size() * 99 / 100], worst, in);
     EXPECT_GT(in, 2000) << name;
     EXPECT_LT(mean / double(off.size()), .01) << name;
     EXPECT_LT(off[off.size() * 99 / 100], .08) << name;
@@ -229,7 +271,7 @@ TEST(CloudShadowsGpu, AShadowIsWhatTheCloudLetsBy) {
       file << "P5\n" << w.ask->width << " " << w.ask->height * 3 << "\n255\n";
       for (int part = 0; part < 3; ++part)
         for (const Seen& s : w.seen) {
-          const double v = part == 0 ? s.arrives[0] : part == 1 ? s.arrived[0] : .5 + 2 * (s.arrives[0] - s.arrived[0]);
+          const double v = part == 0 ? s.arrives[0] : part == 1 ? s.arrived[0] * s.exact[0] : .5 + 2 * (s.arrives[0] - s.arrived[0] * s.exact[0]);
           file.put(char(std::clamp(v, 0., 1.) * 255));
         }
     }

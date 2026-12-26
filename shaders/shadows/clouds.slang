@@ -133,12 +133,13 @@ struct ManyPush {
     DescriptorHandle<Texture2D<uint>> more;
     DescriptorHandle<Texture2D<float4>> pictures;
     DescriptorHandle<SamplerState> linear;
-    uint sharesRoom, across;    // records of `shares`; the tables' tiles in a row
+    uint sharesRoom, across;    // records of `shares`, or kNoShares; the tables' tiles in a row
     uint alone, aloneRoom;      // bytes from the tables to their own records, and how many there is room for
 };
 [[vk::push_constant]] ConstantBuffer<ManyPush> gMany;
+static const uint kNoShares = ~0u;  // nothing else is in any lamp's way: `tables` holds nothing yet
 groupshared uint gsDark, gsAlone;
-groupshared ManyTile gsTile;
+groupshared ManyTile gsWas, gsTile;
 uint2 slotBits(uint k, uint v) { return k < 3u ? uint2(v << (10u * k), 0u) : uint2(0u, v << (10u * (k - 3u))); }
 
 // A lamp that was open: a name of its own, or a part of the last slot, which then speaks for several.
@@ -180,23 +181,26 @@ void csCloudsMany(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint
         if (dark != 0u) InterlockedOr(gsDark, dark);
     }
     GroupMemoryBarrierWithGroupSync();
-    ManyTile* tile = gMany.tables + group.y * gMany.across + group.x;
-    const ManyTile was = *tile;  // nobody has changed it yet
-    GroupMemoryBarrierWithGroupSync();
+    const bool none = gMany.sharesRoom == kNoShares;
     if (at == 0u) {
-        ManyTile t = was;
+        ManyTile* tile = gMany.tables + group.y * gMany.across + group.x;
+        ManyTile t = {};
+        if (none) t.open = ~0u;
+        else t = *tile;
+        gsWas = t;
         for (uint bits = gsDark; bits != 0u; bits &= bits - 1u) {
             const uint lamp = f->lamps[firstbitlow(bits)];
             if (hasLamp(t.open, lamp)) named(t, lamp);
         }
         gsTile = t;
-        if (gsDark != 0u) *tile = t;
+        if (gsDark != 0u || none) *tile = t;
     }
     GroupMemoryBarrierWithGroupSync();
-    if (h.count == 0u && all(id.xy < uint2(f->camera.width, f->camera.height))) gMany.first.Store(p, gMany.firstShares.Load(int3(p, 0)));
+    const ManyTile was = gsWas;
+    if (h.count == 0u && all(id.xy < uint2(f->camera.width, f->camera.height))) gMany.first.Store(p, none ? 0u : gMany.firstShares.Load(int3(p, 0)));
     for (uint k = 0u; k < h.count; ++k) {
         const Surface s = surfaceAt(h.seen, p, k);
-        uint2 word = k == 0u ? gMany.firstShares.Load(int3(p, 0)) : s.index < gMany.sharesRoom ? gMany.shares[s.index] : 0u;
+        uint2 word = none ? 0u : k == 0u ? gMany.firstShares.Load(int3(p, 0)) : s.index < gMany.sharesRoom ? gMany.shares[s.index] : 0u;
         const bool alone = word.y >= kAlone;
         const uint record = word.y & ~kAlone;
         if (alone) InterlockedMax(gsAlone, record + 1u);
