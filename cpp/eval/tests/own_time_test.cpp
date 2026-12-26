@@ -1138,8 +1138,8 @@ TEST(OwnTime, AFormInALayerOfTheWorldIsLitByALampInAnotherAsThatStandsAtTheForms
 
 TEST(OwnTime, AFormInALayerOfTheWorldIsLitAsInTheSceneWithoutItsLayersTime) {
   // The camera moves and turns, before it a second entry begins as the first is seen, and the lamps move by clips: one lies in
-  // the form's layer, one in another that comes nearer and one flat.
-  for (const Keeps where : {Keeps::Layer, Keeps::Around, Keeps::Inside}) {
+  // the form's layer, one in another that comes nearer and one flat. And the same of layers on planes that turn meanwhile.
+  for (const auto& [where, planes] : {std::pair{Keeps::Layer, false}, {Keeps::Around, false}, {Keeps::Inside, false}, {Keeps::Layer, true}, {Keeps::Around, true}, {Keeps::Inside, true}}) {
     Package s(24);
     Before w(s);
     const auto whole = w.span(0, 30), first = w.span(3, 10), second = w.span(12, 12);
@@ -1152,8 +1152,14 @@ TEST(OwnTime, AFormInALayerOfTheWorldIsLitAsInTheSceneWithoutItsLayersTime) {
       const auto l = layers.emplace_back(w.standing(2));
       s.base(l.layer, P::WorldChoice, constant({1})), s.base(l.layer, P::Distance, constant({distance}));
       over(l.layer, P::Distance, first, {distance + 4});
-      w.entry(l.layer, S::Stands::World, 14, true);
-      s.tween(l.layer, P::WorldChoice, w.span(14, 0), constant({1}), constant({2}));
+      if (planes) {
+        const auto turn = [](double by) { return constant({std::sin(by), 0, 0, std::cos(by)}); };
+        s.pkg->composition->nodes[l.layer]->world[0]->plane = S::LayerPlane::InPlan;
+        s.base(l.layer, P::PlaneTurn, turn(-0.7)), s.tween(l.layer, P::PlaneTurn, first, turn(-0.7), turn(-0.4 - distance / 100));
+      } else {
+        w.entry(l.layer, S::Stands::World, 14, true);
+        s.tween(l.layer, P::WorldChoice, w.span(14, 0), constant({1}), constant({2}));
+      }
       over(l.around, P::Translation, second, {0.5, 1, 0}), over(l.inside, P::Angle, whole, {1});
     }
     const std::vector<std::uint32_t> lamps{s.form_lamp({1, 1, 2}, layers[0].inside), s.form_lamp({-1, 0, 1}, layers[1].inside),
