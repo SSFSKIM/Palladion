@@ -41,7 +41,7 @@ def redrawn(text, view, model, mask, seed, prefix, wide, high):
     yes = g("CLIPTextEncode", text=text, clip=clip)
     no = g("ConditioningZeroOut", conditioning=yes)
     first = None
-    for name in (view, model):
+    for name in filter(None, (view, model)):
         latent = g("VAEEncode", pixels=g("LoadImage", image=name), vae=vae)
         first = first or latent
         yes, no = (g("ReferenceLatent", conditioning=c, latent=latent) for c in (yes, no))

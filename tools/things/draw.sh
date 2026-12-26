@@ -6,4 +6,4 @@ export PYTHONPATH=$HOME/things/tools:$PYTHONPATH
 mkdir -p -m700 $PALLADION_RUNTIME_DIR; s=$(date +%s.%N); t=$(mktemp -d /tmp/things-out-XXXX)
 python3 "$1" --at ${3:-0} --size ${SIZE:-1920x1080} --out $t > $t/log 2>&1 || tail -${LINES_:-12} $t/log
 f=$(find $t -name '*.frame.png' | head -1); [ -n "$f" ] && $D/tools/env ffmpeg -v error -y -i "$f" -q:v 2 "$2" || cat $t/log | tail -20
-rm -rf $t; echo "$2 $(echo "$(date +%s.%N) - $s" | bc) s"
+rm -rf $t; echo "$2 $(awk "BEGIN {print $(date +%s.%N) - $s}") s"
