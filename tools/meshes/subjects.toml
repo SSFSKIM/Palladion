@@ -1,0 +1,21 @@
+# The three subjects that nobody tuned for, named by a fresh agent for films of its own; `is` is its own paragraph, cut to what the picture maker takes.
+[crab]
+kind = "animal"
+style = "beast"
+called = "a large horseshoe crab"
+is = "A large adult Atlantic horseshoe crab standing level on its legs, belly down, seen three quarters from the front and a little from above, all three body parts in one line: a broad horseshoe-shaped front shield, a hinged roughly hexagonal rear shield edged with short movable spines, and a long stiff three-sided tail spike pointing straight back. The shell is smooth, domed, olive-brown to dark chestnut, scuffed pale along its rim, with three low ridges and two bean-shaped compound eyes, and a few grey-white barnacles on the front shield. The tips of its jointed brown walking legs show beneath the rim"
+
+[diver]
+kind = "thing"
+style = "thing"
+called = "a salvage diver of 1910 in his copper helmet, from the chest up"
+is = "A salvage diver of 1910 from the chest up, facing forward, seen from the front at eye height, cut off level at the chest like a bust, wearing a round tinned-copper diving helmet locked to a broad copper breastplate. The tinning has worn through to warm reddish copper on the crown and edges, with green tarnish in the seams. Heavy brass rims hold a round front window and two side windows behind brass guard bars. An exhaust valve sits on one side, air and telephone elbows rise behind. Brass straps and wing nuts clamp the breastplate to a thick rubber collar and a creased tan canvas suit. A weathered moustached face shows through the clear front glass"
+
+[cacao]
+kind = "thing"
+style = "nature"
+called = "a ripe cacao pod with a wedge cut away"
+is = "One ripe cacao pod lying on its side, a pointed elongated oval with ten deep lengthwise furrows and warty ridges, its skin orange-yellow flushed with dark red, scarred by brown corky patches and small black specks, a short woody stalk stub at the blunt end. A long wedge of husk has been cut away from the side that faces up and towards the camera, showing a thick pale cream wall browning at the cut edge. Inside, plump seeds stand packed in rows around a central core, each wrapped in glistening white pulp; one seed is sliced and shows its deep violet interior"
+
+[styles]
+nature = "Realistic colour photograph of a natural subject with fine detail of its surface."
