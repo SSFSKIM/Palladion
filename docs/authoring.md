@@ -509,7 +509,7 @@ scene.play(town.animate.bent_by(None), run_time=1)
 P.run(scene)
 ```
 
-- **x, y and z are the scene's**, as the thing stands at that line. Afterwards the bending goes along when the thing is moved, turned or grown: a heart that beats may turn. `f` is a formula like any other: it reads the time, trackers, `ball.live.get_center()`. For a bending that grows as you say, let it read a tracker: `z + bend.value * X.sin(x)`.
+- **x, y and z are the scene's**, as the thing stands at that line. Afterwards the bending goes along when the thing is moved, turned or grown: a heart that beats may turn. `f` is a formula like any other: it reads the time, trackers, `ball.live.get_center()`, and what was measured, as a curve of numbers: `X.sampled(X.SampledTable(-3, 3, heights), x)`. A grid of numbers, over x and y at once, it can't read yet, and that line says so. For a bending that grows as you say, let it read a tracker: `z + bend.value * X.sin(x)`.
 - **What bends and what goes along:** surfaces and solids bend, their images, materials and colours by x, y or z with them. What `P.Copies` draws keeps its shape: each copy goes to its new place and leans as the ground does there. So do lamps, lights in the air and signs (`P.InWorld`), without a word. `stiff=` names what else goes along in one piece.
 - **A second line** bends what the first has bent, and a part's own bending comes before that of the whole. `bent_by(None)` makes it straight again, and `.animate` goes there or back. After a play the line acts at that moment.
 - **What looks at it** sees it bent: a label's `at=`, the camera's `look_at=`, a thing that follows another. `town.get_center()`, a number for the script, is that of the unbent thing.

@@ -128,7 +128,7 @@ struct Walker {
   /// Use `k` at this row, or at the one nearest to `at`: not a number where there is none.
   V value_of_table(std::uint32_t k, const Dual* at) {
     const auto word = [&](std::uint32_t w) {
-      return T.load(Buf::Aux, T.ulit(std::uint32_t(L.constants.size()) + k * kUseWords + w));
+      return T.load(Buf::Aux, T.ulit(std::uint32_t(L.constants.size() + kColumnHeader * L.columns.size()) + k * kUseWords + w));
     };
     V which = row, there;
     if (at) {
