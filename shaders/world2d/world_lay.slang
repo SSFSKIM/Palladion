@@ -284,12 +284,10 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
             if (last) break;
             if (kept) {
                 if (open) planes.add(top, mask, multiplies ? float3(0.0f) : mean.xyz, multiplies ? mean.w - mean.xyz : float3(mean.w));
-                if ((is & SEEN_HIDES) != 0u) n = stop + also;  // to the last turn
-                continue;
             }
         }
-        if (open && !apart) s.lay(mean, multiplies);
-        if (open && apart) {
+        if (open && !kept && !apart) s.lay(mean, multiplies);
+        if (open && !kept && apart) {
             s.open();
             float3 factors = float3(0.0f);
             float4 before = float4(0.0f);  // the sum up to where the part begins
@@ -311,8 +309,9 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
             s.close(multiplies, factors);
         }
         if ((is & SEEN_HIDES) != 0u) {
-            s.left = float3(0.0f);
-            break;
+            if (!kept) s.left = float3(0.0f);
+            if (!PLANES) break;
+            n = stop + also;  // to the last turn, all lanes of the tile
         }
     }
     if (inside) g.picture[pixel] = roundHalf4(float4(s.light + s.mean * s.left * g.background.xyz, 1.0f));
