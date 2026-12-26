@@ -36,7 +36,13 @@ No system is solved. The cloth takes steps as short as the fastest wobble of its
 
 ### How the air is worked out
 
-Each triangle is dragged by the air that meets it: across its face with 1.6 times half the density times speed times speed across, along it with a thirtieth of that. The wind carries its own turning, eddies of 1.5 m and three halvings.
+*(Since 2026-12-26, after the first author's flag flew in a breath of wind and knotted itself in a strong one. The program beside this page still has the first form: each triangle dragged on its own, 1.6 times half the density times speed times speed across.)*
+
+What meets a triangle is told apart in two. **What meets the cloth in the large** presses on it: half the density times the speed squared times x (.5 + .9 x), where x is the sine of the angle between the wind and a face that is seven parts the smoothed one and three the triangle's own. A sheet face on so has 1.4, as a plate or an open cup has, and a sheet nearly along the wind far less. **How a triangle goes against what is round it** is braked with 1.6, which is what dies small wrinkles down. Along the face it is .05.
+
+**Layers share the wind.** Every fourth period the cloth's faces are added up in cubes (their side .15 of the root of the cloth's area, .4 m at most): how much cloth stands across each direction, which way it faces in the sum, how it goes. The share that a triangle gets of the wind is one part of as many as there are layers in its cube across that wind. Without it a flag hanging in ten folds meets ten times the wind that it does, and flies when it should hang.
+
+A nylon flag of 2.4 x 1.6 m, points 8 cm apart, how far its fly edge stands out from hanging: 22° at 1 m/s, 53° at 2, 75° at 3.5, 83° at 7 (before: 38° at 1, 78° at 2). The rule by which sailors read a flag, four degrees a mile an hour, gives 9°, 18°, 31° and 63° for heavier flags, so ours is still the livelier of the two; nylon is made to be. A metre of silk let go flat comes down at .9 m/s as long as it lies across its fall, as its weight and 1.4 say, and at 3.5 m/s once it has turned on its edge, where nothing but the .05 holds it: likely faster than a real one, which flutters.
 
 A better founded air was built and lost. In it the sheet parts a flow without friction: where it pushes air across itself the pressure jumps, long waves take much air along and short ones little, and air running along a wave drives it on. It costs a third more and does what it says: a flag beats by itself, 2.7 times a second, without any gust. But small wrinkles then live on, because plain drag is what dies them down (within 10 ms): the flag of 45,000 points looked like crumpled paper, while plain drag gives broad folds with fine ones where the cloth is pulled. It stays in the source (`air=True`), off. Two things from it: a flag beats some 3 times a second either way; and gusts of 60 % of the wind, with which the first flags ran, are a storm that crumples any flag. 30 % is a lively day.
 
@@ -115,6 +121,10 @@ So a draft of some 5,000 points shows an author where the cloth goes and when, f
 - **Friction that only slowed** let leather slide off its disc within 7 s. A pair needs to remember where it stuck.
 - **A start under strain** (a shirt sewn from flat pieces round a body) snapped points further than anybody had looked. Now a point that strays is noticed, and such a start comes loose at a bounded speed.
 
+- **What a run needs, asked of a run that had gone mad (2026-12-26).** When a list ran over, the frame went on to its end without contact, the cloth went through itself, and the longest list of that was taken for what was needed: 20 GB for a dust sheet over a chair. Counting now stops where a list first runs over, and so does the work.
+- **A bound that pinned what it guarded.** No point goes further in a step than .45 of its way to the nearest thing. Taken without looking at how that thing moves, a point beside a body that comes nearer got no room at all: it stood still and the body ran over it. That was the corner that hung from the plinth, and the hem that stuck out in the air. The bound now holds how two things go *against each other*; what they do together is free. So it is between two layers of cloth, or a skirt wrung tight could not turn.
+- **A pin that is one point** carries a sail by one thread's end, which pulls out into a needle. A corner or a place is held by a patch now, sewn up in layers that run out into the cloth, as a sailmaker does. And threads that lie straight pull harder: past 2 % a fabric is two and a half times as stiff.
+
 ## Not done
 
-Silk, wool and leather against measured drapes; the elbow without room over its whole course; the shirt and the hemmed flag in our own picture; a tree for skin that folded into itself.
+A flag's pull on its pole against measured drag; how a sheet flutters that falls on its edge; silk, wool and leather against measured drapes; the elbow without room over its whole course; the shirt and the hemmed flag in our own picture; a tree for skin that folded into itself.
