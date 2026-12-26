@@ -167,7 +167,7 @@ bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots) {
   if (!roots.two_views || roots.ids || s3.bodies() || (s3.runs.empty() && s3.cards.empty() && !scene::lit(s3))) return false;
   const std::size_t steps = scene::scene3_steps(d);
   const std::size_t over = d.overlay.size();
-  return (steps == 2 || steps == 3 || (steps >= 4 && steps % 4 == 0)) && (scene::moving_steps(d) > 1 || (roots.behind && steps == 3)) && (over < 3 || over == 4 || over == 8);
+  return (steps == 2 || (steps == 3 && s3.middle) || (steps >= 4 && steps % 4 == 0)) && (scene::moving_steps(d) > 1 || (roots.behind && steps == 3)) && (over < 3 || over == 4 || over == 8);
 }
 
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots,

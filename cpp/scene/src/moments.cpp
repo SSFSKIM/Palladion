@@ -509,10 +509,11 @@ void hold(Within<LampValue>& of) {
   const LampValue &a = of.at(0), &b = of.at(1);
   const auto dark = [](const LampValue& v) { return ir::same_light(v, LampValue{}); };
   const double all = double(a.strength) + b.strength;
-  std::array<LampValue, 3> at;
+  const LampValue &first = dark(a) ? b : a, &last = dark(b) ? a : b;
+  std::array<LampValue, 3> at{first, first, last};
   for (LampValue& v : at) v.color = all > 0 ? mean_of(a.color, b.color, a.strength / all) : a.color, v.strength = float(all / 2);
-  at[0].direction = dark(a) ? b.direction : a.direction, at[2].direction = dark(b) ? a.direction : b.direction;
-  at[0].place = dark(a) ? b.place : a.place, at[2].place = dark(b) ? a.place : b.place;
+  at[1].at = mean_of(first.at, last.at);
+  for (float LampValue::*size : {&LampValue::radius, &LampValue::angle, &LampValue::softness}) at[1].*size = (first.*size + last.*size) / 2;
   Vec3 way = mean_of(at[0].direction, at[2].direction);
   const double length = std::hypot(way[0], way[1], way[2]);
   for (float& x : way) x = length > 0 ? float(x / length) : 0.f;
@@ -604,7 +605,7 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two,
       run.casts = from.casts, run.lit = from.lit, run.display = from.display, run.formula = from.formula, run.coloured = from.coloured, run.images = from.images, run.cut = from.cut;
       run.shaded = from.shaded, run.copied = from.copied;
       std::vector<Hash> of{from.hash};
-      for (std::size_t k = before; k < copied; ++k) of.push_back(rows[k]->copied->places->hash);
+      if (copied > before) of.push_back(three->scene3->hash);  // the copies' rows and what they stand in, at the middle too
       run.hash = list_root("palladion.scene.middle.v1", std::uint32_t(of.size()), of);
       placed.run = std::make_shared<const Run3>(std::move(run));
     }
@@ -616,7 +617,8 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two,
       c.exact.clear();  // so that a body's are not asked for either: they have no middle
     }
     scene->middle = true;
-    scene->hash = named(two.scene3->hash);
+    const std::array<Hash, 2> of{two.scene3->hash, three && three->scene3 ? three->scene3->hash : Hash{}};
+    scene->hash = three ? list_root("palladion.scene.middle.v1", 2, of) : named(of[0]);
     out->scene3 = std::move(scene);
   }
   seal(*out);

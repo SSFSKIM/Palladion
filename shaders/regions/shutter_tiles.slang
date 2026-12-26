@@ -81,7 +81,7 @@ struct KindsPush {
     TileList* own;
     TileList* lists;
     uint* kinds;
-    uint* queue;           // tile_list.slang's
+    [MayBeNull] uint* queue;  // tile_list.slang's; null: another node lists them
     [MayBeNull] OverlayRef* overlays;  // `moments` of them; null: not known yet, and a tile is listed as one that has something
     [MayBeNull] uint* cards;  // each tile's word of the cards that are read as pictures (view3d/moment_cards.slang's CardWord); null: there are none
     uint moments;

@@ -181,6 +181,8 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   // Where a row is between the two, no renderer works out yet; one view asks for its middle too.
   const bool copied = !still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; });
   if (copied && !blur.middle) return nullptr;
+  if (copied && shadows::casts(*two) && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied && placed.run->casts; }))
+    return no("its copies cast shadows and move, and one view has their places at three moments alone");
   if (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)) && !(blur.lit && light_of_two(*two)))
     return no("a small surface that the light's rays meet changes its shape");
   const scene::PathExtent extent = [&](const ir::Hash& path) {

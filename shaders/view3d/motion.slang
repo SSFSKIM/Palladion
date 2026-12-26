@@ -37,7 +37,7 @@ struct MotionPush {
     BumpCounter* queues;  // of those lists, for the view's own kernels (resolve_store.slang, tail.slang)
     uint* seen;       // the tiles that have one: a dispatch's three words, one more, the tiles
 #ifdef POSED
-    Ways* ways;       // of what bends, where something does
+    [MayBeNull] Ways* ways;  // of what bends, where something does
 #else
     uint target;      // its width and, 16 bits up, its height
     float range;      // draw_code.slang's

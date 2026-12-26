@@ -320,12 +320,16 @@ TEST(Between, AMiddleIsUnderTheMeanLight) {
     d.mesh.bytes[0] = 1, d.model = {here};
     if (moves) d.model.push_back(there);
     b.draw3(d);
-    Lamp sun, panel, late;
+    Lamp sun, panel, late, bulb;
     sun.value = {{{{0, 0, 1}, {}, {1, 1, 1}, 6}, {{0, 0, 1}, {}, {1, .5f, 0}, 2}}, {0, 1}};
     panel.kind = late.kind = schema::LightKind::Rectangle;
     panel.value = {{{{}, here, {1, 1, 1}, 4}, {{}, there, {1, 1, 1}, 4}}, {0, 1}};
     late.value = {{{}, {{}, there, {1, 1, 1}, 4}}, {0, 1}};  // it comes on meanwhile
-    b.lamp(sun), b.lamp(panel), b.lamp(late);
+    bulb.kind = schema::LightKind::Ball;
+    LampValue small{.direction = {0, 0, 1}, .color = {1, 1, 1}, .strength = 3, .at = {0, 0, 4}, .radius = .5f, .angle = 1, .softness = .25f}, large = small;
+    large.strength = 5, large.at = {2, 0, 4}, large.radius = 1.5f, large.angle = 2;
+    bulb.value = {{small, large}, {0, 1}};
+    b.lamp(sun), b.lamp(panel), b.lamp(late), b.lamp(bulb);
     b.fill({{{{1, 1, 1}, {0, 0, 1}}, {{3, 3, 3}, {}}}, {0, 1}});
     return b.finish();
   };
@@ -340,6 +344,14 @@ TEST(Between, AMiddleIsUnderTheMeanLight) {
   ASSERT_EQ(s.lamps[2].value.values.size(), 1u);
   EXPECT_EQ(s.lamps[2].value.at(1).strength, 2);
   EXPECT_EQ(s.lamps[2].value.at(1).place[12], 2);
+  for (std::size_t k = 0; k < 3; ++k) {
+    const LampValue& v = s.lamps[3].value.at(k);
+    EXPECT_EQ(v.at, (Vec3{float(k), 0, 4}));
+    EXPECT_EQ(v.radius, .5f + .5f * float(k));
+    EXPECT_EQ(v.angle, 1 + .5f * float(k));
+    EXPECT_EQ(v.softness, .25f);
+    EXPECT_EQ(v.strength, 4);
+  }
   EXPECT_EQ(s.fill.at(0).color, (Vec3{2, 2, 2}));
   EXPECT_EQ(s.fill.at(0).lean, (Vec3{0, 0, .25f}));
   const auto still = under_mean_light(*under(false));

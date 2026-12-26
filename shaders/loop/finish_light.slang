@@ -43,6 +43,7 @@ struct LightPush {
 [[vk::push_constant]] ConstantBuffer<LightPush> gPush;
 #define gLight (*(LightParams*)gPush.p)
 static const uint GLASS = 4u, GLASS_MOVES = 8u, ABOVE = 16u, GLASS_DISPLAY = 32u;  // above: overlayOver's
+static const uint POSED = 64u;  // one view in the middle of the shutter: `near` is as view3d/poses.slang keeps it, and `away` has nothing
 
 // What compose_step.slang asks of its kernel: its look is this one, of light that is exposed, which it gives back as light that isn't.
 // Its background is not used here.
@@ -146,16 +147,20 @@ float grows(uint draw, float2 at, float near) {
 // `near` after `f` of that part.
 float after(float near, float grows, float f) { return near / max(1.0 + f * grows, 1e-3); }
 
+// One over the distance that has the raster's depth `depth`.
+float nearOf(float depth) { const float z = depth - gLight.depth.x; return gLight.depth.z != 0.0 ? z / gLight.depth.y : gLight.depth.y / z; }
+
 // What stands at a place of the view, solid or of the transparent layer: one over its distance, 0 for nothing, and how that grows.
 float2 solidAt(float2 at) {
     const uint2 n = gLight.near.Load(int3(int2(floor(at)), 0));
+    if ((gLight.flags & POSED) != 0u) return float2(n.y != 0u ? nearOf(asfloat(n.x & ~15u)) : 0.0, 0.0);
     const float near = n.y != 0u ? asfloat(n.x) : 0.0;
     return float2(near, grows(n.y - 1u, at, near));
 }
 float2 layerAt(float2 at) {
     const float2 n = gLight.glassNear.Load(int3(int2(floor(at)), 0));
     if (!(n.x > 0.0)) return float2(0.0);
-    const float z = depthOf(n.x, gLight.range) - gLight.depth.x, near = gLight.depth.z != 0.0 ? z / gLight.depth.y : gLight.depth.y / z;
+    const float near = nearOf(depthOf(n.x, gLight.range));
     return float2(near, grows(drawOf(n.y), at, near));
 }
 // What of the light behind it the layer lets through at a pixel; and its own light's part of all that the pixel gives.
