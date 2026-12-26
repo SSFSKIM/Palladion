@@ -199,10 +199,10 @@ float guides(Guide u, float3 way) {
 float3 guided(Guide u, float2 of) {
     Cell* c = g.cells + u.cell;
     uint row = 0u, k = 0u;
-    float2 y = rowOf(c, 0u);
-    while (row + 1u < kWaysAcross && of.y >= y.y) y = rowOf(c, ++row);
-    float2 x = wayOf(c, row, 0u);
-    while (k + 1u < kWaysAcross && of.x >= x.y) x = wayOf(c, row, ++k);
+    for (uint half = kWaysAcross / 2u; half != 0u; half /= 2u) row += of.y >= rowOf(c, row + half - 1u).y ? half : 0u;
+    const float2 y = rowOf(c, row);
+    for (uint half = kWaysAcross / 2u; half != 0u; half /= 2u) k += of.x >= wayOf(c, row, k + half - 1u).y ? half : 0u;
+    const float2 x = wayOf(c, row, k);
     const float2 to = discOf((float2(k, row) + saturate(float2(of.x - x.x, of.y - y.x) / max(float2(x.y - x.x, y.y - y.x), 1e-6))) / float(kWaysAcross));
     return normalize(mul(float3(to, sqrt(max(1.0 - dot(to, to), 0.0))), u.axes));
 }
@@ -236,8 +236,9 @@ struct Walk {
 void tell(inout Walk w, float light) {
     if (w.told == 0u) return;
     const uint at = w.told - 1u;
-    const float whole = clamp(light + w.ahead, 0.0, kHeardMost) * kHeardUnit;
-    InterlockedAdd(g.heard[at / kWays].light[at % kWays], uint(whole + unitOf(seedOf(w.path.numbers.seed ^ w.path.numbers.index * 0x9e3779b9u, 0x100u + w.step))));
+    const float whole = clamp(light + w.ahead, 0.0, kHeardMost), by = unitOf(seedOf(w.path.numbers.seed ^ w.path.numbers.index * 0x9e3779b9u, 0x100u + w.step));
+    InterlockedAdd(g.heard[at / kWays].light[at % kWays], uint(whole * kHeardUnit + by));
+    InterlockedAdd(g.heard[at / kWays].square[at % kWays], uint(whole * whole * kSquareUnit + by));
     InterlockedAdd(g.heard[at / kWays].count[at % kWays], 1u);
     w.told = 0u;
 }

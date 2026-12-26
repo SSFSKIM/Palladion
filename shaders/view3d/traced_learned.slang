@@ -7,11 +7,15 @@
 // won and changes no mean. So nothing hangs on the order in which a card finds them.
 // The ways of a cell's half room lie in a square, each part of it with as much of the cosine as any other (Shirley and Chiu's disc).
 #pragma once
-static const uint kCells = 1u << 17, kWaysAcross = 8u, kWays = kWaysAcross * kWaysAcross;
+#ifndef WAYS_ACROSS
+#define WAYS_ACROSS 16
+#endif
+static const uint kCells = 1u << 17, kWaysAcross = WAYS_ACROSS, kWays = kWaysAcross * kWaysAcross;
 static const uint kFacings = 54u;
-static const float kHeardUnit = 1024.0, kHeardMost = 32.0;  // of a radiance that is told, as whole numbers: 131 thousand of the brightest fit
+static const float kHeardUnit = 1024.0, kHeardMost = 64.0, kSquareUnit = 16.0;  // of a radiance that is told, as whole numbers: 131 thousand of the brightest fit
 struct Heard {             // of each part of the square: the light that came along ways in it, summed, and how many there were
     uint light[kWays], count[kWays];
+    uint square[kWays];    // and the sum of its squares
 };
 struct Cell {              // and what comes of that
     uint rows[kWaysAcross / 2u], ways[kWays / 2u];  // how the ways to be taken lie: sums up to and with each row, and each part of a row, 16 bits each

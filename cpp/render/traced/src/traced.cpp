@@ -40,7 +40,10 @@ enum Port : U { Formulas, Seen, Casters, Veils, Rows, Before };
 enum Slot : U { StepRecord, Records, Addresses, Meshes, Values, RowsAt, More, Pieces, Work };
 enum Part : U { Light, Shown, Squares, PlacesOf, StateOf, Learned };
 constexpr U kCells = 1 << 17, kCellRows = 512;  // traced_learned.slang's
-constexpr A kHeard = 512, kCell = 152;
+#ifndef WAYS_ACROSS
+#define WAYS_ACROSS 16
+#endif
+constexpr A kHeard = 12 * WAYS_ACROSS * WAYS_ACROSS, kCell = 2 * WAYS_ACROSS * (WAYS_ACROSS + 1) + 8;
 constexpr U kDispatches = 4, kBins = 256, kPiece = 32, kPieces = 16384;  // traced_state.slang's
 enum Pass : U { WriteAddresses, Clear, Begin, Groups, Recall, Paths, Measure, Round, Level, Learn };
 
@@ -331,7 +334,7 @@ void record(RecordContext& c) {
   const auto before = [&](U part) { return address_of(c, *e, SlotRef::input(Before, 0, part)); };
   const bool shown = n.params[kShown].u != 0;
   if (pass == Recall || pass == Learn) {
-    const LearnPush p{before(Learned), sum(Learned), sum(Learned) + kCells * kHeard, n.params[kPart].u, tried("PLD_GUIDE_POWER", 1)};
+    const LearnPush p{before(Learned), sum(Learned), sum(Learned) + kCells * kHeard, n.params[kPart].u, tried("PLD_GUIDE_POWER", 0)};
     e->dispatch(pipelines[pass == Recall ? 8 : 9], &p, sizeof p, kCellRows, kCells / kCellRows);
     return e->end();
   }
