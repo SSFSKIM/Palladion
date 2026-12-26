@@ -360,9 +360,14 @@ inline bool is_form(schema::NodeKind k) {
 }
 /// Of a Footage, for whoever shows it.
 inline constexpr schema::PropertyId kFootageProps[] = {schema::PropertyId::SampleTime};
-/// What gives a shader its fields: a ShaderValue its numbers, a SampledField the moment along its samples, a Footage that along it.
-inline schema::PropertyId given_by(schema::NodeKind k) { return k == schema::NodeKind::SampledField || k == schema::NodeKind::Footage ? schema::PropertyId::SampleTime : schema::PropertyId::ShaderElement; }
-inline constexpr schema::PropertyId kShaderProps[] = {schema::PropertyId::ShaderElement, schema::PropertyId::SampleTime};
+/// What gives a surface what it is coloured by: to a shader's fields a ShaderValue its numbers, a SampledField the moment
+/// along its samples and a Footage that along it, to a colour by value a ColorScale its range.
+inline schema::PropertyId given_by(schema::NodeKind k) {
+  return k == schema::NodeKind::SampledField || k == schema::NodeKind::Footage ? schema::PropertyId::SampleTime
+         : k == schema::NodeKind::ColorScale                                   ? schema::PropertyId::ScaleRange
+                                                                               : schema::PropertyId::ShaderElement;
+}
+inline constexpr schema::PropertyId kShaderProps[] = {schema::PropertyId::ShaderElement, schema::PropertyId::SampleTime, schema::PropertyId::ScaleRange};
 /// A shader of the package, or what gives one a field (package.fbs Shader).
 inline bool is_shader(schema::NodeKind k) { return k == schema::NodeKind::Shader || k == schema::NodeKind::ShaderValue || k == schema::NodeKind::SampledField; }
 /// A node that only what uses it sees (package.fbs LinearGradient).
@@ -370,7 +375,7 @@ inline bool is_definition(schema::NodeKind k) {
   return k == schema::NodeKind::GradientStop || k == schema::NodeKind::StopList || k == schema::NodeKind::LinearGradient ||
          k == schema::NodeKind::RadialGradient || k == schema::NodeKind::SoftPicture || k == schema::NodeKind::ImagePaint ||
           k == schema::NodeKind::FieldPaint || k == schema::NodeKind::FieldSet || k == schema::NodeKind::Table || k == schema::NodeKind::RestMesh || k == schema::NodeKind::Edge || k == schema::NodeKind::EdgePlace ||
-         k == schema::NodeKind::Footage || is_shader(k) || is_form(k);
+         k == schema::NodeKind::Footage || k == schema::NodeKind::ColorScale || is_shader(k) || is_form(k);
 }
 /// Whether a node stands before the camera in ways of its own (package.fbs Node.world): a layer.
 inline bool has_layers(const schema::Node& n) { return n.world() && n.world()->size() > 0; }
@@ -447,17 +452,25 @@ inline std::uint32_t material_of(const schema::Node& n) {
   const schema::Surface* s = n.kind_as_Surface();
   return s ? s->shader() : 0xFFFFFFFFu;
 }
+/// The ColorScale that a surface is coloured by (package.fbs ColorBy.scale); 0xFFFFFFFF for none, and for any other node.
+inline std::uint32_t scale_of(const schema::Node& n) {
+  const schema::Surface* s = n.kind_as_Surface();
+  return s && s->color_by() ? s->color_by()->scale() : 0xFFFFFFFFu;
+}
 /// The Edge of a path's fill; 0xFFFFFFFF for none, and for any other node.
 inline std::uint32_t edge_of(const schema::Node& n) {
   const schema::Path2D* path = n.kind_as_Path2D();
   return path ? path->edge() : 0xFFFFFFFFu;
 }
-/// Whether it has a definition to paint with, an edge, or a shader's material.
-inline bool uses_paint(const schema::Node& n) { return edge_of(n) != 0xFFFFFFFFu || material_of(n) != 0xFFFFFFFFu || !paint_uses(n).empty(); }
-/// The StopList of a gradient, a FieldPaint, a FormLight or an Edge; 0xFFFFFFFF for none, and for any other node.
+/// Whether it has a definition to paint with, an edge, a shader's material, or a scale that its colours come from.
+inline bool uses_paint(const schema::Node& n) {
+  return edge_of(n) != 0xFFFFFFFFu || material_of(n) != 0xFFFFFFFFu || scale_of(n) != 0xFFFFFFFFu || !paint_uses(n).empty();
+}
+/// The StopList of a gradient, a ColorScale, a FieldPaint, a FormLight or an Edge; 0xFFFFFFFF for none, and for any other node.
 inline std::uint32_t stops_of(const schema::Node& n) {
   if (const auto* g = n.kind_as_LinearGradient()) return g->stops();
   if (const auto* g = n.kind_as_RadialGradient()) return g->stops();
+  if (const auto* s = n.kind_as_ColorScale()) return s->stops();
   if (const auto* f = n.kind_as_FieldPaint()) return f->stops();
   if (const auto* f = n.kind_as_FormLight()) return f->stops();
   if (const auto* e = n.kind_as_Edge()) return e->stops();

@@ -285,3 +285,10 @@ fix = "Where the message names a type scale, give it to the area (page.area(name
 severity = "error"
 summary = "An object is ordered beside one it cannot stand beside (itself, one it holds, one that holds it, one that is ordered by it in turn, or anything that is not 2D content of the picture), or its order picks none of the objects it lists."
 fix = "Name a 2D object outside it that is not itself ordered by it, and change the order by steps; the message says which of these it is."
+
+# -- One scale from value to colour (package.fbs ColorScale).
+
+[SCALE_INVALID]
+severity = "error"
+summary = "A colour scale does not hold together: it has no colours, a colour that is not opaque or outside its range, colours or a colour of what has no value that move, or a formula reads something of it that it does not have. The message names the scale."
+fix = "Give the scale colours that stand still and animate its range (heat.animate.set(range=(0, 80))); for other colours make a second scale and let the one fade into the other."

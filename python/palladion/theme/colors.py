@@ -140,6 +140,8 @@ def color(value) -> ManimColor:
         return value
     if getattr(value, "stops", None) is not None:
         _refuse_gradient(value)
+    if isinstance(value, LiveColor):
+        return value
     if _live(value):
         return LiveColor(value)
     if isinstance(value, Color):

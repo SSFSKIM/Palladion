@@ -389,6 +389,13 @@ struct ValueColor {
   std::shared_ptr<const StopList> stops;
   float share = 1;
   std::uint32_t output = 0xFFFFFFFFu;  // Formula: the number's place among the outputs of the draw's own kernel; no FrameSnapshot holds it
+  /// Of a ColorScale (package.fbs), whose colour is the list's own at every place and not a table's of it. No FrameSnapshot
+  /// holds one.
+  struct Scale {
+    bool ratio = false;  // log(v / low) / log(high / low), and not (v - low) / (high - low)
+    Vec3 none{};         // where the number is none or its size over 1e30: linear light, base_color's own where the scale has no colour for it
+  };
+  std::optional<Scale> scale;
 };
 
 /// An image on a surface (package.fbs SurfaceMap), and where on it a point of the surface is.

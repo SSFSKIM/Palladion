@@ -14,8 +14,10 @@ the render key, a hash of the values drawn, with the whole scene's."""
 
 from __future__ import annotations
 
+from palladion.core import lighting
 from palladion.core.reach import ALL, Reached, interval_frames
 
+from . import moments
 from .trails import TraceNode
 
 CHECKS = ("_check_clocked", "_check_conditioning",
@@ -56,4 +58,8 @@ class OneFrame:
     def leave_the_rest(self) -> None:
         """Takes out of the scene's tree what the frame does not reach."""
         view = self.compiler.s.__dict__.get("_view")
-        self.reached.leave_the_rest(self.compiler.core.root, *([] if view is None else [view]))
+        token = lighting.WRITTEN.set(moments.written(self.compiler))  # as in the film, whose light is decided with every moment written out
+        try:
+            self.reached.leave_the_rest(self.compiler.core.root, *([] if view is None else [view]))
+        finally:
+            lighting.WRITTEN.reset(token)

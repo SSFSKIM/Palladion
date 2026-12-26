@@ -28,6 +28,7 @@ from palladion.expr import Expr, Graph, Op
 from . import nodes as N
 from . import timing as T
 from .bounds import Bounds
+from .scales import ColorScale
 from .shaders import Shader
 from .tables import Copies, Table, may_read
 
@@ -407,6 +408,8 @@ class Reached:
         if isinstance(n, (N.Text, N.Equation, Shader)):  # a glyph node takes its ink from the text it is in
             for c in (*n.children, *(n.makers() if isinstance(n, Shader) else ())):
                 self._need_seen(n, c, t)
+        if isinstance(n, ColorScale):
+            self.need(n.children[0], t, inside=True)  # its colours
         if isinstance(n, Table):  # which is written whole, a column that nothing reads too
             self._read(n, n.expressions(), t, t)
         elif isinstance(n, Copies):  # and worked out at the time of what copies by it
@@ -474,7 +477,7 @@ class Reached:
         if isinstance(n, N.StepTrail):
             self.need(n.holder, ALL)
         if isinstance(n, N.Surface):
-            if n.color_by is not None and n.color_by.range is None:
+            if n.color_by is not None and n.color_scale is None and n.color_by.range is None:
                 self.need(n, ALL)  # the build finds the range over every frame that shows it
             up = n
             while up is not None:  # one that is never opaque is glass (`never_opaque`, cpp/eval/src/captures.cpp)

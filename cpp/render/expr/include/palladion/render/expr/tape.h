@@ -6,7 +6,8 @@
 // register count, kTapeMagic, 0}; group k (1-based) is instruction k:
 //   {op | dst << 8, a, b, c}
 // op is a TapeOp (lowering.h); computational ops are their ExprOp id with operand
-// registers a, b, c. Every register holds a value and its two tangents (d/du, d/dv); a
+// registers a, b, c (Random's fields a and b have the low and the high half of its seed above their registers, and all
+// three are there). Every register holds a value and its two tangents (d/du, d/dv); a
 // Bool is 0 or 1. An instruction reads all its operands before it writes dst. Loops are
 // instructions, not unrolled: LoopBegin {trip count, counter slot, the instruction after
 // the loop's LoopEnd}, then the body, then LoopEnd {counter slot, the body's first

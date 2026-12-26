@@ -990,6 +990,20 @@ TEST(SceneHashes, ColoursOfVerticesAndOfAFormulaAreHashed) {
   EXPECT_NE(draw3_hash(d), draw3_hash(other));
 }
 
+/// And a scale is told from a palette's table, and by its spacing and what has no value.
+TEST(SceneHashes, AScalesReadingIsHashed) {
+  World w;
+  Draw3 d = w.k;
+  d.color_by = ValueColor{S::SurfaceValue::X, 1, 10, make_stop_list({{0, {0, 0, 0, 1}}, {1, {1, 1, 1, 1}}}, S::Interpolation::OkLab, false)};
+  Draw3 even = d, ratio = d, other = d;
+  even.color_by->scale = ValueColor::Scale{};
+  ratio.color_by->scale = ValueColor::Scale{true, {}};
+  other.color_by->scale = ValueColor::Scale{false, {1, 0, 0}};
+  const std::array all{draw3_hash(d), draw3_hash(even), draw3_hash(ratio), draw3_hash(other)};
+  for (std::size_t i = 0; i < all.size(); ++i)
+    for (std::size_t k = 0; k < i; ++k) EXPECT_NE(all[i], all[k]) << i << " " << k;
+}
+
 /// So do the lines on one.
 TEST(SceneHashes, TheLinesOnASurfaceAreHashedWhole) {
   World w;

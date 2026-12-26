@@ -28,6 +28,7 @@
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/scales.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/time.h"
 #include "palladion/eval/trail.h"
@@ -487,6 +488,7 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::LightAt:
     case schema::PropertyId::LightSoftness: return kind != schema::NodeKind::FormLight;
     case schema::PropertyId::Strength: return kind != schema::NodeKind::Density;
+    case schema::PropertyId::ScaleRange: return kind != schema::NodeKind::ColorScale;
     case schema::PropertyId::WorldChoice:
     case schema::PropertyId::Distance: return !n.world() || n.world()->size() == 0;
     case schema::PropertyId::FocusDistance:
@@ -558,8 +560,9 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): blur_sigma", " is a SoftPicture's", "");
       continue;
     }
-    if (id == P::Strength) {
-      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): strength", " is a Density's", "");
+    if (id == P::Strength || id == P::ScaleRange) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
+             id == P::Strength ? " is a Density's" : " is a ColorScale's", "");
       continue;
     }
     if (id == P::FieldOffset || id == P::FieldSoftness || id == P::FieldWeight) {
@@ -1358,6 +1361,12 @@ bool check_colors(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     if (!std::isfinite(c->low()) || !std::isfinite(c->high()) || (c->automatic() && (c->low() != 0 || c->high() != 0)))
       refuse("has a range that is not finite, or one beside the build's");
     const auto* palette = c->palette();
+    if (c->scale() != 0xFFFFFFFFu) {
+      if (c->scale() >= nodes->size() || !nodes->Get(c->scale())->kind_as_ColorScale()) refuse("comes from node " + std::to_string(c->scale()) + ", which is no ColorScale");
+      if ((palette && palette->size()) || c->interpolation() != schema::Interpolation::OkLab || c->automatic() || c->low() != 0 || c->high() != 0)
+        refuse("comes from a scale, and has colours, a mix or a range of its own beside it");
+      continue;
+    }
     if (!palette || palette->size() == 0) refuse("has no colours");
     double last = 0;
     for (std::uint32_t k = 0; palette && k < palette->size(); ++k) {
@@ -2543,6 +2552,7 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::Tracker:
       case schema::NodeKind::GradientStop:
       case schema::NodeKind::StopList:
+      case schema::NodeKind::ColorScale:
       case schema::NodeKind::LinearGradient:
       case schema::NodeKind::RadialGradient:
       case schema::NodeKind::SoftPicture:
@@ -2749,6 +2759,8 @@ class Constants {
         if (auto it = graph_.tables.find(n.resource); it != graph_.tables.end()) sub.tables.insert(*it);
       if (n.op == ExprOp::Field)
         if (auto it = graph_.fields.find(n.index); it != graph_.fields.end()) sub.fields.insert(*it);
+      if (n.op == ExprOp::ScaleColor)
+        if (auto it = graph_.scales.find(n.index); it != graph_.scales.end()) sub.scales.insert(*it);
       sub.nodes.push_back(std::move(n));
     }
     std::vector<std::uint32_t> outs;
@@ -3027,6 +3039,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   bool members = check_path_attributes(pkg, diagnostics);
   members = check_property_kinds(pkg, diagnostics) && members;
   members = check_paints(pkg, diagnostics) && members;
+  members = check_scales(pkg, diagnostics) && members;
   members = check_orders(pkg, diagnostics, resources) && members;
   members = check_layers(pkg, diagnostics) && members;
   members = check_lens(pkg, diagnostics) && members;

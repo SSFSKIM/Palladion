@@ -1056,6 +1056,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::Tracker:
     case S::NodeKind::GradientStop:
     case S::NodeKind::StopList:
+    case S::NodeKind::ColorScale:
     case S::NodeKind::LinearGradient:
     case S::NodeKind::RadialGradient:
     case S::NodeKind::SoftPicture:
