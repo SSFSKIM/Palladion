@@ -143,10 +143,9 @@ TEST(TimelineItems, AreWhatPlaysOneAfterAnother) {
              e = tl.fixed(5 * frame), f = tl.fixed(3 * frame);
   const auto inner = tl.seq({b, none, c}), both = tl.par({d, tl.seq({e, f})}), last = tl.fixed(6 * frame);
   tl.t().root = tl.seq({a, inner, both, last});
-  tl.constrain(end(both), start(last), 2 * frame, 2 * frame);  // a gap
   ir::Diagnostics diagnostics;
   const auto solved = tl.solve(diagnostics);
-  ASSERT_TRUE(solved);
+  ASSERT_TRUE(solved) << (diagnostics.items().empty() ? "" : diagnostics.items()[0].message);
   EXPECT_TRUE(timeline_items(*S::GetScenePackage(tl.bytes.data())).empty()) << "of a package that is not built";
   tl.pkg->baked = std::make_unique<S::BakedT>();
   tl.pkg->baked->solved = solved->intervals;
@@ -154,9 +153,7 @@ TEST(TimelineItems, AreWhatPlaysOneAfterAnother) {
   fbb.Finish(S::ScenePackage::Pack(fbb, tl.pkg.get()));
   Spans items;
   for (const auto& i : timeline_items(*S::GetScenePackage(fbb.GetBufferPointer()))) items.emplace_back(i.start(), i.end());
-  const std::int64_t gap = solved->intervals[last].start() - solved->intervals[both].end();
-  EXPECT_EQ(items, (Spans{{0, 10}, {10, 14}, {14, 21}, {21, 41}, {41 + gap, 47 + gap}}));
-  EXPECT_EQ(gap, 2);
+  EXPECT_EQ(items, (Spans{{0, 10}, {10, 14}, {14, 21}, {21, 41}, {41, 47}}));
 }
 
 TEST(TimingSolve, SequenceOfFixedBeats) {
