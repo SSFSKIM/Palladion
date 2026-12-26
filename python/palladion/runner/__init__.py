@@ -1207,6 +1207,11 @@ class Runner:
     def lint(self, package: Path, out: Path, script: Path | None = None, *, strict: bool = False) -> bool:
         """The daemon's checks, with the builder's and the build's own diagnostics, into `out`;
         the ones `script` accepts (accepted.py) marked. `strict`: false for any warning left."""
+        return self.linting(package, beside=False)(out, script, strict=strict)
+
+    def linting(self, package: Path, *, beside: bool = True):
+        """Asks for the daemon's checks, and gives what waits for them and tells of them (`lint`). `beside`: over a
+        connection of its own, so that this run's pictures are drawn meanwhile: they need the device, the checks none."""
         b = flatbuffers.Builder(256)
         sid, pkg, ph = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(self.package_hash)
         J.LintRequestStart(b)
@@ -1214,7 +1219,35 @@ class Runner:
         J.LintRequestAddPackage(b, pkg)
         J.LintRequestAddPackageHash(b, ph)
         b.Finish(J.LintRequestEnd(b))
-        payload, dt = self._job("lint", bytes(b.Output()), (), "LintReply")
+        request = bytes(b.Output())
+        if not beside:
+            return functools.partial(self._linted, self._job("lint", request, (), "LintReply"))
+        other = Runner(out=self.out, stem=self.stem, project=self.project, blob_root=self.blob_root,
+                       needs_blobs=self.needs_blobs, label="lint", forward=self, peer=self)
+        got = []
+
+        def ask() -> None:
+            try:
+                got.append(other._job("lint", request, (), "LintReply"))
+            except BaseException as e:  # raised where the answer is waited for
+                got.append(e)
+            finally:
+                if other.client is not None:
+                    other.client.close()
+
+        asking = threading.Thread(target=ask, name="lint", daemon=True)
+        asking.start()
+
+        def tell(out: Path, script: Path | None = None, *, strict: bool = False) -> bool:
+            asking.join()
+            if isinstance(got[0], BaseException):
+                raise got[0]
+            return self._linted(got[0], out, script, strict=strict)
+
+        return tell
+
+    def _linted(self, answer: tuple, out: Path, script: Path | None = None, *, strict: bool = False) -> bool:
+        payload, dt = answer
         r = J.LintReply.GetRootAs(payload, 0)
         oc = r.Outcome()
         found = self._record("lint", dt, oc, {"errors": r.Errors(), "warnings": r.Warnings(),
@@ -1929,16 +1962,27 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                       "its picture with --at 0", file=sys.stderr)
                 want_encode, status = False, EXIT_ERROR
             runner.report["generated"] = _generated_keys(wire)
-            if want_lint and not runner.lint(package, out / f"{stem}.lint.json", script_path.with_name(runner.report["script"]),
-                                             strict=flags.strict):
-                status = EXIT_ERROR
-            if want_dump and not runner.dump(package, out / f"{stem}.layout.json"):
-                status = EXIT_ERROR
-            if want_sheet and not runner.sheet(package, out / f"{stem}.sheet.png", flags.preset, size, cache=cache):
-                status = EXIT_ERROR
-            if want_storyboard and not runner.storyboard(package, out, flags.preset, size, cache=cache, every=flags.every):
-                status = EXIT_ERROR
-            if strip and not make_strip(runner, package, out, flags.preset, size, strip, cache=cache):
+            if want_lint:
+                linted = runner.linting(package, beside=want_sheet or want_storyboard or strip is not None)
+            try:
+                if want_dump and not runner.dump(package, out / f"{stem}.layout.json"):
+                    status = EXIT_ERROR
+                if want_sheet and not runner.sheet(package, out / f"{stem}.sheet.png", flags.preset, size, cache=cache):
+                    status = EXIT_ERROR
+                if want_storyboard and not runner.storyboard(package, out, flags.preset, size, cache=cache, every=flags.every):
+                    status = EXIT_ERROR
+                if strip and not make_strip(runner, package, out, flags.preset, size, strip, cache=cache):
+                    status = EXIT_ERROR
+            except Exception:  # what they find is told beside a picture that fails; an interrupt waits for nothing
+                try:
+                    if want_lint:
+                        linted(out / f"{stem}.lint.json", script_path.with_name(runner.report["script"]), strict=flags.strict)
+                except Exception as e:
+                    print(f"palladion: the checks: {e}", file=sys.stderr)
+                    runner.report["lint_error"] = str(e)
+                raise
+            if want_lint and not linted(out / f"{stem}.lint.json", script_path.with_name(runner.report["script"]),
+                                        strict=flags.strict):
                 status = EXIT_ERROR
             if want_render and not runner.render(package, out, flags.preset, size, cache=cache):
                 status = EXIT_ERROR
