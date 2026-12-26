@@ -25,4 +25,12 @@ inline constexpr char kPlaceFunction[] = "formulaPlace";
 std::vector<std::uint32_t> place_spirv(std::span<const std::uint32_t> host, const expr::Lowered& lowered);
 std::shared_ptr<const gpu::ShaderModule> place_module(const gpu::ShaderModule& host, const expr::Lowered& lowered);
 
+/// What a card has to fit of that function, as `place_module` left it: how many instructions it has, a loop's once, and how
+/// many of its values are held at once at most. What of these doesn't fit in registers goes to memory and back, some hundred
+/// times slower.
+struct PlaceCost {
+  std::uint32_t instructions = 0, held = 0;
+};
+PlaceCost place_cost(const gpu::ShaderModule& module);
+
 }  // namespace palladion::render::exprnodes
