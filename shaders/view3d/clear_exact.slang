@@ -7,8 +7,8 @@ static const uint kFacesAtMost = 1024u;
 struct Chance { uint s; [mutating] float one() { s = mixed(s); return unit(s); } [mutating] float2 two() { const float a = one(); return float2(a, one()); } };
 
 // What one thing sends that a way ends on: its own light, its lamps each by a ray, and what comes from all round by the way that
-// goes on from it, `round`, bent like any other. What lamps throw through solids is the view's where it shows the place, and unbent else.
-float3 sentBack(Hit h, float3 from, float3 way, inout Chance by, out bool metal, out Met m, out float3 round, out float3 on) {
+// goes on from it, `round`, bent like any other, and sent back by what lies in the same clear body. What lamps throw through solids is the view's where it shows the place, and unbent else.
+float3 sentBack(Hit h, float3 from, float3 way, inout Chance by, float thin, out bool metal, out Met m, out float3 round, out float3 on) {
     round = 0.0, on = way;
     m = metAt(h, from, way, 0.0);
     metal = false;
@@ -37,7 +37,7 @@ float3 sentBack(Hit h, float3 from, float3 way, inout Chance by, out bool metal,
         if (lampPlace(g.frame->casts[k >> 2], k) != 0u) {
             if (dot(to.way, m.flat) <= 0.0) comes = 0.0;
             else if (shown) comes = firstOn(m.from, to.way, 0.0, to.far * 0.9999, moment).far < 1e9 ? 0.0 : 1.0;
-            else comes = straightThrough(m.from, to.way, to.far * 0.9999, moment);
+            else comes = thin * straightThrough(m.from, to.way, to.far * 0.9999, moment);
         }
         light += comes * one.total();
     }
@@ -119,11 +119,11 @@ void csExact(uint3 t : SV_DispatchThreadID) {
                     if (x.far >= 1e9) { got += through * skyAlong(way), ended = true; break; }
                     which = solidOf(x.draw);
                     if (which != ~0u) { s_ = faceOf(g.bodies[which], x.triangle, x.corner, x.placed, -way), v = -way; break; }
-                    if (bounced) { ended = true; break; }
+                    if (bounced && in.rules() == kNobody) { ended = true; break; }
                     bool metal;
                     Met m;
                     float3 round, on;
-                    got += through * sentBack(x, from, way, by, metal, m, round, on);
+                    got += through * sentBack(x, from, way, by, in.rules() == kNobody ? 1.0 : 1.0 / (g.bodies[in.rules()].ior * g.bodies[in.rules()].ior), metal, m, round, on);
                     if (mirrors == 7u || (!metal && !(bright(round) > 0.0))) { ended = true; break; }
                     if (!metal) { bounced = asked = true, through *= round, way = on, from = m.from; continue; }
                     const Lobe lobe = lobeOf(m.s);

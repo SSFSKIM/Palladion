@@ -11,3 +11,7 @@ add_executable(pld-clear-times ../sky/tests/times_main.cpp tests/also.cpp)
 target_include_directories(pld-clear-times PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests" "${CMAKE_SOURCE_DIR}/cpp/render/loop/tests")
 target_link_libraries(pld-clear-times PRIVATE ${_clear_tools} pld_loop_output_reference pld_loop_check_shaders pld_motion_composite pld_exprnodes pld_gpu_trace pld_gpu_testkit GTest::gtest pld_gpu_test_guard)
 set_target_properties(pld-clear-frames pld-clear-times PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# What is known of clear things, a few rays beside many ways, and the same bytes whoever draws.
+pld_test(pld_render_clear_gpu_test SOURCES tests/clear_gpu_test.cpp tests/also.cpp DEPS ${_clear_tools} pld_ir_build pld_eval pld_gpu_testkit LABELS gpu)
+target_include_directories(pld_render_clear_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests")
+set_tests_properties(pld_render_clear_gpu_test PROPERTIES TIMEOUT 600)

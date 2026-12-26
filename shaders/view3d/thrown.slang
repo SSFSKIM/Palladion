@@ -288,4 +288,4 @@ void csOthers(uint3 t : SV_DispatchThreadID) {
         g.table->rest[f.index] = packHalves(float4(sum / max(n, 1.0), 0.0));
     }
 }
-uint2 packHalves(float4 v) { const uint4 h = f32tof16(min(v, 6e4)); return uint2(h.x | h.y << 16, h.z | h.w << 16); }
+uint2 packHalves(float4 v) { v = min(v, 6e4); return uint2(packHalf2(v.x, v.y), packHalf2(v.z, v.w)); }

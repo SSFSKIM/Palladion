@@ -1,5 +1,5 @@
 // Of the sky's two tools (cpp/render/sky/tests/frames_main.cpp, times_main.cpp) what makes them pld-clear-frames and pld-clear-times:
-//   CLEAR=24.12.2.0.20.20.1.50   engine.clear by this quality (clear.h, clear_group), whether or not the engine has it
+//   CLEAR=24.12.2.0.20.20.3.50   engine.clear by this quality (clear.h, clear_group), whether or not the engine has it
 //   EXACT=1024              or by so many ways a pixel, taken at random and each followed to its end
 //   THROWN=64.2             and engine.thrown by this one of the engine's
 #include <cstdlib>
@@ -9,6 +9,7 @@
 
 #include "../../sky/tests/choose.h"
 #include "../src/frame.h"
+#include "also.h"
 #include "palladion/shaders/pld_clear_check_shaders.h"
 
 namespace palladion::render::clear::test {
@@ -28,8 +29,10 @@ ClearQuality quality_of(const std::string& text) {
   return q;
 }
 
-const bool kSet = [] {
-  const std::string quality = asked("CLEAR"), exact = asked("EXACT"), thrown = asked("THROWN");
+}  // namespace
+
+void ask(const std::string& quality, const std::string& exact, const std::string& thrown) {
+  sky::test::also_registered = nullptr;
   if (!quality.empty() || !exact.empty())
     sky::test::also_registered = [=](graph::Registry& r) {
       constexpr U kEach = 4;
@@ -45,8 +48,6 @@ const bool kSet = [] {
       if (line->node == kThrown && !thrown.empty()) line->implementations = {thrown};
     }
   };
-  return true;
-}();
-
-}  // namespace
+}
+const bool kAsked = (ask(asked("CLEAR"), asked("EXACT"), asked("THROWN")), true);
 }  // namespace palladion::render::clear::test

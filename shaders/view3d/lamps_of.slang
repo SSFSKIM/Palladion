@@ -76,7 +76,7 @@ float3 thrownIn(LitMirror at, int2 p, Surface s) {
     if (s.index == kFirstSurface) return at.first.Load(int3(p, 0)).rgb;
     if (s.index >= at.room) return 0.0;
     const uint2 r = at.rest[s.index];
-    return float3(f16tof32(r.x & 0xffffu), f16tof32(r.x >> 16), f16tof32(r.y & 0xffffu));
+    return float3(unpackHalf2(r.x), h2f(r.y & 0xffffu));
 }
 Lit* litOf(Shaded* shaded) { return (Lit*)(uint64_t(shaded) - uint64_t(sizeof(Lit))); }
 // The nearest transparent surfaces and what arrives at them, by a draw's class (view.h's FrontClass): 1 for one of glass (kFlagGlass),
