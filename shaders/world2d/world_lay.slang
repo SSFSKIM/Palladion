@@ -194,7 +194,7 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
     const uint tile = g.begin + slot, each = wordsEach();
     const uint2 corner = kTile * uint2(tile % across(), tile / across()), pixel = corner + uint2(lane & 15u, lane >> 4);
     const bool inside = pixel.x < g.width && pixel.y < g.height;
-    if (!SMEARS && !inside) return;
+    if (!SMEARS && !PLANES && !inside) return;  // else the tile's lanes do some of it together
     const float2 q = float2(pixel);
     uint* found = g.seen + tile * each;
     bool several = false;
@@ -238,7 +238,11 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
             n = k + also;
             if (mask == 0u) continue;
         }
-        if (PLANES) planes.ready<SMEARS>(turn && last ? -1 : int(top), corner, lane);
+        if (PLANES) {
+            planes.ready<SMEARS>(turn && last ? -1 : int(top), corner, lane, inside);
+            planes.settle<TURNS, BLURS, SMEARS>(s, top, last, lane);
+            if (last) break;
+        }
         const bool open = any(s.left > 0.0f) && s.mean > 0.0f, multiplies = (flags & WORLD_IS_MULTIPLY) != 0u;
         uint4* L = layerOf(top);
         float4 mean = float4(0.0f);  // the layer's over the shutter,
@@ -247,8 +251,7 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
         float2 back = float2(0.0f), on = float2(0.0f);
         Path p = {};
         Half h[2] = {{}, {}};
-        if (turn && last) {
-        } else if (PLANES && (flags & WORLD_IS_LEANING) != 0u) {
+        if (PLANES && (flags & WORLD_IS_LEANING) != 0u) {
             const uint4 head = L[WORLD_FLAGS / 4];
             float4 v[2];
             meanOfPlane<SMEARS>(head.y, pixel, corner, lane, v);
@@ -275,17 +278,9 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
                 if (PLANES && apart && !p.shared) mean = together<TURNS, BLURS, false>(top, mask, q);  // what it covers, about, where it is kept with a plane
             }
         }
-        bool kept = false;  // it is laid with the planes that are open
-        if (PLANES) {
-            const bool here = apart || any(mean > 0.0f);
-            const uint beside = last || !here ? 0u : planes.beside(top);
-            if (planes.many > 0u && (last || beside == 1u)) planes.resolve<TURNS, BLURS, SMEARS>(s);
-            else kept = here && planes.many > 0u && beside != 2u;
-            if (last) break;
-            if (kept) {
-                if (open) planes.add(top, mask, multiplies ? float3(0.0f) : mean.xyz, multiplies ? mean.w - mean.xyz : float3(mean.w));
-            }
-        }
+        // It is laid with the planes that are open, but where all of them lie behind it.
+        const bool kept = PLANES && planes.many > 0u && (apart || any(mean > 0.0f)) && planes.beside(top) != 2u;
+        if (kept && open) planes.add(top, mask, multiplies ? float3(0.0f) : mean.xyz, multiplies ? mean.w - mean.xyz : float3(mean.w));
         if (open && !kept && !apart) s.lay(mean, multiplies);
         if (open && !kept && apart) {
             s.open();

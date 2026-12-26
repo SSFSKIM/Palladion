@@ -268,16 +268,15 @@ float3 coverBeside<C : ICover>(C of, float2 line, float2 deep, float3 mean, floa
 struct Item {
     uint which;      // a plane's record; or a layer, the first of `mask`
     uint mask;       // 0 of a plane
-    uint word;       // foundPlane's; `waits`: the last of its figures in the tile, from the back
-    uint waits;
+    uint waits;      // of a plane: the last of its figures in the tile, from the back
     uint3 shows;     // halves: its light, and what it covers of each colour
-    float near;      // 1 / z here
     property float3 light { get { return float3(unpackHalf2(shows.x), unpackHalf2(shows.y).x); } }
     property float3 covers { get { return float3(unpackHalf2(shows.y).y, unpackHalf2(shows.z)); } }
     [mutating] void set(float3 light, float3 covers) { shows = uint3(packHalf2(light.x, light.y), packHalf2(light.z, covers.x), packHalf2(covers.y, covers.z)); }
+    float covered() { return (1.0f / 3.0f) * dot(covers, float3(1.0f)); }
     uint name() { return mask != 0u ? standsOn(which) : nameOf(planeOf(which)); }  // of the plane, or of that on which the layer stands
 };
-// How its nearness changes about the pixel.
+// How near it is, 1 / z, and how that changes about the pixel.
 struct Nears {
     float at;
     float2 slope;    // by a pixel,
@@ -285,14 +284,21 @@ struct Nears {
     float gains;     // and while the shutter is open
 };
 Nears nearsOf(Item a, float2 q) {
-    if (a.mask != 0u) return {a.near, float2(0.0f), float2(0.0f), runningNears(a.which)};
+    if (a.mask != 0u) return {runningNear(a.which), float2(0.0f), float2(0.0f), runningNears(a.which)};
     uint4* P = planeOf(a.which);
     const float3 far = asfloat(P[PLANE_FAR / 4]).xyz;
     const float4 disc = asfloat(P[PLANE_DISC / 4]);
-    return {a.near, far.xy, far.xy * clamp(linear(disc.xyz, q), -disc.w, disc.w), linear(gainsOf(P), q)};
+    return {linear(far, q), far.xy, far.xy * clamp(linear(disc.xyz, q), -disc.w, disc.w), linear(gainsOf(P), q)};
 }
-static const uint kItems = 16u, kNone = 0xFFFFFFFFu;
-
+// How far off one thing is before another, over how far they may come to one another in the pixel's looks: from 1 on it is in
+// front in all, and from -1 down behind.
+float ahead(Nears a, Nears b) {
+    const float2 slope = a.slope - b.slope, past = a.past - b.past;
+    const float d = a.at - b.at, gains = a.gains - b.gains;
+    // The farthest of the pixel's corners, the lens's rim and the shutter's ends.
+    const float reach = length(past) + 0.5f * (abs(slope.x) + abs(slope.y) + abs(gains));
+    return reach > 1e-6f * abs(d) ? clamp(d / reach, -1.0f, 1.0f) : d > 0.0f ? 1.0f : -1.0f;
+}
 // Of the two parts of a look's own small square that two things cover, what they cover both. As if they had nothing to do with one
 // another, but where both are edges: those that look the same way lie on one another, and those that look away from one another
 // stand side by side.
@@ -301,30 +307,212 @@ float overlap(float a, float b, float2 na, float2 nb) {
     return same >= 0.0f ? lerp(each, min(a, b), same) : lerp(each, max(a + b - 1.0f, 0.0f), -same);
 }
 
+// A lane keeps of its pixel no more than this, since a card holds it for every lane that it runs.
+static const uint kItems = 12u, kNone = 0xFFFFFFFFu;
+
+// The pixels of a tile that ask their looks are answered by all of its lanes together, a look each, a few pixels at a time. What
+// they tell one another lies where the reads of a layer that moves lie else (world_shutter.slang), which are done with by then.
+static const uint kTold = 12u, kSummed = 12u;  // words, of each of a pixel's things: what is told of it, and what comes back
+static const uint kPixels = 16u;               // at once, at the most
+groupshared uint sHard[8];                     // the tile's pixels that ask, a bit each
+groupshared uint sAnyOpen, sWide;
+uint tell(uint slot, uint i, uint word) { return kTold * (slot * kItems + i) + word; }
+uint sumAt(uint slot, uint i, uint word) { return kPixels * kItems * kTold + kSummed * (slot * kItems + i) + word; }
+uint shared(uint at) { return (at & 1u) != 0u ? sRead[at >> 1].y : sRead[at >> 1].x; }
+void share(uint at, uint v) {
+    if ((at & 1u) != 0u) sRead[at >> 1].y = v;
+    else sRead[at >> 1].x = v;
+}
+void addTo(uint at, float v) {  // in whole numbers, so that the order in which the lanes come makes no difference
+    const uint n = uint(v + 0.5f);
+    if (n == 0u) return;
+    if ((at & 1u) != 0u) InterlockedAdd(sRead[at >> 1].y, n);
+    else InterlockedAdd(sRead[at >> 1].x, n);
+}
+static const float kOne = 65536.0f, kOneLight = 4096.0f, kMostLight = 4096.0f;  // a look's light is told in parts of the pixel's own
+
+// What a look sees of a pixel's things, of which it is told by the pixel's own lane.
+struct AtLook {
+    uint* words;    // foundPlane's
+    uint slot, many;
+    float2 pixel;
+    PixelLook look;
+    float e[kItems];      // how much each covers,
+    float near[kItems];
+    uint edge[kItems];    // halves, where that grows,
+    uint2 lit[kItems];    // halves, its light,
+    uint order[kItems];   // and from the front
+
+    Item item(uint i) {
+        Item o;
+        o.which = shared(tell(slot, i, 0u)), o.mask = shared(tell(slot, i, 1u)), o.waits = shared(tell(slot, i, 2u));
+        o.shows = uint3(shared(tell(slot, i, 3u)), shared(tell(slot, i, 4u)), shared(tell(slot, i, 5u)));
+        return o;
+    }
+    uint kind(uint i) { return shared(tell(slot, i, 6u)); }    // of a layer, the plane that goes through it here; of a plane the level that is read
+    uint first(uint i) { return shared(tell(slot, i, 7u)); }   // halves, what the layer covers on its own side and on the other; that level's first cell
+    [mutating] void shines(uint i, float3 light) { lit[i] = uint2(packHalf2(light.x, light.y), packHalf2(light.z, 0.0f)); }
+
+    // Between four cells of a plane's picture: how much it covers, where that grows, and its light.
+    float between(uint4* P, uint kind, uint begins, float2 p, out float2 grows, out float3 light) {
+        const uint4 sharp = P[PLANE_SHARP / 4], where = P[PLANE_SHARP_CORNER / 4];
+        const uint2 size = levelSize(where.zw, kind);
+        const float2 at = (p - float2(int2(where.xy)) + 0.5f) / float(1u << kind) - 0.5f, low = floor(at), f = at - low;
+        const bool coloured = (flagsOfPlane(P) & PLANE_IS_COLOURED) != 0u;
+        uint2* cells = planeCells((uint*)g.products[sharp.x], where.zw) + begins;
+        const uint covers = coloured ? levelFirst(where.zw, sharp.y + 1u) : 0u;  // from a cell's light to what it covers of each colour
+        float4 v = float4(0.0f);
+        light = float3(0.0f);
+        [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
+            const uint2 to = uint2(k & 1u, k >> 1);
+            const int2 one = int2(low) + int2(to);
+            if (any(one < 0) || any(one >= int2(size))) continue;
+            const uint cell = uint(one.y) * size.x + uint(one.x);
+            const uint2 word = cells[cell];
+            const float4 shows = halves4(word);
+            v[k] = shows.w;
+            if (coloured) v[k] = (1.0f / 3.0f) * dot(halves4(cells[covers + cell]).xyz, float3(1.0f));
+            light += (to.x != 0u ? f.x : 1.0f - f.x) * (to.y != 0u ? f.y : 1.0f - f.y) * shows.xyz;
+        }
+        const float2 down = lerp(v.xz, v.yw, f.x), across = v.yw - v.xz;
+        grows = float2(lerp(across.x, across.y, f.y), down.y - down.x);
+        return lerp(down.x, down.y, f.y);
+    }
+    // Reads all of them, and tells what each plane covers here.
+    [mutating] void read() {
+        for (uint i = 0u; i < many; ++i) {
+            const Item a = item(i);
+            edge[i] = 0u;
+            if (a.mask != 0u) {
+                near[i] = runningNear(a.which) + runningNears(a.which) * (look.moment - 0.5f);
+                continue;
+            }
+            uint4* P = planeOf(a.which);
+            const float3 far = asfloat(P[PLANE_FAR / 4]).xyz;
+            const float4 disc = asfloat(P[PLANE_DISC / 4]);
+            const float4 ways = asfloat(uint4(shared(tell(slot, i, 8u)), shared(tell(slot, i, 9u)), shared(tell(slot, i, 10u)), shared(tell(slot, i, 11u))));
+            const float2 q = pixel + look.pixel - 0.5f, p = along(q, ways.xy, ways.zw, look.moment);
+            const float r = linear(disc.xyz, p) / (1.0f + dot(look.lens, disc.xy));
+            const float2 off = look.lens * clamp(r, -disc.w, disc.w);
+            near[i] = linear(far, q - off) + linear(gainsOf(P), pixel) * (look.moment - 0.5f);
+            float2 grows;
+            float3 light;
+            const float v = between(P, kind(i), first(i), p - off, grows, light);
+            e[i] = v, shines(i, light);
+            // An edge covers all or nothing within a cell or two; what is half clear changes slowly.
+            const float steep = length(grows), room = max(min(v, 1.0f - v), 1e-3f);
+            const float2 n = steep > 1e-4f ? grows * (saturate(steep / room) / steep) : float2(0.0f);
+            edge[i] = packHalf2(n.x, n.y);
+            addTo(sumAt(slot, i, 0u), kOne * v), addTo(sumAt(slot, i, 1u), kOne * v * (1.0f - v));
+        }
+    }
+    // So many looks are a few hundredths off of what all rays would find covered, which would stand as bars in a wide soft edge over
+    // another. So the odds of each cover grow by one factor, for all looks of a plane to have its smooth cover together. Edges
+    // that lie over one another then hide just as much as they should, and those that close stay closed.
+    [mutating] void fit(float looks) {
+        for (uint i = 0u; i < many; ++i) {
+            const Item a = item(i);
+            const float whole = a.covered();
+            if (a.mask != 0u) {
+                if (kind(i) == kNone) e[i] = whole;
+                else {
+                    const float2 side = unpackHalf2(first(i));
+                    e[i] = near[kind(i)] > near[i] ? side.y : side.x;
+                }
+                shines(i, a.light * (whole > 0.0f ? e[i] / whole : 1.0f));
+                continue;
+            }
+            const float v = e[i];
+            if (whole >= 0.9995f) e[i] = 1.0f, edge[i] = 0u;
+            else if (whole > 1e-3f) {
+                const float all = float(shared(sumAt(slot, i, 0u))) / kOne, gives = float(shared(sumAt(slot, i, 1u))) / kOne;
+                const float odds = exp(clamp((looks * whole - all) / max(gives, 1e-3f), -2.0f, 2.0f));
+                e[i] = v * odds / (1.0f + v * (odds - 1.0f));
+            }
+            if (v > 0.0f) shines(i, halves4(lit[i]).xyz * (e[i] / v));
+        }
+    }
+    // Whether i lies before j.
+    bool nearer(uint i, uint j) {
+        const uint2 a = {shared(tell(slot, i, 0u)), shared(tell(slot, i, 1u))}, b = {shared(tell(slot, j, 0u)), shared(tell(slot, j, 1u))};  // which, mask
+        const bool la = a.y != 0u, lb = b.y != 0u;
+        if (la && lb) return a.x > b.x;
+        if (la != lb) {
+            const uint word = words[la ? b.x : a.x], k = la ? a.x : b.x;
+            const bool before = lowOf(word) > k || (highOf(word) > k && near[la ? j : i] > near[la ? i : j]);
+            return before != la;
+        }
+        const uint na = nameOf(planeOf(a.x)), nb = nameOf(planeOf(b.x));
+        if (na == nb) return a.x > b.x;
+        return near[i] != near[j] ? near[i] > near[j] : na > nb;
+    }
+    // How much of what each covers there is seen.
+    [mutating] void meet() {
+        uint count = 0u;
+        for (uint i = 0u; i < many; ++i) {
+            if (!(e[i] > 0.0f) && item(i).covered() > 0.0f) continue;
+            uint at = count++;
+            while (at > 0u && nearer(i, order[at - 1u])) order[at] = order[at - 1u], --at;
+            order[at] = i;
+        }
+        float seen[kItems];
+        float3 taken = float3(0.0f);
+        for (uint b = 0u; b < count; ++b) {
+            const uint i = order[b];
+            const Item a = item(i);
+            const float3 light = halves4(lit[i]).xyz;
+            const float whole = a.covered();
+            const bool bare = !(whole > 0.0f), layer = a.mask != 0u;
+            const uint name = a.name();
+            float own = bare ? 1.0f : e[i], stays = 1.0f;
+            // A figure is not hidden by the ground on which he stands: where he covers, that lies behind him.
+            if (!layer && a.waits != kNone)
+                for (uint c = b + 1u; c < count; ++c) {
+                    const Item o = item(order[c]);
+                    if (o.mask != 0u && o.name() == name && o.covered() > 0.0f) stays *= 1.0f - e[order[c]];
+                }
+            float3 v = float3(1.0f), each = float3(1.0f), free = 1.0f - taken;
+            for (uint c = 0u; c < b; ++c) {
+                const uint j = order[c];
+                const Item o = item(j);
+                const float others = o.covered();
+                if (!(others > 0.0f)) continue;
+                const float3 hue = o.covers / others;
+                if (layer && o.mask == 0u && name == o.name()) {
+                    free += hue * seen[c];
+                    continue;
+                }
+                const float both = bare ? e[j] : overlap(e[j], own, unpackHalf2(edge[j]), unpackHalf2(edge[i]));
+                v *= saturate(1.0f - hue * (both / max(own, 1e-9f))), each *= saturate(1.0f - hue * e[j]);
+            }
+            // Those before it close among themselves, or leave less free than the product of what each does.
+            v = stays * saturate(select(each > 1e-4f, v * saturate(free) / max(each, 1e-4f), v));
+            seen[b] = own * (1.0f / 3.0f) * (v.x + v.y + v.z);
+            if (!bare) taken += (a.covers / whole) * own * v;
+            e[i] = own * stays;  // of a ground, for all that lie behind it
+            const float3 part = light * (kOneLight / max(a.light, 1e-9f));
+            addTo(sumAt(slot, i, 2u), kOne * own);
+            [ForceUnroll] for (uint k = 0u; k < 3u; ++k) {
+                const float of = min(part[k], kOneLight * kMostLight);
+                addTo(sumAt(slot, i, 3u + k), kOne * own * v[k]);
+                addTo(sumAt(slot, i, 6u + k), of * v[k]), addTo(sumAt(slot, i, 9u + k), of);
+            }
+        }
+    }
+};
+
+// What a pixel keeps of the planes that are open, and of the layers among them, until nothing more can come between them.
 struct Planes {
     uint* words;     // foundPlane's
     uint* found;     // the layers'
     uint2 pixel;
     uint before;     // all that may lie in front of so many layers is open, or was
+    uint opened;     // how many the tile has open, or had when it last asked: the same in all of its lanes
     uint many;
-    // One place for all, and no more of it than this: a card has to hold it for every lane that it runs.
     Item items[kItems];
-    uint kinds[kItems];   // of a layer, the plane that goes through it here, and of a plane's picture the level that the looks read
-    uint first[kItems];   // and that one's first cell; or halves, what the layer covers on its own side of the plane and on the other
-    float4 ways[kItems];  // of a plane that moves
-    float3 past[kItems];  // what the looks saw of each,
-    float sum[kItems];    // and what it covers in them;
-    float3 shone[kItems], shine[kItems];  // and the same of its light
-    float e[kItems];      // in one look: how much it covers,
-    float near[kItems];
-    uint edge[kItems];    // halves, where that grows,
-    uint2 lit[kItems];    // halves, its light,
-    float seen[kItems];   // and how much of it is seen
-    float odds[kItems];   // by which its covers in the looks are to grow, so that together they are the pixel's
-    uint order[kItems];   // from the front
 
     __init(uint* words_, uint* found_, uint2 pixel_) {
-        words = words_, found = found_, pixel = pixel_, before = 0xFFFFFFFFu, many = 0u;
+        words = words_, found = found_, pixel = pixel_, before = 0xFFFFFFFFu, opened = 0u, many = 0u;
     }
     bool shows(uint k) { return ((found[k / 8u] >> (4u * (k % 8u))) & SEEN_SHOWS) != 0u; }
     // The hindmost figure of the plane's that may be behind some of it in the tile.
@@ -348,50 +536,46 @@ struct Planes {
             return;
         }
         uint least = kItems;
-        float most = dot(o.covers, float3(1.0f));
+        float most = o.covered();
         for (uint i = 0u; i < kItems; ++i) {
-            const float v = dot(items[i].covers, float3(1.0f));
+            const float v = items[i].covered();
             if (v < most) most = v, least = i;
         }
         if (least < kItems) {
             const Item small = items[least];
             items[least] = o, o = small;
         }
+        const float near = nearsOf(o, float2(pixel)).at;
         uint host = 0u;
         float apart = 1e30f;
-        for (uint i = 0u; i < kItems; ++i)
-            if (abs(items[i].near - o.near) < apart) apart = abs(items[i].near - o.near), host = i;
+        for (uint i = 0u; i < kItems; ++i) {
+            const float d = abs(nearsOf(items[i], float2(pixel)).at - near);
+            if (d < apart) apart = d, host = i;
+        }
         items[host].set(items[host].light + o.light, min(items[host].covers + o.covers, 1.0f));
     }
     // Opens what may lie in front of layer k. All of the tile's lanes at once.
-    [mutating] void ready<let SMEARS : bool>(int k, uint2 corner, uint lane) {
+    [mutating] void ready<let SMEARS : bool>(int k, uint2 corner, uint lane, bool inside) {
         for (uint p = 0u; p < g.planes; ++p) {
             const uint word = words[p];
             if ((word & SEEN_SHOWS) == 0u || int(highOf(word)) <= k || highOf(word) > before) continue;
             uint4* P = planeOf(p);
             float4 cells[2];
             meanOfPlane<SMEARS>(p, pixel, corner, lane, cells);
-            if (all(cells[0] == 0.0f) && all(cells[1] == 0.0f)) continue;
+            ++opened;
+            if (!inside || (all(cells[0] == 0.0f) && all(cells[1] == 0.0f))) continue;
             Item o;
-            o.which = p, o.mask = 0u, o.word = word, o.waits = waits(p), o.near = linear(asfloat(P[PLANE_FAR / 4]).xyz, float2(pixel));
+            o.which = p, o.mask = 0u, o.waits = waits(p);
             o.set(cells[0].xyz, (flagsOfPlane(P) & PLANE_IS_COLOURED) != 0u ? cells[1].xyz : float3(cells[0].w));
             put(o);
         }
         before = uint(max(k, 0));
     }
-    // How far off one thing is before another, over how far they may come to one another in the pixel's looks: from 1 on it is in
-    // front in all, and from -1 down behind.
-    static float ahead(Nears a, Nears b) {
-        const float2 slope = a.slope - b.slope, past = a.past - b.past;
-        const float d = a.at - b.at, gains = a.gains - b.gains;
-        // The farthest of the pixel's corners, the lens's rim and the shutter's ends.
-        const float reach = length(past) + 0.5f * (abs(slope.x) + abs(slope.y) + abs(gains));
-        return reach > 1e-6f * abs(d) ? clamp(d / reach, -1.0f, 1.0f) : d > 0.0f ? 1.0f : -1.0f;
-    }
-    // The same of a plane before layer k.
+    // How far plane i is before layer k.
     float aheadOf(uint i, uint k) {
-        if (int(lowOf(items[i].word)) > int(k)) return 1.0f;
-        if (highOf(items[i].word) <= k) return -1.0f;
+        const uint word = words[items[i].which];
+        if (int(lowOf(word)) > int(k)) return 1.0f;
+        if (highOf(word) <= k) return -1.0f;
         const Nears layer = {runningNear(k), float2(0.0f), float2(0.0f), runningNears(k)};
         return ahead(nearsOf(items[i], float2(pixel)), layer);
     }
@@ -411,253 +595,177 @@ struct Planes {
     }
     [mutating] void add(uint k, uint mask, float3 light, float3 covers) {
         Item o;
-        o.which = k, o.mask = mask, o.word = 0u, o.waits = kNone, o.near = runningNear(k);
+        o.which = k, o.mask = mask, o.waits = kNone;
         o.set(light, covers);
         put(o);
     }
-    // Whether i lies before j in a look.
-    bool nearer(uint i, uint j) {
+    // How far i is before j here, by what lies there; two on one plane lie on one another as they were drawn.
+    float order(uint i, uint j) {
         const bool la = items[i].mask != 0u, lb = items[j].mask != 0u;
-        const uint a = items[i].which, b = items[j].which;
-        if (la && lb) return a > b;
-        if (la != lb) {
-            const uint plane = la ? j : i, k = la ? a : b;
-            const bool before = lowOf(items[plane].word) > k || (highOf(items[plane].word) > k && near[plane] > near[la ? i : j]);
-            return before != la;
-        }
-        const uint na = items[i].name(), nb = items[j].name();
-        if (na == nb) return a > b;
-        return near[i] != near[j] ? near[i] > near[j] : na > nb;
+        if (la && lb) return items[i].which > items[j].which ? 1.0f : -1.0f;
+        if (!la && lb) return aheadOf(i, items[j].which);
+        if (la) return -aheadOf(j, items[i].which);
+        if (items[i].name() == items[j].name()) return items[i].which > items[j].which ? 1.0f : -1.0f;
+        return ahead(nearsOf(items[i], float2(pixel)), nearsOf(items[j], float2(pixel)));
     }
-    float covered(uint i) { return (1.0f / 3.0f) * dot(items[i].covers, float3(1.0f)); }
-    // What is to be known of each before the looks: whether they are asked at all. As one look over the means would have it, it is
-    // right unless two are open to one another, or edges of two may close.
-    [mutating] bool opens() {
-        bool looks = false;
-        for (uint i = 0u; i < many; ++i) {
-            kinds[i] = kNone, first[i] = 0u, past[i] = float3(0.0f), sum[i] = 0.0f, shone[i] = shine[i] = float3(0.0f), ways[i] = float4(0.0f);
-            const bool layer = items[i].mask != 0u, part = any(items[i].covers > 1e-3f && items[i].covers < 1.0f - 1e-3f);
-            for (uint j = 0u; j < many; ++j) {
-                const bool other = items[j].mask != 0u;
-                if (i == j || (layer && other) || (all(items[i].covers <= 0.0f) && all(items[j].covers <= 0.0f))) continue;
-                const bool own = items[i].name() == items[j].name();
-                if (own && !layer && !other && !part) continue;
-                const bool open = !own && abs(layer ? aheadOf(j, items[i].which) : other ? aheadOf(i, items[j].which)
-                                                                                        : ahead(nearsOf(items[i], float2(pixel)), nearsOf(items[j], float2(pixel)))) < 1.0f;
-                looks = looks || open || (part && any(items[j].covers > 1e-3f && items[j].covers < 1.0f - 1e-3f));
-                if (open && layer && part && kinds[i] == kNone) kinds[i] = j;
+    static bool parts(Item a) { return any(a.covers > 1e-3f && a.covers < 1.0f - 1e-3f); }
+    // Whether the means don't tell what is seen of each: two are open to one another in their order, or edges of two may close.
+    bool asks() {
+        for (uint i = 1u; i < many; ++i)
+            for (uint j = 0u; j < i; ++j) {
+                const bool la = items[i].mask != 0u, lb = items[j].mask != 0u;
+                if (la && lb) continue;
+                if (parts(items[i]) && parts(items[j])) return true;
+                if (!(items[i].covered() > 0.0f) && !(items[j].covered() > 0.0f)) continue;
+                if ((la != lb && items[i].name() == items[j].name())) continue;  // a figure and his ground
+                if (abs(order(i, j)) < 1.0f) return true;
             }
-        }
-        return looks;
+        return false;
     }
-    // Where the looks read each plane, and what a layer that one goes through covers on either side of it.
-    [mutating] void prepare<let TURNS : bool, let BLURS : bool, let SMEARS : bool>() {
-        const float2 q = float2(pixel);
+    // Lays all by their means, one on another.
+    [mutating] void layAll(inout Laid s) {
+        float3 light = float3(0.0f), left = float3(1.0f);
         for (uint i = 0u; i < many; ++i) {
             const Item a = items[i];
-            if (a.mask != 0u) {
-                if (kinds[i] == kNone) continue;
-                // A wall that ends at the floor has all of its cover on its own side of the line where they meet.
-                const float mean = covered(i);
-                first[i] = packHalf2(mean, mean);
-                const Nears b = nearsOf(items[kinds[i]], q);
-                const float gains = b.gains - runningNears(a.which), d = b.at - a.near, steep = dot(b.slope, b.slope);
-                const float reach = sqrt(dot(b.past, b.past) + (1.0f / 3.0f) * (steep + gains * gains));
-                const float f = clamp(reach > 0.0f ? discUpTo(d / reach) : 0.5f, 1e-3f, 1.0f - 1e-3f), deep = reach / sqrt(max(steep, 1e-30f)) + 1.0f;
-                if (!(steep > 0.0f) || !(deep < 1024.0f)) continue;
-                LayerCover<TURNS, BLURS> of;
-                of.top = a.which, of.mask = a.mask;
-                const float h = 1.0f - f, own = coverBeside(of, q - (d / steep) * b.slope, (-deep / sqrt(steep)) * b.slope, float3(mean), h).x;
-                const float covers = max(min(mean, h * own), mean - f);
-                first[i] = packHalf2(covers / h, (mean - covers) / f);
-                continue;
+            float3 v = float3(1.0f);
+            for (uint j = 0u; j < many; ++j) {
+                if (i == j) continue;
+                const Item o = items[j];
+                const bool figure = o.mask != 0u && a.mask == 0u && a.waits != kNone && a.name() == o.name();  // before his ground, whatever lies there
+                if (a.mask != 0u && o.mask == 0u && o.waits != kNone && a.name() == o.name()) continue;
+                const float is = figure ? -1.0f : order(i, j);
+                if (is < 0.0f || (is == 0.0f && i < j)) v *= 1.0f - o.covers;
             }
-            uint4* P = planeOf(a.which);
-            const uint4 sharp = P[PLANE_SHARP / 4], where = P[PLANE_SHARP_CORNER / 4];
-            if (SMEARS && (flagsOfPlane(P) & PLANE_IS_SMEARED) != 0u) ways[i] = float4(planeGain(P, 0u, q), planeGain(P, 1u, q));
-            const float4 disc = asfloat(P[PLANE_DISC / 4]);
-            // Cells about as wide as the looks lie apart.
-            const float wide = max(0.35f * min(abs(linear(disc.xyz, q)), disc.w), (1.0f / 48.0f) * length(ways[i].zw - ways[i].xy));
-            kinds[i] = min(uint(log2(max(wide, 1.0f))), sharp.y);
+            light += a.light * v, left *= 1.0f - a.covers;
+        }
+        s.light += s.mean * s.left * light;
+        s.left *= saturate(left);
+        many = 0u;
+    }
+    // Tells the tile's lanes of all of it.
+    void publish<let TURNS : bool, let BLURS : bool, let SMEARS : bool>(uint slot) {
+        const float2 q = float2(pixel);
+        uint kinds[kItems];
+        for (uint i = 0u; i < many; ++i) {
+            const Item a = items[i];
+            float4 ways = float4(0.0f);
+            uint first = 0u;
+            kinds[i] = kNone;
+            if (a.mask != 0u) {
+                // A wall that ends at the floor has all of its cover on its own side of the line where they meet.
+                const float mean = a.covered();
+                if (parts(a))
+                    for (uint j = 0u; j < many && kinds[i] == kNone; ++j)
+                        if (items[j].mask == 0u && items[j].name() != a.name() && abs(aheadOf(j, a.which)) < 1.0f) kinds[i] = j;
+                if (kinds[i] != kNone) {
+                    first = packHalf2(mean, mean);
+                    const Nears b = nearsOf(items[kinds[i]], q);
+                    const float gains = b.gains - runningNears(a.which), d = b.at - runningNear(a.which), steep = dot(b.slope, b.slope);
+                    const float reach = sqrt(dot(b.past, b.past) + (1.0f / 3.0f) * (steep + gains * gains));
+                    const float f = clamp(reach > 0.0f ? discUpTo(d / reach) : 0.5f, 1e-3f, 1.0f - 1e-3f), deep = reach / sqrt(max(steep, 1e-30f)) + 1.0f;
+                    if (steep > 0.0f && deep < 1024.0f) {
+                        LayerCover<TURNS, BLURS> of;
+                        of.top = a.which, of.mask = a.mask;
+                        const float h = 1.0f - f, own = coverBeside(of, q - (d / steep) * b.slope, (-deep / sqrt(steep)) * b.slope, float3(mean), h).x;
+                        const float covers = max(min(mean, h * own), mean - f);
+                        first = packHalf2(covers / h, (mean - covers) / f);
+                    }
+                }
+            } else {
+                uint4* P = planeOf(a.which);
+                if (SMEARS && (flagsOfPlane(P) & PLANE_IS_SMEARED) != 0u) ways = float4(planeGain(P, 0u, q), planeGain(P, 1u, q));
+                const float4 disc = asfloat(P[PLANE_DISC / 4]);
+                // Cells about as wide as the looks lie apart.
+                const float wide = max(0.35f * min(abs(linear(disc.xyz, q)), disc.w), (1.0f / 48.0f) * length(ways.zw - ways.xy));
+                kinds[i] = min(uint(log2(max(wide, 1.0f))), P[PLANE_SHARP / 4].y);
+            }
+            share(tell(slot, i, 0u), a.which), share(tell(slot, i, 1u), a.mask), share(tell(slot, i, 2u), a.waits);
+            share(tell(slot, i, 3u), a.shows.x), share(tell(slot, i, 4u), a.shows.y), share(tell(slot, i, 5u), a.shows.z);
+            if (a.mask != 0u) share(tell(slot, i, 6u), kinds[i]), share(tell(slot, i, 7u), first);
+            const uint4 w = asuint(ways);
+            [ForceUnroll] for (uint k = 0u; k < 4u; ++k) share(tell(slot, i, 8u + k), w[k]);
+            for (uint k = 0u; k < kSummed; ++k) share(sumAt(slot, i, k), 0u);
         }
         // Edges that share a line close where both are read by cells as large.
         for (uint i = 0u; i < many; ++i) {
             if (items[i].mask != 0u) continue;
             bool finer = false;
             for (uint j = 0u; j < many; ++j) finer = finer || (items[j].mask == 0u && kinds[j] + 1u == kinds[i]);
-            first[i] = kinds[i] - (finer ? 1u : 0u);
-        }
-        for (uint i = 0u; i < many; ++i) {
-            if (items[i].mask != 0u) continue;
-            kinds[i] = first[i];
-            uint4* P = planeOf(items[i].which);
-            first[i] = levelFirst(P[PLANE_SHARP_CORNER / 4].zw, kinds[i]);
+            const uint level = kinds[i] - (finer ? 1u : 0u);
+            share(tell(slot, i, 6u), level), share(tell(slot, i, 7u), levelFirst(planeOf(items[i].which)[PLANE_SHARP_CORNER / 4].zw, level));
         }
     }
-    // Where a look meets a plane: the place in its picture; and how near it is there.
-    float2 meets<let SMEARS : bool>(uint i, PixelLook l, out float nearness) {
-        uint4* P = planeOf(items[i].which);
-        const float3 far = asfloat(P[PLANE_FAR / 4]).xyz;
-        const float4 disc = asfloat(P[PLANE_DISC / 4]);
-        const float2 q = float2(pixel) + l.pixel - 0.5f, p = SMEARS ? along(q, ways[i].xy, ways[i].zw, l.moment) : q;
-        const float r = linear(disc.xyz, p) / (1.0f + dot(l.lens, disc.xy));
-        const float2 off = l.lens * clamp(r, -disc.w, disc.w);
-        nearness = linear(far, q - off) + linear(gainsOf(P), float2(pixel)) * (l.moment - 0.5f);
-        return p - off;
-    }
-    // Between four cells there: how much it covers, where that grows, and its light.
-    float between<let LIT : bool>(uint i, float2 p, out float2 grows, out float3 light) {
-        uint4* P = planeOf(items[i].which);
-        const uint4 sharp = P[PLANE_SHARP / 4], where = P[PLANE_SHARP_CORNER / 4];
-        const uint2 size = levelSize(where.zw, kinds[i]);
-        const float2 at = (p - float2(int2(where.xy)) + 0.5f) / float(1u << kinds[i]) - 0.5f, low = floor(at), f = at - low;
-        const bool coloured = (flagsOfPlane(P) & PLANE_IS_COLOURED) != 0u;
-        uint2* cells = planeCells((uint*)g.products[sharp.x], where.zw) + first[i];
-        const uint covers = coloured ? levelFirst(where.zw, sharp.y + 1u) : 0u;  // from a cell's light to what it covers of each colour
-        float4 v = float4(0.0f);
-        light = float3(0.0f);
-        [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
-            const uint2 to = uint2(k & 1u, k >> 1);
-            const int2 one = int2(low) + int2(to);
-            if (any(one < 0) || any(one >= int2(size))) continue;
-            const uint cell = uint(one.y) * size.x + uint(one.x);
-            const uint2 word = cells[covers + cell];
-            const float2 last = unpackHalf2(word.y);
-            if (coloured) {
-                const float2 two = unpackHalf2(word.x);
-                v[k] = (1.0f / 3.0f) * (two.x + two.y + last.x);
-            } else v[k] = last.y;
-            if (LIT) light += (to.x != 0u ? f.x : 1.0f - f.x) * (to.y != 0u ? f.y : 1.0f - f.y) * halves4(coloured ? cells[cell] : word).xyz;
-        }
-        const float2 down = lerp(v.xz, v.yw, f.x), across = v.yw - v.xz;
-        grows = float2(lerp(across.x, across.y, f.y), down.y - down.x);
-        return lerp(down.x, down.y, f.y);
-    }
-    // Sixty-four looks are a few hundredths off of what all rays would find covered, which would stand as bars in a wide soft edge
-    // over another. So the odds of each cover grow by one factor, for all looks of a plane to have its smooth cover together. Edges
-    // that lie over one another then hide just as much as they should, and those that close stay closed.
-    [mutating] void fit<let SMEARS : bool>() {
-        for (uint i = 0u; i < many; ++i) {
-            const float whole = covered(i);
-            odds[i] = 1.0f;
-            if (items[i].mask != 0u || !(whole > 1e-3f) || whole >= 0.9995f) continue;
-            float all = 0.0f, gives = 0.0f;
-            for (uint l = 0u; l < kLooks; ++l) {
-                float nearness;
-                float2 grows;
-                float3 light;
-                const float v = between<false>(i, meets<SMEARS>(i, pixelLook(l), nearness), grows, light);
-                all += v, gives += v * (1.0f - v);
-            }
-            odds[i] = exp(clamp((float(kLooks) * whole - all) / max(gives, 1e-3f), -2.0f, 2.0f));
-        }
-    }
-    [mutating] void at<let SMEARS : bool>(uint i, PixelLook l) {
-        float2 grows;
-        float3 light;
-        const float v = between<true>(i, meets<SMEARS>(i, l, near[i]), grows, light);
-        e[i] = covered(i) >= 0.9995f ? 1.0f : v * odds[i] / (1.0f + v * (odds[i] - 1.0f));
-        // An edge covers all or nothing within a cell or two; what is half clear changes slowly.
-        const float steep = length(grows), room = max(min(v, 1.0f - v), 1e-3f);
-        const float2 n = steep > 1e-4f && e[i] < 1.0f ? grows * (saturate(steep / room) / steep) : float2(0.0f);
-        edge[i] = packHalf2(n.x, n.y);
-        shines(i, light * (v > 0.0f ? e[i] / v : 1.0f));
-    }
-    [mutating] void shines(uint i, float3 light) { lit[i] = uint2(packHalf2(light.x, light.y), packHalf2(light.z, 0.0f)); }
-    // One look: how much of what each covers there is seen. `only`: of those, a bit each, that no look has met.
-    [mutating] void meet(uint only) {
-        uint count = 0u;
-        for (uint i = 0u; i < many; ++i) {
-            if (!(e[i] > 0.0f) && any(items[i].covers > 0.0f)) continue;
-            uint at = count++;
-            while (at > 0u && nearer(i, order[at - 1u])) order[at] = order[at - 1u], --at;
-            order[at] = i;
-        }
-        // A figure is not hidden by the ground on which he stands: where he covers, that lies behind him.
-        for (uint a = 0u; a < count; ++a) {
-            const uint i = order[a];
-            if (items[i].mask != 0u || items[i].waits == kNone) continue;
-            float free = 1.0f;
-            for (uint b = a + 1u; b < count; ++b) {
-                const uint j = order[b];
-                if (items[j].mask != 0u && items[j].name() == items[i].name() && any(items[j].covers > 0.0f)) free *= 1.0f - e[j];
-            }
-            const float3 light = halves4(lit[i]).xyz;
-            if ((only & (1u << i)) != 0u) sum[i] += e[i] * (1.0f - free), shine[i] += (1.0f - free) * light;  // and is not seen
-            e[i] *= free, shines(i, free * light);
-        }
-        float3 taken = float3(0.0f);
-        for (uint b = 0u; b < count; ++b) {
-            const uint i = order[b];
-            const float3 covers = items[i].covers;
-            const bool bare = all(covers <= 0.0f), layer = items[i].mask != 0u;
-            const float own = bare ? 1.0f : e[i];
-            seen[i] = 0.0f;
-            if (!(own > 0.0f)) continue;
-            const uint name = items[i].name();
-            float3 v = float3(1.0f), each = float3(1.0f), free = 1.0f - taken;
-            for (uint c = 0u; c < b; ++c) {
-                const uint j = order[c];
-                const float3 others = items[j].covers;
-                if (all(others <= 0.0f)) continue;
-                const float3 hue = others * (3.0f / max(others.x + others.y + others.z, 1e-9f));
-                if (layer && items[j].mask == 0u && name == items[j].name()) {
-                    free += hue * seen[j];
-                    continue;
-                }
-                const float both = bare ? e[j] : overlap(e[j], own, unpackHalf2(edge[j]), unpackHalf2(edge[i]));
-                v *= saturate(1.0f - hue * (both / own)), each *= saturate(1.0f - hue * e[j]);
-            }
-            // Those before it close among themselves, or leave less free than the product of what each does.
-            v = saturate(select(each > 1e-4f, v * saturate(free) / max(each, 1e-4f), v));
-            seen[i] = own * (1.0f / 3.0f) * (v.x + v.y + v.z);
-            if (!bare) taken += covers * (3.0f / max(covers.x + covers.y + covers.z, 1e-9f)) * own * v;
-            if ((only & (1u << i)) != 0u) {
-                const float3 light = halves4(lit[i]).xyz;
-                past[i] += own * v, sum[i] += own, shone[i] += light * v, shine[i] += light;
-            }
-        }
-    }
-    // Lays all that is open.
-    [mutating] void resolve<let TURNS : bool, let BLURS : bool, let SMEARS : bool>(inout Laid s) {
-        const bool looks = opens();
-        if (looks) {
-            prepare<TURNS, BLURS, SMEARS>();
-            fit<SMEARS>();
-        }
-        // At last what no look met, and all where none was asked: by the means alone.
-        for (uint l = looks ? 0u : kLooks; l <= kLooks; ++l) {
-            uint only = 0xFFFFFFFFu;
-            if (l == kLooks) {
-                only = 0u;
-                for (uint i = 0u; i < many; ++i) only |= sum[i] > 0.0f ? 0u : 1u << i;
-                if (only == 0u) break;
-                for (uint i = 0u; i < many; ++i) e[i] = covered(i), near[i] = items[i].near, edge[i] = 0u, shines(i, items[i].light);
-            } else {
-                const PixelLook look = pixelLook(l);
-                for (uint i = 0u; i < many; ++i)
-                    if (items[i].mask == 0u) at<SMEARS>(i, look);
-                    else near[i] = items[i].near + runningNears(items[i].which) * (look.moment - 0.5f), edge[i] = 0u;
-                for (uint i = 0u; i < many; ++i) {
-                    if (items[i].mask == 0u) continue;
-                    if (kinds[i] == kNone) e[i] = covered(i);
-                    else {
-                        const float2 side = unpackHalf2(first[i]);
-                        e[i] = near[kinds[i]] > near[i] ? side.y : side.x;
-                    }
-                    shines(i, items[i].light * (covered(i) > 0.0f ? e[i] / covered(i) : 1.0f));
-                }
-            }
-            meet(only);
-        }
+    // Lays them as the looks saw them.
+    [mutating] void collect(uint slot, inout Laid s) {
         float3 light = float3(0.0f), shown = float3(0.0f);
         for (uint i = 0u; i < many; ++i) {
-            const float3 is = sum[i] > 0.0f ? past[i] * (1.0f / sum[i]) : float3(1.0f);
+            const float sum = float(shared(sumAt(slot, i, 2u)));
+            float3 is, shone, all;
+            [ForceUnroll] for (uint k = 0u; k < 3u; ++k)
+                is[k] = float(shared(sumAt(slot, i, 3u + k))), shone[k] = float(shared(sumAt(slot, i, 6u + k))), all[k] = float(shared(sumAt(slot, i, 9u + k)));
+            if (sum > 0.0f) is /= sum;
+            else {  // no look has met it, so little is there: by its mean
+                is = float3(1.0f);
+                for (uint j = 0u; j < many; ++j)
+                    if (j != i && order(i, j) < 0.0f) is *= 1.0f - items[j].covers;
+            }
             // Its light where it is seen, which may be of another colour than where it isn't.
-            light += items[i].light * select(shine[i] > 1e-9f, shone[i] / max(shine[i], 1e-9f), is), shown += items[i].covers * is;
+            light += items[i].light * select(all > 0.0f, shone / max(all, 1.0f), is), shown += items[i].covers * is;
         }
         s.light += s.mean * s.left * light;
         s.left *= saturate(1.0f - shown);
         many = 0u;
+    }
+    // Lays what is open where nothing more can come between: before layer k, or all of it at last. All of the tile's lanes at once.
+    [mutating] void settle<let TURNS : bool, let BLURS : bool, let SMEARS : bool>(inout Laid s, uint k, bool last, uint lane) {
+        if (opened == 0u) return;
+        const bool ends = many > 0u && (last || beside(k) == 1u), hard = ends && many > 1u && asks();
+        if (ends && !hard) layAll(s);
+        GroupMemoryBarrierWithGroupSync();
+        if (lane < 8u) sHard[lane] = 0u;
+        if (lane == 0u) sAnyOpen = 0u, sWide = 0u;
+        GroupMemoryBarrierWithGroupSync();
+        if (hard) {
+            InterlockedOr(sHard[lane >> 5], 1u << (lane & 31u));
+            bool wide = false;
+            for (uint i = 0u; i < many; ++i) {
+                if (items[i].mask != 0u) continue;
+                uint4* P = planeOf(items[i].which);
+                const float4 disc = asfloat(P[PLANE_DISC / 4]);
+                wide = wide || min(abs(linear(disc.xyz, float2(pixel))), disc.w) > 0.5f || (SMEARS && (flagsOfPlane(P) & PLANE_IS_SMEARED) != 0u);
+            }
+            if (wide) InterlockedOr(sWide, 1u);
+        } else if (many > 0u) InterlockedOr(sAnyOpen, 1u);
+        GroupMemoryBarrierWithGroupSync();
+        uint count = 0u, rank = 0u;
+        [ForceUnroll] for (uint w = 0u; w < 8u; ++w) {
+            if (w == lane >> 5) rank = count + countbits(sHard[w] & ((1u << (lane & 31u)) - 1u));
+            count += countbits(sHard[w]);
+        }
+        if (sAnyOpen == 0u) opened = 0u;
+        if (count == 0u) return;
+        // Where nothing but the pixel itself spreads them, a grid of 4 x 4 places is all that there is to ask.
+        const uint looks = sWide != 0u ? kLooks : 16u, at = 256u / looks;
+        for (uint begin = 0u; begin < count; begin += at) {
+            const bool mine = hard && rank >= begin && rank < begin + at;
+            const uint slot = lane / looks;
+            GroupMemoryBarrierWithGroupSync();
+            if (mine) {
+                publish<TURNS, BLURS, SMEARS>(rank - begin);
+                sSum[rank - begin] = float4(float2(pixel), float(many), 0.0f);
+            }
+            GroupMemoryBarrierWithGroupSync();
+            AtLook of;
+            const bool looked = begin + slot < count;
+            if (looked) {
+                of.words = words, of.slot = slot, of.pixel = sSum[slot].xy, of.many = uint(sSum[slot].z), of.look = pixelLook(lane % looks);
+                if (looks == 16u) of.look.lens = float2(0.0f), of.look.moment = 0.5f;
+                of.read();
+            }
+            GroupMemoryBarrierWithGroupSync();
+            if (looked) of.fit(float(looks)), of.meet();
+            GroupMemoryBarrierWithGroupSync();
+            if (mine) collect(rank - begin, s);
+        }
     }
 };
