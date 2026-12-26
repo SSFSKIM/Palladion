@@ -330,7 +330,7 @@ std::vector<FrameLayers::Picture> FrameLayers::pictures() {
         const std::optional<Placed> then = seen(l, t);
         if (!then) return std::nullopt;
         const auto columns = facing(after(*then->whole, Homography::of(after(together(l, t), drawn->back))), *camera(t), then->z);
-        const Eye eye = eye_of(*camera(t));
+        const Eyepoint eye = eye_of(*camera(t));
         Mat4 m{};
         for (std::size_t k = 0; k < 4; ++k) m[k] = columns[0][k], m[4 + k] = columns[1][k], m[12 + k] = columns[2][k];
         for (std::size_t k = 0; k < 3; ++k) m[8 + k] = -eye.ahead[k];
@@ -480,7 +480,7 @@ std::vector<FrameLayers::Plane> FrameLayers::planes() {
 
 std::optional<std::array<double, 4>> FrameLayers::as_in_the_middle(const std::array<double, 4>& at, std::int64_t t) {
   if (!camera(middle_) || !camera(t)) return std::nullopt;
-  const Eye from = eye_of(*camera(middle_)), to = eye_of(*camera(t));
+  const Eyepoint from = eye_of(*camera(middle_)), to = eye_of(*camera(t));
   const auto along = [&](const Vec3d& axis) {
     double s = 0;
     for (std::size_t k = 0; k < 3; ++k) s += axis[k] * (at[k] - from.at[k] * at[3]);
@@ -559,7 +559,7 @@ std::vector<FrameLayers::Seer> FrameLayers::eyes() {
   for (std::int64_t t : moments_) {
     const std::optional<SeeingCamera>& c = camera(t);
     if (!c) return {};
-    const Eye eye = eye_of(*c);
+    const Eyepoint eye = eye_of(*c);
     const EvaluatedNode& n = at(t).nodes[std::size_t(e_.camera)];
     Seer s;
     for (std::size_t k = 0; k < 3; ++k) s.pose[k] = eye.right[k], s.pose[4 + k] = eye.up[k], s.pose[8 + k] = -eye.ahead[k], s.pose[12 + k] = eye.at[k];
