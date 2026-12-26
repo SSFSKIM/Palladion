@@ -20,5 +20,5 @@ L.body_write(w.w, P(tri), P(light))
 um, _ = w.zeros(), None
 L.cells_unshadowed(w.w, P(w.s), w.W, w.H, ctypes.byref(w.set(**k)), P(um), P(np.zeros((w.H, w.W, 2), np.float32)))
 v, _, ix, _ = w.rest_
-np.savez(OUT / f"card-{s.name}.npz", cell=cell, box=box, sends=sends, hidden=hidden, points=points, count=count, tri=tri, light=light, at=w.s["at"], g=w.s["g"], n=w.s["n"], id=w.s["id"], rest_v=v, rest_t=ix, whole=um, lit=m, own=own, share=w.share)
+np.savez(OUT / f"card-{s.name}.npz", cell=cell, box=box, sends=sends, hidden=hidden, points=points, count=count, tri=tri, light=light, at=w.s["at"], g=w.s["g"], n=w.s["n"], id=w.s["id"], rest_v=v, rest_t=ix, cam=s.look(t, 1920, 1080), whole=um, lit=m, own=own, share=w.share)
 print(s.name, t, c, b, w.stats)

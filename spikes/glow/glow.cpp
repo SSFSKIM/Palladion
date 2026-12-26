@@ -472,6 +472,8 @@ struct Set {
     float sure = 2;        // .. and by so many deviations of what chance does to it
     float dense = 0;       // pixels: where that is narrower than this, a place gets rays of its own
     int apart = 0;         // 1: the filter by rows, then by columns
+    float fair = 0;        // the part of a place's light at which a cell is opened by `open`; one of less may be larger, by the root of it
+    float fairMost = 3, fairLeast = 1.5f;
 };
 struct Piece { uint32_t node; float mix, c; V m, l; };
 struct Pieces { Piece p[1024]; int n = 0; V m, l; float c = 0; int looked = 0; Sym ways; V way; float near = 0; };
@@ -1010,7 +1012,18 @@ static void sumCells(const Body& b, const Spot& s, const Lobe* lo, const Set& se
     const float open = lo ? std::clamp(set.sharp * std::sqrt(lo->a2), .04f, set.open) : set.open;  // a narrow lobe wants narrower pieces
     const float white = std::max(grey(s.m.albedo) * (1 - s.m.metal), .02f);
     V way;
-    float close = 0;
+    float close = 0, total = 0;
+    if (set.fair > 0) {  // about how much there is in all: by a coarse cut
+        int st[256], n = 0;
+        st[n++] = 0;
+        while (n) {
+            const Cell& k = cs.cell[st[--n]];
+            const V d = k.of.mid - s.at;
+            const float d2 = std::max(dot(d, d), 1e-8f);
+            if (!k.leaf && k.of.size * k.of.size > .16f * d2) { st[n++] = k.child[0], st[n++] = k.child[1]; continue; }
+            total += k.of.w / (d2 + k.of.size * k.of.size);
+        }
+    }
     while (top) {
         const auto e = stack[--top];
         const Cell& k = cs.cell[e.i];
@@ -1023,6 +1036,10 @@ static void sumCells(const Body& b, const Spot& s, const Lobe* lo, const Set& se
             const V half = (q.high - q.low) * .5f;
             const float h = dot((q.high + q.low) * .5f - s.at, s.n), reach = std::abs(s.n.x) * half.x + std::abs(s.n.y) * half.y + std::abs(s.n.z) * half.z;
             if (std::abs(h) < reach) ratio *= set.astride;
+        }
+        if (set.fair > 0) {  // a cell of little weight may be taken larger, one of much is taken finer
+            const V d = q.mid - s.at;
+            ratio *= std::clamp(std::sqrt(q.w / (dot(d, d) + q.size * q.size) / (total * set.fair)), 1 / set.fairMost, set.fairLeast);
         }
         if (!k.leaf) {
             const float part = std::clamp(set.soft > 0 ? (ratio / open - (1 - set.soft)) / set.soft : ratio > open ? 1.f : 0.f, 0.f, 1.f), t = part * part * (3 - 2 * part);
@@ -1054,10 +1071,11 @@ static void sumCells(const Body& b, const Spot& s, const Lobe* lo, const Set& se
             sends = (sends * (grey(full) / has)) * (1 - p.close) + full * p.close;
         }
         bringNode(q, s, lo, p.m, p.l, to, far, k.mapped ? &sends : nullptr);
-        if (set.corners > 0 && k.leaf && ratio > set.corners) {
+        const float ratio0 = q.size / std::max(len(d0), 1e-9f);
+        if (set.corners > 0 && k.leaf && ratio0 > set.corners) {
             V sum;
             for (uint32_t t = k.first; t < k.first + k.count; ++t) sum += b.tri[t].e * cornersLight(b.tri[t], s.at, s.n), ++o.looked;
-            const float z = std::min((ratio / set.corners - 1) * 2, 1.f);
+            const float z = std::min((ratio0 / set.corners - 1) * 2, 1.f);
             p.m = p.m * (1 - z) + sum * z;
         }
         // Close by, where a map of a whole cell says too little, the rays look at the body too.
