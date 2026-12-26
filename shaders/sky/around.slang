@@ -1347,7 +1347,7 @@ float3 openAt(bool all, Pixel x, int2 p, uint k) { return all ? 0.0 : openSky(su
 static const float kFull = .8;   // of the filter's window along a line pair: under it a surface asks for itself
 static const uint kCalm = 16u;   // rays that all agree are enough to ask no more
 
-static const uint kThin = 1u << 10;  // most of what is beside it is another thing
+static const uint kLone = 1u << 9, kThin = 1u << 10, kRim = 1u << 11;  // it asks; two or more of the four pixels next to it show another thing; any does
 // Which of its surfaces ask, 0 for one that doesn't: `own`'s second word, k | how it shares on << 2 | sets of 16 rays << 4, 0 for all.
 uint4 lonely(bool all, uint2 id) {
     uint4 out = 0u;
@@ -1393,21 +1393,26 @@ uint4 lonely(bool all, uint2 id) {
         if (!any(lone)) continue;
         // A floor seen flat has its neighbours along its rows, a leg along its columns: it goes on sharing that way.
         const bool row = ::all(part[0] >= .9 || !lone), column = ::all(part[1] >= .9 || !lone);
-        out[k] = k | (row ? 1u : column ? 2u : 3u) << 2 | (beside < 3u ? kThin : 0u) | 1u << 9;
+        out[k] = k | (row ? 1u : column ? 2u : 3u) << 2 | (beside < 3u ? kThin : 0u) | (beside < 4u ? kRim : 0u) | kLone;
     }
     return out;
 }
 // Where many of a tile's surfaces show for a pixel or two alone, as in grass and far leaves, the eye has the mean of them:
 // those of a key view then send fewer rays each, so that the tile sends no more than about SkyFrame::fine of them, but each 16
-// at least. At an edge few ask, and send all.
+// at least. At an edge few ask, and send all. Which ones: the thin; and where a third of all that ask lie on a rim, all, since
+// what is seen there is in pieces of a few pixels each. A fold of cloth is neither.
 groupshared uint groupLone;
 void alone(bool all, uint2 id, uint at) {
     if (at == 0u) groupLone = 0u;
     GroupMemoryBarrierWithGroupSync();
     const uint4 mine = lonely(all, id);
-    InterlockedAdd(groupLone, uint((mine.x & kThin) != 0u) + uint((mine.y & kThin) != 0u) + uint((mine.z & kThin) != 0u) + uint((mine.w & kThin) != 0u));
+    uint its = 0u;  // how many of each, ten bits a sort
+    for (uint k = 0; k < 4; ++k) its += (mine[k] / kLone & 1u) | (mine[k] / kThin & 1u) << 10 | (mine[k] / kRim & 1u) << 20;
+    InterlockedAdd(groupLone, its);
     GroupMemoryBarrierWithGroupSync();
-    const float each = g.frame->fine / float(max(groupLone, 1u));
+    const uint lone = groupLone & 1023u, thin = groupLone >> 10 & 1023u, rims = groupLone >> 20;
+    const bool pieces = 3u * rims >= lone;
+    const float each = g.frame->fine / float(max(pieces ? lone : thin, 1u));
     const uint sets = !all || each >= float(g.frame->own) ? 0u : each >= 48.0 ? uint(each / 64.0 + .5) * 4u : each >= 24.0 ? 2u : 1u;
     for (uint k = 0; k < 4; ++k) {
         if (mine[k] == 0u) continue;
@@ -1416,7 +1421,7 @@ void alone(bool all, uint2 id, uint at) {
         if (o >= g.frame->list) continue;
         if ((o & 63u) == 0u) InterlockedAdd(g.own[kBandSizes + 4u * min(o / (all ? kBand : kFrameBand), (all ? kBands : kFrameBands) - 1u)], 1u);
         g.own[kOwnHead + 2u * o] = id.x | id.y << 16;
-        g.own[kOwnHead + 2u * o + 1u] = mine[k] & 15u | ((mine[k] & kThin) != 0u ? sets << 4 : 0u);
+        g.own[kOwnHead + 2u * o + 1u] = mine[k] & 15u | (pieces || (mine[k] & kThin) != 0u ? sets << 4 : 0u);
     }
 }
 [shader("compute")]
