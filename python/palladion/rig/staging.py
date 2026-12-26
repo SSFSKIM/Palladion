@@ -6,7 +6,7 @@ import math
 import warnings
 from dataclasses import dataclass, replace
 from functools import reduce
-from typing import Mapping, NamedTuple, Sequence
+from typing import Callable, Mapping, NamedTuple, Sequence
 
 import numpy as np
 
@@ -666,26 +666,19 @@ class Stages:
     def _side_of(self, how) -> object:
         return how if how in self._sides else None
 
-    def _lamp(self, how, lamp) -> tuple | None:
+    def _lamp(self, how) -> Callable[[Sequence, bool], tuple] | None:
         """A figure that turns turns under its lamp, which stays where it is. The light on a drawing is worked out where that was drawn, and there its lamp is farther round by as much as its
         paint has gone round from there (`passing.Over.round`), about the middle of the part. So where one side takes the other's place the two are lit alike."""
         turned, names = self._sides.get(how, (None, ()))
         if not isinstance(turned, X.Expr):
-            return super()._lamp(how, lamp) if turned is None else None
-        a, b, c, d, x, y = (self.node.read_world(i) for i in (0, 1, 4, 5, 12, 13))
-        det = a * d - b * c
-        det = X.where(abs(det) > 1e-12, det, 1.0)
-        middle = 0.0
-        if lamp.far:
-            u, v, w = (lamp.read("translation", k) for k in range(3))
-            la, lb, lc, ld = (lamp.parent.read_world(i) for i in (0, 1, 4, 5))
-            u, v = la * u + lc * v, lb * u + ld * v
-        else:
-            u, v, w = lamp.read_world(12) - x, lamp.read_world(13) - y, lamp.read_world(14)
-            middle = sum(self._places[n].node.read("translation", 0) for n in names) / len(names)
-        aside, up, near = (d * u - c * v) / det - middle, (a * v - b * u) / det, w / self._size_seen()
-        k, s = X.cos(turned), X.sin(turned)
-        return fold(k * aside + s * near + middle), fold(up), fold(k * near - s * aside)
+            return super()._lamp(how) if turned is None else None
+
+        def its(place, far: bool) -> tuple:
+            middle = 0.0 if far else sum(self._places[n].node.read("translation", 0) for n in names) / len(names)
+            (x, y, near), k, s = place, X.cos(turned), X.sin(turned)
+            return (fold(k * (x - middle) + s * near + middle), y, fold(k * near - s * (x - middle))), 1.0
+
+        return its
 
     def _of_a_side(self, part: Mobject, on, it: Staged | None = None) -> None:
         """Of two limbs the one that is nearer to us is before the body: where a figure turns round, what is on the one has the place in the order of painting that

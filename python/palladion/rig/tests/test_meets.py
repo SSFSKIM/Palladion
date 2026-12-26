@@ -116,7 +116,7 @@ def test_what_a_view_from_the_side_does_not_show_is_gone_where_it_comes(changed)
         changed.set(turn=at)
         near = [p[np.abs(p).max(1) < 2.5] for v in (a, b) for p in [outline(v._skin._clip)]]  # the lips' end of the opening
         assert apart(*near) < .06, at
-        there = next(n for n in a._next_views if n.view is b)
+        there = next(n for k, n in enumerate(a._as.beside) if a._as.next(k).face is b)
         far = next(side for side in ("left", "right") if there.called(f"{side} eye") not in b._shows)
         for part in ("eye white", "eye iris", "brow"):
             p = outline(a[f"{far} {part}"])
@@ -195,7 +195,7 @@ def test_a_head_of_shapes_without_hair_or_of_features_alone_changes_too() -> Non
 
 def test_views_too_far_apart_to_say_what_is_the_same_change_at_once() -> None:
     h = P.Head(view(0), P.Face(ring((0, 0), 1, 1.3), round=((0, 0), 2, 2.6), view=3.14, neck=NECK))
-    assert h._met == [] and [len(v._next_views) for v in h.views] == [0, 0]
+    assert h._met == [] and [len(v._as.beside) for v in h.views] == [0, 0]
 
 
 def test_what_is_attached_to_a_place_on_it_goes_on_through_a_change(changed) -> None:
@@ -215,10 +215,10 @@ def test_a_shadow_knows_where_a_feature_comes_to_at_a_change(changed, face) -> N
         for k in both:
             v = changed.views[k]
             for part in ("mouth", "left brow", "right eye"):
-                if part not in v._pieces:
+                if part not in v._as.pieces:
                     continue
                 rings = [np.r_[ring, ring[:1]] for _, ring in v._by_itself((part, 0))]
-                on = [outline(h) for h, _, _, _, name in v._pieces[part] if h in v._drawn_on]
+                on = [outline(h) for h, _, _, _, name in v._as.pieces[part] if h in v._drawn_on]
                 M, t = place_of(v)
                 on = (np.concatenate(on) - t) @ np.linalg.inv(M).T
                 assert any(within(1e-6 + on.mean(0) + .97 * (on - on.mean(0)), ring).all() for ring in rings), (at, part)
@@ -240,7 +240,7 @@ def test_half_a_mouth_is_the_near_half_of_a_whole_one() -> None:
 def test_a_copy_goes_its_own_way(changed) -> None:
     changed.set(turn=0)
     twin = changed.copy().set(turn=1.05)
-    assert twin.views[1]._next_views[0].view is not changed.views[1]._next_views[0].view and twin.views[1]._next_views[0].view in twin.views
+    assert all(v._as.next(k).face in twin.views and v._as.face is v for v in twin.views for k in range(len(v._as.beside)))
     alone = head().set(turn=1.05)
     for a, b in zip(twin.views, alone.views):
         assert np.allclose(outline(a), outline(b), atol=1e-6)

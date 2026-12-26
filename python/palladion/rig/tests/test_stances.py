@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import warnings
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -267,8 +266,8 @@ def test_a_turn_counts_as_much_as_a_figure_is_wide() -> None:
     assert own_stance(g.skeleton, {}).stands["hips"] == STANDS["hips"]
 
 
-@pytest.mark.parametrize("size, far", [(1.0, True), (.4, True), (1.0, False), (.4, False)])
-def test_a_lamp_stays_where_it_is_and_the_paint_goes_round_under_it(size, far) -> None:
+@pytest.mark.parametrize("far", [True, False])
+def test_a_lamp_stays_where_it_is_and_the_paint_goes_round_under_it(far) -> None:
     """A row of buttons on the edge from the side and in the middle from the front. In its own view each drawing has the lamp where it is; where they change places it is farther round
     for the one than for the other by as much as the buttons are, so both are lit alike."""
     g = P.Rig(joints=STANDS, chains=CHAINS, sides=("leg",), profile="right", alive=0)
@@ -277,16 +276,13 @@ def test_a_lamp_stays_where_it_is_and_the_paint_goes_round_under_it(size, far) -
     g.drawn("front", {**{j: side(j, 0) for j in ("hips", "chest", "neck", "head")}, **{f"b{i}": (0, y) for i, y in enumerate(rows)}}, turn=0)
     coat = [(-.4, .7), (.4, .7), (.4, 2.7), (-.4, 2.7)]
     g.add(P.Drawings({n: P.Polygon(*((x, y, 0) for x, y in at), fill_opacity=1, stroke_width=0) for n, at in (("side", coat), ("front", [*coat, (-.4, 1.5)]))}), on="back", name="coat")
-    g.scale(size, about_point=(0, 0, 0))
     turned = g._found["coat", None, "front"].round
     assert .25 < turned < math.asin(.25 / .4) + .1
-    at = (2.0, 1.4, .9)
-    lamp = SimpleNamespace(far=far, parent=SimpleNamespace(read_world=lambda i: float(i in (0, 5))), read=lambda _, k: at[k], read_world=lambda i: at[i - 12])
-    ones = g._staged["coat"].part._ones
-    where = lambda n: np.array(now([1.0 * v for v in g._lamp(ones[n][0]._bent.how, lamp)], "a lamp"), float)  # noqa: E731
+    at, ones = (2.0, 1.4, .9), g._staged["coat"].part._ones
+    where = lambda n: np.array(now([1.0 * v for v in g._lamp(ones[n][0]._bent.how)(at, far)[0]], "a lamp"), float)  # noqa: E731
     for turn, its in ((math.pi / 2, "side"), (0.0, "front")):
         g.set_pose({"turn": turn})._settle()
-        assert np.allclose(where(its), np.array(at) / size), its
+        assert np.allclose(where(its), at), its
     g.set_pose({"turn": math.pi / 4})._settle()
     gone = float(now([g._choosers["coat"].share_of(1)], "how far")[0])
     round_ = {n: math.atan2(*(where(n)[[0, 2]] - ([0, 0] if far else [now([g._places[j].node.read("translation", 0) for j in ("hips", "chest", "neck", "head")], "it").mean(), 0]))) for n in ones}

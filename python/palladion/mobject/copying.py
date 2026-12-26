@@ -78,7 +78,7 @@ def _copy_value(v, memo: dict):
         return {k: _copy_value(x, memo) for k, x in v.items()}
     if type(v) in (set, frozenset):
         return type(v)(_copy_value(x, memo) for x in v)
-    if _authors(type(v)) and not SHADOW[0]:  # an object of the author's own that a figure keeps goes with it, as in Manim
+    if getattr(type(v), "_WITH_ITS_HANDLE", False) or _authors(type(v)) and not SHADOW[0]:  # an object of the author's own that a figure keeps goes with it, as in Manim
         new = memo.get(id(v))
         if new is None:
             new = memo[id(v)] = copy.copy(v)

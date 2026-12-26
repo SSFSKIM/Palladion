@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from .dense import product, smoothed
+
 #: How many squares are one, how many of those away the same is looked for, and over how many of them two places are looked at together.
 LEVELS = (16, 5, 2.0), (8, 6, 2.2), (4, 4, 2.5)
 #: What is as good as this against the best of what has nothing to do with each other isn't sure at all, and what is so much better is.
@@ -46,10 +48,7 @@ def _unlike(one: tuple, two: tuple, moves: list, wide: float) -> np.ndarray:
         much[i] = m = p[4] * q[4]
         both[i] = (p[0] * q[0] + p[1] * q[1] + p[2] * q[2]) * m
         all_[i] = (p[3] + q[3]) * m
-    d = np.arange(-int(2.5 * wide + .5), int(2.5 * wide + .5) + 1)
-    bell = np.exp(-.5 * (d / wide) ** 2)
-    smooth = sum(np.diag(np.full(n - abs(i), w), i) for i, w in zip(d, bell / bell.sum())).astype(np.float32)
-    much, both, all_ = (smooth @ x @ smooth for x in (much, both, all_))
+    much, both, all_ = (smoothed(x, wide, 2.5) for x in (much, both, all_))
     return np.where(much > .35, (np.maximum(all_ - 2 * both, 0) + .15 * much) / np.maximum(all_ + .15 * much, 1e-9), 1.0)
 
 
@@ -67,8 +66,9 @@ def found(one: np.ndarray, two: np.ndarray, level: tuple) -> tuple[np.ndarray, n
     best = np.take_along_axis(off, p.argmin(0)[None], 0)[0]
     p = np.exp((p.min(0) - p) / (APART * chance))
     p /= p.sum(0)
-    way = np.tensordot(p, s, (0, 0))
-    spread = np.tensordot(p, s[:, :, None] * s[:, None], (0, 0)) - way[..., None] * way[..., None, :] + .25 * np.eye(2)
+    mean = lambda of: product(p.reshape(len(s), -1).T, of).reshape(*p.shape[1:], -1)  # noqa: E731
+    way = mean(s)
+    spread = mean((s[:, :, None] * s[:, None]).reshape(-1, 4)).reshape(*p.shape[1:], 2, 2) - way[..., None] * way[..., None, :] + .25 * np.eye(2)
     count = np.linalg.inv(spread) / 4 * np.clip((chance - best) / (BETTER * chance), 0, 1)[..., None, None]
     on = np.linalg.eigvalsh(count)[..., 1] > .05
     y, x = np.nonzero(on)

@@ -112,7 +112,7 @@ class Toward:
     def __init__(self, across: Smooth, A: np.ndarray, b: np.ndarray, rest: Smooth, other, M: np.ndarray, t: np.ndarray, own: np.ndarray, others: np.ndarray):
         self.across, self.A, self.b, self.rest, self.other, self.M, self.t = across, A, b, rest, other, M, t
         self.off: Smooth | None = None  # how far each place is from any that the other drawing has there
-        self.opened = slice(0), 1.0  # which of the other's values open its mouth, and how much of those it has beside the rest (`head.Face._opens_by`)
+        self.opened = slice(0), 1.0  # which of the other's values open its mouth, and how much of those it has beside the rest (`view.View.opens_by`)
         self.alone: dict = {}  # how far off the paths of the drawing are, by their numbers, that are drawn by themselves and go somewhere of their own (`twins.onto`)
         self.goes: set[int] = set()  # those of them that are gone where the two change, a lock back to its root
         self.ear = None  # what of the drawing goes behind the rest (`edge.Ear`), and how what is no painting goes there
@@ -272,6 +272,38 @@ def out_of_sight(it: Sequence, between: Met, others: Sequence[tuple], way: int) 
         if seen.mean() < SHOWS:
             break
     return about, float(small)
+
+
+def drawn_back(places: np.ndarray, outline: Sequence[np.ndarray]) -> tuple[np.ndarray, float] | None:
+    """About which place, and how much smaller, something is within these closed lines, a lock that hangs before a head: about its root, the middle of what of it is
+    within them already, or where they are nearest. `places`: all over it, or all along its own line. None where it is within them."""
+    inside = _within(places, outline)
+    if 1 - inside.mean() < SHOWS:
+        return None
+    if inside.any():
+        root = places[inside].mean(0)
+    else:
+        line = np.concatenate(outline)
+        near = line[np.linalg.norm(line[:, None] - places[None], axis=2).min(1).argmin()]
+        root = near + .05 * (line.mean(0) - near)
+    small = next((s for s in np.arange(1, 0, -.04) if 1 - _within(root + s * (places - root), outline).mean() < SHOWS), .02)
+    return root, float(small)
+
+
+def painted(it: Sequence) -> np.ndarray:
+    """Places all over what a view shows, a `Lies` and what is `Painted` there."""
+    low, cell, size = _squares(np.concatenate([lies.there(p.shape.points) for lies, p in it]))
+    return low + (np.argwhere(_picture(it, low, cell, size)[..., 3] > .5)[:, ::-1] + .5) * cell
+
+
+def _within(places: np.ndarray, outline: Sequence[np.ndarray]) -> np.ndarray:
+    """Which places lie in closed lines."""
+    out, (x, y) = np.zeros(len(places), int), places.T[..., None]
+    for a in outline:
+        b = np.roll(a, -1, axis=0)
+        over = (a[:, 1] > y) != (b[:, 1] > y)
+        out += (over & (x < a[:, 0] + (y - a[:, 1]) / np.where(over, b[:, 1] - a[:, 1], 1) * (b[:, 0] - a[:, 0]))).sum(1)
+    return out % 2 == 1
 
 
 # -- what a view shows ------------------------------------------------------------------------------
