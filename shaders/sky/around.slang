@@ -1077,7 +1077,7 @@ Met meetInTwo(CastScene scene, float3 from, float3 way) {
         while (q.Proceed()) {
             if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
             const float t = q.CandidateTriangleRayT();
-            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), t);
+            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), t);
             if (take == 0u) continue;
             if (take >= kTakesAll) {  // it blocks, as a wall does
                 q.CommitNonOpaqueTriangleHit();
