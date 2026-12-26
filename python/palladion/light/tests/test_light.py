@@ -380,7 +380,7 @@ def test_a_second_lamp_that_is_far_gives_a_cold_edge() -> None:
 
 def test_what_has_no_light_is_said() -> None:
     lamp = P.Lamp((0, 0))
-    for wrong, match in (({}, "say one of the two"), ({"at": (0, 0), "direction": (1, 0, 0)}, "say one of the two")):
+    for wrong, match in (({}, "say one of the four"), ({"at": (0, 0), "direction": (1, 0, 0)}, "say one of the two")):
         with pytest.raises(ValueError, match=match):
             P.Lamp(**wrong)
     with pytest.raises(TypeError, match="P.Lamp"):

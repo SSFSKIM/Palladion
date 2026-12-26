@@ -1060,6 +1060,40 @@ P.run(scene)
 - **A street lamp** stands over a place of the ground, and its pool of light lies round that: `P.Lamp(bulb, front=ground.under(foot), reach=3)`.
 - A surface is a plane; what is round, a dune or a pillar, is lit by its outline as any shape. A shadow without light, drawn where you want it, is [`P.CastShadow`](#shadows-glows-focus).
 
+### Light that a floor, a screen or the sky gives
+
+The patch of sun on the floor lights the wall behind it and her dress from below, and nothing has to be said for that: what is lit on one ground gives light to the rest that is lit there, and to who stands there. What is drawn bright, a television, a neon sign or a fire, is made a lamp, and so is the sky.
+
+```python
+import palladion as P
+
+scene = P.Scene()
+plain = {"fill_opacity": 1, "stroke_width": 0}
+wall = P.Rectangle(width=16, height=6, fill_color="#6f6a72", **plain).move_to(1.9 * P.UP)
+floor = P.Rectangle(width=16, height=4, fill_color="#6a4a34", **plain).move_to(3.1 * P.DOWN)
+boy = P.VGroup(P.Rectangle(width=.8, height=2, fill_color="#8a94a4", **plain),
+               P.Circle(.45, fill_color="#c98a5a", **plain).shift(1.4 * P.UP)).move_to((-1.2, -.9, 0))
+red, blue = (P.Rectangle(width=2.6, height=1.6, fill_color=c, **plain).move_to((1.6, .6, 0)) for c in ("#ff5a30", "#4aa0ff"))
+blue.set_opacity(0)
+
+ground = P.Ground(-2.4, horizon=.9)
+night = P.Lamp(sky="#26304e")                                                # a little light from all round
+tv = P.Lamp(picture=P.VGroup(red, blue), away=ground.wall(-1.1), strength=5)   # what it shows, hanging on the wall
+P.VGroup(wall, floor).set_light(tv, night, form={"#6a4a34": ground, "#6f6a72": ground.wall(-1.1)}, casts=boy)
+boy.set_light(tv, night)
+
+scene.add(wall, floor, red, blue, boy)
+scene.play(red.animate.set_opacity(0), blue.animate.set_opacity(1), run_time=2)   # the room turns blue with it
+P.run(scene)
+```
+
+- **How much a surface gives back:** `rug.set_light(gives=.3)`, 1 by itself, 0 for none, said of all of it or of a part, before or after it is lit; it may follow a value. More than 1 is a glow stronger than the light on it.
+- **How bright the rest of the room is:** where a wall is lit, the walls and the ceiling that aren't drawn send light back too. `P.Ground(-2.4, horizon=.9, closed=.8)` is a small white room, `closed=0` a stage with nothing round it, .5 a room by itself, and 0 a street or a field, where no wall is lit. It holds for the whole film.
+- **One ground is one room.** Take the same `ground` for all that is in it. Another `P.Ground(...)` is another room, and so is a copy of a room. Who isn't on it but is lit by one of its lamps is in it too.
+- **`P.Lamp(picture=screen)`** is what is drawn there, as it is at each moment: change, move and fade the drawing, and its light goes with it. Add the drawing to the scene as ever; what you never add shines unseen. `strength=` is how many times as bright as it is drawn it shines: a large screen does with 1 or 2, a small flame or a thin neon tube needs 5 to 20. It stands at the picture's own distance, or `front=2` before it, `front=ground.under(foot)` as far as that place, on the ground, `fire_light.stand_on(ground)`, or in a wall, `away=ground.wall(-1.1)`.
+- **`P.Lamp(sky=("#c9d6e6", "#8f9aa6"))`** is a grey day, one colour from above and one from the horizon; `sky="#26304e"` one for both. By ways it is an evening: `sky=[(P.UP, "#5a78b8"), (P.LEFT, "#ff9a5a")]`, mixed between them. It gives a figure a soft form without any other lamp, with or without a ground, and what stands on the ground, named by `casts=`, gets its dark foot.
+- Such light has no border: it brightens the shade, in the thing's own colour, and the light of the other lamps lies over it. So a sun stays the light that counts, wherever you name it, and `edge=` and `torn=` do nothing to a sky.
+
 ### Soft edges, washes, grain
 
 Where a fill ends is a painter's choice too: crisp on one side and lost on the other, darker at the rim, broken up in the paper.
@@ -1570,6 +1604,7 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 | light a drawing by a lamp | `drawing.set_light(P.Lamp(candle))`: [above](#light-on-a-drawing) |
 | light through a window or leaves | `P.Lamp(direction=..., through=panes)`, `behind=leaves`: [above](#light-through-a-window-behind-leaves) |
 | let a fill end softly, in one place more than in another, or in grain | `shade.set_edge([(P.LEFT, 0), (P.DOWN, .3)], grain=.6)`: [above](#soft-edges-washes-grain) |
+| have a screen, a sign, a fire or the sky light things | `P.Lamp(picture=screen)`, `P.Lamp(sky=("#c9d6e6", "#8f9aa6"))`: [above](#light-that-a-floor-a-screen-or-the-sky-gives) |
 | throw a shadow on the wall or the ground | `floor.set_light(sun, form=P.Ground(-2.4, horizon=1), casts=man)`: [above](#light-and-shadow-on-the-ground); without light `P.CastShadow(man, lamp)`, `P.CastShadow(man, ground=y)`: [above](#shadows-glows-focus) |
 | let a figure walk, wave, take things, look | `P.Rig`, `P.Walk`, `P.Act`, `P.Face`: [above](#a-figure-that-acts) |
 | let a solid figure act: look, feel, take things and put them down | `girl = P.Figure("rain")`, `P.Act(girl, {1: {"gaze": cup, "face": "happy"}})`: [above](#a-solid-figure-that-acts) |

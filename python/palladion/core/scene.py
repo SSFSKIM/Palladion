@@ -1395,7 +1395,7 @@ class _Emitter:
                 if caps is not None:
                     fb.LightAddCaps(b, caps)
             return fb.NodeKind.Light, fb.LightEnd(b)
-        if isinstance(n, (N.Form, N.FormLamp, N.FormPaint, N.FormLight, N.Edge, N.EdgePlace)):
+        if isinstance(n, (N.Form, N.FormLamp, N.FormPaint, N.FormLight, N.WideLight, N.Edge, N.EdgePlace)):
             return forms.write(self, n)
         if isinstance(n, N.RestMesh):
             r = self.resource(self._flat_resource(fb.RestPlacesStart, [

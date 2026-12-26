@@ -200,7 +200,7 @@ def _name(memo: dict) -> None:
     memo[_SAID] = {}
     for n in list(memo.values()):
         if isinstance(n, Node):
-            for told in ("lit", "edged", "stood", "hung"):
+            for told in ("lit", "edged", "stood", "hung", "shows"):
                 if (about := n.__dict__.get(told)) is not None:
                     setattr(n, told, once(about, memo))
             if (lamp := n.__dict__.get("_palladion_lamp")) is not None:

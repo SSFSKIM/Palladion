@@ -1,4 +1,4 @@
-"""How forms, their lamps and their light are written, and soft edges (C2; package.fbs Form, FormLamp, FormPaint, FormLight, Edge)."""
+"""How forms, their lamps and their light are written, and soft edges (C2; package.fbs Form, FormLamp, FormPaint, FormLight, WideLight, Edge)."""
 
 from __future__ import annotations
 
@@ -12,6 +12,68 @@ def _picture(e, piece: N.FormPiece) -> int:
     return e.resource(e._flat_resource(fb.ImageDataStart, [
         (fb.ImageDataAddWidth, width), (fb.ImageDataAddHeight, height),
         (fb.ImageDataAddNumbers, piece.heights.reshape(-1)), (fb.ImageDataAddChannels, 1)], fb.ImageDataEnd))
+
+
+def _numbers(b, start, them) -> int:
+    start(b, len(them))
+    for v in reversed(them):
+        b.PrependUint32(v)
+    return b.EndVector()
+
+
+def _wide(e, n: N.WideLight) -> int:
+    b = e.b
+    stands = lambda by: e.named(n, by.stands, "stands in")  # noqa: E731
+    drawn = lambda by, start: _numbers(b, start, [e.named(n, m, "is the light of") for m in by.nodes])  # noqa: E731
+    gives, stoppers = [], []
+    for by in n.gives:
+        if by.kind == "surface":
+            nodes, much, kind = drawn(by, fb.WideSurfaceStartNodesVector), _numbers(b, fb.WideSurfaceStartGivesVector, by.at), fb.WideKind.WideSurface
+            fb.WideSurfaceStart(b)
+            fb.WideSurfaceAddNodes(b, nodes)
+            fb.WideSurfaceAddGives(b, much)
+            made = fb.WideSurfaceEnd(b)
+        elif by.kind == "picture":
+            nodes, kind = drawn(by, fb.WidePictureStartNodesVector), fb.WideKind.WidePicture
+            fb.WidePictureStart(b)
+            fb.WidePictureAddNodes(b, nodes)
+            fb.WidePictureAddStrength(b, by.at[0])
+            made = fb.WidePictureEnd(b)
+        else:
+            ways, kind = _numbers(b, fb.WideSkyStartWaysVector, by.at), fb.WideKind.WideSky
+            fb.WideSkyStart(b)
+            fb.WideSkyAddWays(b, ways)
+            made = fb.WideSkyEnd(b)
+        fb.WideGiverStart(b)
+        fb.WideGiverAddKindType(b, kind)
+        fb.WideGiverAddKind(b, made)
+        if by.stands is not None:
+            fb.WideGiverAddStands(b, stands(by))
+        gives.append(fb.WideGiverEnd(b))
+    for by in n.stoppers:
+        nodes = drawn(by, fb.WideStopperStartNodesVector)
+        fb.WideStopperStart(b)
+        fb.WideStopperAddNodes(b, nodes)
+        fb.WideStopperAddStands(b, stands(by))
+        stoppers.append(fb.WideStopperEnd(b))
+    fb.WideLightStartGivesVector(b, len(gives))
+    for v in reversed(gives):
+        b.PrependUOffsetTRelative(v)
+    gives = b.EndVector()
+    if stoppers:
+        fb.WideLightStartStoppersVector(b, len(stoppers))
+        for v in reversed(stoppers):
+            b.PrependUOffsetTRelative(v)
+        stoppers = b.EndVector()
+    values = e.expr_ref(n.components)
+    fb.WideLightStart(b)
+    fb.WideLightAddGives(b, gives)
+    if stoppers:
+        fb.WideLightAddStoppers(b, stoppers)
+    fb.WideLightAddValues(b, values)
+    fb.WideLightAddFactor(b, n.factor)
+    fb.WideLightAddClosed(b, n.closed)
+    return fb.WideLightEnd(b)
 
 
 def write(e, n: N.Node) -> tuple[int, int]:
@@ -90,6 +152,8 @@ def write(e, n: N.Node) -> tuple[int, int]:
         fb.FormPaintAddForm(b, form)
         if n.stands is not None:
             fb.FormPaintAddStands(b, e.named(n, n.stands, "stands on"))
+        if n.wide is not None:
+            fb.FormPaintAddWide(b, e.named(n, n.wide, "takes the light of"))
         if casters:
             fb.FormPaintAddCasters(b, casters)
             if ground is not None:
@@ -105,6 +169,8 @@ def write(e, n: N.Node) -> tuple[int, int]:
             fb.FormPaintAddBase(b, base)
         fb.FormPaintAddShadeSheen(b, n.shade_sheen)
         return n.KIND, fb.FormPaintEnd(b)
+    if isinstance(n, N.WideLight):
+        return n.KIND, _wide(e, n)
     if isinstance(n, N.EdgePlace):
         fb.EdgePlaceStart(b)
         return n.KIND, fb.EdgePlaceEnd(b)

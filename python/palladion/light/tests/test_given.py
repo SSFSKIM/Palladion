@@ -1,0 +1,360 @@
+"""Light that drawn things give: which room it is that what is lit is in, what shines there and what stands in the way, and where each of it lies."""
+
+import math
+import warnings
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion import light as module
+from palladion.core import nodes as N
+from palladion.core.scene import SceneInvalid
+from palladion.expr import Expr
+from palladion.light.given import CLOSED, FACTOR, ROUND
+from palladion.light.tests.test_ground import FLOOR, WALL, marks, pane, scene_of, value
+
+RUG = "#a03a34"
+
+
+@pytest.fixture
+def given(monkeypatch):
+    """The light that comes to each of some shapes from what is drawn, as the package is written."""
+    settle = module.settle
+
+    def of(scene, *shapes, at=None, look=lambda light: light) -> list:
+        seen = []
+
+        def also(*a) -> None:
+            settle(*a)
+            seen.extend(look(h.node.fill_paint.node.wide) for h in shapes)  # before the scene is put back as the script left it
+
+        monkeypatch.setattr(module, "settle", also)
+        scene.to_wire(at=at)
+        monkeypatch.setattr(module, "settle", settle)
+        return seen
+    return of
+
+
+def a_room(*lamps, casts=None, ground=None, **said) -> tuple:
+    floor, wall = pane(14, 3.2, color=FLOOR).move_to((0, -2.7, 0)), pane(14, 5.1, color=WALL).move_to((0, 1.45, 0))
+    rug = pane(3, .6, color=RUG).move_to((1, -2.6, 0))
+    ground = ground or P.Ground(-2.6, horizon=.9)
+    P.VGroup(wall, floor, rug).set_light(*lamps, form={FLOOR: ground, RUG: ground, WALL: ground.wall(-1.1)}, casts=casts, **said)
+    return wall, floor, rug, ground
+
+
+def number(light, k: int, at: dict = {}) -> float:  # noqa: B006
+    return value(light.components[k], at)
+
+
+def drawn_in(space: np.ndarray, by, place) -> np.ndarray:
+    """Where the scene shows a place of a room's `space`, by the sheet of what stands there."""
+    _, *rows, _ = marks(by.stands)
+    q = np.array(rows) @ [*place, 1]
+    return (space @ [q[0] / q[2], q[1] / q[2], 1])[:2]
+
+
+def where(light) -> tuple:
+    """A light with where its space lies in the scene."""
+    return light, scene_of(light.parent)
+
+
+def of_kind(light, kind: str) -> list:
+    return [by for by in light.gives if by.kind == kind]
+
+
+def test_a_room_has_one_light_for_all_that_is_in_it(given) -> None:
+    sun = P.Lamp(direction=(-.5, .6, .5))
+    girl = pane(.8, 2, color=P.BLUE).move_to((-2, -1.6, 0)).set_light(sun)
+    wall, floor, rug, ground = a_room(sun, casts=girl)
+    rug.set_light(gives=.3)
+    scene = P.Scene()
+    scene.add(wall, floor, rug, girl)
+    (a, space), (b, _), (c, _), (d, _) = given(scene, wall, floor, rug, girl, look=where)
+    assert a is b is c is d and a.closed == CLOSED and number(a, a.factor) == FACTOR == 4
+    first, second = a.gives
+    assert {first.kind, second.kind} == {"surface"} and first.nodes == (wall.node,) and set(second.nodes) == {floor.node, rug.node}  # one plane, one drawing
+    assert {n: number(a, k) for n, k in zip(second.nodes, second.at)} == {floor.node: 1, rug.node: .3}
+    by, = a.stoppers
+    assert by.nodes == (girl.node,) and marks(by.stands)[-1] == pytest.approx((.9, 0, 0, 0))
+    # Its space is the drawing's from the place that its eye looks straight at, and each sheet is drawn where it is seen.
+    eye = ground.eye
+    for on, sheet, q in ((ground.wall(-1.1), first, (2, 1)), (ground, second, (-3, -2.2)), (ground, second, (4, -3.4))):
+        x, y, z = on.drawn(*q)
+        here = (x - eye.x, y - eye.y, z)
+        assert np.allclose(drawn_in(space, sheet, here), q, atol=1e-6) and marks(sheet.stands)[0] @ [*here, 1] == pytest.approx(0, abs=1e-9)
+    assert marks(by.stands)[0] @ [0, 0, 0, 1] == pytest.approx(-ground.drawn(-2, -2.6)[2], abs=1e-9)
+
+
+def test_who_else_a_lamp_of_the_room_lights_is_in_it_and_another_ground_is_another_room(given) -> None:
+    sun, moon = P.Lamp(direction=(-.5, .6, .5)), P.Lamp(direction=(.5, .6, .5))
+    wall, floor, rug, _ = a_room(sun)
+    man, stranger = pane(.8, 2).set_light(sun), pane(.8, 2).shift(P.RIGHT).set_light(moon)
+    field = pane(5, 1).move_to((0, -3, 0)).set_light(moon, form=P.Ground(-2.6, horizon=.9))
+    alone = pane(1, 1).set_light(P.Lamp((0, 0)))
+    scene = P.Scene()
+    scene.add(wall, floor, rug, field, man, stranger, alone)
+    a, b, c, d, e = given(scene, floor, man, stranger, field, alone)
+    assert a is b and c is not a and c.closed == 0 and of_kind(c, "surface")[0].nodes == (field.node,)
+    assert d is None and e is None  # a field gives itself nothing, and no ground is where that one is
+
+
+def test_light_that_is_given_costs_nothing_where_it_is_none(given) -> None:
+    sun = P.Lamp(direction=(-.5, .6, .5))
+    wall, floor, rug, _ = a_room(sun, gives=0)
+    scene = P.Scene()
+    scene.add(wall, floor, rug)
+    assert given(scene, wall, floor) == [None, None]
+    much = P.ValueTracker(0)
+    wall, floor, rug, _ = a_room(sun)
+    for shape, gives in ((wall, 0), (floor, much.value), (rug, 0)):
+        shape.set_light(gives=gives)
+    scene = P.Scene()
+    scene.add(wall, floor, rug)
+    light, = given(scene, wall)
+    by = of_kind(light, "surface")[1]
+    k = by.at[by.nodes.index(floor.node)]
+    assert isinstance(light.components[k], Expr) and number(light, k, {much.node: .7}) == pytest.approx(.7)
+
+
+def test_how_closed_a_room_is_follows_from_its_walls_or_is_said(given) -> None:
+    sun = P.Lamp(direction=(-.5, .6, .5))
+    for ground, with_wall, closed in ((P.Ground(-2.6, horizon=.9), True, .5), (P.Ground(-2.6, horizon=.9, closed=.8), True, .8), (P.Ground(-2.6, horizon=.9, closed=.2), False, .2)):
+        wall, floor, rug, _ = a_room(sun, P.Lamp(picture=(tv := pane(1, 1))), ground=ground)
+        scene = P.Scene()
+        scene.add(tv, floor, *([wall] if with_wall else []))
+        assert given(scene, floor)[0].closed == closed
+    with pytest.raises(ValueError, match="closed= goes from 0"):
+        P.Ground(-2.6, horizon=.9, closed=2)
+    with pytest.raises(NotImplementedError, match="how closed its room is"):
+        P.Ground(-2.6, horizon=.9, closed=P.ValueTracker(1).value)
+
+
+def test_a_copy_of_a_room_is_a_room_and_a_rug_laid_twice_is_in_the_same(given) -> None:
+    sun = P.Lamp(direction=(-.5, .6, .5))
+    girl = pane(.8, 2, color=P.BLUE).move_to((-2, -1.6, 0)).set_light(sun)
+    wall, floor, rug, _ = a_room(sun, casts=girl)
+    mat = rug.copy().shift(3 * P.LEFT)
+    room = P.VGroup(wall, floor, rug, girl)
+    other = room.copy()
+    room.scale(.4).shift(3 * P.LEFT)
+    mat.scale(.4, about_point=P.ORIGIN).shift(3 * P.LEFT)
+    other.scale(.4).shift(3 * P.RIGHT)
+    scene = P.Scene()
+    scene.add(room, mat, other)
+    (a, here), (b, _), (c, there), (d, _) = given(scene, floor, mat, other[1], other[3], look=where)
+    assert a is b and c is d and a is not c
+    assert set(a.gives[1].nodes) == {floor.node, rug.node, mat.node} and c.stoppers[0].nodes == (other[3].node,) and a.stoppers[0].nodes == (girl.node,)
+    assert np.allclose([marks(by.stands) for by in c.gives], [marks(by.stands) for by in a.gives])  # each in a space of its own, which are alike
+    assert np.allclose(here[:, 2], (-3, floor.get_top()[1] + .4 * 2, 1)) and np.allclose(there[:, 2] - here[:, 2], (6, 0, 0), atol=1e-6) and np.allclose((here[:2, :2], there[:2, :2]), .4 * np.eye(2))
+
+
+def test_a_picture_shines_from_where_it_is_said_to_stand(given) -> None:
+    ground = P.Ground(-2.6, horizon=.9)
+    foot = P.Dot((2, -2, 0))
+    screen = lambda: pane(1, 1).move_to((2, 0, 0))  # noqa: E731
+    for lamp, z in ((P.Lamp(picture=screen(), away=ground.wall(-1.1)), ground.drawn(0, -1.1)[2]), (P.Lamp(picture=screen(), front=1.5, strength=3), 1.5), (P.Lamp(picture=screen()), 0),
+                    (P.Lamp(picture=screen(), front=ground.under(foot)), ground.drawn(2, -2)[2]), (P.Lamp(picture=screen()).stand_on(ground.level(1)), ground.level(1).drawn(2, -.5)[2])):
+        boy = pane(.8, 2).move_to((-1, -1.6, 0)).set_light(lamp)
+        scene = P.Scene()
+        scene.add(lamp.picture, boy)
+        light, = given(scene, boy)
+        by, = light.gives
+        assert by.kind == "picture" and by.nodes == (lamp.picture.node,) and by.at == (1,) and number(light, 1) == lamp.strength.base and light.closed == 0
+        plane = marks(by.stands)[0]
+        assert plane == pytest.approx((0, 0, 1, -z)) and not light.stoppers
+
+
+def test_a_lamp_that_hangs_over_a_place_follows_it(given) -> None:
+    ground, foot, screen, floor = P.Ground(-2.6, horizon=.9), P.Dot((0, -2, 0)), pane(1, 1), pane(10, 2, color=FLOOR).move_to((0, -3, 0))
+    y = P.ValueTracker(-2)
+    foot.always.move_to((0, y.value, 0))
+    floor.set_light(P.Lamp(picture=screen, front=ground.under(foot)), form=ground)
+    scene = P.Scene()
+    scene.add(screen, foot, floor)
+    light, = given(scene, floor)
+    by, = of_kind(light, "picture")
+    for v in (-2, -1.4):
+        assert -marks(by.stands, {y.node: v})[0][3] == pytest.approx(ground.drawn(0, v)[2])
+
+
+def test_a_picture_is_followed_as_it_is_drawn(given) -> None:
+    red, blue, green = pane(1, 1, color=P.RED), pane(1, 1, color=P.BLUE), pane(1, 1, color=P.GREEN)
+    screen = P.VGroup(red, blue)
+    boy = pane(.8, 2).shift(2 * P.LEFT)
+    boy.set_light(P.Lamp(picture=screen))
+    scene = P.Scene()
+    scene.add(red, boy)
+    scene.play(P.FadeIn(blue), P.FadeOut(red))
+    scene.play(P.ReplacementTransform(blue, green))
+    screen.add(late := pane(.2, .2))
+    scene.play(P.FadeIn(late))
+    light, = given(scene, boy)
+    nodes = light.gives[0].nodes
+    assert {red.node, blue.node, green.node, late.node} <= set(nodes) and sum(isinstance(n, N.Morph) for n in nodes) == 1
+
+
+def test_what_is_never_on_the_scene_shines_unseen(given) -> None:
+    fire = P.VGroup(pane(1, 1, color=P.RED), pane(.5, .5, color=P.YELLOW))
+    boy = pane(.8, 2).shift(2 * P.LEFT).set_light(P.Lamp(picture=fire))
+    scene = P.Scene()
+    scene.add(boy)
+    hidden, = given(scene, boy, look=lambda light: {n.parent.type_name for n in light.gives[0].nodes} | {n.parent.group_part for n in light.gives[0].nodes})
+    assert hidden == {"Unseen", N.fb.Part.Source} and fire[0].node.parent is None  # and the script has it as it was
+    scene.add(fire[0])
+    light, = given(scene, boy)
+    assert light.gives[0].nodes == (fire[0].node,)  # of what is seen, what is there
+
+
+def test_a_sky_has_ways_with_their_colours(given) -> None:
+    girl = pane(.8, 2)
+    scene = P.Scene()
+    scene.add(girl)
+    ways = lambda light: np.array([[number(light, k + j) for j in range(6)] for k in light.gives[0].at])  # noqa: E731
+    lin = lambda c: ((c + .055) / 1.055) ** 2.4  # noqa: E731
+    girl.set_light(P.Lamp(sky=("#ffffff", "#808080"), strength=.5))
+    got = ways(given(scene, girl)[0])
+    assert len(got) == ROUND + 2 and np.allclose(got[0], (0, 1, 0, .5, .5, .5)) and np.allclose(got[-1], (0, -1, 0, *[.25 * lin(128 / 255)] * 3))
+    assert np.allclose(got[1:-1, 1], 0) and np.allclose(np.linalg.norm(got[1:-1, :3], axis=1), 1) and np.allclose(got[1:-1, 3:], .5 * lin(128 / 255))
+    girl.set_light(P.Lamp(sky="#ffffff"))
+    assert np.allclose(ways(given(scene, girl)[0])[:, 3:], [[1] * 3] * (ROUND + 1) + [[.5] * 3])
+    dusk = P.Lamp(sky=[(P.UP, "#0000ff"), (P.LEFT, "#ff0000"), (P.RIGHT, "#00ff00")])
+    girl.set_light(dusk)
+    got = ways(given(scene, girl)[0])
+    assert np.allclose(got[:3], [(0, 1, 0, 0, 0, 1), (-1, 0, 0, 1, 0, 0), (1, 0, 0, 0, 1, 0)]) and np.allclose(got[3], (0, -1, 0, .25, .25, 0))
+    girl.set_light(P.Lamp(sky=[(P.UP, "#0000ff"), (P.DOWN, "#ff0000")]))
+    assert len(ways(given(scene, girl)[0])) == 2  # what comes from below is said
+    dusk.rotate(90 * P.DEGREES)
+    girl.set_light(dusk)
+    assert np.allclose(ways(given(scene, girl)[0])[:3, :3], [(-1, 0, 0), (0, -1, 0), (0, 1, 0)], atol=1e-9)
+
+
+def test_a_sky_stays_where_it_is_as_a_room_turns(given) -> None:
+    dusk, floor = P.Lamp(sky=[(P.UP, "#0000ff"), (P.LEFT, "#ff0000")]), pane(10, 2, color=FLOOR).move_to((0, -3, 0))
+    floor.set_light(dusk, form=P.Ground(-2.6, horizon=.9))
+    floor.rotate(math.pi / 2)
+    scene = P.Scene()
+    scene.add(floor)
+    light, = given(scene, floor)
+    k = of_kind(light, "sky")[0].at[0]
+    assert np.allclose([number(light, k + j) for j in range(3)], (1, 0, 0), atol=1e-9)  # what is above lies to its right
+
+
+def test_what_some_of_a_room_are_lit_by_beside_it_has_a_light_of_its_own(given) -> None:
+    sun, dusk = P.Lamp(direction=(-.5, .6, .5)), P.Lamp(sky="#8090a0")
+    wall, floor, rug, _ = a_room(sun)
+    girl, man = pane(.8, 2).set_light(sun, dusk), pane(.8, 2).shift(P.RIGHT).set_light(dusk, sun)
+    scene = P.Scene()
+    scene.add(wall, floor, rug, girl, man)
+    a, b, c = given(scene, floor, girl, man)
+    assert b is c is not a and len(of_kind(b, "sky")) == 1 and not of_kind(a, "sky") and a.gives[0].stands is b.gives[0].stands and a.closed == b.closed
+
+
+def test_a_lamp_that_is_a_picture_or_a_sky_is_faded_copied_and_animated(given) -> None:
+    screen, day = pane(1, 1), P.Lamp(sky=("#c9d6e6", "#8f9aa6"))
+    tv = P.Lamp(picture=screen, strength=2)
+    boy = pane(.8, 2).shift(2 * P.LEFT).set_light(tv, day)
+    both = P.VGroup(screen, tv, boy)
+    other = both.copy().shift(P.UP)
+    scene = P.Scene()
+    scene.add(both, other)
+    a, b = given(scene, boy, other[2])
+    assert other[1].picture is other[0] and other[1] is not tv and a.gives[0].nodes == (screen.node,) and b.gives[0].nodes == (other[0].node,)
+    assert tv.copy().picture is screen
+    scene.play(tv.animate.set(strength=4, front=1), P.FadeOut(other[1]), day.animate.set(sky=("#000000", "#ffffff")), run_time=1)
+    scene.play(day.animate.set(strength=0))
+    scene.to_wire()
+    assert tv.strength.base == 2 and day.sky[0] is not None
+
+
+def test_it_stands_in_the_way_as_far_as_it_is_clear_and_shadows_are_said(given) -> None:
+    sun, dark = P.Lamp(direction=(-.5, .6, .5)), P.ValueTracker(.6)
+    bottle = P.VGroup(pane(.4, 1), pane(.2, .3).shift(.8 * P.UP)).move_to((0, -2, 0))
+    bottle[0].set(clear=.8)
+    wall, floor, rug, _ = a_room(sun, casts=bottle, shadow=dark.value)
+    scene = P.Scene()
+    scene.add(wall, floor, rug, bottle)
+    light, = given(scene, wall)
+    got = {by.nodes[0]: marks(by.stands, {dark.node: .4})[-1] for by in light.stoppers}
+    assert got[bottle[0].node][[0, 3]] == pytest.approx((.4, .8)) and got[bottle[1].node][[0, 3]] == pytest.approx((.4, 0))
+    bottle = pane(.4, 1).move_to((0, -2, 0))
+    wall, floor, rug, _ = a_room(sun, casts=bottle, shadow=0)
+    scene = P.Scene()
+    scene.add(wall, floor, rug, bottle)
+    assert not given(scene, wall)[0].stoppers
+
+
+def test_a_frame_written_alone_names_what_the_film_does(given) -> None:
+    sun, screen = P.Lamp(direction=(-.5, .6, .5)), pane(1, 1).shift(P.UP)
+    girl = pane(.8, 2, color=P.BLUE).move_to((-2, -1.6, 0)).set_light(sun)
+    wall, floor, rug, _ = a_room(sun, P.Lamp(picture=screen), casts=girl)
+    scene = P.Scene()
+    scene.add(floor)
+    scene.wait(1)
+    scene.play(P.FadeIn(wall), P.FadeIn(girl), P.FadeIn(screen))
+    of = lambda light: ([(by.kind, by.nodes, by.at) for by in light.gives], [by.nodes for by in light.stoppers], light.closed)  # noqa: E731
+    film, = given(scene, floor, look=of)
+    alone, = given(scene, floor, at=0, look=of)
+    assert film == alone and len(film[0]) == 3 and film[1] == [(girl.node,)]
+
+
+def test_a_palette_and_a_share_take_it_as_they_take_a_lamp(given) -> None:
+    girl, mouth = pane(1, 1), pane(.3, .1)
+    P.VGroup(girl, mouth).set_light(P.Lamp(sky="#ffffff"), palette=P.Palette("#204060", "#406080", "#80a0c0", "#ffffff"))
+    mouth.set_light(share=.4)
+    scene = P.Scene()
+    scene.add(girl, mouth)
+    paints = []
+    given(scene, girl, look=lambda _: paints.extend((n.fill_paint.node.base("fill_color"), n.fill_paint.node.base("shade"), n.fill_paint.node.base("gain")) for n in (girl.node, mouth.node)))
+    (color, shade, gain), (_, _, less) = paints
+    lin = lambda c: ((c + .055) / 1.055) ** 2.4  # noqa: E731
+    assert np.allclose(color[:3], [v / 255 for v in (0x80, 0xa0, 0xc0)]) and lin(shade[0]) * lin(0x80 / 255) == pytest.approx(lin(0x20 / 255), rel=1e-6)
+    assert less == .4 and gain in (0, 1)
+
+
+@pytest.mark.parametrize("words, why", [
+    (dict(picture=1), "a picture of something drawn"), (dict(picture="screen", size=(2, 1)), "not built yet"), (dict(picture="screen", color=P.RED), "the picture's colours"),
+    (dict(picture="screen", reach=2), "how large it is drawn"), (dict(picture="screen", away=2), "front= says"), (dict(picture="screen", through="pane"), "casts="),
+    (dict(picture="screen", direction=(0, 1, 0)), "one of the four"), (dict(sky="#fff", front=1), "stands nowhere"), (dict(sky="#fff", soft=.1), "no border"),
+    (dict(sky="#fff", power=3), "strength="), (dict(sky=("#fff", "#eee", "#ddd")), "a pair"), (dict(sky=[(P.ORIGIN, "#fff")]), "not \\(0, 0, 0\\)")])
+def test_words_that_are_not_of_it_are_refused(words, why) -> None:
+    words = {k: pane() if v in ("screen", "pane") and isinstance(v, str) else v for k, v in words.items()}
+    with pytest.raises((TypeError, ValueError), match=why):
+        P.Lamp(**words)
+
+
+def test_what_it_was_made_as_it_stays() -> None:
+    sun, day, tv = P.Lamp(direction=(0, 1, 1)), P.Lamp(sky=("#fff", "#eee")), P.Lamp(picture=pane())
+    for lamp, words, why in ((sun, dict(sky="#fff"), "a sky is"), (day, dict(sky="#fff"), "in the form it was made in"), (tv, dict(sky="#fff"), "made as"), (day, dict(front=2), "nowhere"),
+                             (tv, dict(reach=2), "strength=")):
+        with pytest.raises(ValueError, match=why):
+            lamp.set(**words)
+    with pytest.raises(NotImplementedError, match="where it is made"):
+        tv.picture = pane()
+    with pytest.raises(ValueError, match="stand on nothing"):
+        day.stand_on(P.Ground(-2, horizon=1))
+    with pytest.raises(ValueError, match="lights solids"):
+        day.mirror_in(pane())
+    assert day.picture is None and tv.sky is None and sun.sky is None and tv.reach is None
+
+
+def test_what_gives_no_light_is_told(given) -> None:
+    sun, girl = P.Lamp(direction=(-.5, .6, .5)), pane()
+    girl.set_light(sun, gives=.5)
+    scene = P.Scene()
+    scene.add(girl)
+    with pytest.warns(UserWarning, match="lit on no ground"):
+        scene.to_wire()
+    with pytest.raises(NotImplementedError, match="light is on shapes"):
+        P.Text("a").set_light(gives=.5)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        P.Scene().to_wire()
+
+
+def test_solids_are_not_lit_by_one() -> None:
+    scene = P.Scene()
+    scene.add(P.Sphere(), P.Lamp(sky="#fff"))
+    with pytest.raises(SceneInvalid, match="a sky lights drawings alone"):
+        scene.to_wire()

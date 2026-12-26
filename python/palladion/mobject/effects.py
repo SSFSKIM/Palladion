@@ -321,6 +321,16 @@ def stands(node, source, target) -> None:
         _STANDS[node] = (weakref.ref(source), None if target is None else weakref.ref(target))
 
 
+def turned_into(ids) -> dict:
+    """What is drawn in the place of a node while its object turns into another, and what comes after, by the id of the node: of the nodes that have these
+    `ids`, in their order."""
+    drawn_for, after = {id(n): (n, *of) for n, of in _STANDS.items()}, {}  # by identity: a node may have no hash
+    for k in ids:
+        if (of := drawn_for.get(k)) is not None and (source := of[1]()) is not None:
+            after.setdefault(id(source), []).append((of[0], None if of[2] is None else of[2]()))
+    return after
+
+
 def settle_shadows(scene) -> None:
     """Has each shadow of an object of the core `scene` be of what is drawn in the object's place too, while the object
     turns into another and after, as the package is written."""
@@ -328,11 +338,8 @@ def settle_shadows(scene) -> None:
     while stack:
         nodes.append(n := stack.pop())
         stack.extend(n.children)
-    thrown_by, drawn_for = ({id(n): v for n, v in d.items()} for d in (_THROWN, _STANDS))  # by identity: a node may have no hash
-    on, after = {id(n) for n in nodes}, {}
-    for n in nodes:
-        if (of := drawn_for.get(id(n))) is not None and (source := of[0]()) is not None:
-            after.setdefault(id(source), []).append((n, None if of[1] is None else of[1]()))
+    thrown_by, on = {id(n): v for n, v in _THROWN.items()}, {id(n) for n in nodes}  # by identity: a node may have no hash
+    after = turned_into(map(id, nodes))
     for n in nodes:
         thrown = [s for s in thrown_by.get(id(n), ()) if id(s.node) in on]
         more, seen = [n], {id(n)}
@@ -779,7 +786,7 @@ class EffectsMixin:
 
 
     def set_light(self, *lamps, form=None, palette=None, stuff=None, shade="#463e73", more=0.0, edge=1.0,
-                  grain=1.0, brush=1.0, torn=1.0, shadow=0.9, casts=None, share=None):
+                  grain=1.0, brush=1.0, torn=1.0, shadow=0.9, casts=None, share=None, gives=None):
         """Lights it as a painter would: `fox.set_light(lamp, moon)`, the first lamp the one that counts. Its colours in the light
         and in the shade follow from its own colour, the lamps' and `shade`'s, or are said by a `P.Palette(...)`; its form is its
         outline swelled, or a `P.Form(...)`. `stuff="skin"`, "hair", "cloth" or "fur" has them painted as that is; a `P.Face` is
@@ -791,24 +798,27 @@ class EffectsMixin:
         throw one wherever they go, and of a group its members, each as one, but for a single shape that lies on another.
         `casts=[arm, beard]` says by hand which do, and may name what isn't lit with it; on a floor or a wall, `form=P.Ground(...)`, it names
         what throws one there, in its colours as far as that is `clear`. `share` is how much of the light reaches it, 1 unless you say: `mouth.set_light(share=.4)`,
-        with no lamp named, says it of what lies in a hollow, before or after all of the figure is lit; its shade gets darker too. `set_light(None)` ends the
-        light. What `fox.light` holds may be animated:
+        with no lamp named, says it of what lies in a hollow, before or after all of the figure is lit; its shade gets darker too. `gives` is how much of its light what lies on
+        a ground gives back to the room, 1 by itself, and is said so too: `rug.set_light(gives=.3)`. `set_light(None)` ends the light. What `fox.light` holds may be animated:
         `fox.light.more.animate.set_value(.3)`."""
-        from palladion.light import lit, reached
+        from palladion.light import gave, lit, reached
 
         from .handle import _guard_edit, is_view
 
         if is_view(self) or _IN_CALL and CALL.get() is not None:
             raise NotImplementedError("set_light is said before it is seen: animate the lamp, `lamp.strength`, or `fox.light.more`")
         _guard_edit(self)
-        if share is not None:
+        if share is not None or gives is not None:
             if not lamps:
                 told = {"form": (form, None), "palette": (palette, None), "stuff": (stuff, None), "shade": (shade, "#463e73"), "more": (more, 0),
                         "edge": (edge, 1), "grain": (grain, 1), "brush": (brush, 1), "torn": (torn, 1), "shadow": (shadow, .9), "casts": (casts, None)}
                 if odd := [name for name, (v, usual) in told.items() if v is not usual and (usual is None or v != usual)]:
                     raise ValueError(f"set_light: {odd[0]}= is of a light, so name its lamps too, `set_light(lamp, {odd[0]}=...)`; without "
-                                     "them `share=` says how much of the figure's light a part of it takes")
-            reached(self, share)
+                                     "them `share=` says how much of the figure's light a part of it takes, and `gives=` how much of its light a surface gives back")
+            if share is not None:
+                reached(self, share)
+            if gives is not None:
+                gave(self, gives)
             if not lamps:
                 return self
         lamps = tuple(lamp for lamp in lamps if lamp is not None)
