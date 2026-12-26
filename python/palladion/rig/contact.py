@@ -103,7 +103,7 @@ def at_first(value, instead=None):
 
 
 class Lies(NamedTuple):
-    """A capsule of a drawing, in the scene as expressions: its two ends, how far it has turned, how thick it is there; whether it is seen, of several drawings one; and which body it is of."""
+    """A capsule of a drawing, in the scene as expressions: its two ends, how far it has turned, how thick it is there; whether it is seen, of several drawings one; which body it is of; and whether that is a figure's limb."""
 
     a: tuple
     b: tuple
@@ -112,6 +112,7 @@ class Lies(NamedTuple):
     rb: object
     seen: object
     of: int
+    limb: bool = False
 
 
 def capsules(paths: Iterable, thick: float = 0.0, small: bool = True) -> list[Lies]:
@@ -126,7 +127,9 @@ def capsules(paths: Iterable, thick: float = 0.0, small: bool = True) -> list[Li
         if getattr(h.node, "points", None) is None or not h._has_own_points() or h._owns_members():
             continue
         on, joint, top, seen = lying(h), None, h, []
+        limb = on is not None
         while (top := owner_of(top)) is not None:
+            limb = limb or isinstance(top, Carried)
             if isinstance(top, One):
                 seen.append(top)
             elif joint is None and on is not None and on.sheet is None and isinstance(top, Carried):
@@ -146,8 +149,8 @@ def capsules(paths: Iterable, thick: float = 0.0, small: bool = True) -> list[Li
             lines = [_hull(edge)]
         if not lines:
             continue
-        key = id(by), sheet, None if joint is None else joint.name, tuple(map(id, seen))
-        groups.setdefault(key, (by, sheet, joint, seen, []))[4].append((lines, bool(getattr(h.node, "fill_rule", 0)), _empty(h), half_stroke(h, None)))
+        key = id(by), sheet, None if joint is None else joint.name, tuple(map(id, seen)), limb
+        groups.setdefault(key, (by, sheet, joint, seen, limb, []))[5].append((lines, bool(getattr(h.node, "fill_rule", 0)), _empty(h), half_stroke(h, None)))
     out = [c for g in groups.values() for c in _of_group(*g, thick, small)]
     if len(out) > ALL:
         out = sorted(out, key=lambda c: -at_first(X.maximum(c.ra, c.rb), 0.0))[:ALL]
@@ -165,7 +168,7 @@ def _hull(points: np.ndarray) -> np.ndarray:
     return points[ConvexHull(points).vertices]
 
 
-def _of_group(by, sheet, joint, seen: Sequence, outlines: list, thick: float, small: bool) -> list[Lies]:
+def _of_group(by, sheet, joint, seen: Sequence, limb: bool, outlines: list, thick: float, small: bool) -> list[Lies]:
     node = by.node
     a, b, c, d, x, y = (node.read_world(i) for i in (0, 1, 4, 5, 12, 13))
     size = X.sqrt(abs(a * d - b * c) + 1e-18)
@@ -193,7 +196,7 @@ def _of_group(by, sheet, joint, seen: Sequence, outlines: list, thick: float, sm
             turn = X.arctan2(q[1] - p[1], q[0] - p[0])
         else:  # a ball turns with what it is on
             turn = X.arctan2(b, a) + (joint.node.read("angle") if joint is not None else 0.0)
-        out.append(Lies(p, q, turn, ra * size, rb * size, shows, id(by)))
+        out.append(Lies(p, q, turn, ra * size, rb * size, shows, id(by), limb))
     return out
 
 

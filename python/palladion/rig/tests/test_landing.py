@@ -49,7 +49,7 @@ FLOOR = lambda t: (-50.0, -10.0, 50.0, -10.0, 0.0, 10.0, 10.0, -1)  # noqa: E731
 
 
 def film(bones, how, root, *more, things=(), turns=lambda t: {}, posed=still, seconds=4.0, fps=24, rub=1.5, limp=1.0, thick=0.0) -> np.ndarray:
-    """Where the joints of a chain are on each frame. `things`: each at a time the two ends of a capsule, its turn, how thick it is there and whose it is; `turns`: by how much
+    """Where the joints of a chain are on each frame. `things`: each at a time the two ends of a capsule, its turn, how thick it is there and whose it is, below 0 no figure's; `turns`: by how much
     the pose turns which bone."""
     n, dt, things = len(bones), 1 / fps, (*more, *things) or (lambda t: (1e3, 0.0, 1e3, 0.0, 0.0, 1.0, 1.0, 9),)
     x, y = root(0)
@@ -62,7 +62,7 @@ def film(bones, how, root, *more, things=(), turns=lambda t: {}, posed=still, se
     for k in range(1, round(seconds * fps) + 1):
         was, now = (k - 1) * dt, k * dt
         hangs = L.Hangs(tuple(zip(root(was), root(now))), (posed(was), posed(now)), [(turns(was).get(i, 0.0), turns(now).get(i, 0.0)) for i in range(n)], (posed(was), posed(now)))
-        ons = [L.On(a[:5], b[:5], b[5:7], [thick] * n, of=b[7]) for a, b in ((thing(was), thing(now)) for thing in things)]
+        ons = [L.On(a[:5], b[:5], b[5:7], [thick] * n, of=b[7], limb=b[7] >= 0) for a, b in ((thing(was), thing(now)) for thing in things)]
         state = L.step(bones, how, hangs, (1.0, 0.0, 0.0, 1.0), 0.0, ons, state, dt, now, rub=rub, limp=limp, m=M)
         out.append(joints(state, root(now)))
     return np.array(out)
@@ -155,10 +155,17 @@ def test_what_a_pose_has_goes_as_posed_and_isnt_flung():
 
 
 def test_without_rubbing_it_slides_down():
-    hill = lambda t: (-2.0, 1.0, 2.0, 2.2, 0.0, .3, .3, 0)  # noqa: E731
+    hill = lambda t: (-2.0, 1.0, 2.0, 2.2, 0.0, .3, .3, -1)  # noqa: E731
     let_down = lambda t: (0.0, 3.6 - 1.5 * ease(t, .3, 1.0))  # noqa: E731
     a, b = (film([(0.0, -.3)] * 5, P.Spring(1.5, .3, weight=1.0), let_down, hill, rub=rub, seconds=5)[-1] for rub in (0.0, 1.5))
     assert a[-1, 0] < b[-1, 0] - .3 and through(a, hill(0)) < .02 and through(b, hill(0)) < .02
+
+
+def test_what_comes_on_a_limb_end_on_slips_off_before_it():
+    """A shoulder that rises under a lock's end goes up behind it; a table lifts it."""
+    under = lambda of: lambda t: (-.6, y := .6 + .9 * ease(t, .5, .5), .6, y, 0.0, .3, .3, of)  # noqa: E731
+    limb, thing, none = (film([(0.0, -.3)] * 6, P.Spring(1.6, .3, weight=.5), lambda t: (0.0, 3.0), *on, thick=.05, seconds=3)[-1] for on in ((under(0),), (under(-1),), ()))
+    assert np.abs(limb - none).max() < 1e-6 and thing[-1, 1] > 1.8
 
 
 def test_what_is_before_one_part_of_a_body_is_before_the_rest():

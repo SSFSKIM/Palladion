@@ -5,12 +5,13 @@ into something is put out of it. All of it is worked out in its bones' turns, so
 what lies on a head holds up what hangs from it, before and behind. As long as it lies on something it is `limp`: each place of it falls by its own weight, as a rope's
 does. What hangs by its whole weight, `Spring(weight=1)`, is a rope all the time.
 
-**A pose has it, and lets go.** A bone that a pose turns goes as posed, and what hangs on it with it, before a limb that it comes to. A pose taken back at once lets go,
+**A pose has it, and lets go.** A bone that a pose turns goes as posed and doesn't swing past that, and what hangs on it with it, before a limb that it comes to. A pose taken back at once lets go,
 and what was thrown up falls from there (`ASKS`, `LETS`, `THROWN`).
 
 **It lies on what is under it.** Of a limb it meets what faces up (`STEEP`): past that it goes on down, before the limb or behind it by the order in which the two
 are painted. What is before one part of a body, as it was drawn or since it went down there, is before all of it, and nothing of that holds it until it has been off
 the whole: a scarf before the chest goes on before an arm. What goes up before a limb and out over its upper edge hangs over that edge: a scarf up her face and over the crown.
+What comes down on a limb with its end first slips off before it (`ENDS`): a lock of hair doesn't stand on a shoulder.
 
 **It stays where it lies** (`rub`): where a bone first touches, that place of the limb and that place of the bone hold together, and only what pulls harder than it
 presses moves the one along the other. So it goes with a head that nods, and doesn't creep."""
@@ -36,6 +37,8 @@ RATE = 120
 OFTEN = 12
 #: How far from straight up a limb's outside may face and still hold something, as its cosine: some 70 degrees.
 STEEP = .34
+#: What comes down on a limb more end on than this goes on before it, or behind it, as it is painted: the square of how much of a bone goes along the limb there, some 57 degrees.
+ENDS = .3
 #: How often in a step it is worked out where the bones let it fall to, each time from where that was: what is swung fast turns far in one.
 NEARER = 2
 #: How stiff what lies is, of its bones' weight: cloth and rope fall in a bow over an edge, and not in a corner.
@@ -72,7 +75,7 @@ RESTS = 2e-5
 class On(NamedTuple):
     """Something to lie on, a capsule in the scene, at the frame before (`was`) and at this one (`now`): x, y, x, y of its two ends and how far it has turned. `r`: how thick it is
     at them. `steep`: `STEEP`, or -1 for what holds on all sides. `thick`: how far from it each bone lies, as thick as is what is drawn on it; less where it was drawn nearer. `seen`:
-    whether it is there now, of several drawings one. `of`: which body it is of."""
+    whether it is there now, of several drawings one. `of`: which body it is of. `limb`: a figure's, which is round: what comes on it end on slips off before it."""
 
     was: tuple
     now: tuple
@@ -81,6 +84,7 @@ class On(NamedTuple):
     steep: float = STEEP
     seen: object = True
     of: int = 0
+    limb: bool = True
 
 
 class Hangs(NamedTuple):
@@ -242,7 +246,7 @@ def step(bones: Sequence[tuple], how: Spring, hangs: Hangs, linear: tuple, tilt,
             code, px, py, along = held[i]
             off = m.floor(m.maximum(code, 0.0) / bits)
             was_on, a, b = m.maximum(code, 0.0) - bits * off, places[i], places[i + 1]
-            now_off, near, clear, out, tried = 0.0, [], {}, {}, []
+            now_off, near, clear, out, tried, (gx, gy) = 0.0, [], {}, {}, [], (b[0] - a[0], b[1] - a[1])
             for j, on in enumerate(ons):
                 deep, nx, ny, s = _deep(a, b, there[j], on.r, on.thick[i], m)
                 was_off = m.eq(m.floor(off / 2 ** j) - 2 * m.floor(off / 2 ** (j + 1)), 1.0) & (code >= 0)
@@ -253,7 +257,12 @@ def step(bones: Sequence[tuple], how: Spring, hangs: Hangs, linear: tuple, tilt,
                     out[on.of] = (beyond if on.seen is True else m.where(on.seen, beyond, True)) & out.get(on.of, True)
             for j, (on, (deep, nx, ny, s, was_off)) in enumerate(zip(ons, near)):
                 up, held_by_it = ny >= on.steep, m.eq(was_on, j + 1.0)
-                free_of_it = held_by_it | clear[on.of] & (at_large[i] if on.steep > 0 else True)
+                meets = clear[on.of]
+                if on.steep > 0:
+                    meets = meets & at_large[i]
+                    if on.limb:
+                        meets = meets & ((gy * nx - gx * ny) ** 2 >= ENDS * (gx * gx + gy * gy))
+                free_of_it = held_by_it | meets
                 is_off = (deep <= 0) | was_off & up & free_of_it
                 if on.seen is not True:
                     is_off = is_off & on.seen
@@ -428,7 +437,7 @@ def writes(chain: Hung, how: Spring, stage: Stage, linear: tuple, ons: Callable[
         if not lying:
             raise ValueError(f"lands: there is nothing that {chain.name!r} could lie on: say on=[...], or how high the floor is, ground=0")
         joints = _drawn(chain, stage, linear)
-        on = [On((*was([*c.a, *c.b]), was([c.turn])[0]), (*c.a, *c.b, c.turn), (c.ra, c.rb), _as_drawn(joints, c, thick), seen=c.seen, of=c.of) for c, thick in lying]
+        on = [On((*was([*c.a, *c.b]), was([c.turn])[0]), (*c.a, *c.b, c.turn), (c.ra, c.rb), _as_drawn(joints, c, thick), seen=c.seen, of=c.of, limb=c.limb) for c, thick in lying]
         state, back = [], []
         for i, (at, went, swung) in enumerate(chain.nodes):
             last = Tracker()
