@@ -2,6 +2,7 @@
 #pragma once
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "palladion/graph/exec.h"
@@ -11,9 +12,9 @@
 
 namespace palladion::render::sky {
 
-inline constexpr std::uint32_t kPoints = 256, kBoxes = 64, kMoments = rays::kMoments, kMostKeys = 2;
-inline constexpr std::uint32_t kMoved = 1, kOpen = 2, kParts = 4, kFront = 8, kKnotted = 16;  // Frame::flags
-inline constexpr std::uint32_t kNowBy = 2;  // of a key view's pixels, what moves is asked about at every second each way
+inline constexpr std::uint32_t kPoints = 256, kMostBoxes = 1024, kMoments = rays::kMoments, kMostKeys = 2;
+inline constexpr std::uint32_t kLoose = 1, kParts = 4, kFront = 8, kKnotted = 16;  // Frame::flags
+inline constexpr std::uint32_t kNowBy = 2;  // of a key view's pixels, see-through surfaces ask at every second each way
 
 struct SkyPoint {
   float way[3], x, y, weight, pad[2];
@@ -26,27 +27,59 @@ struct KeyPlace {
 };
 static_assert(sizeof(KeyPlace) == 128);
 struct MoverBox {
-  float row[3][4], half[3], felt;
+  float row[3][4], half[3];
+  std::uint32_t there = 0;
 };
 static_assert(sizeof(MoverBox) == 64);
+struct MoverWay {
+  float middle0[3], size, middle1[3], turns, middle2[3];
+  std::uint32_t known = 0;
+};
+static_assert(sizeof(MoverWay) == 48);
+struct Carried {  // a draw in a key view
+  float row[3][4];
+  std::uint32_t there = 0, copied = 0, pad[2]{};  // 2: its copies have other places there, by `copied`
+};
+static_assert(sizeof(Carried) == 64);
+struct CopiedThere {  // where its copies stand in a key view
+  std::uint64_t which = 0, matrices = 0;  // addresses, of engine.rows' values for that view
+  float space[3][4], below[3][4];         // from what those lead to, to the frame's space; from the mesh's own to what is copied
+  std::uint32_t child = 0, rows = 0, pad[2]{};
+};
+static_assert(sizeof(CopiedThere) == 128);
 struct Frame {
   view3d::SurfaceCamera camera;
   std::uint32_t rays, own, mask, room, list, keys, boxes, draws;
   float reach, weight;
   std::uint32_t through, flags, by, carry;
   float fine;
-  std::uint32_t pad;
+  std::uint32_t then;
   float glass_lo[3], pad1, glass_hi[3], pad2;
+  std::uint32_t box, pad[3];
   KeyPlace key[kMostKeys], now;
-  MoverBox box[kBoxes];
   SkyPoint point[kPoints];
 };
-static_assert(sizeof(Frame) == 160 + 384 + 4096 + 8192);
+static_assert(sizeof(Frame) == 176 + 384 + 8192);
 
 /// The shutter's moments that a view of `step`, of `steps`, shows; or all.
 std::uint32_t moments_of(std::uint32_t step, std::uint32_t steps, bool whole);
-/// What moves at a step, as boxes in the frame's space, no more than kBoxes: past that, those near one another in one.
-std::vector<MoverBox> boxes_at(const scene::FrameDescription&, std::uint32_t step);
+/// What moves between a frame's key views, as boxes in the frame's space: all of them as they stand at a step of the frame, and
+/// then in the first and in the second of the key views; and what holds still beside them, which stands otherwise to a place on
+/// one of them. Past kMostBoxes those near one another are in one.
+std::vector<MoverBox> boxes_of(const scene::FrameDescription&, std::uint32_t step);
+/// By box, how it goes.
+std::vector<MoverWay> ways_of(std::span<const MoverBox> boxes);
+/// The most bytes of the two.
+std::size_t most_boxes(const scene::FrameDescription&);
+/// By draw, for each key view one after another, where the draws' places at a step of the frame are in it.
+std::vector<Carried> carried(const scene::FrameDescription&, std::uint32_t step);
+/// Those of its copies that have other places in a key view: what Carried::copied counts, and whose rows they are. The addresses are left out.
+struct CopiedIn {
+  CopiedThere there;
+  std::uint32_t key;
+  std::shared_ptr<const eval::RowWork> rows;
+};
+std::vector<CopiedIn> copied_there(const scene::FrameDescription&, std::uint32_t step);
 /// A key view as a frame reads it, `width` by `height`.
 KeyPlace key_place(const scene::KeyView&, std::uint32_t width, std::uint32_t height);
 KeyPlace place_of(const view3d::SurfaceCamera&);

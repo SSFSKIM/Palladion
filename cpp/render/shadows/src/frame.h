@@ -101,6 +101,9 @@ struct Was {
   view3d::abi::CopiedPlaces copies;
 };
 static_assert(sizeof(Was) == 48 + 64 + 16 + 80);
+/// Three rows that take a point of a draw from where it is by `now` to where it is by `was`; false, and rows that leave it,
+/// where there is no way back.
+bool carry(const scene::Mat4& now, const scene::Mat4& was, float (&rows)[3][4]);
 bool moved(const scene::Scene3&, std::uint32_t step, std::uint32_t from);
 /// Of them, whether copies do, whose places the product of engine.copies has.
 bool copies_moved(const scene::Scene3&, std::uint32_t step, std::uint32_t from);

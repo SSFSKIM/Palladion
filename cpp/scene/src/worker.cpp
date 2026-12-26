@@ -883,6 +883,69 @@ bool lit_around(const Scene3& s) {
          std::ranges::any_of(s.runs, [](const Scene3::Placed& p) { return p.run->lit; });
 }
 
+/// Whether a place on the one is one on the other by the matrices alone: the draws', and of copies those of their rows.
+bool same_shape(const Draw3& a, const Draw3& b) {
+  if (a.kind != b.kind || a.translucent != b.translucent || !a.copied != !b.copied) return false;
+  if (a.copied && (a.copied->places->ask != b.copied->places->ask || a.copied->child != b.copied->child)) return false;
+  if (a.kind == Draw3::Kind::Mesh) return a.mesh == b.mesh;
+  const Kernel &x = a.kernel, &y = b.kernel;
+  return x.kernel == y.kernel && x.outputs == y.outputs && x.params == y.params && x.u_samples == y.u_samples && x.v_samples == y.v_samples && x.domain == y.domain;
+}
+/// Whether the two take the same light from the things beside them.
+bool stands_as(const Draw3& a, const Draw3& b) {
+  const auto holes = [](const Draw3& d) {  // the images that let light through, as only_lit leaves them
+    std::vector<std::pair<Hash, Affine2>> out;
+    for (const SurfaceMap& m : d.maps)
+      if (m.kind == schema::SurfaceMapKind::Cut || (d.translucent && m.alpha && m.kind == schema::SurfaceMapKind::Color)) out.emplace_back(m.image, m.to_image);
+    return out;
+  };
+  if (a.copied && b.copied && (a.copied->places->hash != b.copied->places->hash || a.copied->below != b.copied->below)) return false;
+  return same_shape(a, b) && a.model.size() == 1 && b.model.size() == 1 && a.model.at(0) == b.model.at(0) && a.cut == b.cut && holes(a) == holes(b) &&
+         (!a.translucent || a.material.base_color[3] == b.material.base_color[3]);
+}
+
+struct WorldBox {
+  std::array<double, 3> lo{INFINITY, INFINITY, INFINITY}, hi{-INFINITY, -INFINITY, -INFINITY};
+  double size() const { return std::sqrt(std::pow(hi[0] - lo[0], 2) + std::pow(hi[1] - lo[1], 2) + std::pow(hi[2] - lo[2], 2)) / 2; }
+  void take(const Draw3& of, const Around::Moving::At& at) {
+    for (std::size_t step = 0; step < of.model.size(); ++step) {
+      const Pose& m = of.model.at(step);
+      for (int k = 0; k < 3; ++k) {
+        double middle = m.at[k], aside = 0;
+        for (int a = 0; a < 3; ++a) {
+          const double by = m.turn[4 * a + k];
+          middle += by * (double(at.lo[a]) + at.hi[a]) / 2, aside += std::abs(by) * (double(at.hi[a]) - at.lo[a]) / 2;
+        }
+        lo[k] = std::min(lo[k], middle - aside), hi[k] = std::max(hi[k], middle + aside);
+      }
+    }
+  }
+  bool known() const { return std::isfinite(lo[0] + lo[1] + lo[2] + hi[0] + hi[1] + hi[2]); }
+};
+/// Which of `still` one of `moving` comes near to: so near that the smaller of the two would fit a few times between them.
+std::vector<bool> near_any(std::span<const WorldBox> still, std::vector<WorldBox> moving) {
+  std::erase_if(moving, [](const WorldBox& b) { return !b.known(); });
+  const auto around = [](double size) { return 2 * size + .3; };
+  std::ranges::sort(moving, {}, [&](const WorldBox& b) { return b.lo[0] - around(b.size()); });
+  std::vector<double> size(moving.size()), first(moving.size()), last(moving.size());  // of each; where it begins to be near; and how far any up to it is
+  for (std::size_t i = 0; i < moving.size(); ++i) {
+    size[i] = moving[i].size(), first[i] = moving[i].lo[0] - around(size[i]);
+    last[i] = std::max(moving[i].hi[0] + around(size[i]), i ? last[i - 1] : -INFINITY);
+  }
+  std::vector<bool> out(still.size());
+  for (std::size_t s = 0; s < still.size(); ++s) {
+    const WorldBox& b = still[s];
+    if (!b.known()) continue;
+    const double own = b.size();
+    for (std::size_t i = std::size_t(std::ranges::upper_bound(first, b.hi[0]) - first.begin()); !out[s] && i-- > 0 && last[i] >= b.lo[0];) {
+      double gap = 0;
+      for (int k = 0; k < 3; ++k) gap += std::pow(std::max({moving[i].lo[k] - b.hi[k], b.lo[k] - moving[i].hi[k], 0.0}), 2);
+      out[s] = gap <= std::pow(around(std::min(own, size[i])), 2);
+    }
+  }
+  return out;
+}
+
 }  // namespace
 
 std::shared_ptr<const FrameDescription> Worker::describe_oracle(std::int64_t frame,
@@ -935,62 +998,108 @@ std::int64_t Worker::State::first_alike(std::int64_t frame, const eval::Shutter&
 std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d, std::span<const detail::Drawn3> drawn,
                                                        const std::array<double, 3>& at, std::int64_t f) {
   const detail::AroundTimes& times = o.around->times(o);
-  const std::size_t which = times.stretch_at(f);
-  const detail::AroundTimes::Stretch& stretch = times.stretches()[which];
-  const auto still_in = [&](const Scene3& t, std::span<const detail::Drawn3> of) {
-    std::vector<std::uint8_t> out(t.draw_count);
-    t.each_draw([&](std::uint32_t i, const Draw3& draw) {
-      out[i] = draw.domain == schema::RadiometricDomain::SceneReferred && times.still(stretch, of[i].node);
-    });
-    return out;
-  };
   auto out = std::make_shared<Around>();
-  out->still = still_in(*d.scene3, drawn);
   out->reach = float(times.reach());
-  d.scene3->each_draw([&](std::uint32_t i, const Draw3& draw) {
-    const eval::Bounds& held = drawn[i].box;
-    if (out->still[i] || draw.domain != schema::RadiometricDomain::SceneReferred || held.empty()) return;
-    Around::Box b{i, {}, {}, times.loose(which, f, drawn[i].node)};
-    for (int k = 0; k < 3; ++k) {
-      // Never smaller than it is.
-      b.lo[k] = std::nextafter(float(held.min[k]), -INFINITY), b.hi[k] = std::nextafter(float(held.max[k]), INFINITY);
-      if (draw.copied) b.lo[k] = -INFINITY, b.hi[k] = INFINITY;  // how far its copies reach is known on the GPU alone
+  const auto key_at = [&](std::int64_t frame) {
+    if (auto held = o.around->find(frame)) return held;
+    // One describes for all, and who comes for a scene that is being described waits for it.
+    const std::lock_guard lock(o.key_scenes_mutex);
+    if (auto held = o.around->find(frame)) return held;
+    auto keys = std::static_pointer_cast<State>(o.key_scenes);
+    if (!keys) {
+      // Of the scene that holds it, so it does not hold that itself.
+      o.key_scenes = keys = std::make_shared<State>(std::shared_ptr<const OpenedScene>(std::shared_ptr<const OpenedScene>(), scene.get()), WorkerOptions{});
+      keys->bare = true;
     }
-    out->moving.push_back(b);
-  });
-  if (std::ranges::any_of(out->still, [](std::uint8_t x) { return x != 0; })) {
-    const auto key_at = [&](std::int64_t frame) {
-      if (auto held = o.around->find(which, frame)) return held;
-      // One describes for all, and who comes for a scene that is being described waits for it.
-      const std::lock_guard lock(o.key_scenes_mutex);
-      if (auto held = o.around->find(which, frame)) return held;
-      auto keys = std::static_pointer_cast<State>(o.key_scenes);
-      if (!keys) {
-        // Of the scene that holds it, so it does not hold that itself.
-        o.key_scenes = keys = std::make_shared<State>(std::shared_ptr<const OpenedScene>(std::shared_ptr<const OpenedScene>(), scene.get()), WorkerOptions{});
-        keys->bare = true;
-      }
-      ir::Diagnostics none;
-      const auto seen = describe_in(*keys, frame, {}, none, false);
-      if (!seen) return std::shared_ptr<const detail::KeyScene>();
-      auto made = std::make_shared<detail::KeyScene>();
-      made->seen = detail::only_still(*seen, still_in(*seen->scene3, keys->drew));
-      made->origin = keys->origin;
-      return o.around->keep(which, frame, std::move(made));
-    };
-    const auto between = times.between(stretch, f);
-    const auto add = [&](std::int64_t frame) {
-      const auto key = key_at(frame);
-      if (!key) return false;  // refused as a frame of its own is
-      out->keys.push_back({key->seen, {float(at[0] - key->origin[0]), float(at[1] - key->origin[1]), float(at[2] - key->origin[2])}});
-      return true;
-    };
-    if (!add(between.before) || (between.after != between.before && !add(between.after))) return nullptr;
-    if (out->keys.size() == 2) {
-      if (out->keys[0].seen->digest == out->keys[1].seen->digest && out->keys[0].origin == out->keys[1].origin) out->keys.pop_back();
-      else out->weight = between.weight;
-    }
+    ir::Diagnostics none;
+    const auto seen = describe_in(*keys, frame, {}, none, false);
+    if (!seen) return std::shared_ptr<const detail::KeyScene>();
+    auto made = std::make_shared<detail::KeyScene>();
+    std::vector<std::uint8_t> lit(seen->scene3->draw_count);
+    seen->scene3->each_draw([&](std::uint32_t i, const Draw3& draw) {
+      if ((lit[i] = draw.domain == schema::RadiometricDomain::SceneReferred)) made->drawn.push_back(keys->drew[i]);
+    });
+    made->seen = detail::only_lit(*seen, lit);
+    made->origin = keys->origin;
+    return o.around->keep(frame, std::move(made));
+  };
+  const auto between = times.between(f);
+  std::vector<std::shared_ptr<const detail::KeyScene>> scenes;
+  for (const std::int64_t frame : {between.before, between.after}) {
+    if (!scenes.empty() && frame == between.before) continue;
+    const auto key = key_at(frame);
+    if (!key) return nullptr;  // refused as a frame of its own is
+    if (!scenes.empty() && key->seen->digest == scenes[0]->seen->digest && key->origin == scenes[0]->origin) continue;
+    if (key->drawn.empty() && scenes.empty() && between.before == between.after) break;
+    scenes.push_back(key);
   }
+  if (scenes.size() == 2) out->weight = between.weight;
+  for (const auto& key : scenes)
+    out->keys.push_back({key->seen, {float(at[0] - key->origin[0]), float(at[1] - key->origin[1]), float(at[2] - key->origin[2])}, std::vector<std::uint32_t>(d.scene3->draw_count, KeyView::kNotThere)});
+  // Which draw is which: a scene's nodes keep their numbers, and a node's draws their order.
+  struct Seen {
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> by_node;  // and then by draw
+    std::vector<const Draw3*> draw;
+    std::span<const detail::Drawn3> drawn;
+  };
+  const auto listed = [](const Scene3& s, std::span<const detail::Drawn3> of) {
+    Seen o;
+    o.drawn = of, o.draw.resize(s.draw_count);
+    s.each_draw([&](std::uint32_t i, const Draw3& x) {
+      o.draw[i] = &x;
+      if (x.domain == schema::RadiometricDomain::SceneReferred) o.by_node.emplace_back(of[i].node, i);
+    });
+    std::ranges::sort(o.by_node);
+    return o;
+  };
+  std::vector<Seen> seen{listed(*d.scene3, drawn)};
+  for (const auto& key : scenes) seen.push_back(listed(*key->seen->scene3, key->drawn));
+  const auto box_at = [&](std::size_t k, std::uint32_t draw) {
+    Around::Moving::At to;
+    const eval::Bounds& held = seen[k].drawn[draw].box;
+    if (held.empty()) return to;
+    to.draw = draw;
+    for (int x = 0; x < 3; ++x) {
+      // Never smaller than it is.
+      to.lo[x] = std::nextafter(float(held.min[x]), -INFINITY), to.hi[x] = std::nextafter(float(held.max[x]), INFINITY);
+      if (seen[k].draw[draw]->copied) to.lo[x] = -INFINITY, to.hi[x] = INFINITY;  // how far its copies reach is known on the GPU alone
+    }
+    return to;
+  };
+  std::vector<Around::Moving::At> still;  // of the frame's draws
+  std::vector<WorldBox> stands, goes;
+  std::array<std::size_t, 3> next{};
+  for (;;) {
+    // The next thing that any of them shows, and its draw in each that does.
+    std::pair<std::uint32_t, std::uint32_t> first{~0u, 0};
+    for (std::size_t k = 0; k < seen.size(); ++k)
+      if (next[k] < seen[k].by_node.size()) first.first = std::min(first.first, seen[k].by_node[next[k]].first);
+    if (first.first == ~0u) break;
+    std::array<std::uint32_t, 3> is{KeyView::kNotThere, KeyView::kNotThere, KeyView::kNotThere};
+    for (std::size_t k = 0; k < seen.size(); ++k)
+      if (next[k] < seen[k].by_node.size() && seen[k].by_node[next[k]].first == first.first) is[k] = seen[k].by_node[next[k]++].second;
+    const Draw3* here = is[0] == KeyView::kNotThere ? nullptr : seen[0].draw[is[0]];
+    for (std::size_t k = 1; k < seen.size() && here; ++k)
+      if (is[k] != KeyView::kNotThere && same_shape(*here, *seen[k].draw[is[k]])) out->keys[k - 1].draw[is[0]] = is[k];
+    if (seen.size() < 3) continue;
+    const Draw3 *a = is[1] == KeyView::kNotThere ? nullptr : seen[1].draw[is[1]], *b = is[2] == KeyView::kNotThere ? nullptr : seen[2].draw[is[2]];
+    if (here && a && b && stands_as(*here, *a) && stands_as(*a, *b)) {
+      if (const auto at = box_at(0, is[0]); at.draw != KeyView::kNotThere) still.push_back(at), stands.emplace_back().take(*here, at);
+      continue;
+    }
+    Around::Moving m;
+    WorldBox goes_through;
+    for (std::size_t k = 0; k < 3; ++k) {
+      if (is[k] == KeyView::kNotThere) continue;
+      Around::Moving::At& to = k ? m.then[k - 1] : m.now;
+      to = box_at(k, is[k]);
+      if (to.draw != KeyView::kNotThere) goes_through.take(*seen[k].draw[is[k]], to);
+    }
+    out->moving.push_back(m), goes.push_back(goes_through);
+  }
+  const auto near = near_any(stands, std::move(goes));
+  for (std::size_t i = 0; i < still.size(); ++i)
+    if (near[i]) out->beside.push_back(still[i]);
   out->hash = around_hash(*out);
   return out;
 }

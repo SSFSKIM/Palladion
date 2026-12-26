@@ -164,9 +164,11 @@ bool moves(const scene::Draw3& d, std::uint32_t step, std::uint32_t from) {
   return d.model.size() > 1 && !(at_step(d, step) == at_step(d, from));
 }
 
-// Three rows that take a point of a draw from where it is by `now` to where it is by `was`; that leave it, where there is no
-// way back.
-void carry(const scene::Mat4& now, const scene::Mat4& was, float (&rows)[3][4]) {
+constexpr std::size_t aligned(std::size_t bytes) { return (bytes + 15) / 16 * 16; }
+
+}  // namespace
+
+bool carry(const scene::Mat4& now, const scene::Mat4& was, float (&rows)[3][4]) {
   const D3 of[3]{{now[0], now[1], now[2]}, {now[4], now[5], now[6]}, {now[8], now[9], now[10]}};
   D3 back[3];
   const bool has = inverted(of, back);
@@ -178,10 +180,8 @@ void carry(const scene::Mat4& now, const scene::Mat4& was, float (&rows)[3][4]) 
     }
     rows[r][3] = has ? float(less) : 0;
   }
+  return has;
 }
-constexpr std::size_t aligned(std::size_t bytes) { return (bytes + 15) / 16 * 16; }
-
-}  // namespace
 
 Movers movers(const scene::FrameDescription& d, std::uint32_t step) {
   Movers out;

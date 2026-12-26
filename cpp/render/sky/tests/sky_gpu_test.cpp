@@ -26,11 +26,12 @@ regions::ResourceFn resources() {
 }
 struct Box {
   std::array<float, 3> at, half;
-  bool moves = false;
+  bool moves = false;    // it stands elsewhere in the key views, before and after
   float opacity = 1;
   bool lit = true;       // else it is a picture's, which no light falls on
   bool endless = false;  // the frame knows no box about it
   bool casts = true;
+  float comes = 0;       // of one that moves: in both key views it stands so much higher
 };
 const Box kFloor{{0, 0, -.5f}, {60, 60, .5f}};
 scene::Draw3 draw_of(const Box& b) {
@@ -65,26 +66,33 @@ scene::View along(float high) {
   v.steps = {c};
   return v;
 }
-/// `keys`: where from the key views see it.
-std::shared_ptr<const scene::FrameDescription> frame(const std::vector<Box>& boxes, const scene::View& view, const std::vector<scene::View>& keys, float weight = 0,
-                                                     float loose = 1) {
-  const auto seen = [&](const scene::View& v, bool all) {
+/// `keys`: where from the key views see it. Where something moves there are two, a frame half way between them.
+std::shared_ptr<const scene::FrameDescription> frame(const std::vector<Box>& boxes, const scene::View& view, std::vector<scene::View> keys, float weight = 0) {
+  const auto seen = [&](const scene::View& v, float aside, bool all) {
     scene::DescriptionBuilder b;
     b.view(v);
-    for (const Box& x : boxes)
-      if (all || !x.moves) b.draw3(draw_of(x));
+    for (Box x : boxes)
+      if (all || x.lit) {
+        if (x.moves) x.at[0] += .3f * aside, x.at[1] += .15f * aside, x.at[2] += aside ? x.comes : 0;
+        b.draw3(draw_of(x));
+      }
     return b.finish();
   };
-  auto d = std::make_shared<scene::FrameDescription>(*seen(view, true));
+  auto d = std::make_shared<scene::FrameDescription>(*seen(view, 0, true));
   auto a = std::make_shared<scene::Around>();
+  const bool moves = std::ranges::any_of(boxes, &Box::moves);
+  if (moves && keys.size() == 1) keys.push_back(keys[0]), weight = .5f;
   a->reach = 1.2f, a->weight = weight;
-  for (std::uint32_t i = 0; i < boxes.size(); ++i) {
-    a->still.push_back(!boxes[i].moves && boxes[i].lit);
+  std::vector<U> draw;
+  for (const Box& b : boxes) draw.push_back(b.lit ? U(std::ranges::count_if(draw, [](U x) { return x != scene::KeyView::kNotThere; })) : scene::KeyView::kNotThere);
+  for (std::size_t k = 0; k < keys.size(); ++k) a->keys.push_back({seen(keys[k], k ? 1.f : -1.f, false), {}, draw});
+  for (U i = 0; i < boxes.size() && keys.size() == 2; ++i) {
     const float end = boxes[i].endless ? INFINITY : 1;
-    if (boxes[i].moves) a->moving.push_back({i, {-end, -end, -end}, {end, end, end}, loose});
+    if (moves && !boxes[i].moves && boxes[i].lit) a->beside.push_back({i, {-1, -1, -1}, {1, 1, 1}});
+    if (!boxes[i].moves) continue;
+    const auto at = [&](U k) { return scene::Around::Moving::At{k, {-end, -end, -end}, {end, end, end}}; };
+    a->moving.push_back({at(i), {at(draw[i]), at(draw[i])}});
   }
-  if (std::ranges::any_of(a->still, [](auto s) { return s != 0; }))
-    for (const scene::View& v : keys) a->keys.push_back({seen(v, false), {}});
   d->around = a;
   return d;
 }
@@ -175,8 +183,8 @@ TEST(SkyGpu, AnOpenFloorGetsAllOfTheSky) {
   PLD_SKY_OPEN(dev);
   std::printf("[sky] device %s\n", tk::validationTag(*dev).c_str());
   World w(*dev);
-  for (const int what : {0, 1, 2}) {  // it alone; it moves; or it lies in a box that casts no shadow, and so keeps no light out
-    Box floor = kFloor, about{{0, 0, 0}, {80, 80, 20}};
+  for (const int what : {0, 1, 2}) {  // it alone; it is carried along, and the light on it with it; or it lies in a box that casts
+    Box floor = kFloor, about{{0, 0, 0}, {80, 80, 20}};  // no shadow, and so keeps no light out
     floor.moves = what == 1;
     about.casts = false;
     std::vector<Arrives> got;
@@ -245,25 +253,24 @@ TEST(SkyGpu, WhatStandsInTheWayDarkensAsMuchAsItCovers) {
       std::vector<scene::View> keys;
       float weight;
       int moves;  // 0 nothing, 1 the things and not the floor, 2 all
-      float loose = 1;
       bool endless = false;
     };
     for (const How& h : {How{"one key view", {eye}, 0, 0}, How{"two from elsewhere", {from(c.high, c.tall, -.1f * aside), from(c.high, c.tall, .15f * aside)}, .3f, 0},
-                         How{"half unseen", {from(c.high, c.tall, 3 * aside)}, 0, 0}, How{"moving", {eye}, 0, 1}, How{"about to rest", {eye}, 0, 1, 1 / 30.f}, How{"without an end", {eye}, 0, 1, 1, true},
-                         How{"all moving", {}, 0, 2}}) {
+                         How{"half unseen", {from(c.high, c.tall, 3 * aside)}, 0, 0}, How{"moving", {eye}, 0, 1}, How{"without an end", {eye}, 0, 1, true}, How{"all moving", {eye}, 0, 2},
+                         How{"no key view", {}, 0, 0}}) {
       std::vector<Box> boxes{kFloor};
       boxes[0].moves = h.moves == 2;
       for (Box b : c.things) b.moves = h.moves > 0, b.endless = h.endless, boxes.push_back(b);
       std::vector<Arrives> got;
-      ASSERT_NO_FATAL_FAILURE(w(frame(boxes, eye, h.keys, h.weight, h.loose), resources(), got));
+      ASSERT_NO_FATAL_FAILURE(w(frame(boxes, eye, h.keys, h.weight), resources(), got));
       const Off o = off(w, got, c.things, c.tall, c.high);
       std::printf("[sky] %-16s %-18s overhead %.4f (%+.4f) horizon %.4f (%+.4f) fill %.4f (%+.4f), at most %.3f %.3f %.3f, of %u, %u dimmed\n", c.name, h.name, o.mean[0],
                   o.bias[0], o.mean[1], o.bias[1], o.mean[3], o.bias[3], o.worst[0], o.worst[1], o.worst[3], o.pixels, o.dimmed);
       EXPECT_GT(o.pixels, 300u);
       for (const int k : {0, 1, 3}) {
         EXPECT_LT(o.mean[k], .01) << c.name << ", " << h.name << ", part " << k;
-        // A still surface asks nothing about a moving thing that covers little of its half sphere.
-        EXPECT_LT(std::abs(o.bias[k]), h.moves == 1 && h.loose == 1 ? .01 : .005) << c.name << ", " << h.name << ", part " << k;
+        // A surface that a moving thing darkens nearly evenly between the key views takes what lies between them.
+        EXPECT_LT(std::abs(o.bias[k]), h.moves == 1 ? .01 : .005) << c.name << ", " << h.name << ", part " << k;
         EXPECT_LT(o.worst[k], .1) << c.name << ", " << h.name << ", part " << k;
       }
       EXPECT_LT(o.worst[2], 1e-6) << "the ground's light comes from below";
@@ -272,8 +279,41 @@ TEST(SkyGpu, WhatStandsInTheWayDarkensAsMuchAsItCovers) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// A picture of twice the key views' lines finds light on a coarser grid, and what moves in it, and what of it is see-through,
-// asks at every fourth pixel: no less right for it.
+// What passes between two key views is in neither: a block that comes down on the floor and goes, a floor that comes up to a
+// roof that holds still and goes, and the same block among so many others that the two views tell nothing of any one.
+TEST(SkyGpu, WhatComesAndGoesBetweenKeyViewsIsSeen) {
+  PLD_SKY_OPEN(dev);
+  World w(*dev);
+  std::vector<Box> many{{{0, 0, .2f}, {.4f, .4f, .2f}, true}};
+  many[0].comes = .6f;
+  const std::vector<Box> block = many;
+  for (int k = 0; k < 300; ++k) many.push_back({{float(k % 20) * 2 - 19, 18 + float(k / 20) * 2, .1f}, {.1f, .1f, .1f}, true});
+  Box roof{{-10, 0, .35f}, {10, 50, .05f}}, rises = kFloor;
+  rises.moves = true, rises.comes = -.8f;
+  struct Case {
+    const char* name;
+    Box floor;
+    std::vector<Box> things;
+    float high, tall;
+  };
+  for (const Case& c : {Case{"a block that lands", kFloor, block, 10, 2.5f}, Case{"a floor that rises", rises, {roof}, .29f, 1.2f}, Case{"a block among many", kFloor, many, 10, 2.5f}}) {
+    std::vector<Box> boxes{c.floor};
+    boxes.insert(boxes.end(), c.things.begin(), c.things.end());
+    std::vector<Arrives> got;
+    ASSERT_NO_FATAL_FAILURE(w(frame(boxes, from(c.high, c.tall), {from(c.high, c.tall)}), resources(), got));
+    const Off o = off(w, got, {c.things[0]}, c.tall, c.high);
+    std::printf("[sky] %-20s overhead %.4f (%+.4f) horizon %.4f (%+.4f) fill %.4f (%+.4f), at most %.3f %.3f %.3f\n", c.name, o.mean[0], o.bias[0], o.mean[1], o.bias[1], o.mean[3],
+                o.bias[3], o.worst[0], o.worst[1], o.worst[3]);
+    for (const int k : {0, 1, 3}) {
+      EXPECT_LT(o.mean[k], .01) << c.name << ", part " << k;
+      EXPECT_LT(std::abs(o.bias[k]), .01) << c.name << ", part " << k;
+      EXPECT_LT(o.worst[k], .1) << c.name << ", part " << k;
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A picture of twice the key views' lines finds light on a coarser grid, and what of it is see-through asks at every fourth pixel: no less right for it.
 TEST(SkyGpu, ALargePictureSharesOverMorePixels) {
   PLD_SKY_OPEN(dev);
   World w(*dev);
@@ -288,7 +328,7 @@ TEST(SkyGpu, ALargePictureSharesOverMorePixels) {
       const auto eye = from(10, 2.5f);
       std::vector<Arrives> got;
       w.front = moves == 3;
-      ASSERT_NO_FATAL_FAILURE(w(frame(boxes, eye, moves == 2 ? std::vector<scene::View>{} : std::vector<scene::View>{eye}), resources(), got));
+      ASSERT_NO_FATAL_FAILURE(w(frame(boxes, eye, {eye}), resources(), got));
       const Off o = off(w, got, *things, 2.5, 10);
       std::printf("[sky] large, %zu, %d: overhead %.4f (%+.4f) horizon %.4f (%+.4f) fill %.4f (%+.4f), at most %.3f %.3f %.3f\n", things->size(), moves, o.mean[0], o.bias[0], o.mean[1],
                   o.bias[1], o.mean[3], o.bias[3], o.worst[0], o.worst[1], o.worst[3]);
@@ -319,7 +359,7 @@ TEST(SkyGpu, WhereASurfaceIsOpen) {
       const auto eye = from(c.high, c.tall);
       std::vector<Arrives> got;
       std::vector<Opens> opens;
-      ASSERT_NO_FATAL_FAILURE(w(frame(boxes, eye, moves == 2 ? std::vector<scene::View>{} : std::vector<scene::View>{eye}), resources(), got, &opens));
+      ASSERT_NO_FATAL_FAILURE(w(frame(boxes, eye, {eye}), resources(), got, &opens));
       double mean[8]{}, bias[8]{}, worst = 0;
       U pixels = 0;
       for (U y = 3; y < w.height; y += 7)
@@ -425,11 +465,10 @@ TEST(SkyGpu, PanesTakeTheirPartInAnyOrderAndNoneBehindAWall) {
     double most = 0;
     for (std::size_t i = 0; i < all.size(); ++i) {
       other += all[i] != turned[i];
-      // Where the ceiling moves, a key view has the panes without it, and rays of the frame take back what they let by.
       // Between two pixels of a key view its light is told to a hundredth or so.
-      for (int k = 0; k < 4; ++k) behind += std::abs(all[i][k] - without[i][k]) > (moves == 2 ? 1e-2 : 0);
+      for (int k = 0; k < 4; ++k) behind += std::abs(all[i][k] - without[i][k]) > (moves ? 1e-2 : 0);
       most = std::max(most, std::abs(all[i][3] - want));
-      ASSERT_LT(all[i][0] + all[i][1], moves == 2 ? 1e-3 : 1e-9) << "pixel " << i << ", " << moves;
+      ASSERT_LT(all[i][0] + all[i][1], 1e-9) << "pixel " << i << ", " << moves;
     }
     EXPECT_GT(bare[0][3], all[0][3] + .1) << moves;
     EXPECT_LT(most, .03) << moves << ", of " << want;
@@ -463,7 +502,7 @@ TEST(SkyGpu, AFadeEndsWhereItIsOpaque) {
 TEST(SkyGpu, ATileFlushInAFloorLeavesNoSeam) {
   PLD_SKY_OPEN(dev);
   World w(*dev);
-  for (const int wall : {0, 1})      // it stands, or moves
+  for (const int wall : {0, 1})         // it stands, or moves
     for (const int tile : {0, 1, 2}) {  // as the floor, moving, a picture's
       const Box stands{{0, 1.6f, 1}, {50, .5f, 1}, wall == 1};
       std::vector<Box> boxes{{{-30, 0, -.5f}, {30, 60, .5f}}, {{30, 0, -.5f}, {30, 60, .5f}, tile == 1, 1, tile != 2}, stands};

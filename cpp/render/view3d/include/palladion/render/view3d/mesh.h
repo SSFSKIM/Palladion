@@ -32,5 +32,7 @@ PackedMesh packed_mesh(const loop::ResidentLayout&);
 /// The meshes, and after them what else the frame reads (`also`): a frame reads one set.
 std::shared_ptr<const loop::ResidentSet> resident_meshes(loop::ResidentStore&, std::vector<ir::Hash>, const ResourceFn& resources,
                                                          std::vector<loop::ResidentRequest> also = {});
+/// What it asks for them.
+loop::ResidentRequest mesh_request(std::vector<ir::Hash>, const ResourceFn& resources);
 
 }  // namespace palladion::render::view3d

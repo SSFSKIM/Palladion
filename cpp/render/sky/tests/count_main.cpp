@@ -81,7 +81,7 @@ int main(int argc, char** argv) try {
     if (d->around) {
       ++lit;
       const sky::Casting s = sky::Casting::of(d, steps, bytes);
-      take(s.all, sky_scenes, "sky"), take(s.moving, sky_scenes, "moving"), take(s.still, sky_scenes, "still");
+      take(s.all, sky_scenes, "sky");
       for (std::size_t k = 0; k < s.keys.size(); ++k) {
         if (keys.ask(d->around->keys[k].seen->digest.hex(), f, 0)) news += " KEY";
         take(s.keys[k], key_scenes, "key");

@@ -753,31 +753,41 @@ struct OverlayStep {
 
 struct FrameDescription;
 
-/// A view of what stands still about a frame, made for the light from all round: a frame whose only content is the still
-/// scene-referred surfaces as the scene's camera sees them at one instant, with no light, no colour and no exposure.
-/// Frames near one another share it.
+/// A view of a scene made for the light from all round: a frame whose only content is the scene-referred surfaces as the
+/// scene's camera sees them at one instant, with no light, no colour and no exposure. Frames near one another share it.
 struct KeyView {
+  static constexpr std::uint32_t kNotThere = 0xffffffffu;
   std::shared_ptr<const FrameDescription> seen;
   Vec3 origin{};  // where the frame's own origin lies in it
+  /// By draw of the frame's 3D section: which draw of `seen` is the same thing, or kNotThere where it isn't shown there, its
+  /// shape is another there, or no light falls on it.
+  std::vector<std::uint32_t> draw;
   bool operator==(const KeyView&) const = default;
 };
 
 /// What a frame that a sky, an environment or a fill lights says of that light beside its colours: how much of it arrives
-/// is found in the key views and carried over. Which they are follows from the whole scene (cpp/scene's around.h), never
-/// from the frames asked for.
+/// is found in the key views and carried over, on what moves too. Which they are follows from the whole scene (cpp/scene's
+/// around.h), never from the frames asked for.
 struct Around {
   /// One; or the one before the frame and the one after, where they differ.
   std::vector<KeyView> keys;
   float weight = 0;  // how far the frame stands from the first to the second
-  std::vector<std::uint8_t> still;  // by draw of the 3D section: it is in the key views; what moves is not
-  struct Box {
-    std::uint32_t draw = 0;
-    Vec3 lo{}, hi{};  // in the draw's own space, over the whole shutter
-    float loose = 1;  // towards 0 as the frame nears the one at which it comes to rest or left it: it is in the key views
-                      // on the other side, so what little it takes from things has to be all there on this one
-    bool operator==(const Box&) const = default;
+  /// A thing that stands elsewhere, is of another shape or lets other light through in one of two key views than in the
+  /// other or in the frame: what it takes from the things beside it may run unevenly between the two.
+  struct Moving {
+    struct At {
+      std::uint32_t draw = KeyView::kNotThere;  // of that description
+      Vec3 lo{}, hi{};                          // in the draw's own space, over the whole shutter
+      bool operator==(const At&) const = default;
+    };
+    At now;
+    std::array<At, 2> then;  // by `keys`
+    bool operator==(const Moving&) const = default;
   };
-  std::vector<Box> moving;  // the scene-referred draws that are not still and have triangles, ascending
+  std::vector<Moving> moving;  // by the scene's order; none beside a single key view
+  /// What holds still, and one of those comes so near to that it takes light from it: what arrives at a moving thing changes by
+  /// where it is among them. In the draw's own space, by the frame's draws.
+  std::vector<Moving::At> beside;
   float reach = 0;  // metres: what stands further off takes nothing of a fill
   Hash hash;
 };

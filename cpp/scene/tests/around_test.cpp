@@ -121,24 +121,50 @@ TEST(SceneAround, KeyViewsStandWhereTheCameraIs) {
   }
 }
 
-// What moves for a while is still before and after: the key views of the rests hold it, those of its move do not, and a
-// frame of the move says where it is.
-TEST(SceneAround, AThingIsStillWhileItRests) {
+// What moves for a while has a key view where it sets off and where it stops, and in between them more, each of which holds it
+// where it stands then. A frame says which draw it is in each, and that it stands elsewhere there.
+TEST(SceneAround, AThingThatMovesIsInTheKeyViewsOfItsMove) {
   Room s;
   const auto n = s.thing(-3, 0, 1);
   s.slide(n, 60, 60, {-3, 0, 1}, {3, 0, 1});
   const auto d = all(s.open(180));
-  const auto held = [&](std::size_t f) { return d[f]->around->keys.at(0).seen->scene3->draw_count; };
-  EXPECT_EQ(held(0), 2u);
-  EXPECT_EQ(held(90), 1u);
-  EXPECT_EQ(held(179), 2u);
-  EXPECT_TRUE(d[0]->around->moving.empty());
-  ASSERT_EQ(d[90]->around->moving.size(), 1u);
-  EXPECT_EQ(d[90]->around->still, (std::vector<std::uint8_t>{1, 0}));
-  EXPECT_LT(d[60]->around->moving.at(0).loose, .05) << "it was still a frame ago";
-  EXPECT_LT(d[119]->around->moving[0].loose, .05) << "and is in a frame";
-  EXPECT_EQ(d[90]->around->moving[0].loose, 1);
-  EXPECT_NE(d[0]->around->keys[0].seen->digest, d[179]->around->keys[0].seen->digest) << "it stands elsewhere";
+  const auto at = [&](const FrameDescription& f, std::uint32_t draw) { return f.scene3->draw(draw).model.at(0).at[0]; };
+  std::vector<ir::Hash> seen;
+  for (std::size_t f = 0; f < d.size(); ++f) {
+    const Around& a = *d[f]->around;
+    for (const ir::Hash& h : keys_of(a))
+      if (std::ranges::find(seen, h) == seen.end()) seen.push_back(h);
+    for (const KeyView& k : a.keys) EXPECT_EQ(k.draw, (std::vector<std::uint32_t>{0, 1})) << f;
+    EXPECT_EQ(a.moving.size(), a.keys.size() == 2 ? 1u : 0u) << f;
+    if (a.moving.empty()) continue;
+    const Around::Moving& m = a.moving[0];
+    ASSERT_EQ(std::tuple(m.now.draw, m.then[0].draw, m.then[1].draw), std::tuple(1u, 1u, 1u)) << f;
+    EXPECT_LE(at(*a.keys[0].seen, 1), at(*d[f], 1)) << f;
+    EXPECT_GT(at(*a.keys[1].seen, 1), at(*d[f], 1)) << f;
+    EXPECT_LT(m.now.lo[0], -1);
+    EXPECT_GT(m.now.hi[1], 1);
+    ASSERT_EQ(a.beside.size(), 1u) << "the floor it goes over";
+    EXPECT_EQ(a.beside[0].draw, 0u);
+  }
+  EXPECT_EQ(keys_of(*d[0]->around), keys_of(*d[59]->around)) << "a rest is lit once";
+  EXPECT_EQ(keys_of(*d[120]->around), keys_of(*d[179]->around));
+  EXPECT_EQ(seen.size(), 6u) << "every twelfth frame of the move";
+}
+
+// Something that comes is not there before, and what is of another shape there has no place in it.
+TEST(SceneAround, AThingThatComesIsNotInTheKeyViewBefore) {
+  Room s;
+  const auto n = s.thing(0, 0, 1);
+  s.base(n, P::Visible, constant({0}));
+  s.tween(n, P::Visible, s.span(70, 200), constant({1}), constant({1}));
+  s.slide(s.thing(3, 0, 1), 60, 60, {3, 0, 1}, {4, 0, 1});
+  const auto d = all(s.open(180));
+  const Around& a = *d[70]->around;
+  ASSERT_EQ(a.keys.size(), 2u);
+  EXPECT_EQ(a.keys[0].draw, (std::vector<std::uint32_t>{0, KeyView::kNotThere, 1}));
+  EXPECT_EQ(a.keys[1].draw, (std::vector<std::uint32_t>{0, 1, 2}));
+  ASSERT_EQ(a.moving.size(), 2u);
+  EXPECT_EQ(std::tuple(a.moving[0].now.draw, a.moving[0].then[0].draw, a.moving[0].then[1].draw), std::tuple(1u, KeyView::kNotThere, 1u));
 }
 
 /// A floor and a thing with an image on it, all of whose texels say `value`; `wanders`: the image goes over it from frame 60 to 120.
@@ -168,12 +194,12 @@ std::vector<std::shared_ptr<const FrameDescription>> with_image(S::SurfaceMapKin
   return all(s.open(180));
 }
 
-// A thing is still where what lets light through it is: holes that wander over it move it, another picture does not.
+// Holes that wander over a thing are another thing in the way, another picture is not.
 TEST(SceneAround, HolesThatWanderMoveAThing) {
   for (const auto kind : {S::SurfaceMapKind::Cut, S::SurfaceMapKind::Color}) {
     const auto d = with_image(kind, 200, true);
-    EXPECT_EQ(d[0]->around->still, (std::vector<std::uint8_t>{1, 1}));
-    EXPECT_EQ(d[90]->around->still, (std::vector<std::uint8_t>{1, kind == S::SurfaceMapKind::Color}));
+    EXPECT_TRUE(d[0]->around->moving.empty());
+    EXPECT_EQ(d[90]->around->moving.size(), kind == S::SurfaceMapKind::Cut ? 1u : 0u);
     if (kind == S::SurfaceMapKind::Color) EXPECT_EQ(keys_of(*d[90]->around), keys_of(*d[0]->around)) << "a colour that wanders is another key view";
   }
 }
@@ -217,8 +243,8 @@ TEST(SceneAround, NothingAsksForAKeyViewInEveryFrame) {
   }
 }
 
-// A cut costs key views, so what moves in many short parts, one after another, does not cut the scene at each.
-TEST(SceneAround, ShortRestsAreNotStretchesOfTheirOwn) {
+// What moves in many short parts, one after another, asks for no more key views than what moves all the time.
+TEST(SceneAround, ShortRestsHaveNoKeyViewsOfTheirOwn) {
   Room s;
   const auto n = s.thing(0, 0, 1);
   for (std::int64_t k = 0; k < 20; ++k) s.slide(n, 60 + 6 * k, 3, {double(k), 0, 1}, {double(k + 1), 0, 1});
@@ -227,15 +253,15 @@ TEST(SceneAround, ShortRestsAreNotStretchesOfTheirOwn) {
   for (const auto& f : d)
     for (const ir::Hash& h : keys_of(*f->around))
       if (std::ranges::find(seen, h) == seen.end()) seen.push_back(h);
-  EXPECT_LE(seen.size(), 4u);
+  EXPECT_LE(seen.size(), 12u);
 }
 
-// Frames that follow one another and are alike say the same, so that it is all one which of them is drawn for all: in the
-// middle of a rest too short to be a stretch of its own, and at a stretch's end.
+// Frames that follow one another and are alike say the same, so that it is all one which of them is drawn for all, in the
+// middle of a rest too short for a key view of its own too.
 TEST(SceneAround, FramesThatAreAlikeSayTheSame) {
   Room s;
   const auto n = s.thing(-3, 0, 1);
-  for (std::int64_t k = 0; k < 4; ++k) s.slide(n, 60 + 50 * k, 40, {double(k), 0, 1}, {double(k + 1), 0, 1});
+  for (std::int64_t k = 0; k < 4; ++k) s.slide(n, 60 + 50 * k, 42, {double(k), 0, 1}, {double(k + 1), 0, 1});
   s.slide(s.eye, 20, 20, {0, 0, 10}, {2, 0, 10});
   const auto o = s.open(300);
   for (const int steps : {1, 8}) {
@@ -250,7 +276,7 @@ TEST(SceneAround, FramesThatAreAlikeSayTheSame) {
       rests += run.length > 5 && !first->around->moving.empty();
       for (std::int64_t f = run.first; f < run.first + run.length; ++f) EXPECT_EQ(w.describe(f, shutter, x)->digest, first->digest) << f << ", " << steps;
     }
-    EXPECT_GT(rests, 0u) << "a thing rests in a stretch in which it moves";
+    EXPECT_GT(rests, 0u) << "a thing rests between two key views";
   }
 }
 
