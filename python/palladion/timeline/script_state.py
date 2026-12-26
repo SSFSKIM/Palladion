@@ -631,6 +631,7 @@ class ScriptState:
         self._inside: dict[int, object] = {}  # id(a part of such a source) -> the source, whose shadow has other parts
         self.in_layers: dict[int, tuple] = {}  # id(a part of a layer) -> (it, the last item that changed it)
         self.redrawn: set[int] = set()  # ids of what a play gave another outline, so that its node stands otherwise than its shadow's
+        self.turned: dict[int, list] = {}  # id(real) -> what turned its node (`mobject.turn_to`)
         self.outlines: dict = {}  # what the outline of each path that follows values depends on (`mapped._joined`)
         self.plays = 0  # the plays applied
         self.line = 0  # where the last one stands in the order the script made things (`making_order`)
@@ -2087,6 +2088,8 @@ class ScriptState:
 
         shadow = self.touch(h)
         self._played_on(item, h)
+        if prop in ("angle", "rotation"):
+            self.turned.setdefault(id(h), []).append(item)
         missing = {i for i, v in enumerate(result) if v is None}
         if isinstance(prop, tuple):  # a node of its gradient's, or a value of its light's
             from palladion.paint.node import light_with, part_with

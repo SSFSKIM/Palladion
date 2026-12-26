@@ -125,7 +125,7 @@ _HOLDERS = frozenset((dict, list, tuple, set, frozenset))
 # which carries its members (every other call of a chain is taken to edit the family).
 NODE_ONLY = frozenset((
     "shift", "move_to", "next_to", "to_edge", "to_corner", "center", "align_on_border", "align_to", "set_coord",
-    "set_x", "set_y", "set_z", "match_coord", "match_x", "match_y", "match_z", "scale", "rotate",
+    "set_x", "set_y", "set_z", "match_coord", "match_x", "match_y", "match_z", "scale", "rotate", "turn_to",
     "rotate_about_origin", "flip", "stretch", "stretch_about_point", "apply_matrix", "rescale_to_fit",
     "scale_to_fit_width", "scale_to_fit_height", "scale_to_fit_depth", "stretch_to_fit_width",
     "stretch_to_fit_height", "stretch_to_fit_depth", "set_width", "set_height", "set_depth", "match_dim_size",
@@ -258,6 +258,8 @@ class AnimationBuilder(Animation):
             from . import pose
 
             pose.check(self, compiler)
+        if "_turned_to" in vars(self):
+            turn_to.check(self, compiler)
         refuse_filled_since(compiler, self, self._left_unfilled(), "`.animate.set_opacity`", chain=True)
         for node in dict.fromkeys(self._ends_nodes):
             for w in compiler.writers(node, "geometry"):
@@ -1685,6 +1687,10 @@ class _View:
         finally:
             self._vs.turning.pop()
 
+    def turn_to(self, turn, *, about_point=None, about_edge=None):
+        turn_to.record(self, turn, about_point, about_edge)
+        return self
+
     def scale(self, scale_factor, scale_stroke: bool = False, *, about_point=None, about_edge=None):
         from .vector import VectorFamily
 
@@ -2405,6 +2411,9 @@ class _LiveView(_View):
         self._refuse()
 
     def rotate(self, angle, axis=C.OUT, *, about_point=None, about_edge=None):
+        self._refuse()
+
+    def turn_to(self, turn, *, about_point=None, about_edge=None):
         self._refuse()
 
     @property

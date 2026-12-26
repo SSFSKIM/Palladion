@@ -31,7 +31,7 @@ from palladion.theme.default import current_theme
 
 from . import baseline
 from . import manim_math as mm
-from . import at_line, plain_reads
+from . import at_line, plain_reads, turn_to
 from .frame import Placed, add, affine_vector, inverse, less, mul, taken_in, turned
 from .membership import (held, item_group, item_group_above, keeps_shape, looking, member_read, members_now, owner_of,
                          reachable, reading, scene_affine, scene_linear, steady, to_scene)
@@ -630,6 +630,8 @@ class Placement:
             L = L.astype(float)
         if call is None and self._is_alone():
             self._affine_own(func, L, about)
+            if L is not None and not _handle.is_view(self):
+                turn_to.note(self, L)
             return self
         from palladion.mobject.typeset import refuse_bent_glyph_edit
 
@@ -654,6 +656,8 @@ class Placement:
                     note_edit(m, partial(m._affine_own, *edit), L=edit[1])
                 else:
                     note_edit(m, partial(m._shift_own, edit), edit)
+        if edits is not None and L is not None:
+            turn_to.note(self, L)
         return self
 
     @plain_scale
@@ -685,6 +689,12 @@ class Placement:
                                                           about_edge, linear=rot_matrix)
         finally:
             call.turning.pop()
+
+    def turn_to(self, turn, *, about_point=None, about_edge=None) -> Placement:
+        """Turned by `turn` from how it was made, whatever has turned it since: an angle about z, what `P.turn` gives, or a 3 by 3
+        rotation matrix. It turns about its middle, or the edge or the point given, and stands in the same place each time it
+        is turned back. `x.animate.turn_to(turn)` goes there the nearest way round, and `x.always.turn_to(value)` keeps it so."""
+        return turn_to.turn(self, turn, about_point, about_edge)
 
     def flip(self, axis=C.UP, *, about_point=None, about_edge=None) -> Placement:
         return self.rotate(C.TAU / 2, axis, about_point=about_point, about_edge=about_edge)
