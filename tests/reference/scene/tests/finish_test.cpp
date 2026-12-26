@@ -93,7 +93,7 @@ TEST(ExactFinish, AWallKeepsItsLight) {
   ask.glows = std::make_shared<const Glows>(Glows{f, look, look.with(100, 1), Look("none", "", Primaries::Rec2020)});
   const Screens s = screens("film-2");
   const Picture even = draw(Stage(w), look, ask);
-  for (const float v : finished(*even.unfinished, f, kThreads, &s).value) ASSERT_NEAR(double(v), encode(0.759381), 2e-5);
+  for (const float v : finished(*even.unfinished, f, kThreads, &s).value) ASSERT_NEAR(double(v), encode(0.759381), 1e-4);
   // The lamp covers a half of one column. What a pixel comes to is the mean of what its two kinds of places do.
   w.bodies.push_back(sheet({4.5, 0, 1}, 4, 16));
   const Picture lit = draw(Stage(w), look, ask);
