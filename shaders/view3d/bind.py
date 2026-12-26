@@ -438,6 +438,8 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     # All the light of a view (traced.slang), the same two ways.
     for name, first in (("traced_images", "#define VIEW_IMAGES\n"), ("traced_glass", "#define GLASS\n"), ("traced_glass_images", "#define GLASS\n#define VIEW_IMAGES\n")):
         emit(name, "//! targets spirv\n" + first + '#include "traced.slang"\n')
+        if "IMAGES" in first:  # and with what lies over surfaces
+            emit(name.replace("images", "layers"), "//! targets spirv\n#define VIEW_LAYERS\n" + first + '#include "traced.slang"\n')
     # What shades, once more for the surfaces with images (images.slang).
     for name in SHADES:
         (out / f"view_{name}_images.slang").write_text("#define VIEW_IMAGES\n" + (out / f"view_{name}.slang").read_text())

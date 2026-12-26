@@ -119,6 +119,9 @@ struct Met {
     bool front, sided;  // whether its front is met; and whether an eye sees it from behind too
     bool shown;         // it isn't lit: it shows `colour`, display-linear
     float3 colour;      // its base colour, once all that is on it is counted in
+#ifdef VIEW_LAYERS
+    Layers over;        // what lies over it
+#endif
 };
 // What a ray met, as the eye would see it from where the ray began. `wide`: the ray's width there.
 Met metAt(Hit h, float3 from, float3 way, float wide) {
@@ -145,6 +148,10 @@ Met metAt(Hit h, float3 from, float3 way, float wide) {
     o.flat = n * ((front ? 1.0 : -1.0) / sqrt(area));
     if (d.meta.w != 0u) d.base.rgb = surfaceColour(d, dot(d.base.rgb, c.point(w)) + d.params.y);
     float3 normal = place.normal(c.normal(w)), leant;
+#ifdef VIEW_LAYERS
+    sLayers = (LayersHere)0;
+    const float3 smooth = normalize(normal);
+#endif
     if (hasImages(chunk.looks)) {
         const float3 x = normalize(b) * wide, y = cross(o.flat, x), turned = n * place.side;
         const float2 dx = float2(dot(cross(x, e), turned), dot(cross(b, x), turned)) / area, dy = float2(dot(cross(y, e), turned), dot(cross(b, y), turned)) / area;
@@ -162,6 +169,9 @@ Met metAt(Hit h, float3 from, float3 way, float wide) {
     const float3 at = from + way * h.far;
     o.s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, -way, specularOf(d));
     o.shut = d.params.z;
+#ifdef VIEW_LAYERS
+    o.over = layersHeld(normal, front ? smooth : -smooth, !front);
+#endif
     const float3 large = abs(at);
     o.from = at + o.flat * (8.0 / 8388608.0 * max(max(large.x, large.y), max(large.z, h.far)) + 1e-5 * h.far);
     return o;

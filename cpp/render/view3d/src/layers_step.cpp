@@ -8,6 +8,8 @@
 #include "palladion/shaders/pld_mirror_layers_shaders.h"
 #include "palladion/shaders/pld_mirror_shaders.h"
 #include "palladion/shaders/pld_view3d_layers_shaders.h"
+#include "palladion/shaders/pld_traced_layers_shaders.h"
+#include "palladion/shaders/pld_traced_shaders.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 
 namespace palladion::render::view3d {
@@ -29,6 +31,7 @@ Module layered(const Module& images) {
       {sky::shaders::mirror_images(), sky::shaders::mirror_layers()}, {sky::shaders::mirror_glass_images(), sky::shaders::mirror_glass_layers()},
       {sky::shaders::mirror_materials_images(), sky::shaders::mirror_materials_layers()},
       {sky::shaders::mirror_materials_glass_images(), sky::shaders::mirror_materials_glass_layers()},
+      {traced::shaders::traced_images(), traced::shaders::traced_layers()}, {traced::shaders::traced_glass_images(), traced::shaders::traced_glass_layers()},
   });
   const auto it = std::ranges::find(pairs, images, [](const auto& p) { return p[0]; });
   return it == pairs.end() ? images : (*it)[1];

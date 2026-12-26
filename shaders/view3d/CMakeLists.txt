@@ -38,6 +38,7 @@ endforeach()
 foreach(name mirror mirror_images mirror_glass mirror_glass_images mirror_materials mirror_materials_images mirror_materials_glass mirror_materials_glass_images)
   list(APPEND _mirror "${_gen}/${name}.slang")
 endforeach()
+set(_layered_traced "${_gen}/traced_layers.slang" "${_gen}/traced_glass_layers.slang")
 set(_traced "${_gen}/traced_show.slang")
 foreach(name traced traced_images traced_glass traced_glass_images)
   list(APPEND _traced "${_gen}/${name}.slang")
@@ -57,7 +58,7 @@ set(_shared "")
 foreach(name palladion/mirrored palladion/light_colour palladion/looks scene_types shade shading half16 surfaces lit lamps_of arriving lit_through corners images surface_image turning places painted_points)
   list(APPEND _shared "${_gen}/${name}.slang")
 endforeach()
-add_custom_command(OUTPUT ${_modules} ${_layered} ${_mirror} ${_layered_mirror} ${_traced} ${_exact} "${_poison}" "${_poison_shade}"
+add_custom_command(OUTPUT ${_modules} ${_layered} ${_mirror} ${_layered_mirror} ${_traced} ${_layered_traced} ${_exact} "${_poison}" "${_poison_shade}"
   BYPRODUCTS ${_shared} "${_gen}/tile_draw.metal" "${_gen}/tile_fold.metal"
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
   DEPENDS ${_sources} bind.py places.slang raster.slang resolve.slang tail.slang tail_order.slang tail_fours.slang fours_order.slang pixels.slang left_over.slang lists.slang samples.slang resolve_pixel.slang
@@ -81,6 +82,8 @@ add_dependencies(pld_mirror_layers_shaders pld_view3d_shaders)
 # And all the light there is, by paths (cpp/render/traced/traced.h).
 pld_gpu_shader_library(pld_traced_shaders NAMESPACE palladion::render::traced::shaders SOURCES ${_traced} INCLUDES "${CMAKE_SOURCE_DIR}/shaders")
 add_dependencies(pld_traced_shaders pld_view3d_shaders)
+pld_gpu_shader_library(pld_traced_layers_shaders NAMESPACE palladion::render::traced::shaders SOURCES ${_layered_traced} INCLUDES "${CMAKE_SOURCE_DIR}/shaders")
+add_dependencies(pld_traced_layers_shaders pld_view3d_shaders)
 # The composite and an output kind in one pass over a view's triangle numbers (shaders/loop, raster_*): the same shading.
 get_directory_property(_views_gen DIRECTORY "${CMAKE_SOURCE_DIR}/shaders/regions" DEFINITION _gen)
 pld_gpu_shader_library(pld_view3d_fused_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT

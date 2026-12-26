@@ -15,7 +15,11 @@
 #define SHADED g.shaded
 #include "shade.slang"
 #include "lit.slang"
+#ifdef VIEW_LAYERS
+#include "light/ways_layers.slang"
+#else
 #include "light/ways.slang"
+#endif
 #include "light/reach.slang"
 #include "common/palladion/even_numbers.slang"
 #include "palladion/light_colour.slang"
@@ -169,10 +173,20 @@ float arriving(Lamp l, uint lamp, Met m, LampWay to, Path path) {
     return open(m.from, above(to.way, m.flat), to.far * .99999, path, lamp);
 }
 
+#ifdef VIEW_LAYERS
+// About, by an even gloss, which only says how often a lamp is asked.
+float brings(Scattering s, Lobe lobe, Over over, Lamp l) {
+    const LampLight one = lampLight<kLitLamps>(s, lobe, l);
+    return max(dot((one.cosine > 0.0 ? one.total() * over.under : 0.0) + layersLight<kLitLamps>(over, s, l, pointOn()), float3(1)), 0.0);
+}
+#define BRINGS(l) brings(m.s, lobe, over, l)
+#else
 float brings(Scattering s, Lobe lobe, Lamp l) {
     const LampLight one = lampLight<kLitLamps>(s, lobe, l);
     return one.cosine > 0.0 ? max(dot(one.total(), float3(1)), 0.0) : 0.0;
 }
+#define BRINGS(l) brings(m.s, lobe, l)
+#endif
 
 struct Found {
     float3 light, shown;
@@ -221,11 +235,22 @@ Found follow(uint2 p, uint n) {
         }
         if (step == 0u) o.lit = true, o.shown = 0.0;
         begin = 0.0, end = 1e6;
+#ifdef VIEW_LAYERS
+        const Scattering drawn = drawnOut(m.s, m.over);
+        if (drawn.widthAlong > 0.0) m.s.width = sqrt(drawn.widthAlong * drawn.width);
+        Over over = layersOver(m.s, m.over);
+        shapeLobe(over.coatLobe, over.coat, table);
+        m.s.emitted *= over.under;
+#endif
         o.light += part * m.s.emitted;
 
         Lobe lobe = lobeOf(m.s, table);
         const uint2 mine = f->reach != 0u ? lampsThatLight(MET_WORDS + f->reach, h.draw) : uint2(~0u);
+#ifdef VIEW_LAYERS
+        const LayerWays ways = waysOf(over, drawn, lobe);
+#else
         const Ways ways = waysOf(m.s, lobe);
+#endif
         const uint at = kSteps + kEachStep * step;
         const float2 of = path.numbers.pair(at), chance = path.numbers.pair(at + 1u);
 
@@ -233,7 +258,7 @@ Found follow(uint2 p, uint n) {
         float all = 0.0, brought = 0.0, pick = path.numbers.pair(at + 3u).x;
         uint which = 0u;
         for (uint k = 0u; k < f->lamps; ++k) {
-            const float one = k >= 64u || hasLamp(mine, k) ? brings(m.s, lobe, lamps[k]) : 0.0;
+            const float one = k >= 64u || hasLamp(mine, k) ? BRINGS(lamps[k]) : 0.0;
             if (!(one > 0.0)) continue;
             all += one;
             const float share = one / all;
@@ -260,7 +285,7 @@ Found follow(uint2 p, uint n) {
         for (uint k = 0u; k < f->lamps; ++k) {
             LampWay to;
             if (lamps[k].kind == kLampDirectional || (k < 64u && !hasLamp(mine, k)) || !lampAlong(lamps[k], m.from, towards, to)) continue;
-            const float by = all > 0.0 ? counts(sends.density, brings(m.s, lobe, lamps[k]) / all * to.density) : 1.0;
+            const float by = all > 0.0 ? counts(sends.density, BRINGS(lamps[k]) / all * to.density) : 1.0;
             if (by > 0.0) o.light += part * sends.of(lamps[k]) * to.radiance * (by * arriving(lamps[k], k, m, to, path));
         }
         part *= 1.0 - m.shut, glint = part * sends.mirrored, part *= sends.light();
