@@ -25,7 +25,7 @@ from .form import DEEP, LEANED, TILTED, TURNED, UNEVEN, Form, about_out, around,
 from .frame import add, affine_vector, hand, matmul3, mul, own_linear
 from .values import fold, is_expr
 from palladion.core import FROM_CURRENT
-from .membership import owner_of
+from .membership import in_hand, owner_of
 
 _TOL = 1e-12
 
@@ -424,7 +424,8 @@ def member_frame(node, captured: bool, what: str, subject, *, turns: bool = Fals
     to weigh."""
     from .membership import _is_root
 
-    if node.parent is None or _is_root(node.parent):
+    held = in_hand(node)
+    if held is None and (node.parent is None or _is_root(node.parent)):
         if turns:
             _unturned_by_itself(node, what, subject)
         return None
@@ -443,7 +444,7 @@ def member_frame(node, captured: bool, what: str, subject, *, turns: bool = Fals
     _uncollapsed(what, subject, chain)
     if turns:
         _unturned_by_itself(node, what, subject)
-    W = _world_linear(node.parent, captured)
+    W = _world_linear(node.parent if held is None else held, captured)
     return W, _frame_place(node, W, captured)
 
 

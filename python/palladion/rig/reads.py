@@ -26,14 +26,29 @@ def _script():
     return None if state is None or state._scene() is None else state
 
 
-def now(values, what: str, later: float = 0.0) -> np.ndarray:
-    """Expressions as numbers: at the line of the script that asks, else as the film begins. `later`: what goes by the time is so many seconds on."""
+def on_stage(node) -> list:
+    """What this line of the script has on the stage by itself, in the scene that a node is in."""
+    from palladion.timeline.scene import scenes
+
+    if (state := _script()) is not None:
+        facts = state.facts
+        return [state.state(h) for k, h in list(facts.pinned.items()) if k in facts.put and facts.there(h)]
+    while node.parent is not None:
+        node = node.parent
+    made = scenes()
+    return list(next((s for s in made if s.core.root is node), made[-1])._handles) if made else []
+
+
+def now(values, what: str, later: float = 0.0, instead: Mapping | None = None) -> np.ndarray:
+    """Expressions as numbers: at the line of the script that asks, else as the film begins. `later`: what goes by the time is so many seconds on.
+    `instead`: other numbers of what some of their reads give."""
     from palladion.ir.diagnostics import DiagnosticError
     from palladion.timeline.script_state import CODE, _ValueUnknown
 
     state = _script()
     ev = _reader()(what, state)
     ev.later = later
+    ev.instead = instead or {}
     a = np.asarray(values, dtype=object)
     try:
         with np.errstate(all="ignore"):
@@ -45,6 +60,31 @@ def now(values, what: str, later: float = 0.0) -> np.ndarray:
         raise ValueError(f"{what} depends on itself: what it follows follows it in turn, as two hands do that are each put on the other. Put one where "
                          "both are to be, `{\"at\": (x, y)}`, and the other on that one") from None
     return np.array(out, dtype=float).reshape(a.shape)
+
+
+_LINE: list = [None]
+
+
+@contextlib.contextmanager
+def at_one_line():
+    """While an act is worked out the script stands at one line, and what is read of others there is read once (`once`)."""
+    before, _LINE[0] = _LINE[0], {} if _LINE[0] is None else _LINE[0]
+    try:
+        yield
+    finally:
+        _LINE[0] = before
+
+
+def once(key, make):
+    """What `make()` gives, kept for as long as the script stands at this line where that is known (`at_one_line`), for what others are being asked meanwhile."""
+    if (kept := _LINE[0]) is None:
+        return make()
+    from . import holding
+
+    key = key, tuple((h.nth, h.bare, h.foreseen, *map(str, h.asked)) for h in sorted(holding._HELD, key=lambda h: h.nth) if h.bare or h.asked or h.foreseen) if holding._ANY[0] else ()
+    if key not in kept:
+        kept[key] = make(), make  # which holds on to what the key names by its id
+    return kept[key][0]
 
 
 def is_scene(node) -> bool:
@@ -118,6 +158,8 @@ def _reader():
                 return np.float64(self.instead[target])
             if target.channel == "property" and "_at_rest" in target.node.__dict__:
                 return np.float64(target.node._at_rest[target.component])
+            if target.channel == "property" and "_says_now" in target.node.__dict__:  # what the film finds out frame by frame, as the script has it
+                return np.float64(target.node._says_now()[target.component])
             if target.channel == "property":
                 return super()._read(target, frame)
             if target.channel == "rig_number":  # what a solid figure's rig says of a part of it (`figures.stage`)
@@ -128,7 +170,9 @@ def _reader():
             from palladion.mobject.plain_reads import _box_component
             from palladion.timeline.settled import _world
 
-            h = getattr(target, "group", None) or getattr(target.node, "_palladion_owner", None)
+            if (of := target.node.__dict__.get("_moves_with")) is not None and target.channel == "world":  # the hand that has a thing
+                return np.float64(of.matrix_now()[target.component])
+            h = _whose(target)
             if h is None or not (target.frame is None or is_scene(target.frame)) or target.channel not in ("world", "anchor_box", "points_box"):
                 return super()._read(target, frame)
             if self.state is not None:
@@ -142,8 +186,16 @@ def _reader():
     return Now
 
 
+def _whose(target):
+    """The object whose place or box a read is of. One of a plain group's box names the group, and is of a member's node."""
+    h = getattr(target, "group", None)
+    if h is not None and h.node is None:
+        h = next((m for m in h.get_family() if m.node is target.node), None)
+    return h or getattr(target.node, "_palladion_owner", None)
+
+
 def both(node) -> tuple:
-    """A node, and what stands for it in the script's own account of the film where that has it."""
+    """A node or a handle, and what stands for it in the script's own account of the film where that has it."""
     state = _script()
     shadow = None if state is None else state.memo.get(id(node))
     return (node,) if shadow is None else (node, shadow)
@@ -253,6 +305,17 @@ def goes_by(values, nodes) -> bool:
             else:
                 named += _holds(v) or ()
     return False
+
+
+def pose_known(figure) -> None:
+    """Refuses to read how a figure stands at a line of the script where an act before it has left that unknown."""
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.timeline.script_state import CODE, _where, _written
+
+    state = _script()
+    if state is not None and (mark := state.pose_unknown(figure)) is not None:
+        raise DiagnosticError(CODE, f"how {figure!r} stands isn't known at this line of the script: the {_written(mark.item)} at {_where(getattr(mark.item, 'site', None))} "
+                              f"{mark.why}. {mark.remedy}".rstrip(), *X.call_site())
 
 
 def leaves_of(values) -> dict:

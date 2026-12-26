@@ -17,7 +17,7 @@ from .test_gaze import Seen, subject
 from .test_head import face
 
 FPS = 24
-REST = 1.0  # what comes after an act: time for all of it to have come
+REST = 1.25  # what comes after an act: time for all of it to have come, a head that sets out after the eyes last
 
 
 class Case:
@@ -33,6 +33,17 @@ class Case:
         elif kind == "hand":
             self.it, self.a, self.b = (g := girl()), {"left hand": {"at": (1.6, 2.6)}}, {"left hand": {"at": (.4, 2.2)}}
             s.add(g)
+            self.at = watched(s, g["left hand"])
+        elif kind.startswith("holding"):  # takes a thing, and carries it on or puts it down
+            cup, self.it = P.Square(.2, key="cup").move_to((1.6, 2.6, 0)), (g := girl())
+            self.a, self.b = {"left hand": {"at": cup, "holds": cup}}, {"left hand": {"at": (.6, 2.2)} | ({"holds": None} if kind == "holding once" else {})}
+            s.add(g, cup, P.Dot(key="on the cup").move_to(cup.live.get_center()))
+            self.at = [*watched(s, g["left hand"]), "on the cup"]
+        elif kind == "round":  # closes on what goes along with it
+            self.it = (g := girl())
+            rope = P.Line((1.5, 4, 0), g["left hand"].live.get_center(), key="rope")
+            self.a, self.b = {"left hand": {"at": (1.6, 2.6), "round": rope}}, {"left hand": {"at": (1.3, 2.2), "round": None}}
+            s.add(rope, g)
             self.at = watched(s, g["left hand"])
         elif kind == "face":
             self.it, self.a, self.b = (f := face()), {"surprised": 1, "nod": .1}, f.rest
@@ -109,7 +120,7 @@ def twice(c, act):
 
 
 WAYS = (ahead, both_first, in_a_succession, in_a_group, in_a_sequence, in_a_sequence_beside, in_a_timeline, twice)
-KINDS = ("limb", "hand", "face", "gaze", "gaze views", "gaze figure", "row", "value")
+KINDS = ("limb", "hand", "holding", "holding once", "round", "face", "gaze", "gaze views", "gaze figure", "row", "value")
 
 
 _ENDS: dict = {}
@@ -178,7 +189,7 @@ def test_an_act_on_words_is_over_at_the_last_and_all_that_has_begun_comes(by, pl
     assert sets_out < after < comes, (sets_out, after, comes)
 
 
-@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("kind", [k for k in KINDS if not k.startswith("holding")])  # what a hand has put down lies there when the pose comes again
 def test_a_list_holds_each_pose_and_changes_on_one_frame(kind, pld_ir, tmp_path) -> None:  # noqa: F811
     """All that is seen of a pose is there on its frame and stands until the next, the last one of a list until the next moment, which changes at once too."""
     for i, (say, at) in enumerate(((lambda a, b: [a, (b, 4), a, (b, 6)], (0, 2, 6, 8)), (lambda a, b: {.25: [a, (b, 4)], 1: a}, (6, 8, 24)),

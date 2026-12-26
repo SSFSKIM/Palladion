@@ -27,12 +27,14 @@ def lands(u):
 
 @dataclass(frozen=True)
 class Look:
-    """One look: the eyes are on the thing at `at`, seconds. `turn`: by what angle the gaze goes, in radians; `head`: by what angle the head."""
+    """One look: the eyes are on the thing at `at`, seconds. `turn`: by what angle the gaze goes, in radians; `head`: by what angle the head; `trunk`: by what angle
+    the trunk has to come where that is more, since it was left behind before."""
 
     at: float
     turn: float
     head: float = 0.0
     blinks: bool = True
+    trunk: float = 0.0
 
     @property
     def dart(self) -> float:
@@ -46,15 +48,33 @@ class Look:
     @property
     def head_begins(self) -> float:
         """The head sets out after the eyes; on a large turn nearly with them."""
-        return self.begins + .09 - .06 * float(smooth((self.turn / _D - 25) / 40))
+        return self.begins + .09 - .02 * float(smooth((self.turn / _D - 25) / 40))
 
     @property
     def head_takes(self) -> float:
-        return min(.30 + .055 * math.sqrt(max(self.head / _D, 0.0)), .95)
+        return self._takes(self.head)
+
+    @staticmethod
+    def _takes(angle) -> float:
+        return min(.30 + .055 * math.sqrt(max(angle / _D, 0.0)), .95)
+
+    @property
+    def _comes(self) -> float:
+        """How much of the trunk comes along for the look, 0 to 1: it does for one that is far round."""
+        return float(smooth((max(self.head, self.trunk) - .3) / .4))
+
+    @property
+    def body_begins(self) -> float:
+        """What of the trunk comes along sets out after the head, and takes longer."""
+        return self.head_begins + .16 * self._comes * self.head_takes
+
+    @property
+    def body_takes(self) -> float:
+        return (1 + .5 * self._comes) * self._takes(max(self.head, self.trunk))
 
     @property
     def ends(self) -> float:
-        return max(self.at, self.head_begins + self.head_takes if self.head else self.at)
+        return max(self.at, self.body_begins + self.body_takes if self.head else self.at)
 
     @property
     def deep(self) -> float:
@@ -68,6 +88,10 @@ class Look:
     def heads(self, t):
         """The share of its way that the head has gone."""
         return lands((t - self.head_begins) / self.head_takes)
+
+    def bodies(self, t):
+        """The share of its way that the trunk has gone."""
+        return lands((t - self.body_begins) / self.body_takes)
 
     def lids(self, t):
         """How far the lids are down by it."""
@@ -105,3 +129,19 @@ def breath(t, seed: int, every: float = 3.9):
     rng = np.random.default_rng(seed)
     p = 2 * math.pi * (t / every + float(rng.uniform(0, 1))) + .35 * sway(t, seed + 1)
     return .5 - .5 * np.cos(p + .45 * np.sin(p))
+
+
+#: What gives way when somebody is startled, and when: from how many seconds after the noise until when it goes, how long it stays so, and when it has come back.
+STARTLED = {"neck": (.04, .13, .34, .95), "trunk": (.07, .20, .40, 1.15), "hands": (.09, .25, .50, 1.35)}
+
+
+def startled(t, at) -> dict:
+    """How far each part of `STARTLED` has given way to a noise at `at`: the neck first, the hands last, and all of it before the eyes know where to look."""
+    out = {}
+    for part, (goes, there, stays, back) in STARTLED.items():
+        out[part] = smooth((t - at - goes) / (there - goes)) * (1 - lands((t - at - stays) / (back - stays)))
+    return out
+
+
+#: When the lids are down by it, in seconds after the noise: before anything else has moved.
+STARTLED_LIDS = .10

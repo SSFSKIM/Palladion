@@ -9,8 +9,6 @@ moves both, and each side asks half of it. A word may be said for each side by i
 from __future__ import annotations
 
 import re
-import tomllib
-from pathlib import Path
 
 from palladion.rig.spring import Spring
 
@@ -75,10 +73,6 @@ class Card:
         self.places, self.hangs = data.get("places", {}), data.get("hangs", {})
         self.swings = {n: Spring(*of.get("swings", (1.8, .28))) for n, of in self.hangs.items()}
 
-    @classmethod
-    def read(cls, path, bones):
-        return cls(tomllib.loads(Path(path).read_text()), bones)
-
     def _hangs_from(self, bone, top) -> bool:
         bone, top = self.side(bone, "left"), self.side(top, "left")
         while bone in self.bones and bone != top:
@@ -96,9 +90,10 @@ class Card:
         if line.startswith("key:"):
             key, much = line[4:].rsplit(" ", 1)
             key = key.strip().replace("*", self.key_sides[side])
-            if key not in self.bones.get("keys", {"props": ()})["props"]:
+            holds = next((n for n, b in self.bones.items() if b.get("holds_keys")), "keys")
+            if key not in self.bones.get(holds, {"props": ()})["props"]:
                 raise KeyError(f"the card's line {line!r}: the figure has no shape key {key!r}")
-            return f"keys|prop:{key}", None, float(much)
+            return f"{holds}|prop:{key}", None, float(much)
         m = _LINE.match(line.strip())
         if m is None:
             raise ValueError(f"the card's line {line!r} isn't one: \"<bone> turn.x .35\"")

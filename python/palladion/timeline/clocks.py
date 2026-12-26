@@ -73,6 +73,14 @@ class When:
         """How many frames later than those it may begin, and be over."""
         return self._frames[id(item)][2:]
 
+    def apart(self, a, b) -> bool:
+        """Whether it is known that `a` is over as `b` begins."""
+        return a in self and b in self and self.frames(a)[1] + self.later(a)[1] <= self.frames(b)[0]
+
+    def overlap(self, a, b) -> bool:
+        """Whether it is known that `a` isn't over as `b` begins."""
+        return a in self and b in self and self.frames(a)[1] > self.frames(b)[0] + self.later(b)[0]
+
     def own(self, item) -> tuple[float, float]:
         """The frames, whole or not, at which the item's own time starts and ends."""
         group, k = self._up.get(id(item), (None, 0))

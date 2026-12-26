@@ -15,7 +15,7 @@ from palladion.mobject.tracker import ComplexValueTracker, ValueTracker
 from palladion.mobject.values import as_point
 from palladion.rate import linear
 from palladion.core.timing import FLICKS_PER_SECOND
-from palladion.timeline.animation import Animation, Change, TimePoint, _Anchor
+from palladion.timeline.animation import Animation, Change, Parallel, Sequential, TimePoint, _Anchor
 from palladion.timeline.rests import GoesOn
 
 from . import walk as G
@@ -24,7 +24,7 @@ from .figure import Rig
 from .paces import PACES, Going, Legs, Paces, blend, over
 from .gaze import GAZE
 from .places import STEP, is_place
-from .reads import current_value, now
+from .reads import _script, current_value, now
 from .pose import Controls, Pose, Way, _is_number, _slopes, act
 from .posed import Posable
 from .skeleton import _list
@@ -44,6 +44,7 @@ class _Number:
         def value_at_rest(self, control) -> float:
             return 0.0
 
+    _RESTS_WITHIN = False
     _IT, _controls, _ACTS = ("the value", "is"), _Controls(), {"overlap": .06, "push": 0.0}
 
     def _change(self) -> dict:
@@ -74,11 +75,17 @@ class _Number:
     def _elsewhere(self, start: Pose, poses) -> None:
         return None
 
+    def _spelled(self, moments: list) -> list:
+        return moments
+
     def _ways_through(self, keys, start, **how) -> dict:
         return act(keys, start, **how)
 
     def _by_order(self) -> dict:
         return {}
+
+    def _bare(self, keys: dict) -> dict:
+        return keys
 
     def _value_of(self, way, t) -> None:
         return None
@@ -145,9 +152,11 @@ class Act(Animation):
 
     _SETS_VALUES = True  # its changes say where they end: a line after it reads that (`ScriptState._decide`)
     _known = False  # whether the script has come to where it starts
+    _comes = False  # and to the play that it is in
     _off = {}  # what is elsewhere then than when it was made, by how much
     #: The seconds of it that are played, where all of it has to come to rest in them (`_second`).
     _given: float | None = None
+    _made = None  # the length it was made with, where that is its poses', and of one on words how long it goes on after the last
 
     def __init__(self, rig: Posable | ValueTracker, poses: Mapping[float, Pose | Mapping | str | float | list] | list, *, overlap: float | Mapping[str, float] | None = None, push: float | None = None,
                  arc: float = 1.0, within: float | Mapping | None = None, fps: float = 24, times: int = 1, run_time=None, rate_func=linear, key: str | None = None, **more):
@@ -176,14 +185,15 @@ class Act(Animation):
         hands = dict.fromkeys(c[0] for m in self._moments for c, v in m.pose.items() if c[1] == "reach" and v)
         about = {h: at for h in hands if arc and (at := rig._round(h)) is not None}
         self._how, self._rig = {**how, "about": about, "arc": arc, **rig._by_order()}, rig
-        self._work_out(rig._starts([m.pose for m in self._moments]))
+        self._work_out(rig._starts([*self._says_now().values()]))
         self._moves()
         super().__init__(subject, run_time=(0, None) if self._cued else self.seconds if run_time is None else run_time, rate_func=rate_func, key=key)
         self.suspend_mobject_updating = False
         if self._cued:
             self.until(self._moments[-1].at + self._after())
+            self.__dict__["_made"] = self._after()
         elif run_time is None:
-            self.__dict__["_given"] = self.seconds
+            self.__dict__.update(_given=self.seconds, _made=self.length)
 
     def _moves(self) -> None:
         for c in self._ways:  # each has its value from here on, whichever play comes first
@@ -245,28 +255,53 @@ class Act(Animation):
         self.__dict__.update(_begins=begins, _ends=ends, _last=last)
         return out
 
+    def _says_now(self) -> dict[float, Pose]:
+        """The poses by their seconds, but for what goes by who has what until the script has come to where the act is played: a line that makes an act
+        decides nothing of that, and one that is never played has done nothing."""
+        return self._poses if self._comes else self._rig._bare(self._poses)
+
+    def _by_hands(self) -> bool:
+        """Whether it goes by who has what: its hands take or let go of something, or had it before."""
+        return self._rig._bare(self._poses) is not self._poses or any(c[0] == "holds" for c in self._rig._all_said())
+
     def _in_play(self, play: int, later: float, about) -> None:
         """The script has come to the play in which the act is, `later` seconds after its begin at the least, before any act of it starts there. `about`: how
         many seconds after the play begins a word or an item's edge is, as near as is known before the timeline is."""
-        when = self._how.get("when")
-        if when is None or not when.matters(self._start, [m.pose for m in self._moments]):
+        if (when := self._how.get("when")) is None:
             return
-        if self._cued:  # who takes a thing first goes by the words too
+        self.__dict__["_comes"] = True
+        if self._cued and self._by_hands():  # who takes a thing first goes by the words too
             self.__dict__["_poses"] = self._timed(lambda point, last: max(about(point) - later, last + 1e-3 if last else 0.0))
-            when.comes(play, later)
-            self._work_out(self._start)
-        else:
-            when.comes(play, later, self.length[1] / self.seconds if self.seconds else 1.0)
+        begins, ends = (0.0, 0.0) if self._cued else _script().times(self)
+        slow = (ends - begins) / self.seconds if self.seconds and ends > begins else 1.0
+        when.comes(play, later, 1.0 if abs(slow - 1.0) < 1e-6 else slow)
+        self._rig._means(self._poses, when, self._how)
 
     def _starts_here(self, state) -> None:
         """The script has come to where the act starts (`ScriptState`): what stands where every pose of it has it is no part of it,
         and another play may move that."""
-        poses = [m.pose for m in self._moments]
-        stand = self._rig._elsewhere(self._start, poses)
-        if stand is None and (when := self._how.get("when")) is not None and when.matters(self._start, poses):
+        if (when := self._how.get("when")) is None:
+            return self._learns()
+        others = [(x, w, over, at) for x, over, at, _ in state.acts_with(self) if isinstance(x, Act) and (w := x._how.get("when")) is not None]
+        when.begins(w for _, w, over, _ in others if over)
+        for x, w, over, at in others:  # who has what this one takes comes first
+            if not over and not w.begun and at < 1e-6 and self._rig._takes_from(self._poses, when, w):
+                state.begins_with(x)
+        self._learns()
+        beside = [self, *(x for x, _, over, _ in others if not over)]
+        for _ in range(4 * len(beside)):  # each round has one more taking of the play right, in their order
+            if not (late := [x for x in beside if x._how["when"].begun and x._how["when"].stale()]):
+                break
+            for x in late:
+                x._learns(x._start)
+
+    def _learns(self, stand: Pose | None = None) -> None:
+        """Where the figure stands as the act begins, or that it stood so, `stand`."""
+        poses, when = [m.pose for m in self._moments], self._how.get("when")
+        if stand is None and (stand := self._rig._elsewhere(self._start, poses)) is None and when is not None and self._by_hands():
             stand = self._rig._starts(poses)
         if stand is not None:
-            self._goes_from(stand, state)
+            self._work_out(stand)
             self._moves()
         said = self._rig._all_said()
         # Where its hands are now goes into the ways themselves: another act, made before this one or after it, may have put them on points
@@ -275,15 +310,35 @@ class Act(Animation):
         if places := [c for c in said if is_place(c[1]) and c[0] in hands]:
             stand = self._rig._pose_of(places)
             if any(abs(v - self._start.get(c, 0.0)) > 1e-12 for c, v in stand.items()):
-                self._goes_from(Pose({**self._start, **stand}, self._start.of, self._start.figure), state)
+                self._work_out(Pose({**self._start, **stand}, self._start.of, self._start.figure))
+        if self._rig._RESTS_WITHIN:
+            self._lasts_until_it_rests()
         at = {c: float(now([current_value(said[c])], "an act")[0]) for c in (*self._ways, *self._stay) if c in said and not self._new(c)}
         self._off = {c: v - self._start.get(c, 0.0) for c, v in at.items() if abs(v - self._start.get(c, 0.0)) > 1e-12}
         self._take({c for c in self._stay if c in self._off})
         self.__dict__["_known"] = True
+        from .misses import misses
 
-    def _goes_from(self, stand: Pose, state) -> None:
-        """Its ways from where the figure stands as it begins, elsewhere than when it was made."""
-        self._work_out(stand)
+        self.__dict__["_short"] = misses(self)
+
+    def _lasts_until_it_rests(self) -> None:
+        """Of a figure that comes to rest within its act: as it begins elsewhere than when it was made that may take longer. The act is as long where nothing
+        is timed by its length yet; else it comes to its end in the time there is."""
+        play = _script()._play
+        may = self is play or type(play) in (Parallel, Sequential) and any(x is self for x in play.items)
+        if self._cued:
+            if may:
+                self.__dict__.update(_until=self._until + (self._after() - self._made), _made=self._after())
+        elif self._made is not None and self.length == self._made:
+            made = ("fixed", self.seconds) if may and self._until is None else self._made
+            self.__dict__.update(length=made, _made=made, _given=float(made[1]))
+
+    def _has_played(self) -> None:
+        """The script has come past the play that the act is in: a hand that stopped short as all else was before is said to if it does as all is now."""
+        if short := self.__dict__.pop("_short", None):
+            from .misses import misses, warn
+
+            warn(self, misses(self, short))
 
     def _second(self, share):
         """The second of its ways at a share of a play that all of it has to come to rest in: it goes through the last of them faster, from the last
@@ -328,24 +383,37 @@ class Act(Animation):
                 raise ValueError(f"{point!r} comes {-t:.2f} seconds before the act begins")
             return max(t, 0.0)
 
-        self.__dict__["_poses"] = self._timed(at)  # what the compile finds out, and no edit of a script's
-        self._work_out(self._start)
-        lasts = (ends - begins) / second
-        self.__dict__.update({"seconds": lasts, "_given": lasts})  # a whole number of frames
+        was = self._poses
+        self.__dict__["_poses"] = poses = self._timed(at)  # what the compile finds out, and no edit of a script's
+        if self._known and "when" in self._how and self._by_hands() and len(was) == len(poses) and max(abs(a - b) for a, b in zip(was, poses)) < 1e-3:
+            self.__dict__["_poses"] = was  # what stood round it as it took things is known no more, and it was right about when
+        else:
+            self._work_out(self._start)
+        lasts = (ends - begins) / second  # a whole number of frames
+        if self._rig._RESTS_WITHIN and all(abs(float(w(lasts)) - float(w(self.seconds))) < NEAR for w in self._ways.values()):
+            self.__dict__["seconds"] = lasts  # what that leaves out of its end is nothing, or it is fitted in
+        else:
+            self.__dict__.update({"_given": lasts} if self._rig._RESTS_WITHIN else {"seconds": lasts, "_given": lasts})
 
     def _work_out(self, start: Pose) -> None:
         """The way of each control, those that are anywhere other than where it began (`_going`) and those that stand (`_stay`), which
         something played before the act may yet have moved."""
-        ways = {c: w for c, w in self._rig._ways_through(self._poses, start, begins=self._begins, **self._how).items() if self._rig._has(c)}
+        if (when := self._how.get("when")) is not None:
+            when.anew()
+        ways = {c: w for c, w in self._rig._ways_through(self._says_now(), start, begins=self._begins, **self._how).items() if self._rig._has(c)}
         self.__dict__["_start"] = start
         # What a pose at 0 says holds from the first frame, and of where a hand is, what shows nothing as the act begins is at once where it is
         # needed next (`places.through`): neither goes anywhere, and both are other than they were.
-        going = {c: w for c, w in ways.items() if np.any(w.values != w.values[0]) or w.values[0] != start.get(c, self._rig._controls.value_at_rest(c))}
+        going = {c: w for c, w in ways.items() if np.any(w.values != w.values[0]) or w.values[0] != start.get(c, self._at_rest(c))}
         whole = max([self._ends, *(float(w.times[-1]) for w in going.values())])
-        seconds = max(self._ends, float(max(self._poses))) or whole or 1.0
+        last = float(max(self._poses))
+        seconds = (whole or last if self._rig._RESTS_WITHIN else max(self._ends, last) or whole) or 1.0
         kept = {} if "_ways" not in self.__dict__ else {c for c in self._ways if c not in self._going}
         self.__dict__.update(_going=going, _stay={c: w for c, w in ways.items() if c not in going}, seconds=seconds, _whole=max(whole, seconds))
         self._take(kept)
+
+    def _at_rest(self, c) -> float:
+        return self._rig._at_rest(c) if c[0] == "holds" else self._rig._controls.value_at_rest(c)
 
     def _new(self, c) -> bool:
         """Whether a control is of where a hand is that was at no place as the act was made: it has nowhere to come from."""
@@ -375,7 +443,7 @@ class Act(Animation):
         said = self._says()
         lands = self._second(_ends_at(self))
         for i, (c, w) in enumerate(self._ways.items()):
-            began, (leaves, first) = self._start.get(c, rig._controls.value_at_rest(c)), getattr(w, "first", None) or (0.0, max([1e-3, *w.times[1:2]]))
+            began, (leaves, first) = self._start.get(c, self._at_rest(c)), getattr(w, "first", None) or (0.0, max([1e-3, *w.times[1:2]]))
             leaves = min(leaves, max(self.seconds - 1e-3, 0.0))
             first = max(min(float(first), self.seconds), leaves + 1e-3) - leaves
             new = self._at_once(c)
@@ -397,7 +465,7 @@ class Act(Animation):
 
     def _goes_on(self, at, w) -> GoesOn | None:
         """A way at its own pace, through the act's end and after it until it rests."""
-        if self.rate_func is not linear:
+        if self.rate_func is not linear or self._rig._RESTS_WITHIN:
             return None
         long, rests = self.seconds, float(w.times[-1])
         late = np.linspace(long, rests, max(math.ceil((rests - long) * RATE), 1) + 1) if rests > long + 1e-6 else ()
@@ -447,11 +515,15 @@ def _said(rig, poses, fps: float) -> list[_Said]:
                 p, frames = p if isinstance(p, tuple) and len(p) == 2 else (p, 2)
                 if isinstance(frames, bool) or not isinstance(frames, (int, float, np.integer, np.floating)) or not frames > 0:
                     raise ValueError(f"in an act's list a pose is held for a number of frames, `(\"hits\", 3)`, not for {frames!r}")
-            p = p if isinstance(p, Pose) else rig.pose(p)
-            rig._mine(p)
+            try:
+                p = p if isinstance(p, Pose) else rig.pose(p)
+                rig._mine(p)
+            except (KeyError, TypeError, ValueError) as e:
+                e.add_note(f"in the pose that the act has at {at!r}")
+                raise
             out.append(_Said(t + float(gone / fps) if gone else t, p, begins, float(frames / fps), n))
             gone += frames
-    return out
+    return rig._spelled(out)
 
 
 def _until_the_next(them: list) -> list[tuple]:
@@ -533,7 +605,8 @@ class Walk(Animation):
 
     **A solid figure** (`P.Figure`) walks over the ground of the scene: `to=` a place or a thing, before which it stops with room for its knees (`before=` says how far from its
     middle), `through=` places on the way, which then is a curve. It turns to where it goes, on the spot first where that is behind it, and at last to what it is `facing=`; with
-    `facing=` alone it turns where it stands, and `to=chair, facing="away"` has it stand before the chair with its back to it, to sit down there. `by=` is straight ahead, below 0 backward. `ground`: the ground's height at a place of the scene, `lambda x, y: ...`."""
+    `facing=` alone it turns where it stands, and `to=chair, facing="away"` has it stand before the chair with its back to it, to sit down there. `by=` is straight ahead, below 0 backward. `ground`: the ground's height at a place of the scene, `lambda x, y: ...`.
+    One on wheels, one that hops, flies or crawls goes by what its card says in `[goes]` (`figures.going`), and `through=` and `to=` have heights where it flies."""
 
     _SETS_VALUES = True
     _known = False

@@ -36,7 +36,7 @@ def told(v, number: Callable, own: Callable) -> dict:
     head = number(GAZE, said.get("head", FOLLOWS))
     if isinstance(head, float) and not 0 <= head <= 1:
         raise ValueError(f"{GAZE!r}: the head goes by a share of the way, 0 for the eyes alone and 1 for all of it, not {head:g}")
-    to = target(said["at"], own, live=True)
+    to = target(said["at"], own)
     return {AT: 1.0, (GAZE, ("eyes", to)): 1.0, (GAZE, ("head", to)): head} | steady
 
 

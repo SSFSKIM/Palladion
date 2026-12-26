@@ -101,3 +101,7 @@ mouthRollOut = ["ACT-Lip_Roll_Upper turn.x -.4", "ACT-Lip_Roll_Lower turn.x -.5"
 mouthShrugLower = ["MSTR-LowerLip move.y .007", "MSTR-Mouth move.y .003"]
 mouthShrugUpper = ["MSTR-UpperLip move.y .005"]
 pupil = ["BB-Eye.* scale.x .35", "BB-Eye.* scale.y .35", "BB-Eye.* scale.z .35"]
+
+[flesh]   # whose skin lets light in, all of it one body: her head and what her clothes leave of her
+meshes = ["GEO-rain-head", "GEO-rain-body"]
+size = 1.33   # as wide a face as so many of 0.145 m: how far light goes into it

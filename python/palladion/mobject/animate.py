@@ -90,7 +90,7 @@ from .style import STROKE_WIDTH_UNIT, SURFACE_PAINT, _is_zero, _one_value, _pain
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, lin_sub, point, split_constant
 from .membership import members_now, owner_of
 from .cuts import is_cutter
-from .handle import Mobject
+from .handle import Mobject, lamp_of
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -1416,7 +1416,15 @@ class _View:
             raise NotImplementedError(
                 "TRANSFORM_LIVE: an empty collection has no live box to follow. "
                 "Start it with a VectorizedPoint, or use get_center() without .live for the origin.")
-        return [c._box(which, role=self._real) for c in carriers if c._real is self._real or not is_cutter(c._real)]
+        return [c._box(which, role=self._real) if lamp_of(c._real) is None else c._lamp_box() for c in carriers
+                if (c._real is self._real or not is_cutter(c._real)) and lamp_of(c._real) is not False]
+
+    def _lamp_box(self) -> tuple[list, list]:
+        """A panel of light has no extent that the engine would know: it is where it stands (`handle.lamp_of`)."""
+        if self._edits_so_far():
+            raise NotImplementedError(f"{_caller_name()} under `.animate` reads where the light {self._real!r} is after it was moved in the same chain: write that as an animation of its own after this one")
+        at = [Lin.of(self._real.node.read_world(12 + d, captured=self._vs.captured)) for d in range(3)]
+        return at, at
 
     def _scene_groups(self, anchors: bool) -> list:
         """While `put_start_and_end_on` reads a line's ends (`_captured_ends`): the path's
