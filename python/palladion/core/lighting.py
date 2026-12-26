@@ -124,44 +124,73 @@ def is_a_picture(order: list[tuple[N.Node, int]], camera: N.Node | None = None, 
     return not any("seeing" in vars(n) for n, _ in order) or _in_the_frame(order, camera, frame)
 
 
-def on_a_pale_page(order: list[tuple[N.Node, int]], background: tuple[float, float, float]) -> bool:
-    """Whether what is lit stands before a bare page that is nearly white, and not in a place: no ground, no sky."""
+def on_a_pale_page(order: list[tuple[N.Node, int]], background: tuple[float, float, float], camera: N.Node | None, frame: tuple[float, float]) -> bool:
+    """Whether what is lit stands before a bare page that is nearly white, and not in a place: no ground, wall or sky is in any of the
+    frame's corners as the scene starts."""
     r, g, b = background
-    return .2126 * r + .7152 * g + .0722 * b > .5 and _floor(_placed(order, _lit_solids(order))) is None and not any(
-        isinstance(n, N.Light) and (n.light_kind == fb.LightKind.Sky or n.picture is not None) for n, _ in order)
+    if .2126 * r + .7152 * g + .0722 * b <= .5 or any(isinstance(n, N.Light) and (n.light_kind == fb.LightKind.Sky or n.picture is not None) for n, _ in order):
+        return False
+    if (seen := _through(order, camera, frame)) is None:
+        return True
+    for _, points in _placed(order, [n if isinstance(n, N.Surface) else None for n, _ in order]):
+        x, y, ahead = seen(points)
+        if not (ahead > 0).any():
+            continue
+        if not (ahead > 0).all():  # it goes past the camera
+            return False
+        if any((x * i).max() >= 1 and (y * j).max() >= 1 and (x * i).min() <= 1 and (y * j).min() <= 1 for i in (1, -1) for j in (1, -1)):
+            return False
+    return True
 
 
 def _in_the_frame(order: list[tuple[N.Node, int]], camera: N.Node | None, frame: tuple[float, float]) -> bool:
     """Whether the scene's own camera, as the scene starts, has something lit before it, and no page over that: a filled rectangle as
     large as the frame, under a view. Where the authored values don't tell, it hasn't."""
-    start, places, eye, page = _Start(), [], None, False
-    for n, parent in order:
-        try:
-            places.append(start.placed(n) if parent < 0 else places[parent] @ start.placed(n))
-        except (_Unknown, RecursionError, TypeError):
-            places.append(None)
-        place = places[-1]
+    start, page = _Start(), False
+    for (n, _), place in zip(order, _places(order), strict=True):
         if "seeing" in vars(n) and page:
             return False
-        if isinstance(n, N.Camera) and eye is None and camera in (None, n):
-            eye = n, place
-        elif isinstance(n, N.Path) and n.embedding != fb.Embedding.PlanarInWorld and place is not None and _filled(start, n):
+        if isinstance(n, N.Path) and n.embedding != fb.Embedding.PlanarInWorld and place is not None and _filled(start, n):
             points = n.points.reshape(-1, 2) @ place[:2, :2].T + place[:2, 3]
             page = page or all((points * corner >= np.array(frame) * (.5 - 1e-6)).all(axis=1).any() for corner in ((1, 1), (1, -1), (-1, 1), (-1, -1)))
-    if eye is None or eye[1] is None or not abs(np.linalg.det(eye[1])) > 1e-12:
-        return False
-    flat, into = eye[0].projection == fb.Projection.Orthographic, np.linalg.inv(eye[1])
-    try:
-        tall = start.component(eye[0], N.P.OrthoHeight, 0) / 2 if flat else math.tan(start.component(eye[0], N.P.VerticalFov, 0) / 2)
-    except _Unknown:
+    if (seen := _through(order, camera, frame)) is None:
         return False
     for _, points in _placed(order, _lit_solids(order)):
-        x, y, z = (points @ into[:3, :3].T + into[:3, 3]).T
-        up = tall if flat else -z * tall
-        across = up * frame[0] / frame[1]
-        if not any(beyond.all() for beyond in (z >= 0, x > across, x < -across, y > up, y < -up)):
+        x, y, ahead = seen(points)
+        if (ahead > 0).any() and not ((ahead > 0).all() and any((v > 1).all() for v in (x, -x, y, -y))):  # no side of the frame has all of it beyond
             return True
     return False
+
+
+def _places(order: list[tuple[N.Node, int]]) -> list[np.ndarray | None]:
+    """Where each node stands in the world as the scene starts, or None."""
+    start, places = _Start(), []
+    for n, parent in order:
+        try:
+            place = start.placed(n) if parent < 0 else places[parent] @ start.placed(n)
+        except (_Unknown, RecursionError, TypeError):
+            place = None
+        places.append(place)
+    return places
+
+
+def _through(order: list[tuple[N.Node, int]], camera: N.Node | None, frame: tuple[float, float]):
+    """How the scene's own camera sees points as the scene starts: x and y, 1 at the edges of its `frame`, and how far ahead. None where
+    the authored values don't tell."""
+    eye, at = next(((n, p) for (n, _), p in zip(order, _places(order), strict=True) if isinstance(n, N.Camera) and camera in (None, n)), (None, None))
+    if at is None or not abs(np.linalg.det(at)) > 1e-12:
+        return None
+    start, flat, into = _Start(), eye.projection == fb.Projection.Orthographic, np.linalg.inv(at)
+    try:
+        tall = start.component(eye, N.P.OrthoHeight, 0) / 2 if flat else math.tan(start.component(eye, N.P.VerticalFov, 0) / 2)
+    except _Unknown:
+        return None
+
+    def seen(points):
+        x, y, z = (points @ into[:3, :3].T + into[:3, 3]).T
+        high = tall if flat else np.maximum(np.abs(z), 1e-9) * tall
+        return x / (high * frame[0] / frame[1]), y / high, -z
+    return seen
 
 
 def _filled(start: _Start, n: N.Path) -> bool:
@@ -212,13 +241,8 @@ def _bare(n: N.Surface) -> bool:
 
 def _placed(order: list[tuple[N.Node, int]], lit: list[N.Surface | None]) -> list[tuple[N.Surface, np.ndarray]]:
     """Of each lit solid some of its points in the world as the scene starts. What the authored values do not place is left out."""
-    start, places, out = _Start(), [], []
-    for (n, parent), solid in zip(order, lit, strict=True):
-        try:
-            place = start.placed(n) if parent < 0 else places[parent] @ start.placed(n)
-        except (_Unknown, RecursionError, TypeError):
-            place = None
-        places.append(place)
+    out = []
+    for (n, _), solid, place in zip(order, lit, _places(order), strict=True):
         if solid is None or place is None:
             continue
         try:

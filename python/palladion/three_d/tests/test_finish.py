@@ -249,7 +249,8 @@ def test_before_a_pale_page_the_corners_stay(finishes):
         return finishes(s, 5)[0][0].get("vignette")
 
     assert not corners("#f2efe8") and not corners(P.WHITE)
-    assert corners("#101820") and corners(P.WHITE, P.Box(9, 9, .1).shift(2 * P.IN))  # a ground is a place
+    assert corners("#101820") and corners(P.WHITE, P.Box(90, 90, .1).shift(2 * P.IN))  # a ground is a place
+    assert not corners(P.WHITE, P.Box(3, 3, .1).shift(2 * P.IN))
 
 
 @pytest.mark.skipif(not hasattr(P, "View"), reason="there are no views yet")
