@@ -161,7 +161,7 @@ Along a direction `l` of the mirrored part, `mirrored · B(v)`, comes the light 
 - a dotted line where a tube and the edge of a desk meet;
 - a wide lamp's glint on a dull thing, seen in chrome, is uneven when enlarged;
 - at 4K the edges of far thin tubes are drawn in dots, seen at normal size when one looks for it;
-- a mirror's pixel that has met something bright by one ray of a few is held to its neighbours, which loses light where such rays are the rule: a brushed, polished arm in a watch is 10 of 255 darker than by the 51st's way of sharing. Sharing without that hold (tried 2026-12-26) keeps the light and leaves spots; it needs fewer such rays or a wider share;
+- a mirror's pixel that has met something bright by one ray of a few is held to its neighbours, which loses light where such rays are the rule: a brushed, polished arm in a watch is 10 of 255 darker than with rays from every place, shared over the pixels about it. Sharing without that hold (tried 2026-12-26) keeps the light and leaves spots; it needs fewer such rays or a wider share;
 - mirrors' pixels cost by the pixel: a frame full of polished watch parts takes 65 ms for them alone at 1080p on an L40S;
 - the inside of a dark drawer is up to 15 of 255 too light and lacks its darker foot;
 - a small plain thing beside a large one makes the whole scene ask, though it may change no pixel by half a code (`examples/ripple`: .8 of 2.4 ms on an L40S).
