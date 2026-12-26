@@ -230,7 +230,7 @@ void same_film(int cut, bool dense = false) {
     options.rays = true;
     PLD_GPU_OPEN(dev, options);
     if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
-    FramesAsk ask{640, 360, steps, "", threads, threads, film, {}, 360};  // over as much of a frame, film or none
+    FramesAsk ask{.width = 640, .height = 360, .steps = steps, .workers = threads, .window = threads, .film = film, .angle = 360};  // over as much of a frame, film or none
     std::mutex m;
     if (pictures) {
       pictures->resize(frames.size());
