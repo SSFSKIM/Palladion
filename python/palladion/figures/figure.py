@@ -138,7 +138,7 @@ class Figure:
         """Has it stand so in the scene: `A` its size and turn, `b` its place."""
         self._to_own = numpy.linalg.inv(numpy.asarray(A, float)), numpy.asarray(b, float)
 
-    def _to_scene(self, p):
+    def _to_scene(self, p, _second=None):
         A, b = self._to_own
         return numpy.linalg.solve(A, p) + b
 
@@ -1508,7 +1508,7 @@ class Figure:
             hangs, arm = (self.rig.bones[self.card.side(self.card.body[k], side)]["rest"][:3, 3] for k in ("hand", "arm"))
             long = float(numpy.linalg.norm(hangs - arm))
             goal, by = on(start, hand), numpy.zeros(3)
-            p, was = hangs if goal is None else place(goal), 0.0
+            p, was = hangs if goal is None else place(goal, 0.0), 0.0
             for t in sorted(keys):
                 says = keys[t]
                 to, moves = on(says, hand), any((hand, ("by", goal, i)) in says for i in range(3))
@@ -1518,15 +1518,15 @@ class Figure:
                     continue
                 goal = to or goal
                 by = numpy.array([float(says.get((hand, ("by", goal, i)), 0.0)) for i in range(3)])
-                q = place(goal)
+                q = place(goal, t)
                 if q is None:
                     p, was = None, t
                     continue
                 q = q + by
                 if p is not None and t - was > .2:
                     for box in off:
-                        if len(over := round_box(there(p), there(q), *box)):
-                            way = numpy.array([there(p), *over, there(q)])
+                        if len(over := round_box(there(p, was), there(q, t), *box)):
+                            way = numpy.array([there(p, was), *over, there(q, t)])
                             far = numpy.concatenate([[0.0], numpy.cumsum(numpy.linalg.norm(numpy.diff(way, axis=0), axis=1))])
                             takes = min(t - begins[t] if t in begins else .32 + .38 * min(far[-1] / long, 2.0), t - was)
                             for x, f in zip(over, far[1:-1] / far[-1]):
@@ -1542,7 +1542,7 @@ class Figure:
     def _at_rest(self):
         return self.rig({}, 1)
 
-    def _place_now(self, goal):
+    def _place_now(self, goal, _second=None):
         """Where a goal is as one says so, in the figure's own space, or None."""
         if isinstance(goal.at, str):
             return self.own_places[goal.at](self._at_rest)[0]
@@ -1561,7 +1561,7 @@ class Figure:
                 three = [at(t) for t in (a, b, c)]
                 if b_ - b > 1e-6 or None in three or any(abs(b - t) < .11 for t in stops) or not isinstance(three[1][1][1].at, tuple):
                     continue
-                p = [place(k[1][1]) for k in three]
+                p = [place(k[1][1], t) for k, t in zip(three, (a, b, c))]
                 if any(v is None for v in p):
                     continue
                 by = [numpy.array([float(ways[k](t)) if (k := (hand, ("by", g[1][1], i))) in ways else 0.0 for i in range(3)]) for g, t in zip(three, (a, b, c))]
@@ -1634,7 +1634,7 @@ class Figure:
             def at(t):
                 """Where it is put at a second."""
                 g = next((g for g, w in on.items() if w(t) > .999), None)
-                p = None if g is None else place(g)
+                p = None if g is None else place(g, t)
                 return None if p is None else p + numpy.array([float(w(t)) if (w := ways.get((hand, ("by", g, i)))) is not None else 0.0 for i in range(3)])
 
             sooner, them = {}, dict.fromkeys((float(a), float(b)) for c, w in ways.items() if c[0] == hand and isinstance(c[1], tuple) and c[1][0] in ("on", "by") and type(w) is Way for a, b, *_ in w.parts())

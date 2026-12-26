@@ -965,3 +965,23 @@ def test_what_another_brings_is_taken_where_it_then_is_and_not_from_the_table(fi
     assert p[round(1.8 * FPS):, 2].min() > 1.33 and np.allclose(p[-1], (-.15, -.35, 1.35), atol=1e-2)
     assert hand[round(2.2 * FPS):, 2].min() > 1.1  # she goes to where it is, and not by the table
     assert np.linalg.norm(hand[round(2.6 * FPS):] - p[round(2.6 * FPS):], axis=1).max() < .16
+
+
+def test_who_walks_and_takes_in_one_play_has_the_hold_of_where_it_then_stands(file, pld_ir, tmp_path):  # noqa: F811
+    """The same as in two plays: it comes 2 m from the side and round by a quarter, and then takes a box from a table."""
+    made = []
+    for together in (True, False):
+        s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+        girl.shift((-2, .1, 0)).rotate(np.pi / 2, axis=(0, 0, 1))
+        box = P.Box(.05, .05, .1, key="box").move_to((-.2, -.42, 1.0))
+        s.add(girl, P.Box(1.6, .6, .04).move_to((0, -.6, .93)), box)
+        walk = P.Walk(girl, to=(0, 0, 0), facing=(0, -2, 0))
+        late = walk.there + .3 if together else .1
+        act = P.Act(girl, {late + .7: {"right hand": {"at": box, "holds": box}}, late + 1.6: {"right hand": {"at": (-.1, -.35, 1.25)}}})
+        s.play(walk, act) if together else (s.play(walk), s.play(act))
+        made.append((_closed(girl), np.subtract(box.get_center(), girl._part_now("right hand")), girl._part_now("right hand")))
+        rows = values(s, tmp_path / str(together), pld_ir) if (tmp_path / str(together)).mkdir() is None else None
+        p = np.array([[float.fromhex(v) for v in r["box"]["world"]] for r in rows]).reshape(-1, 4, 4)[:, 3, :3]
+        assert np.allclose(p[-1], (-.1, -.35, 1.25), atol=1e-2) and np.linalg.norm(np.diff(p, axis=0), axis=1).max() < .06
+    for a, b in zip(*made):
+        assert np.allclose(a, b, atol=.03), (a, b)
