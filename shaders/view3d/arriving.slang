@@ -9,6 +9,7 @@
 import palladion.shader;
 #include "palladion/light_colour.slang"
 #include "lamps_of.slang"
+#include "shadows/goes_by.slang"
 
 // Where a surface's light is asked: at its own point; or at a place that its shader states for it, a brush mark's middle say, which
 // is told the same light at all its pixels (gather_painted.slang; its rays are cpp/render/shadows/include/palladion/render/shadows/placed.h).
@@ -25,12 +26,13 @@ struct LitSpot {
     uint room;
     float3 position, normal;
     float clear;
+    Lit* told;         // whose lamps say which of `shares` is whose, where that is not the surface's own
     // From where a lamp is seen: past what the place's own mark may be hidden by, on the lamp's side.
     float3 from(Lamp lamp) { return !stated ? position : position + normal * (dot(toLampFrom(lamp, position), normal) < 0.0 ? -clear : clear); }
     // How much of it arrives, without a slope. `s`: the surface.
     float arrives(Lit* lit, int2 p, Surface s, uint lamp) {
         if (!stated) return shareAt(lit, lamp, p, s);
-        const uint at = sharesPlace(lit, lamp);
+        const uint at = sharesPlace(uint64_t(told) != 0u ? told : lit, lamp);
         if (at == 0u) return 1.0;
         const uint j = (at - 1u) % 3u;
         return float(shares[2u * ((at - 1u) / 3u * room + place) + (j >> 1)] >> (16u * (j & 1u)) & 65535u) * (1.0 / 65535.0);
@@ -43,39 +45,49 @@ LitSpot spotOf(float3 position, float3 normal) {
 }
 LitSpot spotOf(PlacedLight light, uint place) {
     uint* w = light.places + 8u * (1u + place);
-    const LitSpot o = { true, place, light.shares, light.places[4], asfloat(uint3(w[0], w[1], w[2])), fromOctahedral(w[3], 16), asfloat(w[4]) };
+    const LitSpot o = { true, place, light.shares, light.places[4], asfloat(uint3(w[0], w[1], w[2])), fromOctahedral(w[3], 16), asfloat(w[4]), (Lit*)0 };
     return o;
 }
 
-// What each lamp's share goes through within the shutter (engine.lamp_changes), of a frame that has such; and room for the second
+// What each lamp's share goes through within the shutter (engine.lamp_changes), of a frame that has such; and room for the further
 // records of what arrives, for those points at which it matters (palladion/graph/material_points.slang).
 struct ShareChange { uint2* rest; DescriptorHandle<Texture2D<uint2>> first; };
 struct ShareChanges {
     uint room, nodes;          // words of every `rest`, by two; how many of `part`
-    uint seconds, secondRoom;  // where the records begin, in words from the first point; how many there may be
+    uint further, furtherRoom; // where the records begin, in words from the first point; how many there may be
     uint* taken;               // and how many there would be
     ShareChange part[8];       // LampShares' order
     uint2 of(uint node, int2 p, Surface s) { return s.index == kFirstSurface ? part[node].first.Load(int3(p, 0)) : s.index < room ? part[node].rest[s.index] : uint2(0u); }
 };
-static const uint kSecondStride = 28u;  // words: the weight, and arrivingWords(kMostLamps)
+static const uint kFurtherStride = 28u;  // words: the weight, and arrivingWords(kMostLamps)
 bool changes(ShareChanges* c, int2 p, Surface s) {
     if (uint64_t(c) == 0u) return false;
     uint any = 0u;
-    for (uint k = 0u; k < c->nodes; ++k) any |= c->of(k, p, s).y;
+    for (uint k = 0u; k < c->nodes; ++k) {
+        const uint2 w = c->of(k, p, s);
+        any |= w.x | w.y;
+    }
     return any != 0u;
 }
 // The lamp whose share is varied, and all that arrives by it more while it gives the most than while it gives the least.
 struct Varied {
     uint lamp;        // its place in the frame's list, or kNoLamp
-    float low, high;  // its share
-    float weight;     // of the second
+    GoesBy by;
+    float low, high;  // its share, once the mean is known (goesFrom)
+    float weight;     // of the greatest in its mean
     Amount together, shine, share;
     float3 rest, highlight;
     float more() { return high - low; }
+    // `mean`: the share as it is kept, which stays the mean of what is between the two.
+    [mutating] void goesFrom(float mean) {
+        low = by.none ? 0.0 : max(mean - by.down, 0.0), high = by.all ? 1.0 : min(mean + by.up, 1.0);
+        weight = high > low ? saturate((mean - low) / (high - low)) : 0.0;
+    }
 };
 static const uint kNoLamp = 255u;
 Varied variesNot() {
     Varied o;
+    o.by = (GoesBy)0;
     o.lamp = kNoLamp, o.low = o.high = o.weight = 0.0, o.together = o.shine = o.share = Amount(0.0), o.rest = o.highlight = 0.0;
     return o;
 }

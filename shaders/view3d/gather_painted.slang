@@ -1,7 +1,7 @@
 // What arrives at the points of painted surfaces (palladion.shader's Arriving), over the runs that find_materials.slang lists, and
 // before the authors' code reads it there. The light is asked for here and not where the points are found, so that what a point
 // says of itself may go before the light: a place of its own that it is lit at (shadows/placed.slang).
-// Where a shadow goes past in the shutter csFitted writes a second record of it (material_points.slang).
+// Where a shadow goes past in the shutter csFitted writes further records of it (material_points.slang).
 //
 //   csGather  every painted point. One whose lamps' shares are uneven round about goes on a list
 //   csFitted  those: their shares are fitted to what is round them (arriving.slang), 32 neighbours for a lamp. Apart, since in one
@@ -56,16 +56,16 @@ bool gathered<let Longer : bool>(uint* from) {
     const uint index = from[0] & ~kOfRest;
     const Surface s = throughSurface(g.entries[index], index);
     const Arriving light = throughArriving<Longer>(ask.pixel, s, at, spot, told, look.lamps, to, lamps, varied, fits);
-    uint second = 0u;
+    uint next = 0u;
 #else
     const Surface s = surfaceAt(lit->surfaces, ask.pixel, ask.surface);
     if (Longer) varied = variedAt(lit, (ShareChanges*)g.changes, ask.pixel, s, spot);
     else fits = changes((ShareChanges*)g.changes, ask.pixel, s);
-    const Arriving light = arrivingAt<Longer>(lit, ask.pixel, s, at, spot, told, look.lamps, to, lamps, varied, fits);
-    uint second = 0u;
-    if (Longer) second = writeSecond((ShareChanges*)g.changes, g.points, to, light, varied, look.lamps, lamps);
+    Arriving light = arrivingAt<Longer>(lit, ask.pixel, s, at, spot, told, look.lamps, to, lamps, varied, fits);
+    uint next = 0u;
+    if (Longer) next = writeWhile((ShareChanges*)g.changes, g.points, to, told, light, varied, look.lamps);
 #endif
-    writeArriving(to, light, second);
+    writeArriving(to, told, light, next);
     return fits;
 }
 
@@ -77,7 +77,7 @@ void csGather(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
     const MaterialRun run = g.runs[n];
     if (i >= run.count) return;
     const uint told = codeReads(g.tables, g.looks[g.points[run.first + 1u] & 0x7fffffffu].code);
-    const uint at = run.first + i * (materialPointWords(told & 255u) + arrivingWords(told >> 8 & 15u));
+    const uint at = run.first + i * (materialPointWords(told & 255u) + arrivingWords(told));
     // The ask lies where the answer goes: it is kept for the second time.
     uint* to = g.points + at + materialPointWords(told & 255u);
     const uint ask[kAskWords] = { to[0], to[1] };

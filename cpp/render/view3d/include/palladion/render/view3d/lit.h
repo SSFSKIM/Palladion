@@ -55,8 +55,9 @@ struct LampShares {
 };
 static_assert(sizeof(LampShares) == 144);
 
-/// Beside a node's shares, what each goes through within the shutter: ten bits a lamp in two words, the least share and the greatest;
-/// 0 and 0 where it does not change, or by what the shares themselves do not tell of.
+/// Beside a node's shares, what each goes through within the shutter, in two words (shaders/shadows/goes_by.slang): the least share, the
+/// greatest, and for how much of the time it goes from the one to the other. 0 where it does not change, or by what the shares themselves
+/// do not tell of.
 ///   first  RG32Uint  a pixel's first surface
 ///   rest   8 bytes   the others', by Surface::index
 inline constexpr char kLampChangesForm[] = "lamp_changes.v1";

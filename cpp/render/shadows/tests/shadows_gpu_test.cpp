@@ -889,22 +889,21 @@ TEST(LampChanges, AreTheLeastAndTheGreatestShare) {
     ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
     ASSERT_EQ(w.changed.size(), 2 * 640u * 360u);
     const CastLamp l = cast_lamp(lamps[0], 0);
-    double most = 0, mean = 0;
+    double most = 0, mean = 0, over = 0;
     U changing = 0, wrong = 0, still = 0, unseen = 0;
-    for (U y = 2; y < 360; y += 5)
-      for (U x = 2; x < 640; x += 5) {
+    for (U y = 7; y < 355; y += 5)
+      for (U x = 7; x < 635; x += 5) {
         const std::size_t k = std::size_t(y) * 640 + x;
         const auto at = place(*w.ask, x, y);
-        const double least = (w.changed[2 * k] & 1023) / 1023., most_of_it = (w.changed[2 * k + 1] & 1023) / 1023.;
         if (std::abs(w.seen[k].arrives[3] - 20) > .001f) continue;  // a plate
-        double low = 1, high = 0, sum = 0;
+        double low = 1, high = 0, sum = 0, squares = 0;
         for (U m = 0; m < 8; ++m) {
           Box now = goes;
           now.at[0] += .6f * (float(m) + .5f) / 8;
           const double e = summed(l, at, [&](const double (&v)[3]) { return left({now, stands}, at, v); }, 24);
-          low = std::min(low, e), high = std::max(high, e), sum += e / 8;
+          low = std::min(low, e), high = std::max(high, e), sum += e / 8, squares += e * e / 8;
         }
-        if (high - low < .02) still += w.changed[2 * k + 1] != 0;  // by a corner of what goes past, at the most
+        if (high - low < .02) still += w.changed[2 * k] != 0;  // by a corner of what goes past, at the most
         if (high - low < .3 || sum < .03 || sum > .97) continue;
         // A shadow that is here for one moment of the eight, which none of the shares' few rays met: they say all of it arrives, and
         // changes of nothing are not asked for.
@@ -912,16 +911,31 @@ TEST(LampChanges, AreTheLeastAndTheGreatestShare) {
         unseen += missed;
         if (missed) continue;
         ++changing;
-        const double off = std::max(std::abs(low - least), std::abs(high - most_of_it));
+        // What much goes past is told by the pixel itself; of the rest its neighbours' mean, as who reads it has it (painted_points.slang, Goes).
+        double down = 0, up = 0, turning = 0;
+        bool none = false, all = false;
+        for (int n = 0; n < 9; ++n) {
+          const U word = w.changed[2 * (k + std::size_t(n % 3 - 1) * 3 + std::size_t(n / 3 - 1) * 3 * 640)];
+          const double d = (word & 127) / 127., u = (word >> 7 & 127) / 127.;
+          if (n == 4 && d + u >= .5) {
+            down = d, up = u, turning = (word >> 14 & 31) / 31., none = word >> 19 & 1, all = word >> 20 & 1;
+            break;
+          }
+          down += d / 9, up += u / 9, turning += (word >> 14 & 31) / 31. * (d + u) / 9;
+          if (n == 8) turning /= std::max(down + up, 1e-6);
+        }
+        const double off = std::max(std::abs(low - (none ? 0 : sum - down)), std::abs(high - (all ? 1 : sum + up)));
         mean += off, most = std::max(most, off), wrong += off > .15;
+        over += std::abs(std::clamp(6 * ((low + high) * sum - squares - low * high) / ((high - low) * (high - low)), 0., 1.) - turning);
       }
-    std::printf("[shadows] a sun of %.3f: %u places under what goes past, %.3f off in the middle, %.3f at most, %u by .15; %u where nothing changes; %u that the shares say nothing of\n", double(wide), changing,
-                mean / changing, most, wrong, still, unseen);
+    std::printf("[shadows] a sun of %.3f: %u places under what goes past, %.3f off in the middle, %.3f at most, %u by .15; %u where nothing changes; %u that the shares say nothing of; for how long, %.3f off\n", double(wide), changing,
+                mean / changing, most, wrong, still, unseen, over / changing);
     EXPECT_GT(changing, 300u);
     EXPECT_LT(mean / changing, .05);
     EXPECT_LT(wrong, changing / 20);
     EXPECT_LT(still, 40u);
     EXPECT_LT(unseen, changing / 5);
+    EXPECT_LT(over / changing, .15);  // it says how wide a step is, no more
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

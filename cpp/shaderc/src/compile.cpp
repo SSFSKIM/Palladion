@@ -54,7 +54,9 @@ std::uint32_t line_at(const std::string& s, std::size_t at) { return 1 + std::ui
 
 class Job {
  public:
-  Job(slang::ISession& session, const wire::CompileT& request, std::string ours = "") : session_(session), q_(request), ours_(std::move(ours)), out_(std::make_unique<wire::CompiledT>()) {
+  using Files = std::map<std::string, std::string, std::less<>>;
+  Job(slang::ISession& session, Files& files, const wire::CompileT& request, std::string ours = "")
+      : session_(session), files_(files), q_(request), ours_(std::move(ours)), out_(std::make_unique<wire::CompiledT>()) {
     out_->kernel = "";
     main_ = q_.files.empty() ? std::string() : q_.files[0]->path;
     const std::string code = q_.files.empty() ? std::string() : code_of(q_.files[0]->text);
@@ -280,9 +282,10 @@ class Job {
           continue;
         }
         if (v->getUserAttributeCount()) refuse("[Color] and [Range] are not for numbers on a grid: a column of colours arrives as light by itself");
-        out_->fields.push_back(std::move(f));
+        out_->fields.push_back(std::move(f)), tables_.emplace_back();
         continue;
       }
+      Table table;
       if (of == "DescriptorHandle<Texture2D<vector<float,4>>>" || of == "DescriptorHandle<Texture2D<uint>>" || of == "DescriptorHandle<SamplerState>") {
         f->type = of == "DescriptorHandle<SamplerState>" ? kSampler : of == "DescriptorHandle<Texture2D<uint>>" ? kTextureUint : kTexture;
         if (elements > 1) {
@@ -299,7 +302,9 @@ class Job {
         }
         f->type = scalar == TypeReflection::Float32 ? kFloat : scalar == TypeReflection::Int32 ? kInt : scalar == TypeReflection::UInt32 ? kUint : kBool;
         f->size = std::uint8_t(kind == K::Scalar ? 1 : kind == K::Vector ? t->getElementCount() : t->getColumnCount());
-        f->elements = elements * (kind == K::Matrix ? t->getRowCount() : 1);
+        table.rows = kind == K::Matrix ? t->getRowCount() : 1;
+        if (t != v->getType()) table.entries = elements;
+        f->elements = elements * table.rows;
       }
       for (unsigned a = 0; a < v->getUserAttributeCount(); ++a) {
         slang::UserAttribute* mark = v->getUserAttributeByIndex(a);
@@ -316,7 +321,7 @@ class Job {
           else f->ranged = true, f->low = low, f->high = high;
         }
       }
-      out_->fields.push_back(std::move(f));
+      out_->fields.push_back(std::move(f)), tables_.push_back(table);
     }
     return ok;
   }
@@ -331,11 +336,11 @@ class Job {
   /// The wrapper round the type, linked. Null after its message.
   enum class Of { Near, Far, Passes, Place, PlaceFar };
   ComPtr<slang::IComponentType> linked(Of of) {
-    const Kernel kernel{point_, format_, main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_};
-    const bool place = of == Of::Place || of == Of::PlaceFar;
-    const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields) : place ? place_wrapper(kernel, out_->fields, of == Of::PlaceFar) : wrapper(kernel, out_->fields, of == Of::Far);
+    const bool place = of == Of::Place || of == Of::PlaceFar, far = of == Of::Far || of == Of::PlaceFar, in_place = far && !in_place_.empty();
+    const Kernel kernel{point_, format_, in_place ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, out_->reads | std::uint32_t(out_->lamps) << 8};
+    const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields, tables_) : place ? place_wrapper(kernel, out_->fields, tables_, far) : wrapper(kernel, out_->fields, tables_, far);
     static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far"};
-    const std::string name = names[int(of)];
+    const std::string name = std::string(names[int(of)]) + (in_place ? "_in_place" : "");
     ComPtr<slang::IBlob> d;
     slang::IModule* m = session_.loadModuleFromSourceString((ours_ + "pld_" + name).c_str(), (ours_ + name + "/" + kWrapperFile).c_str(), text.c_str(), d.writeRef());
     take(d);
@@ -350,6 +355,168 @@ class Job {
     if (both) both->link(all.writeRef(), d.writeRef());
     if (!all) take(d);
     return all;
+  }
+
+  /// The kernel that is shipped, with the arrays of Params read where they lie. An author's text that does with one what a type
+  /// of tables.slang does not allow, as to hand it on whole, is taken as it is, and copies them.
+  ComPtr<slang::IComponentType> linked_far() {
+    if (std::string text = in_place(); !text.empty()) {
+      const std::size_t name = main_.rfind('/') == main_.npos ? 0 : main_.rfind('/') + 1;
+      in_place_ = main_.substr(0, name) + "pld_in_place_" + main_.substr(name);
+      files_[in_place_] = std::move(text);
+      auto before = std::exchange(out_->messages, {});
+      auto all = linked(Of::Far);
+      const bool ok = all && std::none_of(out_->messages.begin(), out_->messages.end(), [](const auto& m) { return m->error; });
+      out_->messages = std::move(before);
+      if (ok) return all;
+      in_place_.clear();
+      for (Table& t : tables_) t.in_place = false;
+    }
+    return linked(Of::Far);
+  }
+
+  /// The author's text with each array that its Params declares as a type of tables.slang instead, which says so in tables_.
+  /// Empty where there is none. An array that is ever named but to read an entry or its count stays as it is: what takes it
+  /// whole may be another function than the one that takes such a type. Loops all through, as std::regex goes a level deeper
+  /// with each character of a long comment.
+  std::string in_place() {
+    std::vector<bool> whole(tables_.size());
+    std::vector<std::size_t> declared(tables_.size());
+    std::string out = in_place_but(whole, declared);
+    const std::string code = out.empty() ? std::string() : code_of(q_.files[0]->text);
+    bool any = false;
+    for (std::size_t k = 0; k < tables_.size() && !out.empty(); ++k) {
+      if (!tables_[k].in_place) continue;
+      const std::string& name = out_->fields[k]->name;
+      for (const auto& f : q_.files) {
+        const std::string other = f == q_.files[0] ? std::string() : code_of(f->text);
+        const std::string& c = f == q_.files[0] ? code : other;
+        const bool bare = find_word(c, "extension") != c.npos;  // which names a field without what holds it, as Params itself does
+        for (std::size_t at = find_word(c, name); at != c.npos && !whole[k]; at = find_word(c, name, at + 1)) {
+          if (&c == &code && at == declared[k]) continue;
+          std::size_t before = at;
+          while (before && std::isspace(static_cast<unsigned char>(c[before - 1]))) --before;
+          if (!bare && !(&c == &code && params_from_ < at && at < params_to_) && !(before && (c[before - 1] == '.' || c[before - 1] == '>'))) continue;
+          const std::size_t next = past_blanks(c, at + name.size());
+          whole[k] = !(c.compare(next, 1, "[") == 0 || (c.compare(next, 1, ".") == 0 && word_at(c, past_blanks(c, next + 1), "getCount")));
+        }
+      }
+      any = any || whole[k];
+    }
+    if (!any) return out;
+    for (Table& t : tables_) t.in_place = false;
+    return in_place_but(whole, declared);
+  }
+
+  static bool of_word(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }
+  static std::size_t past_blanks(const std::string& s, std::size_t at) {
+    while (at < s.size() && std::isspace(static_cast<unsigned char>(s[at]))) ++at;
+    return at;
+  }
+  static bool word_at(const std::string& s, std::size_t at, std::string_view word) {
+    return at < s.size() && s.compare(at, word.size(), word) == 0 && (!at || !of_word(s[at - 1])) && (at + word.size() >= s.size() || !of_word(s[at + word.size()]));
+  }
+  static std::size_t find_word(const std::string& s, std::string_view word, std::size_t from = 0) {
+    std::size_t at = s.find(word, from);
+    while (at != s.npos && !word_at(s, at, word)) at = s.find(word, at + 1);
+    return at;
+  }
+
+  /// in_place(), but for the fields that `whole` says. `declared`: where the text declares each that it takes.
+  std::string in_place_but(const std::vector<bool>& whole, std::vector<std::size_t>& declared) {
+    const std::string& text = q_.files[0]->text;
+    const std::string code = code_of(text);
+    std::size_t import = code.npos;  // past it
+    for (std::size_t at = find_word(code, "import"); at != code.npos && import == code.npos; at = find_word(code, "import", at + 1)) {
+      std::size_t name = past_blanks(text, at + 6);  // which may be in quotes, and `code` lacks those
+      name += text.compare(name, 1, "\"") == 0;
+      if (word_at(text, name, "palladion") && (word_at(text, name + 10, "shader") || word_at(text, name + 10, "space"))) import = code.find(';', at);
+    }
+    if (import++ == code.npos) return {};
+    // The end of what opens at `at`.
+    const auto closing = [&](std::size_t at) {
+      int deep = 0;
+      for (; at < code.size(); ++at)
+        if (code[at] == '{') ++deep;
+        else if (code[at] == '}' && !--deep) break;
+      return at;
+    };
+    const auto opening = [&](std::size_t from, std::size_t to, const std::string& name) {
+      for (std::size_t at = find_word(code, "struct", from); at < to; at = find_word(code, "struct", at + 1)) {
+        if (!word_at(code, past_blanks(code, at + 6), name)) continue;
+        if (const std::size_t brace = code.find_first_of(";{}", at); brace < to && code[brace] == '{') return brace;
+      }
+      return code.npos;
+    };
+    const std::size_t type = opening(import, code.size(), q_.type_name);
+    if (type == code.npos) return {};
+    const std::size_t params = opening(type, closing(type), "Params");
+    if (params == code.npos) return {};
+    const std::size_t end = closing(params);
+    params_from_ = params, params_to_ = end;
+    std::string out = text.substr(0, import) + " import palladion.graph.tables;" + text.substr(import, params + 1 - import);
+    bool some = false;
+    // One statement after another, a function's body the end of one; and in it, its marks, its type, and its names with what
+    // follows each.
+    for (std::size_t from = params + 1; from < end;) {
+      std::size_t to = from;
+      for (int deep = 0; to < end; ++to) {
+        const char c = code[to];
+        if (c == ';' && !deep) break;
+        if (c == '{' || c == '(') ++deep;
+        else if ((c == '}' || c == ')') && !--deep && c == '}') break;
+      }
+      std::size_t at = from;  // past the marks
+      for (;;) {
+        at = past_blanks(code, at);
+        if (at < to && code[at] == '[') at = std::min(code.find(']', at), to - 1) + 1;
+        else if (word_at(code, at, "public")) at += 6;
+        else break;
+      }
+      const std::string mark = at < to ? code.substr(from, at - from) : std::string();
+      std::string kind, all;
+      bool known = to < end && code[to] == ';' && at < to && of_word(code[at]), any = false;
+      std::vector<Table*> here;
+      for (std::size_t a = at; known && a <= to;) {
+        std::size_t b = a;
+        for (int deep = 0; b < to && (deep || code[b] != ','); ++b) deep += code[b] == '<' || code[b] == '[' ? 1 : code[b] == '>' || code[b] == ']' ? -1 : 0;
+        const auto trimmed = [&](std::size_t last) {
+          while (last > a && std::isspace(static_cast<unsigned char>(code[last - 1]))) --last;
+          return last;
+        };
+        std::size_t last = trimmed(b);
+        std::string entries;
+        if (last > a && code[last - 1] == ']') {
+          const std::size_t open = code.rfind('[', last);
+          if (!(known = open != code.npos && open > a)) break;
+          entries = code.substr(open, last - open), last = trimmed(open);
+        }
+        std::size_t first = last;
+        while (first > a && of_word(code[first - 1])) --first;
+        const std::string name = code.substr(first, last - first);
+        const std::size_t rest = trimmed(first);  // of the first, its type
+        if (a == at) kind = code.substr(a, rest - a);
+        const auto field = std::find_if(out_->fields.begin(), out_->fields.end(), [&](const auto& f) { return f->name == name; });
+        if (!(known = !name.empty() && (a == at ? !kind.empty() : rest == a) && field != out_->fields.end())) break;
+        const std::size_t k = std::size_t(field - out_->fields.begin());
+        const std::string table = whole[k] ? std::string() : table_type(**field, tables_[k]);
+        if (!table.empty()) here.push_back(&tables_[k]), declared[k] = first;
+        all += mark + (table.empty() ? kind + " " + name + entries : table + " " + name) + ";";
+        any |= !table.empty();
+        a = b + 1;
+      }
+      if (known && any) {
+        // On as many lines as it had, as the lines are told where the text that is meant does not compile.
+        std::replace(all.begin(), all.end(), '\n', ' ');
+        out += all + std::string(std::size_t(std::count(code.begin() + std::ptrdiff_t(from), code.begin() + std::ptrdiff_t(to), '\n')), '\n');
+        for (Table* t : here) t->in_place = true;
+        some = true;
+      } else {
+        out += text.substr(from, std::min(to + 1, end) - from);
+      }
+      from = to + 1;
+    }
+    return some ? out + text.substr(end) : std::string();
   }
 
   static constexpr SlangInt kShipped = 0, kMetal = 1, kPlain = 2;  // the session's targets
@@ -432,13 +599,14 @@ class Job {
     }
     const auto counting = repeats_ ? linked(Of::Passes) : nullptr;
     const auto pushed = linked(Of::Near);
-    const auto shipping = !block.far ? pushed : linked(Of::Far);
-    if (!pushed || !shipping || (repeats_ && !counting)) return;
+    const bool later = block.painted;  // once it is known what of its light it looks at, as that alone lies there
+    auto shipping = !block.far ? pushed : pushed && !later ? linked_far() : nullptr;
+    if (!pushed || (!shipping && !later) || (repeats_ && !counting)) return;
     out_->kernel = kernel_name(point_, format_, repeats_);
     std::optional<Beside> counts, counts_plain;
     if (counting) counts.emplace(*this, counting, kShipped), counts_plain.emplace(*this, counting, kPlain);
     std::optional<Beside> metal;
-    if (q_.metal) metal.emplace(*this, shipping, kMetal);
+    if (q_.metal && shipping) metal.emplace(*this, shipping, kMetal);
     Beside plain(*this, pushed, kPlain);
     const std::string spirv = emit(pushed, kShipped);
     const std::vector<std::uint32_t> words = words_of(spirv);
@@ -453,6 +621,10 @@ class Job {
       const std::vector<Fault> faults = scan(*m, with);
       for (const Fault& f : faults) fault(f);
       if (faults.empty() && block.surface && !reads(*m, with, block)) return;
+      if (faults.empty() && later) {
+        if (!(shipping = linked_far())) return;
+        if (q_.metal) metal.emplace(*this, shipping, kMetal);
+      }
       const auto loops = faults.empty() ? parse(words_of(plain.get()), why, true) : std::nullopt;
       if (loops) {
         const Work all = work(*loops, with);
@@ -474,6 +646,7 @@ class Job {
     if (m) {
       out_->examined.assign(spirv.begin(), spirv.end());
       if (block.far) {
+        if (!shipping) return;  // after its faults
         if (auto p = parse_any(words_of(emit(shipping, kShipped)))) push(false, as_bytes(shipped(*p, block.surface)));
       } else {
         push(false, as_bytes(shipped(*m)));
@@ -560,6 +733,7 @@ class Job {
     const std::vector<bool> used = pushed_leaves_read(m, with);
     if (!without(used)) return false;
     if (used[kPointOne]) out_->reads |= kLetsThrough;
+    if (placed_) out_->reads |= kStatesPlace;
     if (const auto from = used.begin() + kPointWords; block.painted && std::any_of(from + out_->lamps * kLampWords, from + kMostLamps * kLampWords, [](bool b) { return b; }))
       return say("reads more of light.lamps than its `lamps`, which is " + std::to_string(out_->lamps) + ": the others would be dark");
     if (block.painted) {  // what it is told and looks at, so that the engine works out no more
@@ -632,6 +806,7 @@ class Job {
   static constexpr const char* kSlope = "takes a derivative (ddx, Sample), and neighbouring pixels are not together where it runs; what a pixel covers is passed in, for SampleGrad or resolved()";
 
   slang::ISession& session_;
+  Files& files_;  // what the session finds
   const wire::CompileT& q_;
   const std::string ours_;  // before the names of the modules made here, which the session keeps
   std::unique_ptr<wire::CompiledT> out_;
@@ -642,6 +817,9 @@ class Job {
   Point point_ = kDataTexel;
   Format format_ = kHalf4;
   bool repeats_ = false, sized_ = false, placed_ = false;
+  std::vector<Table> tables_;  // by field
+  std::string in_place_;       // the module of in_place(), or none
+  std::size_t params_from_ = 0, params_to_ = 0;  // the braces of Params in the author's text, once in_place() has looked
 };
 
 }  // namespace
@@ -650,7 +828,7 @@ class Job {
 /// A file is its path, in the code's lines too: Slang's own way with a plain file system names one by its last part.
 class Compiler::Files final : public ISlangFileSystemExt {
  public:
-  std::map<std::string, std::string, std::less<>> all;
+  Job::Files all;
 
   SlangResult SLANG_MCALL queryInterface(SlangUUID const& u, void** o) override {
     *o = castAs(u);
@@ -747,7 +925,7 @@ Compiler::Compiler() : files_(std::make_unique<Files>()) {
   warm.type_name = "PldWarm";
   warm.frame_height = 8;
   for (const auto& f : warm.files) files_->all[f->path] = f->text;
-  const auto done = Job(*session_, warm, "warm/").run();
+  const auto done = Job(*session_, files_->all, warm, "warm/").run();
   if (done->codes.empty()) throw std::runtime_error("the Slang compiler does not compile: " + (done->messages.empty() ? std::string("no message") : done->messages[0]->text));
 }
 
@@ -755,7 +933,7 @@ Compiler::~Compiler() = default;
 
 std::unique_ptr<wire::CompiledT> Compiler::compile(const wire::CompileT& q) {
   for (const auto& f : q.files) files_->all.emplace(f->path, f->text);  // the engine's own stay
-  return Job(*session_, q).run();
+  return Job(*session_, files_->all, q).run();
 }
 
 }  // namespace palladion::shaderc

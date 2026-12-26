@@ -250,6 +250,13 @@ class Check {
             textures.erase(at);
             if (!grid) {
               field(i, "gives " + is + ", a texture; it reads a column of a SampledField");
+            } else if (f->type() == S::ShaderFieldType::Texture && axes_of(*grid) == 2) {
+              // A table: its places are the texels, which hold its numbers as they are.
+              const S::Column* of = grid->columns() && column < grid->columns()->size() ? grid->columns()->Get(column) : nullptr;
+              if (of && of->source() != S::ColumnSource::Constant) field(i, "gives " + is + ", numbers on a grid that change; a Field2 reads those");
+              if (f->color()) field(i, "gives " + is + " marked [Color], a table of numbers, which hold no colours; the field is a Tex2D without the mark");
+              for (const S::FieldAxis* a : *grid->axes())
+                if (a->count() > GridTexture::kMost) field(i, "gives " + is + ", a table of " + std::to_string(a->count()) + " places along a side; a texture has at most " + std::to_string(GridTexture::kMost));
             } else if (!axes) {
               field(i, "gives " + is + ", numbers on a grid; a Field" + std::to_string(axes_of(*grid)) + " reads them");
             } else {

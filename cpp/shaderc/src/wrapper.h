@@ -56,6 +56,7 @@ constexpr struct {
 /// Of `reads` in what is baked: the bit of the first of kArrivingParts, set where the code looks at it (eval::ArrivingUses).
 constexpr std::uint32_t kUsesFrom = 16;
 /// And past room for more of those: set where the code can give an opacity.
+constexpr std::uint32_t kStatesPlace = 1u << 23;  // where it states where its light is asked (material_points.slang)
 constexpr std::uint32_t kLetsThrough = 1u << 24;
 constexpr std::uint32_t kLampWords = 12, kArrivingWords = kMostLamps * kLampWords + 21;
 /// Where parts begin among a point's words; then a word with a 1 where the kernel is to store what the shader reads, and one that is
@@ -79,13 +80,25 @@ struct Block {
 };
 Block block_of(const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool repeats, std::uint8_t point = kDataTexel);
 
+/// Of a field that is an array, what its row in the messages does not tell: a matrix's rows and an array's entries are one
+/// count there.
+struct Table {
+  std::uint32_t entries = 0, rows = 1;  // 0: no array; and the rows of each entry, a matrix's
+  bool in_place = false;                // in the code that is shipped the field is a type of tables.slang, not an array
+};
+/// An array of no more entries is given entry by entry, and what the checker knows of each it knows by itself. Of a longer one
+/// that is what the compiler's time went to: 240 rows took it 20 s, and it takes 0.1 s to give them at once.
+constexpr std::uint32_t kFewEntries = 8;
+/// That type for a field, or nothing where there is none.
+std::string table_type(const wire::FieldT& field, const Table& table);
+
 struct Kernel {
   Point point;
   Format format;  // a DataTexel's
   std::string module_path, type_name;
   double frame_height = 0;
   bool repeats = false, sized = false;  // it is an IFramePasses or an IDataPasses; and an IPassSize
-  bool placed = false;                  // an ILitAtPlace
+  std::uint32_t told = 0;               // of a painted surface's kernel that is shipped: material_points.slang's `told`
 };
 /// Of a type that states where its light is asked, the kernel that asks it (wrapper's `place`).
 constexpr const char* kPlaceKernel = "light_place.v1";
@@ -93,12 +106,13 @@ const char* kernel_name(Point point, Format format, bool repeats);
 constexpr const char* kEntry = "csPackage";
 
 /// `far`: read the values through their address; of a surface's shader, the kernel that is shipped.
-std::string wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool far);
+/// `tables` has a row for each field.
+std::string wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables, bool far);
 /// Of an ILitAtPlace, the kernel that asks its `place`. The one that is examined is pushed a surface's point as `eval`'s is, whose
 /// words for `own`, `normal`, `uv`, `uv2`, `color` and `value` are those of a PlacePoint, and stores PlaceSaid.
-std::string place_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool far);
+std::string place_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables, bool far);
 enum PlaceSaid : std::uint32_t { kSaidLength, kSaidClear };  // floats: the square of its normal's length; `clear`
 /// What passes.h runs: the count of passes, the size of one, and whether the type gives sizes.
-std::string passes_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields);
+std::string passes_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables);
 
 }  // namespace palladion::shaderc

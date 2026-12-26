@@ -949,12 +949,13 @@ scene.play(look.animate.set(amount=.8))
 
 - **`IFrameEffect`** changes a pixel from its own colour. **`IFrameFilter`** also reads the pixels round it, `frame.load(int2(dx, dy))`, as far as the `reach=` you give in Python. **`IDataTexel`** makes a texture once (paper, noise, a table): `P.ShaderTexture("look.slang", "Paper", size=(1024, 1024), ...)`, given to a `Tex2D` field of another shader.
 - **`Params` is your own list of values**: numbers, vectors, matrices, `Tex2D` and `Sampler`, in any order. Python gives each by its name, and animates it with `.animate.set(...)`. `[Color]` marks a colour, `[Range(low, high)]` holds a value between two numbers. A `Tex2D` takes a picture's file, too.
+- **A table** of up to 1024 rows is an array in `Params`, `float4 rows[240]`, given as an array of as many rows; a pixel pays for the rows it reads, not for the table. A longer one is a `Tex2D` given an array of floats, height by width by 1, 2 or 4 (`np.stack([times, heights], -1).reshape(50, 100, 2)`): each number arrives as it is, read by `p.table.Load(int3(column, row, 0)).xy`. float16 stays so, any other number has 32 bits.
 - **Measure in the frame's units, not in pixels**: `at.position` runs from the middle, y up, and `at.step` is a pixel's side. Then a preview and a 4K master look alike. A pattern finer than a pixel fades to its mean with `lerp(mean, pattern, resolved(period, at.step))`.
 - **Colours are linear light.** What should look like ink or paint multiplies the encoded colour: `linear(encoded(colour.rgb) * paper)`.
 - **There is no time.** What moves is a value the scene moves, so a frame that shows the same is drawn once. `random(seed, ...)` holds still from frame to frame; give it a value that moves to make it flicker.
 - **Every loop counts to a limit** with a greatest value: `for (int i = 0; i < 64 && more; ++i)`, or `clamp(p.count, 0, 64)`.
 - **A shader may run many times over**, each pass reading all of what the pass before wrote: a wide glow, a flood of distances, a pattern that grows. Write `IFramePasses` for the frame or `IDataPasses` for a texture, and say how often: `static int passes(Params p, int2 extent, float step) { return ...; }`. The count may follow a value the scene moves. With `IPassSize` a pass has a size of its own, so a wide blur can go down to a small picture and up again. Nothing changes in Python, and there is no `reach=`. [`examples/growth`](../examples/growth/scene.py) has one of each.
-- A mistake is told with the file and line, in the Slang or in the script.
+- A mistake is told with the file and line, in the Slang or in the script. Each shader is tried on some pixels with what the scene gives it, at the ends of every animation of its values and between them, so a number that is none is found there, before a blur spreads it.
 
 ### A surface of your own
 
@@ -1043,8 +1044,9 @@ struct Strokes : ILitAtPlace {
     static const uint reads = 0;
     static const uint lamps = 1;
     static LightPlace place(Params p, PlacePoint at) {
-        const float3 middle = (floor(at.own / p.size) + 0.5) * p.size;  // the mark's middle, in the thing's own space
-        return { middle, at.normal, 0.05 };  // 0.05: what is nearer than 5 cm throws no shadow on it, the thing itself most of all
+        const float3 middle = (floor(at.own / p.size) + 0.5) * p.size;  // the mark's middle, in the thing's own space,
+        const float3 on = ontoSurface(at, middle, 0.1 * p.size);  // and on the surface, the same for all the mark's pixels
+        return { on, at.normal, 0.02 };  // 0.02: what is nearer than 2 cm throws no shadow on it, the thing itself most of all
     }
     static Answer eval(Params p, MaterialPoint at, Arriving light) {
         return shown(lerp(p.shade, p.light, light.lamps[0].lit.value));
@@ -1053,6 +1055,7 @@ struct Strokes : ILitAtPlace {
 ```
 
 - `PlacePoint` has `own`, `normal`, `uv`, `uv2`, `color` and `value`: what belongs to the thing. What hangs on who looks isn't there, or the marks would swim as the camera moves.
+- **Put the place on the surface**, as `on` does for a flat face; on a ball it is `normalize(middle)`, and the normal too. A place under the surface lies in the thing's own shadow: single marks go dark in full light.
 - Say the same place from every pixel of a mark: a middle from a grid, a cell or a table, never one worked out from the pixel. A place of its own for each pixel is right too, and dear.
 - `light.open` and `light.around` stay the pixel's own; give the marks' borders a wobble of their own in `eval`.
 
@@ -1085,7 +1088,7 @@ scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_t
 ```
 
 - **It is an object as any other**: moved, turned, scaled, faded, copied. Its fields are numbers of its own, `nebula.density`, `nebula.animate.set(density=9)`. A field `color` is its colour; one named like something else that every object has goes into `values={"width": .1}`.
-- **`march(ray, 96)`** walks through it in 96 steps. `m.place` is where it is, in the thing's own space, and `m.add(light, takes)` says what a unit of the way there sends and how much it takes of what lies behind: `takes=0` only shines, light 0 only darkens, and by colour, `float3(.2, .5, 1)`, what comes through turns red. Too few steps look grainy; walk less far first (`ray.inBall`, `ray.inBox`, `ray.within`), then take more.
+- **`march(ray, 96)`** walks through it in 96 steps. `m.place` is where it is, in the thing's own space, and `m.add(light, takes)` says what a unit of the way there sends and how much it takes of what lies behind: `takes=0` only shines, light 0 only darkens, and by colour, `float3(.2, .5, 1)`, what comes through turns red. Along a ray without an end (a thing without a size, before the sky) the steps grow with the distance, 1000 units far. Too few steps look grainy; walk less far first (`ray.inBall`, `ray.inBox`, `ray.within`), then take more.
 - **What has a formula needs no steps**: return `Along(light, through)`, the light of the whole way and the share of what lies behind that comes through. Mist of one thickness is `exp(-thick * (ray.far - ray.near))`.
 - **`noise(seed, place, width, octaves)`** makes clouds, 0 to 1. Give it how wide a step or a pixel is there (`m.width`), in the same units, and what is too fine to see fades out in place of shimmering. It serves surfaces as well.
 - **`size=` is the box it lies in**, before it is scaled; make it as small as the thing. Without one it is everywhere, for a formula that says how far mist reaches. `detail=.5` draws what is soft at half the size, at a third of the cost.

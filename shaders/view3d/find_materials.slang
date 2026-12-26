@@ -148,7 +148,7 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
         const uint reads = c.reads & 255u;
 #ifdef VIEW_PAINTED
         const bool painted = (c.reads & kPainted) != 0u;
-        const uint own = materialPointWords(reads), lamps = c.reads >> 8 & 15u, words = painted ? own + arrivingWords(lamps) : kThroughWords;
+        const uint own = materialPointWords(reads), words = painted ? own + arrivingWords(c.reads) : kThroughWords;
 #else
         const bool painted = false;
 #endif

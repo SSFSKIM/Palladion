@@ -66,7 +66,7 @@ Said saidAt(uint* from, uint* to) {
     const float size = length(p.normal);
     o.normal = octahedral(p.normal / size, 14);
     o.clear = asfloat((asuint(max(p.clear, 0.0)) + 0x1000u) & ~0x1fffu);
-    o.lit = most < 255u && size > 0.0 && isfinite(size) && isfinite(o.clear);
+    o.lit = most < 255u && size > 0.0 && isfinite(size) && isfinite(o.clear) && all(isfinite(p.own));
     return o;
 }
 
@@ -83,8 +83,7 @@ uint made(Said s, uint triangle, bool front) {
     const uint n = g.places->count.add(1u);
     g.counts->max(n + 1u);
     if (n >= g.room) return n;  // the frame is drawn again
-    if ((n & 63u) == 0u) g.places->x.add(1u);
-    g.places->y.max(1u), g.places->z.max(1u);
+    if ((n & 63u) == 0u) g.places->x.max(min(n >> 6, 1023u) + 1u), g.places->y.max((n >> 16) + 1u), g.places->z.max(1u);  // shadows/placed.slang's rows
     g.places->room.max(g.room), g.places->slots.max(g.slots);
     const Chunk chunk = chunkOf(SHADED, triangle);
     const Placed placed = placeOf(chunk);
@@ -105,7 +104,7 @@ void csMerge(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
     const MaterialRun run = g.runs[n];
     if (i >= run.count) return;
     const uint told = codeReads(g.tables, g.looks[g.points[run.first + 1u] & 0x7fffffffu].code), own = materialPointWords(told & 255u);
-    const uint at = run.first + i * (own + arrivingWords(told >> 8 & 15u));
+    const uint at = run.first + i * (own + arrivingWords(told));
     uint* from = g.points + at;
     uint* to = from + own;
     const Said mine = saidAt(from, to);

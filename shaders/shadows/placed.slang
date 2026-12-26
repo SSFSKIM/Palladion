@@ -17,7 +17,9 @@ struct LightPlace {
     uint whose;    // what it moves with over the shutter: 0 nothing; 1 + a draw; or kCopied | a copy, by its place in engine.copies
     uint pad0, pad1;
 };
-struct LightPlaces { uint3 groups; uint count; uint pad[4]; LightPlace first; };  // `groups`: of 64 places
+// `groups`: of 64 places, and where they are more than kPlaceRow groups in rows of so many.
+struct LightPlaces { uint3 groups; uint count; uint pad[4]; LightPlace first; };
+static const uint kPlaceRow = 1024u;  // merge_places.slang writes by it
 
 struct Push {
     ShadowFrame* frame;
@@ -34,7 +36,7 @@ struct Push {
 #ifdef MOVES
 uint* copies() { return gPlaced.copies; }
 #endif
-static const uint kListHead = 8u, kAcross = 256u;  // groups of csMany in a row
+static const uint kListHead = 8u, kAcross = 1024u;  // groups of csMany in a row
 static const uint kFew = 128u, kMany = 512u;  // the widest thing that the first may all miss hides a twentieth of a sun, of half as many a twelfth
 
 float3 normalOf(uint w) { return fromOctahedral(w, 16); }
@@ -49,7 +51,8 @@ Spot spotAt(ShadowFrame* f, LightPlace p) {
     uint4* moves = (uint4*)(uint64_t(f) + uint64_t(f->moves));
     o.only = kMoments;
     if (p.whose >= kCopied) {
-        o.mover = (copyAt(copies(), placesOf(f)->now, p.whose & ~kCopied)->word & kCopyMoves) != 0u ? p.whose : 0u;
+        // Copies that all rest have no table of where they are (frame.cpp, put_after).
+        if (moves->z != 0u) o.mover = (copyAt(copies(), placesOf(f)->now, p.whose & ~kCopied)->word & kCopyMoves) != 0u ? p.whose : 0u;
     } else if (p.whose != 0u) {
         const uint word = ((uint*)(moves + 1u + 3u * kMoments * moves->x))[p.whose];
         if ((word >> 31) != 0u) o.only = moves->y;
@@ -92,7 +95,7 @@ uint shareOf(float2 v) { return v.x > 0.0 ? uint(saturate(v.y / v.x) * 65535.0 +
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csPlaced(uint3 id : SV_DispatchThreadID) {
-    const uint i = id.x;
+    const uint i = id.x + 64u * kPlaceRow * id.y;
     if (i == 0u) gPlaced.list[4] = gPlaced.room, gPlaced.list[5] = gPlaced.places->count;
     if (i >= min(gPlaced.places->count, gPlaced.room)) return;
     ShadowFrame* f = gPlaced.frame;

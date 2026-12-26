@@ -86,8 +86,8 @@ std::vector<graph::NodeRef> add_shares_from_first(graph::GraphBuilder&, const sc
                                                   std::span<const CastScenes> scenes, float opacity = 1);
 
 /// The least and the greatest share of each lamp within the shutter, for the surfaces that answer light by colours of their own
-/// (scene::answers_light), in view3d::kLampChangesForm. A colour that steps over the light is then the mean of what it is at the one
-/// and at the other, by how the mean lies between them, where the colour of the mean would be one that was never there.
+/// (scene::answers_light), and for how much of it a share goes from the one to the other, in view3d::kLampChangesForm. A colour that steps
+/// over the light is then the mean of what it is at each, where the colour of the mean light would be one that was never there.
 inline constexpr char kLampChanges[] = "engine.lamp_changes";
 /// The nodes of a view of a blurred frame, one for each of its add_shares', asked `whole`; none where no such surface is or nothing moves.
 std::vector<graph::NodeRef> add_changes(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, std::span<const graph::NodeRef> shares,
