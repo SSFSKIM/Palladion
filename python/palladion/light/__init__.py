@@ -61,7 +61,6 @@ LAYER_LIES, LAYER_BLUR, LAYER_FAR, LAYER_REACH = .4, .12, 1.5, 5.0
 HOLLOW = .4
 # Of an image of marks: as many pixels as the brush's size is long, but no more than a frame of 4K shows of it, and some even so.
 _PIXELS, _HAIRS, _LINES, _LEAST = 1400, 1024, 2160, 16
-_FINER = 1.1  # by this much larger than the plays leave it a thing has to be seen for finer marks, or a breath would change them
 _BLANK = np.zeros((1, 1, 4), np.uint8)
 
 
@@ -892,7 +891,7 @@ def finer(compiler) -> None:
     for (*_, body), size in zip(things, largest(compiler, [t[:3] for t in things], near) or ()):
         most[body] = max(most.get(body, 0.0), lines * size)
     for body, fine in most.items():
-        if fine > _FINER * body.fine:
+        if fine > (1 + 1e-6) * body.fine:  # by more than numbers are rounded
             body.fine = fine
 
 

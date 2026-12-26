@@ -277,14 +277,27 @@ def by_a_value(s, h) -> None:
     (lambda s, h: (h.scale(1 + 3 * X.sin(P.time())), s.wait(4)), 4),
     (lambda s, h: (s.play(h.animate.scale(4)), s.play(h.animate.scale(.25)), close(s, h)), 4),  # neither is large in the other's time
     (lambda s, h: (h.scale(2), close(s, h), s.play(h.animate.scale(.5))), 8),
-    (lambda s, h: s.play(close(s, h) or h.animate(rate_func=P.there_and_back).scale(1.05)), 4),
-    (lambda s, h: s.play(h.animate(rate_func=P.there_and_back).scale(1.05)), 1),  # a breath leaves the marks as they are
     (lambda s, h: (h.fix_in_frame(), s.add(P.Dot()), close(s, h)), 1),
 ])
 def test_marks_are_as_fine_as_what_is_large_in_between_shows_them(play, larger, pld_ir) -> None:  # noqa: F811
     small = lambda: P.Circle(.1, fill_opacity=1)  # noqa: E731
     first = seen_as(lambda s, h: s.wait(1), small)
     assert seen_as(play, small) == pytest.approx(larger * first, abs=3)
+
+
+def test_marks_are_as_fine_as_a_camera_that_follows_a_value_comes_near(pld_ir) -> None:  # noqa: F811
+    def play(s, h, value):
+        near = P.ValueTracker(1)
+        try:
+            s.camera.frame.set(height=8 / near.value)
+        except (TypeError, NotImplementedError) as e:  # a camera of before C4's goes by its own animations alone
+            pytest.skip(str(e))
+        s.play(near.animate(rate_func=value).set_value(4))
+
+    small = lambda: P.Circle(.1, fill_opacity=1)  # noqa: E731
+    first = seen_as(lambda s, h: s.wait(1), small)
+    for rate in (P.smooth, P.there_and_back):
+        assert seen_as(lambda s, h, rate=rate: play(s, h, rate), small) == pytest.approx(4 * first, abs=3)
 
 
 def test_marks_are_as_the_script_leaves_a_thing_where_its_size_is_not_known_between(pld_ir, monkeypatch) -> None:  # noqa: F811
