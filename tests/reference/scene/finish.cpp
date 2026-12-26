@@ -1,8 +1,10 @@
 #include "finish.h"
+#include "sample.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <numbers>
@@ -65,50 +67,96 @@ Vec gives_bloom(const Vec& h, double from) {
   return m > from && m > 0 ? h * ((m - from) / m) : Vec{};
 }
 double gives_halation(const Vec& h, double from) { return std::max(top(h) - std::max(from, 1.0), 0.0); }
+double level(double from, double over, double written, double lit) {
+  if (!(from < 1)) return from;
+  const double o = std::max(written, 0.0), s = std::max(lit, 0.0), a = std::clamp(over, 0.0, 1.0);
+  return from + (1 - from) * (a + (1 - a) * (o + s > 0 ? o / (o + s) : 0));
+}
 Vec gives_glare(const Vec& n, const Vec& h) {
   const double m = top(h);
   return m > 1 ? each(n, [](double v) { return std::max(v, 0.0); }) * (1 - 1 / m) : Vec{};
 }
 
-void Places::put(std::map<Key, Sum>& to, double step, const Sum& of) {
-  Key key;
-  for (int k = 0; k < 3; ++k) {
-    key[std::size_t(k)] = std::int32_t(std::floor(encode(of.x[k] / of.places) / step));
-    key[std::size_t(k) + 3] = std::int32_t(std::floor(encode(of.y[k] / of.places) / step));
-  }
-  Sum& s = to[key];
-  s.places += of.places, s.x += of.x, s.y += of.y;
-}
 namespace {
-constexpr double kStep = 1.0 / 48;
+/// The cell of what a place shows, by the bits of its seven numbers in turn: cells whose names follow each other lie near.
+std::uint64_t cell_of(const std::array<float, Places::kNumbers>& row) {
+  std::uint64_t name = 0;
+  for (std::size_t k = 0; k < 7; ++k) {
+    const double v = double(row[k + 1]);
+    const std::uint64_t at = std::uint64_t(std::clamp(std::floor((k < 6 ? encode(v) : v) * 48) + 64, 0.0, 511.0));  // up to 230 times white
+    for (std::uint64_t bit = 0; bit < 9; ++bit) name |= (at >> bit & 1) << (bit * 7 + (6 - k));
+  }
+  return name;
 }
-void Places::add(const Vec& x, const Vec& y, const std::array<std::pair<Vec, Vec>, 2>* halves) {
+}  // namespace
+bool Places::Some::fewer(std::size_t most) {
+  std::vector<std::pair<std::uint64_t, std::size_t>> order(rows.size());
+  std::uint64_t mixed = chance;
+  for (std::size_t i = 0; i < rows.size(); ++i) {
+    order[i] = {cell_of(rows[i]), i};
+    mixed = mix(mixed ^ std::bit_cast<std::uint32_t>(rows[i][1]) ^ (std::uint64_t(std::bit_cast<std::uint32_t>(rows[i][5])) << 32));  // each pixel its own
+  }
+  chance = mixed;
+  std::sort(order.begin(), order.end());
+  std::vector<Row> out;
+  std::size_t cells = 0;
+  for (std::size_t i = 0; i < order.size(); ++i) cells += i == 0 || order[i].first != order[i - 1].first;
+  if (cells <= most) {
+    for (std::size_t i = 0; i < order.size();) {
+      std::array<double, kNumbers> sum{};
+      const std::uint64_t cell = order[i].first;
+      for (; i < order.size() && order[i].first == cell; ++i) {
+        const Row& r = rows[order[i].second];
+        sum[0] += double(r[0]);
+        for (std::size_t k = 1; k < kNumbers; ++k) sum[k] += double(r[0]) * double(r[k]);
+      }
+      Row& r = out.emplace_back();
+      r[0] = float(sum[0]);
+      for (std::size_t k = 1; k < kNumbers; ++k) r[k] = float(sum[k] / sum[0]);
+    }
+    rows = std::move(out);
+    return false;
+  }
+  double all = 0, so_far = 0;
+  for (const Row& r : rows) all += double(r[0]);
+  const double step = all / double(most);
+  double next = double(mix(chance ^ 0xD4A3) >> 11) * 0x1p-53 * step;
+  for (const auto& [_, i] : order) {
+    so_far += double(rows[i][0]);
+    int times = 0;
+    for (; next < so_far; next += step) ++times;
+    if (times) out.push_back(rows[i]), out.back()[0] = float(times * step);
+  }
+  rows = std::move(out);
+  return true;
+}
+void Places::Some::add(const Shows& p, float places) {
+  rows.push_back({places, float(p.x.x), float(p.x.y), float(p.x.z), float(p.y.x), float(p.y.y), float(p.y.z), float(p.from)});
+  if (rows.size() >= kHeld) fewer(kHeld / 2);
+}
+void Places::add(const Shows& place, const std::array<Shows, 2>* halves) {
   ++many_;
-  put(whole_, kStep, {1, x, y});
-  if (!halves) return put(halves_, kStep, {1, x, y});
-  const auto differ = [](const Vec& a, const Vec& b) { return std::fabs(a.x - b.x) + std::fabs(a.y - b.y) + std::fabs(a.z - b.z) > 1e-5; };
-  for (const auto& [hx, hy] : *halves) put(halves_, kStep, {0.5, hx * 0.5, hy * 0.5}), told_apart_ |= differ(hx, x) || differ(hy, y);
+  whole_.add(place, 1);
+  if (!halves) return halves_.add(place, 1);
+  const auto differ = [](const Vec& a, const Vec& b) {  // by half a code
+    double off = 0;
+    for (int k = 0; k < 3; ++k) off = std::max(off, std::fabs(encode(a[k]) - encode(b[k])));
+    return off * 255 > 0.5;
+  };
+  for (const Shows& h : *halves) halves_.add(h, 0.5f), told_apart_ = told_apart_ || differ(h.x, place.x) || differ(h.y, place.y) || std::fabs(h.from - place.from) > 0.5 / 255;
 }
 void Places::add(const Places& more) {
-  many_ += more.many_, told_apart_ |= more.told_apart_;
-  for (const auto& [_, s] : more.whole_) put(whole_, kStep, s);
-  for (const auto& [_, s] : more.halves_) put(halves_, kStep, s);
+  many_ += more.many_, told_apart_ = told_apart_ || more.told_apart_;
+  for (const auto& [to, from] : {std::pair{&whole_, &more.whole_}, {&halves_, &more.halves_}}) to->rows.insert(to->rows.end(), from->rows.begin(), from->rows.end()), to->chance ^= from->chance;
 }
 void Places::write(std::vector<float>& to) const {
-  const auto put_all = [&](std::map<Key, Sum> of, double sign) {
-    for (double step = 2 * kStep; of.size() > 96; step *= 2) {
-      std::map<Key, Sum> fewer;
-      for (const auto& [_, s] : of) put(fewer, step, s);
-      of = std::move(fewer);
-    }
-    for (const auto& [_, s] : of) {
-      const Vec x = s.x / s.places, y = s.y / s.places;
-      for (const double v : {sign * s.places / many_, x.x, x.y, x.z, y.x, y.y, y.z}) to.push_back(float(v));
-    }
-  };
   if (!(many_ > 0)) return;
-  put_all(whole_, 1);
-  if (told_apart_) put_all(halves_, -1);
+  const auto put = [&](Some of, std::size_t most, float sign) {
+    const bool drawn = of.fewer(most);
+    for (Row& r : of.rows) r[0] = sign * (r[0] / float(many_) + (drawn ? 2 : 0)), to.insert(to.end(), r.begin(), r.end());
+  };
+  put(whole_, kDrawn, 1);
+  if (told_apart_) put(halves_, kDrawnHalves, -1);
 }
 
 Shoulder::Shoulder(const std::function<double(double)>& own, const std::function<double(double)>& bright, double peak) {
@@ -154,8 +202,8 @@ double between(const std::vector<double>& from, const std::vector<double>& to, d
 double Shoulder::up(double s) const { return s <= same_ ? s : std::max(between(own_, bright_, s), s); }
 double Shoulder::down(double h) const { return h <= same_ ? h : between(bright_, own_, h); }
 
-Vec placed(const Shoulder& shoulder, const Finish& f, const Vec& x, const Vec& y, const Vec& comes) {
-  const Vec own = gives_bloom(y, f.bloom_from) * f.bloom + kRed * (f.halation * gives_halation(y, f.bloom_from));
+Vec placed(const Shoulder& shoulder, const Finish& f, const Vec& x, const Vec& y, double from, const Vec& comes) {
+  const Vec own = gives_bloom(y, from) * f.bloom + kRed * (f.halation * gives_halation(y, f.bloom_from));
   const double s = top(x), most = top(own), t = top(comes), a = std::max(shoulder.up(s), top(y));
   const Vec more = most < t ? comes * (1 - most / t) : s > 0 ? x * ((t - most) / s) : Vec{};
   const Vec h = (s > 0 ? x * (a / s) : x) + more;
@@ -254,6 +302,22 @@ Vec bent(const Vec& u, double peak) {
 }
 
 namespace {
+/// How far a colour may be off by what each channel of `error` may be: were they off together, or each by itself. `change` tells
+/// what comes of one way of it.
+template <class F>
+Vec off_by(const Vec& error, F&& change) {
+  Vec together, squares;
+  for (const double sign : {1.0, -1.0}) {
+    const Vec d = change(error * sign);
+    for (std::size_t k = 0; k < 3; ++k) (k == 0 ? together.x : k == 1 ? together.y : together.z) = std::max(together[int(k)], std::fabs(d[int(k)]));
+  }
+  for (const Vec& one : {Vec{error.x, 0, 0}, Vec{0, error.y, 0}, Vec{0, 0, error.z}})
+    if (largest(one) > 0) {
+      const Vec d = change(one), e = change(one * -1);
+      for (int k = 0; k < 3; ++k) (k == 0 ? squares.x : k == 1 ? squares.y : squares.z) += std::pow(std::max(std::fabs(d[k]), std::fabs(e[k])), 2);
+    }
+  return {std::max(together.x, std::sqrt(squares.x)), std::max(together.y, std::sqrt(squares.y)), std::max(together.z, std::sqrt(squares.z))};
+}
 void told(const std::vector<float>& v, std::size_t n, const char* what) {
   if (v.size() != n) throw std::invalid_argument(std::string("a frame without ") + what + " is not finished");
 }
@@ -353,7 +417,7 @@ Added added(const Unfinished& u, const Finish& f, int threads, const std::functi
         for (std::size_t i = 0; i < 3; ++i) channel(error, i) = f.glare * (std::sqrt(squares[int(i)]) + std::fabs(off[int(i)]));
         const std::size_t p = std::size_t(y) * w + x;
         if (!glare_look) more[p] += veil, out.error[p] += error;
-        else more[p] += glare_look(veil), out.error[p] += each(glare_look(veil + error) - glare_look(veil), [](double v) { return std::fabs(v); });
+        else more[p] += glare_look(veil), out.error[p] += off_by(error, [&](const Vec& e) { return glare_look(veil + e) - glare_look(veil); });
       }
     });
   }
@@ -383,41 +447,47 @@ Finished finished(const Unfinished& u, const Finish& f, int threads, const Scree
       return {x - at(u.taken) + t, x_error + at(u.taken_error) + t_error};
     }
     // The mean over the places of how each changes: as they are, and as halves of their points have them.
-    const auto change = [&](const Vec& comes, double brighter, Vec* halves, Vec* squares) {
-      Vec whole, half;
-      double told_half = 0;
+    struct Told {
+      Vec halves, squares;  // and over the places, the mean of its squares
+      Vec by_chance;        // the variance of 1.5 times the one less 0.5 times the other, by which places stand for their cells
+    };
+    const auto change = [&](const Vec& comes, double brighter, Told* told) {
+      Vec whole, half, last;
+      float before = 0;
       for (std::size_t k = from[p]; k < from[p + 1]; ++k) {
         const float* c = &u.seen[k * Places::kNumbers];
+        const bool drawn = std::fabs(c[0]) >= 2;
+        const double share = std::fabs(double(c[0])) - (drawn ? 2 : 0);
         Vec px{c[1], c[2], c[3]}, py{c[4], c[5], c[6]};
         if (brighter != 1) {  // the light of what is seen, and what is written alike
-          const double before = solids->shoulder.up(top(px)), after = solids->shoulder.up(top(px) * brighter);
-          px = px * brighter, py = py * (before > 0 ? after / before : 1);
+          const double dim = solids->shoulder.up(top(px)), bright = solids->shoulder.up(top(px) * brighter);
+          px = px * brighter, py = py * (dim > 0 ? bright / dim : 1);
         }
-        const Vec d = (placed(solids->shoulder, f, px, py, comes) - px) * std::fabs(double(c[0]));
-        if (c[0] < 0) half += d, told_half -= double(c[0]);
-        else {
-          whole += d;
-          if (squares) *squares += d * d / double(c[0]);
+        const Vec own = placed(solids->shoulder, f, px, py, double(c[7]), comes) - px;
+        (c[0] < 0 ? half : whole) += own * share;
+        if (told && c[0] > 0) told->squares += own * own * share;
+        if (told && drawn && before * c[0] > 0) {  // a step from one to the next: either may stand where the other does
+          const Vec apart = (own - last) / double(c[0] < 0 ? Places::kDrawnHalves : Places::kDrawn);
+          told->by_chance += apart * apart * (0.5 * (c[0] < 0 ? 0.25 : 2.25));
         }
+        last = own, before = c[0];
       }
-      if (halves) *halves = told_half > 0 ? half : whole;
+      const bool halved = before < 0;
+      if (told) told->halves = halved ? half : whole;
       return whole;
     };
-    Vec halves, squares;
-    const Vec whole = change(t, 1, &halves, &squares), bias = (whole - halves) * 0.5, now = x + whole + bias;
+    Told all;
+    const Vec whole = change(t, 1, &all), &halves = all.halves, &squares = all.squares, bias = (whole - halves) * 0.5, now = x + whole + bias;
     // What it is off by: by the light that comes; by its own light, which is as if all of it were so much brighter or darker; by which
-    // places were asked, as if they lay by chance; and by what the look of few points may leave.
+    // places were asked, as if they lay by chance, and which stand for others; and by what the look of few points may leave.
     Vec error;
-    const Vec bright = size(change(t + t_error, 1, nullptr, nullptr) - whole), dim = size(change(each(t - t_error, [](double v) { return std::max(v, 0.0); }), 1, nullptr, nullptr) - whole);
-    double part = 0;
-    for (int k = 0; k < 3; ++k)
-      if (x_error[k] > 0) part = std::max(part, x_error[k] / std::max(std::fabs(x[k]), x_error[k]));
-    part = std::min(part, 0.5);
-    const Vec own = part > 0 ? size(x * part + change(t, 1 + part, nullptr, nullptr) - whole) : Vec{};
+    const Vec by_light = largest(t_error) > 0 ? off_by(t_error, [&](const Vec& e) { return change(each(t + e, [](double v) { return std::max(v, 0.0); }), 1, nullptr) - whole; }) : Vec{};
+    const double much = largest(x_error), part = much > 0 ? std::min(much / std::max(top(x), much), 0.5) : 0;
+    const Vec own = part > 0 ? size(x * part + change(t, 1 + part, nullptr) - whole) : Vec{};
     for (std::size_t k = 0; k < 3; ++k) {
       const int i = int(k);
       const double spread = std::sqrt(std::max(0.0, squares[i] - whole[i] * whole[i]) / std::max(1.0, double(u.seen_from[p])));
-      channel(error, k) = std::max(bright[i], dim[i]) + std::hypot(std::max(own[i], x_error[i]), spread, bias[i]);
+      channel(error, k) = by_light[i] + std::hypot(std::max(own[i], x_error[i]), std::hypot(spread, std::sqrt(all.by_chance[i])), bias[i]);
     }
     return {now, error};
   };
@@ -450,17 +520,24 @@ Finished finished(const Unfinished& u, const Finish& f, int threads, const Scree
   return out;
 }
 
-void lay_fixed(Finished& to, std::size_t pixel, std::span<const Fixed> instants, double error) {
-  for (std::size_t k = 0; k < 3; ++k) {
-    const auto shows = [&](double below) {
-      double light = 0;
-      for (const Fixed& p : instants) light += decode(std::clamp(p.color[int(k)] + (1 - p.alpha) * std::clamp(below, 0.0, 1.0), 0.0, 1.0)) / double(instants.size());
-      return encode(light);
-    };
-    const double below = to.value[pixel * 3 + k], off = to.error[pixel * 3 + k] / 255, now = shows(below);
-    // The mean is of light, and what little light is left open of a dark caption shows most.
-    to.value[pixel * 3 + k] = float(now), to.error[pixel * 3 + k] = float(255 * std::max(shows(below + off) - now, now - shows(below - off)) + error);
-  }
+void lay_fixed(Finished& to, std::size_t pixel, std::span<const Fixed> instants, double error, const Output& output) {
+  if (std::all_of(instants.begin(), instants.end(), [](const Fixed& p) { return p.alpha == 0 && p.color == Vec{}; })) return;
+  const auto shows = [&](const Vec& below) {
+    // What the screen shows below it, and the mix over sRGB's primaries.
+    const Vec held = each(below, [&](double v) { return decode(std::clamp(v, 0.0, encode(output.peak))); });
+    const Vec e = each(output.rec2020 ? from_rec2020(held) : held, [](double v) { return encode(v); });
+    Vec light;
+    for (const Fixed& p : instants) {
+      Vec sum = p.color + e * (1 - p.alpha);
+      if (top(p.color) > p.alpha) sum = {std::min(sum.x, std::max(e.x, 1.0)), std::min(sum.y, std::max(e.y, 1.0)), std::min(sum.z, std::max(e.z, 1.0))};
+      light += decode(sum) / double(instants.size());
+    }
+    return each(output.rec2020 ? to_rec2020(light) : light, [&](double v) { return encode(std::clamp(v, 0.0, output.peak)); });
+  };
+  const auto at = [&](const std::vector<float>& v) { return Vec{v[pixel * 3], v[pixel * 3 + 1], v[pixel * 3 + 2]}; };
+  // The mean is of light, and what little light is left open of a dark caption shows most.
+  const Vec below = at(to.value), now = shows(below), off = off_by(at(to.error) / 255, [&](const Vec& e) { return shows(below + e) - now; });
+  for (std::size_t k = 0; k < 3; ++k) to.value[pixel * 3 + k] = float(now[int(k)]), to.error[pixel * 3 + k] = float(255 * off[int(k)] + error);
 }
 
 std::string written_out(const Finish& f) {

@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <numeric>
 #include <sstream>
 #include <thread>
@@ -24,7 +25,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 21";
+constexpr const char* kRenderer = "exact-3d 23";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -141,9 +142,9 @@ int finish_of_parts(const std::string& from, const std::string& out, int threads
     const std::string path = from + "/unfinished/" + name + ".f32";
     std::vector<float> v;
     if (!std::filesystem::exists(path)) return v;
-    const auto bytes = reference::read_file(path);
-    v.resize(bytes.size() / sizeof(float));
-    std::memcpy(v.data(), bytes.data(), v.size() * sizeof(float));
+    v.resize(std::filesystem::file_size(path) / sizeof(float));  // of a large frame gigabytes
+    std::ifstream file(path, std::ios::binary);
+    if (!v.empty() && !file.read(reinterpret_cast<char*>(v.data()), std::streamsize(v.size() * sizeof(float)))) throw std::runtime_error("cannot read " + path);
     return v;
   };
   u.value = get("value"), u.value_error = get("value_error"), u.taken = get("taken"), u.taken_error = get("taken_error"), u.bloom = get("bloom"), u.bloom_error = get("bloom_error");
@@ -160,7 +161,7 @@ int finish_of_parts(const std::string& from, const std::string& out, int threads
   if (!fixed.empty())
     for (std::size_t i = 0; i < pixels; ++i) {
       const scene::Fixed p{{fixed[i * 5], fixed[i * 5 + 1], fixed[i * 5 + 2]}, fixed[i * 5 + 3]};
-      scene::lay_fixed(f, i, std::span(&p, 1), fixed[i * 5 + 4]);
+      scene::lay_fixed(f, i, std::span(&p, 1), fixed[i * 5 + 4], output);
     }
   std::filesystem::create_directories(out);
   write_raw(out + "/picture.f32", f.value.data(), f.value.size() * sizeof(float)), write_raw(out + "/error.f32", f.error.data(), f.error.size() * sizeof(float));
@@ -413,15 +414,17 @@ int run(int argc, char** argv) {
   reference::FlatFrame drawing;
   std::optional<scene::Finish> finish;
   std::vector<std::shared_ptr<const scene::Over>> flat_fixed;
+  const auto& of_scene = *package->container().package()->composition()->nodes();
+  const bool has_world_layers = std::any_of(of_scene.begin(), of_scene.end(), [](const auto* n) { return n->world() && n->world()->size(); });
+  bool has_finish = false;  // of its own, and not one that changes nothing, by which it comes to PQ
   // `itself`: the frame, with what its finish spreads; else another look at some of it.
   const auto flat_of = [&](int many, const std::vector<std::uint8_t>& some, bool itself) {
     const auto start = std::chrono::steady_clock::now();
     // Layers in the world move within the shutter as it says, whatever its steps; without them each instant is a picture.
-    const auto& nodes = *package->container().package()->composition()->nodes();
-    const bool layers = std::any_of(nodes.begin(), nodes.end(), [](const auto* n) { return n->world() && n->world()->size(); });
+    const bool layers = has_world_layers;
     const std::uint8_t* wanted = some.empty() ? nullptr : some.data();
     const eval::Shutter shutter{.steps = std::uint32_t(exact ? std::max(2, many) : std::max(1, steps)), .angle = std::uint32_t(exact || steps > 1 ? angle : 360)};
-    if (finish) {
+    if (has_finish) {
       const scene::Finish& f = *finish;
       const auto lit = [](const std::array<double, 3>& h) { return scene::Vec{h[0], h[1], h[2]}; };
       reference::UnderFinish under{.exposure = f.exposure, .gives = {}, .from = {}, .cells = scene::cells_for(ask.height)};
@@ -487,6 +490,15 @@ int run(int argc, char** argv) {
       drawn = reference::draw_flat(package->container(), *evaluator, frame, shutter, ask.width, ask.height, ask.tolerance, wanted, ask.threads);
     else drawn = reference::draw_flat(package->container(), *evaluator, times_of(many), ask.width, ask.height, ask.tolerance, wanted, ask.threads);
     scene::Picture p{.width = ask.width, .height = ask.height, .value = drawn.rgb, .error = drawn.error};
+    if (pq) {
+      const auto u = std::make_shared<scene::Unfinished>();
+      u->width = ask.width, u->height = ask.height;
+      for (std::size_t i = 0; i < pixels * 3; ++i) {
+        const double code = double(p.value[i]), light = scene::decode(code);
+        u->value.push_back(float(light)), u->value_error.push_back(float(scene::decode(code + double(p.error[i]) / 255) - light));
+      }
+      p.unfinished = u, drawn.bent.clear();  // that is an ordinary screen's
+    }
     if (itself) drawing = std::move(drawn);
     for (std::size_t i = 0; i < pixels; ++i) p.samples.push_back(some.empty() || some[i]);
     p.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
@@ -497,11 +509,10 @@ int run(int argc, char** argv) {
   if (flat && linear) throw Refused("--linear, of a frame without 3D");
   if (flat) {
     const std::int64_t at = reference::finish_time(package->container(), *evaluator, frame, {.steps = std::uint32_t(exact || steps > 1 ? 2 : 1), .angle = std::uint32_t(exact || steps > 1 ? angle : 360)});
-    finish = scene::finish_of(package->container(), *evaluator, at);
+    finish = scene::finish_of(package->container(), *evaluator, at, false, true), has_finish = finish.has_value();
   } else if (!choices.leave_out.contains("finish")) finish = scene::finish_of(package->container(), *evaluator, opens, pq), choices.finished = true, choices.under_finish = finish.has_value();
-  if (flat && pq) throw Refused("--output pq, of a frame without 3D");
   const bool says_finish = finish.has_value();
-  const scene::Output output = pq ? scene::Output::pq(says_finish) : scene::Output{};
+  const scene::Output output = pq ? scene::Output::pq(says_finish || (flat && has_world_layers)) : scene::Output{};
   if (pq && !finish) finish = scene::Finish{};  // that changes nothing: what comes after the look
   const Instants all = flat ? Instants{} : stages_of(instants, choices);
   scene::Reading reading = std::move(told);
@@ -523,7 +534,7 @@ int run(int argc, char** argv) {
     if (finish->spreads() && !looks[0].has_peaks()) throw Refused("a finish that spreads light, by the look '" + looks[0].name() + "': no page says what that is for a brighter screen");
     if (pq && !looks[0].has_peaks()) throw Refused("--output pq, by the look '" + looks[0].name() + "'");
     const double e = finish->exposure;
-    ask.glows = std::make_shared<const scene::Glows>(scene::Glows{*finish, looks[0].with(output.peak, e, pq), looks[0].has_peaks() ? looks[0].with(100, e) : looks[0].with(1, e), scene::Look("none", "", choices.primaries), output.peak});
+    ask.glows = std::make_shared<const scene::Glows>(scene::Glows{*finish, looks[0].with(output.peak, e, pq), looks[0].has_peaks() ? looks[0].with(100, e) : looks[0].with(1, e), scene::Look("none", "", choices.primaries), output.peak, choices.primaries});
   }
   const scene::Look& view = ask.glows ? ask.glows->own : looks[0];
   for (std::size_t l = 1; l < looks.size(); ++l) ask.also.push_back(&looks[l]);
@@ -540,7 +551,6 @@ int run(int argc, char** argv) {
     const auto& over = flat ? flat_fixed : all.fixed;
     picture.by_pixel.clear(), picture.by_pixel_error.clear();
     const bool lies_over = std::any_of(over.begin(), over.end(), [](const auto& p) { return p != nullptr; }), still = over.empty() || std::equal(over.begin() + 1, over.end(), over.begin());
-    if (lies_over && pq) throw Refused("what is fixed to the frame, on PQ");
     if (lies_over && still)
       for (int y = 0; y < ask.height; ++y)
         for (int x = 0; x < ask.width; ++x) {
@@ -559,7 +569,7 @@ int run(int argc, char** argv) {
             paints.push_back({p.color, p.alpha}), error = std::max(error, o ? o->error(x, y) : 0);
             if (still) break;
           }
-          scene::lay_fixed(f, i, paints, error);
+          scene::lay_fixed(f, i, paints, error, output);
         }
       picture.value = std::move(f.value), picture.error = std::move(f.error);
     } else if (lies_over && !still) throw Refused("a part of a frame with a finish, over which something changes while the shutter is open");
@@ -687,7 +697,7 @@ int run(int argc, char** argv) {
     else if (steps > 1) j.key("shutter").obj().kv("steps", steps).kv("angle", angle).end();
     else j.key("shutter").obj().kv("steps", 1).end();
     j.kv("look", looks[l].name()).kv("look_definition", looks[l].definition()).kv("primaries", choices.primaries == scene::Primaries::Srgb ? "srgb" : "rec2020").kv("look_at", ask.look_at == scene::LookAt::Place ? "place" : "pixel");
-    if (pq) j.kv("output", "pq").kv("primaries_of_picture", "rec2020");
+    if (pq) j.kv("output", "pq").kv("primaries_of_picture", ask.only.empty() ? "rec2020" : "srgb: before the finish, held at white");
     if (!flat || says_finish) {
       j.key("finish").obj().kv("is", says_finish ? ask.only.empty() ? "finish-1" : "not laid on a part of the frame: --finish-of" : reading.undrawn.contains("finish") || choices.leave_out.contains("finish") ? "left out" : "none");
       if (says_finish) {
@@ -731,6 +741,7 @@ int run(int argc, char** argv) {
     j.kv("seed", (unsigned long long)ask.seed).kv("tolerance", ask.tolerance).kv("samples_times", int(ask.times));
     j.key("samples").obj().kv("min", drawn ? int(fewest) : 0).kv("mean", drawn ? points / double(drawn) : 0).kv("max", int(highest)).end();
     j.kv("pixels", drawn).kv("pixels_above_tolerance", above).kv("pixels_not_finite", broken);
+    if (finish) j.kv("step_change_covers", "the picture before its finish, up to white");
     j.key("step_change").obj();  // before the finish; rms over a sixteenth of the pixels, in codes
     for (const Change& c : changes[l]) j.kv(c.name, c.rms).kv(c.name + "_largest", c.largest).kv(c.name + "_noise", c.noise);
     j.end();

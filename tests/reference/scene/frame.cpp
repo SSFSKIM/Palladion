@@ -482,12 +482,14 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& first_look,
         part.half[half].add(seen), ++part.points[half], part.bright += bright, part.top = std::max(part.top, bright);
       }
       const std::size_t cell = std::min(std::size_t(p.b * cells), std::size_t(cells) - 1) * std::size_t(cells) + std::min(std::size_t(p.a * cells), std::size_t(cells) - 1);
-      const auto gives = [&](const Sums& s, double points, const Before& before, std::pair<Vec, Vec>& shows) {
+      const auto gives = [&](const Sums& s, double points, const Before& before, Places::Shows& shows) {
         const Paint paint = over(moment) ? over(moment)->at(x + p.a, y + p.b) : Paint{};
         const double e = glows->finish.exposure;
         const auto seen = [&](const Look& look) { return laid(paint, true, [&](bool) { return shown(s, points, look, before); }) * e; };
-        shows = {seen(glows->own), seen(glows->bright)};
-        const Vec wide = shows.second, takes = gives_bloom(shows.first, glows->finish.bloom_from), bloom = gives_bloom(wide, glows->finish.bloom_from);
+        // The lit light over Rec. 2020's primaries, in which the page takes its largest channel.
+        const double from = level(glows->finish.bloom_from, paint.alpha, largest(s.display / points), largest(glows->light == Primaries::Rec2020 ? s.light : to_rec2020(s.light)) / points);
+        shows = {seen(glows->own), seen(glows->bright), from};
+        const Vec wide = shows.y, takes = gives_bloom(shows.x, from), bloom = gives_bloom(wide, from);
         const Vec glare = glows->finish.glare > 0 && largest(wide) > 1 ? gives_glare(seen(glows->bare), wide) : Vec{};
         return Given::Numbers{takes.x, takes.y, takes.z, bloom.x, bloom.y, bloom.z, gives_halation(wide, glows->finish.bloom_from), glare.x, glare.y, glare.z};
       };
@@ -496,9 +498,9 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& first_look,
         Part& part = parts[c];
         const double n = part.points[0] + part.points[1];
         if (given_here && !(n > 0) && c == (classes.of.empty() ? 0 : classes.of[moment])) {  // what covers it gives as well
-          std::pair<Vec, Vec> shows;
+          Places::Shows shows;
           const Given::Numbers of = gives({}, 1, {}, shows);
-          to_round.given[b].add(of, of, cell), to_round.given[b].seen.add(shows.first, shows.second);
+          to_round.given[b].add(of, of, cell), to_round.given[b].seen.add(shows);
         }
         if (!(n > 0)) continue;
         Sums sum = part.half[0];
@@ -510,15 +512,15 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& first_look,
         part.layers[0].insert(part.layers[0].end(), part.layers[1].begin(), part.layers[1].end());
         const Before before_all = before(part.layers[0], n);
         if (given_here) {
-          std::pair<Vec, Vec> shows;
-          std::array<std::pair<Vec, Vec>, 2> by_halves;
+          Places::Shows shows;
+          std::array<Places::Shows, 2> by_halves;
           const Given::Numbers of = gives(sum, n, before_all, shows);
           Given::Numbers halves = of;
           if (two) {
             const Given::Numbers one = gives(part.half[0], part.points[0], before_halves[0], by_halves[0]), other = gives(part.half[1], part.points[1], before_halves[1], by_halves[1]);
             for (std::size_t k = 0; k < halves.size(); ++k) halves[k] = (one[k] + other[k]) / 2;
           }
-          to_round.given[b].add(of, halves, cell), to_round.given[b].seen.add(shows.first, shows.second, two ? &by_halves : nullptr);
+          to_round.given[b].add(of, halves, cell), to_round.given[b].seen.add(shows, two ? &by_halves : nullptr);
         }
         Tally& t = to_round.tally[b * all + c];
         for (std::size_t l = 0; l < looks.size(); ++l) {
@@ -723,8 +725,8 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& first_look,
     std::size_t classes;
     std::uint32_t drawn = 0;     // of `n.points`, in `round`
     std::optional<Round> round = {};  // or none, and nothing is drawn
-    std::size_t looks = 1;
-    std::size_t room() const { return classes * kBatches * (sizeof(Tally) + looks * sizeof(Looked) + sizeof(double)); }
+    std::size_t looks = 1, given = 0;  // bytes of a batch's Given
+    std::size_t room() const { return classes * kBatches * (sizeof(Tally) + looks * sizeof(Looked) + sizeof(double)) + kBatches * given; }
   };
   std::mutex mutex;
   std::vector<Hard> hard;
@@ -925,7 +927,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& first_look,
       if (glows) round.ask_given(cells);
       if (n.points > kMany) {
         const std::scoped_lock lock(mutex);
-        hard.push_back({.x = x, .y = y, .n = n, .classes = classes.share.size(), .looks = looks.size()});
+        hard.push_back({.x = x, .y = y, .n = n, .classes = classes.share.size(), .looks = looks.size(), .given = glows ? Places::bytes() + sizeof(Given) + std::size_t(cells) * std::size_t(cells) * sizeof(Given::Numbers) : 0});
         continue;
       }
       const How p = how(x, y, true);
@@ -948,6 +950,11 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& first_look,
     for (std::size_t k = 0; k < bias[l].size(); ++k)
       if (out.samples[k]) ++drawn, to.look_bias += double(bias[l][k]), to.look_bias_most = std::max(to.look_bias_most, double(bias[l][k]));
     if (drawn) to.look_bias /= double(drawn);
+  }
+  if (glows) {
+    std::size_t numbers = 0;
+    for (const std::vector<float>& s : seen_at) numbers += s.size();
+    out.unfinished->seen.reserve(numbers);
   }
   for (std::vector<float>& s : seen_at) out.unfinished->seen.insert(out.unfinished->seen.end(), s.begin(), s.end()), std::vector<float>().swap(s);
   out.rays = rays;

@@ -1,5 +1,5 @@
 // The finish: what camera, lens and film do to the whole frame. By C4's page docs/doperpowers/specs/2026-12-26-c4-finish.md
-// alone, as it stood at f1a5094772 (`finish-1`), without grain and dither. A pixel gets the mean over its area of what is spread, as
+// alone, as it stood at c1f9e6515b (`finish-1`), without grain and dither. A pixel gets the mean over its area of what is spread, as
 // it has the mean of the picture; it may lie below 0 before that comes. Colours are linear
 // light over sRGB's primaries, 1 is white; a width is a share of the picture's height.
 //
@@ -9,7 +9,6 @@
 #include <array>
 #include <cstdint>
 #include <functional>
-#include <map>
 #include <span>
 #include <string>
 #include <vector>
@@ -37,30 +36,44 @@ struct Finish {
 /// What a place and moment gives, where `h` is seen there: g and r of the page.
 Vec gives_bloom(const Vec& h, double from);
 double gives_halation(const Vec& h, double from);
+/// The level that a place of a scene with 3D gives bloom from, in place of `from`, in whose sense paper is no lamp: `over` is the cover of the
+/// drawings over the 3D there, `written` and `lit` the largest channels of what is shown without a look and of the lit light under them.
+double level(double from, double over, double written, double lit);
 /// And to the glare: of the light `n` before the look, where a screen of 100 times white shows `h`.
 Vec gives_glare(const Vec& n, const Vec& h);
 
-/// What the places of a pixel show, x on the output's own screen and y on one of 100 times white, gathered where both are as good as
-/// the same: within a 48th of sRGB's curve in each number, or twice that and so on where they would be more than 96.
+/// What the places of a pixel show, x on the output's own screen and y on one of 100 times white, and the level that each gives bloom
+/// from. Where they fall into few cells of a 48th of sRGB's curve in each number, and of the level, each cell's mean stands for its places. Where they are more, places stand for all, drawn at even
+/// steps along an order in which neighbours are alike: the mean of any function of a place is then right on average, and what
+/// neighbours differ by tells how far it may be off.
 class Places {
  public:
-  static constexpr std::size_t kNumbers = 7;  // of each: its share of the pixel, x and y; the share below 0 where these are halves
+  /// Of each row: its share of the pixel, x, y and the level. The share is below 0 where the row is of halves of the places' points, and 2 more in
+  /// size where it was drawn, one of kDrawn or, of halves, of kDrawnHalves.
+  static constexpr std::size_t kNumbers = 8, kDrawn = 96, kDrawnHalves = 32;
+  struct Shows {
+    Vec x, y;
+    double from = 1;
+  };
   /// A place whose light was told by its points; `halves`: by either half of them, where it was.
-  void add(const Vec& x, const Vec& y, const std::array<std::pair<Vec, Vec>, 2>* halves = nullptr);
+  void add(const Shows& place, const std::array<Shows, 2>* halves = nullptr);
   void add(const Places& more);
   double many() const { return many_; }
   void write(std::vector<float>& to) const;
+  static constexpr std::size_t bytes() { return 2 * kHeld * sizeof(Row); }
 
  private:
-  using Key = std::array<std::int32_t, 6>;
-  struct Sum {
-    double places = 0;
-    Vec x, y;
+  static constexpr std::size_t kHeld = 512;
+  using Row = std::array<float, kNumbers>;
+  struct Some {
+    std::vector<Row> rows;
+    std::uint64_t chance = 0;
+    void add(const Shows& place, float places);
+    bool fewer(std::size_t most);  // whether some were drawn to stand for all
   };
-  static void put(std::map<Key, Sum>& to, double step, const Sum& of);
   double many_ = 0;
-  bool told_apart_ = false;  // whether halves differ anywhere
-  std::map<Key, Sum> whole_, halves_;
+  bool told_apart_ = false;  // whether halves show anything else
+  Some whole_, halves_;
 };
 
 /// A frame before its finish. Each is a mean over a pixel's area and the shutter; an error is the standard error of that mean.
@@ -121,8 +134,9 @@ struct Fixed {
   Vec color;
   double alpha = 0;
 };
-/// Lays that over a pixel of the finished picture, at each instant by itself, and takes their mean as light; on an ordinary output. `error`: its own, in codes.
-void lay_fixed(Finished& to, std::size_t pixel, std::span<const Fixed> instants, double error);
+/// Lays that over a pixel of the finished picture, over sRGB's primaries on every output, at each instant by itself, and takes their mean
+/// as light. `error`: its own, in codes.
+void lay_fixed(Finished& to, std::size_t pixel, std::span<const Fixed> instants, double error, const Output& output = {});
 
 // Its parts, for tests.
 /// What bloom, halation and glare bring to each pixel, and how far that may be off. `glare_look`: Screens::bright.
@@ -136,8 +150,9 @@ struct Spread {
   std::vector<double> light, inside, squares;  // `squares`: with `variance`, one of each number a pixel, how the errors spread
 };
 Spread spread(const std::vector<float>& of, int each, int width, int height, int cells, double sigma, int threads, const std::vector<float>* error = nullptr);
-/// What a place comes to that shows `x`, and `y` on a screen of 100 times white, where `comes` is spread over it: F of the page.
-Vec placed(const Shoulder& shoulder, const Finish& finish, const Vec& x, const Vec& y, const Vec& comes);
+/// What a place comes to that shows `x`, and `y` on a screen of 100 times white, and gives bloom from the level `from`, where `comes` is
+/// spread over it: F of the page.
+Vec placed(const Shoulder& shoulder, const Finish& finish, const Vec& x, const Vec& y, double from, const Vec& comes);
 /// What is left of the light at i, j, -1 to 1 across and down the frame.
 double corner(double i, double j, double corners);
 /// Contrast, saturation and the tints, on an output whose brightest is `peak`.

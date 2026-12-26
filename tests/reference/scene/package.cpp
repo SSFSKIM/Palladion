@@ -681,7 +681,16 @@ bool shows_ink(const eval::EvaluatedNode& e) {
 }
 }  // namespace
 
-std::optional<Finish> finish_of(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t opens, bool pq) {
+bool has_solids(const ir::Container& package) {
+  for (const schema::Node* n : *package.package()->composition()->nodes()) {
+    if (const schema::Light* light = n->kind_as_Light(); light && light->picture() && !light->unseen()) return true;
+    if (n->kind_type() == schema::NodeKind::Surface || n->kind_type() == schema::NodeKind::Density) return true;
+    if (n->embedding() == schema::Embedding::PlanarInWorld || n->embedding() == schema::Embedding::Curve3D) return true;
+  }
+  return false;
+}
+
+std::optional<Finish> finish_of(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t opens, bool pq, bool flat) {
   const schema::Composition& scene = *package.package()->composition();
   if (!scene.nodes() || scene.finish() >= scene.nodes()->size() || !scene.nodes()->Get(scene.finish())->kind_as_FrameFinish()) return {};
   const eval::EvaluatedScene now = evaluator.evaluate(opens);
@@ -689,13 +698,20 @@ std::optional<Finish> finish_of(const ir::Container& package, const eval::SceneE
   std::string fault;
   const auto said = eval::finish_at([&](PropertyId id, std::size_t k) { return node[id][k]; }, opens, &fault);
   if (!fault.empty()) throw std::runtime_error("the finish's " + fault + " is no finite number");
+  if (!said) {
+    // On PQ a scene has the bend that has a finish at some time: whose words, at rest now, may move.
+    const schema::Node& words = *scene.nodes()->Get(scene.finish());
+    pq = pq && ((words.properties() && std::any_of(words.properties()->begin(), words.properties()->end(), [](const auto* p) { return !p->value_as_Constant(); })) ||
+                (scene.tracks() && std::any_of(scene.tracks()->begin(), scene.tracks()->end(), [&](const auto* t) { return t->node() == scene.finish(); })));
+  }
   if (!said) return pq || eval::may_shine(scene) || eval::may_pass_white(scene) ? std::optional(Finish{}) : std::nullopt;
-  const auto of = [](const auto& n) {
+  const auto of = [&](const auto& n) {
     const auto vec = [](const auto& v) { return Vec{v[0], v[1], v[2]}; };
     Finish f{.exposure = n.exposure, .bloom = n.bloom, .bloom_from = n.bloom_from, .halation = n.halation, .contrast = n.contrast, .contrast_around = n.contrast_around,
              .saturation = n.saturation, .darks = vec(n.tint_darks), .lights = vec(n.tint_lights), .grain = n.grain};
     if constexpr (requires { n.glare; }) f.glare = n.glare;  // of the schema that states them
     if constexpr (requires { n.vignette; }) f.corners = n.vignette;
+    if (flat && has_solids(package)) f.bloom_from = std::max(f.bloom_from, 1.0);
     return f;
   };
   return of(*said);

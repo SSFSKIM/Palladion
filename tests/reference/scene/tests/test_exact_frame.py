@@ -971,6 +971,8 @@ def test_the_finish(tmp_path):
     nits = lambda v: (np.maximum(v ** (32 / 2523) - 107 / 128, 0) / (2413 / 128 - 2392 / 128 * v ** (32 / 2523))) ** (16384 / 2610) * 1e4
     assert np.allclose(nits(np.fromfile(out / "pq.f32", "f4")), 3.013054 * 203, rtol=2e-3)
     assert np.allclose(drawn(options=pq)[0], encoded(light), atol=1e-4)
+    # A word that is said and at rest for all time is no finish, on PQ either.
+    assert drawn(options=pq, bloom=0)[1]["finish"]["is"] == "none"
     # A drawing brighter than white, of which an eighth is shown; and it glows.
     lamp = lambda: square((1, 1, 1)).set_brightness(4)
     seen, _, _ = drawn(lamp, exposure=-3)
@@ -997,7 +999,7 @@ def test_the_finish(tmp_path):
     assert subprocess.run([os.environ["PLD_EXACT_FRAME"], "--finish-of", tmp_path / "both", "--out", tmp_path / "joined"], capture_output=True).returncode
 
 
-def finished(lights, words, size, over=None):
+def finished(lights, words, size, pq=False):
     """The finish's page by itself, for even rectangles that lie apart on black: `lights` are colours as sRGB has them, times what light,
     the pixels from (x0, y0) to (x1, y1) of each, and for how much of the shutter it is there (1). No outcome of the renderer is in it."""
     w, h = size
@@ -1037,18 +1039,25 @@ def finished(lights, words, size, over=None):
         x = np.where((a > 0) & (a < 1), dec(o / (1 + o)), x)
     y = (x @ [.2126, .7152, .0722])[..., None]
     x = y + words.get("saturation", 1) * (x - y)
-    return finish_alone(x)
+    return finish_alone(x, pq)
 
 
-def finish_alone(x):
-    """The end of the finish: what is above white bends, and light becomes sRGB's values."""
+def finish_alone(x, pq=False):
+    """The end of the finish: what is above white bends, and light becomes sRGB's values; on PQ over Rec. 2020's primaries, up to 1000 of 203 nits."""
     enc = lambda v: np.where(v <= .0031308, 12.92 * v, 1.055 * np.maximum(v, .0031308) ** (1 / 2.4) - .055)
+    peak = 1000 / 203 if pq else 1
+    if pq:
+        x = x @ np.array([[.627404, .329283, .043313], [.069097, .919540, .011362], [.016391, .088013, .895595]]).T
+    late = lambda v: v / (1 + (v / (peak - 1)) ** 4) ** .25 if pq else 0 * v
     m = x.max(-1, keepdims=True)
     o = np.maximum(m - 1, 0)
     u = np.maximum(x, 0)
     keep = .5 * np.exp(-o / 3)
-    bent = (1 - keep) * np.minimum(u + .035 * o * np.exp(-o / 40), 1) + keep * (1 - (1 - u / np.where(m > 0, m, 1)) * np.exp(-.35 * o))
-    return enc(np.clip(np.where(m > 1, bent, x), 0, 1))
+    a = u + .035 * o * np.exp(-o / 40)
+    top = 1 + late(o)
+    held = top * (1 - (1 - u / np.where(m > 0, m, 1)) * np.exp(-.35 * (np.maximum(m, 1) / top - 1)))
+    bent = (1 - keep) * np.where(a <= 1, a, 1 + late(np.maximum(a - 1, 0))) + keep * held
+    return enc(np.clip(np.where(m > 1, bent, x), 0, peak))
 
 
 def without_3d(tmp_path, size, content, options=(), play=None, **words):
@@ -1140,6 +1149,36 @@ def test_the_finish_of_a_frame_without_3d(tmp_path):
     dull = [content()[0], content()[2]]
     seen, record, _ = drawn(dull)
     assert record.get("finish") is None and np.allclose(seen, finished([lights[0], lights[2]], {}, size), atol=1e-4)
+
+
+def test_a_frame_without_3d_on_pq(tmp_path):
+    size = (128, 72)  # 9 pixels a unit, so that edges lie between pixels
+    where = lambda x, y: (64 + 9 * (x - 1), 36 - 9 * (y + 1), 64 + 9 * (x + 1), 36 - 9 * (y - 1))
+    box = lambda color, at, key: square(color, key=key).move_to((*at, 0))
+    pq = lambda code: (lambda l: ((3424 / 4096 + 2413 / 128 * l) / (1 + 2392 / 128 * l)) ** (2523 / 32))(
+        (np.where(code <= .04045, code / 12.92, ((np.maximum(code, .04045) + .055) / 1.055) ** 2.4) * 203 / 10000) ** (2610 / 16384))
+    orange, lamp = ((1.0, 0.6, 0.2), where(-4, 0)), ((float(encoded(4.0)),) * 3, where(2, -1))
+    options = ("--output", "pq")
+    # Without a finish a colour is the same light over other primaries, and white is at 203 nits.
+    for content, lights, words in (
+            (lambda: [box((1.0, 0.6, 0.2), (-4, 0), "a"), box((1.0, 1.0, 1.0), (2, -1), "b")], [orange, ((1.0, 1.0, 1.0), where(2, -1))], {}),
+            # A layer in the world may be brighter: up to 1000 nits, bent.
+            (lambda: [box((1.0, 0.6, 0.2), (-4, 0), "a"), box((1.0, 1.0, 1.0), (2, -1), "b").set_brightness(4.0).at_distance(20)], [orange, lamp], {}),
+            # So is what glows, and the glow; contrast goes by another curve there, which exact-3d's tests hold.
+            (lambda: [box((1.0, 0.6, 0.2), (-4, 0), "a"), box((1.0, 1.0, 1.0), (2, -1), "b").set_brightness(4.0)], [orange, lamp], dict(bloom=1, bloom_from=.6, exposure=.5, saturation=1.2))):
+        seen, record, error = without_3d(tmp_path, size, content(), options=options, **words)
+        assert record is not None, seen.stderr
+        expected = finished(lights, words, size, pq=True)
+        off = 255 * np.abs(seen - expected)
+        assert off.max() < .3 and error.max() < .6, (words, off.max(), np.unravel_index(off.argmax(), off.shape), error.max())
+        assert record["output"] == "pq" and ("finish" in record) == bool(words)
+        signal = np.fromfile(tmp_path / "out" / "pq.f32", "f4").reshape(-1, size[0], 3)
+        assert np.allclose(signal, pq(expected), atol=2e-3)
+    # What is fixed to the frame has the colour that it has anywhere.
+    caption = square((0.2, 0.6, 0.4), key="caption").move_to((-4, 0, 0)).fix_in_frame()
+    seen, record, _ = without_3d(tmp_path, size, [box((1.0, 0.6, 0.2), (-4, 0), "a"), caption], options=options, exposure=1)
+    assert record is not None, seen.stderr
+    assert np.allclose(seen[36, 28], finished([((.2, .6, .4), where(-4, 0))], {}, size, pq=True)[36, 28], atol=1e-4)
 
 
 def test_the_finish_over_layers_in_the_world(tmp_path):
