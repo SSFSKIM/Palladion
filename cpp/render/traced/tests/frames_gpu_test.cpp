@@ -77,16 +77,22 @@ struct Film : eval::test::Rows {
     tween(mover, P::Translation, slide, constant({-1, .4, .7}), constant({.6, .2, .7}));
     return done();
   }
-  /// Rough white things under light that is the same from every side; `many`: which light each other.
-  std::shared_ptr<const scene::OpenedScene> even(bool many) {
+  /// Rough white things under light that is the same from every side: one, many that light each other, or a room about the eye, which
+  /// lets that light in by a twentieth of what bounds it.
+  enum class Even { One, Many, Room };
+  std::shared_ptr<const scene::OpenedScene> even(Even what) {
     const auto eye = camera();
-    base(eye, P::Translation, constant({0, 0, 9}));
+    base(eye, P::Translation, constant({0, 0, what == Even::Room ? 2.9 : 9.}));
     base(eye, P::ExposureEv100, constant({0}));
     const auto sky = light(0, S::LightKind::Sky);
     for (const P p : {P::LightColor, P::HorizonColor, P::GroundColor}) base(sky, p, constant({.2, .3, .4}));
     base(sky, P::Illuminance, constant({1}));
     std::vector<U> things{block({0, 0, -.5}, {12, 9, .5}, {1, 1, 1})};
-    if (many)
+    if (what == Even::Room)
+      for (const double side : {-1., 1.})
+        for (const auto& [at, half] : {std::pair<std::array<double, 3>, std::array<double, 3>>{{2.1 * side, 0, 1.5}, {.1, 2.2, 1.6}}, {{0, 2.1 * side, 1.5}, {2.2, .1, 1.6}}, {{1.35 * side, 0, 3.1}, {.85, 2.2, .1}}})
+          things.push_back(block(at, half, {1, 1, 1}));
+    if (what == Even::Many)
       for (int k = 0; k < 6; ++k) things.push_back(block({-3.5 + 1.4 * k, .4 * (k % 3) - .4, .5 + .1 * k}, {.45, .6, .5 + .1 * k}, {1, 1, 1}));
     for (const U n : things) base(n, P::Roughness, constant({1}));
     t().root = par({frames(2)});
@@ -370,15 +376,15 @@ TEST(TracedFrames, APictureIsOffByWhatItSays) {
 }
 
 // A white thing gives back all that comes to it, what it doesn't mirror it scatters, and that is the same from every side however
-// often it goes from one to another: the light of the sky, which the look's page (2026-12-25-c4-film-look.md) makes these codes of.
+// often it goes from one to another, and by whichever ways it is looked for: the light of the sky, which the look's page (2026-12-25-c4-film-look.md) makes these codes of.
 TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
   gpu::DeviceOptions options = tk::options();
   options.rays = true;
   PLD_GPU_OPEN(dev, options);
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
   constexpr std::array<double, 3> kSky{120.81, 144.03, 161.44};  // tests/reference/film_look.py, of (.2, .3, .4) at EV100 0
-  for (const bool many : {false, true}) {
-    const auto scene = Film().even(many);
+  for (const Film::Even what : {Film::Even::One, Film::Even::Many, Film::Even::Room}) {
+    const auto scene = Film().even(what);
     ASSERT_TRUE(scene);
     FramesAsk ask;
     ask.width = 160, ask.height = 90, ask.enough = {0, 1024};
@@ -395,12 +401,12 @@ TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
         sum[c] += v, least[c] = std::min(least[c], v), most[c] = std::max(most[c], v);
       }
     const double pixels = ask.width * ask.height;
-    std::printf("[traced] %s: %.2f (%d-%d), %.2f (%d-%d), %.2f (%d-%d)\n", many ? "seven" : "one", sum[0] / pixels, least[0], most[0], sum[1] / pixels, least[1], most[1],
+    std::printf("[traced] %s: %.2f (%d-%d), %.2f (%d-%d), %.2f (%d-%d)\n", what == Film::Even::One ? "one" : what == Film::Even::Many ? "seven" : "a room", sum[0] / pixels, least[0], most[0], sum[1] / pixels, least[1], most[1],
                 sum[2] / pixels, least[2], most[2]);
     for (int c = 0; c < 3; ++c) {
       const double mean = sum[c] / pixels;
       EXPECT_NEAR(mean, kSky[c], .25) << "channel " << c;  // light off by one in two hundred
-      EXPECT_LE(most[c] - least[c], many ? 12 : 6) << "channel " << c;
+      EXPECT_LE(most[c] - least[c], what == Film::Even::One ? 6 : 12) << "channel " << c;
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));

@@ -32,7 +32,7 @@
 namespace palladion::render::traced {
 
 inline constexpr char kLightSum[] = "engine.light_sum", kView[] = "engine.traced3d";
-inline constexpr char kSumForm[] = "traced.sum.v2";
+inline constexpr char kSumForm[] = "traced.sum.v3";
 
 /// What a sum says of itself, in codes of 255 as the picture shows them, by places of eight by eight pixels: a place is off by the root of
 /// the mean square over its pixels, as its samples' spread tells. traced_state.slang's. After it comes an After for each of the nodes.
