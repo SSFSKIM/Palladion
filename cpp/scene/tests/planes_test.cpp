@@ -183,19 +183,22 @@ TEST(ScenePlanes, OverAShutterASmearedPlaneGoesByItsMomentsAndASharpOneStays) {
 /// A lettered card on a plane that turns, whose move is written on each of its parts, goes through the open shutter as the
 /// same drawing does that moves as one; so does a group that lies on a ground, by the ground's shutter.
 TEST(ScenePlanes, AGroupThatMovesAsOneIsSmearedAsOneObjectIs) {
-  const auto frame = [](bool one, bool lies, bool apart = false) {
+  const auto frame = [](bool one, bool lies, bool stretched, bool apart = false) {
     Planes w;
     const auto door = w.layer(15), sheet = lies ? w.layer(15) : door;
     w.on_plane(door, S::LayerPlane::InPlan, 0, {2, 0});
     if (lies) w.square(door), w.on_plane(sheet, S::LayerPlane::InPlan), w.on(sheet, door, true), w.node(sheet).world[0]->shutter = S::LayerShutter::Sharp;
-    w.s.base(sheet, P::Scale, constant({2, 0.5, 1}));
-    const auto all = one ? w.s.group(sheet) : sheet, card = w.square(all), inner = w.s.group(all);
+    const double x = stretched ? 2 : 1, y = stretched ? 0.5 : 1;
+    w.s.base(sheet, P::Scale, constant({x, y, 1}));
+    const auto card = w.square(sheet), inner = w.s.group(sheet);
     w.square(inner, 0, 0.5);
     w.s.tween(door, P::PlaneTurn, w.span(0, 10), turn(1, 0), turn(1, -1));
-    for (const auto n : one ? std::vector{all} : std::vector{card, inner}) {
-      w.s.tween(n, P::Translation, w.span(0, 10), constant({0, 0, 0}), constant({apart && n == card ? 4. : 5., 1, 0}));
-      w.s.tween(n, P::Angle, w.span(0, 10), constant({0}), constant({2}));
-    }
+    const auto moved = [&](std::uint32_t n, double by_x, double by_y) {
+      w.s.tween(n, P::Translation, w.span(0, 10), constant({0, 0, 0}), constant({by_x, by_y, 0}));
+      if (!stretched) w.s.tween(n, P::Angle, w.span(0, 10), constant({0}), constant({2}));
+    };
+    if (one) moved(sheet, 5 * x, y);
+    else moved(card, apart ? 4 : 5, 1), moved(inner, 5, 1);
     const Opened o = opened(w, 20);
     const auto d = described(o, 4, 8);
     std::vector<std::vector<Seen>> out;  // a corner of the card and of its letter, at each step
@@ -210,9 +213,10 @@ TEST(ScenePlanes, AGroupThatMovesAsOneIsSmearedAsOneObjectIs) {
     }
     return out;
   };
-  for (const bool lies : {false, true}) {
-    SCOPED_TRACE(lies);
-    const auto one = frame(true, lies), parts = frame(false, lies), apart = frame(false, lies, true);
+  for (const int way_of : {0, 1, 2, 3}) {
+    SCOPED_TRACE(way_of);
+    const bool lies = way_of & 1, stretched = way_of & 2;
+    const auto one = frame(true, lies, stretched), parts = frame(false, lies, stretched), apart = frame(false, lies, stretched, true);
     ASSERT_EQ(one.size(), 2u);
     ASSERT_EQ(parts.size(), 2u);
     ASSERT_EQ(apart.size(), 2u);
