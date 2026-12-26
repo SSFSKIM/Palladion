@@ -1750,6 +1750,7 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::Velocity:
     case S::PropertyId::Gusts:
     case S::PropertyId::Slack:
+    case S::PropertyId::Age:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:
@@ -2105,6 +2106,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::Velocity:
     case S::PropertyId::Gusts:
     case S::PropertyId::Slack:
+    case S::PropertyId::Age:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:

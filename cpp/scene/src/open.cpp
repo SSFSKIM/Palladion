@@ -16,10 +16,12 @@
 #include <utility>
 
 #include "palladion/ir/container.h"
+#include "palladion/scene/clouds.h"
 #include "palladion/scene/frame_program.h"
 #include "frame_layers.h"
 #include "palladion/scene/rest.h"
 #include "around.h"
+#include "cloud_rows.h"
 #include "program.h"
 #include "shaders.h"
 #include "still.h"
@@ -37,6 +39,23 @@ double ms_since(Clock::time_point t0) {
 std::size_t scene_bytes(const eval::EvaluatedScene& s) {
   return s.nodes.capacity() * sizeof(eval::EvaluatedNode) + s.reads.capacity() * sizeof(double) +
          s.has_read.capacity() + s.in_frame.size() * (sizeof(eval::Mat4) + 32);
+}
+
+/// What there is of the Cloud at node i before a frame asks (Impl::clouds).
+void open_cloud(OpenedScene::Impl& o, std::uint32_t i) {
+  const eval::SceneEvaluator::Impl& e = *o.e;
+  const eval::NodePrep& p = e.nodes[i];
+  OpenedScene::Impl::CloudUse use;
+  use.from = first_places(*e.rows, *p.density.cloud);
+  if (p.density.boxed) use.always = CloudBox{p.density.low, p.density.high};
+  const auto [time, reads] = e.taken_by(i, o.resident);
+  Puffs now = puffs_at(*e.rows, *p.density.cloud, {time, reads}, use.from);
+  if (!p.density.cloud->time) {
+    const auto same = std::ranges::find_if(o.clouds, [&](const auto& x) { return x.second.cloud && *x.second.puffs == now; });
+    if (same != o.clouds.end()) use.puffs = same->second.puffs, use.cloud = same->second.cloud;
+    else use.puffs = std::make_shared<const Puffs>(std::move(now)), use.cloud = std::make_shared<const Cloud>(cloud_of(*use.puffs));
+  }
+  o.clouds.emplace(i, std::move(use));
 }
 
 /// The paint order's skeleton, its segments and the tables its movers are placed by (Impl::paint_list), laid out as
@@ -327,7 +346,14 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     if (p.card == std::int32_t(i)) o.card_roots.push_back(i);
     if (p.kind == schema::NodeKind::Light) o.lights.push_back(i);
     if (p.kind == schema::NodeKind::Density) o.densities.push_back(i);
+    if (p.density.cloud) open_cloud(o, i);
   }
+  std::vector<char> ages(o.clouds.empty() ? 0 : count, 0);  // whose Age isn't 1 for good
+  for (const auto& [i, cloud] : o.clouds) ages[i] = o.resident.nodes[i][schema::PropertyId::Age][0] != 1;
+  for (std::uint32_t s = 0; !o.clouds.empty() && s < e.order.size(); ++s)
+    if (const detail::EvalStep& step = e.order[s]; step.kind == detail::EvalStep::Kind::Property && step.property == schema::PropertyId::Age && o.varies->step_ever(s)) ages[step.node] = 1;
+  for (auto& [i, cloud] : o.clouds)
+    if (ages[i] && !cloud.always && cloud.cloud) cloud.always = cloud_box(*cloud.puffs);
   const std::span<const char> varying = o.varies->nodes_varying();
   std::vector<char> drawn_varying(varying.begin(), varying.end());  // what is copied, with the rows that it is copied for
   for (const std::uint32_t i : o.parts3.nodes)

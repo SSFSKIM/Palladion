@@ -2399,7 +2399,7 @@ def _bring_tables(root: Node, extra) -> None:
     exprs, tables = list(extra), []
     for n in _subtree(root):
         exprs.extend(_stated_exprs(n))
-        if isinstance(n, row_tables.Copies):
+        if isinstance(n, row_tables.Copies) or isinstance(n, Density) and n.table is not None:
             tables.append(n.table)
     seen: set[int] = set()
     while exprs or tables:

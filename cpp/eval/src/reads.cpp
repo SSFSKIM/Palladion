@@ -118,7 +118,7 @@ struct Roots {
       } else if (const S::RestMesh* net = n.kind_as_RestMesh(); net && net->terms()) {
         for (const S::LinearTerm* t : *net->terms()) append(g, t->values());
       }
-      if (n.kind_as_Copies()) {  // its rows
+      if (n.kind_as_Copies() || (n.kind_as_Density() && n.kind_as_Density()->cloud())) {  // its rows
         if (!graph) graph = from_schema(comp.expr());
         g = row_sources(comp, *graph, i).outputs;
       }

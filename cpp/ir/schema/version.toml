@@ -75,5 +75,7 @@
 # 72 (likewise): a surface that shuts a space in, which a camera inside sees from within: Surface.closed, closed_box.
 # 73 (likewise): simulations: Bake with its BakeSolver (ClothSolver, ClothPart, Fabric) and what it reads (BakeRead, BakeInput,
 #     BakeWind, BakePin, BakeBody), Wind and Pin with Velocity, Gusts and Slack, and a Pin's Strength.
-version = 73
-fingerprint = "23519b1fc8a31e4cedc5c969d37532d839510bc79ddefe17de059375a9b2a6d1"
+# 74 (likewise): clouds: DensityKind.Cloud, CloudOf (balls of mist by the rows of a Table), Density.detail, low and high of one, and Age.
+# 75 (likewise): smoke: DensityKind.Gas with its GasOf (GasMoment), and what works it out: GasSolver (GasSource) in BakeSolver.
+version = 75
+fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"

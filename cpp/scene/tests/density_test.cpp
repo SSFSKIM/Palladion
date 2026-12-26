@@ -3,9 +3,12 @@
 #include <cmath>
 
 #include "corpus.h"
+#include "table_build.h"
 
 namespace palladion::scene::test {
 namespace {
+
+using eval::test::E, eval::test::Rows;
 
 using Kind = S::DensityKind;
 
@@ -98,6 +101,147 @@ TEST(SceneDensity, ItMovesFadesAndIsNamedByItsFrame) {
   EXPECT_NE(described(w, 10)->digest, described(w, 13)->digest);
   EXPECT_LT(described(w, 14)->scene3->densities[0].amount, described(w, 13)->scene3->densities[0].amount);
   EXPECT_TRUE(described(w, 17)->scene3->densities.empty());
+}
+
+/// A cloud of the rows of a table: `heap` puts constants there; what it has beside place and radius is named like CloudOf's columns.
+S::CloudOfT& cloud(Rows& s, std::uint32_t table, std::uint32_t& i) {
+  i = s.density(Kind::Cloud, true);
+  S::CloudOfT c;
+  c.table = table, c.heads_wide = .2, c.edge = .01, c.thick = 40, c.base = true;
+  std::uint32_t k = 0;
+  for (const auto& x : s.of(table).columns) {
+    for (const auto& [name, to] : {std::pair{"place", &c.place}, {"radius", &c.radius}, {"thin", &c.thin}, {"came", &c.came}, {"life", &c.life}, {"rises", &c.rises}, {"spreads", &c.spreads}, {"drawn", &c.drawn}})
+      if (x->name == name) *to = k;
+    ++k;
+  }
+  auto& a = *s.pkg->composition->nodes[i]->kind.AsDensity();
+  a.cloud = std::make_unique<S::CloudOfT>(c);
+  return *a.cloud;
+}
+/// A stack of 12 balls beside one of 6, which begin at two ages.
+std::uint32_t heap(Rows& s) {
+  const auto table = s.table(18);
+  std::vector<float> place, radius, life, rises;
+  for (int k = 0; k < 18; ++k) {
+    const bool low = k >= 12;
+    const float z = .1f + .08f * float(low ? k - 12 : k), top = low ? .5f : 1;
+    place.insert(place.end(), {low ? .4f : 0, .03f * float(k % 3), z}), radius.push_back(low ? .12f : .2f);
+    life.insert(life.end(), low ? std::initializer_list<float>{.4f, 1.3f, 1.1f, 1.6f} : std::initializer_list<float>{0, 1.2f, 1.2f, 1.8f}), rises.insert(rises.end(), {0, 0, top});
+  }
+  s.constants(table, "place", S::ColumnKind::Place, 3, place), s.constants(table, "radius", S::ColumnKind::Number, 1, radius);
+  s.constants(table, "life", S::ColumnKind::Number, 4, life), s.constants(table, "rises", S::ColumnKind::Number, 3, rises);
+  return table;
+}
+
+// A cloud that grows is another shape at each moment of its life, in a box that stays; full grown it is as its rows say.
+TEST(SceneDensity, ACloudGrowsAndIsGone) {
+  Rows s;
+  Spans span{s, {}};
+  s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+  const auto made = [&](std::uint32_t table, double opacity) {
+    std::uint32_t i;
+    cloud(s, table, i);
+    s.base(i, P::Opacity, constant({opacity}));
+    return i;
+  };
+  const auto table = heap(s);
+  s.tween(made(table, 1), P::Age, span(0, 16), constant({0}), constant({2}));
+  made(table, .5), made(heap(s), .25);
+  const Air a = air(s, span, 18);
+  ASSERT_TRUE(a.scene);
+  expect_same("a cloud that grows", *a.built);
+  Worker w(a.scene);
+  const auto at = [&](std::int64_t frame) { return described(w, frame)->scene3->densities; };
+  EXPECT_EQ(at(0).size(), 2u) << "nothing of it yet";
+  EXPECT_EQ(at(17).size(), 2u) << "gone";
+  const auto young = at(3), grown = at(8), old = at(12);
+  ASSERT_EQ(grown.size(), 3u);
+  EXPECT_EQ(grown[1].cloud, grown[2].cloud) << "the same rows, one shape";
+  EXPECT_FALSE(grown[1].cloud->ages);
+  EXPECT_TRUE(std::ranges::equal(grown[0].cloud->balls, grown[1].cloud->balls)) << "as its rows say";
+  EXPECT_EQ(grown[1].cloud->balls.size(), 18u);
+  const auto top = [](const Density& d) {
+    double most = -1;
+    for (const auto& b : d.cloud->balls) most = std::max(most, b.at[2] + double(b.radius));
+    return most;
+  };
+  EXPECT_LT(top(young[0]), .85 * top(grown[0]));
+  double thick = 0, thin = 0;
+  for (const auto& b : grown[0].cloud->balls) thick += b.thin;
+  for (const auto& b : old[0].cloud->balls) thin += b.thin;
+  EXPECT_LT(thin, .5 * thick);
+  for (const auto& d : {young[0], grown[0], old[0]}) {
+    EXPECT_EQ(d.cloud->low, grown[0].cloud->low);
+    EXPECT_EQ(d.cloud->high, grown[0].cloud->high);
+    for (const auto& b : d.cloud->balls)
+      for (std::size_t k = 0; k < 3; ++k) {
+        const double reach = d.cloud->reach(b)[k == 2], slack = .1 * d.cloud->lump;
+        EXPECT_GE(b.at[k] - reach, d.cloud->low[k] - slack);
+        EXPECT_LE(b.at[k] + reach, d.cloud->high[k] + slack);
+      }
+  }
+}
+
+// The rows may be a simulation's, or a formula's. Of samples the engine knows how far each has come, so that its heads go with it.
+TEST(SceneDensity, ACloudOfRowsThatGoAbout) {
+  Rows s;
+  Spans span{s, {}};
+  s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+  const auto sampled = s.table(2);
+  s.of(sampled).sample_step = 4 * s.frame;
+  s.column(sampled, "place", S::ColumnKind::Place, 3, S::ColumnSource::Sampled);
+  s.constants(sampled, "radius", S::ColumnKind::Number, 1, {.5f, .25f});
+  const std::vector<std::uint32_t> second{1};
+  s.samples(sampled, {{0, 0, 1, 2, 0, 1}});
+  s.samples(sampled, {{4, 0, 1}}, 1, &second);
+  const auto formed = s.table(3);
+  const E row = s.b.param(0), time = s.b.time();
+  s.formula(formed, "place", {row, time * 0.0, time}, S::ColumnKind::Place);
+  s.formula(formed, "radius", {row * 0.5});
+  std::uint32_t i;
+  cloud(s, sampled, i).base = false;
+  cloud(s, formed, i).base = false;
+  const Air a = air(s, span, 6);
+  ASSERT_TRUE(a.scene);
+  expect_same("clouds whose rows go about", *a.built);
+  Worker w(a.scene);
+  const auto first = described(w, 0)->scene3->densities, on = described(w, 2)->scene3->densities, last = described(w, 5)->scene3->densities;
+  ASSERT_EQ(on.size(), 2u);
+  ASSERT_EQ(on[0].cloud->balls.size(), 2u);
+  EXPECT_NEAR(on[0].cloud->balls[1].at[0], 3, 1e-5);
+  EXPECT_NEAR(on[0].cloud->balls[1].moved[0], 1, 1e-5) << "from where it was first";
+  EXPECT_EQ(on[0].cloud->balls[0].moved, (std::array<float, 3>{}));
+  ASSERT_EQ(last[0].cloud->balls.size(), 1u) << "the first row is there no more";
+  EXPECT_NEAR(last[0].cloud->balls[0].at[0], 4, 1e-5);
+  ASSERT_EQ(on[1].cloud->balls.size(), 2u) << "a row of no size is none";
+  EXPECT_FLOAT_EQ(on[1].cloud->balls[1].at[0], 2);
+  EXPECT_GT(on[1].cloud->balls[1].at[2], first[1].cloud->balls[1].at[2]);
+  EXPECT_NE(first[0].cloud->hash, on[0].cloud->hash);
+}
+
+// A lamp told what it lights leaves the clouds out that it isn't told of; one that is told nothing lights them all.
+TEST(SceneDensity, ALampLeavesACloudOut) {
+  Rows s;
+  Spans span{s, {}};
+  s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+  const auto table = heap(s);
+  std::uint32_t one, other;
+  cloud(s, table, one), cloud(s, table, other);
+  s.light();
+  const auto rim = s.light();
+  auto things = std::make_unique<S::ThingsT>();
+  things->only = {one};
+  s.pkg->composition->nodes[rim]->kind.AsLight()->lights = std::move(things);
+  const Air a = air(s, span, 2);
+  ASSERT_TRUE(a.scene);
+  expect_same("a lamp for one cloud", *a.built);
+  Worker w(a.scene);
+  const auto d = described(w, 0);
+  const auto& got = d->scene3->densities;
+  ASSERT_EQ(got.size(), 2u);
+  ASSERT_EQ(d->scene3->lamps.size(), 2u);
+  EXPECT_EQ(got[0].lamps & 3, 3u);
+  EXPECT_EQ(got[1].lamps & 3, 1u);
 }
 
 }  // namespace

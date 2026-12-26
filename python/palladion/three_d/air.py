@@ -1,4 +1,4 @@
-"""Light and mist in the air of a 3D scene (C12): a halo round a lamp, a haze over everything, fog that lies low.
+"""Light and mist in the air of a 3D scene (C12): a halo round a lamp, a haze over everything, fog that lies low, a cloud.
 
 Light has a `strength` and adds to what is seen through it; mist has an `opacity` and covers what is seen through it, in its
 own colour. Neither has a surface: solids, glass and signs stand in them, before them and behind them, and they may be moved,
@@ -11,25 +11,31 @@ import math
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Density, Tracker
+from palladion.core import Density, Table, Tracker
+from palladion.core.nodes import CloudLook
 from palladion.ir import schema_fb as fb
 from palladion.mobject.frame import Hull, is_live, map_points, matrix_quaternion, mul, numbers
 from palladion.mobject.values import as_point, fold, is_expr
+from palladion.rows import Rows
 from palladion.theme import constants as C
 from palladion.theme.colors import WHITE
 from palladion.theme.colors import color as _color
 
 from . import shapes
+from .clouds import KINDS, Puffs, named
 from .coloring import SpaceHandle
 from .solids import _between, _refuse, _size
 
 _LAMP = 0.08  # the radius of a halo's bright middle, of its own
 
 
-def _strength(value, what: str):
+_SAYS = {"strength": "2 for twice as bright", "density": "3 for three times as dense", "age": "2 for gone; 0 is nothing of it yet"}
+
+
+def _strength(value, what: str, name: str = "strength"):
     v = fold(value)
     if not is_expr(v) and not (isinstance(v, float) and math.isfinite(v) and v >= 0):
-        _refuse(f"{what}(strength={value!r}): 0 for none, 1 as it is made, 2 for twice as bright, or what follows a value")
+        _refuse(f"{what}({name}={value!r}): from 0 up, 1 as it is made, {_SAYS[name]}, or what follows a value")
     return v
 
 
@@ -212,6 +218,182 @@ class Haze(InTheAir):
 
     def _points(self) -> np.ndarray:
         return np.zeros((0, 3))
+
+
+class Cloud(InTheAir):
+    """A cloud. Its `kind` is "cumulus", the white heap of a fine day on its flat base; "congestus", a mountain of turrets; or
+    "cumulonimbus", the storm's tower, which goes through a sheet of ice that `wind`, a direction, draws out beyond it. "fair",
+    "towering" and "storm" mean the same three. `at` is the middle of its base, though `move_to` goes by its centre as on
+    everything, and `width` how wide it is there, 6 unless it is stated; `height` is the kind's own unless it is stated, and the wind
+    blows to the right. Another `seed` is another cloud of the same kind.
+
+        sky = P.Group(*(P.Cloud("cumulus", at=(x, y, 900), width=900, seed=k) for k, (x, y) in enumerate(places)))
+        storm = P.Cloud("cumulonimbus", at=(4000, 30000, 800), width=9000, wind=P.RIGHT)
+        grows = P.Cloud("congestus", at=(0, 60, 6), width=20, age=0)
+        s.play(grows.animate(run_time=8).set(age=1.4))
+
+    A plume, a mushroom of smoke, a ring, whatever billows: a function builds a kind of your own out of puffs, balls of mist that melt
+    into one body, which gets its heads, its edges and its light as the named ones do. Its lengths are the scene's; `width` makes it
+    all so wide. It is given a `P.Puffs`, whose words say the rest:
+
+        def plume(c):
+            for k in range(40):
+                c.puff((.004*k*k, c.lot(-.02, .02)*k, .12*k), .2 + .03*k, torn=k/50)
+        s.add(P.Cloud(plume, at=chimney, color="#6b6660", wind=P.RIGHT))
+
+    The puffs may be the rows of a table too, `P.Cloud(rows)`: `place` and `radius`, and any of `flat`, `heads`, `torn`, `thin` and
+    `streaks` as `P.Puffs.puff` has them. So smoke is what the particles of a simulation carry, `P.Rows.from_samples(...)`, or what a
+    function of the row and the time says. Of rows by a function `width` says about how wide it is, since nobody else can.
+
+    The scene's sun, lamps, sky and fill light it, and it shades itself: let the sun come from one side, for the light draws it.
+    Its size counts for nothing in how it looks, so one of 3 metres over a stage looks as one of 3
+    kilometres. `color` is what a thick piece of it sends back of white light, white unless stated; `density=.3` makes thinner
+    mist of it, that more light comes through, and 3 denser. `unlit=True` shows it flat, in its colour. It is moved, turned,
+    scaled and faded as solids are, and `age` is how far its life has come: its puffs rise out of its base one after another,
+    boil, and fray away. 0 is nothing yet, 1 full grown, as it is made, and 2 gone, so a sky seen in time lapse is clouds
+    whose ages differ, all going on. It throws no shadow on other things yet."""
+
+    def __init__(self, kind="cumulus", at=C.ORIGIN, width=None, height=None, color=WHITE, *, seed: int = 1, wind=None, density=1, age=1,
+                 detail: float = .5, opacity=None, unlit: bool = False, key: str | None = None):
+        what = type(self).__name__
+        wide = None if width is None else _size(width, what, "width")
+        if isinstance(seed, bool) or not isinstance(seed, (int, np.integer)) or not 0 <= seed < 2**32:
+            _refuse(f"{what}(seed={seed!r}): a whole number of at least 0; each is another cloud")
+        way = as_point(C.RIGHT if wind is None else wind, "wind")
+        if is_live(*way) or not np.any(way.astype(float)[:2]):
+            _refuse(f"{what}(wind={wind!r}): the level direction that the wind blows to, a number each, as P.RIGHT")
+        if detail not in (1, .5, .25):
+            _refuse(f"{what}(detail={detail!r}): 1, .5 or .25 of the picture's size")
+        blows = math.atan2(float(way[1]), float(way[0]))
+        if isinstance(kind, str):
+            wide = 6 if wide is None else wide
+            made = self._named(what, kind, wide, height, int(seed), blows)
+        else:
+            if height is not None:
+                _refuse(f"{what}(height={height!r}): it is as high as its puffs make it; `width` makes all of it larger")
+            made, wide = _built(what, kind, wide, width, int(seed), blows)
+        table, look, box = made
+        node = Density(kind="cloud", table=table, cloud=look, box=box, detail=detail, key=key, type_name=what)
+        node.translation, node.scale = tuple(as_point(at, "at")), (wide, wide, wide)
+        node.strength, node.age = _strength(density, what, "density"), _strength(age, what, "age")
+        if opacity is not None:
+            node.opacity = _share(opacity, what, "opacity")
+        super().__init__(node, color, unlit=unlit)
+
+    @staticmethod
+    def _named(what: str, said: str, wide, height, seed: int, blows: float) -> tuple:
+        kind = next((k for k, (_, _, other, _) in KINDS.items() if said in (k, other)), None) or _refuse(
+            f"{what}({said!r}): it is one of " + ", ".join(f"{k!r}, {says}" for k, (*_, says) in KINDS.items()) + ", or a function that builds one of puffs")
+        if height is None:
+            ratio = KINDS[kind][1]
+        else:
+            high = _size(height, what, "height")
+            ratio = fold(high / wide)
+            if is_expr(ratio):
+                _refuse(f"{what}(height={height!r}): how high it is of its width can't follow a value: it would be another cloud at each instant. Scale it instead")
+            if not .05 <= ratio <= 5:
+                _refuse(f"{what}(width={wide!r}, height={height!r}): its height is from a twentieth of its width to 5 times that")
+        way = math.cos(blows), math.sin(blows)
+        c = named(kind, float(ratio), seed, way)
+        reach = [(x, y, z) for x in (-.5, .5) for y in (-.5, .5) for z in (0.0, float(ratio))]
+        if kind == "cumulonimbus":  # its sheet
+            reach += [(x + 1.6 * way[0], y + 1.6 * way[1], z) for x, y, z in reach if z]
+        return _table(c.columns()), _look(c, 1.0, blows, reach), None
+
+    @property
+    def density(self):
+        """How many times as dense its mist is as its kind has it: `cloud.animate.set(density=.2)` thins it out."""
+        return self._get_number("strength")
+
+    @density.setter
+    def density(self, value) -> None:
+        self._set_number("strength", _strength(value, type(getattr(self, "_real", self)).__name__, "density"))
+
+    @property
+    def age(self):
+        """How far its life has come: 0 nothing of it yet, 1 full grown, 2 gone. `cloud.animate.set(age=2)` lets it fray away."""
+        return self._get_number("age")
+
+    @age.setter
+    def age(self, value) -> None:
+        self._set_number("age", _strength(value, type(getattr(self, "_real", self)).__name__, "age"))
+
+    def _points(self) -> np.ndarray:
+        if not self.node.cloud.reach:
+            raise TypeError(f"{self!r}: a function says where its puffs are, so it has no one place or size to go by; place it by `at`")
+        return np.array(self.node.cloud.reach)
+
+
+def _table(columns: dict) -> Table:
+    out = Table(len(columns["place"]), type_name="Puffs")
+    for name, values in columns.items():
+        out.constant(name, values, "place" if name == "place" else "number")
+    return out
+
+
+def _look(c: Puffs, wide: float, blows: float, reach) -> CloudLook:
+    """What a cloud is like, of whose units so many are its width."""
+    for name, most in (("heads", 1), ("edge", 100), ("ragged", 1), ("thick", 1e9)):
+        v = getattr(c, name)
+        if isinstance(v, bool) or not isinstance(v, (int, float, np.number)) or not 0 <= v <= most:
+            _refuse(f"Cloud: its function set {name}={v!r}, and that is a number from 0 to {most:g}")
+    heads = c.heads * wide
+    return CloudLook(heads=heads, edge=c.edge * heads, thick=c.thick / wide, ragged=c.ragged, base=bool(c.base), wind=blows, seed=c.seed,
+                     reach=tuple(tuple(map(float, p)) for p in reach))
+
+
+def _built(what: str, kind, wide, width, seed: int, blows: float) -> tuple:
+    """A cloud that a function builds of puffs, or that is a table's rows: its table, its look and where it ever is; and its scale."""
+    c, rows = Puffs(seed, (math.cos(blows), math.sin(blows))), kind
+    if not isinstance(kind, Rows):
+        if not callable(kind):
+            raise TypeError(f"{what}({kind!r}): the name of a kind, a function that builds one, def plume(c): c.puff(...), or P.Rows(place=..., radius=...)")
+        rows = kind(c)
+        if isinstance(rows, Rows) and c._rows:
+            _refuse(f"{what}: its function placed puffs and gave rows; one of the two")
+    corners = [(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)]
+    if not isinstance(rows, Rows):
+        if not c._rows:
+            _refuse(f"{what}: its function placed no puffs. It is given what places them: def plume(c): c.puff((0, 0, 1), .5)")
+        columns = c.columns()
+        if not (np.isfinite(np.concatenate([v.reshape(-1) for v in columns.values()])).all() and (columns["radius"] > 0).all()):
+            _refuse(f"{what}: its function placed a puff whose numbers are not finite, or whose radius is not above 0")
+        low, high = c.box()
+        size = high - low
+        return (_table(columns), _look(c, float(max(size[0], size[1])), blows, [low + size * k for k in corners]), None), 1 if wide is None else wide / float(size[0])
+    for name, k in CloudLook.COLUMNS.items():
+        if name in rows.columns():
+            is_a, has = rows._column(name)
+            if (is_a, has) != ("place" if name == "place" else "number", k):
+                _refuse(f"{what}: the rows' {name!r} is {'a point a row' if name == 'place' else 'one number a row' if k == 1 else f'{k} numbers a row'}, and here a {is_a} of {has} numbers")
+    if missing := [name for name in ("place", "radius") if name not in rows.columns()]:
+        _refuse(f"{what}: the rows have no {missing[0]!r}; each is a ball of mist, by its place and its radius. They have {', '.join(rows.columns())}")
+    held = _extent(rows)
+    if held is None:
+        if wide is None or is_expr(wide):
+            _refuse(f"{what}: a function says where its puffs are, so say about how wide it is, width=, a number; its heads and its thickness go by that")
+        return (rows.table, _look(c, float(wide), blows, ()), None), 1
+    if wide is not None:
+        _refuse(f"{what}(width={width!r}): its rows say how wide it is. Scale it instead")
+    low, high = held
+    size = high - low
+    look = _look(c, float(max(size[0], size[1])), blows, [low + size * k for k in corners])
+    return (rows.table, look, None if rows.table.samples == () else (tuple(low - .6 * look.heads), tuple(high + .6 * look.heads))), 1
+
+
+def _extent(rows: Rows) -> tuple | None:
+    """Where the rows' balls ever are; None where a function says it."""
+    table, held = rows.table, {}
+    for c in table.columns:
+        if c.name in ("place", "radius"):
+            if c.formula is not None:
+                return None
+            held[c.name] = [np.asarray(c.values, float)] if c.values is not None else [np.asarray(s.values[c.name], float) for s in table.samples]
+    most = max(float(r.max()) for r in held["radius"])
+    low, high = np.min([p.min(0) for p in held["place"]], axis=0), np.max([p.max(0) for p in held["place"]], axis=0)
+    if not (most > 0 and np.isfinite([low, high]).all()):
+        _refuse("Cloud: no row's radius is above 0, or a place is not finite")
+    return low - most, high + most
 
 
 # -- the glow of a solid (`P.Glow`, mobject/effects.py) --------------------------------------------------------------------

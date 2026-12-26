@@ -4,6 +4,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -190,13 +191,13 @@ class RowTable {
   std::unique_ptr<Kept> kept_ = std::make_unique<Kept>();
 };
 
-/// What decides the rows that a Copies draws, beside the tables' own numbers: the expressions of every column that it needs,
+/// What decides the rows that a Copies or a Cloud draws, beside the tables' own numbers: the expressions of every column that it needs,
 /// of what its surfaces have by the row and of its tables' times, and those tables.
 struct RowSources {
   std::vector<std::uint32_t> outputs;
   std::vector<std::uint32_t> tables;
 };
-RowSources row_sources(const schema::Composition& comp, const Graph& graph, std::uint32_t copies);
+RowSources row_sources(const schema::Composition& comp, const Graph& graph, std::uint32_t user);
 
 /// What has to be worked out for every row, and in which order, so that some columns have values: for who works out all
 /// rows at once, on a GPU.
@@ -275,6 +276,8 @@ class RowTables {
   RowTable::Moment moment(std::uint32_t node, const Instant& at) const;
   /// The values of any column at a row, as many as it is wide; false where there is no such row or it is not there.
   bool value(std::uint32_t node, std::uint32_t column, std::uint32_t row, const Instant& at, std::span<double> out) const;
+  /// take(row, values) of every row that is there: of these columns, one after another.
+  void each(std::uint32_t node, std::span<const std::uint32_t> columns, const Instant& at, const std::function<void(std::uint32_t, std::span<const double>)>& take) const;
   /// What decides the values of a column at every row, a formula's by its graph, its time where it has it, and what it reads.
   ir::Hash key(std::uint32_t node, std::uint32_t column, const Instant& at) const;
   /// What decides which rows are there.
@@ -291,6 +294,7 @@ class RowTables {
   RowAsk keeping(std::uint32_t table, std::span<const std::uint32_t> columns) const;
   /// `ask` at the instants of a shutter's steps.
   static RowWork work(std::shared_ptr<const RowTables> tables, std::shared_ptr<const RowAsk> ask, std::span<const Instant> steps);
+  bool stored(std::uint32_t node, std::uint32_t column) const { return !tables_.at(node).formulas[column]; }  // constants or samples
   schema::ColumnKind kind(std::uint32_t node, std::uint32_t column) const { return tables_.at(node).kinds[column]; }
   std::uint32_t width(std::uint32_t node, std::uint32_t column) const { return tables_.at(node).widths[column]; }
 
