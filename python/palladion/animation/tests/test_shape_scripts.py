@@ -43,10 +43,15 @@ RATES = {"linear": lambda t: t, "smooth": smooth}
 REACH = 1024.
 
 
+def one(a, b):
+    """Whether Manim takes points for one: by how far out they lie."""
+    return all(np.all(np.abs(x - y) <= 1e-6 + 1e-5 * np.abs(y)) for x, y in ((np.real(a), np.real(b)), (np.imag(a), np.imag(b))))
+
+
 def contours(points):
     """The runs of cubic curves (n x 4 of complex points) that follow one another."""
     c = points.reshape(-1, 4)
-    cuts = [0, *(i for i in range(1, len(c)) if abs(c[i, 0] - c[i - 1, 3]) > 1e-6), len(c)]
+    cuts = [0, *(i for i in range(1, len(c)) if not one(c[i - 1, 3], c[i, 0])), len(c)]
     return [c[a:b] for a, b in zip(cuts, cuts[1:], strict=False)]
 
 
@@ -71,7 +76,7 @@ def split(curves, n):
 def stripped(c):
     """A contour without the curves at its end that go nowhere."""
     n = len(c)
-    while n > 1 and np.abs(c[n - 1] - c[n - 2, 3]).max() < 1e-6:
+    while n > 1 and one(c[n - 1], c[n - 2, 3]):
         n -= 1
     return c[:n]
 
