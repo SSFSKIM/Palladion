@@ -32,7 +32,7 @@ struct Push {
   A glass, scene, k, s, more;
 };
 static_assert(sizeof(Push) == 128 && sizeof(Push) == shaders::push::shared_rays::g::size && sizeof(Push) <= gpu::kPushBytes);
-constexpr A kTileHead = 128, kOwnHead = 96;                     // bytes
+constexpr A kTileHead = 128, kOwnHead = 128;                     // bytes
 constexpr U kOwnCount = 3, kOwnRest = 4, kOwnThrough = 16;  // words of the latter
 
 // What a pass uses, by Push's field or the product's component.
@@ -378,7 +378,7 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   std::array<U, kOwnHead / 4> w{};
   std::memcpy(w.data(), words[0].data(), kOwnHead);
   static const bool say = std::getenv("PLD_SAY_SHARES") != nullptr;  // the trial's
-  if (say) std::fprintf(stderr, "tiles need %u edge %u near %u need_through %u through %u lacking %u own %u; empty %u shown %u triangle %u plane %u even %u\n", w[8], w[9], w[10], w[11], w[12], w[14], w[kOwnCount] + w[kOwnThrough + kOwnCount], w[15], w[20], w[21], w[22], w[23]);
+  if (say) std::fprintf(stderr, "tiles need %u edge %u near %u need_through %u through %u lacking %u own %u; empty %u shown %u triangle %u plane %u even %u; round %u loose %u even %u %u\n", w[8], w[9], w[10], w[11], w[12], w[14], w[kOwnCount] + w[kOwnThrough + kOwnCount], w[15], w[20], w[21], w[22], w[23], w[24], w[25], w[26], w[27]);
   Judgement j;
   const auto hold = [&](U capacity, U demand, U given) {
     if (demand > given) j.overflowed(capacity, demand);

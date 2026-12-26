@@ -20,7 +20,8 @@ struct Params {
     float apartOnScreen, slow;
     // TRIAL: the limits that were plain px: enoughIn's three, and how far a read may go between two instants
     float holds, alike, farthest, farWay;
-    float unused[2];
+    float fine;  // px: how fine a place is looked at along its way
+    float unused;
 };
 static const uint LAYERED = 1u;  // the views have a transparent layer
 // The empty background, one colour wherever it is read, goes along with whatever else a tile has: where one view is all there

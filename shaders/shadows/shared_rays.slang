@@ -388,16 +388,48 @@ void countTile(uint2 tile) {
     }
     if (none) { InterlockedAdd(g.own[15], 1u); return; }
     InterlockedAdd(g.own[20], 1u);
-    if (whole && one) InterlockedAdd(g.own[21], 1u);
-    if (!whole || !plane) return;
-    InterlockedAdd(g.own[22], 1u);
+    if (!whole) return;
+    if (one) InterlockedAdd(g.own[21], 1u);
+    if (plane) InterlockedAdd(g.own[22], 1u);
+    // One thing with a turning normal: depth and both normals between those of the tile's corners, twice as strictly and less.
+    Surface corner[4];
+    [ForceUnroll] for (uint k = 0; k < 4u; ++k) {
+        const int2 p = int2(tile * 8u + 7u * uint2(k & 1u, k >> 1));
+        corner[k] = all(p < int2(size())) ? surfaceIn(pixelAt(p), p, 0u) : of;
+    }
+    bool round = true, loose = true;
+    for (uint n = 0; n < 64u; ++n) {
+        const uint2 id = tile * 8u + uint2(n & 7u, n >> 3);
+        if (any(id >= size())) continue;
+        const Surface s = surfaceIn(pixelAt(int2(id)), int2(id), 0u);
+        const float2 t = float2(n & 7u, n >> 3) / 7.0;
+        const float4 w = float4((1.0 - t.x) * (1.0 - t.y), t.x * (1.0 - t.y), (1.0 - t.x) * t.y, t.x * t.y);
+        float3 flat = 0.0, normal = 0.0;
+        float deep = 0.0;
+        [ForceUnroll] for (uint k = 0; k < 4u; ++k) {
+            flat += w[k] * corner[k].flat, normal += w[k] * corner[k].normal;
+            deep += w[k] * (c.perspective != 0.0 ? 1.0 / corner[k].depth : corner[k].depth);
+        }
+        const float off = abs((c.perspective != 0.0 ? 1.0 / deep : deep) - s.depth) * abs(dot(s.flat, normalize(c.ahead))), px = c.pixel * (c.perspective != 0.0 ? s.depth : 1.0);
+        const float turns = dot(normalize(normal), s.normal), leans = dot(normalize(flat), s.flat);
+        const bool same = s.back == of.back && lightsOf(g.frame, s.triangle) == lightsOf(g.frame, of.triangle);
+        round = round && same && off < .5 * px && turns > .9998 && leans > .998;
+        loose = loose && same && off < px && turns > .9992 && leans > .99;
+    }
+    if (round) InterlockedAdd(g.own[24], 1u);
+    if (loose) InterlockedAdd(g.own[25], 1u);
+    if (!plane && !loose) return;
     uint3 low = kNone, high = 0u;
     for (int k = 0; k < 16; ++k) {
         const uint w = read(seen, clamp(int2(tile) * 2 + int2(k & 3, k >> 2) - 1, 0, int2(blocks()) - 1));
         const uint3 v = uint3(w & 1023u, w >> 10 & 1023u, w >> 20 & 1023u);
         low = min(low, v), high = max(high, select(v == kNone, uint3(0u), v));
     }
-    if (!any(low != kNone && (high == kDiffer || high > low + 2u))) InterlockedAdd(g.own[23], 1u);
+    if (!any(low != kNone && (high == kDiffer || high > low + 2u))) {
+        if (plane) InterlockedAdd(g.own[23], 1u);
+        if (round) InterlockedAdd(g.own[26], 1u);
+        if (loose) InterlockedAdd(g.own[27], 1u);
+    }
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]

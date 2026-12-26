@@ -1260,8 +1260,8 @@ constexpr float kSlow = 2;
 Params params_of(const void* frame, U width, U height, U steps, const ShutterOptions& with) {
   const auto& f = regions::FrameContext::from(frame);
   const float scale = float(f.height()) / 2160;  // the distances are a 4K picture's
-  Params p{width, height, tiles(width), tiles(height), 5 * scale, tolerance(f.height()), kMost, 4, kViews, with.follows ? kFollows : 0, with.fits, (width - f.width()) / 2, 2 * scale, 0, {}, {}, {}, kApartOnScreen, kSlow, .125f, 1, 500, 1.5f, {}};
-  // TRIAL: PLD_BLUR's bits: 1 kHolds, 2 kAlike, 4 kFarthest, 8 kSlow, 16 kFarWay by the picture's height (as they are at 1080p), 256 shows what drew each pixel
+  Params p{width, height, tiles(width), tiles(height), 5 * scale, tolerance(f.height()), kMost, 4, kViews, with.follows ? kFollows : 0, with.fits, (width - f.width()) / 2, 2 * scale, 0, {}, {}, {}, kApartOnScreen, kSlow, .125f, 1, 500, 1.5f, 1, 0};
+  // TRIAL: PLD_BLUR's bits: 1 kHolds, 2 kAlike, 4 kFarthest, 8 kSlow, 16 kFarWay, 32 the samples of a place by the picture's height (as they are at 1080p), 256 shows what drew each pixel
   static const U trial = [] { const char* v = std::getenv("PLD_BLUR"); return v ? U(std::atoi(v)) : 0u; }();
   const float unit = float(f.height()) / 1080;
   if (trial & 1) p.holds *= unit;
@@ -1269,6 +1269,7 @@ Params params_of(const void* frame, U width, U height, U steps, const ShutterOpt
   if (trial & 4) p.farthest *= unit;
   if (trial & 8) p.slow *= unit;
   if (trial & 16) p.far_way *= unit;
+  if (trial & 32) p.fine *= unit;
   if (trial & 256) p.flags |= 4;
   if (f.settings.moving_places == schema::MovingPlaces::full) p.slow = std::numeric_limits<float>::max();
   if (f.settings.moving_places == schema::MovingPlaces::none) p.slow = 0;

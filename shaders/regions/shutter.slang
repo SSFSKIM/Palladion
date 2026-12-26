@@ -684,7 +684,7 @@ void expose<let layered : bool, let places : uint>(Source from, float2 at, Momen
     float4 c;
     float3 d;
     if (places == PLACES || (places == BOTH && place != kPixel)) {
-        const uint n = clamp(uint(ceil(4.0 * length(moment.way))), 1u, 64u);
+        const uint n = clamp(uint(ceil(4.0 * length(moment.way) / g.p->fine)), 1u, 64u);
         for (uint i = 0; i < n; ++i) {
             const float2 on = at + ((float(i) + 0.5) / float(n) - 0.5) * moment.way;
             from.read<layered, true>(clamped(on), placeNear(on), c, d);
@@ -1236,7 +1236,7 @@ uint finer<let kind : uint>(uint k, uint tile, Starts starts, float lasts, uint 
     float most = dot(starts.here, starts.here);
     for (uint m = 0; m < starts.own; ++m) most = max(most, dot(starts.solid.v[m], starts.solid.v[m]));
     const float way = sqrt(most) * lasts / (g.views[k].time.z - g.views[k].time.y);
-    return clamp(uint(ceil(max(1.5 * way, min(8.0 * way, 4.0 / float(n))))), 1u, 4u);
+    return clamp(uint(ceil(max(1.5 * way / g.p->fine, min(8.0 * way / g.p->fine, 4.0 / float(n))))), 1u, 4u);
 }
 // The part of the shutter that a view is looked up for in a tile: its own half, or all of it.
 float2 partOf(uint k, uint tile) { return onlyFirst(tile) ? float2(0.0, 1.0) : g.views[k].time.yz; }

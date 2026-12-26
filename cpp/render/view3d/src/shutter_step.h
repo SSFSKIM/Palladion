@@ -47,7 +47,7 @@ struct Params {
   float range[2];
   float depth[4];
   float time[2][4];
-  float apart_on_screen, slow, holds, alike, farthest, far_way, unused[2];
+  float apart_on_screen, slow, holds, alike, farthest, far_way, fine, unused;
 };
 inline constexpr U kLayered = 1, kFollows = 2;  // Params' flags
 static_assert(sizeof(Params) == 144);
