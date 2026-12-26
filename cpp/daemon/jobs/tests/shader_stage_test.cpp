@@ -357,6 +357,53 @@ TEST(ShaderStage, AFaultIsToldWhereItIs) {
   holds(refused(std::move(a)), "the logarithm of");
 }
 
+TEST(ShaderStage, AFieldThatNothingReadsIsTold) {
+  const auto told = [](const std::string& text, const std::string& field, std::vector<double> value) {
+    Film f = film(text);
+    f.s.shader_value(f.smear, field, value);
+    ir::Diagnostics d;
+    EXPECT_TRUE(build(f, d)) << said(d);
+    return said(d);
+  };
+  const auto smear = [](const std::string& params) { return with("struct Params { float radius; };", "struct Params { float radius; " + params + " };"); };
+  // Its own name in a comment and the same name in another type, which reads it, are no reading of it.
+  const std::string one = told(smear("float amount; // the amount\n"), "amount", {1});
+  EXPECT_NE(one.find("SHADER_FIELD_UNREAD look.slang:15 \"Smear\" is given `amount` and never reads it"), one.npos) << one;
+  EXPECT_EQ(one.find("Grade"), one.npos) << one;
+  // A function beside the type may read it, and so may a type that speaks of this one.
+  EXPECT_EQ(told(smear("float speed;") + "float hurry(Smear.Params p) { return p.speed; }\n", "speed", {1}), "");
+  EXPECT_EQ(told(smear("float speed;") + "struct Other { struct Params { int n; }; float hurry(Smear.Params p) { return p.speed; } };\n", "speed", {1}), "");
+  EXPECT_EQ(told(smear("float unused;"), "unused", {1}), "");
+  // So may one that knows it by another name, and one that a macro writes.
+  std::string text = smear("float speed;");
+  const auto put = [&text](const std::string& from, const std::string& to) { text.replace(text.find(from), from.size(), to); };
+  put("struct Grade", "typealias SmearIn = Smear.Params;\nstruct Grade");
+  put("    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {", "    static float hurry(SmearIn p) { return p.speed; }\n    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {");
+  put("s / float(2 * n + 1)", "s * Grade.hurry(p) / float(2 * n + 1)");
+  EXPECT_EQ(told(text, "speed", {1}), "");
+  text = "#define MORE X(speed)\n" + with("struct Params { float radius; };", "#define X(n) float n;\n    struct Params { float radius; MORE };\n#undef X\n#define X(n) * p.n");
+  put("s / float(2 * n + 1)", "s MORE / float(2 * n + 1)");
+  EXPECT_EQ(told(text, "speed", {1}), "");
+  // A quote alone hides nothing that comes after it.
+  text = smear("float speed;\n#define QUOTE '\"'\n");
+  put("s / float(2 * n + 1)", "s * p.speed / float(2 * n + 1)");
+  EXPECT_EQ(told(text, "speed", {1}), "");
+}
+
+TEST(ShaderStage, AFieldOfParamsThatTwoTypesShareIsReadByEither) {
+  for (const std::string params : {"typealias Params = Smear.Params;", "typealias Params = Shared.Params;"}) {
+    std::string text = kLook + "struct Shared { struct Params { float radius; }; };\nstruct Wide : IFrameEffect {\n    " + params +
+                       "\n    static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return c * p.radius; }\n};\n";
+    Film f = film(text);
+    const std::uint32_t wide = f.s.shader(At::FrameEffect, "Wide", text);
+    f.s.shader_value(wide, "radius", {0.5});
+    f.s.pkg->composition->effects.push_back(wide);
+    ir::Diagnostics d;
+    EXPECT_TRUE(build(f, d)) << said(d);
+    EXPECT_EQ(said(d), "");
+  }
+}
+
 TEST(ShaderStage, AFaultThatOnlyTheMiddleOfAnAnimationHasIsFound) {
   // As a film had it: at both ends of `melt` the bar is not drawn or its light is a number, and between them a power is taken of a
   // light that is below 0 outside the bar. The change takes one second of a hundred.

@@ -63,7 +63,7 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
     p.node = i;
     ShaderCall& c = p.fixed;
     c.point = s.point();
-    c.shader = std::uint32_t(row);
+    c.shader = std::uint32_t(row), c.uses_base = (e.pkg->baked()->shaders()->Get(std::uint32_t(row))->reads() & eval::kUsesBase) != 0;
     c.program = shader_program_hash(hash_of(s.source()), text(s.type_name()), hash_of(build->module_()), text(build->compiler()), eval::key_of(s.formula_key()));
     c.seed = shader_seed(hash_of(s.source()), text(s.type_name()));
     c.format = s.format(), c.width = s.width(), c.height = s.height();
@@ -105,7 +105,8 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
         }
         for (const std::uint32_t n : e.nodes[i].children)
           if (const S::ShaderValue* v = comp.nodes()->Get(n)->kind_as_ShaderValue(); v && text(v->field()) == name)
-            p.values[first + v->element()] = {n, f->type(), f->size(), f->range() != nullptr, name.ends_with(eval::kGivenField), f->range() ? f->range()->x() : 0, f->range() ? f->range()->y() : 0};
+            for (std::uint32_t k = 0, rows = eval::is_whole_array(*f, v->size()) ? v->size() : 1; k < rows; ++k)
+              p.values[first + v->element() + k] = {n, f->type(), f->size(), f->range() != nullptr, name.ends_with(eval::kGivenField), f->range() ? f->range()->x() : 0, f->range() ? f->range()->y() : 0, ShaderPrep::Value::Scene, std::uint8_t(k)};
       }
     }
   }
@@ -169,7 +170,7 @@ struct Calls {
     bool finite = true;
     for (const ShaderPrep::Value& v : p.values)
       for (std::uint32_t x = 0; x < v.size; ++x) {
-        double given = v.from == ShaderPrep::Value::Way ? stated.way[x] : v.from == ShaderPrep::Value::Light ? stated.light[x] : v.from == ShaderPrep::Value::Rest ? stated.rest[4 * v.row + x] : value(v.node, S::PropertyId::ShaderElement, x);
+        double given = v.from == ShaderPrep::Value::Way ? stated.way[x] : v.from == ShaderPrep::Value::Light ? stated.light[x] : v.from == ShaderPrep::Value::Rest ? stated.rest[4 * v.row + x] : value(v.node, S::PropertyId::ShaderElement, v.row + x);
         if (v.bare) {  // the formula may not come to it at this instant: what the shader makes of it is the trial's to tell
           c->values.push_back(eval::bare_bits(given));
           continue;

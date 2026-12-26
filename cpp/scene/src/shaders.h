@@ -44,7 +44,7 @@ struct ShaderPrep {
   std::uint32_t node = 0;
   /// The call but for what the scene animates: its values, its reach, and what its textures' shaders make.
   ShaderCall fixed;
-  /// The numbers of its fields in order: `size` of them from the ShaderElement of `node`.
+  /// The numbers of its fields in order: `size` of them from the ShaderElement of `node`, its component `row` on.
   struct Value {
     std::uint32_t node = 0;
     S::ShaderFieldType type = S::ShaderFieldType::Float;
@@ -53,7 +53,7 @@ struct ShaderPrep {
     bool bare = false;  // of what a formula goes by (eval::kGivenField): any 32-bit number as it is, no number and -0 included
     double low = 0, high = 0;
     enum From : std::uint8_t { Scene, Way, Light, Rest } from = Scene;  // or what whoever asks a Matter states of the body (Stated)
-    std::uint8_t row = 0;  // of Rest
+    std::uint8_t row = 0;  // of Rest that row of its matrix
   };
   std::vector<Value> values;
   std::vector<std::int32_t> made;  // per texture, the place in ShaderPlan::shaders of what makes it, or -1

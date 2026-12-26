@@ -33,7 +33,7 @@ def test_the_2d_function_asked_for_is_in_the_request(monkeypatch):
     for value in ("", "coverage2d"):
         monkeypatch.setenv("PALLADION_2D", value)
         b = flatbuffers.Builder(64)
-        b.Finish(runner.Runner._settings(SimpleNamespace(shutter=(90, 0), look=""), b, "preview", (64, 36)))
+        b.Finish(runner.Runner._settings(SimpleNamespace(shutter=(90, 0), look="", moving_places="", edges=""), b, "preview", (64, 36)))
         settings = runner.J.RenderSettings.GetRootAs(bytes(b.Output()), 0)
         assert (settings.Overlay().decode(), settings.Preset(), settings.Height(), settings.ShutterAngle()) == (value, b"preview", 36, 90)
 
@@ -44,6 +44,26 @@ def test_the_look_asked_for_is_in_the_request():
         run = runner.Runner(Path(), "", Path(), look=runner.main_flags(flags).look or "")
         b.Finish(run._settings(b, "preview", (64, 36)))
         assert runner.J.RenderSettings.GetRootAs(bytes(b.Output()), 0).Look().decode() == look
+
+
+def test_how_moving_edges_are_developed_is_in_the_request():
+    header = (Path(__file__).parents[4] / "cpp/ir/include/palladion/ir/look.h").read_text()
+    assert tuple(re.findall(r'MovingPlacesName\{schema::MovingPlaces::\w+, "(\w+)"', header)) == runner.MOVING_PLACES
+    for flags, places in (([], ""), (["--moving-places", "full"], "full")):
+        b = flatbuffers.Builder(64)
+        run = runner.Runner(Path(), "", Path(), moving_places=runner.main_flags(flags).moving_places or "")
+        b.Finish(run._settings(b, "preview", (64, 36)))
+        assert runner.J.RenderSettings.GetRootAs(bytes(b.Output()), 0).MovingPlaces().decode() == places
+
+
+def test_how_edges_are_drawn_is_in_the_request():
+    header = (Path(__file__).parents[4] / "cpp/ir/include/palladion/ir/look.h").read_text()
+    assert tuple(re.findall(r'EdgesName\{Edges::\w+, "(\w+)"', header)) == runner.EDGES
+    for flags, edges in (([], ""), (["--edges", "every"], "every")):
+        b = flatbuffers.Builder(64)
+        run = runner.Runner(Path(), "", Path(), edges=runner.main_flags(flags).edges or "")
+        b.Finish(run._settings(b, "preview", (64, 36)))
+        assert runner.J.RenderSettings.GetRootAs(bytes(b.Output()), 0).Edges().decode() == edges
 
 
 def test_the_looks_are_the_engines():

@@ -13,7 +13,7 @@ foreach(family Agree.Fills Agree.Strokes Agree.Gradients Agree.Groups Agree.Imag
         Agree.OnNets Agree.Lit Agree.LitOnNets Agree.LitAndBlurred Agree.Edges Agree.Grain Agree.GrainOnNets Agree.BlurredEdges
         Agree.BlurredImages Agree.Blurs Blur.AnyPicture World.Still World.Moving World.SoftEdges Slant.Still Slant.Moving Slant.SoftEdges)
   add_test(NAME pld_reference_paint_${family} COMMAND pld_reference_paint_test --gtest_filter=${family})
-  set_tests_properties(pld_reference_paint_${family} PROPERTIES LABELS reference)
+  set_tests_properties(pld_reference_paint_${family} PROPERTIES LABELS reference TIMEOUT 1800)  # Edges and Grain took 470 to over 600 s on a Mac, beside other suites
 endforeach()
 target_include_directories(pld_reference_paint_test PRIVATE src)  # soft.h: a blurred picture by itself
 

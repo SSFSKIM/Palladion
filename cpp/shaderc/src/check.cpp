@@ -111,6 +111,9 @@ Point3 surface_point(std::uint32_t k, std::uint32_t reads) {
   put3(bent), put3(times(across(unit(), bent), turn)), put3(times(across(unit(), bent), turn));
   put3(flat), put3(eye);
   p.words[at++] = k % 4 != 3;
+  const bool cut = k % 5 == 3;  // on a cut face, which has nothing of the mesh
+  p.words[kPointCut] = cut, p.words[kPointInsideGiven] = cut && k % 2;
+  if (cut) reads = 0;
   if (reads & 1) {
     const float u = k == 1 ? 1 : k ? 3 * r.unit() - 1 : 0, v = k == 1 ? 1 : k ? 3 * r.unit() - 1 : 0, s = k % 7 == 5 ? 0 : kSteps[(k / 4) % 4];
     put({u, v, side() * s, side() * s, side() * s, side() * s});
@@ -673,8 +676,8 @@ class Check {
       if (each > Work::kAdvised) {
         char took[16];
         std::snprintf(took, sizeof took, "%.2g", each);
-        say({{}, "takes up to " + std::string(took) + " operations for each pixel of a 1920 x 1080 frame in its " + std::to_string(all->each.size()) + " passes, which " +
-                     (each > Work::kMost ? "no GPU draws in a time worth waiting for" : "is up to a second a frame on an M2 Pro and a sixth of one on an L4") + "; fewer passes, or smaller ones, take less"},
+        say({{}, "takes up to " + std::string(took) + " operations for each pixel of a 1920 x 1080 frame in its " + std::to_string(all->each.size()) + " passes, " +
+                     (each > Work::kMost ? "which no GPU draws in a time worth waiting for" : "with each loop at its limit. What a frame takes is not known from that: it goes by how far the loops do run, often a small part") + "; fewer passes, or smaller ones, take less"},
             with.empty() ? "" : "with " + with, each > Work::kMost);
         if (each > Work::kMost) return false;
       }

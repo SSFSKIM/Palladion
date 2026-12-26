@@ -26,6 +26,7 @@
 #include "palladion/scene/moments.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
+#include "palladion/scene/cutting.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 
 namespace palladion::render::materials {
@@ -104,12 +105,16 @@ struct View {
 static_assert(sizeof(View) == 112);
 struct Look {
   float own[3][4]{};  // its last column the surface's own colour
-  U values = 0, code = 0, lamps = ~0u, pad = 0;  // the places of the lamps that a painted one names, in the frame's, eight bits each; of a
-                                                 // Matter's face its metal and its roughness, sixteen each
+  U values = 0, code = 0, lamps = ~0u;  // the places of the lamps that a painted one names, in the frame's, eight bits each; of a
+                                        // Matter's face its metal and its roughness, sixteen each
+  U cut = 0;                            // kCut, kInsideGiven; and of a painted one from bit 8 on the lamps' shares that it needn't have
 };
 static_assert(sizeof(Look) == 64);
 struct Run {
   U first, count;
+};
+struct Inside {  // rows: from a place in the view's space to the one in the space of the body that a cut face belongs to
+  float own[3][4];
 };
 struct Code {
   U reads, shift, runs, slabs;
@@ -224,7 +229,7 @@ struct Layout {
   U further_room = 0;
   std::vector<Code> codes;
   U slab_count = 0;
-  U codes_at = 0, heads_at = 0, wears_at = 0;  // in words from `tables`
+  U codes_at = 0, heads_at = 0, insides_at = 0, wears_at = 0;  // in words from `tables`
   // The looks of copies by their places, numbered on from the draws', and the values of those with numbers of their own: made on the GPU.
   Bytes copy_looks = 0, copy_values = 0;
   U places = 0, stride = 0;
@@ -381,7 +386,8 @@ Layout layout(const FrameData& d, U places, Bytes blocks, Bytes runs, Bytes rest
   l.tables = align(kHead + (2 * codes + kTold) * sizeof(U), 16);
   l.codes_at = U(kTables + 4 * codes + draws);
   l.heads_at = U(l.codes_at + 2 * looks);  // after the looks' materials the lamps that they name
-  l.wears_at = U(l.heads_at + looks * sizeof(view3d::abi::ImageHead) / sizeof(U));
+  l.insides_at = U(l.heads_at + looks * (sizeof(view3d::abi::ImageHead) / sizeof(U)));  // and of cut faces their Insides
+  l.wears_at = U(l.insides_at + looks * sizeof(Inside) / sizeof(U));
   l.looks = align(l.tables + l.wears_at * sizeof(U) + d.wears().size() * sizeof(FrameData::Wear) + d.fields().size() * sizeof(FrameData::Field), 16);
   l.values = l.looks + looks * sizeof(Look);
   l.runs = align(l.values + d.value_words() * sizeof(U), 16);
@@ -820,10 +826,25 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
     } else if (!tiles) {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
     }
+    if (draw.inside_of) head.after = l.insides_at + i * U(sizeof(Inside) / sizeof(U)) - (l.heads_at + i * U(sizeof head / sizeof(U)));  // found_point.slang's
     put(l.tables + l.heads_at * sizeof(U) + i * sizeof head, head);
     Look out;
-    put_own(draw.model[std::min<std::size_t>(k, draw.model.size() - 1)].turn.data(), out.own);
-    for (int k = 0; k < 3; ++k) out.own[k][3] = draw.material.base_color[std::size_t(k)];
+    const scene::Draw3& body = draw.inside_of ? f.source->scene3->draw(*draw.inside_of) : draw;
+    const scene::Pose& pose = scene::step_of(body.model, k);
+    put_own(pose.turn.data(), out.own);
+    if (draw.inside_of) {
+      Inside in;
+      std::memcpy(in.own, out.own, sizeof in.own);
+      for (int r = 0; r < 3; ++r) {
+        double at = 0;
+        for (int a = 0; a < 3; ++a) at += double(out.own[r][a]) * (origin[std::size_t(a)] - pose.at[std::size_t(a)]);
+        in.own[r][3] = float(at);
+      }
+      put(l.tables + l.insides_at * sizeof(U) + i * sizeof in, in);
+    }
+    const bool given = draw.inside_of && body.cut_color;
+    for (std::size_t c = 0; c < 3; ++c) out.own[c][3] = given ? (*body.cut_color)[c] : body.material.base_color[c];
+    out.cut = draw.inside_of ? given ? 3 : 1 : 0;
     out.values = U((l.values - l.looks) / sizeof(U)) + call.values, out.code = call.code, out.lamps = named;
     if (call.of->of->point == S::ShaderPoint::Matter) {
       const auto part = [](float v) { return U(std::lround(std::clamp(v, 0.0f, 1.0f) * 65535)); };
@@ -834,12 +855,12 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
     // light needs all lamps; otherwise the named lamps alone are sufficient.
     constexpr U all = eval::kUsesTogether | eval::kUsesRest | eval::kUsesHighlight | eval::kUsesShine;
     if (casts && !(l.codes[call.code].reads & all)) {
-      out.pad = ~0u;
+      out.cut |= ~0u << 8;
       for (U n = 0; n < 4; ++n) {
         const U lamp = named >> (8 * n) & 255;
         if (lamp >= 8) continue;
         const U share = (where[lamp >> 2] >> (8 * (lamp & 3))) & 255;
-        if (share) out.pad &= ~(1u << (share - 1));
+        if (share) out.cut &= ~(256u << (share - 1));
       }
     }
     put(l.looks + i * sizeof out, out);

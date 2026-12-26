@@ -39,7 +39,8 @@ struct Find {
     uint* tables;     // {codes, where the looks' materials begin, where their heads do, the runs each code has room for}, in
                       // words from here, the first of the looks that places of copies have (copied_materials.slang), how many
                       // points each material's list has room for, and where in `points` the lists begin; then from
-                      // kTables on a Code for each material, a word for each draw, 0 or 1 + its look, and those two
+                      // kTables on a Code for each material, a word for each draw, 0 or 1 + its look, and those two;
+                      // and after the heads three rows for each look: of a cut face the way into its body's own space (found_point.slang)
     BumpCounter* pool;  // of the points, in blocks of kBlockWords
     uint* points;
     Atomic<uint>* counts;  // of each material's runs; after them the records of `rest` that the view's would need, past `room`, with

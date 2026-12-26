@@ -1156,9 +1156,9 @@ class GlyphTypeset(Typeset):
         if self._glyphs is None:
             groups = super()._point_groups(anchors)
         else:
-            groups, frame = [], None
+            groups, frame, above = [], None, []
             for gl in self._in_order():
-                ink = gl._ink_groups(anchors)  # refuses before the equation is centred
+                ink = gl._ink_groups(anchors, above)  # refuses before the equation is centred
                 if frame is None:  # as `_member_groups` maps each, by the one transform of this read
                     frame = self._members_frame()
                 groups += frame.map_groups(ink)

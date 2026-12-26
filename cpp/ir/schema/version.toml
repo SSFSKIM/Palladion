@@ -62,15 +62,22 @@
 # 66: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
 # 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
-# 68 (the number is given at the merge): 3D light. A lamp at a place: LightKind.Ball with LampRadius, ConeAngle and ConeSoftness, and
+# 68: a node worked out at the opening of the film's frame (Node.at_opening).
+# 69: where a Table stands along its samples is its node's SampleTime, as a SampledField's is, and no longer an expression
+#     of its own (Table.sample_time).
+# 70: 3D light. A lamp at a place: LightKind.Ball with LampRadius, ConeAngle and ConeSoftness, and
 #     Light.stands_in. What a lamp is for: Things, Light.lights and Light.casts. LightSpecular and LightDiffuse. A surface's Specular,
 #     Coat, CoatRoughness, Anisotropy, AnisotropyTurn, Sheen and SheenRoughness with their images, and Surface.strand and scale_tilt.
 #     What surfaces send on of the light: SentLight, Baked.sent_light and Surface.lights_others. In a snapshot the same.
-# 69 (the number is given at the merge): what a shader draws in space: ShaderPoint.AlongRay, DensityKind.Shader, Density.shader, low,
+#     And where the edges of what moves in 3D are developed place by place: PresetSettings.moving_places (preset.fbs).
+# 71: what a shader draws in space: ShaderPoint.AlongRay, DensityKind.Shader, Density.shader, low,
 #     high and detail.
-# 70 (the number is given at the merge): what a body is made of, by a shader: ShaderPoint.Matter, and the fields of a BakedShader
+# 72: solids cut open: Cutter and CutterShape, Node.cut_by, Surface.body, Surface.body_with and CutColor.
+# 73: names that the build places: Composition.names (Names, Name, NamePlace, NameStand), StepSource.Planned, and
+#     BakedTrackData.first and jumps.
+# 74 (the number is given at the merge): what a body is made of, by a shader: ShaderPoint.Matter, and the fields of a BakedShader
 #     that Params doesn't declare.
-# 71 (the number is given at the merge): a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and
+# 75 (the number is given at the merge): a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and
 #     formula_key, BakedShader.formula_key.
-version = 71
-fingerprint = "45ffe68653fd7d38c9b1df9d23cdb512c2e6707f438dedbd3018c76f4b5bc034"
+version = 75
+fingerprint = "2bbad7df34d44c515d1562426d014d7b02fc56f3bf04e5867abf868bca591d2e"

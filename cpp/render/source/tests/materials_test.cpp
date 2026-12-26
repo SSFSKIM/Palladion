@@ -71,6 +71,24 @@ struct Told : ISurfaceMaterial {
         return good ? metalRough(p.base, p.metal, p.rough) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
     }
 };
+// The skin of a block has one colour and where it is cut open another, `flesh` or the colour that the block's inside was given,
+// wherever a point there lies as `turn`, `size` and `at` place it, on the cutter's plane.
+struct Open : ISurfaceMaterial {
+    struct Params { float3 skin, flesh; float rough; float2 turn; float3 at; float size; float3 on, out; bool given, moves; };
+    static const uint reads = kReadsUv | kReadsUv2;
+    static float3 placed(Params p, float3 q) { return float3(p.turn.x * q.x - p.turn.y * q.y, p.turn.y * q.x + p.turn.x * q.y, q.z) * p.size; }
+    static bool near(float3 a, float3 b, float off) { return all(abs(a - b) <= off); }
+    static Material eval(Params p, MaterialPoint at) {
+        const float over = dot(at.position - p.on, p.out), pixel = length(at.positionX) + length(at.positionY);
+        bool good = near(at.positionX, placed(p, at.ownX), 2e-3) && near(at.positionY, placed(p, at.ownY), 2e-3);
+        good = good && (p.moves || near(at.position, placed(p, at.own) + p.at, 2e-4 + pixel));
+        if (!at.cut) return good && !at.insideGiven && (p.moves || over < 1e-3 + pixel) ? metalRough(p.skin, 0.0, p.rough) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
+        good = good && (p.moves || abs(over) < 2e-3) && near(at.normal, p.out, 1e-3) && near(at.flatNormal, p.out, 1e-3) && at.front;
+        good = good && all(abs(at.own) <= float3(1.0, 0.7, 0.5) + 1e-3);
+        good = good && all(at.uv == 0.0) && all(at.uvX == 0.0) && all(at.uv2 == 0.0) && at.tangent.w == 0.0 && at.insideGiven == p.given;
+        return good ? metalRough(p.given ? at.base : p.flesh, 0.0, p.rough) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
+    }
+};
 // `ink`, wherever all that it is told of the light holds: of a sun it names, of one that gives none, and of a third.
 struct Painter : IPaintedSurface {
     struct Params { float3 ink; float3 sun, other; float lux, less; };
@@ -654,6 +672,82 @@ TEST_F(Materials, AnAnswerOfLightIsLight) {
   ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Glows", light, +none, -1.0)}, brighter));
   expect_alike(glows, shines);
   EXPECT_GT(apart(glows.at(0), brighter.at(0)).second, 1000u);
+}
+
+// A block of a skin and a flesh over the hills, cut open by a plane that leans: by its own two colours, by a shader that has
+// them both, by one that gives the skin alone beside a stated inside, and by one that is told what was stated.
+enum class Has { Colours, Shader, Skin, Told };
+std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves) {
+  return [=](eval::test::Package& s, U, U) {
+    constexpr double kAngle = 0.5, kSize = 0.9, kLean = 0.6, kRough = 1;
+    const std::vector<double> skin{root10(500), root10(620), root10(400)}, flesh{root10(900), root10(420), root10(300)}, at{0.1, 0.3, 1.2}, on{0.1, 0.3, 1.25};
+    schema::MeshDataT m;
+    for (int side = 0; side < 6; ++side)
+      for (int k = 0; k < 4; ++k) {
+        double p[3];
+        const double half[3] = {1, 0.7, 0.5};
+        const int a = side / 2, b = (a + 1) % 3, c = (a + 2) % 3;
+        const double out = side % 2 ? 1 : -1;
+        p[a] = out * half[a], p[b] = (k == 1 || k == 2 ? 1 : -1) * out * half[b], p[c] = (k >= 2 ? 1 : -1) * half[c];
+        for (const double x : p) m.positions.push_back(float(x));
+        m.uvs.push_back(0.3f), m.uvs.push_back(0.7f), m.uvs2.push_back(0.2f), m.uvs2.push_back(0.4f);
+        if (k == 3)
+          for (const U i : {0u, 1u, 2u, 0u, 2u, 3u}) m.indices.push_back(U(4 * side) + i);
+      }
+    flatbuffers::FlatBufferBuilder b;
+    b.ForceDefaults(true);
+    const U n = s.mesh(0);
+    s.resources.back() = eval::test::finish(b, schema::MeshData::Pack(b, &m));
+    s.base(n, P::Rotation, constant({0, 0, std::sin(kAngle / 2), std::cos(kAngle / 2)}));
+    s.base(n, P::Scale, constant({kSize, kSize, kSize}));
+    s.base(n, P::Translation, constant(at));
+    schema::NodeKindUnion k;
+    k.Set(schema::CutterT{});
+    const U cutter = s.add(std::move(k), 0, "HalfSpace");
+    s.base(cutter, P::Rotation, constant({std::sin(kLean / 2), 0, 0, std::cos(kLean / 2)}));
+    if (moves) s.tween(cutter, P::Translation, s.t().root, constant(on), constant({on[0], on[1], on[2] - 0.5}));
+    else s.base(cutter, P::Translation, constant(on));
+    s.pkg->composition->nodes[n]->cut_by = {cutter};
+    Surface& of = *s.pkg->composition->nodes[n]->kind.AsSurface();
+    of.body = true;
+    if (has != Has::Shader) s.base(n, P::CutColor, constant(flesh));
+    if (has == Has::Colours) {
+      s.base(n, P::BaseColor, constant(skin)), s.base(n, P::Metalness, constant({0})), s.base(n, P::Roughness, constant({kRough}));
+      return;
+    }
+    const U shader = s.shader(At::SurfaceMaterial, has == Has::Skin ? "Same" : "Open", kLook);
+    of.shader = shader;
+    s.shader_value(shader, "rough", {kRough});
+    if (has == Has::Skin) {
+      s.shader_value(shader, "base", skin), s.shader_value(shader, "metal", {0}), s.base(n, P::Roughness, constant({kRough})), s.base(n, P::Metalness, constant({0}));
+      return;
+    }
+    s.shader_value(shader, "skin", skin), s.shader_value(shader, "flesh", flesh);
+    s.shader_value(shader, "turn", {std::cos(kAngle), std::sin(kAngle)}), s.shader_value(shader, "size", {kSize}), s.shader_value(shader, "at", at);
+    s.shader_value(shader, "on", on), s.shader_value(shader, "out", {0, -std::sin(kLean), std::cos(kLean)});
+    s.shader_value(shader, "given", {double(has == Has::Told)}), s.shader_value(shader, "moves", {double(moves)});
+  };
+}
+
+TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
+  for (const bool moves : {false, true}) {
+    const Ask as{.steps = moves ? 4u : 1u, .frames = moves ? 2u : 1u};
+    const auto drawn = [&](Has has, Pictures& out) {
+      Ask ask = as;
+      ask.more = block(has, moves);
+      draw(ask, out);
+    };
+    Pictures none, own;
+    ASSERT_NO_FATAL_FAILURE(draw(as, none));
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Colours, own));
+    EXPECT_GT(apart(none.at(0), own.at(0)).second, 1000u);
+    for (const Has has : {Has::Shader, Has::Skin, Has::Told}) {
+      SCOPED_TRACE(testing::Message() << int(has) << (moves ? ", moving" : ""));
+      Pictures out;
+      ASSERT_NO_FATAL_FAILURE(drawn(has, out));
+      expect_alike(own, out);
+    }
+  }
 }
 
 // A wide panel in the place of the sun, and before it a card that throws a soft shadow on what lies under it.

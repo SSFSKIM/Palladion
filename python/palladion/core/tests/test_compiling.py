@@ -140,7 +140,7 @@ def _in_a_test(cls: type) -> bool:
 
 
 def a_table() -> Table:
-    t = Table(2, numbers=[4, 7], step=100, along=E.time() * 2)
+    t = Table(2, numbers=[4, 7], step=100, time=E.time() * 2)
     t.constant("size", [1.0, 2.0])
     t.sampled("place", 2, "place")
     t.sample({"place": [(0, 0), (1, 1)]}, rows=[0, 1])
@@ -157,6 +157,8 @@ def a_field() -> SampledField:
 
 def one_of(cls: type) -> N.Node:
     """An instance of each node class: a class missing here fails the test below."""
+    from palladion.paint.node import LightPart
+
     s = Scene()
     makers = {
         N.Node: lambda: N.Node(), Group: lambda: Group(), Path: lambda: Path(*SQUARE, dash=Dash()),
@@ -167,10 +169,11 @@ def one_of(cls: type) -> N.Node:
         ParametricCurve: lambda: ParametricCurve(lambda t: (t, t), (0.0, 1.0)),
         SampledCurve: lambda: SampledCurve(lambda x: x, (0.0, 1.0), 4),
         Text: lambda: Text("a"), Equation: lambda: Equation("x"), Glyph: lambda: Glyph((0, 1)),
-        Tracker: lambda: Tracker(), Flex: lambda: Flex(), Grid: lambda: Grid(columns=2),
+        Tracker: lambda: Tracker(), LightPart: lambda: LightPart(), Flex: lambda: Flex(), Grid: lambda: Grid(columns=2),
         Surface: lambda: Surface(lambda u, v: (u, v, u * v)), Camera: lambda: Camera(), Light: lambda: Light(), N.Density: lambda: N.Density(),
         LatticeLines: lambda: LatticeLines(first=(-2, -1), last=(2, 1), domain_min=(-3, -2), domain_max=(3, 2),
                                            follows_view=True, ratios=(2, 5)),
+        N.Cutter: lambda: N.Cutter("ball"), N.CutterPlace: lambda: N.CutterPlace(N.Cutter()),
         N.StepTrail: lambda: N.StepTrail(Tracker(), keep=3, resolver=lambda fps: 2),
         TraceNode: lambda: TraceNode([], []), Glass: lambda: Glass(),
         N.GradientStop: lambda: N.GradientStop(), N.StopList: lambda: N.StopList(),

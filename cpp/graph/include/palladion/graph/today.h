@@ -104,9 +104,15 @@ struct TodayRoots {
   std::function<Placed(GraphBuilder&, std::uint32_t step, bool whole)> placed{};
   /// Where either is: they are asked again for the view's nearest transparent surfaces that are lit, an engine.surfaces.front
   /// of those that fade and one of those of glass, where the step has them.
+  /// The edges of a sharp frame's 3D, which is one view, are cleaned: by the kinds of cpp/render/view3d that have .clean at
+  /// their end, where the registry has them.
+  bool edges = false;
   /// Adds the node that says which copies of its things the view shows (view3d::kCopies), of a frame that has some: every
   /// reader of the frame's surfaces reads it after them.
   std::function<NodeRef(GraphBuilder&)> copies{};
+  /// Adds what is laid over the frame's finished picture, and gives that back; `view`: its 3D, by the shutter's step. For
+  /// tests of what frames share, by kinds of their own. None: nothing.
+  std::function<NodeRef(GraphBuilder&, const scene::FrameDescription&, std::span<const Input> view, NodeRef picture)> over{};
   /// Adds what is walked through, clouds, as a step of the 3D section sees it (view3d::add_bodies), of a frame that has some.
   std::function<std::vector<NodeRef>(GraphBuilder&, std::uint32_t step)> bodies{};
   /// And of a frame in which something is walked through: the step whose walk serves this one (view3d::walk_of), of those by

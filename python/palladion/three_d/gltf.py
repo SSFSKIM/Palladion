@@ -16,6 +16,9 @@ from urllib.parse import unquote
 
 import numpy as np
 
+from palladion.core.bodies import Skin
+from palladion.core.meshes import BoundsBody
+
 MOST = 1 << 27  # numbers in one table that the file does not hold itself (an accessor of zeros, copies of a part)
 DEEP = 200  # parts within parts
 _TYPES = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
@@ -57,20 +60,25 @@ class Material(NamedTuple):
     opacity: float = 1.0
     metalness: float = 1.0
     roughness: float = 1.0
-    emission: tuple = (0.0, 0.0, 0.0)
+    emission: tuple = (0.0, 0.0, 0.0)  # linear, times `strength`
     double_sided: bool = False
     images: tuple = ()
     uv_sets: tuple = ()  # the numbers of the coordinates they lie by
     cut: float = 0.0  # the alpha of the colour's image under which it has holes
+    strength: float = 1.0  # of `emission`
+    unlit: bool = False  # its colour as it is, whatever light there is, and no light of its own
 
 
 class Piece(NamedTuple):
     """A mesh of one material: positions, three corners a triangle, a normal a position or none, each flat; and what its
-    images lie by, `(uvs, uvs2, tangents)`, each flat or None."""
+    images lie by, `(uvs, uvs2, tangents)`, each flat or None. `body` is asked where something cuts it open: whether it bounds
+    a body; `together`, what it and the others of its mesh bound together."""
 
     mesh: tuple
     material: Material
+    body: BoundsBody
     skin: tuple = (None, None, None)
+    together: Skin | None = None
 
 
 class Part(NamedTuple):
@@ -128,6 +136,7 @@ class _File:
         self._buffers: dict = {}
         self._images: dict = {}
         self._meshes: dict = {}
+        self._together: dict = {}  # of the meshes that one of the file's is drawn by: what they bound together
         self._materials: dict = {}
         self.skinned: list = []  # (a node with a mesh on a skeleton, its joints)
         asset = self._at(self.doc, "asset", dict, "asset")
@@ -541,8 +550,13 @@ class _File:
             key = (m, k, i if skin is not None else None, json.dumps(weights), material.uv_sets, leans)
             if key not in self._meshes:
                 self._meshes[key] = self._mesh(p, given, mode, at, weights, skin, i, called, material.uv_sets, leans)
+                if self._meshes[key] is not None:
+                    self._meshes[key] = *self._meshes[key], BoundsBody(self._meshes[key][0])
             if (found := self._meshes[key]) is not None:
-                out.append(Piece(found[0], material, found[1]))
+                out.append(Piece(found[0], material, found[2], found[1]))
+        if len(out) > 1:
+            together = self._together.setdefault(tuple(id(p.mesh) for p in out), Skin())
+            out = [p._replace(together=together) for p in out]
         return tuple(out)
 
     def _lacks(self, what: str, where: str) -> None:
@@ -698,6 +712,7 @@ class _File:
                 image = self._image(self._dict(holder, slot, at), kind, f"{at}.{slot}", uv_sets, called)
                 if image is not None:
                     images.append(image._replace(alpha=kind == "color" and mode == "BLEND"))
+        unlit = False
         for x in ext:
             if not isinstance(ext[x], dict):
                 raise GltfError(f"{at}.extensions.{x} is not an object")
@@ -713,7 +728,7 @@ class _File:
                         ) != (1.0, (1.0, 1.0, 1.0)) or any(k.endswith("Texture") for k in ext[x]):
                     self._lacks("specular", called)
             elif kind == "unlit":
-                self._lacks("unlit materials", called)
+                unlit = "unlit materials" not in self.without
             elif kind == "pbrSpecularGlossiness":
                 self._lacks("specular-glossiness materials", called)
         color = self._numbers(pbr, "baseColorFactor", 4, (1, 1, 1, 1), at)
@@ -735,8 +750,9 @@ class _File:
         held = lambda v: min(max(v, 0.0), 1.0)  # noqa: E731
         out = Material(name, tuple(map(held, color[:3])), held(alpha), held(metal),
                        held(self._number(pbr, "roughnessFactor", 1.0, at)),
-                       tuple(max(0.0, c * strength) for c in light),
-                       m.get("doubleSided") is True, tuple(images), tuple(uv_sets), cut)
+                       (0.0, 0.0, 0.0) if unlit else tuple(max(0.0, c) for c in light),
+                       m.get("doubleSided") is True, tuple(i for i in images if not (unlit and i.kind == "emission")), tuple(uv_sets), cut,
+                       max(0.0, strength), unlit)
         self._materials[key] = out
         return out
 

@@ -49,10 +49,12 @@ def wear_material(node, what: str, material, color=None) -> None:
     if isinstance(material, ShaderMatter) and not CARVED:
         raise DiagnosticError("NOT_DRAWN_YET", f"{what}(material=...): a P.ShaderMatter is told its places in metres of the body, which a surface "
                               "does not say of itself yet. What a surface is made of on its outside is a P.ShaderMaterial", *call_site())
+    from .emission import clear
     from .images import tidy
 
     node.color_by, node.maps, node.cut, node.lines = None, (), 0.0, None
     tidy(node)
+    clear(node)
     node.shader = material.node
     if not material._own and (given := material._bounces):
         node.base_color = tuple(float(v) for v in np.mean([srgb_to_linear(c) for c in given], axis=0))

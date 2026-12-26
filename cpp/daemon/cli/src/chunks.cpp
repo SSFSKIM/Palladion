@@ -63,7 +63,7 @@ std::vector<char> whole(const media::EntryDir& mine, const media::EntryDir* kept
 
 flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& b, const PictureOptions& o) {
   return W::CreateRenderSettingsDirect(b, o.preset.c_str(), o.width, o.height, ipc::overlay_from_env().c_str(),
-                                       o.shutter_angle, o.shutter_steps, o.look.c_str(), o.output_transform.c_str());
+                                       o.shutter_angle, o.shutter_steps, o.look.c_str(), o.output_transform.c_str(), o.moving_places.c_str(), o.edges.c_str());
 }
 
 std::vector<flatbuffers::Offset<W::PackageRef>> refs_of(flatbuffers::FlatBufferBuilder& b,
@@ -225,7 +225,7 @@ std::unique_ptr<Shoot> planned(Client& client, const PictureOptions& options, co
     // chunks have other keys.
     if (!any && std::ranges::none_of(keys, [&](const std::string& k) { return theirs.find(k).has_value(); }))
       std::fprintf(stderr, "palladion: %s holds none of this video's chunks: a worker needs the same package, --preset, "
-                   "--size, --look, --shutter-angle, --shutter-steps, --sink, --bits and --output-transform\n", dir.c_str());
+                   "--size, --look, --shutter-angle, --shutter-steps, --moving-places, --edges, --sink, --bits and --output-transform\n", dir.c_str());
   }
   shoot.settle();
   return made;
@@ -413,7 +413,8 @@ std::optional<std::vector<Picture>> at_once(Client& client, const std::vector<Pi
       for (std::uint32_t k = 0; c.sources() && k < c.sources()->size(); ++k) sources.push_back(std::uint8_t(c.sources()->Get(k)));
     }
     ++costs.jobs;
-    costs.bitstream_bytes += r->bitstream_bytes(), costs.typeset_calls += r->typeset_calls(), costs.job_seconds += r->job_seconds();
+    costs.bitstream_bytes += r->bitstream_bytes(), costs.frame_bytes_read_on_cpu += r->frame_bytes_read_on_cpu();
+    costs.typeset_calls += r->typeset_calls(), costs.job_seconds += r->job_seconds();
     if (r->unfinished()) continue;  // it made room for another job
 
     const W::ChunkMaker* maker = r->maker();

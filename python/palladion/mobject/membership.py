@@ -36,6 +36,7 @@ method, `Owner._member_groups`.
 
 from __future__ import annotations
 
+import threading
 import weakref
 
 import numpy as np
@@ -81,6 +82,31 @@ def placed_by_layout(handle) -> bool:
         if isinstance(h, LayoutOwner):
             return True
     return False
+
+
+class _Reading(threading.local):
+    """What `steady` holds, for each thread its own: a scene may read from any."""
+
+    trees: dict | None = None  # by `id` of the root container: (it, its core nodes, the result, the boxes by core node)
+
+
+reading = _Reading()
+
+
+class steady:
+    """While held, nothing that a layout is made of is edited (one read of a drawing, or one look at how a stack
+    fits): each layout tree is described, and compared with what was last asked, at the first need, and not again
+    for every one of its members (`layout.measure.solve`)."""
+
+    __slots__ = ("outer",)
+
+    def __enter__(self):
+        self.outer = reading.trees
+        if self.outer is None:
+            reading.trees = {}
+
+    def __exit__(self, *exc):
+        reading.trees = self.outer
 
 
 def member_read(handle) -> None:
@@ -802,8 +828,8 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
         for n in claimed_by_root:
             if id(n) in parent:
                 o = n
-                while id(o) in parent:
-                    o = owner_of(id(o))
+                while id(o) in parent or id(o) not in top_level and getattr(o, _OWNER, None) is not None and o.parent is not None:
+                    o = owner_of(id(o)) if id(o) in parent else o.parent  # what goes along with a solid (`cuts.Holder`)
                 if id(o) not in top_level:
                     held_by, whole = _holder(n, owner_of(id(n)))
                     raise ValueError(f"{what}: {held_by}, which is not added with it: "
