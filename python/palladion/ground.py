@@ -131,8 +131,7 @@ class Stand:
 
     def under(self, memo: dict) -> Stand:
         """It on a copy that `memo` made, whose own parts it names."""
-        return Stand(self.on, tuple(memo.get(id(f), f) if isinstance(f, Mobject) else f for f in self.foot), self.began,
-                     tuple(memo.get(id(m), m) for m in self.drawing))
+        return Stand(self.on, tuple(place_in_copy(f, memo) for f in self.foot), self.began, tuple(memo.get(id(m), m) for m in self.drawing))
 
 
 def place(at, live: bool = False) -> tuple:
@@ -141,6 +140,13 @@ def place(at, live: bool = False) -> tuple:
         return tuple(fold(v) for v in tuple((at.live if live else at).get_center())[:2])
     x, y = tuple(at)[:2]
     return x, y
+
+
+def place_in_copy(at, memo: dict):
+    """What was named as a place, an object or its numbers and values, on a copy that `memo` made."""
+    from palladion.mobject.copying import in_copy
+
+    return memo.get(id(at), at) if isinstance(at, Mobject) else in_copy(tuple(at), memo)
 
 
 class Ground(Surface):

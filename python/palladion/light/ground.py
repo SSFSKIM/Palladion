@@ -20,6 +20,7 @@ from palladion.core.nodes import _Path2D
 from palladion.core.scene import SceneInvalid
 from palladion.ground import Eye, Plane, Space, Surface, unit
 from palladion.ground import place as place_of
+from palladion.ground import place_in_copy
 from palladion.ir import schema_fb as fb
 from palladion.mobject.frame import add, mul
 from palladion.mobject.handle import Mobject
@@ -130,6 +131,8 @@ def maps_of(node) -> tuple:
         begins = _paint._scene_from_local(node)
     except (NotImplementedError, ValueError):  # a layout puts it somewhere, and what stands there with it
         pass
+    if _size(begins) < 1e-6 * _size(place):  # it grows out of nothing, and is worked out as it was lit
+        begins = place
     goes = _paint._through(begins, _paint._inverse(place))
     return place, begins, STILL if np.allclose(goes, STILL, atol=1e-12) else goes
 
@@ -267,10 +270,13 @@ class Standing:
         self.nodes = tuple(m.node for m in thing.shapes)
         self.key = tuple(map(id, self.nodes))
         self.said = next((n.__dict__["stood"] for n in self.nodes if n.__dict__.get("stood") is not None), None)
-        self.points = self._places(thing.shapes) or [(None, thing.points)]
+        self.points = self._places(thing.shapes)
+        #: Whether that is known, and there is anything of it; else it is taken as it was named.
+        self.there = bool(self.points)
+        self.points = self.points or [(None, thing.points)]
         #: What has the lowest places, and all of it that a ruler can touch.
         self.rest = self.points
-        if self.said is not None and not self.said.foot and set(map(id, self.said.drawing)) != set(map(id, thing.shapes)):  # a part of what stands
+        if self.there and self.said is not None and not self.said.foot and set(map(id, self.said.drawing)) != set(map(id, thing.shapes)):  # a part of what stands
             self.rest = self._places(self.said.drawing) or self.points
         self.hull = _hull(np.vstack([p for _, p in self.rest]))
         self.size = float(max(np.ptp(np.vstack([p for _, p in self.points]), 0).max(), 1e-6))
@@ -285,9 +291,11 @@ class Standing:
 
     def _places(self, shapes) -> list:
         try:
-            return outlines(shapes, self.number)
+            out = outlines(shapes, self.number)
         except (NotImplementedError, TypeError, ValueError):  # a layout places it, and what it stands on with it
             return []
+        gone = out and np.ptp(np.vstack([p for _, p in out]), 0).max() < 1e-6 * np.ptp(self.thing.points, 0).max()  # it grows out of nothing
+        return [] if gone else out
 
 
 class Sheet:
@@ -302,12 +310,13 @@ class Sheet:
             places = [floor.seen(f) for f in said.foot]
             began = [self._at(f, was) for f, was in zip(said.foot, said.began)]
         else:
-            began = [tuple(map(float, p)) for p in rests(floor.back(thing.hull))]
+            began = [tuple(map(float, p)) for p in rests(floor.back(thing.hull) if thing.there else thing.hull)]
             low = np.mean(began, 0)
+            here = np.array([applied(floor.goes, *low)])  # in the scene: each that it may lie on has gone its own way
             if said is not None:
                 on = said.on
             else:
-                under = next((f.surface for f in reversed(floors) if f.surface.is_level and alike(f.space, space) and f.holds(low)), None)
+                under = next((f.surface for f in reversed(floors) if f.surface.is_level and alike(f.space, space) and f.holds(f.back(here)[0])), None)
                 on = under or (floor.surface if floor.surface.is_level else floor.surface.ground)
             if abs(began[0][1] - began[-1][1]) < 1e-6 * thing.size:  # it faces us, wherever they go
                 began = [tuple(map(float, low))]
@@ -329,6 +338,8 @@ class Sheet:
 
     def _at(self, foot, was: tuple) -> tuple:
         """Where what touches the ground is as the film begins."""
+        if isinstance(foot, Mobject) and not self.thing.there:
+            return was
         if isinstance(foot, Mobject):
             try:
                 was = tuple(self.thing.number(v) for v in tuple(foot.live.get_center())[:2])
@@ -422,7 +433,16 @@ def pictured(outlined: Callable, nodes: list, every: tuple, colours: bool) -> tu
         raise NotImplementedError(f"casts=: {_paint._named(nodes[0])} and what is named with it are not one drawing: put them in one, `P.Layer(...)`" if every else
                                   f"casts=: {_paint._named(nodes[0])} isn't as clear as the rest of a drawing that a mask or a layout keeps in one: name them apart, "
                                   "`casts=[bottle, label]`")
-    return node, max(_size(_paint._scene_from_local(node, placed=False)), 1e-9)
+    return node, own_size(node)
+
+
+def own_size(node) -> float:
+    """How large a node's own lengths are in the scene as the film begins."""
+    try:
+        size = _size(_paint._scene_from_local(node))
+    except (NotImplementedError, ValueError):  # not known then
+        size = 0.0
+    return size if size > 1e-9 else max(_size(_paint._scene_from_local(node, placed=False)), 1e-9)
 
 
 def _holds(top, node) -> bool:
@@ -439,7 +459,7 @@ class Hung:
     at: object
 
     def under(self, memo: dict) -> Hung:
-        return Hung(memo.get(id(self.at), self.at) if isinstance(self.at, Mobject) else self.at)
+        return Hung(place_in_copy(self.at, memo))
 
 
 class Front(ValueTracker):
@@ -502,6 +522,15 @@ class Lights:
     holds: Callable | None = None
 
 
+def grown(screen) -> tuple:
+    """How much larger what a lamp shines through is than as it was drawn, by what follows a value or is played: as the film begins, and at every moment."""
+    node = next((m.node for m in screen.get_family() if isinstance(m.node, _Path2D)), None)
+    if node is None:
+        return 1.0, 1.0
+    drawn = max(_size(_paint._scene_from_local(node, placed=False)), 1e-9)
+    return own_size(node) / drawn, fold(_size(_now(node)) / drawn)
+
+
 def lit_places(floor: Floor, points: np.ndarray) -> Lights:
     """What of a floor a lamp lights, of which some `points` of its drawing are the outline."""
     form, eye = floor.node.lit.form, floor.space.eye
@@ -512,9 +541,9 @@ def lit_places(floor: Floor, points: np.ndarray) -> Lights:
                   lambda at: floor.holds(floor.back(np.array([at]))[0]))
 
 
-def shone(root, lamp, at: tuple, screen, away: Plane | None, eye: Eye, points: np.ndarray, soft, lit: list[Lights], plain: bool, made: dict) -> tuple[Callable, dict]:
+def shone(root, lamp, at: tuple, screen, away: Plane | None, eye: Eye, points: np.ndarray, soft, blurs, lit: list[Lights], plain: bool, made: dict) -> tuple[Callable, dict]:
     """What stands before a lamp in a space, all of it as the film begins. `at`: where the lamp is, or its direction. `away`: the plane that the screen stands in where
-    that was said by a surface. `lit`: what the lamp lights, in the order of painting. `soft`: how wide the edge of the light is as drawn. Gives how it is written in a node
+    that was said by a surface. `lit`: what the lamp lights, in the order of painting. `soft`: how wide the edge of the light is as drawn, and `blurs` how wide that is at every moment. Gives how it is written in a node
     whose own coordinates a map takes to the scene's, and what else the caster is of. `made` keeps the pictures for others."""
     middle = (points.min(0) + points.max(0)) / 2 if len(points) else np.zeros(2)
     L = np.array([*at, 0.0 if lamp.far else 1.0], float)
@@ -568,7 +597,7 @@ def shone(root, lamp, at: tuple, screen, away: Plane | None, eye: Eye, points: n
     for k in range(count):
         if (blur := low * 2 ** k) not in made:
             root.add(picture := SoftPicture(screen.node, tinted=plain, mix="srgb" if plain else "linear"))
-            picture.blur_sigma = (soft * blur,) * 2
+            picture.blur_sigma = (blurs * blur,) * 2
             made[blur] = picture
         soft_ones.append(made[blur])
 

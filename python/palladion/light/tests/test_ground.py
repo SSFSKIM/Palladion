@@ -543,3 +543,106 @@ def test_what_a_lamp_of_the_ground_shines_through_stands_before_it(made) -> None
     q, _, t = read(picture(a), p, (*(np.linalg.solve(m, (*lit[:2], 1))[:2]), lit[2], 1))
     assert t > 0 and np.allclose((m @ [*q, 1])[:2], (.9, -1.9), atol=1e-6)
     assert picture(alone).lamp is lamp._lamp and picture(b).stands is picture(a).stands
+
+
+def test_a_lamp_far_away_has_a_window_and_leaves_before_it(made) -> None:
+    lamp = P.Lamp(direction=(.3, 1, .5), through=pane(3, 3).move_to((0, -2, 0)), behind=pane(.4, .4).move_to((1, -1.9, 0)))
+    floor, wall, ground = room(lamp)
+    scene = P.Scene()
+    scene.add(wall, floor)
+    a, = made(scene, floor)
+    at = np.array((.3, 1, .5)) / np.linalg.norm((.3, 1, .5))
+    panes, leaves = a.casters
+    assert panes.inverse and not leaves.inverse and np.allclose(seen_from(a, leaves, floor, at, 1, -1.9), (1, -1.9), atol=1e-6)
+
+
+def test_a_room_that_grows_out_of_nothing(made) -> None:
+    lamp, t = P.Lamp(direction=SUN), P.ValueTracker(0)
+    floor, wall, ground, girl = upright(lamp)
+    girl.stand_on(ground, foot=girl[1])
+    foot = girl[1].get_center()[:2].astype(float)
+    scene = P.Scene()
+    scene.add(P.Layer(wall, floor, girl).scale(t.value, about_point=(0, 0, 0)))
+    scene.play(t.animate.set_value(1))
+    a, b = made(scene, floor, girl[0])
+    at = {t.node: 1}
+    assert np.allclose(seen_from(a, picture(a), floor, AT, *foot, at), foot, atol=1e-6) and marks(b.stands, at)[0][3] == pytest.approx(-ground.drawn(*foot)[2])
+    assert marks(picture(a).stands, at)[-1][1] == pytest.approx(space.CRISP * 2.85)  # as crisp as she is large then
+    floor, wall, ground, girl = upright(lamp)
+    scene = P.Scene()
+    scene.add(wall, floor, P.Layer(girl).scale(t.value, about_point=(0, -2.5, 0)))
+    a, = made(scene, floor)
+    assert np.allclose(seen_from(a, picture(a), floor, AT, -.4, -2.35, at), (-.4, -2.35), atol=.03)
+
+
+def test_a_window_whose_colours_come_later_gives_them_to_a_floor(made) -> None:
+    window = pane(2, 2, color=P.WHITE).move_to((0, -2, 0))
+    lamp = P.Lamp(direction=(.3, 1, .5), through=window)
+    floor, wall, ground = room(lamp)
+    scene = P.Scene()
+    scene.add(wall, floor)
+    looks = []
+    look = lambda: looks.append([(p.tinted, p.mix) for c in floor.node.fill_paint.node.casters for p in (c.picture, *c.softer)])  # noqa: E731
+    made(scene, floor, look=look)
+    scene.play(window.animate.set_fill(P.RED))
+    made(scene, floor, look=look)
+    assert [set(some) for some in looks] == [{(True, module.MIXES["srgb"])}, {(False, module.MIXES["linear"])}]
+
+
+def test_a_table_that_was_moved_away_carries_nothing(made) -> None:
+    ground, lamp = P.Ground(-3, horizon=1.5), P.Lamp(direction=(-.5, 1, .8))
+    table, floor, bottle = pane(4, 1, color=WALL).move_to((0, -1.2, 0)), pane(14, 4.4, color=FLOOR).move_to((0, -1.8, 0)), pane(.4, 1.2).move_to((0, -.6, 0))
+    P.VGroup(floor, table).set_light(lamp, form={FLOOR: ground, WALL: ground.level(1.2)}, casts=bottle)
+    first = P.VGroup(floor, table, bottle)
+    twin = first.copy().shift(9 * P.RIGHT)
+    twin[1].shift(5 * P.RIGHT)
+    scene = P.Scene()
+    scene.add(*first, *twin)
+    a, b, c, d = made(scene, floor, table, twin[0], twin[1])
+    on = {id(p): -marks(picture(p).stands)[0][3] for p in (a, b, c, d)}
+    assert on[id(a)] == pytest.approx(ground.level(1.2).drawn(0, -1.2)[2]) and on[id(b)] == pytest.approx(on[id(a)])
+    assert on[id(c)] == pytest.approx(ground.drawn(0, -1.2)[2]) and on[id(d)] == pytest.approx(on[id(c)])
+
+
+def test_a_copy_goes_by_its_own_values(made) -> None:
+    lamp, depth = P.Lamp(direction=SUN), P.ValueTracker(-2.3)
+    ground = P.Ground(-2.6, horizon=.9)
+    girl = P.VGroup(pane(.8, 1.4).move_to((0, -1.6, 0)), pane(.3, .3).move_to((0, -.7, 0)))
+    girl.add(depth).stand_on(ground, foot=(0, depth.value))
+    twin = girl.copy()
+    stood = [m.node.__dict__["stood"] for m in twin.get_family() if m.node is not None]
+    assert len(set(map(id, stood))) == 1 and stood[0] is not girl[0].node.__dict__["stood"]  # one for all of it
+    floor = pane(14, 3.2).move_to((0, -2.7, 0)).set_light(lamp, form=ground, casts=[girl, twin])
+    scene = P.Scene()
+    scene.add(floor, girl, twin)
+    a, = made(scene, floor)
+    hers, its = [c for c in a.casters if c.picture is not None]
+    at = {twin.trackers[0].node: -2.0}
+    for by, y in ((hers, -2.3), (its, -2.0)):
+        assert np.allclose(seen_from(a, by, floor, AT, 0, y, at), (0, y), atol=1e-6)
+
+
+def test_a_lamp_over_a_place_that_a_value_says_has_a_copy_with_its_own(made) -> None:
+    ground, depth, bulb = P.Ground(-2.6, horizon=.9), P.ValueTracker(-1.6), P.Dot((1, 1, 0))
+    lamp, floor = P.Lamp(bulb, front=ground.under((1, depth.value))), pane(14, 3.2).move_to((0, -2.7, 0))
+    first = P.VGroup(floor.set_light(lamp, form=ground), bulb, lamp)
+    first.add(depth)
+    twin = first.copy()
+    scene, fronts = P.Scene(), []
+    scene.add(first, twin)
+    made(scene, floor, look=lambda: fronts.extend(m.front.node.base("value")[0] for m in (lamp, twin[2])))
+    at = {depth.node: -1.6, twin.trackers[0].node: -2.0}
+    assert [value(v, at) for v in fronts] == pytest.approx([ground.drawn(1, -1.6)[2], ground.drawn(1, -2.0)[2]])
+
+
+def test_a_room_that_begins_small_is_as_soft_when_it_is_large(made) -> None:
+    got, t = [], P.ValueTracker(.01)
+    for size in (1, t.value):
+        lamp = P.Lamp(direction=SUN, through=pane(3, 3).move_to((0, -1.5, 0)))
+        floor, wall, ground, girl = upright(lamp)
+        whole = P.VGroup(P.Layer(wall, floor, girl), lamp.through).scale(size, about_point=(0, 0, 0))
+        scene = P.Scene()
+        scene.add(whole[0])
+        a, = made(scene, floor)
+        got.append([(value(c.picture.base("blur_sigma")[0], {t.node: 1}), marks(c.stands)[-1][1]) for c in a.casters if c.picture is not None])
+    assert np.allclose(*got, rtol=.02) and len(got[0]) == 2

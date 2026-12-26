@@ -21,12 +21,13 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import Form as FormNode
 from palladion.core import FormCaster, FormLamp, FormLight, FormPaint, FormPiece, GradientStop, ImagePaint, PaintUse, Path, SoftPicture, StopList
-from palladion.core.nodes import Flex, Grid, Morph
+from palladion.core.nodes import MIXES, Flex, Grid, Morph
 from palladion.core.scene import SceneInvalid
 from palladion.expr import Expr, call_site
 from palladion.geometry.arc import Dot
 from palladion.ground import Surface, Under
 from palladion.ir import schema_fb as fb
+from palladion.mobject.copying import once
 from palladion.mobject.effects import _number, _one_color
 from palladion.mobject.handle import Mobject
 from palladion.mobject.tracker import ValueTracker
@@ -326,7 +327,7 @@ class Hollow(Form):
         return _swelled(body.sunk(k, k, self.depth), _paint._inverse(place))
 
 
-from .ground import (CRISP, SPREADS, STILL, Floor, Front, Hung, Lights, OnSurface, Shadow, Sheet, Standing, Thing, alike, applied, hang,  # noqa: E402  (a form as those above)
+from .ground import (CRISP, SPREADS, STILL, Floor, Front, Hung, Lights, OnSurface, Shadow, Sheet, Standing, Thing, alike, applied, grown, hang,  # noqa: E402  (a form as those above)
                      lit_places, maps_of, pictured, shone, things)
 
 
@@ -878,7 +879,7 @@ class Lit:
         lamps = tuple(memo.get(id(lamp), lamp) for lamp in self.lamps)
         figure = memo.setdefault(("figure", id(self.figure)), object())
         return replace(self, lamps=lamps, form=self.form and self.form._under(memo), figure=figure,
-                       others=tuple((memo.get(id(node), node), on) for node, on in self.others), things=[t.under(memo) for t in self.things])
+                       others=tuple((memo.get(id(node), node), on) for node, on in self.others), things=[once(t, memo) for t in self.things])
 
     def now(self, node) -> tuple:
         """The map from the node's own coordinates to the drawing's as it was lit. An edit since, or a copy placed elsewhere,
@@ -1348,7 +1349,7 @@ def _stands_in(node, sheets: dict, floors: list, stands: Callable) -> Sheet | No
         return next((sheet for sheet in some if sheet.floor.surface.is_level), some[0])
     if (said := node.__dict__.get("stood")) is None:
         return None
-    if (key := ("said", id(said.on), *map(id, said.drawing))) not in sheets:
+    if (key := ("said", id(said))) not in sheets:
         space, lies = said.on.ground.space(), maps_of(node)[2]
         # A copy of a room and of who stands in it have gone the same way since they were lit.
         floor = min((f for f in floors if alike(f.space, space)), key=lambda f: (round(float(np.abs(np.subtract(f.goes, lies)).max()), 6), not f.surface.is_level),
@@ -1360,13 +1361,14 @@ def _stands_in(node, sheets: dict, floors: list, stands: Callable) -> Sheet | No
 def _shine(core, lamp, nodes: list, floors: dict, at: dict, number: Callable) -> None:
     """Hangs a lamp over its place of the ground, and has what stands before it take its light from the `nodes` that it lights in a space, by what lies there. `floors`: those
     of them that do, and `at`: the sheets in which some others stand, by the nodes' ids."""
-    middle, where = _middle(lamp) or (0.0, 0.0), None
+    middle, where, over = _middle(lamp) or (0.0, 0.0), None, None
     if not lamp.far and lamp.over is not None:
         core.enroll(_top(lamp.node))
         where = hang(lamp, list(floors.values()), middle, number)
+        over = lamp.over if where is not None else None
     for screen in lamp._screens:
         away = screen.away if isinstance(screen.away, Surface) else None
-        by = away or (lamp.over if where is not None else None)
+        by = away or over
         if not floors and by is None:
             continue
         if where is None:
@@ -1378,7 +1380,11 @@ def _shine(core, lamp, nodes: list, floors: dict, at: dict, number: Callable) ->
             rooms.setdefault(tuple(np.round((floor.eye.x, floor.eye.y, floor.eye.k), 6)), []).append(floor)
         rooms = [some for some in rooms.values() if away is None or alike(some[0].space, away.ground.space())] or [[Floor(None, by.ground.space())]]
         points = np.array([[number(v) for v in p] for p in screen.get_all_points()[:, :2]]).reshape(-1, 2)
-        plain, soft, made = screen.word == "behind" or _plain(screen), lamp.soft.value * _thick(points, screen) / 2, {}
+        if len(points) > 1 and not np.ptp(points, 0).any():
+            raise SceneInvalid(f"what a lamp shines {screen.word} is as small as a point as the film begins, and where it stands goes by how it is drawn then: "
+                               "have it grow from a little more than nothing, .01 of its size", lamp.node.site)
+        soft, (began, grows) = lamp.soft.value * _thick(points, screen) / 2, grown(screen)
+        plain, made = screen.word == "behind" or _plain(screen), {}
         in_room = {id(f.node): k for k, some in enumerate(rooms) for f in some}
         in_room |= {id(n): in_room.get(id(at[id(n)].floor.node), 0) for n in nodes if id(n) in at}
         for k, room in enumerate(rooms):
@@ -1388,7 +1394,7 @@ def _shine(core, lamp, nodes: list, floors: dict, at: dict, number: Callable) ->
                 figures.setdefault(id(n.lit.figure), []).append(n.lit)
             highs = {figure: _high(some) for figure, some in figures.items()}
             lights = [lit_places(floors[id(n)], _some(n)) if id(n) in floors else _as_it_lies(n, highs[id(n.lit.figure)], at.get(id(n)), eye, number) for n in those]
-            write, of = shone(core.root, lamp, where, screen, away and room[0].began(away.plane), eye, points, soft, lights, plain, made)
+            write, of = shone(core.root, lamp, where, screen, away and room[0].began(away.plane), eye, points, soft * began, soft * grows, lights, plain, made)
             forms = {id(n): write(n, floors[id(n)].begins) for n in those if id(n) in floors}
             shared = next(iter(forms.values()), None) or write(core.root, STILL)  # what isn't of the room doesn't take it along
             for n in those:
@@ -1510,7 +1516,12 @@ def _let_through(core, nodes: list) -> None:
     screens: dict = {}
     rims: dict = {}
     by_place = {(id(n.lit.figure), id(n.lit.body), n.lit.k): n for n in nodes}
-    spaced = {id(c.lamp) for n in nodes for c in n.fill_paint.node.comes}
+    comes = [c for n in nodes for c in n.fill_paint.node.comes]
+    spaced = {id(c.lamp) for c in comes}
+    coloured = {id(s.node) for lamp in {id(lamp): lamp for n in nodes for lamp in n.lit.lamps}.values() if id(lamp._lamp) in spaced for s in lamp._screens
+                if s.word == "through" and not _plain(s)}
+    for picture in (p for c in comes if id(c.node) in coloured for p in (c.picture, *c.softer)):  # one that the film gives its colours has them by now
+        picture.tinted, picture.mix = False, MIXES["linear"]
     highs: dict = {}  # how high over the page the middle is of what was lit at once
     for lit in {id(n.lit.body): n.lit for n in nodes if any(lamp._screens for lamp in n.lit.lamps) and n.lit.form is None and n.lit.body.drawn}.values():
         highs[id(lit.figure)] = max(highs.get(id(lit.figure), 0.0), F.DEPTH * float(lit.body.whole.max()) * lit.body.scale / 2)
