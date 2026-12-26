@@ -145,3 +145,69 @@ The bounds, first at the measured price and then at the 1.5 that no kernel reach
 | C: fresh | 0.4 | 0.6 | 1.7 | 1.4 | 0.7 | 2.8 | 4.4 | 1.3 | 1.7 |
 | C: the keys, spread | 1.2 | 1.3 | 4.0 | 3.8 | 1.3 | 3.9 | 4.1 | 2.7 | 2.8 |
 | **C**, a fresh pixel at 1.5, which no kernel does yet | 5.0 | 4.6 | 9.1 | 8.1 | 6.6 | 14.7 | 12.8 | 6.5 | 8.4 |
+
+## 4. Form A: does it hold still?
+
+Section 2 already said that two keys which agree don't prove the middle. What that does to the picture was measured before anything else was built on the form.
+
+**How.** 3d-light's measure (`perf/tools/sky_swings.py` on `c5/sky-places-page`): means of tiles of 24 pixels, luma, in codes of 255; the error against the exact picture is followed over windows of 24 frames, and a tile swings by its RMS about its own mean. 48 frames at 1080p, blurred. "Exact" is the same frame by the same build with the most rays (`master-1080p` fine), so that only the light differs. Drawn by `pld-lit-kept` on palladion-l4-spot. Two stretches: `container_port` from 2708, where the sky trial of 3d-light swung, and `forces` from 36, a crowd of molecules that tumble by about 10 pixels a frame (`perf/c11/unseen/1/forces`, its key lamp and its sky made to cast). Levels 16, 8 and 4, keys with fine rays.
+
+| | container_port: off | over .9 | over .34 | worst | forces: off | over .9 | over .34 | worst |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Today | .038 | 1 | 76 | 3.3 | .049 | 2 | 273 | 4.0 |
+| A, taken wherever the two keys agree | .051 | 16 | 208 | 9.9 | .614 | 646 | 696 | 145 |
+| the same, fresh places with a key's rays | .049 | 15 | 208 | 9.9 | | | | |
+| with a witness at one place in 16, one condemns | .038 | 3 | 78 | 3.7 | | | | |
+| with witnesses, three of 36 condemn | .045 | 5 | 139 | 8.0 | | | | |
+| **closed, and never by one key alone** | **.034** | **0** | **62** | **3.9** | **.046** | **6** | **281** | **10.6** |
+| the same over twice the reach | | | | | .046 | 4 | 277 | 6.1 |
+
+So the form holds as still as today's, in a crowd too, once four things are right. Each was found by looking at the worst tile:
+
+1. **A strip of sun over a thing that runs through it.** The place is dark at both keys and lit between. The keys know it all the same: where the strip was at one key and where it is at the other, they differ. What lies *between* places that differ is therefore asked. Built as a closing of the map of differences, by tiles of 8 and part by part: a tile is marked where at least 2 of its pixels differ by more than .05 of a lamp or of the sky, the map is grown and shrunk again by 4, 2 and 1 tiles at the levels of 16, 8 and 4.
+2. **A place that one key alone shows** tells nothing of how it goes on. In a calm film taking it was harmless, in `forces` it was wrong by up to 145 codes. It is never taken.
+3. **A key stands at the shutter's middle**, not at its frame's start, where a one-step frame stands today. A quarter of a frame between them made crescents of 40 codes along shadows in `forces`.
+4. **The key has a margin**, the widest that any frame which reads it has (128 pixels at 1080p).
+
+**Changing the source of a place isn't what swings here** (third row): a place only changes at a key's instant, and there both ways say the same.
+
+**What closing can't cure:** `wheel`, whose teeth go on by one pitch between two keys, and whatever goes by wholly between them (a flash, a lamp whose period is the grid's). There nothing differs at either key. Without a witness 944 tiles of it swing over .9, with witnesses 8, today 6. What is needed under the closing is the scene's word, which 3d-light and the advisor describe the same way: for each lamp the boxes of what moves, swept over the span and thrown onto the tiles; a tile that none reaches is proven, and one that is reached by something faster than the closing's reach, or by something that repeats, isn't held at that level. **Not built and not measured.** And a cheaper sign from the keys' own rays: a ray that met something which moves.
+
+## 5. What a fresh place and a kept one cost
+
+The first try to say this divided by the wrong count (section 3). So here the places asked follow a pattern that knows nothing of the light (`PLD_PATTERN`), palladion-l4 alone, the 51st's kernels, all eight films, ms a frame:
+
+| asked | lamps | sky | |
+|---|---:|---:|---|
+| everything | 4.85 | 3.85 | |
+| nothing | .75 | .94 | fixed: 15% and 24% |
+| one tile of 8 × 8 in eight | 1.76 | 1.98 | a fresh place costs 2.0 and 2.9 times one in a whole view |
+| one pixel in eight | 3.27 | 5.13 | 4.9 and 11.5 times |
+
+- **The fixed part** is what runs over the whole picture whatever is asked (`shadows.first`, `sky_light.knots`, `fill`, `sky_now.near`). It goes away with lists of tiles.
+- **Tiles, not pixels.** For the sky a lone pixel is so dear because its neighbours' knots are hidden with them. The verdict is by tile anyway.
+- **What has come of it:** 3d-light's list kernels for the lamps (`c5/fresh-path`, 414bcabfb6) do a fresh tile at 1.14 times in `gearbox` and 1.46 in `hub_gear`. The sky's half is being made by the same rule.
+
+**Reading the keys.** The trial finds every pixel's place in two keys and tests four texels of each. ms a frame:
+
+| | down_landscape | hub_gear | saddle |
+|---|---:|---:|---:|
+| three levels one after another, 40 bytes a pixel and key | 1.93 | 5.14 | 1.74 |
+| three levels, 20 bytes | 1.56 | 4.27 | 1.53 |
+| one level, 40 bytes | 1.32 | 2.23 | 1.21 |
+| one level, 20 bytes | 1.08 | 1.81 | .98 |
+| one level, 16 bytes | 1.13 | 1.77 | .94 |
+
+Bytes hardly matter; finding the place does. So the verdict has to name one level before anything is read, and the place has to be found by tile.
+
+## 6. The contract with the coarser places (study 10) and the fresh path (3d-light)
+
+Agreed on 26 December with render-delivery, 3d-light and its agents for the lamps' and the sky's half. One way to name and join places, two contents, one word that says who answers.
+
+- **Surfaces** at another size, instant and margin are one product, `surfaces.v1` as it is. `by` (how many of the picture's pixels one of its pixels is wide; 1 for a key), `margin` (read from the product, never worked out from the reader's width), and the instant as a description of its own through `node_frame`, which stands at the shutter's middle.
+- **Joins** say for a surface which surface of each of four places it is, whether something stands before its plane there, and that it is the same thing (each copy a thing of its own). Keys add the place in 1/16 pixel.
+- **Content.** Of a key: the lamps' shares, 10 bits a lamp, and the sky's parts, 8 bytes, with 8 more for its directions only where something mirrors. Of coarser places at the same instant: light by surface, two colours. Shares stay apart because the verdict does: in `container_port` one lamp asks 17% of the places, another 5, the sky 11.
+- **One word a tile of 8 × 8, part by part, before anything is read:** 0 the frame asks, 1 its own coarser places, 2 to 4 the keys 16, 8 and 4 frames apart. A light's maker takes its list from its own bits. The reader of keys reads the one pair that is named.
+- **The light of kept places stands in the frame's own images before the fresh tiles are asked,** so that these may take from their neighbours. Surfaces are found 4 pixels past a fresh tile.
+- A finer key asks only the tiles that no coarser one holds, and says of the others that it doesn't know them.
+- **The verdict belongs to the span and not to the frame.** It follows from the span's two keys and the scene; made once in the key's own picture, every frame of the span reads it there.
