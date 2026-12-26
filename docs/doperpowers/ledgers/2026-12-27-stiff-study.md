@@ -16,7 +16,7 @@ For [the plan of stiff bodies](../plans/2026-12-26-p3-stiff-bodies.md). By `P3-s
 
 *What is lost* is in proportion to the stiffness, with the swing's own rate, which is the sum over a body's pushes in the last step. A knock keeps the share of its speed that the stuff says (bounce .2, .8, near 1 are what they say); within 10 ms the loss goes back to what lets things lie still.
 
-*Rubbing* is a spring from where a ball took hold, up to the friction's limit; past it the hold follows. On a slope of 15 degrees with friction .5 a block moves 0.000 mm; on one of 30 it gathers .658 m/s2, and Coulomb says .657. A body may have a little against rolling and turning on the spot.
+*Rubbing* is a spring from where a ball took hold, up to the friction's limit; past it the hold follows. On a slope of 15 degrees with friction .5 a block settles by .003 mm and then stays; on one of 30 it gathers .658 m/s2, and Coulomb says .657. A body may have a little against rolling and turning on the spot.
 
 *Steps.* A period is 1/600 s. A small step is as long as the stiffest swing of the moment allows (its rate squared x step squared <= 1); if one in the period was too long the period is left off at once and done again with steps half as long, and after 12 easy periods they are longer again. **Who can touch whom** is asked once a period, by how far each body may go meanwhile; if one went further, as one that is hit does, the period is done again with those looked for anew. Nothing that could touch is left out.
 
@@ -24,7 +24,7 @@ For [the plan of stiff bodies](../plans/2026-12-26-p3-stiff-bodies.md). By `P3-s
 
 | Scene | |
 |---|---|
-| tower of 20 wooden blocks | sinks .3 mm in all and is still after a second; later movement 0.00003 mm in two seconds |
+| tower of 20 wooden blocks | sinks .3 mm in all and is still after a second; then it moves by a hundredth of a millimetre a second, and less and less |
 | the same under a block of 100 times the weight | stands; swings by a millimetre and quiets down |
 | the tower hit by a ball | the part above the hit stays behind and drops, that below leans over and falls block by block |
 | wall of 262 bricks, a ball of 120 kg at 9 m/s | a hole; bricks above it fall as a chain, then a stepped arch stays, as masonry does |
