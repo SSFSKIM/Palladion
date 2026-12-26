@@ -5,6 +5,7 @@
 //
 // A tile's corners can't answer for it where they disagree about a lamp by a quarter, or where some of a corner's rays passed and
 // others met something whose shadow's edge there is narrow: four corners that agree on the grey of a net say nothing of its threads.
+import palladion.gpu.push;
 #include "sheet.slang"
 #include "palladion/msaa.slang"
 #include "card_cells.slang"
