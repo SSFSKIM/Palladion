@@ -88,7 +88,7 @@ struct MirrorFrame {
     float same;        // csEven takes for the same what differs by no more than so much of itself,
     float leans;       // and for near what mirrors another way by no more than this
     uint begins;       // a float a draw: view3d::draw_starts; 0: a pixel says it everywhere
-    uint none;
+    uint tires;        // from this step on what things mirror of one another is followed by chance, as much of it as they mirror; 0: always
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -715,6 +715,12 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
             }
             if (on <= 0.0) break;
             part = left * on;
+            if (g.frame->tires != 0u && step >= g.frame->tires) {
+                const float3 kept = share * next.before;
+                const float stays = clamp(max(kept.r, max(kept.g, kept.b)), .25, 1.0);
+                if (u.next().x >= stays) break;
+                part /= stays;
+            }
             width = o.width, from = o.m.from, way = to, h = next;
         }
         if (dot(light - before, float3(1)) > dot(most, float3(1))) most = light - before;
