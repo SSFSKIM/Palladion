@@ -44,7 +44,7 @@ std::array<double, 4> turned(double x, double y) {
   const double a = std::sin(x / 2), b = std::cos(x / 2), c = std::sin(y / 2), d = std::cos(y / 2);
   return {d * a, c * b, -c * a, d * b};
 }
-double linear(double e) { return e <= .04045 ? e / 12.92 : std::pow((e + .055) / 1.055, 2.4); }
+double decoded(double e) { return e <= .04045 ? e / 12.92 : std::pow((e + .055) / 1.055, 2.4); }
 struct Room : eval::test::Package {
   enum Sheet { Card, Mesh, None };
   std::shared_ptr<const scene::OpenedScene> open(const Shot& s, Sheet sheet) {
@@ -69,7 +69,7 @@ struct Room : eval::test::Package {
       base(n, P::Rotation, constant({q[0], q[1], q[2], q[3]})), base(n, P::Scale, constant({4, 2.5, 1}));
     } else if (sheet == Mesh) {
       const U n = solid({-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0}, {0, 1, 2, 0, 2, 3}, false);
-      base(n, P::BaseColor, constant({linear(s.colour[0]), linear(s.colour[1]), linear(s.colour[2])}));
+      base(n, P::BaseColor, constant({decoded(s.colour[0]), decoded(s.colour[1]), decoded(s.colour[2])}));
       base(n, P::Roughness, constant({1})), base(n, P::Metalness, constant({0})), base(n, P::Specular, constant({0}));  // a card's light is diffuse alone
       if (s.opacity < 1) base(n, P::Opacity, constant({s.opacity}));
       base(n, P::Rotation, constant({q[0], q[1], q[2], q[3]})), base(n, P::Scale, constant({4, 2.5, 1}));
