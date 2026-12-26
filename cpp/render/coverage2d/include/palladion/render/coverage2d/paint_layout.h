@@ -115,6 +115,18 @@
 #define NET_SLACK 0.000244140625f  // 2^-12: a share that is this far below 0 is still inside
 #define NET_FAR 1048576.0f         // 2^20: places at rest end here
 
+// One that has no columns is no net but a plane seen at an angle (scene::OnPlane), whose drawing's frame at rest is laid out
+// at the size that its nearest part is seen at: a pixel's place is (U, V) / Q, each a form of its number, and past that the
+// place in the draw's own net, if it has one. A pixel then covers any stretch of the paint, longer one way than the other.
+#define NET_WITHIN 3   // whole: the draw's own net, from the table's start; 0: none
+#define PLANE_Q 4      // binary32 from here on
+#define PLANE_LEAST 7  // of Q
+#define PLANE_U 8
+#define PLANE_FINE 11  // the most pixels at rest that the shorter side of a pixel spans, held to PLANE_MOST
+#define PLANE_V 12
+#define PLANE_WORDS 16
+#define PLANE_MOST 8.0f
+
 // A list: the header; 1 << PAINT_BITS cells over [0, 1], four words each: the colours at a cell's ends, between which it
 // is straight; its entries; and for each cell the last entry at or before its start. Colours are as pictures' are,
 // premultiplied and encoded.
@@ -284,7 +296,7 @@
 #define IMAGE_WRAP_U(flags) (((flags) >> 4) & 3u)  // what lies past its sides, a schema::Spread
 #define IMAGE_WRAP_V(flags) (((flags) >> 6) & 3u)
 #define IMAGE_REFLECT 1u
-#define IMAGE_BITS(flags) ((flags) >> 8)  // below a pixel of the finer copy in its coordinates, 16 to 30
+#define IMAGE_BITS(flags) (((flags) >> 8) & 63u)  // below a pixel of the finer copy in its coordinates, 16 to 30
 #define IMAGE_TURN 4       // int: what u, then v, gain by a pixel along x, then along y
 #define IMAGE_FROM 8       // int64: u and v at pixel 0's first read
 #define IMAGE_READS 15     // along the pixel's longer side, an odd number
@@ -294,3 +306,14 @@
 #define IMAGE_STEP 24      // int, along u and v: from one read to the next
 #define IMAGE_LAST 26      // f32: what the first and the last read count beside the others
 #define IMAGE_SHARP 28     // f32, with IMAGE_SQUARE: what a pixel of the finer, then of the coarser copy measures in the frame's along u, v, 1 or more
+// One on a plane (PLANE_*) has all copies from the finer on in one, as a word and a pitch for each and then their words: a
+// pixel chooses two of them itself, and how often it reads. IMAGE_FROM is then its middle's, and of the words after it only
+// IMAGE_END counts, and these.
+#define IMAGE_COPIES 25    // whole: how many
+#define IMAGE_GRAIN 26     // f32: twice what a pixel of the image measures at rest: of a grain, up to what a pixel may span
+#define IMAGE_GAIN 28      // f32: what u, then v, gain by a pixel at rest along x, then along y, in pixels of the finer copy
+#define IMAGE_LONGEST 0.0666666701f  // 1 / 15: the shorter side of a pixel counts as so much of the longer at least
+// What a picture on a plane, whose cells are a pixel at rest wide or a third of its blur, is read with at most.
+#define PICTURE_ALONG 16.0f
+#define PICTURE_ACROSS 4.0f
+#define EDGE_ALONG 8.0f    // the same of an edge

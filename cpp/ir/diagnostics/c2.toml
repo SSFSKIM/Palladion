@@ -13,13 +13,13 @@ fix = "Point fill_paint and stroke_paint at a LinearGradient, a RadialGradient, 
 
 [PAINT_UNSUPPORTED]
 severity = "error"
-summary = "A gradient, a picture or an image is used where none can be drawn yet, a picture is of 3D content or of LatticeLines, a FormPaint lights a SoftPicture, or a soft edge is a clip's or on an in-world card."
-fix = "Give the node a plain colour, or move it off the in-world card; take a picture of 2D content alone, light what a SoftPicture shows before it is blurred, and cut softly with a mask."
+summary = "A gradient, a picture or an image is used where none can be drawn yet, a picture is of 3D content or of LatticeLines, a FormPaint lights a SoftPicture, or a soft edge is a clip's."
+fix = "Give the node a plain colour; take a picture of 2D content alone, light what a SoftPicture shows before it is blurred, and cut softly with a mask."
 
 [BLEND_UNSUPPORTED]
 severity = "error"
 summary = "A blend mode is used where it cannot be drawn yet."
-fix = "Blend a node drawn in 2D, off the in-world cards. Beside 3D content use Normal or Plus, or isolate a group around the node and what it is to blend with."
+fix = "Blend a node drawn in 2D that holds no surface and no card of its own. Beside 3D content use Normal or Plus, or isolate a group around the node and what it is to blend with."
 
 [GROUP_INVALID]
 severity = "error"
@@ -29,7 +29,7 @@ fix = "Make a clip, one Path2D, and a mask children of the Group they act on, on
 [GROUP_UNSUPPORTED]
 severity = "error"
 summary = "A group shows as one (a clip, a mask, a layer opacity or isolation) where that cannot be drawn yet, or a source for pictures holds 3D content."
-fix = "Keep it off in-world cards, and put 3D content outside the group; fade that with opacity."
+fix = "Put 3D content, cards included, outside the group; fade that with opacity."
 
 # SVG import (rust/palladion_vector/src/svg/). Each report names the element, attribute or property, and every
 # line it stands on. Only SVG_UNREADABLE gives no picture.

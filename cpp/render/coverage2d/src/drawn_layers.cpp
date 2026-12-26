@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <stdexcept>
 
+#include "node_parts.h"
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/hashes.h"
@@ -10,11 +11,7 @@
 
 namespace palladion::render::coverage2d {
 namespace {
-// More than its passes' rule (bin::Upload::folds) would be no harm, and less a refusal.
-bool step_folds(const scene::OverlayStep& s) {
-  return s.base || std::ranges::any_of(s.groups, [](const scene::DrawGroup& g) { return g.clipped || g.isolated(); }) ||
-         std::ranges::any_of(s.draws, [](const scene::Draw2* d) { return d->paint != scene::PaintKind::Solid || d->edge || d->blend != schema::BlendMode::Normal; });
-}
+bool step_folds(const scene::OverlayStep& s) { return s.base || parts::folds_of(s.draws, s.groups); }
 }  // namespace
 
 LayerPicture layer_picture(const scene::OverlayStep& content, const scene::OverlayHeader& to_cells, uint32_t width, uint32_t height, float unit) {

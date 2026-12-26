@@ -130,7 +130,7 @@ std::optional<WorldInputs> world_of(const scene::FrameDescription& d) {
 
 ir::Hash key_of(const scene::FrameDescription& d) {
   const auto world = world_of(d);
-  const BuildResult r = build_today(d, registry(), {}, {}, {}, nullptr, {}, world ? &*world : nullptr, finish_of(d));
+  const BuildResult r = build_today(d, registry(), {}, {}, {}, {}, {}, world ? &*world : nullptr, finish_of(d));
   if (!r.graph) {
     ADD_FAILURE() << all(r);
     return {};
@@ -179,13 +179,13 @@ TEST(TodaysGraph, LayersInTheWorldTakeTheBackgroundsPlace) {
   const auto count = [](const Graph& g, std::string_view kind) { return std::ranges::count_if(g.nodes(), [&](const Node& n) { return n.kind->id == kind; }); };
   EXPECT_FALSE(build_today(*d, registry()).graph) << "nobody says what they read";
   auto world = world_of(*d);
-  const Graph over = [&] { auto r = build_today(*d, registry(), {}, {}, {}, nullptr, {}, &*world); EXPECT_TRUE(r.graph) << all(r); return r.graph ? std::move(*r.graph) : Graph{}; }();
+  const Graph over = [&] { auto r = build_today(*d, registry(), {}, {}, {}, {}, {}, &*world); EXPECT_TRUE(r.graph) << all(r); return r.graph ? std::move(*r.graph) : Graph{}; }();
   EXPECT_EQ(count(over, kWorld2d), 1);
   EXPECT_EQ(count(over, kOver2d), 1);
   EXPECT_EQ(count(over, "engine.composite"), 0);
   scene::FrameDescription bare = *d;
   bare.overlay.clear();
-  const auto alone = build_today(bare, registry(), {}, {}, {}, nullptr, {}, &*world);
+  const auto alone = build_today(bare, registry(), {}, {}, {}, {}, {}, &*world);
   ASSERT_TRUE(alone.graph) << all(alone);
   EXPECT_EQ(count(*alone.graph, kWorld2d), 1);
   EXPECT_EQ(count(*alone.graph, kOver2d), 0) << "nothing flat, nothing to lay over";

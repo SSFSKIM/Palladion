@@ -56,7 +56,7 @@
 # C4 (schema 64): a scene's finish is written of the opening, and takes what is fixed to the frame out of the steps (finish.h,
 # which both use; writer.cpp run and layered, description.cpp take_over_finish). Its numbers are read as the frame opens.
 # And how bright a flat draw may be: scene_impl.h overlay_light, which both use.
-frame_snapshot.cpp	5504fadcb8f6d557d532f1cf12388313
+frame_snapshot.cpp	9bb1db609d1fa744f350618fc663925d
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 static_path.cpp	37e057fe09b147004a6b972eba05d861
@@ -84,7 +84,7 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # has both).
 # C7 (schema 65, varies.cpp written with it): an ImagePaint waits for its Footage's SampleTime (kFootageProps, given_by), and a
 # shader that reads one does by the list of its fields'.
-read_graph	31ae853b24d33b1ea3d35cda3da15dbc
+read_graph	08af449fee6d175c3c8d8528519db76d
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

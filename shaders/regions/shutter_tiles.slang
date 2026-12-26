@@ -50,7 +50,8 @@ struct KindsPush {
     uint* cards;           // each tile's word of the cards that are read as pictures (view3d/moment_cards.slang's CardWord); null: there are none
     uint moments;
 };
-struct FilePush { Params* p; uint* kinds; uint* queue; OverlayRef* overlays; uint moments; };
+// `cards`: as KindsPush's, of tiles whose kinds were decided without them; `to` has the words with them, where they are kept.
+struct FilePush { Params* p; uint* kinds; uint* queue; OverlayRef* overlays; uint* cards; uint* to; uint moments; };
 [[vk::push_constant]] ConstantBuffer<SweepPush> forSweep;
 [[vk::push_constant]] ConstantBuffer<ClearPush> forClear;
 [[vk::push_constant]] ConstantBuffer<AgainPush> forAgain;
@@ -345,6 +346,12 @@ void open(Params* p, uint* queue, uint tile) {
     if (tile == 0u)
         for (uint k = 0; k < kTileLists; ++k) openTileList(queue, k, kTileLists, countOf(p));
 }
+// A tile's word with what it has of the cards that are read as pictures: moment_cards.slang's CardWord, whose sixth bit says
+// that they are still, and the eighteenth that one is cut.
+uint amongCards(uint word, uint own) {
+    const uint cards = (own & (35u | 1u << 17u)) == 35u && (word & 0xffffu) == 0u ? 4u : own & 3u;
+    return (word & ~(0xfu << kKindAt)) | withCards(kindIn(word), cards) << kKindAt | (cards == 1u ? kOverCards : 0u);
+}
 // The instants lie `apart` px from each other, and closer where they are few, down to a px of a 1080p picture.
 uint instantsOver(float way, uint least) { return max(uint(ceil(way / forKinds.p->apart)), min(uint(ceil(way / forKinds.p->close)), least)); }
 [shader("compute")]
@@ -382,10 +389,8 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
             word |= clamp(instantsOver(longest[k], forKinds.p->least), 1u, 255u) << (8u * k);
         }
     }
-    const uint own = forKinds.cards == nullptr ? 0u : forKinds.cards[tile];  // moment_cards.slang's CardWord, whose sixth bit says that they are still
-    const uint cards = (own & 35u) == 35u && (word & 0xffffu) == 0u ? 4u : own & 3u;
-    if (cards == 1u) word |= kOverCards;
-    word |= withCards(kindOf(word, still, alone), cards) << kKindAt;
+    word |= kindOf(word, still, alone) << kKindAt;
+    if (forKinds.cards != nullptr) word = amongCards(word, forKinds.cards[tile]);
     forKinds.kinds[tile] = word;
     file(forKinds.p, forKinds.queue, forKinds.overlays, forKinds.moments, tile, word);
 }
@@ -393,5 +398,10 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
 [numthreads(64, 1, 1)]
 void csFile(uint3 id : SV_DispatchThreadID) {
     open(forFile.p, forFile.queue, id.x);
-    if (id.x < countOf(forFile.p) && ofPicture(forFile.p, id.x)) file(forFile.p, forFile.queue, forFile.overlays, forFile.moments, id.x, forFile.kinds[id.x]);
+    if (id.x >= countOf(forFile.p)) return;
+    uint word = forFile.kinds[id.x];
+    const bool shown = ofPicture(forFile.p, id.x);
+    if (shown && forFile.cards != nullptr) word = amongCards(word, forFile.cards[id.x]);
+    if (forFile.to != nullptr) forFile.to[id.x] = word;
+    if (shown) file(forFile.p, forFile.queue, forFile.overlays, forFile.moments, id.x, word);
 }

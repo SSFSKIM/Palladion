@@ -11,6 +11,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/view3d/card_pictures.h"
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
@@ -126,9 +127,17 @@ inline float tolerance(U height) { return 4 * float(height) / 2160; }  // px bet
 // Whether a pixel's light fits one texture, the rest of it being background (shutter.slang's ONE_LIGHT).
 bool one_light(const void* frame);
 // Whether the views have a layer of transparent surfaces and cards.
-inline bool has_layer(const scene::Scene3& s) {
-  return !s.cards.empty() || std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
+inline bool has_layer(const void* frame) {
+  const auto& f = regions::FrameContext::from(frame);
+  const auto& s = *f.description->scene3;
+  return cards_in_views(s, f.producers.view->pictures.get()) || std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
 }
+// The frame's cards that no view has. Null too where none of them shows anything: then no product is an input.
+inline const CardPictures* pictures_of(const void* frame) {
+  const CardPictures* all = regions::FrameContext::from(frame).producers.view->pictures.get();
+  return all && all->products() ? all : nullptr;
+}
+inline constexpr Address kCardsRef = (1 + 2 * (kViews + 1)) * kOverlayRef;  // shutter.slang's, after kRefsEnd
 // Whether some transparent surface or card is display-referred.
 bool display_glass(const void* frame);
 // Whether its motion follows from no matrix: a surface given as a formula that has another shape at another step, or copies whose

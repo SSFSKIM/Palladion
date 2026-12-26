@@ -3,22 +3,25 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <map>
 #include <optional>
 #include <ranges>
 
+#include "card_order.h"
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/coverage2d/plane_draw.h"
 #include "palladion/render/view3d/mesh.h"
 #include "palladion/render/view3d/plane_place.h"
 #include "palladion/render/view3d/prepare.h"
 #include "palladion/render/view3d/shutter.h"
+#include "palladion/scene/pictures.h"
 
 namespace palladion::render::view3d {
 namespace {
 using U = std::uint32_t;
 using Affine = scene::Affine2d;
 constexpr double kNearer = 0x1p-20;  // of a depth: more than the raster's rounding of one
-constexpr double kPlane = 0x1p-17;   // of a depth: cards no further apart lie in one plane, of matrices in floats
+using card_order::kPlane;
 constexpr double kTile = LAYER_TILE;
 constexpr std::array<double, 3> kAcross{0, 1000, 4000};  // px
 
@@ -207,76 +210,6 @@ struct Leaning {
   coverage2d::PlaneMap map;
   std::array<double, 3> depth;
 };
-// How two drawings lie in one view: a convex outline of each in its own space, its map there and its depth.
-struct Lying {
-  std::array<double, 4> box;
-  coverage2d::PlaneMap map;
-  std::array<double, 3> depth;
-};
-using Outline = std::vector<std::array<double, 2>>;
-// Its part where a linear function is not below 0.
-template <typename Over>
-Outline clipped(const Outline& at, const Over& over) {
-  Outline in;
-  for (std::size_t i = 0; i < at.size(); ++i) {
-    const auto &a = at[i], &b = at[(i + 1) % at.size()];
-    const double va = over(a), vb = over(b);
-    if (va >= 0) in.push_back(a);
-    if ((va < 0) != (vb < 0)) in.push_back({std::lerp(a[0], b[0], va / (va - vb)), std::lerp(a[1], b[1], va / (va - vb))});
-  }
-  return in;
-}
-// What a frame of the size, and a little more, shows of it, in pixels.
-Outline outline_of(const Lying& o, U width, U height) {
-  Outline at{{o.box[0], o.box[1]}, {o.box[2], o.box[1]}, {o.box[2], o.box[3]}, {o.box[0], o.box[3]}};
-  std::vector<coverage2d::PlaneMap::Row> keep = o.map.keep;
-  const double more = width + height;  // a card may come in within the shutter
-  for (const auto& [axis, size] : {std::pair{&o.map.x, double(width)}, {&o.map.y, double(height)}}) {
-    auto& low = keep.emplace_back();
-    for (std::size_t k = 0; k < 3; ++k) low[k] = (*axis)[k] + more * o.map.w[k];
-    auto& high = keep.emplace_back();
-    for (std::size_t k = 0; k < 3; ++k) high[k] = (size + more) * o.map.w[k] - (*axis)[k];
-  }
-  for (const auto& row : keep) at = clipped(at, [&](const auto& p) { return row[0] * p[0] + row[1] * p[1] + row[2]; });
-  for (auto& p : at) {
-    const auto of = [&](const auto& row) { return row[0] * p[0] + row[1] * p[1] + row[2]; };
-    const double w = of(o.map.w);
-    if (!(w > 0)) return {};
-    p = {of(o.map.x) / w, of(o.map.y) / w};
-  }
-  return at;
-}
-double area(const Outline& o) {
-  double sum = 0;
-  for (std::size_t i = 0; i < o.size(); ++i) sum += o[i][0] * o[(i + 1) % o.size()][1] - o[(i + 1) % o.size()][0] * o[i][1];
-  return sum / 2;
-}
-// Whether there is more to see of it than a sliver a quarter of a pixel wide.
-bool shows(const Outline& o) {
-  double longest = 0;
-  for (const auto& a : o)
-    for (const auto& b : o) longest = std::max(longest, std::hypot(a[0] - b[0], a[1] - b[1]));
-  return std::fabs(area(o)) > .25 * std::max(longest, 1.);
-}
-// Whether the one is before the other somewhere, and behind it. Neither: nowhere over one another, or in one plane, which
-// `meet` tells apart. A card whose foot is hardly in the floor that it stands on is before it.
-struct Order { bool before = false, behind = false, meet = false; };
-Order order_of(const Lying& a, Outline at, const Lying& b, const Outline& other) {
-  const double turn = area(other) < 0 ? -1 : 1;
-  for (std::size_t i = 0; i < other.size() && !at.empty(); ++i) {
-    const auto &p = other[i], &q = other[(i + 1) % other.size()];
-    at = clipped(at, [&](const auto& o) { return turn * ((q[0] - p[0]) * (o[1] - p[1]) - (q[1] - p[1]) * (o[0] - p[0])); });
-  }
-  Order out;
-  if (other.empty() || !shows(at)) return out;
-  out.meet = true;
-  const auto of = [](const std::array<double, 3>& d, const auto& p) { return d[0] * p[0] + d[1] * p[1] + d[2]; };
-  double about = 0;  // so near they are one plane
-  for (const auto& p : at) about = std::max(about, 4 * kPlane * std::max(std::fabs(of(a.depth, p)), std::fabs(of(b.depth, p))));
-  out.before = shows(clipped(at, [&](const auto& p) { return of(a.depth, p) - of(b.depth, p) - about; }));
-  out.behind = shows(clipped(at, [&](const auto& p) { return of(b.depth, p) - of(a.depth, p) - about; }));
-  return out;
-}
 using Clip = std::array<double, 16>;
 // At a moment of the shutter, 0 to 1, as at_moment has it.
 Clip clip_at(const scene::FrameDescription& d, U card, U steps, double moment, U width, U height) {
@@ -289,9 +222,11 @@ Clip clip_at(const scene::FrameDescription& d, U card, U steps, double moment, U
   for (std::size_t k = 0; k < 16; ++k) a[k] = std::lerp(a[k], b[k], at - from);
   return a;
 }
-// The place in the pixels of `map` of what `m` has at a pixel, by columns, times its third; nothing where the frame's corners are
-// not all well before the camera there too.
-std::optional<std::array<double, 9>> bent(const coverage2d::PlaneMap& map, const Clip& m, U width, U height) {
+using Bent = std::array<double, 9>;
+// The place in the pixels of `map` of what `m` has at a pixel, by columns, times its third, which is below 0 where the one of
+// them is behind the camera and the other is not. Nothing where the frame's corners are not all well before it in both; or
+// with `any` zeros where none is, as of a card that isn't there.
+std::optional<Bent> bent(const coverage2d::PlaneMap& map, const Clip& m, U width, U height, bool any) {
   std::array<std::array<double, 3>, 3> row;  // x, y, w of the drawing's (x, y, 1)
   for (std::size_t k = 0; k < 3; ++k) {
     const std::size_t c = k == 2 ? 12 : 4 * k;
@@ -300,7 +235,7 @@ std::optional<std::array<double, 9>> bent(const coverage2d::PlaneMap& map, const
   const auto cross = [](const auto& a, const auto& b) { return std::array{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; };
   const std::array back{cross(row[1], row[2]), cross(row[2], row[0]), cross(row[0], row[1])};  // of a pixel's x, y, 1
   const double det = row[0][0] * back[0][0] + row[0][1] * back[0][1] + row[0][2] * back[0][2];
-  std::array<double, 9> out;
+  Bent out;
   for (std::size_t c = 0; c < 3; ++c)
     for (std::size_t r = 0; r < 3; ++r) {
       const auto& to = r == 0 ? map.x : r == 1 ? map.y : map.w;
@@ -311,18 +246,27 @@ std::optional<std::array<double, 9>> bent(const coverage2d::PlaneMap& map, const
     const double w = out[2] * (corner & 1 ? width : 0) + out[5] * (corner & 2 ? height : 0) + out[8];
     least = std::min(least, w), most = std::max(most, w);
   }
-  if (!(least > .25 * most) || !std::isfinite(most)) return std::nullopt;
+  const bool finite = std::ranges::all_of(out, [](double v) { return std::isfinite(v); });
+  if (any && !(finite && most > 0)) return Bent{};
+  if (!finite || (!any && !(least > .25 * most))) return std::nullopt;
   for (double& v : out) v /= most;
   return out;
 }
-// What a frame reads of it within the shutter, in the pixels that it is drawn on.
-std::optional<Reach> reach_of(std::span<const std::array<double, 9>> moments, U width, U height) {
+// What a frame reads of it within the shutter, in the pixels that it is drawn on; with `any` no farther than a picture's size
+// beyond it, and otherwise nothing where that would be more.
+std::optional<Reach> reach_of(std::span<const Bent> moments, U width, U height, bool any) {
+  const std::array<double, 2> size{double(width), double(height)};
   Reach r;
   r.hi[0] = width, r.hi[1] = height;
-  const auto take = [&](const std::array<double, 9>& m) {
+  const auto take = [&](const Bent& m) {
+    if (m == Bent{}) return true;
     for (int corner = 0; corner < 4; ++corner) {
       const double x = corner & 1 ? width : 0, y = corner & 2 ? height : 0, w = m[2] * x + m[5] * y + m[8];
-      if (!(w > 0)) return false;
+      if (!(w > 0)) {
+        if (!any) return false;
+        for (std::size_t a = 0; a < 2; ++a) r.lo[a] = -size[a], r.hi[a] = 2 * size[a];
+        continue;
+      }
       for (std::size_t a = 0; a < 2; ++a) {
         const double at = (m[a] * x + m[3 + a] * y + m[6 + a]) / w;
         r.lo[a] = std::min(r.lo[a], at), r.hi[a] = std::max(r.hi[a], at);
@@ -331,12 +275,15 @@ std::optional<Reach> reach_of(std::span<const std::array<double, 9>> moments, U 
     return true;
   };
   const auto past = [&](std::size_t end, std::size_t before) {  // the shutter's first and its last, as moment_cards.slang goes on to them
-    std::array<double, 9> m;
-    for (std::size_t k = 0; k < 9; ++k) m[k] = 1.5 * moments[end][k] / moments[end][8] - .5 * moments[before][k] / moments[before][8];
+    Bent m;
+    for (std::size_t k = 0; k < 9; ++k) m[k] = 1.5 * moments[end][k] - .5 * moments[before][k];
     return m;
   };
   if (!std::ranges::all_of(moments, take) || !take(past(0, 1)) || !take(past(moments.size() - 1, moments.size() - 2))) return std::nullopt;
-  if (r.lo[0] < -double(width) || r.lo[1] < -double(height) || r.hi[0] > 2. * width || r.hi[1] > 2. * height) return std::nullopt;
+  for (std::size_t a = 0; a < 2; ++a) {
+    if (!any && (r.lo[a] < -size[a] || r.hi[a] > 2 * size[a])) return std::nullopt;
+    r.lo[a] = std::max(r.lo[a], -size[a]), r.hi[a] = std::min(r.hi[a], 2 * size[a]);
+  }
   return r;
 }
 
@@ -375,20 +322,106 @@ std::array<double, 3> depth_of(std::vector<std::array<double, 3>>& known, const 
   return own;
 }
 
+scene::PictureContent content_of(const scene::Card& c) { return {.draws = c.content->draws, .groups = c.content->groups, .hash = c.content->hash}; }
+
+// The pieces' bits (CardPictures::Plane), of `cards` in their order. A plane past those that have one each shares that of
+// planes which are nowhere near it in the picture; and where there is none, of the one that is most like it.
+void put_planes(CardPictures& p, const std::vector<std::array<std::optional<card_order::Lying>, 2>>& lying, U height) {
+  const double away = std::max(8., height / 24.);  // px that what a view shows may go within the shutter, and be asked for at another place
+  const auto box_of = [&](U card) {
+    std::array<double, 4> box{INFINITY, INFINITY, -INFINITY, -INFINITY};
+    for (std::size_t v = 0; v < 2; ++v) {
+      if (!lying[card][v]) continue;
+      for (const auto& o : lying[card][v]->at)
+        for (std::size_t a = 0; a < 2; ++a) box[a] = std::min(box[a], o[a] - away), box[2 + a] = std::max(box[2 + a], o[a] + away);
+    }
+    return box;
+  };
+  struct Plane { U bit; std::array<std::array<double, 3>, 2> depth; std::vector<std::array<double, 4>> boxes; };
+  std::vector<Plane> planes;
+  std::map<U, U> known;  // the bit, by card
+  // Whether no other plane with the bit has a card where this one is.
+  const auto free = [&](U bit, const Plane* own, const std::array<double, 4>& box) {
+    return std::ranges::all_of(planes, [&](const Plane& o) {
+      return o.bit != bit || &o == own || std::ranges::all_of(o.boxes, [&](const auto& a) { return a[0] > box[2] || box[0] > a[2] || a[1] > box[3] || box[1] > a[3]; });
+    });
+  };
+  for (CardPictures::Card& c : p.cards) {
+    if (!c.leans) continue;
+    if (const auto it = known.find(c.card); it != known.end()) {
+      c.behind = it->second;
+      continue;
+    }
+    const auto box = box_of(c.card);
+    auto own = std::ranges::find_if(planes, [&](const Plane& o) { return one_plane(o.depth[0], c.depth_at[0]) && one_plane(o.depth[1], c.depth_at[1]) && free(o.bit, &o, box); });
+    if (own == planes.end()) {
+      U bit = U(planes.size());
+      if (bit >= CardPictures::kPlaneBits)
+        for (bit = 0; bit < CardPictures::kPlaneBits && !free(bit, nullptr, box);) ++bit;
+      if (bit < CardPictures::kPlaneBits) {
+        own = planes.insert(planes.end(), {bit, c.depth_at, {}});
+      } else {
+        const double x = .5 * (box[0] + box[2]), y = .5 * (box[1] + box[3]);
+        own = std::ranges::min_element(planes, {}, [&](const Plane& o) {
+          double by = 0;
+          for (std::size_t v = 0; v < 2; ++v) by += std::fabs((o.depth[v][0] - c.depth_at[v][0]) * x + (o.depth[v][1] - c.depth_at[v][1]) * y + o.depth[v][2] - c.depth_at[v][2]);
+          return by;
+        });
+      }
+    }
+    own->boxes.push_back(box);
+    known[c.card] = c.behind = own->bit;
+  }
+  for (const Plane& o : planes) {
+    if (std::ranges::count(planes, o.bit, &Plane::bit) == 1) p.planes.push_back({.bit = o.bit, .depth = o.depth});  // asked anywhere
+    else
+      for (const auto& box : o.boxes) p.planes.push_back({.bit = o.bit, .depth = o.depth, .box = box});
+  }
+}
+
 using Barred = std::vector<bool>;  // those drawn from their paths whatever they are
 std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U width, U height, const coverage2d::CpuResources& resources,
                                          const std::shared_ptr<coverage2d::LayerCells>& cells, coverage2d::bin::PathStore* paths, coverage2d::SoftStore* soft,
                                          bool ordered, bool shutter, const Barred& barred) {
-  const std::size_t n = d.scene3->cards.size();
+  const auto& scene_cards = d.scene3->cards;
+  const std::size_t n = scene_cards.size();
   const U steps = U(scene::scene3_steps(d));
   auto out = std::make_shared<CardPictures>();
   out->ordered = ordered, out->shutter = shutter;
   out->pictured.resize(n), out->nearer.assign(n, 1);
   const std::array<U, 2> seen_at = shutter ? shutter_steps(steps) : std::array<U, 2>{0, 0};
   std::vector<std::vector<Placed>> at(n);  // by card, then by step
-  std::vector<U> order;                    // those parallel to the picture throughout
+  std::vector<bool> leans(n), alone(n);    // not as one parallel to the picture; one that is a picture or nothing
+  std::vector<U> order;                    // the others
+  // Where one that is parallel to the picture lies at the shutter's moments, then at its first and its last, as
+  // moment_cards.slang goes on to them; nothing where it isn't between what the camera sees throughout.
+  const auto moments_of = [&](U c) -> std::optional<std::vector<Affine>> {
+    std::vector<Affine> moments;
+    if (!std::ranges::all_of(at[c], &Placed::seen)) return std::nullopt;
+    for (U k = 0; shutter && k < CardPictures::kMoments; ++k) {
+      const auto m = at_moment(d, c, at[c], (k + .5) / CardPictures::kMoments, width, height);
+      if (!m) return std::nullopt;
+      moments.push_back(*m);
+    }
+    if (shutter)
+      for (const auto& [end, before] : {std::pair<std::size_t, std::size_t>{0, 1}, {CardPictures::kMoments - 1, CardPictures::kMoments - 2}}) {
+        Affine m;
+        for (std::size_t a = 0; a < 6; ++a) m[a] = 1.5 * moments[end][a] - .5 * moments[before][a];
+        moments.push_back(m);
+      }
+    return moments;
+  };
+  const auto shown = [&](U c, const std::vector<Affine>& moments) { return reach_of(at[c][seen_at[0]].to, moments, width, height); };
   for (U c = 0; c < n; ++c) {
+    const auto& content = *scene_cards[c].content;
+    alone[c] = scene_cards[c].domain == schema::RadiometricDomain::DisplayReferred && only_as_picture(content.draws, content.groups);
     for (U s = 0; s < (shutter ? steps : 1); ++s) at[c].push_back(placed(d, c, s, width, height));
+    leans[c] = !std::ranges::all_of(at[c], &Placed::parallel);
+    if (!leans[c] && shutter && alone[c] && !std::ranges::none_of(at[c], &Placed::seen)) {  // it has no other form
+      const auto moments = moments_of(c);
+      leans[c] = !moments || !shown(c, *moments);
+    }
+    if (const Placed& p = at[c][seen_at[0]]; !leans[c] && alone[c] && p.seen) leans[c] = !scene::reads_kept(p.to);  // turned and stretched: no kept layer is read so
     if (std::ranges::all_of(at[c], &Placed::parallel)) order.push_back(c);
   }
   std::array<std::vector<double>, 2> depths;  // by view and card, of one plane or about one each a hair nearer than those under it
@@ -403,117 +436,130 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
       if (!v) out->nearer[c] = behind / p.depth;
     }
   }
+  std::erase_if(order, [&](U c) { return bool(leans[c]); });
+  // One of these that is parallel to the picture all the same keeps its place among those that are read as such.
+  const auto leaning_at = [&](U c, std::size_t v) {
+    auto lean = leaning(d, c, seen_at[v], width, height);
+    if (lean && depths[v][c] > 0) lean->depth = {0, 0, depths[v][c]};
+    return lean;
+  };
+  const auto takes = [&](U c) {
+    const auto& card = scene_cards[c];
+    return card.domain == schema::RadiometricDomain::DisplayReferred && !card.content->draws.empty() && (barred.empty() || !barred[c]);
+  };
   std::vector<U> asked = order;
-  const std::size_t upright = order.size();
-  std::vector<bool> leans(n);
-  if (!shutter)
+  for (U c = U(n); c-- > 0;)
+    if (leans[c]) asked.push_back(c);
+  // How often each is there, in the order of the pictures.
+  std::vector<std::array<std::optional<card_order::Lying>, 2>> lying(shutter ? n : 0);
+  std::vector<card_order::Piece> pieces;
+  if (!shutter) {
+    if (!ordered) std::ranges::sort(order, std::ranges::greater{});
+    for (const U c : order) pieces.push_back({.card = c});
     for (U c = U(n); c-- > 0;)
-      if (!at[c][0].parallel) order.push_back(c), asked.push_back(c), leans[c] = true;
-  if (shutter && upright < n) {
-    // Those that lean go into the order one after another, each to where it is right to all that it lies over or under in
-    // either view. One that goes through another has no such place, and more than the kernels take have none.
-    std::vector<std::array<std::optional<std::pair<Lying, Outline>>, 2>> lying(n);
-    const auto lies = [&](U c, bool up) {
-      const auto& content = *d.scene3->cards[c].content;
-      const auto box = cells->box({.draws = content.draws, .hash = content.hash}, resources);
-      if (!box) return true;  // nowhere
-      for (std::size_t v = 0; v < 2; ++v) {
-        Lying o{{(*box)[0], (*box)[1], (*box)[2], (*box)[3]}, {}, {}};
-        if (up) {
-          const Placed& p = at[c][seen_at[v]];
-          if (!p.seen) continue;
-          o.map = {{p.to[0], p.to[2], p.to[4]}, {p.to[1], p.to[3], p.to[5]}, {0, 0, 1}, {}}, o.depth = {0, 0, p.depth};
-        } else {
-          const auto lean = leaning(d, c, seen_at[v], width, height);
-          if (!lean) return false;
-          o.map = lean->map, o.depth = lean->depth;
+      if (leans[c]) pieces.push_back({.card = c, .leans = true});
+  } else {
+    std::vector<U> leaning_ones;
+    for (U c = U(n); c-- > 0;)
+      if (leans[c] && takes(c)) leaning_ones.push_back(c);
+    if (!leaning_ones.empty())
+      for (const U c : asked) {
+        if (!takes(c)) continue;
+        const auto box = cells->box(content_of(scene_cards[c]), resources);
+        for (std::size_t v = 0; box && v < 2; ++v) {
+          if (leans[c]) {
+            if (const auto lean = leaning_at(c, v)) lying[c][v] = {lean->depth, card_order::outline_of(*box, lean->map, width, height)};
+          } else if (const Placed& p = at[c][seen_at[v]]; p.seen) {
+            const coverage2d::PlaneMap map{{p.to[0], p.to[2], p.to[4]}, {p.to[1], p.to[3], p.to[5]}, {0, 0, 1}, {}};
+            lying[c][v] = {{0, 0, p.depth}, card_order::outline_of(*box, map, width, height)};
+          }
         }
-        auto outline = outline_of(o, width, height);
-        lying[c][v] = {std::move(o), std::move(outline)};
       }
-      return true;
-    };
-    for (const U c : order) lies(c, true);
-    for (U c = U(n); c-- > 0;) {
-      if (std::ranges::all_of(at[c], &Placed::parallel) || (!barred.empty() && barred[c])) continue;
-      if (order.size() - upright == CardPictures::kMostLeaning) break;
-      if (!lies(c, false)) continue;
-      std::size_t from = 0, to = order.size();
-      bool through = false;
-      for (std::size_t i = 0; i < order.size(); ++i) {
-        Order both;
-        for (std::size_t v = 0; v < 2; ++v) {
-          const auto &a = lying[c][v], &b = lying[order[i]][v];
-          if (!a || !b) continue;
-          const Order one = order_of(a->first, a->second, b->first, b->second);
-          both.before |= one.before, both.behind |= one.behind, both.meet |= one.meet;
-        }
-        if (both.meet && !both.before && !both.behind) (c > order[i] ? both.before : both.behind) = true;  // in one plane
-        through = through || (both.before && both.behind);
-        if (both.behind) from = i + 1;
-        else if (both.before) to = std::min(to, i);
-      }
-      if (through || from > to) continue;
-      order.insert(order.begin() + std::ptrdiff_t(from), c), asked.push_back(c), leans[c] = true;
-    }
+    const auto time = [&](std::size_t v) { return (seen_at[v] + .5) / steps; };
+    const std::size_t others = std::size_t(std::ranges::count_if(order, [&](U c) { return !takes(c); }));  // no pictures
+    pieces = card_order::arrange(lying, order, leaning_ones, {width, height, {time(0), time(1)}}, CardPictures::kMost + others);
   }
-  if (!ordered && !shutter) std::ranges::sort(order.begin(), order.begin() + std::ptrdiff_t(upright), std::ranges::greater{});
+  std::ranges::stable_partition(asked, [&](U c) { return bool(alone[c]); });  // what has no other form has room first
+  std::vector<U> parts(n);  // pieces of each
+  for (const auto& p : pieces) ++parts[p.card];
+
   std::vector<std::array<double, 3>> planes;  // the depths of those that lean, in a frame without a shutter
   std::vector<coverage2d::DrawnCard> drawn;
   std::vector<coverage2d::DrawnCards::Input> inputs;
-  std::uint64_t room = 16 * std::uint64_t(width) * height;  // cells drawn for the frame; cards past it keep to their paths
+  std::vector<std::optional<CardPictures::Card>> made(n);
+  std::size_t taken = 0;
+  // Cells drawn for the frame; cards past it keep to their paths, and those that have none may take as much again.
+  std::int64_t room = 16 * std::int64_t(width) * height;
+  const auto fits = [&](U c, std::int64_t count) { return count <= room + (alone[c] ? 16 * std::int64_t(width) * height : 0); };
+  const auto put = [&](U c, CardPictures::Card o) {
+    for (const auto& s : o.shown) out->tiles += parts[c] * std::uint64_t(s.x1 - s.x0) * (s.y1 - s.y0);
+    taken += parts[c];
+    made[c] = std::move(o);
+  };
+  // One at an angle to the picture, as far as it is seen. False: it isn't read as a picture.
+  const auto lean_one = [&](U c) {
+    const auto& card = scene_cards[c];
+    auto lean = leaning_at(c, 0);
+    if (!lean && !shutter) return true;  // edge on: nothing to see
+    std::array<std::array<double, 3>, 2> depth_at{};
+    if (shutter) {
+      auto later = leaning_at(c, 1);
+      if ((!lean || !later) && !alone[c]) return false;
+      for (U s = 0; s < steps && !lean && !later; ++s) later = leaning(d, c, s, width, height);
+      if (!lean && !later) return true;
+      const auto shows = [&](std::size_t v) { return lying[c][v] && !lying[c][v]->at.empty(); };
+      if (alone[c] && later && !shows(0) && shows(1)) lean = later;  // it comes into view within the shutter
+      depth_at = {(lean ? lean : later)->depth, (later ? later : lean)->depth};
+      if (!lean) lean = later;
+    }
+    CardPictures::Card o;
+    std::array<int, 2> before{};
+    int across = int(width), down = int(height);
+    if (shutter) {  // drawn on the first view's pixels, as far as the frame reads it at any moment
+      bool moves = false;
+      for (U k = 0; k < CardPictures::kMoments; ++k) {
+        const auto there = bent(lean->map, clip_at(d, c, steps, (k + .5) / CardPictures::kMoments, width, height), width, height, alone[c]);
+        if (!there) return false;
+        o.bent[k] = *there, moves = moves || o.bent[k] != o.bent[0];
+      }
+      const auto reach = reach_of(o.bent, width, height, alone[c]);
+      if (!reach) return false;
+      const double round = moves ? 2 : -1e-6;  // as draw_for
+      const auto past = [&](std::size_t a) { return int(kTile * std::ceil(std::max(0., reach->lo[a] < 0 ? round - reach->lo[a] : 0.) / kTile)); };
+      before = {past(0), past(1)};
+      across = int(std::ceil(reach->hi[0] + round)) + before[0], down = int(std::ceil(reach->hi[1] + round)) + before[1];
+      for (std::size_t k = 0; k < 3; ++k) lean->map.x[k] += before[0] * lean->map.w[k], lean->map.y[k] += before[1] * lean->map.w[k];
+    }
+    const auto one = coverage2d::plane_card(content_of(card), lean->map, across, down, resources);
+    if (!one) return false;
+    if (!one->place.across) return true;
+    std::int64_t cells_drawn = std::int64_t(one->place.drawn_across) * one->place.drawn_down * LAYER_TILE * LAYER_TILE;
+    for (const auto& row : one->rows) cells_drawn += std::int64_t(row.place.drawn_across) * row.place.drawn_down * LAYER_TILE * LAYER_TILE;
+    if (!fits(c, cells_drawn)) return false;
+    auto input = coverage2d::DrawnCards::lay(*one, resources, paths, soft);
+    if (!input.upload) return false;  // the front passes don't take it
+    room -= cells_drawn;
+    const auto bent_ = o.bent;
+    o = read_drawn(one->place, {1, 0, 0, 1, 0, 0}, before, U(drawn.size()));
+    o.depth_at = depth_at;
+    for (std::size_t k = 0; shutter && k < CardPictures::kMoments; ++k) {
+      o.bent[k] = bent_[k];  // to its own cells
+      for (std::size_t c3 = 0; c3 < 3; ++c3)
+        for (std::size_t a = 0; a < 2; ++a) o.bent[k][3 * c3 + a] -= o.pixels[4 + a] * o.bent[k][3 * c3 + 2];
+    }
+    const auto depth = depth_of(planes, lean->depth);
+    for (std::size_t k = 0; k < 3; ++k) o.plane[k] = float(depth[k]);
+    o.card = c, o.leans = true;
+    drawn.push_back(*one), inputs.push_back(std::move(input));
+    put(c, std::move(o));
+    return true;
+  };
   for (const U c : asked) {
-    if (out->cards.size() == CardPictures::kMost) break;
-    const auto& card = d.scene3->cards[c];
-    if (card.domain != schema::RadiometricDomain::DisplayReferred || card.content->draws.empty() || (!barred.empty() && barred[c])) continue;
+    if (!takes(c)) continue;
+    const auto& card = scene_cards[c];
+    if (taken + std::max(parts[c], 1u) > CardPictures::kMost) continue;
     if (leans[c]) {
-      auto lean = leaning(d, c, seen_at[0], width, height);
-      if (!lean) continue;
-      CardPictures::Card o;
-      std::array<int, 2> before{};
-      int across = int(width), down = int(height);
-      if (shutter) {  // drawn on the first view's pixels, as far as the frame reads it at any moment
-        bool seen = true, moves = false;
-        for (U k = 0; k < CardPictures::kMoments && seen; ++k) {
-          const auto there = bent(lean->map, clip_at(d, c, steps, (k + .5) / CardPictures::kMoments, width, height), width, height);
-          if ((seen = there.has_value())) o.bent[k] = *there, moves = moves || o.bent[k] != o.bent[0];
-        }
-        const auto reach = seen ? reach_of(o.bent, width, height) : std::nullopt;
-        if (!reach) continue;
-        const double round = moves ? 2 : -1e-6;  // as draw_for
-        const auto past = [&](std::size_t a) { return int(kTile * std::ceil(std::max(0., reach->lo[a] < 0 ? round - reach->lo[a] : 0.) / kTile)); };
-        before = {past(0), past(1)};
-        across = int(std::ceil(reach->hi[0] + round)) + before[0], down = int(std::ceil(reach->hi[1] + round)) + before[1];
-        for (std::size_t k = 0; k < 3; ++k) lean->map.x[k] += before[0] * lean->map.w[k], lean->map.y[k] += before[1] * lean->map.w[k];
-        o.depth_at[0] = lean->depth;
-        if (const auto later = leaning(d, c, seen_at[1], width, height)) o.depth_at[1] = later->depth;
-        else continue;
-      }
-      const auto one = coverage2d::plane_card({.draws = card.content->draws, .groups = {}, .hash = card.content->hash}, lean->map, across, down, resources);
-      if (!one) continue;
-      if (one->place.across) {
-        std::uint64_t cells_drawn = std::uint64_t(one->place.drawn_across) * one->place.drawn_down * LAYER_TILE * LAYER_TILE;
-        for (const auto& row : one->rows) cells_drawn += std::uint64_t(row.place.drawn_across) * row.place.drawn_down * LAYER_TILE * LAYER_TILE;
-        if (cells_drawn > room) continue;
-        auto input = coverage2d::DrawnCards::lay(*one, resources, paths, soft);
-        if (!input.upload || input.upload.folds) continue;  // the front passes don't take it
-        room -= cells_drawn;
-        const CardPictures::Card within = o;
-        o = read_drawn(one->place, {1, 0, 0, 1, 0, 0}, before, U(drawn.size()));
-        o.depth_at = within.depth_at;
-        for (std::size_t k = 0; shutter && k < CardPictures::kMoments; ++k) {
-          o.bent[k] = within.bent[k];  // to its own cells
-          for (std::size_t at_ = 0; at_ < 3; ++at_)
-            for (std::size_t a = 0; a < 2; ++a) o.bent[k][3 * at_ + a] -= o.pixels[4 + a] * o.bent[k][3 * at_ + 2];
-        }
-        const auto depth = depth_of(planes, lean->depth);
-        for (std::size_t k = 0; k < 3; ++k) o.plane[k] = float(depth[k]);
-        o.card = c, o.leans = true;
-        for (const auto& s : o.shown) out->tiles += std::uint64_t(s.x1 - s.x0) * (s.y1 - s.y0);
-        drawn.push_back(*one), inputs.push_back(std::move(input));
-        out->cards.push_back(std::move(o));
-      }
-      out->pictured[c] = true;
+      out->pictured[c] = lean_one(c);
       continue;
     }
     if (std::ranges::none_of(at[c], &Placed::seen)) {  // behind the camera, nearer or farther than it sees, or without a size
@@ -521,39 +567,27 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
       continue;
     }
     const Affine& to = at[c][seen_at[0]].to;
-    std::vector<Affine> moments;  // and then the shutter's first and its last, as moment_cards.slang goes on to them
-    bool seen = std::ranges::all_of(at[c], &Placed::seen);
-    for (U k = 0; shutter && seen && k < CardPictures::kMoments; ++k) {
-      const auto m = at_moment(d, c, at[c], (k + .5) / CardPictures::kMoments, width, height);
-      seen = m.has_value();
-      moments.push_back(m.value_or(to));
-    }
-    if (shutter && seen)
-      for (const auto& [end, before] : {std::pair<std::size_t, std::size_t>{0, 1}, {CardPictures::kMoments - 1, CardPictures::kMoments - 2}}) {
-        Affine m;
-        for (std::size_t a = 0; a < 6; ++a) m[a] = 1.5 * moments[end][a] - .5 * moments[before][a];
-        moments.push_back(m);
-      }
-    const bool moves = std::ranges::any_of(moments, [&](const Affine& m) { return m != to; });
-    const auto reach = seen ? reach_of(to, moments, width, height) : std::nullopt;
+    const auto moments = moments_of(c);
+    if (!moments) continue;
+    const bool moves = std::ranges::any_of(*moments, [&](const Affine& m) { return m != to; });
+    const auto reach = shown(c, *moments);
     if (!reach) continue;
-    auto content = std::make_shared<scene::PictureContent>();
-    content->draws = card.content->draws, content->hash = card.content->hash;
+    const auto content = std::make_shared<const scene::PictureContent>(content_of(card));
     const auto box = cells->box(*content, resources);
     CardPictures::Card o;
     // One that shrinks to less than two thirds within the shutter would need more cells than are drawn for a pixel.
     const bool upright = std::ranges::all_of(at[c], [&](const Placed& p) { return std::fabs(p.to[1]) + std::fabs(p.to[2]) == 0; }) &&
-                         std::ranges::all_of(moments, [&](const Affine& m) { return std::min(m[0] / to[0], m[3] / to[3]) > 1 / 1.5; });
+                         std::ranges::all_of(*moments, [&](const Affine& m) { return std::min(m[0] / to[0], m[3] / to[3]) > 1 / 1.5; });
     if (!box) {
       o = read_drawn({}, to, {}, 0);
     } else if (!card.still && upright) {
       const Drawn one = draw_for(content, *box, to, *reach, moves);
       const coverage2d::LayerPlace& place = one.card.place;
       if (place.across) {
-        const std::uint64_t cells_drawn = std::uint64_t(place.drawn_across) * place.drawn_down * LAYER_TILE * LAYER_TILE;
-        if (cells_drawn > room) continue;
+        const std::int64_t cells_drawn = std::int64_t(place.drawn_across) * place.drawn_down * LAYER_TILE * LAYER_TILE;
+        if (!fits(c, cells_drawn)) continue;
         auto input = coverage2d::DrawnCards::lay(one.card, resources, paths, soft);
-        if (!input.upload || input.upload.folds) continue;  // the front passes don't take it
+        if (!input.upload) continue;  // the front passes don't take it
         room -= cells_drawn;
         o = read_drawn(place, to, one.before, U(drawn.size()));
         drawn.push_back(one.card), inputs.push_back(std::move(input));
@@ -575,25 +609,33 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
     o.card = c, o.depth = float(depths[0][c]), o.depths = {float(depths[0][c]), float(depths[1][c])};
     if (shutter && !o.shown.empty())
       if (const auto cells_from = coverage2d::maps::inverse(to))
-        for (U k = 0; k < CardPictures::kMoments; ++k) o.moments[k] = coverage2d::maps::after(moments[k], coverage2d::maps::after(*cells_from, o.pixels));
-    for (const auto& s : o.shown) out->tiles += std::uint64_t(s.x1 - s.x0) * (s.y1 - s.y0);
-    out->cards.push_back(std::move(o));
+        for (U k = 0; k < CardPictures::kMoments; ++k) o.moments[k] = coverage2d::maps::after((*moments)[k], coverage2d::maps::after(*cells_from, o.pixels));
+    put(c, std::move(o));
   }
-  std::vector<U> place(n);
-  for (U i = 0; i < order.size(); ++i) place[order[i]] = i;
-  std::ranges::sort(out->cards, {}, [&](const CardPictures::Card& o) { return place[o.card]; });
+  if (const auto it = std::ranges::find(out->pictured, true); !taken && it != out->pictured.end()) {  // none that shows anything: one that says so
+    const U c = U(it - out->pictured.begin());
+    CardPictures::Card o = read_drawn({}, {1, 0, 0, 1, 0, 0}, {}, 0);
+    o.card = c, made[c] = std::move(o), pieces = {{.card = c}};
+  }
   const auto kept = U(out->layers.names.size());
-  for (CardPictures::Card& o : out->cards) {
+  for (auto& o : made) {
+    if (!o) continue;
     while (out->words.size() % 4) out->words.push_back(0);  // the place is read by fours
-    o.table = U(out->words.size());
-    if (!o.leans) ++out->upright;
-    auto table = o.view->table();
-    if (o.drawn) {  // the kept ones' products go before theirs
-      for (std::size_t k = 0; k < o.view->parts.size(); ++k) table[LAYER_PLACE_WORDS + k * LAYER_PART_WORDS + PART_PRODUCT] += kept;
-      for (auto& s : o.shown) s.product += kept;
+    o->table = U(out->words.size());
+    auto table = o->view->table();
+    if (o->drawn) {  // the kept ones' products go before theirs
+      for (std::size_t k = 0; k < o->view->parts.size(); ++k) table[LAYER_PLACE_WORDS + k * LAYER_PART_WORDS + PART_PRODUCT] += kept;
+      for (auto& s : o->shown) s.product += kept;
     }
     out->words.insert(out->words.end(), table.begin(), table.end());
   }
+  for (auto& p : pieces) {
+    if (!made[p.card]) continue;
+    CardPictures::Card& o = out->cards.emplace_back(*made[p.card]);
+    o.cuts = std::move(p.cuts);
+    if (!o.leans) ++out->upright;
+  }
+  if (shutter) put_planes(*out, lying, height);
   if (!drawn.empty()) out->drawn = std::make_shared<coverage2d::DrawnCards>(std::move(drawn), std::move(inputs));
   return out;
 }
@@ -603,7 +645,7 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
                                                   const std::shared_ptr<coverage2d::LayerCells>& cells, std::shared_ptr<coverage2d::bin::PathStore> paths,
                                                   std::shared_ptr<coverage2d::SoftStore> soft, bool ordered, bool shutter, loop::ResidentStore* store,
                                                   const FormulaBox& about) {
-  if (!d.scene3 || d.scene3->cards.empty() || (!shutter && scene::scene3_steps(d) != 1)) return nullptr;
+  if (!d.scene3 || d.scene3->cards.empty() || (!shutter && scene::moving_steps(d) != 1)) return nullptr;  // lamps alone may change
   Barred barred;
   auto out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, barred);
   if (!shutter) {
@@ -615,7 +657,7 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
     for (const auto& [paths, plane] : lean) {
       if (out->has(paths)) continue;
       for (const auto& [c, own] : lean)
-        if (out->has(c) && one_plane(plane, own)) barred.resize(d.scene3->cards.size()), barred[c] = true;
+        if (out->has(c) && !only_as_picture(d.scene3->cards[c].content->draws, d.scene3->cards[c].content->groups) && one_plane(plane, own)) barred.resize(d.scene3->cards.size()), barred[c] = true;
     }
     if (!barred.empty()) {
       for (const auto& [c, own] : lean)
@@ -657,7 +699,7 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
         sheet.push_back(extent_of(packed_mesh(set->layout(set->place(i))).bounds, steps, width, height, [&](U step) { return draw_clip(d, of_meshes[i], width, height, step); }));
     }
     const auto extent = [&](U c) -> std::optional<Extent> {
-      const auto box = cells->box({.draws = cards[c].content->draws, .hash = cards[c].content->hash}, resources);
+      const auto box = cells->box(content_of(cards[c]), resources);
       if (!box) return std::nullopt;
       const auto& b = *box;
       return extent_of({{float(b[0]), float(b[1]), 0}, {float(b[2]), float(b[3]), 0}}, steps, width, height, [&](U step) { return card_clip(d, c, width, height, step); });
@@ -680,9 +722,13 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
         if (!out->has(c) && !cards[c].content->draws.empty())
           if (const auto own = extent(c)) sheet.push_back(*own);
       std::vector<Picture> pictures;
+      std::vector<bool> known(cards.size());  // one may have several pieces
       if (!sheet.empty())
-        for (const auto& o : out->cards)
+        for (const auto& o : out->cards) {
+          if (known[o.card] || only_as_picture(cards[o.card].content->draws, cards[o.card].content->groups)) continue;
+          known[o.card] = true;
           if (const auto own = extent(o.card)) pictures.push_back({o.card, o.leans ? &o : nullptr, *own});
+        }
       for (std::size_t i = 0; i < sheet.size(); ++i) {
         const Extent part = sheet[i];
         for (auto& p : pictures) {

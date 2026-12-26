@@ -189,6 +189,14 @@ SeenLayer make_seen_layer(SeenLayer l) {
   return l;
 }
 
+std::shared_ptr<const CardContent> make_card_content(std::vector<Draw2> draws, std::vector<DrawGroup> groups) {
+  auto c = std::make_shared<CardContent>();
+  c->draws = std::move(draws);
+  c->groups = std::move(groups);
+  c->hash = card_content_hash(c->draws, c->groups);
+  return c;
+}
+
 namespace {
 Hash step_hash(const OverlayStep& s) { return overlay_step_hash(s.header, s.list, nullptr, s.base, s.groups, s.over_scene, s.above); }
 
@@ -334,15 +342,16 @@ void DescriptionBuilder::origin(const Vec3d& at) { origin_ = at; }
 
 void DescriptionBuilder::card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
                               std::uint32_t entity, bool still) {
-  auto c = std::make_shared<CardContent>();
-  c->draws = std::move(content);
-  c->hash = card_content_hash(c->draws);
-  Card card;
-  card.plane = std::move(plane);
-  card.domain = domain;
-  card.content = std::move(c);
-  card.still = still;
-  card.entity = entity;
+  Card c;
+  c.plane = std::move(plane);
+  c.domain = domain;
+  c.still = still;
+  c.entity = entity;
+  card(std::move(c), std::move(content));
+}
+
+void DescriptionBuilder::card(Card card, std::vector<Draw2> content, std::vector<DrawGroup> groups) {
+  card.content = make_card_content(std::move(content), std::move(groups));
   card.leaf = card_leaf(card);
   scene3_->cards.push_back(std::move(card));
 }
@@ -826,7 +835,14 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
           in.fail(dj + ".place", "a card's draw is direct; it holds kind " +
                                      std::to_string(unsigned(c.content->draws[j].place)));
       }
-      in.check(at + ".draws", c.content->hash, card_content_hash(c.content->draws), "content hash");
+      in.check(at + ".draws", c.content->hash, card_content_hash(c.content->draws, c.content->groups), "content hash");
+      if (!c.content->groups.empty()) {
+        std::vector<const Draw2*> order;
+        for (const Draw2& x : c.content->draws) order.push_back(&x);
+        OverlayStep s;
+        s.draws = order, s.groups = c.content->groups;
+        in.groups(at, s);
+      }
       in.check(at, c.leaf, card_leaf(c), "leaf");
     }
     if (light_steps(t))
@@ -928,13 +944,28 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     };
     for (auto& step : bare.overlay) plain(step);
     for (SeenLayer& l : bare.world) plain(l.content);
+    const auto apart = [](const Card& c) { return std::ranges::any_of(c.content->draws, [](const Draw2& x) { return needs_pictures(x) || x.rest; }); };
+    if (std::ranges::any_of(d.scene3->cards, apart)) {
+      auto scene = std::make_shared<Scene3>(*bare.scene3);
+      for (Card& c : scene->cards) {
+        if (!apart(c)) continue;
+        std::vector<const Draw2*> order;
+        for (const Draw2& x : c.content->draws) order.push_back(&x);
+        std::shared_ptr<const OverlayStep> step = make_overlay_step(std::move(order), {}, std::nullopt);
+        plain(step);
+        std::vector<Draw2> shown;
+        for (const Draw2* x : step->draws) shown.push_back(*x);
+        c.content = make_card_content(std::move(shown), c.content->groups);
+      }
+      bare.scene3 = std::move(scene);
+    }
     if (bare.finish && bare.finish->fixed) {
       Finish f = *bare.finish;
       plain(f.fixed);
       bare.finish = std::make_shared<const Finish>(std::move(f));
     }
     if (!d.scene3->densities.empty()) {  // nor has it densities: an empty card in the place of each
-      auto scene = std::make_shared<Scene3>(*d.scene3);
+      auto scene = std::make_shared<Scene3>(*bare.scene3);
       for (const Density& a : d.scene3->densities) {
         Card& c = scene->cards.emplace_back();
         for (const Pose& p : a.pose) c.plane.push_back(seen_from(p, d.scene3->origin));

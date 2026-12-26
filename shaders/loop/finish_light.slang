@@ -4,6 +4,8 @@
 #include "palladion/look_light.slang"
 #include "palladion/glow_source.slang"
 
+#include "../view3d/moment_cards.slang"
+
 struct LightParams {
     uint3* records;
     uint* sums;       // of what moves: GLOW_SUMS numbers a cell, of which a 65536th is one
@@ -35,6 +37,8 @@ struct LightParams {
     DescriptorHandle<Texture2D<float4>> glassLight;    // the transparent layer alone: its radiance, and the coverage of what has it
     DescriptorHandle<Texture2D<float4>> glassDisplay;  // with GLASS_DISPLAY, its display-linear light, and what it takes of the light behind it
     float range;                                       // what makes glassNear's depth the raster's (view3d/draw_code.slang)
+    uint pad;
+    Cards* cards;      // csGlowMovedCards': those that are read as pictures, which no view has
 };
 struct LightPush {
     uint64_t p;       // LightParams: Metal takes no pushed pointer to handles
@@ -173,6 +177,29 @@ bool hidden(float2 to, float f, float near, bool behindLayer) {
     return behindLayer && layerHides(at, f, near) && layerHides(at - f * gLight.glassMotion.Load(int3(int2(floor(at)), 0)), f, near);
 }
 
+// The cards at a pixel of the frame at a moment of the shutter, 0 to 1, that lie before what is `near` (0: all): their light,
+// and what they let through of what is behind them. Their order and that thing's depth are the view's.
+float4 cardsBefore(Cards* cards, uint2 pixel, float t, float near) {
+    float4 sum = float4(0, 0, 0, 1);
+    if (cards->words == 0u) return sum;
+    uint until = cards->count, behind = 0u;
+    if (near > 0.0) {
+        const float z = gLight.depth.x + (gLight.depth.z != 0.0 ? gLight.depth.y * near : gLight.depth.y / near);
+        until = cardRank(cards, 0u, z), behind = cardsBehind(cards, 0u, float2(pixel + gLight.margin), z);
+    }
+    CardBits bits = CardBits(cards, pixel);
+    while (sum.w > 1.0 / 1024.0 && bits.more()) {
+        const uint k = bits.next(), leans = cards->of[k].leans;
+        if (leans != 0u ? (behind >> (leans - 1u) & 1u) != 0u : k >= until) continue;
+        CardReader card = CardReader(cards, k);
+        const float4 v = card.time(cards, pixel, t, false);
+        sum = float4(sum.xyz + sum.w * v.xyz, sum.w * (1.0 - v.w));
+    }
+    return sum;
+}
+// The view's instant, as a moment of the shutter; a view's part of it is its first half.
+float momentOf(float f) { return (f - gLight.past.x) / (gLight.past.y - gLight.past.x); }
+
 // What glows of one thing in a cell, how far it goes in that part, and `seen`: how near it is, and how its distance grows.
 struct Glowing {
     GlowCell sum;
@@ -187,22 +214,26 @@ struct Glowing {
 }
 
 // Gives it to every cell on its way, whose middle is `corner` + 2 at first.
-void spread(Glowing it, int2 corner, bool behindLayer) {
+// `cards`: those that hide it meanwhile are asked, for what stands still too.
+void spread<let cards : bool>(Glowing it, int2 corner, bool behindLayer) {
     const GlowCell sum = it.sum;
     if (!(sum.weight > 0.0)) return;
     const float2 extent = float2(gLight.extent & 0xffffu, gLight.extent >> 16);
     const float2 motion = it.way / sum.weight, all = motion * (gLight.past.y - gLight.past.x), seen = it.seen / sum.weight;
-    const uint n = uint(clamp(ceil(length(all) * 0.25), 1.0, 1024.0));
+    const uint n = uint(clamp(ceil(length(all) * 0.25), cards ? 8.0 : 1.0, 1024.0));
     const float2 centre = sum.first / sum.weight, step = all / float(n);
     // Its own spread about its centre, and that of the piece of the way that each part stands for.
     const float3 wide = sum.second / sum.weight - float3(centre * centre, centre.x * centre.y) + float3(step * step, step.x * step.y) * (1.0 / 12.0);
-    const float share = 1.0 / float(n), weight = sum.weight * share;
     const uint across = cellsAcross();
     for (uint i = 0; i < n; ++i) {
         const float f = lerp(gLight.past.x, gLight.past.y, (float(i) + 0.5) / float(n));
         const float2 to = float2(corner) + 2.0 + centre + f * motion;
         if (any(to < 0.0) || any(to >= extent)) continue;
-        if (n > 1u && seen.x > 0.0 && hidden(to, f, after(seen.x, seen.y, f), behindLayer)) continue;
+        if (length(all) > 4.0 && seen.x > 0.0 && hidden(to, f, after(seen.x, seen.y, f), behindLayer)) continue;
+        float share = 1.0 / float(n);
+        if (cards) share *= cardsBefore(gLight.cards, uint2(to), momentOf(f), after(seen.x, seen.y, f)).w;
+        if (!(share > 0.0)) continue;
+        const float weight = sum.weight * share;
         const uint2 cell = uint2(to) / 4u;
         const float2 p = to - (float2(cell) * 4.0 + 2.0);
         uint* s = gLight.sums + GLOW_SUMS * (cell.y * across + cell.x);
@@ -216,9 +247,7 @@ void spread(Glowing it, int2 corner, bool behindLayer) {
     }
 }
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void csGlowMoved(uint3 t : SV_DispatchThreadID) {
+void glowMoved<let cards : bool>(uint3 t) {
     const int2 extent = int2(int(gLight.extent & 0xffffu), int(gLight.extent >> 16)), view = extent + 2 * int(gLight.margin);
     const int2 corner = int2(t.xy) * 4 - ((int(gLight.margin) + 3) & ~3);
     if (any(corner >= extent + int(gLight.margin))) return;
@@ -231,6 +260,20 @@ void csGlowMoved(uint3 t : SV_DispatchThreadID) {
         const Light light = lightAt(uint2(on), uint2(xy), all(xy >= 0) && all(xy < extent));
         // Over 200 is brighter than any look is.
         const float4 glow = min(glowOf(light.all, gLight.level), 200.0);
+        if (cards && all(xy >= 0) && all(xy < extent)) {  // what glows of the cards themselves, under the overlay; the moments' turn goes round the cell
+            const float t = (float((5u * k) % 16u) + 0.5) / 16.0, solidNear = solidAt(float2(on) + 0.5).x;
+            float3 own = cardsBefore(gLight.cards, uint2(xy), t, solidNear).xyz;
+            const float pane = layered ? layerAt(float2(on) + 0.5).x : 0.0;
+            if (pane > solidNear && most(own) * gLight.exposure > gLight.level) {  // the layer dims what lies behind it
+                const float3 before = cardsBefore(gLight.cards, uint2(xy), t, pane).xyz;
+                own = before + max(through(int3(on, 0)), 0.0) * max(own - before, float3(0.0));
+            }
+            if (most(own) * gLight.exposure > gLight.level) {
+                float left = 1.0;
+                if ((gLight.flags & HAS_OVERLAY) != 0u) left -= unpackOverlay(overlayRecord(gLight.overlay, gLight.overlayTiles, uint2(xy), uint(extent.x))).a;
+                still.add(at, min(glowOf(left * own * gLight.exposure, gLight.level), 200.0), float2(0.0), float2(0.0));
+            }
+        }
         if (all(glow == 0.0)) continue;
         const float4 seen = light.plain ? glow : min(glowOf(light.seen, gLight.level), glow);
         if (!light.plain) still.add(at, glow - seen, float2(0.0), float2(0.0));
@@ -240,10 +283,16 @@ void csGlowMoved(uint3 t : SV_DispatchThreadID) {
         if (own > 0.0) layer.add(at, own * seen, gLight.glassMotion.Load(int3(on, 0)), layerAt(place));
         if (own < 1.0) solid.add(at, (1.0 - own) * seen, gLight.motion.Load(int3(on, 0)), solidAt(place));
     }
-    spread(still, corner, false);
-    spread(solid, corner, layered);
-    spread(layer, corner, false);
+    spread<false>(still, corner, false);
+    spread<cards>(solid, corner, layered);
+    spread<cards>(layer, corner, false);
 }
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csGlowMoved(uint3 t : SV_DispatchThreadID) { glowMoved<false>(t); }
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csGlowMovedCards(uint3 t : SV_DispatchThreadID) { glowMoved<true>(t); }
 
 [shader("compute")]
 [numthreads(16, 4, 1)]

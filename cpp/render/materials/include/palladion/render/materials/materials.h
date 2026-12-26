@@ -25,8 +25,8 @@ namespace palladion::render::materials {
 inline constexpr std::uint32_t kMostCodes = 64;
 
 /// The implementations of the two kinds, with the package's shaders of that point, and of the lit views that read them
-/// (view3d::register_material_lit). Nothing where the package has none, or the registry has no lit view.
-void add_materials(graph::Registry& r, std::shared_ptr<const package::Package> package);
+/// (view3d::register_material_lit, and what `cards` is there). Nothing where the package has none, or the registry has no lit view.
+void add_materials(graph::Registry& r, std::shared_ptr<const package::Package> package, bool cards = false);
 
 /// The prepared state of one frame whose surfaces wear shaders (regions::Producers::materials).
 class FrameData {

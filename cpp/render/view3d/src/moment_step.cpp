@@ -13,16 +13,19 @@
 namespace palladion::render::view3d::moment_step {
 namespace {
 constexpr U kMoments = CardPictures::kMoments;
-constexpr Bytes kRefBytes = 104;  // moment_cards.slang's Cards, before the products' addresses
+constexpr Bytes kRefBytes = 112;  // moment_cards.slang's Cards, before the products' addresses
 struct Card {
   float turn[kMoments][4], from[kMoments][2];
-  U place, leans, pad[2];
-  float bend[kMoments][2];
+  U place, leans, cuts, pad;
+  float bend[kMoments][4];
 };
-static_assert(sizeof(Card) == 272);
-struct LeaningCard {
-  float depth[2][4];
-  U card, pad[3];
+static_assert(sizeof(Card) == 336);
+struct Plane {
+  float depth[2][4], box[4];
+  U bit, pad[3];
+};
+struct Cut {
+  float first[4], last[4];
 };
 struct BinPush {
   Bytes cards;
@@ -30,13 +33,19 @@ struct BinPush {
 };
 static_assert(sizeof(BinPush) == shaders::push::card_moments::bin::size);
 static_assert(sizeof(RankPush) == shaders::push::card_moments::g::size);
+static_assert(sizeof(GivenRankPush) == shaders::push::card_moments::given::size);
+static_assert(sizeof(GivenUnderPush) == shaders::push::card_moments::below::size);
 static_assert(sizeof(LightPush) == shaders::push::card_moments::l::size);
 
 U words(const CardPictures& p) { return p.tiles ? U(p.cards.size() + 31) / 32 : 0; }
 Bytes depths_at(const CardPictures& p) { return p.cards.size() * sizeof(Card); }
-Bytes leaning_at(const CardPictures& p) { return (depths_at(p) + p.cards.size() * 2 * sizeof(float) + 15) & ~Bytes(15); }
-U leaning(const CardPictures& p) { return U(p.cards.size() - p.upright); }
-Bytes places_at(const CardPictures& p) { return leaning_at(p) + leaning(p) * sizeof(LeaningCard); }
+Bytes planes_at(const CardPictures& p) { return (depths_at(p) + p.cards.size() * 2 * sizeof(float) + 15) & ~Bytes(15); }
+Bytes cuts_at(const CardPictures& p) { return planes_at(p) + p.planes.size() * sizeof(Plane); }
+Bytes places_at(const CardPictures& p) {
+  std::size_t cuts = 0;
+  for (const auto& c : p.cards) cuts += c.cuts.size();
+  return cuts_at(p) + cuts * sizeof(Cut);
+}
 }  // namespace
 
 std::vector<graph::SlotTemplate> slots() {
@@ -48,12 +57,12 @@ std::vector<graph::SlotTemplate> slots() {
     out.push_back(texture("cards.front", gpu::Format::RGBA16Float));
   }
   out.push_back(texture("cards.ranks.under", gpu::Format::R32Uint));
-  for (const char* role : {"cards.behind", "cards.behind", "cards.behind.under"}) out.push_back(texture(role, gpu::Format::R32Uint));
+  for (const char* role : {"cards.behind", "cards.behind", "cards.behind.under"}) out.push_back(texture(role, gpu::Format::RG32Uint));
   out.push_back({"cards.table", gpu::SlotKind::Bytes, gpu::Memory::Stream});
   return out;
 }
 
-bool leans(const CardPictures& p) { return leaning(p) != 0; }
+bool leans(const CardPictures& p) { return !p.planes.empty(); }
 
 U rank_of_nothing(const CardPictures& p) { return U(p.cards.size()) << 11 | U(p.cards.size()); }  // moment_cards.slang's kRankBits
 
@@ -70,35 +79,63 @@ void sizes(const CardPictures& p, const Shape& s, U base, graph::Sizes& to) {
   to.slots[base + Bins] = bin_bytes(p, s);
   to.slots[base + Tiles] = Bytes(2 * s.tiles() + 4) * sizeof(U);
   to.slots[base + Light] = Bytes(s.width) * s.height * 16;
-  to.slots[base + Spans] = Bytes(2) * s.tiles() * 2 * sizeof(U);
+  to.slots[base + Spans] = Bytes(2) * s.tiles() * 4 * sizeof(U);
   for (U t : {Ranks, Front, Ranks1, Front1, RanksUnder}) to.extents[base + t] = {s.room_width, s.room_height};
   for (U v = 0; v < 3; ++v) to.extents[base + behind(v)] = {leans(p) ? s.room_width : 1, leans(p) ? s.room_height : 1};
+}
+
+std::array<Bytes, 4> asks_bytes(const CardPictures& p, const Shape& s) {
+  graph::Sizes all;
+  sizes(p, s, 0, all);
+  std::array<Bytes, 4> to{};
+  for (std::size_t i = 0; i < to.size(); ++i) to[i] = all.slots[kAsks[i]];
+  return to;
+}
+
+std::vector<Bytes> products(const CardPictures& p, const shutter_step::Named& by, U port) {
+  const auto& list = by.c.nodes.front()->inputs[port];
+  const auto product = [&](std::size_t i) {
+    std::size_t same = 0;
+    while (list[same].node != list[i].node) ++same;
+    return by.address(graph::SlotRef::input(port, std::int32_t(same)));
+  };
+  std::vector<Bytes> to;
+  const std::size_t kept = p.layers.names.size();
+  for (std::size_t i = 0; i < kept; ++i) to.push_back(product(i));
+  if (p.drawn)
+    for (const auto& drawn : p.drawn->laid()) to.push_back(product(kept + drawn.maker) + drawn.first);
+  return to;
 }
 
 void upload(const CardPictures& p, const Shape& s, std::span<std::byte> to) {
   const std::size_t n = p.cards.size();
   std::vector<float> depths(2 * n);
-  std::vector<LeaningCard> leans;
+  std::vector<Cut> cuts;
+  // Of a place in the picture; the shader's pixels are counted at their middles, the first at 0, and a view's from its margin on.
+  const auto at_middle = [](const std::array<double, 3>& d, double margin, float (&to)[4]) {
+    to[0] = float(d[0]), to[1] = float(d[1]), to[2] = float(d[2] + (d[0] + d[1]) * (.5 - margin)), to[3] = 0;
+  };
   for (std::size_t i = 0; i < n; ++i) {
     const auto& c = p.cards[i];
     Card o{};
+    if (!c.cuts.empty()) {
+      o.cuts = U(cuts.size()) << 8 | U(c.cuts.size());
+      for (const auto& cut : c.cuts) {
+        Cut& to = cuts.emplace_back();
+        at_middle(cut.first, 0, to.first), at_middle(cut.last, 0, to.last);
+        to.first[3] = cut.nearer ? 1.f : 0.f;
+      }
+    }
     if (c.leans) {
       for (U k = 0; k < kMoments; ++k) {
-        auto to_cells = c.bent[k];  // of a place; the shader's pixels are counted at their middles, the first at 0
-        for (std::size_t r = 0; r < 3; ++r) to_cells[6 + r] += .5 * (to_cells[r] + to_cells[3 + r]);
-        for (double& v : to_cells) v /= c.bent[k][8] + .5 * (c.bent[k][2] + c.bent[k][5]);
-        for (std::size_t a = 0; a < 2; ++a) {
-          o.turn[k][a] = float(to_cells[a]), o.turn[k][2 + a] = float(to_cells[3 + a]);
-          o.from[k][a] = float(to_cells[6 + a]), o.bend[k][a] = float(to_cells[3 * a + 2]);
+        auto to_cells = c.bent[k];
+        for (std::size_t r = 0; r < 3; ++r) {
+          to_cells[6 + r] += .5 * (to_cells[r] + to_cells[3 + r]);
+          o.bend[k][r] = float(to_cells[3 * r + 2]);
         }
+        for (std::size_t a = 0; a < 2; ++a) o.turn[k][a] = float(to_cells[a]), o.turn[k][2 + a] = float(to_cells[3 + a]), o.from[k][a] = float(to_cells[6 + a]);
       }
-      LeaningCard l{.card = U(i)};
-      for (std::size_t v = 0; v < 2; ++v) {
-        const auto& d = c.depth_at[v];
-        l.depth[v][0] = float(d[0]), l.depth[v][1] = float(d[1]), l.depth[v][2] = float(d[2] + (d[0] + d[1]) * (.5 - double(s.margin)));
-      }
-      leans.push_back(l);
-      o.leans = U(leans.size());
+      o.leans = c.behind + 1;
     } else if (!c.shown.empty()) {
       for (U k = 0; k < kMoments; ++k) {
         const auto cells = coverage2d::maps::inverse(c.moments[k]);
@@ -114,22 +151,30 @@ void upload(const CardPictures& p, const Shape& s, std::span<std::byte> to) {
     for (std::size_t v = 0; v < 2; ++v) depths[v * n + i] = std::min(i ? depths[v * n + i - 1] : INFINITY, c.leans ? INFINITY : c.depths[v]);
   }
   std::memcpy(to.data() + depths_at(p), depths.data(), depths.size() * sizeof(float));
-  std::memcpy(to.data() + leaning_at(p), leans.data(), leans.size() * sizeof(LeaningCard));
+  std::vector<Plane> planes;
+  for (const auto& c : p.planes) {
+    Plane& o = planes.emplace_back();
+    for (std::size_t v = 0; v < 2; ++v) at_middle(c.depth[v], s.margin, o.depth[v]);
+    for (std::size_t a = 0; a < 4; ++a) o.box[a] = float(c.box[a] - .5 + s.margin);
+    o.bit = c.bit;
+  }
+  std::memcpy(to.data() + planes_at(p), planes.data(), planes.size() * sizeof(Plane));
+  std::memcpy(to.data() + cuts_at(p), cuts.data(), cuts.size() * sizeof(Cut));
   std::memcpy(to.data() + places_at(p), p.words.data(), p.words.size() * sizeof(U));
 }
 
 std::vector<std::shared_ptr<const gpu::ShaderModule>> modules() { return {shaders::addresses(), shaders::card_moments()}; }
-std::vector<gpu::ComputePipelineDesc> pipelines() {
+std::vector<gpu::ComputePipelineDesc> pipelines(bool given) {
   std::vector<gpu::ComputePipelineDesc> out{id_step::addresses_pipeline()};
-  for (const auto& [entry, label] : {std::pair{"csCardBins", "cards.bins"}, {"csCardRanks", "cards.ranks"}, {"csCardRanksUnder", "cards.ranks.under"}, {"csCardLight", "cards.light"}})
+  for (const auto& [entry, label] : {std::pair{"csCardBins", "cards.bins"}, {given ? "csCardRanksGiven" : "csCardRanks", "cards.ranks"}, {given ? "csCardRanksUnderGiven" : "csCardRanksUnder", "cards.ranks.under"}, {"csCardLight", "cards.light"}})
     out.push_back(gpu::ComputePipelineDesc{shaders::card_moments(), entry, std::string("shutter.") + label});
   return out;
 }
 
 void record_addresses(gpu::PassEncoder& e, gpu::Pipeline* pipeline, const graph::TableRow& row, const CardPictures& p, const Shape& s, std::span<const Bytes> at, std::span<const Bytes> products, std::span<const float> range) {
-  std::vector<Bytes> all{at[Stream], at[Ref] + kRefBytes, at[Stream] + places_at(p), at[Stream] + depths_at(p), at[Bins], at[Tiles], at[Light], at[Spans], at[Stream] + leaning_at(p)};
+  std::vector<Bytes> all{at[Stream], at[Ref] + kRefBytes, at[Stream] + places_at(p), at[Stream] + depths_at(p), at[Bins], at[Tiles], at[Light], at[Spans], at[Stream] + planes_at(p), at[Stream] + cuts_at(p)};
   const auto pair = [&](U a, U b) { all.push_back(a | Bytes(b) << 32); };
-  pair(s.width, s.height), pair(U(p.cards.size()), words(p)), pair(std::bit_cast<U>(range[0]), std::bit_cast<U>(range[1])), pair(leaning(p), 0);
+  pair(s.width, s.height), pair(U(p.cards.size()), words(p)), pair(std::bit_cast<U>(range[0]), std::bit_cast<U>(range[1])), pair(U(p.planes.size()), 0);
   all.insert(all.end(), products.begin(), products.end());
   if (row.bytes.empty()) return;  // the recording has stopped
   std::memcpy(row.bytes.data(), all.data(), all.size() * sizeof(Bytes));

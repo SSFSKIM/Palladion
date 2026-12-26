@@ -62,5 +62,6 @@
 # 66: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
 # 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
-version = 67
-fingerprint = "801c7044f8dc060623a842d90666faa6b7c7356fb44b057309874c5a4682fa1b"
+# 68: groups, blends and every paint on a card (InWorldCard.groups in the snapshot).
+version = 68
+fingerprint = "9de36e16f57df5e570b3ef1406a51f33f8be580ebf00ebe32cc79bd79710f381"

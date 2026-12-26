@@ -296,3 +296,14 @@ def test_what_has_no_picture_of_its_own_is_refused() -> None:
         with pytest.raises((NotImplementedError, ValueError), match="ayer"):
             make()
     assert not P.Layer(P.Square(), clip=P.Circle(shadow=True)).clip._laid_under  # a clip is not drawn, nor what it casts
+
+
+def test_on_a_card_in_the_world_a_shadow_falls_as_on_the_flat_drawing() -> None:
+    a, flat = (card(shadow=True, glow=True).set_blur(.1) for _ in range(2))
+    scene = P.Scene(camera=P.Camera(look_at=(0, 0, 0), distance=9))
+    sheet = P.InWorld(P.VGroup(a, P.Square(1)))
+    sheet.rotate(1.2, axis=P.RIGHT).rotate(.7, axis=P.OUT).shift((3, 1, 2))
+    scene.add(sheet)
+    scene.play(sheet.animate.rotate(1, axis=P.OUT))
+    assert len(a._laid_under) == len(flat._laid_under) and scene.to_wire() and scene.to_wire(at=.5)
+    assert effects._above(a.node) is None  # how the sheet stands does not count

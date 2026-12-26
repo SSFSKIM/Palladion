@@ -5,7 +5,8 @@
 float lengthOf(float2 v) { return rootOf((v.x * v.x + v.y * v.y) + asfloat(0x21800000u)); }  // 2^-60
 int2 fineOf(float2 pixel) { return int2(floor(pixel * 256.0f + 0.5f)); }  // in 256ths, for imageAt
 
-uint4 fieldAt(uint* table, uint4* places, Row row, RestPlace p) {
+uint4 fieldAt(uint* table, uint4* places, Row row, PixelPlace place) {
+    const RestPlace p = place.at;
     uint4* head = places + row.more();
     const float4 whole_ = asfloat(head[FIELD_OFFSET / 4]);
     const uint4 more = head[FIELD_SETS / 4];
@@ -53,8 +54,7 @@ uint4 fieldAt(uint* table, uint4* places, Row row, RestPlace p) {
     const float per = inverse(max(max(s, 0.0f) * kept, max(slope * few, asfloat(0x35800000u))));  // 2^-20
     float grain = 0.0f;
     if (more[FIELD_GRAIN % 4] != 0u) {
-        const uint4 c = imageAt(places + more[FIELD_GRAIN % 4], float4(1.0f), fineOf(p.at));
-        grain = asfloat(more[FIELD_STRENGTH % 4]) * (float(((c.x + c.y) + c.z) >> 4) * asfloat(0x34AAAAABu) - 0.5f);  // a third of 2^-20
+        grain = asfloat(more[FIELD_STRENGTH % 4]) * (grainOn(places + more[FIELD_GRAIN % 4], place).x - 0.5f);
     }
     const EdgeEnds ends = { whole_[FIELD_PER % 4], whole_[FIELD_START % 4], held_[FIELD_PLAIN % 4] };
     const float4 c = edgeColour(List(table, row, true), ends, clamp(d * per, -1048576.0f, 1048576.0f), slope * per, grain);

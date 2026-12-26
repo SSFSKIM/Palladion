@@ -5,7 +5,10 @@
 #include <cmath>
 #include <random>
 
+#include "paint_scenes.h"
 #include "palladion/render/coverage2d/plane_draw.h"
+#include "palladion/render/coverage2d/soft.h"
+#include "palladion/scene/hashes.h"
 
 namespace palladion::render::coverage2d {
 namespace {
@@ -161,15 +164,140 @@ TEST(PlaneDraw, StripsAreOfTheRowsThatThePictureHas) {
   EXPECT_GE(some.all.back().from, 5);
 }
 
-TEST(PlaneDraw, WhatHasAnotherPaintIsRefusedAndWhatIsOutOfSightLeftOut) {
+TEST(PlaneDraw, WhatIsPlacedInViewIsRefusedAndWhatIsOutOfSightLeftOut) {
   scene::PictureContent content;
   content.draws = {fill({0, 1, 1}, {{0, 0}, {1, 0}, {0, 1}}), fill({0, 1, 1}, {{900, 0}, {901, 0}, {900, 1}})};
   const auto map = seen(.3, .2, {0, 0}, 4);
   const auto drawing = plane_drawing(content, map, {0, 0, kWide, kHigh}, {});
   ASSERT_TRUE(drawing);
   EXPECT_EQ(drawing->content->draws.size(), 1u);
-  content.draws[0].paint = scene::PaintKind::Linear;
+  content.draws[0].place = scene::Place::InView;
   EXPECT_FALSE(plane_drawing(content, map, {0, 0, kWide, kHigh}, {}));
+}
+
+// A blur of a wide ground is as many pixels wide in the nearest row as a drawing of its own could be, so its cells are not
+// made for that row: no more of them than 2^23, whatever its width.
+TEST(PlaneDraw, ABlurOnAWideGroundTakesNoMoreCellsThanANarrowOne) {
+  constexpr uint32_t W = 1920, H = 1080;
+  constexpr double f = 1303;  // 45 degrees high, level, a unit and a half above the ground
+  const PlaneMap::Row X{1, 0, 0}, Y{0, 0, -1.5}, Z{0, -1, 0};
+  PlaneMap map;
+  for (size_t i = 0; i < 3; ++i) map.w[i] = -Z[i], map.x[i] = f * X[i] - .5 * W * Z[i], map.y[i] = -f * Y[i] - .5 * H * Z[i];
+  map.keep = {{map.w[0], map.w[1], map.w[2] - kNear}};
+  for (const double sigma : {.01, .02, .2}) {
+    scene::PictureContent content;
+    auto& d = content.draws.emplace_back(fill({0, 1, 1, 1}, {{-52, -52}, {52, -52}, {52, 52}, {-52, 52}}));
+    auto inner = scene::make_picture_content({fill({0, 1, 1, 1}, {{-50, -50}, {50, -50}, {50, 50}, {-50, 50}})});
+    scene::paint_with(d, scene::make_soft_picture(std::move(inner), {sigma, sigma}, schema::Interpolation::Encoded, false), {1, 0, 0, 1, 0, 0}, {}, 1, false);
+    const auto drawing = plane_drawing(content, map, {0, 0, W, H}, {});
+    ASSERT_TRUE(drawing);
+    SoftStore soft;
+    Cells got;
+    ASSERT_NO_THROW(got = draw_cells({drawing->content, {1, 0, 0, 1, 0, 0}, W, H, {true, false, 0}, {}, {}}, {}, soft)) << sigma;
+    EXPECT_GT(got.at(W / 2, H - 9, 3), 65000u) << sigma;
+    EXPECT_LT(got.at(W / 2, H / 2 - 9, 3), 500u) << sigma;
+  }
+}
+
+TEST(PlaneDraw, APaintInThePicturesPlaneIsAsFlat) {
+  constexpr uint32_t W = 200, H = 120;
+  const CpuResources images = [](const ir::Hash& h) { return testing::scene_images(h); };
+  const double c = std::cos(.3), s = std::sin(.3);
+  PlaneMap map;
+  map.x = {c, -s, .5 * W}, map.y = {-s, -c, .5 * H}, map.w = {0, 0, 1}, map.keep = {};
+  int shown = 0;
+  for (uint32_t k = 0; k < 40; ++k) {
+    testing::PaintScenes make(900 + k);
+    const auto scene = make.scene("", W, H, 7, false, false, k % 7 == 1 || k % 7 == 5, k % 7 == 2 || k % 7 >= 5, k % 7 == 3 || k % 7 >= 5, k % 7 == 6, k % 7 >= 4, k % 7 == 5);
+    for (const scene::Draw2* const& d : scene.frame->overlay[0]->draws) {
+      auto content = std::make_shared<scene::PictureContent>();
+      content->draws.push_back(*d);
+      content->hash = scene::card_content_hash(content->draws, {});
+      SoftStore soft;
+      const auto drawing = plane_drawing(*content, map, {0, 0, W, H}, images);
+      const Cells flat = draw_cells({content, {c, -s, -s, -c, .5 * W, .5 * H}, W, H, {true, false, 0}, {}, {}}, images, soft);
+      const Cells got = draw_cells({drawing->content, {1, 0, 0, 1, 0, 0}, W, H, {true, false, 0}, {}, {}}, images, soft);
+      double square = 0, most = 0, all = 0;
+      for (uint32_t i = 0; i < 4 * W * H; ++i) {
+        const double a = got.at(i / 4 % W, i / 4 / W, i % 4) / 257., b = flat.at(i / 4 % W, i / 4 / W, i % 4) / 257.;
+        square += (a - b) * (a - b), most = std::max(most, std::fabs(a - b)), all += b;
+      }
+      shown += all > 0;
+      const double rms = std::sqrt(square / (4 * W * H));
+      const std::string is = std::to_string(k) + "." + std::to_string(&d - scene.frame->overlay[0]->draws.data()) + ", paint " + std::to_string(int(d->paint));
+      // Where a form's lights cut hard, a place that is off by a thousandth of a pixel shows. One through a net has its strokes
+      // or its image as fine as the net squeezes them here, and the flat one as the net does on the whole.
+      if (d->form && d->rest) EXPECT_LT(rms, 25) << is;
+      else EXPECT_LT(rms, d->form ? .8 : d->picture ? (d->rest ? 2 : .5) : .3) << is;
+      if (!d->form) EXPECT_LT(most, d->picture ? 20 : 12) << is;  // a blur of hardly a pixel is read from cells about as large
+    }
+  }
+  EXPECT_GT(shown, 200);
+}
+
+// Random drawings of every paint, soft edge and net, seen at an angle, against many places of each pixel looked up in the
+// flat drawing. Values are of encoded colours here; the kernels mix what a pixel's edges part in light.
+TEST(PlaneDraw, APaintIsThatOfThePlaceThatIsSeen) {
+  constexpr uint32_t W = 200, H = 120, kFlat = 480, kFine = 3, kEach = 8;
+  const CpuResources images = [](const ir::Hash& h) { return testing::scene_images(h); };
+  for (uint32_t k = 0; k < 21; ++k) {
+    static constexpr std::array names{"gradients", "blurs", "images", "fields", "forms", "edges", "bent"};
+    testing::PaintScenes make(900 + k);
+    const uint32_t kind = k % 7;
+    const auto scene = make.scene("", W, H, 7, false, false, kind == 1 || kind == 5, kind == 2 || kind >= 5, kind == 3 || kind >= 5, kind == 6, kind >= 4, kind == 5);
+    auto content = std::make_shared<scene::PictureContent>();
+    auto ground = fill({0, 1, 1, 1}, {{-900, -900}, {900, -900}, {900, 900}, {-900, 900}});
+    ground.color = {.4f, .3f, .6f, 1};
+    content->draws.push_back(ground);
+    for (const scene::Draw2* d : scene.frame->overlay[0]->draws) content->draws.push_back(*d);
+    content->hash = scene::card_content_hash(content->draws, {});
+    SoftStore soft;
+    const Cells flat = draw_cells({content, {double(kFine), 0, 0, -double(kFine), .5 * kFlat * kFine, .5 * kFlat * kFine}, kFlat * kFine, kFlat * kFine, {true, false, 0}, {}, {}}, images, soft);
+    double level = 0;  // what of it is the flat drawing's, whose pixels are smaller: that of the plane that doesn't lean
+    for (const double pitch : {0., .8, 1.15}) {
+      // The plane goes through the eye's axis at a distance where it is seen at its own size there.
+      const double f = 1.2 * W, c = std::cos(pitch), s = std::sin(pitch), turn = .3;
+      const PlaneMap::Row X{std::cos(turn), -std::sin(turn), 0}, Y{c * std::sin(turn), c * std::cos(turn), 0}, Z{-s * std::sin(turn), -s * std::cos(turn), -f};
+      PlaneMap map;
+      for (size_t i = 0; i < 3; ++i) map.w[i] = -Z[i], map.x[i] = f * X[i] - .5 * W * Z[i], map.y[i] = -f * Y[i] - .5 * H * Z[i];
+      map.keep = {{map.w[0], map.w[1], map.w[2] - 1}};
+      const auto drawing = plane_drawing(*content, map, {0, 0, W, H}, images);
+      ASSERT_TRUE(drawing);
+      const Cells got = draw_cells({drawing->content, {1, 0, 0, 1, 0, 0}, W, H, {true, false, 0}, {}, {}}, images, soft);
+      double square = 0;
+      int far = 0;
+      std::vector<uint8_t> pic;
+      for (uint32_t y = 0; y < H; ++y)
+        for (uint32_t x = 0; x < W; ++x) {
+          std::array<double, 3> sum{};
+          for (uint32_t i = 0; i < kEach * kEach; ++i) {
+            const double u = x + (i % kEach + .5) / kEach, v = y + (i / kEach + .5) / kEach;
+            const PlaneMap::Row a{map.x[0] - u * map.w[0], map.x[1] - u * map.w[1], map.x[2] - u * map.w[2]}, b{map.y[0] - v * map.w[0], map.y[1] - v * map.w[1], map.y[2] - v * map.w[2]};
+            const double det = a[0] * b[1] - a[1] * b[0], px = (a[1] * b[2] - a[2] * b[1]) / det, py = (a[2] * b[0] - a[0] * b[2]) / det;
+            const auto at = [](double p) { return uint32_t(std::clamp(kFine * (.5 * kFlat + p), 0., double(kFlat * kFine - 1))); };
+            for (uint32_t q = 0; q < 3; ++q) sum[q] += flat.at(at(px), at(-py), q);
+          }
+          double most = 0;
+          for (uint32_t q = 0; q < 3; ++q) {
+            const double off = (got.at(x, y, q) - sum[q] / (kEach * kEach)) / 257;
+            square += off * off, most = std::max(most, std::fabs(off));
+          }
+          far += most > 6;
+          for (uint32_t q = 0; q < 6; ++q) pic.push_back(uint8_t(q < 3 ? got.at(x, y, q) / 257 : sum[q - 3] / (kEach * kEach) / 257));
+        }
+      const double rms = std::sqrt(square / (3 * W * H));
+      if (const char* to = std::getenv("PLD_PLANE_OUT"))
+        if (FILE* f = std::fopen((std::string(to) + "/plane-" + names[kind] + "-" + std::to_string(k / 7) + "-" + std::to_string(int(pitch * 100)) + ".ppm").c_str(), "wb")) {
+          std::fprintf(f, "P6 %u %u 255\n", 2 * W, H);
+          for (uint32_t y = 0; y < H; ++y)
+            for (const size_t half : {size_t(0), size_t(3)})
+              for (uint32_t x = 0; x < W; ++x) std::fwrite(pic.data() + 6 * (size_t(y) * W + x) + half, 1, 3, f);
+          std::fclose(f);
+        }
+      if (pitch == 0) level = rms;
+      EXPECT_LT(rms, 1.3 * level + (kind == 4 ? 3.5 : .7)) << names[kind] << " " << k / 7 << " at " << pitch << ": " << 100. * far / (W * H) << " % are off by more than 6 of 255";
+    }
+  }
 }
 }  // namespace
 }  // namespace palladion::render::coverage2d

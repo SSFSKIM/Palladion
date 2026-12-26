@@ -160,10 +160,11 @@ Surface surfaceOf(uint4 c) {
 }
 
 // `under`: the colour that the paint under the lights has there, with FORM_UNDER.
-uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint4 under) {
+uint4 formAt(uint* table, uint4* places, Row row, PixelPlace place, uint4 under) {
+    const RestPlace p = { place.at.at, place.bent };
     uint* w = table + row.at();
     const float4 turn = asfloat(((uint4*)w)[FORM_TURN / 4]), back = asfloat(((uint4*)w)[FORM_BACK / 4]);
-    const float2 start = asfloat(((uint4*)w)[FORM_FROM / 4].xy), out_ = float2(pixel);
+    const float2 start = asfloat(((uint4*)w)[FORM_FROM / 4].xy), out_ = place.on.at;
     const float2 at = (turn.xy * out_.x + turn.zw * out_.y) + start;
     const float2 fx = p.turn.xy * back.x + p.turn.zw * back.y, fy = p.turn.xy * back.z + p.turn.zw * back.w;
     FormReader reader;
@@ -171,7 +172,7 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
     reader.places = places;
     reader.frame = float4(fx, fy);
     const uint4 corner = ((uint4*)w)[FORM_CORNER / 4];
-    const int2 in_ = clamp((int2(pixel) - int2(corner.xy)) >> int(w[FORM_SHIFT]), int2(0), int2(corner.zw) - 1);
+    const int2 in_ = clamp((int2(floor(out_)) - int2(corner.xy)) >> int(w[FORM_SHIFT]), int2(0), int2(corner.zw) - 1);
     const uint2 cell = *(uint2*)(w + (FORM_HEADER + 2u * (uint(in_.y) * corner.z + uint(in_.x))));
     const Bump own = reader.at(cell, at, p.at);
     const float per = inverseRoot((own.g.x * own.g.x + own.g.y * own.g.y) + 1.0f);
@@ -180,7 +181,7 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
     float grain = 0.0f, kept = 1.0f;
     const uint strokes = w[FORM_STROKES];
     if (strokes != 0u) {
-        const uint4 s = imageAt(places + (strokes - 1u), float4(1.0f), fineOf(p.at));
+        const uint4 s = imageOn(places + (strokes - 1u), float4(1.0f), place);
         const float3 part = float3(s.xyz >> 4) * asfloat(0x35800000u);  // 2^-20
         const float2 red = part.xy - asfloat(0x3F008081u);  // 128 / 255
         grain = part.z - 0.5f;
@@ -227,7 +228,9 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
         if (!(share > 0.0f)) continue;
         const float q = (n.x * v.x + n.y * v.y) + n.z * v.z, q0 = (n0.x * v.x + n0.y * v.y) + n0.z * v.z;
         const float2 g = q * (near * (v.xy + own.g * v.z)) - kept * (per * (own.c.xy * v.x + own.c.yz * v.y) + self * q0);
-        const float slope = lengthOf(float2(turn.x * g.x + turn.y * g.y, turn.z * g.x + turn.w * g.y));
+        float2 s = float2(turn.x * g.x + turn.y * g.y, turn.z * g.x + turn.w * g.y);
+        if (LEANS(place)) s = float2(place.on.turn.x * s.x + place.on.turn.y * s.y, place.on.turn.z * s.x + place.on.turn.w * s.y);
+        const float slope = lengthOf(s);
         const float by = inverse(max(max(edge_[LIGHT_SOFTNESS % 4], 0.0f), max(slope * asfloat(0x3A800000u), asfloat(0x35800000u))));
         const EdgeEnds ends = { asfloat(fourth[LIGHT_PER % 4]), asfloat(fourth[LIGHT_START % 4]), asfloat(fourth[LIGHT_PLAIN % 4]) };
         float4 one = edgeColour(List(table + third[LIGHT_LIST % 4], what >> 8), ends, clamp((lamp[LIGHT_AT % 4] - q) * by, -1048576.0f, 1048576.0f),

@@ -8,6 +8,7 @@
 
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/coverage2d/paint.h"
+#include "reads.h"
 
 namespace palladion::render::coverage2d {
 namespace {
@@ -182,9 +183,37 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
   return known(uint32_t(placed.size()));
 }
 
+uint32_t Nets::lean(const scene::OnPlane& plane, const scene::Affine2d& px, uint32_t within) {
+  const auto back = maps::inverse(px);
+  if (!back) return 0;
+  PlacedNet net;
+  net.leans = true, net.within = within, net.fine = plane.fine;
+  net.words.assign(PLANE_WORDS, 0);
+  const auto row = [&](size_t from, size_t to, double less) {  // of a pixel's number, less so much of Q
+    const auto& m = *back;
+    const double* r = plane.back.data();
+    const auto of = [&](size_t k) { return r[from + k] - less * r[6 + k]; };
+    const double x = of(0) * m[0] + of(1) * m[1], y = of(0) * m[2] + of(1) * m[3], one = of(0) * m[4] + of(1) * m[5] + of(2);
+    for (size_t k = 0; const double v : {x, y, .5 * (x + y) + one}) net.words[to + k++] = std::bit_cast<uint32_t>(float(v));
+  };
+  row(6, PLANE_Q, 0), row(0, PLANE_U, .5), row(3, PLANE_V, .5);
+  net.words[PLANE_LEAST] = std::bit_cast<uint32_t>(float(plane.least)), net.words[PLANE_FINE] = std::bit_cast<uint32_t>(float(plane.fine));
+  placed.push_back(std::move(net));
+  return uint32_t(placed.size());
+}
+
 // coverage2d_rest.slang.
-RestPlace rest_at(std::span<const uint32_t> net, int px, int py) {
-  const float x = float(px), y = float(py);
+RestPlace rest_at(std::span<const uint32_t> net, float x, float y) {
+  if (net[NET_COLUMNS] == 0) {
+    const auto real = [&](size_t i) { return std::bit_cast<float>(net[i]); };
+    const auto form = [&](size_t i) { return (real(i) * x + real(i + 1) * y) + real(i + 2); };
+    const float per = reads::inverse(std::max(form(PLANE_Q), real(PLANE_LEAST)));
+    const auto held = [](float v) { return std::clamp(v, -2.f * NET_FAR, 2.f * NET_FAR); };
+    const float u = held(form(PLANE_U) * per), v = held(form(PLANE_V) * per);
+    const auto gain = [&](size_t of, float at, size_t along) { return held((real(of + along) - at * real(PLANE_Q + along)) * per); };
+    return {u, v, {gain(PLANE_U, u, 0), gain(PLANE_V, v, 0), gain(PLANE_U, u, 1), gain(PLANE_V, v, 1)}};
+  }
+  const int px = int(std::floor(x)), py = int(std::floor(y));
   const auto cell = [&](int at, uint32_t corner, uint32_t count) { return uint32_t(std::clamp((at - int32_t(corner)) >> net[NET_SHIFT], 0, int32_t(count) - 1)); };
   const uint32_t c = NET_HEADER + 2 * (cell(py, net[NET_CORNER + 1], net[NET_ROWS]) * net[NET_COLUMNS] + cell(px, net[NET_CORNER], net[NET_COLUMNS]));
   const uint32_t first = net[NET_LIST] + net[c], count = net[c + 1];

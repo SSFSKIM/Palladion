@@ -10,6 +10,13 @@
 #ifndef PAINTS
 #define PAINTS 0
 #endif
+// LEANS: of a PixelPlace, whether the drawing is on a plane, where a pixel spans any stretch of it. Only what draws those knows how.
+#ifdef LIGHT
+#include "coverage2d_light.slang"
+#define LEANS(p) ((p).leans)
+#else
+#define LEANS(p) false
+#endif
 
 // A draw at a pixel.
 struct Drawn {
@@ -210,6 +217,13 @@ struct Place {
         r = (what & PLACE_MINUS) != 0u ? r - root : r + root;
         return !(square < 0.0f) && !((what & PLACE_BELOW) != 0u && r > v.w) && !((what & PLACE_ABOVE) != 0u && r < v.w);
     }
+    // On a plane by what a pixel gains there, `turn`, and up to any length.
+    [mutating] void lean(float4 turn) {
+        t.xy = float2(t.x * turn.x + t.y * turn.y, t.x * turn.z + t.y * turn.w);
+        u.xy = float2(u.x * turn.x + u.y * turn.y, u.x * turn.z + u.y * turn.w);
+        v.xy = float2(v.x * turn.x + v.y * turn.y, v.x * turn.z + v.y * turn.w);
+        u.w = radial ? asfloat(0x5D000000u) : 0.5f * lengthOf(t.xy);  // 2^59
+    }
     float extent(float3 at) {
         if (!radial) return max(2.0f * u.w, asfloat(0x35800000u));  // 2^-20
         const bool outside = (what & PLACE_OUTSIDE) != 0u;
@@ -236,7 +250,7 @@ uint4 shown(float4 c, uint what, float4 by) {
 }
 
 // The colour at t between its two stops, where it goes over in grain; `w`: the gradient's place.
-float4 grainedAt(List list, uint4* w, float t, float extent, float light) {
+float4 grainedAt(List list, uint4* w, float t, float extent, float light, float left) {
     const float q = list.within(t);
     const uint n = w[PLACE_NET / 4u][PLACE_STOPS - PLACE_NET];
     float from_ = 0.0f, to_ = 0.0f;
@@ -252,7 +266,7 @@ float4 grainedAt(List list, uint4* w, float t, float extent, float light) {
     const float half_ = 0.5f * extent;
     if (!(q - half_ >= from_ && q + half_ <= to_)) return list.mean(t, extent);  // over a stop, where it may jump
     const float wide = to_ - from_, per = inverse(wide), part = extent * per;
-    const float much = asfloat(w[PLACE_STRENGTH / 4u][PLACE_STRENGTH & 3u]) * (1.0f - part), over_ = inverse(max(1.0f - much, part));
+    const float much = (asfloat(w[PLACE_STRENGTH / 4u][PLACE_STRENGTH & 3u]) * left) * (1.0f - part), over_ = inverse(max(1.0f - much, part));
     const float f = clamp(0.5f + (((q - from_) * per - 0.5f) + much * (light - 0.5f)) * over_, 0.0f, 1.0f);
     const float at = min(from_ + f * wide, asfloat(asuint(to_) - 1u));
     Piece p;
@@ -261,8 +275,9 @@ float4 grainedAt(List list, uint4* w, float t, float extent, float light) {
 }
 
 // Without RARE of one that is not PAINT_RARE.
-uint4 gradientAt<let RARE : bool, let DRAWN : bool>(uint* table, uint4* places, Row row, float2 pixel) {
-    const Place place = Place(table, row);
+uint4 gradientAt<let RARE : bool, let DRAWN : bool>(uint* table, uint4* places, Row row, PixelPlace p) {
+    const float2 pixel = p.at.at;
+    Place place = Place(table, row);
     const List list = List(table, row, RARE);
     float t;
     float3 at;
@@ -276,10 +291,11 @@ uint4 gradientAt<let RARE : bool, let DRAWN : bool>(uint* table, uint4* places, 
     const bool grained = placed && rest[PLACE_STOPS - PLACE_NET] != 0u;
     const bool plain = (!RARE || (!grained && (place.what & PLACE_PLAIN) != 0u)) && list.plain(t, c);
     if (RARE && !plain) {
+        if (LEANS(p)) place.lean(p.at.turn);
         const float extent = place.extent(at);
         if (grained) {
-            const uint4 g = imageAt(places + rest[PLACE_GRAIN - PLACE_NET], float4(1.0f), fineOf(pixel));
-            c = grainedAt(list, w, t, extent, float(((g.x + g.y) + g.z) >> 4) * asfloat(0x34AAAAABu));  // a third of 2^-20
+            const float2 g = grainOn(places + rest[PLACE_GRAIN - PLACE_NET], p);
+            c = grainedAt(list, w, t, extent, g.x, g.y);
         } else c = list.mean(t, extent);
     }
     float4 by = float4(asfloat(row.color.w));
@@ -350,6 +366,16 @@ struct Cells {
     }
 };
 
+uint4 pictureShown(uint what, float4 c, float4 tint) {
+    if ((what & PICTURE_COLOUR) == 0u) {
+        const float alpha = clamp(c.w * kWhole, 0.0f, 1.0f);
+        c = float4((what & PICTURE_INVERSE) != 0u ? 1.0f - alpha : alpha);
+    } else {
+        c = clamp(c * kWhole, float4(0.0f), float4(1.0f));
+    }
+    return fixed4Of(c * tint);
+}
+
 // A blurred picture as the draw's paint, `p` the pixel's place at rest or the pixel. Without RARE (PAINT_RARE) one of one read.
 uint4 pictureAt<let RARE : bool>(uint4* places, Row row, uint2 pixel, float2 p) {
     uint4* place = places + row.at();
@@ -397,15 +423,41 @@ uint4 pictureAt<let RARE : bool>(uint4* places, Row row, uint2 pixel, float2 p) 
         }
         c = (what & PICTURE_KEPT) == 0u ? own : share * c + (1.0f - share) * own;
     }
-    const float4 tint = asfloat(row.color);
-    if (!colour) {
-        const float alpha = clamp(c.w * kWhole, 0.0f, 1.0f);
-        c = float4((what & PICTURE_INVERSE) != 0u ? 1.0f - alpha : alpha);
-    } else {
-        c = clamp(c * kWhole, float4(0.0f), float4(1.0f));
-    }
-    return fixed4Of(c * tint);
+    return pictureShown(what, c, asfloat(row.color));
 }
+
+#ifdef LIGHT
+// The same of one on a plane: as many reads as a pixel's two sides are long, evenly over them.
+uint4 pictureLean(uint4* places, Row row, RestPlace p) {
+    uint4* place = places + row.at();
+    const uint what = row.what();
+    const bool colour = (what & PICTURE_COLOUR) != 0u;
+    float4 c = float4(0.0f);
+    if ((what & PICTURE_KEPT) != 0u) {
+        const uint4 head = place[0];
+        const uint size = place[PICTURE_SIZE / 4][PICTURE_SIZE % 4];
+        const float4 turn = asfloat(place[PICTURE_TURN / 4]);
+        const Ellipse e = ellipseOf(through(p.turn, turn));
+        const float n = clamp(ceil(e.most * 0.25f), 1.0f, PICTURE_ALONG), m = clamp(ceil(e.least * 0.25f), 1.0f, PICTURE_ACROSS);
+        const float l = e.most * inverse(n), s = e.least * inverse(m);
+        const float a = (l * l) * 0.0416666679f, b = (s * s) * 0.0416666679f, xx = e.way.x * e.way.x, yy = e.way.y * e.way.y;
+        const float3 spread = clamp(float3(a * xx + b * yy, a * yy + b * xx, (2.0f * (a - b)) * (e.way.x * e.way.y)), float3(-0.7f), float3(0.7f));
+        const float2 step = l * e.way, across_ = float2(-(s * e.way.y), s * e.way.x), middle = (turn.xy * p.at.x + turn.zw * p.at.y) + asfloat(head.zw);
+        const float2 last = float2(float((size & 0xFFFFu) - 3u), float((size >> 16) - 3u));
+        const Cells cells = Cells(head.xy, size & 0xFFFFu, colour);
+        [loop] for (uint k = 0u; k < uint(n) * uint(m); ++k) {
+            const float i = float(k % uint(n)) - 0.5f * (n - 1.0f), j = float(k / uint(n)) - 0.5f * (m - 1.0f);
+            const float2 at = (middle + i * step) + j * across_, whole = floor(at);
+            const uint2 cell = uint2(clamp(whole, float2(0.0f), last));
+            const Weights w = Weights(at - whole, spread);
+            if (colour) c = c + cells.colourMean(cell, w);
+            else c.w = c.w + cells.alphaMean(cell, w);
+        }
+        c = c * inverse(n * m);
+    }
+    return pictureShown(what, c, asfloat(row.color));
+}
+#endif
 
 // What it paints with at the four positions of a pixel's 3D samples, with the draw's opacity.
 uint4 alphasAt(uint4* places, Row row, uint2 pixel, float2 p) {
@@ -518,11 +570,10 @@ Drawn drawnBy<let RARE : bool, let DRAWN : bool>(uint* table, uint4* places, uin
     r.color = row.color;
     r.keep = float4(row.keep());
     r.mode = PAINT_BLEND(what);
-    RestPlace p = { float2(pixel), float4(1.0f, 0.0f, 0.0f, 1.0f) };
-    if (DRAWN && (what & PAINT_BENT) != 0u) p = restAt(table + netOf(table, places, row, kind), pixel);
+    const PixelPlace p = pixelPlace(table, places, row, kind, pixel, DRAWN && (what & PAINT_BENT) != 0u);
     // Under a form's lights may lie another paint, which is read first, at rest or not by itself.
     Row of = row;
-    RestPlace q = p;
+    PixelPlace q = p;
     uint read = kind;
     if (DRAWN && kind == PAINT_FORM) {
         read = PAINT_SOLID;
@@ -532,22 +583,31 @@ Drawn drawnBy<let RARE : bool, let DRAWN : bool>(uint* table, uint4* places, uin
             of.rest = w[1];
             read = of.what() & 15u;
             r.color = of.color;
-            if ((of.what() & PAINT_BENT) == 0u) q = { float2(pixel), float4(1.0f, 0.0f, 0.0f, 1.0f) };
+            const bool bent = (of.what() & PAINT_BENT) != 0u;
+#ifdef LIGHT
+            q = pixelPlace(table, places, of, read, pixel, bent);  // on the plane, but with its own net there or none
+#else
+            if (!bent) q = pixelPlace(table, places, of, read, pixel, false);
+#endif
         }
     }
-    if (read == PAINT_PICTURE) r.color = pictureAt<RARE>(places, of, pixel, q.at);
+#ifdef LIGHT
+    if (DRAWN && read == PAINT_PICTURE && q.leans) r.color = pictureLean(places, of, q.at);
+    else
+#endif
+    if (read == PAINT_PICTURE) r.color = pictureAt<RARE>(places, of, pixel, q.at.at);
     else if (DRAWN && read == PAINT_FIELD) r.color = fieldAt(table, places, of, q);
-    else if (RARE && read == PAINT_IMAGE) r.color = imageAt(places + of.at(), asfloat(of.color), fineOf(q.at));
+    else if (RARE && read == PAINT_IMAGE) r.color = imageOn(places + of.at(), asfloat(of.color), q);
     else if (RARE && read == PAINT_LAYER) r.color = fixed4Of(layerShown(table, products, of, pixel));
-    else if (read != PAINT_SOLID && !(DRAWN && read == PAINT_SOFT)) r.color = gradientAt<RARE, DRAWN>(table, places, of, q.at);
-    if (DRAWN && kind == PAINT_FORM) r.color = formAt(table, places, row, pixel, p, r.color);
+    else if (read != PAINT_SOLID && !(DRAWN && read == PAINT_SOFT)) r.color = gradientAt<RARE, DRAWN>(table, places, of, q);
+    if (DRAWN && kind == PAINT_FORM) r.color = formAt(table, places, row, p, r.color);
     if (soft) {
-        const uint4 by = softEdgeAt(table, places, edge, pixel, p);
+        const uint4 by = softEdgeAt(table, places, edge, p, LEANS(p) ? asfloat(table[netOf(table, places, row, kind) + PLANE_FINE]) : 1.0f);
         r.color = uint4(mulFixed(r.color.x, by.x), mulFixed(r.color.y, by.y), mulFixed(r.color.z, by.z), mulFixed(r.color.w, by.w));
     }
     if ((what & 255u) != 0u) {
         uint4 alpha = uint4(r.color.w);
-        if (RARE && kind == PAINT_PICTURE && (what & PICTURE_POINTS) != 0u) alpha = alphasAt(places, row, pixel, p.at);
+        if (RARE && kind == PAINT_PICTURE && (what & PICTURE_POINTS) != 0u) alpha = alphasAt(places, row, pixel, p.at.at);
         r.keep = BLEND_KEEPS(r.mode) ? float4(1.0f) : float4(kOne - alpha) * asfloat(0x33800000u);
     }
     return r;
@@ -688,3 +748,18 @@ struct Fragments {
         return (sum + 32u) >> 6;
     }
 };
+
+// A pixel is the mean of its fragments, of encoded values as in a flat drawing, or with LIGHT of light.
+uint4 meanOf(Fragments of) {
+#ifdef LIGHT
+    float4 sum = float4(0.0f);
+    [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) {
+        const uint n = bitsOf(of.mask[f]);
+        if (n == 64u) return of.color[f];
+        if (n != 0u) sum += float(n) * lightOfFixed(of.color[f]);
+    }
+    return fixedOfLight(sum * (1.0f / 64.0f));
+#else
+    return of.mean();
+#endif
+}

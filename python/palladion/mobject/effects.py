@@ -264,8 +264,6 @@ def _values(cast: Cast, spec, names=None) -> list:
 # -- how they follow from the numbers --------------------------------------------------------------------------------------
 def tie(h) -> None:
     """Writes how the pictures of `h` follow from its numbers and from where it stands now."""
-    from .embed import _card_above
-
     casts = h.__dict__.get("_casts")
     if not casts or h.node is None:
         return
@@ -277,9 +275,6 @@ def tie(h) -> None:
     for kind in casts:
         if casts[kind]:
             _refuse_apart(h, kind)
-    if _card_above(src) is not None:
-        raise NotImplementedError(f"{h!r} lies on a plane in the 3D world, where there is no shadow, glow or blur yet: take it "
-                                  "away, or lay the object flat on the screen")
     size = [X.maximum(abs(src.read("scale", k)), _LEAST) for k in (0, 1)]
     away = None
     for cast in _all(casts):
@@ -514,14 +509,16 @@ def _together(src, up, nodes: list) -> Group:
 
 
 def _above(node) -> tuple | None:
-    """The turn and size of what `node` is drawn in, as (a, b, c, d) in columns; None where that is the scene."""
+    """The turn and size of what `node` is drawn in, as (a, b, c, d) in columns; None where that is the scene, or the card in
+    the world that it lies on: a sheet of its own, on which a shadow falls to the same side however the card stands."""
+    from .embed import _card_above
     from .membership import _is_root
 
-    up = node.parent
-    if up is None or _is_root(up):
+    up, card = node.parent, _card_above(node)
+    if up is None or up is card or _is_root(up):
         return None
     top = up
-    while top.parent is not None and not _is_root(top.parent):
+    while top.parent is not None and top.parent is not card and not _is_root(top.parent):
         top = top.parent
     c, s = X.cos(top.read("angle")), X.sin(top.read("angle"))
     w, h = top.read("scale", 0), top.read("scale", 1)

@@ -254,7 +254,11 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
             const Drawn d = drawnAt<false, false>(row, p);
 #if PAINTS
             const uint v = hit == 1u ? 65536u | (15u << 17) : w.record[hit];
+#ifdef LIGHT
+            c = mixedLight(c, blend<false>(d.mode, c, d.color), v & 0x1FFFFu);
+#else
             c = blend<false>(d.mode, c, scaled(d.color, v & 0x1FFFFu));
+#endif
             at.cover(v >> 17, d.keep, row);
 #else
             if (hit == 1u) {
@@ -380,7 +384,7 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
 #endif
             }
         }
-        if (inside(p)) store<IDS>(tile, q, p, recordOf(f.mean(), at.keep), at.entity, opaqueTile(w.record));
+        if (inside(p)) store<IDS>(tile, q, p, recordOf(meanOf(f), at.keep), at.entity, opaqueTile(w.record));
 #ifdef COVERAGE2D_FOUND
         read += here;
         most = max(most, here);

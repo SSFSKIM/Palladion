@@ -11,12 +11,14 @@
 //   light       of the tiles whose cards lie over all: their light, and what they let through at each moment
 //   ranks_under as `ranks`, of the layer under the nearest surfaces
 #pragma once
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <span>
 #include <vector>
 
 #include "palladion/graph/exec.h"
+#include "shutter_step.h"
 #include "palladion/render/view3d/card_pictures.h"
 
 namespace palladion::render::view3d::moment_step {
@@ -41,8 +43,16 @@ void sizes(const CardPictures&, const Shape&, U base, graph::Sizes&);
 void upload(const CardPictures&, const Shape&, std::span<std::byte> to);
 
 enum Pipeline : U { WriteAddresses, SortBins, RankPixels, RankUnder, AskLight, kPipelines };
-std::vector<gpu::ComputePipelineDesc> pipelines();
+/// `given`: the views are products of other nodes (engine.shutter.lookup).
+std::vector<gpu::ComputePipelineDesc> pipelines(bool given = false);
 std::vector<std::shared_ptr<const gpu::ShaderModule>> modules();
+
+/// For a node that only asks which cards pass a pixel, and those (moment_cards.slang): Stream, Ref, Bins and Table of the
+/// slots, in this order; how large each is; and what `record_addresses` takes for the others is 0.
+inline constexpr std::array kAsks{Stream, Ref, Bins, Table};
+std::array<Bytes, 4> asks_bytes(const CardPictures&, const Shape&);
+/// The products of the pictures in the order of their numbers, by the inputs of `port`, which the pass names.
+std::vector<Bytes> products(const CardPictures&, const shutter_step::Named&, U port);
 
 inline constexpr U kMostSorts = 4096;  // dispatches of the pass that fills the bins: one for each part in view
 /// What `ranks` has where a view shows nothing, or was not drawn.
@@ -58,6 +68,17 @@ struct RankPush {  // card_moments.slang's
   float range;
   U glass, pad;
   Bytes color, depth, layer, ranks, front, behind;
+};
+struct GivenRankPush {
+  Bytes cards, tiles, samples;  // `samples`: the stored view's
+  U width, height, view, records, glass, one_light;
+  Bytes depth, ow, s, edge, layer, ranks, front, behind;
+};
+struct GivenUnderPush {
+  Bytes cards, tiles;
+  U width, height;
+  float depth[2];
+  Bytes near, ranks, behind;
 };
 struct LightPush {
   Bytes cards, listed;

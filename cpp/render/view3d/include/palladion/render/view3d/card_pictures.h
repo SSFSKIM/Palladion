@@ -1,6 +1,7 @@
 // The cards of a frame whose content the 3D view reads as pictures (docs/doperpowers/specs/2026-12-23-c12-card-pictures-design.md):
 // parts of kept layers (engine.layer2d), where each lies on the frame, and which of its tiles the frame can show.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -23,6 +24,13 @@ struct CardPictures {
     std::uint32_t across = 0;               // the part's tiles
     std::uint32_t x = 0, y = 0;             // its first tile, from the picture's first part's corner
   };
+  // A line that a card with a shutter is cut along, where another's plane meets its own: by how much it is nearer than that
+  // plane at a place of the picture (x, y, 1), at the shutter's start and at its end, straight on between them. Of a piece
+  // only what is nearer is there, or only what is not.
+  struct Cut {
+    std::array<double, 3> first{}, last{};
+    bool nearer = true;
+  };
   struct Card {
     std::uint32_t card = 0;                 // in the scene
     std::shared_ptr<const coverage2d::LayerView> view;
@@ -42,15 +50,24 @@ struct CardPictures {
     // the third number divides the others; and its depth in each view, as `plane` has it.
     std::array<std::array<double, 9>, 8> bent{};
     std::array<std::array<double, 3>, 2> depth_at{};
+    std::uint32_t behind = 0;               // and its plane's bit (Plane)
+    std::vector<Cut> cuts;                  // one card may have several pieces, each with its place in the order
+  };
+  // What tells a view whether something lies before a card that leans or behind it: a bit for each plane that has some.
+  // Planes that share one lie apart in the picture, each asked in the boxes of its cards, in the frame's pixels.
+  struct Plane {
+    std::uint32_t bit = 0;
+    std::array<std::array<double, 3>, 2> depth{};
+    std::array<double, 4> box{-1e9, -1e9, 1e9, 1e9};
   };
   static constexpr std::uint32_t kMoments = 8;
   // At most kMost: `upright` of them parallel to the picture, then those that lean. Where `ordered` the first are in the
   // order of depth at every pixel, the nearest first; else, as the others always, the last of the scene's comes first. Of
   // two at the same depth the later one is in front, either way.
-  // With a shutter all are in one order, which holds in both views wherever two of them lie over one another; at most
-  // kMostLeaning of those that lean.
-  static constexpr std::size_t kMost = 32 * 32, kMostLeaning = 16;
+  // With a shutter all are in one order, which holds in both views wherever two of them lie over one another (card_order.h).
+  static constexpr std::size_t kMost = 32 * 32, kPlaneBits = 32;
   std::vector<Card> cards;
+  std::vector<Plane> planes;                // with a shutter
   std::size_t upright = 0;
   bool ordered = true;
   bool shutter = false;                     // each at its moments; all else is as at the first view's
@@ -66,18 +83,21 @@ struct CardPictures {
   std::vector<double> nearer;
   bool has(std::uint32_t card) const { return pictured.at(card); }
 };
+// Whether some card of the frame is none of `pictures`, which may be null: it is drawn from its paths.
+inline bool cards_in_views(const scene::Scene3& s, const CardPictures* pictures) {
+  return pictures ? std::ranges::find(pictures->pictured, false) != pictures->pictured.end() : !s.cards.empty();
+}
 
-// Those of the frame's cards that are of display-referred light and lie parallel to the picture, or at any angle to it, of
-// solid paints. Null: none. An upright card whose
-// content stands still for long enough (scene::Card::still) is read from kept parts, one that changes is drawn for the
-// frame, or left to its paths where the 2D function's front passes don't take it. `ordered`: false has each pixel put them
-// in order by itself, as cards at an angle to one another need, for a test.
+// Those of the frame's cards that are of display-referred light, parallel to the picture or at any angle to it. Null: none.
+// An upright card whose content stands still for long enough (scene::Card::still) is read from kept parts, one that changes
+// is drawn for the frame, or left to its paths where the 2D function's front passes don't take it. `ordered`: false has
+// each pixel put them in order by itself, as cards at an angle to one another need, for a test.
 //
 // `shutter`: for a frame that engine.shutter makes; without it only one whose 3D is the same throughout has them. That
 // node lays what is drawn from paths, and transparent surfaces, as one sheet among the pictures, so a card between two of
-// those, or that goes through one, is drawn from its paths too, as are cards at an angle that go through another. `store` tells where the meshes are, and `about` where a
-// surface given as a formula lies about at a step, in its own space, its least and then its greatest; without them they
-// may be anywhere.
+// those, or that goes through one, is drawn from its paths too, unless it has none (only_as_picture). `store` tells where
+// the meshes are, and `about` where a surface given as a formula lies about at a step, in its own space, its least and then
+// its greatest; without them they may be anywhere.
 using FormulaBox = std::function<std::optional<std::array<float, 6>>(const scene::Kernel&, std::uint32_t step)>;
 std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
                                                   const coverage2d::CpuResources&, const std::shared_ptr<coverage2d::LayerCells>&,

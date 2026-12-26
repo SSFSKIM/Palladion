@@ -45,7 +45,7 @@ file(CONFIGURE OUTPUT "${_gen}/shutter_given.slang" CONTENT
 file(CONFIGURE OUTPUT "${_gen}/shutter_given_one.slang" CONTENT
   "#define GIVEN\n#define ONE_LIGHT\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
 # The kernels for cards where none leans.
-foreach(_name shutter shutter_one)
+foreach(_name shutter shutter_one shutter_given shutter_given_one)
   file(CONFIGURE OUTPUT "${_gen}/${_name}_upright.slang" CONTENT "#define UPRIGHT\n#include \"${_name}.slang\"\n")
 endforeach()
 # Their picture's kernels again, for the tiles that no overlay has anything in.
@@ -64,6 +64,7 @@ file(CONFIGURE OUTPUT "${_gen}/shutter_motion.slang" CONTENT
 pld_gpu_shader_library(pld_shutter_shaders NAMESPACE palladion::render::regions::shaders NO_CONTRACT
   SOURCES "${_gen}/shutter.slang" "${_gen}/shutter_one.slang" "${_gen}/shutter_given.slang" "${_gen}/shutter_given_one.slang"
           "${_gen}/shutter_motion.slang" "${_gen}/shutter_bare.slang" "${_gen}/shutter_one_bare.slang" "${_gen}/shutter_given_bare.slang"
-          "${_gen}/shutter_given_one_bare.slang" "${_gen}/shutter_upright.slang" "${_gen}/shutter_one_upright.slang" ${_codes} shutter_tiles.slang
+          "${_gen}/shutter_given_one_bare.slang" "${_gen}/shutter_upright.slang" "${_gen}/shutter_one_upright.slang"
+          "${_gen}/shutter_given_upright.slang" "${_gen}/shutter_given_one_upright.slang" ${_codes} shutter_tiles.slang
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/tier1" "${CMAKE_SOURCE_DIR}/shaders/coverage2d")
 add_dependencies(pld_shutter_shaders pld_motion_shaders)

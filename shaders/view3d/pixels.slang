@@ -231,5 +231,19 @@ void csJoinCards(uint3 t : SV_DispatchThreadID) {
     const uint more = flatsJoin(int2(p), cell, links);
     if (more != 0u) gRes.heads[cells + cell] = links + more;
 }
+// After a resolve that knows of no cards, engine.lit3d's: over what it has stored of each pixel without a list.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csCardsOver(uint3 t : SV_DispatchThreadID) {
+    const int2 p = int2(t.xy);
+    const uint2 size = gScene.step[0].size.xy;
+    if (any(t.xy >= size) || !flatsNear(p) || gRes.heads[cellCount(size) + cellOf(t.xy, size.x)] != 0u) return;
+    uint4 words[4];
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) {
+        Acc acc = emptyAcc();
+        words[s] = endSample(acc, p, s);
+    }
+    if (flatsOver(p, words)) storePixel(words, p, kNoDraw, true);
+}
 #endif
 #endif
