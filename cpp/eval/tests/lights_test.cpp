@@ -251,6 +251,48 @@ TEST(Lights, AStatedFillIsItsOwnColour) {
   EXPECT_EQ(root(bytes).tier1()->sent(), nullptr) << "nobody asked for it";
 }
 
+// What shines lights what is round it where some light of the scene throws shadows, or there is none but it. Where none throws any, it
+// is only seen, and the scene has the same light from all round with it as without: none.
+TEST(Lights, AGlowLightsOthersWhereSomeLightThrowsShadows) {
+  struct Case {
+    const char* what;
+    bool measured, said;
+    std::function<void(Package&)> lights;
+    bool throws = true;  // on others
+  };
+  const auto lamp = [](K kind, bool casts) {
+    return [=](Package& s) { light_of(s, s.light(0, kind)).casts_shadows = casts; };
+  };
+  for (const Case& c : {Case{"alone", true, false, [](Package&) {}}, Case{"a sun that casts", true, false, lamp(K::Directional, true)}, Case{"a sun that casts none", false, true, lamp(K::Directional, false)},
+                        Case{"an environment that casts none", false, true, lamp(K::Environment, false)}, Case{"a sky that casts", true, false, lamp(K::Sky, true)},
+                        Case{"an automatic fill beside a sun that casts none", true, false, [&](Package& s) { automatic(s), lamp(K::Directional, false)(s); }},
+                        Case{"a sun that casts none, and it lights nothing by its own word", false, false, lamp(K::Directional, false), false}})
+    for (const bool shines : {true, false}) {
+      Package s;
+      s.camera();
+      s.base(1, P::Translation, constant({0, 0, 5}));
+      const auto floor = s.mesh(0), lantern = s.mesh(0);
+      s.base(floor, P::Scale, constant({6, 6, 1}));
+      s.base(lantern, P::Translation, constant({0, 0, 1}));
+      s.pkg->composition->nodes[lantern]->kind.AsSurface()->lights_others = c.throws ? 1 : 0;
+      if (shines) s.base(lantern, P::Emission, constant({.01, .01, .008}));
+      s.t().root = s.frames(1);
+      c.lights(s);
+      ir::Diagnostics said;
+      const auto b = ir::build_package(s.wire(), said);
+      ASSERT_TRUE(b) << c.what << messages(said);
+      const auto package = ir::parse_container(b->file, ir::Verify::Full, said);
+      ASSERT_TRUE(package) << c.what << messages(said);
+      const auto& baked = *package->package()->baked();
+      const bool asked = c.measured && (shines || std::string_view(c.what) == "a sky that casts" || std::string_view(c.what).starts_with("an automatic"));
+      EXPECT_EQ(baked.sent_light() != nullptr, asked) << c.what << shines;
+      EXPECT_EQ(said.contains("GLOW_LIGHTS_NOTHING"), c.said && shines) << c.what << messages(said);
+      EXPECT_FALSE(said.has_errors());
+      if (asked && shines)
+        EXPECT_TRUE(std::ranges::any_of(*baked.sent_light()->lights(), [](const S::SentLightKey* k) { return k->of() == S::SentLightOf::Glow || k->of() == S::SentLightOf::Shine; })) << c.what;
+    }
+}
+
 // With suns alone an eighth of what they give comes from far off as well, in a clear sky's colour. Beside a fill that the author
 // states it does not: that is then all there is from far off.
 TEST(Lights, AStatedFillStandsBesideAnAutomaticOneInThePlaceOfDaylight) {
