@@ -617,6 +617,7 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
     reuse_ = std::make_shared<coverage2d::CpuReuse>();
     if (reads_layers(*preset_) && !roots_.ids)  // a kept picture has the ids of nothing in it
       layers_ = kept.layers ? std::move(kept.layers) : std::make_shared<coverage2d::LayerStore>();
+    if (const auto c = graph::gpu_class(preset_->table.device_class); c && layers_) layers_->draw_on(*c);
     pictures_ = std::make_shared<coverage2d::PictureHistory>();
     refused_ = std::move(kept.refused);
   }
@@ -887,7 +888,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::vector<graph::LayeredStep> read;
   const bool on_planes = description->scene3 && std::ranges::any_of(description->scene3->cards, [](const scene::Card& c) { return c.layer.has_value(); });
   if ((layers_only || !description->world.empty()) && (!layers || preset.group(on_planes ? graph::kWorld2dPlanes : graph::kWorld2d).empty()))
-    return refuse("LAYER_UNSUPPORTED: a layer stands in the world, which only the frame loop on Vulkan draws, with layers kept and without entity ids");
+    return refuse("LAYER_UNSUPPORTED: a layer stands in the world, which only the frame loop draws, with layers kept and without entity ids");
   if (!layers_only && on_planes)
     return refuse("LAYER_UNSUPPORTED: a layer lies on a plane beside things in 3D, which no pass draws yet");
   // How far a moving frame's two views reach past it is known before they are nodes. Those of a scene with a finish are nodes
@@ -895,7 +896,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const bool wide = two && (roots.lit || roots.wide[0] || brought.glows);
   std::shared_ptr<const view3d::CardPictures> pictures;
   std::vector<graph::Params> card_parts;
-  std::optional<graph::Params> drawn;
+  std::vector<graph::Params> drawn;
   try {
     if (layers_only || !description->world.empty()) {
       world = world2d::read_world(*description, int(settings.output_width), int(settings.output_height), resources, layers, paths_, soft_, most);
@@ -919,14 +920,13 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     }
     if (painted) read = coverage2d::shaded_steps(*description, kept.layers.get(), kept.parts.get(), int(settings.output_width), int(settings.output_height), resources);
     else if (kept.layers) read = coverage2d::layered_steps(*kept.layers, kept.parts.get());
-    // What draws and lights its two views as nodes of their own takes cards from their paths alone.
-    const graph::Views views = graph::views_of(*description, roots);
-    if (roots.cards && !in_world && layers_ && !roots.lit && !roots.ids && !preset.group(coverage2d::kCardsKind).empty() && views != graph::Views::Each &&
-        !(views == graph::Views::Two && wide))
+    const graph::Views views = wide ? graph::Views::Two : graph::views_of(*description, roots);  // its roots know that below
+    if (roots.cards && !on_planes && layers_ && !roots.ids && !preset.group(coverage2d::kCardsKind).empty() && views != graph::Views::Each)
       pictures = view3d::card_pictures(*description, settings.output_width, settings.output_height, resources, layers_->cells(), paths_, soft_, true, views == graph::Views::Two, store_.get(),
                                        [&](const scene::Kernel& k, std::uint32_t step) { return brought.formulas ? exprnodes::about(*brought.formulas, k, step) : std::nullopt; });
     if (pictures) std::ranges::transform(pictures->layers.names, std::back_inserter(card_parts), coverage2d::layer_params);
     if (pictures && pictures->drawn) drawn = pictures->drawn->params();
+    if (description->scene3) roots.cards_in_views = view3d::cards_in_views(*description->scene3, pictures.get());
   } catch (const std::exception& e) {
     return failed(e);
   }
@@ -1025,7 +1025,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   roots.bodies = [&](graph::GraphBuilder& b, std::uint32_t step) { return view3d::add_bodies(b, *description, step); };
   roots.walk_of = [&](std::uint32_t body, std::uint32_t step) { return view3d::walk_of(*description, body, step); };
   try {
-    auto built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn ? &*drawn : nullptr, passes, in_world ? &*in_world : nullptr, finish);
+    auto built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn, passes, in_world ? &*in_world : nullptr, finish);
     if (!wrong.empty()) return refuse(wrong);
     if (const std::string why = plan_into(*result, std::move(built), *plans_, preset, *registry_); !why.empty()) return refuse(why);
     if (graph::has_record(*result->graph) && !reads_beside(*description, blur()))

@@ -210,6 +210,21 @@ struct RestNet {
   std::vector<std::uint32_t> triangles;
   Hash hash;
 };
+struct Draw2;
+/// A drawing on a plane seen at an angle, whose draws are laid out anew for each picture (coverage2d plane_draw.h): the
+/// draw as it is there, and a frame at rest that all of its paint is laid out in, `width` by `height` pixels large, y down.
+/// `frame` takes the drawing to that frame; `back` a place of the picture to it, (x, y, 1) times three rows, of which the
+/// third is what the first two are divided by: nowhere counted as less than `least`. `fine`: the most of the frame's pixels
+/// that the shorter side of one of the picture's spans. `covers`: the most of them that one in which the draw shows covers.
+/// `shown`: what of the picture the draw shows in: x0, y0, x1, y1.
+struct OnPlane {
+  std::shared_ptr<const Draw2> of;
+  Affine2d frame{1, 0, 0, 1, 0, 0};
+  std::array<double, 9> back{};
+  double least = 0, fine = 1, covers = 1;
+  int width = 0, height = 0;
+  std::array<double, 4> shown{};
+};
 /// A net with its corners' places now. `place` takes these to the draw's geometry, whose transform follows. `hash` is
 /// over all of it (rest.h makes one).
 struct Rest {
@@ -217,6 +232,7 @@ struct Rest {
   std::vector<Vec2> corners;
   Affine2d place{1, 0, 0, 1, 0, 0};
   Hash hash;
+  std::shared_ptr<const OnPlane> plane;  // then it is this, and none of the above but the hash
 };
 
 /// A set of a field: how far each place is from a border, and how wide the edge is there, as channels of a picture of
@@ -760,7 +776,8 @@ struct DrawGroup {
   bool operator==(const DrawGroup&) const = default;
 };
 
-/// What a card shows: its 2D draws in paint order, their groups, which a layer's alone has, and their hash.
+/// What a card shows: its 2D draws in paint order, their groups, and their hash. It is a sheet of its own: what blends there blends
+/// with what lies below it on the sheet.
 struct CardContent {
   std::vector<Draw2> draws;
   std::vector<DrawGroup> groups;
@@ -1327,7 +1344,7 @@ class DescriptionBuilder {
             std::uint32_t entity = 0, bool still = false);
   void density(Density d);
   void lines(Lines l);
-  /// The same with what else a card has given in `card`; a layer's content may have groups.
+  /// The same with what else a card has given in `card`.
   void card(Card card, std::vector<Draw2> content, std::vector<DrawGroup> groups = {});
   /// The next layer in the world, from the back, with a content made before (one may stand in many frames).
   void world_layer(SeenLayer l);

@@ -80,9 +80,9 @@
 # changes; the description's oracle alone holds the writer to a surface's scale and to what is not drawn for want of a colour.
 # C5 read (schema 72): a draw that shuts a space in is double-sided while the camera is in it at a step (eval/inside.h, which
 # both ask): writer.cpp decides it once the steps are taken, for its own draws and for a run that frames share (seen_run3).
-# C5 read (schema 81): the box that a bent closed surface shuts in is that of the step, by its bend (NodePrep::closed_in), which
+# C5 read (schema 83): the box that a bent closed surface shuts in is that of the step, by its bend (NodePrep::closed_in), which
 # writer.h's closed_in asks with the same time and reads; a snapshot of a bent surface is refused.
-frame_snapshot.cpp	c615c3e3cd357eeeb31cfc46fc5b9483
+frame_snapshot.cpp	ac20168e057cd1661519f64feb143c9c
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 # C12 (schema 68, varies.cpp written with it): a step that sees outside its domain only what goes by the film's frame
@@ -137,7 +137,8 @@ facts_through_reads	68c9757661347612169bef00115c0211
 # (gradient_follows by NodePrep::shader_values, the same list varies.cpp takes); no surface moves or thins by it.
 # C3 (c3/flow as it met schema 74): a flat Copies follows where its tables stand along the samples as one of solids does.
 # C2 read (schema 76): a form's light waits for its casters' fades, fills and places, and for their forms, which
-# PictureWaits carries to varies.cpp and still.cpp as its lamps'; and a paint's step for the form that they lie on.
+# PictureWaits carries to varies.cpp and still.cpp as its lamps'; and a paint's step for the form that they lie on. Of a lamp or a caster
+# on another sheet (reads.h sheets_of) each place up to its own, which PictureWaits carries alike.
 # C3 maps (schema 76): a path's paint step waits for the values of the shaders that paint it, by the same list
 # (NodePrep::shader_values), which varies.cpp takes through gradient_follows, those under a form's lights too (paint_uses_under, as
 # each_paint has them); they move and thin no path.

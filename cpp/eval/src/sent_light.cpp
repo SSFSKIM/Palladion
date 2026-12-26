@@ -1529,18 +1529,38 @@ bool cut_between(const Instant& a, const Instant& b) {
 
 }  // namespace
 
-bool wants_sent_light(const S::ScenePackage& package) {
-  const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
-  bool camera = false, asked = false;
-  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
-    const S::Node& n = *nodes->Get(i);
-    camera = camera || n.kind_type() == S::NodeKind::Camera;
-    if (const S::Surface* f = n.kind_as_Surface(); f && f->lights_others() > 0 && n.domain() != S::RadiometricDomain::DisplayReferred && n.properties())
-      asked = asked || std::ranges::any_of(*n.properties(), [](const S::Property* p) { return p->id() == P::Emission; });
-    if (const S::Light* l = n.kind_as_Light())
-      asked = asked || (l->kind() == S::LightKind::Fill ? l->automatic() : (l->kind() == S::LightKind::Sky || l->kind() == S::LightKind::Environment) && l->casts_shadows());
+namespace {
+/// What of a package has to do with whether it is measured.
+struct Asks {
+  bool camera = false, around = false;  // a camera; an automatic fill, or a sky or an environment that casts shadows
+  bool lit = false, casts = false;      // any light is stated; one that casts shadows
+  std::optional<std::uint32_t> glows;   // the first surface that shines and lights others
+  bool glow_counts() const { return casts || !lit; }
+  explicit Asks(const S::ScenePackage& package) {
+    const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
+    for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+      const S::Node& n = *nodes->Get(i);
+      camera = camera || n.kind_type() == S::NodeKind::Camera;
+      if (const S::Surface* f = n.kind_as_Surface(); !glows && f && f->lights_others() > 0 && n.domain() != S::RadiometricDomain::DisplayReferred && n.properties())
+        if (std::ranges::any_of(*n.properties(), [](const S::Property* p) { return p->id() == P::Emission; })) glows = i;
+      if (const S::Light* l = n.kind_as_Light()) {
+        const bool all_round = l->kind() == S::LightKind::Sky || l->kind() == S::LightKind::Environment, fill = l->kind() == S::LightKind::Fill;
+        lit = true, casts = casts || (!fill && l->casts_shadows());
+        around = around || (fill ? l->automatic() : all_round && l->casts_shadows());
+      }
+    }
   }
-  return camera && asked;
+};
+}  // namespace
+
+bool wants_sent_light(const S::ScenePackage& package) {
+  const Asks asks(package);
+  return asks.camera && (asks.around || (asks.glows && asks.glow_counts()));
+}
+
+std::optional<std::uint32_t> glow_that_lights_nothing(const S::ScenePackage& package) {
+  const Asks asks(package);
+  return asks.camera && !asks.around && !asks.glow_counts() ? asks.glows : std::nullopt;
 }
 
 std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagnostics& diagnostics, const SentLightOptions& options) {

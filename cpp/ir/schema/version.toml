@@ -105,9 +105,10 @@
 #     the table stands, as a Copies' are.
 # 80: numbers on a grid that a shader makes as a frame needs them: ColumnSource.Made, Column.maker, least and
 #     greatest.
-# 81 (the number is given at the merge): a surface whose points go on from where its source puts them: Surface.bend.
+# 81: groups, blends and every paint on a card (InWorldCard.groups in the snapshot).
 # 82: what a body is made of, by a shader: ShaderPoint.Matter, and the fields of a BakedShader
 #     that Params doesn't declare. And what a body names as its inside: Inside, Surface.inside, Surface.at_rest and RestSize,
 #     and InsideShare with its image, SurfaceMapKind.Inside.
-version = 82
-fingerprint = "888eef3319785a8f5c2f701b65dd2ad3f594829ba557056b84386fad56cf1b67"
+# 83: a surface whose points go on from where its source puts them: Surface.bend.
+version = 83
+fingerprint = "4949f7f5ce89035eb6319d75af772fad42d0e2b7c17358e146e6a603dce74eaa"

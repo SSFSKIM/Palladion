@@ -2,7 +2,7 @@
 // draws each on a ground of its own by the front passes of engine.overlay2d, all of them in one run of those passes, and
 // packs them as engine.layer2d does (layer_layout.h). So that they need no more cells than the picture has pixels, a cell
 // is a pixel of the frame, and a reader takes the one at its place (coverage2d_layer.slang). The product's form is
-// kLayerForm: one card's words after another's.
+// kLayerForm: one card's words after another's. Those with groups or paints are a node of their own, as their passes are.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -45,22 +45,34 @@ class DrawnCards {
  public:
   struct Input {
     bin::Upload upload;
-    std::vector<bin::Upload> rows;  // of the strips
-    uint64_t first = 0;  // of its words in the product, in bytes
+    std::vector<bin::Upload> rows;  // of the strips, which fold where it does
+    uint32_t maker = 0;
+    uint64_t first = 0;  // of its words in the maker's product, in bytes
     uint32_t words = 0;  // after its tiles'
   };
+  // A node: the cards of one sort.
+  struct Maker {
+    std::vector<uint32_t> cards;
+    bool folds = false;
+    uint64_t bytes = 0;
+    uint32_t drawings = 0;  // with the strips
+    ir::Hash hash;          // of all that it draws
+    graph::Params params() const;  // the hash, and kCardsRoom
+  };
   // What the front passes draw a card from; its upload holds why where they don't take it, or a strip of it.
-  static Input lay(const DrawnCard&, const CpuResources&, bin::PathStore* = nullptr, SoftStore* = nullptr);
+  // `folds`: it goes through the passes for groups and paints though it has none, to be in one node with others that do.
+  static Input lay(const DrawnCard&, const CpuResources&, bin::PathStore* = nullptr, SoftStore* = nullptr, bool folds = false);
+  static bool folds(const scene::PictureContent&);  // whether it has groups or paints
   DrawnCards(std::vector<DrawnCard> cards, std::vector<Input> laid);  // of cards that they take
   const std::vector<DrawnCard>& cards() const { return cards_; }
   const std::vector<Input>& laid() const { return laid_; }
-  uint64_t bytes() const { return bytes_; }
-  size_t drawings() const;       // with the strips
-  graph::Params params() const;  // the node's: a hash of all that it draws, and kCardsRoom
+  const std::vector<Maker>& makers() const { return makers_; }
+  const Maker* find(const ir::Hash& hash) const;
+  std::vector<graph::Params> params() const;  // by maker
  private:
   std::vector<DrawnCard> cards_;
   std::vector<Input> laid_;
-  uint64_t bytes_ = 0;
+  std::vector<Maker> makers_;
 };
 
 void register_cards2d(graph::Registry& r, const Options& options = {});

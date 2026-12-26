@@ -1055,12 +1055,14 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
           if (known.insert(e->node()).second) over.push_back(e->node());
     }
   };
-  // How `n`, a lamp or what shades a form, lies to `part`: both up to `common`, or where their planes may differ each up to
-  // its layout (Impl::two_of).
+  // How `n`, a lamp or what shades a form, lies to `part`: both up to `common`, or on two sheets each up to its own, or where
+  // their planes may differ each up to its layout (Impl::two_of); but a card in the world is a sheet of its own.
   const auto lies = [&](std::size_t s, std::uint32_t n, std::uint32_t part, std::int32_t common) {
-    const bool apart = lie_apart(*comp, part, n);
-    for (const std::uint32_t from : {part, n}) {
-      const std::int32_t to = apart ? std::int32_t(layout_space(*comp, from)) : common;  // kWorldFrame is -1
+    const std::array under = sheets_of(*comp, part, n, common);
+    const bool apart = lie_apart(*comp, part, n) && sheet_of(*comp, part) == sheet_of(*comp, n);
+    for (const std::size_t k : {0u, 1u}) {
+      const std::uint32_t from = k ? n : part;
+      const std::int32_t to = apart ? std::int32_t(layout_space(*comp, from)) : under[k];  // kWorldFrame is -1
       for (std::int32_t m = std::int32_t(from); m != to; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
       if (!apart) continue;
       for (const std::uint32_t l : layers_under(*comp, from)) each_stand_prop(*comp, l, [&](S::PropertyId p) { waits_for(s, prop(l, p)); });
@@ -1159,11 +1161,12 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
           waits_for(s, shown(source));
           picture(source);
           const std::int32_t common = common_above(i, source, up);
-          for (std::int32_t m = std::int32_t(i); m != common; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
+          const auto [own, its] = sheets_of(*comp, i, source, common);
+          for (std::int32_t m = std::int32_t(i); m != own; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
+          for (std::int32_t m = std::int32_t(source); m != its; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
           constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity,
                                              S::PropertyId::Brightness};
-          for (std::int32_t m = std::int32_t(source); m != common; m = up(std::uint32_t(m)))
-            wait_place(s, std::uint32_t(m)), wait(s, std::uint32_t(m), fades);
+          for (std::int32_t m = std::int32_t(source); m != common; m = up(std::uint32_t(m))) wait(s, std::uint32_t(m), fades);
           layers(s, i, source);
         }
         if (comp->nodes()->Get(use->node())->kind_type() == S::NodeKind::FieldPaint) {
@@ -1185,6 +1188,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
             const std::uint32_t lamp = light->lamp();
             if (lamp >= count) continue;
             wait(s, lamp, kLampProps);
+            // A far one's Translation is its direction, wherever it stands: one that is a card of its own too, or a layer.
+            if (const auto* of = comp->nodes()->Get(lamp)->kind_as_FormLamp(); of && of->kind() == S::FormLampKind::Far) waits_for(s, prop(lamp, S::PropertyId::Translation));
             lies(s, lamp, i, lit_above(i, lamp, up));
           }
           for (std::uint32_t k = 0; lit->casters() && k < lit->casters()->size(); ++k) {
