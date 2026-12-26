@@ -12,7 +12,10 @@ const Cells::Edges& Cells::made(int level) const {
   std::call_once(e.once, [&] {
     e.of.resize(ready->picture.regions.size());
     const double near = near_ * std::pow(0.25, finer(level));
-    for (std::size_t r = 0; r < e.of.size(); ++r) e.of[r] = outline::edges(ready->picture.regions[r], near, std::nullopt, lay_);
+    for (std::size_t r = 0; r < e.of.size(); ++r) {
+      const Stack::Sheet* sheet = stack_ ? &stack_->sheets[ready->of_region.empty() ? 0 : ready->of_region[r]] : nullptr;
+      e.of[r] = sheet != nullptr ? outline::edges(ready->picture.regions[r], near / sheet->large, std::nullopt, sheet->lay) : outline::edges(ready->picture.regions[r], near, std::nullopt);
+    }
     double low = INFINITY, high = -INFINITY;
     std::size_t count = 0;
     for (const auto& edges : e.of)
@@ -30,7 +33,7 @@ const Cells::Edges& Cells::made(int level) const {
 }
 
 bool Cells::alike(int level, P2 low, P2 high) const {
-  if (!plain) return false;
+  if (!plain || (stack_ && stack_->fades(low, high))) return false;
   std::vector<std::vector<Edge>> about(ready->picture.regions.size());
   made(level).between(low.y, high.y, [&](std::uint32_t r, const Edge& e) { about[r].push_back(e); });
   return !crossed(about, low, high);
@@ -47,8 +50,8 @@ void Cells::draw(Tile& tile, int level, std::int64_t cx, std::int64_t cy, int si
   window.means = means_;
   window.enough = enough_at(this->finer(level));
   window.pixels = false;
-  window.through = through_.get();
-  if (through_) window.crowded = kCrowded;
+  window.stack = stack_.get();
+  if (stack_) window.crowded = kCrowded;
   auto made = std::make_unique<Window::Level>();
   made->outlines.resize(source.of.size());
   source.between(window.corner.y, window.corner.y + side * window.cell_size.y, [&](std::uint32_t r, Edge q) {
@@ -95,7 +98,7 @@ Rgba Cells::split(const Window& of, int finer, int i, int j, int depth, double& 
   window.means = means_;
   window.enough = enough_at(finer) * (1 << (2 * std::min(depth, 3)));
   window.pixels = false;
-  window.through = through_.get();
+  window.stack = stack_.get();
   if (depth < most) window.crowded = kCrowded;
   auto made = std::make_unique<Window::Level>();
   const auto& outlines = of.level(finer).outlines;

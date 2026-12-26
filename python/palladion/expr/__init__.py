@@ -384,6 +384,8 @@ def _lift(v) -> Expr:
         return const(float(v))
     if (refuses := getattr(type(v), "_no_number", None)) is not None:  # it says what is meant
         refuses(v)
+    if isinstance(getattr(v, "value", None), Expr):
+        raise TypeError(f"{type(v).__name__} is not a number or an Expr; what it stands at is one: with `x = P.ValueTracker(0)`, write `x.value`")
     raise TypeError(f"{type(v).__name__} is not a number or an Expr; a function is traced with trace() or "
                     "sampled at build time, never stored")
 

@@ -410,6 +410,7 @@ int evaluate(int argc, char** argv) {
       line += ",\"properties\":{";
       bool any = false;
       for (const ev::PropertyInfo& p : ev::properties()) {
+        if (p.name.empty()) continue;
         if (p.components == 0) continue;
         line += std::string(any ? "," : "") + "\"" + std::string(p.name) + "\":" + hex_floats(n[p.id], p.components);
         any = true;
@@ -422,7 +423,11 @@ int evaluate(int argc, char** argv) {
         case Kind::Mesh: line += "\"Mesh\",\"resource\":\"" + n.geometry.resource.hex() + "\""; break;
         case Kind::Kernel: line += "\"Kernel\",\"resource\":\"" + n.geometry.resource.hex() + "\""; break;
         case Kind::Shape:
-          line += "\"Shape\",\"resource\":\"" + n.geometry.resource.hex() + "\",\"along\":" + hex_float(n.geometry.along);
+          line += "\"Shape\",\"resource\":\"" + n.geometry.resource.hex() + "\",\"along\":" + hex_floats(&n.geometry.along, 1);
+          if (n.geometry.bent) {
+            const std::vector<double> bent(n.geometry.bent->begin(), n.geometry.bent->end());
+            line += ",\"bent\":" + hex_floats(bent, bent.size());
+          }
           break;
         case Kind::Trail:  // a range of its polyline (trail.h): segments first..last, last 0 for none
           line += "\"Trail\",\"resource\":\"" + n.geometry.resource.hex() + "\",\"first\":" +
@@ -548,6 +553,7 @@ int main(int argc, char** argv) {
     // The property table evaluation uses: one JSON line per PropertyId, the unset
     // value's components exactly (%.17g round-trips a double), and whether it is discrete.
     for (const ev::PropertyInfo& p : ev::properties()) {
+      if (p.name.empty()) continue;  // nobody's yet
       std::string unset;
       for (std::uint32_t k = 0; k < p.components; ++k) {
         char buf[32];

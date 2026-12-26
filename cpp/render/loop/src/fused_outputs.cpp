@@ -159,7 +159,6 @@ std::vector<gpu::ComputePipelineDesc> pipelines(FusedOutput o, const std::shared
   if (o == FusedOutput::Rgba8 || o == FusedOutput::Nv12)
     out.push_back({module, o == FusedOutput::Rgba8 ? "csFusedRgba32" : "csFusedBlocks32", id + ".wide"});
   if (o == FusedOutput::Nv12) out.push_back({module, "csFusedWords", id + ".words"});
-  if (squares(o)) out.push_back({shaders::fused_squares(), bits_of(o) == 10 ? "csSquareBlocks10" : "csSquareBlocks", id + ".stored"});
   return out;
 }
 
@@ -304,6 +303,9 @@ OutputKind kind_of(FusedOutput o) {
                                   : OutputKind::Surface;
 }
 
+// Whether the form has a kernel in squares for a stored view, of a module of its own (fused_squares.slang).
+constexpr bool squares(FusedOutput o) { return linear(o) && !wide(o); }
+
 // Provisional: the sum of the two passes it replaces, each a texel, so it is never below what either would be charged.
 Cost fused_output_cost(FusedOutput o, gpu::DeviceClass c) {
   Cost cost = wide(o) ? wide_surface_cost(linear(o), c) : linear(o) ? linear_surface_cost(bits_of(o)) : output_cost(kind_of(o), c);
@@ -327,8 +329,10 @@ FusedForm fused_output(FusedOutput o) {
   if (linear(o)) f.classes = {gpu::DeviceClass::VulkanCore};
   const auto module = planar(o) ? shaders::fused_planes() : shaders::fused_bytes();
   f.exec.modules = {module};
-  if (fused_pass::squares(o)) f.exec.modules.push_back(shaders::fused_squares());
+  if (squares(o)) f.exec.modules.push_back(shaders::fused_squares());
   for (auto& p : fused_pass::pipelines(o, module, f.id)) f.exec.pipelines.push_back(std::move(p));
+  if (squares(o))
+    f.exec.pipelines.push_back(gpu::ComputePipelineDesc{shaders::fused_squares(), bits_of(o) == 10 ? "csSquareBlocks10" : "csSquareBlocks", f.id + ".stored"});
   f.exec.plan = [o](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(o, nodes.front(), pc); };
   f.exec.sizes = [o](const SizeContext& c) { return sizes(o, c); };
   f.exec.cpu = [o](const CpuContext& c) { fused_pass::upload(o, c, 0); };

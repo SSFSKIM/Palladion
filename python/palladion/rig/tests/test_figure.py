@@ -297,6 +297,37 @@ def test_she_walks_and_her_feet_stay_where_they_are_put(pld_ir, tmp_path) -> Non
     assert np.allclose(place(f[-1], feet[0]), knee[:2], atol=1e-6) and knee[1] > ground + .05
 
 
+def test_a_run_closes_the_hands_that_have_a_fist(pld_ir, tmp_path) -> None:  # noqa: F811
+    """Where nobody has said another drawing; a copy has hands of its own."""
+    def scene(g):
+        s = P.Scene(fps=12)
+        s.add(g)
+        at = []
+        for mood in ("usual", "run"):
+            s.play(Walk(g, by=3, mood=mood, run_time=2))
+            at.append(len(at) * 24 + 12)
+        g.set_pose({"right hand": {"drawing": "open"}})
+        s.play(Walk(g, by=3, mood="run", run_time=2))
+        return values(s, tmp_path, pld_ir), at
+
+    def wide(node):
+        return np.ptp(np.array([float.fromhex(v) for v in node["geometry"]["points"]]).reshape(-1, 2)[:, 0])
+
+    g = girl()
+    sizes = {"relaxed": .2, "fist": .15, "open": .3}
+    g.add(P.Drawings({n: P.Square(size, key=f"left {n}") for n, size in sizes.items()}).move_to(g["left hand"]), on="left hand")  # they blend
+    g.add(P.Drawings({n: P.VGroup(P.Square(size, key=f"right {n}"), *(P.Dot() for _ in range(i))) for i, (n, size) in enumerate(sizes.items())}).move_to(g["right hand"]),
+          on="right hand")  # and these change places
+    twin = g.copy()
+    for figure in (twin, g):
+        figure._sets["right hand"]._shown.node.key = "which"
+        next(m for m in figure._sets["left hand"].get_family() if isinstance(m, P.Square)).node.key = "left"
+        f, (walks, runs) = scene(figure)
+        at = (0, walks, runs, runs + 24)
+        assert [float.fromhex(f[k]["which"]["properties"]["value"][0]) for k in at] == [0, 0, 1, 2]
+        assert [wide(f[k]["left"]) for k in at] == pytest.approx([.2, .2, .15, .15], abs=1e-3)
+
+
 def test_a_walk_says_what_it_can_not_do() -> None:
     g = girl()
     with pytest.raises(ValueError, match="did you mean 'sneaky'"):
@@ -354,3 +385,25 @@ def test_a_walk_begins_as_the_figure_stands() -> None:
     w = Walk(g, by=2, stand="easy")
     off = {n: (abs(v[0] - w._was[n]), np.abs(np.diff(v[:4])).max()) for n, v in w._rows.items() if n != "held" and not n.endswith("knee")}
     assert max(a for a, _ in off.values()) < 2e-3 and max(b for _, b in off.values()) < .05, off
+
+
+@pytest.mark.parametrize("wide", [6, 0])
+def test_a_figure_of_lines_bends_alike_in_every_limb(wide) -> None:
+    """An outline without a fill is as thick as its stroke is drawn; without a stroke either it has no thickness, whatever rounding leaves of it."""
+    j = {"hips": (0, 0), "chest": (0, .9), "neck": (0, 1.2), "shoulder": (.03, 1.1), "elbow": (.49, .67), "hand": (.95, .24), "hip": (.03, 0),
+         "knee": (.18, -.71), "foot": (.33, -1.42)}
+    f = Rig(joints=j, chains={"body": "hips chest neck", "arm": "chest shoulder elbow hand", "leg": "hips hip knee foot"}, sides=("arm", "leg"))
+    lines = {}
+    for side in ("left", "right"):
+        for limb, names in (("arm", "shoulder elbow hand"), ("leg", "hip knee foot")):
+            at = [(*f[f"{side} {n}"].get_center()[:2], 0) for n in names.split()]
+            lines[side, limb] = P.VMobject(stroke_color=P.WHITE, stroke_width=wide).set_points_as_corners(at)
+            f.add(lines[side, limb], on=f"{side} {limb}")
+    f.scale(2)  # as it was drawn for the figure
+    late = P.VMobject(stroke_color=P.WHITE, stroke_width=2 * wide).set_points_as_corners([f[f"left {n}"].get_center() for n in ("shoulder", "elbow", "hand")])
+    f.add(late, on="left arm")
+    ways = [f._columns[h._bent.how][0] for h in (*lines.values(), late)]
+    assert all(bool(w.hinges) == bool(wide) for w in ways)
+    if wide:
+        half = .5 * wide * .01  # in units of the scene
+        assert all(max(w.across[j - 1] for j in w.hinges) == pytest.approx(half, rel=.02) for w in ways)

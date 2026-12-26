@@ -315,6 +315,7 @@ Each is lit from the side that it is seen from, its normal turned to the camera,
 | 2.42 | .21254 | .86554 | .19931 | .27049 | .46184 | 1 | .30504 |
 
 **What the engine's first form leaves out,** to be stated with its error against the above: a lamp's rays are asked straight, so a clear thing blocks a lamp that stands outside it as an opaque one does, and its thrown light is worked out by itself and laid on; for a lamp that stands within, the clear thing is a veil of its mean share and colour, unbent, with no shadow of its own; to the sky and to the measured fill it is such a veil too; and the measured fill doesn't count thrown light yet.
+
 ## Light and mist in the air
 
 What a density is and what it sends stands in `C12-densities`' [page](2026-12-24-c12-densities-design.md), section "Exactly" (on `c12/bodies` until it lands). Two things that it leaves to this page (`exact-3d` asked, 2026-12-25):
