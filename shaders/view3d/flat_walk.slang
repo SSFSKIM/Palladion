@@ -153,9 +153,14 @@ void flatsOver(int2 p, inout uint4 words[4]) {
     FlatFold fold = FlatFold();
     if (bits.last() < draws->ordered) {  // their records are in order at every pixel
         while (fold.open != 0u && bits.more()) fold.under(flatAt(bits.next(), p, ground), 15u);
-    } else if (!foldFlat(p, ground, 4u, 15u, fold)) {
-        fold = FlatFold();
-        for (uint s = 0; s < 4; ++s) foldFlat(p, ground, s, 1u << s, fold);
+    } else {  // all four samples together, or, where two cross, each by itself
+        [loop] for (uint at = 4u;;) {
+            const bool good = foldFlat(p, ground, at, at == 4u ? 15u : 1u << at, fold);
+            if (at != 4u) {
+                if (++at == 4u) break;
+            } else if (good) break;
+            else fold = FlatFold(), at = 0u;
+        }
     }
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         if ((fold.changed >> s & 1u) == 0u) continue;

@@ -60,25 +60,28 @@ struct WordsInAir : AirSamples {
             return;
         }
         const bool mixes = airMixes(sum);
-        AirOnShown shown;
-        if ((those & ~lit) != 0u) shown = airOnShown(air, sum);
         const Air a = airOver(sum);
-        uint4 before = uint4(0), after = uint4(0);
+        uint left = those;  // the samples whose colour is as it is shown, in the end
         [ForceUnroll] for (uint i = 0; i < 4; ++i) {
-            if ((those >> i & 1u) == 0u) continue;
-            const uint4 w = words[i];
-            if ((lit >> i & 1u) == 0u) {
-                words[i] = shownWords(shown.over(float3(unpackHalf2(w.x), unpackHalf2(w.y).x)));
-                continue;
+            if (((those & lit) >> i & 1u) == 0u || mixes) continue;
+            const float3 r = a.left * float3(unpackHalf2(words[i].z), unpackHalf2(words[i].w).x) + a.light;
+            words[i] = uint4(packHalf2(a.shown.r, a.shown.g), packHalf2(a.shown.b, a.leftWeight + a.weight), packHalf2(r.r, r.g), packHalf2(r.b, 0.0));
+            left &= ~(1u << i);
+        }
+        // How light and shown light meet is long: it is asked once for all samples without light of their own, and once for each light
+        // that some of the others have, which most often is one.
+        [loop] while (left != 0u) {
+            const uint first = firstbitlow(left);
+            uint4 w = words[0];
+            [ForceUnroll] for (uint i = 1; i < 4; ++i) w = i == first ? words[i] : w;
+            const bool own = (lit >> first & 1u) != 0u;
+            const AirMeets meets = airMeetsOver(air, sum, own ? float3(unpackHalf2(w.z), unpackHalf2(w.w).x) : float3(0), own);
+            [ForceUnroll] for (uint i = 0; i < 4; ++i) {
+                if ((left >> i & 1u) == 0u || (own ? any(words[i] != w) : (lit >> i & 1u) != 0u)) continue;
+                const float3 behind = own ? sum.plain : sum.left * float3(unpackHalf2(words[i].x), unpackHalf2(words[i].y).x) + sum.plain;
+                words[i] = shownWords(1.0 - (1.0 - meets.over(behind)) * sum.hides);
+                left &= ~(1u << i);
             }
-            const float3 l = float3(unpackHalf2(w.z), unpackHalf2(w.w).x);
-            if (!mixes) {
-                const float3 r = a.left * l + a.light;
-                words[i] = uint4(packHalf2(a.shown.r, a.shown.g), packHalf2(a.shown.b, a.leftWeight + a.weight), packHalf2(r.r, r.g), packHalf2(r.b, 0.0));
-                continue;
-            }
-            if (any(before != w)) before = w, after = shownWords(airOnLit(air, sum, l));  // most often all four are one
-            words[i] = after;
         }
     }
 };

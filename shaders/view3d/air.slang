@@ -79,18 +79,19 @@ struct BodySeen {
     float back(float s) { return times > 0.0 ? (s - add) / times : s; }
     float edge(float k) { const float u = lerp(ends.x, ends.y, k / float(slabs)); return deep ? 1.0 / u : u; }
     float2 placeOf(float s) { const float3 h = rest + s * per; return ((deep ? h.xy / max(h.z, 1e-20) : h.xy) - first) * inScale; }
-    // How it has grown at the end of slab k, or by the distance s in it, from what it was at its beginning.
+    // How it has grown at the end of slab k, or by the distance s in it, from what it was at its beginning. A walk of its own is one slab.
     float4 grows(uint k, float s, float4 grown, out float4 was, out float share) {
         const float from = k == 0u ? 0.0 : there(edge(float(k)));
-        const float2 at = placeOf(edge(float(k) + 0.5));
+        const float2 at = slabs < 2u ? place : placeOf(edge(float(k) + 0.5));
         const float to = there(k + 1u < slabs ? min(s, edge(float(k) + 1.0)) : s);
-        const float2 f = frac(at * body.scale - 0.5);
+        const float2 u = at * body.scale - 0.5, f = frac(u);
         float4 now = float4(0);
         was = float4(0);
-        for (uint t = 0u; t < (one ? 1u : 4u); ++t) {
-            const float2 corner = float2(t & 1u, t >> 1), of = lerp(1.0 - f, f, corner);
+        [loop] for (uint t = 0u; t < (one ? 1u : 4u); ++t) {
+            const uint2 corner = uint2(t & 1u, t >> 1);
+            const float2 of = lerp(1.0 - f, f, float2(corner));
             float4 first, second;
-            body.between(at, one ? by : corner, from, to, first, second);
+            body.met(clamp(one ? int2(floor(u + by)) : int2(floor(u)) + int2(corner), int2(0), body.last), from, to, first, second);
             const float weighs = one ? 1.0 : of.x * of.y;
             was += weighs * first, now += weighs * second;
         }
@@ -98,29 +99,29 @@ struct BodySeen {
         return grown + share * max(now - was, 0.0);
     }
     float4 before(float s) {
-        if (slabs < 2u) return body.before(place, there(s));
         float4 grown = float4(0), was;
         float share;
-        for (uint k = 0u; k < slabs && (k == 0u || s > edge(float(k))) && grown.a < 0.999; ++k) grown = grows(k, s, grown, was, share);
+        [loop] for (uint k = 0u; k < slabs && (k == 0u || s > edge(float(k))) && grown.a < 0.999; ++k) grown = grows(k, s, grown, was, share);
         return grown;
     }
     float2 around(float2 much) {
-        if (slabs < 2u) {
-            const float2 at = body.around(place, much);
-            return float2(back(at.x), back(at.y));
-        }
         float2 at = float2(back(body.far));
         bool2 met = bool2(false);
-        float4 grown = float4(0), was;
+        float4 grown = float4(0), was, now;
         float share;
-        for (uint k = 0u; k < slabs && !all(met); ++k) {
-            const float4 now = grows(k, 1e30, grown, was, share);
-            const bool2 here = bodySeen(now) > much && !met;
+        [loop] for (uint k = 0u; k < slabs && !all(met); ++k) {
+            float2 there = place, want = much;
+            bool2 here = bool2(true);
+            if (slabs > 1u) {
+                now = grows(k, 1e30, grown, was, share);
+                here = bodySeen(now) > much && !met;
+                there = placeOf(edge(float(k) + 0.5)), want = bodySeen(was) + (much - bodySeen(grown)) / max(share, 1e-6);
+            }
             if (any(here)) {
-                const float2 of = body.around(placeOf(edge(float(k) + 0.5)), bodySeen(was) + (much - bodySeen(grown)) / max(share, 1e-6));
+                const float2 of = body.around(there, want);
                 at = select(here, float2(back(of.x), back(of.y)), at), met = met || here;
             }
-            grown = now;
+            if (slabs > 1u) grown = now;
         }
         return at;
     }
@@ -426,6 +427,41 @@ uint airOthers(uint* bits, uint covering, uint v, uint k) {
     if (v == k / 32u) o &= ~(1u << (k & 31u));
     return o;
 }
+// What body j hides of layer k, which is none: its part of what comes through those that begin before it; and of what is shown as it
+// is, through those of its kind.
+float2 airBehind(AirHead* air, uint* bits, uint covering, uint k, uint j, float2 place, float2 q, AirShare grows) {
+    AirLayer* layer = (AirLayer*)(air + 1);
+    AirRow* row = (AirRow*)(layer + air->layers);
+    float2 comes = float2(0);
+    float begins = 0.0;
+    bool itself = true;
+    uint word = 0u, nearer = airOthers(bits, covering, 0u, k);
+    [loop] for (;;) {
+        uint i = j;
+        if (!itself) {
+            if (nearer == 0u) {
+                if (32u * ++word >= covering) break;
+                nearer = airOthers(bits, covering, word, k);
+                continue;
+            }
+            i = 32u * word + firstbitlow(nearer), nearer &= nearer - 1u;
+            if (i == j) continue;
+        }
+        const AirLayer l = layer[i];
+        if ((l.kind & AIR_KIND) != AIR_BODY) break;
+        const BodySeen body = bodySeenFrom(air, l, row[i], place, q);
+        if (body.slabs > 1u) continue;
+        const AirFront front = airFront(body);
+        const float there = body.back(front.reach.x);
+        if (itself) {
+            itself = false;
+            if (!(front.cover > 0.0)) break;
+            comes = airHides(body, front, grows), begins = there;
+        } else if (front.cover > 0.0 && (there < begins || (there == begins && i < j)))
+            comes *= float2(1.0 - front.cover, (l.kind & AIR_SHOWN) != 0u ? 1.0 - front.cover : 1.0);
+    }
+    return comes;
+}
 // The air at a place of the picture, in px, up to the distance s along the view. Each layer there asks, at two places of
 // what is seen of it, how much of what covers lies before it; together those that cover take exactly what all of them
 // take. Nothing is kept from one to the next, so any number may lie in a tile.
@@ -448,18 +484,13 @@ AirSum airSum(AirHead* air, float2 place, float s) {
             const AirRow line = row[k];
             bool asks = false;
             for (uint v = 0; v < coverWords; ++v) asks = asks || airOthers(bits, covering, v, k) != 0u;
-            float amount, gone = 0.0;
+            float amount = 0.0, gone = 0.0;
             float2 at = float2(0);
             AirShare grows;
             grows.covers = covers, grows.wide = 0.0, grows.end = s, grows.all = 0.0;
             const bool walked = kAirBodies && (l.kind & AIR_KIND) == AIR_BODY;
-            float3 sent;  // its light, and of what covers as much as that
-            if (walked) {
-                const BodySeen body = bodySeenFrom(air, l, line, place, q);
-                const float4 grown = body.before(s);
-                if (!any(grown > 0.0)) continue;
-                gone = grown.a, sent = grown.rgb, amount = covers ? airDepthOf(gone) : 1.0;
-                if (asks) at = body.around(float2(0.2113249, 0.7886751) * bodySeen(grown));
+            float3 sent = float3(0);  // its light, and of what covers as much as that
+            if (walked) {  // it asks itself first, below
             } else if ((l.kind & AIR_KIND) >= AIR_CONE) {
                 AirLight r;
                 if (!airLight(l, line, q, s, r)) continue;
@@ -476,58 +507,57 @@ AirSum airSum(AirHead* air, float2 place, float s) {
                     at = covers ? float2(r.reach(0.0, -log(1.0 - 0.2113249 * gone)), r.reach(0.0, -log(1.0 - 0.7886751 * gone)))
                                 : float2(r.reach(0.0, 0.2113249 * amount), r.reach(0.0, 0.7886751 * amount));
             }
+            // What covers, from the last to the first: mists, and after them the bodies, which come first of all that covers. How a body
+            // is asked is long, so each question of one is written once, whoever has it.
             float2 before = float2(0), plain = float2(0);  // how much mist, and of that what is shown as it is
-            for (uint v = 0; v < coverWords; ++v)
-                for (uint others = airOthers(bits, covering, v, k); others != 0u; others &= others - 1u) {
-                    const uint j = 32u * v + firstbitlow(others);
-                    float2 more;
-                    if (kAirBodies && (layer[j].kind & AIR_KIND) == AIR_BODY) {
-                        if (!walked) continue;
-                        const BodySeen body = bodySeenFrom(air, layer[j], row[j], place, q);
-                        more = float2(airDepthOf(body.before(min(at.x, s)).a), airDepthOf(body.before(min(at.y, s)).a));
-                    } else {
-                        AirRun c;
-                        if (!airRun(layer[j], row[j], q, s, way, c)) continue;
-                        const float from = c.run(0.0);
-                        more = clamp(float2(c.run(at.x), c.run(at.y)) - from, 0.0, c.run(s) - from);
-                    }
-                    before += more;
-                    if ((layer[j].kind & AIR_SHOWN) != 0u) plain += more;
+            float hidden = 0.0, plainly = 0.0;             // by bodies
+            bool itself = walked, dimmed = false;
+            uint word = asks || walked ? coverWords : 0u, others = 0u;
+            [loop] while (itself || others != 0u || word != 0u) {
+                if (!itself && others == 0u) {
+                    --word, others = airOthers(bits, covering, word, k);
+                    continue;
                 }
-            // And by bodies, which come first of what covers. Those that are walked apart lie one behind another, or nearly: each hides
-            // its part of what comes through those that begin before it.
-            float hidden = 0.0, plainly = 0.0;
-            grows.dims = max(before.y - before.x, 0.0) * 1.7320508;
-            for (uint v = 0; kAirBodies && v < coverWords && !walked; ++v)
-                for (uint others = airOthers(bits, covering, v, k); others != 0u; others &= others - 1u) {
-                    const uint j = 32u * v + firstbitlow(others);
-                    if ((layer[j].kind & AIR_KIND) != AIR_BODY) break;
-                    const BodySeen body = bodySeenFrom(air, layer[j], row[j], place, q);
-                    const bool plains = (layer[j].kind & AIR_SHOWN) != 0u;
-                    if (body.slabs > 1u) {  // the shutter's steps go past it, so two places do: together those are many
-                        const float2 more = float2(airDepthOf(body.before(min(at.x, s)).a), airDepthOf(body.before(min(at.y, s)).a));
-                        before += more;
-                        if (plains) plain += more;
+                const uint bit = itself ? 0u : firstbithigh(others), j = itself ? k : 32u * word + bit;
+                if (!itself) others &= ~(1u << bit);
+                const AirLayer other = layer[j];
+                const bool plains = (other.kind & AIR_SHOWN) != 0u;
+                float2 more;
+                if (kAirBodies && (other.kind & AIR_KIND) == AIR_BODY) {
+                    const BodySeen body = bodySeenFrom(air, other, row[j], place, q);
+                    if (!dimmed) dimmed = true, grows.dims = max(before.y - before.x, 0.0) * 1.7320508;
+                    if (!walked && body.slabs < 2u) {
+                        // Those that are walked apart lie one behind another, or nearly: each hides its part of what comes through
+                        // those that begin before it.
+                        const float2 comes = airBehind(air, bits, covering, k, j, place, q, grows);
+                        hidden += comes.x, plainly += plains ? comes.y : 0.0;
                         continue;
                     }
-                    const AirFront front = airFront(body);
-                    if (!(front.cover > 0.0)) continue;
-                    const float mine = airHides(body, front, grows), begins = body.back(front.reach.x);
-                    float2 comes = float2(mine, plains ? mine : 0.0);
-                    for (uint w = 0; w < coverWords; ++w)
-                        for (uint nearer = airOthers(bits, covering, w, k); nearer != 0u; nearer &= nearer - 1u) {
-                            const uint i = 32u * w + firstbitlow(nearer);
-                            if ((layer[i].kind & AIR_KIND) != AIR_BODY) break;
-                            if (i == j) continue;
-                            const BodySeen other = bodySeenFrom(air, layer[i], row[i], place, q);
-                            if (other.slabs > 1u) continue;
-                            const AirFront its = airFront(other);
-                            const float there = other.back(its.reach.x);
-                            if (!(its.cover > 0.0) || there > begins || (there == begins && i > j)) continue;
-                            comes *= float2(1.0 - its.cover, (layer[i].kind & AIR_SHOWN) != 0u ? 1.0 - its.cover : 1.0);
-                        }
-                    hidden += comes.x, plainly += comes.y;
+                    // Else, and where the shutter's steps go past it, two places do: together those are many.
+                    float4 grown;
+                    [loop] for (uint t = itself ? 1u : 0u; t < 2u; ++t) {
+                        grown = body.before(itself ? s : min(t == 0u ? at.x : at.y, s));
+                        if (t == 0u) more.x = airDepthOf(grown.a);
+                        else more.y = airDepthOf(grown.a);
+                    }
+                    if (itself) {
+                        itself = false;
+                        if (!any(grown > 0.0)) { amount = -1.0; break; }
+                        gone = grown.a, sent = grown.rgb, amount = covers ? more.y : 1.0;
+                        if (!asks) break;
+                        at = body.around(float2(0.2113249, 0.7886751) * bodySeen(grown));
+                        continue;
+                    }
+                } else {
+                    AirRun c;
+                    if (!airRun(other, row[j], q, s, way, c)) continue;
+                    const float from = c.run(0.0);
+                    more = clamp(float2(c.run(at.x), c.run(at.y)) - from, 0.0, c.run(s) - from);
                 }
+                before += more;
+                if (plains) plain += more;
+            }
+            if (amount < 0.0) continue;
             const float seen = 0.5 * (exp(-before.x) + exp(-before.y)) * (1.0 - hidden);
             const float open = (any(plain > 0.0) ? 0.5 * (exp(-plain.x) + exp(-plain.y)) : 1.0) * (1.0 - plainly);
             if (covers) {
@@ -604,11 +634,11 @@ AirOnShown airOnShown(AirHead* air, AirSum a) {
 bool airMixes(AirSum a) {
     return 1.0 - a.left - a.weight > 1e-3 && any(a.light + a.adds > 0.0) || max(a.hides.x, max(a.hides.y, a.hides.z)) - min(a.hides.x, min(a.hides.y, a.hides.z)) > 1e-3;
 }
-float3 airOnLit(AirHead* air, AirSum a, float3 light) {
+// How the air's light meets what is shown before a solid of so much light; or, not `lit`, before what is shown as it is.
+AirMeets airMeetsOver(AirHead* air, AirSum a, float3 light, bool lit) {
     const float3 sent = a.light + a.adds, own = a.left * light;
     const float W = a.left + a.weight, y = lightLuminance(sent), mine = lightLuminance(own);
-    const AirMeets m = airMeets(air->look, own + sent, W, (a.open * y + W * mine) / max(y + mine, 1e-20));
-    return 1.0 - (1.0 - m.over(a.plain)) * a.hides;
+    return airMeets(air->look, lit ? own + sent : sent, lit ? W : a.weight, lit ? (a.open * y + W * mine) / max(y + mine, 1e-20) : a.open);
 }
 
 // A pixel's four samples seen through the air. One answer serves those at about one distance `s`, though a mist's own light
