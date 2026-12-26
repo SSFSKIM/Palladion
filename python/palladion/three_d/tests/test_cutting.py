@@ -995,3 +995,10 @@ def test_a_part_is_cut_and_made_whole_over_and_over_by_one_shape(built, scene) -
     for k in range(5):
         assert f.gone("a", (0, .1, 0), 10 * k + 7) and not f.gone("a", (0, .1, 0), 10 * k + 12)
         assert f.gone("b", (3, .1, 0), 10 * k + 7) and f.gone("b", (3, .1, 0), 10 * k + 12)
+
+
+def test_a_mesh_given_over_time_is_not_cut_yet(tmp_path, monkeypatch):
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path))
+    cloth = P.Mesh.from_samples(12, np.zeros((3, 3, 3)) + np.eye(3), [(0, 1, 2)])
+    with pytest.raises(DiagnosticError, match="points are given over time"):
+        cloth.cut_by(P.HalfSpace(P.UP))

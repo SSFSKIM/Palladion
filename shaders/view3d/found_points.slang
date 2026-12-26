@@ -23,9 +23,9 @@ public struct FoundPoint {
     public float3 light;      // of a cut face, that its body is said to send inside: on top of a surface's own, and in place of what a Matter leaves unsaid
 };
 // Point `i` of a run. `shaded`: the frame's Shaded; `points`: the pool of what the runs list; `draws`: for each draw 1 + its look;
-// `rest`, `k`, `s` and `more`: the view's Surfaces.
+// `rest`, `k`, `s` and `more`: the view's Surfaces; `moved`: where its hits were moved to, or null (moved_place.slang).
 public FoundPoint foundPoint(uint* shaded, MaterialView* view, uint* points, uint* draws, MaterialRun run, uint i, uint reads,
-                             uint4* rest, DescriptorHandle<Texture2D<uint2>> k, DescriptorHandle<Texture2D<uint2>> s, DescriptorHandle<Texture2D<uint>> more) {
+                             uint4* rest, DescriptorHandle<Texture2D<uint2>> k, DescriptorHandle<Texture2D<uint2>> s, DescriptorHandle<Texture2D<uint>> more, uint* moved) {
     FoundPoint o;
     Surface on;
     int2 p;
@@ -56,8 +56,8 @@ public FoundPoint foundPoint(uint* shaded, MaterialView* view, uint* points, uin
     const float3 aside = view->across * at.x + view->down * at.y;
     const float3 position = view->origin + view->ahead * on.depth + aside * (view->perspective != 0.0 ? on.depth : 1.0);
     ImageHead* of = (ImageHead*)(draws + view->heads) + look;
-    o.light = of->after != 0u ? words3((uint*)of + of->after + 12) : 0.0;
-    o.at = heldPoint(pointOf(v, chunk, of, on, position, p, reads), reads, view->none);
+    o.light = of->bits != 0u ? words3((uint*)of + of->bits + 12) : 0.0;
+    o.at = heldPoint(pointOf(v, chunk, of, on, position, p, reads, view->through != 0u ? 0u : movedWord(moved, uint2(v->step[0].size.xy), on, p)), reads, view->none);
     if (view->through != 0u) o.at.flatNormal = on.flat;  // which writeThrough has held already
     return o;
 }

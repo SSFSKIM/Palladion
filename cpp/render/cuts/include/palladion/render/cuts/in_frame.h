@@ -9,11 +9,12 @@
 #include <span>
 
 #include "palladion/ir/hash.h"
+#include "palladion/ir/resource_fn.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::cuts {
 
-using ResourceFn = std::function<std::span<const std::uint8_t>(const ir::Hash&)>;
+using ResourceFn = ir::ResourceFn;
 /// The points of a formula's surface at a step of its values: three numbers for each of its samples, u's one after another.
 /// None: nobody can say them.
 using PointsFn = std::function<std::vector<float>(const scene::Kernel&, std::size_t step)>;

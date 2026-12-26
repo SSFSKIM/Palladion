@@ -30,6 +30,7 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
   const auto hash_of = [&](const S::ResourceRef* r) {  // zero for one that is not there
     return r && r->index() < e.container->resources.size() ? e.container->resources[r->index()].hash : Hash{};
   };
+  const auto place = [&](std::uint32_t node) { return std::uint32_t(std::find(nodes.begin(), nodes.end(), node) - nodes.begin()); };
   std::map<std::uint32_t, std::shared_ptr<const FieldPrep>> fields;
   const auto field_of = [&](std::uint32_t node) {
     auto& at = fields[node];
@@ -42,13 +43,18 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
       for (const S::FieldAxis* a : *f.axes()) p->axes.push_back(part == 0 ? a->count() : std::bit_cast<std::uint32_t>(float(part == 1 ? a->first() : a->step())));
     for (std::uint32_t a = 0; a < f.axes()->size(); ++a) p->past |= std::uint32_t(f.axes()->Get(a)->past()) << (kFieldPast + 2 * a);
     p->flow = f.flow();
-    for (const S::Column* c : *f.columns()) p->columns.push_back({c->kind(), c->width(), c->rate()});
+    for (const S::Column* c : *f.columns()) {
+      FieldPrep::Column& to = p->columns.emplace_back(FieldPrep::Column{c->kind(), c->width(), c->rate()});
+      if (c->source() != S::ColumnSource::Made) continue;
+      to.maker = std::int32_t(place(c->maker()));
+      for (std::uint32_t k = 0; k < c->width(); ++k) to.least[k] = float(c->least()->Get(k)), to.greatest[k] = float(c->greatest()->Get(k));
+    }
     const eval::GridTexture shape = *eval::GridTexture::of(f);  // check_shaders has held it to one
+    p->copied = eval::GridCopies::of(shape).levels > 0;
     p->shape.count = shape.count, p->shape.across = shape.across;
     for (const auto& r : e.container->resources) p->resources.push_back(r.hash);
     return at = std::move(p);
   };
-  const auto place = [&](std::uint32_t node) { return std::uint32_t(std::find(nodes.begin(), nodes.end(), node) - nodes.begin()); };
   std::map<std::uint32_t, std::uint32_t> lamps;  // the scene's lamps, counted from 1
   for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i)
     if (const S::Light* l = comp.nodes()->Get(i)->kind_as_Light(); l && ir::is_lamp(l->kind())) lamps.emplace(i, std::uint32_t(lamps.size() + 1));
@@ -112,6 +118,8 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
       }
     }
   }
+  for (std::uint32_t i = 0; i < e.nodes.size(); ++i)
+    for (const eval::KernelInfo::Field& f : e.nodes[i].kernel.fields) out.surfaces[i].push_back({field_of(f.node), f.column});
   if (comp.effects())
     for (const std::uint32_t i : *comp.effects()) out.effects.push_back(place(i));
   return out;
@@ -194,18 +202,39 @@ struct Calls {
     return made[k] = std::move(c);
   }
 
+  std::shared_ptr<const MadeField> made_field(const FieldPrep::Column& column) {
+    auto out = std::make_shared<MadeField>();
+    out->maker = (*this)(std::uint32_t(column.maker));
+    out->kind = column.kind, out->least = column.least, out->greatest = column.greatest;
+    out->hash = made_field_hash(*out);
+    return out;
+  }
+
   /// The words and the textures of numbers on a grid at the instant; false where the field's moment is no finite number.
-  bool grid(ShaderCall& c, const ShaderPrep::Grid& g) const {
+  bool grid(ShaderCall& c, const ShaderPrep::Grid& g) {
     const FieldPrep& f = *g.field;
     const FieldPrep::Column& column = f.columns[g.column];
     const double seconds = value(f.node, S::PropertyId::SampleTime, 0);
     const eval::RowTable::Moment m = f.rows->after(seconds);
-    const auto now = f.sample(g.column, m.k);
-    std::array<std::shared_ptr<const FieldSample>, kFieldTextures> all{now, now, now, now};
     std::uint32_t form = f.past;
     if (column.kind == S::ColumnKind::Whole) form |= kFieldNearest;
     if (column.kind == S::ColumnKind::Light && column.width == 4) form |= kFieldLight;
     if (column.kind == S::ColumnKind::Color) form |= kFieldEncoded;
+    const auto word = [](double v) { return std::bit_cast<std::uint32_t>(float(v)); };
+    const auto put = [&](double share, double apart) {
+      c.values.insert(c.values.end(), f.axes.begin(), f.axes.end());
+      for (const std::uint32_t w : {form, word(share), word(apart), f.shape.across}) c.values.push_back(w);
+    };
+    if (column.maker >= 0) {
+      const auto made = made_field(column);
+      if (f.copied) form |= kFieldCopied;
+      put(0, 0);
+      const bool finite = made->maker->finite;
+      for (std::uint32_t k = 0; k < kFieldTextures; ++k) c.textures[g.first + k].field = made;
+      return finite;
+    }
+    const auto now = f.sample(g.column, m.k);
+    std::array<std::shared_ptr<const FieldSample>, kFieldTextures> all{now, now, now, now};
     if (f.rows->sampled(g.column) && m.share > 0 && column.kind != S::ColumnKind::Whole) {
       const auto next = f.sample(g.column, m.k + 1);
       const std::uint32_t beside = f.flow != 0xFFFFFFFFu ? f.flow : column.rate;
@@ -220,10 +249,7 @@ struct Calls {
       }
       if (form & 3) all[1] = next;
     }
-    c.values.insert(c.values.end(), f.axes.begin(), f.axes.end());
-    const bool still = !(form & 3);
-    const auto word = [](double v) { return std::bit_cast<std::uint32_t>(float(v)); };
-    for (const std::uint32_t w : {form, still ? 0 : word(m.share), (form & 3) >= kFieldCubic ? word(f.rows->seconds()) : 0, f.shape.across}) c.values.push_back(w);
+    put(form & 3 ? m.share : 0, (form & 3) >= kFieldCubic ? f.rows->seconds() : 0);
     for (std::uint32_t k = 0; k < kFieldTextures; ++k) c.textures[g.first + k].sample = all[k];
     return std::isfinite(seconds);
   }
@@ -241,6 +267,26 @@ std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan
 
 std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint32_t node, const PropertyAt& value, const Stated& stated) {
   return Calls{plan, value, stated}(std::uint32_t(plan.place(node)));
+}
+
+void surface_fields_at(const ShaderPlan& plan, std::uint32_t node, const eval::KernelInfo& kernel, std::span<const double> tables, const PropertyAt& value,
+                       std::vector<FrameTexture>& out) {
+  Calls call{plan, value};
+  const std::vector<KernelField>& reads = plan.surfaces.at(node);
+  for (std::size_t k = 0; k < reads.size(); ++k) {
+    const eval::KernelInfo::Field& f = kernel.fields[k];
+    const FieldPrep& p = *reads[k].field;
+    const FieldPrep::Column& column = p.columns[f.column];
+    if (column.maker >= 0) {
+      out.push_back({.field = call.made_field(column)});
+      continue;
+    }
+    const eval::RowTable::Moment m = f.moment == eval::kNone ? eval::RowTable::Moment{} : p.rows->after(tables[f.moment]);
+    // At a sample's own moment its share is 0, and what the kernel mixes in with it is that sample again.
+    const std::uint32_t next = m.share > 0 ? m.k + 1 : m.k, beside = p.flow != eval::kNone ? p.flow : column.rate;
+    const std::array<std::pair<std::uint32_t, std::uint32_t>, kFieldTextures> all{{{f.column, m.k}, {f.column, next}, {beside, m.k}, {beside, next}}};
+    for (std::uint32_t t = 0; t < f.textures; ++t) out.push_back({.sample = p.sample(all[t].first, all[t].second)});
+  }
 }
 
 }  // namespace palladion::scene::detail
@@ -505,11 +551,15 @@ std::optional<std::vector<MetCall>> shader_calls(const eval::SceneEvaluator& sce
   const eval::SceneEvaluator::Impl& e = eval::impl_of(scene);
   const auto plan = detail::shader_plan(e, diagnostics);
   if (!plan) return std::nullopt;
-  std::set<std::uint32_t> materials;  // the Shader nodes of surfaces
-  for (const eval::NodePrep& p : e.nodes)
-    for (const std::int32_t s : {p.shader, p.matter})
-      if (s >= 0) materials.insert(std::uint32_t(s));
-  if (plan->effects.empty() && materials.empty()) return out;
+  std::set<std::uint32_t> materials;  // the Shader nodes of surfaces, and those that paths paint with
+  const S::Composition& comp = *e.pkg->composition();
+  for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i)
+    for (const std::uint32_t s : eval::shaders_worn(comp, i)) materials.insert(s);
+  std::set<std::uint32_t> makers;  // of the fields that surfaces' formulas read, by their places in the plan
+  for (const auto& [node, reads] : plan->surfaces)
+    for (const detail::KernelField& f : reads)
+      if (const std::int32_t maker = f.field->columns[f.column].maker; maker >= 0) makers.insert(std::uint32_t(maker));
+  if (plan->effects.empty() && materials.empty() && makers.empty()) return out;
   std::map<std::uint32_t, Root> roots;  // by their place in the plan
   // What a Matter's node is asked for: the skins that are carved out of it, and what lies inside of the bodies that name it or whose
   // cut faces go on in it (render/cuts); of a call that a row makes those of the row's child of its Copies.
@@ -557,6 +607,7 @@ std::optional<std::vector<MetCall>> shader_calls(const eval::SceneEvaluator& sce
       for (const std::uint32_t k : plan->effects)
         if (value(plan->shaders[k].node, S::PropertyId::Visible, 0) != 0) call(k);
       for (const std::uint32_t node : materials) call(std::uint32_t(plan->place(node)));  // shown then or not
+      for (const std::uint32_t k : makers) call(k);
     });
     if (!here) {
       diagnostics.add(ir::code("SHADER_FIELD"), "frame " + std::to_string(frame) + " gives a shader's field or its reach a value that is no finite number");
@@ -574,7 +625,7 @@ std::optional<std::vector<MetCall>> shader_calls(const eval::SceneEvaluator& sce
   const auto keep = [&](auto&& self, const std::shared_ptr<const ShaderCall>& c) -> MetCall& {
     if (const auto at = had.find(c->hash); at != had.end()) return out[at->second];
     for (const ShaderCall::Texture& t : c->textures)
-      if (t.made) self(self, t.made);
+      if (t.maker()) self(self, t.made ? t.made : t.field->maker);
     had.emplace(c->hash, out.size());
     return out.emplace_back(c);
   };
@@ -633,6 +684,14 @@ std::vector<std::uint32_t> params_words(const S::BakedShader& shader, const Shad
   std::vector<std::uint32_t> out = call.values;
   std::size_t at = 0;
   if (!shader.fields()) return out;
+  if (call.point == S::ShaderPoint::Paint) {  // works on sRGB-encoded colours: those of its fields stay as they are, and so do a column's
+    std::size_t grids = 0;
+    for (const S::ShaderField* f : *shader.fields())
+      if (eval::holds_numbers(f->type())) grids += std::size_t(f->size()) * f->elements();
+    for (const S::ShaderField* f : *shader.fields())
+      if (const std::uint32_t axes = eval::grid_axes(f->type())) out.at(grids + 3 * axes) &= ~std::uint32_t(kFieldEncoded), grids += field_words(axes);
+    return out;
+  }
   for (const S::ShaderField* f : *shader.fields()) {
     if (!eval::holds_numbers(f->type())) continue;
     const std::size_t n = std::size_t(f->size()) * f->elements();

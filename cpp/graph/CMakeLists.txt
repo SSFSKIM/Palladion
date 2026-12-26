@@ -7,7 +7,7 @@ set(_pld_graph_prefix_map "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")  # the rep
 pld_library(pld_graph
   SOURCES src/types.cpp src/registry.cpp src/preset.cpp src/graph.cpp src/key.cpp src/today.cpp src/neighbours.cpp
           src/exec.cpp src/pipelines.cpp src/forms.cpp src/plan.cpp src/instance.cpp
-  DEPS pld_exprnodes_layout  # groups.h, which links nothing
+  DEPS pld_exprnodes_layout pld_shapes_layout  # groups.h of both, which link nothing
   PUBLIC_DEPS pld_scene pld_gpu pld_ir)
 target_compile_options(pld_graph PRIVATE ${_pld_graph_prefix_map})
 

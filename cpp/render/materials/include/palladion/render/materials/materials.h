@@ -71,6 +71,7 @@ class FrameData {
   const std::vector<Made>& made() const { return made_; }
   const std::vector<std::optional<std::uint32_t>>& skins() const { return skins_; }  // of looks(): the skin's place in the view's residents()
   bool deep() const { return deep_; }                                               // there is one
+  std::uint32_t made_inputs() const { return inputs_; }  // the textures those are of
   std::uint32_t value_words() const { return value_words_; }
   const std::vector<Wear>& wears() const { return wears_; }    // of looks(); nothing for one that is drawn once
   const std::vector<Field>& fields() const { return fields_; }
@@ -89,6 +90,7 @@ class FrameData {
   std::vector<std::optional<std::uint32_t>> skins_;
   bool deep_ = false;
   std::vector<Made> made_;
+  std::uint32_t inputs_ = 0;
   std::uint32_t value_words_ = 0;
   bool painted_ = false, copied_ = false;
   std::vector<Wear> wears_;

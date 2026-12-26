@@ -21,7 +21,7 @@ def refuse_beside(what: str, name: str, material) -> None:
 
 def worn_material(node):
     """The `ShaderMaterial` that `node` is made of, or None."""
-    return None if node.shader is None else node.shader.__dict__.get("_from")
+    return None if getattr(node, "shader", None) is None else node.shader.__dict__.get("_from")
 
 
 def refuse_color(what: str, node) -> None:
@@ -45,7 +45,7 @@ def wear_material(node, what: str, material, color=None) -> None:
     from .images import tidy
 
     pictured = any(m.kind == "emission" for m in node.maps)
-    node.color_by, node.maps, node.cut, node.lines = None, (), 0.0, None
+    node.color_by, node.color_scale, node.maps, node.cut, node.lines = None, None, (), 0.0, None
     tidy(node)
     if pictured or not material.node.matter:
         clear(node)

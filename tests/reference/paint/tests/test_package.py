@@ -13,6 +13,8 @@ import pytest
 
 from palladion.core import Scene
 from palladion.core import nodes as N
+from palladion.core.finish import say
+from palladion.core.timing import TimePoint
 from palladion.expr import cos, sin
 from palladion.ir import schema_fb as fb
 
@@ -57,14 +59,16 @@ def paint(p, g, unit="user", place=None, part="fill"):
     return p
 
 
-def refused(tmp_path, *nodes):
-    return drawn(tmp_path, *nodes, status=3)
+def refused(tmp_path, *nodes, **kw):
+    return drawn(tmp_path, *nodes, status=3, **kw)
 
 
-def made(tmp_path, *nodes, view=None, ground=None):
+def made(tmp_path, *nodes, view=None, ground=None, finish=None):
     s = Scene(fps=10, background=GROUND, frame_height=H / U)
     s.add(*nodes)
     s.background_of = ground
+    if finish:
+        say(s, finish)
     if view is not None:
         s.view_group = view
     s.timeline = s.seq(s.beat(1))
@@ -80,8 +84,8 @@ def ran(*command, status=0):
     return p.stderr if status else p.stdout
 
 
-def drawn(tmp_path, *nodes, status=0, view=None, ground=None):
-    frame = made(tmp_path, *nodes, view=view, ground=ground)
+def drawn(tmp_path, *nodes, status=0, **kw):
+    frame = made(tmp_path, *nodes, **kw)
     said = ran(EXACT, *frame, "--threads", "2", "--out", tmp_path / "out", status=status)
     if status:
         return said
@@ -227,9 +231,36 @@ def test_what_stands_under_a_camera_or_a_tracker_is_drawn(tmp_path):
     close(at(image, .5, .5), (0, 1, 0))
 
 
+def test_a_line_whose_width_varies(tmp_path):
+    # 4 pixels wide at x = -6 and 12 at x = -2; its side goes through the pixel at x = -4 near 4 pixels up.
+    wedge = line([(-6, 0), (-2, 0)], (1, 1, 1), .8, widths=(.5, 1.5))
+    lean = 4 / 40  # half the width's growth: the side is the common tangent of the circles
+    at_minus_4 = (2 + 20.5 * lean) / math.sqrt(1 - lean**2)
+    # A box whose corners are as wide as one another, and one that comes back wider: closed, and with two ends.
+    loop = N.Path([0, 1, 1, 1, 4], [(1, -2), (3, -2), (3, 0), (1, 0)], widths=(1., 1., 3., 1.))
+    loop.stroke_color, loop.stroke_opacity, loop.stroke_width, loop.fill_opacity = (0, 0, 0), 1., .4, 0.
+    horn = line([(5, -2), (7, -2), (7, 0), (5, -2)], (0, 0, 0), .4, widths=(.5, 1., 1., 2.), cap="round")
+    # No length: a dot of its largest width.
+    dot = line([(5, 3), (5, 3)], (0, 0, 0), 1., widths=(.5, 2.), cap="round")
+    # Half of a wedge: as wide at the cut as it was there.
+    half = line([(-6, -3), (-2, -3)], (1, 1, 1), .8, widths=(.5, 1.5))
+    half.trim_end = .5
+    image = drawn(tmp_path, wedge, loop, horn, dot, half)
+    close(at(image, -4.1, -2.8), (1, 1, 1))
+    close(at(image, -4.1, -2.5), GROUND)
+    close(at(image, -4, -2.8), GROUND)
+    close(at(image, -4, .2), (1, 1, 1))
+    up = [at(image, -4, .1 * k)[0] for k in range(8)]  # one column: what it covers above the middle
+    covered = sum((v - GROUND[0]) / (1 - GROUND[0]) for v in up)
+    assert covered == pytest.approx(at_minus_4, abs=2e-3)
+    close(at(image, .8, -2.2), (0, 0, 0))  # the outer corner of a miter where it closes
+    close(at(image, .7, -2.2), GROUND)
+    close(at(image, 5, 3.8), (0, 0, 0))
+    close(at(image, 5, 4.1), GROUND)
+    close(at(image, 4.7, -2.1), (0, 0, 0))  # the wide end, round the point where the horn began narrow
+
+
 def test_what_is_not_drawn_is_named(tmp_path):
-    p = line([(-2, 0), (2, 0)], (1, 1, 1), .4, widths=(1., .5))
-    assert "width varies" in refused(tmp_path, p)
     # A soft edge about a picture that is not blurred.
     lamp = box(-1, -1, 1, 1)
     lamp.group_part = fb.Part.Source
@@ -237,6 +268,8 @@ def test_what_is_not_drawn_is_named(tmp_path):
     p.add(picture := N.SoftPicture(lamp))
     p.fill_paint = N.PaintUse(picture)
     assert "soft edge" in refused(tmp_path, lamp, p)
+    # What is done to the whole frame.
+    assert "a finish on the whole frame" in refused(tmp_path, box(-1, -1, 1, 1), finish={"contrast": 1.2})
 
 
 def edged(p, soft, *places, colors=(), light=None, strength=0., **kw):
@@ -456,6 +489,24 @@ def test_a_blurred_picture_is_its_source_spread_where_it_lies(tmp_path):
     close(at(image, 6.2, 1.5), GROUND)
 
 
+def test_a_picture_blurred_along_one_axis(tmp_path):
+    # As a lamp's streak: along x of the source, which is turned by a quarter here, so up and down in the frame.
+    lamp = box(-1, -1, 1, 1, (1, 0, 0))
+    lamp.group_part = fb.Part.Source
+    lamp.translation, lamp.rotation = (-5., .03, 0.), (0., 0., math.sqrt(.5), math.sqrt(.5))
+    soft = N.SoftPicture(lamp, mix="srgb")
+    soft.blur_sigma = (.3, 0.)
+    glow = N.WholePicture(soft, soft)
+    glow.fill_opacity = 1.
+    image = drawn(tmp_path, glow, lamp)
+    at_x = (np.arange(200) + .5) / 200 / U
+    up = lambda y: np.mean(erfs(y - .03 + at_x - 1, .3) - erfs(y - .03 + at_x + 1, .3))
+    for y in (0., .9, 1.2, 1.9):
+        close(at(image, -5, y), over((1, 0, 0), up(y)))
+        close(at(image, -4.1, y), over((1, 0, 0), up(y)))
+        close(at(image, -4, y), GROUND)
+
+
 def test_a_paint_is_opaque_to_an_inverse_picture(tmp_path):
     # Beside one another, each the source of an inverse picture that isn't blurred, which paints all of a blue box but where it is.
     def faint():
@@ -633,6 +684,53 @@ def test_what_leaves_its_card_is_named(tmp_path):
     leaves.translation = (0., 0., .5)
     frame = made(tmp_path, N.Group(leaves, embedding="planar_in_world"), N.Camera())
     assert "off its card's plane" in ran(JUDGE, *frame, "--cards", 10, "--local", "0,0", status=3)
+
+
+@pytest.mark.parametrize("aperture", (0., .3))
+def test_a_floor_and_who_stands_on_it(tmp_path, aperture):
+    """The floor is a plan, half a unit of the world for one drawn, 1.5 under the eye: its place (x, y) is seen at
+    (10 x / z, -30 / z), z = 10 + (y + 3) / 2 ahead."""
+    start = TimePoint(0)
+    floor, cover, boy = N.Group(box(-6, -4, 6, 17, (1, 0, 0))), N.Group(box(-6, 1, 0, 7, (0, 0, 1))), N.Group(box(1, -4, 2, 0, (0, 1, 0)))
+    floor.world, floor.distance = (N.WorldLayer(start, plane="in_plan", anchor=(0, -3)),), 10.
+    floor.plane_turn = (-math.sqrt(.5), 0., 0., math.sqrt(.5))
+    cover.world = (N.WorldLayer(start, plane="in_plan", on=floor, lies=True),)
+    boy.world, boy.distance = (N.WorldLayer(start, on=floor),), 11.
+    for layer in (floor, cover, boy):
+        layer.world_choice = 1
+    camera = N.Camera()
+    camera.vertical_fov, camera.translation = 2 * math.atan(4.5 / 20), (0., 0., 20.)
+    camera.aperture, camera.focus_distance = aperture, 14.
+    view = N.Group(floor, cover, boy)
+    image = drawn(tmp_path, camera, view, view=view)
+    if aperture:  # out of focus: that the judge agrees is all
+        return
+    close(at(image, -4, -2.9), (1, 0, 0))  # z = 10.3
+    close(at(image, -4, -2.3), (0, 0, 1))  # z = 13.3
+    close(at(image, -1, -1.9), (1, 0, 0))  # z = 15.8
+    close(at(image, -4, -1.3), GROUND)  # it ends at z = 20
+    close(at(image, 1.5, -.5), (0, 1, 0))
+    close(at(image, 1.5, -3.2), (0, 1, 0))  # there the floor, 9.4 ahead, is nearer than he is
+
+
+def test_where_planes_meet_the_error_is_not_known(tmp_path):
+    """A floor whose far end passes under an upright wall 15.2 ahead: only there is the error said to be all."""
+    start = TimePoint(0)
+    floor, wall = N.Group(box(-6, -4, 6, 17, (1, 0, 0))), N.Group(box(-8, -4, 8, 4, (0, 0, 1)))
+    floor.world, floor.distance = (N.WorldLayer(start, plane="in_plan", anchor=(0, -3)),), 10.
+    floor.plane_turn = (-math.sqrt(.5), 0., 0., math.sqrt(.5))
+    wall.world, wall.distance = (N.WorldLayer(start),), 15.2
+    floor.world_choice = wall.world_choice = 1
+    camera = N.Camera()
+    camera.vertical_fov, camera.translation = 2 * math.atan(4.5 / 20), (0., 0., 20.)
+    view = N.Group(floor, wall)
+    ran(EXACT, *made(tmp_path, camera, view, view=view), "--threads", "2", "--out", tmp_path / "out")
+    record = json.loads((tmp_path / "out/record.json").read_text())
+    error = np.fromfile(tmp_path / "out/error.f32", dtype="<f4").reshape(H, W, 3)
+    # The floor is so far ahead where it is seen at -30 / 15.2, 64.7 rows down.
+    rows = np.unique(np.nonzero(error.max(2) > .25)[0])
+    assert record["pixels_where_planes_meet"] == (error.max(2) == 255).sum() > 0
+    assert rows.tolist() == [64]
 
 
 def test_a_node_painted_beside_another(tmp_path):
