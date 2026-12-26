@@ -48,7 +48,7 @@ thumb = ["*ThumbMetacarpal", "*ThumbProximal", "*ThumbDistal"]
 "beside it" = ["chest", 0.60, 0.22, 0.66]         # where the big arm hangs
 
 [limbs]                                           # the arm on its back
-"big arm" = { bones = ["robo_shoulder.L", "robo_upper_arm.L", "robo_forearm.L", "robo_hand.L"], to = [1.4260, 0.3400, 1.4430], bends = "up" }
+"big arm" = { bones = ["robo_shoulder.L", "robo_upper_arm.L", "robo_forearm.L", "robo_hand.L"], to = [1.4260, 0.3400, 1.4430], bends = "up", fingers = { thumb = ["robo_thumb.01.L", "robo_thumb.02.L", "robo_thumb.03.L"], index = ["robo_f_index.01.L", "robo_f_index.02.L", "robo_f_index.03.L"], middle = ["robo_f_middle.01.L", "robo_f_middle.02.L", "robo_f_middle.03.L"], ring = ["robo_f_ring.01.L", "robo_f_ring.02.L", "robo_f_ring.03.L"], pinky = ["robo_f_pinky.01.L", "robo_f_pinky.02.L", "robo_f_pinky.03.L"] } }
 
 [hangs]                                           # from the file's own springs, softer: by how much of what it is short of the ground each bone gives, how often a
                                                   # second it swings and how soon it stands still, and the round places that it hangs before

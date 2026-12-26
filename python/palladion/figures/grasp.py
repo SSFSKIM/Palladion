@@ -22,8 +22,9 @@ THUMB = np.linspace(-.25, .95, 9)
 ALONG = ((.55, .8, 1.0), (.25, .5, .75, 1.0))
 
 
-def _row(name: str, f: str) -> np.ndarray:
-    return np.asarray(HANDS[name][f], float)
+def _row(name: str, f: str, joints: int = 3) -> np.ndarray:
+    """A finger's angles in one of a hand's drawings; one that no hand has is straight or, in a fist, rolled up."""
+    return np.asarray(HANDS[name][f], float) if f in FINGERS else np.full(joints, 1.5 if name == "fist" else 0.0)
 
 
 def places(hand, f: str, angles) -> np.ndarray:
@@ -56,7 +57,7 @@ def closes(field, hand, f: str, begin, end, at, whole=False, over=()):
     how far each of its bones then is from the thing, and how far of its way it went, 1 where it met nothing. `whole`: all its joints stop as its end meets it. `over`: other fingers that it lies on, `[(their joints' places, how thick)]`."""
     n, r = len(at), hand.flesh[f][1]
     begin, end = (np.broadcast_to(np.asarray(v, float), (n, np.shape(v)[-1])) for v in (begin, end))
-    in_palm = np.array([1e3 * (f == "thumb"), 0.0, 0.0])[:begin.shape[1]]  # the thumb's first bone is of the palm
+    in_palm = np.r_[1e3 * (f == "thumb"), np.zeros(begin.shape[1] - 1)]  # the thumb's first bone is of the palm
     step, a, going = (end - begin) / STEPS, begin.copy(), np.ones(begin.shape)
 
     def far(a):
@@ -157,7 +158,7 @@ def pinched(field, hand, at, elbow=None) -> tuple | None:
 
 def _touches(hand, f, d):
     """How well a finger's bones that are so far from a thing lie on it, the last of them above all."""
-    return ((d < .1 * hand.flesh[f][1]) * np.array([.3, .7, 1.0])[-d.shape[1]:]).sum(1) - 4 * np.maximum(-d, 0.0).sum(1) / float(np.linalg.norm(hand.knuckles - hand.wrist))
+    return ((d < .1 * hand.flesh[f][1]) * np.r_[np.full(max(d.shape[1] - 3, 0), .3), .3, .7, 1.0][-d.shape[1]:]).sum(1) - 4 * np.maximum(-d, 0.0).sum(1) / float(np.linalg.norm(hand.knuckles - hand.wrist))
 
 
 def held(field, hand, at, still=False, elbow=None, flat=None) -> tuple:
@@ -186,7 +187,8 @@ def held(field, hand, at, still=False, elbow=None, flat=None) -> tuple:
         s = np.zeros((1, 3))
     p, touch, angles = at + s, 0.0, {}
     for f in (f for f in hand.bones if f != "thumb"):
-        angles[f], d, _ = closes(field, hand, f, _row("flat", f), PAST * _row("fist", f), p)
+        n = len(hand.bones[f])
+        angles[f], d, _ = closes(field, hand, f, _row("flat", f, n), PAST * _row("fist", f, n), p)
         touch = touch + _touches(hand, f, d)
     if "thumb" in hand.bones:  # it comes from as far over the palm as is best, over what is there and onto the fingers
         n, m = len(p), len(THUMB)
@@ -206,5 +208,20 @@ def held(field, hand, at, still=False, elbow=None, flat=None) -> tuple:
     meets = [f for f in out if f != "thumb" and (closes(field, hand, f, out[f], out[f], p[i][None])[1] < .15 * hand.flesh[f][1]).any()]
     for f in out:  # those that pass it by go as far as their neighbours
         if f != "thumb" and f not in meets:
-            out[f] = np.mean([out[g] for g in meets], 0) if meets else MEETS_NONE * _row("fist", f)
+            out[f] = np.mean([out[g] for g in meets], 0) if meets else MEETS_NONE * _row("fist", f, len(out[f]))
     return s[i], out, (float(cost[i]), float(touch[i]), meets)
+
+
+def wrapped(field, hand, at, elbow=None) -> tuple:
+    """The same of one finger that goes round a thing to whatever side is best, the tip of a trunk: its joints' angles are of two ways each, first all of the one and then
+    all of the other."""
+    f, = hand.bones
+    best = None
+    for angle in np.arange(8) * np.pi / 4:
+        one = hand.beside(angle)
+        R = hand.frame.T @ one.frame
+        shift, angles, (cost, *_) = held(field.turned(R), one, at @ R, elbow=None if elbow is None else elbow @ R)
+        cost += .1 * (1 - np.cos(angle))
+        if best is None or cost < best[0] - 1e-9:
+            best = cost, R @ shift, {f: np.r_[np.cos(angle) * angles[f], np.sin(angle) * angles[f]]}
+    return best[1], best[2]

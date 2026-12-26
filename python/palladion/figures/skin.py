@@ -5,7 +5,7 @@ of it by itself, so that a cup with its handle, or dough with its icing, is all 
 
 from __future__ import annotations
 
-import functools
+import copy
 
 import numpy as np
 
@@ -114,19 +114,16 @@ class Field:
                     out = out + np.where(a, x[..., 0], 1 - x[..., 0]) * np.where(b, x[..., 1], 1 - x[..., 1]) * np.where(c, x[..., 2], 1 - x[..., 2]) * v[i[..., 0] + a, i[..., 1] + b, i[..., 2] + c]
         return out + np.linalg.norm(p - q, axis=-1)
 
+    def turned(self, R) -> "Field":
+        """The same for places that are told in other ways, `p @ R`."""
+        out = copy.copy(self)
+        out.near, out.middle, out.ways = self.near @ R, self.middle @ R, R.T @ self.ways
+        return out
+
     def out(self, places, by: float):
         """The way straight out of it at places, by how far it is a little to each side."""
         d = np.stack([self(places + e) - self(places - e) for e in by * np.eye(3)], -1)
         return d / np.maximum(np.linalg.norm(d, axis=-1, keepdims=True), 1e-12)
-
-
-@functools.lru_cache(32)
-def _field(raw: bytes, middle: tuple, reach: float) -> Field:
-    return Field(np.frombuffer(raw).reshape(-1, 3, 3), middle, reach)
-
-
-def field(triangles, middle, reach: float) -> Field:
-    return _field(np.ascontiguousarray(triangles, float).tobytes(), tuple(float(v) for v in np.round(middle, 9)), float(reach))
 
 
 def of_box(half) -> np.ndarray:
