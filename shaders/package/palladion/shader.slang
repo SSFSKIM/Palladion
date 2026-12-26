@@ -780,6 +780,17 @@ public struct AnswersMean {
     }
 }
 
+// For the engine: an answer as an eye takes it, near enough to compare two; 1/255 is a code. `light` is as exposed, and is brought within
+// what a picture shows.
+public float4 seenAnswer(float3 colour, bool light, float share) {
+    const float3 c = max(colour, 0.0), shown = light ? c / (1.0 + max(c.x, max(c.y, c.z))) : min(c, 1.0);
+    return float4(sqrt(shown) * share, share);
+}
+public bool answersPart(Answer a, Answer b, float exposure, float codes) {
+    const float4 off = abs(seenAnswer(a.light ? a.colour * exposure : a.colour, a.light, a.share) - seenAnswer(b.light ? b.colour * exposure : b.colour, b.light, b.share));
+    return max(max(off.x, off.y), max(off.z, off.w)) > codes / 255.0;
+}
+
 // A surface that is painted: what it shows follows from how much light arrives there, by a rule of the author's. A shade with a
 // colour of its own, a shadow with a drawn edge. Nothing is added to the answer, and glass, air, bloom and focus lie over it as
 // over anything else. `reads` is of kReads*; `lamps` is how many the scene names, 0 to 4. In a blurred frame it is asked once, for

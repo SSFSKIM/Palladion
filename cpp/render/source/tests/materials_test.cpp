@@ -212,6 +212,35 @@ struct Vertices : ISurfaceMaterial {
         return good ? metalRough(p.base, 0.0, 0.6) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
     }
 };
+// Rings, squares and thin lines with hard edges; and what each pixel shows of them, worked out here at 256 places of it.
+struct Board : IPaintedSurface {
+    struct Params { float rings, cells, line; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static float3 seen(Params p, float2 at) {
+        const float r = length(at);
+        float3 c = frac(r * p.rings) < 0.5 ? float3(0.9, 0.7, 0.2) : float3(0.05, 0.1, 0.3);
+        const float2 cell = floor(at * p.cells);
+        if (frac((cell.x + cell.y) * 0.5) > 0.25) c = c.zxy;
+        if (abs(frac(at.x * 2.0 + at.y * 0.35) - 0.5) < p.line) c = 1.0;
+        return c;
+    }
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(seen(p, at.own.xy)); }
+};
+struct BoardExactly : IPaintedSurface {
+    struct Params { float rings, cells, line; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const Board.Params q = { p.rings, p.cells, p.line };
+        float3 sum = 0.0;
+        for (uint k = 0u; k < 256u; ++k) {
+            const float2 way = (float2(k & 15u, k >> 4) + 0.5) / 16.0 - 0.5;
+            sum += Board.seen(q, at.own.xy + at.ownX.xy * way.x + at.ownY.xy * way.y);
+        }
+        return shown(sum / 256.0);
+    }
+};
 struct Paper : IDataTexel {
     struct Params { float cells; };
     typealias Texel = float;
@@ -505,6 +534,25 @@ TEST_F(Materials, APaintedSurfaceShowsItsColourWhateverTheExposure) {
     }
     EXPECT_GT(ink, 1500u) << exposure;
     EXPECT_EQ(wrong, 0u) << exposure;
+  }
+}
+
+TEST_F(Materials, AHardEdgeInAMaterialIsDrawnWithoutSteps) {
+  const auto none = [](eval::test::Package&) -> std::vector<U> { return {}; };
+  for (const auto& [name, values, rms] : {std::tuple{"wide", Values{{"rings", {1.7}}, {"cells", {1.3}}, {"line", {0}}}, 2.0}, {"fine", Values{{"rings", {6}}, {"cells", {4}}, {"line", {0}}}, 3.0},
+                                          {"with thin lines", Values{{"rings", {1.7}}, {"cells", {1.3}}, {"line", {0.011}}}, 3.0}}) {
+    Pictures drawn, exact;
+    ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Board", values, +none)}, drawn));
+    ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("BoardExactly", values, +none)}, exact));
+    double sum = 0;
+    std::size_t many = 0, off = 0;
+    for (std::size_t k = 0; k < drawn.at(0).size(); ++k) {
+      const double d = double(drawn[0][k]) - exact.at(0).at(k);
+      sum += d * d, many += d != 0, off += std::abs(d) > 24;
+    }
+    const double found = std::sqrt(sum / double(std::max<std::size_t>(many, 1)));
+    std::printf("[edges] %s: %.2f rms of 255 over %zu channels that differ, %zu by more than 24, the most %d\n", name, found, many, off, apart(drawn[0], exact[0]).first);
+    EXPECT_LE(found, rms) << name;
   }
 }
 

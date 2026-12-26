@@ -166,7 +166,7 @@ std::string examined_surface(const Kernel& k, const std::string& values, const s
 }
 
 constexpr const char* kSurfacePush =
-    "struct PldPush { uint* points; MaterialRun* runs; MaterialLook* looks; MaterialView* view; uint4* rest; uint4* slab; DescriptorHandle<RWTexture2D<uint4>> first; };\n"
+    "struct PldPush { uint* points; MaterialRun* runs; MaterialLook* looks; MaterialView* view; uint4* rest; uint4* slab; uint* marks; uint width; uint pad; DescriptorHandle<RWTexture2D<uint4>> first; };\n"
     "[[vk::push_constant]] ConstantBuffer<PldPush> pldPush;\n";
 /// The same of a surface whose points nobody writes: with what found_points.slang looks at.
 constexpr const char* kFoundPush =
@@ -189,17 +189,21 @@ std::string surface_point(const std::string& words) {
 std::string painted_answers(const Kernel& k) {
   return "    Answer answer;\n"
          "    AnswersMean pldMean = AnswersMean();\n"
-         "    uint pldPlaces = pldAgain ? againPlaces(pldWord) : 1u;\n"
+         "    uint pldPlaces = pldAgain ? againPlaces(pldWord) : pldPush.marks != nullptr && (pldTo & kOfRest) == 0u ? 3u : 1u;\n"
+         "    const uint pldFirst = pldPlaces;\n"
+         "    Answer pldOne;\n"
+         "    const float pldFiner = pldAgain ? kAgainFiner : 1.0;\n"
          "    [loop] while (pldPlaces != 0u) {\n"
          "    MaterialPoint at = pldAt;\n"
          "    float2 pldWay = 0.0;\n"
-         "    if (pldAgain) pldWay = againWay(pldWord, firstbitlow(pldPlaces)), at = pointAside(at, pldWay);\n"
+         "    const bool pldAside = pldAgain || pldPlaces != pldFirst;\n"
+         "    if (pldAside) pldWay = pldAgain ? againWay(pldWord, firstbitlow(pldPlaces)) : probeWay(pldTo), at = pointAside(at, pldWay, pldFiner);\n"
          "    pldPlaces &= pldPlaces - 1u;\n"
          "    uint* pldLight = pldFrom + materialPointWords(" + k.type_name + "::reads);\n"
          "    float pldLasts = 1.0;\n"
          "    [loop] for (uint turn = 0u; turn < 3u; ++turn) {\n"
          "        Arriving pldArrives = readArriving(pldLight, " + std::to_string(k.told) + "u, fromMaterialNormals(pldFrom), pldExposure);\n"
-         "        if (pldAgain) pldArrives = arrivingAside(pldArrives, pldWay);\n"
+         "        if (pldAside) pldArrives = arrivingAside(pldArrives, pldWay, pldFiner);\n"
          "        const Answer one = " + k.type_name + "::eval(p, at, pldArrives);\n"
          "        if (turn == 0u) answer = one;\n"
          "        else answer = mixedAnswers(answer, one, pldLasts);\n"
@@ -209,9 +213,11 @@ std::string painted_answers(const Kernel& k) {
          "        pldLight = pldPush.points + (pldNext + 1u);\n"
          "    }\n"
          "    if (pldAgain) pldMean.add(answer);\n"
+         "    else if (!pldAside) pldOne = answer;\n"
+         "    else if (answersPart(pldOne, answer, pldExposure, 8.0)) writeMark(pldPush.marks, pldPush.width, pldTo);\n"
          "    }\n"
-         "    if (pldAgain) answer = pldMean.mean();\n"
-         "    const uint4 record = answer.packed(pldExposure);\n";
+         "    if (pldAgain) pldOne = pldMean.mean();\n"
+         "    const uint4 record = pldOne.packed(pldExposure);\n";
 }
 /// And on the points of one slab (find_materials.slang), a run of them to a group: `slab` is the slab's record, which is its own
 /// dispatch too, and `runs` begins with the slab's first.

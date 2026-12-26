@@ -23,6 +23,7 @@ struct Bends {
     uint4* others;          // the answers of a pixel's further surfaces
     Slab* slabs;            // of what is asked again: the material's first
     MaterialRun* again;     // likewise its first run
+    uint* marks;            // where a pixel's two answers part
     uint code, shift;       // whose slabs they are, and 1 << shift runs to one of what is asked again
     uint told;              // the material's Code::reads
     uint size;              // px: the width, and the height from bit 16 on
@@ -36,11 +37,9 @@ struct Bends {
 int2 sizeOf() { return int2(g.size & 0xffffu, g.size >> 16); }
 Surfaces surfacesOf() { const Surfaces v = { g.rest, g.k, g.s, g.more }; return v; }
 
-// An answer as an eye takes it, near enough to compare two: 1/255 is a code. Light is brought within what a picture shows.
 float4 seen(uint4 record) {
     const MaterialRecord r = unpackMaterial(record, float3(0.0, 0.0, 1.0));
-    const float3 c = max(r.emitted, 0.0), shown = r.shown ? min(c, 1.0) : c / (1.0 + max(c.x, max(c.y, c.z)));
-    return float4(sqrt(shown) * r.opacity, r.opacity);
+    return seenAnswer(r.emitted, !r.shown, r.opacity);
 }
 // Whose surface it is: the draw, and which copy.
 uint2 whose(uint triangle) {
@@ -67,6 +66,23 @@ static const float kBend = 2.5 / 255.0;
 bool bends(float4 here, bool hasA, float4 a, bool hasB, float4 b) {
     if (hasA && hasB) return most(a + b - 2.0 * here) > 2.0 * kBend || most(a - here) > 24.0 * kBend;
     return (hasA && most(a - here) > 2.0 * kBend) || (hasB && most(b - here) > 2.0 * kBend);
+}
+
+// Whether one of the pixels about `p` has two answers that part (probeWay): the pixel itself, those beside it and corner to corner, and
+// the next after those beside it, which is as far as a thin line goes unseen by any.
+bool parts(int2 p) {
+    const uint around[5] = { 0x4u, 0xeu, 0x1fu, 0xeu, 0x4u };  // of five pixels in a row, two to the left on
+    [ForceUnroll] for (int y = 0; y < 5; ++y) {
+        const int row = p.y + y - 2;
+        if (row < 0 || row >= sizeOf().y) continue;
+        [ForceUnroll] for (int x = 0; x < 5; ++x) {
+            const int2 q = int2(p.x + x - 2, row);
+            if ((around[y] >> uint(x) & 1u) == 0u || q.x < 0 || q.x >= sizeOf().x) continue;
+            const uint2 at = markOf(uint2(q), uint(sizeOf().x));
+            if ((g.marks[at.x] & at.y) != 0u) return true;
+        }
+    }
+    return false;
 }
 
 [shader("compute")]
@@ -100,7 +116,7 @@ void csBends(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
     float4 a, b, c, d;
     const bool hasA = beside(surfaces, p - int2(1, 0), mine, a), hasB = beside(surfaces, p + int2(1, 0), mine, b);
     const bool hasC = beside(surfaces, p - int2(0, 1), mine, c), hasD = beside(surfaces, p + int2(0, 1), mine, d);
-    if (!bends(here, hasA, a, hasB, b) && !bends(here, hasC, c, hasD, d) && (hasA || hasB || hasC || hasD)) return;
+    if (!parts(p) && !bends(here, hasA, a, hasB, b) && !bends(here, hasC, c, hasD, d) && (hasA || hasB || hasC || hasD)) return;
     uint* counts = (uint*)g.view + (g.view->againListed + g.code);
     const uint place = ((Atomic<uint>*)counts)->add(1u), room = g.view->againRoom;
     if (place >= room) return;  // the frame is drawn again

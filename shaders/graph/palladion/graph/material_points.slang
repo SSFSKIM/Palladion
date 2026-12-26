@@ -164,24 +164,38 @@ public float2 againWay(uint word, uint k) {
 }
 // How much finer than the pixel one of them is.
 public static const float kAgainFiner = 0.25;
+// What no pixel's own answer tells: a line much thinner than a pixel lies between their middles, and one that comes and goes as the
+// camera moves is the worst there is. So a point is asked at a second place of its pixel too, only to see whether the answers part. The
+// place is another for each of four by four pixels, so that a line of a quarter of a pixel's width, whichever way it runs, is met by one
+// of any four along it. `marks`: a bit for each pixel, `width` pixels in a row.
+public float2 probeWay(uint target) {
+    const float4 off = float4(-0.375, 0.125, -0.125, 0.375);
+    const uint x = target & 32767u, y = target >> 15;
+    return float2(off[(y + 2u * x) & 3u], off[(x + 2u * y) & 3u]);
+}
+public uint2 markOf(uint2 pixel, uint width) { return uint2((width + 31u) / 32u * pixel.y + pixel.x / 32u, 1u << (pixel.x & 31u)); }
+public void writeMark(uint* marks, uint width, uint target) {
+    const uint2 at = markOf(uint2(target & 32767u, target >> 15), width);
+    ((Atomic<uint>*)(marks + at.x))->or(at.y);
+}
 // The point a part of a pixel aside, on the surface's plane. What an author reads of the pixel's size stays the pixel's.
-public MaterialPoint pointAside(MaterialPoint at, float2 way) {
+public MaterialPoint pointAside(MaterialPoint at, float2 way, float finer) {
     at.position += at.positionX * way.x + at.positionY * way.y;
     at.own += at.ownX * way.x + at.ownY * way.y;
     at.normal = normalize(at.normal + at.normalX * way.x + at.normalY * way.y);
     at.uv += at.uvX * way.x + at.uvY * way.y, at.uv2 += at.uv2X * way.x + at.uv2Y * way.y;
-    at.positionX *= kAgainFiner, at.positionY *= kAgainFiner, at.ownX *= kAgainFiner, at.ownY *= kAgainFiner;
-    at.normalX *= kAgainFiner, at.normalY *= kAgainFiner;
-    at.uvX *= kAgainFiner, at.uvY *= kAgainFiner, at.uv2X *= kAgainFiner, at.uv2Y *= kAgainFiner;
-    at.steps /= kAgainFiner;
+    at.positionX *= finer, at.positionY *= finer, at.ownX *= finer, at.ownY *= finer;
+    at.normalX *= finer, at.normalY *= finer;
+    at.uvX *= finer, at.uvY *= finer, at.uv2X *= finer, at.uv2Y *= finer;
+    at.steps /= finer;
     return at;
 }
-Amount amountAside(Amount a, float2 way, float least) { return Amount(max(a.value + dot(a.slope, way), least), a.slope * kAgainFiner); }
-public Arriving arrivingAside(Arriving at, float2 way) {
-    at.together = amountAside(at.together, way, 0.0), at.open = amountAside(at.open, way, 0.0), at.shine = amountAside(at.shine, way, 0.0);
+Amount amountAside(Amount a, float2 way, float least, float finer) { return Amount(max(a.value + dot(a.slope, way), least), a.slope * finer); }
+public Arriving arrivingAside(Arriving at, float2 way, float finer) {
+    at.together = amountAside(at.together, way, 0.0, finer), at.open = amountAside(at.open, way, 0.0, finer), at.shine = amountAside(at.shine, way, 0.0, finer);
     [ForceUnroll] for (uint k = 0u; k < kMostLamps; ++k) {
-        at.lamps[k].arrives = amountAside(at.lamps[k].arrives, way, 0.0);
-        at.lamps[k].facing = amountAside(at.lamps[k].facing, way, -1.0);
+        at.lamps[k].arrives = amountAside(at.lamps[k].arrives, way, 0.0, finer);
+        at.lamps[k].facing = amountAside(at.lamps[k].facing, way, -1.0, finer);
     }
     return at;
 }
