@@ -180,6 +180,12 @@ bool some_answer(const Node& n) { return n.params[kAnswers].hash != ir::Hash{}; 
 bool behind(const Node& n, const void* frame) {
   return some_glass(n) && clear(taken_by(*regions::FrameContext::from(frame).description->scene3));
 }
+// Whether some of what light goes through moves in the shutter. A surface that asks for itself then asks of that itself too:
+// two rays, of a half of the shutter each, say too little of where a pane has been.
+bool sheer_moves(const Movers& m, const view3d::Takes& taken) {
+  const auto of = [&](U draw) { return draw < taken.words.size() && taken.words[draw] != 0; };
+  return m.copies || std::ranges::any_of(m.draws, of) || std::ranges::any_of(m.shapes, of);
+}
 U variant(const Node& n) { return U(some_glass(n)) + 2 * U(some_moves(n)); }  // of variants()
 std::vector<std::shared_ptr<const gpu::ShaderModule>> variants() { return {shaders::shared_rays(), shaders::shared_rays_glass(), shaders::shared_rays_moves(), shaders::shared_rays_glass_moves()}; }
 const view3d::FrameData& view_of(const void* frame) {
@@ -252,8 +258,7 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U cop
     if (clear(taken)) f.apart = kGlassRays;
   }
   const Movers m = some_moves(n) ? movers(d, a.step) : Movers{};
-  const auto of_glass = [&](U draw) { return draw < taken.words.size() && taken.words[draw] != 0; };
-  if (some_glass(n) && (m.copies || std::ranges::any_of(m.draws, of_glass) || std::ranges::any_of(m.shapes, of_glass))) f.sheer |= 2;
+  if (some_glass(n) && sheer_moves(m, taken)) f.sheer |= 2;
   A more = some_moves(n) ? put_after(d, &view, a.step, taken, m, view3d::chunk_draws(view), copies_of(n, c.frame, view, copies), f, c.stream[0].data())
                                : put_after(d, &view, a.step, taken, {}, {}, nullptr, f, c.stream[0].data());
   if (const auto in = insides(*d.scene3, a.lamps); !in.empty()) {
@@ -320,7 +325,11 @@ void record(RecordContext& c) {
   // Of csFirst too, which looks whether anything translucent is on a way.
   if (more < c.uses.size()) p.glass = e->handle(c.uses[more][0]);
   gpu::Pipeline* pipeline = c.pipelines[some_moves(n) * steps().size() + mine[at]];
-  if (s.behind && behind(n, c.frame)) pipeline = c.pipelines[2 * steps().size() + 3 * some_moves(n) + std::ranges::count_if(std::span(steps()).first(mine[at]), &Step::behind)];
+  const auto itself = [&] {
+    const auto& d = *regions::FrameContext::from(c.frame).description;
+    return std::string_view(s.entry) == "csOwn" && some_moves(n) && sheer_moves(movers(d, asked_of(*d.scene3, n).step), taken_by(*d.scene3));
+  };
+  if (s.behind && behind(n, c.frame) && !itself()) pipeline = c.pipelines[2 * steps().size() + 3 * some_moves(n) + std::ranges::count_if(std::span(steps()).first(mine[at]), &Step::behind)];
   const Over over = over_of(s);
   if (over != Over::Whole) {
     A& to = s.part == Of::Edge ? p.edge : s.part == Of::Seen ? p.seen : p.between;
