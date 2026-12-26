@@ -706,7 +706,7 @@ TEST(FinishGpu, AWallInTheLightKeepsItsBrightnessUnderBloom) {
   };
   const Grey wall{.437102, .507495};
   for (const auto& [name, lamp, half] : {std::tuple{"a wall at the key light", Grey{.607044, .907436}, 0.}, {"at twice that", Grey{.759381, 1.617436}, 0.}, {"at four times", Grey{.871010, 2.866883}, 0.},
-                                         {"a lamp of 4 px", Grey{.953325, 8.686505}, 2.}, {"a lamp of 40 px", Grey{.953325, 8.686505}, 20.}, {"a panel of 40 px", Grey{.759381, 1.617436}, 20.}}) {
+                                         {"a lamp of 4 px", Grey{.953325, 8.686505}, 2.}, {"a very bright one of 4 px", Grey{.953325, 75.7393}, 2.}, {"a very bright one of 2 px", Grey{.953325, 75.7393}, 1.}, {"a lamp of 40 px", Grey{.953325, 8.686505}, 20.}, {"a panel of 40 px", Grey{.759381, 1.617436}, 20.}}) {
     Light shown(width, height), bright(width, height);
     for (U y = 0; y < height; ++y)
       for (U x = 0; x < width; ++x) {
