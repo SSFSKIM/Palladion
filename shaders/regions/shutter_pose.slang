@@ -498,15 +498,14 @@ bool isWhole<let kind : uint>(uint k, uint tile, float2 at, float t, float lasts
     const ViewRef r = g.views[k];
     const PosedRef q = posedOf(k);
     const float interval = lasts / (r.time.z - r.time.y);
-    if (m.seen != k || (m.hit.any && !isAlone(r, q, m.hit, t, starts.apart, interval * r.motion0.Load(clamped(m.hit.at))))) return false;
-    const uint n = looks(starts, lasts);
+    if (m.seen != k || m.hides > 0.0 || (m.hit.any && !isAlone(r, q, m.hit, t, starts.apart, interval * r.motion0.Load(clamped(m.hit.at))))) return false;
+    const uint n = looks(starts, lasts), slot = slotOf(k, 0, 0, tile);
     Last from = starts.solid;
     [loop] for (uint i = 0u; i < n && n > 1u; ++i) {
         const float then = t + ((float(i) + 0.5) / float(n) - 0.5) * lasts;
-        uint view = k;
         float hides;
-        const Found f = seenAt(view, tile, at, then, false, from, hides);
-        if (view != k || f.any != m.hit.any || f.set != m.hit.set || (f.any && !isAlone(r, q, f, then, starts.apart, interval * r.motion0.Load(clamped(f.at))))) return false;
+        const Found f = search<0>(k, slot, at, then, false, from, hides);
+        if (hides > 0.0 || f.any != m.hit.any || f.set != m.hit.set || (f.any && !isAlone(r, q, f, then, starts.apart, interval * r.motion0.Load(clamped(f.at))))) return false;
     }
     return true;
 }
@@ -547,17 +546,17 @@ bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint 
         expose<kind == GLASS, places>(from, at, at - past(r, t) * starts.here, moment, others, of, sum);
         return true;
     }
-    if (places == PLACES || (places == BOTH && of != kPixel)) {
-        const float then = placeTime(of, t, lasts);
-        const Middle m = seenThen<kind>(k, tile, at, then, true, starts, moved);
+    const bool ofPlace = places == PLACES || (places == BOTH && of != kPixel);
+    if (!ofPlace && sum.missed) return true;
+    const float then = ofPlace ? placeTime(of, t, lasts) : t;
+    const Middle m = seenThen<kind>(k, tile, at, then, ofPlace, starts, moved);
+    if (ofPlace) {
         float4 c;
         float3 d;
         placeLight<kind == GLASS>(k, m, starts, then, lasts, c, d);
         gather(sum.all, placeFrom(c, d, through.x, kind == GLASS, through.y), share);
         return true;
     }
-    if (places == PLACES || sum.missed) return true;
-    const Middle m = seenThen<kind>(k, tile, at, t, false, starts, moved);
     if (!isWhole<kind>(k, tile, at, t, lasts, starts, m)) {
         sum.missed = moved = true;
         return true;
