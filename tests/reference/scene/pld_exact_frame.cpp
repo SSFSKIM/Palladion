@@ -102,6 +102,7 @@ void write_unfinished(const std::string& dir, const std::array<int, 2>& whole, c
     if (v.empty()) std::filesystem::remove(path);  // of an earlier frame
     else write_raw(path, v.data(), v.size() * sizeof(float));
   };
+  put("seen_count", u.seen_count), put("seen", u.seen), put("seen_from", u.seen_from);
   put("bloom_off", u.bloom_off), put("halation_off", u.halation_off), put("glare_off", u.glare_off);
   put("value", u.value), put("value_error", u.value_error), put("taken", u.taken), put("taken_error", u.taken_error), put("bloom", u.bloom), put("bloom_error", u.bloom_error);
   put("halation", u.halation), put("halation_error", u.halation_error), put("glare", u.glare), put("glare_error", u.glare_error), put("fixed", fixed);
@@ -110,10 +111,12 @@ void write_unfinished(const std::string& dir, const std::array<int, 2>& whole, c
   const std::string text = about + scene::written_out(finish);
   write_raw(dir + "/about.txt", text.data(), text.size());
 }
-scene::Finished finish_with(const scene::Unfinished& u, const scene::Finish& finish, const scene::Output& output, const std::string& look, scene::Primaries primaries, int threads) {
-  if (!(finish.glare > 0)) return scene::finished(u, finish, threads, {}, output);
-  const scene::Look bright = scene::Look(look, PALLADION_AGX_OCIO, primaries).with(100, 1);
-  return scene::finished(u, finish, threads, [&](const scene::Vec& light) { return bright(scene::lit_in(primaries, light)); }, output);
+scene::Finished finish_with(const scene::Unfinished& u, const scene::Finish& finish, const scene::Output& output, const std::string& look, int threads) {
+  if (!finish.spreads()) return scene::finished(u, finish, threads, nullptr, output);
+  const scene::Look of(look, PALLADION_AGX_OCIO, scene::Primaries::Rec2020), own = of.with(output.peak, 1, output.rec2020), bright = of.with(100, 1);
+  const auto grey = [](const scene::Look& look) { return [&look](double l) { return std::max(0.0, scene::largest(look({l, l, l}))); }; };
+  const scene::Screens screens{scene::Shoulder(grey(own), grey(bright), output.peak), [&](const scene::Vec& light) { return bright(scene::to_rec2020(light)); }};
+  return scene::finished(u, finish, threads, &screens, output);
 }
 /// SMPTE ST 2084's signal of each channel of a finished picture for PQ, white at 203 of its 10,000 nits.
 void write_pq(const std::string& path, std::vector<float> v) {
@@ -145,12 +148,13 @@ int finish_of_parts(const std::string& from, const std::string& out, int threads
   };
   u.value = get("value"), u.value_error = get("value_error"), u.taken = get("taken"), u.taken_error = get("taken_error"), u.bloom = get("bloom"), u.bloom_error = get("bloom_error");
   u.halation = get("halation"), u.halation_error = get("halation_error"), u.glare = get("glare"), u.glare_error = get("glare_error");
+  u.seen_count = get("seen_count"), u.seen = get("seen"), u.seen_from = get("seen_from");
   u.bloom_off = get("bloom_off"), u.halation_off = get("halation_off"), u.glare_off = get("glare_off");
   const std::size_t pixels = u.value.size() / 3;
   u.height = height;
   if (u.width <= 0 || height <= 0 || std::size_t(height) * std::size_t(u.width) != pixels || u.cells != scene::cells_for(height)) throw std::runtime_error("these are not the parts of one whole frame");
   const scene::Output output = screen == "pq" ? scene::Output::pq(bends) : scene::Output{.bends = bends};
-  scene::Finished f = finish_with(u, finish, output, look, primaries == "srgb" ? scene::Primaries::Srgb : scene::Primaries::Rec2020, threads);
+  scene::Finished f = finish_with(u, finish, output, look, threads);
   const std::vector<float> fixed = get("fixed");
   if (!fixed.empty() && fixed.size() != pixels * 5) throw std::runtime_error("what is fixed to the frame is not told for all of it");
   if (!fixed.empty())
@@ -474,7 +478,7 @@ int run(int argc, char** argv) {
           for (const double v : {p.color.x, p.color.y, p.color.z, p.alpha, all.fixed[0]->error(x, y)}) fixed.push_back(float(v));
         }
     if (ask.only.empty()) {
-      scene::Finished f = finish_with(*unfinished, *finish, output, looks[0].name(), choices.primaries, ask.threads);
+      scene::Finished f = finish_with(*unfinished, *finish, output, looks[0].name(), ask.threads);
       if (lies_over)
         for (std::size_t i = 0; i < pixels; ++i) {
           std::vector<scene::Fixed> paints;
@@ -552,6 +556,16 @@ int run(int argc, char** argv) {
     if (unfinished) {
       scene::Unfinished& u = *unfinished;
       const std::size_t parts = std::size_t(u.cells) * std::size_t(u.cells);
+      if (!u.seen_count.empty()) {  // so many numbers for each pixel
+        std::vector<float> some;
+        std::size_t from = 0;
+        for (std::size_t p = 0; p < u.seen_count.size(); ++p) {
+          const std::size_t n = std::size_t(u.seen_count[p]) * scene::Places::kNumbers, x = p % std::size_t(whole[0]), y = p / std::size_t(whole[0]);
+          if (x >= std::size_t(crop[0]) && x < std::size_t(crop[0] + crop[2]) && y >= std::size_t(crop[1]) && y < std::size_t(crop[1] + crop[3])) some.insert(some.end(), u.seen.begin() + std::ptrdiff_t(from), u.seen.begin() + std::ptrdiff_t(from + n));
+          from += n;
+        }
+        u.seen = std::move(some), cut(u.seen_count, 1), cut(u.seen_from, 1);
+      }
       cut(u.value, 3), cut(u.value_error, 3), cut(u.taken, 3), cut(u.taken_error, 3), cut(u.bloom, 3 * parts), cut(u.bloom_error, 3), cut(u.halation, parts), cut(u.halation_error, 1);
       cut(u.glare, 3 * parts), cut(u.glare_error, 3), cut(u.bloom_off, 3), cut(u.halation_off, 1), cut(u.glare_off, 3), cut(fixed, 5), u.width = crop[2], u.height = crop[3];
     }
@@ -611,7 +625,7 @@ int run(int argc, char** argv) {
         j.kv("exposure", finish->exposure).kv("bloom", finish->bloom).kv("bloom_from", finish->bloom_from).kv("halation", finish->halation).kv("glare", finish->glare).kv("corners", finish->corners);
         j.kv("contrast", finish->contrast).kv("contrast_around", finish->contrast_around).kv("saturation", finish->saturation), of("tint_darks", finish->darks), of("tint_lights", finish->lights);
         // The spread light is a pixel's mean, told by so many parts of each pixel's side; what the bloom takes is taken at each place.
-        j.kv("grain_stated_not_drawn", finish->grain).kv("dither", "none").kv("spread", "a pixel's mean").kv("bloom_takes", "at each place and moment").kv("cells", unfinished->cells).kv("cells_leave", "under 0.0034 of the narrowest glow's height");
+        j.kv("grain_stated_not_drawn", finish->grain).kv("dither", "none").kv("spread", "a pixel's mean").kv("comes_over_3d", "by the look's shoulder, at each place and moment").kv("cells", unfinished->cells).kv("cells_leave", "under 0.0034 of the narrowest glow's height");
       }
       j.end();
     }
