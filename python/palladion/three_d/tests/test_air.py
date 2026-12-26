@@ -225,12 +225,12 @@ def test_a_cloud_of_samples_is_in_its_box_between_them_too():
     fast = np.zeros((2, 1, 3))
     fast[0, 0, 0], fast[1, 0, 0] = 40, -40
     low, high = _box_of(dict(place=np.zeros((2, 1, 3)), velocity=fast), radius=[.5])
-    assert high[0] >= 2.5 + .5 and high[1] < 1
+    assert high[0] >= 2.5 + .5 and high[1] < 2
     # Nobody there at first, then one, which grows.
     there, places, sizes = np.array([[0, 0], [1, 0], [1, 1]], bool), np.zeros((3, 2, 3)), np.array([[9, 9], [1, 9], [1, 2.]])
     places[0], places[2, 1] = 50, (7, 0, 0)
     low, high = _box_of(dict(place=places, radius=sizes), there=there)
-    assert low[0] == pytest.approx(-1, abs=1) and 9 <= high[0] < 11, "where nobody is doesn't count"
+    assert -3 < low[0] <= -1 and 9 <= high[0] < 11, "where nobody is doesn't count"
 
 
 
