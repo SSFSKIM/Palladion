@@ -103,7 +103,7 @@ def test_up_and_along():
 
 def test_what_is_combed_goes_with_the_thing():
     ball = P.Sphere()
-    combed, live = P.Rows.on(ball, 5, along=P.IN), P.Rows.on(ball, 5, along=lambda r: P.IN)
+    combed, live = P.Rows.on(ball, 5, along=P.IN), P.Rows.on(ball, 5, along=lambda r: (0 * X.time(), 0, -1))
     T = [turn(of(combed, "turn", k)) for k in range(5)]
     np.testing.assert_allclose(T, [turn(of(live, "turn", k)) for k in range(5)], atol=1e-6)
     ball.rotate(np.pi / 2, P.RIGHT)
@@ -127,6 +127,59 @@ def test_along_its_own_u_and_v(mirrored):
         P.Rows.on(P.Mesh([(0, 0, 0), (2, 0, 0), (1, 1, 0)], [(0, 1, 2)]), 5, along="u")
     with pytest.raises(DiagnosticError, match="'u' or 'v'"):
         P.Rows.on(sheet, 5, along="w")
+
+
+def test_a_comb_by_the_row_is_told_once():
+    ball = P.Sphere()
+    of_place = lambda r: r.place[2] * P.RIGHT + r.lean * P.UP + .2 * r.random("stray") * P.OUT  # noqa: E731
+    rows = P.Rows.on(ball, 5, lean=lambda r: r.own[0], along=of_place)
+    listed = P.Rows.on(ball, 5, along=np.stack([rows.stood[:, 2], rows.stood[:, 0], .2 * rows_random(rows)], 1))
+    T = [turn(of(rows, "turn", k)) for k in range(5)]
+    np.testing.assert_allclose(T, [turn(of(listed, "turn", k)) for k in range(5)], atol=1e-6)
+    ball.rotate(np.pi / 2, P.RIGHT)
+    np.testing.assert_allclose([turn(of(rows, "turn", k)) for k in range(5)], np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]]) @ T, atol=1e-6)
+
+
+def rows_random(rows, name="stray"):
+    from palladion.rows import chances
+
+    return chances(len(rows), 0, name)
+
+
+def test_a_row_knows_its_part_and_its_own_place_and_numbers():
+    near, far = P.Sphere(), P.Group(P.Box(1, 1, 1), P.Sphere()).shift(5 * P.RIGHT)
+    rows = P.Rows.on(P.Group(near, far), 40, which=lambda r: r.part, a=lambda r: r.random("a"), b=lambda r: r.random("b") + 2 * r.random("a"))
+    for k in range(6):
+        there = rows.stood[k, 0] > 3
+        assert of(rows, "which", k) == there
+        np.testing.assert_allclose(of(rows, "own", k), rows.stood[k] - (5 * there, 0, 0), atol=1e-6)
+        assert of(rows, "b", k) != 3 * of(rows, "a", k)
+    assert of(P.Rows(3, a=lambda r: r.random("a")), "a", 2) == of(P.Rows(9, a=lambda r: r.random("a")), "a", 2)
+    assert (P.Rows.on(P.Group(near, far), 40, where=lambda r: r.part < .5).stood[:, 0] < 2).all()
+
+
+def test_none_grows_within_another_of_the_things():
+    a, b = P.Sphere(), P.Cylinder(radius=.6, height=3)
+    hidden = P.Rows.on(P.Group(a, b), 4000, where=lambda r: r.inside)
+    seen = P.Rows.on(P.Group(a, b), 4000, where=lambda r: ~r.inside)
+    for rows, inside in (hidden, True), (seen, False):
+        p, part = rows.stood, np.concatenate([of(rows, "part", k) for k in range(400)])
+        r, z = np.hypot(p[:400, 0], p[:400, 1]), abs(p[:400, 2])
+        within = np.where(part == 0, (r < .6) & (z < 1.5), np.hypot(r, z) < 1)
+        sure = np.where(part == 0, abs(r - .6) > .01, abs(np.hypot(r, z) - 1) > .01)
+        assert sure.sum() > 300 and (within == inside)[sure].all()
+
+
+def test_what_a_part_lacks_is_said():
+    square = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [(0, 1, 2), (0, 2, 3)]
+    pair = P.Group(P.Mesh(*square, uvs=[(.5, .5)] * 4, values=[3, 3, 3, 3], color=P.RED), P.Mesh(*square).shift(3 * P.RIGHT))
+    with pytest.raises(DiagnosticError, match="its part 1, a Mesh, has no u and v"):
+        P.Rows.on(pair, 5, long=lambda r: r.uv[0])
+    assert of(P.Rows.on(pair[0], 5, long=lambda r: r.value), "long", 1) == pytest.approx(3)
+    bright = P.Rows.on(P.Mesh(*square, vertex_colors=np.full((4, 3), 2.5)), 5, mine=lambda r: tuple(r.color)[0])
+    assert of(bright, "mine", 0) > 1.4
+    with pytest.raises(DiagnosticError, match="one size along x, y and z"):
+        P.Rows.on(P.Mesh(*square), 3, size=(1, .1, 1))
 
 
 def test_places_that_the_author_has():
@@ -264,3 +317,20 @@ def test_they_lie_on_a_mesh_by_samples(sliding, tmp_path, monkeypatch):
     s.add(cloth, P.Copies(P.Cone(.02, .1), rows))
     s.wait(1)
     s.to_wire()
+
+
+def test_a_joint_of_the_cores_nodes():
+    from palladion.core import Group
+
+    joint = Group(P.Mesh([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)]).node)
+    joint.translation = (4, 0, 0)
+    assert (P.Rows.on(P.Mobject(joint), 9).stood[:, 0] >= 4).all()
+
+
+def test_eighty_thousand_hairs_are_dealt_in_a_moment():
+    import time
+
+    body = P.Group(P.Sphere(radius=1), P.Sphere(radius=.6).shift(P.RIGHT))
+    before = time.process_time()
+    P.Rows.on(body, 80_000, where=lambda r: ~r.inside, along=lambda r: r.place - 3 * P.OUT)
+    assert time.process_time() - before < 5
