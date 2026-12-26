@@ -17,6 +17,10 @@ find_program(PLD_SPIRV_CROSS spirv-cross PATHS "${PALLADION_ENV_VULKAN_SDK}/bin"
 # Cached: the function runs in other directories' scopes.
 set(PLD_PYTHON "${Python3_EXECUTABLE}" CACHE INTERNAL "")
 set(PLD_SHADERC "${CMAKE_CURRENT_SOURCE_DIR}/pld_shaderc.py" CACHE INTERNAL "")
+find_package(zstd CONFIG REQUIRED)
+add_executable(pld-pack pack.cpp)
+target_link_libraries(pld-pack PRIVATE zstd::libzstd_static)
+set(PLD_PACK_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/pack.cpp" CACHE INTERNAL "")
 set(PLD_SHADERS_COMMON "${CMAKE_SOURCE_DIR}/shaders/common" CACHE INTERNAL "")
 
 function(pld_shader_library target)
@@ -57,7 +61,8 @@ endfunction()
 #
 # <target> is a static library linking pld_gpu (not pld_rhi), whose header <target>.h (include as
 # "palladion/shaders/<target>.h") declares `std::shared_ptr<const palladion::gpu::ShaderModule> <namespace>::<module>()`
-# for each module: SPIR-V and Metal text, the entry points, no bind-group layout. NO_CONTRACT pins floating-point
+# for each module: SPIR-V and Metal text (packed in the program, palladion/gpu/packed_module.h), the entry points, no
+# bind-group layout. NO_CONTRACT pins floating-point
 # contraction off in both and sets the modules' noContract mark. Every module whose numbers reach a picture has it: NVIDIA's
 # driver compiles a pipeline that runs often again in the background, and the second version of a kernel without it fuses
 # other products with their sums, so the same frame came out with other bytes some seconds after a process began
@@ -88,8 +93,9 @@ function(pld_gpu_shader_library target)
       BYPRODUCTS "${out}/${name}.push.json"
       COMMAND "${PLD_PYTHON}" "${PLD_SHADERC}" gpu --src "${abs}" --out-dir "${out}"
               --namespace "${A_NAMESPACE}" -I "${PLD_SHADERS_GPU}" ${flags}
-              --slangc "${PLD_SLANGC}" --spirv-val "${PLD_SPIRV_VAL}" --depfile "${out}/${name}.d"
-      DEPENDS "${abs}" "${PLD_SHADERC}"
+              --slangc "${PLD_SLANGC}" --spirv-val "${PLD_SPIRV_VAL}" --pack "$<TARGET_FILE:pld-pack>"
+              --depfile "${out}/${name}.d"
+      DEPENDS "${abs}" "${PLD_SHADERC}" "${PLD_PACK_SOURCE}"
       DEPFILE "${out}/${name}.d"
       COMMENT "pld_shaderc gpu ${name}.slang"
       VERBATIM)
@@ -106,6 +112,7 @@ function(pld_gpu_shader_library target)
   add_library(${target} STATIC ${gen_sources} "${header}")
   target_include_directories(${target} PUBLIC "${out}/include")
   target_link_libraries(${target} PUBLIC pld_gpu)
+  add_dependencies(${target} pld-pack)
 endfunction()
 
 # The toolchain's own tests, against the pinned slangc and the SDK's SPIR-V
