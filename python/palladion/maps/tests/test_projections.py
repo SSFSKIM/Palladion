@@ -196,6 +196,25 @@ def test_land_opposite_to_the_middle_goes_out_to_the_edge() -> None:
     assert np.hypot(x, y).max() == pytest.approx(world.width / 2, abs=.01)
 
 
+def test_a_disc_opens_without_growing_beyond_both_its_ends() -> None:
+    near = P.Projection(distance=lambda c: X.log(1 + 4 * c))
+    for before, after in (("globe", near), ("globe", "azimuthal equidistant"), (near, "equal earth")):
+        world = P.WorldMap(before, middle="Seoul", look_at="Seoul" if before == "globe" else None)
+        world.set(projection=after, look_at=None, middle="Seoul" if before == "globe" else 0)
+        way = world._shared.views
+        round_ = [v["size"] * float(looking._edge(v)) for v in way if any(pr.is_about(n) for n, w in looking.shares_of(v).items() if w > 0) or before == "globe"]
+        assert len(round_) > 0 and max(round_) < 1.02 * max(4.2, round_[0], round_[-1]), (before, after)
+
+
+def test_a_film_of_many_maps_is_built() -> None:
+    scene = P.Scene()
+    world = P.Globe(look_at="Seoul")
+    scene.add(world)
+    for said in (dict(projection="azimuthal equidistant", middle="Seoul"), dict(projection="robinson", middle=127, look_at=None), dict(projection="gnomonic", middle=0)):
+        scene.play(world.animate.set(**said), run_time=.2)
+    assert scene.to_wire()
+
+
 def test_from_one_kind_of_map_to_the_other_it_goes_through_the_globe() -> None:
     scene, earth = P.Scene(), P.WorldMap("robinson", graticule=True)
     scene.add(earth, earth.pin("Seoul", P.Square(.1)), earth.route("Seoul", "Paris"), earth.dots(["Seoul", "Paris"]))

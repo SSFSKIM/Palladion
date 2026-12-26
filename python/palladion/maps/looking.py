@@ -251,11 +251,30 @@ def followed(way) -> tuple:
     return tuple(out)
 
 
+def _edge(v: dict):
+    """How far out in the picture the edge of a map about a point lies, or of the ball as it opens into one, in lengths of a radian where the map is looked at."""
+    shares = {n: w for n, w in shares_of(v).items() if pr.is_about(n)}
+    k = 1.0
+    for w in shares.values():
+        k = k - w
+    k = pr.most(k, pr.FLAT)
+    return np.sin(pr.least(k * pr.spread(shares, pr.reach_of(shares)), PI / 2)) / k
+
+
+def _steady(a: dict, b: dict, frame_high: float):
+    """By what the size is more, on the way from a to b, so that the disc between them grows or shrinks evenly: it would open far beyond both. `share`: of the way, `v`:
+    the numbers there. A view so near that the disc's edge is out of the frame keeps the size of what it shows."""
+    e = _edge(a), _edge(b)
+    seen = pr.most(a["size"] * e[0], b["size"] * e[1]) / frame_high
+    much = pr.held((.9 - seen) / .3, 0, 1)
+    return lambda share, v: np.exp(much * (np.log(e[0]) * (1 - share) + np.log(e[1]) * share - np.log(_edge(v))))
+
+
 def ways(start: dict, to: dict, before: str, after: str, frame: tuple, along=None, through: bool = False) -> dict:
     """For each number a function of the share of the way: a long flight goes up and comes down as far as its length asks, on
     the path of van Wijk and Nuij, which a viewer sees move at one speed; the edge of a flat map opens behind the globe. `before` and
     `after`: the projections. `through`: it goes through the globe (`through_globe`). With `along`, a way over the Earth, it goes along that at an even height."""
-    frame_high = frame[1]
+    frame_high, names = frame[1], flats(to)  # as they are now: a later play adds to them
     flat0, flat1 = (n != "globe" and not pr.is_about(n) for n in (before, after))
     l0, l1 = start["lon"] - start["turn"], to["lon"] - to["turn"]
     x0 = pr.turned(l0 - start["cut"]) if flat0 else 0.0
@@ -326,17 +345,28 @@ def ways(start: dict, to: dict, before: str, after: str, frame: tuple, along=Non
                 t = pr.held(1 - 2 * r, 0, 1)
                 return t * t * (3 - 2 * t)
 
-            for n in flats(to):
+            for n in names:
                 out[share(n)] = lambda r, n=share(n): start[n] * closes(r) + to[n] * closes(1 - r)
             larger = np.log(pr.most(size(.5), globe_size(.34 * frame_high)) / size(.5))
 
             def between(r):  # the globe between them stands as large in the frame as a globe does
                 return size(r) * np.exp(larger * (1 - closes(r) - closes(1 - r)))
 
-            out["size"] = between
+            middle_ = {share(n): 0.0 for n in names} | {"size": between(.5)}
+            first, last = _steady(start, middle_, frame_high) if round0 else None, _steady(middle_, to, frame_high) if round1 else None
+
+            def even(r):
+                v = {share(n): out[share(n)](r) for n in names}
+                a = first(pr.least(2 * r, 1.0), v) if round0 else 1.0
+                return between(r) * pr.where(r < .5, a, last(pr.most(2 * r - 1, 0.0), v) if round1 else 1.0)
+
+            out["size"] = even
             half = {n: (lambda r, n=n: pr.where(r < .5, start[n], to[n])) for n in ABOUT}
         else:
             half = {n: (lambda r, v=(to if round1 else start)[n]: v + 0 * r) for n in ABOUT}
+            if before != after:
+                steady = _steady(start, to, frame_high)
+                out["size"] = lambda r: size(r) * steady(r, {share(n): out[share(n)](r) for n in names})
         out |= half
     return out
 
