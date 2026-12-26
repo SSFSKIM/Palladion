@@ -760,7 +760,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     }
     roots.around = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest,
                        const graph::TodayRoots::FirstView* first) {
-      if (keyed && keyed->round && !nearest) return lit->add(b, surfaces, step, whole, opacity, false, nullptr, copied, sky::Lit::Goes{keyed->kept(b, *description, surfaces, step, copied)});
+      if (keyed && keyed->round && !nearest) return lit->add(b, surfaces, step, whole, opacity, false, nullptr, copied, sky::Lit::Goes{keyed->kept(b, *description, surfaces, step, copied), keyed->lamps ? std::uint32_t(kept::nodes_of(*description->scene3).size()) : 0});
       return lit->add(b, surfaces, step, whole, opacity, nearest, first, copied);
     };
     if (registry_->kind(sky::kSkyMirror))

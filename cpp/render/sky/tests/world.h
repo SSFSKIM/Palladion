@@ -95,10 +95,10 @@ inline void register_reader(Registry& r) {
 /// Runs an instance's units one after another. `out` gets what its outputs wrote for the CPU, one after another; `again`: something was
 /// larger than its room, which `capacities` has learned. `times`, where the context asks for them: each pass's name and
 /// nanoseconds. `why`: what each verdict that asked for the frame again demanded, by kind and capacity. `said`: the words that
-/// each node's report came back with.
+/// each node's report came back with. `gpu`: the nanoseconds of its submissions.
 inline void run(gpu::Device& d, const Instance& inst, InstanceContext& ctx, CapacityTable& capacities, std::vector<std::uint8_t>& out, bool& again,
                 std::vector<std::pair<std::string, A>>* times = nullptr, std::map<std::string, U>* why = nullptr,
-                std::map<std::string, std::vector<U>>* said = nullptr) {
+                std::map<std::string, std::vector<U>>* said = nullptr, A* gpu = nullptr) {
   std::string error;
   for (U n = 0; n < inst.units.size() && !again; ++n) {
     const Unit& unit = inst.units[n];
@@ -132,7 +132,9 @@ inline void run(gpu::Device& d, const Instance& inst, InstanceContext& ctx, Capa
     for (U s = 0; s < unit.graph.segments.size(); ++s) segs.push_back({rec, s});
     const auto serial = d.submit(segs);
     ASSERT_NE(serial, 0u) << rec->refusal();
-    ASSERT_EQ(d.wait(serial).outcome, gpu::Outcome::Completed);
+    const auto done = d.wait(serial);
+    ASSERT_EQ(done.outcome, gpu::Outcome::Completed);
+    if (gpu && done.gpuEndNs > done.gpuStartNs) *gpu += done.gpuEndNs - done.gpuStartNs;
     std::optional<U> open;
     std::string name;
     for (U p = 0; times && p < unit.passes.size(); ++p) {
@@ -209,7 +211,7 @@ struct World {
     ASSERT_TRUE(light);
     if (goes_on) {
       const auto most = b.add(kSomeKept, {Value::u32(asked), Value::u32(asked_side)}, {{Input::of(surfaces)}, {Input::of(*light)}});
-      light = lit.add(b, surfaces, step, whole, 1, false, nullptr, {}, Lit::Goes{most, as_key});
+      light = lit.add(b, surfaces, step, whole, 1, false, nullptr, {}, Lit::Goes{most, U(view3d::share_nodes(*desc->scene3).size()), as_key});
       ASSERT_TRUE(light);
     }
     b.picture(b.add(kRead, {}, {{Input::of(*light)}}));
