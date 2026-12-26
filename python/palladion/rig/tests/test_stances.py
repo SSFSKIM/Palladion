@@ -314,3 +314,17 @@ def test_a_foot_is_told_by_its_toes_and_a_knee_by_its_foot() -> None:
     assert np.allclose(st.rest["right foot"], (.12, .15))
     hip, knee, foot = (np.array(st.rest[f"right {n}"]) for n in ("hip", "knee", "foot"))
     assert np.linalg.norm(knee - hip) == pytest.approx(math.dist(STANDS["right hip"], STANDS["right knee"])) and knee[0] > .5 * (hip + foot)[0]
+
+
+def test_a_copy_shows_the_drawing_of_how_it_stands_itself(pld_ir, tmp_path) -> None:  # noqa: F811
+    g = sitter("sit")
+    other = g.copy().shift((3, 0, 0))
+    for n, one in other._staged["coat"].part._ones.items():
+        one.node.key = f"copy: {n} there"
+    s = P.Scene(fps=24)
+    s.add(g, other)
+    s.play(P.Act(other, {.8: "sit"}), P.Act(g, {.8: {"head": .2}}))
+    s.wait(.2)
+    last = values(s, tmp_path, pld_ir)[-1]
+    assert seen(last, g) == {"stand": 1.0, "sit": 0.0}
+    assert last["copy: sit there"]["visible"] and not last["copy: stand there"]["visible"]
