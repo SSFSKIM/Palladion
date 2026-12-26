@@ -544,7 +544,6 @@ double farthest(const std::vector<Pixel>& a, const std::vector<Pixel>& b, U* dif
 // A coat, a sheen and a gloss drawn out by nothing leave the picture that it is without them, in the kernels for them too.
 TEST(LitGpu, LayersOfNothingChangeNothing) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Reader plain(*dev), read(*dev, true);
   for (const auto& [name, scene, ask] : kCases) {
@@ -568,7 +567,6 @@ TEST(LitGpu, LayersOfNothingChangeNothing) {
 
 TEST(LitGpu, AnImageOfALayerIsItsNumbers) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   Meshes meshes;
   const auto image = [&](std::array<std::uint8_t, 4> texel) {
     std::vector<std::uint8_t> px;
