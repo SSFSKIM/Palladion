@@ -22,7 +22,10 @@ def test_a_painted_ground_is_where_it_is_drawn() -> None:
     assert ground.level(1.1).drawn(0, -1.2)[1] == pytest.approx(-1.5) and ground.level(1.1).is_level
     assert ground.level(5).drawn(0, 3)[1] == pytest.approx(2.4)  # a ceiling
     assert ground.under((0, -1.1)).z == pytest.approx(ground.drawn(0, -1.1)[2])
+    assert ground.drawn(0, 2)[2] < -1e5  # past the horizon
     town = P.Ground(-2, tilt=30 * P.DEGREES)
+    bulb = town.under((1, 0))
+    assert bulb.foot == (1, 0) and bulb.leans == pytest.approx(math.tan(math.radians(30))) and ground.under((0, -2)).leans == 0
     assert town.drawn(1, 0) == pytest.approx((1, 0, -2 / math.tan(math.radians(30))))
 
 
@@ -36,7 +39,8 @@ def test_a_ground_in_the_world_is_said_by_its_height() -> None:
             P.Ground(below=1.6, **wrong)
     for wrong, match in ((lambda: P.Ground(-2), "say one of the three"), (lambda: P.Ground(horizon=2), "say one of the three"), (lambda: P.Ground(-2, horizon=-3), "looks from above"),
                          (lambda: P.Ground(-2, horizon=1, eye=0), "before the picture"), (lambda: P.Ground(-2, tilt=2), "up to 90"), (lambda: P.Ground(below=-1), "more than 0"),
-                         (lambda: P.Ground(-2, horizon=1).wall(1.5), "below the horizon"), (lambda: P.Ground(-2, horizon=1).level(3), "from its edge"), (lambda: P.Ground(below=2).level(2), "from its edge")):
+                         (lambda: P.Ground(-2, horizon=1).wall(1.5), "below the horizon"), (lambda: P.Ground(-2, horizon=1).level(3), "from its edge"), (lambda: P.Ground(below=2).level(2), "from its edge"),
+                         (lambda: P.Ground(-2, tilt=90 * P.DEGREES).under((0, 0)), "straight from above")):
         with pytest.raises(ValueError, match=match):
             wrong()
     with pytest.raises(NotImplementedError, match="doesn't change yet"):

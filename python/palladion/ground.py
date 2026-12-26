@@ -13,6 +13,7 @@ from typing import Callable
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.mobject.handle import Mobject
 from palladion.mobject.values import fold, is_expr
 
@@ -51,8 +52,8 @@ class Plane:
         """What of it is drawn at a place, a number or an expression each."""
         (a, b, c), k = map(float, self.n), eye.k
         under = c - k * (a * (x - eye.x) + b * (y - eye.y)) if k else c
-        if not is_expr(under):  # past its horizon it is as far as can be
-            under = math.copysign(max(abs(under), 1e-6), under if self.faces(eye) > 0 else -1)
+        side = 1 if self.faces(eye) > 0 else -1  # past its horizon it is as far as can be
+        under = side * (X.maximum(side * under, 1e-6) if is_expr(under) else max(side * under, 1e-6))
         return eye.at(x, y, -(a * x + b * y + self.r) / under)
 
     def faces(self, eye: Eye) -> float:
@@ -107,10 +108,13 @@ class Surface:
 
 @dataclass(frozen=True)
 class Under:
-    """How far before the picture a lamp is whose drawn place is straight above a place of the ground (`P.Ground.under`)."""
+    """How far before the picture something is that is drawn straight above a place of the ground (`P.Ground.under`): `z`, as far as that
+    place, and `leans` nearer for each unit that it is drawn over `foot`, which is that place as drawn: 0 but for a ground seen from above."""
 
     ground: Ground
+    foot: tuple
     z: object
+    leans: float = 0.0
 
 
 @dataclass(eq=False)
@@ -228,7 +232,10 @@ class Ground(Surface):
 
     def under(self, foot) -> Under:
         """`front=` of a lamp that hangs or stands straight above a place of the ground, which is a place of the picture or an object."""
-        return Under(self, self.drawn(*place(foot, live=True))[2])
+        at, (_, up, over) = place(foot, live=True), self.space().up
+        if up < 1e-6:
+            raise ValueError("a ground seen straight from above doesn't show how high a thing over it is: say how far before the picture it is, `front=3`")
+        return Under(self, at, self.drawn(*at)[2], float(over / up))
 
 
 def stand(h: Mobject, on: Surface, at=None, foot=None) -> Mobject:
