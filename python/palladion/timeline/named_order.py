@@ -29,6 +29,14 @@ _GROUPS = {fb.NodeKind.Group, fb.NodeKind.FlexContainer, fb.NodeKind.GridContain
 _DRAWN = {fb.NodeKind.Path2D, fb.NodeKind.Text, fb.NodeKind.Equation, fb.NodeKind.Glyph}  # in the picture's 2D layer
 
 
+def is_flat(n: Node) -> bool:
+    """Whether a node, or a part of it, has a place where one thing lies over another. A value, a shader, a solid and a lamp have
+    none, nor has a `P.Lamp`, whose dot nobody sees, nor a group of such."""
+    if n.KIND in _GROUPS:
+        return not n.children or any(map(is_flat, n.children))
+    return n.KIND in _DRAWN and not any(c.KIND == fb.NodeKind.FormLamp for c in n.children)
+
+
 class _Varies(Exception):
     """Which of two lies higher goes by a `z_index` that follows a value."""
 

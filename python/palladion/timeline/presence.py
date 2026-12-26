@@ -9,10 +9,11 @@ still applies. One step per solved frame settles endings before new starts.
 Paint order is z_index, then paint_rank, then stable sibling order (rule 4 of the core's design
 page, 2026-12-23). What comes on later, in time, lies on top; what comes at one instant, in the
 order the script has it. What comes back lies under the lowest of what lay over it when it left
-and is there, and on top where none of that is. An introduction of what is there already does not
-move it. An author's word moves it: to the front or the back of what it is drawn among. The
-foreground stays above the rest of its z_index. One walk in time over all of this gives the
-ranks (`placement_ranks`); two events the tree does not order are asked of the solve.
+and is there, and on top where none of that is; a lamp, a value or a solid lies over nothing. An
+introduction of what is there already does not move it. An author's word moves it: to the front or
+the back of what it is drawn among. The foreground stays above the rest of its z_index. One walk in
+time over all of this gives the ranks (`placement_ranks`); two events the tree does not order are
+asked of the solve.
 
 A morph takes the first source drawing's occupied slot; its target inherits
 that slot. For a part inside an owner this is the outermost owner's slot and
@@ -35,7 +36,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from .animation import Animation, Item, Parallel, Sequential, played
 from .composition import AnimationGroup, Succession, _called, _written
 from palladion.expr import Expr, reads_in
-from .named_order import NamedOrder, pairs_of, things_of
+from .named_order import NamedOrder, is_flat, pairs_of, things_of
 
 
 class PresenceRefused(DiagnosticError, NotImplementedError):
@@ -1228,6 +1229,7 @@ class PresenceMixin:
         that is. What lies beside another by name (`named`) lies over and under others where that one does.
         An order between two of these that the tree does not prove is the solve's (`_in_time`)."""
         placements.sort(key=lambda p: p.order)
+        nodes = {id(p.node): p.node for p in placements}
         written = list({id(p.node): None for p in placements})  # whose ranks are written, in the script's order
         listed = self.foreground()
         if not listed and not any(on for *_, on in fronts):
@@ -1261,6 +1263,7 @@ class PresenceMixin:
         over: dict[int, frozenset] = {}  # node id -> what lay over it when it left; `here` itself, all there is
         ceded: set = set()  # the ids of what gave its place to another
         zs = {}  # node id -> its z_index now, a number or what it follows
+        flat: dict[int, bool] = {}  # node id -> whether it is drawn in the picture's order (`is_flat`)
         z_given: set = set()  # what has been given a z_index by now
         inherited: list = []  # the changes of `z_index` that come with another's place
         last: dict[_Placement, _Placement] = {}  # a placement -> the latest that took its place
@@ -1299,11 +1302,16 @@ class PresenceMixin:
                 return frozenset()
             p, out = seq[-1], set()
             (mine, front), at = level(p), {}
+            flat.setdefault(nid, is_flat(nodes[nid]))
             for q in stack:
                 at[q] = len(at)
             for other in here:
                 q = drawn(other) if other in writes else None
                 if q is None or q is p or other == nid:  # which may lie beside something above its own place
+                    continue
+                if other not in flat:
+                    flat[other] = is_flat(nodes[other])
+                if flat[nid] and not flat[other]:
                     continue
                 its, forward = level(q)
                 if (forward, at[q]) > (front, at[p]) if None in (its, mine) else (its, forward, at[q]) > (
