@@ -37,7 +37,7 @@ pld_test(pld_view3d_glass_gpu_test SOURCES tests/glass_gpu_test.cpp DEPS ${_rast
 # What a view's readers get of its pixels' surfaces (surfaces.h), against the scene's triangles.
 pld_test(pld_view3d_surfaces_gpu_test SOURCES tests/surfaces_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_control_shaders LABELS gpu)
 # The view shaded from them, by known shares of the lamps' light (lit.h).
-pld_test(pld_view3d_lit_gpu_test SOURCES tests/lit_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_control_shaders LABELS gpu)
+pld_test(pld_view3d_lit_gpu_test SOURCES tests/lit_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_layers pld_view3d_control_shaders LABELS gpu)
 # Cards read as pictures (card_pictures.h), against the same drawn from their paths and against a frame of many more pixels.
 pld_test(pld_view3d_cards_gpu_test SOURCES tests/cards_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
 # Light and mist in the air, against small steps on the processor.

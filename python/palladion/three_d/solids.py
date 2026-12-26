@@ -28,6 +28,7 @@ from palladion.theme.colors import BLUE, WHITE
 
 from . import shapes
 from .coloring import SurfaceHandle, surface_look
+from .images import OVER
 from .shapes import Shape
 
 _LIVE_SIDES = 128  # of a round thing whose size is not known when it is made
@@ -265,10 +266,30 @@ class _Tip(_Rod):
 
 
 class Solids(Owner):
-    """An object made of several solids: a reveal draws them on one after another, itself nothing."""
+    """An object made of several solids: a reveal draws them on one after another, itself nothing. How it shines and what lies over
+    it (`roughness`, `coat`, ...) is said to all of them at once, and read of the first."""
 
     def _has_own_points(self) -> bool:
         return False
+
+
+def _of_all(name: str) -> property:
+    def parts(self):
+        return [m for m in self.get_family() if isinstance(m, SurfaceHandle)]
+
+    def read(self):
+        return getattr(parts(self)[0], name)
+
+    def write(self, value) -> None:
+        for m in parts(self):
+            setattr(m, name, value)
+
+    return property(read, write, doc=getattr(SurfaceHandle, name).__doc__)
+
+
+for _name in ("roughness", "metalness", "specular", *OVER):
+    setattr(Solids, _name, _of_all(_name))
+del _name
 
 
 class Line3D(_Rod):

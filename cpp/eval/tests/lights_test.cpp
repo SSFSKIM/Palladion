@@ -519,8 +519,8 @@ TEST(Lights, WhatNothingDrawsYetIsRefusedByName) {
     const std::string said = refusal(s);
     EXPECT_NE(said.find(says), std::string::npos) << says << "\n  said: " << said;
   };
-  with("states coat, which nothing draws yet", [](Package& s, std::uint32_t n, S::SurfaceT&) { s.base(n, P::Coat, constant({1})); });
-  with("states sheen, which nothing draws yet", [](Package& s, std::uint32_t n, S::SurfaceT&) { s.tween(n, P::Sheen, s.frames(30), constant({0, 0, 0}), constant({1, 1, 1})); });
+  with("coat is a Surface's", [](Package& s, std::uint32_t, S::SurfaceT&) { s.base(s.light(0, K::Directional), P::Coat, constant({1})); });
+  with("sheen_roughness is a Surface's", [](Package& s, std::uint32_t, S::SurfaceT&) { s.base(s.light(0, K::Directional), P::SheenRoughness, constant({1})); });
   with("light_specular is a Light's", [](Package& s, std::uint32_t n, S::SurfaceT&) { s.base(n, P::LightSpecular, constant({0})); });
   with("specular is a Surface's", [](Package& s, std::uint32_t, S::SurfaceT&) { s.base(s.light(0, K::Directional), P::Specular, constant({0})); });
   with("is a strand of hair", [](Package&, std::uint32_t, S::SurfaceT& x) { x.strand = true; });

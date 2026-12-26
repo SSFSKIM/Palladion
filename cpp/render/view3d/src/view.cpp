@@ -1081,6 +1081,10 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
     s.error = "light and mist in the air are not drawn yet by what draws this view";
     return s;
   }
+  if (apple && f.source->scene3 && has_layers(*f.source->scene3)) {
+    s.error = "a coat, a sheen and a gloss drawn out one way (anisotropy) are not drawn on a Mac yet";
+    return s;
+  }
   s.slots = {sizeof(StepUniforms) + air + tile_bytes(c.frame, c.width, c.height, choice), lit ? numbered_records(f) : whole_records(f), v.glyphs.size() * sizeof(CardGlyph),
              v.curves.size() * sizeof(float), v.words.size() * sizeof(U), (v.list->entities.size() + v.entities.size()) * sizeof(U),
              report, report, report, address_bytes(f), 0, 0, 0};
