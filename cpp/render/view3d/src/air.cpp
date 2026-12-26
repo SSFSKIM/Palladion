@@ -288,7 +288,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U step, 
       shows(box);
     }
   }
-  a.far = float(far > 0 ? far * (1 + 1e-6) : 1), a.near = float(everywhere ? near : std::max(near, 1e-5 * double(a.far)));
+  a.far = float(far > 0 ? far * (1 + 1e-6) : 1), a.near = float(everywhere ? near : std::max(near < INFINITY ? near : 0, 1e-5 * double(a.far)));
   // A tile of the body's covers `divide` halves of the air's.
   const U down = a.tiles / a.across;
   std::vector<bool> walked(a.tiles);
@@ -300,6 +300,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U step, 
         for (U i = px(x) / abi::kAirTile; i <= std::min((px(x + 1) - 1) / abi::kAirTile, columns - 1); ++i) any = any || a.shows[std::size_t(j) * columns + i];
       if (any) walked[std::size_t(y) * a.across + x] = true, a.list.push_back(y * a.across + x);
     }
+  if (a.list.empty()) walked[0] = true, a.list.push_back(0);  // nothing of it is in the picture, and a pass has to write something
   a.walked = U(a.list.size());
   for (U y = 0; y < down && a.walked; ++y)
     for (U x = 0; x < a.across; ++x) {

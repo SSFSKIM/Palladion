@@ -749,7 +749,7 @@ struct Scene3 {
 /// so that it is the same from wherever the view is seen.
 inline Vec3d lamp_place(const Scene3& s, const float* at) {
   Vec3d out{};
-  for (std::size_t k = 0; k < 3; ++k) out[k] = std::round((double(at[k]) + s.origin[k]) * 4096) / 4096;
+  for (std::size_t k = 0; k < 3; ++k) out[k] = std::nearbyint((double(at[k]) + s.origin[k]) * 4096) / 4096;
   return out;
 }
 

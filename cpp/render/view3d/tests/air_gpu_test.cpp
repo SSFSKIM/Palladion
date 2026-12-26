@@ -448,7 +448,8 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
     const bool half = std::ranges::any_of(s.air, [](const auto& a) { return a.kind == Kind::Cloud && a.shape[0] > 1; });
     // Samples within 2% of each other's distance have one answer, and a sheet may be thinner than that where a cube cuts it.
     const bool sheet = std::strstr(name, "sheet");
-    EXPECT_LE(rms, half || sheet ? .6 : .5);
+    // Scene light through coloured glass is up to 3 codes off: the engine takes it over Rec. 2020's primaries, and this here over sRGB's.
+    EXPECT_LE(rms, sheet ? .7 : half ? .6 : .5);
     const bool drawn_edge = std::strstr(name, "drawings");  // four lines of sight against how much of a pixel it covers
     EXPECT_LE(wrong, half ? 150u : narrow || sheet || drawn_edge ? 40u : 4u);
     EXPECT_LE(most, 64);
@@ -592,8 +593,8 @@ struct CloudShot {
   U width = 160, height = 90;
   float divide = 1;
   bool light = false;  // it sends light, which the look develops, and is no colour as shown
-  struct Bulb { D3 at; float lumens; };
-  std::vector<Bulb> bulbs;
+  struct Sun { D3 at; float strength; };
+  std::vector<Sun> more_suns;
   std::uint64_t lamps = ~std::uint64_t{0};
   bool another = false;  // of which half shows, out of sight
 };
@@ -611,15 +612,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const CloudShot& s) {
                      schema::Projection::Perspective, float(s.fov), 0, float(far * 1e-6), float(far)});
   b.view(v);
   b.light({{float(s.sun_at[0]), float(s.sun_at[1]), float(s.sun_at[2])}, s.sun, 1});
-  for (const auto& bulb : s.bulbs) {
-    scene::Lamp l{.kind = schema::LightKind::Ball};
-    l.angular_size = 0, l.casts_shadows = false;
-    scene::LampValue v;
-    v.direction = {0, 0, 1}, v.color = {1, 1, 1}, v.strength = bulb.lumens, v.angle = 2 * std::numbers::pi_v<float>;
-    for (std::size_t k = 0; k < 3; ++k) v.at[k] = float(bulb.at[k] - s.eye[k]);
-    l.value.values = {v};
-    b.lamp(std::move(l));
-  }
+  for (const auto& sun : s.more_suns) b.light({{float(sun.at[0]), float(sun.at[1]), float(sun.at[2])}, {1, 1, 1}, sun.strength});
   scene::Within<scene::SkyValue> sky;
   sky.values = {{s.overhead, s.horizon, s.ground}};
   b.sky(sky);
@@ -707,9 +700,15 @@ TEST(AirGpu, ThroughACloudsEdgeThePageKeepsItsColour) {
       const double off = got[i + c] - page[c];
       sum += off * off, most = std::max(most, std::fabs(off));
     }
+  if (const char* to = std::getenv("PLD_AIR_OUT"))
+    if (FILE* f = std::fopen((std::string(to) + "/before-a-page.ppm").c_str(), "wb")) {
+      std::fprintf(f, "P6 %u %u 255\n", s.width, s.height);
+      for (std::size_t i = 0; i < got.size(); i += 4) std::fwrite(got.data() + i, 1, 3, f);
+      std::fclose(f);
+    }
   std::printf("[air] a cloud before a page of its sky's colour: rms %.2f of 255, at most %.1f\n", std::sqrt(sum / double(3 * got.size() / 4)), most);
   EXPECT_LT(std::sqrt(sum / double(3 * got.size() / 4)), 1.5);
-  EXPECT_LT(most, 8);
+  EXPECT_LT(most, 12) << "a film's look takes an edge's light for dim light, which is a little less red";
 }
 // Clouds of which not as much shows are walked apart, each walk with its own alone.
 TEST(AirGpu, ACloudIsTheSameBesideOneThatFades) {
@@ -730,8 +729,9 @@ TEST(AirGpu, ACloudIsTheSameBesideOneThatFades) {
   EXPECT_GT(bright, 80);
   EXPECT_LE(most, 1);
 }
-// A bulb beside a cloud lights the side that it stands on, and nothing of a cloud that it is told to leave out.
-TEST(AirGpu, ABulbLightsTheNearSideOfACloudAndLeavesOutWhatItIsTold) {
+// A cloud tells two suns apart, and what more there is it takes for light from a place (a third sun, a panel, a bulb); and none of
+// a lamp that is told to leave it out.
+TEST(AirGpu, ACloudHasTheLampsThatAreToldToLightIt) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
@@ -739,21 +739,23 @@ TEST(AirGpu, ABulbLightsTheNearSideOfACloudAndLeavesOutWhatItIsTold) {
   CloudShot s;
   s.cloud.balls = {{{0, 0, .1f}, 1}, {{-1.15f, .1f, -.1f}, .75f}, {{1.1f, -.1f, -.05f}, .8f}, {{.35f, -.3f, .75f}, .7f}};
   s.cloud.billow = .45f, s.amount = 40;
-  s.eye = {0, -9, .3}, s.look = {0, 0, .2}, s.fov = .45;
-  s.bulbs = {{{-3.5, -1.5, .4}, 40}};
-  const auto halves = [&](std::array<double, 2>& mean) {
+  s.eye = {0, -9, .3}, s.look = {0, 0, .2}, s.fov = .45, s.sun = {1, 1, 1};
+  s.more_suns = {{{0, .6, .8}, .9f}, {{-1, 0, 0}, .8f}};
+  const auto halves = [&](std::uint64_t lamps, std::array<double, 2>& mean) {
     std::vector<std::uint8_t> got;
+    s.lamps = lamps;
     draw(describe(s), {.width = s.width, .height = s.height}, got);
     for (std::size_t i = 0; i < got.size() / 4; ++i) mean[i % s.width >= s.width / 2] += linear(got[4 * i + 1] / 255.) / double(got.size() / 8);
   };
-  std::array<double, 2> lit{}, out{};
-  ASSERT_NO_FATAL_FAILURE(halves(lit));
-  s.lamps = 1;  // the sun, which is dark
-  ASSERT_NO_FATAL_FAILURE(halves(out));
-  std::printf("[air] a cloud beside a bulb: %.4f on its side, %.4f on the other; left out %.5f\n", lit[0], lit[1], out[0] + out[1]);
-  EXPECT_GT(lit[0], .01);
-  EXPECT_GT(lit[0], 2 * lit[1]);
-  EXPECT_LT(out[0] + out[1], 1e-4);
+  std::array<double, 2> all{}, two{}, third{}, none{};
+  ASSERT_NO_FATAL_FAILURE(halves(7, all));
+  ASSERT_NO_FATAL_FAILURE(halves(3, two));
+  ASSERT_NO_FATAL_FAILURE(halves(4, third));
+  ASSERT_NO_FATAL_FAILURE(halves(0, none));
+  std::printf("[air] a cloud in three suns: %.4f %.4f, in the first two %.4f %.4f, in the third %.4f %.4f, in none %.5f\n", all[0], all[1], two[0], two[1], third[0], third[1], none[0] + none[1]);
+  for (std::size_t k = 0; k < 2; ++k) EXPECT_NEAR(all[k], two[k] + third[k], .001);
+  EXPECT_GT(third[0], 2 * third[1]) << "it stands at the left";
+  EXPECT_LT(none[0] + none[1], 1e-4);
 }
 // Scenes of the study (docs/doperpowers/ledgers/2026-12-25-clouds), for a look and its numbers: PLD_CLOUD_SCENES names their files.
 TEST(AirGpu, CloudsOfTheStudy) {
