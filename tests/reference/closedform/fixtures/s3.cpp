@@ -25,6 +25,7 @@
 //                 O' term of the resolve instead of W' and S'.
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "palladion/reference/closedform_kit.h"
 
@@ -187,8 +188,9 @@ Built swap_pixel(bool a, bool display) {
   // expectation is the same for any split with samples on both sides.
   const std::vector<bool> is_left = {true, false, true, false};
   const Sample lit = kit::composite({white(display)}, kBlack), dark = kit::composite({}, kBlack);
+  const std::uint32_t quad = 1, overlay = 100;
   // The pixel spanning [x0, x0 + 1): each sample stands at x0 + 0.25 or x0 + 0.75 by its side.
-  auto column = [&](double x0) {
+  auto column = [&](double x0) -> std::pair<Rgb, std::uint32_t> {
     std::vector<Sample> samples;
     std::vector<bool> under;
     for (bool l : is_left) {
@@ -198,21 +200,18 @@ Built swap_pixel(bool a, bool display) {
     }
     const double lo = a ? 0.0 : edge, hi = a ? edge : double(W);
     const double fraction = std::max(0.0, std::min(x0 + 1, hi) - std::max(x0, lo));
-    return resolve({Step{samples, kit::solid_overlay(kWhite, 1, fraction, under)}}, tm);
+    return {resolve({Step{samples, kit::solid_overlay(kWhite, 1, fraction, under)}}, tm),
+            kit::pixel_entity({{overlay, under}}, x0 + 0.25 < edge ? quad : 0)};  // sample 0 is left of the centre line
   };
-  const Rgb at_left = column(959), at_edge = column(960), at_right = column(961);
+  const auto at_left = column(959), at_edge = column(960), at_right = column(961);
   b.expect = blank();
-  // Entities (FD5): the overlay where it is over any of the four samples, and where it isn't, the 3D at sample 0. Column 960 has
-  // samples on both sides, so the overlay is over it either way: (a) the overlay up to it, the background (0) after; (b) the
-  // quad before it, the overlay from it on.
-  const std::uint32_t quad = 1, overlay = 100;
-  const std::uint32_t id_left = a ? overlay : quad, id_right = a ? 0 : overlay;
   b.expect.entity.assign(size_t(W) * H, 0);
   for (std::uint32_t y = 0; y < H; ++y)
     for (std::uint32_t x = 0; x < W; ++x) {
       const size_t i = size_t(y) * W + x;
-      b.expect.linear[i] = x < 960 ? at_left : x == 960 ? at_edge : at_right;
-      b.expect.entity[i] = x < 960 ? id_left : x == 960 ? overlay : id_right;
+      const auto& [linear, entity] = x < 960 ? at_left : x == 960 ? at_edge : at_right;
+      b.expect.linear[i] = linear;
+      b.expect.entity[i] = entity;
     }
   return b;
 }
