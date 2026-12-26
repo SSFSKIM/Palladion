@@ -229,13 +229,22 @@ Rain's eight seconds are the first proof, not the measure, and the lamp shows th
 
 1. A trunk's tip doesn't close round what it takes: an author curls it. As one takes a thing from another's palm, fingers go into that palm. In a deep squat the other hand hangs, where it would lie on a knee, and a ponytail goes up over a head that is bowed right down.
 2. Seed's face says little: its fringe covers the brows, its file has few keys, and none for brows that slope. The mouth is a black hole in the dark.
-3. Lids that go down with a look take a wide eye's joy away (elephant: "excited" reads as sleepy). Shut eyes of the elephant are blank balls, and its eye comes through the lid with the head bowed: the model's.
+3. Lids that go down with a look take a wide eye's joy away (elephant: "excited" reads as sleepy); a card's expressions may answer that in the figure's own words now. Shut eyes of the elephant are blank balls, and its eye comes through the lid with the head bowed: the model's.
 4. A walk always brakes: no arriving at speed, no running into something. A crouch by `"hips"` goes down all at once.
 5. A small face in a wide shot has dark sockets: no light in the eyes at that size.
 6. Solids that move through a figure's limb: `keep_off` is for hands.
-7. "A look behind him didn't hold in the play after a walk with an act": tried in fifteen forms and not seen again.
+7. "A look behind him didn't hold in the play after a walk with an act": found by a review and mended. Which way round one looks at what lies behind it is settled as the look begins (`Gazes.sides`) and stays until nothing of the look is left, through the plays after it too.
 8. The guide lacks: a lamp that burns in the scene, dims and follows a thing; a sky behind solids; how long a play lasts with a walk or a far look in it; beginning a scene as the last one ended; lifting what lies on its side; `--size`; `P.Group` for solids; a table with pictures of `by`, `with`, `palm`, `fingers`; how a hand's own directions lie; where a figure's parts are at rest and how far a limb reaches. `unlit=True` is taken by `set` and refused by the solids themselves; `"blink": False` wants a gaze.
 9. `P.Copies` by the ten thousand before a low camera can hold a shared card too long (the run ends with "failed" alone).
+
+**How it moves, from a judge who didn't know which version was which** (2026-12-26; one waits and hears something, one walks, sits, rises and leaves): 3.5 and 4.5 of 10 against finished studio work, both better than before. What costs most, in this order:
+
+1. A wait is dead: hips level, arms alike, both knees straight. One stands on one leg, the free foot set a little ahead and turned out, and changes with a step.
+2. Who turns where it stands spins both feet on the floor. The one foot is lifted and lands, then the other, with the weight over the one that stands.
+3. Arms, a pack, a big arm turn as if welded to the chest. They leave later, swing past and settle.
+4. Looks are the eyes' for too long: a head that has looked at a thing for a second has turned to it.
+5. Steps to a thing are even and shorter as one comes to it; before a seat one stops further off, turns by steps, looks back at it and goes down out of the turn; who rises tips into the first step.
+6. Fingers of a hand that hangs never move.
 
 - In a timeline written as one (`scene.timeline = ...`, no plays) an act after another ends up to 5 mm from its last pose: it doesn't know how the one before leaned (`figures/tests/test_ways_to_act.py`, the one way that is expected to fail). Acts that are played are exact.
 - What a figure keeps off (`girl.keep_off(table)`, `round_box`) is a box as it stands at the act's line, for its hands alone: a lower arm may still go through an edge.
