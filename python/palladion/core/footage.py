@@ -7,6 +7,7 @@ import dataclasses
 
 import numpy as np
 
+from palladion.expr import lift
 from palladion.ir import schema_fb as fb
 
 from . import lighting
@@ -24,6 +25,7 @@ class View:
     only: tuple[Node, ...] | None = None
     but: tuple[Node, ...] = ()
     lamps: bool = False
+    given: tuple[tuple[Tracker, tuple], ...] = ()  # a Tracker, and the two values that it has there
 
 
 class Footage(Tracker):
@@ -86,7 +88,22 @@ def _view(emitter, n: Footage) -> int:
             if but:
                 fb.ThingsAddBut(b, but)
             sees = fb.ThingsEnd(b)
+    given = []
+    for tracker, values in v.given:
+        if id(tracker) in emitter.node_index:  # else nothing reads it
+            value = emitter.expr_ref(tuple(lift(x) for x in values))
+            fb.ViewGivenStart(b)
+            fb.ViewGivenAddTracker(b, emitter.node_index[id(tracker)])
+            fb.ViewGivenAddValue(b, value)
+            given.append(fb.ViewGivenEnd(b))
+    if given:
+        fb.ViewStartGivenVector(b, len(given))
+        for g in reversed(given):
+            b.PrependUOffsetTRelative(g)
+        given = b.EndVector()
     fb.ViewStart(b)
+    if given:
+        fb.ViewAddGiven(b, given)
     if sees is not None:
         fb.ViewAddSees(b, sees)
     if v.camera is not None:

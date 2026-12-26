@@ -64,6 +64,10 @@ class PackageBuild {
   std::size_t resource_count() const { return resources_.size(); }
   std::span<const std::uint8_t> resource(std::uint32_t i) const { return resources_[i]; }
 
+  /// A build of `package` over this one's resources, for what is worked out of a scene beside this one. What it adds has
+  /// the indices from resource_count() on. This one must outlive it.
+  PackageBuild beside(std::unique_ptr<schema::ScenePackageT> package) const;
+
   /// The package as built so far, closed: the resources nothing refers to dropped, the rest
   /// hashed, sorted by hash and equal ones merged, every reference rewritten, the IR hashed
   /// and the container laid out. For a stage that evaluates the scene it is building (the

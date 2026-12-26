@@ -38,7 +38,7 @@
 //   pld-ir snapshot <file.pldn> --frame f [--steps n] [--shutter-angle a] [-o <out>]
 //                                       one frame's FrameSnapshot: its bytes to <out>, else
 //                                       its JSON (floats as exact bits) to stdout
-//   pld-ir evaluate <file.pldn> [--frames a:b]
+//   pld-ir evaluate <file.pldn> [--frames a:b] [--view node]
 //                                       the evaluated scene at the start of each of frames
 //                                       a..b-1 (default: the scene's frames and the frame at
 //                                       its end). One JSON line per frame, in double
@@ -74,6 +74,7 @@
 
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/loose_curves.h"
+#include "palladion/eval/opened_package.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/resources.h"
 #include "palladion/eval/scene.h"
@@ -95,7 +96,7 @@ int usage() {
       "usage: pld-ir build <wire> -o <out.pldn> [--steps-record <file>] | solve <wire> | verify <file.pldn> | hash <file> | dump <file> | codes | ops"
       " | properties | eval <graph> [--resource i=<file>]... | keys <file.pldn> [--steps n] [--shutter-angle a] [--frames a:b] [--reverse]"
       " | snapshot <file.pldn> --frame f [--steps n] [--shutter-angle a] [-o <out>]"
-      " | evaluate <file.pldn> [--frames a:b]\n",
+      " | evaluate <file.pldn> [--frames a:b] [--view node]\n",
       stderr);
   return 2;
 }
@@ -356,6 +357,7 @@ std::string hex_floats(const Range& values, std::size_t count) {
 /// evaluate: the evaluated scene in double precision, frame by frame, each node under its id.
 int evaluate(int argc, char** argv) {
   std::optional<std::int64_t> first, last;
+  std::optional<std::uint32_t> view;
   for (int k = 3; k < argc; ++k) {
     const std::string_view a = argv[k];
     const bool more = k + 1 < argc;
@@ -366,6 +368,9 @@ int evaluate(int argc, char** argv) {
       first = integer<std::int64_t>(range.substr(0, colon));
       last = integer<std::int64_t>(range.substr(colon + 1));
       if (!first || !last || *last < *first) return usage();
+    } else if (a == "--view" && more) {
+      view = integer<std::uint32_t>(argv[++k]);
+      if (!view) return usage();
     } else {
       return usage();
     }
@@ -373,11 +378,16 @@ int evaluate(int argc, char** argv) {
   auto bytes = read(argv[2]);
   if (!bytes) return 1;
   ir::Diagnostics diagnostics;
-  auto c = ir::parse_container(*bytes, ir::Verify::Full, diagnostics);
-  if (!c) return report(diagnostics) | 1;
-  auto evaluator = ev::SceneEvaluator::create(*c, diagnostics);
+  auto package = ev::OpenedPackage::open(std::move(*bytes), diagnostics);
+  if (package && view) {
+    const auto& shown = package->views();
+    if (std::ranges::find(shown, *view) == shown.end()) return std::fprintf(stderr, "pld-ir: the scene shows no view of node %u\n", *view), 1;
+    package = ev::OpenedPackage::view(package, *view, diagnostics);
+  }
+  if (!package) return report(diagnostics) | 1;
+  const auto* evaluator = package->evaluator(diagnostics);
   if (!evaluator) return report(diagnostics) | 1;
-  const auto* nodes = c->package()->composition()->nodes();
+  const auto* nodes = package->container().package()->composition()->nodes();
   const std::int64_t a = first.value_or(0), b = last.value_or(evaluator->duration() + 1);
   if (a < b) {  // both ends, before a frame is printed
     for (const std::int64_t f : {a, b - 1}) {

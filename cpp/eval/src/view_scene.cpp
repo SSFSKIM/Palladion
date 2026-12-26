@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <span>
 #include <memory>
 #include <string>
 #include <utility>
@@ -257,6 +259,111 @@ void trade(S::CompositionT& to, std::uint32_t a, std::uint32_t b) {
     if (r->channel == S::ReadChannel::Property && of_frame(r->property)) r->node = other(r->node);
 }
 
+/// Has the view's trackers hold what it gives them (package.fbs ViewGiven). Whoever reads one then reads that. The scene's own
+/// value of it goes to a tracker that only the given expressions and its own clips read.
+class Giving {
+ public:
+  Giving(S::CompositionT& to, std::span<const std::pair<std::uint32_t, std::vector<std::uint32_t>>> given) : to_(to) {
+    for (const auto& [tracker, _] : given) {
+      own_[tracker] = std::uint32_t(to.nodes.size());
+      auto n = std::make_unique<S::NodeT>();
+      n->kind.Set(S::TrackerT{});
+      n->properties = std::move(to.nodes[tracker]->properties);
+      to.nodes.push_back(std::move(n));
+    }
+    for (const auto& [tracker, outputs] : given) {
+      S::ExprRefT ref;
+      ref.outputs = outputs;
+      renew(ref.outputs);
+      auto p = std::make_unique<S::PropertyT>();
+      p->id = P::Value;
+      p->value.Set(std::move(ref));
+      to.nodes[tracker]->properties.clear();
+      to.nodes[tracker]->properties.push_back(std::move(p));
+      for (auto& q : to.nodes[own_[tracker]]->properties) renew(q->value);
+    }
+    for (auto& t : to.tracks)
+      if (const auto at = own_.find(t->node); at != own_.end()) {
+        t->node = at->second;
+        for (auto& c : t->clips) {
+          if (auto* tween = c->content.AsTween()) renew(tween->from), renew(tween->to);
+          else if (auto* e = c->content.AsExprClip()) renew(e->value);
+          else if (auto* s = c->content.AsSpring()) renew(s->target);
+          else if (auto* g = c->content.AsProgressClip()) renew(g->value);
+          else if (auto* k = c->content.AsStepClip()) renew(k->step);
+        }
+      }
+  }
+
+ private:
+  void renew(S::ValueUnion& v) {
+    if (S::ExprRefT* e = v.AsExprRef()) renew(e->outputs);
+  }
+  void renew(std::unique_ptr<S::ExprRefT>& e) {
+    if (e) renew(e->outputs);
+  }
+  void renew(std::vector<std::uint32_t>& outputs) {
+    for (std::uint32_t& o : outputs) o = renewed(o);
+  }
+  /// The expression `i` with the scene's own values: itself, where it reads none of the trackers.
+  std::uint32_t renewed(std::uint32_t i) {
+    std::vector<std::uint32_t> stack{i};
+    while (!stack.empty()) {
+      const std::uint32_t x = stack.back();
+      if (now_.contains(x)) {
+        stack.pop_back();
+        continue;
+      }
+      const S::ExprNodeT& n = *to_.expr->nodes[x];
+      const std::size_t before = stack.size();
+      const auto need = [&](std::uint32_t o) {
+        if (o != kNone && !now_.contains(o)) stack.push_back(o);
+      };
+      need(n.a), need(n.b), need(n.c);
+      for (const std::uint32_t o : n.args) need(o);
+      if (stack.size() != before) continue;  // its operands first
+      stack.pop_back();
+      auto made = std::make_unique<S::ExprNodeT>(n);
+      bool other = false;
+      const auto put = [&](std::uint32_t& o) {
+        if (o != kNone) other = other || now_.at(o) != o, o = now_.at(o);
+      };
+      put(made->a), put(made->b), put(made->c);
+      for (std::uint32_t& o : made->args) put(o);
+      if (n.op == S::ExprOp::Read && to_.reads[n.index]->channel == S::ReadChannel::Property)
+        if (const auto at = own_.find(to_.reads[n.index]->node); at != own_.end()) {
+          auto read = std::make_unique<S::ReadT>(*to_.reads[n.index]);
+          read->node = at->second;
+          made->index = std::uint32_t(to_.reads.size()), other = true;
+          to_.reads.push_back(std::move(read));
+        }
+      now_[x] = other ? std::uint32_t(to_.expr->nodes.size()) : x;
+      if (other) to_.expr->nodes.push_back(std::move(made));
+    }
+    return now_.at(i);
+  }
+
+  S::CompositionT& to_;
+  std::map<std::uint32_t, std::uint32_t> own_, now_;  // by tracker, the node of its own value; by expression, what it is with those
+};
+
+/// Whether what these expressions give goes by the time or by anything of the scene.
+bool told_by_the_scene(const S::Composition& comp, const flatbuffers::Vector<std::uint32_t>& outputs) {
+  const auto& nodes = *comp.expr()->nodes();
+  std::vector<char> seen(nodes.size(), 0);
+  std::vector<std::uint32_t> stack(outputs.begin(), outputs.end());
+  while (!stack.empty()) {
+    const std::uint32_t i = stack.back();
+    stack.pop_back();
+    if (i >= nodes.size() || std::exchange(seen[i], 1)) continue;
+    const S::ExprNode& n = *nodes[i];
+    if (n.op() == S::ExprOp::Time || n.op() == S::ExprOp::Read || n.op() == S::ExprOp::Column || n.op() == S::ExprOp::Field) return true;
+    stack.insert(stack.end(), {n.a(), n.b(), n.c()});
+    if (n.args()) stack.insert(stack.end(), n.args()->begin(), n.args()->end());
+  }
+  return false;
+}
+
 /// The Spaces (package.fbs Space): each a group of its own at the root, hidden and nothing else.
 bool check_spaces(const Tree& t, ir::Diagnostics& d) {
   bool ok = true;
@@ -364,7 +471,22 @@ bool check_views(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     if (!v) continue;
     if (v->shot() != kNone) fail(ir::code("VIEW_UNSUPPORTED"), "it is a view of another shot of the film; one of this scene is drawn so far");
     if (v->light()) fail(ir::code("VIEW_UNSUPPORTED"), "its view is to light what stands before it; one that shows its picture alone is drawn so far");
-    if (v->given()) fail(ir::code("VIEW_UNSUPPORTED"), "its view gives a tracker another value; one with the scene's own values is drawn so far");
+    if (const auto* given = v->given()) {
+      const std::uint32_t exprs = comp->expr() && comp->expr()->nodes() ? comp->expr()->nodes()->size() : 0;
+      std::vector<std::uint32_t> named;
+      bool moves = false;
+      for (const S::ViewGiven* g : *given) {
+        const auto* values = g->value() ? g->value()->outputs() : nullptr;
+        if (g->tracker() >= count || !t.node(g->tracker()).kind_as_Tracker()) fail(ir::code("VIEW_INVALID"), "its view gives node " + std::to_string(g->tracker()) + " a value, which is no Tracker");
+        else if (std::ranges::find(named, g->tracker()) != named.end()) fail(ir::code("VIEW_INVALID"), "its view gives node " + std::to_string(g->tracker()) + " two values");
+        else if (!values || values->size() != 2 || std::ranges::any_of(*values, [&](std::uint32_t o) { return o >= exprs; }))
+          fail(ir::code("VIEW_INVALID"), "its view gives node " + std::to_string(g->tracker()) + " a value that is not two expressions, as a Tracker's is");
+        else moves = moves || told_by_the_scene(*comp, *values);
+        named.push_back(g->tracker());
+      }
+      if (const auto* own = t.node(at).properties(); moves && own && std::ranges::any_of(*own, [](const S::Property* p) { return p->id() == P::SampleTime; }))
+        fail(ir::code("VIEW_UNSUPPORTED"), "its view shows another moment of the scene and gives a tracker a value that follows something: it is told by numbers so far, or at the scene's own moment");
+    }
     if (const S::Things* sees = v->sees()) {
       for (const auto* list : {sees->only(), sees->but()}) {
         if (list && list->size() == 0) fail(ir::code("VIEW_INVALID"), "its view has an empty list of what it sees, or leaves out");
@@ -468,6 +590,16 @@ std::optional<std::vector<std::uint8_t>> view_scene(const S::ScenePackage& pkg, 
   to.effects.clear();
   for (std::uint32_t i = 0; i < t.count; ++i)  // a scene has one sky's picture: that which is seen
     if (S::LightT* l = to.nodes[i]->kind.AsLight(); l && !seen[i]) l->picture = nullptr, l->caps.clear(), l->unseen = false;
+  if (v.given()) {
+    std::vector<std::pair<std::uint32_t, std::vector<std::uint32_t>>> given;
+    for (const S::ViewGiven* g : *v.given()) given.emplace_back(g->tracker(), std::vector<std::uint32_t>(g->value()->outputs()->begin(), g->value()->outputs()->end()));
+    Giving(to, given);
+    // What was worked out in steps for the scene's own values the build has worked out for these too.
+    if (made->baked)
+      for (auto& own : made->baked->given)
+        if (own->view == node)
+          made->baked->tracks = std::move(own->tracks), made->baked->morphs = std::move(own->morphs), made->baked->trails = std::move(own->trails), made->baked->color_ranges = std::move(own->color_ranges);
+  }
   to.finish = kNone;  // the node stays, with its values, which something may read
 
   flatbuffers::FlatBufferBuilder fbb;

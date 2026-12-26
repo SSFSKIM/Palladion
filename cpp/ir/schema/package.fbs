@@ -1494,7 +1494,7 @@ table Footage {
 /// What is in a Space is seen where `sees.only` names it, its Space or something in it, and then nothing outside that Space
 /// is. `frame` is then where all of it stands in the frame, in place of the view group, and lies beside its Space.
 ///
-/// Refused by name so far (VIEW_UNSUPPORTED): `shot`, `light` and `given`.
+/// Refused by name so far (VIEW_UNSUPPORTED): `shot` and `light`.
 table View {
   shot:uint = 4294967295 (id: 0);    // another package of the film; absent: this one
   sees:Things (id: 1);               // absent: what the scene's own picture shows, but for what is said above
@@ -1504,7 +1504,9 @@ table View {
   light:bool (id: 5);                // it lights what stands before it
   given:[ViewGiven] (id: 6);
 }
-/// In this view the Tracker has this value in place of its own.
+/// In this view the Tracker has this value in place of its own, for whatever reads it. The value is worked out with the
+/// scene's own: what it reads of a Tracker that the view gives another value is that one's own. Two outputs, as a Tracker's
+/// Value has. It doesn't read what follows the Tracker itself. In a view of another moment (SampleTime) it is told by numbers.
 table ViewGiven {
   tracker:uint (id: 0);
   value:ExprRef (id: 1);
@@ -2470,6 +2472,16 @@ table ShaderBuild {
   generator:Hash256 (id: 2);
 }
 
+/// What the build bakes for a view that gives a tracker another value (View.given): the scene's own bakes of these kinds, worked
+/// out once more with that value. In place of the scene's in what that view shows.
+table GivenBakes {
+  view:uint (id: 0);  // the Footage
+  tracks:[BakedTrack] (id: 1);
+  morphs:[MorphBake] (id: 2);
+  trails:[BakedTrail] (id: 3);
+  color_ranges:[ColorRange] (id: 4);
+}
+
 /// What the build bakes (FD3): absent in the wire form.
 table Baked {
   solved:[SolvedInterval] (id: 0);   // parallel to Timing.intervals
@@ -2484,6 +2496,7 @@ table Baked {
   shaders:[BakedShader] (id: 9);
   shader_build:ShaderBuild (id: 10);     // present where `shaders` is
   sent_light:SentLight (id: 11);         // present where a light of the scene asks for it (an automatic Fill; a Sky or an Environment that casts)
+  given:[GivenBakes] (id: 12);           // by view, unique: of those whose scene has such bakes
 }
 
 table BuildInfo {

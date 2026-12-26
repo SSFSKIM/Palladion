@@ -54,6 +54,7 @@ class Seeing:
     exclude: tuple
     ratio: float
     site: tuple
+    given: tuple = ()  # (a tracker, the components of what it is there)
     sights: list = dataclasses.field(default_factory=list)  # of `project`: (the values it gave, the camera or None, the point)
 
 
@@ -85,13 +86,16 @@ class View(_Plays):
     itself, nor what `fix_in_frame()` holds, unless `only=` names it; through a camera of its own it shows no flat drawing but what `only=` names. The scene's effects and finish are
     not in it.
 
+    `given=` has it work with another value of a tracker: `P.View(given={mass: 4})` beside `P.View()` is the same machine, heavy and
+    light, and `given={rate: 2 * rate.value}` what twice the rate would do. Whatever follows the tracker is worked out anew there.
+
     Without a size it is as large as fits the frame. With `trim`, `speed`, `loop`, `delay` or `time` it shows another moment, as a
     video does, the scene being the file: `P.View(time=8, speed=0)` is the scene as it stood at 8 s, and `inset.animate.set(speed=0)`
     holds the picture that it has then.
 
     `inset.project(thing)` is where a thing is seen in it, for a line or a word beside it."""
 
-    def __init__(self, through=None, *, camera=None, only=None, exclude=None, width: float | None = None, height: float | None = None,
+    def __init__(self, through=None, *, camera=None, only=None, exclude=None, given=None, width: float | None = None, height: float | None = None,
                  trim=None, speed=None, loop=None, delay=None, time=None, opacity: float = 1, **kwargs):
         from palladion.theme.default import current_theme
         from palladion.three_d.camera import Camera
@@ -145,8 +149,11 @@ class View(_Plays):
         says = {k: v for k, v in says.items() if v is not None}
         outline = window is not None and _is_outline(window)
         out = (window,) if exclude is None and outline else () if exclude is None else _objects(exclude, "exclude")
-        self.seeing = Seeing(camera, window, stage, only, out, ratio, call_site())
+        self.seeing = Seeing(camera, window, stage, only, out, ratio, call_site(), _given(given))
         self.playing = Playing.of(TheScene(), self._what, **says)
+        if says and any(map(is_expr, (c for _, value in self.seeing.given for c in value))):
+            raise NotImplementedError(f"P.View(given=, {', '.join(says)}=): of another moment of the scene, a tracker's value is told by a number "
+                                      "so far")
         if self.playing.loop and trim is None:
             raise ValueError("P.View(loop=): the scene has no end yet: say which seconds of it go round, trim=(2, 4)")
         self.trackers = _Speed(self.playing.speed), _Second(0 if self.playing.time is None else self.playing.time)
@@ -217,6 +224,20 @@ class View(_Plays):
         x, y = a * u + c * v + e, b * u + d * v + f
         world = [self.node.read_world(k) for k in (0, 1, 4, 5, 12, 13)]
         return point([world[0] * x + world[2] * y + world[4], world[1] * x + world[3] * y + world[5], 0.0])
+
+
+def _given(given) -> tuple:
+    if given is None:
+        return ()
+    if not isinstance(given, dict) or not given:
+        raise TypeError("P.View(given=): the trackers with the value that each has there, `{mass: 4}`")
+    out = []
+    for tracker, value in given.items():
+        if not isinstance(tracker, ValueTracker):
+            raise TypeError(f"P.View(given=): a P.ValueTracker, not {type(tracker).__name__}")
+        value = value._of(value._get_tracked()) if isinstance(value, ValueTracker) else value
+        out.append((tracker, tuple(tracker._components(value))))
+    return tuple(out)
 
 
 def _no_finish(camera) -> None:
@@ -377,7 +398,9 @@ def sights(scene) -> dict:
 def frames(scene) -> list:
     """The expressions that the views' frames will hold, for the values they read, which must be on the scene."""
     root = scene.core.root
-    return [e for n in views(root) if n.seeing.window is not None for e in _framed(n.seeing, _where(n.seeing, root)) if is_expr(e)]
+    shown = views(root)
+    return [e for n in shown if n.seeing.window is not None for e in _framed(n.seeing, _where(n.seeing, root)) if is_expr(e)] + [
+        c for n in shown for _, value in n.seeing.given for c in value if is_expr(c)]
 
 
 def _where(seeing: Seeing, root: Node):
@@ -422,6 +445,11 @@ def place(scene, compiler) -> tuple[list[Group], list[Group]]:
                 raise DiagnosticError("VIEW_INVALID", "P.View(only=...): nothing of what it is to show is in the scene", *s.site[:2])
             v.lamps = s.only is not None and not any(isinstance(x, Light) for n in v.only for x in _subtree(n))
         v.but = _nodes(compiler, s.exclude, root, room)
+        for tracker, _ in s.given:
+            if (at := tracker.node.__dict__.get("_counted_on")) is not None:
+                raise DiagnosticError("VIEW_UNSUPPORTED", f"{shown!r} gives {tracker!r} another value, and line {at[1]} of {at[0]} reads its `base`, a "
+                                      "plain number, which would stand in both pictures: read `value` there", *s.site[:2])
+        v.given = tuple((tracker.node, value) for tracker, value in s.given)
         if s.window is not None:
             x, y, h = _framed(s, _where(s, root))
             k = high / h
