@@ -19,6 +19,7 @@
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "choose.h"
+#include "fresh.h"
 #include "world.h"
 
 namespace palladion::render::sky::test {
@@ -54,6 +55,7 @@ TEST(Package, Times) {
   const std::string group = args.size() > 5 ? args[5] : "";
   source::Parts parts;
   const U steps = number(4, 1);
+  parts.outputs = with_fresh();
   parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1, parts.rows = source::brought_by(scene).rows;
   const std::function<void(schema::PresetT&)> change = [&](schema::PresetT& preset) {
     auto& s = *preset.settings;

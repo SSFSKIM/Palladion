@@ -12,7 +12,7 @@
 namespace palladion::render::sky {
 
 inline constexpr std::uint32_t kPoints = 256, kBoxes = 64, kMoments = rays::kMoments, kMostKeys = 2;
-inline constexpr std::uint32_t kMoved = 1, kOpen = 2, kParts = 4, kFront = 8, kKnotted = 16;  // Frame::flags
+inline constexpr std::uint32_t kMoved = 1, kOpen = 2, kParts = 4, kFront = 8, kKnotted = 16, kSomeTiles = 32;  // Frame::flags
 inline constexpr std::uint32_t kNowBy = 2;  // of a key view's pixels, what moves is asked about at every second each way
 
 struct SkyPoint {

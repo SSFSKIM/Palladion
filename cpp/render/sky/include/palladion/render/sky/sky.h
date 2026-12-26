@@ -49,6 +49,11 @@ namespace palladion::render::sky {
 ///   cells   words  by 4 x 4 pixels, what a frame needs of them where the light changes evenly (around.slang, KeyPatch)
 inline constexpr char kKeyLight[] = "engine.key_light";
 inline constexpr char kKeyForm[] = "key_light.v4";
+/// Which tiles of 8 x 8 pixels a frame's kSkyLight is asked for, of those that it has: what lies in the others is then nothing.
+/// Words: how many they are, 1, 1, and how many again; the groups of 64 that nine knots of each come to, 1, 1, 0; the tiles,
+/// x | y << 16 each, with room for all that the view has; and a bit for each of these, rows in order.
+inline constexpr char kFreshForm[] = "fresh.tiles.v1";
+inline constexpr std::uint64_t fresh_words(std::uint64_t tiles) { return 8 + tiles + (tiles + 31) / 32; }
 enum KeyComponent : std::uint32_t { KeyPixels, KeyRest, KeyCells };
 /// Of what moves in a view, in view3d::kAroundForm, its raster half a key view's: what it takes from a still surface near it,
 /// or what arrives at a moving one, as the part of each light that an open surface there has. Inputs: the view's surfaces,

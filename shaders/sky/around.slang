@@ -174,6 +174,7 @@ struct From {
     CopiedPlaces places;  // `then`: that view's
     uint draws, pad;   // how many there are: the word of every copy's chunk (surfaces.slang, drawIn)
     uint4* knots;      // the product's (Knots::at)
+    uint* fresh;       // kFreshForm's words, or 0
 };
 CopiedPlaces* placesOf(From* f) { return (CopiedPlaces*)(uint64_t(f) + 128u); }  // Metal takes no field's address
 struct Push<Light> {
@@ -215,14 +216,24 @@ struct Push<Light> {
 // A frame's knots; of another view none.
 static const uint kKnotsAt = 14u;  // of `lists`: csApart says there where they are, for the kernels with rays, whose block is full
 static const uint kKnotted = 16u;  // of SkyFrame::flags
+static const uint kSomeTiles = 32u;  // the same: the frame is asked for some tiles alone (sky.h's kFreshForm)
+static const uint kFreshAt = 12u, kFreshHead = 8u;  // of `lists`, as kKnotsAt; and the words before the tiles
 #ifdef TAKE
 uint4* knotted() { return ((From*)g.from)->knots; }
+uint* freshTiles() { return ((From*)g.from)->fresh; }
 #else
 uint4* knotted() { return *(uint4**)(g.lists + kKnotsAt); }
+uint* freshTiles() { return *(uint**)(g.lists + kFreshAt); }
 #endif
 Knots knotsOf() {
     Knots o = { knotted(), uint2(g.frame->camera.width, g.frame->camera.height) };
     return o;
+}
+bool asksFor(int2 p) {  // whether the frame is asked for a pixel at all
+    if ((g.frame->flags & kSomeTiles) == 0u) return true;
+    const uint2 tiles = uint2((g.frame->camera.width + 7u) / 8u, (g.frame->camera.height + 7u) / 8u), t = uint2(p) / 8u;
+    const uint o = t.y * tiles.x + t.x;
+    return (freshTiles()[kFreshHead + tiles.x * tiles.y + (o >> 5)] >> (o & 31u) & 1u) != 0u;
 }
 bool isBetween(int2 p) { return (g.frame->flags & kKnotted) != 0u && !knotsOf().apart(p); }
 // The words of a handle are a texture to read or to write, as the pass has it. In Metal no words are one: there the block
@@ -770,6 +781,18 @@ void csKnots(uint3 id : SV_DispatchThreadID) {
     id.y += 8u * g.part.x;
     if (all(id.xy < knotsOf().count())) knot<true>(id.xy);
 }
+// Of some tiles alone: nine for each, but those which another tile has as its own and is asked for.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csKnotsFresh(uint3 id : SV_DispatchThreadID) {
+    id.x += 64u * g.part.x;
+    uint* fresh = freshTiles();
+    if (id.x >= 9u * fresh[3]) return;
+    const uint tile = fresh[kFreshHead + id.x / 9u], which = id.x % 9u;
+    const uint2 on = uint2(which % 3u, which / 3u), at = uint2(tile & 0xffffu, tile >> 16) * 2u + on;
+    if (any(at >= knotsOf().count()) || (any(on > 1u) && asksFor(int2(at * kKnotsApart)))) return;
+    knot<true>(at);
+}
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csKnotsLeft(uint3 id : SV_DispatchThreadID) {
@@ -806,10 +829,9 @@ bool betweenOwn(uint2 id, uint2 lane, uint2 first, uint is) {
     }
     return true;
 }
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void csApart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) {
-    group.y += g.part.x, id.y += 8u * g.part.x;
+// `head`: it opens the lists, before anything else reads them.
+void apart(uint2 group, uint2 lane, uint at, bool head) {
+    const uint2 id = group * 8u + lane;
     if (at == 0u) groupRest = groupFine = groupMany = groupApart[0] = groupApart[1] = 0u;
     const uint2 n = knotsOf().count();
     if (at < 9u) {
@@ -840,8 +862,9 @@ void csApart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
         groupBetween[at] = o;
     }
     GroupMemoryBarrierWithGroupSync();
-    if (all(id.xy == 0u)) {
+    if (head && at == 0u) {
         openLists();
+        *(uint**)(g.lists + kFreshAt) = freshTiles();
         g.own[kMissing + 1u] = g.own[kMissing + 2u] = 1u;
         *(uint4**)(g.lists + kKnotsAt) = knotted();
     }
@@ -888,6 +911,21 @@ void csApart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
     clearEdges(group.xy, at);
     GroupMemoryBarrierWithGroupSync();
     for (uint k = from; k < count; ++k) missing()[groupFirst + its + k - from] = uint2(id.x | id.y << 16, k);
+}
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csApart(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) {
+    group.y += g.part.x;
+    apart(group.xy, lane.xy, at, all(group.xy == 0u));
+}
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csApartFresh(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) {
+    group.x += g.part.x;
+    uint* fresh = freshTiles();
+    if (group.x >= fresh[3]) return;
+    const uint tile = fresh[kFreshHead + group.x];
+    apart(uint2(tile & 0xffffu, tile >> 16), lane.xy, at, group.x == 0u);
 }
 void look<let Quick : bool>(uint2 what) {
     const uint2 px = uint2(what.x & 0xffffu, what.x >> 16);
@@ -1334,6 +1372,7 @@ float2 weightAt(Reach r, int a) {
 bool lent<let Whole : bool>(bool all, int2 p, uint index, float asks, float3 open, bool between, out Found o) {
     o = (Found)0;
     if (!all) {
+        if (!asksFor(p)) return false;
         const float4 has = productAt(p, index);
         if (has.w < 0.0 || (has.x == kWaitsMoving.x) != (asks == kWaitsMoving.x)) return false;
         if (has.x >= 0.0) {
@@ -1352,7 +1391,7 @@ bool lent<let Whole : bool>(bool all, int2 p, uint index, float asks, float3 ope
 float asksIn(bool all, int2 p, uint index) {
     if (!roomFor(index)) return 0.0;
     if (all) return kWaits.x;
-    if (index == kFirstSurface && isBetween(p)) return 0.0;
+    if (!asksFor(p) || (index == kFirstSurface && isBetween(p))) return 0.0;
     return index == kFirstSurface ? lightAt(p).x : aroundOf(g.rest[index].xy).x;
 }
 float3 openAt(bool all, Pixel x, int2 p, uint k) { return all ? 0.0 : openSky(surfaceIn(x, p, k).normal.z); }
