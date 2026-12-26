@@ -12,6 +12,7 @@ from typing import Callable
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.core import FormCaster, FormPiece, SoftPicture
 from palladion.core import Form as FormNode
 from palladion.core.scene import SceneInvalid
@@ -208,15 +209,18 @@ class Ground(Surface):
 @dataclass(eq=False)
 class Thing:
     """What throws a shadow on what lies in a space: the `nodes` that are drawn of it, the drawn places of its outlines as the film begins,
-    and how clear it is. `lies`: the shapes in it, each with how it lies (`Lit`)."""
+    and how clear it is. `lies`: the shapes in it, each with how it lies (`Lit`); `rest`: the
+    places it rests on, each with the object there and the middle of that."""
 
     nodes: tuple
     points: np.ndarray
     clear: object = None
     lies: tuple = ()
+    rest: tuple = ()
 
     def under(self, memo: dict) -> Thing:
-        return replace(self, nodes=tuple(memo.get(id(n), n) for n in self.nodes), lies=tuple((memo.get(id(n), n), on) for n, on in self.lies))
+        return replace(self, nodes=tuple(memo.get(id(n), n) for n in self.nodes), lies=tuple((memo.get(id(n), n), on) for n, on in self.lies),
+                       rest=tuple((at, memo.get(id(m), m), x) for at, m, x in self.rest))
 
     @property
     def key(self) -> tuple:
@@ -242,6 +246,30 @@ class Thing:
         return self.points[self.points[:, 1].argmin()][None]
 
 
+    def feet(self) -> list[tuple]:
+        """Those places, which go sideways as what is there does and keep their height: one who walks past sets each foot on its own line, and
+        in a jump leaves the ground."""
+        out = []
+        for (x, y), m, was in self.rest:
+            if len({y for (_, y), *_ in self.rest}) == 2 and m is not None:  # else the sheet faces us, wherever they go
+                try:
+                    x = fold(tuple(m.live.get_center())[0] - was + x)
+                except (NotImplementedError, ValueError):  # nobody can say where it is
+                    pass
+            out.append((x, y))
+        return out
+
+
+def _rest(h, points: np.ndarray, scene_points: Callable) -> tuple:
+    """Where a thing rests as the film begins, with what of it is there."""
+    out = []
+    shapes = [(m, p) for m in h.get_family() if m.node is not None and not m._submobjects and len(p := scene_points(m))]
+    for at in Thing((), points).rests():
+        m, p = min(shapes, key=lambda s: np.hypot(*(s[1] - at).T).min(), default=(None, None))
+        out.append((tuple(map(float, at)), m, 0.0 if m is None else float(p[:, 0].min() + p[:, 0].max()) / 2))
+    return tuple(out)
+
+
 def _nodes(h) -> tuple:
     return tuple(m.node for m in h.get_family() if m.node is not None)
 
@@ -253,7 +281,7 @@ def things(handles, scene_points: Callable, lies: Callable) -> list[Thing]:
         clear, h = (h.clear, h.thing) if isinstance(h, Glass) else (None, h)
         if not len(points := scene_points(h)):
             raise ValueError(f"casts= names what throws a shadow, and {h!r} has no outline")
-        out.append(Thing(_nodes(h), points, clear, lies(h) if clear is None else ()))
+        out.append(Thing(_nodes(h), points, clear, lies(h) if clear is None else (), _rest(h, points, scene_points)))
     return out
 
 
@@ -265,32 +293,27 @@ class Sheet:
         ground, live = on.ground, thing.nodes[0].__dict__.get("light_stands")
         self.drawn, self.round = drawn, limbs
         self.root, self.eye, self.thing = root, ground.eye, thing
-        turn, base = 0.0, None
         if live is not None:
             ground, at = live
             places = [ground.drawn(*_place(p, True)) for p in at]
-            begins = [np.array([_begins(v) for v in p]) for p in places]
-            middle = tuple(sum(p[k] for p in places) / len(places) for k in range(3))
         else:
-            rests = thing.rests()
-            low = rests.mean(0)
+            rests = thing.feet()
+            low = [_begins(sum(p[k] for p in rests) / len(rests)) for k in (0, 1)]
             base = next((form for form, holds in reversed(surfaces) if form.ground is on.ground and form.level and holds(low)), on if on.level else on.ground)
-            begins = [np.array(base.drawn(*map(float, p))) for p in rests]
-            middle = tuple(map(float, np.mean(begins, 0)))
-        if len(begins) == 2:
-            way = begins[1] - begins[0]
-            along, deep = float(way[0]), float(way @ ground.front)
-            if along < 0:
-                along, deep = -along, -deep
-            turn = max(min(math.atan2(deep, along), TURNS), -TURNS)
-        n = math.cos(turn) * ground.front - math.sin(turn) * np.array([1.0, 0.0, 0.0])
-        self.ground, self.n, self.middle = ground, n, middle
-        self.r = fold(-(float(n[0]) * middle[0] + float(n[1]) * middle[1] + float(n[2]) * middle[2]))
+            places = [base.drawn(*p) for p in rests]
+        self.ground, self.middle = ground, tuple(fold(sum(p[k] for p in places) / len(places)) for k in range(3))
+        lean = 0.0  # how much deeper it goes for each unit to the right: as its feet do, less where these come together
+        if len(places) == 2:
+            along, deep = places[1][0] - places[0][0], sum(float(f) * (q - p) for f, p, q in zip(ground.front, *places))
+            lean = fold(X.clip(along * deep / (along * along + (.1 * thing.size) ** 2), -math.tan(TURNS), math.tan(TURNS)))
+        long = fold(X.sqrt(1 + lean * lean))
+        self.n = tuple(fold(v / long) for v in (-lean + float(ground.front[0]), float(ground.front[1]), float(ground.front[2])))
+        self.r = fold(-sum(a * b for a, b in zip(self.n, self.middle)))
         self._limbs = self._stood = self.source = None
         self.pictures: dict = {}
 
     def _form(self, much, crisp, gains, clear) -> FormNode:
-        return caster_form(self.root, (*map(float, self.n), self.r), self.eye.rows, (much, crisp, gains, clear))
+        return caster_form(self.root, (*self.n, self.r), self.eye.rows, (much, crisp, gains, clear))
 
     @property
     def limbs(self) -> list[FormCaster]:

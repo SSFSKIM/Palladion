@@ -9,6 +9,7 @@ import pytest
 import palladion as P
 from palladion import light as module
 from palladion.light import ground as space
+from palladion.mobject.values import fold, is_expr
 from palladion.rig.reads import as_it_begins
 
 FLOOR, WALL = "#7a4a2a", "#8a7a6a"
@@ -186,3 +187,24 @@ def test_the_sun_goes_round_and_not_through_the_middle() -> None:
         P.Lamp((0, 0)).direction
     with pytest.raises(AttributeError, match="follows values already"):
         P.Lamp(direction=(P.ValueTracker(1).value, 0, 1)).direction
+
+
+def test_a_shadow_goes_with_the_feet_of_who_walks_past(made) -> None:
+    lamp = P.Lamp(direction=(-.5, .6, .8))
+    left, right = pane(.2, 1.5).move_to((-.3, -1.6, 0)), pane(.2, 1.6).move_to((.3, -1.75, 0))
+    girl = P.VGroup(left, right)
+    floor, wall, ground = room(lamp, casts=girl)
+    scene = P.Scene()
+    scene.add(wall, floor, girl)
+    scene.play(girl.animate.shift(2 * P.RIGHT))
+    a, = made(scene, floor)
+    by, = (c for c in a.casters if c.picture is not None)
+    n, r = by.stands.components[:3], by.stands.components[3]
+    assert is_expr(fold(r)) and np.linalg.norm([as_it_begins(v) for v in n]) == pytest.approx(1)  # by the places of both
+    still = P.VGroup(left.copy())
+    floor, wall, ground = room(lamp, casts=still)
+    scene = P.Scene()
+    scene.add(wall, floor, still)
+    a, = made(scene, floor)
+    by, = (c for c in a.casters if c.picture is not None)
+    assert [fold(v) for v in by.stands.components[:3]] == [0, 0, 1] and not is_expr(fold(by.stands.components[3]))
