@@ -58,7 +58,7 @@ class Light:
         self.size = np.array([f64(what["width"]), f64(what["height"])]) * np.linalg.norm(self.M[:, :2], axis=0) if self.kind == RECTANGLE else None
         self.angular_size = f64(what["angular_size"])
         self.color = np.array([float.fromhex(v) for v in p["light_color"]])
-        self.power, self.illuminance = (float.fromhex(p[k][0]) for k in ("power", "illuminance"))
+        self.power, self.illuminance, self.specular, self.diffuse = (float.fromhex(p[k][0]) for k in ("power", "illuminance", "light_specular", "light_diffuse"))
 
     def lux(self, at, facing=None) -> float:
         """What a surface at `at` gets that faces the lamp, or faces `facing`: a sum over the panel's face."""
