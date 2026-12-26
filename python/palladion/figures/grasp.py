@@ -8,7 +8,9 @@ pads, a plate to lie on what is under it."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import os
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -41,11 +43,15 @@ AT_LEAST, ALMOST = .12, .25
 OUT_OF_REACH = 6.0
 #: How far above a thing's weight it is held where it hangs, by hands' lengths.
 HANGS = .3
+#: How many turns of a hand are tried in one go.
+AT_ONCE = 5
 #: From how well fingers lie on a thing on that they are no better there.
 ENOUGH = 3.5
 #: What a hand holds a thing by, if a pose doesn't say it: its palm or a hook, with all fingers, or the pads of thumb and forefinger.
 WAYS = ("palm", "pinch")
-
+#: How far from the middle of the palm the weight of what lies on it may be, by hands' lengths; and by how much a thing on a hand is tipped, in radians, to see
+#: whether its weight goes on down from there, and by what share.
+OVER_PALM, TIPPED, FALLS = .3, .42, .03
 
 #: To which sides a hand is turned as it is tried.
 WAYS_ROUND = np.concatenate([np.eye(3), -np.eye(3), .7 * np.array([(1, 1, 0), (1, -1, 0), (-1, 1, 0), (-1, -1, 0), (1, 0, 1), (-1, 0, 1), (1, 0, -1), (-1, 0, -1), (0, 1, 1), (0, -1, 1), (0, 1, -1), (0, -1, -1)])])
@@ -344,10 +350,25 @@ def _laid(task, rows, hand, skin, thick) -> Rows:
     return Rows(rows.at + up[:, None] * Z, rows.L)
 
 
-def lies(task, hand, flat: dict) -> np.ndarray:
-    """The place of a thing that lies on a hand that is held so (`{finger: angles}`), whatever is on it."""
+def lies(task, hand, flat: dict) -> np.ndarray | None:
+    """The place of a thing that lies on a hand that is held so (`{finger: angles}`), its weight over the palm or not far from that; None where it would fall, a ring on its edge."""
+    if _falls(task):
+        return None
+    under = task.at + task.weight - hand.grip("palm", None)
+    far = float(np.linalg.norm(under[:2]))
+    task = replace(task, at=task.at - under * (1.0, 1.0, 0.0) * max(1.0 - OVER_PALM * _long(hand) / max(far, 1e-12), 0.0))
     spots = {f: np.concatenate(_spots(places(hand, f, np.asarray(a, float)[None])), 1)[0] for f, a in flat.items() if f in hand.bones and f != "thumb"}
-    return _laid(task, Rows(task.at[None], np.eye(3)[None]), hand, np.concatenate([hand.inside, *spots.values()]), np.concatenate([np.zeros(len(hand.inside)), *(np.full(len(x), hand.flesh[f][1]) for f, x in spots.items())])).at[0]
+    one = _laid(task, Rows(task.at[None], np.eye(3)[None]), hand, np.concatenate([hand.inside, *spots.values()]), np.concatenate([np.zeros(len(hand.inside)), *(np.full(len(x), hand.flesh[f][1]) for f, x in spots.items())]))
+    return one.at[0]
+
+
+def _falls(task) -> bool:
+    """Whether what lies on something flat tips over: a ring on its edge, a tall stick, not a ball or a mug."""
+    side = T.unit(np.cross(task.down, (1.0, 0, 0) if abs(task.down[0]) < .8 else (0, 1.0, 0))[None])[0]
+    a = np.linspace(0, 2 * np.pi, 16, endpoint=False)[:, None]
+    ways = np.cos(TIPPED) * task.down + np.sin(TIPPED) * (np.cos(a) * side + np.sin(a) * np.cross(task.down, side))
+    high = ((task.field.near - task.weight) @ np.concatenate([task.down[None], ways]).T).max(0)
+    return bool(high[1:].min() < (1 - FALLS) * high[0])
 
 
 def _in_palm(task, hand, Ls) -> Rows:
@@ -462,7 +483,15 @@ def _dear(task, one, hand, angles: dict) -> float:
 
 
 def _tried(task, hand, ways, turned, free, best_yet=np.inf) -> list:
-    """The best way of having a thing for each of some turns of the hand, as vectors: `[(a cost, a row, {finger: angles}, the turn)]`."""
+    """The best way of having a thing for each of some turns of the hand, as vectors: `[(a cost, a row, {finger: angles}, the turn)]`. Some turns at a time, beside each other."""
+    some = [turned[i:i + AT_ONCE] for i in range(0, len(turned), AT_ONCE)]
+    if len(some) == 1:
+        return _tried_these(task, hand, ways, turned, free, best_yet)
+    with ThreadPoolExecutor(min(len(some), os.cpu_count() or 1)) as pool:
+        return [g for got in pool.map(lambda t: _tried_these(task, hand, ways, t, free, best_yet), some) for g in got]
+
+
+def _tried_these(task, hand, ways, turned, free, best_yet) -> list:
     own = TURNED * (turned ** 2 * ROLLS).sum(1) / max(free, 1e-9)
     turned, own = turned[near := own < best_yet + ALMOST], own[near]
     if not len(turned):

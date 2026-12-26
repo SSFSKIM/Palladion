@@ -519,6 +519,7 @@ class Hands:
         the second at which a hand is where a pose of the second `t` has it. `when` it is played (`When`), None for a pose that is set."""
         it = self._itself
         has, steps, lies = self._in_hands(start, when), {}, {}
+        self._taken_at = {}  # where each thing is as a hand takes it: `{(the hand, the pose's second): (the thing's `holding`, its place)}`
         value = lambda of, hand, which: [steps[c][-1][1] if (c := ("holds", (of, of.number(it, hand), which, i))) in steps else start.get(c, r) for i, r in enumerate(REST[which])]  # noqa: E731
 
         def step(t, of, hand, which, values):
@@ -605,6 +606,7 @@ class Hands:
             step(comes, of, hand, GRIP, self._gripped(stands, hand, what, of, hand_at, there))
             step(comes, of, hand, TOOK, [number])
             lies[of], has[hand] = there, of
+            self._taken_at[hand, t] = of, there
             on_its_way(hand, of, t, next_of(hand, of, t))
             had.append((comes, of, hand))
         plans: dict = {}
