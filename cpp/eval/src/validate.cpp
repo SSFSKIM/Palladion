@@ -1474,8 +1474,8 @@ bool check_maps(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       if (m.uv_set() > (s->source_as_MeshResource() ? 1 : 0)) invalid(what + "lies by a set of coordinates the surface does not have");
       if (m.kind() == M::Color && s->color_by()) invalid(what + "stands beside a colour by value, which is the surface's colour");
     }
-    if (s->source_as_SampledMesh() && s->maps() && std::ranges::any_of(*s->maps(), [](const auto* m) { return m->kind() == M::Normal || m->kind() == M::CoatNormal || m->kind() == M::Anisotropy; }))
-      refuse(" is a mesh whose points are given over time and has an image of directions on it (Normal, CoatNormal, Anisotropy), which no renderer works out there yet", ir::code("NOT_DRAWN_YET"));
+    if (s->source_as_SampledMesh() && s->maps() && std::ranges::any_of(*s->maps(), [](const auto* m) { return m->kind() == M::CoatNormal || m->kind() == M::Anisotropy; }))
+      refuse(" is a mesh whose points are given over time and has an image of its coat's or its grain's directions on it (CoatNormal, Anisotropy), which no renderer works out there yet", ir::code("NOT_DRAWN_YET"));
     const bool cuts = s->maps() && std::any_of(s->maps()->begin(), s->maps()->end(), [](const schema::SurfaceMap* m) { return m->kind() == M::Cut; });
     if (cuts ? !(s->cut() > 0 && s->cut() <= 1) : s->cut() != 0)
       invalid(cuts ? " is cut out where an opacity is below " + shortest(s->cut()) + ", which is not over 0 and at most 1"

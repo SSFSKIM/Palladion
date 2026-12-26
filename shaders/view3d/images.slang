@@ -74,6 +74,16 @@ PER_PIXEL float4 cornerTangent(ImageHead h, uint* vertices, uint i) {
     return float4(asfloat(at[0]), asfloat(at[1]), asfloat(at[2]), asfloat(at[3]));
 }
 
+// The same of a mesh that has none, whose points are the frame's own: its triangle's, by the rule that a mesh's are made by
+// (python/palladion/core/meshes.py, with_tangents). It is laid across the smooth normal where it is used.
+PER_PIXEL float4 triangleTangent(ImageHead h, Corners t, uint set) {
+    const float2 a = cornerUv(h, t.at.x, set), b = cornerUv(h, t.at.y, set) - a, c = cornerUv(h, t.at.z, set) - a;
+    const float side = b.x * c.y - c.x * b.y < 0.0 ? -1.0 : 1.0;
+    const float3 way = ((t.pb - t.pa) * c.y - (t.pc - t.pa) * b.y) * side;
+    return float4(way / max(length(way), 1e-30), side);
+}
+PER_PIXEL bool hasTangents(ImageHead h) { return h.across != 0u || h.tangent != 0u; }
+
 // The corners' shares w = n / s of a place in a picture of `size`, and what they change by from this pixel to the next: n and
 // s are linear in the place, by nx and ny.
 PER_PIXEL float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 wy, out float3 n, out float3 nx, out float3 ny) {
@@ -208,10 +218,13 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
                 break;
             case ImageKind::Normal: {
                 const float3 lean = c.rgb * 2.0 - 1.0;
-                const float4 a = cornerTangent(head, t.vertices, t.at.x), b = cornerTangent(head, t.vertices, t.at.y),
-                             e = cornerTangent(head, t.vertices, t.at.z);
+                float4 a;
+                float3 on;
+                if (hasTangents(head)) {
+                    a = cornerTangent(head, t.vertices, t.at.x);
+                    on = a.xyz * w.x + cornerTangent(head, t.vertices, t.at.y).xyz * w.y + cornerTangent(head, t.vertices, t.at.z).xyz * w.z;
+                } else a = triangleTangent(head, t, have), on = a.xyz;
                 // In the scene, so that a surface that is stretched unevenly leans as far as another.
-                const float3 on = a.xyz * w.x + b.xyz * w.y + e.xyz * w.z;
                 const float3 up = onto ? upright : normalize(place.normal(t.normal(w)));
                 float3 along = place.way(on);
                 along -= up * dot(up, along);

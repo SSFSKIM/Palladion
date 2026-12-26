@@ -483,7 +483,7 @@ struct NodePrep : SourcePrep {
     std::uint32_t table = kNone;
     std::shared_ptr<const RowAsk> places;
     /// What the surfaces below it have by the row, one for all of them: null for nothing. The k-th value wanted is a
-    /// surface's property.
+    /// surface's property, or the ShaderElement of a value of its shader.
     std::shared_ptr<const RowAsk> looks;
     std::vector<std::pair<std::uint32_t, S::PropertyId>> look_of;
     // What its Geometry step follows: the rows, as another node's follows its shape (row_sources).
@@ -555,6 +555,8 @@ struct NodePrep : SourcePrep {
   };
   std::shared_ptr<const ColorByPrep> color_by;
   bool vertex_colors = false;  // its mesh has a colour at each vertex
+  /// Of a surface: it lets light through where its shader or a copy's row says so, which no ray asks, so it throws no shadow.
+  bool lets_through = false;
   /// Thin lines on a ParametricSurface (package.fbs SurfaceLines): how many, sRGB-encoded with straight alpha, frame units.
   struct LinesPrep {
     std::uint32_t u = 0, v = 0;
@@ -753,7 +755,10 @@ struct NodePrep : SourcePrep {
   S::LineJoin join = S::LineJoin::Miter;
   S::LineCap cap = S::LineCap::Butt;
   double miter_limit = 4.0;
-  bool double_sided = false;
+  bool double_sided = false, closed = false;  // a Surface's; closed only where it is not double_sided (inside.h)
+  Bounds closed_box;                          // of a closed one that is a side of something: round the whole; else empty
+  /// The box that the camera is in or not, of a closed one, `n`.
+  const Bounds& closed_in(const EvaluatedNode& n) const { return closed_box.empty() ? n.local_bounds : closed_box; }
   S::Projection projection = S::Projection::Perspective;
   S::LightKind light = S::LightKind::Directional;
   bool casts_shadows = false;  // a Surface or a Light: package.fbs

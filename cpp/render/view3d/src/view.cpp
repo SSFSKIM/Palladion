@@ -369,8 +369,8 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
       skin_at = residence->faces.at(draw.shape->mesh);
       const shapes::Faces faces = shapes::faces_of(residents()->layout(skin_at));
       head.uv[0] = faces.uv, head.color = faces.color;
-      if (std::ranges::any_of(draw.maps, [&](const scene::SurfaceMap& m) { return !faces.uv || m.uv_set || m.kind == schema::SurfaceMapKind::Normal; }))
-        throw std::invalid_argument("view3d: an image on a mesh whose points are data over time (entity " + std::to_string(draw.entity) + "), by coordinates or tangents that it has not");
+      if (std::ranges::any_of(draw.maps, [&](const scene::SurfaceMap& m) { return !faces.uv || m.uv_set; }))
+        throw std::invalid_argument("view3d: an image on a mesh whose points are data over time (entity " + std::to_string(draw.entity) + "), by coordinates that it has not");
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
     }
@@ -419,8 +419,8 @@ void FrameData::put_images(std::span<std::byte> records) const {
 bool reads_view(std::string_view kind) {
   return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kDrawnSurfaces || kind == kWideDrawnSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
          kind == kMaterialLit || kind == kWideMaterialLit || kind == kMaterials || kind == kWideMaterials ||
-         kind == kLitMaterials || kind == kWideLitMaterials ||
-         kind == kShutterNeed || kind == kShutterMotion || kind == kShutterLookup || kind == kShutterGlass ||
+         kind == kLitMaterials || kind == kWideLitMaterials || kind == kThroughMaterials || kind == kWideThroughMaterials ||
+         kind == kShutterNeed || kind == kShutterMotion || kind == kShutterLookup || kind == kShutterGlass || kind == kShutterMaterialGlass ||
          kind == kFrontSurfaces || kind == kBodies || kind == kCloudShapes || kind == kWideFrontSurfaces || kind == kWideUnderSurfaces ||
          kind.starts_with(kKeySurfaces);
 }
@@ -681,7 +681,7 @@ std::string_view kind_id(const Node& view) { return view.kind->id; }
 template <typename View>
 std::optional<U> bodies_port(const View& view) {
   const std::string_view kind = kind_id(view);
-  const U port = kind == "engine.view3d" ? kPicturePort + 1 : kind == kLit ? U(lit_step::Materials) : kind == kMaterialLit ? lit_step::Materials + 1u : ~0u;
+  const U port = kind == "engine.view3d" ? kPicturePort + 1 : kind == kLit ? U(lit_step::Materials) : kind == kMaterialLit ? lit_step::Materials + 2u : ~0u;
   return port >= view.inputs.size() || view.inputs[port].empty() ? std::nullopt : std::optional(port);
 }
 // The uses of a pass that asks what of them lies before a thing, or writes down where they are.
@@ -936,7 +936,7 @@ bool opaque_fits(const FitContext& c) {
 }
 
 // The step that lights a view: its own, but for lit.h's kWideLit and what lies over that, which say.
-U light_of(const Node& view) { return view.params[view.kind && (view.kind->id == kWideLit || view.kind->id == kWideMaterialLit || view.kind->id == kShutterGlass) ? 3 : 2].u; }
+U light_of(const Node& view) { return view.params[view.kind && (view.kind->id == kWideLit || view.kind->id == kWideMaterialLit || view.kind->id == kShutterGlass || view.kind->id == kShutterMaterialGlass) ? 3 : 2].u; }
 
 // Why the view's node is not the one that this frame's data was prepared for, or "".
 std::string mismatch(const SizeContext& c, const FrameData& f) {
@@ -2131,16 +2131,16 @@ Judgement judge(U views, std::span<const std::byte> report, bool samples) {
 }
 
 // The arguments for tail_fours.slang's groups in the first two classes, as VulkanCore has them.
-std::vector<std::shared_ptr<const gpu::ShaderModule>> modules(bool lit) {
+std::vector<std::shared_ptr<const gpu::ShaderModule>> modules(bool lit, bool materials) {
   if (lit)
-    return {shaders::view_lit_see(), shaders::view_lit_cards(), shaders::tail_args(), shaders::view_given_tail_32(),
+    return {materials ? shaders::view_lit_materials_see() : shaders::view_lit_see(), shaders::view_lit_cards(), shaders::tail_args(), shaders::view_given_tail_32(),
             shaders::view_given_tail_128(), shaders::view_given_tail_512(), shaders::view_given_tail_4096(), shaders::view_given_lists()};
   return {shaders::view_glass_see(), shaders::view_glass_cards(), shaders::tail_args(), shaders::view_glass_tail_32(),
           shaders::view_glass_tail_128(), shaders::view_glass_tail_512(), shaders::view_glass_tail_4096(), shaders::view_glass_lists()};
 }
-std::vector<ExecPipeline> pipelines(bool lit) {
-  const auto m = modules(lit);
-  const std::string name = lit ? "shutter.given.glass" : "shutter.glass";
+std::vector<ExecPipeline> pipelines(bool lit, bool materials) {
+  const auto m = modules(lit, materials);
+  const std::string name = lit ? materials ? "shutter.given.glass.materials" : "shutter.given.glass" : "shutter.glass";
   std::vector<ExecPipeline> out;
   for (bool card : {false, true}) {
     auto p = raster_step::pipeline(card ? name + ".cards" : name);
@@ -2178,6 +2178,12 @@ void record_films(RecordContext& c, const raster_step::Pipelines& pipelines, U v
   e->bump({5, view * sizeof(Header), pool_words(c.sizes, c.tmpl.uses[6].slot.index), 8, 0, gpu::BumpForm::Guarded});
   if (blended && !draw_chunks(c, *e, pipelines, push, f, f.films(), Copied::None, 8, step)) return;
   e->end();
+}
+
+bool draw(RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipelines& pipelines, const abi::Raster& push, U first, U step) {
+  const auto& f = frame(c.frame);
+  const ChunkRange all[] = {f.translucent()};
+  return draw_chunks(c, e, pipelines, push, f, all, Copied::SeenThrough, first, step);
 }
 
 void record_build(RecordContext& c, const raster_step::Pipelines& meshes, gpu::Pipeline* cards, U view, U step, const raster_step::Target& t, bool blended, bool lit) {
@@ -2284,9 +2290,9 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     i.forms.inputs.push_back({coverage2d::kLayerForm});
   }
   if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {{kSurfacesForm, kDrawnForm}, {kLampSharesForm}, {kAroundForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}});
-  if (materials) i.forms.inputs.push_back({kMaterialsForm});
+  if (materials) i.forms.inputs.insert(i.forms.inputs.end(), {{kMaterialsForm}, {kThroughForm}});
   ensure_bodies_form(r);
-  i.forms.inputs.resize(lit ? (materials ? lit_step::Materials + 1u : U(lit_step::Materials)) : kPicturePort + 1);
+  i.forms.inputs.resize(lit ? (materials ? lit_step::Materials + 2u : U(lit_step::Materials)) : kPicturePort + 1);
   i.forms.inputs.push_back({kBodiesForm});
   const auto tail32 = tail32_pipeline(device_tail_sort(cls), shaded), tail128 = tail128_pipeline(device_tail_sort(cls), shaded);
   auto& x = i.exec;
@@ -2298,7 +2304,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   const bool requested = counts == CountLinks::Requested;
   // VulkanCore's fragments are counted before any is refused, in either form.
   if (requested && metal) x.modules[1] = shaders::view_requested_build_metal(), x.modules[2] = shaders::view_requested_card_build_metal();
-  if (lit) x.modules[1] = shaders::view_lit_see(), x.modules[2] = shaders::view_lit_cards();
+  if (lit) x.modules[1] = materials ? shaders::view_lit_materials_see() : shaders::view_lit_see(), x.modules[2] = shaders::view_lit_cards();
   auto p = shaded ? id_step::pipeline("view3d.opaque") : raster_step::pipeline("view3d.opaque");
   if (!shaded) p.colors.push_back({gpu::Format::R32Uint});
   x.pipelines.push_back(p);
@@ -2425,7 +2431,7 @@ static void register_lit(graph::Registry& r, ViewStorage storage, TileResolve ti
     auto wide = *r.implementation(materials ? kMaterialLit : kLit, airy ? "lit.surfaces.opaque.air" : "lit.surfaces.opaque");
     wide.kind = kind, wide.id = airy ? "lit.surfaces.wide.air" : "lit.surfaces.wide", wide.group = "lit.surfaces.wide";
     wide.forms.ids.clear();
-    wide.forms.inputs.resize(materials ? lit_step::Materials + 1u : U(lit_step::Front));
+    wide.forms.inputs.resize(materials ? lit_step::Materials + 2u : U(lit_step::Front));
     wide.exec.fits = nullptr;
     if (airy) wide.exec.fits = [](const FitContext& c) { return c.within("a frame with nothing in its air", !has_air(c), 0); };
     added = added && r.add_implementation(std::move(wide), &error);
@@ -2434,7 +2440,10 @@ static void register_lit(graph::Registry& r, ViewStorage storage, TileResolve ti
     throw std::logic_error("register_lit: " + error);
 }
 void register_lit(graph::Registry& r, ViewStorage storage, TileResolve tiles) { register_lit(r, storage, tiles, false); }
-void register_material_lit(graph::Registry& r, ViewStorage storage, TileResolve tiles) { register_lit(r, storage, tiles, true); }
+void register_material_lit(graph::Registry& r, ViewStorage storage, TileResolve tiles) {
+  register_lit(r, storage, tiles, true);
+  if (r.kind(kShutterMaterialGlass)) register_shutter_material_glass(r);
+}
 
 void register_other_tail_sort(graph::Registry& r, CountLinks counts) {
   for (auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
