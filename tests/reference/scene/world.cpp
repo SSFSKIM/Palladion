@@ -2233,8 +2233,7 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
   if (!world_.air.empty()) air.emplace(world_.air, ray, layers != nullptr);
   struct Share {
     std::size_t stretches;  // before it
-    Vec share;
-    double whole;  // without the written lights before it
+    Vec share, whole;  // whole: without the written lights before it
   };
   thread_local std::vector<Share> shares;
   thread_local std::vector<Layer> own;
@@ -2242,22 +2241,18 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
   thread_local std::vector<Vec> wider;  // of `own`: by how much more of the place it was sent than it covers
   shares.clear(), own.clear(), lit.clear(), wider.clear();
   Vec glare;  // of the picture, by written lights
-  /// What the air and the shown lines before it that add to it (`dims`: what these leave) leave of a surface at `at` that has the
-  /// share `of` of the picture.
-  const auto leaves = [&](double at, double of, const Vec& dims, bool in_air = true) {
-    if ((!air || !in_air) && dims == one) return one * of;
-    Vec by;
-    if (air && in_air) air->to(at), by = air->glare();
-    if (dims != one) by = one - (one - by) * dims;
-    const Vec rest = (one - by) * of;
+  /// What the air leaves of what stands at `at` and has the share `of` of the picture.
+  const auto leaves = [&](double at, const Vec& of) {
+    if (!air) return of;
+    air->to(at);
+    const Vec by = air->glare(), rest = (one - by) * of;
     out.display += by * of, glare += by * of;
-    if (!air || !in_air) return rest;
     shares.push_back({air->stretches().size(), rest, of});
     return rest * air->through();
   };
   const auto put = [&](double at, const Vec& shown, const Vec& veil, const Vec& light) { own.push_back({at, at, shown, veil, 0}), lit.push_back(light); };
-  const auto surface = [&](const Met& m, Spot& s, bool display, double of, const Vec& dims) {
-    const Vec share = leaves(cam.near + m.at, of, dims);
+  const auto surface = [&](const Met& m, Spot& s, bool display, const Vec& of) {
+    const Vec share = leaves(cam.near + m.at, of);
     if (display) out.display += s.color * share, put(cam.near + m.at, s.color * share, share, {});
     else {
       out.scene += share;
@@ -2266,8 +2261,8 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
       pair += 4 + std::uint32_t(world_.lamps.size());
     }
   };
-  const auto beyond_all = [&](double of, const Vec& dims) {
-    const Vec share = leaves(cam.far, of, dims);
+  const auto beyond_all = [&](const Vec& of) {
+    const Vec share = leaves(cam.far, of);
     if (world_.behind.empty()) out.display += world_.background * share;
     else {
       Vec light;
@@ -2288,11 +2283,11 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
       bool display;
       Spot s;
       if (!shown(m, seen, v, eye, s, opacity, display)) continue;
-      surface(m, s, display, left * opacity, one);
+      surface(m, s, display, one * (left * opacity));
       left *= 1 - opacity;
       if (left <= 0) break;
     }
-    if (left > 0) beyond_all(left, one);
+    if (left > 0) beyond_all(one * left);
   } else {
     // What the place shows, the nearest first, each with its share of the picture: first without the lines.
     struct Part {
@@ -2301,18 +2296,14 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
       std::size_t spot = 0;
       double of = 0;
       bool display = false;
-      Vec dims{1, 1, 1};
+      Vec dims{1, 1, 1};  // what the shown lines before it that add leave of it
+      Vec takes;          // of such a line: its share, by channel. To add as Screen does is to cover by so much, in white.
       double wider = 0;  // the share of the picture by which its light was sent beyond `of`; or all of it, of light that is added
       double first = 0;  // `of` a surface before any line is laid
     };
-    struct Screened {
-      double at;
-      Vec all;
-    };
-    thread_local std::vector<Screened> screened;  // what shown lines that add to it take of the picture
     thread_local std::vector<Part> parts;
     thread_local std::vector<Spot> spots;
-    parts.clear(), spots.clear(), screened.clear();
+    parts.clear(), spots.clear();
     for (const Met& m : met) {
       double opacity;
       bool display;
@@ -2350,37 +2341,46 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
           const bool adds = parts[k].strip && !world_.lines[parts[k].strip->line].covers;
           parts[k].of *= leaves_, parts[k].wider *= adds ? 1 - strip.opacity * strip.thin : leaves_;
         }
-        for (Screened& s : screened) s.all = s.all * (1 - strip.opacity * strip.thin);
         const double wider = behind > 0 ? strip.opacity * (1 - strip.thin) * open * (behind_shown / behind) : 0;
         parts.insert(parts.begin() + std::ptrdiff_t(place), {.strip = &strip, .of = much, .display = line.display_referred, .wider = wider});
+        // All of them together are the picture: what the others leave is of the lines that add, each by what it had.
+        Vec had, left_over = one;
+        for (const Part& p : parts) had += p.takes, left_over = left_over - p.dims * p.of;
+        if (had != Vec{})
+          for (Part& p : parts)
+            for (double Vec::* const c : {&Vec::x, &Vec::y, &Vec::z})
+              if (had.*c > 0) p.takes.*c *= std::max(0.0, left_over.*c) / had.*c;
       } else if (line.display_referred) {
         // As `Screen` adds: what it gives, and of what is behind it one less that.
         const Vec gives = held(strip.color) * (strip.opacity * strip.thin), past = behind > 0 ? gives * std::min(1.0, open / behind) : Vec{}, over = open > behind && before > 0 ? gives * ((open - behind) / before) : Vec{};
-        for (std::size_t k = 0; k < parts.size(); ++k) parts[k].dims = parts[k].dims * (one - (k < place ? over : past));
-        screened.push_back({strip.at, past * behind + over * before});
+        Vec takes;
+        for (std::size_t k = 0; k < parts.size(); ++k) {
+          const Vec by = k < place ? over : past;
+          takes += (parts[k].dims * parts[k].of + parts[k].takes) * by;
+          parts[k].dims = parts[k].dims * (one - by), parts[k].takes = parts[k].takes * (one - by);
+        }
+        parts.insert(parts.begin() + std::ptrdiff_t(place), {.strip = &strip, .display = true, .takes = takes});
       } else parts.insert(parts.begin() + std::ptrdiff_t(place), {.strip = &strip, .of = 0, .wider = much});
     }
-    if (layers)
-      for (const Screened& s : screened) layers->push_back({s.at, s.at, s.all, s.all, 0, true, true});
     for (const Part& p : parts) {
       if (p.met) {
-        surface(*p.met, spots[p.spot], p.display, p.of, p.dims);
+        surface(*p.met, spots[p.spot], p.display, p.dims * p.of);
         continue;
       }
       if (!p.strip) {
-        if (p.of > 0) beyond_all(p.of, p.dims);
+        if (p.of > 0) beyond_all(p.dims * p.of);
         continue;
       }
       const Strip& strip = *p.strip;
       const Line& line = world_.lines[strip.line];
       if (line.display_referred) {
-        const Vec share = leaves(strip.at, p.of, p.dims, false), color = held(strip.color);
+        const Vec share = leaves(strip.at, line.covers ? p.dims * p.of : p.takes), color = line.covers ? held(strip.color) : one;
         out.display += color * share, put(strip.at, color * share, share, {});
         continue;
       }
       const Vec gives = lit_in(world_.primaries, strip.color);
       if (line.covers) {
-        const Vec share = leaves(strip.at, p.of, p.dims), light = gives * share;
+        const Vec share = leaves(strip.at, p.dims * p.of), light = gives * share;
         out.scene += share, out.radiance += light, out.light += light * cam.exposure(), put(strip.at, {}, {}, light * cam.exposure());
         // Its light was sent by as much of the place as it would have were it as wide as it is drawn.
         if (p.wider > 0) wider.resize(own.size()), wider.back() = share * (p.wider / p.of), out.air = true;
