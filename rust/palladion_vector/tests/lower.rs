@@ -576,26 +576,37 @@ fn what_only_looks_like_a_simple_layer_is_told_apart() {
 
     // A sum adds alphas too, as its own blend mode does, and what counts for more than one is there again.
     let glow = |operator: &str| format!(r#"<feGaussianBlur stdDeviation="2" result="b"/><feComposite in="SourceGraphic" in2="b" {operator}/>"#);
-    fn added(items: &[Item]) -> Vec<Vec<f64>> {
-        let one = |i: &Item| match i {
-            Item::Group(g) if g.blend.to_string() == "plus-lighter" => vec![draws(&g.items).iter().map(|d| d.opacity * g.opacity).collect()],
-            Item::Group(g) => added(&g.items),
-            Item::Draw(_) => Vec::new(),
-        };
-        items.iter().flat_map(one).collect()
+    fn deepest(items: &[Item]) -> usize {
+        items.iter().map(|i| if let Item::Group(g) = i { 1 + deepest(&g.items) } else { 1 }).max().unwrap_or(0)
     }
+    // How strong each layer of the sum is, and how many groups lie in one another.
     let sums = |operator: &str| {
-        let (_, l) = filtered(&glow(operator), red);
+        let (doc, l) = filtered(&glow(operator), red);
         assert!(whats(&l)[0].is_empty(), "{operator}: {:?}", l.refused);
-        (draws(&l.items).len(), added(&l.items))
+        let of = |i: &Item| match i {
+            Item::Draw(d) if d.blend.to_string() == "plus-lighter" => d.opacity,
+            Item::Group(g) if g.blend.to_string() == "plus-lighter" => g.opacity,
+            i => panic!("{operator}: {i:?}"),
+        };
+        let mut items = &group(&doc, &l, "g").items[..];
+        while let [Item::Group(g)] = items {
+            items = &g.items;
+        }
+        (items.iter().map(of).collect::<Vec<_>>(), deepest(&l.items))
     };
     for same in [r#"operator="lighter""#, r#"operator="arithmetic" k2="1" k3="1""#] {
-        assert_eq!(sums(same), (2, vec![vec![1.0]]), "{same}");
+        assert_eq!(sums(same).0, [1.0, 1.0], "{same}");
     }
-    assert_eq!(sums(r#"operator="arithmetic" k2="0.5" k3="1""#), (2, vec![vec![0.5]]));
-    assert_eq!(sums(r#"operator="arithmetic" k2="2.5" k3="1""#).0, 4);
-    assert_eq!(sums(r#"operator="arithmetic" k2="1""#), (1, vec![]));
-    assert_eq!((sums(r#"operator="atop""#).1.len(), sums(r#"operator="xor""#).1.len()), (1, 1));
+    assert_eq!(sums(r#"operator="arithmetic" k2="0.5" k3="1""#).0, [1.0, 0.5]);
+    assert_eq!(sums(r#"operator="arithmetic" k2="2.5" k3="1""#), (vec![1.0, 1.0, 1.0, 0.5], sums(r#"operator="lighter""#).1));
+    assert_eq!((sums(r#"operator="atop""#).0.len(), sums(r#"operator="xor""#).0.len()), (2, 2));
+    // One sum after another is one sum.
+    let more = r#"<feComposite in2="b" operator="arithmetic" k2="1" k3="3"/>"#.repeat(9);
+    let (_, l) = filtered(&format!("{}{more}", glow(r#"operator="lighter""#)), red);
+    assert!(whats(&l)[0].is_empty() && deepest(&l.items) < 8, "{}", deepest(&l.items));
+    // Coloured, it keeps the alpha that it has: a picture of the sum, not layers that cover one another.
+    let (_, l) = filtered(&format!(r#"{}<feColorMatrix values="0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0"/>"#, glow(r#"operator="lighter""#)), red);
+    assert_eq!(draws(&soft(draws(&l.items)[0]).content).len(), 2);
     for other in [r#"k1="1""#, r#"k2="1" k3="1" k4="0.1""#] {
         assert_eq!(whats(&filtered(&glow(&format!(r#"operator="arithmetic" {other}"#)), red).1)[0], ["feComposite arithmetic"]);
     }

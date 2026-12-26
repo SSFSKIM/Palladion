@@ -531,13 +531,6 @@ impl Lower<'_> {
                 }
                 [below, above].concat()
             };
-            let mut sum = |below: Vec<Item>, above: Vec<Item>| {
-                if below.is_empty() || above.is_empty() {
-                    return [below, above].concat();
-                }
-                let above = vec![Item::Group(Group { blend: Blend::PlusLighter, ..group(id, above) })];
-                vec![Item::Group(Group { isolate: true, ..group(id, merge(below, above)) })]
-            };
             let r = regions[i];
             let own = Rect::new(r.x.into(), r.y.into(), (r.x + r.width).into(), (r.y + r.height).into());
             let region = common(own, f.region).unwrap_or(Rect::ZERO);
@@ -622,22 +615,27 @@ impl Lower<'_> {
                     {
                         outside(id, input(0), input(1))
                     }
-                    // Colours and alphas added up, each held to 1: so what counts more than once may be added again.
-                    C::Lighter => sum(input(1), input(0)),
-                    C::Arithmetic { k1: 0.0, k2, k3, k4: 0.0 } if (0.0..=MANY).contains(&k2) && (0.0..=MANY).contains(&k3) => {
-                        let mut times = |items: Vec<Item>, by: f32| {
-                            let rest = faded(id, items.clone(), f64::from(by.fract()));
-                            let whole = std::iter::repeat_n(items, by as usize);
-                            whole.chain((!rest.is_empty()).then_some(rest)).reduce(&mut sum).unwrap_or_default()
-                        };
-                        let (above, below) = (times(input(0), k2), times(input(1), k3));
-                        sum(below, above)
-                    }
-                    // What either leaves of the other.
-                    C::Xor => sum(outside(id, input(1), input(0)), outside(id, input(0), input(1))),
                     C::Atop if hard(&input(1)) => merge(input(1), inside(id, input(0), input(1))),
-                    C::Atop => sum(outside(id, input(1), input(0)), inside(id, input(0), input(1))),
-                    o => return Err(format!("feComposite {}", o.keyword())),
+                    _ => {
+                        // How often each of the two is counted, or what either leaves of the other.
+                        let parts = match v.operator {
+                            C::Lighter => [(input(1), 1.0), (input(0), 1.0)],
+                            C::Arithmetic { k1: 0.0, k2, k3, k4: 0.0 } if [k2, k3].iter().all(|k| (0.0..=MANY).contains(k)) => {
+                                [(input(1), k3), (input(0), k2)]
+                            }
+                            C::Xor => [(outside(id, input(1), input(0)), 1.0), (outside(id, input(0), input(1)), 1.0)],
+                            C::Atop => [(outside(id, input(1), input(0)), 1.0), (inside(id, input(0), input(1)), 1.0)],
+                            o => return Err(format!("feComposite {}", o.keyword())),
+                        };
+                        if self.made + parts.iter().map(|(items, by)| weight(items) * by.ceil() as usize).sum::<usize>() > MOST {
+                            self.limited = true;
+                            return Err("a filter of too many layers".into());
+                        }
+                        if linear && parts.iter().all(|(items, by)| !items.is_empty() && *by > 0.0) {
+                            self.altered.push(Remark { what: "layers of a filter merged in linear light".into(), node: id });
+                        }
+                        sum(id, parts)
+                    }
                 },
                 P::Image(v) => {
                     let map = Affine::translate(own.origin().to_vec2()) * f.picture_map(i);
@@ -920,8 +918,12 @@ fn placed(node: NodeId, map: Affine, items: Vec<Item>) -> Vec<Item> {
 /// The map and the items of a group that only maps.
 pub(super) fn unplaced(items: &[Item]) -> Option<(Affine, &[Item])> {
     let [Item::Group(g)] = items else { return None };
-    let plain = g.clip.is_none() && g.mask.is_none() && g.opacity == 1.0 && g.blend == Blend::Normal && !g.isolate && !g.hidden;
-    plain.then_some((g.place, &g.items))
+    (plain(g) && !g.isolate).then_some((g.place, &g.items))
+}
+
+/// Whether a group does no more than place its items, and keep them apart.
+fn plain(g: &Group) -> bool {
+    g.clip.is_none() && g.mask.is_none() && g.opacity == 1.0 && g.blend == Blend::Normal && !g.hidden
 }
 
 pub(super) fn faded(node: NodeId, mut items: Vec<Item>, by: f64) -> Vec<Item> {
@@ -945,6 +947,15 @@ pub(super) fn faded(node: NodeId, mut items: Vec<Item>, by: f64) -> Vec<Item> {
 
 /// The items' alpha in one colour. `full` makes everything they touch opaque.
 pub(super) fn recolored(items: &[Item], color: Color, full: bool) -> Vec<Item> {
+    // One colour can't be added to itself, so the alpha of a sum is taken from its picture.
+    if let Some((first, all)) = items.first().zip(extent(items)).filter(|_| !full && summed(items)) {
+        let node = match first {
+            Item::Draw(d) => d.node,
+            Item::Group(g) => g.node,
+        };
+        let soft = Soft { content: items.to_vec(), sigma: [0.0; 2], linear_light: false, tint: Some(color), inverse: false };
+        return shown(node, Affine::IDENTITY, all, soft);
+    }
     let one = |item: &Item| match item {
         Item::Draw(d) => {
             let mut d = Draw { blend: Blend::Normal, ..d.clone() };
@@ -1166,6 +1177,45 @@ fn shown(node: NodeId, place: Affine, region: Rect, soft: Soft) -> Vec<Item> {
     let (outline, ink) = (region.to_path(0.1), Ink::Fill(FillRule::NonZero));
     let (paint, opacity, blend) = (Ground::Soft(soft), 1.0, Blend::Normal);
     vec![Item::Draw(Draw { node, place, outline, ink, paint, opacity, blend })]
+}
+
+/// The sum of two layers, each counted so many times, their colours and alphas held to 1: so one that counts for more than one is
+/// there again. The layers of a sum among them are added beside the others, not in a group of their own.
+fn sum(node: NodeId, parts: [(Vec<Item>, f32); 2]) -> Vec<Item> {
+    let mut layers = Vec::new();
+    for (items, by) in parts {
+        let rest = faded(node, items.clone(), by.fract().into());
+        for one in std::iter::repeat_n(items, by as usize).chain([rest]) {
+            match &one[..] {
+                [] => {}
+                [Item::Group(g)] if g.isolate && g.items.iter().all(adds) && plain(g) && g.place == Affine::IDENTITY => {
+                    layers.extend(g.items.iter().cloned());
+                }
+                [Item::Draw(d)] if d.blend == Blend::Normal => layers.push(Item::Draw(Draw { blend: Blend::PlusLighter, ..d.clone() })),
+                [Item::Group(g)] if g.blend == Blend::Normal && !g.hidden => {
+                    layers.push(Item::Group(Group { blend: Blend::PlusLighter, ..g.clone() }));
+                }
+                _ => layers.push(Item::Group(Group { blend: Blend::PlusLighter, ..group(node, one) })),
+            }
+        }
+    }
+    match layers.len() {
+        0 => layers,
+        _ => vec![Item::Group(Group { isolate: true, ..group(node, layers) })],
+    }
+}
+
+/// Whether it is a layer of a [`sum`].
+fn adds(item: &Item) -> bool {
+    match item {
+        Item::Draw(d) => d.blend == Blend::PlusLighter,
+        Item::Group(g) => g.blend == Blend::PlusLighter,
+    }
+}
+
+/// Whether what they show has an alpha that a [`sum`] made, or a part of theirs has.
+fn summed(items: &[Item]) -> bool {
+    shows(items).any(|i| adds(i) || matches!(i, Item::Group(g) if summed(&g.items)))
 }
 
 /// The items for the inverse of a picture, in which a paint counts as opaque however faint it is, and a picture as it shows
