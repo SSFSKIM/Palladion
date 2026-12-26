@@ -33,6 +33,7 @@ Written 2026-12-26, before the second. In the first our films were their authors
   [75 such films](wide/free.json) stand by field with their terms, and [two stretches of each field](wide/picks.json) with how strong each is, from 1 to 5: a win over a 2 says little. The strong ones are in animals, astronomy, machines and the drawn; letters and mathematics have
   nothing better than a 2 or a 3. **Which of the two a shot meets is drawn by lot.**
 - **The first round's films meet the same ones,** so that the second round has something to be compared with.
-- **Those pairs are judged in motion too:** the same strips from both sides, A and B by lot, two more pairs of two real ones.
+- **Those pairs are judged in motion too:** the same strips from both sides, A and B by lot, two more pairs of two real ones, from fields that the round doesn't have.
+- **Three judges, of three families of models** (Claude Opus, Astra, Gemini Neon). The first round's two were of the authors' own family and may like what it likes.
 - **Authors see their pictures drawn on a GPU,** as every user does. Six took soft light out because a processor couldn't draw it in time.
 - **How often ours is preferred over the first opponent is no result any more,** only over the second.

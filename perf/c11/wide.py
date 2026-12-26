@@ -236,13 +236,14 @@ Be as strict as with a film that has your name on it. Read nothing else on this 
 
 
 def best(directory, ours, theirs, judges, more=2):
-    """JUDGES/pair-NN: ours beside a free film of its field, one of two by lot, and `more` pairs of two free films. Every picture 1280 across and as strongly compressed."""
+    """JUDGES/pair-NN: ours beside a free film of its field, one of two by lot, and `more` pairs of two free films from fields that
+    the round doesn't have, so that no film is seen twice. Every picture 1280 across and as strongly compressed."""
     said = json.loads((directory/"round.json").read_text())
     tree, fields = said["tree"], [f for f in said["films"] if (theirs/f"{f}-1-1.png").exists()]
     lots = lambda *a: int(lot(tree, "best", *a), 16)
     has = lambda f, k: (theirs/f"{f}-{k}-1.png").exists()
     rows = [((ours, f), (theirs, f"{f}-{1+lots(f) % 2 if has(f, 2) else 1}")) for f in fields]
-    rows += [((theirs, f"{f}-1"), (theirs, f"{f}-2")) for f in sorted((f for f in fields if has(f, 2)), key=lambda f: lots("two free ones", f))[:more]]
+    rows += [((theirs, f"{f}-1"), (theirs, f"{f}-2")) for f in sorted((f for f in FIELDS if f not in fields and has(f, 2)), key=lambda f: lots("two free ones", f))[:more]]
     rows.sort(key=lambda r: lots("order", r[0][1], str(r[0][0] == ours)))
     judges.mkdir(parents=True)
     key, subjects = [], []
