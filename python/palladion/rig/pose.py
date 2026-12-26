@@ -170,14 +170,14 @@ class Controls:
         if "fingers" in says:
             out |= {(name, "points"): 0.0} if says["fingers"] is None else {(name, "points"): 1.0, (name, "way"): self._points(name, says["fingers"])}
         if "holds" in says:
-            thing, lies = says["holds"], says.get("lies", "in")
+            thing = says["holds"]
             if thing is not None and not hasattr(thing, "live"):
                 raise ValueError(f"{name!r}: what it holds is a thing of the scene, or None for nothing any longer, not {thing!r}")
-            if lies not in LIES:
-                raise ValueError(f"{name!r}: what it holds lies {_list(LIES)} its drawing, not {lies!r}")
-            out[name, ("holds", None if thing is None else Thing(thing, lies))] = 1.0
-        elif "lies" in says:
-            raise ValueError(f"{name!r}: `lies` says where in the hand's drawing a thing is that it takes: say it beside `holds`")
+            out[name, ("holds", None if thing is None else Thing(thing))] = 1.0
+        if "lies" in says:
+            if says["lies"] not in LIES:
+                raise ValueError(f"{name!r}: a thing lies {_list(LIES)} the drawing of the hand that is on it, not {says['lies']!r}")
+            out[name, "lies"] = LIES[says["lies"]]
         return out
 
     def _points(self, name: str, v) -> float:

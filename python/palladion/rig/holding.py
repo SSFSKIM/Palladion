@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import sys
 import weakref
 from typing import Mapping
 
@@ -54,21 +55,23 @@ WHO, SEEN, OFF, WAS = "who", "seen", "off", "was"
 #: Of a drawn hand that took it: what the hand's own turn is told against since then, how far it was from the hand's joint, as that is turned, and the
 #: number of the taking (`hands`).
 KEEP = "keep"
+#: The hand that has it or had it last.
+HAD = "had"
 
 
 
 
 class Thing:
-    """What a pose says that a hand holds, and where it lies in the hand's drawing (`hands.LIES`)."""
+    """What a pose says that a hand holds."""
 
-    def __init__(self, of, lies: str = "in"):
-        self.of, self.lies = of.__dict__.get("_real", of), lies
+    def __init__(self, of):
+        self.of = of.__dict__.get("_real", of)
 
     def __eq__(self, other) -> bool:
-        return isinstance(other, Thing) and other.of is self.of and other.lies == self.lies
+        return isinstance(other, Thing) and other.of is self.of
 
     def __hash__(self) -> int:
-        return hash((id(self.of), self.lies))
+        return hash(id(self.of))
 
     def __repr__(self) -> str:
         return repr(self.of)
@@ -166,10 +169,13 @@ class Held:
         #: What acts say of it, for those of the same play: when each of their hands takes it, `{an act's When: [(a hand's number, the seconds at which it
         #: takes it, its place by the seconds)]}`.
         self.plans: dict = {}
+        #: And before any of them is worked out, only who takes it when: `{an act's When: [(the figure, its hand, the second of that act)]}`.
+        self.meant: dict = {}
         self.asked: set = set()  # by which twins of the hand that has it its place is being asked
         self.bare = False  # while its own place is asked, whatever hand has it
+        self.size = _half(thing)
         self.values: dict = {}  # (a hand's number, which, i): a tracker
-        self.kept = {(k, i): ValueTracker(v) for k, vs in ((WHO, (0.0,)), (IN, _LIES), (AT, _LIES), (SEEN, _LIES), (OFF, (0.0,) * 3)) for i, v in enumerate(vs)}
+        self.kept = {(k, i): ValueTracker(v) for k, vs in ((WHO, (0.0,)), (HAD, (0.0,)), (IN, _LIES), (AT, _LIES), (SEEN, _LIES), (OFF, (0.0,) * 3)) for i, v in enumerate(vs)}
         self._stepped = Stepped(self._kept, hold=True)
         for t in self.kept.values():
             t.node._stepped = self._stepped
@@ -190,7 +196,8 @@ class Held:
         lies, there = self._pose(IN), self._along(enumerate(self.hands, 1), False)
         for i, (f, hand) in enumerate(self.hands, 1):
             lies = tuple(tuple(X.where(X.eq(who, float(i)), a, b) for a, b in zip(x, y)) for x, y in zip(on(back(f()._limb_at(hand, False)), before), lies))
-        out = [(last, lambda s: (told, 0.0)), (self.kept[WHO, 0].node, lambda s: (who, 0.0))]
+        had = self.kept[HAD, 0].node
+        out = [(last, lambda s: (told, 0.0)), (self.kept[WHO, 0].node, lambda s: (who, 0.0)), (had, lambda s: (X.where(who > .5, who, s.value[0]), 0.0))]
         out += [(self.kept[WAS, n].node, lambda s, t=t: (t, 0.0)) for n, t in enumerate(took, 1)]
         for which, when, new in ((IN, who > .5, lies), (AT, who > -1.0, before)):  # a hand that takes it goes on being where it was then
             for i, v in enumerate((*new[0], *new[1])):
@@ -233,7 +240,7 @@ class Held:
         left, put = max(((at(n, LEFT)[0], n) for n in count), default=(0.0, 0))
         who = who if took > left else 0
         put = who or (put if left else 0)
-        for which, vs in ((WHO, [who]), (IN, at(who, IN) if who else _LIES), (AT, at(put, AT) if put else _LIES)):
+        for which, vs in ((WHO, [who]), (HAD, [put]), (IN, at(who, IN) if who else _LIES), (AT, at(put, AT) if put else _LIES)):
             for i, v in enumerate(vs):
                 self.kept[which, i].node.value = (float(v), 0.0)
         for n in count:
@@ -454,6 +461,25 @@ class Hands:
             takes += [(float(t), hand, of) for hand, of in last.items()]
         return plain, sorted(takes, key=lambda e: (e[0], e[2] is not None))
 
+    def _means(self, keys, when: When) -> None:
+        """The script has come to the play of an act of the poses `keys`: who gives a thing to this one's hand goes by when that takes it."""
+        for t, hand, what in self._takes_apart(keys)[1]:
+            if what is not None:
+                said = holding(what.of).meant.setdefault(when, [])
+                said.append((weakref.ref(self._itself), hand, t))
+
+    def _given_away(self, takes: list, has: Mapping, when=None) -> list:
+        """When each of its hands loses a thing to another hand, its own or another figure's in the same play: `[(hand, seconds)]`."""
+        out, has = [], dict(has)
+        rows = [(t, 1, hand, None if what is None else holding(what.of)) for t, hand, what in takes]
+        if when is not None and when.play is not None:
+            for of in {*has.values(), *(of for *_, of in rows if of is not None)}:
+                rows += [(when.own(w.seconds(t)), 0, None, of) for w, said in of.meant.items() if w is not when and w.play == when.play for f, _, t in said if f() is not self._itself]
+        for t, _, hand, of in sorted(rows, key=lambda e: e[:2]):
+            out += [(h, t) for h, o in has.items() if o is of and h != hand and of is not None]
+            has = {h: o for h, o in has.items() if o is not of and h != hand} | ({hand: of} if hand is not None and of is not None else {})
+        return out
+
     def _in_hands(self, values, when=None) -> dict:
         """What its hands hold, by the hand, as `values` has it, of a pose or of its trackers; for an act before the play in which that is, whatever
         another act of the play has done by its end."""
@@ -583,6 +609,14 @@ class Hands:
         return {c: Steps(rows) for c, rows in steps.items()}
 
 
+def _half(thing) -> float:
+    """Half of a thing from corner to corner in the picture, as large as it is at this line of the script; 0 where that isn't known."""
+    try:
+        return .5 * math.hypot(*(float(v) for v in now([thing.get_width(), thing.get_height()], "a size")))
+    except (TypeError, ValueError, NotImplementedError):
+        return 0.0
+
+
 def held(thing) -> Held | None:
     """What is known of a thing that some hand has or had, or of what it is a part of."""
     while _ANY[0] and thing is not None:
@@ -631,6 +665,7 @@ def place(compiler) -> None:
         return
     from palladion.mobject.handle import family_nodes
 
+    placed = []
     for h in {id(h): h for h in compiler.__dict__.get("_reached") or compiler._declaring_handles()}.values():
         of = h.__dict__.get("_lent")
         if of is None or not of.hands or of.thing() is not h:
@@ -653,3 +688,9 @@ def place(compiler) -> None:
         node.children[:] = nodes
         node.parent = parent
         parent.children[:] = [*rest[:first], node, *rest[first:]]
+        placed.append((of, node))
+    if placed and "palladion.rig.hands" in sys.modules:
+        from . import between
+
+        for of, node in placed:
+            between.place(of, node, compiler.core)

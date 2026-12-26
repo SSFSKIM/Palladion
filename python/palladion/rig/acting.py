@@ -245,6 +245,7 @@ class Act(Animation):
             self._work_out(self._start)
         else:
             when.comes(play, later, self.length[1] / self.seconds if self.seconds else 1.0)
+        self._rig._means(self._poses, when)
 
     def _starts_here(self, state) -> None:
         """The script has come to where the act starts (`ScriptState`): what stands where every pose of it has it is no part of it,

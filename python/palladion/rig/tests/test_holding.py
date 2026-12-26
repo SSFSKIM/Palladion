@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 import palladion as P
-from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
+from palladion.core.tests.test_order_and_skew import film, pld_ir  # noqa: F401  (fixtures)
 
 from .test_figure import girl, keys, values, watched
 
@@ -89,8 +89,8 @@ def test_it_goes_from_hand_to_hand_and_to_another(pld_ir, tmp_path) -> None:  # 
     s.add(g, h, cup)
     mid, over = (0, 2.7), (-1.3, 2.9)
     s.play(P.Act(g, {.6: {L: {"at": cup, "holds": cup}}, 1.2: {L: {"at": mid}}, 1.8: {R: {"at": cup, "holds": cup}}, 2.6: {R: {"at": over}, L: {"at": None}}, 4.0: {R: {"at": None}}}),
-           P.Act(h, {3.2: {L: {"at": cup, "holds": cup}}, 4.0: {L: {"at": (-1.8, 2.4)}}}))
-    assert [hand for _, hand in cup.__dict__["_lent"].hands] == [L, R, L]
+           P.Act(h, {3.2: {R: {"at": cup, "holds": cup}}, 4.0: {R: {"at": (-1.8, 2.4)}}}))
+    assert [hand for _, hand in cup.__dict__["_lent"].hands] == [L, R, R]
     assert np.allclose(cup.get_center()[:2], (-1.8, 2.4), atol=1e-2)
     s.wait(.1)
     x = frames(s, tmp_path, pld_ir, "cup")[:, 0] + (1.3, 2.6, 0, 0, 0)
@@ -143,7 +143,7 @@ def test_what_it_has_from_the_first_frame_on(pld_ir, tmp_path) -> None:  # noqa:
 
 def test_what_cannot_be_is_said() -> None:
     g, cup = girl(), P.Square(.2)
-    for says, match in (({R: {"holds": "cup"}}, "a thing of the scene"), ({R: {"lies": "behind"}}, "beside `holds`"), ({R: {"holds": cup, "lies": "under"}}, "not 'under'"),
+    for says, match in (({R: {"holds": "cup"}}, "a thing of the scene"), ({R: {"holds": cup, "lies": "under"}}, "not 'under'"),
                         ({R: {"at": cup, "with": "pinch"}}, "nobody has said where"), ({R: {"at": cup, "with": "thumb"}}, "one of 'palm'"), ({R: {"fingers": "forward"}}, "no way in the picture")):
         with pytest.raises(ValueError, match=match):
             g.pose(says)
@@ -151,3 +151,63 @@ def test_what_cannot_be_is_said() -> None:
         g.animate.set_pose({R: {"at": cup, "holds": cup}})
     with pytest.raises(ValueError, match="no hand"):
         g.hand("chest", palm=(0, 0))
+
+
+def with_thumbs(key: str, *, thumbs=(R, L), drawings=False) -> P.Rig:
+    """A figure whose hands are a palm and a thumb, drawn after its body, the right arm first."""
+    g = girl()
+    for side in ("right", "left"):
+        x, y, _ = g[f"{side} hand"].get_center()
+        palm, thumb = (P.Circle(r, key=f"{key} {side[0]} {what}", fill_opacity=1).move_to((x + (.05 if what == "thumb" else 0), y - .1, 0)) for what, r in (("palm", .15), ("thumb", .06)))
+        if drawings:
+            flat = P.Circle(.15, key=f"{key} {side[0]} flat", fill_opacity=1).move_to((x, y - .1, 0))
+            g.add(P.Drawings({"flat": flat, "hold": P.VGroup(palm, thumb)}), on=f"{side} hand", name=f"{side} hand")
+        else:
+            g.add(P.VGroup(palm, thumb), on=f"{side} hand")
+        if f"{side} hand" in thumbs:
+            g.hand(f"{side} hand", palm=(x, y - .1), over=thumb)
+    return g
+
+
+def painted(draws, frame: int, *keys) -> str:
+    return " ".join(dict.fromkeys(k for k, _ in draws(frame) if k in keys))
+
+
+def test_it_lies_over_the_palm_and_under_the_thumb(film) -> None:
+    s, g = P.Scene(fps=FPS), with_thumbs("g")
+    under, cup, over = (P.Square(z, key=k, fill_opacity=1).move_to((-1.3, 2.6, 0)) for k, z in (("under", .5), ("cup", .2), ("over", .1)))
+    s.add(under, cup, over, g)
+    s.play(P.Act(g, {.8: {R: {"at": cup, "holds": cup}}, 1.5: {R: {"at": (-.4, 2.9)}}, 2.2: {R: {"at": (-1.3, 2.4), "holds": None}}, 3.0: {R: {"at": None}}}))
+    draws = film(s)
+    of = "under", "cup", "over", "coat", "g r palm", "g r thumb"
+    before, held = "under cup over coat g r palm g r thumb", "under over coat g r palm cup g r thumb"
+    assert painted(draws, 0, *of) == before
+    seen = [painted(draws, k, *of) for k in range(0, 73, 2)]
+    assert set(seen) == {before, held}
+    k = [i for i, p in enumerate(seen) if p == held]
+    assert k == list(range(k[0], k[-1] + 1)) and .4 * FPS < 2 * k[0] < .78 * FPS and 2.22 * FPS < 2 * k[-1] < 2.9 * FPS
+
+
+def test_two_hands_on_one_thing_have_their_thumbs_over_it(film) -> None:
+    s, g = P.Scene(fps=FPS), with_thumbs("g")
+    tray = P.Rectangle(width=1.2, height=.08, key="tray", fill_opacity=1).move_to((0, 2.4, 0))
+    s.add(tray, g)
+    s.play(P.Act(g, {.6: {R: {"at": tray, "by": (-.5, 0), "holds": tray}, L: {"at": tray, "by": (.5, 0)}}, 1.4: {R: {"at": (.1, 2.7)}}, 2.2: {L: {"at": None}}}))
+    draws = film(s)
+    of = "tray", "g r palm", "g r thumb", "g l palm", "g l thumb"
+    assert painted(draws, 0, *of) == "tray g r palm g r thumb g l palm g l thumb"
+    assert painted(draws, 34, *of) == "g r palm g l palm tray g r thumb g l thumb"
+    assert painted(draws, 52, *of) == "g r palm tray g r thumb g l palm g l thumb"
+
+
+def test_a_hand_that_shows_its_palm_and_then_closes(film) -> None:
+    s, g = P.Scene(fps=FPS), with_thumbs("g", drawings=True)
+    cup = P.Square(.2, key="cup", fill_opacity=1).move_to((-1.3, 2.6, 0))
+    s.add(cup, g)
+    s.play(P.Act(g, {.6: {R: {"at": cup, "holds": cup, "hold": 0}}, 1.2: {R: {"at": (-1, 2.9), "hold": 1}}, 1.9: {R: {"at": (-1, 2.8), "lies": "behind"}}, 2.5: {R: {"at": (-1, 2.7), "lies": "before"}}}))
+    draws = film(s)
+    of = "cup", "g r flat", "g r palm", "g r thumb"
+    assert painted(draws, 15, *of) == "g r flat cup"
+    assert painted(draws, 29, *of) == "g r palm cup g r thumb"
+    assert painted(draws, 46, *of) == "cup g r palm g r thumb"
+    assert painted(draws, 60, *of) == "g r palm g r thumb cup"
