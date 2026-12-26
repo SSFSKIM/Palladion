@@ -469,8 +469,7 @@ class Shapes:
                 self._beside(shape, tree)
         return shape
 
-    @staticmethod
-    def _room(shape: Shape) -> None:
+    def _room(self, shape: Shape) -> None:
         """Lays gradients that can also be what paints the ends, before any animation writes on one."""
         who = f"{type(shape.by).__name__} at {shape.item.site[0]}:{shape.item.site[1]}"
         for pair in shape.pairs:
@@ -487,7 +486,10 @@ class Shapes:
                                    "`a.set_light(None)`", shape.item.site)
             if pair.own and not shape.by._repaints:
                 continue
-            for n in (pair.node, *(pair.leaves if len(pair.leaves) == 1 else ())):
+            holds, n = [], pair.node
+            while n.type_name == "Unpaired" and id(n.parent) in self._parts:  # what is written on the leaf goes on this too
+                holds.append(n := n.parent)
+            for n in {id(n): n for n in (pair.node, *(pair.leaves if len(pair.leaves) == 1 else ()), *holds)}.values():
                 for part in gradients.PARTS if gradients.takes_gradients(n) else ():
                     gradients.room(n, part, leaves, who, shape.item._made_seq)
 
@@ -1638,7 +1640,7 @@ class Shapes:
         c, item = self.compiler, shape.item
 
         def value(n, prop) -> tuple:
-            return self._held(n, prop, item) or tuple(n.read(prop, k, captured=True) for k in range(getattr(type(n), prop).components))
+            return self._held(n, prop, item, self._starting(n, (prop,), item)) or tuple(n.read(prop, k, captured=True) for k in range(getattr(type(n), prop).components))
 
         for part in gradients.PARTS:
             sides = [None if role == own else leaf_of(e) or self._drawn(e, f"{part}_color", 3, item)[0]
