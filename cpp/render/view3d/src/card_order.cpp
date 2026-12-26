@@ -236,8 +236,10 @@ struct Arranger {
       for (std::size_t k = 0; k < 3; ++k) d[k] -= lying[plane].depth[v][k];
       most = std::max({most, std::hypot(d[0], d[1]), std::fabs(of(d, {.5 * width, .5 * height})) / (4. * (width + height))});
     }
+    // The closed side owns the tie. Give it to the later card, whichever plane split the other.
+    const bool later = p.card > plane;
     for (auto& d : line)
-      for (double& x : d) x /= most;
+      for (double& x : d) x /= later ? most : -most;
     at.first = line.front(), at.last = line.back();
     for (std::size_t j = 1; j + 1 < line.size(); ++j) {
       const double t = (double(j) - .5) / CardPictures::kMoments;
@@ -251,7 +253,7 @@ struct Arranger {
     std::array<Piece, 2> halves{p, p};
     double size[2] = {};
     for (std::size_t side = 0; side < 2; ++side) {
-      at.nearer = !side;
+      at.nearer = later == (side == 0);
       halves[side].at = kept(p.at, at);
       size[side] = std::fabs(area(halves[side].at));
       halves[side].cuts.push_back(at);

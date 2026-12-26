@@ -20,7 +20,7 @@ struct Lying {
 struct Scene {
   std::vector<std::array<Lying, 2>> lying;
   std::vector<U> upright, leaning;
-  // Some cards go back as far again between the two views.
+  // Some cards go forward and back between the two views.
   double bow = 0;
   double extra(U c, double t) const { return c % 2 ? bow * std::min(.4375, .5 - std::fabs(t - .5)) : 0; }
   // Each rectangle slides from where the views at .25 and .75 have it. The unit square is its drawing.
@@ -109,6 +109,17 @@ TEST(CardOrder, OverlapOnlyBetweenViews) {
   const auto pieces = arrange(s.sweeps(), {0}, {1}, W, H, 32);
   ASSERT_EQ(pieces.size(), 2u);
   EXPECT_EQ(pieces.front().card, 0u);
+}
+
+TEST(CardOrder, TheLaterCardOwnsTheLineWhereTheyMeet) {
+  std::vector<Sweep> pair(2);
+  for (auto& card : pair) card.at = turned(320, 180, 320, 180, 0);
+  pair[0].depth.fill({.001, 0, .5});
+  pair[1].depth.fill({0, 0, .75});
+  std::vector<U> here;
+  for (const auto& p : arrange(pair, {1}, {0}, W, H, 32))
+    if (std::ranges::all_of(p.cuts, [](const auto& cut) { return (of(cut.first, 250, 160) >= 0) == cut.nearer; })) here.push_back(p.card);
+  EXPECT_EQ(here, (std::vector<U>{1, 0}));
 }
 
 TEST(CardOrder, CutsExchangePlacesBeforeTheFirstView) {
