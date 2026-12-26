@@ -991,7 +991,8 @@ def place(core, compiler) -> None:
         if lamp.node.parent is None and id(lamp.node) not in comes:  # what holds one is not shown for it (`settle`)
             core.root.add(lamp.node)
         for screen in lamp._screens:
-            screen.held(core.root)
+            if screen.node.parent is None:
+                core.root.add(screen.node)
     core.enroll(*compiler.outside())  # what the lamps follow
 
 
@@ -1190,7 +1191,7 @@ def _let_through(core, nodes: list) -> None:
         lit, casters = node.lit, []
         for lamp in lit.lamps:
             if id(lamp) not in screens:
-                screens[id(lamp)] = [stood(lamp, screen) for screen in lamp._screens]
+                screens[id(lamp)] = [stood(core.root, lamp, screen) for screen in lamp._screens]
             casters += screens[id(lamp)]
         if lit.sunk is not None and (rim := by_place.get((id(lit.figure), id(lit.body), lit.sunk[0]))) is not None:
             if id(rim) not in rims:

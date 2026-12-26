@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from palladion.core import FormCaster, Group, Path, SoftPicture
+from palladion.core import FormCaster, Path, SoftPicture
 from palladion.core.scene import SceneInvalid
 from palladion.expr import Expr, lift
 from palladion.ir import schema_fb as fb
@@ -48,41 +48,34 @@ class _Screen(Layer):
         self.node.group_part = fb.Part.Source
         self.word = word
         self.away = None if away is None else _number("how far away it stands", away)
+        if is_expr(self.away):
+            raise NotImplementedError("how far away it stands doesn't change: the lamp moves, or what is given does")
         self.soft = SOFT if soft is None else _number("how soft its edge is", soft)
 
-    def held(self, root) -> None:
-        """Has it in a group of its own on the scene, which puts it in its place."""
-        if self.node.parent is root:  # a play of what is in it brought it
-            root.children.remove(self.node)
-            self.node.parent = None
-        if self.node.parent is None:
-            root.add(Group(self.node, type_name="Screen"))
 
-
-def stood(lamp, screen: _Screen) -> FormCaster:
-    """What takes the light of a lamp for a screen of it, which is put where it throws on the picture, as the film begins, just what is drawn."""
+def stood(root, lamp, screen: _Screen) -> FormCaster:
+    """What takes the light of a lamp for a screen of it, whose picture is put where it throws on the page, as the film begins, just what is drawn."""
     from palladion.rig.reads import as_it_begins
 
-    hold = screen.node.parent
     points = screen.get_all_points()[:, :2]
     points = np.array([[as_it_begins(v) if isinstance(v, Expr) else float(v) for v in p] for p in points])
     wide = np.ptp(points, 0) if len(points) else np.ones(2)
     x, y, z = (float(as_it_begins(lift(lamp._lamp.read_world(k)))) for k in (12, 13, 14))
     if z <= 0:
         raise SceneInvalid("what a lamp shines through stands between it and the picture, and as the film begins this one isn't before the picture", lamp.node.site)
+    root.add(picture := SoftPicture(screen.node, tinted=True))
     if lamp.far:
-        away, small = float(max(wide)) if screen.away is None else screen.away, 1.0
-        hold.translation = (x / z * away, y / z * away, 0.0)
+        away = float(max(wide)) if screen.away is None else screen.away
+        picture.translation = (x / z * away, y / z * away, 0.0)
     else:
         away = z / 2 if screen.away is None else screen.away
-        if not is_expr(away) and away >= z:
+        if away >= z:
             raise SceneInvalid(f"what a lamp shines through stands between it and the picture: away={away:g} is not less than the lamp's front={z:g}", lamp.node.site)
         small = 1 - away / z
-        hold.translation, hold.scale = (x * (1 - small), y * (1 - small), 0.0), (small, small)
-    hold.add(picture := SoftPicture(screen.node, tinted=True))
+        picture.translation, picture.scale = (x * (1 - small), y * (1 - small), 0.0), (small, small, 1.0)
     soft = screen.soft * _thick(points, screen)
     picture.blur_sigma = (soft / 2, soft / 2)
-    return FormCaster(screen.node, picture=picture, height=away / small, lamp=lamp._lamp, inverse=screen.word == "through")
+    return FormCaster(screen.node, picture=picture, height=away, lamp=lamp._lamp, inverse=screen.word == "through")
 
 
 def _thick(points: np.ndarray, screen: _Screen) -> float:
