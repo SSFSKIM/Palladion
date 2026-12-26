@@ -10,6 +10,12 @@ import palladion.graph.material_points;
 #include "surfaces.slang"
 #include "found_point.slang"
 
+// How many points a run has.
+public uint pointsIn(MaterialView* view, MaterialRun run) {
+    if ((run.count & kPacked) != 0u) return view->packed((uint*)view + (view->listed + (run.count & ~kPacked)), run.first);
+    return run.count & ~kWholeTile;
+}
+
 public struct FoundPoint {
     public MaterialPoint at;  // as readMaterialPoint has it before `completed`
     public uint target;       // materialTarget, or kOfRest and a place
@@ -33,7 +39,8 @@ public FoundPoint foundPoint(uint* shaded, MaterialView* view, uint* points, uin
         on.depth = asfloat(e[1]), on.flat = throughFlat(e);
         o.target = kOfRest | e[4];
     } else {
-        const uint place = (run.count & kWholeTile) != 0u ? run.first + (i & 7u) + (i >> 3 << 15) : points[run.first + i];
+        const uint place = (run.count & kWholeTile) != 0u ? run.first + (i & 7u) + (i >> 3 << 15)
+                                                          : points[view->lists + view->room * (run.count & ~kPacked) + kRunPoints * run.first + i];
         p = int2(place & 32767u, place >> 15 & 32767u);
         const Surfaces all = { rest, k, s, more };
         on = surfaceAt(all, p, place >> 30);

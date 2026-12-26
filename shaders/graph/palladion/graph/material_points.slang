@@ -25,6 +25,12 @@ public struct MaterialView {
     public uint copies;   // the first of the looks that places of copies have
     public uint through;  // 1: of its see-through fragments
     public uint none;     // 0
+    public uint lists;    // where the lists of the materials' points begin, in words of the pool, one after another
+    public uint room;     // of each, in points
+    public uint listed;   // how many words from here on each one's number of points
+    public uint pad3;
+    // Of the points that are listed for a material, how many run `n` of them has.
+    public uint packed(uint* counts, uint n) { return min(max(min(counts[0], room), kRunPoints * n) - kRunPoints * n, kRunPoints); }
 };
 // Of a surface.
 public struct MaterialLook {
@@ -34,13 +40,15 @@ public struct MaterialLook {
     public uint lamps;     // that a painted surface names: their places among the frame's, eight bits each
     public uint pad;
 };
-// Points of one material, one after another: painted surfaces' as writeMaterialPoint has them; of others a word each, which
-// materialPlace makes, or kThroughWords, which writeThrough does.
+// Points of one material, one after another. Of a painted surface's, which writeMaterialPoint has written, and of see-through
+// fragments, which writeThrough has: the first one's word in the pool, and how many, to kRunPoints. Of all others, kWholeTile: the
+// first surfaces of all of eight by eight pixels, which nobody lists, by the corner's materialPlace; or kPacked: the so many-th
+// run of the material's list, a materialPlace each, which all tiles fill together, and whose material that is.
 public struct MaterialRun {
-    public uint first;  // in words of the pool; of a whole tile its corner, as a word
-    public uint count;  // to kRunPoints; and kWholeTile where they are the first surfaces of all of eight by eight pixels, which nobody lists
+    public uint first;
+    public uint count;
 };
-public static const uint kRunPoints = 64u, kWholeTile = 1u << 31;
+public static const uint kRunPoints = 64u, kWholeTile = 1u << 31, kPacked = 1u << 30;
 // The surface `k` of a pixel.
 public uint materialPlace(int2 pixel, uint k) { return uint(pixel.x) | uint(pixel.y) << 15 | k << 30; }
 // A see-through fragment: its pixel, the triangle and the samples that see it, the plane it lies on, and its place among them all.

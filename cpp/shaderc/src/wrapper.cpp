@@ -144,7 +144,7 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
                                     : "    const uint pldRun = g.x + 64u * g.y;\n"
                                       "    if (pldRun >= pldPush.slab[0].w) return;\n"
                                       "    const MaterialRun run = pldPush.runs[pldRun];\n"
-                                      "    if (i >= (run.count & ~kWholeTile)) return;\n"
+                                      "    if (i >= pointsIn(pldPush.view, run)) return;\n"
                                       "    const FoundPoint pldFound = foundPoint(pldPush.shaded, pldPush.view, pldPush.points, pldPush.draws, run, i, " + reads + ", pldPush.surfaces, pldPush.k, pldPush.s, pldPush.more);\n"
                                       "    const MaterialLook look = pldPush.looks[pldFound.look];\n"
                                       "    PldValues* pldValues = (PldValues*)((uint*)pldPush.looks + look.values);\n"

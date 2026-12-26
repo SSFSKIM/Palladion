@@ -1,7 +1,8 @@
 // Where a view's surfaces wear a package's material, for the kernels round the authors' code (engine.materials;
 // palladion/graph/material_points.slang has the layout): eight by eight pixels a group, whose points of one material lie one
-// after another, in runs of at most 64. The author's kernel finds the point itself (found_points.slang), so the list says which
-// surface of which pixel, and nothing where one material shows all over the group.
+// after another, in runs of at most 64. The author's kernel finds the point itself (found_points.slang), so a run says which
+// tile, where one material shows all over the group; what is left goes on a list for each material, which surface of which pixel,
+// that all groups fill together, so that its runs are full.
 // VIEW_PAINTED: for a frame where some of them are painted surfaces', whose points other kernels read too: they are written down,
 // and followed by room for what arrives there (gather_painted.slang). VIEW_THROUGH: of a view's see-through fragments
 // (through.slang) in the place of its pixels, 256 of the list a group.
@@ -31,11 +32,13 @@ struct Find {
     Shaded* shaded;  // its step's record is followed by the draws' alone
     SurfaceCamera* camera;
     uint* tables;     // {codes, where the looks' materials begin, where their heads do, the runs each code has room for}, in
-                      // words from here, and the first of the looks that places of copies have (copied_materials.slang); then from
+                      // words from here, the first of the looks that places of copies have (copied_materials.slang), how many
+                      // points each material's list has room for, and where in `points` the lists begin; then from
                       // kTables on a Code for each material, a word for each draw, 0 or 1 + its look, and those two
     BumpCounter* pool;  // of the points, in blocks of kBlockWords
     uint* points;
-    Atomic<uint>* counts;  // of each material's runs; and after them the records of `rest` that the view's would need, past `room`
+    Atomic<uint>* counts;  // of each material's runs; after them the records of `rest` that the view's would need, past `room`, with
+                           // what else is reported; and after kTold words how many points each material's list has
     Slab* slabs;
     MaterialRun* runs;
     uint2 origin, end;  // px: a multiple of eight, and where the picture or the chunk ends
@@ -53,11 +56,7 @@ Surfaces surfacesOf() { const Surfaces v = { g.rest, g.k, g.s, g.more }; return 
 Code codeOf(uint k) { return ((Code*)(g.tables + kTables))[k]; }
 
 static const uint kNone = 0xffffffffu;
-#ifdef VIEW_THROUGH
-static const uint kListed = kThroughWords;  // a point's that the author's kernel finds
-#else
-static const uint kListed = 1u;
-#endif
+static const uint kTold = 8u;  // cpp/render/materials/src/materials.cpp's
 #ifdef VIEW_PAINTED
 static const uint kBlockWords = 64u;     // cpp/render/materials/src/materials.cpp's
 #else
@@ -66,11 +65,14 @@ static const uint kBlockWords = 32u;
 groupshared Atomic<uint> gLeast;         // the least material not done yet
 groupshared Atomic<uint> gMost;
 groupshared Atomic<uint> gMask[8];       // the surfaces of the one at hand
-groupshared uint gFirst;                 // the first word of its points, or kNone
+groupshared uint gFirst;                 // where its points begin, a word or a place in its list; or kNone
 
 #ifdef VIEW_THROUGH
+static const bool kThrough = true;
 #include "through_surface.slang"
 static const uint kAcross = 32768u;  // groups in a row
+#else
+static const bool kThrough = false;
 #endif
 
 // `mine`: whose the runs are that `c` is of.
@@ -146,10 +148,9 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
         const uint reads = c.reads & 255u;
 #ifdef VIEW_PAINTED
         const bool painted = (c.reads & kPainted) != 0u;
-        const uint own = materialPointWords(reads), lamps = c.reads >> 8 & 15u, words = painted ? own + arrivingWords(lamps) : kListed;
+        const uint own = materialPointWords(reads), lamps = c.reads >> 8 & 15u, words = painted ? own + arrivingWords(lamps) : kThroughWords;
 #else
         const bool painted = false;
-        const uint words = kListed;
 #endif
         uint before[4], total = 0u;
 #ifdef VIEW_THROUGH
@@ -169,8 +170,18 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
                 addRun(c, mine, r);
             }
 #endif
-            const uint block = total != 0u ? bumpTakeGuarded(g.pool, (total * words + kBlockWords - 1u) / kBlockWords) : 0u;
-            if (total != 0u && !bumpRefused(block)) {  // else the frame is drawn again
+#ifndef VIEW_THROUGH
+            if (!painted) {
+                gFirst = g.counts[g.tables[0] + kTold + mine].add(total);
+                for (uint n = (gFirst + kRunPoints - 1u) / kRunPoints; kRunPoints * n < min(gFirst + total, g.tables[5]); ++n) {  // those that begin here
+                    const MaterialRun r = { n, kPacked | mine };
+                    addRun(c, mine, r);
+                }
+            }
+#endif
+#ifdef VIEW_PAINTED
+            const uint block = painted || kThrough ? bumpTakeGuarded(g.pool, (total * words + kBlockWords - 1u) / kBlockWords) : kNone;
+            if (block != kNone && !bumpRefused(block)) {  // else the frame is drawn again
                 const uint first = block * kBlockWords;
                 gFirst = first;
                 for (uint done = 0u; done < total; done += kRunPoints) {
@@ -178,14 +189,15 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
                     addRun(c, mine, r);
                 }
             }
+#endif
         }
         GroupMemoryBarrierWithGroupSync();
         [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
             if (code[k] != mine) continue;
             code[k] = kNone;
             if (gFirst == kNone || (whole && k == 0u)) continue;
-            uint* to = g.points + gFirst + before[k] * words;
 #ifdef VIEW_THROUGH
+            uint* to = g.points + gFirst + before[k] * words;
             const ThroughEntry e = entries[from + k];
             const Surface s = throughSurface(e, from + k);
             const int2 p = int2(e.pixel & 0xffffu, e.pixel >> 16);
@@ -196,12 +208,14 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
             }
 #else
             if (!painted) {
-                *to = materialPlace(p, k);
+                const uint place = gFirst + before[k];  // past the room the frame is drawn again
+                if (place < g.tables[5]) g.points[g.tables[6] + g.tables[5] * mine + place] = materialPlace(p, k);
                 continue;
             }
 #endif
 #ifdef VIEW_PAINTED
 #ifndef VIEW_THROUGH
+            uint* to = g.points + gFirst + before[k] * words;
             const Surface s = surfaceAt(surfaces, p, k);
             const uint target = k == 0u ? materialTarget(p) : kOfRest | s.index;
 #endif
