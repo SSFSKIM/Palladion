@@ -91,12 +91,23 @@ def _against(n: np.ndarray, positions: np.ndarray, tri: np.ndarray) -> tuple[np.
 
 
 def author_normals(normals, positions: np.ndarray, tri: np.ndarray) -> np.ndarray:
+    """An author's normals at length 1. A few of no length, up to one in a hundred, become those of the triangles about them."""
     n = numbers(normals, "normals", 3, "x, y, z for each position")
     if len(n) != len(positions):
         refuse(f"Surface(normals=...) has {len(n)} normals for {len(positions)} positions: give one for each. A corner "
                "that needs a normal on each side of a crease is a position written twice, or give "
                'normals="smooth" and have them computed')
     n, zero, agree, whole = _against(n, positions, tri)
+    if zero >= 0 and (np.count_nonzero(bare := ~n.any(1)) * 100 <= len(n)):  # a tool's own slip, at a needle's tip or a fold
+        face = _faces(positions, tri)
+        sums = np.zeros_like(n)
+        for k in range(3):
+            np.add.at(sums, tri[:, k], face)
+        for k in range(3):  # where they fold back on each other, any one of them
+            left = bare[tri[:, k]] & ~sums[tri[:, k]].any(1) & face.any(1)
+            sums[tri[left, k]] = face[left]
+        n[bare] = _unit(sums[bare])
+        n, zero, agree, whole = _against(n, positions, tri)
     if zero >= 0:
         refuse(f"Surface(normals=...)[{zero}] is zero, and a normal has a direction: leave normals= out, or give "
                'normals="smooth" to have them computed')

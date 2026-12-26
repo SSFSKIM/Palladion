@@ -48,6 +48,19 @@ def mesh_data(surface) -> fb.MeshData:
     return fb.MeshData.GetRootAs(container.read(scene.to_wire()).resources[0][1])
 
 
+def test_a_few_normals_of_no_length_are_the_triangles_own():
+    at = np.linspace(0, 1, 21)
+    x, y = np.meshgrid(at, at)
+    points = np.column_stack([x.ravel(), y.ravel(), np.zeros(441)])
+    i = np.arange(441).reshape(21, 21)
+    a, b, c, d = i[:-1, :-1].ravel(), i[:-1, 1:].ravel(), i[1:, 1:].ravel(), i[1:, :-1].ravel()
+    faces = np.concatenate([np.column_stack([a, b, c]), np.column_stack([a, c, d])])
+    normals = np.tile((0.0, 0.6, 0.8), (441, 1))
+    normals[[30, 200]] = 0
+    got = meshes.author_normals(normals, points, faces.astype(np.uint32))
+    assert np.allclose(got[[30, 200]], (0, 0, 1)) and np.allclose(got[31], (0, 0.6, 0.8))
+
+
 def test_what_does_not_describe_a_mesh_is_refused_at_the_line_that_wrote_it():
     assert "names vertex -1" in refused(indices=[(0, 1, -1)])
     assert "names vertex 3" in refused(indices=[(0, 1, 3)])
