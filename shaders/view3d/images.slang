@@ -9,6 +9,9 @@
 #include "palladion/light_colour.slang"
 #include "corners.slang"
 #include "surface_image.slang"
+#ifdef VIEW_LAYERS
+#include "light/layers.slang"
+#endif
 static const uint kImageKinds = 63u;  // of meta.x >> 2
 static const uint kFlagMore = 2048u;  // of meta.x, and a chunk's: its entries say more than its images
 static const uint kFirstImageFrom = 12u;  // of meta.x, above every flag (prepare.h)
@@ -54,7 +57,7 @@ struct LayersHere {
     float3 along;       // the way in which its gloss is drawn out, in the scene
     float3 own;         // the surface's normal before an image leans it, not yet unit; 0 where none does
 };
-static LayersHere sLayers;
+static LayersHere sLayers = {};
 // Held, for a surface shaded with `normal`; `turned`: its normal as an image or its corners have it was turned about for that.
 Layers layersHeld(float3 normal, float3 own, bool turned) {
     Layers o;

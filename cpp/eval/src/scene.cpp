@@ -1586,8 +1586,8 @@ bool Preparer::geometry(std::uint32_t i) {
       p.casts_shadows = s.casts_shadows();
       if (s.color_by() && !color_by(i, *s.color_by())) return false;
       const LayersStated layers = p.domain == S::RadiometricDomain::DisplayReferred ? LayersStated{} : layers_stated(i, n, s);
-      p.layered = layers.any, e_.layered = e_.layered || layers.any;
-      if (p.layered && s.shader() != 0xFFFFFFFFu) {
+      p.overlaid = layers.any, e_.overlaid = e_.overlaid || layers.any;
+      if (p.overlaid && s.shader() != 0xFFFFFFFFu) {
         d_.add(ir::code("NOT_DRAWN_YET"), name + ": it has a shader's material and a coat, a sheen or a gloss drawn out, which lie over a surface without one alone yet");
         return false;
       }

@@ -25,7 +25,7 @@ static_assert(sizeof table == 16 * kLobeCells * kLobeCells);
 constexpr std::uint16_t drawn[] = {
 #include "drawn_lobes.inc"
 };
-static_assert(sizeof drawn == 24 * 12 * 7 * 9 * 7);  // layers.slang's kDrawnTableBytes
+static_assert(sizeof drawn == 20 * 12 * 7 * 9 * 7);  // layers.slang's kDrawnTableBytes
 
 }  // namespace
 

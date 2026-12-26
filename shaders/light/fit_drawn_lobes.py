@@ -31,7 +31,7 @@ from pathlib import Path
 import numpy as np
 from scipy.optimize import least_squares
 
-RANGE = 2.0
+RANGE = 4.0
 SHAPE = (12, 7, 9, 7)  # kDrawnCells
 LEAST_NV, MOST_NV, LEAST_B = 1e-4, 0.9995, 1e-3
 HOLDS = 3e-3
@@ -104,14 +104,14 @@ class Cell:
         m = lobe_to_world(x, self.v, self.along, self.across)
         leak = 1 - beyond(m, np.array([0.0, 0.0, 1.0]))
         # The last hold what the light does not: a number that hardly tells stays near its neighbour's and near nothing.
-        return np.concatenate([(beyond(m, self.planes) - self.held) * self.weight, [1.5 * leak], HOLDS * (x - self.near), HOLDS * x[2:]])
+        return np.concatenate([(beyond(m, self.planes) - self.held) * self.weight, [1.5 * leak], HOLDS * (x - self.near), HOLDS * x[2:], 0.1 * np.maximum(np.abs(x) - 0.98 * RANGE, 0)])
 
     def fit(self, near, starts):
         best = None
         self.near = near
         for start in starts:
             r = least_squares(self.residual, start, method="lm", max_nfev=900)
-            cost = 0.5 * np.sum(self.residual(r.x)[:-12] ** 2)
+            cost = 0.5 * np.sum(self.residual(r.x)[:len(self.planes) + 1] ** 2)
             if best is None or cost < best[0] * 0.8:  # the first start, the neighbour's, unless another is clearly better
                 best = (cost, r.x)
         return best

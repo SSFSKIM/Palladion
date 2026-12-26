@@ -546,7 +546,7 @@ struct NodePrep : SourcePrep {
     float width = 0;
   };
   std::optional<LinesPrep> lines;
-  bool layered = false;  // a Surface that states what lies over it or how its gloss is drawn out (Coat to SheenRoughness), or an image of it
+  bool overlaid = false;  // a Surface that states what lies over it or how its gloss is drawn out (Coat to SheenRoughness), or an image of it
 
   // C3 V2's path operations (path_ops.h), morph (morph_bake.h) and glyph item
   // (glyph_nodes.h); `glyph` is set for a Glyph node.
@@ -1268,7 +1268,7 @@ struct SceneEvaluator::Impl {
   std::vector<std::uint32_t> fixes_entity;
   /// The mark of every frame of the scene (finish.h may_pass_white), and whether one may have grain.
   bool above_white = false, grain = false;
-  bool layered = false;  // some surface is (NodePrep::layered)
+  bool overlaid = false;  // some surface is (NodePrep::overlaid)
   /// The mark of its overlays (finish.h may_shine); and the light of a draw in one: no more than white without it, and never
   /// more of what is fixed over the finish.
   bool shines = false;

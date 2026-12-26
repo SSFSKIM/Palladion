@@ -29,10 +29,10 @@ Scattering drawnOut(Scattering s, Layers y) {
     return s;
 }
 // The table fit_drawn_lobes.py writes, whose docstring says what the numbers are.
-struct DrawnCell { uint w[6]; };
+struct DrawnCell { uint w[5]; };
 static const uint4 kDrawnCells = uint4(12, 7, 9, 7);
 static const float kDrawnRange = 4.0;
-static const uint kDrawnTableBytes = 12u * 7u * 9u * 7u * 24u;
+static const uint kDrawnTableBytes = 12u * 7u * 9u * 7u * 20u;
 // `s` with a widthAlong.
 Lobe drawnLobe(Scattering s, float anisotropy, DrawnCell* table) {
     // t towards the eye along the surface, b across, as shapeLobe has them.
@@ -46,36 +46,41 @@ Lobe drawnLobe(Scattering s, float anisotropy, DrawnCell* table) {
     const float4 at = float4(sqrt(nv), atan2(abs(d), abs(c)) * (2.0 / kLampPi), sqrt(s.width), anisotropy) * (float4(kDrawnCells) - 1.0);
     const float4 low = clamp(floor(at), 0.0, float4(kDrawnCells) - 2.0), f = saturate(at - low);
     const uint4 first = uint4(low);
-    float x[11];
-    [ForceUnroll] for (uint k = 0u; k < 11u; ++k) x[k] = 0.0;
+    float x[10];
+    [ForceUnroll] for (uint k = 0u; k < 10u; ++k) x[k] = 0.0;
     for (uint corner = 0u; corner < 16u; ++corner) {
         const uint4 up = uint4(corner, corner >> 1, corner >> 2, corner >> 3) & 1u, on = first + up;
         const float4 near = select(up != 0u, f, 1.0 - f);
         const float share = near.x * near.y * near.z * near.w;
         const DrawnCell cell = table[on.x + kDrawnCells.x * (on.y + kDrawnCells.y * (on.z + kDrawnCells.z * on.w))];
-        [ForceUnroll] for (uint k = 0u; k < 11u; ++k) {
+        [ForceUnroll] for (uint k = 0u; k < 10u; ++k) {
             const uint half = cell.w[k >> 1] >> 16 * (k & 1u);
-            x[k] += share * (k < 8u ? float(int(half << 16) >> 16) * (kDrawnRange / 32767.0) : float(half & 0xffffu) * (1.0 / 65535.0));
+            x[k] += share * (k < 7u ? float(int(half << 16) >> 16) * (kDrawnRange / 32767.0) : float(half & 0xffffu) * (1.0 / 65535.0));
         }
     }
 
     MirrorShares shares;
-    shares.whole = x[9], shares.edge = x[10];
+    shares.whole = x[8], shares.edge = x[9];
     Lobe o = (Lobe)0;
     o.reflected = mirroredOnce(shares, s.f0, s.f90);
     o.bounces = manyBounces(shares, s.f0);
     o.matte = matteShare(s.diffuse, o.reflected);
-    // The lobe's half axes and its middle, by q, b and r; the rows are their inverse, but for its size.
+    // The lobe's middle, the two ways the half vector leans into, as the reflection turns them there, and the lobe's half
+    // axes; the rows are the axes' inverse, but for its size.
     const float3 r = s.normal * nv - t * sine, q = t * nv + s.normal * sine;
-    const float3 half1 = q * (2.0 * c + x[0]) + b * (2.0 * nv * d + turned * x[1]) + r * x[2];
-    const float3 half2 = q * (turned * x[3] - 2.0 * d) + b * (2.0 * nv * c + x[4]) + r * (turned * x[5]);
-    const float3 middle = q * x[6] + b * (turned * x[7]) + r;
-    o.row0 = cross(half2, middle) * (s.width / s.widthAlong);
-    o.row1 = cross(middle, half1);
-    o.row2 = cross(half1, half2) * s.width;
-    o.mean = x[8];
-    const float3 floor = float3(dot(cross(o.row1, o.row2), s.normal), dot(cross(o.row2, o.row0), s.normal), dot(cross(o.row0, o.row1), s.normal));
-    o.below = 0.5 - 0.5 * floor.z * rsqrt(max(dot(floor, floor), 1e-30));
+    const float far = x[0] * x[0] + x[1] * x[1];
+    const float3 middle = (q * (2.0 * x[0]) + b * (2.0 * turned * x[1]) + r * (1.0 - far)) * (1.0 / (1.0 + far));
+    const float3 v = t * sine + s.normal * nv, h = normalize(v + middle), across = cross(s.normal, s.along);
+    const float3 p1 = s.along - h * dot(h, s.along), p2 = across - h * dot(h, across);
+    const float3 e1 = 2.0 * (dot(v, p1) * h + dot(v, h) * p1), e2 = 2.0 * (dot(v, p2) * h + dot(v, h) * p2);
+    const float3 half1 = e1 * (1.0 + x[2]) + e2 * (turned * x[3]) + middle * x[4];
+    const float3 half2 = e2 * (s.width + x[5] * s.widthAlong * s.widthAlong) + middle * (turned * x[6] * s.widthAlong);
+    o.row0 = cross(half2, middle);
+    o.row1 = cross(middle, half1) * s.widthAlong;
+    o.row2 = cross(half1, half2) * s.widthAlong;
+    o.mean = x[7];
+    const float3 down = float3(dot(cross(o.row1, o.row2), s.normal), dot(cross(o.row2, o.row0), s.normal), dot(cross(o.row0, o.row1), s.normal));
+    o.below = 0.5 - 0.5 * down.z * rsqrt(max(dot(down, down), 1e-30));
     return o;
 }
 
