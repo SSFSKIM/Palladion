@@ -142,6 +142,10 @@ void put_glass(const rays::FrameData* data, Frame& f) {
   std::ranges::copy(box.lo, f.glass_lo), std::ranges::copy(box.hi, f.glass_hi);
 }
 
+Fresh& fresh_places() {
+  static Fresh f;
+  return f;
+}
 view3d::Takes taken_by(const scene::Scene3& s) {
   return view3d::takes_of(s, rays::Casters::blocks);
 }

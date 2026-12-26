@@ -102,6 +102,21 @@ TEST(Package, LampShares) {
   }
   Opened o;
   ASSERT_NO_FATAL_FAILURE(opened(w, args.at(1), o));
+  // FRESH: a file of places to ask anew, or one for each frame, <FRESH>.<frame>; NODE: whose lamps they are of; FRESH_RAYS, FRESH_OWN.
+  if (const char* node = std::getenv("NODE")) w.ask->node = U(std::atoi(node));
+  const auto fresh_of = [&](std::int64_t frame) {
+    const char* at = std::getenv("FRESH");
+    if (!at) return;
+    std::ifstream in(std::string(at) + "." + std::to_string(frame), std::ios::binary);
+    if (!in) in = std::ifstream(at, std::ios::binary);
+    U many = 0;
+    in.read(reinterpret_cast<char*>(&many), 4);
+    Fresh& f = fresh_places();
+    f.words.resize(2 * std::size_t(many)), f.node = w.ask->node;
+    in.read(reinterpret_cast<char*>(f.words.data()), std::streamsize(8 * std::size_t(many)));
+    if (const char* v = std::getenv("FRESH_RAYS")) f.rays = U(std::atoi(v));
+    if (const char* v = std::getenv("FRESH_OWN")) f.own = U(std::atoi(v));
+  };
   const auto report = [&] {
     std::string out;
     for (const auto& [name, words] : w.reports)
@@ -114,6 +129,7 @@ TEST(Package, LampShares) {
     for (std::string f; std::getline(frames, f, ',');) {
       const auto d = o.describe(std::stoll(f));
       ASSERT_TRUE(d);
+      fresh_of(std::stoll(f));
       if (!casts(*d)) {
         std::printf("{\"frame\":%s,\"casts\":false}\n", f.c_str());
         continue;
@@ -145,6 +161,7 @@ TEST(Package, LampShares) {
     for (U k = 0; k < frames + 2; ++k) {
       const auto d = o.describe(from + k);
       ASSERT_TRUE(d && casts(*d)) << from + k;
+      fresh_of(from + k);
       ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->brought.formulas));
       if (k < 2) continue;  // meshes and capacities
       std::map<std::string, double> of;

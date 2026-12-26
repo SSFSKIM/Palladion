@@ -67,6 +67,8 @@ struct ShadowFrame {
     uint insides;   // bytes from here to a word for each draw, whose bits are of the lamps that it isn't in the way of; 0: none
     uint answers;   // bytes from here to view3d::chunk_draws' words, but of each chunk whether its draw answers light by colours of
                     // its own (scene::answers_light); 0 where none does
+    uint fresh;       // TRIAL: bytes from here to the list of places to ask anew, two words each, and then a mask for each pixel
+    uint freshCount, freshRays, freshOwn;
     CastLamp lamp[kNodeLamps * kMoments];
     CastPoint point[2][kPoints];  // for a sun or a ball, over a disc; for a rectangle
 };

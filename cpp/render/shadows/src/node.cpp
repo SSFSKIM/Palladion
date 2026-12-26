@@ -70,7 +70,12 @@ const std::vector<Step>& steps() {
         {"own", "csOwn", kList, own, false, false, Seen},
         {"own_through", "csOwn", kList + kOwnThrough, own, true, true, Seen},
         {"across", "csAcross", kList + 8, with(keys, {{Tiles, Read, true}, {Spare, ReadWrite}, {Width, Read}, {Between, Write}, {Light, Read}, {Rest, Read}}), false, false, Seen},
-        {"down", "csDown", kList + 4, with(keys, {{Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Between, Read}, {Light, ReadWrite}, {Rest, ReadWrite}}), false, false, Seen}};
+        {"down", "csDown", kList + 4, with(keys, {{Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Between, Read}, {Light, ReadWrite}, {Rest, ReadWrite}}), false, false, Seen},
+        {"fresh_mark", "csFreshMark", 8, with(keys, {{Own, ReadWrite}, {Spare, ReadWrite}, {Between, Write}})},
+        {"fresh_ask", "csFreshAsk", 1, with(seen, {{Own, ReadWrite}, {Spare, ReadWrite}, {Width, Write}})},
+        {"fresh_ask", "csFreshAsk", 1, with(seen, {{Own, ReadWrite}, {Spare, ReadWrite}, {Width, Write}}), true},
+        {"fresh_settle", "csFreshSettle", 1, with(seen, {{Tiles, ReadWrite}, {Own, Read}, {Spare, Read}, {Width, Read}, {Between, Read}, {Light, ReadWrite}, {Rest, ReadWrite}})},
+        {"fresh_settle", "csFreshSettle", 1, with(seen, {{Tiles, ReadWrite}, {Own, Read}, {Spare, Read}, {Width, Read}, {Between, Read}, {Light, ReadWrite}, {Rest, ReadWrite}}), true}};
   }();
   return all;
 }
@@ -153,7 +158,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
 // scenes came to; a frame that needs more is drawn again.
 A own_room(const SizeContext& c) {
   const A pixels = A(c.width) * c.height;
-  return (std::min(4 * pixels, c.learned[0].value_or(view3d::first_room(pixels, 4, 360))) + 63) / 64 * 64;
+  const A fresh = (fresh_places().words.size() * 3 / 2 + 1) / 2;
+  return (std::max(fresh, std::min(4 * pixels, c.learned[0].value_or(view3d::first_room(pixels, 4, 360)))) + 63) / 64 * 64;
 }
 A rest_room(const SizeContext& c) {
   const A pixels = A(c.width) * c.height;
@@ -194,6 +200,7 @@ const view3d::FrameData& view_of(const void* frame) {
   return *view;
 }
 // What Frame and all that follows it come to.
+A fresh_bytes(const view3d::FrameData& v) { return fresh_places().words.empty() ? 0 : (4 * fresh_places().words.size() + 2 * A(v.width + 1) * v.height + 31) / 16 * 16; }
 A values_room(const Node& n, const void* frame) {
   const auto& d = *regions::FrameContext::from(frame).description;
   const std::vector<U> lamps = asked_of(*d.scene3, n).lamps;
@@ -201,7 +208,7 @@ A values_room(const Node& n, const void* frame) {
   const std::size_t chunks = some || answer || some_moves(n) ? view3d::chunk_draws(view_of(frame)).size() : 0;
   return sizeof(Frame) + (insides(*d.scene3, lamps).empty() ? 0 : insides_bytes(d.scene3->draw_count)) + (some ? (4 * chunks + 15) / 16 * 16 : 0) +
          after_bytes(some_glass(n) ? taken_by(*d.scene3) : view3d::Takes{}, some_moves(n) ? movers(d, n.params[kStep].u) : Movers{}, some_moves(n) ? chunks : 0) +
-         (answer ? answers_bytes(chunks) : 0);
+         (answer ? answers_bytes(chunks) : 0) + fresh_bytes(view_of(frame));
 }
 
 Sizes sizes(const SizeContext& c, const Rays& rays) {
@@ -275,6 +282,15 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U cop
     f.answers = U(sizeof f + more);
     more += put_answers(answering(*d.scene3), view3d::chunk_draws(view), c.stream[0].data() + f.answers);
   }
+  if (const Fresh& fresh = fresh_places(); !fresh.words.empty() && n.params[kFirst].u / kNodeLamps == fresh.node) {
+    f.fresh = U(sizeof f + more), f.fresh_count = U(fresh.words.size() / 2), f.fresh_rays = fresh.rays, f.fresh_own = fresh.own;
+    std::byte* to = c.stream[0].data() + f.fresh;
+    std::memcpy(to, fresh.words.data(), 4 * fresh.words.size()), to += 4 * fresh.words.size();
+    std::vector<std::uint16_t> mask(A(view.width) * view.height);
+    for (std::size_t i = 0; i < fresh.words.size(); i += 2) mask[A(fresh.words[i] >> 16) * view.width + (fresh.words[i] & 0xffff)] |= std::uint16_t((fresh.words[i + 1] >> 2 & 7) << (3 * (fresh.words[i + 1] & 3)));
+    std::memcpy(to, mask.data(), 2 * mask.size());
+    more += fresh_bytes(view);
+  }
   std::memcpy(c.stream[0].data(), &f, sizeof f);
   return sizeof f + more;
 }
@@ -330,6 +346,15 @@ void record(RecordContext& c) {
     return std::string_view(s.entry) == "csOwn" && some_moves(n) && sheer_moves(movers(d, asked_of(*d.scene3, n).step), taken_by(*d.scene3));
   };
   if (s.behind && behind(n, c.frame) && !itself()) pipeline = c.pipelines[2 * steps().size() + 3 * some_moves(n) + std::ranges::count_if(std::span(steps()).first(mine[at]), &Step::behind)];
+  if (const std::string_view entry = s.entry; entry.starts_with("csFresh")) {
+    const Fresh& fresh = fresh_places();
+    const bool mine = !fresh.words.empty() && n.params[kFirst].u / kNodeLamps == fresh.node && (entry == "csFreshMark" || s.glass == some_glass(n));
+    const U many = U(fresh.words.size() / 2), groups = entry == "csFreshAsk" ? (many + 63) / 64 : std::min((many + 255) / 256, 1024u);
+    if (mine && entry == "csFreshMark") e->dispatch(pipeline, &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
+    else if (mine) e->dispatch(pipeline, &p, sizeof p, groups, 1);
+    e->end();
+    return;
+  }
   const Over over = over_of(s);
   if (over != Over::Whole) {
     A& to = s.part == Of::Edge ? p.edge : s.part == Of::Seen ? p.seen : p.between;

@@ -37,11 +37,15 @@ struct Frame {
   std::uint32_t sheer;  // whether anything translucent casts: 1; and 2 more where some of it moves in the shutter
   std::uint32_t reach, insides;  // bytes from here to put_reach's words, and to put_insides'; 0: none
   std::uint32_t answers;  // bytes from here to put_answers' words, or 0
+  std::uint32_t fresh, fresh_count, fresh_rays, fresh_own;
   CastLamp lamp[kMoments][kNodeLamps];
   CastPoint point[2][kPoints];
 };
-static_assert(sizeof(Frame) == 64 + 80 + 64 * 24 + 32 * 512);
+static_assert(sizeof(Frame) == 64 + 96 + 64 * 24 + 32 * 512);
 
+/// TRIAL: places of a node to ask anew: x | y << 16, and which surface of the pixel, 2 bits, and of the node's lamps, 3.
+struct Fresh { std::vector<std::uint32_t> words; std::uint32_t rays = 4, own = 16, node = 0; };
+Fresh& fresh_places();
 /// A lamp as it stands at a shutter step.
 CastLamp cast_lamp(const scene::Lamp&, std::size_t step);
 
