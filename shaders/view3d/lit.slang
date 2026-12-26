@@ -47,6 +47,10 @@ Scattering scatteringOf(SurfaceCamera* camera, Lit* lit, Surface f, int2 p, out 
     bool turned = false;
 #endif
     float3 normal = f.normal;
+#if defined(VIEW_RESOLVE) && !defined(VIEW_LEFT) && !defined(VIEW_IMAGES) && !defined(VIEW_AIR)
+    // Colour by value goes to the existing list for the second kernel.
+#define STUDY_DIRECT
+#else
     if (d.meta.w != 0u || hasImages(chunk.looks)) {  // what is linear over the triangle; the surface's point may lie past its edge
         const Placed place = placeOf(chunk);
         const Corners t = cornersOf(f.triangle, chunk, place);
@@ -66,6 +70,7 @@ Scattering scatteringOf(SurfaceCamera* camera, Lit* lit, Surface f, int2 p, out 
         turned = t.front == place.mirrored;
 #endif
     }
+#endif
     holdMaterial(d);
     open = 1.0 - d.params.z, alone = false;
     if (!f.lit) return (Scattering)0;
@@ -129,6 +134,9 @@ bool litWhole(Shaded* shaded, int2 p, float3 background, out float4 colour, out 
     f.depth = asfloat(k.x), f.flat = fromOctahedral(k.y, 14), f.normal = fromOctahedral(s.x, 11);
     f.samples = f.seen = 15u, f.place = 0.5;
     f.lit = isLit(s), f.back = false, f.lift = 0.0, f.triangle = s.y, f.index = kFirstSurface;
+#ifdef STUDY_DIRECT
+    if (lookOf(chunkOf(shaded, f.triangle)).meta.w != 0u) return false;
+#endif
     colour = surfaceLight(lit, f, p);
     draw = drawOf(shaded, f.triangle) + 1u;
     return true;

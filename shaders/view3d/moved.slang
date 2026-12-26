@@ -41,7 +41,9 @@ float2 moved<let shapes : bool>(int2 xy, out bool changing) {
     float2 motion = float2(0);
     if (count != 0u) {
         float away = asfloat(k.x);
-        uint triangle = g.s.Load(int3(xy, 0)).y;
+        const uint word = g.more.Load(int3(xy & ~7, 0));
+        const bool same = (word & 0x80000000u) != 0u;
+        uint triangle = same ? 0u : g.s.Load(int3(xy, 0)).y;
         if (count > 1u) {
             const uint first = g.more.Load(int3(xy, 0));
             for (uint i = 0; i + 1u < count; ++i) {
@@ -52,7 +54,7 @@ float2 moved<let shapes : bool>(int2 xy, out bool changing) {
                 }
             }
         }
-        const uint chunk = (triangle - 1u) >> (g.chunks[0] & 31u);
+        const uint chunk = same ? word & 0x3fffffffu : (triangle - 1u) >> (g.chunks[0] & 31u);
         uint draw, thing;
         if (chunk < g.count) {
             thing = draw = g.chunks[1u + chunk];

@@ -32,6 +32,7 @@ struct Find {
 };
 static_assert(sizeof(Find) == shaders::push::find_surfaces::g::size && sizeof(Find) <= gpu::kPushBytes);
 constexpr U kRecordWords = 4;
+constexpr U kStudyReport = sizeof(gpu::BumpCounterWords) + 6 * sizeof(U);
 
 enum class Of { View, Drawn, Front, Under };  // which surfaces: engine.surfaces', the same with their raster, engine.surfaces.front's, engine.surfaces.under's
 enum Slot : U { Initial = id_step::kSlots, Pool, Report, Left };
@@ -70,11 +71,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of, co
   // pixel. The second may have them all to do. A Mac's is provisional, ten times as much.
   find.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"pixels", Cost::Fs::fs((apple ? 10 : 1) * 400'000)}}};
   if (apple) find.cut = CutAxis{"rows", 1, std::nullopt};  // both
+  find.uses.push_back({SlotRef::own(Pool), ReadWrite, cs});
   PassTemplate left = find;
   left.name = "surfaces left";
   left.uses[1] = {SlotRef::own(Left), Read, apple ? cs : cs | gpu::kStageIndirect};
   for (U k = 0; k < 4; ++k) left.uses[kFound + k].access = ReadWrite;
-  left.uses.push_back({SlotRef::own(Pool), ReadWrite, cs});
   find.cut = CutAxis{"rows", 1, std::nullopt};
   f.passes = {id_step::addresses_pass(nodes.front()), std::move(draw),
               {"initialize pool", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Initial), Read, copy}, {SlotRef::own(Pool), Write, copy}}, {}, {}},
@@ -108,7 +109,7 @@ Sizes sizes(const SizeContext& c, Of of, const FormulaHits* formulas) {
   Sizes s = id_step::sizes(c);
   if (!s.error.empty()) return s;
   s.slots[0] += sizeof(SurfaceCamera);
-  for (int k = 0; k < 3; ++k) s.slots.push_back(sizeof(gpu::BumpCounterWords));
+  for (int k = 0; k < 3; ++k) s.slots.push_back(kStudyReport);
   s.slots.push_back(left_bytes(c.width, c.height));
   s.counts = raster_step::counts(c.frame, c.width, c.height);
   if (of == Of::Front) {
@@ -133,6 +134,7 @@ void upload(const CpuContext& c, Of of, const FormulaHits* formulas) {
   const SurfaceCamera camera = surface_camera(steps[std::min<std::size_t>(k, steps.size() - 1)], f.width, f.height, raster_step::target_of(f, c.width, c.height).margin);
   std::memcpy(c.stream[0].data() + sizeof(StepUniforms), &camera, sizeof camera);
   const gpu::BumpCounterWords pool{0, U(c.sizes.output_bytes[0][SurfacesRest] / 4), 0, 0};
+  std::memset(c.stream[Initial].data(), 0, kStudyReport);
   std::memcpy(c.stream[Initial].data(), &pool, sizeof pool);
   if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += sizeof camera + sizeof pool;
 }
@@ -152,7 +154,7 @@ void record(RecordContext& c, Of of, const FormulaHits* formulas, U own) {
       return id_step::record(c, pipelines, of == Of::Front ? std::optional(glass_of(c)) : std::nullopt, of == Of::Drawn, opened(*c.nodes.front(), of == Of::Front) ? c.pipelines[4] : nullptr);
     }
     case Initialize:
-    case Keep: c.list.copy(c.pass, 0, 0, sizeof(gpu::BumpCounterWords)); return;
+    case Keep: c.list.copy(c.pass, 0, 0, kStudyReport); return;
     case ClearLeft: c.list.fill(c.pass, 0, kLeftHead, 0); return;
     default: break;
   }
@@ -161,7 +163,10 @@ void record(RecordContext& c, Of of, const FormulaHits* formulas, U own) {
   const auto out = [&](U component) { return c.uses[kFound + component][0]; };
   const bool left = c.template_index == FindLeft;
   const bool whole = left && !c.tmpl.cut;  // by one indirect dispatch
-  const U begin = whole ? 0 : U(c.chunk.begin), end = whole ? c.height : U(c.chunk.end), pool = c.uses.back()[0];
+  const U begin = whole ? 0 : U(c.chunk.begin), end = whole ? c.height : U(c.chunk.end);
+  const auto it = std::ranges::find(c.tmpl.uses, SlotRef::own(Pool), &UseTemplate::slot);
+  const U pool = c.uses[std::size_t(it - c.tmpl.uses.begin())][0];
+  if (!left && ((begin & 7u) || (end < c.height && (end & 7u)))) throw std::logic_error("study 18 requires whole tile rows");
   if (left) e->bump({pool, 0, U(c.sizes.output_bytes[0][SurfacesRest] / 4), 3 * kRecordWords, 0, gpu::BumpForm::Guarded});
   U from = 1;  // the first number that it looks for
   U copies = 1;  // and of the copies' numbers
@@ -172,7 +177,7 @@ void record(RecordContext& c, Of of, const FormulaHits* formulas, U own) {
     using Kind = DrawList::Copied::Kind;
     copies = f.front_copies(glass_of(c)) ? ((f.chunk_count() + Copies::of_frame(c.frame, f).head.first_chunk[U(glass_of(c) ? Kind::Glass : Kind::Fading)]) << bits) + 1 : UINT32_MAX;
   }
-  const Find push{e->address(c.uses[kFound + 4][0]), left ? e->address(pool) : 0, e->address(out(SurfacesRest)), e->address(c.uses[1][0]), {0, begin}, {c.width, end}, from, copies,
+  const Find push{e->address(c.uses[kFound + 4][0]), left || std::getenv("PLD_COUNTS") ? e->address(pool) : 0, e->address(out(SurfacesRest)), e->address(c.uses[1][0]), {0, begin}, {c.width, end}, from, copies,
                   e->handle(c.uses[0][0]), e->handle(out(SurfacesK)), e->handle(out(SurfacesS)), e->handle(out(SurfacesMore))};
   if (whole) e->dispatchIndirect(c.pipelines[own - 1], &push, sizeof push, c.uses[1][0], 0);
   else if (left) e->dispatch(c.pipelines[own - 1], &push, sizeof push, (c.width + 63) / 64, end - begin);
@@ -184,6 +189,11 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   Judgement j;
   gpu::BumpCounterWords pool;
   if (!words.empty() && words[0].size() >= sizeof pool) std::memcpy(&pool, words[0].data(), sizeof pool);
+  if (std::getenv("PLD_COUNTS") && !words.empty() && words[0].size() >= kStudyReport) {
+    U counts[6];
+    std::memcpy(counts, words[0].data() + sizeof pool, sizeof counts);
+    std::fprintf(stderr, "tiles %u %u %u %u %u %u\n", counts[0], counts[1], counts[2], counts[3], counts[4], counts[5]);
+  }
   const Bytes demand = pool.demand(gpu::BumpForm::Guarded) / kRecordWords;
   if (!pool.capacity) j.exceeded("invalid report of a view's surfaces", 0, 1);
   else if (pool.overflowed(gpu::BumpForm::Guarded)) j.overflowed(0, demand);

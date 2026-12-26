@@ -85,9 +85,11 @@ uint trianglesOf(int2 p, out uint id[4]) {
 }
 
 // Of a pixel that shows one triangle, or none. False for another.
-bool findOne(int2 p) {
+bool findOne(int2 p, out uint lo, out uint hi) {
     uint id[4];
     const uint covered = trianglesOf(p, id), one = max(max(id[0], id[1]), max(id[2], id[3]));
+    lo = min(min(id[0], id[1]), min(id[2], id[3]));
+    hi = one;
     if (covered == 0u) {
         g.k.Store(p, uint2(0));
         return true;
@@ -180,13 +182,39 @@ void find(int2 p) {
     }
 }
 
+// Study 18. The head of each 8x8 in "more" is spare unless the head pixel has a
+// second surface, in which case csFindLeft replaces it with a rest address (<2^30).
+// A high bit proves the whole tile is one chunk, including where the triangles
+// change within a pixel. Bit 30: in that case the pixel may have a second surface.
+// ~0 means completely empty. Chunks identify copies, not just their parent.
+groupshared uint leastId, mostId;
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csFindSurfaces(uint3 t : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     const uint2 p = t.xy + g.origin;
     bool left = false;
-    if (all(p < g.end)) left = !findOne(int2(p));
+    uint lo = 0, hi = 0;
+    if (all(p < g.end)) left = !findOne(int2(p), lo, hi);
+    if (lane == 0u) leastId = ~0u, mostId = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    const uint least = WaveActiveMin(lo), most = WaveActiveMax(hi);
+    if (WaveIsFirstLane()) {
+        InterlockedMin(leastId, least);
+        InterlockedMax(mostId, most);
+    }
     fileLeft(g.left, int2(p), left, lane);
+    if (lane == 0u) {
+        const uint first = (leastId - 1u) >> g.shaded->bits;
+        const bool one = leastId != 0u && first == ((mostId - 1u) >> g.shaded->bits) && first < 0x3fffffffu;
+        const bool edges = (groupLeft[0] | groupLeft[1]) != 0u;
+        const uint word = mostId == 0u ? ~0u : one ? 0x80000000u | (edges ? 0x40000000u : 0u) | first : 0u;
+        g.more.Store(p, word);
+        if (uint64_t(g.pool) != 0u) {
+            uint* counts = (uint*)(g.pool + 1);
+            InterlockedAdd(counts[mostId == 0u ? 0 : !one ? 4 : leastId == mostId ? 1 : edges ? 3 : 2], 1u);
+            InterlockedAdd(counts[5], countbits(groupLeft[0]) + countbits(groupLeft[1]));
+        }
+    }
 }
 
 [shader("compute")]

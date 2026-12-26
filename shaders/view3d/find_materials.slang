@@ -100,6 +100,22 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
 #else
     const int2 p = int2(t.xy + g.origin);
     const Surfaces surfaces = surfacesOf();
+    // A whole chunk is a whole run. Don't visit any of its surface records.
+    const int2 anchor = p - int2(i & 7u, i >> 3);
+    const uint word = (anchor.y & 7) == 0 ? g.more.Load(int3(anchor, 0)) : 0u;
+    if (word == ~0u) return;
+    if ((word >> 30u) == 2u && all(uint2(anchor) + 8u <= g.end)) {
+        const uint triangle = ((word & 0x3fffffffu) << g.shaded->bits) + 1u;
+        const uint who = g.tables[kTables + 4u * g.tables[0] + drawOf(SHADED, triangle)];
+        if (who == 0u) return;
+        const uint one = g.tables[g.tables[1] + who - 1u];
+        const Code c = codeOf(one);
+        if ((c.reads & kPainted) == 0u) {
+            const MaterialRun run = { materialPlace(anchor, 0u), kRunPoints | kWholeTile };
+            if (i == 0u) addRun(c, one, run);
+            return;
+        }
+    }
     const uint count = all(uint2(p) < g.end) ? surfaceCount(surfaces, p) : 0u;
 #endif
     uint look[4], code[4];

@@ -12,6 +12,7 @@ foreach(name opaque build_metal card_build_metal resolve
              given_lists given_tail_32 given_tail_128 given_tail_512 given_tail_4096
              see cards ids ids_under ids_over shaded_lists shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128
              lit lit_suns lit_around lit_around_suns opaque_lit opaque_lit_suns opaque_lit_around opaque_lit_around_suns
+             lit_materials_suns opaque_lit_materials_suns lit_materials_around_suns opaque_lit_materials_around_suns
              lit_left lit_left_around lit_materials opaque_lit_materials lit_materials_around opaque_lit_materials_around lit_left_materials lit_left_materials_around lit_see lit_materials_see lit_cards shade_cards card_ids tile_draw tile_fold lit_see_metal lit_cards_metal
              see_air cards_air shade_air shade_cards_air lit_air opaque_lit_air lit_around_air opaque_lit_around_air lit_materials_air opaque_lit_materials_air lit_materials_around_air opaque_lit_materials_around_air lit_see_air lit_materials_see_air lit_cards_air
              shaded_lists_air shaded_tail_32_air shaded_tail_128_air shaded_tail_512_air shaded_tail_4096_air shaded_tail_parallel32_air shaded_tail_parallel128_air)
@@ -25,6 +26,7 @@ endforeach()
 # bind.py's SHADES, but for the two that are exact.
 foreach(name opaque coded under see glass_see tile_draw shade_cards shaded_lists
              lit lit_suns lit_around lit_around_suns opaque_lit opaque_lit_suns opaque_lit_around opaque_lit_around_suns
+             lit_materials_suns opaque_lit_materials_suns lit_materials_around_suns opaque_lit_materials_around_suns
              lit_left lit_left_around lit_materials opaque_lit_materials lit_materials_around opaque_lit_materials_around lit_left_materials lit_left_materials_around lit_see lit_materials_see lit_see_metal
              count_build_metal requested_build_metal see_air shade_air shade_cards_air
              lit_air opaque_lit_air lit_around_air opaque_lit_around_air lit_materials_air opaque_lit_materials_air lit_materials_around_air opaque_lit_materials_around_air lit_see_air lit_materials_see_air

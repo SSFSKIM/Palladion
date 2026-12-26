@@ -10,6 +10,7 @@ import sys
 # engine.lit3d's for the pixels that show one surface: with lists or without, with light from all round or none, of any lamps or
 # of suns alone, and with a package's materials; and for the pixels that those leave.
 LIT = [form + "lit" + around + suns for form in ("", "opaque_") for around in ("", "_around") for suns in ("", "_suns")]
+LIT += [form + "lit_materials" + around + "_suns" for form in ("", "opaque_") for around in ("", "_around")]
 LIT += [form + "_materials" + around for form in ("lit", "opaque_lit", "lit_left") for around in ("", "_around")] + ["lit_left", "lit_left_around"]
 # The modules that shade surfaces, whose draws may have images. CMakeLists.txt and view3d's images_step.cpp list them too.
 SHADES = ["opaque", "coded", "under", "see", "glass_see", "tile_draw", "shade", "shade_cards", "opaque_shade", "shaded_lists",

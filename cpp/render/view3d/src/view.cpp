@@ -2529,8 +2529,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   const U cleaning = clean ? U(x.pipelines.size()) : 0;
   if (clean) edge_step::add_pipelines(x);
   using LitModules = std::array<std::shared_ptr<const gpu::ShaderModule>, kLitFor - 1>;
-  // With a package's materials suns alone save nothing: its own kernels are for any lamps.
-  if (lit) add_lit(x, materials ? LitModules{shaders::view_lit_materials(), shaders::view_lit_materials_around(), shaders::view_lit_materials_around()}
+  // The package has already answered. Only the resolve is specialised for suns.
+  if (lit) add_lit(x, materials ? LitModules{shaders::view_lit_materials_suns(), shaders::view_lit_materials_around(), shaders::view_lit_materials_around_suns()}
                                 : LitModules{shaders::view_lit_suns(), shaders::view_lit_around(), shaders::view_lit_around_suns()}, "view3d.resolve");
   if (shaded) {
     x.modules.push_back(shaders::addresses());
@@ -2571,7 +2571,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixelsLimited" : "csLimited", "view3d.resolve.opaque.limited"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csTilePixels" : "csTiles", "view3d.resolve.opaque.tiles"}, x.pipelines[CutMesh]};
       if (clean) edge_step::add_pipelines(exec);
-      if (lit) add_lit(exec, materials ? LitModules{shaders::view_opaque_lit_materials(), shaders::view_opaque_lit_materials_around(), shaders::view_opaque_lit_materials_around()}
+      if (lit) add_lit(exec, materials ? LitModules{shaders::view_opaque_lit_materials_suns(), shaders::view_opaque_lit_materials_around(), shaders::view_opaque_lit_materials_around_suns()}
                                        : LitModules{shaders::view_opaque_lit_suns(), shaders::view_opaque_lit_around(), shaders::view_opaque_lit_around_suns()}, "view3d.resolve.opaque");
       if (shaded) exec.modules.push_back(shaders::addresses()), exec.pipelines.push_back(id_step::addresses_pipeline());
     }
