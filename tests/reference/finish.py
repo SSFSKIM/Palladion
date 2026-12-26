@@ -7,6 +7,8 @@
 import math, pathlib, re, sys
 import numpy as np
 from film_look import film2
+from film_look import Y0 as FILM_GREY, S0 as FILM_SLOPE
+from vivid_soft import Y0 as SOFT_GREY, S0 as SOFT_SLOPE
 
 PQ = 1000 / 203
 ONTO = {  # linear light over sRGB's primaries to the output's, by rows
@@ -80,6 +82,55 @@ def veil(x, y, wide, pixel, boxes, glare, half):
                 angle = np.degrees(2 * np.arcsin(np.linalg.norm(at - to, axis=-1) / 2))
                 out += (10 * (pixel * 2 * half) ** 2 / n**3 / (angle**2 + 0.0625))[..., None] * np.maximum(colour, 0) * (1 - 1 / max(max(colour), 1))
     return glare * out
+
+
+# ---- What the spread does to a place, in a frame with 3D
+
+LEAST = {"film": FILM_GREY, "soft": SOFT_GREY, "vivid": 0.76}  # what a grey is shown as up to which every screen shows the same
+MOST = {"film": 3.530991, "soft": 4.026069}                      # in stops, the light past which an ordinary screen shows no more
+
+
+def grey(look, stops, P):
+    """What the look shows of a grey of 2^stops, on a screen whose brightest is P."""
+    x = np.exp2(stops)
+    if look == "vivid":
+        c, d = x - np.where(x < 0.08, x - 6.25 * x * x, 0.04), P - 0.76
+        return np.where(c < 0.76, c, P - d * d / (np.maximum(c, 0.76) + d - 0.76))
+    low, power, y0, s0 = (-12.969008, 2.64, FILM_GREY, FILM_SLOPE) if look == "film" else (-12.47393, 2.2, SOFT_GREY, SOFT_SLOPE)
+    t = np.clip((stops - low) / 16.499999, 0, 1)
+    y = np.maximum(np.polyval([-17.86, 78.01, -126.7, 92.06, -28.72, 4.361, -0.1718, 0.002857], t), 0) ** power
+    if P == 1: return y
+    z = np.exp2((stops - math.log2(0.18)) * s0 / (1 - y0 / P))
+    return np.where(x > 0.18, P * z / (z + P / y0 - 1), y)
+
+
+def across(look, v, P, Q):
+    """What a grey that a screen of P shows as v is on one of Q."""
+    v = np.asarray(v, float)
+    low, high = np.full(v.shape, -3.0), np.full(v.shape, MOST.get(look, 60.0) if P == 1 else 60.0)
+    end = high.copy()
+    for _ in range(70):
+        mid = (low + high) / 2
+        less = grey(look, mid, P) < v
+        low, high = np.where(less, mid, low), np.where(less, high, mid)
+    return np.where(v <= LEAST[look], v, grey(look, np.minimum(high, end), Q))
+
+
+def up(look, s, P): return np.maximum(across(look, s, P, 100.0), s)
+def down(look, h, P): return np.where(np.asarray(h) >= 100, grey(look, MOST.get(look, 60.0) if P == 1 else 60.0, P), across(look, np.minimum(h, 99.999999), 100.0, P))
+
+
+def spread_over(x, y, T, level, bloom, halation=0, look="film", P=1.0):
+    """What a place comes to that shows x here and y on a screen of 100, with T of the spread there."""
+    x, y, T = np.broadcast_arrays(x, y, T)
+    s, bright, t = (v.max(-1, keepdims=True) for v in (x, y, T))
+    own = bloom * y * np.maximum(bright - level, 0) / np.maximum(bright, 1e-30) + halation * np.maximum(bright - max(level, 1), 0) * RED
+    L, h = own.max(-1, keepdims=True), np.maximum(up(look, s, P), bright)
+    lit = s > 0
+    of = x / np.where(lit, s, 1)
+    H = np.where(lit, of * h, x) + np.where(L < t, T * (1 - L / np.where(t > 0, t, 1)), np.where(lit, (t - L) * of, 0))
+    m = H.max(-1, keepdims=True)
+    return np.where(m > 0, H * np.maximum(s + down(look, m, P) - down(look, h, P), 0) / np.where(m > 0, m, 1), H)
 
 
 # ---- What is done to a pixel by itself
@@ -162,11 +213,13 @@ def own(page):
         check("tint " + x, graded(v, darks=(-0.02, 0, 0.03), lights=(0.04, 0.01, -0.05)), tint)
     for x, *outs in got["bend"]:
         for output, want in zip(("sRGB", "Display P3", "PQ"), outs): check(f"bend {output} {x}", bent(numbers(x), output), want)
-    for g, sdr, bright, whole in got["lift"]:
-        s, h = (film2([float(g)] * 3, P)[0] for P in (1.0, 100.0))
-        check("lift " + g, [s, h, s - 0.28 * max(s - 0.6, 0) + 0.28 * max(h - 0.6, 0)], f"{sdr} {bright} {whole}")
+    for l, spread_, sdr, pq in got["place"]:
+        v, T = numbers(l), numbers(spread_)
+        for P, want in ((1.0, sdr), (PQ, pq)):
+            shown, out = want.split(",")
+            check(f"place at {P}, shown, {l}", film2(v, P, P > 1), shown), check(f"place at {P}, {l}", spread_over(film2(v, P, P > 1), film2(v, 100.0), T, 0.6, 0.28, 0, "film", P), out)
     print(f"{sum(map(len, got.values()))} rows in {len(got)} tables, the largest difference {worst:.1e}")
-    return worst > 6e-7 or set(got) != {"glow", "veil", "corners", "grade", "bend", "lift"}
+    return worst > 6e-7 or set(got) != {"glow", "veil", "corners", "grade", "bend", "place"}
 
 
 # ---- Against the engine
