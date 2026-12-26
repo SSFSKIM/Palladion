@@ -6,6 +6,7 @@
 #include <thread>
 
 #include "../../view3d/tests/store.h"
+#include "groups_fixture.h"
 #include "kept_scenes.h"
 #include "layers2d_fixture.h"
 #include "node_fixture.h"
@@ -715,6 +716,19 @@ TEST(CoverageNode, SeveralOverlaysHaveRoomForTheirStoredTilesAlone) {
   ASSERT_TRUE(f.error.empty()) << f.error;
   const auto in = graph::instantiate(f.ic);
   EXPECT_TRUE(in.instance) << in.error;
+}
+
+// A tile of a thousand draws in groups is no longer than either device lets a dispatch be (hard_dispatch_ns).
+TEST(CoverageNode, DeepTilesAreNotRefused) {
+  for (const DeviceClass c : kClasses)
+    for (int kind = 0; kind < 5; ++kind) {
+      const auto s = kind < 4 ? testing::stacked(kind) : testing::loops();
+      auto dev = gpu::trace::TraceDevice::running(c);
+      NodeFrame f(*dev, registry(), testing::frame_of(s), nothing(), {uint32_t(s.width), uint32_t(s.height)});
+      ASSERT_TRUE(f.error.empty()) << f.error;
+      const auto in = graph::instantiate(f.ic);
+      EXPECT_TRUE(in.instance) << kind << ": " << in.error;
+    }
 }
 
 TEST(CoverageNode, EveryLoopHasAPrice) {
