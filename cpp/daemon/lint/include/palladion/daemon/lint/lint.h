@@ -9,10 +9,10 @@
 //   somewhere else from one frame to the next, looked for at every frame; PLOT_APPROXIMATE, a curve
 //   whose sampling did not resolve it, and PLOT_EMPTY, one that has no point, at every frame that draws
 //   it or reads its box (one that cannot be drawn is an error: the film ends there); DEAD_AIR, a still picture
-//   over a silence; OFF_FRAME and NEVER_SHOWN, what no frame shows. What is never reported, because
-//   it is meant: a strike-out, a line behind an opaque backing, an axis with its numerals, a
-//   plane's grid, a helper with no paint; nor a contact nobody sees, out of the frame or under a
-//   later opaque fill.
+//   over a silence; GOES_THROUGH, solids that go through each other (src/through.h); OFF_FRAME and
+//   NEVER_SHOWN, what no frame shows. What is never reported, because it is meant: a strike-out, a line
+//   behind an opaque backing, an axis with its numerals, a plane's grid, a helper with no paint; nor a
+//   contact nobody sees, out of the frame or under a later opaque fill.
 // - the layout dump `palladion.layout/1`: per timestamp, per node, its entity (the one a frame's
 //   entity buffer holds for it, SceneEvaluator::entity), NodeId, file:line, world bounds, declared visibility, paint order (z_index, then paint_rank, then node order)
 //   and opacity, a text's words and how it is painted, as JSON; and `layout`, every layout box the build baked (node, pose frame,
