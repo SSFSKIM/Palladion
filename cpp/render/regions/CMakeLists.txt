@@ -14,6 +14,9 @@ target_include_directories(pld_motion_composite PRIVATE "${CMAKE_SOURCE_DIR}/cpp
 
 pld_test(pld_looks_gpu_test SOURCES tests/looks_gpu_test.cpp DEPS pld_motion_composite pld_motion_shaders pld_looks_check_shaders pld_closedform pld_gpu_testkit LABELS gpu)
 target_include_directories(pld_looks_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/frame/src")
+if(APPLE)  # it opens its device with validation, and Metal reads its switches when the process starts
+  set_tests_properties(pld_looks_gpu_test PROPERTIES ENVIRONMENT "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+endif()
 
 # Through gpu/testkit/run_battery.sh, not a host-default ctest.
 add_executable(pld-motion-check tests/cluster_gpu_test.cpp tests/composite_gpu_test.cpp)

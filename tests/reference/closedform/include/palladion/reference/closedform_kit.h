@@ -101,4 +101,13 @@ Sample composite(const std::vector<Layer>& front_to_back, const Rgb& background_
 /// (`inside[s]`).
 Overlay solid_overlay(const Rgb& srgb, double alpha, double fraction, const std::vector<bool>& inside);
 
+/// A drawing over a pixel: its id, and which of the four 3D sample positions it is over with an alpha above 0.
+struct Over {
+  std::uint32_t entity;
+  std::vector<bool> inside;
+};
+/// The id a pixel has (the interface ledger's X4), the one place that states it here: of the front-most drawing over any of
+/// its positions, and where there is none that of the 3D at the first (`solid`; 0 for none).
+std::uint32_t pixel_entity(const std::vector<Over>& front_to_back, std::uint32_t solid);
+
 }  // namespace palladion::reference::closedform::kit

@@ -56,14 +56,14 @@ EACH: str
 EXTRAS = ("palladion.narration", "palladion.runner.measure", "palladion.runner.first", "palladion.runner.early",
           "palladion.timeline.oneframe", "palladion.core.default_light",
           "palladion.timeline.view", "palladion.plot.camera", "palladion.generation", "palladion.generation.lock",
-          "palladion.expr.containers", "palladion.timeline.lens",
+          "palladion.expr.containers", "palladion.timeline.lens", "palladion.timeline.shapes",
           "palladion.animation.captured", "palladion.animation.running", "palladion.animation.entropy", "palladion.animation.bake",
           "palladion.animation.callform", "palladion.timeline.script_state", "palladion.timeline.order",
           "palladion.timeline.settled", "palladion.timeline.asked", "palladion.timeline.regroup",
           "palladion.animation.follows", "palladion.animation.remove", "palladion.layout.moving_in", "ctypes.util",
           "numpy.ma",  # `np.unique` and others of numpy's load it
           "palladion.mobject.copying", "palladion.mobject.pose", "palladion.graph", "palladion.chart",
-          "palladion.paint.edge", "palladion.paint.grain",
+          "palladion.paint.edge", "palladion.paint.grain", "palladion.rig.joined",
           "palladion_materializer.formats", "palladion_materializer.blobstore",
           "palladion.copies", "palladion.film.ahead", "palladion.film.run", "palladion.results.store")
 

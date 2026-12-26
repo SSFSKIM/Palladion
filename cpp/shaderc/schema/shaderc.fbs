@@ -14,6 +14,7 @@ table Compile {
   metal:bool;          // beside the SPIR-V
   material:bool;       // a surface's
   space:bool;          // something in space
+  paint:bool;          // a shape's
 }
 
 table Field {
