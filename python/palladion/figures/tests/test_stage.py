@@ -7,13 +7,9 @@ import pytest
 import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.figures import stage, vrm
-<<<<<<< HEAD
 from palladion.figures.words import HANDS
 from palladion.rig.reads import current_value, now
 from palladion.rig.tests.test_figure import girl as drawn_girl
-=======
-from palladion.rig.tests.test_figure import girl as drawn
->>>>>>> origin/c12/52-mended
 from palladion.rig.tests.test_figure import values
 
 from .test_figures import small
@@ -112,7 +108,7 @@ def test_it_goes_on_from_where_it_is_wherever_it_stands(file, pld_ir, tmp_path):
 
 def test_it_stands_beside_a_drawn_one(file, pld_ir, tmp_path):  # noqa: F811
     """Both are bent by a rig: what a drawn one's gradients need is not asked of a solid one."""
-    s, solid, flat = P.Scene(fps=FPS), P.Figure(file, alive=0), drawn()
+    s, solid, flat = P.Scene(fps=FPS), P.Figure(file, alive=0), drawn_girl()
     flat.add(P.Square(.3, fill_opacity=1).set_fill(P.LinearGradient(P.RED, P.BLUE)).move_to(flat["left elbow"]), on="left arm")
     s.add(solid, flat)
     solid["head"]
