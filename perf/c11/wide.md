@@ -30,6 +30,9 @@ Written 2026-12-26, before the second. In the first our films were their authors
 
 - **A second opponent, at its best.** Beside the film that it is drawn from, each shot also meets eight seconds of the same field from people whose films may be copied whole (space agencies' and observatories' visualisation studios, Blender's
   films, institutes that animate biology). An agent sees all of such a film and picks its best eight seconds before any of ours exists.
-- **Those pairs are judged in motion too:** the same strips from both sides, A and B by lot, one more pair of two real ones.
+  [75 such films](wide/free.json) stand by field with their terms, and [two stretches of each field](wide/picks.json) with how strong each is, from 1 to 5: a win over a 2 says little. The strong ones are in animals, astronomy, machines and the drawn; letters and mathematics have
+  nothing better than a 2 or a 3. **Which of the two a shot meets is drawn by lot.**
+- **The first round's films meet the same ones,** so that the second round has something to be compared with.
+- **Those pairs are judged in motion too:** the same strips from both sides, A and B by lot, two more pairs of two real ones.
 - **Authors see their pictures drawn on a GPU,** as every user does. Six took soft light out because a processor couldn't draw it in time.
 - **How often ours is preferred over the first opponent is no result any more,** only over the second.
