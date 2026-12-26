@@ -146,23 +146,15 @@ def test_the_solve_orders_a_fade_of_the_source_after_its_matching_and_the_scene_
     assert comp.owners.stopped is None
 
 
-def test_the_solve_orders_the_raise_pair_and_the_morphs_opacity_refusal_follows(needs_solver) -> None:
+def test_the_solve_orders_the_raise_pair_and_the_fade_beside_the_replacement_plays(needs_solver) -> None:
     """test_a_raise_in_some_orders_…: the solve gives both branches frame 0 to 30 (elastic
-    holds of none), the fade of `p` playing while its replacement morphs it: the morph's
-    refusal of an opacity that changes during it is the next refusal."""
+    holds of none), the fade of `p` playing while `t` takes its place. The later use of their
+    group is what is refused; without it the two play."""
     missing, h = _refusal("raise_in_some_orders", O.OwnerRefused)
     assert missing.kind == "unresolved" and missing.owner is h["g"]
-    # Remove the unresolved later group use to expose the independent conflict.
     scene, h = SCENES["raise_in_some_orders"]()
     scene.timeline = scene.timeline.items[0]
-    with pytest.raises(NotImplementedError) as error:
-        scene.to_wire()
-    e = error.value
-    assert str(e) == (f"ReplacementTransform at {_at(h['rt'])}: FadeOut changes its source's opacity while it plays; "
-                      "a morph's opacity changing during it is not supported yet. Fade before the morph, or fade the "
-                      "result after it: ReplacementTransform(...) plays from 0.00 to 1.00 s; FadeOut(...) plays from "
-                      "0.00 to 1.00 s. Put the two in a Sequential, in the order they should play, or write "
-                      "`FadeOut(...).at(first.end)`, `first` being the ReplacementTransform(...)")
+    scene.to_wire()
 
 
 def test_the_solve_orders_the_neighbour_and_the_alignment_stop_follows(needs_solver) -> None:
@@ -174,10 +166,9 @@ def test_the_solve_orders_the_neighbour_and_the_alignment_stop_follows(needs_sol
     assert str(e).startswith(f"The FadeTransform at {_at(h['ft'])} plays from the Triangle made at ")
 
 
-def test_the_solve_refuses_pins_it_cannot_meet_with_the_builds_own_conflict(needs_solver) -> None:
+def test_the_compile_refuses_pins_it_cannot_meet_with_the_builds_own_code(needs_solver) -> None:
     """test_a_neighbours_stop_names_no_anchor_…'s ordered scene with its anchors kept, which
-    the build refuses: the compile's solve now refuses it, with the build's own code and
-    text (TIMING_CONFLICT)."""
+    the build refuses: the compile says so first, by the action that comes too late."""
     from palladion import Dot, FadeIn, ReplacementTransform, Square, Star, Succession, TransformMatchingShapes
     from palladion import VGroup
     from palladion.timeline import Parallel, Scene, Sequential, Wait
@@ -193,11 +184,7 @@ def test_the_solve_refuses_pins_it_cannot_meet_with_the_builds_own_conflict(need
     with pytest.raises(solve.SolveRefused) as e:
         s.to_wire()
     assert e.value.code == "TIMING_CONFLICT" and needs_solver[-1].order_route == "refused"
-    text = str(e.value)
-    wait, match = (f"{os.path.relpath(x.site[0])}:{x.site[1]}" for x in (w, tm))  # sites as a wire names them
-    assert text.startswith(f"{wait}: TIMING_CONFLICT: these timing requirements contradict each other:")
-    assert f"constraint 'Wait.until' ({wait})" in text and f"interval 'TransformMatchingShapes' ({match}) lasts at " \
-        "least 2 s" in text
+    assert str(e.value).startswith(f"{w.site[0]}:{w.site[1]}: TIMING_CONFLICT: Wait(...).until(1.5) would end 2 s late")
 
 
 def test_the_solve_orders_the_neighbour_into_a_group_member_and_the_stop_stays(needs_solver) -> None:
@@ -281,9 +268,12 @@ def test_own0789_ordered_by_the_solve_reaches_the_one_frame_stop(needs_solver) -
 # gen0352 joined it when its TransformFromCopy of a source never on screen came to build: the solve
 # draws its record, and the windows route differs as listdiff_windows.json lists.
 # gen0040, own0081 and own0506: the solve also puts a morph after the animation of its source, which
-# the tree leaves beside it and the morph's check refuses.
-NEWLY_DECIDED = {"gen0040", "gen0079", "gen0352", "own0081", "own0120", "own0348", "own0506", "own0577", "own0863",
-                 "own0890"}
+# the tree leaves beside it and the check of the change refuses.
+# own0503 and own0544 joined it when what a fade or an accent does beside a replacement
+# came to play on, and own0602 when a fade that plays before a change no longer had to be written
+# before it too: they were refused before the model was asked.
+NEWLY_DECIDED = {"gen0040", "gen0079", "gen0352", "own0081", "own0120", "own0348", "own0503", "own0506",
+                 "own0544", "own0577", "own0602", "own0863", "own0890"}
 
 
 def test_an_absent_indicate_subject_is_not_introduced_by_the_list_replay(needs_solver):
@@ -467,7 +457,7 @@ def test_a_grouped_placement_and_the_next_on_one_proved_frame_are_one_step(windo
 
 
 def test_an_unchanged_rank_asks_no_frame(counted_solver) -> None:
-    """One square with `Indicate(square).at(1)` keeps its place at every boundary, so its rank
+    """One square with an `Indicate(square)` keeps its place at every boundary, so its rank
     has no change, asks the solver nothing and is written as no clip."""
     import palladion as P
     from palladion import timeline as TL
@@ -475,7 +465,7 @@ def test_an_unchanged_rank_asks_no_frame(counted_solver) -> None:
     (a,) = _squares("a")
     s = TL.Scene(fps=30)
     s.add(a)
-    s.timeline = TL.Sequential(P.Indicate(a).at(1))
+    s.timeline = TL.Sequential(TL.Wait(1), P.Indicate(a))
     got = _rank_frames_of(s.to_wire())
     assert counted_solver == [] and got == {}
 

@@ -45,8 +45,11 @@
 // wanted, unless it was last kept under a different one. Everything else is kept: drawn into the frame's own slots, where
 // views are recycled and scratch is shared, and gone with the frame. What a position chose holds for its later
 // attempts, so a replay has the units it had, unless the store has the key by then. A key the store holds or an attempt
-// is making is read, whatever the job. A product the store has no room for takes the place of those nothing pins,
-// before it is asked for and no more of them than it needs: first what no described position wants, then the rest, each
+// is making is read, whatever the job. A product of a form that is for later (graph::Form::for_later), such as a sum that
+// more is added to, is stored though nobody wants it yet, but for one that the position itself goes on from. After its job was stopped
+// no described position wants the last one either, and it leaves as others do. A product the store has no room for takes the place of those nothing pins,
+// before it is asked for and no more of them than it needs: first what is for later and has one after it, stored and trusted,
+// that was made from it, also where the frame that asks could want it; then what no described position wants, then the rest, each
 // least recently used first, and never what its own frame may still ask for. Where that makes no room, and nothing in
 // flight could make it, it is kept rather than waited for. Two limits override the choice: a product that would take
 // what one frame pins past the derived budget is kept, and a master's frame that its budget, or the
@@ -56,6 +59,7 @@
 // until its last recording completes, retries included, and hands InstanceContext::frame its context(); a producer gets
 // it back with FrameContext::from. Each pool thread owns one strip builder and one shape cache for its life, and the
 // loop opens a regions::WorkerScope over them around each describe, instantiate, retry and prepare, never around record.
+// Each has a builder of 2D coverage too, but that one frame of an edit at a time is made by a builder with every processor.
 //
 // Attribution is the interim one, the core's (core.h); the engine reads Device::errorCount() when asked.
 #pragma once
@@ -99,6 +103,8 @@ struct Described {
   // Of the graph's nodes that are made from another description than the frame's (graph::InstanceContext::node_frame), by
   // hash.
   std::map<ir::Hash, std::shared_ptr<const regions::FrameContext>> others;
+  // By context, the data of the frames beside it whose nodes are in the graph, by their offset (graph/neighbours.h).
+  std::vector<std::map<std::int32_t, std::shared_ptr<const regions::FrameContext>>> neighbours;
   std::shared_ptr<const graph::Graph> graph;
   std::shared_ptr<const graph::Canonical> canonical;
   std::shared_ptr<const graph::Plan> plan;
@@ -126,7 +132,8 @@ class JobSource {
   virtual ~JobSource() = default;
   // An exception it throws, or a null return, is a refusal of the position (Described::refusal).
   virtual std::shared_ptr<const Described> describe(std::uint32_t stream, std::uint32_t pos) = 0;
-  // How many equal frames in a row the position stands for: it is described and drawn once, and put out that many times.
+  // How many equal frames in a row the position stands for: it is described and drawn once, and put out that many times. 0,
+  // where the stream's sink reads bytes: it is made for what it leaves in the store, and nobody is shown it.
   // The same answer for the whole job, from any thread, and it throws nothing. Only a proof that nothing drawn changes
   // over the whole of them (scene::OpenedScene::runs), or an equal key at every one of them, makes a run, never equal
   // keys at its ends alone.
@@ -265,6 +272,11 @@ class Engine {
   // for the next one soon, on a thread of its own: a full store would make that one's every frame wait for frees.
   void requestEnded();
 
+  // The pipelines that a position of `job` would use and that its set has not made: what it asks for once it has its turn,
+  // but for what depends on what other frames made or needed. It is described for that, on this thread, which may be any.
+  // It takes nothing from the frames that run, and the job may be one that is never added. Nothing where it can't be told.
+  std::vector<gpu::Pipeline*> unmade(const EngineJob& job, std::uint32_t pos) const;
+
   void add(EngineJob job);
   // More of an open stream of the job (StreamSpec::open; `stream` counts within it). The source answers for each
   // position from here on. A stream that has drawn all it has holds nothing but what its sink does, and ends once it is
@@ -286,6 +298,11 @@ class Engine {
   // Failure::Instantiation, by name).
   Failure failure(JobId job);
   std::string failureText(JobId job);
+  // How much of what a description makes for later (graph::Form::for_later) is there to go on from: how many products were made,
+  // each from the one before, up to the last one that is stored and trusted; 0: none is. Of several such chains, the least.
+  // `preset`, `registry`, `epoch`: its job's. For a source whose positions leave such products to the next one (frames() is 0):
+  // of a job that was stopped and is asked for again, those before that one have nothing left to make. Any thread.
+  std::uint32_t standing(const Described& d, const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, const ir::Hash& epoch) const;
   // Whether an error of the kind that can end a job as Impossible or Instantiation came up in it: an answer the layer's
   // contract rules out, state the engine should have had, or a source or a loader that threw. Where none did, what the job
   // asked for is what ended it, and another renderer may well draw it.
@@ -391,8 +408,8 @@ class Engine {
   // quickly once it may have an attempt. It claims, pins and asks for nothing, and what it finds wrong is the attempt's to say.
   void layOut(const Ahead& a);
   void dropAhead(JobId job);  // what a stopped job still has to lay out
-  // What an instance of the description is made from, but for what an attempt adds. Under eM_.
-  graph::InstanceContext contextOf(const JobRt& job, const Described& d) const;
+  // What an instance of the description is made from, but for what an attempt adds.
+  graph::InstanceContext contextOf(const EngineJob& job, const Described& d) const;
   void execStream(StreamRt& s, const Effect& e);
 
   void doLoad(const Effect& e);
@@ -401,21 +418,30 @@ class Engine {
   struct Unmade {
     std::shared_ptr<const graph::Pipelines> of;
     std::vector<gpu::Pipeline*> pipelines;
+    bool edit = false;  // somebody sits before the frame
   };
   gpu::RoomTicket buildInstance(const Effect& e, bool retry, Event& answer, Unmade& unmade);
   void doRecord(const Effect& e);
   bool remakeForRecord(const Effect&, Event&);
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
+  std::uint64_t chargeOf(const gpu::Reservation&) const;
+  static std::uint64_t chargeOf(const gpu::Frame&);
   // Makes a fresh attempt's instance with the most views a pass that fit the job's memory, or with one view where a
   // refusal ends the job (the plan, "The composite's views per pass").
   struct Chosen {
     std::function<void()> undo;  // under eM_: set where memory cost it views, which its shape then keeps
   };
-  graph::Instantiated makeWithViews(const Effect& e, const graph::InstanceContext& ctx, const Described& desc,
+  graph::Instantiated makeWithViews(const Effect& e, const graph::InstanceContext& ctx, Resolver&, const Described& desc,
                                     std::uint64_t estimate, Chosen& chosen);
   // Whether the frame budget can give one frame of the job this much, once edits are gone, and the device each of the
   // chunks it is made of.
   bool fitsAFrame(const graph::Instance& frame, JobId job) const;
+  // ... and what the system leaves the frames now (gpu::Budget::bound).
+  bool fitsNow(const graph::Instance& frame, JobId job) const;
+  // Whether what keeps the frame's unit from hosting is over once what it reads is trusted, and it doesn't fit as it is.
+  bool fitsLater(const graph::Instance& frame, JobId job, const Resolver&) const;
+  // Instantiates; again, with every product hosted that may be, where the frame doesn't fit as it is.
+  graph::Instantiated instantiate(const Effect& e, const graph::InstanceContext& ctx, Resolver&);
   // Whether as many such frames as the job needs at once fit the room its class can always count on. `gpuNs` is the time
   // of one, 0 while nothing has measured it.
   bool fitsItsFrames(std::uint64_t need, std::uint64_t gpuNs, JobId job) const;
@@ -447,6 +473,8 @@ class Engine {
     bool later = false;
   };
   Room makeRoom(std::uint64_t bytes, const Where& at, bool ahead = false);
+  // Under coreM_ and eM_: takes out of `keys` what is for later (Want::chain) and has one after it among them, stored and trusted.
+  void leaveLast(std::vector<Key>& keys) const;
   void makeRoomAhead();  // on the reaper's thread: what is missing of a quarter of the store, free for the next request
   void evictProducts();  // Device pressure: retire store-only generations before the layer's reclaim
   void doSubmit(const Effect& e);
@@ -504,7 +532,7 @@ class Engine {
   // product lies under one that it publishes and is wanted under that one alone, since who finds that reads nothing below.
   bool keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool fits);
   // Under eM_: whether the frame's unit may write a product the attempt publishes (EngineOptions::hostProducts).
-  bool mayHost(const AttRt& a, Key key) const;
+  bool mayHost(const AttRt& a, Key key, bool permitted = false) const;
   void dropWants(JobRt& j, const Where& at);  // under eM_
   void trimKept();                            // under eM_
 
@@ -571,6 +599,9 @@ class Engine {
   struct Want {
     Where at;
     Key over = 0;  // the nearest product that every reader of this one there is under; 0: none
+    // Of a form that is for later: the first of those that it was made from one after another, or itself, and how many they are.
+    Key chain = 0;
+    std::uint32_t before = 0;
   };
   std::multimap<Key, Want> wants_;  // the products each described position not yet committed can ask for
   // Products kept of late and who kept them, oldest first: as many as this, or twice what the described positions can ask
@@ -627,6 +658,8 @@ class Engine {
   };
   std::mutex estM_;
   Estimates estimates_;
+  struct Wide;
+  const std::unique_ptr<Wide> wide_;  // an edit's frame builds its 2D coverage on every processor
   std::map<const graph::Plan*, std::pair<std::weak_ptr<const graph::Plan>, std::uint64_t>> planHash_;
   std::map<gpu::Serial, Timing> timing_;
   mutable std::mutex placeM_;

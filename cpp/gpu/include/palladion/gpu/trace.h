@@ -140,6 +140,14 @@ public:
         uint32_t count = 0, instances = 0;
     };
     std::vector<IndexedDraw> indexedDraws() const;
+    // Every pass at which a recording began to use the queue's memory (gpu.h, "The queue's memory"), in the order recorded:
+    // the recording and pass, and the texture objects whose contents it said are dead there, inside its full dependency.
+    struct QueueHead {
+        uint64_t recording = 0;
+        uint32_t pass = 0;
+        std::vector<uint64_t> dead;
+    };
+    std::vector<QueueHead> queueHeads() const;
     // What the backend's allocation behind a live resident byte range was made as (ResidentUsage::Index: the kind the
     // Vulkan backend gives index usage); none for a range with no live allocation (refused, or freed).
     std::optional<ResidentUsage> usageOf(const ResidentRange&) const;
