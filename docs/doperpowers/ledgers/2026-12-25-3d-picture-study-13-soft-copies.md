@@ -152,10 +152,38 @@ Root of the mean square in steps of 255, 256x144, L40S, copies on one view / eig
 
 So copies longer than 16 px whose depth isn't one all over are cut along one grid over the picture, in the same sort; the grid is the finest of 8, 16, 32, 64 and 128 px (twice that in the coarse layer) for which there is room. No list for each cell is built. What is left of the order is stairs of 8 or 16 px along the line where two puffs pass through each other.
 
-**The bay's brightness** (0.9 of a step brighter than by eight steps, 2.3 in the water) is today's fault, not the copies'. Held against the exact picture of the same package, worked out on the CPU at 16 places a pixel and 64 instants, 1080p, whole frame, frame 6:
+**Whole frames of the engine against the exact picture** of the same package, worked out on the CPU (16 places a pixel, 64 instants, the look once a pixel), 1920x1080, frame 6 of each scene, root of the mean square in steps of 255. In brackets: where copies are.
 
 | | copies on one view | eight steps |
 |---|---|---|
-| bay | 0.74, mean -0.06 | 2.58, mean -0.94 |
+| bay | 0.74 (0.98) | 2.58 (3.53) |
+| leaves | 1.27 (1.85) | 2.25 (3.56) |
+| snow | 1.17 (2.08) | 2.37 (4.25) |
+| sparks | 4.45 (6.14) | 18.97 (26.51) |
+| grass | 0.65 (0.76) | 0.91 (1.11) |
+| cells | 0.31 (0.32) | 0.32 (0.32) |
+| smoke | 0.38 (0.39) | 0.33 (0.30) |
+| dust | 1.45 (2.46) | not drawn |
 
-Where a card gives off light by the picture that is its opacity too, today's path reads the picture's colour and its opacity apart, each filtered by itself, and multiplies them. The black under texels that nobody sees comes into the colour, and every stroke gets a dark rim. The copies read light times opacity in one.
+- Smoke is the one that is no nearer than eight steps; both are under the half step.
+- The mean brightness is within 0.1 of a step in all but smoke (-0.12) and sparks (-0.69; eight steps -1.31).
+- The bay with the running camera has a frame but no exact picture yet. Confetti's cards are opaque, so they stay on today's path.
+- Not a like-for-like judge of the author's words: the exact picture takes the package as it is, with its straightened cards and its 8-bit pictures.
+
+**The bay's brightness.** It came out 0.9 of a step brighter than by eight steps, 2.3 in the water. The exact picture says that the eight steps are too dark (mean -0.94; the copies -0.06). Where a card gives off light by the picture that is its opacity too, today's path reads the picture's colour and its opacity apart, each filtered by itself, and multiplies them. The black under texels that nobody sees comes into the colour, and every stroke gets a dark rim. The copies read light times opacity in one.
+
+**Times in the engine**, L4 alone, 1080p, `palladion master` over 24 frames without the frame cache, ms a frame, the second and third of three runs; clocks 1.89 to 2.03 GHz, 47 to 71 W; read after the daemon said twice that its pipelines were ready and at least 12 s of work. Not the final rows: with clip distances, since taken out.
+
+| | copies on one view | eight steps |
+|---|---|---|
+| snow | 6.4, 6.3 | 28.9, 29.6 |
+| cells | 8.9, 8.9 | 40.6, 39.3 |
+| sparks | 11.0, 8.8 | 146.3, 146.6 |
+| dust | 10.1, 10.0 | 34.1, 34.2 |
+| grass | 14.7, 14.7 | 121.5, 122.6 |
+| leaves | 15.7, 15.8 | 28.5, 28.3 |
+| bay | 16.7, 16.1 | 15.4, 15.2 |
+| bay, running camera | 18.0, 17.9 | 42.0, 36.4 |
+| smoke | 22.9, 23.0 | 206.5, 206.6 |
+
+The bay is no faster yet, and leaves, bay and smoke are far from the study's 2.9, 3.0 and 0.7 ms for the copies alone. Which pass takes it isn't measured yet.
