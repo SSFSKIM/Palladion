@@ -279,7 +279,7 @@ std::uint64_t linear_surface_bytes(std::uint32_t width, std::uint32_t height, st
 
 std::uint64_t row_cells_bytes(const RowCells& of, std::uint32_t width, std::uint32_t height) {
   const Extent e = even_extent(width, height);
-  return 8ull * groups(e.width, of.width) * groups(e.height, of.height);
+  return 16ull * groups(e.width, of.width) * groups(e.height, of.height);
 }
 
 SlotTemplate row_cells_slot(const RowCells& of) {
@@ -291,24 +291,36 @@ SlotTemplate row_cells_slot(const RowCells& of) {
 
 Judgement judge_row_cells(std::uint32_t, std::span<const std::span<const std::byte>>) { return {}; }
 
-RowHashes fold_row_cells(const RowCells& of, std::span<const std::byte> cells, std::uint32_t width, std::uint32_t height) {
+FoldedRows fold_row_cells(const RowCells& of, std::span<const std::byte> cells, std::uint32_t width, std::uint32_t height) {
   static_assert(std::ranges::all_of(kRowCells, [](const RowCells& c) { return kRowBand % c.height == 0 && kPlaceWidth % c.width == 0; }));
   if (cells.size() < row_cells_bytes(of, width, height)) throw std::invalid_argument("fewer cells than the picture's");
   const Extent e = even_extent(width, height);
-  const std::size_t across = groups(e.width, of.width), down = groups(e.height, of.height);
-  const std::size_t places = places_across(e.width), wide = kPlaceWidth / of.width;
-  RowHashes out(places * row_bands(e.height));
-  for (std::size_t y = 0; y < down; ++y) {
-    std::uint64_t* place = out.data() + y / (kRowBand / of.height) * places;
-    for (std::size_t x = 0; x < across; x += wide, ++place) {
-      // The halves add up apart, as in a cell: a place's hash is then the same however its blocks are shared out to cells.
-      std::uint32_t sum[2] = {std::uint32_t(*place), std::uint32_t(*place >> 32)};
-      for (std::size_t i = x; i < std::min(x + wide, across); ++i) {
-        std::uint32_t cell[2];
-        std::memcpy(cell, cells.data() + 8 * (y * across + i), 8);
-        sum[0] += cell[0], sum[1] += cell[1];
+  const U across = groups(e.width, of.width);
+  const std::size_t places = std::size_t(places_across(e.width)) * row_bands(e.height);
+  FoldedRows out{RowHashes(places), SmallPicture(3 * places)};
+  std::size_t place = 0;
+  for (U y = 0; y < e.height; y += kRowBand) {
+    const U h = std::min(kRowBand, e.height - y);
+    for (U x = 0; x < e.width; x += kPlaceWidth, ++place) {
+      const U w = std::min(kPlaceWidth, e.width - x);
+      U lo = 0, hi = 0;
+      std::uint64_t sums = 0;
+      for (U j = 0; j < h; j += of.height) {
+        std::size_t at = std::size_t((y + j) / of.height) * across + x / of.width;
+        for (U i = 0; i < w; i += of.width, ++at) {
+          struct Cell { U lo, hi; std::uint64_t sums; } cell;
+          std::memcpy(&cell, cells.data() + sizeof cell * at, sizeof cell);
+          // The hash halves add up apart, as in a cell. The sums add as one word (row_cells.slang).
+          lo += cell.lo, hi += cell.hi;
+          sums += cell.sums;
+        }
       }
-      *place = std::uint64_t(sum[1]) << 32 | sum[0];
+      out.rows[place] = std::uint64_t(hi) << 32 | lo;
+      // Codes of 10 bits are four times those of 8. Each chroma plane has a quarter as many samples as luma.
+      const auto mean = [](U sum, U divisor) { return std::uint8_t(std::min(255u, (sum + divisor / 2) / divisor)); };
+      out.small[place] = mean(U(sums & 0x1fffff), 4 * w * h);
+      out.small[places + place] = mean(U((sums >> 21) & 0x7ffff), w * h);
+      out.small[2 * places + place] = mean(U(sums >> 40), w * h);
     }
   }
   return out;

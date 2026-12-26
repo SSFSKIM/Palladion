@@ -538,10 +538,11 @@ TEST_P(ShutterCodesGpu, AreTheSamplesOfThePassesTheyReplace) {
         Frame f;
         ASSERT_NO_FATAL_FAILURE(instantiate_frame(*dev, reg, pl, shutter_frame(meshes, s, width, height), meshes, store, ask, f));
         ASSERT_EQ(f.ran().contains(member + ".codes" + std::to_string(bits)), on);
-        loop::RowHashes rows;
+        loop::FoldedRows rows;
         ASSERT_NO_FATAL_FAILURE(run(*dev, nullptr, f, bytes[on], nullptr, nullptr, &rows));
         const auto cells = loop::test::cells_of(bytes[on], width, height, bits);
-        EXPECT_EQ(rows, loop::fold_row_cells(loop::kWideCells, std::as_bytes(std::span(cells)), width, height)) << "fused " << on;
+        EXPECT_EQ(rows.rows, loop::fold_row_cells(loop::kWideCells, std::as_bytes(std::span(cells)), width, height).rows) << "fused " << on;
+        EXPECT_EQ(rows.small, loop::test::small_of(bytes[on], width, height, bits)) << "fused " << on;
         bytes[on] = tight(bytes[on], bits, width, height);
       }
       ASSERT_EQ(bytes[0].size(), bytes[1].size());

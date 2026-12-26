@@ -501,7 +501,7 @@ inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const Regist
 /// The pools must hold what they are asked for, or `demands` gets those that did not, and nothing after them is run.
 inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::vector<std::uint8_t>& out,
                 regions::ProducerCounts* counts = nullptr, std::vector<std::pair<std::string, A>>* demands = nullptr,
-                loop::RowHashes* rows = nullptr) {  // what the frame's linear plane told of its rows
+                loop::FoldedRows* rows = nullptr) {  // what the frame's linear plane told of its rows
   const regions::CounterScope scope(counts);
   std::string why;
   for (U n = 0; n < f.inst.instance->units.size(); ++n) {

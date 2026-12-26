@@ -345,6 +345,11 @@ TEST(OutputKindsGpu, TheLinearSurfacesRowsEqualTheReference) {
       std::vector<std::uint8_t> want(samples.size() * 2);
       std::memcpy(want.data(), samples.data(), want.size());
       EXPECT_EQ(first_difference(rows(ten, 2 * e.width, e.height, surface_pitch(x.width, 10)), want), "") << "10 bits";
+      for (U bits : {8u, 10u}) {
+        const auto& cells = got.cells[bits == 8 ? "engine.out.surface" : "engine.out.surface10"];
+        EXPECT_EQ(fold_row_cells(kWideCells, std::as_bytes(std::span(cells)), x.width, x.height).small,
+                  test::small_of(bits == 8 ? linear : ten, x.width, x.height, bits));
+      }
       EXPECT_EQ(first_difference(got.cells["engine.out.surface"], test::cells_of(linear, x.width, x.height, 8)), "");
       EXPECT_EQ(first_difference(got.cells["engine.out.surface10"], test::cells_of(ten, x.width, x.height, 10)), "");
     }

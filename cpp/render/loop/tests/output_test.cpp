@@ -193,20 +193,21 @@ TEST(OutputKinds, PlacesAreTheSumsOfTheirCells) {
   for (const RowCells& of : kRowCells) {
     SCOPED_TRACE(of.point);
     const std::size_t across = (1366 + of.width - 1) / of.width, down = (42 + of.height - 1) / of.height;
-    std::vector<std::uint64_t> cells(across * down);
-    ASSERT_EQ(row_cells_bytes(of, width, height), 8 * cells.size());
-    for (std::size_t i = 0; i < cells.size(); ++i) cells[i] = 0x9E3779B97F4A7C15ull * (i + 1);
-    const auto fold = [&] { return fold_row_cells(of, std::as_bytes(std::span(cells)), width, height); };
+    struct Cell { std::uint64_t hash, samples; };
+    std::vector<Cell> cells(across * down);
+    ASSERT_EQ(row_cells_bytes(of, width, height), sizeof(Cell) * cells.size());
+    for (std::size_t i = 0; i < cells.size(); ++i) cells[i].hash = 0x9E3779B97F4A7C15ull * (i + 1);
+    const auto fold = [&] { return fold_row_cells(of, std::as_bytes(std::span(cells)), width, height).rows; };
     const RowHashes before = fold();
     ASSERT_EQ(before.size(), 33u);
     for (std::size_t cell = 0; cell < cells.size(); ++cell) {
-      cells[cell] += 1ull << 40;
+      cells[cell].hash += 1ull << 40;
       const RowHashes after = fold();
       const std::size_t place = cell / across * of.height / 16 * 11 + cell % across * of.width / 128;
       for (std::size_t p = 0; p < 33; ++p) ASSERT_EQ(after[p] != before[p], p == place) << cell << " place " << p;
-      cells[cell] -= 1ull << 40;
+      cells[cell].hash -= 1ull << 40;
     }
-    EXPECT_THROW(fold_row_cells(of, std::as_bytes(std::span(cells)).first(8 * cells.size() - 8), width, height), std::invalid_argument);
+    EXPECT_THROW(fold_row_cells(of, std::as_bytes(std::span(cells)).first(sizeof(Cell) * cells.size() - 8), width, height), std::invalid_argument);
   }
 }
 
@@ -218,7 +219,9 @@ TEST(OutputKinds, APlacesHashIsTheSameInEveryShapeOfCells) {
     for (std::size_t i = 0; i < plane.size(); ++i) plane[i] = std::uint8_t(i * 2654435761u >> 24);
     const auto hashes = [&](const RowCells& of) {
       const auto cells = test::cells_of(plane, width, height, bits, of);
-      return fold_row_cells(of, std::as_bytes(std::span(cells)), width, height);
+      const auto folded = fold_row_cells(of, std::as_bytes(std::span(cells)), width, height);
+      EXPECT_EQ(folded.small, test::small_of(plane, width, height, bits));
+      return folded.rows;
     };
     EXPECT_EQ(hashes(kWideCells), hashes(kSquareCells)) << bits;
   }
@@ -717,6 +720,7 @@ class SurfaceSink final : public Sink {
       used_.push_back(o.surface);
       if (o.surface < 0) return;
       rows_.push_back(o.rows ? *o.rows : RowHashes{});
+      small_.push_back(o.small ? *o.small : SmallPicture{});
       if (const auto& s = surfaces_.at(U(o.surface))) given_ += s->state() == gpu::SurfaceState::ConsumerHeld;
       held_.push_back(U(o.surface));
     }
@@ -758,6 +762,10 @@ class SurfaceSink final : public Sink {
     std::lock_guard l(m_);
     return rows_;
   }
+  std::vector<SmallPicture> small() const {
+    std::lock_guard l(m_);
+    return small_;
+  }
 
  private:
   // Releases the oldest held surfaces down to `keep`: the surface first, then the ring's wake. Whether any was.
@@ -787,6 +795,7 @@ class SurfaceSink final : public Sink {
   std::vector<std::uint32_t> committed_;
   std::vector<std::int32_t> used_;
   std::vector<RowHashes> rows_;
+  std::vector<SmallPicture> small_;
   U given_ = 0, released_ = 0;
 };
 
@@ -843,6 +852,7 @@ struct EngineRun {
   std::vector<std::int32_t> used;
   U given = 0, released = 0, drains = 0;
   std::vector<RowHashes> rows;
+  std::vector<SmallPicture> small;
   std::vector<gpu::SurfaceState> ring;  // at the end
 };
 
@@ -917,8 +927,11 @@ EngineRun run_stepped(gpu::DeviceClass cls, U ring, U positions,
       for (const SubmittedSegment& x : segments)  // the GPU's part: position p's cells are p + 1 each
         for (const U slot : x.readbacks) {
           const std::span<std::byte> cells = w.td->bytes(*x.recording, slot);
-          const std::uint64_t cell = x.pos + 1;
-          for (std::size_t at = 0; at + 8 <= cells.size(); at += 8) std::memcpy(cells.data() + at, &cell, 8);
+          for (std::size_t at = 0; at + 16 <= cells.size(); at += 16) {
+            const U pixels = 66 * (at + 16 == cells.size() ? 2 : 4);
+            const std::uint64_t cell[] = {x.pos + 1, 4 * pixels * (x.pos + 1)};
+            std::memcpy(cells.data() + at, cell, sizeof cell);
+          }
         }
     };
     EngineTestPeer::Sync s(w.td->device(), options);
@@ -947,6 +960,7 @@ EngineRun run_stepped(gpu::DeviceClass cls, U ring, U positions,
   out.ring = sink->states();
   out.released = sink->released();
   out.rows = sink->rows();
+  out.small = sink->small();
   return out;
 }
 
@@ -963,6 +977,9 @@ TEST(OutputKinds, AnAttemptTakenOutBeforeItsFramesReleaseStillGivesItsSurface) {
     EXPECT_EQ(r.released, 6u);
     for (gpu::SurfaceState s : r.ring) EXPECT_EQ(s, gpu::SurfaceState::Free);
     ASSERT_EQ(r.rows.size(), 6u);
+    ASSERT_EQ(r.small.size(), 6u);
+    if (cls == gpu::DeviceClass::VulkanCore)
+      for (std::uint8_t p = 1; p <= 6; ++p) EXPECT_EQ(r.small[p - 1], SmallPicture({p, p, p, 0, 0, 0, 0, 0, 0}));
     for (std::uint64_t p = 0; p < 6; ++p)  // 34 rows of one cell across: bands of four cells, four and one
       EXPECT_EQ(r.rows[p], cls == gpu::DeviceClass::VulkanCore ? RowHashes({4 * (p + 1), 4 * (p + 1), p + 1}) : RowHashes{}) << p;
   }

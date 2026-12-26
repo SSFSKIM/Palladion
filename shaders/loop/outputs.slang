@@ -140,12 +140,13 @@ uint cellOf(uint2 group) { return (gNv12.pair0 / 2u + group.y) * ((gNv12.width +
 [shader("compute")]
 [numthreads(32, 2, 1)]
 void csPack32(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
-    uint2 part = uint2(0u);
+    uint4 part = uint4(0u);
     if (blockInside(t.xy, 3u)) {
         const uint stride = gNv12.pitch / 4u, pair = gNv12.pair0 + t.y;
         const Stored picture = { texelsOf(gNv12.picture) };
-        part = cellPart(uint2(t.x, pair), nv12Block(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), gNv12.rows,
-                                                    gNv12.bytes, stride, gNv12.height * stride, pair, t.x));
+        const uint3 words = nv12Block(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), gNv12.rows,
+                                      gNv12.bytes, stride, gNv12.height * stride, pair, t.x);
+        part = cellPart(uint2(t.x, pair), gNv12.width, words);
     }
     closeCell<64>(gNv12.cells, part, thread, cellOf(group.xy));
 }
@@ -160,12 +161,12 @@ void pack10<P : IPicture, S : IVideo>(P picture, S video, uint2 t, uint2 group, 
         kept = keep42<64>(gNv12.rows, b, video.topLeft(), place, gNv12.bytes, stride, pair, t.x);
     }
     GroupMemoryBarrierWithGroupSync();
-    uint2 part = uint2(0u);
+    uint4 part = uint4(0u);
     if (mine) {
         const uint2 first = uint2(t.x * 2u, pair) - place * uint2(2u, 1u), whole = uint2(gNv12.width, gNv12.height) / 2u;
         uint2 words[3];
         write42<64>(kept, video.topLeft(), place, int2(first), int2(whole), gNv12.bytes, stride, gNv12.height * stride, pair, t.x, words);
-        part = cellPart10(uint2(t.x, pair), words);
+        part = cellPart10(uint2(t.x, pair), gNv12.width, words);
     }
     const uint across = (gNv12.width + 127u) / 128u, row = gNv12.pair0 / 2u + 4u * group.y;
     closeCells<64, 4>(gNv12.cells, part, thread, row * across + group.x, across, (gNv12.height + 3u) / 4u - row);

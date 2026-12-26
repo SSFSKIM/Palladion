@@ -65,8 +65,8 @@ void csFusedRgba32(uint3 t : SV_DispatchThreadID) { fusedRgba8(t); }
 [shader("compute")]
 [numthreads(32, 2, 1)]
 void csFusedBlocks32(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
-    uint2 part = uint2(0u);
-    if (blockInside(t.xy)) part = cellPart(uint2(t.x, low(g.chunk) + t.y), fusedBlock(t.xy));
+    uint4 part = uint4(0u);
+    if (blockInside(t.xy)) part = cellPart(uint2(t.x, low(g.chunk) + t.y), even().x, fusedBlock(t.xy));
     closeCell<64>(g.cells, part, thread, cellOf(group.xy));
 }
 
@@ -95,12 +95,12 @@ void fusedBlocks10<P : IPicture, S : IVideo>(P picture, S video, uint2 t, uint2 
         kept = keep42<64>(rows, b, video.topLeft(), place, g.bytes, stride(), pair, t.x);
     }
     GroupMemoryBarrierWithGroupSync();
-    uint2 part = uint2(0u);
+    uint4 part = uint4(0u);
     if (mine) {
         const int2 first = int2(uint2(t.x * 2u, pair) - place * uint2(2u, 1u)), whole = int2(even() / 2u);
         uint2 words[3];
         write42<64>(kept, video.topLeft(), place, first, whole, g.bytes, stride(), even().y * stride(), pair, t.x, words);
-        part = cellPart10(uint2(t.x, pair), words);
+        part = cellPart10(uint2(t.x, pair), even().x, words);
     }
     const uint across = (even().x + 127u) / 128u, row = low(g.chunk) / 2u + 4u * group.y;
     closeCells<64, 4>(g.cells, part, thread, row * across + group.x, across, (even().y + 3u) / 4u - row);
@@ -141,17 +141,19 @@ bool blockOf(uint2 group, uint lane, out uint2 t) {
 // Its cell: a chunk starts at a multiple of SQUARE rows (its cut's finest chunk).
 uint squareOf(uint2 group) { return (low(g.chunk) / (SQUARE / 2u) + group.y) * ((even().x + SQUARE - 1u) / SQUARE) + group.x; }
 void shadedBlocks(ShadedPicture picture, uint2 group, uint lane) {
-    uint2 t, part = uint2(0u);
+    uint2 t;
+    uint4 part = uint4(0u);
     if (blockOf(group, lane, t)) {
         const uint pair = low(g.chunk) + t.y;
-        part = cellPart(uint2(t.x, pair), nv12Block(picture, source(), videoRows(), g.bytes, stride(), even().y * stride(), pair, t.x));
+        part = cellPart(uint2(t.x, pair), even().x, nv12Block(picture, source(), videoRows(), g.bytes, stride(), even().y * stride(), pair, t.x));
     }
     closeCell<SQUARE * SQUARE / 8u>(g.cells, part, lane, squareOf(group));
 }
 void shadedBlocks10(ShadedPicture picture, uint2 group, uint lane) {
     const VideoRows rows = videoRows(512.0);
     const uint2 place = uint2(lane % (SQUARE / 4u), lane / (SQUARE / 4u));
-    uint2 t, part = uint2(0u);
+    uint2 t;
+    uint4 part = uint4(0u);
     const bool mine = blockOf(group, lane, t);
     const uint pair = low(g.chunk) + t.y;
     Kept42 kept;
@@ -161,7 +163,7 @@ void shadedBlocks10(ShadedPicture picture, uint2 group, uint lane) {
         const int2 first = int2(uint2(t.x * 2u, pair) - place * uint2(2u, 1u)), whole = int2(even() / 2u);
         uint2 words[3];
         write42<8>(kept, false, place, first, whole, g.bytes, stride(), even().y * stride(), pair, t.x, words);
-        part = cellPart10(uint2(t.x, pair), words);
+        part = cellPart10(uint2(t.x, pair), even().x, words);
     }
     closeCell<SQUARE * SQUARE / 8u>(g.cells, part, lane, squareOf(group));
 }

@@ -95,7 +95,7 @@ constexpr std::uint64_t nv12_threads(std::uint32_t width) { return width / 2 + (
 std::uint32_t surface_pitch(std::uint32_t width, std::uint32_t bits = 8);
 std::uint64_t linear_surface_bytes(std::uint32_t width, std::uint32_t height, std::uint32_t bits = 8);
 
-/// What the pass that writes a linear plane says of it (shaders/loop/row_cells.slang): one 64-bit hash for each cell of
+/// What the pass that writes a linear plane says of it (shaders/loop/row_cells.slang): a hash and the sums of the codes for each cell of
 /// the even extent, row-major, in an own Readback slot that its judged point names. A cell has one writer, a work group,
 /// which covers one cell or several whole ones. It lies in one place of row_hashes.h, and a chunk starts at a cell's top. Two
 /// pictures of one extent with the same hash in a cell have the same samples there, whichever pass wrote them.
@@ -118,9 +118,12 @@ std::uint64_t row_cells_bytes(const RowCells& of, std::uint32_t width, std::uint
 /// The slot, and the judge of the point over it, which asks for nothing.
 graph::SlotTemplate row_cells_slot(const RowCells& of);
 graph::Judgement judge_row_cells(std::uint32_t point, std::span<const std::span<const std::byte>> words);
-/// The hash of each place (row_hashes.h), from the cells' words: the sum of its blocks' parts, whatever cells they are in.
-/// Cheap enough for a completion's hook.
-RowHashes fold_row_cells(const RowCells& of, std::span<const std::byte> cells, std::uint32_t width, std::uint32_t height);
+/// The hash and the mean of each place (row_hashes.h), whatever cells its samples are in.
+struct FoldedRows {
+  RowHashes rows;
+  SmallPicture small;
+};
+FoldedRows fold_row_cells(const RowCells& of, std::span<const std::byte> cells, std::uint32_t width, std::uint32_t height);
 
 /// The matrix's rows in codes (BT.709, limited range):
 /// code = ((r * row[0] + g * row[1]) + b * row[2]) + row[3], rounded and clamped to 0..255, or to 0..1023 for `bits` of 10. The files say

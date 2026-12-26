@@ -277,7 +277,7 @@ struct Engine::UnitTrack {
   // the engine (kept_), or the commit or DiscardHold takes them.
   std::vector<OutputSlot> outputs;
   std::vector<Held> holds;
-  std::shared_ptr<const RowHashes> rows;  // of the surface it wrote, where its pass said them (outputs.h, RowCells)
+  std::shared_ptr<const FoldedRows> rows;  // of the surface it wrote, where its pass said them (outputs.h, RowCells)
   FrameId frame = 0;
   bool noLoan = false;               // its frame was admitted without a loan
   bool frameReleased = false;        // no hook takes a hold from then: nothing would account it
@@ -285,9 +285,9 @@ struct Engine::UnitTrack {
 };
 
 namespace {
-// The hashes of a surface's rows, which the pass that wrote it left in this segment: a sum over two words for each cell.
+// The hashes and means of a surface's places, from the cells its writer left in this segment.
 // Null: not known, so its picture is taken as changed everywhere.
-std::shared_ptr<const RowHashes> rowsOf(const graph::Instance& inst, std::uint32_t unit, std::uint32_t segment,
+std::shared_ptr<const FoldedRows> rowsOf(const graph::Instance& inst, std::uint32_t unit, std::uint32_t segment,
                                         const gpu::Recording& rec) {
   for (const graph::JudgedSegment& j : inst.units[unit].judged) {
     const graph::Work& w = inst.works[j.work];
@@ -295,7 +295,7 @@ std::shared_ptr<const RowHashes> rowsOf(const graph::Instance& inst, std::uint32
     if (j.segment != segment || of == std::end(kRowCells)) continue;
     const auto cells = rec.readback(j.readbacks.at(0));  // none where the layer has a reason; a hook may not throw
     if (cells.size() < row_cells_bytes(*of, w.width, w.height)) return nullptr;
-    return std::make_shared<const RowHashes>(fold_row_cells(*of, cells, w.width, w.height));
+    return std::make_shared<const FoldedRows>(fold_row_cells(*of, cells, w.width, w.height));
   }
   return nullptr;
 }
@@ -443,7 +443,7 @@ struct Engine::StreamRt {
   std::uint32_t given = 0;  // its thread's own: the frames the sink was given
   // Under eM_: the ring's surfaces that attempts of this stream gave to the consumer and that are not committed yet. What
   // comes back unused is released only if it is here: the ring may outlive the job and serve another by then.
-  std::map<std::uint32_t, std::shared_ptr<const RowHashes>> gave;  // ... and what its writer said of its rows: the attempt can go first
+  std::map<std::uint32_t, std::shared_ptr<const FoldedRows>> gave;  // ... and what its writer said of its rows: the attempt can go first
   // Under eM_: why a surface's frame was released without giving it. Its commit is refused with it.
   std::map<std::uint32_t, std::string> ungiven;
   std::mutex m;
@@ -3828,7 +3828,7 @@ void Engine::execStream(StreamRt& s, const Effect& e) {
 void Engine::doCommit(StreamRt& s, const Effect& e) {
   JobRt* j = nullptr;
   std::uint64_t frameKey = 0;
-  std::shared_ptr<const RowHashes> rows;
+  std::shared_ptr<const FoldedRows> rows;
   std::shared_ptr<JobSource> source;  // asked before the core hears of the commit, after which the job can go
   {
     std::lock_guard l(eM_);
@@ -3912,7 +3912,10 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
     o.attempt = e.att;
     o.surface = e.value == kNoSurface ? -1 : std::int32_t(e.value);
     o.frameKey = frameKey;
-    o.rows = std::move(rows);
+    if (rows) {
+      o.rows = {rows, &rows->rows};
+      o.small = {rows, &rows->small};
+    }
     if (output) {
       struct Held final : OutputHold {
         const gpu::ReadbackHold* h;
