@@ -158,6 +158,7 @@ def test_a_thing_is_where_it_is_however_it_is_written(happens, written, pld_ir, 
     assert np.allclose(x[-1, :, :2], said, atol=2e-3), (x[-1].tolist(), said.tolist())
     if says is not None:
         assert np.allclose(says, said, atol=1e-3), (says.tolist(), said.tolist())
+    assert s.to_wire() == s.to_wire()  # what an act has learned is no more by another writing of it
 
 
 @pytest.mark.parametrize("happens", HAPPENS)

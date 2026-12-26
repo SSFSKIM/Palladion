@@ -404,13 +404,16 @@ class Act(Animation):
         self.__dict__["_start"] = start
         # What a pose at 0 says holds from the first frame, and of where a hand is, what shows nothing as the act begins is at once where it is
         # needed next (`places.through`): neither goes anywhere, and both are other than they were.
-        going = {c: w for c, w in ways.items() if np.any(w.values != w.values[0]) or w.values[0] != start.get(c, self._rig._controls.value_at_rest(c))}
+        going = {c: w for c, w in ways.items() if np.any(w.values != w.values[0]) or w.values[0] != start.get(c, self._at_rest(c))}
         whole = max([self._ends, *(float(w.times[-1]) for w in going.values())])
         last = float(max(self._poses))
         seconds = (whole or last if self._rig._RESTS_WITHIN else max(self._ends, last) or whole) or 1.0
         kept = {} if "_ways" not in self.__dict__ else {c for c in self._ways if c not in self._going}
         self.__dict__.update(_going=going, _stay={c: w for c, w in ways.items() if c not in going}, seconds=seconds, _whole=max(whole, seconds))
         self._take(kept)
+
+    def _at_rest(self, c) -> float:
+        return self._rig._at_rest(c) if c[0] == "holds" else self._rig._controls.value_at_rest(c)
 
     def _new(self, c) -> bool:
         """Whether a control is of where a hand is that was at no place as the act was made: it has nowhere to come from."""
@@ -435,7 +438,7 @@ class Act(Animation):
         said = self._says()
         lands = self._second(_ends_at(self))
         for i, (c, w) in enumerate(self._ways.items()):
-            began, (leaves, first) = self._start.get(c, rig._controls.value_at_rest(c)), getattr(w, "first", None) or (0.0, max([1e-3, *w.times[1:2]]))
+            began, (leaves, first) = self._start.get(c, self._at_rest(c)), getattr(w, "first", None) or (0.0, max([1e-3, *w.times[1:2]]))
             leaves = min(leaves, max(self.seconds - 1e-3, 0.0))
             first = max(min(float(first), self.seconds), leaves + 1e-3) - leaves
             new = self._at_once(c)

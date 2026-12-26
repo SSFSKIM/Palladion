@@ -148,6 +148,9 @@ class When:
         """The script has come to the play of it. Every act of a play knows that before any of them is worked out."""
         self.play, self.later, self.slow = play, float(later), float(slow)
         self.over, self.others, self.begun, self._asked = frozenset(), {}, False, []
+        for of in _HELD:  # a timeline that is a scene's own is come to at every writing of it
+            for did in (of.plans, of.takings, of.meant):
+                did.pop(self, None)
 
     def begins(self, over) -> None:
         """The script has come to its start, and all of the play that is `over` by then has been."""
