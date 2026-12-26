@@ -73,7 +73,9 @@ Path pathOf(uint4* L, float2 corner, float grain, uint which, uint many) {
     const float len = length(way);
     p.ahead = len > 1e-6f ? way * (1.0f / len) : float2(1.0f, 0.0f);
     const float2 side = float2(-p.ahead.y, p.ahead.x);
-    float most = 0.0f;
+    // Where the movement goes along an axis of the frame, the pixels' own lines can be the rows.
+    const float2 axis = abs(side.x) > abs(side.y) ? float2(side.x < 0.0f ? -1.0f : 1.0f, 0.0f) : float2(0.0f, side.y < 0.0f ? -1.0f : 1.0f);
+    float most = 0.0f, beyond = 0.0f;
     float2 s = float2(1e9f, -1e9f), r = s;
     [ForceUnroll] for (uint i = 0u; i < 4u; ++i) {
         const float2 beside = float2((i & 1u) != 0u ? 7.5f : -7.5f, (i & 2u) != 0u ? 7.5f : -7.5f), q = middle + beside;
@@ -84,16 +86,18 @@ Path pathOf(uint4* L, float2 corner, float grain, uint which, uint many) {
         s = float2(min(s.x, min(u.x, min(u.y, u.z))), max(s.y, max(u.x, max(u.y, u.z))));
         const float v0 = 0.5f * (v.x + v.y), v1 = 0.5f * (v.y + v.z);  // a pixel looks along the middles of its path's halves
         r = float2(min(r.x, min(v0, v1)), max(r.y, max(v0, v1)));
+        beyond = max(beyond, max(abs(v0 - dot(beside, axis)), abs(v1 - dot(beside, axis))));
     }
     const float wide = r.y - r.x, long_ = s.y - s.x, path = float(many) * most / grain;  // of the whole shutter
-    // Half a grain apart; a whole one where the pixels' own lines lie on the rows, as in a pan along an axis.
-    p.dr = many == 1u && grain == 1.0f && wide < 15.5f ? 1.0f : 0.5f * grain * clamp(path / 32.0f, 1.0f, 1.5f);
+    // Half a grain apart; a whole one where the pixels' own lines are the rows, as in a pan along an axis.
+    const bool rows = many == 1u && grain == 1.0f && beyond < 0.0625f;
+    p.dr = rows ? 1.0f : 0.5f * grain * clamp(path / 32.0f, 1.0f, 1.5f);
     p.ds = grain * max(path / 24.0f, 0.5f);
     p.dr = max(p.dr, wide / float(kRows - 5u));
     // The grid's places are the frame's: tiles that see a layer go the same way read it in the same places, so that where
     // those lie apart no tile differs from the next.
     const float across = dot(p.centre, side), at = dot(p.centre, p.ahead);
-    p.r0 = floor((across + r.x) / p.dr - 0.999f) * p.dr - across;
+    p.r0 = rows ? floor(r.x - 0.5f - 0.999f) + 0.5f : floor((across + r.x) / p.dr - 0.999f) * p.dr - across;
     p.rows = uint(ceil((r.y - p.r0) / p.dr)) + 2u;
     const uint fits = min(kReads / p.rows, (kSums / p.rows - 1u) * kBlock);
     p.ds = max(p.ds, long_ / float(fits - 3u));
