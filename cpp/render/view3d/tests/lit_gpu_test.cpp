@@ -414,7 +414,6 @@ TEST(LitGpu, ALampLightsOnlyWhatItIsFor) {
 // once it is what each part has alone, added up.
 TEST(LitGpu, APartOfALightIsTakenByItsOwnFactor) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Reader read(*dev);
   for (const auto& [name, scene, ask] : kCases) {
