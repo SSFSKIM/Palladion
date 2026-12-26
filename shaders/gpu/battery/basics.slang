@@ -55,3 +55,8 @@ VsPos vsFull(uint vid : SV_VertexID) {
 uint fsValue(VsPos i) : SV_Target0 {
     return gDraw.value + ((gDraw.flags & 1u) != 0 ? gDraw.add[0] : 0u) + uint(i.position.y) * 0u;
 }
+
+[shader("fragment")]
+uint fsBusy(VsPos i) : SV_Target0 {
+    return pldBusy(pldMix(uint(i.position.x), uint(i.position.y), gDraw.flags, 1u), gDraw.value);
+}

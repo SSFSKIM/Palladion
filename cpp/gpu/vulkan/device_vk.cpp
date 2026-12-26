@@ -427,12 +427,29 @@ struct VkStructure {
 };
 class VkBackend;
 
+// One range of the device's addresses that all buffers' memory lies in the middle of, with nothing behind the rest of it: a
+// read there gives 0 and a write is dropped (residencyNonResidentStrict), where an address outside of every buffer holds
+// an NVIDIA card for seconds (Xid 109) and ends its process. A kernel's pointers are the space's addresses, so an index of
+// 32 bits that is wrong, of elements up to kSpaceBytes / 2^33 bytes, stays inside it.
+struct Space {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VkDeviceMemory unused = VK_NULL_HANDLE;
+    uint64_t address = 0, bytes = 0, low = 0, high = 0, align = 0;
+    uint32_t types = 0;  // the memory types it takes
+    VkQueue queue = VK_NULL_HANDLE;
+    std::mutex m;
+    std::map<uint64_t, uint64_t> taken;  // offset -> bytes
+    std::atomic<uint64_t> binds{0}, bindNs{0};
+    explicit operator bool() const { return buffer != VK_NULL_HANDLE; }
+};
+
 struct VkBuf {
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
     void* map = nullptr;
     uint64_t size = 0, address = 0;
     uint64_t allocated = 0;  // an exportable buffer's allocation (its requirement's size); 0: not exportable
+    uint64_t placeAt = 0, placeBytes = 0;  // its place in the space (Space), where it has one
     MemKind kind = MemKind::Scratch;
     bool images = false;  // an arena of MemKind::Textures: memory only, in `pieces`
     // Such an arena's memories, each of `pieceBytes` but the last: one, or with a border no texture may lie across
@@ -725,6 +742,9 @@ public:
         if (said && !cacheDir.empty()) ++(hit ? cacheHits : cacheMisses);
     }
     RayCalls ray;
+    Space space;
+    bool openSpace(std::string& why);
+    bool bindSpace(uint64_t at, uint64_t bytes, VkDeviceMemory memory);  // with `space.m`; no memory: takes it away
     double tsPeriod = 1.0;
     bool validation = false;
     bool guard = false;                      // DeviceOptions::guard: exact buffers, a gap past each (makeBuffer)
@@ -1359,8 +1379,12 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qci.queueFamilyIndex = family;
-    qci.queueCount = 1;
-    qci.pQueuePriorities = &priority;
+    const bool spaced = std::getenv("PLD_SPACE") && have.f2.features.sparseBinding && have.f2.features.sparseResidencyBuffer &&
+                        have.f2.features.sparseResidencyAliased && props.sparseProperties.residencyNonResidentStrict && qf[family].queueCount > 1;
+    const float priorities[2] = {priority, priority};
+    qci.queueCount = spaced ? 2 : 1;
+    qci.pQueuePriorities = priorities;
+    if (spaced) want.f2.features.sparseBinding = want.f2.features.sparseResidencyBuffer = want.f2.features.sparseResidencyAliased = VK_TRUE;
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     dci.pNext = &want.f2;
     dci.queueCreateInfoCount = 1;
@@ -1377,6 +1401,10 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
             if (x.idName == "UNASSIGNED-GPU-Assisted-Validation") return fail("DeviceOptions::guard: " + x.text);
     }
     vkGetDeviceQueue(dev, family, 0, &queue);
+    if (spaced) {
+        vkGetDeviceQueue(dev, family, 1, &space.queue);
+        if (std::string why; !openSpace(why)) return fail(why);
+    }
     if (exportFacts_.surfaces) {
         getMemoryFd = reinterpret_cast<PFN_vkGetMemoryFdKHR>(vkGetDeviceProcAddr(dev, "vkGetMemoryFdKHR"));
         if (!getMemoryFd) return fail("no vkGetMemoryFdKHR on a device that exports memory");
@@ -1542,6 +1570,10 @@ VkBackend::~VkBackend() {
     }
     for (auto& [id, t] : textures) destroyTexture(*t);
     for (auto& [id, b] : buffers) destroyBuffer(b);
+    if (space) {
+        std::fprintf(stderr, "[gpu][vulkan] space: %llu binds in %.1f ms\n", (unsigned long long)space.binds.load(), double(space.bindNs.load()) / 1e6);
+        vkDestroyBuffer(dev, space.buffer, nullptr);
+    }
     vkDestroyPipelineCache(dev, cache, nullptr);
     vkDestroySemaphore(dev, timeline, nullptr);
     vkDestroyPipelineLayout(dev, layout, nullptr);
@@ -1614,6 +1646,48 @@ uint32_t VkBackend::bufferType(MemKind kind, uint32_t bits) const {
 
 constexpr uint64_t kGuardGap = uint64_t(64) << 10;
 
+uint64_t nowNs();
+bool VkBackend::openSpace(std::string& why) {
+    const uint64_t most = std::min<uint64_t>(props.limits.sparseAddressSpaceSize, uint64_t(1) << 40);
+    const char* asked = std::getenv("PLD_SPACE_ALIGN");  // trial: KiB
+    VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bci.flags = VK_BUFFER_CREATE_SPARSE_BINDING_BIT | VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT | VK_BUFFER_CREATE_SPARSE_ALIASED_BIT;
+    bci.usage = kBufferUsage;
+    if (facts_.rays.enabled) bci.usage |= rayUsage(MemKind::Scratch) | rayUsage(MemKind::Resident) | rayUsage(MemKind::Stream);
+    bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    for (bci.size = most; bci.size >= uint64_t(1) << 36; bci.size /= 2)
+        if (vkCreateBuffer(dev, &bci, nullptr, &space.buffer) == VK_SUCCESS) break;
+    if (!space.buffer) return why = "no space of addresses", false;
+    VkMemoryRequirements req;
+    vkGetBufferMemoryRequirements(dev, space.buffer, &req);
+    VkBufferDeviceAddressInfo ai{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+    ai.buffer = space.buffer;
+    space.address = vkGetBufferDeviceAddress(dev, &ai);
+    space.bytes = bci.size, space.types = req.memoryTypeBits;
+    space.align = std::max<uint64_t>(req.alignment, asked ? std::strtoull(asked, nullptr, 10) << 10 : uint64_t(2) << 20);
+    // Its first byte at a multiple of the alignment by address, for the largest pages there are.
+    space.low = space.bytes / 4 + (space.align - space.address % space.align) % space.align, space.high = space.bytes / 2;
+    std::fprintf(stderr, "[gpu][vulkan] space: %llu GiB at 0x%llx, blocks of %llu KiB, placed by %llu KiB, memory types 0x%x\n",
+                 (unsigned long long)(space.bytes >> 30), (unsigned long long)space.address, (unsigned long long)(req.alignment >> 10),
+                 (unsigned long long)(space.align >> 10), space.types);
+    return true;
+}
+bool VkBackend::bindSpace(uint64_t at, uint64_t bytes, VkDeviceMemory memory) {
+    const uint64_t t0 = nowNs();
+    VkSparseMemoryBind b{};
+    b.resourceOffset = at, b.size = bytes, b.memory = memory;
+    VkSparseBufferMemoryBindInfo bb{space.buffer, 1, &b};
+    VkBindSparseInfo bi{VK_STRUCTURE_TYPE_BIND_SPARSE_INFO};
+    bi.bufferBindCount = 1, bi.pBufferBinds = &bb;
+    VkFenceCreateInfo fc{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    VkFence fence = VK_NULL_HANDLE;
+    vkCreateFence(dev, &fc, nullptr, &fence);
+    const bool ok = vkQueueBindSparse(space.queue, 1, &bi, fence) == VK_SUCCESS && vkWaitForFences(dev, 1, &fence, VK_TRUE, UINT64_MAX) == VK_SUCCESS;
+    vkDestroyFence(dev, fence, nullptr);
+    ++space.binds, space.bindNs += nowNs() - t0;
+    return ok;
+}
+
 bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     const uint64_t size = guard && kind != MemKind::Textures ? bytes : std::max<uint64_t>(bytes, 256);
     out.kind = kind, out.size = size;
@@ -1672,6 +1746,8 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     // Memory no buffer covers, so that an access past this one's end is not inside the next. A dedicated allocation (a
     // surface's, exported) is its buffer's size by rule.
     if (guard && !exported) mai.allocationSize += kGuardGap;
+    const bool placed = space && !exported && (space.types >> type & 1u);
+    if (placed) mai.allocationSize = (mai.allocationSize + space.align - 1) / space.align * space.align;
     mai.memoryTypeIndex = type;
     countDriver(DriverOp::Made, DriverClass::Memory);
     if (vkAllocateMemory(dev, &mai, nullptr, &out.memory) != VK_SUCCESS) {
@@ -1684,6 +1760,18 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     VkBufferDeviceAddressInfo ai{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
     ai.buffer = out.buffer;
     out.address = vkGetBufferDeviceAddress(dev, &ai);
+    if (placed) {
+        std::lock_guard<std::mutex> l(space.m);
+        uint64_t at = space.low;
+        for (const auto& [from, n] : space.taken) {
+            if (from >= at + mai.allocationSize) break;
+            at = std::max(at, from + n);
+        }
+        if (at + mai.allocationSize <= space.high && bindSpace(at, mai.allocationSize, out.memory)) {
+            space.taken[at] = mai.allocationSize;
+            out.placeAt = at, out.placeBytes = mai.allocationSize, out.address = space.address + at;
+        } else std::fprintf(stderr, "[gpu][vulkan] space: no place for %llu bytes\n", (unsigned long long)mai.allocationSize);
+    } else if (space) std::fprintf(stderr, "[gpu][vulkan] space: %llu bytes of kind %d stay outside\n", (unsigned long long)size, int(kind));
     // What gpu.h ("Rays", Buffers) says of every slot and component rests on it: a build's scratch and its instances'
     // records are aligned by their addresses, and a slot's place is aligned in its buffer.
     // Memory of its own starts at a page on every driver met, so another answer is a driver to look at.
@@ -1705,6 +1793,11 @@ void VkBackend::destroyBuffer(VkBuf& b) {
     // Unmapped and freed: both the memory's.
     countDriver(DriverOp::Released, DriverClass::Memory,
                 uint64_t(b.map != nullptr) + (b.memory != VK_NULL_HANDLE) + b.pieces.size());
+    if (b.placeBytes) {
+        std::lock_guard<std::mutex> l(space.m);
+        bindSpace(b.placeAt, b.placeBytes, VK_NULL_HANDLE);
+        space.taken.erase(b.placeAt);
+    }
     if (b.map) vkUnmapMemory(dev, b.memory);
     if (b.buffer) vkDestroyBuffer(dev, b.buffer, nullptr);
     if (b.memory) vkFreeMemory(dev, b.memory, nullptr);

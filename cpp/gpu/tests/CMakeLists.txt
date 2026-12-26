@@ -188,3 +188,8 @@ set_target_properties(pld-gpu-digest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAK
 pld_test(pld_gpu_lifecycle_test SOURCES lifecycle_test.cpp sync_model.cpp DEPS pld_gpu_trace)
 target_compile_options(pld_gpu_lifecycle_test PRIVATE ${_pld_gpu_prefix_map})
 set_tests_properties(pld_gpu_lifecycle_test PROPERTIES TIMEOUT 1800)  # 493 s on a slow hosted runner
+
+add_executable(pld-gpu-switch switch_main.cpp)
+target_include_directories(pld-gpu-switch PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/battery/include")
+target_link_libraries(pld-gpu-switch PRIVATE pld_gpu_testkit pld_gpu_battery_shaders GTest::gtest)
+set_target_properties(pld-gpu-switch PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
