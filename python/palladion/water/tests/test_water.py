@@ -223,6 +223,20 @@ def test_the_ground_is_a_function_of_arrays_or_a_formula():
     assert _heights(lambda a, b: -2.0, x, y) == pytest.approx(np.full(x.shape, -2.0))
 
 
+def test_things_stand_in_the_light_of_the_sky_over_water_unless_it_says_otherwise():
+    for sky, casts in ((pl.ClearSky(), True), (pl.ClearSky(casts_shadows=False), False), (None, True)):
+        s = pl.Scene(sky=sky) if sky else pl.Scene()
+        s.add(pl.Sea(wind=2))
+        s.wait(.1)
+        first = s.to_wire()
+        assert s.sky.node.casts_shadows == casts and s.to_wire() == first
+    plain = pl.Scene(sky=pl.ClearSky())
+    plain.add(pl.Sphere())
+    plain.wait(.1)
+    plain.to_wire()
+    assert not plain.sky.node.casts_shadows
+
+
 def test_a_sea_that_a_play_brings_in_has_its_sky_and_the_camera_is_left_as_it_was():
     s = pl.Scene(fps=10)
     s.camera.set(look_at=(0, 0, 0), distance=60)

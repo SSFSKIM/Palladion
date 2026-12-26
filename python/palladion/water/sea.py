@@ -30,7 +30,7 @@ from palladion.mobject.values import fold, is_expr, point
 from palladion.shader import PaintedMaterial, ShaderField, ShaderMaterial, ShaderSampler, ShaderTexture
 from palladion.shader.source import PICTURES
 from palladion.theme.colors import color as _color
-from palladion.three_d.sky import ClearSky
+from palladion.three_d.sky import ClearSky, Sky
 from palladion.three_d.coloring import SurfaceHandle, surface_look
 from palladion.three_d.materials import worn_material
 
@@ -555,6 +555,8 @@ def begin(scene) -> None:
     scene.camera._posed = True
     ours = here[0]._story.kept.get("sky")
     if scene.sky is not None and scene.sky is not ours:
+        if isinstance(scene.sky, Sky):
+            scene.sky._over_water()
         return
     lit = any(isinstance(n, Light) for m in shown if m is not ours and m.node is not None for n, _ in lighting.preorder(m.node))
     if lit and ours is not None:
@@ -563,6 +565,8 @@ def begin(scene) -> None:
     elif not lit and ours is None:
         # A background that the script has said stays what one sees behind the water.
         scene.sky = here[0]._story.once("sky", lambda: ClearSky(clouds=.35, haze=1.5, seen=not scene._own_background))
+    if isinstance(scene.sky, Sky):
+        scene.sky._over_water()
 
 
 def place(scene) -> None:

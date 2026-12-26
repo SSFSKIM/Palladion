@@ -93,12 +93,16 @@ class _Sun(Mobject):
 class Sky(Owner):
     """The sky of a scene, `scene.sky`: `strength` and `color` say how much light it gives and of which colour, in
     `sky.animate.set(strength=.3)` too. `strength=1` gives an open floor as much light as a scene has that says nothing
-    about light. `P.Scene(sky="#9db8d8")` is a clear one of that colour, paler towards the horizon."""
+    about light. `P.Scene(sky="#9db8d8")` is a clear one of that colour, paler towards the horizon.
+
+    `casts_shadows=True`: things keep its light from what is near them, and what is polished mirrors the things about it.
+    Where nothing is said it is so in a scene with water in it."""
 
     _unit = 1.0  # what strength 1 is as the node's Illuminance
 
-    def __init__(self, color, *, strength=1.0, key: str | None = None):
-        node = Light(kind="sky", color=_color(color), key=key, type_name="Sky")
+    def __init__(self, color, *, strength=1.0, casts_shadows: bool | None = None, key: str | None = None):
+        node = Light(kind="sky", color=_color(color), casts_shadows=casts_shadows, key=key, type_name="Sky")
+        self._casts = casts_shadows
         over, horizon = (np.array([float(v) for v in getattr(node, name)]) for name in ("color", "horizon"))
         on_a_floor = float(math.pi * (2 * over + horizon) / 3 @ sky_suns.LUMINANCE)
         if not on_a_floor > 0:
@@ -106,6 +110,11 @@ class Sky(Owner):
         self._unit, self._said = LEVEL / on_a_floor, _color(color)
         super().__init__(node)
         self.strength = strength
+
+    def _over_water(self) -> None:
+        """Half of what one sees of water is what it mirrors, and that hangs in the air without the things that stand in it."""
+        if self._casts is None:
+            self.node.casts_shadows = True
 
     @property
     def strength(self):
@@ -145,7 +154,7 @@ class SkyPicture(Sky):
     is how many pixels wide the picture is kept, else what the file has up to 8192, and 2048 where it is not seen."""
 
     def __init__(self, picture, *, strength=1.0, turn=0.0, color=None, seen: bool = True, measured: bool = False, most_suns: int = 4,
-                 resolution: int | None = None, key: str | None = None, _suns: list[sky_suns.Sun] | None = None):
+                 casts_shadows: bool | None = None, resolution: int | None = None, key: str | None = None, _suns: list[sky_suns.Sun] | None = None):
         named = isinstance(picture, (str, bytes, os.PathLike))
         what = f"SkyPicture({os.fsdecode(picture)!r})" if named else "SkyPicture(...)"
         if resolution is not None and not 2 <= int(resolution) <= SEEN:
@@ -170,7 +179,7 @@ class SkyPicture(Sky):
             suns = [s._replace(level=s.level * factor / self._unit, light=tuple(v * factor / self._unit for v in s.light)) for s in _suns]
         else:
             suns = sky_suns.find(light, int(most_suns)) if most_suns else []
-        node = Light(kind="environment", picture=np.minimum(light, MOST).astype(np.float16), unseen=not seen, key=key, type_name="SkyPicture",
+        node = Light(kind="environment", picture=np.minimum(light, MOST).astype(np.float16), unseen=not seen, casts_shadows=casts_shadows, key=key, type_name="SkyPicture",
                      caps=[(s.direction, s.half_angle, s.level) for s in suns], color=(1.0, 1.0, 1.0))
         node.picture.flags.writeable = False
         lamps = []
@@ -181,7 +190,7 @@ class SkyPicture(Sky):
             sun.illuminance = node.read("illuminance") * bright
             sun.color = tuple(node.read("color", k) * (c / bright) for k, c in enumerate(s.light))
             lamps.append(_Sun(sun))
-        self._said = _color("#ffffff")
+        self._said, self._casts = _color("#ffffff"), casts_shadows
         Owner.__init__(self, node, *lamps)
         self.strength, self.turn = strength, turn
         if color is not None:
@@ -220,7 +229,8 @@ class ClearSky(SkyPicture):
     `strength=.2` leaves it dark. The other words are `SkyPicture`'s."""
 
     def __init__(self, elevation=25 * math.pi / 180, *, from_camera=None, azimuth=None, haze: float = 1.0, clouds: float = 0.0, seed: int = 3,
-                 ground="#4d555a", strength=1.0, color=None, seen: bool = True, resolution: int | None = None, key: str | None = None):
+                 ground="#4d555a", strength=1.0, color=None, seen: bool = True, casts_shadows: bool | None = None, resolution: int | None = None,
+                 key: str | None = None):
         from . import air_light as air
 
         for name, value, low, high in (("elevation", elevation, -.35, math.pi / 2), ("haze", haze, 0.0, 20.0), ("clouds", clouds, 0.0, 1.0)):
@@ -247,7 +257,7 @@ class ClearSky(SkyPicture):
             glow, _ = air.View(elevation, haze)(np.array([elevation + .012]), np.zeros(1))
             suns.append(sky_suns.Sun(way, math.radians(.8), float(glow[0] @ sky_suns.LUMINANCE), tuple(map(float, sun)), sky_suns.REAL_SUN))
         self._against, self._stood = (128 * math.pi / 180 if from_camera is None else from_camera) if azimuth is None else None, None
-        super().__init__(np.ascontiguousarray(picture), strength=strength, color=color, seen=seen, resolution=width, key=key, _suns=suns)
+        super().__init__(np.ascontiguousarray(picture), strength=strength, color=color, seen=seen, casts_shadows=casts_shadows, resolution=width, key=key, _suns=suns)
         self.node.angle = (azimuth if azimuth is not None else -math.pi / 3 + self._against) - math.pi / 2  # the picture has its sun at +y
 
     def _stand(self, camera) -> None:
