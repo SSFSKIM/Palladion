@@ -1,8 +1,28 @@
 # How a cloth is worked out: the solver study
 
-For [simulation's first slice](../specs/2026-12-25-simulation-design.md), "The solver study". By `P3-simulation`, begun 2026-12-25. Source beside this page in `2026-12-25-cloth-study/src/`. **Status: one method built and measured; no choice yet.**
+For [simulation's first slice](../specs/2026-12-25-simulation-design.md), "The solver study". By `P3-simulation`, begun 2026-12-25. Source beside this page in `2026-12-25-cloth-study/src/`. **Status: explicit small steps are chosen (2026-12-26); the job in the daemon comes next.**
 
-## The method to beat: explicit small steps
+## The choice
+
+**Explicit small steps.** They pass by eye on the flag, the drape and a figure's shirt, let nothing through, give the same bits, need no sum over the whole cloth, and what they show doesn't hang on the number of points: 38,000 and 151,000 points lay the linen in the same folds at the same places at every one of 12 moments. No rival was built. Where a rival could win is known and written down (stiff things, very many points), and the job doesn't ask how a solver solves, so one can stand beside this one later.
+
+*How the cost grows.* With the points: a step gets shorter as they come closer, so four times the points cost eight times as much by reckoning, 5.8 times measured (38,000 to 151,000). With stiffness: by its root. With contacts: little; a figure's shirt has 7 contacts a point and costs 1.9 times what the drape with 4 costs per point and step. With what stands around: a body costs by its pieces near the cloth, but finding where a skin has folded into itself walks all of it, 25 ms twice a frame for 66,000 points, a third of the shirt's time. That one is to be made a tree before a dressed figure stands among furniture.
+
+*What room it leaves for what films ask:*
+
+| | What this method has for it | What is still missing |
+|---|---|---|
+| a dress in a dance | layers are contact like any other; a point that moves fast is looked for further out; seams are shared points, hems are layers along an edge | gathers in the cut; the fold search as a tree |
+| a tent in a storm, a sail that bursts | steps shrink by the root of the stiffness: canvas costs 1.8 times linen. A tear is a face that is dropped and a point that is doubled, with nothing to factor anew | ropes and poles; the list of pieces made again as faces part |
+| a knot, a wound scarf | rubbing sticks and doesn't creep (0.000 mm at 15°) | not tried under strong pull |
+| a bag, a balloon, a cushion | one sum of the volume a period, one push along each face | all of it; the sum in a fixed order |
+| paper, foil, creased leather | bending is a spring per hinge, so a bend that stays is one number a hinge more | the number. Paper resists stretch some 100 times as much as cloth: 10 times the steps. **Here a rival may win** |
+| knitted, quilted, fur-lined | stretch is one function in one kernel | the functions; layers sewn together at points |
+| a cloth that somebody grips | a pin is a point that goes along with a body's, by turns | pins that come and go |
+
+*And beyond cloth:* its contact (pairs found once a period on straight ways, never left out, rubbing that holds, the same bits) serves stiff bodies as it is, as they need the same steps to stack without humming; their own part is a sum of pushes a body.
+
+## The method: explicit small steps
 
 No system is solved. The cloth takes steps as short as the fastest wobble of its mesh asks for, some 700 to 1,800 a frame of 1/60 s, each one kernel over tiles of 64 points that read their rim and add up nothing across tiles. Agreed with `Palladion-advisor` as the one to beat: rivals are tried where it is weak and not on every scene.
 
@@ -44,15 +64,18 @@ With the bound and the friction that holds (all 0 at every moment looked at): fl
 |---|---|---|
 | linen drape, 3 s | 37,900 | 5.1 (13.6 with a full card) |
 | the same, stretch a quarter as stiff | 37,900 | 3.3 |
+| the same at full stiffness, finer | 150,700 | 29 |
 | silk drape, 4 s | 37,900 | 15.4 with a full card |
-| flag, 7.5 s | 44,900 | 12.3 |
+| flag, 7.5 s | 44,900 | 12.3, with hems 8.7 |
+| the same, stretch a quarter as stiff | 44,900 | 5.5 |
 | figure's shirt, 11 s | 22,500 | 9.4 |
 
-*How much softer stretch may be* (linen drape): a quarter as stiff looks the same at every one of 12 moments, folds in the same places; 99 of 100 edges then stretch under 1.6 %, the worst 4 %, and it takes half the steps. A sixteenth looks alike in a still, but stretches 6 and 14 %, and the points stray so far that periods get short and it costs twice the time instead of half. The flag at a quarter is still to be seen.
+*How much softer stretch may be* (linen drape): a quarter as stiff looks the same at every one of 12 moments, folds in the same places; 99 of 100 edges then stretch under 1.6 %, the worst 4 %, and it takes half the steps. A sixteenth looks alike in a still, but stretches 6 and 14 %, and the points stray so far that periods get short and it costs twice the time instead of half. The flag at a quarter beats alike, as high and as often, with the same folds; 99 of 100 edges under 4 %, the worst 17 % for a moment where the corner whips. **So a quarter is the rule, and full stiffness is there for who asks.**
 *Stretch:* 99 of 100 edges under 1 % in the drapes, 2 % in the shirt (single edges 10 %), 2.5 % in the flag.
 *Bits:* a run done again, and one stopped and gone on with, give the same bits on the L4 with contact, lists that ran over and shortened periods; so do runs whose memory was filled with anything beforehand.
 *Slope:* on a board at 15° a cotton patch moves 0.000 mm in half a second; at 25° it gathers speed at 1.32 m/s² where Coulomb says 1.03 (friction 9 % low).
-*Rest:* nothing shivers; what still moves after 6 s is the hanging part dying down, under .6 mm/s.
+*Rest:* cloth loses .05 m/s² to rubbing in itself, whatever its speed (half a hundredth of gravity). So a linen drape lies still after 6 s and silk after 4.5. The solver's bytes go on changing, by what floats round, .002 mm a second in the middle; a sample that lies within .02 mm of the last is therefore given as that one, and the frame isn't drawn again.
+*Hems* are layers along an edge, 2.5 cm, 3 times the weight and stretch, 8 times as stiff to bend: the flag's free edge crumples less (28° over 5 cm for 31).
 
 *The laboratories' drape test* (30 cm of cloth over an 18 cm disc, share of the ring in shadow and number of folds, at 9 mm):
 
@@ -80,4 +103,4 @@ Measured values: Indian Journal of Fibre & Textile Research 48 (2023), p. 99, fi
 
 ## Not done
 
-How much softer each fabric's stretch may be before it shows; 40,000 refined points beside 160,000, close and in motion; rest, and when the bytes stay the same; the elbow without room over its whole course; the rivals, where this method is weak; an own picture of the shirt.
+Silk, wool and leather against measured drapes; the elbow without room over its whole course; the shirt and the hemmed flag in our own picture; a tree for skin that folded into itself.
