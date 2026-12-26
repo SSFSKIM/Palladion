@@ -13,6 +13,7 @@
 
 #include "../src/expr_line.h"
 #include "../src/line_lanes.h"
+#include "palladion/eval/scales.h"
 #include "palladion/eval/testing/reference_exprs.h"
 #include "palladion/formula/steps.h"
 
@@ -232,9 +233,13 @@ TEST(LineProgram, RandomGraphsOfEveryOperation) {
   std::vector<int> used(op_table().size(), 0);
   const auto table = std::make_shared<const SampledTable>(SampledTable{-1, 2, 1, {0.5, -1, 3, 3, 0.25}});
   long judged = 0;
+  const auto scale = std::make_shared<const ScaleReading>(ScaleReading{
+      std::make_shared<const ColourScale>(std::vector<ColourScale::Stop>{{0, {0, 0, 1}}, {.5, {1, 1, 0}}, {.5, {0, 1, 0}}, {1, {1, 0, 0}}},
+                                          schema::Interpolation::OkLab, schema::ScaleSpacing::Even, std::nullopt), 1});
   for (int round = 0; round < 4000; ++round) {
     Graph g;
     g.tables[0] = table;
+    g.scales[0] = scale;
     std::vector<std::uint32_t> numbers, truths;
     auto put = [&](ExprNode n) {
       (n.type == ExprType::Bool ? truths : numbers).push_back(static_cast<std::uint32_t>(g.nodes.size()));
@@ -258,6 +263,7 @@ TEST(LineProgram, RandomGraphsOfEveryOperation) {
       }
       n.type = row.result == Operand::Bool ? ExprType::Bool : ExprType::F64;
       if (row.op == ExprOp::Sampled) n.resource = 0;
+      if (row.op == ExprOp::Random && below(2)) n.b = numbers[below(numbers.size())];
       ++used[static_cast<std::size_t>(row.op)];
       put(std::move(n));
     }

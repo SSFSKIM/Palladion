@@ -2,7 +2,7 @@
 // drawn over an integer range. Manim's TracedPath is one: its traced point is the step of a
 // step clip on a hidden holder, and the trail draws that track's samples.
 //
-// The build's trail stage (bake_trails, after the step clips and before the morphs) joins
+// The build's trail stage (bake_trails, after the step clips) joins
 // the track's samples into one hash-addressed polyline, Baked.trails: components 0 and 1 of
 // samples 1.. of each clip in time order, the first point doubled. Its point j (j >= 1) is the
 // trail's j-th sample overall and point 0 is point 1 again, so segment j joins point j - 1 to
