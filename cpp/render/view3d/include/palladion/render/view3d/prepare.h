@@ -90,12 +90,21 @@ std::array<float, 2> raster_depth(const scene::CameraStep&);
 /// How long one of the camera's own units, which its near and far are in, is along its axis in the scene's.
 double unit_ahead(const scene::CameraStep&);
 
-// The light from all round at a step, pre-exposed, and the fill's lean (ir::FillValue): lit.slang's. The fourth of each is 0, but of the fill
-// how far off, in metres, things take from it (scene::Around::reach).
+// The light from all round at a step, pre-exposed, and what the surfaces send on (ir::SentValue): lamps_of.slang's. All floats: add_mean_light.
+// The fourth of `overhead`: how many places there are; and of `fill` how far off, in metres, things take from it (scene::Around::reach).
 struct AroundLight {
-  float overhead[4], horizon[4], ground[4], fill[4], lean[4];
+  float overhead[4], horizon[4], ground[4], fill[4];
+  float middle[4], finer[4], first[4], slabs[4];      // lamps_of.slang has the slab of a point
+  std::uint64_t near[3][ir::kSentSlabs];              // which places reach into a slab
+  float at[ir::kMostSentPlaces][4];                   // where, view-relative; 1 over the square of how far one counts
+  float place[ir::kMostSentPlaces][16];               // four numbers a colour; the fifth of each colour, 0
 };
-static_assert(sizeof(AroundLight) == 80);
+// What is mirrored of it, where that is another light than the matte parts get: around_light.slang's. `sent` and `along`, by axis: of
+// what the surfaces send on, for who darkens nothing (ir::OpenLight).
+struct GlintLight {
+  float overhead[4], horizon[4], ground[4], fill[4], sent[4], along[3][4];
+};
+static_assert(sizeof(AroundLight) == 128 + 24 * ir::kSentSlabs + 80 * ir::kMostSentPlaces);
 
 // A card's, its depth plane or a glyph's map (card.h); and what holds the colours and the images of surfaces.
 struct DrawRecord {
@@ -205,7 +214,7 @@ struct PreparedView {
   std::vector<std::array<float, 3>> lamp_light;  // of each lamp at each of them: its colour times its strength, pre-exposed
   // As many where the frame says how much light arrives from all round (scene::Around), else none.
   std::vector<AroundLight> around;
-  std::vector<AroundLight> glints;  // as many: what is mirrored, where that is another light than the matte parts get; else none
+  std::vector<GlintLight> glints;  // as many: what is mirrored, where that is another light than the matte parts get; else none
   // The surfaces: of the scene's runs, in their order, the places and the looks that are not kept. The places are `steps3d`
   // times so many, or once where nothing moves.
   struct Run {

@@ -290,7 +290,7 @@ Bytes with_lobes(const FrameData& f) {
          (lobes(f) ? light::lobe_table().size_bytes() : 0);
 }
 // And what is mirrored of that light, where it is another; before the reach of the lamps, which comes last.
-Bytes plain_bytes(const FrameData& f) { return with_lobes(f) + (f.view3d.glints.empty() ? 0 : sizeof(AroundLight)); }
+Bytes plain_bytes(const FrameData& f) { return with_lobes(f) + (f.view3d.glints.empty() ? 0 : sizeof(GlintLight)); }
 }  // namespace
 Bytes bytes(const FrameData& f) { return plain_bytes(f) + reach_bytes(*f.source->scene3); }
 Bytes glints_at(const FrameData& f) { return f.view3d.glints.empty() ? sizeof(SurfaceCamera) + f.view3d.lights * sizeof(light::LampRecord) : with_lobes(f); }
@@ -331,7 +331,7 @@ void put(const FrameData& f, U k, U light, U width, std::byte* to) {
   }
   if (!f.view3d.around.empty()) std::memcpy(to, &f.view3d.around.at(light), sizeof(AroundLight)), to += sizeof(AroundLight);
   if (const auto table = light::lobe_table(); lobes(f)) std::memcpy(to, table.data(), table.size_bytes()), to += table.size_bytes();
-  if (!f.view3d.glints.empty()) std::memcpy(to, &f.view3d.glints.at(light), sizeof(AroundLight)), to += sizeof(AroundLight);
+  if (!f.view3d.glints.empty()) std::memcpy(to, &f.view3d.glints.at(light), sizeof(GlintLight)), to += sizeof(GlintLight);
   put_reach(*f.source->scene3, to);
 }
 

@@ -36,7 +36,7 @@ class Mesh(SurfaceHandle):
 
     def __init__(self, vertices, faces, *, normals=None, crease: float | None = None, color=None, color_by=None, palette=None,
                  color_range=None, vertex_colors=None, values=None, uvs=None, opacity=None, metalness=0.0, roughness=0.5, specular=1.0, normal=None, occlusion=None, emission=None,
-                 emission_strength=1, unlit: bool = False, double_sided: bool = False, casts_shadows: bool = True, material=None, key: str | None = None):
+                 emission_strength=1, unlit: bool = False, double_sided: bool = False, casts_shadows: bool = True, lights_others: float = 1, material=None, key: str | None = None):
         if material is not None and vertex_colors is not None:
             refuse_beside(type(self).__name__, "vertex_colors", material)
         if values is not None and material is None:
@@ -44,7 +44,7 @@ class Mesh(SurfaceHandle):
                             "color_by=numbers colours a mesh by them")
         own = values if material is not None else None if color_by is None or isinstance(color_by, str) or callable(color_by) else color_by
         node = Surface(values=own, colors=None if vertex_colors is None else _linear(vertex_colors), positions=vertices, indices=faces, normals=normals, crease=crease, double_sided=double_sided,
-                       casts_shadows=casts_shadows, key=key, type_name="Mesh", uvs=uvs)
+                       casts_shadows=casts_shadows, lights_others=lights_others, key=key, type_name="Mesh", uvs=uvs)
         surface_look(node, type(self).__name__, material=material, color=color, default=BLUE if vertex_colors is None else WHITE, color_by=color_by, palette=palette,
                      color_range=color_range, metalness=metalness, roughness=roughness, specular=specular, normal=normal, occlusion=occlusion,
                      emission=emission, emission_strength=emission_strength, unlit=unlit)

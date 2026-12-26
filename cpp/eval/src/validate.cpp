@@ -1430,6 +1430,7 @@ bool check_maps(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       if (m.uv_set() > (s->source_as_MeshResource() ? 1 : 0)) invalid(what + "lies by a set of coordinates the surface does not have");
       if (m.kind() == M::Color && s->color_by()) invalid(what + "stands beside a colour by value, which is the surface's colour");
     }
+    if (!(s->lights_others() >= 0 && std::isfinite(s->lights_others()))) invalid(" throws " + shortest(double(s->lights_others())) + " times what is seen of its glow, which is not 0 or more");
     const bool cuts = s->maps() && std::any_of(s->maps()->begin(), s->maps()->end(), [](const schema::SurfaceMap* m) { return m->kind() == M::Cut; });
     if (cuts ? !(s->cut() > 0 && s->cut() <= 1) : s->cut() != 0)
       invalid(cuts ? " is cut out where an opacity is below " + shortest(s->cut()) + ", which is not over 0 and at most 1"
@@ -1462,12 +1463,10 @@ bool check_not_drawn_yet(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       if (const auto kind = s->maps()->Get(k)->kind(); kind > schema::SurfaceMapKind::Specular && kind <= schema::SurfaceMapKind::MAX)
         refuse(i, " has a " + std::string(schema::EnumNameSurfaceMapKind(kind)) + " image, which nothing draws yet");
     if (s->strand() || s->scale_tilt() != 0.035) refuse(i, " is a strand of hair, which nothing draws yet");
-    if (s->lights_others() != 1) refuse(i, " throws more or less light than it shows (lights_others), and nothing measures yet what it gives others");
   }
   if (const auto* tracks = comp ? comp->tracks() : nullptr)
     for (const schema::Track* t : *tracks)
       if (nodes && t->node() < nodes->size() && t->clips() && t->clips()->size() && later(t->property())) states(t->node(), t->property());
-  if (pkg.baked() && pkg.baked()->sent_light()) d.add(ir::code("PACKAGE_INVALID"), "it says what its surfaces send on of its light (baked.sent_light), which nothing reads yet"), ok = false;
   return ok;
 }
 

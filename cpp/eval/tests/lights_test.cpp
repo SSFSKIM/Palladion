@@ -80,10 +80,9 @@ TEST(Lights, APackageThatStatesNoneOfItHoldsWhatItDid) {
   EXPECT_EQ(of(*l.values()->Get(0)->direction()), (Floats{0, 0, 1}));
   EXPECT_EQ(l.values()->Get(0)->strength(), 3);
   const S::SkyValue& sky = *t.sky()->values()->Get(0);
-  // What things send on of it is a fill; the two are what it was.
-  const double open = 1 - kSkySentOn;
-  for (const S::Vec3f& side : {sky.overhead(), sky.horizon(), sky.ground()}) is_light(of(side), {.75, .75, 1}, open);
-  is_light(of(*t.fill()->values()->Get(0)), {.75, .75, 1}, kSkySentOn);
+  // It is whole; what things keep off and send on of it is measured beside it.
+  for (const S::Vec3f& side : {sky.overhead(), sky.horizon(), sky.ground()}) is_light(of(side), {.75, .75, 1});
+  EXPECT_EQ(t.fill(), nullptr);
   EXPECT_EQ(root(bytes).view()->look(), S::Look::Film);
   EXPECT_TRUE(t.draws()->Get(0)->casts_shadows());
 }
@@ -162,12 +161,6 @@ TEST(Lights, AConesShareIsItsMeanOverAllDirections) {
       for (int k = 0; k < 100000; ++k) sum += c.at(-1 + (k + .5) / 50000);
       EXPECT_NEAR(sum / 100000, c.share(), 2e-5) << angle << " " << soft;
     }
-  const FillSurfaces on{true, {.5, .5, .5}, 12, {1, 2, 3}, 2};
-  const auto half = ir::Cone::of(std::numbers::pi, 0);
-  const auto from = [&](double away, double down) { return lands(on, {1, 2, 3 + away}, {0, 0, down}, false, &half); };
-  EXPECT_NEAR(from(1, -1), .5 / 12, 1e-15);
-  EXPECT_NEAR(from(10, -1), 1 / (16 * std::numbers::pi * 100), 1e-15);
-  EXPECT_EQ(from(10, 1), 0);
 }
 
 TEST(Lights, ALampThatMovesHoldsEachValueOnceInTheOrderOfTheSteps) {
@@ -215,114 +208,76 @@ TEST(Lights, WhatGivesNoLightIsNotInTheFrame) {
   EXPECT_EQ(t.fill(), nullptr);
 }
 
-TEST(Lights, AnAutomaticFillFollowsTheLampsAndAStatedOneItsOwnColour) {
-  for (const std::array<double, 3> mean : {std::array{0.5, 0.5, 1.}, {0.02, 0.01, 0.03}, {}}) {
-    const bool automatic = mean[0] > 0;
-    Package s;
-    stage(s);
-    const auto sun = s.light(), n = s.light(0, K::Fill);
-    const bool sided = mean[0] == 0.5;  // else the panel shines both ways, and is of none
-    light_of(s, panel(s, 60)).two_sided = !sided;
-    s.base(sun, P::LightColor, constant({1, 0.5, 0}));
-    s.base(sun, P::Illuminance, constant({8}));
-    s.base(n, P::LightColor, constant({0.5, 0.25, 0.125}));
-    s.base(n, P::Illuminance, constant({2}));
-    S::LightT& l = light_of(s, n);
-    l.automatic = automatic;
-    if (automatic) l.mean_color = std::make_unique<S::Vec3>(mean[0], mean[1], mean[2]), l.area = 20, l.middle = std::make_unique<S::Vec3>(0, 0, 0), l.reach = 1000;
-    const auto b = build(s);
-    ASSERT_TRUE(b);
-    const auto bytes = frame(*b);
-    const Floats got = of(*root(bytes).tier1()->fill()->values()->Get(0));
-    // A quarter of the sun's lux and the panel's lumens over the area, by the surfaces' colour, all round, of which kFillHue
-    // keeps its hue.
-    std::array<double, 3> want = ir::to_light(std::array<double, 3>{1, 0.5, 0.25});  // what is stated in sRGB, as light
-    const std::array<double, 3> sun_gives = ir::to_light(std::array<double, 3>{2, 1, 0});
-    if (automatic) {
-      std::array<double, 3> sent = ir::to_light(mean);
-      for (std::size_t k = 0; k < 3; ++k) sent[k] *= sun_gives[k] + 3;
-      for (std::size_t k = 0; k < 3; ++k) want[k] = 2 / std::numbers::pi * std::lerp(ir::light_luminance(sent), sent[k], kFillHue);
+/// What a surface at `x` that faces `n`, with all open about it, gets of what a frame says surfaces send on.
+std::array<double, 3> sent_at(const S::SentAround& sent, const std::array<double, 3>& x, const std::array<double, 3>& n) {
+  double all = 0;
+  std::array<double, 3> sum{};
+  for (std::uint32_t k = 0; k < sent.places()->size(); ++k) {
+    const S::Vec3f& p = *sent.places()->Get(k);
+    const double dx = p.x() - x[0], dy = p.y() - x[1], dz = p.z() - x[2], far = double(ir::kSentFar) * sent.reaches()->Get(k), v = std::pow(std::max(1 - (dx * dx + dy * dy + dz * dz) / (far * far), 0.), 3) / (far * far);
+    all += v;
+    for (std::uint32_t c = 0; c < 3; ++c) {
+      const auto at = [&](std::uint32_t j) { return double(sent.values()->Get(k * 15 + c * 5 + j)); };
+      sum[c] += v * (at(0) + at(1) * n[0] + at(2) * n[1] + at(3) * n[2]);
     }
-    for (std::size_t k = 0; k < 3; ++k) EXPECT_FLOAT_EQ(got[k], float(want[k]));
-    // More of it goes the way that the lamps' light does, by their share of all the light: of the panel's it is 3.
-    const auto* lean = root(bytes).tier1()->fill()->lean();
-    ASSERT_EQ(lean != nullptr, automatic);
-    if (!automatic) continue;
-    const Floats way = of(*lean->Get(0));
-    EXPECT_EQ(way[0], 0);
-    EXPECT_EQ(way[1], 0);
-    const double of_sun = ir::light_luminance(sun_gives);
-    EXPECT_FLOAT_EQ(way[2], float(-kFillLean * (sided ? 1 : of_sun / (of_sun + 3))));
   }
+  for (double& c : sum) c = std::max(c / all, 0.);
+  return sum;
+}
+S::LightT& automatic(Package& s) {
+  S::LightT& l = light_of(s, s.light(0, K::Fill));
+  l.automatic = true, l.mean_color = std::make_unique<S::Vec3>(0, 0, 0), l.area = 20, l.middle = std::make_unique<S::Vec3>(0, 0, 0), l.reach = 1;
+  return l;
 }
 
-// Of a panel's lumens all land on the surfaces where it stands among them; from far only what a thing of their size has of
-// them there, a quarter of the lux on what faces it; and nothing jumps as it moves from the one to the other.
-TEST(Lights, APanelFillsByWhatOfItReachesTheSurfaces) {
-  const FillSurfaces on{true, {.5, .5, .5}, 12, {1, 2, 3}, 2};
-  const auto from = [&](double away, bool two_sided = false) { return lands(on, {1, 2, 3 + away}, {0, 0, -1}, two_sided); };
-  for (const double away : {0., 1., 2.}) EXPECT_DOUBLE_EQ(from(away), 1 / 12.);
-  for (const double away : {4., 7., 100.}) {
-    EXPECT_NEAR(from(away), 1 / (4 * std::numbers::pi * away * away), 1e-15);
-    EXPECT_NEAR(from(away, true), from(away) / 2, 1e-15);
-    EXPECT_EQ(from(-away), 0) << "it shines the other way";
-    EXPECT_NEAR(from(-away, true), from(away) / 2, 1e-15);
-    EXPECT_NEAR(lands(on, {1 + away, 2, 3}, {-.6, 0, .8}, false), .6 * from(away), 1e-15);
-  }
-  for (double away = 2; away < 5; away += .001) EXPECT_NEAR(from(away), from(away + .001), 1e-4);
-  EXPECT_LE(lands({true, {}, 1000, {}, .001}, {0, 0, .01}, {0, 0, -1}, false), 1 / 1000.) << "never more than there is";
-  EXPECT_EQ(lands({true, {}, 0, {}, 0}, {0, 0, 1}, {0, 0, -1}, false), 0);
-}
-
-// In the open an environment is what is stated and so is a sky, whose underside gets no less than what things send on of its
-// mean; where all of the sky is shut out, that is left.
-TEST(Lights, WhatThingsSendOnOfTheSkyIsAFill) {
-  const std::array<double, 3> above{0.4, 0.62, 1}, level{0.72, 0.84, 1};  // as they are stated
-  const auto overhead = ir::to_light(above), horizon = ir::to_light(level);
-  for (const bool sky : {false, true})
-    for (const float below : {0.9f, 0.02f}) {
-      Package s;
-      stage(s);
-      const auto n = s.light(0, sky ? K::Sky : K::Environment);
-      s.base(n, P::LightColor, constant({above[0], above[1], above[2]}));
-      if (sky) s.base(n, P::HorizonColor, constant({level[0], level[1], level[2]})), s.base(n, P::GroundColor, constant({below, below, below}));
-      s.base(n, P::Illuminance, constant({2}));
-      const auto b = build(s);
-      ASSERT_TRUE(b);
-      const auto bytes = frame(*b);
-      const S::Tier1Section& t = *root(bytes).tier1();
-      const S::SkyValue& open = *t.sky()->values()->Get(0);
-      const Floats shut = of(*t.fill()->values()->Get(0));
-      EXPECT_EQ(t.fill()->lean(), nullptr);  // the same on all sides
-      for (std::size_t k = 0; k < 3; ++k) {
-        const double mean = sky ? (overhead[k] + horizon[k]) / 2 + below : 2 * overhead[k];  // twice it, of 2 lux
-        EXPECT_NEAR(shut[k], kSkySentOn * mean, 1e-6);
-        EXPECT_GT(shut[k], 0);
-        const auto all = [&](const S::Vec3f& side) { return of(side)[k] + shut[k]; };
-        EXPECT_NEAR(all(open.overhead()), std::max<double>(2 * overhead[k], shut[k]), 1e-6);
-        EXPECT_NEAR(all(open.horizon()), std::max<double>(2 * (sky ? horizon : overhead)[k], shut[k]), 1e-6);
-        EXPECT_NEAR(all(open.ground()), std::max<double>(2 * (sky ? below : overhead[k]), shut[k]), 1e-6);
-      }
-    }
-  // Beside an automatic fill, which leans as the lamps shine, by its share of the two.
+TEST(Lights, AStatedFillIsItsOwnColour) {
   Package s;
   stage(s);
+  const auto n = s.light(0, K::Fill);
   s.base(s.light(), P::Illuminance, constant({8}));
-  s.light(0, K::Environment);
-  S::LightT& l = light_of(s, s.light(0, K::Fill));
-  l.automatic = true, l.mean_color = std::make_unique<S::Vec3>(0.5, 0.5, 0.5), l.area = 20, l.middle = std::make_unique<S::Vec3>(0, 0, 0), l.reach = 1;
+  s.base(n, P::LightColor, constant({0.5, 0.25, 0.125}));
+  s.base(n, P::Illuminance, constant({2}));
   const auto b = build(s);
   ASSERT_TRUE(b);
   const auto bytes = frame(*b);
-  const auto& fill = *root(bytes).tier1()->fill();
-  const double sent = 1 / std::numbers::pi;
-  EXPECT_FLOAT_EQ(of(*fill.values()->Get(0))[1], float(sent + kSkySentOn));
-  EXPECT_FLOAT_EQ(of(*fill.lean()->Get(0))[2], float(-kFillLean * sent / (sent + kSkySentOn)));
+  is_light(of(*root(bytes).tier1()->fill()->values()->Get(0)), {1, .5, .25});
+  EXPECT_EQ(root(bytes).tier1()->sent(), nullptr) << "nobody asked for it";
 }
 
-// One that casts no shadows is what is stated, and there is no fill, by which alone a frame is darkened; but beside a fill,
-// where both are.
-TEST(Lights, ASkyThatCastsNoShadowsIsWholeUnlessTheSceneHasAFill) {
+// With suns alone an eighth of what they give comes from far off as well, in a clear sky's colour. Beside a fill that the author
+// states it does not: that is then all there is from far off.
+TEST(Lights, AStatedFillStandsBesideAnAutomaticOneInThePlaceOfDaylight) {
+  std::array<double, 3> got[2]{};
+  for (const bool stated : {false, true}) {
+    Package s;
+    s.camera();  // it sees one floor in the open, which gets nothing from itself
+    s.base(1, P::Translation, constant({0, 0, 5}));
+    s.mesh(0);
+    s.t().root = s.frames(1);
+    s.base(s.light(), P::Illuminance, constant({8}));
+    automatic(s);
+    if (stated) {
+      const auto mine = s.light(0, K::Fill);
+      s.base(mine, P::LightColor, constant({0.5, 0.25, 0.125}));
+      s.base(mine, P::Illuminance, constant({2}));
+    }
+    const auto b = build(s);
+    ASSERT_TRUE(b) << (b ? "" : refusal(s));
+    const auto bytes = frame(*b);
+    const S::Tier1Section& t = *root(bytes).tier1();
+    ASSERT_EQ(t.fill() != nullptr, stated);
+    if (stated) is_light(of(*t.fill()->values()->Get(0)), {1, .5, .25});
+    if (t.sent()) got[stated] = sent_at(*t.sent(), {0, 0, -5}, {0, 0, 1});
+  }
+  const auto sky = ir::to_light(kDaylightColor);
+  for (std::size_t k = 0; k < 3; ++k) {
+    EXPECT_NEAR(got[0][k], kDaylight * 8 / std::numbers::pi * sky[k], 1e-3);
+    EXPECT_NEAR(got[1][k], 0, 1e-6);
+  }
+}
+
+// A sky is what is stated, whatever stands beside it: what things keep off of it is told apart (scene::Around).
+TEST(Lights, ASkyIsWholeBesideAFillToo) {
   for (const auto kind : {K::Sky, K::Environment})
     for (const bool filled : {false, true}) {
       Package s;
@@ -332,13 +287,12 @@ TEST(Lights, ASkyThatCastsNoShadowsIsWholeUnlessTheSceneHasAFill) {
       s.base(n, P::Illuminance, constant({2}));
       if (kind == K::Sky) s.base(n, P::HorizonColor, constant({0.72, 0.84, 1})), s.base(n, P::GroundColor, constant({0.1, 0.2, 0.3}));
       light_of(s, n).casts_shadows = false;
-      if (filled) s.base(s.light(0, K::Fill), P::Illuminance, constant({0}));
+      if (filled) s.base(s.light(0, K::Fill), P::Illuminance, constant({1}));
       const auto b = build(s);
       ASSERT_TRUE(b);
       const auto bytes = frame(*b);
       const S::Tier1Section& t = *root(bytes).tier1();
       ASSERT_EQ(t.fill() != nullptr, filled);
-      if (filled) continue;
       const S::SkyValue& sky = *t.sky()->values()->Get(0);
       is_light(of(sky.overhead()), {.4, .62, 1}, 2);
       is_light(of(sky.horizon()), kind == K::Sky ? std::array{.72, .84, 1.} : std::array{.4, .62, 1.}, 2);
@@ -496,6 +450,7 @@ TEST(Lights, WhatIsWrongWithALightIsRefusedByName) {
       {K::Directional, [](Package& s, std::uint32_t n) { light_of(s, n).casts = std::make_unique<S::ThingsT>(), light_of(s, n).casts_shadows = false; }, "what casts its shadows, and has none"},
       {K::Sky, [](Package& s, std::uint32_t) { s.light(0, K::Sky); }, "a second Sky"},
       {K::Fill, [](Package& s, std::uint32_t) { s.light(0, K::Fill); }, "a second Fill"},
+      {K::Rectangle, [](Package& s, std::uint32_t) { automatic(s), automatic(s); }, "a second automatic Fill"},
       {K::Sky, [](Package& s, std::uint32_t) { s.light(0, K::Environment); }, "state one of them"},
       {K::Environment, [](Package& s, std::uint32_t) { s.light(0, K::Sky); }, "state one of them"},
   };
@@ -524,7 +479,6 @@ TEST(Lights, WhatNothingDrawsYetIsRefusedByName) {
   with("light_specular is a Light's", [](Package& s, std::uint32_t n, S::SurfaceT&) { s.base(n, P::LightSpecular, constant({0})); });
   with("specular is a Surface's", [](Package& s, std::uint32_t, S::SurfaceT&) { s.base(s.light(0, K::Directional), P::Specular, constant({0})); });
   with("is a strand of hair", [](Package&, std::uint32_t, S::SurfaceT& x) { x.strand = true; });
-  with("lights_others", [](Package&, std::uint32_t, S::SurfaceT& x) { x.lights_others = 0; });
 }
 
 TEST(Lights, APanelThatItsParentsShearIsRefusedAndOneThatTheyTurnIsNot) {
@@ -630,12 +584,11 @@ TEST(Lights, ASkysPictureTimesItsColourIsTurnedWhole) {
   const auto e = evaluator(*b);
   LightSteps light(impl_of(*e), std::array{n});
   const EvaluatedScene at = e->evaluate(0);
-  light.add({0, 0, 0}, [&](std::uint32_t i) -> const EvaluatedNode& { return at.nodes[i]; }, [&](std::uint32_t i) -> const Mat4& { return at.nodes[i].world; });
+  light.add(0, {0, 0, 0}, [&](std::uint32_t i) -> const EvaluatedNode& { return at.nodes[i]; }, [&](std::uint32_t i) -> const Mat4& { return at.nodes[i].world; });
   const FrameLight got = light.done();
   EXPECT_EQ(got.picture.at(0).color, (Floats{3, 1.5, .75}));
   const ir::SkyValue& sky = got.sky.at(0);
-  const Floats fill = got.fill.at(0).color;
-  for (const Floats& side : {sky.overhead, sky.horizon, sky.ground}) is_light({side[0] + fill[0], side[1] + fill[1], side[2] + fill[2]}, {1, .5, .25}, 6);
+  for (const Floats& side : {sky.overhead, sky.horizon, sky.ground}) is_light(side, {1, .5, .25}, 6);
 }
 
 TEST(Lights, ASkysPictureTurnsAndIsNeverShearedNorMirrored) {

@@ -430,7 +430,7 @@ TEST(LitGpu, APartOfALightIsTakenByItsOwnFactor) {
           for (auto* part : {&sky.overhead, &sky.horizon, &sky.ground}) for (float& v : *part) v *= matte;
           for (auto& part : sky.mirrored) for (float& v : part) v *= mirrored;
           s->sky.values = {sky};
-          s->fill.values = {{{.2f * matte, .1f * matte, .1f * matte}, {0, 0, -.3f}, {.2f * mirrored, .1f * mirrored, .1f * mirrored}, 1}};
+          s->fill.values = {{{.2f * matte, .1f * matte, .1f * matte}, {.2f * mirrored, .1f * mirrored, .1f * mirrored}, 1}};
         } else {
           for (scene::LampValue& v : s->lamps[1].value.values) v.specular = mirrored, v.diffuse = matte;
         }

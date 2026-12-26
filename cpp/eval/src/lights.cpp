@@ -101,7 +101,7 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   using K = S::LightKind;
   constexpr const ir::DiagnosticCode &kLines = ir::code("SURFACE_LINES_INVALID"), &kLight = ir::code("LIGHT_INVALID");
   bool ok = true;
-  std::int64_t environment = -1, sky = -1, fill = -1, pictured = -1;  // the first of each
+  std::int64_t environment = -1, sky = -1, fill = -1, automatic = -1, pictured = -1;  // the first of each
   each_node(pkg, [&](std::uint32_t i, const S::Node& n) {
     const auto wrong = [&](const ir::DiagnosticCode& code, const std::string& what) {
       refuse(d, code, pkg, i, what);
@@ -149,6 +149,10 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     } else if (l->angular_size() != ir::kSunAngularSize) {
       wrong(kLight, "states an angular_size, which a Directional light has and " + name + " has not");
     }
+    if (kind == K::Fill && l->automatic() && n.properties())
+      for (const S::Property* v : *n.properties())
+        if (v->id() == S::PropertyId::LightSpecular || v->id() == S::PropertyId::LightDiffuse)
+          wrong(kLight, "is an automatic Fill that states a part for matte or for mirrored light: what surfaces send on is light as any, which both get alike");
     if (kind == K::Rectangle) {
       if (!(l->width() > 0 && l->height() > 0) || !std::isfinite(l->width()) || !std::isfinite(l->height()))
         wrong(kLight, "is a rectangle whose width and height are not both finite and above 0");
@@ -207,7 +211,8 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       else wrong(kLight, std::string("is a second ") + what + "; a scene has one, and node " + std::to_string(first) + " is it");
     };
     if (kind == K::Sky) second(sky, "Sky");
-    if (kind == K::Fill) second(fill, "Fill");
+    // What the author gives from all round, and beside it what the surfaces send on of the lamps' light.
+    if (kind == K::Fill) l->automatic() ? second(automatic, "automatic Fill") : second(fill, "Fill");
     if (kind == K::Environment && environment < 0) environment = i;
     if ((kind == K::Sky && environment >= 0) || (kind == K::Environment && sky >= 0))
       wrong(kLight, "stands beside node " + std::to_string(kind == K::Sky ? environment : sky) +

@@ -60,7 +60,9 @@
 # card, as the writer's tier1 does.
 # C3 read (layers ordered by name): the comment at paint()'s apart(i) alone, changed alike in writer.cpp; what is written is
 # the same.
-frame_snapshot.cpp	5ccc28698b6b1b31d79ede0a8169c22e
+# What the scene's surfaces send on (SentAround): written by cpp/eval/src/frame_light.h for both writers, of the light as the frame
+# opens and at each step; a fill leans no more.
+frame_snapshot.cpp	3d082e34b14eed6ced813736a36a97ca
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 # N6 read (schema 69): a Density that a shader draws is read at the opening like any other (Gradient's step), and a snapshot

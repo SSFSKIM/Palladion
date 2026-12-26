@@ -84,7 +84,7 @@ class ParametricSurface(SurfaceHandle):
 
     def __init__(self, fn, *, u_range=(0, 1), v_range=(0, 1), resolution=32, color=None, color_by=None, palette=None,
                  color_range=None, lines=None, metalness=0.0, roughness=0.5, specular=1.0, normal=None, occlusion=None, emission=None,
-                 emission_strength=1, unlit: bool = False, double_sided: bool = True, casts_shadows: bool = True, material=None,
+                 emission_strength=1, unlit: bool = False, double_sided: bool = True, casts_shadows: bool = True, lights_others: float = 1, material=None,
                  key: str | None = None, checkerboard_colors=None):
         if checkerboard_colors:
             refuse_checkerboard(f"{type(self).__name__}(checkerboard_colors=...)")
@@ -93,7 +93,7 @@ class ParametricSurface(SurfaceHandle):
         nu, nv = surface_counts(resolution, 1, "resolution",
                                 written=f"{type(self).__name__}(..., resolution={resolution!r})")
         node = Surface(fn, u_range=u_range, v_range=v_range, samples=(nu + 1, nv + 1), double_sided=double_sided,
-                       casts_shadows=casts_shadows, key=key, type_name="ParametricSurface")
+                       casts_shadows=casts_shadows, lights_others=lights_others, key=key, type_name="ParametricSurface")
         surface_look(node, type(self).__name__, material=material, color=color, default="height", color_by=color_by,
                      palette=palette, color_range=color_range, metalness=metalness, roughness=roughness, specular=specular, normal=normal,
                      occlusion=occlusion, emission=emission, emission_strength=emission_strength, unlit=unlit)

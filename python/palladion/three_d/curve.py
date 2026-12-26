@@ -60,12 +60,12 @@ class Curve3D(SurfaceHandle):
 
     def __init__(self, curve, t_range=(0, 1), thickness=0.02, color=PURE_YELLOW, *, closed: bool = False, smooth: bool = True,
                  samples: int | None = None, metalness: float = 0.0, roughness: float = 0.5, specular: float = 1.0, emission=None, emission_strength=1,
-                 unlit: bool = False, casts_shadows: bool = True, key: str | None = None):
+                 unlit: bool = False, casts_shadows: bool = True, lights_others: float = 1, key: str | None = None):
         what = type(self).__name__
         r = _size(thickness, what, "thickness")
         if samples is not None and (isinstance(samples, bool) or not isinstance(samples, (int, np.integer)) or samples < 1):
             _refuse(f"{what}(samples={samples!r}): how many pieces it is drawn in, a whole number of at least 1")
-        look = dict(casts_shadows=casts_shadows, key=key, type_name=what)
+        look = dict(casts_shadows=casts_shadows, lights_others=lights_others, key=key, type_name=what)
         self._formula = self._line = None
         if callable(curve):
             if closed:
@@ -186,7 +186,7 @@ class Curve3D(SurfaceHandle):
                  (("base_color", 3), ("emission", 3), ("metalness", 1), ("roughness", 1), ("specular", 1))}
 
         def below(shape, key):
-            part = Surface(mesh=shape.mesh, casts_shadows=node.casts_shadows, key=key, type_name="Stretch")
+            part = Surface(mesh=shape.mesh, casts_shadows=node.casts_shadows, lights_others=node.lights_others, key=key, type_name="Stretch")
             part.base_color, part.emission = whole["base_color"], whole["emission"]
             for name in ("metalness", "roughness", "specular"):
                 setattr(part, name, whole[name][0])
