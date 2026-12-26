@@ -130,6 +130,7 @@ Sheet sheet(const Case& c) {
       s.indices.insert(s.indices.end(), {a, b, d, d, b, e});
     }
   for (int i = 0; i < 16; ++i) s.ends.clip[i] = float(clip[0].m[i]);
+  s.ends.extent = c.width | c.height << 16;
   for (int e = 0; e < 2; ++e)
     for (int col = 0; col < 4; ++col) {
       const double* v = clip[1 + e].m.data() + 4 * col;
