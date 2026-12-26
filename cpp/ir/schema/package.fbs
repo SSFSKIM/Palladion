@@ -161,7 +161,8 @@ enum PropertyId : ushort {
                       // moves with u) towards the way across it. Base 0
   Sheen = 84,         // 3: the soft bright rim that fibres standing off it give, as velvet's, a linear colour held to [0, 1]. Base 0
   SheenRoughness = 85, // 1: how wide that is, held to [0, 1]. Base 0.3
-  // 86 is another branch's, joined with it.
+  CutColor = 86,      // 3: linear: of a Surface that is a body, the colour of its cut faces. Where it is not stated: its
+                      // BaseColor times the mean of its colour image, in linear light and weighted by its alpha
   LightShadowed = 87,  // 1: of a FormLight, how much of it its FormPaint's casters take, from 0 to 1. Base 0
   PlaneTurn = 88,     // 4: a quaternion, as Rotation's: how the plane of an entry on one (WorldLayer.plane) is turned about its
                       // anchor, from the card that faces the layout's camera there, in that camera's axes: x right, y up,

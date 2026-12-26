@@ -1801,6 +1801,7 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::TintLights:
     case S::PropertyId::FilmGrain:
     case S::PropertyId::Exposure:
+    case S::PropertyId::CutColor:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -2158,6 +2159,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::TintLights:
     case S::PropertyId::FilmGrain:
     case S::PropertyId::Exposure:
+    case S::PropertyId::CutColor:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:

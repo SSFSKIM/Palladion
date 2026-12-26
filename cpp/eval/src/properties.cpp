@@ -106,7 +106,7 @@ constexpr PropertyInfo kRows[] = {
     {P::AnisotropyTurn, "anisotropy_turn", 1, {0}},
     {P::Sheen, "sheen", 3, {0, 0, 0}},
     {P::SheenRoughness, "sheen_roughness", 1, {0.3}},
-    {P(86), "", 1, {0}},  // taken by another branch, for a surface's cut; joined with it
+    {P::CutColor, "cut_color", 3, {0, 0, 0}},
     {P::LightShadowed, "light_shadowed", 1, {0}},
     {P::PlaneTurn, "plane_turn", 4, {0, 0, 0, 1}},
 };

@@ -520,6 +520,7 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::TintLights:
     case schema::PropertyId::FilmGrain:
     case schema::PropertyId::Exposure: return kind != schema::NodeKind::FrameFinish;
+    case schema::PropertyId::CutColor: return true;  // of a body that is cut open, which comes with the 52nd's other half
     default: return false;
   }
 }
@@ -571,6 +572,10 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     }
     if (id == P::LightSpecular || id == P::LightDiffuse || id == P::Specular) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name), id == P::Specular ? " is a Surface's" : " is a Light's", "");
+      continue;
+    }
+    if (id == P::CutColor) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): cut_color", " is of a surface that bounds a body", "");
       continue;
     }
     if (id == P::BlurSigma) {

@@ -84,6 +84,6 @@
 # 86: a view, what a camera sees as a picture: Footage.view (View, ViewGiven, Things), Read.frame of a
 #     Seen read, Composition.camera and laid_for (Eye).
 # 87: drawings on planes (LayerPlane, OnLayer, WorldLayer.plane, on, on_as; PlaneTurn), and the lens of a frame's camera
-#     (CameraStep.shift, aperture, focus).
+#     (CameraStep.shift, aperture, focus). CutColor has its number here and is no node's: it comes with solids cut open.
 version = 87
-fingerprint = "760039ffafa24912bc90d4fd0fbb9444c006ca44922ea324070de7b14a02f288"
+fingerprint = "c8a9bf5fabf18ca88f5dc85e17888b98031045882d4e3c3e147572ff0a6b4c23"

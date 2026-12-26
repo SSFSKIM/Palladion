@@ -277,6 +277,7 @@ class PropertyId(object):
     AnisotropyTurn = 83
     Sheen = 84
     SheenRoughness = 85
+    CutColor = 86
     LightShadowed = 87
     PlaneTurn = 88
 
