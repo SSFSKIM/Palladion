@@ -39,8 +39,8 @@ fix = "Correct the named draw's KernelGeometry (the message gives the pre-pass's
 
 [TIER1_CARD_UNSUPPORTED]
 severity = "error"
-summary = "A Tier-1 in-world card holds a 2D draw Tier 1 cannot draw: a stroke (cards draw fills; the typesetting library delivers strokes as fills), a paint other than a solid one, a colour or opacity outside [0, 1], a draw without a transform or geometry, or more than 65535 draws on one card."
-fix = "Correct the named card draw (the message gives the reason); convert a stroke to its fill before it reaches the card."
+summary = "A Tier-1 in-world card holds a 2D draw Tier 1 cannot draw: a stroke (cards draw fills; the typesetting library delivers strokes as fills), a paint other than a solid one, a blend mode, a colour or opacity outside [0, 1], a draw without a transform or geometry, or more than 65535 draws on one card; or the card has a group that shows as one (a fade, a blend, a clip or a mask)."
+fix = "Correct the named card draw (the message gives the reason); convert a stroke to its fill before it reaches the card. The frame loop draws every paint, blend and group on a card."
 
 [TIER1_LIGHTS_EXCEEDED]
 severity = "error"
