@@ -145,14 +145,14 @@ inline void register_tiled_capture(graph::Registry& r, bool stepped) {
   for (const auto cls : i.classes) require(r.prefer(i.kind, cls, {i.id}, &error));
 }
 
-// Most checks are of one member at a time.
+// Most checks are of one member at a time, and to the bit.
 inline Options records(Options o = {}) {
-  o.members = Options::Members::Records;
+  o.members = Options::Members::Records, o.exact = true;
   return o;
 }
 // Both, the front passes wherever they fit.
 inline Options fronted(Options o = {}) {
-  o.members = Options::Members::Both;
+  o.members = Options::Members::Both, o.exact = true;
   o.front_from = 0;
   return o;
 }

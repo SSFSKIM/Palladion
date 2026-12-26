@@ -227,9 +227,12 @@ inline Seen check_streams(const CpuStep& step) {
     const auto some = [&](auto&& is) {
       return std::ranges::any_of(r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]), [&](uint32_t e) { return e < kBorder && is(draws[e & kIndexMask].what); });
     };
-    const bool rare = some([](uint32_t what) { return (what & PAINT_RARE) != 0; }), drawn = some([](uint32_t what) { return PAINT_DRAWN(what); }) ||
+    const auto lean = [&](const Paint& p) {
+      return PAINT_LEAN(p.what) || ((p.kind() == PAINT_LINEAR || p.kind() == PAINT_RADIAL) && even_gradient(p.what, draws.gradients[p.gradient], t % lists.tiles_x, t / lists.tiles_x));
+    };
+    const bool rare = some([](uint32_t what) { return (what & PAINT_RARE) != 0; }), other = std::ranges::any_of(r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]), [&](uint32_t e) { return e < kBorder && !lean(draws[e & kIndexMask]); }), drawn = some([](uint32_t what) { return PAINT_DRAWN(what); }) ||
         std::ranges::any_of(r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]), [&](uint32_t e) { return e >= (kBorder | 2u << kBorderShift) && BLEND_FURTHER(draws.groups->ends[e & kEndMask].blend); });
-    hold(kind == (drawn || draws.above ? 3 : rare || levels > 2 ? 2 : levels - 1), "a tile in the list of other levels");
+    hold(kind == (drawn || draws.above ? 3 : other ? 2 : rare || levels > 1 ? 1 : 0), "a tile in the list of other levels");
     const auto w = plain_work(v.tile(t));
     const auto entries = v.tile(t).subspan(2, w.any_edged ? 0 : v.tile(t)[0]);
     const bool graded = std::ranges::any_of(entries, [&](uint32_t e) { return e < kBorder && draws[e & kIndexMask].kind() != PAINT_SOLID; });

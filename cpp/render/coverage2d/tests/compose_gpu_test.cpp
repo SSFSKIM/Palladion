@@ -499,6 +499,42 @@ TEST(CoverageCompose, TheFrontPassesGiveTheCpusPixelsAndIds) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
+// Without Options::exact a paint that is even in a tile is taken from 25 of its points: what that changes no eye sees, no
+// alpha at a point, and no id.
+TEST(CoverageCompose, PaintsFromAFewPointsAreTheSamePicture) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  const auto real = [](uint32_t half) {
+    const uint32_t e = half >> 10 & 31, m = half & 1023;
+    return (half >> 15 ? -1. : 1.) * (e ? std::ldexp(1024. + m, int(e) - 25) : std::ldexp(double(m), -24));
+  };
+  for (Options options : {fronted(), records()}) {
+    options.exact = false;
+    Arm arm;
+    arm.options = options;
+    Bench bench(*d, arm);
+    size_t differ = 0, all = 0;
+    double most = 0;
+    for (const Input& in : made())
+      bench.frame(in, [&](const NodeFrame& f, const graph::Instance&, const Pixels& got) {
+        const auto want = finished(f);
+        ASSERT_EQ(got.y5.size(), want.y5.size()) << in.name;
+        double off = 0;
+        for (size_t i = 0; i < got.y5.size(); ++i)
+          for (const uint32_t at : {0u, 16u}) {
+            const double by = std::fabs(real(got.y5[i] >> at & 0xffff) - real(want.y5[i] >> at & 0xffff));
+            ++all, differ += by != 0, off = std::max(off, by);
+          }
+        EXPECT_LE(off, 1. / 1023) << in.name;
+        most = std::max(most, off);
+        EXPECT_EQ(got.ids, want.ids) << in.name;
+      });
+    std::printf("{\"arm\": \"%s\", \"values\": %zu, \"differ\": %zu, \"most\": %.6f}\n", options.members == Options::Members::Both ? "front" : "records", all, differ, most);
+    EXPECT_GT(differ, 1000u);  // it was tried
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
 // So they do where every step's draws are bounded by what can be seen of them (src/seen.h), and not deep ones alone.
 TEST(CoverageCompose, WhatCannotBeSeenIsLeftOut) {
   PLD_GPU_OPEN(d, tk::options());

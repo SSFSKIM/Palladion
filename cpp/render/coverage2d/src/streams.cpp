@@ -74,7 +74,7 @@ TileLists tile_lists(const CpuStep& step, const ResidentPlaces* resident) {
 
   require(out.ends % kEndWords == 0, "coverage2d: the ends lie across the table's words");
   std::vector<uint32_t> flat;
-  std::array<std::vector<uint32_t>, 4> with_edges, with_complex;  // without levels, a few, many, drawn
+  std::array<std::vector<uint32_t>, 4> with_edges, with_complex;  // edged, few, many, drawn
   std::vector<FlatValue> values;
   Record last;  // the entries behind the last value
   const auto kind_of = [&](uint32_t entry, size_t tile) -> size_t {
