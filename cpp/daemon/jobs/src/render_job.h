@@ -187,6 +187,14 @@ bool loop_traces_rays();
 struct PackageFacts;  // frame_keys.h
 /// A warning where a package's lamps cast shadows and its pictures show none.
 void tell_shadows(const JobRequest&, const PackageFacts&, bool by_the_loop, ir::Diagnostics&);
+/// Whether the loop's device runs a package's shaders on surfaces. Opens the device.
+bool loop_draws_materials();
+/// And one where a surface has a plain look in the place of its shader's.
+void tell_looks(const PackageFacts&, bool by_the_loop, ir::Diagnostics&);
+/// Whether the loop's device is a Mac's. Opens it.
+bool loop_on_metal();
+/// And one for each thing in 3D that a Mac draws in a simpler way than a render host does.
+void tell_simpler(const PackageFacts&, const W::RenderSettings*, bool video, bool by_the_loop, ir::Diagnostics&);
 void require_frames(const dl::PackageFrames& pkg, const char* job);
 
 // ------------------------------------------------------------------ frames into a sink
