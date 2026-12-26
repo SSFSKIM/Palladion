@@ -313,11 +313,15 @@ class Solids(Owner):
         parts = [p for p in self.submobjects if p._has_own_points()] if kind == "glow" else ()
         if not parts:
             return super()._set_casts(kind, given, changes)
+        from .air import wide
+
         for part in parts:
             if isinstance(part, _Sweep):
                 raise NotImplementedError(f"{self!r} has no glow yet, as its angle follows a value: lay a P.Halo(center, radius) where it "
                                           "should shine")
-        for part in parts:
+        real = [getattr(p, "_real", p) for p in parts]
+        for part, h in zip(parts, real, strict=True):
+            h._glows_wide = max(wide(p) for p in real)  # one light round all of it
             part._set_casts(kind, given, changes)
         return self
 

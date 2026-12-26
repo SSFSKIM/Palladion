@@ -237,6 +237,12 @@ def half_sizes(h) -> tuple:
     return tuple(v * (1.0 if is_live(s) else abs(float(s))) for v, s in zip(_box(h)[1], size))
 
 
+def wide(h) -> float:
+    """How wide a solid's glow is by itself: as the solid is; of a rod as it is across, and wide enough to be seen along it."""
+    _, across, along = sorted(half_sizes(h))
+    return max(2 * across, .3 * along)
+
+
 def refuse_glow(h) -> None:
     from .curve import Curve3D
 

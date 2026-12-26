@@ -73,6 +73,8 @@ class Curve3D(SurfaceHandle):
                 _refuse(f"{what}(closed=True) is for a list of points: a function is closed where it comes back to its start")
             node = self._of_function(curve, t_range, r, samples, look, what)
         else:
+            if np.shape(t_range) != (2,) or tuple(t_range) != (0, 1):
+                _refuse(f"{what}(points, {t_range!r}): t_range is for a function; how thick it is goes by its name, thickness=.1")
             node = self._of_points(curve, r, closed, smooth, look, what)
         closes = (closed, True)
         surface_look(node, what, material=material, color=color, default=PURE_YELLOW, metalness=metalness, roughness=roughness, closes=closes)

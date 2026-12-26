@@ -805,9 +805,9 @@ class EffectsMixin:
 
 
 def _own_size(h) -> float:
-    from palladion.three_d.air import half_sizes
+    from palladion.three_d.air import wide
 
-    return 2 * max(half_sizes(h))
+    return h.__dict__.get("_glows_wide") or wide(h)
 
 
 def _put(ends: list) -> None:

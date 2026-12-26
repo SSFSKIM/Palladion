@@ -177,6 +177,8 @@ def test_what_is_made_of_several_solids_glows_as_they_do():
     arrow = P.Arrow3D().set_glow()
     assert (len(packed(vase)), len(packed(arrow))) == (1, 2)
     packed(other, play=(other.animate.set_glow(strength=2), other.animate.set_glow(False)))
+    one, = {p._said_casts["glow"][0][0].size for p in arrow.submobjects}  # one light round shaft and tip
+    assert .2 < one < .5
     turned = P.ValueTracker(1.0)
     with pytest.raises(NotImplementedError, match="P.Halo"):
         P.SolidOfRevolution(P.Polygon((0, 0, 0), (1, 0, 0), (1, 2, 0), (0, 2, 0)), angle=turned.get_value()).set_glow()

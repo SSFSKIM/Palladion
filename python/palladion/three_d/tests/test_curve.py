@@ -209,6 +209,8 @@ def test_v_comes_round_on_a_closed_tube_that_turns():
 def test_a_curve_wears_an_image_and_is_drawn_on_in_it():
     red = P.ImagePaint(np.full((4, 4, 3), (200, 30, 30), np.uint8))
     through = P.Curve3D([(0, 0, 0), (1, 0, 0), (1, 1, 0)], color=red)
+    with pytest.raises(Exception, match="thickness=.1"):
+        P.Curve3D([(0, 0, 0), (1, 0, 0)], .2)
     for curve in (through, P.Curve3D(lambda t: (t, t * t, 0), color=red, roughness=.2), P.Line3D(color=red)):
         assert [m.kind for m in curve.node.maps] == ["color"]
     through._in_stretches()
