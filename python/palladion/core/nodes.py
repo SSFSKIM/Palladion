@@ -2327,6 +2327,7 @@ class Surface(Node):
     a `color_by` of "vertex" colours it by.
 
     `color_scale`: the `ColorScale` (core/scales.py) that gives the colours of the numbers of `color_by`, in place of its own.
+    With `holes` some of a mesh's `values` may be none (nan), for a scale that has a colour for that.
 
     `trim_start` and `trim_end`: of a function's surface with `lines`, which share of the u range that the lines are counted
     over its own `u_range` is. Create sets them as it uncovers the surface, so that the lines stay where they are.
@@ -2356,7 +2357,7 @@ class Surface(Node):
                  samples=None, positions=None, indices=None, normals=None, crease: float | None = None,
                  mesh: tuple | None = None, double_sided: bool = False, color_by: ColorBy | None = None,
                  lines: SurfaceLines | None = None, casts_shadows: bool = True, resolution=None, uvs=None, uvs2=None,
-                 tangents=None, values=None, colors=None, **kw):
+                 tangents=None, values=None, colors=None, holes: bool = False, **kw):
         if resolution is not None:
             if samples is not None:
                 raise TypeError("Surface: give samples= (grid vertices along u and v) alone; resolution= is its "
@@ -2396,7 +2397,7 @@ class Surface(Node):
             points = meshes.numbers(positions, "positions", 3, "x, y, z for each position")
             corners = meshes.triangles(indices, len(points))
             n = np.zeros(0)  # none: flat
-            skin = [None if a is None else meshes.per_vertex(a, what, each, len(points))
+            skin = [None if a is None else meshes.per_vertex(a, what, each, len(points), holes and what == "values")
                     for a, what, each in ((uvs, "uvs", 2), (uvs2, "uvs2", 2), (tangents, "tangents", 4),
                                           (None if values is None else np.reshape(values, (-1, 1)), "values", 1),
                                           (colors, "colors", 4 if np.shape(colors)[-1:] == (4,) else 3))]

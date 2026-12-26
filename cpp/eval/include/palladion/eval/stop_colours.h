@@ -30,9 +30,20 @@ struct StopColours {
   static constexpr double kLabOf[3][3] = {{.2104542553, .7936177850, -.0040720468}, {1.9779984951, -2.4285922050, .4505937099}, {.0259040371, .7827717662, -.8086757660}};
   static constexpr double kConesFrom[3][3] = {{1, .3963377774, .2158037573}, {1, -.1055613458, -.0638541728}, {1, -.0894841775, -1.2914855480}};
   static constexpr double kLightFrom[3][3] = {{4.0767416621, -3.3077115913, .2309699292}, {-1.2684380046, 2.6097574011, -.3413193965}, {-.0041960863, -.7034186147, 1.7076147010}};
+  /// A cube root by Newton's steps, whose operations every processor rounds alike: std::cbrt's last bits are its library's.
+  static double cube_root(double x) {
+    if (!(std::fabs(x) > 0)) return x;
+    int e;
+    const double part = std::frexp(std::fabs(x), &e);
+    const int more = ((e % 3) + 3) % 3;
+    const double v = std::ldexp(part, more);  // from 1/2 to 4, and a cube of a power of two beside it
+    double y = .65 + .25 * v;                 // within 0.1 of it
+    for (int k = 0; k < 5; ++k) y -= (y * y * y - v) / (3 * y * y);
+    return std::copysign(std::ldexp(y, (e - more) / 3), x);
+  }
   static D3 oklab(const D3& rgb) {
     D3 v = times(kConesOf, rgb);
-    for (double& x : v) x = std::cbrt(x);
+    for (double& x : v) x = cube_root(x);
     return times(kLabOf, v);
   }
   static D3 from_oklab(const D3& lab) {

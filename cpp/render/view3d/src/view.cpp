@@ -370,11 +370,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
       const auto place = scene::value_place(*by);
       head.scale = place[0], head.shift = place[3];
     }
-    if (head.list = on.scale; head.list) {
-      const auto place = scene::scale_place(*draw.color_by).value_or(scene::ScalePlace{});
-      head.scale = place.scale, head.shift = place.shift;
-      if (!head.value) head.stride = std::uint32_t(draw.color_by->value);
-    }
+    if (head.list = on.scale; head.list && !head.value) head.stride = std::uint32_t(draw.color_by->value);
     heads_.emplace_back(on.first, head);
     std::uint32_t entry = on.first;
     for (const scene::SurfaceMap& m : draw.maps) {

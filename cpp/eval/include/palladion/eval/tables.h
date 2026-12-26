@@ -215,7 +215,9 @@ struct RowPlan {
     // Column leaves name one of `uses`, a component of an earlier value.
     std::shared_ptr<const Graph> graph;
     std::vector<std::uint32_t> outputs;
-    std::vector<std::uint32_t> leaves;  // a read of the composition, or kNone for time
+    std::vector<std::uint32_t> leaves;  // a read of the composition, kNone for time, or kAhead and which output of `ahead`
+    static constexpr std::uint32_t kAhead = 1u << 31;
+    std::shared_ptr<const Program> ahead;  // what one number says for every row, worked out on the CPU in 64 bits
     struct Use {
       std::uint32_t value = 0, component = 0;
       bool operator==(const Use&) const = default;
@@ -302,8 +304,8 @@ class RowTables {
  private:
   friend class RowWorking;
   struct Leaf {
-    enum class Kind : std::uint8_t { Time, Read, Column, Table } kind;
-    std::uint32_t index = 0;  // Read, Column: the composition's
+    enum class Kind : std::uint8_t { Time, Read, Column, Table, Ahead } kind;
+    std::uint32_t index = 0;  // Read, Column: the composition's; Ahead: the output of `ahead`
     ir::Hash hash;            // Table: a sampled function's
   };
   struct Formula {
@@ -312,6 +314,7 @@ class RowTables {
     std::shared_ptr<const Graph> part;  // it: the index of a leaf is its place in `leaves`
     std::vector<std::uint32_t> outputs;
     std::vector<Leaf> leaves;
+    std::shared_ptr<const Program> ahead;  // of the moment alone, its leaves of Kind::Ahead (scales.h without_scales)
     bool numbers = false;  // it reads the author's number of the row
   };
   struct Held {

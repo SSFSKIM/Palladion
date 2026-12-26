@@ -3528,13 +3528,15 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     if (share == 1) d.material.base_color = {0, 0, 0, alpha};
     std::vector<GradientStop> stops;
     for (const auto& [place, rgb] : by.stops) stops.push_back({place, {rgb[0], rgb[1], rgb[2], 1}});
-    d.color_by = ValueColor{by.value, by.low, by.high, kept_list(make_stop_list(std::move(stops), by.interpolation, false)), share, p.kernel.value, {}};
+    d.color_by = ValueColor{by.value, by.low, by.high, nullptr, share, p.kernel.value, {}};
     if (by.scale) {
-      const std::array<double, 4>& range = n.paints->shader[0];
-      d.color_by->low = f32(range[0]), d.color_by->high = f32(range[1]);
-      ValueColor::Scale& s = d.color_by->scale.emplace(by.scale->ratio);
-      for (std::size_t k = 0; k < 3; ++k) s.none[k] = by.scale->none ? float(StopColours::decoded((*by.scale->none)[k])) : f32(base[k]);
+      const double low = n.paints->shader[0][0], high = n.paints->shader[0][1];
+      d.color_by->low = f32(low), d.color_by->high = f32(high);
+      d.color_by->scale = scale_of(*by.scale, low, high, stops);
+      if (const auto& none = by.scale->none(); !none)
+        for (std::size_t k = 0; k < 3; ++k) d.color_by->scale->none[k] = f32(base[k]);
     }
+    d.color_by->stops = kept_list(make_stop_list(std::move(stops), by.interpolation, false));
   }
   if (p.lines && p.lines->color[3] > 0 && d.kind == Draw3::Kind::Kernel)
     d.lines = SurfaceLines{p.lines->u, p.lines->v, p.lines->color, p.lines->width, {f32(clamp01(n[P::TrimStart][0])), f32(clamp01(n[P::TrimEnd][0]))}};

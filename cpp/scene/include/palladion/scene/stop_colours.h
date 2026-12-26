@@ -7,6 +7,7 @@
 #include <optional>
 #include <vector>
 
+#include "palladion/eval/scales.h"
 #include "palladion/eval/stop_colours.h"
 #include "palladion/scene/description.h"
 
@@ -45,38 +46,42 @@ inline std::array<float, 4> value_place(const ValueColor& c) {
   return f;
 }
 
-/// The same of a scale's (ValueColor::Scale): the number n lies at n · scale + shift, or with `log` not 0 at
-/// log(n · scale) · log, held between 0 and 1. Nothing where no number has a place.
-struct ScalePlace {
-  float scale = 0, shift = .5f, log = 0;
-};
-inline std::optional<ScalePlace> scale_place(const ValueColor& c) {
-  const double low = c.low, high = c.high;
-  if (low == high) return ScalePlace{};
-  ScalePlace p;
-  if (c.scale->ratio) p = {float(1 / low), 0, float(1 / std::log(high / low))};
-  else p = {float(1 / (high - low)), float(-low / (high - low)), 0};
-  if (!std::isfinite(p.scale) || !std::isfinite(p.shift) || !std::isfinite(p.log)) return std::nullopt;
-  return p;
+/// `scale` where its range is from `low` to `high`, as a surface wears it; what it has no colour for is black. `stops`, its own
+/// list as floats, become the one colour of a range that has no width.
+inline ValueColor::Scale scale_of(const eval::ColourScale& scale, double low, double high, std::vector<GradientStop>& stops) {
+  ValueColor::Scale out;
+  if (const auto& none = scale.none())
+    for (std::size_t k = 0; k < 3; ++k) out.none[k] = float(StopColours::decoded((*none)[k]));
+  if (!scale.spans(low, high)) return out;
+  if (low == high) {
+    const auto c = scale.at(.5);
+    stops = {{0, {float(c[0]), float(c[1]), float(c[2]), 1}}}, out.edges = {0};
+    return out;
+  }
+  out.ratio = scale.spacing() == schema::ScaleSpacing::Ratio, out.falls = high < low;
+  for (std::size_t i = 0; i < stops.size(); ++i) out.edges.push_back(scale.edge(i, low, high));
+  return out;
 }
 
 /// A scale's list as the shaders work its colours out (view3d/images.slang ScaleColours): how many stops follow and in which
-/// space, the logarithm's factor and whether two stops lie at one place; what has no number, in linear light; what `share` of
-/// the scale's colour is mixed with; and per stop its place and its colour in the space. No stop where no number has a place.
+/// space, whether they lie by ratio (1) and whether two lie at one place (2), and by what the numbers are multiplied so that
+/// they rise with the list; what has no number, in linear light; what `share` of the scale's colour is mixed with; and per
+/// stop the first number that has reached it, so multiplied, and its colour in the space. No stop where no number has a colour.
 inline std::vector<std::array<float, 4>> scale_list(const ValueColor& c, const Vec4& base) {
-  const auto place = scale_place(c);
   const auto& stops = c.stops->stops;
-  const float count = place ? float(stops.size()) : 0, share = c.share;
+  const auto& at = c.scale->edges;
+  const float share = c.share, way = c.scale->falls ? -1.f : 1.f;
   bool edges = false;
   for (std::size_t i = 1; i < stops.size(); ++i) edges |= stops[i].place == stops[i - 1].place;
   std::vector<std::array<float, 4>> out;
-  out.push_back({count, float(int(c.stops->interpolation)), place ? place->log : 0, edges ? 1.f : 0.f});
+  out.push_back({float(at.size()), float(int(c.stops->interpolation)), float((c.scale->ratio ? 1 : 0) + (edges ? 2 : 0)), way});
   const auto mixed = [&](std::size_t k) { return share == 1 ? c.scale->none[k] : base[k] + (c.scale->none[k] - base[k]) * share; };
   out.push_back({mixed(0), mixed(1), mixed(2), 0});
   out.push_back({base[0], base[1], base[2], share});
-  for (const GradientStop& s : stops) {
-    const auto v = StopColours::into(s.color, c.stops->interpolation, false);
-    out.push_back({s.place, float(v[0]), float(v[1]), float(v[2])});
+  for (std::size_t i = 0; i < at.size(); ++i) {
+    const auto v = StopColours::into(stops[i].color, c.stops->interpolation, false);
+    const float number = c.scale->falls ? std::nextafter(-at[i], INFINITY) : at[i];  // where they fall, one there belongs to the stop before
+    out.push_back({number, float(v[0]), float(v[1]), float(v[2])});
   }
   return out;
 }

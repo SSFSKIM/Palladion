@@ -149,21 +149,24 @@ struct ScaleColours {
     DrawRec* draws;
     uint first;
     PER_PIXEL float4 entry(uint i) { return draws[first + (i >> 2)].mvp[i & 3u]; }
-    PER_PIXEL float4 stop(uint i) { return entry(3u + i); }  // its place, and its colour in the space that is mixed in
+    PER_PIXEL float4 stop(uint i) { return entry(3u + i); }  // its number, and its colour in the space that is mixed in
 
-    // The last stop at `t` or before it, or the first.
-    PER_PIXEL uint before(float t, uint count) {
+    // The last stop that `n` has reached, or the first: the numbers themselves are compared, as ColourScale::colour does, so
+    // that whatever has the number a stop is at has that stop's colour.
+    PER_PIXEL uint reached(float n, uint count) {
         uint i = 0u;
-        for (uint n = count; n > 1u;) {
-            const uint half = n / 2u;
-            if (stop(i + half).x <= t) { i += half; n -= half; }
-            else n = half;
+        for (uint many = count; many > 1u;) {
+            const uint half = many / 2u;
+            if (stop(i + half).x <= n) { i += half; many -= half; }
+            else many = half;
         }
         return i;
     }
     // In linear light, between a stop and the one after it.
-    PER_PIXEL float3 between(float4 a, float4 b, float t, float space) {
-        float3 c = lerp(a.yzw, b.yzw, b.x > a.x ? saturate((t - a.x) / (b.x - a.x)) : 0.0);
+    PER_PIXEL float3 between(float4 a, float4 b, float n, bool ratio, float space) {
+        float s = 0.0;
+        if (b.x > a.x) s = saturate(ratio ? log(max(n / a.x, 1e-37)) / log(b.x / a.x) : (n - a.x) / (b.x - a.x));
+        float3 c = lerp(a.yzw, b.yzw, s);
         if (space == 2.0) {  // OKLab
             const float3 l = c.x + float3(0.3963377774, -0.1055613458, -0.0894841775) * c.y + float3(0.2158037573, -0.0638541728, -1.2914855480) * c.z;
             const float3 v = l * l * l;
@@ -173,40 +176,40 @@ struct ScaleColours {
         c = saturate(c);
         return space == 0.0 ? select(c <= 0.04045, c / 12.92, pow((c + 0.055) / 1.055, 2.4)) : c;
     }
-    // The colour of the number `n`, which `scale` and `shift` give its place and which changes by `by` from this pixel to
-    // the next: where two colours meet, the mean of those over a pixel's width.
-    PER_PIXEL float3 at(float n, float2 by, float scale, float shift) {
-        const float4 head = entry(0u), base = entry(2u);  // how many stops, the space, the logarithm's factor, edges; what it is mixed with, and how much
-        const uint count = uint(head.x);
+    // The colour of the number `n`, which changes by `by` from this pixel to the next: where two colours meet, the mean of
+    // those over a pixel's width.
+    PER_PIXEL float3 at(float n, float2 by) {
+        const float4 head = entry(0u), base = entry(2u);  // how many stops, the space, 1: by ratio and 2: edges, the way; what it is mixed with, and how much
+        const uint count = uint(head.x), kind = uint(head.z);
         const float3 none = entry(1u).rgb;
-        float t = n * scale + shift;
-        by *= scale;
-        if (count == 0u || (asuint(n) & 0x7FFFFFFFu) > 0x7149F2CAu || (head.z != 0.0 && t < 0.0)) return none;  // no number, or past 1e30
-        if (head.z != 0.0) {
-            by *= head.z / max(t, 1e-30);
-            t = t > 0.0 ? log(t) * head.z : head.z < 0.0 ? 1.0 : 0.0;
-        }
-        const float reach = 0.5 * min(length(by), 1e6);
-        float3 c;
-        if (head.w == 0.0 || !(reach > 1e-6)) {
-            const float held = saturate(t);
-            const uint i = before(held, count);
-            c = between(stop(i), stop(min(i + 1u, count - 1u)), held, head.y);
+        if (count == 0u || (asuint(n) & 0x7FFFFFFFu) > 0x7149F2CAu) return none;  // no number, or past 1e30
+        n *= head.w;
+        const bool ratio = (kind & 1u) != 0u;
+        const float side = ratio ? sign(stop(0u).x) : 0.0;  // where a number has a ratio to the stops, of what sign it is
+        // What the pixel sees goes from n - reach to n + reach, here from -1 to 1: counted from its middle, however large
+        // the numbers are.
+        const float reach = min(0.5 * length(by), 1e30);
+        float seen = 1.0;  // how much of it has a colour
+        float3 c = 0.0;
+        if (!((kind & 2u) != 0u || side * n < reach && ratio) || !(reach > 2.4e-7 * abs(n))) {
+            if (side * n < 0.0) return none;
+            const uint i = reached(n, count);
+            c = between(stop(i), stop(min(i + 1u, count - 1u)), n, ratio, head.y);
         } else {
-            const float end = t + reach;
-            float from = t - reach;
-            uint i = before(saturate(from), count);
-            c = 0.0;
+            const float zero = clamp(-n / reach, -1.0, 1.0), end = side < 0.0 ? zero : 1.0;
+            float from = side > 0.0 ? zero : -1.0;
+            seen = 0.5 * (end - from);
+            uint i = reached(n + reach * from, count);
             for (uint k = 0u; k < count; ++k, ++i) {
                 const float4 a = stop(min(i, count - 1u)), b = stop(min(i + 1u, count - 1u));
-                const float to = i + 1u < count ? clamp(b.x, from, end) : end;
-                if (to > from) c += between(a, b, 0.5 * (from + to), head.y) * (to - from);
+                const float to = i + 1u < count ? clamp((b.x - n) / reach, from, end) : end;
+                if (to > from) c += between(a, b, n + reach * 0.5 * (from + to), ratio, head.y) * (0.5 * (to - from));
                 from = to;
                 if (!(to < end)) break;
             }
-            c /= 2.0 * reach;
         }
-        return base.a == 1.0 ? c : lerp(base.rgb, c, base.a);
+        if (base.a != 1.0) c = lerp(base.rgb * seen, c, base.a);
+        return seen < 1.0 ? c + none * (1.0 - seen) : c;
     }
 };
 
@@ -231,7 +234,9 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
                                           : float3(asfloat(t.vertices[head.value + head.stride * t.at.x]), asfloat(t.vertices[head.value + head.stride * t.at.y]),
                                                    asfloat(t.vertices[head.value + head.stride * t.at.z]));
         const ScaleColours scale = { draws, head.list };
-        d.base.rgb = scale.at(dot(n, w), float2(dot(n, wx), dot(n, wy)), head.scale, head.shift);
+        // From the first corner's on, so that a triangle whose corners have one number has that very number all over.
+        const float2 more = n.yz - n.x;
+        d.base.rgb = scale.at(n.x + dot(more, w.yz), float2(dot(more, wx.yz), dot(more, wy.yz)));
     } else if (head.value != 0u) {
         const float3 n = float3(asfloat(t.vertices[head.value + head.stride * t.at.x]), asfloat(t.vertices[head.value + head.stride * t.at.y]),
                                 asfloat(t.vertices[head.value + head.stride * t.at.z]));

@@ -123,6 +123,82 @@ def test_it_follows_its_scale(tmp_path, pld_ir) -> None:  # noqa: F811
                 assert len({v for _, v in strong}) >= 2, (f, i)
 
 
+def test_one_made_after_its_scale_has_moved_says_what_the_scale_is_then(tmp_path, pld_ir) -> None:  # noqa: F811
+    scene = P.Scene(fps=10)
+    heat = P.ColorScale("inferno", (0, 40))
+    scene.add(P.Dot(key="dot", color=heat(20)))
+    scene.play(heat.animate(rate_func=P.linear).set(range=(0, 80)), run_time=1)
+    late = P.ColorBar(heat)
+    note = P.Dot(key="note").move_to(late.n2p(80))
+    late.strip.node.key = "strip"
+    scene.add(late, note)
+    scene.play(heat.animate(rate_func=P.linear).set(range=(0, 20)), run_time=1)
+    for k, m in enumerate(late._marks):
+        m.tick.node.key = f"tick{k}"
+    ev = _run(scene, tmp_path, pld_ir)
+    for f, high in ((10, 80), (15, 50), (19, 26)):
+        strip = ev.points("strip", f)
+        low, length = strip.min(axis=0)[1], np.ptp(strip, axis=0)[1]
+        there = [(m.value, ev.points(f"tick{k}", f).mean(axis=0)[1]) for k, m in enumerate(late._marks) if float.fromhex(ev.node(f"tick{k}", f)["opacity"]) > .5]
+        assert len(there) >= 3 and all(abs(y - low - v / high * length) < 1e-6 for v, y in there), (f, there)
+    assert values(late, (0, 80)) == [0, 20, 40, 60, 80] and values(late, (0, 20)) == [0, 5, 10, 15, 20]
+    before = P.ColorBar(P.ColorScale("inferno", (0, 40)))
+    assert not before._live
+    follows = P.ColorScale("inferno", (0, 40))
+    follows.set(range=(0, P.ValueTracker(3).value))
+    with refused("ranges="):
+        P.ColorBar(follows)
+    with refused("ranges="):
+        scene.play(heat.animate.set(range=(0, P.ValueTracker(3).value)))
+
+
+@pytest.mark.parametrize("route, log", [([(0, 1), (0, 1000)], False), ([(0, 1000), (0, 1)], False), ([(-5, 5), (100, 104)], False), ([(3, 7), (0, 2000), (20, 60)], False),
+                                        ([(1, 10), (1, 1e9)], True), ([(1e-6, 1), (1, 3), (1, 1e6)], True)])
+def test_every_range_on_the_way_has_its_numbers(route, log) -> None:
+    """How long a range stays at one of them is not known: an easing, or the value it follows, may stop anywhere."""
+    heat = P.ColorScale("inferno", route[0], log=log)
+    bar = P.ColorBar(heat, ranges=route[1:])
+    size = lambda low, high: abs(math.log(high / low)) if log else abs(high - low)
+    for (a, b), (c, d) in zip(route, route[1:]):
+        few = None  # where one step hands over to the next the numbers of both are gone, and for a little while there may be one alone
+        for t in np.unique([*np.geomspace(1e-9, 1, 400), *(1 - np.geomspace(1e-9, 1, 400)), *np.linspace(0, 1, 100)]):
+            low, high = a + (c - a) * t, b + (d - b) * t
+            moment, shown = bar._ways.at(np, low, high), []
+            for m in bar._marks:
+                at, much = moment.of(m)
+                if m.form is not None and much > .5:
+                    shown.append((float(at), m.value))
+            few = None if len(shown) >= 2 else few or (low, high)
+            assert few is None or .8 < size(low, high) / size(*few) < 1.25, (t, low, high, shown)
+            shown.sort()
+            assert all(q - p > .15 for (p, _), (q, _) in zip(shown, shown[1:])), (t, shown)
+
+
+def test_a_range_turned_round_has_the_middle_colour_for_a_moment_and_its_place(tmp_path, pld_ir) -> None:  # noqa: F811
+    scene = P.Scene(fps=10)
+    heat = P.ColorScale("inferno", (0, 10))
+    bar = P.ColorBar(heat)
+    notes = {v: P.Dot(key=f"note{v}", color=heat(v)).move_to(bar.n2p(v)) for v in (0, 5, 7)}
+    bar.strip.node.key = "strip"
+    scene.add(bar, *notes.values())
+    scene.play(heat.animate(rate_func=P.linear).set(range=(10, 0)), run_time=1)
+    for k, m in enumerate(bar._marks):
+        m.tick.node.key = f"tick{k}"
+    ev = _run(scene, tmp_path, pld_ir)
+    strip = ev.points("strip", 5)
+    length = np.ptp(strip, axis=0)[1]
+    want = heat.node.at(5, 0, 10)[:3]
+    for v in notes:
+        assert abs(ev.points(f"note{v}", 5).mean(axis=0)[1] - (strip.min(axis=0)[1] + strip.max(axis=0)[1]) / 2) < 1e-6
+        assert np.allclose(ev.prop(f"note{v}", "fill_color", 5), want, atol=1e-6)
+    for f in range(10):
+        there = sorted((ev.points(f"tick{k}", f).mean(axis=0)[1], m.value) for k, m in enumerate(bar._marks) if float.fromhex(ev.node(f"tick{k}", f)["opacity"]) > .02)
+        assert all(b - a > .05 * length for (a, _), (b, _) in zip(there, there[1:])), (f, there)
+        assert all(np.isfinite(y) for y, _ in there)
+    moment = bar._ways.at(np, 5., 5.)
+    assert [m.value for m in bar._marks if moment.beyond(m.value) < 0] == [m.value for m in bar._marks if m.value == 5]
+
+
 def test_a_bar_of_names() -> None:
     kind = P.ColorScale({"ill": P.RED, "well": P.BLUE}, missing=P.GRAY)
     row, column = P.ColorBar(kind), P.ColorBar(kind, "people", missing="not asked", direction=P.DOWN)
