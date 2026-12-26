@@ -948,7 +948,7 @@ TEST(LampChanges, GoByTheLampToo) {
   ASSERT_NO_FATAL_FAILURE(w.open(8));
   auto lamp = sun({.5f, 0, 1}, .02f);
   std::vector<scene::LampValue> at(8, lamp.value.values[0]);
-  for (U k = 0; k < 4; ++k) at[k].direction = {-.45f, 0, -.9f};
+  for (U k = 0; k < 4; ++k) at[k].direction = {-.5f, 0, 1};
   lamp.value = decltype(lamp.value)::of(at);
   const auto answers = std::make_shared<scene::ShaderCall>();
   answers->point = schema::ShaderPoint::PaintedSurface;
