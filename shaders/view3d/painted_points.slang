@@ -55,7 +55,8 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
         const bool named_here = any(which == k);
         mine |= named_here ? 1u << k : 0u;
         if (!named_here) o.unshaded += light;
-        if (!named_here && (falls <= 0.0 || (uses & kUsesTogether) == 0u)) continue;
+        // The varied one is found here for all that reads it below, `together` or not.
+        if (!named_here && !(Longer && k == varied.lamp) && (falls <= 0.0 || (uses & kUsesTogether) == 0u)) continue;
         // None of a lamp that sends nothing this way, such as a panel seen from behind: its shares are 1, as of all that is not asked.
         Amount share = strong > 0.0 ? lampShare<Longer>(lit, p, s, spot, near, k, fits) : Amount(0.0);
         const bool varies = Longer && k == varied.lamp;

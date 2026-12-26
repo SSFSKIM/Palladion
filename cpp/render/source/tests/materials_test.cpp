@@ -604,6 +604,7 @@ struct Swarm : eval::test::Rows {
   bool copies = true, told = false, moves = false, clear = false;  // clear: each as much as its row says
   bool marks = false;  // painted in brush marks, in the soft shadow of a card that stands still
   bool beside = false;  // the floor goes along, whatever the copies do
+  bool halves = false;  // red without the lamp and green with it, under a card that goes past
   U sun = 0;
   static double share(U k) { return 0.3 + 0.05 * k; }
   static double angle(U k) { return 0.5 * k; }
@@ -620,6 +621,11 @@ struct Swarm : eval::test::Rows {
   }
   /// The value of each field, by the row's columns or by the numbers of row `k`.
   U material(const std::function<schema::ValueUnion(int column, U width)>& of) {
+    if (halves) {
+      const U shader = this->shader(At::PaintedSurface, "Halves", kLook);
+      shader_of(shader).lamps = {sun}, shader_value(shader, "least", {0.25});
+      return shader;
+    }
     if (marks) {
       const U shader = this->shader(At::PaintedSurface, "Marks", kLook);
       shader_of(shader).lamps = {sun};
@@ -659,6 +665,11 @@ struct Swarm : eval::test::Rows {
     base(floor, P::BaseColor, constant({0.4, 0.4, 0.45}));
     if (beside) tween(floor, P::Translation, span, constant({0, 0, 0}), constant({0.2, 0, 0}));
     if (marks) sun = in_soft_shadow(*this, {-0.6, -0.4, 1.4});
+    if (halves) {
+      sun = light(), pkg->composition->nodes[sun]->kind.AsLight()->casts_shadows = true;
+      const U over = card(0);
+      tween(over, P::Translation, span, constant({-2.4, 0.4, 1.2}), constant({0.4, 0.4, 1.2})), base(over, P::Scale, constant({0.6, 0.6, 0.6}));
+    }
     const auto drift = [&](U n) { if (moves) tween(n, P::Translation, span, constant({0, 0, 0}), constant({0.7, 0.2, 0})); };
     if (copies) {
       const U rows = table(kRows);
@@ -763,6 +774,27 @@ TEST_F(Materials, TheMarksOfACopyGoWithIt) {
     ASSERT_NO_FATAL_FAILURE(draw(of_rows.open(ask.frames), ask, copies));
     ASSERT_NO_FATAL_FAILURE(draw(of_nodes.open(ask.frames), ask, nodes));
     expect_near(copies, nodes);
+  }
+}
+
+TEST_F(Materials, AShadowThatGoesPastACopyIsSmearedInItsOwnTones) {
+  if (!device->facts().rays.enabled) GTEST_SKIP() << "no shadows without rays";
+  const Ask ask{.steps = 4, .frames = 2, .two_views = true};
+  Pictures copies, nodes;
+  Swarm of_rows, of_nodes;
+  of_rows.halves = of_nodes.halves = true, of_nodes.copies = false;
+  ASSERT_NO_FATAL_FAILURE(draw(of_rows.open(ask.frames), ask, copies));
+  ASSERT_NO_FATAL_FAILURE(draw(of_nodes.open(ask.frames), ask, nodes));
+  expect_near(copies, nodes);
+  for (const Pictures& of : {copies, nodes}) {
+    std::size_t smeared = 0, between = 0;
+    for (std::size_t k = 0, each = of.at(0).size() / (kWide * kHigh); k + 2 < of[0].size(); k += each) {
+      const std::uint8_t* c = of[0].data() + k;
+      smeared += c[0] > 80 && c[1] > 80 && c[2] < 60, between += c[2] > c[0] + 40 && c[2] > c[1] + 40;
+    }
+    std::printf("[materials] %zu pixels go from red to green, %zu show what lies between\n", smeared, between);
+    EXPECT_GT(smeared, 100u);
+    EXPECT_LT(between, 10u);
   }
 }
 

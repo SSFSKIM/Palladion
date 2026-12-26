@@ -174,6 +174,12 @@ const view3d::FrameData& view_of(const void* frame) {
   if (!view) throw std::invalid_argument("shadows: the frame context holds no view");
   return *view;
 }
+// Of a node with a table of what moves: it may be there though no thing does (add_changes).
+Movers movers_of(const Node& n, const scene::FrameDescription& d) {
+  Movers m = movers(d, n.params[kStep].u);
+  m.any = true;
+  return m;
+}
 // What Frame and all that follows it come to.
 A values_room(const Node& n, const void* frame) {
   const auto& d = *regions::FrameContext::from(frame).description;
@@ -181,7 +187,7 @@ A values_room(const Node& n, const void* frame) {
   const bool some = lights_some(*d.scene3, lamps), answer = some_answer(n);
   const std::size_t chunks = some || answer || some_moves(n) ? view3d::chunk_draws(view_of(frame)).size() : 0;
   return sizeof(Frame) + (insides(*d.scene3, lamps).empty() ? 0 : insides_bytes(d.scene3->draw_count)) + (some ? (4 * chunks + 15) / 16 * 16 : 0) +
-         after_bytes(some_glass(n) ? taken_by(*d.scene3) : view3d::Takes{}, some_moves(n) ? movers(d, n.params[kStep].u) : Movers{}, some_moves(n) ? chunks : 0) +
+         after_bytes(some_glass(n) ? taken_by(*d.scene3) : view3d::Takes{}, some_moves(n) ? movers_of(n, d) : Movers{}, some_moves(n) ? chunks : 0) +
          (answer ? answers_bytes(chunks) : 0);
 }
 
@@ -198,8 +204,9 @@ Sizes sizes(const SizeContext& c) {
   return s;
 }
 
-// `scenes`: how many of rays::Scenes; `own`: the slot of those that ask for themselves. What it wrote, in bytes.
-A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U copies) {
+// `scenes`: how many of rays::Scenes; `own`: the slot of those that ask for themselves; `record`: bytes of a surface in `rest`. What it
+// wrote, in bytes.
+A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U copies, U record = 4) {
   const auto& d = *regions::FrameContext::from(c.frame).description;
   const Node& n = *c.nodes[0];
   const Asked a = asked_of(*d.scene3, n);
@@ -215,7 +222,7 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U cop
   put_points(f);
   f.solid = scenes == 2 || (scenes && !some_glass(n)), f.sheer = some_glass(n);
   put_glass(regions::FrameContext::from(c.frame).producers.rays.get(), f);
-  f.room = U(c.sizes.output_bytes[0][kRest] / 4);
+  f.room = U(c.sizes.output_bytes[0][kRest] / record);
   f.list = U((c.sizes.slots[own] - kOwnHead) / 8);
   view3d::Takes taken;
   if (some_glass(n)) {
@@ -224,7 +231,7 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U cop
     // takes most of the light would leave the picture half as far off again (perf/tools/shadows), and gain a tenth.
     if (taken.at_most(view3d::takes(1 - kClear))) f.apart = kGlassRays;
   }
-  A more = some_moves(n) ? put_after(d, &view, a.step, taken, movers(d, a.step), view3d::chunk_draws(view), copies_of(n, c.frame, view, copies), f, c.stream[0].data())
+  A more = some_moves(n) ? put_after(d, &view, a.step, taken, movers_of(n, d), view3d::chunk_draws(view), copies_of(n, c.frame, view, copies), f, c.stream[0].data())
                                : put_after(d, &view, a.step, taken, {}, {}, nullptr, f, c.stream[0].data());
   if (const auto in = insides(*d.scene3, a.lamps); !in.empty()) {
     f.insides = U(sizeof f + more), more += insides_bytes(d.scene3->draw_count);
@@ -416,6 +423,7 @@ struct Push {
   A frame, list, rest, shares, others, copies, first, first_shares, k, s, more, scene, glass;
   U shares_room, moving;
 };
+constexpr U kRecord = 8;  // bytes of a surface
 static_assert(sizeof(Push) == shaders::push::changes::gChanges::size && sizeof(Push) <= gpu::kPushBytes);
 struct Moving {
   float low[3], pad0 = 0, high[3], pad1 = 0;
@@ -461,7 +469,7 @@ Sizes sizes(const SizeContext& c) {
 }
 
 void cpu(const CpuContext& c) {
-  const A after = upload(c, kRays[0], c.nodes[0]->inputs.at(Scenes).size(), List, Copied);
+  const A after = upload(c, kRays[0], c.nodes[0]->inputs.at(Scenes).size(), List, Copied, kRecord);
   const regions::Box& box = regions::FrameContext::from(c.frame).producers.rays->moving_box();
   Moving m{};
   std::ranges::copy(box.lo, m.low), std::ranges::copy(box.hi, m.high);
@@ -506,8 +514,10 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
   if (scenes.size() != nodes.size()) throw std::invalid_argument("shadows: scenes of " + std::to_string(scenes.size()) + " nodes for " + std::to_string(nodes.size()));
   if (!whole && scene::scene3_steps(d) > kMoments)
     throw std::invalid_argument("shadows: a shutter of " + std::to_string(scene::scene3_steps(d)) + " plain steps, past the " + std::to_string(kMoments) + " moments that rays tell apart");
-  const Reads reads = reads_of(d, scenes, step, whole);
+  Reads reads = reads_of(d, scenes, step, whole);
   const std::vector<Input> copies = copies_of(reads, scenes);
+  // The kernels of what goes past read the table of what moves; where lamps alone do it is one of nothing.
+  if (!changes_of.empty() && reads.moving == ir::Hash{}) reads.moving = hash_of("lamps", 5);
   ir::Hash answers{};
   if (const std::vector<U> draws = answering(*d.scene3); !draws.empty()) answers = hash_of(draws.data(), draws.size() * sizeof(U));
   if (taken && taken->shares.size() != nodes.size()) throw std::invalid_argument("shadows: a second view of other lamps than the first");
@@ -568,7 +578,7 @@ std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& 
   return add(b, d, surfaces, scenes, step, whole, opacity, nullptr);
 }
 std::vector<NodeRef> add_changes(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const NodeRef> shares, std::span<const CastScenes> scenes, U step) {
-  if (shares.empty() || !movers(d, step).any || answering(*d.scene3).empty()) return {};
+  if (shares.empty() || !(movers(d, step).any || lamps_move(d)) || answering(*d.scene3).empty()) return {};
   return add(b, d, surfaces, scenes, step, true, 1, nullptr, shares);
 }
 std::vector<NodeRef> add_shares_from_first(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, U step, NodeRef first,
@@ -675,7 +685,7 @@ void register_shadows(Registry& r) {
   for (const auto& m : of.exec.modules)
     for (const char* entry : {"csChanging", "csChanges"}) of.exec.pipelines.push_back(gpu::ComputePipelineDesc{m, entry, std::string("shadows.") + entry});
   of.exec.plan = changes::plan, of.exec.sizes = changes::sizes, of.exec.cpu = changes::cpu, of.exec.record = changes::record, of.exec.judge = judge;
-  of.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 8}}; };
+  of.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * changes::kRecord}}; };
   require(r.add_implementation(std::move(of), &error));
   require(r.prefer(kLampChanges, gpu::DeviceClass::VulkanCore, {"rays"}, &error));
   const std::string first = group_of(kRays[0]);

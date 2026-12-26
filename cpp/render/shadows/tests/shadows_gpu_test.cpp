@@ -940,5 +940,34 @@ TEST(LampChanges, AreTheLeastAndTheGreatestShare) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A lamp that turns within the shutter throws a shadow that is there and gone though no thing moves.
+TEST(LampChanges, GoByTheLampToo) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 320, w.ask->height = 180, w.ask->whole = true, w.ask->changes = true;
+  ASSERT_NO_FATAL_FAILURE(w.open(8));
+  auto lamp = sun({.5f, 0, 1}, .02f);
+  std::vector<scene::LampValue> at(8, lamp.value.values[0]);
+  for (U k = 0; k < 4; ++k) at[k].direction = {-.45f, 0, -.9f};
+  lamp.value = decltype(lamp.value)::of(at);
+  const auto answers = std::make_shared<scene::ShaderCall>();
+  answers->point = schema::ShaderPoint::PaintedSurface;
+  std::vector<scene::Draw3> draws{box(kFloor), box({{0, 0, .5f}, {.2f, .2f, .01f}})};
+  draws[0].shader = answers;
+  const auto d = above(draws, {lamp});
+  ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+  ASSERT_EQ(w.changed.size(), 2 * w.seen.size());
+  U comes = 0, half = 0;
+  for (std::size_t k = 0; k < w.seen.size(); ++k) {
+    if (std::abs(w.seen[k].arrives[0] - .5f) > .02f) continue;
+    const U word = w.changed[2 * k];  // half of the time all of the lamp, and half none
+    ++half, comes += (word >> 19 & 3) == 3 && std::abs(int(word & 127) - 63) < 4 && std::abs(int(word >> 7 & 127) - 63) < 4;
+  }
+  std::printf("[shadows] a lamp that turns: %u places in its shadow for half the time, %u are told so\n", half, comes);
+  EXPECT_GT(half, 300u);
+  EXPECT_GT(comes, half * 9 / 10);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 }  // namespace
 }  // namespace palladion::render::shadows::test

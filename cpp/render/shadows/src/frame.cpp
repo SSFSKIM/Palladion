@@ -264,11 +264,22 @@ std::vector<std::uint32_t> lights_of(const scene::Scene3& s, std::span<const std
   return out;
 }
 
+bool lamps_move(const scene::FrameDescription& d) {
+  return std::ranges::any_of(d.scene3->lamps, [&](const scene::Lamp& l) {
+    if (!l.casts_shadows) return false;
+    const CastLamp first = cast_lamp(l, 0);
+    for (std::uint32_t k = 1; k < scene::scene3_steps(d); ++k)
+      if (const CastLamp then = cast_lamp(l, k); std::memcmp(&then, &first, sizeof first) != 0) return true;
+    return false;
+  });
+}
 std::vector<std::uint32_t> answering(const scene::Scene3& s) {
   std::vector<std::uint32_t> out;
+  bool copies = false;
   s.each_draw([&](std::uint32_t i, const scene::Draw3& d) {
-    if (scene::answers_light(d)) out.push_back(i);
+    if (scene::answers_light(d)) out.push_back(i), copies |= bool(d.copied);
   });
+  if (copies) out.push_back(s.draw_count);  // what view3d::chunk_draws says of every copy, whichever draw's it is
   return out;
 }
 std::size_t answers_bytes(std::size_t chunks) { return aligned(4 * chunks); }
