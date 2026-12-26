@@ -1202,7 +1202,9 @@ def _let_through(core, nodes: list) -> None:
             if (picture := rims[id(rim)]) is not None:
                 casters += [FormCaster(picture.source, picture=picture, lamp=lamp._lamp, inverse=True) for lamp in lit.lamps]
         if (deep := _depth(node)) > 0:
-            rim = next((c for c in node.parent.children if c.group_part == fb.Part.Clip), node)
+            up, rim = node.parent, node
+            if up.parent is not None and any(c.group_part == fb.Part.Clip for c in up.children):  # it is seen inside of the opening, which is drawn beside that
+                rim = next((c for c in up.parent.children if "light_opening" in c.__dict__), node)
             if id(rim) not in rims:
                 rims[id(rim)] = _blurred(rim, RIM_SOFT * deep)
             if (picture := rims[id(rim)]) is not None:
