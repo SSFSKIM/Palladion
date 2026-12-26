@@ -108,7 +108,7 @@ def filled(X, bad, A):
     return X
 
 
-def unfolded(X, T, A, may, rounds=4, least=-.1):
+def unfolded(X, T, A, may, rounds=4):
     """Skin that was laid in a fold drawn flat, where it `may`: a fold's triangles look another way than those round it."""
     n = 0
     for _ in range(rounds):
@@ -118,7 +118,7 @@ def unfolded(X, T, A, may, rounds=4, least=-.1):
             M = A @ M
         f = np.cross(X[T[:, 1]] - X[T[:, 0]], X[T[:, 2]] - X[T[:, 0]])
         m = M[T].sum(1)
-        turned = (f * m).sum(1) < least * np.linalg.norm(f, axis=1) * np.linalg.norm(m, axis=1)
+        turned = (f * m).sum(1) < -.1 * np.linalg.norm(f, axis=1) * np.linalg.norm(m, axis=1)
         bad = np.zeros(len(X), bool)
         bad[T[turned]] = True
         bad &= may
@@ -192,6 +192,7 @@ class Headed:
         for _ in range(2):
             by, lift = .5 * by + .5 * (A @ by), .5 * lift + .5 * (A @ lift)
         Q = Q + n * ((by + lift) * wide)[:, None]
+        Q = self._eyes_anew(Q, M @ OURS(B.base()[0])[used], P, A, inner, wide)
         # At its edge it dips under the generated skin or hair, wherever that is.
         rim = np.nonzero((rings < 1.6) & ~inner)[0]
         c_, s_ = W.nearest(m.P, TM, Q[rim], 16)
@@ -274,23 +275,7 @@ class Headed:
         lining = np.asarray(M @ W.lining()[used].astype(float))
         front = front[lining[front].max(1) < .5]
         may = ~inner & (lining < .5) & (eyed(Q) < 2.4)
-        # Beside the outer corner, where generated lashes end in a wedge, the skin hangs smooth between the rim and the temple.
-        wedge = np.zeros(len(Q), bool)
-        for mid, half in eyes:
-            v = (Q - mid)[:, [0, 2]] * (np.sign(mid[0]), 1)
-            wedge |= may & (v[:, 0] > .8 * half[0]) & (np.hypot(v[:, 0] - half[0], v[:, 1]) < .30 * half[0]) & (np.abs(Q[:, 1] - mid[1]) < 1.6 * half[0])
-        wedge &= of_rim > .005
-        hung = filled(Q, wedge, A)
-        for c0, r in B.balls(person.body.P).values():  # and over the ball
-            v = hung - OURS(c0)
-            d = np.linalg.norm(v, axis=1)
-            hung = np.where((wedge & (d < .1035 * r))[:, None], OURS(c0) + v * (.1035 * r / np.maximum(d, 1e-9))[:, None], hung)
-        beside = np.zeros(len(Q), bool)
-        for mid, half in eyes:
-            v = (Q - mid)[:, [0, 2]] * (np.sign(mid[0]), 1)
-            beside |= may & (v[:, 0] > .75 * half[0]) & (np.hypot(v[:, 0] - half[0], v[:, 1]) < .5 * half[0])
-        fold = np.where(beside[front].any(1), .45, -.1)  # there no fold is one of the face's own
-        flat, folds = unfolded(hung, front, A, may & ((of_rim > .012) | beside & (of_rim > .004)), least=fold)
+        flat, folds = unfolded(Q, front, A, may & (of_rim > .012))
         d = flat - Q
         far = np.linalg.norm(d, axis=1)
         log(f"{folds} points of folds by the eyes drawn flat, by {far.max() * 1000:.1f} mm at most")
@@ -302,7 +287,7 @@ class Headed:
         least = np.asarray(M @ W.over_ball()[used])
         for side, s in (("Left", "L"), ("Right", "R")):
             by = lambda a, lower=1.0: moves[s].moved(Q, a, least, lining, lower) - Q  # noqa: B023, E731
-            one, half_ = (unfolded(Q + by(x), front, A, may & (of_rim > .006), 2, fold)[0] - Q for x in (1, .5))
+            one, half_ = (unfolded(Q + by(x), front, A, may & (of_rim > .006), 2)[0] - Q for x in (1, .5))
             kk["eyeBlink" + side] = one
             kk[f"eyeBlink{side}.mid"] = half_ - one / 2
             t, h_, _ = moves[s].polar(Q)
@@ -350,6 +335,52 @@ class Headed:
         self.gone[idx[cut]] = True
         self.wide, self.skin, self.inner, self.lining = wide, T[~inner[T].any(1)], inner, lining
         self.rest = self._dived(m, FT)
+
+    @staticmethod
+    def _eyes_anew(Q, plain, P, A, inner, wide):
+        """The skin round the eyes with the small shape of our own lids, bent onto the generated rim and the skin round it: a generator models lashes and
+        folds there that no lid can move with. `plain`: the same points on the body as it is made."""
+        from scipy.ndimage import gaussian_filter1d
+
+        P0, Q = OURS(B.base()[0]), Q.copy()
+        for arcs in W.our_rims().values():
+            a, b = ([(X[c] * w[..., None]).sum(1) for c, w in arcs] for X in (P0, P))
+            b = [np.concatenate([x[:1], gaussian_filter1d(x, 1.6, axis=0, mode="nearest")[1:-1], x[-1:]]) for x in b]
+            for k in (0, -1):
+                b[0][k] = b[1][k] = (b[0][k] + b[1][k]) / 2
+            a_, b_ = np.concatenate(a), np.concatenate(b)
+            ca, cb, size = a_.mean(0), b_.mean(0), np.ptp(b_[:, 0]) / np.ptp(a_[:, 0])
+            X, Y = a_ - ca, b_ - cb
+            ridge = .02 * np.trace(X.T @ X)
+            L = np.linalg.solve(X.T @ X + ridge * np.eye(3), X.T @ Y + ridge * size * np.eye(3))
+            laid = (plain - ca) @ L + cb
+            half = np.ptp(a_, axis=0) / 2
+            off = (plain - (a_.max(0) + a_.min(0)) / 2) / half[0]
+            e = np.hypot(off[:, 0], off[:, 2] * min(half[0] / half[2], 1.7) * .9)
+            free = (e < 1.75) & (np.abs(off[:, 1]) < 2.6)
+            near = np.nonzero(free & (e < 1.4))[0]
+            far, to = np.full(len(near), np.inf), np.zeros((len(near), 3))
+            for p, q in zip(a, b):  # what lies on the rim goes where the rim goes
+                v = p[1:] - p[:-1]
+                t = np.clip(((plain[near, None] - p[:-1]) * v).sum(2) / np.maximum((v * v).sum(1), 1e-12), 0, 1)
+                d = np.linalg.norm(plain[near, None] - (p[:-1] + t[..., None] * v), axis=2)
+                k = d.argmin(1)
+                r = np.arange(len(near))
+                on, by = p[k] + t[r, k, None] * v[k], q[k] + t[r, k, None] * (q[k + 1] - q[k])
+                better = d[r, k] < far
+                far = np.where(better, d[r, k], far)
+                to[better] = (by - ((on - ca) @ L + cb))[better]
+            rim = near[far < .035 * half[0]]
+            R = Q - laid
+            R[rim] = to[far < .035 * half[0]]
+            held = np.zeros(len(Q), bool)
+            held[rim] = True
+            new = laid + filled(R, free & ~held, A)
+            Q[free] = new[free]
+            band = free & (e > 1.35) & ~inner
+            for _ in range(8):
+                Q[band] = (.5 * Q + .5 * (A @ Q))[band]
+        return Q
 
     def _dived(self, m, FT):
         """The generated mesh without what goes, its new edge led under our skin, so that neither stands over the other as a rim with a shadow."""

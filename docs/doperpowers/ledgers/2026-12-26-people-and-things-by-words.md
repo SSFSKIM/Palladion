@@ -37,7 +37,7 @@ Three ways were tried: **numbers** (MakeHuman's body reshaped and dressed from i
 | brass telescope | words, by parts | 34 | 15 | 10 MB | soft edges on every ring |
 | | script | 59 | 20 of an agent | 2 MB as a package | right, and turns about true axes |
 
-The trial by outside authors (twelve agents' films need eight people: a mother, a boy and a centurion before Carthage; a patient, a professor and a gentleman of Paris in the 1880s; a girl and a stout giver of gifts) was the test of the way itself: sentences in, no questions, no hand of mine. They wrote for a film and not for the tool, so they asked for long skirts, a frock coat, a cloak, sitting, and hands that touch. Their remarks: the style's one sentence held seven of the eight together, only the centurion fell out of it, more lifelike than the others; "a face at rest is worth asking for by itself"; ages come out younger than asked (the mother of 32 looks 25). 
+The trial by outside authors (three films with eight people: a mother, a boy and a centurion before Carthage; a patient, a professor and a gentleman of Paris in the 1880s; a girl and a stout giver of gifts) was the test of the way itself: sentences in, no questions, no hand of mine. They wrote for a film and not for the tool, so they asked for long skirts, a frock coat, a cloak, sitting, and hands that touch. Their remarks: the style's one sentence held seven of the eight together, only the centurion fell out of it, more lifelike than the others; "a face at rest is worth asking for by itself"; ages come out younger than asked (the mother of 32 looks 25). 
 
 ## How a person is made
 
