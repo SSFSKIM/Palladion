@@ -55,6 +55,69 @@ double at(std::vector<uint64_t> v, double q) {
   return v.empty() ? -1 : double(v[size_t(q * double(v.size() - 1) + .5)]) / 1000;
 }
 
+// What the tiles of each list hold, and how much of it one affine change of what lies below could stand for: a run is
+// entries after one another that cover the tile, each a colour, a gradient or a blurred picture laid by a blend that is
+// linear in what is below it, or a group of such entries alone, without a mask.
+void what_tiles_hold(const std::string& name, test::Size size, const TileLists& l, const CpuStep& step, const StreamBytes& n) {
+  const auto view = step.view();
+  const auto draws = step.paints();
+  std::vector<uint32_t> list(n.tiles / 4), w(n.words / 4), p(n.paints / 4);
+  write_streams(l, step, std::as_writable_bytes(std::span(list)), std::as_writable_bytes(std::span(w)), std::as_writable_bytes(std::span(p)));
+  for (const auto& [which, of] : {std::pair{"edged", &l.edged}, {"few", &l.few}, {"many", &l.many}, {"drawn", &l.drawn}}) {
+    if (!of->count) continue;
+    std::map<std::string, double> kinds;
+    double runs = 0, in_runs = 0, others = 0, marks = 0, complex = 0, one = 0;
+    for (uint32_t i = 0; i < of->count; ++i) {
+      const uint32_t* r = view.words.data() + list[of->first + 2 * i + 1];
+      const uint32_t* e = r + (r[1] & 1 ? 10 : 2);
+      if (r[1] & 1) for (int k = 0; k < 8; ++k) complex += std::popcount(r[2 + k]);
+      struct Level {
+        bool all = true, mask = false;  // all of it so far is of runs
+        double own = 0, runs = 0, others = 0;
+        bool open = false;
+      };
+      std::vector<Level> at(1);
+      const auto smooth = [&](Level& a, double much) { a.runs += !a.open, a.open = true, a.own += much; };
+      const auto rough = [&](Level& a) { a.open = false, a.all = false, a.others += 1; };
+      for (uint32_t j = 0; j < r[0]; ++j) {
+        if (e[j] >> 30 == 3) {
+          ++marks;
+          const uint32_t kind = (e[j] >> 28) & 3;
+          if (kind != 2) {
+            at.push_back({}), at.back().mask = kind == 1;
+            continue;
+          }
+          Level done = at.back();
+          at.pop_back();
+          if (done.mask) {
+            const Level in = at.back();
+            at.pop_back();
+            done.all = done.all && in.all, done.own += in.own, done.runs += in.runs, done.others += in.others;
+          }
+          const bool linear = BLEND_LINEAR(draws.groups->ends[e[j] & 0xfffffffu].blend) || draws.groups->ends[e[j] & 0xfffffffu].blend == BLEND_PLUS;
+          if (done.all && linear) smooth(at.back(), done.own + 1);
+          else rough(at.back()), at.back().own += done.own, at.back().runs += done.runs, at.back().others += done.others;
+          continue;
+        }
+        const Paint& d = draws[e[j] & 0x3fffffffu];
+        const bool edge = e[j] >> 31, linear = BLEND_LINEAR(d.blend()) || d.blend() == BLEND_PLUS;
+        const bool even = d.kind() == PAINT_SOLID || (!PAINT_DRAWN(d.what) && (d.kind() == PAINT_LINEAR || d.kind() == PAINT_RADIAL || (d.kind() == PAINT_PICTURE && !(d.what & PICTURE_OWN))));
+        ++kinds[std::to_string(d.kind()) + (d.what & PAINT_RARE ? "r" : "") + (d.what & PAINT_BENT ? "n" : "") + (d.what & PAINT_EDGE ? "s" : "") + (d.what & PAINT_PLACED ? "p" : "") +
+                (linear ? "" : "b" + std::to_string(d.blend())) + (edge ? "|" : "")];
+        if (edge || !linear || !even) rough(at.back());
+        else smooth(at.back(), 1);
+      }
+      runs += at[0].runs, in_runs += at[0].own, others += at[0].others, one += at[0].runs == 1 && !at[0].others;
+    }
+    const double t = of->count;
+    std::printf("{\"file\": \"%s\", \"height\": %u, \"list\": \"%s\", \"tiles\": %.0f, \"complex_pixels\": %.1f, \"marks\": %.2f, \"runs\": %.2f, \"in_runs\": %.2f, \"others\": %.2f, \"one_run\": %.0f, \"kinds\": {",
+                name.c_str(), size.height, which, t, complex / t, marks / t, runs / t, in_runs / t, others / t, one);
+    const char* sep = "";
+    for (const auto& [k, v] : kinds) std::printf("%s\"%s\": %.2f", sep, k.c_str(), v / t), sep = ", ";
+    std::printf("}}\n");
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) try {
@@ -192,6 +255,7 @@ int main(int argc, char** argv) try {
                   name.c_str(), size.height, tiles, ends / tiles, deep[0] / tiles, deep[1] / tiles, deep[2] / tiles, deep[3] / tiles, deep[4] / tiles,
                   deep[5] / tiles, deep[6] / tiles, deep[7] / tiles, rare[4], rare[0], rare[1], rare[2], rare[3]);
     }
+    what_tiles_hold(name, size, l, *s->drawn, n);
     for (size_t i = 0; i < arms.size(); ++i) {
       std::printf("{\"file\": \"%s\", \"height\": %u, \"arm\": \"%s\"", name.c_str(), size.height, arms[i].name);
       for (const auto& [label, v] : times[i])
