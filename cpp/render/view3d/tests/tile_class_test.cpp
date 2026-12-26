@@ -30,6 +30,13 @@ TEST(TileClass, OneViewIsEnoughWhereNothingMovesOrAllMovesAsOneInsideIt) {
   EXPECT_EQ(enoughIn(kFarthest + 1, 0.f, false), 0u);
 }
 
+TEST(TileClass, AChangingSurfaceCanChangeItsLightEvenWhenItsMotionIsUniform) {
+  EXPECT_EQ(enoughIn(0.f, 0.f, false, true), 0u);  // different light at the very same pixel
+  EXPECT_EQ(enoughIn(.7f, .1f, false, true), 0u);
+  EXPECT_EQ(kindOf(0, true, false), STILL);  // both views, without a search
+  EXPECT_EQ(kindOf(0, false, true), PLAIN);
+}
+
 TEST(TileClass, AKindFollowsFromTheWordAndFromBothViewsWhereOneIsNotEnough) {
   for (const bool still : {false, true})
     for (const bool alike : {false, true}) {  // not asked where one view is enough
