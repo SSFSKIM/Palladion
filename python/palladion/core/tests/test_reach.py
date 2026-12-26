@@ -45,6 +45,18 @@ def test_what_ended_and_what_has_not_begun_are_left_out_but_for_what_holds() -> 
     assert id(gone) not in r.nodes and id(a) in r.nodes
 
 
+def test_a_stop_without_opacity_is_where_a_light_on_a_shape_ends() -> None:
+    inner, rim, lamp, a = N.GradientStop(), N.GradientStop(), N.FormLamp(), _box()
+    rim.opacity = 0.0
+    form = N.Form([N.FormPiece("swell", (0, 0))], [(0, 0, 0, 1)])
+    paint = N.FormPaint(form, N.FormLight(lamp, N.StopList(inner, rim)))
+    a.add(form, paint)
+    a.fill_paint = N.PaintUse(paint)
+    s, _ = _scene(1, lamp, a)
+    r = _reached(s, 0)
+    assert id(inner) in r.nodes and id(rim) in r.nodes
+
+
 def test_a_warp_starts_from_its_outline_and_place_then() -> None:
     a = _box()
     s, (first, second, third) = _scene(3, a)

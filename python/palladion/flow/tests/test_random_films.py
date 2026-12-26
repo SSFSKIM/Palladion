@@ -31,6 +31,7 @@ class Pair:
 
     def __init__(self, group, full: bool, offset: float, since: int = 0, of=None):
         self.group, self.full, self.offset, self.since, self.of = group, full, offset, since, of
+        self.first = since if of is None else of.first  # the frame at which the first of them came on
         self.shut: list = []  # (from which frame none leaves, or they leave again)
         self.wire, self.flow = group
 
@@ -111,38 +112,31 @@ def made(seed: int):
 
 
 def reckoned(p: Pair, got: dict, k: int, flow, was=None) -> tuple:
-    """How far each has gone, and whether it is seen, at each frame from that on which the pair is there."""
+    """How far each has gone, whether it is seen, whether it is near an end, and its share of the line, at each frame."""
     course = flow._course
     t, placed = course.tracks[0].first, course.placed
-    size = np.linalg.norm(got[f"b{k}"] - got[f"a{k}"], axis=1)
-    size = size / p.made
+    size = np.linalg.norm(got[f"b{k}"] - got[f"a{k}"], axis=1) / p.made
     rate = got[f"v{k}"] / np.maximum(size, .25)
     gone = np.r_[0.0, np.cumsum((rate[1:] + rate[:-1]) / 2 / FPS)]
-    if p.full and p.of is None:
-        pass
-    elif p.of is None:
+    if p.of is not None:  # up to the line at which it was copied it is where that is which it is of
+        gone = np.r_[was[:p.since], gone[p.since:] - gone[p.since] + was[p.since]]
+    elif not p.full:
         gone = gone - gone[p.since]
-    else:
-        gone = gone - gone[p.since] + was[0][p.since]
-    back = -1.0 if course.back else 1.0
-    raw = placed.begins + back * gone[:, None]
-    turns = np.floor(raw / placed.period[0] + 1e-12)
-    far = raw - turns * placed.period[0]
-    on = far <= t.length
-    seen = np.zeros_like(on)
-    first = p.since if p.of is None else 0
-    if p.of is not None:
-        seen[p.since] = was[1][p.since]
-    for f in range((p.since if p.of is not None else 0), len(gone)):
-        if f == (p.since if p.of is not None else 0):
-            if p.of is None:
-                seen[f] = on[f] & (p.full or far[f] == 0) if f >= first or p.full else False
-            continue
-        closed = sum(a <= f for a in p.shut) % 2
-        same = (turns[f] == turns[f - 1]) & on[f - 1]
-        seen[f] = on[f] & np.where(same, seen[f - 1], not closed)
-        if p.of is None and not p.full and f <= first:
-            seen[f] = on[f] & (far[f] <= 1e-9) & (not closed)
+    period, first = placed.period[0], p.since if p.of is None else p.first
+    raw = placed.begins + (-1.0 if course.back else 1.0) * gone[:, None]
+    turns = np.floor(raw / period + 1e-12)
+    far = raw - turns * period
+
+    def on(at: int, near: float):  # whether the one that is there now was under way at that frame
+        x = raw[at] - turns * period
+        return (x > near) & (x < t.length - near)
+
+    seen, frame = far <= t.length, np.arange(len(gone))[:, None]
+    if not p.full:
+        seen &= ~on(first, 1e-6)
+    for a, b in zip(p.shut[::2], [*p.shut[1::2], None], strict=False):
+        left = (frame >= a) & ~on(a, -1e-6 if p.full else 1e-6)
+        seen &= ~(left if b is None else left & ((frame < b) | on(b, 1e-6)))
     near = np.minimum(far, np.abs(t.length - far))
     return gone, seen, near < 2.6 / FPS * 4, far / t.length
 
@@ -168,7 +162,7 @@ def looked(seed: int, film) -> None:
         assert off[p.since:] == pytest.approx(np.broadcast_to(abs(p.offset) * size[:, None], off.shape)[p.since:], abs=near), k
         if type(p.wire) in (P.Line, P.Circle):
             assert got[f"scene{k}"][p.since:] == pytest.approx(at[p.since:], abs=5e-3), k
-        done[id(p)] = gone, seen, edge, share = reckoned(p, got, k, p.flow, done.get(id(p.of)))
+        done[id(p)], seen, edge, share = reckoned(p, got, k, p.flow, done.get(id(p.of)))
         there = slice(p.since + 1, None)
         assert np.where(edge, seen, got[f"shown{k}"] > .5)[there].tolist() == seen[there].tolist(), k
         share = 1 - share if p.flow._course.back else share

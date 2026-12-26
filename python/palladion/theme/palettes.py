@@ -1,8 +1,8 @@
 """Palettes: colours in order, for a surface coloured by value and for a gradient (C5, C2).
 
 A palette is a tuple of `(colour, place)` stops, sRGB-encoded colours at places that rise from 0 to 1; between two stops
-colours mix in OKLab. `viridis`, `magma` and `coolwarm` are Matplotlib's maps of those names, by nine of their colours
-(viridis and magma: CC0; coolwarm: Kenneth Moreland's diverging map)."""
+colours mix in OKLab. `viridis`, `magma`, `inferno`, `plasma`, `cividis` and `coolwarm` are Matplotlib's maps of those names,
+by nine of their colours (coolwarm: Kenneth Moreland's diverging map; the others: CC0)."""
 
 from __future__ import annotations
 
@@ -22,6 +22,9 @@ PALETTES: dict[str, tuple[tuple[Color, float], ...]] = {
     # Even steps of lightness: for values to be compared.
     "viridis": _even("#440154", "#472d7b", "#3b528b", "#2c728e", "#21918c", "#28ae80", "#5ec962", "#addc30", "#fde725"),
     "magma": _even("#000004", "#1d1147", "#51127c", "#832681", "#b73779", "#e75263", "#fc8961", "#fec488", "#fcfdbf"),
+    "inferno": _even("#000004", "#210c4a", "#57106d", "#89226a", "#bb3755", "#e35932", "#f98d0a", "#f9ca32", "#fcffa4"),
+    "plasma": _even("#0d0887", "#4c02a1", "#7e03a8", "#a92396", "#cb4778", "#e66c5c", "#f89441", "#fdc328", "#f0f921"),
+    "cividis": _even("#00224e", "#1a386f", "#434e6c", "#61656f", "#7c7b78", "#9b9376", "#bbad6c", "#ddc958", "#fee838"),
     # Two ways from a neutral middle: for values on either side of one.
     "coolwarm": _even("#3b4cc0", "#6282ea", "#8db0fe", "#b9d0f9", "#dddcdc", "#f5c4ac", "#f4987a", "#dd5f4b", "#b40426"),
     "grey": _even("#262626", "#f2f2f2"),

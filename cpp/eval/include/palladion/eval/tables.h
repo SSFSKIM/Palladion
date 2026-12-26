@@ -266,11 +266,16 @@ class RowTables {
   static std::optional<RowTables> open(const schema::ScenePackage& package, const Graph& graph, const PackageResources& resources,
                                        std::string& error);
 
-  /// An instant of the scene: its time, and the value of every read there (Point::reads).
+  /// An instant of the scene: its time, the value of every read there (Point::reads), and of each table, in the order of
+  /// `nodes`, the seconds along its samples: its node's SampleTime. Without those each is at the scene's time.
   struct Instant {
     std::int64_t flicks = 0;
     std::span<const double> reads;
+    std::span<const double> along;
   };
+
+  /// The tables' nodes, ascending.
+  const std::vector<std::uint32_t>& nodes() const { return nodes_; }
 
   const RowTable* table(std::uint32_t node) const;
   /// Where the instant lies along the table's samples.
@@ -319,7 +324,7 @@ class RowTables {
     std::vector<std::optional<Formula>> formulas;  // by column
     std::vector<schema::ColumnKind> kinds;
     std::vector<std::uint32_t> widths;
-    std::shared_ptr<const Program> along;  // sample_time's
+    std::uint32_t nth = 0;  // among `nodes`
   };
   struct Values;   // what a formula's Column leaves read
   struct Working;  // of one instant: what was worked out for it already, since several leaves lead to one column
@@ -327,6 +332,7 @@ class RowTables {
   ir::Hash key(std::uint32_t node, std::uint32_t column, Working& w) const;
 
   std::map<std::uint32_t, Held> tables_;
+  std::vector<std::uint32_t> nodes_;
   std::vector<schema::ColumnReadT> reads_;
   std::map<std::pair<std::uint32_t, schema::PropertyId>, std::uint32_t> own_;
 };

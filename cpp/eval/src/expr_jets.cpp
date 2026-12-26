@@ -136,17 +136,6 @@ bool exponential_terms(double b, Range v, Terms& t) {
   for (int k = 1; k <= 4; ++k) t.g[k] = (c *= l / k) * v;
   return true;
 }
-/// A table read within one of its cells, or beyond either end: the ends themselves are corners.
-bool sampled_terms(Range x, const Interval& slope, const SampledTable& table, Terms& t) {
-  t.g[1] = of(slope), t.g[2] = t.g[3] = t.g[4] = kZero;
-  if (x.hi < table.domain_min || x.lo > table.domain_max) return true;
-  if (!(x.lo > table.domain_min && x.hi < table.domain_max)) return false;
-  const double cells = double(table.count() - 1), width = table.domain_max - table.domain_min;
-  const double from = (x.lo - table.domain_min) / width * cells, to = (x.hi - table.domain_min) / width * cells;
-  const double cell = std::floor(from);
-  return from - cell > 1e-9 * cells && cell + 1 - to > 1e-9 * cells;
-}
-
 /// A value's Taylor coefficients, each within a range: what field_rule.h asks of a number.
 struct Taylor {
   Range c[5] = {kZero, kZero, kZero, kZero, kZero};
@@ -193,13 +182,12 @@ std::optional<Taylor> over(const Taylor& a, const Taylor& b) {
 }  // namespace
 
 void LineProgram::raise_op(const Op& op, std::size_t n) {
-  using E = EnclosureLanes;
   static constexpr double kNone[kLanes] = {};
-  static constexpr std::uint8_t kSmooth[kLanes] = {};
+  static constexpr std::int64_t kSmooth[kLanes] = {};
   /// An operand's coefficients: c_k of lane i is within [lo[k][i], hi[k][i]], and 0 above `top`.
   struct Series {
     const double *lo[5], *hi[5];
-    const std::uint8_t* rough;
+    const std::int64_t* rough;
     int top;
     Range at(int k, std::size_t i) const { return {lo[k][i], hi[k][i]}; }
   };
@@ -215,39 +203,41 @@ void LineProgram::raise_op(const Op& op, std::size_t n) {
       s.lo[0] = fixed[k][0], s.hi[0] = fixed[k][1], s.top = 0;
       continue;
     }
-    const std::size_t r = std::size_t(op.in[k]);
-    const E e = lanes(op.in[k]);
-    s.lo[0] = e.lo, s.hi[0] = e.hi, s.lo[1] = e.dlo, s.hi[1] = e.dhi, s.top = 1;
-    if (affine_[r]) continue;
-    const double* high = high_.data() + r * 6 * kLanes;
-    for (int c = 2; c <= 4; ++c) s.lo[c] = high + std::size_t(2 * c - 4) * kLanes, s.hi[c] = high + std::size_t(2 * c - 3) * kLanes;
-    s.rough = rough_.data() + r * kLanes, s.top = 4;
+    const double* r = rows(op.in[k]);
+    s.top = top_[std::size_t(op.in[k])];
+    for (int c = 0; c <= s.top; ++c) s.lo[c] = r + std::size_t(2 * c) * kLanes, s.hi[c] = r + std::size_t(2 * c + 1) * kLanes;
+    if (s.top > 1) s.rough = reinterpret_cast<const std::int64_t*>(r + line::kRough * kLanes);
   }
-  const std::size_t out = std::size_t(op.out);
-  const E value = lanes(op.out);
-  double* high = high_.data() + out * 6 * kLanes;
-  double *lo[5] = {value.lo, value.dlo, high, high + 2 * kLanes, high + 4 * kLanes},
-         *hi[5] = {value.hi, value.dhi, high + kLanes, high + 3 * kLanes, high + 5 * kLanes};
-  std::uint8_t* rough = rough_.data() + out * kLanes;
-  affine_[out] = 0;
+  double* const out = rows(op.out);
+  const std::uint8_t* const mark = marks(op.out);
+  const line::Kernels& kernels = line::kernels();
+  double *lo[5], *hi[5];
+  for (int c = 0; c < 5; ++c) lo[c] = out + std::size_t(2 * c) * kLanes, hi[c] = out + std::size_t(2 * c + 1) * kLanes;
+  std::int64_t* rough = reinterpret_cast<std::int64_t*>(out + line::kRough * kLanes);
+  int& top = top_[std::size_t(op.out)];
   const auto set = [&](int k, std::size_t i, Range r) { lo[k][i] = r.lo, hi[k][i] = r.hi; };
+  const auto marked = [&](std::size_t i) { return (mark[i] & (LaneMarks::kValueJump | LaneMarks::kValueNan)) != 0; };
+  // The lanes past the batch are its last one again.
+  const auto pad = [&] {
+    for (std::size_t i = n; i < (n + line::kWide - 1) / line::kWide * line::kWide; ++i) {
+      for (int c = 2; c < 5; ++c) lo[c][i] = lo[c][n - 1], hi[c][i] = hi[c][n - 1];
+      rough[i] = rough[n - 1];
+    }
+  };
   // Rough where an operand is, and where a coefficient came out beyond the doubles.
   const auto inherit = [&] {
-    std::fill_n(rough, n, std::uint8_t(0));
+    std::fill_n(rough, n, std::int64_t(0));
     for (int k = 0; k < op.count; ++k)
       if (x[k].rough != kSmooth)
         for (std::size_t i = 0; i < n; ++i) rough[i] |= x[k].rough[i];
   };
   const auto settle = [&] {
-    for (std::size_t i = 0; i < n; ++i) {
-      double sum = 0;  // 0 where all are finite: inf - inf and NaN - NaN are NaN
-      for (int k = 2; k <= 4; ++k) sum += (lo[k][i] - lo[k][i]) + (hi[k][i] - hi[k][i]);
-      rough[i] |= sum == 0 ? 0 : 1;
-    }
+    pad();
+    kernels.settle(out, n);
   };
   const auto scale = [&](const Series& a, double k) {
     if (a.top <= 1) {
-      affine_[out] = 1;
+      top = 1;
       return;
     }
     inherit();
@@ -256,45 +246,40 @@ void LineProgram::raise_op(const Op& op, std::size_t n) {
     settle();
   };
   // A function of operand `a` alone, by its terms at each lane; where it is not one, rough.
-  const auto compose = [&](const Series& a, auto&& terms) {
-    inherit();
+  const auto compose = [&](std::size_t of, auto&& terms) {
+    alignas(64) double g[8 * kLanes];
+    std::int64_t none[kLanes];
     for (std::size_t i = 0; i < n; ++i) {
       Terms t;
-      const bool jumps = (value.mark[i] & (E::kValueJump | E::kValueNan)) != 0;
-      if (rough[i] || jumps || !terms(i, t)) {
-        rough[i] = 1;
-        for (int c = 2; c <= 4; ++c) set(c, i, kZero);
-        continue;
+      none[i] = x[of].rough[i] || marked(i) || !terms(i, t) ? -1 : 0;
+      for (int c = 1; c <= 4; ++c) {
+        const Range r = none[i] ? kZero : t.g[c];
+        g[std::size_t(2 * c - 2) * kLanes + i] = r.lo, g[std::size_t(2 * c - 1) * kLanes + i] = r.hi;
       }
-      const Range a1 = a.at(1, i), a11 = square(a1);
-      if (a.top <= 1) {
-        set(2, i, t.g[2] * a11), set(3, i, t.g[3] * (a1 * a11)), set(4, i, t.g[4] * square(a11));
-        continue;
-      }
-      const Range a2 = a.at(2, i), a3 = a.at(3, i), a4 = a.at(4, i);
-      set(2, i, t.g[1] * a2 + t.g[2] * a11);
-      set(3, i, t.g[1] * a3 + 2 * (t.g[2] * (a1 * a2)) + t.g[3] * (a1 * a11));
-      set(4, i, t.g[1] * a4 + t.g[2] * (square(a2) + 2 * (a1 * a3)) + 3 * (t.g[3] * (a11 * a2)) + t.g[4] * square(a11));
     }
-    settle();
+    for (std::size_t r = 0; r < 8; ++r)
+      std::fill(g + r * kLanes + n, g + r * kLanes + (n + line::kWide - 1) / line::kWide * line::kWide, g[r * kLanes + n - 1]);
+    kernels.compose(out, operand(op.in[of]), g, n);
+    for (std::size_t i = 0; i < n; ++i) rough[i] |= none[i];
+    pad();
   };
   const auto unary = [&](TermsRule rule) {
-    compose(x[0], [&](std::size_t i, Terms& t) { return rule(x[0].at(0, i), {value.lo[i], value.hi[i]}, t); });
+    compose(0, [&](std::size_t i, Terms& t) { return rule(x[0].at(0, i), {lo[0][i], hi[0][i]}, t); });
   };
   // Of operands of which one is passed on: `which` names it at a lane, -1 where that is not decided.
   const auto pass = [&](auto&& which) {
     for (std::size_t i = 0; i < n; ++i) {
       const int k = which(i);
-      rough[i] = k < 0 || x[k].rough[i];
+      rough[i] = k < 0 || x[k].rough[i] ? -1 : 0;
       for (int c = 2; c <= 4; ++c) set(c, i, k < 0 ? kZero : x[k].at(c, i));
     }
+    pad();
   };
-  const auto marked = [&](std::size_t i) { return (value.mark[i] & (E::kValueJump | E::kValueNan)) != 0; };
   switch (op.op) {
     case ExprOp::Add:
     case ExprOp::Sub: {
       if (x[0].top <= 1 && x[1].top <= 1) {
-        affine_[out] = 1;
+        top = 1;
         return;
       }
       inherit();
@@ -321,7 +306,7 @@ void LineProgram::raise_op(const Op& op, std::size_t n) {
             lo[c][i] += p.lo, hi[c][i] += p.hi;
           }
       }
-      for (std::size_t i = 0; i < n; ++i) rough[i] |= marked(i);
+      for (std::size_t i = 0; i < n; ++i) rough[i] |= marked(i) ? -1 : 0;
       settle();
       return;
     }
@@ -331,7 +316,7 @@ void LineProgram::raise_op(const Op& op, std::size_t n) {
       for (std::size_t i = 0; i < n; ++i) {
         const Range b = x[1].at(0, i);
         if (rough[i] || marked(i) || !(b.lo > 0 || b.hi < 0)) {
-          rough[i] = 1;
+          rough[i] = -1;
           for (int c = 2; c <= 4; ++c) set(c, i, kZero);
           continue;
         }
@@ -349,15 +334,10 @@ void LineProgram::raise_op(const Op& op, std::size_t n) {
     case ExprOp::Cos: {
       const bool is_sin = op.op == ExprOp::Sin;
       const ExprOp other = is_sin ? ExprOp::Cos : ExprOp::Sin;
-      compose(x[0], [&](std::size_t i, Terms& t) {
-        const Range v{value.lo[i], value.hi[i]};
-        Range w;
-        if (other_made_) {
-          w = {other_[i], other_[kLanes + i]};
-        } else {
-          const Interval a = Interval::of(x[0].lo[0][i], x[0].hi[0][i]);
-          w = of(op_row(other).interval(&a, {}));
-        }
+      compose(0, [&](std::size_t i, Terms& t) {
+        const Range v{lo[0][i], hi[0][i]};
+        const Interval a = Interval::of(x[0].lo[0][i], x[0].hi[0][i]);
+        const Range w = of(op_row(other).interval(&a, {}));
         const double sign = is_sin ? 1 : -1;  // sin' = cos, cos' = -sin
         t.g[1] = sign * w, t.g[2] = -0.5 * v, t.g[3] = (-sign / 6) * w, t.g[4] = (1.0 / 24) * v;
         return true;
@@ -376,18 +356,12 @@ void LineProgram::raise_op(const Op& op, std::size_t n) {
     case ExprOp::Cosh: unary(cosh_terms); return;
     case ExprOp::Pow:
       if (x[1].top == 0 && x[1].lo[0][0] == x[1].hi[0][0])
-        return compose(x[0], [&](std::size_t i, Terms& t) { return power_terms(x[0].at(0, i), x[1].lo[0][0], t); });
+        return compose(0, [&](std::size_t i, Terms& t) { return power_terms(x[0].at(0, i), x[1].lo[0][0], t); });
       if (x[0].top == 0 && x[0].lo[0][0] == x[0].hi[0][0])
-        return compose(x[1], [&](std::size_t i, Terms& t) {
-          return exponential_terms(x[0].lo[0][0], {value.lo[i], value.hi[i]}, t);
+        return compose(1, [&](std::size_t i, Terms& t) {
+          return exponential_terms(x[0].lo[0][0], {lo[0][i], hi[0][i]}, t);
         });
       break;
-    case ExprOp::Sampled:
-      return compose(x[0], [&](std::size_t i, Terms& t) {
-        const IntervalDual a{Interval::of(x[0].lo[0][i], x[0].hi[0][i]), Interval::point(1)};
-        const OpContext& ctx = op.context;
-        return sampled_terms(x[0].at(0, i), op_row(ExprOp::Sampled).interval_derivative(&a, {}, ctx), *ctx.table, t);
-      });
     case ExprOp::Field: {  // a polynomial in the cell that all of the box lies in, at a moment that stands still
       const GridField& field = *op.context.field->field;
       const std::uint32_t column = op.context.field->column, axes = field.axes();
@@ -407,7 +381,7 @@ void LineProgram::raise_op(const Op& op, std::size_t n) {
           const Taylor w = Taylor::of(at.share);
           v = FieldRule<Taylor>{field}.at(column, q, at.k, field.moves(column) && at.share != 0 ? &w : nullptr);
         }
-        rough[i] = !v;
+        rough[i] = v ? 0 : -1;
         for (int c = 2; c <= 4; ++c) set(c, i, v ? (*v)[op.context.field->component].c[c] : kZero);
       }
       settle();
@@ -418,9 +392,10 @@ void LineProgram::raise_op(const Op& op, std::size_t n) {
       inherit();
       for (std::size_t i = 0; i < n; ++i) {
         const double sign = x[0].lo[0][i] > 0 ? 1 : -1;
-        rough[i] |= !(x[0].lo[0][i] > 0 || x[0].hi[0][i] < 0);
+        rough[i] |= x[0].lo[0][i] > 0 || x[0].hi[0][i] < 0 ? 0 : -1;
         for (int c = 2; c <= 4; ++c) set(c, i, sign * x[0].at(c, i));
       }
+      pad();
       return;
     case ExprOp::Min:
     case ExprOp::Max:
@@ -443,43 +418,31 @@ void LineProgram::raise_op(const Op& op, std::size_t n) {
     case ExprOp::Eq:
     case ExprOp::Not:
     case ExprOp::And:
-    case ExprOp::Or:  // constant over the box, or not known
+    case ExprOp::Or:
+    case ExprOp::Random:  // constant over the box, or not known
       for (std::size_t i = 0; i < n; ++i) {
-        rough[i] = value.lo[i] != value.hi[i] || marked(i);
+        rough[i] = lo[0][i] != hi[0][i] || marked(i) ? -1 : 0;
         for (int c = 2; c <= 4; ++c) set(c, i, kZero);
       }
+      pad();
       return;
     default: break;
   }
-  std::fill_n(rough, n, std::uint8_t(1));
-  std::fill_n(high, 6 * kLanes, 0.0);
+  std::fill_n(rough, kLanes, std::int64_t(-1));
+  std::fill_n(out + 4 * kLanes, 6 * kLanes, 0.0);
 }
 
 void LineProgram::jets(std::span<const double> lo, std::span<const double> hi, Jet* out) {
-  using E = EnclosureLanes;
-  double other[2 * kLanes];
-  other_ = other;
-  high_.resize(registers_ * 6 * kLanes), rough_.resize(registers_ * kLanes), affine_.resize(registers_);
-  affine_[0] = 1;  // Param 0
   const std::size_t all = lo.size();
   for (std::size_t from = 0; from < all; from += kLanes) {
     const std::size_t n = std::min(kLanes, all - from);
-    const E t = lanes(0);
-    std::copy_n(lo.data() + from, n, t.lo);
-    std::copy_n(hi.data() + from, n, t.hi);
     double step[kLanes];  // powers of two, so that the first coefficients over them are enclose's derivatives
     for (std::size_t i = 0; i < n; ++i) {
       int exponent = 0;
-      std::frexp(t.hi[i] - t.lo[i], &exponent);
+      std::frexp(hi[from + i] - lo[from + i], &exponent);
       step[i] = std::ldexp(1.0, exponent);
     }
-    std::copy_n(step, n, t.dlo);
-    std::copy_n(step, n, t.dhi);
-    std::fill_n(t.mark, n, std::uint8_t(0));
-    for (const Op& op : ops_) {
-      enclose_op(op, n);
-      raise_op(op, n);
-    }
+    run(lo, hi, from, n, 4, step);
     for (std::size_t k = 0; k < outputs_.size(); ++k) {
       Jet* to = out + k * all + from;
       const Ref r = outputs_[k];
@@ -489,84 +452,18 @@ void LineProgram::jets(std::span<const double> lo, std::span<const double> hi, J
         std::fill_n(to, n, Jet{box, none, none});
         continue;
       }
-      const E x = lanes(r);
-      const std::size_t at = std::size_t(r);
-      const double* high = high_.data() + at * 6 * kLanes;
+      const double* const at = rows(r);
+      const std::int64_t* const rough = reinterpret_cast<const std::int64_t*>(at + line::kRough * kLanes);
+      const bool line = top_[std::size_t(r)] <= 1;
       for (std::size_t i = 0; i < n; ++i) {
-        const auto most = [&](int c) {
-          return std::max(std::abs(high[std::size_t(2 * c - 4) * kLanes + i]), std::abs(high[std::size_t(2 * c - 3) * kLanes + i]));
-        };
-        const bool known = std::isfinite(x.lo[i]) && std::isfinite(x.hi[i]) && std::isfinite(x.dlo[i]) && std::isfinite(x.dhi[i]) &&
-                           !x.mark[i] && (affine_[at] || !rough_[at * kLanes + i]);
-        to[i].e = {{x.lo[i], x.hi[i], (x.mark[i] & E::kValueJump) != 0, (x.mark[i] & E::kValueNan) != 0},
-                   {x.dlo[i] / step[i], x.dhi[i] / step[i], (x.mark[i] & E::kSlopeJump) != 0, (x.mark[i] & E::kSlopeNan) != 0}};
-        const double width = (t.hi[i] - t.lo[i]) / step[i], area = width * width;
-        to[i].bend = !known ? kInf : affine_[at] ? 0 : most(2) * area;
-        to[i].twist = !known ? kInf : affine_[at] ? 0 : most(4) * (area * area);
-      }
-    }
-  }
-  other_ = nullptr;
-}
-
-void LineProgram::knot_op(const Op& op, std::size_t n) {
-  double *v = values_.data() + std::size_t(op.out) * kLanes, *d = slopes_.data() + std::size_t(op.out) * kLanes;
-  double fixed[kMostOperands][kLanes];
-  static constexpr double kNone[kLanes] = {};
-  const double *x[kMostOperands], *dx[kMostOperands];
-  for (int k = 0; k < op.count; ++k) {
-    if (op.in[k] >= 0) {
-      x[k] = values_.data() + std::size_t(op.in[k]) * kLanes, dx[k] = slopes_.data() + std::size_t(op.in[k]) * kLanes;
-      continue;
-    }
-    std::fill_n(fixed[k], n, constants_[std::size_t(~op.in[k])].value);
-    x[k] = fixed[k], dx[k] = kNone;
-  }
-  // The table's rules: a slope of 0 stays 0 whatever it is multiplied by.
-  const auto times = [](double factor, double slope) { return slope == 0 ? 0 : factor * slope; };
-  switch (op.op) {
-    case ExprOp::Add:
-      for (std::size_t i = 0; i < n; ++i) v[i] = x[0][i] + x[1][i], d[i] = dx[0][i] + dx[1][i];
-      return;
-    case ExprOp::Sub:
-      for (std::size_t i = 0; i < n; ++i) v[i] = x[0][i] - x[1][i], d[i] = dx[0][i] - dx[1][i];
-      return;
-    case ExprOp::Neg:
-      for (std::size_t i = 0; i < n; ++i) v[i] = -x[0][i], d[i] = -dx[0][i];
-      return;
-    case ExprOp::Mul:
-      for (std::size_t i = 0; i < n; ++i)
-        v[i] = x[0][i] * x[1][i], d[i] = times(x[1][i], dx[0][i]) + times(x[0][i], dx[1][i]);
-      return;
-    case ExprOp::Sin:
-    case ExprOp::Cos: sine_knots(op.op == ExprOp::Sin, x[0], dx[0], v, d, n); return;
-    default: break;
-  }
-  const DerivativeRule rule = op_row(op.op).derivative;
-  const OpContext& ctx = op.context;
-  for (std::size_t i = 0; i < n; ++i) {
-    Dual a[kMostOperands];
-    for (int k = 0; k < op.count; ++k) a[k].v = x[k][i], a[k].d[0] = dx[k][i];
-    const Dual r = rule(a, ctx);
-    v[i] = r.v, d[i] = r.d[0];
-  }
-}
-
-void LineProgram::knots(std::span<const double> t, double* out) {
-  slopes_.resize(registers_ * kLanes);
-  for (std::size_t from = 0; from < t.size(); from += kLanes) {
-    const std::size_t n = std::min(kLanes, t.size() - from);
-    std::copy_n(t.data() + from, n, values_.data());
-    std::fill_n(slopes_.data(), n, 1.0);
-    for (const Op& op : ops_) knot_op(op, n);
-    for (std::size_t k = 0; k < outputs_.size(); ++k) {
-      double *to = out + k * t.size() + from, *slope = to + outputs_.size() * t.size();
-      if (const Ref r = outputs_[k]; r >= 0) {
-        std::copy_n(values_.data() + std::size_t(r) * kLanes, n, to);
-        std::copy_n(slopes_.data() + std::size_t(r) * kLanes, n, slope);
-      } else {
-        std::fill_n(to, n, constants_[std::size_t(~r)].value);
-        std::fill_n(slope, n, 0.0);
+        const auto most = [&](std::size_t c) { return std::max(std::abs(at[2 * c * kLanes + i]), std::abs(at[(2 * c + 1) * kLanes + i])); };
+        const IntervalDual e = lane(r, i);
+        const bool known = std::isfinite(e.v.lo) && std::isfinite(e.v.hi) && std::isfinite(e.d.lo) && std::isfinite(e.d.hi) &&
+                           !marks(r)[i] && (line || !rough[i]);
+        to[i].e = {e.v, {e.d.lo / step[i], e.d.hi / step[i], e.d.may_jump, e.d.may_be_nan}};
+        const double width = (hi[from + i] - lo[from + i]) / step[i], area = width * width;
+        to[i].bend = !known ? kInf : line ? 0 : most(2) * area;
+        to[i].twist = !known ? kInf : line ? 0 : most(4) * (area * area);
       }
     }
   }

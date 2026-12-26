@@ -72,7 +72,7 @@ __all__ = [
     "cosh", "tanh", "exp", "log", "sqrt", "floor", "ceil", "minimum", "maximum", "trace", "Graph", "loop",
     "summation", "read", "leaves", "replace_leaves", "substitute", "add_escape_case", "set_reactive_form",
     "mod", "floor_divide", "clip", "sign", "smoothstep", "SampledTable",
-    "sampled", "sampled_function_bytes",
+    "sampled", "sampled_function_bytes", "random",
 ]
 
 _PKG = str(Path(__file__).resolve().parents[1])
@@ -168,6 +168,10 @@ class Expr(_NODES.Node):
             return f"{self.owner!r} at {args[0] if args else '…'}"
         if self.op == Op.Field:
             return f"{self.owner!r} at ({', '.join(args)})"
+        if self.op == Op.ScaleColor:
+            return f"{self.owner!r} of {args[0] if args else '…'}"
+        if self.op == Op.Random:
+            return f"random({self.index}, {', '.join(args)})"
         if self.op == Op.Loop:
             m = min(len(self.args) // 2, len(args))
             return f"Loop({self.index}, init=({', '.join(args[:m])}), update=({', '.join(args[m:])}))"
@@ -296,7 +300,7 @@ _CONVERSIONS = ("float()", "int()", "an integer use", "bool()", "format()", "rou
 _REACTIVE_GENERIC = "keep it an expression (attach it to a property, or use where() for a choice)"
 _REACTIVE_FORMS: dict[str, str] = {}
 
-# Three nodes of Python's own, which no package holds: the timeline's compile writes each out in the
+# Four nodes of Python's own, which no package holds: the timeline's compile writes each out in the
 # engine's operations once the solve has said when everything plays (`timeline/moments.py`).
 # - `AT` is its first operand as it is at the second, a time (`ago`). A third, a `DRAWN`, says which
 #   layer's part reads it there.
@@ -304,11 +308,14 @@ _REACTIVE_FORMS: dict[str, str] = {}
 # - `DRAWN` is the time at which its owner, a layer that keeps time of its own (`mobject/own_time.py`'s
 #   `Keeper`), is drawn at its operand, a time around that: the layer itself (index 0, by `frames_held`),
 #   or what it holds (index 1, by the other words), whose operand is the layer's time.
+# - `STOPS` is the value at its first operand, a time, of the curve through the others, which it is at its owner's
+#   moments (`timeline/through_stops.py`'s `Course`).
 # All read the time, and their operands are operands like any other, so whatever looks for what an
 # expression reads finds it.
-DRAWN, AT, SINCE = 253, 254, 255
-_OP_NAMES.update({DRAWN: "drawn", AT: "at", SINCE: "since"})
-_MOMENTS = {DRAWN: "where a layer with time of its own is drawn", AT: "ago(...)", SINCE: "time(since=...)"}
+STOPS, DRAWN, AT, SINCE = 252, 253, 254, 255
+MOMENTS = STOPS, DRAWN, AT, SINCE
+_OP_NAMES.update({STOPS: "stops", DRAWN: "drawn", AT: "at", SINCE: "since"})
+_MOMENTS = {STOPS: "P.stops(...) at moments of the script", DRAWN: "where a layer with time of its own is drawn", AT: "ago(...)", SINCE: "time(since=...)"}
 moments_made = False  # whether this process made one: a compile looks for them only then
 
 
@@ -379,6 +386,8 @@ def _lift(v) -> Expr:
         return const(bool(v))
     if isinstance(v, (int, float, np.integer, np.floating)):
         return const(float(v))
+    if (refuses := getattr(type(v), "_no_number", None)) is not None:  # it says what is meant
+        refuses(v)
     raise TypeError(f"{type(v).__name__} is not a number or an Expr; a function is traced with trace() or "
                     "sampled at build time, never stored")
 
@@ -502,6 +511,16 @@ def sampled_function_bytes(domain_min: float, domain_max: float, values, corners
     return bytes(rb.Output())
 
 
+def _refuse_grid(first, last, axes: int):
+    """Refuses a table over more than one axis, whose numbers are a `Field`'s."""
+    names = "xyz"[:min(axes, 3)]
+    ends = [np.resize(np.asarray(v, dtype=float).reshape(-1), len(names)) for v in (first, last)]
+    raise TypeError(
+        f"a SampledTable runs along one axis, `SampledTable(first, last, values)`, and this one has {axes}: numbers on a grid are a "
+        f"P.Field, `P.Field(values, {', '.join(f'{n}=({a:g}, {b:g})' for n, a, b in zip(names, *ends, strict=True))})`, its axes in the "
+        f"order the array has them, read as `field({', '.join(names)})`")
+
+
 class SampledTable:
     """A sampled function (C3 B2): `count` >= 2 uniform samples of `dims` components
     over [domain_min, domain_max], both ends included. Immutable; its identity is its
@@ -521,6 +540,8 @@ class SampledTable:
     __slots__ = ("domain_min", "domain_max", "dims", "corners", "_values", "_bytes", "_digest")
 
     def __init__(self, domain_min: float, domain_max: float, values, *, corners: bool = False, source=None, unit=None) -> None:
+        if (axes := max(np.size(domain_min), np.size(domain_max))) > 1 or np.ndim(values) > 2:
+            _refuse_grid(domain_min, domain_max, axes if axes > 1 else np.ndim(values))
         lo, hi = float(domain_min), float(domain_max)
         vals = np.array(values, dtype=np.float64)
         if vals.ndim == 1:
@@ -691,14 +712,55 @@ def sign(a) -> Expr:
     return where(a > 0, 1.0, where(a < 0, -1.0, a * 0.0 + 0.0))  # the last: 0, and NaN for a NaN
 
 
-def smoothstep(a, *, over=(0, 1)) -> Expr:
-    """From 0 to 1 as `a` goes over the range `over`, starting and ending at rest, and held beyond it:
-    `X.smoothstep(distance, over=(3, 1))` is 0 from 3 away on, and 1 within 1."""
+def smoothstep(*args, over=None) -> Expr:
+    """From 0 to 1 as a value goes over a range, starting and ending at rest, and held beyond it, as in every shading
+    language: `X.smoothstep(1, 3, distance)` is 0 within 1, and 1 from 3 away on; `X.smoothstep(3, 1, distance)` is the other
+    way round. `X.smoothstep(a)` goes over 0 to 1, `X.smoothstep(a, over=(1, 3))` over the range named."""
+    if len(args) not in (1, 3) or len(args) == 3 and over is not None:
+        raise TypeError("smoothstep takes where it begins, where it ends and the value, `X.smoothstep(1, 3, distance)`; or the "
+                        "value alone, which goes from 0 to 1 or over the range named, `X.smoothstep(distance, over=(1, 3))`")
+    over = args[:2] if len(args) == 3 else (0, 1) if over is None else tuple(over)
     lo, hi = (_f64(v) for v in over)
     if lo is hi:
-        raise ValueError(f"smoothstep goes over a range between two different values, not {tuple(over)!r}")
-    t = clip((_f64(a) - lo) / (hi - lo), 0.0, 1.0)
+        raise ValueError(f"smoothstep goes over a range between two different values, not {over!r}")
+    if len(args) == 3 and lo.op != Op.Const and hi.op == Op.Const and _f64(args[2]).op == Op.Const:  # as `clip` has it
+        raise ValueError(f"the value stands last in smoothstep, `X.smoothstep({hi.value:g}, {_f64(args[2]).value:g}, value)`: here "
+                         "it is a number, and where it begins is what changes")
+    t = clip((_f64(args[-1]) - lo) / (hi - lo), 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
+
+
+def random(seed: int, *of) -> Expr:
+    """A number of chance from 0 up to 1 for each whole number: `X.random(4, r.number)` is one a row, `X.random(4, i, j)` one a
+    cell, `X.random(4, r.number, X.floor(P.time()))` a new one each second. It holds still, and is the same number wherever and
+    whenever it is asked for: the very `random(4, 0, int3(i, j, 0))` of an author's shader. Another `seed`, a whole number,
+    gives others. What is asked of is one to three whole numbers. A value that isn't whole counts as the whole number nearest to
+    it, so floor what runs on: `X.random(4, X.floor(3 * P.time()))`; and one beyond 16 million is told from its neighbour by the
+    processor alone, not by a copy's formula on the graphics card."""
+    if isinstance(seed, (float, np.floating)) and float(seed).is_integer():
+        seed = int(seed)
+    if isinstance(seed, (bool, np.bool_)) or not isinstance(seed, (int, np.integer)) or not 0 <= seed < 1 << 32:
+        raise ValueError(f"random(seed, ...): the seed is a whole number from 0 on, which is the same all over a film, not {seed!r}. "
+                         "What changes comes after it: random(4, number)")
+    if not 1 <= len(of) <= 3:
+        raise ValueError(f"random({seed}, ...) is asked of one to three whole numbers, `random({seed}, r.number)` or "
+                         f"`random({seed}, i, j)`, not of {len(of) or 'none'}")
+    for v in of:
+        if not isinstance(v, Expr) and not (isinstance(v, (int, np.integer)) or float(v).is_integer()):
+            raise ValueError(f"random({seed}, {v!r}): it is asked of whole numbers. `X.floor(v)` makes one of a value that runs on")
+    return Expr(Op.Random, Type.F64, tuple(map(_f64, of)), 0.0, int(seed))
+
+
+def _random(seed: int, of) -> np.float64:
+    """The engine's Random (cpp/eval expr_ops): PCG's three-dimensional hash of whole numbers."""
+    if not all(np.isfinite(v) for v in of):
+        return _f(math.nan)
+    n = [int(np.floor(_f(v) + _f(0.5))) for v in of] + [0] * (3 - len(of))
+    m = 0xFFFFFFFF
+    a, b, c = ((x & m ^ with_) * 1664525 + 1013904223 & m for x, with_ in zip(n, (seed, 0, seed * 0x85EBCA6B & m)))
+    a, b, c = a + b * c & m, b + c * a & m, c + a * b & m
+    a, b, c = a ^ a >> 16, b ^ b >> 16, c ^ c >> 16
+    return _f((a + b * c & m) >> 8) * _f(2.0**-24)
 
 
 def _square(a): return _binary(Op.Mul, a, a)
@@ -1155,10 +1217,14 @@ class _Eval:
             v = self.value(e.args[1], frame) if c != 0 else self.value(e.args[2], frame)
         elif e.op == Op.LoopResult:
             v = self.loop(e.args[0], frame)[e.index]
-        elif e.op == Op.Field:
+        elif e.op == Op.Random:
+            v = _random(e.index, [self.value(a, frame) for a in e.args])
+        elif e.op in (Op.Field, Op.ScaleColor):
             v = _f(e.owner.table.worked_out(e.owner, [self.value(a, frame) for a in e.args]))
         elif e.op == Op.Sampled:
             v = _sampled_value(e.owner, e.index, self.value(e.args[0], frame))
+        elif e.op == STOPS:
+            v = _f(e.owner.before(float(self.value(e.args[0], frame)), self.value(e.args[1], frame)))
         else:
             v = _f(_EVAL[e.op](*(self.value(a, frame) for a in e.args)))
         memo[id(e)] = v
@@ -1234,7 +1300,7 @@ class Graph(_NODES.Graph):
         index = {id(e): i for i, e in enumerate(self.nodes)}
         read_index = {Op.Read: {r: i for i, r in enumerate(self.reads)},
                       Op.Column: {c: i for i, c in enumerate(self.columns)}}
-        read_index[Op.Field] = read_index[Op.Column]
+        read_index[Op.Field] = read_index[Op.ScaleColor] = read_index[Op.Column]
         offs = []
         for e in self.nodes:
             ops = [index[id(x)] for x in e.args]

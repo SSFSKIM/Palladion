@@ -290,7 +290,7 @@ def refuse_turned(handle, M: np.ndarray, what: str) -> None:
     tol = 1e-12 * float(np.max(np.abs(C)))
     if np.any((np.abs(C[:, 0]) > tol) & (np.abs(C[:, 1]) > tol)):
         raise NotImplementedError(
-            f"{what() if callable(what) else what} is turned, not by a quarter turn, so its extent is that of its glyphs' outlines, which the "
+            f"{what() if callable(what) else what} is turned, not by a quarter turn, or leaned, so its extent is that of its glyphs' outlines, which the "
             "measure provider does not give yet (only the upright ink box): place and measure it before turning "
             "it, and turn it about an explicit about_point")
 

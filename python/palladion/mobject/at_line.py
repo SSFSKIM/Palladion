@@ -20,7 +20,7 @@ import types
 import weakref
 from dataclasses import dataclass
 
-from palladion.core import PLACING
+from palladion.core import LINEAR, PLACING
 from palladion.expr import _internal
 from palladion.ir.diagnostics import DiagnosticError
 
@@ -203,7 +203,8 @@ def _only_read(made) -> bool:
     if "_views" not in getattr(made, "__dict__", ()):
         return made is None
     return not made._layout_calls and not any(
-        v._ops or v._paint or v._values or v.__dict__.get("_says") or v.__dict__.get("_casts_become")
+        v._ops or v._paint or v._values or v.__dict__.get("_says") or v.__dict__.get("_cast_ends")
+        or v.__dict__.get("_casts_become")
         for v in made._views.views.values())
 
 
@@ -247,6 +248,8 @@ def change(handle, name: str, args=(), kwargs=None, *, setter: bool = False):
     kwargs = kwargs or {}
     if (own := getattr(handle, "_line_item", None)) is not None:
         return own(name, args, kwargs)
+    if name in getattr(handle, "_LIVE_WORDS", ()):  # an object given to it is followed, as before the first play
+        args, kwargs = tuple(map(_live, args)), {k: _live(v) for k, v in kwargs.items()}
     if name not in _NOT_FOLLOWED and _follow_something((*args, *kwargs.values())):
         if (taken := _as_it_is(handle, (args, kwargs))) is None:
             return _followed(handle, name, args, kwargs, setter)
@@ -261,7 +264,7 @@ def change(handle, name: str, args=(), kwargs=None, *, setter: bool = False):
             chain = chain.set(**{name: args[0]}) if setter else getattr(chain, name)(*args, **kwargs)
             if _paints_what_follows(chain):
                 return _followed(handle, name, args, kwargs, setter)
-            if not _leans(chain) and not (redrawn and chain._ends_nodes):  # a morph has no ends to read
+            if not (redrawn and chain._ends_nodes):  # a morph has no ends to read
                 return chain
         except FilmHolds:
             raise
@@ -292,12 +295,6 @@ class _Unheld(Exception):
     """No play holds the change."""
 
 
-def _turned(real) -> bool:
-    """Whether a play has turned `real`."""
-    node = script().state(real).node
-    return any(node.base(p) != real.node.base(p) for p in ("angle", "rotation"))
-
-
 def _its_own(handle, name: str) -> bool:
     """Whether `handle`'s class says itself what its method `name` does, where what a morph draws knows only what
     every object's does."""
@@ -306,36 +303,6 @@ def _its_own(handle, name: str) -> bool:
     from .animate import _View
 
     return getattr(_View, name, None) is None and getattr(type(handle), name, None) is not getattr(Result, name, None)
-
-
-def _leans(chain) -> bool:
-    """Whether the chain stretches along the scene's axes what stands turned, which no turn and size hold."""
-    import numpy as np
-
-    from palladion.expr import Expr
-
-    from .frame import quaternion_matrix
-    from .lowering import _composed
-
-    state = script()
-    for v in chain._views.views.values() if state is not None else ():
-        if v._real.node is None or not any(op[0] == "affine" for op in v._ops):
-            continue
-        node = state.state(v._real).node
-        A, angle = _composed(v)[0], node.base("angle")
-        held = np.array([angle, *node.base("rotation"), *node.base("scale")], dtype=object)
-        if A.dtype == object or any(isinstance(x, Expr) for x in held):
-            continue
-        angle, held = float(angle), held.astype(float)
-        c, s = np.cos(angle), np.sin(angle)
-        turned = quaternion_matrix(held[1:5]) @ [[c, -s, 0.], [s, c, 0.], [0., 0., 1.]]
-        square, held_so = A.T @ A, (A @ turned @ np.diag(held[5:]))
-        if np.abs(square - square[0, 0] * np.eye(3)).max() < 1e-9:
-            continue  # it turns and sizes evenly
-        square = held_so.T @ held_so
-        if _turned(v._real) or np.abs(square - np.diag(np.diag(square))).max() > 1e-9 * max(1., np.abs(square).max()):
-            return True
-    return False
 
 
 def _worked_out(h, name: str, args, kwargs, setter: bool):
@@ -462,6 +429,12 @@ def _follow_something(args) -> bool:
     return any(isinstance(a, _LiveView) for a in args) or _reads_live(expressions(list(args), []))
 
 
+def _live(v):
+    from .handle import Mobject
+
+    return v.live if isinstance(v, Mobject) and not v._VALUE else v
+
+
 def _as_it_is(h, given):
     """`given`, a call's arguments, where one is worked out from `h` itself (`t.set_value(t.get_value() + 1)`), which
     is then changed from what it is at this line and follows nothing; else None."""
@@ -471,7 +444,9 @@ def _as_it_is(h, given):
     from palladion.core.nodes import ReadTarget
     from palladion.expr.containers import expressions, mapped
 
-    mine = {id(m.node) for m in h.get_family() if m.node is not None}
+    from palladion.paint.node import lights
+
+    mine = {id(n) for m in h.get_family() if m.node is not None for n in (m.node, *lights(m.node))}
     exprs = expressions(given, [])
     if not any(e.op == X.Op.Read and id(getattr(e.owner, "node", None)) in mine for x in exprs for e in X.leaves(x)):
         return None
@@ -485,13 +460,24 @@ def _as_it_is(h, given):
 
 def _paints_what_follows(chain) -> bool:
     """Whether the chain gives a paint to what has one that follows a value now."""
+    from palladion.paint.node import LightPart
     from palladion.timeline.compile import _follows
 
     from .animate import MATERIAL_PAINT
 
     state = script()
-    return any(_follows((v._real if state is None else state.state(v._real)).node, MATERIAL_PAINT.get(p, p) if v._material() else p)
-               for v in chain._views.views.values() if v._real.node is not None for p in v._paint if p in _PAINT)
+    for v in chain._views.views.values():
+        if v._real.node is None:
+            continue
+        node = (v._real if state is None else state.state(v._real)).node
+        own = v._material()
+        if any(_follows(node, MATERIAL_PAINT.get(p, p) if own else p) for p in v._paint if p in _PAINT) or \
+                own and any(_follows(node, p) for p in v._values):
+            return True
+        light = [n for n, *_ in v.__dict__.get("_cast_ends", {}).values() if isinstance(n, LightPart)]
+        if any(_follows(n if state is None else state.inner(v._real, n), "value") for n in light):
+            return True
+    return False
 
 
 def always_item(handle, name: str, args, kwargs):
@@ -512,6 +498,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     from palladion import expr as X
     from palladion.animation.follows import Follows, From
     from palladion.core.nodes import ReadTarget
+    from palladion.paint.node import LightPart, alike, lights
     from palladion.tex.changing import ChangeDecimalToValue
     from palladion.tex.numbers import DecimalNumber
     from palladion.timeline.mapped import _apart, _numbers, _Some
@@ -524,6 +511,15 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     for x in h.get_family():
         lie_flat(x, False)
     state = script()
+    if {name, *kwargs} & {"emission", "emission_strength"}:
+        from palladion.three_d.emission import apart, surfaces
+
+        for s in surfaces(h):
+            apart(s.node, type(s).__name__)
+    if state is not None:
+        for m in h.get_family():
+            if m.node is not None and lights(m.node):  # the copies below have these values too
+                alike(state.touch(m).node, m.node)
     if name in _CASTS:  # what it casts lies beside it, and a chain makes that
         chain = getattr(h.animate(run_time=0), name)(*args, **kwargs)
         ends = [x for v in chain._views.views.values() for x in v.__dict__.get("_cast_ends", {}).values()]
@@ -596,7 +592,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     name = f"{'always.' if always else ''}{name}"
     item = Follows(h, sets, now, list(zip(families[0], families[2])), name)
     item._unknown, item._unplaced = unknown, kept
-    item = _found(item, h, name, (), {}, of=("look" if prop in _PAINT else "place" for _, _, prop, *_ in sets))
+    item = _found(item, h, name, (), {}, of=("look" if prop in _PAINT or isinstance(n, LightPart) else "place" for _, n, prop, *_ in sets))
     return item if joins is None else Regrouped(item if sets else None, h, joins, _named(now, names, of, joins))
 
 
@@ -617,9 +613,10 @@ def _hold_points(a, b, h, name: str) -> None:
     they are no image of `a`'s that a node's transform holds."""
     import numpy as np
 
+    from palladion.paint.node import lie, lies
     from palladion.timeline.mapped import _numbers, _Some
 
-    from .frame import add, affine_vector, even, linear_of, matrix_quaternion, mul, multiplied, numbers
+    from .frame import add, affine_vector, carried, even, leans, linear_of, matmul3, matrix_quaternion, mul, multiplied, numbers
 
     P, Q = a.__dict__.get("_pts"), b.__dict__.get("_pts")
     if P is None or Q is None or P.shape != Q.shape or not len(P) or _same(P, Q) or not numbers(a.node):
@@ -637,12 +634,15 @@ def _hold_points(a, b, h, name: str) -> None:
     (*q, w), own = node.base("rotation"), node.base("angle")
     flat = not np.any(first) and abs(turn[2, 2] - 1.0) < 1e-12
     spin = float(np.arctan2(turn[1, 0], turn[0, 0])) + angle if flat else 0.0
-    if not (flat and spin == 0) and not even(node):
-        raise NotImplementedError(
-            f"{name}(...) stretches {h!r} by a value from this line on, and a play has turned it: the two are a lean, which "
-            f"no turn and size hold. Turn it before the first play, or write {name}(...) before the turn")
-    place = tuple(add(x, y) for x, y in zip(node.base("translation"), affine_vector(linear_of(node), by, (0.0, 0.0, 0.0))))
+    L = linear_of(node)
+    place = tuple(add(x, y) for x, y in zip(node.base("translation"), affine_vector(L, by, (0.0, 0.0, 0.0))))
     b._pts, node.verbs, node.points = P, was.verbs, was.points
+    lie(node, lies(was))
+    if leans(was.base("skew")) or not (flat and spin == 0) and not even(node):
+        node.translation = place
+        node.rotation, node.angle, node.skew, node.scale = carried(
+            *(was.base(prop) for prop in LINEAR), matmul3(L, k * turn), turn=add(own, spin - angle))
+        return
     node.translation, node.scale = place, tuple(mul(k * x, y) for x, y in zip(was.base("scale"), node.base("scale")))
     if flat:
         node.angle = add(own, spin)
@@ -724,8 +724,10 @@ def _same(x, y) -> bool:
 
 
 def _same_place(x, y) -> bool:
-    from palladion.paint.node import InScene
+    from palladion.paint.node import InScene, OnShape
 
+    if isinstance(x, OnShape | None) and isinstance(y, OnShape | None):  # each went with its shape
+        return True
     if isinstance(x, InScene) and isinstance(y, InScene):
         return x.across is y.across and x.moved == y.moved
     return x == y

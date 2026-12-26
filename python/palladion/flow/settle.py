@@ -133,7 +133,8 @@ def _settle(compiler, node, course, updaters: list) -> None:
             got.append(t.read("value"))
         return got
 
-    course.shut([(mark(a), *((None, None) if b is None else (mark(b), (b - .5) * seconds))) for a, b in course.shuts])
+    course.shut([(mark(a), None if b is None else mark(b), (a - .5) * seconds, None if b is None else (b - .5) * seconds)
+                 for a, b in course.shuts])
     course.reseat()
     course.rows.table.begins = Begins(course.rows.table)
 

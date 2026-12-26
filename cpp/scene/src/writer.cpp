@@ -28,6 +28,7 @@
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/rest.h"
+#include "palladion/scene/stop_colours.h"
 #include "compare.h"
 #include "layers.h"
 #include "still.h"
@@ -46,6 +47,9 @@ Vec4 held(const std::array<double, 4>& c, double alpha) {
   const auto in = [](double v) { return f32(v >= 0 ? std::min(v, 1.0) : v < 0 ? 0.0 : v); };
   return {in(c[0]), in(c[1]), in(c[2]), f32(alpha)};
 }
+
+/// What a scale gives where a value has no colour, in a scene with such a scale (Impl::colourless): nothing is painted in it.
+bool no_colour(const std::array<double, 4>& c) { return std::isnan(c[0]) || std::isnan(c[1]) || std::isnan(c[2]); }
 
 constexpr eval::Mat4 kIdentity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 
@@ -396,13 +400,18 @@ eval::Mat4 Writer::below(const Scene& sc, std::uint32_t i, std::uint32_t above) 
   return m;
 }
 
+void Writer::step(eval::RowWorking& rows, const Scene& sc, std::uint32_t copies) const {
+  const Scene its = e_.seen_by(sc, copies);
+  const auto& along = node(sc, copies).along;
+  rows.step({its.time, its.reads, along ? std::span<const double>(*along) : std::span<const double>{}});
+}
+
 Writer::Rows3 Writer::rows3(const Scene& sc, std::uint32_t copies) const {
   const eval::NodePrep::CopiesPrep& c = *prep(copies).copies;
   Rows3 out{copies, {e_.rows, c.places}, nullptr};
   if (c.looks) {
     eval::RowWorking looks(e_.rows, c.looks);
-    const Scene its = e_.seen_by(sc, copies);
-    looks.step({its.time, its.reads});
+    step(looks, sc, copies);
     out.looks = std::make_shared<const eval::RowWork>(looks.done());
   }
   return out;
@@ -438,10 +447,7 @@ void Writer::sections_at(const Scene& sc) {
     for (std::size_t j = 0; j < own3_.size(); ++j) hold(boxes3_[j], node(sc, own3_[j]).local_bounds);
   }
   for (Kernel3& kd : kernels3_) kernel_slice(sc, kd.node, kd.params);
-  for (Rows3& r : rows3_) {
-    const Scene its = e_.seen_by(sc, r.node);
-    r.places.step({its.time, its.reads});
-  }
+  for (Rows3& r : rows3_) step(r.places, sc, r.node);
   for (Copied3& c : copied3_) c.below.push_back(mat4f(below(sc, c.node, rows3_[c.rows].node)));
   for (Placed& p : cards3_) p.per_step.push_back(mat4f(relative(world(at(sc, p.node), Reader::W9))));
   for (std::size_t k = 0; k < airs3_.size(); ++k) scene3_->densities[k].pose.push_back(pose(sc, airs3_[k]));
@@ -483,7 +489,7 @@ void Writer::paint(const Scene& sc, std::span<const std::uint32_t> siblings, Emi
                        [&](std::uint32_t i) {
                          if (!at(i).visible) return false;
                          if (!stands_apart(i)) return true;
-                         apart(i);  // nothing is ordered beside it, or beside what it holds from outside (check_layers)
+                         apart(i);  // nothing outside it is ordered beside what it holds (check_layers)
                          return false;
                        },
                        emit);
@@ -1058,6 +1064,7 @@ bool Writer::coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color
   if (use && *use && (*use)->kind == eval::EvaluatedPaint::Kind::Soft) light *= (*use)->brightness;
   d.brightness = f32(light_of == LightOf::World ? light : light_of == LightOf::Picture ? clamp01(light) : e_.overlay_light(light, e_.fixed(prep(i).entity)));
   if (!use || !*use) {
+    if (e_.colourless && no_colour(n[color])) return false;
     d.color = held(n[color], alpha);
     return true;
   }
@@ -1524,7 +1531,8 @@ void Writer::copies(std::uint32_t i, const Stands& at, const Passed& from, const
   eval::RowColumns::Kept once;
   eval::RowColumns::Kept& worked = own ? own->rows : once;
   const Scene its = e_.seen_by(sc, i);
-  rows.at({its.time, its.reads}, worked);
+  const auto& along = node(sc, i).along;
+  rows.at({its.time, its.reads, along ? std::span<const double>(*along) : std::span<const double>{}}, worked);
   const eval::CopiedRows copied(c, worked);
   std::size_t most = 0;
   shapes_.of_row.resize(copied.rows());
@@ -3487,8 +3495,7 @@ const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
         auto at = std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r.first.node == std::uint32_t(over); });
         if (at == rows.end()) {
           at = rows.insert(at, {rows3(sc, std::uint32_t(over)), nullptr});
-          const Scene its = e_.seen_by(sc, std::uint32_t(over));
-          at->first.places.step({its.time, its.reads});
+          step(at->first.places, sc, std::uint32_t(over));
           at->second = std::make_shared<const eval::RowWork>(at->first.places.done());
         }
         auto c = copied(i, at->first);
@@ -3744,16 +3751,23 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   }
   const auto& base = n[P::BaseColor];
   const auto& emission = n[P::Emission];
+  if (e_.colourless && no_colour(base)) return std::nullopt;
   d.material.base_color = {f32(base[0]), f32(base[1]), f32(base[2]), alpha};
   d.material.metalness = f32(n[P::Metalness][0]);
   d.material.roughness = f32(n[P::Roughness][0]);
-  d.material.emission = {f32(emission[0]), f32(emission[1]), f32(emission[2])};
+  if (!e_.colourless || !no_colour(emission)) d.material.emission = {f32(emission[0]), f32(emission[1]), f32(emission[2])};
   if (const float share = p.color_by ? f32(clamp01(n[P::ColorByShare][0])) : 0; share > 0) {
     const eval::NodePrep::ColorByPrep& by = *p.color_by;
     if (share == 1) d.material.base_color = {0, 0, 0, alpha};
     std::vector<GradientStop> stops;
     for (const auto& [place, rgb] : by.stops) stops.push_back({place, {rgb[0], rgb[1], rgb[2], 1}});
-    d.color_by = ValueColor{by.value, by.low, by.high, kept_list(make_stop_list(std::move(stops), by.interpolation, false)), share, p.kernel.value};
+    d.color_by = ValueColor{by.value, by.low, by.high, kept_list(make_stop_list(std::move(stops), by.interpolation, false)), share, p.kernel.value, {}};
+    if (by.scale) {
+      const std::array<double, 4>& range = n.paints->shader[0];
+      d.color_by->low = f32(range[0]), d.color_by->high = f32(range[1]);
+      ValueColor::Scale& s = d.color_by->scale.emplace(by.scale->ratio);
+      for (std::size_t k = 0; k < 3; ++k) s.none[k] = by.scale->none ? float(StopColours::decoded((*by.scale->none)[k])) : f32(base[k]);
+    }
   }
   if (p.lines && p.lines->color[3] > 0 && d.kind == Draw3::Kind::Kernel)
     d.lines = SurfaceLines{p.lines->u, p.lines->v, p.lines->color, p.lines->width, {f32(clamp01(n[P::TrimStart][0])), f32(clamp01(n[P::TrimEnd][0]))}};
@@ -3796,6 +3810,7 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
   a.kind = Density::Kind(p.density.kind), a.covers = p.density.covers;
   a.domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;
   const auto& color = n[P::LightColor];
+  if (e_.colourless && no_colour(color)) return std::nullopt;
   for (std::size_t c = 0; c < 3; ++c) a.color[c] = std::max(f32(color[c]), 0.f);
   // What a mist lets through is a power of its thickness: a ball that hides all of what lies behind it has no end of it.
   const double opacity = clamp01(n.opacity), of = a.covers && a.kind != Density::Kind::Haze ? -std::log(1 - std::min(opacity, .9999)) : opacity;

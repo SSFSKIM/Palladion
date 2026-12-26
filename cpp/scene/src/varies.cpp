@@ -138,7 +138,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
       }
       geometry_time_[i] = time;
     }
-    if (p.copies && p.copies->time) {  // its rows: with the samples of their tables, and with the time in what works them out
+    if (p.copies && p.copies->time) {  // the time in what works its rows out
       geometry_time_[i] = 1;
       std::vector<TimeChange> changes;
       // Where the time itself is in a formula, the GPU works it out, and what it is given is each instant's own (as of a
@@ -146,11 +146,8 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
       const auto by_time = [](const std::shared_ptr<const eval::RowAsk>& ask) {
         return ask && std::ranges::any_of(ask->plan.values, [](const eval::RowPlan::Value& v) { return std::ranges::count(v.leaves, eval::kNone) > 0; });
       };
-      if (!own.of(p.copies->outputs) || (!by_time(p.copies->places) && !by_time(p.copies->looks) && times.of(p.copies->outputs, changes))) {
-        if (p.copies->sampled_until > 0) changes.push_back({0, p.copies->sampled_until});
-        TimeChanges::join(changes);
+      if (!own.of(p.copies->outputs) || (!by_time(p.copies->places) && !by_time(p.copies->looks) && times.of(p.copies->outputs, changes)))
         keep(geometry_at(i), changes);
-      }
     }
   }
 
@@ -459,6 +456,10 @@ std::vector<std::vector<std::uint32_t>> Varies::waits() const {
       case Kind::Geometry:
         properties(kGeometryProps);
         if (p.curve) step_of(step.node, Kind::Transform);
+        if (p.copies)  // and where its tables stand
+          for (const std::uint32_t t : p.copies->tables)
+            for (const std::uint32_t d : own[t])
+              if (e_.order[d].kind == Kind::Property && e_.order[d].property == P::SampleTime) to.push_back(d);
         break;
       case Kind::Gradient:
         for (const auto& m : p.maps)
@@ -844,7 +845,9 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc, bool forced
     case Kind::Geometry:
       out = out ||
             ((sc.transform[at] || (C && sc.transform_carried[at])) && p.samples_curve()) ||
-            props.any(kGeometrySet);
+            props.any(kGeometrySet) || (p.copies && std::ranges::any_of(p.copies->tables, [&](std::uint32_t t) {
+              return node_slot_[t] >= 0 && sc.properties[std::size_t(node_slot_[t])].has(P::SampleTime);
+            }));
       sc.geometry[at] = out;
       break;
     case Kind::Gradient:

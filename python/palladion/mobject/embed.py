@@ -18,6 +18,7 @@ from palladion.core import Group, Node
 from palladion.core.nodes import FromCurrent
 from palladion.ir import schema_fb as fb
 
+from .effects import refuse_on_a_card
 from .frame import authored, mul, quaternion_matrix
 from .handle import Mobject
 from .owner import Owner
@@ -28,7 +29,22 @@ _FLAT_KINDS = frozenset({fb.NodeKind.Path2D, fb.NodeKind.Text, fb.NodeKind.Equat
 
 
 class InWorld(Owner):
+    """`InWorld(card)`: flat drawings as a card that stands in the 3D scene, to be turned and placed like any thing there; what is
+    nearer the camera hides it. It is seen in its colours as they are written: no lamp shines on it and it throws no shadow.
+
+    It lies as it was drawn, in the plane of x and y, its up along y: `.rotate(P.PI / 2, axis=P.RIGHT)` stands it upright,
+    facing -y. `width`, `height` and `depth` are read along the scene's x, y and z, as of every thing: of a card that has been
+    turned they are how far it reaches that way, and no more the sides of the drawing on it. For those read the drawing before it is
+    put on the card, or the card before it is turned."""
+
     def __init__(self, *children: Mobject, key: str | None = None):
+        held = list(children)
+        while held:  # said at this line, and not where the scene is handed over
+            m = held.pop()
+            casts = [kind for kind, made in (m.__dict__.get("_casts") or {}).items() if made]
+            if casts and m.node is not None and m.node.KIND != fb.NodeKind.Surface:
+                refuse_on_a_card(m, casts)
+            held += m.__dict__.get("_submobjects", ())
         super().__init__(Group(key=key, type_name="InWorld",
                                embedding="planar_in_world"), *children)
 

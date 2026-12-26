@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from palladion import expr as X
+from palladion.core import PLACING
 
 from .frame import Turned, _is, add, along_axes, is_live, less, mul
 from .values import fold, is_expr, pack
@@ -171,7 +172,7 @@ def _dot(row, v):
 
 def _exprs(node) -> list:
     out = []
-    for prop in ("translation", "scale", "angle", "rotation"):
+    for prop in PLACING:
         v = node.current(prop)
         out += [x for x in (v if isinstance(v, tuple) else (v,)) if is_expr(x)]
     return out

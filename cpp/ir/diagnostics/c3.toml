@@ -295,3 +295,10 @@ fix = "Name a 2D object outside it that is not itself ordered by it, and change 
 severity = "error"
 summary = "Things cannot flow along a line as stated (P.Flow): what is given as the line draws none, or an animation changes its shape; where they begin, how fast they go or how wide the way is has no value they could have; or they would lie on one another. The message names what was given."
 fix = "Give a line, a shape, a plotted function, a Curve3D, a list of them or points; a speed in scene units a second, whose change by place, by row and by time are factors of one product; and fewer or smaller things where they are placed at random."
+
+# -- One scale from value to colour (package.fbs ColorScale).
+
+[SCALE_INVALID]
+severity = "error"
+summary = "A colour scale does not hold together: it has no colours, a colour that is not opaque or outside its range, colours or a colour of what has no value that move, or a formula reads something of it that it does not have. The message names the scale."
+fix = "Give the scale colours that stand still and animate its range (heat.animate.set(range=(0, 80))); for other colours make a second scale and let the one fade into the other."

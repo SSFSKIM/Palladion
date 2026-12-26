@@ -699,10 +699,10 @@ class Course:
 
         if not self.full:
             there = X.logical_and(there, X.logical_not(under_way(0.0, 1e-6)))
-        for k, (_, opened, at) in enumerate(self.gates):  # what left while it was shut is not seen, up to its end
-            left = X.logical_not(under_way(getattr(w, f"shut {k}"), -1e-6 if self.full else 1e-6))
+        for k, (_, opened, stops, starts) in enumerate(self.gates):  # what left while it was shut is not seen, up to its end
+            left = X.logical_and(X.time() >= stops, X.logical_not(under_way(getattr(w, f"shut {k}"), -1e-6 if self.full else 1e-6)))
             if opened is not None:
-                left = X.logical_and(left, X.logical_or(X.time() < at, under_way(getattr(w, f"opened {k}"), 1e-6)))
+                left = X.logical_and(left, X.logical_or(X.time() < starts, under_way(getattr(w, f"opened {k}"), 1e-6)))
             there = X.logical_and(there, X.logical_not(left))
         return there
 
@@ -786,8 +786,8 @@ class Course:
         return t
 
     def shut(self, gates: list) -> None:
-        """`gates`: from where to where on the way gone none has left, by group of ways, and from when on they leave again; the last two None
-        where it stays shut."""
+        """`gates`: from where to where on the way gone none has left, by group of ways, from when on none leaves, and from when on they do
+        again; where it stays shut, the second and the last are None."""
         if not gates and not self.gates:
             return
         self.gates = gates

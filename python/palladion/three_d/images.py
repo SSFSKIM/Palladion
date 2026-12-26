@@ -57,7 +57,7 @@ def lay(node, what: str, image: ImagePaint, kind: str, *, closes=(False, False),
                 "Give a Mesh uvs=, two numbers for each vertex; an image also lies on a Sphere, a Box without rounded edges, "
                 "a Cylinder, a Cone, a Torus, a ParametricSurface and a Model.")
     pixels = image.pixels if pixels is None else pixels
-    paint = next((c for c in node.children if isinstance(c, ImageNode) and c.pixels is pixels and c._from is image), None)
+    paint = next((c for c in node.children if isinstance(c, ImageNode) and c.pixels is pixels and c.__dict__.get("_from") is image), None)
     if paint is None:
         paint = _node(image, what, pixels, closes)
         paint._from, paint.claims = image, image.claims
@@ -78,9 +78,19 @@ def lay(node, what: str, image: ImagePaint, kind: str, *, closes=(False, False),
         node.double_sided = True
 
 
-def finish(node, what: str, *, metalness, roughness, normal=None, occlusion=None, closes=(False, False)) -> None:
-    """How `node` shines, faces and is shut in, each a number or an image."""
+def finish(node, what: str, *, metalness, roughness, normal=None, occlusion=None, emission=None, emission_strength=1.0,
+           unlit: bool = False, closes=(False, False)) -> None:
+    """How `node` shines, faces and is shut in, each a number or an image, and the light it gives of its own."""
+    from .emission import give
+
     shine(node, what, closes, metalness=metalness, roughness=roughness)
+    said = {"unlit": True} if unlit else {}
+    if emission is not None:
+        said["emission"] = emission
+    if is_live(emission_strength) or emission_strength != 1:
+        said["emission_strength"] = emission_strength
+    if said:
+        give(node, what, closes, **said)
     for kind, image in (("normal", normal), ("occlusion", occlusion)):
         if image is not None:
             lean(node, what, kind, image, closes)
@@ -188,7 +198,7 @@ def uncover(node, who: str, start, end) -> None:
 
 def wear(handle, image: ImagePaint) -> None:
     """`handle.set_color(image)`, where `handle` is one surface."""
-    handle.node.base_color, handle.node.color_by = (1.0, 1.0, 1.0), None
+    handle.node.base_color, handle.node.color_by, handle.node.color_scale = (1.0, 1.0, 1.0), None, None
     handle._style.pop("material_color", None)
     lay(handle.node, type(handle).__name__, image, "color", closes=getattr(handle, "_closes", (False, False)))
     tidy(handle.node)

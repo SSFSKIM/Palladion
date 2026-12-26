@@ -400,17 +400,25 @@ struct SourcePrep {
   // same bits takes it again; any other samples and replaces it. The slot holds the
   // sampling only: what run_geometry does with it after (morph, warp, trim, dash,
   // bounds) runs at every use, and the snapshot cuts it to the view at every draw
-  // (drawn_path), never here. A source keeps one entry. The lock covers the lookup and
+  // (drawn_path), never here. A source keeps one entry; those of one formula, drawn by several
+  // strokes, keep theirs together (Preparer::shared_curves), so that a frame samples it once. The lock covers the lookup and
   // the store, never the sampling, so instants on several threads sample in parallel;
   // with different values they may replace each other's entry (time only: each gets
   // its own values' sampling).
   struct TimedCuts;
   struct LastSampling {
+    struct Kept {
+      int exponent = 0;
+      std::vector<double> values;  // the instant's
+      std::shared_ptr<const TimedCuts> cuts;  // it is cut as, or none
+      Sampling sampling;
+      std::uint64_t used = 0;
+    };
     std::mutex mutex;
-    int exponent = 0;
-    std::vector<double> values;  // the instant's
-    std::shared_ptr<const TimedCuts> cuts;  // it is cut as, or none
-    Sampling sampling;           // no path until the first
+    std::size_t sources = 1;  // that keep theirs here
+    std::uint64_t uses = 0;
+    std::vector<Kept> kept;
+    const Kept& latest() const { return *std::ranges::max_element(kept, {}, &Kept::used); }
   };
   std::shared_ptr<LastSampling> last;
   /// Where a curve that moves is cut (plot.h cut_curve), once for a run of frames (ReadsAhead): for all that its
@@ -508,8 +516,10 @@ struct NodePrep : SourcePrep {
     }
     // What its Geometry step follows: the rows, as another node's follows its shape (row_sources).
     std::vector<std::uint32_t> outputs;
-    std::int64_t sampled_until = 0;  // the last sample of a table that is read by the scene's own time
-    bool time = false;               // the rows change by themselves as time goes on
+    std::vector<std::uint32_t> tables;  // and where each of these stands along its samples: its SampleTime
+    bool time = false;                  // the time itself is in what works the rows out
+    std::uint32_t seen_from = kHere;    // as PaintPrep::seen_from, of where they stand
+    bool further_in = false;
   };
   std::shared_ptr<const CopiesPrep> copies;
   /// A Footage (package.fbs): its file and the names of its pictures. `own_clock`: it states no SampleTime, and its slot's
@@ -556,6 +566,12 @@ struct NodePrep : SourcePrep {
     std::vector<std::pair<float, std::array<float, 3>>> stops;  // place, sRGB-encoded colour
     S::Interpolation interpolation = S::Interpolation::OkLab;
     std::shared_ptr<const Program> formula;  // over (u, v), of SurfaceValue::Formula
+    /// Of a ColorScale: `low` and `high` are then its ScaleRange now, by NodePrep::shader_values.
+    struct Scale {
+      bool ratio = false;
+      std::optional<std::array<float, 3>> none;  // sRGB-encoded, of what has no value; nothing for the surface's own
+    };
+    std::optional<Scale> scale;
   };
   std::shared_ptr<const ColorByPrep> color_by;
   bool vertex_colors = false;  // its mesh has a colour at each vertex
@@ -680,7 +696,8 @@ struct NodePrep : SourcePrep {
   std::shared_ptr<const EdgePrep> edge;  // a path's
   float cut = 0;
   /// The Shader node of its material (package.fbs Surface.shader), and what it is given: the ShaderValue nodes of that and of
-  /// those whose textures it reads, and the SampledField nodes they read, ascending.
+  /// those whose textures it reads, and the SampledField nodes they read, ascending. Of a surface coloured by a scale the
+  /// ColorScale alone.
   std::int32_t shader = -1;
   std::vector<std::uint32_t> shader_values;
   std::uint32_t shader_from = kHere;  // as PaintPrep::seen_from, of those values
@@ -693,7 +710,7 @@ struct NodePrep : SourcePrep {
            any_source([](const SourcePrep& s) { return s.grain_rest != 0xFFFFFFFFu; });
   }
   bool uses_paint() const {
-    return shader >= 0 || edge || any_paint([](const PaintPrep&) { return true; });
+    return !shader_values.empty() || shader >= 0 || edge || any_paint([](const PaintPrep&) { return true; });
   }
   /// Each of its own paints, and each that an alternate has in place of one; of a form's light, what lies under it too.
   template <class F>
@@ -1263,7 +1280,10 @@ struct SceneEvaluator::Impl {
   bool densities = false;
   /// A surface's material is a shader's, which none holds either.
   bool materials = false;
-  bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !densities && sky_picture < 0; }
+  /// It has a ColorScale, whose colours on a surface none holds either; and one of which some value has no colour, so that a
+  /// colour that is no number is one that nothing is painted in.
+  bool scales = false, colourless = false;
+  bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !densities && !scales && sky_picture < 0; }
   /// The scene's FrameFinish node, or -1; and by entity, whether that is of what it says is fixed to the frame (finish.h
   /// over_finish), empty for none.
   std::int32_t finish = -1;

@@ -157,6 +157,8 @@ class ExprOp(object):
     Sampled = 40
     Column = 41
     Field = 42
+    ScaleColor = 43
+    Random = 44
 
 
 # Tuple is a Loop's type: several values that only LoopResult reads.
@@ -252,6 +254,7 @@ class PropertyId(object):
     TintLights = 71
     FilmGrain = 72
     Exposure = 73
+    ScaleRange = 74
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -360,6 +363,12 @@ class TrimMode(object):
     # came first.
     Proportion = 0
     ArcLength = 1
+
+
+# How far a number lies along a ColorScale: evenly between the ends of its range, or by its ratio to them.
+class ScaleSpacing(object):
+    Even = 0
+    Ratio = 1
 
 
 # What a piece of a Form is.
@@ -578,6 +587,7 @@ class NodeKind(object):
     Density = 39
     FrameFinish = 40
     Footage = 41
+    ColorScale = 42
 
 
 # How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -3215,6 +3225,76 @@ def LinearGradientEnd(builder):
 
 
 
+# One colour for one number, for everything that names it: a definition, as a gradient is. The colour of a value v is its
+# StopList's at the place
+#   t = (v - low) / (high - low),   with Ratio log(v / low) / log(high / low),
+# low and high its ScaleRange, held between 0 and 1; 1/2 where the range has no width. At a place where two stops lie it is
+# the second's. Where t is no number it is the scale's own FillColor with its own Opacity, 0 or 1: with 0 there is no
+# colour, and what has no other is not drawn there. ScaleRange alone may move: the stops and the scale's own colour are
+# constants, and refused otherwise.
+#
+# Who has one value reads it by a ScaleColor leaf (expr.fbs). Who mixes between places, a surface (ColorBy.scale), mixes the
+# numbers and names the scale, since the way from one colour to another leads through colours that aren't on it.
+class ColorScale(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ColorScale()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsColorScale(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ColorScaleBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ColorScale
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ColorScale
+    def Stops(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # ColorScale
+    def Interpolation(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 2
+
+    # ColorScale
+    def Spacing(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+def ColorScaleStart(builder):
+    builder.StartObject(3)
+
+def ColorScaleAddStops(builder, stops):
+    builder.PrependUint32Slot(0, stops, 4294967295)
+
+def ColorScaleAddInterpolation(builder, interpolation):
+    builder.PrependUint8Slot(1, interpolation, 2)
+
+def ColorScaleAddSpacing(builder, spacing):
+    builder.PrependUint8Slot(2, spacing, 0)
+
+def ColorScaleEnd(builder):
+    return builder.EndObject()
+
+
+
 # Coordinate t lies on the circle whose centre and radius are GradientFrom's and GradientTo's mixed by t; where
 # several do, the largest t with a radius that is not negative; where none does, nothing is painted.
 class RadialGradient(object):
@@ -4666,8 +4746,10 @@ def ShaderEnd(builder):
 
 # The value of a field of a shader's Params, or of one element of a field that is a matrix or an array: `m[element]`, a
 # row of a matrix; the rows of an array of matrices follow one another. A child of its Shader. ShaderElement holds it, in
-# `size` numbers, 1 to 4, which is how many the field's type has. An integer takes the nearest, a bool whether it is
-# not 0. A field marked as a colour takes the sRGB-encoded values, as every colour of a package but a material's is.
+# `size` numbers, 1 to 4, which is how many the field's type has. An array of 2 to 4 numbers, `float x[3]`, may be given
+# whole by its element 0, as a float3 is: a script writes both as three numbers, and only the type knows which it is. An
+# integer takes the nearest, a bool whether it is not 0. A field marked as a colour takes the sRGB-encoded values, as every
+# colour of a package but a material's is.
 class ShaderValue(object):
     __slots__ = ['_tab']
 
@@ -6443,8 +6525,17 @@ class ColorBy(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
+    # A ColorScale in place of a palette, an interpolation and a range of its own, which are then none, OkLab and 0. Where the
+    # number is none the scale's own colour lies over BaseColor by its opacity, so there is never a hole.
+    # ColorBy
+    def Scale(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def ColorByStart(builder):
-    builder.StartObject(7)
+    builder.StartObject(8)
 
 def ColorByAddValue(builder, value):
     builder.PrependUint8Slot(0, value, 0)
@@ -6469,6 +6560,9 @@ def ColorByAddLow(builder, low):
 
 def ColorByAddHigh(builder, high):
     builder.PrependFloat64Slot(6, high, 0.0)
+
+def ColorByAddScale(builder, scale):
+    builder.PrependUint32Slot(7, scale, 4294967295)
 
 def ColorByEnd(builder):
     return builder.EndObject()
@@ -7660,7 +7754,7 @@ def TableSamplesEnd(builder):
 # draws nothing, has no box, no place in the paint order, and no transform, opacity or visibility above it reaches it.
 # Several users may name one, and each says what the columns are to it.
 #
-# At s seconds along the samples, to the nearest flick, k is the last at or before s; before the first it is the first and
+# At s seconds along the samples, the node's SampleTime, to the nearest flick, k is the last at or before s; before the first it is the first and
 # after the last the last. The rows that are there are k's, and a row that is in k + 1 too has the two values mixed by the
 # column's kind; one that is not keeps k's until the moment of k + 1, when it is gone. Without samples every row is there.
 class Table(object):
@@ -7757,18 +7851,8 @@ class Table(object):
             return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
         return 0
 
-    # Table
-    def SampleTime(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
-        if o != 0:
-            x = self._tab.Indirect(o + self._tab.Pos)
-            obj = ExprRef()
-            obj.Init(self._tab.Bytes, x)
-            return obj
-        return None
-
 def TableStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(5)
 
 def TableAddRows(builder, rows):
     builder.PrependUint32Slot(0, rows, 0)
@@ -7790,9 +7874,6 @@ def TableStartSamplesVector(builder, numElems):
 
 def TableAddSampleStep(builder, sampleStep):
     builder.PrependInt64Slot(4, sampleStep, 0)
-
-def TableAddSampleTime(builder, sampleTime):
-    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(sampleTime), 0)
 
 def TableEnd(builder):
     return builder.EndObject()
@@ -8022,7 +8103,8 @@ def SampledFieldEnd(builder):
 
 
 # What a Column leaf (expr.fbs) reads, a component of a column. A component of 0xFFFFFFFE is the row itself and one of
-# 0xFFFFFFFF its author's number, of any column. What a Field leaf reads: a component of a SampledField's column.
+# 0xFFFFFFFF its author's number, of any column. What a Field leaf reads: a component of a SampledField's column. What a
+# ScaleColor leaf reads: of a ColorScale, whose column is 0, components 0 to 2 the colour and 3 its opacity.
 class ColumnRead(object):
     __slots__ = ['_tab']
 
@@ -8777,6 +8859,12 @@ class Node(object):
     # overlay: Screen content of a kind that draws or groups, with no Surface and no in-world card in it, that is no Clip,
     # Mask or Source itself; and a node above it, but not above the named one, with a clip, a mask or a blend mode, or that
     # is a Mask or a Source, which act on the picture it would leave.
+    #
+    # Of what stands before the camera by an entry in `world`: the order holds between two such, and between one and what is
+    # flat, but not between what one of them holds and what it does not (LAYER_UNSUPPORTED). In a frame that shows one of
+    # the two in the world, both stand there on one plane, at one distance, or the frame is refused (LAYER_INVALID): of two at
+    # different ones the nearer covers the other. It is refused too where a layer in the world has its place in a picture that
+    # another node makes.
     # Node
     def OrderBy(self, j):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(38))

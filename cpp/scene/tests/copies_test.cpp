@@ -119,6 +119,40 @@ TEST(SceneCopies, AFrameIsAnotherWhereItsRowsAre) {
   EXPECT_EQ(described(w, after, 4)->scene3->draw(0).copied->places->steps, 1u);
 }
 
+TEST(SceneCopies, WhereATableStandsIsFollowedToWhatItPlaces) {
+  // Held for 6 frames, taken from its first sample to its last over 12, and held again: the copies move with it, whether
+  // it is their own table or one that a formula of theirs reads, which comes after them among the nodes.
+  for (const bool other : {false, true}) {
+    Field s;
+    std::uint32_t moved = s.rocks;
+    if (other) {
+      s.along(s.rocks, s.b.constant(0));
+      moved = s.table(1);
+      s.column(moved, "far", Kind::Number, 1, S::ColumnSource::Sampled);
+      s.samples(moved, {{0, 1, 2, 3}}, 4);
+      s.formula(s.rocks, "beside", {s.b.param(0), s.b.column(s.reads(moved, 0), s.b.constant(0)), s.b.constant(0)}, Kind::Place);
+      s.of_copies().place = 3;
+    }
+    s.along(moved, s.b.constant(0));
+    s.tween(moved, P::SampleTime, Spans{s, {}}(6, 12), constant({0}), constant({3. / 24}));
+    const auto built = build(s);
+    ASSERT_TRUE(built);
+    const auto o = open(*built);
+    ASSERT_TRUE(o);
+    Worker w(o);
+    std::vector<ir::Hash> h;
+    for (std::int64_t f = 0; f < 30; ++f) h.push_back(described(w, f)->scene3->hash);
+    EXPECT_EQ(std::set<ir::Hash>(h.begin(), h.begin() + 7).size(), 1u) << other;
+    EXPECT_EQ(std::set<ir::Hash>(h.begin() + 6, h.begin() + 18).size(), 12u) << other;
+    EXPECT_EQ(std::set<ir::Hash>(h.begin() + 18, h.end()).size(), 1u) << other;
+    Worker back(o);  // and in any order
+    for (std::int64_t f = 30; f-- > 0;) EXPECT_EQ(described(back, f)->scene3->hash, h[std::size_t(f)]) << f;
+    EXPECT_EQ(described(w, 10, 4)->scene3->draw(0).copied->places->steps, 4u) << "each step of a shutter at its own moment";
+    EXPECT_EQ(o->runs(0, 30, {}).front().length, 6) << other;  // up to where the line begins
+    expect_same("a table taken along its samples", *built);
+  }
+}
+
 TEST(SceneCopies, WhatWorksARowOutIsFollowedToItsNodes) {
   // A formula of the table reads a tracker that runs for a while: until then and after it the frames are one.
   Field s;
@@ -675,6 +709,48 @@ TEST(FlatCopies, StandStillWithTheirTable) {
     ASSERT_EQ(x.size(), y.size());
     for (std::size_t d = 0; d < x.size() && !::testing::Test::HasFailure(); ++d) expect_alike(x[d], y[d], std::to_string(f) + ": draw " + std::to_string(d));
   }
+}
+
+TEST(FlatCopies, AreWhereTheirTableStandsAlongItsSamples) {
+  // Held for 6 frames, taken from its first sample to its last over 12, and held again; a square follows the box of them.
+  eval::test::Rows s;
+  Spans span{s, {}};
+  const std::uint32_t table = s.table(2);
+  s.column(table, "at", Kind::Place, 2, S::ColumnSource::Sampled);
+  s.samples(table, {{0, 0, 1, 0, 1, 0, 2, 0, 2, 0, 3, 0, 3, 0, 4, 0}}, 4);
+  s.along(table, s.b.constant(0));
+  s.tween(table, P::SampleTime, span(6, 12), constant({0}), constant({3. / 24}));
+  S::CopiesT c;
+  c.table = table, c.place = 0;
+  S::NodeKindUnion u;
+  u.Set(std::move(c));
+  const std::uint32_t copies = s.add(std::move(u), 0, "Copies");
+  styled(s, s.path(copies, unit_square()));
+  const std::uint32_t follows = s.path(0, unit_square());
+  styled(s, follows);
+  s.base(follows, P::Translation, expr({read(s, copies, C::PointsBox, 0, P::Translation, false, eval::kWorldFrame).id, s.b.constant(0).id, s.b.constant(0).id}));
+  span.finish(30);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto o = open(*built);
+  ASSERT_TRUE(o);
+  Worker w(o), back(o);
+  std::vector<ir::Hash> h;
+  for (std::int64_t f = 0; f < 30; ++f) {
+    const auto d = described(w, f);
+    ASSERT_TRUE(d);
+    h.push_back(d->digest);
+    const auto draws = shown(*d->overlay[0]);
+    ASSERT_EQ(draws.size(), 3u);
+    const double gone = std::clamp(double(f - 6) / 12, 0., 1.) * 3;  // the sample there
+    const double unit = draws[1].transform[4] - draws[0].transform[4];
+    EXPECT_NEAR((draws[0].transform[4] - draws[2].transform[4]) / unit, draws[0].transform[4] == draws[2].transform[4] ? 0 : 1, 1e-5) << f << ": the box is not theirs";
+    if (f) EXPECT_NEAR(std::fabs(draws[0].transform[4] - shown(*described(back, 0)->overlay[0])[0].transform[4]) / std::fabs(unit), gone, 1e-4) << f;
+  }
+  EXPECT_EQ(std::set<ir::Hash>(h.begin(), h.begin() + 7).size(), 1u);
+  EXPECT_EQ(std::set<ir::Hash>(h.begin() + 6, h.begin() + 19).size(), 13u);
+  EXPECT_EQ(std::set<ir::Hash>(h.begin() + 18, h.end()).size(), 1u);
+  for (std::int64_t f = 30; f-- > 0;) EXPECT_EQ(described(back, f)->digest, h[std::size_t(f)]) << f;
 }
 
 TEST(FlatCopies, EveryModeGivesOnePicture) {

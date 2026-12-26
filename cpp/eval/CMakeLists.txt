@@ -3,7 +3,7 @@
 # run: binding-time validation, Flicks and the frame grid, the timing solve, track
 # resolution and stateful bakes (FD3, FD4, FD6, FD11); scene evaluation and FrameSnapshot (K1.d).
 pld_library(pld_eval
-  SOURCES src/expr_ops.cpp src/expr_graph.cpp src/expr_program.cpp src/expr_line.cpp src/expr_jets.cpp
+  SOURCES src/expr_ops.cpp src/expr_graph.cpp src/expr_program.cpp src/expr_line.cpp src/expr_jets.cpp src/line_lanes.cpp src/line_table.cpp
           src/formula_lanes.cpp src/formula_program.cpp src/formulas.cpp src/plot.cpp src/validate.cpp
           src/time.cpp src/timing.cpp src/timing_optimize.cpp src/properties.cpp src/tracks.cpp src/bake.cpp
           src/scene.cpp src/opened_package.cpp src/frame_layers.cpp src/frame_snapshot.cpp src/resources.cpp src/range.cpp
@@ -24,7 +24,7 @@ pld_library(pld_eval
           src/shaders.cpp
           src/finish.cpp
           src/world_layers.cpp
-          src/tables.cpp src/row_columns.cpp src/copies.cpp src/fields.cpp
+          src/tables.cpp src/row_columns.cpp src/copies.cpp src/fields.cpp src/scales.cpp
           src/time_changes.cpp
   PUBLIC_DEPS pld_ir pld_curve)
 
@@ -42,7 +42,7 @@ pld_test(pld_eval_test
 # built through K1's stages.
 pld_test(pld_eval_scene_test SOURCES tests/scene_test.cpp tests/opened_package_test.cpp tests/reads_test.cpp tests/captures_test.cpp
   tests/sampled_scene_test.cpp tests/static_path_test.cpp tests/equal_steps_test.cpp tests/curve_reuse_test.cpp
-  tests/curve_trim_test.cpp tests/loose_curves_test.cpp tests/paint_test.cpp tests/paint_order_test.cpp tests/color_by_test.cpp tests/surface_maps_test.cpp tests/lights_test.cpp tests/density_test.cpp tests/shaders_test.cpp tests/finish_test.cpp tests/tables_test.cpp tests/copies_test.cpp tests/fields_test.cpp tests/field_leaf_test.cpp tests/group_test.cpp
+  tests/curve_trim_test.cpp tests/loose_curves_test.cpp tests/paint_test.cpp tests/paint_order_test.cpp tests/color_by_test.cpp tests/surface_maps_test.cpp tests/lights_test.cpp tests/density_test.cpp tests/shaders_test.cpp tests/finish_test.cpp tests/tables_test.cpp tests/copies_test.cpp tests/fields_test.cpp tests/field_leaf_test.cpp tests/scales_test.cpp tests/group_test.cpp
   tests/curve_clip_test.cpp tests/frame_of_test.cpp tests/step_bake_test.cpp tests/external_step_test.cpp tests/subset_scene_test.cpp tests/world_layers_test.cpp tests/layer_scene_test.cpp tests/own_time_test.cpp DEPS pld_ir_build)
 
 # C3 V2's path operations, glyph nodes and morphs on built packages; V1's glyph trim and choice.

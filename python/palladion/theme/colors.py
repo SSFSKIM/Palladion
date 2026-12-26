@@ -34,8 +34,20 @@ _RANGE = ('a colour written as numbers is red, green and blue as floats in [0, 1
           'floats in [0, 1] such as (1.0, 0.5, 0.0), or ManimColor((255, 128, 0)) for Manim\'s 0-255 integers')
 
 
+def _refuse_other(value):
+    """Refuses what is no colour in any form."""
+    from palladion.shader.effects import refuse_as_colour
+
+    refuse_as_colour(value)
+    raise TypeError("a colour is one of P's, `P.BLUE`, a string, \"#58C4DD\", or red, green and blue from 0 to 1, "
+                    f"`(.35, .77, .87)`, not {type(value).__name__}")
+
+
 def _triple(values) -> tuple:
-    rgb = tuple(float(c) for c in values)
+    try:
+        rgb = tuple(float(c) for c in values)
+    except TypeError:
+        _refuse_other(values)
     if len(rgb) != 3:
         raise ValueError(f"a colour has 3 components, got {len(rgb)}")
     return rgb
@@ -128,6 +140,8 @@ def color(value) -> ManimColor:
         return value
     if getattr(value, "stops", None) is not None:
         _refuse_gradient(value)
+    if isinstance(value, LiveColor):
+        return value
     if _live(value):
         return LiveColor(value)
     if isinstance(value, Color):
@@ -182,6 +196,14 @@ def linear_to_srgb(c) -> ManimColor:
     return _computed([12.92 * x if x <= 0.0031308 else 1.055 * x ** (1 / 2.4) - 0.055 for x in _triple(c)])
 
 
+def exact_srgb(c) -> ManimColor:
+    """`linear_to_srgb`, but a colour of 8 bits where that decodes to `c` exactly: the one it was made from."""
+    out = linear_to_srgb(c)
+    if isinstance(out, LiveColor) or not all(0.0 <= x <= 1.0 for x in out):  # a linear value above 1 has no 8-bit colour
+        return out
+    return color(out.hex) if srgb_to_linear(Color(out.hex)) == tuple(c) else out
+
+
 # Manim's colour methods Palladion does not carry (no scene calls them): reaching one says
 # what to write instead.
 _NOT_CARRIED = frozenset({
@@ -233,6 +255,9 @@ class ManimColor(Color):
         else:
             if getattr(value, "stops", None) is not None:
                 _refuse_gradient(value)
+            from palladion.shader.effects import refuse_as_colour
+
+            refuse_as_colour(value)
             raise TypeError("ManimColor only accepts int, str, list[int, int, int], list[int, int, int, int], "
                             f"list[float, float, float], list[float, float, float, float], not {type(value)}")
         return cls._of(rgba[:3], rgba[3])

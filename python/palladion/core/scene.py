@@ -37,7 +37,7 @@ from . import meshes
 from . import nodes as N
 from . import fields as grids
 from . import footage
-from . import shaders, tables
+from . import scales, shaders, tables
 from . import timing as T
 from .invocation import scene_script
 
@@ -1088,9 +1088,9 @@ class _Emitter:
         equation = n.parent if isinstance(n, N.Glyph) else n
         if isinstance(equation, N.Equation) and (page := vars(equation).get("_tex_page")) is not None:
             n = page.path(equation, n)
-            if n is None:
-                fb.GroupStart(b)
-                return fb.NodeKind.Group, fb.GroupEnd(b)
+        if n is None or isinstance(n, N._Path2D) and n.bare:
+            fb.GroupStart(b)
+            return fb.NodeKind.Group, fb.GroupEnd(b)
         if (source := self.source(n)) is not None:
             return self.path2d(*source, n)
         if isinstance(n, N.Morph):
@@ -1201,6 +1201,8 @@ class _Emitter:
                 fb.MeshResourceAddData(b, fb.CreateResourceRef(b, r))
                 st, src = fb.SurfaceSource.MeshResource, fb.MeshResourceEnd(b)
             by = self.color_by(n) if n.color_by is not None else None
+            if n.color_scale is not None and id(n.color_scale) not in self.node_index:
+                raise SceneInvalid(self._absent("the scale that colours a surface", n.color_scale), n.site)
             if n.shader is not None and id(n.shader) not in self.node_index:
                 raise SceneInvalid(self._absent("the material of a surface", n.shader), n.site)
             maps = None
@@ -1273,6 +1275,8 @@ class _Emitter:
             return shaders.write(self, n)
         if isinstance(n, grids.SampledField):
             return grids.write(self, n)
+        if isinstance(n, scales.ColorScale):
+            return scales.write(self, n)
         if isinstance(n, footage.Footage):
             return footage.write(self, n, {g[0]: i for i, g in enumerate(self.s._generated)})
         if isinstance(n, (tables.Table, tables.Copies)):
@@ -1356,6 +1360,13 @@ class _Emitter:
     def color_by(self, n: N.Surface) -> int:
         b, c = self.b, n.color_by
         formula = self.expr_index(n.components[3]) if c.value == "formula" else None
+        if n.color_scale is not None:
+            fb.ColorByStart(b)
+            fb.ColorByAddValue(b, getattr(fb.SurfaceValue, c.value.capitalize()))
+            if formula is not None:
+                fb.ColorByAddFormula(b, formula)
+            fb.ColorByAddScale(b, self.node_index[id(n.color_scale)])
+            return fb.ColorByEnd(b)
         fb.ColorByStartPaletteVector(b, len(c.stops))
         for (red, green, blue), place in reversed(c.stops):
             fb.CreatePaletteStop(b, place, red, green, blue)

@@ -494,7 +494,7 @@ class Realizer {
                    [&](std::uint32_t i) {
                      if (!at(i).visible) return false;
                      if (!layers_.apart(i)) return true;
-                     apart(i);  // nothing is ordered beside it, or beside what it holds from outside (check_layers)
+                     apart(i);  // nothing outside it is ordered beside what it holds (check_layers)
                      return false;
                    },
                    emit);
@@ -1762,6 +1762,11 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   if (impl_->densities) {
     diagnostics.add(ir::code("DENSITY_INVALID"),
                     "a FrameSnapshot holds no Density; the frame program (cpp/scene) describes this package's frames");
+    return std::nullopt;
+  }
+  if (impl_->scales) {
+    diagnostics.add(ir::code("SCALE_INVALID"),
+                    "a FrameSnapshot holds no colours by a ColorScale; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
   if (impl_->rows) {

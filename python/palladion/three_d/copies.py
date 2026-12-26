@@ -128,6 +128,7 @@ class Copies(Owner):
     def __len__(self) -> int:
         return len(self.rows)
 
+    _FOLLOWS = ("rows",)
     _spread = False
 
     def _drawn_groups(self, anchors: bool, placed: bool = False) -> list:

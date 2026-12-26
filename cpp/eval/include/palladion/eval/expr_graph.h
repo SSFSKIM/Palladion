@@ -10,6 +10,7 @@
 #include <span>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <vector>
 
 #include "palladion/eval/expr_ops.h"
@@ -64,6 +65,8 @@ struct Graph {
   /// What Field nodes read, by the entry of Composition.column_reads that they name (package_graph binds them; Builder::field
   /// from its caller). A program refuses one whose entry is not here.
   std::map<std::uint32_t, std::shared_ptr<const FieldReading>> fields{};
+  /// What ScaleColor nodes read, likewise.
+  std::map<std::uint32_t, std::shared_ptr<const ScaleReading>> scales{};
   /// A surface's kernel only: the content of each table, by the index its Sampled nodes have (ExprGraph.tables).
   std::vector<ir::Hash> contents{};
 };
@@ -88,7 +91,7 @@ struct PackageResources {
 /// whose resource is not stays unbound, and a program refuses it). Every evaluator of
 /// a package builds its graph here, so none meets a Sampled node without its table.
 Graph package_graph(const schema::ScenePackage& package, const PackageResources& resources);
-/// Binds the tables and fields of from_schema's graph of a package's Composition.expr: package_graph's second half. The
+/// Binds the tables, fields and scales of from_schema's graph of a package's Composition.expr: package_graph's second half. The
 /// fields keep views of the resources, which outlive the graph and its programs.
 void bind_tables(Graph& graph, const schema::ScenePackage& package, const PackageResources& resources);
 /// The part of `graph` that `outputs` reach, as it is with nothing else in the scene: each node after its operands, in the
@@ -98,6 +101,20 @@ void bind_tables(Graph& graph, const schema::ScenePackage& package, const Packag
 Graph part_of(const Graph& graph, std::span<const std::uint32_t> outputs, std::vector<std::uint32_t>& renumbered,
               const std::function<void(ExprNode&)>& leaf,
               const std::function<std::optional<ExprNode>(std::uint32_t)>& instead = {});
+/// The nodes of a graph that say the same: an operation of operands that say the same, all the way down. A script makes a
+/// formula's nodes anew wherever it writes the formula again.
+class SameNodes {
+ public:
+  explicit SameNodes(const Graph& graph) : graph_(graph) {}
+  /// The first node asked about, itself or under one, that says what `node` says. (A loop's leaves are of the innermost loop
+  /// about them, so the same body says the same in either loop.)
+  std::uint32_t first(std::uint32_t node);
+
+ private:
+  const Graph& graph_;  // valid, and as it was
+  std::vector<std::uint32_t> first_;  // of each node met; kNone
+  std::unordered_multimap<std::uint64_t, std::uint32_t> by_content_;
+};
 /// The schema object of a graph, for packing into a package or a kernel resource.
 std::unique_ptr<schema::ExprGraphT> to_schema(const Graph& graph);
 /// The tables of several kernels, each read once.
@@ -114,7 +131,7 @@ struct NodeFacts {
   bool has_time = false;           // its binding time (root I2: Constant or Time), transitive
   bool has_read = false;           // reads another node (a Read or a Column leaf, C3 AD6), transitive
   bool free = false;               // depends on a loop leaf not bound inside it
-  bool sampled = false;            // reads a table or a field (Sampled, Field), transitive
+  bool sampled = false;            // reads a table, a field or a scale (Sampled, Field, ScaleColor), transitive
   std::uint32_t params = 0;        // 1 + the highest Param index it reads, or 0
   std::uint32_t states = 0;        // Loop: its state count m
 };
@@ -130,7 +147,7 @@ std::string sampled_error(const Graph& graph);
 
 /// The node's own shape, checked before anything follows its operands: a known op;
 /// a loop's operands in `args` (m initial values, m updates) and none in a, b, c;
-/// any other op's in a, b, c as its row's arity says and no `args`; every operand
+/// any other op's in a, b, c as its row's arity says (Random's up to three) and no `args`; every operand
 /// before the node (index `i`); a representable Param index. Empty when it holds.
 std::string shape_error(const ExprNode& n, std::uint32_t i);
 
@@ -159,6 +176,11 @@ class Builder {
   /// What `reading` gives at `place`, a number for each axis of its grid and then the moment, bound as entry `index` of
   /// Composition.column_reads (the first bound to it stays; none: unbound).
   E field(std::shared_ptr<const FieldReading> reading, std::uint32_t index, std::span<const E> place);
+  /// The component of a scale's colour that `reading` names, of `value` between `low` and `high`, bound as entry `index` of
+  /// Composition.column_reads as a field is.
+  E scale_color(std::shared_ptr<const ScaleReading> reading, std::uint32_t index, E value, E low, E high);
+  /// A number of chance for up to three whole numbers.
+  E random(std::uint32_t seed, std::span<const E> numbers);
   E op(ExprOp op, E a);
   E op(ExprOp op, E a, E b);
   E op(ExprOp op, E a, E b, E c);

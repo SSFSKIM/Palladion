@@ -92,8 +92,8 @@ struct Roots {
   std::unordered_map<std::uint64_t, bool> tracked;
   /// node -> the expressions of its geometry.
   std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> geometry;
-  /// The Copies whose rows lie among samples: time is in them without an expression.
-  std::unordered_set<std::uint32_t> sampled;
+  /// A Copies -> the tables its rows are worked out from.
+  std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> tables;
 
   static std::uint64_t key(std::uint32_t node, S::PropertyId p) { return std::uint64_t(node) * kProps + std::uint32_t(p); }
 
@@ -123,10 +123,8 @@ struct Roots {
       }
       if (n.kind_as_Copies()) {  // its rows
         if (!graph) graph = from_schema(comp.expr());
-        RowSources rows = row_sources(comp, *graph, i);
-        g = std::move(rows.outputs);
-        for (const std::uint32_t t : rows.tables)
-          if (const auto* samples = nodes->Get(t)->kind_as_Table()->samples(); samples && samples->size()) sampled.insert(i);
+        RowSources from = row_sources(comp, *graph, i);
+        g = std::move(from.outputs), tables[i] = std::move(from.tables);
       }
       if (!g.empty()) geometry[i] = std::move(g);
     }
@@ -658,7 +656,8 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
           [&](std::uint32_t node, S::PropertyId p) { of_own(node, p, t); },
           [&](std::uint32_t node) {
             of_roots(roots.of_geometry(node), t);
-            if (roots.sampled.contains(node)) t = 1;
+            if (const auto from = roots.tables.find(node); from != roots.tables.end())  // where its rows lie among samples
+              for (const std::uint32_t table : from->second) of_own(table, S::PropertyId::SampleTime, t);
             // A StepTrail's range moves with time over its clips (trail.h), with no expression of its own.
             if (const S::Path2D* path = comp->nodes()->Get(node)->kind_as_Path2D();
                 path && path->source_type() == S::PathSource::StepTrail)
@@ -765,13 +764,15 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       for (std::uint32_t c = 0; tr->clips() && c < tr->clips()->size() && !external; ++c)
         if (const auto* st = tr->clips()->Get(c)->content_as_StepClip())
           external = st->source() != S::StepSource::Traced;
+  bool rows = false;  // copies, which come after where the tables of their rows stand, which may be later nodes
+  for (std::uint32_t i = 0; i < count && !rows; ++i) rows = comp->nodes()->Get(i)->kind_as_Copies() != nullptr;
   bool stands = false;  // a node with entries: its layout is made at its moment, from a part of the scene (captures.h)
   for (std::uint32_t i = 0; i < count && !stands; ++i) stands = has_layers(*comp->nodes()->Get(i));
   // Copies of 2D nodes: their Copies draws what lies below it, so its Content step follows it all, and its rows.
   const std::vector<char> flat = comp ? flat_copies(*comp) : std::vector<char>{};
   const bool copied = std::ranges::find(flat, char(1)) != flat.end();
   if ((reads == nullptr || reads->size() == 0) && !warps && !morphs && !gradients && ordered.empty() &&
-      !external && !stands && !copied) {  // node by node, as without reads
+      !external && !rows && !stands) {  // node by node, as without reads
     out.order = std::move(natural);
     return out;
   }
@@ -926,6 +927,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     }
     if (!unplaced(i)) waits_for(geometry(i), transform(i));
     for (S::PropertyId p : kGeometryProps) waits_for(geometry(i), prop(i, p));
+    if (const auto t = roots.tables.find(i); t != roots.tables.end())
+      for (const std::uint32_t table : t->second) waits_for(geometry(i), prop(table, S::PropertyId::SampleTime));
     // A Glyph's outline is its chosen item's: an unplaced one's waits for its Choice itself.
     // So is a redraw slot's: its Choice selects the alternate drawn.
     if (is_glyph(*comp->nodes()->Get(i)) || is_slot(*comp->nodes()->Get(i)))
@@ -938,6 +941,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
             if (comp->nodes()->Get(c)->kind_as_ShaderValue()) waits_for(gradient(i), prop(c, S::PropertyId::ShaderElement));
         for (const std::uint32_t f : fields_of(*comp, shader)) waits_for(gradient(i), prop(f, S::PropertyId::SampleTime));
       }
+      if (const std::uint32_t scale = scale_of(*comp->nodes()->Get(i)); scale < count) waits_for(gradient(i), prop(scale, S::PropertyId::ScaleRange));
       auto uses = paint_uses(*comp->nodes()->Get(i));
       for (std::size_t k = 0, own = uses.size(); k < own; ++k)  // and what lies under a form's lights
         if (const S::FormPaint* lit = uses[k]->node() < count ? comp->nodes()->Get(uses[k]->node())->kind_as_FormPaint() : nullptr; lit && lit->base()) uses.push_back(lit->base());

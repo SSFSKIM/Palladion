@@ -91,7 +91,7 @@ SCRIPT_READS = ("get_color", "get_colors", "get_fill_color", "get_fill_colors", 
                 "get_nth_curve_length_pieces", "get_curve_functions", "get_curve_functions_with_lengths",
                 "get_direction", "proportion_from_point", "get_subcurve", "get_gradient_start_and_end_points",
                 "_plot_pose", "_plot_data", "_words_height")
-PROPERTY_READS = ("color", "fill_color", "stroke_color", "points")
+PROPERTY_READS = ("color", "fill_color", "stroke_color", "points", "emission", "emission_strength", "roughness", "metalness")
 # The play form's script state while a play-form scene answers reads (`script_state.ScriptState`),
 # else None: set by the scene at its first play.
 HOOK: list = [None]
@@ -656,10 +656,10 @@ def _within(compiler, h, w) -> bool:
                     return False
                 factor, n = 1.0, node.parent
                 while n is not None:
-                    sc = _numbers(n.base("scale"), 3)
-                    if sc is None:
+                    sc, lean = _numbers(n.base("scale"), 3), _numbers(n.base("skew"), 3)
+                    if sc is None or lean is None:
                         return False
-                    factor *= max(abs(c) for c in sc)
+                    factor *= max(abs(c) for c in sc) * (1.0 + sum(abs(c) for c in lean))
                     n = n.parent
                 if float(np.linalg.norm(np.subtract(e, start))) * factor > TOLERANCE:
                     return False

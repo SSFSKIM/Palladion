@@ -48,7 +48,7 @@ Seen when the scene is compiled:
 - `Scene(plane_lines="manim")`;
 - the plane drawn on an in-world card (`PlanarInWorld`);
 - a line of the plane not where its lattice line is (an edit of one line's points, a
-  warp of the plane's points, a shear the lattice node's transform cannot hold);
+  warp of the plane's points);
 - a warp clip on a line of the plane (`ApplyPointwiseFunction`, `Homotopy`);
 - a clip on the stroke (colour, width or opacity) of the grid's lines or of an axis
   line: a lattice node draws the stroke its lines state, taken at the hand-over;
@@ -107,7 +107,8 @@ import numbers
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import PLACING, UNPLACED, LatticeLines
+from palladion.core import UNPLACED, LatticeLines
+from palladion.core.properties import LINEAR
 from palladion.geometry.line import Arrow, Line
 from palladion.mobject import Mobject, VGroup
 from palladion.mobject.frame import frame_of
@@ -129,7 +130,8 @@ LADDER = (2, 5)
 # transform, the opacity and stroke scale its subtree carries) across every line the plane
 # draws; a reveal's (the visible range, visibility) by which spans write it.
 _PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width", "dash_offset", "z_index")
-_MOVE = (*PLACING, "opacity", "stroke_scale")
+# What moves a line, each with its name; one map is written by a turn alone or by a turn, a lean and a size.
+_MOVE = {"translation": ("translation",), "turn or size": LINEAR, "opacity": ("opacity",), "stroke_scale": ("stroke_scale",)}
 _CARRIED = ("opacity", "stroke_scale")
 _REVEAL = ("trim_start", "trim_end", "visible")
 _COPIED = ("stroke_color", "stroke_width", "stroke_opacity", "stroke_scale", "opacity", "z_index")
@@ -585,8 +587,9 @@ class NumberPlane(Axes):
                 if first.clips(name):
                     return f"a clip on the lines' {name}: the lattice draws the stroke its lines state"
             for t in lat._twins:
-                for name in _MOVE:  # what moves a line moves its lattice node: the plane's own edits
-                    if _spans(t.node.clips(name)) != _spans(lat.node.clips(name)):
+                for name, props in _MOVE.items():  # what moves a line moves its lattice node: the plane's own edits
+                    line, lattice = ({s for p in props for s in _spans(n.clips(p))} for n in (t.node, lat.node))
+                    if line != lattice:
                         return f"a line's {name} is animated apart from the plane"
             for t in lat._twins[1:]:
                 if (t.node.cap, t.node.join) != (first.cap, first.join):
