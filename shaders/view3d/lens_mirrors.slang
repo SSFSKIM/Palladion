@@ -32,6 +32,8 @@ struct Mirrors {
     Posed* posed;
     Ways* ways;             // of what bends
     uint* left;             // the pixels that are looked at one by one: groups of a dispatch, how many, and x | y << 16 of each
+    uint* tiles;            // of 16 px, a word each: whether something in it is polished so that the lens or the shutter shows it. The textures have
+                            // something, if only nothings, in such a tile and in those round it alone
     uint2 size;
     DescriptorHandle<WTexture2D<float4>> light;  // and how far M or the shutter takes it from its surface, px
     DescriptorHandle<WTexture2D<uint4>> place;   // halves: M by columns; its way from here to where it is when the shutter opens, and when it closes
@@ -165,31 +167,37 @@ bool shines(int2 p, out Shines o, out Seen_ v) {
     if (surfaceCount(lit->surfaces, p) == 0u) return false;
     const Surface f = surfaceAt(lit->surfaces, p, 0u);
     if (!f.lit) return false;
+    const SurfaceCamera camera = *lit->camera;
+    const uint draw = drawOf(g.shaded, f.triangle), set = setsOf(g.posed)[draw];
+    const bool bending = bends(set), moving = !bending && posesIn(set) > 1u;
     Look d;
     bool leans, alone;
     float open;
     const Scattering s = scatteringOf(lit, f, p, d, leans, open, alone);
     if (wearsShader(d)) return false;
-    const SurfaceCamera camera = *lit->camera;
     const float distance = length(s.position - camera.origin);
-    const uint draw = drawOf(g.shaded, f.triangle), set = setsOf(g.posed)[draw];
-    const bool bending = bends(set), moving = !bending && posesIn(set) > 1u;
     // Where the lobe is wider than the lens looks from the surface, what is mirrored stays with it; and so with what the shutter turns.
     const float wide = max(2.0 * s.width, 1e-5), sees = at->radius / distance / wide;
     if (sees <= kNarrow && !moving) return false;
+    const float2 px = float2(p) + f.place;
+    bool2 turns = false;
+    if (moving) for (uint e = 0; e < 2u; ++e) {
+        v.moved[e] = movedTo(e, set, camera, s.position, s.normal, px, f.depth);
+        const float3 normal = v.moved[e].turned(s.normal), toEye = normalize(v.moved[e].eye - v.moved[e].at);
+        turns[e] = length(reflect(-toEye, normal) - reflect(-s.toEye, s.normal)) > kNarrow * wide;
+    }
+    if (sees <= kNarrow && !any(turns) && g.frame->things == 0u) return false;
     const ArrivesAt arriving = { lit->shares, f, p, leans };
     const Arrives arrives = arrivesAt(lit, s, arriving);
     const Mirrored shows = mirroredBy(lit, s, open, arrives);
     const float bright = brightness(shows.light), much = saturate(d.base.a);  // of glass, what its layer has
     if (bright < 1e-5) return false;
-    const float2 px = float2(p) + f.place;
     v.f = f; v.s = s; v.shows = shows; v.px = px; v.distance = distance; v.wide = wide; v.draw = draw; v.bending = bending; v.moving = moving;
-    if (moving) for (uint e = 0; e < 2u; ++e) {
-        v.moved[e] = movedTo(e, set, camera, s.position, s.normal, px, f.depth);
+    for (uint e = 0; e < 2u; ++e) if (turns[e]) {
         Scattering then = s;
         then.position = v.moved[e].at; then.normal = v.moved[e].turned(s.normal);
         then.toEye = normalize(v.moved[e].eye - then.position); then.nv = viewCosine(then.normal, then.toEye);
-        if (length(reflect(-then.toEye, then.normal) - reflect(-s.toEye, s.normal)) > kNarrow * wide) o.when[e] = brightness(mirroredBy(lit, then, open, arrives).light) - bright;
+        o.when[e] = brightness(mirroredBy(lit, then, open, arrives).light) - bright;
     }
     // Three points first: where they and the middle lie on one plane, the others do too. And a lamp that none of these see gives the others nothing.
     if (sees > kNarrow) {
@@ -234,15 +242,32 @@ void store(int2 p, bool some, Shines o) {
 // shows them as bright as these; and the rest are looked at one by one.
 static const float kAlike = 0.15;
 static const uint kRow = 256u;  // the groups of the dispatch over the rest lie in rows of so many
+uint2 tilesOver() { return (g.size + 15u) / 16u; }
+groupshared uint groupSome;
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csLead(uint3 i : SV_DispatchThreadID) {
+void csLead(uint3 i : SV_DispatchThreadID, uint3 tile : SV_GroupID, uint lane : SV_GroupIndex) {
+    if (lane == 0u) groupSome = 0u;
+    GroupMemoryBarrierWithGroupSync();
     const int2 p = int2(2u * i.xy);
-    if (any(p >= int2(g.size))) return;
-    Shines o;
+    const bool in = all(p < int2(g.size));
+    Shines o = {};
     Seen_ v;
-    const bool some = shines(p, o, v);
-    store(p, some, o);
+    const bool some = in && shines(p, o, v);
+    if (some) InterlockedOr(groupSome, 1u);
+    GroupMemoryBarrierWithGroupSync();
+    if (in && groupSome != 0u) store(p, some, o);
+    if (lane == 0u) g.tiles[tile.y * tilesOver().x + tile.x] = groupSome;
+}
+// Of a pixel's tile: 1 where something in it shines, 2 where something in one beside it does, or 0.
+uint shinesBy(uint2 px) {
+    const int2 at = int2(px / 16u), across = int2(tilesOver());
+    if (g.tiles[at.y * across.x + at.x] != 0u) return 1u;
+    for (int y = -1; y < 2; ++y) for (int x = -1; x < 2; ++x) {
+        const int2 q = at + int2(x, y);
+        if (all(q >= 0) && all(q < across) && g.tiles[q.y * across.x + q.x] != 0u) return 2u;
+    }
+    return 0u;
 }
 groupshared uint groupLeft[2];
 groupshared uint groupFirst;
@@ -252,7 +277,10 @@ uint drawAt(int2 p) {
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csSpread(uint3 i : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
+void csSpread(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+    const uint by_ = shinesBy(8u * group.xy);
+    if (by_ == 0u) return;
+    if (by_ == 2u) { if (all(i.xy < g.size)) store(int2(i.xy), false, {}); return; }
     if (lane < 2u) groupLeft[lane] = 0u;
     GroupMemoryBarrierWithGroupSync();
     const int2 p = int2(i.xy);
@@ -327,6 +355,7 @@ void csRest(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
 void csMirrors(uint3 i : SV_DispatchThreadID) {
     if (any(i.xy >= g.size)) return;
     const int2 p = int2(i.xy);
+    g.tiles[i.y / 16u * tilesOver().x + i.x / 16u] = 1u;
     g.light.Store(p, float4(0)); g.whose.Store(p, 0u);
     MirrorFrame* at = g.frame;
     Shines all;

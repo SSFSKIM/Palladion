@@ -36,15 +36,15 @@ inline constexpr U kClasses = 4;  // of tiles: by how often what is soft there i
 inline constexpr U kSmall = 64;
 struct Numbers {  // Lens
   U size[2], picture[2];
-  U margin, drawn, records, trial = 0;
+  U margin, drawn, records, pad0 = 0;
   float kr, focus, depth[2];
-  float open[2], middle[2], close[2], pad[2]{};
+  float open[2], middle[2], close[2], pad1[2]{};
   float background[4];
   std::array<std::array<float, 4>, kSmall> small;
   std::array<std::array<float, 4>, 16 * kLensPlaces> where;
   std::array<std::array<float, 4>, 8 * kLensPlaces> fewer;
 };
-inline constexpr Address kGo = 48, kOwnBytes = 32 + kOwnPoses * kGo, kCome = 4 + 20 * kFew, kTileBytes = 32, kState = 16;
+inline constexpr Address kGo = 48, kOwnBytes = 32 + kOwnPoses * kGo, kBlockBytes = 32, kCome = 4 + 20 * kFew, kTileBytes = 32, kState = 32;
 inline constexpr Address kLists = 2 * kClasses /* the classes, in the place of the first what is in focus; and once more: what is in focus and goes far, and those under something transparent */, kQueueHead = 16 * kLists, kRecord = 64;  // kRecord: of a stored view
 
 enum Slot : U { Values, Posed_, Chunks, Table, Near, Far, Disc, Sets, Bounds, Own, Come, First, Tiles, Queue, State,
@@ -52,7 +52,7 @@ enum Slot : U { Values, Posed_, Chunks, Table, Near, Far, Disc, Sets, Bounds, Ow
                 Pane, PaneDiscs, PaneSets, PaneBounds, PaneOwn, PaneCome, PaneFirst, PaneFocus, Apart, Glow, Over, kSlots };
 struct Refs {
   Address lens = 0, posed = 0, chunks = 0, rest = 0, store = 0, own = 0, come = 0, first = 0, tiles = 0, queue = 0, state = 0, ways = 0;
-  Address pane_own = 0, pane_come = 0, pane_first = 0, edges = 0, panes = 0;
+  Address pane_own = 0, pane_come = 0, pane_first = 0, edges = 0, panes = 0, shines = 0, pane_shines = 0;
   Address k = 0, s = 0, more = 0, light = 0, light_ow = 0, edge = 0, k2 = 0, s2 = 0, light2 = 0, light2_ow = 0;
   Address near = 0, far = 0, discs = 0, sets = 0, bounds = 0;
   Address near0 = 0, far0 = 0, none0 = 0, near1 = 0, far1 = 0, none1 = 0, near2 = 0, far2 = 0, none2 = 0, focus = 0, focus_more = 0, focus_pane = 0;
@@ -66,17 +66,17 @@ struct Push { Address refs = 0; U which = 0, pane = 0; };
 static_assert(sizeof(Push) == shaders::push::lens::g::size);
 
 // In program order; Less once for each level; and of what is transparent before the view, where there is something (`pane`), the same of it.
-enum class Pass : U { ClearState, ClearQueue, ClearStore, Open, Take, TakePane, Less, LessPane, Own, Goes, Reach, Class, Focus, Each, Half, Quarter, Along, Together };
+enum class Pass : U { ClearState, ClearQueue, ClearStore, Open, Take, TakeRest, TakePane, Less, LessPane, Own, Goes, Blocks, Reach, Class, Focus, Each, Half, Quarter, Along, Together };
 struct Step { Pass pass; U which = 0; bool pane = false; };
 const std::vector<Step>& order(bool panes) {
   static const auto make = [](bool with) {
-    std::vector<Step> out{{Pass::ClearState}, {Pass::ClearQueue}, {Pass::ClearStore}, {Pass::Open}, {Pass::Take}};
+    std::vector<Step> out{{Pass::ClearState}, {Pass::ClearQueue}, {Pass::ClearStore}, {Pass::Open}, {Pass::Take}, {Pass::TakeRest}};
     if (with) out.push_back({Pass::TakePane, 0, true});
     for (U l = 1; l < kLevels; ++l) {
       out.push_back({Pass::Less, l});
       if (with) out.push_back({Pass::LessPane, l, true});
     }
-    for (const Pass p : {Pass::Own, Pass::Goes, Pass::Reach}) {
+    for (const Pass p : {Pass::Own, Pass::Goes, Pass::Blocks, Pass::Reach}) {
       out.push_back({p});
       if (with) out.push_back({p, 0, true});
     }
@@ -86,14 +86,14 @@ const std::vector<Step>& order(bool panes) {
   static const std::vector<Step> without = make(false), all = make(true);
   return panes ? all : without;
 }
-constexpr const char* kNames[] = {"clear.state", "clear.tiles", "store", "open", "take", "take", "less", "less", "own", "goes", "reach", "classes", "focus", "each", "half", "quarter", "along", "together"};
+constexpr const char* kNames[] = {"clear.state", "clear.tiles", "store", "open", "take", "take.rest", "take", "less", "less", "own", "goes", "blocks", "reach", "classes", "focus", "each", "half", "quarter", "along", "together"};
 // Of each pass, and then the places' by what they look at: in fours of Asked, each at every pixel, every second and every fourth one.
-constexpr const char* kEntries[] = {"csOpen", "csTake", "csTakePane", "csLess", "csLessPane", "csOwn", "csGoes", "csReach", "csClass", "csFocus", "csAlong", "csTogether", "csTakeDrawn", "csFocusDrawn", "csAlongDrawn",
+constexpr const char* kEntries[] = {"csOpen", "csTake", "csTakeRest", "csTakePane", "csLess", "csLessPane", "csOwn", "csGoes", "csBlocks", "csReach", "csClass", "csFocus", "csAlong", "csTogether", "csTakeDrawn", "csTakeRestDrawn", "csFocusDrawn", "csAlongDrawn",
                                     "csAsk0", "csAsk1", "csAsk2", "csAsk0Pane", "csAsk1Pane", "csAsk2Pane", "csAsk0Things", "csAsk1Things", "csAsk2Things", "csAsk0PaneThings", "csAsk1PaneThings", "csAsk2PaneThings", "csAsk0Drawn", "csAsk1Drawn", "csAsk2Drawn"};
-constexpr U kDrawnEntries = 12, kAsks = 15, kThingsAsks = 6, kDrawnAsks = 12;
+constexpr U kDrawnEntries = 14, kAsks = 18, kThingsAsks = 6, kDrawnAsks = 12;
 U pipeline(Pass p, bool drawn) {
-  static constexpr Pass kIn[] = {Pass::Open, Pass::Take, Pass::TakePane, Pass::Less, Pass::LessPane, Pass::Own, Pass::Goes, Pass::Reach, Pass::Class, Pass::Focus, Pass::Along, Pass::Together};
-  if (drawn && (p == Pass::Take || p == Pass::Focus || p == Pass::Along)) return kDrawnEntries + (p == Pass::Take ? 0 : p == Pass::Focus ? 1 : 2);
+  static constexpr Pass kIn[] = {Pass::Open, Pass::Take, Pass::TakeRest, Pass::TakePane, Pass::Less, Pass::LessPane, Pass::Own, Pass::Goes, Pass::Blocks, Pass::Reach, Pass::Class, Pass::Focus, Pass::Along, Pass::Together};
+  if (drawn && (p == Pass::Take || p == Pass::TakeRest || p == Pass::Focus || p == Pass::Along)) return kDrawnEntries + (p == Pass::Take ? 0 : p == Pass::TakeRest ? 1 : p == Pass::Focus ? 2 : 3);
   return U(std::ranges::find(kIn, p) - std::begin(kIn));
 }
 // Whether something in the frame shows a colour as it is, by no light.
@@ -136,11 +136,13 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
     switch (step.pass) {
       case Pass::Open: reads(p, {in(Seen, SurfacesK)}), writes(p, {own(State)}, ReadWrite); break;
       case Pass::Take:
-        reads(p, {own(Posed_), own(Chunks), own(State), in(Seen, SurfacesK), in(Seen, SurfacesS), in(Seen, SurfacesMore), in(Seen, SurfacesRest), in(Light, Ow), in(Light, S), in(Light, Edge), in(Light, Store)});
+      case Pass::TakeRest:
+        if (step.pass == Pass::Take) writes(p, {own(State)}, ReadWrite); else reads(p, {own(State)}, indirect);
+        reads(p, {own(Posed_), own(Chunks), in(Seen, SurfacesK), in(Seen, SurfacesS), in(Seen, SurfacesMore), in(Seen, SurfacesRest), in(Light, Ow), in(Light, S), in(Light, Edge), in(Light, Store)});
         if (behind) reads(p, {in(Behind, SurfacesK), in(Behind, SurfacesS), in(BehindLight, Ow), in(BehindLight, S)});
         writes(p, {own(Near), own(Far), own(Disc), own(Sets)});
         if (things) reads(p, {in(Mirrored, MirrorsLight)}), writes(p, {own(Apart)});
-        if (mirrors) reads(p, {in(Mirrored, MirrorsTint), in(Mirrored, MirrorsTurn0), in(Mirrored, MirrorsTurn1), in(Mirrored, MirrorsWhen)});
+        if (mirrors) reads(p, {in(Mirrored, MirrorsTint), in(Mirrored, MirrorsTurn0), in(Mirrored, MirrorsTurn1), in(Mirrored, MirrorsWhen), in(Mirrored, MirrorsTiles)});
         pixel = 100'000;
         break;
       case Pass::Less:
@@ -152,7 +154,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
       case Pass::TakePane:
         reads(p, {own(Posed_), in(Glass, GlassLight), in(Glass, GlassDisplay), in(Glass, GlassNear)}), writes(p, {own(Pane), own(PaneDiscs), own(PaneSets)});
         if (pane_things) reads(p, {in(PaneMirrored, MirrorsWhose)});
-        if (pane_mirrors) reads(p, {in(PaneMirrored, MirrorsTint), in(PaneMirrored, MirrorsTurn0), in(PaneMirrored, MirrorsTurn1), in(PaneMirrored, MirrorsWhen)});
+        if (pane_mirrors) reads(p, {in(PaneMirrored, MirrorsTint), in(PaneMirrored, MirrorsTurn0), in(PaneMirrored, MirrorsTurn1), in(PaneMirrored, MirrorsWhen), in(PaneMirrored, MirrorsTiles)});
         pixel = 50'000;
         break;
       case Pass::LessPane:
@@ -166,6 +168,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
         reads(p, {own(Posed_), in(Need, ViewLists), own(step.pane ? PaneDiscs : Disc), own(step.pane ? PaneSets : Sets)});
         writes(p, {own(step.pane ? PaneOwn : Own), own(State)}, ReadWrite);
         break;
+      case Pass::Blocks: writes(p, {own(step.pane ? PaneOwn : Own)}, ReadWrite); break;
       case Pass::Reach: reads(p, {in(Open, LensEdges), own(State), own(step.pane ? PaneOwn : Own)}), writes(p, {own(step.pane ? PaneFirst : First), own(step.pane ? PaneCome : Come)}), pixel = 200'000; break;
       case Pass::Class:
         reads(p, {own(First)}), writes(p, {own(Tiles)}), writes(p, {own(Queue)}, ReadWrite);
@@ -184,9 +187,9 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
         reads(p, {own(Queue)}, indirect), reads(p, {own(Posed_), own(Tiles), own(Come), own(Own), in(Need, ViewLists)}), view();
         if (panes) reads(p, {own(PaneCome), own(PaneOwn), own(Pane), own(PaneDiscs), own(PaneSets), own(PaneBounds)});
         if (things) reads(p, {own(Apart), in(Mirrored, MirrorsPlace), in(Mirrored, MirrorsWhose)});
-        if (mirrors) reads(p, {in(Mirrored, MirrorsTint), in(Mirrored, MirrorsTurn0), in(Mirrored, MirrorsTurn1), in(Mirrored, MirrorsWhen)});
+        if (mirrors) reads(p, {in(Mirrored, MirrorsTint), in(Mirrored, MirrorsTurn0), in(Mirrored, MirrorsTurn1), in(Mirrored, MirrorsWhen), in(Mirrored, MirrorsTiles)});
         if (pane_things) reads(p, {in(PaneMirrored, MirrorsPlace), in(PaneMirrored, MirrorsWhose)});
-        if (pane_mirrors) reads(p, {in(PaneMirrored, MirrorsTint), in(PaneMirrored, MirrorsTurn0), in(PaneMirrored, MirrorsTurn1), in(PaneMirrored, MirrorsWhen)});
+        if (pane_mirrors) reads(p, {in(PaneMirrored, MirrorsTint), in(PaneMirrored, MirrorsTurn0), in(PaneMirrored, MirrorsTurn1), in(PaneMirrored, MirrorsWhen), in(PaneMirrored, MirrorsTiles)});
         if ((things || pane_things) && step.pass == Pass::Each) writes(p, {own(Glow), own(Over)});
         if (step.pass == Pass::Each) writes(p, {own(Near0), own(Far0), own(None0)});
         else if (step.pass == Pass::Half) writes(p, {own(Near1), own(Far1), own(None1)});
@@ -199,9 +202,6 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
         for (U s = Near0; s <= FocusMore; ++s) reads(p, {own(s)});
         if (things || pane_things) reads(p, {own(Glow), own(Over)});
         if (things) reads(p, {own(Apart), in(Mirrored, MirrorsWhose)});
-        reads(p, {own(Near), own(Far), own(Disc), own(First), own(Come)});  // trial
-        if (behind) reads(p, {in(Behind, SurfacesK), in(BehindLight, S)});  // trial
-        if (panes) reads(p, {own(PaneFirst)});  // trial
         writes(p, {SlotRef::output(graph::Port::Main, Ow), SlotRef::output(graph::Port::Main, S), SlotRef::output(graph::Port::Main, Edge)});
         pixel = 200'000;
         break;
@@ -240,12 +240,12 @@ Sizes sizes(const SizeContext& c) {
   const U width = c.width + 2 * data.margin, height = c.height + 2 * data.margin, wide = whole(width), high = whole(height);
   const Address picture = Address(tiles(c.width)) * tiles(c.height), view = Address(tiles(width)) * tiles(height);
   s.slots.assign(kSlots, 0), s.extents.assign(kSlots, {0, 0});
-  s.slots[Values] = sizeof(Numbers) + (std::getenv("PLD_PUT") ? Address(c.width) * c.height * 16 : 0), s.slots[Posed_] = motion_bytes(data, 0), s.slots[Chunks] = (2 + Address(data.view->triangle_ids().chunks)) * 4;
+  s.slots[Values] = sizeof(Numbers), s.slots[Posed_] = motion_bytes(data, 0), s.slots[Chunks] = (2 + Address(data.view->triangle_ids().chunks)) * 4;
   s.slots[Table] = sizeof(Refs);
   for (U k : {Near, Far, Disc, Sets}) s.extents[k] = {wide + wide / 2, high};
   s.extents[Bounds] = {wide / 2, high};
-  s.slots[Own] = view * kOwnBytes, s.slots[Come] = picture * kCome, s.slots[First] = s.slots[Tiles] = picture * kTileBytes;
-  s.slots[Queue] = kQueueHead + kLists * picture * 4, s.slots[State] = kState;
+  s.slots[Own] = view * kOwnBytes + Address((tiles(width) + 3) / 4) * ((tiles(height) + 3) / 4) * kBlockBytes, s.slots[Come] = picture * kCome, s.slots[First] = s.slots[Tiles] = picture * kTileBytes;
+  s.slots[Queue] = kQueueHead + kLists * picture * 4, s.slots[State] = kState + Address(wide) * high * 4;
   for (U k : {Near0, Far0, None0, Focus, FocusMore}) s.extents[k] = {c.width, c.height};
   for (U k = Near1; k <= None1; ++k) s.extents[k] = {(c.width + 1) / 2, (c.height + 1) / 2};
   for (U k = Near2; k <= None2; ++k) s.extents[k] = {(c.width + 3) / 4, (c.height + 3) / 4};
@@ -359,9 +359,7 @@ void upload(const CpuContext& c) {
   Numbers n{};
   const U width = f.width() + 2 * data.margin, height = f.height() + 2 * data.margin;
   n.size[0] = width, n.size[1] = height, n.picture[0] = f.width(), n.picture[1] = f.height(), n.margin = data.margin;
-  if (const char* trial = std::getenv("PLD_DBG")) n.trial = U(std::atoi(trial));
   n.drawn = drawn(c.frame);
-  if (const char* knobs = std::getenv("PLD_KNOBS")) std::sscanf(knobs, "%f,%f", n.pad, n.pad + 1);  // trial
   n.records = UINT32_MAX;  // of a store that its view has written: an edge names one of its records
   const Discs lens = *discs_of(camera_of(c.frame, 1), f.height());
   n.kr = float(lens.kr), n.focus = float(lens.focus);
@@ -381,9 +379,6 @@ void upload(const CpuContext& c) {
   }
   n.where = where(kLensPlaces), n.small = small();
   std::ranges::copy_n(where(kLensPlaces / 2).begin(), n.fewer.size(), n.fewer.begin());
-  if (const char* put = std::getenv("PLD_PUT")) {  // trial: the light in place of what the lens makes of it
-    if (auto* from = std::fopen(put, "rb")) n.trial = 40, (void)std::fread(c.stream[Values].data() + sizeof n, 16, std::size_t(f.width()) * f.height(), from), std::fclose(from);
-  }
   std::memcpy(c.stream[Values].data(), &n, sizeof n);
   put_motions(data, 0, {width, height}, c.stream[Posed_]);
   const auto chunks = chunk_draws(*data.view);
@@ -406,6 +401,7 @@ void record(RecordContext& c) {
   Refs r{address(own(Values)), address(own(Posed_)), address(own(Chunks)), address(in(Seen, SurfacesRest)), address(in(Light, Store)),
                address(own(Own)), address(own(Come)), address(own(First)), address(own(Tiles)), address(own(Queue)), address(own(State)), 0,
                address(own(PaneOwn)), address(own(PaneCome)), address(own(PaneFirst)), address(in(Open, LensEdges)), (panes ? 1u | (display_glass(c.frame) ? 2u : 0u) : 0u) | (mirrors ? 4u : 0u) | (pane_mirrors ? 8u : 0u) | (mirrors && lens_things() ? 16u : 0u) | (pane_mirrors && lens_things() ? 32u : 0u),
+               address(in(Mirrored, MirrorsTiles)), address(in(PaneMirrored, MirrorsTiles)),
                handle(in(Seen, SurfacesK)), handle(in(Seen, SurfacesS)), handle(in(Seen, SurfacesMore)), handle(in(Light, S)), handle(in(Light, Ow)), handle(in(Light, Edge)),
                handle(in(Behind, SurfacesK)), handle(in(Behind, SurfacesS)), handle(in(BehindLight, S)), handle(in(BehindLight, Ow)),
                handle(own(Near)), handle(own(Far)), handle(own(Disc)), handle(own(Sets)), handle(own(Bounds)),
@@ -422,18 +418,20 @@ void record(RecordContext& c) {
   if (pane) r.place = r.pane_place, r.discs = r.pane_discs, r.sets = r.pane_sets, r.bounds = r.pane_bounds, r.own = r.pane_own, r.come = r.pane_come, r.first = r.pane_first;
   const TableRow row = c.table(*e);
   if (row.bytes.size() >= sizeof r) std::memcpy(row.bytes.data(), &r, sizeof r);
-  const Push p{row.address, pass == Pass::Take ? U(!c.nodes.front()->inputs[Behind].empty()) : which, U(pane)};
+  const Push p{row.address, pass == Pass::Take || pass == Pass::TakeRest ? U(!c.nodes.front()->inputs[Behind].empty()) : which, U(pane)};
   auto* const run = pass >= Pass::Each && pass <= Pass::Quarter ? nullptr : c.pipelines[pipeline(pass, drawn(c.frame))];
   const U margin = data_of(c.frame).margin, width = c.width + 2 * margin, height = c.height + 2 * margin;
   const auto over = [&](U across, U down, U side) { e->dispatch(run, &p, sizeof p, (across + side - 1) / side, (down + side - 1) / side); };
   switch (pass) {
     case Pass::Open: over(width, height, 8); break;
+    case Pass::TakeRest: e->dispatchIndirect(run, &p, sizeof p, by.use(own(State)), 16); break;
     case Pass::Take:
     case Pass::TakePane: over(whole(width), whole(height), 8); break;
     case Pass::Less:
     case Pass::LessPane: over(whole(width) >> which, whole(height) >> which, 8); break;
     case Pass::Own: over(width, height, kTile); break;
     case Pass::Goes: over(tiles(width), tiles(height), 8); break;
+    case Pass::Blocks: over((tiles(width) + 3) / 4, (tiles(height) + 3) / 4, 8); break;
     case Pass::Reach:
     case Pass::Class: over(tiles(c.width), tiles(c.height), 8); break;
     case Pass::Together: over(c.width, c.height, 8); break;

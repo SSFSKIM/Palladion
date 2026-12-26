@@ -38,7 +38,7 @@ struct MirrorFrame {  // lens_mirrors.slang's
   float points[8][2];
 };
 struct Push {
-  Address shaded = 0, frame = 0, posed = 0, ways = 0, left = 0;
+  Address shaded = 0, frame = 0, posed = 0, ways = 0, left = 0, tiles = 0;
   U size[2];
   Address light = 0, place = 0, tint = 0, turn0 = 0, turn1 = 0, when = 0, whose = 0, seen = 0;
 };
@@ -62,7 +62,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   for (const SlotRef& s : {SlotRef::own(Values), SlotRef::own(Poses_), SlotRef::input(kNeed, 0, ViewLists)}) mirrors.uses.push_back({s, Read, cs});
   const auto textures = [&](PassTemplate& p, gpu::Access access) { for (U k : {MirrorsTint, MirrorsTurn0, MirrorsTurn1, MirrorsWhen}) p.uses.push_back({out(k), access, cs}); };
   if (lens_things()) {
-    textures(mirrors, Write);
+    textures(mirrors, Write), mirrors.uses.push_back({out(MirrorsTiles), Write, cs});
     for (U k : {MirrorsLight, MirrorsPlace, MirrorsWhose}) mirrors.uses.push_back({out(k), Write, cs});
     mirrors.cost = Cost{Cost::Fs::fs(8'000'000'000ull), {}, {{"pixels", Cost::Fs::fs(100'000)}}, 1};
     f.passes = {std::move(addresses), std::move(mirrors)};
@@ -71,6 +71,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   PassTemplate lead = mirrors, spread = mirrors, rest = mirrors;
   lead.name = "lens.mirrors.lead", spread.name = "lens.mirrors.spread", rest.name = "lens.mirrors.rest";
   textures(lead, Write), textures(spread, ReadWrite), textures(rest, ReadWrite);
+  lead.uses.push_back({out(MirrorsTiles), Write, cs}), spread.uses.push_back({out(MirrorsTiles), Read, cs});
   if (!nodes.front().inputs.at(kSeen).empty()) spread.uses.push_back({SlotRef::input(kSeen, 0, S), Read, cs});
   spread.uses.push_back({SlotRef::own(Left), ReadWrite, cs});
   rest.uses.push_back({SlotRef::own(Left), Read, cs | gpu::kStageIndirect});
@@ -149,7 +150,7 @@ void record(RecordContext& c) {
   p.ways = by.address(SlotRef::input(kNeed, 0, ViewLists)) + kAllThings * Address(tiles(c.width)) * tiles(c.height);
   if (lens_things()) p.light = by.handle(out(MirrorsLight)), p.place = by.handle(out(MirrorsPlace)), p.whose = by.handle(out(MirrorsWhose));
   p.tint = by.handle(out(MirrorsTint)), p.turn0 = by.handle(out(MirrorsTurn0)), p.turn1 = by.handle(out(MirrorsTurn1)), p.when = by.handle(out(MirrorsWhen));
-  p.size[0] = c.width, p.size[1] = c.height;
+  p.size[0] = c.width, p.size[1] = c.height, p.tiles = by.if_named(out(MirrorsTiles));
   if (lens_things()) {
     e->dispatch(images_step::of_frame(c, !data_of(c.frame).view->view3d.images.empty())[1], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
     e->end();
@@ -176,8 +177,9 @@ void register_lens_mirrors(Registry& r) {
     c.name = name, c.format = format, c.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
     return c;
   };
+  const Component words{"tiles", gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, 4};
   require(r.add_form({kLensMirrorsForm, {texture("light", gpu::Format::RGBA16Float), texture("place", gpu::Format::RGBA32Uint), texture("whose", gpu::Format::R32Uint),
-                                         texture("tint", gpu::Format::RGBA16Float), texture("turn", gpu::Format::RGBA16Float), texture("turn 2", gpu::Format::RGBA16Float), texture("when", gpu::Format::RG16Float)}, "", false}, &error));
+                                         texture("tint", gpu::Format::RGBA16Float), texture("turn", gpu::Format::RGBA16Float), texture("turn 2", gpu::Format::RGBA16Float), texture("when", gpu::Format::RG16Float), words}, "", false}, &error));
   NodeKind k = *glass;
   k.id = kLensMirrors;
   k.inputs.push_back(k.inputs.at(kNeed));  // the light
@@ -197,7 +199,7 @@ void register_lens_mirrors(Registry& r) {
   const std::array<std::shared_ptr<const gpu::ShaderModule>, 2> pairs[] = {{module, shaders::lens_mirrors_images()}};
   images_step::with_images(x, pairs);
   x.plan = plan, x.sizes = sizes, x.cpu = upload, x.record = record;
-  x.outputs = [](const SizeContext&) { return std::vector<std::vector<Address>>{{0, 0, 0, 0, 0, 0, 0}}; };
+  x.outputs = [](const SizeContext& c) { return std::vector<std::vector<Address>>{{0, 0, 0, 0, 0, 0, 0, Address(tiles(c.width)) * tiles(c.height) * 4}}; };
   require(r.add_implementation(std::move(i), &error));
   require(r.prefer(kLensMirrors, gpu::DeviceClass::VulkanCore, {kLensMirrors}, &error));
 }
