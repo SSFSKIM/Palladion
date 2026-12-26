@@ -65,12 +65,14 @@ Arrives readKey(Keep* f, uint key, DescriptorHandle<Texture2D<uint2>> plane, Des
     o.b *= by;
     return o;
 }
-float apart(Arrives a, Arrives b) {
-    float off = 0.0;
-    [ForceUnroll] for (uint k = 0; k < 9; ++k) off = max(off, abs(a.share[k] - b.share[k]));
+// Which parts the two differ in by as much as `by`: a bit a lamp, then one for the light from all round.
+uint apart(Arrives a, Arrives b, float by) {
+    uint off = 0u;
+    [ForceUnroll] for (uint k = 0; k < 9; ++k) if (!(abs(a.share[k] - b.share[k]) < by)) off |= 1u << k;
     const float4 d = abs(a.part - b.part);
-    return max(off, max(max(d.x, d.y), max(d.z, d.w)));
+    return !(max(max(d.x, d.y), max(d.z, d.w)) < by) ? off | 1u << 9 : off;
 }
+static const uint kUnseen = 1u << 10;  // no key shows it
 void packed(Arrives a, out uint4 shares, out uint4 round) {
     shares = 0u;
     [ForceUnroll] for (uint k = 0; k < 9; ++k) shares[k / 3u] |= uint(saturate(a.share[k]) * 1023.0 + .5) << (10u * (k % 3u));
@@ -90,8 +92,8 @@ void csKeep(uint3 id : SV_DispatchThreadID) {
     const Surfaces v = { g.others, g.k, g.s, g.more };
     const uint count = surfaceCount(v, p);
     bool every = count != 0u;
-    float worst = 0.0;
-    for (uint n = 0; n < count && every; ++n) {
+    uint off = 0u;
+    for (uint n = 0; n < count; ++n) {
         const Surface s = surfaceAt(v, p, n);
         if (!s.lit) continue;
         const float3 at = surfacePoint(&f->camera, p, s);
@@ -100,9 +102,9 @@ void csKeep(uint3 id : SV_DispatchThreadID) {
         if (first != second) {
             const Arrives b = readKey(f, second, g.planeB, g.sharesB, g.roundB, draw, at, s.flat);
             if (a.weight > 0.0 && b.weight > 0.0) {
-                const float off = apart(a, b), t = f->level[level].x;
-                worst = max(worst, off);
-                if (!(off < f->threshold)) { every = false; break; }
+                const float t = f->level[level].x;
+                off |= apart(a, b, f->threshold);
+                if (off != 0u) continue;
                 [ForceUnroll] for (uint k = 0; k < 9; ++k) a.share[k] = lerp(a.share[k], b.share[k], t);
                 a.part = lerp(a.part, b.part, t);
                 a.a = lerp(a.a, b.a, t);
@@ -111,7 +113,10 @@ void csKeep(uint3 id : SV_DispatchThreadID) {
                 a = b;
             }
         }
-        if (!(a.weight > 0.0)) { every = false; break; }
+        if (!(a.weight > 0.0)) {
+            off |= kUnseen;
+            continue;
+        }
         uint4 shares, round;
         packed(a, shares, round);
         if (n == 0u) {
@@ -125,7 +130,9 @@ void csKeep(uint3 id : SV_DispatchThreadID) {
             every = false;
         }
     }
-    if (begins || every) g.kept.Store(p, float4(worst, 0, 0, every ? 1.0 + float(level) : 0.0));
+    every = every && off == 0u;
+    // Not taken: which parts the last and nearest two differ in.
+    g.kept.Store(p, float4(0, float(off), 0, every ? 1.0 + float(level) : 0.0));
 }
 
 // The frame's own light at one place in 4 x 4, against what was read there. A tile whose witnesses speak against it is the frame's own.
@@ -177,7 +184,7 @@ void csDecide(uint3 id : SV_DispatchThreadID, uint3 tile : SV_GroupID, uint lane
     GroupMemoryBarrierWithGroupSync();
     if (any(id.xy >= uint2(d.width, d.height))) return;
     float4 o = d.kept.Load(int3(int2(id.xy), 0));
-    if (failed != 0u && o.a > 0.0) o = float4(o.x, 1.0, 0.0, 0.0);
+    if (failed != 0u && o.a > 0.0) o = float4(1.0, 0.0, 0.0, 0.0);  // x: by its witnesses
     d.outKept.Store(int2(id.xy), o);
 }
 

@@ -164,7 +164,7 @@ void register_trial(Registry& r, std::shared_ptr<Trial> t) {
       const auto& d = *regions::FrameContext::from(c.frame).description;
       Sizes s;
       const A chunks = view3d::chunk_draws(*regions::FrameContext::from(c.frame).producers.view).size();
-      s.slots = {sizeof(KeepFrame) + 4 * ((chunks + 3) / 4 * 4) + A(d.scene3->draw_count + 1) * 48 * std::max<std::size_t>(c.nodes[0]->inputs.at(1).size(), 1), 48, 48};
+      s.slots = {sizeof(KeepFrame) + 4 * ((chunks + 3) / 4 * 4) + A(d.scene3->draw_count + 1) * 48 * std::max<std::size_t>(c.nodes[0]->inputs.at(1).size(), 1), 96, 96};
       return s;
     };
   const std::function<void(const CpuContext&)> keep_cpu = [t](const CpuContext& c) {
@@ -296,8 +296,8 @@ void register_trial(Registry& r, std::shared_ptr<Trial> t) {
       const U levels = n.params[2].u;
       if (c.template_index >= levels) {
         const U k = c.template_index - levels;
-        if (k == 0) return void(c.list.fill(c.pass, 0, 48, 0));
-        if (k == 2) return void(c.list.copy(c.pass, 0, 0, 48));
+        if (k == 0) return void(c.list.fill(c.pass, 0, 96, 0));
+        if (k == 2) return void(c.list.copy(c.pass, 0, 0, 96));
         auto* e = c.open();
         if (!e) return;
         CountPush p{e->address(c.uses[0][0]), e->handle(c.uses[1][0]), e->handle(c.uses[2][0]), c.width, c.height};
@@ -526,10 +526,10 @@ void register_trial(Registry& r, std::shared_ptr<Trial> t) {
       return f;
     };
     i.exec.outputs = [](const SizeContext&) { return std::vector<std::vector<A>>{{0}}; };
-    i.exec.sizes = [](const SizeContext&) { Sizes s; s.slots = {48, 48}; return s; };
+    i.exec.sizes = [](const SizeContext&) { Sizes s; s.slots = {96, 96}; return s; };
     i.exec.record = [t](RecordContext& c) {
-      if (c.template_index == 1) return void(c.list.fill(c.pass, 0, 48, 0));
-      if (c.template_index == 3) return void(c.list.copy(c.pass, 0, 0, 48));
+      if (c.template_index == 1) return void(c.list.fill(c.pass, 0, 96, 0));
+      if (c.template_index == 3) return void(c.list.copy(c.pass, 0, 0, 96));
       auto* e = c.open();
       if (!e) return;
       const auto h = [&](U u) { return e->handle(c.uses[u][0]); };
@@ -748,9 +748,9 @@ TEST(Package, Kept) {
       for (bool one = true; const auto& [name, us] : of) *says << (std::exchange(one, false) ? "\"" : ",\"") << name << "\":" << std::round(us * 10) / 10;
       *says << "},\"taken\":[";
       for (bool one = true; const auto& [name, words] : said)
-        if (name.find("study") != std::string::npos && words.size() == 12) {
+        if (name.find("study") != std::string::npos && words.size() == 24) {
           *says << (std::exchange(one, false) ? "[" : ",[");
-          for (U k = 0; k < 12; ++k) *says << (k ? "," : "") << words[k];
+          for (U k = 0; k < 24; ++k) *says << (k ? "," : "") << words[k];
           *says << "]";
         }
       *says << "]";

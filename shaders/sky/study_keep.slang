@@ -186,27 +186,34 @@ void csStore(uint3 id : SV_DispatchThreadID) {
 }
 
 struct CountPush {
-    uint* words;   // by level + 1 the pixels taken there; at 0 the fresh ones, at 9 those of several surfaces, at 10 the tiles with a fresh one, at 11 the tiles with a thing in them
+    uint* words;   // by level + 1 the pixels taken there; at 0 the fresh ones, at 9 those of several surfaces, at 10 the tiles with a fresh one, at 11 the tiles with a thing in them;
+                         // of the light's fresh ones at 12 on those that lack each of nine lamps, at 21 the light from all round, at 22 those no key shows, at 23 by witnesses
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<float4>> kept;
     uint width, height;
 };
 [[vk::push_constant]] ConstantBuffer<CountPush> h;
-groupshared uint had[12];
+groupshared uint had[24];
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csCount(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
-    if (lane < 12u) had[lane] = 0u;
+    if (lane < 24u) had[lane] = 0u;
     GroupMemoryBarrierWithGroupSync();
     const int2 p = int2(id.xy);
     if (all(id.xy < uint2(h.width, h.height))) {
         const uint count = h.k.Load(int3(p, 0)).y >> 28;
-        const uint level = uint(h.kept.Load(int3(p, 0)).a + .5);
+        const float4 kept = h.kept.Load(int3(p, 0));
+        const uint level = uint(kept.a + .5), off = uint(kept.y + .5);
         if (count != 0u) { InterlockedAdd(had[level], 1u); InterlockedAdd(had[11], 1u); }
         if (count > 1u) InterlockedAdd(had[9], 1u);
+        if (count != 0u && level == 0u) {
+            const bool unseen = (off >> 10 & 1u) != 0u;
+            for (uint k = 0; k < 11u; ++k) if (unseen || (off >> k & 1u) != 0u) InterlockedAdd(had[12u + k], 1u);
+            if (kept.x > .5) InterlockedAdd(had[23], 1u);
+        }
     }
     GroupMemoryBarrierWithGroupSync();
-    if (lane >= 12u) return;
+    if (lane >= 24u) return;
     const uint n = lane == 10u ? (had[0] != 0u ? 1u : 0u) : lane == 11u ? (had[11] != 0u ? 1u : 0u) : had[lane];
     if (n != 0u) InterlockedAdd(h.words[lane], n);
 }
