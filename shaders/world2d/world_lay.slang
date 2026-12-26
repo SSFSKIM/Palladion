@@ -238,7 +238,7 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
             n = k + also;
             if (mask == 0u) continue;
         }
-        if (PLANES) planes.ready<TURNS, BLURS, SMEARS>(s, turn && last ? -1 : int(top), corner, lane);
+        if (PLANES) planes.ready<SMEARS>(turn && last ? -1 : int(top), corner, lane);
         const bool open = any(s.left > 0.0f) && s.mean > 0.0f, multiplies = (flags & WORLD_IS_MULTIPLY) != 0u;
         uint4* L = layerOf(top);
         float4 mean = float4(0.0f);  // the layer's over the shutter,
@@ -279,7 +279,7 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
         if (PLANES) {
             const bool here = apart || any(mean > 0.0f);
             const uint beside = last || !here ? 0u : planes.beside(top);
-            if (planes.many > 0u && (last || beside == 1u || (here && beside == 0u && planes.many == kItems))) planes.resolve<TURNS, BLURS, SMEARS>(s);
+            if (planes.many > 0u && (last || beside == 1u)) planes.resolve<TURNS, BLURS, SMEARS>(s);
             else kept = here && planes.many > 0u && beside != 2u;
             if (last) break;
             if (kept) {
