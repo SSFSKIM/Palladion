@@ -858,26 +858,39 @@ class Camera(FrameCamera, Mobject):
             node.near = 0.1 * min(known) / _NEAR_BY
         if 4.0 * max(known, default=20) > CameraNode.UNENDING:
             node.far = 4.0 * max(known)
-        if (way := self._whole_way(moves)) is not None:
-            from .nearest import boxes, nearest
+        if ways := self._whole_way(moves):
+            from .nearest import nearest, solids
 
             # What is so near aside in the picture is nearer ahead: 0.4 of it in the corner of a wide one.
-            least = nearest(way, boxes(self._scene.core.root, self._animated()), node.near / 0.4)
+            least = nearest(ways, solids(self._scene.core.root, self._animated()), node.near / 0.4)
             node.near = min(node.near, least / _NEAR_BY if least < math.inf else node.near)
 
-    def _whole_way(self, moves) -> np.ndarray | None:
-        """Where it stands, from its first place through each of its moves, one after the other. None where that follows what is
-        known only as the film plays."""
-        moves, of = _as_they_start(moves, self._scene)[0] if moves else [], []
-        s = self._pose(self._levelled_base)
-        of += s.stands
-        for i, m in enumerate(moves):
-            course = Course(self, s, moves[i:i + 1], None)
-            for p in np.linspace(0, 1, 49)[1:].tolist():
-                of += course._step(s, m, p).stands
-            s = course.settled()
-        found = L.over_time(of, np.zeros(1), self._animated(), self._box_at_rest)
-        return None if found is None else found.reshape(-1, 3)
+    def _whole_way(self, moves) -> list:
+        """The ways it goes, one of each of `moves` (`nearest.Way`). None at all where the script doesn't tell: where it follows what
+        is known only as the film plays, or the time, and where moves overlap."""
+        from .nearest import Way
+
+        pose = [*self._turning(), self._values["distance"], self._values["fov"], *self._target]
+        moves, order = _as_they_start([m for m in moves if any(map(m._moves, pose))], self._scene) if moves else ([], None)
+        if order is not None:
+            return []
+        moved, at = self._animated(), ValueTracker(0.0)
+
+        def way(s: Pose, shares) -> Way | None:
+            def places(at_shares):
+                return L.over_time(s.stands, None, moved, self._box_at_rest, {id(at.node): at_shares})
+            return None if places(shares) is None else Way(places, shares)
+
+        s = self._pose(self._stated_base)
+        ways = [way(s, np.zeros(1))]
+        for m in moves:
+            course = Course(self, s, [m], None)
+            on_way, s = course._step(s, m, at.value), course.settled()
+            goes = np.array([float(m.rate_func(p)) for p in np.linspace(0, 1, 129).tolist()] if m.run_time else [m.rate_func(1.0)], float)
+            low, high = goes.min(), goes.max()
+            knots = np.linspace(low, high, 65) if m._way is None else np.linspace(0, 1, len(m._evened[1]))
+            ways += way(on_way, np.unique(np.clip([low, *knots, high], low, high))), way(s, np.zeros(1))
+        return [] if None in ways else ways
 
     def _box_at_rest(self, read) -> float:
         """What a read of a thing's box gives where the thing stands still for the whole film."""

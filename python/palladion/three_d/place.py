@@ -267,10 +267,11 @@ _OVER = {Op.Add: np.add, Op.Sub: np.subtract, Op.Mul: np.multiply, Op.Div: np.tr
          Op.Or: np.logical_or, Op.Mod: np.mod, Op.Select: np.where}
 
 
-def over_time(values, times: np.ndarray, moved: set, box=None) -> np.ndarray | None:
+def over_time(values, times: np.ndarray | None, moved: set, box=None, given=None) -> np.ndarray | None:
     """`values` at each of `times`, (n, values), as near as a drawing needs; None where one goes by what is known only as the
     film plays. `moved`: the ids of the nodes that an animation moves. `box(read)`: what a read of the box of a thing gives, a
-    LookupError where that isn't known; without it none is."""
+    LookupError where that isn't known; without it none is. `given`: by the id of a tracker's node, what it is at each of n
+    moments; with it `times` may be None, for which what goes by the time isn't known."""
     from palladion.core import Tracker
 
     memo: dict = {}
@@ -282,11 +283,13 @@ def over_time(values, times: np.ndarray, moved: set, box=None) -> np.ndarray | N
             return memo[id(e)][1]
         if e.op == Op.Const:
             out = e.value
-        elif e.op == Op.Time:
+        elif e.op == Op.Time and times is not None:
             out = times
         elif e.op == Op.Sampled and e.owner != to_come():
             t, x = e.owner, at(e.args[0])
             out = np.interp(x, np.linspace(t.domain_min, t.domain_max, len(t.values)), t.values[:, e.index])
+        elif given is not None and e.op == Op.Read and e.owner.channel == "property" and id(e.owner.node) in given:
+            out = given[id(e.owner.node)]
         elif e.op == Op.Read and e.owner.channel == "property" and isinstance(e.owner.node, Tracker) and (
                 id(e.owner.node) not in moved):
             memo[id(e)] = e, math.nan  # should it read itself
@@ -300,9 +303,10 @@ def over_time(values, times: np.ndarray, moved: set, box=None) -> np.ndarray | N
         memo[id(e)] = e, out
         return out
 
+    shape = next(iter(given.values())).shape if times is None else times.shape
     try:
         with np.errstate(all="ignore"):
-            out = np.stack([np.broadcast_to(np.asarray(at(v), float), times.shape) for v in values], 1)
+            out = np.stack([np.broadcast_to(np.asarray(at(v), float), shape) for v in values], 1)
     except (LookupError, RecursionError):
         return None
     return out if np.isfinite(out).all() else None
