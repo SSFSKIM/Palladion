@@ -230,7 +230,7 @@ void register_shutter_glass(Registry& r) {
   NodeKind k = *wide;
   k.id = kShutterGlass;
   const auto& lit = r.kind(kLit)->inputs;
-  k.inputs.insert(k.inputs.end(), lit.begin() + lit_step::Front, lit.end());
+  k.inputs.assign(lit.begin(), lit.begin() + lit_step::Materials);  // no answers: those are of what is opaque
   PortDecl light;
   light.name = "light";
   k.inputs.push_back(light);
