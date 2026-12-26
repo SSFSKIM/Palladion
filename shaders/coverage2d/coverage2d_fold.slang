@@ -252,8 +252,8 @@ uint row_of(uint d, uint taken) { return taken == 0u ? d : gDraws[tGroupOf+2u*d+
 static const uint A_HELD = 1u, A_SAMPLED = 2u, A_GRADED = 4u, A_RARE = 8u, A_DRAWN = 16u;
 uint asks(uint flags) {
   const uint what = G2_WHAT(flags);
-  return ((flags&G2_PAINTED) != 0u ? A_HELD : 0u)|(!linear(PAINT_BLEND(what)) ? A_SAMPLED : 0u)|((flags&G2_GRADIENT) != 0u ? A_GRADED : 0u)
-       | (PAINT_DRAWN(what) ? A_DRAWN : (what&PAINT_RARE) != 0u ? A_RARE : 0u);
+  return ((flags&G2_PAINTED) != 0u ? A_HELD : 0u)|(!linear(PAINT_BLEND(what)) ? A_SAMPLED : 0u)|(EVEN_PAINT(what) ? 0u : A_GRADED)
+       | DIRECT_FORM(what) | (PAINT_DRAWN(what) ? A_DRAWN : (what&PAINT_RARE) != 0u ? A_RARE : 0u);
 }
 
 // The folded list, to where its reader is.
@@ -307,7 +307,8 @@ void put_steps(uint tile, uint first, Folding f) {
   const uint h = at(R_HELD,G2_HELD_WORDS,slot,0u), to = regOff(R_STEPS)+steps, list = at(R_COVERS,G2_COVER_WORDS,covers,0u);
   gWork[h] = tile;
   gWork[h+1u] = steps;
-  gWork[h+2u] = n|kind<<28|((all&A_SAMPLED) != 0u ? H_SAMPLED : 0u)|(value ? H_VALUE : 0u);
+  const uint lit = !value && n == 1u && edged == 0u ? ((all&FORM_SIMPLE) != 0u ? H_LIT : (all&FORM_BRUSH) != 0u ? H_BRUSH : 0u) : 0u;
+  gWork[h+2u] = n|kind<<28|lit|((all&A_SAMPLED) != 0u ? H_SAMPLED : 0u)|(value ? H_VALUE : 0u);
   gWork[h+3u] = edged|clips<<16;
   const uint args = regOff(R_ARGS);
   const uint rows = (covers+own+clips+63u)/64u;
@@ -488,7 +489,8 @@ void foldDeep(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
 [shader("compute")]
 [numthreads(LANES,1,1)]
 void foldTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
-  if (group.x == 0u && lid < V_FIRST) g.cover[lid] = lid < 3u*V_ARGS && lid%3u != 0u ? 1u : 0u;  // the composite's dispatches, before any has a tile
+  if (group.x == 0u)  // the composite's dispatches, before any has a tile
+    for (uint i=lid; i<V_FIRST; i+=LANES) g.cover[i] = i < 3u*V_ARGS && i%3u != 0u ? 1u : 0u;
   if (refused(lid)) return;
   constants();
   fold_tile(group.x,lid);

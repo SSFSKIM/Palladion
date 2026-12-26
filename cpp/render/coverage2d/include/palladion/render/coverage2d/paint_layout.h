@@ -44,6 +44,13 @@
 // Of those with PAINT_RARE, the ones that the kernels for images and blurred pictures don't know either: a net, a field, a
 // form, a soft edge, and a gradient with a light of its own or a grain. And of any draw a blend that few have (BLEND_FURTHER).
 #define PAINT_DRAWN(what) (((what) & 15u) >= PAINT_FIELD || ((what) & (PAINT_BENT | PAINT_EDGE | PAINT_PLACED)) != 0u || BLEND_FURTHER(PAINT_BLEND(what)))
+// A single opaque form over a whole tile, without another paint under its lights. A soft edge or a group
+// that took it over drops PAINT_OPAQUE. The two specializations are exclusive; zero takes the general path.
+#define FORM_SIMPLE 0x10000u  // no strokes or net
+#define FORM_BRUSH 0x20000u   // no shadow casters
+#define FORM_EVEN 0x40000u    // an unshadowed plane under far lamps: a single colour over its entire extent
+#define EVEN_PAINT(what) (((what) & 15u) == PAINT_SOLID || ((what) & (15u | FORM_EVEN | PAINT_EDGE)) == (PAINT_FORM | FORM_EVEN))
+#define DIRECT_FORM(what) (((what) & (15u | PAINT_OPAQUE)) == (PAINT_FORM | PAINT_OPAQUE) ? (what) & (FORM_SIMPLE | FORM_BRUSH | FORM_EVEN) : 0u)
 #define PAINT_BITS(what) (((what) >> 12) & 15u)  // a gradient's list has 1 << that many cells
 // A gradient whose light isn't what its colours say, or whose ways between them are broken up in grain: its place then has
 // PLACE_LIGHT and PLACE_STOPS, a linear one's too. What else can have a light has room for it in its row, where the factor
@@ -320,6 +327,7 @@
 #define LIGHT_ADD 2u
 #define LIGHT_ON_BASE 4u   // its colour is of the paint under it; its list gives its alpha
 #define LIGHT_SHADED 8u    // LIGHT_SHADOWED, LIGHT_CAST and LIGHT_OWN say how much
+#define LIGHT_PREPARED 16u  // LIGHT_FACTOR holds a far lamp's list colour over an entire plane (without LIGHT_ON_BASE)
 #define LIGHT_FACTOR 16    // that colour: red, green and blue times (b + the fourth s), b the paint's own colour in linear light, s = min(1, 20 Y(b))^2
 #define LIGHT_SHADOWED 20  // how much of it a shadow takes
 #define LIGHT_CAST 21      // whole: where the cells begin that say, for each cell of the form's, where the capsules

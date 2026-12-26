@@ -1482,7 +1482,7 @@ std::shared_ptr<const WideUse> Writer::wide_use(std::uint32_t id, std::uint32_t 
       std::vector<eval::IncompleteDraw> loose;
       auto* before = std::exchange(content_loose_, &loose);
       eval::paint_in_order(e_.roots, beside, at,
-          [&](std::uint32_t i) { return std::span<const std::uint32_t>(prep(i).children); },
+          [&](std::uint32_t i) { return painted_below(i); },
           [&](std::uint32_t i) { return selected.of[i] == eval::WideSelection::skipped ? S::Part::Source :
                                      prep(i).part == S::Part::Source ? S::Part::Content : prep(i).part; },
           [&](std::uint32_t i) { return at(i).visible; },
@@ -1496,7 +1496,7 @@ std::shared_ptr<const WideUse> Writer::wide_use(std::uint32_t id, std::uint32_t 
             double stroke = 1;
             for (auto m = std::int32_t(i); m >= 0 && m != prep(id).parent; m = prep(std::uint32_t(m)).parent)
               stroke *= at(std::uint32_t(m))[P::StrokeScale][0];
-            content_draws(i, id, {into(i), prep(i).fades ? 1. : n.within, n.brightness, stroke}, sc, nullptr, draws);
+            content_draws(i, {}, {into(i), prep(i).fades ? 1. : n.within, n.brightness, stroke}, sc, nullptr, draws);
             const auto count = std::uint32_t(draws.size() - first);
             if (!e_.grouped.empty()) runs.add(e_.group_of[i], count);
             if (shares) plane.gives.insert(plane.gives.end(), count, which < 0 ? -1. : value(shares->Get(std::uint32_t(which))));

@@ -348,7 +348,7 @@ Surface surfaceOf(uint4 c) {
 }
 
 // `under`: the colour that the paint under the lights has there, with FORM_UNDER.
-uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint4 under) {
+uint4 formAt<let DIRECT : uint>(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint4 under) {
     uint* w = table + row.at();
     const float4 turn = asfloat(((uint4*)w)[FORM_TURN / 4]), back = asfloat(((uint4*)w)[FORM_BACK / 4]);
     const float2 start = asfloat(((uint4*)w)[FORM_FROM / 4].xy), out_ = float2(pixel);
@@ -376,8 +376,8 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
     }
     const float per = inverseRoot((own.g.x * own.g.x + own.g.y * own.g.y) + 1.0f);
     const float3 n0 = plane != 0u ? ((float4*)(w + plane))[0].xyz : float3(-(own.g * per), per);
-    const uint strokes = w[FORM_STROKES];
-    const float torn = asfloat(w[FORM_TORN]), torn_per = asfloat(w[FORM_TORN_PER]);
+    const uint strokes = DIRECT == FORM_SIMPLE ? 0u : w[FORM_STROKES];
+    const float torn = asfloat(w[FORM_TORN]), torn_per = DIRECT == FORM_SIMPLE ? 0.0f : asfloat(w[FORM_TORN_PER]);
     // Back through the net to the output's pixels.
     const float det = p.turn.x * p.turn.w - p.turn.y * p.turn.z, size = abs(det);
     // The strokes in the pixel, as numbers of their picture, and for what is torn how far their hairs are apart, and their middles, in
@@ -414,7 +414,7 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
     // What the own normal gains along the form's axes, less its part along itself.
     const float2 self = ((own.g.x * own.c.xy + own.g.y * own.c.yz) * per) * per;
     Surface surface = { float3(0.0f), 0.0f, 0.0f };
-    if (w[FORM_UNDER] != 0u) surface = surfaceOf(under);
+    if (DIRECT == 0u && w[FORM_UNDER] != 0u) surface = surfaceOf(under);
     float4 shown = float4(0.0f);
     [loop] for (uint i = 0u; i < many; ++i) {
         float3 n = n0;
@@ -445,7 +445,7 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
             }
         }
         float4 sum = asfloat(((uint4*)w)[FORM_BASE / 4]);
-        if (w[FORM_UNDER] != 0u) {
+        if (DIRECT == 0u && w[FORM_UNDER] != 0u) {
             const float4 shade = asfloat(((uint4*)w)[FORM_SHADE / 4]);
             [branch] if (w[FORM_WIDE] != 0u) {
                 uint* field = (uint*)places + (w[FORM_WIDE] - 1u);
@@ -478,7 +478,7 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
             const float rim = asfloat(third[LIGHT_RIM_PER % 4]);
             if (rim != 0.0f) share = share * clamp(((1.0f - n.z) - asfloat(third[LIGHT_RIM % 4])) * rim, 0.0f, 1.0f);
             float3 glass = float3(1.0f);
-            if ((what & LIGHT_SHADED) != 0u && share > 0.0f) {
+            if (DIRECT != FORM_BRUSH && (what & LIGHT_SHADED) != 0u && share > 0.0f) {
                 const uint4 fifth = l[LIGHT_SHADOWED / 4];
                 const uint2 alone = uint2(fifth[LIGHT_OWN % 4], fifth[LIGHT_OWN_COUNT % 4]);
                 if (fifth[LIGHT_CAST % 4] != cast) {
@@ -493,21 +493,25 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
                 }
             }
             if (!(share > 0.0f)) continue;
-            const float q = (n.x * v.x + n.y * v.y) + n.z * v.z, q0 = (n0.x * v.x + n0.y * v.y) + n0.z * v.z;
-            const float2 g = plane != 0u ? q * (near * float2(planeDot(here.dx, v), planeDot(here.dy, v))) : q * (near * (v.xy + own.g * v.z)) - turns * (per * (own.c.xy * v.x + own.c.yz * v.y) + self * q0);
-            const float slope = lengthOf(float2(turn.x * g.x + turn.y * g.y, turn.z * g.x + turn.w * g.y));
-            const float by = inverse(max(max(edge_[LIGHT_SOFTNESS % 4], 0.0f), max(slope * asfloat(0x3A800000u), asfloat(0x35800000u))));
-            const EdgeEnds ends = { asfloat(fourth[LIGHT_PER % 4]), asfloat(fourth[LIGHT_START % 4]), asfloat(fourth[LIGHT_PLAIN % 4]) };
-            float t = clamp((lamp[LIGHT_AT % 4] - q) * by, -1048576.0f, 1048576.0f), wide = slope * by, rough = edge_[LIGHT_GRAIN % 4] * grain;
-            if (torn_per != 0.0f) {
-                const float some = edge_[LIGHT_GRAIN % 4] * max(1.0f - (4.0f * t) * t, 0.0f);
-                t = (t + some * grain) * torn_per;
-                wide = lengthOf(float2(wide * apart, some * mixed)) * torn_per;
-                rough = 0.0f;
+            float4 one;
+            if (DIRECT == FORM_SIMPLE && (what & LIGHT_PREPARED) != 0u) one = asfloat(l[LIGHT_FACTOR / 4]);
+            else {
+                const float q = (n.x * v.x + n.y * v.y) + n.z * v.z, q0 = (n0.x * v.x + n0.y * v.y) + n0.z * v.z;
+                const float2 g = plane != 0u ? q * (near * float2(planeDot(here.dx, v), planeDot(here.dy, v))) : q * (near * (v.xy + own.g * v.z)) - turns * (per * (own.c.xy * v.x + own.c.yz * v.y) + self * q0);
+                const float slope = lengthOf(float2(turn.x * g.x + turn.y * g.y, turn.z * g.x + turn.w * g.y));
+                const float by = inverse(max(max(edge_[LIGHT_SOFTNESS % 4], 0.0f), max(slope * asfloat(0x3A800000u), asfloat(0x35800000u))));
+                const EdgeEnds ends = { asfloat(fourth[LIGHT_PER % 4]), asfloat(fourth[LIGHT_START % 4]), asfloat(fourth[LIGHT_PLAIN % 4]) };
+                float t = clamp((lamp[LIGHT_AT % 4] - q) * by, -1048576.0f, 1048576.0f), wide = slope * by, rough = edge_[LIGHT_GRAIN % 4] * grain;
+                if (torn_per != 0.0f) {
+                    const float some = edge_[LIGHT_GRAIN % 4] * max(1.0f - (4.0f * t) * t, 0.0f);
+                    t = (t + some * grain) * torn_per;
+                    wide = lengthOf(float2(wide * apart, some * mixed)) * torn_per;
+                    rough = 0.0f;
+                }
+                one = edgeColour(List(table + third[LIGHT_LIST % 4], what >> 8), ends, t, wide, rough);
             }
-            float4 one = edgeColour(List(table + third[LIGHT_LIST % 4], what >> 8), ends, t, wide, rough);
             // On the paint under it: as far as what it lies on covers, whose alpha stays.
-            if ((what & LIGHT_ON_BASE) != 0u) one.xyz = surface.times(asfloat(l[LIGHT_FACTOR / 4])) * (one.w * sum.w);
+            if (DIRECT == 0u && (what & LIGHT_ON_BASE) != 0u) one.xyz = surface.times(asfloat(l[LIGHT_FACTOR / 4])) * (one.w * sum.w);
             const float much = share * kWhole;  // through glass each colour has its own
             const float3 of = much * glass, less = (what & LIGHT_ADD) != 0u ? float3(1.0f) : 1.0f - of * one.w;
             sum.xyz = of * one.xyz + less * sum.xyz;

@@ -187,7 +187,7 @@ inline Seen check_streams(const CpuStep& step) {
     return tile;
   };
   const auto empty = part(lists.empty, 1), flat = part(lists.flat, 2), values = part(lists.values, 5), stored = part(lists.stored, 2);
-  const std::array edged{part(lists.edged, 2), part(lists.few, 2), part(lists.many, 2), part(lists.drawn, 2)};
+  const std::array edged{part(lists.edged, 2), part(lists.few, 2), part(lists.many, 2), part(lists.drawn, 2), part(lists.lit, 2), part(lists.brush, 2)};
   const std::array complex{part(lists.complex, 2), part(lists.few_complex, 2), part(lists.many_complex, 2), part(lists.drawn_complex, 2)};
   hold(size_t(end) + 1 == tiles.size(), "the lists do not fill the stream");
   {
@@ -220,9 +220,9 @@ inline Seen check_streams(const CpuStep& step) {
     most(sum.worst.batches, t.batches), most(sum.worst.batch_entries, t.batch_entries);
   };
   Seen seen{lists.empty.count, lists.flat.count, lists.values.count, lists.edged.count, lists.complex.count,
-            size_t(lists.few.count) + lists.many.count + lists.drawn.count};
+            size_t(lists.few.count) + lists.many.count + lists.drawn.count + lists.lit.count + lists.brush.count};
   uint64_t level_entries = 0;
-  for (size_t kind = 0; kind < 4; ++kind) {
+  for (size_t kind = 0; kind < edged.size(); ++kind) {
   size_t c = 0;
   for (size_t i = 0; i < edged[kind].size() / 2; ++i) {
     const uint32_t t = take(edged[kind], i, 2);
@@ -233,20 +233,22 @@ inline Seen check_streams(const CpuStep& step) {
     };
     const bool rare = some([](uint32_t what) { return (what & PAINT_RARE) != 0; }), drawn = some([](uint32_t what) { return PAINT_DRAWN(what); }) ||
         std::ranges::any_of(r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]), [&](uint32_t e) { return e >= (kBorder | 2u << kBorderShift) && BLEND_FURTHER(draws.groups->ends[e & kEndMask].blend); });
-    hold(kind == (drawn || draws.above ? 3 : rare || levels > 2 ? 2 : levels - 1), "a tile in the list of other levels");
+    const auto lit = r[0] == 1 && !(r[1] & kHasComplex) && r[2] < kEdged ? DIRECT_FORM(draws[r[2] & kIndexMask].what) : 0;
+    hold(kind == (lit == FORM_SIMPLE ? 4 : lit == FORM_BRUSH ? 5 : drawn || draws.above ? 3 : rare || levels > 2 ? 2 : levels - 1), "a tile in the list of other levels");
     const auto w = plain_work(v.tile(t));
     const auto entries = v.tile(t).subspan(2, w.any_edged ? 0 : v.tile(t)[0]);
-    const bool graded = std::ranges::any_of(entries, [&](uint32_t e) { return e < kBorder && draws[e & kIndexMask].kind() != PAINT_SOLID; });
+    const bool graded = std::ranges::any_of(entries, [&](uint32_t e) { return e < kBorder && !EVEN_PAINT(draws[e & kIndexMask].what); });
     hold((w.any_edged || graded) && edged[kind][i * 2 + 1] == v.index[t].offset, "an edged tile's record differs");
     hold(edged_work(step, t) == w.edged && complex_work(step, t) == w.complex, "a tile's work differs");
     add(simple, w.edged);
     if (kind) level_entries += std::max(levels, 2u) * (w.edged.entries + w.complex.batch_entries);
     if (!w.any_complex) continue;
+    hold(kind < complex.size(), "a whole form with complex pixels");
     hold(c * 2 < complex[kind].size() && complex[kind][c * 2] == t && complex[kind][c * 2 + 1] == v.index[t].offset, "a complex tile is missing");
     add(mask, w.complex);
     ++c;
   }
-  hold(c * 2 == complex[kind].size(), "a tile listed as complex without a complex pixel");
+  hold(kind >= complex.size() || c * 2 == complex[kind].size(), "a tile listed as complex without a complex pixel");
   }
   hold(level_entries == lists.level_entries, "the work of tiles with levels differs");
   hold(std::ranges::all_of(listed, [](uint8_t x) { return x != 0; }), "a tile in no list");
