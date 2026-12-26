@@ -86,4 +86,4 @@
 #     lets light through (no new fields). A surface that shuts a space in, which a camera inside sees from within: Surface.closed, closed_box.
 #     In the finish a veil of light and darker corners, Glare and Vignette, and a snapshot's; a point of light: DensityKind.Point.
 version = 75
-fingerprint = "0"
+fingerprint = "4b39b3a8753937a0658c3e08b928a0b2b9e5294e938313a72eef7b3525784efc"

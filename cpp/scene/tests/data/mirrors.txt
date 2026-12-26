@@ -74,7 +74,7 @@
 # changes; the description's oracle alone holds the writer to a surface's scale and to what is not drawn for want of a colour.
 # C5 read (schema 72): a draw that shuts a space in is double-sided while the camera is in it at a step (eval/inside.h, which
 # both ask): writer.cpp decides it once the steps are taken, for its own draws and for a run that frames share (seen_run3).
-frame_snapshot.cpp	a9d3b46e11772ec8cf5e7366f1a7012c
+frame_snapshot.cpp	948e0c92a2d731f64dfd51c658a73c10
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 # C12 (schema 68, varies.cpp written with it): a step that sees outside its domain only what goes by the film's frame
@@ -143,6 +143,6 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # holds it, for a memo holds only what draws in 2D (open.cpp geometry_slot).
 # C5 read (schema 62): a mesh whose points are given over time stands where its SampleTime says, a geometry property here as
 # there (program.h); it goes through no memo, and what a frame says of it is writer.cpp's shape_at.
-run_geometry	fac5d3dae493d0ba2767d45a2e7ebbec
+run_geometry	5d8984860693ae0983d50ddfcc37030d
 run_step's geometry case	8b8fae8d898d6e481e8efb55e61c7756
 warp	4f932bc16783ca59422dd96c69fcdee8
