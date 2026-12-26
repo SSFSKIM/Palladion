@@ -50,7 +50,14 @@ struct Rows : Package {
     for (E e : outputs) c.formula->outputs.push_back(e.id);
     return c;
   }
-  /// An entry of `count` samples, a column after another.
+  /// Where the table stands along its samples, in seconds.
+  void along(std::uint32_t node, E seconds) {
+    auto& of = pkg->composition->nodes[node]->properties;
+    std::erase_if(of, [](const auto& p) { return p->id == S::PropertyId::SampleTime; });
+    base(node, S::PropertyId::SampleTime, expr({seconds.id}));
+  }
+  /// An entry of `count` samples, a column after another. The table stands at the scene's time, held at its last sample, as
+  /// the SDK has it.
   void samples(std::uint32_t node, const std::vector<std::vector<double>>& values, std::uint32_t count = 1,
                const std::vector<std::uint32_t>* rows = nullptr) {
     auto s = std::make_unique<S::TableSamplesT>();
@@ -58,6 +65,9 @@ struct Rows : Package {
     for (const auto& v : values) s->values.push_back(ref(numbers({}, v)));
     if (rows) s->rows = std::make_unique<S::ResourceRef>(ref(list(*rows)));
     of(node).samples.push_back(std::move(s));
+    double all = -1;
+    for (const auto& x : of(node).samples) all += x->count;
+    along(node, min(b.time(), b.constant(all * double(kStep) / double(kFlicksPerSecond))));
   }
   /// Lines in space whose points are the rows of `table`, at its column `place`.
   std::uint32_t lines(std::uint32_t table, std::uint32_t place, std::uint32_t parent = 0) {

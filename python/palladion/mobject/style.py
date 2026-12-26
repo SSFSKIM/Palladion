@@ -49,9 +49,11 @@ from types import MappingProxyType
 import numpy as np
 
 from palladion import expr as X
+from palladion.core import Lines
 from palladion.core.nodes import CAPS, JOINS, _Path2D
 from palladion.ir import schema_fb as fb
-from palladion.theme.colors import BLACK, Color, LiveColor, ManimColor, _computed, _live, is_color, linear_to_srgb, srgb_to_linear
+from palladion.theme.colors import (BLACK, Color, LiveColor, ManimColor, _computed, _live, exact_srgb, is_color,
+                                    srgb_to_linear)
 from palladion.theme.colors import color as _color
 from palladion.paint import node as _gradients
 from palladion.paint.gradients import Gradient, Paint, _mixing, faded, from_list, with_stops
@@ -60,6 +62,7 @@ from . import manim_math as mm
 from . import at_line, plain_reads
 from . import stepping as _stepping
 from .making_order import SEQ
+from .named_order import HELD, Beside
 from .frame import authored
 from .stepping import CALL
 from .values import fold, is_expr, pack
@@ -70,6 +73,7 @@ from . import handle as _handle
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
 _SHOWING = False  # inside `set_opacity`: the fill's opacity is for what has a fill
+_COLORING = False  # inside `set_color` and `match_style`: the fill's colour is for what has an inside
 _FADING = False  # inside `fade`: it says nothing of its fill, which it may take to 0
 
 
@@ -79,6 +83,13 @@ _SHEEN = np.array((-1.0, 1.0, 0.0))
 _BLENDS = {"normal": fb.BlendMode.Normal, "plus": fb.BlendMode.Plus, "screen": fb.BlendMode.Screen,
            "multiply": fb.BlendMode.Multiply, "darken": fb.BlendMode.Darken, "lighten": fb.BlendMode.Lighten,
            "overlay": fb.BlendMode.Overlay, "soft-light": fb.BlendMode.SoftLight}
+
+# What stands in space keeps its paint in properties of its own: the paint's name -> the node's. The rest of the names draw
+# nothing there and stay on the handle. A surface's fill is its material's; of a line (`core.Lines`) there is a stroke alone.
+SURFACE_PAINT = {"fill_color": "base_color", "fill_opacity": "opacity"}
+LINE_PAINT = {"stroke_color": "stroke_color", "stroke_opacity": "opacity", "stroke_width": "stroke_width"}
+# A solid that ends a drawn line, its tip (`Surface.ends_a_line`), goes by what is said of a stroke, but for the width.
+_OF_A_TIP = {"stroke_color": "fill_color", "stroke_opacity": "fill_opacity", "stroke_width": None}
 
 STYLE_KEYWORDS = ("color", "fill_color", "fill_opacity", "stroke_color", "stroke_width", "stroke_opacity")
 
@@ -251,9 +262,9 @@ def drawn(handle) -> list:
 
 
 def is_solid(handle) -> bool:
-    """Whether what `handle` draws is lit surfaces alone, which hide one another by depth."""
+    """Whether what `handle` draws is things of space alone, surfaces and lines, which hide one another by depth."""
     def solid(n) -> bool:
-        return hasattr(type(n), "base_color") or bool(n.children) and all(map(solid, n.children))
+        return hasattr(type(n), "base_color") or isinstance(n, Lines) or bool(n.children) and all(map(solid, n.children))
 
     return handle.node is not None and solid(handle.node)
 
@@ -262,7 +273,7 @@ def refuse_solids(handle, method: str) -> None:
     for m in drawn(handle):
         if is_solid(m):
             raise NotImplementedError(
-                f"{method}: {m!r} is a solid, and between solids what is nearer the camera hides what is behind it. "
+                f"{method}: {m!r} stands in space, and there what is nearer the camera hides what is behind it. "
                 "Move it nearer the camera or away from it")
 
 
@@ -274,7 +285,7 @@ class StyleMixin:
     def _style_init(self) -> None:
         t = current_theme()
         color, width = (t["color"], t["stroke_width"]) if self._VALUE else (t.color, t.stroke_width)
-        self._style = {"fill_color": color, "fill_opacity": t.fill_opacity, "stroke_color": color,
+        self._style = {"fill_color": color, "fill_opacity": 0.0 if self._is_line() else t.fill_opacity, "stroke_color": color,
                        "stroke_width": 0.0 if self._material() else width,
                        "stroke_opacity": t.stroke_opacity}
         self._z_index = 0
@@ -293,7 +304,20 @@ class StyleMixin:
         node = self.node
         return node is not None and hasattr(type(node), "base_color")
 
+    def _said_of(self, name: str) -> str | None:
+        """What of this object's paint is meant by `name`; None, nothing."""
+        return _OF_A_TIP.get(name, name) if getattr(self.node, "ends_a_line", False) else name
+
+    def _is_line(self) -> bool:
+        """Whether the node is a line in space: its paint is a stroke's, and it has no inside."""
+        return isinstance(self.node, Lines)
+
+    def _kept_in(self) -> dict:
+        """The properties that the paint of a thing of space is kept in, by the paint's name; none of anything else."""
+        return SURFACE_PAINT if self._material() else LINE_PAINT if self._is_line() else {}
+
     def _get_paint(self, name: str):
+        name = self._said_of(name) or name
         if _IN_CALL and (call := CALL.get()) is not None:  # a baked call: its own paint first, else the source's
             return call.paint(self, name)
         if self._material():
@@ -303,16 +327,14 @@ class StyleMixin:
                 # as the 8-bit colour it was made from when that decodes to it exactly.
                 if authored is not None and srgb_to_linear(authored) == base:
                     return authored
-                c = linear_to_srgb(base)
-                if not all(0.0 <= x <= 1.0 for x in c):
-                    return c  # a linear value above 1 has no 8-bit colour
-                return _color(c.hex) if srgb_to_linear(Color(c.hex)) == base else c
+                return exact_srgb(base)
             if name == "fill_opacity":
                 return self.node.base("opacity")
             return self._style[name]
-        if not self._paints():
+        kept = LINE_PAINT if self._is_line() else {}
+        if not self._paints() and name not in kept:
             return self._style[name]
-        v = self.node.base(name)  # the base, whatever clips the compile has written
+        v = self.node.base(kept.get(name, name))  # the base, whatever clips the compile has written
         if name == "stroke_width":
             return v / STROKE_WIDTH_UNIT if isinstance(v, float) else v * (1 / STROKE_WIDTH_UNIT)
         if name.endswith("color"):
@@ -321,14 +343,88 @@ class StyleMixin:
             return _computed(tuple(v))  # what the node holds, unchecked: the SDK's own value
         return v
 
+    # -- what stands in the light ----------------------------------------------------------
+    @property
+    def emission(self):
+        """The colour of the light a thing of the 3D scene gives of its own, or an `ImagePaint` that says it at each place, or
+        None: `globe.emission = P.YELLOW`. It is added to what the lamps make of it."""
+        from palladion.three_d import emission
+
+        return emission.emission(self)
+
+    @emission.setter
+    def emission(self, value) -> None:
+        self._shines(emission=value)
+
+    @property
+    def emission_strength(self):
+        """How much of that light there is, from 0: at 1 a white one is as bright as white paper in full light, and what is
+        above it blooms, where the frame has a bloom."""
+        from palladion.three_d import emission
+
+        return emission.emission_strength(self)
+
+    @emission_strength.setter
+    def emission_strength(self, value) -> None:
+        self._shines(emission_strength=value)
+
+    @property
+    def unlit(self) -> bool:
+        """Whether it is seen in its colour as that is written, as a flat drawing is: no lamp on it, no shadow of it or on it, and
+        neither haze nor the film's look over it."""
+        from palladion.three_d import emission
+
+        return emission.unlit(self)
+
+    @unlit.setter
+    def unlit(self, value) -> None:
+        self._shines(unlit=value)
+
+    def _shines(self, **said) -> None:
+        from palladion.three_d import emission
+
+        emission.say(self, said)
+
+    def _get_light(self) -> tuple:
+        from palladion.three_d import emission
+
+        return emission.light(self.node)
+
+    @property
+    def roughness(self):
+        """How rough what it holds is (a `P.Sphere`'s and the like), from 0, polished, to 1, where that is all alike."""
+        return self._finish("roughness")
+
+    @roughness.setter
+    def roughness(self, value) -> None:
+        self._finish("roughness", value)
+
+    @property
+    def metalness(self):
+        """How much of what it holds is metal, from 0 to 1, where that is all alike."""
+        return self._finish("metalness")
+
+    @metalness.setter
+    def metalness(self, value) -> None:
+        self._finish("metalness", value)
+
+    def _finish(self, name: str, *value):
+        from palladion.three_d import emission
+
+        return emission.finish(self, name, *value)
+
     def _set_paint(self, name: str, value) -> None:
         call = CALL.get() if _IN_CALL else None
         if call is None:
             _handle._guard_edit(self)
+        if (name := self._said_of(name)) is None:
+            return
         if name.endswith("color"):
             value = _paint_color(value, self)
         else:
             value = _one_value(value, name)
+        if self._is_line():
+            self._refuse_of_a_line(name, value)
         if call is not None:  # journalled in node units; a collection's own style kept apart
             call.set_paint(self, name, value)
         elif self._paints():
@@ -340,6 +436,12 @@ class StyleMixin:
         elif self._material():
             self._set_material(name, value)
             self._paint_written(["opacity"] if name == "fill_opacity" else [])
+        elif self._is_line():
+            if name in LINE_PAINT:
+                setattr(self.node, LINE_PAINT[name], value * STROKE_WIDTH_UNIT if name == "stroke_width" else value)
+                self._paint_written([LINE_PAINT[name]])
+            else:
+                self._style[name] = value  # a fill of none: its colour draws nothing
         elif self.node is not None and not self._owns_members():
             raise NotImplementedError(f"{type(self).__name__}: a {self.node.type_name} node has no {name} the "
                                       "package draws: paint the shapes it holds instead")
@@ -389,6 +491,17 @@ class StyleMixin:
         else:
             self._style[name] = value  # a stroke of width 0: its colour and opacity draw nothing
 
+    def _refuse_of_a_line(self, name: str, value) -> None:
+        """What a line in space can't have: an inside, and a colour beside the light that it is."""
+        real = getattr(self, "_real", self)
+        if name == "fill_opacity" and not _is_zero(value) or name == "fill_color" and not _COLORING:
+            raise NotImplementedError(f"{real!r} is a line in space, which has no inside to fill: its colour is its stroke's, "
+                                      "`set_color(...)` or `set_stroke(...)`")
+        if name == "stroke_color" and not self.unlit and any(is_expr(c) or c != 0 for c in tuple(value)[:3]):
+            from palladion.three_d.emission import refuse_colour_beside
+
+            refuse_colour_beside(real)
+
     # -- a shape without a fill ------------------------------------------------------------
     # The mark of a plain shape or curve that was made without a fill (`Mobject.__init__`) or whose fill
     # `set_fill(opacity=0)` took, which `set_opacity` leaves without one. It is known, never inferred:
@@ -404,7 +517,7 @@ class StyleMixin:
     def _made_filled(self) -> bool:
         """Whether it has a fill before the timeline. A marked shape has one where its node was given one, and
         where it has no stroke: nothing else would show it."""
-        return not self._unfilled or not self._stroked() or not _is_zero(authored(self.node, "fill_opacity")[0])
+        return not self._is_line() and (not self._unfilled or not self._stroked() or not _is_zero(authored(self.node, "fill_opacity")[0]))
 
     def _say_fill(self, filled: bool) -> None:
         """A statement gives it a fill or takes it; `set_opacity` (`_SHOWING`) writes the one it has."""
@@ -489,7 +602,9 @@ class StyleMixin:
             if _stepping_now():
                 CALL.get().refuse_edit(self, _FORMS[name][3])
             _guard_family(self, family)
-        if self._paints() and not isinstance(self.node, _Path2D) or self._material():
+        if self._is_line() and name == "cap_style":
+            self.node.cap = CAPS[value]
+        elif self._paints() and not isinstance(self.node, _Path2D) or self._kept_in():
             self._refuse_stroke_form(name, member)
             return self
         if isinstance(self.node, _Path2D):
@@ -505,7 +620,8 @@ class StyleMixin:
         letters, ends = self._paints(), name == "cap_style"
         if member and (ends or not letters or _is_zero(authored(self.node, "stroke_width")[0])):
             return
-        why = ("it is drawn without a stroke" if not letters else
+        why = ("a line in space turns its corners in one way" if self._is_line() else
+               "it is drawn without a stroke" if not letters else
                "the outline of a letter is closed, so it has no ends" if ends else
                "the outline of a letter has mitred corners in the package")
         raise NotImplementedError(f"set_{name}(...) on {self!r}: {why}. Set {name} on the lines and shapes")
@@ -537,7 +653,7 @@ class StyleMixin:
 
     def _read_stroke_form(self, name: str):
         field, enum, words, _ = _FORMS[name]
-        if isinstance(self.node, _Path2D):
+        if isinstance(self.node, _Path2D) or self._is_line() and name == "cap_style":
             word = next(w for w, v in words.items() if v == getattr(self.node, field))
         else:
             word = self._stroke_forms.get(name) or _form(name, "auto")
@@ -619,9 +735,15 @@ class StyleMixin:
                 m.set_stroke(**stroke)
 
     def match_style(self, vmobject, family: bool = True):
+        global _COLORING
+
         if family and self._submobjects and isinstance(vmobject, StyleMixin):
             vmobject._prepare_family_paint()
-        self.set_style(**vmobject.get_style(), family=False)
+        outer, _COLORING = _COLORING, True
+        try:
+            self.set_style(**vmobject.get_style(), family=False)
+        finally:
+            _COLORING = outer
         if isinstance(vmobject, StyleMixin) and vmobject._paints() and isinstance(self.node, _Path2D):
             self._say_fill(vmobject._fills())  # what the other hides, this one hides
         if isinstance(vmobject, StyleMixin) and not (_handle.is_view(self) or _stepping_now()):  # one for the whole film
@@ -638,8 +760,14 @@ class StyleMixin:
         return self
 
     def set_color(self, color, family: bool = True):
+        global _COLORING
+
         _guard_family(self, family)
-        self.set_fill(color, family=family)
+        outer, _COLORING = _COLORING, True
+        try:
+            self.set_fill(color, family=family)
+        finally:
+            _COLORING = outer
         self.set_stroke(color, family=family)
         return self
 
@@ -670,12 +798,13 @@ class StyleMixin:
         factor = 1.0 - darkness
         if self._unfilled and self._fills() and not _stepping_now():
             self._unfilled = False  # known by its opacity, which this may take to 0
+        fill, stroke = factor * self.get_fill_opacity(), factor * self.get_stroke_opacity()  # which may be one thing, a tip's
         outer, _FADING = _FADING, True
         try:
-            self.set_fill(opacity=factor * self.get_fill_opacity(), family=False)
+            self.set_fill(opacity=fill, family=False)
         finally:
             _FADING = outer
-        self.set_stroke(opacity=factor * self.get_stroke_opacity(), family=False)
+        self.set_stroke(opacity=stroke, family=False)
         self.set_background_stroke(opacity=factor * self.get_stroke_opacity(background=True), family=False)
         if family:
             for s in self._submobjects:
@@ -689,8 +818,10 @@ class StyleMixin:
             if isinstance(now, Paint) and not isinstance(now, Gradient):
                 raise NotImplementedError(f"fade_to on {self!r}, which is painted with {now!r}: lay a shape of the colour over "
                                           "it, as transparent as the picture is to stay")
+            before = _gradients.lies(self.node) if isinstance(now, Gradient) else {}
             self.set_color(faded(now, _color(color), alpha) if isinstance(now, Gradient) else
                            _computed(mm.interpolate_color(now, _color(color), alpha)), family=False)
+            _gradients.lie(self.node, before)
         if family:
             for s in self._submobjects:
                 s.fade_to(color, alpha)
@@ -740,6 +871,9 @@ class StyleMixin:
         self._put_z_index(z_index_value)
         if self.node is not None and _handle._authored_method() in ("set_z_index", "z_index", "set"):
             self.node._z_site = X.call_site()
+            for m in self.get_family()[1:] if family else ():  # said of this one, and of them through it
+                if m.node is not None:
+                    m.node.__dict__.pop("_z_site", None)
         return self
 
     def _put_z_index(self, value) -> None:
@@ -762,20 +896,28 @@ class StyleMixin:
         self.set_z_index(value)
 
     def set_order(self, order=None, *, in_front_of=None, behind=None):
-        """`set_order("front")` puts the object in front of what it is drawn among and `set_order("back")`
-        behind it: the scene's objects of its `z_index`, or, for a part of an object drawn as one, the other
-        parts. Said of one that is not on screen yet, it says where it comes on."""
-        if in_front_of is not None or behind is not None:
-            raise NotImplementedError(
-                "set_order(in_front_of=...) and set_order(behind=...), an order by a named object, are not built yet. "
-                'For now: `x.set_order("front")`, `x.set_order("back")` or `x.set_z_index(n)` on the two')
-        if order not in ("front", "back"):
-            raise ValueError(f'set_order takes "front" or "back", not {order!r}')
+        """`cup.set_order(in_front_of=hand)` draws it directly over `hand`, and `arm.set_order(behind=friend)` directly under
+        `friend`, wherever that lies, in a group of its own or not and whatever the `z_index` of either. It is then in the
+        picture the other is in, and fades and is cut with that. It holds until `cup.set_order()` gives it its own place
+        again, or another word says where it lies.
+
+        `set_order("front")` puts it in front of what it is drawn among and `set_order("back")` behind that: the scene's
+        objects of its `z_index`, or, for a part of an object drawn as one, the other parts. Said of one that is not on
+        screen yet, it says where it comes on."""
+        if (order is not None) + (in_front_of is not None) + (behind is not None) > 1:
+            raise TypeError("set_order says one place: `set_order(in_front_of=y)`, `set_order(behind=y)`, "
+                            '`set_order("front")`, `set_order("back")`, or `set_order()` for its own place again')
+        if order not in (None, "front", "back"):
+            raise ValueError(f'set_order takes "front" or "back", or an object, `in_front_of=y` or `behind=y`, not {order!r}')
         if _IN_CALL and (call := CALL.get()) is not None:
             call.refuse_edit(self, "the order")
         refuse_solids(self, "set_order")
+        named = None if order is not None or in_front_of is behind is None else Beside.of(
+            behind if in_front_of is None else in_front_of, in_front_of is None)
         _guard_family(self, not self._owns_members())
-        self._put_order(order)
+        self._put_beside(named)
+        if order is not None:
+            self._put_order(order)
         return self
 
     def _put_order(self, order: str) -> None:
@@ -783,9 +925,16 @@ class StyleMixin:
         for k, m in enumerate(drawn(self)):
             m.node._order_said = when, order, k
 
+    def _put_beside(self, named: Beside | None) -> None:
+        for m in drawn(self):
+            vars(m.node).pop(HELD, None)
+            if named is not None:
+                setattr(m.node, HELD, named)
+
     def set_blend(self, mode: str):
         """How what it draws meets what lies below it: "normal", "plus" (light added), "screen", "multiply", "darken",
-        "lighten", "overlay" or "soft-light". One that holds its members as a drawing of its own (axes, an equation, a
+        "lighten", "overlay" or "soft-light". A line in space (`P.Curve3D`) hides what is behind it, "normal", or adds to it: light
+        as light, and a drawing as "screen" does, for "plus" too. One that holds its members as a drawing of its own (axes, an equation, a
         `Layer`) blends as one picture; any other group blends each of its members. It holds for the whole scene."""
         if mode not in _BLENDS:
             raise ValueError(f"blend is one of {', '.join(map(repr, _BLENDS))}, not {mode!r}")
@@ -793,7 +942,12 @@ class StyleMixin:
             raise NotImplementedError(f"a blend mode does not change during the scene: give {self!r} its own when it is "
                                       "made, or lay a copy with the other mode over it and fade from one to the other")
         _guard_family(self)
-        if self.node is not None:
+        if self._is_line():
+            if mode not in ("normal", "plus", "screen"):
+                raise NotImplementedError(f"{self!r}, a line in space, hides what is behind it, blend \"normal\", or adds to it, \"plus\" "
+                                          f"or \"screen\": {mode!r} is of drawings that lie on one another")
+            self.node.covers = mode == "normal"
+        elif self.node is not None:
             self.node.blend = _BLENDS[mode]
         else:
             for s in self._submobjects:

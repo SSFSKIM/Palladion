@@ -170,7 +170,9 @@ Bytes rings(const FrameData& f) { return f.set->meshes.size() + f.view3d.list->s
 Bytes frame_bytes(const FrameData& f, U look) { return sizeof(abi::EdgeFrame) + rings(f) * sizeof(abi::EdgeRing) + regions::composite_step::look_tables(look).size_bytes(); }
 
 void put_frame(const CpuContext& c, const FrameData& f, float contrast, bool shades, std::byte* to) {
-  const U look = regions::FrameContext::from(c.frame).view();
+  const auto& shown = regions::FrameContext::from(c.frame);
+  const U look = shown.view();
+  const float peak = shown.output() == ir::OutputTransform::Pq ? 1000.f / 203 : 1.f;  // looks.slang's PEAK_PQ
   const auto& cameras = f.source->view->steps;
   const auto& eye = cameras[std::min<std::size_t>(c.nodes.front()->params[2].u, cameras.size() - 1)];
   const SurfaceCamera camera = surface_camera(eye, f.width, f.height, (c.width - f.width) / 2);
@@ -186,7 +188,7 @@ void put_frame(const CpuContext& c, const FrameData& f, float contrast, bool sha
   if (!half) throw std::invalid_argument("view3d: a view with edges, whose frame has not asked for what they read (edge_requests)");
   const abi::EdgeFrame frame{half, contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes, Triangle)), U(room(c.sizes, Pixel)), U(room(c.sizes, Part)),
                              U(rings(f) * sizeof(abi::EdgeRing) / 4), {depth[0], depth[1]}, camera.pixel,
-                             camera.perspective, shades && !asks_air(*f.source), graph::look_exposure(c.nodes.front()->params.back().u), {}};
+                             camera.perspective, shades && !asks_air(*f.source), graph::look_exposure(c.nodes.front()->params.back().u), peak, {}};
   std::memcpy(to, &frame, sizeof frame), to += sizeof frame;
   const auto put = [&](const abi::EdgeRing& r) { std::memcpy(to, &r, sizeof r), to += sizeof r; };
   for (const DrawSet::Mesh& m : f.set->meshes) put({sides.at(m.name), 0, 0});

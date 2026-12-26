@@ -393,13 +393,17 @@ eval::Mat4 Writer::below(const Scene& sc, std::uint32_t i, std::uint32_t above) 
   return m;
 }
 
+void Writer::step(eval::RowWorking& rows, const Scene& sc, std::uint32_t i) const {
+  const Scene its = e_.seen_by(sc, i);
+  rows.step(eval::rows_at(its.time, its.reads, node(sc, i).along));
+}
+
 Writer::Rows3 Writer::rows3(const Scene& sc, std::uint32_t copies) const {
   const eval::NodePrep::CopiesPrep& c = *prep(copies).copies;
   Rows3 out{copies, {e_.rows, c.places}, nullptr};
   if (c.looks) {
     eval::RowWorking looks(e_.rows, c.looks);
-    const Scene its = e_.seen_by(sc, copies);
-    looks.step({its.time, its.reads});
+    step(looks, sc, copies);
     out.looks = std::make_shared<const eval::RowWork>(looks.done());
   }
   return out;
@@ -435,18 +439,14 @@ void Writer::sections_at(const Scene& sc) {
     for (std::size_t j = 0; j < own3_.size(); ++j) hold(boxes3_[j], node(sc, own3_[j]).local_bounds);
   }
   for (Kernel3& kd : kernels3_) kernel_slice(sc, kd.node, kd.params);
-  for (Rows3& r : rows3_) {
-    const Scene its = e_.seen_by(sc, r.node);
-    r.places.step({its.time, its.reads});
-  }
+  for (Rows3& r : rows3_) step(r.places, sc, r.node);
   for (Copied3& c : copied3_) c.below.push_back(mat4f(below(sc, c.node, rows3_[c.rows].node)));
   for (Placed& p : cards3_) p.per_step.push_back(mat4f(relative(world(at(sc, p.node), Reader::W9))));
   for (std::size_t k = 0; k < airs3_.size(); ++k) scene3_->densities[k].pose.push_back(pose(sc, airs3_[k]));
   for (std::size_t k = 0; k < lines3_.size(); ++k) {
     Lines& l = scene3_->lines[k];
     const EvaluatedNode& n = node(sc, lines3_[k].node);
-    const Scene its = e_.seen_by(sc, lines3_[k].node);
-    lines3_[k].places.step({its.time, its.reads});
+    step(lines3_[k].places, sc, lines3_[k].node);
     l.pose.push_back(pose(sc, lines3_[k].node));
     l.part.push_back({f32(clamp01(n[P::TrimStart][0])), f32(clamp01(n[P::TrimEnd][0]))});
   }
@@ -488,7 +488,7 @@ void Writer::paint(const Scene& sc, std::span<const std::uint32_t> siblings, Emi
                        [&](std::uint32_t i) {
                          if (!at(i).visible) return false;
                          if (!stands_apart(i)) return true;
-                         apart(i);  // nothing is ordered beside it, or beside what it holds from outside (check_layers)
+                         apart(i);  // nothing outside it is ordered beside what it holds (check_layers)
                          return false;
                        },
                        emit);
@@ -3123,17 +3123,21 @@ void Writer::layer(std::size_t k) {
       }))
     return;
   std::vector<LayerRule::Listed> nodes;
+  const std::span<const Draw2* const> drawn = steps_.back()->draws;
   std::uint32_t at = 0;
   for (const Kept::Piece& p : ctx_.kept[k]->pieces) {
     if (!(p.id & Kept::kRunPiece)) {
-      nodes.push_back({std::uint32_t(p.id & ~(Kept::kExactPiece | Kept::kApartPiece)), at, p.size, (p.id & Kept::kApartPiece) != 0});
+      nodes.push_back({std::uint32_t(p.id & ~(Kept::kExactPiece | Kept::kApartPiece)), at, p.size, (p.id & Kept::kApartPiece) != 0, LayerRule::kind_of(drawn.subspan(at, p.size))});
     } else {
       const std::size_t run = std::size_t(p.id & ~Kept::kRunPiece);
       const std::vector<std::uint32_t>& ends = ctx_.resident->runs[run].get()->ends;
       std::size_t n = std::size_t(std::upper_bound(ends.begin(), ends.end(), p.start) - ends.begin());
       for (std::uint32_t d = p.start; d < p.start + p.size; ++n) {
         const std::uint32_t to = std::min(ends[n], p.start + p.size);
-        if (to > d) nodes.push_back({o_.run_nodes[o_.run_starts[run] + n], at + d - p.start, to - d});
+        const std::size_t k = o_.run_starts[run] + n;
+        const auto own = drawn.subspan(at + d - p.start, to - d);
+        const bool whole = d == (n ? ends[n - 1] : 0) && to == ends[n];
+        if (to > d) nodes.push_back({o_.run_nodes[k], at + d - p.start, to - d, false, whole ? ctx_.layers->kind_of_resident(k, own) : LayerRule::kind_of(own)});
         d = to;
       }
     }
@@ -3261,8 +3265,7 @@ const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
         auto at = std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r.first.node == std::uint32_t(over); });
         if (at == rows.end()) {
           at = rows.insert(at, {rows3(sc, std::uint32_t(over)), nullptr});
-          const Scene its = e_.seen_by(sc, std::uint32_t(over));
-          at->first.places.step({its.time, its.reads});
+          step(at->first.places, sc, std::uint32_t(over));
           at->second = std::make_shared<const eval::RowWork>(at->first.places.done());
         }
         auto c = copied(i, at->first);
@@ -3632,8 +3635,7 @@ std::optional<Lines> Writer::lines(const Scene& s0, std::uint32_t i) {
   l.entity = p.entity;
   if (said.looks) {
     eval::RowWorking looks(e_.rows, said.looks);
-    const Scene its = e_.seen_by(s0, i);
-    looks.step({its.time, its.reads});
+    step(looks, s0, i);
     l.looks = std::make_shared<const eval::RowWork>(looks.done());
   }
   return l;

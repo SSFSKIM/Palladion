@@ -127,7 +127,7 @@ enum PropertyId : ushort {
   LensShift = 58,     // 2: of a Camera, by how much its lens moves the picture, in units of the frame. Base 0
   EdgeSoftness = 59,  // 1: of an Edge, how wide it is, in its user's units; of an EdgePlace, a share of that. Below 0 counts as 0
   Grain = 60,        // 1: how far a grain breaks up an Edge, or the ways between a gradient's colours, from 0 to 1
-  SampleTime = 61,    // 1: of a SampledField, the seconds along its samples, the first at 0. Unread where it has none. Of a
+  SampleTime = 61,    // 1: of a Table or a SampledField, the seconds along its samples, the first at 0. Unread where it has none. Of a
                       // Footage, the seconds along it, its first frame at 0; stated nowhere, of one that is a generated
                       // clip's, its slot's own clock (table Footage)
   Strength = 62,      // 1: of a Density, how much of it there is (Density says of what). Base 1; below 0 counts as 0
@@ -882,8 +882,10 @@ table Shader {
 
 /// The value of a field of a shader's Params, or of one element of a field that is a matrix or an array: `m[element]`, a
 /// row of a matrix; the rows of an array of matrices follow one another. A child of its Shader. ShaderElement holds it, in
-/// `size` numbers, 1 to 4, which is how many the field's type has. An integer takes the nearest, a bool whether it is
-/// not 0. A field marked as a colour takes the sRGB-encoded values, as every colour of a package but a material's is.
+/// `size` numbers, 1 to 4, which is how many the field's type has. An array of 2 to 4 numbers, `float x[3]`, may be given
+/// whole by its element 0, as a float3 is: a script writes both as three numbers, and only the type knows which it is. An
+/// integer takes the nearest, a bool whether it is not 0. A field marked as a colour takes the sRGB-encoded values, as every
+/// colour of a package but a material's is.
 table ShaderValue {
   field:string (id: 0);
   element:uint (id: 1);
@@ -1385,7 +1387,7 @@ table TableSamples {
 /// draws nothing, has no box, no place in the paint order, and no transform, opacity or visibility above it reaches it.
 /// Several users may name one, and each says what the columns are to it.
 ///
-/// At s seconds along the samples, to the nearest flick, k is the last at or before s; before the first it is the first and
+/// At s seconds along the samples, the node's SampleTime, to the nearest flick, k is the last at or before s; before the first it is the first and
 /// after the last the last. The rows that are there are k's, and a row that is in k + 1 too has the two values mixed by the
 /// column's kind; one that is not keeps k's until the moment of k + 1, when it is gone. Without samples every row is there.
 table Table {
@@ -1394,7 +1396,6 @@ table Table {
   columns:[Column] (id: 2);
   samples:[TableSamples] (id: 3); // with a Sampled column one at least
   sample_step:long (id: 4);       // flicks from one sample to the next, over 0 where there are samples
-  sample_time:ExprRef (id: 5);    // one output: seconds along the samples, the first at 0; absent: the scene's time
 }
 
 /// One axis of a SampledField's grid: sample i lies at first + i * step, i from 0 to count - 1. Past its ends Pad keeps the
@@ -1640,6 +1641,12 @@ table Node {
   /// overlay: Screen content of a kind that draws or groups, with no Surface and no in-world card in it, that is no Clip,
   /// Mask or Source itself; and a node above it, but not above the named one, with a clip, a mask or a blend mode, or that
   /// is a Mask or a Source, which act on the picture it would leave.
+  ///
+  /// Of what stands before the camera by an entry in `world`: the order holds between two such, and between one and what is
+  /// flat, but not between what one of them holds and what it does not (LAYER_UNSUPPORTED). In a frame that shows one of
+  /// the two in the world, both stand there on one plane, at one distance, or the frame is refused (LAYER_INVALID): of two at
+  /// different ones the nearer covers the other. It is refused too where a layer in the world has its place in a picture that
+  /// another node makes.
   order_by:[OrderBy] (id: 17);
   /// The ways the node stands before the camera, of which WorldChoice picks one at a time. Refused by name
   /// (LAYER_INVALID, LAYER_UNSUPPORTED): on what is not drawn in 2D on the screen, on a node outside the view group of a
@@ -1675,6 +1682,17 @@ table Node {
   /// OWN_TIME_INVALID.
   shown_frame:ExprRef (id: 19);
   own_time:ExprRef (id: 20);
+  /// Whether the node and all below it are worked out once for each frame of the film, at the frame's opening: a domain
+  /// too, whose time over a whole frame, wherever the shutter opens, is the time around it at the start of the film's
+  /// frame, and then its `own_time` of that. So it counts the film's frames, where `shown_frame` counts those of the time
+  /// around the node, which begin at other moments in a layer that is late or slow; and unlike that it leaves a
+  /// `shown_frame` further out in force: in a drawing on twos it is on twos. What a frame's still shows is as if it were
+  /// not said. A reader has it so whatever domain it is in. Where no frame of the film is asked about (what a clip takes
+  /// once, a bake along a domain's own time) every instant is an opening. A number that counts is worked out so: it is
+  /// one number in a frame, while what moves it goes on.
+  /// It is for a Tracker, and for a Group that holds nothing but trackers and such groups: any other node has a place, which
+  /// what is around it can move within a frame, and is PACKAGE_INVALID.
+  at_opening:bool = false (id: 21);
 }
 
 /// A node placed by avoidance (C3 V8 M4, AD11): at frame 0 and at each re-choice pose

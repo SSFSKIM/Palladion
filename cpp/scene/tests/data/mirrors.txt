@@ -56,14 +56,23 @@
 # C4 (schema 64): a scene's finish is written of the opening, and takes what is fixed to the frame out of the steps (finish.h,
 # which both use; writer.cpp run and layered, description.cpp take_over_finish). Its numbers are read as the frame opens.
 # And how bright a flat draw may be: scene_impl.h overlay_light, which both use.
+# C3 read (layers ordered by name): the comment at paint()'s apart(i) alone, changed alike in writer.cpp; what is written is
+# the same.
+# C3 (Table's SampleTime; N1's read of it is owed): copies follow where their tables stand along the samples, in
+# static_path.cpp, in the read graph, in varies.cpp and in presence.cpp alike; the Copies' Geometry step finds it, as its own time
+# sees it, and the writer takes the rows there (EvaluatedNode::along, Writer::step).
 # A Ball, and lamps for some things: the realizer names the draws that a lamp stands in and which lamps are for which draw and
 # card, as the writer's tier1 does.
-# C12 lines read (schema 69): a snapshot of a scene with lines in its space is refused, before the copies are; what a Lines
+# C12 lines read (schema 71): a snapshot of a scene with lines in its space is refused, before the copies are; what a Lines
 # shows at the opening (kLineLooks) varies beside its place and its share, and its rows as a Copies' do (varies.cpp).
-frame_snapshot.cpp	e9135cc82eb9f058adb94bfbb81028db
+# C12 lines with C3 (schema 71; N1's read of it is owed): the rows of a Lines are followed to where their tables stand as a Copies' are,
+# by the same rule in every place named above and in read_graph and run_step's geometry case below.
+frame_snapshot.cpp	0b797c877605987810ae6bc9577f4e17
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
-static_path.cpp	ba7ecb95c36acebd8bda890440830eaf
+# C12 (schema 68, varies.cpp written with it): a step that sees outside its domain only what goes by the film's frame
+# (Node.at_opening) does not vary within one; from frame to frame varies.cpp asks whether its own time rests (OwnTimes::rests).
+static_path.cpp	8f4c0a652a9662178b5922b007aed816
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
@@ -88,7 +97,7 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # has both).
 # C7 (schema 65, varies.cpp written with it): an ImagePaint waits for its Footage's SampleTime (kFootageProps, given_by), and a
 # shader that reads one does by the list of its fields'.
-read_graph	31ae853b24d33b1ea3d35cda3da15dbc
+read_graph	e11a1f5919502dfa6ed2ac7a753cc532
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
@@ -108,8 +117,12 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # that they are for is in the memo's key.
 # C12-densities read (schema 53): a snapshot refuses a Density by name, whose colour and strength are read at the opening
 # (varies.cpp takes read_at_opening from there); the description's oracle alone holds the writer to one.
+# C3 read (c3/formula-speed): the strokes of one formula keep their samplings together, each found by the values, the exponent
+# and the cuts it was made of, as before; the memo's key names the same three.
 # C2 read (schema 66): of a node with time of its own those runs are of that time (ReadsAhead::node), and the memo's key asks
 # for them at it.
-run_geometry	0c5665f0e428a7769da03d1ffd7d93f1
-run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
+# C3 (Copies' tables; N1's read of it is owed): a Copies' step leaves where its tables stand in the node (EvaluatedNode::along); no memo
+# holds it, for a memo holds only what draws in 2D (open.cpp geometry_slot).
+run_geometry	ac5cead816e11b8ff351704594d401a1
+run_step's geometry case	1a70556f6a36633f58c7b47b5d67a92a
 warp	4f932bc16783ca59422dd96c69fcdee8

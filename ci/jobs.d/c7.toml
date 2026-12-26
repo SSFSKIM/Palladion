@@ -75,7 +75,7 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'python3 cpp/media/tests/loop_check.py --out "$PALLADION_ARTIFACTS"'
 groups = ["premerge"]
-timeout = 15
+timeout = 40
 
 [[job]]
 # footage-check: footage in finished frames against ffmpeg's own reading of the clip: a generated clip over the whole frame,

@@ -215,21 +215,6 @@ def test_a_turn_or_scale_of_a_layout_item_is_written_on_the_item(make) -> None:
     s.to_wire()
 
 
-def test_a_turn_under_an_owner_stretched_unevenly_is_refused() -> None:
-    with pytest.raises(NotImplementedError, match=r"Wiggle turns <.*>, drawn inside <Owned.*stretched unevenly or "
-                                                  r"turned out of the plane"):
-        _member_scene(lambda a, b, box: Wiggle(a), pose=lambda o: o.stretch(2.0, 0)).to_wire()
-
-
-def test_a_member_turn_beside_its_owners_uneven_stretch_is_refused_at_the_compile() -> None:
-    from palladion.timeline import Parallel
-
-    with pytest.raises(NotImplementedError, match=r"Wiggle turns Square 'a', drawn inside Owned, and "
-                                                  r"AnimationBuilder stretches Owned unevenly"):
-        _member_scene(lambda a, b, box: Parallel(box.animate.stretch(2.0, 0), Wiggle(a)),
-                      pose=lambda o: o.scale(1.5).shift(C.LEFT)).to_wire()
-
-
 def test_a_member_on_an_in_world_card_is_refused() -> None:
     from palladion.mobject.embed import InWorld
 
@@ -237,41 +222,6 @@ def test_a_member_on_an_in_world_card_is_refused() -> None:
                                                   r"form does not move a member of an in-world card, even about "
                                                   r"pivots given as numbers"):
         _member_scene(lambda a, b, box: Wiggle(a), owner=InWorld, pose=lambda o: o).to_wire()
-
-
-def test_a_direct_turn_about_out_after_a_turn_out_of_the_plane_is_refused() -> None:
-    """Wiggle's turn is about the scene's OUT, like `.animate.rotate`'s: once the node's
-    rotation is turned out of the plane its angle would turn it about its own normal."""
-    from palladion import Square
-
-    sq = Square(1.0)
-    sq.node.key = "sq"
-    s = Scene(fps=30)
-    s.add(sq)
-    s.timeline = Sequential(Rotate(sq, 1.0, axis=UP), Wiggle(sq))
-    with pytest.raises(NotImplementedError, match=r"Wiggle turns Square 'sq' about OUT, and Rotate writes its "
-                                                  r"rotation"):
-        s.to_wire()
-
-
-@pytest.mark.parametrize("where", ["on the scene", "a member"])
-@pytest.mark.parametrize("make", [lambda m: Wiggle(m), lambda m: SpinInFromNothing(m, angle=2.0)],
-                         ids=["Wiggle", "SpinInFromNothing"])
-def test_a_turn_about_out_of_a_node_tilted_by_its_own_rotation_is_refused(make, where) -> None:
-    """The node's `angle` turns it about its own normal, which its own `rotation` has
-    tilted away from the scene's OUT: the kernel refuses `.animate.rotate` there by the
-    node's base (`lowering._node_changes`), and so do the direct forms. (Before this
-    check both built a picture off Manim's by up to 0.14 in x and y.)"""
-    from palladion import Square
-
-    tilted = golden.Owned(Square(1.0).shift((0.5, 0.25, 0.0)))
-    tilted.rotate(0.7, axis=C.RIGHT)
-    s = Scene(fps=30)
-    s.add(tilted if where == "on the scene" else golden.Owned(tilted))
-    s.timeline = Sequential(make(tilted))
-    with pytest.raises(NotImplementedError, match=r"turns <.*> about the scene's OUT, whose node is turned by its "
-                                                  r"own `rotation`"):
-        s.to_wire()
 
 
 def _wiggled(S, t, c):

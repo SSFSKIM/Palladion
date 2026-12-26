@@ -135,7 +135,7 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
         for (const S::Property* p : *nodes->Get(i)->properties())
           if (const S::ExprRef* e = p->value_as_ExprRef(); p->id() == property && e && e->outputs()) roots.emplace_back(e->outputs()->begin(), e->outputs()->end());
     if (check.sampled(std::move(columns), std::move(roots)))
-      refuse(ir::code("NOT_DRAWN_YET"), i, "is of copies that a formula with a sampled function places or colours; work its values out in "
+      refuse(ir::code("NOT_DRAWN_YET"), i, "is of copies that a formula with a sampled function or a field places or colours; work its values out in "
                                                "the script, as a column of constants or samples");
   }
   for (std::uint32_t k = 0; !own.empty() && k < size_of(comp->tracks()); ++k) {

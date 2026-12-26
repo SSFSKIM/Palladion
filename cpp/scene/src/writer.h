@@ -290,6 +290,8 @@ class Writer {
   /// run()'s frame `d` with its kept layers in place of their draws (layers.h), and what of its cards stands still; null
   /// where it has none of either.
   std::shared_ptr<const FrameDescription> layered(const std::shared_ptr<const FrameDescription>& d) const;
+  /// Whether layered()'s overlay has a kept picture.
+  bool keeps_overlay() const { return std::ranges::any_of(layered_, [](const auto& s) { return s != nullptr; }); }
   /// The curves a draw of run() read while they were incomplete, in the order the snapshot names
   /// them: each path read from the scene of its shutter step while it was the frame's (a held
   /// frame's one scene).
@@ -499,6 +501,8 @@ class Writer {
   Rows3 rows3(const Scene& sc, std::uint32_t copies) const;
   /// The place in rows3_ of those that node i is copied for, put there at its first.
   std::uint32_t rows_over(const Scene& s0, std::uint32_t i);
+  /// `rows`, of node i, a Copies or a Lines, at the scene's instant as that node sees it, each table where it then stands along its samples.
+  void step(eval::RowWorking& rows, const Scene& sc, std::uint32_t i) const;
   /// Node i's transform in the space of `above`, one of its ancestors or itself: the locals between, never an inverse.
   eval::Mat4 below(const Scene& sc, std::uint32_t i, std::uint32_t above) const;
   bool sees_sky(const Scene&) const;  // whether the camera does, a picture

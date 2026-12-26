@@ -20,8 +20,9 @@ equals for moves, scales and stretches. Differences, named:
   object starts from that change's end, as a `Succession` of `ApplyMethod` does).
 - Manim's builders share the object's one target, so of two chains written for one play
   it plays only the later one's calls; here each chain applies its own. Where two chains
-  set the same property over the same frames the build refuses it (PROPERTY_CONFLICT),
-  where Manim plays the later value.
+  set the same property over the same frames, the one that starts later takes it over from
+  where it is then, and of two that start together the one written later has it
+  (`timeline.takeover`); moves of one object add up (`timeline.moves`).
 - Reads that need the points themselves (`get_start`, `point_from_proportion`, a
   boundary point) and a read after a turn in the same chain are refused: the engine
   reads boxes, and the box of a turned shape is not the turn of its box. So are edits
@@ -55,7 +56,7 @@ import itertools
 import numbers
 from collections.abc import Mapping, MutableMapping, MutableSequence, Sequence, Set
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -69,25 +70,25 @@ from palladion.paint import node as _gradients
 from palladion.paint.gradients import Paint
 from palladion.paint.images import ImagePaint
 from palladion.theme import constants as C
-from palladion.theme.colors import _computed, srgb_to_linear
+from palladion.theme.colors import _computed, linear_to_srgb, srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.timeline.animation import Animation, Change, _length
 
 from . import at_line, baseline
 from .at_line import IN_PLACE
-from .frame import add, affine_vector, mul
+from .frame import _alike, add, affine_vector, along_axes, less, mul
 from . import constant_points as CP
 from . import manim_math as mm
 from .edits import name as _named
 from .lag import is_typeset, lag_index, lag_units
 from . import stepping as _stepping
 from . import style as _style
-from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward, _toward_arc
+from .lowering import _check_edit, _from_current, _placement_changes, _toward, _toward_arc
 from .frame import in_plane, tilts
 from .spin import lie_flat
 from .placement import OWN_READS_LIVE
-from .style import STROKE_WIDTH_UNIT, _is_zero, _one_value, _paint_color, undrawn_field
-from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
+from .style import STROKE_WIDTH_UNIT, SURFACE_PAINT, _is_zero, _one_value, _paint_color, undrawn_field
+from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, lin_sub, point, split_constant
 from .membership import members_now
 from .handle import Mobject
 
@@ -130,17 +131,10 @@ NODE_ONLY = frozenset((
 _TOL = 1e-12
 # What `place_in` found where a chain was written, for its calls recorded again (`_replay_views`).
 PLACED_AGAIN: ContextVar = ContextVar("palladion_place_in_again", default=())
-# A surface's fill is its material's (`StyleMixin._set_material`): the paint's name -> the node's property.
-MATERIAL_PAINT = {"fill_color": "base_color", "fill_opacity": "opacity"}
 
 
 class AnimatePointwiseRefused(DiagnosticError, NotImplementedError):
     """`.animate.apply_function(f)` / `.animate.apply_complex_function(f)` (MANIM_FORM_UNSUPPORTED)."""
-
-
-class AnimateFormRefused(DiagnosticError, NotImplementedError):
-    """A change under `.animate` that no node transform holds, whose animation is named
-    (MANIM_FORM_UNSUPPORTED)."""
 
 
 class AnimateArgumentRefused(DiagnosticError, TypeError):
@@ -1204,10 +1198,91 @@ class _View:
         """The box (`"anchor"` or `"points"`) of this carrier's node and descendants as the
         chain has it so far: captured at the start, then the recorded edits, its own and the
         moves of the owners it is drawn inside, in the order written."""
-        ops, node = self._edits_so_far(), self._real.node
-        if self._turned:
-            return self._turned_box(which, ops)
-        c = self._vs.captured
+        ops = self._edits_so_far()
+        lo, hi = self._turned_box(which, ops) if self._turned else self._edited_box(which, ops, role)
+        for d, middle in (self._where_followed(which) if ops else ()):
+            half = mul(0.5, lin_sub(hi[d], lo[d]).value())
+            lo[d], hi[d] = _lin_add(middle, mul(-1.0, half)), _lin_add(middle, half)
+        return lo, hi
+
+    def _where_followed(self, which: str) -> list:
+        """`(axis, middle)` where this carrier's place follows another that the chain has moved: that takes it along, and
+        no edit of its own does. Its middle is as far from that place as the chain found it."""
+        node, c = self._real.node, self._vs.captured
+        moved = {id(w._real.node): w for w in self._vs.views.values() if w is not self and w._ops and w._real.node is not None}
+        return [] if node is None or not moved else [
+            (d, Lin.of(add(by, mul(0.5, add(*(node.read_box(which, d + side, captured=c) for side in (0, 3)))))))
+            for d, by in self._taken_along(node, moved, {}).items()]
+
+    def _taken_along(self, node, moved: dict, known: dict) -> dict:
+        """`{axis: by how much}` the place of `node` has gone with what it follows, as the chain's edits so far leave that:
+        `moved` has the chain's views of what they moved."""
+        from palladion.timeline.mapped import _apart, _numbers, _Some
+        from palladion.timeline.presence import _read_targets
+
+        if id(node) in known or node.parent is None or node.parent.parent is not None:
+            return known.get(id(node), {})  # drawn inside another, it goes by that one's coordinates
+        known[id(node)], c = {}, self._vs.captured
+
+        def goes(r) -> bool:
+            if r.captured or getattr(r, "channel", None) is None:
+                return False
+            if (w := moved.get(id(r.node))) is None:
+                by = self._taken_along(r.node, moved, known)
+                return r.component % 3 in by if r.channel != "world" else bool(by)
+            return any(op[0] != "shift" or not _is_zero(op[1][r.component % 3]) for op in w._ops) if r.channel != "world" \
+                else True
+
+        def as_found(e):
+            return X.read(replace(e.owner, captured=c)) if e.op == X.Op.Read and hasattr(e.owner, "channel") else None
+
+        def now(e):
+            """What a read is once the chain's edits so far are made."""
+            if e.op != X.Op.Read or not hasattr(e.owner, "channel"):
+                return None
+            r, w = e.owner, moved.get(id(e.owner.node))
+            found, by = X.read(replace(r, captured=c)), {} if w is not None else self._taken_along(r.node, moved, known)
+            if not goes(r):
+                return found
+            box = r.channel in ("anchor_box", "points_box") and (r.frame is None or r.frame.parent is None)
+            if not box:
+                raise NotImplementedError(
+                    f"{_caller_name()} under `.animate` reads the box of {self._real!r}, which goes by more than the box of "
+                    "an object that the same chain has moved: write the move that reads it as an animation of its own after "
+                    "this one")
+            if w is None:
+                return X.lift(add(found, by.get(r.component % 3, 0.0)))
+            if (key := (id(w), r.channel)) not in known:
+                known[key] = w._box(r.channel[:-4])
+            return X.lift(known[key][r.component // 3][r.component % 3].value())
+
+        out = {}
+        for d, v in enumerate(self._goes_by(node)):
+            if is_expr(v) and any(map(goes, _read_targets([v]))):
+                at, was = X.replace_leaves((v,), now)[0], X.replace_leaves((v,), as_found)[0]
+                if any(_apart(*(_numbers((e,), some.leaf) for e in (at, was))).any() for some in map(_Some, range(3))):
+                    out[d] = less(at, node.read("translation", d, captured=c))
+        known[id(node)] = out
+        return out
+
+    def _goes_by(self, node, prop: str = "translation") -> tuple:
+        """What the place of `node` goes by, or its size, as the plays before this line have left that."""
+        from palladion.timeline.script_state import _ValueUnknown
+
+        from .plain_reads import line
+
+        v, state = node.current(prop), line()
+        if state is None or not any(map(is_expr, v)):
+            return v
+        try:
+            return state.goes_by(node, prop)
+        except _ValueUnknown as e:
+            raise NotImplementedError(
+                f"{_caller_name()} under `.animate` goes by the box of {self._real!r}, which follows another, and {e}: "
+                "write the move that reads the box as a play of its own") from None
+
+    def _edited_box(self, which: str, ops: list, role) -> tuple[list, list]:
+        c, node = self._vs.captured, self._real.node
         role = self._real if role is None else role
 
         def edge(d):
@@ -1270,34 +1345,47 @@ class _View:
         if (solid := turned_box(self._real, ops, self._vs.captured)) is not None:
             return [Lin.of(x) for x in solid[0]], [Lin.of(x) for x in solid[1]]
         lie_flat(self._real, any(isinstance(op[3], tuple) for op in ops if op[0] == "affine"))
-        local = getattr(self._real, "_local_points", None)
-        if local is None:
+        paths = self._paths_drawn()
+        if paths is None:
             raise NotImplementedError(
                 f"{_caller_name()} after a turn in one `.animate` chain reads the box of {self._real!r} turned, and "
                 "its geometry is the build's (not points Python holds): that needs the engine's read of a node's "
                 "bounds under an affine map at the capture, which is not in the package yet; write the turn as an "
                 "animation of its own before this one (a Succession)")
-        node = self._real.node
         c = self._vs.captured
-        W = [[node.read_world(4 * col + row, captured=c) for col in range(4)] for row in range(3)]
-        pts, own = [], local(which == "anchor")
-        if own.dtype == object and c:  # points of values, as they are then
-            from palladion.animation._warp import captured
+        from palladion.animation._warp import captured
 
-            own = np.array(captured([X.lift(v) for v in own.reshape(-1)]), dtype=object).reshape(own.shape)
-        for p in own if own.dtype == object else own.astype(float):
-            p = [fold(v) for v in p]
-            x = [add(add(*(0.0 if not is_expr(v) and v == 0 else W[i][j] * v for j, v in enumerate(p[:2]))), W[i][3])
-                 for i in range(3)]  # the path is planar in its node: z is the node's
-            for op in ops:
-                if op[0] == "shift":
-                    x = [add(x[d], op[1][d]) for d in range(3)]
-                else:
-                    x = affine_vector(op[1], x, op[2])
-            pts.append(x)
+        pts = []
+        for path in paths:
+            W = [[path.node.read_world(4 * col + row, captured=c) for col in range(4)] for row in range(3)]
+            own = path._local_points(which == "anchor")
+            if own.dtype == object and c:  # points of values, as they are then
+                own = np.array(captured([X.lift(v) for v in own.reshape(-1)]), dtype=object).reshape(own.shape)
+            for p in own if own.dtype == object else own.astype(float):
+                p = [fold(v) for v in p]
+                x = [add(add(*(0.0 if not is_expr(v) and v == 0 else W[i][j] * v for j, v in enumerate(p[:2]))), W[i][3])
+                     for i in range(3)]  # the path is planar in its node: z is the node's
+                for op in ops:
+                    if op[0] == "shift":
+                        x = [add(x[d], op[1][d]) for d in range(3)]
+                    else:
+                        x = affine_vector(op[1], x, op[2])
+                pts.append(x)
         lo = [lin_reduce([Lin.of(q[d]) for q in pts], True) for d in range(3)]
         hi = [lin_reduce([Lin.of(q[d]) for q in pts], False) for d in range(3)]
         return lo, hi
+
+    def _paths_drawn(self) -> list | None:
+        """The paths of all that the node draws; None where the points of some are the build's."""
+        from palladion.core.nodes import Group as CoreGroup
+        from palladion.timeline.presence import _subtree
+
+        real = self._real
+        if getattr(real, "_local_points", None) is not None:
+            return [real]
+        paths = {id(m.node): m for m in real.get_family() if m.node is not None and getattr(m, "_local_points", None) is not None}
+        drawn = [n for n in _subtree(real.node) if type(n) is not CoreGroup]
+        return [paths[id(n)] for n in drawn] if drawn and all(id(n) in paths for n in drawn) else None
 
     def _boxes(self, which: str) -> list:
         carriers = self._carriers()
@@ -1495,7 +1583,7 @@ class _View:
         if any(op[0] in _ENDS for op in self._ops):
             raise _after_ends(self)
         self._ops.append(("shift", as_point(v, "shift"), next(_SEQ)))
-        _check_move(self)  # refused at the author's line if it cannot follow its owners' edits before it
+        _check_edit(self)  # refused at the author's line if it cannot follow its owners' edits before it
 
     def _affine_own(self, func, L, about) -> None:
         if any(op[0] in _ENDS for op in self._ops):
@@ -1506,25 +1594,36 @@ class _View:
                                       "node's transform: write it as ApplyPointwiseFunction(f, mob, run_time=1)")
         turn = self._vs.turning[-1] if self._vs.turning else None
         L = np.asarray(L)
-        if L.dtype == object:  # a size read at the start: along the axes only (`_sized`)
-            if turn is not None or any(is_expr(L[i, j]) or abs(L[i, j]) > _TOL
-                                       for i in range(3) for j in range(3) if i != j):
-                raise NotImplementedError(f"{_caller_name()} under `.animate` maps {self._real!r} by a length read "
-                                          "at the start, other than along the axes: write it as an animation of its "
-                                          "own")
-            self._ops.append(("affine", L, about, None, next(_SEQ)))
-            _composed(self)
-            return
-        L = L.astype(float)
-        if turn is None and np.any(np.abs(L - np.diag(np.diag(L))) > _TOL):
-            plane = in_plane(L) if getattr(self._vs.builder, "WHOLE", False) else None
-            if plane is None or plane[2] is not None:
-                _refuse_linear(self, L, about)
-            turn = plane[0]
+        if L.dtype != object:
+            L = L.astype(float)
+            if turn is None and np.any(np.abs(L - np.diag(np.diag(L))) > _TOL):
+                self._turned = True  # its box is that of its mapped points
+                plane = in_plane(L) if getattr(self._vs.builder, "WHOLE", False) else None
+                if plane is not None and plane[2] is None:
+                    turn = plane[0]
         self._ops.append(("affine", L, about, turn, next(_SEQ)))
         if turn is not None:
             self._turned = True
-        _composed(self)  # refused at the author's line if a node's transform cannot follow
+        _check_edit(self)  # refused at the author's line if it cannot follow its owners' edits before it
+        self._check_size_followed()
+
+    def _check_size_followed(self) -> None:
+        """Refuses a second stretch in the chain of what takes its size from another part: how much of the two goes along with
+        that part is not what the two make together."""
+        def uneven(op) -> bool:
+            along = along_axes(op[1]) if op[0] == "affine" else (1.0, 1.0)
+            return along is None or not _alike(along[0], along[1])
+
+        node = self._real.node
+        if node is None or sum(map(uneven, self._ops)) < 2:
+            return
+        from palladion.timeline.presence import _read_targets
+
+        moved = {id(w._real.node) for w in self._vs.views.values() if w is not self and w._ops}
+        if any(id(r.node) in moved for r in _read_targets([v for v in self._goes_by(node, "scale") if is_expr(v)])):
+            raise NotImplementedError(
+                f"{_caller_name()} under `.animate` stretches {self._real!r} a second time in one chain, and its size follows "
+                "another part of what the chain moves: write each stretch as a play of its own")
 
     def _frame_edit(self, L, about, v) -> None:
         if v is not None:
@@ -1574,10 +1673,6 @@ class _View:
     def _sized(self, L, about_point, about_edge):
         """A scale or stretch by a factor read from the state at the start (`scale_to_fit_width`,
         `match_height`, ...): an expression of the captured box, along the axes."""
-        if self._vs.turning or self._turned:
-            raise NotImplementedError(f"`.animate.{_caller_name()}` of {self._real!r} sizes it by a length read at "
-                                      "the start after a turn in the same chain: write the turn as an animation of "
-                                      "its own after this one")
         local_pivot = about_point is None
         if local_pivot:
             about_point = self.get_critical_point(C.ORIGIN if about_edge is None else about_edge)
@@ -1686,6 +1781,7 @@ class _View:
         self._view()
 
     def _get_paint(self, name: str):
+        name = self._real._said_of(name) or name
         own = self.__dict__.get("_own_paint")
         if own and name in own and self._vs.builder is not None:  # `.live`, `at_start`: the engine's state
             # A typeset's own paint (`_set_paint`): this chain's, or its record's as it stood when the chain
@@ -1719,14 +1815,14 @@ class _View:
                 return v
         if cleared:  # declared since or not: what draws its glyphs is read only after that chain
             self.__dict__["_own_after_whole"].add(name)
-        material = self._material() and name in MATERIAL_PAINT  # a surface's fill is its material's
-        if not self._paints() and not material:
+        kept = self._kept_in()  # a surface's fill is its material's, a line's stroke its own
+        if not self._paints() and name not in kept:
             return self._style[name]
         if name.endswith("color"):
             raise NotImplementedError(f"{_caller_name()} under `.animate` reads the colour {self._real!r} has when "
                                       "the animation starts, which a colour of the SDK cannot hold: set the colour "
                                       "outright")
-        v = self._real.node.read(MATERIAL_PAINT[name] if material else name, 0, captured=self._vs.captured)
+        v = self._real.node.read(kept.get(name, name), 0, captured=self._vs.captured)
         return v * (1 / STROKE_WIDTH_UNIT) if name == "stroke_width" else v
 
     def _set_background(self, key, value):
@@ -1738,7 +1834,7 @@ class _View:
         # Read their starting record unless already written in this chain.
         if self._vs.builder is not None and (family or not self._own_alone()):
             props = ["background_stroke_opacity"]
-            if not self._paints() and not self._material():
+            if not self._paints() and not self._kept_in():
                 props.extend(("fill_opacity", "stroke_opacity"))
             for name in props:
                 if name not in self.__dict__.get("_undrawn_paint", ()):
@@ -1772,11 +1868,14 @@ class _View:
                    X.where(clear, now("stroke_color", i), now("fill_color", i)) for i in range(3)]
             blend = tuple(add(c, alpha * add(t, -c)) for c, t in zip(cur, target, strict=True))
             self._paint["fill_color"] = self._paint["stroke_color"] = blend
+        elif self._has_own_points() and self._is_line():
+            now = self._paint.get("stroke_color") or [self._real.node.read("stroke_color", i, captured=self._vs.captured) for i in range(3)]
+            self._set_paint("stroke_color", _computed([add(c, alpha * add(float(t), mul(-1.0, c))) for c, t in zip(now, _color(color), strict=True)]))
         elif self._has_own_points() and self._material():  # a surface: the blend of its material's colour
             # as `get_color`: the stroke's colour where the fill is clear, by the chain's fill opacity, else the
             # handle's base one (its value at the chain's start), which must be a number to choose by
             opacity = fold(self._paint["fill_opacity"] if "fill_opacity" in self._paint
-                           else self._real.node.base(MATERIAL_PAINT["fill_opacity"]))
+                           else self._real.node.base(SURFACE_PAINT["fill_opacity"]))
             if is_expr(opacity) or not isinstance(opacity, (int, float)):
                 raise NotImplementedError(f"`.animate.fade_to` on {self._real!r} chooses its fill's colour or its "
                                           "stroke's by whether the fill is clear, and its fill opacity is not a "
@@ -1798,8 +1897,10 @@ class _View:
     def _set_paint(self, name: str, value) -> None:
         """A paint target, as the handle's own setter (`StyleMixin._set_paint`) would
         write it: on the node's paint, or a surface's fill on its material
-        (`MATERIAL_PAINT`); what the handle's setter refuses is refused here too."""
+        (`SURFACE_PAINT`), a line's stroke on its node (`LINE_PAINT`); what the handle's setter refuses is refused here too."""
         real = self._real
+        if (name := real._said_of(name)) is None:
+            return
         own = self.__dict__.get("_own_paint")
         if self._own_alone():
             # A typeset's own paint while its glyphs are undeclared: its own record, the real
@@ -1836,7 +1937,9 @@ class _View:
             return
         if name.endswith("color") and self._paints() and (isinstance(value, Paint) or pictured):
             _gradients.expect(real.node, _gradients.part_of(name), value, self._vs.builder._made_seq)
-        if self._paints() or (self._material() and name in MATERIAL_PAINT):
+        if self._is_line():
+            self._refuse_of_a_line(name, value)
+        if self._paints() or name in self._kept_in():
             self._paint[name] = value * STROKE_WIDTH_UNIT if name == "stroke_width" else value
             own = real.node
             if all(n is own for n in real._paint_nodes()):  # it draws itself: the nodes that
@@ -1850,6 +1953,8 @@ class _View:
                                           f"{value!r}) are not drawn by the package: draw lines over it, or leave the "
                                           "width 0")
             self._style[name] = value  # a stroke of width 0: its colour and opacity draw nothing
+        elif self._is_line():
+            self._style[name] = value  # a fill of none: its colour draws nothing
         elif self.node is not None and not real._owns_members():
             raise NotImplementedError(f"`.animate` paints {real!r}: a {self.node.type_name} node has no {name} the "
                                       "package draws: paint the shapes it holds instead")
@@ -1897,6 +2002,9 @@ class _View:
     def _put_order(self, order: str) -> None:
         self._say("order", order)
 
+    def _put_beside(self, named) -> None:
+        self._say("beside", named)
+
     # A tracker's value (tracker.py): read when the animation starts, a target recorded.
     def _get_tracked(self) -> tuple:
         if "value" in self._values:
@@ -1921,6 +2029,23 @@ class _View:
         for node, prop, value in ends:
             to[id(node), prop] = node, prop, tuple(map(fold, value))
         self.__dict__.setdefault("_casts_become", []).append(said)
+
+    # How much of a curve in space there is (three_d/lines.py).
+    def _say_part(self, other, a, b) -> None:
+        from palladion.three_d import lines
+
+        lines.record_part(self, other, a, b)
+
+    # The light of a surface (three_d/emission.py): the values it is made of, as what an object casts.
+    def _shines(self, **said) -> None:
+        from palladion.three_d import emission
+
+        emission.record(self, said)
+
+    def _get_light(self) -> tuple:
+        from palladion.three_d import emission
+
+        return emission.recorded(self)
 
     # A surface's roughness and metalness (three_d/coloring.py), the same way.
     def _shine(self, name: str):
@@ -1949,7 +2074,7 @@ class _View:
         for cast, prop, target in self.__dict__.get("_cast_ends", {}).values():
             out += _toward_changes(builder, index, count, cast, [(prop, target)])
         for name, paint in self._paint.items():  # and the colours of its gradient, where it has one
-            if name.endswith("color") and not self._material():
+            if name.endswith("color") and self._paints():
                 part = _gradients.part_of(name)
                 turning = _gradients.turning(node, part, paint, r_of)
                 for stop, prop, target in _gradients.targets(node, part, paint):
@@ -1962,14 +2087,14 @@ class _View:
     def _paint_targets(self) -> list[tuple]:
         """Each recorded paint as `(node property, target components)`: a surface's fill
         on its material (its colour linear, as `StyleMixin._set_material` writes it)."""
-        material = self._material()
+        kept = self._kept_in()
         out = []
         for name, v in self._paint.items():
             if isinstance(v, Paint):
                 v = _gradients.middle(v)
             target = tuple(fold(c) for c in v) if name.endswith("color") else (fold(v),)
-            if material:
-                name = MATERIAL_PAINT[name]
+            if kept:
+                name = kept[name]
                 if name == "base_color":
                     if self.node.shader is not None:
                         from palladion.three_d.materials import refuse_color
@@ -2112,6 +2237,9 @@ def _toward_changes(builder: AnimationBuilder, index: int, count: int, node, tar
     arc = getattr(builder, "_path_arc", None)  # an updater's chain has none: straight
     out = []
     for prop, target in targets:
+        if prop == "base_color" and getattr(node, "ends_a_line", False):  # as its line's colour goes, which holds the encoded
+            out.append(Change(node, prop, _toward(target, r_of, through=(linear_to_srgb, srgb_to_linear)), destination=target))
+            continue
         if prop in points and arc is not None and len(target) == 2:
             out.append(Change(node, prop, _toward_arc(target, r_of, arc), destination=target))
             continue
@@ -2199,7 +2327,7 @@ class _LiveView(_View):
 
     _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _set_number = _set_casts = _refuse_points = _refuse
     put_start_and_end_on = place_in = set_angle = _kernel_put_start_and_end_on = _kernel_set_angle = _refuse
-    _set_stroke_form = _refuse
+    _set_stroke_form = _shines = _set_shine = _say_part = _refuse
 
     # `.live`'s reads of the engine, refused in a stepped bake's call when they run: a view made
     # before the call (a saved `m.live.get_center`) reads the source alone, around the call's edits
@@ -2230,6 +2358,10 @@ class _LiveView(_View):
     def _get_number(self, *args, **kwargs):
         self._in_call()
         return _View._get_number(self, *args, **kwargs)
+
+    def _get_light(self):
+        self._in_call()
+        return _View._get_light(self)
 
     def _set_paint(self, name: str, value) -> None:
         self._refuse()
@@ -2371,43 +2503,6 @@ def _builder_args(builder) -> list[str]:
     if getattr(builder, "_path_arc", None) is not None:  # the arc as Manim's builder resolved it, about OUT
         given.append(f"path_arc={builder._path_arc!r}")
     return given
-
-
-def _refuse_linear(view, L, about) -> None:
-    """A linear map under `.animate` that a node's transform cannot hold (a shear, or a turn
-    given as a matrix): Manim's `.animate.apply_matrix(M, about_point=p)` moves each point
-    straight to its image, as `ApplyMatrix(M, mob, about_point=p)` does (`Mobject.apply_matrix`
-    and `ApplyPointwiseFunction` of 0.20.1; ApplyMatrix's own run time is 3 s)."""
-    from palladion.expr import call_site
-
-    def num(x):
-        from palladion.animation.pointwise import number_text
-
-        x = fold(x)
-        return number_text(x) if isinstance(x, float) else repr(x)
-
-    flat = np.allclose(L[2], (0.0, 0.0, 1.0)) and np.allclose(L[:2, 2], 0.0)
-    M = L[:2, :2] if flat else L
-    matrix = "[" + ", ".join("[" + ", ".join(num(x) for x in row) + "]" for row in M) + "]"
-    point = "(" + ", ".join(num(c) for c in (about if about is not None else (0.0, 0.0, 0.0))) + ")"
-    builder = view._vs.builder
-    if getattr(builder, "WHOLE", False):
-        from palladion.animation.updaters import UpdaterRefused
-
-        call = getattr(view._vs, "who", None)
-        raise UpdaterRefused(
-            f"{call() if call is not None else 'an updater'} maps {view._real!r} by the matrix {matrix} about {point}, which "
-            "leans or mirrors it aslant. A node holds a move, a turn and a size along its own axes, and no lean yet: turn "
-            f"it with `rotate`, size it with `scale` or `stretch`, or play `ApplyMatrix({matrix}, mob)` on the timeline")
-    given = ", ".join(_builder_args(builder)) if builder is not None else "run_time=1"
-    subject = builder.mobjects[0] if builder is not None else view._real  # what `.animate` was called on
-    file, line = call_site()
-    raise AnimateFormRefused(
-        "MANIM_FORM_UNSUPPORTED",
-        f"`.animate.{_caller_name()}` of {subject!r} maps it by {matrix} about {point}, a linear map other than a "
-        "scale along the axes or a `rotate`, which a node's transform cannot hold. Write "
-        f"`ApplyMatrix({matrix}, mob, about_point={point}, {given})` in its place (mob being {subject!r}"
-        f"{_rate_note(given)}), which moves each point straight to its image as Manim's `.animate` does", file, line)
 
 
 def _rate_note(given) -> str:

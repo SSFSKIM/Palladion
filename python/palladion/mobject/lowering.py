@@ -1,22 +1,27 @@
 """Lowering an `.animate` chain (`animate.py`) to clips (C3 AD7; owner V3): the composed map
-of a view's recorded edits, `x -> A x + b`, as progress clips of a node's translation,
-angle and scale. Without a turn these are Manim's straight lines (a translation and a
-scale per axis); with one, a turn about the map's fixed point, scaled by a factor of
-either sign, so the ends are Manim's. Paint and tracker values move from the current
+of a view's recorded edits, `x -> A x + b`, as progress clips of where a node stands
+(`form.Form`). Without a turn every point goes Manim's straight line; with one, the node
+turns about the map's fixed point, scaled by a factor of either sign, so the ends are
+Manim's. A chain that turns and stretches does each of its edits by the same share: the
+turns stay turns, what lies between them goes straight, and the point it is first about
+goes straight to its image (`_steps_at`). Paint and tracker values move from the current
 value toward their targets.
 """
 
 from __future__ import annotations
 
 import math
+from typing import NamedTuple
 
 import numpy as np
 
 from palladion.core.nodes import FromCurrent
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.theme.colors import _computed
 from palladion.timeline.animation import Change
 
-from .frame import add, affine_vector, hand, own_linear
+from .form import DEEP, LEANED, TILTED, TURNED, UNEVEN, Form, about_out, around, stands, straight
+from .frame import add, affine_vector, hand, matmul3, mul, own_linear
 from .values import fold, is_expr
 from palladion.core import FROM_CURRENT
 from .membership import owner_of
@@ -28,10 +33,13 @@ def _from_current():
     return FROM_CURRENT
 
 
-def _toward(target: tuple, r_of):
+def _toward(target: tuple, r_of, through=None):
+    """From where it is to `target`; `through` two maps, there and back, by whose values it goes in even steps."""
     def value(p, cur):
         r = r_of(p)
-        return tuple(add(c, r * add(t, -c)) for c, t in zip(cur, target, strict=True))
+        ends = (cur, target) if through is None else map(through[0], (_computed(cur), _computed(target)))
+        out = tuple(add(c, r * add(t, -c)) for c, t in zip(*ends, strict=True))
+        return out if through is None else tuple(through[1](_computed(out)))
 
     return value
 
@@ -56,46 +64,111 @@ def _toward_arc(target: tuple, r_of, arc: float):
     return value
 
 
-def _composed(v):
-    """The composed map of the view's edits, `x -> A x + b`, with the total turn about
-    OUT and the first turn's point (None when nothing turns), or a `spin.Turn` where the
-    chain turns out of the plane; refused here, at the author's line, when a node's
-    transform could not follow it."""
+class Composed(NamedTuple):
+    """A chain's edits of one node as one map, `x -> A x + b`. `theta`: the total turn about OUT, or a `spin.Turn`, by which
+    it goes there about `centre`, sized by `k`; None where nothing turns. `steps`: its edits in turn, where it goes by each."""
+
+    A: np.ndarray
+    b: list
+    theta: object = 0.0
+    centre: list | None = None
+    k: float | None = None
+    steps: tuple | None = None
+
+    @property
+    def plane(self) -> bool:
+        """Whether it leaves what lies in the picture's plane there, all the way."""
+        from . import spin
+
+        maps = (self.A,) if self.steps is None else [m for m, _ in self.steps if m is not None]
+        turns = (self.theta,) if self.steps is None else [t for _, t in self.steps]
+        return not any(_nonzero(m[i, j]) for m in maps for i, j in ((0, 2), (1, 2), (2, 0), (2, 1))) and not any(
+            isinstance(t.turn if isinstance(t, _Within) else t, spin.Turn) for t in turns)
+
+
+class _Within(NamedTuple):
+    """A turn as it lies in the coordinates that `A` takes to those it was given in: `A^-1 turn A`."""
+
+    turn: object
+    A: np.ndarray
+
+
+def _composed(v) -> Composed:
+    """The composed map of the view's edits."""
     from . import spin
 
     ops = _in_start_frame(v)
-    if any(op[0] == "affine" and isinstance(op[3], spin.Turn) for op in ops):
-        return spin.composed(v, ops)
+    turns = [op[3] for op in ops if op[0] == "affine" and op[3] is not None]
     A = np.identity(3)
     b = [0.0, 0.0, 0.0]
-    theta, centre = 0.0, None
+    theta, centre, first = 0.0, None, None
     for op in ops:
         if op[0] == "shift":
             b = [add(b[i], op[1][i]) for i in range(3)]
             continue
         L, about, turn = op[1], op[2], op[3]
-        if turn is not None:
+        if first is None:  # where the point the first edit is about was before the moves written before it
+            first = [add(about[i], mul(-1.0, b[i])) for i in range(3)]
+        if turn is not None and centre is None:
+            centre = [fold(c) for c in about]
+        if isinstance(turn, float | int):
             theta += turn
-            if centre is None:
-                centre = [fold(c) for c in about]
         A = _matmul(L, A)
         b = affine_vector(L, b, about)
-    k = None
-    if centre is not None and A.dtype == object:
-        raise NotImplementedError(f"`.animate` on {v._real!r} sizes it by a length read at the start and turns it in "
-                                  "one chain: write the turn as an animation of its own")
-    if centre is not None:  # A's plane part must be k · R(theta), k of either sign
+    if not turns:
+        return Composed(A, b)
+    whole = not any(isinstance(t, _Within) for t in turns) and A.dtype != object
+    if whole and any(isinstance(t, spin.Turn) for t in turns):
+        if (spun := spin.composed(ops)) is not None:
+            return Composed(*spun)
+    elif whole:  # A's plane part is k · R(theta), k of either sign
         A2 = A[:2, :2]
         Rt = np.array([[math.cos(theta), -math.sin(theta)], [math.sin(theta), math.cos(theta)]])
         k = math.sqrt(abs(np.linalg.det(A2)))
         if np.max(np.abs(A2 + k * Rt)) < 1e-9 * max(1.0, k):
             k = -k  # a negative scale: the plane turned by a half turn more, kept as the scale's sign
-        if not k or np.max(np.abs(A2 - k * Rt)) > 1e-9 * max(1.0, abs(k)) \
-                or np.any(np.abs(A[2, :2]) > _TOL) or np.any(np.abs(A[:2, 2]) > _TOL):
-            raise NotImplementedError(f"`.animate` on {v._real!r} turns it and stretches it unevenly, which a node's "
-                                      "transform cannot hold (a shear): write the stretch as an animation of its "
-                                      "own before the turn")
-    return A, b, theta, centre, k
+        if k and np.max(np.abs(A2 - k * Rt)) <= 1e-9 * max(1.0, abs(k)) \
+                and not np.any(np.abs(A[2, :2]) > _TOL) and not np.any(np.abs(A[:2, 2]) > _TOL):
+            return Composed(A, b, theta, centre, k)
+    steps = []
+    for op in ops:
+        if op[0] != "affine":
+            continue
+        if op[3] is not None:
+            steps.append((None, op[3]))
+        elif steps and steps[-1][0] is not None:
+            steps[-1] = _matmul(op[1], steps[-1][0]), None
+        else:
+            steps.append((op[1], None))
+    return Composed(A, b, None, first, None, tuple(steps))
+
+
+def _steps_at(m: Composed, r_of):
+    """The map of a chain that turns and stretches, as it goes there."""
+    from . import spin
+
+    def step(L, turn, r):
+        if L is not None:
+            return straight(L, (0.0, 0.0, 0.0), lambda p: r)(1.0)[0], 0.0
+        if isinstance(turn, _Within):
+            M, a = step(None, turn.turn, r)
+            return matmul3(matmul3(np.linalg.inv(turn.A), M), turn.A), a if np.linalg.det(turn.A) > 0 else mul(-1.0, a)
+        if isinstance(turn, spin.Turn):
+            return spin.matrix(turn.axis, mul(r, turn.angle)), 0.0
+        return about_out(mul(r, turn)), mul(r, turn)
+
+    goes = [add(x, y) for x, y in zip(affine_vector(m.A, m.centre, (0.0, 0.0, 0.0)), m.b, strict=True)]
+    goes = [add(x, mul(-1.0, c)) for x, c in zip(goes, m.centre, strict=True)]
+
+    def at(p):
+        r = r_of(p)
+        A, turned = np.identity(3), 0.0
+        for L, turn in m.steps:
+            M, a = step(L, turn, r)
+            A, turned = matmul3(M, A), add(turned, a)
+        return A, around(A, m.centre, [mul(r, d) for d in goes]), turned
+
+    return at
 
 
 def _in_start_frame(v) -> list:
@@ -103,8 +176,7 @@ def _in_start_frame(v) -> list:
     applies an edit to points as the edits written before it left them, so a member's
     edit written after edits of the owners above it is `P^-1 m P`, `P` what those owners'
     edits did so far: their clips then carry the member through `P` as they move its
-    frame. Refused where that is not a move, a turn or a stretch along the axes (an edit
-    after an owner's turn or uneven stretch that the two do not commute through)."""
+    frame. Refused where `P` can't be undone (a scale of 0, or by a length that may be 0)."""
     prior = _owner_ops(v)
     return [_one_in_start_frame(v, op, prior) for op in v._ops] if prior else v._ops
 
@@ -137,8 +209,8 @@ def _one_in_start_frame(v, op, prior) -> tuple:
     return _conjugated(v, op, A, b, before[-1][1])
 
 
-def _check_move(v) -> None:
-    """At the author's line, the view's last edit (a move) in the start frame: refused
+def _check_edit(v) -> None:
+    """At the author's line, the view's last edit in the start frame: refused
     there if it cannot be; nothing to do for a handle no owner holds."""
     prior = _owner_ops(v)
     if prior:
@@ -146,78 +218,68 @@ def _check_move(v) -> None:
 
 
 def _conjugated(v, op, A, b, owner) -> tuple:
-    """`op` as `P^-1 op P`, `P = x -> A x + b`, where that is exact: `A` numeric and
-    invertible, or a size read at the start (diagonal, `_sized`) that the edit commutes
-    with and that nothing is divided by (a read length may be 0)."""
-    def refuse():
-        verb = "turns" if op[0] == "affine" and op[3] is not None else "stretches"
-        raise NotImplementedError(f"`.animate` {verb} {v._real!r} after its owner {owner!r} was turned or stretched "
-                                  "unevenly in the same chain: in the owner's coordinates as the chain left them "
-                                  "that is a shear, which the member's node cannot hold; write the member's edit "
-                                  "before the owner's, or as an animation of its own")
-
+    """`op` as `P^-1 op P`, `P = x -> A x + b`: `A` numeric and invertible, or a size read
+    at the start (diagonal, `_sized`) that the edit commutes with and that nothing is
+    divided by (a read length may be 0)."""
     symbolic = A.dtype == object
-    if symbolic:
-        if any(_nonzero(A[i, j]) for i in range(3) for j in range(3) if i != j):
-            refuse()
-    else:
+    if not symbolic:
         if abs(np.linalg.det(A)) <= 1e-12 * float(np.max(np.abs(A))) ** 3:
             raise NotImplementedError(f"`.animate` edits {v._real!r} after its owner {owner!r} was collapsed (a "
                                       "scale of 0) in the same chain: the edit has no measure there; write the "
                                       "member's edit before the owner's, or as an animation of its own")
         Ai = np.linalg.inv(A)
 
+    def sized():
+        raise NotImplementedError(f"`.animate` edits {v._real!r} after its owner {owner!r} was sized by a length "
+                                  "read at the start in the same chain: in the owner's coordinates the edit is "
+                                  "divided by that length, which may be 0; write the member's edit before the "
+                                  "owner's, or as an animation of its own")
+
     def back(x):  # A^-1 x
         if not any(_nonzero(c) for c in x):
             return [0.0, 0.0, 0.0]
         if symbolic:
-            raise NotImplementedError(f"`.animate` edits {v._real!r} after its owner {owner!r} was sized by a length "
-                                      "read at the start in the same chain: in the owner's coordinates the edit is "
-                                      "divided by that length, which may be 0; write the member's edit before the "
-                                      "owner's, or as an animation of its own")
+            sized()
         return [_dot([Ai[i, j] for j in range(3)], x) for i in range(3)]
 
     if op[0] == "shift":
         return ("shift", back(op[1]), op[-1])
     L, about, turn = op[1], op[2], op[3]
     if symbolic:  # diagonal: a stretch along the axes commutes with it, a turn where it is even in the plane
-        if (turn is not None and (_differs(A[0, 0], A[1, 1]) or isinstance(turn, tuple) and _differs(A[0, 0], A[2, 2]))) \
+        if any(_nonzero(A[i, j]) for i in range(3) for j in range(3) if i != j) \
+                or (turn is not None and (_differs(A[0, 0], A[1, 1]) or isinstance(turn, tuple) and _differs(A[0, 0], A[2, 2]))) \
                 or (turn is None and any(_nonzero(L[i, j]) for i in range(3) for j in range(3) if i != j)):
-            refuse()
+            sized()
         L2 = L
     else:
-        L2 = _matmul(_matmul(Ai, L), A)
         from . import spin
 
-        if turn is not None and (isinstance(turn, spin.Turn) or np.any(np.abs(A[2, :2]) > _TOL)):
-            u = Ai @ np.array(turn.axis if isinstance(turn, spin.Turn) else (0.0, 0.0, 1.0))
-            k = float(np.cbrt(np.linalg.det(A)))
-            if k < 0 or np.abs(A @ A.T / k**2 - np.identity(3)).max() > 1e-9:
-                refuse()
-            return ("affine", L2, back([add(about[i], -b[i]) for i in range(3)]),
-                    spin.Turn(tuple(float(c) for c in u / np.linalg.norm(u)),
-                              turn.angle if isinstance(turn, spin.Turn) else turn), op[-1])
+        L2 = _matmul(_matmul(Ai, L), A)
         if L2.dtype != object:
-            scale = max(1.0, float(np.max(np.abs(L2))))
-            L2 = np.where(np.abs(L2) < 1e-12 * scale, 0.0, L2)
-        if turn is None:
-            if any(_nonzero(L2[i, j]) for i in range(3) for j in range(3) if i != j):
-                refuse()
-        else:
-            A2 = A[:2, :2]
-            g = A2.T @ A2
-            if abs(g[0, 1]) > 1e-9 * abs(g[0, 0]) or abs(g[0, 0] - g[1, 1]) > 1e-9 * abs(g[0, 0]) \
-                    or np.any(np.abs(A[2, :2]) > _TOL) or np.any(np.abs(A[:2, 2]) > _TOL):
-                refuse()
-            if np.linalg.det(A2) < 0:  # through a mirror the turn runs the other way
-                turn = -turn
+            L2 = np.where(np.abs(L2) < 1e-12 * max(1.0, float(np.max(np.abs(L2)))), 0.0, L2)
+        if turn is not None:
+            turn = _turn_within(turn, A, Ai, spin)
     return ("affine", L2, back([add(about[i], -b[i]) for i in range(3)]), turn, op[-1])
 
 
-def _placement_changes(v, node, r_of) -> list[Change]:
-    """The node's translation, angle and scale under the composed map of the view's edits."""
-    from .membership import _is_root
+def _turn_within(turn, A, Ai, spin):
+    """`turn` in the coordinates that `A` takes to its own: the same or the other way round where `A` keeps the plane's
+    shapes, about another axis where it keeps all, else as it lies there."""
+    flat = not np.any(np.abs(A[2, :2]) > _TOL) and not np.any(np.abs(A[:2, 2]) > _TOL)
+    if isinstance(turn, float | int) and flat:
+        g = A[:2, :2].T @ A[:2, :2]
+        if abs(g[0, 1]) <= 1e-9 * abs(g[0, 0]) and abs(g[0, 0] - g[1, 1]) <= 1e-9 * abs(g[0, 0]):
+            return turn if np.linalg.det(A[:2, :2]) > 0 else -turn  # through a mirror the turn runs the other way
+    k = float(np.cbrt(np.linalg.det(A)))
+    if k > 0 and np.abs(A @ A.T / k**2 - np.identity(3)).max() <= 1e-9 and not isinstance(turn, _Within):
+        u = Ai @ np.array(turn.axis if isinstance(turn, spin.Turn) else (0.0, 0.0, 1.0))
+        return spin.Turn(tuple(float(c) for c in u / np.linalg.norm(u)),
+                         turn.angle if isinstance(turn, spin.Turn) else turn)
+    return _Within(turn, A)
 
+
+def _placement_changes(v, node, r_of) -> list[Change]:
+    """What the composed map of the view's edits makes of where the node stands."""
     if v._ops and v._ops[0][0] == "ends":  # put_start_and_end_on, set_angle (V5): alone in its chain
         if _arc_of(v) is not None:
             _refuse_arc(v, "a line's ends set (`put_start_and_end_on`, `set_angle`)")
@@ -228,29 +290,41 @@ def _placement_changes(v, node, r_of) -> list[Change]:
         if _arc_of(v) is not None:
             _refuse_arc(v, "`set(placement=...)`")
         return changes(v, node, r_of)
-    if (spun := _spun(v, node, r_of)) is not None:
+    m = _composed(v)
+    if (spun := _spun(v, node, m, r_of)) is not None:
         return spun
-    if node.parent is not None and not _is_root(node.parent):  # an owner's, attached or still to be introduced
-        return _member_changes(v, node, r_of)
-    return _node_changes(v, node, *_composed(v), r_of)
+    chain, captured = v._vs.builder, v._vs.captured
+    read = member_frame(node, captured, "`.animate`", v._real, call=_baked_call(v))
+    if (arc := _arc_of(v)) is not None and not m.plane:
+        _refuse_arc(v, "a turn in space")
+    if arc is not None and (arcs := _arc_short(node, m.A, m.b, _local(m, read), arc, r_of, chain)) is not None:
+        at, (short, own, above) = _arc_at(m.A, m.b, arc, r_of), arcs
+    elif m.steps is not None:
+        at, short, own, above = _steps_at(m, r_of), [], (), ()
+    elif m.centre is None:
+        at, (short, own, above) = straight(m.A, m.b, r_of), _lines_short(node, m.A, _local(m, read), r_of, chain)
+    else:
+        at, (short, own, above) = _turn_at(m, r_of), _turn_short(node, m, _local(m, read), r_of, chain, read)
+    if read is not None:
+        _on_plane("`.animate`", v._real, node, m.A, m.b, at, call=_baked_call(v), captured=captured)
+    if own is None:
+        return short  # a move, or a size, that is itself however the node stands
+    return Form(node, at, short, own=own, above=above, plane=m.plane, captured=captured, chain=chain).changes()
 
 
-def _spun(v, node, r_of) -> list[Change] | None:
+def _spun(v, node, m: Composed, r_of) -> list[Change] | None:
     """The chain's changes where its turn is written on the node's `rotation` (`spin.py`): a turn out of the plane, and
     a turn about OUT of what is 3D, or stands turned out of the plane already or inside a mirror. None for any other."""
     from . import spin
 
-    A, b, theta, centre, k = _composed(v)
-    if centre is None:
+    A, b, theta, centre, k, steps = m
+    if centre is None or steps is not None:
         return None
     if not isinstance(theta, spin.Turn):
         if abs(float(A[2, 2]) - k) > _TOL * max(1.0, abs(k)) or spin.on_card(node) or not (
                 spin.solid(node) or spin.tilted(node) or any(spin.tilted(n) or hand(n) < 0 for n in _chain(node))):
             return None
-        centre, M = [*centre[:2], 0.0], np.identity(2) - A[:2, :2]
-        if abs(np.linalg.det(M)) > 1e-9:  # the map's fixed point, as for what is flat beside it (`_node_changes`)
-            centre[:2] = spin._linear(np.linalg.inv(M), b[:2])
-        theta = spin.Turn((0.0, 0.0, 1.0), theta)
+        centre, theta = [*_fixed(m)[0], 0.0], spin.Turn((0.0, 0.0, 1.0), theta)
     elif spin.on_card(node):
         raise NotImplementedError(f"`.animate` turns {v._real!r} out of the plane of the card it is drawn flat on, "
                                   "which draws what it holds flat: turn the card")
@@ -258,83 +332,82 @@ def _spun(v, node, r_of) -> list[Change] | None:
         _refuse_arc(v, "a turn in space")
     e = [add(add(_dot(A[i], centre), b[i]), -centre[i]) for i in range(3)]
     e = [0.0 if not is_expr(fold(x)) and abs(x) < 1e-12 else x for x in e]
-    read = member_frame(node, v._vs.captured, "`.animate`", v._real, spins=True, call=_baked_call(v))
+    read = member_frame(node, v._vs.captured, "`.animate`", v._real, call=_baked_call(v))
     return spin.changes(node, read, theta.axis, centre, lambda p: r_of(p) * theta.angle,
                         (lambda p: add(1.0, r_of(p) * (k - 1))) if abs(k - 1) > _TOL else None,
                         (lambda p: [spin.mul(r_of(p), x) for x in e]) if any(map(_nonzero, e)) else None,
-                        chain=v._vs.builder)
+                        chain=v._vs.builder, captured=v._vs.captured)
 
 
-def _node_changes(v, node, A, b, theta, centre, k, r_of, local_point=None) -> list[Change]:
-    """`x -> A x + b` as the node's translation, angle and scale, in the coordinates the
-    node is drawn in; `local_point` takes a scene point there (None at the scene's root,
-    where nothing above the node turns or stretches what it draws)."""
-    chain = v._vs.builder
-    arc = _arc_of(v)
-    if arc is not None and (arcs := _arc_changes(v, node, A, b, arc, r_of, chain)) is not None:
-        return arcs
-    out = []
-    if centre is None:  # no turn: Manim's straight lines (a stretch of an unturned node)
-        d = np.diag(A).copy()
-        out.append(Change(node, "translation", _translation_lines(d, b, r_of), chain=chain))
-        if any(_not_one(x) for x in d):
-            stretch = _differs(d[0], d[1])
-            if stretch:
-                _unturned(node, v)
-            elif _differs(d[0], d[2]):  # in depth only: a turn about OUT keeps it, a tilt does not
-                _untilted(node, v)
-            out.append(Change(node, "scale", _scale_lines(d, r_of), stretches=stretch, chain=chain,
-                              deepens=not stretch and _differs(d[0], d[2])))
-        return out
-    _unturned_by_itself(node, "`.animate`", v._real)
-    A2 = A[:2, :2]
-    kz = float(A[2, 2])
-    M = np.identity(2) - A2
-    if abs(np.linalg.det(M)) > 1e-9:  # the map's fixed point: the turn is about it
-        Minv = np.linalg.inv(M)
-        c = [add(Minv[i, 0] * b[0] if Minv[i, 0] else 0.0, Minv[i, 1] * b[1] if Minv[i, 1] else 0.0)
-             for i in range(2)]
-        e = [0.0, 0.0]
-    else:  # whole turns: about the first turn's point, and what is left a move along a line
-        c = (centre if local_point is None else local_point(centre))[:2]
-        e = [add(add(add(A2[i, 0] * c[0], A2[i, 1] * c[1]), b[i]), -c[i]) for i in range(2)]
-    out.append(Change(node, "translation", _translation_turn(theta, k, kz, c, e, b[2], r_of), chain=chain))
-    out.append(Change(node, "angle", lambda p, cur: (add(cur[0], r_of(p) * theta),), from_scene=True, chain=chain))
-    if abs(k - 1) > _TOL or abs(kz - 1) > _TOL:
-        out.append(Change(node, "scale", _scale_lines(np.array([k, k, kz]), r_of), chain=chain,
-                          deepens=abs(kz - k) > _TOL * max(1.0, abs(k))))
-    return out
-
-
-def _member_changes(v, node, r_of) -> list[Change]:
-    """A member drawn inside owners' nodes, in the frame `y -> W y + t` it is drawn in
-    (`member_frame`, read at the clip's start). There the scene map is
-    `y -> W^-1 A W y + W^-1((A - I) t + b)`, the same map with `b` taken in when `A`
-    commutes with `W`: always for a uniform scale, for a turn when the chain is turned
-    only about OUT and scaled evenly in its plane, for an uneven stretch when the chain
-    is not turned. Bases are checked by `member_frame`; a clip that breaks it is the
-    compile's to refuse. An owner that moves during the clip carries the member's change
-    with it."""
-    A, b, theta, centre, k = _composed(v)
-    stretches = centre is None and (_differs(A[0, 0], A[1, 1]) or _differs(A[0, 0], A[2, 2]))
-    W, frame_t = member_frame(node, v._vs.captured, "`.animate`", v._real,
-                              turns=centre is not None or _arc_of(v) is not None,
-                              stretches=stretches, depth=(A, b), call=_baked_call(v))
-    v_ = list(b)
+def _local(m: Composed, read) -> list:
+    """The move of the map where the node is drawn, in the frame `y -> W y + t` (`member_frame`, read at the clip's
+    start). There the scene map is `y -> W^-1 A W y + W^-1((A - I) t + b)`, which is the same map with this move where
+    `A` commutes with `W`; elsewhere it is written at length (`Form`). An owner that moves during the clip carries the
+    member's change with it."""
+    if read is None:
+        return m.b
+    (W, frame_t), A, out = read, m.A, list(m.b)
     if any(_not_one(A[i, i]) or (i != j and _nonzero(A[i, j])) for i in range(3) for j in range(3)):
         tf = frame_t()
         for i in range(3):
             for j in range(3):
                 a = add(A[i, j], -1.0) if i == j else A[i, j]
                 if _nonzero(a):
-                    v_[i] = add(v_[i], a * tf[j])
-    local = _solve(W, v_)
-    return _node_changes(v, node, A, local, theta, centre, k, r_of,
-                         local_point=lambda p: _solve(W, [add(p[i], -frame_t()[i]) for i in range(3)]))
+                    out[i] = add(out[i], a * tf[j])
+    return _solve(W, out)
 
 
-def member_frame(node, captured: bool, what: str, subject, *, turns: bool = False, stretches: bool = False,
-                 depth=None, call=None, spins: bool = False):
+def _lines_short(node, A, b, r_of, chain) -> tuple:
+    """Manim's straight lines, `b` where the node is drawn: a stretch of an upright node."""
+    if any(_nonzero(A[i, j]) for i in range(3) for j in range(3) if i != j):
+        return [], (), ()
+    d = np.diag(A).copy()
+    out = [Change(node, "translation", _translation_lines(d, b, r_of), chain=chain)]
+    if not any(_not_one(x) for x in d):
+        return out, None, None
+    stretch, deepens = _differs(d[0], d[1]), _differs(d[0], d[2])
+    out.append(Change(node, "scale", _scale_lines(d, r_of), stretches=stretch, chain=chain, deepens=not stretch and deepens))
+    upright = (TURNED, LEANED) if stretch else (TILTED, DEEP) if deepens else ()
+    return out, upright, upright
+
+
+def _fixed(m: Composed, b=None, local_point=None) -> tuple:
+    """`(c, e)`, both in the plane: a turn's fixed point and what is left, a move along a line."""
+    A2, b = m.A[:2, :2], m.b if b is None else b
+    M = np.identity(2) - A2
+    if abs(np.linalg.det(M)) > 1e-9:
+        Minv = np.linalg.inv(M)
+        return [add(Minv[i, 0] * b[0] if Minv[i, 0] else 0.0, Minv[i, 1] * b[1] if Minv[i, 1] else 0.0)
+                for i in range(2)], [0.0, 0.0]
+    c = (m.centre if local_point is None else local_point(m.centre))[:2]  # whole turns: about the first turn's point
+    return c, [add(add(add(A2[i, 0] * c[0], A2[i, 1] * c[1]), b[i]), -c[i]) for i in range(2)]
+
+
+def _turn_short(node, m: Composed, b, r_of, chain, read) -> tuple:
+    """A turn about OUT of a node that lies in the plane, inside owners that keep its shapes."""
+    k, kz, theta = m.k, float(m.A[2, 2]), m.theta
+    c, e = _fixed(m, b, None if read is None else lambda p: _solve(read[0], [add(p[i], -read[1]()[i]) for i in range(3)]))
+    deepens = abs(kz - k) > _TOL * max(1.0, abs(k))
+    out = [Change(node, "translation", _translation_turn(theta, k, kz, c, e, b[2], r_of), chain=chain),
+           Change(node, "angle", lambda p, cur: (add(cur[0], r_of(p) * theta),), from_scene=True, chain=chain)]
+    if abs(k - 1) > _TOL or abs(kz - 1) > _TOL:
+        out.append(Change(node, "scale", _scale_lines(np.array([k, k, kz]), r_of), chain=chain, deepens=deepens))
+    return out, (TILTED, DEEP) if deepens else (TILTED,), (TILTED, UNEVEN, LEANED)
+
+
+def _turn_at(m: Composed, r_of):
+    c, e = _fixed(m)
+    kz = float(m.A[2, 2])
+
+    def at(p):
+        r = r_of(p)
+        A = about_out(mul(r, m.theta), add(1.0, mul(r, m.k - 1)), add(1.0, mul(r, kz - 1)))
+        return A, around(A, [*c, 0.0], [mul(r, x) for x in (*e, m.b[2])]), mul(r, m.theta)
+
+    return at
+
+
+def member_frame(node, captured: bool, what: str, subject, *, turns: bool = False, call=None):
     """The coordinates `node` is drawn in, where a map of the scene is written on the
     node's own transform (`.animate`'s lowering, and any animation that writes such a map
     on a member): None at the scene's root; else `(W, t)`, `W` the linear part of its
@@ -342,15 +415,12 @@ def member_frame(node, captured: bool, what: str, subject, *, turns: bool = Fals
     its own, what the engine places before the node's own transform (a glyph's origin, an
     item's slot) included, read once; both read at the clip's start where `captured`.
 
-    Validated for the map: `turns` about the scene's OUT, `stretches` (unevenly
-    along the scene's axes), `spins` (about any axis, on its `rotation`), and `depth=(A, b)` the map `x -> A x + b`, for a node drawn
-    flat on an in-world card. Refused, naming `what` (the animation) and
-    `subject`: a node inside another that no owner stands for; a turn under an owner
-    stretched unevenly or turned out of the plane, a stretch under a turned one (a shear in its coordinates); an owner collapsed by its base; a
-    depth off the card's plane; a turn of a node whose own `rotation` is turned (its
-    `angle` is then not about the scene's OUT). The bases are read; what a clip does
-    before or beside the map is the compile's to refuse. In a bake's `call`, the card's plane
-    is the frame's (the call's served transform, as `W` is), and its refusal the bake's."""
+    Refused, naming `what` (the animation) and `subject`: a node inside another that no
+    owner stands for; an owner collapsed by its base; and, for a map that is written only
+    as a turn of the node's `angle` (`turns`: an arrow's parts), an owner that leans it, is
+    stretched unevenly or turned out of the plane, and a node whose own `rotation` is
+    turned. The bases are read; what a clip does before or beside the map is the compile's
+    to weigh."""
     from .membership import _is_root
 
     if node.parent is None or _is_root(node.parent):
@@ -363,49 +433,34 @@ def member_frame(node, captured: bool, what: str, subject, *, turns: bool = Fals
                                   f"({node.parent.type_name}), which no owner stands for: a move in the scene's "
                                   "coordinates through its transform is not available yet; animate the owner, or move "
                                   "the part before the timeline")
-    if spins:
-        from .spin import even
-
-        for n in chain:
-            if not even(n):
-                raise NotImplementedError(
-                    f"{what} turns {subject!r}, drawn inside {getattr(n, _owner_attr())!r}, which is stretched "
-                    "unevenly: through its transform the turn is a shear, which the member's node cannot hold; "
-                    "animate the owner, or turn the member before the timeline")
-    elif turns:
-        for n in chain:
-            if not _plane_turn_only(n):
-                raise NotImplementedError(
-                    f"{what} turns {subject!r}, drawn inside {getattr(n, _owner_attr())!r}, which is stretched "
-                    "unevenly or turned out of the plane: through its transform the turn is a shear, which the "
-                    "member's node cannot hold; animate the owner, or turn the member before the timeline")
-    elif stretches:
-        for n in chain:
-            if not _not_turned(n):
-                raise NotImplementedError(
-                    f"{what} stretches {subject!r} unevenly, drawn inside {getattr(n, _owner_attr())!r}, which is "
-                    "turned: along the scene's axes the stretch is a shear in its coordinates, which the member's "
-                    "node cannot hold; animate the owner, or stretch the member before the timeline")
+    for n in chain if turns else ():
+        if stands(n) & {TILTED, UNEVEN, LEANED}:
+            raise NotImplementedError(
+                f"{what} turns {subject!r}, drawn inside {getattr(n, _owner_attr())!r}, which leans it, or is stretched "
+                "unevenly or turned out of the plane: an arrow's parts are then no longer turned and sized evenly there; "
+                "animate the owner, or turn the arrow before the timeline")
     _uncollapsed(what, subject, chain)
-    if depth is not None:
-        _on_plane(what, subject, node, *depth, call=call, captured=captured)
     if turns:
         _unturned_by_itself(node, what, subject)
     W = _world_linear(node.parent, captured)
-    t = None
-
-    def frame_t():
-        nonlocal t
-        if t is None:
-            world = [node.read_world(12 + i, captured=captured) for i in range(3)]
-            own = [node.read("translation", i, captured=captured) for i in range(3)]
-            t = [add(world[i], -_dot([W[j][i] for j in range(3)], own)) for i in range(3)]
-        return t
-
-    return W, frame_t
+    return W, _frame_place(node, W, captured)
 
 
-def _on_plane(what, subject, node, A, b, *, call=None, captured: bool = True) -> None:
+class _frame_place:
+    """What `member_frame` calls `t`, read when it is first asked for."""
+
+    def __init__(self, node, W, captured: bool):
+        self.node, self.W, self.captured, self.t = node, W, captured, None
+
+    def __call__(self) -> list:
+        if self.t is None:
+            world = [self.node.read_world(12 + i, captured=self.captured) for i in range(3)]
+            own = [self.node.read("translation", i, captured=self.captured) for i in range(3)]
+            self.t = [add(world[i], -_dot([self.W[j][i] for j in range(3)], own)) for i in range(3)]
+        return self.t
+
+
+def _on_plane(what, subject, node, A, b, at, *, call=None, captured: bool = True) -> None:
     """A member drawn flat on an in-world card (`embed`) is drawn by the x and y of its
     node alone: refused where the map moves it off the card's plane, a depth the plane
     would not draw, as a base edit's depth is (`embed.refuse_off_plane`). The plane is the
@@ -454,6 +509,12 @@ def _on_plane(what, subject, node, A, b, *, call=None, captured: bool = True) ->
         depth += n[i] * vi
     if abs(depth) > 1e-9:
         refuse(f"off that plane (a depth of {depth:g} in its coordinates)")
+    if all(not _nonzero(A[i, j]) if i != j else not _differs(A[i, i], A[0, 0]) for i in range(3) for j in range(3)):
+        return  # an even size
+    for p in (.37, 1.):  # on its way, and at its end
+        row = [fold(_dot_mul(n, [fold(x) for x in at(p)[0] @ np.asarray(W[:, j], dtype=object)])) for j in range(2)]
+        if any(is_expr(x) or abs(x) > 1e-9 for x in row):
+            refuse("by a turn or a stretch that is not along it")
 
 
 def _served_frame(node, captured: bool):
@@ -469,7 +530,9 @@ def _base_frame(node):
     """`(W, t)`, `node`'s world transform as its authored bases place it (beneath any
     clips), each None where a base it needs is not a number: `W` the linear part, `t`
     the translation."""
-    from .frame import authored, quaternion_matrix
+    from palladion.core.properties import LINEAR, linear_part
+
+    from .frame import authored
 
     path = []
     while node is not None:
@@ -477,42 +540,19 @@ def _base_frame(node):
         node = node.parent
     W, t = np.identity(3), np.zeros(3)
     for n in reversed(path):
-        lin = [authored(n, name) for name in ("rotation", "angle", "scale")]
+        lin = [authored(n, name) for name in LINEAR]
         if any(isinstance(x, FromCurrent) for x in lin):
             return None, None
-        q, ang, sc = ([fold(c) for c in lin[0]], fold(lin[1] if not isinstance(lin[1], (tuple, list)) else lin[1][0]),
-                      [fold(c) for c in lin[2]])
-        if not all(isinstance(c, (int, float)) for c in (*q, ang, *sc)):
+        q, ang, lean, sc = ([fold(c) for c in (x if isinstance(x, (tuple, list)) else (x,))] for x in lin)
+        if not all(isinstance(c, (int, float)) for c in (*q, *ang, *lean, *sc)):
             return None, None
         tr = authored(n, "translation")
         if t is not None:
             tv = None if isinstance(tr, FromCurrent) else [fold(c) for c in tr]
             t = (t + W @ np.array(tv, dtype=float)) if tv is not None and all(
                 isinstance(c, (int, float)) for c in tv) else None
-        c, s_ = math.cos(ang), math.sin(ang)
-        L = quaternion_matrix(q) @ np.array([[c, -s_, 0.0], [s_, c, 0.0], [0.0, 0.0, 1.0]]) @ np.diag(sc)
-        W = W @ L
+        W = W @ np.array(linear_part(q, ang[0], lean, sc))
     return W, t
-
-
-
-
-def _plane_turn_only(n) -> bool:
-    """Whether a node's base is turned only about OUT and scaled evenly in its plane."""
-    s = own_linear(n, "scale")
-    q = own_linear(n, "rotation")
-    if not all(isinstance(c, float) and abs(c) <= _TOL for c in (q[0], q[1])):
-        return False
-    if s[0] is s[1]:  # one value, whatever it is
-        return True
-    return (all(isinstance(c, float) for c in (s[0], s[1]))
-            and abs(s[0] - s[1]) <= _TOL * max(abs(s[0]), abs(s[1])))
-
-
-def _not_turned(n) -> bool:
-    a, = own_linear(n, "angle")
-    q = own_linear(n, "rotation")
-    return all(isinstance(c, float) and abs(c) <= _TOL for c in (a, *q[:3]))
 
 
 def _ends_changes(v, node, r_of) -> list[Change]:
@@ -522,10 +562,8 @@ def _ends_changes(v, node, r_of) -> list[Change]:
     translation mapped, its angle turned by `arg q`, its scale times `|q|` in the plane;
     depth moves with the start. Ends that coincide at the start (collapsed by an earlier
     scale of 0) give the identity, not a division by zero."""
-    from palladion import expr as X
-
-    frame = member_frame(node, v._vs.captured, "`.animate`", v._real, turns=True, call=_baked_call(v))
-    ends = v._ops[0][1:5]
+    frame = member_frame(node, v._vs.captured, "`.animate`", v._real, call=_baked_call(v))
+    ends = given = v._ops[0][1:5]
     if frame is not None:  # inside owners: the similarity of the ends as they stand in its coordinates
         from .embed import _card_above
 
@@ -539,8 +577,38 @@ def _ends_changes(v, node, r_of) -> list[Change]:
                                       "before the timeline")
         W, frame_t = frame
         ends = [_solve(W, [add(p[i], -frame_t()[i]) for i in range(3)]) for p in ends]
+    from palladion import expr as X
+
+    chain, similarity = v._vs.builder, _between_ends(ends, r_of)
+
+    def at(p, scene=_between_ends(given, r_of)):
+        qr, qi, cx, cy, dz = scene(p)
+        return np.array([[qr, mul(-1.0, qi), 0.0], [qi, qr, 0.0], [0.0, 0.0, 1.0]], dtype=object), [cx, cy, dz], 0.0
+
+    def translation(p, cur):
+        qr, qi, cx, cy, dz = similarity(p)
+        return (add(add(qr * cur[0], -(qi * cur[1])), cx), add(add(qi * cur[0], qr * cur[1]), cy), add(cur[2], dz))
+
+    def angle(p, cur):
+        qr, qi, *_ = similarity(p)
+        return (add(cur[0], X.arctan2(qi, qr)),)
+
+    def scale(p, cur):
+        qr, qi, *_ = similarity(p)
+        k = X.sqrt(add(qr * qr, qi * qi))
+        return (cur[0] * k, cur[1] * k, cur[2])
+
+    return Form(node, at, [Change(node, "translation", translation, chain=chain, places=True),
+                           Change(node, "angle", angle, from_scene=True, chain=chain, places=True),
+                           Change(node, "scale", scale, chain=chain, places=True)],
+                own=(TILTED, DEEP), above=(TILTED, UNEVEN, LEANED), captured=v._vs.captured, chain=chain).changes()
+
+
+def _between_ends(ends, r_of):
+    """The similarity `x -> q x + c` and the move in depth, at each progress."""
+    from palladion import expr as X
+
     a0, b0, a1, b1 = ends
-    chain = v._vs.builder
     dx, dy = add(b0[0], -a0[0]), add(b0[1], -a0[1])
     n = add(dx * dx, dy * dy)
     none = X.eq(n, 0.0)
@@ -557,22 +625,7 @@ def _ends_changes(v, node, r_of) -> list[Change]:
         cy = add(a[1], -add(qi * a0[0], qr * a0[1]))
         return qr, qi, cx, cy, add(a[2], -a0[2])
 
-    def translation(p, cur):
-        qr, qi, cx, cy, dz = similarity(p)
-        return (add(add(qr * cur[0], -(qi * cur[1])), cx), add(add(qi * cur[0], qr * cur[1]), cy), add(cur[2], dz))
-
-    def angle(p, cur):
-        qr, qi, *_ = similarity(p)
-        return (add(cur[0], X.arctan2(qi, qr)),)
-
-    def scale(p, cur):
-        qr, qi, *_ = similarity(p)
-        k = X.sqrt(add(qr * qr, qi * qi))
-        return (cur[0] * k, cur[1] * k, cur[2])
-
-    return [Change(node, "translation", translation, chain=chain, places=True),
-            Change(node, "angle", angle, from_scene=True, chain=chain, places=True),
-            Change(node, "scale", scale, chain=chain, places=True)]
+    return similarity
 
 
 def _chain(node) -> list:
@@ -651,30 +704,6 @@ def _baked_call(v):
     return vs if isinstance(vs, Call) else None
 
 
-def _shear_in_call(v) -> None:
-    """In a bake's call, the bake's own refusal of an uneven stretch of a turned node: no clip
-    or `.animate` is involved (a call turns a node in the plane only; a tilt it refuses)."""
-    call = _baked_call(v)
-    if call is not None:
-        from palladion.animation.updaters import UpdaterRefused
-
-        raise UpdaterRefused(f"{call.who()} stretches {v._real!r} unevenly while it is turned: in the scene's "
-                             "coordinates that is a shear, which the object's transform cannot hold.")
-
-
-def _unturned(node, v) -> None:
-    """A stretch along the axes is a node's scale only where the node is not turned: its
-    base must not be (a turn by a clip is the compile's to refuse)."""
-    a, = own_linear(node, "angle")
-    q = own_linear(node, "rotation")
-    turned = not isinstance(a, float) or abs(a) > _TOL
-    if turned or any(not isinstance(c, float) or abs(c) > _TOL for c in q[:3]):
-        _shear_in_call(v)
-        raise NotImplementedError(f"`.animate` stretches {v._real!r}, whose node is turned: in the scene's "
-                                  "coordinates that is a shear, which a node's transform cannot hold: stretch it "
-                                  "before it is turned, or write the shear as a warp (ApplyMatrix)")
-
-
 def _unturned_by_itself(node, what, subject) -> None:
     """A turn about the scene's OUT is a turn of the node's `angle` only where its own
     `rotation` (its base; a clip's is the compile's to refuse) is not turned."""
@@ -683,17 +712,6 @@ def _unturned_by_itself(node, what, subject) -> None:
         raise NotImplementedError(f"{what} turns {subject!r} about the scene's OUT, whose node is turned by its own "
                                   "`rotation`: its `angle` turns it about its own axis, not the scene's, and a turn "
                                   "about the scene's axis is not available for it yet")
-
-
-def _untilted(node, v) -> None:
-    """A stretch in depth alone is a node's scale where the node's base moves no axis out
-    of the plane: its turn, by `angle` or its quaternion, is about OUT."""
-    q = own_linear(node, "rotation")
-    if any(not isinstance(c, float) or abs(c) > _TOL for c in q[:2]):
-        raise NotImplementedError(f"`.animate` stretches {v._real!r} in depth, whose node is turned out of the "
-                                  "plane: in the scene's coordinates that is a shear, which a node's transform "
-                                  "cannot hold: stretch it before it is turned, or write the shear as a warp "
-                                  "(ApplyMatrix)")
 
 
 def _arc_of(v):
@@ -718,31 +736,52 @@ def _refuse_arc(v, why: str) -> None:
         "then `ReplacementTransform(mob, target, path_arc=angle)` (later reads read `target`)", file, line)
 
 
-def _arc_changes(v, node, A, b, arc: float, r_of, chain) -> list[Change] | None:
+def _arc_at(A, b, arc: float, r_of):
     """`x -> A x + b` along Manim's arcs (`path_along_arc`, utils/paths.py of 0.20.1): each point
     `p` goes to its image `q` along the arc of angle `arc` about OUT through both, its centre
     `p + (q - p) w`, `w = (1 + i cot(arc/2)) / 2` (1/2 at a half turn), so at progress `a` it is
-    at `p + (q - p) w (1 - e^(i a arc))`. Where the map's plane part is a similarity `k e^(i phi)`
-    (a move, a turn, an even scale), in complex numbers that is `m p + n`, with
-    `m = 1 + (a - 1) w (1 - e^(i a arc))` and `n = b w (1 - e^(i a arc))`: a similarity at every
-    instant, the node's translation mapped by it, its angle turned by `arg m` and its scale times
-    `|m|` in the plane. The arc turns about OUT, so depth stays where it is, as in Manim (whose
-    arc keeps each point's z throughout, the end included). Any other map is refused by name."""
+    at `p + (q - p) w (1 - e^(i a arc))`: with `C` that factor as a map of the plane,
+    `I + C (A - I)` and `C b`. The arc turns about OUT, so depth stays where it is, as in Manim (whose
+    arc keeps each point's z throughout, the end included)."""
     from palladion import expr as X
 
-    if A.dtype == object:
-        _refuse_arc(v, "a size read at the start (a length the arc would scale by)")
+    A, q = np.asarray(A), 0.0 if abs(arc) == math.pi else 1.0 / math.tan(arc / 2)  # Manim adds no offset at a half turn
+
+    def at(p):
+        t = mul(r_of(p), arc)
+        u, w = add(1.0, mul(-1.0, X.cos(t))), mul(-1.0, X.sin(t))
+        cr, ci = mul(0.5, add(u, mul(-q, w))), mul(0.5, add(w, mul(q, u)))
+
+        def along(x, y):
+            return add(mul(cr, x), mul(-1.0, mul(ci, y))), add(mul(ci, x), mul(cr, y))
+
+        columns = [along(*(add(A[i, j], -float(i == j)) for i in (0, 1))) for j in range(3)]
+        out = np.array([[add(columns[j][i], float(i == j)) for j in range(3)] for i in (0, 1)] + [[0.0, 0.0, 1.0]], dtype=object)
+        return out, [*along(b[0], b[1]), 0.0], 0.0
+
+    return at
+
+
+def _arc_short(node, A, scene_b, b, arc: float, r_of, chain) -> tuple | None:
+    """`_arc_at` where the map's plane part is a similarity `k e^(i phi)` (a move, a turn, an even scale), `b` where the
+    node is drawn (`scene_b` in the scene): in complex numbers that is `m p + n`, with `m = 1 + (a - 1) w (1 - e^(i a arc))` and
+    `n = b w (1 - e^(i a arc))`: a similarity at every instant, the node's translation mapped by it, its angle turned by
+    `arg m` and its scale times `|m|` in the plane. None where nothing moves in the plane."""
+    from palladion import expr as X
+
     A2 = A[:2, :2]
+    if A.dtype == object:
+        return [], (), ()
     ar, ai = float(A2[0, 0]), float(A2[1, 0])
     tol = 1e-9 * max(1.0, abs(ar), abs(ai))
-    if abs(A2[1, 1] - ar) > tol or abs(A2[0, 1] + ai) > tol:
-        _refuse_arc(v, "a stretch or a mirror (a map that is not a turn and an even scale)")
+    if abs(A2[1, 1] - ar) > tol or abs(A2[0, 1] + ai) > tol or np.any(np.abs(A[:2, 2]) > _TOL):
+        return [], (), ()
     q = 0.0 if abs(arc) == math.pi else 1.0 / math.tan(arc / 2)  # Manim adds no offset at a half turn
     gr, gi = 0.5 * ((ar - 1.0) - ai * q), 0.5 * ((ar - 1.0) * q + ai)  # (a - 1) w
     hr = add(0.5 * b[0] if _nonzero(b[0]) else 0.0, -0.5 * q * b[1] if _nonzero(b[1]) and q else 0.0)  # b w
     hi = add(0.5 * b[1] if _nonzero(b[1]) else 0.0, 0.5 * q * b[0] if _nonzero(b[0]) and q else 0.0)
     moves = abs(ar - 1.0) > _TOL or abs(ai) > _TOL
-    if not moves and not (_nonzero(b[0]) or _nonzero(b[1])):
+    if not moves and not (_nonzero(scene_b[0]) or _nonzero(scene_b[1])):
         return None  # nothing moves in the plane: the straight path's changes (depth, if any)
 
     def chord(p):
@@ -765,8 +804,6 @@ def _arc_changes(v, node, A, b, arc: float, r_of, chain) -> list[Change] | None:
 
     out = [Change(node, "translation", translation, chain=chain)]
     if moves:  # the node turns and scales as m does
-        _unturned_by_itself(node, "`.animate(path_arc=...)`", v._real)
-
         def angle(p, cur):
             mr, mi, _, _ = similarity(p)
             return (add(cur[0], X.arctan2(mi, mr)),)
@@ -778,7 +815,7 @@ def _arc_changes(v, node, A, b, arc: float, r_of, chain) -> list[Change] | None:
 
         out.append(Change(node, "angle", angle, from_scene=True, chain=chain))
         out.append(Change(node, "scale", scale, chain=chain, deepens=True))
-    return out
+    return out, (TILTED, DEEP) if moves else (), (TILTED, UNEVEN, LEANED)  # a move too: how far it goes aside is a turn in the scene
 
 
 def _translation_lines(d, b, r_of):

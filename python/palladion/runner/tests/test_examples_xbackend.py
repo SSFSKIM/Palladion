@@ -278,6 +278,15 @@ def test_every_frame_is_compared_by_id_under_its_profile(monkeypatch, tmp_path):
         assert (r["entity_fraction"] is None) == (r["frame"] not in TIER1)
 
 
+def test_shadows_on_one_host_leave_out_the_3d_frames_colours_alone(monkeypatch, tmp_path):
+    mac = _mac(tmp_path / "mac", ["s"], monkeypatch, edit=lambda m: m.update(undrawn=["LAMP_SHADOWS_NOT_DRAWN"]))
+    status, compares, results = _cross(monkeypatch, tmp_path, mac, ["s"])
+    assert status == 0
+    assert {int(Path(c[2]).stem) for c in compares} == set(range(COUNT)) - set(TIER1)
+    for r in results:
+        assert r["pass"] and ("colours" in r) == (r["frame"] in TIER1) and not r.get("identical")
+
+
 def test_identical_frames_pass_without_a_comparison(monkeypatch, tmp_path):
     mac = _mac(tmp_path / "mac", ["s"], monkeypatch, differ=False)
     status, compares, results = _cross(monkeypatch, tmp_path, mac, ["s"], differ=False)

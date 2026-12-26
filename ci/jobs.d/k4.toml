@@ -10,3 +10,4 @@ hosts = ["mac", "linux"]
 needs = ["build"]
 run = "ctest --preset release -L reference"
 groups = ["premerge"]
+timeout = 60

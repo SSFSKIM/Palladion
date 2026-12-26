@@ -196,10 +196,7 @@ std::vector<UnitOutcome> overflowed(const Instance& in, std::uint32_t ui = 0, st
   for (const Unit& u : in.units) out.push_back(UnitOutcome(u.graph.segments.size()));
   Verdict& v = out[ui].at(seg).verdict;
   v.retry = true;
-  if (!in.capacities.empty()) {
-    v.count = 1;
-    v.demands[0] = {0, demand};
-  }
+  if (!in.capacities.empty()) v.demands = {{0, demand}};
   return out;
 }
 
@@ -607,8 +604,8 @@ TEST(BrokenFit, AJudgementKeepsTheFirstFigureBesideItsOverflows) {
   j.overflowed(0, 7);
   EXPECT_EQ(j.count, 1u);
   static_assert(!std::is_constructible_v<FigureName, std::string>);
-  static_assert(std::is_nothrow_copy_constructible_v<Verdict> && std::is_trivially_destructible_v<Verdict>,
-                "a verdict is built in a noexcept hook and holds no allocation");
+  static_assert(std::is_nothrow_move_constructible_v<Verdict> && std::is_nothrow_move_assignable_v<Verdict>,
+                "a verdict's room is taken into a noexcept hook and handed on from it");
 }
 
 // What held is told apart from what overflowed, by capacity and at its largest, and says nothing about the fit.
@@ -680,7 +677,7 @@ TEST(BrokenFit, EndsTheFrameByNameOverEveryDemandInEitherSegment) {
           ++found;
           EXPECT_TRUE(s.verdict.retry);
           EXPECT_EQ(s.verdict.reject, a == Answer::Publish && ui == 0) << "as an overflow there would";
-          EXPECT_EQ(s.verdict.count, 0u) << "its own demand is not kept";
+          EXPECT_TRUE(s.verdict.demands.empty()) << "its own demand is not kept";
           EXPECT_EQ(in.instance->works[s.verdict.broken_fit->work].implementation, broken ? "t.pool" : "t.pool_shared");
           EXPECT_STREQ(s.verdict.broken_fit->what, "pool words");
           EXPECT_EQ(s.verdict.broken_fit->promised, 100u);

@@ -97,8 +97,8 @@ class ShowPartial(_Prepared):
     Manim reveals the part of the member as it stands when the animation starts (a
     copy, `pointwise_become_partial` of it); here the part of the whole path. Where the
     path's visible range at the start is not provably all of it (an earlier reveal left
-    it partial, or one beside this changes it), the reveal is refused once the clips are
-    written (`_check`)."""
+    it partial), the reveal is refused once the clips are written (`_check`); one that is
+    still changing then is gone on with from where it is (`timeline.takeover`)."""
 
     def _members_needed(self) -> list:
         """The subject, drawn by its members: an equation's or a text's glyphs."""
@@ -157,8 +157,8 @@ _ROUNDOFF = 1e-12
 
 def _check_whole(anim, compiler) -> None:
     """Refuses a reveal of a path whose visible range an earlier animation left short of
-    all of it, or that another animation changes beside it: Manim reveals the part of
-    the path as it stands when the reveal starts, and here the part of the whole path.
+    all of it: Manim reveals the part of the path as it stands when the reveal starts, and
+    here the part of the whole path.
 
     What the author set is not refused: a forward reveal moves the end of the range and
     leaves a start the author set where it is. So an end is checked only where something
@@ -178,27 +178,19 @@ def _check_whole(anim, compiler) -> None:
                 continue
             seen.add(id(node))
             for prop, k, name, covers in ends:
-                writers = [w for w in compiler.writers(node, prop) if w is not anim]
-                order = ""
-                beside = [w for w in writers if not compiler.before(w, anim) and not compiler.before(anim, w)]
-                if beside:
-                    why = f"{type(beside[0]).__name__} changes its {name} beside it"
-                    order = f". Or play them one after the other: {compiler.put_in_order(anim, beside[0])}"
-                elif any(compiler.before(w, anim) for w in writers):
-                    held = compiler.held(node, prop, at=anim)
-                    if held is not None and covers(held[k]):
-                        continue
-                    why = (f"its {name} when it starts is "
-                           f"{'not known at compile' if held is None else f'{held[k]:g}'}, left by an animation "
-                           "before it")
-                else:
-                    continue  # the author's value
+                if not any(compiler.before(w, anim) for w in compiler.writers(node, prop) if w is not anim) or (
+                        id(anim), id(node), prop) in compiler.properties.goes_on:
+                    continue  # the author's value, or one it takes over from an animation that still changes it
+                held = compiler.held(node, prop, at=anim)
+                if held is not None and covers(held[k]):
+                    continue
+                why = (f"its {name} when it starts is "
+                       f"{'not known at compile' if held is None else f'{held[k]:g}'}, left by an animation before it")
                 raise NotImplementedError(
                     f"{what} at {anim.site[0]}:{anim.site[1]} reveals {node.type_name} {node.key or ''}".rstrip()
                     + f" whose visible range is not all of it ({why}): Manim reveals the part of the path as it "
                     "stands when the reveal starts, and here the reveal is of the whole path. Reveal a fresh path, "
-                    "or a copy of this one taken before the earlier animation (`path.copy()`), whose range is whole"
-                    + order)
+                    "or a copy of this one taken before the earlier animation (`path.copy()`), whose range is whole")
 
 
 def _check_dashes(anim, compiler) -> None:
@@ -419,6 +411,9 @@ class DrawBorderThenFill(_Prepared):
         what = type(self).__name__
         out = []
         for i, m in enumerate(members):
+            if m._material():
+                raise NotImplementedError(f"{what} of {m!r}, a solid, which has no outline to draw and no inside to fill: FadeIn(it) or "
+                                          "GrowFromCenter(it) brings it in, and Create(it) draws on a curve or a formula's surface")
             made = list(_revealed(m, None, _border_end, what, self.site))
             source = holder.get(id(m), m)
             for node in m._paint_nodes():
@@ -447,8 +442,9 @@ class DrawBorderThenFill(_Prepared):
                 return tuple(_where(second, _lerp(o, c, t), o) for o, c in zip(outline(cur), cur, strict=True))
             return value
 
-        out = [Change(node, "fill_opacity", styled(lambda cur: (0.0,))),
-               Change(node, "stroke_width", styled(lambda cur: (width,)))]
+        out = [Change(node, "stroke_width", styled(lambda cur: (width,)))]
+        if hasattr(type(node), "fill_opacity"):  # a line in space has no inside
+            out.insert(0, Change(node, "fill_opacity", styled(lambda cur: (0.0,))))
         if self.stroke_color is not None:
             color = tuple(float(c) for c in _paint_color(self.stroke_color))
             out.append(Change(node, "stroke_color", styled(lambda cur: color)))
@@ -769,9 +765,22 @@ class ShowIncreasingSubsets(_Prepared):
     def changes(self) -> list[Change]:
         from palladion.mobject.animate import fills
 
-        return [replace(Change(node, prop, _shown), value=lambda p, cur, f=f: _shown(f(self, p), cur))
-                for f, s in self._ready() for m in s.family_members_with_points() for node in m._paint_nodes()
-                for prop in ("fill_opacity", "stroke_opacity") if prop != "fill_opacity" or fills(m, self._made_seq)]
+        shown: dict[tuple, tuple] = {}  # what draws two of the submobjects (an arrow and its tip) shows with either
+        for f, s in self._ready():
+            for m in s.family_members_with_points():
+                for node in m._paint_nodes():
+                    for prop in ("fill_opacity", "stroke_opacity"):
+                        if prop != "fill_opacity" or fills(m, self._made_seq):
+                            shown.setdefault((id(node), prop), (node, prop, []))[2].append(f)
+
+        def value(p, cur, fs):
+            opacity = fs[0](self, p)
+            for f in fs[1:]:
+                opacity = X.maximum(opacity, f(self, p))
+            return _shown(opacity, cur)
+
+        return [replace(Change(node, prop, _shown), value=lambda p, cur, fs=fs: value(p, cur, fs))
+                for node, prop, fs in shown.values()]
 
     def _check(self, compiler) -> None:
         from palladion.mobject.animate import fills, refuse_filled_since

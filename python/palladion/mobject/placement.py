@@ -34,11 +34,11 @@ from . import manim_math as mm
 from . import at_line, plain_reads
 from .frame import Placed, add, affine_vector, inverse, less, mul, taken_in, turned
 from .membership import (item_group, item_group_above, keeps_shape, member_read, members_now, owner_of, reachable,
-                         scene_affine, scene_linear, to_scene)
+                         scene_affine, scene_linear, steady, to_scene)
 from . import stepping as _stepping
 from .slots import note_edit, note_shift
 from .stepping import CALL
-from .together import Followers, standing
+from .together import Followers, _reads_another, standing
 from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, pack, point,
                      settled, split_constant, static)
 from . import handle as _handle
@@ -202,10 +202,11 @@ class Placement:
         return self._base_box("points") is not None or self._base_box("anchor") is not None
 
     def _boundary_groups(self, carriers: list | None = None) -> list:
-        if self._BOUNDARY_ANCHORS:  # a VMobject: the anchors of its family
-            return [g for m in (self._carriers(reads=True) if carriers is None else carriers)
-                    for g in m._placed_groups(True)]
-        return self._all_groups()
+        with steady():
+            if self._BOUNDARY_ANCHORS:  # a VMobject: the anchors of its family
+                return [g for m in (self._carriers(reads=True) if carriers is None else carriers)
+                        for g in m._placed_groups(True)]
+            return self._all_groups()
 
     def _all_groups(self, skip: frozenset = frozenset()) -> list:
         """Manim's `get_all_points`: own points, then each submobject's, a member reached
@@ -423,7 +424,8 @@ class Placement:
     def _reduced(self, take_min: bool, dim: int) -> Lin:
         if _IN_CALL and (call := CALL.get()) is not None:
             return call.reduced(self, take_min, dim)
-        v = self._reduce_across_dimension(take_min, dim)
+        with steady():
+            v = self._reduce_across_dimension(take_min, dim)
         return Lin(0.0) if v is None else v
 
     def reduce_across_dimension(self, reduce_func, dim: int):
@@ -434,7 +436,8 @@ class Placement:
     def length_over_dim(self, dim: int):
         if (own := self._plain_points()) is not None:
             return float(own[:, dim].max()) - float(own[:, dim].min()) if len(own) else 0.0
-        return lin_sub(self._reduced(False, dim), self._reduced(True, dim)).value()
+        with steady():
+            return lin_sub(self._reduced(False, dim), self._reduced(True, dim)).value()
 
     @property
     def width(self):
@@ -667,12 +670,15 @@ class Placement:
     def apply_matrix(self, matrix, *, about_point=None, about_edge=None) -> Placement:
         if about_point is None and about_edge is None:
             about_point = C.ORIGIN
+        from .handle import is_view
+
         full_matrix = np.identity(3)
         matrix = np.array(matrix)
         if matrix.dtype == object:
             matrix = np.vectorize(partial(_value, what="apply_matrix"), otypes=[object])(matrix)
             if any(is_expr(v) for v in matrix.reshape(-1)):
-                _outlines_follow(self, "apply_matrix by a matrix that follows values")
+                if is_view(self):
+                    _outlines_follow(self, "apply_matrix by a matrix that follows values")
                 full_matrix = full_matrix.astype(object)
             else:
                 matrix = matrix.astype(float)
@@ -889,7 +895,8 @@ class Placement:
         length = mobject.length_over_dim(dim_to_match)
         self.scale((length + buff) / length)
         off = self._worked_out(mobject.get_center() - self.get_center())
-        if not any(map(is_expr, off)) and max(map(abs, off)) > 1e-9:  # a part that follows another keeps its distance
+        # A part that follows another keeps its distance, so that the middle has moved with the size.
+        if any(_reads_another(getattr(m, "_real", m)) for m in self._carriers()) if any(map(is_expr, off)) else max(map(abs, off)) > 1e-9:
             self.shift(off)
         return self
 
@@ -1203,8 +1210,14 @@ class Placement:
         give(self, placement)
 
     def set(self, **kwargs) -> Placement:
+        light = {w: kwargs.pop(w) for w in ("emission", "emission_strength", "unlit") if w in kwargs}
+        # Together, in whatever order they are written; and a line that is light takes a colour once it is a drawing.
+        if drawn := light.get("emission", "") is None:
+            self._shines(**light)
         for attr, value in kwargs.items():
             setattr(self, attr, value)
+        if light and not drawn:
+            self._shines(**light)
         return self
 
 
