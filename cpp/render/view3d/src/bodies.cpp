@@ -54,7 +54,7 @@ CloudRecord record_of(const Density& d, const CloudAtlas::Grid& g, const std::ar
     if (g.cloud->billow > 0) r.seed[k] = float(kHeads * r.seed[k] + g.low[k] / g.cloud->billow);  // the noise stands in the cloud's space, not in its grid
   }
   r.thick = d.amount, r.per_row = g.per_row, r.at[0] = g.x, r.at[1] = g.y;
-  if (g.cloud->billow > 0) r.billows = float(g.cell / g.cloud->billow), r.soft = std::max(g.cloud->soft / g.cloud->billow, kSoft), r.floor = std::max(float((g.cloud->floor - g.low[2]) / g.cell), -1e4f), r.moods = g.cloud->torn > 0 || std::ranges::any_of(g.cloud->balls, [](const auto& b) { return b.torn > 0 || b.thin < 1; }), r.moods |= 2 * g.comes;
+  if (g.cloud->billow > 0) r.billows = float(g.cell / g.cloud->billow), r.soft = std::max(g.cloud->soft / g.cloud->billow, kSoft), r.floor = std::max(float((g.cloud->floor - g.low[2]) / g.cell), -1e4f), r.moods = std::isfinite(g.cloud->floor) || g.cloud->torn > 0 || std::ranges::any_of(g.cloud->balls, [](const auto& b) { return b.torn > 0 || b.thin < 1; }), r.moods |= 2 * g.comes;
   if (lit) {
     std::ranges::copy(lit->cells, r.lit), r.moods |= 4 * lit->across;
     r.lit_per_row = lit->per_row, r.lit_at[0] = lit->x, r.lit_at[1] = lit->y, r.suns = all.suns, r.lit_rows = all.rows, r.level = 1;
@@ -84,7 +84,8 @@ struct BallRecord {  // cloud_shape.slang's
 static_assert(sizeof(BallRecord) == 48);
 struct FormRecord {
   U cells[3], per_row, at[2], count;
-  float blend, low[3], lump, seed[3], billow, wind[2], floor, high, torn, pad[3];
+  float blend, low[3], lump, seed[3], billow, wind[2], floor, high, torn;
+  U based, pad[2];
 };
 static_assert(sizeof(FormRecord) == 96);
 struct ShapePush {
@@ -118,7 +119,7 @@ void shape_cpu(const CpuContext& c) {
     for (std::size_t k = 0; k < 3; ++k) f.low[k] = float(g.low[k] / g.cell), f.seed[k] = of.seed[k];
     f.wind[0] = of.wind[0], f.wind[1] = of.wind[1];
     const double floor = std::max(double(of.floor), g.low[2] - 1e3 * (g.top - g.low[2]));
-    f.floor = float((floor - g.low[2]) / g.cell), f.high = float((g.top - floor) / g.cell);
+    f.floor = float((floor - g.low[2]) / g.cell), f.high = float((g.top - floor) / g.cell), f.based = std::isfinite(of.floor);
     std::memcpy(to, &f, sizeof f), to += sizeof f;
   }
   for (const auto& g : atlas.grids)

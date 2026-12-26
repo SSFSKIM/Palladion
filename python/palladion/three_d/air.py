@@ -15,6 +15,7 @@ from palladion.core import Density, Table, Tracker
 from palladion.core.nodes import CloudLook
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.ir import schema_fb as fb
+from palladion.mobject.collection import Group
 from palladion.mobject.frame import Hull, is_live, map_points, matrix_quaternion, mul, numbers
 from palladion.mobject.values import as_point, fold, is_expr
 from palladion.rows import Rows
@@ -23,7 +24,7 @@ from palladion.theme.colors import WHITE
 from palladion.theme.colors import color as _color
 
 from . import shapes
-from .clouds import KINDS, Puffs, named
+from .clouds import KINDS, Puffs, _Lot, named
 from .coloring import SpaceHandle
 from .solids import _between, _refuse, _size
 
@@ -378,6 +379,80 @@ class Cloud(InTheAir):
         if not self.node.cloud.reach:
             raise TypeError(f"{self!r}: a function says where its puffs are, so it has no one place or size to go by; place it by `at`")
         return np.array(self.node.cloud.reach)
+
+
+class Clouds(Group):
+    """A sky of fair-weather clouds: few large ones and many small, in loose rows along the wind with blue between them, all with their base
+    at one height. They hide `cover` of the sky for one who looks straight up. `at` is the middle of them, 1,000 metres above the ground
+    unless it is stated; `width` how wide the largest is, and all else goes by that; and `reach` how far they stand from the middle,
+    seven times as far unless stated. Another `seed` is another sky.
+
+        s = P.Scene(sky="clear")
+        s.add(P.Clouds())
+        sky = P.Clouds(cover=.1, seed=4, wind=P.RIGHT)
+        s.play(sky.animate(run_time=8, rate_func=P.linear).shift(P.RIGHT*300))
+
+    It is a group: `sky[0]` is the largest of its clouds, each a `P.Cloud` that may be moved, coloured or taken out."""
+
+    def __init__(self, cover: float = .2, at=(0, 0, 1000), width: float = 1500, reach: float | None = None, *, seed: int = 1, wind=None, color=WHITE,
+                 detail: float = .5, opacity=None, unlit: bool = False):
+        what = type(self).__name__
+        for name, v, low, high in (("cover", cover, 0, .8), ("width", width, 0, math.inf), ("reach", 1 if reach is None else reach, 0, math.inf)):
+            if isinstance(v, bool) or not isinstance(v, (int, float, np.number)) or not low < v <= high or not math.isfinite(v):
+                _refuse(f"{what}({name}={v!r}): " + ("a share of the sky, from above 0 to .8" if name == "cover" else "a number above 0"))
+        middle, wide, far = as_point(at, "at"), float(width), float(7 * width if reach is None else reach)
+        way = as_point(C.RIGHT if wind is None else wind, "wind")
+        if is_live(*way) or not np.any(way.astype(float)[:2]):
+            _refuse(f"{what}(wind={wind!r}): the level direction that the wind blows to, a number each, as P.RIGHT")
+        blows = math.atan2(float(way[1]), float(way[0]))
+        made = []
+        for x, y, w, shape, turn in _sky_of(float(cover), far / wide, int(seed)):
+            along, across = x * math.cos(blows) - y * math.sin(blows), x * math.sin(blows) + y * math.cos(blows)
+            high, thin = .3 + .25 * ((shape * .618) % 1), max(min(w, 1.0), .12)  # what is small lets more light through
+            one = Cloud("cumulus", at=middle + np.array([along * wide, across * wide, 0]), width=w * wide, height=round(high, 2) * w * wide, color=color,
+                        seed=seed * 101 + shape, wind=way, density=thin, detail=detail, opacity=opacity, unlit=unlit)
+            one.rotate(turn, about_point=one.node.translation)
+            made.append(one)
+        super().__init__(*made)
+
+
+_MOST = 240  # clouds of one sky
+
+
+def _sky_of(cover: float, reach: float, seed: int) -> list[tuple]:
+    """Where the clouds of a sky stand, in widths of the largest: along the wind and across it, how wide, which shape and how turned."""
+    lot = _Lot(seed * 16 + 9)
+    # How many there are of a width falls with its 1.8th power, and each hides about .47 of its square. Beside them bits, a few to each.
+    least, sizes, need = .3, [], cover * math.pi * reach * reach
+    while need > 0 and len(sizes) < _MOST:
+        sizes.append(1.0 if not sizes else (least ** -.8 + lot(0, 1) * (1 - least ** -.8)) ** (-1 / .8))
+        need -= .47 * sizes[-1] ** 2
+    sizes += [lot(.1, .22) for _ in range(len(sizes) // 4)]
+    sizes.sort(reverse=True)
+    rows, sway, phase = lot(3.2, 4.2), lot(.6, 1.2), lot(0, 1)
+    out: list[tuple] = []
+    for w in sizes:
+        best = None
+        for _ in range(40):
+            if w < .5 and out and lot(0, 1) < .45:  # a small one that belongs to a large one
+                x0, y0, w0, *_ = out[int(lot(0, 1) ** 2 * len(out))]
+                angle, d = lot(0, 2 * math.pi), (w + w0) * lot(.45, .8)
+                x, y = x0 + math.cos(angle) * d, y0 + math.sin(angle) * d
+            else:
+                angle, d = lot(0, 2 * math.pi), reach * math.sqrt(lot(0, 1))
+                x, y = math.cos(angle) * d, math.sin(angle) * d
+            if x * x + y * y > reach * reach:
+                continue
+            room = min((math.hypot(x - a, (y - b) * 1.3) - .46 * (w + v) for a, b, v, *_ in out), default=1.0)
+            row = .5 + .5 * math.cos(2 * math.pi * (y / rows + phase + sway * .3 * math.sin(x / (2.3 * rows) + 5 * phase)))
+            here = min(room, 0) * 6 + row * lot(0, 1)
+            if best is None or here > best[0]:
+                best = here, x, y
+            if room >= 0 and row > lot(-.5, 1):
+                break
+        if best is not None:
+            out.append((best[1], best[2], w, len(out) % 20, lot(-.5, .5)))
+    return out
 
 
 def _table(columns: dict) -> Table:

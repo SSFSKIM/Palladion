@@ -75,9 +75,11 @@ class Puffs:
         x, y, z = map(float, at)
         self._rows.append((x, y, z, radius, flat, heads, torn, thin, streaks, *(life or self._all), *((0.0, 0.0, z) if rises is None else rises), *_spreads, _drawn))
 
-    def turret(self, at, radius: float, top: float, *, lean=(0.0, 0.0), bulges: int = 7, least: float = .2, life=None) -> None:
+    def turret(self, at, radius: float, top: float, *, lean=(0.0, 0.0), bulges: int = 7, least: float = .2, old: float = 0, bulb: float = 0, life=None) -> None:
         """A stack of puffs from a point up to the height `top`, wider below, with bulges on it, whose head is round. `lean` is how far it
-        leans over for each unit of height, and `least` how small a bulge may be, of what it is on."""
+        leans over for each unit of height, and `least` how small a bulge may be, of what it is on. `old`, 0 to 1, is how long ago it
+        stopped growing: it frays and lets the light through; and `bulb` how much wider its head is than what that stands on (.2: as
+        a young one has it)."""
         lot, life = self.lot, life or self.life()
         x, y, low = map(float, at)
         over = max(top - low, 1e-6)
@@ -85,35 +87,37 @@ class Puffs:
         rises = (lean[0] * top, lean[1] * top, top)
         last = False
         while not last:
-            now = radius * (1.16 - .3 * min(max((z - low) / over, 0), 1)) * lot(.82, 1.15)
+            up = min(max((z - low) / over, 0), 1)
+            now = radius * (1.16 - .3 * up + bulb * (.5 * up - .9 * math.sin(math.pi * min(1.25 * up, 1)))) * lot(.82, 1.15)
             last = z + now >= top * .97
             if last:
                 z = max(low + .1 * now, top - now)
             here = z - low
             mx, my, drawn = x + sx + lean[0] * here, y + sy + lean[1] * here, here / over
-            self.puff((mx, my, z), now, life=life, rises=rises, _spreads=(sx, sy, 0.0), _drawn=drawn)
+            torn, thin = min(old * lot(.5, 1.1), 1), max(1 - .75 * old * lot(.5, 1.2), .1)
+            self.puff((mx, my, z), now, torn=torn, thin=thin, life=life, rises=rises, _spreads=(sx, sy, 0.0), _drawn=drawn)
             for _ in range(bulges):
                 up, a = lot(-.15, 1), lot(0, 2 * math.pi)
                 level, size = math.sqrt(max(0.0, 1 - up * up)), now * lot(least, .55)
                 ox, oy, oz = level * math.cos(a) * now * .85, level * math.sin(a) * now * .85, up * now * .85
                 if z + oz - .6 * size > low:
-                    self.puff((mx + ox, my + oy, z + oz), size, life=life, rises=rises, _spreads=(sx + ox, sy + oy, oz), _drawn=drawn)
+                    self.puff((mx + ox, my + oy, z + oz), size, torn=min(torn * lot(.6, 1.5), 1), thin=max(thin * lot(.7, 1.1), .1) if old else 1, life=life,
+                              rises=rises, _spreads=(sx + ox, sy + oy, oz), _drawn=drawn)
             sx, sy = sx + lot(-1, 1) * (.22 * now), sy + lot(-1, 1) * (.22 * now)
-            z += max(now * lot(.55, .8), (top - low) / 24)  # a tower four times as high as wide has so many on each other
+            z += max(now * lot(.55, .8), over / 24)  # a tower four times as high as wide has so many on each other
 
-    def shreds(self, many: int, wide: float, high: float, least: float = .015, most: float = .045) -> None:
-        """Torn bits beside a cloud so wide and high, in small crowds, most of them low: what has come off it and is going. Their size is
-        between two shares of the width."""
-        lot, at = self.lot, (0.0, 0.0, 0.0)
+    def shreds(self, many: int, wide: float, high: float, least: float = .012, most: float = .045) -> None:
+        """Torn bits beside a cloud so wide and high, in crowds of a few, each crowd of its own size and age, most of them low: what has come
+        off it and is going. Their size is between two shares of the width."""
+        lot, at, crowd, old = self.lot, (0.0, 0.0, 0.0), 1.0, 1.0
         for k in range(many):
-            angle, far, up, east, north, radius = lot(0, 2 * math.pi), .5 * wide * lot(1, 1.2), high * lot(.05, .6), lot(-1, 1), lot(-1, 1), wide * lot(least, most)
-            step = 2.2 * most * wide
-            if k % 3 == 0:
-                at = here = (*self._round(angle, far), up)
+            if k % 4 == 0:
+                at = here = (*self._round(lot(0, 2 * math.pi), .5 * wide * lot(.95, 1.25)), high * lot(.03, .45))
+                crowd, old = lot(.5, 1) ** 2, lot(.35, 1)
             else:
-                here = (at[0] + east * step, at[1] + north * step, at[2] + .3 * east * step)
-            thin = lot(.12, .4)
-            self.puff(here, radius, flat=.55, torn=1, thin=thin, life=self.life(.4, .8), rises=(0, 0, 0))
+                step = 1.7 * most * wide * crowd
+                here = (at[0] + lot(-1, 1) * step, at[1] + lot(-1, 1) * step, at[2] + lot(-.35, .35) * step)
+            self.puff(here, wide * lot(least, most) * crowd, flat=lot(.45, .8), torn=min(old * lot(.7, 1.3), 1), thin=_mix(.6, .12, old), life=self.life(.4, .8), rises=(0, 0, 0))
 
     # -- the outline of the named kinds, which is no circle ------------------------------------------------------------------
 
@@ -151,96 +155,106 @@ class Puffs:
 def cumulus(c: Puffs) -> None:
     """The heap of a fine day."""
     # Through a droplet's cloud one sees some twenty metres: that is much of a heap a kilometre wide, whose edges are soft and whose
-    # small heads the light goes through, and nothing of a mountain of cloud, which looks hard and white.
-    c.heads, c.edge, c.thick, c.base = .16, .07, 400, True
+    # small heads the light goes through, and little of a mountain of cloud, which looks hard and white.
+    c.heads, c.edge, c.thick, c.base = .15, .06, 280, True
     lot, high = c.lot, c.high
-    c._turn(lot(.5, .8))
-    lean = lot(-.15, .25), lot(-.1, .1)
-    # Two or three heads side by side, one the highest, on a low bank of many smaller ones that ends in thin rims.
-    heads, bank = 3, 13
-    first, hand = lot(-.12, .12), -1 if lot(0, 1) < .5 else 1
-    for k in range(heads + bank):
-        head, by_lot, among = k < heads, lot(-1, 1), (k - heads + .5) / bank
-        far = 0 if head else math.sqrt(among)
-        radius = (.15 - .015 * k if head else _mix(.13, .075, far)) * lot(.85, 1.15)
-        top = high * (1 if k == 0 else lot(.55, .9) if head else lot(.35, .7) * (1 - .6 * far * far))
-        if head:
-            u, v = hand * (first + (0, .21, -.24)[k] + .04 * by_lot), .05 * by_lot
-            at = c._across[0] * u + c._along[0] * v, c._across[1] * u + c._along[1] * v
-        else:
-            at = c._round(2.39996 * k + .4 * by_lot, far * (.5 - radius))
-        c.turret((*at, 0), min(radius, .55 * top + .1 * radius), top, lean=lean, bulges=6, least=.25, life=c.life(0, .05) if k == 0 else c.life(.05, .5))
-    c.shreds(12, 1, high, .02, .06)
+    c._turn(lot(.45, .7))
+    lean = lot(-.1, .35), lot(-.1, .1)
+    # Two to four heaps in a row, one of them the highest and the youngest, each a head and what stands about it; low between them.
+    many, first, hand = 2 + int(lot(0, 2.99)), lot(-.02, .16), -1 if lot(0, 1) < .5 else 1
+    for k in range(many):
+        u = hand * (first if k == 0 else (-1 if k % 2 else 1) * lot(.23, .36) * (1 if k < 3 else .4))
+        v = lot(-.1, .1)
+        old = lot(0, .1) if k == 0 else lot(0, .8)
+        tall = high * (1 if k == 0 else lot(.35, .8))
+        wide = (.135 if k == 0 else lot(.08, .115)) * lot(.9, 1.1)
+        at = c._across[0] * u + c._along[0] * v, c._across[1] * u + c._along[1] * v
+        c.turret((*at, 0), min(wide, .55 * tall + .1 * wide), tall, lean=lean, bulges=8, old=.6 * old, bulb=.1, life=c.life(0, .05) if k == 0 else c.life(.05, .5))
+        for j in range(5):
+            angle, far, radius, top = 2 * math.pi * (j + lot(0, .8)) / 5, wide * lot(.7, 1.4), wide * lot(.45, .8), tall * lot(.25, .72)
+            c.turret((at[0] + far * math.cos(angle), at[1] + far * math.sin(angle), 0), min(radius, .6 * top), top, lean=lean, bulges=6, least=.22,
+                     old=min(old * lot(.6, 1.6), 1), life=c.life(0, .5))
+    bank = 16
+    for k in range(bank):  # the low bank that all of it stands on, thin at its rim
+        angle, far = 2.39996 * k + lot(-.3, .3), math.sqrt((k + .5) / bank)
+        radius = _mix(.085, .05, far) * lot(.8, 1.2)
+        c.turret((*c._round(angle, far * (.5 - radius)), 0), radius, max(high * lot(.12, .34) * (1 - .5 * far), .9 * radius), lean=lean, bulges=5, least=.25,
+                 old=max(far * lot(-.3, .8), 0), life=c.life(.05, .5))
+    c.shreds(16, 1, high, .012, .05)
 
 
 def _tower(c: Puffs, high: float, lean, slim: float) -> tuple:
     """A mountain of turrets; the life of its tallest."""
     lot = c.lot
-    c._turn(lot(.6, .9))
-    lean = lean[0] + lot(-.12, .12), lean[1] + lot(-.08, .08)
-    towers, turrets, feet = 3, 14, 14
-    tallest = c.life(.1, .15)
-    # Three towers, each lower than the one before and apart from it, out of a crowd of turrets that comes half as high.
-    first, hand = lot(0, 2 * math.pi), -1 if lot(0, 1) < .5 else 1
-    for k in range(turrets):
-        among, by_lot = (k - towers) / (turrets - towers), lot(-1, 1)
-        angle = first + hand * (2.2 * k + .4 * by_lot) if k < towers else 2.39996 * k + .35 * by_lot
-        far = lot(.1, .3) if k == 0 else lot(.5, .8) if k < towers else math.sqrt(among) * lot(.85, 1.1)
-        radius = (.2 - .02 * k if k < towers else _mix(.19, .11, far)) * lot(.88, 1.14)
-        top = high * (1 if k == 0 else lot(.62, .88) if k == 1 else lot(.45, .72) if k == 2 else lot(.3, .62) * (1 - .45 * far * far))
-        c.turret((*c._round(angle, far * slim * (.5 - .8 * radius)), 0), min(radius, .7 * top), top, lean=lean, bulges=8, least=.2,
-                 life=tallest if k == 0 else c.life(0, .5))
-    for k in range(feet):  # its foot is flat, and ragged at the rim
-        angle, far, radius = 2 * math.pi * (k + lot(0, .8)) / feet, lot(.2, .4), lot(.09, .14)
-        up, flat, torn = .05 * high * lot(.2, 1), lot(.5, .8), lot(0, .55)
-        c.puff((*c._round(angle, far), up), radius, flat=flat, torn=torn, life=c.life(0, .4), rises=(0, 0, 0))
-    c.shreds(10, 1, .5 * high, .012, .035)
+    c._turn(lot(.55, .85))
+    lean = lean[0] + lot(-.08, .2), lean[1] + lot(-.08, .08)
+    tallest, hand = c.life(.1, .15), -1 if lot(0, 1) < .5 else 1
+    # Towers in a row that is no line, each at its own age: the youngest is the highest, straight and hard, and the old lean and fray.
+    towers = [(1, lot(-.04, .12), 1.0, .125, lot(0, .08)), (-1, lot(.16, .3), lot(.5, .84), .105, lot(0, .35)), (1, lot(.24, .36), lot(.34, .66), .1, lot(.05, .7)),
+              (-1, lot(.34, .42), lot(.24, .5), .085, lot(0, .9)), (1, lot(.1, .2), lot(.4, .62), .11, lot(0, .3))]  # its side, how far, its height, its width, its age
+    for k, (side, far, share, wide, old) in enumerate(towers):
+        u, v = hand * side * far, lot(-.5, .5) * .34
+        at = tuple((c._across[i] * u + c._along[i] * v) * slim for i in (0, 1))
+        top, wide = high * share, wide * lot(.88, 1.14)
+        own = lean[0] * (1 + old) + lot(-.05, .05), lean[1] * (1 + old) + lot(-.05, .05)
+        c.turret((*at, 0), min(wide, .7 * top), top, lean=own, bulges=10, least=.18, old=.7 * old, bulb=.2, life=tallest if k == 0 else c.life(0, .5))
+        shoulders = 5 if k < 3 else 3
+        for j in range(shoulders):  # that came up beside it, each lower
+            angle, radius, up, far = 2 * math.pi * (j + lot(0, .9)) / 5, wide * lot(.5, .85), top * lot(.3, .85), wide * lot(.6, 1.2)
+            c.turret((at[0] + far * math.cos(angle), at[1] + far * math.sin(angle), 0), min(radius, .7 * up), up, lean=own,
+                     old=min(max(old + lot(-.2, .35), 0), 1) * .7, bulb=.12, life=c.life(0, .5))
+    crowd = 28
+    for k in range(crowd):  # and the broad low mass that they come out of
+        angle, far = 2.39996 * k + .4 * lot(-1, 1), math.sqrt((k + .5) / crowd)
+        radius = _mix(.11, .065, far) * lot(.8, 1.2)
+        top = high * lot(.16, .44) * (1 - .6 * far ** 3)
+        c.turret((*c._round(angle, far * slim * (.5 - .7 * radius)), 0), min(radius, .7 * top), top, lean=lean, bulges=6, old=max(lot(-.4, .6) * far, 0), life=c.life(0, .5))
+    c.shreds(20, 1, .6 * high, .01, .04)
     return tallest
 
 
 def congestus(c: Puffs) -> None:
     """A mountain of turrets."""
-    c.heads, c.edge, c.thick, c.base = .1, .05, 1000, True
+    c.heads, c.edge, c.thick, c.base = .085, .05, 600, True
     _tower(c, c.high, (0, 0), 1)
 
 
 def cumulonimbus(c: Puffs) -> None:
     """The storm's tower through its sheet of ice."""
-    c.heads, c.edge, c.thick, c.base = .1, .05, 1400, True
+    c.heads, c.edge, c.thick, c.base = .065, .055, 1000, True
     lot, high, wind = c.lot, c.high, c.wind
     side, up = np.array([wind[1], -wind[0], 0]), np.array([0, 0, 1.0])
-    tower = _tower(c, high * .97, wind[:2] * .12, .85)
+    tower = _tower(c, high * .97, wind[:2] * .12, .9)
     ice = (.45, 1.6, 1.5, 2.0)  # its sheet begins where the tower has come so high, and spreads for as long as there is any of it;
 
     def up_with(share: float) -> np.ndarray:  # by then half as high as it will be, so what is higher in the end comes up in it
         return up * (high * max(share - .55, 0))
     head = wind * (.12 * high)  # where the tower goes through its sheet
-    for _ in range(5):  # and still pushes up: a dome above it
-        radius, x, y, z = lot(.09, .15), lot(-.1, .1), lot(-.1, .1), lot(.98, 1.05)
+    for _ in range(6):  # and still pushes up: a dome above it
+        radius, x, y, z = lot(.07, .13), lot(-.1, .1), lot(-.1, .1), lot(.98, 1.06)
         c.puff(head + (x, y, high * z - .6 * radius), radius, life=tower, rises=(up + wind * .12) * high)
-    # The tower opens into the sheet on all sides, like the mouth of a horn, more so down the wind.
-    down, back, wide, deep = lot(1.5, 2.1), lot(.42, .6), lot(.6, .85), high * lot(.07, .1)
-    rings, round_ = 8, 15
+    # The tower opens into the sheet on all sides, like the mouth of a horn, more so down the wind, and its heads get smoother up there.
+    down, back, wide, deep = lot(1.4, 2.0), lot(.4, .58), lot(.6, .85), high * lot(.07, .1)
+    rings, round_ = 9, 17
     for j in range(rings):
         k = (j + .5) / rings
         for n in range(round_):
-            t, radius, flat = 2 * math.pi * (n + .5 * (j & 1) + lot(-.3, .3)) / round_, lot(.08, .12) * (1 + .35 * k), _mix(1, .45, k) * lot(.85, 1.1)
-            out = np.array([math.cos(t), math.sin(t), 0]) * _mix(.16, .44, k * k) + wind * (.42 * k * k)
-            top = _mix(.66, .945, k)
-            c.puff(head + out + up * (high * top - .5 * radius * flat), radius, flat=flat, heads=_mix(1, .3, k), life=ice, rises=out + up_with(top))
-    # The sheet: one flat body, flat above, thick at the tower and thinner toward its rim, that lies longer down the wind than against
-    # it. Its rim is thick and lumpy against the wind, and down the wind it ends in threads.
-    many, waves = 230, [(n, .3 / n * lot(.5, 1), lot(0, 2 * math.pi)) for n in (2, 3, 5, 7)]
+            t, radius, flat = 2 * math.pi * (n + .5 * (j & 1) + lot(-.3, .3)) / round_, lot(.07, .11) * (1 + .5 * k), _mix(1, .4, k) * lot(.85, 1.1)
+            out = np.array([math.cos(t), math.sin(t), 0]) * _mix(.15, .42, k * k) + wind * (.4 * k * k)
+            top = _mix(.66, .94, k)
+            c.puff(head + out + up * (high * top - .5 * radius * flat), radius, flat=flat, heads=_mix(1, .15, k), life=ice, rises=out + up_with(top))
+    # The sheet: ice, smooth and without heads but against the wind, flat above, thick at the tower; it lies longer down the wind than
+    # against it, and there and to its sides it thins to a veil that nothing ends.
+    many, waves = 420, [(n, .3 / n * lot(.5, 1), lot(0, 2 * math.pi)) for n in (2, 3, 5, 7, 11)]
     for k in range(many):
-        s, t = math.sqrt((k + .5) / many), 2.39996 * k + lot(-.2, .2)
+        s, t = ((k + .5) / many) ** .55, 2.39996 * k + lot(-.2, .2)
         with_it = .5 + .5 * math.cos(t)  # 0 against the wind, 1 with it
         rim = 1 + .5 * sum(a * math.sin(n * t + by) for n, a, by in waves)
-        out = wind * (.5 * (down - back) * s * s + .5 * (down + back) * s * math.cos(t) * rim) + side * (wide * s * math.sin(t) * rim * (1 - .3 * with_it))
-        ends = s ** 3 * with_it  # how much it is one of the threads at its end
-        radius = _mix(.19, .1, s) * lot(.85, 1.15)
-        tall = _mix(deep, _mix(.035, .008, with_it) * high, s ** .8) * lot(.9, 1.1)
-        c.puff(head + out + up * (high * (.975 + .01 * s) - tall), radius, flat=tall / radius, heads=_mix(_mix(.5, .8, s * (1 - with_it)), .25, with_it * s),
-               torn=min(1.1 * ends, .95), thin=1 - .96 * ends ** .7, streaks=min(3 * s * with_it, 1), life=ice, rises=out + up_with(.975))
+        out = wind * (.5 * (down - back) * s * s + .5 * (down + back) * s * math.cos(t) * rim) + side * (wide * s * math.sin(t) * rim * (1 - .25 * with_it))
+        far = s * (.45 + .55 * with_it)  # how far it is from where it is fed
+        radius, tall = _mix(.17, .15, s) * lot(.8, 1.25), _mix(deep, .022 * high, min(1.15 * far, 1) ** .7) * lot(.85, 1.15)
+        c.puff(head + out + up * (high * (.965 + .015 * s + lot(-.006, .006)) - tall), radius, flat=tall / radius, heads=_mix(.12 * (1 - far), .55, max(1 - 2.5 * with_it, 0) * s),
+               torn=min(1.3 * max(far - .4, 0), .8), thin=max(max(1 - 1.05 * far, 0) ** 2.6 * lot(.5, 1.1), .0008), streaks=min(1.6 * far, 1), life=ice, rises=out + up_with(.975))
 
 
 KINDS = {"cumulus": (cumulus, .45, "fair", "the heap of a fine day"), "congestus": (congestus, 1.0, "towering", "a mountain of turrets"),

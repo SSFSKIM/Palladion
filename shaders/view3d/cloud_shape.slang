@@ -22,7 +22,8 @@ struct Form {
     float3 seed; float billow;
     float2 wind;
     float floor, high;        // where all of it ends below, and how high it is from there
-    float torn; uint pad0, pad1, pad2;  // how much of what has stopped growing is
+    float torn;               // how much of what has stopped growing is
+    uint based; uint pad0, pad1;  // whether it ends below as clouds do
 };
 struct Cell { float form; uint mood; };
 struct Push {
@@ -37,6 +38,10 @@ struct Push {
 
 static const float kNear = 0.3, kRise = 0.5, kTear = 1.3;  // over what part of a lump balls share a place; of a head's height, where the surface was; and how deep it is torn, in lumps
 static const float kFan = 10.0;    // in lumps: how far against the wind the place is from which a sheet's streaks spread
+static const float kFeet = 0.35, kSags = 0.6;  // in lumps: how uneven its base is, over about one of them and over several
+// Rising air turns to mist at the base and gets thicker from there on, so that one sees into a cloud from below: over what share of its
+// height, and how much of it there is at the base.
+static const float kThickens = 0.3, kFirstMist = 0.1;
 static const float kStands = 1.5;  // a head of its whole height stands on what is so wide for its size
 static const uint kBlock = 8u, kThreads = kBlock * kBlock * kBlock, kMost = 1024u;
 // A block takes so many balls at a time, those of them that say anything of it in their order: so all of them count, however many,
@@ -121,6 +126,7 @@ float3 streaks(Form h, float3 at) {
 }
 Cell made(Form h, float3 p, Said o, float3 moved) {
     float under = -o.common, torn = o.lumpsTorn.y, base = p.z - h.floor;
+    const float thin = saturate(o.thin) * (h.lump > 0.0 && h.based != 0u ? lerp(kFirstMist, 1.0, pow(saturate(base / (kThickens * h.high)), 2.0 / 3.0)) : 1.0);
     if (h.lump > 0.0) {
         if (under > -h.lump) {  // else no head comes as far
             const float tile = 0.25 / h.lump, high = saturate(base / h.high);
@@ -135,13 +141,13 @@ Cell made(Form h, float3 p, Said o, float3 moved) {
             const float much = o.lumpsTorn.x * lerp(1.0, 0.5, cloudBase(base / h.billow, out.z)) * lerp(0.7, 1.1, grows);
             const float3 drawn = float3(h.wind, 0.0) * sqrt(0.85 * o.sheet);
             float size = h.lump, heads = kHigh * much * cloudRound(torn);
-            const float busy = kBusy * cloudBusy(g.noise, g.linear, at / h.billow + float(CLOUD_HEADS) * h.seed);
+            const float busy = kBusy * lerp(cloudBusy(g.noise, g.linear, at / h.billow + float(CLOUD_HEADS) * h.seed), 0.85, smoothstep(0.55, 0.95, grows));  // where it grows it boils
             // Heads wider than what they stand on would break it up.
             for (uint k = 0u; size > 1.5 * h.billow; ++k, size *= 0.5, heads *= kLower)
                 cloudGrow(g.noise, g.linear, at - o.sheet * shift + h.seed * (size * float(CLOUD_HEADS)), under, out, size, heads * (k != 0u ? busy : 1.0) * min(kStands * o.wide / size, 1.0), kRise, 1.0, drawn, k);
             under += 0.5 * h.billow - a.y * cloudThreads(torn) * kTear * h.lump * much * min(o.wide / h.lump, 1.0);  // the walk's heads take away
             const float rim = 0.35 * h.lump;
-            base = 1.4 * base + ((a.y - 0.5) + (wide.y - 0.5)) * 0.2 * h.lump;
+            base = 1.4 * base + ((a.y - 0.5) * kFeet + (wide.y - 0.5) * kSags) * h.lump;
             const float meet = max(rim - abs(under - base), 0.0) / rim;
             under = min(under, base) - 0.25 * meet * meet * rim;
         }
@@ -153,7 +159,7 @@ Cell made(Form h, float3 p, Said o, float3 moved) {
     under = min(under, min(room.x, min(room.y, room.z)) - 1.0);
     // Outside, a way that is safe to go: between two heads they are nearer than their tops are high.
     if (under <= 0.0) under = min(0.4 * under, -(o.away - 0.75 * h.lump - 1.0) / kFree);
-    return {under / h.billow, uint(saturate(torn) * 65535.0 + 0.5) | uint(sqrt(saturate(o.thin)) * 65535.0 + 0.5) << 16u};
+    return {under / h.billow, uint(saturate(torn) * 65535.0 + 0.5) | uint(sqrt(thin) * 65535.0 + 0.5) << 16u};
 }
 Came cameAt(uint n, float3 f) {
     const uint up = kAcross * kAcross;
