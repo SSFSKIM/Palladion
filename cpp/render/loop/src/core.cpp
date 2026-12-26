@@ -932,6 +932,11 @@ bool Core::needsInstance(AttemptId id) const {
   return config_.mutation == Mutation::PinUntilCommit || p < Phase::Eligible || p == Phase::Draining;
 }
 
+bool Core::trusted(Key key, std::uint64_t generation) const {
+  const auto it = claims_.find(key);
+  return it != claims_.end() && it->second.gen == generation && it->second.state == ClaimState::Trusted;
+}
+
 bool Core::evictProduct(Key key, std::uint64_t generation) {
   if (config_.mutation == Mutation::KeepProducts) return false;
   auto it = claims_.find(key);
@@ -1852,7 +1857,8 @@ void Core::onInstantiated(const Event& e) {
   a->walksAgain = e.over && a->rounds.size() == 1 && config_.mutation != Mutation::JudgedBeforeTrust;
   if (config_.frameLimit && total > config_.frameLimit && a->rounds.size() == 1 && !a->walksAgain) {
     failJob(*a, Failure::Impossible,
-            "a frame of " + std::to_string(total) + " bytes is larger than the frame budget could ever hold");
+            "a frame needs " + std::to_string((total >> 20) + 1) + " MB of the card, more than the " + std::to_string(config_.frameLimit >> 20) +
+                " MB that frames could ever hold: fewer steps of the shutter, a smaller picture or shapes of fewer points need less");
     return;
   }
   // Its adoptions are ordinary claims now; one the instance does not publish (its graph reads it instead) is given up:

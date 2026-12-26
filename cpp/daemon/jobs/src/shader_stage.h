@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <future>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -37,8 +38,9 @@ class ShaderStage {
     std::uint32_t source = 0;  // the resource, in the build
     ir::Hash hash;             // and in the package
     std::string file;          // the one that holds the type
+    std::set<std::string> quiet;  // those that want no advice: they hold a line `// advice: off`
     std::string type;
-    bool texel = false, full = false, material = false, space = false;
+    bool texel = false, full = false, material = false, paint = false, space = false;
     std::uint32_t node = 0;  // the first that names it
     std::future<std::shared_ptr<const shaderc::wire::ReplyT>> reply;
     std::shared_ptr<const shaderc::wire::ReplyT> got;

@@ -43,14 +43,23 @@ float2 chromaChange(VideoRows m, float3 d) {
 
 // The chroma of the blocks of a group, of 64x8 where it is 128 px wide, and of 8x8 where it is one square: of each block that
 // of its left column and that of its right one, or twice its sample where that sits at the top left.
+#ifndef FUSED_SQUARES  // all of whose groups are one (fused_squares.slang)
 groupshared float4 wideChroma[512];
+#endif
 groupshared float4 squareChroma[64];
 void keepChroma<let ACROSS : uint>(uint2 at, float4 chroma) {
-    if (ACROSS == 64u) wideChroma[64u * at.y + at.x] = chroma;
-    else squareChroma[8u * at.y + at.x] = chroma;
+#ifndef FUSED_SQUARES
+    if (ACROSS == 64u) {
+        wideChroma[64u * at.y + at.x] = chroma;
+        return;
+    }
+#endif
+    squareChroma[8u * at.y + at.x] = chroma;
 }
 float4 keptChroma<let ACROSS : uint>(int2 at) {
+#ifndef FUSED_SQUARES
     if (ACROSS == 64u) return wideChroma[64 * at.y + at.x];
+#endif
     return squareChroma[8 * at.y + at.x];
 }
 // Where a block lies: in its group, and in the picture, whose first blocks and number of blocks each way these are.

@@ -59,6 +59,7 @@ void draw2_parts(Encoder& e, const Draw2& d) {
   }
   if (d.field) e.hash(d.field->hash);
   if (d.form) e.hash(d.form->hash);
+  if (d.shader) e.hash(d.shader->hash);
   if (d.edge) e.hash(d.edge->hash);
   if (d.rest) e.hash(d.rest->hash);
 }
@@ -107,15 +108,25 @@ Hash stop_list_hash(const StopList& l, Bytes* preimage) {
   return e.done();
 }
 
+static bool names_output(const ValueColor& c) { return c.value == schema::SurfaceValue::Formula || (c.value == schema::SurfaceValue::Vertex && c.output != 0xFFFFFFFFu); }
+
 std::size_t draw3_length(const Draw3& d) {
   std::size_t n = 8 + kDraw3Domain.size() + 1 + 32 + 8 + sizeof(Pose) * d.model.size() + 36 + 3;
-  if (d.kind != Draw3::Kind::Mesh) n += 8 + 4 * d.kernel.outputs.size() + 4 + 8 + 4 * d.kernel.params.size() + 8 + 16;
-  if (d.color_by) n += 1 + 8 + 32 + 4 + (d.color_by->value == schema::SurfaceValue::Formula ? 4 : 0) + (d.color_by->scale ? 2 + 12 + 8 + 4 * d.color_by->scale->edges.size() : 0);
+  if (d.kind == Draw3::Kind::Shape) n += 8 + 32 * d.shape->samples.size() + 8 + (d.shape->at.size() + 1) * sizeof(Shape::At) + 4 + 1 + 4;
+  if (d.kind == Draw3::Kind::Shape && d.shape->skinned()) {
+    n += 32 + 8;
+    for (const auto& b : d.shape->bent) n += 8 + sizeof(float) * b->size();
+  }
+  if (d.kind == Draw3::Kind::Kernel) n += 8 + 4 * d.kernel.outputs.size() + 4 + 8 + 4 * d.kernel.params.size() + 8 + 16 + (d.kernel.texture_count ? 4 + 8 + 32 * d.kernel.textures.size() : 0);
+  if (d.color_by) n += 1 + 8 + 32 + 4 + (names_output(*d.color_by) ? 4 : 0) + (d.color_by->scale ? 2 + 12 + 8 + 4 * d.color_by->scale->edges.size() : 0);
   if (d.lines) n += 8 + 16 + 4 + 8;
   if (!d.maps.empty()) n += 8 + 4 + (1 + 32 + 5 + 4 + sizeof(Affine2)) * d.maps.size();
   if (!d.cut_by.empty()) n += 8 + 4 * d.cut_by.size() + 1 + 12 + 4 + 8 + sizeof(CutterPlace) * d.exact.size();
   if (d.shader) n += 32;
   if (d.inside_of) n += 4;
+  if (d.material.specular != 1) n += 4;
+  if (d.material.throws != 1) n += 4;
+  if (d.layers) n += sizeof(SurfaceLayers);
   if (d.copied) n += 32 + 4 + 8 + sizeof(Mat4) * d.copied->below.size() + 1 + (d.copied->looks ? 32 + sizeof d.copied->own : 0) + (d.copied->params.empty() ? 0 : 8 + sizeof(Copied::Param) * d.copied->params.size());
   return (n + 63) / 64 * 64;
 }
@@ -131,22 +142,34 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   const auto vec = [&](const auto& v) { put(std::uint64_t(v.size())), raw(v.data(), sizeof(v[0]) * v.size()); };
   const auto byte = [&q](unsigned v) { *q++ = std::uint8_t(v); };
   put(std::uint64_t(kDraw3Domain.size())), raw(kDraw3Domain.data(), kDraw3Domain.size());
-  byte(unsigned(d.kind));
+  byte(unsigned(d.kind) | (d.kernel.texture_count ? 2u : 0u));
   if (d.kind == Draw3::Kind::Mesh) {
     put(d.mesh);
+  } else if (d.kind == Draw3::Kind::Shape) {
+    static_assert(sizeof(Shape::At) == 12);
+    const Shape& s = *d.shape;
+    put(s.mesh), vec(s.samples), vec(s.at), put(s.middle), put(s.step), byte((s.carried ? 1u : 0u) | (s.skinned() ? 2u : 0u)), put(s.uv_area);
+    if (s.skinned()) {
+      put(s.skin), put(std::uint64_t(s.bent.size()));
+      for (const auto& b : s.bent) vec(*b);
+    }
   } else {
     const Kernel& k = d.kernel;
     put(k.kernel), vec(k.outputs), put(k.leaf_count), vec(k.params), put(k.u_samples), put(k.v_samples), put(k.domain);
+    if (k.texture_count) {
+      put(k.texture_count), put(std::uint64_t(k.textures.size()));
+      for (const FrameTexture& t : k.textures) put(texture_hash(t));
+    }
   }
   vec(d.model);
   const Material& m = d.material;
   put(m.base_color), put(m.metalness), put(m.roughness), put(m.emission);
-  byte(d.translucent), byte(unsigned(d.domain) | (d.shader ? 2u : 0u) | (d.cut_by.empty() ? 0u : 4u) | (d.inside_of ? 8u : 0u));
+  byte(d.translucent), byte(unsigned(d.domain) | (d.shader ? 2u : 0u) | (d.cut_by.empty() ? 0u : 4u) | (d.inside_of ? 8u : 0u) | (m.specular != 1 ? 16u : 0u) | (m.throws != 1 ? 32u : 0u) | (d.layers ? 64u : 0u));
   byte((d.double_sided ? 1u : 0u) | (d.casts_shadows ? 2u : 0u) | (d.color_by ? 4u : 0u) | (d.maps.empty() ? 0u : 8u) | (d.glass ? 16u : 0u) |
        (d.lines ? 32u : 0u) | (d.vertex_colors ? 64u : 0u) | (d.copied ? 128u : 0u));
   if (const auto& c = d.color_by) {
     byte(unsigned(c->value) | (c->scale ? 16u : 0u)), put(c->low), put(c->high), put(c->stops ? c->stops->hash : Hash{}), put(c->share);
-    if (c->value == schema::SurfaceValue::Formula) put(c->output);
+    if (names_output(*c)) put(c->output);
     if (c->scale) byte(c->scale->ratio), byte(c->scale->falls), put(c->scale->none), vec(c->scale->edges);
   }
   if (!d.maps.empty()) {
@@ -160,6 +183,10 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   if (!d.cut_by.empty()) vec(d.cut_by), byte((d.body ? 1u : 0u) | (d.cut_color ? 2u : 0u)), put(d.cut_color.value_or(Vec3{})), put(d.joint), vec(d.exact);
   if (d.shader) put(d.shader->hash);
   if (d.inside_of) put(*d.inside_of);
+  if (m.specular != 1) put(m.specular);
+  if (m.throws != 1) put(m.throws);
+  static_assert(sizeof(SurfaceLayers) == 32);  // no bytes between them
+  if (d.layers) put(*d.layers);
   if (const auto& c = d.copied) {
     put(c->places->hash), put(c->child), vec(c->below), byte((c->looks ? 1u : 0u) | (c->params.empty() ? 0u : 2u));
     if (c->looks) put(c->looks->hash), put(c->own);
@@ -182,9 +209,13 @@ Hash run3_hash(std::span<const Hash> draws, Bytes* preimage) {
   return e.done();
 }
 
-Hash card_content_hash(std::span<const Draw2> draws, Bytes* preimage) {
-  return draw2_list_hash(kCardContentDomain, draws.size(),
-                         [&](std::size_t r, std::uint8_t* out) { return encode_draw2(draws[r], out); }, preimage);
+Hash card_content_hash(std::span<const Draw2> draws, std::span<const DrawGroup> groups, Bytes* preimage) {
+  const Hash list = draw2_list_hash(kCardContentDomain, draws.size(), [&](std::size_t r, std::uint8_t* out) { return encode_draw2(draws[r], out); },
+                                    groups.empty() ? preimage : nullptr);
+  if (groups.empty()) return list;
+  Encoder e(kCardGroupsDomain, preimage);
+  groups_parts(e, groups);
+  return e.hash(list).done();
 }
 
 Hash card_leaf(const Card& c, Bytes* preimage) {
@@ -192,6 +223,7 @@ Hash card_leaf(const Card& c, Bytes* preimage) {
   e.count(c.plane).raw(c.plane.data(), sizeof(Mat4) * c.plane.size());
   e.u8(std::uint8_t(c.domain)).hash(c.content ? c.content->hash : Hash{});
   if (c.still) e.u8(1);  // else the bytes from before it
+  if (const auto& l = c.layer) e.u8(2).f32(l->opacity).f32(l->brightness).u8(std::uint8_t(l->blend)).f32(l->nearest).u32(l->rank).u32(l->ground);
   return e.done();
 }
 
@@ -201,6 +233,9 @@ Hash view_hash(const View& v, Bytes* preimage) {
   e.count(v.steps);
   for (const CameraStep& s : v.steps)
     e.f32s(s.view_from_world).u8(std::uint8_t(s.projection)).f32(s.vertical_fov).f32(s.ortho_height).f32(s.near).f32(s.far);
+  if (v.middle != Vec2{}) e.f32s(v.middle);
+  if (std::ranges::any_of(v.steps, &CameraStep::lens))  // after the steps, whose number says that it follows
+    for (const CameraStep& s : v.steps) e.f32(s.shift[0]).f32(s.shift[1]).f32(s.aperture).f32(s.focus);
   return e.done();
 }
 
@@ -210,10 +245,10 @@ namespace {
 bool usual_light(const Scene3& s) {
   const auto usual = [](const Lamp& l) {
     return l.kind == schema::LightKind::Directional && l.angular_size == float(ir::kSunAngularSize) && l.casts_shadows &&
-           l.width == 0 && l.height == 0 && !l.two_sided && l.value.steps.empty();
+           l.width == 0 && l.height == 0 && !l.two_sided && l.value.steps.empty() && l.value.at(0).specular == 1 && l.value.at(0).diffuse == 1;
   };
   const SkyValue& sky = s.sky.at(0);
-  return std::all_of(s.lamps.begin(), s.lamps.end(), usual) && s.sky.steps.empty() && s.fill.dark() && !s.picture &&
+  return std::all_of(s.lamps.begin(), s.lamps.end(), usual) && s.sky.steps.empty() && s.fill.dark() && s.sent.places.empty() && !s.picture &&
          ir::same_light(sky, SkyValue{sky.overhead, sky.overhead, sky.overhead});
 }
 
@@ -222,14 +257,20 @@ bool usual_light(const Scene3& s) {
 Hash cloud_hash(const Cloud& c, Bytes* preimage) {
   Encoder e(kCloudDomain, preimage);
   e.count(c.balls);
-  for (const Cloud::Ball& b : c.balls) e.f32s(b.at).f32(b.radius);
+  for (const Cloud::Ball& b : c.balls) e.f32s(b.at).f32(b.radius).f32(b.flat).f32(b.thin);
+  e.f32(c.billow).f32(c.floor).u8(c.ages);
+  if (c.ages) e.f32s(c.low).f32s(c.high);
+  if (c.billow > 0) {
+    for (const Cloud::Ball& b : c.balls) e.f32(b.lumps).f32(b.torn).f32(b.sheet).f32s(b.moved);
+    e.f32(c.lump).f32(c.soft).f32(c.torn).f32s(c.wind).f32s(c.seed);
+  }
   return e.done();
 }
 namespace {
 void put_density(Encoder& e, const Density& d) {
   e.u8(std::uint8_t(d.kind)).u8(d.covers).u8(std::uint8_t(d.domain)).f32s(d.color).f32(d.amount).f32s(d.shape).count(d.pose);
   for (const Pose& p : d.pose) e.f32s(p.turn).raw(p.at.data(), sizeof p.at);
-  if (d.cloud) e.hash(d.cloud->hash);
+  if (d.cloud) e.hash(d.cloud->hash).u8(d.lit).u64(d.lamps);
   if (d.shader) e.hash(d.shader->hash).u8(d.boxed).f32s(d.low).f32s(d.high);
 }
 }  // namespace
@@ -239,6 +280,31 @@ Hash clouds_hash(const Scene3& s) {
   for (const Density& d : s.densities)
     if (d.kind == Density::Kind::Cloud) put_density(e, d);
   return e.done();
+}
+Hash clouds_light_hash(const Scene3& s, std::size_t step) {
+  Encoder e(kCloudsLightDomain, nullptr);
+  std::uint64_t asked = 0;
+  for (const Density& d : s.densities) {
+    if (d.kind != Density::Kind::Cloud || !d.lit) continue;
+    asked |= d.lamps;
+    const Pose& p = d.pose.size() == 1 ? d.pose[0] : d.pose.at(step);
+    e.hash(d.cloud->hash).u64(d.lamps).f32s(d.color).f32(d.amount).f32s(p.turn).raw(p.at.data(), sizeof p.at);
+  }
+  // The lamps that some cloud asks for, by where they stand in the scene: a camera that goes about changes none of it.
+  for (std::size_t k = 0; k < s.lamps.size(); ++k) {
+    const Lamp& l = s.lamps[k];
+    const LampValue& v = l.value.at(step);
+    if (!(asked >> k & 1)) continue;
+    e.u64(k).u8(std::uint8_t(l.kind)).f32s(v.direction).f32s(v.color).f32(v.strength);
+    if (l.kind == schema::LightKind::Rectangle) e.f32(l.width).f32(l.height).u8(l.two_sided).raw(v.place.data(), 12 * sizeof(float));
+    if (l.kind == schema::LightKind::Ball) e.f32(v.radius).f32(v.angle).f32(v.softness);
+    if (l.kind == schema::LightKind::Directional) continue;
+    const Vec3d at = lamp_place(s, l.kind == schema::LightKind::Ball ? v.at.data() : v.place.data() + 12);
+    e.raw(at.data(), sizeof at);
+  }
+  const SkyValue& sky = s.sky.at(step);
+  const FillValue& fill = s.fill.at(step);
+  return e.f32s(sky.overhead).f32s(sky.horizon).f32s(sky.ground).f32s(fill.color).f32s(fill.mirrored).f32(fill.apart).done();
 }
 Hash density_hash(const Scene3& s, const Density& d) {
   Encoder e(kDensityDomain, nullptr);
@@ -257,6 +323,23 @@ Hash densities_hash(std::span<const Density> all, schema::Look look, Bytes* prei
   Encoder e(kDensitiesDomain, preimage);
   e.u8(std::uint8_t(look)).count(all);
   for (const Density& d : all) put_density(e, d);
+  return e.done();
+}
+
+Hash lines_hash(std::span<const Lines> all, schema::Look look, Bytes* preimage) {
+  Encoder e(kLinesDomain, preimage);
+  e.u8(std::uint8_t(look)).count(all);
+  for (const Lines& l : all) {
+    e.hash(l.places ? l.places->hash : Hash{}).present(bool(l.looks));
+    if (l.looks) e.hash(l.looks->hash);
+    for (const std::uint32_t v : l.values) e.u32(v);
+    e.raw(l.origin.data(), sizeof l.origin).u8(l.color_width).u8(l.color_encoded).u32(l.rows);
+    e.u8(l.dots).u8(l.closed).u8(l.covers).u8(l.in_space).u8(std::uint8_t(l.cap)).u8(std::uint8_t(l.domain));
+    e.f32s(l.color).f32(l.opacity).f32(l.width).f32(l.most_smear).f32(l.blur).count(l.pose);
+    for (const Pose& p : l.pose) e.f32s(p.turn).raw(p.at.data(), sizeof p.at);
+    e.count(l.part).raw(l.part.data(), sizeof(Vec2) * l.part.size()).present(bool(l.copied));
+    if (const auto& c = l.copied) e.hash(c->places ? c->places->hash : Hash{}).u32(c->child).count(c->below).raw(c->below.data(), sizeof(Mat4) * c->below.size());
+  }
   return e.done();
 }
 
@@ -281,6 +364,7 @@ Hash uncut_scene_hash(const Scene3& s, Bytes* preimage) {
     for (std::size_t k = 0; k < steps; ++k) e.hash(light_step_hash(s, k));
   }
   if (!s.densities.empty()) e.hash(densities_hash(s.densities, s.air_look));  // the lights before it say how many hashes are theirs
+  if (!s.lines.empty()) e.hash(lines_hash(s.lines, s.air_look));              // of another domain than the one before
   if (!s.lamps_of.empty()) {
     Encoder of(kDrawLampsDomain);
     of.count(s.draw_lamps);
@@ -308,13 +392,23 @@ Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage) {
     const LampValue& v = l.value.at(step);
     e.u8(std::uint8_t(l.kind)).f32(l.angular_size).f32(l.width).f32(l.height).u8(l.two_sided ? 1 : 0).u8(l.casts_shadows ? 1 : 0);
     e.f32s(v.direction).f32s(v.place).f32s(v.color).f32(v.strength);
+    if (v.specular != 1 || v.diffuse != 1) e.raw("parts", 5).f32(v.specular).f32(v.diffuse);
     if (l.kind != schema::LightKind::Ball) continue;
     e.f32s(v.at).f32(v.radius).f32(v.angle).f32(v.softness).count(l.stands_in);
     for (const std::uint32_t d : l.stands_in) e.u32(d);
   }
   const SkyValue& sky = s.sky.at(step);
   e.f32s(sky.overhead).f32s(sky.horizon).f32s(sky.ground).f32s(s.fill.at(step).color);
-  if (s.fill.at(step).lean != Vec3{}) e.f32s(s.fill.at(step).lean);
+  if (sky.apart != 0) e.raw("sky apart", 9).f32s(sky.mirrored[0]).f32s(sky.mirrored[1]).f32s(sky.mirrored[2]);
+  if (s.fill.at(step).apart != 0) e.raw("fill apart", 10).f32s(s.fill.at(step).mirrored);
+  if (!s.sent.places.empty()) {
+    e.count(s.sent.places).f32(s.sent.near);
+    const ir::SentValue& v = s.sent.light.at(step);
+    for (std::size_t k = 0; k < s.sent.places.size(); ++k) {
+      e.f32s(s.sent.places[k]).f32(s.sent.reaches[k]);
+      for (const auto& four : v.at[k]) e.f32s(four);
+    }
+  }
   if (s.picture) {
     e.raw("picture", 7).hash(s.picture->image).u8(s.picture->seen ? 1 : 0).count(s.picture->caps);
     for (const SkyPicture::Cap& c : s.picture->caps) e.f32s(c.direction).f32(c.half_angle).f32(c.level);
@@ -397,6 +491,7 @@ Hash seen_layer_hash(const SeenLayer& l, Bytes* preimage) {
   e.hash(l.content ? l.content->hash : Hash{}).count(l.seen);
   for (const OverlayHeader& m : l.seen) e.raw(m.transform.data(), sizeof m.transform).raw(&m.stroke_scale, sizeof(double));
   e.f32(l.z).f32(l.blur).f32(l.opacity).f32(l.brightness).u8(std::uint8_t(l.blend));
+  if (l.rank) e.u32(l.rank).u32(l.ground).f32s(l.ends);
   return e.done();
 }
 
@@ -427,7 +522,7 @@ Hash finish_hash(const Finish& f, Bytes* preimage) {
   for (const float v : {f.bloom, f.bloom_from, f.halation, f.contrast, f.contrast_around, f.saturation}) e.f32(v);
   for (const auto& tint : {f.tint_darks, f.tint_lights})
     for (const float v : tint) e.f32(v);
-  e.f32(f.grain).f32(f.exposure).u64(std::uint64_t(f.time)).present(f.fixed != nullptr);
+  e.f32(f.grain).f32(f.exposure).f32(f.glare).f32(f.vignette).u64(std::uint64_t(f.time)).present(f.fixed != nullptr);
   if (f.fixed) e.hash(f.fixed->hash);
   return e.done();
 }
@@ -453,12 +548,18 @@ Hash field_sample_hash(const FieldSample& s, const Hash& values, Bytes* preimage
   return e.done();
 }
 
+Hash made_field_hash(const MadeField& f, Bytes* preimage) {
+  Encoder e(kMadeFieldDomain, preimage);
+  e.hash(f.maker->hash).u8(std::uint8_t(f.kind)).f32s(f.least).f32s(f.greatest);
+  return e.done();
+}
+
 Hash shader_call_hash(const ShaderCall& c, Bytes* preimage) {
   Encoder e(kShaderCallDomain, preimage);
   e.u8(std::uint8_t(c.point)).hash(c.program).count(c.values);
   for (const std::uint32_t v : c.values) e.u32(v);
   e.count(c.textures);
-  for (const ShaderCall::Texture& t : c.textures) e.present(bool(t.made)).hash(t.made ? t.made->hash : t.sample ? t.sample->hash : t.image);
+  for (const ShaderCall::Texture& t : c.textures) e.present(t.maker() != nullptr).hash(texture_hash(t));
   e.count(c.samplers);
   for (const ShaderCall::Sampler& s : c.samplers) e.present(s.smooth).u8(std::uint8_t(s.u)).u8(std::uint8_t(s.v));
   if (c.point == schema::ShaderPoint::DataTexel) e.u8(std::uint8_t(c.format)).u32(c.width).u32(c.height);
@@ -474,7 +575,7 @@ Hash around_hash(const Around& a, Bytes* preimage) {
   Encoder e(kAroundDomain, preimage);
   e.count(a.keys);
   for (const KeyView& k : a.keys) e.hash(k.seen->digest).f32s(k.origin);
-  e.f32(a.weight).count(a.still).raw(a.still.data(), a.still.size()).f32(a.reach).count(a.moving);
+  e.f32(a.weight).count(a.still).raw(a.still.data(), a.still.size()).f32(a.sky ? a.reach : -a.reach).count(a.moving);
   for (const Around::Box& b : a.moving) e.u32(b.draw).f32s(b.lo).f32s(b.hi).f32(b.loose);
   return e.done();
 }

@@ -28,9 +28,11 @@ from palladion.expr import Expr, Graph, Op
 from . import nodes as N
 from . import timing as T
 from .bounds import Bounds
+from .fields import SampledField
+from .rigs import Bent, Rig
 from .scales import ColorScale
 from .shaders import Shader
-from .tables import Copies, Table, may_read
+from .tables import Copies, Lines, Table, may_read
 
 ALL = -1  # as an instant: every one of the timeline
 _BEFORE = -2  # any frame before the scene's first: nothing has begun
@@ -152,6 +154,7 @@ class Reached:
         self._by_end: dict[int, tuple] = {}  # id(a property's clips) -> those that hold, by (end, start)
         self._tracks: dict[int, dict] = {}  # id(node) -> property id -> its clips as (start, end, clip)
         self._done: set = set()
+        self._still: set[int] = set()  # id(expression) of those without a time that were followed
         self._bounds = Bounds(at, core.frame, self._track, self._end, self._domains)
         self._walked: dict[tuple, Graph] = {}  # (an instant, a capture's) -> the expressions followed there
         self._todo: list = []
@@ -405,7 +408,7 @@ class Reached:
         if n.parent is not None:  # that of one with time of its own as it is drawn: where this is read, as it is then (`_need_seen`)
             for at in self._drawn(n.parent) if n.keeps_time() else (t,):
                 self.need(n.parent, at)
-        self._read(n, [x for v in n._props.values() for x in _exprs(v)], t, t)
+        self._read(n, [x for v in n.written(n._props).values() for x in _exprs(v)], t, t)
         self._read(n, N.outline_exprs(n), t, t)
         if isinstance(n, (N.Text, N.Equation, Shader)):  # a glyph node takes its ink from the text it is in
             for c in (*n.children, *((*n.makers(), *n.lamps) if isinstance(n, Shader) else ())):
@@ -414,8 +417,17 @@ class Reached:
             self.need(n.children[0], t, inside=True)  # its colours
         if isinstance(n, Table):  # which is written whole, a column that nothing reads too
             self._read(n, n.expressions(), t, t)
-        elif isinstance(n, Copies):  # and worked out at the time of what copies by it
+            for c in n.makers() if isinstance(n, SampledField) else ():
+                self._need_seen(n, c, t)
+        elif isinstance(n, (Copies, Lines)):  # and worked out at the time of what copies by it, or is a line through it
             self._read(n, n.table.expressions(), t, t)
+        if isinstance(n, Rig):
+            self._read(n, _exprs(n.expressions()), t, t)
+        if isinstance(bent := getattr(n, "bent", None), Bent):
+            self.need(bent.rig, t)
+        if isinstance(n, N.Camera) and n.upright is not None:  # the build finds it by where the camera comes from and goes
+            for x in n.upright.nodes()[:-1]:
+                self.need(x, ALL)
         if n.NAMES:  # what paints it; of a picture, all that its source draws
             for c in n.named():
                 self._need_seen(n, c, t, inside=isinstance(n, N.SoftPicture))
@@ -476,6 +488,8 @@ class Reached:
             self.need(n, t)
             if t > 0:
                 self.need(n, t - 1)
+            if e.on is not None:  # a ground is one whether it is shown or not
+                self.need(e.on, ALL)
         if isinstance(n, N.StepTrail):
             self.need(n.holder, ALL)
         if isinstance(n, N.Surface):
@@ -551,6 +565,14 @@ class Reached:
         for c in rows:
             self._need_seen(n, c.table, t)
             self._read(n, c.table.expressions(), t, captured)  # a formula is worked out at the time of who reads it
+
+    def _still_tables(self, n: N.Node | None, e: Expr, t: int) -> None:
+        """The tables that an expression without a time reads, by a point of its own: a surface over a field of heights."""
+        if e.op == Op.Const or id(e) in self._still:
+            return
+        self._still.add(id(e))
+        for c in Graph([e]).columns:
+            self._need_seen(n, c.table, t)
 
     # -- a property's clips ----------------------------------------------------------------
     def _track(self, n: N.Node) -> dict:

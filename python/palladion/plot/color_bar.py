@@ -520,8 +520,9 @@ class ColorBar(Owner):
 
     def _needed(self) -> np.ndarray:
         boxes = list(self._where(self._stops))
+        marks = {id(p) for p in (self._room, self.ticks, self.numbers, *self.ticks.submobjects, *self.numbers.submobjects)}  # `_where` has those
         for part in held(self):
-            if part is self._room or part is self.ticks or part is self.numbers:
+            if id(part) in marks:
                 continue
             groups = part._drawn_groups(False, placed=True) if part._owns_members() and not part.RIGID else part._placed_local_groups(False)
             boxes += [(*(a.min(axis=0))[:2], *(a.max(axis=0))[:2]) for a, _ in groups if len(a)]

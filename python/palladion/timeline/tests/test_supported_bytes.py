@@ -55,6 +55,7 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # foundation_seams' was retaken when its sun got casts_shadows=False, when an environment that states
 # none came to say so in its wire, and when the sun was said with P.Lamp, whose light has the lamp's
 # place, a bare group, beside it.
+# And again when a camera in perspective came to see to any distance: its far end is stated, and nothing else moved.
 # ranked_dice's and birthday's were retaken when a text took the arrow its face lacks from Noto Sans Math,
 # whose strokes are as heavy as its letters, and no longer from the equations' face.
 # live_tangent's, orbit's and tangent_zoom's were retaken when the registers of a number that counts came to be worked out
@@ -62,9 +63,10 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # Every one but foundation_seams', circle_area's and odd_sum's was retaken when a change of shape came into the object itself
 # (docs/doperpowers/specs/2026-12-24-c3-change-of-shape.md): the wire says a change another way, and each scene draws the outlines,
 # paint and order it drew.
+# tangent_zoom's again when the camera's frame came to move evenly.
 DIGESTS = {
     "linux": {
-        "foundation_seams": "4fb71b103b795f9b4dcd0b92f3bd5f3b136f5ec79484c47c71ca09f3dcc57327",
+        "foundation_seams": "781d623d675d1f9501cdb8e7fa5325f92fb7322da77649a20304324264df9c42",
         "expr_surface": None,  # its wire follows the host's BLAS kernel (the note above)
         # Native expressions stay live through the fades. Compared with the previous wire, the
         # only tracks removed were the released translation holds for vertex and rider and the
@@ -91,6 +93,7 @@ DIGESTS = {
         "midpoint": "be59c2eed1287650ddaa6db2ecea8f7427b193174c77dd0fca508ec0a8c04068",
         # The cells that come on after the formula are over it by their paint ranks; they share no pixel.
         "odd_sum": "39d174919237849a083736d6b2ad4647be4296a3ee60082cdc62733ef9d0e710",
+        "plate": None, "open_sea": None,  # their shaders' code, which follows the interface, is in the wire, and numpy's transforms
         "disc_method": None,  # its solids' points are NumPy's sines, whose last bits follow the host's CPU
     },
 }

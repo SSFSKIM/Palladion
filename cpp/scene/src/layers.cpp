@@ -290,7 +290,7 @@ LayerRule::Standing LayerRule::standing(const Listed& l, const OverlayStep& step
   if (p.lattice || p.clipped_curve || p.copies || l.apart || e_.fixed(p.entity)) return {};  // fixed: it may lie over a finish
   bool strokes = false;
   for (const Draw2* d : step.draws.subspan(l.first, l.count)) {
-    if (d->place == Place::Own || d->brightness > 1) return {};  // a kept part ends at white
+    if (d->place == Place::Own || d->brightness > 1 || shader_of(*d) || (d->picture && d->picture->view)) return {};  // a kept part ends at white, and a shader is told how large a pixel is
     strokes = strokes || d->stroke;
   }
   Standing out{-1, noted(times().links[l.node], links_[l.node], frame)};
@@ -464,7 +464,10 @@ std::shared_ptr<const OverlayStep> LayerRule::kept_content(std::uint32_t node, c
   if (std::ranges::any_of(all, [&](const Listed& x) { return e_.nodes[x.node].copies || beside(x.node, sc); })) return nullptr;
   if (may_pass_white(step)) return nullptr;  // light past white is more than a kept part's words hold
   bool strokes = false;
-  for (const Draw2* d : step.draws) strokes = strokes || d->stroke;
+  for (const Draw2* d : step.draws) {
+    if (shader_of(*d)) return nullptr;  // a shader is told how large a pixel is
+    strokes = strokes || d->stroke;
+  }
   // How large its space is in the frame as it was laid out, so in numbers that no movement of the camera is in.
   const auto laid_size = even_size(laid.affine);
   if (!laid_size) return nullptr;
@@ -646,6 +649,8 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
     }
     const std::shared_ptr<const LayerPictures>& pictures = r.pictures;
     if (pictures->contents.size() > 1 && !worth(pictures->contents.size())) continue;
+    // By what the frame's draw shows, which of one colour is its alpha's (make_soft_picture).
+    if (!drawn_.empty() && std::ranges::any_of(pictures->paints, [&](const SoftPaint& p) { return std::ranges::find(drawn_, p.picture->content->hash) != drawn_.end(); })) continue;
     if (!made) made = std::make_shared<std::vector<Draw2>>();
     instead.push_back({r.first, r.end, made->size(), pictures->paints.size()});
     for (const SoftPaint& paint : pictures->paints) {

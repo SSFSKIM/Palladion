@@ -36,6 +36,7 @@ even a pin to the child's own start.
 from __future__ import annotations
 
 import contextlib
+import sys
 from dataclasses import dataclass, replace
 from enum import Enum, auto
 from fractions import Fraction
@@ -53,6 +54,7 @@ from palladion.ir.schema_fb import ExprOp, NodeKind
 from .animation import _STAND_INS, TRANSFORM, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, played
 from .composition import AnimationGroup, Succession, _finish_of, _has_sequence, _reads_live, _written
 from .fixed_points import FixedPoints
+from . import whole
 from .replacements import _ACTIVE as _REPLACEMENTS
 from .replacements import Replacements
 from . import group_ends
@@ -60,7 +62,7 @@ from . import late_cues
 from . import mapped
 from . import owners
 from . import solve, stale
-from . import moments, moves, stepped, takeover, trails
+from . import footage, moments, moves, stepped, takeover, trails
 from .presence import PresenceMixin, _at_line, _Event, _name
 from .presence import _site as _item_site
 from .stands import Stands, _about_out
@@ -146,6 +148,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
     view = scene.__dict__.get("_view")  # the camera's view group, before any hook may make it (`view.py`)
     replaced = None
     try:
+        whole.place(scene)
         compiler = Compiler(scene, for_build=for_build)
         if at is not None:
             from .oneframe import OneFrame
@@ -157,16 +160,18 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
         also = () if last else compiler.outside() + ([made] if made is not None else [])
         with core.compiling(also=also, last=last), \
                 contextlib.nullcontext() if at is None else deferring():
-            from palladion import light
+            from palladion import light, maps
             from palladion.mobject import cuts
+            from palladion.timeline import view as view_of_scene
             from palladion.paint import edge, grain
             from palladion.mobject.effects import gather, settle_shadows
-            from palladion.rig import sheet
+            from palladion.rig import joined, sheet
             from palladion.theme import tokens
 
             light.place(core, compiler)
             tokens.place(scene)
             edge.place(core, compiler)
+            view_of_scene.prepare(scene, compiler)
             compiler.compile()
 
             settle_shadows(core, compiler.shapes.in_place() if "shapes" in compiler.__dict__ else ())
@@ -176,14 +181,19 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             sheet.settle(core, nets)
             light.settle(core, nets)  # it takes the place of what the others settle
             light.lamp.settle(core, compiler)
-            from .view import emit
+            view_of_scene.emit(scene, compiler)
+            if (held := sys.modules.get("palladion.figures.holding")) is not None and held._FIGURES:
+                from palladion.figures import glints
 
-            emit(scene, compiler)
+                glints.settle(core)  # by the camera and the lamps as they are now
             if "shapes" in compiler.__dict__:
                 compiler.shapes.bind_boxes()
             if compiler.traces():  # after the camera and the shapes have settled every read's node and frame
                 trails.bind_boxes(core.root)
             gather(core)
+            whole.settle(scene)
+            maps.settle(core)
+            joined.settle(core)
             moments.settle(compiler)  # last: every clip, and the frames each plays over
             if at is None:
                 cuts.check(compiler)
@@ -204,6 +214,8 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             if "shapes" in compiler.__dict__:
                 compiler.shapes.close()
             _REPLACEMENTS.reset(replaced)
+        whole.done(scene)
+        scene.__dict__.pop("_frame_stated", None)
         scene._view = view  # a group made during the compile, its indexing included, goes with it
         _STAND_INS.reset(token)
 
@@ -656,6 +668,7 @@ class Compiler(PresenceMixin):
         from palladion.mobject import plain_reads
 
         root = self.root_item
+        footage.anchor(self)
         self.touched: dict[int, tuple] = {}  # node id -> (node, the animation that writes it)
         self.stands = Stands(self)  # what every change of a turn, a lean and a size leaves a node as
         self.extra_exprs: list = []  # expressions of the clips written, for the trackers they read
@@ -778,6 +791,7 @@ class Compiler(PresenceMixin):
         stepped.emit(self)
         if self.traces():
             trails.emit(self)  # after presence, which says when a trail starts, and every clip its point reads
+        footage.emit(self)  # after presence too, with which a video begins
         self.never_on_screen()
         self._say_what_comes_back()
         self._hooks("_check_placed")  # on the tree the wire writes (a morph's end another scene holds)
@@ -807,8 +821,13 @@ class Compiler(PresenceMixin):
         """How each object stands before the camera, and the lamps by the solids, once every clip is written (`mobject/world.py`,
         `light/lamp.py`)."""
         from palladion import light
+        from palladion.mobject import membership
         from palladion.mobject.world import place
 
+        if membership.HELD[0]:
+            from palladion.figures import holding
+
+            holding.place(self)
         place(self)
         light.stand(self)
 
@@ -1226,6 +1245,7 @@ class Compiler(PresenceMixin):
     def instant(self, p) -> tuple:
         """The edge an item's point or a narration's word is measured from, and its exact offset."""
         if isinstance(p, TimePoint):
+            footage.find(self, p)
             iv = self.intervals.get(id(p.item))
             if iv is None:
                 place = self.places.get(id(p.item))

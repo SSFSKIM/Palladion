@@ -686,6 +686,18 @@ class Placement:
         finally:
             call.turning.pop()
 
+    def float_on(self, water, *, draught=None, drifts: bool = True) -> Placement:
+        """Has it go with the waves of `water`, a `P.Sea`: placed as it would lie on still water at z = 0, it rises, leans and is
+        carried to and fro from there, a large thing by the long waves alone, a deep one slowly. Whatever else a script does
+        with it, before or after, is done as on still water: `ship.animate.shift((40, 0, 0))` sails it over the waves.
+        `draught` is how deep it lies, what of it is below 0 unless stated. `drifts=False` holds it at its place, as an anchor
+        does. `water` is also any function f(x, y) that gives how high it is there, or (dx, dy, dz): a cart on hilly ground,
+        a leaf on a trembling skin."""
+        from palladion.water.riding import ride
+
+        ride(self, water, draught, drifts)
+        return self
+
     def flip(self, axis=C.UP, *, about_point=None, about_edge=None) -> Placement:
         return self.rotate(C.TAU / 2, axis, about_point=about_point, about_edge=about_edge)
 
@@ -1245,9 +1257,12 @@ class Placement:
         light = {w: kwargs.pop(w) for w in ("emission", "emission_strength", "unlit") if w in kwargs}
         if "opacity" in kwargs and not hasattr(self, "opacity"):  # which an attribute of that name would not change
             self.set_opacity(kwargs.pop("opacity"))
+        # Together, in whatever order they are written; and a line that is light takes a colour once it is a drawing.
+        if drawn := light.get("emission", "") is None:
+            self._shines(**light)
         for attr, value in kwargs.items():
             setattr(self, attr, value)
-        if light:  # together, in whatever order they are written
+        if light and not drawn:
             self._shines(**light)
         return self
 

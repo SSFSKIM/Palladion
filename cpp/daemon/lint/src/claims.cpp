@@ -123,8 +123,8 @@ std::vector<std::string> spoken_figures(const Speech& speech) {
   return out;
 }
 
-// What is drawn in space: a surface, light or mist in the air.
-bool solid(S::NodeKind k) { return k == S::NodeKind::Surface || k == S::NodeKind::Density; }
+// What is drawn in space: a surface, light or mist in the air, lines or points of light.
+bool solid(S::NodeKind k) { return k == S::NodeKind::Surface || k == S::NodeKind::Density || k == S::NodeKind::Lines; }
 
 // Whether the pictures tell if a node shows: a path, a text or what is in space, not a lamp or a tracker.
 bool judged(S::NodeKind k) {

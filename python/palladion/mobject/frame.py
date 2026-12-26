@@ -569,7 +569,7 @@ def standing(M) -> tuple:
 # -- an edit of a turn and a size that follow values -------------------------------------------
 def solid(node) -> bool:
     """Whether what `node` draws is 3D, itself or in part: then a turn of it is a turn in space, about OUT too."""
-    return node.KIND == fb.NodeKind.Surface or node.in_space or isinstance(node, CutterPlace) or any(solid(c) for c in node.children)
+    return node.KIND in (fb.NodeKind.Surface, fb.NodeKind.Lines) or node.in_space or isinstance(node, CutterPlace) or any(solid(c) for c in node.children)
 
 
 def stand_plain(node) -> None:
@@ -969,11 +969,12 @@ def map_live(node, points: np.ndarray) -> list:
 
 class Hull(NamedTuple):
     """What a solid's outline is made of, exactly: discs across its axis, `(z, radius, ball)` each, thickened by a ball;
-    or a box of these half sides, thickened by a ball."""
+    or a box of these half sides, thickened by a ball; or what lies between these points."""
 
     discs: tuple = ()
     half: tuple | None = None
     ball: float = 0.0
+    corners: tuple = ()
 
 
 def live_box(node, points: np.ndarray, hull: Hull | None = None) -> tuple[list, list]:
@@ -991,7 +992,7 @@ def box_under(M, place, hull: Hull, points=None) -> tuple[list, list]:
     """The box of what `hull` says (or, where it says nothing, of `points`, under a map that turns nothing) under
     `x -> M x + place`."""
     low, high = [], []
-    lo, hi = (points.min(0), points.max(0)) if not hull.discs and hull.half is None else (None, None)
+    lo, hi = (points.min(0), points.max(0)) if not hull.discs and hull.half is None and not hull.corners else (None, None)
     half = hull.half if lo is None else tuple(float(c) for c in (hi - lo) / 2)
     for i in range(3):
         row = M[i]
@@ -1006,6 +1007,11 @@ def box_under(M, place, hull: Hull, points=None) -> tuple[list, list]:
                                                             mul(row[2], row[2])))))
             low.append(add(middle, mul(-1.0, reach)))
             high.append(add(middle, reach))
+            continue
+        if hull.corners:
+            at = [add(add(add(place[i], mul(row[0], p[0])), mul(row[1], p[1])), mul(row[2], p[2])) for p in hull.corners]
+            low.append(_least(at, X.minimum))
+            high.append(_least(at, X.maximum))
             continue
         across = add(mul(row[0], row[0]), mul(row[1], row[1]))
         disc, ball = _root(across), _root(add(across, mul(row[2], row[2])))

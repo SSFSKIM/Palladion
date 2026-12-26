@@ -244,6 +244,7 @@ Err unary(const Dual& A, const Err& EA, const Dual& O, double fp, double ef, dou
 // parameter with its seed tangent, the loop's index or state) and passed as x[0].
 double v_leaf(const double* x, const OpContext&) { return x[0]; }
 Dual d_leaf(const Dual* x, const OpContext&) { return x[0]; }
+Dual d_held(const Dual* x, const OpContext&) { return {x[0].v, {}}; }
 Interval i_leaf(const Interval* x, const OpContext&) { return x[0]; }
 /// Const, Time, Param, LoopIndex: rounded once into f32.
 Err b_input(const Dual* x, const Err*, const Dual&, const OpContext&) { return Err{representation(x[0].v), {}}; }
@@ -1743,6 +1744,8 @@ constexpr std::array kTable = {
     // A scale's colour (Program::Node::scale). A kernel runs it written out (scales.h): no bound of its own in f32.
     OpRow{ExprOp::ScaleColor, "ScaleColor", 3, kF1, O::F64, kResource | kMayJump, v_scale, d_scale, i_scale, b_scale, nullptr, di_scale},
     OpRow{ExprOp::Random, "Random", 1, kF1, O::F64, kOptional | kMayJump, v_random, d_random, i_random, b_random, nullptr, di_zero},
+    OpRow{kFetch, "Fetch", 2, kF1, O::F64, kOfKernel, v_leaf, d_floor, i_floor, b_step, nullptr, di_zero},
+    OpRow{kHeld, "Held", 1, kF1, O::F64, kOfKernel, v_leaf, d_held, i_leaf, b_step, nullptr, di_zero},
 };
 
 #undef LEAF
