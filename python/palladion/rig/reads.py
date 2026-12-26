@@ -108,7 +108,9 @@ def _reader():
             from palladion.mobject.plain_reads import _box_component
             from palladion.timeline.settled import _world
 
-            h = getattr(target, "group", None) or getattr(target.node, "_palladion_owner", None)
+            if (of := target.node.__dict__.get("_moves_with")) is not None and target.channel == "world":  # the hand that has a thing
+                return np.float64(of.matrix_now()[target.component])
+            h = _whose(target)
             if h is None or not (target.frame is None or is_scene(target.frame)) or target.channel not in ("world", "anchor_box", "points_box"):
                 return super()._read(target, frame)
             if self.state is not None:
@@ -120,6 +122,14 @@ def _reader():
             return np.float64(v)
 
     return Now
+
+
+def _whose(target):
+    """The object whose place or box a read is of. One of a plain group's box names the group, and is of a member's node."""
+    h = getattr(target, "group", None)
+    if h is not None and h.node is None:
+        h = next((m for m in h.get_family() if m.node is target.node), None)
+    return h or getattr(target.node, "_palladion_owner", None)
 
 
 def both(node) -> tuple:

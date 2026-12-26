@@ -19,7 +19,7 @@ from palladion.timeline.animation import Change
 from .frame import add, affine_vector, hand, own_linear
 from .values import fold, is_expr
 from palladion.core import FROM_CURRENT
-from .membership import owner_of
+from .membership import in_hand, owner_of
 
 _TOL = 1e-12
 
@@ -230,7 +230,7 @@ def _placement_changes(v, node, r_of) -> list[Change]:
         return changes(v, node, r_of)
     if (spun := _spun(v, node, r_of)) is not None:
         return spun
-    if node.parent is not None and not _is_root(node.parent):  # an owner's, attached or still to be introduced
+    if node.parent is not None and not _is_root(node.parent) or in_hand(node) is not None:  # an owner's, attached or still to be introduced
         return _member_changes(v, node, r_of)
     return _node_changes(v, node, *_composed(v), r_of)
 
@@ -353,7 +353,8 @@ def member_frame(node, captured: bool, what: str, subject, *, turns: bool = Fals
     is the frame's (the call's served transform, as `W` is), and its refusal the bake's."""
     from .membership import _is_root
 
-    if node.parent is None or _is_root(node.parent):
+    held = in_hand(node)
+    if held is None and (node.parent is None or _is_root(node.parent)):
         if turns:
             _unturned_by_itself(node, what, subject)
         return None
@@ -391,7 +392,7 @@ def member_frame(node, captured: bool, what: str, subject, *, turns: bool = Fals
         _on_plane(what, subject, node, *depth, call=call, captured=captured)
     if turns:
         _unturned_by_itself(node, what, subject)
-    W = _world_linear(node.parent, captured)
+    W = _world_linear(node.parent if held is None else held, captured)
     t = None
 
     def frame_t():

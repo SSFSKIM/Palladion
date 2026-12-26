@@ -313,9 +313,9 @@ class DrawnHands(Hands):
         hands = [("holds", c[1]) for c in self._all_said() if c[0] == "holds"] + self._of_hands(poses)
         bare = [Pose({c: v for c, v in p.items() if not _takes(c) and c[1] != LETS}, p.of, p.figure) for p in poses]
         start = super()._starts(bare)
-        # How the hands are held that let go of something: from that they open.
+        # What the hands are round and how they are held that let go of something: from that they open.
         lets = {c[0] for p in poses for c in p if _takes(c) or c[1][0] == "round"}
-        hands += [c for c in self._all_said() if c[0] in lets and isinstance(c[1], tuple) and c[1][0] in ("drawing", "along")]
+        hands += [c for c in self._all_said() if c[0] in lets and isinstance(c[1], tuple) and c[1][0] in ("drawing", "along", "round")]
         if not hands:
             return start
         more = self._pose_of(dict.fromkeys(hands))
@@ -465,7 +465,7 @@ class DrawnHands(Hands):
             helps, last = None, 0.0
             for t in sorted(u for u, says in plain.items() if (hand, "reach") in says):
                 says = plain[t]
-                on = {holding.of_point(c[1][1].point) for c in says if says[hand, "reach"] and c[0] == hand and c[1][0] == "on" and isinstance(c[1][1], Follow) and says[c]}
+                on = dict.fromkeys(holding.of_point(c[1][1].point) for c in says if says[hand, "reach"] and c[0] == hand and c[1][0] == "on" and isinstance(c[1][1], Follow) and says[c])
                 of = next((o for o in on if o is not None and (o.hands or any(what is not None and holding.held(what.of) is o for *_, what in takes))), None)
                 if of is not None and (has.get(hand) is of or any(h == hand and what is not None and holding.held(what.of) is of for _, h, what in takes)):
                     of = None  # it has it itself
@@ -535,8 +535,9 @@ class DrawnHands(Hands):
         for t, hand, what in takes:
             holds.setdefault(hand, []).append((t, what is not None))
         for hand in mine:
-            said = {c[1] for says in (start, *plain.values()) for c in says if c[0] == hand and (c[1] in ("points", "lies") or isinstance(c[1], tuple) and c[1][0] == "with")}
-            said |= {"points" for (h, _), (_, way) in self._tips.items() if h == hand and way is not None}
+            # In the order in which the poses say it: the package has what follows from it so.
+            said = dict.fromkeys(c[1] for says in (start, *plain.values()) for c in says if c[0] == hand and (c[1] in ("points", "lies") or isinstance(c[1], tuple) and c[1][0] == "with"))
+            said |= dict.fromkeys("points" for (h, _), (_, way) in self._tips.items() if h == hand and way is not None)
             has_ = holds.get(hand) or start.get((hand, "level")) or start.get((hand, "has"))
             if not said and not has_:
                 continue

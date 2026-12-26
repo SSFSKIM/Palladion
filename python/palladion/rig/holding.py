@@ -39,7 +39,7 @@ from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold
 from palladion.timeline.stepped import Stepped
 
-from .reads import current_value, now
+from .reads import both, current_value, now
 
 _FIGURES: weakref.WeakSet = weakref.WeakSet()
 _HELD: weakref.WeakSet = weakref.WeakSet()
@@ -194,6 +194,7 @@ class Held:
         self.nth = next(_COUNT)
         _HELD.add(self)
         self.node = Group(type_name="Held")
+        setattr(self.node, "_moves_with", self)
         self.hands: list = []  # (the figure, its hand), by their numbers from 1
         self.takings: dict = {}  # the numbers that each act has for the takings of each hand
         #: What acts say of it, for those of the same play: when each of their hands takes it, `{an act's When: [(a hand's number, the seconds at which it
@@ -389,6 +390,11 @@ class Held:
             return self._told(self.who_now(), still)
         finally:
             self.asked.discard(still)
+
+    def matrix_now(self) -> list:
+        """The same as sixteen numbers, column after column."""
+        p, q = self.now()
+        return [x for v in np.eye(3) for x in (*turned(q, v), 0.0)] + [*p, 1.0]
 
     def middle(self) -> np.ndarray:
         """Where its middle is at this line of the script in its own place, whatever hand has it."""
@@ -705,6 +711,8 @@ def holding(thing) -> Held:
     for h in thing.get_family():  # a plain group's members are read by themselves
         if membership.owner_of(h) is None or h is thing:
             h.__dict__["_lent"] = got
+            for n in both(h.node) if h.node is not None else ():
+                setattr(n, "_lent", got)
     _ANY[0] = membership.HELD[0] = True
     return got
 

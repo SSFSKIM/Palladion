@@ -41,7 +41,7 @@ def copy_node(node: Node, memo: dict) -> Node:
         return got
     new = node.copy()
     memo[id(node)] = new
-    new.__dict__.pop("_palladion_owner", None)  # the copy's owner, if any, registers itself
+    _unowned(new)
     stack = list(zip(node.children, new.children, strict=True))
     while stack:
         a, b = stack.pop()
@@ -52,9 +52,16 @@ def copy_node(node: Node, memo: dict) -> Node:
             memo[id(b)], memo["dropped", id(b)] = got, b  # what the copy names is that one too (`_name`)
             continue
         memo[id(a)] = b
-        b.__dict__.pop("_palladion_owner", None)
+        _unowned(b)
         stack.extend(zip(a.children, b.children, strict=True))
     return new
+
+
+def _unowned(node: Node) -> None:
+    """A copy's owner, if any, registers itself, and no hand has it that has the original."""
+    node.__dict__.pop("_palladion_owner", None)
+    if not SHADOW[0]:
+        node.__dict__.pop("_lent", None)
 
 
 def _copy_value(v, memo: dict):
@@ -310,7 +317,7 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
     state (points, or its node's transform); a copied owner keeps its members, which it
     still maps. `memo` is `copy.deepcopy`'s, shared across one deep copy."""
     from .frame import affine_vector
-    from .membership import held, owner_of, scene_affine, scene_edits, undone
+    from .membership import held, in_hand, owner_of, scene_affine, scene_edits, undone
     from .owner import LayoutOwner
     from .layer import line_scale, widen
     from .slots import copy_slot, shifted
@@ -347,14 +354,15 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
                 if item:  # an item again, in the copy of its container
                     copy_slot(back, orig, shifted(orig))
             continue
-        if o is None or id(o) in memo or id(orig) not in memo:  # not in it: a part of what a Transform replaced
+        held_by_hand = not SHADOW[0] and in_hand(orig.node) is not None  # it leaves the hand too, where that has it or has put it
+        if o is None and not held_by_hand or o is not None and id(o) in memo or id(orig) not in memo:  # not in it: a part of what a Transform replaced
             continue
         edits = scene_edits(orig)
         item, new_item = isinstance(o, LayoutOwner), memo[id(orig)]
         if item and isinstance(orig, Typeset):
             new_item._leave_container(orig)
         _bake(orig, memo, edits, held)
-        if is_expr(wider := line_scale(o)) or wider != 1:
+        if o is not None and (is_expr(wider := line_scale(o)) or wider != 1):
             widen(new_item, wider, [L for L, _ in edits])
         if item:  # a container the copy joins places it anew
             copy_slot(new_item, None, affine_vector(scene_affine(orig)[0], shifted(orig), np.zeros(3)))

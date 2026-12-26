@@ -104,6 +104,13 @@ def alone(handle) -> bool:
     return owner_of(handle) is None and not (HELD[0] and "_lent" in handle.__dict__)
 
 
+def in_hand(node) -> Node | None:
+    """The group in which figures' hands have `node` at some time of the film, or None: an owner that it lies in only as the film is compiled, and that
+    stands as the hand does (`rig.holding.place`)."""
+    of = vars(node).get("_lent") if HELD[0] else None
+    return None if of is None or not of.hands else of.node
+
+
 def _in_hand(h, groups: list) -> list:
     """Points of what is round `h` as a hand has them that holds it."""
     got = h.__dict__.get("_lent") if HELD[0] else None
@@ -142,13 +149,17 @@ def scene_edits(handle) -> list:
     if A.dtype != object:
         return [(A, b)]
     out, h, still = [], handle, [0.0, 0.0, 0.0]
-    if HELD[0]:
+    def by_hand(h) -> list:
+        if not HELD[0] or "_lent" not in h.__dict__:
+            return []
         (a, off), = _in_hand(h, [(_PROBE.copy(), (None, None, None))])
-        out = [_affine(a, off)]
+        return [_affine(a, off)]
+
+    out = by_hand(h)
     while (o := owner_of(h)) is not None:
         (a, off), = o._member_groups(h, [(_PROBE.copy(), (None, None, None))])
         A, b = _affine(a, off)
-        out = o._member_edits(h, out, [(L, still) for L in (parts(o.node) if A.dtype == object else [A])]) + [(np.identity(3), b)]
+        out = o._member_edits(h, out, [(L, still) for L in (parts(o.node) if A.dtype == object else [A])]) + [(np.identity(3), b)] + by_hand(o)
         h = o
     return out
 
