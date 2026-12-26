@@ -267,6 +267,20 @@ def test_an_act_beside_a_walk_that_sets_out_later_is_known_after_the_play(file, 
     assert girl.get_pose()["head", "turn"] == pytest.approx(.4) and girl.get_pose()["head", "nod"] == pytest.approx(.2)
 
 
+def test_a_sheet_of_a_figure_in_a_scene_looks_at_things_where_they_are(file):
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0).shift((1, 0, 0))
+    ball = P.Sphere(radius=.05).move_to((3, -2, 1.4))
+    s.add(girl, ball)
+    at_it, there, ahead = (girl.sheet({"a": {"gaze": g}}, size=64) for g in (ball, (3, -2, 1.4), None))
+    assert np.array_equal(at_it, there) and not np.array_equal(at_it, ahead)
+
+
+def test_an_act_says_in_which_pose_a_word_is_wrong(file):
+    with pytest.raises(ValueError) as e:
+        P.Act(P.Figure(file), {0: {}, 2.5: {"hips": {"up": 1}}})
+    assert "at 2.5" in e.value.__notes__[0]
+
+
 def test_two_acts_of_one_part_at_once_leave_it_unknown_and_say_so(file):
     s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
     s.add(girl)

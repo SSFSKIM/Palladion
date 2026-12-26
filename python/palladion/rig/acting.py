@@ -421,8 +421,12 @@ def _said(rig, poses, fps: float) -> list[_Said]:
                 p, frames = p if isinstance(p, tuple) and len(p) == 2 else (p, 2)
                 if isinstance(frames, bool) or not isinstance(frames, (int, float, np.integer, np.floating)) or not frames > 0:
                     raise ValueError(f"in an act's list a pose is held for a number of frames, `(\"hits\", 3)`, not for {frames!r}")
-            p = p if isinstance(p, Pose) else rig.pose(p)
-            rig._mine(p)
+            try:
+                p = p if isinstance(p, Pose) else rig.pose(p)
+                rig._mine(p)
+            except (KeyError, TypeError, ValueError) as e:
+                e.add_note(f"in the pose that the act has at {at!r}")
+                raise
             out.append(_Said(t + float(gone / fps) if gone else t, p, begins, float(frames / fps), n))
             gone += frames
     return out

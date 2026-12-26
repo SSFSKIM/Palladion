@@ -281,9 +281,15 @@ class Figure(Posable, SpaceHandle):
         return f"<P.Figure {self.plain.name!r}>"
 
     # -- pictures while a script is written ----------------------------------------------
-    def sheet(self, *args, **how):
-        """A page of its face in each word it knows (`figures.Figure.sheet`)."""
-        return self.plain.sheet(*args, **how)
+    def sheet(self, says=None, *args, **how):
+        """A page of its face in each word it knows, or in those of `says` (`figures.Figure.sheet`), what they look at and reach for where it is at this line."""
+        if says is not None:
+            says, (A, b) = {n: self.pose(p) for n, p in says.items()}, self._stands_at()
+            seen = {n: p.get(("gaze", "at")) for n, p in says.items()}
+            goals = [g for g in dict.fromkeys([*(look[0] for look in seen.values() if look), *(g for p in says.values() for g in _goals(p))]) if g is not None and callable(g.at)]
+            over = {g: Goal(tuple(np.linalg.solve(A, np.asarray(self._goal_now(g, {}), float) - b))) for g in goals}
+            says = {n: Pose({_with(w, over): (over.get(v[0], v[0]), *v[1:]) if w == ("gaze", "at") else v for w, v in p.items()}, self._controls) for n, p in says.items()}
+        return self.plain.sheet(says, *args, **how)
 
     def act(self, poses, **how):
         """The act by itself, for pictures of it: `girl.act(poses).strip(4, 7, .125, path="strip.png")`. `P.Act(girl, poses)` plays it. What poses name
