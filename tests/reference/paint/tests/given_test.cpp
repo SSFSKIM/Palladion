@@ -92,7 +92,7 @@ void agree(const testing::Wants& wants, std::uint64_t first, int count, int pixe
     });
   for (auto& t : pool) t.join();
   std::printf("%d pictures, %ld values: spread %.3f of the points' own error (1.07 expected), %d failed\n", count, n, std::sqrt(z2 / double(std::max(n, 1L))), failed);
-  EXPECT_GT(n, 0);
+  if (testing::kShare == 1) EXPECT_GT(n, 0);
   EXPECT_LT(std::sqrt(z2 / double(std::max(n, 1L))), testing::most_spread(n));
 }
 

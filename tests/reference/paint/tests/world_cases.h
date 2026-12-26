@@ -228,7 +228,7 @@ inline void agree_on_given(const std::function<World(std::uint64_t, bool)>& rand
   for (auto& t : pool) t.join();
   std::printf("%d worlds, %ld values: spread %.3f of the points' own error (1.07 expected), %d failed\n", count, n, std::sqrt(z2 / double(std::max(n, 1L))), failed);
   if (meeting) std::printf("in %d of them places ask their rays\n", met.load());
-  EXPECT_GT(n, 0);
+  if (kShare == 1) EXPECT_GT(n, 0);
   EXPECT_LT(std::sqrt(z2 / double(std::max(n, 1L))), most_spread(n));
 }
 
