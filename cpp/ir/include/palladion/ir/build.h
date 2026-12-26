@@ -70,6 +70,16 @@ class PackageBuild {
   /// its resource indices and goes on.
   std::optional<BuiltPackage> closed_so_far(Diagnostics& diagnostics);
 
+  /// The same package to be evaluated and not written: its resources are the build's own bytes, which stay as they are, and
+  /// its package hash is zero. A scene's textures may be tens of megabytes, and every stage that bakes asks for this anew.
+  struct Standing {
+    Standing() = default;
+    Standing(Standing&&) = default;  // never copied: `container` lies over `ir`
+    std::vector<std::uint8_t> ir;
+    Container container;
+  };
+  std::optional<Standing> standing(Diagnostics& diagnostics);
+
   /// Stage 8: the package closed (closed_so_far), once it holds what the stages owe it.
   /// PACKAGE_INVALID for a captured outline with no bake, or a glyph left in `deferred_choices`: the
   /// build did not run the bake stage; and, while `laid_out` is unset, for a node the layout stage
@@ -107,6 +117,11 @@ class PackageBuild {
 
  private:
   PackageBuild() = default;
+  struct Closed {
+    std::vector<std::uint8_t> ir;
+    std::vector<std::uint32_t> kept;  // of each of its resources, the index in this build
+  };
+  std::optional<Closed> closed(Diagnostics& diagnostics);
   std::unique_ptr<schema::ScenePackageT> package_;
   std::vector<std::span<const std::uint8_t>> resources_;  // the wire's, then added ones
   std::deque<std::vector<std::uint8_t>> owned_;            // the added resources' bytes

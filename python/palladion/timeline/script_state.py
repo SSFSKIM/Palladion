@@ -2087,8 +2087,7 @@ class ScriptState:
         from .settled import TRANSFORM
 
         shadow = self.touch(h)
-        if any(hasattr(o, "_say_time") for o in _owners_above(h)):
-            self.in_layers[id(h)] = h, item
+        self._played_on(item, h)
         missing = {i for i, v in enumerate(result) if v is None}
         if isinstance(prop, tuple):  # a node of its gradient's, or a value of its light's
             from palladion.paint.node import light_with, part_with
@@ -2137,6 +2136,10 @@ class ScriptState:
         why = reason or f"depends on a changing or unknown {', '.join(sorted(fields))} value at a timeline cut"
         self.unknown[id(h)] = _Unknown(item, why, reads, fields=fields)
 
+    def _played_on(self, item, *hs) -> None:
+        """`item` changed what a layer may draw at another time than the script's line (`_refuse_own_time`)."""
+        self.in_layers.update((id(h), (h, item)) for h in hs if any(hasattr(o, "_say_time") for o in _owners_above(h)))
+
     def _edited(self, item, target, pairs) -> None:
         """Each object of `pairs` is from here on as the one beside it, of the family of `target`: what a line drew as
         a new shape (`mobject.at_line`), the object as the line edited it; what a `Transform` changed member by
@@ -2153,6 +2156,7 @@ class ScriptState:
             self._inside.pop(id(h), None)
             if not follows:
                 self.redrawn.add(id(h))
+                self._played_on(item, h)
                 if h.node is not None:
                     self._drew(item, h, [new], False)
             lost = self._wears(h, new, item)
@@ -2225,6 +2229,7 @@ class ScriptState:
         with Off():
             worn = copy_placed(self._worn(item), {})
         self._drew(item, source, worn._carriers(), True)
+        self._played_on(item, *reachable([source, target]))
         mark = _Unknown(item, f"leaves {source!r} wearing {target!r}'s points, whose members and owners are not as "
                               f"they were: read {target!r}")
         for real in reachable([source])[1:]:

@@ -144,6 +144,7 @@ class Scene:
         self._sounds: list[tuple] = []  # digest, interval, at_end, offset, delay, gain_db, name (`sound`)
         self._claims: list[tuple] = []  # what the script claims, each with (node, column, name) of what shows it (`palladion/claims.py`)
         self._layout_poses: list[N.LayoutPose] = []
+        self._names: list[N.Names] = []
         self._view_group: N.Node | None = None
         self.effects: list[shaders.Shader] = []  # done to the whole picture, in this order
         self.finish: finish.FrameFinish | None = None  # and before them (`finish.say`), by what the scene says and its film
@@ -403,6 +404,11 @@ class Scene:
         self._layout_poses.append(pose)
         return pose
 
+    def place_names(self, names: N.Names) -> N.Names:
+        """Has the build place `names` (package.fbs Names), clear of those handed over before."""
+        self._names.append(names)
+        return names
+
     def rechoice(self, node: N.Node, *, during: T.Interval, rate: Callable | None = None, site=None) -> N.LayoutPose:
         """Declares a re-choice of `node`, which states avoid (`Node.set_avoid`): a layout
         pose with no sets (package.fbs LayoutPose). At the solved end of `during` the build
@@ -466,7 +472,7 @@ class Scene:
     # The scene's own state a compile may change, restored by `compiling()`; the rest
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "background_of", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
-                 "_blobs", "_narrations", "_generated", "_sounds", "_claims", "_layout_poses", "_view_group", "effects",
+                 "_blobs", "_narrations", "_generated", "_sounds", "_claims", "_layout_poses", "_names", "_view_group", "effects",
                  "finish", "own_finish", "film_finish", "in_frame",
                  "_default_lamps", "_fills")
     _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "fill_light", "default_camera", "_compiling", "_saved", "_broken")
@@ -2175,6 +2181,9 @@ class _Emitter:
         clips_vec = self.vector(fb.CompositionStartNarrationsVector, clip_offsets) if clip_offsets else None
         poses_vec = self.vector(fb.CompositionStartLayoutPosesVector, pose_offsets) if pose_offsets else None
         generated_vec = self.vector(fb.CompositionStartGeneratedVector, generated) if generated else None
+        # Of one frame alone, those whose words are in it: `of_frame` has then taken all that they need.
+        names = [self.names(n) for n in s._names if any(id(x.words) in self.node_index for x in n.names)]
+        names_vec = self.vector(fb.CompositionStartNamesVector, names) if names else None
         sounds_vec = self.vector(fb.CompositionStartSoundsVector, sounds) if sounds else None
         fb.CompositionStart(b)
         fb.CompositionAddNodes(b, nodes_vec)
@@ -2203,6 +2212,8 @@ class _Emitter:
             fb.CompositionAddClaims(b, claims_vec)
         if s.finish is not None:
             fb.CompositionAddFinish(b, self.node_index[id(s.finish)])
+        if names_vec is not None:
+            fb.CompositionAddNames(b, names_vec)
         if s._view_group is not None:  # none: no field, as before the member
             fb.CompositionAddViewGroup(b, view_group)
         if s.look not in (None, "film"):  # which a wire that states none reads as
@@ -2276,6 +2287,11 @@ class _Emitter:
         b = self.b
         offs = []
         for c in clips:
+            if c.kind == "planned":
+                fb.StepClipStart(b)
+                fb.StepClipAddSource(b, fb.StepSource.Planned)
+                offs.append(self._clip(c, self.interval_index[id(self.root_interval())], fb.ClipContent.StepClip, fb.StepClipEnd(b)))
+                continue
             if id(c.interval) not in self.interval_index:
                 raise SceneInvalid(f"a clip on {c.prop.name} runs during an interval of another scene: give it an "
                                    "interval of this scene (`scene.beat(...)`, placed on its timeline)", c.site)
@@ -2321,23 +2337,80 @@ class _Emitter:
                 fb.SpringAddDamping(b, c.spring[1])
                 fb.SpringAddMass(b, c.spring[2])
                 ct, co = fb.ClipContent.Spring, fb.SpringEnd(b)
-            prov = self.provenance(c.site)
-            fb.ClipStart(b)
-            fb.ClipAddInterval(b, self.interval_index[id(c.interval)])
-            fb.ClipAddMode(b, fb.ClipMode.Additive if c.additive else fb.ClipMode.Absolute)
-            fb.ClipAddBlend(b, fb.ClipBlend.None_)
-            fb.ClipAddContentType(b, ct)
-            fb.ClipAddContent(b, co)
-            fb.ClipAddProvenance(b, prov)
-            if c.release:  # only when set: a scene with no released clip keeps its bytes
-                fb.ClipAddRelease(b, True)
-            offs.append(fb.ClipEnd(b))
+            offs.append(self._clip(c, self.interval_index[id(c.interval)], ct, co))
         clips_vec = self.vector(fb.TrackStartClipsVector, offs)
         fb.TrackStart(b)
         fb.TrackAddNode(b, node)
         fb.TrackAddProperty(b, pid)
         fb.TrackAddClips(b, clips_vec)
         return fb.TrackEnd(b)
+
+    def _clip(self, c: N.Clip, interval: int, content_type: int, content: int) -> int:
+        b = self.b
+        prov = self.provenance(c.site)
+        fb.ClipStart(b)
+        fb.ClipAddInterval(b, interval)
+        fb.ClipAddMode(b, fb.ClipMode.Additive if c.additive else fb.ClipMode.Absolute)
+        fb.ClipAddBlend(b, fb.ClipBlend.None_)
+        fb.ClipAddContentType(b, content_type)
+        fb.ClipAddContent(b, content)
+        fb.ClipAddProvenance(b, prov)
+        if c.release:  # only when set: a scene with no released clip keeps its bytes
+            fb.ClipAddRelease(b, True)
+        return fb.ClipEnd(b)
+
+    def names(self, names: N.Names) -> int:
+        b = self.b
+
+        def at(n, what: str) -> int:
+            if id(n) not in self.node_index:
+                raise SceneInvalid(self._absent(what, n), names.site)
+            return self.node_index[id(n)]
+
+        def place(p: N.NamePlace) -> int:
+            fb.NamePlaceStart(b)
+            for given, add, what in ((p.node, fb.NamePlaceAddNode, "what a name leads to"), (p.at, fb.NamePlaceAddAt, "a name's place"),
+                                     (p.there, fb.NamePlaceAddThere, "a name's place"), (p.end, fb.NamePlaceAddEnd, "a name's tracker"),
+                                     (p.seen, fb.NamePlaceAddSeen, "a name's tracker")):
+                if given is not None:
+                    add(b, at(given, what))
+            if p.point is not None:
+                fb.NamePlaceAddPoint(b, fb.CreateVec3(b, *map(float, p.point)))
+            if p.copy is not None:
+                fb.NamePlaceAddCopy(b, p.copy)
+            return fb.NamePlaceEnd(b)
+
+        def name(n: N.Name) -> int:
+            places = self.vector(fb.NameStartPlacesVector, [place(p) for p in n.places])
+            fb.NameStart(b)
+            fb.NameAddWords(b, at(n.words, "a name's words"))
+            fb.NameAddAt(b, at(n.at, "a name's tracker"))
+            fb.NameAddShow(b, at(n.show, "a name's tracker"))
+            fb.NameAddPlaces(b, places)
+            return fb.NameEnd(b)
+
+        held = self.vector(fb.NamesStartNamesVector, [name(n) for n in names.names])
+        around = b.CreateNumpyVector(np.asarray([at(n, "what names keep clear of") for n in names.around], np.uint32))
+        area = b.CreateNumpyVector(np.asarray(names.area, np.float64))
+        fb.NamesStart(b)
+        fb.NamesAddNames(b, held)
+        fb.NamesAddAround(b, around)
+        fb.NamesAddStand(b, N.Names.STANDS[names.stand])
+        fb.NamesAddKeepsHidden(b, names.keeps_hidden)
+        fb.NamesAddArea(b, area)
+        fb.NamesAddGap(b, names.gap)
+        fb.NamesAddBuff(b, names.buff)
+        fb.NamesAddFade(b, names.fade)
+        return fb.NamesEnd(b)
+
+    def root_interval(self):
+        s = self.s
+        if s.timeline is not None:
+            return s.timeline
+        roots = [iv for iv in s._intervals if id(iv) not in s._grouped]
+        if not roots:
+            raise SceneInvalid("names on things need a timeline: give the scene an interval", s._names[0].site)
+        return roots[0]  # that there is one is for `timing` to say
 
     def timing(self) -> int:
         s, b = self.s, self.b
