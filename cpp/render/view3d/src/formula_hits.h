@@ -23,6 +23,8 @@ class FormulaHits {
   /// The tiles' pipeline, and then one for each who answers.
   std::vector<graph::PipelineDesc> pipelines() const;
 
+  /// Who answers for a surface; nobody, and its hits stay on its triangles. By the surface alone, whatever else is there.
+  std::optional<std::uint32_t> answers(const exprnodes::Surface&) const;
   /// Whether a node may have such surfaces, by its shape.
   static bool asked(const graph::NodeShape& n) { return !n.inputs.at(0).empty(); }
   enum Pass : std::uint32_t { Clear, Tiles, Move };
@@ -39,7 +41,6 @@ class FormulaHits {
  private:
   struct Work;  // of a frame
   Work work(const void* frame, std::uint32_t step) const;
-  std::optional<std::uint32_t> answers(const exprnodes::Surface&) const;
   std::map<ir::Hash, std::uint32_t> kernel_of_;  // by structure; empty: the interpreter answers for all
   std::vector<std::shared_ptr<const gpu::ShaderModule>> modules_;
   bool tape_ = false;

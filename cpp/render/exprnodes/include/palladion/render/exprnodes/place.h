@@ -27,10 +27,10 @@ std::shared_ptr<const gpu::ShaderModule> place_module(const gpu::ShaderModule& h
 
 /// What a card has to fit of that function, as `place_module` left it: how many instructions it has, a loop's once, and how
 /// many of its values are held at once at most. What of these doesn't fit in registers goes to memory and back, some hundred
-/// times slower.
+/// times slower. Past `most` instructions the values are not counted, and `held` is 0.
 struct PlaceCost {
   std::uint32_t instructions = 0, held = 0;
 };
-PlaceCost place_cost(const gpu::ShaderModule& module);
+PlaceCost place_cost(const gpu::ShaderModule& module, std::uint32_t most = UINT32_MAX);
 
 }  // namespace palladion::render::exprnodes

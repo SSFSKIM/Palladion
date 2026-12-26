@@ -561,7 +561,8 @@ TEST_F(PackageTest, AFormulaTooLargeForTheHitKeepsItsCornersNormals) {
     p.t().root = p.frames(2);
     p.camera();
     const eval::E u = p.b.param(0), v = p.b.param(1), t = p.b.time();
-    // All of x before y, and that before z, as a script's formula is written down: what they share is held meanwhile.
+    // All of x before y, and that before z, as a script's formula is written down. In that order what they share would be held
+    // meanwhile, more than a card has room for from some 70 waves on.
     const auto q = [&](int k) { return u * (.31 * k) + v * (.17 * k) - t * (.7 * k); };
     eval::E x = u, y = v, z = p.b.constant(0);
     for (int k = 1; k <= waves; ++k) x = x - sin(q(k)) * (.01 / k);
@@ -577,9 +578,10 @@ TEST_F(PackageTest, AFormulaTooLargeForTheHitKeepsItsCornersNormals) {
     const auto lines = warm_pipelines(*own, *preset, *device);
     return std::pair{lines->of("engine.surfaces", "surfaces.ids.kernel")->size(), lines->of(graph::kExprSurface, exprnodes::kKernelImplementation)->size()};
   };
-  const auto few = made(24), many = made(96);
-  EXPECT_EQ(few.first, many.first + 1);
-  EXPECT_EQ(few.second, many.second);
+  const auto few = made(24), many = made(96), most = made(300);
+  EXPECT_EQ(few, many);
+  EXPECT_EQ(few.first, most.first + 1);
+  EXPECT_EQ(few.second, most.second);
 }
 
 // Squares at rest in a layer that moves; `stands`: flat until frame 5, and in the world from there on. `shines`: the
