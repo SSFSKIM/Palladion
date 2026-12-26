@@ -74,7 +74,7 @@
 # by the same rule in every place named above and in read_graph and run_step's geometry case below.
 # C3 (schema 70; N1's read of it is owed): a snapshot of a scene with a ColorScale is refused by name, and nothing else of the file
 # changes; the description's oracle alone holds the writer to a surface's scale and to what is not drawn for want of a colour.
-frame_snapshot.cpp	5fac9e746f15907838e033418aa25aac
+frame_snapshot.cpp	e0145021401e95eab37d63caa8d58fc4
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 # C12 (schema 68, varies.cpp written with it): a step that sees outside its domain only what goes by the film's frame
@@ -83,7 +83,7 @@ frame_snapshot.cpp	5fac9e746f15907838e033418aa25aac
 # refuses every Density, so varies.cpp has nothing to follow.
 # C12 lines on the 52nd (schema 75): both of the above, and nothing in either asks the other: a Lines has no Gradient step, and the
 # rows of a shader's values are a Copies' looks, whose step is its Geometry, as before.
-static_path.cpp	af6ddd3429e3d8f03f67c204ab7874d0
+static_path.cpp	1ccb80f82bc97d47902f5b18cd59f8b1
 read_dependencies	9ab71ee33a5af37b70e9ce6b6be8d92f
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
@@ -117,7 +117,7 @@ facts_through_reads	68c9757661347612169bef00115c0211
 # C3 (schema 74; N1's read of it is owed): a surface coloured by a ColorScale waits, as its paint, for that scale's ScaleRange
 # (gradient_follows by NodePrep::shader_values, the same list varies.cpp takes); no surface moves or thins by it.
 # C3 (c3/flow as it met schema 74): a flat Copies follows where its tables stand along the samples as one of solids does.
-read_graph	963b412116152494222e362b6c050076
+read_graph	8e204c02b69e3a84563035aa77d9a373
 point_frames	101ec5061942aee0956cf735db185722
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
