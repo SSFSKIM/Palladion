@@ -173,6 +173,13 @@ bool finished(const W::RenderSettings* s) { return preset_name(s).starts_with("m
 
 std::string overlay_name(const W::RenderSettings* s) { return s && s->overlay() ? s->overlay()->str() : ""; }
 std::uint32_t light_samples(const W::RenderSettings* s) { return s ? s->light_samples() : 0; }
+bool quick_light(const W::RenderSettings* s) {
+  const std::string light = s && s->light() ? s->light()->str() : "";
+  if (light.empty() || light == "full") return false;
+  if (light != "quick") throw JobError("no light \"" + light.substr(0, 40) + "\": full, quick");
+  if (light_samples(s)) throw JobError("light: \"quick\" leaves light out, and light_samples asks for all of it: one of the two");
+  return true;
+}
 
 // A 2D function that the request's renderer does not have. And #360: an output of another aspect than the package's frame is
 // refused from the request alone,
@@ -183,6 +190,7 @@ void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& f
   if (const ir::OutputTransform output = output_name(s); output != ir::OutputTransform::Srgb && !video)
     throw JobError("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: " + std::string(ir::name(output)) +
                    " is for a finished video of 10 bits, by palladion master or chunks; every other picture is sRGB");
+  quick_light(s);  // refuses a word that there is none of
   if (light_samples(s) > 1u << 20) throw JobError("light_samples: " + std::to_string(light_samples(s)) + " samples a pixel are over the 1048576 that a picture takes");
   if (light_samples(s) && (video || !by_loop))
     throw JobError(std::string("ALL_LIGHT_UNSUPPORTED: ") + (video ? "all the light isn't followed yet in a video, only in pictures" : "all the light is followed by the frame loop alone"));
