@@ -82,13 +82,31 @@ def _round(tris) -> list:
     return [(sides[:, :3], sides[:, 3])]
 
 
+def _far(t, closed: bool, places, seen_from) -> np.ndarray:
+    """How far places are from one body, less than 0 inside of it."""
+    from scipy.spatial import cKDTree
+
+    c, n = t.mean(1), np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-18)
+    d, i = cKDTree(c).query(places, k=min(4, len(c)))
+    d, i = d.reshape(len(places), -1), i.reshape(len(places), -1)
+    off = places[:, None] - c[i]
+    up = (off * n[i]).sum(-1)
+    flat = np.sqrt(np.maximum((off * off).sum(-1) - up * up, 0.0))
+    much = np.linalg.norm(t[i[:, 0]] - c[i[:, 0], None], axis=2).max(1)  # over a piece itself a place is as far as from its plane
+    d = np.sqrt(up[:, 0] ** 2 + np.maximum(flat[:, 0] - .7 * much, 0.0) ** 2)
+    if closed:
+        return np.where((up / ((off * off).sum(-1) + 1e-18)).sum(1) < 0, -d, d)
+    if seen_from is not None:
+        return np.where(up[:, 0] * ((np.asarray(seen_from, float) - c[i[:, 0]]) * n[i[:, 0]]).sum(1) < 0, -d, d)
+    return d
+
+
 class Field:
     """How far places are from a skin of `triangles` (n x 3 x 3), within `reach` of a `middle`: an array of places gives one of numbers. `seen_from`: a sheet,
     the ground, is solid beyond its side that this place is on."""
 
     def __init__(self, triangles, middle, reach: float, seen_from=None):
-        from scipy.spatial import cKDTree
-
         tris, middle = np.asarray(triangles, float), np.asarray(middle, float)
         low, high = np.maximum(tris.reshape(-1, 3).min(0), middle - reach), np.minimum(tris.reshape(-1, 3).max(0), middle + reach)
         size = float(np.linalg.norm(np.maximum(high - low, 0))) if (high >= low).all() else 0.0
@@ -99,6 +117,7 @@ class Field:
         bits = [(t, closed) for t, closed in bits if len(t)]
         self.tris = tris[np.linalg.norm(np.clip(middle, tris.min(1), tris.max(1)) - middle, axis=1) <= reach]
         self.near = np.concatenate([t.mean(1) for t, _ in bits]) if bits else np.zeros((0, 3))
+        self.much = np.concatenate([np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1) / 2 for t, _ in bits]) if bits else np.zeros(0)  # how large each of those is
         if not bits:
             return
         here = self.near[np.linalg.norm(self.near - middle, axis=1) <= 1.8 * reach]
@@ -112,22 +131,12 @@ class Field:
         self.step = (self.high - self.low) / (CELLS - 1)
         grid = np.stack(np.meshgrid(*(np.linspace(a, b, CELLS) for a, b in zip(self.low, self.high)), indexing="ij"), -1).reshape(-1, 3) @ self.ways.T + self.middle
         best = np.full(len(grid), np.inf)
-        for t, closed in bits:
-            c, n = t.mean(1), np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
-            n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-18)
-            d, i = cKDTree(c).query(grid, k=min(4, len(c)))
-            d, i = d.reshape(len(grid), -1), i.reshape(len(grid), -1)
-            off = grid[:, None] - c[i]
-            up = (off * n[i]).sum(-1)
-            flat = np.sqrt(np.maximum((off * off).sum(-1) - up * up, 0.0))
-            much = np.linalg.norm(t[i[:, 0]] - c[i[:, 0], None], axis=2).max(1)  # over a piece itself a place is as far as from its plane
-            d = np.sqrt(up[:, 0] ** 2 + np.maximum(flat[:, 0] - .7 * much, 0.0) ** 2)
-            if closed:
-                d = np.where((up / (d_ := (off * off).sum(-1) + 1e-18)).sum(1) < 0, -d, d)
-                del d_
-            elif seen_from is not None:
-                d = np.where(up[:, 0] * ((np.asarray(seen_from, float) - c[i[:, 0]]) * n[i[:, 0]]).sum(1) < 0, -d, d)
-            best = np.minimum(best, d)
+        for t, closed in sorted(bits, key=lambda b: -np.ptp(b[0].reshape(-1, 3), 0).max()):  # the largest first: most of the others are only near for a few cells
+            p = t.reshape(-1, 3)
+            away = np.maximum(np.maximum(p.min(0) - grid, grid - p.max(0)), 0.0)
+            some = np.nonzero((away * away).sum(1) < best * np.abs(best))[0] if np.isfinite(best[0]) else np.arange(len(grid))
+            if len(some):
+                best[some] = np.minimum(best[some], _far(t, closed, grid[some], seen_from))
         self.values = best.reshape(CELLS, CELLS, CELLS)
 
     def __call__(self, places):

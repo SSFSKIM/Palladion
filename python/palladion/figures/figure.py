@@ -1225,6 +1225,34 @@ class Figure:
         return last, numpy.array([x, front + 1.1 * wide, (low + high) / 2]), numpy.array([wide, 1.1 * wide, (high - low) / 2]) + thick
 
     @functools.cached_property
+    def trunk(self) -> list:
+        """The body between its hips and its shoulders, which its arms keep out of, as balls: `[(a bone, where at rest, how large)]`."""
+        c, B = self.card, self.rig.bones
+        if not {"hips", "chest", "arm"} <= set(c.body):
+            return []
+        at = lambda b: numpy.asarray(B[b]["rest"], float)[:3, 3]  # noqa: E731
+        a, b = (at(c.side(c.body["arm"], side)) for side in ("left", "right"))
+        low, high, middle, half = float(at(c.body["hips"])[2]), float((a[2] + b[2]) / 2), (a + b) / 2, abs(float(a[0] - b[0])) / 2
+        out, P = [], self.points
+        if not high - low > .3 * half:
+            return []
+        for k in range(4):
+            z = low + (k + .5) / 4 * (high - low)
+            skin = P[(abs(P[:, 2] - z) < .15 * (high - low)) & (abs(P[:, 0] - middle[0]) < .9 * half) & (abs(P[:, 1] - middle[1]) < 1.5 * half)]
+            if len(skin) < 12:
+                continue
+            front, back = numpy.quantile(skin[:, 1], (.04, .96))
+            wide = min(float(numpy.quantile(abs(skin[:, 0] - middle[0]), .92)), .8 * half)
+            r = min(float(back - front) / 2, wide)
+            for x in (0.0,) if wide - r < .3 * r else (r - wide, wide - r):
+                out.append((c.body["chest" if k else "hips"], numpy.array([middle[0] + x, (front + back) / 2, z]), r))
+        return out
+
+    def trunk_at(self, S) -> list:
+        """The same of a rig that stands so, for one moment: `[(where, how large)]`."""
+        return [(self._goes(S, bone, p)[0], r) for bone, p, r in self.trunk]
+
+    @functools.cached_property
     def _leg(self):
         """How long a leg is, foot to hip, as it stands; without legs by those names, of what it stands on, or as high as its hips are."""
         if not {"leg", "foot"} <= set(self.card.body):
