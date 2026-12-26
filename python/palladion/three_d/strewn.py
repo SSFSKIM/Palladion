@@ -54,7 +54,8 @@ class _Part(NamedTuple):
 
 
 # -- the thing as it stands ------------------------------------------------------------------------------
-def _parts(thing) -> list[_Part]:
+def parts_of(thing, who: str, what: str = "rows", most: int = _MOST_PARTS, code: str = "ROWS_ON_INVALID") -> list[_Part]:
+    """The surfaces of `thing`, as it stands at this line. `who` asks, for `what` that lies on it, and is refused under `code`."""
     from .copies import Copies
 
     out, state = [], at_line.script()
@@ -62,17 +63,17 @@ def _parts(thing) -> list[_Part]:
     handled = {id(h.node) for h in thing.get_family()}
     for h in thing.get_family():
         if isinstance(h, Copies):
-            _refuse("NOT_DRAWN_YET", f"Rows.on({thing!r}): it holds copies, and rows don't lie on copies yet.", "Name what else is in it.")
+            _refuse("NOT_DRAWN_YET", f"{who}: it holds copies, and {what} don't lie on copies yet.", "Name what else is in it.")
         node = (h if state is None else state.state(h)).node
         for n, real in _surfaces(node, h.node, handled):
-            if (part := _part(thing, n, real, of.get(id(h), 0))) is not None:
+            if (part := _part(who, n, real, of.get(id(h), 0), code)) is not None:
                 out.append(part)
     if not out:
-        _refuse("ROWS_ON_INVALID", f"Rows.on({thing!r}): it has no surface to lie on: a solid, a mesh, a model, a formula's surface, or a "
+        _refuse(code, f"{who}: it has no surface to lie on: a solid, a mesh, a model, a formula's surface, or a "
                 "group of them.")
-    if len(out) > _MOST_PARTS:
-        _refuse("NOT_DRAWN_YET", f"Rows.on({thing!r}): it has {len(out)} parts, each of which may move by itself, and rows lie on "
-                f"{_MOST_PARTS} at the most yet.", "Name the part they are to lie on, or make one mesh of it.")
+    if len(out) > most:
+        _refuse("NOT_DRAWN_YET", f"{who}: it has {len(out)} parts, each of which may move by itself, and {what} lie on "
+                f"{most} at the most yet.", "Name the part they are to lie on, or make one mesh of it.")
     return out
 
 
@@ -89,20 +90,20 @@ def _surfaces(node, real, handled: set) -> list:
     return out
 
 
-def _part(thing, node: Surface, real: Surface, member: int) -> _Part | None:
+def _part(who: str, node: Surface, real: Surface, member: int, code: str) -> _Part | None:
     start, stands, n = _Start(), np.eye(4), node
     try:
         while n is not None:
             stands = start.placed(n) @ stands
             n = n.parent
     except _Unknown:
-        _refuse("NOT_DRAWN_YET", f"Rows.on({thing!r}): where it stands at this line follows a value that is known only as the film plays, so its "
-                "sizes are not known here.", "Make the rows before it is given that place: they stay on it.")
+        _refuse("NOT_DRAWN_YET", f"{who}: where it stands at this line follows a value that is known only as the film plays, so its "
+                "sizes are not known here.", "Say it before it is given that place, to which it then goes along.")
     colors = None
     if node.mesh is None:
         found = _of_formula(node)
         if found is None:
-            _refuse("ROWS_ON_INVALID", f"Rows.on({thing!r}): the shape of {node.type_name} at this line is known only as the film plays.")
+            _refuse(code, f"{who}: the shape of {node.type_name} at this line is known only as the film plays.")
         corners, normals, uvs = found
         values = None
     else:
@@ -177,6 +178,12 @@ def _of_formula(node: Surface) -> tuple | None:
     return p[tri], n[tri], np.stack([u, v], 1)[tri]
 
 
+def in_scene(parts: list[_Part]) -> tuple[np.ndarray, np.ndarray]:
+    """Their triangles, n x 3 x 3, and the normals at the corners, of any length."""
+    return (np.concatenate([p.corners @ p.stands[:3, :3].T + p.stands[:3, 3] for p in parts]),
+            np.concatenate([p.normals @ np.array(_cofactors(p.stands[:3, :3])) for p in parts]))
+
+
 # -- the deal --------------------------------------------------------------------------------------------
 class _Dealt(NamedTuple):
     part: np.ndarray
@@ -192,13 +199,7 @@ class _Deal:
 
     def __init__(self, parts: list[_Part], seed: int):
         self.random = np.random.Generator(np.random.PCG64(seed))
-        corners, normals, part = [], [], []
-        for k, p in enumerate(parts):
-            M = p.stands[:3, :3]
-            corners.append(p.corners @ M.T + p.stands[:3, 3])
-            normals.append(p.normals @ np.array(_cofactors(M)))
-            part.append(np.full(len(p.corners), k))
-        self.corners, self.normals, self.part = np.concatenate(corners), np.concatenate(normals), np.concatenate(part)
+        (self.corners, self.normals), self.part = in_scene(parts), np.repeat(np.arange(len(parts)), [len(p.corners) for p in parts])
         area = np.linalg.norm(np.cross(self.corners[:, 1] - self.corners[:, 0], self.corners[:, 2] - self.corners[:, 0]), axis=1) / 2
         self.ends, self.area = np.cumsum(area), float(area.sum())
 
@@ -304,7 +305,7 @@ def _dealt(thing, parts: list[_Part], count: int | None, gap: float | None, wher
     return out if count is None else _kept(out, slice(count))
 
 
-def _nearest(points: np.ndarray, corners: np.ndarray) -> tuple:
+def nearest(points: np.ndarray, corners: np.ndarray) -> tuple:
     """Of each point the triangle (n x 3 x 3) that is nearest to it, the shares of its corners at the place there, and how far it is."""
     middle = corners.mean(1)
     reach = np.sqrt(((corners - middle[:, None]) ** 2).sum(2).max(1))
@@ -345,13 +346,13 @@ def _stated(thing, parts: list[_Part], count: int | None, at, uv, seed: int) -> 
         _refuse("ROWS_ON_INVALID", f"Rows.on({thing!r}, {count}, {name}=...): {name}= has {len(given)} places, and so many rows there are.", "Leave the count out.")
     deal = _Deal(parts, seed)
     if uv is None:
-        t, shares, _ = _nearest(given, deal.corners)
+        t, shares, _ = nearest(given, deal.corners)
     else:
         if len(parts) > 1 or parts[0].uvs is None:
             _refuse("ROWS_ON_INVALID", f"Rows.on({thing!r}, uv=...): " + (f"it has {len(parts)} parts, each with a u and v of its own." if len(parts) > 1 else "it has no u and v."),
                     "Name the part that they are on." if len(parts) > 1 else "Give the places by at=points.")
         flat = np.pad(parts[0].uvs, ((0, 0), (0, 0), (0, 1)))
-        t, shares, far = _nearest(np.pad(given, ((0, 0), (0, 1))), flat)
+        t, shares, far = nearest(np.pad(given, ((0, 0), (0, 1))), flat)
         low, high = parts[0].uvs.min((0, 1)), parts[0].uvs.max((0, 1))
         # Beside a pole its triangles leave gaps in u and v; a place far from any is on no part of the surface.
         off = np.flatnonzero((far > .05 * (high - low).max()) | (np.maximum(low - given, given - high) > 1e-6 * (high - low)).any(1))
@@ -652,7 +653,7 @@ class OnRows(Rows):
         self._thing, self._seed = repr(thing), seed
         uv = columns.pop("uv") if "uv" in columns and not callable(columns["uv"]) else None
         self._up, self._along, self._offset, self._side, self._stated = up, along, offset, _seen_from(side), set(columns)
-        parts = self._parts = _parts(thing)
+        parts = self._parts = parts_of(thing, f"Rows.on({thing!r})")
         if at is not None or uv is not None:
             if at is not None and uv is not None or gap is not None or where is not None:
                 _refuse("ROWS_ON_INVALID", f"Rows.on({thing!r}): the places are given by {'at=' if uv is None else 'uv='}, so nothing is left for "

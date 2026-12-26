@@ -481,6 +481,10 @@ class Reached:
                 self.need(n, t - 1)
             if e.on is not None:  # a ground is one whether it is shown or not
                 self.need(e.on, ALL)
+        if isinstance(n, N.SurfaceMark) and n.sticks:  # where its things stood as it was laid
+            t = self._moment(n.laid_at or T.SCENE_START)
+            for m in n.on or self._under(self.core.root):
+                self._need_seen(n, m, t, inside=n.on is not None)
         if isinstance(n, N.StepTrail):
             self.need(n.holder, ALL)
         if isinstance(n, N.Surface):

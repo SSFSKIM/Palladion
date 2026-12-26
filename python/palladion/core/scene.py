@@ -1278,22 +1278,7 @@ class _Emitter:
             by = self.color_by(n) if n.color_by is not None else None
             if n.shader is not None and id(n.shader) not in self.node_index:
                 raise SceneInvalid(self._absent("the material of a surface", n.shader), n.site)
-            maps = None
-            if n.maps:
-                each = []
-                for m in sorted(n.maps, key=lambda m: N.SURFACE_MAPS[m.kind]):
-                    use = self.paint_use(n, m.paint)
-                    fb.SurfaceMapStart(b)
-                    fb.SurfaceMapAddKind(b, N.SURFACE_MAPS[m.kind])
-                    fb.SurfaceMapAddPaint(b, use)
-                    fb.SurfaceMapAddUvSet(b, m.uv_set)
-                    fb.SurfaceMapAddStrength(b, m.strength)
-                    fb.SurfaceMapAddAlpha(b, m.alpha)
-                    each.append(fb.SurfaceMapEnd(b))
-                fb.SurfaceStartMapsVector(b, len(each))
-                for m in reversed(each):
-                    b.PrependUOffsetTRelative(m)
-                maps = b.EndVector()
+            maps = self.maps(n, fb.SurfaceStartMapsVector) if n.maps else None
             lines = None
             if n.lines is not None:
                 fb.SurfaceLinesStart(b)
@@ -1339,6 +1324,8 @@ class _Emitter:
             if bend is not None:
                 fb.SurfaceAddBend(b, bend)
             return fb.NodeKind.Surface, fb.SurfaceEnd(b)
+        if isinstance(n, N.SurfaceMark):
+            return fb.NodeKind.SurfaceMark, self.mark(n)
         if isinstance(n, N.Cutter):
             fb.CutterStart(b)
             fb.CutterAddShape(b, n.shape)
@@ -1501,7 +1488,59 @@ class _Emitter:
         fb.GroupStart(b)
         return fb.NodeKind.Group, fb.GroupEnd(b)
 
-    def things(self, n: N.Light, what: str, *lists) -> int:
+    def maps(self, n, start) -> int:
+        """The images on a surface, or on what is painted onto surfaces; `start` begins their list."""
+        b, each = self.b, []
+        for m in sorted(n.maps, key=lambda m: N.SURFACE_MAPS[m.kind]):
+            use = self.paint_use(n, m.paint)
+            fb.SurfaceMapStart(b)
+            fb.SurfaceMapAddKind(b, N.SURFACE_MAPS[m.kind])
+            fb.SurfaceMapAddPaint(b, use)
+            fb.SurfaceMapAddUvSet(b, m.uv_set)
+            fb.SurfaceMapAddStrength(b, m.strength)
+            fb.SurfaceMapAddAlpha(b, m.alpha)
+            each.append(fb.SurfaceMapEnd(b))
+        return self.vector(start, each)
+
+    def moment(self, at, n: N.Node, what: str) -> tuple:
+        """`(kind, index)` of a point of the timing."""
+        if at is None or at.kind == fb.TimeAnchorKind.SceneStart:
+            return fb.TimeAnchorKind.SceneStart, 0
+        table = self.cue_index if at.kind == fb.TimeAnchorKind.Cue else self.interval_index
+        if id(at.target) not in table:
+            raise SceneInvalid(f"{_named(n)} is {what} at a moment of another scene", n.site)
+        return at.kind, table[id(at.target)]
+
+    def mark(self, n: N.SurfaceMark) -> int:
+        """What is painted onto surfaces."""
+        b = self.b
+        maps = self.maps(n, fb.SurfaceMarkStartMapsVector) if n.maps else None
+        on = None if n.on is None else self.things(n, f"what {_named(n)} lies on", n.on, None)
+        laid = self.moment(n.laid_at, n, "laid")
+        fb.ThrownStart(b)
+        if n.size is not None:
+            fb.ThrownAddSize(b, fb.CreateVec2(b, *n.size))
+        fb.ThrownAddNear(b, n.near)
+        fb.ThrownAddFar(b, n.far)
+        fb.ThrownAddFull(b, n.full)
+        fb.ThrownAddNone_(b, n.none)
+        source = fb.ThrownEnd(b)
+        fb.SurfaceMarkStart(b)
+        if on is not None:
+            fb.SurfaceMarkAddOn(b, on)
+        fb.SurfaceMarkAddSourceType(b, fb.MarkSource.Thrown)
+        fb.SurfaceMarkAddSource(b, source)
+        if laid[0] != fb.TimeAnchorKind.SceneStart:
+            fb.SurfaceMarkAddLaidAt(b, fb.CreateTimeAnchor(b, *laid))
+        fb.SurfaceMarkAddSticks(b, n.sticks)
+        fb.SurfaceMarkAddSheer(b, n.sheer)
+        if maps is not None:
+            fb.SurfaceMarkAddMaps(b, maps)
+        fb.SurfaceMarkAddSoft(b, n.soft)
+        fb.SurfaceMarkAddSides(b, n.SIDES[n.sides])
+        return fb.SurfaceMarkEnd(b)
+
+    def things(self, n: N.Node, what: str, *lists) -> int:
         """Of nodes by `only` and by `but`, each None or empty where it has none."""
         for m in (m for nodes in lists for m in nodes or ()):
             if id(m) not in self.node_index:
@@ -1854,15 +1893,12 @@ class _Emitter:
         """Node `n`'s ways to stand before the camera (Node.world)."""
         b, out = self.b, []
         for e in n.world:
-            table = self.cue_index if e.moment.kind == fb.TimeAnchorKind.Cue else self.interval_index
-            if e.moment.kind != fb.TimeAnchorKind.SceneStart and id(e.moment.target) not in table:
-                raise SceneInvalid(f"{_named(n)} is laid out at a moment of another scene", n.site)
+            moment = self.moment(e.moment, n, "laid out")
             if e.on is not None and id(e.on) not in self.node_index:
                 raise SceneInvalid(self._absent(f"the ground of {_named(n)}", e.on), n.site)
-            at = 0 if e.moment.kind == fb.TimeAnchorKind.SceneStart else table[id(e.moment.target)]
             fb.WorldLayerStart(b)
             fb.WorldLayerAddStands(b, N.STANDS[e.stands])
-            fb.WorldLayerAddLaidOutAt(b, fb.CreateTimeAnchor(b, e.moment.kind, at))
+            fb.WorldLayerAddLaidOutAt(b, fb.CreateTimeAnchor(b, *moment))
             fb.WorldLayerAddAsSeen(b, e.as_seen)
             if tuple(e.anchor) != (0, 0):
                 fb.WorldLayerAddAnchor(b, fb.CreateVec2(b, *map(float, e.anchor)))
