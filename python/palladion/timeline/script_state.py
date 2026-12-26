@@ -19,7 +19,7 @@ import heapq
 import weakref
 from collections import Counter
 
-from palladion.expr import call_site
+from palladion.expr import Expr, call_site
 from palladion.ir.diagnostics import DiagnosticError
 
 from .animation import TRANSFORM
@@ -556,7 +556,7 @@ class ScriptState:
         self.plays = 0  # the plays applied
         self.line = 0  # where the last one stands in the order the script made things (`making_order`)
         self.frame = None  # the camera's frame after them, `((x, y), height)`; None: as authored
-        self.nearest = None  # the least height it had at the end of any
+        self.nearest = None  # the least height it had at the end of any, in numbers
         self.frame_unknown = None  # `(the animation, why)` where that is not known
         self._framing = False  # whether the play being taken moves it
         self._answers: dict[int, tuple] = {}  # id(handle) -> (weakref, version, what a read of it answers)
@@ -1106,7 +1106,8 @@ class ScriptState:
                 return
             centre, height = leaf.item.ends_at(centre, height, r)
         self.frame = centre, height
-        self.nearest = min(height, self.nearest or height)
+        if not isinstance(height, Expr):  # of one that follows a value nothing is known here
+            self.nearest = min(height, self.nearest or height)
 
     def _refilled(self, leaf):
         """`leaf` on what now stands in its groups' slots."""

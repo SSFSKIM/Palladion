@@ -31,7 +31,7 @@ import numpy as np
 from palladion.core import meshes
 from palladion.core.properties import UNSET
 from palladion.core.timing import site_of
-from palladion.expr import Expr, Op, call_site, lift, maximum, param, read, reads_in, time, trace
+from palladion.expr import Expr, Op, SampledTable, call_site, lift, maximum, param, read, reads_in, time, trace
 from palladion.ir import schema_fb as fb
 
 P = fb.PropertyId
@@ -2333,6 +2333,24 @@ def surface_counts(value, least: int, keyword: str, *, written: str | None = Non
     return int(nu), int(nv)
 
 
+@dataclass(frozen=True)
+class Upright:
+    """What the build finds which way is up by, in the picture of a camera near straight above or below what it looks at
+    (package.fbs Upright): the trackers of its azimuth and elevation, of the azimuth its author stated last and of whether
+    its angles are the author's own, the one that holds the roll that follows, and what stands in for the table that this
+    is read from."""
+    azimuth: Tracker
+    elevation: Tracker
+    home: Tracker
+    said: Tracker
+    lean: Tracker
+    table: SampledTable
+    roll: Tracker | None = None  # what its author rolls it by
+
+    def nodes(self) -> tuple:
+        return tuple(n for n in (self.azimuth, self.elevation, self.home, self.said, self.roll, self.lean) if n is not None)
+
+
 class Camera(Node):
     KIND = fb.NodeKind.Camera
     vertical_fov = Prop(P.VerticalFov, 1)
@@ -2346,9 +2364,16 @@ class Camera(Node):
     aperture = Prop(P.Aperture, 1)
     lens_shift = Prop(P.LensShift, 2)
     frame_distance = 20.0
+    upright: Upright | None = None
+
+    # How far a camera in perspective sees that is not told: to its depths, which are kept as ratios, no more than any end is
+    # (n / far is lost beside 1), and a sky's picture stands beyond it, at four times that. An orthographic one keeps them evenly.
+    UNENDING = 0.25e12
 
     def __init__(self, *children: Node, orthographic: bool = False, **kw):
         super().__init__(*children, **kw)
+        if not orthographic and "far" not in self.stated_properties():
+            self.far = self.UNENDING
         self.projection = fb.Projection.Orthographic if orthographic else fb.Projection.Perspective
 
 

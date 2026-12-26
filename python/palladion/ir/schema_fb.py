@@ -7063,8 +7063,19 @@ class Camera(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 20.0
 
+    # Of a camera that may come near straight above or below what it looks at.
+    # Camera
+    def Upright(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = Upright()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def CameraStart(builder):
-    builder.StartObject(2)
+    builder.StartObject(3)
 
 def CameraAddProjection(builder, projection):
     builder.PrependUint8Slot(0, projection, 0)
@@ -7072,7 +7083,132 @@ def CameraAddProjection(builder, projection):
 def CameraAddFrameDistance(builder, frameDistance):
     builder.PrependFloat64Slot(1, frameDistance, 20.0)
 
+def CameraAddUpright(builder, upright):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(upright), 0)
+
 def CameraEnd(builder):
+    return builder.EndObject()
+
+
+
+# Which way is up in the picture of a camera near straight above or below what it looks at, which the build finds (cpp/eval
+# upright.h) from how the camera goes: the Trackers `azimuth`, `elevation`, `roll` (what its author rolls it by, if
+# anything), `home` (the azimuth its author stated last) and `said` (1 while its angles are the author's own, else 0).
+#
+# `table` is a SampledFunction of three components over the film's seconds: the cosine and the sine of the azimuth by which
+# the picture stands, and whether it does so (1) or stands by the camera's own (0). The Tracker `lean` holds the roll that
+# follows by an expression that reads it, and the camera's Rotation takes that. In the wire form `table` is a stand-in, equal
+# to no other table of the scene's. The build puts its own in the place of that wherever it is read, and sets `made`; until
+# then `lean` counts as not baked yet.
+class Upright(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Upright()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsUpright(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def UprightBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Upright
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Upright
+    def Azimuth(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Upright
+    def Elevation(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Upright
+    def Home(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Upright
+    def Said(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Upright
+    def Lean(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Upright
+    def Table(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Upright
+    def Made(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # Upright
+    def Roll(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+def UprightStart(builder):
+    builder.StartObject(8)
+
+def UprightAddAzimuth(builder, azimuth):
+    builder.PrependUint32Slot(0, azimuth, 0)
+
+def UprightAddElevation(builder, elevation):
+    builder.PrependUint32Slot(1, elevation, 0)
+
+def UprightAddHome(builder, home):
+    builder.PrependUint32Slot(2, home, 0)
+
+def UprightAddSaid(builder, said):
+    builder.PrependUint32Slot(3, said, 0)
+
+def UprightAddLean(builder, lean):
+    builder.PrependUint32Slot(4, lean, 0)
+
+def UprightAddTable(builder, table):
+    builder.PrependStructSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(table), 0)
+
+def UprightAddMade(builder, made):
+    builder.PrependBoolSlot(6, made, 0)
+
+def UprightAddRoll(builder, roll):
+    builder.PrependUint32Slot(7, roll, 4294967295)
+
+def UprightEnd(builder):
     return builder.EndObject()
 
 

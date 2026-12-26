@@ -54,18 +54,19 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # words in its clip; the other scenes' did not move.
 # foundation_seams' was retaken when its sun got casts_shadows=False, and when an environment that states
 # none came to say so in its wire.
+# And again when a camera in perspective came to see to any distance: its far end is stated, and nothing else moved.
 # ranked_dice's and birthday's were retaken when a text took the arrow its face lacks from Noto Sans Math,
 # whose strokes are as heavy as its letters, and no longer from the equations' face.
 DIGESTS = {
     "linux": {
-        "foundation_seams": "37efc15a09229c18e949a25478fa7575ad53fb354ac6db5ea06872064ab7f29e",
+        "foundation_seams": "941553e0f78aca840077cfb34a0af0e9182a58ff91b1e49b821b323f3f90f8a5",
         "expr_surface": None,  # its wire follows the host's BLAS kernel (the note above)
         # Native expressions stay live through the fades. Compared with the previous wire, the
         # only tracks removed were the released translation holds for vertex and rider and the
         # identity warps for drop and tangent. No other track changed.
         "vertex_form": "97a1cff67de434a57348ba0806e8e2f67bb28a3d41d2f45860439ffb8d7fd347",
         "circle_area": "4f3f717732933ea9db9e56059324ae9c4f1c1322c001e8729df1535e38931cb5",
-        "camera_pixels": "d7bf87e478b208a85473e9c366c2c501a83e260f273172e4467490a5db6d0947",
+        "camera_pixels": "c11452da82c324919dd5c6f1a5099f7dd1cead536c1df7e920cff1bf4f10e412",
         # The comparison's independent wait and capture add two timing intervals;
         # all 207 default frames keep their snapshot hashes.
         "live_tangent": "b2a67cf864e958ffb2de11eab1b96b762003e29c80010ac460592c435072c776",
@@ -76,7 +77,7 @@ DIGESTS = {
         "birthday": "ecebf2519123bc4f4f29d2b86b5be64146e5d001e2819e839c5e8635cc56e45c",
         "one_stroke": "d467c44d208dea255bff7d2fba2ba8bff8666ac2d11a8e326fbe536dc6fb769e",
         "orbit": "164fb0e363bd32c3e3d633439d37b10a4e433fb4461105ba2fb5eb5e1599ef45",
-        "tangent_zoom": "3a25e993a3bbb0a5e6c3f3694b4f7f4b90b5fdfde1473297cfc8037f806c1d58",
+        "tangent_zoom": "a9a95b733b76193d7ac27527c5fc10b514c81118139eb2d659e69ae85d6cb941",
         "routes": "290a88134dd6f7d7731f78f0e1c6b809a23e6d1b74372b4eca9e0b4846b6e9e6",
         "shear": "0d798d70af169a9f7654c7f6b625febbc857068067242a2e06bffd45d2629e8a",
         # A strip takes its width from the partition, not the sampled point.

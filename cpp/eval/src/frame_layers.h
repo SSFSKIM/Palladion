@@ -175,6 +175,12 @@ std::vector<std::int64_t> frame_instants(const SceneEvaluator::Impl& e, std::int
 /// The last instant that frame `frame` may read of the scene.
 std::int64_t last_instant(const SceneEvaluator::Impl& e, std::int64_t frame, const Shutter& shutter);
 
+/// What is wrong with the size of the 2D camera's frame where `scale` is its view group's (H over the frame's height), or
+/// nothing. A size that follows a value may come to 0 or below, which no build knows.
+std::string frame_size_fault(const SceneEvaluator::Impl& e, double scale);
+/// The diagnostic of a frame refused for it, which is then its only one.
+void frame_size_refused(const SceneEvaluator::Impl& e, std::int64_t frame, const std::string& what, ir::Diagnostics& diagnostics);
+
 /// The diagnostics of a frame that its layers refuse; `blends`: a flat drawing blends otherwise than by Normal and Plus
 /// with a world behind it.
 void layer_faults(std::int64_t frame, const std::vector<std::pair<std::uint32_t, std::string>>& faults, bool blends, ir::Diagnostics& diagnostics);

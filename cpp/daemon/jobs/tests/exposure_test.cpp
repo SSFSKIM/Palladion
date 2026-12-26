@@ -133,6 +133,27 @@ TEST(Exposure, OfTheMiddleIsMostlyThatOfItsCentreAndOfNoEmptyPart) {
   EXPECT_EQ(f.meter().stops, 1) << "black where nothing stands says nothing of the light";
 }
 
+// A lamp, a screen, a flame before a wall: they are no measure of the light on the wall. A white thing is.
+TEST(Exposure, WhatShinesByItselfCountsWhereItIsNamed) {
+  Frame f;
+  f.show(0, 0, kWide, kHigh, .045, 8).show(60, 25, 100, 65, 30, 4);
+  EXPECT_LT(f.meter().stops, 1) << "a bright thing that is lit";
+  f.ask.shining = {{box(60, 25, 100, 65, 4, 4.5), 30, false}};
+  EXPECT_EQ(f.meter().stops, 2);
+  f.show(60, 25, 80, 65, .045, 4);
+  EXPECT_NEAR(f.meter().share, 1 - 20. * 40 / (kWide * kHigh), 1e-3) << "of a glowing thing its dark parts count";
+  f.show(80, 25, 100, 65, 30, 8);
+  EXPECT_LT(f.meter().stops, 1) << "what stands behind it is another";
+  f.ask.shining[0].through = true;
+  EXPECT_EQ(f.meter().stops, 2) << "a flame is seen through";
+  Frame lit;
+  lit.show(0, 0, kWide, kHigh, .72, 4);
+  lit.ask.shining = {{box(0, 0, kWide, kHigh, 4, 4.5), .72, false}};
+  EXPECT_EQ(lit.meter().stops, -2) << "where nothing else is seen";
+  f.ask.solid = {box(60, 25, 100, 65, 8, 8.5)}, f.ask.named = true;
+  EXPECT_LT(f.meter().stops, -4) << "named";
+}
+
 // Polished metal is black and white bands: its plain mean is that of its highlights, its logarithm's that of what it reflects
 // of the dark.
 TEST(Exposure, OfPolishedMetalIsNeitherItsHighlightsNorItsBlacks) {

@@ -175,3 +175,14 @@ def test_the_guides_scene_runs(measured, monkeypatch, finishes):  # noqa: F811
     monkeypatch.setattr(P, "run", ran.append)
     exec(compile(text.split("```python\n")[1].split("```")[0], "guide.py", "exec"), {"__name__": "guide"})
     assert "FrameFinish" in Model(ran[0].to_wire()).types
+
+
+def test_what_changes_nothing_is_no_finish_and_a_value_is_one() -> None:
+    from palladion.core.finish import WORDS, say
+
+    v = P.ValueTracker(0).get_value()
+    for words, none in ((dict(WORDS), True), ({}, True), (dict(exposure=0, tint_darks=(0, 0, 0)), True), (dict(tint_darks=(v, v, v)), False),
+                        (dict(exposure=v), False), (dict(tint_lights=[0, .1, 0]), False)):
+        core = P.Scene().core
+        say(core, words)
+        assert (core.finish is None) == none, words

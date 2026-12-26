@@ -9,6 +9,7 @@ which way is up. A picture that would have to turn there turns over the length o
 
 from __future__ import annotations
 
+import functools
 import math
 
 import numpy as np
@@ -52,6 +53,53 @@ def seen_from(v, azimuth, home) -> tuple:
     return far, add(azimuth, ratio(X.arctan2, across, along)), ratio(X.arctan2, v[2], level)
 
 
+# -- the pace of a way that comes nearer ---------------------------------------------------------------
+def nearing(a, b, least=1e-3):
+    """The logarithm of how many times as far as `a` the distance `b` is. One that follows a value may come to nothing, and
+    counts as `least` of the other then."""
+    if is_expr(b):
+        b = X.maximum(b, mul(least, a))
+    if is_expr(a):
+        a = X.maximum(a, mul(min(least, 1e-12), b))
+    return ratio(lambda x, y: X.log(X.lift(x) / y), b, a)
+
+
+def turning(share, a, b):
+    """How far along the straight way from a point `a` away to one `b` away it is, of what is seen from there to turn from the
+    one to the other: `share` of the turn done. Going evenly along the way itself, the turn would nearly all come last where the
+    end is much nearer."""
+    if not any(map(is_expr, (share, a, b))):
+        return share if not 0 < share < 1 or a == b else share * a / (share * a + (1 - share) * b)
+    if a is b:
+        return share
+    there = mul(share, a)
+    return X.where(X.minimum(share, sub(1.0, share)) > 0.0, there / X.maximum(add(there, mul(sub(1.0, share), b)), 1e-300), share)
+
+
+def by_ratio(end, times, share):
+    """What goes to the distance `end`, the logarithm of whose ratio to the first is `times`, by equal ratios in equal
+    shares, so that a flight through powers of ten takes as long for each: `end` itself at 1."""
+    return mul(end, ratio(X.exp, mul(times, sub(share, 1.0))))
+
+
+def from_by_ratio(start, end, times, share):
+    """The same from `start`, which it is at 0 also where `times` is not all of the way, of an end that comes to nothing."""
+    return add(end, mul(left_by_ratio(share, times), sub(start, end))) if is_expr(times) else by_ratio(end, times, share)
+
+
+def left_by_ratio(share, times):
+    """How much of a straight way is left by then, on which the distance goes `by_ratio`: 1 - share where it stays the same."""
+    small = mul(share, sub(1.0, mul(mul(0.5, times), mul(sub(1.0, share), add(1.0, mul(mul(1 / 6, times), sub(mul(2.0, share), 1.0)))))))
+    if not is_expr(times) and abs(times) < 1e-3:
+        return sub(1.0, small)
+    whole = ratio(X.exp, times)
+    much = lambda by: fold(sub(whole, ratio(X.exp, mul(share, times))) / by)  # noqa: E731
+    if not is_expr(times):
+        return much(whole - 1.0)
+    same = abs(times) < 1e-3
+    return X.where(same, sub(1.0, small), much(X.where(same, 1.0, whole - 1.0)))
+
+
 def _by_which_side(elevation):
     """1 above and -1 below, what a turn of the azimuth is in the picture there; between, where none is made, on the way."""
     return ratio(lambda e: X.clip(3.0 * e, -1.0, 1.0), elevation)
@@ -70,6 +118,21 @@ def up_at(azimuth, elevation, home):
         return azimuth
     off = sub(home, azimuth)
     return add(azimuth, ratio(X.arctan2, mul(k, ratio(X.sin, off)), add(sub(1.0, k), mul(k, ratio(X.cos, off)))))
+
+
+@functools.cache
+def to_come() -> X.SampledTable:
+    """What stands in for the table that the build finds which way is up by (`core.nodes.Upright`): nobody else's is equal
+    to it."""
+    return X.SampledTable(-1.0, 0.0, [[-1.0] * 3, [1.0] * 3])
+
+
+def lean_to_come(azimuth, elevation):
+    """The roll that is added near straight above, by the table that the build makes. Rounded, so that how it is read from
+    a table which is longer or shorter for another part of the film changes no bit of it."""
+    x, y, share = (X.sampled(to_come(), X.time(), k) for k in range(3))
+    lean = share * X.clip(3.0 * X.sin(elevation), -1.0, 1.0) * wrapped(sub(azimuth, X.arctan2(y, x)))
+    return X.floor(lean * 2.0 ** 32 + 0.5) / 2.0 ** 32
 
 
 def over_the_top(v: np.ndarray, home: float, first: float | None = None, last: float | None = None) -> np.ndarray | None:
@@ -126,13 +189,52 @@ def _solved(main: list, side: list, right: list) -> np.ndarray:
 
 
 # -- a turn from data ---------------------------------------------------------------------------------
-def quaternion(azimuth, elevation, roll) -> tuple:
-    """The turn of a camera, which looks along its own -z with y up."""
+def quaternion(azimuth, elevation, roll, aside=None) -> tuple:
+    """The turn of a camera, which looks along its own -z with y up. `aside` (`beside`): what it looks at is not in the middle
+    of its picture."""
+    if aside is not None:
+        pan, tilt = aside
+        q = quaternion(azimuth, elevation, add(roll, level(elevation, pan)))
+        q = multiplied(q, (0.0, X.sin(0.5 * pan), 0.0, X.cos(0.5 * pan)))
+        return tuple(multiplied(q, (X.sin(-0.5 * tilt), 0.0, 0.0, X.cos(0.5 * tilt))))
     tilt, turn = 0.5 * (math.pi / 2 - elevation), 0.5 * (azimuth + math.pi / 2)
     out = multiplied((0.0, 0.0, X.sin(turn), X.cos(turn)), (X.sin(tilt), 0.0, 0.0, X.cos(tilt)))
     if is_expr(roll) or roll:
         out = multiplied(out, (0.0, 0.0, X.sin(-0.5 * roll), X.cos(-0.5 * roll)))
     return tuple(out)
+
+
+# -- what it looks at, at another place of the picture than its middle -----------------------------------
+def beside(x, y, ahead) -> tuple:
+    """(pan, tilt): how far a camera that looks at something turns to the left and down for that to be seen at (x, y) of its
+    frame, which is `ahead` of it, as wide as its units there."""
+    return ratio(X.arctan2, x, ratio(X.sqrt, add(mul(y, y), mul(ahead, ahead)))), ratio(X.arctan2, y, ahead)
+
+
+def level(elevation, pan, over=None):
+    """The roll by which its horizon stays level, turned so far aside. Near straight above or below no camera has what it
+    looks at aside and a level horizon, and before that this goes over into none. `over`: (how much of what is up lies along
+    the way it looks, and how much across), where that is another than the scene's."""
+    along, across = over or (X.sin(elevation), X.cos(elevation))
+    reach = math.pi / 2 - abs(X.lift(pan))  # to where there is none
+    steep = X.arctan2(abs(X.lift(along)), abs(X.lift(across)))
+    gone = X.clip((steep - 0.6 * reach) / (0.35 * reach), 0.0, 1.0)
+    across = X.where(abs(X.lift(across)) < 1e-9, 1e-9, across)
+    return fold(X.arcsin(X.clip(-1.0 * X.tan(pan) * along / across, -1.0, 1.0)) * (1.0 - gone * gone * (3.0 - 2.0 * gone)))
+
+
+def towards(aside) -> tuple:
+    """Where what it looks at is, of its own axes: right, up and back."""
+    pan, tilt = aside
+    return X.sin(pan), X.cos(pan) * X.sin(tilt), -1.0 * X.cos(pan) * X.cos(tilt)
+
+
+def turned_aside(axes, aside) -> tuple:
+    """(back, right, up) of a camera once it is turned so far."""
+    back, right, up = axes
+    (sa, ca), (st, ct) = ((X.sin(v), X.cos(v)) for v in aside)
+    of = lambda a, b, c: tuple(add(mul(a, r), add(mul(b, u), mul(c, k))) for r, u, k in zip(right, up, back))  # noqa: E731
+    return of(sa * ct, st, ca * ct), of(ca, 0.0, -1.0 * sa), of(-1.0 * sa * st, ct, -1.0 * ca * st)
 
 
 def seen_by_turn(q, azimuth, home) -> tuple:
@@ -181,7 +283,7 @@ def over_time(values, times: np.ndarray, moved: set) -> np.ndarray | None:
             out = e.value
         elif e.op == Op.Time:
             out = times
-        elif e.op == Op.Sampled:
+        elif e.op == Op.Sampled and e.owner != to_come():
             t, x = e.owner, at(e.args[0])
             out = np.interp(x, np.linspace(t.domain_min, t.domain_max, len(t.values)), t.values[:, e.index])
         elif e.op == Op.Read and e.owner.channel == "property" and isinstance(e.owner.node, Tracker) and (
@@ -203,4 +305,4 @@ def over_time(values, times: np.ndarray, moved: set) -> np.ndarray | None:
     return out if np.isfinite(out).all() else None
 
 
-__all__ = ["between_turns", "lean", "over_the_top", "over_time", "quaternion", "seen_by_turn", "seen_from", "sub", "up_at", "wrapped"]
+__all__ = ["beside", "between_turns", "by_ratio", "from_by_ratio", "lean", "left_by_ratio", "level", "nearing", "over_the_top", "over_time", "quaternion", "seen_by_turn", "seen_from", "sub", "towards", "turned_aside", "turning", "up_at", "wrapped"]

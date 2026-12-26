@@ -44,7 +44,8 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
       {"MeshResource", {"data"}},
       {"MeshData", {"positions", "normals", "indices", "values", "colors",
                     "uvs", "uvs2", "tangents"}},  // of Surface.maps
-      {"Camera", {"projection", "frame_distance"}},
+      {"Camera", {"projection", "frame_distance",
+                  "upright"}},  // what the build finds a roll by, which is in what is evaluated
       {"Light", {"kind", "angular_size", "width", "height", "two_sided", "casts_shadows", "automatic", "mean_color", "area", "middle", "reach",
                  "picture", "unseen", "caps"}},  // of the first the rest
       {"SkyCap", {"direction", "half_angle", "level"}},

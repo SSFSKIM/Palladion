@@ -38,14 +38,15 @@ class FrameFinish(Tracker):
 
 def say(core, words: dict, *, film: bool = False) -> None:
     """Has the core scene `core` finished as `words` say, numbers or values that change: the scene's own, or with `film` those
-    of the film it is in, which hold for a word that the scene doesn't say. A scene that neither says any of has no finish."""
+    of the film it is in, which hold for a word that the scene doesn't say. A scene of which no word is
+    another than it is by itself has no finish."""
     if film:
         core.film_finish = dict(words)
     else:
         core.own_finish = dict(words)
     said = {**core.film_finish, **core.own_finish}
     if core.finish is None:
-        if not said:
+        if not any(_changes(v, WORDS[word]) for word, v in said.items()):  # it is what it was
             return
         core.finish = FrameFinish(key="palladion.finish")
         core.root.add(core.finish)
@@ -56,6 +57,10 @@ def say(core, words: dict, *, film: bool = False) -> None:
             setattr(core.finish, word, tuple(_times(amount, v) for v in value))
         elif word != "tint":
             setattr(core.finish, word, _times(_NATURAL.get(word, 1.0), value))
+
+
+def _changes(v, from_) -> bool:
+    return any(isinstance(a, Expr) or a != b for a, b in zip(*(x if isinstance(x, (tuple, list)) else (x,) for x in (v, from_)), strict=True))
 
 
 def _times(a, b):
