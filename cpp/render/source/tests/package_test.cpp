@@ -688,7 +688,7 @@ TEST_F(PackageTest, ALayerOnAPlaneIsDrawnByTheNodesOfTheWorld) {
     const auto whole = p.frames(10);
     p.t().root = whole;
     const auto camera = p.camera();
-    p.base(camera, P::VerticalFov, constant({0.4})), p.base(camera, P::Translation, constant({0, 0, 20}));
+    p.base(camera, P::VerticalFov, constant({0.4})), p.tween(camera, P::Translation, whole, constant({-1, 0, 20}), constant({1, 0, 20}));
     p.base(camera, P::Aperture, constant({aperture})), p.base(camera, P::FocusDistance, constant({14}));
     const auto view = p.group(), layer = p.group(view), square = p.path(layer, eval::test::unit_square());
     p.pkg->composition->view_group = view;
@@ -705,15 +705,16 @@ TEST_F(PackageTest, ALayerOnAPlaneIsDrawnByTheNodesOfTheWorld) {
     if (!out) ADD_FAILURE() << eval::test::messages(diag);
     return out;
   };
+  const auto in_steps = std::make_shared<InSteps>();
   const auto made = [&](const std::shared_ptr<const scene::OpenedScene>& of, gpu::DeviceClass on) -> std::pair<std::string, std::set<std::string>> {
     auto device = gpu::trace::TraceDevice::running(on);
     loop::Engine engine(*device, {});
     Parts parts;
     parts.overlay = "coverage2d";
     auto registry = add_finish(*make_registry(on, parts));
-    if (on == gpu::DeviceClass::VulkanCore) registry = add_world(*registry);
-    PackageSource source(std::make_shared<SceneWorkers>(of), {4}, registry, make_preset("preview", *registry, *device), engine.residents(),
-                         {{graph::OutputKind::Rgba8}, false, false}, ViewBounds::Whole, Positions::Runs, {}, {}, {}, {}, Kept::Worlds);
+    if (on == gpu::DeviceClass::VulkanCore) registry = add_two_views(*add_world(*registry));
+    PackageSource source(std::make_shared<SceneWorkers>(of), {4}, registry, make_preset("preview", *registry, *device, [](schema::PresetT& x) { x.settings->shutter_steps = 8, x.settings->shutter_angle_deg = 180; }), engine.residents(),
+                         {{graph::OutputKind::Rgba8}, false, false, true}, ViewBounds::Whole, Positions::Runs, {}, {}, {}, {}, Kept::Worlds, in_steps);
     const auto described = source.describe(0, 0);
     std::set<std::string> kinds;
     if (described->graph)
@@ -731,6 +732,9 @@ TEST_F(PackageTest, ALayerOnAPlaneIsDrawnByTheNodesOfTheWorld) {
     EXPECT_FALSE(kinds->contains("engine.composite"));
   }
   EXPECT_TRUE(!of_sharp.contains(graph::kLens2dPlane) && of_soft.contains(graph::kLens2dPlane));
+  ir::Diagnostics told;
+  in_steps->tell(told);
+  EXPECT_TRUE(told.items().empty()) << "a shutter over planes is one picture, not one for each step: " << eval::test::messages(told);
   // Where no pass draws it, it is refused by name.
   EXPECT_NE(made(sharp, gpu::DeviceClass::AppleTile).first.find("LAYER_UNSUPPORTED"), std::string::npos);
 }
