@@ -178,7 +178,7 @@ void csTexels(uint3 group: SV_GroupID, uint lane: SV_GroupIndex) {
     uint* to = m->texels + map * kMapWords;
     to[2 * lane] = halves(o.light[0] * by, o.light[1] * by), to[2 * lane + 1] = halves(o.light[2] * by, o.back * by);
     // Two lanes share a word of the last part.
-    const uint far = f32tof16(min(o.far * by, 6e4));
+    const uint far = f2h(min(o.far * by, 6e4));
     InterlockedAnd(to[2 * kTexels + lane / 2], (lane & 1) != 0 ? 0xffffu : 0xffff0000u);
     InterlockedOr(to[2 * kTexels + lane / 2], (lane & 1) != 0 ? far << 16 : far);
 }

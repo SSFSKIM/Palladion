@@ -73,7 +73,7 @@ struct Fixture {
   explicit Fixture(gpu::Device& d, U steps = 1) : w(d, nullptr, steps) {
     w.also = [this](Registry& r) { register_glow(r), register_back(r, bytes); };
     w.back = [this](U, std::span<const std::byte> b) { back.assign(b.begin(), b.end()); };
-    w.change = [](InstanceContext& c) { c.time_each_pass = true; };
+    w.change = [](InstanceContext& c) { c.time_each_pass = tk::executor() != "lavapipe"; };  // whose clock doesn't tell every pass
   }
   void frame(const std::shared_ptr<const scene::FrameDescription>& d, const std::function<void(Shining&)>& change = {}) {
     back.clear();

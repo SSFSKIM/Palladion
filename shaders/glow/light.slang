@@ -106,7 +106,7 @@ float4 mapAt(uint map, float3 to, float far) {
     for (uint k = 0; k < 4; ++k) {
         const uint t = (at.y + (k >> 1)) * kAcross + at.x + (k & 1);
         s += w[k] * float4(wholes(m[2 * t]), wholes(m[2 * t + 1]));
-        off += w[k] * f16tof32(m[2 * kTexels + t / 2] >> (16 * (t & 1)) & 0xffff);
+        off += w[k] * wholes(m[2 * kTexels + t / 2])[t & 1];
     }
     const float up = 1 / sqrt(max(all, .25));
     const float3 o = s.rgb * up;

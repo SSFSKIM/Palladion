@@ -1,5 +1,6 @@
 // What a cell of glowing pieces is while it is summed, and as a place reads it (cpp/render/glow abi.h).
 #pragma once
+#include "../tier1/half16.slang"
 struct Piece {
     float corner[9];
     float light[3];
@@ -24,8 +25,8 @@ float grey(float3 c) { return dot(c, float3(.34, .46, .20)); }
 float3 corner(Piece p, uint k) { return float3(p.corner[3 * k], p.corner[3 * k + 1], p.corner[3 * k + 2]); }
 float3 light(Piece p) { return float3(p.light[0], p.light[1], p.light[2]); }
 float3 facing(Piece p) { return cross(corner(p, 1) - corner(p, 0), corner(p, 2) - corner(p, 0)); }  // twice its area long
-uint halves(float a, float b) { return f32tof16(a) | f32tof16(b) << 16; }
-float2 wholes(uint x) { return float2(f16tof32(x & 0xffff), f16tof32(x >> 16)); }
+uint halves(float a, float b) { return f2h(a) | f2h(b) << 16; }
+float2 wholes(uint x) { return unpackHalf2(x); }
 
 static const uint kWays = 8, kDirections = 64;
 float2 octaOf(float3 d) { d /= abs(d.x) + abs(d.y) + abs(d.z); if (d.z < 0) d.xy = (1 - abs(d.yx)) * select(d.xy < 0, float2(-1), float2(1)); return d.xy * .5 + .5; }

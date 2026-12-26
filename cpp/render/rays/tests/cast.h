@@ -418,6 +418,7 @@ struct World {
           for (const auto& j : unit.judged) judged += j.segment == event.segment();
           return;
         }
+        if (event.completion().outcome != gpu::Outcome::Completed) return;  // said below; there is nothing to read
         SegmentOutcome& o = outcomes[n][event.segment()];
         if (!unit.judged.empty()) o.verdict = judge(inst, n, event.segment(), *raw);
         if (o.verdict.reject) event.reject("to be made again");
