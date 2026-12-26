@@ -25,6 +25,8 @@
 #define COPY_ACROSS 6     // whole: parts, across and down
 #define COPY_PARTS 8      // whole: the word where its parts begin
 #define COPY_SHARE 9
+#define COPY_BESIDE 10    // cells: how far to either side of its way the two reads lie that stand for a pixel's width; 0: one does
+#define COPY_LONG 11      // and the square, in cells, of what a read is longer by than its part of the way
 
 #define WORLD_IS_OWN 1       // else a kept picture
 #define WORLD_IS_SMEARED 2   // it moves while the shutter is open
@@ -42,8 +44,8 @@
 #define SEEN_FINE 2
 #define SEEN_HIDES 8
 
-// A lens copy (engine.lens2d): a word for each of its tiles, as above, up to a multiple of four; then its cells, two words
-// each, halves of premultiplied light, row after row, with one more on every side.
+// A lens copy (engine.lens2d): a word for each of its tiles, as above; and its cells, a texture of halves, premultiplied
+// light, with one more on every side.
 #define COPY_TILE 16
 #define COPY_PART 64      // tiles each way of a part at most
 #define COPY_REACH 10     // the most cells that a disc reaches from its middle

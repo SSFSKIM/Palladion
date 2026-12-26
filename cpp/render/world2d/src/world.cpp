@@ -181,6 +181,7 @@ struct Maker {
     std::array<double, 2> scale;  // pixels to a unit
     double coarse = 1;            // the copy's cells, over what they should be
     bool nears = false;           // Sight::nears
+    bool smeared = false;         // Sight::smeared
     double rest = 0;              // of a kept picture; 0: one drawn for the frame,
     double cells = 1;             // with so many cells to a pixel,
     std::size_t drawn = 0;        // this one,
@@ -195,7 +196,8 @@ struct Maker {
   }
   std::uint32_t copy(const CopyName& name, const Source& of, const LayerPlace& place);
   void copies(const Source& of, double disc, const Box& looks);
-  void lay(const Source& of, CopyName name, std::size_t which, double share, const Box& looks);
+  void lay(const Source& of, CopyName name, std::size_t which, double share, const Box& looks, std::array<double, 2> wide);
+  void light(const Source& of, std::array<float, 2> cells, std::array<double, 2> wide, double disc, const Box& looks);
   std::optional<Sight> sight(const scene::SeenLayer& l) const;
   void layer(const Sight& at, double coarse);
   void read(const Sight& at, double coarse);
@@ -210,7 +212,7 @@ std::uint32_t Maker::copy(const CopyName& name, const Source& of, const LayerPla
   c.adding = of.more.adding, c.most = of.more.most();
   std::array<double, 2> r;
   for (std::size_t i = 0; i < 2; ++i) r[i] = .5 * double(name.disc[i]) / double(name.cell[i]);
-  const Disc disc = disc_rows(r[0], r[1]);
+  const Disc disc = name.disc[0] > 0 ? disc_rows(r[0], r[1]) : Disc{{0, 0}, {std::bit_cast<std::uint32_t>(1.f), 0, 0, std::bit_cast<std::uint32_t>(1.f)}};
   c.reach = disc.reach;
   if (std::max(disc.reach[0], disc.reach[1]) > COPY_REACH) throw std::logic_error("world2d: a disc wider than its cells allow");
   if (of.rest > 0) {  // the cells of the picture that it is made from, of the layer's grid
@@ -251,10 +253,10 @@ void Maker::copies(const Source& of, double disc, const Box& looks) {
       name.cell[i] = float(cell[i]);
       name.disc[i] = float(rounded(std::max(std::sqrt(std::max(whole[i] - 20. / 3 * cell[i] * cell[i], 0.)), least[i])));
     }
-    lay(of, name, which, (1 - sharp) * share, looks);
+    lay(of, name, which, (1 - sharp) * share, looks, {1, 1});
   };
   const double fine = of.coarse * cell_of(disc), scale = std::sqrt(of.scale[0] * of.scale[1]), whole = spread_of(disc, 0);
-  if (of.nears && disc < kStepped && of.rest > 0 && std::fabs(of.scale[0] - of.scale[1]) <= 1e-3 * scale) {
+  if (of.nears && disc < kStepped && !(of.smeared && sharp > 0) && of.rest > 0 && std::fabs(of.scale[0] - of.scale[1]) <= 1e-3 * scale) {
     // As the camera goes ahead every layer's disc changes with every frame, and a copy for its one width would be made for
     // that frame alone. The small discs, whose copies have the most cells, are mixed from two of fixed widths instead, which
     // last for as long as the disc is between them. Their edges are less than half a pixel apart, too little to be seen as two.
@@ -278,8 +280,17 @@ void Maker::copies(const Source& of, double disc, const Box& looks) {
   one(0, 1, cell, spread, least);
 }
 
-/// The last record's lens copy `which` of two: `share` of what shows through the lens.
-void Maker::lay(const Source& of, CopyName name, std::size_t which, double share, const Box& looks) {
+/// The last record's picture itself as a copy, beside that of its lens: `cells` to a unit, `wide` of them to a pixel.
+void Maker::light(const Source& of, std::array<float, 2> cells, std::array<double, 2> wide, double disc, const Box& looks) {
+  CopyName name{of.name, cells, {}, {}, 0, 0};
+  for (std::size_t i = 0; i < 2; ++i) name.cell[i] = float(1 / double(cells[i]));
+  const double share = 1 - std::clamp((disc - kNoDisc) / (kAllDisc - kNoDisc), 0., 1.);
+  lay(of, name, disc > kNoDisc ? 1 : 0, share, looks, wide);
+}
+
+/// The last record's lens copy `which` of two: `share` of what shows through the lens. `wide`: cells that a pixel's square
+/// stands for beside what the cells and the way between them spread.
+void Maker::lay(const Source& of, CopyName name, std::size_t which, double share, const Box& looks, std::array<double, 2> pixel) {
   const std::array<double, 2> wide{double(name.cell[0]), double(name.cell[1])};
   const Affine2d to_copy = after({1 / wide[0], 0, 0, -1 / wide[1], 0, 0}, of.back);
   const auto in = range_of(widened(mapped(to_copy, looks), 2, 2), double(COPY_PART) * COPY_TILE);
@@ -305,7 +316,7 @@ void Maker::lay(const Source& of, CopyName name, std::size_t which, double share
                          y1 = std::min(tiles[3], (y + 1) * COPY_PART);
       LayerPlace p;
       p.x = std::int32_t(x0), p.y = std::int32_t(y0), p.across = p.drawn_across = std::uint32_t(x1 - x0), p.down = p.drawn_down = std::uint32_t(y1 - y0);
-      name.x = std::int32_t(x), name.y = std::int32_t(y);
+      name.x = std::int32_t(x), name.y = std::int32_t(y), name.size = {p.across * COPY_TILE + 2, p.down * COPY_TILE + 2};
       const std::uint32_t product = copy(name, of, p);
       write_part(parts, at + LAYER_PART_WORDS * std::uint32_t((y - all[1]) * across + (x - all[0])), p, x0 - all[0] * COPY_PART, y0 - all[1] * COPY_PART,
                  product);
@@ -316,6 +327,10 @@ void Maker::lay(const Source& of, CopyName name, std::size_t which, double share
     r[word + COPY_FROM + i] = bits(.5 * (to_copy[i] + to_copy[i + 2]) + to_copy[i + 4] - double(all[i]) * COPY_PART * COPY_TILE);
   r[word + COPY_ACROSS] = across, r[word + COPY_ACROSS + 1] = down;
   r[word + COPY_SHARE] = bits(share);
+  // Between four cells a read spreads a square of one, a sixth; a kept picture's reads at rest what a square of `pixel` less
+  // 3/2 does with the cell's own (world_read.slang, layerIn), a twelfth of both.
+  const double more = std::max(pixel[0] * pixel[1] - 2.5, 0.);
+  r[word + COPY_BESIDE] = bits(std::sqrt(more / 12)), r[word + COPY_LONG] = bits(more);
   r[WORLD_FLAGS] |= std::uint32_t(WORLD_IS_COPY) << which;
   part_words(word + COPY_PARTS, at);
   out.blurred = true;
@@ -390,13 +405,15 @@ void Maker::read(const Sight& at, double coarse) {
   const double rest = double(at.own->picture->kept) * double(unit), sx = std::hypot(m[0], m[1]), sy = std::hypot(m[2], m[3]), both = std::sqrt(sx * sy);
   const bool even = std::fabs(sx - sy) <= 1e-3 * sx;
   const std::array<double, 2> size{even ? both : sx, even ? both : sy};
-  if (at.disc > kNoDisc) copies({content->hash, at.box, at.back, size, coarse, at.nears, rest, 1, 0, {}, more}, at.disc, at.looks);
+  if (at.disc > kNoDisc) copies({content->hash, at.box, at.back, size, coarse, at.nears, at.smeared, rest, 1, 0, {}, more}, at.disc, at.looks);
   if (at.disc < kAllDisc) {
     // As coverage2d's frame_layers reads one (layer_view.cpp).
     const std::array<float, 2> k{coverage2d::layer_cells(rest, size[0] / rest), coverage2d::layer_cells(rest, size[1] / rest)};
     const Affine2d to = after({k[0], 0, 0, -double(k[1]), 0, 0}, at.back);
     constexpr double kPart = LAYER_TILE * LAYER_PART;
-    if (const auto in = range_of(mapped(to, at.looks), kPart)) {
+    if (at.smeared)
+      light({content->hash, at.box, at.back, size, coarse, at.nears, true, rest, 1, 0, {}, more}, k, {std::max(2., double(k[0]) / size[0]), std::max(2., double(k[1]) / size[1])}, at.disc, at.looks);
+    else if (const auto in = range_of(mapped(to, at.looks), kPart)) {
       const Grid g = parts_in(parts, out.read, content->hash, at.box, k, *in);
       if (g.parts[0]) {
         auto& r = records.back();
@@ -444,16 +461,18 @@ void Maker::draw(const Sight& at, double coarse) {
   of.drawn = pictures.size();
   pictures.push_back(coverage2d::layer_picture(*l.content, {after({of.cells, 0, 0, of.cells, -double(of.first[0]), -double(of.first[1])}, at.m), l.seen[l.seen.size() / 2].stroke_scale * double(unit) * of.cells},
                                                size[0], size[1], unit));
-  if (disc > kNoDisc) {
+  if (disc > kNoDisc || at.smeared) {
     scene::Encoder e("palladion.world2d.drawn.v1");
     e.hash(pictures.back().step->hash).u32(size[0]).u32(size[1]).u64(std::uint64_t(of.first[0])).u64(std::uint64_t(of.first[1]));
     of.name = e.done(), of.scale = {1, 1}, of.coarse = coarse, of.back = {1, 0, 0, -1, 0, 0};
     of.box = {double(of.first[0]) / of.cells, -double(of.first[1] + size[1]) / of.cells, double(of.first[0] + size[0]) / of.cells, -double(of.first[1]) / of.cells};
-    copies(of, disc, at.looks);
+    of.smeared = at.smeared;
+    if (disc > kNoDisc) copies(of, disc, at.looks);
+    if (disc < kAllDisc && at.smeared) light(of, {float(of.cells), float(of.cells)}, {1, 1}, disc, at.looks);
   }
   auto& r = records.back();
   r[WORLD_FLAGS] |= WORLD_IS_OWN;
-  if (disc < kAllDisc) {
+  if (disc < kAllDisc && !at.smeared) {
     r[WORLD_FLAGS] |= WORLD_IS_SHARP;
     r[WORLD_OWN] = std::uint32_t(of.drawn);  // its first tile, once all are laid out
     for (std::size_t i = 0; i < 2; ++i) r[WORLD_OWN + 1 + i] = std::uint32_t(std::int32_t(of.first[i])), r[WORLD_OWN + 3 + i] = size[i];
@@ -464,11 +483,11 @@ void Maker::draw(const Sight& at, double coarse) {
 }  // namespace
 
 graph::Params copy_params(const CopyName& n) {
-  return {Value::of(n.content), Value::f32s(n.cells), Value::f32s(n.cell), Value::f32s(n.disc), Value::i32(n.x), Value::i32(n.y)};
+  return {Value::of(n.content), Value::f32s(n.cells), Value::f32s(n.cell), Value::f32s(n.disc), Value::i32(n.x), Value::i32(n.y), Value::u32(n.size[0]), Value::u32(n.size[1])};
 }
 CopyName copy_name(std::span<const Value> p) {
-  if (p.size() != 6) throw std::invalid_argument("world2d: a copy's node has six parameters");
-  return {p[0].hash, {p[1].f[0], p[1].f[1]}, {p[2].f[0], p[2].f[1]}, {p[3].f[0], p[3].f[1]}, p[4].i, p[5].i};
+  if (p.size() != 8) throw std::invalid_argument("world2d: a copy's node has eight parameters");
+  return {p[0].hash, {p[1].f[0], p[1].f[1]}, {p[2].f[0], p[2].f[1]}, {p[3].f[0], p[3].f[1]}, p[4].i, p[5].i, {p[6].u, p[7].u}};
 }
 
 Disc disc_rows(double rx, double ry) {

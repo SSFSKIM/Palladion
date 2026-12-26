@@ -10,6 +10,8 @@
 //    eighteenth of a wide disc. From there to 1.4 pixels the picture itself passes over into it, evenly. Of a layer that comes
 //    nearer or goes away over the shutter, whose disc changes with every frame, a disc under 6 pixels is mixed from two
 //    copies of widths that go in steps of the eighth root of two, so that those last for some frames.
+//  * A layer that moves while the shutter is open is read from copies alone, which are textures: one that shows its picture
+//    itself has a copy of that too, under a disc of no width.
 //  * What else spreads light in a copy, its cells and how they are read, is counted into its disc; what it spreads there
 //    stands for the pixel's own square.
 #pragma once
@@ -38,8 +40,9 @@ struct CopyName {
   ir::Hash content;
   std::array<float, 2> cells{};  // of the picture that it is made from, to a unit
   std::array<float, 2> cell{};   // the copy's own, units
-  std::array<float, 2> disc{};   // the disc's diameters, units
+  std::array<float, 2> disc{};   // the disc's diameters, units; 0: the picture itself, as light
   std::int32_t x = 0, y = 0;     // the part, of COPY_PART tiles each way
+  std::array<std::uint32_t, 2> size{};  // its cells, those beside it too: they follow from the rest
   bool operator==(const CopyName&) const = default;
 };
 graph::Params copy_params(const CopyName&);
@@ -59,7 +62,7 @@ struct Copy {
   float most = 1;                        // WORLD_MOST
   std::uint32_t across() const { return place.across * COPY_TILE + 2; }  // cells, with those beside
   std::uint32_t down() const { return place.down * COPY_TILE + 2; }
-  std::uint64_t words() const { return place.first() + 2 * std::uint64_t(across()) * down(); }
+  std::uint64_t words() const { return place.tiles() + 2 * std::uint64_t(across()) * down(); }
 };
 struct Disc {
   std::array<std::uint32_t, 2> reach{};

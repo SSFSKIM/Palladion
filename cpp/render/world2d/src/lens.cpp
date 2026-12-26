@@ -24,6 +24,7 @@ struct Push {
   U adding = 0, disc = 0, tiles = 0;
   float most = 1;
   U tile = 0, width = 0, height = 0, reads = 0, copies = 0, pad = 0;
+  std::uint64_t cells = 0, written = 0;
 };
 using Layout = shaders::push::lens2d::g;
 static_assert(sizeof(Push) == Layout::size && offsetof(Push, from) == Layout::offset::from && offsetof(Push, adding) == Layout::offset::adding &&
@@ -63,8 +64,8 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext&) {
     for (std::size_t e = 0; e < shapes.front().inputs[0].size(); ++e) light.push_back({SlotRef::input(0, std::int32_t(e)), Read, stage});
   pass(0, std::move(light), kRead, 100'000);
   f.passes.back().table = kProducts;
-  pass(1, {{SlotRef::own(kTable), Read, stage}, {SlotRef::own(kLight), Read, stage}, {SlotRef::output(), Write, stage}}, kTaps, 20'000);
-  pass(2, {{SlotRef::output(), ReadWrite, stage}}, kTiles, 40'000'000);
+  pass(1, {{SlotRef::own(kTable), Read, stage}, {SlotRef::own(kLight), Read, stage}, {SlotRef::output(Port::Main, kCopyCells), Write, stage}}, kTaps, 20'000);
+  pass(2, {{SlotRef::output(Port::Main, kCopyCells), Read, stage}, {SlotRef::output(Port::Main, kCopyWords), Write, stage}}, kTiles, 40'000'000);
   return f;
 }
 
@@ -106,11 +107,11 @@ void record(RecordContext& c) {
       x = (size[0] + 7) / 8, y = (size[1] + 7) / 8;
       break;
     case 1:
-      p.table = e->address(c.uses[0][0]), p.light = e->address(c.uses[1][0]), p.copy = e->address(c.uses[2][0]);
+      p.table = e->address(c.uses[0][0]), p.light = e->address(c.uses[1][0]), p.cells = e->handle(c.uses[2][0]);
       x = (of.across() + 15) / 16, y = (of.down() + 15) / 16;
       break;
     default:
-      p.copy = e->address(c.uses[0][0]);
+      p.written = e->handle(c.uses[0][0]), p.copy = e->address(c.uses[1][0]);
       x = of.place.across, y = of.place.down;
   }
   e->dispatch(c.pipelines[c.template_index], &p, sizeof p, x, y);
@@ -128,7 +129,7 @@ Implementation lens_member(const char* kind) {
   i.exec.modules = {module};
   for (const char* e : {"lensLight", "lensGather", "lensTiles"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "world2d." + std::string(e)});
   i.exec.plan = plan;
-  i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<std::uint64_t>>{{4 * copy_of(c.frame, c.nodes).words()}, {}}; };
+  i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<std::uint64_t>>{{4 * std::uint64_t(copy_of(c.frame, c.nodes).place.tiles()), 0}, {}}; };
   i.exec.sizes = sizes;
   i.exec.cpu = [](const CpuContext& c) {
     const Copy& of = copy_of(c.frame, c.nodes);

@@ -19,7 +19,7 @@
 namespace palladion::render::world2d {
 
 inline constexpr char kGroup[] = "world2d";
-inline constexpr char kCopyForm[] = "world2d.copy.v1";
+inline constexpr char kCopyForm[] = "world2d.copy.v2";
 inline constexpr char kFindPass[] = "world2d.find", kLayPass[] = "world2d.lay", kOverPass[] = "world2d.over";
 inline constexpr char kLensPasses[][16] = {"lens2d.light", "lens2d.gather", "lens2d.tiles"};
 
