@@ -19,7 +19,7 @@ target_link_libraries(pld-exact-frame PRIVATE pld_reference_scene pld_reference_
 target_compile_definitions(pld-exact-frame PRIVATE PALLADION_AGX_OCIO="${CMAKE_SOURCE_DIR}/cpp/render/frame/colour/agx.ocio")
 set_target_properties(pld-exact-frame PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-pld_test(pld_reference_scene_test SOURCES tests/scene_test.cpp tests/lobes_test.cpp tests/lines_test.cpp tests/finish_test.cpp tests/look_test.cpp tests/schema_test.cpp tests/skin_test.cpp DEPS pld_reference_scene pld_eval LABELS reference)
+pld_test(pld_reference_scene_test SOURCES tests/scene_test.cpp tests/lobes_test.cpp tests/lines_test.cpp tests/finish_test.cpp tests/look_test.cpp tests/schema_test.cpp tests/skin_test.cpp DEPS pld_reference_scene pld_eval_depth LABELS reference)
 target_compile_definitions(pld_reference_scene_test PRIVATE PALLADION_AGX_OCIO="${CMAKE_SOURCE_DIR}/cpp/render/frame/colour/agx.ocio")
 # The one file of shaders/ that is read here: what authors write against, which every package holds (C9, 2026-12-25).
 target_compile_definitions(pld_reference_scene_test PRIVATE PALLADION_PACKAGE_MODULE="${CMAKE_SOURCE_DIR}/shaders/package/palladion/shader.slang")
