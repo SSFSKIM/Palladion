@@ -265,11 +265,24 @@ uint seen(Own own, Slot e[kSlots], uint2 behind) {
 // How many shares a group's pixels have, and where they lie: one addition for all of them.
 groupshared uint groupShares;
 groupshared uint groupFirst;
+// The surfaces of the group's pixels that no sample of theirs sees, or that are shaded anew, so many at a time: each thread looks for one's light. Few pixels
+// have several, most have none, and by itself a thread with three would keep the others waiting.
+static const uint kRound = 64u;
+struct Borrows {
+    Slot its;
+    uint pixel;  // which of the open ones
+    uint at;     // where it is in the view, 14 bits each, and which of its samples see the surface: none, but of one that is shaded anew
+    uint share;  // where the surface's share is, and
+    uint to;     // where its light goes, both from the shares' first
+    uint anew;
+};
+groupshared Borrows groupBorrows[kRound];
+groupshared uint groupBorrowed;
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csAreas(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
-    if (lane == 0u) groupShares = 0u;
+    if (lane == 0u) groupShares = 0u, groupBorrowed = 0u;
     GroupMemoryBarrierWithGroupSync();
     const uint n = 64u * (gid.y * kEdgeRow + gid.x) + lane;
     const bool some = n < min(g.pixels->count, g.frame->pixels);
@@ -322,40 +335,54 @@ void csAreas(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     const bool fits = groupFirst + groupShares <= g.frame->shares;  // or the frame is drawn again
     const uint at = groupFirst + before;
     if (some) partsOf(g.parts)[n] = fits && count != 0u ? at | count << 28u : 0u;
-    if (!fits || count == 0u) return;  // one that stays as it is has no room
-    EdgeShare* shares = sharesOf(g.parts, g.frame->pixels) + at;
-    uint k = 0u, lends = 0u, borrows = 0u, where = 0u;  // which borrow, and three bits of where each one's share is
-    [ForceUnroll] for (uint j = 0; j <= kSlots; ++j) {
-        const uint2 places = j < kSlots ? e[min(j, kSlots - 1u)].places : behind;
-        if (all(places == 0u)) continue;
-        const uint its = (thin >> j & 1u) != 0u ? 0u : by >> (4u * j) & 15u;
-        const uint draw = j < kSlots ? e[min(j, kSlots - 1u)].draw + 1u : 0u;
-        float depth = 0.0;
-        if (g.frame->lens() && j < kSlots) depth = dot(e[min(j, kSlots - 1u)].z, float3(float2(uint2(p) & 7u) + middleOf(places), 1.0));
-        shares[k] = shareOf(places, its, lends, draw, depth);
-        if (its == 0u) borrows |= 1u << j, where |= k << (3u * j), ++lends;
-        ++k;
-    }
-    const uint pixel = n;
-    for (uint n = 0; borrows != 0u; borrows &= borrows - 1u, ++n) {
-        const uint of = firstbitlow(borrows);
-        Slot its = {behind, 0u, kNone, 0u, 0.0};
-        [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (j == of) its = e[j];
-        const uint own = by >> (4u * of) & 15u, share = where >> (3u * of) & 7u;
-        const bool anew = (thin >> of & 1u) != 0u;
-        int2 from = p;
-        uint whom = firstbitlow(own | 16u) & 3u;
-        uint4 words = 0u;
-        bool known = own != 0u || lent(p, its.places, its.id, its.draw, its.z, facing(its), anew, from, whom);
-        if (known) words = storedWords(from, whom);
-        else whom = 0u, from = p, known = shadedThere(p, its.places, its.id, words);
-        if (!known) {  // nobody knows its light: the others have its places
-            shares[share].places = 0u;
-            continue;
+    if (!fits) return;
+    EdgeShare* shares = sharesOf(g.parts, g.frame->pixels);
+    uint borrows = 0u, where = 0u;  // which borrow, and three bits of where each one's share is
+    if (count != 0u) {
+        uint k = 0u, lends = 0u;
+        [ForceUnroll] for (uint j = 0; j <= kSlots; ++j) {
+            const uint2 places = j < kSlots ? e[min(j, kSlots - 1u)].places : behind;
+            if (all(places == 0u)) continue;
+            const uint its = (thin >> j & 1u) != 0u ? 0u : by >> (4u * j) & 15u;
+            const uint draw = j < kSlots ? e[min(j, kSlots - 1u)].draw + 1u : 0u;
+            float depth = 0.0;
+            if (g.frame->lens() && j < kSlots) depth = dot(e[min(j, kSlots - 1u)].z, float3(float2(uint2(p) & 7u) + middleOf(places), 1.0));
+            shares[at + k] = shareOf(places, its, lends, draw, depth);
+            if (its == 0u) borrows |= 1u << j, where |= k << (3u * j), ++lends;
+            ++k;
         }
-        ((uint4*)shares)[count + n] = words;
-        if (!anew || pixel >= kEdgeAnewPixels) continue;
-        const uint2 off = uint2(from - p + 2);
-        anewOf(g.open)[listed(g.open, 1u, 64u)] = { pixel | off.x << 24u | off.y << 27u | whom << 30u, at + share, at + count + n, its.id };  // it has room for as many as there are shares
+    }
+    uint mine = 0u;
+    if (borrows != 0u) InterlockedAdd(groupBorrowed, countbits(borrows), mine);
+    GroupMemoryBarrierWithGroupSync();
+    const uint borrowed = groupBorrowed;
+    [loop] for (uint round = 0u; round < borrowed; round += kRound) {
+        uint k = 0u;
+        for (uint left = borrows; left != 0u; left &= left - 1u, ++k) {
+            const uint to = mine + k - round, of = firstbitlow(left);
+            if (to >= kRound) continue;
+            Slot its = {behind, 0u, kNone, 0u, 0.0};
+            [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (j == of) its = e[j];
+            groupBorrows[to] = {its, n, uint(p.x) | uint(p.y) << 14u | (by >> (4u * of) & 15u) << 28u, at + (where >> (3u * of) & 7u), at + count + k, thin >> of & 1u};
+        }
+        GroupMemoryBarrierWithGroupSync();
+        if (round + lane < borrowed) {
+            const Borrows b = groupBorrows[lane];
+            const int2 q = int2(b.at & 0x3fffu, b.at >> 14u & 0x3fffu);
+            const uint own = b.at >> 28u;
+            int2 from = q;
+            uint whom = firstbitlow(own | 16u) & 3u;
+            uint4 words = 0u;
+            bool known = own != 0u || lent(q, b.its.places, b.its.id, b.its.draw, b.its.z, facing(b.its), b.anew != 0u, from, whom);
+            if (known) words = storedWords(from, whom);
+            else whom = 0u, from = q, known = shadedThere(q, b.its.places, b.its.id, words);
+            if (known) *(uint4*)(shares + b.to) = words;
+            else shares[b.share].places = 0u;  // nobody knows its light: the others have its places
+            if (known && b.anew != 0u && b.pixel < kEdgeAnewPixels) {
+                const uint2 off = uint2(from - q + 2);
+                anewOf(g.open)[listed(g.open, 1u, 64u)] = { b.pixel | off.x << 24u | off.y << 27u | whom << 30u, b.share, b.to, b.its.id };  // it has room for as many as there are shares
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
     }
 }

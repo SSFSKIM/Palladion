@@ -33,20 +33,29 @@ bool sharpAt(int2 p) {
     return disc < kEdgeSoft;
 }
 // Two lights that both show white look alike, but not where a lens has spread them.
-bool dazzles(float3 least, float3 most) { return g.frame->lens() && luminanceOf(most) > 1.5 * max(luminanceOf(least), 1.0); }
+bool dazzles(float4 light[2]) { return g.frame->lens() && luminanceOf(light[1].rgb) > 1.5 * max(luminanceOf(light[0].rgb), 1.0); }
 Parts pixelAt(int2 p) { return partsOfPixel(g.ow.Load(int3(p, 0)), g.s.Load(int3(p, 0))); }
 
-// A pixel whose samples differ at all has a record of them.
-groupshared uint groupApart[2];
+// A pixel whose samples differ at all has a record of them. Those that ask for the look, at each of their places and as one light, are few
+// in a tile, and near each other: the group's threads share out what they ask, so many at a time.
+static const uint kRound = 64u;
+static const uint kPlacesAsk = 15u, kPixelAsk = 16u, kBesideAsk = 32u;  // what a pixel asks for: its four places, itself as one light, and the pixels to the right and below
+groupshared uint groupApart[2], groupAsked;
+groupshared uint groupAsks[kRound];  // the pixel's thread, and which of these
+struct Shown { float3 picture, lab; };
+groupshared Shown groupShown[kRound];
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csApart(uint3 t : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     if (lane < 2u) groupApart[lane] = 0u;
+    if (lane == 0u) groupAsked = 0u;
     GroupMemoryBarrierWithGroupSync();
     const int2 p = int2(t.xy);
+    const bool lens = g.frame->lens();
     const float share = g.frame->apart / 200.0;
     const uint edge = has(p) ? g.edge.Load(int3(p, 0)) : 0u;
-    bool open = false;
+    uint asks = 0u, mine = 0u;
+    bool open = false, lit = false;
     if (edge != 0u) {
         float4 ow[2] = {float4(1e9), float4(0.0)}, light[2] = {float4(1e9), float4(0.0)};
         [ForceUnroll] for (uint s = 0; s < 4; ++s) {
@@ -55,39 +64,54 @@ void csApart(uint3 t : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint lane : 
         }
         // Two triangles of one surface mostly show nearly the same light, and that shows without the look: a colour that
         // changes by a share of itself changes by about half of that here.
-        const bool lens = g.frame->lens(), apart = differ(ow, light, share) && (!lens || sharpAt(p)), sent = !lens && any(light[1] > 0.0) && differ(ow, light, 1.0 / 256.0);
-        float3 lo = 1e9, hi = -1e9, gap = 0.0;
-        // The four places, and the pixel as one light, by one copy of the look.
-        [loop] for (uint s = 0; s < (sent ? 5u : apart ? 4u : 0u); ++s) {
-            const float3 picture = placePicture(s < 4u ? partsOfWords(recordWords(edge, s)) : pixelAt(p), 1.0);
-            if (s == 4u) {
-                gap -= picture;
-                break;
-            }
-            gap += 0.25 * picture;
-            const float3 lab = shownLab(picture);
-            lo = min(lo, lab), hi = max(hi, lab);
-        }
-        open = apart && (distance(lo, hi) > g.frame->apart || dazzles(light[0].rgb, light[1].rgb));
-        if (!lens && any(light[1] > 0.0)) keepGap(edge, gap);
+        lit = !lens && any(light[1] > 0.0), open = dazzles(light);
+        asks = lit && differ(ow, light, 1.0 / 256.0) ? kPlacesAsk | kPixelAsk : differ(ow, light, share) ? kPlacesAsk : 0u;
     }
     // What is narrower than the way from one pixel's samples to the next one's may lie between them, where neither pixel's own tell of it: a bevel
     // that is nearly level, over a run of pixels. It parts two surfaces mostly, whose lights the two pixels show.
-    if (!open && has(p)) {
+    if (has(p)) {
         const Parts own = pixelAt(p);
-        float3 lab = 0.0;
-        bool looked = false;
-        [loop] for (int k = 0; k < 2 && !open; ++k) {
+        [ForceUnroll] for (int k = 0; k < 2; ++k) {
             const int2 q = p + int2(1 - k, k);
             if (!has(q)) continue;
             const Parts next = pixelAt(q);
             const float4 ow[2] = {min(own.ow, next.ow), max(own.ow, next.ow)}, light[2] = {min(own.s, next.s), max(own.s, next.s)};
-            if (!differ(ow, light, share) || (g.frame->lens() && !sharpAt(p))) continue;
-            if (!looked) lab = shownLab(placePicture(own, 1.0)), looked = true;
-            open = distance(lab, shownLab(placePicture(next, 1.0))) > g.frame->apart || dazzles(light[0].rgb, light[1].rgb);
+            if (differ(ow, light, share)) asks |= kPixelAsk | kBesideAsk << k, open = open || dazzles(light);
         }
+        if (lens && asks != 0u) {
+            if (!sharpAt(p)) open = false, asks = 0u;
+            if (open) asks = 0u;
+        }
+        if (asks != 0u) InterlockedAdd(groupAsked, countbits(asks), mine);
     }
-    if (open) InterlockedOr(groupApart[lane >> 5u], 1u << (lane & 31u));  // and the pixels round it with it (csOpen)
+    GroupMemoryBarrierWithGroupSync();
+    const uint asked = groupAsked;
+    float3 lo = 1e9, hi = -1e9, gap = 0.0, own = 0.0;
+    [loop] for (uint round = 0u; round < asked; round += kRound) {
+        uint n = mine - round;  // which of the pixel's are in this round
+        for (uint left = asks; left != 0u; left &= left - 1u, ++n) if (n < kRound) groupAsks[n] = firstbitlow(left) << 8u | lane;
+        GroupMemoryBarrierWithGroupSync();
+        if (round + lane < asked) {
+            const uint ask = groupAsks[lane], which = ask >> 8u;
+            const int2 q = int2(8u * gid.xy + uint2(ask & 7u, ask >> 3u & 7u)) + int2(which == 5u ? 1 : 0, which == 6u ? 1 : 0);
+            Parts parts;
+            if (which < 4u) parts = partsOfWords(recordWords(g.edge.Load(int3(q, 0)), which)); else parts = pixelAt(q);
+            const float3 picture = placePicture(parts, 1.0);
+            groupShown[lane] = { picture, shownLab(picture) };
+        }
+        GroupMemoryBarrierWithGroupSync();
+        n = mine - round;
+        for (uint left = asks; left != 0u; left &= left - 1u, ++n) if (n < kRound) {
+            const Shown its = groupShown[n];
+            const uint which = firstbitlow(left);
+            if (which < 4u) gap += 0.25 * its.picture, lo = min(lo, its.lab), hi = max(hi, its.lab);
+            else if (which == 4u) gap -= its.picture, own = its.lab;
+            else open = open || distance(own, its.lab) > g.frame->apart;
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (open || distance(lo, hi) * ((asks & kPlacesAsk) != 0u ? 1.0 : 0.0) > g.frame->apart) InterlockedOr(groupApart[lane >> 5u], 1u << (lane & 31u));  // and the pixels round it with it (csOpen)
+    if (lit) keepGap(edge, (asks & kPlacesAsk) != 0u ? gap : float3(0.0));
     GroupMemoryBarrierWithGroupSync();
     const uint2 tiles = tilesOf();
     if (lane == 0u && all(gid.xy < tiles)) g.tiles[gid.y * tiles.x + gid.x] = uint2(groupApart[0], groupApart[1]);

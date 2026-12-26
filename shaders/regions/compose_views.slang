@@ -50,7 +50,7 @@ Places stepAt(uint2 xy, StepRef ref, out uint4 raw) {
     raw = uint4(0u);
     if (ref.overlay != nullptr) raw = overlayRecord(ref.overlay, ref.overlayTiles, xy, g.extent.x);
     const View view = {ref.samples, ref.records, ref.present, ref.ow, ref.s, ref.edge};
-    return contribution(view, xy);
+    return contribution(view, xy, sampleShares(unpackOverlay(raw)));
 }
 
 void compose<let single : bool>(uint3 tid) {
