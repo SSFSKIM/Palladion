@@ -188,7 +188,7 @@ LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const
 }
 
 // Whether what stands still in a space that moves is kept as a picture, which the preset decides and the size it is asked
-// for, not the job. At 1080p a video is as fast so or faster. At 4K the frames that make the pictures take 6 to 8 GB and it
+// for, not the job. At 1080p a video that keeps some is faster, up to 2.5 times, and one that keeps none within 2%. At 4K the frames that make the pictures take 6 to 8 GB and it
 // is slower; and a preview is the exact drawing, in half the time that a picture with its layers takes
 // (docs/doperpowers/specs/2026-12-23-n5-kept-layers-design.md).
 bool keeps_layers(const gpu::Device& device, const W::RenderSettings* s) {
