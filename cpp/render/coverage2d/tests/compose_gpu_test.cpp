@@ -647,6 +647,29 @@ TEST(CoverageCompose, OneTileADispatchGivesTheSameBytes) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
+TEST(CoverageCompose, ChunksOfAnyLengthGiveTheSameBytes) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  Arm arm;
+  arm.tuning = {{"dispatch_ns", d->deviceClass() == gpu::DeviceClass::VulkanCore ? 14'000 : 160'000}};  // several tiles by the class's prices
+  Bench bench(*d, arm);
+  Differences diff;
+  uint64_t uneven = 0;  // works whose chunks have three lengths and more
+  for (const Input& in : made())
+    bench.frame(in, [&](const NodeFrame& f, const graph::Instance& instance, const Pixels& got) {
+      compare(in.name, got, finished(f), diff);
+      for (const graph::Work& w : instance.works)
+        for (size_t p = 0; w.implementation == kRecords && p < w.cuts.size(); ++p) {
+          std::set<uint64_t> lengths;
+          for (uint64_t k = 0; w.fragment->passes[p].name == kComposePass && k < w.cuts[p].chunks(); ++k) lengths.insert(w.cuts[p].chunk(k).end - w.cuts[p].chunk(k).begin);
+          uneven += lengths.size() > 2;
+        }
+    });
+  EXPECT_GT(uneven, 5u);
+  EXPECT_EQ(diff.all(), 0u) << diff.first;
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
 // The order this moves is checked in node_test.cpp.
 TEST(CoverageCompose, SteppedRecordingGivesTheSameBytes) {
   PLD_GPU_OPEN(d, tk::options());
