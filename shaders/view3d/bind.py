@@ -13,7 +13,7 @@ LIT = [form + "lit" + around + suns for form in ("", "opaque_") for around in ("
 LIT += [form + "_materials" + around for form in ("lit", "opaque_lit", "lit_left") for around in ("", "_around")] + ["lit_left", "lit_left_around"]
 # The modules that shade surfaces, whose draws may have images. CMakeLists.txt and view3d's images_step.cpp list them too.
 SHADES = ["opaque", "coded", "under", "see", "glass_see", "tile_draw", "shade", "shade_cards", "opaque_shade", "shaded_lists",
-          *LIT, "lit_see",
+          *LIT, "lit_see", "lit_see_metal",
           "count_build_metal", "requested_build_metal", "see_air", "shade_air", "shade_cards_air", "opaque_shade_air",
           "lit_air", "opaque_lit_air", "lit_around_air", "opaque_lit_around_air", "lit_see_air",
           "lit_materials_air", "opaque_lit_materials_air", "lit_materials_around_air", "opaque_lit_materials_around_air",
@@ -149,7 +149,7 @@ PER_PIXEL Chunk chunkAt(uint triangle) { return gScene.chunks[triangle >> gScene
 PER_PIXEL Look lookAt(VSOut i) {
     const Chunk chunk = chunkAt(i.triangle);
     Look d = lookOf(gScene.runs, chunk.looks, lookIn(chunk), gScene.step);
-    d.meta.y = (i.faces & kFacesMirrored) != 0u ? 1u : 0u;
+    d.meta.y |= (i.faces & kFacesMirrored) != 0u ? 1u : 0u;
 #ifdef VIEW_WHOLE_LAMPS
     shadingThing(i.draw);
 #endif
@@ -258,10 +258,12 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
         emit(f"view_count_{name}", "#define VIEW_COUNT_LINKS\n" + text)
         emit(f"view_requested_{name}", "#define VIEW_REQUESTED_LINKS\n" + text)
 
-    # VulkanCore's opaque raster holds triangle numbers (ids.slang), Metal's colours and draw numbers.
+    # VulkanCore's opaque raster holds triangle numbers (ids.slang), Metal's colours and draw numbers; that of a lit view
+    # holds triangle numbers on both.
     ids = "#define VIEW_IDS\n#define VIEW_PLACES\n"
     variants("build_metal", whole + build)
     variants("card_build_metal", whole + cards)
+    gated = cards
     cards = cards[:cards.index("// Metal: the node")]
     if "SV_SampleIndex" in cards:
         raise ValueError("sample-rate entry in a VulkanCore module")
@@ -271,6 +273,8 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     for name, defines in (("", ids), ("lit_", ids + "#define VIEW_LIT_THROUGH\n"), ("glass_", "#define VIEW_GLASS\n#define VIEW_PLACES\n")):
         emit(f"view_{name}see", defines + see)
         emit(f"view_{name}cards", defines + cards)
+    emit("view_lit_see_metal", ids + "#define VIEW_LIT_THROUGH\n#define VIEW_GATED\n" + see)
+    emit("view_lit_cards_metal", ids + "#define VIEW_LIT_THROUGH\n" + gated)
 
     abuf = section(read("abuf"), "// Per-pixel nodes", "ParameterBlock<BuildParams> gBuild;")
     abuf = section(abuf, "// A node index", "// Appends", "// Appends")

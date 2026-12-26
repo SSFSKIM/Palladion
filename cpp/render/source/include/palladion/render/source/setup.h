@@ -30,7 +30,7 @@ struct Parts {
   // The nodes that a source with TodayRoots::two_views asks for (Vulkan alone).
   bool two_views = false;
   bool under = true;  // register_shutter's
-  // And those that one with TodayRoots::lit asks for (Vulkan alone). A source of a registry that has them draws a frame
+  // And those that one with TodayRoots::lit asks for. A source of a registry that has them draws a frame
   // with a lamp that casts through them by itself (PackageSource).
   bool lit = true;
   // Whether the device has rays (gpu::RayFacts::enabled), for the nodes of the lamps' shadows. Without, such a source

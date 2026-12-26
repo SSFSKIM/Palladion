@@ -33,6 +33,8 @@ inline constexpr std::uint32_t kFlagMore = 1u << 11;
 inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 12;
 // Of a look without entries, whose first one has that place: a package's shader gives its material (images.slang, wearsShader).
 inline constexpr std::uint32_t kWearsShader = 1u << kFirstImageFrom;
+// Of a look's meta[1]: the surface is in light's way.
+inline constexpr std::uint32_t kCasts = 2;
 inline bool says_more(const scene::Draw3& d) {
   return d.lines || d.layers || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z) ||
          (!d.maps.empty() && d.maps.back().kind > schema::SurfaceMapKind::Cut);  // in the order of their kinds
@@ -86,7 +88,8 @@ SurfaceCamera surface_camera(const scene::CameraStep&, std::uint32_t width, std:
 // The raster's depth at such a depth d: x + y / d in perspective, x + y * d else.
 std::array<float, 2> raster_depth(const scene::CameraStep&);
 
-// The light from all round at a step, pre-exposed, and the fill's lean (ir::FillValue): lit.slang's. The fourth of each is 0.
+// The light from all round at a step, pre-exposed, and the fill's lean (ir::FillValue): lit.slang's. The fourth of each is 0, but of the fill
+// how far off, in metres, things take from it (scene::Around::reach).
 struct AroundLight {
   float overhead[4], horizon[4], ground[4], fill[4], lean[4];
 };

@@ -12,7 +12,7 @@
 namespace palladion::render::sky {
 
 inline constexpr std::uint32_t kPoints = 256, kBoxes = 64, kMoments = rays::kMoments, kMostKeys = 2;
-inline constexpr std::uint32_t kMoved = 1, kOpen = 2, kParts = 4, kFront = 8;  // Frame::flags
+inline constexpr std::uint32_t kMoved = 1, kOpen = 2, kParts = 4, kFront = 8, kKnotted = 16;  // Frame::flags
 inline constexpr std::uint32_t kNowBy = 2;  // of a key view's pixels, what moves is asked about at every second each way
 
 struct SkyPoint {
@@ -33,12 +33,15 @@ struct Frame {
   view3d::SurfaceCamera camera;
   std::uint32_t rays, own, mask, room, list, keys, boxes, draws;
   float reach, weight;
-  std::uint32_t through, flags, by, carry, apart, pad;
+  std::uint32_t through, flags, by, carry;
+  float fine;
+  std::uint32_t pad;
+  float glass_lo[3], pad1, glass_hi[3], pad2;
   KeyPlace key[kMostKeys], now;
   MoverBox box[kBoxes];
   SkyPoint point[kPoints];
 };
-static_assert(sizeof(Frame) == 128 + 384 + 4096 + 8192);
+static_assert(sizeof(Frame) == 160 + 384 + 4096 + 8192);
 
 /// The shutter's moments that a view of `step`, of `steps`, shows; or all.
 std::uint32_t moments_of(std::uint32_t step, std::uint32_t steps, bool whole);
@@ -52,6 +55,8 @@ view3d::SurfaceCamera every(std::uint32_t by, view3d::SurfaceCamera, std::uint32
 /// The directions that a surface asks, by the cosine, with parts.slang's functions weighted so that 64 in a row give an open
 /// surface's sums exactly.
 void put_points(Frame&);
+/// What everything translucent that is in the way at a step the view is described at lies within; nothing where none is.
+void put_glass(const view3d::FrameData&, Frame&);
 /// The bytes of a node's first slot.
 std::size_t frame_bytes(const graph::Node&, const view3d::FrameData&);
 /// All that a node's kernels read in its first slot, from its context; its third is the list of surfaces that ask alone.

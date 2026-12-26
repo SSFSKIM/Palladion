@@ -43,35 +43,40 @@ namespace palladion::render::exprnodes { class Package; }
 namespace palladion::render::sky {
 
 /// A key view's product. Inputs: the key view's surfaces (view3d::key_surfaces) and the structure of what stands still.
-///   k      RG32Uint     a pixel's first surface, as engine.surfaces' k
-///   light, open, open 2  what arrives there, as view3d::kAroundForm's
-///   rest   words        by pixel, where its other surfaces begin; then those, k and all of that, six words each
+///   pixels  words  a pixel's first surface, as engine.surfaces' k, and what arrives there, as view3d::kAroundForm's `rest`
+///                  (around.slang, KeyPixel)
+///   rest    words  by pixel, where its other surfaces begin; then those, k and all of that, six words each
+///   cells   words  by 4 x 4 pixels, what a frame needs of them where the light changes evenly (around.slang, KeyPatch)
 inline constexpr char kKeyLight[] = "engine.key_light";
-inline constexpr char kKeyForm[] = "key_light.v3";
-enum KeyComponent : std::uint32_t { KeyK, KeyLightPart, KeyA, KeyB, KeyRest };
+inline constexpr char kKeyForm[] = "key_light.v4";
+enum KeyComponent : std::uint32_t { KeyPixels, KeyRest, KeyCells };
 /// Of what moves in a view, in view3d::kAroundForm, its raster half a key view's: what it takes from a still surface near it,
 /// or what arrives at a moving one, as the part of each light that an open surface there has. Inputs: the view's surfaces,
 /// and the structures of all that is in the light's way (rays::Casters), of what moves of it and of what
 /// does not.
 inline constexpr char kSkyNow[] = "engine.sky_now";
-/// A frame's, in view3d::kAroundForm, for engine.lit3d. Inputs: its surfaces; the structure of all that is in the way; its
+/// A frame's, in view3d::kKnottedForm, for engine.lit3d. Inputs: its surfaces; the structure of all that is in the way; its
 /// key views' light; where something moves, a kSkyNow's, and the surfaces that this is of where they are not the first.
 inline constexpr char kSkyLight[] = "engine.sky_light";
 
 /// How fine: a key view has the frame's sides divided by the whole number that brings its height nearest to `lines` (0: the
 /// frame's own); a surface asks `shared` rays, which its neighbours use too,
-/// or `own` where it has none to share with. The preset's choice, by the groups that it names for the two kinds: for the
-/// key views that of kKeyLight, for what a frame asks by itself that of kSkyLight; kKeyQuality and
-/// kQualities' first where it names none.
+/// or `own` where it has none to share with. The preset's choice, by the groups that it names for the three kinds: kKeyQuality
+/// for the key views' and kQualities' first for the others where it names none. `lines` is nothing to kSkyLight.
 struct Quality {
   std::uint32_t lines, shared, own;
 };
-inline constexpr Quality kQualities[] = {{1080, 4, 16}, {1080, 4, 32}, {0, 4, 16}, {540, 4, 16}, {1080, 8, 64}, {1080, 2, 16}, {1080, 8, 256}, {1080, 16, 256}, {1080, 32, 256}};
+inline constexpr Quality kQualities[] = {{1080, 4, 16}, {1080, 4, 32}, {0, 4, 16}, {540, 4, 16}, {1080, 8, 64}, {1080, 2, 16}, {1080, 8, 256}, {1080, 16, 256}, {1080, 32, 256}, {270, 2, 8}, {1080, 2, 8}};
 /// A key view serves the many frames about it, and is worth more rays than what a frame asks for itself.
 inline constexpr Quality kKeyQuality = kQualities[6];
+/// A Mac's quick look (the preset "preview"; finished files keep the others): the key views', what moves in it, and what its
+/// frames ask for themselves. On an M2 Pro such a key view costs 60 to 70 ms, where 1080.4.16 costs 170 to 180. A quarter's
+/// costs 20 to 30, and leaves so much to the frames, which ask for all that it does not show, that each takes 10 to 15 ms longer.
+inline constexpr Quality kQuickKeyQuality = kQualities[3], kQuickNowQuality = kQualities[9], kQuickQuality = kQualities[10];
 std::string group_of(const Quality&);  // "1080.4.16"
-/// What the key views' sides are divided by under a preset.
-std::uint32_t divide_of(const graph::ResolvedPreset&);
+/// What the frame's sides are divided by under a preset, by `kind`'s lines: kKeyLight's for the key views, kSkyNow's for what
+/// moves, which is asked about at every second pixel each way of such a view.
+std::uint32_t divide_of(const graph::ResolvedPreset&, const char* kind);
 
 struct KeptViews;
 
@@ -114,7 +119,7 @@ class Lit {
   };
   std::shared_ptr<const scene::FrameDescription> d_;
   schema::PresetSettingsT settings_;
-  std::uint32_t divide_ = 1;
+  std::uint32_t divide_ = 1, by_ = 2;  // a pixel of a key view and of what moves, in the frame's
   std::shared_ptr<const rays::Casters> all_, moving_, still_;  // Casting's
   bool moved_ = false;
   std::vector<Key> keys_;

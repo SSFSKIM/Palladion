@@ -27,6 +27,8 @@ static_assert(sizeof(LampRecord) == 64);
 
 enum Kind : std::uint32_t { kDirectional, kSun, kRectangle, kSky, kEven, kSphere };
 inline constexpr std::uint32_t kTwoSided = 1, kCone = 2, kLessMatte = 4, kLessMirrored = 8;
+// Over those: one more than the number of the see-through draw that a rectangle or a sphere stands in.
+inline constexpr std::uint32_t kWithinFrom = 8;
 
 // What luminance is multiplied by before anything is stored: 1 / (1.2 2^ev100).
 double exposure(double ev100);
