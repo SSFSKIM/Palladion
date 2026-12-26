@@ -153,8 +153,9 @@ struct FrameData final {
   // The chunks of a step: the set's, and one for each card read as a picture, whose number is card_id's.
   std::uint32_t chunk_count() const { return set->ids.chunks + (pictures ? std::uint32_t(pictures->cards.size()) : 0); }
   std::uint32_t card_id(std::uint32_t card) const { return ((set->ids.chunks + card) << set->ids.bits) + 1; }
-  // The images' part of a step's records that only the CPU work of a frame's attempt can write (residency.h, handle).
-  void put_images(std::span<std::byte> records) const;
+  // The images' part of a step's records that only the CPU work of a frame's attempt can write (residency.h, handle). `maps`: the
+  // handles of the maps in the view's list of surfaces (graph::CpuContext::handles), in the order of FrameDescription::maps.
+  void put_images(std::span<std::byte> records, std::span<const std::uint64_t> maps) const;
   /// The sampler that mixes the four texels round a place, and stops at the edge.
   std::uint64_t smooth() const { return store_->sampler({}); }
   // Likewise the records of a draw's images that let light through, for a kernel that asks rays (takes.h, Takes::put).
@@ -182,7 +183,8 @@ struct FrameData final {
   };
   std::vector<Head> heads_;  // by entry
   struct Image {
-    std::uint32_t entry, place, bits;
+    std::uint32_t entry, place, bits;  // the place in residents(), or among the maps
+    bool map;
     std::uint64_t sampler;
   };
   std::vector<Image> images_;

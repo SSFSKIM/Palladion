@@ -306,7 +306,8 @@ std::vector<loop::ResidentRequest> with_content(const scene::Scene3& s, const Re
   std::map<ImageRead, std::vector<ir::Hash>> shown;
   for (const auto& placed : s.runs)
     for (std::size_t i = 0; placed.run->images && i < placed.run->draws.size(); ++i)
-      for (const scene::Draw3& d = placed.run->draws[i]; const scene::SurfaceMap& m : d.maps) shown[read_as(d, m)].push_back(m.image);
+      for (const scene::Draw3& d = placed.run->draws[i]; const scene::SurfaceMap& m : d.maps)
+        if (!m.view) shown[read_as(d, m)].push_back(m.image);
   for (auto& [read, images] : shown) {
     std::ranges::sort(images);
     images.erase(std::ranges::unique(images).begin(), images.end());
@@ -394,20 +395,29 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
     heads_.push_back({on.first, skin_at, head});
     std::uint32_t entry = on.first;
     for (const scene::SurfaceMap& m : draw.maps) {
-      const ImageRead read = read_as(draw, m);
-      const auto at = residence->textures.find({pictures::layout_name(read.first, read.second), m.image});
-      if (at == residence->textures.end()) throw std::invalid_argument("view3d: image " + m.image.hex() + " is none of the frame's");
-      const gpu::TextureDesc& t = residents()->layout(at->second).texture;
+      std::uint32_t place = 0, across = 0, down = 0;
+      if (m.view) {
+        if (m.alpha || m.kind == schema::SurfaceMapKind::Cut) throw std::invalid_argument("view3d: a view has no alpha to cut or fade a surface by");
+        const scene::ViewMap& map = source->maps[place = scene::map_of(*source, m)];
+        across = map.width, down = map.height;
+      } else {
+        const ImageRead read = read_as(draw, m);
+        const auto at = residence->textures.find({pictures::layout_name(read.first, read.second), m.image});
+        if (at == residence->textures.end()) throw std::invalid_argument("view3d: image " + m.image.hex() + " is none of the frame's");
+        const gpu::TextureDesc& t = residents()->layout(place = at->second).texture;
+        across = t.width, down = t.height;
+      }
       const auto wrap = [](schema::Spread s) {
         return s == schema::Spread::Repeat ? gpu::Wrap::Repeat : s == schema::Spread::Reflect ? gpu::Wrap::Mirror : gpu::Wrap::Clamp;
       };
-      images_.push_back({++entry, at->second, (m.uv_set ? 1u : 0u) | (m.alpha ? 2u : 0u) | (t.width - 1) << 2 | (t.height - 1) << 16,
+      images_.push_back({++entry, place, (m.uv_set ? 1u : 0u) | (m.alpha ? 2u : 0u) | (across - 1) << 2 | (down - 1) << 16, bool(m.view),
                          store_->sampler({wrap(m.wrap_u), wrap(m.wrap_v), m.pixelated})});
     }
   }
 }
 
-void FrameData::put_images(std::span<std::byte> records) const {
+void FrameData::put_images(std::span<std::byte> records, std::span<const std::uint64_t> maps) const {
+  if (maps.size() < source->maps.size()) throw std::logic_error("view3d: maps that nobody has made");
   for (const Head& h : heads_) {
     abi::ImageHead head = h.head;
     if (h.skin != Residence::kNowhere) head.skin = residents()->address(h.skin);
@@ -415,7 +425,7 @@ void FrameData::put_images(std::span<std::byte> records) const {
   }
   for (const Image& m : images_) {
     auto* to = records.data() + std::size_t(m.entry) * sizeof(abi::SurfaceImage);
-    const std::uint64_t handles[2] = {residents()->handle(m.place), m.sampler};
+    const std::uint64_t handles[2] = {m.map ? maps[m.place] : residents()->handle(m.place), m.sampler};
     std::memcpy(to + offsetof(abi::SurfaceImage, bits), &m.bits, sizeof m.bits);
     std::memcpy(to + offsetof(abi::SurfaceImage, image), handles, sizeof handles);
   }
@@ -666,10 +676,11 @@ constexpr U kSurfacePort = 0, kPicturePort = 1, kOpaqueUses = 6, kBuildUses = 12
 // Where a fragment stage draws them it reads the corners too, for the images on them.
 void use_surfaces(PassTemplate& pass, const NodeShape& view, U stage, U port = kSurfacePort) {
   const auto& surfaces = view.inputs.at(port);
+  const U sampled = stage & ~U(gpu::kStageVertex) ? stage & ~U(gpu::kStageVertex) : U(gpu::kStageFragment);
   if (stage & gpu::kStageVertex) stage |= gpu::kStageIndirect;  // how many copies there are (copies.h)
   for (U e = 0; e < surfaces.size(); ++e)
     if (surfaces[e].first_same == e)
-      pass.uses.push_back({SlotRef::input(port, std::int32_t(e)), Read, stage});
+      pass.uses.push_back({SlotRef::input(port, std::int32_t(e)), Read, surfaces[e].form == pictures::kMapForm ? sampled : stage});
 }
 // Which of a pass's uses each element of a list is, the first being use `first`.
 std::vector<U> surface_uses(const RecordContext& c, U first, U port = kSurfacePort) {
@@ -977,7 +988,7 @@ std::string mismatch(const SizeContext& c, const FrameData& f) {
   const U margin = raster_step::target_of(f, c.width, c.height).margin;
   if (p[0].hash == f.source->view->hash && p[1].hash == f.source->scene3->hash && p[2].u < f.view3d.steps.size() &&
       light_of(*c.nodes.front()) < f.view3d.steps.size() && c.width >= f.width && c.width == f.width + 2 * margin && c.height == f.height + 2 * margin)
-    return c.nodes.front()->inputs.at(kSurfacePort).size() == f.view3d.list->products()
+    return c.nodes.front()->inputs.at(kSurfacePort).size() == f.view3d.products()
                ? "" : "the view's list of surfaces does not match the prepared description";
   return "view does not match the prepared description, step or preset";
 }
@@ -1233,7 +1244,7 @@ void prepare_step(const CpuContext& c, bool lists, bool lit, TileResolve choice,
   }
   // N2 keeps both capacities in bump headers, freeing size.z. Only
   // the strided entry reads it; ordinary step records stay byte-identical.
-  raster_step::upload(c.frame, k, raster_step::target_of(f, c.width, c.height), c.stream[Step], c.stream[Draws]);
+  raster_step::upload(c.frame, k, raster_step::target_of(f, c.width, c.height), c.stream[Step], c.stream[Draws], c.handles);
   const U limit = group_limit(c.sizes);
   if (limit < (c.width + 7) / 8 || limit < c.height) std::memcpy(c.stream[Step].data() + offsetof(StepUniforms, size) + 2 * sizeof(U), &limit, sizeof limit);
   const U light = light_of(*c.nodes.front());
@@ -1817,7 +1828,7 @@ Sizes sizes(const SizeContext& c, bool shades) {
 void upload(const CpuContext& c, bool shades) {
   const auto& f = frame(c.frame);
   const U k = c.nodes.front()->params[2].u;
-  upload(c.frame, k, target_of(f, c.width, c.height), c.stream[0], c.stream[1]);
+  upload(c.frame, k, target_of(f, c.width, c.height), c.stream[0], c.stream[1], c.handles);
   if (shades) put_whole(f, k, light_of(*c.nodes.front()), c.width, c.stream[0], c.stream[1]);
 }
 
@@ -1832,12 +1843,12 @@ void light_at(const void* context, U light, std::span<std::byte> uniforms) {
   std::memcpy(uniforms.data() + offsetof(StepUniforms, lightDir), from.lightDir, sizeof from.lightDir + sizeof from.lightE);
 }
 
-void upload(const void* context, U k, const Target& t, std::span<std::byte> uniforms, std::span<std::byte> to) {
+void upload(const void* context, U k, const Target& t, std::span<std::byte> uniforms, std::span<std::byte> to, std::span<const std::uint64_t> maps) {
   const auto& f = frame(context);
   const auto& v = f.view3d;
   StepUniforms step = v.steps[k];
   const auto records = std::as_bytes(std::span(v.records).subspan(std::size_t(k) * v.record_count, v.record_count));
-  std::memcpy(to.data(), records.data(), records.size()), f.put_images(to);
+  std::memcpy(to.data(), records.data(), records.size()), f.put_images(to, maps);
   if (t.width != f.width || t.height != f.height) {
     // The viewport is the target's: the frame's box in it, `margin` px in from the upper left.
     step.size[0] = t.width, step.size[1] = t.height;

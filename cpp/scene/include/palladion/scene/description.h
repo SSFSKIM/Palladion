@@ -478,7 +478,17 @@ struct SurfaceMap {
   bool pixelated = false, alpha = false;
   std::uint8_t uv_set = 0;
   float strength = 1;
-  std::shared_ptr<const ViewUse> view;  // null: an image of the package. `index`, `width` and `height`: of the map that the frame draws of it
+  std::shared_ptr<const ViewUse> view;  // null: an image of the package. How it is drawn, FrameDescription::maps says
+};
+
+/// Whether what the image says is a number, and not a colour.
+bool says_numbers(schema::SurfaceMapKind);
+/// The picture of a view (ViewUse) as surfaces show it: a texture with its smaller copies, once for all that show the same.
+struct ViewMap {
+  Hash image;            // SurfaceMap::image
+  bool numbers = false;  // as says_numbers has it: by the numbers from 0 to 1 that sRGB encodes the colours to
+  std::uint32_t width = 0, height = 0;
+  std::shared_ptr<const ViewUse> view;
 };
 
 /// Thin lines on a kernel surface (package.fbs SurfaceLines).
@@ -1115,7 +1125,12 @@ struct FrameDescription {
   /// The curves it draws unresolved, a node once, at the step where it is farthest off
   /// (eval/loose_curves.h). Beside the sections, and in no hash.
   std::vector<eval::IncompleteDraw> loose;
+  /// Of the views that its surfaces show, each once: set by who draws the frame, for one size of the output (render/source/views.h).
+  /// Beside the sections, and in no hash.
+  std::vector<ViewMap> maps;
 };
+/// Which of them a surface's image is. Throws std::invalid_argument where nobody has set it.
+std::uint32_t map_of(const FrameDescription&, const SurfaceMap&);
 
 enum class SectionKind : std::uint8_t { View, Scene3, CardContent, World, Overlay };
 

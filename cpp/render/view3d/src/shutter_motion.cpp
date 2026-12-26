@@ -171,7 +171,7 @@ std::string mismatch(const SizeContext& c) {
   if (!overlays_fit(p[Overlays].u)) return "the shutter takes one overlay, or two, four or eight";
   const auto& inputs = c.nodes.front()->inputs;
   if (inputs[Seen].size() != 1 || inputs[Layer].size() != has_layer(*f.description->scene3)) return "the shutter's motion takes one view, and its transparent layer where the frame has any";
-  if (inputs[Formulas].size() != view->view3d.list->products()) return "the shutter's surfaces do not match the prepared description";
+  if (inputs[Formulas].size() != view->view3d.products()) return "the shutter's surfaces do not match the prepared description";
   return "";
 }
 
