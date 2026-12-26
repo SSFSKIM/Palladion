@@ -1,4 +1,5 @@
-"""`Curve3D`: a curve in space, drawn as a line (`lines.py`), or with a thickness as a round tube, lit as every solid is (C5).
+"""`Curve3D`: a curve in space, a round tube that is lit as every solid is, or by the words of a stroke drawn as a line
+(`lines.py`; which of the two it is where nothing says so: `lines.DRAWN`) (C5).
 
 A line's rows are its points: numbers where it stands still, a formula of the row where it changes. The tube of a function that
 traces is a formula's surface about it (`_formula`): it may follow a value, and it is drawn on by the share of its range
@@ -17,12 +18,13 @@ from palladion.mobject.frame import add, is_live, matrix_quaternion, mul
 from palladion.mobject.values import as_point, fold, is_expr
 from palladion.theme.colors import PURE_YELLOW
 
-from . import shapes, tubes
+from . import lines, shapes, tubes
 from .coloring import surface_color
 from .images import finish
 from .lines import PIECES, LineHandle, fine, refuse_of_a_line, refuse_two_widths, table_of
 from .solids import _number, _refuse, _size
 
+_TUBE = 0.02  # the radius of one that nobody says how wide is
 _LOOKS = 2048  # places a function is looked at to find how finely it bends
 _MOST = 2048  # pieces along a curve
 _LIVE = 192  # the fewest along one that changes: it may bend more later than it does at the start
@@ -143,17 +145,18 @@ class Curve3D(LineHandle):
 
     It is one of three things:
 
-    - As it stands, a drawing: a line in its `color` as that is written, on which no lamp shines and which throws no shadow, as
-      wide on the screen wherever it stands and however it is scaled. `stroke_width=4` is that of every stroke.
+    - With `stroke_width=4`, the width of every stroke, it is a drawing: a line in its `color` as that is written, on which no lamp
+      shines and which throws no shadow, as wide on the screen wherever it stands and however it is scaled.
     - With `emission=P.YELLOW` it is light of its own, `emission_strength=` how much: at 1 as bright as white paper in full light,
       and what is above it blooms, where the frame has a bloom. The film's look develops it as it develops all light.
-    - With `thickness=.02`, a radius in the units of the scene, it is a thing: a round tube that is lit and throws a shadow, with
-      `roughness=` and `metalness=`.
+    - With `thickness=.02`, a radius in the units of the scene, and as it stands, it is a thing: a round tube that is lit and throws
+      a shadow, with `roughness=` and `metalness=`.
 
-    Solids hide each of them. Of a line, `blend="plus"` or `"screen"` has it add to what is behind it, `motion_blur=` is the share
-    of the shutter it is seen for (1 as filmed, 0 sharp; it sends as much light either way), and `cap_style=` how it ends:
-    "round", "butt" or "square". Motion smears a drawing over three times its width at most, so that it can be followed, and a light
-    as far as it goes; `smears=False` holds a light to that too, a field line, an axis of light, and `smears=True` frees a drawing.
+    Solids hide each of the three. The two lines are drawn on Linux, not on a Mac yet. Of a line, and asking for one:
+    `blend="plus"` or `"screen"` has it add to what is behind it, `motion_blur=` is the share of the shutter it is seen for (1 as
+    filmed, 0 sharp; it sends as much light either way), and `cap_style=` how it ends: "round", "butt" or "square". Motion smears a
+    drawing over three times its width at most, so that it can be followed, and a light as far as it goes; `smears=False` holds a
+    light to that too, a field line, an axis of light, and `smears=True` frees a drawing.
 
     A function may follow a value: `Curve3D(lambda t: (t, k.value * t, 0))`. One that needs numbers (`math.sin`, an
     `if`) is drawn as it stands when it is made. `samples` is how many pieces it is drawn in, along its range, and by
@@ -172,6 +175,9 @@ class Curve3D(LineHandle):
         if callable(curve) and closed:
             _refuse(f"{what}(closed=True) is for a list of points: a function is closed where it comes back to its start")
         self._formula = self._line = None
+        of_a_line = stroke_width, emission, blend, motion_blur, smears, cap_style
+        if thickness is None and not lines.DRAWN and all(word is None for word in of_a_line):
+            thickness = _TUBE
         if thickness is None:
             rows, closed = self._rows_of(curve, t_range, samples, what) if callable(curve) else self._rows_through(curve, closed, smooth, what)
             self._draw(rows, closed=closed, color=color, default=PURE_YELLOW, stroke_width=stroke_width, emission=emission,

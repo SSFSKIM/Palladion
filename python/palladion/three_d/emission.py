@@ -176,9 +176,12 @@ def give(node, what: str, closes=(False, False), **said) -> None:
         return
     if node.shader is not None:
         _drawn_by_a_shader(node, what, said)
-    if getattr(node, "ends_a_line", False) and "emission" in said:
-        said["unlit"] = said["emission"] is None
-        _drawn_or_light(node, said["unlit"])
+    if _ends_a_line(node):
+        if "emission" in said:
+            said["unlit"] = said["emission"] is None
+            _drawn_or_light(node, said["unlit"])
+        elif not said.get("unlit", True):
+            _refuse_lamps(what)
     color, strength = light(node) if hasattr(type(node), "emission") else (_DARK, 1.0)
     image = kept = _image(node)
     unlit = bool(said.get("unlit", node.domain == _SHOWN))
@@ -214,13 +217,25 @@ def smear(node, shines_itself: bool) -> float:
     return 0.0 if (shines_itself if said is None else said) else SMEAR
 
 
+def _ends_a_line(node) -> bool:
+    return getattr(node, "ends_a_line", False)
+
+
 def _drawn_or_light(node, drawn: bool) -> None:
-    """The tip of a line is a drawing in its colour, or nothing but light, as its line is."""
+    """A line and its tip are a drawing in their colour, which they keep (`drawn_in`), or nothing but light."""
+    colour, *black = (("stroke_color", _DARK),) if isinstance(node, Lines) else (("base_color", _DARK), ("metalness", 1.0))
     if drawn and "drawn_in" in vars(node):
-        node.base_color, node.metalness = vars(node).pop("drawn_in")
+        for (prop, _), value in zip((colour, *black), vars(node).pop("drawn_in"), strict=True):
+            setattr(node, prop, value)
     elif not drawn and "drawn_in" not in vars(node):
-        node.drawn_in = node.base("base_color"), node.base("metalness")
-        node.base_color, node.metalness = (0.0, 0.0, 0.0), 1.0
+        node.drawn_in = tuple(node.base(prop) for prop, _ in (colour, *black))
+        for prop, value in (colour, *black):
+            setattr(node, prop, value)
+
+
+def _refuse_lamps(what: str):
+    _refuse(f"{what}(unlit=False): it is drawn as a line, and no lamp shines on one", "Give it thickness=, the radius of a round "
+            "tube, in place of stroke_width=, or a light of its own, emission=.")
 
 
 def _give_a_line(node, what: str, **said) -> None:
@@ -238,8 +253,8 @@ def _give_a_line(node, what: str, **said) -> None:
     if shines_itself and said.get("unlit"):
         _both(what)
     if not shines_itself and not said.get("unlit", True):
-        _refuse(f"{what}(unlit=False): it is drawn as a line, and no lamp shines on one", "Give it thickness=, the radius of a round "
-                "tube, in place of stroke_width=, or a light of its own, emission=.")
+        _refuse_lamps(what)
+    _drawn_or_light(node, not shines_itself)
     node.domain, node.most_smear = Tracker.DOMAINS["inherit"] if shines_itself else _SHOWN, smear(node, shines_itself)
     put(node, color, strength if shines_itself else 1.0)
 
@@ -248,6 +263,11 @@ def _give_a_line(node, what: str, **said) -> None:
 def _gives(h) -> bool:
     """Whether what `h` draws may have a light of its own; what is light itself, a `P.Halo`, has none beside."""
     return hasattr(type(h.node), "emission")
+
+
+def _of_a_line(h) -> bool:
+    """Whether what `h` draws is a line in space or its tip, on which no lamp shines."""
+    return h._is_line() or _ends_a_line(h.node)
 
 
 def surfaces(h) -> list:
@@ -278,7 +298,7 @@ def _own(h, said: dict) -> list:
             _refuse(f"{named} on {getattr(own[0], '_real', own[0])!r}, which is light in the air itself", "Its color= is the colour of that "
                     "light, and strength= says how much there is.")
         own = [s for s in own if _gives(s)]
-    return own if said.keys() - {"unlit"} else [s for s in own if not s._is_line()] or own
+    return own if said.keys() - {"unlit"} else [s for s in own if not _of_a_line(s)] or own
 
 
 def say(h, said: dict) -> None:
@@ -320,6 +340,10 @@ def record(view, said: dict) -> None:
                     "Make it with a light of its own, emission=P.BLACK, or cross-fade to a copy that has one.")
         if real.node.domain == _SHOWN and said.get("emission") is not None:
             _both(what)
+        if "emission" in said and said["emission"] is None and _of_a_line(real) and real.node.domain != _SHOWN:
+            raise FilmHolds(f"{real!r}: whether it is light or a drawing holds for the whole film, so a line of light doesn't lose "
+                            "its light while the scene plays. Take it away, P.FadeOut(line), or bring on a drawing in its place, "
+                            "P.FadeIn(line.copy().set(emission=None, color=...))")
         if "emission" in said and said["emission"] is not None and (
                 isinstance(said["emission"], ImagePaint) or _image(real.node) is not None):
             raise NotImplementedError(f"`.animate` sets the emission of {real!r}: from a colour to a colour, not from or to an image "
@@ -378,7 +402,7 @@ def unlit(h) -> bool:
 
 def finish(h, name: str, *value):
     """The roughness or the metalness of what `h` holds; with a value, sets it."""
-    own = [s for s in surfaces(h) if not s._is_line()]
+    own = [s for s in surfaces(h) if not _of_a_line(s)]
     if not value:
         if not own:
             raise AttributeError(f"{h!r} has no {name}: it holds nothing that stands in the light")

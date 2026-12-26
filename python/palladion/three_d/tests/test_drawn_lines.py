@@ -13,9 +13,10 @@ from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.core import Lines, Surface, Tracker
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.paint.node import SharePart
 from palladion.theme.colors import color, srgb_to_linear
 
-from .test_axes import _Now
+from .test_axes import _Now, drawn  # noqa: F401
 
 FPS = 10
 SHOWN = Tracker.DOMAINS["display"]
@@ -414,6 +415,41 @@ def test_a_part_of_another_curve():
         pipe.pointwise_become_partial(pipe, 0, .5)
 
 
+def ends_of(line) -> list:
+    """Where its two ends are said to be, as the scene starts."""
+    def leaf(e):
+        if e.op != X.Op.Read or not isinstance(e.owner.node, (SharePart, Tracker)):
+            return None
+        return X.const(float(np.ravel(e.owner.node.base("value"))[e.owner.component]))
+
+    return [[float(_Now().value(v, None)) for v in X.replace_leaves([X.lift(v) for v in end], leaf)] for end in line.get_start_and_end()]
+
+
+def test_a_part_of_a_straight_line_ends_where_it_is_said_to_end():
+    line = P.Line3D((0, 0, 0), (0, 4, 0), stroke_width=2)
+    line.pointwise_become_partial(line, .25, .5)
+    assert np.allclose(ends_of(line), [(0, 1, 0), (0, 2, 0)])
+    assert np.allclose(line.shift(P.RIGHT).get_end(), (1, 2, 0))
+    share = P.ValueTracker(.5)
+    line.pointwise_become_partial(line, 0, share.value)
+    assert np.allclose(ends_of(line), [(1, 0, 0), (1, 2, 0)]), "live, where the share follows a value"
+    track = P.Curve3D(lambda t: (t, t * t, 0), (0, 2))
+    line.pointwise_become_partial(track, .25, 1)
+    assert np.allclose(ends_of(line), [(.5, .25, 0), (2, 4, 0)], atol=2e-3)
+
+
+def test_what_stands_at_the_end_of_a_part_goes_with_it(film):
+    s, share = film.scene, P.ValueTracker(0)
+    line = P.Line3D((0, 0, 0), (0, 0, 2), stroke_width=2).shift(P.LEFT)
+    line.pointwise_become_partial(line, share.value, 1)
+    s.add(line, P.Sphere(line.get_start(), .1, key="ball"))
+    s.play(share.animate.set_value(1), rate_func=P.linear)
+    assert film.look("ball", "translation")[:FPS] == pytest.approx(np.array([(-1, 0, .2 * f) for f in range(FPS)]), abs=1e-6)
+    bent = P.Line3D(stroke_width=2).pointwise_become_partial(P.Curve3D(lambda t: (t, t * t, 0), (0, 2)), 0, P.ValueTracker(1).value)
+    with refused("curve's own function", TypeError):
+        bent.get_end()
+
+
 def test_a_part_of_a_tube_by_a_function():
     tube = P.Curve3D(lambda t: (t, 0, 0), (0, 4), thickness=.1)
     copy = tube.copy()
@@ -463,6 +499,24 @@ def test_a_part_that_follows_from_a_line_on(film):
     s.wait(1)
     end = film.look("c", "trim_end")[:, 0]
     assert end[[5, 11, 15, 25]] == pytest.approx((.5, .55, .75, .25), abs=1e-6)
+
+
+# -- light and drawing --------------------------------------------------------------------------------------------------------------
+def test_a_line_of_light_is_no_drawing_from_a_line_of_the_scene_on(film):
+    for make in (lambda **k: P.Curve3D(helix, (0, 6), **k), lambda **k: P.Line3D(stroke_width=2, **k)):
+        c = make(emission=P.BLUE)
+        film.scene.add(c)
+        film.scene.wait(.2)
+        for call in (lambda: film.scene.play(c.animate.set(emission=None)), lambda: c.set(emission=None)):
+            with refused("holds for the whole film.*FadeIn", NotImplementedError):
+                call()
+        copy = c.copy().set(emission=None)
+        assert copy.unlit and copy.get_color() == make().get_color() and any(copy.node.base("stroke_color")), "the advice works"
+        assert c.copy().set(emission=None, color=P.RED).get_color() == P.RED
+        film.scene.play(P.FadeOut(c), P.FadeIn(copy))
+    red = P.Curve3D(helix, (0, 6), color=P.RED).set(emission=P.BLUE)
+    assert not any(red.node.base("stroke_color"))
+    assert red.set(emission=None).get_color() == P.RED
 
 
 # -- among the rest ---------------------------------------------------------------------------------------------------------------

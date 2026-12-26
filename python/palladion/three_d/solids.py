@@ -20,7 +20,7 @@ from palladion import expr as X
 from palladion.core import Group, Surface
 from palladion.core.nodes import FILL_RULES
 from palladion.expr import call_site
-from palladion.mobject.frame import Hull, add, direction_turn, is_live, map_live, matrix_quaternion, mul
+from palladion.mobject.frame import Frame, Hull, add, direction_turn, is_live, matrix_quaternion, mul
 from palladion.mobject.owner import Owner
 from palladion.mobject.values import as_point, fold, is_expr, point
 from palladion.theme import constants as C
@@ -243,11 +243,16 @@ def _between(start, end, what: str):
     return a, b, direction_turn(v, length), X.maximum(length, _SHORT), v
 
 
-def _end(solid, z: float):
-    """Where the middle of a line's or a tip's foot (`z` 0) or top (1) stands in the scene."""
+_FOOT, _TOP = (0.0, 0.0, 0.0), (0.0, 0.0, 1.0)  # of what stands on its foot, one high
+
+
+def _end(solid, at):
+    """Where a point of its own stands in the scene, numbers or expressions: the middle of a line's foot, (0, 0, 0)."""
     from palladion.mobject.membership import to_scene
 
-    (a, off), = to_scene(solid, map_live(solid.node, np.array([(0., 0., z)])))
+    at = [fold(v) for v in at]
+    own = np.array([[0.0 if is_expr(v) else v for v in at]]), tuple(v if is_expr(v) else None for v in at)
+    (a, off), = to_scene(solid, Frame(solid.node).map_groups([own]))
     return point([a[0][k] if off[k] is None else add(a[0][k], off[k]) for k in range(3)])
 
 
@@ -311,10 +316,10 @@ class Line3D(LineHandle, _Rod):
                          color=WHITE if color is None else color, **kwargs)
 
     def get_start(self):
-        return _end(self, 0.)
+        return _end(self, self._at_share(0) if self._is_line() else _FOOT)
 
     def get_end(self):
-        return _end(self, 1.)
+        return _end(self, self._at_share(1) if self._is_line() else _TOP)
 
     def get_start_and_end(self):
         return self.get_start(), self.get_end()
@@ -343,10 +348,10 @@ class Arrow3D(Solids):
         super().__init__(Group(key=key, type_name=what), self.rod, self.tip)
 
     def get_start(self):
-        return _end(self.rod, 0.)
+        return _end(self.rod, _FOOT)
 
     def get_end(self):
-        return _end(self.tip, 1.)
+        return _end(self.tip, _TOP)
 
     def get_start_and_end(self):
         return self.get_start(), self.get_end()

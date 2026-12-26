@@ -17,6 +17,7 @@ import numpy as np
 
 from palladion.core.nodes import FromCurrent
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.theme.colors import _computed
 from palladion.timeline.animation import Change
 
 from .form import DEEP, LEANED, TILTED, TURNED, UNEVEN, Form, about_out, around, stands, straight
@@ -32,10 +33,13 @@ def _from_current():
     return FROM_CURRENT
 
 
-def _toward(target: tuple, r_of):
+def _toward(target: tuple, r_of, through=None):
+    """From where it is to `target`; `through` two maps, there and back, by whose values it goes in even steps."""
     def value(p, cur):
         r = r_of(p)
-        return tuple(add(c, r * add(t, -c)) for c, t in zip(cur, target, strict=True))
+        ends = (cur, target) if through is None else map(through[0], (_computed(cur), _computed(target)))
+        out = tuple(add(c, r * add(t, -c)) for c, t in zip(*ends, strict=True))
+        return out if through is None else tuple(through[1](_computed(out)))
 
     return value
 

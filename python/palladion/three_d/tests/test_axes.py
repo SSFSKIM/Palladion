@@ -11,12 +11,22 @@ import palladion as P
 from palladion import expr as X
 from palladion.animation.tests import golden
 from palladion.core import Lines, Surface, Tracker
+from palladion.core.tests.test_default_lights import held, lamps
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp as Op
+from palladion.ir.schema_fb import PropertyId
 from palladion.mobject import RecordedBoxes, using_measure_provider
 from palladion.mobject.frame import quaternion_matrix
+from palladion.theme.colors import srgb_to_linear
+from palladion.three_d import lines
 
 from .test_turning import film, pld_ir  # noqa: F401
+
+
+@pytest.fixture(autouse=True)
+def drawn(monkeypatch):
+    """What nobody says a width of is a line here: the default from when both renderers draw lines (`lines.DRAWN`)."""
+    monkeypatch.setattr(lines, "DRAWN", True)
 
 
 @pytest.fixture(autouse=True)
@@ -93,6 +103,25 @@ def test_they_are_a_drawing_in_their_colour_or_rods_by_one_word():
     assert size[0] == size[1]
 
 
+def test_as_yet_what_nobody_says_a_width_of_is_a_rod(monkeypatch):
+    monkeypatch.setattr(lines, "DRAWN", False)
+    ax, curve = P.ThreeDAxes(grid=True, axis_config={"color": P.RED}), P.Curve3D(lambda t: (X.cos(t), X.sin(t), t), (0, 3))
+    for a in ax.axes:
+        assert all(isinstance(m.node, Surface) and not m.unlit and m.get_color() == P.RED for m in (a.line, a.ticks, a.tip))
+        assert np.allclose(a.line.node.scale[:2], .014) and a.tip.node.scale[2] == .22
+        assert np.ptp(a.ticks._points(), 0)[:2] == pytest.approx((.11, .11))
+    assert isinstance(curve.node, Surface) and curve.casts_shadows and not curve.unlit and curve.get_color() == P.PURE_YELLOW
+    tube = P.Curve3D(lambda t: (X.cos(t), X.sin(t), t), (0, 3), thickness=.02)
+    assert np.allclose(curve._points(), tube._points())
+    assert isinstance(P.Curve3D([(0, 0, 0), (1, 0, 1), (1, 2, 0)], roughness=.2).node, Surface)
+    # and a word of a line asks for one
+    assert isinstance(ax.grid.node, Lines)
+    assert all(isinstance(m.node, Lines) for a in P.ThreeDAxes(stroke_width=2.5).axes for m in (a.line, a.ticks))
+    assert isinstance(P.ThreeDAxes(y_axis_config={"stroke_width": 1}).y_axis.line.node, Lines)
+    for word in ({"stroke_width": 4}, {"emission": P.YELLOW}, {"blend": "plus"}, {"motion_blur": 0}, {"smears": True}, {"cap_style": "round"}):
+        assert isinstance(P.Curve3D([(0, 0, 0), (1, 0, 1)], **word).node, Lines)
+
+
 @pytest.mark.parametrize("azimuth, elevation", [(-math.pi / 2, 0), (-1, .4), (0, .2), (2, -.7), (-math.pi / 2, 1.4)])
 def test_a_tick_is_square_to_its_axis_as_it_is_seen_from_any_side(azimuth, elevation):
     ax = P.ThreeDAxes((0, 4), (-2, 2), (0, 3), 4, 4, 3).rotate(.3, axis=(1, 2, 0)).scale(1.3)
@@ -148,6 +177,63 @@ def test_what_is_said_of_a_stroke_is_said_of_all_of_a_drawn_axis():
     assert tip.unlit and tip.get_color() == P.RED and any(tip.node.base("base_color")) and ax.x_axis.line.node.domain == SHOWN
     with pytest.raises(NotImplementedError, match="mesh lines"):
         P.ThreeDAxes(thickness=.02).set_stroke(P.RED, 4)
+
+
+def test_what_a_tip_s_stroke_is_read_as_is_what_was_said_of_it(film):  # noqa: F811
+    ax = P.ThreeDAxes(axis_config={"color": P.RED}).set_opacity(.4)
+    tip = ax.x_axis.tip
+    assert tip.get_stroke_opacity() == .4 and tip.get_stroke_color() == P.RED
+    ax.fade(.5).fade(.5)
+    for m in (ax.x_axis.line, ax.x_axis.ticks, tip):
+        assert m.node.base("opacity") == pytest.approx(.1)
+    other = P.ThreeDAxes(axis_config={"color": P.BLUE}).match_style(ax)
+    assert {m.get_color() for a in other.axes for m in (a.line, a.ticks, a.tip)} == {P.RED}
+    assert [m.node.base("opacity") for m in (other.x_axis.line, other.x_axis.tip)] == pytest.approx([.1, .1])
+    ax.set_opacity(.4)
+    tip.node.key, ax.x_axis.line.node.key = "tip", "line"
+    f = film(ax)(ax.animate.fade(.5))
+    assert np.ravel([f.ev.prop(key, "opacity", len(f.ev.frames) - 1) for key in ("tip", "line")]) == pytest.approx([.2, .2])
+
+
+def test_a_tip_s_colour_changes_as_its_line_s(film):  # noqa: F811
+    ax = P.ThreeDAxes(axis_config={"color": P.BLACK})
+    ax.x_axis.tip.node.key, ax.x_axis.line.node.key = "tip", "line"
+    f = film(ax)(ax.animate.set_color(P.WHITE))
+    for frame in range(len(f.ev.frames)):
+        line = f.ev.prop("line", "stroke_color", frame)
+        assert f.ev.prop("tip", "base_color", frame) == pytest.approx(srgb_to_linear(tuple(line)), abs=1e-6)
+
+
+def test_a_fill_and_a_lamp_are_nothing_of_drawn_axes():
+    ax = P.ThreeDAxes(grid=True)
+    for call in (lambda: ax.set_fill(P.RED), lambda: ax.animate.set_fill(P.RED), lambda: ax.x_axis.set(fill_color=P.RED)):
+        with pytest.raises(NotImplementedError, match=r"no inside to fill.*set_color"):
+            call()
+    assert {m.get_color() for a in ax.axes for m in (a.line, a.tip)} == {P.WHITE}, "nor is a tip painted alone"
+    for of in (ax, ax.x_axis.tip):
+        with pytest.raises(DiagnosticError, match="no lamp shines"):
+            of.set(unlit=False)
+    with pytest.raises(DiagnosticError, match="roughness"):
+        ax.set(roughness=.1)
+    assert all(a.tip.unlit for a in ax.axes)
+    ball = P.Sphere(unlit=True)
+    P.Group(ax, ball).set(unlit=False)
+    assert not ball.unlit and ax.x_axis.tip.unlit
+    rods = P.ThreeDAxes(thickness=.014).set(unlit=True)
+    assert all(m.unlit for m in (rods.x_axis.line, rods.x_axis.tip))
+
+
+def test_the_lamps_that_come_by_themselves_stand_as_far_off_as_for_rods():
+    def stand(*shown):
+        s = P.Scene()
+        s.add(*shown)
+        return [(held(n, PropertyId.Translation), held(n, PropertyId.Rotation)) for n in lamps(s)]
+
+    lit, rods = (stand(P.Sphere(radius=.3), P.ThreeDAxes(**made)) for made in ({}, {"thickness": .014}))
+    assert len(lit) == len(rods) > 1
+    for (at, turn), (their, turned) in zip(lit, rods):
+        assert np.allclose(at, their, atol=.05 * np.linalg.norm(their)) and np.allclose(turn, turned, atol=.02)
+    assert not stand(P.ThreeDAxes()), "and they are no reason to have any"
 
 
 def test_a_copy_s_ticks_go_by_the_copy():
@@ -337,11 +423,12 @@ def test_the_guides_scene_is_the_example_the_gate_draws():
     assert example.replace('if __name__ == "__main__":\n    P.run(scene)', "P.run(scene)").endswith(guide)
 
 
-def test_what_the_guide_writes_of_curves_and_axes_can_be_written():
+def test_what_the_guide_writes_of_curves_and_axes_can_be_written(monkeypatch):
+    monkeypatch.setattr(lines, "DRAWN", False)  # which the guide says
     text = (Path(__file__).resolve().parents[4] / "docs/authoring.md").read_text().split("## A scene in 3D")[1]
     said = [code for word in ("Curves", "Axes") for code in re.findall("`([^`]+)`", text.split(f"\n- **{word}")[1].split("\n")[0])]
     names = dict(P=P, X=X, points=[(0, 0, 0), (1, 0, 1), (1, 2, 0)], a=(0, 0, 0), b=(1, 1, 1), ax=P.ThreeDAxes(grid=True),
                  track=P.Curve3D(lambda t: (t, t * t, 0)), share=P.ValueTracker(.5))
     made = [eval(code, names) for code in said if re.match(r"(P|ax|track)\.", code)]
-    assert len(made) == 10
+    assert len(made) == 11 and isinstance(made[0].node, Surface) and isinstance(made[7].x_axis.line.node, Surface)
     assert names["ax"].grid.get_stroke_width() == 1.5

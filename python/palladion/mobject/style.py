@@ -72,6 +72,7 @@ from . import handle as _handle
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
 _SHOWING = False  # inside `set_opacity`: the fill's opacity is for what has a fill
+_COLORING = False  # inside `set_color` and `match_style`: the fill's colour is for what has an inside
 _FADING = False  # inside `fade`: it says nothing of its fill, which it may take to 0
 
 
@@ -315,6 +316,7 @@ class StyleMixin:
         return SURFACE_PAINT if self._material() else LINE_PAINT if self._is_line() else {}
 
     def _get_paint(self, name: str):
+        name = self._said_of(name) or name
         if _IN_CALL and (call := CALL.get()) is not None:  # a baked call: its own paint first, else the source's
             return call.paint(self, name)
         if self._material():
@@ -420,6 +422,8 @@ class StyleMixin:
             value = _paint_color(value, self)
         else:
             value = _one_value(value, name)
+        if self._is_line():
+            self._refuse_of_a_line(name, value)
         if call is not None:  # journalled in node units; a collection's own style kept apart
             call.set_paint(self, name, value)
         elif self._paints():
@@ -432,7 +436,6 @@ class StyleMixin:
             self._set_material(name, value)
             self._paint_written(["opacity"] if name == "fill_opacity" else [])
         elif self._is_line():
-            self._refuse_of_a_line(name, value)
             if name in LINE_PAINT:
                 setattr(self.node, LINE_PAINT[name], value * STROKE_WIDTH_UNIT if name == "stroke_width" else value)
                 self._paint_written([LINE_PAINT[name]])
@@ -490,7 +493,7 @@ class StyleMixin:
     def _refuse_of_a_line(self, name: str, value) -> None:
         """What a line in space can't have: an inside, and a colour beside the light that it is."""
         real = getattr(self, "_real", self)
-        if name == "fill_opacity" and not _is_zero(value):
+        if name == "fill_opacity" and not _is_zero(value) or name == "fill_color" and not _COLORING:
             raise NotImplementedError(f"{real!r} is a line in space, which has no inside to fill: its colour is its stroke's, "
                                       "`set_color(...)` or `set_stroke(...)`")
         if name == "stroke_color" and not self.unlit and any(is_expr(c) or c != 0 for c in tuple(value)[:3]):
@@ -731,9 +734,15 @@ class StyleMixin:
                 m.set_stroke(**stroke)
 
     def match_style(self, vmobject, family: bool = True):
+        global _COLORING
+
         if family and self._submobjects and isinstance(vmobject, StyleMixin):
             vmobject._prepare_family_paint()
-        self.set_style(**vmobject.get_style(), family=False)
+        outer, _COLORING = _COLORING, True
+        try:
+            self.set_style(**vmobject.get_style(), family=False)
+        finally:
+            _COLORING = outer
         if isinstance(vmobject, StyleMixin) and vmobject._paints() and isinstance(self.node, _Path2D):
             self._say_fill(vmobject._fills())  # what the other hides, this one hides
         if isinstance(vmobject, StyleMixin) and not (_handle.is_view(self) or _stepping_now()):  # one for the whole film
@@ -750,8 +759,14 @@ class StyleMixin:
         return self
 
     def set_color(self, color, family: bool = True):
+        global _COLORING
+
         _guard_family(self, family)
-        self.set_fill(color, family=family)
+        outer, _COLORING = _COLORING, True
+        try:
+            self.set_fill(color, family=family)
+        finally:
+            _COLORING = outer
         self.set_stroke(color, family=family)
         return self
 
@@ -782,12 +797,13 @@ class StyleMixin:
         factor = 1.0 - darkness
         if self._unfilled and self._fills() and not _stepping_now():
             self._unfilled = False  # known by its opacity, which this may take to 0
+        fill, stroke = factor * self.get_fill_opacity(), factor * self.get_stroke_opacity()  # which may be one thing, a tip's
         outer, _FADING = _FADING, True
         try:
-            self.set_fill(opacity=factor * self.get_fill_opacity(), family=False)
+            self.set_fill(opacity=fill, family=False)
         finally:
             _FADING = outer
-        self.set_stroke(opacity=factor * self.get_stroke_opacity(), family=False)
+        self.set_stroke(opacity=stroke, family=False)
         self.set_background_stroke(opacity=factor * self.get_stroke_opacity(background=True), family=False)
         if family:
             for s in self._submobjects:

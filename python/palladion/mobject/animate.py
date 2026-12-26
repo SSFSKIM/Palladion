@@ -70,7 +70,7 @@ from palladion.paint import node as _gradients
 from palladion.paint.gradients import Paint
 from palladion.paint.images import ImagePaint
 from palladion.theme import constants as C
-from palladion.theme.colors import _computed, srgb_to_linear
+from palladion.theme.colors import _computed, linear_to_srgb, srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.timeline.animation import Animation, Change, _length
 
@@ -1781,6 +1781,7 @@ class _View:
         self._view()
 
     def _get_paint(self, name: str):
+        name = self._real._said_of(name) or name
         own = self.__dict__.get("_own_paint")
         if own and name in own and self._vs.builder is not None:  # `.live`, `at_start`: the engine's state
             # A typeset's own paint (`_set_paint`): this chain's, or its record's as it stood when the chain
@@ -2233,6 +2234,9 @@ def _toward_changes(builder: AnimationBuilder, index: int, count: int, node, tar
     arc = getattr(builder, "_path_arc", None)  # an updater's chain has none: straight
     out = []
     for prop, target in targets:
+        if prop == "base_color" and getattr(node, "ends_a_line", False):  # as its line's colour goes, which holds the encoded
+            out.append(Change(node, prop, _toward(target, r_of, through=(linear_to_srgb, srgb_to_linear)), destination=target))
+            continue
         if prop in points and arc is not None and len(target) == 2:
             out.append(Change(node, prop, _toward_arc(target, r_of, arc), destination=target))
             continue

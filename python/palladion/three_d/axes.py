@@ -1,6 +1,6 @@
 """`ThreeDAxes`: three axes in space, their ticks, names and numbers, and the map between their coordinates and the
-scene (C5). Manim's name, ranges and lengths. What they are made of is drawn as lines, in the colour that is written, or with a
-thickness as round rods that are lit; words always face the camera."""
+scene (C5). Manim's name, ranges and lengths. They are made of round rods that are lit, or by the words of a stroke drawn as lines, in
+the colour that is written (which of the two where nothing says so: `lines.DRAWN`); words always face the camera."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from palladion.plot.scale import LinearBase
 from palladion.theme import constants as C
 from palladion.theme.colors import GREY_C, WHITE
 
-from . import shapes
+from . import lines, shapes
 from .curve import Curve3D
 from .camera import Camera
 from .facing import Eye, Facing, beside, seen_way, starts, turned_side
@@ -211,7 +211,7 @@ def _planes(given, says: str) -> list:
 def _made_of(says: str, *given) -> tuple:
     """What an axis is made of, as `Line3D` takes it, and how far its ticks reach: what is said of it alone comes before what is said
     of all three."""
-    look, reach = {"stroke_width": _STROKE}, None
+    look, reach = {"stroke_width": _STROKE} if lines.DRAWN else {"thickness": _LINE}, None
     for config in given:
         said = {n: v for n in ("stroke_width", "thickness") if (v := (config or {}).get(n)) is not None}
         if len(said) == 2:
@@ -256,10 +256,11 @@ class ThreeDAxes(Owner):
     beside their axis while the camera moves round or the axes turn. The side the numbers stand on is the lower one as the
     scene starts (`x_axis_config={"label_direction": P.UP}` asks for another), and they keep it.
 
-    They are a drawing: lines, ticks and tips in their colour as it is written, whatever light the scene has, the lines as wide on
-    the screen wherever they stand (`stroke_width=2.5`), and solids hide what is behind them. `thickness=.014`, a radius in the
-    units of the scene, makes them things instead: round rods with ticks and tips to match, lit as every solid is.
-    `grid=True` rules the plane of x and y at every tick, `grid=("xy", "xz")` each plane named, as `ax.grid`.
+    They are things: round rods with ticks and tips to match, lit as every solid is, `thickness=.014` their radius in the units of
+    the scene. `stroke_width=2.5` makes them a drawing instead: lines, ticks and tips in their colour as it is written, whatever
+    light the scene has, the lines as wide on the screen wherever they stand; solids hide what is behind either.
+    `grid=True` rules the plane of x and y at every tick, `grid=("xy", "xz")` each plane named, as `ax.grid`: always drawn lines.
+    What is drawn as lines is drawn on Linux, not on a Mac yet.
 
     `axis_config` and `x_axis_config`, `y_axis_config`, `z_axis_config` take `color`, `stroke_width`, `thickness`, `tick_size` (how
     far a tick reaches to each side), `font_size`, `include_ticks`, `include_tip`, `scaling`, `numbers_to_exclude`,

@@ -24,7 +24,6 @@ from palladion.mobject.handle import Mobject
 from palladion.mobject.style import STROKE_WIDTH_UNIT
 from palladion.mobject.values import fold, is_expr
 from palladion.paint.node import SharePart, share_part
-from palladion.theme.colors import BLACK
 
 from .coloring import SurfaceHandle, grid_points
 from .images import uncover
@@ -32,6 +31,11 @@ from .images import uncover
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 stepping.register(globals())
 
+# What an axis, its ticks and a curve in space are where nobody says how wide: lines, or as yet round tubes and rods. The owner's
+# word is lines (26 Dec 2026). It is to be turned on, with the guide's lines on both and the docstrings of `Curve3D` and
+# `ThreeDAxes`, once both renderers draw lines and a blurred frame with one in it is drawn once; it changes nothing that says
+# `stroke_width=` or `thickness=`, and the tests of both forms run with it either way.
+DRAWN = False
 STROKE_WIDTH = 4  # Manim's, and every stroke's here
 PIECES = 32  # the fewest that a line is made of: where two lines cross, the piece whose middle is nearer lies over the other
 
@@ -144,9 +148,11 @@ class LineHandle(SurfaceHandle):
         said = {name: value for name, value, usual in (("emission", emission, None), ("unlit", unlit, None)) if value is not usual}
         if is_expr(fold(emission_strength)) or emission_strength != 1:
             said["emission_strength"] = emission_strength
+        self._set_paint("stroke_color", default)  # which a light keeps, to be drawn in
         if said:
             give(self.node, what, **said)
-        self._set_paint("stroke_color", color if color is not None else default if emission is None else BLACK)
+        if color is not None:
+            self._set_paint("stroke_color", color)
         if opacity is not None:
             self.node.opacity = opacity
         if blend is not None:
@@ -207,6 +213,20 @@ class LineHandle(SurfaceHandle):
         at = np.linspace(0, 1, len(points)) if along is None else along[:, 0]
         ends = np.stack([np.interp((first, max(first, last)), at, points[:, k]) for k in range(3)], 1)
         return np.vstack([ends[:1], points[(at > first) & (at < last)], ends[1:]])
+
+    def _at_share(self, share: int) -> np.ndarray:
+        """The point where the part that is there starts (`share` 0) or ends (1), in its own coordinates."""
+        held, column = share_part(self.node), {c.name: c.values for c in self.node.table.columns}
+        points, along = column["place"], column.get("along")
+        at = float(share) if held is None else fold(held.base("value")[share])
+        if points is not None and self.node.closed:
+            points = np.vstack([points, points[:1]])
+        if points is not None and not is_expr(at):
+            return np.array([np.interp(at, np.linspace(0, 1, len(points)) if along is None else along[:, 0], c) for c in points.T])
+        if points is not None and np.abs(np.diff(points, 2, axis=0)).max(initial=0.0) < 1e-9:  # straight, its rows one step apart
+            return np.array([add(a, mul(b - a, at)) for a, b in zip(points[0], points[-1])], object)
+        raise TypeError(f"{self!r} is a part of a curve, and the curve or how much of it there is changes: where the part ends is no "
+                        "value yet. Say the place by the curve's own function, at the number that the share is of, `f(6 * share.value)`")
 
     def _copied(self) -> None:
         super()._copied()
