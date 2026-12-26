@@ -611,5 +611,5 @@ class Reached:
 
     def _hidden(self, n: N.Node) -> bool:
         """Whether `n` is certainly off all through the frame, or drawn with no opacity, and all under
-        it with it (but for a light, which has none, and what cuts a group)."""
-        return self._bounds.zero(n, N.Node.visible) or self._bounds.zero(n, N.Node.opacity)
+        it with it (but for a light, which has none, and what cuts a group). A stop without opacity is where its gradient ends."""
+        return self._bounds.zero(n, N.Node.visible) or not isinstance(n, N.GradientStop) and self._bounds.zero(n, N.Node.opacity)

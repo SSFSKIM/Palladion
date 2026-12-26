@@ -40,6 +40,7 @@ from palladion.mobject import VMobject
 from palladion.mobject.in_frame import goes_with
 from palladion.mobject.values import Vector, as_point, split_constant
 from palladion.mobject.values import point as point_of
+from palladion.paint.node import making
 from palladion.theme.colors import BLACK
 from palladion.theme.constants import DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DOWN, LEFT, ORIGIN, RIGHT, UP
 
@@ -244,6 +245,12 @@ class Brace(VMobject):
         self.should_remove_null_curves = should_remove_null_curves
         super().__init__(stroke_width=stroke_width, fill_opacity=fill_opacity, **kwargs)
         self.set_stroke(background_stroke_color, background_stroke_width, background=True, family=False)
+        with making():
+            self._stand(target_width, left, buff, angle)
+        self._built_pts = self._pts
+
+    def _stand(self, target_width, left, buff, angle) -> None:
+        """From the template to its side of the target."""
         self.flip(RIGHT)
         self.stretch_to_fit_width(target_width)
         self.shift(left - self.get_corner(UP + LEFT) + (Vector(DOWN) * buff if varies(buff) else buff * DOWN))
@@ -257,7 +264,6 @@ class Brace(VMobject):
             # direction is that axis while the brace keeps the shape it was built with.
             axis = np.round(np.array([np.sin(angle), -np.cos(angle), 0.0]), 12)
             self._built_axis = axis if np.count_nonzero(axis) == 1 else None
-        self._built_pts = self._pts
 
     def _measure(self, mobject, direction):
         """The lower left corner and the width of the target turned by `-angle` about the

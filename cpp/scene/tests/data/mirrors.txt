@@ -58,7 +58,9 @@
 # And how bright a flat draw may be: scene_impl.h overlay_light, which both use.
 # A Ball, and lamps for some things: the realizer names the draws that a lamp stands in and which lamps are for which draw and
 # card, as the writer's tier1 does.
-frame_snapshot.cpp	d5e2a28cfcd6357e7b6ad402cd59f9f0
+# C3 read (layers ordered by name): the comment at paint()'s apart(i) alone, changed alike in writer.cpp; what is written is
+# the same.
+frame_snapshot.cpp	5ccc28698b6b1b31d79ede0a8169c22e
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 static_path.cpp	37e057fe09b147004a6b972eba05d861
@@ -106,8 +108,10 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # that they are for is in the memo's key.
 # C12-densities read (schema 53): a snapshot refuses a Density by name, whose colour and strength are read at the opening
 # (varies.cpp takes read_at_opening from there); the description's oracle alone holds the writer to one.
+# C3 read (c3/formula-speed): the strokes of one formula keep their samplings together, each found by the values, the exponent
+# and the cuts it was made of, as before; the memo's key names the same three.
 # C2 read (schema 66): of a node with time of its own those runs are of that time (ReadsAhead::node), and the memo's key asks
 # for them at it.
-run_geometry	0c5665f0e428a7769da03d1ffd7d93f1
+run_geometry	ac5cead816e11b8ff351704594d401a1
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8

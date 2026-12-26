@@ -129,6 +129,8 @@ def _drawn(of) -> bool:
     parts = drawn(vars(of).get("_real", of))
     for m in parts:
         n = m.node
+        if n.in_space:
+            return False
         while n is not None:
             if n.embedding in (planar, curve):
                 return False
@@ -190,6 +192,7 @@ class Camera(FrameCamera, Mobject):
                  fov=2 * math.atan(4 / 20), *, at=None, roll=None, turn=None, focus=None, aperture=None, lens_shift=None,
                  near: float = 0.1, far: float = 1000.0, key: str | None = None, **of_the_picture):
         Mobject.__init__(self, CameraNode(key=key, type_name="Camera"))
+        self.node._palladion_camera = self
         self._lens = {}  # what is said of the lens: its trackers, by name
         self._finish = finish.Said()
         self._came = None  # how far it has come at each moment, for a focus given as a distance (`_coming`)
@@ -673,6 +676,13 @@ class Camera(FrameCamera, Mobject):
         had = (0.0, 0.0, 0.0) if self._to_go is None else self._to_go
         self._to_go = tuple(map(add, had, by))  # which way that is is known when the scene is handed over
         return self
+
+    def _before(self, at) -> list:
+        """The place `at` of the camera, with the way it is told to travel before the first frame."""
+        if self._to_go is None:
+            return list(at)
+        way = _going(_axes(*(_at_start(t.base) for t in self._turning())), self._to_go)
+        return [_at_start(add(float(a), b)) for a, b in zip(at, way, strict=True)]
 
     def orbit(self, azimuth=0.0, elevation=0.0) -> Camera:
         """Further round what it looks at, and higher, by these angles."""
