@@ -388,9 +388,10 @@ class Course:
 
     def _way(self, m, a: np.ndarray, b: np.ndarray, share: np.ndarray) -> np.ndarray:
         """The way of `m` from `a` to `b`, numbers or n of them, at each `share` of it."""
-        if m._to_place is None:
-            return a + (b - a) * share[:, None]
         far = [np.broadcast_to(np.linalg.norm(x, axis=-1), share.shape) for x in (a, b)]
+        if m._to_place is None:  # it stays and turns (`place.turning`)
+            whole = share * far[0] + (1 - share) * far[1]
+            return a + (b - a) * np.where(whole > 0, share * far[0] / np.where(whole > 0, whole, 1.0), share)[:, None]
         times = np.log(np.maximum(far[1], 1e-3 * far[0] if b.ndim > 1 else 0.0) / np.maximum(far[0], 1e-300))
         same = np.abs(times) < 1e-6
         left = np.where(same, 1 - share, (np.exp(times) - np.exp(share * times)) / np.where(same, 1.0, np.expm1(times)))
