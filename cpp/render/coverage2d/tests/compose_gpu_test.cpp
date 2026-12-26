@@ -97,8 +97,19 @@ std::vector<Input> made() {
     deep.push_back(star(i % 7 ? 60.f : 9.f, .01f * float(i), i % 2 ? .25f : -.4f, 0,
                         {float(i % 11) / 11, float(i % 13) / 13, float(i % 17) / 17, i % 2 ? .01f : .3f}, i + 1));
   one("deep", std::move(deep), {33, 32});
-  for (auto& s : testing::PaintScenes::all())
-    out.push_back({s.name, s.frame, 1, {uint32_t(s.width), uint32_t(s.height)}, testing::scene_images});
+  for (auto& s : testing::PaintScenes::all()) {
+    const Size size{uint32_t(s.width), uint32_t(s.height)};
+    out.push_back({s.name, s.frame, 1, size, testing::scene_images});
+    if (s.name != "pools of light" && s.name != "stripes of four pixels" && s.name != "ramps on one another") continue;
+    std::vector<scene::Draw2> draws;  // in a group too: only then is a tile laid from all of its paints together
+    for (const scene::Draw2* d : s.frame->overlay.at(0)->draws) draws.push_back(*d);
+    scene::DrawGroup fade;
+    fade.first = 1, fade.last = uint32_t(draws.size()), fade.opacity = .9f;
+    scene::DescriptionBuilder b;
+    b.view(*s.frame->view);
+    b.overlay_step(std::move(draws), std::nullopt, std::nullopt, {fade});
+    out.push_back({"groups, " + s.name, b.finish(), 1, size, testing::scene_images});
+  }
   for (auto& s : testing::KeptScenes::all())
     out.push_back({s.name, s.frame, 1, {uint32_t(s.width), uint32_t(s.height)}, testing::scene_images});
   for (uint32_t seed = 0; seed < 80; ++seed) {
@@ -532,7 +543,7 @@ TEST(CoverageCompose, PaintsFromAFewPointsAreTheSamePicture) {
         most = std::max(most, off);
         size_t others = 0;
         for (size_t i = 0; i < got.ids.size(); ++i) others += got.ids[i] != want.ids[i];
-        EXPECT_LE(others, in.name == "pools of light" ? got.ids.size() / 50 : 0) << in.name;
+        EXPECT_LE(others, in.name == "groups, pools of light" ? got.ids.size() / 50 : 0) << in.name;
         without.frame(in, [&](const NodeFrame&, const graph::Instance&, const Pixels& other) { EXPECT_TRUE(other.y5 == got.y5) << in.name << ", without ids"; });
       });
     std::printf("{\"arm\": \"%s\", \"values\": %zu, \"differ\": %zu, \"most\": %.6f}\n", options.members == Options::Members::Both ? "front" : "records", all, differ, most);
