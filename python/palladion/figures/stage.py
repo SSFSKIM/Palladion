@@ -844,12 +844,17 @@ class Figure(Hands, Posable, SpaceHandle):
         away = .5 if goal is not None and (goal.at.of is not thing or any(v for k, v in says.items() if k[0] == hand and isinstance(k[1], tuple) and k[1][0] == "by")) else .15  # it is told where
         beside = self._beside(thing, own, there, 3 * long) if there_ is None else None
         name = F.card.side(F.card.body["hand"], shape.side) if chain is None else chain.limb.bones[-1]
-        for _ in range(3):  # where it then goes it may be turned a little otherwise, and so has it otherwise
+        best = None
+        for n in range(3 if chain is None else 7):  # where it then goes it may be turned a little otherwise, and so has it otherwise
             values, S, wants = ahead.then(late(hand, t), by_then)
             M = S.matrix(name)[0]
             turn = record._upright(M[None, :3, :3])[0][0] @ np.asarray(F.rig.bones[name]["rest"], float)[:3, :3].T @ shape.frame
-            if was is not None and np.trace(was.T @ turn) > 1 + 2 * math.cos(.03):
-                break
+            if was is not None:
+                same = float(np.trace(was.T @ turn))
+                if best is None or same > best[0]:  # how a machine's hand is turned goes by where it is, far otherwise sometimes: as it is the least so
+                    best = same, dict(says), angles, leans
+                if same > 1 + 2 * math.cos(.03):
+                    break
             was_free, was = free if was is None else 0.0, turn
             if on is not None and hand in wants:
                 by = np.array([values.get((hand, ("by", g, i)), 0.0) for g in [next((w[1][1] for w in values if w[0] == hand and isinstance(w[1], tuple) and w[1][0] == "on" and values[w] > .5), None)] for i in range(3)], float).ravel()
@@ -868,7 +873,7 @@ class Figure(Hands, Posable, SpaceHandle):
             near = np.linalg.norm(at) < 6 * long
             if not near and (takes is None or lies) or lies and on is None:
                 return None  # it doesn't get there
-            got = _gripped_so(self.plain, hand if chain is not None else shape.side, ways, (own(tris) - there) @ turn, at if near else None, near and on is None, elbow, (weight - there) @ turn, T.unit(down[None] @ turn)[0], heavy, away,
+            got = _gripped_so(self.plain, hand if chain is not None else shape.side, ways, (own(tris) - there) @ turn, at if near else None, near and on is None, elbow, (weight - there) @ turn, T.unit(down[None] @ turn)[0], heavy, away if chain is None or n < 2 else 8 * away,
                               None if beside is None else (beside - there) @ turn, 0.0 if was_free is None else was_free, reach, tuple(sorted((d, v) for d, v in of("drawing").items() if v)) if lies else ())
             if got is None:
                 return None
@@ -881,6 +886,9 @@ class Figure(Hands, Posable, SpaceHandle):
                 break
             says |= {(hand, ("held", on, i)): v for i, v in enumerate((*(shape.frame @ (at + aside)).tolist(), 1.0))}
             says |= {k: 0.0 for k in says if k[0] == hand and isinstance(k[1], tuple) and k[1][:2] == ("half", on)}
+        if chain is not None and best is not None:
+            _, said, angles, leans = best
+            says |= said
         if lies:
             return None
         flat = {(hand, ("drawing", d)): float(d == "flat") for d in c.drawings.get(hand, ())} | {(hand, ("fitted",)): 1.0} | leans
