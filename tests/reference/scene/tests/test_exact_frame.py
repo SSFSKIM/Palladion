@@ -1190,6 +1190,6 @@ def test_the_finish_over_layers_in_the_world(tmp_path):
     flat = finished([((lamp,) * 3, where(2, -1))], words, size)
     assert seen[27, 100].max() < flat[27, 100].max()
     # Glare would have its angles by the camera that sees them.
-    assert without_3d(tmp_path, size, [box((1.0, 1.0, 1.0), (2, -1), "b", 4.0).at_distance(20)], options=("--crop", "0,0,8x8"), fov=.6, **words)[1] is not None
+    assert without_3d(tmp_path, size, [box((1.0, 1.0, 1.0), (2, -1), "b", 4.0).at_distance(20)], options=("--crop", "0,0,128x1"), fov=.6, **words)[1] is not None
     told = dict(line.split(" ", 1) for line in (tmp_path / "out" / "unfinished" / "about.txt").read_text().splitlines()[:4])
     assert abs(float(told["half_tan"]) - math.tan(.3)) < 1e-9
