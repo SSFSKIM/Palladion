@@ -411,3 +411,18 @@ def test_a_scene_without_cloth_has_nothing_of_it(monkeypatch):
     draped.wait(1)
     with pytest.raises(NotImplementedError, match="written whole"):
         draped.to_wire(at=0)
+
+
+def test_walls_that_meet_in_one_edge_are_parted():
+    from palladion.three_d.even import edges_of, even
+
+    # Two halves of a sheet with a fin on the line between them.
+    points = np.array([(0, 0, 0), (0, 1, 0), (1, 0, 0), (1, 1, 0), (-1, 0, .1), (-1, 1, .1), (0, 0, 1), (0, 1, 1)], float)
+    faces = np.array([(0, 2, 3), (0, 3, 1), (4, 0, 1), (4, 1, 5), (0, 1, 7), (0, 7, 6)])
+    e = even(points, faces, .1)
+    _, _, count = edges_of(e.faces, len(e.points))
+    assert count.max() == 2
+    sheet = np.abs(e.points[e.faces][:, :, 2]).max(1) < .11  # and the sheet is still one: no rim along the line
+    E, _, count = edges_of(e.faces[sheet & (np.ptp(e.points[e.faces][:, :, 0], axis=1) > 1e-6)], len(e.points))
+    rim = e.points[E[count == 1]].mean(1)
+    assert not (np.abs(rim[:, 0]) < .02)[(rim[:, 1] > .05) & (rim[:, 1] < .95)].any()
