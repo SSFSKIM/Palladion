@@ -16,11 +16,13 @@ face = W.Face(A.glb.static(sys.argv[1], float(sys.argv[3])), log=say)
 m = face.mesh
 p, face, h, balls, *_ = A.headed(face, dict(age=float(sys.argv[4]), gender=float(sys.argv[5])), picture=sys.argv[6] if len(sys.argv) > 6 else None, log=say)
 say("the face is made")
-rest = A.without(m, h.gone)
+rest = h.rest
 P = OURS(p.body.P)
 rest.W, rest.keys = {}, {}
 bones, keys = A.carried_to(rest, P, W.skin_faces(), p.rig[3], {k: OURS(d) for k, d in p.shapes.items() if ".mid" not in k}, .12 * face.wide)
 rest.keys = keys
+rest.W = {k: 0 * rest.P[:, 0] for k in h.face.W}
+h.joined(rest)
 A.play.rested([h.face, rest, *(q for q in p.meshes.values() if q.keys)], _[-1])
 say("the rest goes along:", len(h.face.F), "faces of ours,", len(rest.F), "of theirs,", h.gone.sum(), "gone")
 meshes = [rest, h.face, *(q for k, q in p.meshes.items() if "cornea" not in k)]

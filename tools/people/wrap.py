@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 from scipy.sparse import coo_matrix, diags, vstack
 from scipy.sparse.linalg import splu
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 import body as B
@@ -242,7 +243,10 @@ class Face:
                 near = cv2.dilate(got.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=int(.12 * u)) > 0
                 got |= (parts == i) & (near & (parts == i)).any()
             share = got.sum() / max(of.sum(), 1)
-            if share > 3.2:  # the whole cheek
+            fill = np.zeros((n, n), np.uint8)
+            cv2.fillPoly(fill, [cv2.convexHull(np.argwhere(got)[:, ::-1].astype(np.int32))], 1)
+            fleshy = np.linalg.norm((lab - skin) / (1.6, 1, 1), axis=2) < 11
+            if share > 5 or fleshy[fill > 0].mean() > .3:  # the whole cheek
                 got = of > 0
             hull = cv2.convexHull(np.argwhere(got)[:, ::-1].astype(np.int32))[:, 0].astype(float)
             d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(np.r_[hull, hull[:1]], axis=0), axis=1))]
@@ -392,6 +396,20 @@ def sockets():
     ring = np.zeros(len(P), bool)
     ring[E[~inner[E[:, 0]], 1]] = True
     return ring & all_, all_
+
+
+@functools.lru_cache(None)
+def lining():
+    """The points on the inner side of our lids: near the ball, unseen, and joined to the socket by such, as the fold over a lid isn't."""
+    P, out = OURS(B.base()[0]), np.zeros(len(B.base()[0]), bool)
+    for c, r in B.balls(B.base()[0]).values():
+        out |= np.linalg.norm(P - OURS(c), axis=1) < .1035 * r
+    out[np.setdiff1d(np.arange(len(P)), skin_faces())] = False
+    out[np.unique(shown_triangles())] = False
+    E, _ = B.edges_of(skin_faces(), len(P))
+    E = E[(out | sockets()[1])[E].all(1)]
+    _, of = connected_components(coo_matrix((np.ones(len(E)), (E[:, 0], E[:, 1])), (len(P),) * 2), directed=False)
+    return out & np.isin(of, np.unique(of[sockets()[1]]))
 
 
 @functools.lru_cache(None)
@@ -700,6 +718,16 @@ def balls_in(P, face, size=1.0, log=print):
         if s in face.eyes:
             c, r = face.eyes[s]
             r = r * .995
+        # A ball as flat as a drawn eye is may be so large that it comes out beside the lids: then a smaller one with the same front.
+        front = c - (0, r, 0)
+        X = P[np.setdiff1d(np.unique(skin_faces()), np.nonzero(_inside())[0])]
+        e = np.hypot((X[:, 0] - mid[0]) / half, (X[:, 2] - mid[2]) / max(tall, .6 * half))
+        X = X[(e > 1.25) & (e < 3) & (X[:, 1] < front[1] + 1.6 * r)]
+        for r in np.linspace(r, max(min(r, 1.04 * half), .5 * r), 14):
+            c = front + (0, r, 0)
+            v = X[X[:, 1] < c[1] - .05 * r] - c
+            if (np.linalg.norm(v, axis=1) > 1.03 * r).mean() > .985:
+                break
         for n, f in g.items():
             if n.startswith(f"helper-{s.lower()}-eye"):
                 i = np.unique(f[..., 0])

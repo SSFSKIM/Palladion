@@ -39,12 +39,12 @@ ACT = {
     cue("r.", 1) + .3: {"gaze": {"at": to_us, "head": .5}, "brows": {"up": .5}, "mouth": {"smile": .5}},
     cue("Unroll") + .1: {RIGHT: {"at": (-.22 * tall, -.24 * tall, .66 * tall), "with": "palm", "palm": "up", "point": 0, "open": .5, "fingers": {"out": 1, "forward": .6, "up": .2}}, "chest": {"turn": .05}},
     cue("whose base"): {"gaze": {"at": C, "head": .3}, "head": {"tilt": .08}},
-    cue("circumference") - .1: {"gaze": {"at": to_us, "head": .5}, "brows": {"up": .3}, "head": {"tilt": -.06, "nod": .04}},
+    cue("circumference") - .1: {"gaze": {"at": to_us, "head": .5}, "brows": {"up": .3}, "head": {"tilt": -.06, "nod": -.04}},
     cue("circumference") + .6: {RIGHT: {"at": "right side", "relaxed": 1, "open": 0}},
-    cue("height"): {"head": {"nod": -.05}, "brows": {"up": .6}},
-    cue("radius", 2) + .4: {"head": {"nod": .06, "tilt": 0}, "brows": "rest"},
+    cue("height"): {"head": {"nod": .05}, "brows": {"up": .6}},
+    cue("radius", 2) + .4: {"head": {"nod": -.06, "tilt": 0}, "brows": "rest"},
     cue("Its area"): {"brows": {"up": .5}, "eyes": {"wide": .2}, "head": {"tilt": .06}},
-    cue("squared") + .2: {"mouth": {"smile": .9}, "eyes": {"smile": .6}, "brows": {"glad": .5}, "head": {"nod": .08}},
+    cue("squared") + .2: {"mouth": {"smile": .9}, "eyes": {"smile": .6}, "brows": {"glad": .5}, "head": {"nod": -.08}},
 }
 view = scene.camera
 fov = 22 * D

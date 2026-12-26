@@ -14,14 +14,13 @@ from people import Mesh, hexed, linear
 STEP = lambda x: (t := np.clip(x, 0, 1)) * t * (3 - 2 * t)  # noqa: E731
 
 
-def lashes(P, keys, balls, man=False, drawn=True, tint="#1d120c", n=121):
+def lashes(rims, go, balls, man=False, drawn=True, tint="#1d120c", n=121):
     """The lashes of both upper lids as one solid dark edge that widens to the outer corner and ends in a few points (`drawn`), or as many short thin
-    ones; a man's are a line. They stand on the lid's rim and turn with it about the ball."""
+    ones; a man's are a line. They stand on the lid's rim and turn with it about the ball. `rims`: that line for each side; `go`: how far it goes with
+    each shape."""
     V, F, K, first = [], [], {}, 0
-    on = lambda X, arc: (X[arc[0]] * arc[1][..., None]).sum(1)  # noqa: E731
     for side, s in (("Left", "L"), ("Right", "R")):
-        arc, (c, r, *_) = W.our_rims()[s][0], balls[s]
-        X = on(P, arc)
+        X, (c, r, *_) = rims[s], balls[s]
         far = np.r_[0, np.cumsum(np.linalg.norm(np.diff(X, axis=0), axis=1))]
         t = np.linspace(0, 1, n)  # from the outer corner to the inner one
         line = lambda Y: np.stack([np.interp(t * far[-1], far, Y[:, i]) for i in range(3)], 1)  # noqa: B023, E731
@@ -60,19 +59,15 @@ def lashes(P, keys, balls, man=False, drawn=True, tint="#1d120c", n=121):
 
         def gone(D):
             """How far each point goes when the rim goes so far: along with it, and turned about the ball."""
-            by = np.tile(smooth(line(on(D, arc))), (3, 1))  # noqa: B023
+            by = np.tile(smooth(line(D)), (3, 1))  # noqa: B023
             q = root + by  # noqa: B023
             x = np.arctan2(q[:, 2] - c[2], c[1] - q[:, 1]) - np.arctan2(root[:, 2] - c[2], c[1] - root[:, 1])  # noqa: B023
             x = np.clip(x, -1.1, 1.1) * STEP((np.hypot(root[:, 2] - c[2], c[1] - root[:, 1]) / np.linalg.norm(root - c, axis=1) - .45) / .35)  # noqa: B023
             x = np.tile(smooth(np.repeat(x[:n, None], 3, 1), 12)[:, 0], 3)  # not at the corners, that lie beside the ball
             turned = np.stack([o[:, 0], np.cos(x) * o[:, 1] + np.sin(x) * o[:, 2], np.cos(x) * o[:, 2] - np.sin(x) * o[:, 1]], 1)  # noqa: B023
             return by + turned - o  # noqa: B023
-        for k, D in keys.items():
-            if k.endswith(".mid"):
-                D, half = OURS(D), OURS(keys[k[:-4]])
-                d = gone(half / 2 + D) - gone(half) / 2
-            else:
-                d = gone(OURS(D))
+        for k, D in go[s].items():
+            d = gone(go[s][k[:-4]] / 2 + D) - gone(go[s][k[:-4]]) / 2 if k.endswith(".mid") else gone(D)
             if np.abs(d).max() > 2e-5:
                 K.setdefault(k, {})[s] = d
         V.append(Y)
@@ -144,6 +139,8 @@ def combed(m, hair, wide, whole=None, log=print):
     d, _ = fill.tree.query(m.P)
     A, _ = bound._joined(m)
     thin = (d > 2.3 * fill.a) & (hair > .3)
+    if thin.sum() > .12 * (hair > .3).sum():  # so much isn't stray: hair of a skin with holes, whose inside isn't known, or fine strands all over
+        thin[:] = False
     if thin.any() and not thin.all():
         L = A.tocoo()
         L.data = np.linalg.norm(m.P[L.row] - m.P[L.col], axis=1) + 1e-9

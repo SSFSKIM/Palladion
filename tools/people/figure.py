@@ -5,14 +5,14 @@
 
 `people.toml` says who they are, as one tells it to a painter:
 
-    [keeper]
+    [keeper]            # a name that is nobody else's: the figures of all casts lie in one folder on the machines
     face = "a lighthouse keeper of about sixty with a grey beard, ..."   # who it is: age, face, eyes, hair
     wear = "a dark blue wool jacket, ..."                                # what they have on, down to the shoes
     style = "film"      # film (an animated film's figure), party (a caricature), real, or a sentence of your own
     age = 60            # in years
-    man = true          # the body under the clothes; false for a woman, .5 between them
+    man = true          # the body under the clothes; false for a woman, 0.5 between them
     height = 1.78       # in metres, as it stands in the scene
-    weight = .5         # 0 thin to 1 stout
+    weight = 0.5        # 0 thin to 1 stout (a number needs its 0 before the point)
 
 What comes out: `<name>/`, a folder that `palladion.Figure("<folder>")` opens, with its card, and two sheets of what it can do, faces and poses. A
 body that is seen in every scene is worth a second picture; try `--seeds 5,6,7,8` for four others.
@@ -44,10 +44,10 @@ def run(*what, host=None, quiet=False, **how):
     return r.stdout + r.stderr
 
 
-def on_card(name, minutes, command, cores=4, gb=20, gpu=True, retry=2):
-    """A job of the card's machine in line with everybody's; beside others where it keeps under 7 GB of the card."""
+def on_card(name, minutes, command, beside="--cores 4 --gb 20 --gpu", retry=2):
+    """A job of the card's machine in line with everybody's; `beside`: what it uses, where that leaves room for others."""
     ahead = os.environ.get("PEOPLE_AHEAD", "")  # what the machine's keeper allows: "--ahead 8"
-    line = f"~/bin/l4-run {ahead} --name 'people: {name}' --limit {minutes} " + (f"--cores {cores} --gb {gb} --gpu " if gpu else "") + f"-- bash -c 'cd ~/pbw && . venv/bin/activate && {command}'"
+    line = f"~/bin/l4-run {ahead} --name 'people: {name}' --limit {minutes} {beside} -- bash -c 'cd ~/pbw && . venv/bin/activate && {command}'"
     for _ in range(retry):
         r = subprocess.run(["ssh", CARD, line], capture_output=True, text=True)
         if r.returncode != 75:  # the card was lost, to somebody else as a rule
@@ -131,22 +131,28 @@ def make(who, picks, call, t0, fov):
         if not (OUT / "pictures" / n / f"{s}.png").exists():
             sys.exit(f"{n}: there is no picture {s}; draw first")
         run("scp", "-q", OUT / "pictures" / n / f"{s}.png", f"{CARD}:pbw/tmp/{n}-figure.png")
-    # The same person near, as dressed: a face is too small a part of a whole figure to hold in a close shot.
-    rows = "; ".join(f"echo {n}.figure = \\\"$HOME/pbw/tmp/{n}-figure.png\\\"" for n in names)
-    run(f"({rows}) > pbw/tmp/picks-{os.getpid()}.toml", host=CARD)
-    on_card("the same near", 5, f"{call} close --from tmp/picks-{os.getpid()}.toml --seeds 1,2,3 {' '.join(names)}")
+    # In one job. First the same person near, as dressed: a face is too small a part of a whole figure to hold in a close shot. Then two shapes a
+    # person, some two minutes for the figure and three for the head. They take 13 GB of the card: a small one alone, a large one beside others
+    # (`PEOPLE_BESIDE="--cores 2 --gb 14 --gpu"`).
+    near = {n: [OUT / "pictures" / n / f"{s}-near-{i}.png" for i in (1, 2, 3)] for n, s in picks.items()}
+    new = [n for n in names if not near[n][0].exists()]
+    rows = "; ".join(f"echo {n}.figure = \\\"$HOME/pbw/tmp/{n}-figure.png\\\"" for n in new)
+    if new:
+        run(f"({rows}) > pbw/tmp/picks-{os.getpid()}.toml", host=CARD)
     for n in names:
-        files = [OUT / "pictures" / n / f"close-{s}.png" for s in (1, 2, 3)]
-        for s, f in zip((1, 2, 3), files):
-            fetched(CARD, f"pbw/out/pictures/{n}-close-from-figure-{s}_*.png", f)
-        sheet(files, OUT / f"{n}-near.jpg", words=(1, 2, 3))
-        run("scp", "-q", files[0], f"{CARD}:pbw/tmp/{n}-close.png")
-    said(t0, "near pictures drawn: " + ", ".join(str(OUT / f"{n}-near.jpg") for n in names))
-    angle = f"--fov {fov}" if fov else ""
-    # Two shapes a person, alone on the card: some two minutes for the figure and three for the head.
-    stamp = " ".join(f"rm -f out/meshes/{n}-figure-pixal3d-1_*.glb out/meshes/{n}-close-pixal3d-1_*.glb;" for n in names)
-    on_card("shapes", min(3 + 6 * len(names), 25), f"{stamp} python3 gen/meshes.py {angle} --triangles 100000 --texture 4096 {' '.join(f'tmp/{n}-figure.png' for n in names)} && "
-            f"python3 gen/meshes.py {angle} --triangles 200000 --texture 4096 {' '.join(f'tmp/{n}-close.png' for n in names)}", gpu=False)
+        if n not in new:
+            run("scp", "-q", near[n][0], f"{CARD}:pbw/tmp/{n}-close.png")
+    old = " ".join(f"out/meshes/{n}-figure-pixal3d-1*.glb out/meshes/{n}-close-pixal3d-1*.glb" for n in names) + "".join(f" out/pictures/{n}-close-from-figure-*.png" for n in new)
+    beside = os.environ.get("PEOPLE_BESIDE", "")
+    room = "--card-gb 14" if beside else ""
+    of_whole, of_near = (f"python3 gen/meshes.py {room} {f'--fov {x}' if x else ''} --triangles {t} --texture 4096" for x, t in zip(fov, (100000, 200000)))
+    first = f"{call} close {room} --from tmp/picks-{os.getpid()}.toml --seeds 1,2,3 {' '.join(new)} && " + "".join(f"cp out/pictures/{n}-close-from-figure-1_*.png tmp/{n}-close.png && " for n in new) if new else ""
+    on_card("shapes", min(4 + 6 * len(names), 20), f"rm -f {old}; {first}{of_whole} {' '.join(f'tmp/{n}-figure.png' for n in names)} && {of_near} {' '.join(f'tmp/{n}-close.png' for n in names)}", beside)
+    for n in names:
+        for i, f in enumerate(near[n]):
+            if n in new:
+                fetched(CARD, f"pbw/out/pictures/{n}-close-from-figure-{i + 1}_*.png", f)
+        sheet([f for f in near[n] if f.exists()], OUT / f"{n}-near.jpg")
     said(t0, "shapes made")
     run("rsync", "-a", "--exclude", "generate", f"{HERE}/", f"{HOST}:pbw/people/")
     going = {}
@@ -157,7 +163,7 @@ def make(who, picks, call, t0, fov):
             run("scp", "-q", mesh, f"{HOST}:pbw/meshes/{n}-{what}.glb")
             mesh.unlink()
         run("scp", "-q", OUT / "pictures" / n / f"{picks[n]}.png", f"{HOST}:pbw/pictures/{n}-figure.png")
-        run("scp", "-q", OUT / "pictures" / n / "close-1.png", f"{HOST}:pbw/pictures/{n}-close.png")
+        run("scp", "-q", near[n][0], f"{HOST}:pbw/pictures/{n}-close.png")
         w = who[n]
         numbers = f"--height {w.get('height', 1.7)} --age {w.get('age', 30)} --gender {float(w.get('man', .5))} --weight {w.get('weight', .5)}"
         going[n] = subprocess.Popen(["ssh", HOST, f"cd ~/pbw && bash venv.sh people/actor.py meshes/{n}-figure.glb meshes/{n}-close.glb fig/{n} {numbers} --picture pictures/{n}-close.png --whole-picture pictures/{n}-figure.png"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -177,15 +183,14 @@ def make(who, picks, call, t0, fov):
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("do", choices=("draw", "make")), a.add_argument("words"), a.add_argument("names", nargs="*")
-    a.add_argument("--seeds", default="1,2,3,4"), a.add_argument("--fov", type=float, default=FOV, help="how many degrees wide the picture is taken to be; 0 lets MoGe-2 say so (weights not for commercial use)")
+    a.add_argument("--seeds", default="1,2,3,4"), a.add_argument("--fov", default="40,34", help="how many degrees wide the whole and the near picture are taken to be; 0,0 lets MoGe-2 say so (weights not for commercial use)")
     a = a.parse_args()
     t0, who = time.time(), subjects(a.words)
     call = sent(a.words, who)
     if a.do == "draw":
         return draw(who, a.names or list(who), [int(s) for s in a.seeds.split(",")], call, t0)
-    make(who, {n: int(s) for n, s in (x.split("=") for x in a.names)}, call, t0, a.fov)
+    make(who, {n: int(s) for n, s in (x.split("=") for x in a.names)}, call, t0, [float(x) for x in a.fov.split(",")])
 
 
-FOV = 30.0
 if __name__ == "__main__":
     main()

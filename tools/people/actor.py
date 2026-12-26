@@ -28,6 +28,7 @@ import seen as S
 import wrap as W
 from body import OURS
 from headed import Headed, our_part
+from lids import Lid
 from people import Mesh, Person, iris_picture, write_figure
 
 #: The detector's points of a body that are joints of ours: its left is ours.
@@ -341,46 +342,35 @@ def placed(H, M, log=print):
     return k, R, t
 
 
-def shut(P, keys, balls, k):
-    """The shapes of the lids made to these eyes: a blink brings the upper rim down onto the lower one all along, whatever the height of the eye, and
-    each lid stays clear of the ball on its way."""
+def lids_of(rims, balls, look, face):
+    """How both eyes' lids move."""
+    brows = {"R": face.at[[46, 53, 52, 65, 55]], "L": face.at[[276, 283, 282, 295, 285]]}
+    return {s: Lid(*rims[s], *balls[s][:2], look, brows[s]) for s in "LR"}
+
+
+def shut(P, keys, balls, look, face):
+    """The shapes of the lids made to these eyes, and how they move."""
     skin = np.zeros(len(P), bool)
     skin[np.unique(W.skin_faces())] = True
-    ring, _ = W.sockets()
+    on = lambda X, c_, s_: (X[c_] * s_[..., None]).sum(1)  # noqa: E731
+    rims = {s: [on(P, *arc) for arc in W.our_rims()[s]] for s in "LR"}
+    lids = lids_of(rims, balls, look, face)
+    least, lining = W.over_ball(), W.lining()
     for side, s in (("Left", "L"), ("Right", "R")):
-        c, r, *_ = balls[s]
-        near = (np.linalg.norm(P - c, axis=1) < 2.4 * r) & (P[:, 1] < c[1] - .05 * r)
-        for n in (n for n in keys if n.startswith("eye") and n.endswith(side)):
-            keys[n] = W.behind_rims(keys[n])
-        on = lambda X, c_, s_: (X[c_] * s_[..., None]).sum(1)  # noqa: E731
-        D = OURS(keys["eyeBlink" + side])
-        axis = np.subtract(*(on(P, *W.our_rims()[s][0])[i] for i in (-1, 0)))
-        start = on(P, *W.our_rims()[s][0])[0]
-        share = lambda X: (X - start) @ axis / (axis @ axis)  # noqa: E731
-        grid = np.linspace(0, 1, 41)
-
-        def line(X, arc):
-            """What lies over each share of the eye's width, of values at points of a rim."""
-            t = np.maximum.accumulate(share(on(P, *arc)))
-            return np.stack([np.interp(grid, t, on(X, *arc)[:, i]) for i in range(3)], 1)
-        up, low = W.our_rims()[s]
-        way, t = np.linalg.norm(line(D, up), axis=1), np.clip(share(P), 0, 1)
-        w = np.clip(np.linalg.norm(D, axis=1) / np.interp(t, grid, np.maximum(way, .2 * way.max())), 0, 1) * near * (D[:, 2] < 0)
-        for _ in range(3):
-            lack = line(P + D, low) - line(P + D, up) - np.outer(np.sin(np.pi * grid), (0, 0, .0007 * k))
-            D = D + w[:, None] * np.stack([np.interp(t, grid, lack[:, i]) for i in range(3)], 1)
-
-        def clear(Y, least=np.where(skin, W.over_ball(), 1.0)):
-            v = Y - c
-            d = np.linalg.norm(v, axis=1)
-            go = near & (d < least * r) & (Y[:, 1] < c[1])
-            return np.where(go[:, None], c + v * (least * r / np.maximum(d, 1e-9))[:, None], Y)
-        D = with_lashes(P, clear(P + D) - P, c, s)
-        keys["eyeBlink" + side] = W.THEIRS(D)
-        keys[f"eyeBlink{side}.mid"] = W.THEIRS(with_lashes(P, clear(P + D / 2) - P, c, s) - D / 2)
-        for n in ("eyeSquint", "eyeWide", "eyeLookDown", "eyeLookUp"):
-            keys[n + side] = W.THEIRS(with_lashes(P, clear(P + OURS(keys[n + side])) - P, c, s))
-    return keys
+        lid = lids[s]
+        c, r = balls[s][:2]
+        to = lambda a, lower=1.0: np.where((skin & (np.linalg.norm(P - c, axis=1) < 2.8 * r))[:, None], lid.moved(P, a, least, lining, lower) - P, 0)  # noqa: B023, E731
+        D = with_lashes(P, to(1), c, s)
+        keys["eyeBlink" + side], keys[f"eyeBlink{side}.mid"] = W.THEIRS(D), W.THEIRS(with_lashes(P, to(.5), c, s) - D / 2)
+        up, _ = W.our_rims()[s]
+        tall = on(D, *up)[8:17, 2].mean()
+        t, h, _ = lid.polar(P)
+        under = np.interp(t, lid.t, (lid.hu + lid.hl) / 2) > h
+        for n in ("eyeWide", "eyeLookDown", "eyeLookUp"):  # the upper lid by so much of the same way, the lower one as it was made
+            was = OURS(W.behind_rims(keys[n + side]))
+            lid.part = getattr(lid, "part", {}) | {n: float(np.clip(on(was, *up)[8:17, 2].mean() / tall, -.35, .75))}
+            keys[n + side] = W.THEIRS(with_lashes(P, to(lid.part[n], 0) + was * under[:, None], c, s))
+    return keys, lids
 
 
 def with_lashes(P, D, c, s):
@@ -403,20 +393,21 @@ def headed(face, numbers, iris=None, lashes=None, picture=None, log=print, **loo
     P, balls = W.balls_in(P, face, log=log)
     P = W.set_back(P, W.follow(B.carried(W.THEIRS(P), 40), W.THEIRS(P)), log)
     p.body.P = W.THEIRS(P)
-    keys = shut(P, W.follow(B.carried(p.body.P, 40), p.body.P), balls, put[0])
+    angle, pupil, tone = eyes_of(p, face, balls, iris, picture, log)
+    keys, lids = shut(P, W.follow(B.carried(p.body.P, 40), p.body.P), balls, angle, face)
+    log("the upper lid's part of a blink: " + ", ".join(f"{k} {v:.2f}" for k, v in lids["L"].part.items()))
     keys = play.tuned(P, keys | play.brow_shapes(P) | play.cheek_shapes(P, balls), log)
     p.__dict__["shapes"] = keys
-    angle, pupil, tone = eyes_of(p, face, balls, iris, picture, log)
     p.eyes(**dict(dict(iris=np.clip(np.asarray(tone) * .85, 0, 1) if iris is None else iris, size=float(np.arcsin(min(np.sin(angle) * 1.06, .9))) - .60, pupil=pupil), **look))
     man = numbers.get("gender", .5) >= .5
     eye = np.mean([np.ptp((P[c] * w[..., None]).sum(1)[:, 0]) for c, w in (W.our_rims()[s][0] for s in "LR")]) / face.wide
+    p.wear("teeth_base").wear("tongue01")
+    p.meshes["teeth_row"] = finish.teeth(p.meshes["teeth_base"], W.size_of(P), drawn=eye > .225)
+    h = Headed(p, face, lambda rims: lids_of(rims, balls, angle, face), lids, edge_dark=.40 if man else .55, log=log)
     if lashes:
         p.wear(lashes)
     else:
-        p.meshes["lashes"] = finish.lashes(P, keys, balls, man, drawn=eye > .225)
-    p.wear("teeth_base").wear("tongue01")
-    p.meshes["teeth_row"] = finish.teeth(p.meshes["teeth_base"], W.size_of(P), drawn=eye > .225)
-    h = Headed(p, face, edge_dark=.40 if man else .55, log=log)
+        p.meshes["lashes"] = finish.lashes(h.rims, h.rims_go, balls, man, drawn=eye > .225)
     rest = play.at_rest(P, balls, angle)
     log("at rest it has " + ", ".join(f"{a:.2f} of {k}" for k, a in rest.items() if k.endswith("Left")))
     return p, face, h, balls, put, plain, rest
@@ -431,7 +422,7 @@ def face_colours(m):
 
 def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=None, log=print, **how):
     """A figure that acts from a generated one, `figure`, and its head generated close: the meshes, the bones, and the person with its card."""
-    M, H = glb.static(figure, height, turn=turn), glb.static(head, 1.0)
+    M, H = glb.static(figure, height, turn=turn, log=log), glb.static(head, 1.0, log=log)
     if whole_picture:
         paint.as_in_picture(M, whole_picture, "pose", log)
     if picture:
@@ -482,7 +473,7 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
         """Above 0 what is the head's, 1 a band further in."""
         return np.maximum((R - np.linalg.norm(X - base, axis=1)) / (.3 * half), (f - .5) / .3)
     log(f"head and body meet {R * 100:.0f} cm round the neck")
-    HM = without(face.mesh, h.gone)
+    HM = h.rest
     if locks is not None:
         tone = np.median(W._lab(face.colours[locks > .9]), 0)
         HM = finish.combed(HM, np.clip(1.8 - np.linalg.norm((W._lab(face_colours(HM)) - tone) / (30, 14, 14), axis=1), 0, 1), face.wide, face.mesh, log)
@@ -553,6 +544,12 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
             m.W |= {n: w[:, i + 1] for i, n in enumerate(b.names)}
         m.W |= {n: bones[:, i] for i, n in enumerate(names) if bones[:, i].max() > 1e-3}
         _, m.keys = carried_to(m, Q, W.skin_faces(), D[:, :1], kk, .12 * face.wide)
+        if m is HM:
+            h.joined(HM)
+            # Where head and body lie on each other the head's edge is under the body's skin and the body's under the head's: one line parts them.
+            x = np.clip(of_top(HM.P, of_head(HM.P)) / .06, -.5, 1.5)
+            by = .0006 * height * (2 * x - 1) * np.clip((2.2 - x) / .7, 0, 1) * (x < 1.5)
+            HM.P = HM.P + S.normals(HM.P, S.triangles(HM)[0]) * by[:, None]
     names, ups, heads = list(names), list(ups), [joints[n] for n in names]
     for b in more:
         for n, up, x in zip(b.names, ["head", *b.names], b.at):
@@ -562,8 +559,10 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     away = lambda b, r: [b, *map(float, joints[b]), r]  # noqa: E731
     for b in more:
         p.hangs[("left" if b.side == "L" else "right") + " braid"] = dict(bones=b.names, gives=[.25, .45, .6], swings=[1.9, .3], falls=0, to=[float(x) for x in b.at[3]], before=[away("spine01", .8 * half), away("spine03", .8 * half)])
+    gloss = paint.told(M0, "gloss")
+    of = cKDTree(M0.P)
     for m, (hair, skin) in zip((HM, body), likes):
-        paint.stuffs(m, skin, hair)
+        paint.stuffs(m, skin, hair, None if gloss is None else gloss[of.query(m.P)[1]])
     paint.skin_of_face(h.face, face)
     for m in (h.face, *(v.mesh for v in ours.values())):
         m.pictures["flesh"] = np.full((8, 8), 255, np.uint8)

@@ -67,7 +67,8 @@ class Comfy:
         ]  # fmt: skip
         environment = dict(os.environ)
         if self.card_gb:
-            command += ["--reserve-vram", str(round(22.5 - self.card_gb, 1))]
+            has = subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"], capture_output=True, text=True).stdout.split()
+            command += ["--reserve-vram", str(round(float(has[0]) / 1024 - .3 - self.card_gb, 1))]
         for folder in ("user", "tmp"):
             (ROOT / folder).mkdir(exist_ok=True)
         self.server = subprocess.Popen(command, cwd=ROOT / "comfy", stdout=self.log, stderr=self.log, env=environment)

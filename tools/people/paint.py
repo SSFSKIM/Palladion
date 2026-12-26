@@ -48,6 +48,7 @@ def as_in_picture(m, path, kind, log=print):
     mine = W._lab(v.picture.reshape(-1, 3)[on] / 255.0)
     theirs = W._lab(im[px[:, 1].astype(int), px[:, 0].astype(int)] / 255.0)
     near = np.linalg.norm(mine - theirs, axis=1) < 48
+    near &= (theirs[:, 0] > 20) | (theirs[:, 0] > .6 * mine[:, 0])  # what is nearly black in a picture (velvet) has lost its colour there, not in the mesh
     mine, theirs = mine[near], theirs[near]
     pick = np.random.default_rng(0).choice(len(mine), min(30000, len(mine)), replace=False)
     mids, _ = kmeans2(mine[pick], 24, minit="++", seed=1)
@@ -174,10 +175,24 @@ def rough(m, value, size=1024, name="rough"):
     m.pictures = {**m.pictures, name: np.clip(out.reshape(size, size)[i, j] * 255 + .5, 1 if name == "rough" else 0, 255).astype(np.uint8)}
 
 
-def stuffs(m, skin, hair):
-    """Hair shines, skin a little, cloth hardly: by how much of either each point is; and which of it is skin, for the light that goes into that."""
+def told(m, name):
+    """What a picture beside a mesh's colours says at each of its points, 0 to 1; None without one."""
+    if name not in m.pictures:
+        return None
+    T, uv = S.triangles(m)
+    X = S.looked_up(np.repeat(m.pictures[name][..., None], 3, 2), uv.reshape(-1, 2))[:, 0] / 255
+    return np.bincount(T.ravel(), X, len(m.P)) / np.maximum(np.bincount(T.ravel(), minlength=len(m.P)), 1)
+
+
+#: How rough the generator calls a stuff, and how rough it is drawn: it knows leather, silk and wool apart, but gives cotton the gloss of skin.
+CLOTH = (0, .30, .44, .52, .70, 1), (.22, .30, .44, .66, .78, .96)
+
+
+def stuffs(m, skin, hair, gloss=None):
+    """Hair shines, skin a little, cloth as the generator's `gloss` at each point has it: by how much of either each point is; and which of it is skin,
+    for the light that goes into that."""
     h, s = np.clip(hair, 0, 1), np.clip(skin, 0, 1) * (1 - np.clip(hair, 0, 1))
-    rough(m, .40 * h + .50 * s + .74 * (1 - h - s))
+    rough(m, .40 * h + .50 * s + (.74 if gloss is None else np.interp(gloss, *CLOTH)) * (1 - h - s))
     rough(m, s, name="flesh")  # where light goes into it, not cloth or hair
 
 

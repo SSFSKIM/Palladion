@@ -7,7 +7,7 @@ import functools
 import numpy as np
 from scipy.ndimage import distance_transform_edt, map_coordinates
 from scipy.sparse import coo_matrix, diags, identity
-from scipy.sparse.csgraph import connected_components
+from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.sparse.linalg import splu
 
 from palladion.figures.draft import _pieces
@@ -18,6 +18,7 @@ import wrap as W
 from body import OURS
 from people import Mesh, _find, material, picture
 
+W_EASE = lambda x: (x := np.clip(x, 0, 1)) * x * (3 - 2 * x)  # noqa: E731
 BROWS = (([70, 63, 105, 66, 107], [46, 53, 52, 65, 55]), ([300, 293, 334, 296, 336], [276, 283, 282, 295, 285]))  # upper and lower edge
 LIPS_IN = [78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191]
 
@@ -107,6 +108,29 @@ def filled(X, bad, A):
     return X
 
 
+def unfolded(X, T, A, may, rounds=4):
+    """Skin that was laid in a fold drawn flat, where it `may`: a fold's triangles look another way than those round it."""
+    n = 0
+    for _ in range(rounds):
+        N = S.normals(X, T)
+        M = N
+        for _ in range(12):
+            M = A @ M
+        f = np.cross(X[T[:, 1]] - X[T[:, 0]], X[T[:, 2]] - X[T[:, 0]])
+        m = M[T].sum(1)
+        turned = (f * m).sum(1) < .25 * np.linalg.norm(f, axis=1) * np.linalg.norm(m, axis=1)
+        bad = np.zeros(len(X), bool)
+        bad[T[turned]] = True
+        bad &= may
+        n = max(n, bad.sum())
+        if bad.sum() < 3:
+            break
+        for _ in range(3):
+            bad = (A @ bad.astype(float) > 0) & may
+        X = filled(X, bad, A)
+    return X, n
+
+
 def from_line(X, line):
     """How far points are from a line of points."""
     a, b = line[:-1], line[1:]
@@ -117,9 +141,9 @@ def from_line(X, line):
 
 class Headed:
     """`person`: its `body.P` is laid on `face` already, with the balls in. Makes `.face` (ours, dense, painted) and `.gone` (what of the generated mesh
-    it takes the place of)."""
+    it takes the place of). `lids_of`: how the lids move, given their rims; `lids`: those of the coarse one."""
 
-    def __init__(self, person, face, levels=2, size=4096, edge_dark=.75, skin="young_caucasian_female", log=print):
+    def __init__(self, person, face, lids_of, lids, levels=2, size=4096, edge_dark=.75, skin="young_caucasian_female", log=print):
         P, keys = OURS(person.body.P), person.shapes
         names, _, _, D = person.rig
         m, wide = face.mesh, face.wide
@@ -130,10 +154,10 @@ class Headed:
         for _ in range(levels):
             s, G, uv = finer(G, uv)
             M = s @ M
-        Q = M @ P[used]
+        Q = Q0 = M @ P[used]
         inner = np.asarray(M @ W._inside()[used].astype(float)) > .6
         rings = np.asarray(M @ np.clip(ring[used], 0, 12).astype(float))
-        T, A = np.concatenate([G[:, :3], G[:, [0, 2, 3]]]), neighbours(G, len(Q))
+        T = np.concatenate([G[:, :3], G[:, [0, 2, 3]]])
         rims = {s: np.concatenate([(P[c] * w[..., None]).sum(1) for c, w in arcs]) for s, arcs in W.our_rims().items()}
         eyes = [((rim.max(0) + rim.min(0)) / 2, np.ptp(rim, axis=0) / 2) for rim in rims.values()]
 
@@ -152,14 +176,23 @@ class Headed:
         up = ((there - Q) * n).sum(1) / wide
         agree = np.einsum("ni,ni->n", (NM[c] * s[..., None]).sum(1), n)
         skinny = (face.skin[c] * s).sum(1)
-        free = np.clip((of_rim - .012) / .03, 0, 1) * np.clip((of_lips - .006) / .02, 0, 1) * ~inner * (agree > .3) * (np.linalg.norm(there - Q, axis=1) / wide < .035)
+        ramp = np.clip((of_rim - .012) / .03, 0, 1) * np.clip((of_lips - .006) / .02, 0, 1) * ~inner
+        A = neighbours(G, len(Q))
+        ok = (agree > .3) & (np.linalg.norm(there - Q, axis=1) / wide < .035)
+        ok &= A @ ok.astype(float) > .7
+        free = ramp * ok
         paint = np.clip(skinny * 1.5 + (np.abs(up) < .009), 0, 1)
-        by = up * free * np.where(up < 0, 1, paint)
+        # Where the two can't be laid on each other (a lash modelled as a wedge), ours goes over from one side to the other without a step.
+        by = ramp * filled(up * np.where(up < 0, 1, paint) * (ramp > 0), (ramp > 0) & ~ok, A)
         lift = np.where(paint > .5, 0.0, -.006) * free * (up < .004)  # under hair ours keeps below it
         for _ in range(2):
             by, lift = .5 * by + .5 * (A @ by), .5 * lift + .5 * (A @ lift)
-        edge = np.clip(1 - rings, 0, 1) * -.0012  # and at its edge it dips under
-        Q = Q + n * ((by + lift + edge * ~inner) * wide)[:, None]
+        Q = Q + n * ((by + lift) * wide)[:, None]
+        # At its edge it dips under the generated skin or hair, wherever that is.
+        rim = np.nonzero((rings < 1.6) & ~inner)[0]
+        c_, s_ = W.nearest(m.P, TM, Q[rim], 16)
+        to = ((m.P[c_] - .0014 * wide * NM[c_]) * s_[..., None]).sum(1)
+        Q[rim] += (to - Q[rim]) * (W_EASE((1.6 - rings[rim]) / 1.6) * (np.linalg.norm(to - Q[rim], axis=1) < .09 * wide))[:, None]
         log(f"ours is {len(G)} faces, {np.abs(up[(free > .9) & (skinny > .8)]).mean() * wide * 1000:.2f} mm from the mesh before its last fit")
         # -- colours
         MU = self._layout(uv, inner, G)
@@ -215,7 +248,7 @@ class Headed:
         corner = face.at[[61, 291]]
         mid_, half = corner[:, 0].mean(), np.ptp(corner[:, 0]) / 2
         x = Q[:, 0] - mid_
-        aside = np.clip((np.abs(x) / half - .66) / .34, 0, 1.5) * inner * np.clip((of_lips - .006) / .02, 0, 1)
+        aside = np.clip((np.abs(x) / half - .66) / .34, 0, 1.5) * (inner & (Q[:, 2] < face.at[1][2])) * np.clip((of_lips - .006) / .02, 0, 1)
         Q = Q + np.stack([-.5 * np.sign(x) * np.maximum(np.abs(x) - .66 * half, 0) * (aside > 0) * np.minimum(aside * 4, 1), .035 * wide * aside, 0 * x], 1)
         DW = np.asarray(M @ D[used])
         kk = {k: np.asarray(M @ OURS(d[used])) for k, d in keys.items()}
@@ -230,12 +263,29 @@ class Headed:
                 go = near & (d < k * r) & (Y[:, 1] < c0[1])
                 return np.where(go[:, None], c0 + v * (k * r / np.maximum(d, 1e-9))[:, None], Y)
             Q = clear(Q)
-            for name in ("eyeBlink", "eyeSquint", "eyeWide", "eyeLookDown", "eyeLookUp"):
-                if name + side in kk:
-                    kk[name + side] = clear(Q + kk[name + side]) - Q
-            if f"eyeBlink{side}.mid" in kk:
-                half = Q + kk["eyeBlink" + side] / 2
-                kk[f"eyeBlink{side}.mid"] = clear(half) - half
+            if "eyeSquint" + side in kk:
+                kk["eyeSquint" + side] = clear(Q + kk["eyeSquint" + side]) - Q
+        front = T[~inner[T].any(1)]
+        lining = np.asarray(M @ W.lining()[used].astype(float))
+        front = front[lining[front].max(1) < .5]
+        Q, folds = unfolded(Q, front, A, ~inner & (lining < .5) & (of_rim > .012) & (eyed(Q) < 2.4))
+        log(f"{folds} points of folds by the eyes drawn flat")
+        c_, s_ = W.nearest_of(Q0, front, np.concatenate([(P[c] * w[..., None]).sum(1) for s in "LR" for c, w in W.our_rims()[s]]))
+        on = lambda X: (X[front[c_]] * s_[..., None]).sum(1).reshape(2, 2, -1, 3)  # noqa: E731
+        lines = on(Q)
+        moves = lids_of({s: list(lines[i]) for i, s in enumerate("LR")})
+        least = np.asarray(M @ W.over_ball()[used])
+        for side, s in (("Left", "L"), ("Right", "R")):
+            by = lambda a, lower=1.0: moves[s].moved(Q, a, least, lining, lower) - Q  # noqa: B023, E731
+            kk["eyeBlink" + side] = by(1)
+            kk[f"eyeBlink{side}.mid"] = by(.5) - kk["eyeBlink" + side] / 2
+            t, h_, _ = moves[s].polar(Q)
+            under = np.interp(t, moves[s].t, (moves[s].hu + moves[s].hl) / 2) > h_
+            for n, a in lids[s].part.items():
+                if n + side in kk:
+                    kk[n + side] = by(a, 0) + kk[n + side] * under[:, None]
+        self.rims, on_rims = {s: lines[i, 0] for i, s in enumerate("LR")}, {k: on(d) for k, d in kk.items()}
+        self.rims_go = {s: {k: d[i, 0] for k, d in on_rims.items()} for i, s in enumerate("LR")}
         self.face = Mesh(Q, G, MU, {n: DW[:, i] for i, n in enumerate(names) if DW[:, i].max() > 1e-3}, kk, dict(rough=.5, picture="skin"), {"skin": skin_picture}, divide=0)
         # -- what of the generated mesh goes
         FT, n = m.F[:, :3], S.normals(Q, T)
@@ -255,12 +305,60 @@ class Headed:
         dark = dark.mean(1) < .72 * np.median(face.colours[c.ravel()].mean(1)[(of_rim[:, None] > .1).repeat(3, 1).ravel() & (skinny[:, None] > .8).repeat(3, 1).ravel()])
         cut |= (eyed(mid[idx], .02 * wide) < 1.6) & (deep > 1.2) & (over < .05) & (dist < .08)  # nothing of the generated lids stays before ours
         cut |= dark & (eyed(mid[idx], .02 * wide) < 1.35) & (dist < .12) & (deep > .5)  # painted and modelled lashes
+        cut |= dark & (eyed(mid[idx], .02 * wide) < 1.7) & (over < .03) & (dist < .05) & (deep > 1.2)
         # Hair over the forehead stays, or its edge is torn: it lies before our skin there.
-        cut &= ~((face.skin[FT[idx]].mean(1) < .35) & (mid[idx, 2] > np.concatenate(brows)[:, 2].max() + .03 * wide) & (over_brow > .07) & (over > -.002))
+        lab_ = W._lab(face.colours[FT[idx]].mean(1))
+        plain_ = np.median(lab_[(deep > 2) & (over_brow > .07) & (face.skin[FT[idx]].mean(1) > .8)], 0)
+        cut &= ~((np.linalg.norm((lab_ - plain_) / (1.6, 1, 1), axis=1) > 20) & (mid[idx, 2] > np.concatenate(brows)[:, 2].max() + .03 * wide) & (over_brow > .07) & (over > -.002))
         for c0, r in B.balls(person.body.P).values():
             cut |= (np.linalg.norm(mid[idx] - OURS(c0), axis=1) < 1.05 * r * .1) & (deep > .5)
         self.gone = np.zeros(len(FT), bool)
         self.gone[idx[cut]] = True
+        self.wide, self.skin, self.inner, self.lining = wide, T[~inner[T].any(1)], inner, lining
+        self.rest = self._dived(m, FT)
+
+    def _dived(self, m, FT):
+        """The generated mesh without what goes, its new edge led under our skin, so that neither stands over the other as a rim with a shadow."""
+        kept, wide, Q = FT[~self.gone], self.wide, self.face.P
+        edges = lambda F: np.sort(np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), 1)  # noqa: E731
+        (E, a), (A, b) = (np.unique(edges(F), axis=0, return_counts=True) for F in (kept, FT))
+        n = len(m.P)
+        old = (A @ (n, 1))[b == 1]
+        rim = np.unique(E[(a == 1) & ~np.isin(E @ (n, 1), old)])
+        t, s = W.nearest_of(Q, self.skin, m.P[rim])
+        N = S.normals(Q, self.skin)
+        to = ((Q[self.skin[t]] - .0016 * wide * N[self.skin[t]]) * s[..., None]).sum(1)
+        by = np.zeros((n, 3))
+        near = np.linalg.norm(to - m.P[rim], axis=1) < .07 * wide
+        by[rim[near]] = (to - m.P[rim])[near]
+        far = np.linalg.norm(m.P[E[:, 0]] - m.P[E[:, 1]], axis=1) + 1e-9
+        d, _, of = dijkstra(coo_matrix((np.r_[far, far], (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), (n, n)).tocsr(), indices=rim, limit=.12 * wide, min_only=True, return_predecessors=True)
+        ok = np.isfinite(d) & (of >= 0)
+        go = by[np.where(ok, of, 0)]
+        w = np.where(ok, W_EASE(1 - np.where(ok, d, 0) / (.012 * wide + 2.2 * np.linalg.norm(go, axis=1))), 0)
+        P = m.P + w[:, None] * go
+        _, of = connected_components(coo_matrix((np.ones(len(E)), (E[:, 0], E[:, 1])), (n, n)), directed=False)
+        self.gone |= np.bincount(of[kept[:, 0]], minlength=n)[of[FT[:, 0]]] < 60  # shards
+        used, F = np.unique(m.F[~self.gone], return_inverse=True)
+        return Mesh(P[used], F.reshape(-1, m.F.shape[1]), m.uv[~self.gone], {k: v[used] for k, v in m.W.items()}, {}, m.look, m.pictures, m.divide)
+
+    def joined(self, m):
+        """Bones and shapes of a mesh made our skin's own where it lies on or under that, so that the two part nowhere."""
+        i = np.nonzero(np.linalg.norm(m.P - self.face.P.mean(0), axis=1) < 1.4 * self.wide)[0]
+        Q = self.face.P
+        t, s = W.nearest_of(Q, self.skin, m.P[i])
+        at = self.skin[t]
+        w = W_EASE((.030 - np.linalg.norm((Q[at] * s[..., None]).sum(1) - m.P[i], axis=1) / self.wide) / .022)
+        i, at, s, w = i[w > 0], at[w > 0], s[w > 0], w[w > 0]
+        for mine, theirs in ((m.keys, self.face.keys), (m.W, self.face.W)):
+            for k in {*mine, *theirs}:
+                if k.endswith(".mid"):
+                    continue
+                X = mine[k].copy() if k in mine else np.zeros((len(m.P), *next(iter(theirs.values())).shape[1:]))
+                Y = (theirs[k][at] * (s if theirs[k].ndim == 1 else s[..., None])).sum(1) if k in theirs else 0 * X[i]
+                X[i] += (Y - X[i]) * (w if X.ndim == 1 else w[:, None])
+                if k in mine or np.abs(X).max() > 1e-4:
+                    mine[k] = X
 
     def _layout(self, uv, inner, G):
         """Where each corner lies in the face's own picture: what is seen fills it, what lies inside gets a strip at its side."""
