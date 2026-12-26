@@ -194,10 +194,10 @@ std::vector<std::uint32_t> chunk_draws(const FrameData& f) {
   return out;
 }
 
-std::vector<std::uint32_t> chunk_starts(const FrameData& f, const SurfaceCamera& c, U step) {
+std::vector<float> draw_starts(const FrameData& f, const SurfaceCamera& c, U step) {
   constexpr double kBits = 4. / (1 << 23), kAside = .1;  // surfaces.slang's rayBegins has the second
   const scene::Scene3& s = *f.source->scene3;
-  std::vector<float> of(s.draw_count + 1, 0.f);
+  std::vector<float> of(s.draw_count, 0.f);
   bool some = false;
   s.each_draw([&](U i, const scene::Draw3& d) {
     const scene::Mat4 m = seen_from(d.model.at(std::min<std::size_t>(step, d.model.size() - 1)), s.origin);
@@ -218,7 +218,14 @@ std::vector<std::uint32_t> chunk_starts(const FrameData& f, const SurfaceCamera&
     const bool unknown = d.kind != scene::Draw3::Kind::Mesh || d.copied;
     if (worth > kAside * c.pixel * (c.perspective == 0 ? 1 : unknown ? 0 : std::sqrt(away))) of[i] = float(worth), some = true;
   });
-  if (!some) return {};
+  if (!some) of.clear();
+  return of;
+}
+
+std::vector<std::uint32_t> chunk_starts(const FrameData& f, const SurfaceCamera& c, U step) {
+  std::vector<float> of = draw_starts(f, c, step);
+  if (of.empty()) return {};
+  of.push_back(0);  // a copies' chunk's
   std::vector<U> out = chunk_draws(f);
   for (std::size_t k = 1; k < out.size(); ++k) out[k] = std::bit_cast<U>(of[out[k]]);
   return out;

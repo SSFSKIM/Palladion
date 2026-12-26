@@ -76,7 +76,8 @@ struct MirrorFrame {
     float alike;       // csFind takes of a frame beside this one what differs by no more than so many times that; 0: all
     uint alone;        // the one moment that a surface which moves in the shutter asks at: it stands where the view has it
     uint moves;        // a bit a draw: it moves so; 0: none does
-    uint none0, none1;
+    uint begins;       // a float a draw: view3d::draw_starts; 0: a pixel says it everywhere
+    uint none0;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -227,12 +228,9 @@ Asking askingOf(uint2 p, Surface f) {
     o.s = s, o.flat = f.flat;
     const uint thing = drawOf(SHADED, f.triangle);
     o.moves = g.frame->moves != 0u && (words()[g.frame->moves + (thing >> 5)] >> (thing & 31u) & 1u) != 0u;
-    // A ray begins off its surface by eight of the last bits that the place is told in, and a tenth of a pixel, as the
-    // sky's do (sky/around.slang).
     const SurfaceCamera v = *camera();
     sides(v, sight(v, float2(p) + f.place), f.depth, f.flat, o.across, o.down);
-    const float3 large = max(abs(s.position), abs(v.origin));
-    o.at = s.position + f.flat * max(8.0 / 8388608.0 * max(max(large.x, large.y), max(large.z, f.depth)), .1 * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
+    o.at = s.position + f.flat * rayBegins(v, s.position, f.depth, o.across, o.down, g.frame->begins == 0u ? 0.0 : asfloat(words()[g.frame->begins + thing]));
     if (f.samples != 15u) o.across = o.down = 0.0;
     return o;
 }

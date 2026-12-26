@@ -52,7 +52,7 @@ struct MirrorFrame {
   float turns, found, bent, dulls, chance, far, slack;
   U patches;
   float alike;
-  U alone, moves, none[2];
+  U alone, moves, begins, none;
 };
 static_assert(sizeof(MirrorFrame) == 144);
 struct MirrorTable {
@@ -190,7 +190,7 @@ U set_of(const scene::CameraStep& c) {
 }
 // Where what follows a MirrorFrame begins, in bytes.
 struct Places {
-  std::size_t takes = 0, stands = 0, moves = 0, things = 0, bytes = 0;  // the first three: 0 for none
+  std::size_t takes = 0, stands = 0, moves = 0, begins = 0, things = 0, bytes = 0;  // the first three: 0 for none
 };
 // Whether a draw is elsewhere, or of another shape, from one step of the shutter to another.
 bool moves(const scene::Draw3& d) {
@@ -207,6 +207,7 @@ Places places(const Node& n, const view3d::FrameData& view) {
   bool some = false;
   s.each_draw([&](U, const scene::Draw3& d) { some = some || moves(d); });
   if (some) p.moves = p.bytes, p.bytes = even(p.bytes + sizeof(U) * ((s.draw_count + 31) / 32));
+  p.begins = p.bytes, p.bytes = even(p.bytes + sizeof(float) * s.draw_count);
   p.things = p.bytes, p.bytes += 4 * sizeof(U) * s.draw_count + sizeof(view3d::abi::Chunk) * view.view3d.list->copied.size();  // no draw is after two others
   return p;
 }
@@ -262,6 +263,11 @@ void put(const CpuContext& c, const MirrorQuality& q) {
     std::vector<U> which((s.draw_count + 31) / 32);
     s.each_draw([&](U i, const scene::Draw3& d) { which[i / 32] |= U(moves(d)) << i % 32; });
     std::memcpy(to + at.moves, which.data(), which.size() * sizeof(U));
+  }
+  const auto seen_by = view3d::surface_camera(d.view->steps[std::min<std::size_t>(step, d.view->steps.size() - 1)], c.width, c.height);
+  if (const std::vector<float> starts = view3d::draw_starts(view, seen_by, step); !starts.empty()) {
+    f.begins = U(at.begins / 4);
+    std::memcpy(to + at.begins, starts.data(), starts.size() * sizeof(float));
   }
   f.things = U(at.things / 4);
   std::vector<U> things(3 * std::size_t(s.draw_count));
