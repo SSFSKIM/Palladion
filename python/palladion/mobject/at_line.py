@@ -463,6 +463,8 @@ def _paints_what_follows(chain) -> bool:
         if v._real.node is None:
             continue
         node = (v._real if state is None else state.state(v._real)).node
+        if node is None:  # a play made a group of it
+            continue
         own = v._material()
         if any(_follows(node, MATERIAL_PAINT.get(p, p) if own else p) for p in v._paint if p in _PAINT) or \
                 own and any(_follows(node, p) for p in v._values):

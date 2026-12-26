@@ -74,7 +74,7 @@ from palladion.theme.colors import _computed, srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.timeline.animation import Animation, Change, _length
 
-from . import at_line, baseline
+from . import at_line, baseline, turn_to
 from .at_line import IN_PLACE
 from .frame import _alike, add, affine_vector, along_axes, less, mul
 from . import constant_points as CP
@@ -1651,7 +1651,7 @@ class _View:
         """Refuses a second stretch in the chain of what takes its size from another part: how much of the two goes along with
         that part is not what the two make together."""
         def uneven(op) -> bool:
-            along = along_axes(op[1]) if op[0] == "affine" else (1.0, 1.0)
+            along = along_axes(op[1]) if op[0] == "affine" and op[3] is None else (1.0, 1.0)
             return along is None or not _alike(along[0], along[1])
 
         node = self._real.node

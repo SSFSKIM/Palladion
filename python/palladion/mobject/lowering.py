@@ -21,7 +21,7 @@ from palladion.timeline.animation import Change
 
 from .cuts import held_square
 from .form import DEEP, LEANED, TILTED, TURNED, UNEVEN, Form, about_out, around, stands, straight
-from .frame import add, affine_vector, hand, matmul3, mul, own_linear
+from .frame import add, affine_vector, hand, is_live, matmul3, mul, own_linear
 from .values import fold, is_expr
 from palladion.core import FROM_CURRENT
 from .membership import owner_of
@@ -63,7 +63,8 @@ def _toward_arc(target: tuple, r_of, arc: float):
 
 class Composed(NamedTuple):
     """A chain's edits of one node as one map, `x -> A x + b`. `theta`: the total turn about OUT, or a `spin.Turn`, by which
-    it goes there about `centre`, sized by `k`; None where nothing turns. `steps`: its edits in turn, where it goes by each."""
+    it goes there about `centre`, sized by `k`; None where nothing turns. `steps`: its edits in turn, where it goes by each. `still`: it
+    is one turn, and its `centre` stays where it is."""
 
     A: np.ndarray
     b: list
@@ -71,6 +72,7 @@ class Composed(NamedTuple):
     centre: list | None = None
     k: float | None = None
     steps: tuple | None = None
+    still: bool = False
 
     @property
     def plane(self) -> bool:
@@ -114,6 +116,8 @@ def _composed(v) -> Composed:
         b = affine_vector(L, b, about)
     if not turns:
         return Composed(A, b)
+    if any(map(_found_at_start, turns)) and (found := _turned_by_what_is_left(ops, turns, A, b)) is not None:
+        return found
     whole = not any(isinstance(t, _Within) for t in turns) and A.dtype != object
     if whole and any(isinstance(t, spin.Turn) for t in turns):
         if (spun := spin.composed(ops)) is not None:
@@ -138,6 +142,39 @@ def _composed(v) -> Composed:
         else:
             steps.append((op[1], None))
     return Composed(A, b, None, first, None, tuple(steps))
+
+
+def _found_at_start(turn) -> bool:
+    """Whether how far it turns is found as the animation starts (`turn_to`)."""
+    from . import spin
+
+    return any(map(is_expr, (*turn.axis, turn.angle))) if isinstance(turn, spin.Turn) else is_expr(turn)
+
+
+def _turned_by_what_is_left(ops, turns, A, b) -> Composed | None:
+    """A chain with such a turn, and moves and even sizes beside it, as one map. None for any other."""
+    from . import spin
+
+    flat = not any(isinstance(t, tuple) for t in turns)
+    if not flat and len(turns) > 1:
+        return None
+    k, kz, theta, moved, centre = 1.0, 1.0, 0.0, [0.0, 0.0, 0.0], None
+    for op in ops:
+        if op[0] == "shift":
+            moved = [add(x, v) for x, v in zip(moved, op[1], strict=True)]
+        elif op[3] is not None:
+            if centre is None:  # where the point it turns about was before the edits written before the turn
+                centre = [fold(c) for c in op[2]] if k * kz == 0 else [
+                    mul(add(c, mul(-1.0, v)), 1 / s) for c, v, s in zip(op[2], moved, (k, k, kz), strict=True)]
+            theta = add(theta, op[3]) if flat else op[3]
+        else:
+            L = np.asarray(op[1])
+            if is_live(*L.reshape(-1)) or np.abs(L - np.diag((L[0, 0], L[0, 0], L[2, 2]))).max() > _TOL or (
+                    not flat and abs(L[2, 2] - L[0, 0]) > _TOL):
+                return None
+            k, kz = k * float(L[0, 0]), kz * float(L[2, 2])
+            moved = affine_vector(L, moved, op[2])
+    return Composed(A, b, theta if flat else spin.Turn(*theta), centre, k, still=len(ops) == 1)
 
 
 def _steps_at(m: Composed, r_of):
@@ -263,7 +300,7 @@ def _turn_within(turn, A, Ai, spin):
     """`turn` in the coordinates that `A` takes to its own: the same or the other way round where `A` keeps the plane's
     shapes, about another axis where it keeps all, else as it lies there."""
     flat = not np.any(np.abs(A[2, :2]) > _TOL) and not np.any(np.abs(A[:2, 2]) > _TOL)
-    if isinstance(turn, float | int) and flat:
+    if (isinstance(turn, float | int) or is_expr(turn)) and flat:
         g = A[:2, :2].T @ A[:2, :2]
         if abs(g[0, 1]) <= 1e-9 * abs(g[0, 0]) and abs(g[0, 0] - g[1, 1]) <= 1e-9 * abs(g[0, 0]):
             return turn if np.linalg.det(A[:2, :2]) > 0 else -turn  # through a mirror the turn runs the other way
@@ -314,7 +351,7 @@ def _spun(v, node, m: Composed, r_of) -> list[Change] | None:
     a turn about OUT of what is 3D, or stands turned out of the plane already or inside a mirror. None for any other."""
     from . import spin
 
-    A, b, theta, centre, k, steps = m
+    A, b, theta, centre, k, steps, still = m
     if centre is None or steps is not None:
         return None
     if not isinstance(theta, spin.Turn):
@@ -327,10 +364,10 @@ def _spun(v, node, m: Composed, r_of) -> list[Change] | None:
                                   "which draws what it holds flat: turn the card")
     if _arc_of(v) is not None:
         _refuse_arc(v, "a turn in space")
-    e = [add(add(_dot(A[i], centre), b[i]), -centre[i]) for i in range(3)]
+    e = [0.0] * 3 if still else [add(add(_dot(A[i], centre), b[i]), mul(-1.0, centre[i])) for i in range(3)]
     e = [0.0 if not is_expr(fold(x)) and abs(x) < 1e-12 else x for x in e]
     read = member_frame(node, v._vs.captured, "`.animate`", v._real, call=_baked_call(v))
-    return spin.changes(node, read, theta.axis, centre, lambda p: r_of(p) * theta.angle,
+    return spin.changes(node, read, theta.axis, centre, lambda p: mul(r_of(p), theta.angle),
                         (lambda p: add(1.0, r_of(p) * (k - 1))) if abs(k - 1) > _TOL else None,
                         (lambda p: [spin.mul(r_of(p), x) for x in e]) if any(map(_nonzero, e)) else None,
                         chain=v._vs.builder, captured=v._vs.captured)
@@ -371,8 +408,9 @@ def _lines_short(node, A, b, r_of, chain) -> tuple:
 def _fixed(m: Composed, b=None, local_point=None) -> tuple:
     """`(c, e)`, both in the plane: a turn's fixed point and what is left, a move along a line."""
     A2, b = m.A[:2, :2], m.b if b is None else b
-    M = np.identity(2) - A2
-    if abs(np.linalg.det(M)) > 1e-9:
+    if m.still:
+        return (m.centre if local_point is None else local_point(m.centre))[:2], [0.0, 0.0]
+    if not is_live(*A2.reshape(-1)) and abs(np.linalg.det(M := np.identity(2) - A2.astype(float))) > 1e-9:
         Minv = np.linalg.inv(M)
         return [add(Minv[i, 0] * b[0] if Minv[i, 0] else 0.0, Minv[i, 1] * b[1] if Minv[i, 1] else 0.0)
                 for i in range(2)], [0.0, 0.0]
@@ -384,6 +422,7 @@ def _turn_short(node, m: Composed, b, r_of, chain, read) -> tuple:
     """A turn about OUT of a node that lies in the plane, inside owners that keep its shapes."""
     k, kz, theta = m.k, float(m.A[2, 2]), m.theta
     c, e = _fixed(m, b, None if read is None else lambda p: _solve(read[0], [add(p[i], -read[1]()[i]) for i in range(3)]))
+    b = [0.0, 0.0, 0.0] if m.still else b
     deepens = abs(kz - k) > _TOL * max(1.0, abs(k))
     out = [Change(node, "translation", _translation_turn(theta, k, kz, c, e, b[2], r_of), chain=chain),
            Change(node, "angle", lambda p, cur: (add(cur[0], r_of(p) * theta),), from_scene=True, chain=chain)]
@@ -399,7 +438,7 @@ def _turn_at(m: Composed, r_of):
     def at(p):
         r = r_of(p)
         A = about_out(mul(r, m.theta), add(1.0, mul(r, m.k - 1)), add(1.0, mul(r, kz - 1)))
-        return A, around(A, [*c, 0.0], [mul(r, x) for x in (*e, m.b[2])]), mul(r, m.theta)
+        return A, around(A, [*c, 0.0], None if m.still else [mul(r, x) for x in (*e, m.b[2])]), mul(r, m.theta)
 
     return at
 
