@@ -204,11 +204,19 @@ public struct FieldGrid {
     [ForceInline] float4 sample<let D : int>(int3 index) {
         const int3 i = within<D>(index);
         const uint mode = form & 3u;
-        if (mode == kFollowed) return atSamples<D>(float3(i));
         float4 v = weighed(load<D>(now, i), form);
         if (mode != 0u) {
-            const float4 y = weighed(load<D>(next, i), form);
-            v = mode == kCubic ? curved(v, y, load<D>(from, i), load<D>(to, i)) : between(v, y, share);
+            float4 y = weighed(load<D>(next, i), form);
+            float4 a = 0.0, b = 0.0;
+            if (mode != kMixed) {
+                a = load<D>(from, i);
+                b = load<D>(to, i);
+            }
+            if (mode == kFollowed) {
+                v = mixed<D>(now, float3(i) - a.xyz * (share * seconds) / step, form);
+                y = mixed<D>(next, float3(i) + b.xyz * ((1.0 - share) * seconds) / step, form);
+            }
+            v = mode == kCubic ? curved(v, y, a, b) : between(v, y, share);
         }
         return told(v);
     }
@@ -399,6 +407,21 @@ public struct PaintPoint {
     public float along, length, width, across;
     public float2 alongStep, acrossStep;
 
+    // For the engine: of a fill.
+    public __init(float2 position, float2 positionX, float2 positionY, float2 box, float2 boxX, float2 boxY) {
+        this.position = position;
+        this.positionX = positionX;
+        this.positionY = positionY;
+        this.box = box;
+        this.boxX = boxX;
+        this.boxY = boxY;
+        this.along = this.length = this.width = this.across = 0.0;
+        this.alongStep = this.acrossStep = float2(0.0);
+    }
+    // The side of the area that a pixel covers, in the units of `position`: what a pattern is compared with, resolved(period, at.step).
+    public property float step {
+        get { return sqrt(max(dot(positionX, positionX), dot(positionY, positionY))); }  // `length` is a stroke's here
+    }
     // A picture that fills the box upright, filtered to what the pixel covers.
     public float4 sample(Tex2D texture, Sampler sampler) {
         return texture.SampleGrad(sampler, float2(box.x, 1.0 - box.y), float2(boxX.x, -boxX.y), float2(boxY.x, -boxY.y));
@@ -406,8 +429,9 @@ public struct PaintPoint {
 }
 public static const uint kReadsStroke = 16u;
 
-// The colour is sRGB-encoded and premultiplied, 0 to 1; the shape's opacity is the engine's to apply. `reads` is
-// kReadsStroke or 0.
+// The colour is sRGB-encoded and premultiplied, 0 to 1; the shape's opacity is the engine's to apply. [Color] fields arrive
+// sRGB-encoded too, and so do a [Color] Tex2D's and a column's of colours: linear() and encoded() lead to light and back.
+// `reads` is kReadsStroke or 0; a paint that asks for the first is refused until strokes tell it.
 public interface IPaint {
     associatedtype Params;
     static const uint reads;

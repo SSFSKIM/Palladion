@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 
 namespace palladion::eval {
 
@@ -58,7 +59,8 @@ using Resource = std::function<std::span<const std::uint8_t>(std::uint32_t)>;
 using Terms = flatbuffers::Vector<flatbuffers::Offset<S::LinearTerm>>;
 
 /// `has`: whose rows they are, and how many: "the path has 7 points".
-std::string linear_data_problem(std::span<const std::uint8_t> bytes, std::size_t points, const std::string& has, std::size_t outputs) {
+std::string linear_data_problem(std::span<const std::uint8_t> bytes, std::size_t points, const std::string& has,
+                                std::optional<std::size_t> outputs) {
   flatbuffers::Verifier verifier(bytes.data(), bytes.size());
   if (!verifier.VerifyBuffer<S::LinearData>(nullptr)) return "is not a LinearData buffer";
   const S::LinearData& d = *flatbuffers::GetRoot<S::LinearData>(bytes.data());
@@ -66,8 +68,8 @@ std::string linear_data_problem(std::span<const std::uint8_t> bytes, std::size_t
   if (!d.wide() && !d.narrow()) return "holds no entries";
   if (d.rows() != points)
     return "has " + std::to_string(d.rows()) + " rows, and " + has;
-  if (outputs != 2 * std::size_t(d.columns()))
-    return "has " + std::to_string(d.columns()) + " columns, and its values hold " + std::to_string(outputs) +
+  if (outputs && *outputs != 2 * std::size_t(d.columns()))
+    return "has " + std::to_string(d.columns()) + " columns, and its values hold " + std::to_string(*outputs) +
            " outputs, not two per column";
   const std::size_t size = d.wide() ? d.wide()->size() : d.narrow()->size();
   if (size != std::size_t(d.rows()) * d.columns())
@@ -123,6 +125,10 @@ void linear_sum(std::span<const LinearColumns> terms, std::span<const double> va
       o[2 * i + 1] = sum[1][i];
     }
   }
+}
+
+std::string linear_columns_problem(std::span<const std::uint8_t> bytes, std::size_t rows, const std::string& has) {
+  return linear_data_problem(bytes, rows, has, std::nullopt);
 }
 
 std::string path_verbs_problem(std::span<const std::uint8_t> bytes, std::size_t& points) {

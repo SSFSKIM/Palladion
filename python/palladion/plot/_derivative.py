@@ -29,7 +29,7 @@ def derivative(roots) -> tuple[Expr, ...]:
     for e in reversed(graph.nodes):
         if e not in needed or e not in varying or e.type == X.Type.Bool or e.op in (Op.Floor, Op.Ceil):
             continue
-        if e.op in (Op.LoopResult, Op.Mod, Op.Sampled):
+        if e.op in (Op.LoopResult, Op.Mod, Op.Sampled, Op.Field):
             _unsupported(e)
         needed.update(e.args[1:] if e.op == Op.Select else e.args)
 
@@ -40,7 +40,7 @@ def derivative(roots) -> tuple[Expr, ...]:
 
 
 def _unsupported(e: Expr) -> NoReturn:
-    name = {Op.LoopResult: "Loop (loop or summation)", Op.Mod: "Mod (%)", Op.Sampled: "Sampled"}.get(e.op)
+    name = {Op.LoopResult: "Loop (loop or summation)", Op.Mod: "Mod (%)", Op.Sampled: "Sampled", Op.Field: "a read of a field"}.get(e.op)
     if name is None:
         name = next((k for k, v in vars(Op).items() if v == e.op), str(e.op))
     raise NotImplementedError(f"curve derivative: {name} depends on the curve parameter; "

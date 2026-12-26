@@ -666,7 +666,7 @@ bool master(Client& client, const MasterOptions& o) {
     q.rate = plan->rate;
     q.sound = track.file, q.soundSamples = track.samples;
     q.output = beside.finished.string();
-    q.output_transform = ir::output_transform_of(o.output_transform).value_or(ir::OutputTransform::Srgb);
+    q.output_transform = ir::output_transform_of(o.output_transform).value_or(ir::OutputTransform::Srgb), q.bits = p.bits;
     if (!media::assemble(q, &error)) ok = say(error);
     const auto write = [&](const fs::path& file, const std::string& text) {
       return ir::write_file_atomic(file, std::span(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()), error) ||
@@ -710,7 +710,8 @@ bool master(Client& client, const MasterOptions& o) {
          "], \"bits\": " + n(p.bits) + ", \"bits_refused\": " + (p.bits_refused.empty() ? "null" : escape(p.bits_refused)) +
          ", \"bitstream_bytes\": " + n(p.bitstream_bytes) + ", \"frame_bytes_read_on_cpu\": " +
          n(p.frame_bytes_read_on_cpu) + ", \"host_barriers\": " + n(p.host_barriers) + ", \"readbacks\": " +
-         n(p.readbacks) + ", \"cache_readback_bytes\": " + n(p.cache_readback_bytes) + ", \"device\": " +
+         n(p.readbacks) + ", \"cache_readback_bytes\": " + n(p.cache_readback_bytes) + ", \"processor_frames\": " + n(p.processor_frames) +
+         ", \"processor_draws\": " + n(p.processor_draws) + ", \"processor_why\": " + (p.processor_why.empty() ? "null" : escape(p.processor_why)) + ", \"device\": " +
          escape(p.device) + ", \"renderer\": " + escape(p.renderer) + ", \"loop_refused\": " +
          (p.loop_refused.empty() ? "null" : escape(p.loop_refused)) + ", \"typeset_calls\": " + n(p.typeset_calls) + ", \"backend_errors\": " +
          n(p.backend_errors) + ", \"plan_seconds\": " + number(p.plan_seconds) + ", \"job_seconds\": " +

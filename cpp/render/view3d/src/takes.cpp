@@ -96,6 +96,8 @@ void FrameData::put_ray_images(U draw, std::byte* to) const {
       const Mesh mesh = this->mesh(draw);
       last.mesh = residents()->address(mesh.place);
       last.uv = m.uv_set ? mesh.skin.uv2 : mesh.skin.uv, last.indices = U(mesh.index_offset / 4);
+    } else if (d.kind == scene::Draw3::Kind::Shape) {
+      throw std::invalid_argument("view3d: a ray that meets an image which lets light through, on a mesh whose points are data over time (entity " + std::to_string(d.entity) + ")");
     } else {
       const auto& domain = d.kernel.domain;
       last.across = d.kernel.u_samples, last.down = d.kernel.v_samples;

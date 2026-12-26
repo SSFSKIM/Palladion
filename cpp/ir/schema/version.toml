@@ -62,8 +62,20 @@
 # 66: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
 # 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
-# 68: drawings on planes (LayerPlane, OnLayer, WorldLayer.plane, on, on_as; PlaneTurn), and the lens of a frame's camera
+# 68: a node worked out at the opening of the film's frame (Node.at_opening).
+# 69: where a Table stands along its samples is its node's SampleTime, as a SampledField's is, and no longer an expression
+#     of its own (Table.sample_time).
+# 80: the shadow of one part on another: FormPaint.casters (FormCaster), shadow_reach, shadow_softness, shadow_lift,
+#     shadow_spread and ground, FormCaster.lies; LightShadowed. FormPaint.torn: borders of light that run along strokes.
+#     And the W3C document's other blend modes: BlendMode.ColorDodge, ColorBurn, HardLight, Difference, Exclusion, Hue, Saturation,
+#     Color, Luminosity and PlusLighter.
+# 81: a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh, ColorBy.of,
+#     and a Surface's SampleTime.
+#     And a figure that a rig bends: Rig, SkinnedMesh, ReadChannel.RigNumber, RigProgram and SkinData with their stages.
+# 82: a fill or a stroke by a shader: ShaderPoint.Paint, a PaintUse of a Shader.
+#     And an outline whose points go through one formula of numbers they bring (MappedPath).
+# 83: which way is up in the picture of a camera near straight above what it looks at: Camera.upright, Upright.
+# 84: drawings on planes (LayerPlane, OnLayer, WorldLayer.plane, on, on_as; PlaneTurn), and the lens of a frame's camera
 #     (CameraStep.shift, aperture, focus).
-# 69: which way is up in the picture of a camera near straight above what it looks at: Camera.upright, Upright.
-version = 69
+version = 84
 fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"

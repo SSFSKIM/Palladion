@@ -10,6 +10,7 @@
 #include "frame_keys.h"
 #include "loop_request.h"
 #include "mixed.h"
+#include "palladion/daemon/jobs/build.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/ir/keys.h"
 #include "palladion/media/footage.h"
@@ -27,7 +28,7 @@ using namespace std::chrono_literals;
 class LoopPictures final : public PicturePath {
  public:
   explicit LoopPictures(const PictureAsk& a)
-      : mixed_(a.mixed), blobs_(a.q.roots.blobs), entity_(a.entity), opening_(a.opening), measured_(a.measured),
+      : mixed_(a.mixed), blobs_(jobs::blobs_at(a.q.roots.blobs)), clips_(a.q.roots.blobs), entity_(a.entity), opening_(a.opening), measured_(a.measured),
         by_(a.q, a.job, a.settings, a.opening ? LoopRequest::For::Openings : LoopRequest::For::Pictures, a.laps) {
     if (entity_ && !mixed_.empty()) throw JobError(std::string(a.job) + ": a picture made of two has no entity ids");
     if (a.mixed.empty()) packages_.push_back({&a.package, {}, nullptr});
@@ -106,9 +107,11 @@ class LoopPictures final : public PicturePath {
   const std::shared_ptr<source::SceneWorkers>& scene(std::uint32_t package = 0) {
     auto& [of, name, scene] = packages_[package];
     if (!scene) {
+      source::Brought brings;
+      brings.blobs = blobs_;
       auto open = opened_scene(*of);
-      auto footage = media::openFootage(*open->container().package(), blobs_);
-      scene = std::make_shared<source::SceneWorkers>(std::move(open), source::Brought{}, name, source::SceneWorkers::Ahead{}, std::move(footage));
+      auto footage = media::openFootage(*open->container().package(), clips_);
+      scene = std::make_shared<source::SceneWorkers>(std::move(open), std::move(brings), name, source::SceneWorkers::Ahead{}, std::move(footage));
     }
     return scene;
   }
@@ -133,16 +136,32 @@ class LoopPictures final : public PicturePath {
 
   using Loose = std::vector<eval::LooseCurves>;  // by the package
 
-  // One frame by the worker that then draws it, which has its values at hand.
+  // One frame under its name.
   std::optional<Shown> describe(std::uint32_t package, std::int64_t frame, ir::Diagnostics& d, Loose& loose) {
+    std::optional<Shown> out = own(package, frame, d, &loose);
+    if (!out || !out->beside) return out;
+    std::array<std::optional<Shown>, graph::kRecordOffsets.size()> read;
+    Near near{};
+    for (std::size_t k = 0; k < near.size(); ++k) {
+      const std::int64_t at = frame + graph::kRecordOffsets[k];
+      if (at < 0 || at >= scene(package)->scene->duration()) continue;
+      if (!(read[k] = own(package, at, d, nullptr))) return std::nullopt;
+      near[k] = &*read[k];
+    }
+    out->key = named(*out, near);
+    return out;
+  }
+
+  // By what it shows itself, from the worker that then draws it, which has its values at hand.
+  std::optional<Shown> own(std::uint32_t package, std::int64_t frame, ir::Diagnostics& d, Loose* loose) {
     ir::Diagnostics said;
     const auto description = scene(package)->describe(frame, by_.blur, said);
     if (!description) {
       for (const ir::Diagnostic& i : said.items()) d.add(*i.code, {}) = i;
       return std::nullopt;
     }
-    add_loose(*description, frame, loose[package]);
-    return shown_by(*scene(package)->scene, *description);
+    if (loose) add_loose(*description, frame, (*loose)[package]);
+    return shown_by(*scene(package)->scene, *description, by_.blur);
   }
 
   std::optional<std::vector<Shown>> describe(std::span<const std::int64_t> frames, ir::Diagnostics& d, Loose& loose) {
@@ -301,7 +320,8 @@ class LoopPictures final : public PicturePath {
   };
   std::vector<Of> packages_;
   const std::span<const W::MixedFrame> mixed_;  // PictureAsk's
-  const std::filesystem::path blobs_;
+  const std::shared_ptr<const ir::Blobs> blobs_;
+  const std::filesystem::path clips_;
   const bool entity_, opening_;
   const bool measured_;
   LoopRequest by_;

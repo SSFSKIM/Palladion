@@ -28,8 +28,9 @@ from palladion.expr import Expr, Graph, Op
 from . import nodes as N
 from . import timing as T
 from .bounds import Bounds
+from .rigs import Bent, Rig
 from .shaders import Shader
-from .tables import Table
+from .tables import Copies, Table, may_read
 
 ALL = -1  # as an instant: every one of the timeline
 _BEFORE = -2  # any frame before the scene's first: nothing has begun
@@ -116,7 +117,7 @@ def of_frame(core, at) -> Reached | None:
 
 def _at(e: Expr, seconds: float, frame: int = 0) -> float | None:
     """The number `e`, an expression of time, is at `seconds`, its parameter `frame`; None where it takes more to say."""
-    if X.holds(e, Op.Read, X.DRAWN, X.AT, X.SINCE):
+    if X.holds(e, Op.Read, *X.MOMENTS):
         return None
     v, = X.replace_leaves([e], lambda x: seconds if x.op == Op.Time else frame if x.op == Op.Param else None)
     got = float(v)
@@ -409,8 +410,14 @@ class Reached:
         if isinstance(n, (N.Text, N.Equation, Shader)):  # a glyph node takes its ink from the text it is in
             for c in (*n.children, *(n.makers() if isinstance(n, Shader) else ())):
                 self._need_seen(n, c, t)
-        if isinstance(n, Table):
+        if isinstance(n, Table):  # which is written whole, a column that nothing reads too
+            self._read(n, n.expressions(), t, t)
+        elif isinstance(n, Copies):  # and worked out at the time of what copies by it
+            self._read(n, n.table.expressions(), t, t)
+        if isinstance(n, Rig):
             self._read(n, _exprs(n.expressions()), t, t)
+        if isinstance(bent := getattr(n, "bent", None), Bent):
+            self.need(bent.rig, t)
         if isinstance(n, N.Camera) and n.upright is not None:  # the build finds it by where the camera comes from and goes
             for x in n.upright.nodes()[:-1]:
                 self.need(x, ALL)
@@ -518,7 +525,7 @@ class Reached:
 
     def _read(self, n: N.Node | None, exprs, t: int, captured: int) -> None:
         """What `exprs`, of `n`, read at frame `t` of its own time, and at `captured` what they capture."""
-        varying = [e for e in exprs if e.has_time]  # as a read does
+        varying = [e for e in exprs if may_read(e)]  # as a read does
         if not varying:
             return
         if t != ALL and X.moments_made and (past := [e for e in varying if X.holds(e, X.AT, X.DRAWN)]):
@@ -531,9 +538,8 @@ class Reached:
         met, tables = len(walked.reads), len(walked.columns)
         for e in varying:
             walked.index(e)
-        for c in walked.columns[tables:]:
-            self._need_seen(n, c.table, t)
-        for r in walked.reads[met:]:
+        rows, reads = walked.columns[tables:], walked.reads[met:]
+        for r in reads:
             at = captured if r.captured else t
             self.targets.append(r)
             if r.channel == "seen":
@@ -545,6 +551,9 @@ class Reached:
             if box:
                 for c in self.drawings(r):
                     self._need_seen(n, c, at, inside=True)
+        for c in rows:
+            self._need_seen(n, c.table, t)
+            self._read(n, c.table.expressions(), t, captured)  # a formula is worked out at the time of who reads it
 
     # -- a property's clips ----------------------------------------------------------------
     def _track(self, n: N.Node) -> dict:
@@ -616,5 +625,5 @@ class Reached:
 
     def _hidden(self, n: N.Node) -> bool:
         """Whether `n` is certainly off all through the frame, or drawn with no opacity, and all under
-        it with it (but for a light, which has none, and what cuts a group)."""
-        return self._bounds.zero(n, N.Node.visible) or self._bounds.zero(n, N.Node.opacity)
+        it with it (but for a light, which has none, and what cuts a group). A stop without opacity is where its gradient ends."""
+        return self._bounds.zero(n, N.Node.visible) or not isinstance(n, N.GradientStop) and self._bounds.zero(n, N.Node.opacity)

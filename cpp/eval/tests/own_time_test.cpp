@@ -613,6 +613,91 @@ TEST(OwnTime, AStepReadsAThingWhoseTimeIsSteppedAsTheFrameBeforeShowsItUntilThat
   }
 }
 
+// ------------------------------------------------------------------ at the opening of the film's frame
+
+/// Numbers that go by the film's frame (package.fbs Node.at_opening), one in the scene and one in each of a set of layers
+/// with times of every kind, one in another, and who reads them: beside them, in the scene, in a layer further in and in one
+/// that has nothing to do with theirs. `moves`: what goes on within a frame.
+struct Openings {
+  std::vector<std::uint32_t> numbers, readers, moves;
+  explicit Openings(Package& s) {
+    const E t = s.b.time();
+    const std::vector<std::function<void(std::uint32_t)>> times = {
+        [](std::uint32_t) {},
+        [&](std::uint32_t n) { own_time(s, n, t - 0.31); },
+        [&](std::uint32_t n) { own_time(s, n, t * 0.8); },
+        [&](std::uint32_t n) { own_time(s, n, t * 0.5); },
+        [&](std::uint32_t n) { own_time(s, n, t * 2.0); },
+        [&](std::uint32_t n) { own_time(s, n, t - floor(t / 0.35) * 0.35); },
+        [&](std::uint32_t n) { own_time(s, n, 0.7 - t); },
+        [&](std::uint32_t n) { own_time(s, n, select(lt(t, s.b.constant(0.43)), t, s.b.constant(0.43))); },  // stops within a frame
+        [&](std::uint32_t n) { hold(s, n, 2); },
+        [&](std::uint32_t n) { hold(s, n, 2), own_time(s, n, t - 0.31); }};
+    const auto number = [&](std::uint32_t up) {
+      const auto n = tracker(s, up);
+      s.base(n, P::Value, expr({floor(s.b.time() * 200.0).id, s.b.time().id}));
+      s.pkg->composition->nodes[n]->at_opening = true;
+      numbers.push_back(n);
+      return n;
+    };
+    const auto all = number(0);
+    std::vector<std::uint32_t> last{all};
+    for (std::size_t k = 0; k < times.size(); ++k)
+      for (std::size_t j = 0; j < 3; ++j) {  // by itself, and in a layer that is late and in one that is slow
+        const auto around = s.group();
+        if (j > 0) times[j](around);
+        const auto g = s.group(around);
+        times[k](g);
+        const auto n = number(g);
+        readers.push_back(square(s, g, value_of(s, n)));
+        readers.push_back(square(s, 0, value_of(s, n) * 2.0));
+        readers.push_back(square(s, g, value_of(s, all) + value_of(s, last.back())));  // of another layer
+        const auto in = s.group(g);
+        own_time(s, in, t * 0.9);
+        readers.push_back(square(s, in, value_of(s, n)));
+        moves.push_back(square(s, g, s.b.time()));
+        last.push_back(n);
+      }
+    s.t().root = s.frames(26);
+  }
+};
+
+TEST(OwnTime, WhatIsWorkedOutAtTheOpeningIsAsTheFramesStillHasItWhateverTimeIsAroundIt) {
+  Package s(24), plain(24);
+  const Openings a(s), b(plain);
+  for (const std::uint32_t n : b.numbers) plain.pkg->composition->nodes[n]->at_opening = false;
+  const auto built = build(s), without = build(plain);
+  ASSERT_TRUE(built && without);
+  const auto e = evaluator(*built), was = evaluator(*without);
+  ASSERT_TRUE(e && was);
+  std::size_t went = 0, counted = 0;
+  for (std::int64_t f = 0; f < 26; ++f) {
+    const EvaluatedScene still = was->evaluate(f * s.frame), same = e->evaluate(f * s.frame);
+    for (std::uint32_t n = 0; n < still.nodes.size(); ++n) expect_same_own(same.nodes[n], still.nodes[n], "still " + std::to_string(f) + ", node " + std::to_string(n));
+    if (::testing::Test::HasFailure()) return;
+    for (const std::uint32_t angle : {180u, 330u}) {
+      const std::vector<std::int64_t> times = e->step_times(f, {8, angle});
+      std::vector<EvaluatedScene> steps;
+      impl_of(*e).evaluate_steps(times, steps);
+      for (std::size_t k = 0; k < times.size(); ++k) {
+        const EvaluatedScene sc = e->evaluate(times[k]);
+        const std::string where = "frame " + std::to_string(f) + ", step " + std::to_string(k) + ", node ";
+        for (const auto* nodes : {&a.numbers, &a.readers})
+          for (const std::uint32_t n : *nodes) {
+            expect_same_own(sc.nodes[n], still.nodes[n], where + std::to_string(n));
+            expect_same_own(steps[k].nodes[n], still.nodes[n], where + std::to_string(n) + ", of the frame's steps");
+            if (::testing::Test::HasFailure()) return;
+          }
+        for (const std::uint32_t n : a.moves) went += sc.nodes[n].world[12] != still.nodes[n].world[12];
+        const EvaluatedScene before = was->evaluate(times[k]);
+        for (const std::uint32_t n : a.numbers) counted += before.nodes[n][P::Value][0] != still.nodes[n][P::Value][0];
+      }
+    }
+  }
+  EXPECT_GT(went, 5000u);
+  EXPECT_GT(counted, 5000u);  // without it
+}
+
 // ------------------------------------------------------------------ every kind of node, against the same without a hold
 
 /// Two paints to the bit.
@@ -631,10 +716,15 @@ void expect_same_paint(const std::optional<EvaluatedPaint>& x, const std::option
     EXPECT_EQ(a.form->shade, b.form->shade) << where;
     ASSERT_EQ(bool(a.form->base), bool(b.form->base)) << where;
     if (a.form->base) expect_same_paint(*a.form->base, *b.form->base, where + ", under the light");
+    ASSERT_EQ(a.form->casters.size(), b.form->casters.size()) << where;
+    for (std::size_t k = 0; k < a.form->casters.size(); ++k) {
+      const auto &c = a.form->casters[k], &d = b.form->casters[k];
+      EXPECT_TRUE(c.marks->points == d.marks->points && c.place == d.place && c.rise == d.rise && c.alpha == d.alpha) << where << ", caster " << k;
+    }
     ASSERT_EQ(a.form->lights.size(), b.form->lights.size()) << where;
     for (std::size_t k = 0; k < a.form->lights.size(); ++k) {
       const auto &l = a.form->lights[k], &m = b.form->lights[k];
-      EXPECT_TRUE(l.on_base == m.on_base && l.factor == m.factor) << where << ", light " << k;
+      EXPECT_TRUE(l.on_base == m.on_base && l.factor == m.factor && l.shadowed == m.shadowed) << where << ", light " << k;
       EXPECT_TRUE(l.lamp == m.lamp && l.at == m.at && l.softness == m.softness && l.gain == m.gain && l.reach == m.reach && l.stops == m.stops)
           << where << ", light " << k;
     }
@@ -802,7 +892,7 @@ TEST(OwnTime, EveryPaintIsAsInTheSceneWithoutItsLayersOwnTime) {
       over(skin, P::FillColor, second, {0.2, 0.2, 0.9});
       for (const auto lamp : lamps) {
         const auto light = s.form_light(skin, lamp, lamp == lamps[1] ? within : stops, 0.2, 0.1);
-        over(light, P::LightAt, second, {0.6});
+        over(light, P::LightAt, second, {0.6}), over(light, P::LightShadowed, whole, {0.8});
         s.pkg->composition->nodes[light]->kind.AsFormLight()->on_base = lamp == lamps[2];
       }
       // A gradient under them, that moves: in the shape's coordinates, and in its box as it is drawn.
@@ -812,6 +902,17 @@ TEST(OwnTime, EveryPaintIsAsInTheSceneWithoutItsLayersOwnTime) {
       S::FormPaintT& paint = *s.pkg->composition->nodes[skin]->kind.AsFormPaint();
       paint.base = std::make_unique<S::PaintUseT>();
       paint.base->node = dyed, paint.base->unit = inside ? S::PaintUnit::User : S::PaintUnit::Box;
+      // Two limbs before it, one in the layer and one outside, with marks that move, each fading in a group; one lies on the form.
+      paint.shadow_reach = 3, paint.shadow_softness = 0.2;
+      for (const std::uint32_t from : {g, side}) {
+        const auto held = s.group(from), arm = s.group(held);
+        S::FormPieceT bone;
+        bone.from = 0, bone.to = 1;
+        const auto bones = s.form({zero.id, one.id, one.id, s.b.constant(0.3).id, sin(t * 2.0).id, one.id, value_of(s, from == g ? in : out).id, s.b.constant(0.2).id}, {bone}, arm);
+        over(arm, P::Translation, second, {0.5, 1, 0.25}), over(held, P::Opacity, first, {0.5}), over(arm, P::LayerOpacity, whole, {0.3});
+        S::FormCasterT& by = s.cast(skin, arm, bones);
+        by.raise = 0.1, by.lies = from == g;
+      }
       s.paint_with(shape(), true, skin, S::PaintUnit::User, std::array<double, 6>{0.5, 0, 0, 0.5, 0.1, 0});
     }
     // A field in the layer, and one outside.
@@ -910,6 +1011,168 @@ TEST(OwnTime, WhatStandsOutsideIsLitByALampInALayerWhereThatIsDrawn) {
       EXPECT_NEAR(l.gain, at, 1e-9) << f << " " << n;
     };
     lit(here, f), lit(there, f - 6);
+  }
+}
+
+/// What keeps a time of its own of a layer that stands before the camera (package.fbs Node.world): the layer, a group that
+/// holds it, or one inside it.
+enum class Keeps { Layer, Around, Inside };
+/// Of `where`, the one that does.
+struct Standing {
+  std::uint32_t around = 0, layer = 0, inside = 0;
+  std::uint32_t at(Keeps where) const { return where == Keeps::Layer ? layer : where == Keeps::Around ? around : inside; }
+};
+/// A camera 20 ahead of the origin's plane, where its frame is 8 high, and a view group.
+struct Before {
+  Package& s;
+  std::uint32_t camera, view;
+  std::vector<std::uint32_t> spans;
+  explicit Before(Package& s) : s(s), camera(s.camera()), view(s.group()) {
+    s.base(camera, P::VerticalFov, constant({2 * std::atan(4.0 / 20)}));
+    s.base(camera, P::Translation, constant({0, 0, 20}));
+    s.pkg->composition->view_group = view;
+  }
+  std::uint32_t span(std::int64_t from, std::int64_t length) {
+    const auto iv = s.frames(length);
+    spans.push_back(from ? s.seq({s.frames(from), iv}) : iv);
+    return iv;
+  }
+  void entry(std::uint32_t layer, S::Stands stands, std::int64_t moment, bool as_seen = false) {
+    auto e = std::make_unique<S::WorldLayerT>();
+    e->stands = stands, e->as_seen = as_seen;
+    e->laid_out_at = std::make_unique<S::TimeAnchor>(start(span(moment, 1)));
+    s.pkg->composition->nodes[layer]->world.push_back(std::move(e));
+  }
+  /// One that is laid out at frame `moment` of its time, and stands in the world where its WorldChoice is 1.
+  Standing standing(std::int64_t moment) {
+    Standing out;
+    out.around = s.group(view), out.layer = s.group(out.around), out.inside = s.group(out.layer);
+    entry(out.layer, S::Stands::World, moment);
+    return out;
+  }
+};
+
+TEST(OwnTime, AFormInALayerOfTheWorldIsLitByALampInAnotherAsThatStandsAtTheFormsTime) {
+  // The lamp's layer comes nearer and is flat from half a second on, half as fast and late; the forms' layers go away, one in
+  // the film's time, one late, one on threes. Beside it a scene without own times, where each form has a lamp for itself and
+  // the times are written into what moves them.
+  struct Time {
+    std::function<void(Package&, std::uint32_t)> keep;
+    std::function<E(E)> written;
+    std::int64_t first;  // the frame at which it is 0
+  };
+  const Time times[] = {{[](Package&, std::uint32_t) {}, [](E t) { return t; }, 0},
+                        {[](Package& s, std::uint32_t n) { own_time(s, n, s.b.time() - 0.5); }, [](E t) { return t - 0.5; }, 12},
+                        {[](Package& s, std::uint32_t n) { hold(s, n, 3); }, [](E t) { return floor(t * 8.0) / 8.0; }, 0}};
+  const auto of_lamp = [](E t) { return (t - 0.25) * 0.5; };
+  constexpr std::int64_t kFrames = 48, kLater = 6;  // the lamp's time is 0 a quarter of a second after its reader's
+  for (const Keeps lamps : {Keeps::Layer, Keeps::Around, Keeps::Inside})
+    for (const Keeps forms : {Keeps::Layer, Keeps::Around, Keeps::Inside}) {
+      const auto make = [&](bool written, std::vector<std::uint32_t>& lit) {
+        Package s(24);
+        Before w(s);
+        w.span(0, kFrames);
+        // It is only where they are laid out that the camera counts.
+        s.tween(w.camera, P::Translation, w.span(24, 20), constant({0, 0, 20}), constant({3, 1, 17}));
+        const E zero = s.b.constant(0), one = s.b.constant(1);
+        const auto put = [&](std::uint32_t n, E x, double y, double z) { s.base(n, P::Translation, expr({x.id, s.b.constant(y).id, s.b.constant(z).id})); };
+        const auto stops = s.stop_list({{0, {1, 1, 0}}, {1, {1, 0, 0}}});
+        // `of_layer`, `t`: the time of the layer and of what is in it.
+        const auto lamp_layer = [&](E of_layer, E t, std::int64_t moment) {
+          const auto l = w.standing(moment);
+          w.entry(l.layer, S::Stands::Flat, moment);
+          s.base(l.layer, P::WorldChoice, expr({(floor(min(max(of_layer * 2.0, zero), one)) + 1.0).id}));
+          s.base(l.layer, P::Distance, expr({(of_layer * -2.0 + 10.0).id}));
+          put(l.inside, t * 4.0, 1, 0.5), s.base(l.inside, P::Scale, constant({3, 3, 1}));
+          const auto lamp = s.form_lamp({1, 0.5, 2}, l.inside), sun = s.form_lamp({3, 0, 4}, l.inside, S::FormLampKind::Far);
+          s.base(lamp, P::LampReach, expr({(t + 2.0).id})), s.base(lamp, P::LightGain, expr({(t + 1.0).id}));
+          return std::pair{l, std::array{lamp, sun}};
+        };
+        const auto form = [&](E of_layer, E t, std::int64_t moment, const std::array<std::uint32_t, 2>& by) {
+          const auto l = w.standing(moment);
+          s.base(l.layer, P::WorldChoice, constant({1})), s.base(l.layer, P::Distance, expr({(of_layer * 3.0 + 25.0).id}));
+          put(l.inside, t, 0, 0);
+          const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {0, 0, 1});
+          for (const auto lamp : by) s.form_light(paint, lamp, stops);
+          lit.push_back(s.path(l.inside, unit_square()));
+          s.base(lit.back(), P::FillOpacity, constant({1})), s.paint_with(lit.back(), true, paint);
+          return l;
+        };
+        const E t = s.b.time();
+        std::optional<std::array<std::uint32_t, 2>> shared;
+        if (!written) {
+          const auto [l, by] = lamp_layer(t, t, 0);
+          own_time(s, l.at(lamps), of_lamp(t)), shared = by;
+        }
+        for (const Time& time : times) {
+          if (!written) {
+            time.keep(s, form(t, t, 0, *shared).at(forms));
+            continue;
+          }
+          const E at = time.written(t), of = of_lamp(at);
+          const bool inside = lamps == Keeps::Inside;  // and its layer keeps the film's
+          form(at, at, time.first, lamp_layer(inside ? at : of, of, time.first + (inside ? 0 : kLater)).second);
+        }
+        s.t().root = s.par(w.spans);
+        return build(s);
+      };
+      std::vector<std::uint32_t> n, m;
+      const auto built = make(false, n), plain = make(true, m);
+      ASSERT_TRUE(built && plain);
+      const auto e = evaluator(*built), want = evaluator(*plain);
+      ASSERT_TRUE(e && want);
+      for (std::int64_t f = 0; f < kFrames; ++f) {
+        std::set<double> places;
+        const EvaluatedScene got = e->evaluate(e->grid().frame_start(f)), was = want->evaluate(want->grid().frame_start(f));
+        for (std::size_t k = 0; k < n.size(); ++k) {
+          const std::string where = "frame " + std::to_string(f) + ", form " + std::to_string(k) + ", kept by " + std::to_string(int(lamps)) + " and " + std::to_string(int(forms));
+          const auto &a = got.nodes[n[k]].paints->fill->form->lights, &b = was.nodes[m[k]].paints->fill->form->lights;
+          ASSERT_TRUE(a.size() == 2 && b.size() == 2) << where;
+          for (std::size_t l = 0; l < 2; ++l) {
+            for (std::size_t c = 0; c < 3; ++c) ASSERT_NEAR(a[l].lamp[c], b[l].lamp[c], 1e-9) << where << ", light " << l;
+            ASSERT_NEAR(a[l].reach, b[l].reach, 1e-9) << where;
+            ASSERT_NEAR(a[l].gain, b[l].gain, 1e-9) << where;
+          }
+          places.insert(a[0].lamp[0]);
+        }
+        EXPECT_EQ(places.size(), f % 3 ? 3u : 2u) << f;  // each has it where it is at a time of its own
+      }
+    }
+}
+
+TEST(OwnTime, AFormInALayerOfTheWorldIsLitAsInTheSceneWithoutItsLayersTime) {
+  // The camera moves and turns, before it a second entry begins as the first is seen, and the lamps move by clips: one lies in
+  // the form's layer, one in another that comes nearer and one flat.
+  for (const Keeps where : {Keeps::Layer, Keeps::Around, Keeps::Inside}) {
+    Package s(24);
+    Before w(s);
+    const auto whole = w.span(0, 30), first = w.span(3, 10), second = w.span(12, 12);
+    s.tween(w.camera, P::Translation, whole, constant({0, 0, 20}), constant({4, 1, 16}));
+    s.tween(w.camera, P::Angle, second, constant({0}), constant({0.2}));
+    s.tween(w.view, P::Translation, first, constant({0, 0, 0}), constant({1, 0.5, 0}));
+    const auto over = [&](std::uint32_t n, P property, std::uint32_t iv, std::vector<double> to) { s.tween(n, property, iv, from_current(), constant(std::move(to))); };
+    std::vector<Standing> layers;
+    for (const double distance : {12.0, 7.0}) {
+      const auto l = layers.emplace_back(w.standing(2));
+      s.base(l.layer, P::WorldChoice, constant({1})), s.base(l.layer, P::Distance, constant({distance}));
+      over(l.layer, P::Distance, first, {distance + 4});
+      w.entry(l.layer, S::Stands::World, 14, true);
+      s.tween(l.layer, P::WorldChoice, w.span(14, 0), constant({1}), constant({2}));
+      over(l.around, P::Translation, second, {0.5, 1, 0}), over(l.inside, P::Angle, whole, {1});
+    }
+    const std::vector<std::uint32_t> lamps{s.form_lamp({1, 1, 2}, layers[0].inside), s.form_lamp({-1, 0, 1}, layers[1].inside),
+                                           s.form_lamp({3, 0, 4}, layers[1].inside, S::FormLampKind::Far), s.form_lamp({0, 2, 1}, w.view)};
+    for (const auto lamp : lamps) s.base(lamp, P::LampReach, constant({3})), over(lamp, P::Translation, first, {-1, 1, 1.5}), over(lamp, P::LampReach, second, {5});
+    const E zero = s.b.constant(0), one = s.b.constant(1);
+    const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {0, 0, 1});
+    const auto stops = s.stop_list({{0, {1, 1, 0}}, {1, {1, 0, 0}, 0}});
+    for (const auto lamp : lamps) s.form_light(paint, lamp, stops);
+    const auto n = s.path(layers[0].inside, unit_square());
+    s.base(n, P::FillOpacity, constant({1})), s.paint_with(n, true, paint);
+    s.t().root = s.par(w.spans);
+    const auto g = layers[0].at(where);
+    expect_as_without(s, g, {n}, {g});
+    if (HasFailure()) return;
   }
 }
 
@@ -1445,6 +1708,25 @@ TEST(OwnTime, ATimeThatIsNoneIsRefusedWithItsFrame) {
   const auto b = far.group();
   shown_frame(far, b, far.b.param(0) * 1e12);
   EXPECT_TRUE(refused(far).contains("OWN_TIME_INVALID"));
+}
+
+TEST(OwnTime, OnlyTrackersAndGroupsOfThemGoByTheFilmsFrame) {
+  for (const int what : {0, 1, 2, 3, 4}) {
+    Package s(24);
+    s.t().root = s.frames(12);
+    const auto g = s.group(), in = s.group(g);
+    tracker(s, g), tracker(s, in);
+    std::uint32_t marked = what == 0 ? tracker(s) : g, named = marked;
+    if (what == 2) marked = named = square(s, 0, s.b.time());
+    if (what == 3) named = square(s, in, s.b.time());
+    if (what == 4) marked = in, square(s, g, s.b.time());  // beside it
+    s.pkg->composition->nodes[marked]->at_opening = true;
+    ir::Diagnostics d;
+    const bool refused = what == 2 || what == 3;
+    EXPECT_EQ(bool(ir::build_package(s.wire(), d)), !refused) << what << ": " << messages(d);
+    EXPECT_EQ(d.contains("PACKAGE_INVALID"), refused) << what << ": " << messages(d);
+    if (refused) EXPECT_NE(messages(d).find("(node " + std::to_string(named) + ")"), std::string::npos) << messages(d);
+  }
 }
 
 TEST(OwnTime, APictureOfAThingOutsideThatChangesIsRefusedAndOneThatStandsIsNot) {

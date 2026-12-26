@@ -503,7 +503,7 @@ class Realizer {
                    [&](std::uint32_t i) {
                      if (!at(i).visible) return false;
                      if (!layers_.apart(i)) return true;
-                     apart(i);  // nothing is ordered beside it, or beside what it holds from outside (check_layers)
+                     apart(i);  // nothing outside it is ordered beside what it holds (check_layers)
                      return false;
                    },
                    emit);

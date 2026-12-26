@@ -38,6 +38,8 @@ from palladion.text import *  # noqa: F401,F403
 from palladion.text import __all__ as _text
 from palladion.three_d import *  # noqa: F401,F403
 from palladion.three_d import __all__ as _three_d
+from palladion.field import *  # noqa: F401,F403
+from palladion.field import __all__ as _field
 from palladion.rows import *  # noqa: F401,F403
 from palladion.rows import __all__ as _rows
 from palladion.turns import *  # noqa: F401,F403
@@ -48,6 +50,8 @@ from palladion.shader import *  # noqa: F401,F403
 from palladion.shader import __all__ as _shader
 from palladion.rig import *  # noqa: F401,F403
 from palladion.rig import __all__ as _rig
+from palladion.figures import *  # noqa: F401,F403
+from palladion.figures import __all__ as _figures
 from palladion.branch import *  # noqa: F401,F403
 from palladion.branch import __all__ as _branch
 from palladion.table import *  # noqa: F401,F403
@@ -58,6 +62,8 @@ from palladion.film import *  # noqa: F401,F403
 from palladion.film import __all__ as _film
 from palladion.results import *  # noqa: F401,F403
 from palladion.results import __all__ as _results
+from palladion.maps import *  # noqa: F401,F403
+from palladion.maps import __all__ as _maps
 from palladion.compat import *  # noqa: F401,F403,E402 (last: the idioms)
 from palladion.compat import __all__ as _compat
 

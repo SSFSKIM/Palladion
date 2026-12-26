@@ -88,6 +88,42 @@ def test_a_painted_arm_bends_by_its_painting_and_its_picture_stays_on_it(pld_ir,
         arm.at_pixel(0, 0)
 
 
+def arm_picture(size=300) -> P.ImageMobject:
+    y, x = np.mgrid[:size, :size // 3]
+    on = np.hypot(x - 50, y - np.clip(y, 40, size - 40)) < 20
+    return P.ImageMobject(np.dstack([np.full((*on.shape, 3), 180, np.uint8), on.astype(np.uint8) * 255]), height=3)
+
+
+def arm_of(size=300) -> P.Rig:
+    """A painted arm that hangs, its picture empty for some way about it."""
+    arm = arm_picture(size)
+    joints = {n: arm.at_pixel(50, k)[:2] for n, k in (("shoulder", 45), ("elbow", 150), ("hand", 250))}
+    return P.Rig(joints=joints, chains={"arm": "shoulder elbow hand"}).add(arm, on="arm")
+
+
+@pytest.mark.parametrize("a", [.8, 1.4, 1.9, 2.3, -1.9])
+def test_a_painted_elbow_has_no_hole(a) -> None:
+    """The picture's empty rim lies over nothing that is painted, and no light comes through where the forearm lies on the upper arm."""
+    from palladion.rig.sheet import _nets, _seen
+
+    rig = arm_of()
+    (net, sheet), = _nets(rig).values()
+    seen, chain, r = _seen([h for h in rig.get_family() if getattr(h, "_bent", None) is not None]), sheet.way, .2
+    assert chain.hinges == (1,) and chain.edges[0] == pytest.approx((r, r), abs=.02) and chain.across[0] > r + .02
+    s, d = (v.ravel() for v in np.meshgrid(np.linspace(.05, chain.start[-1], 90), np.linspace(-.9 * r, .9 * r, 41)))
+    p = chain.joints[0] + np.c_[d, -s]
+    assert (seen(p) > .9).all()
+    pose = chain.joints.copy()
+    c, k = np.cos(a), np.sin(a)
+    pose[2] = pose[1] + (pose[2] - pose[1]) @ np.array([[c, k], [-k, c]])
+    go = chain.moved(pose)
+    assert (seen(np.nan_to_num(net.at_rest(p + chain.weights(p) @ go, go), nan=9)) > .9).mean() > .999
+    # Along the line on which the two bones meet it is whole from the elbow out to where they part, and empty from there.
+    line = pose[1] + np.linspace(.3 * r, 2.4 * r, 100)[:, None] * np.sign(a) * (np.cos(a / 2), np.sin(a / 2))
+    whole = seen(np.nan_to_num(net.at_rest(line, go), nan=9)) > .9
+    assert whole[:33].all() and (np.diff(whole.astype(int)) <= 0).all()
+
+
 def test_painted_drawings_change_places_and_bend_by_their_marks() -> None:
     a, b = (P.ImageMobject(np.roll(leaning(), k, 1), height=3) for k in (0, 20))
     at = lambda d, k: {"top": d.at_pixel(47 + k, 20)[:2], "foot": d.at_pixel(138 + k, 280)[:2]}  # noqa: E731
@@ -117,3 +153,23 @@ def test_painted_drawings_that_change_places_keep_their_frames() -> None:
     corner = a.at_pixel(0, 0)
     two = P.Drawings([a, b])
     assert "picture" in two.apart and a.height == b.height == pytest.approx(2) and np.allclose(a.at_pixel(0, 0), corner)
+
+
+def test_a_shaded_arm_bends_as_the_arm_does() -> None:
+    """The colour lies on it wherever it is painted, by the same outline and the same net, and costs no pixels."""
+    size = []
+    for shade in (0, .4):
+        arm = arm_picture()
+        if shade:
+            arm.fade_to("#3b2145", shade)
+        joints = {n: arm.at_pixel(50, k)[:2] for n, k in (("shoulder", 45), ("elbow", 150), ("hand", 250))}
+        rig = P.Rig(joints=joints, chains={"arm": "shoulder elbow hand"}).add(arm, on="arm").set_pose({"elbow": 1.4})
+        s = P.Scene()
+        s.add(rig)
+        size.append(len(s.to_wire()))
+    film, = arm.submobjects
+    assert type(arm.node) is type(film.node) is LinearPath and film.node.fill_paint.node.tinted
+    assert all(np.array_equal(a[0], b[0]) for a, b in zip(arm.node.terms, film.node.terms))
+    assert size[1] - size[0] < 3000
+    with pytest.raises(NotImplementedError, match="before it joins the figure"):
+        arm.fade_to(P.BLACK, .5)

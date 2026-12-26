@@ -7,9 +7,11 @@
 // memory. Two RGBA32Uint targets at 4 samples stay in tile memory; fsTileAdd counts and mixes into the sample it draws
 // over, in the order of the draws; tkTileFold reads every sample of the pass and writes a pixel's four words. Every
 // index is the pixel's own, bounded by the pushed extent.
+import palladion.gpu.push;
 struct TilePush {
     uint* dst;            // tkTileFold: a pixel's words {fragments, mixes, values, samples}, row after row;
                           // csTileDepth: a word a pixel
+    [MayBeNull]
     uint* notes;          // where fsTileAdd also writes its value, to device memory: for each value's last two bits,
                           // a word a sample; tkTileFold compares; null: neither
     uint width, height;   // the target's extent

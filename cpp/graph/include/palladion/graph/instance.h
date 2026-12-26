@@ -21,6 +21,8 @@
 //     raster and its implementation's optional `outputs` (exec.h); `sizes` runs after every answer, once per work a unit
 //     records, so a node under a hit is never sized, its capacities are never looked up unless its `outputs` reads
 //     them, and one that cannot be sized fails the frame only where it is produced.
+//     An instance may be made for chosen products and no picture (InstanceContext::only): it starts from them wherever
+//     this header says from the picture and the roots, and makes no ids.
 // L3. A product the resolver says to read is bound read-only; one it says to publish is produced in a unit of its own
 //     and bound read-only where it is read, or, hosted (Resolution::own_unit), in the frame's unit, which writes it in
 //     the store and reads it there; one it says to keep is a frame-local slot of the host's recording, written
@@ -37,17 +39,19 @@
 // L4. Units and their order. Each product this instance produces and publishes, but one the frame's unit hosts
 //     (Resolution::own_unit), has a recording of its own (a Producer unit) on a frame of its own, holding the
 //     publishing node and every ancestor whose product is neither published nor read; it comes before every unit that
-//     reads the product (units are listed in admission order, producers first). The frame's own work is the last unit.
+//     reads the product (units are listed in admission order, producers first). The frame's own work is the last unit;
+//     in an instance for chosen products alone that work is the products it hosts, and with none hosted it has no such
+//     unit.
 //     Which products the resolver permits (Resolution::own_unit) the frame's unit hosts is chosen once, from the
 //     answers and before anything is sized. A permitted product has a unit of its own by any of these rules, applied
 //     until none finds another; Instance::reports then names the product and the rule:
 //       - the frame's unit completed in an earlier attempt (retry): no unit is left to write it;
-//       - the instance reads a product that is not trusted (Resolution::trusted): nothing is hosted. A frame that hosts
-//         so waits for no other frame, and no circle of waits closes through it: with q made from p, frame A hosting p,
-//         frame B giving q a unit of its own that reads A's p, and A then told to read q, each would wait for the other;
-//       - a unit of its own reads it: that unit comes before the frame's;
-//       - the works of the frame's unit, kept products', ids' and shadow productions' included, can report more than
-//         kMaxCapacitiesPerSegment capacities: nothing is hosted, since a unit that hosts is one judged segment.
+//       - a unit of the instance reads a product that is not trusted (Resolution::trusted), one that structures it reads
+//         name included (Form::names_inputs): nothing is hosted. A frame that hosts so waits for no other frame, and no
+//         circle of waits closes through it: with q made from p, frame A hosting p, frame B giving q a unit of its own
+//         that reads A's p, and A then told to read q, each would wait for the other. One that no unit reads
+//         (ProductAnswer::left_out) says nothing of the others;
+//       - a unit of its own reads it: that unit comes before the frame's.
 //     A retry chooses again by the same rules, over its own answers. Either choice is safe: the one segment of a unit
 //     that hosted is rejected whole, its products with it, so a retry carries nothing of what it wrote and makes them
 //     anew in products the resolver gives it. What that unit carried from an attempt before stays the frame unit's.
@@ -85,7 +89,7 @@
 //     the run's end, and so does a segment's end (the run's later passes then run before the verdict), refused by name
 //     where that would pass a Producer unit's product's last write or a Readback root's. A product slot whose last
 //     write lies before the unit's last segment, and a root's other than a Readback root's, is kept, so a retry can
-//     carry it; a shadow slot never is. A Readback root is so never kept: its owner holds its bytes in the last
+//     carry it; a shadow slot never is, and with InstanceContext::keep_roots_only the roots alone are. A Readback root is so never kept: its owner holds its bytes in the last
 //     segment's hook (gpu::Recording::holdReadback refuses a kept slot), and a retry writes it again.
 //     After ordering, compatible private GPU temporaries with disjoint lifetimes may be one slot. Its SlotSite
 //     names the first user and the segment of the last write; all uses name that slot for dependency derivation.
@@ -193,6 +197,7 @@ struct ProductRequest {
   std::vector<std::shared_ptr<gpu::Product>> names;
   /// Kept, it would be elided: a match that fits (Executable::fits) and that no answer so far rules out covers it, were
   /// every product not yet asked for kept too. Published, it is made by its node's own work and that match is not taken.
+  /// Never of a product the instance is made for (InstanceContext::only).
   bool elidable = false;
 };
 struct Resolution {
@@ -337,11 +342,26 @@ struct InstanceContext {
   std::map<CapacityId, std::uint64_t> demands;
   ir::Hash render_epoch;
   const void* frame = nullptr;           // the frame's own data, for sizes, record and CPU work
+  /// Not empty: this instance makes these products for the store, and no picture. They are indices into Plan::products,
+  /// each a product stored Shared, in any order; another index is refused by name. The questions, the matches and the
+  /// works start at them, not at the picture and the roots: no root is made, no surface is needed, and no ids are made.
+  /// Everything else is as in the frame's own instance, so each has the key and the bytes it has there.
+  ///   - The resolver is asked for each, before anything they are made from, and is not told that a match could elide one
+  ///     (ProductRequest::elidable): what is named here has a reader elsewhere. One answered Read, or Keep (the store has
+  ///     no room for it, say), is left out, as Instance::answers shows, and an instance with none left has no unit. Where
+  ///     another that is named is made from one answered Keep, it is made and kept for that one, as any product is.
+  ///     Structures that name their inputs' (Form::names_inputs) drop out too where one of those inputs is kept; the
+  ///     others of them, promised to the store by then, are still made, each in a unit of its own.
+  ///   - The frame's unit hosts those that the resolver permits (Resolution::own_unit) by the rules it always goes by
+  ///     (L4), so that a pack of them shares one unit's scratch and has one verdict. One that a rule turns away has a
+  ///     unit of its own, and Instance::reports names the rule.
+  /// A retry makes what the attempt before it was making, whatever this says (Instance::only).
+  std::vector<std::uint32_t> only;
   /// A neighbour's frame, by its offset from this frame: the data its nodes' sizes, CPU work and record read (its
   /// extent is the preset's, as this frame's is). N4 supplies it (its worker describes the frames of its window; N1's
   /// description is random-access). Null: this frame's data for every node.
   std::function<const void*(std::int32_t offset)> frame_at;
-  /// The data of one node of this frame that is made from other data than the frame's own, by its hash (a key view, whose
+  /// The data of one node, of this frame or a neighbour's, that is made from other data than its frame's own, by its hash (a key view, whose
   /// camera is another; its own `sizes` must check it as the frame's is checked). Null, or null for a node: the frame's.
   std::function<const void*(const ir::Hash& node)> node_frame;
   /// The data of the frame's other contexts (graph.h), from context 1 on: what `frame` and `frame_at` are for context 0.
@@ -366,6 +386,12 @@ struct InstanceContext {
   /// bound. The device reaches the instance only: the plan, its memo key and everything `lower` reads stay
   /// device-free (L1).
   gpu::Device* device = nullptr;
+  /// Keeps nothing for a retry but the roots and what this instance was carried itself (SlotDecl::kept): the rest has to
+  /// last no longer than the unit that made it, so its memory needn't be the frame's own. A retry after an overflow then
+  /// makes all of the frame's unit again; the store's products stand, and so does what the verdict taught. For frames that
+  /// are seldom made again. It changes no byte of any product. Each attempt goes by its own: a retry with this off keeps
+  /// for the next one.
+  bool keep_roots_only = false;
   /// Reuse one physical slot for disjoint private GPU temporaries. Off: distinct storage as a comparison.
   bool reuse_scratch = true;
   /// Test-only (graph-check's case f, dispatch_timing.h): a Timestamp pass before and after each dispatch (every Work
@@ -635,6 +661,8 @@ struct RunSite {
 struct JudgedSegment {
   std::uint32_t segment = 0, work = 0, point = 0;
   std::vector<std::uint32_t> readbacks;  // graph slots
+  std::vector<std::uint32_t> places;     // of each of its work's capacities, in the segment's list (Unit::reported)
+  std::optional<std::uint32_t> product;  // that its work makes for the store, one of Unit::products
 };
 
 /// A stream region a unit's CPU work left written on its frame: its bytes, and all that the work's CPU call was handed
@@ -717,6 +745,9 @@ struct Unit {
   std::vector<UsePart> parts;    // per graph use
   std::vector<std::uint32_t> works;  // in program order
   std::vector<JudgedSegment> judged;
+  /// Per segment: the capacities that its judges can report, each once (Instance::capacities), which is what a verdict
+  /// needs room for (room). As many as the segment's works have, hundreds where a unit makes hundreds of parts.
+  std::vector<std::vector<std::uint32_t>> reported;
   std::vector<std::uint32_t> after;  // units of this instance admitted and submitted before it (it reads their products)
   std::vector<RunSite> runs;         // the runs it takes, in program order (L8)
   /// apple_tile (L4): the list starts and the judged segment starts this unit moved to the end of a run of render
@@ -750,6 +781,12 @@ struct ProductAnswer {
   bool held = false;         // a retry: a match an earlier attempt took elides it, and this one takes it; answered keep, not asked
   bool names_private = false;  // its structures name one this frame keeps (Form::names_inputs); answered keep, not asked
   bool elided = false;       // kept, and a match the instance took covers it
+  /// Answered Read, and no unit of the instance reads it: it was named (InstanceContext::only), or structures that name it
+  /// were and dropped out. The frame's own instance has none. It bears on no other product's place (L4), so the caller
+  /// must not wait for its trust while products this instance publishes are open: of two instances that each leave out
+  /// what the other is making, each would wait for the other. `product` is empty: the instance holds nothing of it, so
+  /// the store may let it go.
+  bool left_out = false;
   bool offset_read = false;  // a port with an offset reaches it (ProductRequest::offset_read)
   ir::Hash key;
   std::shared_ptr<gpu::Product> product;
@@ -762,6 +799,9 @@ struct Instance {
   /// or never recorded), whose sizes are empty, so a reader finds a unit's works through that unit's `works`.
   std::vector<Work> works;
   std::vector<ProductAnswer> answers;  // per plan product
+  /// The products it was made for alone (InstanceContext::only), a retry's less those that the attempts before it left
+  /// out or made; none: the frame's own instance.
+  std::optional<std::vector<std::uint32_t>> only;
   std::vector<std::uint32_t> chains;   // the plan's matches it took, in the plan's order
   std::vector<std::uint32_t> picks;    // per canonical node: the plan's member picked, in this attempt or an earlier one (0: none)
   /// Per canonical node, what the frame's attempts so far, this one included, settled, which a retry holds to (retry).
@@ -897,21 +937,24 @@ bool record(const Instance& instance, std::uint32_t unit, gpu::Recording& record
 
 // ---- The verdict ------------------------------------------------------------------------------------------------
 
-/// The distinct capacities one judged segment's judges can report (a Verdict's entries; the judge's limits, exec.h).
-/// Above a fragment's limit, since a producer unit's last segment may judge several works, and the one segment of a
-/// frame's unit that hosts products judges all of them.
-inline constexpr std::size_t kMaxCapacitiesPerSegment = 16;
-
 struct Verdict {
-  static constexpr std::size_t kMax = kMaxCapacitiesPerSegment;
   bool retry = false;   // judged to have overflowed: the frame is instantiated again (retry)
   bool reject = false;  // retry, and the unit publishes a product (Unit::products), all of which it would leave bad
-  std::uint8_t count = 0;
-  std::array<std::pair<std::uint32_t, std::uint64_t>, kMax> demands{};  // Instance::capacities index, demand
+  std::vector<std::pair<std::uint32_t, std::uint64_t>> demands;  // Instance::capacities index, demand: each once
   /// What a frame that is not retried needed of its capacities, where a judge told (Judgement::needed): for the loop's
   /// table, whose sizes would otherwise only grow. Empty with `retry`.
-  std::uint8_t needed = 0;
-  std::array<std::pair<std::uint32_t, std::uint64_t>, kMax> needs{};
+  std::vector<std::pair<std::uint32_t, std::uint64_t>> needs;
+  /// Products this unit makes for the store that are right and larger than they have to be (Judgement::smaller): each an
+  /// index into Plan::products (Instance::answers holds its key and its handle), its capacity in Instance::capacities, and
+  /// the demand at which it would be made smaller, which `needs` has as well where it has any. It sets neither `retry` nor `reject`: the
+  /// product is read as any other, by frames that would size it smaller too, and what becomes of it is the loop's to
+  /// say. With `retry` for another reason it is told all the same: where the unit is made again, `retry` sizes the
+  /// product so, if the capacity is its node's own (Fragment::node_capacities).
+  struct Smaller {
+    std::uint32_t product = 0, capacity = 0;
+    std::uint64_t demand = 0;
+  };
+  std::vector<Smaller> smaller;
   /// A judge reported a demand at an index outside its fragment's capacities (Fragment::capacities): the first such
   /// report, by its work (Instance::works) and the index it gave. No retry can size it, so `retry` is set (the frame's
   /// surface is not given) and retry() refuses the frame by name, typed Defect, rather than repeat identical work.
@@ -919,7 +962,7 @@ struct Verdict {
   std::uint32_t stray_work = 0, stray_capacity = 0;
   /// A judge found more than its executable promised (Judgement::exceeded): the first such report of the segment, by its
   /// work (Instance::works), the figure's name and both values, `reported` a lower bound. It sets `retry`, and `reject`
-  /// as an overflow would, and leaves the verdict no demands (`count` 0). retry() refuses the frame for it by name, typed
+  /// as an overflow would, and leaves the verdict no demands. retry() refuses the frame for it by name, typed
   /// Defect, before it reads any demand or a stray report of any unit or segment. None of the frame's demands is worth
   /// learning then: a caller that reads verdicts itself looks for this one first, in all of them.
   struct BrokenFit {
@@ -933,13 +976,18 @@ struct Verdict {
 /// The verdict on a judged segment, composed from the implementations' judges over the segment's readback words
 /// (recording.readback, inside its onSegment hook). It runs in the layer's Delivering role, inside onSegment, where
 /// every later segment of every frame waits behind it: pure, non-blocking, no lock of its own, no throw, no allocation
-/// (the layer's readback is its one call out). A segment that is not judged is accepted. Every capacity a segment's
-/// judges can report has a place in the verdict (the lowering refuses a unit where they could not: L5.readback), so a
-/// demand is never dropped (but where a judge reports a wrong promise, whose segment gives none: broken_fit). N4 calls the layer's reject for that segment when `reject` is set; with `retry` and no
+/// (the layer's readback is its one call out), which is why `into` comes from `room`, called before the segment is
+/// submitted. A segment that is not judged is accepted. Every capacity a segment's judges can report has a place of its own
+/// (Unit::reported, JudgedSegment::places), so its cost is one step a report however many they are, and a demand is never
+/// dropped (but where a judge reports a wrong promise, whose segment gives none: broken_fit). N4 calls the layer's reject for that segment when `reject` is set; with `retry` and no
 /// reject, it does not give the frame's surface and retries (`retry`, whose Frame::grow is the Admitting role's, once
 /// the hook has returned: when an Owner's `wait(serial)` returns, every onSegment hook and every onDone of that serial and of earlier ones has returned;
 /// onComplete callbacks of that serial run after the waiters wake, and N3 registers none).
-Verdict judge(const Instance& instance, std::uint32_t unit, std::uint32_t segment, const gpu::Recording& recording) noexcept;
+void judge(const Instance& instance, std::uint32_t unit, std::uint32_t segment, const gpu::Recording& recording, Verdict& into) noexcept;
+/// A verdict with room for all that a segment's judges can report. Copying one doesn't copy its room.
+Verdict room(const Unit& unit, std::uint32_t segment);
+/// Both, for a caller that no one waits behind.
+Verdict judge(const Instance& instance, std::uint32_t unit, std::uint32_t segment, const gpu::Recording& recording);
 
 struct SegmentOutcome {
   bool submitted = true;

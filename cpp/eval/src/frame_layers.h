@@ -130,6 +130,9 @@ class FrameLayers {
   std::optional<Drawing> drawing(std::uint32_t l, double width);
   /// Plane::map from the places at each moment, or at the middle for one that is sharp.
   std::vector<Mat4> over_the_shutter(bool sharp, const std::function<std::optional<Mat4>(std::int64_t)>& map_at);
+  /// The one move, in the layer's own space, that takes all of what layer l shows from where it stands in the middle of the shutter to
+  /// where it stands at `t`: a group's, which is written on each of its parts. The identity where they part.
+  std::array<double, 6> together(std::uint32_t l, std::int64_t t);
 
   const SceneEvaluator::Impl& e_;
   const bool whole_;
@@ -140,6 +143,8 @@ class FrameLayers {
     double stroke = 1;
   };
   Own own(std::uint32_t node, const EvaluatedScene& sc) const;
+  /// What node `node` is painted beside, by its order in the middle of the shutter; null: its own place.
+  const Ordered::Entry* beside(std::uint32_t node);
   /// The layers in the world that are shown, in paint order.
   std::vector<std::uint32_t> shown();
   /// The layer whose plane layer l is on, by the entries in force; and whether that one is smeared.

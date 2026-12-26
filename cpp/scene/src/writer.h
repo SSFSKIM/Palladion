@@ -296,6 +296,8 @@ class Writer {
   /// run()'s frame `d` with its kept layers in place of their draws (layers.h), and what of its cards stands still; null
   /// where it has none of either.
   std::shared_ptr<const FrameDescription> layered(const std::shared_ptr<const FrameDescription>& d) const;
+  /// Whether layered()'s overlay has a kept picture.
+  bool keeps_overlay() const { return std::ranges::any_of(layered_, [](const auto& s) { return s != nullptr; }); }
   /// The curves a draw of run() read while they were incomplete, in the order the snapshot names
   /// them: each path read from the scene of its shutter step while it was the frame's (a held
   /// frame's one scene).
@@ -505,6 +507,8 @@ class Writer {
     std::shared_ptr<const eval::RowWork> looks;
   };
   Rows3 rows3(const Scene& sc, std::uint32_t copies) const;
+  /// `rows`, of node `copies`, at the scene's instant as that node sees it, each table where it then stands along its samples.
+  void step(eval::RowWorking& rows, const Scene& sc, std::uint32_t copies) const;
   /// Node i's transform in the space of `above`, one of its ancestors or itself: the locals between, never an inverse.
   eval::Mat4 below(const Scene& sc, std::uint32_t i, std::uint32_t above) const;
   bool sees_sky(const Scene&) const;  // whether the camera does, a picture
@@ -617,6 +621,12 @@ class Writer {
     std::vector<float> params;
   };
   std::vector<Kernel3> kernels3_;
+  struct Shape3 {  // likewise of one whose points are data over time: where it stands along its samples
+    std::uint32_t node = 0, run = 0, draw = 0;
+    std::vector<double> along;
+    std::vector<std::shared_ptr<const std::vector<float>>> bent;  // or, of one that a rig bends, by what
+  };
+  std::vector<Shape3> shapes3_;
   std::vector<Rows3> rows3_;  // of the frame's own draws
   struct Copied3 {
     std::uint32_t node = 0, run = 0, draw = 0, rows = 0;  // rows: in rows3_
@@ -674,10 +684,11 @@ class Writer {
   /// `light`: what the node's Brightness and all above it give.
   bool painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, S::PropertyId color, float alpha,
                const std::array<double, 2>* q0, double light, LightOf light_of = LightOf::Overlay);
-  bool painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::array<double, 4>& own, std::uint32_t i, float alpha,
+  bool painted_by(Draw2& d, const eval::EvaluatedPaint& g, const EvaluatedNode& n, const std::array<double, 4>& own, std::uint32_t i, float alpha,
                   const std::array<double, 2>* q0);
   bool coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, S::PropertyId color, float alpha,
                 const std::array<double, 2>* q0, double light, LightOf light_of);
+  std::shared_ptr<const ShaderCall> worn(const EvaluatedNode& n, const eval::NodePrep& p, std::uint32_t shader) const;
   void edged(Draw2& d, const eval::EvaluatedEdge& from, const std::array<double, 2>* q0);
   /// painted() with a SoftPicture: `place` its use's, over the geometry as re-based; `sc`: the scene of the draw.
   void blurred(Draw2& d, std::uint32_t i, const eval::EvaluatedPaint& g, const Affine2d& place, const std::array<double, 4>& color,

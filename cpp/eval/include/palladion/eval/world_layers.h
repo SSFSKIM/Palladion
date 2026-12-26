@@ -211,9 +211,10 @@ struct StandingLayer {
   double along = 0;
 };
 StandingLayer standing(const LaidOut& l, double distance, double z);
+/// Whether both stand on one plane, to one part in 10^9: at one distance, whichever way the camera has turned since.
+bool on_one_plane(const StandingLayer& a, const StandingLayer& b);
 /// The layers from back to front, by their places in `layers`, which is in paint order: the farther first. Those on one
-/// plane, to one part in 10^9, lie together at the place of the farthest of them, in paint order, also once the camera
-/// has turned.
+/// plane lie together at the place of the farthest of them, in paint order.
 std::vector<std::uint32_t> back_to_front(std::span<const StandingLayer> layers);
 
 }  // namespace palladion::eval

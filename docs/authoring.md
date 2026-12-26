@@ -72,6 +72,8 @@ Start with a `ValueTracker` even where `Rotating` or `MoveAlongPath` would do. T
 
 **Run it.** From a checkout with the release tools built, `tools/env python3 scene.py --encode --lint --out preview` writes `preview/scene.mp4`, and with a narration its captions, `scene.vtt`. For the finished video add `--preset master-1080p` or `--preset master-4k`: its samples have 10 bits, so slow gradients show no bands. `--bits 8` makes one for a player that can't show HEVC Main 10. `--output-transform` with `Rec.709`, `"Display P3"` or `PQ` (HDR10) makes the video, but no still, for a place that asks for that instead of sRGB: the same colours, in other samples. While you are changing a scene, `tools/env build/release/bin/palladion preview scene.py --at 1.5` writes the full-size frame at 1.5 s, `scene.out/scene.frame.png`, before it builds the rest of the scene, then a contact sheet (`--no-sheet` leaves it out). An error elsewhere in the scene comes after the picture.
 
+A video that says that some of its frames "were drawn on the processor, not on the graphics card" is correct, but those frames take many times longer. Most often an imported drawing has a soft shade made of hundreds of shapes stacked in one place: a gradient, or one shape with `set_blur`, in place of the stack is fast again.
+
 On Linux the finished video (a `master` preset) has motion blur in every frame with 3D in it, or with a drawing [in the world](#a-drawn-scene-with-depth), by a film camera's shutter, 180 degrees; frames of flat 2D alone are sharp, and so is all that the other commands and presets write. `--shutter-angle 180` gives any of these commands motion blur of that shutter length, in degrees: 360 is the whole frame. `--shutter-steps 1` is no blur anywhere, and `--shutter-steps N` a certain number of plain steps.
 
 `P.Scene(look="vivid")` says how the light on 3D surfaces becomes colour: `film`, the default, has contrast; `vivid` keeps a surface close to the colour you gave it; `soft` is low in contrast, as 3D was drawn before there were looks. A colour that carries a meaning, blood or a coded part, keeps it best in `vivid`: in `film` and `soft` a saturated colour goes pale in strong light, so that a scarlet reads as orange. Flat 2D colours are the same in all three. `P.Film(..., look=)` is for every scene of a film that states none, and `--look` on any of these commands shows them all in one look, whatever they state.
@@ -375,7 +377,7 @@ P.run(scene)
 - **What has no distance is flat**: a title, a caption, a diagram, over the world and sharp, where it always was. `x.at_distance(None)` makes a thing flat again; after a play it stays where it is seen. `camera.label(words, at=walker)` keeps words beside a far thing as it moves; `camera.project(walker)` is where it is seen, for an arrow.
 - **What a thing turns into takes its place**: give the target of a `ReplacementTransform` no distance.
 - **`camera.animate.travel(forward, aside, up)`** goes through the world, past what is near. Moves of the camera that overlap go together as an object's do: a travel goes on while the camera turns, and a `set(look_at=...)` ends there. `camera.frame.animate.scale(.5)` zooms the flat things too, and moves in by 10 units: what stands nearer than that is passed.
-- **`camera.focus`** is what is sharp: an object, which it then follows, or a distance, counted as all are: 24 is where a thing `at_distance(24)` stands, however far the camera has travelled. **`camera.aperture`** is how soft the rest is; 0, as it starts, is all sharp, .1 is gentle, .4 strong, and more so the nearer the focus. To have a group sharp from front to back, `camera.sharp_between(girl, 40)` sets both, by things or distances. In a finished video what the camera moves past also blurs by its movement; a figure that moves by itself stays sharp. `at_distance(d, motion_blur=True)` or `False` says otherwise.
+- **`camera.focus`** is what is sharp: an object, which it then follows, or a distance, counted as all are: 24 is where a thing `at_distance(24)` stands, however far the camera has travelled. **`camera.aperture`** is how soft the rest is; 0, as it starts, is all sharp, .1 is gentle, .4 strong, and more so the nearer the focus. To have a group sharp from front to back, `camera.sharp_between(girl, 40)` sets both, by things or distances. In a finished video what the camera moves past also blurs by its movement; a figure that moves by itself stays sharp. `at_distance(d, motion_blur=True)` or `False` says otherwise; `True` blurs an object, or a group that moves as one, by its own movement too, and not parts that go each its own way.
 - **Half-transparent things in the world mix as light does**, so mist or a glass pane looks lighter there than flat. Give it less opacity.
 - Drawings at a distance and 3D solids do not share a scene yet.
 - **Solids have no lens yet**: `camera.aperture` and `.set_blur()` are refused for them, and a drawing that lies in the world by `P.InWorld` takes no blur either. Put a picture that is soft already behind them, on a thin wall: `P.Box(16, .1, 9, color=P.ImagePaint("soft.png"))`.
@@ -458,17 +460,47 @@ P.run(scene)
 
 - **The camera** looks at `look_at` (a point, or an object to follow) from `distance`, `azimuth` round and `elevation` up. Set them, animate them (`view.animate.set(look_at=ball, distance=12)`, `.orbit(azimuth, elevation)`), or give them a value: `view.azimuth = X.time() * .1` goes slowly round. **`at`** puts it at a place instead, `P.Camera(at=(0, -10, 2), look_at=ship)`: there it stays and turns after the ship. `view.animate.set(at=(4, -6, 3))` goes straight there, a move of the angles goes round, and each goes on from where the last one ended. `view.at + 3*P.OUT` is 3 higher than now. To glance aside on the way, play two moves at once: `travel = view.animate(run_time=6).travel(9)`, `scene.play(travel, view.animate.set(look_at=ship).at(travel.start + 2))`. `P.MoveAlongPath(view, way)` leads it along any curve, `P.Curve3D(points)` or the points themselves, evenly for the eye. In place of a `run_time`, `view.animate(picture_speed=.25)` takes as long as the picture needs to go no faster than a quarter of the frame's width a second; .1 is calm, .5 hurried. A `distance`, by either, goes by ratio, so that a flight from 1e7 to 1 takes as long for each power of ten, with no more said. Straight above what it looks at, the azimuth stated last says which way is up; with none, x runs to the right. `view.roll` leans the picture, counterclockwise. `view.set(look_at=ship, seen_at=2*P.LEFT + P.UP)` keeps the ship at that place of the frame, whatever moves, by turning the camera; `seen_at` is animated as the others are, and takes an area's middle, `page.area("stage").get_center()`. For a camera flown or tracked, `at=` and `turn=` take the data's place and its turn, four numbers x, y, z, w or a rotation matrix. Where the data says which way it looks and which way is up, `view.set(at=p, look_at=p + forward, up=up)`: `up` is then up in the picture, as near as it goes, until a `roll` is stated. A smaller distance with a wider `fov` makes near things larger beside far ones.
 - **2D things lie in the frame, in front.** Titles, formulas and layouts need nothing said. `view.label(words, at=ball)` keeps words beside a thing of the scene, upright and sharp; `view.project(point)` is the place in the frame for an arrow or a brace. `P.InWorld(mob)` puts a flat thing into the scene itself, as a sign on a wall.
+- **Turned things,** a pot, a vase: `P.SolidOfRevolution(P.Polygon((0, 0, 0), (.046, 0, 0), (.06, .088, 0), ...), axis=P.UP)` turns a shape of the x-y plane, whose left edge is on the axis, about y; `.rotate(90*P.DEGREES, axis=P.RIGHT)` stands it up along z.
 - **Solids:** `Sphere`, `Box(width, depth, height, bevel=.1)`, `Cylinder`, `Cone`, `Torus`, `Dot3D`, `Line3D(a, b)`, `Arrow3D(a, b)`. `P.Extrusion(shape, depth)` draws a flat shape up, its holes too; `P.SolidOfRevolution(profile, axis=P.RIGHT, angle=turned.value)` sweeps one about an axis. `P.Tetrahedron(edge_length)`, `Octahedron`, `Dodecahedron`, `Icosahedron`, `P.ConvexHull3D(*points)` and `P.Polyhedron(corners, faces)`, a face as the numbers of its corners, have parts of their own: `body.faces[2]`, the ball `body.graph[0]` and the rod `body.graph.edges[0, 1]`, seen with `graph_config={"edge_config": {"stroke_width": 2}}`. They move, turn about any axis (`P.Rotate(gear, P.PI, axis=P.RIGHT)`) and are placed as 2D things are. A radius, a height or an end follows a value: `P.Line3D(a.live.get_center(), b.live.get_center())`.
 - **Curves and surfaces:** `P.Curve3D(lambda t: (X.cos(t), X.sin(t), t/4), t_range=(0, 12))`, or `P.Curve3D(points)` through the points of a simulation; `P.ParametricSurface(f, u_range=, v_range=)`; `P.Mesh(vertices, faces)`; on axes `ax.plot_surface(lambda x, y: x*y)`. `Create` draws curves, lines, axes and formula surfaces on; a closed solid comes with `GrowFromCenter` or `FadeIn`.
 - **Colour that says something:** a formula's surface is coloured by its height, with thin lines along u and v, until you say otherwise: `color=P.BLUE` gives it one colour and no lines, `lines=(10, 36)` so many cells each way, `lines=False` none, `lines=P.SurfaceLines(color=P.RED, stroke_width=3)` others. `color_by="x"` or `"y"`, or `color_by=lambda u, v: ...`, any number that is a formula of u and v and may follow a value; `palette="viridis"` and `color_range=(low, high)` say which colour a number has. `P.Mesh(vertices, faces, color_by=numbers)` takes a number for each vertex, `vertex_colors=` a colour for each.
+- **A mesh that bends as data says:** `P.Mesh.from_samples(24, points, faces)` draws water, cloth, a simulation or any surface you solved yourself: `points` are moments by points by x, y, z, 24 moments a second, and `faces` hold for them all. Between two moments each point goes along a curve, so a frame may lie anywhere between them. Give `dict(place=points, velocity=v, foam=foam)` for more: with the solver's own speeds, a second, motion blur and slow motion are right where things turn or hit, and any other name is a number at each point for `color_by="foam"`. `sliding=True` says that the points are a grid's through which the thing moves, a height field over fixed x and y. `time=.25*X.time()` plays it slowly, `time=tracker.value` holds it or runs it back; after its last moment it stays. For long or large ones give a generator that yields one moment at a time: each is packed and stored as it comes, a million points in 10 to 15 MB. Its place in the scene, its colours and its light are as any mesh's; what is asked of its size is answered for the first moment.
 - **An image on a surface:** `P.Sphere(color=P.ImagePaint("earth.jpg"))` wears a picture beside the script, or an array of pixels, once round and upright, its left edge at +x (a map of the Earth that begins at 180° W wants `.rotate(P.PI)`); so do a `Box` on each face, a `Cylinder`, a `Cone`, a `Torus`, a `ParametricSurface` over its domain and a `Mesh` by its `uvs=`. `repeat=(14, 20)` lays it so many times across and up, `angle=` turns it and `offset=` slides it, 1 a whole picture on, and each may follow a value (on a flat shape it does [more](#paper-cloth-a-photograph-on-a-shape)): `P.ImagePaint("stripes.png", repeat=8, offset=(X.time() / 4, 0))`. Where the picture is not opaque the surface lets light through; with `alpha_cutoff=.5` it has holes there instead, as leaves, a fence or lace need: `P.ImagePaint("leaf.png", alpha_cutoff=.5)`. `roughness=` and `metalness=` take one too, white for 1 and black for 0; `normal=P.ImagePaint("bricks_normal.png")` gives a flat wall its joints in the light, and `occlusion=` darkens what lies deep. Afterwards they are said by the same words, `ball.set(roughness=.2)`, `ball.set_color(P.ImagePaint(...))`, and a roughness or metalness that is a number is animated, `ball.animate.set(roughness=.9)`.
 - **A model from a file:** `robot = P.Model("robot.glb", height=2)` reads a glTF file beside the script, 2 high along z, its front towards you. `print(robot.parts())` lists its parts, and `robot["left arm/hand"]` is one of them, an object like any other: `robot["head"].animate.shift(P.OUT)`, `P.Rotate(robot["lid"], P.PI/2, axis=P.RIGHT)`, which turns about its middle, or about `about_point=`. `robot.made_of("paint").set_color(P.RED)` takes all parts in one material of the file. The images on it come with it. A file that has what is not drawn yet, a coat of lacquer or thick glass, stops the build and says what to write to go without. Its own cameras and lamps are not brought. `scene.play(robot.motion("walk", times=3), robot.animate.shift(4*P.RIGHT))` plays an animation of the file, three times over, while the whole of it moves; `print(robot.motions())` lists them. One that bends a body on a skeleton is refused by name: only parts that move as they are can be animated yet.
 - **Numbers and names of axes** (`numbers=True`, `names=`) face the camera and are never hidden, so leave the numbers off where a surface covers the axes.
-- **Light in the air:** `glow=True` on a solid, or `ball.set_glow()`, is light round it in its own colour, as wide as the solid is, and the solid shines in that colour itself, so that it is no darker on the side away from the lamps; `P.Glow(color=, size=, strength=, white=)` says more, as it does [in 2D](#shadows-glows-focus). `P.Halo((0, 4, 3), radius=1.5, color="#ffd9a0", strength=2)` is such a light round a bare point. It adds to what is seen through it, and solids hide the part that is behind them. A lamp that is on looks nearly white itself: `glow=P.Glow(white=1)`. None of this lights what stands around it: that takes a `Light` at the same place. In a lit scene the colour is a luminance, as a surface's own light is, and `strength` above 1 makes it brighter than white paper.
+- **Light in the air:** `glow=True` on a solid, or `ball.set_glow()`, is light round it in its own colour, as wide as the solid is, and the solid shines in that colour itself, so that it is no darker on the side away from the lamps; `P.Glow(color=, size=, strength=, white=)` says more, as it does [in 2D](#shadows-glows-focus). `P.Halo((0, 4, 3), radius=1.5, color="#ffd9a0", strength=2)` is such a light round a bare point. It adds to what is seen through it, and solids hide the part that is behind them. A lamp that is on looks nearly white itself: `glow=P.Glow(white=1)`. None of this lights what stands around it: that takes a `P.Lamp` there. In a lit scene the colour is a luminance, as a surface's own light is, and `strength` above 1 makes it brighter than white paper.
 - **Light that goes one way:** `P.LightCone((0, 0, 3), (0, 0, 0), radius=1.2, color="#ffe2b0")` is a lamp's light seen in dusty air, from the lamp to where it ends softly, 1.2 wide there; with `lamp=1` it is a beam, as wide everywhere. `P.LightShaft(window, direction=(1, 0, -1), length=6, color="#ffd9a0")` falls through a window, which is a thin `P.Box` or its four corners. `strength=` makes either brighter. Nothing that stands in one throws a shadow into it.
 - **Mist:** `P.Haze(half_at=40)` hides half of what is 40 away from the camera and three quarters at 80, in the scene's background unless it has a `color=`, or under a photograph as the sky in the light of its horizon, so that things fade into the distance. `P.Haze(half_at=12, color="#8fa3bd", floor=0, height=1)` lies on the ground and is a third as thick 1 above it. `haze.animate.set(half_at=10)` draws it closer. Both move, fade and change colour as solids do, throw no shadow and are not seen in a mirror. In a lit scene their colours are light, which the scene's look develops; `unlit=True` shows them as you gave them. Scripts to start from: `examples/street_lamps` (bulbs that glow, their cones, a haze and a mist on the ground) and `examples/church_window`. A Mac doesn't draw light and mist in the air yet, and says so; a Linux machine with an NVIDIA card does.
-- **Light** is there without a word: three large lamps that fit what the camera first sees, a warm one from the side that casts the shadows and two softer ones, with a little light from all round (`P.Scene(fill_light=0)` leaves that out). Any lamp of your own (`from palladion.core import Light`) takes their place, and throws shadows where it says `casts_shadows=True`; so does a sky or an environment, `Light(kind="sky", casts_shadows=True)`, which things then darken where they shut it out. `casts_shadows=False` takes the shadow of one thing away, `metalness=` and `roughness=` say how it shines, `P.Scene(look=)` how the picture is developed.
+- **Light** is there without a word: three large lamps that fit what the camera first sees, a warm one from the side that casts the shadows and two softer ones, with a little light from all round (`P.Scene(fill_light=0)` leaves that out). Any lamp of your own takes their place ([below](#a-lamp-of-your-own)); so does a sky or an environment (`from palladion.core import Light`), `Light(kind="sky", casts_shadows=True)`, which things then darken where they shut it out. `ball.casts_shadows = False` takes the shadow of one thing away, `metalness=` and `roughness=` say how it shines, `P.Scene(look=)` how the picture is developed.
 - **A photograph as the sky:** `P.Scene(sky="harbour_dusk.hdr")` lights the scene with a picture of all directions and shows it behind everything, moving with the camera as the world would. It takes the place of the lamps that are there without a word, and the picture's sun is a lamp of its own that throws shadows. The file is a `.hdr` or an `.exr`, twice as wide as high (search for "HDRI"). `P.SkyPicture("harbour_dusk.hdr", ...)` in its place says more: `turn=30*P.DEGREES` brings another part of it before the camera, `strength=.5` dims it and `color=` tints it, `seen=False` leaves your `background` behind the scene and keeps the light. Later it is `scene.sky`: `scene.play(scene.sky.animate.set(strength=.2, turn=90*P.DEGREES))`, and `scene.sky.remove(scene.sky.suns[0])` takes the sun out of the light. Two things are not there yet: matte things are lit by how high the light comes from and not from which side, but for the sun, and shiny things don't mirror the picture. `P.Scene(sky="#9db8d8")` is a clear sky of a colour, which gives light alone.
+
+### A lamp of your own
+
+```python
+import palladion as P
+
+scene = P.Scene(camera=P.Camera(look_at=(1.6, 0, .8), distance=13, azimuth=-80*P.DEGREES, elevation=18*P.DEGREES))
+floor = P.Box(14, 10, .1, color=P.GREY_B).move_to((0, 0, -.05))
+ball = P.Sphere(radius=1, color=P.BLUE).move_to((0, 0, 1))
+door = P.Box(1.6, .2, 2, color="#203040", roughness=.15).move_to((4, 0, 1))
+
+key = P.Lamp((-4, -5, 6), size=(2, 2), aim=ball)
+moon = P.Lamp(direction=(.8, .5, .6), color="#89a9ff", strength=.4)
+scene.add(floor, ball, door, key, moon)
+scene.play(ball.animate.shift(2*P.RIGHT), key.animate.set(strength=1.5, size=(4, 1)))
+scene.play(key.animate.aim_at(door), P.FadeOut(moon))
+
+glint = P.Lamp((2, -6, 5), size=(1, .6), strength=.5).mirror_in(door, at=(4, -1, 1), distance=4)
+scene.play(P.FadeIn(glint))
+P.run(scene)
+```
+
+- **`P.Lamp((-4, -5, 6), size=(2, 2), aim=ball)`** is an evenly bright panel that shines at the ball, wherever either goes; the larger, the softer its shadows and highlights. **`P.Lamp(direction=(.8, .5, .6))`** is far away on that side, a sun or a moon. A lamp isn't seen.
+- **`strength=1` is a well exposed picture** by that lamp alone, measured once as it comes on, so there is no number to find; a second lamp is usually weaker. `power=` in lumens (a panel) or `illuminance=` in lux says it in units instead.
+- **Every number is its own**, in `.animate.set(...)` as in `lamp.set(strength=1 + .1*X.sin(9*P.time()))`, which flickers. It moves, fades and is copied as a dot is. A lamp is no shape: from one to another it is `P.FadeTransform(a, b)`.
+- **It casts shadows**, softer the larger it is; `casts_shadows=False` takes them away, for the whole film. `P.Scene(fill_light=0)` leaves out the little light from all round.
+- **A highlight where you want it:** `glint.mirror_in(door, at=point, distance=4)` stands a panel where the camera sees it in the door at that point, as in a mirror; `glint.always.mirror_in(...)` keeps it there while camera and door move. It throws no shadows then unless it says `casts_shadows=True`, for the place is often below the floor.
+- **A drawing beside solids** is lit by the same lamp, from where the camera sees it: `scene.add(key)`, and `fox.set_light(key)` ([below](#light-on-a-drawing)). A lamp that is only given to the drawing and not added stands in the picture, x to the right and y up, as in a scene of drawings.
 
 ### Thousands of one thing
 
@@ -500,6 +532,76 @@ P.run(scene)
 - **A simulation** is `P.Rows.from_samples(fps, dict(place=positions, turn=turns), size=sizes)`, each array moment by row by numbers. Between two moments a copy goes straight on, or by its `velocity=` and `spin=` where they are among the samples: with them 24 a second look smooth. `there=` says which rows exist at a moment, and `time=.25*X.time()` plays it slowly.
 - **The whole field** is an object: move it, turn it, fade it, `P.FadeIn(field)`. One copy, `field[17]`, is there to be read: a label stands beside it, the camera follows it, `field[17].get_center()` places something else.
 - A row may read another, `nodes[r.start].place`, so that the edges of a network follow its nodes.
+
+## Maps and globes
+
+The world, a continent or one country, from real borders, as drawings:
+
+```python
+import palladion as P
+
+scene = P.Scene()
+earth = P.Globe(radius=3, look_at="Korea", relief=True)
+scene.add(earth)
+scene.play(earth["Korea"].animate.set_fill("#ff5a4d"), run_time=1)
+name = earth.label("Seoul")
+way = earth.route("Seoul", "Dubai", "Rotterdam", height=.05)
+scene.play(P.FadeIn(name), P.Create(way), earth.animate.set(look_at="Middle East"), run_time=4)
+scene.play(earth.animate.set(projection="equal earth"), run_time=3)            # the globe opens into a map
+scene.play(earth.animate.set(look_at="Egypt", zoom=1), run_time=3)
+P.run(scene)
+```
+
+- **The view is animated as a whole:** `earth.animate.set(look_at=, zoom=, tilt=, roll=, turn=, projection=)`. `look_at` is a country, a group ("Asia", "European Union"), a town, a `P.Place(lat=…, lon=…)` or a list of them, and `zoom=1` fills the room with it. Finer borders come by themselves as it gets nearer. `P.WorldMap("equal earth", within=page.area("map"))` is flat from the start; the projections are "globe", "equal earth", "natural earth", "winkel tripel", "mollweide", "mercator" and "equirectangular". `region=("Korea", "Japan")` draws only these lands.
+- **A route followed:** `scene.play(P.Create(way), earth.animate.set(along=way), run_time=8)` keeps the end of the line in the middle while it is drawn, as near as the view was (`zoom=.6` first: a wider look round a town). `look_at=way` is all of it.
+- **A country is a drawing**, `earth["Korea"]` or `earth["대한민국"]`: `set_fill`, `set_stroke`, `shadow=`, `glow=`, `animate`. `earth.others("Korea")` are all but it. `earth["Korea"].copy()` is a still drawing of it, off the map: `scene.add` it, then move, scale or `Transform` it into something else. `earth["Greenland"].true_size()` is such a copy with the shape it has from above and the size it would have at the map's equator, to lay beside another land. Other parts: `earth.sea`, `.coast`, `.borders`, `.rivers`, `.graticule`, `.relief`: each is there once it is asked for.
+- **Colour the lands by a number:** `world.animate.set(color_by={"Korea": 12.1, "Japan": 8.5}, palette="viridis", color_range=(0, 20))`.
+- **Names and places** stay where they belong while the view moves and go behind the globe with it: `earth.label("Seoul")`, `side=P.UP` puts a town's name off a line beside it, `language="ko"` for the map or one label (with a `font=` that has the letters), `earth.pin("Busan", P.Star(outer_radius=.1))` for a drawing of your own. `earth.point_at("Busan")` is the point itself, for the end of an arrow: a drawing moved there would shine through from behind the globe.
+- **Thousands of places from data** are one drawing: `quakes = earth.dots(lat=lats, lon=lons, radius=.014 * 1.7 ** (magnitudes - 4.5), times=years)`. `scene.play(P.Create(quakes), run_time=8)` brings each when its time comes, from the first to the last, and `quakes.time` is that time, to animate or for a counter to show, `P.Integer(quakes.time.value, group_with_commas=False)`.
+- **What lies under the borders:** `relief=True` is the light and shade of mountains. `ground="satellite.jpg"` is a picture of the whole Earth with even meridians and parallels, `P.GroundPicture("alps.png", box=(5, 43, 17, 49))` one of a part. `P.FieldPaint` is measured numbers in colours, still or changing:
+
+```python
+import numpy as np
+import palladion as P
+
+scene = P.Scene()
+lat = np.linspace(89, -89, 90)[:, None]
+warming = np.stack([year / 10 * (1 + 2 * np.clip(np.sin(np.radians(lat)), 0, 1)) * np.ones((1, 180)) for year in range(11)])
+heat = P.Field.from_samples(1, warming, y=(89, -89), x=(-179, 181), wrap="x", time=0)   # years by rows by columns, one a second
+earth = P.Globe(radius=3, look_at="Asia", ground=P.FieldPaint(heat, palette="coolwarm", color_range=(-3, 3)))
+scene.add(earth)
+scene.play(heat.animate.set(time=10), run_time=4)                                       # from the first year to the last
+P.run(scene)
+```
+
+  y is the latitude of the first and the last row and x the longitude of the columns, in degrees; under `wrap="x"` its second number is where the columns begin again. [The same paint](#numbers-on-a-grid-in-colours) goes on any shape. `earth.lay(another)` lays one more over it, `P.FadeIn` brings it on.
+- **Disputed borders** are dashed, and a land belongs to whom most states recognise. `borders_by="France"` draws them as France does, `borders_by="control"` by who holds them.
+
+## Numbers on a grid in colours
+
+`P.Field` is numbers at even places, and `P.FieldPaint` shows them where a colour goes: a heat map, heights, a spectrum.
+
+```python
+import numpy as np
+import palladion as P
+
+scene = P.Scene()
+x, y = np.meshgrid(np.linspace(0, 10, 101), np.linspace(0, 5, 51))
+heat = P.Field(20 + 60 * np.exp(-((x - 4) ** 2 + (y - 2) ** 2) / 3), y=(0, 5), x=(0, 10))      # rows are y, columns x
+axes = P.Axes([0, 10], [0, 5], x_length=10, y_length=5)
+sheet = axes.plot_field(heat, palette="magma", lines=10)                                       # a line at each ten degrees
+scene.add(sheet, axes)
+probe = P.Dot(axes.c2p(1, 1), color=P.WHITE)
+scene.play(P.FadeIn(probe), run_time=.5)
+scene.play(probe.animate.move_to(axes.c2p(9, 4)), sheet.get_fill_color().animate.set(color_range=(20, 50)), run_time=2)
+P.run(scene)
+```
+
+- **On any shape**, `P.Circle(fill_color=P.FieldPaint(heat), fill_opacity=1)`: the field fills the shape's box, `x=(2, 6)` a part of it does. One of a single axis is a band of colours, along x or up y as the axis is named.
+- `palette=` is a name, a list of colours, or of (colour, value) pairs; `color_range=(20, 80)` what its ends stand for; `steps=6` makes even steps. They are animated by the paint: `paint.animate.set(color_range=(0, 5))`. A colour that lets light through, `"#ff700000"`, does so in the picture.
+- **One that changes** is `P.Field.from_samples(fps, samples, y=…, x=…)`, moments first, and goes by its `field.time`.
+- **Places without a number** (a field takes no NaN) are a second column: `ok = np.isfinite(a)`, `f = P.Field(dict(heat=np.where(ok, a, 0), there=ok * 1.0), y=…, x=…)`, `P.FieldPaint(f["heat"], shown=f["there"])`; `missing="#888888"` gives them a colour.
+- The field is read in the script too: `heat(4, 2)` is the number there, and `heat(probe.x, 1)` follows.
 
 ## Graphs and flowcharts
 
@@ -534,8 +636,8 @@ P.run(scene)
 - **It lies in the shape's own box**, and goes with the shape. For one light over several shapes give each the same gradient `across=` their group. `start=` and `end=`, two points of the scene, or `at=` and `radius=`, place it by hand. Both count where things stand before the first play.
 - **A tracker may stand for any of its numbers**: a colour, its place, its opacity, an end.
 - A linear gradient does not turn into a radial one: lay a second shape over the first and fade it in. Letters take one colour each: `text.set_color_by_gradient(a, b)`.
-- **`blend=`**, or `.set_blend(...)`, says how a thing meets what lies below: `"plus"` and `"screen"` add light, `"multiply"` darkens as a shadow does, `"overlay"` and `"soft-light"` tint. It holds for the whole scene.
-- **`brightness=`**, or `.set_brightness(...)`, multiplies the light of a shape, a line, words or a layer: `.4` dims it and leaves what is behind it covered, where an opacity would let that through. In [a scene with depth](#a-drawn-scene-with-depth) it goes above 1: a flame, a spark, a wave of light, `P.Line(a, b, brightness=6, blend="plus")`, are brighter than white paper, and where such lines cross their light adds up. What lies flat on the frame shines like that too once the camera has [a finish](#glow-colour-and-grain-of-the-whole-picture), `scene.camera.set(bloom=1)`: without one it ends at white, and a number above 1 is refused. `it.animate.set_brightness(9)` flares up.
+- **`blend=`**, or `.set_blend(...)`, says how a thing meets what lies below: `"plus"` and `"screen"` add light, `"multiply"` darkens as a shadow does, `"overlay"`, `"soft-light"` and `"hard-light"` tint. `"color"` gives what lies below the hue of what lies on it and keeps its light and dark, so a drawing in greys is coloured by one shape over it; `"hue"`, `"saturation"` and `"luminosity"` take that one part. `"color-dodge"` burns out toward white where the light is, `"color-burn"` deepens the shadows, `"difference"` and `"exclusion"` turn colours over. `"darken"` and `"lighten"` keep the darker or the lighter of the two. `"plus-lighter"` is `"plus"` that also covers: take it for one picture that fades into another inside a `P.Layer`, where the two then add up to a whole, and `"plus"` for light. The names are those of design tools and of CSS. In a [`P.Layer`](#build-a-picture-from-layers) a mode meets what the layer holds and nothing below it. It holds for the whole scene.
+- **`brightness=`**, or `.set_brightness(...)`, multiplies the light of a shape, a line, words or a layer: `.4` dims it and leaves what is behind it covered, where an opacity would let that through. In [a scene with depth](#a-drawn-scene-with-depth) it goes above 1: a flame, a spark, a wave of light, `P.Line(a, b, brightness=6, blend="plus")`, are brighter than white paper, and where such lines cross their light adds up. What lies flat on the frame ends at white. `it.animate.set_brightness(9)` flares up.
 
 ### Paper, cloth, a photograph on a shape
 
@@ -635,6 +737,7 @@ P.run(scene)
 - **What the file hides is there and not shown**, so other mouths and hands can wait in it: fade one out and another in.
 - Its middle is at the origin. `height=` or `width=` sizes it. `fill_color=` and the other colours paint the whole file.
 - Gradients, clips, masks, shadows, blurs and images are the file's. SVG has no stroke whose width changes along it; a path may say one itself, `data-widths="0 .5 1 .2"`, a share of `stroke-width` for each point of its `d`, control points included. What could not be carried is said once, by element and line; `strict=True` stops there.
+- **A typeface that is neither in the file nor here is a limit.** Its text is set in a face of the same widths where there is one (Arial, Helvetica, Times, Courier, Calibri, Cambria, Verdana and their like), else in a plain one, and the import says which took the place of which. For the typeface itself, turn the text into outlines in the drawing program and export again.
 - `P.Transform` of one part into another is not there yet. Fade between two parts.
 
 ### A picture from a file
@@ -652,7 +755,8 @@ P.run(scene)
 
 - PNG, JPEG, WebP and GIF, or an array of numbers from 0 to 255, height by width, grey or with 3 or 4 colours. Transparent stays transparent. `height=` or `width=` sizes it; `pixelated=True` keeps its pixels square. A picture has its own colours: no `set_color` changes them. It turns into another with `P.FadeTransform`.
 - `crop=(x, y, width, height)`, in pixels, takes one part of a sheet, and `.at_pixel(x, y)` is where a pixel of the picture is in the scene.
-- Give a picture you push in on more pixels than the frame has: at twice the size it needs twice as many.
+- Give a picture you push in on more pixels than the frame has: at twice the size it needs twice as many. A frame of 1080p shows 135 pixels a unit, of 4K 270; what is finer isn't seen, and makes the film's package larger by 4 bytes a pixel. What is empty about a painting costs nothing.
+- `arm.copy().fade_to("#3b2145", .4)` is the picture four tenths of the way to a colour, what is empty staying so: an arm or a leg on the far side. It has no pixels of its own.
 
 ### A generated shot
 
@@ -670,6 +774,32 @@ P.run(scene)
 - The clip fills the frame while it plays, wherever the camera is, over what is on screen then. What comes on after it lies over it, so it takes titles, arrows and formulas. Its sound plays with it.
 - **Until it is bought** a striped plate stands in for it, for as long, so nothing moves when the clip comes. `palladion-materializer run scene.py` buys a draft; `first=True` and `last=True` give the model the scene's frames before and after it, which join it to them without a jump.
 - Of a clip with another shape than the frame's the edges are cut away.
+
+### Painted frames, one after another
+
+A smith at his anvil in ten paintings, `art/smith/smith1.png` to `smith10.png`, on nothing. They are one object, which shows one of them at a time:
+
+```python
+import palladion as P
+
+scene = P.Scene(fps=24)
+room = P.FullScreenRectangle(fill_color="#3a3350", fill_opacity=1, stroke_width=0)
+smith = P.Drawings("art/smith/*.png", height=6, shadow=P.Shadow(offset=(.4, 0), blur=.3))
+fire = P.FullScreenRectangle(fill_color=P.LinearGradient("#ff9a3c", ("#ff9a3c", 0), direction=P.RIGHT), fill_opacity=1, stroke_width=0, blend="soft-light")
+scene.add(room, smith, fire)
+
+scene.play(P.Act(smith, [0, 1, (2, 3), (3, 6), (4, 1), 5], times=3))     # he strikes three times
+scene.play(P.Act(smith, {.5: [6, 7], 1.2: 9}), smith.animate(run_time=1.5).shift(P.RIGHT))
+P.run(scene)
+```
+
+- **A list is an exposure sheet**: `[0, (2, 3)]` holds the first picture for two frames of 24, on twos, and the third for three. `fps=12` counts frames of 12 a second. Each changes at its moment, with nothing between. `times=3` goes round and round, the last hold too.
+- **Or say when**: `P.Act(smith, {0: 3, .25: 4, .42: 5}, within=0)` holds each until the next moment. A list may be at a moment, and that may be a spoken word: `{voice.cue("strikes"): [2, 3, 4], voice.cue("rests"): 9}`. Its last picture stands until the next moment, and what that says is there at once. Without `within=0` a row runs through the pictures on the way: `{.75: 8}`, a splash.
+- **Files go in the order of the numbers in their names**, and are counted from 0. With names of your own, `P.Drawings({"up": P.ImageMobject("up.png", height=6), "hits": ...})`, write `P.Act(smith, ["up", ("hits", 1)])`; these change at their moments unasked. `smith.set(drawing="hits")` is one at once.
+- **Paint all of them on one size of page**, the feet in one place: then he stands still. Pictures of other sizes lie by their middles; shift each before you give them.
+- **It moves, grows and fades as one thing**, and has one shadow, glow or blur, of whichever picture is shown: `smith.animate.set_blur(.1)`. One light over him and the room is a gradient above both, as here.
+- **A package keeps pictures as plain pixels**, 4 bytes each, but none of a frame's empty margin. Ten that fill 700 x 1100 are 31 MB. Paint them as large as they are seen.
+- A figure of parts that you pose, in place of a painting for each moment, is [below](#a-figure-that-acts).
 
 ### A drawn picture as shapes
 
@@ -796,10 +926,11 @@ P.run(scene)
 - **`P.Lamp(candle, front=1.4)`** is where the candle is, that far in front of the picture: near it, and it lights an edge; further, and it lights the front. **`P.Lamp(direction=(-.8, .5, .3))`** is far away on that side, a moon or a sun. A lamp isn't seen, and needn't be added to the scene: draw the flame.
 - **`fox.set_light(lamp, moon)`** lights every filled shape of a drawing, a group or an artwork you brought in. The first lamp counts: from it come a border where light turns, the light, and hot light. The colours follow from each shape's own, at every place of it, so a gradient, a picture or a brush texture is lit as it is painted, `set_color` goes on working, and an eye stays dark. A second lamp that is far away also draws a thin edge on its side.
 - `color=` is the lamp's and `shade=` the colour of what no lamp reaches. `lamp.front`, `.strength` and `.reach` (where it is half as strong) are trackers, and a lamp fades and moves as a dot does.
-- **`stuff="skin"`**, `"hair"`, `"cloth"` or `"fur"` has the borders painted as on that: wide and calm on skin, in flat dabs on hair and cloth, in fine hairs on fur. For a drawing of several colours say it for each: `stuff={"#c98a5a": "skin", "#efe7d6": "hair"}`. `palette=` and `form=` take that too, and the drawing stays one body.
-- `fox.light.more` brings the light further round him, `fox.light.edge` makes its borders wider; both are trackers. `grain=` and `brush=` make them rougher; `grain=0, brush=0` gives clean borders.
+- **`stuff="skin"`**, `"hair"`, `"cloth"` or `"fur"` has the borders painted as on that: wide and calm on skin, in flat dabs on hair and cloth, in fine hairs on fur. A `P.Face` and a `P.Head` are skin by themselves, and what is laid before them, behind them or `loose` is hair. For a drawing of several colours say it for each: `stuff={"#c98a5a": "skin", "#efe7d6": "hair"}`. `palette=` and `form=` take that too, and the drawing stays one body.
+- `fox.light.more` brings the light further round him, `fox.light.edge` makes its borders wider; both are trackers. `grain=` and `brush=` make them rougher, and `torn=`, from 0 up, has them end in whole brush marks, as a painter leaves them: a border of light or of a shadow breaks into dabs, each on one side of it. `torn=0` gives soft painted borders, `grain=0, brush=0` clean ones.
 - By hand: `palette=P.Palette(shade="#46263f", seam="#b23f1e", light="#ea8a42", hot="#ffc684")`, and a form of what the drawing doesn't say, `form=P.Form(P.Ball(head, .5), P.Capsule(chin, nose, (.2, .08), height=(.3, .5)), P.Dent(eye, .12, .1), melt=.06)`. A piece's place is a point or an object, which it follows.
-- A group is lit as one body, as it stands when you say it; what grows out of nothing by a value, as what it grows to. An arm that will swing in front of the rest is a body of its own: `body.set_light(lamp)` and `arm.set_light(lamp)`. Each body brings a picture of its brush marks, up to 2 MB, or 5 of fur (`grain=0, brush=0`: none): light by itself only what moves by itself. The marks are as fine as a frame shows them as the film begins and as it ends, with the camera at its nearest; what is large only in between, light at that size. A figure with joints (`P.Rig`), a `P.Face` and `P.Drawings` see to that themselves: `boy.set_light(lamp)` takes each limb, his head and what lies on it for bodies of their own, and the light, its brush marks included, bends with them.
+- A group is lit as one body, as it stands when you say it; what grows out of nothing by a value, as what it grows to. An arm that will swing in front of the rest is a body of its own: `body.set_light(lamp)` and `arm.set_light(lamp)`. Each body brings a picture of its brush marks, up to 8 MB (`grain=0, brush=0`: none): light by itself only what moves by itself. The marks are as fine as a frame shows them as the film begins and as it ends, with the camera at its nearest; what is large only in between, light at that size. A figure with joints (`P.Rig`), a `P.Face` and `P.Drawings` see to that themselves: `boy.set_light(lamp)` takes each limb, his head and what lies on it for bodies of their own, and the light, its brush marks included, bends with them.
+- Its parts throw shadows on one another by themselves: the head on the neck, an arm on the coat. A member of the group throws one as a whole on what was drawn before it, so keep an arm with its hand in a group of its own; a single shape that lies on another, a cheek or a fold, throws none. A figure needs no groups: each limb, the head and all else that goes by itself throws one wherever it is moved, a raised arm on the chest and on the face. `casts=[arm, beard]` says by hand which do; it may name what is lit by itself, or not at all, and stands in front, `coat.set_light(lamp, casts=[staff])`. **`shadow=0`** says that none does; it is .9 unless you say, and `fox.light.shadow` is its tracker. The hand that holds the lamp takes no light from the rest, and `direction=` lamps throw no such shadow.
 - A lit drawing is moved, scaled, turned and copied like any other, and its light goes with it. A copy stands under the same lamp; copied in one group with the lamp, it has a lamp of its own.
 - A part may be lit by itself after its group was, or not at all: `flame.set_light(None)`. A text and a shape that turns into another have no such light yet.
 
@@ -903,10 +1034,11 @@ scene.play(ball.animate.shift(.8*P.UP))
 P.run(scene)
 ```
 
-- **Say the acting in poses at their seconds**, `P.Act(girl, {.4: UP, 1.7: girl.rest})`, not joint by joint. It draws back before it goes and passes where it stops, and the hand comes after the elbow. `push=0` takes that out, `push=1.5` says it louder; `overlap=` is how much later each joint is. A pose names only what it moves, so a walk and a wave go together. A moment may be a spoken word, `{voice.cue("hello"): UP}`. A pose at 0 is how the act begins, from its first frame.
+- **Say the acting in poses at their seconds**, `P.Act(girl, {.4: UP, 1.7: girl.rest})`, not joint by joint. It draws back before it goes and passes where it stops, and the hand comes after the elbow. `push=0` takes that out, `push=1.5` says it louder; `overlap=` is how much later each joint is. A pose names only what it moves, so a walk and a wave go together. A moment may be a spoken word, `{voice.cue("hello"): UP}`. A pose at 0 is how the act begins, from its first frame. `within=.4` is how long a change takes at most: she stands still until then. A moment that is a pair, `{(5.2, 6.4): UP}`, says when one begins and when it is there.
 - **`P.Act(value, {.3: 1, .8: .2, 1.4: 0})`** takes a `P.ValueTracker` through numbers in the same way, resting where two neighbours are equal: a blink, a flame, how far a door is open. `push` is 0 for it unless you say it.
 - `UP | {...}` changes a pose, `P.mix(A, B, .5)` is one between, `UP.mirrored()` the same on the other side, `UP.only("right arm")` a part of it.
 - **`{"hips": {"shift": (0, -.4)}}`** in a pose takes the body down and her knees bend: her feet stay where they stand whatever the body does. So she crouches before a jump, sits, leans over to one side. What takes her with her feet is `girl.shift(...)`.
+- **`{"chest": {"twist": .5}}`** in a pose turns the shoulders about the back, the left one forward, and `{"hips": {"twist": -.2}}` the hips. Seen from the side the near shoulder goes one way and the far one the other. A body drawn on the back's chain or on marks goes with its limbs: the armhole stays round the arm as it swings, reaches or shrugs, the belt and its knot go with the cloth, and the waist takes up the rest. A walk and a raised arm do it by themselves; a part put on a joint, `on="chest"`, goes whole.
 - **`P.Walk(girl, to=door)`** or `by=-3`: her feet don't slide, at any speed. `mood=` is "usual", "tired", "proud", "sneaky", "happy", "shy", "old", "hurried", "jog", "run" and others; some of several, `{"tired": .4, "sneaky": .3}`; or one after the other on the way, `["sneaky", "run"]`. `stride=.9, bounce=.1, lean=.2` change one thing of it, `push=` all of it.
 - **Four legs go as two do.** A figure drawn from the side with two pairs of legs, `P.Rig(..., profile="right", chains={"back": "hips loin chest neck head", "hindleg": "hips hip knee hock paw", "foreleg": "chest shoulder elbow wrist hoof"}, sides=("hindleg", "foreleg"))`, has `mood=` "walk", "trot", "canter", "gallop", "bound" and the moods, and `["walk", "trot", "gallop"]` on the way.
 - **`P.Act(bird, {.18: DOWN, .4: UP}, times=9)`** goes round and round: wings that beat, their tips trailing by `overlap=`, a tail that wags, a fish whose bend runs down its back.
@@ -915,8 +1047,11 @@ P.run(scene)
 - **Put a figure together in any order**: a part stays where it is seen and goes with the figure from there, one that was moved, posed or goes by a value too.
 - `alive=1` lets her breathe and shift her weight by herself.
 - What hangs comes after: `loose={"tail": P.Spring(1.7, .25)}` for a chain, a braid, a sash. `P.Spring(2, .3).follow(x.value)` is the same for anything else.
-- **`P.Drawings({"open": hand, "fist": fist})`** is several drawings of one part, shown one at a time or, where they have the same paths, blended: `on="right hand"`, then `{"right hand": "fist"}` in a pose. `P.Drawings(..., along="turn")` is one value along a row of views, `P.Drawings("art/splash/*.png", height=2.4)` a row of files. `marks=` names the same places in each, by which one bends toward the next.
-- **`P.Face(head, eyes=..., brows=..., mouth=...)`** is a head that turns and a face that acts, on places you read off the drawing: `P.Act(face, {.2: {"surprised": 1, "nod": 5*D}, 1.4: "happy"})`, `face.animate.look_at(bird)`.
+- **`P.Drawings({"open": hand, "fist": fist})`** is several drawings of one part, shown one at a time or, where they have the same paths, blended: `on="right hand"`, then `{"right hand": "fist"}` in a pose. Draw a hand `"relaxed"` first and a `"fist"` beside it: a run, a march and a stomp close it by themselves (`fist=0` leaves it open), and a pose that says `"open"` goes over that. `P.Drawings(..., along="turn")` is one value along a row of views, `P.Drawings("art/splash/*.png", height=2.4)` a row of files. `marks=` names the same places in each, by which one bends toward the next.
+- **`P.Face(head, eyes=..., brows=..., mouth=...)`** is a head that turns and a face that acts, on places you read off the drawing: `P.Act(face, {.2: {"surprised": 1, "nod": 5*D}, 1.4: "happy"})`.
+- **She looks at things**: `{"gaze": {"at": bird, "head": .3}}` in a pose, of a face or of a figure that wears one, at a point, a place by its name or an object, which she then follows. The eyes are there in two or three frames and the head comes after, `head` of the way, the eyes giving back what it takes on. She goes on looking until another pose says a gaze; `{"gaze": None}` ends it. By itself it is `face.animate.look_at(bird)`. `{"look": (.2, 0)}` moves the irises by themselves, 1 being the edge of the eye: for a last correction, not to aim.
+- **A face is still between its changes.** Lids take .16 seconds, brows .3, a mouth .4, a head .6, just before the pose's moment, but a turn that goes on through a pose doesn't stop there. `within={"brows": .1}` changes one of these, `within=float("inf")` has it move all the time.
+- **`overlap={"eyes": -.1, "mouth": .06}`**: the eyes a tenth of a second before the rest, the mouth after.
 
 ### Your own drawings, traced or painted
 
@@ -932,14 +1067,167 @@ boy = P.Rig(joints={"shoulder": shoulder, "elbow": elbow, "hand": hand}, chains=
 boy.add(arm, on="arm")                                             # the painting bends with the arm
 ```
 
-- A painted part, `P.ImageMobject`, bends by what is painted of it: leave what is round it empty. A drawing, `P.trace("boy.png", crop=..., ground="white")` or `P.SVGMobject`, bends path by path, can be lit (`boy.set_light(lamp)`) and follows a theme. The same rig takes either, or both.
-- Type the joints straight where the drawing is straight. `boy["elbow"].bend = -1` says to which side the elbow goes as the hand reaches: right of the way from shoulder to hand, 1 left of it.
-- Where a limb goes under another part, draw it on under there: the end of a thigh is seen when the leg swings.
+- A painted part, `P.ImageMobject`, bends by what is painted of it: leave what is round it empty. The far arm and leg are the near ones once more, `arm.copy().fade_to("#3b2145", .4)`, before they join the figure. A drawing, `P.trace("boy.png", crop=..., ground="white")` or `P.SVGMobject`, bends path by path, can be lit (`boy.set_light(lamp)`) and follows a theme. The same rig takes either, or both.
+- Type the joints straight where the drawing is straight. A drawn or painted limb whose joint is called elbow or knee bends there as one does, within its own thickness, with a point outside and the two halves touching inside. A `P.Limb` and any other chain, a tail, a sash, go round as a hose does; `round=.3` on a part makes it so for a sleeve. `boy["elbow"].bend = -1` says to which side the elbow goes as the hand reaches: right of the way from shoulder to hand, 1 left of it.
+- Where a limb goes under another part, draw it on under there: the end of a thigh is seen when the leg swings. In an armhole paint the bare shoulder, not the dark of an empty sleeve: some of it is seen beside the arm.
+- Draw the toes on past a last joint where they begin, `"leg": "hips hip knee foot toe"`: they bend there and lie flat on the ground as the heel comes up. The same goes for any limb whose drawing goes on past its last joint.
 - A forearm out of a sleeve is a stretch of the arm: `chains={"arm": "shoulder elbow hand", "fore": "elbow hand"}`, the forearm `on="fore"` and over it the sleeve `on="arm", round=.3`, which bends close about the elbow and keeps that inside.
-- A painted head turns and acts as a drawn one does: have the bald head without eyes, brows and mouth, and the hair apart, painted in register, then `face = P.Face(head, eyes=..., brows=..., mouth=..., ink={"white": P.LinearGradient("#b99a86", "#f3e6d6"), "iris": P.LinearGradient("#1c0a08", "#8a4a24"), "brow": "#4a2412"})` and `face.add(hair, over=1.32, loose=P.Spring(2.4, .26))`. What is behind the hair, seen as he turns, is a dark shape `behind=True`.
-- **A head that turns all the way is drawn from several sides**, a `P.Face` for each with its own hair, and is then one face: `head = P.Head(front, quarter, side)`, `P.Act(head, {.4: {"turn": 1.57, "happy": 1}, 2: {"turn": -1.57}})`, `head.animate.look_at(bird)`. `turn` is 0 at us and 1.57 at positive x, and the other side is the mirror picture. Say `view=` of each, .6 for three quarters, 1.57 from the side, where a face has one eye and brow, `eyes={"right": ...}, brows={"right": ...}`, and `mouth=` goes from its corner to the edge of the face. Views some 30 degrees apart, painted to one size, change without a jump.
+- A painted head turns and acts as a drawn one does: have the bald head without eyes, brows and mouth, and the hair apart, painted in register, then `face = P.Face(head, eyes=..., brows=..., mouth=..., ink={"white": P.LinearGradient("#b99a86", "#f3e6d6"), "iris": P.LinearGradient("#1c0a08", "#8a4a24"), "brow": "#4a2412"})` and `face.add(hair, over=1.32, loose=P.Spring(2.4, .26))`. What one sees behind his head between the locks, as he turns, is made of the hair by itself; `lined=False` leaves it out. Hair at the nape that you painted goes on with `behind=True`.
+- **A head stands on a neck of its own.** Have the head painted without a neck, and the neck and shoulders by themselves from the front, the neck going on up behind the jaw to the height of the nose: `P.Face(head, ..., neck=(x, y), collar=(x, y), body=bust)`, `neck` where the head turns and `collar` where the neck comes out of the shoulders. It stays as long and as thick as you drew it however he nods, and his shoulders come round a little after a large turn: `follows=.3` of it, 0 leaves them. `bends=.5` is how much of a nod is in the neck. Painted in one with its neck and shoulders, a head has `collar=` alone.
+- **A head that turns all the way is drawn from several sides**, a `P.Face` for each with its own hair, and is then one face: `head = P.Head(front, quarter, side)`, `P.Act(head, {.4: {"turn": 1.57, "happy": 1}, 2: {"gaze": {"at": bird, "head": .8}}})`. `turn` is 0 at us and 1.57 at positive x, and the other side is the mirror picture. Say `view=` of each, .6 for three quarters, 1.57 from the side, where a face has one eye and brow, `eyes={"right": ...}, brows={"right": ...}`, and `mouth=` goes from its corner to the edge of the face. Views some 30 degrees apart, painted to one size, change without a jump: the eyes, the mouth and the outline of the hair of the two meet. Give the neck and shoulders once, under all of them: `P.Head(front, quarter, side, body=bust, collar=(x, y))`.
 - **`hair.set_shadow(P.Shadow(atop=True, color="#4a1420", opacity=.55, blur=.09, offset=(-.12, -.2)))`** before it is added: its shadow falls on what of the figure lies below, the brow and the ear, and on nothing beyond. So does an arm's on the coat, a belt's, a hat's. It works in any `P.Layer`.
 - Cloth and hair bend by places on them: `boy.mark({"hem": (.2, .5)}, on="hips", loose=P.Spring(4, .5))`, then `boy.add(tunic, on=("collar", "waist", "hem"))`.
+
+## A solid figure that acts
+
+A solid figure is an artist's model with its rig, seen in 3D. It is moved by the same poses, and no bone of it need be known.
+
+```python
+import palladion as P
+
+girl = P.Figure("rain")                                    # stands at the origin, faces -y, 1.65 m tall
+table = P.Box(1, .5, .03, bevel=.006, color="#8a5a3c", roughness=.6).move_to((0, -.5, .85))
+cup = P.Cylinder(radius=.035, height=.09, color="#f4efe6").next_to(table, P.OUT, buff=0).shift((-.2, .08, 0))
+bird = P.Sphere(radius=.05, color="#e0483e").move_to((1.1, -1.2, 1.7))
+aside = cup.get_center() + (.3, 0, 0)
+
+scene = P.Scene(fps=24, background="#5b6470")
+view = scene.camera
+view.set(look_at=(0, 0, 1.25), distance=2.6, azimuth=-80*P.DEGREES, elevation=5*P.DEGREES, fov=26*P.DEGREES)
+scene.add(girl, table, cup, bird)
+scene.play(P.Act(girl, {
+    0: {"gaze": cup, "head": {"nod": -.08}, "mouth": {"press": .3}},
+    1.0: {"right hand": {"at": cup, "with": "palm", "by": (-.04, .01, 0), "palm": "in", "fingers": {"forward": 1, "in": .3}, "hold": 1, "holds": cup}},
+    2.0: {"right hand": {"at": "mouth", "by": (0, -.05, -.04)}},
+    2.9: {"gaze": {"at": bird, "head": .6}, "brows": "up", "eyes": {"wide": .5}, "mouth": {"oh": .2}},     # she hears it, over the cup
+    3.7: {"right hand": {"at": aside, "holds": None}},
+    (3.6, 5.0): {"mouth": {"smile": .8}, "eyes": {"smile": .5}, "brows": {"up": .3}, "head": {"tilt": .12}},
+    4.6: {"right hand": {"at": "right side", "relaxed": 1}},
+}), view.animate(run_time=5).set(look_at=girl["head"], distance=1.5))
+P.run(scene)
+```
+
+- **Which there are:** a figure is a folder of files, in `~/.local/share/palladion/figures` or where `PALLADION_FIGURES` says; a name that isn't there is answered with those that are, and [a model of your own](#a-figure-of-your-own) becomes one with a command. `print(girl.words())` says all that poses may say of this one: its expressions, the shapes of eyes, brows and mouth, the places its hands go to. `girl.sheet(path="words.png")` draws each of them as a small picture of its face.
+- **Look at the acting before you draw the film.** `girl.act(POSES).strip(3, 5, .125, path="strip.png")` draws moment after moment with what moves under each, in seconds and without the scene; `of="body"`, `of="right hand"` or `of="mouth"` says what of it. An act is good or bad by its timing, and only a run of moments shows that. `strip` knows one figure and nothing of the scene: two who play together are looked at with the `--strip` of the script. `girl.act(POSES).where("head", 15)` is where a part of it is at a second: a head goes far with every reach, and a thing that a hand brings to it is best placed from there. Then draw a few frames of the scene for light and composition, `python3 scene.py --at 2.5`, or a run of its frames, `--strip 60-90`.
+- **A pose's moment is when it is there.** Until it has to set out a thing stands still: eyes take .16 s, brows .3, a mouth .4, a head .6 at most, a hand .3 to .9 by how far it goes, one after the other. That is what makes it look alive, so say a slow change as a pair, `(3.6, 5.0): {...}`, when it begins and when it is there. `within={"head": 1}` and `overlap={"mouth": .3}` change it for a whole act, of a part or of one control or word, `within={"jawOpen": .15}`. A pose names only what it changes: what it doesn't name stays. The parts of a pose are not there all at once: eyes and hands on the moment, brows a tenth later, a mouth .17 and a head that follows a look up to half a second. An act lasts until the last of them is there, so what comes after it in time is best a pose of the same act, or is counted from `act.run_time`. Say no `run_time` on an act: that stretches every moment of it. `scene.wait(1)` or another animation beside it holds the end.
+- **`"gaze": cup`** has it look at a thing, wherever that goes, at a point, or at a part of another figure, `boy["head"]`; `None` is straight ahead. The eyes go first and the head follows by its share: `{"at": bird, "head": .6}`. With 0 the head goes by its pose and turns only by what the eyes can't reach, some 30 degrees aside and 20 up; `"head": "still"` leaves it where it is, so that the eyes alone slip to a thing. What `"head": {"turn": ..., "nod": ...}` says is added to the share. For a thing on a table .1 to .2 is enough: with more, hair hides the eyes. Who stands right over a table shows us the top of the head even so: have it go down to the thing, `"hips": {"shift": (0, -.1, -.3), "nod": -.2}` with both hands on the edge, or sit; give the head 0 of the look and lift it, `"head": {"nod": .2}`; and put the camera behind the thing, low, so that thing and face are in one picture. A neck has its limits: what lies behind it is looked for only after chest or feet have turned. It blinks as it turns far, which can hide the very glance you mean: `"blink": False` in the same pose leaves that out. `{"at": boy["head"], "by": (0, -.4, 0)}` looks beside it. When and at what somebody looks tells more than any expression, so begin there.
+- **The face:** an expression by its name, `"face": "worried"` or `{"happy": .6}`; a feature's shape, `"brows": {"sad": .6}`, `"eyes": {"wide": .5, "smile": .2}`, `"mouth": {"smile": .7}`, one side alone, `"left brow": {"up": 1}`; or a single control, `"mouthSmileLeft": .4`, `"jawOpen": .2`. Little is much in a close-up: begin at half. What is on one side alone, a smirk, one brow, belongs on the side that the camera sees. A feature that a pose names has what the pose says and nothing of before, so a smile goes by `"mouth": "rest"`. Real feelings don't set in everywhere at once: `7.0: {"mouthSmileLeft": .5}, 7.12: {"mouthSmileRight": .5}, 7.4: {"eyes": {"smile": .4}}` is one side first and the lids last.
+- **The body** is `"hips"`, `"chest"`, `"neck"`, `"head"`, each `{"turn": left, "nod": up, "tilt": to its right shoulder}` in radians, and the hips `"shift": (left, forward, up)` besides: `{"hips": {"shift": (0, 0, -.2)}}` bends the knees, since the feet stay. **It sits** by `{"hips": {"at": stool}}`, on top of what is there, with its feet under its knees; a seat is .45 high and its table .72. On a bench each sits where it stood before it; `"by"` counts from its middle. Chest and shoulders go after a hand that reaches and after a look far aside by themselves; what you say is added. `"right shoulder": {"up": .3}` shrugs. `"breath": 1` is a chest that is full.
+- **Hands are put on things,** never bent joint by joint: `{"right hand": {"at": cup}}`, a thing, a point `(x, y, z)`, or a place of its own, `"chin"`, `"mouth"`, `"left hip"`; `"right side"` lets it hang. `"with"` is what of the hand is there: `"palm"` unless you say `"fingers"`, `"pinch"` or `"wrist"`. On a thing, palm and fingers lie on the side that the palm looks at. `"by": (x, y, z)` says it yourself, how far from the thing's middle, x to the figure's left and -y forward: `"by": (-.075, 0, 0)` with a `"pinch"` is the left edge of a letter 15 cm wide. `"fingers"` and `"palm"` are where they point: `"forward"`, `"back"`, `"up"`, `"down"`, `"in"` to its middle, `"out"`, or several, `{"up": 1, "in": .3}`. How it is held: `"relaxed"`, `"flat"`, `"open"`, `"fist"`, `"point"`, `"pinch"`, `"hold"`, `{"at": cup, "hold": 1}`, or two by halves, `"relaxed": .5, "fist": .5`; a finger alone is added to that, `"index": .3` or `"thumb": -.2`, 1 as in a fist, and `"spread": 1` parts them. `"turn"`, `"nod"` and `"tilt"` turn the hand about what it is on. `"right elbow": "out"` where the arm goes the wrong way, and `"down"` for one that takes or holds something before it with a pinch: without that the elbow stands up beside it like a wing. An arm is as long as it is: what is too far is not reached, so step or lean first. From a stool .65 to .7 m from its hips is comfortable, and at .85 it lies on the table. A wrist bends as far as a wrist does: told to point where it can't, the elbow goes round for it, and the hand comes as near as it gets. A hand has weight by itself: shoulder and chest set out before it, the wrist leads, it comes in slowly, and what is held up in the air drifts a little; so give it time, .4 or more between two places. A pose close after another that lies on the way it takes anyway is passed without a stop, which makes an arc of it: `1.0: {...}, 1.25: {...}, 1.6: {...}`. Say it as a point; where a hand takes something it stops. Don't leave it hanging in the air when it has said what it had to: `{"right hand": {"at": "right side"}}`, or onto the table. Hands go through what lies on their way until you say `girl.keep_off(table)`, or `keep_off(table, shelf)`, once before her acts: from then on they go round it, over the nearest edge. `{"left foot": {"at": step}}` puts its sole on top of a thing, or at a point; `"nod"` below 0 lifts the heel.
+- **`"holds": cup`** in a hand's pose: from that moment the thing goes with the hand, as it lies there then. While it does, `"at"` says where the thing goes, upright as it was taken: `{"right hand": {"at": aside, "holds": None}}` puts it down there and lets go. Say `"holds": None` before you send the hand anywhere else, or the thing comes along. `{"at": (0, -.33, 1.2), "nod": 45*P.DEGREES}` lifts a letter and turns its face to the reader. The other hand helps by `{"left hand": {"at": letter, "with": "pinch", "by": (.075, 0, 0), "palm": "up"}}` a moment later, and then goes where the letter goes. It goes on being turned so until a pose says another `"nod"`, or says anew where palm and fingers point. A thing that is taken from above and lifted to the face wants a `"nod"` of 75°, or the hand is before it. Another hand, or another figure's, takes it by saying the same, [in one play if you like](#two-who-react-to-each-other). What flies to a hand is caught in the same play, `ball.animate.shift(...)` beside the act; if a later line reads where the thing is, let it arrive in a play before. What it has from the first frame on is added to the hand, `girl["right hand"].add(pen)`, and so is a hat to `girl["head"]`; there x is to its left, -y forward and z up.
+- **Where it stands:** `girl.shift((1, 0, 0))`, `girl.rotate(40*P.DEGREES, axis=P.OUT)` turns it to its left. Places in poses are the scene's, wherever it stands. One unit is a metre, so a face fills the frame from 1.2 m with `fov=20*P.DEGREES`, and a head and shoulders from 1.8. `look_at=girl["head"]` keeps the camera on it. How large it stands says what the shot is about: whole, from 4 to 6 m at the same angle, for where it is and that it goes; to the knees or the waist for what it does; the face for what it thinks, and nobody reads a thought in a face less than a fifth of the picture high.
+- **Several shots of one scene** are cuts of its camera: `cut = lambda at, **where: view.animate(run_time=0).set(**where).at(at)`, each in the same play as the acts, `scene.play(P.Act(...), cut(2.7, **FACE), cut(4.3, **THING))`. A look, then what it looks at, then the face again is how one tells what somebody thinks. Where the camera stands in the figure's own place, take it out for that shot: `P.Do(scene.remove, girl).at(4.3), P.Add(girl).at(5.7)`; its act goes on meanwhile.
+- **`alive`** is breath, blinks and small unrest, 1 unless you say `P.Figure("rain", alive=.5)`; `girl.alive.animate.set_value(0)` freezes it. `P.Act(girl, POSES, blinks=(2.5, 6.4))` places blinks beside its own: one before a change of mind reads as a thought. `P.Figure("rain", blinking=0)` has none but those.
+- **What hangs swings by itself:** a ponytail stays behind as she sets out, swings past as she stops, and comes to rest. `P.Figure("rain", loose={"ponytail": P.Spring(1.2, .2)})` has it slower and longer about it, `inertia=1.5` thrown further, `None` held still; a name that isn't there is answered with those that are.
+- **Light:** without a word of yours it has a portrait's three lamps. For your own begin with **`girl.lamp(scene.camera)`**: a lamp placed from where the face looks, 45° to that side of its front on which the camera is and 35° above, which lights both eyes and lets the further cheek go darker. `scene.add(girl.lamp(view), girl.lamp(view, 3, side=150*P.DEGREES, color="#8fa6e8"), P.Mobject(Light(kind="fill", color="#59606e")))` is a face lit, parted from the ground by a second lamp behind it, and what a room sends back (`from palladion.core import Light`). The number is lux: 5 to 7 for the lamp that leads, 3 to 4 from behind; a fill's strength is how light its colour is. Its front is the one that it has at that line; `looks_at=boy["head"]` places the lamp for where it is going to look. `side=-45*P.DEGREES` lights the side away from the camera, for a darker face; `girl.lamp(window)` has the light come from there. `size=.3` is harder and `size=1.5` softer, `away=` how far it stands. **In a room by day or evening** the sun leads, `sun = Light(kind="directional", casts_shadows=True)`, `P.Mobject(sun.aim((1, .25, -.4), illuminance=14))`: for the sun `aim` takes the way that its light goes, and walls with a window in them throw its patch on floor and table. Beside it 2 to 3 lux from the window's sky, a `rectangle` as large as the window and just inside it (it lights only what is before it), one or two for what the lit things throw back, and a fill that isn't too dark, `#59606e`: what neither sun nor sky reaches, the inside of a hand, has nothing but that. It is a light like any other: place your own by `lamp = Light(kind="rectangle", size=(.8, .8), casts_shadows=True)`, `lamp.translation, lamp.color = (-1, -1.6, 2.2), "#ffd9ae"`, `scene.add(P.Mobject(lamp.aim((0, 0, 1.45), illuminance=5)))`. A lamp behind a head needs `casts_shadows=True`, or it shines through it on teeth and eyes. The spot of light in its eyes comes from your lamps by itself; `P.Figure("rain", eye_light=.5)` has it half as bright, 0 leaves it out.
+- `P.mix`, `|`, `.mirrored()`, spoken words as moments, `girl.animate.set_pose(...)` and two acts at once are as [above](#a-figure-that-acts). It is drawn on Linux so far.
+- **`P.Walk(girl, to=door)`** walks it over the scene's floor, on two legs or on four, and it stops before a thing with room for its knees and before another figure at a talk's distance; `before=.8` says how far from its middle. It turns to where it goes: on two legs on the spot first where that lies behind it, on four round a bend. `facing=window` is what it looks to at the end, `through=[(1, 0), (2, 1)]` places on the way, which then is a curve; `by=1.5` goes straight ahead, `by=-.5` backward, `facing=boy` alone turns it where it stands. `mood=`, `push=` and the numbers of a gait are those of the [drawn figures](#a-figure-that-acts). `ground=lambda x, y: ...` is the floor's height, for a stair or a hill.
+- **A walk is added to the act,** so play both at once: `self.play(P.Walk(girl, to=table), P.Act(girl, {.3: {"gaze": table}, 1.8: {"right hand": {"at": "chin"}}}))`. Arms that hang swing, one that is somewhere stays there. Let it look at the thing before it sets out, a third of a second or more: a walk that no look has asked for is a figure being moved. Then a gaze on the way, and a face that knows why it goes. The walk takes the time of its steps; after the last one it stands for half a second until the arms are at rest, which is where the next act may already begin.
+- **It sits down and stands up:** `P.Walk(girl, to=stool, facing="away")` has it stand before the stool with its back to it, then `P.Act(girl, {(0, 1): {"hips": {"at": stool}}})` sits it down, bowing as it goes, and `{(0, .9): {"hips": {"at": None}}}` stands it up. Hands of which nothing is said lie on its legs then. Give both a reason in the eyes first: a glance down to the seat, a look to where it will go .4 before it rises. Only who stands can walk. In a timeline written as one, `scene.timeline = ...`, nothing but its walks may have moved it before a walk.
+
+### Two who react to each other
+
+```python
+look  = 1.0                     # Mia sees the last biscuit
+reach = look + .7               # and goes for it: her hand is there
+sees  = reach - .25             # Lena: something moves, while the hand is on its way
+who   = sees + .4               # and whose hand is that
+meet  = who + .35               # Mia feels it: their eyes meet
+gives = meet + 1.2              # Lena holds it out
+takes = gives + .5              # Mia's fingers are on it
+goes  = takes + .8              # Lena's hand is back; it set out when Mia had it
+to_lena, to_mia = ({"at": who_["head"], "by": (0, -.5, 0), "head": .7} for who_ in (lena, mia))
+pinch = {"at": biscuit, "with": "pinch", "palm": "down", "fingers": {"in": 1, "forward": .4}, "holds": biscuit}
+
+scene.play(
+    P.Act(mia, {look: {"gaze": biscuit}, reach: {"right hand": {"at": plate, "by": (.07, 0, .04), "palm": "down", "fingers": "forward"}},
+                meet: {"gaze": to_lena, "blink": False, "brows": "up"}, meet + .5: {"right hand": {"at": "right side"}},
+                takes: {"gaze": biscuit, "right hand": pinch | {"by": (.035, 0, 0)}}, takes + .9: {"right hand": {"at": (.25, -.3, 1)}, "gaze": to_lena, "mouth": {"smile": .8}}}),
+    P.Act(lena, {sees: {"gaze": {"at": plate, "head": "still"}}, who: {"gaze": to_mia}, meet + .6: {"left hand": pinch | {"by": (-.035, 0, 0)}},
+                 gives: {"left hand": {"at": (.1, -.42, .95)}, "gaze": to_mia}, goes: {"left hand": {"at": "left side"}}}))
+```
+
+- **Name the moments, each by what it answers.** Every time is a number that hangs on the one before it, and both acts use the same names. Then "she answers a quarter of a second later" is one number changed, and all that follows moves along.
+- **How long an answer takes:** eyes go to something that moves after .3 to .4 seconds, the head after them; a look is felt and returned after .35; what needs a decision, to give, to own up, takes .5 to 1; a face falls or lights up .3 to .4 after what is understood. At once looks rehearsed, and with all at the same distance nobody seems to think. A person answers what *begins*, not what is done: a hand that is there at `reach` set out about .6 before.
+- **The body thinks too.** Faces alone over a still trunk look like dolls. Give each change of mind a chest or hips: who wants something leans to it, `"chest": {"nod": -.12}`; who is caught starts back, with the shoulders up, in .15 and holds it; who is given something opens up. A few hundredths of a radian are seen.
+- **Leave a second after the last beat,** with something in it: a breath, a look back, a bite. A film that ends as the hand arrives feels cut off.
+- **One leads.** Let one do something and the other only watch, then change; two who both move at every moment have no thoughts to read. That somebody is watched without knowing it, or looks away first, says more than both faces together.
+- **From hand to hand:** the one who gives holds it out and stays; the other's pose says `"at"` and `"holds"`, and from that moment it goes with that hand. The first says nothing of letting go. It moves away by its next pose, and since a hand sets out before that pose's moment, put this .7 after the other has it.
+- **Side by side, two who truly look at each other are two profiles.** As on a stage, turn each a little to us (`rotate`) and have each look on our side of the other, `{"gaze": {"at": boy["head"], "by": (0, -.5, 0)}}`: one still reads it as eye to eye. The camera stays on one side of the line between them.
+
+### A figure that speaks, and one that listens
+
+```python
+line = self.narrate("news", "It's from my brother. He's coming home!", **VOICE)
+self.play(P.Sequential(P.Wait(.6), line), P.Says(girl, line, ahead=.5), P.Hears(boy, line),
+          P.Act(girl, {0: {"gaze": letter}, line.cue("brother"): {"gaze": boy}, line.cue("home"): {"mouth": {"smile": .7}}}),
+          P.Act(boy, {0: {"gaze": girl}, line.cue("coming") + .35: {"eyes": {"wide": .6}, "brows": {"up": .5}}}))
+```
+
+- **`P.Says(girl, line)`** gives a voice to a figure: lips by the line's sounds, at the times of its letters, the jaw as far down as the voice is loud, and lips that meet on every m, b and p. Its phrases are in the body: a breath before each, head and brows on the word that the voice leans on, a blink as it ends, and a hand that is held up in the air at a mere point comes down a little with each word that counts (one that is on a thing, or holds one, stays). `push=1.3` for one that speaks out, `.7` for one that mumbles; `beats=0` leaves the body to your poses. `ahead=.5` begins half a second before the voice, for the first breath, where the voice waits so long. A face comes to rest within .6 of the last word, and the next line, of either, may begin before that.
+- **Your poses go under it.** A smile stays in what is said; a mouth that a pose holds open gives way while she speaks. So don't pose single sounds. (To see one there are the mouth's shapes "ah", "eh", "uh", "ee", "aw", "oo", "er", "mm", "ff", "th", "ss", "sh", "ll", "kk".)
+- **`P.Hears(boy, line)`** is only attention: he holds stiller while the voice speaks, and blinks when a phrase is over. What he understands is yours, and it is the harder half. Ask at which word he gets it, and answer that word .3 to .6 seconds later, eyes first, before the line is over: `line.cue("coming") + .35`. Who waits for the end to react hasn't listened. A listener is only read if his face is seen: turn him 15° to the other, not 25, let him look at a point on our side of what he looks at, and with `"head": .3`, or hair and profile hide it all. Puzzled is a head on its side (`"tilt": .4`), eyes narrow and a mouth drawn down; it doesn't read from brows alone. While eyes are wide it doesn't blink by itself.
+- **Who shows something stays off it.** Point with the fingertip at its near edge, `"with": "fingers", "by": (-.05, -.01, .01)`, the arm coming from their own side; take a thing by its end and lead it there (`"at"` may be a point made of trackers, the end of a line that unrolls); and go round it with a pose on the way, never through it. Leave air on both sides between figures and drawing.
+- **Cut on words:** `cut(line.cue("home"), **BOTH)`, with [`cut` as above](#a-solid-figure-that-acts). `examples/caught_star` is five lines in seven shots: both, over a shoulder, a face, the hands, two faces, both. Show what is done where it is done: the hands that open need a shot of their own, .1 s before they begin, and the face that sees it another .3 s of nothing first.
+- **Hang every pose on a word**, not on a second. Then another take of the voice, or another wording, moves the acting with it. After a moment on a word the later ones are on words too.
+- **Look at it before the voice is bought:** `--rehearse` speaks silently at estimated times. `girl.act(poses, says=line).strip(0, 2, 1/24, of="mouth", wide=.15, path="lips.png")` draws the lips frame by frame; `says={.5: line}` where the voice begins later.
+- **Languages:** English is looked up in a dictionary, numbers and signs as they are read, `1995`, `3.14`, `90°`. Korean and Japanese kana are said as they are spelled, and so are other languages in Latin letters. The narration's `language="es"` says which it is, or `english=False` here; without either it is guessed from the small words. A Chinese character opens and shuts the mouth once.
+- A figure of your own needs nothing new if its card has a jaw and lips. Where a sound looks wrong on it, give the shape in its card, `[shapes.mouth]`: `ee = { "key:lip_i" = 1.0 }`.
+
+### A figure of your own
+
+Any model with bones in a binary glTF (`.glb`) or a VRM becomes a figure: a person, an animal, a machine, a plant.
+
+```sh
+python3 -m palladion.figures fox.glb ~/.local/share/palladion/figures/fox --height .55     # metres; --turn 180 if it comes out facing away
+```
+
+This writes the figure's folder and in it `fox.card.toml`, the card: which bones stand for the words of a pose. For a VRM it is filled in, and for any other file it lists the bones, each with its place in metres. The figure faces -y, x is to its left and z up. Colours come from the file's pictures and materials; colours of its points are left out, and it says so. Run it again after a change of the model: a card that is there stays. You write the card once, look, and change it; every scene after that uses the words. This is a whole one, for a fox:
+
+```toml
+breath = ["b_Spine01_02 scale.x .02"]            # what a full breath does
+
+[body]                                           # leave out what it hasn't
+hips = "b_Hip_01"                                # moves all of it, and its legs bend
+chest = "b_Spine02_03"
+neck = "b_Neck_04"
+head = [["b_Neck_04", 0.35], ["b_Head_05", 0.65]]   # what turns as it looks, and which share each has
+
+[eyes]                                           # with these it has a "gaze"
+left = ["b_Head_05", 0.03, -0.36, 0.47]          # the bone they go with, and where they are
+right = ["b_Head_05", -0.03, -0.36, 0.47]
+reach = [15, 10, 10]                             # degrees they go aside, up and down alone; painted eyes that can't turn: small numbers
+
+[limbs]                                          # what is put somewhere, by names that you give; the bones from where it hangs to its end
+"left front paw" = { bones = ["b_LeftUpperArm_09", "b_LeftForeArm_010", "b_LeftHand_011"], stands = true, bends = "back" }
+"right front paw" = { bones = ["b_RightUpperArm_06", "b_RightForeArm_07", "b_RightHand_08"], stands = true, bends = "back" }
+"left hind paw" = { bones = ["b_LeftLeg01_015", "b_LeftLeg02_016", "b_LeftFoot01_017", "b_LeftFoot02_018"], stands = true }
+"right hind paw" = { bones = ["b_RightLeg01_019", "b_RightLeg02_020", "b_RightFoot01_021", "b_RightFoot02_022"], stands = true }
+
+[places]                                         # what a limb or a look can be put on, and what a thing can be added to
+nose = ["b_Head_05", 0, -0.46, 0.42]
+
+[own]                                            # words that only this figure has: how far each bone goes where the word is 1
+wag = ["b_Tail01_012 turn.z .7", "b_Tail02_013 turn.z .4", "b_Tail03_014 turn.z .3"]
+"tail up" = ["b_Tail01_012 turn.x .6", "b_Tail02_013 turn.x .5"]
+```
+
+```python
+fox = P.Figure("fox")
+print(fox.words())
+fox.sheet({"stands": {}, "crouches": {"hips": {"shift": (0, 0, -.1)}},
+           "sits": {"hips": {"nod": .55, "shift": (0, 0, -.13)}, "gaze": (-.6, -1, .6)},
+           "bows": {"hips": {"nod": -.35}, "tail up": 1},
+           "gives a paw": {"left front paw": {"at": (.05, -.32, .16)}, "wag": .8}}, of="body", aside=1.0, path="fox.png")
+```
+
+- **`sheet`** draws poses side by side without a scene: write a few that use every line of the card, and look. `of="body"`, `"head"` or another part of `[body]`, or a limb's or place's name; `aside` is how far round to its left one stands, in radians, `wide` how many metres the picture shows.
+- **`[body]`:** three joints that turn, nod and tilt, and a head, whatever they are on this body: a lamp's foot, its two arms and its shade are `hips`, `chest`, `neck` and `head`. Then `gaze`, breath and unrest work for it as for a person. Each is a bone, or several with the share that each has of the turn, `chest = [["spine", .4], ["chest", .6]]`; the hips are one.
+- **`[eyes]`:** with one bone for both, the head's, the eyes are painted and look by the head. Eyeballs with a bone each turn by themselves: `left = ["eye.L", .1, -.48, .76]`, `right = ["eye.R", -.1, -.48, .76]`, and `reach` says how far, aside, up and down.
+- **`[limbs]`:** the end goes where a pose puts it, `{"left front paw": {"at": ball}}`, with `"by"`, `"holds"` and, if the last bone is its end, `"turn"`, `"nod"` and `"tilt"`, all as for a hand; the joints between bend by themselves, two of them or ten. `stands = true` keeps it where it stands while the body moves. A limb whose end is not a bone, a trunk, a tail or a rod, says where that is at rest: `to = [0, .61, .2]`. One whose tip should curl round things ends some bones before the tip, and the tip is a word of `[own]`: `trunk = { bones = ["trunk1", ..., "trunk7"] }` and `curl = ["trunk8 turn.x -1.1", "trunk9 turn.x -1.2"]`. What it holds turns with its end, `{"trunk": {"at": apple, "holds": apple}, "curl": .7}`; and `"nod"` turns the end from the way it comes there. `bends` is the way its joint goes out, `"forward"`, `"back"`, `"up"`, `"out"` or `[left, forward, up]`; without it it bends on as it is bent. The joints come round with the limb as it swings; a pose says another way by `"bends"`. Where the bones of both sides are called alike but for the side, one line does for both: `sides = ["L", "R"]` at the top, and `"* paw" = { bones = ["arm.*", "hand.*"] }` is a left and a right one.
+- **A line of `[own]`, `breath` or `[face]`** is `"<bone> <turn, move or scale>.<x, y or z> <how much>"`, turns in radians about the figure's own ways: about x it nods, about y it tilts, about z it turns. Several lines may turn one bone, as a lid on a round eye needs. A `*` stands for the sides here and in `[body]` and `[limbs]`, and a `~` before `turn` has the right side the other way: `"ears out" = ["ear.* ~turn.z -.6"]`. `"key:<name> 1"` is a shape key of the model. An open beak, a wing that beats, an ear that turns are such words. `[face]` gives those of a [face](#a-solid-figure-that-acts), `eyeBlink`, `eyeWide`, `eyeSquint`, `jawOpen`, `mouthSmile`, their lines, for one side alone `eyeBlinkLeft`, and then `"smile"` and `"surprised"` work too.
+- **`[hangs]`** is what swings by itself: `ears = { bones = ["ear 1", "ear 2"], gives = [.3, .5], swings = [2.4, .25] }`, how much each gives way to the ground, how often a second it swings and how soon it is still (1: at once). It gives way as the figure stands, too: `falls = 0` keeps it at rest as it was modelled. `to` is where the last one ends.
+- A bone that no word moves is told by its own name: `{"b_Head_05": {"turn": (0, .2, 0)}}`.
 
 ## One scene by day and by night
 
@@ -993,7 +1281,7 @@ scene.camera.add_effects(look)
 scene.play(look.animate.set(amount=.8))
 ```
 
-- **`IFrameEffect`** changes a pixel from its own colour. **`IFrameFilter`** also reads the pixels round it, `frame.load(int2(dx, dy))`, as far as the `reach=` you give in Python. **`IDataTexel`** makes a texture once (paper, noise, a table): `P.ShaderTexture("look.slang", "Paper", size=(1024, 1024), ...)`, given to a `Tex2D` field of another shader.
+- **`IFrameEffect`** changes a pixel from its own colour. **`IFrameFilter`** also reads the pixels round it, `frame.load(int2(dx, dy))`, as far as the `reach=` you give in Python. **`IDataTexel`** makes a texture once (paper, noise, a table): `P.ShaderTexture("look.slang", "Paper", size=(1024, 1024), ...)`, given to a `Tex2D` field of another shader, or to a shape, `fill_color=paper`, whose box it fills (its texels are then a `float4` of linear light, multiplied by its opacity).
 - **`Params` is your own list of values**: numbers, vectors, matrices, `Tex2D` and `Sampler`, in any order. Python gives each by its name, and animates it with `.animate.set(...)`. `[Color]` marks a colour, `[Range(low, high)]` holds a value between two numbers. A `Tex2D` takes a picture's file, too.
 - **Measure in the frame's units, not in pixels**: `at.position` runs from the middle, y up, and `at.step` is a pixel's side. Then a preview and a 4K master look alike. A pattern finer than a pixel fades to its mean with `lerp(mean, pattern, resolved(period, at.step))`.
 - **Colours are linear light.** What should look like ink or paint multiplies the encoded colour: `linear(encoded(colour.rgb) * paper)`.
@@ -1001,6 +1289,40 @@ scene.play(look.animate.set(amount=.8))
 - **Every loop counts to a limit** with a greatest value: `for (int i = 0; i < 64 && more; ++i)`, or `clamp(p.count, 0, 64)`.
 - **A shader may run many times over**, each pass reading all of what the pass before wrote: a wide glow, a flood of distances, a pattern that grows. Write `IFramePasses` for the frame or `IDataPasses` for a texture, and say how often: `static int passes(Params p, int2 extent, float step) { return ...; }`. The count may follow a value the scene moves. With `IPassSize` a pass has a size of its own, so a wide blur can go down to a small picture and up again. Nothing changes in Python, and there is no `reach=`. [`examples/growth`](../examples/growth/scene.py) has one of each.
 - A mistake is told with the file and line, in the Slang or in the script.
+
+### A paint of your own
+
+A shader can paint a flat shape: hatching, water, a field of numbers in colours. The shape's edge, opacity, clips and blend stay the engine's.
+
+```slang
+import palladion.shader;
+
+struct Hatch : IPaint {
+    struct Params {
+        [Color] float4 ink, paper;
+        [Range(0.02, 5)] float gap;
+    };
+    static const uint reads = 0;
+    static float4 eval(Params p, PaintPoint at, uint seed) {
+        const float across = (at.position.x + at.position.y) / p.gap;
+        const float line = smoothstep(0.5, 0.7, abs(frac(across) - 0.5) * 2.0);
+        const float4 c = lerp(p.paper, p.ink, lerp(0.4, line, resolved(p.gap, at.step)));
+        return float4(c.rgb * c.a, c.a);
+    }
+};
+```
+
+```python
+hatch = P.ShaderPaint("look.slang", "Hatch", ink="#f2c14e", paper="#24405c", gap=.25)
+scene.add(P.Circle(fill_color=hatch, fill_opacity=1), P.Star(stroke_color=hatch, stroke_width=20))
+scene.play(hatch.animate.set(gap=.5))
+```
+
+- It goes where a gradient does: `fill_color=`, `stroke_color=`, `color=`. Shapes may share one, and what moves in it moves on all of them; `hatch.copy()` goes its own way. Lamps shine on it, `shape.set_light(lamp)`, as on any other paint.
+- **`at.position` is in the shape's own units, y up, and `at.box` runs from (0, 0) to (1, 1) over its box**, so the paint moves, turns and grows with the shape. `at.sample(p.photo, p.smooth)` lays a picture upright over the box. For a pattern that stays where the scene is, paint a shape as large as the frame and cut it with `P.Layer(sheet, mask=shape)`.
+- **The answer is encoded and premultiplied**, as a design tool has it: `float4(c.rgb * c.a, c.a)`. So a `[Color]` field arrives sRGB-encoded in a paint, where every other shader gets linear light: a function that you share between the two needs `linear()` at the edge.
+- It paints the pixels a little outside the shape too, so let it answer there.
+- Not yet: a shadow, a glow or a blur of a shape so painted (put them on a plain shape of the same outline, below it), on a card in a 3D scene, on letters (`P.Layer(sheet, mask=words)` shows it through them), and along a stroke (`kReadsStroke`). A shape turns from no colour into such a paint while the scene plays; fade in a copy over it.
 
 ### A surface of your own
 
@@ -1085,7 +1407,7 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 |---|---|
 | **Text and numbers** | |
 | put changing numbers in a line of words that stands still | `P.Readout("angle ", P.DecimalNumber(v.value, num_decimal_places=0, value_range=(0, 180)), "°")` |
-| show one changing number | `P.DecimalNumber(v.value, value_range=(0, 100), edge_to_fix=P.RIGHT)`; placed in an area or given to a `Flex`, it keeps the room of its widest value, and its digits stand still as it counts |
+| show one changing number | `P.DecimalNumber(v.value, value_range=(0, 100), edge_to_fix=P.RIGHT)`; placed in an area or given to a `Flex`, it keeps the room of its widest value, and its digits stand still as it counts. With motion blur each frame shows one number, the one its still shows, in a layer with time of its own too, while what moves the number blurs |
 | set text on a background | `P.Text(...).add_background_rectangle()`; for a number `include_background_rectangle=True` |
 | make a table or a matrix | `P.Table(rows, col_labels=[...])`, `.get_rows()`, `.get_cell((2, 1))`, drawn on by `scene.play(table.create())`; `P.Matrix(rows)`, `.get_entries()`, `.get_columns()`; for a list to reveal by rows, `P.Grid(*cells, columns=2)` |
 | set a typeface, a file of your own too | `P.set_theme(font="fonts/Outfit", number_font="fonts/Mono.ttf")` for the scene, `P.Text("…", font="fonts/Recoleta.otf", weight=600)` for one text; a folder holds a family's weights |
@@ -1118,13 +1440,16 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 | give a shape paper, cloth, a photograph, a brush's texture | `fill_color=P.ImagePaint("paper.png", width=3)`: [above](#paper-cloth-a-photograph-on-a-shape) |
 | let a lamp glow in 3D, show its cone of light or the sun's through a window, fill the air with mist | `glow=True`, `P.Halo`, `P.LightCone`, `P.LightShaft`, `P.Haze`: [a scene in 3D](#a-scene-in-3d) |
 | lift a thing off the page, let it glow, blur it | `shadow=True`, `glow=True`, `.set_blur(.2)`: [above](#shadows-glows-focus) |
+| light solids by a lamp of your own | `scene.add(P.Lamp((-4, -5, 6), size=(2, 2), aim=ball))`: [above](#a-lamp-of-your-own) |
 | light a drawing by a lamp | `drawing.set_light(P.Lamp(candle))`: [above](#light-on-a-drawing) |
 | let a fill end softly, in one place more than in another, or in grain | `shade.set_edge([(P.LEFT, 0), (P.DOWN, .3)], grain=.6)`: [above](#soft-edges-washes-grain) |
 | throw a shadow on the wall or the ground | `P.CastShadow(man, lamp)`, `P.CastShadow(man, ground=y)`: [above](#shadows-glows-focus) |
 | let a figure walk, wave, take things, look | `P.Rig`, `P.Walk`, `P.Act`, `P.Face`: [above](#a-figure-that-acts) |
+| let a solid figure act: look, feel, take things and put them down | `girl = P.Figure("rain")`, `P.Act(girl, {1: {"gaze": cup, "face": "happy"}})`: [above](#a-solid-figure-that-acts) |
 | draw a leaf, a cloud, a face: any curved shape | `P.SVGPath("M 0 -1 C -.9 -.3 -.6 .7 0 1.2 C .6 .7 .9 -.3 0 -1 Z", fill_color="#5a9e4b")`: SVG's path data, in units of the scene, y upwards; it bends, morphs and is lit as any shape |
 | bring in drawn artwork and move its parts | `fox = P.SVGMobject("fox.svg", height=3)`, `fox["arm"]`: [above](#artwork-from-an-svg-file) |
 | take a drawn or painted picture apart and move its parts | `fox = P.trace("fox.png", height=4)`, `fox.select(inside=shape)`: [above](#a-drawn-picture-as-shapes) |
+| play painted or drawn frames one after another | `P.Act(P.Drawings("smith/*.png", height=6), [0, 1, (2, 3)])`: [above](#painted-frames-one-after-another) |
 | show a photograph or a painted picture | `P.ImageMobject("lake.jpg", width=16)`: [above](#a-picture-from-a-file) |
 | fill the frame with a generated clip | `scene.play(scene.video("dawn", "a lake at dawn", duration_s=6))`: [above](#a-generated-shot) |
 | join, cut, grow or round shapes | `P.Union(a, b)`, `P.Difference(a, b)`, `P.Outset(a, .1)`, `a.round_corners(.2)`: [above](#shapes-from-shapes) |
@@ -1132,8 +1457,10 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 | brighten or darken a lit scene to the right amount | `python3 scene.py --at 4 --measure-exposure=clock` prints the `scene.camera.exposure` for it: [above](#glow-colour-and-grain-of-the-whole-picture) |
 | draw on twos, repeat a walk, slow a thing down, let it go on later | `P.Layer(..., frames_held=2)`, `loop=1.2, drawings=12`, `speed=.5`, `delay=.4`: [above](#on-twos-round-and-round-slower) |
 | give the whole picture a look of your own | `scene.camera.add_effects(P.ShaderEffect("look.slang", "Vignette", amount=.8))`: [above](#a-look-of-your-own) |
+| paint a shape with a pattern of your own | `P.Circle(fill_color=P.ShaderPaint("look.slang", "Hatch", gap=.25), fill_opacity=1)`: [above](#a-paint-of-your-own) |
 | make a 3D surface of a material of your own | `P.Sphere(material=P.ShaderMaterial("look.slang", "Marble", grain=.7))`: [above](#a-surface-of-your-own) |
 | paint a 3D thing in chosen colours of shade and light | `P.Sphere(material=P.PaintedMaterial("#d96a4a", lamp=sun))`, `P.PaintedMaterial(["#6a5c90", "#c79db4", "#ffeec4"])`: [above](#a-surface-that-is-painted) |
+| show a map, a globe, a country, a route, a field of temperature | `P.WorldMap("equal earth")`, `P.Globe(look_at="Korea")`, `earth["Korea"]`, `earth.route("Seoul", "Paris")`, `ground=P.FieldPaint(field)`: [above](#maps-and-globes) |
 | **On screen** | |
 | lay one thing over another | `z_index=1`, `.set_z_index(-1)`, `.set_order("front")` or `"back"`, at any moment; else what comes on later lies on top, and what comes back lies under what still lies over it |
 | show something at once | `scene.add(mob)` between plays, `P.Add(mob)` in one |

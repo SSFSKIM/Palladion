@@ -24,6 +24,7 @@
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/counters.h"
+#include "palladion/render/shapes/shapes.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -101,6 +102,7 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   register_today_kinds(r);
   exprnodes::register_kind(r);
   exprnodes::register_tape(r);
+  shapes::register_kind(r), shapes::register_shapes(r);
   register_engine_forms(r);
   register_graph_tuning(r);
   register_view3d(r, ViewStorage::Stored, CountLinks::Granted, TileResolve::PerFrame, true, Layers::TileMemory);
@@ -455,6 +457,8 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   f.built = build_today(*desc, *reg, roots, {}, kept, drawn ? &*drawn : nullptr, {}, nullptr, ask.finish);
   ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
   producers.expressions = exprnodes::FrameData::make(*desc, exprnodes::Package::open(resources, exprnodes::surfaces_of({&desc, 1})));
+  const scene::Scene3* scene = desc->scene3.get();
+  if (auto samples = scene ? shapes::Residents::of(store, {&scene, 1}, resources, meshes.blobs, false) : nullptr) producers.shapes = shapes::FrameData::make(*scene, std::move(samples));
   f.data = std::make_shared<const regions::FrameContext>(desc, *settings, resources, producers);
   learn_edges(d, ask, *f.preset, f.capacities);
 }
@@ -513,7 +517,7 @@ inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::v
           const auto verdict = judge(*f.inst.instance, n, event.segment(), *raw);
           again |= verdict.retry;
           EXPECT_FALSE(verdict.reject);
-          for (const auto& [i, demand] : std::span(verdict.demands).first(verdict.count))
+          for (const auto& [i, demand] : verdict.demands)
             if (demands) demands->emplace_back(f.inst.instance->capacities.at(i).role, demand), f.capacities.learn(f.inst.instance->capacities.at(i), demand);
           const Work& w = f.inst.instance->works[j.work];
           for (const loop::RowCells& of : loop::kRowCells)

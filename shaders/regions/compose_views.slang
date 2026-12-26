@@ -1,5 +1,6 @@
 // Adds several shutter steps in each pass, so that the open run stays in registers between them instead of going out to
 // memory and back after every step. The additions, their order and the run boundaries are compose.slang's.
+import palladion.gpu.push;
 #include "compose_common.slang"
 
 // One step's inputs, as csViews stores them. `overlay` is null where the frame has none.
@@ -16,11 +17,11 @@ struct StepRef {
 };
 
 struct ViewsPush {
-    Run* runs;
+    [MayBeNull] Run* runs;  // not read with FIRST, nor written with LAST
     float* tables;
     uint* tiles;
     StepRef* steps;  // this pass's, in shutter order
-    uint* ids;
+    [MayBeNull] uint* ids;  // IDS
     uint2 extent;
     uint count;      // of them
     uint flags;      // compose.slang's; HAS_VIEW and HAS_OVERLAY are the opening step's, for its ids

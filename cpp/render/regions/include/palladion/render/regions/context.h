@@ -14,11 +14,12 @@ namespace palladion::render {
 namespace overlay2d { struct FrameData; }
 namespace exprnodes { struct FrameData; }
 namespace view3d { struct FrameData; struct ShutterData; struct Copies; }
-namespace coverage2d { class FrameData; class LayerData; class DrawnCards; class FrameParts; }
+namespace coverage2d { class FrameData; class LayerData; class DrawnCards; class FrameParts; class ProcessorFrame; }
 namespace rays { struct FrameData; }
 namespace package { class FrameData; }
 namespace materials { class FrameData; }
 namespace rows { struct FrameData; }
+namespace shapes { class FrameData; }
 namespace world2d { struct FrameWorld; }
 
 namespace regions {
@@ -44,6 +45,8 @@ struct Producers {
   std::shared_ptr<const world2d::FrameWorld> world{};       // for engine.world2d and engine.lens2d
   std::shared_ptr<const coverage2d::DrawnCards> drawn{};    // for engine.cards2d
   std::shared_ptr<const coverage2d::FrameParts> parts{};    // for engine.parts2d
+  std::shared_ptr<const shapes::FrameData> shapes{};        // of its meshes whose points are data over time
+  std::shared_ptr<coverage2d::ProcessorFrame> on_processor{};  // where a job counts what the front passes refused
 };
 
 class FrameContext final : public CompositeFrame {

@@ -65,6 +65,9 @@ void each_moving(const SceneEvaluator::Impl& e, std::uint32_t read, F&& take) {
       return;
     }
     case S::ReadChannel::World: up_from(std::int32_t(r.node), r.frame); return;
+    case S::ReadChannel::RigNumber:
+      if (e.nodes[r.node].rig->timed) take(r.node);
+      return;
     case S::ReadChannel::Seen:
     case S::ReadChannel::PlaceIn: {
       // How a layer is laid out is the same at all times (captures.h): what differs is what places the eye or the two nodes,
@@ -156,7 +159,7 @@ TimeDomains TimeDomains::of_composition(const S::Composition& comp) {
   TimeDomains out;
   const auto* nodes = comp.nodes();
   const std::uint32_t count = nodes ? nodes->size() : 0;
-  const auto opens = [&](std::uint32_t i) { return nodes->Get(i)->shown_frame() || nodes->Get(i)->own_time(); };
+  const auto opens = [&](std::uint32_t i) { return nodes->Get(i)->shown_frame() || nodes->Get(i)->own_time() || nodes->Get(i)->at_opening(); };
   std::uint32_t first = 0;
   while (first < count && !opens(first)) ++first;
   if (first == count) return out;
@@ -207,6 +210,9 @@ bool SceneEvaluator::Impl::prepare_domains(
     if (to.parent != 0) to.chain = domains[to.parent].chain, to.held = domains[to.parent].held;
     to.chain.push_back(d);
     if (to.shown) to.held = std::int32_t(to.chain.size()) - 1;
+    to.at_opening = n.at_opening();
+    to.under_opening = to.at_opening || domains[to.parent].under_opening;
+    by_openings = by_openings || to.at_opening;
     to.by_reads = to.held >= 0 && !domains[to.chain[std::size_t(to.held)]].shown_reads.empty();
     for (const std::uint32_t x : to.chain) to.by_reads = to.by_reads || !domains[x].own_reads.empty();
   }
@@ -304,6 +310,19 @@ bool SceneEvaluator::Impl::prepare_domains(
         p.edge = std::move(other);
       }
     }
+    if (p.copies && !p.copies->tables.empty()) {
+      constexpr P stands[] = {P::SampleTime};
+      const auto each = [&](auto&& take) {
+        for (const std::uint32_t t : p.copies->tables)
+          if (!still(*this, t, stands)) take(t);
+      };
+      const std::uint32_t c = b == 0 ? kHere : seen(b, each);
+      if (const bool in = further_in(b, each); c != kHere || in) {
+        auto other = std::make_shared<NodePrep::CopiesPrep>(*p.copies);
+        other->seen_from = c, other->further_in = in;
+        p.copies = std::move(other);
+      }
+    }
     if (!p.shader_values.empty()) {
       const auto each = [&](auto&& take) {
         for (const std::uint32_t v : p.shader_values)
@@ -366,6 +385,42 @@ bool SceneEvaluator::Impl::prepare_domains(
              !p.any_paint([&](const PaintPrep& use) { return takes(use, false); });
     });
   }
+  // What a step sees outside its domain changes with the domain's time, and where it follows something that goes by the
+  // film's frame, from one frame to the next too, though the domain stood at the same time in both.
+  if (!by_openings || clip_graph->steps().waits.empty()) return true;
+  const ReadGraph& graph = clip_graph->steps();
+  std::vector<char> opened(graph.order.size(), 0), timed(domains.size(), 0);  // by position, and by domain what says its time
+  std::vector<std::uint32_t> at(order.size(), 0);
+  for (std::size_t q = 0; q < opened.size(); ++q)
+    if (order_of[q] >= 0) at[std::size_t(order_of[q])] = std::uint32_t(q);
+  const auto one_of = [&](std::span<const std::uint32_t> steps) { return std::ranges::any_of(steps, [&](std::uint32_t q) { return opened[q] != 0; }); };
+  // A step waits for earlier ones alone; what says its domain's time may stand after it.
+  for (bool more = true; std::exchange(more, false);) {
+    for (std::uint32_t d = 1; d < domains.size(); ++d)
+      for (const auto* reads : {&domains[d].shown_reads, &domains[d].own_reads})
+        for (const std::uint32_t r : *reads) timed[d] = timed[d] || one_of(graph.read_steps[r]);
+    for (std::uint32_t d = 1; d < domains.size(); ++d) timed[d] = timed[d] || timed[domains[d].parent];
+    for (std::size_t q = 0; q < opened.size(); ++q) {
+      const std::uint32_t d = domain_of[graph.order[q].node];
+      if (!opened[q] && (domains[d].under_opening || timed[d] || one_of(graph.waits[q]))) opened[q] = 1, more = true;
+    }
+  }
+  opened_outside.assign(order.size(), Opened::None);
+  for (std::size_t s = 0; s < order.size(); ++s) {
+    const EvalStep& step = order[s];
+    const std::uint32_t d = domain_of[step.node];
+    bool some = step.kind == EvalStep::Kind::Gradient &&
+                std::ranges::any_of(nodes[step.node].apart, [&](std::uint32_t q) { return opened[at[q]] != 0; });
+    bool all = step.kind != EvalStep::Kind::Gradient && step.kind != EvalStep::Kind::Geometry;  // these see more than reads
+    for (const std::uint32_t r : step.reads) {
+      if (!seen_outside(d, r)) continue;
+      const std::vector<std::uint32_t>& of = graph.read_steps[r];
+      some = some || one_of(of);
+      // A value alone: where a node is follows what it stands in too.
+      all = all && read_entries[r].channel == S::ReadChannel::Property && std::ranges::all_of(of, [&](std::uint32_t q) { return domains[domain_of[graph.order[q].node]].under_opening; });
+    }
+    if (some) opened_outside[s] = all ? Opened::All : Opened::Some;
+  }
   return true;
 }
 
@@ -393,7 +448,9 @@ void SceneEvaluator::Impl::stand_at(EvaluatedScene& scene, std::int64_t t, const
       for (const std::uint32_t r : domains[k].takes) s.has_read[r] = 0;
   }
   DomainState& own = scene.domains[d];
-  own.time = t, own.before = activation.before, own.self = activation.self, own.steps = activation.steps, own.as_of = activation.as_of;
+  own.time = t;
+  own.opening = !by_openings ? t : activation.opening ? *activation.opening : d == 0 ? grid.frame_start(grid.frame_at(t)) : t;
+  own.before = activation.before, own.self = activation.self, own.steps = activation.steps, own.as_of = activation.as_of;
   own.made = own.known = true;
   if (scene.views && scene.views.use_count() == 1)
     scene.views->clear();
@@ -430,9 +487,11 @@ bool SceneEvaluator::Impl::sees_outside(const EvalStep& step) const {
   if (domains.empty() || domain_of[step.node] == 0) return false;
   const TimeDomain& d = domains[domain_of[step.node]];
   if (step.kind == EvalStep::Kind::Gradient) return nodes[step.node].takes_outside();
-  if (step.kind == EvalStep::Kind::Geometry)
+  if (step.kind == EvalStep::Kind::Geometry) {
     if (const auto& trail = nodes[step.node].trail)
       if (domain_of[tracks[trail->track].node] != domain_of[step.node]) return true;
+    if (const auto& copies = nodes[step.node].copies; copies && copies->seen_from != kHere) return true;
+  }
   return !d.seen_from.empty() &&
          std::any_of(step.reads.begin(), step.reads.end(), [&](std::uint32_t r) { return d.seen_from[r] != kHere; });
 }
@@ -449,10 +508,18 @@ const DomainState& SceneEvaluator::Impl::domain(EvaluatedScene& scene, std::uint
   DomainState& s = scene.domains[d];
   if (s.made) return s;
   const DomainState now = carried(scene.domains[scene.domain], scene.domain, d, *scene.views);
-  s.time = now.time, s.before = now.before, s.self = now.self, s.steps = now.steps, s.as_of = now.as_of;
+  s.time = now.time, s.opening = now.opening, s.before = now.before, s.self = now.self, s.steps = now.steps, s.as_of = now.as_of;
   s.known = now.known;
   s.made = true;
   return s;
+}
+
+DomainState SceneEvaluator::Impl::shown_in(std::int64_t t, std::uint32_t d, DomainViews& views) const {
+  // Where neither it nor what says its time goes by the opening, that isn't worked out.
+  const TimeDomain& to = domains[d];
+  DomainState at = state_of(t, {});
+  if (by_openings && (to.under_opening || to.by_reads)) at.opening = grid.frame_start(grid.frame_at(t));
+  return carried(at, 0, d, views);
 }
 
 DomainState SceneEvaluator::Impl::carried(const DomainState& at, std::uint32_t from, std::uint32_t d,
@@ -494,7 +561,7 @@ DomainState SceneEvaluator::Impl::carried(const DomainState& at, std::uint32_t f
   };
   // `own_time`, from the instant around it. What a frame shows is carried to what a frame shows; the state before a clip
   // starts, to the same state where the time is the same, and else to what is shown; and the left limit to the left limit.
-  const auto through = [&](std::uint32_t x, const DomainState& in) {
+  const auto own_time = [&](std::uint32_t x, const DomainState& in) {
     const TimeDomain& dom = domains[x];
     if (!dom.own || !in.known) return in;
     const auto t = flick(value(*dom.own, dom.own_reads, x, in, {}));
@@ -503,32 +570,50 @@ DomainState SceneEvaluator::Impl::carried(const DomainState& at, std::uint32_t f
     if (!limited || !in.steps) return limited && *t == in.time ? in : state_of(*t, {});
     // Its left limit: the time a Flick before, but for how fast it goes. Where it jumps, that is the time it jumps from;
     // where it stands or runs backwards, the time itself was shown until now.
-    const auto w = flick(value(*dom.own, dom.own_reads, x, state_of(in.time - 1, {}), {}));
+    Activation before;
+    if (in.opening != in.time) before.opening = in.opening;
+    const auto w = flick(value(*dom.own, dom.own_reads, x, state_of(in.time - 1, before), {}));
     if (!w) return lost(in);
     constexpr std::int64_t kJump = kFlicksPerSecond / 1000;
     if (std::abs(*t - *w) > kJump) return state_of(*w + 1, {*w + 1, nullptr, true});
     if (*t <= *w) return state_of(*t, {});
     return state_of(*t, {*t, *t == in.time ? in.self : nullptr, true});
   };
+  // A time at the film frame's opening is what the opening of the one around it is carried to, so that what the next
+  // domain's expressions read is of that; and it is the time of a domain that goes by the opening.
+  const auto through = [&](std::uint32_t x, const DomainState& in) {
+    if (!in.known || in.opening == in.time) return own_time(x, in);
+    if (!domains[x].own && !domains[x].at_opening) return in;
+    const DomainState open = own_time(x, state_of(in.opening, {}));
+    if (domains[x].at_opening) return open;
+    DomainState out = own_time(x, in);
+    out.opening = open.known ? open.time : out.time;
+    return out;
+  };
 
   std::size_t held = chain.size();
   for (std::size_t k = 0; k < chain.size(); ++k)
     if (domains[chain[k]].shown) held = k;
-  DomainState now = instant(at);
-  if (held < chain.size()) {
+  const auto held_at = [&](const DomainState& in) {
     // The frame: before what starts at a frame's start, the one before it.
-    std::int64_t frame = grid.frame_at(at.time);
-    if (at.before == at.time && at.steps && grid.frame_start(frame) == at.time) --frame;
+    std::int64_t frame = grid.frame_at(in.time);
+    if (in.before == in.time && in.steps && grid.frame_start(frame) == in.time) --frame;
     DomainState around = state_of(grid.frame_start(frame), {});  // as if nothing around the node were held
+    if (in.opening != in.time) around.opening = grid.frame_start(grid.frame_at(in.opening));
     for (std::size_t k = 0; k < held; ++k) around = through(chain[k], around);
-    if (!around.known) return lost(now);
+    if (!around.known) return lost(instant(in));
     const std::uint32_t x = chain[held];
     const double param[1] = {double(frame)};
     const double shown = value(*domains[x].shown, domains[x].shown_reads, x, around, param);
     const double seconds = shown * FrameGrid::seconds(grid.frame_start(1));
-    if (!flick(seconds)) return lost(now);
+    if (!flick(seconds)) return lost(instant(in));
     const std::int64_t t = grid.frame_start(std::int64_t(std::nearbyint(shown)));
-    now = at.before == at.time && !at.steps && t == at.time ? now : state_of(t, {});
+    return in.before == in.time && !in.steps && t == in.time ? instant(in) : state_of(t, {});
+  };
+  DomainState now = held < chain.size() ? held_at(at) : instant(at);
+  if (held < chain.size() && at.opening != at.time) {
+    const DomainState open = held_at(state_of(at.opening, {}));
+    now.opening = open.known ? open.time : now.time;
   }
   for (const std::uint32_t x : chain) now = through(x, now);
   return now;
@@ -672,7 +757,7 @@ std::vector<std::int64_t> SceneEvaluator::Impl::shown_at(std::uint32_t d, std::s
   if (domains[d].by_reads) return out;
   DomainViews views(*this);
   for (const std::int64_t t : times) {
-    const DomainState now = carried(state_of(t, {}), 0, d, views);
+    const DomainState now = shown_in(t, d, views);
     if (!now.known) return {};
     if (std::find(out.begin(), out.end(), now.time) == out.end()) out.push_back(now.time);
   }
@@ -694,11 +779,12 @@ std::vector<TimeSpan> SceneEvaluator::Impl::domain_spans(std::int64_t t0, std::i
   for (std::uint32_t d = 1; d < domains.size(); ++d) {
     const std::vector<std::uint32_t>& chain = domains[d].chain;
     const std::size_t held = std::size_t(domains[d].held + 1);  // its place, plus one
-    if (t0 == t1 || (held && f1 - f0 <= kFrames)) {
+    const bool by_frame = held || domains[d].under_opening;  // one time over a whole frame
+    if (t0 == t1 || (by_frame && f1 - f0 <= kFrames)) {
       TimeSpan s;
       bool any = false, known = true;
       const auto at = [&](std::int64_t t) {
-        const DomainState now = carried(state_of(t, {}), 0, d, views);
+        const DomainState now = shown_in(t, d, views);
         join(s, any, now.time);
         known = known && now.known;
       };
@@ -725,7 +811,7 @@ std::vector<TimeSpan> SceneEvaluator::Impl::domain_spans(std::int64_t t0, std::i
       if (!lo || !hi) return std::nullopt;
       return TimeSpan{*lo, *hi};
     };
-    std::optional<TimeSpan> now = TimeSpan{t0, t1};
+    std::optional<TimeSpan> now = by_frame ? TimeSpan{grid.frame_start(f0), grid.frame_start(f1)} : TimeSpan{t0, t1};
     if (held) {
       std::optional<TimeSpan> around = TimeSpan{grid.frame_start(f0), grid.frame_start(f1)};
       for (std::size_t k = 0; k + 1 < held; ++k) around = through(chain[k], around);
@@ -835,6 +921,19 @@ bool check_own_times(const S::ScenePackage& pkg, const Graph& graph, const ReadG
       reads[x].insert(reads[x].end(), taken.begin(), taken.end());
       any = any || !taken.empty();
     }
+  }
+  // What goes by the film's frame has no place that anything around it could move within one.
+  for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i) {
+    const auto kind = comp.nodes()->Get(i)->kind_type();
+    if (domains.of[i] == 0 || kind == S::NodeKind::Tracker || kind == S::NodeKind::Group) continue;
+    std::uint32_t x = domains.of[i];
+    while (x != 0 && !comp.nodes()->Get(std::uint32_t(domains.node[x]))->at_opening()) x = domains.parent[x];
+    if (x == 0) continue;
+    const std::uint32_t by = std::uint32_t(domains.node[x]);
+    refuse(ir::code("PACKAGE_INVALID"), i,
+           name(i) + (by == i ? " is" : " stands in " + name(by) + ", which is") +
+               " worked out at the opening of the film's frame (at_opening): that is for trackers, and for groups that hold "
+               "nothing but trackers");
   }
   // A re-placing by avoidance is proved over ranges of the scene's time.
   for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i) {

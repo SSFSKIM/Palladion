@@ -110,10 +110,10 @@ def test_what_is_made_about_it_is_held_with_it(about, first):
 
 
 def in_picture(s) -> list:
-    """What the camera carries, by key or type."""
+    """What the camera carries, by key or type, but for what is only numbers and draws nothing."""
     m = Model(s.to_wire())
     view = m.types.index(V.VIEW_TYPE)
-    return [m.keys[i] or m.types[i] for i, p in enumerate(m.parents) if p == view and m.types[i] != "Tracker"]
+    return [m.keys[i] or m.types[i] for i, p in enumerate(m.parents) if p == view and m.types[i] not in ("Tracker", "Field")]
 
 
 def square(x):
@@ -127,6 +127,7 @@ def of_axes(*skip):
         "plot_line_graph": lambda f, a, g: f([0, 1, 2], [1, 2, 1]), "plot_implicit_curve": lambda f, a, g: f(lambda x, y: x - y),
         "plot_parametric_curve": lambda f, a, g: f(lambda t: (t, t, 0), t_range=(0, 1)),
         "plot_polar_graph": lambda f, a, g: f(lambda t: 1 + t / 9, [0, 1]),
+        "plot_field": lambda f, a, g: f(P.Field(np.ones((3, 3)), x=(0, 4), y=(0, 4))),
         "plot_derivative_graph": lambda f, a, g: f(g), "plot_antiderivative_graph": lambda f, a, g: f(g),
         "get_area": lambda f, a, g: f(g, (0, 1)), "get_riemann_rectangles": lambda f, a, g: f(g, (0, 1), dx=.5),
         "get_graph_label": lambda f, a, g: f(g, "f", x_val=1, dot=True), "get_T_label": lambda f, a, g: f(1, g, label="T"),
@@ -331,3 +332,24 @@ def test_over_a_3d_scene_it_is_flat_as_it_was():
     s.add(plate().fix_in_frame())
     drawn = [t for t in tops(s) if "default_" not in t]  # the lamps and the camera of a scene that states none
     assert drawn[-1] == "plate" and V.VIEW_TYPE not in drawn
+
+
+@pytest.mark.parametrize("solids", [False, True])
+@pytest.mark.parametrize("when", ["effect first", "caption first", "after a play"])
+def test_it_stands_beside_an_effect_of_the_camera_whose_value_moves(when, solids):
+    """Whichever comes first, and with the camera still: the build stopped, naming the effect."""
+    from palladion.shader.tests.test_effects import grade
+
+    s, v = P.Scene(fps=10), P.ValueTracker(0)
+    held = plate().fix_in_frame()
+    if when == "after a play":
+        s.wait(.2)
+    if when == "caption first":
+        s.add(held)
+    s.camera.add_effects(grade(amount=v.value))
+    s.add(P.Cube(key="cube") if solids else P.Dot(key="dot"), *([held] if when != "caption first" else []))
+    s.play(v.animate.set_value(1))
+    m = Model(s.to_wire())
+    shown = [i for i, k in enumerate(m.keys) if k == "plate"]
+    assert len(shown) == 1 and m.parents[shown[0]] == 0 and "ShaderEffect" in m.types
+    assert s.to_wire(at=.1) and s.to_wire(at=1)

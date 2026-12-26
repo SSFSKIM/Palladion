@@ -11,7 +11,9 @@
 
 #include "args.h"
 #include "json.h"
+#include "on_processor.h"
 #include "palladion/daemon/cli/film.h"
+#include "said.h"
 
 namespace args = palladion::daemon::cli::args;
 namespace json = palladion::daemon::cli::json;
@@ -20,11 +22,38 @@ using palladion::daemon::cli::parse_film;
 
 namespace {
 
+TEST(CliSaid, OneCauseIsSaidOnceAtTheFirstOnesLine) {
+  const auto curve = [](int node, int line, const std::string& message = "reaches expression node 79, a sampled function") {
+    return "{\"code\": \"EXPR\", \"severity\": \"error\", \"message\": \"Curve3D (node " + std::to_string(node) + "): " + message +
+           "\", \"fix\": \"Trace it.\", \"file\": \"shot.py\", \"line\": " + std::to_string(line) + "}";
+  };
+  using palladion::daemon::cli::lines_of;
+  const std::string first = "shot.py:4: error EXPR: Curve3D (node 56): reaches expression node 79, a sampled function (Trace it.)";
+  EXPECT_EQ(lines_of({curve(56, 4)}), std::vector<std::string>{first});
+  EXPECT_EQ(lines_of({curve(56, 4), curve(60, 4), curve(61, 4)}), std::vector<std::string>{first + " [2 others like it from the same line]"});
+  EXPECT_EQ(lines_of({curve(56, 4), curve(60, 9), curve(61, 9)}), std::vector<std::string>{first + " [2 others like it, at shot.py:9]"});
+  EXPECT_EQ(lines_of({curve(56, 4), curve(1, 5), curve(2, 6), curve(3, 7), curve(3, 8), curve(3, 9), curve(3, 10)}),
+            std::vector<std::string>{first + " [6 others like it, at shot.py:5, shot.py:6, shot.py:7, shot.py:8 and 2 more lines]"});
+  // Another message is another cause, and what is no JSON stands as it is.
+  EXPECT_EQ(lines_of({curve(56, 4), curve(56, 4, "reaches node 7x"), curve(56, 4, "is 3 wide"), curve(57, 4, "is 4 wide"), "{"}).size(), 5u);
+}
+
 TEST(CliArgs, WholeTakesTheWholeToken) {
   EXPECT_EQ(args::whole("0"), 0);
   EXPECT_EQ(args::whole("9223372036854775807"), std::numeric_limits<std::int64_t>::max());
   for (const char* bad : {"", "5oops", "-1", "+1", " 1", "1 ", "9223372036854775808", "99999999999999999999"})
     EXPECT_FALSE(args::whole(bad)) << bad;
+}
+
+TEST(Told, WhyFramesWereDrawnOnTheProcessor) {
+  using palladion::daemon::cli::processor_line;
+  EXPECT_EQ(processor_line(0, 540, 0, ""), "");
+  EXPECT_EQ(processor_line(540, 540, 14698, "P6 entries"),
+            "540 of 540 frames were drawn on the processor, not on the graphics card: too many shapes lie over one another in one place (14698 shapes). "
+            "The picture is correct, only slow to make.");
+  const std::string other = processor_line(1, 540, 2, "P9 something new");
+  EXPECT_NE(other.find("1 of 540 frames was drawn"), std::string::npos) << other;
+  EXPECT_NE(other.find("the engine says \"P9 something new\""), std::string::npos) << other;
 }
 
 TEST(CliArgs, FrameList) {

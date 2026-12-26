@@ -57,13 +57,13 @@ EXTRAS = ("palladion.narration", "palladion.runner.measure", "palladion.runner.f
           "palladion.timeline.oneframe",
           "palladion.timeline.view", "palladion.plot.camera", "palladion.generation", "palladion.generation.lock",
           "palladion.expr.containers", "palladion.timeline.lens",
-          "palladion.animation.running", "palladion.animation.entropy", "palladion.animation.bake",
+          "palladion.animation.captured", "palladion.animation.running", "palladion.animation.entropy", "palladion.animation.bake",
           "palladion.animation.callform", "palladion.timeline.script_state", "palladion.timeline.order",
           "palladion.timeline.settled", "palladion.timeline.asked", "palladion.timeline.regroup",
           "palladion.animation.follows", "palladion.animation.remove", "palladion.layout.moving_in", "ctypes.util",
           "numpy.ma",  # `np.unique` and others of numpy's load it
           "palladion.mobject.copying", "palladion.mobject.pose", "palladion.graph", "palladion.chart",
-          "palladion.paint.edge", "palladion.paint.grain",
+          "palladion.paint.edge", "palladion.paint.grain", "palladion.rig.joined",
           "palladion_materializer.formats", "palladion_materializer.blobstore",
           "palladion.copies", "palladion.film.ahead", "palladion.film.run", "palladion.results.store")
 
@@ -72,12 +72,17 @@ def _ours(name):
     return name.partition(".")[0].startswith("palladion")
 
 
+_BY_FILE = set()  # the names of loaded modules that no path led to: the SDK's compiled parts, which it opens by their files
+
+
 def _leads_to(name, module):
     """Whether `import name` on the path as it is now would load the file `module` came from."""
     file = getattr(module, "__file__", None)
     if file is None:
         return True  # built in: no path comes before it
     found = importlib.machinery.PathFinder.find_spec(name, None)
+    if found is None and name in _BY_FILE:
+        return True
     try:
         return found is not None and found.has_location and os.path.samefile(found.origin, file)
     except OSError:
@@ -141,6 +146,8 @@ class _Kept:
                 top = n.partition(".")[0]
                 key = name if _ours(n) else top if top not in self.groups else n
                 new.setdefault(key, {})[n] = m
+                if n == top and _home(m) is not None and _home(m) not in sys.path:
+                    _BY_FILE.add(n)
         for key, modules in new.items():
             binds = []
             for n, m in modules.items():

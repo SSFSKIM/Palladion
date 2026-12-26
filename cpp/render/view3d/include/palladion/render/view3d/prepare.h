@@ -13,6 +13,7 @@
 
 #include "palladion/ir/light.h"
 #include "palladion/render/exprnodes/groups.h"
+#include "palladion/render/shapes/groups.h"
 #include "palladion/render/regions/regions.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/air.h"
@@ -133,16 +134,22 @@ struct DrawList {
   std::vector<std::uint32_t> runs;     // the first draw of each of the scene's runs
   std::span<const std::uint32_t> opaque() const { return std::span(order).first(fading); }
   std::span<const std::uint32_t> translucent() const { return std::span(order).subspan(fading); }
-  // The draws of surfaces given as a formula, but not those with an empty grid: element `group` of the view's list of
-  // engine.expr_surface products holds its streams, from `offset` on, as this layout describes. Ascending by draw.
+  // The draws whose vertices a node of the graph writes for this frame: surfaces given as a formula, but not those with an
+  // empty grid, and meshes whose points are data over time. Element `group` of the view's list of products, those of
+  // engine.expr_surface and then of engine.shapes, holds its streams from `offset` on. Ascending by draw.
   struct Surface {
     std::uint32_t draw;
-    exprnodes::StreamsLayout layout;
+    exprnodes::StreamsLayout layout;  // a formula's
     std::uint32_t group = 0;
     std::uint64_t offset = 0;
-    std::uint64_t vertices(std::uint32_t step) const { return offset + layout.draw_offset(step); }
-    std::uint64_t triangles(std::uint32_t step) const { return offset + layout.index_offset(step); }
-    std::uint32_t indices() const { return layout.cells * expr::abi::kCellIndices; }  // of one step
+    shapes::PosedLayout posed{};      // a mesh's; its triangles lie beside it, in its faces
+    ir::Hash faces{};                 // zero: a formula's
+    std::uint32_t corners = 0;        // the mesh's indices
+    bool is_mesh() const { return posed.steps != 0; }
+    std::uint32_t steps() const { return is_mesh() ? posed.steps : layout.steps; }
+    std::uint64_t vertices(std::uint32_t step) const { return offset + (is_mesh() ? posed.vertices_at(step) : layout.draw_offset(step)); }
+    std::uint64_t triangles(std::uint32_t step) const { return offset + layout.index_offset(step); }  // a formula's
+    std::uint32_t indices() const { return is_mesh() ? corners : layout.cells * expr::abi::kCellIndices; }  // of one step
     bool operator==(const Surface&) const = default;
   };
   std::vector<Surface> surfaces;
@@ -159,7 +166,7 @@ struct DrawList {
   static std::uint32_t rows_of(const scene::Draw3&);  // 0: it is no copied thing's
   // The products that a view's list of surfaces has: the groups', and after them engine.copies' where something is copied.
   std::uint32_t products() const { return surface_groups + !copied.empty(); }
-  const Surface* surface(std::uint32_t draw) const;  // null for a mesh or an empty grid
+  const Surface* surface(std::uint32_t draw) const;  // null for a mesh that keeps its points and for an empty grid
 
   // Throws std::invalid_argument on a surface whose leaves disagree with the shutter.
   static DrawList of(const scene::Scene3&, std::uint32_t steps3d);

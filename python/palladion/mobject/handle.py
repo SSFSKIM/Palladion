@@ -82,6 +82,8 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
     _VECTOR = False  # a VMobject in Manim's sense: a VGroup may hold it
     _VECTOR_MEMBERS = False  # a VGroup: its submobjects are VMobjects
     _VALUE = False  # a number the scene reads (`ValueTracker`): it belongs to what it is added to, and is no part of it
+    _draws_nothing: str | None = None  # of one that is never seen: what to write where an animation is to bring it on
+    _FOLLOWS: tuple = ()  # its attributes that name what it only follows, and its copy goes on following
     trackers: tuple = ()  # the values added to this object, in order: a copy of it has its own, which its parts follow
     # The attributes a read of its place may settle on it (a typeset's centring and ink),
     # which an undone edit that read elsewhere in its layout puts back (`membership._Undo`).
@@ -92,6 +94,7 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
     _settle_form = None
     _base_warp_scene = None
     _layout_method = None
+    _takes_room = None  # of what is drawn to the room it is given, not scaled to it: `(area) -> itself`
     _held_handles = MappingProxyType({})
 
     def __init__(self, node: Node | None = None, **manim_kwargs):
@@ -329,6 +332,8 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
                 raise TypeError(f"a value is no part of an object: `group.add(tracker)` makes it belong to one (it is then in "
                                 f"`group.trackers`, and a copy of the group has its own), where {m!r} stands among the members "
                                 f"(at index {i})")
+            if getattr(m, "_draws_nothing", None):
+                raise TypeError(f"{m!r} is no part of an object: {m._draws_nothing}")
             if not isinstance(m, Mobject) or (self._VECTOR_MEMBERS and not m._VECTOR):
                 if isinstance(m, Node):
                     raise TypeError(f"{type(self).__name__} takes handles, not core nodes: wrap it as Mobject(node)")
@@ -422,7 +427,8 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
         the same: after `camera.travel(8)`, `at_distance(24)` is 16 ahead of it. `seen_at` names another moment, `move.end` or
         seconds, whose picture you lay it out in; its distance is counted from where the camera is then.
         `motion_blur`: whether motion blurs it; unless said, what only the camera moves blurs, and what moves or changes shape
-        by itself stays sharp.
+        by itself stays sharp. With `True` it is blurred by its own movement too, a group's as well as one object's: `True` on a card
+        with its lettering blurs both as the card turns. Parts that go each its own way are sharp in themselves.
 
         Half-transparent things in the world mix as light does, so mist or a glass pane looks lighter there than flat: give it
         less opacity."""
@@ -568,6 +574,11 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
     def _owns_members(self) -> bool:
         """An owner's members' nodes are its node's children: they come with it."""
         return False
+
+    def _room_box(self):
+        """The box (lo, hi) in its own coordinates of an object that an edit under `.animate` may size otherwise than by its node's
+        transform (a map, whose view opens it), as the edits made so far have it; None of every other."""
+        return None
 
     def _base_box(self, which: str):
         """`(lo, hi)`, two 3-lists of numbers in this handle's own coordinates (where its

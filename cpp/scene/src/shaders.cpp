@@ -92,7 +92,8 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
         p.values.resize(first + f->elements());
         for (const std::uint32_t n : e.nodes[i].children)
           if (const S::ShaderValue* v = comp.nodes()->Get(n)->kind_as_ShaderValue(); v && text(v->field()) == name)
-            p.values[first + v->element()] = {n, f->type(), f->size(), f->range() != nullptr, f->range() ? f->range()->x() : 0, f->range() ? f->range()->y() : 0};
+            for (std::uint32_t k = 0, rows = eval::is_whole_array(*f, v->size()) ? v->size() : 1; k < rows; ++k)
+              p.values[first + v->element() + k] = {n, std::uint8_t(k), f->type(), f->size(), f->range() != nullptr, f->range() ? f->range()->x() : 0, f->range() ? f->range()->y() : 0};
       }
     }
   }
@@ -137,7 +138,7 @@ struct Calls {
     bool finite = true;
     for (const ShaderPrep::Value& v : p.values)
       for (std::uint32_t x = 0; x < v.size; ++x) {
-        double given = value(v.node, S::PropertyId::ShaderElement, x);
+        double given = value(v.node, S::PropertyId::ShaderElement, v.from + x);
         finite = finite && std::isfinite(given) && (v.type != S::ShaderFieldType::Float || std::isfinite(float(given)));
         if (v.held) given = std::isnan(given) ? v.low : std::clamp(given, v.low, v.high);  // the checker counted loops by it
         c->values.push_back(std::isfinite(given) ? eval::field_bits(v.type, given) : 0);
@@ -218,9 +219,10 @@ std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const
   std::vector<std::shared_ptr<const ShaderCall>> out;
   const auto plan = detail::shader_plan(eval::impl_of(scene), diagnostics);
   if (!plan) return std::nullopt;
-  std::set<std::uint32_t> materials;  // the Shader nodes of surfaces
-  for (const eval::NodePrep& p : eval::impl_of(scene).nodes)
-    if (p.shader >= 0) materials.insert(std::uint32_t(p.shader));
+  std::set<std::uint32_t> materials;  // the Shader nodes of surfaces, and those that paths paint with
+  const S::Composition& comp = *eval::impl_of(scene).pkg->composition();
+  for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i)
+    for (const std::uint32_t s : eval::shaders_worn(comp, i)) materials.insert(s);
   if (plan->effects.empty() && materials.empty()) return out;
   std::set<Hash> had;
   const auto keep = [&](auto&& self, const std::shared_ptr<const ShaderCall>& c) -> void {
@@ -283,6 +285,14 @@ std::vector<std::uint32_t> params_words(const S::BakedShader& shader, const Shad
   std::vector<std::uint32_t> out = call.values;
   std::size_t at = 0;
   if (!shader.fields()) return out;
+  if (call.point == S::ShaderPoint::Paint) {  // works on sRGB-encoded colours: those of its fields stay as they are, and so do a column's
+    std::size_t grids = 0;
+    for (const S::ShaderField* f : *shader.fields())
+      if (eval::holds_numbers(f->type())) grids += std::size_t(f->size()) * f->elements();
+    for (const S::ShaderField* f : *shader.fields())
+      if (const std::uint32_t axes = eval::grid_axes(f->type())) out.at(grids + 3 * axes) &= ~std::uint32_t(kFieldEncoded), grids += field_words(axes);
+    return out;
+  }
   for (const S::ShaderField* f : *shader.fields()) {
     if (!eval::holds_numbers(f->type())) continue;
     const std::size_t n = std::size_t(f->size()) * f->elements();

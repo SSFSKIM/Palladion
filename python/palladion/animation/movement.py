@@ -140,11 +140,13 @@ class MoveAlongPath(ManimAnimation):
         it at each instant; and the path as built, taken while no clip is on it. A
         follower drawn inside an owner that may move during the move is kept for the
         check, which refuses it where the owner's transform can change then (`_check`)."""
-        _local_curves(self.path, f"{type(self).__name__} at {self.site[0]}:{self.site[1]}")
+        formula = hasattr(self.path, "_point_along")
+        if not formula:
+            _local_curves(self.path, f"{type(self).__name__} at {self.site[0]}:{self.site[1]}")
         self._inside_moving = [node for node, frame in self._ready()["nodes"]
                                if frame is not D.ROOT and compiler.may_change_during(node.parent, self)]
         self._path_moves = bool(compiler.may_change_during(self.path.node, self))
-        self._as_built = _as_built(self.path)
+        self._as_built = None if formula else _as_built(self.path)
 
     def _check(self, compiler) -> None:
         """After the clips are written, of the node whose curves the move samples (the
@@ -219,6 +221,8 @@ def _path_point(path, name: str, moves: bool, as_built):
     took."""
     from palladion.mobject.membership import _is_root
 
+    if (along := getattr(path, "_point_along", None)) is not None:  # a way over a map, whose points are a formula
+        return along
     curves = _local_curves(path, name)
     top = path.node
     while top is not None and top.parent is not None:

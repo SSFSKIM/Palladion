@@ -116,6 +116,7 @@ std::size_t encode_draw2(const Draw2& d, std::uint8_t* out) {
   }
   if (d.field) put(d.field->hash.bytes.data(), 32);
   if (d.form) put(d.form->hash.bytes.data(), 32);
+  if (d.shader) put(d.shader->hash.bytes.data(), 32);
   if (d.edge) put(d.edge->hash.bytes.data(), 32);
   if (d.rest) put(d.rest->hash.bytes.data(), 32);
   return std::size_t(q - out);

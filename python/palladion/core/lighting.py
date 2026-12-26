@@ -5,13 +5,15 @@ a colour reads of the scene's surfaces; and the looks by name."""
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
+from contextvars import ContextVar
 
 import numpy as np
 
 from palladion.core import nodes as N
 from palladion.core.tables import NUMBER, ROW, Copies
 from palladion.core.timing import FLICKS_PER_SECOND
-from palladion.expr import Expr, Op, _Eval
+from palladion.expr import MOMENTS, STOPS, Expr, Op, _Eval
 from palladion.ir import schema_fb as fb
 
 # The clean set, three large lamps that shine at the middle of what the camera first sees: where each stands, in degrees
@@ -28,6 +30,12 @@ LAMPS = (("key", -141.0, 57.0, 2.5, (1.4, 1.4), (1.0, 0.94, 0.86), 4.0, True),
          ("rim", 110.0, 20.0, 2.5, (1.5, 0.6), (0.50, 0.70, 1.0), 1.7, False),
          ("fill", 15.0, -8.0, 3.9, (2.1, 1.25), (0.70, 0.78, 1.0), 1.0, False))
 ROUND = (0.92, 0.95, 1.0), 0.2
+# And where a figure acts, whose face is what one looks at: the key stands before it, to one side and above, so that both eyes
+# are lit and the nose throws its shadow on the further cheek; the rim, from behind on the other side, parts hair and shoulder
+# from the ground.
+PORTRAIT = (("key", -46.0, 34.0, 2.4, (1.1, 1.1), (1.0, 0.93, 0.84), 4.6, True),
+            ("rim", 142.0, 34.0, 2.5, (1.2, 0.8), (0.60, 0.76, 1.0), 3.2, False),
+            ("fill", 34.0, -4.0, 3.9, (2.1, 1.25), (0.74, 0.82, 1.0), 1.1, False))
 KEY = "palladion.default_light."
 
 # The looks of a scene: how its light becomes colour (cpp/ir's look.h).
@@ -70,26 +78,31 @@ DEFAULT_SHADOWS = False
 DEFAULT_SKY_SHADOWS = False
 
 
-def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) -> list[N.Node]:
-    """The lamps to write after the nodes of `order` (each with its parent's place in it), under the scene's root:
-    none where the scene states a lamp of any kind, shown or not (but an automatic fill: DEFAULT_FILL), or holds
-    nothing that light falls on: a surface, or drawing on a card in the world, unless it is display-referred. They
-    stand still in the world, placed by the first camera as the scene writes it, at time 0 and before any clip, so that
-    a camera that goes round a thing sees its lit and its shaded side."""
-    lit, stated, inherited = None, set(), []  # each node's embedding and domain, its own or its ancestors'
+def first_lit(order: list[tuple[N.Node, int]]) -> N.Node | None:
+    """The first of `order` (each with its parent's place in it) that light falls on: a surface, or drawing on a card in
+    the world, unless it is display-referred."""
+    inherited = []  # each node's embedding and domain, its own or its ancestors'
     for n, parent in order:
-        if isinstance(n, N.Light):
-            stated.add(n.light_kind)
         above = inherited[parent] if parent >= 0 else (0, 0)
         embedding, domain = n.embedding or above[0], n.domain or above[1]
         inherited.append((embedding, domain))
-        if lit is None and (domain != fb.RadiometricDomain.DisplayReferred if isinstance(n, N.Surface) else
-                            _drawing_in_light(n, embedding, domain)):
-            lit = n
+        if domain != fb.RadiometricDomain.DisplayReferred if isinstance(n, N.Surface) else _drawing_in_light(n, embedding, domain):
+            return n
+    return None
+
+
+def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) -> list[N.Node]:
+    """The lamps to write after the nodes of `order` (each with its parent's place in it), under the scene's root:
+    none where the scene states a lamp of any kind, shown or not (but an automatic fill: DEFAULT_FILL, and where every
+    lamp is one of `P.Lamp`), or holds nothing that light falls on (`first_lit`). They
+    stand still in the world, placed by the first camera as the scene writes it, at time 0 and before any clip, so that
+    a camera that goes round a thing sees its lit and its shaded side."""
+    lit = first_lit(order)
     if lit is None:
         return []
-    if stated:
-        if not DEFAULT_FILL or fill == 0 or stated - {fb.LightKind.Directional, fb.LightKind.Rectangle}:
+    if stated := [n for n, _ in order if isinstance(n, N.Light)]:
+        if fill == 0 or not (DEFAULT_FILL or all(n.filled for n in stated)) or {n.light_kind for n in stated} - {
+                fb.LightKind.Directional, fb.LightKind.Rectangle}:
             return []
         automatic = N.Light(kind="fill", key=KEY + "fill")
         automatic.site = lit.site
@@ -97,7 +110,7 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) ->
     turn, height = _camera_stands(order)
     middle, size = _seen(order)
     out = []
-    for name, azimuth, elevation, away, (width, tall), color, lux, casts in LAMPS:
+    for name, azimuth, elevation, away, (width, tall), color, lux, casts in PORTRAIT if any(n.KIND == fb.NodeKind.Rig for n, _ in order) else LAMPS:
         lamp = N.Light(kind="rectangle", size=(width * size, tall * size), casts_shadows=casts, key=KEY + name)
         around, above = math.radians(azimuth) + turn, math.radians(elevation) + (height if name == "fill" else 0.0)
         above = min(above, math.pi / 2)
@@ -142,20 +155,26 @@ class _Unknown(Exception):
     """A value that the properties as authored do not give."""
 
 
+# Writes a value at moments of the script out in the film's seconds, given the node that has it, where those are known.
+WRITTEN: ContextVar[Callable[[Expr, N.Node | None], Expr] | None] = ContextVar("written", default=None)
+
+
 class _Start(_Eval):
     """The value of an expression at time 0, a property that it reads being as it was authored."""
 
     def __init__(self) -> None:
         super().__init__()
         self.reading: set = set()
-        self.unknown: set[int] = set()
+        self.node: N.Node | None = None  # whose property is being read
+        self.kept: list[Expr] = []  # what `memo` names by its id
+        self.unknown: dict[int, str] = {}  # and why, where that is said
 
     def at_start(self, e: Expr) -> np.float64:
-        """`e`, its operands before it, so that a long sum is not a deep recursion."""
+        """`e`, its operands before it, so that a long sum is not a deep recursion; of a choice only what is chosen."""
         done, stack = set(), [e]
         while stack:
             x = stack[-1]
-            left = [a for a in x.args if id(a) not in done]
+            left = [a for a in (x.args if x.op != Op.Select or x.has_loop else self._chosen(x, done)) if id(a) not in done]
             if left:
                 stack.extend(left)
                 continue
@@ -165,15 +184,34 @@ class _Start(_Eval):
                 continue
             try:
                 self.value(x, None)
-            except _Unknown:  # which an arm not taken may be
-                self.unknown.add(id(x))
+            except _Unknown as why:  # which an arm not taken may be
+                self.unknown[id(x)] = str(why)
         return self.value(e, None)
+
+    def _chosen(self, x: Expr, done: set) -> tuple[Expr, ...]:
+        """What of the choice `x` is needed next: what it goes by, then the arm that this takes."""
+        if id(x.args[0]) not in done:
+            return x.args[:1]
+        try:
+            return x.args[1:2] if self.value(x.args[0], None) != 0 else x.args[2:]
+        except _Unknown:
+            return ()
 
     def value(self, e: Expr, frame) -> np.float64:
         if e.op == Op.Time:
             return np.float64(0.0)
         if e.op in (Op.Param, Op.Column) or id(e) in self.unknown:
-            raise _Unknown
+            raise _Unknown(self.unknown.get(id(e), ""))
+        if e.op in MOMENTS and (written := WRITTEN.get()) is not None:
+            if id(e) not in self.memo:
+                self.kept.append(new := written(e, self.node))
+                self.memo[id(e)] = self.at_start(new)
+            return self.memo[id(e)]
+        if e.op == STOPS:
+            try:
+                return super().value(e, frame)
+            except NotImplementedError as why:  # when its stops are isn't known yet
+                raise _Unknown(str(why)) from None
         if e.op != Op.Read:
             return super().value(e, frame)
         r = e.owner
@@ -189,7 +227,13 @@ class _Start(_Eval):
         values = node._props.get(prop, N.UNSET[prop])
         if not isinstance(values, tuple):
             raise _Unknown
-        return self.at_start(values[k]) if isinstance(values[k], Expr) else np.float64(values[k])
+        if not isinstance(values[k], Expr):
+            return np.float64(values[k])
+        before, self.node = self.node, node
+        try:
+            return self.at_start(values[k])
+        finally:
+            self.node = before
 
     def placed(self, node: N.Node) -> np.ndarray:
         """Its whole transform, 4 x 4."""
@@ -258,6 +302,8 @@ def power_under(lamp: N.Light, power: AimedPower) -> tuple:
     while n is not None:
         if any(c.prop is N.Node.scale for c in n._clips) or any(isinstance(v, Expr) and v.has_time for v in n.base("scale")):
             refuse("changes its scale")
+        if n.clips("skew") or any(isinstance(v, Expr) or v for v in n.base("skew")):
+            refuse("leans")
         try:
             x, y, z = (abs(float(start.component(n, N.P.Scale, k))) for k in range(3))
         except _Unknown:
@@ -357,7 +403,7 @@ class _OfRow(_Start):
 
     def sample(self):
         """The samples that show the start, which of theirs, and the row's place among those that are there, or None."""
-        along = 0.0 if self.table.along is None else float(_Start().at_start(self.table.along))
+        along = float(_Start().component(self.table, type(self.table).value.pid, 0))
         at = max(math.floor(along * FLICKS_PER_SECOND / self.table.step), 0) if self.table.step > 0 and math.isfinite(along) else 0
         for s in self.table.samples:
             if at < s.count or s is self.table.samples[-1]:
@@ -442,6 +488,12 @@ def _rows_of(order: list[tuple[N.Node, int]], n: N.Node, parent: int, copied: li
     return copied[parent] if parent >= 0 else None
 
 
+def _in(above: np.ndarray | None, place: np.ndarray) -> np.ndarray:
+    if above is None:  # nobody can say yet where it stands
+        raise _Unknown
+    return above @ place
+
+
 def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
     """The middle and the size, from there to the rim, of the lit surfaces that the first camera has in its picture as the
     scene starts: of all of them where none is, or where the authored values do not say what it sees. One that they do not
@@ -452,7 +504,7 @@ def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
         above = inherited[parent] if parent >= 0 else (0, 0)
         inherited.append((n.embedding or above[0], n.domain or above[1]))
         try:
-            place = start.placed(n) if parent < 0 else places[parent] @ start.placed(n)
+            place = start.placed(n) if parent < 0 else _in(places[parent], start.placed(n))
         except (_Unknown, RecursionError, TypeError):
             place = None
         places.append(place)
@@ -528,7 +580,7 @@ def surfaces(order: list[tuple[N.Node, int]]) -> tuple[tuple[float, float, float
                 place = start.placed(n)
             except (_Unknown, RecursionError, TypeError):
                 pass
-            place = place if parent < 0 else places[parent] @ place
+            place = place if parent < 0 else _in(places[parent], place)
         except (_Unknown, RecursionError, TypeError):
             place = None
         places.append(place)

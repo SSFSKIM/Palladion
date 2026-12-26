@@ -13,6 +13,7 @@ table Compile {
   frame_height:double; // in the frame's units
   metal:bool;          // beside the SPIR-V
   material:bool;       // a surface's
+  paint:bool;          // a shape's
 }
 
 table Field {

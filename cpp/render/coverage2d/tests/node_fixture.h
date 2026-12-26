@@ -215,6 +215,7 @@ struct NodeFrame {
   bool ids;
   std::shared_ptr<LayerStore> kept;
   size_t parts = 0;  // of kept layers that its steps read
+  size_t layer_ranges = 0;  // of resident memory, that hold the pictures which paint those parts
   size_t makers = 0;  // the nodes that make them where they are for this frame alone (frame_parts.h)
   // Whether the front passes drew it (all steps have one pick here or fail), or any run of a step that is cut.
   bool fronted(const graph::Instance& in) const;
@@ -258,6 +259,15 @@ struct NodeFrame {
       if (reads.parts) producers.parts = reads.parts, makers = reads.parts->makers().size();
       if (std::ranges::any_of(layers->steps, [](const auto& s) { return s.stack != nullptr; })) ids = false;  // such a step has none
       producers.layers = reads.data;
+      if (store && reads.data) {
+        std::vector<LayerName> names;
+        const auto add = [&](const StepLayers& s) { names.insert(names.end(), s.names.begin(), s.names.end()); };
+        for (const StepLayers& s : layers->read) add(s);
+        for (const FrameLayers::Step& s : layers->steps) add(s.laid);
+        const LayerResidents lie{*store, uint64_t(1) << 30, names};
+        producers.layers = LayerData::make(layers->contents, kept, nullptr, nullptr, {&reads.data, 1}, &lie);
+        if (const auto& set = producers.layers->residents()) layer_ranges = set->size();
+      }
     }
     data = FrameData::make(d, nullptr, nullptr, nullptr, light, nullptr, keep ? &*keep : nullptr, layers);
     if (preset->group(kKind) == kGroup) producers.coverage = data;
@@ -299,6 +309,7 @@ struct Pixels {
   std::vector<uint32_t> ids;  // of the first step
   std::vector<std::vector<uint32_t>> found;  // the check build's, a slot each
   uint64_t layer_words = 0;  // a kept layer took more words than its first size had: this many, and the frame is to be run again
+  std::array<uint64_t, 2> rooms{};  // the same of a step whose cover slot was too small (bin::Upload::rough): its capacities
   uint32_t passes = 0;        // of the node, all steps
   // Of a frame recorded with the graph's timing on: each bracket's passes,
   // by the first one's label, and its GPU time.
@@ -406,6 +417,8 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
         const std::array words{bytes, std::as_bytes(std::span(&fits, 1))};
         const auto said = of_layer ? f.ic.registry->implementation(kLayerKind, "coverage2d.layer")->exec.judge(0, words)
                                    : f.ic.registry->implementation(kKind, kFront)->exec.judge(0, std::span(&bytes, 1));
+        if (!of_layer)
+          for (uint32_t k = 0; k < said.count; ++k) p.rooms.at(said.overflows[k].capacity) = said.overflows[k].demand;
         if (said.broken)
           judged = std::string(said.broken->what.text()) + ": " + std::to_string(said.broken->reported) + " for " +
                    std::to_string(said.broken->promised);
@@ -433,6 +446,7 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
     if (done.outcome != gpu::Outcome::Completed) error = "not completed: " + done.what;
     else if (!judged.empty()) error = judged;
     else if (p.layer_words) error = "a kept layer needs more room";
+    else if (p.rooms[0] || p.rooms[1]) error = "a step needs more room";
     else if (captured != (f.ids ? 3 : 1)) error = "not captured";
   } catch (const std::exception& e) {
     error = std::string("not completed: ") + e.what();
@@ -469,6 +483,10 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
 }
 inline void room_for_layers(NodeFrame& f, uint64_t words) {
   for (const char* member : {"coverage2d.layer", "coverage2d.layer.groups"}) f.ic.demands[{kLayerKind, member, "words", f.preset->key}] = words;
+}
+inline void room_for_step(NodeFrame& f, const std::array<uint64_t, 2>& rooms) {
+  for (size_t k = 0; k < 2; ++k)
+    if (rooms[k]) f.ic.demands[{kKind, kFrontGroups, k ? "cover_chunks" : "cover_pixels", f.preset->key}] = rooms[k];
 }
 inline Pixels run(NodeFrame& f, std::string& error) {
   if (!f.error.empty()) {

@@ -111,9 +111,9 @@ void line_of(et::Package& p, std::uint32_t node, std::uint32_t at) {
   p.pkg->composition->nodes[node]->provenance = et::at_line(at);
 }
 
-ir::Diagnostics lint_of(et::Package& p) {
+ir::Diagnostics lint_of(et::Package& p, const std::function<void(ir::PackageBuild&)>& later = {}) {
   ir::Diagnostics d;
-  auto built = et::build(p);
+  auto built = et::build(p, later);
   if (!built) return d;
   auto e = et::evaluator(*built);
   if (e) lint::lint(*built->container, *e, d);
@@ -736,7 +736,8 @@ std::vector<std::int64_t> settled(et::Package& p) {
 // Every frame is the last sample of a rest: samples are six frames apart at 60 fps.
 // A square that moves for half a second, a narration from 1 s (its last word ends at 3.5 s), a
 // second move `next` seconds in, and five seconds of nothing at the end.
-ir::Diagnostics quiet(double next, const std::function<void(et::Package&)>& change = {}, bool narrated = true) {
+ir::Diagnostics quiet(double next, const std::function<void(et::Package&)>& change = {}, bool narrated = true,
+                      const std::function<void(ir::PackageBuild&)>& later = {}) {
   et::Package p;
   const std::uint32_t a = shape(p, 0, 0, 1, 1);
   const std::uint32_t first = p.frames(kSecond / 2), hold = p.frames(std::llround((next - 0.5) * kSecond)),
@@ -748,7 +749,7 @@ ir::Diagnostics quiet(double next, const std::function<void(et::Package&)>& chan
   p.tween(a, P::Translation, second, constant({1, 0, 0}), constant({2, 0, 0}));
   if (narrated) lint::test::narrate(p, voice, true);
   if (change) change(p);
-  return lint_of(p);
+  return lint_of(p, later);
 }
 
 TEST(Lint, NothingMovesAndNobodySpeaks) {
@@ -758,6 +759,32 @@ TEST(Lint, NothingMovesAndNobodySpeaks) {
   // The second move starts on frame 540, where the square still stands as it stood.
   EXPECT_NE(d.items()[0].message.find("for 5.5 s (frames 210 to 540)"), std::string::npos) << d.items()[0].message;
   EXPECT_EQ(d.items()[0].line, 40u);  // the move before it
+}
+
+TEST(Lint, AShadersPaintWhoseValuesMoveIsMotion) {
+  const auto hatched = [](double gap, bool lit) {
+    return quiet(9, [&](et::Package& p) {
+      const auto ink = p.shader(S::ShaderPoint::Paint, "Hatch"), value = p.shader_value(ink, "gap", {1});
+      const auto n = shape(p, -3, 0, 1, 1);
+      if (lit) {
+        const std::uint32_t zero = p.b.constant(0).id, one = p.b.constant(1).id;
+        const auto paint = p.form_paint(p.form({zero, zero, zero, one}, {S::FormPieceT{}}), {0, 0, 0});
+        p.form_light(paint, p.form_lamp({1, 1, 1}), p.stop_list({{0, {1, 1, 1}}, {1, {1, 1, 1}, 0}}));
+        auto& base = p.pkg->composition->nodes[paint]->kind.AsFormPaint()->base;
+        base = std::make_unique<S::PaintUseT>(), base->node = ink;
+        p.paint_with(n, true, paint);
+      } else {
+        p.paint_with(n, true, ink);
+      }
+      const std::uint32_t all = p.frames(10 * kSecond), rest = p.elastic(0);
+      p.t().intervals[p.t().root]->children.push_back(p.seq({all, rest}));
+      p.tween(value, P::ShaderElement, all, constant({1, 0, 0, 0}), constant({gap, 0, 0, 0}));
+    }, true, [](ir::PackageBuild& pb) { et::add_shaders(pb, {{"Hatch", {et::shader_field("gap", S::ShaderFieldType::Float)}}}); });
+  };
+  for (const bool lit : {false, true}) {
+    EXPECT_EQ(codes(hatched(5, lit)), "") << lit;
+    EXPECT_EQ(codes(hatched(1, lit)), "DEAD_AIR") << lit;
+  }
 }
 
 TEST(Lint, AGradientThatMovesIsMotion) {
@@ -790,6 +817,28 @@ TEST(Lint, AnImageThatSlidesOnASurfaceIsMotion) {
   };
   EXPECT_EQ(codes(belt(true)), "");
   EXPECT_EQ(codes(belt(false)), "DEAD_AIR");
+}
+
+// A shader over the whole frame with one number, for build(): what lint knows of what it draws.
+std::uint32_t tint(et::Package& p) {
+  const std::uint32_t effect = p.shader(S::ShaderPoint::FrameEffect, "Tint", "tint");
+  p.pkg->composition->effects = {effect};
+  return p.shader_value(effect, "amount", {0});
+}
+void compiled(ir::PackageBuild& pb) { et::add_shaders(pb, {{"Tint", {et::shader_field("amount", S::ShaderFieldType::Float)}}}); }
+
+TEST(Lint, ASilenceIsToldWhereOnlyAShaderMovesAndSaysSo) {
+  for (const bool moves : {true, false}) {
+    const ir::Diagnostics d = quiet(9, [&](et::Package& p) {
+      const std::uint32_t amount = tint(p), all = p.frames(10 * kSecond), rest = p.elastic(0);
+      p.t().intervals[p.t().root]->children.push_back(p.seq({all, rest}));
+      p.tween(amount, P::ShaderElement, all, constant({0, 0, 0, 0}), constant({moves ? 5.0 : 0.0, 0, 0, 0}));
+    }, true, compiled);
+    ASSERT_EQ(codes(d), "DEAD_AIR");
+    const std::string& m = d.items()[0].message;
+    EXPECT_EQ(m.find("nothing changes but what a shader draws for 5.5 s") != std::string::npos, moves) << m;
+    EXPECT_NE(m.find(", after \"then a quarter\""), std::string::npos) << m;  // where to find it in the script
+  }
 }
 
 TEST(Lint, ATextInAGroupFadedAsOneTouchesNothing) {
@@ -948,6 +997,45 @@ TEST(Moments, EveryRestOnceAndABuildUpOnlyWhenComplete) {
   for (std::uint32_t n : {a, b}) p.tween(n, P::Opacity, t[4], constant({1}), constant({0}));
   p.tween(c, P::Opacity, t[4], constant({0}), constant({1}));
   EXPECT_EQ(settled(p), (std::vector<std::int64_t>{240, 359}));  // 240: the change starts, still whole
+}
+
+TEST(Moments, WhatAShaderIsToldRestsAndMovesAsAnElementDoes) {
+  // A drawing's number: the first for 3 s, three more within a second, the last for 4 s. Or a number that never stands.
+  const auto seen = [](bool sheet) {
+    et::Package p;
+    shape(p, 0, 0, 1, 1);
+    const std::uint32_t amount = tint(p);
+    std::vector<std::uint32_t> t;
+    for (const int frames : sheet ? std::vector<int>{180, 20, 20, 20, 240} : std::vector<int>{960}) t.push_back(p.frames(frames));
+    p.t().root = p.seq(t);
+    for (std::size_t k = 0; k < t.size(); ++k)
+      p.tween(amount, P::ShaderElement, t[k], constant({double(k), 0, 0, 0}), constant({sheet ? double(k) : 9.0, 0, 0, 0}));
+    auto built = et::build(p, compiled);
+    auto e = et::evaluator(*built);
+    return lint::settled_frames(*built->container, *e);
+  };
+  EXPECT_EQ(seen(true), (std::vector<std::int64_t>{174, 479}));
+  EXPECT_EQ(seen(false).size(), 4u);  // 16 s of change: a picture for each five, and the last
+}
+
+TEST(Moments, WhatAShaderIsToldCountsOnlyWhileItDraws) {
+  // Ten seconds in which an effect's number never stands, the effect on or off; or a filter's reach.
+  const auto seen = [](bool on, bool reach) {
+    et::Package p;
+    shape(p, 0, 0, 1, 1);
+    const std::uint32_t amount = tint(p), effect = p.pkg->composition->effects[0], all = p.frames(10 * kSecond);
+    p.t().root = p.seq({all});
+    if (reach) p.shader_of(effect).point = S::ShaderPoint::FrameFilter;
+    p.base(effect, P::Visible, constant({on ? 1.0 : 0.0}));
+    if (reach) p.tween(effect, P::ShaderReach, all, constant({0}), constant({1}));
+    else p.tween(amount, P::ShaderElement, all, constant({0, 0, 0, 0}), constant({9, 0, 0, 0}));
+    auto built = et::build(p, compiled);
+    auto e = et::evaluator(*built);
+    return lint::settled_frames(*built->container, *e).size();
+  };
+  EXPECT_EQ(seen(false, false), 1u);
+  EXPECT_GT(seen(true, false), 2u);
+  EXPECT_GT(seen(true, true), 2u);
 }
 
 TEST(Moments, WhatRestsWhileSomethingElseMovesIsSeen) {

@@ -503,8 +503,8 @@ Paint paint_of(const scene::Draw2& d, const scene::Affine2d& px, int width, int 
     if (!(v >= 0 && v <= 1)) throw std::invalid_argument("coverage2d: color or opacity outside [0, 1]");
   if (d.blend > schema::BlendMode::MAX) throw std::invalid_argument("coverage2d: an unknown blend mode");
   const float a = c[3] * d.opacity;
-  Paint p{{c[0] * a, c[1] * a, c[2] * a, a}, d.entity, uint32_t(d.blend) << 4};
-  if (d.picture || d.paint == scene::PaintKind::Picture || d.field || d.paint == scene::PaintKind::Field || d.form || d.paint == scene::PaintKind::Form)
+  Paint p{{c[0] * a, c[1] * a, c[2] * a, a}, d.entity, PAINT_BLENDS(uint32_t(d.blend))};
+  if (d.picture || d.paint == scene::PaintKind::Picture || d.field || d.paint == scene::PaintKind::Field || d.form || d.paint == scene::PaintKind::Form || d.shader || d.paint == scene::PaintKind::Shader)
     throw std::invalid_argument("coverage2d: a picture or a field as paint is placed by paint_draw");
   if ((d.paint == scene::PaintKind::Solid) != !d.gradient) throw std::invalid_argument("coverage2d: a gradient's draw without one");
   if (!d.gradient || a == 0) return p;
@@ -553,7 +553,7 @@ Paint paint_of(const scene::Draw2& d, const scene::Affine2d& px, int width, int 
 void light_paint(Paint& p, std::vector<PlacedGradient>& gradients, float brightness, bool above) {
   if (!(brightness >= 0 && (above || brightness <= 1))) throw std::invalid_argument("coverage2d: a brightness that is below 0, or above 1 in a step that stops at white");
   float by = brightness == 1 ? 1.f : encode(brightness);
-  if (above) by = std::min(by, kAboveWhite) / kAboveWhite, p.what = (p.what & ~(15u << 4)) | BLEND_ABOVE(p.blend()) << 4;
+  if (above) by = std::min(by, kAboveWhite) / kAboveWhite, p.what = (p.what & ~PAINT_BLEND_BITS) | PAINT_BLENDS(BLEND_ABOVE(p.blend()));
   if (by == 1) return;
   if (p.kind() == PAINT_LINEAR || p.kind() == PAINT_RADIAL) gradients[p.gradient].light = by, p.what |= PAINT_PLACED | PAINT_RARE;
   else
@@ -795,6 +795,7 @@ static C4 paint_at(const Paint& p, const Paints& of, int px, int py, const RestP
     const C4 under = f.under ? colour_at(*f.under, of, px, py) : C4{};
     return form_at(f, of.pictures, p.what, p.color, px, py, at_rest, f.under ? &under : nullptr);
   }
+  if (p.kind() == PAINT_SHADER) throw std::invalid_argument("coverage2d: a shape is painted by a shader of the package, which only the frame loop draws, on a GPU");
   if (p.kind() == PAINT_IMAGE) return image_at(of.pictures[p.gradient], p.color, x, y);
   const auto gradients = of.gradients;
   if (p.kind() == PAINT_SOLID || p.kind() == PAINT_SOFT) {
@@ -835,9 +836,58 @@ uint32_t isqrt(uint64_t v) {
 }
 }  // namespace
 
+namespace {
+uint32_t part(uint64_t a, uint64_t b, uint64_t of) { return uint32_t((a * b + of / 2) / of); }  // a b / of, for b <= of < 2^32
+
+// The modes from dodge on (BLEND_FURTHER): as ab B(cb/ab, cs/as) in whole numbers, with nothing divided by an alpha. `in`
+// and `own` are the premultiplied colours below and above, no more than their alphas.
+C4 further(uint32_t mode, const C4& in, const C4& own) {
+  const uint32_t as = own[3], ab = in[3], both = mul_fixed(as, ab);
+  C4 t{0, 0, 0, 0};
+  if (mode < BLEND_HUE) {
+    for (size_t k = 0; k < 3; ++k) {
+      const uint32_t s = own[k], b = in[k];
+      if (mode == BLEND_HARD_LIGHT) {
+        t[k] = 2 * s <= as ? 2 * mul_fixed(s, b) : both - std::min(2 * mul_fixed(as - s, ab - b), both);
+        continue;
+      }
+      // Dodge: b / (1 - s). Burn: 1 - (1 - b) / s.
+      const bool dodge = mode == BLEND_COLOR_DODGE;
+      const uint64_t up = uint64_t(as) * (dodge ? b : ab - b), by = dodge ? as - s : s;
+      const uint32_t q = mul_fixed(as, !up ? 0 : up >= by * ab ? ab : uint32_t((up + by / 2) / by));
+      t[k] = dodge ? q : both - q;
+    }
+    return t;
+  }
+  // The four that take the channels together. All their steps go with the unit, so white is `both` here.
+  using I3 = std::array<int64_t, 3>;
+  const auto lum = [](const I3& c) { return (c[0] * 5033165 + c[1] * 9898557 + c[2] * 1845494 + (1 << 23)) >> 24; };  // .3, .59, .11
+  I3 above{}, below{};
+  for (size_t k = 0; k < 3; ++k) above[k] = mul_fixed(own[k], ab), below[k] = mul_fixed(in[k], as);
+  const bool keeps = mode == BLEND_SATURATION || mode == BLEND_LUMINOSITY;  // the hue below
+  I3 c = keeps ? below : above;
+  if (mode == BLEND_HUE || mode == BLEND_SATURATION) {
+    const auto [low, high] = std::ranges::minmax(keeps ? above : below);
+    const C4& of = keeps ? in : own;  // before any product is rounded: the way between its channels may be short
+    const auto [least, most] = std::minmax({of[0], of[1], of[2]});
+    for (size_t k = 0; k < 3; ++k) c[k] = most == least ? 0 : part(of[k] - least, uint64_t(high - low), most - least);
+  }
+  const int64_t l = lum(mode == BLEND_LUMINOSITY ? above : below), by = l - lum(c);
+  for (int64_t& v : c) v += by;
+  const auto [least, most] = std::ranges::minmax(c);
+  // They span no more than white does, so at most one end lies outside.
+  const int64_t room = least < 0 ? l : int64_t(both) - l, from = least < 0 ? l - least : most - l;
+  for (size_t k = 0; k < 3; ++k) {
+    if (least < 0 || most > both) c[k] = c[k] < l ? l - part(uint64_t(l - c[k]), uint64_t(room), uint64_t(from)) : l + part(uint64_t(c[k] - l), uint64_t(room), uint64_t(from));
+    t[k] = uint32_t(c[k]);
+  }
+  return t;
+}
+}  // namespace
+
 C4 blend(uint32_t named, const C4& d, const C4& s) {
   const bool above = BLEND_IS_ABOVE(named);
-  const uint32_t mode = above ? named - 8 : named;
+  const uint32_t mode = above ? named - 32 : named;
   C4 r;
   if (mode == BLEND_NORMAL) {
     tier0::blend_fixed(r.data(), d.data(), s.data());
@@ -854,6 +904,16 @@ C4 blend(uint32_t named, const C4& d, const C4& s) {
     return r;
   }
   const uint32_t as = s[3], ab = d[3], both = mul_fixed(as, ab);
+  C4 more{};
+  if (BLEND_FURTHER(mode) && mode != BLEND_DIFFERENCE && mode != BLEND_EXCLUSION && mode != BLEND_PLUS_LIGHTER) {
+    // A colour held lower has fewer steps than its alpha, and a group's opacity rounds the two apart. So one that comes
+    // within a step of its alpha is white: burnt by none it stays so, and a little less than white would turn black.
+    const uint32_t up = above ? ABOVE_BITS : 0, step = above ? 1u << ABOVE_BITS : 0;
+    const auto held = [&](uint32_t c, uint32_t a) { return (c << up) + step >= a ? a : c << up; };
+    C4 in{0, 0, 0, ab}, own{0, 0, 0, as};
+    for (size_t k = 0; k < 3; ++k) in[k] = held(d[k], ab), own[k] = held(s[k], as);
+    more = further(mode, in, own);
+  }
   for (size_t k = 0; k < 3; ++k) {
     uint32_t cs = s[k], cb = d[k], rest = 0, t = 0;
     if (above && mode != BLEND_MULTIPLY) {
@@ -864,7 +924,7 @@ C4 blend(uint32_t named, const C4& d, const C4& s) {
       constexpr uint32_t kEven = ~((1u << ABOVE_BITS) - 1);
       cs = std::min(over << ABOVE_BITS, as & kEven), cb = std::min(under << ABOVE_BITS, ab & kEven);
       const uint32_t left = under - (cb >> ABOVE_BITS);
-      rest = over - (cs >> ABOVE_BITS) + (mode == BLEND_SCREEN ? left : mul_fixed(left, kOne - as + cs));
+      rest = over - (cs >> ABOVE_BITS) + (mode == BLEND_SCREEN || mode == BLEND_PLUS_LIGHTER ? left : mul_fixed(left, kOne - as + cs));
     }
     // Below an added light the colour may be more than its alpha.
     const uint32_t in = std::min(cb, ab), own = std::min(cs, as);
@@ -876,7 +936,17 @@ C4 blend(uint32_t named, const C4& d, const C4& s) {
       case BLEND_OVERLAY:
         t = 2 * in <= ab ? 2 * mul_fixed(own, in) : both - std::min(2 * mul_fixed(ab - in, as - own), both);
         break;
+      case BLEND_DIFFERENCE: {
+        const uint32_t a = mul_fixed(cs, ab), b = mul_fixed(cb, as);
+        t = std::max(a, b) - std::min(a, b);
+        break;
+      }
+      case BLEND_EXCLUSION: t = mul_fixed(cs, ab) + mul_fixed(cb, as) - 2 * mul_fixed(cs, cb); break;  // the sum below is never less than none
       default: {  // soft light, on the colour below without its alpha
+        if (mode != BLEND_SOFT_LIGHT) {
+          t = more[k];
+          break;
+        }
         if (!ab) break;
         const uint32_t x = ab == kOne ? in : uint32_t(((uint64_t(in) << 24) + ab / 2) / ab);
         if (2 * own <= as) t = mul_fixed(as, x) - std::min(mul_fixed(as - 2 * own, mul_fixed(x, kOne - x)), mul_fixed(as, x));
@@ -888,11 +958,11 @@ C4 blend(uint32_t named, const C4& d, const C4& s) {
         t = mul_fixed(t, ab);
       }
     }
-    t = t + mul_fixed(cs, kOne - ab) + mul_fixed(cb, kOne - as);
+    t = mode == BLEND_PLUS_LIGHTER ? std::min(cs + cb, kOne) : t + mul_fixed(cs, kOne - ab) + mul_fixed(cb, kOne - as);
     if (above && mode != BLEND_MULTIPLY) t = ((t + (1u << ABOVE_BITS >> 1)) >> ABOVE_BITS) + rest;
     r[k] = std::min(t, kOne);
   }
-  r[3] = as + mul_fixed(kOne - as, ab);
+  r[3] = mode == BLEND_PLUS_LIGHTER ? std::min(as + ab, kOne) : as + mul_fixed(kOne - as, ab);
   return r;
 }
 
@@ -912,14 +982,25 @@ void PaintTable::put_pictures(std::byte* to) const {
     std::memcpy(to + s.own * 4, made->data(), made->size() * 4);
   }
 }
-std::array<uint64_t, PLACE_ADDRESSES> PaintTable::addresses(size_t place, uint64_t own, std::span<const uint64_t> resident) const {
+std::array<uint64_t, PLACE_ADDRESSES> PaintTable::addresses(size_t place, uint64_t own, std::span<const uint64_t> resident, std::span<const uint64_t> shaded) const {
   std::array<uint64_t, PLACE_ADDRESSES> out{};
+  if (made[place]) out[0] = shaded[made[place] - 1];
   for (size_t k = 0; k < out.size(); ++k)
     if (const uint32_t n = reads[place][k]) {
       const Source& s = sources[n - 1];
       out[k] = s.resident ? resident[s.resident->range] + s.resident->offset : own + s.own * 4;
     }
   return out;
+}
+
+void PaintTable::reside(const ResidentPlaces& resident) {
+  own_words = 0;
+  for (Source& s : sources) {
+    const auto at = resident.find(s.of->name);
+    s.resident = at == resident.end() ? std::nullopt : std::optional(at->second);
+    s.own = own_words;
+    if (!s.resident) own_words += (s.of->words + 3) / 4 * 4;
+  }
 }
 
 // A row's PAINT_MORE.
@@ -979,6 +1060,11 @@ PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPla
       t.pictures.back() = place(w.size());
       std::ranges::copy(w, t.words.begin() + ptrdiff_t(t.pictures.back() - row_words));
     }
+    uint32_t& made = t.made.emplace_back(0);
+    if (p.shader) {
+      made = 1 + uint32_t(std::ranges::find_if(t.shaders, [&](const ShaderPicture& s) { return s.same(*p.shader); }) - t.shaders.begin());
+      if (made > t.shaders.size()) t.shaders.push_back(*p.shader);
+    }
     auto& reads = t.reads.emplace_back();
     for (size_t k = 0; const auto& of : p.sources()) {
       uint32_t& to = reads[k++];
@@ -986,13 +1072,10 @@ PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPla
       const auto [it, fresh] = known.try_emplace(of->name, uint32_t(t.sources.size() + 1));
       to = it->second;
       if (!fresh) continue;
-      PaintTable::Source s{of, std::nullopt, t.own_words};
-      if (resident)
-        if (const auto at = resident->find(of->name); at != resident->end()) s.resident = at->second;
-      if (!s.resident) t.own_words += (of->words + 3) / 4 * 4;
-      t.sources.push_back(std::move(s));
+      t.sources.push_back({of, std::nullopt, 0});
     }
   }
+  t.reside(resident ? *resident : ResidentPlaces{});
   for (const PlacedForm& f : paints.forms) {
     std::vector<uint32_t> words = f.words;
     if (f.net) words[FORM_NET] = t.nets[f.net - 1];

@@ -1,0 +1,39 @@
+// A frame whose light is shared with the frames beside it (C12's plan, "A frame reads its neighbours' products"). A frame has
+// a record, the node at kRecordPlace: a function of what that one frame shows in 3D, and of a small number `set` that picks
+// other rays for the same content. Whoever makes a frame's graph gives the record's reader this frame's own, `set` 0, on a
+// list port, and leaves its other list port, which reads other frames, empty. This lays the frames beside it to that:
+//
+//   This frame, then kRecordOffsets in order. Each brings the record of its own content, under the `set` that says how many
+//   before it had the same. A frame outside the scene, or one that has no record, has this frame's content.
+//
+// So a still stretch gathers as many rays as a moving one, its first and last frames too, and every one of its frames reads
+// the same records. What is of this frame's content stands on the first port, and what is of another on the second, with its
+// offset: a reader weighs all of them alike. "The same content" is said by the record's own hash, so by exactly what it reads.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <span>
+
+#include "palladion/graph/graph.h"
+
+namespace palladion::graph {
+
+/// The record's kind. A frame has one only where the preset has a group for it, which a master's has not by default
+/// (Registry::leave_out). Its u32 parameter "set" is 0 for a frame's own,
+/// and its products are Shared (Reuse).
+inline constexpr char kRecord[] = "engine.mirror_record";
+inline constexpr char kRecordPlace[] = "mirror.record";
+inline constexpr std::array<std::int32_t, 4> kRecordOffsets{-3, -1, 1, 3};
+
+/// Whether a frame's graph has a record.
+bool has_record(const Graph& g);
+
+struct Neighbour {
+  std::int32_t offset = 0;
+  const Graph* graph = nullptr;  // that frame's own, as it is drawn alone; null outside the scene
+};
+/// `g`, a frame's graph with a record, with the frames beside it at each reader of that. `beside` in the order in which they
+/// are counted. Throws std::invalid_argument where `g` has no record, or nothing reads it that also reads other frames.
+BuildResult beside(const Graph& g, const RegistrySnapshot& registry, std::span<const Neighbour> beside);
+
+}  // namespace palladion::graph

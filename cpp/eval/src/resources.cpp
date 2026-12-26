@@ -11,6 +11,7 @@
 
 #include "palladion/eval/expr_path.h"
 #include "palladion/eval/linear_path.h"
+#include "palladion/eval/mapped_path.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
 
@@ -116,6 +117,24 @@ std::string mesh_data_problem(std::span<const std::uint8_t> bytes) {
     for (std::uint32_t k : *idx) ok = ok && k < vertices;
   }
   return ok ? std::string() : "is malformed (counts, or an index past its vertices)";
+}
+
+std::string shape_mesh_problem(std::span<const std::uint8_t> bytes) {
+  const auto* mesh = verified<S::ShapeMesh>(bytes);
+  if (!mesh) return "is not a ShapeMesh buffer";
+  const auto size = [](const auto* v) { return v ? std::size_t(v->size()) : std::size_t(0); };
+  const std::size_t points = mesh->points(), vertices = size(mesh->vertices()) ? size(mesh->vertices()) : points;
+  if (!points || !size(mesh->indices()) || size(mesh->indices()) % 3) return "has no points or no whole triangles";
+  const auto below = [&](const flatbuffers::Vector<std::uint32_t>* v, std::size_t n) { return !v || std::ranges::all_of(*v, [&](std::uint32_t k) { return k < n; }); };
+  if (!below(mesh->indices(), vertices)) return "has a triangle with a vertex that there is not";
+  if (!below(mesh->vertices(), points)) return "has a vertex of a point that there is not";
+  if (size(mesh->shares()) && (size(mesh->shares()) != vertices || !below(mesh->shares(), vertices))) return "says of its vertices what no vertices have";
+  if (size(mesh->numbers()) && size(mesh->numbers()) != points) return "has numbers for other points than there are";
+  if ((size(mesh->uvs()) && size(mesh->uvs()) != 2 * vertices) || (size(mesh->colors()) && size(mesh->colors()) != 3 * vertices && size(mesh->colors()) != 4 * vertices))
+    return "has coordinates or colours for other vertices than there are";
+  for (const auto* v : {mesh->uvs(), mesh->colors()})
+    if (v && !std::ranges::all_of(*v, [](float x) { return std::isfinite(x); })) return "has a coordinate or a colour that is not finite";
+  return {};
 }
 
 std::string image_data_problem(std::span<const std::uint8_t> bytes) {
@@ -251,11 +270,19 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
                  " (node " + std::to_string(i) + ")" + which + ": " + why);
       };
       linear(path->source_as_LinearPath(), "");
+      const auto mapped = [&](const S::MappedPath* m, const std::string& which) {
+        if (!m) return;
+        if (auto why = mapped_path_refusal(*m, count, resource); !why.empty())
+          refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
+                 " (node " + std::to_string(i) + ")" + which + ": " + why);
+      };
+      mapped(path->source_as_MappedPath(), "");
       if (const auto* s = path->source_as_PathSwitch(); s && s->alternates())
         for (std::uint32_t k = 0; k < s->alternates()->size(); ++k) {
           const S::PathAlternate& a = *s->alternates()->Get(k);
           const std::string which = "'s alternate " + std::to_string(k + 1);
           linear(a.source_as_LinearPath(), which);
+          mapped(a.source_as_MappedPath(), which);
           if (const auto* e = a.source_as_ExprPath())
             if (auto why = expr_path_refusal(*e, count, resource); !why.empty())
               refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
@@ -279,6 +306,10 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       }
     } else if (const S::Surface* s = n.kind_as_Surface()) {
       if (const auto* m = s->source_as_MeshResource()) check(m->data(), "mesh", mesh_data_problem);
+      if (const auto* m = s->source_as_SampledMesh()) check(m->mesh(), "mesh", shape_mesh_problem);
+      if (const auto* m = s->source_as_SkinnedMesh()) (m->mesh() ? check(m->mesh(), "mesh", shape_mesh_problem) : void()), check(m->skin(), "skin", skin_data_problem);
+    } else if (const S::Rig* rig = n.kind_as_Rig()) {
+      check(rig->program(), "program", rig_program_problem);
     } else if (const S::ImagePaint* image = n.kind_as_ImagePaint()) {
       if (image->footage() == 0xFFFFFFFFu) check(image->data(), "image", image_data_problem);
     } else if (const S::Light* light = n.kind_as_Light(); light && light->picture()) {

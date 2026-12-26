@@ -16,6 +16,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/counters.h"
+#include "palladion/render/shapes/faces.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
@@ -154,9 +155,9 @@ Layout layout(const FrameData& d, U width, U height, Bytes blocks, Bytes runs, B
   const Bytes draws = d.view().source->scene3->draw_count, looks = d.looks().size();
   l.slabs = align(kHead + (codes + kTold) * sizeof(U), 16);
   l.view = l.slabs + l.slab_count * sizeof(Slab);
-  l.tables = l.view + sizeof(View);
+  l.tables = align(l.view + sizeof(View), 16);
   l.codes_at = U(4 + 4 * codes + draws);
-  l.heads_at = U(l.codes_at + 2 * looks);  // after the looks' materials the lamps that they name
+  l.heads_at = U(align(l.codes_at + 2 * looks, 4));  // after the looks' materials the lamps that they name; a head has an address in it
   l.looks = align(l.tables + l.heads_at * sizeof(U) + looks * sizeof(view3d::abi::ImageHead), 16);
   l.values = l.looks + looks * sizeof(Look);
   l.runs = align(l.values + d.value_words() * sizeof(U), 16);
@@ -359,8 +360,11 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
     view3d::abi::ImageHead head{};
     const scene::Draw3& draw = f.source->scene3->draw(look.draw);
     if (draw.kind == scene::Draw3::Kind::Mesh) {
-      const auto& skin = f.mesh(look.draw).skin;
-      head.uv[0] = skin.uv, head.uv[1] = skin.uv2, head.tangent = skin.tangent;
+      const auto mesh = f.mesh(look.draw);
+      head.uv[0] = mesh.skin.uv, head.uv[1] = mesh.skin.uv2, head.tangent = mesh.skin.tangent, head.skin = f.residents()->address(mesh.place);
+    } else if (draw.kind == scene::Draw3::Kind::Shape) {
+      const auto place = f.residence->faces.at(draw.shape->mesh);
+      head.uv[0] = shapes::faces_of(f.residents()->layout(place)).uv, head.skin = f.residents()->address(place);
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
     }

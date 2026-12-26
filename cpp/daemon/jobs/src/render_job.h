@@ -49,6 +49,14 @@ struct Gpu {
   std::vector<std::pair<std::string, std::unique_ptr<dl::RenderDelegate>>> delegates;
 };
 
+// The folder where this user's daemons keep the pipelines they made, of every project and build
+// (gpu.h, DeviceOptions::pipelineCache): ${XDG_CACHE_HOME:-~/.cache}/palladion/pipelines, made here. "" where there is none,
+// and on a Mac, whose system keeps a program's by itself.
+std::string kept_pipelines();
+// Takes away the files below it that were longest not used, once they are more than `most` bytes in all, down to three
+// quarters of that.
+void let_go_of_old(const std::filesystem::path& folder, std::uintmax_t most);
+
 // What the frame loop does not draw, by its device, the preset, the sink or the scene: nothing failed, and the present
 // renderer may draw it. Anything else that a loop's job throws is a failure, which no other renderer covers up.
 struct ChunkFile;
@@ -59,6 +67,9 @@ struct LoopRefusal : JobError {
   bool of_bits;           // no encoder for a stream of 10 bits, by either renderer: one of 8 may do
   bool of_mixed = false;  // it is about a picture made of two, which nobody else draws
   const ChunkFile* file = nullptr;  // of a chunk job's files, the one with the frame it is about; none where it is about none
+  std::uint64_t processor_frames = 0;  // of what was drawn before it, as ChunkCounts has them
+  std::uint32_t processor_draws = 0;
+  std::string processor_why;
 };
 
 /// The present renderer's device, created by the first job that needs it. JobError in a daemon of the frame loop alone,
@@ -170,7 +181,7 @@ dl::RenderOptions render_options(Gpu& g, std::uint32_t errors, const ir::Hash& e
 void report_store_errors(const dl::RenderStats& s, ir::Diagnostics& d);
 /// Whether the frame loop's device traces rays, which is what it draws lamps' shadows with. Opens the device, but for a
 /// Mac's, which has none for this yet.
-bool loop_traces_rays(const std::filesystem::path& cache_root);
+bool loop_traces_rays();
 struct PackageFacts;  // frame_keys.h
 /// A warning where a package's lamps cast shadows and its pictures show none.
 void tell_shadows(const JobRequest&, const PackageFacts&, bool by_the_loop, ir::Diagnostics&);

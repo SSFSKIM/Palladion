@@ -262,7 +262,10 @@ def _same(a, b) -> bool:
         return False
 
 
-def refuse_turned(handle, M: np.ndarray, what: str) -> None:
+_OWN = object()
+
+
+def refuse_turned(handle, M: np.ndarray, what: str, above=_OWN) -> None:
     """Refuses a read of the extent of ink given as an upright box, mapped by `M` in
     `handle`'s frame (a typeset's whole ink, or one glyph's). Manim reduces the glyphs'
     outline points; the provider gives the upright ink box. Its corners give the
@@ -271,8 +274,8 @@ def refuse_turned(handle, M: np.ndarray, what: str) -> None:
     after any other turn, where a corner sticks out past every glyph: such a read is
     refused, not answered with the corners. `what` names the thing in the message (a
     typeset: its class and source), or makes that name when called: only a refusal
-    formats it."""
-    A = scene_linear(handle)
+    formats it. `above` is the handle's `scene_linear`, where the caller has it."""
+    A = scene_linear(handle) if above is _OWN else above
     C = np.asarray(M if A is None else matmul3(A, M))[:, :2]
     if C.dtype == object:
         if not any(all(is_expr(v) or v != 0 for v in row) for row in C):
@@ -290,7 +293,7 @@ def refuse_turned(handle, M: np.ndarray, what: str) -> None:
     tol = 1e-12 * float(np.max(np.abs(C)))
     if np.any((np.abs(C[:, 0]) > tol) & (np.abs(C[:, 1]) > tol)):
         raise NotImplementedError(
-            f"{what() if callable(what) else what} is turned, not by a quarter turn, so its extent is that of its glyphs' outlines, which the "
+            f"{what() if callable(what) else what} is turned, not by a quarter turn, or leaned, so its extent is that of its glyphs' outlines, which the "
             "measure provider does not give yet (only the upright ink box): place and measure it before turning "
             "it, and turn it about an explicit about_point")
 

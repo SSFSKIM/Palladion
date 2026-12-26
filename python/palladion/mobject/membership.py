@@ -36,6 +36,7 @@ method, `Owner._member_groups`.
 
 from __future__ import annotations
 
+import threading
 import weakref
 
 import numpy as np
@@ -83,6 +84,31 @@ def placed_by_layout(handle) -> bool:
     return False
 
 
+class _Reading(threading.local):
+    """What `steady` holds, for each thread its own: a scene may read from any."""
+
+    trees: dict | None = None  # by `id` of the root container: (it, its core nodes, the result, the boxes by core node)
+
+
+reading = _Reading()
+
+
+class steady:
+    """While held, nothing that a layout is made of is edited (one read of a drawing, or one look at how a stack
+    fits): each layout tree is described, and compared with what was last asked, at the first need, and not again
+    for every one of its members (`layout.measure.solve`)."""
+
+    __slots__ = ("outer",)
+
+    def __enter__(self):
+        self.outer = reading.trees
+        if self.outer is None:
+            reading.trees = {}
+
+    def __exit__(self, *exc):
+        reading.trees = self.outer
+
+
 def member_read(handle) -> None:
     """Asks each owner up the chain above `handle` whether its member may be read now
     (`Owner._member_read`), before the member's own geometry is evaluated; a read of an
@@ -96,12 +122,21 @@ def member_read(handle) -> None:
         h = o
 
 
+HELD = [False]  # whether anything lies in a hand of a solid figure at some time of the film (`figures.holding`)
+
+
+def _in_hand(h, groups: list) -> list:
+    """Points of what is round `h` as a hand has them that holds it."""
+    got = h.__dict__.get("_lent") if HELD[0] else None
+    return groups if got is None else got.groups(groups)
+
+
 def to_scene(handle, groups: list) -> list:
     """`handle`'s own point groups, in its owner's coordinates, mapped up the chain of
     owners above it to the scene's."""
-    h = handle
+    h, groups = handle, _in_hand(handle, groups)
     while (o := owner_of(h)) is not None:
-        groups = o._member_groups(h, groups)
+        groups = _in_hand(o, o._member_groups(h, groups))
         h = o
     return groups
 
@@ -112,7 +147,7 @@ _PROBE = np.vstack([np.zeros(3), np.identity(3)])
 def scene_affine(handle):
     """`(A, b)` with `x_scene = A x + b` for `handle`'s own coordinates (`b` may hold
     expressions), read through the same chain as every read; None when no owner holds it."""
-    if owner_of(handle) is None:
+    if owner_of(handle) is None and not (HELD[0] and "_lent" in handle.__dict__):
         return None
     (a, off), = to_scene(handle, [(_PROBE.copy(), (None, None, None))])
     return _affine(a, off)
@@ -128,6 +163,9 @@ def scene_edits(handle) -> list:
     if A.dtype != object:
         return [(A, b)]
     out, h, still = [], handle, [0.0, 0.0, 0.0]
+    if HELD[0]:
+        (a, off), = _in_hand(h, [(_PROBE.copy(), (None, None, None))])
+        out = [_affine(a, off)]
     while (o := owner_of(h)) is not None:
         (a, off), = o._member_groups(h, [(_PROBE.copy(), (None, None, None))])
         A, b = _affine(a, off)
@@ -194,6 +232,9 @@ def scene_linear(handle):
     from .frame import matmul3
 
     A, h = None, handle
+    if HELD[0] and "_lent" in h.__dict__:
+        (a, off), = _in_hand(h, [(_PROBE.copy(), (None, None, None))])
+        A = _affine(a, off)[0]
     while (o := owner_of(h)) is not None:
         M = o._member_linear(h)
         A = M if A is None else matmul3(M, A)

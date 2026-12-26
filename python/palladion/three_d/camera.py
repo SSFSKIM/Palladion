@@ -142,6 +142,8 @@ def _drawn(of) -> bool:
     parts = drawn(vars(of).get("_real", of))
     for m in parts:
         n = m.node
+        if n.in_space:
+            return False
         while n is not None:
             if n.embedding in (planar, curve):
                 return False
@@ -206,6 +208,7 @@ class Camera(FrameCamera, Mobject):
                  fov=2 * math.atan(4 / 20), *, at=None, roll=None, up=None, turn=None, seen_at=None, focus=None, aperture=None, lens_shift=None,
                  near: float = 0.1, far: float | None = None, key: str | None = None, **of_the_picture):
         Mobject.__init__(self, CameraNode(key=key, type_name="Camera"))
+        self.node._palladion_camera = self
         self._lens = {}  # what is said of the lens: its trackers, by name
         self._finish = finish.Said()
         self._came = None  # how far it has come at each moment, for a focus given as a distance (`_coming`)
@@ -462,8 +465,15 @@ class Camera(FrameCamera, Mobject):
 
     def _plane(self) -> float:
         """How far ahead of the camera the frame lies, on whose plane its units are true and what is flat stands."""
+        from palladion.core.lighting import _Unknown
+
         height = current_theme().frame_y_radius * 2 if self._scene is None else self._scene.core.frame_size[1]
-        ahead = 0.5 * float(height) / math.tan(0.5 * _at_start(self._values["fov"].base))
+        try:
+            angle = _at_start(self._values["fov"].base)
+        except _Unknown as why:
+            _refuse("camera.fov: how far ahead of the camera the frame lies goes by the fov that the film starts with, which is known here "
+                    f"only as it plays. {str(why) or 'Give it a value that is known at 0 s'}")
+        ahead = 0.5 * float(height) / math.tan(0.5 * angle)
         return 20.0 if math.isclose(ahead, 20.0, rel_tol=1e-9) else ahead
 
     def _trackers(self) -> list[ValueTracker]:
@@ -779,6 +789,13 @@ class Camera(FrameCamera, Mobject):
         self._to_go = tuple(map(add, had, by))  # which way that is is known when the scene is handed over
         return self
 
+    def _before(self, at) -> list:
+        """The place `at` of the camera, with the way it is told to travel before the first frame."""
+        if self._to_go is None:
+            return list(at)
+        way = _going(_axes(*(_at_start(t.base) for t in self._turning())), self._to_go)
+        return [_at_start(add(float(a), b)) for a, b in zip(at, way, strict=True)]
+
     def orbit(self, azimuth=0.0, elevation=0.0) -> Camera:
         """Further round what it looks at, and higher, by these angles."""
         if self._played("orbit", azimuth, elevation):
@@ -820,9 +837,15 @@ class Camera(FrameCamera, Mobject):
             if layers and self._plane() != 20.0 and "focus_distance" not in self.node.stated_properties():
                 self.node.focus_distance = self._plane()
         if self._to_go is not None:
-            angles = [_at_start(t.base) for t in self._turning()]
-            if self._leans is not None:
-                angles[2:] = [self._lean_at_first() + (angles[2] if len(angles) > 2 else 0.0)]
+            from palladion.core.lighting import _Unknown
+
+            try:
+                angles = [_at_start(t.base) for t in self._turning()]
+                if self._leans is not None:
+                    angles[2:] = [self._lean_at_first() + (angles[2] if len(angles) > 2 else 0.0)]
+            except _Unknown as why:
+                _refuse("camera.travel(...) before the first play goes the way the camera looks as the film starts, which is known here only as "
+                        f"it plays. {str(why) or 'Give the angles as numbers'}")
             starts = self._starts(angles)
             if self._stands is not None:
                 self._stands = tuple(add(p, L.sub(b, a)) for p, a, b in zip(

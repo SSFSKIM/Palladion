@@ -78,6 +78,8 @@ struct KeepPictures {
   uint64_t room = uint64_t(1) << 30;  // bytes of that memory they may take; the others go with the frame too
 };
 
+class ProcessorFrame;
+
 class FrameData {
  public:
   // Any store may be missing: strokes are then expanded, tiles drawn, paths
@@ -117,6 +119,8 @@ class FrameData {
   const FrameLayers::Step* cut(const ir::Hash& step) const;
   // The layers that a step or a run reads as it is; null: none are kept.
   const StepLayers* reads(const ir::Hash& step) const;
+  // What shaders of the package make for the draws of a step or a run (coverage2d::shader_pictures), as its node reads them.
+  const std::vector<ShaderPicture>& shaders(const ir::Hash& step, const regions::FrameContext& context) const;
   // bin::drawn_points of a step; 0 for one the frame does not have.
   uint64_t points(const ir::Hash& step, const regions::FrameContext& context) const;
   uint64_t points(const regions::FrameContext& context) const;  // of all of its steps, equal ones once
@@ -140,6 +144,7 @@ class FrameData {
   Slot* slot(const ir::Hash& step) const;
   const StepData& draw(Slot&, const regions::FrameContext&) const;
   const FrontData& lay_out(Slot&, const regions::FrameContext&) const;
+  void tell_refusal(const Slot&, const ProcessorFrame&) const;
 
   std::shared_ptr<const scene::FrameDescription> frame_, all_;  // all_: with that last step; null where there is none
   std::shared_ptr<OutlineStore> outlines_;
