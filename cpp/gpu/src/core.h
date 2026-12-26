@@ -33,6 +33,15 @@ inline uint64_t satAdd(uint64_t a, uint64_t b) { return b > UINT64_MAX - a ? UIN
 // alignUp, saturating at UINT64_MAX.
 inline uint64_t alignUpSat(uint64_t x) { return x > UINT64_MAX - (kAlign - 1) ? UINT64_MAX : alignUp(x); }
 
+// Where a thing of `bytes` goes at or after the offset `at` of a texture chunk (DeviceLimits::textureBorder, `border`
+// here): at `at`, unless it would lie across a multiple of the border there, counted from the chunk's start; then at the
+// next multiple. One larger than the border goes at a multiple. A multiple is aligned for every texture, since the
+// border is a power of two no smaller than any alignment. 0: no border.
+inline uint64_t clearOfBorder(uint64_t at, uint64_t bytes, uint64_t border) {
+    const uint64_t past = border ? at % border : 0;
+    return past && bytes > border - past ? satAdd(at, border - past) : at;
+}
+
 // The frame pool (gpu.h, "Release"): the memory frames take is made in chunks, one per kind a reservation names and one
 // per growth that needs a new one, and a finished frame's chunks go back to the pool of its budget's root, not to the
 // device. Only the reclaim step frees them (core.cpp).
@@ -1053,7 +1062,8 @@ public:
     // continueRenderPass): Vulkan's dynamic rendering and Metal 4 can; the trace device models it.
     virtual bool suspendsRenderPasses() const { return false; }
     // False when the device refuses the memory (a refusal after admission: the caller reports it by name). An arena
-    // of MemKind::Textures is memory that textures are placed in (placeTexture).
+    // of MemKind::Textures is memory that textures are placed in (placeTexture): where the facts name a border, one
+    // allocation to the core however many memories the backend makes of it.
     virtual bool allocate(MemKind, uint64_t bytes, Allocation& out) = 0;
     // A texture of its own memory (a resident texture, a product's or a surface's texture component): out.texture is
     // its object. By default the trace device's: `allocate` of its byte size.

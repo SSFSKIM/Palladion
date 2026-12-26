@@ -618,7 +618,7 @@ def main() -> int:
 
         # A picture waits for its own pipelines, so the last of a set may come after it.
         def until(log: Path, sets: int) -> tuple[int, int]:
-            for _ in range(30000):  # the set takes 150 s of processors where none of it was kept
+            for _ in range(30000):  # a driver that has none of them compiled has taken over 3 min
                 if opened(log)[1] >= sets:
                     break
                 time.sleep(0.02)
@@ -701,7 +701,7 @@ def main() -> int:
         MASTERS = r"pipelines were ready in ([\d.]+) s, \d+ of them made: \w+, formulas by Kernel"
 
         def ready(log: Path) -> float:
-            for _ in range(30000):  # the set takes 150 s of processors where none of it was kept
+            for _ in range(30000):  # a driver that has none of them compiled has taken over 3 min
                 if found := re.search(MASTERS, log.read_text()):
                     return float(found[1])
                 time.sleep(0.02)
