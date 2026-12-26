@@ -68,6 +68,7 @@ class Layers {
   bool any_in_world() const;
   enum class Way { Plain, Flat, World };  // Flat: flat or fixed, and not where the view group's transform puts it
   Way way(std::uint32_t node) const;
+  bool fixed(std::uint32_t node) const;  // to the frame
   bool smeared(std::uint32_t node) const;
   /// Of a node that isn't plain. Nothing where it is on the eye or behind it.
   std::optional<Seen> seen(std::uint32_t node, const eval::EvaluatedScene& at) const;

@@ -522,6 +522,12 @@ struct Window {
     std::vector<std::pair<P2, P2>> chords;
     P2 middle{0, 0};                       // of the cell, on the frame
     std::vector<Stack::Turn> turns;        // by piece
+    // In place of the colour at each point, what this makes of it. And of the last pixel the integral over each of `cells` by
+    // `cells` parts of it, row by row, where there are more than one.
+    const std::function<Rgba(const Rgba&)>* gives = nullptr;
+    int cells = 1;
+    std::vector<Rgba> parts;
+    double loose = 1;  // so many times as much as else may its integrals be off by
   };
 
   // Whether a cell on the frame is one of many to a pixel.
@@ -828,7 +834,7 @@ struct Window {
           }
         }
         const Trapezoid part{ys[k], ys[k + 1], side[0][0], side[0][1], side[1][0], side[1][1]};
-        if (part.area() > 0) sum = sum + integral(part, level, mix, periods, points(level), enough, least);
+        if (part.area() > 0) sum = sum + integral(part, level, mix, periods, points(level), w.loose * enough, least);
       }
     };
     const std::function<void(std::vector<P2>, std::size_t)> cut = [&](std::vector<P2> q, std::size_t n) {
@@ -891,8 +897,17 @@ struct Window {
     const auto mix = [&](double x, double y) {
       if (stack != nullptr) return stacked(w, x, y, level);
       const P2 p = place(x, y);
-      return meant(w.mixers.front()(w.covering, p.x, p.y, ground, painted(level)), means);
+      const Rgba v = meant(w.mixers.front()(w.covering, p.x, p.y, ground, painted(level)), means);
+      return w.gives != nullptr ? (*w.gives)(v) : v;
     };
+    if (w.cells > 1) {
+      w.parts.assign(std::size_t(w.cells) * std::size_t(w.cells), {});
+      for (int c = 1; c < w.cells; ++c) {
+        const double x = i + double(c) / w.cells, y = j + double(c) / w.cells;
+        w.cell.push_back({x, double(j), x, double(j + 1), 0, kSeam});
+        w.cell.push_back({left, y, right, y, 0, kSeam});  // which parts the bands alone
+      }
+    }
     w.ys.assign({double(j), double(j + 1)});
     for (const Cut& c : w.cell) {
       w.ys.push_back(c.y0);
@@ -955,9 +970,15 @@ struct Window {
             const bool known = periods <= kMostPeriods;
             if (!known) w.unresolved = true, periods = 2;  // its value need not take long
             const bool squares = known && std::any_of(w.covering.begin(), w.covering.end(), [&](std::uint32_t d) { return shaders[d].squares(); });
-            sum = sum + (constant(w.covering) ? t.area() * mix(0.25 * (t.l0 + t.l1 + t.r0 + t.r1), 0.5 * (s0 + s1))
+            const Rgba part = constant(w.covering) ? t.area() * mix(0.25 * (t.l0 + t.l1 + t.r0 + t.r1), 0.5 * (s0 + s1))
                          : squares            ? by_squares(w, t, level, mix, periods, least)
-                                              : integral(t, level, mix, periods, points(level), periods > 0 && among() ? 20 * enough : w.near ? 5 * enough : enough, least));
+                                              : integral(t, level, mix, periods, points(level), w.loose * (periods > 0 && among() ? 20 * enough : w.near ? 5 * enough : enough), least);
+            sum = sum + part;
+            if (w.cells > 1) {
+              const auto of = [&](double at) { return std::size_t(std::clamp(int(at * w.cells), 0, w.cells - 1)); };
+              Rgba& in = w.parts[of(0.5 * (s0 + s1) - j) * std::size_t(w.cells) + of(0.25 * (t.l0 + t.l1 + t.r0 + t.r1) - i)];
+              in = in + part;
+            }
           }
           if (k == sides.size()) break;
           if (sides[k].cut->region != kSeam) w.wind[sides[k].cut->region] += sides[k].cut->dir;
@@ -1021,15 +1042,19 @@ struct Window {
     }
   }
 
+  // `parts`: of w.cells, those of each pixel after those of the one before. `loose`: of each pixel, w.loose.
   void row(Work& w, int k, int j, bool ground, const std::uint8_t* wanted, Rgba* out,
-           const std::function<void(int)>& unsure = {}) const {
+           const std::function<void(int)>& unsure = {}, Rgba* parts = nullptr, const double* loose = nullptr) const {
     bool plain = false;
     Rgba flat;
+    const auto put_parts = [&](int i) {
+      if (parts != nullptr) std::copy(w.parts.begin(), w.parts.end(), parts + std::ptrdiff_t(i) * w.cells * w.cells);
+    };
     const bool fading = stack != nullptr && stack->fades(corner, corner + P2{width * cell_size.x, height * cell_size.y});
     walk(
         w, k, j, wanted,
         [&](int i) {
-          if (plain) out[i] = flat;
+          if (plain) out[i] = flat, put_parts(i);
           return plain;
         },
         [&](int i, bool edges) {
@@ -1055,7 +1080,9 @@ struct Window {
             unsure(i);
             return;
           }
+          if (loose != nullptr) w.loose = loose[i];
           out[i] = flat = pixel(w, i, j, k, ground);
+          put_parts(i);
           if (w.unresolved && unsure) unsure(i);
           plain = plain && !edges && !fading;
         });

@@ -1,7 +1,9 @@
 // A frame without 3D, whole: the picture of its opening instant, or over the shutter the mean of its
 // instants' pictures as light; with layers in the world, those over the shutter and what is flat on them (world.h).
 #pragma once
+#include <array>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <vector>
 
@@ -32,5 +34,38 @@ FlatFrame draw_flat(const ir::Container& package, const eval::SceneEvaluator& ev
 /// The same over given instants (Flicks), each of equal weight: the mean of their pictures as light.
 FlatFrame draw_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::span<const std::int64_t> times,
                     int width, int height, double tolerance_codes = 0.25, const std::uint8_t* only = nullptr, int threads = 0);
+
+/// What a finish asks of the frame that it is laid on (docs/doperpowers/specs/2026-12-26-c4-finish.md, 1 to 3).
+struct UnderFinish {
+  double exposure = 1;  // E, what all light is multiplied by
+  /// Each makes four numbers of h, what is seen at one place and moment, E in it. Their means over the shutter are asked for, by
+  /// `cells` by `cells` parts of each pixel.
+  std::vector<std::function<std::array<double, 4>(const std::array<double, 3>& h)>> gives;
+  int cells = 1;
+};
+struct BeforeFinish {
+  int width = 0, height = 0;
+  std::vector<double> light, error;  // three a pixel: the picture as light over sRGB's primaries, E in it, held to nothing; and how far off, as light. NaN and 0 where not asked for
+  struct Means {
+    std::vector<double> mean, change;  // four a pixel: over it, and what the last halving of chords and integrals changed
+    std::vector<float> parts;          // of each part of a pixel, row by row, four: its share, so that they sum to the mean
+  };
+  std::vector<Means> given;  // by `gives`
+  /// What is fixed to the frame and lies over the finished picture, at each instant of equal weight; one where all are alike, none
+  /// where there is nothing. Four a pixel, premultiplied and encoded, and errors in codes.
+  struct Fixed {
+    std::vector<double> rgba;
+    std::vector<float> error;
+  };
+  std::vector<Fixed> fixed;
+  int instants = 1, layers = 0, traced = 0;  // as FlatFrame has them
+  double traced_departure = 0;
+};
+/// The same frame for a finish, over the shutter or over given instants. Where that lets light come from one place to another, layers in
+/// the world are refused.
+BeforeFinish draw_before_finish(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t frame, const eval::Shutter& shutter, int width, int height,
+                                const UnderFinish& finish, double tolerance_codes = 0.25, const std::uint8_t* only = nullptr, int threads = 0);
+BeforeFinish draw_before_finish(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::span<const std::int64_t> times, int width, int height,
+                                const UnderFinish& finish, double tolerance_codes = 0.25, const std::uint8_t* only = nullptr, int threads = 0);
 
 }  // namespace palladion::reference

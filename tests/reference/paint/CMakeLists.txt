@@ -5,7 +5,7 @@ pld_library(pld_reference_paint SOURCES src/outline.cpp src/image.cpp src/net.cp
 pld_library(pld_reference_paint_points SOURCES src/point_picture.cpp src/point_world.cpp PUBLIC_DEPS pld_reference_paint)
 
 pld_test(pld_reference_paint_test
-  SOURCES tests/random_picture.cpp tests/agree_test.cpp tests/world_test.cpp tests/slant_test.cpp tests/widths_test.cpp
+  SOURCES tests/random_picture.cpp tests/agree_test.cpp tests/world_test.cpp tests/slant_test.cpp tests/widths_test.cpp tests/given_test.cpp
   DEPS pld_reference_paint_points LABELS reference)
 # The random pictures take most of the time: a family each, side by side.
 set_tests_properties(pld_reference_paint_test PROPERTIES ENVIRONMENT "GTEST_FILTER=-Agree.*:Blur.AnyPicture:World.Still:World.Moving:World.SoftEdges:World.Lit:Slant.Still:Slant.Moving:Slant.Meeting:Slant.MeetingInMotion:Slant.SoftEdges:Slant.Lit")

@@ -20,47 +20,33 @@ Overlay& Overlay::operator=(Overlay&&) noexcept = default;
 Overlay::~Overlay() = default;
 const Picture& Overlay::picture() const { return impl_->picture; }
 
-OverlayImage Overlay::draw(Ground on, const std::uint8_t* only) const {
-  const Impl& m = *impl_;
+namespace {
+// The pixels that `only` names at each level until `fine` says of a pixel and of its last change that it is: `take` is given
+// each value with its pixel and level. What `ask` puts into the work of a row holds for all of it. Tells which pixels are not sure.
+template <class Ask, class Take, class Fine>
+std::vector<std::uint8_t> by_levels(const area::Window& m, bool ground, const std::uint8_t* only, int cells, const double* loose, Ask&& ask, Take&& take, Fine&& fine) {
   const int width = m.picture.width, height = m.picture.height;
-  const bool ground = on == Ground::Background;
-  const std::size_t pixels = std::size_t(width) * std::size_t(height);
-  OverlayImage out;
-  out.width = width;
-  out.height = height;
-  out.rgba.resize(pixels * 4);
-  out.error.assign(pixels * 4, 0);
-  out.level.assign(pixels, 1);
-  std::vector<Rgba> value(pixels);
+  const std::size_t pixels = std::size_t(width) * std::size_t(height), parts = cells > 1 ? std::size_t(cells) * std::size_t(cells) : 0;
   std::vector<std::uint8_t> wanted(pixels, 1), unsure(pixels, 0);
   if (only != nullptr) std::copy_n(only, pixels, wanted.begin());
-  const auto pass = [&](int k, bool all, auto&& take) {
+  for (int k = 0; k <= std::max(1, m.options.max_level); ++k) {
+    const bool all = k <= 1 && only == nullptr;
     m.level(k);
     area::parallel_for_rows(height, m.options.threads, [&](int j) {
       const std::size_t at = std::size_t(j) * std::size_t(width);
       const std::uint8_t* want = wanted.data() + at;
       if (!all && std::none_of(want, want + width, [](std::uint8_t v) { return v != 0; })) return;
-      Impl::Work w(m);
-      std::vector<Rgba> line(static_cast<std::size_t>(width));
-      m.row(w, k, j, ground, all ? nullptr : want, line.data(), [&](int i) { unsure[at + std::size_t(i)] = 1; });
-      for (int i = 0; i < width; ++i)
-        if (all || want[i] != 0) take(at + std::size_t(i), line[std::size_t(i)]);
+      area::Window::Work w(m);
+      ask(w);
+      std::vector<Rgba> line(static_cast<std::size_t>(width)), in(static_cast<std::size_t>(width) * parts);
+      m.row(w, k, j, ground, all ? nullptr : want, line.data(), [&](int i) { unsure[at + std::size_t(i)] = 1; }, parts > 0 ? in.data() : nullptr, loose != nullptr ? loose + at : nullptr);
+      for (std::size_t i = 0; i < std::size_t(width); ++i)
+        if (all || want[i] != 0) take(at + i, k, line[i], in.data() + i * parts);
     });
-  };
-  pass(0, only == nullptr, [&](std::size_t p, const Rgba& v) { value[p] = v; });
-  for (int k = 1; k <= std::max(1, m.options.max_level); ++k) {
-    pass(k, k == 1 && only == nullptr, [&](std::size_t p, const Rgba& v) {
-      const Rgba &a = v, &b = value[p];
-      const double d[4] = {a.r - b.r, a.g - b.g, a.b - b.b, a.a - b.a};
-      for (std::size_t q = 0; q < 4; ++q) out.error[p * 4 + q] = float(255 * std::fabs(d[q]));
-      out.level[p] = std::uint8_t(k);
-      value[p] = v;
-    });
+    if (k == 0) continue;
     bool more = false;
     for (std::size_t p = 0; p < pixels; ++p) {
-      const float* e = &out.error[p * 4];
-      const bool fine = std::all_of(e, e + 4, [&](float v) { return double(v) <= m.options.tolerance_codes; });  // no NaN is
-      wanted[p] = !fine && unsure[p] == 0 && (only == nullptr || only[p] != 0);
+      wanted[p] = (only == nullptr || only[p] != 0) && unsure[p] == 0 && !fine(p);
       more |= wanted[p] != 0;
     }
     if (!more) break;
@@ -69,13 +55,72 @@ OverlayImage Overlay::draw(Ground on, const std::uint8_t* only) const {
       m.levels.erase(k);
     }
   }
+  return unsure;
+}
+}  // namespace
+
+OverlayImage Overlay::draw(Ground on, const std::uint8_t* only) const {
+  const Impl& m = *impl_;
+  const std::size_t pixels = std::size_t(m.picture.width) * std::size_t(m.picture.height);
+  OverlayImage out;
+  out.width = m.picture.width;
+  out.height = m.picture.height;
+  out.rgba.resize(pixels * 4);
+  out.error.assign(pixels * 4, 0);
+  out.level.assign(pixels, 1);
+  const auto unsure = by_levels(
+      m, on == Ground::Background, only, 1, nullptr, [](area::Window::Work&) {},
+      [&](std::size_t p, int k, const Rgba& v, const Rgba*) {
+        const double now[4] = {v.r, v.g, v.b, v.a};
+        for (std::size_t q = 0; q < 4; ++q) {
+          if (k > 0) out.error[p * 4 + q] = float(255 * std::fabs(now[q] - out.rgba[p * 4 + q]));
+          out.rgba[p * 4 + q] = now[q];
+        }
+        if (k > 0) out.level[p] = std::uint8_t(k);
+      },
+      [&](std::size_t p) {
+        const float* e = &out.error[p * 4];
+        return std::all_of(e, e + 4, [&](float v) { return double(v) <= m.options.tolerance_codes; });  // no NaN is
+      });
   for (std::size_t p = 0; p < pixels; ++p) {
     if (unsure[p] != 0) std::fill_n(&out.error[p * 4], 4, 255.0F);
     for (std::size_t q = 0; q < 4; ++q)
       if (std::isnan(out.error[p * 4 + q])) out.error[p * 4 + q] = 255;
-    const double v[4] = {value[p].r, value[p].g, value[p].b, value[p].a};
-    std::copy_n(v, 4, &out.rgba[p * 4]);
   }
+  return out;
+}
+
+Given Overlay::give(const std::function<Rgba(const Rgba&)>& gives, int cells, const std::vector<double>& enough, const std::uint8_t* only) const {
+  const Impl& m = *impl_;
+  const std::size_t pixels = std::size_t(m.picture.width) * std::size_t(m.picture.height), parts = std::size_t(cells) * std::size_t(cells);
+  Given out;
+  out.mean.assign(pixels * 4, 0);
+  out.change.assign(pixels * 4, 0);
+  if (cells > 1) out.parts.assign(pixels * parts * 4, 0);
+  // An integral may be off by the part of what is enough that it may of a picture's code.
+  std::vector<double> loose(pixels);
+  for (std::size_t p = 0; p < pixels; ++p) loose[p] = enough[p] * 255 / 0.25;
+  const auto unsure = by_levels(
+      m, true, only, cells, loose.data(), [&](area::Window::Work& w) { w.gives = &gives, w.cells = cells; },
+      [&](std::size_t p, int k, const Rgba& v, const Rgba* in) {
+        const double now[4] = {v.r, v.g, v.b, v.a};
+        for (std::size_t q = 0; q < 4; ++q) {
+          if (k > 0) out.change[p * 4 + q] = now[q] - out.mean[p * 4 + q];
+          out.mean[p * 4 + q] = now[q];
+        }
+        for (std::size_t n = 0; cells > 1 && n < parts; ++n) {
+          const float these[4] = {float(in[n].r), float(in[n].g), float(in[n].b), float(in[n].a)};
+          std::copy_n(these, 4, &out.parts[(p * parts + n) * 4]);
+        }
+      },
+      [&](std::size_t p) {
+        const double* e = &out.change[p * 4];
+        return std::all_of(e, e + 4, [&](double v) { return std::fabs(v) <= enough[p]; });
+      });
+  for (std::size_t p = 0; p < pixels; ++p)
+    for (std::size_t q = 0; q < 4; ++q)
+      if (unsure[p] != 0 || std::isnan(out.change[p * 4 + q])) out.change[p * 4 + q] = std::max(1.0, std::fabs(out.mean[p * 4 + q]));
+  if (cells == 1) out.parts.assign(out.mean.begin(), out.mean.end());
   return out;
 }
 

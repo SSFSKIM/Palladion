@@ -19,12 +19,20 @@ Picture picture_of(const ir::Container& package, const eval::SceneEvaluator& eva
 
 /// A frame without 3D over its shutter, with the layers that stand before its camera in ways of their own.
 struct Before {
+  std::vector<Picture> fixed;                 // under a finish: of each of `flat`, what is fixed to the frame and lies over the finished picture
   bool in_world = false;
   World world;                                // its layers in the world, on its background
   std::vector<Picture> flat;                  // with those: what lies on them, one picture; else each step's, whole
 };
+/// `under_finish`: the picture is for a finish to be laid on (docs/doperpowers/specs/2026-12-26-c4-finish.md), and no sum in it is held
+/// at white; else a finish is refused.
 Before before_the_camera(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t frame,
-                         const eval::Shutter& shutter, int width, int height);
+                         const eval::Shutter& shutter, int width, int height, bool under_finish = false);
+/// A frame without 3D under a finish, and what lies over that: the drawings fixed to the frame, but for those painted before one that isn't.
+struct Parted {
+  Picture under, over;
+};
+Parted parted_picture(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene, int width, int height);
 
 /// The overlay of a frame with 3D: its Screen content alone. A mode other than Normal and Plus that would meet the 3D
 /// is refused; so is Screen content in scene light. Its background is the scene's, for whoever wants it. `above_white`: under a
