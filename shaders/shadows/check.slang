@@ -5,6 +5,7 @@
 uint* copies() { return nullptr; }
 #endif
 #include "arrives.slang"
+#include "many_arrives.slang"
 
 struct Looks {
     float3 fill;
@@ -24,7 +25,7 @@ struct CheckPush {
     uint4* others;  // Surfaces::rest
     uint* rest0;    // LampShares', of two nodes at most
     uint* rest1;
-    uint where, room, row, column;
+    uint where, room, row, column;  // the first: LampShares'; or with kMany, of engine.many_lamps in `many`, `rest0` and `rest1`, each lamp's place in the scene
     CastScene glass;
     CastScene scene;
     DescriptorHandle<Texture2D<uint2>> k;
@@ -32,7 +33,9 @@ struct CheckPush {
     DescriptorHandle<Texture2D<uint>> more;
     DescriptorHandle<Texture2D<uint>> first0;
     DescriptorHandle<Texture2D<uint>> first1;
+    DescriptorHandle<Texture2D<uint2>> many;
 };
+static const uint kMany = 1u << 31;
 [[vk::push_constant]] ConstantBuffer<CheckPush> gCheck;
 
 uint scrambled(uint v) {
@@ -107,6 +110,12 @@ void csCheck(uint3 id : SV_DispatchThreadID) {
     shares.part[0] = { gCheck.rest0, gCheck.first0 };
     shares.part[1] = { gCheck.rest1, gCheck.first1 };
     for (uint k = 2; k < 8; ++k) shares.part[k] = shares.part[0];
+    const bool many = (gCheck.where & kMany) != 0u;
+    ManyShares of;
+    of.across = (f->camera.width + 7u) / 8u, of.down = (f->camera.height + 7u) / 8u;
+    of.tiles = (ManyTile*)gCheck.rest1, of.rest = (uint2*)gCheck.rest0, of.first = gCheck.many;
+    of.room = gCheck.room, of.aloneRoom = ~0u;
+    of.blocks = uint(sizeof(ManyTile)) * of.across * of.down, of.alone = of.blocks + 4u * 4u * kLampBlockWords * of.across * of.down;
     Seen o = {};
     const uint count = surfaceCount(surfaces, int2(p));
     uint covered = 0u, others = 0u;
@@ -116,13 +125,16 @@ void csCheck(uint3 id : SV_DispatchThreadID) {
         const float3 base = colours[surfaceDraw(chunks, s)].rgb;
         float3 near = looks->fill, exact = looks->fill;
         if (k == 0u) o.arrives.w = o.arrived.w = s.depth;
+        ManyKnown known = {};
+        if (many) known = manyAt(of, f->camera, int2(p), s, spot.at);
         const uint mine = lightsOf(f, s.triangle);
         for (uint j = 0; j < f->lamps; ++j) {
             if ((mine >> j & 1u) == 0u) continue;
             float a = 1.0, e = 1.0;
             if (s.lit) {
-                const uint place = lampPlace(shares.where[j >> 2], j);
-                a = lampArrives(shares.part[(place - 1u) / 3u], shares.room, place, int2(p), s);
+                const uint place = many ? gCheck.where >> (8u * j) & 63u : lampPlace(shares.where[j >> 2], j);
+                if (many) a = hasLamp(known.lamps, place) ? known.share(place).x : 0.0;
+                else a = lampArrives(shares.part[(place - 1u) / 3u], shares.room, place, int2(p), s);
                 e = looks->exact != 0u && everFaces(f, j, spot) ? exactly(f, j, spot, p, looks->exact) : a;
             }
             const float3 light = given(f, j, spot, looks->light[j]);

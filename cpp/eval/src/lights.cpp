@@ -5,6 +5,7 @@
 #include <cstring>
 #include <numbers>
 #include <numeric>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -319,8 +320,10 @@ bool check_lamps(const ir::Container& package, ir::Diagnostics& d) {
         same == named.end() ? void(named.emplace_back(name, 1)) : void(++same->second);
       }
       std::string all;
-      for (const auto& [name, count] : named)
+      constexpr std::size_t kSaid = 8;
+      for (const auto& [name, count] : std::span(named).first(std::min(named.size(), kSaid)))
         all += (all.empty() ? "" : ", ") + name + (count > 1 ? " makes " + std::to_string(count) : "");
+      if (named.size() > kSaid) all += " and " + std::to_string(named.size() - kSaid) + " more";
       const std::string most = std::to_string(ir::kMostLamps);
       refuse(d, ir::code("LIGHT_INVALID"), pkg, shine[ir::kMostLamps],
              "is one of " + std::to_string(shine.size()) + " lamps that shine at frame " + std::to_string(frame) + " (" + all +

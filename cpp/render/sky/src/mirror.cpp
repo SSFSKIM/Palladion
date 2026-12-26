@@ -53,7 +53,7 @@ struct MirrorFrame {
   float turns, found, bent, dulls, chance, far, slack;
   U patches;
   float alike;
-  U alone, moves, none[2];
+  U alone, moves, sets, none;
 };
 static_assert(sizeof(MirrorFrame) == 144);
 struct MirrorTable {
@@ -61,6 +61,7 @@ struct MirrorTable {
   std::array<A, view3d::kMostNodes> casters, veils;
   U round_room, has;
   view3d::LampShares shares;
+  view3d::ManyShares many;
   A record, near;
   std::array<A, kMostRecords> of;
   A material_rest, material_first;
@@ -68,7 +69,7 @@ struct MirrorTable {
   A knots;                      // the round's, or 0
   A rows;
 };
-static_assert(sizeof(MirrorTable) == 88 + 128 + 8 + sizeof(view3d::LampShares) + 104);
+static_assert(sizeof(MirrorTable) == 88 + 128 + 8 + sizeof(view3d::LampShares) + sizeof(view3d::ManyShares) + 104);
 constexpr A kRay = 16, kKept = 16, kSide = 20, kTold = 28;  // bytes of Ray, Kept, Side, Told there
 struct Push {
   A frame, shaded, own, rays, more, table, kept, sides, tiles;
@@ -116,7 +117,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
     p.uses.push_back({SlotRef::own(Values), Read, cs});
     for (const U part : {view3d::SurfacesK, view3d::SurfacesS, view3d::SurfacesMore, view3d::SurfacesRest}) p.uses.push_back({SlotRef::input(Seen, 0, part), Read, cs});
     for (U e = 0; e < n.inputs[Shares].size(); ++e)
-      for (const U part : {view3d::LampSharesLight, view3d::LampSharesRest}) p.uses.push_back({SlotRef::input(Shares, std::int32_t(e), part), Read, cs});
+      for (U part = 0; part < (n.inputs[Shares][e].form == view3d::kManySharesForm ? 3 : 2); ++part) p.uses.push_back({SlotRef::input(Shares, std::int32_t(e), part), Read, cs});
     if (!n.inputs[Round].empty())
       for (const U part : {view3d::AroundLightPart, view3d::AroundA, view3d::AroundB, view3d::AroundRest}) p.uses.push_back({SlotRef::input(Round, 0, part), Read, cs});
     if (!n.inputs[Round].empty() && n.inputs[Round][0].form == view3d::kKnottedForm) p.uses.push_back({SlotRef::input(Round, 0, view3d::AroundKnots), Read, cs});
@@ -193,20 +194,22 @@ U set_of(const scene::CameraStep& c) {
 }
 // Where what follows a MirrorFrame begins, in bytes.
 struct Places {
-  std::size_t takes = 0, stands = 0, moves = 0, things = 0, bytes = 0;  // the first three: 0 for none
+  std::size_t takes = 0, stands = 0, sets = 0, moves = 0, things = 0, bytes = 0;  // the first three: 0 for none
 };
 // Whether a draw is elsewhere, or of another shape, from one step of the shutter to another.
 bool moves(const scene::Draw3& d) {
   return d.model.size() > 1 || (d.kind != scene::Draw3::Kind::Mesh && exprnodes::leaf_steps(d.kernel) > 1) ||
          (d.copied && (d.copied->below.size() > 1 || rows::layout_of(*d.copied->places).steps > 1));
 }
+constexpr std::size_t kManySetBytes = 64;  // a byte a lamp
 Places places(const Node& n, const view3d::FrameData& view) {
   const auto even = [](std::size_t b) { return (b + 15) & ~std::size_t(15); };
   const auto& s = *view.source->scene3;
   Places p;
   p.bytes = even(sizeof(MirrorFrame) + view3d::lit_step::bytes(view));
   if (n.params[kThrough].hash != ir::Hash{}) p.takes = p.bytes, p.bytes = even(p.bytes + taken_by(s).bytes());
-  if (std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return !l.stands_in.empty(); })) p.stands = p.bytes, p.bytes = even(p.bytes + sizeof(U) * s.draw_count);
+  if (std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return !l.stands_in.empty(); })) p.stands = p.bytes, p.bytes = even(p.bytes + (view3d::many_lamps(s) ? 2 : 1) * sizeof(U) * s.draw_count);
+  if (view3d::many_lamps(s)) p.sets = p.bytes, p.bytes = even(p.bytes + kManySetBytes);
   bool some = false;
   s.each_draw([&](U, const scene::Draw3& d) { some = some || moves(d); });
   if (some) p.moves = p.bytes, p.bytes = even(p.bytes + sizeof(U) * ((s.draw_count + 31) / 32));
@@ -250,14 +253,24 @@ void put(const CpuContext& c, const MirrorQuality& q) {
   f.reach = n.params[kReach].f[0];
   f.room = makes_record(n) ? 0 : U(c.sizes.output_bytes[0][view3d::MirrorRest] / view3d::kMirrorBytes), f.list = U((c.sizes.slots[Own] - kOwnHead) / 8);
   f.lit = sizeof f / 4, f.lamps = view.view3d.lights, f.glints = U((sizeof f + view3d::lit_step::glints_at(view)) / 4), f.lights = view3d::lit_step::reach_at(view) ? U((sizeof f + view3d::lit_step::reach_at(view)) / 4) : 0;
-  if (!n.inputs[Casters].empty() || !n.inputs[Veils].empty()) std::ranges::copy(view3d::shares_where(s), f.casts);
+  if (at.sets) {
+    f.sets = U(at.sets / 4);
+    std::array<std::uint8_t, kManySetBytes> by{};
+    const auto sets = view3d::share_nodes(s, U(kManySetBytes));
+    for (std::size_t k = 0; k < sets.size(); ++k)
+      for (const U lamp : sets[k]) by.at(lamp) = std::uint8_t(k + 1);
+    std::memcpy(to + at.sets, by.data(), by.size());
+  } else if (!n.inputs[Casters].empty() || !n.inputs[Veils].empty()) {
+    std::ranges::copy(view3d::shares_where(s), f.casts);
+  }
   view3d::lit_step::put(view, step, light, c.width, to + sizeof f);
   if (at.takes) taken_by(s).put(&view, to, at.takes), f.takes = U(at.takes / 4);
   if (at.stands) {
     f.stands = U(at.stands / 4);
-    std::vector<U> in(s.draw_count);
-    for (std::size_t k = 0; k < std::min<std::size_t>(s.lamps.size(), 32); ++k)
-      for (const U draw : s.lamps[k].stands_in) in.at(draw) |= 1u << k;
+    const std::size_t words = at.sets ? 2 : 1;  // a draw
+    std::vector<U> in(words * s.draw_count);
+    for (std::size_t k = 0; k < std::min<std::size_t>(s.lamps.size(), 32 * words); ++k)
+      for (const U draw : s.lamps[k].stands_in) in.at(words * draw + k / 32) |= 1u << k % 32;
     std::memcpy(to + at.stands, in.data(), in.size() * sizeof(U));
   }
   if (at.moves) {
@@ -301,7 +314,7 @@ void record(RecordContext& c, bool own) {
   const auto scene = [&](U port) { return n.inputs[port].empty() ? A(0) : handle(SlotRef::input(port, 0)); };
   MirrorTable to{address(seen(view3d::SurfacesRest)), address(out(view3d::MirrorRest)), address(round(view3d::AroundRest)),
                  handle(seen(view3d::SurfacesK)), handle(seen(view3d::SurfacesS)), handle(seen(view3d::SurfacesMore)), handle(round(view3d::AroundLightPart)), handle(round(view3d::AroundA)), handle(round(view3d::AroundB)),
-                 handle(out(view3d::MirrorLight)), scene(Scene), {}, {}, 0, 0, {}, 0, 0, {}, 0, 0, 0, 0, address(round(view3d::AroundKnots))};
+                 handle(out(view3d::MirrorLight)), scene(Scene), {}, {}, 0, 0, {}, {}, 0, 0, {}, 0, 0, 0, 0, address(round(view3d::AroundKnots))};
   if (makes_record(n)) {
     to.rest = to.light = 0, to.record = address(SlotRef::output());
   } else {
@@ -321,7 +334,12 @@ void record(RecordContext& c, bool own) {
     const auto& of = c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + find(round(view3d::AroundLightPart))].slot].texture;
     to.round_size = of.width | of.height << 16;
   }
-  if (const U nodes = U(n.inputs[Shares].size())) {
+  if (const SlotRef tables = SlotRef::input(Shares, 0, view3d::ManyTables); find(tables) < c.tmpl.uses.size()) {
+    const auto of = [](U part) { return SlotRef::input(Shares, 0, part); };
+    const view3d::ManyPlaces t = view3d::ManyPlaces::of(c.width, c.height);
+    to.many = {address(of(view3d::ManyTables)), address(of(view3d::ManyRest)), handle(of(view3d::ManyLight)), U(bytes_of(find(of(view3d::ManyRest))) / 8), U(t.blocks), U(t.alone),
+               U((bytes_of(find(of(view3d::ManyTables))) - t.alone) / view3d::kManyAloneBytes), t.across, t.down};
+  } else if (const U nodes = U(n.inputs[Shares].size())) {
     to.shares.room = UINT32_MAX;
     for (U e = 0; e < nodes; ++e) {
       const SlotRef rest = SlotRef::input(Shares, std::int32_t(e), view3d::LampSharesRest);
@@ -377,7 +395,7 @@ void add_members(Registry& r, bool worn) {
     i.group = mirror_group(quality), i.id = worn ? i.group + ".materials" : i.group;
     i.classes = {gpu::DeviceClass::VulkanCore};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-    i.forms = {tells ? kRecordForm : view3d::kMirrorForm, "", {view3d::surface_forms(), {view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm}, {view3d::kAroundForm, view3d::kKnottedForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}, {view3d::kMaterialsForm}, {rows::kForm}}};
+    i.forms = {tells ? kRecordForm : view3d::kMirrorForm, "", {view3d::surface_forms(), {view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm, view3d::kManySharesForm}, {view3d::kAroundForm, view3d::kKnottedForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}, {view3d::kMaterialsForm}, {rows::kForm}}};
     if (!tells) i.forms.inputs.insert(i.forms.inputs.end(), 2, {kRecordForm});
     auto& x = i.exec;
     x.modules = worn ? decltype(x.modules){addresses.module, shaders::mirror_materials(), shaders::mirror_materials_glass()} : decltype(x.modules){addresses.module, shaders::mirror(), shaders::mirror_glass()};

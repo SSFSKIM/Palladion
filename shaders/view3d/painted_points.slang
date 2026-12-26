@@ -37,7 +37,7 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
     if (spot.stated) at.normalX = at.normalY = 0.0;
     Near near = nearOf(lit);
     float strongest = 0.0;
-    uint mine = 0u;    // a bit for each lamp that is named
+    uint2 mine = 0u;   // a bit for each lamp that is named
     float3 sum = 0.0;  // of the light by its luminance, and its slope
     const uint2 forIt = lampsFor(lit, drawOf(SHADED, s.triangle));
     const PixelOn pixel = pixelOn(lit, at.position, s.flat);
@@ -53,7 +53,7 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
         const float strong = lightLuminance(light), facing = dot(spot.normal, way), falls = lightLuminance(matteLight(lamp, from, spot.normal, pixel));
         strongest = max(strongest, strong);
         const bool named_here = any(which == k);
-        mine |= named_here ? 1u << k : 0u;
+        if (named_here) mine |= lampBit(k);
         if (!named_here) o.unshaded += light;
         // The varied one is found here for all that reads it below, `together` or not.
         if (!named_here && !(Longer && k == varied.lamp) && (falls <= 0.0 || (uses & kUsesTogether) == 0u)) continue;

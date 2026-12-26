@@ -210,7 +210,7 @@ StepUniforms lighting(const scene::Scene3& s, const scene::View& view, uint32_t 
     for (size_t axis = 0; axis < 3; ++axis) slope_at(u, 3 * axis + c) = float(open.slope[axis][c] * exposure);
     u.background[c] = round_half(float(srgb_decode(view.background[c])));
   }
-  for (size_t l = 0; l < s.lamps.size(); ++l) {
+  for (size_t l = 0; l < std::min<size_t>(s.lamps.size(), kMaxLights); ++l) {
     const auto& light = s.lamps[l].value.at(step);  // of a rectangle, which lit.h's node alone draws, the power and no direction
     normalized(u.lightDir[l], light.direction[0], light.direction[1], light.direction[2]);
     for (size_t c = 0; c < 3; ++c) u.lightE[l][c] = float(double(light.color[c]) * light.strength * exposure);
@@ -380,7 +380,15 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
   const double exposure = 1.0 / (1.2 * std::exp2(double(view.exposure_ev100)));
   const double aspect = double(width) / height;
   p.steps.reserve(p.steps3d);
-  for (uint32_t k = 0; k < p.steps3d; ++k) p.steps.push_back(lighting(s, view, k, exposure, width, height));
+  for (uint32_t k = 0; k < p.steps3d; ++k) {
+    p.steps.push_back(lighting(s, view, k, exposure, width, height));
+    for (const scene::Lamp& l : s.lamps) {
+      const auto& v = l.value.at(k);
+      std::array<float, 3> much;
+      for (size_t c = 0; c < 3; ++c) much[c] = float(double(v.color[c]) * v.strength * exposure);
+      p.lamp_light.push_back(much);
+    }
+  }
   for (uint32_t k = 0; around && k < p.steps3d; ++k) {
     const auto& sky = s.sky.at(k);
     const auto& fill = s.fill.at(k);
@@ -532,20 +540,28 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
 // The steps' mean light, for one picture of a scene in which nothing else changes.
 void add_mean_light(PreparedView& p) {
   StepUniforms mean = p.steps[0];
-  double env[3]{}, slope[9]{}, e[kMaxLights][3]{};
+  double env[3]{}, slope[9]{};
   for (StepUniforms& u : p.steps)
     for (size_t k = 0; k < 9; ++k) slope[k] += slope_at(u, k);
   for (size_t k = 0; k < 9; ++k) slope_at(mean, k) = float(slope[k] / p.steps3d);
   for (const StepUniforms& u : p.steps)
     for (size_t c = 0; c < 3; ++c) {
       env[c] += u.env[c];
-      for (size_t l = 0; l < p.lights; ++l) e[l][c] += u.lightE[l][c];
     }
   for (size_t c = 0; c < 3; ++c) {
     mean.env[c] = float(env[c] / p.steps3d);
-    for (size_t l = 0; l < p.lights; ++l) mean.lightE[l][c] = float(e[l][c] / p.steps3d);
   }
-  for (size_t l = 0; l < p.lights; ++l)
+  for (size_t l = 0; l < p.lights; ++l) {
+    std::array<float, 3> much;
+    for (size_t c = 0; c < 3; ++c) {
+      double sum = 0;
+      for (size_t k = 0; k < p.steps3d; ++k) sum += p.lamp_light[k * p.lights + l][c];
+      much[c] = float(sum / p.steps3d);
+    }
+    p.lamp_light.push_back(much);
+    if (l < kMaxLights) std::copy_n(much.begin(), 3, mean.lightE[l]);
+  }
+  for (size_t l = 0; l < std::min<size_t>(p.lights, kMaxLights); ++l)
     for (const StepUniforms& u : p.steps)  // a step at which it is out has no direction
       if (u.lightDir[l][0] != 0 || u.lightDir[l][1] != 0 || u.lightDir[l][2] != 0) {
         std::copy_n(u.lightDir[l], 3, mean.lightDir[l]);
@@ -570,7 +586,7 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
                      const ResourceFn& resources, SlugCache& shapes, std::shared_ptr<const DrawList> list, const Pictured& pictured,
                      std::span<const uint8_t> kept) {
   const auto& s = *desc.scene3;
-  if (s.lamps.size() > kMaxLights) throw std::invalid_argument("tier1.lamps: more than 8 lamps");
+  if (s.lamps.size() > ir::kMostLamps) throw std::invalid_argument("tier1.lamps: more than " + std::to_string(ir::kMostLamps) + " lamps");
   // The high 16 bits of a fragment key are the draw; 0xFFFFFFFF means no draw.
   if (s.draw_count + s.cards.size() + (s.densities.empty() ? 0 : 1) > 65535) throw std::invalid_argument("tier1: more than 65535 mesh and card draws");
   const auto width = settings.output_width, height = settings.output_height;

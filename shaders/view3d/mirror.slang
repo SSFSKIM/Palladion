@@ -77,7 +77,8 @@ struct MirrorFrame {
     float alike;       // csFind takes of a frame beside this one what differs by no more than so many times that; 0: all
     uint alone;        // the one moment that a surface which moves in the shutter asks at: it stands where the view has it
     uint moves;        // a bit a draw: it moves so; 0: none does
-    uint none0, none1;
+    uint sets;         // of a frame of many lamps: a byte a lamp, 1 + whose of `casters` is in its way, or 0; and `stands` has two words a draw
+    uint none0;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -96,6 +97,7 @@ struct MirrorTable {
     uint has;            // 4: what arrives in the view, the round's and the lamps'; from the 8th bit on which of `casters` there are,
                          // and from the 16th which of `veils`
     LampShares shares;   // how much of each lamp arrives in the view; where `where` is 0 there are none
+    ManyShares many;     // the same of a frame of many lamps
     Record* record;      // what csTell writes
     DescriptorHandle<WTexture2D<float>> near;
     Record* of[6];       // what csFind reads: this view's own, where it has one, and the frame's and its neighbours'
@@ -351,7 +353,17 @@ float meetsAt(Lamp l, float3 from, float3 way) {
     return at > 0.0 && abs(dot(on, l.x)) <= dot(l.x, l.x) && abs(dot(on, l.y)) <= dot(l.y, l.y) ? at : -1.0;
 }
 // Whether a draw isn't in a lamp's way, as a bulb isn't in that of the light it holds.
-bool standsIn(uint lamp, uint draw) { return g.frame->stands != 0u && (words()[g.frame->stands + draw] >> lamp & 1u) != 0u; }
+bool standsIn(uint lamp, uint draw) {
+    if (g.frame->stands == 0u) return false;
+    if (g.frame->sets == 0u) return (words()[g.frame->stands + draw] >> lamp & 1u) != 0u;
+    return (words()[g.frame->stands + 2u * draw + (lamp >> 5)] >> (lamp & 31u) & 1u) != 0u;
+}
+// Of a lamp, by which of the frame's rays its light is asked: 1 + its place in LampShares::part, or of many lamps 1 + its set; 0: it casts none.
+uint castsBy(uint lamp) {
+    if (g.frame->sets != 0u) return words()[g.frame->sets + (lamp >> 2)] >> (8u * (lamp & 3u)) & 255u;
+    const uint place = lampPlace(g.frame->casts[lamp >> 2], lamp);
+    return place == 0u ? 0u : 1u + (place - 1u) / 3u;
+}
 // Of a lamp's light what arrives, by one of its points. Of a rectangle's the point is one of four, two spread evenly and two where
 // the thing's lobe finds it, drawn by how much each brings: its near end more than its far one, a mirror what it shows.
 // `s`: the thing, its lobe as wide as its light was worked out by; `matte`: its matte part over pi. `lamp`: the lamp's number, and
@@ -482,6 +494,9 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
         float3 kept = 0.0;
         float sum = 0.0;
         uint which = ~0u;
+        ManyKnown known = {};
+        const bool many = g.frame->sets != 0u;
+        if (many && inView && shown.lit) known = manyAt(table()->many, *camera(), p, shown, m.s.position);
         const uint2 mine = g.frame->lights != 0u ? lampsThatLight(words() + g.frame->lights, h.draw) : uint2(~0u);
         for (uint k = 0; k < g.frame->lamps; ++k) {
             if (!hasLamp(mine, k)) continue;
@@ -490,15 +505,19 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
             const float3 all = one.total();
             const float weighs = dot(all, float3(1));
             if (weighs <= 0.0) continue;
-            const uint place = lampPlace(g.frame->casts[k >> 2], k);
-            if (place == 0u) light += part * all;
-            else if (inView) light += part * all * (shown.lit ? lampArrives(table()->shares.part[(place - 1u) / 3u], table()->shares.room, place, p, shown) : 1.0);
+            const uint by = castsBy(k);
+            if (by == 0u) light += part * all;
+            else if (inView && many) {
+                const float2 share = !shown.lit ? float2(1.0) : hasLamp(known.lamps, k) ? known.share(k) : float2(0.0);
+                light += part * (one.diffusePart() * share.x + one.mirroredPart() * share.y);
+            }
+            else if (inView) light += part * all * (shown.lit ? lampArrives(table()->shares.part[by - 1u], table()->shares.room, lampPlace(g.frame->casts[k >> 2], k), p, shown) : 1.0);
             else {
                 sum += weighs;
                 if (frac(of.x + float(k) * .618034) * sum < weighs) which = k, kept = all / weighs;
             }
         }
-        if (which != ~0u) light += part * kept * sum * lampOpen(lamps()[which], which, (lampPlace(g.frame->casts[which >> 2], which) - 1u) / 3u, m, dull, dot(wider.matte, float3(1.0 / 3.14159265)), u, moment);
+        if (which != ~0u) light += part * kept * sum * lampOpen(lamps()[which], which, castsBy(which) - 1u, m, dull, dot(wider.matte, float3(1.0 / 3.14159265)), u, moment);
         const float3 fill = fillOf(c, m.s.normal), glossy = fillOf(seen, m.s.normal), round = part * (1.0 - m.shut);
         const float2 a = u.next();
         const float shines = polished(m.s, lobe);

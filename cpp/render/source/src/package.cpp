@@ -584,7 +584,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         if (first) return shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, first->shares, first->step, in_way, opacity);
         return shadows::add_shares(b, *description, surfaces, in_way, step, whole, opacity);
       };
-    if (!casters.empty() && registry_->kind(shadows::kLampChanges))
+    if (!casters.empty() && registry_->kind(shadows::kLampChanges) && !view3d::many_lamps(*description->scene3))
       roots.changes = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, std::span<const graph::Input> shares) {
         std::vector<graph::NodeRef> of;
         for (const graph::Input& i : shares) of.push_back(i.node);
@@ -607,7 +607,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     roots.placed = [&](graph::GraphBuilder& b, std::uint32_t step, bool whole) {
       graph::TodayRoots::Placed out;
       out.how = view3d::PlacesStated;
-      if (!roots.shares) return out;
+      const auto& s = *description->scene3;
+      if (!roots.shares || !view3d::nodes_hold(s)) return out;  // no shadow, or as the pixel has it
       const auto how = shadows::placed::how_of(*description, add_casters(b), step, whole);
       out.how |= view3d::PlacesInShadow | (how.moves ? view3d::PlacesMove : 0u) | (whole ? view3d::PlacesWhole : 0u);
       std::vector<graph::NodeRef> each;
@@ -618,7 +619,12 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         return std::uint32_t(at - each.begin());
       };
       out.opaque = out.sheer = 0;
-      for (std::size_t k = 0; k < scenes.size(); ++k) out.opaque |= named(scenes[k].opaque) << 4 * k, out.sheer |= named(scenes[k].translucent) << 4 * k;
+      // What casts lies by the lamps that a node of the pixels' shares takes, which are more where it takes many.
+      const auto sets = view3d::share_nodes(s, view3d::many_lamps(s) ? 64 : view3d::kNodeLamps), nodes = view3d::share_nodes(s);
+      for (std::size_t k = 0; k < nodes.size(); ++k) {
+        const auto& of = scenes.at(std::size_t(std::ranges::find_if(sets, [&](const auto& set) { return std::ranges::contains(set, nodes[k][0]); }) - sets.begin()));
+        out.opaque |= named(of.opaque) << 4 * k, out.sheer |= named(of.translucent) << 4 * k;
+      }
       return out;
     };
   if (description->scene3 && !scene::space_calls(*description->scene3).empty() && preset.group(view3d::kSpace).empty())

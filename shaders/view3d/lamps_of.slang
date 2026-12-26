@@ -6,6 +6,7 @@
 #include "light/reach.slang"
 #include "shadows/arrives.slang"
 #include "through.slang"
+#include "shadows/many_arrives.slang"
 // VIEW_AROUND: a kernel of a frame with light from all round, which is apart so that another frame's pays nothing for it.
 #if defined(VIEW_AROUND) || defined(VIEW_LIT_THROUGH) || defined(VIEW_PAINTED)
 #define VIEW_ALL_ROUND
@@ -39,6 +40,7 @@ struct Lit {
     uint kinds;             // 1 << a lamp's kind, of those there are; kLampSky's is the light from all round; and kFrontLit
     Surfaces surfaces;
     LampShares shares;
+    ManyShares many;        // in the place of `shares`, of a frame of many lamps (kManyLit)
     LitRound around;        // how much of the light from all round arrives
     uint materialRoom;      // records of the next
     uint reach;             // bytes from `camera` to the table of which lamps light what (light/reach.slang); 0: every one all
@@ -86,18 +88,24 @@ Lit* litOf(Shaded* shaded) { return (Lit*)(uint64_t(shaded) - uint64_t(sizeof(Li
 struct FrontLit {
     Surfaces surfaces[2];
     LampShares shares[2];
+    ManyShares many[2];
     LitRound around[2];
 };
 static const uint kFrontLit = 1u << 8;  // of Lit::kinds: class 0's, and the next bit class 1's
+static const uint kManyLit = 1u << 11;  // of Lit::kinds: the opaque surfaces', and the next bit the FrontLit's
 FrontLit* frontOf(Lit* lit) { return (FrontLit*)(uint64_t(lit) - uint64_t(sizeof(FrontLit))); }
 // Before that, for the kernel that says what arrives at see-through painted surfaces alone: a Lit for each class, whose surfaces
 // and what arrives are the front's.
 Lit* litOfFront(Lit* lit, uint glass) { return (Lit*)(uint64_t(frontOf(lit)) - uint64_t(2u - glass) * uint64_t(sizeof(Lit))); }
-uint sharesPlace(Lit* lit, uint lamp) { return lampPlace(lit->shares.where[lamp >> 2], lamp); }
+uint sharesPlace(Lit* lit, uint lamp) { return lamp < 8u ? lampPlace(lit->shares.where[lamp >> 2], lamp) : 0u; }
 LampShareAt sharesOf(Lit* lit, uint place) { return shareOf(lit->shares.part[(place - 1u) / 3u], lit->shares.room, place); }
-// How much of a lamp arrives at surface `at` of pixel `p`; 1 of one that does not cast.
-bool castsShares(Lit* lit, uint lamp) { return sharesPlace(lit, lamp) != 0u; }
-float shareAt(Lit* lit, uint lamp, int2 p, Surface at) {
+// Of what a surface `at` of pixel `p` scatters (x) and mirrors (y) of a lamp's light how much arrives; 1 of one that does not cast.
+bool castsShares(Lit* lit, uint lamp) { return (lit->kinds & kManyLit) != 0u || sharesPlace(lit, lamp) != 0u; }
+float2 shareAt(Lit* lit, uint lamp, int2 p, Surface at) {
+    if ((lit->kinds & kManyLit) != 0u) {
+        const ManyKnown known = manyAt(lit->many, *lit->camera, p, at, surfacePoint(lit->camera, p, at));
+        return !at.lit ? 1.0 : hasLamp(known.lamps, lamp) ? known.share(lamp) : 0.0;
+    }
     const uint place = sharesPlace(lit, lamp);
     return place == 0u || !at.lit ? 1.0 : sharesOf(lit, place).at(p, at);
 }
@@ -129,14 +137,16 @@ PixelOn pixelOn(Lit* lit, float3 at, float3 flat) {
 }
 
 interface IArriving {
-    float share(uint lamp);
+    uint2 lamps();  // those that give it any light, as far as is known
+    float2 share(uint lamp);  // of its light that the surface scatters (x) and that it mirrors (y)
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up);
     float4 mirrored(Lit* lit);
 #endif
 }
 struct AllArrives : IArriving {
-    float share(uint lamp) { return 1.0; }
+    uint2 lamps() { return ~0u; }
+    float2 share(uint lamp) { return 1.0; }
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up) { return allArrives(up); }
     float4 mirrored(Lit* lit) { return 0.0; }
@@ -197,11 +207,14 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
 #endif
     if (!round) light += evenLight(s, lobe, env * open).total();
     const PixelOn pixel = pixelOn(lit, s.position, flat);
-    const uint2 mine = lampsFor(lit, thing);
-    for (uint k = 0; k < lit->lamps; ++k) {
-        if (!hasLamp(mine, k)) continue;
+    uint2 mine = arriving.lamps() & lampsFor(lit, thing);
+    mine &= uint2(lit->lamps >= 32u ? ~0u : (1u << lit->lamps) - 1u, lit->lamps >= 64u ? ~0u : lit->lamps > 32u ? (1u << (lit->lamps - 32u)) - 1u : 0u);
+    while (any(mine != 0u)) {
+        const uint k = nextLamp(mine);
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k], pixel);
-        if (one.cosine > 0.0) light += one.total() * arriving.share(k);
+        if (one.cosine <= 0.0) continue;
+        const float2 share = arriving.share(k);
+        light += share.x == share.y ? one.total() * share.x : one.diffusePart() * share.x + one.mirroredPart() * share.y;
     }
     return light;
 }

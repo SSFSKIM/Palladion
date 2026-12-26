@@ -15,7 +15,10 @@ struct ArrivesAt : IArriving {
     Surface at;
     int2 p;
     bool leans;  // an image or a shader leans the surface from its normal
-    float share(uint lamp) {
+    ManyKnown known;
+    uint2 lamps() { return (lit->kinds & kManyLit) != 0u && at.lit ? known.lamps : ~0u; }
+    float2 share(uint lamp) {
+        if ((lit->kinds & kManyLit) != 0u) return at.lit ? known.share(lamp) : 1.0;
         return shareAt(lit, lamp, p, at);
     }
 #ifdef VIEW_AROUND
@@ -83,7 +86,8 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     if (alone) return float4(roundHalf3(d.emission.rgb), d.emission.w);
 #endif
     if (!f.lit) return float4(roundHalf3(d.base.rgb), ownLight(chunkOf(SHADED, f.triangle).looks) ? 1.0 : 0.0);
-    const ArrivesAt arriving = { lit, f, p, leans };
+    ArrivesAt arriving = { lit, f, p, leans };
+    if ((lit->kinds & kManyLit) != 0u) arriving.known = manyAt(lit->many, *lit->camera, p, f, s.position);
     return float4(roundHalf3(litLight(lit, s, f.flat, SHADED->step[0].env.rgb, open, drawOf(SHADED, f.triangle), arriving)), 1.0);
 }
 
