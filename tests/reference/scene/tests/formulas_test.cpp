@@ -140,6 +140,18 @@ TEST(ExactFormulas, OverNearlyNothingItIsTheNumberThere) {
   }
 }
 
+/// The values and slopes of `smooth` at a place.
+eval::Dual lit_at(const Smoothed& smooth, double time, std::array<double, 2> uv) {
+  std::string error;
+  const auto held = eval::Program::compile(smooth.graph, smooth.held, 2, error), lit = eval::Program::compile(smooth.graph, smooth.outputs, 2, error);
+  if (!held || !lit) throw std::runtime_error(error);
+  std::vector<double> reads(smooth.held.size());
+  held->evaluate({.time = time, .params = uv}, std::span(reads));
+  eval::Dual out;
+  lit->evaluate({.time = time, .params = uv, .reads = reads}, std::span(&out, 1));
+  return out;
+}
+
 /// Between whole places, `at` of them by how near each is.
 template <class F>
 double between(double x, double y, F&& at) {
@@ -165,14 +177,14 @@ TEST(ExactFormulas, SamplesAlongASurfaceAreLitAsASmoothThing) {
     std::string error;
     const auto facts = eval::validate(b.graph, error);
     ASSERT_EQ(error, "");
-    const Smoothed smooth(b.graph, facts, outputs);
+    const Smoothed smooth(b.graph, facts, outputs, 0);
     ASSERT_EQ(smooth.outputs.size(), 1u);
-    const auto plain = eval::Program::compile(b.graph, outputs, 2, error), lit = eval::Program::compile(smooth.graph, smooth.outputs, 2, error);
-    ASSERT_TRUE(plain && lit) << error;
+    const auto plain = eval::Program::compile(b.graph, outputs, 2, error);
+    ASSERT_TRUE(plain) << error;
     for (int k = 0; k < 40; ++k) {
       const std::array<double, 2> uv{any(-5, 5), any(-5, 5)}, at{uv[0] * 2 - uv[1], uv[1] * 1.5 + uv[0]};
       eval::Dual one, two;
-      plain->evaluate({.time = 0, .params = uv}, std::span(&one, 1)), lit->evaluate({.time = 0, .params = uv}, std::span(&two, 1));
+      plain->evaluate({.time = 0, .params = uv}, std::span(&one, 1)), two = lit_at(smooth, 0, uv);
       ASSERT_NEAR(one.v, two.v, 1e-9);
       const std::array<double, 2> q{(at[0] - axes[0].first) / axes[0].step, (at[1] - axes[1].first) / axes[1].step};
       std::array<double, 2> along{};
@@ -206,16 +218,12 @@ TEST(ExactFormulas, ATableIsLitAsFoldedOnlyWhereItSaysSo) {
     const std::array outputs{b.sampled(table, 0, b.param(0) * 2.0, 0).id};
     std::string error;
     const auto facts = eval::validate(b.graph, error);
-    const Smoothed smooth(b.graph, facts, outputs);
+    const Smoothed smooth(b.graph, facts, outputs, 0);
     ASSERT_EQ(smooth.outputs.empty(), corners);
     if (corners) continue;
-    const auto lit = eval::Program::compile(smooth.graph, smooth.outputs, 2, error);
-    ASSERT_TRUE(lit) << error;
     // Its samples' own slopes are 1, 2, 1/2 and -2, a unit apart.
     for (const auto& [at, value, slope] : {std::array{-.75, .25, 1.25}, std::array{.5, 2.5, 1.25}, std::array{1.75, 2.5, -1.375}, std::array{2.5, 2., 0.}, std::array{-3., 0., 0.}}) {
-      eval::Dual got;
-      const std::array<double, 2> uv{at / 2, 0};
-      lit->evaluate({.time = 0, .params = uv}, std::span(&got, 1));
+      const eval::Dual got = lit_at(smooth, 0, {at / 2, 0});
       EXPECT_NEAR(got.v, value, 1e-9) << at;
       EXPECT_NEAR(got.d[0], 2 * slope, 1e-9) << at;
     }
@@ -265,15 +273,15 @@ TEST(ExactFormulas, SlopesGoAlongTimeAsTheValuesDo) {
     const std::array outputs{b.field(std::make_shared<const eval::FieldReading>(eval::FieldReading{grid, 0, 0}), 0, place).id};
     std::string error;
     const auto facts = eval::validate(b.graph, error);
-    const Smoothed smooth(b.graph, facts, outputs);
+    const Smoothed smooth(b.graph, facts, outputs, 0);
     ASSERT_EQ(smooth.outputs.size(), 1u);
-    const auto plain = eval::Program::compile(b.graph, outputs, 2, error), lit = eval::Program::compile(smooth.graph, smooth.outputs, 2, error);
-    ASSERT_TRUE(plain && lit) << error;
+    const auto plain = eval::Program::compile(b.graph, outputs, 2, error);
+    ASSERT_TRUE(plain) << error;
     for (const double w : {0., .3, .75, 1., 1.5})
       for (const double x : {.2, 1.6, 2.35, 3.9, 4.4}) {
         eval::Dual one, two;
         const std::array<double, 2> uv{x, 0};
-        plain->evaluate({.time = w, .params = uv}, std::span(&one, 1)), lit->evaluate({.time = w, .params = uv}, std::span(&two, 1));
+        plain->evaluate({.time = w, .params = uv}, std::span(&one, 1)), two = lit_at(smooth, w, uv);
         EXPECT_NEAR(one.v, two.v, 1e-9);
         const double s = std::min(w, 1.);
         double want = slope_at(first, x) * (1 - s) + slope_at(second, x) * s;
@@ -281,6 +289,56 @@ TEST(ExactFormulas, SlopesGoAlongTimeAsTheValuesDo) {
         if (way == 2) want = slope_at(first, x - value_at(change, x) * s) * (1 - slope_at(change, x) * s) * (1 - s) + slope_at(second, x + value_at(change2, x) * (1 - s)) * (1 + slope_at(change2, x) * (1 - s)) * s;
         EXPECT_NEAR(two.d[0], want, 1e-7) << way << " " << w << " " << x;
       }
+  }
+}
+
+// However small the numbers are, and in a loop.
+TEST(ExactFormulas, SlopesOfSmallNumbersAreAsGood) {
+  auto table = std::make_shared<eval::SampledTable>(eval::SampledTable{.domain_min = 0, .domain_max = 1e-13, .dims = 1, .values = {0, 1e-13, 4e-13}});
+  eval::Builder b;
+  const eval::E one = b.sampled(table, 0, b.param(0) * 1e-13) * 1e13;
+  const auto two = b.loop(3, {b.constant(0)}, [&](eval::E k, std::span<const eval::E> s) { return std::vector{s[0] + eval::sin(b.param(0) + k) * 0.5}; });
+  const std::array outputs{(one + two[0]).id};
+  std::string error;
+  const auto facts = eval::validate(b.graph, error);
+  ASSERT_EQ(error, "");
+  const Smoothed smooth(b.graph, facts, outputs, 0);
+  const double u = .25;  // half way along the first piece: between the slopes 2 and 4 of its samples
+  const eval::Dual got = lit_at(smooth, 0, {u, 0});
+  EXPECT_NEAR(got.d[0], 3 + .5 * (std::cos(u) + std::cos(u + 1) + std::cos(u + 2)), 1e-9);
+  EXPECT_NEAR(got.v, .5 + .5 * (std::sin(u) + std::sin(u + 1) + std::sin(u + 2)), 1e-9);
+
+  auto wide = std::make_shared<eval::SampledTable>(eval::SampledTable{.domain_min = 0, .domain_max = 8, .dims = 1, .values = {0, 1, 4, 9, 16, 25, 36, 49, 64}});
+  eval::Builder c;
+  const auto sum = c.loop(3, {c.constant(0)}, [&](eval::E k, std::span<const eval::E> s) { return std::vector{s[0] + c.sampled(wide, 0, c.param(0) + k)}; });
+  const std::array out{sum[0].id};
+  const auto known = eval::validate(c.graph, error);
+  ASSERT_EQ(error, "");
+  EXPECT_NEAR(lit_at(Smoothed(c.graph, known, out, 0), 0, {1.25, 0}).d[0], 2 * (1.25 + 2.25 + 3.25), 1e-6);
+}
+
+// Where nothing counts by its alpha there is nothing, whatever the sums round by.
+TEST(ExactFormulas, TheMeanOfNothingAtAllIsNothing) {
+  std::mt19937 random(1);
+  Grid1or2 g({{4, S::Spread::Pad, 0, 1}}, 4, S::ColumnKind::Light, random);
+  const std::vector<double> numbers{1, .3, .7, 1. / 3, 1, .3, .7, 0, 1, .3, .7, 0, 1, .3, .7, 0};
+  S::ColumnDataT d;
+  d.doubles = numbers;
+  flatbuffers::FlatBufferBuilder one;
+  one.Finish(S::ColumnData::Pack(one, &d));
+  const eval::GridField grid(*flatbuffers::GetRoot<S::SampledField>(g.field.data()), eval::PackageResources{.bytes = [&](std::uint32_t) { return std::span<const std::uint8_t>(one.GetBufferPointer(), one.GetSize()); }, .count = 1});
+  eval::Builder b;
+  const std::array place{b.param(0).id};
+  std::uint32_t next = 0;
+  const std::array outputs{put_mean(b.graph, next, {std::shared_ptr<const eval::GridField>(std::shared_ptr<void>(), &grid), 0, 0}, place, b.constant(.1).id)};
+  std::string error;
+  const auto program = eval::Program::compile(b.graph, outputs, 2, error);
+  ASSERT_TRUE(program) << error;
+  for (const auto& [at, want] : {std::pair{1.5, 0.}, std::pair{2.5, 0.}, std::pair{.5, 1.}}) {
+    double got = 0;
+    const std::array<double, 2> uv{at, 0};
+    program->evaluate(eval::Point{.time = 0, .params = uv}, std::span(&got, 1));
+    EXPECT_NEAR(got, want, 1e-9) << at;
   }
 }
 

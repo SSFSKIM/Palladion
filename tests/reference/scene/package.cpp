@@ -46,12 +46,16 @@ std::string name_of(const schema::Node& n, std::size_t index) {
 /// A ParametricSurface as its expressions give it, in binary64 (Param 0 = u, Param 1 = v).
 class Expression : public Formula {
  public:
-  /// `lit`: of the same three first, with the slopes that it is lit by, where those are others.
-  Expression(eval::Program program, std::optional<eval::Program> lit, double time, const std::vector<double>& reads, std::array<double, 4> domain, int value)
+  /// Of the same three first, with the slopes that it is lit by: it reads what `held` gives there after its own reads.
+  struct Lit {
+    eval::Program held, program;
+  };
+  /// `lit`: where those slopes are others.
+  Expression(eval::Program program, std::optional<Lit> lit, double time, const std::vector<double>& reads, std::array<double, 4> domain, int value)
       : program_(std::move(program)), lit_(std::move(lit)), time_(time), reads_(reads), domain_(domain), value_(value) {}
 
   std::array<Vec, 3> moves(double u, double v) const override {
-    const auto d = duals(program_, u, v);
+    const auto d = duals(program_, reads_, u, v);
     return {d[0], d[1], d[2]};
   }
   Vec point(double u, double v) const override {
@@ -61,12 +65,19 @@ class Expression : public Formula {
     return {out[0], out[1], out[2]};
   }
   At at(double u, double v) const override {
-    const auto d = duals(program_, u, v);
+    const auto d = duals(program_, reads_, u, v);
     // Its front is where S_u × S_v points.
-    const Vec n = up(program_, d, u, v);
+    const Vec n = up(d, u, v, [&](double x, double y) { return duals(program_, reads_, x, y); });
     At out{d[0], n, value_ < 0 ? 0 : value_ < 3 ? d[0][value_] : d[3].x};
     if (lit_) {
-      const Vec m = up(*lit_, duals(*lit_, u, v), u, v);
+      const auto there = [&](double x, double y) {
+        std::vector<double> reads(reads_.size() + lit_->held.output_count());
+        std::copy(reads_.begin(), reads_.end(), reads.begin());
+        const std::array<double, 2> params{x, y};
+        lit_->held.evaluate({.time = time_, .params = params, .reads = reads_}, std::span(reads).subspan(reads_.size()));
+        return duals(lit_->program, reads, x, y);
+      };
+      const Vec m = up(there(u, v), u, v, there);
       if (finite(m)) out.lit = dot(m, n) < 0 ? -m : m;
     }
     return out;
@@ -77,24 +88,25 @@ class Expression : public Formula {
   }
 
  private:
-  Vec up(const eval::Program& program, const std::array<Vec, 4>& d, double u, double v) const {
+  template <class Duals>
+  Vec up(const std::array<Vec, 4>& d, double u, double v, Duals&& duals) const {
     Vec n = cross(d[1], d[2]);
     // A pole, where one of the two directions has no length: its limit from inside the domain.
     for (double step = 1e-7; step < 1e-2 && !(dot(n, n) > 1e-24 * std::pow(dot(d[1], d[1]) + dot(d[2], d[2]), 2)); step *= 10) {
-      const auto in = duals(program, u + (0.5 * (domain_[0] + domain_[1]) - u) * step, v + (0.5 * (domain_[2] + domain_[3]) - v) * step);
+      const auto in = duals(u + (0.5 * (domain_[0] + domain_[1]) - u) * step, v + (0.5 * (domain_[2] + domain_[3]) - v) * step);
       n = cross(in[1], in[2]);
       n = n / std::max(length(n), 1e-300);
     }
     return n / length(n);
   }
-  std::array<Vec, 4> duals(const eval::Program& program, double u, double v) const {
+  std::array<Vec, 4> duals(const eval::Program& program, const std::vector<double>& reads, double u, double v) const {
     const std::array<double, 2> params{u, v};
     std::array<eval::Dual, 4> out;
-    program.evaluate({.time = time_, .params = params, .reads = reads_}, std::span<eval::Dual>(out.data(), program.output_count()));
+    program.evaluate({.time = time_, .params = params, .reads = reads}, std::span<eval::Dual>(out.data(), program.output_count()));
     return {Vec{out[0].v, out[1].v, out[2].v}, Vec{out[0].d[0], out[1].d[0], out[2].d[0]}, Vec{out[0].d[1], out[1].d[1], out[2].d[1]}, Vec{out[3].v, 0, 0}};
   }
   eval::Program program_;
-  std::optional<eval::Program> lit_;
+  std::optional<Lit> lit_;
   double time_;
   std::vector<double> reads_;
   std::array<double, 4> domain_;
@@ -1677,10 +1689,11 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     auto program = eval::Program::compile(*graph, outputs, 2, error, facts);
     if (!program) throw std::runtime_error(world.bodies[at].name + ": " + error);
     auto shape = std::make_shared<Shape>();
-    std::optional<eval::Program> lit;
-    if (const Smoothed smooth(*graph, facts, std::span(outputs).first(3)); !smooth.outputs.empty()) {
-      lit = eval::Program::compile(smooth.graph, smooth.outputs, 2, error, smooth.facts);
-      if (!lit) throw std::runtime_error(world.bodies[at].name + ": " + error);
+    std::optional<Expression::Lit> lit;
+    if (const Smoothed smooth(*graph, facts, std::span(outputs).first(3), std::uint32_t(now.reads.size())); !smooth.outputs.empty()) {
+      auto held = eval::Program::compile(smooth.graph, smooth.held, 2, error, smooth.facts), with = eval::Program::compile(smooth.graph, smooth.outputs, 2, error, smooth.facts);
+      if (!held || !with) throw std::runtime_error(world.bodies[at].name + ": " + error);
+      lit.emplace(Expression::Lit{std::move(*held), std::move(*with)});
     }
     shape->formula = std::make_shared<Expression>(std::move(*program), std::move(lit), eval::FrameGrid::seconds(flicks), now.reads,
                                                   std::array{p.u_min(), p.u_max(), p.v_min(), p.v_max()}, by ? int(by->value()) : -1);

@@ -185,9 +185,10 @@ struct Means {
     if (field.axes() > 2 || place.size() != field.axes()) throw std::runtime_error("a mean over a width of numbers that are not on one or two axes");
     if (kind == schema::ColumnKind::Whole) throw Refused("a formula that asks the mean over a width of whole numbers that a shader makes");
     if (kind != schema::ColumnKind::Light || field.width(reading.column) != 4 || reading.component == 3) return mean(reading, reading.component, false, place, width);
-    const std::uint32_t alpha = mean(reading, 3, false, place, width), none = pen.op(Op::Eq, alpha, pen.number(0));
+    // Of nothing at all, up to what the sums round by, it is 0.
+    const std::uint32_t alpha = mean(reading, 3, false, place, width), none = pen.op(Op::Le, alpha, pen.number(1e-9));
     graph.nodes[none].type = schema::ExprType::Bool;
-    return pen.op(Op::Div, mean(reading, reading.component, true, place, width), pen.put({.op = Op::Select, .a = none, .b = pen.number(1), .c = alpha}));
+    return pen.put({.op = Op::Select, .a = none, .b = pen.number(0), .c = pen.op(Op::Div, mean(reading, reading.component, true, place, width), pen.put({.op = Op::Select, .a = none, .b = pen.number(1), .c = alpha}))});
   }
 };
 
@@ -341,7 +342,7 @@ GridsMade::GridsMade(const eval::Graph& from, std::span<const std::uint32_t> wan
   if (!error.empty()) throw std::runtime_error(error);
 }
 
-Smoothed::Smoothed(const eval::Graph& from, std::span<const eval::NodeFacts> known, std::span<const std::uint32_t> wanted) {
+Smoothed::Smoothed(const eval::Graph& from, std::span<const eval::NodeFacts> known, std::span<const std::uint32_t> wanted, std::uint32_t reads) {
   std::vector<char> reached(from.nodes.size());
   for (const std::uint32_t o : wanted) reached[o] = 1;
   for (std::size_t i = from.nodes.size(); i-- > 0;)
@@ -361,13 +362,18 @@ Smoothed::Smoothed(const eval::Graph& from, std::span<const eval::NodeFacts> kno
   bool any = false;
   for (std::uint32_t i = 0; i < from.nodes.size(); ++i) any |= smooth(i);
   if (!any) return;
-  graph.tables = from.tables, graph.scales = from.scales, graph.contents = from.contents, graph.fields = from.fields;
+  graph = from;
   std::uint32_t next = from.fields.empty() ? 0 : from.fields.rbegin()->first + 1, next_table = from.tables.empty() ? 0 : from.tables.rbegin()->first + 1;
   Pen pen{graph};
-  // `x` without its slope: to 2^-40, where a number has as many digits.
-  const auto still = [&](std::uint32_t x) { return pen.mul(pen.op(Op::Floor, pen.mul(x, pen.number(0x1p40))), pen.number(0x1p-40)); };
-  // `v`, which has no slope along `at`, with that one there: `slope` times how far `at` has gone from where it stands, which is nothing.
-  const auto sloped = [&](std::uint32_t v, std::uint32_t slope, std::uint32_t at) { return pen.add(v, pen.mul(still(slope), pen.sub(at, still(at)))); };
+  std::map<std::uint32_t, std::uint32_t> known_held;
+  // The value of a node of the graph as it was, without a slope: worked out beforehand and read. Within a loop there is no beforehand: it is
+  // rounded to 2^-40, by an operation that has none.
+  const auto still = [&](std::uint32_t x, bool in_loop) {
+    if (in_loop) return pen.mul(pen.op(Op::Floor, pen.mul(x, pen.number(0x1p40))), pen.number(0x1p-40));
+    const auto [at, fresh] = known_held.try_emplace(x, std::uint32_t(held.size()));
+    if (fresh) held.push_back(x);
+    return pen.put({.op = Op::Read, .index = reads + at->second});
+  };
   const auto within = [&](std::uint32_t q, std::uint32_t x, double low, double high) {  // else 0
     std::uint32_t in = kNone;
     for (const auto& [a, b] : {std::pair{pen.number(low), q}, std::pair{q, pen.number(high)}}) {
@@ -380,45 +386,51 @@ Smoothed::Smoothed(const eval::Graph& from, std::span<const eval::NodeFacts> kno
   };
   std::map<const eval::SampledTable*, std::uint32_t> tables;
   std::map<std::tuple<const eval::GridField*, std::uint32_t, std::uint32_t, bool>, std::uint32_t> fields;  // the first of its entries
-  std::vector<std::uint32_t> to(from.nodes.size(), kNone);
+  std::vector<std::uint32_t> to(from.nodes.size());
   for (std::uint32_t i = 0; i < from.nodes.size(); ++i) {
+    to[i] = i;
     if (!reached[i]) continue;
-    eval::ExprNode n = from.nodes[i];
-    for (std::uint32_t* o : {&n.a, &n.b, &n.c})
-      if (*o != kNone) *o = to[*o];
-    for (std::uint32_t& o : n.args) o = to[o];
+    const eval::ExprNode& was = from.nodes[i];
     if (!smooth(i)) {
+      const eval::ExprNode::Operands of = was.operands();
+      if (std::all_of(of.begin(), of.end(), [&](std::uint32_t o) { return to[o] == o; })) continue;
+      eval::ExprNode n = was;
+      for (std::uint32_t* o : {&n.a, &n.b, &n.c})
+        if (*o != kNone) *o = to[*o];
+      for (std::uint32_t& o : n.args) o = to[o];
       to[i] = std::uint32_t(graph.nodes.size());
       graph.nodes.push_back(std::move(n));
       continue;
     }
-    if (n.op == Op::Sampled) {
-      const eval::SampledTable& t = *from.tables.at(n.resource);
+    // The value at the places that were asked, and how far each has gone from there, which is nothing, times the slope there.
+    const auto gone = [&](std::uint32_t v, std::uint32_t slope, std::uint32_t at, std::uint32_t stood) { return pen.add(v, pen.mul(slope, pen.sub(at, stood))); };
+    if (was.op == Op::Sampled) {
+      const eval::SampledTable& t = *from.tables.at(was.resource);
       const auto [entry, fresh] = tables.try_emplace(&t, next_table);
       if (fresh) graph.tables[next_table++] = slopes_of(t);
-      const std::uint32_t at = n.a, held = still(at);
-      const auto read = [&](std::uint32_t resource) {
-        return pen.put({.op = Op::Sampled, .a = held, .index = n.index, .resource = resource});
-      };
-      const std::uint32_t v = read(n.resource);
-      to[i] = sloped(v, within(held, read(entry->second), t.domain_min, t.domain_max), at);
+      const bool in_loop = known[was.a].free;
+      const std::uint32_t stood = still(was.a, in_loop), slope = within(was.a, pen.put({.op = Op::Sampled, .a = was.a, .index = was.index, .resource = entry->second}), t.domain_min, t.domain_max);
+      to[i] = gone(still(i, in_loop), still(slope, in_loop), to[was.a], stood);
       continue;
     }
-    const eval::FieldReading& reading = *from.fields.at(n.index);
+    const eval::FieldReading& reading = *from.fields.at(was.index);
     const eval::GridField& field = *reading.field;
-    const std::uint32_t axes = field.axes(), moment = n.args[axes];
-    const std::vector<std::uint32_t> at(n.args.begin(), n.args.begin() + axes);
-    std::vector<std::uint32_t> held;
-    for (const std::uint32_t a : at) held.push_back(still(a));
-    held.push_back(moment);
+    const std::uint32_t axes = field.axes(), moment = was.args[axes];
+    const std::vector<std::uint32_t> at(was.args.begin(), was.args.begin() + axes);
+    const bool in_loop = std::any_of(was.args.begin(), was.args.end(), [&](std::uint32_t o) { return known[o].free; });
+    std::vector<std::uint32_t> stood;
+    for (const std::uint32_t a : at) stood.push_back(still(a, in_loop));
+    // A column's component there, which changes with the moment alone.
     const auto value = [&](std::uint32_t component) {
-      std::uint32_t index = n.index;
+      std::uint32_t index = was.index;
       if (component != reading.component) {
         const auto [entry, fresh] = fields.try_emplace({&field, reading.column, component + 4, false}, next);
         if (fresh) graph.fields[next++] = std::make_shared<const eval::FieldReading>(eval::FieldReading{reading.field, reading.column, component});
         index = entry->second;
       }
-      return pen.put({.op = Op::Field, .index = index, .args = held});
+      std::vector<std::uint32_t> args = stood;
+      args.push_back(to[moment]);
+      return pen.put({.op = Op::Field, .index = index, .args = std::move(args)});
     };
     // The slopes of a column's component at a place and a moment, along each axis.
     const auto slopes = [&](std::uint32_t column, std::uint32_t component, bool weighed, const std::vector<std::uint32_t>& where, std::uint32_t when) {
@@ -427,7 +439,7 @@ Smoothed::Smoothed(const eval::Graph& from, std::span<const eval::NodeFacts> kno
         const auto made = slopes_of(field, column, component, weighed);
         for (std::uint32_t a = 0; a < axes; ++a) graph.fields[next++] = std::make_shared<const eval::FieldReading>(eval::FieldReading{made, 0, a});
       }
-      std::vector<std::uint32_t> args(where.begin(), where.begin() + axes), out;
+      std::vector<std::uint32_t> args = where, out;
       args.push_back(when);
       for (std::uint32_t a = 0; a < axes; ++a) out.push_back(pen.put({.op = Op::Field, .index = entry->second + a, .args = args}));
       for (std::uint32_t b = 0; b < axes; ++b)  // past an end that is held nothing changes that way
@@ -439,10 +451,10 @@ Smoothed::Smoothed(const eval::Graph& from, std::span<const eval::NodeFacts> kno
     };
     const auto with_slopes = [&](std::uint32_t v, std::uint32_t component, bool weighed) {
       std::vector<std::uint32_t> slope;
-      if (field.flow() == kNone || !field.rows().sampled(reading.column)) slope = slopes(reading.column, component, weighed, held, moment);
+      if (field.flow() == kNone || !field.rows().sampled(reading.column)) slope = slopes(reading.column, component, weighed, at, moment);
       else {  // each of the two samples at the place that it is carried from, which moves by the flow's own slopes too
         const double step = field.rows().seconds(), last = field.rows().samples() - 1.;
-        const std::uint32_t along = pen.op(Op::Min, pen.op(Op::Max, pen.op(Op::Div, still(moment), pen.number(step)), pen.number(0)), pen.number(last));
+        const std::uint32_t along = pen.op(Op::Min, pen.op(Op::Max, pen.op(Op::Div, moment, pen.number(step)), pen.number(0)), pen.number(last));
         const std::uint32_t k = pen.op(Op::Floor, along), share = pen.sub(along, k);
         std::array<std::vector<std::uint32_t>, 2> of;
         for (const std::uint32_t end : {0u, 1u}) {
@@ -453,10 +465,10 @@ Smoothed::Smoothed(const eval::Graph& from, std::span<const eval::NodeFacts> kno
           for (std::uint32_t b = 0; b < axes; ++b) {
             const auto [entry, fresh] = fields.try_emplace({&field, field.flow(), b + 4, false}, next);
             if (fresh) graph.fields[next++] = std::make_shared<const eval::FieldReading>(eval::FieldReading{reading.field, field.flow(), b});
-            std::vector<std::uint32_t> args(held.begin(), held.begin() + axes);
+            std::vector<std::uint32_t> args = at;
             args.push_back(when);
-            from_here.push_back(pen.add(held[b], pen.mul(way, pen.put({.op = Op::Field, .index = entry->second, .args = args}))));
-            flows.push_back(slopes(field.flow(), b, false, held, when));
+            from_here.push_back(pen.add(at[b], pen.mul(way, pen.put({.op = Op::Field, .index = entry->second, .args = args}))));
+            flows.push_back(slopes(field.flow(), b, false, at, when));
           }
           const auto there = slopes(reading.column, component, weighed, from_here, when);
           for (std::uint32_t a = 0; a < axes; ++a) {
@@ -467,7 +479,7 @@ Smoothed::Smoothed(const eval::Graph& from, std::span<const eval::NodeFacts> kno
         }
         for (std::uint32_t a = 0; a < axes; ++a) slope.push_back(pen.add(of[0][a], pen.mul(share, pen.sub(of[1][a], of[0][a]))));
       }
-      for (std::uint32_t a = 0; a < axes; ++a) v = sloped(v, slope[a], at[a]);
+      for (std::uint32_t a = 0; a < axes; ++a) v = gone(v, still(slope[a], in_loop), to[at[a]], stood[a]);
       return v;
     };
     if (field.kind(reading.column) != schema::ColumnKind::Light || field.width(reading.column) != 4 || reading.component == 3) {

@@ -2618,6 +2618,7 @@ Stage::On Stage::on(const Body& body, const Meeting& hit) const {
     if (!shape.values.empty()) o.value = mixed(shape.values);
   }
   o.p = body.place.point(o.own), o.g = unit(body.place.normal(g)), o.n = unit(body.place.normal(n));
+  if (shape.formula && dot(o.n, o.g) < 0) o.n = -o.n;  // a body stretched may turn one past the other
   return o;
 }
 
@@ -2696,7 +2697,9 @@ Told Stage::told(const Body& body, const Meeting& hit, const On& o, const Vec& v
       return (change - one * dot(one, change)) / length(w) * side;
     }
     const Formula::At there = shape.formula->at(o.place[0] + d[0], o.place[1] + d[1]);
-    return finite(there.normal) ? (unit(body.place.normal(there.lit_by())) - o.n) * side : Vec{};
+    if (!finite(there.normal)) return Vec{};
+    const Vec n = unit(body.place.normal(there.lit_by()));
+    return ((dot(n, body.place.normal(there.normal)) < 0 ? -n : n) - o.n) * side;
   };
   t.normal_x = turned(dx), t.normal_y = turned(dy);
   for (std::size_t set = 0; set < 2; ++set) {

@@ -43,8 +43,10 @@ struct Smoothed {
   eval::Graph graph;
   std::vector<eval::NodeFacts> facts;
   std::vector<std::uint32_t> outputs;  // in it; none where nothing is read so
+  std::vector<std::uint32_t> held;     // in it too: what is to be worked out first at the place, for its values that have no slope there
 
-  Smoothed(const eval::Graph& from, std::span<const eval::NodeFacts> facts, std::span<const std::uint32_t> outputs);
+  /// `reads`: how many reads the graph's own Read nodes are given. Those of `held` come after them.
+  Smoothed(const eval::Graph& from, std::span<const eval::NodeFacts> facts, std::span<const std::uint32_t> outputs, std::uint32_t reads);
 };
 
 }  // namespace palladion::reference::scene

@@ -543,7 +543,7 @@ Finished finished(const Unfinished& u, const Finish& f, int threads, const Scree
   });
   if (!effects) return out;
   // An effect may read any pixel, so what a pixel is off by comes of others too: as the whole frame changes when each is off by its own error,
-  // all to the same side, or each to one that chance picks, its channels together or each by itself.
+  // all to the same side, or each to one that chance picks, its channels together or each by itself and by so much as chance picks.
   const std::vector<float> light = std::move(out.value), off = std::move(out.error);
   const auto shown = [&](const std::vector<float>& given) {
     std::vector<float> made = effects(given);
@@ -561,8 +561,10 @@ Finished finished(const Unfinished& u, const Finish& f, int threads, const Scree
   std::vector<float> most(pixels * 3), together(pixels * 3), apart(pixels * 3), given(pixels * 3);
   for (int k = 0; k < 2 + kTogether + kApart; ++k) {
     for (std::size_t i = 0; i < pixels * 3; ++i) {
-      const bool minus = k < 2 ? k == 1 : mix(mix(k < 2 + kTogether ? i / 3 : i) ^ std::uint64_t(k)) & 1;
-      given[i] = light[i] + (minus ? -off[i] : off[i]);
+      const std::uint64_t chance = mix(mix(k < 2 + kTogether ? i / 3 : i) ^ std::uint64_t(k));
+      // Apart they are off by different shares too, whose squares' mean is 1: what two that are off alike do may cancel.
+      const double by = k < 2 ? 1 - 2 * k : k < 2 + kTogether ? chance & 1 ? -1 : 1 : (double(chance >> 11) * 0x1p-52 - 1) * std::sqrt(3.);
+      given[i] = float(light[i] + by * off[i]);
     }
     const std::vector<float> then = shown(given);
     for (std::size_t i = 0; i < pixels * 3; ++i) {
