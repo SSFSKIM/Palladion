@@ -203,6 +203,8 @@ class Cut:
         if h is None and getattr(type(owner := getattr(t.node, "_palladion_owner", None)), "_SETS_VALUES", False):
             h = owner  # a figure, which its joints read for its place alone
         if h is None:
+            if t.channel == "world" and t.frame is None and (hand := t.node.__dict__.get("_moves_with")) is not None:
+                return hand.matrix_now()[t.component]  # what a hand has goes with that (`rig.holding`)
             raise _UNKNOWN
         start = self.state.state(h)
         own = t.frame is not None  # what the node itself holds: its turn and size, or its box in its own coordinates

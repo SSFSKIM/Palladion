@@ -749,6 +749,25 @@ def holding(thing) -> Held:
     return got
 
 
+def _go_along(root, of: Held, node) -> None:
+    """Has the copies that a compile keeps off stage of what is held, for a change that takes no time (`timeline/mapped.py`), stand as that does in its
+    group `node`."""
+    stack = [root]
+    while stack:
+        n = stack.pop()
+        for k, c in enumerate(n.children):
+            if c is node:
+                continue
+            if vars(c).get("_lent") is of:
+                n.children[k] = along = Group(type_name="HeldAsWas")
+                along.parent, along.visible = n, False
+                along.translation, along.rotation = (tuple(node.read(p, i) for i in range(k)) for p, k in (("translation", 3), ("rotation", 4)))
+                c.parent = along
+                along.children[:] = [c]
+            else:
+                stack.append(c)
+
+
 def place(compiler) -> None:
     """Puts what is held into the groups that go with the hands, for one compile (`timeline/compile.py`)."""
     if not _ANY[0]:
@@ -778,6 +797,7 @@ def place(compiler) -> None:
         node.children[:] = nodes
         node.parent = parent
         parent.children[:] = [*rest[:first], node, *rest[first:]]
+        _go_along(compiler.core.root, of, node)
         placed.append((of, node))
     if placed and "palladion.rig.hands" in sys.modules:
         from . import between
