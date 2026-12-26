@@ -16,18 +16,21 @@ file brought, or an `ImageMobject`'s, has no such author: it is there under any 
 
 from __future__ import annotations
 
+import contextlib
 import weakref
 from dataclasses import replace
 from typing import Callable
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.core import GradientStop, PaintUse, Path, StopList
 from palladion.core import ImagePaint as ImageNode
 from palladion.core import LinearGradient as LinearNode
 from palladion.core import RadialGradient as RadialNode
-from palladion.core import SoftPicture
+from palladion.core import SoftPicture, Tracker
 from palladion.core.nodes import MIXES, SPREADS, LatticeLines, _Path2D
+from palladion.core.properties import LINEAR
 from palladion.expr import Expr
 from palladion.ir.schema_fb import PathVerb
 from palladion.mobject.values import fold
@@ -68,7 +71,7 @@ def _through(outer, inner) -> tuple:
 def _inverse(m) -> tuple:
     a, b, c, d, e, f = m
     det = a * d - b * c
-    if det == 0:
+    if not isinstance(det, Expr) and det == 0:
         raise ValueError("a shape without width or height has no place for a gradient of the scene")
     return (d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det)
 
@@ -116,7 +119,7 @@ def _scene_from_local(node, what: str = _PLACED[0], instead: str = _PLACED[1], p
     while n is not None and not is_scene(n):
         if placed and n.parent is not None and n.parent.KIND in (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer):
             raise NotImplementedError(f"a {what} on {_named(node)}, which a layout places: {instead}")
-        if not placed and any(isinstance(v, Expr) for p in ("rotation", "angle", "scale") for v in _base(n, p)):
+        if not placed and any(isinstance(v, Expr) for p in LINEAR for v in _base(n, p)):
             n = n.parent
             continue
         L, t = linear_of(n), n.base("translation") if placed else (0.0, 0.0)
@@ -161,7 +164,7 @@ class InScene:
     _says = _PLACED
 
     def __call__(self, node) -> tuple:
-        place = _inverse(_scene_from_local(self.base or node, *self._says, placed=self._placed()))
+        place = _inverse(_scene_from_local(self.base or node, *self._says))
         if self.moved is not None:
             place = _through(place, self.moved)
         return _through(place, self.frame(node, place))
@@ -169,10 +172,6 @@ class InScene:
     def frame(self, node, place) -> tuple:
         """The map from what the paint counts in to the scene; `place` is the one from the scene to `node`'s own."""
         return (1.0, 0.0, 0.0, 1.0, 0.0, 0.0) if self.across is None else _box_of(self.across)
-
-    def _placed(self) -> bool:
-        """Whether it counts where in the scene the shape stands."""
-        return True
 
     def _like(self, across, moved=None, base=None) -> InScene:
         return InScene(across, moved, base)
@@ -184,7 +183,7 @@ class InScene:
         if self.base is None:
             return self._like(self.across and memo.get(id(self.across), self.across), self.moved)
         try:
-            moved = _through(_scene_from_local(node, placed=self._placed()), _inverse(_scene_from_local(self.base, placed=self._placed())))
+            moved = _through(_scene_from_local(node), _inverse(_scene_from_local(self.base)))
         except (NotImplementedError, ValueError):  # it follows a value, or has no size: as it stands
             return self._like(self.across, self.moved)
         return self._like(self.across, moved if self.moved is None else _through(moved, self.moved))
@@ -232,9 +231,25 @@ def outline_box(node, place, what: str | None = None) -> tuple:
     return float(w), 0.0, 0.0, float(h), float(x), float(y)
 
 
+def _frame_of(paint: ImagePaint, across, node, place) -> tuple:
+    """The map from what the numbers of an author's picture count in to where it lies: units about a point, or by `sized`
+    the width that covers a box, or a box's own two sides. `place` takes that where to `node`'s own coordinates."""
+    at, sized = paint.at, paint.sized
+    if at is not None and sized == "units":
+        return (1.0, 0.0, 0.0, 1.0, *at)
+    w, _, _, h, x, y = outline_box(node, place) if across is None else _box_of(across)
+    x, y = at or (x, y)
+    if sized == "units":
+        return (1.0, 0.0, 0.0, 1.0, x, y)
+    if sized == "cover":
+        w = h = max(w, h * paint.ratio)
+    if not (w > 0 and h > 0):
+        raise ValueError(f"a picture that covers {_named(node)}, which has no width or no height: say width= or height=")
+    return (2 * w, 0.0, 0.0, 2 * h, x, y)
+
+
 class Sheet(InScene):
-    """Where an author's picture lies: about the middle of its shape, of `across` or `at` a point, its numbers counted in
-    units or, by `sized`, in the width that covers that box or in the box's own two sides."""
+    """Where an author's picture lies that has a place in the scene: about the middle of `across`, or `at` a point."""
 
     _says = "picture with at= or across=", "leave them out, and it lies about the middle of its shape"
 
@@ -243,64 +258,179 @@ class Sheet(InScene):
         self.paint = paint
 
     def frame(self, node, place) -> tuple:
-        at, sized = self.paint.at, self.paint.sized
-        if at is not None and sized == "units":
-            return (1.0, 0.0, 0.0, 1.0, *at)
-        w, _, _, h, x, y = outline_box(node, place) if self.across is None else _box_of(self.across)
-        x, y = at or (x, y)
-        if sized == "units":
-            return (1.0, 0.0, 0.0, 1.0, x, y)
-        if sized == "cover":
-            w = h = max(w, h * self.paint.ratio)
-        if not (w > 0 and h > 0):
-            raise ValueError(f"a picture that covers {_named(node)}, which has no width or no height: say width= or height=")
-        return (2 * w, 0.0, 0.0, 2 * h, x, y)
-
-    def _placed(self) -> bool:
-        return self.paint.at is not None or self.across is not None
+        return _frame_of(self.paint, self.across, node, place)
 
     def _like(self, across, moved=None, base=None) -> Sheet:
         return Sheet(self.paint, moved, base, across)
 
 
-def _box_as_seen(node) -> tuple:
-    """Of a path that `lie_flat` was told of: the upright box round the picture of it, in shares of its own box."""
+# -- a paint that goes with its shape --------------------------------------------------------------------------------
+class OnShape:
+    """Where a paint lies that goes with its shape: a gradient across the shape's own box, as that was when the shape was
+    given it, or an author's picture (`paint`) about the middle. `way` (3 x 2) says where its right and its up have come
+    to lie in the coordinates of the path's points; None: they are the picture's. A turn before the timeline goes into the
+    points of a path, and with `goes` the paint takes the same way, as it does when a play turns the shape.
+
+    The sizes of a picture are the scene's as it stands before the timeline, however its shape and what holds that are
+    sized until then, times `size` where a play had sized the shape that it was copied from. `base` is that shape's node
+    as long as this one is the script's shadow of it (`copying.SHADOW`), whose sizes before the timeline count."""
+
+    def __init__(self, way=None, paint: ImagePaint | None = None, size=1.0, base=None):
+        self.way, self.paint, self.size, self.base = way, paint, size, base
+
+    def _long(self, node, way=None) -> np.ndarray:
+        """How long its right and its up are in the scene, where `node` holds the path."""
+        way = self.way if way is None else way
+        return _lengths(_owners(node) @ (np.eye(3)[:, :2] if way is None else way))
+
+    def __call__(self, node) -> tuple:
+        way = np.eye(2) if self.way is None else self.way[:2]
+        if self.paint is not None:
+            way = way * (self.size / self._long(self.base or node))
+        place = (*way.T.reshape(-1).tolist(), 0.0, 0.0)
+        if self.paint is not None:
+            return _through(place, _frame_of(self.paint, None, node, place))
+        if not isinstance(node, Path) and node.__dict__.get("bent") is None:
+            raise NotImplementedError(f"a gradient on {_named(node)}, whose outline follows values, and which numbers turned out of "
+                                      "the picture's plane: turn it by a value, `x.rotate(turn.value, axis=...)`, or give it the "
+                                      "gradient after the turn")
+        whole = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+        if abs(np.linalg.det(way)) < 1e-6 * np.abs(way).max() ** 2:
+            return whole  # seen from its side
+
+        def shares(box) -> tuple:  # a side of nothing is as long as the other
+            w, _, _, h, x, y = box
+            w, h = (v if v > 1e-9 * max(w, h) else max(w, h) or 1.0 for v in (w, h))
+            return 2 * w, 0.0, 0.0, 2 * h, x - w, y - h
+
+        return _through(_inverse(shares(outline_box(node, whole))), _through(place, shares(outline_box(node, place))))
+
+    def goes(self, node, points: np.ndarray, L: np.ndarray) -> OnShape:
+        """After the `points` of `node` went through `L`."""
+        here, size = self.stays(node), 1.0
+        way = here.way
+        if way is None:
+            way = _upright(points)
+            size = here._long(node, way) / here._long(node)  # upright in the picture, on points that lie in depth
+        way = L @ way
+        (a, b), (c, d), depth = way
+        near = 1e-12 * np.abs(way).max()
+        level = np.abs(depth).max() <= near
+        upright = abs(b) <= near and abs(c) <= near and (level and min(a, d) >= 0 or min(a, d) > near and self.paint is None)
+        return OnShape(None if upright else way, here.paint, here.size * size)
+
+    def stays(self, node) -> OnShape:
+        """As it lies on `node`, by `node`'s own sizes from here on."""
+        if self.base is None:
+            return self
+        return OnShape(self.way, self.paint, self.size * (self._long(node) / self._long(self.base)))
+
+    def copied(self, node, memo: dict, shadow: bool) -> OnShape:
+        return OnShape(self.way, self.paint, self.size, self.base or node) if shadow else self.stays(node)
+
+
+def _lengths(way: np.ndarray) -> np.ndarray:
+    """How long the first of two directions is, and how far the second goes off it."""
+    a, b = way.T
+    n = float(np.linalg.norm(a)) or 1.0
+    return np.array([n, float(np.linalg.norm(b - a * (a @ b) / n ** 2)) or 1.0])
+
+
+def _owners(node) -> np.ndarray:
+    """How `node` and its owners turn, lean and size what it draws, before the timeline; what follows a value does not."""
     from palladion.mobject.frame import linear_of
+    from palladion.rig.reads import is_scene
 
-    def shares(box) -> tuple:  # a side of nothing is as long as the other
-        w, _, _, h, x, y = box
-        w, h = w or h or 1.0, h or w or 1.0
-        return 2 * w, 0.0, 0.0, 2 * h, x - w, y - h
-
-    L = linear_of(node)
-    seen, whole = tuple(float(v) for v in (L[0, 0], L[1, 0], L[0, 1], L[1, 1], 0.0, 0.0)), (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
-    if abs(seen[0] * seen[3] - seen[1] * seen[2]) < 1e-6 * max(map(abs, seen)) ** 2:
-        return whole  # seen from its side
-    back = _inverse(seen)
-    return _through(_inverse(shares(outline_box(node, whole))), _through(back, shares(outline_box(node, back))))
+    out, n = np.eye(3), node
+    while n is not None and not is_scene(n):
+        L = linear_of(n)
+        if not any(isinstance(v, Expr) for v in L.flat):
+            out = L.astype(float) @ out
+        n = n.parent
+    return out
 
 
-def lie_flat(node) -> None:
-    """Told of a path whose points were tilted by numbers and lie now in a plane of their own, which the node turns: its
-    gradients and pictures stay where they were on the picture of it, and turn with it from there."""
-    node._laid_flat = True
+def _upright(points: np.ndarray) -> np.ndarray:
+    """The `way` of a paint that is upright in the picture, on a path whose `points` lie in some plane."""
+    from palladion.mobject.vmobject import _flat
+
+    out = np.eye(3)[:, :2]
+    if points.dtype != object and np.any(points[:, 2]) and (flat := _flat(points)) is not None:
+        x, y, z = flat[1][:, 2]
+        if z < 1e-9:  # seen from its side
+            return flat[1][:, :2]
+        out[2] = -x / z, -y / z
+    return out
+
+
+_MADE = [0]  # > 0 while a shape is made, whose turns are how it is made
+
+
+@contextlib.contextmanager
+def making():
+    """Turns by which a class makes its shape (a brace to its side, a tip along its line), no edit of an author's: a
+    paint stays as it lies."""
+    _MADE[0] += 1
+    try:
+        yield
+    finally:
+        _MADE[0] -= 1
+
+
+def _goes(use: PaintUse | None) -> bool:
+    """Whether a paint goes with its shape."""
+    return use is not None and (use.unit == "box" and use.place is None or isinstance(use.place, OnShape))
+
+
+def goes_along(node) -> bool:
+    """Whether `node` is painted with what goes with its shape. A list of colours has a direction of its own, which a turn
+    turns; as an edit has it, it lies upright in the shape's box."""
+    return any(_goes(use := paint_of(node, part)) and not vars(use.node).get("along_sheen") for part in PARTS)
+
+
+def go(node, points: np.ndarray, L, edit: bool = True) -> None:
+    """Before the `points` of `node`, a path, go through `L`: its gradients and pictures go with them. Where that is no
+    `edit`, but what the node held goes into the points or the other way round, every paint stays where it is seen."""
+    if edit and _MADE[0]:
+        return
     for part in PARTS:
         use = paint_of(node, part)
-        if use is not None and use.unit == "box" and use.place is None:
-            setattr(node, f"{part}_paint", replace(use, place=_box_as_seen))
+        if _goes(use) and not (edit and vars(use.node).get("along_sheen")):
+            place = (use.place or OnShape()).goes(node, points, np.asarray(L, dtype=float))
+            setattr(node, f"{part}_paint", replace(use, place=place if place.paint or place.way is not None else None))
+
+
+def lay_anew(node) -> None:
+    """For another outline: the paints that went with the one before lie upright on it."""
+    for part in PARTS:
+        use = paint_of(node, part)
+        if use is not None and isinstance(use.place, OnShape):
+            setattr(node, f"{part}_paint", replace(use, place=OnShape(paint=use.place.paint) if use.place.paint else None))
+
+
+def lies(node) -> dict:
+    """By part, where the paints of `node` that go with it lie."""
+    return {part: use.place for part in PARTS if _goes(use := paint_of(node, part))}
+
+
+def lie(node, places: dict) -> None:
+    """Has the paints of `node` lie where those of the same shape did (`lies`)."""
+    for part, place in places.items():
+        if _goes(use := paint_of(node, part)):
+            setattr(node, f"{part}_paint", replace(use, place=place))
 
 
 def copied(node, copy, memo: dict, shadow: bool) -> None:
     """After `copy` was made of `node`: its gradients lie where they should."""
     for part in PARTS:
         use = paint_of(copy, part)
-        if use is not None and isinstance(use.place, InScene):
+        if use is not None and isinstance(use.place, (InScene, OnShape)):
             setattr(copy, f"{part}_paint", replace(use, place=use.place.copied(node, memo, shadow)))
 
 
 def _use(node, gradient: Paint) -> PaintUse:
     if isinstance(gradient, ImagePaint):
-        return PaintUse(node, Sheet(gradient), "user")
+        return PaintUse(node, OnShape(paint=gradient) if gradient.at is None and gradient.across is None else Sheet(gradient), "user")
     own = gradient.across is None and not gradient.in_scene
     return PaintUse(node, None, "box") if own else PaintUse(node, InScene(gradient.across), "user")
 
@@ -591,20 +721,45 @@ def now(n, prop: str) -> tuple:
     return tuple(n.read(prop, k) for k in range(len(base)))
 
 
+def _as_seen(node, part: str, gradient: Gradient) -> Gradient:
+    """A gradient of `node` that went along with a turn of its points (`OnShape`), as one in the upright box of these: a
+    linear one is the same picture, a radial one as near as two circles come to it."""
+    use = paint_of(node, part)
+    return _through_map(gradient, use.placed(node)) if isinstance(use.place, OnShape) else gradient
+
+
+def _through_map(gradient: Gradient, m) -> Gradient:
+    """A gradient of a shape's own box, whose picture the map `m` of that box takes elsewhere, as one of the box again."""
+    a, b, c, d, _, _ = m
+    at = [_through(m, (1.0, 0.0, 0.0, 1.0, x, y))[4:] for x, y, _ in _ends(gradient)]
+    if gradient.radial:
+        ends = [(*p, r * abs(a * d - b * c) ** .5) for p, (_, _, r) in zip(at, _ends(gradient))]
+    else:  # its colours lie across its way, which a lean does not keep so
+        (x, y, _), (z, w, _) = _ends(gradient)
+        p, q, r, s, _, _ = _inverse(m)
+        x, y = z - x, w - y
+        u, v = p * x + q * y, r * x + s * y
+        k = (x * x + y * y) / (u * u + v * v)
+        ends = [(*at[0], 0.0), (at[0][0] + k * u, at[0][1] + k * v, 0.0)]
+    return gradient_of(gradient.radial, gradient.stops, tuple((2 * x - 1, 2 * y - 1, 2 * r) for x, y, r in ends),
+                       gradient.mix, gradient.spread, None, in_scene=False, grain=gradient.grain)
+
+
 def _turned(node, gradient: Gradient, captured: bool) -> Gradient:
-    """A gradient of `node`'s own box, in the upright box of what it draws: it turns with the node, to the quarter turn
-    exactly, and near it between."""
+    """A gradient of `node`'s own box, in the upright box of what it draws: it turns, leans and mirrors with the node, to the
+    quarter turn exactly, and near it between."""
     above, turns = node, False
     while above is not None and not turns:
-        turns = any(above.clips(p) for p in ("angle", "rotation")) or not above.is_unturned()
+        turns = any(above.clips(p) for p in LINEAR) or not above.is_unturned()
         above = above.parent
     if not turns:
         return gradient
-    a, b = (node.read_world(k, captured=captured) for k in (0, 1))
-    size = (a * a + b * b) ** .5
-    c, s = a / size, b / size
-    return gradient_of(gradient.radial, gradient.stops, tuple((c * x - s * y, s * x + c * y, r) for x, y, r in gradient.ends),
-                       gradient.mix, gradient.spread, None, in_scene=False, grain=gradient.grain)
+    a, b, c, d = (node.read_world(k, captured=captured) for k in (0, 1, 4, 5))
+    wide, high = (a * a + b * b) ** .5, (c * c + d * d) ** .5
+    there = wide * high > 0  # else next to nothing is drawn, which has no way
+    a, b, c, d = (X.where(there, v / X.where(there, size, 1.0), own) for v, size, own in (
+        (a, wide, 1.0), (b, wide, 0.0), (c, high, 0.0), (d, high, 1.0)))
+    return _through_map(gradient, (a, b, c, d, .5 - .5 * (a + c), .5 - .5 * (b + d)))
 
 
 def joined(morph, source, target, part: str) -> list:
@@ -619,7 +774,7 @@ def joined(morph, source, target, part: str) -> list:
         if g is None or _frame(g) != (False, None) or g.radial != like.radial:  # one colour until an animation after this
             g = as_gradient(_computed(value(n, f"{part}_color")), like)
         else:
-            g = _turned(n, g, value is _at_start)
+            g = _turned(n, _as_seen(n, part, g), value is _at_start)
         sides.append(g)
     grained = any(g.grained() for g in sides)
     sides = [_values(use.node, g.with_count(count), _ends(g), g.grain if grained else None) for g in sides]
@@ -635,12 +790,13 @@ def carry(source, to, value=now) -> None:
             remove(to, part)
         else:
             lay(to, part, gradient)
+    lie(to, lies(source))
 
 
 def between(to, first, last, share) -> None:
     """Paints `to` with what lies `share` of the way from the gradients of `first` to those of `last`."""
     for part in PARTS:
-        ends = [read(n, part, now) for n in (first, last)]
+        ends = [_as_seen(n, part, g) if isinstance(g := read(n, part, now), Gradient) else g for n in (first, last)]
         some = [g for g in ends if g is not None]
         if not some:
             continue
@@ -663,8 +819,19 @@ def between(to, first, last, share) -> None:
             setattr(n, prop, v if len(v) > 1 else v[0])
 
 
+class LightPart(Tracker):
+    """Red and green, or blue, or the strength, of the light that the surface it lies below gives (`three_d/emission.py`)."""
+
+    takes_over = False
+
+
+def lights(node) -> list:
+    """The three values that a surface's light is the product of, or none while it is numbers."""
+    return [c for c in node.children if isinstance(c, LightPart)]
+
+
 def nodes_of(node, parts=PARTS) -> list:
-    """The nodes of `node`'s gradients, and an author's pictures, that a clip may write."""
+    """The nodes of `node`'s gradients, and an author's pictures, that a clip may write, and the values of a surface's light."""
     out = []
     for part in parts:
         use = paint_of(node, part)
@@ -672,7 +839,7 @@ def nodes_of(node, parts=PARTS) -> list:
             out += [use.node, *use.node.stop_list().children]
         elif _pictured(use):
             out.append(use.node)
-    return out
+    return out + lights(node)
 
 
 def part_with(node, inner) -> str:
@@ -680,8 +847,24 @@ def part_with(node, inner) -> str:
     return next(p for p in PARTS if any(n is inner for n in nodes_of(node, (p,))))
 
 
+def light_with(node, inner) -> tuple | None:
+    """What `inner`, one of `lights(node)`, says of the light of `node`: the word, and which numbers of its."""
+    at = next((i for i, n in enumerate(lights(node)) if n is inner), None)
+    return None if at is None else (("emission", {0, 1}), ("emission", {2}), ("emission_strength", {0}))[at]
+
+
+def as_said(node, prop: str) -> tuple:
+    """`node` and its `prop` as an author says them: a value of a surface's light is that surface's `emission`."""
+    return (node.parent, light_with(node.parent, node)[0]) if isinstance(node, LightPart) and node.parent is not None else (node, prop)
+
+
 def alike(node, other) -> None:
-    """Gives `node`, a copy of `other` made before an animation found it another gradient, as many colours."""
+    """Gives `node`, a copy of `other` made before an animation found it another gradient, as many colours, and its light the
+    values an animation has found it."""
+    if lights(other):
+        from palladion.three_d.emission import like
+
+        like(node, other)
     for part in PARTS:
         like, now = read(other, part), read(node, part)
         if isinstance(like, Gradient) and (now is None or len(now.stops) != len(like.stops)):

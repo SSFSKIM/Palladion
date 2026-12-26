@@ -95,6 +95,8 @@ PLD_ARM(DefinedByAnother, defined_arm)
 
 PLD_ARM(TableAPassWritesAsItIsRecorded, table_arm)
 
+PLD_ARM(ProductsMadeAheadOfTheirFrame, only_arm)
+
 PLD_ARM(AFrameWithoutAnOwnSlot, absent_arm)
 
 // The recycling row's GPU cells (recycle_cells.h) on real kernels: recycled against staged at zero tolerance, the

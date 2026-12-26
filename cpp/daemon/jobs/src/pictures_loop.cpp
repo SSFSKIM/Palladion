@@ -10,6 +10,7 @@
 #include "frame_keys.h"
 #include "loop_request.h"
 #include "mixed.h"
+#include "palladion/daemon/jobs/build.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/ir/keys.h"
 #include "palladion/media/footage.h"
@@ -99,8 +100,9 @@ class LoopPictures final : public PicturePath {
   }
 
   // The daemon of the loop alone has no other renderer: it says who has. Which entity is where, no shadow changes.
-  [[noreturn]] void refuse_elsewhere(const std::string& why) const {
+  [[noreturn]] void refuse_elsewhere(std::string why) const {
     if (by_.samples) throw JobError(why);
+    if (why.find("could ever hold") != why.npos) why += "; fewer steps of the shutter take less (--shutter-steps 4), and so does a smaller picture";
     const bool alone = mixed_.empty() && ipc::frame_path_from_env() == ipc::FramePath::Loop;
     if (!alone && !opening_ && mixed_.empty() && by_.g.device->facts().rays.enabled && !lamp_that_casts(*packages_[0].package->container().package()).empty())
       throw JobError(why + "; the present renderer would leave out the shadows of its lights, so it draws it only by name");
@@ -115,7 +117,9 @@ class LoopPictures final : public PicturePath {
     if (!scene) {
       auto open = opened_scene(*of);
       auto footage = media::openFootage(*open->container().package(), blobs_);
-      scene = std::make_shared<source::SceneWorkers>(std::move(open), source::Brought{}, name, source::SceneWorkers::Ahead{}, std::move(footage));
+      source::Brought brings;
+      brings.blobs = jobs::blobs_at(blobs_);
+      scene = std::make_shared<source::SceneWorkers>(std::move(open), std::move(brings), name, source::SceneWorkers::Ahead{}, std::move(footage));
     }
     return scene;
   }

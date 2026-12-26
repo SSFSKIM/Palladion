@@ -36,6 +36,9 @@ struct Parts {
   // Whether the device has rays (gpu::RayFacts::enabled), for the nodes of the lamps' shadows. Without, such a source
   // refuses a frame with one, by name.
   bool rays = false;
+  // And whether polished surfaces mirror what stands about them (sky::kSkyMirror, Vulkan alone). Without, they show the
+  // sky, the lamps and the mean of the measured light at their place, as on a Mac.
+  bool mirrors = true;
   // And those that one with TodayRoots::cards asks for (Vulkan alone, with "coverage2d").
   bool cards = true;
   // And with rays, those that one with TodayRoots::samples asks for: all of the light, followed to its end.
@@ -100,10 +103,11 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
 std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot&, const graph::ResolvedPreset&,
                                                        gpu::Device&, const graph::Pipelines* base = nullptr,
                                                        std::uint32_t threads = 0);
-// The same set at once, made beside the frames, each of which waits for its own (graph::Pipelines::begin).
+// The same set at once, made beside the frames, each of which waits for its own; what none asks for, while `idle` says so
+// (graph::Pipelines::begin).
 std::shared_ptr<const graph::Pipelines> begin_pipelines(const graph::RegistrySnapshot&, const graph::ResolvedPreset&,
                                                         gpu::Device&, const graph::Pipelines* base = nullptr,
-                                                        std::uint32_t threads = 0);
+                                                        std::uint32_t threads = 0, std::function<bool()> idle = {});
 
 // Whose frames these are. The registry's content is the shader pack, without a scene's kernels (make_registry's): a
 // surface's node holds its formula, and the engine's build the generator. The colour code has no hash of its own yet, so the

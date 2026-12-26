@@ -53,6 +53,8 @@ from palladion.core.nodes import Morph, _Path2D
 
 from . import at_line, in_frame
 from . import manim_math as mm
+from . import cuts
+from .cuts import CutsMixin
 from .effects import EffectsMixin
 from .membership import linked
 from .placement import Placement
@@ -71,7 +73,7 @@ def shown_base(value):
     return where(value, 1., 0.) if isinstance(value, Expr) else float(value)
 
 
-class Mobject(Placement, StyleMixin, EffectsMixin):
+class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
     """A handle standing for one node; `Mobject(node)` wraps a core node.
 
     A wrapped node's geometry is the build's: Python edits its transform (a shift
@@ -82,6 +84,8 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
     _VECTOR = False  # a VMobject in Manim's sense: a VGroup may hold it
     _VECTOR_MEMBERS = False  # a VGroup: its submobjects are VMobjects
     _VALUE = False  # a number the scene reads (`ValueTracker`): it belongs to what it is added to, and is no part of it
+    _draws_nothing: str | None = None  # of one that is never seen: what to write where an animation is to bring it on
+    _FOLLOWS: tuple = ()  # its attributes that name what it only follows, and its copy goes on following
     trackers: tuple = ()  # the values added to this object, in order: a copy of it has its own, which its parts follow
     # The attributes a read of its place may settle on it (a typeset's centring and ink),
     # which an undone edit that read elsewhere in its layout puts back (`membership._Undo`).
@@ -276,8 +280,8 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
             list.__setitem__(view, slice(None), self._submobjects)
     def _taken_with(self) -> list:
         """Handles that exist beside the members and are taken with this one when the
-        timeline takes it (a lazy equation's parts and glyphs); none by default."""
-        return []
+        timeline takes it (a lazy equation's parts and glyphs); by default what cuts it open."""
+        return cuts.cutters_of(self.node) if self.node is not None and self.node.cut_by else []
 
     def _held_with(self) -> list:
         """What the film holds where it holds this one, though it is no part of it: a joint's figure, which an edit of the
@@ -329,6 +333,8 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
                 raise TypeError(f"a value is no part of an object: `group.add(tracker)` makes it belong to one (it is then in "
                                 f"`group.trackers`, and a copy of the group has its own), where {m!r} stands among the members "
                                 f"(at index {i})")
+            if getattr(m, "_draws_nothing", None):
+                raise TypeError(f"{m!r} is no part of an object: {m._draws_nothing}")
             if not isinstance(m, Mobject) or (self._VECTOR_MEMBERS and not m._VECTOR):
                 if isinstance(m, Node):
                     raise TypeError(f"{type(self).__name__} takes handles, not core nodes: wrap it as Mobject(node)")
@@ -555,8 +561,9 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
         (`remove(collection)`), since an owner's node keeps its members' nodes while it
         holds them, so the collection's nodes are free to go elsewhere. The kernel cannot
         do this for it: only the container knows which owner stood for the collection.
-        The members by default."""
-        return self._submobjects
+        The members by default, and what goes along with it (`mobject/cuts.py`)."""
+        along = self.__dict__.get("_cut_along")
+        return [*self._submobjects, *along] if along else self._submobjects
 
     def _hand_over(self) -> None:
         """Settles, before the scene is compiled, what this handle left until needed."""
@@ -1117,7 +1124,7 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     else:
         form = _RECORDED_AS.get(method, f"{method}(...)")
         over = "" if method in ("visible", "z_index", "set_z_index", "set_order", "at_distance", "fix_in_frame",
-                                "unfix_from_frame") else \
+                                "unfix_from_frame", "cut_by") else \
             f", or `mob.animate.{form}` to change it over a time"
         how = (f"to change it at a moment of that timeline, write `{at_once(form)}` there{over}; to change it from the "
                "start, edit it before the first animation of it is made")

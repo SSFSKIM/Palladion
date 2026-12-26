@@ -64,7 +64,7 @@ std::vector<std::vector<std::uint8_t>> read_metallibs(const std::string& dir,
 /// (Slang 2026.23.1; palladion.shader with passes, N6), so a line says whether its text is the pinned one, and a
 /// change of the kernels moves the pin in the open: figures before and after it are of different code.
 std::uint64_t text_hash(const std::vector<PipelineDecl>& decls);
-constexpr std::uint64_t kShippedText = 0xa772f6f110ceb17cull;
+constexpr std::uint64_t kShippedText = 0x06e3230dd605af3cull;
 
 /// Paths for the archive arm's read-back (cost.cpp), here so a CPU test reaches them. `physical`: the path with every
 /// link and dot resolved (realpath), "" when it cannot be. `cache_relative`: a physical `file` named relative to the

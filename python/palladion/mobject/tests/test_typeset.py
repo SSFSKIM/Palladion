@@ -101,12 +101,6 @@ def test_placement_composes_onto_the_node(boxes) -> None:
     assert eq.get_left()[0] == pytest.approx(label.get_left()[0])
 
 
-def test_a_stretch_of_a_turned_equation_is_refused(boxes) -> None:
-    eq = MathTex("a+b").rotate(0.3)
-    with pytest.raises(TypeError, match="shear"):
-        eq.stretch(2, 0, about_point=ORIGIN)  # about a point given: a turned box's centre is not read
-
-
 def test_an_item_of_a_container_is_placed_by_the_layout(boxes) -> None:
     eq = MathTex("a+b")
     Flex(eq, gap=0.1)
@@ -132,14 +126,6 @@ def test_font_size_reads_the_scale_and_setting_it_scales(boxes) -> None:
     assert eq.font_size == pytest.approx(72)
     eq.font_size = 24
     assert eq.width == pytest.approx(w / 2) and np.allclose(eq.get_center(), ORIGIN)
-
-
-def test_a_refused_edit_changes_nothing(boxes) -> None:
-    eq = MathTex("a+b").rotate(0.3)
-    before = (eq.node.translation, eq.node.angle, eq.node.scale)
-    with pytest.raises(TypeError, match="shear"):
-        eq.stretch(2, 0, about_point=ORIGIN)
-    assert (eq.node.translation, eq.node.angle, eq.node.scale) == before
 
 
 def test_a_failed_measurement_is_asked_again_and_then_centres() -> None:

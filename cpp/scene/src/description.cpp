@@ -76,8 +76,11 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
     r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value(), r.shaded |= d.shader != nullptr;
     r.layers |= d.layers != nullptr;
     r.images |= !d.maps.empty() || d.layers || d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z);
+    r.cut |= !d.cut_by.empty();
     if (d.copied) r.copied = true, r.steps = std::max({r.steps, std::uint32_t(d.copied->below.size()), d.copied->places->steps});
-    if (d.kind == Draw3::Kind::Kernel) {
+    if (d.kind == Draw3::Kind::Shape) {
+      r.sampled = true, r.steps = std::max(r.steps, std::uint32_t(d.shape->at.size()));
+    } else if (d.kind == Draw3::Kind::Kernel) {
       r.formula = true;
       if (d.kernel.leaf_count) r.steps = std::max(r.steps, std::uint32_t(d.kernel.params.size() / d.kernel.leaf_count));
     } else if (r.meshes.empty() || r.meshes.back() != d.mesh) {
@@ -252,14 +255,19 @@ std::vector<Section> sections(const FrameDescription& d) {
   return out;
 }
 
-bool lit(const Scene3& s) { return !s.lamps.empty() || !s.sky.dark() || !s.fill.dark() || s.picture; }
+bool lit(const Scene3& s) { return !s.lamps.empty() || !s.sky.dark() || !s.fill.dark() || !s.sent.places.empty() || s.picture; }
 
 bool rows_move(const Draw3& d) { return d.copied && (d.copied->places->steps > 1 || d.copied->below.size() > 1); }
 
 std::size_t moving_steps(const FrameDescription& d) {
   std::size_t n = d.view ? std::max<std::size_t>(d.view->steps.size(), 1) : 1;
   if (d.scene3) {
-    for (const Scene3::Placed& p : d.scene3->runs) n = std::max<std::size_t>(n, p.run->steps);
+    for (const Scene3::Placed& p : d.scene3->runs) {
+      n = std::max<std::size_t>(n, p.run->steps);
+      if (!p.run->cut) continue;
+      for (const Draw3& w : p.run->draws)
+        for (const std::uint32_t c : w.cut_by) n = std::max(n, d.scene3->cutters.at(c).place.size());
+    }
     for (const Card& c : d.scene3->cards) n = std::max(n, c.plane.size());
     for (const Density& a : d.scene3->densities) n = std::max(n, a.pose.size());
   }
@@ -280,7 +288,7 @@ std::optional<std::size_t> light_steps(const Scene3& s) {
     n = at.size();
     return std::all_of(at.begin(), at.end(), [&](std::uint16_t k) { return k < light.values.size(); });
   };
-  bool whole = add(s.sky) && add(s.fill) && (!s.picture || add(s.picture->value));
+  bool whole = add(s.sky) && add(s.fill) && add(s.sent.light) && (!s.picture || add(s.picture->value));
   for (const Lamp& l : s.lamps) whole = whole && add(l.value);
   return whole ? std::optional(std::max<std::size_t>(n, 1)) : std::nullopt;
 }
@@ -321,6 +329,7 @@ void DescriptionBuilder::environment(const Vec3& e) { scene3_->sky = {{{e, e, e}
 
 void DescriptionBuilder::fill(Within<FillValue> f) { scene3_->fill = std::move(f); }
 
+void DescriptionBuilder::sent(ir::SentAround s) { scene3_->sent = std::move(s); }
 void DescriptionBuilder::draw_lamps(std::vector<ir::DrawLamps> rows, std::vector<std::uint16_t> of) { scene3_->draw_lamps = std::move(rows), scene3_->lamps_of = std::move(of); }
 
 void DescriptionBuilder::draw3(Draw3 d) { run3_.push_back(std::move(d)); }
@@ -333,6 +342,8 @@ void DescriptionBuilder::run3(std::shared_ptr<const Run3> run) {
   close_run();
   scene3_->add(std::move(run));
 }
+
+void DescriptionBuilder::cutters(std::vector<Cutter> c) { scene3_->cutters = std::move(c); }
 
 void DescriptionBuilder::origin(const Vec3d& at) { origin_ = at; }
 
@@ -383,6 +394,7 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
   if (!view_) view(View{});
   close_run();
   if (!scene3_->runs.empty() || !scene3_->densities.empty()) scene3_->origin = origin_;
+  if (scene3_->runs.empty()) scene3_->cutters.clear();
   if (scene3_->develops()) scene3_->air_look = view_->look;
   scene3_->hash = scene3_hash(*scene3_);
   d->view = std::move(view_);
@@ -781,10 +793,18 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       if (t.runs[j].first != number) in.fail(rj + ".first", "is not the draws before it");
       for (const Draw3& x : r.draws) {
         const std::string at = "tier1.draws[" + std::to_string(number++) + "]";
-        if (x.kind != Draw3::Kind::Mesh && x.kind != Draw3::Kind::Kernel)
+        if (x.kind != Draw3::Kind::Mesh && x.kind != Draw3::Kind::Kernel && x.kind != Draw3::Kind::Shape)
           in.fail(at + ".geometry", "kind " + std::to_string(unsigned(x.kind)) + " is not a Draw3 kind");
+        if ((x.kind == Draw3::Kind::Shape) != (x.shape != nullptr)) {
+          in.fail(at + ".shape", "is there without its kind, or missing");
+          return out;
+        }
+        const auto held = [&](const Shape::At& a) { return a.from < x.shape->samples.size() && a.to < x.shape->samples.size() && a.share >= 0 && a.share <= 1; };
+        if (x.shape && (x.shape->at.empty() || !held(x.shape->middle) || !std::ranges::all_of(x.shape->at, held))) in.fail(at + ".shape", "stands at no sample it has");
         if (x.copied && (!x.copied->places || !x.copied->places->ask->placing || x.copied->below.empty()))
           in.fail(at + ".copied", "copies without places");
+        if (x.copied && !x.copied->params.empty() && (!x.shader || !x.copied->looks || x.copied->params.back().word >= x.shader->values.size()))
+          in.fail(at + ".copied.params", "values of the copies' own for a shader that has no such");
         for (const Pose& p : x.model)
           if (p.turn[12] != 0 || p.turn[13] != 0 || p.turn[14] != 0) in.fail(at + ".model", "a translation beside its place");
         if (x.shader) in.shader(at + ".shader", x.shader.get(), Integrity::For::Surface);
@@ -793,7 +813,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       in.check(rj, r.hash, made->hash, "hash");
       if (r.leaves != made->leaves) in.fail(rj + ".leaves", "are not its draws' hashes, or its pieces not theirs");
       if (r.opaque != made->opaque || r.steps != made->steps || r.meshes != made->meshes || r.casts != made->casts ||
-          r.lit != made->lit || r.display != made->display || r.formula != made->formula ||
+          r.lit != made->lit || r.display != made->display || r.formula != made->formula || r.sampled != made->sampled ||
           r.coloured != made->coloured || r.images != made->images || r.shaded != made->shaded || r.copied != made->copied || r.reach != made->reach)
         in.fail(rj, "what it says of its draws is not theirs");
     }
@@ -803,10 +823,16 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     for (std::size_t k = 0; k < t.densities.size(); ++k) {
       const Density& a = t.densities[k];
       const std::string at = "tier1.densities[" + std::to_string(k) + "]";
-      if (a.kind > Density::Kind::Shaft) in.fail(at + ".kind", "is no kind of density");
+      if (a.kind > Density::Kind::Cloud) in.fail(at + ".kind", "is no kind of density");
+      if ((a.kind == Density::Kind::Cloud) != bool(a.cloud)) in.fail(at + ".cloud", "a cloud has its shape, and nothing else has one");
+      if ((a.kind == Density::Kind::Shader) != bool(a.shader) || (a.shader && a.shader->point != schema::ShaderPoint::AlongRay)) in.fail(at + ".shader", "what a shader draws has the shader, and nothing else has one");
+      if (a.shader && !(a.covers && a.amount <= 1 && (a.shape[0] == 1 || a.shape[0] == 2 || a.shape[0] == 4))) in.fail(at + ".shape", "what a shader draws covers, is there once at the most, and each line of sight stands for 1, 2 or 4 pixels a side");
+      if (a.boxed && !(a.low[0] < a.high[0] && a.low[1] < a.high[1] && a.low[2] < a.high[2])) in.fail(at + ".low", "a box without an inside");
+      if (a.cloud && (a.cloud->balls.empty() || !std::ranges::all_of(a.cloud->balls, [](const Cloud::Ball& b) { return b.radius > 0 && std::isfinite(b.radius) && std::isfinite(b.at[0] + b.at[1] + b.at[2]); })))
+        in.fail(at + ".cloud", "a cloud is made of balls that have a size");
       if (a.kind == Density::Kind::Halo && !(a.shape[0] > 0)) in.fail(at + ".shape", "a halo without a core");
-      if (a.kind >= Density::Kind::Cone && !(a.shape[0] > 0 && a.shape[0] <= 1)) in.fail(at + ".shape", "a cone's or a shaft's is over 0 and up to 1");
-      if (a.kind >= Density::Kind::Cone && a.covers) in.fail(at + ".covers", "a cone and a shaft are light");
+      if (a.one_way() && !(a.shape[0] > 0 && a.shape[0] <= 1)) in.fail(at + ".shape", "a cone's or a shaft's is over 0 and up to 1");
+      if ((a.one_way() || a.kind == Density::Kind::Point) && a.covers) in.fail(at + ".covers", "a cone, a shaft and a point are light");
       if (a.pose.empty()) in.fail(at + ".pose", "absent");
       if (!(a.amount >= 0) || !std::isfinite(a.amount)) in.fail(at + ".amount", "is no amount");
       for (const float v : {a.color[0], a.color[1], a.color[2]})
@@ -919,7 +945,9 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     count.fail("overlay.steps", std::to_string(n) + " bit-identical entries; store them once (one frame has one encoding)");
   if (d.view && d.scene3 && steps_whole)
     in.check("digest", d.digest, sections_digest(d.view->hash, d.scene3->hash, steps, nullptr, d.view->look, d.effects, d.world, d.finish.get(), d.above_white), "sections digest");
-  if (out.items().empty()) {  // else the snapshot would read what is absent or misnamed
+  // No snapshot holds what is newer than it in 3D (bridge.cpp).
+  const bool held = !d.scene3 || std::ranges::none_of(d.scene3->runs, [](const Scene3::Placed& p) { return p.run->sampled || p.run->copied || p.run->images; });
+  if (out.items().empty() && held) {  // else the snapshot would read what is absent or misnamed
     FrameDescription bare = d;  // a snapshot has no pictures yet: a colour of each one's own stands for it
     const auto plain = [](std::shared_ptr<const OverlayStep>& step) {
       if (std::none_of(step->draws.begin(), step->draws.end(), [](const Draw2* x) { return needs_pictures(*x) || x->rest; })) return;
@@ -972,6 +1000,13 @@ std::vector<std::shared_ptr<const ShaderCall>> material_calls(const Scene3& s) {
     if (p.run->shaded)
       for (const Draw3& d : p.run->draws)
         if (d.shader && had.insert(d.shader->hash).second) all.push_back(d.shader);
+  return all;
+}
+std::vector<std::shared_ptr<const ShaderCall>> space_calls(const Scene3& s) {
+  std::vector<std::shared_ptr<const ShaderCall>> all;
+  std::set<Hash> had;
+  for (const Density& d : s.densities)
+    if (d.shader && had.insert(d.shader->hash).second) all.push_back(d.shader);
   return all;
 }
 

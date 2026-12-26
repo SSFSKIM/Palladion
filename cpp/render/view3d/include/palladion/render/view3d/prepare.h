@@ -13,6 +13,7 @@
 
 #include "palladion/ir/light.h"
 #include "palladion/render/exprnodes/groups.h"
+#include "palladion/render/shapes/groups.h"
 #include "palladion/render/regions/regions.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/air.h"
@@ -22,17 +23,19 @@
 
 namespace palladion::render::view3d {
 
-inline constexpr std::uint32_t kMaxLights = ir::kMostLamps;
+inline constexpr std::uint32_t kMaxLights = 8;  // of the lamps in a step's own record, which engine.view3d draws by; engine.lit3d has all
 inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlass = 256, kFlagDoubleSided = 512;
 // Of a draw's flags beside a chunk's run (abi::kRunFrom), which has no first entry.
 inline constexpr std::uint32_t kFlagColoured = 1u << 10;
 // Whether its entries say more than its images of the flags' kinds: lines, a colour at each corner, a number there that its colour
 // follows, or an image of a further kind (ImageHead).
 inline constexpr std::uint32_t kFlagMore = 1u << 11;
-// Between the first two and the others, a bit for each kind of image on the surface (schema::SurfaceMapKind); above all, the first of its entries.
-inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 12;
-// Of a look without entries, whose first one has that place: a package's shader gives its material (images.slang, wearsShader).
-inline constexpr std::uint32_t kWearsShader = 1u << kFirstImageFrom;
+// Whether cutters take part of it away, which its entries tell too.
+inline constexpr std::uint32_t kFlagOpened = 1u << 12;
+// Between the first two and the others, a bit for each kind of image on the surface (schema::SurfaceMapKind); above all, the record that its entries begin in.
+// Whether a package's shader gives its material (images.slang, wearsShader): of a look alone, no chunk says it.
+inline constexpr std::uint32_t kWearsShader = 1u << 13;
+inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 14;
 // Of a look's meta[1]: the surface is in light's way.
 inline constexpr std::uint32_t kCasts = 2;
 inline bool says_more(const scene::Draw3& d) {
@@ -43,7 +46,7 @@ static_assert(LOOK_SHOWN == kFlagDisplay && LOOK_SAYS_MORE == kFlagMore && LOOK_
               LOOK_EMISSION_IMAGE == 1u << kImageKindsFrom << std::uint32_t(schema::SurfaceMapKind::Emission));
 constexpr bool look_turns_at_pixel(std::uint32_t flags) { return LOOK_TURNS_AT_PIXEL(flags); }
 constexpr bool emission_turns_at_pixel(std::uint32_t flags) { return EMISSION_TURNS_AT_PIXEL(flags); }
-static_assert(kImageKindsFrom + std::uint32_t(schema::SurfaceMapKind::Cut) < 8);  // those after it are ImageHead::kinds
+static_assert(kImageKindsFrom + std::uint32_t(schema::SurfaceMapKind::Cut) < 8);  // those after it are among ImageHead::bits
 
 // Shader records. The band and pool fields not known until recording are zero.
 struct StepUniforms {
@@ -90,12 +93,21 @@ std::array<float, 2> raster_depth(const scene::CameraStep&);
 /// How long one of the camera's own units, which its near and far are in, is along its axis in the scene's.
 double unit_ahead(const scene::CameraStep&);
 
-// The light from all round at a step, pre-exposed, and the fill's lean (ir::FillValue): lit.slang's. The fourth of each is 0, but of the fill
-// how far off, in metres, things take from it (scene::Around::reach).
+// The light from all round at a step, pre-exposed, and what the surfaces send on (ir::SentValue): lamps_of.slang's. All floats: add_mean_light.
+// The fourth of `overhead`: how many places there are; and of `fill` how far off, in metres, things take from it (scene::Around::reach).
 struct AroundLight {
-  float overhead[4], horizon[4], ground[4], fill[4], lean[4];
+  float overhead[4], horizon[4], ground[4], fill[4];
+  float middle[4], finer[4], first[4], slabs[4];      // lamps_of.slang has the slab of a point
+  std::uint64_t near[3][ir::kSentSlabs];              // which places reach into a slab
+  float at[ir::kMostSentPlaces][4];                   // where, view-relative; 1 over the square of how far one counts
+  float place[ir::kMostSentPlaces][16];               // four numbers a colour; the fifth of each colour, 0
 };
-static_assert(sizeof(AroundLight) == 80);
+// What is mirrored of it, where that is another light than the matte parts get: around_light.slang's. `sent` and `along`, by axis: of
+// what the surfaces send on, for who darkens nothing (ir::OpenLight).
+struct GlintLight {
+  float overhead[4], horizon[4], ground[4], fill[4], sent[4], along[3][4];
+};
+static_assert(sizeof(AroundLight) == 128 + 24 * ir::kSentSlabs + 80 * ir::kMostSentPlaces);
 
 // A card's, its depth plane or a glyph's map (card.h); and what holds the colours and the images of surfaces.
 struct DrawRecord {
@@ -105,7 +117,7 @@ struct DrawRecord {
   float base[4];
   float emission[4];
   float params[4];
-  std::uint32_t meta[4];  // flags (kFlag...), the kinds of images from kImageKindsFrom on and from kFirstImageFrom on their first entry; mirrored, first entity slot, depth plane record (cards)
+  std::uint32_t meta[4];  // flags (kFlag...), the kinds of images from kImageKindsFrom on and from kFirstImageFrom on the record that their entries begin in; mirrored, first entity slot, depth plane record (cards)
 };
 static_assert(sizeof(DrawRecord) == 240);
 inline constexpr std::uint32_t kImagesARecord = 5;
@@ -136,7 +148,7 @@ struct DrawList {
   std::vector<std::uint32_t> order;
   std::uint32_t fading = 0, glass = 0, others = 0;  // where in it each part after the opaque ones begins
   std::uint32_t films = 0, films_end = 0, other_films = 0;  // where the films begin and end, and where those of the last part do
-  // Whether a draw has images, and whether one cuts holes into it, which take other pipelines. It keeps its place among the
+  // Whether a draw has images, and whether one, or a cutter, cuts holes into it, which take other pipelines. It keeps its place among the
   // others: of two surfaces at one depth the later one is in front.
   enum class Images : std::uint8_t { None, Some, Holes };
   Images images(std::uint32_t draw) const;
@@ -145,16 +157,22 @@ struct DrawList {
   std::vector<std::uint32_t> runs;     // the first draw of each of the scene's runs
   std::span<const std::uint32_t> opaque() const { return std::span(order).first(fading); }
   std::span<const std::uint32_t> translucent() const { return std::span(order).subspan(fading); }
-  // The draws of surfaces given as a formula, but not those with an empty grid: element `group` of the view's list of
-  // engine.expr_surface products holds its streams, from `offset` on, as this layout describes. Ascending by draw.
+  // The draws whose vertices a node of the graph writes for this frame: surfaces given as a formula, but not those with an
+  // empty grid, and meshes whose points are data over time. Element `group` of the view's list of products, those of
+  // engine.expr_surface and then of engine.shapes, holds its streams from `offset` on. Ascending by draw.
   struct Surface {
     std::uint32_t draw;
-    exprnodes::StreamsLayout layout;
+    exprnodes::StreamsLayout layout;  // a formula's
     std::uint32_t group = 0;
     std::uint64_t offset = 0;
-    std::uint64_t vertices(std::uint32_t step) const { return offset + layout.draw_offset(step); }
-    std::uint64_t triangles(std::uint32_t step) const { return offset + layout.index_offset(step); }
-    std::uint32_t indices() const { return layout.cells * expr::abi::kCellIndices; }  // of one step
+    shapes::PosedLayout posed{};      // a mesh's; its triangles lie beside it, in its faces
+    ir::Hash faces{};                 // zero: a formula's
+    std::uint32_t corners = 0;        // the mesh's indices
+    bool is_mesh() const { return posed.steps != 0; }
+    std::uint32_t steps() const { return is_mesh() ? posed.steps : layout.steps; }
+    std::uint64_t vertices(std::uint32_t step) const { return offset + (is_mesh() ? posed.vertices_at(step) : layout.draw_offset(step)); }
+    std::uint64_t triangles(std::uint32_t step) const { return offset + layout.index_offset(step); }  // a formula's
+    std::uint32_t indices() const { return is_mesh() ? corners : layout.cells * expr::abi::kCellIndices; }  // of one step
     bool operator==(const Surface&) const = default;
   };
   std::vector<Surface> surfaces;
@@ -171,7 +189,7 @@ struct DrawList {
   static std::uint32_t rows_of(const scene::Draw3&);  // 0: it is no copied thing's
   // The products that a view's list of surfaces has: the groups', and after them engine.copies' where something is copied.
   std::uint32_t products() const { return surface_groups + !copied.empty(); }
-  const Surface* surface(std::uint32_t draw) const;  // null for a mesh or an empty grid
+  const Surface* surface(std::uint32_t draw) const;  // null for a mesh that keeps its points and for an empty grid
 
   // Throws std::invalid_argument on a surface whose leaves disagree with the shutter.
   static DrawList of(const scene::Scene3&, std::uint32_t steps3d);
@@ -205,9 +223,10 @@ struct PreparedView {
   // One a step; and one more, with the mean of the steps' light, where nothing but light changes and it only dims
   // (scene::only_dims): engine.view3d's step selector then takes steps3d as well.
   std::vector<StepUniforms> steps;
+  std::vector<std::array<float, 3>> lamp_light;  // of each lamp at each of them: its colour times its strength, pre-exposed
   // As many where the frame says how much light arrives from all round (scene::Around), else none.
   std::vector<AroundLight> around;
-  std::vector<AroundLight> glints;  // as many: what is mirrored, where that is another light than the matte parts get; else none
+  std::vector<GlintLight> glints;  // as many: what is mirrored, where that is another light than the matte parts get; else none
   // The surfaces: of the scene's runs, in their order, the places and the looks that are not kept. The places are `steps3d`
   // times so many, or once where nothing moves.
   struct Run {
@@ -229,7 +248,7 @@ struct PreparedView {
 
   // Per entry of `steps`: one that is nobody's, so that 0 names none; every card's, and the air's; every card's depth plane, each visible
   // glyph's map, the colours of the surfaces coloured by value, each list once, and the images on surfaces (abi.h,
-  // SurfaceImage), kImagesARecord to a record.
+  // SurfaceImage), kImagesARecord to a record, each draw's from a record's start.
   std::uint32_t record_count = 0;
   std::vector<DrawRecord> records;
   std::uint32_t planes() const { return 1 + draw_count - std::uint32_t(list->meshes.size()) + (air_draw ? 1 : 0); }  // the first card's

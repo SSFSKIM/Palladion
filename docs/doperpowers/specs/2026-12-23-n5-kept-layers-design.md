@@ -118,7 +118,7 @@ One node makes one part: the front passes of the 2D function draw into scratch o
 - **Addresses.** The products' addresses exist only while a pass is recorded, and are too many to push. The pass that composites writes them into its own table (N3's `PassTemplate::table`).
 - **A step cut into runs** (`cut_step`, `LayerStack`, `coverage2d_stack.slang`). Each run is an `engine.overlay2d` node of its own, and the step's node reads their overlays and the layers' parts, in two list ports, and is one pass, a group a tile. No layer is binned: the group finds from the layers' own tile words which of them show in its 16 x 16 pixels, up to the first that is opaque in all of it (or a run that is, by its tile's record), and its pixels go through those alone. A tile that ends up opaque is stored so, at half the bytes. The figures of a film frame so keep the kernels of steps of solid draws. A run's colour is rounded to halves before it is laid, a quarter of a 10-bit step at most; the CPU does the same (`lay`).
 - **A run that holds still costs nothing in later frames:** its node has the same hash there, so its overlay is found in the store. A run has the camera's header only where one of its draws is in the camera's view, so a caption stays itself while the camera moves.
-- **At most four runs** (`kMostRuns`); past that the lowest are one, their layers among its paints.
+- **At most eight runs** (`kMostRuns`); past that the lowest are one, their layers among its paints.
 - **Ids:** a step that is cut has none. The source reads no kept layer in a job that asks for them.
 - **The CPU** packs its own cells into the same words, so frames of both are compared word for word (`layers_test.cpp`, `pld-n5-compose`). `pld-n5-layer-frames` runs whole frames with their products kept as a render keeps them.
 
@@ -208,11 +208,76 @@ The preset decides, and nothing of the job.
 
 | preset | layers | why |
 |---|---|---|
-| `master-1080p` | on, once the rows of whole files say that none is slower | a video is as fast or faster, and takes 0.7 GB for its frames; a still of it goes through `engine.parts2d` and has the film's bytes |
+| `master-1080p` | on, once the two reasons below are gone | a video is as fast or faster, and takes up to 3.5 GiB more; a still of it goes through `engine.parts2d` and has the film's bytes |
 | `master-4k` | off | a video is slower (6.1 s for 5.0) and takes 6 to 8 GB. On when the frame loop makes parts ahead of the frames, or under a bound on what a frame may make with which no shot is slower |
 | `preview` | off | a picture drawn without layers takes 7 to 10 ms for 19 to 24, an engine's first at 4K 25 for 125, and it is the exact drawing. Its difference from the film, 5 codes in 0.08% of the pixels, is none that an author sees |
 
-**The rows that decide,** as delivered files on an L4 at held clocks, seconds and the most memory taken, with layers and without: `orbits`, a pan over many layers with figures drawn anew, and two scenes of which the rule keeps little or nothing (`illustration`, `raindrop`). None may be slower beyond the scatter of its runs.
+**The rows that decide** (2026-12-25, f7e8816d68): delivered files at 1080p on an L4, five runs each, 13 threads and a window of 16 as the daemon has them, layers off to on. Seconds are the median and the range. `pan` is fourteen drawn layers with three walking figures between them, `painted` twelve layers of washes and forms with soft edges and grain.
+
+| film | keeps | seconds, off | seconds, on | most memory, GiB | processor, s |
+|---|---|---|---|---|---|
+| `pan` | nothing | 1.309 (1.302 to 1.315) | 1.312 (1.307 to 1.323) | 2.2 to 2.2 | 5.8 to 6.0 |
+| `orbits` | 3 layers | 1.062 (1.054 to 1.067) | 1.013 (0.984 to 1.016) | 2.3 to 5.5 | 2.9 to 3.5 |
+| `illustration` | nothing | 0.372 (0.368 to 0.375) | 0.379 (0.371 to 0.388) | 1.5 to 1.4 | 2.2 to 2.7 |
+| `raindrop` | nothing | 0.850 (0.848 to 0.856) | 0.856 (0.831 to 0.869) | 1.3 to 1.3 | 8.1 to 8.5 |
+| `painted` | all 12 layers | 1.522 (1.507 to 1.538) | 1.113 (1.098 to 1.217) | 1.8 to 3.2 | 18.6 to 3.7 |
+
+The clocks were held for `raindrop` alone; elsewhere they fell to 1485 to 2025 MHz at times, in runs that took turns. By the rule before this one, which counted area, `pan` took 1.9 s for 1.27 and 11 GiB, and `illustration` 0.46 for 0.37.
+
+**So the switch stayed off** at that point, for two reasons, both gone since:
+- **Layers of forms under a light stalled a film's start** by 5 s. Each part wrote the pictures of heights that its forms are made from into memory of its own, 13 to 35 MB a part and up to 0.17 s on one thread. The parts now read their pictures from the device's resident memory, as frames do: written once, for all the parts and the frames that may make them (`LayerResidents`, `resident_pictures.h`). A part that is made again long after, because it was evicted, still brings its own.
+- **Choosing layers took 0.8 ms of the processor's time a frame** in `illustration`, which keeps nothing. A frame that asks of the same draws as the last one now finds its runs in a memo (`LayerRule::holds`), what a run is worth is known before its pictures are made, and when its nodes move is found on a thread beside the first frame.
+
+### Again, after both (2026-12-26)
+
+1080p files as above, nine runs each, with the store's changes of `c4/world-store` merged in (a part's own room for words), schema 67. Median and range in seconds; `illustration` is 360 frames, the others 600.
+
+| film | kept | layers off | on | memory, GiB | processor, s |
+|---|---|---|---|---|---|
+| `painted` | all 12 layers | 1.521 (1.495 to 1.538) | 1.004 (0.956 to 1.037) | 1.8 to 4.9 | 18.5 to 3.2 |
+| `orbits` | 3 layers | 1.086 (1.078 to 1.090) | 1.022 (1.000 to 1.041) | 2.3 to 6.1 | 2.8 to 3.3 |
+| `pan` | nothing | 1.230 (1.224 to 1.242) | 1.231 (1.224 to 1.238) | the same | 4.9 to 4.9 |
+| `raindrop` | nothing | 0.846 (0.834 to 0.876) | 0.845 (0.827 to 0.854) | the same | 8.3 to 8.6 |
+| `illustration` | nothing | 0.282 (0.274 to 0.289) | 0.289 (0.278 to 0.292) | the same | 2.5 to 2.6 |
+
+The graphics clock fell below its hold in part of the runs, which took turns. The film of forms under a light, with its layers kept by force, takes 0.72 to 0.90 s in ten runs, where one before had taken 6.4 and one, without the present memo, 3.7.
+
+- **The memory** is the store's: it keeps parts until its share, an eighth of the device, is full, and then drops the oldest. It is not what a frame needs.
+
+### Through the daemon (2026-12-26)
+
+`palladion master --preset master-1080p` with nothing taken from the cache, two daemons of one source with the layers off and on, started three times each in turns on an L4. Median seconds; 18 runs of each for `orbits`, 15 for the others.
+
+| film | kept | off | on |
+|---|---|---|---|
+| `painted` | all 12 layers | 1.612 | 0.636 |
+| `orbits`, all 3238 frames | 3 layers | 4.873 | 3.717 |
+| `raindrop`, all 1800 frames | nothing | 2.671 | 2.691 |
+| `pan` | nothing | 1.273 | 1.272 |
+| `illustration` | nothing | 0.256 | 0.260 |
+| the last three in a daemon that has just made `painted` | nothing | 2.650, 1.242, 0.253 | 2.685, 1.259, 0.258 |
+
+- **A film that keeps nothing** is as fast in a new daemon: its means differ by less than their errors. After a film that kept layers it takes 1 to 2% longer, 5 to 35 ms, which is more than the scatter (2.4 to 4.4 standard errors). Why isn't known.
+- **What made it so:** every frame had asked again of each moving node whether it still moved, looked at each draw twice, and copied its description before it found that none of it is kept, up to 0.4 ms of a processor a frame. `orbits` was measured before that change, the others after it. Now a node that moves is known to until its change ends (`Held::moves_to`), a still node's draws are asked once for each worker, and a frame says that it keeps nothing (`FrameDescription::keeps_none`).
+- **Memory** that the daemon still holds when a film is done: 8.4 GiB for 6.2 after `painted` and those that keep nothing, 12.7 to 13.3 for 6.4 to 6.9 after `orbits`. The store's share of it is an eighth of the device, 3 GiB.
+- The clocks fell below their hold in part of the runs. Of `orbits` and `raindrop` the encoder writes another file in each run, with the layers off too, so files don't show whether two pictures are the same there.
+
+## What is worth keeping (2026-12-25)
+
+A layer pays where drawing it takes more than reading it, and that depends on its paints, not on how many shapes it has. 216 forms in twelve layers that pan, each time with another paint, 1080p on an L4, layers off and on:
+
+| paint | drawn: the overlay on the GPU | a frame delivered | processor, all threads | kept: a frame delivered |
+|---|---|---|---|---|
+| plain fills | 0.45 ms | 1.75 ms | 3.3 ms | 1.83 ms |
+| gradients | 0.53 | 1.79 | 4.0 | 2.37 |
+| shadows | 1.58 | 2.27 | 9.7 | 1.81 |
+| blurs | 1.98 | 2.64 | 5.8 | 2.20 |
+| forms under a light | 1.95 | 3.28 | 14.3 | 2.21; its first frames took 6 s then |
+| soft edges | 3.11 | 3.86 | 25.0 | 2.46 |
+| glows | 3.73 | 4.72 | 15.6 | 1.87 |
+| soft edges with grain | 5.01 | 6.00 | 24.9 | 2.70 |
+
+The clocks fell below their hold in part of these runs, and a kept film's rate has its making in it where frames were drawn again. So the rule (`cost_of`, `LayerPictures::worth` in `cpp/scene/src/layers.cpp`) counts a layer in readings: one reading of a layer that covers the frame takes 0.057 ms. A pixel of a plain fill is 0.6 of one, of a blur 0.9, of a form under a light 4, of a soft edge's band 7, with grain 11; an outline's points and a soft edge's lists count besides, as the processor's threads make them. A layer is kept from **five readings** on, which also pays for its making and for the run that it cuts from the draws about it. Before, every draw counted by its area alone, so layers of plain fills were kept at a loss.
 
 ## Layers that change: `engine.layers2d` (2026-12-24)
 

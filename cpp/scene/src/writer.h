@@ -229,6 +229,7 @@ struct FrameContext {
   Resident* resident = nullptr;    // the generation the frame reads (run()'s pin holds it)
   /// The worker's last of what frames share: D21's run per part of the 3D objects, D24's content per card. Empty: none.
   std::span<Standing<Shown3>> held3;
+  std::span<Inside3> inside3;  // and its last of each with the camera in it
   std::span<Standing<CardContent>> held_cards;
   const Scene* resident_view = nullptr;  // the worker's ResidentView: how the writer reads the resident scene
   std::span<Kept* const> kept;     // per shutter step of the frame (one when the frame holds)
@@ -291,6 +292,8 @@ class Writer {
   /// run()'s frame `d` with its kept layers in place of their draws (layers.h), and what of its cards stands still; null
   /// where it has none of either.
   std::shared_ptr<const FrameDescription> layered(const std::shared_ptr<const FrameDescription>& d) const;
+  /// Whether layered()'s overlay has a kept picture.
+  bool keeps_overlay() const { return std::ranges::any_of(layered_, [](const auto& s) { return s != nullptr; }); }
   /// The curves a draw of run() read while they were incomplete, in the order the snapshot names
   /// them: each path read from the scene of its shutter step while it was the frame's (a held
   /// frame's one scene).
@@ -482,6 +485,9 @@ class Writer {
   bool shares_run3(std::uint32_t x) const;
   /// That part as they share it; null where the frame writes it.
   const Standing<Shown3>* shared_run3(std::uint32_t x);
+  /// The run of part x that this frame shows, once its steps are taken: `shown`'s, or where the camera is in draws of it
+  /// that shut a space in, one with those drawn from both sides.
+  std::shared_ptr<const Run3> seen_run3(std::uint32_t x, const Shown3& shown, std::shared_ptr<const Run3> run);
   /// What the k-th of Impl::card_roots shows, as frames share it (D24); null where this one writes it. Every frame reads it
   /// at its opening alone.
   const Standing<CardContent>* shared_card(const Scene& s0, std::size_t k);
@@ -490,6 +496,7 @@ class Writer {
   /// Null: the frame writes its own.
   template <class T, class Holds, class Make>
   const Standing<T>* shared(Standing<T>& held, SharedStanding<T>& all, WorkerCounts::Shared& counts, std::int64_t t1, Holds&& holds, Make&& make);
+  eval::Mat4 placed(const Scene& sc, std::uint32_t i) const;
   Pose pose(const Scene& sc, std::uint32_t i) const;
   /// What a Copies' draws share: its rows worked out once for the frame, their looks at its instant alone.
   struct Rows3 {
@@ -498,6 +505,8 @@ class Writer {
     std::shared_ptr<const eval::RowWork> looks;
   };
   Rows3 rows3(const Scene& sc, std::uint32_t copies) const;
+  /// `rows`, of node `copies`, at the scene's instant as that node sees it, each table where it then stands along its samples.
+  void step(eval::RowWorking& rows, const Scene& sc, std::uint32_t copies) const;
   /// Node i's transform in the space of `above`, one of its ancestors or itself: the locals between, never an inverse.
   eval::Mat4 below(const Scene& sc, std::uint32_t i, std::uint32_t above) const;
   bool sees_sky(const Scene&) const;  // whether the camera does, a picture
@@ -595,20 +604,33 @@ class Writer {
     std::shared_ptr<const Run3> shared{};  // null until tier1_first, and after it where nothing of the part shows
     BlockArray<Draw3> draws{};
     BlockArray<Hash> leaves{};
-    const std::vector<Drawn3>* drawn = nullptr;  // of one it shares: the worker's Standing's
+    const Shown3* shown = nullptr;  // of one it shares: the worker's Standing's
     bool shows() const { return shared || !draws.empty(); }
   };
   std::vector<Run> runs3_;
   std::vector<std::uint32_t> own3_;  // the nodes of the frame's own draws, run after run
   std::vector<Pose> poses3_;         // and their poses, step after step, each in that order
+  std::vector<CutterPlace> exacts3_;  // where the scene has cutters: the same poses in binary64
   bool boxes_ = false;               // whether the scene has a light that asks for drawn_: one from all round, or a ball in a thing
   std::vector<eval::Bounds> boxes3_;  // where so: what holds each of own3_ in its own space over the steps so far
   std::vector<Drawn3> drawn_;
+  struct Around3 {  // one of own3_ that shuts a space in, and whether the camera was in it at a step so far
+    std::uint32_t own = 0;
+    bool in = false;
+  };
+  std::vector<Around3> closed3_;
+  std::vector<eval::Bounds> eyes3_;  // what the camera sees from at each step so far (eval/inside.h),
+  eval::Bounds eye3_;                // and what holds them all
   struct Kernel3 {  // the parameters of an own draw that is a kernel, step after step
     std::uint32_t node = 0, run = 0, draw = 0;
     std::vector<float> params;
   };
   std::vector<Kernel3> kernels3_;
+  struct Shape3 {  // likewise of one whose points are data over time: where it stands along its samples
+    std::uint32_t node = 0, run = 0, draw = 0;
+    std::vector<double> along;
+  };
+  std::vector<Shape3> shapes3_;
   std::vector<Rows3> rows3_;  // of the frame's own draws
   struct Copied3 {
     std::uint32_t node = 0, run = 0, draw = 0, rows = 0;  // rows: in rows3_
@@ -624,6 +646,7 @@ class Writer {
   std::vector<std::uint32_t> airs3_;  // the nodes of scene3_'s densities, whose poses are taken step by step
   bool cards_finite_ = true;
   std::vector<CameraStep> camera_steps_;
+  std::vector<Cutter> cutters3_;
   bool shows3_ = false;  // a 3D draw, a card or a density
   float exposure_ = 0;
   Vec3 background_{};  // the first step's, as the exposure is

@@ -161,6 +161,18 @@ def _coloured_by_height(s):
     s.play(grown.animate.set_value(3), P.FadeOut(other))
 
 
+def _under_lamps(s):
+    """A lamp measured as it comes on, by what moved before, and one whose numbers move."""
+    ball, sun = P.Sphere(radius=.3), P.Lamp(direction=(1, 0, 1), strength=.5)
+    s.add(ball, sun)
+    s.play(ball.animate.shift(P.RIGHT))
+    panel = P.Lamp(ball, size=(1, 1), aim=(0, 0, -2))
+    s.play(P.FadeIn(P.Group(panel)))
+    s.play(ball.animate.shift(P.OUT), panel.animate.set(size=(2, 1), strength=2))
+    s.play(P.Rotate(sun, 1, axis=P.UP), panel.animate.aim_at(ball))
+    s.play(P.FadeOut(panel))
+
+
 def _plot_that_values_move(s, lead=.5):
     """A curve that moves is cut once for several frames, which say nothing of what comes before or after its move."""
     from palladion import expr as X
@@ -182,7 +194,7 @@ def _plot_that_values_move(s, lead=.5):
 @pytest.mark.parametrize("make", [_folded, _moved_binding, _traced, _zoomed, _letters, _updaters, _captured, _morphs,
                                   _camera, _warp_of_a_moved_shape, _starts_from_anothers,
                                   _morph_into_what_a_spring_moves, _reads_a_moment_ago, _coloured_by_height,
-                                  _plot_that_values_move])
+                                  _plot_that_values_move, _under_lamps])
 def test_one_frame_alone_is_the_whole_scenes(tmp_path, make) -> None:
     s = P.Scene(fps=10)
     builder = Builder(tmp_path.resolve())

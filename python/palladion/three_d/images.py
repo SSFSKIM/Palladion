@@ -58,7 +58,7 @@ def lay(node, what: str, image: ImagePaint, kind: str, *, closes=(False, False),
                 "Give a Mesh uvs=, two numbers for each vertex; an image also lies on a Sphere, a Box without rounded edges, "
                 "a Cylinder, a Cone, a Torus, a ParametricSurface and a Model.")
     pixels = image.pixels if pixels is None else pixels
-    paint = next((c for c in node.children if isinstance(c, ImageNode) and c.pixels is pixels and c._from is image), None)
+    paint = next((c for c in node.children if isinstance(c, ImageNode) and c.pixels is pixels and c.__dict__.get("_from") is image), None)
     if paint is None:
         paint = _node(image, what, pixels, closes)
         paint._from, paint.claims = image, image.claims
@@ -76,7 +76,7 @@ def lay(node, what: str, image: ImagePaint, kind: str, *, closes=(False, False),
         if image.alpha_cutoff is not None:
             node.maps = tuple(sorted((*node.maps, SurfaceMap("cut", PaintUse(paint), uv_set)), key=lambda m: SURFACE_MAPS[m.kind]))
             node.cut = image.alpha_cutoff
-    if alpha or image.alpha_cutoff is not None:
+    if (alpha or image.alpha_cutoff is not None) and not node.sides_stated:
         node.double_sided = True
 
 
@@ -84,11 +84,21 @@ def lay(node, what: str, image: ImagePaint, kind: str, *, closes=(False, False),
 OVER = ("coat", "coat_roughness", "coat_normal", "anisotropy", "anisotropy_turn", "sheen", "sheen_roughness")
 
 
-def finish(node, what: str, *, metalness, roughness, specular=1.0, normal=None, occlusion=None, closes=(False, False), **over) -> None:
-    """How `node` shines, faces and is shut in, each a number or an image, and what lies over it (OVER)."""
+def finish(node, what: str, *, metalness, roughness, specular=1.0, normal=None, occlusion=None, emission=None, emission_strength=1.0,
+           unlit: bool = False, closes=(False, False), **over) -> None:
+    """How `node` shines, faces and is shut in, each a number or an image, the light it gives of its own, and what lies over it (OVER)."""
+    from .emission import give
+
     if wrong := [k for k in over if k not in OVER]:
         raise TypeError(f"{what}() got an unexpected keyword argument {wrong[0]!r}")
     shine(node, what, closes, metalness=metalness, roughness=roughness, specular=specular)
+    said = {"unlit": True} if unlit else {}
+    if emission is not None:
+        said["emission"] = emission
+    if is_live(emission_strength) or emission_strength != 1:
+        said["emission_strength"] = emission_strength
+    if said:
+        give(node, what, closes, **said)
     for kind, image in (("normal", normal), ("occlusion", occlusion), ("coat_normal", over.pop("coat_normal", None))):
         if image is not None:
             lean(node, what, kind, image, closes)
