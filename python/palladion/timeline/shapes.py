@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field, replace
-from functools import reduce
+from functools import cached_property, reduce
 
 from palladion import expr as X
 from palladion.core import Group, PathSwitch, Tracker
@@ -41,12 +41,12 @@ from palladion.expr import Expr, reads_in
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import effects
 from palladion.mobject.handle import Mobject
-from palladion.mobject.membership import members_now
+from palladion.mobject.membership import CARRIER, members_now
 from palladion.paint import node as gradients
 
 from . import mapped
 from .animation import Change
-from .onstage import OnStage
+from .presence import _above
 
 PAINT = {"fill_color": 3, "fill_opacity": 1, "stroke_color": 3, "stroke_opacity": 1, "stroke_width": 1}
 _SEEN = ("fill_opacity", "stroke_opacity")
@@ -113,6 +113,7 @@ class Shape:
     apart: tuple | None = None  # how far its way goes, where the object's own place goes it; `jumps`: from its first frame
     jumps: bool = False
     went: Tracker | None = None  # how far its way goes, for what asks before it is written (`Shapes.went`)
+    way: tuple | None = None  # how far its way goes in the scene, for what is written after it
 
     def at(self, p, index: int):
         """The progress of pair `index` at the animation's own progress `p`."""
@@ -161,13 +162,13 @@ class _Course:
 @dataclass(frozen=True, eq=False)
 class _Version:
     """What an object is made of once `shape` has begun: `points`, whether it draws an outline of its own, and
-    `members`, `(handle, whether it is there when the change is over)` each; `edits`, how often a replacement had
-    changed its members by then; `shows`, whose outline it draws then."""
+    `members`, `(handle, whether it is there when the change is over)` each; `edits`, which replacements had changed
+    its members by then; `shows`, whose outline it draws then."""
 
     shape: Shape
     points: tuple
     members: tuple
-    edits: int
+    edits: frozenset = frozenset()
     shows: object = None
 
 
@@ -207,7 +208,6 @@ class Shapes:
         self._of: dict[int, list[Pair]] = {}  # node id -> the pairs it draws, in time
         self._movers: dict[int, list[Shape]] = {}  # node id -> the changes whose way moves it
         self._versions: dict[int, list[_Version]] = {}  # handle id -> what it is made of, in time
-        self._pending: dict[int, list] = {}  # handle id -> the Transforms of it, until they are planned
         self._carriers: dict[int, list[Shape]] = {}  # handle id -> the Transforms of it that draw it in a group of theirs
         self._parts: dict[int, list[Pair]] = {}  # leaf id -> what a Transform draws beside it
         self._written: list[tuple] = []  # (the item, a way to write it again, its node, its property)
@@ -225,60 +225,37 @@ class Shapes:
         self._edits: dict[int, tuple] = {}  # the same of an animation that leaves an opacity, on a part that comes or goes
         self._kept: dict[tuple, tuple] = {}  # (id(shape), id(a read of its start)) -> (the read, what holds it)
         self._order: dict[tuple, bool] = {}
-        self._aside: dict[int, bool] = {}  # id(a replacement) -> whether its target is in sight (`beside`)
         self._aims: list[tuple] = []  # (the clip, who plays it, its interval) of what may go to where a target will stand
         self.stated = False  # whether every way is written
         self._ways: dict[tuple, tuple] = {}
         self._gave: list[tuple] = []  # (a handle, what it had to say of what it casts), for `close`
         self._lent: dict[int, object] = {}  # id of a picture an object casts only while a replacement runs -> that
-        self.stage = OnStage(compiler)
-        for item in compiler.items:
+
+    @cached_property
+    def _pending(self) -> dict[int, list]:
+        """`id(handle) -> the Transforms of it`, until they are planned."""
+        out, lens = {}, self.compiler.lens
+        for item in self.compiler.items:
             if (whole := item._reshapes) is not None:
-                for h in whole.get_family():
-                    self._pending.setdefault(id(h), []).append(item)
+                for h in lens.family(item, whole):
+                    out.setdefault(id(h), []).append(item)
+        return out
+
+    @property
+    def carries(self) -> bool:
+        """Whether a `Transform` drew an object that draws nothing."""
+        return bool(self._carriers)
 
     # -- order ---------------------------------------------------------------------------------
     def began(self, play, item) -> bool:
         """Whether `play` began before `item` does."""
-        got = self._order.get((id(play), id(item)))
-        if got is None:
-            got = self._order[id(play), id(item)] = self._began(play, item)
-        return got
-
-    def _began(self, play, item) -> bool:
-        c = self.compiler
-        if play is item or c._holds(play, item) or c._holds(item, play):
-            return False
-        if c.before(play, item):
-            return True
-        if c.before(item, play):
-            return False
-        a, b = self._interval(play), self._interval(item)
-        if a is b or c._instant_of(c.item_of[id(a)], "start") == c._instant_of(c.item_of[id(b)], "start"):
-            return False
-        if c._frames(need=False) is None or (got := c._solved_pair(a, b)) is None:
-            raise ShapeOrder(
-                "MANIM_FORM_UNSUPPORTED",
-                f"{_said(item)} reaches what {_said(play)} changes, and the timeline does not say which begins first. "
-                "Put the two in a Sequential, or start one `.at(other.start + seconds)`", *item.site[:2])
-        return got[0][0] < got[1][0]
-
-    def _interval(self, item):
-        return self.compiler._timed(self._played(item))
-
-    def _played(self, item):
-        """`item`, or the lagged group it is a member of, with which it begins (`Compiler.clock`)."""
-        while (group := self.compiler.member_group.get(id(item))) is not None:
-            item = group
-        return item
+        return self.compiler.lens.begun(play, item) is True
 
     def over(self, play, item) -> bool:
-        """Whether `play` is over when `item` begins."""
-        c = self.compiler
-        if c.before(play, item):
-            return True
-        got = c._solved_pair(self._interval(play), self._interval(item))
-        return got is not None and got[0][1] <= got[1][0]
+        return self.compiler.lens.over(play, item)
+
+    def _interval(self, item):
+        return self.compiler.lens.interval(item)
 
     # -- what an object is made of ----------------------------------------------------------------
     def _version(self, item, h) -> _Version | None:
@@ -291,14 +268,13 @@ class Shapes:
         return next((v for v in reversed(self._versions.get(id(h), ())) if self.began(v.shape.item, item)
                      and (v.shape.stays or not self.over(v.shape.item, item))), None)
 
-    def _members(self, item, h, lazy: bool = False) -> tuple:
+    def _members(self, item, h, itself: bool = False, lazy: bool = False) -> tuple:
         """`(what h is made of as item finds it, its members then)`; a line of the script may have changed the members
         since the last change of shape, which knows a stand-in with those of its time (`timeline.regroup`). `lazy`: a text
         that has not declared its letters has none."""
-        from .owners import held_selection
-
-        held = held_selection(h, lambda x: self.compiler.owners.held(item, x))
-        now = held.members if held is not None else tuple(members_now(h) if lazy else h.submobjects)
+        if not lazy:
+            h.submobjects  # declares them
+        now, edits = self.compiler.lens.slots(item, h, itself)
         if (v := self._version(item, h)) is None:
             for then in reversed(vars(h).get("_stood", ())):
                 if (v := self._version(item, then)) is not None:
@@ -306,7 +282,7 @@ class Shapes:
                     return v, (*now, *(m for m, there in v.members if (there or not self.over(v.shape.item, item))
                                        and isinstance(m, _Drawn) and id(m.node.parent) in leaves))
             return None, now
-        if held is not None and len(held.edges) > v.edits:
+        if edits != v.edits:
             return v, now
         return v, tuple(m for m, there in v.members if there or not self.over(v.shape.item, item))
 
@@ -315,10 +291,10 @@ class Shapes:
         places, what an earlier change of shape added, and without what that left as nothing."""
         from palladion.morph.family import _Mob, duplicate
 
-        seen = {}
+        seen, itself = {}, self.compiler.lens.itself(item, handle)
 
         def walk(h, path: str):
-            v, members = self._members(item, h, lazy)
+            v, members = self._members(item, h, itself, lazy)
             points = bool(h._has_own_points()) if v is None else v.points[self.over(v.shape.item, item)]
             if points:
                 if id(h) in seen:
@@ -327,7 +303,7 @@ class Shapes:
             return _Mob(h, points, [walk(m, f"{path}[{i}]") for i, m in enumerate(members)],
                         shows=vars(h).get("_shows") if v is None else v.shows)
 
-        return walk(handle, "")
+        return walk(self.compiler.lens.name(item, handle), "")
 
     def settle(self, item, handle) -> None:
         """Plans each `Transform` of what `handle` holds that began before `item`: what it makes of it is known then."""
@@ -385,15 +361,14 @@ class Shapes:
                 rep = drawn(pair) if pair is not None else projection(VGroup() if nameless else h, now)
                 rep._submobjects = now
                 self._versions.setdefault(id(rep), []).append(_Version(
-                    shape, (pair is not None, stays), tuple(kids), 0, vars(rep).get("_shows")))
+                    shape, (pair is not None, stays), tuple(kids), shows=vars(rep).get("_shows")))
                 return rep, stays or any(s for _, s in kids)
-            held = self.compiler.owners.held(shape.item, h)
             own = pair is not None and (pair.own or pair.node is h.node)
             if pair is not None and not own:  # a child draws it
                 kids.insert(0, (drawn(pair), stays))
             self._versions.setdefault(id(h), []).append(_Version(
                 shape, (own, own and stays or pair is not None and not shape.stays), tuple(kids),
-                len(held.edges) if held is not None else 0, shows(pair) if own else None))
+                self.compiler.lens.changes(shape.item, h), shows(pair) if own else None))
             return h, stays or any(s for _, s in kids) or not m.kids and pair is None
 
         build(tree, False)
@@ -403,20 +378,14 @@ class Shapes:
         """Whether something of what `play` puts in another's place is in sight as it begins, or comes at once with it by
         a replacement written before. As in Manim it stays where it is then, and the other one goes there and leaves:
         that one draws the change."""
-        got = self._aside.get(id(play))
-        if got is None:
-            c = self.compiler
-            got = self._aside[id(play)] = getattr(play, "_changes_shape", False) and any(
-                self.stage.shows(play, n) or self.stage.puts(play, n) for target, _ in c.replacements.of(play)
-                for top in c._nodes_at(play, target) for n in _subtree(top) if isinstance(n, N.DRAWS))
-        return got
+        return self.compiler.lens.late(play) and bool(play.replaces())
 
     def plan(self, item, by, ends: list, *, stays: bool, drawer: str, handle, tree=None) -> Shape:
         """The change of shape of `handle` that `item` plays, its aligned `ends` drawn by `handle`'s nodes: it begins as
         the sources and goes to the targets. `tree`: `handle`'s aligned family, for what comes after a `Transform`."""
         c = self.compiler
         clock = c.clock(item)
-        c.item_of.setdefault(id(clock.interval), self._played(item))  # a lagged group's beat
+        c.item_of.setdefault(id(clock.interval), c.lens.played(item))  # a lagged group's beat
         progress = Tracker(type_name="Progress")
         progress.site, progress.value = item.site, (0.0, 0.0)
         shape = Shape(item, by, clock, stays, drawer, progress)
@@ -686,6 +655,21 @@ class Shapes:
                 return pair.choice
         return self.own(node)
 
+    def shows(self, node, item) -> float | None:
+        """The value of `choice` with which `node`, whose shape changes, is drawn as `item` begins; None where no change says it."""
+        its = self._of.get(id(node), ())
+        for pair in reversed(its):
+            s = pair.shape
+            if self.began(s.item, item) and (s.stays or not self.over(s.item, item)):
+                gone = s.stays and self.over(s.item, item) and self._ends_as_nothing(pair)
+                return self._nothing(node) if gone else float(pair.choice)
+        own = self.own(node) if its and its[0].own else None
+        return 0.0 if its and own is None else None if own is None else float(own)
+
+    @staticmethod
+    def _nothing(node) -> float:
+        return -1.0 if isinstance(node, N.Glyph) and N.own_drawing(node) != 1 else 0.0
+
     def _look(self, pair: Pair):
         """How the outline is drawn: the target's fill rule, ends and corners from the first frame on, since the picture
         keeps them when the change is over; those of the source where the target has no stroke. None: as the node's."""
@@ -722,7 +706,7 @@ class Shapes:
         if shape is None:
             return 0.0, 0.0
         if shape.went is None:
-            shape.went = _held_way(shape)
+            shape.went = _held_way(shape.item)
             shape.went.found_at_build = True
         return tuple(shape.went.read("value", i) for i in range(2))
 
@@ -919,7 +903,7 @@ class Shapes:
         """Refuses what changes an object, or what holds it, while a replacement of it runs, where that does not reach
         what stands in its place: it began before (`Lens._in_place` has the rest), or changes a part of it."""
         c, item = self.compiler, shape.item
-        for target, source in () if shape.drawer == "source" else c.replacements.of(item):
+        for target, source in () if shape.drawer == "source" else item.replaces():
             gone, kept = ([n for h in m.get_family() if h.node is not None for n in _subtree(h.node)] for m in (source, target))
             kept = {id(x) for n in kept for x in _above(n)}
             for n in {id(x): x for n in gone for x in _above(n) if id(x) not in kept and x is not c.core.root}.values():
@@ -1454,6 +1438,7 @@ class Shapes:
         carried = {} if apart is None or shape.drawer == "source" else self._carried(shape)
         jumps = bool(beside or carried)
         shape.apart, shape.jumps = (None if carried else apart) or (0.0, 0.0), jumps
+        shape.way = apart and tuple(X.read(replace(x.owner, captured=False)) if isinstance(x, Expr) else x for x in apart)
         if shape.went is not None and apart is not None and not any(isinstance(x, Expr) for x in apart):
             shape.went.value = apart
         taken_there = id(shape.clock.interval) in self.round  # from where it stood before it is put there
@@ -1551,8 +1536,8 @@ class Shapes:
         return id(iv) in c.brief or (got := c._solved_pair(iv, iv)) is not None and got[0][0] == got[0][1]
 
     def _beginning(self, node, item) -> tuple:
-        """The other animations that begin with `item` and move `node`, or what holds it."""
-        return tuple({id(w): w for n in _above(node) for w in self._starting(n, PLACING, item)}.values())
+        """The other animations that begin with `item`, none of them before it, and move `node`, or what holds it."""
+        return tuple({id(w): w for n in _above(node) for w in self._starting(n, PLACING, item) if not self.compiler.before(w, item)}.values())
 
     def _starting(self, node, props, item) -> tuple:
         """The other animations that begin with `item` and write one of `node`'s `props`."""
@@ -1573,10 +1558,15 @@ class Shapes:
 
     def _instant(self, shape: Shape):
         """The instant at which `shape` begins."""
-        c, whole = self.compiler, shape.clock.interval
-        at = c.core.beat(0, label="change of shape", site=shape.item.site)
-        c.core.constrain(whole.start, at.start, lo=0, hi=0, label="change of shape", site=shape.item.site)
-        c.item_of[id(at)] = shape.item
+        return self._instant_of(shape.clock.interval, shape.item)
+
+    def _instant_of(self, whole, item):
+        """The instant at which `whole`, of `item`, begins."""
+        c = self.compiler
+        at = c.core.beat(0, label="change of shape", site=item.site)
+        c.core.constrain(whole.start, at.start, lo=0, hi=0, label="change of shape", site=item.site)
+        c.item_of[id(at)], c.turns[id(at)] = item, (item, .01)
+        c.brief.add(id(at))
         if (got := c._solved_pair(whole, whole)) is not None:
             c.__dict__.setdefault("_span_frames", {})[id(at)] = (got[0][0], got[0][0])
         return at
@@ -1588,25 +1578,91 @@ class Shapes:
                   and (n := leaf_of(e)) is not None} for role in ("source", "target")]
         if not all(sides):
             return None, False
-        known = [self._middle_known(side.values(), shape.item, REACH) for side in sides]
-        if all(m is not None for m in known):
-            apart = held = tuple(float(b - a) for a, b in zip(*known, strict=True))
-            if max(map(abs, apart)) < NOWHERE:
-                return None, True
-        elif not lay:
+        if (far := self._far([side.values() for side in sides], shape.item, lambda: self._instant(shape), shape.went, lay)) is None:
             return (math.inf, math.inf), False
-        else:  # once, for every outline and every place that goes by it
-            way = shape.went or _held_way(shape)
-            self.ways[id(way)] = way
-            ends = [m or self._middle(side.values(), shape.item, True, REACH) for m, side in zip(known, sides)]
-            self.compiler.change(Change(way, "value", lambda p, cur: tuple(b - a for a, b in zip(*ends, strict=True))),
-                                 self._instant(shape))
-            apart, held = (tuple(way.read("value", i, captured=captured) for i in range(2)) for captured in (False, True))
+        apart, held, known = far
+        if apart is held and max(map(abs, apart)) < NOWHERE:
+            return None, True
         role, sign = ("target", 1.0) if shape.drawer == "source" else ("source", -1.0)
         for pair in shape.pairs if lay else ():
             d = pair.captured
             setattr(d, role, replace(getattr(d, role), move=tuple(sign * x for x in apart)))
-        return held, known[1] is not None
+        return held, known
+
+    def _far(self, sides, item, at, way=None, lay: bool = True) -> tuple | None:
+        """`(how far the middle of the second of `sides`, leaves each, lies from the first's as `item` begins; that, for what is
+        captured from then on; whether the second's is known here)`. What only the build knows is written once, for all that goes
+        by it, over the instant `at()`; without `lay` that gives None."""
+        known = [self._middle_known(side, item, REACH) for side in sides]
+        if all(m is not None for m in known):
+            apart = tuple(float(b - a) for a, b in zip(*known, strict=True))
+            return apart, apart, True
+        if not lay:
+            return None
+        way = way or _held_way(item)
+        self.ways[id(way)] = way
+        ends = [m or self._middle(side, item, True, REACH) for m, side in zip(known, sides)]
+        self.compiler.change(Change(way, "value", lambda p, cur: tuple(b - a for a, b in zip(*ends, strict=True))), at())
+        return *(tuple(way.read("value", i, captured=captured) for i in range(2)) for captured in (False, True)), known[1] is not None
+
+    def beside_the_way(self, item, its: set, node, over: bool) -> tuple | None:
+        """`(how far the change of shape `item` takes the middle of `its`; what of that no way of `node` goes, `(how far, the shares
+        of it at a progress of the item)` for each that has a progress of its own; its clock; whether it takes no time)`. `its`: the
+        ids of the nodes of something that `item` changes or (`over`) puts in another's place, and `node` one of them. None: it draws
+        nothing of that."""
+        c, role = self.compiler, "target" if over else "source"
+        shapes = [s for s in self.all if s.item is item]
+        pairs = [p for s in shapes for p in s.pairs if (n := leaf_of(getattr(p, role))) is not None and id(n) in its]
+        shares = None
+        if pairs:
+            shape = pairs[len(pairs) // 2].shape
+            clock, brief = shape.clock, self._brief(shape)
+            sides = [{id(n): (e.handle, n) for p in pairs if not ((e := getattr(p, end)).faded or e.point)
+                      and (n := leaf_of(e)) is not None} for end in ("source", "target")]
+            whole = len(shapes) == 1 and len(pairs) == len(shape.pairs)
+            way = shape.way if shape.way is not None and any(x is n for x in _above(node) for n in shape.nodes) else None
+
+            shares = [lambda p, pair=pair: pair.shape.shares(p, pair.index)[2:] for pair in (
+                pairs if any(p.shape.staggered for p in pairs) else pairs[len(pairs) // 2:][:1])]
+        else:
+            ((source, target),) = self.compiler.lens.swaps(item)
+            clock, whole, way = c.clock(item), False, None
+            brief = (got := c._solved_pair(clock.interval, clock.interval)) is not None and got[0][0] == got[0][1]
+            sides = [{id(m.handle.node): (m.handle, m.handle.node) for m in self._leaves(item, h)} for h in (source, target)]
+
+            shares = [lambda p: (item.alpha(p), 0.0)]
+        if not all(sides):
+            return None if way is None else (way, (), clock, brief)
+        if whole and way is not None:
+            return way, (), clock, brief
+        far, *_ = self._far([side.values() for side in sides], item, lambda: self._instant_of(clock.interval, item))
+        beyond = far if way is None else tuple(a - b for a, b in zip(far, way, strict=True))
+        if len(shares) == 1:
+            nowhere = all(not isinstance(x, Expr) and abs(x) < NOWHERE for x in beyond)
+            return far, () if nowhere else [(beyond, shares[0])], clock, brief
+        # Each pair takes its part of the way in its own time: how far it goes itself, where that is known here.
+        parts, most = [self._goes_itself(p, item) for p in pairs], 16
+        parts = [(0.0, 0.0)] * len(pairs) if None in parts else parts
+        rest = [x - sum(part[k] for part in parts) / len(parts) for k, x in enumerate(beyond)]
+        parts = [tuple((part[k] + rest[k]) / len(parts) for k in range(2)) for part in parts]
+        lots = [range(k * len(parts) // most, (k + 1) * len(parts) // most) for k in range(most)] if len(parts) > most else [
+            range(k, k + 1) for k in range(len(parts))]
+        return far, [(tuple(sum(parts[i][k] for i in lot) for k in range(2)), shares[lot[len(lot) // 2]]) for lot in lots], clock, brief
+
+    def _goes_itself(self, pair: Pair, item) -> tuple | None:
+        """How far the middle of what `pair` draws goes by `item`, in numbers; None where that is not known here."""
+        its = [(e.handle, n) if not (e.faded or e.point) and (n := leaf_of(e)) is not None else None for e in (pair.source, pair.target)]
+        known = [None if x is None else self._middle_known([x], item, REACH) for x in its]
+        return None if None in known else tuple(float(b - a) for a, b in zip(*known, strict=True))
+
+    def _leaves(self, item, handle) -> list:
+        """What draws of `handle` as `item` finds it."""
+        out, stack = [], [self.tree(item, handle, "it")]
+        while stack:
+            m = stack.pop()
+            out += [m] if m.points and m.handle.node is not None else []
+            stack += m.kids
+        return out
 
     def _points(self, shape: Shape) -> None:
         """An end that is a point lies in the middle of what its object draws itself, without what this change draws in it."""
@@ -1641,6 +1697,11 @@ class Shapes:
                 return None
             n, beside = node, self._beginning(node, item)
             while n is not None and n is not c.core.root and n.type_name != "Scene":
+                if (time := getattr(n, CARRIER, None)) is not None:
+                    if c.carriers.begun(time, item):  # what it goes along with says where it stands, once all is written
+                        return None
+                    n = n.parent
+                    continue
                 follows = c.followed(n, item)
                 for prop in PLACING:
                     if not hasattr(type(n), prop):
@@ -1940,7 +2001,7 @@ class Shapes:
         for its in self._of.values():
             node = its[0].node
             steps = []
-            nothing = -1.0 if isinstance(node, N.Glyph) and N.own_drawing(node) != 1 else 0.0
+            nothing = self._nothing(node)
             before = float(self.own(node)) if its[0].own else 0.0
             for pair, after in zip(its, [*its[1:], None]):
                 s, iv, k = pair.shape, pair.shape.clock.interval, order[id(pair.shape)]
@@ -1969,10 +2030,10 @@ class Shapes:
                     c._write_said(node, prop, steps)
 
 
-def _held_way(shape: Shape) -> Tracker:
-    """What holds how far the way of `shape` goes."""
+def _held_way(item) -> Tracker:
+    """What holds how far the way of `item`, a change of shape, goes."""
     way = Tracker(type_name="Way")
-    way.site, way.value = shape.item.site, (0.0, 0.0)
+    way.site, way.value = item.site, (0.0, 0.0)
     return way
 
 
@@ -2023,13 +2084,6 @@ def _subtree(node) -> list:
         out.append(n := stack.pop())
         stack.extend(n.children)
     return out
-
-
-def _above(node):
-    """`node` and what it is drawn in, outwards."""
-    while node is not None:
-        yield node
-        node = node.parent
 
 
 def _ratio(opacity: dict, host: dict):

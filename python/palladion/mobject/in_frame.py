@@ -87,6 +87,12 @@ def goes_with(made, *subjects, both: bool = False) -> None:
     _tie(made, [tuple(about)] if both and about else [(nodes,) for nodes in about])
 
 
+def held_with(of: Node, node: Node) -> None:
+    """`node`, which is made to hold `of`, is held in the frame where that is."""
+    if is_held(of):
+        setattr(node, _MARK, True)
+
+
 def _nodes(handle) -> tuple:
     from palladion.mobject.handle import family_nodes
 

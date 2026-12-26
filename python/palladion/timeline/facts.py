@@ -1,17 +1,22 @@
-"""What the script has said by a line that is no value of progress: who is on the stage and in the foreground, and
-each object's `z_index` and whether it shows.
+"""What the script has said by a line that is no value of progress: who is on the stage and in the foreground, who stands
+for whom (`members.Members`), and each object's `z_index` and whether it shows.
 
 A play lists its actions in any order. Each fact goes by the last of them in time, as `Order` proves it, and at one
-moment by the compile's rule (`presence._in_time`): what ends there, then the rest as listed. Where the script puts
+moment by the compile's rule (`presence._in_time`): what ends there, then the rest as listed; of who stands for whom, what
+takes another's place, then what comes by its name, then what acts on what is there. Where the script puts
 two in no order, what they disagree about is not known, and a read of it says so."""
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass
 
 from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.named_order import said
+
+from .lens import _operands
+from .members import Members, WhichOne, _said, each, swaps, which
 
 WHOLE = 0.0, 1.0  # a leaf's part of the time of the group whose clock it is on
 _LISTED = "foreground", None  # the order of what is in front, by which each change of it is taken in turn
@@ -19,11 +24,15 @@ _NOTHING = object()  # of the foreground
 _INHERITED = object()  # the z_index of what an object takes the place of, which is known when it does
 
 
+_SWAP, _COMES, _FINDS = range(3)  # at one moment: what takes another's place, what comes by its name, what acts on what is there
+
+
 @dataclass(eq=False, slots=True)
 class _Said:
-    """One thing an item does to the facts, `do(*args)`, at a moment: an `edge` of `place`, an item with times of its
+    """One thing a leaf does to the facts, `do(*args)`, at a moment: an `edge` of `place`, an item with times of its
     own, or at `share` of its time (`edge` None). `ends`: whether what ends there lasted (None: not known here)."""
 
+    leaf: object
     item: object
     do: object
     args: tuple
@@ -35,30 +44,25 @@ class _Said:
     ends: bool | None
     begins: bool | None  # whether what begins there lasts (None: not known)
     turn: tuple  # (whether a group cleans up there, after all its members, the leaf as listed, its turn in that)
+    rank: int | None = None  # of who stands for whom
+    made: list = None  # the changes of that it made
 
 
-class _Taken:
-    """What `new` takes over from `old`, whose place it takes."""
+class _Swap:
+    """`new` takes the place of `old` by `item`: where it begins, or, where `new` is in sight already (`late`), where it
+    ends, as the compile has it (`Lens.late`). What fades or matches its parts into another leaves at its end (`fades`)."""
 
-    def __init__(self, new, old, highest: bool):
-        from palladion.mobject.membership import owner_of
+    def __init__(self, item, old, new):
+        from palladion.morph.transform import ReplacementTransform
 
-        self.new, self.old, self.highest = new, old, highest
-        inside = old.node is not None and owner_of(old) is not None  # it then lies where the whole does
-        self.its = [] if inside else [m for m in _drawn(old) if m.node is not None]
-        self.unknown = self.z = None
-
-
-def swap(item):
-    """The `_Taken` of an animation after which another object stands for its own, else None."""
-    from palladion.animation.follows import Follows
-    from palladion.morph.kin import TransformFromCopy
-    from palladion.morph.transform import ReplacementTransform, Transform
-
-    target = getattr(item, "target_mobject", None)
-    if target is None or isinstance(item, (Transform, TransformFromCopy, Follows)):
-        return None
-    return _Taken(target, item.mobject, not isinstance(item, ReplacementTransform))
+        self.item, self.old, self.new = item, old, new
+        self.fades = not isinstance(item, ReplacementTransform)
+        self.shape = getattr(item, "_changes_shape", False)
+        self.late = False
+        self.was = old  # what `old` means as this begins
+        self.gone, self.unknown = {}, None
+        self.z = {}  # by the id of each object of `new`: the `z_index` of the one whose place it takes
+        self.apart = True  # whether what goes was put on the stage by itself, and not in a group
 
 
 def _drawn(h) -> list:
@@ -97,6 +101,13 @@ def _family(handles) -> dict:
     return out
 
 
+def _inside(h) -> bool:
+    """Whether `h` is drawn in another, and lies where that does."""
+    from palladion.mobject.membership import owner_of
+
+    return h.node is not None and owner_of(h) is not None
+
+
 def _all(fact: str, ids, value) -> dict:
     return {(fact, k): value for k in ids}
 
@@ -109,13 +120,77 @@ class Facts:
         self.here = set(self.pinned)  # what came on, by itself or in a group, and has not left
         self.seen = set(self.pinned)  # what ever came on
         self.items: set = set()  # what joined a layout in the film
-        self.holder: dict = {}  # id -> what took its place
+        self.members = Members()  # who stands for whom, by the plays so far
         self.took: dict = {}  # id -> what it took the place of
-        self.unlisted: dict = {}  # id -> each group whose members changed off the stage (`regroup.list_anew`)
-        self.taken: dict = {}  # as `holder`, of what the play at hand has done so far
+        self.unsure: dict = {}  # id of a change of that -> it, and the two items that nothing puts in order
+        self.edits: dict = {}  # id -> an object, what it meant when a line last changed it by its name, that method, the line
+        self.by, self.coming = None, []  # the item that asks, in a play, and what its replacements bring
+        self.doubt = None  # two items that nothing puts in order, by which its answer goes
         self.front = list(scene._foreground)
         self.told: set = set()  # what was given a z_index in the film
         self.unknown: dict = {}  # (fact, id) -> the two items that nothing puts in order
+
+    # -- who stands for whom (`Members`): asked of the plays so far, or of what the play at hand has done -------
+    def counts(self, change) -> bool:
+        if (got := self.unsure.get(id(change))) is not None:
+            one, other = (_said(x) for x in got[1])
+            self.refuse(f"goes by which comes last of {one} and {other}, and the play puts them in no order: put the two in "
+                        "one `P.Sequential(...)`, or start the later one `.at(first.end)`")
+        return True
+
+    def leaves(self, h) -> bool:
+        return False
+
+    def refuse(self, why: str):
+        from palladion.expr import call_site
+
+        who, at = ("this line", call_site()) if self.by is None else (_said(self.by), self.by.site[:2])
+        e = WhichOne("MANIM_FORM_UNSUPPORTED", f"{who} {why}", *at)
+        e.why = why
+        raise e
+
+    def holds(self, h) -> list:
+        """What is in `h`, for the script to index and to go through: what an action on `h` reaches."""
+        return [x for m in self.members.acts(h, self) for x in each(m)]
+
+    def inside(self, h) -> list:
+        """What has a place in `h`, on the stage or off."""
+        return [x for m in self.members.members(h, self) for x in each(m)]
+
+    def family(self, h) -> list:
+        """`h.get_family()` of what `h` means and of what is in that now."""
+        from palladion.mobject.manim_math import remove_list_redundancies
+
+        def its(x) -> list:
+            return [x] if not x._submobjects else remove_list_redundancies([x] + [m for s in self.holds(x) for m in its(s)])
+
+        h = self.members.name(h, self)
+        return its(h) if self.members.touches(h) else h.get_family()
+
+    def _its(self, handles, *, itself: bool = False) -> dict:
+        """`{id: handle}` of what `handles` mean and what each holds. `itself`: to what brings them on, or takes them off by
+        their names."""
+        from palladion.mobject.animate import _members_as_they_stand
+
+        members = self.members
+
+        def its(x) -> list:
+            held = _members_as_they_stand(x)
+            if (held or members.grown(x)) and members.touches(x):
+                held = [p.h for p in members.places(x, self, itself=itself)[0]]
+            return [*held, *x._taken_with()]
+
+        out, stack = {}, []
+        for h in handles:
+            try:
+                stack.append(members.name(h, self, itself=itself))
+            except WhichOne:  # the build says so
+                stack.append(h)
+        while stack:
+            if id(h := stack.pop()) not in out:
+                out[id(h)] = h
+                stack += its(h)
+        return out
 
     # -- reads ---------------------------------------------------------------------------------
     def on_stage(self, h) -> bool:
@@ -131,26 +206,43 @@ class Facts:
             stands_for = [x]
             while (old := self.took.get(id(stands_for[-1]))) is not None and all(old is not h for h in stands_for):
                 stands_for.append(old)
-            stack += [p for h in stands_for for ref in h._parents.values() if (p := ref()) is not None and any(
-                m is x for m in self._members(p))]
+            stack += [p for h in stands_for for p in (*(ref() for ref in h._parents.values()), self.members.within.get(id(h)))
+                      if p is not None and any(m is x for m in self.inside(p))]
         return False
 
-    def _members(self, h) -> list:
-        """What stands in the slots of `h` at the script's line."""
-        slots = self.state._occupants
-        return h._submobjects if slots is None or (held := slots.held.get(id(h))) is None else held.members
-
-    def there(self, h) -> bool:
-        """Whether `h` came on and has not left: of a group, whether one of its members did."""
+    def drawn_in(self, h):
+        """The object drawn as one that `h`, or what it took the place of, is a part of; None where there is none."""
         from palladion.mobject.membership import owner_of
 
-        self.known(h, "stage")
-        if h.node is None and h._submobjects:
-            return any(map(self.there, self._members(h)))
-        if id(h) in self.here:
-            return True
-        h = self.holder.get(id(h)) or owner_of(h)  # what took its place, or what draws a part made since
-        return h is not None and self.there(h)
+        seen = set()
+        while h is not None and id(h) not in seen:  # one that gave its place away may have it back
+            owner = self.members.within.get(id(h)) or (owner_of(h) if h.node is not None else None)
+            if owner is not None:
+                return owner
+            seen.add(id(h))
+            h = self.took.get(id(h))
+        return None
+
+    def there(self, h) -> bool:
+        """Whether `h` came on and has not left: of a group, whether something in it did."""
+        from palladion.mobject.membership import members_now, owner_of
+
+        seen, stack = set(), [h]
+        while stack:
+            x = stack.pop()
+            if id(x) in seen:
+                continue
+            seen.add(id(x))
+            self.known(x, "stage")
+            if x.node is None and (its := members_now(x)):
+                stack += its
+                if self.members.touches(x):
+                    stack += self.inside(x)
+            elif id(x) in self.here:
+                return True
+            elif (up := owner_of(x)) is not None and id(x) not in self.seen:
+                stack.append(up)  # what draws a part made since
+        return False
 
     def foreground(self) -> list:
         for fact, k in self.unknown:
@@ -161,6 +253,9 @@ class Facts:
     def known(self, h, fact: str) -> None:
         """Refuses a read of a fact that two items of a play leave open."""
         if not self.unknown or (both := self.unknown.get((fact, id(h)))) is None:
+            return
+        if self.by is not None:
+            self.doubt = both
             return
         from palladion.expr import call_site
 
@@ -175,21 +270,87 @@ class Facts:
 
     # -- a play --------------------------------------------------------------------------------
     def play(self, leaves, order) -> None:
-        self.taken = {}
+        """Takes one play, and has each of its leaves act on what is there as it begins (`ScriptState.finds`)."""
+        for key in [k for k in self.unknown if k[0] == "who"]:
+            del self.unknown[key]
         self._refuse_joins(leaves, order)
+        self.swaps = [[_Swap(leaf.item, *x) for x in swaps(leaf.item)] for leaf in leaves]
+        self.coming = [(_family([w.old]).keys(), w.new) for its in self.swaps for w in its]  # what may go in it, what then comes
+        self.threads = self._threads()
+        self.last = {}  # id -> the last thing in this play that began to take it off, or to bring it on
+        ways = [getattr(leaf.item, "remover", False) for leaf in leaves
+                if getattr(leaf.item, "remover", False) or getattr(leaf.item, "introducer", False)]
+        self.both_ways = len(ways) > 1 and any(ways)
+        self.brought = {k for leaf in leaves if self.threads and getattr(leaf.item, "introducer", False)
+                        for k in _family(leaf.item.mobjects)}
         said = [s for i, leaf in enumerate(leaves) for s in self._says(i, leaf, order)]
         said, rivals = self._in_time(said, order) if len(leaves) > 1 and len(said) > 1 else (said, {})
-        for s in said:
-            beside = rivals.get(id(s), ())
-            unasked = next((self.unknown[k] for k in s.asks if k in self.unknown), None) or next(
-                ((r.item, s.item) for r in beside if any(k in r.sets for k in s.asks)), None)
-            s.do(*s.args, unasked) if s.asks else s.do(*s.args)
-            for key, value in s.sets.items():
-                other = next((r for r in beside if key in r.sets and not self._agree(r.sets[key], value)), None)
-                if other is not None:
-                    self.unknown[key] = other.item, s.item
-                elif value is not _INHERITED:
-                    self.unknown.pop(key, None)
+        done: set = set()
+        for n, s in enumerate(said):
+            if id(s) in done:
+                continue
+            done.add(id(s))
+            self.by, self.doubt, now = s.item, None, [s]
+            if s.rank == _SWAP:
+                now += [x for x in said[n + 1:] if x.rank == _SWAP and id(x) not in done and self._together(s, x, order)]
+                done.update(map(id, now))
+                self._change_places(now, rivals)
+            else:
+                k = len(self.members.moments)
+                s.do(*s.args, self._unasked(s, rivals)) if s.asks else s.do(*s.args)
+                s.made = [c for moment in self.members.moments[k:] for c in moment.changes]
+            for s in now:
+                beside = [r for r in rivals.get(id(s), ()) if id(r) in done]
+                for r in (r for r in beside if r.made and s.made):
+                    self.unsure.update((id(c), (c, (r.item, s.item))) for c in (*r.made, *s.made))
+                if self.doubt is not None:
+                    self.unsure.update((id(c), (c, self.doubt)) for c in s.made or ())
+                for key, value in s.sets.items():
+                    other = next((r for r in beside if key in r.sets and not self._agree(r.sets[key], value)), None)
+                    if other is not None:
+                        self.unknown[key] = other.item, s.item
+                    elif value is not _INHERITED:
+                        self.unknown.pop(key, None)
+        self.by, self.coming = None, []
+
+    def _unasked(self, s: _Said, rivals: dict) -> tuple | None:
+        """The two items that nothing puts in order, by which what `s` goes by is not known; None where it is."""
+        return next((self.unknown[k] for k in s.asks if k in self.unknown), None) or next(
+            ((r.item, s.item) for r in rivals.get(id(s), ()) if any(k in r.sets for k in s.asks)), None)
+
+    def _threads(self) -> list:
+        """The changes of who stands for whom in this play that have to do with one another: `(the ids of what may go, those
+        of what may come)` of each lot."""
+        out = []
+        for w in (w for swaps in self.swaps for w in swaps):
+            goes, comes = (set(self._ever([h])) for h in (w.old, w.new))
+            apart = [x for x in out if (x[0] | x[1]).isdisjoint(goes | comes)]
+            for gone, come in (x for x in out if all(x is not y for y in apart)):
+                goes, comes = goes | gone, comes | come
+            out = [*apart, (goes, comes)]
+        return out
+
+    def _ever(self, handles) -> dict:
+        """`{id: handle}` of `handles`, of all that ever stood for one of them, in this play too, and of what these hold."""
+        out, n = _family(self.members.ever(_family(handles).values()).values()), 0
+        while self.coming and n != len(out):
+            n = len(out)
+            if more := [new for went, new in self.coming if id(new) not in out and not went.isdisjoint(out)]:
+                out |= _family(self.members.ever(_family(more).values()).values())
+        return out
+
+    def _lots(self, ids) -> list:
+        return [k for k, (goes, _) in enumerate(self.threads) if not goes.isdisjoint(ids)]
+
+    def _asks_who(self, handles) -> tuple:
+        """The facts that go into what `handles` mean in this play; none where they can only mean themselves."""
+        if not self.threads and not self.members.named:
+            return ()
+        ids = set(self._ever(handles))
+        if not (lots := self._lots(ids)) and self.members.named.isdisjoint(ids):
+            return ()
+        ids -= {i for i in _family(handles) if i not in self.members.named}  # whether those are there changes no name
+        return *(("who", k) for k in lots), *(("stage", i) for i in ids.union(*(self.threads[k][1] for k in lots)))
 
     def _refuse_joins(self, leaves, order) -> None:
         """A layout holds what is in it for the whole film, so nothing joins one that the film has shown before,
@@ -213,11 +374,11 @@ class Facts:
     def _says(self, i: int, leaf, order) -> list:
         from palladion.animation.remove import Remove
 
-        item, out = leaf.written or leaf.item, []
+        item, out = leaf.item, []
         mobjects = list(getattr(item, "mobjects", ()))
         given = list(vars(item).get("_subjects_given") or mobjects)
 
-        def say(turn: int, do, *args, sets, asks=(), edge="start", own=False) -> None:
+        def say(turn: int, do, *args, sets, asks=(), edge="start", own=False, rank=None) -> None:
             """`own`: at the start of the item itself, not of the group whose clock it is on."""
             apart = own or leaf.shown is not WHOLE
             part = (leaf.span if own else leaf.shown) if apart else None
@@ -225,73 +386,137 @@ class Facts:
             at = {0.0: "start", 1.0: "end"}.get(share) if apart else edge
             ends = False if edge == "start" else None if apart else _lasts(order, leaf.place)
             begins = edge == "start" and (None if apart else _lasts(order, leaf.place))
-            out.append(_Said(item, do, args, sets, asks, leaf.place, at, share, ends, begins,
-                             (edge == "end" and not apart and bool(leaf.groups), i, turn)))
+            out.append(_Said(leaf, item, do, args, sets, asks, leaf.place, at, share, ends, begins,
+                             (edge == "end" and not apart and bool(leaf.groups), i, turn), rank))
 
-        if (place := swap(item)) is not None:
-            asks = tuple(("z_index", id(m)) for m in place.its) or (("stage", id(place.old)),)
-            taken = {("taken", id(place)): None}  # what it takes is known before it has it
-            say(4 if place.highest else 0, self._take, place, sets={**_all("stage", _family([place.old]), False), **taken},
-                asks=asks, edge="end" if place.highest else "start")
-            say(5, self._place, place, edge="end", sets={**taken,
-                **_all("stage", _family([place.new]), True), **_all("z_index", map(id, _drawn(place.new)), _INHERITED),
-                ("foreground", id(place.old)): False, ("foreground", id(place.new)): _INHERITED, _LISTED: None})
+        if its := self.swaps[i]:
+            goes, comes = self._ever([w.old for w in its]), _family([w.new for w in its])
+            who = {("who", k): object() for k in self._lots(goes)}
+            sets = {**_all("stage", goes, False), **_all("stage", comes, True), **who,
+                    **_all("z_index", (id(m) for w in its for m in _drawn(w.new)), _INHERITED),
+                    **_all("foreground", goes, False), ("foreground", id(its[0].new)): _INHERITED, _LISTED: None}
+            zs = tuple(("z_index", i) for i in goes)
+            say(0, None, its, "start", sets={**who, **_all("stage", comes, True)} if its[0].fades else sets, asks=zs, rank=_SWAP)
+            if its[0].fades or its[0].shape and self._may_be_there(its):
+                say(0, None, its, "end", sets=sets, asks=zs, edge="end", rank=_SWAP)
+        says = [x for x in item._said() if x[0] != "order"]
+        asks = self._asks_who(_operands(item)) if leaf.finds or says else ()
+        if leaf.finds and asks:
+            say(0, self.state.finds, leaf, sets={}, asks=asks, rank=_FINDS)
         front = None if isinstance(item, Remove) else _NOTHING
-        for what, h, value in leaf.item._said() if leaf.item is item else (  # of a group's slots now, and the group's own
-                *(x for x in leaf.item._said() if x[1].node is not None), *(x for x in item._said() if x[1].node is None)):
+        for what, h, value in says:
             if what == "foreground":
                 front = value
-            elif what != "order":
-                say(1, self._tell, h, what, value, sets={(what, id(h)): value}, own=leaf.item._writes_own_clips())
+            elif not asks:
+                say(1, self._tell, h, what, value, sets={(what, id(h)): value}, own=item._writes_own_clips())
+        if asks and any(what != "foreground" for what, *_ in says):
+            sets = {(what, k): value for what, h, value in says if what != "foreground" for k in self._ever([h])}
+            say(1, self._tell_what_is_there, item, sets=sets, asks=asks, own=item._writes_own_clips(), rank=_FINDS)
         if front is not _NOTHING:
-            its = _family(given) if front is False else {id(h): h for h in given}
-            say(1, self._forward, its, given if front else [], sets={**_all("foreground", its, bool(front)), _LISTED: None})
+            its = self._ever(given) if front is False else {id(h): h for h in given}
+            say(1, self._forward, given, front, asks=self._asks_who(given) if front is False else (), rank=_FINDS if front is False else None,
+                sets={**_all("foreground", its, bool(front)), _LISTED: None})
+        if grows := vars(item).get("_grows"):
+            say(2, self._grow, *grows, sets={})
         joins, leaves = item._presence() if getattr(item, "_layout_calls", None) else ((), ())
         if getattr(item, "introducer", False):
-            its = self._holds(mobjects)
-            say(2, self._come, given, its, sets=_all("stage", {**its, **dict.fromkeys(map(id, given))}, True))
+            its = self._ever(mobjects)
+            say(2, self._come, given, mobjects, rank=_COMES, sets={**_all("stage", {**its, **dict.fromkeys(map(id, given))}, True),
+                                                                   **{("who", k): object() for k in self._lots(its)}})
         elif type(item).__name__ == "TransformFromCopy":
             joins = [item.target_mobject]
+            say(2, self._again, joins, rank=_COMES, sets={("who", k): object() for k in self._lots(self._ever(joins))})
         if joins:
-            say(6, self._come, joins, _family(joins), sets=_all("stage", _family(joins), True), edge="end")
-        if gone := self._holds([*(given if getattr(item, "remover", False) else ()), *leaves]):
-            say(3, self._go, gone, given, sets=_all("stage", gone, False), edge="end")
+            say(6, self._come, joins, joins, sets=_all("stage", _family(joins), True), edge="end")
+        if self.both_ways and (its := given if getattr(item, "remover", False) else mobjects if getattr(item, "introducer", False) else ()):
+            say(4, self._begin, its, sets=_all("way", self._ever(its), item), own=True)
+        if gone := [*(given if getattr(item, "remover", False) else ()), *leaves]:
+            say(3, self._go, gone, isinstance(item, Remove), sets=_all("stage", self._ever(gone), False),
+                asks=(*self._asks_who(gone), *(_all("way", self._ever(gone), None) if self.both_ways else ())), edge="end")
         return sorted(out, key=lambda s: s.turn[-1])
 
+    def _may_be_there(self, swaps) -> bool:
+        """Whether something of what comes is on the stage by now, or may be by where it takes another's place."""
+        ids = {k for w in swaps for k in _family([w.new])}
+        return not (self.here | self.brought).isdisjoint(ids) or sum(
+            not ids.isdisjoint(_family([w.new])) for its in self.swaps for w in its) > len(swaps)
+
     # -- what is said ----------------------------------------------------------------------------
-    def _holds(self, handles) -> dict:
-        """`{id: handle}` of `handles` and what each holds as the play begins: what took a member's place, not that."""
-        out, slots = _family(handles), self.state._occupants
-        if slots is None or not self.holder:
-            return out
-        now = _family([v for h in handles if (v := slots.view(h)) is not h])
-        return {k: h for k, h in out.items() if h.node is None or k in now or any(h is x for x in handles)} | {
-            k: h for k, h in now.items() if h.node is not None} if now else out
+    def edited(self, h, now, name: str) -> None:
+        """A line changed by `h.<name>` what that means there, `now`."""
+        from palladion.expr import call_site
 
-    def _by_now(self, family, given) -> dict:
-        """`family` with what this play has put in the place of a member, of what it was `given`."""
-        out, named = {}, set(map(id, given))
-        for k, h in family.items():
-            while id(h) in self.taken and id(h) not in named:
-                h = self.taken[id(h)]
-            out |= {k: h} if id(h) == k else _family([h])
-        return out
+        if now is h:
+            self.edits.pop(id(h), None)
+        else:
+            self.edits[id(h)] = h, now, name, call_site()[:2]
 
-    def _come(self, given, family) -> None:
-        family = self._by_now(family, given) if self.taken else family
+    def _take(self, item, source, target) -> object:
+        """`Members.take`, the change it made; warns where what comes back was meant to have been changed by its name."""
+        import warnings
+
+        from .presence import OffScreenWarning
+
+        self.members.take(item, source, target, self)
+        change = self.members.moments[-1].changes[-1]
+        for i in self.edits.keys() & change.came:
+            h, now, name, site = self.edits.pop(i)
+            warnings.warn_explicit(OffScreenWarning(
+                f"`{name}` of {which(h)} is made to {which(now)}, which stood for it by this line, and {_said(item)} then brings "
+                "the first back as it was. To change that one, do it while it is on the screen itself, or once what stood for "
+                "it is off (`scene.remove(b)`)"), OffScreenWarning, *site)
+        return change
+
+    def _again(self, handles) -> None:
+        """`handles` come on by their own names."""
+        its = [h for h in handles if self.members.touches(h)]
+        if its:
+            self.members.begin()
+        for h in its:
+            self._take(self.by, None, h)
+
+    def _come(self, given, handles) -> None:
+        its = self._its(handles, itself=True)
+        self._again(handles)
+        self._put(given, its)
+
+    def _grow(self, into, joins, before, leaves) -> None:
+        self.members.begin()
+        self.members.grow(self.by, into, joins, before, leaves)
+
+    def _put(self, given, family) -> None:
         self.pinned.update(family)
         self.pinned.update((id(h), h) for h in given)
         self.put.update(map(id, given))
         self.here |= family.keys()
         self.seen |= family.keys()
 
-    def _go(self, family, given=()) -> None:
-        family = self._by_now(family, given) if self.taken else family
+    def _begin(self, handles) -> None:
+        """`self.by` begins to take `handles` off, or to bring them on."""
+        self.last.update(dict.fromkeys(self._its(handles), self.by))
+
+    def _go(self, handles, itself: bool, unasked=None) -> None:
+        """What brings one of `handles` on again, or takes it off itself, before this is done, has it (`takeover.Returns`)."""
+        if itself:  # `scene.remove(a)` takes nothing off where all of `a` was replaced, which the build says
+            handles = [h for h in handles if self.members.replaced(h, self) is None]
+        self._off({k: h for k, h in self._its(handles, itself=itself).items() if self.last.get(k, self.by) is self.by})
+
+    def _off(self, family) -> None:
         self.pinned.update(family)
         self.put -= family.keys()
         self.here -= family.keys()
 
+    def _tell_what_is_there(self, item, unasked) -> None:
+        try:
+            now, _ = self.state.on_what_stands(item)
+        except (DiagnosticError, NotImplementedError):  # the build says so
+            now = item
+        for what, h, value in now._said():
+            if what not in ("foreground", "order"):
+                self._tell(h, what, value)
+
     def _tell(self, h, what: str, value) -> None:
+        h = self.state.made_for(h)
         if what == "z_index":
             self.pinned[id(h)] = h
             self.told.add(id(h))
@@ -303,35 +528,88 @@ class Facts:
         with settling():
             getattr(self.state.touch(h), f"_put_{what}")(value)
 
-    def _forward(self, its, given) -> None:
+    def _forward(self, given, front, unasked=None) -> None:
+        """`given` in front (`front`), or no more by itself (None), or with all it means and holds there (False)."""
         from .scene import _restructured
 
+        its = self._its(given) if front is False else {id(h): h for h in given}
         self.pinned.update(its)
-        self.front = _restructured(self.front, set(its)) + list(given)
+        self.front = _restructured(self.front, set(its), facts=self) + (list(given) if front else [])
 
-    def _take(self, swap: _Taken, unknown) -> None:
-        zs = [own_z(self.state.state(m)) for m in swap.its if self.there(m)]
-        if zs and swap.highest:
-            zs.sort(key=lambda z: z if isinstance(z, (int, float)) else 0.0)
-        swap.unknown, swap.z = unknown, zs[-1] if zs else None
-        self._go(self._holds([swap.old]), [swap.old])
+    def _change_places(self, its: list, rivals: dict) -> None:
+        """What `its`, the beginnings or ends of animations at one moment, put in the place of another: each finds what was
+        there before all of them."""
+        names, places, come = [], [], set()  # who stands for whom from here on; who is there; what comes with these
+        for s in its:
+            swaps, edge = s.args
+            for w in swaps:
+                if edge == "start":
+                    new = _family([w.new]).keys()
+                    w.late = w.shape and (self.there(w.new) or not come.isdisjoint(new))
+                    come |= new
+                if w.late == (edge == "end"):
+                    names.append((s, w))
+                if (w.fades or w.late) == (edge == "end"):
+                    places.append((s, w))
+        for s, w in names:
+            with contextlib.suppress(WhichOne):  # the build says so
+                w.was = self.members.name(w.old, self)
+            w.gone = self._its([w.was])
+            w.apart = id(w.was) in self.put or not self.on_stage(w.was)
+        for s, w in places:
+            w.unknown, w.z = self._unasked(s, rivals), {} if _inside(w.was) else self._depths(w)
+        if names:
+            self.members.begin()
+        for s, w in names:
+            self.by = w.item
+            s.made = [*(s.made or ()), change := self._take(w.item, w.old, w.new)]
+            self.took.update((id(new), old) for old, new in change.went)
+        for s, w in names:
+            if w.fades:
+                self._put([w.new], self._its([w.new], itself=True))
+        for _, w in places:
+            self._off(w.gone)
+        come = {id(w.was): w.new for _, w in reversed(places)}
+        self.front = [come.get(id(h), h) for h in self.front]
+        for _, w in places:
+            self._place(w)
 
-    def _place(self, swap: _Taken) -> None:
-        new, old = swap.new, swap.old
-        self._come([new], self._holds([new]))
+    def _place(self, w: _Swap) -> None:
+        new, old = w.new, w.was
+        self._put([new] if w.apart else [], self._its([new], itself=True))
         self.pinned[id(old)] = old
-        self.holder[id(old)] = self.taken[id(old)] = new
-        self.took[id(new)] = old
-        self.front = [new if h is old else h for h in self.front]
         self._give_order(_drawn(old), _drawn(new))
-        for m in _drawn(new) if swap.z is not None else ():
+        for m in (m for m in _drawn(new) if id(m) in w.z):
             if id(m) in self.told or m.node is not None and "_z_said" in vars(m.node) or not self._agree(own_z(m), 0):
                 continue  # it was given one of its own
             self.unknown.pop(("z_index", id(m)), None)
-            if swap.unknown is not None:
-                self.unknown["z_index", id(m)] = swap.unknown
-            elif not self._agree(own_z(self.state.state(m)), swap.z):
-                self._have(m, "z_index", swap.z)
+            if w.unknown is not None:
+                self.unknown["z_index", id(m)] = w.unknown
+            elif not self._agree(own_z(self.state.state(m)), w.z[id(m)]):
+                self._have(m, "z_index", w.z[id(m)])
+
+    def _depths(self, w: _Swap) -> dict:
+        """The `z_index` that each object of what comes finds in its place, by its id: that of the one it comes out of, or,
+        of what fades into another's place, that of the highest."""
+        from palladion.morph.family import align, tree
+
+        zs = {id(m): own_z(self.state.state(m)) for m in _drawn(w.was) if m.node is not None and self.there(m)}
+        new = _drawn(w.new)
+        if not zs:
+            return {}
+        z = max(zs.values(), key=lambda z: z if isinstance(z, (int, float)) else 0.0) if w.fades else next(iter(zs.values()))
+        out = dict.fromkeys(map(id, new), z)
+        if w.fades or all(self._agree(z, other) for other in zs.values()):
+            return out
+        old = {id(x): m for m in _drawn(w.was) if m.node is not None for x in m.get_family()}
+        to = {id(x): m for m in new if m.node is not None for x in m.get_family()}
+        found = {}
+        with contextlib.suppress(ValueError):  # the build says so
+            for a, b in align(tree(w.was), tree(w.new), type(w.item).__name__):
+                if not b.faded and id(a.handle) in old and id(b.handle) in to:
+                    found.setdefault(id(to[id(b.handle)]), zs.get(id(old[id(a.handle)])))
+        out |= found
+        return {k: z for k, z in out.items() if z is not None}
 
     def _give_order(self, old: list, new: list) -> None:
         """What takes another's place lies where it was told to, unless told itself (`named_order`)."""
@@ -372,13 +650,17 @@ class Facts:
                         rivals.setdefault(id(said[j]), []).append(said[i])
                     else:
                         after[j if first else i].add(i if first else j)
-        turns = [said[i] for unit in _in_turn(after, []) for i in unit]
-        done: set = set()
-        for s in turns:  # beside each, only those already carried out
-            if id(s) in rivals:
-                rivals[id(s)] = [r for r in rivals[id(s)] if id(r) in done]
-            done.add(id(s))
-        return turns, rivals
+        return [said[i] for unit in _in_turn(after, []) for i in unit], rivals
+
+    @staticmethod
+    def _together(a: _Said, b: _Said, order) -> bool:
+        """Whether the two are at one moment, and nothing puts one after the other."""
+        if a.edge != b.edge or a.place is b.place:
+            return a.edge == b.edge and a.share == b.share
+        if a.edge is None or order.listed(a.place, b.place) is not None:
+            return False
+        p, q = (id(a.place), a.edge), (id(b.place), b.edge)
+        return order._least_after(p, q, 0) and order._least_after(q, p, 0)
 
     def _first(self, a: _Said, b: _Said, order) -> bool | None:
         """Whether `a` comes before `b`; None where nothing says."""
@@ -395,10 +677,12 @@ class Facts:
             return x < y if apart or tie is (x < y) else None
         if (listed := order.listed(a.place, b.place)) is not None:
             return listed
+        # two that begin together each find what was there before them; else one begins a frame or more before the other
+        alike = a.rank == b.rank == _SWAP and a.edge == b.edge and not self._together(a, b, order)
         for by in filter(None, (order, order.kept())):
             for one, other, sooner in ((a, b, True), (b, a, False)):
                 p, q = (id(one.place), one.edge or "end"), (id(other.place), other.edge or "start")
-                least = order.core.frame if by._least_after(p, q, order.core.frame) else 0 if by._least_after(
+                least = order.core.frame if by._least_after(p, q, order.core.frame) else 0 if not alike and by._least_after(
                     p, q, 0) and self._ends_first(one, other, one.turn[1] < other.turn[1]) else None
                 if least is not None:
                     if by is not order:
@@ -409,6 +693,8 @@ class Facts:
     @staticmethod
     def _ends_first(a: _Said, b: _Said, listed: bool) -> bool | None:
         """Whether `a` is taken first where the two are at one moment; None where that goes by what is not known."""
+        if a.rank != b.rank and None not in (a.rank, b.rank) and a.ends is b.ends is False:
+            return a.rank < b.rank
         stage = any(fact == "stage" for fact, _ in a.sets.keys() & b.sets.keys())
 
         def turns(s: _Said) -> tuple:  # what ends, what is done at once, and what begins to show or to leave

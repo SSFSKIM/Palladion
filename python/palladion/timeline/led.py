@@ -1,0 +1,144 @@
+"""What a group that follows something does to what comes in the place of one of its members.
+
+`g.always.next_to(dot)` is written in each member of `g`, as it is at that line, so nothing that draws stands for the group's own
+way. What takes the place of a member goes along (`carried.py`) with a node that draws nothing and stands where the follow alone
+has that member: a `Lead`. An item of a layout has it by what the layout follows. What was said of a member by itself is that one's
+own, and no other's; so is what was said of a group that is replaced as a whole; and what is drawn in a layer goes with that.
+"""
+
+from __future__ import annotations
+
+from palladion import expr as X
+from palladion.animation.follows import Follows, From
+from palladion.core import Group, Node
+from palladion.core.nodes import _Container
+from palladion.core.properties import PLACING
+from palladion.mobject.frame import is_live
+from palladion.mobject.values import is_expr
+
+
+class Lead:
+    """Where the member `h` of a group, or the layout it is an item of, which `source` draws, stands by what that follows. `by`: the
+    notes that `together.follows` made of it, or the id of the layout; `why`: why nothing can go by it."""
+
+    def __init__(self, h, source: Node, by, why: str = ""):
+        self.h, self.source, self.by, self.why, self.node = h, source, by, why, None
+
+    def made(self, site) -> Lead:
+        self.node = Group(type_name="Lead")
+        self.node.site = site
+        for prop in PLACING:
+            setattr(self.node, prop, self.source.base(prop))
+        return self
+
+    def goes(self, went: dict) -> bool:
+        """Whether what follows is all replaced."""
+        return self.by in went if isinstance(self.by, int) else not self.by.isdisjoint(whole(went))
+
+    def get_family(self) -> list:
+        return [self]
+
+    def __repr__(self):
+        return f"what the group of {self.h!r} follows"
+
+
+class Lines:
+    """What lines after a play gave something to go by, each from when it is taken."""
+
+    def __init__(self):
+        self.of: dict[int, list] = {}  # id of a node -> `(the line, what `together.follows` noted of it)`
+
+    def take(self, item) -> None:
+        for _, n, prop, _, _ in item._sets if isinstance(item, Follows) else ():
+            if prop in PLACING and all(x is not item for x, _ in self.of.get(id(n), ())):
+                self.of.setdefault(id(n), []).append((item, item._notes.get(id(n), (0,))))
+
+    def noted(self, n: Node, h) -> frozenset:
+        """What was noted of each follow that places `n`, which draws `h`."""
+        base = vars(h).get("_follows", (0,)) if is_live(*_placing(n)) else ()
+        return frozenset((*base, *(note for _, notes in self.of.get(id(n), ()) for note in notes)))
+
+    def exprs(self, n: Node) -> list:
+        """What says where `n` stands."""
+        return [e for es in self.ways(n).values() for e in es]
+
+    def ways(self, n: Node) -> dict:
+        """`{(property, component): what says it}`."""
+        out: dict[tuple, list] = {}
+        its = [(prop, n.base(prop)) for prop in PLACING]
+        its += [(prop, value) for item, _ in self.of.get(id(n), ()) for _, x, prop, value, _ in item._sets if x is n and prop in PLACING]
+        for prop, value in its:
+            for i, v in enumerate(value if isinstance(value, tuple) else (value,)):
+                if is_expr(v := v.by if isinstance(v, From) else v):
+                    out.setdefault((prop, i), []).append(v)
+        return out
+
+
+def lead(h, went: dict, lines: Lines) -> Lead | None:
+    """What has `h`, which draws and goes, stand by a value with the rest of its group or its layout; None where nothing does.
+    `went`: all that goes, by its id."""
+    n, up, inside = h.node, h.node.parent, []
+    while isinstance(up, _Container):
+        if id(owner := getattr(up, "_palladion_owner", None)) not in went and (is_live(*_placing(up)) or id(up) in lines.of):
+            inside.append((up, id(owner)))
+        up = up.parent
+    drawn_in = None if up is None or up.parent is None else getattr(up, "_palladion_owner", None)
+    noted = lines.noted(n, h)
+    by = noted - {0} - whole(went)
+    if drawn_in is not None and inside or not by and not inside:
+        return None
+    if drawn_in is not None:
+        return Lead(h, n, by, f"it is in {drawn_in!r}, which is drawn as one: have that follow it")
+    if len(inside) > 1 or inside and (noted or isinstance(inside[0][0].parent, _Container)) or by and by != noted:
+        return Lead(h, n, by, "something else says where it stands too, beside that")
+    return Lead(h, *inside[0]) if inside else Lead(h, n, by)
+
+
+def comers(change, went: dict) -> list[tuple]:
+    """`(what comes, what draws and goes in its place)` of a change; `went`: all that goes, by its id."""
+    out: dict[int, tuple] = {}
+    for s, t in change.went:
+        if s.node is not None:
+            out.setdefault(id(t), (t, []))[1].append(s)
+    for ids, _, t in change.several:
+        its = [went[i] for i in ids if i in went] if id(t) not in out else []  # the parts of what goes as one
+        held = {id(x.node) for x in its}
+        out.setdefault(id(t), (t, []))[1].extend(x for x in its if not _held(x.node.parent, held))
+    return list(out.values())
+
+
+def _held(n: Node | None, by: set) -> bool:
+    while n is not None and id(n) not in by:
+        n = n.parent
+    return n is not None
+
+
+def whole(went: dict) -> frozenset:
+    """What was noted of the groups that go as a whole."""
+    return frozenset(note for x in went.values() if x.node is None for note in vars(x).get("_follows", ()))
+
+
+def reads(exprs: list) -> tuple[dict, bool]:
+    """The nodes by which `exprs`, and what those go by in turn, change, with what holds and what is in each, by their ids; and
+    whether time does."""
+    from .presence import _above, _read_targets, _stated_exprs, _subtree
+
+    by_time, out = False, {}
+
+    def leaf(e):
+        nonlocal by_time
+        by_time = by_time or e.op == X.Op.Time
+
+    while exprs:
+        X.replace_leaves(tuple(exprs), leaf)
+        its = {id(n): n for r in _read_targets(exprs) if not r.captured for n in (*_above(r.node), *_subtree(r.node)) if id(n) not in out}
+        out |= its
+        exprs = [e for n in its.values() for e in _stated_exprs(n)]
+    return out, by_time
+
+
+def _placing(n: Node) -> list:
+    return [v for b in map(n.base, PLACING) for v in (b if isinstance(b, tuple) else (b,))]
+
+
+__all__ = ["Lead", "Lines", "comers", "lead", "reads"]

@@ -1,9 +1,8 @@
 """What an authored handle stands for when a timeline item begins (AD15).
 
-A replacement edits an owner's list: after `ReplacementTransform(p, t)`, a listed `VGroup(p, r)` stands for `t` and `r`.
-Keep the edits keyed by identity, not by drawable node: an object can be in two lists when only one of them is edited.
-While it runs `t` is already in `p`'s place, so `p` itself stands for `t`, and so does its slot in a list; an action of
-`p` or of the list that begins meanwhile acts on `t`. Nothing here changes an authored handle.
+Who stands for whom is asked of `members.Members`: here are the moments it is asked for, by the times the compile has
+worked out. From where a replacement begins, an action of what it took the place of, or of a group that held that, acts on
+what stands there now. Nothing here changes an authored handle.
 
 What a `Transform` makes of an object stays that object's (`shapes.py`). Two things of it are known only here: whether
 each of its members has a fill now, and what draws an object that drew nothing before.
@@ -13,17 +12,21 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import cached_property
 
 from palladion.mobject.collection import projection as _group
 from palladion.mobject.handle import Mobject
-from palladion.mobject.membership import members_now
+from palladion.mobject.membership import CARRIER, members_now
+
+from .members import Members, WhichOne, _said, by_the_author, declared, swaps, told_late, which
+from .members import _family as _in
+from .seats import drawn_now
 
 
 @dataclass(frozen=True, eq=False)
 class Stands:
     tree: Mobject
     nodes: tuple
-    via: tuple
 
 
 def _site(item):
@@ -41,124 +44,482 @@ def _family(root):
             stack.extend(reversed(members_now(h)))
 
 
+class _When:
+    """The moment `item` begins (`members.Members`)."""
+
+    def __init__(self, lens, item):
+        self.lens, self.item = lens, item
+        self._after: dict[tuple, bool] = {}
+        self._there: dict[int, bool] = {}
+
+    def counts(self, change) -> bool:
+        return self.after(change.item, change.ends)
+
+    def after(self, play, ends: bool | None = None) -> bool:
+        """Whether `play`, which changes who stands for whom, has done it: it does as it begins, or at its end
+        (`ends`; None: as `Lens.late` has it). At one time that nothing puts in order it comes before all but its like,
+        what starts as a copy, and what only says something (`x.animate(run_time=0).set_order(...)`) and is written before
+        it."""
+        got = self._after.get((id(play), ends))
+        if got is None:
+            if self.lens.late(play) if ends is None else ends:
+                return play is not self.item and self.lens.over(play, self.item, need=True)
+            got = None if play is self.item else self.lens.begun(play, self.item)
+            if got is None:
+                listed = self.lens.compiler.listed
+                got = not _takes_as_it_was(self.lens, self.item) and not (
+                    play is not self.item and only_says(self.item) and listed(self.item) < listed(play))
+            self._after[id(play), ends] = got
+        return got
+
+    def there(self, h) -> bool:
+        got = self._there.get(id(h))
+        if got is None:
+            got = self._there[id(h)] = self.lens.there(h, self)
+            if not got and self.lens.members.touches(h):  # what it brought may all have been replaced since
+                got = self._there[id(h)] = any(map(self.there, self.lens.members.members(h, self)))
+        return got
+
+    def leaves(self, h) -> bool:
+        """Whether something that takes `h` off has begun."""
+        return self.lens.leaves(h, self)
+
+    def refuse(self, why: str):
+        raise WhichOne("MANIM_FORM_UNSUPPORTED", f"{_said(self.item)} {why}", *self.item.site[:2])
+
+
 class Lens:
-    """One compile's history of the lists its replacements edit; consumers may ask about any point of it."""
+    """One compile's answer to who stands for whom at any point of it."""
 
     def __init__(self, compiler):
         self.compiler = compiler
         self._restore: list[tuple] = []
         self._bound: list[tuple] = []
         self._origins: dict[int, tuple] = {}
-        self._replacing: dict[int, list] = {}  # handle id -> the replacements of it
-        for it in compiler.items:
-            if _replaces(it) and getattr(it, "_between", None) is None:
-                self._replacing.setdefault(id(it.mobject), []).append(it)
+        self._begun: dict[tuple, bool | None] = {}
+        self._moments: dict[int, _When] = {}
+        self._swaps: dict[int, list] = {}
+        self._rows: dict[tuple, set] = {}  # what an item brings on or takes off, by the ids of the nodes
+        self._absent: dict[tuple, set] = {}
+        self._late: set[int] = set()  # the ids of the replacements that put something in its place where they end
+        self._ending: dict[int, list] = {}  # id of one of these -> those that end with it
         # What a `set(placement=...)` puts back, and what goes beside a layout of those once one of its items stands apart.
         self._put_back = {id(h) for it in compiler.items for targets in vars(it).get("_placements", ()) for h, _ in targets}
         self._besides: dict[int, Mobject] = {}
 
+    def moved(self) -> None:
+        """Some objects have another node above them now (`Seats.take`)."""
+        self._moments.clear()
+        self._rows.clear()
+
+    # -- the moments ------------------------------------------------------------------------------
+    def begun(self, play, item) -> bool | None:
+        """Whether `play` has begun when `item` begins; None where they begin at one time and nothing puts them in order."""
+        key = id(play), id(item)
+        if key not in self._begun:
+            self._begun[key] = self._has_begun(play, item)
+        return self._begun[key]
+
+    def _has_begun(self, play, item) -> bool | None:
+        c = self.compiler
+        if play is item or c._holds(play, item) or c._holds(item, play):
+            return False
+        if c._before(play, item):
+            return True
+        if c._before(item, play):
+            return False
+        a, b = self.interval(play), self.interval(item)
+        if a is b or c._instant_of(c.item_of[id(a)], "start") == c._instant_of(c.item_of[id(b)], "start"):
+            return None
+        (first, _), (second, _) = self._spans(play, item, "begins")
+        return None if first == second else first < second
+
+    def _spans(self, play, item, what: str) -> tuple:
+        """The frames over which each of the two plays."""
+        c = self.compiler
+        if c._frames(need=False) is None or (got := c._solved_pair(self.interval(play), self.interval(item))) is None:
+            from .shapes import ShapeOrder
+
+            raise ShapeOrder(
+                "MANIM_FORM_UNSUPPORTED",
+                f"{_said(item)} reaches what {_said(play)} changes, and the timeline does not say which {what} first. "
+                "Put the two in a Sequential, or start one `.at(other.start + seconds)`", *item.site[:2])
+        return got
+
+    def interval(self, item):
+        return self.compiler._timed(self.played(item))
+
+    def played(self, item):
+        """`item`, or the lagged group it is a member of, with which it begins (`Compiler.clock`)."""
+        while (group := self.compiler.member_group.get(id(item))) is not None:
+            item = group
+        return item
+
+    def moment(self, item) -> _When:
+        got = self._moments.get(id(item))
+        if got is None:
+            got = self._moments[id(item)] = _When(self, item)
+        return got
+
+    def swaps(self, item) -> list:
+        """`(what goes, what takes its place)` of each replacement that `item` is."""
+        got = self._swaps.get(id(item))
+        if got is None:
+            got = self._swaps[id(item)] = swaps(item)
+        return got
+
+    @property
+    def changers(self) -> bool:
+        """Whether anything changes who stands for whom."""
+        return bool(self.members.moments)
+
+    def late(self, play) -> bool:
+        """Whether what `play` puts in the place of another is in sight as it begins, or comes at that time by one written
+        before. It stays where it is, and the other one goes there, and gives way to it at the end."""
+        self.members  # worked out with them
+        return id(play) in self._late
+
+    def puts(self, item) -> list:
+        """What stays where `item` ends: what it puts in the place of another, and what those do that end with it, where
+        they do so then."""
+        return [t for x in self._ending.get(id(item), (item,)) for _, t in self.swaps(x)]
+
+    @cached_property
+    def members(self) -> Members:
+        """The changes in time, each worked out from those before it."""
+        out = self.__dict__["members"] = Members()
+        items = self.compiler.items
+        gone = {id(m) for item in items for source, _ in self.swaps(item) for m in _family(source)}
+        waits: list[tuple] = []  # (what changes who stands for whom, whether it does so at its end), in time
+        for item in items if gone or any("_grows" in vars(item) for item in items) else ():
+            for ends in (False, True):
+                if not ends and (self.swaps(item) or "_grows" in vars(item)) or any(
+                        id(m) in gone for h in _comes(item, "end" if ends else "start") for m in _family(h)):
+                    self._put(waits, (item, ends))
+        while waits:
+            now = [waits.pop(0)]
+            while waits and all(self._order(x, waits[0]) is None for x in now):
+                now.append(waits.pop(0))
+            whens = {id(item): _When(self, item) for item, _ in now}
+            for k, (item, ends) in enumerate(now):
+                if not ends and getattr(item, "_changes_shape", False) and any(
+                        self.shows(self._draws(item, t), whens[id(item)]) or _put_by(self, now[:k], t)
+                        for _, t in self.swaps(item)):
+                    self._late.add(id(item))
+            puts = [item for item, ends in now if ends == self.late(item)]
+            comes = [(item, h, ends) for item, ends in now for h in (_comes(item, "end") if ends else () if self.late(item) else
+                                                                     _comes(item))]
+            if len(ends_now := [item for item in puts if self.late(item)]) > 1:
+                self._ending.update((id(item), ends_now) for item in ends_now)
+            for item, other in ((x, y) for x in puts if self.late(x) for y, ends in waits if ends and self.late(y)):
+                if t := next((t for _, t in self.swaps(item) for s, _ in self.swaps(other) if not _in(t).keys().isdisjoint(_in(s))), None):
+                    whens[id(item)].refuse(f"puts {which(t)} in its place where it ends, and {_said(other)} still changes that into "
+                                           "another then. Give the two one length, or have one begin after the other")
+            if puts or comes:
+                out.begin()
+            for item in puts:
+                for source, target in self.swaps(item):
+                    out.take(item, source, target, whens[id(item)])
+            for item, h, ends in comes:
+                out.take(item, None, h, whens[id(item)], ends)
+            for item, ends in now:
+                if not ends and (grows := vars(item).get("_grows")):
+                    out.grow(item, *grows)
+            for item, ends in now:
+                if not ends and self.late(item):
+                    self._put(waits, (item, True))
+        return out
+
+    def _in_group(self, play, item) -> tuple | None:
+        """When each of the two plays within the lagged group that both begin with, `(start, end)` in parts of its time."""
+        from .composition import AnimationGroup
+
+        group = self.played(item)
+        if self.interval(play) is not self.interval(item) or not isinstance(group, AnimationGroup):
+            return None
+        its = _within(group, play), _within(group, item)
+        return None if None in its else its
+
+    def _draws(self, item, h) -> set:
+        """The ids of the nodes that draw `h` as `item` begins."""
+        from palladion.core.nodes import DRAWS
+
+        from .presence import _subtree
+
+        return {id(n) for top in self.at(item, h, itself=True).nodes for n in _subtree(top) if isinstance(n, DRAWS)}
+
+    def _put(self, waits: list, x: tuple) -> None:
+        """`x` among `waits`, by its time."""
+        k = len(waits)
+        while k and self._order(x, waits[k - 1]):
+            k -= 1
+        waits.insert(k, x)
+
+    def _order(self, x: tuple, y: tuple) -> bool | None:
+        """Whether the change `x`, `(its item, whether at its end)`, comes before `y`; None where they come at one time."""
+        (a, ends), (b, end) = x, y
+        if ends != end:
+            return self.over(a, b, need=True) if ends else not self.over(b, a, need=True)
+        if not ends:
+            return self.begun(a, b)
+        if (a is b) or self.interval(a) is self.interval(b):
+            return None
+        c = self.compiler
+        if c._before(a, b) or c._before(b, a):
+            return c._before(a, b)
+        (_, first), (_, second) = self._spans(a, b, "ends")
+        return None if first == second else first < second
+
+    # -- who is on the screen, for the few questions that go by it ------------------------------------
+    @cached_property
+    def _reach(self) -> dict[int, list]:
+        """By the id of a node: what may bring it on or take it off, `(its place in the script, the item)`."""
+        from .presence import _subtree
+
+        to, out, self._reached = {}, {}, {}
+        for item in self.compiler.items:
+            for source, target in self.swaps(item):
+                for m in _family(source):
+                    to.setdefault(id(m), []).append(target)
+            if grows := vars(item).get("_grows"):
+                to.setdefault(id(grows[0]), []).extend(grows[1])
+        for k, item in enumerate(self.compiler.items):
+            stack, seen, nodes = [*_comes(item), *_comes(item, "end"), *_goes(item), *(
+                h for pair in self.swaps(item) for h in pair)], set(), set()
+            while stack:
+                for m in _family(stack.pop()):
+                    if id(m) not in seen:
+                        seen.add(id(m))
+                        stack += to.get(id(m), ())
+                        if m.node is not None and id(m.node) not in nodes:
+                            nodes.update(id(n) for n in _subtree(m.node))
+            for i in nodes:
+                out.setdefault(i, []).append((k, item))
+            self._reached[id(item)] = nodes
+        return out
+
+    def beside(self, item) -> list:
+        """What else may bring on, or take off, something of what `item` does."""
+        reach = self._reach
+        return list({id(x): x for i in self._reached.get(id(item), ()) for _, x in reach[i] if x is not item}.values())
+
+    def there(self, h, when: _When) -> bool:
+        """Whether `h`, or something in it, is on the screen as `when.item` begins, by what has begun and what is over."""
+        return self.shows({id(n) for n in h.family_nodes()}, when)
+
+    def shows(self, mine: set, when: _When) -> bool:
+        """`there`, of the nodes with the ids `mine`."""
+        from .presence import _Event, first_what_gives_way
+
+        c, item, events = self.compiler, when.item, []  # `(edge, kind, the ids of what of `mine` comes or goes)`
+        plays = {k: play for i in mine for k, play in self._reach.get(i, ()) if play is not item}
+        for k in sorted(plays):
+            play = plays[k]
+            begun = self.begun(play, item) is True or bool(self.swaps(play)) and not self.late(play) and when.after(play)
+            window = self._in_group(play, item)
+            for edge in ("start", "end") if begun or window and window[0][0] < window[1][0] else ():
+                its = [(kind, ids) for kind in ("out", "in") if (ids := self.row(play, kind, edge) & mine)]
+                if its and (edge == "start" or (window[0][1] <= window[1][0] if window else self.over(play, item, need=True))):
+                    events += [(_Event(0.0, self.interval(play), edge, play, 2 * k + (edge == "end")), *x) for x in its]
+        here = mine & (vars(c).get("present") or c._present_now())
+        for group in c._in_time(events):
+            for _, kind, ids in first_what_gives_way(group, c._before):
+                here = here | ids if kind == "in" else here - ids
+        return bool(here)
+
+    def stays(self, item, node) -> bool:
+        """Whether `node` is in sight as `item` begins, and nothing takes its place then."""
+        from .presence import _subtree
+
+        return self.shows({id(n) for n in _subtree(node)}, self.moment(item)) and not any(
+            self.begun(play, item) is None and id(node) in self.row(play, "out", "start")
+            for _, play in self._reach.get(id(node), ()) if play is not item and self.swaps(play))
+
+    def leaves(self, h, when: _When) -> bool:
+        """Whether something is taking `h` off: it has begun, and isn't over."""
+        mine = {id(n) for n in h.family_nodes()}
+        return any(play is not when.item and self.begun(play, when.item) is not False and not self.over(play, when.item) and
+                   not self.row(play, "out", "end", over=False).isdisjoint(mine)
+                   for play in {k: play for i in mine for k, play in self._reach.get(i, ())}.values())
+
+    def over(self, play, item, need: bool = False) -> bool:
+        """Whether `play` is over when `item` begins. `need`: refuses where the timeline does not say."""
+        c = self.compiler
+        if c.before(play, item):
+            return True
+        if play is item or c._before(item, play) or c._holds(play, item) or c._holds(item, play) \
+                or self.interval(play) is self.interval(item):
+            return False
+        got = self._spans(play, item, "comes") if need else c._solved_pair(self.interval(play), self.interval(item))
+        return got is not None and got[0][1] <= got[1][0]
+
+    def row(self, play, kind: str, edge: str, over: bool = True) -> set:
+        """The ids of the nodes that `play` brings on (`kind` "in") or takes off at its `edge`, by the names it was given: what it
+        puts in another's place is there from where it does. What something brings in again before it is gone never goes, which
+        can be told once `play` is `over`."""
+        from .presence import _subtree
+
+        got = self._rows.get((id(play), kind, edge, over))
+        if got is None:
+            goes, comes = zip(*self.swaps(play)) if self.swaps(play) else ((), ())
+            late, start, returns = self.late(play), edge == "start", self.compiler.returns
+            if kind == "in":
+                its = [*((goes if late else comes) if start else comes if late else ()), *_comes(play, edge)]
+            else:
+                its = () if start and late else goes if start else [*_goes(play), *(goes if late else ())]
+            tops = [n for h in its for n in self.at(play, h, itself=kind == "in").nodes]
+            got = {id(n) for top in tops if kind == "in" or start or not over or returns.of(play, top) is None for n in _subtree(top)}
+            self._rows[id(play), kind, edge, over] = got
+        return got
+
+    # -- the question ----------------------------------------------------------------------------------
     def _origin(self, h):
         return self._origins[id(h)][1] if id(h) in self._origins else h
 
-    def _in_place(self, item, h, inside=()) -> tuple:
-        """What stands in the place of `h` as `item` begins, the target of a replacement of it that runs then, and the
-        replacements that say so, `inside` among them: what one of them put there may hold what it took away."""
-        while (play := next((r for r in self._replacing.get(id(h), ()) if not any(r is x for x in inside)
-                             and self._runs(r, item)), None)) is not None:
-            inside = (*inside, play)
-            h = play.target_mobject
-        return h, inside
+    def itself(self, item, h) -> bool:
+        """Whether `item` means `h` itself, whatever stands for it: it brings it on, or takes it off as `scene.remove`
+        does, or turns something into it."""
+        return h is getattr(item, "target_mobject", None) or _is_remove(item) or any(
+            h is x for x in (*_comes(item), *_comes(item, "end"), *(t for _, t in self.swaps(item))))
 
-    def _runs(self, play, item) -> bool:
-        """Whether `item` begins while `play`, another one, runs, and what `play` puts in the other's place has it by
-        then. What puts one thing in another's place finds both as they are, though another such play begins with it."""
-        shapes = self.compiler.shapes
-        return not (play is item or self.compiler._holds(play, item) or self.compiler._holds(item, play)
-                    or shapes.began(item, play) or shapes.over(play, item) or shapes.beside(play)
-                    or (_replaces(item) or getattr(item, "_changes_shape", False) or hasattr(item, "_takes_place_of"))
-                    and not shapes.began(play, item))
+    def name(self, item, handle):
+        """What the name `handle` means in `item`."""
+        h = self._origin(handle)
+        return self.members.name(h, self.moment(item), itself=self.itself(item, h))
 
-    def at(self, item, handle, *, kind="start"):
-        """Resolve lists and members separately: another collection still holds its original identity."""
-        from .owners import held_selection
+    def family(self, item, handle, but=()) -> list:
+        """What `handle` means in `item` and what that holds then, at any depth. `but`: the ids of nodes, what is in the
+        objects of which is left out."""
+        h, when = self.name(item, handle), self.moment(item)
+        if not but and not self.members.touches(h):
+            return h.get_family()
+        return list(_in(h, lambda x: () if x.node is not None and id(x.node) in but else self.members.members(x, when)).values())
 
-        root = self._origin(handle)
-        if getattr(item, "_layout_calls", None) and any(
-                self.compiler.shapes.last_of(h, item) is not None for h in _family(root)):
+    def slots(self, item, h, itself: bool = False) -> tuple[tuple, frozenset]:
+        """What is in `h` as `item` begins, and by which changes. `itself`: for what `item` means by its own name."""
+        when = self.moment(item)
+        return tuple(self.members.members(h, when, itself=itself)), self.members.changes(h, when)
+
+    def changes(self, item, h) -> frozenset:
+        """The changes that put into `h` what is in it as `item` begins."""
+        return self.members.changes(h, self.moment(item))
+
+    def at(self, item, handle, *, itself: bool | None = None) -> Stands:
+        """What `handle` stands for as `item` begins: itself, or a stand-in with what is in it then."""
+        root, members, shapes = self._origin(handle), self.members, self.compiler.shapes
+        if getattr(item, "_layout_calls", None) and any(shapes.last_of(h, item) is not None for h in _family(root)):
             raise NotImplementedError(
                 f"TRANSFORM_OWNER: {_site(item)} sets the slots of {root!r} after a Transform of one of its items, and a "
                 "layout gives each item the room of the shape it was made with. Play the pose before the Transform, or "
                 "move the items themselves (`item.animate.shift(...)`).")
-        via, answers, seen = {}, {}, set()
+        if not members.touches(root) and not shapes.carries:
+            return Stands(root, tuple(root.family_nodes()))
+        when = self.moment(item)
+        itself = self.itself(item, root) if itself is None else itself
+        if _is_remove(item) and members.replaced(root, when) is not None:
+            return Stands(root, tuple(root.family_nodes()))  # none of it is there any more
+        answers, seen, its = {}, set(), {id(m) for m in _family(root)}
 
-        def resolve(h, inside=()):
-            origin, inside = self._in_place(item, self._origin(h), inside)
-            key = (id(origin), *map(id, inside))
+        def inside(h) -> list:
+            if itself:
+                places, lacks = members.places(h, when, itself=True)
+                if not _is_remove(item):
+                    members._refuse_part(h, lacks, when)
+                places = [p.h for p in places]
+            else:
+                places = members.acts(h, when)
+            had, seats = {id(m) for m in members_now(h)}, self.compiler.__dict__.get("seats")
+            return [m for m in places if (id(m) in had or id(m) not in its)  # what came into it and is elsewhere in the root
+                    and (h.node is not None or seats is None or (s := seats.seat_of(m)) is None or id(s.owner) not in its)]
+
+        def resolve(h):  # what draws an object that comes later is in it for the whole film, and counts from then on
+            key = id(h)
             if key in answers:
                 return answers[key]
             if key in seen:
                 raise RuntimeError("a cycle in a substituted family")
             seen.add(key)
-            held = held_selection(origin, lambda h: self.compiler.owners.held(item, h, kind))
-            old = tuple(members_now(origin))
-            children = old
-            if held is not None:
-                if origin.node is not None and held.changed and not stands_apart(origin, item):
-                    raise NotImplementedError(
-                        f"OWNER_REPLACED: {_site(item)} reads a changed owner with its own node. "
-                        "Name a VGroup of the replacement target and the remaining members instead.")
-                children = held.members
-                via.update((id(e.item), e.item) for e in held.edges)
-            children = (*children, *self.compiler.shapes.drawn_for(item, origin))
-            now = tuple(resolve(k, inside) for k in children)
-            if len(old) == len(now) and all(a is b for a, b in zip(old, now)):
-                view = origin
-            elif origin.node is None or stands_apart(origin, item):
-                view = _group(origin, now)
-                self._origins[id(view)] = (view, origin)
-                if origin.node is not None and id(origin) in self._put_back:
+            old = tuple(members_now(h))
+            now = tuple(resolve(self._origin(k)) for k in (*inside(h), *shapes.drawn_for(item, h)))
+            if len(old) == len(now) and all(a is b for a, b in zip(old, now)) and not (
+                    h.node is not None and h._owns_members() and self._holds_seats(h.node)):
+                view = h
+            elif h.node is None or stands_apart(h, item):
+                view = _group(h, now)
+                if h.node is not None and id(h) in self._put_back:
                     from palladion.mobject.pose import Beside
 
-                    if id(origin) not in self._besides:
-                        self._besides[id(origin)] = Beside(origin, self.compiler)
-                    self._besides[id(origin)].stand_beside(view, item)
+                    if id(h) not in self._besides:
+                        self._besides[id(h)] = Beside(h, self.compiler)
+                    self._besides[id(h)].stand_beside(view, item)
             elif getattr(item, "_layout_calls", None):
                 raise NotImplementedError(
-                    f"TRANSFORM_OWNER: {_site(item)} sets the slots of {origin!r} after a ReplacementTransform of one of "
+                    f"TRANSFORM_OWNER: {_site(item)} sets the slots of {h!r} after a ReplacementTransform of one of "
                     "its items, whose new shape stands where the target stood and has no slot. Play the pose before the "
                     "transform, or move the items themselves (`item.animate.shift(...)`).")
+            elif h._owns_members() and any(id(m) not in {id(x) for x in old} and id(m) not in self._origins and (
+                    (s := self.compiler.seats.seat_of(m)) is None or s.owner is not h) for m in now):
+                view = h  # what came stands beside it, in the scene (`seats.py`)
             else:
-                raise NotImplementedError(
-                    f"TRANSFORM_OWNER: {_site(item)} reaches a changed member of {origin!r} "
-                    "which has its own node. Transform the whole owner instead.")
+                view = _beside(h, now)
+                if h._owns_members():
+                    view._drawn_now = [(n, alone) for n, _, alone in drawn_now(h, members, when)]
+            if view is not h:
+                self._origins[id(view)] = (view, h)
             answers[key] = view
             seen.remove(key)
             return view
 
-        tree = resolve(root)
-        return Stands(tree, tuple(tree.family_nodes()), tuple(via.values()))
+        tree = resolve(members.name(root, when, itself=itself))
+        return Stands(tree, tuple(tree.family_nodes()))
 
-    def view(self, item, handle, *, kind="start"):
-        return self.at(item, handle, kind=kind).tree
+    def _holds_seats(self, node) -> bool:
+        seats = self.compiler.__dict__.get("seats")
+        return seats is not None and id(node) in seats.over
+
+    def out_of(self, item, top) -> set:
+        """The ids of the nodes under `top`, one that `item` brings on, of what isn't in it then: what another took the
+        place of, and what takes a place in it later."""
+        from .presence import _subtree
+
+        got = self._absent.get((id(item), id(top)))
+        if got is None:
+            got, seats = set(), self.compiler.__dict__.get("seats")
+            for owner in {id(o): o for n in _subtree(top) if (o := getattr(n, "_palladion_owner", None)) is not None
+                          and o.node is n and not getattr(o, "LAYS_OUT", False) and self.members.touches(o)}.values():
+                its = {id(m.node) for m in owner.get_family() if m.node is not None}
+                its |= {k for k, s in (seats.under if seats is not None else {}).items() if s.owner is owner}
+                got |= its - {id(m.node) for m in self.at(item, owner, itself=True).tree.get_family() if m.node is not None}
+            self._absent[id(item), id(top)] = got
+        return got
+
+    def left_by(self, item) -> list:
+        """`(what a scene.remove was given, what took its place and stays on the screen)` for each it finds replaced."""
+        if not _is_remove(item) or not self.changers:
+            return []
+        when, out = self.moment(item), []
+        gone = {id(n) for h in item.removes() for n in self.at(item, h).nodes}
+        for h in item.removes():
+            its = self.members.replaced(h, when) or ()
+            if stays := [x for x in its if self.there(x, when) and not all(id(n) in gone for n in x.family_nodes())]:
+                out.append((h, stays))
+        return out
+
+    def view(self, item, handle):
+        return self.at(item, handle).tree
 
     def prepare(self, item):
-        """Keep projected operands through planning, emission and checking.
-
-        The list model must see authored handles, both before planning and
-        at presence. Products of the preparation live until the transaction
-        ends; projected operands are restored before the second model run.
-        """
+        """Has `item` act on what stands for what it names, through planning, emission and checking, until the compile ends."""
         from palladion.mobject.handle import settling
 
-        old = vars(item).copy()
+        old, its = vars(item).copy(), _operands(item)
         self._restore.append((item, old))
-
-        for h in _operands(item):
+        for h in its:
             self.compiler.shapes.settle(item, h)
-        views = {id(h): self.view(item, h) for h in _operands(item)}
+        views = {id(h): self.view(item, h) for h in its}
         changed = any(id(v) != key for key, v in views.items())
         if not _can_prepare(item):
-            if changed:
+            if changed and _changes_something(item):
                 raise NotImplementedError(
                     f"TRANSFORM_CONSUMER: {_site(item)} uses a prebuilt shape or copy of an object one of whose "
                     "members was replaced. Name a VGroup of the replacement's target and the other members.")
@@ -181,38 +542,45 @@ class Lens:
             if replay is None:
                 item._prepare()
 
-    def check_live(self):
-        """A live read of a member a replacement took out of its list, or of the list's box, keeps reading the member,
-        and one of a point that Python worked out from the shape an object was made with keeps to that shape after a
-        `Transform` of it: refused where what reads it is seen after that began."""
-        from palladion.ir.schema_fb import PropertyId
+    def check_told(self) -> None:
+        """Refuses what a class of the author's own says only once it is planned of who comes and who goes, where another
+        object stands for one of those: the others were planned by who stands for whom."""
+        from .animation import Animation
 
-        from .owners import _desc
-        from .presence import _read_targets, _stated_exprs, _subtree
-        from .shapes import _above
+        if not (its := [(x, k) for x in self.compiler.items for k in ("replaces", "introduces", "introduces_at_end", "removes")
+                        if isinstance(x, Animation) and told_late(x, k)]):
+            return
+        known = self.members.named.union(*(c.came for moment in self.members.moments for c in moment.changes))
+        for item, what in its:
+            for x in getattr(item, what)():
+                h = x[1] if what == "replaces" else x[0] if isinstance(x, tuple) else x
+                mine = {id(m) for m in _family(h)}
+                if not known.isdisjoint(mine) or what == "replaces" and any(
+                        not mine.isdisjoint(_in(o)) for y in self.compiler.items if y is not item and
+                        self.begun(y, item) is not True for o in _operands(y)):
+                    self.moment(item).refuse(
+                        f"says in `{what}` what becomes of {which(h)} only once it is planned, and who stands for whom is worked "
+                        "out before that. Say it by an animation of its own beside this one (`FadeOut(x)`, `Remove(x)`, "
+                        "`ReplacementTransform(a, b)`), or leave `_plan` and `_prepare` out of the class")
+
+    def check_live(self):
+        """A live read of a point that Python worked out from the shape an object was made with keeps to that shape after a
+        `Transform` of it, and one of a point of what another took the place of stays with that one: the first is refused
+        and the second warned of, where what reads it is seen after that began."""
+        from .followers import warn_left
+        from .presence import _above, _read_targets, _stated_exprs, _subtree
         from .view import _exprs
 
         compiler = self.compiler
-        affected = {}
-        for edge in compiler.owners.edges:
-            # A plain group's live box has already reduced to reads of its
-            # members, and another group reading a member that changes would
-            # see it move too.
-            if edge.index is not None:
-                for h in _family(edge.source):
-                    if h.node is not None:
-                        affected.setdefault(id(h.node), []).append(edge)
-            if edge.owner.node is not None:  # e.g. the equation draws its parts
-                affected.setdefault(id(edge.owner.node), []).append(edge)
         redrawn = compiler.shapes.redraws() if "shapes" in compiler.__dict__ else {}
-        if not affected and not redrawn:
+        left = {id(m.node): c for moment in self.members.moments for c in moment.changes for s, _ in c.went
+                for m in _family(s) if m.node is not None}
+        if not redrawn and not left:
             return
 
         made = compiler.shapes.made if redrawn else lambda n: n
-        candidates, consumers, points = {}, {}, {}
+        consumers, points, stays = {}, {}, {}
         frames = compiler.model_frames() or {}
-        paints = (PropertyId.FillOpacity, PropertyId.StrokeOpacity, PropertyId.StrokeWidth,
-                  PropertyId.FillColor, PropertyId.StrokeColor)
 
         def before(item, play):
             if item is None:
@@ -232,17 +600,14 @@ class Lens:
                 if read.drawing is not None:
                     continue  # a change of shape's, taken once as it begins
                 consumers.setdefault(id(read.node), []).append((node, item))
-                if not taken and read.channel == "world" and all(made(n) is not read.node for x in (
-                        node, *vars(node).get("_moves", ())) for n in _above(x)) and (
-                        play := redrawn.get(id(read.node))) is not None and item is not play and not before(item, play):
+                if read.channel != "world" or taken or hasattr(node, CARRIER) or any(made(n) is read.node for x in (
+                        node, *vars(node).get("_moves", ())) for n in _above(x)):
+                    continue
+                if (play := redrawn.get(id(read.node))) is not None and item is not play and not before(item, play):
                     points[id(node), id(play)] = node, read.node, play
-                paint = read.channel == "property" and read.property in paints
-                if not read.captured and (paint or read.channel in ("anchor_box", "points_box")):
-                    for edge in affected.get(id(read.node), ()):
-                        if paint and read.node is edge.owner.node or item is edge.item:
-                            continue  # list edits do not change the owner's own paint
-                        if not before(item, edge.item):
-                            candidates[id(node), id(edge)] = (node, edge, paint)
+                if not read.captured and (change := left.get(id(read.node))) is not None and item is not change.item \
+                        and id(node) not in left and not before(item, change.item):
+                    stays[id(node), id(change)] = node, change
 
         nodes = _subtree(compiler.core.root)
         if (view := compiler.s.__dict__.get("_view")) is not None:
@@ -272,15 +637,8 @@ class Lens:
                 seen.add(id(node))
                 if node.parent is not compiler.core.root or node.children:
                     return False
-                departure = compiler.__dict__.get("_tree_departures", {}).get(id(node))
-                if not before(departure, play):
-                    handle = next((h for h in compiler._reached if h.node is node), None)
-                    if handle is None:
-                        return False
-                    listed = compiler.on_lists(handle)
-                    if listed.stop is not None or not listed.spans or any(
-                            span.off is None or not before(span.off.item, play) for span in listed.spans):
-                        return False
+                if any(off is None or not before(off[0], play) for _, off in compiler.on_screen(node)):
+                    return False
                 stack.extend(n for n, item in consumers.get(id(node), ()) if not before(item, play))
             return True
 
@@ -292,20 +650,9 @@ class Lens:
                     f"was made with, and {_site(play)} gives it another. Follow its box, which is that of the shape it "
                     f"has at each moment (`x.always.next_to({name}, UP)`, `{name}.live.get_right()`), or write "
                     "`ReplacementTransform(a, b)` there and follow b.")
-        for node, edge, paint in candidates.values():
-            if gone(node, edge.item):
-                continue
-            if paint:
-                raise NotImplementedError(
-                    f"LIVE_OWNER: {_site(edge.item)} changes a member of {_desc(edge.owner)}. "
-                    "Manim morphs the member's paint during the play. This live read keeps the original paint. "
-                    "To use the final paint from the start, read the replacement target directly, "
-                    "giving up the in-flight colour change.")
-            raise NotImplementedError(
-                f"LIVE_OWNER: {_site(edge.item)} changes the members of {_desc(edge.owner)}. "
-                "In Manim a live follower tracks the moving member through the hand-over, "
-                "then the changed list. This build keeps reading the original list. "
-                "To follow the final members from the start instead, read a fresh Group of those members.")
+        for node, change in stays.values():
+            if not gone(node, change.item):
+                warn_left(node, change)
 
     @contextmanager
     def authored_operands(self):
@@ -321,6 +668,11 @@ class Lens:
             for state, saved in reversed(planned):
                 state.update(saved)
 
+    @property
+    def prepared(self) -> bool:
+        """Whether an item stands with what is there in the place of what it names."""
+        return bool(self._bound)
+
     def restore_operands(self):
         for item, operands, subjects in reversed(self._bound):
             vars(item)["mobjects"] = subjects
@@ -335,18 +687,95 @@ class Lens:
         self._restore.clear()
 
 
-def _operands(item):
-    """Only operands consumed by this item. A group's children each have
-    their own start, possibly after an earlier member of a Succession."""
+def _operands(item) -> list:
+    """What `item` itself acts on or reads. A lagged group's members each have their own start, so of a group these are the
+    `group` it was given and what it names beside its members (what a `Circumscribe` goes round)."""
     from .composition import AnimationGroup
-    from .owners import _named
 
+    out = [h for h in item._handles() if isinstance(h, Mobject)]
     if isinstance(item, AnimationGroup):
-        yield from (h for h, _ in _named(item, AnimationGroup))
-    else:
-        yield from (h for h in item._handles() if isinstance(h, Mobject))
+        inner = {id(_real(m)) for a in item.animations for m in a._handles() if isinstance(m, Mobject)}
+        out = [_real(h) for h in (item.group, *out) if isinstance(h, Mobject) and (h is item.group or id(_real(h)) not in inner)]
     if (source := item.__dict__.get("_copied_source")) is not None:
-        yield source
+        out.append(source)
+    return list({id(h): h for h in out}.values())
+
+
+def _real(h):
+    """The handle of a view (`.animate`'s, `.live`'s), else `h`."""
+    return h.__dict__.get("_real", h)
+
+
+def _takes_as_it_was(lens, item) -> bool:
+    """Whether `item` starts from its object as that is before all that begins with it: a replacement, or a copy's change."""
+    from palladion.morph.morphing import Morphing
+
+    return bool(lens.swaps(item)) or isinstance(item, Morphing) and item._reshapes is None
+
+
+def only_says(item) -> bool:
+    """Whether `item` changes nothing but what is said of an object: its `z_index`, its order, whether it shows."""
+    from palladion.mobject.animate import AnimationBuilder
+
+    return type(item) is AnimationBuilder and not item._layout_calls and bool(item._said()) and not any(
+        v._ops or v._paint or v._values or v.__dict__.get("_cast_ends") for v in item._views.views.values())
+
+
+def _within(group, item) -> tuple | None:
+    """When `item` plays in the lagged `group`, `(start, end)` in parts of the group's own time."""
+    from .composition import AnimationGroup
+
+    whole = group.max_end_time
+    for (start, end), a in zip(group.timings, group._played(), strict=True) if whole else ():
+        got = (0, 1) if a is item else _within(a, item) if isinstance(a, AnimationGroup) else None
+        if got is not None:
+            return tuple((start + (end - start) * x) / whole for x in got)
+    return None
+
+
+def _put_by(lens, plays: list, h) -> bool:
+    """Whether one of `plays`, `(item, whether it is at its end)`, puts `h`, or something in it, on as it begins."""
+    mine = {id(m) for m in _family(h)}
+    return any(id(m) in mine for item, ends in plays if not ends
+               for x in ([t for _, t in lens.swaps(item)] or getattr(item, "_comes_on", tuple)()) for m in _family(x))
+
+
+def _comes(item, edge: str = "start") -> list:
+    """What `item` brings on by its own name, at its start or at its end."""
+    name = "introduces" if edge == "start" else "introduces_at_end"
+    if _by_flags(item, "introducer", name):
+        return [*(item.mobjects if item.introducer else ()), *getattr(item, "_comes_on", tuple)()] if edge == "start" else []
+    its = declared(item, name)
+    return its if edge == "start" else [h for h, _ in its]
+
+
+def _goes(item) -> list:
+    """What `item` takes off at its end."""
+    if _by_flags(item, "remover", "removes"):
+        return list(item.mobjects if item.remover else ())
+    return declared(item, "removes")
+
+
+def _by_flags(item, flag: str, name: str) -> bool:
+    """Whether `item` says who comes or goes by its `introducer` or `remover`, and not by a method of its author's."""
+    from .animation import Animation
+    from .composition import AnimationGroup
+
+    return isinstance(item, Animation) and not isinstance(item, AnimationGroup) and getattr(
+        item, flag, None) is not None and not by_the_author(item, name)
+
+
+def _is_remove(item) -> bool:
+    from palladion.animation.remove import Remove
+
+    return isinstance(item, Remove)
+
+
+def _beside(h, now) -> Mobject:
+    """A stand-in for `h`, which draws something itself, with `now` beside that."""
+    out = object.__new__(type(h))
+    vars(out).update({k: v for k, v in vars(h).items() if k != "_members_view"}, _submobjects=list(now), _parents={})
+    return out
 
 
 def _can_prepare(item):
@@ -355,8 +784,15 @@ def _can_prepare(item):
     # A plain group's group= is a suspension operand, not a precomputed
     # family like LaggedStartMap's. Each member prepares its own operands.
     plain = type(item) in (AnimationGroup, LaggedStart) and item.group is not None
-    return (plain or hasattr(item, "_replay_views") or getattr(item, "_can_defer", False)) and not getattr(
-        item, "_requires_authored_family", False)
+    return plain or hasattr(item, "_replay_views") or getattr(item, "_can_defer", False)
+
+
+def _changes_something(item) -> bool:
+    """Whether `item` does more than say what comes and what goes, which presence asks of what stands there now."""
+    from .animation import Animation
+
+    return not isinstance(item, Animation) or any(
+        getattr(type(item), k) is not getattr(Animation, k) for k in ("changes", "_plan", "_write_clips", "emit"))
 
 
 def stands_apart(h, item) -> bool:
@@ -366,61 +802,70 @@ def stands_apart(h, item) -> bool:
     return getattr(h, "LAYS_OUT", False) and not getattr(item, "_layout_calls", None)
 
 
-def can_project_slots(item):
-    # A change of shape reads its objects' families as they are when it begins (`Shapes.tree`).
-    from palladion.morph.morphing import Morphing
-
-    return _can_prepare(item) and not isinstance(item, Morphing)
-
-
-def _replaces(item) -> bool:
-    from palladion.morph.transform import ReplacementTransform
-
-    return isinstance(item, ReplacementTransform)
-
-
-def slot_sources(root, replaced):
-    """Only an enclosing collection can address a changed slot. Naming
-    the original member directly still names that member."""
-    return (m for m in _family(root) if m is not root and id(m) in replaced)
-
-
-def at_script_cut(item, slots):
-    """Re-record a leaf against the projected operands without changing
-    the actual animation or registering the projection as a parent."""
+def _bound(item, views):
+    """`item` with the stand-ins of `views` (by the id of what each stands for) in place of what it names."""
     import copy
 
-    from palladion.mobject.handle import settling
-    from palladion.mobject.plain_reads import Off
+    local = copy.copy(item)
+    replay = getattr(local, "_replay_views", None)
+    if replay is not None:
+        replay(views)
+    vars(local)["mobjects"] = tuple(views.get(id(h), h) for h in item.mobjects)
+    vars(local).update((k, views[id(v)]) for k, v in vars(item).items() if id(v) in views)
+    return local
 
-    if not can_project_slots(item) or getattr(item, "_layout_calls", None):
-        return item  # a key pose sets the slots of the items the layout was made with: the build refuses it
-    views = {id(h): slots.view(h) for h in _operands(item)}
-    if not any(id(v) != k for k, v in views.items()):
-        return item
-    with settling(), Off():
-        local = copy.copy(item)
-        replay = getattr(local, "_replay_views", None)
-        if replay is not None:
-            replay(views)
-        vars(local)["mobjects"] = tuple(views.get(id(h), h) for h in item.mobjects)
-        vars(local).update((k, views[id(v)]) for k, v in vars(item).items() if id(v) in views)
-        return local
+
+def members_needed(items) -> list:
+    """What the items need the members of (`Item._members_needed`): of their own objects, and of what an item written
+    before one puts in the place of an object that it acts on."""
+    from .animation import Animation
+
+    over, out = {}, []
+
+    def later(h) -> list:
+        its = list(over.get(id(h), ()))
+        for x in its:
+            its += [t for t in over.get(id(x), ()) if all(t is not y for y in its)]
+        return its
+
+    for item in items:
+        its = item._members_needed()
+        out += its
+        if over and isinstance(item, Animation):
+            own = {id(h) for h in _comes(item)}
+            out += [x for h in its if id(h) not in own for m in _family(h) for x in later(m)]
+            out += [m for h in _operands(item) if id(h) not in own for x in later(h)
+                    for m in _bound(item, {id(h): x})._members_needed()]
+        for source, target in swaps(item):
+            over.setdefault(id(source), []).append(target)
+        if grows := vars(item).get("_grows"):
+            over.setdefault(id(grows[0]), []).extend(grows[1])
+    return out
 
 
 def prepare_items(items):
-    """Every item's set-up at the hand-over, but that of an item whose object is or holds what a replacement takes out,
-    or what a `Transform` changes: that one's is made where the timeline is known (`Lens.prepare`)."""
+    """Every item's set-up at the hand-over, but that of an item whose object is or holds what another replaces, changes
+    the shape of, or gives more parts: that one's is made where the timeline is known (`Lens.prepare`)."""
+    from palladion.morph.morphing import Morphing
+
     from .animation import Animation
 
-    changed = {id(it.mobject) for it in items if _replaces(it)}
-    changed.update(id(m) for it in items if it._reshapes is not None for m in _family(it._reshapes))
+    by = {}
+    for item in items:
+        for source in (*(s for s, _ in swaps(item)), *(() if item._reshapes is None else (item._reshapes,))):
+            for m in _family(source):
+                by.setdefault(id(m), {})[id(item)] = None
+        if grows := vars(item).get("_grows"):
+            by.setdefault(id(grows[0]), {})[id(item)] = None
     for item in items:
         item.__dict__.pop("_deferred", None)
-        if changed and isinstance(item, Animation) and can_project_slots(item) and any(
-                id(x) in changed for h in _operands(item) for m in _family(h) for x in (m, *vars(m).get("_stood", ()))):
+        # A change of shape reads its objects as they are when it begins (`Shapes.tree`).
+        if by and isinstance(item, Animation) and not isinstance(item, Morphing) and any(
+                by.get(id(x), {}).keys() - {id(item)} for h in _operands(item) for m in _family(h) for x in
+                (m, *vars(m).get("_stood", ()))):
             item._deferred = True
-            item.__dict__.pop("_prepared", None)
-            item.__dict__.pop("_framed", None)
-            continue
+            if _can_prepare(item):
+                item.__dict__.pop("_prepared", None)
+                item.__dict__.pop("_framed", None)
+                continue
         item._prepare()

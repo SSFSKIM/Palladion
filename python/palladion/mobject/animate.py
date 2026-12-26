@@ -63,7 +63,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.compat import idioms
 from palladion.core import PLACING
-from palladion.core.nodes import CutterPlace, ReadTarget
+from palladion.core.nodes import CutterPlace, ReadTarget, own_drawing
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import PropertyId
 from palladion.paint import node as _gradients
@@ -1298,8 +1298,12 @@ class _View:
     def _edited_box(self, which: str, ops: list, role) -> tuple[list, list]:
         c, node = self._vs.captured, self._real.node
         role = self._real if role is None else role
+        now = vars(self._real).get("_drawn_now")  # what it draws, where others took the place of its parts (`timeline.lens`)
 
         def edge(d):
+            if now is not None and c:
+                return lin_reduce([Lin.of(n.read_box(which, d, captured=c, drawing=own_drawing(n) if alone else None))
+                                   for n, alone in now], d < 3)
             # Running views can serve a concrete edge instead of a read.
             # Only a symbolic, live edge needs a role at compile time.
             value = node.read_box(which, d, captured=c)
@@ -1403,7 +1407,8 @@ class _View:
         if getattr(real, "_local_points", None) is not None:
             return [real]
         paths = {id(m.node): m for m in real.get_family() if m.node is not None and getattr(m, "_local_points", None) is not None}
-        drawn = [n for n in _subtree(real.node) if type(n) is not CoreGroup]
+        drawn = [n for top, alone in vars(real).get("_drawn_now", ((real.node, False),))
+                 for n in ((top,) if alone else _subtree(top)) if type(n) is not CoreGroup]
         return [paths[id(n)] for n in drawn] if drawn and all(id(n) in paths for n in drawn) else None
 
     def _boxes(self, which: str) -> list:
@@ -1416,7 +1421,8 @@ class _View:
             raise NotImplementedError(
                 "TRANSFORM_LIVE: an empty collection has no live box to follow. "
                 "Start it with a VectorizedPoint, or use get_center() without .live for the origin.")
-        return [c._box(which, role=self._real) for c in carriers if c._real is self._real or not is_cutter(c._real)]
+        return [c._box(which, role=self._real) for c in carriers if "_in_no_box" not in vars(c._real)  # a witness (`ScriptState`)
+                and (c._real is self._real or not is_cutter(c._real))]
 
     def _scene_groups(self, anchors: bool) -> list:
         """While `put_start_and_end_on` reads a line's ends (`_captured_ends`): the path's

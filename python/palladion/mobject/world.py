@@ -38,6 +38,7 @@ from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError, warn_at
 
 from . import at_line, in_frame
+from .membership import CARRIER
 from .tracker import ValueTracker
 from .values import fold, is_expr
 
@@ -143,6 +144,11 @@ def _holder(h):
             seen.add(id(up))
             stack.append(up)
     return None
+
+
+def stands_by(h):
+    """What says how `h` stands before the camera: that, or what it is a part of; None where nothing does."""
+    return h if h.__dict__.get("_stands") is not None or "_restood" in h.__dict__ else _holder(h)
 
 
 def _come(scene) -> float | None:
@@ -584,7 +590,8 @@ def _belonging(compiler, layers: list, root: Node) -> dict:
         x.nodes.append(n)
 
     for x in sorted(layers, key=lambda x: x.first is not None and x.first.inherited):
-        nodes = [n for n in family_nodes([x.handle], "at_distance") if _shown(n, root, off) and not isinstance(n, Tracker)]
+        nodes = [_with_what_carries(n) for n in family_nodes([x.handle], "at_distance") if _shown(n, root, off)
+                 and not isinstance(n, Tracker)]
         if x.first is not None and x.first.inherited and any(_layer_of(n, of) is not None for n in nodes):
             layers.remove(x)  # a copy of a part, put into what has a distance: a part again
             continue
@@ -628,6 +635,13 @@ def _belonging(compiler, layers: list, root: Node) -> dict:
     for x in layers:
         x.nodes.sort(key=lambda n: order[id(n)])
     return of
+
+
+def _with_what_carries(n: Node) -> Node:
+    """`n`, or the node of the compile's own by which it goes along with something (`timeline.carried`)."""
+    while hasattr(n.parent, CARRIER):
+        n = n.parent
+    return n
 
 
 def _about(top: Node, of: dict):

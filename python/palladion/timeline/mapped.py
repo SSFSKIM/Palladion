@@ -1061,7 +1061,7 @@ class _Cuts:
                 return False
         if key not in self.known:
             items = [c.item_of.get(id(iv)) for iv in (a, b)]
-            out = all(x is not None and id(x) in c.places for x in items) and c.before(*items)
+            out = c.turns.get(id(a), (a,))[0] is None or all(x is not None and id(x) in c.places for x in items) and c.before(*items)
             if out:
                 solved = c._frames(need=False)
                 frames = [solved and c._interval_frames(iv, solved) for iv in (a, b)]
@@ -1149,10 +1149,12 @@ class _Before:
 
     # -- what the instant's steps reach
     def _late(self, iv) -> bool:
-        """Whether the instant does not find what `iv` does: its own steps, those of a later instant
-        at the same frame, and those of one that moves the same object in no order with it."""
-        mine = self.compiler.item_of.get(id(self.interval))
-        return iv is self.interval or mine is not None and self.compiler.item_of.get(id(iv)) is mine or \
+        """Whether the instant does not find what `iv` does: its own steps (but for one at which its item is over), those of a
+        later instant at the same frame, and those of one that moves the same object in no order with it."""
+        c = self.compiler
+        mine = c.item_of.get(id(self.interval))
+        return iv is self.interval or mine is not None and c.item_of.get(id(iv)) is mine and (
+            id(self.interval) not in c.ends or id(iv) in c.ends) or \
             id(iv) in self.compiler.moves.instants.get(id(self.interval), ()) or \
             self.cuts.follows(iv, self.interval)
 
@@ -1160,8 +1162,9 @@ class _Before:
         """Whether `iv` begins once the instant is over: nothing that reads what it finds sees it."""
         c = self.compiler
         here, there = (c.item_of.get(id(x)) for x in (self.interval, iv))
-        return self._late(iv) or None not in (here, there) and all(
-            id(x) in c.places for x in (here, there)) and c.before(here, there)
+        if None in (here, there):  # what goes along with another begins and ends at instants of no item
+            return self._late(iv) or (frames := self._frames(iv)) is not None and frames[0] > self._at
+        return self._late(iv) or all(id(x) in c.places for x in (here, there)) and c.before(here, there)
 
     def _changed(self, node, prop, but=None) -> bool:
         clips = node.clips(prop)
@@ -1179,7 +1182,9 @@ class _Before:
     def _here(self, iv) -> bool:
         """Whether `iv` may be a step of the instant's frame. One that lasts is none: the engine leaves out of what is taken
         here what starts here and lasts (captures.h, state 2)."""
-        return (frames := self._frames(iv)) is None or frames == (self._at, self._at)
+        if (frames := self._frames(iv)) is None:  # no solve: what is a frame long or more lasts
+            return self.compiler.fixed_flicks.get(id(iv), 0) < self.compiler.core.frame
+        return frames == (self._at, self._at)
 
     def _elsewhere(self, iv) -> bool:
         """Whether what a clip of `iv` reads has no part in what the instant finds: it ended before, or is yet to begin."""
@@ -1275,6 +1280,19 @@ class _Before:
                     v = self._base(old, prop)
                     setattr(new, prop, v[0] if len(v) == 1 else v)
             self._rewire(old, new)
+            self._shown(old, new)
+
+    def _shown(self, old, new) -> None:
+        """Has a copy show what the original does as the instant finds it, where a later instant of the frame has it show another:
+        one frame has one step of that (`Compiler.write_ranks`), the last."""
+        c, item = self.compiler, self.compiler.item_of.get(id(self.interval))
+        if item is None or "shapes" not in vars(c) or not getattr(new, "drawings", ()) or not any(
+                self._here(clip.interval) and self._after(clip.interval) for clip in old.clips("choice")):
+            return
+        shows, last = c.shapes.shows(old, item), next(reversed(new.clips("choice")), None)
+        now = new.base("choice") if last is None else last.end
+        if shows is not None and shows != (now[0] if isinstance(now, tuple) else now):
+            new.tween("choice", start=shows, to=shows, during=self.interval)
 
     def _rewire(self, old, node) -> None:
         """Makes a copy follow what the original does as the instant finds it, and an earlier
@@ -1573,7 +1591,7 @@ class Maps:
         if compiler.brief or around or (solved and any(a == b for a, b in solved.intervals)):
             tops = {id(n): n for n in (compiler.core.root, *compiler.moves.trackers)}
             # and what presence has yet to place (a new shape)
-            for node, _ in compiler.touched.values():
+            for node in (*(n for n, _ in compiler.touched.values()), *compiler.carriers.nodes()):
                 while node.parent is not None:
                     node = node.parent
                 tops.setdefault(id(node), node)
@@ -1589,6 +1607,9 @@ class Maps:
             entries = [out.pop(k) for k in sorted(one & out.keys(), key=listed.get)]
             if entries:
                 out[id(entries[0][0])] = entries[0][0], [e for x in entries for e in x[1]], [c for x in entries for c in x[2]]
+
+        for k, (item, share) in compiler.turns.items():
+            listed[k] = (-1 if item is None else listed[id(compiler.lens.interval(item))]) + share
 
         def when(entry):
             iv = entry[0]

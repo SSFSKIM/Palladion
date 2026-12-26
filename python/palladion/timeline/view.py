@@ -628,16 +628,16 @@ def _exprs_of(n: Node) -> list:
                    [_fields(c) for c in n.clips()], n.expressions() if isinstance(n, Table) else ()], [])
 
 
-def replace_reads(root: Node, leaf=None, *, of_node=None, known: dict | None = None,
+def replace_reads(root: Node, leaf=None, *, of_node=None, known: dict | None = None, alone: bool = False,
                   numbers: bool = False) -> None:
     """Each read in any value the nodes under `root` hold (their properties, geometry,
     layout members, clips and formulas of rows) replaced by `leaf(read)` where that is not None; by
     `of_node(node)(read)` where what it becomes depends on the node that holds it. `known`: whole
-    expressions with what is written for each, by id, before its reads are replaced. `numbers`: a
-    property left with nothing that varies is written as the numbers it comes to."""
+    expressions with what is written for each, by id, before its reads are replaced. `alone`: of `root` itself only.
+    `numbers`: a property left with nothing that varies is written as the numbers it comes to."""
     from palladion.mobject.values import fold
 
-    nodes = _subtree(root)
+    nodes = [root] if alone else _subtree(root)
 
     def made(exprs, leaf) -> dict:
         stated = X.replace_leaves(exprs, lambda e: None, known) if known else exprs

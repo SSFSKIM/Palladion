@@ -64,21 +64,6 @@ def test_a_member_of_another_group_is_what_the_change_paired_it_with(named, pld_
     assert apart(ev, 20, source, to[0], to[1]) < SAME and not ink(ev, 20, y)
 
 
-def test_a_replacement_writes_into_one_plain_group_only_at_cleanup():
-    x, y, z = P.Square(), P.Circle(), P.Triangle()
-    g, also = P.VGroup(x, y), P.VGroup(x)
-    replace = P.ReplacementTransform(x, z)
-    inside, after = P.Indicate(g), P.FadeOut(g)
-    # The default Succession makes its own Group(x, g); replace would
-    # write x there instead of in g. Choose the list whose edit we observe.
-    lens = Compiler(scene_of(g, timeline=Sequential(P.Succession(replace, inside, group=g), after))).lens
-    # the replacement hands over at its own end, before the Indicate
-    assert lens.at(inside, g).nodes == (z.node, y.node)
-    assert lens.at(after, g).nodes == (z.node, y.node)
-    assert lens.at(after, also).nodes == (x.node,)
-    assert g.submobjects == [x, y]
-
-
 def test_an_object_that_changes_its_shape_fades_meanwhile(pld_ir, tmp_path):
     a = P.Circle()
     ev = Evaluated(pld_ir.exe, scene_of(a, timeline=Sequential(P.Parallel(
