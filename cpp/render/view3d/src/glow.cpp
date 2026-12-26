@@ -308,8 +308,8 @@ void register_glow_light(Registry& r) {
   glass.name = "glass", glass.optional = true;
   motion.name = "motion", motion.optional = true;
   PortDecl cards = r.kind("engine.view3d")->inputs.at(1);  // that `wide` is without
-  k.inputs = {view, wide, glass, overlay, motion, cards, lined};
   lined.name = "lined", lined.optional = true;
+  k.inputs = {view, wide, glass, overlay, motion, cards, lined};
   coverage2d::ensure_layer_form(r);
   k.params.push_back(composite->params.at(2));  // the look
   require(r.add_kind(std::move(k), &error));
