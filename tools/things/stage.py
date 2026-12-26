@@ -34,7 +34,7 @@ def lamp(where, size, colour, lux, shadows=True):  # a P.Lamp, once the engine a
 window = lamp((-1.9, -.9, 1.3), (1.6 * s, 2 * s), "#e9f0ff", float(E("KEY", "7")))
 edge = lamp((1.5, 1.9, 1.0), (.5 * s, .9 * s), "#ffd9ad", float(E("EDGE", "5")))
 room = lamp((1.6, -2.4, .7), (3 * s, 2 * s), "#ffe9d2", float(E("ROOMLIGHT", "1.3")), False)
-it = thing(f"made/{N}", height=H, seen=16 / 9 / wide, coat=E("COAT", "1") == "1", rough=float(E("ROUGH", ".62")), lamps=[window, edge, room], inside=[float(v) for v in E("INSIDE").split(",")] if E("INSIDE") else None, shine=json.loads(E("SHINE", "{}"))).rotate(float(E("TURN", "0")) * D, axis=P.OUT, about_point=P.ORIGIN)
+it = thing(f"made/{N}", height=H, seen=16 / 9 / wide, coat=E("COAT", "1") == "1", rough=float(E("ROUGH", ".62")), deep=float(E("DEEPER", "1.25")), lamps=[window, edge, room], inside=[float(v) for v in E("INSIDE").split(",")] if E("INSIDE") else None, shine=json.loads(E("SHINE", "{}"))).rotate(float(E("TURN", "0")) * D, axis=P.OUT, about_point=P.ORIGIN)
 scene.add(table, wall, it, window, edge, room, P.Mobject(Light(kind="fill", color=E("FILL", "#20242c"))))
 scene.camera.set(bloom=.6, grain=.6)
 if E("SHOTS"):  # where the film looks from, in the thing's own space: for the second painting (`repaint.py --shots`)

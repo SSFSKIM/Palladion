@@ -18,6 +18,7 @@ import onto
 from glbs import normals_of, smoothed
 
 LONG, SHORT = .038, .018
+BARE = "eye", " ear", "beak", "claw", "hoof", "hoove", "horn", "bare"  # parts whose words say so carry no hair
 
 
 def thickness(points, at, n, most, some=20000):
@@ -77,6 +78,24 @@ def outwards(points, faces, front):
     return out[back], d[back]
 
 
+def whiskers(points, faces, normals, uv, nose, rng, many=44, long=.24):
+    """A few long stiff hairs beside the nose, outwards and a little back: place, way, length."""
+    a, b, c = (faces[:, k] for k in range(3))
+    mid, n = (points[a] + points[b] + points[c]) / 3, (normals[a] + normals[b] + normals[c]) / 3
+    area = np.linalg.norm(np.cross(points[b] - points[a], points[c] - points[a]), axis=1)
+    head = points[np.linalg.norm(points - nose, axis=1) < .3].mean(0)
+    ahead = (nose - head) / np.linalg.norm(nose - head)
+    side = np.cross(ahead, (0, 0, 1.0))
+    side /= np.linalg.norm(side)
+    d, out = np.linalg.norm(mid - nose, axis=1), (mid - nose) @ side
+    good = (d < .1) & (d > .03) & (np.abs(n @ side) > .45) & (np.abs(out) > .02) & (np.sign(out) == np.sign(n @ side))
+    if good.sum() < 10:
+        return None
+    f = rng.choice(np.flatnonzero(good), many, p=area[good] / area[good].sum())
+    way = np.sign(out[f])[:, None] * side + rng.normal(0, .22, (many, 3)) + ahead * rng.uniform(-.45, .15, (many, 1)) + np.array([0, 0, -.12])
+    return mid[f], way / np.linalg.norm(way, axis=1, keepdims=True), long * rng.uniform(.35, 1, many), n[f] / np.linalg.norm(n[f], axis=1, keepdims=True), uv[faces[f]].mean(1)
+
+
 def linear(c):
     return np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4)
 
@@ -89,7 +108,7 @@ def turned(x, z):
     return Rotation.from_matrix(R).as_quat()
 
 
-def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=60):
+def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=60, beard=False):
     from PIL import Image
     from scipy.spatial import cKDTree
     folder, rng = Path(folder), np.random.default_rng(seed)
@@ -98,7 +117,7 @@ def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=60)
     pic = lambda n, mode="RGB": np.asarray(Image.open(folder / n).convert(mode), np.float32) / 255  # noqa: E731
     texture = pic("texture.png")
     parts = json.loads((folder / "parts.json").read_text())
-    bare = np.max([pic(p.name, "L") for p in sorted(folder.glob("part-*.png"))], 0)
+    bare = np.max([pic(f"part-{k}.png", "L") for k, w in enumerate(parts) if any(b in w for b in BARE) and (folder / f"part-{k}.png").exists()] or [np.zeros((4, 4), np.float32)], 0)
     front = next((np.asarray(p) for w, p in parts.items() if p and "nose" in w), points[points[:, 1].argmin()])
     # Under a coat the generator's own relief, tufts of clay, goes; what is bare keeps its form.
     _, first, back = np.unique(np.round(points * 1e5).astype(np.int64), axis=0, return_index=True, return_inverse=True)
@@ -176,7 +195,13 @@ def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=60)
     _, over = tree.query(place + way * size[:, None] * .95)
     own = rng.uniform(.82, 1.14, (many, 1))
     root, end = linear((colour[under] * own).clip(0, 1)), linear((colour[over] * own * np.where(rng.random((many, 1)) < .25, 1.3, 1.03)).clip(0, 1))
-    out = dict(place=place - .001 * n, turn=turned(x, way), size=size, root=root, tip=end, skin=n, points=points, normals=normals)
+    out = dict(place=place - .001 * n, turn=turned(x, way), size=size, root=root, tip=end, skin=n)
+    if beard and (few := whiskers(points, faces, normals, uv, front, rng)):
+        p, way, length, m, _ = few
+        x = flat(np.array([0, 0, -1.0]) + 0 * way, way)
+        grey = np.repeat(rng.choice([.55, .3, .04], len(p), p=[.6, .2, .2])[:, None], 3, 1)
+        out = {k: np.concatenate([v, out[k]]) for k, v in dict(place=p, turn=turned(x, way), size=length, root=grey, tip=grey, skin=m).items()}  # first, so that they stay when there are fewer
+    out |= dict(points=points, normals=normals)
     np.savez(folder / "coat.npz", **{k: v.astype(np.float32) for k, v in out.items()})
     print(f"{folder.name}: {many} strands, {size.min():.4f} to {size.max():.4f} of its height, lines known for {(known > .3).mean() * 100:.0f}%")
 
@@ -184,6 +209,7 @@ def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=60)
 if __name__ == "__main__":
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("folders", nargs="+"), a.add_argument("--many", type=int, default=200000), a.add_argument("--long", type=float, default=LONG), a.add_argument("--short", type=float, default=SHORT)
+    a.add_argument("--whiskers", action="store_true")
     a = a.parse_args()
     for folder in a.folders:
-        coat(folder, a.many, a.long, a.short)
+        coat(folder, a.many, a.long, a.short, beard=a.whiskers)

@@ -346,12 +346,30 @@ class Painter:
             self.places["nose"] = [round(float(v), 4) for v in np.median(found[np.linalg.norm(found - middle, axis=1) < .1], 0)]
         self.say("the nose is at", self.places.get("nose"))
 
+    def again(self):
+        """Where the last painting ended: from its files."""
+        self.under = self.now = np.asarray(Image.open(self.folder / "first.png")).astype(np.float32)
+        for p in json.loads((self.folder / "pictures.json").read_text()):
+            if not p["over"]:
+                camera, new = camera_of(p), Image.open(self.folder / p["file"]).convert("RGB")
+                there = np.isfinite(onto.depths(onto.seen(self.thing.points, *camera)[:, :2] * new.width, onto.seen(self.thing.points, *camera)[:, 2], self.thing.faces, new.width))
+                self.photo.add(camera, np.asarray(new), there, light=.22, much=p["good"] ** 4 * sharp(np.asarray(new.convert("L"), float), there))
+                self.pictures.append(p)
+        self.now, self.sure = self.photo.texture(self.under)
+        self.places = json.loads((self.folder / "parts.json").read_text())
+        self.say("as it was painted")
+
     def done(self):
         t, f = self.thing, self.folder
         np.savez(f / "thing.npz", points=t.points, faces=t.faces, normals=t.normals, uv=t.uv)
         (f / "parts.json").write_text(json.dumps(self.places))  # {words: the middle of it or null}, in the order of part-0.png ...
         (f / "pictures.json").write_text(json.dumps(self.pictures))
         picture(self.under).save(f / "first.png"), picture(self.now).save(f / "photo.png")
+
+
+def camera_of(p):
+    *axes, half = p["camera"]
+    return (*map(np.array, axes), half)
 
 
 def without_light(apart, new, on, seeds=3):
@@ -371,12 +389,13 @@ def bare(folder, apart, size=4096):
     points, faces, uv = d["points"], d["faces"], d["uv"]
     layers = onto.Layers(points, faces, d["normals"], uv, size)
     for p in json.loads((folder / "pictures.json").read_text()):
-        eye, right, over, back, half = p["camera"]
-        camera, new = (*map(np.array, (eye, right, over, back)), half), Image.open(folder / p["file"]).convert("RGB")
+        camera, new = camera_of(p), Image.open(folder / p["file"]).convert("RGB")
         q = onto.seen(points, *camera)
         there = np.isfinite(onto.depths(q[:, :2] * new.width, q[:, 2], faces, new.width))
-        colours = without_light(apart, new, there)
-        colours.save(folder / p["file"].replace(".png", "-colour.png"))
+        kept = folder / p["file"].replace(".png", "-colour.png")
+        if not kept.exists() or kept.stat().st_mtime < (folder / p["file"]).stat().st_mtime:
+            without_light(apart, new, there).save(kept)
+        colours = Image.open(kept)
         layers.add(camera, np.asarray(colours), there, much=p["good"] ** 4 * sharp(np.asarray(new.convert("L"), float), there), over=p["over"])
     texture, sure = layers.texture(np.asarray(Image.open(folder / "first.png")).astype(np.float32))
     picture(texture).save(folder / "texture.png"), picture(sure * 255).save(folder / "sure.png")
@@ -387,7 +406,7 @@ def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("words", type=Path), a.add_argument("names", nargs="+"), a.add_argument("--size", type=int, default=4096), a.add_argument("--high", type=int, default=1024)
     a.add_argument("--sheet", default="0:8,60:8,-60:8,180:15,120:8,-120:8"), a.add_argument("--sides", default="0:8,50:8,-50:8,100:8,-100:8,145:8,-145:8,180:25,0:60")
-    a.add_argument("--shots", type=Path, help="{name: [{eye, to, half}, ...]}: places near by, in the thing's own space"), a.add_argument("--do", default="all", help="paint, or bare: the light taken out of what is painted"), a.add_argument("--card-gb", type=float, default=8)
+    a.add_argument("--shots", type=Path, help="{name: [{eye, to, half}, ...]}: places near by, in the thing's own space"), a.add_argument("--do", default="all", choices=("all", "paint", "shots", "bare"), help="paint; shots: only from near by, on what is painted; bare: the light taken out"), a.add_argument("--card-gb", type=float, default=8)
     a = a.parse_args()
     who = tomllib.loads(a.words.read_text())
     shots = json.loads(a.shots.read_text()) if a.shots else {}
@@ -399,17 +418,20 @@ def main():
             thing = Thing(HERE / "glb" / f"{n}.glb", who[n].get("smooth", 40 if who[n]["kind"] == "animal" else 0))
             shutil.copy(ROOT / f"tmp/th/{n}.png", ROOT / "in" / f"{n}-first.png")
             p = Painter(comfy, n, who[n].get("called", who[n]["is"]), thing, folder, a.size, a.high, who[n].get("soft", 4.0 if who[n]["kind"] == "animal" else 1.0))
-            p.sheet(pairs(a.sheet), f"{n}-first.png")
-            for k, side in enumerate(pairs(a.sides)):
-                p.side(k, side)
+            if a.do == "shots":
+                p.again()
+            else:
+                p.sheet(pairs(a.sheet), f"{n}-first.png")
+                for k, side in enumerate(pairs(a.sides)):
+                    p.side(k, side)
             for k, s in enumerate(shots.get(n, [])):
                 p.shot(k, onto.looking(s["eye"], s["to"], s["half"]))
-            if words := who[n].get("parts", OF_KIND.get(who[n]["kind"])):
+            if a.do != "shots" and (words := who[n].get("parts", OF_KIND.get(who[n]["kind"]))):
                 p.parts(pairs(a.sheet), words)
                 if who[n]["kind"] == "animal":
                     p.nose(pairs(a.sheet))
             p.done()
-    if a.do != "paint":
+    if a.do in ("all", "bare"):
         from apart import Apart
         apart = Apart()
         for n in a.names:

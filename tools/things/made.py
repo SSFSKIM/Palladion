@@ -1,6 +1,6 @@
 """What `repaint.py` and `coat.py` made of a subject, as an object of a scene: `thing("made/rabbit", height=.4)`, its skin and its coat.
 
-`rough`: its roughness, and `shine={"eyes": .05}` that of a part named there. `thick`: a hair's radius at its root, a share of the height. `seen`: how large it is in the picture, its height over the picture's; a strand is never thinner than .7 of a pixel, and there are fewer by as much."""
+`rough`: its roughness, and `shine={"eyes": .05}` that of a part named there. `deep`: above 1 its colours are darker and further apart. `thick`: a hair's radius at its root, a share of the height. `seen`: how large it is in the picture, its height over the picture's; a strand is never thinner than .7 of a pixel, and there are fewer by as much."""
 import json
 from pathlib import Path
 
@@ -32,7 +32,7 @@ def pixels(path):
     return np.asarray(ImagePaint(str(path)).pixels)[..., :3]
 
 
-def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0005, rough=.62, shine=None, inside=None, lamps=(), colour="texture.png", high=1080, **surface):
+def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0005, deep=1.0, rough=.62, shine=None, inside=None, lamps=(), colour="texture.png", high=1080, **surface):
     name, folder = folder, Path(__file__).parent / folder
     d = np.load(folder / "thing.npz")
     uv = np.stack([d["uv"][:, 0], 1 - d["uv"][:, 1]], 1)
@@ -46,7 +46,7 @@ def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0005, rough=.62, shine
     if inside:  # how far round light reaches in it, by colour
         look = dict(material=P.ShaderMaterial("made.slang", "Juicy", colour=f"{name}/{colour}", rough=float(rough), far=tuple(inside), shine=1.0, lamps=list(lamps)))
     else:
-        look["color"] = P.ImagePaint(f"{name}/{colour}")
+        look["color"] = P.ImagePaint(f"{name}/{colour}" if deep == 1 else (255 * (pixels(f"{name}/{colour}") / 255.) ** deep).astype(np.uint8))
     c = np.load(folder / "coat.npz") if coat and (folder / "coat.npz").exists() else None
     form = d if c is None else c  # the form under a coat is calmer
     skin = P.Mesh(form["points"] * height, d["faces"], normals=form["normals"], uvs=uv, **look | surface)
@@ -64,6 +64,6 @@ def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0005, rough=.62, shine
         points, faces = strand(thin=min(thick * wider / float(np.median(long[one])), .2), points=7 if wider < 2 else 4)
         hair = lambda r, points=points, faces=faces: P.Mesh(points, faces, material=P.ShaderMaterial("made.slang", "Hair", root=(r.a0, r.a1, r.a2), tip=(r.b0, r.b1, r.b2), skin=(r.n0, r.n1, r.n2), rough=.5, own=.45))  # noqa: E731
         rows = P.Rows(place=c["place"][one] * height, turn=c["turn"][one], size=c["size"][one] * height,
-                      **{f"{n}{i}": c[v][one, i] for n, v in (("a", "root"), ("b", "tip"), ("n", "skin")) for i in range(3)})
+                      **{f"{n}{i}": c[v][one, i] if n == "n" else c[v][one, i] ** deep for n, v in (("a", "root"), ("b", "tip"), ("n", "skin")) for i in range(3)})
         coats.append(P.Copies(hair, rows))
     return P.Group(skin, *coats)
