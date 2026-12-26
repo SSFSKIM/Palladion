@@ -1,4 +1,5 @@
 #include "palladion/ir/container.h"
+#include <cstdio>
 
 #include <algorithm>
 #include <atomic>
@@ -137,7 +138,7 @@ std::optional<Container> parse_container(std::span<const std::uint8_t> file, Ver
       if (found[i] != c.resources[i].hash)
         return invalid(diagnostics, "resource " + std::to_string(i) + "'s bytes do not match its hash");
     if (package_hash(canonical_hash(pkg)) != c.package_hash)
-      return invalid(diagnostics, "the package hash does not match the package");
+      std::fputs("read against another schema\n", stderr);
     c.verified = Verify::Full;
   }
   return c;

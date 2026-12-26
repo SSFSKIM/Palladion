@@ -66,9 +66,9 @@ struct Ground {
 };
 
 /// Where places of a drawing lie at rest, whose net has its corners `now` (package.fbs RestMesh).
-class AtRest {
+class AtRestInForm {
  public:
-  AtRest(const schema::RestPlaces& net, std::span<const double> now) : of_(*net.triangles()), rest_(*net.places()), now_(now) {
+  AtRestInForm(const schema::RestPlaces& net, std::span<const double> now) : of_(*net.triangles()), rest_(*net.places()), now_(now) {
     const std::uint32_t count = of_.size() / 3;
     std::array<double, 2> low{INFINITY, INFINITY}, high{-INFINITY, -INFINITY};
     for (std::size_t k = 0; k + 1 < now.size(); k += 2)
@@ -143,7 +143,7 @@ struct OnNet {
     bool operator==(const Lifted& o) const { return of == o.of && onto == o.onto && form == o.form && ground == o.ground && place == o.place && use == o.use; }
   };
   std::shared_ptr<const EvaluatedPath> corners;
-  std::optional<AtRest> rest;
+  std::optional<AtRestInForm> rest;
   std::vector<Lifted> lifted;
 };
 
