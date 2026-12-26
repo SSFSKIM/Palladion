@@ -1024,6 +1024,37 @@ void csFind(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
     if (groupAsked != 0u) askedIn(group.xy);
 }
 
+// A pixel's surfaces after its first, as at an edge, have sent their few rays for themselves. What each has heard is held between
+// what the same side's pixels about it have, which have shared theirs.
+void holdRest(uint2 p, Kept* from) {
+    const Surfaces surfaces = { table()->others, table()->k, table()->s, table()->more };
+    const SurfaceCamera v = *camera();
+    const uint count = surfaceCount(surfaces, int2(p));
+    for (uint k = 1u; k < count; ++k) {
+        const Surface f = surfaceAt(surfaces, int2(p), k);
+        if (f.index >= g.frame->room) return;
+        const float4 had = aroundOf(table()->rest[f.index]);
+        if (had.w <= 0.0) continue;
+        const uint draw = drawOf(SHADED, f.triangle) + 1u;
+        const float3 at = surfacePoint(camera(), int2(p), f);
+        const float near = 4.0 * surfacePixel(camera(), f);
+        float3 least = 1e9, most = -1e9;
+        for (int y = -2; y <= 2; ++y)
+            for (int x = -2; x <= 2; ++x) {
+                const int2 q = int2(p) + int2(x, y);
+                if (any(q < 0) || any(q >= int2(size()))) continue;
+                const uint j = uint(q.y) * size().x + uint(q.x);
+                const Side s = g.sides[j];
+                if (s.draw != draw) continue;
+                const float3 lean = fromOctahedral(s.normal, 16) - f.normal;
+                if (dot(lean, lean) > .25 || abs(dot(placeOf(v, q, s.depth) - at, f.normal)) > near) continue;
+                const float3 heard = fromHalves(from[j].other).xyz;
+                least = min(least, heard), most = max(most, heard);
+            }
+        if (all(least <= most)) table()->rest[f.index] = packAround(float4(clamp(had.xyz, least, most), had.w));
+    }
+}
+
 // Over the picture: a pixel's mean with those of its surface about it, as far as a lobe looks the same way from there. After
 // the study of light by paths for film (its csShineOver).
 [shader("compute")]
@@ -1033,8 +1064,9 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     if (any(p >= all)) return;
     const uint here = p.y * all.x + p.x;
     const Side side = g.sides[here];
-    if (side.draw == 0u) return;
     Kept* from = g.kept + (g.pass & 1u) * all.x * all.y;
+    if (g.pass == 4u) holdRest(p, from);
+    if (side.draw == 0u) return;
     Kept o = from[here];
     const float2 own = unpackHalf2(side.weight);
     const int apart = 1 << g.pass;
