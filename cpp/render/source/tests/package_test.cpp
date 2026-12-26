@@ -1138,7 +1138,8 @@ TEST_F(PackageTest, AMeasuredFrameIsTheMetersOfTheViewOrOfThePicture) {
 }
 
 // A finish in a frame's graph: over the composite, with what is fixed to the frame over it, which the 2D nodes draw as they draw
-// the overlay. Before it begins, the frame is that of the scene without one.
+// the overlay. Before it begins, a flat frame is that of the scene without one; with 3D, which may show light above white, its
+// caption lies over the finish at rest already.
 TEST_F(PackageTest, AFinishStandsOverTheCompositeAndUnderWhatIsFixedToTheFrame) {
   using eval::test::constant;
   using P = schema::PropertyId;
@@ -1170,7 +1171,8 @@ TEST_F(PackageTest, AFinishStandsOverTheCompositeAndUnderWhatIsFixedToTheFrame) 
         const Asked with{.overlay = overlay, .steps = steps};
         const auto f = described(scene, {0, 8}, with), plain = described(bare, {0}, with);
         ASSERT_TRUE(f[0]->graph && f[1]->graph && plain[0]->graph);
-        EXPECT_EQ(f[0]->frameKey, plain[0]->frameKey);
+        if (mesh) EXPECT_TRUE(f[0]->contexts[0]->description->finish && f[0]->contexts[0]->description->finish->fixed);
+        else EXPECT_EQ(f[0]->frameKey, plain[0]->frameKey);
         const auto& d = *f[1]->contexts[0]->description;
         ASSERT_TRUE(d.finish && d.finish->fixed);
         EXPECT_EQ(d.finish->fixed->draws.size(), d.overlay.at(0)->draws.size());

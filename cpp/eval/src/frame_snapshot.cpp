@@ -1383,10 +1383,17 @@ std::vector<std::uint8_t> finished(const SceneEvaluator::Impl& e, const FrameLay
   if (e.finish >= 0) {
     const EvaluatedScene at = e.evaluate(layers.opens());
     n = finish_at([&](S::PropertyId id, std::size_t x) { return at.nodes[std::size_t(e.finish)][id][x]; }, starts, &fault);
-    if (!n && fault.empty() && e.captions_over() && (!e.fixed_entity.empty() || (layers.any() && !e.fixes_entity.empty()))) n.emplace();
   }
-  if (!n && !e.above_white) return bytes;
+  const bool rests = !n && fault.empty() && e.captions_over() && (!e.fixed_entity.empty() || (layers.any() && !e.fixes_entity.empty()));
+  if (!n && !rests && !e.above_white) return bytes;
   const std::unique_ptr<S::FrameSnapshotT> s(flatbuffers::GetRoot<S::FrameSnapshot>(bytes.data())->UnPack());
+  if (rests) {  // where it changes nothing it is there for what lies over it, if something does
+    const S::OverlayStepT none, &step = s->overlay->steps.empty() ? none : *s->overlay->steps[s->overlay->steps.size() / 2];
+    if (over_finish(step.draws.size(), [&](std::size_t i) { return layers.fixed(step.draws[i]->entity); }, [&](const auto& group) {
+          for (const S::DrawGroup& g : step.groups) group(g.first(), g.last());
+        }) < step.draws.size()) n.emplace();
+    else if (!e.above_white) return bytes;
+  }
   s->finish = std::make_unique<S::FinishSectionT>();
   S::FinishSectionT& f = *s->finish;
   FinishNumbers v = n.value_or(FinishNumbers{});

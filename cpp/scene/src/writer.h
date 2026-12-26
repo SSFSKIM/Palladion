@@ -641,6 +641,7 @@ class Writer {
   };
   std::vector<Sky3> sky3_;  // by step, of a frame whose camera sees one
   std::optional<eval::FinishNumbers> finish_;  // at the opening
+  bool finish_rests_ = false;                  // it changes nothing there, and is only what a caption lies over
   std::string finish_fault_;
   std::vector<std::pair<std::uint32_t, Hash>> footage_;  // at the opening too: each Footage node, and its picture there
   /// Has what shows a Footage written again where the picture of this opening is not the last frame's.

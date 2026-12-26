@@ -251,7 +251,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
     tier1_opening(sc);
     if (o_.shaders) effects_ = effects_at(*o_.shaders, [&](std::uint32_t i, S::PropertyId id, std::uint32_t x) { return sc.node(i)[id][x]; }, effects_finite_);
     if (e_.finish >= 0) finish_ = eval::finish_at([&](S::PropertyId id, std::size_t x) { return sc.node(std::uint32_t(e_.finish))[id][x]; }, e_.grid.frame_start(ctx_.frame), &finish_fault_);
-    if (!finish_ && finish_fault_.empty() && e_.captions_over() && fixes()) finish_.emplace();
+    if ((finish_rests_ = !finish_ && finish_fault_.empty() && e_.captions_over() && fixes())) finish_.emplace();
     gather(0, sc);
     ctx_.counts->sections_ns +=
         std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
@@ -320,9 +320,11 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
     auto f = std::make_shared<Finish>();
     static_cast<eval::FinishNumbers&>(*f) = *finish_;
     if (!d->scene3->shows() && e_.draws_3d()) f->beside_3d();
+    const auto as_drawn = d->overlay;
     if (fixes()) f->fixed = take_over_finish(d->overlay, [&](std::uint32_t entity) { return fixed(entity); }, &f->earlier);
     f->hash = finish_hash(*f);
-    d->finish = std::move(f);
+    if (finish_rests_ && !f->fixed) d->overlay = as_drawn;  // it changes nothing, and nothing lies over it
+    else d->finish = std::move(f);
   }
   d->above_white = e_.above_white, d->overlay_above = e_.shines;
   if (std::any_of(incomplete_.begin(), incomplete_.end(), [](const eval::IncompleteDraw& x) { return !x.drawn; }) ||

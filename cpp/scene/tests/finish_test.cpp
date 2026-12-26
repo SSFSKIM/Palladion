@@ -102,7 +102,8 @@ TEST(SceneFinish, ADrawingMayShineUnderItAndNothingOverItDoes) {
   for (const bool shines : {true, false}) {
     Shot x = shot();
     Spans span{x.s, {x.s.t().root}};
-    if (shines) x.s.tween(x.square, P::Brightness, span(12, 4), constant({1}), constant({9})), x.s.base(x.title, P::Brightness, constant({3}));
+    if (shines) x.s.tween(x.square, P::Brightness, span(12, 4), constant({1}), constant({9})), x.s.base(x.title, P::Brightness, constant({3})),
+                  x.s.base(x.s.pkg->composition->nodes[x.title]->parent, P::LayerOpacity, constant({0.5}));  // it is there from the start
     else x.s.base(x.square, P::Brightness, constant({0.5}));
     span.finish(32);
     const auto b = build(x.s);
@@ -119,13 +120,13 @@ TEST(SceneFinish, ADrawingMayShineUnderItAndNothingOverItDoes) {
         EXPECT_EQ(d->above_white, shines) << f;
         EXPECT_EQ(d->overlay_above, shines) << f;
         for (const auto& step : d->overlay) EXPECT_EQ(step->above, shines) << f;
-        // Over light above white a caption mixes otherwise over the bend than under it, so it is over it before the finish comes in too.
+        // Over light above white a caption mixes otherwise over the bend than under it, so it is over it before the finish comes in.
         if (f <= 6) {
           EXPECT_EQ(bool(d->finish), shines) << f;
-          if (shines && f == 0) rests = d->finish->hash;
-          if (shines) EXPECT_EQ(d->finish->hash, rests) << f << ": it rests, whatever the time";
+          if (shines && f == 0 && d->finish) rests = d->finish->hash;
+          if (shines && d->finish) EXPECT_EQ(d->finish->hash, rests) << f << ": it rests, whatever the time";
         }
-        if (shines && f > 1) ASSERT_TRUE(d->finish && d->finish->fixed) << f;
+        if (shines && f < 8) ASSERT_TRUE(d->finish && d->finish->fixed) << f;
         if (!shines || f < 17) continue;
         EXPECT_EQ(d->overlay[0]->draws[2]->brightness, 9.0f) << f;  // after the plate, which other drawings lie over
         ASSERT_TRUE(d->finish && d->finish->fixed) << f;
