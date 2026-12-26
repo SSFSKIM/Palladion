@@ -889,7 +889,8 @@ class VMobject(VectorFamily, Mobject):
     def _size_at_once(self, width, height) -> bool:
         """`stretch_to_fit_width` and `stretch_to_fit_height` of a new shape, by numbers, as one edit."""
         if (_IN_CALL or type(width) not in _NUMBERS or type(height) not in _NUMBERS or not len(self._pts)
-                or not self._takes_points() or _own_way(type(self), _SIZED_BY) or self._plain_points() is None):
+                or not self._takes_points() or _own_way(type(self), _SIZED_BY) or self._plain_points() is None
+                or self.node.fill_paint is not None or self.node.stroke_paint is not None):  # which would go with it
             return False
         P, ends = self._pts, mm.anchor_rows(len(self._pts))
         for dim, length in enumerate((width, height)):

@@ -17,6 +17,8 @@ from palladion.mobject.collection import projection
 from palladion.mobject.membership import looking, reading
 from palladion.theme import colors
 
+from .long_way import long_way
+
 T, Q = X.time(), X.param(0)
 SPECIAL = [0.0, -0.0, 1.0, -1.0, 2.5, np.inf, np.nan]
 VARYING = [T, T * 2, Q, Q + T, X.const(1.0), X.const(-0.0), X.const(2.0) * 3]
@@ -90,7 +92,7 @@ def the_same_reads(a: dict, b: dict) -> bool:
     return all(type(a[k]) is type(b[k]) and all_same(a[k], b[k]) for k in READS)
 
 
-def long_way(monkeypatch, m) -> dict:
+def read_the_long_way(monkeypatch, m) -> dict:
     with monkeypatch.context() as patch:
         patch.setattr(VMobject, "_plain_points", lambda self: None)
         return read(m)
@@ -103,7 +105,7 @@ def test_a_plain_paths_box_is_the_long_ways(monkeypatch, n, seed) -> None:
     finite = np.array([v for v in SPECIAL if np.isfinite(v)])
     m = VMobject()._set_points(np.where(rng.random((n, 3)) < .5, rng.choice(finite, (n, 3)), rng.normal(size=(n, 3))))
     assert m._plain_points() is not None
-    assert the_same_reads(read(m), long_way(monkeypatch, m))
+    assert the_same_reads(read(m), read_the_long_way(monkeypatch, m))
 
 
 @pytest.mark.parametrize("change", [
@@ -120,7 +122,7 @@ def test_a_path_with_more_to_it_is_read_the_long_way(monkeypatch, change) -> Non
     kept = change(m)  # an owner lives while it is held  # noqa: F841
     assert m._plain_points() is None
     now = read(m)
-    assert the_same_reads(now, long_way(monkeypatch, m)) and not the_same_reads(now, before)
+    assert the_same_reads(now, read_the_long_way(monkeypatch, m)) and not the_same_reads(now, before)
 
 
 def test_a_path_is_not_plain_in_a_baked_call(monkeypatch) -> None:
@@ -509,6 +511,17 @@ def test_a_shape_sized_at_once_is_its_two_stretches(monkeypatch, make, size) -> 
     assert vars(got).keys() == vars(want).keys()
 
 
+def test_a_shape_sized_with_a_paint_that_goes_with_it_has_it_where_the_stretches_leave_it() -> None:
+    def made():
+        s = P.Scene()
+        s.add(P.Rectangle(width=-3, height=.5, fill_opacity=1, fill_color=P.LinearGradient(P.RED, P.BLUE, direction=P.UR)))
+        return s.to_wire()
+
+    quick = made()
+    with long_way():
+        assert made() == quick
+
+
 def test_a_class_that_stretches_its_own_way_is_asked() -> None:
     class Mine(P.Rectangle):
         def stretch(self, factor, dim, **kwargs):
@@ -554,6 +567,22 @@ def test_a_read_that_edits_is_seen_by_the_next_one() -> None:
 
     low, _, high = Shy(P.Square()).get_bounding_box()
     assert (low[0], high[0]) == (pytest.approx(2), pytest.approx(4))
+
+
+# -- whole films --------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("seed", range(6))
+def test_a_film_is_the_same_package_with_every_quick_way_off(seed) -> None:
+    """More films than these, and what else the suite builds: `long_way.py`."""
+    from palladion.timeline.tests.test_moved_bindings_random import film
+
+    def made():
+        return film(seed, owned=bool(seed % 2), turns=seed % 3 == 0)[0].to_wire()
+
+    quick = made()
+    with long_way():
+        assert P.Square()._plain_points() is None and not P.Square()._is_alone()
+        assert made() == quick
 
 
 # -- numbers among numbers --------------------------------------------------------------------
