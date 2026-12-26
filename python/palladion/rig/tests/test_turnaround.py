@@ -187,7 +187,7 @@ def test_what_hangs_stays_on_a_head_that_spins(pld_ir, tmp_path) -> None:  # noq
     """Twice round in half a second: it is behind, and no farther than hair reaches (`LAGS`)."""
     def film(spring):
         tuft = P.Dot(radius=.05).move_to((0, 1.75, 0))
-        h, s = P.Head(view(0).add(tuft, over=1.3, loose=spring), mirrored=False), P.Scene(fps=60)
+        h, s = P.Head(view(0).add(tuft, over=1.3, loose=spring), view(3.14), mirrored=False), P.Scene(fps=60)
         s.add(h, P.Dot(key="tuft").move_to(tuft.live.get_center()))
         s.play(h.animate(run_time=.5, rate_func=P.linear).set(turn=4 * math.pi))
         return np.array([place(f, "tuft") for f in values(s, tmp_path, pld_ir)])

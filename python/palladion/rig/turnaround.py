@@ -35,13 +35,13 @@ from .drawn import One
 from .face import ACROSS, AHEAD
 from .form import Turn, leaning
 from .head import ASLANT, LAGS, Acting, Does, Face, Spot
-from .meets import Lies, Painted, met, out_of_sight, toward
+from .meets import Lies, Painted, drawn_back, met, out_of_sight, painted, toward
 from .neck import ALONG, BENDS, Stand, UnderJaw
 from .points import Place
 from .reads import Pair, held, hold, place_of, write
 from .skeleton import SIDES, _list
 from .spring import Spring
-from .twins import onto, pairs
+from .twins import back, onto, pairs
 from .view import Beside, Kept, Own, View
 
 #: How far from its view a drawing holds, in radians: so far a gaze takes the head round past the last one.
@@ -289,17 +289,20 @@ class Head(Acting):
         lasts = fold(lasts)
         now, comes = self._which_change.node, self._change_comes.node
         write(comes, "value", (fold(is_), fold(turned)))
+        # The first frame is where it begins and is not stepped to: the nearer view, and as far as the head is then.
+        there = comes.read("value", 1)
+        write(now, "value", (comes.read("value", 0), X.where(there < 0, 1.0, there - 2.0 * X.floor(there / 2) + 10)))
 
         def step(was, dt: float) -> tuple:
             to = comes.read("value", 1)
             first = 2.0 * X.floor(to / 2)  # the change it is in
             far, been = to - first, was.value[0] - first
-            here = (been > -.01) & (been < 1.01) & (was.value[1] > 5)
+            here = (been > -.01) & (been < 1.01) & (was.value[1] > 5)  # it was in it on the frame before
             quick = here & (abs(far + 10 - was.value[1]) * QUICK > dt)
             been = X.where(here, been, X.where(far < .5, 0.0, 1.0))
             goal = X.where(been < .5, X.where(far > .5 + STAYS, 1.0, 0.0), X.where(far < .5 - STAYS, 0.0, 1.0))
             been = X.where(quick, goal, been + X.clip(goal - been, -dt / lasts, dt / lasts))
-            # The second number is how far the head was then, by 10 more: 0 before the first.
+            # The second number is how far the head was then, by 10 more, and 1 where it was in none.
             return X.where(to < 0, -1.0, first + X.clip(been, X.maximum(0.0, 4 * far - 3), X.minimum(1.0, 4 * far))), X.where(to < 0, 1.0, far + 10)
 
         now._stepped = Stepped(lambda dt: [(now, lambda was: step(was, dt))], hold=True)
@@ -474,6 +477,12 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> tupl
                     before = [(parts[other][p], founds[p]) for p in ("head", "hair") if founds[p] is not None]
                     hidden = out_of_sight(parts[k][what], whole, before, way) if before else None
                     out[k == i][how] = toward(lies[k][how], lies[k][how], whole, way, about, within=hidden), False, how
+                elif what == "hair" and (head := founds["head"]) is not None:  # nobody drew any on the other, and it goes back into the outline of both heads
+                    those = [(lies[k][how], p) for h, p in shown[k] if h == how]
+                    whole = any(p.use is not None for _, p in those)  # what has a picture in it goes as one, else each path by itself
+                    hidden = drawn_back(head.half(painted(those), way), head.laid.outline) if whole else None
+                    out[k == i][how] = toward(lies[k][how], lies[k][how], head, way, about, within=hidden), False, how
+                    out[k == i][how][0].alone = {} if whole else back([p for h, _, p in paths[k][what] if h == how], head, way)
     for what in (w for w in ("head", "hair") if founds[w] is not None):
         edges = [founds[w] for w in (("head",) if what == "head" else ("head", "hair")) if founds[w] is not None]
         for k, way in ((i, 1), (j, -1)):

@@ -637,7 +637,7 @@ class View:
         is read by what bends the path itself."""
         node = path.node
         outline = np.asarray(node.terms[0][0], float)
-        goes = sum((np.asarray(m, float) @ now([v for xy in values for v in xy], f"where {path!r} is").reshape(-1, 2) for m, values in node.terms[1:]), np.zeros_like(outline))
+        goes = sum((np.asarray(m, float) @ now(values, f"where {path!r} is").reshape(-1, 2) for m, values in node.terms[1:]), np.zeros_like(outline))
         return as_drawn(path._pts[:, :2], node.verbs, node.pieces, outline, goes)
 
 
