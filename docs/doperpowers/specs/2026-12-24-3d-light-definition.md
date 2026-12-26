@@ -279,6 +279,32 @@ Along a ray from the camera the surfaces are met in their true order. Each gives
 - *The light of a sky, an environment and of what surfaces send* goes the same ways. Thrown light is light on a surface like a lamp's: what it lights sends it on.
 - *The fill,* the one by the rule above and not the measured one, has no direction to bend: a clear thing counts among what is near it by the share that its faces and its body take from even light, one number by channel for each.
 
+**Said so that it can be drawn** *(`C9`, 2026-12-26; the choices are for `3d-light` and the builder of `c12/clear-solids` to confirm).*
+
+- **How much is mirrored.** `F` is Fresnel's for unpolarised light and two indices that swallow nothing, `(r_s² + r_p²) / 2`, exactly and not by Schlick's power. One index for all three channels: no coloured fire.
+- **A smooth face is smooth.** At roughness 0 a way goes on in one direction; the least width `α = 0.002` of the page's surfaces doesn't hold here. *For the lamps alone,* at the last face before the lamp, both ways are widened to at least that `α`: a lamp without a size would otherwise never be seen in glass. *(choice)*
+- **A dull face** has slopes by GGX of width `α = r²`, with the height-correlated Smith shadowing of the page, for both ways: `F D G / (4 |n·v| |n·l|)` mirrored, and through by Walter, Marschner, Li and Torrance (2007, their `f_t`). What a single meeting with the slopes loses is given back by one factor for both ways, `1 / e(v)`, `e(v)` the share of the light that one meeting sends on either way *(choice; so a dull clear thing that swallows nothing loses nothing)*.
+- **Light inside is denser.** Along a way `L / η²` stays, `η` the index of where it is. So a stone under water is lit through the face, sends `d/π` of what arrives there, and is seen `1/η²` as bright, while what the face throws back down lights it again. *What an author has written as seen* keeps its look: a thing's emission, a glow, and what the scene doesn't light send `η²` times what is stated while they lie in a clear thing *(choice)*. A lamp's light is counted by its strength and gets no such factor.
+- **Metres** are those of `|det M|^(1/3)`, as for a body that light wanders in.
+- **The smaller of two** is the one whose axis-parallel box, in the space in which it was made, times `|det M|`, holds less; at a tie the later in the scene. There is no limit to how many overlap. The camera and a lamp can stand in one: what they stand in is found by the faces on a line to the outside.
+- **It has to be closed.** The exact renderer refuses a clear mesh with an open edge by name, unless it is `thin`.
+- **`thin`,** a sheet or a shell with nothing in it, is two faces with the stuff between them at one place: nothing is bent as a whole, and the bounces between the two are all counted. Smooth, with `A` what the body leaves along the slanted way within, it sends back `F + (1 − F)² F A² / (1 − F² A²)` and lets through `(1 − F)² A / (1 − F² A²)`. A dull one has slopes of its own on each face.
+- **What is shown and not lit,** seen through a clear thing or mirrored in it, is met as in a mirror and goes through the look with the rest. Behind a smooth `thin` sheet alone, which bends nothing, it stays as shown and is laid as behind a see-through surface, by the share let through of each channel *(choice: a label behind a window keeps its white)*.
+- **Air:** mists and hazes of the scene are not inside a clear body *(choice)*; in a hollow, which has faces of its own, they are.
+- **Normals:** the way bends about `n`; whether it is in or out goes by `g`. A direction that comes out on the wrong side of `g` is mirrored at the face's plane, as in a body.
+- **All faces are counted,** however often light goes round. An engine that stops says after how many, and what it puts there.
+- **By the rest of this page** a thing that such a way ends on sends its `L₀` (its lamps with their thrown light, sky and fill); with all the light, everything. A way that ends on nothing finds the whole sky.
+
+**Known answers.** A clear thing that swallows nothing, of any shape, index and roughness, can't be seen in light that is even all round. A smooth pane straight on lets `2η / (η² + 1)` through: 0.92308 at 1.5; with `A = 0.5` it lets 0.46098 through and sends 0.04922 back. A ball focuses rays near its middle at `η / (2 (η − 1))` radii from its centre: 1.5 at 1.5. The primary rainbow of `η` = 1.333 lies where a ray through a ball with one inner mirroring is turned least, by 137.9°. And a matte floor `d` without gloss, under a deep, smooth, clear layer without end that swallows nothing, in even light of 1:
+
+`F(v) + (1 − F(v)) / η² · d (1 − F_e) / (1 − d F_i)`, `F_e` the mean of `F` from outside over the cosine, `F_i = 1 − (1 − F_e) / η²`:
+
+| `η` | `F_e` | `F_i` | from above, `d` = 0.2 | 0.5 | 0.8 | 1 | at 60° from upright, `d` = 0.5 |
+|---|---|---|---|---|---|---|---|
+| 1.333 | .06641 | .47459 | .13411 | .35779 | .68416 | 1 | .38357 |
+| 1.5 | .09178 | .59635 | .12800 | .31607 | .63283 | 1 | .35111 |
+| 2.42 | .21254 | .86554 | .19931 | .27049 | .46184 | 1 | .30504 |
+
 **What the engine's first form leaves out,** to be stated with its error against the above: a lamp's rays are asked straight, so a clear thing blocks a lamp that stands outside it as an opaque one does, and its thrown light is worked out by itself and laid on; for a lamp that stands within, the clear thing is a veil of its mean share and colour, unbent, with no shadow of its own; to the sky and to the measured fill it is such a veil too; and the measured fill doesn't count thrown light yet.
 
 ## Light and mist in the air
