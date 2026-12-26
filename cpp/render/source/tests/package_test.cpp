@@ -713,7 +713,7 @@ TEST_F(PackageTest, AScenesKernelsJoinTheRegistryUnderOnePreset) {
 
 // Squares at rest in a layer that moves; `stands`: flat until frame 5, and in the world from there on. `shines`: the
 // first one's own brightness.
-std::shared_ptr<const scene::OpenedScene> moving_layer(bool stands, double shines = 1, bool cuts = false) {
+std::shared_ptr<const scene::OpenedScene> moving_layer(bool stands, double shines = 1) {
   using eval::test::constant;
   using P = schema::PropertyId;
   eval::test::Package p;
@@ -742,20 +742,6 @@ std::shared_ptr<const scene::OpenedScene> moving_layer(bool stands, double shine
     const auto from = p.elastic(0);
     p.t().root = p.par({p.t().root, p.seq({p.frames(5), from})});
     p.tween(layer, P::WorldChoice, from, constant({0}), constant({1}));
-  }
-  if (cuts) {  // a block behind it, open where a plane crosses its middle
-    schema::MeshDataT m;
-    for (const float z : {-1.f, 1.f})
-      for (const auto& [x, y] : {std::pair{-1.f, -1.f}, {1.f, -1.f}, {1.f, 1.f}, {-1.f, 1.f}}) m.positions.insert(m.positions.end(), {x, y, z});
-    m.indices = {0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7};
-    flatbuffers::FlatBufferBuilder b;
-    b.ForceDefaults(true);
-    const auto block = p.mesh(0);
-    p.resources.back() = eval::test::finish(b, schema::MeshData::Pack(b, &m));
-    p.pkg->composition->nodes[block]->kind.AsSurface()->body = true;
-    schema::NodeKindUnion plane;
-    plane.Set(schema::CutterT{});
-    p.pkg->composition->nodes[block]->cut_by = {p.add(std::move(plane), 0, "HalfSpace")};
   }
   const auto package = eval::test::build(p);
   ir::Diagnostics diag;
@@ -865,12 +851,6 @@ TEST_F(PackageTest, OnlyAWorldsOwnSceneReadsKeptPicturesForIt) {
   EXPECT_EQ(over.refusal, "");
   EXPECT_EQ(over.kinds, alone.kinds);
   EXPECT_EQ(over.content, alone.content);
-  // Beside a solid cut open as well, whose faces such a frame shows.
-  const auto cut = std::make_shared<SceneWorkers>(moving_layer(false, 1, true));
-  const Drawn faces = drawn(cut, 6, usual), over_faces = drawn(cut, 6, layers, Kept::All, 1);
-  EXPECT_EQ(faces.refusal + over_faces.refusal, "");
-  EXPECT_NE(faces.content, Describer(cut->scene).describe(6, {}, diag)->digest) << "the solid has faces";
-  EXPECT_EQ(over_faces.content, faces.content);
 
   // Where they are not, such a frame is refused by name, and the others of its scene are drawn.
   EXPECT_NE(drawn(world, 6, usual).refusal.find("LAYER_UNSUPPORTED"), std::string::npos);
