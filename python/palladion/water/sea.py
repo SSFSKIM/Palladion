@@ -551,23 +551,24 @@ def begin(scene) -> None:
         return
     # An equation holds no sea, and may not be asked for its parts before it is set.
     shown = [m for m in (*scene._handles, *scene._timeline_handles()) if not isinstance(m, Typeset)]
-    handles, stack = set(), list(shown)
+    handles, stack = {}, list(shown)
     while stack:
         m = stack.pop()
         if id(m) not in handles and not isinstance(m, Typeset):
-            handles.add(id(m))
+            handles[id(m)] = m
             stack.extend(m._placed_members())
     here = [sea for sea in list(_ALL) if id(sea) in handles]
     if not here:
         return
     scene.camera._posed = True
     ours = here[0]._story.kept.get("sky")
-    stands = any(isinstance(n, Surface) and n.casts_shadows for m in shown if m.node is not None for n, _ in lighting.preorder(m.node))
+    stands = any(isinstance(n, Surface) and n.casts_shadows for m in handles.values() if m.node is not None for n, _ in lighting.preorder(m.node))
     if scene.sky is not None and scene.sky is not ours:
         if isinstance(scene.sky, Sky):
             scene.sky._over_water(stands)
         return
-    lit = any(isinstance(n, Light) for m in shown if m is not ours and m.node is not None for n, _ in lighting.preorder(m.node))
+    own = {id(m) for m in (ours, *ours._placed_members())} if ours is not None else set()
+    lit = any(isinstance(n, Light) for i, m in handles.items() if i not in own and m.node is not None for n, _ in lighting.preorder(m.node))
     if lit and ours is not None:
         scene._handles[:] = [m for m in scene._handles if m is not ours]
         scene.sky = None

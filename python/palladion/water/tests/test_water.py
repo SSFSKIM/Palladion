@@ -230,6 +230,16 @@ def test_things_stand_in_the_light_of_the_sky_over_water_unless_it_says_otherwis
         s.wait(.1)
         first = s.to_wire()
         assert s.sky.node.casts_shadows == casts and s.to_wire() == first
+    s = pl.Scene()
+    s.add(pl.Sea(wind=2), pl.Group(pl.Sphere(), pl.Box()))
+    s.wait(.1)
+    s.to_wire()
+    assert s.sky.node.casts_shadows
+    lit = pl.Scene()
+    lit.add(pl.Sea(wind=2), pl.Group(pl.Sphere(), pl.Lamp(direction=(-.8, .5, .3))))
+    lit.wait(.1)
+    lit.to_wire()
+    assert lit.sky is None
     plain = pl.Scene(sky=pl.ClearSky())
     plain.add(pl.Sphere())
     plain.wait(.1)

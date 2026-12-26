@@ -345,15 +345,16 @@ struct Water : ISurfaceMaterial {
             lost += lerp(p.squeeze_lost[a][i], p.squeeze_lost[a + 1][i], level - float(a));
         }
         const float soft = sqrt(p.foam.y * p.foam.y + lost) * 1.6;
-        const float lowest = 1.0 + squeezed(p, x, -1, width).w;
-        if (lowest >= p.foam.x + soft) return 0.0;  // it has not folded at all
+        // It has not folded at all: between two moments the curve below goes under both by up to a ninth of what the four about
+        // them differ by, for which there is room up to a stretch of twice the narrowest squeeze.
+        if (1.0 + 1.35 * squeezed(p, x, -1, width).w >= p.foam.x + soft) return 0.0;
         float prev = 0.0, a = 0.0, b = 0.0;
         float2 all = 0.0;
         for (int m = -2; m < kMoments - 2; ++m) {
             const float c = 1.0 + narrowest(squeezed(p, x, m + 2, width).xyz);
             for (int k = 0; k < 3 && m >= 0; ++k) {
                 const float w = float(k) / 3.0;
-                const float v = max(a + w * (0.5 * (b - prev) + w * (prev - 2.5 * a + 2.0 * b - 0.5 * c + w * (1.5 * (a - b) + 0.5 * (c - prev)))), lowest);
+                const float v = a + w * (0.5 * (b - prev) + w * (prev - 2.5 * a + 2.0 * b - 0.5 * c + w * (1.5 * (a - b) + 0.5 * (c - prev))));
                 const float age = p.clock.x + (float(m) - 1.0 + w) * p.clock.y;
                 const float left = saturate(1.0 - age / (float(kMoments - 3) * p.clock.y)) * saturate(1.0 + age / (0.4 * p.clock.y));
                 // A strong fold throws up much foam, which stays long; a slight one a little, gone at once.

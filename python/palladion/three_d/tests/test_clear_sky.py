@@ -57,6 +57,13 @@ def test_a_scene_has_the_same_light_at_every_hour_until_it_is_told_otherwise():
     assert not pl.ClearSky(elevation=-3 * D).suns
 
 
+def test_its_parts_are_said_as_a_skys():
+    sky = pl.ClearSky(diffuse=.5, specular=0)
+    start = _Start().at_start
+    said = [v if isinstance(v, (int, float)) else start(v) for n in (sky.node, sky.suns[0].node) for v in (n.diffuse, n.specular)]
+    assert said == [.5, 0, .5, 0]
+
+
 @pytest.mark.parametrize("said, says", [(dict(elevation=30), "in radians"), (dict(clouds=2), "clouds"), (dict(azimuth=0, from_camera=0), "not both")])
 def test_what_is_refused(said, says):
     with pytest.raises(ValueError, match=says):

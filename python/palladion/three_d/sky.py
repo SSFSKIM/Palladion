@@ -260,8 +260,8 @@ class ClearSky(SkyPicture):
     `strength=.2` leaves it dark. The other words are `SkyPicture`'s."""
 
     def __init__(self, elevation=25 * math.pi / 180, *, from_camera=None, azimuth=None, haze: float = 1.0, clouds: float = 0.0, seed: int = 3,
-                 ground="#4d555a", strength=1.0, color=None, seen: bool = True, casts_shadows: bool | None = None, resolution: int | None = None,
-                 key: str | None = None):
+                 ground="#4d555a", strength=1.0, color=None, diffuse=1.0, specular=1.0, seen: bool = True, casts_shadows: bool | None = None,
+                 resolution: int | None = None, key: str | None = None):
         from . import air_light as air
 
         for name, value, low, high in (("elevation", elevation, -.35, math.pi / 2), ("haze", haze, 0.0, 20.0), ("clouds", clouds, 0.0, 1.0)):
@@ -288,7 +288,8 @@ class ClearSky(SkyPicture):
             glow, _ = air.View(elevation, haze)(np.array([elevation + .012]), np.zeros(1))
             suns.append(sky_suns.Sun(way, math.radians(.8), float(glow[0] @ sky_suns.LUMINANCE), tuple(map(float, sun)), sky_suns.REAL_SUN))
         self._against, self._stood = (128 * math.pi / 180 if from_camera is None else from_camera) if azimuth is None else None, None
-        super().__init__(np.ascontiguousarray(picture), strength=strength, color=color, seen=seen, casts_shadows=casts_shadows, resolution=width, key=key, _suns=suns)
+        super().__init__(np.ascontiguousarray(picture), strength=strength, color=color, diffuse=diffuse, specular=specular, seen=seen,
+                         casts_shadows=casts_shadows, resolution=width, key=key, _suns=suns)
         self.node.angle = (azimuth if azimuth is not None else -math.pi / 3 + self._against) - math.pi / 2  # the picture has its sun at +y
 
     def _stand(self, camera) -> None:
