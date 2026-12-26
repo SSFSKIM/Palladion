@@ -23,6 +23,7 @@
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/package/node.h"
+#include "palladion/render/pictures/map.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/shadows/shadows.h"
@@ -124,6 +125,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   }
   if (parts.two_views) view3d::register_shutter_codes(r, shutter);
   if (parts.rows) rows::add_rows(r, parts.rows);
+  pictures::register_map(r);
   loop::register_mix(r);  // for whom it mixes nothing too: a film's shot and its passages then share what is stored
   return r.freeze();
 }

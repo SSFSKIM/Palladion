@@ -112,15 +112,6 @@ std::uint64_t RecordContext::handle(const gpu::PassEncoder& encoder, const SlotR
 }
 
 gpu::PassEncoder* RecordContext::open() const {
-  gpu::PassEncoder* const e = opened();
-  if (late) {
-    late->opened = true;
-    if (e) late->run(*e);
-  }
-  return e;
-}
-
-gpu::PassEncoder* RecordContext::opened() const {
   const gpu::PassDecl& p = graph.passes[pass];
   switch (p.kind) {
     case gpu::PassKind::Compute: return list.compute(pass);

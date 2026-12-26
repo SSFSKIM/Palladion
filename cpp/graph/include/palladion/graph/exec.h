@@ -485,7 +485,7 @@ struct Fragment {
   bool cpu = false;  // it has CPU work (Executable::cpu)
   /// Its CPU work writes the handles of these textures of its inputs, which exist only while a pass is recorded: where the
   /// fragment says nothing, the lowering says it of every input with levels (Component::levels), by port and element. So it
-  /// runs then, as the work's first pass with a kernel is opened (RecordContext::open), and not before the graph is
+  /// runs then, as the work's first pass with a kernel is opened, and not before the graph is
   /// recorded; every Stream slot of the work is memory of each recording's own (SlotTemplate::recorded), and the work of a
   /// retry runs again. The lowering gives that pass a read of all it writes and names; every pass whose kernel reads one of
   /// the textures through what was written names it like any other. In the plan's print.
@@ -845,12 +845,6 @@ struct SlotAsk {
   std::optional<std::uint32_t> part;  // of a use that became several graph uses: which, in RecordContext::uses' order
 };
 
-/// A work's CPU work that waits for its first pass to be opened (Fragment::late).
-struct LateWork {
-  std::function<void(const gpu::PassEncoder&)> run;
-  mutable bool opened = false;
-};
-
 /// What a record callback is handed for one pass. Nothing in it creates or frees: the device is its read-only half (its
 /// class, facts, table address), and the pipelines are the ones made when the implementation was warmed.
 struct RecordContext {
@@ -916,7 +910,6 @@ struct RecordContext {
   Region needed{};
   std::uint32_t row = 0;  // the pass's row of its table (table())
   const Fragment* fragment = nullptr;  // `tmpl`'s, for the roles in a refusal
-  const LateWork* late = nullptr;      // runs as `open` opens the pass
   /// Opens the pass as declared: a Compute or Native pass; a Render pass with an attachment per target use, a Write
   /// clearing and a ReadWrite or Read loading. Copy, Fill: none (call list.copy / list.fill with `pass`).
   gpu::PassEncoder* open() const;
@@ -979,9 +972,6 @@ struct RecordContext {
   /// pools declared through PassEncoder::bump: a Native pass's kernel that bumps a pool it never declared is beyond
   /// them. In any other unit `list` is the layer's own and nothing is checked.
   const std::string& refusal() const { return recording.refusal_; }
-
- private:
-  gpu::PassEncoder* opened() const;
 };
 
 struct CpuContext {

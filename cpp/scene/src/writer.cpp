@@ -3831,7 +3831,8 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   for (std::size_t k = 0; k < p.maps.size(); ++k) {
     const eval::NodePrep::MapPrep& m = p.maps[k];
     if (unlit && m.kind != S::SurfaceMapKind::Color && m.kind != S::SurfaceMapKind::Cut) continue;
-    d.maps.push_back({m.kind, shown(n.paints->maps[k]).picture, to_image(n.paints->maps[k].place), m.paint->wrap_u, m.paint->wrap_v, m.paint->pixelated, m.alpha, m.uv_set, m.strength});
+    Shown is = shown(n.paints->maps[k]);
+    d.maps.push_back({m.kind, is.picture, to_image(n.paints->maps[k].place), m.paint->wrap_u, m.paint->wrap_v, m.paint->pixelated, m.alpha, m.uv_set, m.strength, std::move(is.view)});
     if (m.kind == S::SurfaceMapKind::Cut) d.cut = p.cut;
     d.translucent = d.translucent || m.alpha;
     if (m.alpha) d.material.base_color[3] = f32(n.opacity);  // held to 0 .. 1 once the image's is multiplied in

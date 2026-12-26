@@ -67,6 +67,7 @@ set(PALLADION_DIRECTORIES
   shaders/coverage2d                                # N5 2D function (C12)
   shaders/world2d                                   # layers in the world (C4)
   shaders/loop                                      # N4 frame loop (C12)
+  shaders/pictures                                  # what a frame's graph makes, as textures with their copies (C7)
   shaders/expr                                      # K8
   shaders/exprnodes                                 # N4 expression nodes (C12)
   shaders/rows                                      # the values of tables of rows (C5)

@@ -4938,6 +4938,31 @@ class CountingList final : public gpu::List {
   CountingEncoder encoder_;
 };
 
+/// The list of a pass that late CPU work runs at (Fragment::late): that is `opened`, given each encoder as it is opened.
+class OpeningList final : public gpu::List {
+ public:
+  OpeningList(gpu::List& inner, std::function<void(const gpu::PassEncoder&)> opened) : inner_(inner), opened_(std::move(opened)) {}
+  gpu::PassEncoder* compute(std::uint32_t pass) override { return tell(inner_.compute(pass)); }
+  gpu::PassEncoder* render(std::uint32_t pass, std::span<const gpu::Attachment> a, gpu::RenderArea area) override { return tell(inner_.render(pass, a, area)); }
+  gpu::PassEncoder* native(std::uint32_t pass, gpu::NativeSafety safety) override { return tell(inner_.native(pass, safety)); }
+  bool copy(std::uint32_t pass, std::uint64_t src, std::uint64_t dst, std::uint64_t size, std::uint32_t level, std::uint32_t bytes_per_row) override {
+    return inner_.copy(pass, src, dst, size, level, bytes_per_row);
+  }
+  bool fill(std::uint32_t pass, std::uint64_t offset, std::uint64_t size, std::uint32_t value) override { return inner_.fill(pass, offset, size, value); }
+  gpu::PassEncoder* build(std::uint32_t pass) override { return inner_.build(pass); }
+  bool handOff(std::uint32_t pass) override { return inner_.handOff(pass); }
+  bool timestamp(std::uint32_t pass) override { return inner_.timestamp(pass); }
+  bool end() override { return inner_.end(); }
+
+ private:
+  gpu::PassEncoder* tell(gpu::PassEncoder* e) {
+    if (e) opened_(*e);
+    return e;
+  }
+  gpu::List& inner_;
+  std::function<void(const gpu::PassEncoder&)> opened_;
+};
+
 }  // namespace
 
 // ---- The checking encoder ---------------------------------------------------------------------------------------
@@ -5259,16 +5284,12 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
         }
         pipelines = now;
       }
-      RecordContext rc = context_of(u, p, work, pipelines, counting ? static_cast<gpu::List&>(*counting) : handed, device, &rec);
+      gpu::List& counted = counting ? static_cast<gpu::List&>(*counting) : handed;
+      std::optional<OpeningList> opening;
+      if (!site.late.empty()) opening.emplace(counted, [&](const gpu::PassEncoder& encoder) { run_late(work, site, encoder); });
+      RecordContext rc = context_of(u, p, work, pipelines, opening ? static_cast<gpu::List&>(*opening) : counted, device, &rec);
       if (checked) checked->reach = &rc.recording, checked->context = &rc;
-      const LateWork late{[&](const gpu::PassEncoder& encoder) { run_late(work, site, encoder); }};
-      if (!site.late.empty()) rc.late = &late;
       work.exec->record(rc);
-      if (rc.late && !late.opened && rc.refusal().empty()) {
-        if (refusal) *refusal = Refusal{Refusal::Kind::Defect, work.node};
-        return fail(pass_name(u, p) + ": the work's CPU work waits for this pass to be opened (Fragment::late), and its record "
-                                      "callback opens it by another call than RecordContext::open");
-      }
       if (!rc.refusal().empty()) {
         if (refusal) *refusal = Refusal{Refusal::Kind::Defect, work.node};
         return fail(pass_name(u, p) + ": " + rc.refusal());

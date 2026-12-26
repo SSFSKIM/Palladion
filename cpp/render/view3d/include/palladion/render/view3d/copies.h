@@ -70,7 +70,8 @@ graph::NodeRef add_copies(graph::GraphBuilder&, const scene::FrameDescription&, 
 /// Declares the kind and its form.
 void register_copies_kind(graph::Registry&);
 void register_copies(graph::Registry&);
-/// What a view's list of surfaces is made of: engine.expr_surface's products, one for each group, and then engine.copies'.
+/// What a view's list of surfaces is made of: engine.expr_surface's products, one for each group, the maps of the views that
+/// surfaces show (pictures/map.h), by scene::ViewUse::index, and then engine.copies'.
 std::vector<std::string> surface_forms();
 void ensure_surface_forms(graph::Registry&);
 

@@ -8,6 +8,7 @@
 
 #include "palladion/graph/graph.h"
 #include "palladion/render/exprnodes/form.h"
+#include "palladion/render/pictures/map.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/shapes/form.h"
@@ -250,9 +251,9 @@ void register_copies_kind(Registry& r) {
   if (!r.add_kind(std::move(k), &error)) throw std::logic_error("copies: " + error);
 }
 
-std::vector<std::string> surface_forms() { return {exprnodes::kForm, shapes::kForm, kCopiesForm}; }
+std::vector<std::string> surface_forms() { return {exprnodes::kForm, shapes::kForm, pictures::kMapForm, kCopiesForm}; }
 void ensure_surface_forms(Registry& r) {
-  exprnodes::ensure_streams_form(r), shapes::ensure_form(r), ensure_bodies_form(r);
+  exprnodes::ensure_streams_form(r), shapes::ensure_form(r), ensure_bodies_form(r), pictures::ensure_map_form(r);
   if (r.form(kCopiesForm)) return;
   Component bytes;
   bytes.name = "copies";

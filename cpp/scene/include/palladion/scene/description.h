@@ -472,12 +472,13 @@ struct ValueColor {
 /// An image on a surface (package.fbs SurfaceMap), and where on it a point of the surface is.
 struct SurfaceMap {
   schema::SurfaceMapKind kind = schema::SurfaceMapKind::Color;
-  Hash image;
+  Hash image;                           // of a view its frame's digest, as PictureUse::image
   Affine2 to_image{};  // u, v to the image's unit square, its first row along y = 0; at the shutter's opening, as a material
   schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;
   bool pixelated = false, alpha = false;
   std::uint8_t uv_set = 0;
   float strength = 1;
+  std::shared_ptr<const ViewUse> view;  // null: an image of the package. `index`, `width` and `height`: of the map that the frame draws of it
 };
 
 /// Thin lines on a kernel surface (package.fbs SurfaceLines).
