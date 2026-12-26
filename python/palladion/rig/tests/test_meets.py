@@ -167,6 +167,7 @@ def test_the_one_goes_over_into_the_other_and_nothing_is_ever_seen_through(fps, 
     goes("on", at - .2, .5)
     goes("at once", at + .2, 2 / fps)
     goes("stands there", None, .5)
+    goes("in a turn", at - .4, .5)
     number = lambda v: float.fromhex(v) if isinstance(v, str) else float(v)  # noqa: E731
     much = lambda p: number(p.get("layer_opacity", [1])[0]) * bool(number(p.get("visible", [1])[0]))  # noqa: E731
     frames = [tuple(much(f[f"view {k}"]["properties"]) for k in (i, j)) for f in values(s, tmp_path, pld_ir)]
@@ -177,6 +178,7 @@ def test_the_one_goes_over_into_the_other_and_nothing_is_ever_seen_through(fps, 
     for name in ("on to the middle", "stands", "sways", "sways back", "sways on"):
         assert set(frames[told[name]]) == {(0, 1)}, name  # the one it came from
     assert set(frames[told["stands there"]]) == {(0, 1)} and (1, 0) in frames[told["on"]]
+    assert set(frames[told["in a turn"]]) == {(0, 1), (1, 0)}  # nobody sees both in a head that moves
 
 
 def test_a_head_of_shapes_without_hair_or_of_features_alone_changes_too() -> None:
