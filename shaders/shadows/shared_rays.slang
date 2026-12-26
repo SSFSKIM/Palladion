@@ -306,6 +306,10 @@ void endsTile<let of : Ends>(uint2 tile, uint at, uint lamps, uint more = 0u) {
     write(blocks, int2(b), packBlock(o));
 }
 
+// A tile of which only few places are left has a group's 192 threads wait for those: they are asked one by one, 64 to a group from
+// whichever tiles, and a word of `spare` for each of the tile's blocks and lamps takes the narrowest edge that they meet.
+uint fewAt(uint2 tile) { return 3u * g.frame->room + g.frame->list + 16u * (tile.y * tilesOf().x + tile.x); }
+
 // Whether a finished share says that the lamp is seen, and that something is in its way. Glass takes some of it everywhere.
 uint2 finished(float share) { return uint2(share > 2e-3 ? 1u : 0u, share <= (g.frame->sheer != 0u ? 2e-3 : .998) ? 1u : 0u); }
 #ifndef GLASS
@@ -345,9 +349,6 @@ void csBegin(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     if (at == 0u && groupRest != 0u) InterlockedMax(g.own[kOwnRest], groupRest);
 }
-// A tile of which only few places are left has a group's 192 threads wait for those: they are asked one by one, 64 to a group from
-// whichever tiles, and a word of `spare` for each of the tile's blocks and lamps takes the narrowest edge that they meet.
-uint fewAt(uint2 tile) { return 3u * g.frame->room + g.frame->list + 16u * (tile.y * tilesOf().x + tile.x); }
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csGather(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
