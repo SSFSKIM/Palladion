@@ -171,10 +171,12 @@ Light glow_defined(U width, U height, const Field& px, double bloom, double hala
       std::array<double, 5> in;
       for (std::size_t i = 0; i < 5; ++i) in[i] = std::max(inside(x + 0.5, width, sigma[i]) * inside(y + 0.5, height, sigma[i]), 1e-3);
       const auto at = [&](std::size_t i, std::size_t c) { return of[i].at(int(x), int(y))[c]; };
-      const double hot = share[3] * (at(3, 3) + (1 - in[3]) * at(4, 3) / in[4]) + share[4] * (at(4, 3) + (1 - in[4]) * at(4, 3) / in[4]);
+      const double near = std::min(at(3, 3) / in[3], at(4, 3) / in[4]);
+      const double hot = share[3] * (at(3, 3) + (1 - in[3]) * near) + share[4] * (at(4, 3) + (1 - in[4]) * near);
       for (std::size_t c = 0; c < 3; ++c) {
+        const double past = std::min({at(0, c) / in[0], at(1, c) / in[1], at(2, c) / in[2]});
         double v = 0;
-        for (std::size_t i = 0; i < 3; ++i) v += share[i] * (at(i, c) + (1 - in[i]) * at(2, c) / in[2]);
+        for (std::size_t i = 0; i < 3; ++i) v += share[i] * (at(i, c) + (1 - in[i]) * past);
         out.at(x, y)[c] = bloom * v + halation * hot * kTint[c];
       }
     }
@@ -349,10 +351,11 @@ Light glow_gridded(U width, U height, const std::vector<U>& records, double bloo
         in[i] = std::max(inside(x, extent[0], s) * inside(y, extent[1], s), 1e-3);
       }
       const Glowing a = n.read(gx, gy), b = up(m, x / 4, y / 4), c = up(w, x / 16, y / 16);
-      const double hot = kHalationWidths[0].share * (a[3] + (1 - in[3]) * b[3] / in[4]) + kHalationWidths[1].share * (b[3] + (1 - in[4]) * b[3] / in[4]);
+      const double near = std::min(a[3] / in[3], b[3] / in[4]);
+      const double hot = kHalationWidths[0].share * (a[3] + (1 - in[3]) * near) + kHalationWidths[1].share * (b[3] + (1 - in[4]) * near);
       Glowing& to = glow.at(gx, gy);
       for (std::size_t k = 0; k < 3; ++k) {
-        const double past = c[k] / in[2];
+        const double past = std::min({a[k] / in[0], b[k] / in[1], c[k] / in[2]});
         const double v = kBloomWidths[0].share * (a[k] + (1 - in[0]) * past) + kBloomWidths[1].share * (b[k] + (1 - in[1]) * past) + kBloomWidths[2].share * (c[k] + (1 - in[2]) * past);
         to[k] = half(bloom * v + halation * hot * kTint[k]);
       }

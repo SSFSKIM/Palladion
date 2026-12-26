@@ -55,15 +55,12 @@ def spread(x, y, wide, even, boxes, level, bloom, halation):
             out = out + np.outer(within(y, t, u, s), within(x, a, b, s))[..., None] * (glows(colour, level) - glows(even, level))
         return inside[..., None], out
 
-    def mixed(widths, last):
-        inside, far = mean(widths[last][0])
-        out = 0
-        for s, share in widths:
-            i, got = mean(s)
-            out = out + share * (got + (1 - i) * far / inside)
-        return out
+    def mixed(widths):
+        each = [mean(s) for s, _ in widths]
+        near = np.minimum.reduce([got / i for i, got in each])
+        return sum(share * (got + (1 - i) * near) for (_, share), (i, got) in zip(widths, each))
 
-    return bloom * mixed(BLOOM, 2)[..., :3] + halation * mixed(HALATION, 1)[..., 3:] * RED
+    return bloom * mixed(BLOOM)[..., :3] + halation * mixed(HALATION)[..., 3:] * RED
 
 
 def veil(x, y, wide, pixel, boxes, glare, half):
