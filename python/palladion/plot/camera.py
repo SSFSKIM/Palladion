@@ -11,16 +11,21 @@ call reaches one of `view.py`'s three sites:
 
 - **A stated value** (`view.set_frame`): `move_to`, `shift`, `scale`, `set(width=|height=)`,
   `set_width`, `set_height`, `scale_to_fit_width`, `scale_to_fit_height`, `set_x`, `set_y`, and
-  assigning `width` or `height`. Where the frame is before the timeline. A centre that is an
-  expression (`frame.move_to(dot.live.get_center())`) is a camera that follows it; a size must be
-  a number.
-- **A clip** (`view.frame_changes`): `frame.animate(...)` followed by `move_to`, `shift`,
-  `scale(k)`, `set(width=|height=)`, `set_width`, `set_height`, `scale_to_fit_width`,
-  `scale_to_fit_height`, an animation of the timeline whose reads are the frame when it starts,
-  as every `.animate` (`mobject/animate.py`): `scale(0.5)` halves the height the frame has then.
-  The chain reduces to an end height (stated, or a factor of the start's) and an end centre
-  (stated, or an offset from the start's); Manim's frame interpolates its points, so the centre
-  and the height are linear in the rated progress.
+  assigning `width` or `height`. Before the first play it is where the frame begins; at a line after
+  one it cuts there. The centre and the size are each a number or a value that they follow
+  (`frame.move_to(dot.live.get_center())`, `frame.set(width=w.get_value())`), from that line on.
+- **An animation** (`view.prepare`, `view.frame_changes`): `frame.animate(...)` followed by `move_to`,
+  `shift`, `scale(k)`, `set(width=|height=)`, `set_width`, `set_height`, `scale_to_fit_width`,
+  `scale_to_fit_height`. The chain reduces to an end height (stated, or a factor of what it is) and an end
+  centre (stated, or so far from where it is). An end that is a value is followed from then on. A frame
+  that follows a value leaves it on the way to a stated end, and goes on following it, so much larger or
+  so far beside, after `scale` or `shift`.
+
+  **The pace differs from Manim's on purpose.** A size goes by ratio, each halving in the same time, and the
+  centre by the share of its way that the size has come. The views passed are Manim's own, which interpolates the
+  frame's points, so its size goes evenly in units and a zoom in looks ever faster towards its end:
+  from 8 high to 2 it is 5 high halfway, and 4 here. For Manim's own sizes let the frame follow a tracker,
+  `frame.set(height=h.get_value())`, and play `h.animate.set_value(2)`.
 - **A read** (`view.frame_of`): `width`, `height`, `get_width`, `get_height`, `get_center`,
   `get_x`, `get_y`, and the camera's `frame_width`, `frame_height`, `frame_center`: the frame
   before the timeline, or, in a script of `scene.play`, as the plays so far leave it, as every
@@ -32,21 +37,18 @@ call reaches one of `view.py`'s three sites:
 Manim's 2D camera reads its frame by its bounding box (`MovingCamera.frame_width`, and
 `Camera.get_cairo_context` builds an axis-aligned matrix), so a turned frame zooms the picture
 unevenly and never turns it. A stretch (`stretch`, `stretch_to_fit_*`, and Manim's
-`camera.frame_width = w`, which stretches): the zoom is one number. A size that follows a value
-(Manim's frame updater that sets its width from a tracker). Manim's per-frame and saved-state
-methods raise as on every mobject (MANIM_IDIOM), `save_state` and `restore` with the frame's own
-form. `clear_updaters` after an updater whose centre follows a value: the camera follows it
-for the whole scene (with nothing that follows, the call does nothing).
+`camera.frame_width = w`, which stretches): the zoom is one number. Manim's per-frame and
+saved-state methods raise as on every mobject (MANIM_IDIOM), `save_state` and `restore` with the
+frame's own form. A size of 0 or below: a number at the line, and a value that comes to one in the film
+at that frame, by the engine (`FRAME_SIZE_INVALID`).
 
 **A frame updater** (`frame.add_updater(fn)`, `fn` without `dt`) is read once, at its line:
-what it sets is recorded. A centre is the frame's (a camera that follows the value, from the
-scene's start, where the centre is an expression of one: the pinned Manim's starts following
-at the updater's line). `m.move_to(dot)` records the dot's live centre, so the camera follows
-the dot; `m.move_to(dot.get_center())` records the number `get_center()` returns at the line,
-so the camera stays where the dot was (Manim's calls it every frame and follows): write
-`m.move_to(dot)` or `dot.live.get_center()`. A size that follows a value is refused, its remedy an animation of the
-frame over the span in which the value changes. `scene.add(frame)` and `scene.remove(frame)`
-do nothing: Manim's frame draws nothing (`MovingCamera.default_frame_stroke_width` is 0).
+what it sets is recorded, a centre and a size, and followed from that line on where it is a value.
+`m.move_to(dot)` records the dot's live centre, so the camera follows the dot;
+`m.move_to(dot.get_center())` records the number `get_center()` returns at the line, so the camera
+stays where the dot was (Manim's calls it every frame and follows): write `m.move_to(dot)` or
+`dot.live.get_center()`. `clear_updaters()` leaves the frame as it is at its line. `scene.add(frame)` and
+`scene.remove(frame)` do nothing: Manim's frame draws nothing (`MovingCamera.default_frame_stroke_width` is 0).
 
 **A trap, named.** `frame.width` and `frame.height` are numbers, the frame where the line is
 read: a size written from them (Manim's `base * frame.width / config.frame_width` inside
@@ -75,18 +77,18 @@ def _is_expr(v) -> bool:
     return isinstance(v, X.Expr)
 
 
-def _number(v, what: str) -> float:
-    """`v` as a number: a size of the frame. An expression (a value that changes) is refused."""
+def _size(v):
+    """A size of the frame, a factor of one or a coordinate: a number, or the value it follows."""
     from palladion.mobject.values import fold
 
-    f = fold(v) if _is_expr(v) else v
-    if _is_expr(f):
-        v = what[0]
-        raise NotImplementedError(
-            f"camera.frame's {what} follows a value that changes, which a frame's size cannot. Animate the frame over "
-            f"the span in which the value changes: frame.animate.set({what}={v}), {v} the {what} the value reaches at "
-            "the span's end.")
-    return float(f)
+    v = fold(v) if _is_expr(v) else v
+    return v if _is_expr(v) else float(v)
+
+
+def _factor(f):
+    """A factor of the frame's size."""
+    f = _size(f)
+    return f if _is_expr(f) else V._factor(f)
 
 
 def _center_of(target) -> tuple:
@@ -166,7 +168,8 @@ class _FrameReads:
     def get_y(self):
         return self.get_center()[1]
 
-    def get_height(self) -> float:
+    def get_height(self):
+        """A number; the value it follows, as an expression, where it follows one."""
         return self._now()[1]
 
     def get_width(self) -> float:
@@ -261,24 +264,18 @@ class CameraFrame(_FrameReads):
             raise DiagnosticError(
                 "SCENE_EDIT_AFTER_PLAY", "the camera's frame is changed after the script handed its film over: change it "
                 "before `P.run(scene)`, at the line where it is to change", *X.call_site())
-        if center is not None and any(_is_expr(v) for v in center[1]):
-            raise DiagnosticError(
-                "SCENE_EDIT_AFTER_PLAY", "the camera's centre is to follow a value from after a play on, and it follows "
-                "one through the whole film or not at all: say it before the first play, of a value that stands still "
-                "until here, or move the frame along: `s.play(frame.animate.move_to(...))`", *X.call_site())
-        if center is not None:
-            V.refuse_pan(self._scene)
         cut = self.animate(run_time=0)
         cut._center, cut._height = center, height
         self._scene._at_line(cut._chain())
         return True
 
     def _place(self, center=None, height=None) -> CameraFrame:
+        for what, given in (("center", center), ("height", None if height is None else (height,))):  # what an updater had it follow is let go
+            if given is not None and not any(map(_is_expr, given)):
+                self.__dict__.get("_updater_follows", set()).discard(what)
         if self._cut(None if center is None else ("center", center), None if height is None else ("height", height)):
             return self
         V.set_frame(self._scene, center=center, height=height)
-        if center is not None and not (_is_expr(center[0]) or _is_expr(center[1])):
-            self._updater_follows = False  # a centre of numbers ends what an updater followed
         return self
 
     def move_to(self, point_or_mobject, aligned_edge=None, coor_mask=None) -> CameraFrame:
@@ -304,12 +301,12 @@ class CameraFrame(_FrameReads):
     def set_height(self, height, stretch: bool = False) -> CameraFrame:
         if stretch:
             _stretch("stretch_to_fit_height")(self)
-        return self._place(height=_number(height, "height"))
+        return self._place(height=_size(height))
 
     def set_width(self, width, stretch: bool = False) -> CameraFrame:
         if stretch:
             _stretch("stretch_to_fit_width")(self)
-        return self._place(height=_number(width, "width") / self._aspect())
+        return self._place(height=_size(width) / self._aspect())
 
     def scale_to_fit_height(self, height, **kwargs) -> CameraFrame:
         return self.set_height(height, **kwargs)
@@ -334,7 +331,7 @@ class CameraFrame(_FrameReads):
         if about_edge is not None:
             raise NotImplementedError("camera.frame.scale about an edge moves the frame's centre: scale it, then "
                                       "move_to the centre wanted")
-        k = _number(scale_factor, "height")
+        k = _factor(scale_factor)
         if about_point is None and self._cut(height=("factor", k)):
             return self
         (cx, cy), h = self._now()
@@ -359,9 +356,8 @@ class CameraFrame(_FrameReads):
     def add_updater(self, update_function, index=None, call_updater: bool = False) -> CameraFrame:
         """Manim's frame updater, read once here: what it sets is recorded (as `.always`
         records), and a centre it sets is the frame's, a camera that follows the value
-        where the centre is an expression of one. A size that follows a value is refused
-        (refusal 5, `_number`). An updater that takes the time step `dt` is Manim's per-frame
-        Python, refused as on every mobject."""
+        where the centre is an expression of one, and so is a size. An updater that takes the time
+        step `dt` is Manim's per-frame Python, refused as on every mobject."""
         import inspect
 
         try:
@@ -375,11 +371,11 @@ class CameraFrame(_FrameReads):
         update_function(rec)
         center, height = rec._center, rec._height
         if height is not None:
-            height = _number(height[1], height[0]) / (self._aspect() if height[0] == "width" else 1.0)
+            height = _size(height[1]) / (self._aspect() if height[0] == "width" else 1.0)
         if center is not None or height is not None:
             self._place(center=center, height=height)
-        if center is not None:  # what `clear_updaters` would stop: a centre that follows a value
-            self._updater_follows = _is_expr(center[0]) or _is_expr(center[1])
+        self._updater_follows = {  # what `clear_updaters` stops
+            *(["center"] if center is not None and any(map(_is_expr, center)) else ()), *(["height"] if _is_expr(height) else ())}
         return self
 
     def save_state(self, *args, **kwargs):
@@ -389,14 +385,17 @@ class CameraFrame(_FrameReads):
         _saved_state()
 
     def clear_updaters(self, recursive: bool = True) -> CameraFrame:
-        """Refused while an updater's centre follows a value; otherwise nothing follows, and
-        there is nothing to stop."""
-        if not self.__dict__.get("_updater_follows"):
+        """The frame no longer follows what an updater had it follow, and stays as it is at this line."""
+        follows = self.__dict__.pop("_updater_follows", ())
+        if not follows:
             return self
-        raise NotImplementedError(
-            "camera.frame.clear_updaters: a camera that follows a value (its updater, read once) follows it for the "
-            "whole scene, so there is no instant at which it stops. Drop the call, and the camera follows its value "
-            "to the scene's end.")
+        center, height = (("here", None) if what in follows else None for what in ("center", "height"))
+        if not self._cut(center, height):
+            from palladion.three_d.camera import _at_start
+
+            (x, y), h = V.frame_of(self._scene)
+            V.set_frame(self._scene, center=(_at_start(x), _at_start(y)) if center else None, height=_at_start(h) if height else None)
+        return self
 
     rotate = _turn("rotate")
     rotate_about_origin = _turn("rotate_about_origin")
@@ -515,8 +514,10 @@ class FrameAnimation(Animation):
     def __init__(self, frame: CameraFrame, **kwargs):
         super().__init__(**kwargs)
         self._frame = frame
-        self._height = None  # ("height", h) | ("factor", f)
-        self._center = None  # ("center", (x, y)) | ("by", (dx, dy))
+        # What it states, each a number or a value that it goes on following; "here": as it is when this starts.
+        self._height = None  # ("height", h) | ("factor", f) | ("here", None)
+        self._center = None  # ("center", (x, y)) | ("by", (dx, dy)) | ("here", None)
+        self._share, self._held = None, []  # its tracker while a scene is compiled, and those of "here" (`view.prepare`)
         self._sealed = False
 
     def __call__(self, **kwargs) -> FrameAnimation:
@@ -538,23 +539,25 @@ class FrameAnimation(Animation):
         self._sealed = True
         return self
 
+    def _tall(self, height):
+        height = _size(height)
+        if not _is_expr(height):
+            V._magnification(self._frame._scene, height)
+        return height
+
     # -- the chain ------------------------------------------------------------------------
     def move_to(self, point_or_mobject, aligned_edge=None, coor_mask=None) -> FrameAnimation:
         self._guard_recording("move_to")
         if aligned_edge is not None or coor_mask is not None:
             raise NotImplementedError("camera.frame.animate.move_to centres the frame on the point: drop "
                                       "aligned_edge and coor_mask")
-        x, y = _center_of(point_or_mobject)
-        if _is_expr(x) or _is_expr(y):
-            raise NotImplementedError("camera.frame.animate.move_to takes a point of numbers: to follow a value, "
-                                      "move the frame onto it before the timeline, frame.move_to(point)")
-        self._center = ("center", (float(x), float(y)))
+        self._center = ("center", tuple(map(_size, _center_of(point_or_mobject))))
         return self._chain()
 
     def shift(self, *vectors) -> FrameAnimation:
         self._guard_recording("shift")
-        dx = math.fsum(float(v[0]) for v in vectors)
-        dy = math.fsum(float(v[1]) for v in vectors)
+        dx, dy = (sum(v) if any(map(_is_expr, v)) else math.fsum(v) for v in (
+            [_size(vector[i]) for vector in vectors] for i in (0, 1)))
         if self._center is None:
             self._center = ("by", (dx, dy))
         else:
@@ -567,7 +570,7 @@ class FrameAnimation(Animation):
         if about_point is not None or about_edge is not None:
             raise NotImplementedError("camera.frame.animate.scale about a point moves the frame's centre by an amount "
                                       "its start decides: scale it about its centre, and move_to the centre wanted")
-        k = _number(scale_factor, "height")
+        k = _factor(scale_factor)
         if self._height is None:
             self._height = ("factor", k)
         else:
@@ -579,14 +582,14 @@ class FrameAnimation(Animation):
         self._guard_recording("set_height")
         if stretch:
             _stretch("stretch_to_fit_height")(self._frame)
-        self._height = ("height", _number(height, "height"))
+        self._height = ("height", self._tall(height))
         return self._chain()
 
     def set_width(self, width, stretch: bool = False) -> FrameAnimation:
         self._guard_recording("set_width")
         if stretch:
             _stretch("stretch_to_fit_width")(self._frame)
-        self._height = ("height", _number(width, "width") / self._frame._aspect())
+        self._height = ("height", self._tall(_size(width) / self._frame._aspect()))
         return self._chain()
 
     def scale_to_fit_height(self, height, **kwargs) -> FrameAnimation:
@@ -618,32 +621,40 @@ class FrameAnimation(Animation):
             "move_to, shift, scale, set(width=...), set(height=...)")
 
     def back_to(self, saved: SavedFrame) -> FrameAnimation:
-        """The frame as `frame.copy()` found it (`Transform(frame, saved)`)."""
+        """The frame as `frame.copy()` found it (`Transform(frame, saved)`). What it still follows it goes on following."""
         (x, y), h = saved._now()
-        if _is_expr(x) or _is_expr(y):  # the camera follows a value, and does through the play
-            return self.set_height(h)
-        return self.move_to((x, y)).set_height(h)
+        (now_x, now_y), now_h = self._frame._now()
+        if not ((_is_expr(x) or _is_expr(y)) and x is now_x and y is now_y):
+            self.move_to((x, y))
+        return self._chain() if _is_expr(h) and h is now_h else self.set_height(h)
+
+    def pans_by_numbers(self) -> bool:
+        return self._center is None or self._center[0] != "here" and not any(map(_is_expr, self._center[1]))
 
     def ends_at(self, center, height, r) -> tuple:
-        """The centre and height this leaves, from those it starts at, where its rate function
-        ends at `r` (`view.frame_changes`: both linear in it)."""
-        to = height
+        """The centre and height this leaves, from those it starts at, where its rate function ends at `r`
+        (`view.prepare`): numbers, or expressions of the values that they follow."""
+        from palladion.three_d.place import by_ratio, left_by_ratio, nearing
+
+        if r == 0:
+            return center, height
+        share, to = r, height
         if self._height is not None:
-            to = self._height[1] if self._height[0] == "height" else self._height[1] * height
+            how, to = self._height
+            to = height if how == "here" else to * height if how == "factor" else to
+            if r != 1:
+                times = nearing(height, to)
+                share, to = 1.0 - left_by_ratio(r, times), by_ratio(to, times, r)
         x, y = center
-        if self._center is not None:
-            kind, (a, b) = self._center
-            x, y = (x + r * (a - x), y + r * (b - y)) if kind == "center" else (x + r * a, y + r * b)
-        return (x, y), height + r * (to - height)
+        if self._center is not None and self._center[0] != "here":
+            how, (a, b) = self._center
+            x, y = (x + share * a, y + share * b) if how == "by" else (a, b) if r == 1 and any(map(_is_expr, (x, y, a, b))) else (
+                x + share * (a - x), y + share * (b - y))
+        return (x, y), to
 
     # -- the compile ----------------------------------------------------------------------
     def changes(self):
-        kw = {}
-        if self._height is not None:
-            kw[self._height[0]] = self._height[1]
-        if self._center is not None:
-            kw[self._center[0]] = self._center[1]
-        return V.frame_changes(self._frame._scene, rate=self.rate_func, **kw)
+        return V.frame_changes(self._frame._scene, self)
 
 
 class Camera:

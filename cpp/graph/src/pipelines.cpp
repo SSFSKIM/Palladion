@@ -5,6 +5,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
 #include <exception>
 #include <functional>
@@ -330,6 +331,8 @@ std::shared_ptr<const Pipelines> Pipelines::warm(const RegistrySnapshot& registr
   std::vector<std::shared_ptr<Slot>> todo;
   const auto out = collect(registry, device, base, error, preset, false, todo);
   if (!out) return nullptr;
+  if (!threads)
+    if (const char* v = std::getenv("PALLADION_WARM_THREADS")) threads = std::uint32_t(std::clamp(std::atoi(v), 1, 64));
   // Threads take the next one in order, so when one is refused every earlier one has been taken, and is finished.
   std::vector<std::exception_ptr> threw(todo.size());
   std::atomic<std::size_t> next{0};

@@ -97,7 +97,7 @@ def test_what_an_edge_is_not() -> None:
     scene, a = P.Scene(), P.Square(fill_opacity=1).set_edge(.1)
     scene.add(a)
     scene.play(P.Transform(a, P.Circle(fill_opacity=1)))
-    with pytest.raises(Exception, match="does not turn into another"):
+    with pytest.raises(Exception, match="does not turn into one without it"):
         scene.to_wire()
 
 

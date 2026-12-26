@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <stdexcept>
 
+#include "palladion/render/coverage2d/image.h"
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/hashes.h"
@@ -61,6 +62,8 @@ std::shared_ptr<const DrawnLayers> DrawnLayers::make(const std::vector<LayerPict
       for (const auto& c : own.layers->contents)
         if (std::ranges::none_of(out->contents_, [&](const auto& have) { return have->hash == c->hash; })) out->contents_.push_back(c);
     }
+    for (ShaderPicture& s : shader_pictures(*p.step, float(p.width) / own.frame->view->frame_size[0], int(p.width), int(p.height), resources))
+      if (std::ranges::none_of(out->shaders_, [&](const ShaderPicture& o) { return o.same(s); })) out->shaders_.push_back(std::move(s));
     out->tiles_ += uint64_t((p.width + uint32_t(kTile) - 1) / uint32_t(kTile)) * ((p.height + uint32_t(kTile) - 1) / uint32_t(kTile));
     out->above_ = out->above_ || scene::may_pass_white(*p.step);
     out->folds_ = out->folds_ || out->above_ || step_folds(*p.step);

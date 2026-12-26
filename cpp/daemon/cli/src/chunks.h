@@ -32,7 +32,8 @@ struct PictureOptions {
   std::string look;  // --look; empty: the package's own
   std::string output_transform;  // --output-transform; empty: sRGB
   std::string moving_places;  // --moving-places; empty: the preset's
-  std::string edges;  // --edges; empty: a video's (jobs.fbs)
+  std::string edges;  // --edges; empty: by samples (jobs.fbs)
+  std::string light;  // --light: "full", as when empty, or "quick"
   std::uint32_t bits = 0;  // of the video's samples: 8, 10 (drawn so, by the frame loop alone), or 0 for the daemon's choice
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // as given; 0: not
   bool cache = true, cache_write = false;  // the frame cache, which is the present renderer's
@@ -81,6 +82,10 @@ struct Picture {
   std::uint64_t bitstream_bytes = 0, frame_bytes_read_on_cpu = 0, host_barriers = 0, readbacks = 0,
                 cache_readback_bytes = 0, typeset_calls = 0;
   std::uint32_t backend_errors = 0;
+  // Of the rendered, those that the processor drew a part of, the most shapes of one, and why (ChunkEncodeReply).
+  std::uint64_t processor_frames = 0;
+  std::uint32_t processor_draws = 0;
+  std::string processor_why;
   std::vector<std::string> diagnostics;  // JSON objects
   double plan_seconds = 0, job_seconds = 0;
   int jobs = 0;  // chunk_encode jobs

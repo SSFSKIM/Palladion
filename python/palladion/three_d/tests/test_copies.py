@@ -45,14 +45,14 @@ def test_each_array_is_a_column() -> None:
     assert np.allclose(got["tint"].values[1], (0, 1, 0))
     assert columns(P.Rows(place=AT[:, :2]))["place"].values.shape == (3, 3)
     assert columns(P.Rows(3, place=(0, 0, 1)))["place"].values.tolist() == [[0, 0, 1]] * 3
-    assert np.allclose(columns(P.Rows(place=AT, turn=P.quaternion(np.array([0, 1, 2.]), P.RIGHT)))["turn"].values[:, 1:3], 0)
+    assert np.allclose(columns(P.Rows(place=AT, turn=P.turn(np.array([0, 1, 2.]), P.RIGHT)))["turn"].values[:, 1:3], 0)
 
 
 def test_one_turn_is_all_rows_also_where_there_are_four() -> None:
     four = np.zeros((4, 3))
-    one = P.quaternion(.7, P.RIGHT)
+    one = P.turn(.7, P.RIGHT)
     assert np.allclose(columns(P.Rows(place=four, turn=one))["turn"].values, one) and columns(P.Rows(place=AT, turn=one))["turn"].values.shape == (3, 4)
-    assert np.allclose(columns(P.Rows(place=four, turn=[0, 1, 2, 3]))["turn"].values, P.quaternion(np.arange(4.)))
+    assert np.allclose(columns(P.Rows(place=four, turn=[0, 1, 2, 3]))["turn"].values, P.turn(np.arange(4.)))
     with refused("TABLE_INVALID", "four angles or one turn"):
         P.Rows(place=four, turn=[0, 0, 0, 1])
     for tint in ([P.ManimColor([1, 0, 0, .3])] * 4, lambda r: P.ManimColor([1, 0, 0, .3])):
@@ -106,7 +106,7 @@ def test_samples_are_read_between_moments_and_kept_where_a_row_is_gone() -> None
     flat = P.Rows.from_samples(2, dict(place=np.zeros((4, 2, 2)), velocity=np.ones((4, 2, 2)), turn=np.zeros((4, 2)), spin=np.arange(24.).reshape(4, 2, 3)))
     assert {c.name: c.width for c in flat.table.columns} == {"place": 3, "velocity": 3, "turn angle": 1, "spin": 1, "turn": 4}
     assert value(X.lift(flat[1].place[2]), .5) == 0 and flat.table.samples[0].values["spin"].reshape(-1)[:2].tolist() == [2, 5]
-    round_ = P.Rows.from_samples(2, dict(turn=np.broadcast_to(P.quaternion(1., P.OUT), (5, 3, 4)), spin=np.zeros((5, 3, 3))))
+    round_ = P.Rows.from_samples(2, dict(turn=np.broadcast_to(P.turn(1., P.OUT), (5, 3, 4)), spin=np.zeros((5, 3, 3))))
     assert value(round_[1].turn[2], .3) == pytest.approx(np.sin(.5))
     with refused("TABLE_INVALID", "disagree"):
         P.Rows.from_samples(2, dict(place=at, size=np.zeros((3, 2))))
@@ -187,6 +187,20 @@ def test_the_rows_of_a_figures_copy_are_worked_out_from_what_is_the_copys() -> N
     s.add(one, other, *dots)
     s.play(other.k.animate.set_value(3), other.map.animate.set(time=2))
     assert [tuple(d.get_center()) for d in dots] == [(0, 0, 0), (3, 20, 3)]
+    s.to_wire()
+
+
+def test_what_stands_at_one_of_the_copies_is_read_after_a_play_where_that_has_come_to() -> None:
+    k, s = P.ValueTracker(0), P.Scene(fps=10)
+    many = P.Copies(P.Cube(1), P.Rows(3, place=lambda r: (k.value * r.number, 1, 0)))
+    dot = P.Dot(many[1].get_center())
+    s.add(many, dot)
+    s.play(k.animate.set_value(2))
+    assert tuple(dot.get_center()) == (2, 1, 0)
+    s.play(many.animate.shift(P.UP))
+    assert tuple(dot.get_center()) == (2, 2, 0)
+    many.shift(P.RIGHT)
+    assert tuple(dot.get_center()) == (3, 2, 0)
     s.to_wire()
 
 

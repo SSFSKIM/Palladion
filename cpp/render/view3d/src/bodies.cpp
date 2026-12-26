@@ -206,7 +206,7 @@ double put_lamps(const scene::Scene3& s, U step, const std::array<double, 3>& mi
   }
   double most = 0;
   const auto take = [&](const auto& v, double by = 1) { for (const auto x : v) most = std::max(most, double(x) * by); };
-  take(sky.overhead), take(sky.horizon), take(sky.ground), take(fill.color, 1 + 1.5 * std::hypot(fill.lean[0], fill.lean[1], fill.lean[2]));
+  take(sky.overhead), take(sky.horizon), take(sky.ground), take(fill.color);
   for (const Of& o : suns) take(o.light);
   for (const Of& o : panels) {  // where the nearest of the clouds stands
     double near = INFINITY;
@@ -224,7 +224,7 @@ double put_lamps(const scene::Scene3& s, U step, const std::array<double, 3>& mi
   };
   to = {};
   for (std::size_t c = 0; c < 3; ++c)
-    to.overhead[c] = float(sky.overhead[c] / most), to.horizon[c] = float(sky.horizon[c] / most), to.ground[c] = float(sky.ground[c] / most), to.fill[c] = float(fill.color[c] / most), to.lean[c] = fill.lean[c];
+    to.overhead[c] = float(sky.overhead[c] / most), to.horizon[c] = float(sky.horizon[c] / most), to.ground[c] = float(sky.ground[c] / most), to.fill[c] = float(fill.color[c] / most), to.lean[c] = 0;
   to.suns = U(suns.size()), to.panels = U(panels.size());
   for (std::size_t k = 0; k < suns.size(); ++k) put(to.sun_at[k], suns[k].at, 1, 0), put(to.sun_light[k], suns[k].light, 1 / most, 0);
   for (std::size_t k = 0; k < panels.size(); ++k) put(to.panel_at[k], panels[k].at, 1, panels[k].area), put(to.panel_way[k], panels[k].way, 1, panels[k].sides), put(to.panel_light[k], panels[k].light, 1 / most, panels[k].inner);
@@ -447,7 +447,7 @@ void walk_cpu(const CpuContext& c) {
   h.perspective = e.perspective;
   h.tiles_across = a.across, h.tiles = a.tiles;
   h.scale[0] = 2.f * float(a.divide) / float(f.width), h.scale[1] = -2.f * float(a.divide) / float(f.height);
-  h.first[0] = -1 + h.scale[0] / 2, h.first[1] = 1 + h.scale[1] / 2;
+  h.first[0] = float(-1 + h.scale[0] / 2 - e.moved[0]), h.first[1] = float(1 + h.scale[1] / 2 - e.moved[1]);
   h.least = a.near, h.per = a.octaves();
   h.size[0] = a.width, h.size[1] = a.height, h.walked = a.walked;
   h.wide = float(2. * a.divide / f.width * std::hypot(e.across[0], e.across[1], e.across[2])), h.shown = a.shown;

@@ -31,24 +31,31 @@ struct Parts {
   // The nodes that a source with TodayRoots::two_views asks for (Vulkan alone).
   bool two_views = false;
   bool under = true;  // register_shutter's
-  // And those that one with TodayRoots::lit asks for (Vulkan alone). A source of a registry that has them draws a frame
+  // And those that one with TodayRoots::lit asks for. A source of a registry that has them draws a frame
   // with a lamp that casts through them by itself (PackageSource).
   bool lit = true;
   // Whether the device has rays (gpu::RayFacts::enabled), for the nodes of the lamps' shadows. Without, such a source
   // refuses a frame with one, by name.
   bool rays = false;
+  // And whether polished surfaces mirror what stands about them (sky::kSkyMirror, Vulkan alone). Without, they show the
+  // sky, the lamps and the mean of the measured light at their place, as on a Mac.
+  bool mirrors = true;
   // And those that one with TodayRoots::cards asks for (Vulkan alone, with "coverage2d").
   bool cards = true;
+  // And with rays, those that one with TodayRoots::samples asks for: all of the light, followed to its end.
+  bool traced = false;
   // In place of the folds, and of the output kinds with their fused forms.
   std::function<void(graph::Registry&)> folds, outputs;
   // Who draws the overlay: today's nodes, or N5's 2D function where it is asked for by name, "coverage2d". Then its group
   // is in the registry, and "preview" and the masters of that registry name it. By a member's name, "coverage2d.front" or
   // "coverage2d.records", that member alone, the first wherever it fits. Any other name throws std::runtime_error.
   std::string overlay = "tier0";
-  // Whether "coverage2d" keeps pictures of what stands still in a space that moves (Vulkan alone; add_layers).
+  // Whether "coverage2d" keeps pictures of what stands still in a space that moves (Vulkan alone; add_kept_layers).
   bool layers = false;
   // Of the one scene that a program draws (SceneWorkers::brought): add_rows' tables, null for none.
   std::shared_ptr<const rows::Package> rows{};
+  std::shared_ptr<const package::Package> shaders{};  // and add_shaders' own, by make_job
+  std::shared_ptr<const exprnodes::Package> formulas{};  // and add_kernels', by make_job: a `master` preset asks for them
 };
 
 // Every node, form and output a package's frames use on a device class, frozen. Of the surfaces given as a formula, only
@@ -70,21 +77,29 @@ std::shared_ptr<const graph::RegistrySnapshot> add_rows(const graph::RegistrySna
 // The registry with the finish (render/loop/finish.h), for frames of scenes that have one (Brought::finish).
 std::shared_ptr<const graph::RegistrySnapshot> add_finish(const graph::RegistrySnapshot&);
 
+// The registry whose lit surfaces may have a coat, a sheen or a gloss drawn out (render/view3d/layers.h), for a scene that states
+// one (Brought::layers). As it was on a machine whose surfaces are not lit from their pixels.
+std::shared_ptr<const graph::RegistrySnapshot> add_layers(const graph::RegistrySnapshot&);
+
 // The registry with engine.meter (render/view3d/meter.h), for a job that measures frames (TodayRoots::measured).
 std::shared_ptr<const graph::RegistrySnapshot> add_meter(const graph::RegistrySnapshot&);
 
 // The registry of "coverage2d" with Parts::layers' nodes. Whose frames read them is the preset's (keeps_layers): the video of
 // a preset that has them is as fast as without, or faster, and takes more memory
 // (docs/doperpowers/specs/2026-12-23-n5-kept-layers-design.md, "Which preset keeps layers").
-std::shared_ptr<const graph::RegistrySnapshot> add_layers(const graph::RegistrySnapshot&);
+std::shared_ptr<const graph::RegistrySnapshot> add_kept_layers(const graph::RegistrySnapshot&);
 
 // The registry with the nodes that draw layers in the world (cpp/render/world2d), for a scene that may have some
 // (Brought::world), and with Parts::layers' own: those are read from kept pictures. All of them are Vulkan's.
 std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySnapshot&);
+// That registry with what draws those of them that lie on planes, for a scene that may have some (Brought::planes).
+std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistrySnapshot&);
 
 // The registry with the nodes that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
 // common they share, their compiled pipelines too.
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot&);
+// The registry with the nodes that a source with TodayRoots::samples asks for (Parts::traced). Of one without rays: null.
+std::shared_ptr<const graph::RegistrySnapshot> add_all_light(const graph::RegistrySnapshot&);
 
 // A built-in preset on a device; `change` edits it first (its size, a program's own settings). The three below throw
 // std::runtime_error, by name, for what the device or the registry refuses.
