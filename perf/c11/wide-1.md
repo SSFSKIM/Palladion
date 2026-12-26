@@ -100,7 +100,7 @@ A third agent saw two runs of eight neighbouring frames from each film, where it
 
 | What | Films | Whose |
 |---|---|---|
-| **Fine things that break into dots and teeth, others in every frame:** wires of a fence, stalks, gold rims, window bars; the lit windows of a far city are an author's shader | **5**: animals, life, mathematics, history, buildings | the engine: incremental-animation (`c12/narrow-things-52`), edges by area (`c12/edge-areas`) |
+| **Fine things that break into dots and teeth, others in every frame:** wires of a fence, stalks, gold rims, window bars; the lit windows of a far city are an author's shader | **5**: animals, life, mathematics, history, buildings | the engine: more moments of the shutter where thin things move (incremental-animation; `c12/narrow-things-52` was the first part), and finer edges for the window bars alone |
 | **One thing passes through another:** a rope through the bear's paw, fur through the scarf, the paper through itself for one frame | 3: animals, drawn and strange, mathematics | the guide; it's the authors' geometry, as the scripts say |
 | **What an author's own renderer draws unevenly:** the light round a black hole tears, a groove in sand boils, the strings' own blur has blotches | 3: earth and weather, letters, music | depth of field in 3D ends the third; the guide |
 
@@ -108,8 +108,12 @@ A third agent saw two runs of eight neighbouring frames from each film, where it
 
 ![Rows: the fence, the stalks, the rims. Columns: as a finished 1080p video draws them; with eight plain steps of the shutter; at 4K, brought down](wide/1/thin.jpg)
 
-- *The fence* loses bars and gets dark streaks and bright flecks in a finished video, and has none of them with eight plain steps. So the shutter's own form, which draws two views and looks the moments between them up, picks a wrong bar there. 4K has fewer flecks, but has them. *Since found and mended for the 52nd* (incremental-animation): the lookup took two places up to 2 pixels apart for one, and now 1; the bars finer than a pixel stay for the edges by area.
-- *The stalks and the rims* are ladders either way: four samples a pixel are too few for what is thinner than a pixel. At 4K they nearly go away, and so do the window bars, of which 1080p lacks the ones across.
+- *The fence* loses bars and gets dark streaks and bright flecks in a finished video, and has none of them with eight plain steps. So the shutter's own form, which draws two views and looks the moments between them up, picks a wrong bar there. 4K has fewer flecks, but has them. *Since found and mended for the 52nd* (incremental-animation): the lookup took two places up to 2 pixels apart for one, and now 1. The near bays are clean since, and flecks stay in the far ones.
+- *The stalks and the rims* are ladders either way, for eight plain steps are the same eight moments of the shutter. *Written on the 26th: four samples a pixel are too few for what is thinner than a pixel. That was wrong,* as pictures of 64 moments show (incremental-animation drew them), with the same four samples:
+
+![Rows: the fence, the stalks. Left as a finished 1080p video draws them, on the way to the 52nd landing; right with 64 moments of the shutter](wide/1/thin-64.jpg)
+
+**So eight moments of the shutter are too few:** a bright line that goes further than its own width between two of them leaves a row of dots. With 64 the stalks, the rims and the fence's far bays are whole, and 4K adds nothing to be seen. Finer samples are what the window bars of `history` want: the ones across are missing at 1080p with 64 moments too, and stand at 4K.
 
 These frames are drawn again with each landing: `animals_and_people` 279, `life_and_the_body` 163, `mathematics_in_space` 244, `history` 184.
 
