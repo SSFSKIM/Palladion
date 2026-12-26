@@ -1411,12 +1411,16 @@ void csSpread(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
             const uint draw = drawOf(SHADED, f.triangle) + 1u;
             const float3 way = 2.0 * dot(v.s.toEye, v.s.normal) * v.s.normal - v.s.toEye;
             const float near = 4.0 * float(g.frame->grid) * surfacePixel(camera(), f);
-            float3 aside[9];
-            float away[9];
-            int best = -1;
+            float3 aside[9], offs[9];
+            float away[9], share[9];
+            // How near what is mirrored stands is one and the same for all of them, their mean. By each place's own, one that met something
+            // close by would look elsewhere at once, and one that met nothing would not: the pixels between would take only the latter's.
+            float stands = 0.0, all = 0.0;
             for (int i = 0; i < 9; ++i) {
-                const int2 by = int2(i % 3, i / 3) - 1, q = mid + by;
-                away[i] = -1.0, aside[i] = 0.0;
+                const int2 q = mid + int2(i % 3, i / 3) - 1;
+                away[i] = -1.0, aside[i] = offs[i] = 0.0;
+                const float2 d = abs(middle - float2(q)), part = select(d < .5, .75 - d * d, .5 * (1.5 - d) * (1.5 - d));
+                share[i] = max(part.x * part.y, 1e-3);
                 if (g.frame->grid == 1u && i != 4 || any(q < 0) || any(q >= int2(places()))) continue;
                 const uint j = uint(q.y) * places().x + uint(q.x);
                 const Side s = g.sides[j];
@@ -1424,8 +1428,14 @@ void csSpread(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                 const float3 there = placeOf(c, pixelOf(q), s.depth), off = there - v.s.position, normal = fromOctahedral(s.normal, 16);
                 if (abs(dot(off, v.flat)) > near) continue;
                 const float3 eye = normalize(c.perspective != 0.0 ? c.origin - there : -c.ahead);
-                aside[i] = off * unpackHalf2(from[j].near).x + (2.0 * dot(eye, normal) * normal - eye) - way;
-                away[i] = dot(aside[i], aside[i]);
+                aside[i] = (2.0 * dot(eye, normal) * normal - eye) - way, offs[i] = off, away[i] = 0.0;
+                stands += share[i] * unpackHalf2(from[j].near).x, all += share[i];
+            }
+            stands /= max(all, 1e-6);
+            int best = -1;
+            for (int i = 0; i < 9; ++i) {
+                if (away[i] < 0.0) continue;
+                aside[i] += offs[i] * stands, away[i] = dot(aside[i], aside[i]);
                 if (best < 0 || away[i] < away[best]) best = i;
             }
             float turns = 0.0;  // of what is mirrored, from one pixel to the next: its square
@@ -1466,8 +1476,7 @@ void csSpread(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
             for (int i = 0; i < 9; ++i) {
                 if (away[i] < 0.0) continue;
                 const int2 q = mid + int2(i % 3, i / 3) - 1;
-                const float2 d = abs(middle - float2(q)), share = select(d < .5, .75 - d * d, .5 * (1.5 - d) * (1.5 - d));
-                const float w = max(share.x * share.y, 1e-3) * exp(-away[i] / within);
+                const float w = share[i] * exp(-away[i] / within);
                 const Kept its = from[uint(q.y) * places().x + uint(q.x)];
                 bright += w * brightOf(its), close += w * unpackHalf2(its.near).y, sum += w;
             }
