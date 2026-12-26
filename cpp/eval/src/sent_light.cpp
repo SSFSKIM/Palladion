@@ -1630,7 +1630,7 @@ class Fit {
   void even_out(std::vector<double>& a, const std::vector<double>& b, double scale, std::size_t c, Numbers& out) const {
     std::vector<double> x = b, firmer = a;
     solve(a, x, q_, lights_);
-    const Numbers from = out;
+    const Numbers& from = towards_;  // as `out` is in this colour; another thread writes the others
     const auto held = [&](const std::array<double, kNumbers>& v) {
       const double steep = std::sqrt(v[1] * v[1] + v[2] * v[2] + v[3] * v[3]);
       if (steep <= kSteep * std::max(v[0], 0.) && v[4] >= 0 && v[4] <= kSteep * v[0]) return v;
