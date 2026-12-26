@@ -1076,7 +1076,7 @@ class CutsMixin:
     def inside(self, value) -> None:
         from .handle import _guard_edit, guard_family, is_view
 
-        matter = value if isinstance(value, _matter()) and not is_view(value) else None
+        matter = value.__dict__.get("_real", value) if isinstance(value, _matter()) else None
         color, view = None if matter is not None else _color(value), is_view(self)
         if matter is not None and view:
             raise NotImplementedError("`.animate` changes what a solid has inside from a colour to a colour: a P.ShaderMatter is said where "
