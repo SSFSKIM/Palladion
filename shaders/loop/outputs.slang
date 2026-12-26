@@ -198,8 +198,7 @@ struct PlanesPush {
     uint srcHeight;
     uint pair0;      // the chunk: row pairs [pair0, pair0 + pairs)
     uint pairs;
-    uint pad0;
-    uint pad1;
+    uint2* cells;
     float* output;   // csPlanesWide: the output's block
     PictureWord picture;
     DescriptorHandle<RWTexture2D<float>> luma;     // R8Unorm (csPlanes10: R16Unorm), the even extent
@@ -211,11 +210,13 @@ struct PlanesPush {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csPlanes(uint3 t : SV_DispatchThreadID) {
-    if (t.y >= gPlanes.pairs) return;  // the local pair index, before the base
-    if (t.x * 2u >= gPlanes.width) return;
-    const Stored picture = { texelsOf(gPlanes.picture) };
-    planesBlock(picture, uint2(gPlanes.srcWidth, gPlanes.srcHeight), gPlanes.rows, gPlanes.luma, gPlanes.chroma,
-                uint2(t.x, gPlanes.pair0 + t.y));
+    const uint2 block = uint2(t.x, gPlanes.pair0 + t.y);
+    uint3 codes = uint3(0u);
+    if (t.y < gPlanes.pairs && t.x * 2u < gPlanes.width) {
+        const Stored picture = { texelsOf(gPlanes.picture) };
+        codes = planesBlock(picture, uint2(gPlanes.srcWidth, gPlanes.srcHeight), gPlanes.rows, gPlanes.luma, gPlanes.chroma, block);
+    }
+    closePlane(gPlanes.cells, codes, block, gPlanes.width);
 }
 
 // csPlanes for 10-bit samples (samples10.slang): a group is a square, and a chunk starts at one's first row.
@@ -223,13 +224,16 @@ void planes10<P : IPicture, S : IVideo>(P picture, S video, uint2 t, uint2 place
     const bool mine = t.y < gPlanes.pairs && t.x * 2u < gPlanes.width;
     const uint2 block = uint2(t.x, gPlanes.pair0 + t.y);
     ChromaRises rises;
+    uint y;
     if (mine) {
         const Block22 b = block22(picture, uint2(gPlanes.srcWidth, gPlanes.srcHeight), video.topLeft(), block);
-        rises = keep22(gPlanes.rows, b, video.topLeft(), place, gPlanes.luma, block);
+        rises = keep22(gPlanes.rows, b, video.topLeft(), place, gPlanes.luma, block, y);
     }
     GroupMemoryBarrierWithGroupSync();
     const ChromaPlace at = { video.topLeft(), place, int2(block - place), int2(uint2(gPlanes.width, gPlanes.height) / 2u) };
-    if (mine) write22(rises, at, gPlanes.chroma, block);
+    uint3 codes = uint3(0u);
+    if (mine) codes = write22(rises, at, gPlanes.chroma, block, y);
+    closePlane(gPlanes.cells, codes, block, gPlanes.width);
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]

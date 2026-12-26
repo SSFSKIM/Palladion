@@ -40,6 +40,7 @@ static_assert(offsetof(abi::Planes, pair0) == push::gPlanes::offset::pair0);
 static_assert(offsetof(abi::Planes, picture) == push::gPlanes::offset::picture);
 static_assert(offsetof(abi::Planes, luma) == push::gPlanes::offset::luma);
 static_assert(offsetof(abi::Planes, chroma) == push::gPlanes::offset::chroma);
+static_assert(offsetof(abi::Planes, cells) == push::gPlanes::offset::cells);
 static_assert(offsetof(abi::Planes, output) == push::gPlanes::offset::output);
 
 // The passes: each output kind's, the surface kinds' linear ones, and engine.out.surface10's for the outputs beside sRGB.
@@ -88,23 +89,22 @@ Fragment plan(Out k, const PlanContext& pc) {
     p.uses.push_back({SlotRef::output(), Write, gpu::kStageCompute});
   }
   p.cost = cost_of(k, pc.device_class);
-  p.cut = CutAxis{output_axis(kind_of(k)), finest_pairs(bits_of(k), linear(k) ? &kWideCells : nullptr), std::nullopt};
+  const RowCells* cells = linear(k) ? &kWideCells : planar(k) ? &kPlaneCells : nullptr;
+  p.cut = CutAxis{output_axis(kind_of(k)), finest_pairs(bits_of(k), cells), std::nullopt};
   Fragment f;
-  if (linear(k)) {
+  if (cells) {
     p.uses.push_back({SlotRef::own(0), Write, gpu::kStageCompute});
-    f.slots = {row_cells_slot(kWideCells)};
-    f.judged = {{kWideCells.point, {0}}};
+    f.slots = {row_cells_slot(*cells)};
+    f.judged = {{cells->point, {0}}};
   }
   if (wide(k)) {
-    p.uses.push_back({SlotRef::own(U(f.slots.size())), Read, gpu::kStageCompute});  // kBlockUse
+    p.uses.push_back({SlotRef::own(U(f.slots.size())), Read, gpu::kStageCompute});
     f.slots.push_back({"output", gpu::SlotKind::Bytes, gpu::Memory::Stream});
     f.cpu = true;
   }
   f.passes.push_back(std::move(p));
   return f;
 }
-
-constexpr U kBlockUse = 3;  // behind the picture and either two planes or a plane and its cells
 
 // The work counts: the axis (rows, or row pairs of the even extent), each unit's worst being itself, and the pixels the
 // pass computes, a unit's worst being its rows' (one row of the picture, or two of the even extent).
@@ -136,6 +136,7 @@ Sizes sizes(Out k, const SizeContext& c) {
       s.error = std::string(output_kind_id(kind_of(k))) + " needs one contiguous plane of " + std::to_string(bytes) +
                 " bytes, past the slot limit";
   }
+  if (planar(k)) s.slots = {row_cells_bytes(kPlaneCells, c.width, c.height)};
   if (wide(k)) s.slots.push_back(output_block(output_of(k, c.frame)).size_bytes());
   if (k == Out::Nv12) {
     const std::uint64_t codes_per_pair = (packable(e.width) ? 2ull : 4ull) * e.width;
@@ -176,7 +177,7 @@ void record(Out k, RecordContext& c, const PictureOf& picture_of) {
   } else {
     const Extent x = even_extent(c.width, c.height);
     const abi::Rows rows = abi::video_rows_block(bits_of(k), output_of(k, c.frame));
-    const std::uint64_t block = wide(k) ? e->address(c.uses[kBlockUse][0]) : 0;
+    const std::uint64_t block = wide(k) ? e->address(c.uses[linear(k) ? 3 : 4][0]) : 0;
     if (k == Out::Nv12 || linear(k)) {
       // The linear plane's bytes are the slot's, which the layer holds equal to the surface's (gpu.h, Bindings).
       abi::Nv12 p{};
@@ -207,6 +208,7 @@ void record(Out k, RecordContext& c, const PictureOf& picture_of) {
       p.pair0 = U(begin);
       p.pairs = units;
       p.picture = picture;
+      p.cells = e->address(c.uses[3][0]);
       p.luma = e->handle(c.uses[1][0]);
       p.chroma = e->handle(c.uses[2][0]);
       p.output = block;
@@ -279,7 +281,7 @@ std::uint64_t linear_surface_bytes(std::uint32_t width, std::uint32_t height, st
 
 std::uint64_t row_cells_bytes(const RowCells& of, std::uint32_t width, std::uint32_t height) {
   const Extent e = even_extent(width, height);
-  return 16ull * groups(e.width, of.width) * groups(e.height, of.height);
+  return (of.hash ? 16ull : 8ull) * groups(e.width, of.width) * groups(e.height, of.height);
 }
 
 SlotTemplate row_cells_slot(const RowCells& of) {
@@ -297,7 +299,7 @@ FoldedRows fold_row_cells(const RowCells& of, std::span<const std::byte> cells, 
   const Extent e = even_extent(width, height);
   const U across = groups(e.width, of.width);
   const std::size_t places = std::size_t(places_across(e.width)) * row_bands(e.height);
-  FoldedRows out{RowHashes(places), SmallPicture(3 * places)};
+  FoldedRows out{RowHashes(of.hash ? places : 0), SmallPicture(3 * places)};
   std::size_t place = 0;
   for (U y = 0; y < e.height; y += kRowBand) {
     const U h = std::min(kRowBand, e.height - y);
@@ -308,14 +310,20 @@ FoldedRows fold_row_cells(const RowCells& of, std::span<const std::byte> cells, 
       for (U j = 0; j < h; j += of.height) {
         std::size_t at = std::size_t((y + j) / of.height) * across + x / of.width;
         for (U i = 0; i < w; i += of.width, ++at) {
-          struct Cell { U lo, hi; std::uint64_t sums; } cell;
-          std::memcpy(&cell, cells.data() + sizeof cell * at, sizeof cell);
           // The hash halves add up apart, as in a cell. The sums add as one word (row_cells.slang).
-          lo += cell.lo, hi += cell.hi;
-          sums += cell.sums;
+          const std::byte* cell = cells.data() + (of.hash ? 16 : 8) * at;
+          if (of.hash) {
+            U hash[2];
+            std::memcpy(hash, cell, 8);
+            lo += hash[0], hi += hash[1];
+            cell += 8;
+          }
+          std::uint64_t codes;
+          std::memcpy(&codes, cell, 8);
+          sums += codes;
         }
       }
-      out.rows[place] = std::uint64_t(hi) << 32 | lo;
+      if (of.hash) out.rows[place] = std::uint64_t(hi) << 32 | lo;
       // Codes of 10 bits are four times those of 8. Each chroma plane has a quarter as many samples as luma.
       const auto mean = [](U sum, U divisor) { return std::uint8_t(std::min(255u, (sum + divisor / 2) / divisor)); };
       out.small[place] = mean(U(sums & 0x1fffff), 4 * w * h);
@@ -474,11 +482,11 @@ Implementation make_implementation(Out k, std::shared_ptr<const gpu::ShaderModul
   i.exec.sizes = [k](const SizeContext& c) { return sizes(k, c); };
   i.exec.outputs = [k](const SizeContext& c) { return outputs(k, c); };
   i.exec.record = [k, picture = std::move(picture)](RecordContext& c) { record(k, c, picture); };
-  if (linear(k)) i.exec.judge = judge_row_cells;
+  if (linear(k) || planar(k)) i.exec.judge = judge_row_cells;
   if (wide(k))
     i.exec.cpu = [k](const CpuContext& c) {
       const auto block = output_block(output_of(k, c.frame));
-      std::memcpy(c.stream[linear(k) ? 1 : 0].data(), block.data(), block.size_bytes());
+      std::memcpy(c.stream[1].data(), block.data(), block.size_bytes());
     };
   return i;
 }

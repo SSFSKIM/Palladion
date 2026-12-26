@@ -190,7 +190,7 @@ TEST(OutputKinds, ModuleIsPinned) {
 // short.
 TEST(OutputKinds, PlacesAreTheSumsOfTheirCells) {
   constexpr U width = 1366, height = 41;  // 11 places across, the last of 86 px; 42 even rows: bands of 16, 16 and 10
-  for (const RowCells& of : kRowCells) {
+  for (const RowCells& of : {kWideCells, kSquareCells}) {
     SCOPED_TRACE(of.point);
     const std::size_t across = (1366 + of.width - 1) / of.width, down = (42 + of.height - 1) / of.height;
     struct Cell { std::uint64_t hash, samples; };
@@ -430,7 +430,7 @@ void drift(gpu::DeviceClass cls, const Case& c) {
   EXPECT_EQ(*tmpl.cost, declared);
   ASSERT_TRUE(tmpl.cut);
   EXPECT_EQ(tmpl.cut->extent, output_axis(c.kind));
-  const U finest = ten ? kChromaSquare / 2 : linear ? kWideCells.pairs() : 1;  // a square has one chunk, and a cell one writer
+  const U finest = ten || (c.kind == OutputKind::Surface && !linear) ? kChromaSquare / 2 : linear ? kWideCells.pairs() : 1;  // a square has one chunk, and a cell one writer
   EXPECT_EQ(tmpl.cut->finest, finest);
   ASSERT_EQ(work->cuts.size(), 1u);
   const graph::PassCut& cut = work->cuts[0];
@@ -927,7 +927,13 @@ EngineRun run_stepped(gpu::DeviceClass cls, U ring, U positions,
       for (const SubmittedSegment& x : segments)  // the GPU's part: position p's cells are p + 1 each
         for (const U slot : x.readbacks) {
           const std::span<std::byte> cells = w.td->bytes(*x.recording, slot);
-          for (std::size_t at = 0; at + 16 <= cells.size(); at += 16) {
+          if (cls == gpu::DeviceClass::AppleTile) {
+            for (std::size_t i = 0; i < cells.size() / 8; ++i) {  // 66x34 pixels are five squares across and three down.
+              const U pixels = (i % 5 == 4 ? 2 : 16) * (i / 5 == 2 ? 2 : 16);
+              const std::uint64_t sum = 4 * pixels * (x.pos + 1);
+              std::memcpy(cells.data() + 8 * i, &sum, 8);
+            }
+          } else for (std::size_t at = 0; at + 16 <= cells.size(); at += 16) {
             const U pixels = 66 * (at + 16 == cells.size() ? 2 : 4);
             const std::uint64_t cell[] = {x.pos + 1, 4 * pixels * (x.pos + 1)};
             std::memcpy(cells.data() + at, cell, sizeof cell);
@@ -978,8 +984,7 @@ TEST(OutputKinds, AnAttemptTakenOutBeforeItsFramesReleaseStillGivesItsSurface) {
     for (gpu::SurfaceState s : r.ring) EXPECT_EQ(s, gpu::SurfaceState::Free);
     ASSERT_EQ(r.rows.size(), 6u);
     ASSERT_EQ(r.small.size(), 6u);
-    if (cls == gpu::DeviceClass::VulkanCore)
-      for (std::uint8_t p = 1; p <= 6; ++p) EXPECT_EQ(r.small[p - 1], SmallPicture({p, p, p, 0, 0, 0, 0, 0, 0}));
+    for (std::uint8_t p = 1; p <= 6; ++p) EXPECT_EQ(r.small[p - 1], SmallPicture({p, p, p, 0, 0, 0, 0, 0, 0}));
     for (std::uint64_t p = 0; p < 6; ++p)  // 34 rows of one cell across: bands of four cells, four and one
       EXPECT_EQ(r.rows[p], cls == gpu::DeviceClass::VulkanCore ? RowHashes({4 * (p + 1), 4 * (p + 1), p + 1}) : RowHashes{}) << p;
   }

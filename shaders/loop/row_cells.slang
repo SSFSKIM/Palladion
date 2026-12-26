@@ -77,3 +77,16 @@ void closeCells<let BLOCKS : uint, let CELLS : uint>(uint2* cells, uint4 part, u
     cells[at] = sum.xy;
     cells[at + 1u] = packedCodes(sum.zw);
 }
+
+// Two textures instead of a linear plane: a group is one square of 16x16, a thread one 2x2 block. There is no
+// hash. Even a chunk starts at a square's top, so block gives the thread's place in its group too.
+groupshared uint2 planeParts[64];
+void closePlane(uint2* cells, uint3 codes, uint2 block, uint width) {
+    const uint thread = (block.y & 7u) * 8u + (block.x & 7u);
+    planeParts[thread] = cellCodes(codes.x, codes.y, codes.z);
+    GroupMemoryBarrierWithGroupSync();
+    if (thread != 0u) return;
+    uint2 sum = uint2(0u);
+    for (uint k = 0; k < 64; ++k) sum += planeParts[k];
+    cells[block.y / 8u * ((width + 15u) / 16u) + block.x / 8u] = packedCodes(sum);
+}

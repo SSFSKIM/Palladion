@@ -28,6 +28,7 @@ void draw(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg, co
     loop::FoldedRows rows;
     auto& bytes = on ? out.fused : out.chain;
     ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, bytes, nullptr, nullptr, &rows));
+    if (planar(ask.form)) EXPECT_EQ(rows.small, loop::test::small_of(bytes, ask.width, ask.height, bits_of(ask.form), true));
     if (!linear(ask.form)) continue;
     const auto cells = loop::test::cells_of(bytes, ask.width, ask.height, bits_of(ask.form));
     EXPECT_EQ(rows.rows, loop::fold_row_cells(loop::kWideCells, std::as_bytes(std::span(cells)), ask.width, ask.height).rows) << "fused " << on;

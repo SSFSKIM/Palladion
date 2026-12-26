@@ -9,8 +9,8 @@ struct FusedPlanesPush {
 #endif
     uint4* samples;  // HAS_VIEW
     float4 yRow;
-    float4 cbRow;
-    float2 crRest;
+    float4 chromaRows;
+    uint2* cells;
     [MayBeNull] uint4* overlay;  // HAS_OVERLAY
     [MayBeNull] uint4* overlayTiles;  // of a tiled one
     uint extent;
@@ -25,19 +25,22 @@ struct FusedPlanesPush {
 };
 [[vk::push_constant]] ConstantBuffer<FusedPlanesPush> g;
 #include "fused_picture.slang"
+#include "row_cells.slang"
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csFusedPlanes(uint3 t : SV_DispatchThreadID) {
-    if (t.y >= high(g.chunk) || t.x * 2u >= even().x) return;
     const uint2 block = uint2(t.x, low(g.chunk) + t.y);
-    float3 linear;
-    if (flatAt(block * 2u, linear)) {
-        planesFlat(linear, videoRows(), g.luma, g.chroma, block);
-        return;
+    uint3 codes = uint3(0u);
+    if (t.y < high(g.chunk) && t.x * 2u < even().x) {
+        float3 linear;
+        if (flatAt(block * 2u, linear)) codes = planesFlat(linear, videoRows(), g.luma, g.chroma, block);
+        else {
+            const Composed picture = {};
+            codes = planesBlock(picture, source(), videoRows(), g.luma, g.chroma, block);
+        }
     }
-    const Composed picture = {};
-    planesBlock(picture, source(), videoRows(), g.luma, g.chroma, block);
+    closePlane(g.cells, codes, block, even().x);
 }
 
 // Samples of 10 bits (samples10.slang): a group is a square, and a chunk starts at one's first row.
@@ -46,16 +49,19 @@ void fusedPlanes10<P : IPicture, S : IVideo>(P picture, S video, uint2 t, uint2 
     const uint2 block = uint2(t.x, low(g.chunk) + t.y);
     const VideoRows rows = videoRows(512.0);
     ChromaRises rises;
+    uint y;
     if (mine) {
         Block22 b;
         float3 linear;
         if (flatAbout(block * 2u, video.topLeft(), linear)) b = flat22(video.encoded(linear));
         else b = block22(picture, source(), video.topLeft(), block);
-        rises = keep22(rows, b, video.topLeft(), place, g.luma, block);
+        rises = keep22(rows, b, video.topLeft(), place, g.luma, block, y);
     }
     GroupMemoryBarrierWithGroupSync();
     const ChromaPlace at = { video.topLeft(), place, int2(block - place), int2(even() / 2u) };
-    if (mine) write22(rises, at, g.chroma, block);
+    uint3 codes = uint3(0u);
+    if (mine) codes = write22(rises, at, g.chroma, block, y);
+    closePlane(g.cells, codes, block, even().x);
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]

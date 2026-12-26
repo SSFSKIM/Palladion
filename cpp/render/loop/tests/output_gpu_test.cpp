@@ -285,6 +285,13 @@ TEST(OutputKindsGpu, EveryKindEqualsTheReference) {
       const reference::Planes g = planes_of(got.bytes["engine.out.surface"], x.width, x.height);
       EXPECT_EQ(first_difference(g.luma, planes.luma), "") << "luma";
       EXPECT_EQ(first_difference(g.chroma, planes.chroma), "") << "chroma";
+      for (U bits : {8u, 10u}) {
+        const auto kind = bits == 8 ? "engine.out.surface" : "engine.out.surface10";
+        const auto& cells = got.cells[kind];
+        ASSERT_FALSE(cells.empty());
+        EXPECT_EQ(fold_row_cells(kPlaneCells, std::as_bytes(std::span(cells)), x.width, x.height).small,
+                  test::small_of(got.bytes[kind], x.width, x.height, bits, true));
+      }
       const auto ten = samples_of(got.bytes["engine.out.surface10"]);
       EXPECT_EQ(first_difference(ten, reference::p010(pic)), "") << "10 bits";
       EXPECT_TRUE(std::ranges::all_of(ten, [](std::uint16_t v) { return v % 64 == 0; }));
@@ -379,6 +386,9 @@ TEST(OutputKindsGpu, TheOutputsBesideSrgbEqualTheReference) {
           if (ns && x.width >= 1366 && x.height > kChromaSquare) EXPECT_GT(got.chunks10, 1u);
           const auto& ten = got.bytes["engine.out.surface10"];
           const auto want = reference::p010(pic, t);
+          const auto& cells = got.cells["engine.out.surface10"];
+          EXPECT_EQ(fold_row_cells(one ? kWideCells : kPlaneCells, std::as_bytes(std::span(cells)), x.width, x.height).small,
+                    test::small_of(ten, x.width, x.height, 10, !one));
           if (!one) {
             EXPECT_EQ(first_difference(samples_of(ten), want), "");
             if (x.width >= 64) EXPECT_NE(first_difference(samples_of(ten), reference::p010(pic)), "");

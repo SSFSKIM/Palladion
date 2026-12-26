@@ -25,9 +25,9 @@ std::vector<gpu::ComputePipelineDesc> pipelines(FusedOutput o, const std::shared
 /// The pass: `inputs`, then its writes of link `link`'s product. Cut on the output kind's axis.
 graph::PassTemplate pass(FusedOutput o, gpu::DeviceClass c, std::vector<graph::UseTemplate> inputs, std::uint32_t link,
                          Backdrop = Backdrop::Read);
-/// The cells of a linear plane (outputs.h) that the pass writes: its groups'.
-const RowCells& cells(Backdrop);
-/// For a linear plane, the slot of those cells: the fragment's last own one, written by its last
+/// The cells (outputs.h) of the pass's groups, or null where there is no surface.
+const RowCells* cells(FusedOutput, Backdrop);
+/// For a surface, the slot of those cells: the fragment's last own one, written by its last
 /// pass, which is `pass`'s, and judged. The form's judge is judge_row_cells and its sizes give the slot row_cells_bytes.
 void tell_rows(FusedOutput o, graph::Fragment& f, Backdrop = Backdrop::Read);
 /// The video's output, from a frame's CompositeFrame: sRGB for a form that is not one of those beside it.

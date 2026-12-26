@@ -235,7 +235,10 @@ void frame(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg,
   dev.wait(serial);
   a.frame->release();
   // Over a stored view the form's groups are squares.
-  if (linear(form)) {
+  if (planar(form)) {
+    EXPECT_EQ(fold_row_cells(kPlaneCells, std::as_bytes(std::span(cells)), width, height).small,
+              small_of(out, width, height, bits_of(form), true));
+  } else if (linear(form)) {
     const auto& of = fused && in.view && !wide(form) ? kSquareCells : kWideCells;
     EXPECT_TRUE(cells == cells_of(out, width, height, bits_of(form), of));
     EXPECT_EQ(fold_row_cells(of, std::as_bytes(std::span(cells)), width, height).small, small_of(out, width, height, bits_of(form)));

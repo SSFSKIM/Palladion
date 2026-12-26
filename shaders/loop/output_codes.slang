@@ -168,27 +168,33 @@ float3 paddedEncoded<P : IPicture>(P picture, uint2 source, uint x, uint y) {
 
 // The 2x2 block (bx, by): four luma samples and one CbCr pair, summed as csPlanes sums them (row by row). Each code is
 // stored as the value the 8-bit format holds (unorm8Value), so the store has nothing to round.
-void planesBlock<P : IPicture>(P picture, uint2 source, VideoRows m, RWTexture2D<float> luma,
+uint3 planesBlock<P : IPicture>(P picture, uint2 source, VideoRows m, RWTexture2D<float> luma,
                                RWTexture2D<float2> chroma, uint2 block) {
     float3 sum = float3(0, 0, 0);
+    uint y = 0;
     for (uint j = 0; j < 2; ++j)
         for (uint i = 0; i < 2; ++i) {
             const uint2 at = block * 2u + uint2(i, j);
             float3 c = paddedValue(picture, source, at.x, at.y);
-            luma[at] = unorm8Value(lumaCode(m, c));
+            const uint codeY = lumaCode(m, c);
+            luma[at] = unorm8Value(codeY);
+            y += codeY;
             sum += c;
         }
     const uint2 cc = chromaCode(m, sum);
     chroma[block] = float2(unorm8Value(cc.x), unorm8Value(cc.y));
+    return uint3(y, cc) * 4u;
 }
 
 // planesBlock where its four texels have the one display-linear value.
-void planesFlat(float3 linear, VideoRows m, RWTexture2D<float> luma, RWTexture2D<float2> chroma, uint2 block) {
+uint3 planesFlat(float3 linear, VideoRows m, RWTexture2D<float> luma, RWTexture2D<float2> chroma, uint2 block) {
     const float3 v = finalValue(linear);
-    const float y = unorm8Value(lumaCode(m, v));
+    const uint codeY = lumaCode(m, v);
+    const float y = unorm8Value(codeY);
     for (uint k = 0; k < 4; ++k) luma[block * 2u + uint2(k & 1u, k >> 1u)] = y;
     const uint2 cc = chromaCode(m, ((v + v) + v) + v);
     chroma[block] = float2(unorm8Value(cc.x), unorm8Value(cc.y));
+    return uint3(4u * codeY, cc) * 4u;
 }
 
 // ---- The outputs beside sRGB, in 10 bits ------------------------------------------------------------------------------

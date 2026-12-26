@@ -3913,7 +3913,7 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
     o.surface = e.value == kNoSurface ? -1 : std::int32_t(e.value);
     o.frameKey = frameKey;
     if (rows) {
-      o.rows = {rows, &rows->rows};
+      if (!rows->rows.empty()) o.rows = {rows, &rows->rows};
       o.small = {rows, &rows->small};
     }
     if (output) {

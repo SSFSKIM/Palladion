@@ -19,8 +19,7 @@ struct FusedBytesPush {
     uint4* samples;  // HAS_VIEW
     [MayBeNull] uint4* overlay;  // HAS_OVERLAY
     float4 yRow;
-    float4 cbRow;
-    float2 crRest;
+    float4 chromaRows;
     [MayBeNull] uint4* overlayTiles;  // of a tiled one
     uint extent;
     uint chunk;

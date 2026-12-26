@@ -26,8 +26,7 @@ static_assert(offsetof(abi::FusedBytes, tables) == bytes_push::g::offset::tables
 static_assert(offsetof(abi::FusedBytes, samples) == bytes_push::g::offset::samples);
 static_assert(offsetof(abi::FusedBytes, overlay) == bytes_push::g::offset::overlay);
 static_assert(offsetof(abi::FusedBytes, rows) == bytes_push::g::offset::yRow);
-static_assert(offsetof(abi::FusedBytes, rows) + offsetof(abi::FusedRows, cb) == bytes_push::g::offset::cbRow);
-static_assert(offsetof(abi::FusedBytes, rows) + offsetof(abi::FusedRows, cr) + sizeof(float) == bytes_push::g::offset::crRest);
+static_assert(offsetof(abi::FusedBytes, rows) + offsetof(abi::FusedRows, cb) == bytes_push::g::offset::chromaRows);
 static_assert(offsetof(abi::FusedBytes, overlay_tiles) == bytes_push::g::offset::overlayTiles);
 static_assert(offsetof(abi::FusedBytes, extent) == bytes_push::g::offset::extent);
 static_assert(offsetof(abi::FusedBytes, chunk) == bytes_push::g::offset::chunk);
@@ -40,8 +39,8 @@ static_assert(offsetof(abi::FusedBytes, edge) == bytes_push::g::offset::edge);
 static_assert(sizeof(abi::FusedPlanes) == planes_push::g::size && sizeof(abi::FusedPlanes) <= gpu::kPushBytes);
 static_assert(offsetof(abi::FusedPlanes, samples) == planes_push::g::offset::samples);
 static_assert(offsetof(abi::FusedPlanes, rows) == planes_push::g::offset::yRow);
-static_assert(offsetof(abi::FusedPlanes, rows) + offsetof(abi::FusedRows, cb) == planes_push::g::offset::cbRow);
-static_assert(offsetof(abi::FusedPlanes, rows) + offsetof(abi::FusedRows, cr) + sizeof(float) == planes_push::g::offset::crRest);
+static_assert(offsetof(abi::FusedPlanes, rows) + offsetof(abi::FusedRows, cb) == planes_push::g::offset::chromaRows);
+static_assert(offsetof(abi::FusedPlanes, cells) == planes_push::g::offset::cells);
 static_assert(offsetof(abi::FusedPlanes, overlay_tiles) == planes_push::g::offset::overlayTiles);
 static_assert(offsetof(abi::FusedPlanes, overlay) == planes_push::g::offset::overlay);
 static_assert(offsetof(abi::FusedPlanes, extent) == planes_push::g::offset::extent);
@@ -89,8 +88,9 @@ std::uint64_t product_bytes(FusedOutput o, U width, U height) {
 
 using fused_pass::Backdrop;
 Backdrop backdrop_of(FusedOutput o, const auto& composite) {  // a Node or its NodeShape
+  if (!linear(o) || wide(o)) return Backdrop::Read;
   const auto& view = composite.inputs[0].at(0);
-  return view.from != decltype(view.from)::Absent && linear(o) && !wide(o) ? Backdrop::Stored : Backdrop::Read;
+  return view.from != decltype(view.from)::Absent ? Backdrop::Stored : Backdrop::Read;
 }
 
 Fragment plan(FusedOutput o, const NodeShape& composite, const PlanContext& pc) {
@@ -109,7 +109,8 @@ Sizes sizes(FusedOutput o, const SizeContext& c) {
   if (s.error.empty()) {
     s.counts = fused_pass::counts(o, c.frame, c.width, c.height);
     s.slots[0] += fused_pass::block_bytes(o, c.frame);
-    if (linear(o)) s.slots.push_back(row_cells_bytes(fused_pass::cells(backdrop_of(o, *c.nodes.front())), c.width, c.height));
+    if (const auto* of = fused_pass::cells(o, backdrop_of(o, *c.nodes.front())))
+      s.slots.push_back(row_cells_bytes(*of, c.width, c.height));
   }
   return s;
 }
@@ -163,9 +164,11 @@ std::vector<gpu::ComputePipelineDesc> pipelines(FusedOutput o, const std::shared
   return out;
 }
 
-const RowCells& cells(Backdrop b) {
+const RowCells* cells(FusedOutput o, Backdrop b) {
   static_assert(kSquareCells.width == abi::kShadedSquare && kSquareCells.height == abi::kShadedSquare);
-  return b == Backdrop::Read ? kWideCells : kSquareCells;
+  if (planar(o)) return &kPlaneCells;
+  if (!linear(o)) return nullptr;
+  return b == Backdrop::Read ? &kWideCells : &kSquareCells;
 }
 
 PassTemplate pass(FusedOutput o, gpu::DeviceClass cls, std::vector<UseTemplate> inputs, U link, Backdrop backdrop) {
@@ -178,17 +181,18 @@ PassTemplate pass(FusedOutput o, gpu::DeviceClass cls, std::vector<UseTemplate> 
   if (planar(o)) write(0), write(1);
   else write(SlotRef::kAll);
   p.cost = fused_output_cost(o, cls);
-  p.cut = CutAxis{output_axis(kind_of(o)), finest_pairs(bits_of(o), linear(o) ? &cells(backdrop) : nullptr), std::nullopt};
+  p.cut = CutAxis{output_axis(kind_of(o)), finest_pairs(bits_of(o), cells(o, backdrop)), std::nullopt};
   return p;
 }
 
 void tell_rows(FusedOutput o, Fragment& f, Backdrop backdrop) {
-  if (!linear(o)) return;
+  const auto* of = cells(o, backdrop);
+  if (!of) return;
   const U slot = U(f.slots.size());
-  f.slots.push_back(row_cells_slot(cells(backdrop)));
+  f.slots.push_back(row_cells_slot(*of));
   auto& uses = f.passes.back().uses;
-  uses.insert(uses.end() - 1, {SlotRef::own(slot), gpu::Access::Write, gpu::kStageCompute});  // the product stays last
-  f.judged.push_back({cells(backdrop).point, {slot}});
+  uses.insert(uses.end() - (planar(o) ? 2 : 1), {SlotRef::own(slot), gpu::Access::Write, gpu::kStageCompute});  // the product stays last
+  f.judged.push_back({of->point, {slot}});
 }
 
 // Chroma at the top left takes nine texels for each two by two. Composing them all took the mini 15.9 ms for a 4K picture
@@ -247,8 +251,9 @@ void record(FusedOutput o, RecordContext& c, std::size_t first,
   if (planar(o)) {
     const U luma = U(c.uses.size()) - 2, chroma = luma + 1;  // the output's own uses, last
     check_bound_planes(c, luma, chroma);
-    const abi::FusedPlanes p{in.tables, in.samples, rows, in.overlay, in.overlay_tiles, extent, chunk, in.flags,
-                             in.records, in.ow, in.s, in.edge, e->handle(c.uses[luma][0]), e->handle(c.uses[chroma][0])};
+    const abi::FusedPlanes p{in.tables, in.samples, rows, e->address(c.uses[luma - 1][0]), in.overlay, in.overlay_tiles,
+                             extent, chunk, in.flags, in.records, in.ow, in.s, in.edge,
+                             e->handle(c.uses[luma][0]), e->handle(c.uses[chroma][0])};
     e->dispatch(c.pipelines[first], &p, sizeof p, groups(x.width / 2, abi::kFusedPlanesGroup[0]), groups(units, abi::kFusedPlanesGroup[1]));
   } else {
     const U stride = linear(o) ? surface_pitch(c.width, bits_of(o)) / 4 : x.width / 4;
@@ -276,10 +281,12 @@ abi::FusedRows abi::fused_rows(std::uint32_t bits, ir::OutputTransform output) {
   const Rows all = video_rows_block(bits, output);
   const float offset = bits == 10 ? 512.f : 128.f;
   if (all.cb[3] != offset || all.cr[3] != offset) throw std::logic_error("the one-pass outputs hold another chroma offset");
+  const float half = bits == 10 ? 448.f : 112.f;
+  if (all.cb[2] != half || all.cr[0] != half) throw std::logic_error("the one-pass outputs hold another chroma range");
   FusedRows r;
   std::ranges::copy(all.y, r.y);
-  std::copy_n(all.cb, 3, r.cb);
-  std::copy_n(all.cr, 3, r.cr);
+  std::copy_n(all.cb, 2, r.cb);
+  std::copy_n(all.cr + 1, 2, r.cr);
   return r;
 }
 
@@ -334,7 +341,7 @@ FusedForm fused_output(FusedOutput o) {
   f.exec.cpu = [o](const CpuContext& c) { fused_pass::upload(o, c, 0); };
   f.exec.record = [o](RecordContext& c) { fused_pass::record(o, c, 0, step::inputs, backdrop_of(o, *c.nodes.front())); };
   if (o == FusedOutput::PlanesWide) f.exec.fits = [o](const FitContext& c) { return fused_pass::fits(o, c); };
-  if (linear(o)) f.exec.judge = judge_row_cells;
+  if (linear(o) || planar(o)) f.exec.judge = judge_row_cells;
   return f;
 }
 

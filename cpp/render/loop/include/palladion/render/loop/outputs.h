@@ -95,17 +95,20 @@ constexpr std::uint64_t nv12_threads(std::uint32_t width) { return width / 2 + (
 std::uint32_t surface_pitch(std::uint32_t width, std::uint32_t bits = 8);
 std::uint64_t linear_surface_bytes(std::uint32_t width, std::uint32_t height, std::uint32_t bits = 8);
 
-/// What the pass that writes a linear plane says of it (shaders/loop/row_cells.slang): a hash and the sums of the codes for each cell of
-/// the even extent, row-major, in an own Readback slot that its judged point names. A cell has one writer, a work group,
+/// What the surface's writer says of each cell of the even extent (shaders/loop/row_cells.slang): the sums of the codes,
+/// with a hash before them on a linear plane. They lie row-major in an own Readback slot that its judged point names.
+/// A cell has one writer, a work group,
 /// which covers one cell or several whole ones. It lies in one place of row_hashes.h, and a chunk starts at a cell's top. Two
 /// pictures of one extent with the same hash in a cell have the same samples there, whichever pass wrote them.
 struct RowCells {
   const char* point;
   std::uint32_t width, height;
+  bool hash = true;
   constexpr std::uint32_t pairs() const { return height / 2; }  // of rows; a pass's finest chunk is finest_pairs
 };
 inline constexpr RowCells kWideCells{"row cells", 128, 4}, kSquareCells{"row cells of squares", 16, 16};
-inline constexpr RowCells kRowCells[] = {kWideCells, kSquareCells};
+inline constexpr RowCells kPlaneCells{"plane sums", 16, 16, false};
+inline constexpr RowCells kRowCells[] = {kWideCells, kSquareCells, kPlaneCells};
 /// A chroma sample of 10 bits is sharpened by those about it, within its own square of so many px (shaders/loop/samples10.slang):
 /// a pass that writes them starts its chunks at a square's first row, so that no sample depends on where they are cut.
 inline constexpr std::uint32_t kChromaSquare = 16;
@@ -120,7 +123,7 @@ graph::SlotTemplate row_cells_slot(const RowCells& of);
 graph::Judgement judge_row_cells(std::uint32_t point, std::span<const std::span<const std::byte>> words);
 /// The hash and the mean of each place (row_hashes.h), whatever cells its samples are in.
 struct FoldedRows {
-  RowHashes rows;
+  RowHashes rows;  // empty for a surface in two planes
   SmallPicture small;
 };
 FoldedRows fold_row_cells(const RowCells& of, std::span<const std::byte> cells, std::uint32_t width, std::uint32_t height);
@@ -175,8 +178,8 @@ struct alignas(16) Nv12 {
 };
 struct alignas(16) Planes {
   Rows rows;
-  std::uint32_t width, height, src_width, src_height, pair0, pairs, pad0, pad1;
-  std::uint64_t output, picture, luma, chroma;
+  std::uint32_t width, height, src_width, src_height, pair0, pairs;
+  std::uint64_t cells, output, picture, luma, chroma;
 };
 /// video_rows as the blocks hold them.
 Rows video_rows_block(std::uint32_t bits = 8, ir::OutputTransform output = ir::OutputTransform::Srgb);
