@@ -340,6 +340,20 @@ def test_a_word_of_its_own_turns_a_bone_that_the_model_turns_by_quaternions(figu
     assert turned({"shrug": 1}, "leftShoulder") > .3 and turned({"nods": 1}, "head") > .3  # the head, which looks and turns already
 
 
+def test_an_expression_of_its_card_speaks_of_its_own_words(figure, tmp_path):
+    d = tmp_path / "small"
+    shutil.copytree(figure.file.folder, d)
+    card = d / "small.card.toml"
+    card.write_text(card.read_text().split("[own]")[0] + "\n[own]\nshrug = [\"leftShoulder turn.y .4\"]\n[expressions]\nhappy = { eyes = \"rest\", shrug = 0.5 }\n")
+    it = Figure(str(d))
+    up = lambda S: S.matrix("leftShoulder")[:, :3, :3]  # noqa: E731
+    half, whole = (up(it.state({"shrug": v}))[0] for v in (.5, .25))
+    assert np.allclose(up(it.state({"face": "happy"}))[0], half) and np.allclose(up(it.state({"face": {"happy": .5}}))[0], whole)
+    act = it.act({0: {"face": "happy"}, 2: {"face": "sad"}, 4: {"face": "happy", "shrug": 0}}, alive=0)
+    S = up(act.state([1, 2.6, 5]))
+    assert np.allclose(S[0], half) and np.allclose(S[1], up(it.state({}))[0]) and np.allclose(S[2], S[1])
+
+
 def test_a_limb_may_hang_from_another(figure, tmp_path):
     d = tmp_path / "small"
     shutil.copytree(figure.file.folder, d)

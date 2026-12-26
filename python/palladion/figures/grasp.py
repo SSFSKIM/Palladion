@@ -46,6 +46,8 @@ def pinched(hand, half) -> dict:
     d = at["index"][:, -1] - at["thumb"][:, -1]
     far = np.linalg.norm(d, axis=1)
     wide = 2 / np.linalg.norm((d / far[:, None]) @ np.asarray(hand.frame) / np.maximum(half, 1e-4), axis=1)  # through its middle, from pad to pad
+    if min(half) < hand.flesh["index"][1]:  # a card, a leaf, a pen: by its thin side, however the hand comes to it
+        wide = 2 * min(half) + 0.0 * wide
     room = far - hand.flesh["index"][1] - hand.flesh["thumb"][1] - wide
     closes = np.nonzero(room <= 0.0)[0]
     k = 1.0 if not len(closes) else 0.0 if closes[0] == 0 else float(np.interp(0.0, [room[closes[0]], room[closes[0] - 1]], [by[closes[0]], by[closes[0] - 1]]))

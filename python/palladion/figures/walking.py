@@ -52,13 +52,13 @@ ARMS, FORWARD = {"arm": 1.0, "elbow": .6, "hand": 1.5}, .7
 #: lands on a straight leg, and how far they keep from as high as that leg reaches, in legs.
 LOWEST, HIGHEST, GIVES, KEEPS = .15, .54, .42, .003
 #: The seconds in which one who stands brings the weight over the foot that stays, before the other leaves the ground.
-READY = .22
+READY = .28
 #: How high the first foot comes, for its gait; and how far apart the feet are put down in a step on the spot, for how they stand.
 FIRST, WIDER = .5, 1.3
 #: By how much of itself the first step is shorter that goes straight to its side.
 ASIDE = .55
 #: How far the body falls forward as it sets out, in legs.
-FALLS = .036
+FALLS = .058
 #: How far hips and chest go on as the feet have stopped, in legs and in radians.
 ON, BOWED = .030, .045
 #: By how many steps the chest is ahead of the hips in a turn, and how much of that shows.

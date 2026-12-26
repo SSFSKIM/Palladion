@@ -39,7 +39,7 @@ SINKS, COMES_UP, BOWS_FIRST = .11, .5, .22
 TURNS, LEVEL = 1.3, .8
 #: How far it nods down and up at most for a look; and from how far round to its back it gives up more and more to look there, and where it does wholly: as it
 #: walks, and as it stands and all of it can come round.
-NODS_TO, BEHIND, BEHIND_IT = (.85, .8), (2.1, 2.9), (2.95, 3.14)
+NODS_TO, BEHIND, BEHIND_IT = (.85, .8), (1.75, 2.6), (2.95, 3.14)
 #: What of a turn that is more than a head's own the trunk takes: from what angle on, in radians, and by how much of each further one, the chest, and the hips of one
 #: that stands with its feet free to turn on their balls.
 COMES = (.85, .20), (1.0, .55)
@@ -47,7 +47,7 @@ COMES = (.85, .20), (1.0, .55)
 PIVOTS, HEEL = ((.10, .85), (.35, .55)), .75
 #: From how far round, in radians, and over how much more, the foot behind steps round the other one instead; how much of the hips' turn it goes round by, and that other
 #: one turns by; how high it is lifted for each radian and how far the weight goes over the other meanwhile.
-STEPS, ROUND, STEP_UP, OVER_IT = (.22, .20), (.80, .60), .20, 1.1
+STEPS, ROUND, STEP_UP, OVER_IT = (.22, .20), (.80, .60), .28, 1.3
 #: What the body does for a hand that is to be further away than its arm is long: from how many lengths of the arm on, how much it leans for each length of the trunk
 #: that it lacks ahead and below, how far at most, in radians, how much of that the hips take, how far the hips go down and how far they go over the feet or back, in lengths of a leg.
 BEYOND, LEANS, LEANS_MOST, BY_HIPS, SQUATS, OVER_FEET = 1.08, (.80, .72), 1.45, .52, .76, .20
@@ -58,7 +58,7 @@ STRETCH = .97, .02
 #: What a hand at the face has the body do that it belongs to: the head bows and tilts to it, the chest sinks, the weight goes to the other leg.
 LEANS_TO = .09, .07, .05, .8
 #: How one stands with its weight on one leg: how far the hips are over it and how much lower, in lengths of a leg, and how they and the chest tilt, in radians.
-RESTS = .050, .010, .072, -.095
+RESTS = .064, .014, .094, -.118
 #: Places that a hand is at with its fingers and not with its palm, unless a pose says with what: the palm would cover mouth or eye.
 BY_FINGERS = "chin", "left cheek", "right cheek"
 #: How much further the small jumps of resting eyes go for each radian that half of what is looked at is wide.
@@ -1055,7 +1055,7 @@ class Figure:
                 out_[leg.name, k] = steps.get((leg.name, k), 0.0) + v
             over = over + (OVER_IT * up[leg.side])[:, None] * (ends[1 - leg.side] - middle)
         hips = sum(u[:, None] * goes(np.repeat(middle[None], n, 0), about, R) for u, _, _, _, about, R in rows)
-        self._shift(out, self.card.body["hips"], hips + over - self._leg * np.stack([0.0 * posed, 0.0 * posed, .05 * (up[0] + up[1])], 1))
+        self._shift(out, self.card.body["hips"], hips + over - self._leg * np.stack([0.0 * posed, 0.0 * posed, .085 * (up[0] + up[1])], 1))
         return out_
 
     def _follows(self, out, head, values, n, seen, came):
@@ -1636,7 +1636,7 @@ class Gazes:
         for which in ("eyes", "head", "body"):
             way = [1.0 + 0.0 * t]
             for (_, (_, share, _)), L in zip(self.looks[1:], self.timed[1:]):
-                s = L.eyes(t) if which == "eyes" else 0.0 * t if share is None else L.heads(t) if which == "head" else L.bodies(t)
+                s = L.eyes(t) if which == "eyes" else 0.0 * t if share is None else L.heads(t) + swings_past(L, t) if which == "head" else L.bodies(t)
                 way = [w * (1 - s) for w in way] + [s]
             for (_, (g, share, _)), w, side in zip(self.looks, way, self.sides):
                 if which != "eyes" and share is None:  # it stays as it is
@@ -1650,10 +1650,16 @@ class Gazes:
         return out | {("gaze", "down"): down}
 
 
+def swings_past(look, t):
+    """What a head goes past where it looks to as it comes there, and back: a twentieth of a wide way, none of a small one."""
+    x = np.clip((t - look.head_begins) / look.head_takes * 1.25 - .55, 0.0, 1.0)
+    return .05 * float(looks.smooth((look.head / _D - 10) / 25)) * (16 * x * x * (1 - x) * (1 - x))
+
+
 # What a figure does by itself, of the time and its seed.
 def breathes(t, seed):
     """What the breath adds to the chest."""
-    return .95 * (looks.breath(t, seed) - .3)
+    return 1.35 * (looks.breath(t, seed) - .3)
 
 
 def sways(t, seed):
