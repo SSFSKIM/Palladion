@@ -35,6 +35,8 @@ EFFORT, RUBS, TURNED, BENT, IDLE, OPENED = .22, .5, .55, 1.5, (.06, .3), (.25, .
 IN_IT = .15, .3
 #: How much the lower arm rolling counts of the hand's own turn: that is easy to it, as far as palm up or palm down.
 ROLLS = np.array([.3, 1.0, 1.0])
+#: What a way of having a thing costs at the least besides how it is found, and by how much one may be dearer than the best and still be gone on from.
+AT_LEAST, ALMOST = .12, .25
 #: How far above a thing's weight it is held where it hangs, by hands' lengths.
 HANGS = .3
 #: From how well fingers lie on a thing on that they are no better there.
@@ -149,28 +151,37 @@ def closes(task, rows, hand, f: str, begin, end, whole=False, over=()):
     in_palm = np.r_[1e3 * (f == "thumb" and hand.swings), np.zeros(begin.shape[1] - 1)]  # the thumb's first bone is of the palm
     step, a, going = (end - begin) / STEPS, begin.copy(), np.ones(begin.shape)
 
-    def far(a, alone=False):
+    def far(a, of=slice(None), alone=False):
         spots = _spots(places(hand, f, a))
         each = np.concatenate(spots, 1)
-        d = rows.far(task.field, each)
+        d = rows[of].far(task.field, each)
         for joints, thick in () if alone else over:
-            d = np.minimum(d, _from_bones(each, joints, thick))
+            d = np.minimum(d, _from_bones(each, joints[of], thick))
         ends = np.cumsum([0, *(s.shape[1] for s in spots)])
         return np.stack([d[:, i:j].min(1) for i, j in zip(ends, ends[1:])], 1) - r + in_palm
 
     was, went = far(a), np.zeros(n)
     going *= np.cumprod(was[:, ::-1] > 0, 1)[:, ::-1] if not whole else (was.min(1) > 0)[:, None]
-    for _ in range(STEPS):
-        if not going.any():
-            break
-        now = far(a + going * step)
-        meets = (now <= 0) & (was > 0)
-        part = np.where(meets, was / np.maximum(was - now, 1e-12), 1.0).min(1)  # to where the first of them met it
-        a = a + going * step * part[:, None]
-        went += going[:, -1] * part / STEPS
-        was = np.where((part < 1)[:, None], far(a), now) if (part < 1).any() else now
+    lengths = np.linalg.norm(np.diff([*hand.joints[f][:-1], hand.flesh[f][0]], axis=0), axis=1)
+    fast = np.abs(step) @ np.cumsum(lengths[::-1])[::-1]  # no farther than that goes any of it in a step
+    left = np.full(n, float(STEPS))
+    of = np.nonzero(going.any(1))[0]
+    while len(of):  # those that still move, as many steps at once as are safe
+        many = np.minimum(np.maximum(np.floor(was[of].min(1, where=going[of] > 0, initial=np.inf) / np.maximum(fast[of], 1e-12)), 1.0), left[of])[:, None]
+        move = going[of] * step[of] * many
+        now = far(a[of] + move, of)
+        meets = (now <= 0) & (was[of] > 0)
+        part = np.where(meets, was[of] / np.maximum(was[of] - now, 1e-12), 1.0).min(1)  # to where the first of them met it
+        a[of] += move * part[:, None]
+        went[of] += going[of, -1] * part * many[:, 0] / STEPS
+        left[of] -= many[:, 0]
+        short = part < 1
+        if short.any():
+            now[short] = far(a[of[short]], of[short])
+        was[of] = now
         stop = np.where(now <= 0, 0.0, 1.0)
-        going = going * (stop.min(1)[:, None] if whole else np.cumprod(stop[:, ::-1], 1)[:, ::-1])
+        going[of] *= stop.min(1)[:, None] if whole else np.cumprod(stop[:, ::-1], 1)[:, ::-1]
+        of = of[going[of].any(1) & (left[of] > 0)]
     return a, far(a, alone=True) if over else was, went
 
 
@@ -341,7 +352,9 @@ def _in_palm(task, hand, Ls) -> Rows:
     most = float(np.clip(.5 * np.ptp(task.field.near[:, 0]) / long, .5, 1.6))
     x, y = np.meshgrid(np.r_[np.linspace(-.35, .5, 6), np.arange(.68, most, .18)] * long, np.array([0.0] if task.beside is None else ASIDE) * long, indexing="ij")
     off = np.stack([x.ravel(), y.ravel(), 0 * x.ravel()], 1)
-    return _laid(task, Rows((at[:, None] + off).reshape(-1, 3), np.repeat(Ls, len(off), 0)), hand, hand.inside, 0.0)
+    under = (hand.grip("palm", None) - at - np.einsum("j,ljk->lk", task.weight, Ls)) * (1.0, 1.0, 0.0)  # and with its weight over the palm, or on the way to that
+    some = np.concatenate([at[:, None] + off, at[:, None] + np.array([.5, 1.0])[:, None] * under[:, None]], 1)
+    return _laid(task, Rows(some.reshape(-1, 3), np.repeat(Ls, some.shape[1], 0)), hand, hand.inside, 0.0)
 
 
 def _about(task, hand, Ls) -> np.ndarray:
@@ -444,11 +457,18 @@ def _dear(task, one, hand, angles: dict) -> float:
     return cost
 
 
-def _tried(task, hand, ways, turned, free) -> list:
+def _tried(task, hand, ways, turned, free, best_yet=np.inf) -> list:
     """The best way of having a thing for each of some turns of the hand, as vectors: `[(a cost, a row, {finger: angles}, the turn)]`."""
+    own = TURNED * (turned ** 2 * ROLLS).sum(1) / max(free, 1e-9)
+    turned, own = turned[near := own < best_yet + ALMOST], own[near]
+    if not len(turned):
+        return []
     a = np.linalg.norm(turned, axis=1)
     Ls = T.from_axis(turned / np.maximum(a, 1e-12)[:, None] + (a < 1e-12)[:, None] * (1.0, 0, 0), a)
     long, got = _long(hand), [[] for _ in Ls]
+    if task.elbow is not None:
+        bend = np.maximum(np.arccos(np.clip(-T.unit(np.einsum("j,njk->nk", task.elbow, Ls))[:, 0], -1, 1)) - .9, 0.0)
+        own = own + BENT * bend ** 2
     whose = lambda one: int(np.abs(Ls - one.L).sum((1, 2)).argmin())  # noqa: E731
     if "pinch" in ways and {"thumb", "index"} <= set(hand.bones):
         for cost, one, angles in _pinches(task, hand, Ls):
@@ -464,29 +484,35 @@ def _tried(task, hand, ways, turned, free) -> list:
         order, of = np.argsort(cost, kind="stable"), np.abs(rows.L[:, None] - Ls).sum((2, 3)).argmin(1)
         for k in range(len(Ls)):
             mine = order[of[order] == k]
-            for i in [*mine[mine < many][:4], *mine[mine >= many][:4]]:
+            for i in dict.fromkeys([*mine[mine < many][:4], (k + 1) * many // len(Ls) - 1, *mine[mine >= many][:4]]):  # the one with its weight over the palm among them
                 got[k].append((float(cost[i]), rows[[i]], {f: a[i] for f, a in angles.items()}))
-    out = []
-    for k, L in enumerate(Ls):
-        bend = 0.0 if task.elbow is None else max(float(np.arccos(np.clip(-T.unit((task.elbow @ L)[None])[0, 0], -1, 1))) - .9, 0.0)
-        own = TURNED * float((turned[k] ** 2 * ROLLS).sum()) / max(free, 1e-9) + BENT * bend * bend
-        rows = sorted(got[k], key=lambda g: g[0])[:6]
-        out += [min(((cost + _dear(task, one, hand, angles) + own, one, angles, turned[k]) for cost, one, angles in rows), key=lambda g: g[0])] if rows else []
-    return out
+    every = sorted(((cost + own[k], k, one, angles) for k, rows in enumerate(got) for cost, one, angles in rows), key=lambda g: g[0])
+    best: dict = {}
+    for cost, k, one, angles in every:  # what it costs besides is not nothing, so what is dear already needs no closer look
+        if cost + AT_LEAST > min([best_yet, *(g[0] for g in best.values())]) + ALMOST:
+            break
+        cost += _dear(task, one, hand, angles)
+        if k not in best or cost < best[k][0]:
+            best[k] = cost, one, angles, turned[k]
+    return list(best.values())
 
 
-def _over(task, hand) -> np.ndarray:
-    """Turns of a hand toward having its palm over what a thing lies on or stands against, as vectors: from there it comes to it."""
-    if task.beside is None:
-        return np.zeros((0, 3))
-    u = -task.beside.out(task.weight[None], .05 * _long(hand))[0]
+def _toward(u, shares, twists) -> np.ndarray:
+    """Turns of a hand toward having its palm look the way `u`, some of the way, and round that, as vectors."""
     axis, angle = np.cross((0, 0, 1.0), u), float(np.arccos(np.clip(u[2], -1, 1)))
     axis = axis / np.linalg.norm(axis) if np.linalg.norm(axis) > 1e-6 else np.array([1.0, 0, 0])
-    share, twist = (v.ravel() for v in np.meshgrid((.5, .75, 1.0), (-1.6, -.8, 0.0, .8, 1.6), indexing="ij"))
-    R = T.from_axis(np.tile(axis, (len(share), 1)), share * angle) @ T.from_axis(np.tile((0, 0, 1.0), (len(share), 1)), twist)
-    q = T.to_quat(R)
+    share, twist = (v.ravel() for v in np.meshgrid(shares, twists, indexing="ij"))
+    q = T.to_quat(T.from_axis(np.tile(axis, (len(share), 1)), share * angle) @ T.from_axis(np.tile((0, 0, 1.0), (len(share), 1)), twist))
     sine = np.linalg.norm(q[:, 1:], axis=1)
     return q[:, 1:] / np.maximum(sine, 1e-9)[:, None] * 2 * np.arctan2(sine, q[:, 0])[:, None]
+
+
+def _sides(task, hand) -> np.ndarray:
+    """Turns of a hand that are worth a try whatever it is turned to: its palm under a thing, and over what that lies on or stands against, from where it comes to it."""
+    under = _toward(-task.down, (.7, 1.0), (-.8, 0.0, .8))
+    if task.beside is None:
+        return under
+    return np.concatenate([under, _toward(-task.beside.out(task.weight[None], .05 * _long(hand))[0], (.5, .75, 1.0), (-1.6, -.8, 0.0, .8, 1.6))])
 
 
 def solved(task, hand, ways=WAYS, free: float = 0.0) -> tuple | None:
@@ -494,14 +520,16 @@ def solved(task, hand, ways=WAYS, free: float = 0.0) -> tuple | None:
     little as helps, `free` to: 0 not at all, 1 as far as a wrist goes. None where nothing of the thing is at hand."""
     best = _tried(task, hand, ways, np.zeros((1, 3)), 1.0)
     if free:
-        some = np.concatenate([.7 * WAYS_ROUND, 1.4 * WAYS_ROUND[[0, 3]], _over(task, hand)])
-        best += _tried(task, hand, ways, some, free)
+        some = np.concatenate([.7 * WAYS_ROUND, 1.4 * WAYS_ROUND[[0, 3]], _sides(task, hand)])
+        least = lambda: min((g[0] for g in best), default=np.inf)  # noqa: E731
+        best += _tried(task, hand, ways, some[:len(WAYS_ROUND)], free, least())
+        best += _tried(task, hand, ways, some[len(WAYS_ROUND):], free, least())
         for step, many in ((.35, 2), (.17, 1)):
             about = []
             for g in sorted(best, key=lambda g: g[0]):
                 if len(about) < many and all(np.linalg.norm(g[3] - v) > .5 for v in about):
                     about.append(g[3])
-            best += _tried(task, hand, ways, np.concatenate([v + step * WAYS_ROUND[:6] for v in about]), free) if about else []
+            best += _tried(task, hand, ways, np.concatenate([v + step * WAYS_ROUND[:6] for v in about]), free, least()) if about else []
     if not best:
         return None
     cost, one, angles, v = min(best, key=lambda g: g[0])
