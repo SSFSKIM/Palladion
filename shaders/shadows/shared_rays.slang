@@ -140,13 +140,12 @@ struct Block {
     uint seen;     // what their first rays found, ten bits a lamp (packSeen), and kSeenThrough
     float3 width;  // the edges' width, metres on the receiver, by lamp; none: 0
     uint more;     // of its tile: for which lamps the finished light about it says otherwise, a bit each; and 8 where something answers light by colours of its own
-    float3 guess;  // the width by the first rays alone, of any that something stopped
 };
-Block blockOf(uint4 w) { return { w.x, widthOf(w.y), w.z, widthOf(w.w) }; }
-uint4 packBlock(Block b) { return uint4(b.seen, packWidth(b.width), b.more, packWidth(b.guess)); }
+Block blockOf(uint4 w) { return { w.x, widthOf(w.y), w.z }; }
+uint4 packBlock(Block b) { return uint4(b.seen, packWidth(b.width), b.more, 0u); }
 // Of a tile where nobody is asked: nothing.
 Block blockAt(int2 b) {
-    if (!someAsked(uint2(b) / 2u)) return { packSeen(1.0, 0.0) * 0x100401u, float3(0.0), 0u, float3(0.0) };
+    if (!someAsked(uint2(b) / 2u)) return { packSeen(1.0, 0.0) * 0x100401u, float3(0.0), 0u };
     return blockOf(read(blocks, b));
 }
 bool3 those(uint lamps) { return bool3((lamps & 1u) != 0u, (lamps & 2u) != 0u, (lamps & 4u) != 0u); }
@@ -293,14 +292,13 @@ void endsTile<let of : Ends>(uint2 tile, uint at, uint lamps, uint more = 0u) {
     const uint3 seen = uint3(packSeen(low.x, high.x), packSeen(low.y, high.y) << 10, packSeen(low.z, high.z) << 20);
     const bool3 mine = those(lamps);
     Block o = {};
-    if (of == Ends::First) o.seen = seen.x | seen.y | seen.z, o.guess = width, o.more = more;
+    if (of == Ends::First) o.seen = seen.x | seen.y | seen.z, o.more = more;
     else {
         o = blockOf(readBack(blocks, int2(b)));
         if (of == Ends::More) o.width = select(mine && high - low > 2e-3, max(width, 1e-6), float3(0.0));
         else {
             const uint3 was = uint3(o.seen & 1023u, o.seen & 1023u << 10, o.seen & 1023u << 20), now = select(mine, seen, was);
             o.seen = now.x | now.y | now.z | (groupThrough != 0u ? kSeenThrough : 0u);
-            o.guess = select(mine && met > 0.0, width, o.guess);
         }
     }
     write(blocks, int2(b), packBlock(o));
@@ -636,34 +634,6 @@ void csFew(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV
 void csFewClear(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) { few<true>(group, lane, at); }
 #endif
 
-// A window of few pixels holds few points: 32 of two rays each, where an edge is some ten pixels wide, and what those are
-// uneven by shows as dots along it. Such a tile asks all four. In pixels, what weightAt lets into the window of one lamp's edge.
-// So does one with a surface that answers light by colours of its own: under the step between two of them what two rays leave
-// uneven flickers as the shadow slides.
-static const float kHoldsEnough = 40.0;
-float windowOf(float width, float2 side, float2 part) {
-    const float2 v = clamp(width * part * .5 / max(side, 1e-9), 1.0, 8.0);
-    return v.x * v.y;
-}
-// Whether a tile's edges, as its first rays found them, are mostly so narrow.
-bool fewIn(uint2 tile, uint lamps) {
-    ShadowFrame* f = g.frame;
-    uint few = 0u, meets = 0u;
-    for (uint q = 0; q < 4; ++q) {
-        const uint2 b = tile * 2u + uint2(q & 1u, q >> 1);
-        if (any(b >= blocksOf())) continue;
-        const float3 width = blockOf(read(blocks, int2(b))).guess;
-        const uint2 id = min(b * 4u + 2u, size() - 1u);
-        const Pixel x = pixelAt(int2(id));
-        if (x.count == 0u || !any(those(lamps) && width > 0.0)) continue;
-        const Spot spot = spotOf(f, id, surfaceIn(x, int2(id), 0u));
-        const float2 side = float2(length(spot.across), length(spot.down));
-        const float3 row = partOf(spot.at, spot.across / side.x), column = partOf(spot.at, spot.down / side.y);
-        for (uint j = 0; j < f->lamps; ++j)
-            if ((lamps >> j & 1u) != 0u && width[j] > 0.0) ++meets, few += windowOf(width[j], side, float2(row[j], column[j])) < kHoldsEnough ? 1u : 0u;
-    }
-    return 2u * few > meets;
-}
 // 256 first rays in a tile and about it say which lamps it needs more of, and how many.
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -684,7 +654,9 @@ void csNeed(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
     // Two shares a thousandth apart are one that was rounded two ways.
     const uint lamps = bitsOf(low != kNone && (high == kDiffer || high > low + 2u)) | says & 7u;
     if (lamps == 0u || (says & kAskedAll) != 0u) return;
-    const bool all4 = g.frame->rays < kEach && ((says & 8u) != 0u || (g.frame->knobs & 1u) == 0u && fewIn(id.xy, lamps));
+    // Of a surface that answers light by colours of its own all four: under the step between two of them what two rays leave
+    // uneven flickers as the shadow slides.
+    const bool all4 = g.frame->rays < kEach && (says & 8u) != 0u;
     list((marks & kSeenThrough) != 0u ? kNeedThrough : kNeed, id.xy, lamps, ((here & kSeenThrough) != 0u ? kMarked : 0u) | (all4 ? kAll : 0u));
 }
 
@@ -852,7 +824,7 @@ float3 weightAt(Reach r, int a) {
 }
 
 static const uint kFirstOwn = 4u;  // of a surface's own
-static const uint kCalm = 16u;     // rays that all agree are enough to ask no more
+static const uint kCalm = 16u;     // rays on the surface about it, below which a share that is neither all nor nothing is asked for
 
 // All or none of the light for a quarter of the rays, one to each quarter of the lamp, and for those that the surface asked
 // before: the others would say so too. In a second view it has asked none, and behind glass asked `apart` those hold the
@@ -971,12 +943,12 @@ void csDown(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
         const float3 light = select(those(asked), sum / all, row.light);
         keepLight(p, index, packLight(light));
 
-        bool3 asks = those(asked) && width > 0.0 && rays < float((f->knobs & 4u) != 0u ? 8u : f->own);
+        bool3 asks = those(asked) && width > 0.0 && rays < float(f->own);
         if (!any(asks)) continue;
         asks = asks && those(lightsOf(f, surfaceIn(x, p, k).triangle));
         uint marks = 0u;
         for (int b = 0; b < 9; ++b) marks |= blockAt(clamp((p >> 2) + int2(b % 3, b / 3) - 1, 0, int2(blocksOf()) - 1)).seen;
-        if ((f->knobs & 2u) != 0u || many * f->rays >= kCalm) asks = asks && (high - low > 2e-3 || those(row.differ));
+        asks = asks && (high - low > 2e-3 || those(row.differ) || many * f->rays < kCalm && light > 2e-3 && light < .998);
         if (!any(asks)) continue;
         const bool some = (blockAt(p >> 2).seen & kSeenThrough) != 0u;
         uint o, n;

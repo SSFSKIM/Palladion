@@ -77,7 +77,7 @@ const std::vector<Step>& steps() {
         {"few_through", "csFew", kList + 28, with(seen, few), true, Step::GoesOn},
         {"few_known", "csFewKnown", kList + 24, {{Values, Read}, {Tiles, Read, true}, {Spare, Read}, {Blocks, ReadWrite}}, false, Step::GoesOn},
         {"through", "csThrough", kList + 16, with(seen, asks), true},
-        {"need", "csNeed", 64, with(keys, {{S, Read}, {Blocks, Read}, {Tiles, ReadWrite}})},
+        {"need", "csNeed", 64, {{Values, Read}, {Blocks, Read}, {Tiles, ReadWrite}}},
         {"rest", "csRest", kList, with(seen, asks)},
         {"rest_through", "csRest", kList + 12, with(seen, asks), true},
         {"edges", "csEdges", 64, {{Values, Read}, {Blocks, Read}, {Tiles, ReadWrite}}},
