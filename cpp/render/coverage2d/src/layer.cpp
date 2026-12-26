@@ -316,7 +316,7 @@ FrameReads read_alone(const scene::FrameDescription& frame, int width, int heigh
   std::vector<std::pair<LayerName, LayerInput>> have;  // what the first pass laid out
   for (;;) {
     auto layers = std::const_pointer_cast<FrameLayers>(frame_layers(frame, width, height, resources, store.cells(), true, drawn, true));
-    if (!layers) return {};
+    if (!layers) return {nullptr, nullptr, nullptr, std::move(drawn)};
     const auto& windows = layers->windows;
     if (have.empty()) {
       have.resize(windows.size());
@@ -348,7 +348,7 @@ FrameReads read_alone(const scene::FrameDescription& frame, int width, int heigh
     uint64_t all = 0;
     for (const FrameParts::Maker& m : parts->makers()) all += m.bytes;
     if (all > most) return {std::move(layers), nullptr, nullptr};
-    return {std::move(layers), nullptr, std::move(parts)};
+    return {std::move(layers), nullptr, std::move(parts), std::move(drawn)};
   }
 }
 }  // namespace
@@ -360,7 +360,7 @@ FrameReads read_layers(const scene::FrameDescription& frame, int width, int heig
   std::vector<ir::Hash> drawn;
   std::shared_ptr<const LayerData> data;  // the first pass's: the others read fewer of its contents, laid out by then
   for (;;) {
-    FrameReads out{frame_layers(frame, width, height, resources, store->cells(), true, drawn), nullptr, nullptr};
+    FrameReads out{frame_layers(frame, width, height, resources, store->cells(), true, drawn), nullptr, nullptr, drawn};
     if (!out.layers) return out;
     if (!data) data = LayerData::make(out.layers->contents, store, paths, soft);
     out.data = data;

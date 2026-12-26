@@ -494,7 +494,8 @@ struct Worker::State {
   State(const State&) = delete;
   State& operator=(const State&) = delete;
 
-  static std::shared_ptr<const FrameDescription> describe_in(State&, std::int64_t frame, const eval::Shutter&, ir::Diagnostics&, bool layers = false, bool cards = false);
+  static std::shared_ptr<const FrameDescription> describe_in(State&, std::int64_t frame, const eval::Shutter&, ir::Diagnostics&, bool layers = false, bool cards = false,
+                                                             std::span<const ir::Hash> drawn = {});
   std::shared_ptr<const FrameDescription> oracle(std::int64_t frame, const eval::Shutter&);
   /// The first of the frames that are alike with `frame` and follow one another up to it (OpenedScene::runs). What goes by a
   /// frame's number goes by this one's, so that they stay alike.
@@ -997,12 +998,12 @@ std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d
 }
 
 std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, const eval::Shutter& shutter,
-                                                         ir::Diagnostics& diagnostics, bool layers, bool cards) {
-  return State::describe_in(*s_, frame, shutter, diagnostics, layers, cards);
+                                                         ir::Diagnostics& diagnostics, bool layers, bool cards, std::span<const ir::Hash> drawn) {
+  return State::describe_in(*s_, frame, shutter, diagnostics, layers, cards, drawn);
 }
 
 std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std::int64_t frame, const eval::Shutter& shutter,
-                                                                   ir::Diagnostics& diagnostics, bool layers, bool cards) {
+                                                                   ir::Diagnostics& diagnostics, bool layers, bool cards, std::span<const ir::Hash> drawn) {
   const OpenedScene::Impl& o = s.o;
   const eval::SceneEvaluator& ev = *o.evaluator;
   if (layers) o.begin_layers();
@@ -1084,7 +1085,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     ctx.pictures = s.pictures;
     ctx.inline_guess = &s.inline_guess;
     if (layers && !s.layers) s.layers = std::make_unique<detail::LayerRule>(o, s.layer_least);
-    if (layers) s.layers->under(shutter), ctx.layers = s.layers.get();
+    if (layers) s.layers->under(shutter), s.layers->draw(drawn), ctx.layers = s.layers.get();
     if ((layers || cards) && !o.card_roots.empty()) {
       if (!s.cards) s.cards = std::make_unique<detail::StillCards>(o);
       s.cards->under(shutter), ctx.cards = s.cards.get();

@@ -130,10 +130,13 @@ class LayerData {
 // where all of them would take more, the largest are drawn in the frame. So what is kept still follows from the package,
 // the frame and its size. A part that turns out larger (LayerFacts::most_words) may take a frame past it while the frame
 // is made again. Null where it reads none.
+// `drawn`: the contents of those largest. A draw of such a picture alone has no draws but its content's, which the CPU then
+// makes pixels of in every frame: so a frame is described anew without them (scene::Worker::describe), and read again.
 struct FrameReads {
   std::shared_ptr<const FrameLayers> layers;
   std::shared_ptr<const LayerData> data;
   std::shared_ptr<const FrameParts> parts;  // the nodes that make them, where they are made for this frame alone
+  std::vector<ir::Hash> drawn = {};
 };
 inline constexpr uint64_t kMostLayerBytes = uint64_t(3) << 29;  // a sixteenth of a 24 GB device, half of its store
 // `alone`: no other frame is drawn with this one, so it makes what it reads of them by itself (frame_parts.h), and it is the
