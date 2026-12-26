@@ -1602,15 +1602,15 @@ void join_cards(RecordContext& c, bool lit) {
 }
 
 // Where the kernel that asks for a pixel's lines finds their pictures, whose uses are four from `first` on: in the pass's table.
-// 0 where the recording is refused.
-Bytes put_lines(RecordContext& c, const gpu::PassEncoder& e, bool pictures) {
+// `later`: a lit view whose cards lie over what is stored. 0 where the recording is refused.
+Bytes put_lines(RecordContext& c, const gpu::PassEncoder& e, bool pictures, bool later) {
   const TableRow row = c.table(e);
   if (row.bytes.empty()) return 0;
   const auto& all = regions::FrameContext::from(c.frame).producers.lines;
   const U first = U(std::ranges::find(c.tmpl.uses, SlotRef::own(line_slot(pictures, 0)), &UseTemplate::slot) - c.tmpl.uses.begin());
   abi::LinesSeen seen{};
   for (U k = 0; k < 2; ++k) seen.light[k] = e.handle(c.uses[first + 2 * k][0]), seen.more[k] = e.handle(c.uses[first + 2 * k + 1][0]);
-  seen.pictures = all ? U(all->light) | U(all->shown) << 1 : 0;
+  seen.pictures = all ? U(all->light) | U(all->shown) << 1 | (later ? abi::kLinesLater : 0) : 0;
   std::memcpy(row.bytes.data(), &seen, sizeof seen);
   return row.address;
 }
@@ -1646,7 +1646,7 @@ void cards_over(RecordContext& c, bool lines) {
   push.step = addr(0), push.draws = addr(1), push.heads = addr(2), push.report = addr(3) + offsetof(Report, samples);
   push.opaque_color = addr(4) + shaded_at(c, true), push.opaque_draw = tex(5, 0), push.opaque_depth = tex(6, 0);
   push.ow = tex(8, 0), push.s = tex(8, 1), push.edge = tex(8, 2), push.store = e->address(c.uses[8][3]), push.entity = ~Bytes{0};
-  if (lines && !(push.lines = put_lines(c, *e, false))) return;
+  if (lines && !(push.lines = put_lines(c, *e, false, f.pictures != nullptr))) return;
   push = shaded_order(push);
   e->dispatch(c.pipelines[f.pictures->sheets.empty() ? in_air(f, c.pipelines) + CardResolve : U(SheetsOver)], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
   e->end();
@@ -1748,7 +1748,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
                             shaded ? addr(counter + 1) + (lit ? lit_step::head_words(*c.nodes.front()) * sizeof(Bytes) : 0) : tex(counter + 1),
                             !lit ? tex(counter + 2) : deep ? 0 : addr(left_use), e->handle(y[0]), e->handle(y[1]),
                             e->handle(y[2]), ids ? tex(output + 2) : blended && !deep ? tex(film_use) : ~Bytes{0}, depth != c.tmpl.uses.end() ? tex(U(depth - c.tmpl.uses.begin())) : 0};
-    if (airy && lists && !(push.lines = put_lines(c, *e, pictures && !lit))) return;
+    if (airy && lists && !(push.lines = put_lines(c, *e, pictures && !lit, pictures && lit && f.pictures))) return;
     if (shaded) push = shaded_order(push);
     if (left) {
       auto* by = lit_pipeline(0, kLitResolves - 2 + !v.around.empty());
