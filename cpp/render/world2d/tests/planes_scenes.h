@@ -164,6 +164,9 @@ Picture kept(const std::string& name, int width, int height, Make&& make) {
   return p;
 }
 
+/// With PLD_PLANES_EXACT_ONLY set too, those alone are made, as on a machine with processors and no card.
+inline bool draws() { return !std::getenv("PLD_PLANES_EXACT_ONLY"); }
+
 /// PNG-less: a PPM of a picture, where PLD_PLANES_OUT names a directory.
 inline void keep(const std::string& name, const Picture& p) {
   const char* dir = std::getenv("PLD_PLANES_OUT");
