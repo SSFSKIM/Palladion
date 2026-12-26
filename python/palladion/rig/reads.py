@@ -172,7 +172,7 @@ def _whose(target):
 
 
 def both(node) -> tuple:
-    """A node, and what stands for it in the script's own account of the film where that has it."""
+    """A node or a handle, and what stands for it in the script's own account of the film where that has it."""
     state = _script()
     shadow = None if state is None else state.memo.get(id(node))
     return (node,) if shadow is None else (node, shadow)

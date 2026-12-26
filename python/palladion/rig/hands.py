@@ -29,7 +29,7 @@ from palladion.timeline.stepped import Stepped
 from . import holding
 from .grips import CURLS, HANDS
 from .grips import GRIPS as PARTS
-from .holding import GRIP, KEEP, Hands, Steps, moved, turned
+from .holding import GRIP, KEEP, TOOK, Hands, Steps, moved, turned
 from .places import AT_ONCE, Follow, is_place
 from .pose import Pose, depth
 from .reads import Pair, _script, now, write
@@ -205,6 +205,14 @@ class DrawnHands(Hands):
                 out, last = tuple(X.where(number > last, a, b) for a, b in zip(new, out)), X.maximum(number, last)
         return out
 
+    def _as_taken(self, name: str, i: int, comes):
+        """What a control of a hand that has something comes to: in the frame in which it takes that, as it was then, for what it is told against from there
+        on is known a frame later (`Held._kept`). `i`: which of the numbers `GRIP` that is."""
+        for of, n in self._has_of(name):
+            taken = of.values[n, TOOK, 0].node.read("value", 0) > of.kept[KEEP, n, 3].node.read("value", 0) + 5e-4
+            comes = X.where(taken, X.minimum(comes, of.values[n, GRIP, i].node.read("value", 0)), comes)
+        return comes
+
     def _says(self, name: str, *what):
         """What a control of a hand is, 0 while nothing is said of it."""
         c = name, what if len(what) > 1 else what[0]
@@ -226,6 +234,7 @@ class DrawnHands(Hands):
         """What a hand's own turn is told against, an angle of the figure's and by how much; None where that is its forearm alone."""
         held, points = self._says(name, "level"), self._says(name, "points")
         kept = self._since_taken(name) if (name, "level") in self._said else None
+        held = held if kept is None else self._as_taken(name, 3, held)
         if kept is None:
             return None if (name, "points") not in self._said else (self._says(name, "way") - self._way_drawn(name), points)
         if (name, "points") not in self._said:
@@ -245,6 +254,7 @@ class DrawnHands(Hands):
         if level is None:  # its forearm goes on to the part (`_reaching`)
             return there
         (angle, much), has = level, read("has") if on is None else read("has", on)
+        has = has if isinstance(has, float) else self._as_taken(name, 4, has)
         t = angle + self._own_turn(name)
         c, s = X.cos(t), X.sin(t)
         out = there
@@ -308,7 +318,7 @@ class DrawnHands(Hands):
                 has = self._says(name, "has")
                 for on in (c[1][1] for c in self._said if c[0] == name and c[1][0] == "on"):
                     has = has + self._says(name, "on", on) * (self._says(name, "has", on) - self._says(name, "has"))
-                free = (1.0 - level[1]) * (1.0 - has)
+                free = (1.0 - level[1]) * (1.0 - (has if isinstance(has, float) else self._as_taken(name, 4, has)))
             out["part"] = free * part[0], free * part[1]
         return out
 
@@ -617,8 +627,9 @@ class DrawnHands(Hands):
 
     def _gripped(self, stands: "_Stands", hand: str, what, of, hand_at: tuple, there: tuple) -> list:
         off = moved(holding.back(hand_at), moved(there, of.middle()))
-        aims, = now([self._keeps(hand)], "how a hand is turned", instead=stands.instead)
-        grip = [float(off[0]), float(off[1]), float(aims)]
+        has = [self._says(*c) for c in dict.fromkeys(((hand, "has"), *((hand, "has", c[1][1]) for c in self._said if c[0] == hand and c[1][0] == "has")))]
+        aims, level, *has = now([self._keeps(hand), self._says(hand, "level"), *has], "how a hand is turned", instead=stands.instead)
+        grip = [float(off[0]), float(off[1]), float(aims), float(level), float(max(has))]
         stands.ahead.grips[of, hand] = (*grip[:3], 1e12 + len(stands.ahead.grips))
         return grip + [0.0] * (len(holding.REST[GRIP]) - len(grip))
 

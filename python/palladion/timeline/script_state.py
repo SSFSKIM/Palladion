@@ -1076,6 +1076,11 @@ class ScriptState:
         begins = self._times(this, order)[0]
         return [(leaf.item, begins - at) for leaf in acting if leaf is not this and not self._ended(leaf, this, order) and (at := self._times(leaf, order)[0]) < begins]
 
+    def times(self, item) -> tuple[float, float]:
+        """How many seconds after its play an animation of the one that the script has come to begins, and is over, at the least."""
+        acting, order = self._acting
+        return self._times(next(leaf for leaf in acting if leaf.item is item), order)
+
     def acts_with(self, item) -> list:
         """What else is in the play that an animation of it is in, each with its times as this one begins: `[(that, "over" by then or None, its start less this one's,
         its end less that)]`, in seconds, of which those two are known at the least."""

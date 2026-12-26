@@ -563,7 +563,7 @@ class Figure(Hands, Posable, SpaceHandle):
         had = lambda hand, t: next((what if what is None else holding.holding(what.of) for at, h, what in reversed(takes) if h == hand and at <= t + 1e-6), has.get(hand))  # noqa: E731
         laden = lambda hand, t: had(hand, t) is not None  # noqa: E731
         late = self._late(overlap)
-        gives = {hand: [u + BOTH_HOLD + .08 for of, u in self._taken_from(hand, takes, late, when) if of is had(hand, u)] for hand in (*c.hands, *F.chains)}
+        gives = {hand: [u + BOTH_HOLD + .08 for of, u in self._taken_from(hand, takes, late, start, when) if of is had(hand, u)] for hand in (*c.hands, *F.chains)}
         off = self._kept_off(dict.fromkeys(what.of for _, _, what in takes if what is not None))
         through = lambda keys: F.ways(keys, start, within=within, overlap=overlap, push=push, begins=begins, place=self._place_here, there=self._there_here, stops=stops, off=off, laden=laden, gives=gives)  # noqa: E731
         self._fits(plain, takes, start, through, late, when)
@@ -617,7 +617,7 @@ class Figure(Hands, Posable, SpaceHandle):
             free = no | {(hand, ("joint", f, k)): 0.0 for f, bones in shape.bones.items() for k in range(len(bones) * (1 + shape.wraps))}
             upright = {(hand, ("leans", i)): 0.0 for i in range(3)} if hand in c.hands else {(hand, (w, i)): 0.0 for w in ("fingers", "palm") for i in range(3)} if hand in F.wrists else {}
             loose = free | ({(hand, k): v for (_, k), v in c.pose({hand: "relaxed"}).items()} if hand in c.hands else {})
-            lost = sorted((u, what) for what, u in self._taken_from(hand, takes, late, when))
+            lost = sorted((u, what) for what, u in self._taken_from(hand, takes, late, start, when))
             if fitted and has is None and moments and any(k[0] == "holds" and k[1][0].hands[k[1][1] - 1][1] == hand for k in start) and not any(v > .5 and isinstance(g.at, Follows) for g, v in of(start, "on").items()):
                 lost.insert(0, (0.0, None))  # that was while others acted
             for t, after in zip([-math.inf, *moments], [*moments, math.inf]):
@@ -835,7 +835,7 @@ class Figure(Hands, Posable, SpaceHandle):
         elif isinstance(tip.at, str):
             raise ValueError(f"what of a thing is put at a place is a point of the scene on it, or a part of it, not {tip.at!r}")
         else:
-            p = holding.moved(holding.back(of.now()), goal_now(tip))
+            p = holding.moved(holding.back(holding.as_it_lay(of, tip.lay)), goal_now(tip))
         return np.asarray(p, float) - of.middle()
 
     @staticmethod
@@ -914,12 +914,11 @@ class Figure(Hands, Posable, SpaceHandle):
                 del by[hand]
         return out
 
-    def _taken_from(self, hand, takes, late, when) -> list:
+    def _taken_from(self, hand, takes, late, start, when) -> list:
         """When other hands take things, its own and those of other figures in the same play: `[(the thing's `holding`, the second)]`."""
         out = [(holding.holding(what.of), late(h, t)) for t, h, what in takes if h != hand and what is not None]
-        if when is not None:
-            for of in dict.fromkeys([*self._in_hands(self._starts([]), when).values(), *(holding.holding(what.of) for _, h, what in takes if h == hand and what is not None)]):
-                out += [(of, when.own(w.seconds(t))) for w, plans in of.plans.items() if w is not when and w.play == when.play for n, t, _ in plans if of.hands[n - 1][0]() is not self._itself]
+        for of in dict.fromkeys([*self._in_hands(start, when).values(), *(holding.holding(what.of) for _, h, what in takes if h == hand and what is not None)]):
+            out += [(of, t) for t in self._by_others(of, when)]
         return out
 
     def _fit(self, hand, shape, t, *more, late, there=None, giver=None) -> tuple | None:
@@ -1111,6 +1110,9 @@ class Figure(Hands, Posable, SpaceHandle):
         """`late(hand, t)` for `_through_hands`."""
         late = {**OVERLAP, **(overlap if isinstance(overlap, dict) else {} if overlap is None else dict.fromkeys(OVERLAP, overlap))}
         return lambda hand, t: t + late.get(hand, late.get("hands", 0.0)) if t else 0.0
+
+    def _comes_late(self, how):
+        return self._late(how.get("overlap"))
 
     def _at_hand(self, hand: str) -> None:
         for still in (False, "looks", True):

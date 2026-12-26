@@ -201,8 +201,12 @@ class Posable(Mobject):
         return act(keys, start, **how)
 
     def _by_order(self) -> dict:
-        """What an act keeps for `_ways_through` of when it is played beside others (`figures.holding.When`)."""
+        """What an act keeps for `_ways_through` of when it is played beside others (`holding.When`)."""
         return {}
+
+    def _bare(self, keys: dict) -> dict:
+        """The poses of an act without what goes by what else the script does before it: those themselves where that is nothing."""
+        return keys
 
     def _value_of(self, way, t) -> X.Expr | None:
         """What a way comes to at the second `t`, for one that says it as an expression."""

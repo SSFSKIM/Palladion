@@ -23,7 +23,7 @@ from .figure import Rig
 from .paces import PACES, Going, Legs, Paces, blend, over
 from .gaze import GAZE
 from .places import STEP, is_place
-from .reads import current_value, now
+from .reads import _script, current_value, now
 from .pose import Controls, Pose, Way, _is_number, _slopes, act
 from .posed import Posable
 from .skeleton import _list
@@ -81,6 +81,9 @@ class _Number:
 
     def _by_order(self) -> dict:
         return {}
+
+    def _bare(self, keys: dict) -> dict:
+        return keys
 
     def _value_of(self, way, t) -> None:
         return None
@@ -144,6 +147,7 @@ class Act(Animation):
 
     _SETS_VALUES = True  # its changes say where they end: a line after it reads that (`ScriptState._decide`)
     _known = False  # whether the script has come to where it starts
+    _comes = False  # and to the play that it is in
     _off = {}  # what is elsewhere then than when it was made, by how much
     #: The seconds of it that are played, where all of it has to come to rest in them (`_second`).
     _given: float | None = None
@@ -176,7 +180,7 @@ class Act(Animation):
         hands = dict.fromkeys(c[0] for m in self._moments for c, v in m.pose.items() if c[1] == "reach" and v)
         about = {h: at for h in hands if arc and (at := rig._round(h)) is not None}
         self._how, self._rig = {**how, "about": about, "arc": arc, **rig._by_order()}, rig
-        self._work_out(rig._starts([m.pose for m in self._moments]))
+        self._work_out(rig._starts([*self._says_now().values()]))
         self._moves()
         super().__init__(subject, run_time=(0, None) if self._cued else self.seconds if run_time is None else run_time, rate_func=rate_func, key=key)
         self.suspend_mobject_updating = False
@@ -245,29 +249,53 @@ class Act(Animation):
         self.__dict__.update(_begins=begins, _ends=ends, _last=last)
         return out
 
+    def _says_now(self) -> dict[float, Pose]:
+        """The poses by their seconds, but for what goes by who has what until the script has come to where the act is played: a line that makes an act
+        decides nothing of that, and one that is never played has done nothing."""
+        return self._poses if self._comes else self._rig._bare(self._poses)
+
+    def _by_hands(self) -> bool:
+        """Whether it goes by who has what: its hands take or let go of something, or had it before."""
+        return self._rig._bare(self._poses) is not self._poses or any(c[0] == "holds" for c in self._rig._all_said())
+
     def _in_play(self, play: int, later: float, about) -> None:
         """The script has come to the play in which the act is, `later` seconds after its begin at the least, before any act of it starts there. `about`: how
         many seconds after the play begins a word or an item's edge is, as near as is known before the timeline is."""
-        when = self._how.get("when")
-        if when is None or not when.matters(self._start, [m.pose for m in self._moments]):
+        if (when := self._how.get("when")) is None:
             return
-        if self._cued:  # who takes a thing first goes by the words too
+        self.__dict__["_comes"] = True
+        if self._cued and self._by_hands():  # who takes a thing first goes by the words too
             self.__dict__["_poses"] = self._timed(lambda point, last: max(about(point) - later, last + 1e-3 if last else 0.0))
-            when.comes(play, later)
-            self._work_out(self._start)
-        else:
-            when.comes(play, later, self.length[1] / self.seconds if self.seconds else 1.0)
-        self._rig._means(self._poses, when)
+        begins, ends = (0.0, 0.0) if self._cued else _script().times(self)
+        slow = (ends - begins) / self.seconds if self.seconds and ends > begins else 1.0
+        when.comes(play, later, 1.0 if abs(slow - 1.0) < 1e-6 else slow)
+        self._rig._means(self._poses, when, self._how)
 
     def _starts_here(self, state) -> None:
         """The script has come to where the act starts (`ScriptState`): what stands where every pose of it has it is no part of it,
         and another play may move that."""
-        poses = [m.pose for m in self._moments]
-        stand = self._rig._elsewhere(self._start, poses)
-        if stand is None and (when := self._how.get("when")) is not None and when.matters(self._start, poses):
+        if (when := self._how.get("when")) is None:
+            return self._learns()
+        others = [(x, w, over, at) for x, over, at, _ in state.acts_with(self) if isinstance(x, Act) and (w := x._how.get("when")) is not None]
+        when.begins(w for _, w, over, _ in others if over)
+        for x, w, over, at in others:  # who has what this one takes comes first
+            if not over and not w.begun and at < 1e-6 and self._rig._takes_from(self._poses, when, w):
+                state.begins_with(x)
+        self._learns()
+        beside = [self, *(x for x, _, over, _ in others if not over)]
+        for _ in range(4 * len(beside)):  # each round has one more taking of the play right, in their order
+            if not (late := [x for x in beside if x._how["when"].begun and x._how["when"].stale()]):
+                break
+            for x in late:
+                x._learns(x._start)
+
+    def _learns(self, stand: Pose | None = None) -> None:
+        """Where the figure stands as the act begins, or that it stood so, `stand`."""
+        poses, when = [m.pose for m in self._moments], self._how.get("when")
+        if stand is None and (stand := self._rig._elsewhere(self._start, poses)) is None and when is not None and self._by_hands():
             stand = self._rig._starts(poses)
         if stand is not None:
-            self._goes_from(stand, state)
+            self._work_out(stand)
             self._moves()
         said = self._rig._all_said()
         # Where its hands are now goes into the ways themselves: another act, made before this one or after it, may have put them on points
@@ -276,7 +304,7 @@ class Act(Animation):
         if places := [c for c in said if is_place(c[1]) and c[0] in hands]:
             stand = self._rig._pose_of(places)
             if any(abs(v - self._start.get(c, 0.0)) > 1e-12 for c, v in stand.items()):
-                self._goes_from(Pose({**self._start, **stand}, self._start.of, self._start.figure), state)
+                self._work_out(Pose({**self._start, **stand}, self._start.of, self._start.figure))
         at = {c: float(now([current_value(said[c])], "an act")[0]) for c in (*self._ways, *self._stay) if c in said and not self._new(c)}
         self._off = {c: v - self._start.get(c, 0.0) for c, v in at.items() if abs(v - self._start.get(c, 0.0)) > 1e-12}
         self._take({c for c in self._stay if c in self._off})
@@ -291,10 +319,6 @@ class Act(Animation):
             from .misses import misses, warn
 
             warn(self, misses(self, short))
-
-    def _goes_from(self, stand: Pose, state) -> None:
-        """Its ways from where the figure stands as it begins, elsewhere than when it was made."""
-        self._work_out(stand)
 
     def _second(self, share):
         """The second of its ways at a share of the play. Where all of it has to come to rest in the play, it goes through the last of them faster,
@@ -350,7 +374,9 @@ class Act(Animation):
     def _work_out(self, start: Pose) -> None:
         """The way of each control, those that are anywhere other than where it began (`_going`) and those that stand (`_stay`), which
         something played before the act may yet have moved."""
-        ways = {c: w for c, w in self._rig._ways_through(self._poses, start, begins=self._begins, **self._how).items() if self._rig._has(c)}
+        ways = {c: w for c, w in self._rig._ways_through(self._says_now(), start, begins=self._begins, **self._how).items() if self._rig._has(c)}
+        if (when := self._how.get("when")) is not None:
+            when.anew()
         self.__dict__["_start"] = start
         # What a pose at 0 says holds from the first frame, and of where a hand is, what shows nothing as the act begins is at once where it is
         # needed next (`places.through`): neither goes anywhere, and both are other than they were.
