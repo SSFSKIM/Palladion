@@ -178,6 +178,8 @@ bool some_answer(const Node& n) { return n.params[kAnswers].hash != ir::Hash{}; 
 // Whether kernels that can meet no glass ask all that is opaque behind it, and one alone what it lets by (csClear). An M2 Pro
 // asks that five times as fast, and an L4 half as fast again.
 bool behind(const Node& n, const void* frame) {
+  static const bool all = std::getenv("PLD_BEHIND") != nullptr;
+  if (all && some_glass(n)) return true;
   return some_glass(n) && clear(taken_by(*regions::FrameContext::from(frame).description->scene3));
 }
 // Whether some of what light goes through moves in the shutter. A surface that asks for itself then asks of that itself too:
