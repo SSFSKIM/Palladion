@@ -659,7 +659,7 @@ P.run(scene)
   what_if = P.View(given={rate: 2 * rate.value})          # goes on following the scene's own
   ```
 
-  Springs, morphs and trails are worked out anew for it. A line of the script that reads such a tracker as a plain number (`if mass.get_value() > 2`) is refused, since what Python makes of it stands in every view.
+  Springs, morphs and trails are worked out anew for it. A line of the script that reads such a tracker as a plain number (`if mass.get_value() > 2`) is refused, since what Python makes of it stands in every view. What a row or a grid laid out keeps its place there. A label or a line for a thing in such a view goes beside the thing itself, in the scene: `project` has no answer for it.
 - In an HDR video (`--output-transform PQ`) a view goes up to white and no further, as a picture on an ordinary screen does, and the render says which views that may show on.
 - `lens.project(thing)` is where a thing is seen in the view: `P.Line(name, lens.project(vein))`.
 - **A set beside the scene:** what stands on a `P.Stage` is in no picture but its views', with its own light, sky and background. It is for the inside of a thing, a second case, the same machine by night:

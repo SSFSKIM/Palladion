@@ -87,7 +87,8 @@ class View(_Plays):
     not in it.
 
     `given=` has it work with another value of a tracker: `P.View(given={mass: 4})` beside `P.View()` is the same machine, heavy and
-    light, and `given={rate: 2 * rate.value}` what twice the rate would do. Whatever follows the tracker is worked out anew there.
+    light, and `given={rate: 2 * rate.value}` what twice the rate would do. Whatever follows the tracker is worked out anew there, but
+    what a row or a grid laid out keeps the scene's place.
 
     Without a size it is as large as fits the frame. With `trim`, `speed`, `loop`, `delay` or `time` it shows another moment, as a
     video does, the scene being the file: `P.View(time=8, speed=0)` is the scene as it stood at 8 s, and `inset.animate.set(speed=0)`
@@ -194,6 +195,9 @@ class View(_Plays):
         from palladion.three_d.copies import Copy
 
         shown, seeing = self.node.fill_paint.node.footage, self.seeing
+        if seeing.given:
+            raise NotImplementedError("project(): of a view with given=, whose things stand elsewhere than the scene's: put the label or the "
+                                      "line beside the thing itself, in the scene, and both pictures have it")
         high = 1.0  # of the view's frame, in what (x, y) are told in
         if isinstance(of, Mobject) and _flat(of):
             from .world import seen_node

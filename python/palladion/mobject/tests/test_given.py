@@ -10,6 +10,7 @@ import pytest
 import palladion as P
 from palladion.animation.tests.golden import Evaluated
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.layout.avoidance import avoid
 
 from .test_inset import composition, views
 
@@ -63,6 +64,71 @@ def test_what_is_worked_out_in_steps_is_so_for_its_value(pld_ir):
     assert len(given["given"]) == 1 and given["given"][0]["morphs"] and given["given"][0]["morphs"] != given["morphs"]
 
 
+def refused(pld_ir, scene, why):
+    with pytest.raises(AssertionError, match="VIEW_UNSUPPORTED.*" + why):
+        Evaluated(pld_ir.exe, scene, pld_ir.tmp)
+
+
+def test_a_value_told_by_what_follows_another_that_is_given(pld_ir):
+    """`after` has one value in a picture, the view's; what is given is told by the scene's."""
+
+    def scene(given):
+        s = P.Scene(fps=60)
+        a, b, c, free = P.ValueTracker(1), P.ValueTracker(0), P.ValueTracker(0), P.ValueTracker(5)
+        b.set_value(a.value + 1)
+        c.set_value(b.value + 1)
+        s.add(P.Dot((c.value, 0, 0), key="dot"), P.View(given=given(a, c, free), width=5))
+        s.wait(0.1)
+        return s
+
+    refused(pld_ir, scene(lambda a, c, free: {a: 10, c: 2 * c.value}), "tell it by the trackers themselves")
+    _, one = seen(pld_ir, scene(lambda a, c, free: {c: 2 * c.value + free.value + a.value}))
+    assert np.allclose(middle(one, "dot", 0), (12, 0), atol=1e-5)
+
+
+def test_a_place_that_was_chosen_clear_of_what_moves(pld_ir):
+    def scene(without):
+        s = P.Scene(fps=60)
+        t = P.ValueTracker(1)
+        dot, word = P.Dot((t.value, 0, 0)), P.Square(0.4)
+        avoid(word, dot, candidates=[(1, 0), (3, 0)], clearance=0.1)
+        s.add(dot, word, P.View(given={t: 3}, width=5, **({"exclude": word} if without else {})))
+        s.wait(0.1)
+        return s
+
+    refused(pld_ir, scene(False), "place it by hand")
+    with pytest.raises(AssertionError, match="placed by the layout stage"):  # which this tool lacks: the view is no reason
+        seen(pld_ir, scene(True))
+
+
+def test_a_view_in_it_that_shows_the_scenes_own(pld_ir):
+    def scene(**inner):
+        s = P.Scene(fps=60)
+        t = P.ValueTracker(1)
+        dot, still = P.Dot((t.value, 0, 0), key="dot"), P.Square(0.4)
+        small = P.View(only=[dot] if "still" not in inner else [still], width=3, **{k: {t: v} for k, v in inner.items() if k == "given"})
+        s.add(dot, still, small, P.View(given={t: 3}, width=5))
+        s.wait(0.1)
+        return s
+
+    refused(pld_ir, scene(), "leave that view out")
+    for fine in ({"still": True}, {"given": 2}):  # nothing there follows it, or it has a value of its own there
+        assert len(seen(pld_ir, scene(**fine))) == 3
+
+
+def test_a_tracker_with_moments_of_its_own(pld_ir):
+    """What a view is told by it is told by it as the scene has it, on the frames that it is shown on."""
+    s = P.Scene(fps=60)
+    t = P.ValueTracker(0)
+    dot = P.Dot((t.value, 0, 0), key="dot")
+    s.add(dot, P.View(given={t: 10 + t.value}, width=5))
+    s.play(t.animate(run_time=1, rate_func=P.linear).set_value(6))
+    t.node.shown_frame = lambda k: 10 * P.expr.floor(k / 10)
+    own, one = seen(pld_ir, s)
+    for f in (0, 7, 15, 33):
+        assert np.allclose(middle(one, "dot", f), middle(own, "dot", f) + (10, 0), atol=1e-5), f
+
+
 def test_a_value_that_would_follow_itself(pld_ir):
     s = P.Scene(fps=60)
     t, after = P.ValueTracker(1), P.ValueTracker(0)
@@ -80,6 +146,8 @@ def test_what_it_is_refused_for():
         P.View(given={})
     with pytest.raises(NotImplementedError, match="by a number"):
         P.View(given={t: 2 * t.value}, time=3)
+    with pytest.raises(NotImplementedError, match="given="):
+        P.View(given={t: 2}).project(P.Dot())
     s = P.Scene()
     dot = P.Dot((t.value, 0, 0))
     s.add(dot, P.View(given={t: 3}), P.Dot((0, t.base, 0)))
