@@ -1171,9 +1171,9 @@ class Pipelines {
   std::string await(std::span<gpu::Pipeline* const> wanted) const;
   /// All of the set's, asked for and waited for like a frame's own: it ends however long others draw.
   std::string await_all() const;
-  /// Has those of `wanted` made that a frame will ask for later, beside those that one waits for now: each on a thread of
-  /// its own as far as the host has processors, whatever `idle` says. A film's frames so don't meet its slow ones
-  /// one after another. It waits for nothing and tells nobody.
+  /// Has those of `wanted` made that a frame will ask for later, beside those that one waits for now, on half of the
+  /// host's processors and whatever `idle` says; none is begun while an edit's frame waits (first). A film's frames so
+  /// don't meet its slow ones one after another. It waits for nothing and tells nobody.
   void later(std::span<gpu::Pipeline* const> wanted) const;
   /// `then`, as `first` calls it, once none of the set's is outstanding. It asks for none, so it is for who only wants to
   /// hear of it: where frames are drawn without end that may never be (`idle`). Who needs all of them takes await_all.

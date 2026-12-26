@@ -212,14 +212,15 @@ struct Pipelines::Maker {
     if (!start(For::Nobody, std::max(threads, 1u)) && !s->idle) run(*s, For::Nobody, l);
   }
 
-  // Before a frame waits for them. Where the host gives no thread they are made when one does.
+  // Before a frame waits for them. Where the host gives no thread they are made when one does. On half of the processors:
+  // those under way can't be put aside when an edit's frame comes, and on all of them they made its picture 2.5 s later.
   void later(std::span<const std::shared_ptr<Slot>> slots) {
     const std::lock_guard l(s->m);
     auto& queue = s->of(For::Later);
     for (const std::shared_ptr<Slot>& slot : slots)
       if (slot->state == Slot::State::Waiting && std::ranges::find(queue, slot) == queue.end()) queue.push_back(slot);
     longest_first(queue);
-    start(For::Later, every());
+    start(For::Later, std::max(1u, every() / 2));
   }
 
   void wait(std::span<const std::shared_ptr<Slot>> slots, bool hurry, bool edit, std::function<void(const std::string&)> then) {
