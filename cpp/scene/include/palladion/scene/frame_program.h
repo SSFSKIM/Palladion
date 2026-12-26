@@ -34,6 +34,7 @@
 #pragma once
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -159,6 +160,13 @@ class OpenedScene {
   /// The same of a package its caller opened: its bytes, container and evaluator are shared, not made again.
   static std::shared_ptr<const OpenedScene> open(std::shared_ptr<const eval::OpenedPackage> package,
                                                  ir::Diagnostics& diagnostics, const OpenOptions& options = {});
+  /// The views that its frames may show (package.fbs View), each with the scene it sees: opened with this one, and one scene
+  /// for all that show it.
+  struct View {
+    std::uint32_t node = 0;  // the Footage
+    std::shared_ptr<const OpenedScene> scene;
+  };
+  const std::vector<View>& views() const;
   static std::shared_ptr<const OpenedScene> open_file(const std::filesystem::path& path, ir::Diagnostics& diagnostics,
                                                       const OpenOptions& options = {});
   ~OpenedScene();
@@ -238,6 +246,9 @@ class OpenedScene {
   const Impl& impl() const { return *impl_; }
 
  private:
+  struct Beside;  // the views' scenes opened so far
+  static std::shared_ptr<const OpenedScene> open(std::shared_ptr<const eval::OpenedPackage> package, ir::Diagnostics& diagnostics,
+                                                 const OpenOptions& options, Beside& beside);
   OpenedScene();
   std::unique_ptr<Impl> impl_;
 };
@@ -371,6 +382,12 @@ class Worker {
   /// worker evaluate the scene's formulas for several of them at once. It changes no byte; a frame not
   /// named is described as ever, and one named and never asked costs its share of an evaluation at most.
   void expect(std::span<const std::int64_t> frames, const eval::Shutter& shutter);
+
+  /// Who describes the views that a frame shows: frame `frame` of the scene that Footage `node` sees, or null with what is
+  /// wrong. By default this worker, under its frame's own shutter, with a worker for each.
+  using Views = std::function<std::shared_ptr<const FrameDescription>(std::uint32_t node, std::int64_t frame, const eval::Shutter& shutter,
+                                                                      bool layers, ir::Diagnostics& diagnostics)>;
+  void show_views(Views by);
 
   /// The description's oracle (D4, D18): the frame's full evaluation at every shutter step, written
   /// by the same writer with nothing kept, no memo and no resident record, in the paint order of

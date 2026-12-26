@@ -106,8 +106,10 @@ def size(digest: str) -> int:
 
 
 def named_in(data: bytes) -> list[str]:
-    """The digests of the files that a request or a package names in a string, `sha256:<64 hex digits>`."""
-    return list(dict.fromkeys(d.decode() for d in _DIGEST.findall(data) if d.decode() in _KEPT))
+    """The digests of the files that a request or a package names: in a string, `sha256:<64 hex digits>`, or by its 32 bytes as
+    the blob table does."""
+    said = dict.fromkeys(d.decode() for d in _DIGEST.findall(data) if d.decode() in _KEPT)
+    return list(said | dict.fromkeys(d for d in _KEPT if bytes.fromhex(d) in data))
 
 
 def hand(client, data: bytes) -> None:

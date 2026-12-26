@@ -59,10 +59,11 @@ def emit(compiler) -> None:
     if core.timeline is None:
         return
     clash(compiler)
+    from .footage import followed
     from .presence import _reads_in_scene
 
     dt = 1.0 / float(core.frame_rate)
-    found, seen = [r.node for r in _reads_in_scene(core.root, compiler.extra_exprs)] + [n for n, _ in compiler.touched.values()], set()
+    found, seen = [r.node for r in _reads_in_scene(core.root, (*compiler.extra_exprs, *followed(compiler)))] + [n for n, _ in compiler.touched.values()], set()
     done = set()
     while found:
         n = found.pop()

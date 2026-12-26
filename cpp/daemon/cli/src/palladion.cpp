@@ -60,8 +60,8 @@
 // are the loop's or fail.
 // --output-transform: what the video's samples are, and its tags with them: sRGB (the default), Rec.709 (gamma 2.4, for
 // whoever is told to deliver that), "Display P3" or PQ (HDR10: graphics white at 203 nits, the peak at 1,000). All but sRGB
-// have 10 bits, come from the hardware sink and are the frame loop's or fail, and PQ of a scene with 3D light is refused
-// until its looks are made. The picture is the same one in each: no colour outside sRGB can be written yet.
+// have 10 bits, come from the hardware sink and are the frame loop's or fail. The picture is the same one in each but for
+// 3D light on PQ: from a middle grey up its looks open to the display's peak (docs/doperpowers/specs/2026-12-25-c4-film-look.md).
 // The frame loop draws master's video, or the present renderer where the loop does not (FRAME_LOOP_REFUSED says why, and
 // --json's "renderer" who drew); $PALLADION_FRAME_PATH=loop or =present names one, and chunks goes by the same rule
 // (ipc/frame_path.h). --cache-write asks for the present one, whose frame cache it fills.

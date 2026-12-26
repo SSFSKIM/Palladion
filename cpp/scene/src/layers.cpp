@@ -222,7 +222,7 @@ LayerRule::Standing LayerRule::standing(const Listed& l, const OverlayStep& step
   if (p.lattice || p.clipped_curve || l.apart || e_.fixed(p.entity)) return {};  // fixed: it may lie over a finish
   bool strokes = false;
   for (const Draw2* d : step.draws.subspan(l.first, l.count)) {
-    if (d->place == Place::Own || d->brightness > 1) return {};  // a kept part ends at white
+    if (d->place == Place::Own || d->brightness > 1 || (d->picture && d->picture->view)) return {};  // a kept part ends at white
     strokes = strokes || d->stroke;
   }
   Standing out{-1, {std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::max()}};

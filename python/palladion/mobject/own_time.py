@@ -342,9 +342,8 @@ class OwnTimeMixin:
 
 
 # -- as the package has it -------------------------------------------------------------------------------------------------------
-def lower(compiler) -> None:
-    """Writes what the layers of the scene say of their time as `Node.own_time` and `Node.shown_frame`, and takes the trackers
-    that held it out of the tree."""
+def _said(compiler) -> dict[int, dict]:
+    """What the layers of the scene say of their time: by the id of a layer's node, its words."""
     words: dict[int, dict] = {}
     stack = [compiler.core.root]
     while stack:
@@ -353,6 +352,48 @@ def lower(compiler) -> None:
         for c in n.children:
             if isinstance(c, Word):
                 words.setdefault(id(c.of), {})[c.word] = c
+    return words
+
+
+def first_seen(compiler, node, solved) -> int | None:
+    """The moment, in the time that the layers around `node` keep for it, at which it is first seen, in Flicks: None where none of
+    them keeps any, or it is never seen. A layer that is later (`delay=`) shows that moment for so long, and one that goes round
+    begins with its round. Before `lower`."""
+    from palladion.core import timing as T
+    from palladion.core.reach import _at as at_time
+    from palladion.timeline.moments import _Moments
+    from palladion.timeline.trails import entrance
+
+    words, around, n = _said(compiler), [], node  # (a layer, what it says, what of it holds `node`), the innermost first
+    while words and n.parent is not None:
+        said = {w: c for w, c in words.get(id(n.parent), {}).items() if w != "frames_held"}
+        if said and n.group_part == fb.Part.Content:  # a mask is at the time around the layer, as `lower` has it
+            around.append((n.parent, said, n))
+        n = n.parent
+    if not around or (seen := entrance(compiler, node, solved)) is None:
+        return None
+    film, first = _Film(compiler, _Moments(compiler)), None
+    for k, (layer, said, _) in enumerate(reversed(around)):
+        came = entrance(compiler, layer, solved)[1] * film.frame
+        now = came if first is None else first
+        inner = around[-k - 2][0] if k + 1 < len(around) else node
+        by_itself = entrance(compiler, inner, solved)[1] * film.frame
+        if by_itself > came:  # a part that comes later does so in the layer's time (`_Film.come_and_go`)
+            first = by_itself
+            continue
+        if "loop" in said and _at(film._steps(said["loop"]), now):
+            first = 0
+            continue
+        e = film.time({w: c for w, c in said.items() if w not in ("delay", "loop", "drawings")})
+        got = None if e is None else at_time(e, now / T.FLICKS_PER_SECOND)
+        first = now if got is None else round(got * T.FLICKS_PER_SECOND)
+    return first
+
+
+def lower(compiler) -> None:
+    """Writes what the layers of the scene say of their time as `Node.own_time` and `Node.shown_frame`, and takes the trackers
+    that held it out of the tree."""
+    words = _said(compiler)
     if not words:
         return
     from palladion.timeline.moments import _Moments

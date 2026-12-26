@@ -278,7 +278,7 @@ std::shared_ptr<const Residence> DrawSets::of(const scene::Scene3& s, std::uint3
   now->also = std::move(also), now->serials = std::move(serials);
   std::lock_guard l(m_);
   std::erase_if(kept_, [&](const auto& k) { return k == found || k->residence == now->residence; });
-  if (kept_.size() == kKept) kept_.erase(kept_.begin());
+  if (kept_.size() == most_) kept_.erase(kept_.begin());
   kept_.push_back(now);
   return now->residence;
 }
@@ -358,7 +358,9 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
     }
-    head.lines = draw.lines.has_value(), head.sky = scene::shows_sky(draw);
+    head.lines = draw.lines.has_value(), head.kinds = scene::shows_sky(draw);
+    for (const scene::SurfaceMap& m : draw.maps)
+      if (m.kind > schema::SurfaceMapKind::Cut) head.kinds |= 1u << std::uint32_t(m.kind);
     if (const auto& by = draw.color_by; by && by->value > schema::SurfaceValue::Z) {
       if (by->value == schema::SurfaceValue::Vertex) {
         head.value = mesh(on.draw).skin.value, head.stride = 1;

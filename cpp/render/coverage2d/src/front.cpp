@@ -201,7 +201,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
   using enum gpu::Memory;
   constexpr auto Bytes = gpu::SlotKind::Bytes;
   const bool ids = shapes.front().ids;
-  const U layers = folds && !layer ? layers_of(shapes.front()) : 0;
+  const U layers = folds && !layer ? layers_of(shapes.front()) : 0, views = folds && !layer && what == What::Step ? views_of(shapes.front()) : 0;
   Fragment f;
   f.cpu = true;
   f.slots = {{"constants", Bytes, Stream}, {"draws", Bytes, Stream}, {"paths", Bytes, Stream},
@@ -232,7 +232,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
                                            : SlotRef::output(Port::Ids),
                         x.access, x.stages});
     }
-    if (s.kernel == Edged && layers) read_products(f, p, 0, layers);
+    if (s.kernel == Edged && (layers || views)) read_products(f, p, 0, layers, views);
     f.passes.push_back(std::move(p));
   }
   PassTemplate p;
@@ -604,7 +604,7 @@ Sizes sizes(const SizeContext& c) {
       s.error = "coverage2d: the step was not laid out at the node's size";
     if (!s.error.empty()) return s;
     front_sizes(front->upload, s);
-    if (const size_t layers = product_count(c); layers && front->upload.folds) s.slots.push_back(product_table_bytes(0, layers));
+    if (const size_t layers = product_count(c), views = view_count(c.nodes); (layers || views) && front->upload.folds) s.slots.push_back(product_table_bytes(0, layers, views));
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
     const uint64_t largest = std::max(std::ranges::max(s.slots), regions::overlay_pixel_bytes(c.width, c.height));
     if (largest > limit)

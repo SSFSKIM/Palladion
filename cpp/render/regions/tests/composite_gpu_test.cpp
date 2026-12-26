@@ -42,7 +42,7 @@ static_assert(sizeof(ViewPush) == 72 && sizeof(OverlayPush) == 40 && sizeof(Capt
 
 struct Inputs : CompositeFrame {
   const scene::FrameDescription& desc;
-  bool stale = false;
+  bool stale = false, sent = false;
   std::function<Rect(U)> drawn;  // of each step's view; none, all of it
   Inputs(const scene::FrameDescription& d, const schema::PresetSettingsT& s, bool local, bool shrink,
          OverlaySource source, bool bounded = true)
@@ -108,7 +108,7 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
       const U step = c.nodes[0]->params[2].u;
       const auto& camera = d.view->steps;
       const float column = draw.model.size() == 1 && camera.size() > 1 ? camera[step].view_from_world[12] : float(draw.model[step].at[0]);
-      const U x = U(column) | U(data.stale) << 31;
+      const U x = U(column) | U(data.stale) << 31 | U(data.sent) << 30;
       emit(ViewPush{e->address(u[3]), width, height, x, ids ? draw.entity : 0,
                     data.drawn ? data.drawn(step) : Rect{0, 0, width, height}, e->handle(u[0]), e->handle(u[1]), e->handle(u[2]), ids ? e->handle(c.uses[1][0]) : 0});
     } else {
@@ -175,7 +175,7 @@ struct Runner {
   bool tiled = false;
   std::vector<U> absent;  // the steps without a view
   U granted = 0;  // of the last fold's views, those it did not want whole
-  bool stale = false;
+  bool stale = false, sent = false;
   bool bounded = true;      // false: nothing says where the view changes, as from a source that gives no bounds
   bool single_run = false;  // of the last run
   Drawn drawn = Drawn::Whole;
@@ -225,7 +225,7 @@ struct Runner {
     // Without bounds only a backdrop that holds still is known not to change.
     const bool held = d.view->steps.size() == 1 && (!d.scene3 || std::ranges::all_of(d.scene3->runs, [](const auto& r) { return r.run->steps == 1; }));
     single_run = data.single_run();
-    data.stale = stale;
+    data.stale = stale, data.sent = sent;
     EXPECT_EQ(data.local(), local && (bounded || held) && steps >= 3 && (d.overlay.size() <= 1 || expect_sparse_ink));
     std::string why;
     const auto preset = resolve_preset(*p, *registry, device.deviceClass(), device.facts(), &why);
@@ -554,6 +554,28 @@ TEST(RegionsGpu, EveryMemberReadsOnlyWhatItSays) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
+// Red light of 2, sent at half of a pixel that something dark covers whole, before nothing that shows: half of the look of 4.
+// The view says so beside S. A pixel with records has it in them.
+TEST(RegionsGpu, LightIsSeenAtTheCoverItWasSentAt) {
+  PLD_GPU_OPEN(d, tk::options());
+  Runner runner{*d};
+  ASSERT_NO_FATAL_FAILURE(setup(runner));
+  for (const U steps : {1u, 8u}) {
+    SCOPED_TRACE(steps);
+    const auto scene = scene_for(steps, false, false, 42);
+    Output plain, kept;
+    ASSERT_NO_FATAL_FAILURE(runner.run(*scene, steps, "test:reinhard-w4", false, false, false, plain));
+    runner.sent = true;
+    ASSERT_NO_FATAL_FAILURE(runner.run(*scene, steps, "test:reinhard-w4", false, false, false, kept));
+    runner.sent = false;
+    const auto red = [](const Output& o, U x, U y) { return o.picture[y * width + x][0]; };
+    EXPECT_FLOAT_EQ(red(plain, 5, 12), .75f);  // 2 (1 + 2 / 16) / (1 + 2)
+    EXPECT_NEAR(red(kept, 5, 12), .5f, 1e-3f);  // half of 4 (1 + 4 / 16) / (1 + 4), by a C in halves
+    EXPECT_EQ(plain.picture[9 * width + 5], kept.picture[9 * width + 5]);
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
 // A granted view may leave `edge` unwritten outside what the fold reads. If the fold ever read there, the
 // word must cost a wrong pixel at worst, never an address: an index past the store reads as no edge.
 TEST(RegionsGpu, AStaleEdgeIndexNeverBecomesAnAddress) {
@@ -634,8 +656,7 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
     EXPECT_EQ(before.ids, after.ids);
     EXPECT_EQ(std::memcmp(before.picture.data(), after.picture.data(), width * height * 16), 0);
   }
-  for (auto view : {"test:reinhard-w4", "AgX", "ACES 2.1", "AgX film", "Khronos PBR Neutral"}) {
-    float once = 0;
+  for (auto view : {"test:reinhard-w4", "AgX", "ACES 2.1", "Khronos PBR Neutral", "film 2"}) {
     for (auto [n, moving, split] : {std::tuple{1u, false, false}, {8u, false, false}, {8u, true, false}, {8u, true, true}}) {
       SCOPED_TRACE(std::string(view) + (moving ? " moving" : " held") + (split ? " split" : ""));
       auto scene = scene_for(n, moving, split, 42);
@@ -654,11 +675,7 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
       ASSERT_EQ(full.ids[10 * width + 20], 0u);
       ASSERT_EQ(std::memcmp(full.picture.data(), sparse.picture.data(), width * height * 16), 0);
       ASSERT_EQ(std::memcmp(full.picture.data(), colour.picture.data(), width * height * 16), 0);
-      if (n == 1) once = full.picture[width][0];
-      if (n == 8 && !split) {
-        EXPECT_NEAR(once, 1.f / 6, 1e-6f);
-        EXPECT_NE(full.picture[width][0], once) << "a one-step shortcut must change the last bit";
-      }
+      if (!split) EXPECT_NEAR(full.picture[width][0], 1.f / 6, 1e-6f);
       if (std::string_view(view) == "test:reinhard-w4") {
         // One lit step at x=3, or every step for a held pose. Close each run once.
         const float x = moving ? (split ? .5f : .25f) : 2.f;

@@ -17,6 +17,7 @@ struct AirHead {
   float scale[2], first[2];
   float depth[2], half[2];
   std::uint32_t perspective, own, look, pad0;
+  float beside[2], pad1[2];
 };
 struct AirLayer {
   float colour[3];
@@ -26,7 +27,7 @@ struct AirLayer {
 struct AirRow {
   float p[3], at, px[3], inv, py[3], pad0, d[3], pad1;
 };
-static_assert(sizeof(AirHead) == 64 && sizeof(AirLayer) == 32 && sizeof(AirRow) == 64);
+static_assert(sizeof(AirHead) == 80 && sizeof(AirLayer) == 32 && sizeof(AirRow) == 64);
 inline constexpr std::uint32_t kAirTile = 16;  // px
 }  // namespace abi
 
@@ -37,7 +38,7 @@ struct AirPicture {
 /// By which look scene light in the air is developed where it meets what is shown as it is, a bare background or a card:
 /// developed.slang's number, 0 where the air holds none. `asked`: the preset's view transform. One that has no formula there
 /// (ACES) is taken for the default look.
-std::uint32_t air_look(const scene::FrameDescription&, std::string_view asked);
+std::uint32_t air_look(const scene::FrameDescription&, const schema::PresetSettingsT&);
 /// A multiple of 16; 0 where the frame's air holds nothing.
 std::uint64_t air_bytes(const scene::FrameDescription&, const AirPicture&);
 /// The air at a step of the shutter. `own`, `look`: PreparedView's air_draw and air_look.

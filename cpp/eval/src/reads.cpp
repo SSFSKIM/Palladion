@@ -60,12 +60,12 @@ bool is_curve(const S::Node& n) {
   return std::any_of(s->alternates()->begin(), s->alternates()->end(),
                      [](const S::PathAlternate* a) { return a->source_type() == S::PathSource::ParametricCurve; });
 }
-/// Calls `eye` with the scene's camera where it has one, and `group` with its view group where it has one: what places the
-/// eye that a Seen read asks of, each with its ancestors.
+/// Calls `of` with an eye's camera where it has one, and with its group where it has one: what places it, each with its
+/// ancestors.
 template <class F>
-void each_eye(const S::Composition& comp, F&& of) {
-  if (const std::int32_t camera = first_camera(comp); camera >= 0) of(std::uint32_t(camera));
-  if (comp.view_group() < comp.nodes()->size()) of(comp.view_group());
+void each_eye(const S::Composition& comp, const Eye& eye, F&& of) {
+  if (eye.camera < comp.nodes()->size()) of(eye.camera);
+  if (eye.group < comp.nodes()->size()) of(eye.group);
 }
 bool is_box(S::ReadChannel c) { return c == S::ReadChannel::AnchorBox || c == S::ReadChannel::PointsBox; }
 /// Whether `p` of node `n` is a morph's style: a value of its MorphProgress.
@@ -242,6 +242,27 @@ std::vector<std::uint32_t> warp_frames(const S::Composition& comp) {
   return out;
 }
 
+Eye eye_of(const S::Composition& comp) {
+  return {std::uint32_t(scene_camera(comp)), comp.view_group(), comp.frame_size() ? comp.frame_size()->y() : 0};
+}
+Eye laid_for(const S::Composition& comp) {
+  const S::Eye* e = comp.laid_for();
+  return e ? Eye{e->camera(), e->group(), e->height()} : eye_of(comp);
+}
+Eye asked_of(const S::Composition& comp, std::uint32_t through) {
+  Eye out = laid_for(comp);
+  const S::Footage* f = through < comp.nodes()->size() ? comp.nodes()->Get(through)->kind_as_Footage() : nullptr;
+  const S::View* v = f ? f->view() : nullptr;
+  if (!v) return out;
+  const bool own = v->camera() != kNone && v->camera() != out.camera;
+  // In the scene of a view whose frame this one shares, that frame's own numbers are the view group's (view_scene.h).
+  if (v->frame() != kNone) out.group = comp.laid_for() && v->frame() == out.group ? comp.view_group() : v->frame();
+  else if (own) out.group = kNone;
+  if (own) out.camera = v->camera();
+  if (v->size()) out.height = v->size()->y();
+  return out;
+}
+
 std::vector<std::uint32_t> point_frames(const S::Composition& comp, bool warps) {
   std::vector<std::uint32_t> out = warps ? warp_frames(comp) : std::vector<std::uint32_t>{};
   const std::uint32_t count = comp.nodes() ? comp.nodes()->size() : 0;
@@ -267,7 +288,7 @@ void read_targets(const S::Composition& comp, const S::Read& read, std::span<con
   }
   if (read.channel() == S::ReadChannel::Seen) {
     layer(read.node());
-    each_eye(comp, [&](std::uint32_t m) { out.push_back({m, kWorldFrame}); });
+    each_eye(comp, asked_of(comp, read.frame()), [&](std::uint32_t m) { out.push_back({m, kWorldFrame}); });
     return;
   }
   if (!is_box(read.channel())) {
@@ -293,7 +314,7 @@ std::vector<std::uint32_t> nodes_read(const S::Composition& comp, std::uint32_t 
     const bool lamp = layer(node), part = layer(frame);
     eye = lamp || part;
   }
-  if (eye) each_eye(comp, [&](std::uint32_t m) { out.push_back(m); });
+  if (eye) each_eye(comp, asked_of(comp, channel == S::ReadChannel::Seen ? frame : kWorldFrame), [&](std::uint32_t m) { out.push_back(m); });
   std::sort(out.begin(), out.end());
   out.erase(std::unique(out.begin(), out.end()), out.end());
   return out;
@@ -323,7 +344,10 @@ std::optional<std::string> read_entry_invalid(const S::Composition& comp, std::u
   if (component >= n) return "component " + std::to_string(component) + " of " + std::to_string(n);
   if (frame == kWorldFrame)
     return channel == S::ReadChannel::PlaceIn ? std::optional<std::string>("a PlaceIn read names no part (frame) to answer for") : std::nullopt;
-  if (channel == S::ReadChannel::Seen) return "a Seen read names a frame; it answers in the frame's own coordinates";
+  if (channel == S::ReadChannel::Seen) {
+    const S::Footage* through = frame < nodes ? comp.nodes()->Get(frame)->kind_as_Footage() : nullptr;
+    return through && through->view() ? std::nullopt : std::optional("a Seen read goes through node " + std::to_string(frame) + ", which is no view");
+  }
   if (channel == S::ReadChannel::PlaceIn)
     return frame < nodes ? std::nullopt : std::optional("a PlaceIn read's part, node " + std::to_string(frame) + ", does not exist");
   const std::string at =
@@ -375,9 +399,9 @@ std::vector<std::size_t> read_dependencies(const S::Composition& comp, std::uint
         in_frame(node);
       break;
     case S::ReadChannel::Seen:
-      each_eye(comp, [&](std::uint32_t m) { out.push_back(step_index(m, K::Transform)); });
-      if (const std::int32_t camera = first_camera(comp); camera >= 0)
-        for (S::PropertyId p : kEyeProps) out.push_back(step_index(std::uint32_t(camera), K::Property, p));
+      each_eye(comp, asked_of(comp, frame), [&](std::uint32_t m) { out.push_back(step_index(m, K::Transform)); });
+      if (const std::uint32_t camera = asked_of(comp, frame).camera; camera < comp.nodes()->size())
+        for (S::PropertyId p : kEyeProps) out.push_back(step_index(camera, K::Property, p));
       of_layer(node);
       break;
     case S::ReadChannel::PlaceIn:
@@ -506,9 +530,9 @@ void each_source(const S::Composition& comp, const ReadAt& e, std::span<const st
       of_world(e.node, e.frame);
       return;
     case S::ReadChannel::Seen:
-      each_eye(comp, [&](std::uint32_t m) { of_world(m, kWorldFrame); });
-      if (const std::int32_t camera = first_camera(comp); camera >= 0)
-        for (S::PropertyId p : kEyeProps) of_property(std::uint32_t(camera), p);
+      each_eye(comp, asked_of(comp, e.frame), [&](std::uint32_t m) { of_world(m, kWorldFrame); });
+      if (const std::uint32_t camera = asked_of(comp, e.frame).camera; camera < comp.nodes()->size())
+        for (S::PropertyId p : kEyeProps) of_property(camera, p);
       of_layer(e.node);
       return;
     case S::ReadChannel::PlaceIn:

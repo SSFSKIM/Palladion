@@ -14,6 +14,7 @@
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
 #include "palladion/graph/key.h"
+#include "palladion/ir/look.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/node.h"
@@ -1295,14 +1296,17 @@ TEST_F(PackageTest, RefusesAResolvedOutputTransformTheEncoderCannotWrite) {
   auto device = gpu::trace::TraceDevice::running(cls);
   loop::Engine engine(*device, {});
   auto store = engine.residents();
-  const auto refusal = [&](const char* output, graph::OutputKind kind, bool chosen = true, bool cache_write = false) {
+  auto of = workers;
+  const auto in_steps = std::make_shared<InSteps>();
+  const auto refusal = [&](const char* output, graph::OutputKind kind, bool chosen = true, bool cache_write = false, const char* view = "") {
     auto input = graph::builtin_preset("preview", *registry).value();
+    input.settings->view_transform = view;
     input.settings->output_transform = output;
     if (chosen) loop::choose_output(input);
     auto resolved = graph::resolve_preset(input, *registry, cls, device->facts());
     EXPECT_TRUE(resolved);
-    PackageSource source(workers, {0}, registry, std::make_shared<const graph::ResolvedPreset>(std::move(*resolved)), store,
-                         {{kind}, cache_write, false});
+    PackageSource source(of, {0}, registry, std::make_shared<const graph::ResolvedPreset>(std::move(*resolved)), store,
+                         {{kind}, cache_write, false}, ViewBounds::Whole, Positions::Runs, {}, {}, {}, {}, Kept::All, in_steps);
     const auto frame = source.describe(0, 0);
     if (!frame->refusal.empty()) EXPECT_TRUE(frame->refusal.contains(output)) << frame->refusal;
     return frame->refusal;
@@ -1314,7 +1318,66 @@ TEST_F(PackageTest, RefusesAResolvedOutputTransformTheEncoderCannotWrite) {
     EXPECT_TRUE(refusal(output, Surface10, true, true).contains("only a video of 10 bits"));
     EXPECT_TRUE(refusal(output, Surface10, false).contains("names no output kind"));  // it would be drawn as sRGB
   }
-  EXPECT_TRUE(refusal("PQ", Surface10).contains("light")) << "the scene has a lit mesh";
+  // The scene has a lit mesh, which each look can show there, and a transform that ends at white can not.
+  EXPECT_EQ(refusal("PQ", Surface10), "");
+  for (const ir::Look& l : ir::kLooks) EXPECT_EQ(refusal("PQ", Surface10, true, false, l.view_transform.data()), "") << l.name;
+  EXPECT_TRUE(refusal("PQ", Surface10, true, false, "ACES 2.1").contains("on PQ, 3D light is shown by the looks film, vivid and soft"));
+  EXPECT_EQ(refusal("sRGB", Surface10, true, false, "ACES 2.1"), "");
+  {
+    // A scene whose only light is in the air.
+    using eval::test::constant;
+    eval::test::Package p;
+    p.t().root = p.frames(4);
+    p.base(p.camera(), schema::PropertyId::Translation, constant({0, 0, 9}));
+    p.base(p.density(schema::DensityKind::Halo), schema::PropertyId::LightColor, constant({4, 2, 1}));
+    auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const auto air = scene::OpenedScene::open(std::move(package->file), diag);
+    ASSERT_TRUE(air) << eval::test::messages(diag);
+    of = std::make_shared<SceneWorkers>(air);
+    EXPECT_EQ(refusal("PQ", Surface10), "");
+    EXPECT_TRUE(refusal("PQ", Surface10, true, false, "ACES 2.1").contains("on PQ, 3D light is shown by the looks film, vivid and soft"));
+    of = workers;
+  }
+  {
+    // A view of light is made as for an sRGB screen, which each transform is for, and that it ends there is told once.
+    using eval::test::constant;
+    eval::test::Package p;
+    p.t().root = p.frames(4);
+    const auto eye = p.camera();
+    p.base(eye, schema::PropertyId::Translation, constant({0, 0, 9}));
+    const auto halo = p.density(schema::DensityKind::Halo);
+    p.base(halo, schema::PropertyId::LightColor, constant({4, 2, 1}));
+    schema::ViewT v;
+    v.camera = p.camera();
+    p.base(v.camera, schema::PropertyId::Translation, constant({0, 0, 7}));
+    const auto footage = p.view(std::move(v));
+    auto from = std::make_unique<schema::ProvenanceT>();
+    from->file = "inset.py", from->line = 7;
+    p.pkg->composition->nodes[footage]->provenance = std::move(from);
+    const auto inset = p.path(0, eval::test::unit_square());
+    p.base(inset, schema::PropertyId::FillOpacity, constant({1}));
+    p.paint_with(inset, true, p.video_paint(footage), schema::PaintUnit::Box);
+    auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const auto shown = scene::OpenedScene::open(std::move(package->file), diag);
+    ASSERT_TRUE(shown) << eval::test::messages(diag);
+    of = std::make_shared<SceneWorkers>(shown);
+    EXPECT_EQ(refusal("PQ", Surface10), "");
+    ir::Diagnostics told;
+    in_steps->tell(told);
+    ASSERT_EQ(told.items().size(), 1u) << eval::test::messages(told);
+    EXPECT_EQ(told.items()[0].code->code, "VIEW_ENDS_AT_WHITE");
+    EXPECT_EQ(told.items()[0].file, "inset.py");
+    EXPECT_EQ(told.items()[0].line, 7u);
+    EXPECT_EQ(refusal("Display P3", Surface10), "");
+    ir::Diagnostics none;
+    in_steps->tell(none);
+    EXPECT_TRUE(none.items().empty());
+    of = workers;
+  }
   EXPECT_TRUE(refusal("HLG", Surface10).contains("Display P3")) << "the names there are";
   EXPECT_EQ(refusal("sRGB", Surface10), "");
   EXPECT_EQ(device->residentBudget().used(), 0u);

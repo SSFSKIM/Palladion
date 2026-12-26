@@ -1,5 +1,7 @@
 // Footage in a frame's description (package.fbs Footage): the picture a frame shows is its opening's, whatever the shutter's
 // step; a generated clip keeps its slot's clock and lets the rest of the film stand still.
+#include <cmath>
+
 #include "corpus.h"
 #include "palladion/ir/footage.h"
 
@@ -52,6 +54,29 @@ TEST(SceneFootage, AFrameShowsThePictureOfItsOpening) {
     for (const Hash& h : all) EXPECT_EQ(clip.frame_of(h), 30 + f / 2) << "frame " << f;
     EXPECT_EQ(pictures(o, f, {}).front(), all.front()) << f;
   }
+}
+
+TEST(SceneFootage, ATurnedFilesPictureIsAsLargeAsItIsUpright) {
+  Package s(60, 1);
+  const auto n = s.path(0, unit_square());
+  styled(s, n);
+  const auto video = s.footage(0, [](S::FootageT& f) { f.file->turned = 1; });  // 64 x 36 as it lies in the file
+  s.paint_with(n, true, s.video_paint(video), S::PaintUnit::Box);
+  s.base(video, P::SampleTime, expr({s.b.time().id}));
+  s.fixed(eval::kFlicksPerSecond);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const ir::FootageClip clip = clip_of(*b, video);
+  EXPECT_EQ(clip.width(), 36u);
+  EXPECT_EQ(clip.height(), 64u);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  const auto frame = Worker(o).describe(0, {}, d);
+  ASSERT_TRUE(frame) << messages(d);
+  const PictureUse& p = *frame->overlay[0]->draws[0]->picture;
+  EXPECT_NEAR(std::abs(p.place[0]) * 36, 2, 1e-6);  // over a square of 2 units
+  EXPECT_NEAR(std::abs(p.place[3]) * 64, 2, 1e-6);
 }
 
 TEST(SceneFootage, ATimeThatStopsInsideAShutterLeavesNoOldPicture) {

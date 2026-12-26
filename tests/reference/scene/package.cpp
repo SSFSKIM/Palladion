@@ -6,6 +6,7 @@
 
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/finish.h"
+#include "palladion/eval/reads.h"
 #include "palladion/reference/overlay.h"
 #include "palladion/reference/scene_picture.h"
 
@@ -261,6 +262,11 @@ SurfaceImage image_of(const schema::SurfaceMap& map, const eval::EvaluatedPaint&
     case schema::SurfaceMapKind::Occlusion: out.kind = Kind::Occlusion; break;
     case schema::SurfaceMapKind::Emission: out.kind = Kind::Emission; break;
     case schema::SurfaceMapKind::Cut: out.kind = Kind::Cut; break;
+    case schema::SurfaceMapKind::Specular:
+    case schema::SurfaceMapKind::Coat:
+    case schema::SurfaceMapKind::CoatNormal:
+    case schema::SurfaceMapKind::Anisotropy:
+    case schema::SurfaceMapKind::Sheen: throw Refused("an image of a surface's white gloss, coat, drawn-out gloss or sheen");
     default: throw Refused("an image of a kind this renderer does not know");
   }
   const auto wrap = [](schema::Spread s) {
@@ -501,7 +507,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       if (now.nodes[i][PropertyId::Visible][0] != 0) out.undrawn["frame-effect"].push_back(name_of(*nodes.Get(i), i));
   const schema::Light* automatic = nullptr;
   std::size_t automatic_node = 0;
-  bool has_camera = false;
+  const std::int32_t eye = eval::scene_camera(scene);
   std::vector<char> grouped(nodes.size(), 0);  // under a picture of its own: a blend mode, a mask, a clip, a LayerOpacity
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
     const schema::Node& node = *nodes.Get(i);
@@ -511,8 +517,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     grouped[i] = (node.parent() >= 0 && grouped[std::size_t(node.parent())]) || node.blend() != schema::BlendMode::Normal || node.isolate() ||
                  node.part() != schema::Part::Content || e[PropertyId::LayerOpacity][0] != 1;
     const Place place = Place::of(e.world);
-    if (node.kind_type() == schema::NodeKind::Camera && !has_camera) {
-      has_camera = true;
+    if (std::int32_t(i) == eye) {
       if (!rigid(place)) throw std::runtime_error(name + ": a camera whose transform is not rigid");
       Camera& c = world.camera;
       c.place = place;
@@ -567,6 +572,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::Light: {
         const schema::Light& light = *node.kind_as_Light();
         if (light.picture()) refuse("picture as the sky");
+        if (light.lights() || light.casts()) refuse("lamp for some things alone, or whose shadows only some throw");
+        if (e[PropertyId::LightDiffuse][0] != 1 || e[PropertyId::LightSpecular][0] != 1) refuse("light of which what surfaces scatter and what they mirror is weighed");
         const Vec color = vec(e[PropertyId::LightColor]);
         const double strength = e[PropertyId::Illuminance][0];
         Lamp lamp{.name = name, .color = color, .casts_shadows = light.casts_shadows()};
@@ -595,6 +602,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
               if (largest(color * strength) > 0) out.stated_fills.push_back(name);
             } else world.fill.radiance += color * strength;
             break;
+          case schema::LightKind::Ball: refuse("lamp that is a ball"); break;
           default: refuse("light of a kind this renderer does not know");
         }
         break;
@@ -612,6 +620,12 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         bool drawn = true;
         const auto not_drawn = [&](const char* kind) { refuse(kind), drawn = false; };
         if (grouped[i]) not_drawn("surface in a group that shows as one picture");
+        if (m[PropertyId::Specular][0] != 1) not_drawn("surface whose white gloss is weighed");
+        if (m[PropertyId::Coat][0] > 0) not_drawn("clear coat");
+        if (m[PropertyId::Anisotropy][0] > 0) not_drawn("gloss drawn out one way");
+        if (largest(vec(m[PropertyId::Sheen])) > 0) not_drawn("sheen of a cloth");
+        if (surface.strand()) not_drawn("hair");
+        if (surface.lights_others() != 1) not_drawn("surface that throws other light than it shows");
         if (surface.shader() != UINT32_MAX) not_drawn("surface whose material is a package's shader");
         const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel;
         if (!formula && e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
@@ -683,7 +697,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     out.overlay = kept_->overlay;
   });
   flat("card", carded, [&] {
-    if (!has_camera) throw std::runtime_error("a scene with cards and no camera");
+    if (eye < 0) throw std::runtime_error("a scene with cards and no camera");
     const eval::EvaluatedScene& drawings = opening ? kept_->held : now;
     // Their boxes tell how large each is seen; then each is drawn four times as large, so that its chords cannot show.
     std::map<double, std::vector<std::uint32_t>> scales;
@@ -730,7 +744,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     if (choices.mirror_steps || choices.all_light)
       for (scene::Card& c : world.cards) c.mirrored = false;
   });
-  if (!has_camera && !world.bodies.empty()) throw std::runtime_error("a scene with surfaces and no camera");
+  if (eye < 0 && !world.bodies.empty()) throw std::runtime_error("a scene with surfaces and no camera");
   for (const auto& [node, at] : formulas) {
     const schema::Surface& surface = *nodes.Get(node)->kind_as_Surface();
     const schema::ParametricSurface& p = *surface.source_as_ParametricSurface();

@@ -60,7 +60,7 @@ from . import late_cues
 from . import mapped
 from . import owners
 from . import solve, stale
-from . import moments, moves, stepped, trails
+from . import footage, moments, moves, stepped, trails
 from .presence import PresenceMixin, _at_line, _Event, _name
 from .presence import _site as _item_site
 from palladion.expr import Expr
@@ -637,6 +637,7 @@ class Compiler(PresenceMixin):
         from palladion.mobject import plain_reads
 
         root = self.root_item
+        footage.anchor(self)
         self.touched: dict[int, tuple] = {}  # node id -> (node, the animation that writes it)
         self.turners: dict[int, list] = {}  # node id -> the animations that turn it
         self.tilters: dict[int, list] = {}  # node id -> (node, animation, chain) that may turn it out of the plane
@@ -756,6 +757,7 @@ class Compiler(PresenceMixin):
         stepped.emit(self)
         if self.traces():
             trails.emit(self)  # after presence, which says when a trail starts, and every clip its point reads
+        footage.emit(self)  # after presence too, with which a video begins
         self.never_on_screen()
         self._say_what_comes_back()
         self._hooks("_check_placed")  # on the tree the wire writes (a morph's end another scene holds)
@@ -1199,6 +1201,7 @@ class Compiler(PresenceMixin):
     def instant(self, p) -> tuple:
         """The edge an item's point or a narration's word is measured from, and its exact offset."""
         if isinstance(p, TimePoint):
+            footage.find(self, p)
             iv = self.intervals.get(id(p.item))
             if iv is None:
                 place = self.places.get(id(p.item))

@@ -20,6 +20,7 @@
 // The kinds are Vulkan's alone, on a device with rays.
 #pragma once
 #include <array>
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -51,7 +52,7 @@ inline constexpr char kKeyForm[] = "key_light.v3";
 enum KeyComponent : std::uint32_t { KeyK, KeyLightPart, KeyA, KeyB, KeyRest };
 /// Of what moves in a view, in view3d::kAroundForm, its raster half a key view's: what it takes from a still surface near it,
 /// or what arrives at a moving one, as the part of each light that an open surface there has. Inputs: the view's surfaces,
-/// and the structures of all that is in the light's way (rays::Casters::Choice::blockers), of what moves of it and of what
+/// and the structures of all that is in the light's way (rays::Casters), of what moves of it and of what
 /// does not.
 inline constexpr char kSkyNow[] = "engine.sky_now";
 /// A frame's, in view3d::kAroundForm, for engine.lit3d. Inputs: its surfaces; the structure of all that is in the way; its
@@ -125,8 +126,14 @@ class Lit {
 /// The last key views' data. Thread-safe.
 struct KeptViews {
   std::shared_ptr<const regions::FrameContext> get(const ir::Hash&, const std::function<std::shared_ptr<const regions::FrameContext>()>& make);
+  void beside(std::size_t scenes) {  // a frame shows so many, each with key views of its own
+    const std::lock_guard lock(m_);
+    most_ = std::max(most_, kKept * scenes);
+  }
 
  private:
+  static constexpr std::size_t kKept = 6;
+  std::size_t most_ = kKept;
   struct Entry {
     ir::Hash what;
     std::shared_ptr<const regions::FrameContext> data;

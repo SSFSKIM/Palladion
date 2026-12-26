@@ -150,7 +150,7 @@ void see_by(MeterAsk& ask, std::span<const std::uint32_t> named, const schema::C
   }
   const scene::CameraStep& step = d.view->steps[0];
   ask.eye = render::view3d::surface_camera(step, ask.width, ask.height);
-  const std::int32_t camera = eval::first_camera(of);
+  const std::int32_t camera = eval::scene_camera(of);
   if (camera < 0 || step.projection != schema::Projection::Perspective) return;
   const eval::EvaluatedNode& lens = now.nodes[std::size_t(camera)];
   ask.focus = std::max(lens[P::FocusDistance][0], lens[P::NearClip][0]);
@@ -160,7 +160,7 @@ void see_by(MeterAsk& ask, std::span<const std::uint32_t> named, const schema::C
 
 // Of a grey under each look, as shaders/loop/meter.slang's light is (the looks' own curves; spikes/c4-camera/film.py, shown()).
 Ends ends_of(std::string_view shown) {
-  if (shown == "AgX film") return {7.54, .0044};
+  if (shown == "film 2") return {7.54, .0044};
   if (shown == "AgX") return {9.99, .0032};
   if (shown == "Khronos PBR Neutral") return {3.08, .0111};
   return {1, .00077};

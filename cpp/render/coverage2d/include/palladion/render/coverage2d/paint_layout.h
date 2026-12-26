@@ -22,6 +22,7 @@
 #define PAINT_FIELD 6u
 #define PAINT_FORM 7u
 #define PAINT_SOFT 8u  // one colour, but for its soft edge: a row as a solid's
+#define PAINT_VIEW 9u  // a view, whose place is VIEW_WORDS
 #define PAINT_BLEND(what) (((what) >> 4) & 15u)
 #define PAINT_SPREAD(what) (((what) >> 8) & 3u)
 #define PAINT_OPAQUE 1024u
@@ -81,6 +82,14 @@
 #define SPREAD_PAD 0u
 #define SPREAD_REFLECT 1u
 #define SPREAD_REPEAT 2u
+
+// A view's place, in the table: its picture is one of the node's inputs.
+#define VIEW_WORDS 12
+#define VIEW_TURN 0   // binary32: what a place in the picture, x then y, gains by a pixel along x, then along y
+#define VIEW_FROM 4   // binary32: pixel 0's
+#define VIEW_SIZE 6   // whole: the picture's width and height
+#define VIEW_INDEX 8  // whole: which of the node's
+#define VIEW_EXACT 9  // whole: 1 where a pixel is a pixel of it
 
 // A radial gradient's place, binary32. A form is a x + b y + c for pixel (x, y), at its centre; then
 //   t = T +- sqrt(U^2 +- V^2).

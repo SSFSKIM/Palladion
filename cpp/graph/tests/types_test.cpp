@@ -226,7 +226,7 @@ class Types : public ::testing::Test {
   NodeRef overlay2d(GraphBuilder& b) {
     ir::Hash h;
     h.bytes.fill(3);
-    return b.add("engine.overlay2d", {Value::of(h), Value::f32s(std::array<float, 2>{16, 9})});
+    return b.add("engine.overlay2d", {Value::of(h), Value::f32s(std::array<float, 2>{16, 9}), Value::f32s(std::array<float, 2>{})});
   }
 
   /// Builds `b` with `picture` and expects exactly `rules`.

@@ -145,12 +145,13 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
       if (read.channel() == S::ReadChannel::PlaceIn) read_layers_[r] = {of(read.node()), of(read.frame())};
     }
     const auto step = [&](std::uint32_t node, EvalStep::Kind kind, S::PropertyId p = {}) { eye_.push_back(steps_.position[step_index(node, kind, p)]); };
-    if (const std::int32_t c = first_camera(comp); c >= 0) {
-      step(std::uint32_t(c), EvalStep::Kind::Transform);
-      step(std::uint32_t(c), EvalStep::Kind::Property, S::PropertyId::VerticalFov);
-      step(std::uint32_t(c), EvalStep::Kind::Property, S::PropertyId::LensShift);
+    const Eye eye = laid_for(comp);
+    if (const std::uint32_t c = eye.camera; c < node_count) {
+      step(c, EvalStep::Kind::Transform);
+      step(c, EvalStep::Kind::Property, S::PropertyId::VerticalFov);
+      step(c, EvalStep::Kind::Property, S::PropertyId::LensShift);
     }
-    if (const std::uint32_t g = comp.view_group(); g < node_count) {
+    if (const std::uint32_t g = eye.group; g < node_count) {
       step(g, EvalStep::Kind::Transform);
       // The stroke scale it gives, without the Paint steps, whose fades may follow what is seen.
       for (std::int32_t m = std::int32_t(g); m >= 0; m = comp.nodes()->Get(std::uint32_t(m))->parent())
@@ -1247,7 +1248,7 @@ void SceneEvaluator::Impl::make_layout(std::uint32_t layer, std::uint32_t entry)
   const LayerPrep::Entry& e = layers[layer].entries[entry];
   LayoutMemo& memo = *layouts[entry_at[layer] + entry];
   at_moment({Memo::Kind::Layout, layer, entry}, [&](EvaluatedScene& sc) {
-    const std::optional<SeeingCamera> camera = seeing(sc, memo.fault);
+    const std::optional<SeeingCamera> camera = seeing(sc, laid_eye, memo.fault);
     if (!camera) return;
     const double distance = sc.nodes[layers[layer].node][S::PropertyId::Distance][0];
     const auto stands = [&](S::Stands as, double at) {
@@ -1271,19 +1272,21 @@ void SceneEvaluator::Impl::make_layout(std::uint32_t layer, std::uint32_t entry)
   });
 }
 
-std::optional<SeeingCamera> SceneEvaluator::Impl::seeing(const StepScene& scene, std::string& why) const {
+std::optional<SeeingCamera> SceneEvaluator::Impl::seeing(const StepScene& scene, const Eye& eye, std::string& why) const {
   LayerMap frame;
-  if (view_group != kWorldFrame) {
-    frame.affine = affine2(scene.node(view_group).world);
+  if (eye.group != kWorldFrame) {
+    frame.affine = affine2(scene.node(eye.group).world);
     std::vector<std::uint32_t> up;  // the group's inherited stroke scale, from the root down as its Paint step has it
-    for (std::int32_t m = std::int32_t(view_group); m >= 0; m = nodes[std::size_t(m)].parent) up.push_back(std::uint32_t(m));
+    for (std::int32_t m = std::int32_t(eye.group); m >= 0; m = nodes[std::size_t(m)].parent) up.push_back(std::uint32_t(m));
     frame.stroke = scene.node(up.back())[S::PropertyId::StrokeScale][0];
     for (std::size_t k = up.size() - 1; k-- > 0;) frame.stroke *= scene.node(up[k])[S::PropertyId::StrokeScale][0];
   }
-  if (!in_world) return SeeingCamera::flat(frame, frame_distance, why);
-  const EvaluatedNode& c = scene.node(std::uint32_t(camera));
+  const S::Camera* camera = eye.camera < nodes.size() ? pkg->composition()->nodes()->Get(eye.camera)->kind_as_Camera() : nullptr;
+  const double distance = camera ? camera->frame_distance() : frame_distance;
+  if (!in_world) return SeeingCamera::flat(frame, distance, why);
+  const EvaluatedNode& c = scene.node(eye.camera);
   const auto& shift = c[S::PropertyId::LensShift];
-  return SeeingCamera::of(c.world, c[S::PropertyId::VerticalFov][0], {shift[0], shift[1]}, frame_distance, frame_size[1], frame, why);
+  return SeeingCamera::of(c.world, c[S::PropertyId::VerticalFov][0], {shift[0], shift[1]}, distance, eye.height, frame, why);
 }
 
 std::optional<std::uint32_t> SceneEvaluator::Impl::choice_of(std::uint32_t layer, const EvaluatedNode& n) const {
@@ -1292,11 +1295,11 @@ std::optional<std::uint32_t> SceneEvaluator::Impl::choice_of(std::uint32_t layer
   return std::uint32_t(v);
 }
 
-std::array<double, 7> SceneEvaluator::Impl::seen(std::uint32_t node, const StepScene& scene) const {
+std::array<double, 7> SceneEvaluator::Impl::seen(std::uint32_t node, std::uint32_t through, const StepScene& scene) const {
   std::array<double, 7> out;
   out.fill(std::numeric_limits<double>::quiet_NaN());
   std::string why;
-  const std::optional<SeeingCamera> now = seeing(scene, why);
+  const std::optional<SeeingCamera> now = seeing(scene, asked_of(*pkg->composition(), through), why);
   if (!now || (!masked.empty() && masked[node])) return out;
   const auto is = [&](const std::array<double, 6>& map, double z) {
     std::copy(map.begin(), map.end(), out.begin());

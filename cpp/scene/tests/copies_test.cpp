@@ -86,6 +86,26 @@ TEST(SceneCopies, AFrameHoldsThePrototypesOnceAndWhatDecidesTheRows) {
   EXPECT_TRUE(d->scene3->runs[0].run->copied);
 }
 
+// A lamp for one of the two: its draw says so for all the copies of it, and the other draw for none.
+TEST(SceneCopies, ALampIsForTheCopiesOfAPrototype) {
+  for (const bool whole : {false, true}) {
+    Field s;
+    const auto lamp = std::find_if(s.pkg->composition->nodes.begin(), s.pkg->composition->nodes.end(), [](const auto& n) { return n->kind.type == S::NodeKind::Light; });
+    ASSERT_NE(lamp, s.pkg->composition->nodes.end());
+    (*lamp)->kind.AsLight()->lights = std::make_unique<S::ThingsT>();
+    (*lamp)->kind.AsLight()->lights->only = {whole ? s.copies : s.inner};
+    const auto built = build(s);
+    ASSERT_TRUE(built);
+    const auto o = open(*built);
+    ASSERT_TRUE(o);
+    Worker w(o);
+    const auto d = described(w, at_sample(*o, .5));
+    ASSERT_TRUE(d);
+    EXPECT_EQ(d->scene3->lamps_at(0).lights, whole ? 1u : 0u);
+    EXPECT_EQ(d->scene3->lamps_at(1).lights, 1u);
+  }
+}
+
 TEST(SceneCopies, AFrameIsAnotherWhereItsRowsAre) {
   Field s;
   const auto built = build(s);

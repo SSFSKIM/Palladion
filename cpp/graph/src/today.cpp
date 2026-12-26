@@ -57,8 +57,9 @@ void register_today_kinds(Registry& r) {
   NodeKind overlay2d;
   overlay2d.id = "engine.overlay2d";
   overlay2d.stage = Stage::Layer;
-  overlay2d.inputs = {port_of("layers", table(), true, true), port_of("runs", overlay(), true, true)};
-  overlay2d.params = {param("step", ParamType::Hash), param("frame_size", ParamType::F32, 2)};
+  overlay2d.inputs = {port_of("layers", table(), true, true), port_of("runs", overlay(), true, true), port_of("views", picture(), true, true)};
+  overlay2d.inputs.back().other_contexts = true;
+  overlay2d.params = {param("step", ParamType::Hash), param("frame_size", ParamType::F32, 2), param("middle", ParamType::F32, 2)};
   overlay2d.output = fixed(overlay());
   overlay2d.ids = true;
   overlay2d.reuse = Reuse::Shared;
@@ -97,6 +98,10 @@ void register_today_kinds(Registry& r) {
     out.frame_cache = o == OutputKind::Rgba8;
     r.add_kind(std::move(out));
   }
+}
+
+bool shows_views(const scene::OverlayStep& s) {
+  return std::ranges::any_of(s.draws, [](const scene::Draw2* d) { return d->picture && d->picture->view; });
 }
 
 const char* output_kind_id(OutputKind k) {
@@ -282,18 +287,22 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     }
 
   // The overlay: one node per step with draws (equal hashes become one node).
+  std::vector<NodeRef> shown_views;
+  for (std::uint32_t context = 1; const GraftedView& v : roots.views) shown_views.push_back(b.graft(*v.graph, context, v.extent)), context += v.contexts;
   std::vector<std::optional<NodeRef>> ov(roots.ids_alone ? std::min<std::size_t>(1, d.overlay.size()) : d.overlay.size());
   for (std::size_t k = 0; k < ov.size(); ++k) {
     if (d.overlay[k]->draws.empty()) continue;
-    const auto node = [&](const ir::Hash& step, std::span<const Params> layers, std::vector<Input> runs) {
-      std::vector<Input> read;
+    const auto node = [&](const ir::Hash& step, std::span<const Params> layers, std::vector<Input> runs, bool views) {
+      std::vector<Input> read, seen;
       for (const Params& p : layers) read.push_back(Input::of(b.add(layered[k].alone ? "engine.parts2d" : "engine.layer2d", p)));
-      return b.add("engine.overlay2d", {Value::of(step), Value::f32s(view.frame_size)}, {std::move(read), std::move(runs)});
+      if (views) for (const NodeRef v : shown_views) seen.push_back(Input::of(v));
+      return b.add("engine.overlay2d", {Value::of(step), Value::f32s(view.frame_size), Value::f32s(view.middle)}, {std::move(read), std::move(runs), std::move(seen)});
     };
     std::vector<Input> runs;
+    const bool uncut = k >= layered.size() || layered[k].runs.empty();
     if (k < layered.size())
-      for (const auto& run : layered[k].runs) runs.push_back(Input::of(node(run.step, run.layers, {})));
-    ov[k] = node(d.overlay[k]->hash, k < layered.size() ? layered[k].layers : std::vector<Params>{}, std::move(runs));
+      for (const auto& run : layered[k].runs) runs.push_back(Input::of(node(run.step, run.layers, {}, run.views)));
+    ov[k] = node(d.overlay[k]->hash, k < layered.size() ? layered[k].layers : std::vector<Params>{}, std::move(runs), uncut && shows_views(*d.overlay[k]));
   }
 
   // The composite, per shutter step; a list of one holds for every step.
@@ -401,7 +410,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       over = b.add(e->point == schema::ShaderPoint::FrameFilter ? kPackageFilter : kPackageEffect, params(*e), {{Input::of(over)}, made(*e)});
     return over;
   };
-  const NodeRef shown = roots.ids_alone ? comp : finish ? finish(b, comp, effects, seen) : effects(comp);
+  const NodeRef shown = roots.ids_alone ? comp : finish ? finish(b, comp, effects, seen, shown_views) : effects(comp);
   b.picture(shown);
   add_roots(b, shown, roots, comp);
   return b.build();

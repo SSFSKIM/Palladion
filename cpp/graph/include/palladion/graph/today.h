@@ -106,7 +106,18 @@ struct TodayRoots {
   /// A frame that is measured, not shown: engine.meter's numbers are in the place of its picture (render/view3d/meter.h),
   /// before its effects and its finish. Asked for without two views.
   bool measured = false;
+  /// The pictures of the views that the overlay shows (scene::ViewUse), in the order that its paints count them: each a graph
+  /// of its own frame, whose contexts follow one another from 1 on.
+  struct View {
+    const Graph* graph = nullptr;
+    std::uint32_t contexts = 1;
+    std::array<std::uint32_t, 2> extent{};  // Node::extent
+  };
+  std::vector<View> views{};
 };
+using GraftedView = TodayRoots::View;
+/// Whether a draw of the step is painted by a view.
+bool shows_views(const scene::OverlayStep&);
 
 /// The roots of `roots` on `picture`: one node for each output asked for, each reading it, and the ids, of `ids` where that
 /// is another: a picture that shaders of the package changed since.
@@ -143,8 +154,9 @@ struct Seen {
 };
 /// What finishes a frame's picture (loop::add_finish over the description's): given the composite, what adds the package's
 /// effects over a picture, and what the composite saw, it returns what is shown. None is seen of a frame without 3D, nor of
-/// one that engine.shutter draws, whose views are its own.
-using FinishBy = std::function<NodeRef(GraphBuilder&, NodeRef light, const std::function<NodeRef(NodeRef)>& effects, const std::optional<Seen>& seen)>;
+/// one that engine.shutter draws, whose views are its own. `pictures`: those of the views that the frame shows (TodayRoots::views).
+using FinishBy = std::function<NodeRef(GraphBuilder&, NodeRef light, const std::function<NodeRef(NodeRef)>& effects, const std::optional<Seen>& seen,
+                                       std::span<const NodeRef> pictures)>;
 /// Whether a call's values are read from memory, as they and its handles are more than a pushed block has room for
 /// (cpp/shaderc/src/wrapper.h block_of).
 bool package_values_in_memory(const scene::ShaderCall& call, bool repeats);
@@ -163,6 +175,7 @@ struct LayeredStep {
   struct Run {
     ir::Hash step;
     std::vector<Params> layers;
+    bool views = false;  // shows_views
   };
   std::vector<Run> runs;
 };

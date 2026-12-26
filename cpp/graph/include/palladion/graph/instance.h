@@ -246,13 +246,15 @@ class FirstChooser final : public Chooser {
 };
 
 /// A capacity's id: the kind, the implementation and the role, with the preset key, never the node, so what one frame
-/// needed serves the next, whose node has another hash, and never another output size. A fused form's kind is its
-/// links' kinds joined by '+', its implementation the fused form's id. `node` is the node's hash where the fragment
-/// says its capacities are the node's own (Fragment::node_capacities), and zero otherwise.
+/// needed serves the next, whose node has another hash, and never another output size: `extent` is the node's (Node::extent),
+/// zeros for the preset's own. A fused form's kind is its links' kinds joined by '+', its implementation the fused form's
+/// id. `node` is the node's hash where the fragment says its capacities are the node's own (Fragment::node_capacities),
+/// and zero otherwise.
 struct CapacityId {
   std::string kind, implementation, role;
   ir::Hash preset;
   ir::Hash node{};
+  std::array<std::uint32_t, 2> extent{};
   auto operator<=>(const CapacityId&) const = default;
 };
 

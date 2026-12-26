@@ -15,6 +15,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.frame import is_live
 from palladion.mobject.values import fold
 from palladion.paint.images import ImagePaint
+from palladion.paint.videos import VideoPaint
 
 
 def _refuse(message: str, fix: str):
@@ -37,7 +38,7 @@ def _node(image: ImagePaint, what: str, pixels: np.ndarray, closes: tuple[bool, 
     turned = is_live(angle) or bool(angle)
     more = [turned or is_live(n) or n != 1 or is_live(o) or bool(o) for n, o in zip(scale, offset)]
     wrap = tuple(s or ("repeat" if m or c else "pad") for s, m, c in zip(spread, more, closes))
-    out = ImageNode(pixels, pixelated=image.pixelated, wrap=wrap)
+    out = image.node(pixels, pixelated=image.pixelated, wrap=wrap)
     x, y = (o * n for o, n in zip(offset, scale))
     if turned:  # about the middle, and it slides along its own ways
         c, s = X.cos(angle), X.sin(angle)
@@ -52,6 +53,9 @@ def _node(image: ImagePaint, what: str, pixels: np.ndarray, closes: tuple[bool, 
 
 def lay(node, what: str, image: ImagePaint, kind: str, *, closes=(False, False), pixels=None, uv_set: int = 0) -> None:
     """Puts `image` on the surface `node` as its `kind`."""
+    if isinstance(image, VideoPaint) and (kind != "color" or image.alpha_cutoff is not None):
+        _refuse(f"{what}: {image!r} is a video, which is a surface's colour and nothing else of it yet", "Give it as color=, and a "
+                "picture or a number here.")
     if node.mesh is not None and node.uvs is None:
         _refuse(f"{what}: {image!r} has no place on it, as it has no u and v of its own",
                 "Give a Mesh uvs=, two numbers for each vertex; an image also lies on a Sphere, a Box without rounded edges, "
@@ -73,14 +77,15 @@ def lay(node, what: str, image: ImagePaint, kind: str, *, closes=(False, False),
     if kind == "color":
         node.maps, node.cut = tuple(m for m in node.maps if m.kind != "cut"), 0.0
         if image.alpha_cutoff is not None:
-            node.maps, node.cut = (*node.maps, SurfaceMap("cut", PaintUse(paint), uv_set)), image.alpha_cutoff
+            node.maps = tuple(sorted((*node.maps, SurfaceMap("cut", PaintUse(paint), uv_set)), key=lambda m: SURFACE_MAPS[m.kind]))
+            node.cut = image.alpha_cutoff
     if alpha or image.alpha_cutoff is not None:
         node.double_sided = True
 
 
-def finish(node, what: str, *, metalness, roughness, normal=None, occlusion=None, closes=(False, False)) -> None:
+def finish(node, what: str, *, metalness, roughness, specular=1.0, normal=None, occlusion=None, closes=(False, False)) -> None:
     """How `node` shines, faces and is shut in, each a number or an image."""
-    shine(node, what, closes, metalness=metalness, roughness=roughness)
+    shine(node, what, closes, metalness=metalness, roughness=roughness, specular=specular)
     for kind, image in (("normal", normal), ("occlusion", occlusion)):
         if image is not None:
             lean(node, what, kind, image, closes)
@@ -119,7 +124,9 @@ def shines_by_image(node) -> bool:
 
 
 def shone(node, name: str):
-    """The image that says `node`'s roughness or metalness, or None where a number does."""
+    """The image that says `node`'s roughness, metalness or specular, or None where a number does."""
+    if name == "specular":
+        return worn(node, name) or _map(node, name)
     on = _map(node, "metal_rough")
     if on is None or (on.paint.node.pixels[..., _PART[name]] == 255).all():
         return None
@@ -127,8 +134,13 @@ def shone(node, name: str):
 
 
 def shine(node, what: str, closes=(False, False), **given) -> None:
-    """Gives `node` its roughness or its metalness or both, each a number or an image; the other stays as it is."""
+    """Gives `node` its roughness, its metalness and its specular, each a number or an image; what isn't given stays as it is."""
+    if "specular" in given:
+        _gloss(node, what, given.pop("specular"), closes)
     images = {k: v for k, v in given.items() if isinstance(v, ImagePaint)}
+    for k, v in images.items():
+        if isinstance(v, VideoPaint):
+            _refuse(f"{what}({k}={v!r}): a video is a surface's colour and nothing else of it yet", f"Give {k}= a picture or a number.")
     kept = {k: shone(node, k) for k in _PART if k not in given}
     kept = {k: v for k, v in kept.items() if v is not None}
     on = _map(node, "metal_rough")
@@ -165,6 +177,21 @@ def shine(node, what: str, closes=(False, False), **given) -> None:
         paint.pixels = pixels
         node.add(paint)
         node.maps = tuple(replace(m, paint=replace(m.paint, node=paint)) if m.kind == "metal_rough" else m for m in node.maps)
+    tidy(node)
+
+
+def _gloss(node, what: str, value, closes) -> None:
+    """Its `specular`: a number, or an image whose alpha says it, as glTF has it, and one without an alpha by its grey."""
+    if isinstance(value, ImagePaint):
+        pixels = value.pixels
+        if (pixels[..., 3] == 255).all():
+            pixels = np.dstack([np.full_like(pixels[..., :3], 255), pixels[..., 1]])
+        lay(node, what, value, "specular", closes=closes, pixels=pixels)
+        value = 1.0
+    else:
+        node.maps = tuple(m for m in node.maps if m.kind != "specular")
+    if is_live(value) or value != 1.0 or "specular" in node.stated_properties():
+        node.specular = value
     tidy(node)
 
 

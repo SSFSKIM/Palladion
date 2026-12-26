@@ -1,17 +1,19 @@
 // What the images on a surface (package.fbs, SurfaceMap) make of it at a place of the picture: its colour and alpha, its
 // roughness and metalness, the way it faces, how much of the light from all sides arrives, and what it gives off; the
 // lines on it (SurfaceLines); and the colours that its corners have, or that the numbers there stand for. Every path that shades a triangle asks here.
+// The colours of a lit surface go in as stated and come out as light.
 //
 // A draw's images are entries among the draws' records (abi.h, ImageHead and SurfaceImage): the first is of what its
-// corners hold, and one follows for each kind in meta.x, in the order of the kinds, and one for the lines. A draw without images has the first one, too, where kFlagMore is set.
+// corners hold, and one follows for each kind in meta.x and then in its own `kinds`, in the order of the kinds, and one for the lines. A draw without images has the first one, too, where kFlagMore is set.
 #pragma once
+#include "palladion/light_colour.slang"
 #include "corners.slang"
 #include "surface_image.slang"
 static const uint kImageKinds = 63u;  // of meta.x >> 2
 static const uint kFlagMore = 2048u;  // of meta.x, and a chunk's: its entries say more than its images
 static const uint kFirstImageFrom = 12u;  // of meta.x, above every flag (prepare.h)
 static const uint kCutKind = 32u;   // among them, 1 << ImageKind.Cut
-enum ImageKind : uint { Color = 0, MetalRough = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5 };
+enum ImageKind : uint { Color = 0, MetalRough = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5, Specular = 6 };
 
 struct ImageHead {
     uint uv[2];          // the corners' u and v, in words from the draw's vertices: two sets
@@ -21,7 +23,8 @@ struct ImageHead {
     uint color;          // as uv: linear r, g, b and opacity at each corner, or 0
     uint value, stride;  // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
     float scale, shift;  // which make its place in the colours of it
-    uint sky;            // whether the image is a sky's, which is read by the direction from the middle of what shows it
+    uint kinds;          // 1 where its image is a sky's, which is read by the direction from the middle of what shows it; and 1 << the
+                         // kind of each of its images whose kind comes after Cut, for which a look's flags have no room
 };
 
 struct SurfaceLines {
@@ -150,9 +153,9 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
 
     SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
     const ImageHead head = *(ImageHead*)entry;
-    if (head.sky != 0u) {  // past its edge a face of the box goes on to where the next one's points lie the same way
+    if ((head.kinds & 1u) != 0u) {  // past its edge a face of the box goes on to where the next one's points lie the same way
         const SurfaceImage m = entry[1];
-        d.base.rgb = d.emission.rgb * skyAlong(m, t.point(past), t.point(wx), t.point(wy));
+        d.base.rgb = toLight(d.emission.rgb * skyAlong(m, t.point(past), t.point(wx), t.point(wy)));  // radiance, as it was stated
         return false;
     }
     if (head.value != 0u) {
@@ -171,8 +174,11 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
     bool leans = false;
     uint have = 2u;
     float2 uv = 0.0, ux = 0.0, uy = 0.0;
-    for (uint kinds = d.meta.x >> 2 & kImageKinds & ~kCutKind; kinds != 0u; kinds &= kinds - 1u) {
+    // The cut's entry is the last of the flags' kinds, and nothing here reads it.
+    const uint told = d.meta.x >> 2 & kImageKinds;
+    for (uint kinds = head.kinds == 0u ? told & ~kCutKind : told | head.kinds; kinds != 0u; kinds &= kinds - 1u) {
         const SurfaceImage m = *++entry;
+        if ((kinds & ~(kinds - 1u)) == kCutKind) continue;
         if ((m.bits & 1u) != have) {
             have = m.bits & 1u;
             const float2 a = cornerUv(head, t.vertices, t.at.x, have), b = cornerUv(head, t.vertices, t.at.y, have) - a,
@@ -221,12 +227,16 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
                 break;
             case ImageKind::Emission:
                 d.emission.rgb *= c.rgb;
+                if (emissionTurnsAtPixel(d.meta.x)) d.emission.rgb = toLight(d.emission.rgb);
+                break;
+            case ImageKind::Specular:
+                d.params.w = specularOf(d) * c.a - 1.0;
                 break;
             default: break;
         }
     }
     if (head.lines != 0u) {  // a formula's, whose u and v are one set
-        const SurfaceLines l = *(SurfaceLines*)((SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom) + 1 + countbits(d.meta.x >> 2 & kImageKinds));
+        const SurfaceLines l = *(SurfaceLines*)((SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom) + 1 + countbits(told) + countbits(head.kinds));
         const float2 a = cornerUv(head, t.vertices, t.at.x, 0u), b = cornerUv(head, t.vertices, t.at.y, 0u) - a,
                      c = cornerUv(head, t.vertices, t.at.z, 0u) - a;
         // Lines run on past the triangle's edge, or they would break where two meet. Where a triangle is seen so much from
@@ -236,5 +246,6 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
         const float along = linesCover(at.x, float2(dx.x, dy.x), l.width), across = linesCover(at.y, float2(dx.y, dy.y), l.width);
         d.base.rgb = lerp(d.base.rgb, l.color, (along + across - along * across) * l.opacity);
     }
+    if (lookTurnsAtPixel(d.meta.x)) d.base.rgb = toLight(d.base.rgb);  // whole now
     return leans;
 }

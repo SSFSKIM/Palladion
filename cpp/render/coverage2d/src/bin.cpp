@@ -957,6 +957,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   if (s.draws.size() > size_t(kIndexMask)+1) throw Refused{"P0 draw index"};
   Upload u;
   const float px = float(width)/frame.view->frame_size[0];
+  const auto aside = aside_of(*frame.view,px);
 
   // The shown draws and the paths they name, each path once.
   static thread_local Scratch scratch;
@@ -1026,7 +1027,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     const bool solid = d->paint == scene::PaintKind::Solid && !d->edge;
     if (!solid && !soft) soft = &own.emplace();
     Paint paint = solid ? paint_of(*d,{},width,height,drawn.gradients)
-                              : paint_draw(*d,to_pixels(*d,s.header,px,width,height),width,height,resources,*soft,drawn,s.over_scene,layers ? layers->of(*d) : nullptr);
+                              : paint_draw(*d,to_pixels(*d,s.header,px,width,height,aside),width,height,resources,*soft,drawn,s.over_scene,layers ? layers->of(*d) : nullptr);
     if (nothing) continue;
     light_paint(paint,drawn.gradients,d->brightness,above);
     plain = plain && paint.plain();
@@ -1044,11 +1045,11 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     } else if (d->stroke) {
       if (ref.kind == scene::GeometryRef::Kind::Resource) src = decode(ref.hash);
       if (src->verbs.empty()) { check_path(*src); continue; }
-      plan_stroke(*d,s.header,*src,px,width,height,tolerance,plan);
+      plan_stroke(*d,s.header,*src,px,width,height,tolerance,plan,aside);
       map = plan.to_px;
       append_name(plan.key,bits);
     } else {
-      map = fill_map(*d,s.header,px,width,height);
+      map = fill_map(*d,s.header,px,width,height,aside);
       if (ref.kind == scene::GeometryRef::Kind::Resource) src = nullptr;
       append_name(ref.kind,ref.hash,bits);
     }

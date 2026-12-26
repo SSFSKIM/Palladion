@@ -43,6 +43,7 @@
 // a render-to-texture product to the node's raster unless the port is resampled. A graph that is not
 // well formed (an unknown kind, parameters or ports that do not match the declaration) is refused under "wiring".
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -122,10 +123,15 @@ struct Node {
   /// context).
   std::int32_t frame = 0;
   std::uint32_t context = 0;
+  /// The pixels of the frame that it is a node of, where that isn't of the size of this graph's own; else zeros. In its hash.
+  std::array<std::uint32_t, 2> extent{};
   /// Its place (or the place of a node of equal hash) is read at an offset by an element of its context: other frames'
   /// graphs then likely read it too.
   bool place_read = false;
   ir::Hash hash;
+  /// Of a grafted node its hash in the graph that it was grafted from, which is another where that is of another size; else
+  /// zeros. With `context` it finds what was kept for it by that hash.
+  ir::Hash was;
 };
 
 struct GraphError {
@@ -188,10 +194,10 @@ class GraphBuilder {
               std::int32_t frame = 0, std::uint32_t context = 0);
   /// Adds what the picture of `g` reads, and the picture itself, as nodes of `context`, and gives the picture back for any
   /// port that reads whole pictures (or, in the reader's own context, any that reads its type). `g` is a graph of this
-  /// builder's registry; its roots, and the outputs under them, are left out. One that holds a node of another frame or
-  /// context is refused when this graph is built: equal nodes are merged in it, and their places, frames and contexts are
-  /// lost.
-  NodeRef graft(const Graph& g, std::uint32_t context = 0);
+  /// builder's registry; its roots, and the outputs under them, are left out. Its own further contexts follow on
+  /// `context`. `extent`: the size of its frame's pictures, where that isn't this frame's. One that holds a node of another
+  /// frame is refused when this graph is built: equal nodes are merged in it, and their places and frames are lost.
+  NodeRef graft(const Graph& g, std::uint32_t context = 0, std::array<std::uint32_t, 2> extent = {});
   void picture(NodeRef n) { picture_ = n; }
   void root(RootKind kind, NodeRef n) { roots_.push_back({kind, n.index}); }
   BuildResult build() const;
@@ -204,10 +210,14 @@ class GraphBuilder {
     std::string place;
     std::int32_t frame = 0;
     std::uint32_t context = 0;
+    std::array<std::uint32_t, 2> extent{};
+    std::uint32_t graft = 0;  // which graph it came with, counted from 1
+    ir::Hash was;             // and its hash there
   };
   const RegistrySnapshot* registry_;
   std::vector<Added> added_;
-  bool grafted_others_ = false;  // a graph given to graft held a node of another frame or context
+  bool grafted_others_ = false;  // a graph given to graft held a node of another frame
+  std::uint32_t grafts_ = 0;
   std::optional<NodeRef> picture_;
   std::vector<Root> roots_;
 };

@@ -48,8 +48,9 @@ _NONE = 0xFFFFFFFF  # GeneratedClip.first and last without a picture
 
 
 class ClipMedia(NamedTuple):
-    """What a clip's file is (package.fbs `ClipFile`): its evenly spaced frames, their rate and
-    size, and its colour as H.273 code points, never 2 (unspecified)."""
+    """What a clip's file is (package.fbs `ClipFile`): its frames, their rate and size as they lie in the file, and its
+    colour as H.273 code points, never 2 (unspecified). `turned`: the quarter turns clockwise after which its picture is
+    upright; `uneven`: its frames have times of their own, and these are the nearest at `rate`."""
     frames: int
     rate: Fraction
     width: int
@@ -60,6 +61,8 @@ class ClipMedia(NamedTuple):
     chroma_location: int = 0
     full_range: bool = False
     sound: bool = False
+    turned: int = 0
+    uneven: bool = False
 
 
 class Blob(NamedTuple):
@@ -141,13 +144,14 @@ class Scene:
         self._broken: str | None = None  # why a failed compiling() left the scene unusable
         self._narrations: list[tuple] = []  # digest, leaf, duration, key, text, words, cue_grade (`narration`)
         self._generated: list[tuple] = []  # key, leaf, duration, file, interpolated, first, last (`generated_clip`)
-        self._sounds: list[tuple] = []  # digest, interval, at_end, offset, delay, gain_db, name (`sound`)
+        self._sounds: list[tuple] = []  # what `sound` was given
         self._claims: list[tuple] = []  # what the script claims, each with (node, column, name) of what shows it (`palladion/claims.py`)
         self._layout_poses: list[N.LayoutPose] = []
         self._view_group: N.Node | None = None
         self.effects: list[shaders.Shader] = []  # done to the whole picture, in this order
         self.finish: finish.FrameFinish | None = None  # and before them (`finish.say`), by what the scene says and its film
         self.own_finish, self.film_finish = {}, {}
+        self.camera: N.Camera | None = None  # the scene's own, where views have others (package.fbs Composition.camera)
         self.in_frame: list[N.Node] = []  # the root's children that are fixed to the frame, and lie over the finish
         if _register:  # a private measurement wire is never a script to report or materialize
             _made.append(weakref.ref(self, _made.remove))
@@ -214,18 +218,22 @@ class Scene:
         return iv
 
     def sound(self, sha256: str, interval: T.Interval, *, size: int = 0, at_end: bool = False, offset_flicks: int = 0,
-              delay_flicks: int = 0, gain_db: float = 0., name: str = "") -> None:
+              delay_flicks: int = 0, gain_db: float = 0., name: str = "", from_flicks: int = 0, duration_flicks: int = 0,
+              levels: tuple[tuple[int, float], ...] = (), with_picture: bool = False) -> None:
         """A sound effect on the timeline (package.fbs `SoundClip`): its event is the solved start of
         `interval`, or its end with `at_end`, plus `offset_flicks`, and the blob plays from `delay_flicks` after
-        that. It reads the timeline and is no part of it. A blob the scene names already keeps its role."""
-        for flicks in (offset_flicks, delay_flicks):
+        that. It reads the timeline and is no part of it. A blob the scene names already keeps its role. Of the file
+        `duration_flicks` are played from `from_flicks` on, as loud at each moment as `levels` say, `(flicks since it
+        started, 0 to 1)`; `with_picture` is a video's own, which is heard while the picture is."""
+        for flicks in (offset_flicks, delay_flicks, from_flicks, duration_flicks):
             if isinstance(flicks, bool) or not isinstance(flicks, int):
-                raise TypeError(f"a sound's offset and delay are whole numbers of Flicks, not {flicks!r}")
+                raise TypeError(f"a sound's times are whole numbers of Flicks, not {flicks!r}")
         if not -100 <= gain_db <= 40:
             raise ValueError(f"a sound's gain is from -100 to 40 dB, got {gain_db!r}")
         held = self._blobs.get(bytes.fromhex(sha256)) if _DIGEST.match(str(sha256)) else None
         self.blob(sha256, size=size, role="sound" if held is None else "")
-        self._sounds.append((bytes.fromhex(sha256), interval, at_end, offset_flicks, delay_flicks, float(gain_db), name))
+        self._sounds.append((bytes.fromhex(sha256), interval, at_end, offset_flicks, delay_flicks, float(gain_db), name,
+                             from_flicks, duration_flicks, tuple(levels), with_picture))
 
     def generated_clip(self, key: str, interval: T.Interval, *, duration_flicks: int, sha256: str | None = None,
                        size: int = 0, media: ClipMedia | None = None,
@@ -467,7 +475,7 @@ class Scene:
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "background_of", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
                  "_blobs", "_narrations", "_generated", "_sounds", "_claims", "_layout_poses", "_view_group", "effects",
-                 "finish", "own_finish", "film_finish", "in_frame",
+                 "finish", "own_finish", "film_finish", "in_frame", "camera",
                  "_default_lamps", "_fills")
     _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "fill_light", "default_camera", "_compiling", "_saved", "_broken")
 
@@ -1293,6 +1301,10 @@ class _Emitter:
             return fb.NodeKind.Density, fb.DensityEnd(b)
         if isinstance(n, N.Light):
             surfaces, picture, caps = self.s._fill_reads(n), None, None
+            if n.stands_in is not None and id(n.stands_in) not in self.node_index:
+                raise SceneInvalid(self._absent("what a lamp stands in", n.stands_in), n.site)
+            lights = self.things(n, "what a lamp lights", n.only, n.exclude) if n.only or n.exclude else None
+            casts = self.things(n, "what throws a lamp's shadows", n.casters, None) if n.casters is not None else None
             if n.picture is not None:
                 picture = self._images.get(id(n.picture))
                 if picture is None:
@@ -1317,6 +1329,12 @@ class _Emitter:
                 fb.LightAddTwoSided(b, True)
             if not n.casts_shadows:
                 fb.LightAddCastsShadows(b, False)
+            if n.stands_in is not None:
+                fb.LightAddStandsIn(b, self.node_index[id(n.stands_in)])
+            if lights is not None:
+                fb.LightAddLights(b, lights)
+            if casts is not None:
+                fb.LightAddCasts(b, casts)
             if surfaces is not None:
                 fb.LightAddAutomatic(b, True)
                 fb.LightAddMeanColor(b, fb.CreateVec3(b, *surfaces[0]))
@@ -1352,6 +1370,20 @@ class _Emitter:
             return fb.NodeKind.GradientStop, fb.GradientStopEnd(b)
         fb.GroupStart(b)
         return fb.NodeKind.Group, fb.GroupEnd(b)
+
+    def things(self, n: N.Light, what: str, *lists) -> int:
+        """Of nodes by `only` and by `but`, each None or empty where it has none."""
+        for m in (m for nodes in lists for m in nodes or ()):
+            if id(m) not in self.node_index:
+                raise SceneInvalid(self._absent(what, m), n.site)
+        only, but = (self.b.CreateNumpyVector(np.asarray([self.node_index[id(m)] for m in nodes], dtype=np.uint32)) if nodes else None
+                     for nodes in lists)
+        fb.ThingsStart(self.b)
+        if only is not None:
+            fb.ThingsAddOnly(self.b, only)
+        if but is not None:
+            fb.ThingsAddBut(self.b, but)
+        return fb.ThingsEnd(self.b)
 
     def color_by(self, n: N.Surface) -> int:
         b, c = self.b, n.color_by
@@ -1935,10 +1967,16 @@ class _Emitter:
             generated.append(fb.GeneratedClipEnd(b))
 
         sounds = []
-        for digest, iv, at_end, offset, delay, gain_db, name in s._sounds:
+        for digest, iv, at_end, offset, delay, gain_db, name, passed, lasts, levels, with_picture in s._sounds:
             if id(iv) not in self.interval_index:
                 raise ValueError(f"sound {name!r}: its interval is not one of this scene's")
             n_off = self.string(name) if name else None
+            levels_vec = None
+            if levels:
+                fb.SoundClipStartLevelsVector(b, len(levels))
+                for flicks, level in reversed(levels):
+                    fb.CreateSoundLevel(b, flicks, level)
+                levels_vec = b.EndVector()
             fb.SoundClipStart(b)
             fb.SoundClipAddBlob(b, digests.index(digest))
             fb.SoundClipAddInterval(b, self.interval_index[id(iv)])
@@ -1946,6 +1984,11 @@ class _Emitter:
             fb.SoundClipAddOffset(b, offset)
             fb.SoundClipAddDelay(b, delay)
             fb.SoundClipAddGainDb(b, gain_db)
+            fb.SoundClipAddFrom(b, passed)
+            fb.SoundClipAddDuration(b, lasts)
+            fb.SoundClipAddWithPicture(b, with_picture)
+            if levels_vec is not None:
+                fb.SoundClipAddLevels(b, levels_vec)
             if n_off is not None:
                 fb.SoundClipAddName(b, n_off)
             sounds.append(fb.SoundClipEnd(b))
@@ -2036,6 +2079,8 @@ class _Emitter:
             fb.CompositionAddFinish(b, self.node_index[id(s.finish)])
         if s._view_group is not None:  # none: no field, as before the member
             fb.CompositionAddViewGroup(b, view_group)
+        if s.camera is not None:
+            fb.CompositionAddCamera(b, self.node_index[id(s.camera)])
         if s.look not in (None, "film"):  # which a wire that states none reads as
             fb.CompositionAddLook(b, lighting.LOOKS[lighting.look(s.look)])
         composition = fb.CompositionEnd(b)
@@ -2092,6 +2137,8 @@ class _Emitter:
             fb.ClipFileAddChromaLocation(b, media.chroma_location)
             fb.ClipFileAddFullRange(b, media.full_range)
             fb.ClipFileAddSound(b, media.sound)
+            fb.ClipFileAddTurned(b, media.turned)
+            fb.ClipFileAddUneven(b, media.uneven)
         return fb.ClipFileEnd(b)
 
     def _blob_table(self) -> dict[bytes, tuple[int, str]]:

@@ -139,6 +139,7 @@ struct PlacedPicture {
   std::shared_ptr<const ColourList> list;            // of a field's first set
   uint32_t net = 0;                                  // the same: 1 + its place among the nets
   std::shared_ptr<const LayerView> layer;            // it is a kept layer's, and none of the above
+  std::shared_ptr<const std::array<uint32_t, VIEW_WORDS>> view;  // it is a view's: its place
   std::array<int, 4> reach{};                        // the pixels it can show in: from, up to
   std::array<const std::shared_ptr<const PictureWords>, PLACE_ADDRESSES> sources() const;  // as its addresses, null where there is none
 };
@@ -178,7 +179,7 @@ struct Paint {
 
   uint32_t kind() const { return what & 15u; }
   uint32_t blend() const { return PAINT_BLEND(what); }
-  bool pictured() const { return kind() >= PAINT_PICTURE && kind() <= PAINT_LAYER; }
+  bool pictured() const { return (kind() >= PAINT_PICTURE && kind() <= PAINT_LAYER) || kind() == PAINT_VIEW; }
   bool whole() const { return edge || kind() == PAINT_PICTURE || kind() == PAINT_LAYER; }  // drawn where it reaches, and not by a shape of its own
   std::array<int, 4> reach(const Placed& of) const;
   bool plain() const { return !(what & 255u); }  // solid and normal
@@ -250,7 +251,10 @@ Paint paint_of(const scene::Draw2& draw, const scene::Affine2d& px, int width, i
 // encoded, premultiplied colours, sRGB's curve taken at the brightness; the alpha keeps. Without `above` it is at most 1.
 void light_paint(Paint& paint, std::vector<PlacedGradient>& gradients, float brightness, bool above);
 // The draw's geometry to pixels, before any rounding to binary32.
-scene::Affine2d to_pixels(const scene::Draw2& draw, const std::optional<scene::OverlayHeader>& header, float px, int width, int height);
+scene::Affine2d to_pixels(const scene::Draw2& draw, const std::optional<scene::OverlayHeader>& header, float px, int width, int height,
+                           const std::array<double, 2>& aside = {});
+// How far the middle of the frame lies from the middle of a picture of it, in pixels, y down (scene::View::middle).
+inline std::array<double, 2> aside_of(const scene::View& v, float px) { return {-double(px) * v.middle[0], double(px) * v.middle[1]}; }
 // The colour at pixel (x, y).
 C4 colour_at(const Paint& paint, const Paints& of, int x, int y);
 inline C4 colour_at(const Paint& paint, std::span<const PlacedGradient> gradients, int x, int y) {

@@ -45,7 +45,7 @@ std::vector<graph::LayeredStep> layered_steps(const FrameLayers& all, const Fram
       continue;
     }
     to.layers = params(s.laid);
-    for (uint32_t r = s.first; r < s.first + s.runs; ++r) to.runs.push_back({all.drawn->overlay[r]->hash, params(all.read[r])});
+    for (uint32_t r = s.first; r < s.first + s.runs; ++r) to.runs.push_back({all.drawn->overlay[r]->hash, params(all.read[r]), graph::shows_views(*all.drawn->overlay[r])});
   }
   return out;
 }

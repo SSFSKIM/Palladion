@@ -487,13 +487,14 @@ C4 base_colour(const scene::Vec3& encoded, bool above) {
   return c;
 }
 
-scene::Affine2d to_pixels(const scene::Draw2& d, const std::optional<scene::OverlayHeader>& header, float px, int width, int height) {
+scene::Affine2d to_pixels(const scene::Draw2& d, const std::optional<scene::OverlayHeader>& header, float px, int width, int height,
+                          const std::array<double, 2>& aside) {
   scene::Affine2d m;
   if (d.place == scene::Place::InView && header) m = scene::composed_affine(header->transform, d.placement);
   else if (d.place == scene::Place::InView) m = d.placement;
   else std::ranges::copy(d.transform, m.begin());
   const double s = px;
-  return {s * m[0], -s * m[1], s * m[2], -s * m[3], .5 * width + s * m[4], .5 * height - s * m[5]};
+  return {s * m[0], -s * m[1], s * m[2], -s * m[3], .5 * width + aside[0] + s * m[4], .5 * height + aside[1] - s * m[5]};
 }
 
 Paint paint_of(const scene::Draw2& d, const scene::Affine2d& px, int width, int height, std::vector<PlacedGradient>& gradients,
@@ -789,6 +790,7 @@ static C4 paint_at(const Paint& p, const Paints& of, int px, int py, const RestP
     for (size_t k = 0; k < 4; ++k) c[k] = fixed(v[p.what & PICTURE_COLOUR ? k : 3] * p.color[k]);
     return c;
   }
+  if (p.kind() == PAINT_VIEW) throw std::invalid_argument("coverage2d: a view is drawn on the GPU alone");
   if (p.kind() == PAINT_FIELD) return field_at(p.what, of.pictures.subspan(p.gradient), of.pictures, p.color, at_rest);
   if (p.kind() == PAINT_FORM) {
     const PlacedForm& f = of.forms[p.gradient];
@@ -978,6 +980,10 @@ PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPla
       const auto w = p.layer->table();
       t.pictures.back() = place(w.size());
       std::ranges::copy(w, t.words.begin() + ptrdiff_t(t.pictures.back() - row_words));
+    }
+    if (p.view) {
+      t.pictures.back() = place(VIEW_WORDS);
+      std::ranges::copy(*p.view, t.words.begin() + ptrdiff_t(t.pictures.back() - row_words));
     }
     auto& reads = t.reads.emplace_back();
     for (size_t k = 0; const auto& of : p.sources()) {

@@ -9,6 +9,7 @@
 #include <cstring>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -25,6 +26,8 @@
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tracks.h"
 #include "palladion/eval/validate.h"
+#include "palladion/eval/view_scene.h"
+#include "palladion/ir/light.h"
 #include "equal_steps.h"
 #include "node_marks.h"
 #include "polyline.h"
@@ -413,6 +416,7 @@ class Preparer {
   bool paints(std::uint32_t i);
   bool pictures_seen();
   void groups();
+  void lamp_reach();
   void copies();
   void layers(const S::ScenePackage& pkg);
   void timed_curves();
@@ -576,7 +580,8 @@ bool Preparer::run() {
       bakes_[{b->track(), b->clip()}] = data;
     }
 
-  e_.camera = first_camera(*comp_);
+  e_.eye = eye_of(*comp_), e_.laid_eye = laid_for(*comp_);
+  e_.camera = std::int32_t(e_.eye.camera);
   // Nodes, in order: parents before children.
   const std::size_t count = comp_->nodes() ? comp_->nodes()->size() : 0;
   if (const auto* tracks = comp_->tracks()) {
@@ -688,6 +693,7 @@ bool Preparer::run() {
     p.clipped_curve = p.clipped_curve && !p.in_layer;
   }
   groups();
+  lamp_reach();
   if (e_.defer_missing_bakes)  // a Morph without its bake is deferred as a Spring is (EvaluatorOptions)
     for (std::uint32_t i = 0; i < count; ++i)
       if (e_.nodes[i].morph && !e_.nodes[i].morph_prep.data) e_.unbaked.push_back({.node = i, .morph = true});
@@ -821,9 +827,56 @@ bool Preparer::run() {
   return !e_.unbaked.empty() || e_.step_stage || e_.check_layouts(d_);
 }
 
+/// What each lamp lights and what stands in its way, by node (LampReach). Parents precede their children.
+void Preparer::lamp_reach() {
+  const auto& nodes = *comp_->nodes();
+  LampReach& r = e_.lamp_reach;
+  const std::size_t count = e_.nodes.size();
+  const auto below = [&](std::span<const std::uint32_t> top, std::vector<bool>& in, bool to) {
+    std::vector<bool> under(count);
+    for (const std::uint32_t t : top)
+      if (t < count) under[t] = true;
+    for (std::size_t i = 0; i < count; ++i) {
+      if (const std::int32_t up = e_.nodes[i].parent; up >= 0 && under[std::size_t(up)]) under[i] = true;
+      if (under[i]) in[i] = to;
+    }
+  };
+  const auto take = [&](std::vector<bool> in) {
+    if (std::ranges::all_of(in, [](bool b) { return b; })) return -1;
+    const auto at = std::ranges::find(r.sets, in);
+    if (at == r.sets.end()) return r.sets.push_back(std::move(in)), std::int32_t(r.sets.size() - 1);
+    return std::int32_t(at - r.sets.begin());
+  };
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const S::Light* l = nodes.Get(i)->kind_as_Light();
+    if (!l || !ir::is_lamp(l->kind()) || !(l->lights() || l->casts() || e_.nodes[i].stands_in >= 0)) continue;
+    if (r.of.empty()) r.of.resize(count);
+    const auto things = [&](const S::Things* t) {
+      std::vector<bool> in(count, !t || !t->only());
+      if (t && t->only()) below({t->only()->data(), t->only()->size()}, in, true);
+      if (t && t->but()) below({t->but()->data(), t->but()->size()}, in, false);
+      return in;
+    };
+    r.of[i].lights = take(things(l->lights()));
+    if (!l->casts_shadows()) continue;  // nothing is in its way, so nothing is told apart by that
+    std::vector<bool> casts = things(l->casts() ? l->casts() : l->lights());
+    if (const std::uint32_t in = std::uint32_t(e_.nodes[i].stands_in); in < count) below({&in, 1}, casts, false);
+    r.of[i].casts = take(std::move(casts));
+  }
+  if (r.sets.empty()) return r.of.clear();
+  std::map<std::vector<bool>, std::uint32_t> sorts;
+  for (std::uint32_t i = 0; i < count; ++i) {
+    std::vector<bool> in;
+    for (const auto& set : r.sets) in.push_back(set[i]);
+    const auto [at, fresh] = sorts.emplace(std::move(in), std::uint32_t(r.first.size()));
+    if (fresh) r.first.push_back(i);
+    r.sort.push_back(at->second);
+  }
+}
+
 /// The nodes with entries, whose moments the clip graph has.
 void Preparer::layers(const S::ScenePackage& pkg) {
-  if (const std::int32_t c = first_camera(*comp_); c >= 0) e_.frame_distance = comp_->nodes()->Get(std::uint32_t(c))->kind_as_Camera()->frame_distance();
+  if (const std::int32_t c = e_.camera; c >= 0) e_.frame_distance = comp_->nodes()->Get(std::uint32_t(c))->kind_as_Camera()->frame_distance();
   for (const ClipGraph::Layer& l : e_.clip_graph->layers()) {
     LayerPrep& p = e_.layers.emplace_back();
     p.node = l.node;
@@ -973,17 +1026,21 @@ bool Preparer::node(std::uint32_t i) {
 
   if (const S::Footage* f = n.kind_as_Footage()) {
     auto made = std::make_shared<NodePrep::FootagePrep>();
-    const auto clip = e_.pkg ? ir::footage_of(*e_.pkg, *f) : std::nullopt;
-    if (!clip || clip->cadence.frames <= 0 || clip->cadence.num == 0 || clip->cadence.den == 0)
+    made->view = f->view();
+    const auto clip = !made->view && e_.pkg ? ir::footage_of(*e_.pkg, *f) : std::nullopt;
+    if (made->view) made->size = view_size(*comp_, *made->view);
+    else if (!clip || clip->cadence.frames <= 0 || clip->cadence.num == 0 || clip->cadence.den == 0)
       return invalid(node_name(i) + ": it has no file to show, or a clip without a time", std::int32_t(i));
-    made->clip = *clip;
-    made->own_clock = clip->clip != nullptr;
+    else made->clip = *clip, made->size = {double(clip->width()), double(clip->height())};
+    made->own_clock = made->view || clip->clip != nullptr;
     if (n.properties())
       for (const S::Property* x : *n.properties()) made->own_clock = made->own_clock && x->id() != S::PropertyId::SampleTime;
     if (made->own_clock) {
-      made->from = e_.grid.frame_start(clip->first), made->until = e_.grid.frame_start(clip->first + std::max<std::int64_t>(clip->cadence.slot, 1));
+      if (clip) made->from = e_.grid.frame_start(clip->first), made->until = e_.grid.frame_start(clip->first + std::max<std::int64_t>(clip->cadence.slot, 1));
       p.base.set(std::size_t(S::PropertyId::SampleTime)).time = true;
       e_.active[std::size_t(S::PropertyId::SampleTime)] = true;  // stated nowhere, and it moves
+    } else if (made->view) {
+      p.base.set(std::size_t(S::PropertyId::SampleTime)).time = true;  // its picture goes by the frame's shutter too (cpp/scene, Varies)
     }
     p.footage = std::move(made);
   }
@@ -1062,6 +1119,9 @@ bool Preparer::node(std::uint32_t i) {
       if (p.light == S::LightKind::Directional) p.angular_size = float(l.angular_size());
       p.width = float(l.width()), p.height = float(l.height());
       p.two_sided = l.two_sided();
+      if (n.properties())
+        for (const S::Property* v : *n.properties()) p.parted = p.parted || v->id() == S::PropertyId::LightSpecular || v->id() == S::PropertyId::LightDiffuse;
+      if (p.light == S::LightKind::Ball && l.stands_in() < e_.nodes.size()) p.stands_in = std::int32_t(l.stands_in());
       if (const S::Vec3* c = l.mean_color(); c && l.automatic()) p.surfaces = {true, {c->x(), c->y(), c->z()}, l.area(), {l.middle()->x(), l.middle()->y(), l.middle()->z()}, l.reach()};
       if (l.picture()) {
         auto made = std::make_shared<NodePrep::SkyImage>();
@@ -1105,6 +1165,7 @@ bool Preparer::node(std::uint32_t i) {
 
 /// The definitions node i uses, once every node is there (validate.cpp check_paints holds what a use may name).
 bool Preparer::paints(std::uint32_t i) {
+  if (e_.nodes[i].stands_in >= 0) e_.nodes[std::size_t(e_.nodes[i].stands_in)].houses = true;
   e_.nodes[i].sourced = comp_->nodes()->Get(i)->part() == S::Part::Source ||
                         (e_.nodes[i].parent >= 0 && e_.nodes[std::size_t(e_.nodes[i].parent)].sourced);
   const S::Path2D* path = comp_->nodes()->Get(i)->kind_as_Path2D();
@@ -1242,11 +1303,11 @@ bool Preparer::paints(std::uint32_t i) {
         const auto& shown = e_.nodes[g->footage()].footage;
         if (!shown) return ok = false, nullptr;  // said where the node was read
         out->footage = g->footage();
-        out->size = {shown->clip.file->width(), shown->clip.file->height()};
+        out->size = shown->size;
       } else {
         const auto* data = held(g->data(), use->node(), &out->data, image_data_problem);
         if (!data) return nullptr;
-        out->size = {data->width(), data->height()};
+        out->size = {double(data->width()), double(data->height())};
       }
       out->image = true;
       out->tinted = g->tinted();
@@ -2595,7 +2656,7 @@ void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, cons
         }
         break;
       case S::ReadChannel::Seen: {
-        const std::array<double, 7> v = seen(e.node, scene);
+        const std::array<double, 7> v = seen(e.node, e.frame, scene);
         take_group([&](std::uint32_t c) { return v[c]; });
         break;
       }
@@ -2670,7 +2731,7 @@ double SceneEvaluator::Impl::read_value(const ReadEntry& e, const StepScene& sce
       if (e.frame == kWorldFrame) return scene.node(e.node).world[e.component];
       if (e.node != e.frame && !masked.empty() && masked[e.node]) return std::numeric_limits<double>::quiet_NaN();
       return relative(scene, e.node, e.frame, activation)[e.component];
-    case S::ReadChannel::Seen: return seen(e.node, scene)[e.component];
+    case S::ReadChannel::Seen: return seen(e.node, e.frame, scene)[e.component];
     case S::ReadChannel::PlaceIn: return place_in(e.node, e.frame, scene, activation)[e.component];
     default: return read_box(e, scene, activation)[e.component];
   }
@@ -2768,6 +2829,18 @@ void SceneEvaluator::Impl::give_builder(std::unique_ptr<flatbuffers::FlatBufferB
   builder_scratch.free.push_back(std::move(fbb));  // an allocation that fails ends the process
 }
 
+std::int64_t NodePrep::FootagePrep::view_frame(double seconds, const FrameGrid& grid, std::int64_t duration) const {
+  if (!(seconds > 0)) return 0;
+  const double at = seconds * double(grid.num()) / double(grid.den());
+  const double last = double(std::max<std::int64_t>(duration, 1) - 1);
+  return std::int64_t(std::min(std::ceil(at - .5 - 1e-6), last));
+}
+
+ir::Hash view_name(std::uint32_t node, double seconds) {
+  const std::string s = "palladion.view.v0 " + std::to_string(node) + " " + std::to_string(std::bit_cast<std::uint64_t>(seconds));
+  return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()});
+}
+
 namespace {
 
 /// Impl::base_value of a node whose evaluated values are `n`, with the scene's `reads`: what
@@ -2779,7 +2852,7 @@ void base_value_of(const SceneEvaluator::Impl& e, std::uint32_t node, S::Propert
   // waits for (reads.h); none where its bake is not made yet (a build stage before it).
   if (p.morph && morph_style(p.morph_prep, property, n[S::PropertyId::MorphProgress][0], out)) return;
   if (p.footage && p.footage->own_clock && property == S::PropertyId::SampleTime) {
-    out = {p.footage->clip.slot_seconds(e.grid.frame_at(t))};
+    out = {p.footage->view ? 0 : p.footage->clip.slot_seconds(e.grid.frame_at(t))};
     return;
   }
   read(p.base[std::size_t(property)], t, reads, property_info(property)->components, out);

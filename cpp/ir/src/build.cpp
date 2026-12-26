@@ -21,6 +21,7 @@
 #include "palladion/eval/trail.h"
 #include "palladion/eval/tracks.h"
 #include "palladion/eval/validate.h"
+#include "palladion/eval/view_scene.h"
 #include "palladion/ir/node_id.h"
 #include "palladion/ir/reflect.h"
 
@@ -403,7 +404,7 @@ bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
   const bool narrations = eval::check_narrations(build.view(), diagnostics);
   const bool generated = eval::check_generated(build.view(), diagnostics);
   const bool sounds = eval::check_sounds(build.view(), diagnostics);
-  const bool footage = eval::check_footage(build.view(), diagnostics);
+  const bool footage = eval::check_footage(build.view(), diagnostics) && eval::check_views(build.view(), diagnostics);
   // Before any bake: a spring's track that reads a morph (C3 AD8) or a stepped value (C3 AD13):
   // springs bake before both.
   const bool springs = eval::check_springs_before_morphs(build.view(), diagnostics);

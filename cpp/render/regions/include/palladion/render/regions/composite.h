@@ -37,6 +37,7 @@ constexpr std::uint64_t overlay_pixel_bytes(U width, U height) {
 }
 /// The form as register_composite adds it, for a producer that is registered without the composite.
 graph::Form overlay_tiled_form();
+graph::Form picture_form();
 inline constexpr char kPicture[] = "motion.display-linear.v1";  // RGBA32Float
 // What a package's effect makes of the picture (cpp/render/package), RGBA16Float: whoever reads the picture reads either.
 inline constexpr char kPackagePicture[] = "package.picture.v1";

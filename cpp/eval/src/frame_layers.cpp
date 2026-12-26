@@ -65,7 +65,7 @@ const std::optional<SeeingCamera>& FrameLayers::camera(std::int64_t t) {
   if (!i.camera) {
     std::string why;
     // The products it reads are kept by scenes, but none is asked for: the scene is only read.
-    i.camera = e_.seeing(StepScene(const_cast<EvaluatedScene&>(sc)), why);
+    i.camera = e_.seeing(StepScene(const_cast<EvaluatedScene&>(sc)), e_.eye, why);
     if (!*i.camera) fault(e_.in_world ? std::uint32_t(e_.camera) : e_.view_group, why);
   }
   return *i.camera;

@@ -522,7 +522,7 @@ U divide_of(const ResolvedPreset& p) {
 
 Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U steps, const std::function<std::size_t(const ir::Hash&)>& bytes) {
   const scene::Around& a = *d->around;
-  const auto of = [&](std::span<const std::uint8_t> only) { return rays::Casters::of(d, steps, kMoments, {.blockers = true, .only = only, .bytes = bytes}); };
+  const auto of = [&](std::span<const std::uint8_t> only) { return rays::Casters::of(d, steps, kMoments, {.only = only, .bytes = bytes}); };
   Casting out;
   out.all = of({});
   if (!out.all) return out;
@@ -534,7 +534,7 @@ Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U s
   out.still = out.moves ? of(a.still) : out.all;
   if (out.moves) out.moving = of(moving);
   if (out.still)
-    for (const scene::KeyView& k : a.keys) out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.blockers = true, .bytes = bytes}));
+    for (const scene::KeyView& k : a.keys) out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.bytes = bytes}));
   return out;
 }
 
@@ -684,7 +684,6 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
 }
 
 std::shared_ptr<const regions::FrameContext> KeptViews::get(const ir::Hash& what, const std::function<std::shared_ptr<const regions::FrameContext>()>& make) {
-  constexpr std::size_t kKept = 6;
   const auto find = [&]() -> std::shared_ptr<const regions::FrameContext> {
     const auto it = std::ranges::find(last_, what, &Entry::what);
     if (it == last_.end()) return nullptr;
@@ -698,7 +697,7 @@ std::shared_ptr<const regions::FrameContext> KeptViews::get(const ir::Hash& what
   auto made = make();
   const std::lock_guard lock(m_);
   if (auto held = find()) return held;
-  if (last_.size() == kKept) last_.erase(last_.begin());
+  if (last_.size() == most_) last_.erase(last_.begin());
   last_.push_back({what, made});
   return made;
 }
