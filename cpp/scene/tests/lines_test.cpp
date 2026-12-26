@@ -192,6 +192,36 @@ TEST(SceneLines, AFrameIsAnotherWhereItsRowsAre) {
   expect_same("lines that move by their table", *built);
 }
 
+TEST(SceneLines, WhereATableStandsIsFollowedToItsLines) {
+  // Held for 6 frames, taken from its first sample to its last over 12, and held again: the lines move with it, whether it is
+  // their own table or one that a formula of theirs reads, which comes after them among the nodes.
+  for (const bool other : {false, true}) {
+    Thread s;
+    const auto moved = s.Rows::table(3);
+    s.column(moved, "at", Kind::Place, 3, S::ColumnSource::Sampled);
+    for (int k = 0; k < 4; ++k) s.samples(moved, {{0, 0, 0, 1, double(k), 0, 2, 0, 0}});
+    if (other)
+      s.formula(s.table, "beside", {s.b.param(0), s.b.column(s.reads(moved, 0, 1), s.b.param(0)), s.b.constant(0)}, Kind::Place), s.of().place = 1;
+    else
+      s.of().table = moved;
+    s.along(moved, s.b.constant(0));
+    Spans span{s, {}};
+    s.tween(moved, P::SampleTime, span(6, 12), constant({0}), constant({3. / 24}));
+    span.finish(30);
+    const auto built = build(s);
+    const auto o = open(built);
+    ASSERT_TRUE(o);
+    Worker w(o);
+    std::vector<ir::Hash> h;
+    for (std::int64_t f = 0; f < 30; ++f) h.push_back(described(w, f)->scene3->hash);
+    EXPECT_EQ(std::set<ir::Hash>(h.begin(), h.begin() + 7).size(), 1u) << other;
+    EXPECT_EQ(std::set<ir::Hash>(h.begin() + 6, h.begin() + 18).size(), 12u) << other;
+    EXPECT_EQ(std::set<ir::Hash>(h.begin() + 18, h.end()).size(), 1u) << other;
+    EXPECT_EQ(described(w, 10, 4)->scene3->lines[0].places->steps, 4u) << "each step of a shutter at its own moment";
+    expect_same("lines of a table taken along its samples", *built);
+  }
+}
+
 TEST(SceneLines, RowsThatComeAndGoMakeAnother) {
   // The same places and the same column of who is there; other rows of the table there.
   Thread s;

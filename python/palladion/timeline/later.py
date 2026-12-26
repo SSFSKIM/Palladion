@@ -85,6 +85,29 @@ class Ends:
         return Fraction(point) if isinstance(point, (int, float, Fraction)) else Fraction(0)
 
 
+class _Lengths(Ends):
+    """In seconds as they were given."""
+
+    def __init__(self, scene):
+        super().__init__(scene, Fraction(0))
+
+    def _frames(self, seconds: Fraction) -> Fraction:
+        return seconds
+
+
+def lasts(scene) -> bool:
+    """Whether `scene`'s plays take any time, or can."""
+    ends, last = _Lengths(scene), Fraction(0)
+    try:
+        for item in scene._plays:
+            last = ends.end(item, last)
+            if last > 0 or ends.stretch:
+                return True
+    except Unknown:
+        return True
+    return False
+
+
 class Unknown(Exception):
     """Where the plays are cannot be said before the whole timeline is solved."""
 
@@ -137,4 +160,4 @@ def _put(group, items: list) -> None:
     group.__dict__["items"] = type(group.items)(items)
 
 
-__all__ = ["Ends", "Unknown", "leave_out_later"]
+__all__ = ["Ends", "Unknown", "lasts", "leave_out_later"]

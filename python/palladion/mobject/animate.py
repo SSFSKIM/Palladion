@@ -2002,6 +2002,9 @@ class _View:
     def _put_order(self, order: str) -> None:
         self._say("order", order)
 
+    def _put_beside(self, named) -> None:
+        self._say("beside", named)
+
     # A tracker's value (tracker.py): read when the animation starts, a target recorded.
     def _get_tracked(self) -> tuple:
         if "value" in self._values:

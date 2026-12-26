@@ -243,6 +243,8 @@ def test_a_copy_s_ticks_go_by_the_copy():
         p, q = rows(b.ticks).reshape(-1, 2, 3)[0]
         assert abs((q - p) @ (now(b.get_end()) - now(b.get_start())).astype(float)) < 1e-9
         assert a.line.node.table is b.line.node.table and a.ticks.node.table is not b.ticks.node.table
+        columns = [e.owner.table for f in b.ticks.node.table.expressions() for e in X.leaves(f) if e.op == Op.Column]
+        assert columns and all(t is b.ticks.node.table for t in columns)
     ball = P.Dot3D()
     held = P.Group(ball, P.Curve3D(lambda t: ball.live.get_center() * t)).copy()
     read = {e.owner.node for c in held[1].node.table.columns for root in c.formula for e in X.leaves(root) if e.op == Op.Read}

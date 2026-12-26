@@ -1088,9 +1088,9 @@ class _Emitter:
         equation = n.parent if isinstance(n, N.Glyph) else n
         if isinstance(equation, N.Equation) and (page := vars(equation).get("_tex_page")) is not None:
             n = page.path(equation, n)
-            if n is None:
-                fb.GroupStart(b)
-                return fb.NodeKind.Group, fb.GroupEnd(b)
+        if n is None or isinstance(n, N._Path2D) and n.bare:
+            fb.GroupStart(b)
+            return fb.NodeKind.Group, fb.GroupEnd(b)
         if (source := self.source(n)) is not None:
             return self.path2d(*source, n)
         if isinstance(n, N.Morph):

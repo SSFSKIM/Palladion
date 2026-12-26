@@ -398,46 +398,64 @@ TEST(SceneOwnTimes, AFormulaSeesWhatStandsAtItsOwnInstant) {
 
 TEST(SceneOwnTimes, CopiesInALayerHaveTheirRowsAtItsTime) {
   // Meshes for the rows of a table that stands outside, whose samples go on with the time, whose sizes follow a tracker
-  // outside and whose colours the time itself: in a layer that is late by fifteen frames, and in none.
+  // outside and whose colours the time itself: in a layer that is late by fifteen frames, and in none. Where the table stands
+  // along its samples goes on with the time, is moved by a clip, and is that of a table in the layer.
   struct Made {
     std::shared_ptr<const FrameDescription> at;
     const Draw3& draw() const { return at->scene3->draw(0); }
   };
-  std::vector<std::vector<Made>> seen;
-  for (const double late : {0.0, 0.25}) {
+  enum class Table { Goes, Moved, Inside };
+  const auto rows = [](const Made& m) { return std::array{m.draw().copied->places->hash, m.draw().copied->looks->hash}; };
+  const auto frames_of = [&](double late, Table table, bool only_table = false) {
+    std::vector<Made> frames;
     eval::test::Rows s;
     s.camera(), s.light();
     const auto out = tracker(s);
     Spans span{s, {}};
     s.tween(out, P::Value, span(5, 9), constant({1, 0}), constant({2, 0}));
+    const auto layer = s.group();
+    if (late != 0) own_time(s, layer, s.b.time() - late);
     const auto rocks = s.table(3);
+    if (table == Table::Inside || only_table) s.pkg->composition->nodes[rocks]->parent = layer;
     s.column(rocks, "at", eval::test::Kind::Place, 3, S::ColumnSource::Sampled);
     for (int k = 0; k < 12; ++k) s.samples(rocks, {{0, 0, 0, 1, double(k), 0, 2, 0, 0}});
     s.formula(rocks, "size", {read(s, out, C::Property, 0, P::Value) * s.b.constant(0.5)});
     s.formula(rocks, "tint", {s.b.time() * s.b.param(0), s.b.constant(0), s.b.constant(1)}, eval::test::Kind::Color);
+    if (table != Table::Goes) {
+      s.along(rocks, s.b.constant(0));
+      s.tween(rocks, P::SampleTime, span(3, 14), constant({0}), constant({9.3 / 24}));
+    }
     S::CopiesT c;
     c.table = rocks, c.place = 0, c.size = 1;
     S::NodeKindUnion u;
     u.Set(std::move(c));
-    const auto layer = s.group();
-    if (late != 0) own_time(s, layer, s.b.time() - late);
-    const auto copies = s.add(std::move(u), layer, "Copies"), rock = s.mesh(copies);
+    const auto copies = s.add(std::move(u), only_table ? 0 : layer, "Copies"), rock = s.mesh(copies);
     s.base(rock, P::BaseColor, expr({s.b.column(s.reads(rocks, 2, 0)).id, s.b.column(s.reads(rocks, 2, 1)).id, s.b.column(s.reads(rocks, 2, 2)).id}));
     const auto o = opened(s, span, 40);
-    ASSERT_TRUE(o.scene);
+    EXPECT_TRUE(o.scene);
+    if (!o.scene) return frames;
     expect_same("copies in a layer", *o.built);
     Worker w(o.scene);
-    auto& frames = seen.emplace_back();
     for (std::int64_t f = 0; f < 40; ++f) {
       ir::Diagnostics d;
       frames.push_back({w.describe(f, {4}, d)});
-      ASSERT_TRUE(frames.back().at) << messages(d);
-      ASSERT_TRUE(frames.back().draw().copied && frames.back().draw().copied->looks);
+      EXPECT_TRUE(frames.back().at) << messages(d);
+      if (!frames.back().at || !frames.back().draw().copied || !frames.back().draw().copied->looks) return std::vector<Made>{};
     }
+    return frames;
+  };
+  for (const Table table : {Table::Goes, Table::Moved, Table::Inside}) {
+    const auto at_once = frames_of(0, table), late = frames_of(0.25, table);
+    ASSERT_EQ(at_once.size() + late.size(), 80u) << int(table);
+    for (std::size_t f = 15; f < 40; ++f) EXPECT_EQ(rows(late[f]), rows(at_once[f - 15])) << int(table) << " at " << f;
+    EXPECT_NE(rows(at_once[3]), rows(at_once[9])) << int(table);
+    if (table != Table::Moved) continue;
+    // Copies outside of a table in the layer have it where the layer shows it. What else their rows follow stands from frame 14 on.
+    const auto of_it = frames_of(0.25, table, true);
+    ASSERT_EQ(of_it.size(), 40u);
+    for (std::size_t f = 29; f < 40; ++f) EXPECT_EQ(rows(of_it[f])[0], rows(at_once[f - 15])[0]) << f;
+    EXPECT_NE(rows(of_it[29])[0], rows(of_it[30])[0]);
   }
-  const auto rows = [](const Made& m) { return std::array{m.draw().copied->places->hash, m.draw().copied->looks->hash}; };
-  for (std::size_t f = 15; f < 40; ++f) EXPECT_EQ(rows(seen[1][f]), rows(seen[0][f - 15])) << f;
-  EXPECT_NE(rows(seen[0][3]), rows(seen[0][9]));
 }
 
 TEST(SceneOwnTimes, LinesInALayerHaveTheirRowsAtItsTime) {
@@ -477,6 +495,43 @@ TEST(SceneOwnTimes, LinesInALayerHaveTheirRowsAtItsTime) {
   const auto rows = [](const Lines& l) { return std::array{l.places->hash, l.looks->hash}; };
   for (std::size_t f = 15; f < 40; ++f) EXPECT_EQ(rows(seen[1][f]), rows(seen[0][f - 15])) << f;
   EXPECT_NE(rows(seen[0][3]), rows(seen[0][9]));
+}
+
+TEST(SceneOwnTimes, LinesInALayerFollowWhereTheirTableStands) {
+  // The same threads in a layer that is late by fifteen frames, and in none, of a table that a clip takes along its samples.
+  const auto frames_of = [&](double late) {
+    std::vector<ir::Hash> frames;
+    eval::test::Rows s;
+    s.camera();
+    const auto layer = s.group();
+    if (late != 0) own_time(s, layer, s.b.time() - late);
+    const auto table = s.table(3);
+    s.column(table, "at", eval::test::Kind::Place, 3, S::ColumnSource::Sampled);
+    for (int k = 0; k < 12; ++k) s.samples(table, {{0, 0, 0, 1, double(k), 0, 2, 0, 0}});
+    s.along(table, s.b.constant(0));
+    Spans span{s, {}};
+    s.tween(table, P::SampleTime, span(3, 14), constant({0}), constant({9.3 / 24}));
+    const auto line = s.lines(table, 0, layer);
+    s.base(line, P::Emission, constant({4, 2, 1}));
+    s.base(line, P::StrokeWidth, constant({.02}));
+    const auto o = opened(s, span, 40);
+    EXPECT_TRUE(o.scene);
+    if (!o.scene) return frames;
+    expect_same("lines in a layer", *o.built);
+    Worker w(o.scene);
+    for (std::int64_t f = 0; f < 40; ++f) {
+      ir::Diagnostics d;
+      const auto at = w.describe(f, {4}, d);
+      EXPECT_TRUE(at && at->scene3->lines.size() == 1) << messages(d);
+      if (!at || at->scene3->lines.size() != 1) return frames;
+      frames.push_back(at->scene3->lines[0].places->hash);
+    }
+    return frames;
+  };
+  const auto at_once = frames_of(0), late = frames_of(0.25);
+  ASSERT_EQ(at_once.size() + late.size(), 80u);
+  for (std::size_t f = 15; f < 40; ++f) EXPECT_EQ(late[f], at_once[f - 15]) << f;
+  EXPECT_NE(at_once[4], at_once[9]);
 }
 
 TEST(SceneOwnTimes, AGlowInALayerIsAsAtTheLayersTime) {

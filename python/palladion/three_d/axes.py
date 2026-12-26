@@ -62,8 +62,8 @@ class _Ticks(LineHandle, _Rod):
             for name, values, kind in (("line", np.repeat(np.arange(n), 2), "whole"), ("side", np.tile((-reach, reach), n), "number"),
                                        ("far", np.repeat(places, 2), "number")):
                 table.constant(name, values, kind)
-            side = table.read("side")
-            table.formula("place", (side * across[0], side * across[1], table.read("far")), "place")
+            side = table.cell("side")
+            table.formula("place", (side * across[0], side * across[1], table.cell("far")), "place")
             self._draw(table, color=color, default=WHITE, cap_style="butt", key="ticks", **look)
             thick = 0.0
         else:

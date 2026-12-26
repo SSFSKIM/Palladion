@@ -1034,7 +1034,7 @@ def _logged_class(cls):
 
 
         def __getattribute__(self, name):
-            val = object.__getattribute__(self, name)
+            val = cls.__getattribute__(self, name)
             if name == "node" and not _internal(sys._getframe(1).f_code.co_filename):
                 # the node behind a view is the engine's, read as it stands at the compile wherever the author's
                 # code takes it (clause 4): palladion's own code reads it unwatched
@@ -1688,7 +1688,10 @@ def _components(w: Write) -> tuple:
             return const(held)  # any other leaf held at one value
 
         try:
-            return [float(x) for x in replace_leaves(out, leaf)]
+            known = {}
+            for x in _stops_in(out):  # when its stops are isn't known yet: it is told by what it is made of
+                known[id(x)] = const(sum(float(a) for a in replace_leaves(x.args, leaf, known)))
+            return [float(x) for x in replace_leaves(out, leaf, known)]
         except (TypeError, ValueError, ArithmeticError):
             return None
 
@@ -1707,6 +1710,23 @@ def _components(w: Write) -> tuple:
         grows.append(abs(a[i] - b[i]) > 1e-9 and not through)
         passed.append(through)
     return tuple(grows), tuple(passed)
+
+
+def _stops_in(roots) -> list:
+    """The values through stops at moments of the script (`expr.STOPS`) under `roots`, one inside another first."""
+    from palladion import expr as X
+
+    if not X.moments_made:
+        return []
+    out, done, stack = [], set(), [(r, False) for r in roots if isinstance(r, X.Expr)]
+    while stack:
+        x, ready = stack.pop()
+        if ready:
+            out += [x] if x.op == X.STOPS else []
+        elif id(x) not in done:
+            done.add(id(x))
+            stack += [(x, True), *((a, False) for a in x.args)]
+    return out
 
 
 def _changes_of(fam, chain) -> list:
