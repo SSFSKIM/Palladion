@@ -33,6 +33,7 @@
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/source/package.h"
+#include "palladion/render/view3d/glow.h"
 #include "palladion/render/source/setup.h"
 
 namespace {
@@ -99,11 +100,19 @@ U shutter_steps() {
   return steps ? number(steps) : 1;
 }
 
+// As a film draws its 3D: where that moves, looked up in two views of it. Else each step is drawn.
+bool views() {
+  const char* two = std::getenv("PLD_TWO_VIEWS");
+  return two && number(two);
+}
+
 loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const ir::Hash& build, const std::string& overlay,
-                        bool passes, bool finish) {
+                        bool passes, bool finish, const source::SceneWorkers& workers) {
   source::Parts parts;
   parts.overlay = overlay;
-  if (finish) parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r), loop::register_finish(r); };
+  parts.rows = workers.brought.rows;
+  if (views()) parts.two_views = parts.lit = parts.cards = true;
+  if (finish) parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r), loop::register_finish(r), view3d::register_glow_light(r); };
   if (const char* layers = std::getenv("PLD_LAYERS")) parts.layers = number(layers) != 0;  // 0: everything drawn in every frame
   return source::make_job(d, build, "preview", [&](schema::PresetT& preset) {
     auto& settings = *preset.settings;
@@ -123,8 +132,8 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
   const bool passes = asked == "passes";  // a profile that also times every node, and so runs in another order
   const std::string mode = passes ? "profile" : asked;
   const bool verify = mode == "verify", profile = mode == "profile";
-  const loop::EngineJob base = prepare(device, format, build, overlay, passes, scene->may_finish());
   auto workers = std::make_shared<source::SceneWorkers>(scene);
+  const loop::EngineJob base = prepare(device, format, build, overlay, passes, scene->may_finish(), *workers);
 
   loop::EngineOptions options;
   options.poolThreads = pool;
@@ -135,7 +144,10 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
   if (verify || profile) facts.emplace(device, options);
   if (profile) times.emplace(device), times->hook(options);
   std::optional<rate::PassTimes> nodes;
-  if (passes) nodes.emplace(device), nodes->hook(options);
+  // PLD_EACH_PASS: every dispatch and draw by itself, summed by the name of its pass over a frame.
+  const bool each = passes && std::getenv("PLD_EACH_PASS");
+  if (passes) nodes.emplace(device, each ? 2 : 256), nodes->hook(options);
+  if (each) options.onContext = [](graph::InstanceContext& ctx) { ctx.time_each_dispatch = true; };
   rate::LoopThreads threads;
   loop::Engine engine(device, options);
   threads.engine_made(engine.poolThreads());
@@ -155,7 +167,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
     // The warm-up draws every frame: its runs could be fewer than a job holds at once.
     const auto packaged = std::make_shared<source::PackageSource>(
         workers, std::move(frames), base.registry, base.preset, engine.residents(),
-        graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false}, source::ViewBounds::Whole,
+        graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, views()}, source::ViewBounds::Whole,
         measured ? positions : source::Positions::Frames, keys.first(keys.empty() ? 0 : n));
     job.spec.streams.push_back({packaged->positions(), 0});
     if (measured) drawn = packaged->positions();
@@ -225,7 +237,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
   if (facts) extra += facts->json(drawn, 0);
   if (verify) extra += ",\"overlay_builds\":" + std::to_string(builds);
   if (profile) times->finish(), extra += threads.json() + times->json();
-  if (nodes) extra += nodes->json(drawn);
+  if (nodes) extra += each ? nodes->sums(drawn) : nodes->json(drawn);
   measured.write(output, mode, "core", scene->package_hash().hex(), device.facts().adapter, window, engine.poolThreads(),
                  times ? times->busy() : 0, after.retries - before.retries, extra);
 }
@@ -242,8 +254,8 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
 #ifdef PLD_LOOP_ENCODER
   const auto movie = rate::movie_of(output), warming = rate::warm_of(output);
   for (const auto& path : {movie, warming}) require(!std::filesystem::exists(path), path.string() + " already exists");
-  const loop::EngineJob base = prepare(device, format, build, overlay, false, scene->may_finish());
   auto workers = std::make_shared<source::SceneWorkers>(scene);
+  const loop::EngineJob base = prepare(device, format, build, overlay, false, scene->may_finish(), *workers);
 
   rate::Encoded clock;
   std::string why;
@@ -288,7 +300,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
       std::iota(frames.begin(), frames.end(), first);
       return std::make_shared<source::PackageSource>(
           workers, std::move(frames), base.registry, base.preset, engine.residents(),
-          graph::TodayRoots{{surface}, false, false}, source::ViewBounds::Whole, positions,
+          graph::TodayRoots{{surface}, false, false, views()}, source::ViewBounds::Whole, positions,
           keys.empty() ? keys : keys.subspan(first, n));
     };
     // One job for each encoder, on a segment each with as many pictures to draw, cut between two runs of equal frames.

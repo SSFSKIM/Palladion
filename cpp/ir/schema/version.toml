@@ -95,5 +95,15 @@
 #     Drawings on planes (LayerPlane, OnLayer, WorldLayer.plane, on, on_as; PlaneTurn), and the lens of a frame's camera
 #     (CameraStep.shift, aperture, focus).
 # 77: clouds: DensityKind.Cloud, CloudOf (balls of mist by the rows of a Table), Density.detail, low and high of one, and Age.
-version = 77
-fingerprint = "5e94793d64dceedbb97c05968127625f88fe39b25747295f6db2d0bb8d04b960"
+# 78: a shape that turns into another inside the object, an outline the build captures and pairs
+#     (LinearPath.captured, OutlineCapture, OutlineEnd, Baked.outlines), among a Glyph's drawings too (Glyph.outlines), an
+#     alternate's own look (PathLook), a box of one drawing alone (Read.drawing), a warp that belongs to the drawing it
+#     began on, and the widths an outline goes to (PathVerbs.widths_to). Morph, MorphData, MorphBake and the property MorphProgress are gone.
+#     One scale from value to colour: ColorScale with its ScaleRange and ScaleSpacing, ExprOp.ScaleColor, ColorBy.scale. And
+#     chance in a formula: ExprOp.Random.
+# 79: lines in a 3D scene and points of light: Lines with its LineWidth, and MotionBlur. The rows of its table are taken where
+#     the table stands, as a Copies' are.
+# 80: numbers on a grid that a shader makes as a frame needs them: ColumnSource.Made, Column.maker, least and
+#     greatest.
+version = 80
+fingerprint = "a636972a588efa19ccc4518537d1f3c98af48ef79d695263a0cff4c3e5d5a166"

@@ -14,6 +14,7 @@ import pytest
 import palladion as pl
 from palladion.core import Light
 from palladion.core.shaders import source_bytes
+from palladion.expr import Expr
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
@@ -123,6 +124,79 @@ def test_updaters_move_the_fields_of_effects_and_of_their_textures():
     s.play(x.animate.set_value(1))
     w = Wire(s)
     assert {w.table(n, fb.ShaderValue).Field() for n, p in w.tracks if p == NUMBERS} == {b"radius", b"cell"}
+
+
+HOLDS_NUMBERS = {  # each kind that has fields: how one is made, and how its number is read and set
+    "an effect": (lambda: smear(radius=.2), lambda e: e.radius, lambda e, v: e.set(radius=v)),
+    "an effect's reach": (lambda: smear(reach=.2), lambda e: e.reach, lambda e, v: e.set(reach=v)),
+    "a texture": (lambda: pl.ShaderTexture(LOOK, "Paper", size=(8, 8), cell=.2), lambda t: t.cell, lambda t, v: t.set(cell=v)),
+    "a material": (lambda: pl.ShaderMaterial(LOOK.with_name("stone.slang"), "Marble", grain=.2, stone=pl.WHITE, vein=pl.BLUE, polish=.5),
+                   lambda m: m.grain, lambda m, v: m.set(grain=v)),
+    "a painted material": (lambda: pl.PaintedMaterial("#c79db4", fill=.2), lambda m: m.fill, lambda m, v: m.set(fill=v)),
+    "a tracker": (lambda: pl.ValueTracker(.2), lambda t: t.get_value(), lambda t, v: t.set_value(v)),  # which all go by
+}
+
+
+@pytest.mark.parametrize("kind", HOLDS_NUMBERS)
+def test_a_read_after_a_play_answers_with_what_it_left(kind):
+    make, read, put = HOLDS_NUMBERS[kind]
+    s, x = pl.Scene(fps=10), make()
+    dot, box = pl.Dot((read(x), 0, 0)), pl.Square()
+    s.add(dot, box)
+    if isinstance(x, pl.ShaderMaterial):
+        s.add(pl.Sphere(material=x))
+    elif isinstance(x, (pl.ShaderEffect, pl.ShaderTexture)):
+        s.camera.add_effects(x if isinstance(x, pl.ShaderEffect) else grade(paper=x))
+    s.play(box.animate.shift(pl.UP))
+    assert dot.get_x() == pytest.approx(.2), "which nothing changed yet"
+    s.play(put(x.animate, .8))
+    assert dot.get_x() == pytest.approx(.8) and pl.Dot((read(x), 1, 0)).get_y() == 1
+    put(x, .4)
+    assert dot.get_x() == pytest.approx(.4), "a line after a play"
+    s.play(put(x.animate, .7), box.animate.shift(pl.RIGHT))
+    assert dot.get_x() == pytest.approx(.7), "beside another"
+    s.play(put(x.animate(rate_func=lambda t: .5 * t), .9))
+    assert isinstance(dot.get_x(), Expr), "where the play leaves it is not known here, and it is read as it goes on"
+    s.to_wire()
+
+
+def test_a_field_that_a_play_leaves_alone_is_read_beside_it():
+    s, look, box = pl.Scene(fps=10), pl.PaintedMaterial("#c79db4", fill=.2, softness=.07), pl.Square()
+    s.add(box, pl.Sphere(material=look))
+    s.play(look.animate.set(fill=.8), box.animate.shift((look.softness, 0, 0)))
+    assert box.get_x() == pytest.approx(.07)
+    s.play(look.animate.set(fill=.3), box.animate.shift((look.fill, 0, 0)))
+    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+        box.get_x()
+
+
+@pytest.mark.parametrize("made", ["before the word", "after the word", "a second when it is gone"])
+@pytest.mark.parametrize("then", ["nothing more", "in front of it", "to the front"])
+def test_what_goes_and_comes_back_has_its_place_beside_an_effect(made, then):
+    """The effect had a place in the order of the picture, which its node refused, and the scene was not built."""
+    s, look = pl.Scene(fps=10), smear()
+    word, box, dot = pl.Square(key="word"), pl.Square(key="box"), pl.Dot(key="dot")
+    if made == "before the word":
+        s.camera.add_effects(look)
+    s.add(word, dot)
+    if made != "before the word":
+        s.camera.add_effects(look)
+    s.play(pl.FadeOut(word))
+    if made == "a second when it is gone":
+        s.camera.add_effects(smear(radius=.2))
+    s.play(pl.FadeIn(box))
+    if then == "to the front":
+        s.bring_to_front(dot)
+    s.play(pl.FadeIn(word))
+    if then == "in front of it":
+        dot.set_order(in_front_of=word)
+    s.wait(.5)
+    w = Wire(s)
+    assert len(w.effects) == 1 + (made == "a second when it is gone")
+    ranked = {n for n, p in w.tracks if p == fb.PropertyId.PaintRank}
+    stated = {i for i, n in enumerate(w.nodes) for k in range(n.PropertiesLength()) if n.Properties(k).Id() == fb.PropertyId.PaintRank}
+    kinds = {w.nodes[i].KindType() for i in ranked | stated}
+    assert ranked and fb.NodeKind.Shader not in kinds
 
 
 def test_a_field_set_on_a_line_after_a_play_holds_from_there():

@@ -90,6 +90,7 @@ struct KeptPicture {
     std::optional<GeometryRef> geometry;
   };
   std::unordered_map<std::uint32_t, Narrowed> narrowed;
+  eval::RowColumns::Kept rows;  // of a Copies of 2D nodes
   /// Of a layer (eval NodePrep::layered): the content as the step of a SeenLayer, and which node wrote which of its draws.
   std::shared_ptr<const OverlayStep> step;
   std::vector<LayerRule::Listed> listed;
@@ -107,7 +108,8 @@ struct KeptPicture {
 /// its advances stamp what they change on the scene's Clock; a record is kept while nothing it reads
 /// was stamped since it was written (`made_at`): a step of its node (`changed_at`), the view group's
 /// transform for a lattice (the worker stamps its slots when that step runs), and whether the frame
-/// draws a resource cut at some shutter step (`inline_`, compared at each frame). A kind of record
+/// draws a resource cut at some shutter step (`inline_`, compared at each frame; of a Copies, whose
+/// record holds the draws of several nodes, stamped where one of them goes another way: Clock::inlined). A kind of record
 /// without a list (a card's content, Tier 1) is written in every frame (D3).
 ///
 /// A record written again keeps its scene map when that holds: the map is the product of the
@@ -207,6 +209,7 @@ struct Clock {
   std::vector<std::uint64_t> local_at;  // by owned place (D6): the advance in which a property step of the node last ran
   std::vector<std::uint64_t> content_at;  // by picture_slot: the advance in which the node's Content step last ran
   std::vector<ir::Hash> footage;  // by place in Impl::footage: the picture that the last frame showed
+  std::vector<std::uint32_t> inlined;  // Writer::inline_ as it was last: a frame's steps say it together, so none of them stamps it
   std::vector<ir::Hash> identity;  // by geometry_slot: the geometry memo's key of the scene's current path, or zero
   /// By geometry_slot: the geometry step (its place in Impl::order, plus one) that the memo's gate last ran past, and
   /// the advance it ran in; 0 for none. Its path has no key while that step keeps running past the memo. Once the path
@@ -518,6 +521,10 @@ class Writer {
     std::shared_ptr<const eval::RowWork> looks;
   };
   Rows3 rows3(const Scene& sc, std::uint32_t copies) const;
+  /// The place in rows3_ of those that node i is copied for, put there at its first.
+  std::uint32_t rows_over(const Scene& s0, std::uint32_t i);
+  /// `rows`, of node i, a Copies or a Lines, at the scene's instant as that node sees it, each table where it then stands along its samples.
+  void step(eval::RowWorking& rows, const Scene& sc, std::uint32_t i) const;
   /// The scene's instant as node `user` of a table's rows sees it, each table where it then stands along its samples.
   eval::RowTables::Instant rows_at(const Scene& sc, std::uint32_t user) const;
   /// Node i's transform in the space of `above`, one of its ancestors or itself: the locals between, never an inverse.
@@ -525,12 +532,13 @@ class Writer {
   bool sees_sky(const Scene&) const;  // whether the camera does, a picture
   std::shared_ptr<Copied> copied(std::uint32_t i, const Rows3& rows) const;  // without its places and matrices
   /// The kernel's parameters of node i at scene `sc`, appended to `out`.
-  void kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& out) const;
+  void kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& params, std::vector<FrameTexture>& textures) const;
   std::shared_ptr<const StopList> kept_list(std::shared_ptr<const StopList> list);
   std::shared_ptr<const StopList> stops_of(const std::vector<eval::EvaluatedPaint::Stop>& from, S::Interpolation interpolation, bool premultiplied);
   template <class Paint>
   std::shared_ptr<const Rest> at_rest(const Paint& g, const std::array<double, 2>* q0);
   std::optional<Density> density(const Scene& s0, std::uint32_t i);
+  std::optional<Lines> lines(const Scene& s0, std::uint32_t i);
   std::optional<Card> card(const Scene& s0, std::size_t k);  // of Impl::card_roots
   std::shared_ptr<const CardContent> card_content(const Scene& s0, std::uint32_t root);  // null: nothing of it shows
   std::shared_ptr<const View> view(const Scene3& scene3) const;
@@ -575,6 +583,7 @@ class Writer {
   /// StrokeWidth times the StrokeScale of node i and its ancestors below the view group, root-down:
   /// a stroke in view's width without the group's factor.
   double width_below_group(const EvaluatedNode& n, std::uint32_t i, const Scene& sc) const;
+  double scale_below_group(std::uint32_t i, const Scene& sc) const;  // the StrokeScale of it and of all above it there
   /// compare.h's range: the header's budget, tested once per scene (a step's, or the resident one),
   /// and a record's, on its own factors below the group, tested when it is written.
   detail::HeaderRange header_in_range(const Scene& sc);
@@ -601,6 +610,9 @@ class Writer {
   const bool carry_ = !ctx_.oracle && o_.any_inexact;
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending
+  /// Stamps the record of each Copies below which a node goes another way than when the frame before was written, or this one
+  /// a first time: whichever of the nodes it is, the record is written again.
+  void inline_moved();
   std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;  // draws of an incomplete path, or of a picture with one
   std::vector<eval::IncompleteDraw> incomplete_;                    // what each reads (gather)
   std::vector<eval::IncompleteDraw>* content_loose_ = nullptr;      // where a picture's content is being made: its own
@@ -635,9 +647,10 @@ class Writer {
   std::vector<Around3> closed3_;
   std::vector<eval::Bounds> eyes3_;  // what the camera sees from at each step so far (eval/inside.h),
   eval::Bounds eye3_;                // and what holds them all
-  struct Kernel3 {  // the parameters of an own draw that is a kernel, step after step
+  struct Kernel3 {  // what an own draw that is a kernel is given, step after step
     std::uint32_t node = 0, run = 0, draw = 0;
     std::vector<float> params;
+    std::vector<FrameTexture> textures;
   };
   std::vector<Kernel3> kernels3_;
   struct Shape3 {  // likewise of one whose points are data over time: where it stands along its samples
@@ -646,8 +659,9 @@ class Writer {
     std::vector<std::shared_ptr<const std::vector<float>>> bent;  // or, of one that a rig bends, by what
   };
   std::vector<Shape3> shapes3_;
-  std::vector<Rows3> rows3_;  // of the frame's own draws
+  std::vector<Rows3> rows3_;  // of the frame's own draws, and of its lines
   struct Copied3 {
+    static constexpr std::uint32_t kLines = 0xFFFFFFFFu;  // in place of a run: `draw` is of scene3_'s lines
     std::uint32_t node = 0, run = 0, draw = 0, rows = 0;  // rows: in rows3_
     std::vector<Mat4> below;
   };
@@ -659,10 +673,15 @@ class Writer {
   };
   std::vector<Placed> cards3_;  // parallel to scene3_'s cards
   std::vector<std::uint32_t> airs3_;  // the nodes of scene3_'s densities, whose poses are taken step by step
+  struct Lines3 {
+    std::uint32_t node = 0;
+    eval::RowWorking places;
+  };
+  std::vector<Lines3> lines3_;  // parallel to scene3_'s lines
   bool cards_finite_ = true;
   std::vector<CameraStep> camera_steps_;
   std::vector<Cutter> cutters3_;
-  bool shows3_ = false;  // a 3D draw, a card or a density
+  bool shows3_ = false;  // a 3D draw, a card, a density or lines
   float exposure_ = 0;
   Vec3 background_{};  // the first step's, as the exposure is
   std::vector<std::shared_ptr<const ShaderCall>> effects_;  // at the opening
@@ -673,6 +692,7 @@ class Writer {
   };
   std::vector<Sky3> sky3_;  // by step, of a frame whose camera sees one
   std::optional<eval::FinishNumbers> finish_;  // at the opening
+  bool finish_rests_ = false;                  // it changes nothing there, and is only what a caption lies over
   std::string finish_fault_, frame_size_fault_;
   struct Shown {  // at the opening too: a Footage node, and its picture there; of a view the frame of it, once something shows it
     std::uint32_t node = 0;
@@ -745,9 +765,49 @@ class Writer {
   template <class Drawn>
   void content_walk(std::uint32_t source, const Passed& from, const Scene& sc, const eval::Beside& beside, KeptPicture* kept,
                     std::vector<Draw2>& out, Drawn&& drawn);
-  /// Node i's draws in the content of `source`.
-  void content_draws(std::uint32_t i, std::uint32_t source, const Passed& from, const Scene& sc, KeptPicture* kept,
+  /// What content_draws is told of the content that node i's draws are in.
+  struct Content {
+    bool source = false;    // the node is the source: its own mode is no part of its picture
+    bool of_frame = false;  // the draws go into a frame's list: of a layer, or copies
+    /// Whose copies they are drawn for. What each has its own of is left open: a colour white, an alpha 1.
+    const eval::NodePrep::CopiesPrep* copies = nullptr;
+  };
+  /// Node i's draws in a content.
+  void content_draws(std::uint32_t i, const Content& in, const Passed& from, const Scene& sc, KeptPicture* kept,
                      std::vector<Draw2>& out);
+  std::span<const std::uint32_t> painted_below(std::uint32_t i) const {  // its children, but of a Copies, which draws them
+    return prep(i).flat_copies() ? std::span<const std::uint32_t>() : std::span<const std::uint32_t>(prep(i).children);
+  }
+  // -- copies of 2D nodes (NodePrep::CopiesPrep::flat) --
+  /// What fades the draws of a Copies: nothing where they show as one, whose picture has it.
+  double drawn_opacity(std::uint32_t i, const EvaluatedNode& n) const { return prep(i).fades ? 1 : n.within; }
+  /// A draw of what is copied, below its Copies: its place there, and what of it each copy has its own of.
+  struct Shape {
+    Draw2 draw;
+    std::array<double, 9> place;  // x, y and z of the columns of its plane, and of its origin
+    double opacity = 1, width = 0;
+    std::uint32_t color = eval::kNone, alpha = eval::kNone;  // columns of CopiesPrep::rows
+    std::uint32_t fades = 0, fades_end = 0;                  // into Shapes::fades
+  };
+  struct Shapes {
+    std::vector<Shape> list;
+    std::vector<std::uint32_t> fades;                                // columns, of one draw after another
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> of_child;   // the stretch of `list` that each child has
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> of_row;     // and that each row shows
+    std::vector<Draw2> drawn;
+  } shapes_;
+  /// Where a Copies stands: what its copies' maps go through, and the scene's own where the draws are Place::Own.
+  struct Stands {
+    Place place = Place::Direct;
+    eval::Mat4 map;
+    std::optional<eval::Mat4> scene_map;
+  };
+  /// The draws of what Copies i copies into shapes_: `from`, what goes down to its children, `place` the identity.
+  void shape(std::uint32_t i, const Passed& from, const Scene& sc, bool of_frame, KeptPicture* kept);
+  /// The draws of its copies, by row, each copy's whole before the next's.
+  void copies(std::uint32_t i, const Stands& at, const Passed& from, const Scene& sc, bool of_frame, KeptPicture* kept,
+              std::vector<Draw2>& out);
+  std::vector<Affine2d> copied_places_;  // of the draws that copies() wrote last with Place::Direct into a frame's content
   /// The draws of the flat layer `top`, which stands apart, at step k; `drawn` as content_walk's.
   template <class Drawn>
   void apart_draws(std::uint32_t top, std::size_t k, const Scene& sc, std::vector<Draw2>& out, Drawn&& drawn);
@@ -786,6 +846,10 @@ class Writer {
   std::unordered_map<std::uint32_t, Cut> cuts_;
   std::vector<std::pair<const Scene*, detail::HeaderRange>> header_range_;  // header_in_range's answers, by scene, this step
   std::vector<Draw2> made_;      // the draws of the node being written, before they go into the block
+  struct {
+    std::span<Draw2> draws;
+    bool finite = true;
+  } placed_;                     // those of a Copies, which copies() writes in the block at once where they were for made_
   std::vector<Draw2*> unhashed_;  // the step's draws in the block whose path is the block's (hash_paths)
   S::InlinePathT narrow_;        // generated_at's scratch
   bool form_only_ = false;       // draws() stops at the plain form (make_form)

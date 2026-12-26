@@ -146,7 +146,7 @@ class LightSteps {
       : e_(e), sent_on_(e.sent && !all), dark_(dark.begin(), dark.end()) {
     for (const std::uint32_t i : lights) {
       if (never_shown(e, i)) continue;  // a light that a view leaves out: it is there for whoever reads it, and lights nothing
-      if (const auto kind = e.nodes[i].light; all && kind == Kind::Fill) continue;
+      else if (const auto kind = e.nodes[i].light; all && kind == Kind::Fill) continue;
       else if (ir::is_lamp(kind))
         lamps_.push_back({i, {}});
       else
@@ -191,7 +191,8 @@ class LightSteps {
       const double diffuse = part(n, P::LightDiffuse);
       v.strength = float(strength), v.specular = float(part(n, P::LightSpecular)), v.diffuse = float(diffuse);
       auto& mine = given[lamp++];
-      const bool shines = n.visible && (v.specular != 0 || v.diffuse != 0) && (v.color[0] * v.strength != 0 || v.color[1] * v.strength != 0 || v.color[2] * v.strength != 0);
+      const bool none = e_.colourless && std::isnan(color[0] + color[1] + color[2]);  // where a scale has no colour, no light
+      const bool shines = !none && n.visible && (v.specular != 0 || v.diffuse != 0) && (v.color[0] * v.strength != 0 || v.color[1] * v.strength != 0 || v.color[2] * v.strength != 0);
       if (!shines && n.visible && std::ranges::contains(dark_, i)) {
         v.color = {1, 1, 1}, v.strength = v.specular = v.diffuse = 1;
       } else if (!shines) {
@@ -244,6 +245,7 @@ class LightSteps {
       }
       const auto add = [&](std::array<double, 3> Round::*to, P property) {
         const auto color = light_of(n, property);
+        if (e_.colourless && std::isnan(color[0] + color[1] + color[2])) return;
         for (const auto& [of, times] : parts)
           for (std::size_t k = 0; k < 3; ++k) (of->*to)[k] += color[k] * strength * times;
       };

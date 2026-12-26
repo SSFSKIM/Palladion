@@ -100,7 +100,7 @@ struct Streams {
 };
 
 std::uint32_t leaf_steps(const scene::Kernel& k) {
-  return k.leaf_count ? std::uint32_t(k.params.size() / k.leaf_count) : 1;
+  return k.steps();
 }
 
 // How often in the shutter a draw changes its shape, and whether it has a triangle: of one that is no plain mesh.

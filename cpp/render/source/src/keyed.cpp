@@ -224,7 +224,7 @@ void Keyed::give(const graph::Graph& g, std::map<ir::Hash, std::shared_ptr<const
   }
   for (const Key& k : keys_)
     if (k.sky && k.light)
-      for (auto& [hash, data] : k.sky->contexts(g, k.at->context->producers.view, k.at->context->resources, k.at->formulas, k.at->context->producers.rows, k.at->samples, views)) others.emplace(hash, std::move(data));
+      for (auto& [hash, data] : k.sky->contexts(g, k.at->context->producers.view, k.at->context->resources, k.at->formulas, k.at->context->producers.rows, k.at->context->producers.shaders, k.at->samples, views)) others.emplace(hash, std::move(data));
   instants_->give(g, others, residents);
 }
 

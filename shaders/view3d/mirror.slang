@@ -34,6 +34,7 @@ import palladion.gpu.push;
 #define SHADED g.shaded
 #include "shade.slang"
 #define MATERIAL_OF table()
+#define MOVED_OF table()->moved
 #include "lit.slang"
 #define MET_WORDS words()
 #define MET_THINGS g.frame->things
@@ -112,6 +113,7 @@ struct MirrorTable {
     uint materialRoom;
     uint roundSize;      // LitRound's size and knots
     uint4* knots;
+    uint* moved;         // where the view's hits were moved to (moved_place.slang), or null
     uint64_t* rows;      // where the values are that copies have of their own look (met.slang)
 };
 struct Mirror {
@@ -275,7 +277,7 @@ Asking askingOf(uint2 p, Surface f) {
     const SurfaceCamera v = *camera();
     sides(v, sight(v, float2(p) + f.place), f.depth, f.flat, o.across, o.down);
     const float3 large = max(abs(s.position), abs(v.origin));
-    o.at = s.position + f.flat * max(8.0 / 8388608.0 * max(max(large.x, large.y), max(large.z, f.depth)), .1 * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
+    o.at = s.position + f.flat * max(8.0 / 8388608.0 * max(max(large.x, large.y), max(large.z, f.depth)), f.lift * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
     if (f.samples != 15u) o.across = o.down = 0.0;
     return o;
 }
