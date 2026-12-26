@@ -96,7 +96,7 @@ def member_read(handle) -> None:
         h = o
 
 
-HELD = [False]  # whether anything lies in a hand of a solid figure at some time of the film (`figures.holding`)
+HELD = [False]  # whether anything lies in a hand of a figure at some time of the film (`rig.holding`)
 
 
 def _in_hand(h, groups: list) -> list:
