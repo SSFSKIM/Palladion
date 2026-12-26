@@ -19,7 +19,11 @@
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/shadows/placed.h"
+#include "palladion/render/rows/rows.h"
 #include "palladion/render/view3d/copies.h"
+#include "palladion/render/view3d/crowd_tiles.h"
+#include "palladion/render/view3d/bracket.h"
+#include "palladion/scene/moments.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
@@ -39,7 +43,9 @@ enum Port : U { Formulas, Seen };  // and the textures last; between them, of a 
 template <class N>
 const auto& textures(const N& node) { return node.inputs.back(); }
 template <class N>
-constexpr bool lit(const N& node) { return node.inputs.size() > lit_step::Front; }
+bool tiled(const N& node) { return lit_step::kind_of(node) == kTiles; }
+template <class N>
+bool lit(const N& node) { return node.inputs.size() > lit_step::Front || tiled(node); }
 constexpr U textures_port(const NodeShape& node) { return U(node.inputs.size() - 1); }
 /// The step whose lamps light a view: its own, but for a wide one, which says.
 U light_of(const Node& node) { return node.kind->id == view3d::kWideLitMaterials || node.kind->id == view3d::kWideThroughMaterials ? node.params[node.params.size() - 4].u : node.params[2].u; }
@@ -163,7 +169,7 @@ struct ShareChanges {
 template <class N>
 const auto& changes(const N& node) { return node.inputs[lit_step::Materials]; }  // of the kinds that make looks
 template <class N>
-bool changes_in(const N& node) { return lit(node) && !changes(node).empty(); }
+bool changes_in(const N& node) { return lit(node) && !tiled(node) && !changes(node).empty(); }
 constexpr U kViewAt = 2 * sizeof(gpu::BumpCounterWords), kHead = kViewAt + sizeof(View);
 
 constexpr U kMostSlabs = 128;  // and so the most dispatches of a pass
@@ -209,11 +215,120 @@ struct Layout {
   U places = 0, stride = 0;
   U copy_first() const { return U((copy_looks - looks) / sizeof(Look)); }
 };
-U places_of(const FrameData& d, const void* frame) { return d.copied() ? view3d::Copies::of_frame(frame, d.view()).head.places : 0; }
+// GPU table for one recording of a flat copy's draws. The local basis belongs to the draw,
+// the projected texel grid to the copy. The rows supply the axis out of the plane as well:
+// the place at which a stroke asks for light need not lie on its card.
+struct TileDraw {
+  Bytes matrices, values;
+  U stride, steps, params, color;
+  float place[3][4];
+  std::array<std::array<scene::Vec2, 3>, 2> uv;
+  float over[9], below[9];
+  U pad[2];
+  view3d::abi::Look look;
+};
+static_assert(sizeof(TileDraw) == 272);
+struct TilePush {
+  Bytes shaded, tiles, draws, tables, worn, reported;
+  U draw_at, wears, first, values, stride, room;
+};
+static_assert(sizeof(TilePush) == view3d::shaders::push::tile_copies::g::size);
+constexpr Bytes kTileHead = lit_step::kLitWords * sizeof(Bytes) + sizeof(view3d::abi::Shaded) + sizeof(view3d::abi::Run);
+Bytes tile_table(const FrameData& d) {
+  return kTileHead + d.looks().size() * sizeof(TileDraw) + d.fields().size() * sizeof(view3d::abi::CopyParam);
+}
+Bytes tile_work(const Layout& l) {
+  return align(l.further, 16);
+}
+constexpr Bytes tile_storage(Bytes capacity) {
+  return capacity * (sizeof(view3d::abi::Chunk) + sizeof(view3d::abi::Look) + sizeof(view3d::abi::Place));
+}
+
+// Of a model or of the placement below the row, just the linear part at the shutter's middle.
+// The origin is taken from the tile, already in frame-relative coordinates.
+template <class Steps>
+void middle_axes(float (&out)[9], const Steps& steps, bool middle) {
+  if (steps.empty()) {
+    out[0] = out[4] = out[8] = 1;
+    return;
+  }
+  const auto model = [&](std::size_t i) {
+    if constexpr (std::is_same_v<std::remove_cvref_t<decltype(steps[i])>, scene::Pose>) return steps[i];
+    else return scene::Pose(steps[i]);
+  };
+  const auto b = view3d::bracket(steps.size(), middle, 8);
+  const auto mat = scene::Between(model(b.a), model(b.b)).at(b.at);
+  for (int c = 0; c < 3; ++c)
+    for (int r = 0; r < 3; ++r) out[c * 3 + r] = float(mat[4 * c + r]);
+}
+
+void tile_addresses(RecordContext& c, gpu::Pipeline* pipeline, const FrameData& d, const Layout& l) {
+  auto* e = c.open();
+  if (!e) return;
+  const TableRow row = c.table(*e);
+  if (row.bytes.empty()) return;
+  const auto addr = [&](U i) { return e->address(c.uses[i][0]); };
+  const auto& f = d.view();
+  const auto& scene = *f.source->scene3;
+  const auto head = lit_step::head(c, *e, f, addr(2));
+  std::memcpy(row.bytes.data(), head.data(), head.size() * sizeof(Bytes));
+  view3d::abi::Shaded shaded{};
+  shaded.step = addr(1);
+  shaded.runs = addr(0) + kTileHead - sizeof(view3d::abi::Run);
+  // One chunk per tile. Its synthetic triangle is tile + 1. All share the same run.
+  const Bytes start = addr(4) + tile_work(l);
+  view3d::abi::Run run{start, start + l.places * sizeof(view3d::abi::Place), 0, 0};
+  shaded.copies = run.looks + l.places * sizeof(view3d::abi::Look);
+  std::memcpy(row.bytes.data() + head.size() * sizeof(Bytes), &shaded, sizeof shaded);
+  std::memcpy(row.bytes.data() + kTileHead - sizeof run, &run, sizeof run);
+  const auto works = rows::works_of(scene);
+  const auto input = [&](const auto& w) {
+    const auto it = std::ranges::find(works, w.hash, [](const auto& a) { return a->hash; });
+    if (it == works.end()) throw std::logic_error("missing table of a painted copy");
+    return addr(5 + U(it - works.begin()));
+  };
+  const auto params_at = kTileHead + d.looks().size() * sizeof(TileDraw);
+  U params = 0;
+  for (std::size_t k = 0; k < d.looks().size(); ++k) {
+    const U draw = d.looks()[k].draw;
+    const auto& of = scene.draw(draw);
+    if (!of.copied || draw >= d.tiles().size()) continue;
+    const auto& copy = *of.copied;
+    TileDraw t{};
+    for (std::size_t i = 0; i < 3; ++i) std::ranges::copy(d.tiles()[draw].place[i], t.place[i]);
+    t.uv = d.tiles()[draw].uv;
+    middle_axes(t.over, of.model, scene.middle), middle_axes(t.below, copy.below, scene.middle);
+    t.look = f.view3d.look(scene, draw);
+    const auto where = rows::layout_of(*copy.places);
+    t.matrices = input(*copy.places) + 4 * where.matrices;
+    t.stride = U(where.matrices_of(1) - where.matrices), t.steps = where.steps;
+    t.color = UINT32_MAX;
+    if (copy.looks) {
+      const auto values = rows::layout_of(*copy.looks);
+      const auto& plan = copy.looks->ask->plan;
+      t.values = input(*copy.looks);
+      if (copy.own[0] != UINT32_MAX) t.color = U(values.kept.at(copy.own[0]));
+      t.params = U((params_at - kTileHead) / 4) + 2 * params;
+      for (const auto& p : copy.params) {
+        const view3d::abi::CopyParam param{U(values.kept.at(p.value) + p.component), plan.values.at(plan.wanted.at(p.value)).width};
+        std::memcpy(row.bytes.data() + params_at + (params++) * sizeof param, &param, sizeof param);
+      }
+    }
+    std::memcpy(row.bytes.data() + kTileHead + k * sizeof t, &t, sizeof t);
+  }
+  const view3d::abi::Addresses push{row.address, addr(0), U(row.bytes.size() / sizeof(Bytes)), 0};
+  e->dispatch(pipeline, &push, sizeof push, (push.words + 63) / 64);
+  e->end();
+}
+
+U places_of(const FrameData& d, const void* frame) {
+  return d.copied() && !d.view().view3d.list->copied.empty() ? view3d::Copies::of_frame(frame, d.view()).head.places : 0;
+}
 
 // Of the records but a pixel's first: the others of `seen`, or of see-through fragments all.
 Bytes rest_room(const SizeContext& c) {
   const Bytes pixels = Bytes(c.width) * c.height;
+  if (tiled(*c.nodes.front())) return c.nodes.front()->params[3].u;
   if (through(*c.nodes.front())) return std::max<Bytes>(c.learned[2].value_or(std::max<Bytes>(pixels / 8, 4096)), 1);
   return std::min(3 * pixels, c.learned[2].value_or(view3d::first_rest(pixels)));
 }
@@ -265,7 +380,8 @@ template <class Context>
 Layout layout_of(const Context& c, const Sizes& s, gpu::DeviceClass cls) {
   // As `sizes` had it: the counts carry the rooms, so that an attempt's CPU work and its recording see one layout.
   const auto total = [&](std::string_view name) { return std::ranges::find(s.counts, name, &Count::name)->total; };
-  return layout(data_of(c.frame), places_of(data_of(c.frame), c.frame), total("blocks"), total("runs"), total("rest"), total("further"), total("lists"), lit(*c.nodes.front()), total("bound"), cls);
+  const FrameData& d = data_of(c.frame);
+  return layout(d, tiled(*c.nodes.front()) ? U(total("places")) : places_of(d, c.frame), total("blocks"), total("runs"), total("rest"), total("further"), total("lists"), lit(*c.nodes.front()), total("bound"), cls);
 }
 
 U widest(const FrameData& d, bool through) {
@@ -301,15 +417,18 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
   const Node& node = *c.nodes.front();
   const bool lit = materials::lit(node);
   if (!lit && d.painted()) s.error = "a painted surface, and the node of its shader is not told what light arrives";
-  else if (lit) s.error = lit_step::refusal(c, d.view());
+  else if (tiled(node)) {
+    if (d.tiles().size() != d.view().source->scene3->draw_count || node.inputs[Formulas].size() != rows::works_of(*d.view().source->scene3).size())
+      s.error = "the flat copies' shapes or tables are not those of the frame";
+  } else if (lit) s.error = lit_step::refusal(c, d.view());
   if (!s.error.empty()) return s;
   if (textures(node).size() != d.made().size()) {
     s.error = "the graph has " + std::to_string(textures(node).size()) + " textures for the surfaces' shaders, and their frame " + std::to_string(d.made().size());
     return s;
   }
-  const Sizes view = id_step::sizes(c);
+  const Sizes view = tiled(node) ? Sizes{} : id_step::sizes(c);
   if (!view.error.empty()) return view;
-  const bool listed = through(node);
+  const bool listed = through(node) || tiled(node);
   const Bytes pixels = Bytes(c.width) * c.height, rest = rest_room(c), words = widest(d, listed), kBlockWords = block_words(lit);
   const Bytes groups = listed ? (rest + kBatch - 1) / kBatch : Bytes((c.width + 7) / 8) * ((c.height + 7) / 8);
   if (listed && (c.width > 65535 || c.height > 65535 || rest > UINT32_MAX / 4)) {
@@ -335,14 +454,21 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
     s.error = "the points of a view's surfaces that wear shaders exceed what is numbered";
     return s;
   }
-  const Layout l = layout(d, places_of(d, c.frame), blocks, runs, rest, further, list_room, lit, c.dispatch_bound_ps, cls);
+  const U copies = tiled(node) ? U(std::min<Bytes>(rest, std::max<Bytes>(c.learned[2].value_or(32768), 1))) : places_of(d, c.frame);
+  const Layout l = layout(d, copies, blocks, runs, rest, further, list_room, lit, c.dispatch_bound_ps, cls);
   if ((l.points - l.looks) / sizeof(U) > UINT32_MAX) s.error = "the materials of a frame's copies take more than is numbered";
   if (!s.error.empty()) return s;
   s.slots.assign(kSlots, 0);
+  if (tiled(node)) {
+    s.slots[Step] = sizeof(view3d::StepUniforms) + sizeof(view3d::SurfaceCamera);
+    s.slots[Records] = lit_step::bytes(d.view());
+    s.slots[Addresses] = s.slots[Meshes] = tile_table(d);
+  } else {
   s.slots[Step] = view.slots[0] + sizeof(view3d::SurfaceCamera), s.slots[Records] = view.slots[1], s.slots[Addresses] = view.slots[id_step::kAddresses], s.slots[Meshes] = view.slots[view3d::raster_step::kMeshes];
   if (lit) {
     s.slots[Records] += lit_step::bytes(d.view());
     for (const U k : {Addresses, Meshes}) s.slots[k] += lit_step::head_words(node) * sizeof(Bytes);
+  }
   }
   s.slots[Made] = d.made().size() * sizeof(Bytes);
   s.slots[Slabs] = l.slab_count * sizeof(Slab), s.slots[Fit] = sizeof(Slab);
@@ -350,7 +476,7 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
   if (!lit) s.absent = {Fit};
   if (!further) s.absent.push_back(Changes);
   s.slots[Initial] = l.slabs + s.slots[Slabs] + s.slots[Fit];
-  s.slots[Work] = l.further + further * kFurtherStride * sizeof(U);
+  s.slots[Work] = tiled(node) ? tile_work(l) + tile_storage(copies) : l.further + further * kFurtherStride * sizeof(U);
   s.slots[Reported] = s.slots[Report] = kHead + (2 * d.codes().size() + kTold) * sizeof(U);
   if (c.slot_bytes_limit && s.slots[Work] > c.slot_bytes_limit) s.error = "the points of a view's surfaces that wear shaders need banding: a slot exceeds the contiguous byte limit";
   Bytes operations = 0, reads = 0, most_operations = 0, most_reads = 0;
@@ -360,7 +486,7 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
     const Bytes o = std::min<Bytes>(row_of(d, k).operations() + kPointOperations, most) * a_slab, t = std::min<Bytes>(row_of(d, k).texture_reads(), most) * a_slab;
     operations += o * slabs, reads += t * slabs, most_operations = std::max(most_operations, o), most_reads = std::max(most_reads, t);
   }
-  if (listed) {
+  if (through(node)) {
     s.slots.push_back(0);
     s.extents.assign(s.slots.size(), {0, 0});
     s.extents[Extent] = {c.width, c.height};
@@ -430,8 +556,9 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   // A bump pool is identified by its header until the recording ends. Further, a Vulkan copy source is isolated
   // (#343). Only the counts need either property. All other reads are of this step's writes, up to those counts.
   f.slots[Work].lifetime_local = true;
-  const bool listed = through(n);
-  if (listed) f.slots.push_back({"extent", gpu::SlotKind::Texture, gpu::Memory::Scratch, gpu::Format::Depth32Float, gpu::kTexDepthTarget, 4});  // for its samples; nothing is written
+  const bool tiles = tiled(n), listed = through(n) || tiles;
+  const auto tile_list = SlotRef::input(Seen, 0, view3d::CrowdTilesList);
+  if (through(n)) f.slots.push_back({"extent", gpu::SlotKind::Texture, gpu::Memory::Scratch, gpu::Format::Depth32Float, gpu::kTexDepthTarget, 4});  // for its samples; nothing is written
   const U stated = places_of(n);
   if (stated) f.slots.push_back({"places"});
   if (stated & view3d::PlacesInShadow) f.slots.insert(f.slots.end(), {{"shares"}, {"asking"}, {"casters", gpu::SlotKind::Bytes, gpu::Memory::Stream}});
@@ -439,22 +566,31 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   for (std::size_t e = 0; e < textures(n).size(); ++e) handles.uses.push_back({SlotRef::input(textures_port(n), std::int32_t(e)), Read, cs});
   handles.cost = Cost{Cost::Fs::fs(5'000'000), {}, {}, std::max(U(textures(n).size()), 1u)};
   PassTemplate copied{"copies' materials", gpu::PassKind::Compute, 0, Axis::None, {{own(Work), ReadWrite, cs}}, {}, {}};
-  if (of_copies(n)) copied.uses.push_back({SlotRef::input(Formulas, std::int32_t(n.inputs[Formulas].size()) - 1), Read, cs});
+  if (tiles) {
+    copied.uses.insert(copied.uses.end(), {{tile_list, Read, cs}, {own(Addresses), Read, cs}, {own(Step), Read, cs}, {own(Reported), ReadWrite, cs}});
+    for (U k = 0; k < n.inputs[Formulas].size(); ++k) copied.uses.push_back({SlotRef::input(Formulas, std::int32_t(k)), Read, cs});
+  } else if (of_copies(n)) copied.uses.push_back({SlotRef::input(Formulas, std::int32_t(n.inputs[Formulas].size()) - 1), Read, cs});
   copied.cost = Cost{Cost::Fs::fs(5'000'000'000), {}, {{"places", Cost::Fs::fs(2'000'000)}}};  // provisional
   PassTemplate find{"find materials", gpu::PassKind::Compute, 0, Axis::None, {{own(Work), ReadWrite, cs}, {own(Slabs), ReadWrite, cs}}, {}, {}};
-  if (listed) find.uses.push_back({SlotRef::output(graph::Port::Main, view3d::ThroughEntries), Read, cs});
+  if (tiles) find.uses.push_back({SlotRef::input(Seen), Read, cs});
+  else if (listed) find.uses.push_back({SlotRef::output(graph::Port::Main, view3d::ThroughEntries), Read, cs});
   else
     for (const U k : {view3d::SurfacesK, view3d::SurfacesS, view3d::SurfacesMore, view3d::SurfacesRest}) find.uses.push_back({SlotRef::input(Seen, 0, k), Read, cs});
-  std::vector<UseTemplate> view = id_step::uses(n);
+  std::vector<UseTemplate> view = tiles ? std::vector<UseTemplate>{{own(Addresses), Read, cs}, {own(Step), Read, cs}, {own(Records), Read, cs}} : id_step::uses(n);
   for (UseTemplate& use : view)
-    if (use.slot == own(id_step::kAddresses)) use.slot = own(Addresses);
+    if (!tiles && use.slot == own(id_step::kAddresses)) use.slot = own(Addresses);
   find.uses.insert(find.uses.end(), view.begin(), view.end());
   PassTemplate addresses = id_step::addresses_pass(n, {Step, Records, Addresses, Meshes});
+  if (tiles) {
+    addresses.uses.resize(4);
+    addresses.uses.push_back({own(Work), Read, cs});
+    for (U k = 0; k < n.inputs[Formulas].size(); ++k) addresses.uses.push_back({SlotRef::input(Formulas, std::int32_t(k)), Read, cs});
+  }
   // What arrives at painted surfaces: first at all their points, then at those that need the longer way (gather_painted.slang).
   PassTemplate gather{"painted surfaces' light", gpu::PassKind::Compute, 0, Axis::None, {}, {}, {}}, fitted{"their light at edges", gpu::PassKind::Compute, 0, Axis::None, {}, {}, {}};
   // Where shaders state places: they say them, those that are the same are made one, and rays are asked for each.
   PassTemplate place{"surfaces' places", gpu::PassKind::Compute, 0, Axis::None, {{own(Work), ReadWrite, cs}, {own(Slabs), Read, cs | gpu::kStageIndirect}}, {}, {}};
-  PassTemplate merge{"places that are one", gpu::PassKind::Compute, 0, Axis::None, {{own(Work), ReadWrite, cs}, {own(Slabs), Read, cs | gpu::kStageIndirect}, {listed ? SlotRef::output(graph::Port::Main, view3d::ThroughEntries) : own(Step), Read, cs}}, {}, {}};
+  PassTemplate merge{"places that are one", gpu::PassKind::Compute, 0, Axis::None, {{own(Work), ReadWrite, cs}, {own(Slabs), Read, cs | gpu::kStageIndirect}, {through(n) ? SlotRef::output(graph::Port::Main, view3d::ThroughEntries) : own(Step), Read, cs}}, {}, {}};
   PassTemplate few{"places' light", gpu::PassKind::Compute, 0, Axis::None, {}, {}, {}}, many{"places' light, by many rays", gpu::PassKind::Compute, 0, Axis::None, {}, {}, {}};
   const auto placed = [&](PlaceSlot s) { return own(slot_of(n, s)); };
   if (stated) {
@@ -470,11 +606,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
     }
   if (lit(n)) {
     PassTemplate more;
-    lit_step::uses(more, n);
-    if (listed) lit_step::front_uses(more, n, cs);
+    if (!tiles) lit_step::uses(more, n);
+    if (through(n)) lit_step::front_uses(more, n, cs);
     addresses.uses.insert(addresses.uses.end(), more.uses.begin(), more.uses.end());
     for (PassTemplate* p : {&gather, &fitted}) {
-      p->uses = {{own(Work), ReadWrite, cs}, {own(p == &gather ? Slabs : Fit), Read, cs | gpu::kStageIndirect}, {listed ? SlotRef::output(graph::Port::Main, view3d::ThroughEntries) : own(Step), Read, cs}};
+      p->uses = {{own(Work), ReadWrite, cs}, {own(p == &gather ? Slabs : Fit), Read, cs | gpu::kStageIndirect}, {through(n) ? SlotRef::output(graph::Port::Main, view3d::ThroughEntries) : own(Step), Read, cs}};
       if (p == &gather) p->uses.push_back({own(Fit), ReadWrite, cs});
       for (const auto* uses : {&view, &more.uses})
         for (const auto& use : *uses)
@@ -498,7 +634,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   // Provisional: engine.surfaces' own, which reads a triangle for each of the same surfaces.
   find.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"pixels", Cost::Fs::fs(400'000)}}};
   // Every shader's dispatches are in one pass: none waits for another, as each point has a record of its own.
-  PassTemplate shade{"materials", gpu::PassKind::Compute, 0, Axis::None, {{own(Work), Read, cs}, {listed ? SlotRef::output(graph::Port::Main, view3d::ThroughLooks) : SlotRef::output(), Write, cs}, {own(Slabs), Read, cs | gpu::kStageIndirect}}, {}, {}};
+  PassTemplate shade{"materials", gpu::PassKind::Compute, 0, Axis::None, {{own(Work), Read, cs}, {through(n) ? SlotRef::output(graph::Port::Main, view3d::ThroughLooks) : SlotRef::output(), Write, cs}, {own(Slabs), Read, cs | gpu::kStageIndirect}}, {}, {}};
   // The kernels find their points from what the view shows.
   for (const UseTemplate& use : find.uses)
     if (use.access == Read && use.slot != SlotRef::output(graph::Port::Main, view3d::ThroughEntries)) shade.uses.push_back(use);
@@ -513,7 +649,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
               {"initialize fits", gpu::PassKind::Copy, 0, Axis::None, {{own(Initial), Read, copy}, {own(Fit), Write, copy}}, {}, {}},
               std::move(handles),
               {"clear see-through heads", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::output(graph::Port::Main, view3d::ThroughHeads), Write, copy}}, {}, {}},
-              listed ? list_pass(n) : PassTemplate{},
+              through(n) ? list_pass(n) : PassTemplate{},
               std::move(copied), std::move(find),
               {"clear places", gpu::PassKind::Fill, 0, Axis::None, {{placed(Places), Write, copy}}, {}, {}},
               {"clear places' lists", gpu::PassKind::Fill, 0, Axis::None, {{placed(Asking), Write, copy}}, {}, {}},
@@ -524,8 +660,9 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   if (!stated) f.passes.erase(f.passes.begin() + Place, f.passes.begin() + Few);
   if (!(stated & view3d::PlacesInShadow)) f.passes.erase(f.passes.begin() + ClearAsking);
   if (!stated) f.passes.erase(f.passes.begin() + ClearPlaces);
-  if (!of_copies(n)) f.passes.erase(f.passes.begin() + Copied);
-  if (!listed) f.passes.erase(f.passes.begin() + ClearHeads, f.passes.begin() + List + 1);
+  if (tiles) std::swap(f.passes[WriteAddresses], f.passes[Initialize]);
+  if (!tiles && !of_copies(n)) f.passes.erase(f.passes.begin() + Copied);
+  if (!through(n)) f.passes.erase(f.passes.begin() + ClearHeads, f.passes.begin() + List + 1);
   if (textures(n).empty()) f.passes.erase(f.passes.begin() + Handles);
   if (!lit(n)) f.passes.erase(f.passes.begin() + InitializeFit);
   f.judged = {{"materials", {Report}}};
@@ -552,18 +689,20 @@ void put_own(const float* model, float (&own)[3][4]) {
 }
 
 void cpu(const CpuContext& c, gpu::DeviceClass cls) {
-  id_step::upload(c);
+  if (!tiled(*c.nodes.front())) id_step::upload(c);
   const FrameData& d = data_of(c.frame);
   const auto& f = d.view();
   const auto& steps = f.source->view->steps;
   const U k = c.nodes.front()->params[2].u;
-  const U margin = view3d::raster_step::target_of(f, c.width, c.height).margin;
+  const bool tiles = tiled(*c.nodes.front());
+  if (tiles) std::memcpy(c.stream[Step].data(), &f.view3d.steps.at(k), sizeof(view3d::StepUniforms));
+  const U margin = tiles ? 0 : view3d::raster_step::target_of(f, c.width, c.height).margin;
   const view3d::SurfaceCamera camera = view3d::surface_camera(steps[std::min<std::size_t>(k, steps.size() - 1)], f.width, f.height, margin);
   std::memcpy(c.stream[Step].data() + c.stream[Step].size() - sizeof camera, &camera, sizeof camera);
   if (lit(*c.nodes.front())) {
     const U light = light_of(*c.nodes.front());
     if (light != k) view3d::raster_step::light_at(c.frame, light, c.stream[Step]);
-    lit_step::put(f, k, light, c.width, c.stream[Records].data() + (c.stream[Records].size() - lit_step::bytes(f)));
+    lit_step::put(f, k, light, tiles ? f.width : c.width, c.stream[Records].data() + (c.stream[Records].size() - lit_step::bytes(f)));
   }
 
   const Layout l = layout_of(c, c.sizes, cls);
@@ -616,7 +755,7 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
     word(U(l.codes_at + d.looks().size()) + i, named);
     view3d::abi::ImageHead head{};
     const scene::Draw3& draw = f.source->scene3->draw(look.draw);
-    if (draw.kind == scene::Draw3::Kind::Mesh) {
+    if (!tiles && draw.kind == scene::Draw3::Kind::Mesh) {
       const auto& skin = f.mesh(look.draw).skin;
       head.uv[0] = skin.uv, head.uv[1] = skin.uv2, head.tangent = skin.tangent, head.color = skin.color, head.value = skin.value, head.stride = 1;
     } else {
@@ -669,8 +808,9 @@ void record(RecordContext& c, const Impl& im) {
   const FrameData& d = data_of(c.frame);
   const Node& node = *c.nodes.front();
   const Layout l = layout_of(c, c.sizes, im.cls);
-  const bool copies = !d.view().view3d.list->copied.empty();
+  const bool tiles = tiled(node), copies = tiles || !d.view().view3d.list->copied.empty();
   U at = c.template_index;
+  if (tiles && at <= Initialize) at = Initialize - at;
   if (at >= InitializeFit && !lit(node)) ++at;
   if (at >= Handles && textures(node).empty()) ++at;
   if (at >= ClearHeads && !through(node)) at += 2;
@@ -682,6 +822,7 @@ void record(RecordContext& c, const Impl& im) {
   if (at >= Few && !(stated & view3d::PlacesInShadow)) at += 2;
   if (at >= Gather && !lit(node)) at += 2;
   const Bytes room = stated ? std::ranges::find(c.sizes.counts, "stated", &Count::name)->total : 0;
+  if (tiles && at == WriteAddresses) return tile_addresses(c, c.pipelines[CsAddresses], d, l);
   if (at == WriteAddresses) return id_step::record_addresses(c, c.pipelines[CsAddresses], lit(node));
   if (at == Initialize || at == InitializeReported || at == Keep) {
     c.list.copy(c.pass, 0, 0, at == Initialize ? l.runs : c.sizes.slots[Reported]);
@@ -732,7 +873,14 @@ void record(RecordContext& c, const Impl& im) {
       e->dispatch(c.pipelines[CsAddresses], &push, sizeof push, 1);
     }
   } else if (at == Copied) {
-    if (l.places) {
+    if (tiles) {
+      const Bytes address = e->address(c.uses[2][0]);
+      const TilePush push{address + lit_step::kLitWords * sizeof(Bytes), e->address(c.uses[1][0]), address + kTileHead,
+                          work + l.tables, work + l.looks, e->address(c.uses[4][0]) + kHead + (l.codes.size() + RestNeeded) * sizeof(U),
+                          U(kTables + 4 * l.codes.size()), l.wears_at, l.copy_first(), U((l.copy_values - l.looks) / sizeof(U)), l.stride, l.places};
+      const U groups = (l.places + 63) / 64;
+      e->dispatch(c.pipelines[CsCopied], &push, sizeof push, std::min(groups, 32768u), (groups + 32767u) / 32768u);
+    } else if (l.places) {
       const view3d::Copies& all = view3d::Copies::of_frame(c.frame, d.view());
       const Bytes product = e->address(c.uses[1][0]);
       const CopiedPush push{product, product + all.places_of(node.params[2].u), product + Bytes(all.head.looks_at) * sizeof(U), work + l.tables, work + l.looks,
@@ -742,9 +890,9 @@ void record(RecordContext& c, const Impl& im) {
       e->dispatch(c.pipelines[CsCopied], &push, sizeof push, std::min(groups, kAcross), (groups + kAcross - 1) / kAcross);
     }
   } else if (at == Find) {
-    const U begin = U(c.chunk.begin), end = U(c.chunk.end), words = widest(d, through(node));
+    const U begin = U(c.chunk.begin), end = U(c.chunk.end), words = widest(d, through(node) || tiles);
     e->bump({c.uses.back().at(0), 0, l.point_room, U(most_blocks(words, lit(node))), 0, gpu::BumpForm::Guarded});
-    const bool listed = through(node);
+    const bool listed = through(node) || tiled(node);
     const U first = listed ? 3 : 6;  // the addresses, after the pool, the slabs and the view's surfaces
     FindPush push{};
     push.shaded = e->address(c.uses[first][0]) + (lit(node) ? lit_step::head_words(node) * sizeof(Bytes) : 0);
@@ -757,6 +905,11 @@ void record(RecordContext& c, const Impl& im) {
       push.k = e->handle(c.uses[2][0]), push.s = e->handle(c.uses[3][0]), push.more = e->handle(c.uses[4][0]), push.rest = e->address(c.uses[5][0]);
     }
     push.room = l.rest_room, push.looks = U(d.looks().size());
+    if (tiles) {
+      push.k = e->address(c.uses[2][1]);
+      push.s = e->address(c.uses[first][0]) + kTileHead;
+      push.looks = l.places;
+    }
     constexpr U kAcross = 32768;  // find_materials.slang's
     if (listed) e->dispatch(c.pipelines[CsFind], &push, sizeof push, std::min(end - begin, kAcross), (end - begin + kAcross - 1) / kAcross);
     else e->dispatch(c.pipelines[CsFind], &push, sizeof push, (c.width + 7) / 8, (end - begin + 7) / 8);
@@ -833,7 +986,7 @@ void record(RecordContext& c, const Impl& im) {
     const auto of_slot = [&](const SlotRef& slot) { return c.uses[std::size_t(std::ranges::find(c.tmpl.uses, slot, &UseTemplate::slot) - c.tmpl.uses.begin())][0]; };
     FoundPush found{work + l.points, 0, work + l.looks, reported() + l.view, 0, 0, 0, work + l.tables + (kTables + 4 * l.codes.size()) * sizeof(U)};
     found.shaded = e->address(of_slot(SlotRef::own(Addresses))) + (lit(node) ? lit_step::head_words(node) * sizeof(Bytes) : 0);
-    if (!through(node)) {
+    if (!through(node) && !tiles) {
       const auto seen = [&](U component) { return of_slot(SlotRef::input(Seen, 0, component)); };
       found.surfaces = e->address(seen(view3d::SurfacesRest)), found.k = e->handle(seen(view3d::SurfacesK)), found.s = e->handle(seen(view3d::SurfacesS)), found.more = e->handle(seen(view3d::SurfacesMore));
     }
@@ -846,7 +999,7 @@ void record(RecordContext& c, const Impl& im) {
       if (place < 0 || im.pipeline[std::size_t(place)] < 0) throw std::logic_error("the shader \"" + shader.name + "\" is not among those its registry was made for");
       const Bytes record = slab * sizeof(Slab);
       const ShadePush push{work + l.points, work + l.runs + (of.runs + ((slab - of.slabs) << of.shift)) * sizeof(Run), work + l.looks, reported() + l.view,
-                           e->address(c.uses[1][through(node) ? 0 : U(view3d::MaterialsRest)]), slabs + record, through(node) ? 0 : e->handle(c.uses[1][view3d::MaterialsFirst])};
+                           e->address(c.uses[1][through(node) || tiles ? 0 : U(view3d::MaterialsRest)]), slabs + record, through(node) || tiles ? 0 : e->handle(c.uses[1][view3d::MaterialsFirst])};
       gpu::Pipeline* const pipeline = c.pipelines[std::size_t(im.pipeline[std::size_t(place)])];
       if (of.reads & kPainted) {
         e->dispatchIndirect(pipeline, &push, sizeof push, c.uses[2][0], record);
@@ -890,7 +1043,7 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
 
 }  // namespace
 
-FrameData::FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_ptr<const package::FrameData> shaders) : view_(std::move(view)), shaders_(std::move(shaders)) {
+FrameData::FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_ptr<const package::FrameData> shaders, std::vector<TileShape> tiles) : view_(std::move(view)), shaders_(std::move(shaders)), tiles_(std::move(tiles)) {
   if (!view_ || !shaders_) throw std::invalid_argument("the surfaces' shaders need their view's and their package's data");
   std::map<ir::Hash, U> call_of;
   for (const auto& c : scene::material_calls(*view_->source->scene3)) {
@@ -944,13 +1097,48 @@ FrameData::FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_
   for (Wear& w : wears_) w.first += U(wears_.size());  // they lie after these
 }
 
+NodeRef add_tiles(GraphBuilder& b, const scene::FrameDescription& d, NodeRef list, std::span<const Input> rows,
+                  std::span<const Input> made, const TodayRoots::Placed& placed, U texel_room) {
+  if (!texel_room || texel_room >= (1u << 31)) throw std::invalid_argument("the flat copies' texel count does not fit a material address");
+  if (placed.how & (view3d::PlacesMove | view3d::PlacesWhole)) throw std::invalid_argument("flat copies ask for light at one moment");
+  return b.add(kTiles, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(U(scene::scene3_steps(d) / 2)), Value::u32(texel_room),
+                        Value::u32(placed.how), Value::u32(placed.opaque), Value::u32(placed.sheer)},
+               {{rows.begin(), rows.end()}, {Input::of(list)}, placed.casts, {made.begin(), made.end()}});
+}
+
+void register_tiles(Registry& r) {
+  std::string error;
+  const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_tiles: " + error); };
+  rows::ensure_form(r);
+  require(view3d::ensure_crowd_tiles_form(r, &error));
+  if (!r.form(kAnswersForm))
+    require(r.add_form({kAnswersForm, {Component{"answers", gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, 16}}, ""}, &error));
+  NodeKind k;
+  k.id = kTiles;
+  k.stage = Stage::Data;
+  k.reuse = Reuse::Frame;
+  const auto& in = *r.kind(view3d::kLitMaterials);
+  PortDecl rows, tiles;
+  rows.name = "rows", rows.list = true, rows.domain = Domain::Data, rows.structure = Structure::Records;
+  tiles.name = "tiles", tiles.domain = Domain::Data, tiles.structure = Structure::Records;
+  k.inputs = {rows, tiles, in.inputs[in.inputs.size() - 2], in.inputs.back()};
+  k.params = in.params;
+  ParamDecl room;
+  room.name = "texel_room", room.type = ParamType::U32;
+  k.params.insert(k.params.begin() + 3, room);
+  k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
+  require(r.add_kind(std::move(k), &error));
+}
+
 void add_materials(Registry& r, std::shared_ptr<const package::Package> package) {
   const auto wears = [](const package::Shader& s) { return eval::on_surface(s.point); };
   if (!package || !r.kind(view3d::kMaterials) || std::ranges::none_of(package->shaders(), wears)) return;
+  register_tiles(r);
   constexpr gpu::DeviceClass cls = gpu::DeviceClass::VulkanCore;
   const bool rays = r.kind(shadows::kPlacedLight) != nullptr;  // and else nothing casts
-  for (const char* kind : {view3d::kMaterials, view3d::kWideMaterials, view3d::kLitMaterials, view3d::kWideLitMaterials, view3d::kThroughMaterials, view3d::kWideThroughMaterials}) {
-    const bool listed = lit_step::makes_through(kind), lit = listed || kind == view3d::kLitMaterials || kind == view3d::kWideLitMaterials;
+  for (const char* kind : {view3d::kMaterials, view3d::kWideMaterials, view3d::kLitMaterials, view3d::kWideLitMaterials, view3d::kThroughMaterials, view3d::kWideThroughMaterials, kTiles}) {
+    const bool tiles = std::string_view(kind) == kTiles;
+    const bool listed = lit_step::makes_through(kind), lit = tiles || listed || kind == view3d::kLitMaterials || kind == view3d::kWideLitMaterials;
     if (lit && !listed && std::ranges::none_of(package->shaders(), [](const auto& s) { return s.point == S::ShaderPoint::PaintedSurface; })) continue;
     Impl im{package, std::vector<std::int64_t>(package->shaders().size(), -1), std::vector<std::int64_t>(package->shaders().size(), -1), 0, cls};
     Implementation i;
@@ -962,16 +1150,17 @@ void add_materials(Registry& r, std::shared_ptr<const package::Package> package)
     const std::vector<std::string> surfaces = {view3d::kSurfacesForm, view3d::kDrawnForm}, shares = {view3d::kLampSharesForm}, around = {view3d::kAroundForm};
     i.forms = {listed ? view3d::kThroughForm : view3d::kMaterialsForm, "", {r.implementation(view3d::kSurfaces, "surfaces.ids")->forms.inputs.at(0), surfaces}};
     if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {shares, around, surfaces, shares, around, {view3d::kLampChangesForm}, {rays ? rays::kSceneForm : view3d::kCopiesForm}});
+    if (tiles) i.forms = {kAnswersForm, "", {{rows::kForm}, {view3d::kCrowdTilesForm}, {rays ? rays::kSceneForm : view3d::kCopiesForm}}};
     i.forms.inputs.push_back(texels);
     auto& x = i.exec;
-    x.modules = {view3d::shaders::addresses(), listed ? view3d::shaders::find_through() : lit ? view3d::shaders::find_painted() : view3d::shaders::find_materials()};
-    x.modules.push_back(view3d::shaders::copied_materials());
+    x.modules = {view3d::shaders::addresses(), tiles ? view3d::shaders::find_tiles() : listed ? view3d::shaders::find_through() : lit ? view3d::shaders::find_painted() : view3d::shaders::find_materials()};
+    x.modules.push_back(tiles ? view3d::shaders::tile_copies() : view3d::shaders::copied_materials());
     x.pipelines = {id_step::addresses_pipeline(), gpu::ComputePipelineDesc{x.modules[1], "csFindMaterials", "materials.find"},
-                   gpu::ComputePipelineDesc{x.modules[2], "csCopiedMaterials", "materials.copies"}};
-    const auto gathers = listed ? view3d::shaders::gather_through() : view3d::shaders::gather_painted();
+                   gpu::ComputePipelineDesc{x.modules[2], tiles ? "csTileCopies" : "csCopiedMaterials", "materials.copies"}};
+    const auto gathers = tiles ? view3d::shaders::gather_tiles() : listed ? view3d::shaders::gather_through() : view3d::shaders::gather_painted();
     x.modules.push_back(gathers);
     for (const char* entry : {"csGather", "csFitted"}) x.pipelines.push_back(gpu::ComputePipelineDesc{gathers, entry, std::string("materials.") + entry});
-    x.modules.push_back(listed ? view3d::shaders::merge_through() : view3d::shaders::merge_places());
+    x.modules.push_back(tiles ? view3d::shaders::merge_tiles() : listed ? view3d::shaders::merge_through() : view3d::shaders::merge_places());
     x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules.back(), "csMerge", "materials.places"});
     if (listed) {
       if (const auto* lists = r.implementation(view3d::kLit, "lit.surfaces")) i.needs = lists->needs;
@@ -997,7 +1186,8 @@ void add_materials(Registry& r, std::shared_ptr<const package::Package> package)
       for (auto& p : shadows::placed::pipelines()) x.pipelines.push_back(std::move(p));
     }
     x.plan = plan;
-    x.outputs = [listed](const SizeContext& c) {
+    x.outputs = [listed, tiles](const SizeContext& c) {
+      if (tiles) return std::vector<std::vector<Bytes>>{{rest_room(c) * 16}};
       return std::vector<std::vector<Bytes>>{listed ? std::vector<Bytes>{Bytes(c.width) * c.height * sizeof(U), rest_room(c) * 16, rest_room(c) * 16} : std::vector<Bytes>{0, rest_room(c) * 16}};
     };
     x.sizes = [](const SizeContext& c) { return sizes(c, cls); };

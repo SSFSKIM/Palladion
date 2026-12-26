@@ -276,6 +276,13 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
     return out;
   };
   if (std::ranges::contains(c.tmpl.uses, SlotRef::input(Seen, 0, SurfacesRest), &UseTemplate::slot)) lit.surfaces = surfaces(Seen, 0);  // engine.shutter.glass reads their raster alone
+  if (c.nodes.front()->kind->id == "engine.materials.tiles") {
+    // Only light at the copy's place is shadowed: there are no screen-space shares.
+    if (!in[2].empty()) lit.shares.where = shares_where(*f.source->scene3);
+    std::vector<Bytes> words(kLitWords);
+    std::memcpy(words.data(), &lit, sizeof lit);
+    return words;
+  }
   lit.shares = shares(Shares, 0, U(in.at(Shares).size()));
   if (!in.at(AllRound).empty()) lit.around = round(AllRound, 0);
   // A kind that has these ports and others of its own (engine.shutter's glass) has something else there.

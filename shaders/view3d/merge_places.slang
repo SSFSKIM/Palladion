@@ -72,7 +72,9 @@ Said saidAt(uint* from, uint* to) {
 
 uint triangleOf(uint* from, uint* to) {
     const PaintedAsk ask = readPaintedAsk(to);
-#ifdef VIEW_THROUGH
+#ifdef VIEW_TILES
+    return 1u + ((from[1] & 0x7fffffffu) - g.tables[4]);
+#elif defined(VIEW_THROUGH)
     return g.entries[from[0] & ~kOfRest].triangle;
 #else
     return surfaceAt(litOf(g.shaded)->surfaces, ask.pixel, ask.surface).triangle;

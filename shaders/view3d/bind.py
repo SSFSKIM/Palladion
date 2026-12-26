@@ -194,6 +194,10 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
     for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "arriving", "lit_through", "whole_lamps", "corners", "corner_values", "triangles", "images", "found_point", "found_points", "find_materials", "painted_points", "painted_asks", "through_surface"):
         emit(name, (here / f"{name}.slang").read_text())
+    for name in ("tile_copies", "tile_draws", "crowd_tiles.h", "copy_values", "row_stands.h"):
+        emit(name, (here / f"{name}.slang").read_text())
+    for name, base in (("find_tiles", "find_materials"), ("merge_tiles", "merge_places"), ("gather_tiles", "gather_painted")):
+        emit(name, "#define VIEW_PAINTED\n#define VIEW_TILES\n" + (here / f"{base}.slang").read_text())
     emit("find_painted", "#define VIEW_PAINTED\n" + (here / "find_materials.slang").read_text())
     emit("find_through", "#define VIEW_PAINTED\n#define VIEW_THROUGH\n" + (here / "find_materials.slang").read_text())
     emit("gather_painted", "#define VIEW_PAINTED\n" + (here / "gather_painted.slang").read_text())

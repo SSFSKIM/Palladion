@@ -52,7 +52,13 @@ bool gathered<let Longer : bool>(uint* from) {
     const LitSpot spot = place == kNoPlace ? spotOf(at.position, at.normal) : spotOf(g.placed, place);
     bool fits = false;
     Varied varied = variesNot();
-#ifdef VIEW_THROUGH
+#ifdef VIEW_TILES
+    Surface s = {};
+    s.triangle = 1u + ((from[1] & 0x7fffffffu) - g.tables[4]);
+    s.flat = at.flatNormal, s.normal = at.normal;
+    const Arriving light = arrivingAt<Longer>(lit, ask.pixel, s, at, spot, told, look.lamps, to, lamps, varied, fits);
+    uint next = 0u;
+#elif defined(VIEW_THROUGH)
     const uint index = from[0] & ~kOfRest;
     const Surface s = throughSurface(g.entries[index], index);
     const Arriving light = throughArriving<Longer>(ask.pixel, s, at, spot, told, look.lamps, to, lamps, varied, fits);

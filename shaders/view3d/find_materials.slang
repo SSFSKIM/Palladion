@@ -18,6 +18,10 @@ import palladion.gpu.bump;
 #include "surfaces.slang"
 #include "found_point.slang"
 #include "painted_asks.slang"
+#ifdef VIEW_TILES
+#include "crowd_tiles.h.slang"
+#include "tile_draws.slang"
+#endif
 
 // A material's runs lie in slabs of 1 << shift, each drawn by dispatches of its own, 64 groups to a row.
 struct Code {
@@ -43,6 +47,13 @@ struct Find {
     Slab* slabs;
     MaterialRun* runs;
     uint2 origin, end;  // px: a multiple of eight, and where the picture or the chunk ends
+#ifdef VIEW_TILES
+    CrowdTiles* tiles;
+    uint room, looks;   // texels, tiles
+    uint* blocks;
+    TileDraw* draws;
+    uint64_t unused;
+#else
     uint4* rest;        // the view's Surfaces; VIEW_THROUGH: the entries, whose pool's counter is the second at `pool`, and the
                         // handles say nothing
     uint room;          // records that there will be for `rest`'s
@@ -50,10 +61,13 @@ struct Find {
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
+#endif
 };
 [[vk::push_constant]] ConstantBuffer<Find> g;
 
+#ifndef VIEW_TILES
 Surfaces surfacesOf() { const Surfaces v = { g.rest, g.k, g.s, g.more }; return v; }
+#endif
 Code codeOf(uint k) { return ((Code*)(g.tables + kTables))[k]; }
 
 static const uint kNone = 0xffffffffu;
@@ -69,7 +83,44 @@ groupshared Atomic<uint> gMask[8];       // the surfaces of the one at hand
 groupshared uint gFirst;                 // where its points begin in its list
 groupshared uint gPool;                  // and those that are not listed, a word; or kNone
 
-#ifdef VIEW_THROUGH
+#ifdef VIEW_TILES
+static const bool kThrough = true;
+static const uint kAcross = 32768u;
+// The crowd has already found each copy once. Every texel is a surface:
+// its own coordinates, footprint and UVs come from the two sides of the tile.
+void writeTile(uint* to, uint index, uint look, uint reads, uint own) {
+    const uint i = tileOf(g.tiles, g.blocks, index);
+    const CrowdTile t = crowdTiles(g.tiles)[i];
+    const TileShape shape = g.draws[look].shape;
+    const uint2 size = tileSize(t);
+    const uint texel = index - t.first;
+    const float2 uv = float2(tileShare(texel % size.x, size.x), tileShare(texel / size.x, size.y));
+    const float2 step = float2(tileStep(size.x), tileStep(size.y));
+    MaterialPoint p = {};
+    p.position = t.corner + uv.x * t.across + uv.y * t.up;
+    p.own = shape.place[0].xyz + uv.x * shape.place[1].xyz + uv.y * shape.place[2].xyz;
+    const float3 normal = cross(t.across, t.up);
+    const float3 eye = g.camera->perspective != 0.0 ? g.camera->origin - p.position : -g.camera->ahead;
+    const Placed placed = placedAt(g.shaded->runs[0].places + i, g.shaded->step);
+    p.front = dot(eye, normal) * placed.side >= 0.0;
+    p.normal = p.flatNormal = (dot(eye, normal) >= 0.0 ? 1.0 : -1.0) * normal / max(length(normal), 1e-30);
+    if ((reads & kReadsUv) != 0u) {
+        p.uv = shape.uv[0][0] + uv.x * shape.uv[0][1] + uv.y * shape.uv[0][2];
+        p.uvX = step.x * shape.uv[0][1], p.uvY = step.y * shape.uv[0][2];
+        const float det = shape.uv[0][1].x * shape.uv[0][2].y - shape.uv[0][2].x * shape.uv[0][1].y;
+        const float3 tangent = t.across * shape.uv[0][2].y - t.up * shape.uv[0][1].y;
+        if (det != 0.0) p.tangent = float4(normalize(tangent) * sign(det), sign(det * dot(normal, p.normal)));
+    }
+    if ((reads & kReadsUv2) != 0u) {
+        p.uv2 = shape.uv[1][0] + uv.x * shape.uv[1][1] + uv.y * shape.uv[1][2];
+        p.uv2X = step.x * shape.uv[1][1], p.uv2Y = step.y * shape.uv[1][2];
+    }
+    writeMaterialPoint(to, reads, kOfRest | index, g.tables[4] + i, p);
+    const PaintedAsk ask = { int2(0), 0u, kNone };
+    writePaintedAsk(to + own, ask);
+}
+
+#elif defined(VIEW_THROUGH)
 static const bool kThrough = true;
 #include "through_surface.slang"
 static const uint kAcross = 32768u;  // groups in a row
@@ -90,7 +141,11 @@ void addRun(Code c, uint mine, MaterialRun r) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
-#ifdef VIEW_THROUGH
+#ifdef VIEW_TILES
+    if (g.tiles->tiles > g.looks) return;
+    const uint from = 256u * (g.origin.x + group.y * kAcross + group.x) + 4u * i, all_ = min(min(g.tiles->texels, g.room), 256u * g.end.x);
+    const uint count = from < all_ ? min(all_ - from, 4u) : 0u;
+#elif defined(VIEW_THROUGH)
     ThroughEntry* entries = (ThroughEntry*)g.rest;
     const uint from = 256u * (g.origin.x + group.y * kAcross + group.x) + 4u * i, all_ = min(min(g.pool[1].used.load(), g.pool[1].capacity), 256u * g.end.x);
     const uint count = from < all_ ? min(all_ - from, 4u) : 0u;
@@ -103,7 +158,11 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
     [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
         look[k] = 0u, code[k] = kNone;
         if (k >= count) continue;
-#ifdef VIEW_THROUGH
+#ifdef VIEW_TILES
+        const uint tile = tileOf(g.tiles, g.blocks, from + k);
+        look[k] = g.tables[kTables + 4u * g.tables[0] + crowdTiles(g.tiles)[tile].draw];
+        if (look[k] != 0u) code[k] = g.tables[g.tables[1] + look[k] - 1u];
+#elif defined(VIEW_THROUGH)
         look[k] = g.tables[kTables + 4u * g.tables[0] + drawOf(SHADED, entries[from + k].triangle)];
         if (look[k] != 0u) code[k] = g.tables[g.tables[1] + look[k] - 1u];
 #else
@@ -114,7 +173,7 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
         else g.counts[g.tables[0]].max(index + 1u);  // the frame is drawn again
 #endif
     }
-#ifndef VIEW_THROUGH
+#if !defined(VIEW_THROUGH) && !defined(VIEW_TILES)
     // Most groups show one surface of one material at every pixel, or nothing that wears one.
     if (i == 0u) gLeast.store(kNone), gMost.store(0u);
     GroupMemoryBarrierWithGroupSync();
@@ -157,7 +216,7 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
 #endif
         const uint room = painted || kThrough ? 0u : g.tables[5];  // of its list
         uint before[4], total = 0u;
-#ifdef VIEW_THROUGH
+#if defined(VIEW_THROUGH) || defined(VIEW_TILES)
         const bool whole = false;
 #else
         const bool whole = !painted && (gMask[0].load() & gMask[1].load()) == kNone;  // all of the pixels' first surfaces, which are not listed
@@ -168,13 +227,13 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
             total += countbits(low) + countbits(high);
         }
         if (i == 0u) {
-#ifndef VIEW_THROUGH
+#if !defined(VIEW_THROUGH) && !defined(VIEW_TILES)
             if (whole) {
                 const MaterialRun r = { materialPlace(p, 0u), kRunPoints | kWholeTile };
                 addRun(c, mine, r);
             }
 #endif
-#ifndef VIEW_THROUGH
+#if !defined(VIEW_THROUGH) && !defined(VIEW_TILES)
             if (!painted) {
                 gFirst = g.counts[g.tables[0] + kTold + mine].add(total);
                 for (uint n = (gFirst + kRunPoints - 1u) / kRunPoints; kRunPoints * n < min(gFirst + total, room); ++n) {  // those that begin here
@@ -201,7 +260,7 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
             if (code[k] != mine) continue;
             code[k] = kNone;
             if (whole && k == 0u) continue;
-#ifndef VIEW_THROUGH
+#if !defined(VIEW_THROUGH) && !defined(VIEW_TILES)
             if (!painted) {
                 const uint place = gFirst + before[k];
                 if (place < room) g.points[g.tables[6] + room * mine + place] = materialPlace(p, k);
@@ -210,6 +269,9 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
             }
 #endif
             if (gPool == kNone) continue;
+#ifdef VIEW_TILES
+            writeTile(g.points + gPool + before[k] * words, from + k, look[k] - 1u, reads, own);
+#else
 #ifdef VIEW_THROUGH
             uint* to = g.points + gPool + before[k] * words;
             const ThroughEntry e = entries[from + k];
@@ -222,7 +284,7 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
             }
 #endif
 #ifdef VIEW_PAINTED
-#ifndef VIEW_THROUGH
+#if !defined(VIEW_THROUGH) && !defined(VIEW_TILES)
             uint* to = g.points + gPool + before[k] * words;
             const Surface s = surfaceAt(surfaces, p, k);
             const uint target = k == 0u ? materialTarget(p) : kOfRest | s.index;
@@ -232,6 +294,7 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
             writeMaterialPoint(to, reads, target, isCopy(SHADED, s.triangle) ? g.tables[4] + chunk.place : look[k] - 1u, at);
             const PaintedAsk ask = { p, k, kNone };
             writePaintedAsk(to + own, ask);
+#endif
 #endif
         }
         GroupMemoryBarrierWithGroupSync();
