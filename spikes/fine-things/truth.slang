@@ -66,15 +66,17 @@ bool reaches(float3 o, float3 d, float least, float most, int not_) {
     }
     return q.CommittedStatus() == COMMITTED_NOTHING;
 }
+static bool sStrand;  // whether the path met a strand first
 // Light along the way back to `o`, of a path that begins there. parts: 0 all, 1 the first arrival of lamps alone, 2 of lamps and sky alone
 float3 light1(float3 o, float3 d, inout Random r, float least, int last, out bool met) {
     const Strand look = strandOf(g.roughness, g.tilt, g.specular);
     float3 sum = 0.0, weight = 1.0;
-    met = false;
+    met = false, sStrand = false;
     for (uint bounce = 0; bounce <= g.most; ++bounce) {
         const Met m = follow(o, d, least, 1e6, last);
         if (m.strand == -2) { if ((bounce > 0u || last >= 0) && (g.part & 1u) == 0u) sum += weight * skyAt(d); break; }
         met = true;
+        if (bounce == 0u) sStrand = m.strand >= 0;
         const float3 v = -d;
         const uint k = g.lamps == 0u ? 0u : min(uint(r.one() * float(g.lamps)), g.lamps - 1u);
         const Lamp l = gLamps[k];
@@ -149,6 +151,7 @@ void csTruth(uint3 t : SV_DispatchThreadID) {
         const float3 d = normalize(g.ahead + g.right * (at.x * g.tan_ * float(g.width) / float(g.height)) - g.up * (at.y * g.tan_));
         bool met;
         const float3 c = light1(g.eye, d, r, 0.0, -1, met);
+        if ((g.part & 4u) != 0u && !sStrand) continue;  // of what shows strands alone
         sum += float4(c, met ? 1.0 : 0.0);
     }
     gSum[p.y * g.width + p.x] += sum;

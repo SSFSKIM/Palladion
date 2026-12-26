@@ -202,4 +202,23 @@ ALL = dict(
 
 
 def make(name):
-    return ALL[name]()
+    """a scene by its name; NAME.evenly: white and in an even light of 1 from everywhere, so that all of it is 1; NAME.K: lit by its lamp K alone"""
+    name, _, how = name.partition(".")
+    z = ALL[name]()
+    if how == "evenly":
+        z["root"][:] = z["tip"][:] = 1
+        z["skin"], z["lamps"], z["sky"], z["exposure"] = np.ones(3), [], np.ones((3, 3)), 1.
+    elif how:
+        z["lamps"], z["sky"] = [z["lamps"][int(how)]], SKY0
+    z["name"] = name + ("." + how if how else "")
+    return z
+
+
+def width(name, h):
+    return (480 if name.startswith("lock") else 960) * h // 540
+
+
+def expose(a):
+    """by which a picture's light is shown: its upper fifth at a middle grey"""
+    lit = a[..., :3][a[..., 3] > .5]
+    return .35 / max(np.percentile(lit.mean(-1), 80), 1e-9)
