@@ -730,8 +730,8 @@ TEST(JobsGpu, AllTheLightIsForPicturesAndNamesWhatItCannotFollow) {
   EXPECT_FALSE(fs::exists(out));
   expect_refused([&] { draw(plain, plain_hash, 16, "present"); }, "ALL_LIGHT_UNSUPPORTED");
   flatbuffers::FlatBufferBuilder b;
-  b.Finish(W::CreateEncodeRequestDirect(b, schema_id(), plain.c_str(), plain_hash.c_str(), settings(b, 16), (daemon.dir / "video.mkv").c_str(), "readback"));
-  expect_refused([&] { daemon.call<W::EncodeReply>("encode", b); }, "ALL_LIGHT_UNSUPPORTED");
+  b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), plain.c_str(), plain_hash.c_str(), settings(b, 16), "readback", "loop"));
+  expect_refused([&] { daemon.call<W::ChunkPlanReply>("chunk_plan", b); }, "ALL_LIGHT_UNSUPPORTED");
 }
 
 // A polished block beside a red one, under a sky that what stands in its way shuts out: the metal mirrors the red.

@@ -320,9 +320,9 @@ def _parser(strict: bool) -> _Parser:
                    help="with motion blur, whether the pixel at a bright edge in 3D is developed place by place: only where it "
                         "moves by little (resting, the default), everywhere (full: smoother streaks for finals, slower) or not (none)")
     p.add_argument("--edges", choices=EDGES, default=None,
-                   help="how the edges of solids are drawn where a frame is sharp (on Linux): by four samples a pixel (samples, a video's "
-                        "default), by how much of the pixel each surface has where the edge can be seen (areas, a picture's), or so at "
-                        "every edge (every, a picture's of a master preset; the cleanest and slowest for a final video)")
+                   help="how the edges of solids are drawn where a frame is sharp (on Linux): by four samples a pixel (samples, the "
+                        "default of a video and of every picture that shows one), by how much of the pixel each surface has where the edge "
+                        "can be seen (areas), or so at every edge (every, a still's of a master preset; the cleanest and slowest for a final video)")
     p.add_argument("--light", choices=LIGHTS, default=None,
                    help="quick: metal and gloss mirror none of the things beside them and show the sky, the lamps and the "
                         "light's mean at their place, for looks while working (default: full)")

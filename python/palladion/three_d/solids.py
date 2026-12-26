@@ -81,7 +81,7 @@ def _direction(direction, what: str):
 def _see_through(node, opacity) -> None:
     """Where a closed thing lets light through, its far side shows, so that side is drawn too."""
     v = fold(opacity)
-    if (is_expr(v) or 0 < v < 1) and not node.sides_stated:
+    if isinstance(node, Surface) and (is_expr(v) or 0 < v < 1) and not node.sides_stated:
         node.double_sided = True
 
 
@@ -149,10 +149,6 @@ class Solid(_Closed):
         if inside is not None:
             self.inside = inside
 
-    def _ways(self, shape):
-        """The way in which its gloss would be drawn out at each point, where its u and v don't say one: its node's `tangents`."""
-        return None
-
     def _made_at(self, p) -> tuple:
         place, turn, size = self._stood  # the mesh is one of size 1, which these make the thing that was asked for
         if is_live(*place, *turn, *size):
@@ -163,6 +159,10 @@ class Solid(_Closed):
                          [2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)],
                          [2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)]])
         return tuple(back @ (np.array(p, float) - np.array(place, float)) / np.array(size, float))
+
+    def _ways(self, shape):
+        """The way in which its gloss would be drawn out at each point, where its u and v don't say one: its node's `tangents`."""
+        return None
 
 
 class Sphere(Solid):
