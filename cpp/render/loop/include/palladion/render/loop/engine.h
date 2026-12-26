@@ -347,7 +347,8 @@ class Engine {
     std::shared_ptr<gpu::ResidentRange> resident;  // a release deliberately later than engine teardown
   };
   Engine(gpu::Device&, EngineOptions, ProductProbe*);
-  void seedJob(EngineJob, std::uint32_t, std::shared_ptr<const Described>);
+  using HashedKeys = std::vector<std::pair<ir::Hash, Key>>;  // by hash
+  void seedJob(EngineJob, std::uint32_t, std::shared_ptr<const Described>, HashedKeys wants = {});
   bool takePosted(Event&);
   ProductProbe* productProbe_ = nullptr;
   // A position of any job, by the core's stream index.
@@ -496,6 +497,7 @@ class Engine {
   bool dead(AttemptId att) const;
   bool stopped(JobId job);  // its commits are refused from now on
   Key keyOf(const ir::Hash& h);
+  std::vector<Key> keysOf(std::span<const ir::Hash>);  // under one taking of the lock
   // Under eM_: whether the attempt keeps a product that is neither stored nor being made. `fits`: publishing it leaves
   // what the frame pins within the derived budget. A lone picture publishes: an author's next edit may change what is drawn
   // over it alone. A frame of several does so where another wants the product, or asked for it before; but not where the

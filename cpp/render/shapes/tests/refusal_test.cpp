@@ -34,11 +34,10 @@ TEST(ShapesRefused, NameWhatIsNotDrawnAndTheEntity) {
   const auto says = [](const std::string& all, const char* part) { return all.find(part) != std::string::npos && all.find("entity 7") != std::string::npos; };
   EXPECT_EQ(why([](auto&) {}), "");
   EXPECT_TRUE(says(why([](auto&) {}, false), "blob store"));
-  EXPECT_TRUE(says(why([](auto& d) { d.maps = {map(Normal)}; }), "leans its normals"));
   EXPECT_TRUE(says(why([](auto& d) { d.maps = {map(Color, false, 1)}; }), "second set"));
   EXPECT_EQ(why([](auto& d) { d.maps = {map(Cut)}; }), "");
   EXPECT_EQ(why([](auto& d) { d.maps = {map(Color, true)}; }), "");
-  EXPECT_EQ(why([](auto& d) { d.maps = {map(Color), map(MetalRoughness), map(Occlusion), map(Emission)}, d.vertex_colors = true; }), "");
+  EXPECT_EQ(why([](auto& d) { d.maps = {map(Color), map(MetalRoughness), map(Occlusion), map(Emission), map(Normal)}, d.vertex_colors = true; }), "");
   const auto copied = std::make_shared<scene::Copied>();
   copied->places = std::make_shared<const eval::RowWork>(), copied->below.resize(1);
   EXPECT_TRUE(says(why([&](auto& d) { d.copied = copied; }), "copied for the rows"));

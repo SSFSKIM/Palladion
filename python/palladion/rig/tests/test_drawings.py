@@ -10,6 +10,7 @@ import pytest
 
 from palladion.core import Group, Path, Scene, Tracker
 from palladion.core.linear import linear_sum
+from palladion.core.nodes import Updater
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.ir import schema_fb as fb
 from palladion.rig.bend import Marks
@@ -148,8 +149,10 @@ def test_a_spring_follows_exactly_and_comes_to_rest(pld_ir, tmp_path) -> None:  
     s = Scene(fps=24)
     s.timeline = s.beat(6)
     late = Tracker(key="late")
-    late.step("value", following(1.0, frequency=2, damping_ratio=.4, dt=1 / 24), during=s.timeline)
-    s.add(late)
+    one = Updater()
+    for node, step in following(late, 1.0, frequency=2, damping_ratio=.4, dt=1 / 24):
+        node.step("value", step, during=s.timeline, updater=one)
+        s.add(node)
     x = [number(f["late"], "value") for f in evaluated(s, tmp_path, pld_ir, "0:144")]
     m = over(1 / 24, 2, .4)
     e = np.array([-1.0, 0])
@@ -170,3 +173,27 @@ def test_the_node_is_the_numbers() -> None:
     terms = [(m, np.array([[float(str(a.value)), float(str(b.value))] for a, b in zip(v[::2], v[1::2])])) for m, v in n.terms]
     assert np.allclose(linear_sum(terms, len(o.shape.points)), o.points([now, later], {"nose": nose}), atol=1e-6)
     assert isinstance(n, type(o.path([now, later]))) and not isinstance(n, Path)
+
+
+def test_one_drawing_is_shown_at_a_time_and_goes_towards_the_next(pld_ir, tmp_path) -> None:  # noqa: F811
+    """A hand of two drawings: open for the first half of the way, a fist from there on, each bent to where the other is."""
+    square = [0, 1, 1, 1, 4]
+    keys = DrawnKeys({"open": {"a": (0, 0), "b": (1, 0), "tip": (.5, 2)}, "fist": {"a": (0, 0), "b": (1, 0), "tip": (.5, 1)}})
+    art = {"open": [((1, 0, 0), square, [(0, 0), (1, 0), (1, 2), (0, 2)])], "fist": [((0, 0, 1), square, [(0, 0), (1, 0), (1, 1), (0, 1)])]}
+    s = Scene(fps=10)
+    s.timeline = s.beat(1)
+    close = Tracker(key="close")
+    close.tween("value", to=(1, 0), during=s.timeline)
+    s.add(close)
+    w = close.read("value", 0)
+    g = keys.nodes(art, {"open": 1 - w, "fist": w}, keep=s.add, during=s.timeline, key="hand")
+    s.add(g)
+    assert [n.key for n in g.children] == ["hand open", "hand fist"]
+    seen = []
+    for f in evaluated(s, tmp_path, pld_ir, "0:10"):
+        u, shown = number(f["close"], "value"), number(f["hand shown"], "value")
+        assert shown == (1 if u > .5 else 0) and abs(number(f["hand weight fist 0"], "value") - u) < 1e-12
+        seen.append(shown)
+    assert seen[0] == 0 and seen[-1] == 1
+    with pytest.raises(ValueError, match="'fist' is among the drawings' marks or among their shapes, and not in both"):
+        keys.nodes({"open": art["open"]}, {"open": 1, "fist": 0}, keep=s.add, during=s.timeline)

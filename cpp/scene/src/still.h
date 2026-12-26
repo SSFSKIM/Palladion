@@ -100,7 +100,8 @@ class StillFinder {
   std::vector<std::uint32_t> seen_;               // per slot, the last search that took it
   std::uint32_t search_ = 0;
   std::vector<std::uint32_t> stack_;
-  std::vector<TimeChange> found_, out_;
+  ChangesByTime found_;  // the scene's alone, once walked
+  std::vector<TimeChange> out_;
   std::vector<std::uint32_t> placed_;
   bool always_ = false;
   // Following is seldom more than a few steps a draw. Once this many are followed or their changes too many to keep, as

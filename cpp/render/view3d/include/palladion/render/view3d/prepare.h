@@ -18,6 +18,7 @@
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/resources.h"
+#include "palladion/render/view3d/turning.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::view3d {
@@ -35,7 +36,11 @@ inline constexpr std::uint32_t kWearsShader = 1u << kFirstImageFrom;
 inline bool says_more(const scene::Draw3& d) {
   return d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z);
 }
-static_assert(kImageKindsFrom + std::uint32_t(schema::SurfaceMapKind::MAX) < 8);
+static_assert(LOOK_SHOWN == kFlagDisplay && LOOK_SAYS_MORE == kFlagMore && LOOK_COLOUR_IMAGE == 1u << kImageKindsFrom << std::uint32_t(schema::SurfaceMapKind::Color) &&
+              LOOK_EMISSION_IMAGE == 1u << kImageKindsFrom << std::uint32_t(schema::SurfaceMapKind::Emission));
+constexpr bool look_turns_at_pixel(std::uint32_t flags) { return LOOK_TURNS_AT_PIXEL(flags); }
+constexpr bool emission_turns_at_pixel(std::uint32_t flags) { return EMISSION_TURNS_AT_PIXEL(flags); }
+static_assert(kImageKindsFrom + std::uint32_t(schema::SurfaceMapKind::Cut) < 8);  // those after it are not drawn yet (validate.cpp)
 
 // Shader records. The band and pool fields not known until recording are zero.
 struct StepUniforms {
@@ -56,7 +61,7 @@ struct StepUniforms {
   // Written with the records (view.cpp): how many chunks the surfaces have, and after how many words of the records those
   // of the cards read as pictures are; and the first chunk of a copy's, after them all.
   std::uint32_t chunks, more, copied;
-  std::uint32_t whole, lobes, pad;  // where a view that draws its lamps' whole light has them (lit_step.h, whole_at), or 0
+  std::uint32_t whole, lobes, reach;  // where a view that draws its lamps' whole light has them (lit_step.h, whole_at), or 0
 };
 static_assert(sizeof(StepUniforms) == 480);
 // A matrix to the clip space of a frame of this size, to that of a picture of `to` in which the frame begins `margin` px in

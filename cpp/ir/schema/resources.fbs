@@ -127,6 +127,8 @@ table PathVerbs {
   /// equal parts of the curve's parameter. Absent: no curve was cut. What counts curves (a trim or a dash by proportion)
   /// counts the ones before the cut; a line that a Close draws is one more, as ever.
   pieces:[uint] (id: 1);
+  /// The stroke's width at each point, as PathData.widths has it: it stays while the points move.
+  widths:[float] (id: 2);
 }
 
 /// The constant matrix of a LinearTerm (package.fbs): `rows` by `columns` finite real entries, a column after another,

@@ -64,10 +64,11 @@ struct CopyDraw {
   std::uint32_t first_step;
   Chunk chunk;  // with all of its triangles
   std::uint32_t chunks;
-  std::uint32_t own[4];  // words in `values` of the first row's colour, metalness, roughness and emission; UINT32_MAX: `look`'s
+  std::uint32_t own[5];  // words in `values` of the first row's colour, metalness, roughness, emission and opacity; UINT32_MAX: `look`'s
+  std::uint32_t params, param_count;  // among the CopyParams after the steps
   Look look;             // which every copy has but for these
 };
-static_assert(sizeof(CopyDraw) == 168);
+static_assert(sizeof(CopyDraw) == 184);
 struct CopyStep {
   float clip[4][4];  // by columns
   float box[3][4];
@@ -81,9 +82,14 @@ struct CopyHead {
   std::uint32_t size[2];
   std::uint32_t first_unit[5], first_chunk[5];
   float reach[2];
-  std::uint32_t chunks_at, places_at, pad[2];
+  std::uint32_t chunks_at, places_at, own_at, own_stride, params_at, pad[3];
 };
-static_assert(sizeof(CopyHead) == 96);
+static_assert(sizeof(CopyHead) == 112);
+/// The first row's value of a number that a shader is called with, a word in the draw's `values`; and the words to the next row's.
+struct CopyParam {
+  std::uint32_t at, width;
+};
+inline constexpr std::uint32_t kCopiesShown = 16;  // the word of the product that says how many places there are
 // copied.slang: where to read where copies stand at some steps.
 struct CopiedPlaces {
   std::uint32_t first, bits, chunks, now, then[8];
@@ -104,9 +110,10 @@ struct CardPicture {
   std::uint32_t products;  // of the addresses after Shaded, the first picture's
   float across[4], from[2];  // cells to pixels
   std::uint32_t rest;      // of the addresses after Shaded, those that follow the pictures': an indirect draw's four words, the bins, their words
-  float depth;             // everywhere on it
+  float depth;             // everywhere on it; or kLeaning: then `plane` has the depth, what it gains by a pixel along x, along y, and its number at the corner of the picture
 };
 static_assert(sizeof(CardPicture) == 64);
+inline constexpr float kLeaning = -1;
 // sort_cards.slang: some tiles of one part of one card's picture.
 struct SortCards {
   std::uint64_t shaded, bins, runs;
@@ -155,7 +162,7 @@ struct RayImage {
   SurfaceImage image;
   std::uint64_t mesh;         // its range's address; 0 for a formula
   std::uint32_t uv, indices;  // in words from there; of a formula, whether its triangles wind the other way about
-  std::uint32_t across, down, more;  // down: of a mesh, whether its vertices are elsewhere
+  std::uint32_t across, down, more;  // down: of a mesh 0, or where its vertices are elsewhere scene::Shape::uv_area's bits, which are not 0
   float opacity;
 };
 static_assert(sizeof(RayImage) == 80);

@@ -1,0 +1,1 @@
+look=vivid bloom=.10 halation=.04 vignette=.15 grain=.006

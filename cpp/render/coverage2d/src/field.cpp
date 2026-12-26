@@ -114,11 +114,14 @@ Paint paint_field(const scene::Draw2& d, const Affine2d& px, int width, int heig
     pictures.push_back(std::move(*at));
   }
   uint32_t grain = 0;
-  if (!f.grain.is_zero())
-    if (auto of = place_image({f.grain}, false, after(px, f.grain_place), resources, store.images())) {
+  if (!f.grain.is_zero()) {
+    const ImageSides sides{f.grain, f.grain_u, f.grain_v};
+    if (!store.images().extent(sides, resources).opaque) throw std::invalid_argument("coverage2d: a grain's numbers in an image with alpha");
+    if (auto of = place_image(sides, false, after(px, f.grain_place), resources, store.images())) {
       grain = uint32_t(pictures.size() * (PICTURE_WORDS / 4));
       pictures.push_back(std::move(*of));
     }
+  }
   auto& w = pictures[first].place;
   w[FIELD_OFFSET] = real(offset), w[FIELD_SOFTNESS] = real(f.softness);
   for (size_t k = 0; k < 4; ++k) w[FIELD_TURN + k] = real(t[k]);

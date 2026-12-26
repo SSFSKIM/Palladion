@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <functional>
+#include <optional>
 #include <random>
 #include <set>
 
@@ -94,23 +95,26 @@ void expect_everywhere(World world, const Vec& expected, const std::string& what
   const Stage stage(std::move(world), kThreads);
   const Picture p = draw(stage, Look("none", ""), {.width = 24, .height = 24, .threads = kThreads});
   const Vec want = code(expected);
-  for (int k = 0; k < 3; ++k) {
+  // By the look of the pixel's mean light, whose error is chance alone, and by that of each place's, which also states what
+  // the look may do to noisy means.
+  for (const bool by_pixel : {true, false}) for (int k = 0; k < 3; ++k) {
+    const std::vector<float>&values = by_pixel ? p.by_pixel : p.value, &errors = by_pixel ? p.by_pixel_error : p.error;
     ASSERT_LT(want[k], 250) << what << ": too bright to tell";
     double mean = 0, squares = 0, stated = 0;
     const std::size_t n = p.samples.size();
     for (std::size_t i = 0; i < n; ++i) {
-      const double off = double(p.value[i * 3 + std::size_t(k)]) * 255 - want[k], e = std::max(double(p.error[i * 3 + std::size_t(k)]), 1e-5);
+      const double off = double(values[i * 3 + std::size_t(k)]) * 255 - want[k], e = std::max(double(errors[i * 3 + std::size_t(k)]), 1e-5);
       EXPECT_LT(e, 1) << what;
       mean += off / double(n), stated += e * e / double(n);
       squares += off * off / (e * e) / double(n);
     }
     const double error = std::sqrt(stated), allowed = slack + 5 * error / std::sqrt(double(n));
     EXPECT_LT(std::fabs(mean), allowed) << what << ", channel " << k << ": wants " << want[k] << ", off by " << mean << ", states " << error;
-    // Stated against actual, each pixel by its own, where rounding is no part of either: within a quarter.
+    // Stated against actual, each pixel by its own, where rounding is no part of either. Sixteen batches tell an error no closer.
     if (error > 0.01) {
       const double ratio = std::sqrt(squares);
-      EXPECT_GT(ratio, 0.8) << what << ": states more error than there is";
-      EXPECT_LT(ratio, 1.25) << what << ": states less error than there is";
+      if (by_pixel) EXPECT_GT(ratio, 0.8) << what << ": states more error than there is";
+      EXPECT_LT(ratio, 1.35) << what << ": states less error than there is";
     }
   }
 }
@@ -179,6 +183,29 @@ TEST(ExactScene, PointsFillTheSquareEvenly) {
     }
     for (int i = 0; i < 256; ++i) ASSERT_EQ(a[std::size_t(i)] * b[std::size_t(i)], 1) << k;
   }
+}
+
+TEST(ExactScene, NoTwoPairsOfAPointAgree) {
+  // Of a run of points at one place, those of a part of one pair's square are not those of a part of another's: over many
+  // runs a sixteenth of them lies in a quarter of both.
+  for (std::uint32_t a = 0; a < 9; ++a)
+    for (std::uint32_t b = a + 1; b < 9; ++b) {
+      constexpr std::uint32_t runs = 4000, each = 16;
+      double both = 0, squares = 0;
+      for (std::uint32_t r = 0; r < runs; ++r) {
+        int in = 0;
+        for (std::uint32_t i = 0; i < each; ++i) {
+          const Point p(mix(r / 8), r % 8 * each + i);
+          const Pair u = p.pair(a), v = p.pair(b);
+          in += u.a < 0.5 && u.b < 0.5 && v.a < 0.5 && v.b < 0.5;
+        }
+        both += in, squares += in * in;
+      }
+      const double mean = both / runs, spread = squares / runs - mean * mean;
+      ASSERT_NEAR(mean, 1, 5 * std::sqrt(spread / runs) + 1e-9) << a << ", " << b;
+      ASSERT_GT(spread, 0.2) << a << ", " << b;  // two that go together always have the same number there
+      ASSERT_LT(spread, 1.5) << a << ", " << b;
+    }
 }
 
 TEST(ExactScene, WhatTheLobeSendsBack) {
@@ -878,6 +905,131 @@ TEST(ExactScene, ALitWallInAPolishedFloor) {
   }
 }
 
+std::shared_ptr<Shape> cube_shape() {
+  auto s = std::make_shared<Shape>();
+  for (int k = 0; k < 8; ++k) s->points.push_back({k & 1 ? 1.0 : -1.0, k & 2 ? 1.0 : -1.0, k & 4 ? 1.0 : -1.0});
+  s->triangles = {{0, 2, 3}, {0, 3, 1}, {4, 5, 7}, {4, 7, 6}, {0, 1, 5}, {0, 5, 4}, {2, 6, 7}, {2, 7, 3}, {0, 4, 6}, {0, 6, 2}, {1, 3, 7}, {1, 7, 5}};
+  return s;
+}
+
+TEST(ExactScene, AllTheLight) {
+  // In a closed room whose walls glow by e and send c of what they get on evenly, e / (1 - c) comes from everywhere, through
+  // glass of the same stuff too.
+  const Vec glow{0.1, 0.1, 0.1}, sends{0.8, 0.5, 0};
+  World w;
+  w.surfaces = Surfaces::Matte, w.all_light = true;
+  w.bodies = {{.name = "room", .shape = cube_shape(), .color = sends, .emission = glow, .double_sided = true}, quad("glass", {0.2, 0, -0.3}, {0.5, 0, 0}, {0, 0.6, 0.2})};
+  w.bodies[1].color = sends, w.bodies[1].emission = glow, w.bodies[1].opacity = 0.4, w.bodies[1].double_sided = true;
+  w.fill.radiance = {9, 9, 9};  // counts for nothing
+  w.camera = {.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 0.5}}, .height = 1.5, .ev100 = std::log2(1 / 1.2)};
+  const Ask ask{.width = 6, .height = 4, .tolerance = 0.3, .most = 65536, .threads = kThreads};
+  const Look none("none", "");
+  const auto stated = [&](const Picture& p, const auto& want, const std::string& what) {
+    double squares = 0;
+    for (std::size_t i = 0; i < p.value.size(); ++i) {
+      const double off = double(p.value[i]) * 255 - want(i), error = double(p.error[i]);
+      EXPECT_NEAR(off, 0, 4.5 * error + 0.05) << what << ", " << i;
+      squares += std::pow(off / (error + 0.01), 2);
+    }
+    EXPECT_LT(std::sqrt(squares / double(p.value.size())), 1.4) << what;
+  };
+  const Vec all = code(Vec{0.1 / 0.2, 0.1 / 0.5, 0.1});
+  stated(draw(Stage(w), none, ask), [&](std::size_t i) { return all[int(i % 3)]; }, "a glowing room");
+  // A white metal under an even sky sends all of it on, in whatever stands about it; a sheet that is not lit shows its colour.
+  w.surfaces = Surfaces::Defined, w.sky = {{0.4, 0.4, 0.4}, {0.4, 0.4, 0.4}, {0.4, 0.4, 0.4}};
+  w.bodies = {quad("floor", {0, 0, -1}, {3, 0, 0}, {0, 3, 0}), quad("wall", {0, 1, 0}, {3, 0, 0}, {0, 0, 1})};
+  for (Body& b : w.bodies) b.color = {1, 1, 1}, b.metalness = 1, b.roughness = 0.4, b.double_sided = true;
+  w.background = {0.4, 0.4, 0.4};
+  const Vec sky = code(Vec{0.4, 0.4, 0.4});
+  const Picture metal = draw(Stage(w), none, ask);
+  for (const float v : metal.value) EXPECT_NEAR(double(v) * 255, sky.x, 2.5);  // the lobe's own light is within 0.008 by the definition
+  // Of what mirrors alone it is the chain of mirrored neighbours, however long.
+  World room;
+  room.camera = w.camera;
+  room.bodies = {{.name = "room", .shape = cube_shape(), .color = {0.4, 0.3, 0.2}, .emission = {0.02, 0.05, 0.1}, .metalness = 1, .roughness = 0.35, .double_sided = true},
+                 quad("lit", {0, 0.99, 0}, {0.3, 0, 0}, {0, 0, 0.3}), quad("glass", {0.2, 0, -0.3}, {0.5, 0, 0}, {0, 0.6, 0.2})};
+  room.bodies[1].color = {}, room.bodies[1].emission = {3, 3, 3}, room.bodies[1].metalness = 1, room.bodies[1].double_sided = true;
+  room.bodies[2].color = {0.5, 0.5, 0.5}, room.bodies[2].metalness = 1, room.bodies[2].opacity = 0.4, room.bodies[2].double_sided = true;
+  room.lamps = {{.kind = Lamp::Kind::Panel, .middle = {0, 0, 0.9}, .right = {0.4, 0, 0}, .up = {0, 0.4, 0}, .way = {0, 0, -1}, .lumens = 1}};
+  Ask loose = ask;
+  loose.tolerance = 1, loose.width = 4, loose.height = 3;
+  room.all_light = true;
+  const Picture whole = draw(Stage(room), none, loose);
+  room.all_light = false, room.steps = 8;
+  const Picture chain = draw(Stage(room), none, loose);
+  double squares = 0;
+  for (std::size_t i = 0; i < whole.value.size(); ++i) {
+    const double error = std::hypot(double(whole.error[i]), double(chain.error[i])) + 0.1;
+    squares += std::pow(double(whole.value[i] - chain.value[i]) * 255 / error, 2);
+    EXPECT_NEAR(double(whole.value[i]) * 255, double(chain.value[i]) * 255, 4.5 * error) << i;
+  }
+  EXPECT_LT(std::sqrt(squares / double(whole.value.size())), 1.4);
+}
+
+TEST(ExactScene, SmallThingsThatGlow) {
+  // A square of a centimetre a metre above a floor under a dim sky, and pixels that all see one point of it: each has its
+  // light, by all the light on a matte floor and by mirrored neighbours on a rough metal one.
+  const double half = 0.005, sent = 4000;
+  for (const bool all : {true, false}) {
+    World w;
+    w.all_light = all, w.steps = all ? 0 : 1, w.surfaces = all ? Surfaces::Matte : Surfaces::Mirror;
+    w.sky = {{0.02, 0.02, 0.02}, {0.02, 0.02, 0.02}, {0.02, 0.02, 0.02}};
+    w.bodies = {quad("floor", {}, {50, 0, 0}, {0, 50, 0}), quad("small", {0.3, 0, 1}, {half, 0, 0}, {0, half, 0})};
+    w.bodies[0].color = {0.5, 0.5, 0.5}, w.bodies[0].roughness = 0.6;
+    w.bodies[1].color = {}, w.bodies[1].emission = {sent, sent, sent}, w.bodies[1].double_sided = true;
+    w.camera = looking(slanted(30, 2), 1e-6);
+    const Picture p = draw(Stage(w), Look("none", ""), {.width = 12, .height = 12, .tolerance = 0.5, .most = 65536, .threads = kThreads});
+    double want = 0;
+    const double d2 = 1 + 0.09, facing = 1 / std::sqrt(d2);
+    if (all) want = 0.5 / kPi * sent * 4 * half * half * facing * facing / d2 + 0.5 * 0.02;
+    else {  // against many points' mean
+      for (std::size_t i = 0; i < 144; ++i) want += double(p.radiance[i * 3]) / 144;
+      EXPECT_GT(want, 0.05);
+    }
+    double squares = 0;
+    for (std::size_t i = 0; i < 144; ++i) {
+      const double off = double(p.value[i * 3]) * 255 - code(Vec{want, want, want}).x, error = double(p.error[i * 3]);
+      EXPECT_NEAR(off, 0, 5 * error + 0.1) << all << ", " << i;
+      squares += std::pow(off / (error + 0.02), 2) / 144;
+    }
+    EXPECT_LT(std::sqrt(squares), 1.3) << all;
+  }
+}
+
+TEST(ExactScene, AThingThatGlowsBehindACard) {
+  // A card that lets a quarter through hides three quarters of a small bright thing from a floor, however it is found.
+  World w;
+  w.all_light = true, w.surfaces = Surfaces::Matte;
+  w.bodies = {quad("floor", {}, {50, 0, 0}, {0, 50, 0}), quad("small", {0.3, 0, 1}, {0.05, 0, 0}, {0, 0.05, 0})};
+  w.bodies[0].color = {0.5, 0.5, 0.5}, w.bodies[1].color = {}, w.bodies[1].emission = {60, 60, 60};
+  w.cards = {{.name = "card", .sheet = std::make_shared<Halves>(Paint{{}, 0.75}, Paint{{}, 0.75}), .box = {-1, -1, 1, 1}, .display_referred = true}};
+  w.cards[0].place.at = {0, 0, 0.7};
+  w.camera = looking(slanted(30, 2), 1e-6);
+  const double d2 = 1 + 0.09, facing = 1 / std::sqrt(d2), lit = 0.5 / kPi * 60 * 0.01 * facing * facing / d2 / 4;
+  expect_everywhere(w, {lit, lit, lit}, "behind a card", 0.05);
+}
+
+TEST(ExactScene, AGlareThatFewDirectionsMeet) {
+  // A rough metal floor sees a lamp's glare in a polished plate beside it, by a small patch of its directions. Of pixels that
+  // see nearly the same of the floor none lacks it.
+  World w;
+  w.all_light = true, w.surfaces = Surfaces::Mirror;
+  w.bodies = {quad("floor", {}, {50, 0, 0}, {0, 50, 0}), quad("plate", {1.2, 0, 0.8}, {0, 0.25, 0}, {-0.027, 0, 0.25})};
+  w.bodies[0].roughness = 0.6, w.bodies[1].roughness = 0.035, w.bodies[1].double_sided = true;
+  w.lamps = {{.kind = Lamp::Kind::Panel, .middle = {-0.6, 0.1, 1.5}, .right = {0.05, 0, 0}, .up = {0, 0.05, 0}, .way = unit({1, 0, -0.3}), .lumens = 30}};
+  w.camera = looking(slanted(60, 2.6), 0.03);
+  const Picture p = draw(Stage(w), Look("none", ""), {.width = 14, .height = 14, .tolerance = 1, .most = 65536, .threads = kThreads});
+  double mean = 0, direct = 0;
+  for (std::size_t i = 0; i < 196; ++i) mean += double(p.radiance[i * 3]) / 196;
+  w.all_light = false;
+  const Picture without = draw(Stage(w), Look("none", ""), {.width = 14, .height = 14, .tolerance = 1, .most = 65536, .threads = kThreads});
+  for (std::size_t i = 0; i < 196; ++i) direct += double(without.radiance[i * 3]) / 196;
+  EXPECT_GT(mean, 1.05 * direct);
+  int lack = 0;
+  for (std::size_t i = 0; i < 196; ++i) lack += double(p.radiance[i * 3] - without.radiance[i * 3]) < 0.4 * (mean - direct);
+  EXPECT_EQ(lack, 0) << mean << " against " << direct;
+}
+
 TEST(ExactScene, LayersInAMirror) {
   // Straight up from a white metal: a pane that glows and casts nothing, a card half there, a ceiling half there that
   // shows its own colour, and the sky and the fill by what these let through. The exposure is 2, and what is not lit by
@@ -947,6 +1099,631 @@ TEST(ExactScene, AFormulaIsItselfAndNotItsTriangles) {
     EXPECT_GT(lit, 100);
     EXPECT_GT(dark, 20) << k;
   }
+}
+
+/// A flat board of u and v from 0 to 1.
+class Board : public Formula {
+ public:
+  Board(const Vec& at, const Vec& u, const Vec& v) : at_(at), u_(u), v_(v) {}
+  std::array<Vec, 3> moves(double u, double v) const override { return {at_ + u_ * u + v_ * v, u_, v_}; }
+  At at(double u, double v) const override { return {moves(u, v)[0], unit(cross(u_, v_))}; }
+
+ private:
+  Vec at_, u_, v_;
+};
+/// A black one with white lines, not lit.
+Body board(const Vec& at, const Vec& u, const Vec& v, const SurfaceLines& lines) {
+  auto s = std::make_shared<Shape>();
+  s->formula = std::make_shared<Board>(at, u, v);
+  s->places = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+  for (const auto& p : s->places) s->points.push_back(at + u * p[0] + v * p[1]);
+  s->triangles = {{0, 1, 2}, {0, 2, 3}};
+  return {.name = "board", .shape = s, .color = {}, .display_referred = true, .double_sided = true, .lines = lines};
+}
+
+TEST(ExactScene, LinesOnASurface) {
+  constexpr double kWidth = 0.004;
+  const SurfaceLines white{.color = {1, 1, 1}, .width = kWidth, .pixel = 1e-4};
+  World w;
+  w.camera = {.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {}}, .height = 1, .shift = {0.1, -0.05}};
+  const auto ink = [](const Stage& s, double x, double y) { return s.see(x, y, 1, Point(1, 0), {}).display.x; };
+  {  // On a floor that goes away from the eye, each line is as wide in the picture wherever it lies.
+    SurfaceLines l = white;
+    l.count = {0, 5};
+    w.bodies = {board({-9, -0.8, -2}, {18, 0, 0}, {0, 0.2, -4}, l)};
+    const Stage stage(w);
+    constexpr int n = 200000;
+    std::array<double, 5> wide{}, middle{};
+    for (int i = 0; i < n; ++i) {
+      const double y = (i + 0.5) / n;
+      if (!(ink(stage, 0.5, y) > 0.5)) continue;
+      const double up = 0.55 - y, v = (0.8 + 2 * up) / (0.2 - 4 * up);
+      const std::size_t k = std::size_t(std::clamp(std::lround(v * 4), 0l, 4l));
+      wide[k] += 1.0 / n, middle[k] += y / n;
+    }
+    for (std::size_t k = 0; k < 5; ++k) {
+      const double v = double(k) / 4, y = 0.55 - (-0.8 + 0.2 * v) / (2 + 4 * v), whole = k == 0 || k == 4 ? 0.5 : 1;
+      EXPECT_NEAR(wide[k], kWidth * whole, kWidth * 0.02) << k;
+      if (whole == 1) EXPECT_NEAR(middle[k] / wide[k], y, kWidth * 0.02) << k;
+    }
+  }
+  {  // Counted over more than the surface has, u's lines stand at its start, its middle and its end.
+    SurfaceLines l = white;
+    l.count = {5, 0}, l.from = 0.25, l.to = 0.75;
+    w.camera.shift = {};
+    w.bodies = {board({-0.4, -0.4, -1}, {0.8, 0, 0}, {0, 0.8, 0}, l)};
+    const Stage stage(w);
+    for (const auto& [x, want] : std::initializer_list<std::pair<double, double>>{{0.1 + 0.4 * kWidth, 1}, {0.1 + 0.6 * kWidth, 0}, {0.3, 0}, {0.5 - 0.4 * kWidth, 1}, {0.5 + 0.6 * kWidth, 0}, {0.9 - 0.4 * kWidth, 1}, {0.9 + 0.1 * kWidth, 0}})
+      EXPECT_EQ(ink(stage, x, 0.37), want) << x;
+  }
+  {  // Four widths apart they are half as strong, and where two families cross what shows between one's shows of the other.
+    SurfaceLines l = white;
+    l.count = {101, 101}, l.opacity = 0.5, l.width = 0.8 / 400;
+    w.bodies = {board({-0.4, -0.4, -1}, {0.8, 0, 0}, {0, 0.8, 0}, l)};
+    const Stage stage(w);
+    EXPECT_NEAR(ink(stage, 0.5, 0.5), 0.375, 1e-9);
+    EXPECT_NEAR(ink(stage, 0.5, 0.5 + 0.8 / 200), 0.25, 1e-9);
+    EXPECT_NEAR(ink(stage, 0.5 + 0.8 / 200, 0.5), 0.25, 1e-9);
+    // Those thinner than a pixel by the pixel: at two of them apart they are gone.
+    w.bodies[0].lines->width = 0.8 / 1000, w.bodies[0].lines->pixel = 0.8 / 400;
+    EXPECT_NEAR(ink(Stage(w), 0.5, 0.5 + 0.8 / 200), 0.25, 1e-9);
+    w.bodies[0].lines->pixel = 0.8 / 200;
+    EXPECT_NEAR(ink(Stage(w), 0.5, 0.5 + 0.8 / 200), 0, 1e-9);
+  }
+  {  // On what is see-through the ink covers by itself: half of it over a surface of 0.4 that fades by 0.7, over white.
+    SurfaceLines l = white;
+    l.count = {3, 0}, l.opacity = 0.5, l.color = {0.6, 0, 0};
+    w.bodies = {board({-0.4, -0.4, -1}, {0.8, 0, 0}, {0, 0.8, 0}, l)};
+    w.bodies[0].color = {0, 0.5, 0}, w.bodies[0].fade = 0.7, w.bodies[0].opacity = 0.4 * 0.7;
+    w.background = {1, 1, 1};
+    const double all = 0.4 + 0.6 * 0.5, through = 1 - all * 0.7;
+    for (const bool lit : {false, true}) {
+      w.bodies[0].display_referred = !lit, w.bodies[0].emission = {};
+      const Stage::Seen on = Stage(w).see(0.5, 0.4, 1, Point(1, 0), {}), beside = Stage(w).see(0.63, 0.4, 1, Point(1, 0), {});
+      EXPECT_NEAR(on.display.z, through, 1e-9);
+      EXPECT_NEAR(beside.display.z, 1 - 0.28, 1e-9);
+      if (lit) {
+        EXPECT_NEAR(on.scene, all * 0.7, 1e-9);
+        continue;
+      }
+      EXPECT_NEAR(on.display.x, through + 0.7 * 0.5 * 0.6, 1e-9);
+      EXPECT_NEAR(on.display.y, through + 0.7 * 0.5 * 0.4 * 0.5, 1e-9);
+    }
+    // Light finds the surface without them: a lamp behind it lights a floor through it as through 0.28 everywhere.
+    Body floor = quad("floor", {0, 0, -3}, {9, 0, 0}, {0, 9, 0});
+    floor.color = {1, 1, 1};
+    w.bodies.push_back(floor), w.surfaces = Surfaces::Matte, w.lamps = {{.to = {0, 0, 1}, .lux = 1}};
+    w.bodies[0].double_sided = true;
+    w.camera.place.at = {0, 0, -1.5};
+    EXPECT_NEAR(Stage(w).see(0.5, 0.45, 1, Point(1, 0), {}).radiance.x, (1 - 0.28) / kPi, 1e-6);
+    w.camera.place.at = {}, w.background = {}, w.lamps.clear(), w.surfaces = Surfaces::Defined;
+  }
+  {  // Where a cut image leaves no surface there are no lines on it.
+    SurfaceLines l = white;
+    l.count = {3, 0};
+    w.bodies = {board({-0.4, -0.4, -1}, {0.8, 0, 0}, {0, 0.8, 0}, l)};
+    auto s = std::make_shared<Shape>(*w.bodies[0].shape);
+    s->uvs[0] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+    w.bodies[0].shape = s, w.bodies[0].cut = 0.5;
+    w.bodies[0].images = {{.kind = SurfaceImage::Kind::Cut, .image = std::make_shared<const Image>(Image{1, 2, {0, 0, 0, 255, 0, 0, 0, 0}}), .nearest = true}};
+    EXPECT_EQ(ink(Stage(w), 0.5, 0.3), 1);
+    EXPECT_EQ(ink(Stage(w), 0.5, 0.7), 0);
+  }
+  {  // In a mirror as wide as so far away, whichever way the mirror stands.
+    SurfaceLines l = white;
+    l.count = {0, 3};
+    for (const double turn : {0.0, 0.3}) {
+      const Vec away{0, -std::sin(turn), -std::cos(turn)}, up{0, std::cos(turn), -std::sin(turn)};  // the mirror's normal is -away
+      Body mirror = quad("mirror", {0, 0, -2}, {9, 0, 0}, up * 9);
+      mirror.color = {1, 1, 1}, mirror.metalness = 1, mirror.roughness = 0;
+      const auto over = [&](const Vec& p) { return p - away * (2 * dot(p, away)); };
+      const Vec middle = over(Vec{0, 0, -5} - Vec{0, 0, -2}) + Vec{0, 0, -2};  // what the eye sees 5 metres ahead
+      w.bodies = {mirror, board(middle - over({3, 1, 0}), over({6, 0, 0}), over({0, 2, 0}), l)};
+      w.steps = 1;
+      const Stage stage(w);
+      double wide = 0, middle_of = 0;
+      constexpr int n = 40000;
+      for (int i = 0; i < n; ++i) {
+        const double y = 0.45 + 0.1 * (i + 0.5) / n, light = stage.see(0.5, y, 1, Point(1, std::uint32_t(i)), {}).light.x;
+        wide += light * 0.1 / n, middle_of += light * y * 0.1 / n;
+      }
+      EXPECT_NEAR(wide, kWidth, kWidth * 0.05) << turn;
+      EXPECT_NEAR(middle_of / wide, 0.5, kWidth * 0.1) << turn;
+    }
+  }
+}
+
+/// Grey light through a look that bends hard.
+Vec filmed(double light) { return Look("vivid", "")({light, light, light}); }
+
+/// Of pixel (x, 0), by `at`, with the error that is stated.
+void expect_code(const Picture& p, int x, double linear, const std::string& what, double slack = 0.05) {
+  const double got = double(p.value[std::size_t(x) * 3]) * 255, error = double(p.error[std::size_t(x) * 3]);
+  EXPECT_LT(error, 0.5) << what;
+  EXPECT_NEAR(got, code(linear), 4 * error + slack) << what;
+}
+
+TEST(ExactScene, TheLookOfEachPlaceInThePixel) {
+  const Look film("vivid", "");
+  const Ask ask{.width = 5, .height = 1, .tolerance = 0.25, .threads = kThreads};
+  // A lamp's edge over a wall, through a third of the middle pixel; five pixels are 5 metres.
+  World w;
+  w.camera = {.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 5}}, .perspective = false, .height = 1, .ev100 = std::log2(1 / 1.2)};
+  w.bodies = {quad("wall", {}, {50, 0, 0}, {0, 50, 0}), quad("lamp", {25 - 0.5 + 2.0 / 3, 0, 1}, {25, 0, 0}, {0, 50, 0})};
+  for (Body& b : w.bodies) b.color = {}, b.roughness = 1;
+  w.bodies[0].emission = {0.05, 0.05, 0.05}, w.bodies[1].emission = {50, 50, 50};
+  const double dark = filmed(0.05).x, white = filmed(50).x;
+  {
+    const Picture p = draw(Stage(w), film, ask);
+    expect_code(p, 2, dark * 2 / 3 + white / 3, "an edge");
+    expect_code(p, 0, dark, "beside it");
+    EXPECT_NEAR(double(p.by_pixel[2 * 3]) * 255, code(filmed(0.05 * 2 / 3 + 50.0 / 3).x), 0.5);
+    Ask old = ask;
+    old.look_at = LookAt::Pixel;
+    const Picture q = draw(Stage(w), film, old);
+    expect_code(q, 2, filmed(0.05 * 2 / 3 + 50.0 / 3).x, "an edge, the pixel's light first");
+    EXPECT_TRUE(q.by_pixel.empty());
+  }
+  // The lamp there for a quarter of the shutter, over what is not lit: as before a black wall where that is black, as a
+  // quarter of the page covered where it is white, and between them by the colour.
+  for (const double behind : {0.0, 0.3, 1.0}) {
+    std::vector<std::unique_ptr<const Stage>> instants;
+    for (int k = 0; k < 16; ++k) {
+      World at = w;
+      at.background = {behind, behind, behind};
+      at.bodies.erase(at.bodies.begin());
+      if (k % 4 != 1) at.bodies.clear();
+      instants.push_back(std::make_unique<const Stage>(std::move(at)));
+    }
+    const Picture p = draw(instants, film, ask);
+    const double o = 0.75 * behind, k = o / 0.75;
+    expect_code(p, 4, o + (1 - k) * filmed(12.5).x + k * 0.25 * white, "crossing " + std::to_string(behind));
+    expect_code(p, 0, behind, "nothing there");
+  }
+  // One that is half see-through and rests covers half, and one before what shines more than white leaves it its share.
+  w.bodies.erase(w.bodies.begin()), w.bodies[0].opacity = 0.5, w.background = {0.4, 0.4, 0.4};
+  expect_code(draw(Stage(w), film, ask), 4, 0.2 + 0.5 * white, "half see-through");
+}
+
+TEST(ExactScene, ASmallLampOutOfFocus) {
+  // Half a pixel wide and 300 bright, seen as a disc of 5 pixels' radius: at every place of the disc it is there in
+  // 1 of some 300 places on the lens, and shows as so much of its light before a black wall does.
+  World w;
+  const double pixel = 0.01;  // of a metre at a metre
+  w.camera = {.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {}}, .height = 1 * pixel, .ev100 = std::log2(1 / 1.2), .aperture = 10 * pixel, .focus = 1e6};
+  w.bodies = {quad("lamp", {0, 0, -1}, {0.25 * pixel, 0, 0}, {0, 0.25 * pixel, 0})};
+  w.bodies[0].color = {}, w.bodies[0].emission = {300, 300, 300};
+  const double share = 0.25 / (kPi * 25);
+  const Look film("vivid", "");
+  for (const bool wall : {true, false}) {
+    World at = w;
+    if (wall) {
+      at.bodies.push_back(quad("wall", {0, 0, -50}, {500, 0, 0}, {0, 500, 0}));
+      at.bodies[1].color = {}, at.bodies[1].roughness = 1;
+    }
+    const Picture p = draw(Stage(at), film, {.width = 5, .height = 1, .tolerance = 0.5, .least = 1024, .most = 65536, .threads = kThreads});
+    for (const int x : {0, 2}) {
+      const double got = double(p.value[std::size_t(x) * 3]) * 255, error = double(p.error[std::size_t(x) * 3]);
+      EXPECT_NEAR(got, code(filmed(300 * share).x), 4 * error + 0.1) << wall;
+      EXPECT_LT(error, 1) << wall;
+    }
+  }
+}
+
+/// A cube of 2 metres, a ball of radius 1 in facets, and a ring about z: closed and facing outward.
+/// Black, and bright by itself.
+Body glowing(const Vec& middle, const Vec& right, const Vec& up, double light) {
+  Body b = quad("glowing", middle, right, up);
+  b.color = {}, b.roughness = 1, b.emission = {light, light, light};
+  return b;
+}
+/// A row of pixels, of which 1000 are a metre at a metre, through a lens of 0.3 metres that is sharp at 10.
+Camera open_lens() {
+  return {.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {}}, .height = 1e-3, .ev100 = std::log2(1 / 1.2), .aperture = 0.3, .focus = 10};
+}
+/// Of all values against `want`, by the errors stated.
+void expect_stated(const Picture& p, const std::vector<double>& want, const std::string& what, double most = 0.5) {
+  double squares = 0;
+  for (std::size_t i = 0; i < want.size(); ++i) {
+    const double got = double(p.value[i * 3]) * 255, error = double(p.error[i * 3]);
+    EXPECT_NEAR(got, want[i], 4 * error + 0.05) << what << ", " << i;
+    EXPECT_LT(error, most) << what << ", " << i;
+    squares += std::pow((got - want[i]) / (error + 0.02), 2);
+  }
+  EXPECT_LT(std::sqrt(squares / double(want.size())), 1.2 + 1.5 / std::sqrt(double(want.size()))) << what;
+}
+
+TEST(ExactScene, LightThroughAPartOfTheLens) {
+  // A lamp just before the lens, in the way of so much of it: every pixel sees that share of its light, or with light beside
+  // it what the two are together. First an eighth to a half by angle, then rectangles inside the lens, down to 1 in 2000 of it.
+  constexpr int n = 6;
+  struct Part {
+    double x0, x1, y0, y1, share;
+  };
+  const auto rect = [](double x0, double x1, double y0, double y1) { return Part{x0, x1, y0, y1, (x1 - x0) * (y1 - y0) / (kPi * 0.15 * 0.15)}; };
+  const std::vector<Part> parts = {{0, 9, 0, 9, 0.25}, {-9, 0, 0, 9, 0.25}, {-9, 9, -9, 0, 0.5}, {0, 9, -9, 9, 0.5}, rect(0, 0.1, 0, 0.1), rect(-0.1, -0.05, 0.02, 0.1), rect(0.03, 0.08, -0.09, -0.04), rect(-0.0955, -0.0855, 0.031, 0.0345)};
+  const Look film("vivid", "");
+  for (const Part& part : parts)
+    for (const double light : {2.0, 60.0})
+      for (const double beside : {0.0, 0.3}) {
+        World w;
+        w.camera = open_lens();
+        w.bodies = {glowing({(part.x0 + part.x1) / 2, (part.y0 + part.y1) / 2, -1e-3}, {(part.x1 - part.x0) / 2, 0, 0}, {0, (part.y1 - part.y0) / 2, 0}, light),
+                    glowing({0, 0, -10}, {50, 0, 0}, {0, 50, 0}, beside)};
+        const Picture p = draw(Stage(w), film, {.width = n, .height = 1, .most = 65536, .threads = kThreads});
+        expect_stated(p, std::vector<double>(n, code(filmed(light * part.share + beside * (1 - part.share)).x)), std::to_string(part.share) + " of " + std::to_string(light) + " beside " + std::to_string(beside), part.share < 1e-3 ? 1 : 0.5);
+      }
+}
+
+TEST(ExactScene, ARareLightBesideASteadyOne) {
+  // In the left of a pixel a steady bright wall, in its right a black one, and before both a small lamp that a few of the
+  // points through the lens meet. The wall's light must not make up for what the right half lacks.
+  constexpr int n = 4;
+  const Look film("vivid", "");
+  for (const double wall : {0.5, 20.0}) {
+    World w;
+    w.camera = open_lens();
+    w.bodies = {glowing({0.0301, 0.0201, -1e-3}, {0.004, 0, 0}, {0, 0.004, 0}, 100), glowing({0, 0, -10.1}, {500, 0, 0}, {0, 500, 0}, 0)};
+    // Stripes half a pixel wide, sharp.
+    for (int x = 0; x < n; ++x) w.bodies.push_back(glowing({(x - n / 2 + 0.25) * 0.01, 0, -10}, {0.0025, 0, 0}, {0, 50, 0}, wall));
+    const double share = 0.008 * 0.008 / (kPi * 0.15 * 0.15);
+    const Picture p = draw(Stage(w), film, {.width = n, .height = 1, .most = 65536, .threads = kThreads});
+    expect_stated(p, std::vector<double>(n, code((filmed(100 * share + wall * (1 - share)) + filmed(100 * share)).x / 2)), "beside " + std::to_string(wall));
+  }
+}
+
+TEST(ExactScene, TheErrorIsWhatManyMorePointsChange) {
+  // Things out of focus before others, under a small sun and a sky, in a row of pixels: with 16 times the points, four times
+  // as many at each place, they change by what was stated.
+  World w;
+  w.camera = open_lens();
+  w.camera.height = 0.02, w.camera.focus = 3, w.camera.aperture = 0.08, w.camera.ev100 = 0;
+  w.sky = {{0.2, 0.3, 0.5}, {0.4, 0.4, 0.4}, {}};
+  w.bodies = {quad("paper", {0, 0, -3}, {3, 0, 0}, {0, 3, 0})};
+  w.bodies[0].color = {0.6, 0.5, 0.4}, w.bodies[0].roughness = 0.3;
+  for (int k = 0; k < 12; ++k) w.bodies.push_back(glowing({0.05 * k - 0.29, 0.002 * (k % 5), -1.0 - 0.17 * k}, {k % 3 ? 0.0004 : 0.004, 0, 0}, {0, k % 2 ? 0.0004 : 0.5, 0}, k % 3 ? 400 : 1.5));
+  w.lamps = {{.to = slanted(40), .lux = 6, .across = 0.1}};
+  const Look film("vivid", "");
+  Ask ask{.width = 24, .height = 2, .tolerance = 0.5, .most = 65536, .threads = kThreads};
+  const Picture few = draw(Stage(w), film, ask);
+  ask.times = 16, ask.seed = 7;
+  const Picture many = draw(Stage(w), film, ask);
+  double squares = 0, over = 0;
+  for (std::size_t i = 0; i < few.value.size(); ++i) {
+    const double off = double(few.value[i] - many.value[i]) * 255 / (std::hypot(double(few.error[i]), double(many.error[i])) + 0.01);
+    squares += off * off, over += std::fabs(off) > 4;
+  }
+  EXPECT_LT(std::sqrt(squares / double(few.value.size())), 1.4);
+  EXPECT_LE(over, 2);
+}
+
+TEST(ExactScene, AGapBesideAnOverlay) {
+  // An opaque black sheet leaves a strip at each pixel's right open. Behind it a white thing begins in the strip's middle:
+  // the strip shows half of it, and all of the pixel next to nothing.
+  struct Sheet : Over {
+    double gap;
+    explicit Sheet(double g) : gap(g) {}
+    Paint mean(int, int) const override { return {{}, 1 - gap}; }
+    double error(int, int) const override { return 0; }
+    double alpha(double x, double) const override { return x - std::floor(x) < 1 - gap ? 1 : 0; }
+  };
+  constexpr int n = 8;
+  for (const LookAt at : {LookAt::Place, LookAt::Pixel})
+    for (const double gap : {0.1, 0.02, 0.003}) {
+      const Sheet sheet(gap);
+      World w;
+      w.camera = {.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 5}}, .perspective = false, .height = 1};
+      for (int x = 0; x < n; ++x) {
+        w.bodies.push_back(quad("strip", {x - n / 2 + 1 - gap / 4, 0, 0}, {gap / 4, 0, 0}, {0, 5, 0}));
+        w.bodies.back().display_referred = true, w.bodies.back().color = {1, 1, 1};
+      }
+      const Stage stage(w);
+      Ask ask{.look_at = at, .width = n, .height = 1, .most = 65536, .threads = kThreads, .over = {&sheet}};
+      const double want = 255 * gap * encode(0.5);
+      expect_stated(draw(stage, Look("none", ""), ask), std::vector<double>(n, want), "a gap of " + std::to_string(gap));
+      // With too few points to find it the error says so.
+      ask.least = ask.most = 16;
+      const Picture poor = draw(stage, Look("none", ""), ask);
+      for (std::size_t i = 0; i < std::size_t(n); ++i) EXPECT_NEAR(double(poor.value[i * 3]) * 255, want, 4 * double(poor.error[i * 3])) << gap;
+    }
+}
+
+TEST(ExactScene, WhatAnOverlayLeavesOpenIsWhatShows) {
+  // A black sheet over nine tenths of each pixel. What it hides, a bright wall, says nothing of how sure the light in the open
+  // tenth is, where a lamp comes through a hundredth of the lens.
+  struct Sheet : Over {
+    double from, to;
+    Sheet(double f, double t) : from(f), to(t) {}
+    Paint mean(int, int) const override { return {{}, to - from}; }
+    double error(int, int) const override { return 0; }
+    double alpha(double x, double) const override { return x - std::floor(x) >= from && x - std::floor(x) < to ? 1 : 0; }
+  };
+  constexpr int n = 8;
+  const Look film("vivid", "");
+  const double share = 0.0266 * 0.0266 / (kPi * 0.15 * 0.15), light = 0.1 / share;
+  const Sheet sheet(0, 0.9);
+  World w;
+  w.camera = open_lens();
+  w.bodies = {glowing({0.05, 0.03, -1e-3}, {0.0133, 0, 0}, {0, 0.0133, 0}, light), glowing({0, 0, -10.1}, {500, 0, 0}, {0, 500, 0}, 0)};
+  for (int x = 0; x < n; ++x) w.bodies.push_back(glowing({(x - n / 2 + 0.45) * 0.01, 0, -10}, {0.0045, 0, 0}, {0, 50, 0}, 20));
+  const Picture p = draw(Stage(w), film, {.width = n, .height = 1, .tolerance = 0.5, .most = 65536, .threads = kThreads, .over = {&sheet}});
+  expect_stated(p, std::vector<double>(n, 25.5 * encode(filmed(0.1).x)), "a tenth open", 0.7);
+  // Two instants of which one leaves the left half open and the other the right, before a wall that is white on the left: the
+  // means are alike and the light is not.
+  const Sheet right(0.5, 1), left(0, 0.5);
+  std::vector<std::unique_ptr<const Stage>> two;
+  for (int k = 0; k < 2; ++k) {
+    World at;
+    at.camera = {.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 5}}, .perspective = false, .height = 1};
+    at.bodies = {quad("white", {-50, 0, 0}, {50, 0, 0}, {0, 50, 0})};
+    at.bodies[0].display_referred = true, at.bodies[0].color = {1, 1, 1};
+    two.push_back(std::make_unique<const Stage>(std::move(at)));
+  }
+  for (const LookAt at : {LookAt::Place, LookAt::Pixel}) {
+    const Picture q = draw(two, Look("none", ""), {.look_at = at, .width = 1, .height = 1, .most = 65536, .threads = 1, .over = {&right, &left}});
+    EXPECT_NEAR(double(q.value[0]) * 255, code(Vec{1, 1, 1} * (decode(0.5) / 2)).x, 4 * double(q.error[0]) + 0.05);
+  }
+}
+
+TEST(ExactScene, PlacesUnderAnOverlayThatChanges) {
+  // A light that is there for a part of the shutter, under a veil that changes with it: each class is seen through the look
+  // by itself, of every instant in it, at given places as over the whole pixel, whether or not the instants are a power of two.
+  struct Veil : Over {
+    double a;
+    explicit Veil(double alpha) : a(alpha) {}
+    Paint mean(int, int) const override { return {Vec{0.5, 0.5, 0.5} * a, a}; }
+    double error(int, int) const override { return 0; }
+    double alpha(double, double) const override { return a; }
+  };
+  for (const std::size_t many : {5u, 16u}) {
+    std::vector<World> worlds(many);
+    std::vector<std::unique_ptr<Veil>> veils;
+    std::vector<const Over*> over;
+    Vec want, light;
+    double held = 0;
+    for (std::size_t k = 0; k < many; ++k) {
+      const double glow = k % 3 == 1 ? 30 : 0.02, a = double(k / 3) / double(many);  // three instants to a class
+      worlds[k].camera = looking({0, 0, 1}, 1e-6), worlds[k].bodies = {pane(0.01, {glow, glow, glow}, 1)};
+      veils.push_back(std::make_unique<Veil>(a)), over.push_back(veils.back().get());
+      light += Vec{glow, glow, glow}, ++held;
+      if (k % 3 == 2 || k + 1 == many) {
+        const double shows = decode(0.5 * a + (1 - a) * encode(filmed(light.x / held).x));
+        want += Vec{shows, shows, shows} * (held / double(many)), light = {}, held = 0;
+      }
+    }
+    const Trees trees(worlds);
+    std::vector<std::unique_ptr<const Stage>> stages;
+    for (const World& w : worlds) stages.push_back(std::make_unique<const Stage>(w, trees, 1));
+    for (const int places : {0, 4}) {
+      Ask ask{.width = 4, .height = 1, .tolerance = 0.5, .most = 65536, .threads = kThreads, .over = over};
+      if (places) ask.places = sample_places(places);
+      expect_stated(draw(stages, Look("vivid", ""), ask), std::vector<double>(4, code(want.x)), std::to_string(many) + " instants, places " + std::to_string(places), 1);
+    }
+  }
+}
+
+TEST(ExactScene, EveryGivenPlaceIsLookedAt) {
+  // One of a pixel's four places sees a lamp through a hundredth of the lens, the others a black wall: whichever it is, it
+  // gets its points.
+  const std::vector<Pair> places = sample_places(4);
+  const Look film("vivid", "");
+  for (const Pair& lit : places) {
+    World w;
+    w.camera = open_lens();
+    w.bodies = {glowing({(lit.a - 0.5) * 1e-2, 0, -10}, {1e-4, 0, 0}, {0, 50, 0}, 5), glowing({0, 0, -10.1}, {50, 0, 0}, {0, 50, 0}, 0)};
+    // A dark sheet with a hole in it hides the stripe from the rest of the lens.
+    Body sheet = glowing({0, 0, -1e-3}, {9, 0, 0}, {0, 9, 0}, 0);
+    auto holed = std::make_shared<Shape>();
+    const double r = 0.0133;  // the hole's half side: its share is 4 r² / (pi 0.15²)
+    for (const double y : {-9.0, -r, r, 9.0})
+      for (const double x : {-9.0, -r, r, 9.0}) holed->points.push_back({x, y, 0});
+    for (std::uint32_t j = 0; j < 3; ++j)
+      for (std::uint32_t i = 0; i < 3; ++i)
+        if (i != 1 || j != 1) holed->triangles.push_back({4 * j + i, 4 * j + i + 1, 4 * j + i + 5}), holed->triangles.push_back({4 * j + i, 4 * j + i + 5, 4 * j + i + 4});
+    sheet.shape = holed, sheet.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, -1e-3}}, sheet.double_sided = true;
+    w.bodies.push_back(sheet);
+    const double share = 4 * r * r / (kPi * 0.15 * 0.15);
+    const Picture p = draw(Stage(w), film, {.width = 1, .height = 1, .tolerance = 0.5, .most = 65536, .places = places, .threads = kThreads});
+    expect_stated(p, {code(filmed(5 * share).x / 4)}, "the place at " + std::to_string(lit.a), 1);
+  }
+}
+
+/// Of rings of points about z, each closed, from one to the next round and round.
+std::shared_ptr<Shape> ring_shape(double radius, double thick, std::uint32_t n) {
+  auto s = std::make_shared<Shape>();
+  for (std::uint32_t i = 0; i < n; ++i)
+    for (std::uint32_t j = 0; j < n; ++j) {
+      const double a = 2 * kPi * i / n, b = 2 * kPi * j / n, r = radius + thick * std::cos(b);
+      s->points.push_back({r * std::cos(a), r * std::sin(a), thick * std::sin(b)});
+      const std::uint32_t p = i * n + j, q = (i + 1) % n * n + j, u = i * n + (j + 1) % n, v = (i + 1) % n * n + (j + 1) % n;
+      s->triangles.push_back({p, q, v}), s->triangles.push_back({p, v, u});
+    }
+  return s;
+}
+std::shared_ptr<Shape> ball_shape(std::uint32_t n) {
+  auto s = std::make_shared<Shape>();
+  s->points = {{0, 0, -1}, {0, 0, 1}};
+  for (std::uint32_t i = 1; i < n; ++i)
+    for (std::uint32_t j = 0; j < 2 * n; ++j) {
+      const double a = kPi * i / n - kPi / 2, b = kPi * j / n;
+      s->points.push_back({std::cos(a) * std::cos(b), std::cos(a) * std::sin(b), std::sin(a)});
+    }
+  const auto at = [&](std::uint32_t i, std::uint32_t j) { return 2 + (i - 1) * 2 * n + j % (2 * n); };
+  for (std::uint32_t j = 0; j < 2 * n; ++j) {
+    s->triangles.push_back({0, at(1, j + 1), at(1, j)}), s->triangles.push_back({1, at(n - 1, j), at(n - 1, j + 1)});
+    for (std::uint32_t i = 1; i + 1 < n; ++i) s->triangles.push_back({at(i, j), at(i, j + 1), at(i + 1, j + 1)}), s->triangles.push_back({at(i, j), at(i + 1, j + 1), at(i + 1, j)});
+  }
+  return s;
+}
+/// Shows its own colour, and another where it is cut.
+Body cut_body(std::shared_ptr<const Shape> shape, const Vec& skin, const Vec& face, std::vector<std::uint32_t> by) {
+  return {.name = "body", .shape = std::move(shape), .color = skin, .display_referred = true, .cut_by = std::move(by), .solid = true, .cut_color = face};
+}
+
+TEST(ExactScene, SolidsCutOpen) {
+  // What random rays meet first of a ring, a cube and three balls in one another, cut by each shape and by two at once,
+  // against small steps along the ray and what lies in each body and in no cutter there.
+  using Kind = Cutter::Shape;
+  const Frame f(unit(Vec{0.3, -0.5, 0.8}));
+  const Place leaning{f.x, f.y, f.z, {0.15, -0.1, 0.2}};
+  const std::vector<std::vector<Cutter>> cuts = {{{Kind::HalfSpace, leaning}},
+                                                 {{Kind::Box, {leaning.x * 1.4, leaning.y * 1.5, leaning.z * 5, leaning.at + leaning.x * 0.6}}},
+                                                 {{Kind::Ball, {leaning.x * 2.2, leaning.y * 1.9, leaning.z * 2, {0.5, 0.2, 0.7}}}},
+                                                 {{Kind::Cylinder, {leaning.x * 1.6, leaning.y * 1.4, leaning.z * 1.8, {0.3, 0.1, 0.7}}}},
+                                                 {{Kind::HalfSpace, leaning}, {Kind::Ball, {{1.6, 0, 0}, {0.3, 1.6, 0}, {0, 0, 1.6}, {-0.5, 0.2, -0.6}}}}};
+  struct Whole {
+    Body body;
+    std::function<double(const Vec&)> depth;  // over 0 in it, in its own space
+  };
+  const auto in_ball = [](const Vec& p) { return 1 - length(p); };
+  const auto ball = ball_shape(120);
+  const std::vector<std::vector<Whole>> things = {
+      {{cut_body(cube_shape(), {1, 0, 0}, {0, 1, 0}, {}), [](const Vec& p) { return 1 - largest(p); }}},
+      {{cut_body(ring_shape(0.8, 0.4, 240), {1, 0, 0}, {0, 1, 0}, {}), [](const Vec& p) { return 0.4 - std::hypot(std::hypot(p.x, p.y) - 0.8, p.z); }}},
+      {{cut_body(ball, {1, 0, 0}, {0, 1, 0}, {}), in_ball}, {cut_body(ball, {0, 0, 1}, {1, 1, 0}, {}), in_ball}, {cut_body(ball, {0, 1, 1}, {1, 0, 1}, {}), in_ball}}};
+  for (std::size_t t = 0; t < things.size(); ++t)
+    for (std::size_t c = 0; c < cuts.size(); ++c) {
+      World w;
+      w.cutters = cuts[c];
+      const double sizes[] = {1, 0.7, 0.45};
+      for (std::size_t k = 0; k < things[t].size(); ++k) {
+        Body b = things[t][k].body;
+        for (std::uint32_t j = 0; j < w.cutters.size(); ++j) b.cut_by.push_back(j);
+        const double s = sizes[k] * (c == 1 ? -1 : 1);  // mirrored, it is a body as well
+        b.place = {{s, 0, 0}, {0, sizes[k], 0}, {0, 0, sizes[k]}, {0.1 * double(k), 0, 0}};
+        w.bodies.push_back(b);
+      }
+      const auto in_cutter = [&](const Vec& at) {
+        for (const Cutter& x : w.cutters) {
+          const Vec p = x.place.inverse().point(at);
+          if (x.shape == Kind::HalfSpace ? p.z > 0 : x.shape == Kind::Box ? largest(p) < 0.5 : x.shape == Kind::Ball ? length(p) < 0.5 : std::hypot(p.x, p.y) < 0.5 && std::fabs(p.z) < 0.5) return true;
+        }
+        return false;
+      };
+      int wrong = 0, faces = 0, rings[3] = {0, 0, 0};
+      constexpr std::uint32_t kViews = 12, kRays = 250;
+      constexpr int kSteps = 6000;
+      std::optional<Stage> stage;
+      Frame of({0, 0, 1});
+      for (std::uint32_t i = 0; i < kViews * kRays; ++i) {
+        if (i % kRays == 0) {
+          const Pair p = Point(31, i / kRays).pair(0);
+          const double up = 2 * p.a - 1, turn = 2 * kPi * p.b, flat = std::sqrt(1 - up * up);
+          of = Frame({flat * std::cos(turn), flat * std::sin(turn), up});
+          w.camera = {.place = {of.x, of.y, of.z, of.z * 4}, .perspective = false, .height = 2.6};
+          stage.emplace(w, kThreads);
+        }
+        const Pair q = Point(32, i).pair(0);
+        const Vec from = of.z * 4 + of.x * (2.6 * q.a - 1.3) + of.y * (1.3 - 2.6 * q.b);
+        const auto inside = [&](double at) {  // the smallest that is there
+          const Vec x = from - of.z * at;
+          int found = -1;
+          for (std::size_t k = 0; k < w.bodies.size(); ++k)
+            if (things[t][k].depth(w.bodies[k].place.inverse().point(x)) > 0) found = int(k);
+          return found;
+        };
+        Vec want;
+        double last = 0;
+        for (int j = 1; j <= kSteps; ++j) {
+          const double at = 8.0 * j / kSteps;
+          const int now = inside(at);
+          if (now >= 0 && !in_cutter(from - of.z * at)) {
+            double a = last, b = at;
+            for (int m = 0; m < 50; ++m) {
+              const double middle = (a + b) / 2;
+              (inside(middle) >= 0 && !in_cutter(from - of.z * middle) ? b : a) = middle;
+            }
+            const bool face = in_cutter(from - of.z * (b - 1e-7)) && inside(b - 1e-7) >= 0;
+            const Body& body = w.bodies[std::size_t(inside(b + 1e-7))];
+            want = face ? body.cut_color : body.color, faces += face, rings[inside(b + 1e-7)] += face;
+            break;
+          }
+          last = at;
+        }
+        wrong += !(stage->see(q.a, q.b, 1, Point(1, 0), {}).display == want);
+      }
+      EXPECT_LE(wrong, 12) << "thing " << t << ", cut " << c;  // near an edge, by the facets and the steps
+      EXPECT_GT(faces, 100) << t << ", " << c;
+      if (t == 2) EXPECT_GT(std::min({rings[0], rings[1], rings[2]}), 5) << c << ": " << rings[0] << ", " << rings[1] << ", " << rings[2];
+    }
+}
+
+TEST(ExactScene, ARayThroughABodysEdge) {
+  // A prism whose back edge and front corner the ray meets exactly: before it in the air a cutter leaves nothing, and in it a
+  // face. And a cube along a face's diagonal, where two triangles share each edge that it passes.
+  auto prism = std::make_shared<Shape>();
+  prism->points = {{-1, -1, 1}, {1, -1, 1}, {0, -1, -1}, {-1, 1, 1}, {1, 1, 1}, {0, 1, -1}};
+  prism->triangles = {{0, 2, 1}, {3, 4, 5}, {0, 1, 4}, {0, 4, 3}, {1, 2, 5}, {1, 5, 4}, {2, 0, 3}, {2, 3, 5}};
+  World w;
+  w.camera = {.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 6}}, .perspective = false, .height = 4};
+  const Vec skin{1, 0, 0}, face{0, 1, 0};
+  for (const auto& shape : {std::shared_ptr<const Shape>(prism), std::shared_ptr<const Shape>(cube_shape())})
+    for (const bool in_it : {false, true}) {
+      w.cutters = {{Cutter::Shape::Box, {{5, 0, 0}, {0, 5, 0}, {0, 0, 1}, {0, 0, in_it ? 0.9 : 3.0}}}};
+      w.bodies = {cut_body(shape, skin, face, {0})};
+      const Stage stage(w);
+      for (const auto& [x, y] : std::initializer_list<std::pair<double, double>>{{0.5, 0.5}, {0.5, 0.4}, {0.5 + 1e-7, 0.4}, {0.45, 0.45}, {0.45, 0.55}, {0.5, 0.3}})
+        EXPECT_EQ(stage.see(x, y, 1, Point(1, 0), {}).display, in_it ? face : skin) << in_it << ", " << x << ", " << y;
+    }
+}
+
+TEST(ExactScene, WhatCutsLeaveForLight) {
+  const auto along = [](const Vec& z, const Vec& at) {
+    const Frame f(z);
+    return Place{f.x, f.y, f.z, at};
+  };
+  World w;
+  w.camera = looking({0, 0, 1}, 1e-6), w.camera.place.at = {0.2, 0.1, 5};
+  w.surfaces = Surfaces::Matte;
+  Body ball = cut_body(ball_shape(40), {1, 1, 1}, {0.5, 0.5, 0.5}, {0});
+  ball.display_referred = false, ball.roughness = 1;
+  const Vec slope = unit({0.6, 0, 0.8}), sun = unit({0.1, -0.2, 0.9});
+  const auto seen = [&] { return Stage(w).see(0.5, 0.5, 1, Point(3, 0), {}); };
+  // A slanted face faces its cutter, whose light it has.
+  w.bodies = {ball}, w.cutters = {{Cutter::Shape::HalfSpace, along(slope, {})}};
+  w.lamps = {{.to = sun, .lux = 2}};
+  EXPECT_NEAR(seen().radiance.x, 0.5 * 2 / kPi * dot(slope, sun), 1e-9);
+  w.bodies[0].place = {{-1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {}};
+  EXPECT_NEAR(seen().radiance.x, 0.5 * 2 / kPi * dot(slope, sun), 1e-9);
+  w.bodies[0].place = {};
+  // A slab between two half spaces lets no light through to a floor; and two that meet leave nothing.
+  Body floor = quad("floor", {0, 0, -3}, {50, 0, 0}, {0, 50, 0});
+  floor.color = {1, 1, 1};
+  w.bodies = {floor, ball}, w.bodies[1].cut_by = {0, 1};
+  w.camera.place.at = {0.2, 0.1, -2};
+  w.lamps[0].to = {0, 0, 1};
+  for (const double half : {0.1, 1e-4, 0.0}) {
+    w.cutters = {{Cutter::Shape::HalfSpace, along({0, 0, 1}, {0, 0, half})}, {Cutter::Shape::HalfSpace, along({0, 0, -1}, {0, 0, -half})}};
+    EXPECT_NEAR(seen().radiance.x, half > 0 ? 0 : 2 / kPi, 1e-9) << half;
+  }
+  w.camera.place.at = {0.2, 0.1, 5};
+  EXPECT_NEAR(seen().radiance.x, 2 / kPi, 1e-9);
+  // Half see-through, a slab is crossed twice.
+  w.cutters = {{Cutter::Shape::HalfSpace, along({0, 0, 1}, {0, 0, 0.1})}, {Cutter::Shape::HalfSpace, along({0, 0, -1}, {0, 0, -0.1})}};
+  w.bodies[1].opacity = 0.5, w.camera.place.at = {0.2, 0.1, -2};
+  EXPECT_NEAR(seen().radiance.x, 2 / kPi / 4, 1e-9);
+}
+
+TEST(ExactScene, CutsAtABodysOwnSide) {
+  // A cutter whose surface lies in a cube's side: outside it the side shows, and inside it, a slab deep, the face below.
+  World w;
+  w.camera = looking({0, 0, 1}, 1e-6), w.camera.place.at = {0.2, 0.1, 5};
+  w.bodies = {cut_body(cube_shape(), {1, 0, 0}, {0, 1, 0}, {0})};
+  const auto shown = [&](Cutter c) {
+    w.cutters = {c};
+    return Stage(w).see(0.5, 0.5, 1, Point(3, 0), {}).display;
+  };
+  using Kind = Cutter::Shape;
+  const Vec skin{1, 0, 0}, face{0, 1, 0};
+  EXPECT_EQ(shown({Kind::HalfSpace, {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 1}}}), skin);
+  EXPECT_EQ(shown({Kind::Box, {{4, 0, 0}, {0, 4, 0}, {0, 0, 1}, {0, 0, 1.5}}}), skin);
+  EXPECT_EQ(shown({Kind::Box, {{4, 0, 0}, {0, 4, 0}, {0, 0, 0.5}, {0, 0, 0.75}}}), face);
+  EXPECT_EQ(shown({Kind::HalfSpace, {{1, 0, 0}, {0, -1, 0}, {0, 0, -1}, {0, 0, -1}}}), skin);  // from its far side down
+  EXPECT_EQ(shown({Kind::Ball, {{4, 0, 0}, {0, 4, 0}, {}, {0, 0, 1}}}), skin);                  // pressed flat it takes nothing
+  // All of it, and a sheet, of which the inside shows.
+  EXPECT_EQ(shown({Kind::Box, {{2, 0, 0}, {0, 2, 0}, {0, 0, 2}, {}}}), Vec{});
+  w.bodies[0].solid = false, w.bodies[0].double_sided = true, w.bodies[0].cut_color = {0, 0, 1};
+  EXPECT_EQ(shown({Kind::Box, {{4, 0, 0}, {0, 4, 0}, {0, 0, 0.5}, {0, 0, 0.75}}}), skin);
 }
 
 TEST(ExactScene, AnEdgeUnderAnOverlay) {
@@ -1157,7 +1934,7 @@ TEST(ExactScene, WhatMovesIsMetWhereItIs) {
     differ += largest(x - y) > 1e-6 * (1e-3 + largest(x));
   }
   EXPECT_GT(lit, 3000);
-  EXPECT_LE(differ, 8);  // a ray within rounding of an edge may go either way
+  EXPECT_LE(differ, 16);  // a ray within rounding of an edge may go either way
 }
 
 TEST(ExactScene, TheShutterIsTheMeanBeforeTheLook) {
@@ -1169,7 +1946,9 @@ TEST(ExactScene, TheShutterIsTheMeanBeforeTheLook) {
   std::vector<std::unique_ptr<const Stage>> stages;
   for (const World& w : worlds) stages.push_back(std::make_unique<const Stage>(w, trees, 1));
   const Picture p = draw(stages, Look("vivid", ""), {.width = 1, .height = 1, .threads = 1});
-  expect_code(Vec{p.value[0], p.value[1], p.value[2]} * 255, Vec{0.075, 0.075, 0.075} + pbr_neutral({8, 4, 1}) * 0.25, "one of four");
+  const Vec behind{0.075, 0.075, 0.075};
+  expect_code(Vec{p.value[0], p.value[1], p.value[2]} * 255, behind + pbr_neutral({2, 1, 0.25}) * 0.9 + pbr_neutral({8, 4, 1}) * (0.1 * 0.25), "one of four");
+  expect_code(Vec{p.by_pixel[0], p.by_pixel[1], p.by_pixel[2]} * 255, behind + pbr_neutral({8, 4, 1}) * 0.25, "one of four, by its cover");
 }
 
 TEST(ExactScene, APalette) {

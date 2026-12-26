@@ -35,6 +35,9 @@
 // Its colour counts as much as the draw's soft edge has of the pixel (EDGE_*), whose record's word is then in PAINT_MORE; that
 // record has the word that stood there. The draw covers all that the edge reaches.
 #define PAINT_EDGE 0x400000u
+// Of those with PAINT_RARE, the ones that the kernels for images and blurred pictures don't know either: a net, a field, a
+// form, a soft edge, and a gradient with a light of its own or a grain.
+#define PAINT_DRAWN(what) (((what) & 15u) >= PAINT_FIELD || ((what) & (PAINT_BENT | PAINT_EDGE | PAINT_PLACED)) != 0u)
 #define PAINT_BITS(what) (((what) >> 12) & 15u)  // a gradient's list has 1 << that many cells
 // A gradient whose light isn't what its colours say, or whose ways between them are broken up in grain: its place then has
 // PLACE_LIGHT and PLACE_STOPS, a linear one's too. What else can have a light has room for it in its row, where the factor
@@ -169,7 +172,7 @@
 // A form's record: the header; for each square cell of pixels where its pieces begin in the list and how many they are; the
 // list, in the form's order; the pieces; and the lights. Words from the record's start; binary32 unless said. The form's
 // space is that of its marks, y up.
-#define FORM_HEADER 36
+#define FORM_HEADER 48
 #define FORM_TURN 0       // what the form's x, then y, gain by a pixel along x, then along y
 #define FORM_FROM 4       // x and y at pixel 0
 #define FORM_MELT 6
@@ -189,6 +192,9 @@
 #define FORM_LIGHTS 30    // the same
 #define FORM_COUNT 31     // of lights
 #define FORM_SHIFT 32     // a cell is 1 << that many pixels wide
+#define FORM_UNDER 33     // whole: 1 where the lights lie on a paint of its own, whose row is FORM_ROW; else on FORM_BASE
+#define FORM_SHADE 36     // red, green and blue of what lies under all lights: that times (b + the fourth s), see LIGHT_FACTOR
+#define FORM_ROW 40       // PAINT_WORDS
 // A piece.
 #define PIECE_WORDS 16
 #define PIECE_FROM 0      // the first mark: x, y, z, r. A picture: whole, its place in fours of words, -, the height of 0, and what 1 adds
@@ -207,7 +213,7 @@
 #define FORM_STEEP_OUT 6.0625f  // that and one,
 #define FORM_STEEP_AT 2.46221445f  // and that one's root
 // A light.
-#define LIGHT_WORDS 16
+#define LIGHT_WORDS 20
 #define LIGHT_LAMP 0      // x, y, z
 #define LIGHT_AT 3
 #define LIGHT_SOFTNESS 4
@@ -224,6 +230,8 @@
 #define LIGHT_WHAT 15      // whole: the bits below | the list's bits << 8
 #define LIGHT_FAR 1u
 #define LIGHT_ADD 2u
+#define LIGHT_ON_BASE 4u   // its colour is of the paint under it; its list gives its alpha
+#define LIGHT_FACTOR 16    // that colour: red, green and blue times (b + the fourth s), b the paint's own colour in linear light, s = min(1, 20 Y(b))^2
 
 // A soft edge's record: the header; for each square cell of pixels where its pieces begin in the list, and how many they are
 // << 8 | the winding at its middle + 128; the list, in the outline's order; the pieces, two ends each in pixels, y down; and

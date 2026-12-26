@@ -155,10 +155,8 @@ std::string refusal(const scene::FrameDescription& d, bool blobs) {
       const auto refuse = [&](const std::string& what) { return "a mesh whose points are given at moments of time (entity " + std::to_string(w.entity) + ") " + what; };
       if (!blobs) return refuse("is drawn from its samples in the blob store, and who draws this frame was given none");
       if (w.copied) return refuse("is copied for the rows of a table, which is not drawn yet; a mesh that keeps its points is");
-      for (const scene::SurfaceMap& m : w.maps) {
-        if (m.kind == schema::SurfaceMapKind::Normal) return refuse("has an image that leans its normals, which needs tangents at every moment and is not drawn yet");
+      for (const scene::SurfaceMap& m : w.maps)
         if (m.uv_set) return refuse("has an image that lies by a second set of coordinates, which such a mesh does not bring");
-      }
     }
   return {};
 }

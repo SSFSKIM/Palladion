@@ -1,9 +1,10 @@
-"""The files a script names (a model, and what it names itself), by the rule for every one of them: root `I5`,
-`palladion_materializer.blobstore.resolve`."""
+"""The files a script names. One whose contents the package takes (a picture, a drawing) is `found`. One that the package names
+itself (a model and what that names, a typeface) is `kept`, by root `I5`, `palladion_materializer.blobstore.resolve`."""
 
 from __future__ import annotations
 
 import dataclasses
+import glob
 import os
 import re
 import sys
@@ -19,6 +20,35 @@ def beside(site: str) -> Path:
     from palladion.core.invocation import scene_script
 
     return scene_script() or Path(os.path.abspath(site))
+
+
+def found(name: str | os.PathLike, site: str) -> Path:
+    """The file that a line of `site` names, whose contents go into the package: a whole path as it is, another beside the file it is
+    named in, beside the scene's script, or where the program runs, the first that is there."""
+    path = Path(os.path.expanduser(os.fspath(name)))
+    tried = dict.fromkeys(Path(os.path.normpath(d / path)) for d in _folders(site))
+    for p in tried:
+        if p.is_file():
+            return p
+    raise _unread(tried)
+
+
+def all_found(pattern: str | os.PathLike, site: str) -> list[Path]:
+    """The files that a pattern in `site` names (`art/*.png`), all from the first place where there are any (`found`)."""
+    pattern = os.path.expanduser(os.fspath(pattern))
+    for d in dict.fromkeys(_folders(site)):
+        if files := [Path(os.path.normpath(f)) for f in glob.glob(os.path.join(glob.escape(str(d)), pattern)) if os.path.isfile(f)]:
+            return files
+    raise _unread(dict.fromkeys(os.path.normpath(os.path.join(d, pattern)) for d in _folders(site)))
+
+
+def _folders(site: str) -> tuple:
+    return Path(os.path.abspath(site)).parent, beside(site).parent, Path.cwd()
+
+
+def _unread(tried) -> FileUnread:
+    first, *more = map(str, tried)
+    return FileUnread(f"there is no file {first!r}" + "".join(f", nor {p!r}" for p in more))
 
 
 def kept(name: str | os.PathLike, script: Path) -> Path:
@@ -81,11 +111,19 @@ def named_in(data: bytes) -> list[str]:
     return list(dict.fromkeys(d.decode() for d in _DIGEST.findall(data) if d.decode() in _KEPT))
 
 
-def hand(client, data: bytes) -> None:
-    """Sees to it that the daemon finds the files which `data`, about to be sent through `client`, names, and the samples of the
-    script's shapes: in the store the client's jobs name, or the default one where they name none yet."""
+def hand(client, data: bytes, *, package: bool = False) -> None:
+    """Sees to it that the daemon finds the files which `data`, about to be sent through `client`, names, in the store the
+    client's jobs name, or the default one where they name none yet. Of a `package` also the samples of its shapes."""
+    from_ = {d: _KEPT[d] for d in named_in(data)}
     shapes = sys.modules.get("palladion.core.shapes")
-    from_ = {d: _KEPT[d] for d in named_in(data)} | (shapes.kept if shapes is not None else {})
+    if package and shapes is not None and shapes.kept:
+        from palladion.ir import schema_fb as fb
+        from palladion.ir.container import ir_span
+
+        held = fb.ScenePackage.GetRootAs(data, ir_span(data)[0])
+        for i in range(held.BlobsLength()):
+            if (d := bytes(held.Blobs(i).Digest().BytesAsNumpy()).hex()) in shapes.kept:
+                from_[d] = shapes.kept[d]
     if not from_:
         return
     from palladion_materializer.blobstore import BlobStore

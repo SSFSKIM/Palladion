@@ -20,6 +20,7 @@
 #include "palladion/scene/description.h"
 #include "palladion/scene/frame_program.h"
 #include "formulas.h"
+#include "own_times.h"
 #include "scene_impl.h"
 #include "time_changes.h"
 
@@ -105,10 +106,35 @@ struct Drawn3 {
   std::uint32_t node = 0;
   eval::Bounds box;
 };
-/// What frames share of a part (D21): its run, and by draw of it what Around asks, where the scene has a light it is for.
+/// A draw of a run that shuts a space in (package.fbs Surface.closed): its place there, and the box round it in its own
+/// space with the transform out of that.
+struct Closed3 {
+  std::uint32_t draw = 0;
+  eval::Bounds local;
+  eval::Mat4 world{};
+};
+/// What frames share of a part (D21): its run, by draw of it what Around asks, where the scene has a light it is for, and
+/// its draws that shut a space in, with a box in the scene round each kTogether of them, which every frame looks through.
 struct Shown3 {
+  static constexpr std::size_t kTogether = 16;
   std::shared_ptr<const Run3> run;
   std::vector<Drawn3> drawn;
+  std::vector<eval::Bounds> around;
+  std::vector<Closed3> closed;
+};
+/// The run of a part with those of its draws drawn from both sides that the camera is in: `of`, the serial of the run that
+/// frames with the camera elsewhere share, and which draws. The last one made is kept, as the camera is in the same things
+/// for many frames.
+struct Inside3 {
+  std::uint64_t of = 0;
+  std::vector<std::uint32_t> draws;
+  std::shared_ptr<const Run3> run;
+  bool is(std::uint64_t serial, const std::vector<std::uint32_t>& in) const { return of == serial && draws == in; }
+};
+/// It as the workers share it.
+struct SharedInside3 {
+  std::mutex mutex;
+  Inside3 last;
 };
 /// Something of a frame over the stretch of time [from, to), over which nothing of it changes: a part's run (D21), or
 /// what a card shows (D24).
@@ -150,10 +176,18 @@ class Varies {
     std::vector<char> step;                 // per step of ever(), by its position there
     std::vector<signed char> read;          // per read: -1 not yet known, else 0 or 1
     std::vector<std::uint32_t> touched_reads;
+    /// Of a package with time of its own (own_times.h), per domain, [0] the span asked about: what of the domain's time
+    /// lies between its two instants, or over it. Empty in any other.
+    std::vector<Span> own;
+    struct Standing {  // where the domains stand at instants asked before
+      std::int64_t t = 0;
+      std::vector<Span> own;  // empty: none yet
+    } standing[2];
   };
   Scratch scratch() const;
 
-  /// The steps (positions in Impl::order, ascending) that can vary over `span`, whatever is present.
+  /// The steps (positions in Impl::order, ascending) that can vary over `span`, whatever is present: between any two
+  /// instants of it.
   void steps(Span span, Scratch& scratch, std::vector<std::uint32_t>& out) const;
   bool any(Span span, Scratch& scratch) const;
 
@@ -209,6 +243,8 @@ class Varies {
   /// The steps that can vary and that a node's transform and its own properties wait for, theirs among them, ascending:
   /// run again at an instant in any scene, they place the node there.
   std::vector<std::uint32_t> placing(std::uint32_t node) const;
+  /// The steps of `node` that can vary, and those that wait for them, one through another, ascending.
+  std::vector<std::uint32_t> led_by(std::uint32_t node) const;
 
   /// Whether step s of Impl::order is needed at `frame` (one of ever() that is; the self-check's
   /// exemptions).
@@ -280,8 +316,15 @@ class Varies {
   /// The instants at which a track whose moving clips don't run can take another value.
   std::vector<std::int64_t> cuts_of(const Track& tr) const;
   bool clips_vary(const Track& tr, Span span) const;
+  /// The span of node `node`'s own time that the query asks about.
+  Span span_of(std::uint32_t node, Span span, const Scratch& scratch) const {
+    return scratch.own.empty() ? span : scratch.own[e_.domain_of[node]];
+  }
+  /// Begins a query over `span`, or (`ends`) between its two instants alone: Scratch::own.
+  void enter(Span span, bool ends, Scratch& scratch) const;
+  const std::vector<Span>& standing(std::int64_t t, Scratch& scratch) const;
   bool placement_varies(std::uint32_t node, Span span) const;  // a layout key pose or a travel
-  bool own_varies(std::uint32_t s, Span span) const;  // step s of Impl::order
+  bool own_varies(std::uint32_t s, Span span, const Scratch& scratch) const;  // step s of Impl::order
   /// D22: when step s's own time changes it, where that is not at every instant; and whether it does over a span.
   std::optional<std::span<const TimeChange>> own_times(std::uint32_t s) const;
   bool time_varies(std::uint32_t s, Span span) const;
@@ -353,9 +396,10 @@ class Varies {
   bool always_ = false;
   void join_changes();
   /// What makes step ever()[slot] vary by itself (join_changes' sources, step by step): its own
-  /// changes into `out`, and whether every span varies. `within`: of a frame's own instants alone, over which a step clip of
-  /// a discrete property holds (eval ClipEval::holds).
-  bool own_changes(std::uint32_t slot, std::vector<Change>& out, std::vector<std::uint32_t>& placed_seen, bool within = false) const;
+  /// changes into `out`, each in the time of the node it is of, and whether every span of the scene's time varies. `within`:
+  /// of a frame's own instants alone, over which a step clip of a discrete property holds (eval ClipEval::holds) where the
+  /// time is the scene's.
+  bool own_changes(std::uint32_t slot, ChangesByTime& out, std::vector<std::uint32_t>& placed_seen, bool within = false) const;
 
   // Presence (index_presence): per epoch its first frame (epoch 0's INT64_MIN), its stretches of slots
   // (ranges_[epoch_at_[e], epoch_at_[e + 1])), and whether a step it needs varies at every instant.
@@ -375,6 +419,12 @@ class Varies {
   std::vector<Range> opening_;
   std::vector<Change> opening_changes_;
   bool opening_always_ = false;
+  /// The same of the steps of each domain, in that domain's time; `reach`: the latest `last` up to and with this one.
+  struct Own : Tagged {
+    std::int64_t reach;
+  };
+  std::vector<std::vector<Own>> tagged_own_;
+  OwnTimes times_;
   std::vector<Frames> present_;  // per node (present())
   std::vector<Frames> placed_;   // per node (placed()); empty where no node may be ordered by another
   std::vector<Frames> opacity_;  // per node (opacity_needed())
@@ -488,13 +538,14 @@ class Slot {
 struct Resident {
   Resident(std::size_t nodes, std::size_t runs, std::size_t parts3, std::size_t cards)
       : records(new Slot<NodeRecords>[nodes]), geometry(new Slot<ConstantGeometry>[nodes]), runs(new Slot<RunRecords>[runs]),
-        run_forms(new Slot<RunForm>[runs]), shared3(new SharedStanding<Shown3>[parts3]),
+        run_forms(new Slot<RunForm>[runs]), shared3(new SharedStanding<Shown3>[parts3]), inside3(new SharedInside3[parts3]),
         shared_cards(new SharedStanding<CardContent>[cards]), count(nodes) {}
   std::unique_ptr<Slot<NodeRecords>[]> records;        // per node with record_resident
   std::unique_ptr<Slot<ConstantGeometry>[]> geometry;  // per node with constant_geometry
   std::unique_ptr<Slot<RunRecords>[]> runs;            // per run of OpenedScene::Impl::walk
   std::unique_ptr<Slot<RunForm>[]> run_forms;          // D19: per such run
   std::unique_ptr<SharedStanding<Shown3>[]> shared3;   // D21: per part of OpenedScene::Impl::parts3
+  std::unique_ptr<SharedInside3[]> inside3;            // and with the camera in some of it
   std::unique_ptr<SharedStanding<CardContent>[]> shared_cards;  // D24: per OpenedScene::Impl::card_roots
   Slot<ResidentOverlay> overlay;
   std::size_t count = 0;
@@ -518,6 +569,7 @@ struct alignas(128) ResidentHold {
   /// D21, D24: per part of the 3D objects the run that the worker's last frame shared, and per card what it showed. The
   /// worker's alone to read and write; a description that has one holds it by itself.
   mutable std::vector<Standing<Shown3>> held3;
+  mutable std::vector<Inside3> inside3;
   mutable std::vector<Standing<CardContent>> held_cards;
 };
 
@@ -577,6 +629,14 @@ struct OpenedScene::Impl {
   std::shared_ptr<const std::vector<detail::StillTimes>> card_times;  // when what each shows changes, in its own space
   std::vector<std::uint32_t> lights;
   std::vector<std::uint32_t> densities;
+  /// The Footage nodes, each with what is made again where its picture is another: by draw_slot and picture_slot, all that
+  /// a step which follows it writes. A frame shows the picture of its opening at every step, and what is kept of a
+  /// step may have been written after the picture had changed already, so no step that runs tells when it is to be written again.
+  struct FootageUse {
+    std::uint32_t node;
+    std::vector<std::uint32_t> draws, pictures;
+  };
+  std::vector<FootageUse> footage;
   /// The scene's shaders (shaders.h); null in one without effects or shaders' materials.
   std::shared_ptr<const detail::ShaderPlan> shaders;
 

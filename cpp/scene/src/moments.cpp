@@ -107,7 +107,8 @@ Draw2 between(const Pair& pair, int sixteenths) {
   d.width_in_view = shown(a.width_in_view, b.width_in_view, t);
   for (std::size_t k = 0; k < 4; ++k) d.color[k] = std::clamp(k == 3 ? shown(a.color[k], b.color[k], t) : mix(a.color[k], b.color[k], t), 0.f, 1.f);
   d.opacity = std::min(shown(a.opacity, b.opacity, t), 1.f);
-  d.brightness = std::clamp(mix(a.brightness, b.brightness, t), 0.f, 1.f);
+  d.brightness = std::max(mix(a.brightness, b.brightness, t), 0.f);
+  if (a.brightness <= 1 && b.brightness <= 1) d.brightness = std::min(d.brightness, 1.f);  // what stays below white doesn't pass it on the way
   if (a.gradient) {
     const Gradient &x = *a.gradient, &y = *b.gradient;
     d.gradient = std::make_shared<const Gradient>(Gradient{x.stops, x.spread, mix(x.place, y.place, t), mix(x.from, y.from, t), mix(x.to, y.to, t),
@@ -508,9 +509,18 @@ static void hold(Within<V>& light, std::size_t steps, const F& mean) {
   if (steps > 1) light.values = {mean()}, light.steps.clear();
 }
 
+bool same_lights(const FrameDescription& a, const FrameDescription& b) {
+  if (!a.scene3 || !b.scene3) return !a.scene3 && !b.scene3;
+  const auto same = [](const Lamp& x, const Lamp& y) {
+    return x.kind == y.kind && x.angular_size == y.angular_size && x.width == y.width && x.height == y.height && x.two_sided == y.two_sided &&
+           x.casts_shadows == y.casts_shadows && x.named == y.named;
+  };
+  return std::ranges::equal(a.scene3->lamps, b.scene3->lamps, same) && !a.around == !b.around && !a.scene3->picture == !b.scene3->picture;
+}
+
 std::shared_ptr<const FrameDescription> with_still_light(const FrameDescription& two, const FrameDescription& every) {
   const auto given = two.scene3 ? light_steps(*two.scene3) : std::nullopt, all = every.scene3 ? light_steps(*every.scene3) : std::nullopt;
-  if (!given || *given > 2 || !all || two.scene3->lamps.size() != every.scene3->lamps.size()) throw std::invalid_argument("scene: a light's mean is that of a frame's two moments and all its steps");
+  if (!given || *given > 2 || !all || !same_lights(two, every)) throw std::invalid_argument("scene: a light's mean is that of the same lights at a frame's two moments and at all its steps");
   auto out = std::make_shared<FrameDescription>(two);
   if (*given == 1 && *all == 1) return out;
   auto scene = std::make_shared<Scene3>(*two.scene3);
@@ -520,20 +530,18 @@ std::shared_ptr<const FrameDescription> with_still_light(const FrameDescription&
     Lamp& lamp = scene->lamps[i];
     const Within<LampValue>& value = from.lamps[i].value;
     if (lamp.value.values.size() == 1 && value.values.size() == 1) continue;
-    // Where it stands in the middle of the shutter, or, if it is out at the two moments, at its brightest.
+    // Where it stands in the middle of the shutter, or at the one moment that it shines at.
     const LampValue a = lamp.value.at(0), b = lamp.value.at(*given - 1);
     LampValue is = dark(a) ? b : a;
-    if (dark(is)) {
-      for (const LampValue& v : value.values)
-        if (v.strength >= is.strength && !dark(v)) is = v;
-      for (std::size_t k = 0; k < 3; ++k) is.place[12 + k] = float(is.place[12 + k] + (from.origin[k] - scene->origin[k]));
-    } else if (!dark(a) && !dark(b)) {
+    if (!dark(a) && !dark(b)) {
       if (a.place != b.place) is.place = narrow(Between(wide(a.place), wide(b.place)).at(8));
       if (a.direction != b.direction) {
         const Vec3 sum = mix(a.direction, b.direction, .5);
         if (const double length = std::hypot(sum[0], sum[1], sum[2]); length > 1e-3)
           for (std::size_t k = 0; k < 3; ++k) is.direction[k] = float(sum[k] / length);
       }
+      is.at = mix(a.at, b.at, .5);
+      is.radius = mix(a.radius, b.radius, .5), is.angle = mix(a.angle, b.angle, .5), is.softness = mix(a.softness, b.softness, .5);
     }
     Coloured light;
     for (std::size_t k = 0; k < *all; ++k) light.add(value.at(k).color, value.at(k).strength);
@@ -560,70 +568,110 @@ std::shared_ptr<const FrameDescription> with_still_light(const FrameDescription&
     is.lean = lean.mean(is.lean);
     return is;
   });
+  if (from.picture && (from.picture->value.values.size() > 1 || scene->picture->value.values.size() > 1)) {
+    const auto there = [](const PictureValue& v) { return v.turn != std::array<float, 9>{}; };
+    const Within<PictureValue>& value = from.picture->value;
+    Within<PictureValue>& own = scene->picture->value;
+    const PictureValue a = own.at(0), b = own.at(own.steps.empty() ? 0 : *given - 1);
+    PictureValue is = there(a) ? a : b;
+    if (there(a) && there(b) && a.turn != b.turn) {
+      const auto in_space = [](const std::array<float, 9>& t) { return Mat4{t[0], t[1], t[2], 0, t[3], t[4], t[5], 0, t[6], t[7], t[8], 0, 0, 0, 0, 1}; };
+      const Mat4 m = narrow(Between(wide(in_space(a.turn)), wide(in_space(b.turn))).at(8));
+      is.turn = {m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]};
+    }
+    is.color = mean(value, &PictureValue::color).color;
+    own = {{is}, {}};
+  }
   scene->hash = scene3_hash(*scene);
   out->scene3 = std::move(scene);
   seal(*out);
   return out;
 }
 
-std::vector<std::shared_ptr<const OverlayStep>> overlay_moments(const FrameDescription& two, double pixels_per_unit, const PathExtent& extent) {
-  if (two.overlay.size() < 2) return two.overlay;
-  if (two.overlay.size() != 2) return {};
-  const std::shared_ptr<const OverlayStep>&a = two.overlay[0], &b = two.overlay[1];
+namespace {
+using Step = std::shared_ptr<const OverlayStep>;
+// How far two moments of an overlay are apart, in px and in what fades, over the whole shutter; nothing where they do not
+// show the same things.
+struct Apart { double most = 0, fade = 0; };
+std::optional<Apart> apart(const Step& a, const Step& b, double pixels_per_unit, const PathExtent& extent) {
   if (a->draws.size() != b->draws.size() || !a->header != !b->header || a->base != b->base || a->over_scene != b->over_scene ||
       !std::ranges::equal(a->groups, b->groups, [](const DrawGroup& x, const DrawGroup& y) { return alike(x, y); }))
-    return {};
+    return std::nullopt;
   // From one of the two moments to the other is half the shutter.
   const Reach reach{2 * pixels_per_unit, extent};
-  double most = 0, fade = 0;
+  Apart out;
   const bool camera = a->header != b->header;
   for (std::size_t k = 0; k < a->draws.size(); ++k) {
     const Draw2 &x = *a->draws[k], &y = *b->draws[k];
     if (&x == &y && !(camera && x.place == Place::InView)) continue;
-    if (&x != &y && !alike(x, y)) return {};
+    if (&x != &y && !alike(x, y)) return std::nullopt;
     const auto far = reach(x, a->header, y, b->header);
-    if (!far) return {};
-    most = std::max(most, *far);
-    fade = std::max(fade, 2 * fades(x, y));
+    if (!far) return std::nullopt;
+    out.most = std::max(out.most, *far);
+    out.fade = std::max(out.fade, 2 * fades(x, y));
   }
-  for (std::size_t k = 0; k < a->groups.size(); ++k) fade = std::max(fade, 2. * std::fabs(a->groups[k].opacity - b->groups[k].opacity));
-  // Light is averaged after it is decoded, so a fade is not its middle; at an eighth of the whole range it is by under a code.
-  std::size_t n = 1;
-  while (n < kMostMoments && (most > kMomentReach * double(n) || fade > 0.125 * double(n))) n *= 2;
-  if (n == 2) return two.overlay;
-
-  std::vector<std::shared_ptr<const OverlayStep>> out;
-  std::vector<std::pair<std::size_t, Pair>> moving;
-  if (a->list != b->list)
-    for (std::size_t k = 0; k < a->draws.size(); ++k)
-      if (a->draws[k] != b->draws[k]) moving.emplace_back(k, Pair(*a->draws[k], *b->draws[k]));
-  std::optional<Way> view;
-  if (a->header) view.emplace(a->header->transform, b->header->transform);
-  for (std::size_t m = 0; m < n; ++m) {
-    const int sixteenths = int((2 * m + 1) * kMostMoments / n);
+  for (std::size_t k = 0; k < a->groups.size(); ++k) out.fade = std::max(out.fade, 2. * std::fabs(a->groups[k].opacity - b->groups[k].opacity));
+  return out;
+}
+// Two such at any other moment.
+class Steps {
+ public:
+  Steps(Step a, Step b) : a_(std::move(a)), b_(std::move(b)) {
+    if (a_->list != b_->list)
+      for (std::size_t k = 0; k < a_->draws.size(); ++k)
+        if (a_->draws[k] != b_->draws[k]) moving_.emplace_back(k, Pair(*a_->draws[k], *b_->draws[k]));
+    if (a_->header) view_.emplace(a_->header->transform, b_->header->transform);
+  }
+  Step at(int sixteenths) const {
     const double t = (sixteenths - 4) / 8.;
-    std::optional<OverlayHeader> header = a->header;
-    if (header) *header = {view->at(sixteenths), shown(a->header->stroke_scale, b->header->stroke_scale, t)};
-    std::shared_ptr<const OverlayStep> step;
-    if (a->list == b->list) {
-      step = with_header(a, header);
+    std::optional<OverlayHeader> header = a_->header;
+    if (header) *header = {view_->at(sixteenths), shown(a_->header->stroke_scale, b_->header->stroke_scale, t)};
+    Step step;
+    if (a_->list == b_->list) {
+      step = with_header(a_, header);
     } else {
       auto made = std::make_shared<std::vector<Draw2>>();
-      made->reserve(moving.size());  // `order` points into it
-      std::vector<const Draw2*> order(a->draws.begin(), a->draws.end());
-      for (const auto& [k, pair] : moving) order[k] = &made->emplace_back(between(pair, sixteenths));
-      step = make_overlay_step(std::move(order), {std::shared_ptr<const void>(std::move(made)), a}, header);
-      if (a->base) step = with_base(std::move(step), *a->base);
-      if (a->over_scene) step = with_over_scene(std::move(step));
+      made->reserve(moving_.size());  // `order` points into it
+      std::vector<const Draw2*> order(a_->draws.begin(), a_->draws.end());
+      for (const auto& [k, pair] : moving_) order[k] = &made->emplace_back(between(pair, sixteenths));
+      step = make_overlay_step(std::move(order), {std::shared_ptr<const void>(std::move(made)), a_}, header);
+      if (a_->base) step = with_base(std::move(step), *a_->base);
+      if (a_->over_scene) step = with_over_scene(std::move(step));
+      if (a_->above) step = with_above(std::move(step));
     }
-    if (!a->groups.empty()) {
-      std::vector<DrawGroup> groups = a->groups;
-      for (std::size_t k = 0; k < groups.size(); ++k) groups[k].opacity = std::clamp(shown(groups[k].opacity, b->groups[k].opacity, t), 0.f, 1.f);
-      if (groups != a->groups || step->groups.empty()) step = with_groups(std::move(step), std::move(groups));
+    if (!a_->groups.empty()) {
+      std::vector<DrawGroup> groups = a_->groups;
+      for (std::size_t k = 0; k < groups.size(); ++k) groups[k].opacity = std::clamp(shown(groups[k].opacity, b_->groups[k].opacity, t), 0.f, 1.f);
+      if (groups != a_->groups || step->groups.empty()) step = with_groups(std::move(step), std::move(groups));
     }
-    out.push_back(std::move(step));
+    return step;
   }
+
+ private:
+  Step a_, b_;
+  std::vector<std::pair<std::size_t, Pair>> moving_;
+  std::optional<Way> view_;
+};
+}  // namespace
+
+std::vector<std::shared_ptr<const OverlayStep>> overlay_moments(const FrameDescription& two, double pixels_per_unit, const PathExtent& extent) {
+  if (two.overlay.size() < 2) return two.overlay;
+  if (two.overlay.size() != 2) return {};
+  const auto far = apart(two.overlay[0], two.overlay[1], pixels_per_unit, extent);
+  if (!far) return {};
+  // Light is averaged after it is decoded, so a fade is not its middle; at an eighth of the whole range it is by under a code.
+  std::size_t n = 1;
+  while (n < kMostMoments && (far->most > kMomentReach * double(n) || far->fade > 0.125 * double(n))) n *= 2;
+  if (n == 2) return two.overlay;
+  const Steps steps(two.overlay[0], two.overlay[1]);
+  std::vector<std::shared_ptr<const OverlayStep>> out;
+  for (std::size_t m = 0; m < n; ++m) out.push_back(steps.at(int((2 * m + 1) * kMostMoments / n)));
   return out;
+}
+
+std::shared_ptr<const OverlayStep> overlay_middle(const std::shared_ptr<const OverlayStep>& first, const std::shared_ptr<const OverlayStep>& second,
+                                                  const PathExtent& extent) {
+  return apart(first, second, 1, extent) ? Steps(first, second).at(kMostMoments + 1) : nullptr;
 }
 
 }  // namespace palladion::scene

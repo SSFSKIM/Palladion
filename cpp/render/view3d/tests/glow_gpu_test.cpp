@@ -1,0 +1,185 @@
+// The finish over 3D on a GPU: where the glow of a frame that moves lies, against the mean of finished frames of single
+// moments, and what an exposure near 1 does to the light.
+#include <array>
+#include <cmath>
+
+#include "palladion/gpu/testkit.h"
+#include "palladion/render/loop/finish.h"
+#include "palladion/render/view3d/glow.h"
+#include "raster_frames.h"
+
+namespace palladion::render::view3d::raster_test {
+namespace {
+namespace tk = gpu::testkit;
+constexpr U kWidth = 640, kHeight = 360, kMoments = 32;
+
+// A box from its middle and half its sides, which goes by `way` during the shutter. Display-referred, or black with `emits`.
+struct Box {
+  scene::Vec3 at, half, way{};
+  scene::Vec4 colour{0, 0, 0, 1};
+  float emits = 0;
+};
+struct Shot {
+  std::vector<Box> boxes;
+  bool overlay = false;
+};
+
+// `times`: of the shutter.
+std::shared_ptr<const scene::FrameDescription> frame(const Meshes& meshes, const Shot& shot, const std::vector<float>& times) {
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.background = {0, 0, 0};
+  v.frame_size = {8.f * float(kWidth) / float(kHeight), 8.f};
+  v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -9, 1}, schema::Projection::Perspective, .9f, 0, .1f, 100.f});
+  b.view(v);
+  for (const Box& box : shot.boxes) {
+    scene::Draw3 d;
+    d.mesh = meshes.cube;
+    for (const float t : times)
+      d.model.push_back(scene::Mat4{box.half[0], 0, 0, 0, 0, box.half[1], 0, 0, 0, 0, box.half[2], 0, box.at[0] + box.way[0] * t, box.at[1] + box.way[1] * t, box.at[2] + box.way[2] * t, 1});
+    if (box.way == scene::Vec3{}) d.model.resize(1);
+    d.domain = box.emits ? schema::RadiometricDomain::SceneReferred : schema::RadiometricDomain::DisplayReferred;
+    d.material = {box.colour, 0, 1, {box.emits, box.emits, box.emits}};
+    d.translucent = box.colour[3] < 1;
+    b.draw3(d);
+  }
+  if (shot.overlay) b.overlay_step({scene::Draw2{}});
+  return b.finish();
+}
+
+struct Drawer {
+  gpu::Device& d;
+  std::shared_ptr<const RegistrySnapshot> reg;
+  std::shared_ptr<const Pipelines> pl;
+  Meshes meshes;
+  TestStore store;
+  explicit Drawer(gpu::Device& device) : d(device), store(device) {
+    Registry r(*registry(false));
+    loop::register_finish(r, [](FusedForm&) { return false; });
+    register_glow_light(r);
+    std::string why;
+    reg = r.freeze(&why);
+    EXPECT_TRUE(reg) << why;
+    pl = Pipelines::warm(*reg, d, nullptr, &why);
+    EXPECT_TRUE(pl) << why;
+  }
+  // The picture in light, three numbers a pixel.
+  std::vector<double> operator()(const Shot& shot, const std::vector<float>& times, const loop::Finish& f) {
+    const bool two = times.size() > 1;
+    const auto desc = frame(meshes, shot, times);
+    Ask ask{.width = kWidth, .height = kHeight, .steps = U(times.size()), .two_views = two, .wide = two, .lit = true};
+    ask.finish = [&](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>& seen) {
+      std::optional<NodeRef> source;
+      if (f.spreads()) {
+        EXPECT_TRUE(seen);
+        source = add_glow_light(b, *seen, f, schema::Look::Film);
+      }
+      return loop::add_finish(b, light, source, {}, f, {});
+    };
+    // The composite sees the light by the exposure that the description states.
+    auto with = std::make_shared<scene::FrameDescription>(*desc);
+    auto stated = std::make_shared<scene::Finish>();
+    stated->exposure = f.exposure;
+    with->finish = std::move(stated);
+    std::vector<std::uint8_t> out;
+    Frame made;
+    [&] {
+      ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, with, meshes, store, ask, made));
+      ASSERT_NO_FATAL_FAILURE(run(d, nullptr, made, out));
+    }();
+    EXPECT_EQ(out.size(), std::size_t(kWidth) * kHeight * 4);
+    out.resize(std::size_t(kWidth) * kHeight * 4);
+    std::vector<double> light;
+    light.reserve(out.size() / 4 * 3);
+    for (std::size_t i = 0; i < out.size(); ++i)
+      if (i % 4 != 3) light.push_back(out[i] <= 10 ? out[i] / 255. / 12.92 : std::pow((out[i] / 255. + .055) / 1.055, 2.4));
+    return light;
+  }
+  std::vector<double> blurred(const Shot& shot, const loop::Finish& f) {
+    std::vector<float> times;
+    for (int k = 0; k < 8; ++k) times.push_back((float(k) + .5f) / 8);
+    return (*this)(shot, times, f);
+  }
+  std::vector<double> moments(const Shot& shot, const loop::Finish& f) {
+    std::vector<double> sum(std::size_t(kWidth) * kHeight * 3);
+    for (U k = 0; k < kMoments; ++k) {
+      const auto one = (*this)(shot, {(float(k) + .5f) / kMoments}, f);
+      for (std::size_t i = 0; i < sum.size(); ++i) sum[i] += one[i] / kMoments;
+    }
+    return sum;
+  }
+};
+double code(double v) { return 255 * (v <= .0031308 ? v * 12.92 : 1.055 * std::pow(v, 1 / 2.4) - .055); }
+
+// How far two pictures are apart, in codes.
+struct Apart {
+  double rms = 0, most = 0;
+};
+Apart apart(const std::vector<double>& a, const std::vector<double>& b) {
+  Apart out;
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    const double by = std::fabs(code(a[i]) - code(b[i]));
+    out.rms += by * by, out.most = std::max(out.most, by);
+  }
+  out.rms = std::sqrt(out.rms / double(a.size()));
+  return out;
+}
+
+constexpr scene::Vec4 kWhite{1, 1, 1, 1}, kBlack{0, 0, 0, 1};
+
+// Light goes with what it is of: the glow of a frame that moves is the mean of its moments'. A lamp that crosses the frame
+// before a wall and behind a post; one that comes in late in the shutter, from farther than a view's own half needs; a wide
+// one that goes away; what the overlay gives, which stands still over a wall that moves; a pane that stands still and glows
+// before one; and one that moves behind a still pane.
+TEST(GlowGpu, OfWhatMovesIsTheMeanOfItsMoments) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  Drawer draw(*dev);
+  loop::Finish f;
+  f.bloom = 1, f.bloom_from = .1f;
+  const Box wall{{-2, 0, -1}, {9, 5, .1f}, {4, 0, 0}, kBlack};
+  const std::pair<const char*, Shot> shots[] = {
+      {"a lamp crosses behind a post", {{{{-3.4f, .5f, 0}, {.4f, .4f, .15f}, {4, 0, 0}, kWhite}, {{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}}}},
+      {"it comes in late", {{{{-9.4f, .5f, 0}, {.25f, .4f, .15f}, {3.4f, 0, 0}, kWhite}}}},
+      {"it goes away", {{{{0, 0, 0}, {1.6f, 1.6f, .1f}, {0, 0, -5}, kWhite}}}},
+      {"an overlay over a wall that moves", {{wall}, true}},
+      {"a pane that glows before a wall that moves", {{wall, {{1, .5f, 1}, {.8f, .5f, .05f}, {}, {1, .9f, .7f, .98f}}}}},
+      {"a lamp behind a pane", {{{{-1.5f, .5f, 0}, {.4f, .4f, .15f}, {3, 0, 0}, kWhite}, {{0, .5f, 1}, {3, .8f, .05f}, {}, {.02f, .02f, .02f, .3f}}}}},
+  };
+  for (const auto& [name, shot] : shots) {
+    SCOPED_TRACE(name);
+    // Where nothing but glow is, so that how well the frame itself is blurred is no matter here, nor what the finish takes
+    // from a streak, which is less than from a lamp.
+    const auto with = draw.blurred(shot, f), bare = draw.blurred(shot, {}), all = draw.moments(shot, f), bares = draw.moments(shot, {});
+    double off = 0, glow = 0;
+    std::array<double, 2> sum{};
+    for (std::size_t i = 0; i < with.size(); ++i)
+      if (bare[i] == 0 && bares[i] == 0) off += std::fabs(with[i] - all[i]), glow += all[i], sum[0] += with[i], sum[1] += all[i];
+    const Apart by = apart(with, all), blur = apart(bare, bares);
+    std::printf("[glow] %s: %.3f of the glow is elsewhere, its sum %.1f for %.1f; the frame rms %.3f codes and at most %.1f, without it %.3f and %.1f\n", name, off / glow, sum[0], sum[1],
+                by.rms, by.most, blur.rms, blur.most);
+    EXPECT_GT(glow, 20);
+    EXPECT_LT(off / glow, .1);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// An exposure that a half cannot tell from 1 is none, in a frame of one step and in one from two views.
+TEST(GlowGpu, AnExposureNextToOneChangesNoLight) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  Drawer draw(*dev);
+  const Shot shot{{{{-1.5f, .5f, 0}, {1, 1, 1}, {1, 0, 0}, kBlack, .7f}}};
+  loop::Finish next;
+  next.exposure = 1.0002f;
+  for (const bool moves : {false, true}) {
+    const auto of = [&](const loop::Finish& f) { return moves ? draw.blurred(shot, f) : draw(shot, {.5f}, f); };
+    const auto light = of({});
+    EXPECT_GT(*std::ranges::max_element(light), .1);
+    EXPECT_LE(apart(of(next), light).most, 1.01) << moves;
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+}  // namespace
+}  // namespace palladion::render::view3d::raster_test

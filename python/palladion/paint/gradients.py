@@ -16,8 +16,9 @@ from typing import NamedTuple
 import numpy as np
 
 from palladion.expr import Expr
-from palladion.theme.colors import Color, LiveColor, color, linear_to_srgb, srgb_to_linear
+from palladion.theme.colors import Color, LiveColor, color, is_color, linear_to_srgb, srgb_to_linear
 from palladion.theme.constants import DOWN, ORIGIN
+from palladion.theme.tokens import named
 
 MIXES = ("oklab", "srgb", "linear")
 SPREADS = ("pad", "repeat", "reflect")
@@ -59,6 +60,9 @@ def _with_opacity(c) -> tuple:
 
 
 def _stops(colors) -> tuple[Stop, ...]:
+    if len(colors) == 1 and isinstance(colors[0], str) and not is_color(colors[0]):  # a token's several colours
+        got = named(colors[0], "a gradient")
+        colors = got if isinstance(got, tuple) and not isinstance(got, (Color, LiveColor)) else colors
     if len(colors) == 1 and isinstance(colors[0], Mapping):
         items = [(_share(at, "a colour's place"), c) for at, c in colors[0].items()]
         for (a, _), (b, _) in zip(items, items[1:]):

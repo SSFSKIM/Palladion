@@ -393,8 +393,10 @@ int evaluate(int argc, char** argv) {
       const ev::EvaluatedNode& n = scene.nodes[i];  // parallel to the package's nodes
       line += std::string(i ? "," : "") + "\"" + std::to_string(nodes->Get(flatbuffers::uoffset_t(i))->id()) +
               "\":{\"world\":" + hex_floats(n.world, 16) +
-              ",\"visible\":" + (n.visible ? "true" : "false") + ",\"opacity\":" + hex_float(n.opacity) +
-              ",\"properties\":{";
+              ",\"visible\":" + (n.visible ? "true" : "false") + ",\"opacity\":" + hex_float(n.opacity);
+      if (const std::int64_t at = evaluator->time_of(std::uint32_t(i), scene); at != scene.time)
+        line += ",\"time\":" + std::to_string(at);  // its own, in Flicks
+      line += ",\"properties\":{";
       bool any = false;
       for (const ev::PropertyInfo& p : ev::properties()) {
         if (p.components == 0) continue;

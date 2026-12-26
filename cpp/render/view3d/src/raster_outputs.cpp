@@ -109,7 +109,7 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
   f.id = raster_output_id(o, cls);
   f.chain = loop::fused_output(o).chain;
   const std::string view = view_implementation(cls, links);
-  f.chain.insert(f.chain.begin(), ChainLink{"engine.view3d", view, 0, 0, {1}, view + ".opaque"});
+  f.chain.insert(f.chain.begin(), ChainLink{"engine.view3d", view, 0, 0, {1, 2}, view + ".opaque"});
   f.classes = {cls};
   f.without_ids = true;  // the view's ids would draw it again
   const bool shaded = id_step::shades(cls);
@@ -125,7 +125,7 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
     return raster_step::fits(c) && (!c.hard_ceiling_ps || c.within(counts(o, c.frame, c.width, c.height)));
   };
   f.exec.sizes = [o, shaded](const SizeContext& c) {
-    Sizes s = shaded ? id_step::sizes(c) : raster_step::sizes(c);
+    Sizes s = shaded ? id_step::sizes(c) : raster_step::sizes(c, true);
     if (!s.error.empty()) return s;
     const Sizes composite = step::sizes(without_view(c));
     s.error = composite.error.empty() ? fused::refusal(o, c) : composite.error;
@@ -137,7 +137,7 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
   };
   f.exec.cpu = [o, shaded](const CpuContext& c) {
     if (shaded) id_step::upload(c);
-    else raster_step::upload(c);
+    else raster_step::upload(c, true);
     fused::upload(o, without_view(c), tables(shaded));
   };
   return f;

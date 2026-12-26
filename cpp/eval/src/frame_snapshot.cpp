@@ -13,8 +13,8 @@
 //   What a frame has once is read there, so that it is the same under any shutter: which
 //   Tier-1 draws and cards exist, their materials, a card's draws (read_at_opening). Where
 //   such a value differs from the first step's, the opening is evaluated for itself
-//   (evaluate_opening). The exposure is the first step's, which needs no evaluation, and the
-//   background is a constant. A lamp, the sky and the fill hold the distinct values they take
+//   (evaluate_opening). The exposure is the first step's, which needs no evaluation, and so is the
+//   background where it changes. A lamp, the sky and the fill hold the distinct values they take
 //   over the steps (frame_light.h).
 // - Tier 1 is view-relative: the world's axes with the origin at the camera's position at
 //   the first step, as the camera and every place in the frame count from the same origin,
@@ -107,6 +107,8 @@
 #include <utility>
 
 #include "palladion/eval/curve_clip.h"
+#include "palladion/eval/finish.h"
+#include "palladion/eval/inside.h"
 #include "palladion/eval/loose_curves.h"
 #include "palladion/ir/draw_groups.h"
 #include "palladion/ir/hash.h"
@@ -276,10 +278,10 @@ void set_blend(S::Draw2DT& d, const NodePrep& p) {
 
 /// What `d` paints with, a draw of node `n` with this colour property and alpha, and how it blends; false where its
 /// gradient paints nothing. `q0`: the point its geometry is re-based about, as its maps are.
-bool painted(S::Draw2DT& d, const EvaluatedNode& n, const NodePrep& p, S::PropertyId color, float alpha,
+bool painted(const SceneEvaluator::Impl& e, S::Draw2DT& d, const EvaluatedNode& n, const NodePrep& p, S::PropertyId color, float alpha,
              const std::array<double, 2>* q0) {
   set_blend(d, p);
-  if (p.part != S::Part::Clip) set_light(d, clamp01(n.brightness));
+  if (p.part != S::Part::Clip) set_light(d, e.overlay_light(n.brightness, e.fixed(p.entity)));
   const auto solid = [&](const std::array<double, 4>& c, float a) {
     S::SolidPaintT paint;
     paint.color = std::make_unique<S::Vec4f>(f32(c[0]), f32(c[1]), f32(c[2]), a);
@@ -559,7 +561,7 @@ class Realizer {
         const std::array<double, 6> to = from.map ? after(*from.map, affine2(m)) : affine2(m);
         m[0] = to[0], m[1] = to[1], m[4] = to[2], m[5] = to[3], m[12] = to[4], m[13] = to[5];
         draws(n, i, times_[k], m, out);
-        for (std::size_t d = before; d < out.size() && prep(i).part != S::Part::Clip; ++d) set_light(*out[d], from.lit ? x.light : clamp01(x.light));
+        for (std::size_t d = before; d < out.size() && prep(i).part != S::Part::Clip; ++d) set_light(*out[d], from.lit ? x.light : e_.overlay_light(x.light, e_.fixed(prep(i).entity)));
       }
       drawn(i, x.m, x.opacity, std::uint32_t(out.size() - before));
     };
@@ -697,7 +699,7 @@ class Realizer {
       paint.color = std::make_unique<S::Vec4f>(f32(c[0]), f32(c[1]), f32(c[2]), f32(clamp01(a)));
       d->paint.Set(std::move(paint));
       set_blend(*d, prep(i));
-      set_light(*d, clamp01(n.brightness));
+      set_light(*d, e_.overlay_light(n.brightness, e_.fixed(prep(i).entity)));
       d->opacity = f32(clamp01(n.within));
       d->fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
       d->stroke = std::make_unique<S::StrokeT>();
@@ -769,7 +771,7 @@ class Realizer {
     const std::array<double, 6>& to_scene = in.to_scene;
     auto write = [&](RebaseDecision::Draw draw, S::PropertyId color, float alpha, bool is_fill) {
       auto r = std::make_unique<S::Draw2DT>();
-      if (!painted(*r, n, prep(i), color, alpha, &draw.q0)) return;
+      if (!painted(e_, *r, n, prep(i), color, alpha, &draw.q0)) return;
       r->entity = prep(i).entity;
       r->geometry.Set(std::move(draw.points));
       r->transform = affine2f(rebased_affine(in.world, draw.q0));
@@ -823,7 +825,7 @@ class Realizer {
     constexpr float identity[6] = {1, 0, 0, 1, 0, 0};
     const S::Affine2f at(flatbuffers::span<const float, 6>{identity});
     auto d = std::make_unique<S::Draw2DT>();
-    painted(*d, n, prep(i), S::PropertyId::FillColor, 1, nullptr);
+    painted(e_, *d, n, prep(i), S::PropertyId::FillColor, 1, nullptr);
     d->entity = prep(i).entity;
     d->geometry.Set(S::InlinePathT{});
     d->transform = std::make_unique<S::Affine2f>(at);
@@ -870,7 +872,7 @@ class Realizer {
     }
     auto make = [&](S::PropertyId color, float alpha) {
       auto d = std::make_unique<S::Draw2DT>();
-      if (!painted(*d, n, prep(i), color, alpha, nullptr)) return std::unique_ptr<S::Draw2DT>();
+      if (!painted(e_, *d, n, prep(i), color, alpha, nullptr)) return std::unique_ptr<S::Draw2DT>();
       d->entity = prep(i).entity;
       d->geometry = *geom;
       d->transform = std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(m));
@@ -1020,14 +1022,15 @@ class Realizer {
 
   std::unique_ptr<S::Tier1SectionT> tier1() const {
     auto t = std::make_unique<S::Tier1SectionT>();
+    std::vector<std::uint32_t> nodes, cards;  // of the draws, and of the cards
     for (std::uint32_t i = 0; i < e_.nodes.size(); ++i) {
       const NodePrep& p = prep(i);
       if (!steps_.opened(i).visible) continue;
       // Independent: a Surface that sets PlanarInWorld is a draw and a card root.
       if (p.kind == S::NodeKind::Surface)
-        if (auto d = draw3d(i)) t->draws.push_back(std::move(d));
+        if (auto d = draw3d(i)) t->draws.push_back(std::move(d)), nodes.push_back(i);
       if (p.card == std::int32_t(i))
-        if (auto c = card(i)) t->cards.push_back(std::move(c));
+        if (auto c = card(i)) t->cards.push_back(std::move(c)), cards.push_back(i);
     }
     if (!shows_light(*t)) return t;
     std::vector<std::uint32_t> lights;
@@ -1054,10 +1057,22 @@ class Realizer {
         if (p.light == S::LightKind::Rectangle) value->place = std::make_unique<S::Mat4f>(flatbuffers::span<const float, 16>(v.place));
         value->color = std::make_unique<S::Vec3f>(vec(v.color));
         value->strength = v.strength;
+        if (p.light == S::LightKind::Ball) value->at = std::make_unique<S::Vec3f>(vec(v.at)), value->radius = v.radius, value->angle = v.angle, value->softness = v.softness;
         lamp->values.push_back(std::move(value));
       }
       lamp->steps = l.value.steps;
+      if (p.stands_in >= 0 && p.casts_shadows)
+        for (std::size_t k = 0; k < nodes.size(); ++k)
+          if (is_under(e_.nodes, nodes[k], p.stands_in)) lamp->stands_in.push_back(std::uint32_t(k));
       t->lamps.push_back(std::move(lamp));
+    }
+    if (FrameReach reach(e_, light.lamps); reach.asks()) {
+      for (std::size_t k = 0; k < nodes.size(); ++k)
+        reach.add(nodes[k], t->draws[k]->domain == S::RadiometricDomain::SceneReferred, t->draws[k]->casts_shadows);
+      for (std::size_t k = 0; k < cards.size(); ++k) reach.add(cards[k], t->cards[k]->domain == S::RadiometricDomain::SceneReferred, false);
+      reach.done();
+      for (const ir::DrawLamps& r : reach.rows) t->draw_lamps.push_back(S::DrawLamps(r.lights, r.casts));
+      for (std::size_t k = 0; k < reach.of.size(); ++k) (k < nodes.size() ? t->draws[k]->lamps : t->cards[k - nodes.size()]->lamps) = reach.of[k];
     }
     if (!light.sky.dark()) {
       t->sky = std::make_unique<S::SkyLightT>();
@@ -1094,7 +1109,7 @@ class Realizer {
       std::vector<std::vector<float>> slices;
       for (const EvaluatedScene& sc : steps_.scenes) {  // each step's own time and reads
         std::vector<float> slice;
-        for (double v : leaf_values(k, sc.time, sc.reads)) slice.push_back(f32(v));
+        for (double v : e_.surface_values(i, sc)) slice.push_back(f32(v));
         slices.push_back(std::move(slice));
       }
       const bool held = std::all_of(slices.begin(), slices.end(), [&](const std::vector<float>& s) {
@@ -1138,10 +1153,20 @@ class Realizer {
       d->material->roughness = 0;
       d->material->emission = std::make_unique<S::Vec3f>(0, 0, 0);
     }
-    d->double_sided = p.double_sided;
+    d->double_sided = p.double_sided || (p.closed && holds_camera(i));
     d->casts_shadows = p.casts_shadows && d->domain == S::RadiometricDomain::SceneReferred;
     d->glass = d->translucent && d->domain == S::RadiometricDomain::SceneReferred && e_.never_opaque(i);
     return d;
+  }
+
+  /// Whether the camera is in the box round node i at a step of the frame (inside.h).
+  bool holds_camera(std::uint32_t i) const {
+    const std::uint32_t cam = std::uint32_t(e_.camera);
+    for (std::size_t k = 0; k < steps_.size(); ++k) {
+      const EvaluatedNode &n = steps_.node(k, i), &c = steps_.node(k, cam);
+      if (holds_eye(prep(i).closed_in(n), n.world, eye_box(c, c.world, prep(cam).projection, e_.frame_size))) return true;
+    }
+    return false;
   }
 
   /// Node i's transform at the opening in the frame of its ancestor `root`: the local transforms
@@ -1176,6 +1201,10 @@ class Realizer {
   std::unique_ptr<S::ViewSectionT> view(bool tier1_empty) const {
     auto v = std::make_unique<S::ViewSectionT>();
     v->background = std::make_unique<S::Vec3f>(f32(e_.background[0]), f32(e_.background[1]), f32(e_.background[2]));
+    if (e_.background_of != kWorldFrame) {
+      const auto& c = steps_.scenes[0].nodes[e_.background_of][S::PropertyId::FillColor];
+      v->background = std::make_unique<S::Vec3f>(f32(c[0]), f32(c[1]), f32(c[2]));
+    }
     v->frame_size = std::make_unique<S::Vec2f>(f32(e_.frame_size[0]), f32(e_.frame_size[1]));
     if (tier1_empty) {
       // Nothing shows the camera or the exposure: the sentinel (snapshot.fbs header).
@@ -1348,6 +1377,79 @@ Realized realize(const SceneEvaluator::Impl& e, FrameLayers& layers, bool refere
   out.bytes.assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
   builder.done();
   return out;
+}
+
+/// A step's bytes but for its entities, by which two are told apart.
+std::vector<std::uint8_t> encoded(const S::OverlayStepT& step) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  fbb.Finish(S::OverlayStep::Pack(fbb, &step));
+  return ir::canonical_encoding(ir::object_of<S::OverlayStep>(), *flatbuffers::GetRoot<flatbuffers::Table>(fbb.GetBufferPointer()));
+}
+
+/// The snapshot `bytes` under the finish of the frame that starts at `starts` (package.fbs FrameFinish): what is fixed to the frame
+/// is taken out of the overlay and laid over it. The frame program does the same to a description (writer.cpp).
+std::vector<std::uint8_t> finished(const SceneEvaluator::Impl& e, const FrameLayers& layers, std::int64_t starts, std::vector<std::uint8_t> bytes, std::string& fault) {
+  std::optional<FinishNumbers> n;
+  if (e.finish >= 0) {
+    const EvaluatedScene at = e.evaluate(layers.opens());
+    n = finish_at([&](S::PropertyId id, std::size_t x) { return at.nodes[std::size_t(e.finish)][id][x]; }, starts, &fault);
+  }
+  if (!n && !e.above_white) return bytes;
+  const std::unique_ptr<S::FrameSnapshotT> s(flatbuffers::GetRoot<S::FrameSnapshot>(bytes.data())->UnPack());
+  s->finish = std::make_unique<S::FinishSectionT>();
+  S::FinishSectionT& f = *s->finish;
+  const FinishNumbers v = n.value_or(FinishNumbers{});
+  f.above_white = e.above_white, f.overlay_above = e.shines;
+  f.bloom = v.bloom, f.bloom_from = v.bloom_from, f.halation = v.halation;
+  f.contrast = v.contrast, f.contrast_around = v.contrast_around, f.saturation = v.saturation;
+  f.tint_darks = std::make_unique<S::Vec3f>(v.tint_darks[0], v.tint_darks[1], v.tint_darks[2]);
+  f.tint_lights = std::make_unique<S::Vec3f>(v.tint_lights[0], v.tint_lights[1], v.tint_lights[2]);
+  f.grain = v.grain, f.exposure = v.exposure, f.time = v.time;
+  if (n) {
+    auto& steps = s->overlay->steps;
+    const std::size_t middle = steps.size() / 2;
+    bool taken = false;
+    for (std::size_t k = 0; k < steps.size(); ++k) {
+      S::OverlayStepT& step = *steps[k];
+      const std::size_t count = step.draws.size();
+      const std::size_t from = over_finish(count, [&](std::size_t i) { return layers.fixed(step.draws[i]->entity); }, [&](const auto& group) {
+        for (const S::DrawGroup& g : step.groups) group(g.first(), g.last());
+      });
+      if (from == count) continue;
+      taken = true;
+      auto over = std::make_unique<S::OverlayStepT>();
+      over->draws.assign(std::make_move_iterator(step.draws.begin() + std::ptrdiff_t(from)), std::make_move_iterator(step.draws.end()));
+      step.draws.resize(from);
+      for (auto& d : over->draws)
+        if (d->brightness && *d->brightness > 1) d->brightness = flatbuffers::nullopt;  // over the finish nothing is above white
+      const auto by = std::uint32_t(from);
+      for (const S::DrawGroup& g : step.groups)
+        if (g.first() >= from)
+          over->groups.emplace_back(g.first() - by, g.last() - by, g.mask() == S::MaskKind::None ? g.mask_first() : g.mask_first() - by, g.mask(),
+                                    g.clipped(), g.isolate(), g.blend(), g.opacity());
+      std::erase_if(step.groups, [&](const S::DrawGroup& g) { return g.first() >= from; });
+      if (k == middle) f.fixed = std::move(over);
+    }
+    const auto blends = [](const auto& step) {
+      return ir::blends_with_ground(
+          step->draws.size(), [&](std::size_t i) { return step->draws[i]->blend.value_or(S::BlendMode::Normal); },
+          [&](const auto& take) {
+            for (const S::DrawGroup& g : step->groups)
+              take(g.first(), g.last(), ir::isolates(g.isolate(), g.opacity(), g.blend(), g.mask()), g.blend());
+          });
+    };
+    if (taken && std::ranges::none_of(steps, blends))
+      for (auto& step : steps) step->base.reset();
+    if (taken && steps.size() > 1) {
+      const std::vector<std::uint8_t> first = encoded(*steps[0]);
+      if (std::all_of(steps.begin() + 1, steps.end(), [&](const auto& step) { return encoded(*step) == first; })) steps.resize(1);
+    }
+  }
+  flatbuffers::FlatBufferBuilder fbb(bytes.size());
+  fbb.ForceDefaults(true);
+  fbb.Finish(S::FrameSnapshot::Pack(fbb, s.get()));
+  return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
 }
 
 }  // namespace
@@ -1698,6 +1800,7 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   }
   // A spring or morph without its bake that the frame reaches (EvaluatorOptions::defer_missing_bakes).
   if (!impl_->unbaked.empty() && !impl_->missing_bakes(impl_->snapshot_nodes, diagnostics)) return std::nullopt;
+  if (!impl_->times_known(frame_instants(*impl_, frame, shutter), frame, diagnostics)) return std::nullopt;
   FrameLayers layers(*impl_, frame, shutter);
   const bool fast = g_static_path.load(std::memory_order_relaxed);
   Realized r = realize(*impl_, layers, !fast);
@@ -1716,12 +1819,19 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
       std::abort();
     }
   }
+  if (!impl_->memos_hold(diagnostics)) return std::nullopt;
   layer_faults(frame, r.faults, r.blends, diagnostics);
   if (!r.faults.empty() || r.blends) return std::nullopt;
   // A draw of a curve that was not resolved, or has no point, says so, and one that cannot be drawn
   // (EvaluatedPath::Refusal) refuses the frame (geometry nothing draws does neither).
   if (!settle_incomplete(r.unresolved, frame, *impl_->pkg->composition(), impl_->grid, diagnostics, loose)) return std::nullopt;
   std::vector<std::uint8_t> bytes = std::move(r.bytes);
+  if (impl_->finish >= 0 || impl_->above_white) {
+    std::string fault;
+    bytes = finished(*impl_, layers, impl_->grid.frame_start(frame), std::move(bytes), fault);
+    if (!fault.empty()) finish_fault(frame, fault, diagnostics);
+    if (!fault.empty()) return std::nullopt;
+  }
   // Every snapshot leaves in its one encoding. A non-finite transform (an overflowing
   // scale, a camera of zero scale) or a package value no snapshot holds is the scene's;
   // any other failure is the evaluator's defect. The self-check (ir/self_check.h) adds

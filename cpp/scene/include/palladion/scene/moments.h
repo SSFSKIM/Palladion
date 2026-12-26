@@ -28,6 +28,10 @@ inline constexpr std::size_t kMostMoments = 8;
 /// at each of its steps. They hold what they need of the description's steps, but not its pins.
 std::vector<std::shared_ptr<const OverlayStep>> overlay_moments(const FrameDescription& two, double pixels_per_unit,
                                                                 const PathExtent& extent);
+/// What two such moments show at the fifth of eight steps, the one that take_over_finish takes of those; null where they do not
+/// show the same things.
+std::shared_ptr<const OverlayStep> overlay_middle(const std::shared_ptr<const OverlayStep>& first, const std::shared_ptr<const OverlayStep>& second,
+                                                  const PathExtent& extent);
 
 /// A flat thing's matrix with a thickness, or one that has a volume as it is: of the points of the plane it says the same,
 /// and it has an inverse.
@@ -81,9 +85,12 @@ class EyeBetween {
 /// overlay is as it was. Its light holds still, as it has to in a frame that two moments describe.
 std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two);
 
+/// Whether the same lights shine in two descriptions of a frame, with what stands in the way of the light from all round. A
+/// description has no lamp that is out at each of its moments.
+bool same_lights(const FrameDescription& a, const FrameDescription& b);
+
 /// A frame of two moments whose light holds still over the shutter at its mean over all the steps of `every`, the same frame at each
-/// of them: a flash that is over between the two moments counts by its share of the shutter. A lamp stands where it does in the
-/// middle, or where it shines, if it is out at the moments. The shapes in `two` stay.
+/// of them, with the same lights. A lamp stands where it does in the middle. The shapes in `two` stay.
 std::shared_ptr<const FrameDescription> with_still_light(const FrameDescription& two, const FrameDescription& every);
 
 }  // namespace palladion::scene

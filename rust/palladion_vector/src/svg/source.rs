@@ -610,7 +610,7 @@ mod tests {
     /// unseen.
     #[test]
     fn tables_match_what_usvg_reads() {
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/vendor/usvg/src/parser");
+        let dir = "vendor/usvg/src/parser"; // from the crate's directory, where its tests run
         let names = std::fs::read_to_string(format!("{dir}/svgtree/names.rs")).unwrap();
         let spelled: HashMap<&str, &str> = names
             .match_indices("AId::")

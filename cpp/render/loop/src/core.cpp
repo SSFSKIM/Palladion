@@ -210,6 +210,7 @@ const char* name(Mutation m) {
     case Mutation::ResizedEveryAsk: return "resized-every-ask";
     case Mutation::LaterFrameFirst: return "later-frame-first";
     case Mutation::FallbackBesideDead: return "fallback-beside-dead";
+    case Mutation::LeftOutStays: return "left-out-stays";
     case Mutation::PackedAgain: return "packed-again";
   }
   return "?";
@@ -720,6 +721,40 @@ Resolved Core::resolve(AttemptId att, Key key) {
   return Resolved::Read;
 }
 
+std::vector<std::uint64_t> Core::readAhead(AttemptId att, const ProductWalk& walk, const std::vector<Key>& keys) {
+  std::vector<std::uint64_t> out(keys.size());
+  const Attempt* a = attempt(att);
+  if (!a || a->death != Death::None || a->req != walk.epoch || a->reresolve) return out;
+  for (std::size_t k = 0; k < keys.size(); ++k) {
+    // Not one that is still to be submitted: whether to wait for it or to take it over is asked when it is needed.
+    const auto c = claims_.find(keys[k]);
+    if (c == claims_.end() || (c->second.state != ClaimState::Submitted && c->second.state != ClaimState::Trusted) || c->second.producer == att)
+      continue;
+    if (resolve(att, keys[k]) == Resolved::Read) out[k] = c->second.gen;
+  }
+  return out;
+}
+
+// Its frame reads none of them: from here on it waits for none and is not lost with one. (One that is lost while the walk
+// still runs has it walk again, whether it would have been read or not.)
+void Core::leaveOut(AttemptId att, const std::vector<Key>& keys) {
+  Attempt* p = attempt(att);
+  if (!p) return;
+  Attempt& a = *p;
+  for (const Key key : keys) {
+    const auto at = std::ranges::find(a.reads, key, &std::pair<Key, std::uint64_t>::first);
+    if (at == a.reads.end()) continue;
+    a.reads.erase(at);
+    if (std::ranges::count(a.reads, key, &std::pair<Key, std::uint64_t>::first)) continue;
+    if (const auto c = claims_.find(key); c != claims_.end()) {
+      std::erase(c->second.waiters, a.id);
+      c->second.consumers.erase(pkey(a));
+    }
+    if (ticketWaiters_) reclaimDue_ = true;  // the store may give it up now
+    loose_.push_back(key);
+  }
+}
+
 ProductStep Core::productAsk(AttemptId att, ProductWalk& walk, Key key, ProductOffer offer) {
   const Attempt* a = attempt(att);
   if (offer.fresh || !a || a->death != Death::None) return {};
@@ -1183,6 +1218,13 @@ std::string Core::indexFault() const {
   return {};
 }
 
+std::vector<Key> Core::waitsOn(AttemptId id) const {
+  std::vector<Key> out;
+  if (const Attempt* a = attempt(id); a && a->death == Death::None && a->phase == Phase::WaitingClaims && !a->reresolve)
+    for (const auto& [key, gen] : a->reads) out.push_back(key);
+  return out;
+}
+
 std::vector<Key> Core::finishedClaims() const {
   std::vector<Key> out;
   for (const auto& [key, c] : claims_)
@@ -1616,6 +1658,7 @@ void Core::onInstantiated(const Event& e) {
   Attempt* a = attempt(e.att);
   if (!a) return;
   if (a->leases) --a->leases;
+  if (a->req == e.req && config_.mutation != Mutation::LeftOutStays) leaveOut(a->id, e.leftOut);
   const bool superseded = a->req != e.req || a->reresolve;
   if (a->req == e.req) a->req = Req{};
   if (lead_.productTurn == a->id && e.answer != Answer::Wait) lead_.productTurn = 0;

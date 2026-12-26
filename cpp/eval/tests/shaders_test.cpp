@@ -146,7 +146,7 @@ TEST(PackageShader, ASurfaceWearsAMaterialThatFitsIt) {
   const Case cases[] = {
       {[](Package&, Surface& m, Surface&, U) { m.shader = 0; }, "is no Shader"},
       {[](Package&, Surface& m, Surface&, U) { m.shader = 99; }, "does not have"},
-      {[](Package& s, Surface& m, Surface&, U) { m.shader = s.shader(At::DataTexel, "Paper", "paper"); }, "is not an ISurfaceMaterial's"},
+      {[](Package& s, Surface& m, Surface&, U) { m.shader = s.shader(At::DataTexel, "Paper", "paper"); }, "is no ISurfaceMaterial and no IPaintedSurface"},
       {[](Package& s, Surface&, Surface&, U of) { s.pkg->composition->effects = {of}; }, "is a surface's material; an effect is"},
       {[](Package& s, Surface&, Surface&, U of) { s.base(of, P::ShaderReach, constant({1})); }, "states a reach, and is no effect"},
       {[](Package&, Surface& m, Surface&, U) { m.color_by = std::make_unique<S::ColorByT>(); }, "a shader's material and a colour by value"},
@@ -155,11 +155,54 @@ TEST(PackageShader, ASurfaceWearsAMaterialThatFitsIt) {
       {[](Package&, Surface&, Surface&, U) {}, "reads (u, v), and its mesh has none", kReadsUv},
       {[](Package&, Surface& m, Surface&, U) { m.shader = 0xFFFFFFFFu; }, "reads a second set of coordinates", kReadsUv2},
       {[](Package&, Surface&, Surface&, U) {}, "reads a colour or a value of each vertex", kReadsColor},
+      {[](Package&, Surface&, Surface&, U) {}, "", kLetsThrough},
   };
   for (const Case& c : cases) {
     const std::string said = worn(c.change, c.reads);
     if (*c.says) EXPECT_NE(said.find(c.says), std::string::npos) << "wanted: " << c.says << "\nsaid: " << said;
     else EXPECT_EQ(said, "");
+  }
+}
+
+TEST(PackageShader, WhatDrawsInSpaceIsADensitysAlone) {
+  const auto said = [](const std::function<void(Package&, S::DensityT&, std::uint32_t)>& change) {
+    Package s;
+    const std::uint32_t gas = s.density(S::DensityKind::Shader, true), of = s.shader(At::AlongRay, "Gas", "gas");
+    S::DensityT& d = *s.pkg->composition->nodes[gas]->kind.AsDensity();
+    d.shader = of, d.low = std::make_unique<S::Vec3>(-1, -1, -1), d.high = std::make_unique<S::Vec3>(1, 1, 2), d.detail = .5;
+    s.t().root = s.frames(10);
+    s.camera();
+    change(s, d, of);
+    ir::Diagnostics out;
+    const std::vector<std::uint8_t> wire = s.wire();
+    auto pb = ir::PackageBuild::from_wire(wire, out);
+    if (pb && ir::validate_stage(*pb, out) && ir::solve_stage(*pb, out) && ir::resolve_stage(*pb, out) && ir::bake_stage(*pb, out) && ir::entity_stage(*pb, out)) {
+      add_shaders(*pb, {{"Gas", {}}, {"Paper", {}}});
+      pb->finish(out);
+    }
+    return messages(out);
+  };
+  EXPECT_EQ(said([](Package&, S::DensityT&, std::uint32_t) {}), "");
+  EXPECT_EQ(said([](Package&, S::DensityT& d, std::uint32_t) { d.low.reset(), d.high.reset(); }), "");  // everywhere
+  struct Case {
+    std::function<void(Package&, S::DensityT&, std::uint32_t)> change;
+    const char* says;
+  };
+  const Case cases[] = {
+      {[](Package&, S::DensityT& d, std::uint32_t) { d.shader = 0; }, "is no Shader"},
+      {[](Package&, S::DensityT& d, std::uint32_t) { d.shader = 99; }, "does not have"},
+      {[](Package& s, S::DensityT& d, std::uint32_t) { d.shader = s.shader(At::DataTexel, "Paper", "paper"); }, "is no IAlongRay"},
+      {[](Package&, S::DensityT& d, std::uint32_t) { d.covers = false; }, "covers nothing"},
+      {[](Package&, S::DensityT& d, std::uint32_t) { d.detail = .3f; }, "is not 1, 0.5 or 0.25"},
+      {[](Package&, S::DensityT& d, std::uint32_t) { d.high.reset(); }, "from low to high"},
+      {[](Package&, S::DensityT& d, std::uint32_t) { d.high = std::make_unique<S::Vec3>(1, -1, 2); }, "from low to high"},
+      {[](Package&, S::DensityT& d, std::uint32_t) { d.kind = S::DensityKind::Ball; }, "only what a shader draws has"},
+      {[](Package& s, S::DensityT&, std::uint32_t of) { s.pkg->composition->effects = {of}; }, "which draws in space"},
+      {[](Package& s, S::DensityT&, std::uint32_t of) { s.pkg->composition->nodes[s.mesh(0)]->kind.AsSurface()->shader = of; }, "is no ISurfaceMaterial"},
+  };
+  for (const Case& c : cases) {
+    const std::string got = said(c.change);
+    EXPECT_NE(got.find(c.says), std::string::npos) << "wanted: " << c.says << "\nsaid: " << got;
   }
 }
 

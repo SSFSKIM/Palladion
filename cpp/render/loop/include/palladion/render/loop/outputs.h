@@ -37,8 +37,11 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <span>
 #include <string>
+#include <vector>
 
 #include "palladion/gpu/device_class.h"
 #include "palladion/gpu/gpu.h"
@@ -190,6 +193,10 @@ graph::Implementation linear_surface_implementation(std::uint32_t bits = 8);
 /// engine.out.surface10's for the outputs beside sRGB: its linear plane, or its two planes on both classes. Of the frame
 /// (InstanceContext::frame) they read regions::CompositeFrame::output.
 graph::Implementation wide_surface_implementation(bool linear);
+/// Every kind's passes over a picture that their kernels make where they code it, in the place of a stored one: `module` is
+/// outputs.slang compiled so, and `picture` gives what stands in the pushed blocks for the picture's handle. For a fused form.
+using PictureOf = std::function<std::uint64_t(graph::RecordContext&, gpu::PassEncoder&)>;
+std::vector<graph::Implementation> output_implementations_over(const std::shared_ptr<const gpu::ShaderModule>& module, const PictureOf& picture);
 /// The forms and the implementations, each the line of its kind on both classes (a surface kind's on vulkan_core: the
 /// linear one, then the planes; the outputs beside sRGB have no line of their own, choose_output).
 void register_output_kinds(graph::Registry& r);

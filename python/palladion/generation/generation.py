@@ -22,13 +22,16 @@ import math
 import re
 import warnings
 from fractions import Fraction
+from pathlib import Path
 
+from palladion.core import Footage, ImagePaint
 from palladion.core.scene import ClipMedia
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import call_site
 from palladion.generation.lock import Malformed, read_lock_entry, relpath
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear
+from palladion.shader.source import pixels
 from palladion.timeline.animation import Animation
 
 PROVIDER = "openrouter"
@@ -492,7 +495,8 @@ class GeneratedVideo(_Generated, Animation):
     seconds rounded up to the scene's frame grid, from the declaration whether or not it is
     bound, so the solve is the same before and after; fitting the clip's own 30 fps frames
     to that slot is C7's.
-    It draws nothing; on the timeline it writes its record (package.fbs GeneratedClip): its
+    On the timeline it fills the frame while it plays, with the clip or, until one is bound, its
+    placeholder plate, and it writes its record (package.fbs GeneratedClip): its
     asset id, its leaf, its declared length, and its blob (role generated-video) when the lock
     binds it. A video declared and not placed writes none. Carries what a `GeneratedImage` does."""
 
@@ -513,11 +517,24 @@ class GeneratedVideo(_Generated, Animation):
         frame = scene.core.frame  # flicks per frame
         frames = math.ceil(Fraction(duration_s * FLICKS_PER_SECOND, frame))
         _refuse_own_span(asset_id, frames, conditioning)
-        Animation.__init__(self, run_time=Fraction(frames * frame, FLICKS_PER_SECOND), rate_func=linear,
+        from palladion.mobject.picture import FullFrame
+        from palladion_materializer.plates import declared_size
+
+        picture = FullFrame(scene, Fraction(*declared_size(self.request)))
+        Animation.__init__(self, picture, run_time=Fraction(frames * frame, FLICKS_PER_SECOND), rate_func=linear,
                            key=asset_id)
         self._declared_length = self.length
         self.frames = frames
         self._bind(file, line)  # last: nothing of the scene changes before
+        picture._painted(ImagePaint(None, footage=(clip := Footage(clip=asset_id)), type_name="Video").add(clip)
+                         if self.bound else ImagePaint(pixels(Path(scene._lock_sources()[1].get(self.plate.blob)), repr(self))))
+
+    # The picture is on the scene while the clip plays, over what is there; what comes on later stands over it.
+    def introduces(self):
+        return self.mobjects
+
+    def removes(self):
+        return self.mobjects
 
     def _plan(self, compiler) -> None:
         """Refuses, at the compile, a video on another scene's timeline (its request is that
@@ -548,6 +565,7 @@ class GeneratedVideo(_Generated, Animation):
         if first is not None:
             raise self.placed_twice(first[0].site, self.site)
         placed[self.asset_id] = (self, iv)
+        self.mobject._follow_camera()
 
     def placed_twice(self, first, second) -> DiagnosticError:
         """GENERATED_CLIP_PLACED_TWICE at `second`, the (file, line) of the second placement (a

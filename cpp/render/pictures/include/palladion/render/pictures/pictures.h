@@ -9,6 +9,7 @@
 
 #include "palladion/gpu/gpu.h"
 #include "palladion/ir/hash.h"
+#include "palladion/ir/resource_fn.h"
 #include "palladion/render/loop/residency.h"
 
 namespace palladion::render::pictures {
@@ -33,7 +34,7 @@ gpu::TextureDesc texture(Kind kind, std::uint32_t width, std::uint32_t height);
 void write(Kind kind, std::uint32_t width, std::uint32_t height, std::span<const std::uint8_t> pixels, std::span<std::byte> to, std::uint8_t cut = 0);
 
 /// By a resource's hash its bytes, which stay as long as the function does; empty for none.
-using ResourceFn = std::function<std::span<const std::uint8_t>(const ir::Hash&)>;
+using ResourceFn = ir::ResourceFn;
 
 /// The store's request for these pictures. Measuring one that is no ImageData, or larger than a device's textures, throws
 /// with its name.

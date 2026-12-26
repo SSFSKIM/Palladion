@@ -1,6 +1,7 @@
 #include "palladion/render/view3d/takes.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
@@ -14,10 +15,6 @@ namespace {
 using U = std::uint32_t;
 constexpr U kImaged = 1u << 31, kAll = 1u << 30;
 constexpr std::size_t aligned(std::size_t bytes) { return (bytes + 15) / 16 * 16; }
-// Whether light goes through a surface by what this image says.
-bool lets(const scene::Draw3& d, const scene::SurfaceMap& m) {
-  return m.kind == schema::SurfaceMapKind::Cut || (m.kind == schema::SurfaceMapKind::Color && m.alpha && d.translucent);
-}
 }  // namespace
 
 U takes(float opacity) {
@@ -40,10 +37,10 @@ Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Dra
     U first = out.images;
     if (open(d))
       for (const scene::SurfaceMap& m : d.maps) {
-        if (!lets(d, m)) continue;
+        if (!scene::lets_light(d, m)) continue;
         ++out.images;
         images.hash(m.image).u32(U(m.kind)).raw(m.to_image.data(), sizeof m.to_image).u32(U(m.wrap_u)).u32(U(m.wrap_v));
-        images.u32(m.pixelated).u32(m.uv_set).f32(d.cut).f32(d.translucent ? d.material.base_color[3] : 1);
+        images.u32(m.pixelated).u32(m.uv_set).f32(d.cut).f32(d.translucent ? d.material.base_color[3] : 1).f32(d.shape ? d.shape->uv_area : 0);
       }
     out.words.push_back(!open(d) ? 0 : out.images > first ? kImaged | first : takes(d.material.base_color[3]));
   });
@@ -85,7 +82,7 @@ void FrameData::put_ray_images(U draw, std::byte* to) const {
   };
   for (std::size_t k = 0; k < d.maps.size(); ++k) {
     const scene::SurfaceMap& m = d.maps[k];
-    if (!lets(d, m)) continue;
+    if (!scene::lets_light(d, m)) continue;
     if (some) write(1);
     const U entry = on->first + 1 + U(k);
     const auto image = std::ranges::lower_bound(images_, entry, {}, &Image::entry);
@@ -100,7 +97,7 @@ void FrameData::put_ray_images(U draw, std::byte* to) const {
     } else if (d.kind == scene::Draw3::Kind::Shape) {
       const std::uint32_t place = residence->faces.at(d.shape->mesh);
       last.mesh = residents()->address(place), last.uv = shapes::faces_of(residents()->layout(place)).uv;
-      last.down = 1;  // no places there
+      last.down = std::max(std::bit_cast<U>(d.shape->uv_area), U(1));  // no places there
     } else {
       const auto& domain = d.kernel.domain;
       last.across = d.kernel.u_samples, last.down = d.kernel.v_samples;

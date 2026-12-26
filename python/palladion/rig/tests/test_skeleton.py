@@ -236,3 +236,21 @@ def test_a_joint_shifts_on_what_carries_it() -> None:
     p = s.solve({"chest": math.pi / 2}, shift={"left shoulder": (.1, .2), "right shoulder": (.1, .2)}, m=np)
     was = s.solve({"chest": math.pi / 2}, m=np)
     assert np.allclose(at(p["left hand"]) - at(was["left hand"]), (-.2, .1)) and np.allclose(at(p["right hand"]) - at(was["right hand"]), (-.2, -.1))
+
+
+def test_a_stretch_of_a_chain_is_a_name_for_its_joints() -> None:
+    """A forearm beside its arm, whichever is named first; the arm is all of its joints, and a chain's first joint is what it hangs from."""
+    joints = {"root": (0, 5), "a": (0, 4), "b": (0, 3), "c": (0, 2), "d": (0, 1)}
+    arm, fore = {"arm": "a b c d"}, {"fore": "b c d"}
+    for chains in (arm | fore | {"body": "root a"}, {"body": "root a"} | fore | arm):
+        s = Skeleton(joints, chains)
+        assert s.find("arm") == s.along("arm") == ("b", "c", "d") and s.find("fore") == ("c", "d") and s.along("fore") == ("b", "c", "d")
+        assert s.find("body")[-1:] == ("a",) and s.along("body") == ("root", "a")
+        of = Controls(s)
+        says, up = of.pose({"arm": .3, "fore": 1.0}), of.pose({"arm": 1.0})
+        assert {j: round(v, 9) for (j, what), v in says.items()} == {"b": .1, "c": .5, "d": .5}
+        for overlap, late in ((.1, (.1, .2)), ({"arm": .1}, (.1, .2)), ({"fore": .2}, (.2, .4)), ({"arm": .1, "fore": .2}, (.2, .4))):
+            ways = act({.5: up}, of.rest, overlap=overlap)
+            assert [ways[j, "swing"].times[-1] for j in "bcd"] == pytest.approx([.5, *(.5 + v for v in late)])
+    s = Skeleton(joints, {"all": "root a b c d", "one": "a b", "other": "a b"})
+    assert s.find("one") == s.find("other") == ("b",) and s.along("other") == ("a", "b")

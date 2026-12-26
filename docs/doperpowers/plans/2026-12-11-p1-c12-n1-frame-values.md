@@ -261,6 +261,7 @@ A `Draw3` held its matrix relative to the camera's place, so a moving camera cha
   - Where the changes are too many to follow, or presence is off, the frame writes the part itself. That costs time and changes nothing else.
 - **Who holds a run.** The generation keeps each part's last stretch (`Shared3`): the first worker that needs it makes it and the others wait. A worker keeps the last it had of each part behind a count of its own, so a frame that has the same stretch as the worker's last one writes no line another worker writes (`D7`). A frame's own run is in its block.
   - A worker that jumps between two stretches of a part makes the run again each time, at the price of a frame's own; one stretch a part is what is kept.
+- **What the moving camera decides stays out of a shared run.** A thing that shuts a space in (`Surface.closed`) is drawn from both sides while the camera is in it. A frame asks that of the shared run's closed draws once its steps are taken, by the boxes round them, and only where one holds the camera shows a copy of the run with those draws changed (`Writer::seen_run3`). The generation and each worker keep the last copy, so a film inside a ball round everything makes one.
 - **`Run3` says what a reader would otherwise walk the draws for** (its counts, meshes, whether one casts, is lit, is display-referred, is a formula, is coloured by value, its steps, its reach). `reach` lets the frame's check for finite matrices pass a whole run by one comparison.
 - **A frame's own draws are hashed side by side** (`path_hasher.h`), as its paths are: a draw's preimage is whole 64-byte blocks, so the many-input routine takes all of it.
 - **Refused:** a moving object as a run of its own (16,000 runs of one draw where still and moving ones alternate, each with a hash, an owner and a place in the reader's loop); the runs' hashes in the frame's hash, though simpler (an edit that moves a border would re-key every frame that shows its objects); `L2` over the draws, whose groups are by position (all 16,000 hashes read in every frame, or kept from the frame before).
@@ -315,15 +316,28 @@ A plotted curve is drawn as cubics whose ends are chosen by intervals, so that e
 - **Eight frames.** A longer run has a wider box and so more cubics, and each costs about 0.65 µs in every frame that draws it: 3 to 6% more at 8 frames, 5 to 11% at 16, 16 to 25% at 32. At 8 a frame's share of the cuts is under 0.01 ms a curve.
 - **Not cut so:** a curve drawn as lines (under a warp, or dashed), one that reads a box of another node, how a layer is seen, or a value baked later, one with a pole, a jump, a corner or a root's end that moves or with a stretch that does not resolve, one with a power whose exponent moves, and one whose box takes more than 1.5 times the pieces that a value in it does. Nor is an instant at which the curve goes on through a jump that other values in the box have. Each is cut at every instant, as before.
 - **A curve whose formula takes the scene's time itself** has no clip to count from. `time_changes.h` (`D22`), which the evaluator now holds, says when what the formula makes of the time goes on and when it holds, and its runs are counted from there as well. So one that starts at a moment (`max(time - start, 0)`) is cut as it was when that moment comes later. A formula of `time - start` with no such clamp or comparison, or one that reads a property which takes the time itself, is counted from the film's first frame, and an edit that moves it by a number of frames not divisible by eight can give its moving frames other keys.
-- **The two moments of a blurred frame** (`moments.h`) go together point by point only where the outline has the same pieces at both, and a curve cut anew at each seldom had. Both now lie in one run, since runs begin with a frame. So a frame of moving curves with blur is described twice, where it was described twice and then eight times.
+- **The two moments of a blurred frame** (`moments.h`) go together point by point only where the outline has the same pieces at both, and a curve cut anew at each seldom had. Both now lie in one run, since runs begin with a frame. So a frame of moving curves whose blur is asked for by an angle (or is the film's own, in a shot with 3D) is described twice, where it was described twice and then eight times. A fixed number of steps (`--shutter-steps 8`) is described at each step, as before.
 
-Milliseconds a frame on one thread of a busy Linux build host, 1080p (`perf/workloads/counts/scenes.py curves:N`, at 39c1667a4):
+Milliseconds a frame on one thread of a busy Linux build host, 1080p (`perf/workloads/counts/scenes.py curves:N`, at 39c1667a4), the blur by an angle:
 
-| Moving curves | describing, before | now | with blur, before | now | outlining and laying out |
+| Moving curves | describing, before | now | with an angle's blur, before | now | outlining and laying out |
 |---|---:|---:|---:|---:|---:|
 | 16 | 1.9 | 1.0 | 16.7 | 2.6 | 0.9 |
 | 64 | 4.6 | 2.8 | 43 | 7.3 | 2.4 |
 | 256 | 15.3 | 10.2 | 144 | 29.5 | 9.2 |
+
+On `palladion-l4`, at ec6976fa4 against its base (2026-12-25, `ladder.py`, two turns each, the clock not held; the blur here is eight fixed steps):
+
+| Moving curves, steps | whole video, before | now | describing, one thread, before | now | GPU |
+|---|---:|---:|---:|---:|---:|
+| 16, 1 | 2.74 | 2.44 | 2.7 | 1.0 | 0.4 |
+| 64, 1 | 2.87 | 2.72 | 6.6 | 3.0 | 0.6 |
+| 256, 1 | 9.2 | 7.9 | 21.7 | 11.9 | 1.2 |
+| 16, 8 | 9.0 | 6.4 | 21.3 | 8.0 | 2.6 |
+| 64, 8 | 13.5 | 9.5 | 54 | 23.7 | 4.9 |
+| 256, 8 | 58.7 | 40.7 | 175 | 94 | 10.2 |
+
+At 256 the processors hold the rate, sharp and blurred. The video lies above the frame loop's own 4.7 and 23.4 ms at 256. By the code that is no second description: the draw takes the one that the plan made (`plan_ahead.h`). But a thread plans 24 frames one after another, so 120 frames keep 5 threads busy, and no chunk is ready before 24 descriptions. A longer video tells whether that is all of it.
 
 A curve at rest costs about 0.1 µs a frame more, to learn that it rests: some 3% of describing `orbits`, whose 240 curves are played from tables.
 

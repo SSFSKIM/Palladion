@@ -56,7 +56,7 @@ struct GivenRef {
   U records = 0, index = 0;
   U whole_records = 0, layered = 0;
   Address whole_samples = 0;
-  U pad[4]{};
+  Address sharp_ow = 0, sharp_s = 0;  // the finished picture, of the first view alone
   Address ow = 0, s = 0, edge = 0, motion = 0, near = 0, glass_motion = 0, glass_near = 0, glass = 0, display = 0, whole_ow = 0, whole_s = 0, whole_edge = 0;
 };
 inline constexpr Address kGivenRef = sizeof(GivenRef);
@@ -100,6 +100,12 @@ struct GlassPush {
   float range;
   U pad;
   Address near, solid, motion, shapes = 0;
+};
+
+struct FinishGivenPush {
+  Address tiles;
+  U width, height;
+  Address near, ow, s, whole_ow, whole_s, out_ow, out_s;
 };
 
 // moved.slang's.

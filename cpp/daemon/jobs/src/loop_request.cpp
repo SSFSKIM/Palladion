@@ -181,7 +181,7 @@ std::string overlay_of(const W::RenderSettings* s) {
 // blur.
 constexpr std::uint32_t kFilmAngle = 180;
 LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const W::RenderSettings* s) {
-  if (device.deviceClass() != gpu::DeviceClass::VulkanCore || (s && s->shutter_steps())) return {};
+  if (device.deviceClass() != gpu::DeviceClass::VulkanCore || (s && s->shutter_steps()) || what == LoopRequest::For::Openings) return {};
   if (s && s->shutter_angle()) return {.two_views = true};
   const bool film = what == LoopRequest::For::Video && finished(s);
   return {.two_views = film, .only_3d = film};
@@ -407,7 +407,7 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
                          bool draws_3d)
     : q(request), job(name), g(timed(laps, "device", loop_gpu(q.roots.cache))), in(g.presence, what), settings(settings),
       how(blur_of(*g.device, what, settings)), drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings), how.two_views))),
-      laps_(laps), draws_3d_(draws_3d), errors_(g.device->errorCount()) {
+      laps_(laps), what_(what), draws_3d_(draws_3d), errors_(g.device->errorCount()) {
   preset = preset_on(*drawing.plain);
   if (const std::string overlay = overlay_of(settings); preset->group("engine.overlay2d") != overlay)
     throw LoopRefusal("preset " + preset_name(settings) + " does not draw with the 2D function " + overlay);
@@ -431,6 +431,7 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
         throw std::runtime_error("output size " + std::to_string(width) + "x" + std::to_string(height) + " is outside this "
                                  "device's 2D texture limit: each side from 1 to " + std::to_string(most) + " pixels");
       set_shutter(*p.settings, settings);
+      if (what_ == For::Openings) eval::choose_shutter(*p.settings, 1, 0);
       if (how.only_3d) eval::choose_shutter(*p.settings, flat ? 1 : 0, kFilmAngle);
       set_look(*p.settings, settings);
       set_output(*p.settings, settings);
@@ -506,17 +507,24 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     lap("formulas");
   }
   out.epoch = render::package::render_epoch(render_epoch, brought.shaders.get());
-  if (brought.shaders) {
-    out.registry = source::add_shaders(*out.registry, brought.shaders);
+  if (brought.finish || brought.shaders || brought.measured) {
+    const auto with = [&](std::shared_ptr<const graph::RegistrySnapshot> registry) {
+      if (brought.finish) registry = source::add_finish(*registry);
+      if (brought.measured) registry = source::add_meter(*registry);
+      return brought.shaders ? source::add_shaders(*registry, brought.shaders) : registry;
+    };
+    out.registry = with(out.registry);
     out.preset = preset_on(*out.registry);
     // As in pipelines(): for frames that are all flat, by a preset that names no two views.
-    const auto drawn = how.only_3d && !draws_3d_ ? preset_on(*source::add_shaders(*drawing_of(g, overlay_of(settings), false, world).plain, brought.shaders), true) : out.preset;
+    const auto drawn = how.only_3d && !draws_3d_ ? preset_on(*with(drawing_of(g, overlay_of(settings), false, world).plain), true) : out.preset;
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *drawn, *g.device, out.pipelines.get());
     when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
-      std::fprintf(stderr, "palladiond: the package's shaders' %zu pipelines were ready in %.3f s\n", made, seconds);
+      std::fprintf(stderr, "palladiond: the package's own %zu pipelines were ready in %.3f s\n", made, seconds);
     });
     lap("shaders");
+  }
+  if (brought.shaders) {
     std::string names;
     std::set<std::string> had;
     for (const auto& s : brought.shaders->shaders())
@@ -587,7 +595,11 @@ LoopRequest::~LoopRequest() {
     }
 }
 
-std::uint32_t LoopRequest::window() { return loop::defaultWindow(loop::defaultPoolThreads(loop::usableCpus()), 1); }
+std::uint32_t LoopRequest::widest_window() { return loop::defaultWindow(loop::defaultPoolThreads(loop::usableCpus()), 1); }
+std::uint32_t LoopRequest::window() const {
+  constexpr std::uint32_t kBlurred = 4;  // of 4, 8 and 16 the best on an L4, and at a film's cuts as good
+  return how.two_views && (!how.only_3d || draws_3d_) ? std::min(kBlurred, widest_window()) : widest_window();
+}
 
 loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<loop::JobSource> from, std::uint32_t positions,
                                     std::shared_ptr<loop::Sink> sink, loop::Class cls) const {

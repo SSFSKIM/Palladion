@@ -89,7 +89,7 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) ->
     if lit is None:
         return []
     if stated:
-        if not DEFAULT_FILL or fill == 0 or stated - {fb.LightKind.Directional, fb.LightKind.Rectangle}:
+        if not DEFAULT_FILL or fill == 0 or stated - {fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball}:
             return []
         automatic = N.Light(kind="fill", key=KEY + "fill")
         automatic.site = lit.site
@@ -270,8 +270,8 @@ def power_under(lamp: N.Light, power: AimedPower) -> tuple:
 
 def aim(lamp: N.Light, point, illuminance: float | None) -> None:
     """`Light.aim`."""
-    if lamp.light_kind not in (fb.LightKind.Directional, fb.LightKind.Rectangle):
-        raise TypeError("aim: a rectangle or a directional light shines somewhere; this kind comes from all round")
+    if lamp.light_kind not in (fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball):
+        raise TypeError("aim: a rectangle, a ball or a directional light shines somewhere; this kind comes from all round")
 
     def fixed(value, count, what):
         value = N.coerce(value, count, f"Light.aim: {what}")
@@ -306,6 +306,9 @@ def aim(lamp: N.Light, point, illuminance: float | None) -> None:
         return
     if lamp.light_kind == fb.LightKind.Directional:
         lamp.illuminance = float(illuminance)
+        return
+    if lamp.light_kind == fb.LightKind.Ball:
+        lamp._props[strength.pid] = AimedPower((float(illuminance * 4 * math.pi * distance * distance),))
         return
     width, height = lamp.size[0] * abs(scale[0]), lamp.size[1] * abs(scale[1])
     luminance = illuminance / on_the_axis(width, height, distance)
@@ -571,6 +574,9 @@ def surfaces(order: list[tuple[N.Node, int]]) -> tuple[tuple[float, float, float
     return tuple(float(v) for v in mean), total, tuple(float(v) for v in middle), reach
 
 
+A_VIDEO = 0.18  # what a video sends on of the light, in the mean: a middle grey, since its frames aren't read here
+
+
 def mean_light(pixels: np.ndarray, alpha: bool, cut: float = 0.0) -> np.ndarray:
     """The mean colour of an image in linear light, each pixel by its alpha where that counts; none where a `cut` has a hole."""
     codes = np.arange(256) / 255
@@ -588,7 +594,7 @@ def _metal(start: _Start, n: N.Surface) -> float:
     """How much of `n` is metal, from 0 to 1."""
     metal = min(max(float(start.component(n, N.P.Metalness, 0)), 0.0), 1.0)
     for m in n.maps:
-        if m.kind == "metal_rough":  # in its blue, a plain number
+        if m.kind == "metal_rough" and m.paint.node.pixels is not None:  # in its blue, a plain number; a video's isn't known
             metal *= float(m.paint.node.pixels[..., 2].mean()) / 255
     return metal
 
@@ -600,7 +606,9 @@ def _mean_color(start: _Start, n: N.Surface, pictures: dict) -> np.ndarray:
     if share < 1:
         mean = mean + (1 - share) * np.array([float(start.component(n, N.P.BaseColor, k)) for k in range(3)])
         for m in n.maps:
-            if m.kind == "color":
+            if m.kind == "color" and m.paint.node.pixels is None:
+                mean = mean * A_VIDEO
+            elif m.kind == "color":
                 key = id(m.paint.node.pixels), m.alpha, n.cut
                 if key not in pictures:
                     pictures[key] = mean_light(m.paint.node.pixels, m.alpha, n.cut)

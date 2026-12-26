@@ -204,26 +204,36 @@ class Loader final : public loop::ResidentLoader {
  public:
   Loader(Kind kind, ResourceFn resources, std::uint8_t cut) : kind_(kind), cut_(cut), resources_(std::move(resources)) {}
   loop::ResidentLayout measure(const ir::Hash& id) const override {
+    if (const auto e = resources_.made(id)) return layout(id, e->width, e->height, 4);
     const auto bytes = resources_ ? resources_(id) : std::span<const std::uint8_t>{};
     flatbuffers::Verifier v(bytes.data(), bytes.size());
     if (bytes.empty() || !v.VerifyBuffer<schema::ImageData>(nullptr)) throw std::runtime_error("picture " + id.hex() + " is no ImageData");
     const auto& image = *flatbuffers::GetRoot<schema::ImageData>(bytes.data());
     if (held(kind_, image).empty())
       throw std::runtime_error("picture " + id.hex() + " has not the pixels of its size");
-    if (std::max(image.width(), image.height()) > kMostSide)
-      throw std::runtime_error("picture " + id.hex() + " is " + std::to_string(image.width()) + " x " + std::to_string(image.height()) + "; a texture has at most " + std::to_string(kMostSide) + " a side");
-    loop::ResidentLayout out;
-    out.texture = texture(kind_, image.width(), image.height());
-    out.bytes = gpu::textureBytes(out.texture);
-    return out;
+    return layout(id, image.width(), image.height(), 0);
   }
   void write(const ir::Hash& id, const loop::ResidentLayout& layout, std::span<std::byte> to) const override {
     if (to.size() != layout.bytes) throw std::invalid_argument("picture " + id.hex() + ": memory of another size");
+    if (const auto e = resources_.made(id)) {
+      const auto pixels = resources_.pixels(id);
+      return pictures::write(kind_, e->width, e->height, *pixels, to, cut_);
+    }
     const auto& image = *flatbuffers::GetRoot<schema::ImageData>(resources_(id).data());
     pictures::write(kind_, image.width(), image.height(), held(kind_, image), to, cut_);
   }
 
  private:
+  /// `nanos`: about what a pixel takes a core to make, beyond its copies.
+  loop::ResidentLayout layout(const ir::Hash& id, std::uint32_t width, std::uint32_t height, std::uint64_t nanos) const {
+    if (std::max(width, height) > kMostSide)
+      throw std::runtime_error("picture " + id.hex() + " is " + std::to_string(width) + " x " + std::to_string(height) + "; a texture has at most " + std::to_string(kMostSide) + " a side");
+    loop::ResidentLayout out;
+    out.texture = texture(kind_, width, height);
+    out.bytes = gpu::textureBytes(out.texture);
+    out.writeNs = std::uint64_t(width) * height * nanos;
+    return out;
+  }
   static constexpr std::uint32_t kMostSide = 16384;  // what every device of ours has
   const Kind kind_;
   const std::uint8_t cut_;

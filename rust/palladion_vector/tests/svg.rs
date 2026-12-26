@@ -547,8 +547,16 @@ fn a_file_of_deep_or_doubling_references_is_bounded() {
         let body: String = (0..60)
             .map(|i| format!(r#"<{tag} id="p{i}" width="1" height="1">{0}{0}</{tag}>"#, shape(i + 1)))
             .collect();
-        let _ = read(body + &shape(0));
+        if let Ok(i) = read(body + &shape(0)) {
+            let l = i.document.lower();
+            assert!(l.refused.len() < 100, "{tag}: {}", l.refused.len());
+        }
     }
+    // A pattern is lowered for each of its uses.
+    let shape = |i: usize| format!(r##"<path d="M0 0H1V1Z" fill="url(#p{i})"/>"##);
+    let tile = |i: usize| format!(r#"<pattern id="p{i}" patternUnits="userSpaceOnUse" width="1" height="1">{0}{0}</pattern>"#, shape(i + 1));
+    let l = read((0..40).map(tile).collect::<String>() + &shape(0)).unwrap().document.lower();
+    assert!(l.refused.len() < 100, "{}", l.refused.len());
     let _ = read("<g>".repeat(100_000) + &"</g>".repeat(100_000));
     // A mask that uses itself.
     let cycle = r##"<mask id="m"><rect width="1" height="1" mask="url(#m)"/></mask><rect width="9" height="9" mask="url(#m)"/>"##;

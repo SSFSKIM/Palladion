@@ -18,7 +18,9 @@
 #include "palladion/eval/time.h"
 #include "palladion/ir/self_check.h"
 #include "equal_steps.h"
+#include "lease.h"
 #include "node_marks.h"
+#include "own_time.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -87,6 +89,8 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
   const S::Composition& comp = *pkg.composition();
   const auto* reads = comp.reads();
   const std::uint32_t node_count = comp.nodes() ? comp.nodes()->size() : 0;
+  TimeDomains domains = TimeDomains::of_composition(comp);
+  domain_of_ = std::move(domains.of), domain_parent_ = std::move(domains.parent);
   property_track_.assign(step_index(node_count, EvalStep::Kind::Property), -1);
   geometry_track_.assign(node_count, -1);
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> preds;
@@ -207,10 +211,11 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
 
 void ClipGraph::layouts_needed(std::span<const std::uint32_t> reads, const Leave& leave, const Memo& reader,
                                std::vector<Memo>& needs) const {
+  const std::uint32_t reading = reading_node(leave, reader);
   std::set<std::int32_t> asked;
   for (std::uint32_t r : reads) asked.insert(read_layers_[r].begin(), read_layers_[r].end());
   for (std::int32_t k : asked) {
-    if (k < 0) continue;
+    if (k < 0 || !at_one_time(reading, layers_[std::size_t(k)].node)) continue;
     const std::int32_t choice = choice_in(std::uint32_t(k), leave, &reader);
     for (std::uint32_t e = 0; e < layers_[std::size_t(k)].entries.size(); ++e)
       if (choice < 0 || choice == std::int32_t(e) + 1) needs.push_back({Memo::Kind::Layout, std::uint32_t(k), e});
@@ -283,7 +288,7 @@ std::optional<Memo> ClipGraph::later_layout(std::uint32_t track, std::uint32_t c
   for (std::uint32_t l : asked)
     for (std::uint32_t k = 0; k < layers_[l].entries.size(); ++k) {
       const Memo m{Memo::Kind::Layout, l, k};
-      if (!asked_early(l, k, c)) continue;
+      if (at_one_time(tracks_[track].node, layers_[l].node) && !asked_early(l, k, c)) continue;
       for (std::uint32_t s : closure(layout_steps(m)))
         if (const std::int32_t t = track_at(s); t >= 0 && std::any_of(tracks_[std::size_t(t)].clips.begin(), tracks_[std::size_t(t)].clips.end(),
                                                                       [](const Clip& x) { return x.kind == S::ClipContent::StepClip; }))
@@ -298,6 +303,15 @@ std::vector<std::uint32_t> ClipGraph::layout_steps(const Memo& m) const {
   out.push_back(steps_.position[step_index(layers_[m.track].node, EvalStep::Kind::Property, S::PropertyId::Distance)]);
   std::sort(out.begin(), out.end());
   out.erase(std::unique(out.begin(), out.end()), out.end());
+  return out;
+}
+
+std::vector<std::uint32_t> ClipGraph::layouts_under(std::uint32_t read) const {
+  std::vector<std::uint32_t> out;
+  if (read < read_layers_.size())
+    for (const std::int32_t l : read_layers_[read])
+      if (l >= 0)
+        for (const std::uint32_t s : layout_steps({Memo::Kind::Layout, std::uint32_t(l), 0})) out.push_back(s);
   return out;
 }
 
@@ -357,8 +371,10 @@ std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(std::vector<std::uint32_t
   key.insert(key.end(), steps.begin(), steps.end());
   key.push_back(-2);
   const std::size_t closure_size = key.size();  // what the reads take with every clip in force
+  const std::uint32_t reading = reading_node(leave, reader);
   key.insert(key.end(), {leave.at, leave.shows ? 2 : leave.steps ? 1 : 0, by_reader ? std::int64_t(reader.track) : -1,
-                         by_reader ? std::int64_t(reader.clip) : -1});
+                         by_reader ? std::int64_t(reader.clip) : -1,
+                         domain_of_.empty() ? 0 : std::int64_t(domain_of_[reading])});
   {
     std::lock_guard lock(walks_->mutex);
     if (auto it = walks_->by_key.find(key); it != walks_->by_key.end()) return it->second;
@@ -434,6 +450,7 @@ std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(std::vector<std::uint32_t
     // and the computations of what is in force in this one.
     out->steps = closure->steps;
     for (const auto& [s, t] : closure->tracked) {
+      if (!at_one_time(reading, tracks_[t].node)) continue;
       in.clear();
       in_force(t, leave, &reader, &out->needs, in, &out->ties);
       if (!layers_.empty()) taken.insert(taken.end(), in.begin(), in.end());
@@ -443,7 +460,7 @@ std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(std::vector<std::uint32_t
     // all it waits for.
     out->steps = traverse([&](std::uint32_t s, auto& queue) {
       const std::int32_t t = tracked(s);
-      if (t < 0) {
+      if (t < 0 || !at_one_time(reading, tracks_[std::size_t(t)].node)) {
         for (std::uint32_t w : steps_.waits[s]) queue.push(w);
         return;
       }
@@ -727,52 +744,6 @@ bool check_captures(const S::ScenePackage& pkg, std::span<const S::SolvedInterva
 
 namespace {
 
-/// A scratch scene for a computation's steps (SceneEvaluator::Impl::scratch): taken
-/// from the free list, or made; on release, every node its steps touched is blank
-/// again and no read is taken.
-class Lease {
- public:
-  Lease(const SceneEvaluator::Impl& e, std::int64_t t) : e_(e), scene_(take(e, t)) {}
-  ~Lease() { give(e_, std::move(scene_), touched_); }
-
-  /// A blank scene at `t`, a free one when there is one.
-  static std::unique_ptr<EvaluatedScene> take(const SceneEvaluator::Impl& e, std::int64_t t) {
-    std::unique_ptr<EvaluatedScene> out;
-    {
-      std::lock_guard lock(e.scratch.mutex);
-      if (!e.scratch.free.empty()) {
-        out = std::move(e.scratch.free.back());
-        e.scratch.free.pop_back();
-      }
-    }
-    if (!out) out = std::make_unique<EvaluatedScene>(e.blank_scene(t));
-    out->time = t;
-    return out;
-  }
-  /// Back to the free list, blank again: the nodes in `touched` reset.
-  static void give(const SceneEvaluator::Impl& e, std::unique_ptr<EvaluatedScene> scene,
-                   std::vector<std::uint32_t>& touched) {
-    std::sort(touched.begin(), touched.end());
-    touched.erase(std::unique(touched.begin(), touched.end()), touched.end());
-    for (std::uint32_t i : touched) scene->nodes[i] = e.blank;
-    std::fill(scene->reads.begin(), scene->reads.end(), 0.0);
-    std::fill(scene->has_read.begin(), scene->has_read.end(), 0);
-    scene->in_frame.clear();
-    std::lock_guard lock(e.scratch.mutex);
-    e.scratch.free.push_back(std::move(scene));
-  }
-  Lease(const Lease&) = delete;
-  Lease& operator=(const Lease&) = delete;
-
-  EvaluatedScene& scene() { return *scene_; }
-  void touch(std::uint32_t node) { touched_.push_back(node); }
-
- private:
-  const SceneEvaluator::Impl& e_;
-  std::unique_ptr<EvaluatedScene> scene_;
-  std::vector<std::uint32_t> touched_;
-};
-
 /// A node's geometry as it stands, before trim and dash: an inline path, or its
 /// path resource's; nothing for geometry without points (a surface, a group).
 std::shared_ptr<const EvaluatedPath> points_of(const SceneEvaluator::Impl& e, const EvaluatedNode& n,
@@ -890,6 +861,29 @@ void SceneEvaluator::Impl::ensure(const Memo& m) const {
 }
 
 void SceneEvaluator::Impl::make(const Memo& m) const {
+  // One of a node in a domain can need others of any domain at other instants, which no order made beforehand holds:
+  // one thread at a time, and what is asked for while it is being made needs itself.
+  std::unique_lock own(own_memos, std::defer_lock);
+  if (!domains.empty()) {
+    own.lock();
+    const auto same = [&](const Memo& x) { return x.kind == m.kind && x.track == m.track && x.clip == m.clip; };
+    if (std::any_of(making.begin(), making.end(), same)) {
+      if (!circular) circular = m;
+      if (m.kind == Memo::Kind::Capture) {  // no value of it, for whoever asked: every frame with it is refused (memos_hold)
+        const TrackEval& tr = tracks[m.track];
+        const ClipEval& c = tr.clips[m.clip];
+        c.memo->captured.assign(captured_reads(tr, c).size(), std::numeric_limits<double>::quiet_NaN());
+      }
+      return;
+    }
+    making.push_back(m);
+  }
+  struct Made {
+    std::vector<Memo>* making;
+    ~Made() {
+      if (making) making->pop_back();
+    }
+  } const done{domains.empty() ? nullptr : &making};
   if (m.of_layer()) {
     LayoutMemo& memo = *layouts[entry_at[m.track] + m.clip];
     const bool before = m.kind == Memo::Kind::Before;
@@ -958,7 +952,8 @@ void SceneEvaluator::Impl::in_state(const TrackEval& tr, const ClipEval& c, Memo
   ensure_needs(plan);
   const std::int64_t t = plan.leave.at == clip_graph->clip(m.track, m.clip).start ? c.start : c.end;
   const Activation activation{t, plan.leave.self ? &c : nullptr, plan.leave.steps};
-  if (share && shared_state(plan, c)) {
+  const std::uint32_t domain = domains.empty() ? 0 : domain_of[tr.node];  // at the clip's instant, whatever shows it
+  if (share && shared_state(plan, c) && domains.empty()) {
     // The instant's state, evaluated once for every computation that reads it while
     // it is kept: each runs the steps it needs that no earlier one ran. A few states
     // are kept, the latest used; one dropped is evaluated again when asked.
@@ -983,7 +978,7 @@ void SceneEvaluator::Impl::in_state(const TrackEval& tr, const ClipEval& c, Memo
     const Activation independent{t, nullptr, plan.leave.steps};
     std::lock_guard lock(st->mutex);
     if (!st->scene) {
-      st->scene = Lease::take(*this, t);
+      st->scene = Lease::take(*this, t, {}, 0);
       {
         std::lock_guard pool(scratch.mutex);
         if (!scratch.free_done.empty()) {
@@ -1004,7 +999,7 @@ void SceneEvaluator::Impl::in_state(const TrackEval& tr, const ClipEval& c, Memo
     take(*st->scene, independent);
     return;
   }
-  Lease lease(*this, t);
+  Lease lease(*this, t, activation, domain);
   if (plan.walk)
     for (std::uint32_t pos : *plan.walk->steps) {
       const std::int32_t s = order_of[pos];
@@ -1025,7 +1020,8 @@ std::uint64_t instants_dropped() { return t_instants_dropped; }
 
 std::shared_ptr<const EvaluatedScene> SceneEvaluator::Impl::nodes_at(std::int64_t t, InstantState state,
                                                                      std::span<const std::uint32_t> whole,
-                                                                     std::span<const std::uint32_t> placed) const {
+                                                                     std::span<const std::uint32_t> placed,
+                                                                     std::uint32_t domain) const {
   // Every step the nodes' own wait for with every clip in force, as a walk's closure (ClipGraph::walk):
   // more than this state reads, never less. What a clip takes once is computed apart (ensure).
   const ReadGraph& graph = clip_graph->steps();
@@ -1039,11 +1035,11 @@ std::shared_ptr<const EvaluatedScene> SceneEvaluator::Impl::nodes_at(std::int64_
     seed(n, EvalStep::Kind::Geometry);
   }
   for (std::uint32_t n : placed) seed(n, EvalStep::Kind::Transform);
-  return steps_at(t, {t, nullptr, state == InstantState::LeftLimit}, std::move(stack));
+  return steps_at(t, {t, nullptr, state == InstantState::LeftLimit}, std::move(stack), domain);
 }
 
 std::shared_ptr<const EvaluatedScene> SceneEvaluator::Impl::steps_at(std::int64_t t, const Activation& activation,
-                                                                     std::vector<std::uint32_t> stack) const {
+                                                                     std::vector<std::uint32_t> stack, std::uint32_t domain) const {
   const ReadGraph& graph = clip_graph->steps();
   std::vector<std::uint32_t> steps;
   {
@@ -1058,7 +1054,7 @@ std::shared_ptr<const EvaluatedScene> SceneEvaluator::Impl::steps_at(std::int64_
   }
   std::sort(steps.begin(), steps.end());
   t_node_steps += steps.size();
-  const auto lease = std::make_shared<Lease>(*this, t);
+  const auto lease = std::make_shared<Lease>(*this, t, activation, domain);
   const StepScene view(lease->scene());
   for (std::uint32_t s : steps) {
     lease->touch(order[s].node);
@@ -1070,14 +1066,15 @@ std::shared_ptr<const EvaluatedScene> SceneEvaluator::Impl::steps_at(std::int64_
 ReadsAhead::InForce SceneEvaluator::Impl::in_force_at(const ReadsAhead& ahead, std::int64_t frame) const {
   ReadsAhead::InForce out;
   ClipGraph::Leave shown;
-  shown.at = frame, shown.shows = true;
+  shown.at = frame, shown.shows = true, shown.node = ahead.node;
   const auto walk = clip_graph->walk_of(ahead.reads, shown, Memo{});
   // A layout may be asked for while one is made, which may need a curve that has cuts of its own to ask for.
   out.given = std::ranges::none_of(walk->needs, [](const Memo& m) { return m.of_layer(); });
   const ReadGraph& graph = clip_graph->steps();
   for (std::uint32_t at : *walk->steps) {
     const EvalStep& step = graph.order[at];
-    out.given = out.given && (step.kind == EvalStep::Kind::Property || step.kind == EvalStep::Kind::Transform);
+    out.given = out.given && (step.kind == EvalStep::Kind::Property || step.kind == EvalStep::Kind::Transform) &&
+                (domains.empty() || TimeDomains::holds(*this, domain_of[step.node], domain_of[ahead.node]));
     if (order_of[at] >= 0) out.steps.push_back(std::uint32_t(order_of[at]));
     const auto running = [&](std::int64_t start, std::int64_t end) {
       out.since = std::max(out.since, start), out.until = std::min(out.until, end);
@@ -1167,7 +1164,7 @@ std::shared_ptr<const ReadsAhead::Run> SceneEvaluator::Impl::run_of(ReadsAhead& 
     Activation activation;
     activation.as_of = grid.frame_start(frame);
     for (int k = 0; k < 2; ++k) {
-      Lease lease(*this, ends[k]);
+      Lease lease(*this, ends[k], activation, domains.empty() ? 0 : domain_of[ahead.node]);
       const StepScene view(lease.scene());
       for (std::uint32_t s : in.steps) {
         lease.touch(order[s].node);
@@ -1231,7 +1228,7 @@ void SceneEvaluator::Impl::at_moment(const Memo& m, const std::function<void(Eva
   ensure_needs(plan);
   const std::int64_t t = grid.frame_start(plan.leave.at);
   const Activation activation = plan.leave.shows ? Activation{} : Activation{t, nullptr, plan.leave.steps};
-  Lease lease(*this, t);
+  Lease lease(*this, t, activation, domains.empty() ? 0 : domain_of[layers[m.track].node]);  // at the layer's own time
   for (std::uint32_t pos : *plan.walk->steps)
     if (const std::int32_t s = order_of[pos]; s >= 0) {
       run_step(lease.scene(), std::size_t(s), t, activation);
@@ -1268,7 +1265,7 @@ void SceneEvaluator::Impl::make_layout(std::uint32_t layer, std::uint32_t entry)
         return;
       }
       if (!stands(last.laid.stands, memo.before)) return;
-      before = seen_by(last.laid, *camera, memo.before).map;
+      before = eval::seen_by(last.laid, *camera, memo.before).map;
     }
     memo.laid = lay_out(e.stands, before, e.anchor, *camera, distance);
   });
@@ -1314,27 +1311,20 @@ std::array<double, 7> SceneEvaluator::Impl::seen(std::uint32_t node, const StepS
   const LayoutMemo& memo = layout_of(std::uint32_t(layer), *choice - 1);
   const double distance = scene.node(node)[S::PropertyId::Distance][0];
   if (!memo.fault.empty() || (memo.laid.stands == S::Stands::World && !(distance > 0))) return out;
-  const SeenAt at = seen_by(memo.laid, *now, distance);
+  const SeenAt at = eval::seen_by(memo.laid, *now, distance);
   return is(at.map.affine, at.z);
 }
 
-std::array<double, 3> SceneEvaluator::Impl::place_in(std::uint32_t lamp, std::uint32_t part, const StepScene& scene,
-                                                     const Activation& activation) const {
-  constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+std::optional<std::array<SceneEvaluator::Impl::Lying, 2>> SceneEvaluator::Impl::lying(std::uint32_t lamp, std::uint32_t part, const StepScene& scene,
+                                                                                      const Activation& activation) const {
   const S::Composition& comp = *pkg->composition();
-  struct Side {
-    S::Stands stands = S::Stands::Flat;
-    LaidPlane plane;  // of its layout, in the world, or of the layout or the frame itself
-    std::array<double, 6> own{};  // its own space in the layout's
-    std::int32_t layer = -1;      // the node
-  };
-  const auto side = [&](std::uint32_t n) -> std::optional<Side> {
-    Side s;
-    const std::uint32_t space = layout_space(comp, n);
-    s.own = affine2(relative(scene, n, space, activation));
+  const auto side = [&](std::uint32_t n) -> std::optional<Lying> {
+    Lying s;
+    s.space = layout_space(comp, n);
+    s.own = affine2(relative(scene, n, s.space, activation));
     s.layer = layer_holding(comp, n);
     if (!masked.empty() && (masked[n] || (s.layer >= 0 && masked[std::size_t(s.layer)]))) return std::nullopt;
-    if (space == kWorldFrame && view_group != kWorldFrame) s.stands = S::Stands::Fixed;
+    if (s.space == kWorldFrame && view_group != kWorldFrame) s.stands = S::Stands::Fixed;
     if (s.layer < 0) return s;
     const EvaluatedNode& l = scene.node(std::uint32_t(s.layer));
     const std::uint32_t k = std::uint32_t(clip_graph->layer_of(std::uint32_t(s.layer)));
@@ -1346,22 +1336,52 @@ std::array<double, 3> SceneEvaluator::Impl::place_in(std::uint32_t lamp, std::ui
     s.plane = laid_plane(memo.laid, l[S::PropertyId::Distance][0]);
     return s;
   };
-  std::optional<Side> from = side(lamp), to = side(part);
-  if (!from || !to) return {nan, nan, nan};
+  std::optional<Lying> from = side(lamp), to = side(part);
+  if (!from || !to) return std::nullopt;
   if (from->stands != to->stands) from->plane = to->plane = {};  // each as its layout has it, on one plane
+  return std::array{*from, *to};
+}
+
+SceneEvaluator::Impl::LampIn SceneEvaluator::Impl::lamp_in(std::uint32_t lamp, bool far, std::uint32_t part, std::optional<std::int32_t> common,
+                                                           const StepScene& scene) const {
+  std::optional<std::array<Lying, 2>> two;
+  if (common) {  // on one plane, whatever moves it
+    two.emplace();
+    const std::array<std::uint32_t, 2> of{lamp, part};
+    for (std::size_t k = 0; k < 2; ++k) (*two)[k].space = std::uint32_t(*common), (*two)[k].own = affine2(relative(scene, of[k], std::uint32_t(*common), {}));
+  } else if (!(two = lying(lamp, part, scene, {}))) {
+    return {{std::nan(""), std::nan(""), std::nan("")}};
+  }
+  const auto& [from, to] = *two;
+  if (!far) return {place_by(*two, lamp, scene, {}), size_between(from.plane, from.own, to.plane, to.own)};
+  // The direction is in the coordinates of whom the lamp lies under.
+  const std::uint32_t up = std::uint32_t(nodes[lamp].parent);
+  const std::array<double, 6> above = up == from.space ? std::array<double, 6>{1, 0, 0, 1, 0, 0} : affine2(relative(scene, up, from.space, {}));
+  const auto& d = scene.node(lamp)[S::PropertyId::Translation];
+  return {direction_between(from.plane, above, {d[0], d[1], d[2]}, to.plane, to.own)};
+}
+
+std::array<double, 3> SceneEvaluator::Impl::place_in(std::uint32_t lamp, std::uint32_t part, const StepScene& scene,
+                                                     const Activation& activation) const {
+  const auto two = lying(lamp, part, scene, activation);
+  return two ? place_by(*two, lamp, scene, activation) : std::array<double, 3>{std::nan(""), std::nan(""), std::nan("")};
+}
+
+std::array<double, 3> SceneEvaluator::Impl::place_by(const std::array<Lying, 2>& two, std::uint32_t lamp, const StepScene& scene,
+                                                     const Activation& activation) const {
+  const auto& [from, to] = two;
   // The lamp's own height over its layout: what each node adds, in the units of the one above it.
   double height = 0;
-  const std::uint32_t space = layout_space(comp, lamp);
   bool below = true;  // its layer
-  for (std::int32_t m = std::int32_t(lamp); m >= 0 && std::uint32_t(m) != space; m = nodes[std::size_t(m)].parent) {
-    const Mat4 local = local_of(scene.node(std::uint32_t(m)), std::uint32_t(m), scene.time, activation);
-    const bool layer = m == from->layer;
+  for (std::int32_t m = std::int32_t(lamp); m >= 0 && std::uint32_t(m) != from.space; m = nodes[std::size_t(m)].parent) {
+    const Mat4 local = local_in(scene, std::uint32_t(m), activation);
+    const bool layer = m == from.layer;
     // The layer's own z counts of a lamp that is the layer itself; nothing above it does.
     height = height * std::sqrt(std::fabs(local[0] * local[5] - local[1] * local[4])) +
              (below && (!layer || std::uint32_t(m) == lamp) ? local[14] : 0);
     below = below && !layer;
   }
-  return place_between(from->plane, {from->own[4], from->own[5]}, height, to->plane, to->own);
+  return place_between(from.plane, {from.own[4], from.own[5]}, height, to.plane, to.own);
 }
 
 bool SceneEvaluator::Impl::check_layouts(ir::Diagnostics& d) const {
@@ -1385,12 +1405,12 @@ bool SceneEvaluator::Impl::check_layouts(ir::Diagnostics& d) const {
       if (!e.as_seen || e.moment <= 0) continue;
       const std::vector<std::uint32_t> at{
           clip_graph->steps().position[step_index(layers[l].node, EvalStep::Kind::Property, S::PropertyId::WorldChoice)]};
-      const auto before = steps_at(grid.frame_start(e.moment - 1), {}, at);
+      const auto before = steps_at(grid.frame_start(e.moment - 1), {}, at, domains.empty() ? 0 : domain_of[layers[l].node]);
       if (const double v = before->nodes[layers[l].node][S::PropertyId::WorldChoice][0]; v != double(k))
         refuse("it begins as the one before it is seen, but the frame before shows it by choice " + std::to_string(v) + " and not " + std::to_string(k));
     }
   }
-  return ok;
+  return memos_hold(d) && ok;
 }
 
 const Vec4& SceneEvaluator::Impl::start_of(const TrackEval& tr, const ClipEval& c) const {

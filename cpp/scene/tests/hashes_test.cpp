@@ -194,6 +194,7 @@ Draw2 field_draw() {
   f.grain = filled(13);
   f.grain_place = {0.5, 0.01, -0.02, 0.6, 7, 8.1};
   f.grain_strength = 1.0 / 9;
+  f.grain_u = schema::Spread::Reflect, f.grain_v = schema::Spread::Repeat;
   d.field = make_field(std::move(f));
   d.rest = make_rest(make_rest_net({{0, 0}, {1, 0.5f}, {-0.25f, 2}, {1.5f, 2.5f}}, {0, 1, 2, 1, 3, 2}),
                      {{0.125f, 0}, {1.25f, 0.5f}, {-0.5f, 2}, {1.5f, 3}}, {0.9, 0.1, -0.1, 0.9, 1.0 / 3, 2});
@@ -221,6 +222,13 @@ Draw2 form_draw() {
   f.strokes_u = schema::Spread::Repeat, f.strokes_v = schema::Spread::Reflect;
   f.strokes_place = {0.5, 0.01, -0.02, 0.6, 7, 8.1};
   f.stroke_reach = 0.4, f.stroke_share = 0.55;
+  f.lights[1].on_base = true, f.lights[1].factor = {1.4, 0.9, 1.0 / 3}, f.lights[1].sheen = 0.08;
+  auto under = std::make_shared<FormSurface>();
+  under->paint = PaintKind::Picture, under->color = {0, 0, 0, 0.75f}, under->at_rest = true;
+  auto image = std::make_shared<PictureUse>();
+  image->image = filled(23), image->place = {0.5, 0, 0, -0.5, 1, 2}, image->wrap_u = schema::Spread::Repeat;
+  under->picture = image;
+  f.surface = under, f.shade = {0.3, 0.2, 1.0 / 7}, f.shade_sheen = 0.16;
   d.form = make_form_use(std::move(f));
   return d;
 }
@@ -336,6 +344,7 @@ Pre field_pre(const FieldUse& f) {
     p.hash(s.picture).u8(s.distance).u8(s.softness).f64(s.weight).f64(s.low).f64(s.high).f64(s.softness_high);
   p.u8(f.keeps_width).hash(f.grain);
   if (f.grain == Hash{}) return p;
+  p.u8(std::uint8_t(f.grain_u)).u8(std::uint8_t(f.grain_v));
   for (double v : f.grain_place) p.f64(v);
   p.f64(f.grain_strength);
   return p;
@@ -357,21 +366,30 @@ Pre form_pre(const Form& f) {
   return p;
 }
 
+Pre draw2_pre(const Draw2& d);
 Pre form_use_pre(const FormUse& f) {
   Pre p("palladion.scene.form-use.v1");
   p.hash(ir::blake3(form_pre(*f.form).bytes()));
   for (double v : f.place) p.f64(v);
   p.f32s(f.base).u64(f.lights.size());
   for (const FormLight& l : f.lights) {
-    p.hash(ir::blake3(stop_list_pre(*l.stops).bytes())).u8(std::uint8_t(l.far + 2 * l.add));
+    p.hash(ir::blake3(stop_list_pre(*l.stops).bytes())).u8(std::uint8_t(l.far + 2 * l.add + 4 * l.on_base));
     for (double v : l.lamp) p.f64(v);
     p.f64(l.from).f64(l.to).f64(l.at).f64(l.softness).f64(l.gain).f64(l.cut).f64(l.reach).f64(l.rim_from).f64(l.rim_to).f64(l.grain);
+    if (l.on_base) p.f64(l.factor[0]).f64(l.factor[1]).f64(l.factor[2]).f64(l.sheen);
   }
   p.hash(f.strokes);
-  if (f.strokes == Hash{}) return p;
-  p.u8(std::uint8_t(f.strokes_u)).u8(std::uint8_t(f.strokes_v));
-  for (double v : f.strokes_place) p.f64(v);
-  p.f64(f.stroke_reach).f64(f.stroke_share);
+  if (f.strokes != Hash{}) {
+    p.u8(std::uint8_t(f.strokes_u)).u8(std::uint8_t(f.strokes_v));
+    for (double v : f.strokes_place) p.f64(v);
+    p.f64(f.stroke_reach).f64(f.stroke_share);
+  }
+  if (!f.surface) return p;
+  Draw2 under;  // a draw with nothing but that paint
+  under.paint = f.surface->paint, under.color = f.surface->color, under.opacity = 1;
+  under.gradient = f.surface->gradient, under.picture = f.surface->picture, under.field = f.surface->field;
+  p.hash(ir::blake3(draw2_pre(under).bytes())).u8(f.surface->at_rest);
+  p.f64(f.shade[0]).f64(f.shade[1]).f64(f.shade[2]).f64(f.shade_sheen);
   return p;
 }
 
@@ -800,6 +818,11 @@ TEST(SceneHashes, LightBeyondStillSunsIsHashedByEachStepsValues) {
       {"height", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Rectangle, s.lamps[1].height = 2; }},
       {"two_sided", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Rectangle, s.lamps[1].two_sided = true; }},
       {"place", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Rectangle, s.lamps[1].value.values[0].place[12] = 1; }},
+      {"at", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Ball, s.lamps[1].value.values[0].at = {0, 0, 1}; }},
+      {"radius", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Ball, s.lamps[1].value.values[0].radius = 1; }},
+      {"angle", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Ball, s.lamps[1].value.values[0].angle = 1; }},
+      {"softness", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Ball, s.lamps[1].value.values[0].softness = 1; }},
+      {"stands_in", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Ball, s.lamps[1].stands_in = {0}; }},
       {"horizon", [](Scene3& s) { s.sky.values[0].horizon = {1, 1, 1}; }},
       {"ground", [](Scene3& s) { s.sky.values[0].ground = {1, 1, 1}; }},
       {"fill", [](Scene3& s) { s.fill.values = {{1, 1, 1}}; }},
@@ -848,6 +871,23 @@ TEST(SceneHashes, LightBeyondStillSunsIsHashedByEachStepsValues) {
   Bytes got;
   light_step_hash(a, 1, &got);
   EXPECT_EQ(hex(got), hex(p.bytes()));
+}
+
+/// Which lamp is for what is in the hash of a frame that tells of it, and in no other's.
+TEST(SceneHashes, LampsForSomeThingsAreInTheHashOfTheirFrameAlone) {
+  const World w;
+  Bytes plain, some;
+  scene3_hash(w.s, &plain);
+  Scene3 s = w.s;
+  s.draw_lamps = {{1, 3}}, s.lamps_of.assign(s.draw_count + s.cards.size(), 0), s.lamps_of[0] = 1;
+  const Hash one = scene3_hash(s, &some);
+  ASSERT_EQ(some.size(), plain.size() + 32);
+  EXPECT_TRUE(std::equal(plain.begin(), plain.end(), some.begin()));
+  std::set<Hash> seen{scene3_hash(w.s), one};
+  s.draw_lamps[0].casts = 1;
+  EXPECT_TRUE(seen.insert(scene3_hash(s)).second);
+  s.lamps_of[0] = 0, s.lamps_of.back() = 1;
+  EXPECT_TRUE(seen.insert(scene3_hash(s)).second);
 }
 
 /// The composite alone reads a look: another one is another frame, over the same view and the same 3D section.

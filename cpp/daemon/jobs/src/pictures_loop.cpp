@@ -1,6 +1,7 @@
 // Pictures drawn by the frame loop (picture_path.h, loop_request.h): one job, its frames read back in order.
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <exception>
 #include <map>
 #include <mutex>
@@ -12,6 +13,7 @@
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/ir/keys.h"
+#include "palladion/media/footage.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/source/film.h"
 #include "picture_path.h"
@@ -26,11 +28,12 @@ using namespace std::chrono_literals;
 class LoopPictures final : public PicturePath {
  public:
   explicit LoopPictures(const PictureAsk& a)
-      : mixed_(a.mixed), blobs_(jobs::blobs_at(a.q.roots.blobs)), by_(a.q, a.job, a.settings, LoopRequest::For::Pictures, a.laps) {
+      : mixed_(a.mixed), blobs_(a.q.roots.blobs), entity_(a.entity), opening_(a.opening), measured_(a.measured),
+        by_(a.q, a.job, a.settings, a.opening ? LoopRequest::For::Openings : LoopRequest::For::Pictures, a.laps) {
+    if (entity_ && !mixed_.empty()) throw JobError(std::string(a.job) + ": a picture made of two has no entity ids");
     if (a.mixed.empty()) packages_.push_back({&a.package, {}, nullptr});
     for (const auto& p : a.packages) packages_.push_back({p.get(), {}, nullptr});
     for (std::size_t i = 0; i < std::min(packages_.size(), a.files.size()); ++i) packages_[i].name = scene_name(a.files[i]);
-    if (a.entity) refuse_elsewhere(std::string(a.job) + ": the frame loop gives no entity ids yet");
     m_ = {by_.render_epoch, by_.preset->key, by_.device, by_.preset->table.settings->output_width,
           by_.preset->table.settings->output_height};
   }
@@ -58,8 +61,30 @@ class LoopPictures final : public PicturePath {
 
   dl::RenderStats draw(std::span<const std::int64_t> frames, const PictureOrder& order,
                        const std::function<void(const Picture&)>& deliver, ir::Diagnostics& d) override {
+    return refusing([&] { return drawn(frames, order, deliver, d); });
+  }
+
+  std::vector<std::uint32_t> pick(std::int64_t frame, std::span<const std::uint64_t> pixels, ir::Diagnostics&) override {
+    std::vector<std::uint32_t> out;
+    making();
+    refusing([&] {
+      run({frame}, kIds, media::BytesLayout::Ids, loop::Class::Edit, [&](std::uint32_t, std::span<const std::uint8_t> bytes) {
+        for (const std::uint64_t at : pixels) std::memcpy(&out.emplace_back(), bytes.data() + 4 * at, 4);
+      });
+      by_.refuse_on_errors();
+    });
+    return out;
+  }
+
+ private:
+  // A frame of ids has nothing else in it, and draws what they need itself: they are of no store, nor another frame's, which
+  // may look the same and be of other entities.
+  static inline const graph::TodayRoots kIds{.outputs = {}, .ids = true, .ids_alone = true};
+
+  template <class F>
+  auto refusing(F&& f) -> decltype(f()) {
     try {
-      return drawn(frames, order, deliver, d);
+      return f();
     } catch (const LoopRefusal& e) {
       if (!errors()) refuse_elsewhere(by_.in_job(e));
       by_.refuse(e);
@@ -68,11 +93,10 @@ class LoopPictures final : public PicturePath {
     }
   }
 
- private:
-  // The daemon of the loop alone has no other renderer: it says who has.
+  // The daemon of the loop alone has no other renderer: it says who has. Which entity is where, no shadow changes.
   [[noreturn]] void refuse_elsewhere(const std::string& why) const {
     const bool alone = mixed_.empty() && ipc::frame_path_from_env() == ipc::FramePath::Loop;
-    if (!alone && mixed_.empty() && by_.g.device->facts().rays.enabled && !lamp_that_casts(*packages_[0].package->container().package()).empty())
+    if (!alone && !opening_ && mixed_.empty() && by_.g.device->facts().rays.enabled && !lamp_that_casts(*packages_[0].package->container().package()).empty())
       throw JobError(why + "; the present renderer is not taken in its place, as it draws no shadows of lamps (PALLADION_FRAME_PATH=present takes it)");
     LoopRefusal said(why + (alone ? "; without PALLADION_FRAME_PATH=loop the present renderer draws it" : ""));
     said.of_mixed = !mixed_.empty();
@@ -83,9 +107,11 @@ class LoopPictures final : public PicturePath {
   const std::shared_ptr<source::SceneWorkers>& scene(std::uint32_t package = 0) {
     auto& [of, name, scene] = packages_[package];
     if (!scene) {
+      auto open = opened_scene(*of);
+      auto footage = media::openFootage(*open->container().package(), blobs_);
       source::Brought brings;
-      brings.blobs = blobs_;
-      scene = std::make_shared<source::SceneWorkers>(opened_scene(*of), std::move(brings), name);
+      brings.blobs = jobs::blobs_at(blobs_);
+      scene = std::make_shared<source::SceneWorkers>(std::move(open), std::move(brings), name, source::SceneWorkers::Ahead{}, std::move(footage));
     }
     return scene;
   }
@@ -96,7 +122,9 @@ class LoopPictures final : public PicturePath {
         std::vector<source::Brought> brought;
         for (std::uint32_t i = 0; i < packages_.size(); ++i) brought.push_back(scene(i)->brought);
         by_.lap("scene");
-        making_ = by_.make(source::join(brought));
+        source::Brought all = source::join(brought);
+        all.measured = measured_;
+        making_ = by_.make(all);
       } catch (const LoopRefusal& e) {
         if (!errors()) refuse_elsewhere(by_.in_job(e));
         by_.refuse(e);
@@ -141,13 +169,13 @@ class LoopPictures final : public PicturePath {
   }
 
   // What the engine draws them from, and how many positions that has.
-  std::pair<std::shared_ptr<loop::JobSource>, std::uint32_t> source_of(std::vector<std::int64_t> frames, const LoopRequest::Making& by,
+  std::pair<std::shared_ptr<loop::JobSource>, std::uint32_t> source_of(std::vector<std::int64_t> frames, const graph::TodayRoots& roots,
+                                                                       const LoopRequest::Making& by,
                                                                        const std::shared_ptr<loop::ResidentStore>& store) {
-    const graph::TodayRoots roots{{graph::OutputKind::Rgba8}, false, false, by_.drawing.two_views};
     if (mixed_.empty()) {
       auto s = std::make_shared<source::PackageSource>(scene(), std::move(frames), by.registry, by.preset, store, roots,
                                                        source::ViewBounds::Whole, source::Positions::Frames,
-                                                       std::span<const ir::Hash>{}, by_.g.overlay, nullptr, by.flat, by.kept);
+                                                       std::span<const ir::Hash>{}, by_.g.overlay, nullptr, by.flat, by.kept, by_.in_steps);
       const std::uint32_t positions = s->positions();
       return {std::move(s), positions};
     }
@@ -164,10 +192,39 @@ class LoopPictures final : public PicturePath {
         }
         return it->second;
       }));
-    source::FilmSource::With with{.registry = by.registry, .preset = by.preset, .flat = by.flat, .store = store, .roots = roots, .kept = by_.g.overlay, .whose = by.kept};
+    source::FilmSource::With with{.registry = by.registry, .preset = by.preset, .flat = by.flat, .store = store, .roots = roots, .kept = by_.g.overlay, .whose = by.kept, .in_steps = by_.in_steps};
     auto s = std::make_shared<source::FilmSource>(std::move(shots), std::move(with), std::vector{std::move(all)});
     const std::uint32_t positions = s->positions();
     return {std::move(s), positions};
+  }
+
+  // One job of these frames, in order, each frame's bytes delivered on the stream's thread.
+  void run(std::vector<std::int64_t> frames, const graph::TodayRoots& roots, media::BytesLayout layout, loop::Class as,
+           const std::function<void(std::uint32_t position, std::span<const std::uint8_t>)>& deliver) {
+    std::exception_ptr thrown;
+    media::LoopRawSinkOptions o;
+    o.format = {m_.width, m_.height, {1, 1}};
+    o.layout = layout;
+    o.deliver = [&](std::uint32_t position, std::span<const std::uint8_t> bytes) {
+      try {
+        deliver(position, bytes);
+        return true;
+      } catch (...) {
+        thrown = std::current_exception();
+        return false;
+      }
+    };
+    std::string why;
+    const std::shared_ptr<loop::Sink> sink = media::createLoopRawSink(o, &why);
+    if (!sink) throw JobError(why);
+    const LoopRequest::Making& by = making();
+    Running run(by_);
+    const auto [s, positions] = source_of(std::move(frames), roots, by, run.engine.residents());
+    by_.lap("engine");
+    run.add(by_.job_of(by, s, positions, sink, as));
+    run.wait();  // the job calls nothing of this request's from here on; the engine lets go of it by itself
+    if (thrown) std::rethrow_exception(thrown);
+    run.refuse_failure();
   }
 
   dl::RenderStats drawn(std::span<const std::int64_t> frames, const PictureOrder& order,
@@ -182,14 +239,16 @@ class LoopPictures final : public PicturePath {
     for (std::uint32_t i = 0; i < loose.size(); ++i)
       if (!loose[i].empty()) report_loose(*scene(i)->scene, loose[i], d);
     by_.lap("description");
+    // Frames that look the same may be of other entities, which their key leaves out.
+    const bool reuse = order.reuse && !entity_;
     // The frames the engine draws, and which picture each is; the ones between two of them repeat an earlier one.
     std::vector<std::int64_t> drawn, repeats(frames.size(), -1);
     std::vector<std::size_t> at;
     std::map<ir::Hash, std::int64_t> first;
     for (std::size_t i = 0; i < frames.size(); ++i) {
       const ir::Hash& key = (*shown)[i].key;
-      if (order.reuse && i && key == (*shown)[i - 1].key && repeats[i - 1] < 0) continue;
-      if (order.reuse && order.repeat)
+      if (reuse && i && key == (*shown)[i - 1].key && repeats[i - 1] < 0) continue;
+      if (reuse && order.repeat)
         if (const auto [it, fresh] = first.emplace(key, frames[i]); !fresh) {
           repeats[i] = it->second;
           continue;
@@ -199,12 +258,22 @@ class LoopPictures final : public PicturePath {
     }
 
     dl::RenderStats stats;
-    std::exception_ptr thrown;
-    media::LoopRawSinkOptions o;
-    o.format = {m_.width, m_.height, {1, 1}};
-    o.deliver = [&](std::uint32_t position, std::span<const std::uint8_t> rgba8) {  // on the stream's thread
-      try {
-        const std::size_t from = at[position], to = position + 1 < at.size() ? at[position + 1] : frames.size();
+    graph::TodayRoots picture{{graph::OutputKind::Rgba8}, false, false, by_.drawing.two_views};
+    picture.measured = measured_;
+    const loop::Class as = order.many ? loop::Class::Master : loop::Class::Edit;
+    // With ids, so many frames at a time that the ids waiting for their pictures take 256 MB.
+    const std::size_t pixels = std::size_t(m_.width) * m_.height;
+    const std::size_t batch = entity_ ? std::max<std::size_t>(1, (std::size_t{64} << 20) / pixels) : std::max<std::size_t>(1, drawn.size());
+    std::vector<std::uint32_t> ids;
+    for (std::size_t begin = 0; begin < drawn.size(); begin += batch) {
+      const std::vector<std::int64_t> now(drawn.begin() + begin, drawn.begin() + std::min(begin + batch, drawn.size()));
+      if (entity_) {
+        ids.resize(now.size() * pixels);
+        run(now, kIds, media::BytesLayout::Ids, as,
+            [&](std::uint32_t position, std::span<const std::uint8_t> bytes) { std::memcpy(&ids[position * pixels], bytes.data(), bytes.size()); });
+      }
+      run(now, picture, media::BytesLayout::Rgba8, as, [&](std::uint32_t position, std::span<const std::uint8_t> rgba8) {
+        const std::size_t place = begin + position, from = at[place], to = place + 1 < at.size() ? at[place + 1] : frames.size();
         for (std::size_t i = from; i < to; ++i) {
           Picture p;
           p.frame = frames[i];
@@ -213,32 +282,18 @@ class LoopPictures final : public PicturePath {
           p.source = i == from ? dl::FrameSource::Rendered : dl::FrameSource::Reused;
           p.repeats = repeats[i];
           p.has_3d = (*shown)[i].has_3d;
-          p.pixels = [&] { return Pixels{m_.width, m_.height, rgba8, {}}; };
+          p.pixels = [&] {
+            return Pixels{m_.width, m_.height, rgba8, entity_ ? std::span<const std::uint32_t>(ids).subspan(position * pixels, pixels) : std::span<const std::uint32_t>{}};
+          };
           ++(i == from ? stats.rendered : stats.reused);
           ++stats.frames;
           deliver(p);
         }
-        stats.readback_bytes += rgba8.size();
-        return true;
-      } catch (...) {
-        thrown = std::current_exception();
-        return false;
-      }
-    };
-    std::string why;
-    const std::shared_ptr<loop::Sink> sink = media::createLoopRawSink(o, &why);
-    if (!sink) throw JobError(why);
-
-    const LoopRequest::Making& by = making();
-    if (drawn.empty()) return stats;
-    Running run(by_);
-    const auto [s, positions] = source_of(std::move(drawn), by, run.engine.residents());
-    by_.lap("engine");
-    run.add(by_.job_of(by, s, positions, sink, order.many ? loop::Class::Master : loop::Class::Edit));
-    run.wait();  // the job calls nothing of this request's from here on; the engine lets go of it by itself
-    if (thrown) std::rethrow_exception(thrown);
-    run.refuse_failure();
+        stats.readback_bytes += rgba8.size() * (entity_ ? 2 : 1);
+      });
+    }
     by_.refuse_on_errors();
+    by_.in_steps->tell(d);
     return stats;
   }
 
@@ -249,7 +304,9 @@ class LoopPictures final : public PicturePath {
   };
   std::vector<Of> packages_;
   const std::span<const W::MixedFrame> mixed_;  // PictureAsk's
-  const std::shared_ptr<const ir::Blobs> blobs_;
+  const std::filesystem::path blobs_;
+  const bool entity_, opening_;
+  const bool measured_;
   LoopRequest by_;
   std::unique_lock<std::mutex> threads_{by_.g.threads_use, std::defer_lock};
   PictureMaker m_;

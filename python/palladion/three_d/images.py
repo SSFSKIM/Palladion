@@ -60,7 +60,7 @@ def lay(node, what: str, image: ImagePaint, kind: str, *, closes=(False, False),
     paint = next((c for c in node.children if isinstance(c, ImageNode) and c.pixels is pixels and c._from is image), None)
     if paint is None:
         paint = _node(image, what, pixels, closes)
-        paint._from = image
+        paint._from, paint.claims = image, image.claims
         node.add(paint)
     alpha = kind == "color" and image.alpha_cutoff is None and bool((pixels[..., 3] != 255).any())
     if image.alpha_cutoff is not None and kind != "color":
@@ -74,7 +74,7 @@ def lay(node, what: str, image: ImagePaint, kind: str, *, closes=(False, False),
         node.maps, node.cut = tuple(m for m in node.maps if m.kind != "cut"), 0.0
         if image.alpha_cutoff is not None:
             node.maps, node.cut = (*node.maps, SurfaceMap("cut", PaintUse(paint), uv_set)), image.alpha_cutoff
-    if alpha or image.alpha_cutoff is not None:
+    if (alpha or image.alpha_cutoff is not None) and not node.sides_stated:
         node.double_sided = True
 
 

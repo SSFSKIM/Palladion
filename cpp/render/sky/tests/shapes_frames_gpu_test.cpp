@@ -1,6 +1,7 @@
 // A small film of meshes whose points are data over time, under a sun, a panel and a sky: each frame is the same bytes whoever
 // draws it, and the same picture as of plain meshes that have the same points.
 #include <cmath>
+#include <numbers>
 #include <set>
 
 #include "block_build.h"
@@ -30,6 +31,7 @@ struct Film : eval::test::Package {
   std::shared_ptr<st::Blobs> blobs = std::make_shared<st::Blobs>();
   std::uint32_t fine = 1;   // times as many cells along each side of the large one
   std::uint32_t holes = 0;  // an image that cuts them into every body, by its u and v; 0: they have none
+  bool leans = false;       // or it is one of normals
 
   std::uint32_t surface(S::SurfaceSourceUnion source, S::ValueUnion at, double size, std::array<double, 3> color) {
     S::SurfaceT s;
@@ -43,9 +45,14 @@ struct Film : eval::test::Package {
     return n;
   }
   std::uint32_t plain(const std::vector<double>& p, const std::vector<double>* normals, const std::vector<std::uint32_t>& t, S::ValueUnion at, double size, std::array<double, 3> color,
-                      const std::vector<double>* uvs = nullptr) {
+                      const std::vector<double>* uvs = nullptr, const std::vector<double>* tangents = nullptr) {
     flatbuffers::FlatBufferBuilder fb;
-    fb.Finish(S::CreateMeshDataDirect(fb, &p, normals, uvs, &t));
+    S::MeshDataT data;
+    data.positions = p, data.indices = t;
+    if (normals) data.normals = *normals;
+    if (uvs) data.uvs = *uvs;
+    if (tangents) data.tangents = *tangents;
+    fb.Finish(S::MeshData::Pack(fb, &data));
     S::MeshResourceT m;
     m.data = std::make_unique<S::ResourceRef>(ref({fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()}));
     S::SurfaceSourceUnion u;
@@ -56,9 +63,9 @@ struct Film : eval::test::Package {
     const auto n = bare(shape, m, samples, at, std::move(where), size, color);
     if (!holes) return n;
     auto map = std::make_unique<S::SurfaceMapT>();
-    map->kind = S::SurfaceMapKind::Cut, map->paint = std::make_unique<S::PaintUseT>(), map->paint->node = holes;
+    map->kind = leans ? S::SurfaceMapKind::Normal : S::SurfaceMapKind::Cut, map->paint = std::make_unique<S::PaintUseT>(), map->paint->node = holes;
     auto& s = *pkg->composition->nodes[n]->kind.AsSurface();
-    s.maps.push_back(std::move(map)), s.cut = .5;
+    s.maps.push_back(std::move(map)), s.cut = leans ? 0 : .5;
     return n;
   }
   /// A mesh with these samples: as itself, or as the plain mesh that it is at `at`.
@@ -80,7 +87,7 @@ struct Film : eval::test::Package {
       pkg->blobs.push_back(std::move(blob)), s.samples.push_back(std::move(of));
     }
     if (shape) {
-      s.mesh = std::make_unique<S::ResourceRef>(ref(m.bytes()));
+      s.mesh = std::make_unique<S::ResourceRef>(ref(m.bytes())), s.uv_area = .25f;  // one by one, on two by two
       s.sample_step = std::int64_t(std::llround(kStep * double(eval::kFlicksPerSecond))), s.between = S::ShapeBetween::Mixed;
       S::SurfaceSourceUnion u;
       u.Set(std::move(s));
@@ -93,7 +100,20 @@ struct Film : eval::test::Package {
       n.insert(n.end(), v.normal.begin(), v.normal.end());
     }
     const std::vector<double> uvs(m.uvs.begin(), m.uvs.end());
-    return plain(p, &n, m.indices, std::move(where), size, color, uvs.empty() ? nullptr : &uvs);
+    std::vector<double> tangents;
+    if (leans) {  // the way in which u grows from the point before to the one after it
+      std::uint32_t across = 1;
+      while (m.uvs[2 * across] > m.uvs[2 * across - 2]) ++across;
+      for (std::uint32_t i = 0; i < p.size() / 3; ++i) {
+        const std::uint32_t a = i % across ? i - 1 : i, b = i % across + 1 < across ? i + 1 : i;
+        double way[3], up = 0, long2 = 0;
+        for (int k = 0; k < 3; ++k) way[k] = p[3 * b + k] - p[3 * a + k], up += way[k] * n[3 * i + k];
+        for (int k = 0; k < 3; ++k) way[k] -= up * n[3 * i + k], long2 += way[k] * way[k];
+        for (const double w : way) tangents.push_back(w / std::sqrt(long2));
+        tangents.push_back(1);
+      }
+    }
+    return plain(p, &n, m.indices, std::move(where), size, color, uvs.empty() ? nullptr : &uvs, leans ? &tangents : nullptr);
   }
   static st::Sample wave(std::uint32_t across, std::uint32_t down, double at, double far) {
     st::Sample s;
@@ -126,12 +146,27 @@ struct Film : eval::test::Package {
     return m;
   }
 
-  std::shared_ptr<const scene::OpenedScene> open(bool shapes, bool cut = false) {
-    if (cut) {  // six by six texels, every other one a hole
+  /// `cut`: holes of an image of so many texels a side; -1: a map of normals.
+  std::shared_ptr<const scene::OpenedScene> open(bool shapes, int cut = 0) {
+    leans = cut < 0;
+    if (leans) {  // dents, six by six, leaning by up to 40 degrees
+      constexpr int kSide = 96;
       std::vector<std::uint8_t> texels;
-      for (int i = 0; i < 36; ++i) texels.insert(texels.end(), {255, 255, 255, std::uint8_t((i % 6 + i / 6) % 2 ? 255 : 0)});
+      for (int i = 0; i < kSide * kSide; ++i) {
+        const double x = .6 * std::sin(2 * std::numbers::pi * 6 * (i % kSide + .5) / kSide), y = .5 * std::sin(2 * std::numbers::pi * 6 * (i / kSide + .5) / kSide + 1);
+        for (const double c : {x, y, std::sqrt(1 - x * x - y * y)}) texels.push_back(std::uint8_t(std::lround((c * .5 + .5) * 255)));
+        texels.push_back(255);
+      }
       S::ImagePaintT i;
-      i.data = std::make_unique<S::ResourceRef>(ref(eval::test::image_data(6, 6, texels)));
+      i.data = std::make_unique<S::ResourceRef>(ref(eval::test::image_data(kSide, kSide, texels)));
+      S::NodeKindUnion q;
+      q.Set(std::move(i));
+      holes = add(std::move(q), 0, "ImagePaint");
+    } else if (cut) {  // six by six texels, every other one a hole; or as many as rays of a wide lamp don't tell apart
+      std::vector<std::uint8_t> texels;
+      for (int i = 0; i < cut * cut; ++i) texels.insert(texels.end(), {255, 255, 255, std::uint8_t((i % cut + i / cut) % 2 ? 255 : 0)});
+      S::ImagePaintT i;
+      i.data = std::make_unique<S::ResourceRef>(ref(eval::test::image_data(std::uint32_t(cut), std::uint32_t(cut), texels)));
       S::NodeKindUnion q;
       q.Set(std::move(i));
       holes = add(std::move(q), 0, "ImagePaint");
@@ -178,7 +213,7 @@ struct Film : eval::test::Package {
 };
 
 // `dense`: with so many points that a lit frame shows two moments of them, each for half of the shutter, against every eighth.
-void same_film(bool cut, bool dense = false) {
+void same_film(int cut, bool dense = false) {
   Film shaped, meshes;
   if (dense) shaped.fine = meshes.fine = 6;
   const auto shapes = shaped.open(true, cut), plains = meshes.open(false, cut);
@@ -195,7 +230,7 @@ void same_film(bool cut, bool dense = false) {
     options.rays = true;
     PLD_GPU_OPEN(dev, options);
     if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
-    FramesAsk ask{640, 360, steps, "", threads, threads, film, {}};
+    FramesAsk ask{640, 360, steps, "", threads, threads, film, {}, 360};  // over as much of a frame, film or none
     std::mutex m;
     if (pictures) {
       pictures->resize(frames.size());
@@ -235,16 +270,19 @@ void same_film(bool cut, bool dense = false) {
     }
     return;
   }
-  for (const std::uint32_t steps : {1u, 8u}) {
-    constexpr bool film = false;
+  // A film's blurred frames are looked up in two views, whose light asks for a shape that bends at every step.
+  struct How {
+    std::uint32_t steps;
+    bool film;
+  };
+  for (const auto [steps, film] : {How{1, false}, How{8, false}, How{8, true}}) {
+    if (film && !kLit) continue;
     std::vector<ir::Hash> want, other;
     Pictures posed, single;
     const gpu::DeviceOptions plain = tk::options();
     ASSERT_NO_FATAL_FAILURE(draw("in order", of_shapes, plain, all, 0, steps, film, want, &posed));
     if (::testing::Test::IsSkipped()) return;
     EXPECT_EQ(std::set<ir::Hash>(want.begin(), want.end()).size(), all.size());
-    // Rays ask for a shape that bends at every step while it is small, so nothing may be looked up in two views.
-    if (kLit && steps == 8) ASSERT_NO_FATAL_FAILURE(draw("in order", of_shapes, plain, all, 0, steps, true, want, nullptr));
     ASSERT_NO_FATAL_FAILURE(draw("one at a time", of_shapes, plain, all, 1, steps, film, want, nullptr));
     ASSERT_NO_FATAL_FAILURE(draw("backwards", of_shapes, plain, {all.rbegin(), all.rend()}, 0, steps, film, want, nullptr));
     ASSERT_NO_FATAL_FAILURE(draw("alone", of_shapes, plain, {5}, 0, steps, film, want, nullptr));
@@ -272,12 +310,16 @@ void same_film(bool cut, bool dense = false) {
   }
 }
 
-TEST(ShapesFrames, TheSameBytesWhoeverDrawsAndThePictureOfPlainMeshes) { same_film(false); }
+TEST(ShapesFrames, TheSameBytesWhoeverDrawsAndThePictureOfPlainMeshes) { same_film(0); }
 // The sun, the panel and the sky shine through the holes of an image.
-TEST(ShapesFrames, HolesByAnImageLetTheLightThrough) { same_film(true); }
+TEST(ShapesFrames, HolesByAnImageLetTheLightThrough) { same_film(6); }
+// A mesh that bends keeps no tangents: each triangle has its own.
+TEST(ShapesFrames, ANormalMapLiesAsOnPlainMeshes) { same_film(-1); }
+// Finer holes than its rays are apart: the image's smaller copies tell how much of it is open, as on a plain mesh.
+TEST(ShapesFrames, FineHolesLetTheLightThrough) { same_film(512); }
 TEST(ShapesFrames, ADenseOneIsShownAtTwoMoments) {
   if (!kLit) GTEST_SKIP() << "a blurred frame from two views is Vulkan's alone";
-  same_film(false, true);
+  same_film(0, true);
 }
 
 // Without the blobs a frame is refused by name.

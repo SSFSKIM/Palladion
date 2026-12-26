@@ -202,6 +202,10 @@ def _name(memo: dict) -> None:
                 n.edged = edged.under(memo)
             for name in n.NAMES:
                 use = getattr(n, name)
+                if isinstance(use, tuple):
+                    if any(isinstance(m, Node) and id(m) in memo for m in use):
+                        setattr(n, name, tuple(memo.get(id(m), m) if isinstance(m, Node) else m for m in use))
+                    continue
                 at = use.node if isinstance(use, PaintUse) else use
                 if at is not None and (new := memo.get(id(at))) is not None and new is not at:
                     setattr(n, name, replace(use, node=new) if isinstance(use, PaintUse) else new)
@@ -218,6 +222,10 @@ def _prepare(handle, memo: dict, family=None):
     for h in family:
         if (keep := getattr(h, "keep_room", None)) is not None:
             keep()  # the room of an item that changes, as its copy is laid out in it
+        if (outlined := getattr(h, "_outlined", None)) is not None:
+            outlined()  # what a figure bends: its copy shares the outlines
+        elif (worked := getattr(type(getattr(h, "node", None)), "_worked", None)) is not None:
+            worked(h.node)  # and so does the copy of a part of it
     if memo:
         _share_declarations(family, memo)
     memo[_FAMILY] = {id(x) for h in family for x in (h, *h.trackers)}
@@ -425,6 +433,9 @@ def copy_at_poses(handle, family, poses: dict, memo: dict, line: int):
         for name, v in vars(real).items():
             if name[0] != "_" and name != "node" and (name not in vars(new) or _holds_objects(v)):
                 vars(new)[name] = _copy_value(_as_posed(v, poses), memo)
+    for real in () if SHADOW[0] else family:
+        if (late := getattr(real, "_copied_late", None)) is not None and id(real) in poses:
+            late(memo[id(real)], memo)
     return made
 
 
@@ -552,7 +563,12 @@ def rebind_reads(memo: dict) -> None:
             if len(roots) != before:
                 fields.append((obj, name, value))
     if roots:
-        changes = {id(e): r for e, r in zip(roots, X.replace_leaves(roots, leaf), strict=True) if r is not e}
+        now = X.replace_leaves(roots, leaf)
+        if X.moments_made:
+            from .own_time import of_copies
+
+            now = [of_copies(e, memo) if X.holds(e, X.DRAWN) else e for e in now]
+        changes = {id(e): r for e, r in zip(roots, now, strict=True) if r is not e}
         if changes:
             # The typeset correction and the translation it marks share one tuple.
             containers = {}

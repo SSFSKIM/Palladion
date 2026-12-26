@@ -85,6 +85,7 @@ class Constant:
     uvs: np.ndarray | None
     colors: np.ndarray | None
     spacing: np.ndarray = field(default=None, repr=False)  # of each group at the first moment
+    uv_area: float = 0.0  # how much of u and v a square unit of it has then
 
 
 def constant(points: np.ndarray, faces: np.ndarray, *, normals: str, crease: float | None, uvs, colors) -> Constant:
@@ -153,6 +154,11 @@ def constant(points: np.ndarray, faces: np.ndarray, *, normals: str, crease: flo
     least = np.full(groups, np.inf)
     np.minimum.at(least, vertices[indices[:, 0]] // GROUP, side)
     out.spacing = least
+    if uv is not None:
+        sides, laid = np.diff(p, axis=1), np.diff(uv[indices].astype(np.float64), axis=1)
+        area = float(np.sqrt((np.cross(sides[:, 0], sides[:, 1]) ** 2).sum(1)).sum())
+        laid = float(np.abs(laid[:, 0, 0] * laid[:, 1, 1] - laid[:, 0, 1] * laid[:, 1, 0]).sum())
+        out.uv_area = laid / area if area > 0 else 0.0
     return out
 
 
@@ -374,4 +380,5 @@ def write(emitter, n) -> tuple[int, int]:
     fb.SampledMeshAddBetween(b, fb.ShapeBetween.Carried if shape.carried else fb.ShapeBetween.Mixed)
     if names is not None:
         fb.SampledMeshAddValues(b, names)
+    fb.SampledMeshAddUvArea(b, min(shape.constant.uv_area, 1e30))
     return fb.SurfaceSource.SampledMesh, fb.SampledMeshEnd(b)

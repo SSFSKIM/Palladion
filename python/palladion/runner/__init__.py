@@ -11,10 +11,12 @@ the usage status unless it is given the script it means, `run(scene, script=...)
                      [--shutter-steps N] [--sink hardware|readback] [--bits 8|10]
                      [--output-transform NAME] [--out DIR]
                      [--no-cache] [--cache-write] [--blob-root DIR] [--rehearse] [--strict]
-                     [--at SECONDS] [--scene NAME]
+                     [--at SECONDS [--measure-exposure[=THING]]] [--scene NAME] [--theme NAME]
 
 `palladion.run(P.Film(...))` runs a list of scenes instead (palladion/film), and `--scene NAME` one of
 them. Everything below that is named after the script's stem is then named after `<stem>.NAME`.
+
+`--theme NIGHT` draws the scene in the script's theme of that name, in place of the one it gives, into `<stem>.NIGHT.out/`.
 
 `--build` is implied by every other flag and is the default. Python talks to the daemon and
 computes nothing of what the daemon builds (FD3): no hash, no solve, no layout. Everything
@@ -46,7 +48,8 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
     <stem>.strip.png   frames A to B (--strip A-B), at most twelve even ones, each with its frame and
                        time: how something moves
     <stem>.frame.png   one frame (--at SECONDS), written before anything else the flags name, by
-                       a copy of the process while this one builds the whole scene (`runner/first.py`)
+                       a copy of the process while this one builds the whole scene (`runner/first.py`). With
+                       --measure-exposure, a line to paste besides, which changes no picture (`runner/exposure.py`)
     frames/            raw frames (--render): <frame>.rgba, and frames.json with their keys
     <stem>.mp4         the finished video (--encode): HEVC through the platform's hardware encoder,
                        with the scene's narration mixed in at -14 LUFS; with --sink readback,
@@ -159,6 +162,7 @@ from palladion import files, results
 from palladion.client import Client, DaemonError, JobFailed, Roots
 from palladion.client.client import BuildMismatch, renderer_asked
 from palladion.core import invocation, watch
+from palladion.core.finish import say_film
 from palladion.core.invocation import scene_script
 from palladion.client.verify import VerifyError, parse_schema, verify
 from palladion.expr._nodes import report as expression_nodes
@@ -258,6 +262,7 @@ class _Parser(argparse.ArgumentParser):
 LOOKS = ("film", "vivid", "soft")  # palladion/ir/look.h's
 OUTPUT_TRANSFORMS = ("sRGB", "Rec.709", "Display P3", "PQ")  # palladion/ir/output_transform.h's
 FILM_LOOK = "PALLADION_FILM_LOOK"  # in the environment of a film's scene: the look of one that states none
+FILM_FINISH = "PALLADION_FILM_FINISH"  # and what the film says is done to the whole picture (`core/finish.py` film_text)
 
 
 def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argparse.Namespace:
@@ -273,6 +278,8 @@ def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argpars
         _strip(flags.strip)
         if flags.every and not flags.storyboard:
             raise ValueError("--every says how far apart the pictures of --storyboard are: give both")
+        if flags.measure_exposure is not None and flags.at is None:
+            raise ValueError("--measure-exposure measures the frame of --at: give both")
     except ValueError as e:
         p.error(str(e))  # the usage status, before anything is written
     return flags
@@ -322,8 +329,15 @@ def _parser(strict: bool) -> _Parser:
                         "(default --out <stem>.rehearsal.out)")
     p.add_argument("--at", type=_seconds, default=None, metavar="SECONDS",
                    help="the frame shown at this time, written first (<stem>.frame.png)")
+    p.add_argument("--measure-exposure", nargs="?", const="", default=None, metavar="THING",
+                   help="with --at: prints the scene.camera.exposure that brings what that frame is about to a middle grey: "
+                        "THING, named as the script names it (clock, self.clock, clock.hands[0]), or what is in focus, or the "
+                        "middle of the frame. The picture is as it was")
     p.add_argument("--scene", type=_scene_name, default=None, metavar="NAME",
                    help="this one scene of a film's script, as if the script were its own")
+    p.add_argument("--theme", default=None, metavar="NAME",
+                   help="the script's theme of this name (`NIGHT = P.Theme(...)`) in place of the one it gives its scenes "
+                        "(default --out <stem>.NAME.out)")
     p.add_argument("--blob-root", default=None,
                    help="the blob store the build checks the package's blobs in; it may not bind the "
                         "scene's speech differently from the store the scene used (default: the "
@@ -382,7 +396,7 @@ def _invocation(argv: list[str] | None, script, *, strict: bool = True) -> tuple
         raise SystemExit(EXIT_USAGE)
     script_path = invocation.named(found.resolve(), flags.scene)
     out = Path(flags.out).resolve() if flags.out else script_path.with_name(
-        f"{script_path.stem}{'.rehearsal' if flags.rehearse else ''}.out")
+        f"{script_path.stem}{f'.{flags.theme}' if flags.theme else ''}{'.rehearsal' if flags.rehearse else ''}.out")
     return flags, script_path, out
 
 
@@ -681,7 +695,7 @@ class Runner:
         J.BuildRequestAddPackage(b, pkg)
         J.BuildRequestAddShaderFiles(b, watching)
         b.Finish(J.BuildRequestEnd(b))
-        files.hand(self.connect(), wire)
+        files.hand(self.connect(), wire, package=True)
         payload, dt = self._job("build", bytes(b.Output()), [wire], "BuildReply", deadline=_build_deadline())
         r = J.BuildReply.GetRootAs(payload, 0)
         o = r.Outcome()
@@ -699,7 +713,7 @@ class Runner:
         self._record("build", dt, o, extra, show=show)
         return bool(o and o.Ok())
 
-    def _settings(self, b: flatbuffers.Builder, preset: str, size: tuple[int, int]) -> int:
+    def _settings(self, b: flatbuffers.Builder, preset: str, size: tuple[int, int], *, blurred: bool = True) -> int:
         name, overlay = b.CreateString(preset), b.CreateString(os.environ.get("PALLADION_2D", ""))
         look = b.CreateString(self.look)
         J.RenderSettingsStart(b)
@@ -707,8 +721,8 @@ class Runner:
         J.RenderSettingsAddWidth(b, size[0])
         J.RenderSettingsAddHeight(b, size[1])
         J.RenderSettingsAddOverlay(b, overlay)  # as frame_path.h's overlay_from_env
-        J.RenderSettingsAddShutterAngle(b, self.shutter[0])
-        J.RenderSettingsAddShutterSteps(b, self.shutter[1])
+        J.RenderSettingsAddShutterAngle(b, self.shutter[0] if blurred else 0)
+        J.RenderSettingsAddShutterSteps(b, self.shutter[1] if blurred else 0)
         J.RenderSettingsAddLook(b, look)
         return J.RenderSettingsEnd(b)
 
@@ -1713,6 +1727,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     core = getattr(scene, "core", scene)  # the vocabulary's scene holds the core one
     if core.look is None:
         core.look = os.environ.get(FILM_LOOK) or None
+    say_film(core, os.environ.get(FILM_FINISH))
     runner = runner_of(scene, flags, script_path, out)
     runner.report.update({**_script_of(flags, script_path), "preset": flags.preset, "size": list(size),
                           "look": runner.look,
@@ -1747,7 +1762,11 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         if flags.rehearse and getattr(scene, "rehearse", False) is None:
             scene.rehearse = True  # for what its body declares, when these flags are not the process's own
         from palladion.core.invocation import building
-        with building(scene, script_path, flags.blob_root), _builder_diagnostics(runner):
+        things = None
+        if flags.measure_exposure is not None:
+            from .exposure import Things
+            things = Things(scene)
+        with things.watching() if things else contextlib.nullcontext(), building(scene, script_path, flags.blob_root), _builder_diagnostics(runner):
             # what Manim's body declares is what the requests and the store read
             if _constructed(runner, scene, script_path, out, flags):
                 runner_of(scene, flags, script_path, out)
@@ -1785,6 +1804,15 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                         raise
                     drawn = False
                 if not drawn and not of_film:  # a film asks for its picture again, once it knows what it shows
+                    status = EXIT_ERROR
+            if things is not None:
+                try:
+                    named = things.nodes(flags.measure_exposure) if flags.measure_exposure else []
+                except LookupError as e:
+                    print(f"palladion: --measure-exposure={flags.measure_exposure}: {e}", file=sys.stderr)
+                    raise _Stop(EXIT_USAGE) from None
+                from .exposure import measure
+                if not measure(runner, package, flags.preset, size, flags.at, flags.measure_exposure, named):
                     status = EXIT_ERROR
             runner.report["generated"] = _generated_keys(wire)
             if want_lint and not runner.lint(package, out / f"{stem}.lint.json", script_path.with_name(runner.report["script"]),

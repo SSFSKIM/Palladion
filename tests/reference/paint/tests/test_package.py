@@ -61,9 +61,10 @@ def refused(tmp_path, *nodes):
     return drawn(tmp_path, *nodes, status=3)
 
 
-def made(tmp_path, *nodes, view=None):
+def made(tmp_path, *nodes, view=None, ground=None):
     s = Scene(fps=10, background=GROUND, frame_height=H / U)
     s.add(*nodes)
+    s.background_of = ground
     if view is not None:
         s.view_group = view
     s.timeline = s.seq(s.beat(1))
@@ -79,8 +80,8 @@ def ran(*command, status=0):
     return p.stderr if status else p.stdout
 
 
-def drawn(tmp_path, *nodes, status=0, view=None):
-    frame = made(tmp_path, *nodes, view=view)
+def drawn(tmp_path, *nodes, status=0, view=None, ground=None):
+    frame = made(tmp_path, *nodes, view=view, ground=ground)
     said = ran(EXACT, *frame, "--threads", "2", "--out", tmp_path / "out", status=status)
     if status:
         return said
@@ -112,6 +113,14 @@ def test_places_order_and_opacity(tmp_path):
     close(at(image, .5, -.5), over((1, 0, 0), .25))
     close(at(image, 2.5, 1.5), over((0, 1, 0), .5))
     close(at(image, 1.5, .5), over((1, 0, 0), .25, over((0, 1, 0), .5)))
+
+
+def test_a_background_that_changes_is_what_its_node_is_filled_with(tmp_path):
+    ground = box(-1, -1, 1, 1, (.5, .1, .3))
+    ground.visible = False
+    image = drawn(tmp_path, ground, box(2, 0, 3, 1, (0, 0, 0), .5), ground=ground)
+    close(at(image, 0, 0), (.5, .1, .3))
+    close(at(image, 2.5, .5), over((0, 0, 0), .5, (.5, .1, .3)))
 
 
 def test_an_edge_covers_its_share_of_a_pixel(tmp_path):

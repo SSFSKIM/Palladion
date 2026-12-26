@@ -33,7 +33,8 @@ from typing import NamedTuple
 from palladion import expr as X
 from palladion.core import Density, ExprPath, Group, PaintUse, SoftPicture, Tracker, WholePicture
 from palladion.ir import schema_fb as fb
-from palladion.theme.colors import ManimColor, srgb_to_linear
+from palladion.theme.colors import ManimColor, _live, is_color, srgb_to_linear
+from palladion.theme.tokens import has, named, token
 
 from . import stepping as _stepping
 from .stepping import CALL
@@ -52,7 +53,7 @@ _FAR = 1000.0  # how far the sheet of an inner shadow reaches
 
 
 def _number(what: str, v, least: float | None = 0.0):
-    v = fold(v)
+    v = fold(named(v, what, "number"))
     if is_expr(v):
         return v
     if isinstance(v, bool) or not isinstance(v, (int, float)) and not hasattr(v, "__float__"):
@@ -63,9 +64,15 @@ def _number(what: str, v, least: float | None = 0.0):
     return v
 
 
-def _one_color(what: str, c):
+def _paint_color(c):
     from .style import _paint_color
 
+    return _paint_color(c)
+
+
+def _one_color(what: str, c, later: bool = False):
+    if later and isinstance(c, str) and not is_color(c) and not has(c):
+        return c  # a token of a theme that is still being written, `P.Theme(ink=..., shadow=P.Shadow(color="ink"))`
     c = _paint_color(c)
     if not isinstance(c, (ManimColor, tuple)):
         raise NotImplementedError(f"{what} has one colour, not {c!r}")
@@ -77,7 +84,8 @@ class Shadow:
     """The shadow of what an object draws: a wide one, whose `opacity`, `blur` (the Gaussian's standard deviation) and
     `offset` these are, both lengths in units of the scene, and a narrow one that holds the object to what it lies on and
     keeps its proportion to the wide one. `strength` makes both darker or lighter. In a list each is one shadow, as it says;
-    so is one that is `inner=True`, which falls inside the object."""
+    so is one that is `inner=True`, which falls inside the object. `atop=True`: it falls on what its layer or its figure has
+    drawn below, an arm's on the coat, and on nothing beyond."""
 
     color: object = "#000000"
     opacity: object = .34
@@ -85,10 +93,11 @@ class Shadow:
     offset: tuple = (0.0, -.19)
     strength: object = 1.0
     inner: bool = False
+    atop: bool = False
 
     def __post_init__(self):
         put = lambda name, v: object.__setattr__(self, name, v)  # noqa: E731
-        put("color", _one_color("a shadow", self.color))
+        put("color", _one_color("a shadow", self.color, later=True))
         put("opacity", _number("a shadow's opacity", self.opacity))
         put("blur", _number("a shadow's blur", self.blur))
         put("strength", _number("a shadow's strength", self.strength))
@@ -114,7 +123,7 @@ class Glow:
     def __post_init__(self):
         put = lambda name, v: object.__setattr__(self, name, v)  # noqa: E731
         if self.color is not None:
-            put("color", _one_color("a glow", self.color))
+            put("color", _one_color("a glow", self.color, later=True))
         if self.size is not None:
             put("size", _number("a glow's size", self.size))
         put("strength", _number("a glow's strength", self.strength))
@@ -154,8 +163,16 @@ class Cast(NamedTuple):
         return self.inner or self.share == _WHITE
 
 
+def _is_atop(node) -> bool:
+    """Whether it is a shadow that falls on what is drawn below its object, and not beyond."""
+    return node.casts == "shadow" and node.blend == fb.BlendMode.Atop and not node.fill_paint.node.inverse
+
+
 def _pair(v: tuple) -> tuple:
     return tuple(map(fold, v))
+
+
+glows_made = False  # whether anything here ever glowed
 
 
 def _draws(strength, share: int) -> int:
@@ -172,8 +189,10 @@ def _node(paint, blend) -> WholePicture:
 
 
 # -- making them -------------------------------------------------------------------------------------------------------
-def _made(source, kind: str, spec=None, share: int = 0, like: tuple | None = None, inner: bool = False) -> Cast:
+def _made(source, kind: str, spec=None, share: int = 0, like: tuple | None = None, inner: bool = False, atop: bool = False) -> Cast:
     """A picture of `source` that nobody sees yet, with the numbers `spec` says of it otherwise."""
+    global glows_made
+    glows_made = glows_made or kind == "glow"
     if source.KIND == fb.NodeKind.Surface:
         from palladion.three_d.air import glow_of
 
@@ -185,7 +204,7 @@ def _made(source, kind: str, spec=None, share: int = 0, like: tuple | None = Non
     paint = SoftPicture(source, tinted=tinted, mix=spec.mix if kind == "glow" and spec is not None and share != _WHITE else "srgb")
     if like is not None:
         paint.tinted, paint.mix = like
-    inner = inner or getattr(spec, "inner", False)
+    inner, atop = inner or getattr(spec, "inner", False), atop or getattr(spec, "atop", False)
     if inner:
         paint.inverse = True
         first = ExprPath([fb.PathVerb.MoveTo, *[fb.PathVerb.LineTo] * 3, fb.PathVerb.Close], [(0.0, 0.0)] * 4, type_name="Cast",
@@ -193,7 +212,7 @@ def _made(source, kind: str, spec=None, share: int = 0, like: tuple | None = Non
         first.stroke_opacity, first.stroke_width, first.fill_opacity, first.blend = 0.0, 0.0, 1.0, fb.BlendMode.Atop
         first.fill_paint = PaintUse(paint, (1.0, 0.0, 0.0, 1.0, 1.0, 0.0), "user")
     else:
-        first = _node(paint, fb.BlendMode.Atop if share == _WHITE else fb.BlendMode.Plus if kind == "glow" else fb.BlendMode.Normal)
+        first = _node(paint, fb.BlendMode.Atop if atop or share == _WHITE else fb.BlendMode.Plus if kind == "glow" else fb.BlendMode.Normal)
     if share == _WHITE:
         first.fill_color = (1.0, 1.0, 1.0)
     first.add(paint, lengths, *([offset] if offset is not None else ()))
@@ -206,7 +225,7 @@ def _made(source, kind: str, spec=None, share: int = 0, like: tuple | None = Non
 
 
 def _fixed(spec, share: int = 0) -> tuple:
-    return (spec.inner,) if isinstance(spec, Shadow) else ("white",) if share == _WHITE else (spec.color is not None, spec.mix)
+    return (spec.inner, spec.atop) if isinstance(spec, Shadow) else ("white",) if share == _WHITE else (spec.color is not None, spec.mix)
 
 
 def _enough(cast: Cast, count: int) -> Cast:
@@ -347,7 +366,7 @@ def join(stand, source, target) -> None:
     for a, b in pairs:
         like, count = a or b, max(len(c.draws) for c in (a, b) if c is not None)
         of = like.draws[0].fill_paint.node
-        cast = _made(stand.node, like.kind, None, like.share, (of.tinted, of.mix), like.inner)._replace(fixed=like.fixed)
+        cast = _made(stand.node, like.kind, None, like.share, (of.tinted, of.mix), like.inner, _is_atop(like.draws[0]))._replace(fixed=like.fixed)
         cast = _enough(cast, count) if count > 1 else cast
         casts.setdefault(like.kind, []).append(cast)
         made.append((cast, a, b))
@@ -419,7 +438,15 @@ def gather(scene) -> None:
             if id(c) not in cast:
                 out.append(c)
                 continue
-            group = _together(c, up, [n for n in up.children if n is c or any(n is x for x in cast[id(c)])])
+            its = [n for n in up.children if n is c or any(n is x for x in cast[id(c)])]
+            below, its = [n for n in its if n is not c and _is_atop(n)], [n for n in its if n is c or not _is_atop(n)]
+            for n in below:  # what they fall on is not in the group
+                _beneath(n, c, faded=len(its) > 1)
+            out += below
+            if len(its) == 1:
+                out.append(c)
+                continue
+            group = _together(c, up, its)
             lifted[id(c)] = group
             out.append(group)
         up.children[:] = out
@@ -442,6 +469,19 @@ def gather(scene) -> None:
     scene.stand_in(lifted)
 
 
+def _beneath(shadow, src, faded: bool) -> None:
+    """Puts a shadow that falls on what is below `src` right under it in the paint order. `faded`: a group is to take the object's
+    opacity, which the shadow's picture then lacks."""
+    shadow.give(Group(), _WHOLE.values())
+    shadow.order_by = src.order_by
+    stated = src.stated_properties()
+    said = {name for name in _WHOLE.values() if name in stated or src.clips(name)}
+    for name in said - {"opacity", "layer_opacity"}:
+        setattr(shadow, name, src.read(name) if src.clips(name) else src.base(name))
+    if faded and (much := [src.read(name) for name in ("opacity", "layer_opacity") if name in said]):
+        shadow.opacity = math.prod(much)
+
+
 def _taken(up) -> dict:
     """What the group takes from the object, by property: in a layout, its offset from its slot too."""
     return {**_WHOLE, int(Group.translation.pid): "translation"} if up.KIND in _CONTAINERS else _WHOLE
@@ -456,6 +496,8 @@ def _together(src, up, nodes: list) -> Group:
     blurred = any(getattr(n, "casts", None) == "blur" for n in nodes)
     src.group_part, src.blend, src.layout_item = fb.Part.Source if blurred else fb.Part.Content, fb.BlendMode.Normal, None
     src.order_by = ()
+    group.shown_frame, group.own_time = src.shown_frame, src.own_time  # what it casts with it
+    src.shown_frame = src.own_time = None
     for n in nodes:
         n.give(group if n is src else Group(), _taken(up).values())
         n.parent = group
@@ -555,11 +597,18 @@ def _specs(kind: str, given, changes: dict, now: tuple, like: tuple) -> tuple:
     """What an object has once an author says `given` and `changes` of it, which has `now`, and what its shadows are in
     proportion to: `like`, as they were first given."""
     one = Shadow if kind == "shadow" else Glow
+    if given is True and has(kind) or isinstance(given, str) and has(given):  # the theme's own, or one it names
+        name = kind if given is True else given
+        if not isinstance(got := token(name), one) and not _live(got):
+            raise TypeError(f"the token {name!r} is no {one.__name__.lower()} and no colour, and a {kind} is one or has one")
+        given = got
+    if isinstance(given, (Shadow, Glow, list, tuple)):  # a colour it has by a name nobody knew where it was made
+        given = _with_colors(given)
     if given is None and changes and now:
         first, rest = now[0], []
         new = replace(first, **changes)
         for s, was in zip(now[1:], like[1:], strict=True):  # each in the proportion it has to the first
-            of = {"offset": _turned, "color": lambda a, b, c: c}
+            of = {"offset": _turned, "color": lambda a, b, c: c, "atop": lambda a, b, c: c}
             rest.append(replace(s, **{name: of.get(name, _in_proportion)(getattr(like[0], name), getattr(was, name),
                                                                          getattr(new, name)) for name in changes}))
         return (new, *rest), like
@@ -580,6 +629,12 @@ def _specs(kind: str, given, changes: dict, now: tuple, like: tuple) -> tuple:
         color = _one_color(f"a {kind}", given)
         given = tuple(replace(s, color=color) for s in (SHADOWS if kind == "shadow" else (Glow(),)))
     return _specs(kind, None, changes, given, given) if changes and given else (given, given)
+
+
+def _with_colors(given):
+    if isinstance(given, (list, tuple)):
+        return type(given)(map(_with_colors, given)) if type(given) in (list, tuple) else given
+    return replace(given, color=_paint_color(given.color)) if isinstance(getattr(given, "color", None), str) else given
 
 
 def _in_proportion(a, b, c):
@@ -677,12 +732,14 @@ class EffectsMixin:
         return said if said is not None else 0.0
 
 
-    def set_light(self, *lamps, form=None, palette=None, shade="#463e73", more=0.0, edge=1.0,
+    def set_light(self, *lamps, form=None, palette=None, stuff=None, shade="#463e73", more=0.0, edge=1.0,
                   grain=1.0, brush=1.0):
         """Lights it as a painter would: `fox.set_light(lamp, moon)`, the first lamp the one that counts. Its colours in the light
         and in the shade follow from its own colour, the lamps' and `shade`'s, or are said by a `P.Palette(...)`; its form is its
-        outline swelled, or a `P.Form(...)`. `edge` is how wide the borders of light are, `grain` how rough, `brush` how much
-        they go along brush marks. `set_light(None)` ends it. What `fox.light` holds may be animated:
+        outline swelled, or a `P.Form(...)`. `stuff="skin"`, "hair", "cloth" or "fur" has them painted as that is; `edge` is how
+        wide the borders of light are, `grain` how rough, `brush` how much they go along brush marks, each a factor on it. For a
+        drawing of several colours `palette`, `stuff` and `form` may each be one for each colour: `stuff={"#c98a5a": "skin",
+        "#efe7d6": "hair"}`. `set_light(None)` ends it. What `fox.light` holds may be animated:
         `fox.light.more.animate.set_value(.3)`."""
         from palladion.light import lit
 
@@ -692,7 +749,7 @@ class EffectsMixin:
             raise NotImplementedError("set_light is said before it is seen: animate the lamp, `lamp.strength`, or `fox.light.more`")
         _guard_edit(self)
         lamps = tuple(lamp for lamp in lamps if lamp is not None)
-        self.__dict__["_light"] = lit(self, lamps, form, palette, shade, more, edge, grain, brush)
+        self.__dict__["_light"] = lit(self, lamps, form, palette, shade, more, edge, grain, brush, stuff)
         return self
 
     @property
@@ -758,8 +815,13 @@ def _put(ends: list) -> None:
         setattr(n, prop, v if len(v) > 1 else v[0])
 
 
-def restate(h, kind: str, given, changes: dict) -> None:
-    """Says of `h`, a state of an object at a line of the script, what an animation has left it with."""
+def restate(h, kind: str, given, changes: dict, of) -> None:
+    """Says of `h`, the state of the object `of` at a line of the script, what an animation has left it with."""
+    if kind == "time":
+        from .own_time import restate
+
+        restate(h, changes, of)
+        return
     _put(say(h, kind, given, changes, later=False, whole=True))
 
 

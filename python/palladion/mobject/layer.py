@@ -11,6 +11,7 @@ it, but are none of its `submobjects`, count in no box, and what paints the laye
 
 from __future__ import annotations
 
+import functools
 import weakref
 
 import numpy as np
@@ -23,6 +24,7 @@ from . import effects
 from . import stepping as _stepping
 from .handle import Mobject
 from .membership import _PROBE, _affine, last_held, owner_of
+from .own_time import OwnTimeMixin, held, seen
 from .owner import LayoutOwner, Owner
 from .stepping import CALL
 from .frame import Turned, add, mul
@@ -33,20 +35,25 @@ _stepping.register(globals())
 _MASK_BY = {"alpha": fb.MaskKind.Alpha, "luminance": fb.MaskKind.Luminance}
 
 
-class Layer(Owner):
+class Layer(OwnTimeMixin, Owner):
     """A group drawn as one picture. `P.Layer(card, words, opacity=.4)` fades it whole, without its parts showing through
     one another. `clip=shape` shows it only inside a shape, `mask=anything` by how much the mask covers (`mask_by="alpha"`)
     or by how light it is (`"luminance"`), `blend=` lays the picture on what is below. `layer.clip` and `layer.mask` are
     those objects, to animate like any other. `layer.set_opacity` and `layer.get_opacity` are the picture's own opacity;
     each part keeps its own.
 
-    An object is in one layer. The layer has a place, a turn and a size of its own, so what moves it carries its parts."""
+    An object is in one layer. The layer has a place, a turn and a size of its own, so what moves it carries its parts.
+
+    What it holds may keep time of its own: `delay=.4` is later, `speed=.5` half as fast, `loop=1.2` comes round every 1.2 s,
+    `drawings=12` holds a round to twelve pictures, `time=lambda t: ...` is any formula in their place. `frames_held=2` holds
+    every drawing for two frames, where the layer stands too: on twos. Each also by `layer.set(speed=.5)`."""
 
     KEEPS_MEMBERS_PLACED = True
     _VECTOR = True  # it goes wherever a drawing does, into a `VGroup` too
 
     def __init__(self, *mobjects, opacity=1, clip=None, mask=None, mask_by: str = "alpha", blur=0,
-                 blend: str = "normal", brightness=1, shadow=None, glow=None, z_index: float = 0, key: str | None = None):
+                 blend: str = "normal", brightness=1, shadow=None, glow=None, delay=None, speed=None, loop=None, drawings=None,
+                 time=None, frames_held=None, z_index: float = 0, key: str | None = None):
         if mask_by not in _MASK_BY:
             raise ValueError(f"mask_by is one of {', '.join(map(repr, _MASK_BY))}, not {mask_by!r}")
         self._clip = self._mask = None
@@ -64,6 +71,9 @@ class Layer(Owner):
         if is_expr(fold(blur)) or blur != 0:
             self.set_blur(blur)
         self._first_effects(shadow, glow, blend, brightness)
+        words = {"delay": delay, "speed": speed, "loop": loop, "drawings": drawings, "time": time, "frames_held": frames_held}
+        if any(v is not None for v in words.values()):
+            self.set(**{w: v for w, v in words.items() if v is not None})
 
     @classmethod
     def _of(cls, node) -> Layer:
@@ -181,6 +191,16 @@ class Layer(Owner):
     def _boxed(self, member) -> bool:
         return not any(member is p for p in self._parts())
 
+    def _member_groups(self, member, groups: list) -> list:
+        if "_own_time" not in self.__dict__:
+            return super()._member_groups(member, groups)
+        return held(self, super()._member_groups(member, seen(self, member, groups) if self._boxed(member) else groups))
+
+    def _member_edits(self, member, edits: list, own: list) -> list:
+        if "_own_time" not in self.__dict__:
+            return edits + own
+        return held(self, (seen(self, member, edits) if self._boxed(member) else edits) + own)
+
     def _copied(self) -> None:
         super()._copied()
         if self.__dict__.get("_strokes_scale"):
@@ -254,7 +274,10 @@ class Layer(Owner):
         return undo
 
     def _between(self, h, src, dst):
-        """The map that keeps `h` where it is drawn as it goes from `src` to `dst`; None where the two agree."""
+        """The map that keeps `h` where it is drawn as it goes from `src` to `dst`; None where the two agree, and for what
+        stands where something else puts it (`PLACES_ITSELF`: a rig's joints, and what holds a part of it)."""
+        if getattr(type(h), "PLACES_ITSELF", False):
+            return None
         sides = []
         for o in (src, dst):
             above, stops = o, False
@@ -271,13 +294,20 @@ class Layer(Owner):
             return None
         off = [add(a, -b) for a, b in zip(s, d, strict=True)]
         if S.dtype == object or D.dtype == object or any(is_expr(fold(v)) for v in off):
-            raise ValueError(f"{h!r} cannot be kept where it is drawn as it {'joins' if dst is self else 'leaves'} {self!r}, "
-                             "whose place, turn or size follows a value: change what the layer holds before it follows one")
+            S, D, off = self._as_it_goes(h, dst, (S, s), (D, d))
         size = np.linalg.svd(D, compute_uv=False)
         if not size[0] > 0 or size[-1] <= 1e-12 * size[0]:
             raise ValueError(f"{h!r} cannot join {dst!r}, which has no size: nothing maps into it")
         Di = np.linalg.inv(D)
+        if any(is_expr(v) for v in off):
+            return Di @ S, [functools.reduce(add, (mul(float(k), v) for k, v in zip(row, off))) for row in Di]
         return Di @ S, Di @ np.array(off, float)
+
+    def _as_it_goes(self, h, dst, src_side: tuple, dst_side: tuple) -> tuple:
+        """Asked for a member that comes or goes while what holds it goes by a value: the two sides' linear parts in numbers, and how far
+        the one lies from the other. A layer has no answer."""
+        raise ValueError(f"{h!r} cannot be kept where it is drawn as it {'joins' if dst is self else 'leaves'} {self!r}, "
+                         "whose place, turn or size follows a value: change what the layer holds before it follows one")
 
 
 def line_scale(owner):

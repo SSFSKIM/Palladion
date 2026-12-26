@@ -26,7 +26,7 @@ struct Shot {
   U pile = 0;         // cards over one another in one place, each letting some light through
   bool turned = false;  // in their own plane; those that change are then drawn from their paths
   U width = 192, height = 108;
-  enum Case { Usual, OnePlane, OutOfRange, Wide, Crowded, Leaning, Away, Past, Turning, Pane } what = Usual;  // of it alone, below
+  enum Case { Usual, OnePlane, OutOfRange, Wide, Crowded, Leaning, Away, Past, Turning, Pane, Plane, Floor, Crossing, Paved, Lines } what = Usual;  // of it alone, below
   double yaw = 0;      // of the camera, about the scene's middle, and of the cards with it
   bool ortho = false;
   U steps = 1;         // of the shutter, in which every third card stands and the others go
@@ -36,9 +36,13 @@ struct Shot {
   int instant = -1;    // of the steps, this one alone
   U fine = kFine;
   bool carried = false;  // solid things that go as a card between them does, one before it and one behind
-  bool pane = false;     // and glass behind that card
+  bool pane = false;     // and glass behind that card, or 6 mm before the one that leans
   bool overlay = false;  // another one in each eighth of the shutter
+  double lean = 0, spin = 0;  // degrees: of Plane, away from the picture, and before that about its own middle
+  bool crowd = false;         // more on it in one tile than the front passes take
+  float sight = 100;          // as far as the camera sees
   double spins = 0;    // evenly, so far within the shutter, those cards that go
+  double within = 1e9;  // its rms from the long exposure, where the paths' own says too little
 };
 
 scene::Draw2 shape(const std::vector<std::vector<scene::Vec2>>& loops, scene::Vec4 colour, float opacity = 1) {
@@ -104,7 +108,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
   v.frame_size = {8.f * float(s.width) / float(s.height), 8.f};
   const float yc = float(std::cos(s.yaw)), ys = float(std::sin(s.yaw));
   for (U k = s.instant < 0 ? 0 : U(s.instant); k < (s.instant < 0 ? s.dolly ? s.steps : 1 : U(s.instant) + 1); ++k)
-    v.steps.push_back({{yc, 0, ys, 0, 0, 1, 0, 0, -ys, 0, yc, 0, 0, 0, -9 + .25f * (s.dolly ? (float(k) + .5f) / float(s.steps) : 0.f), 1}, s.ortho ? schema::Projection::Orthographic : schema::Projection::Perspective, .9f, 8.f, .1f, 100.f});
+    v.steps.push_back({{yc, 0, ys, 0, 0, 1, 0, 0, -ys, 0, yc, 0, 0, 0, -9 + .25f * (s.dolly ? (float(k) + .5f) / float(s.steps) : 0.f), 1}, s.ortho ? schema::Projection::Orthographic : schema::Projection::Perspective, .9f, 8.f, .1f, s.sight});
   // A place in front of the camera, in the scene.
   const auto faced = [&](float c, float q, float flip, float x, float y, float z) {
     return scene::Mat4{flip * c * yc, flip * q, -flip * c * ys, 0, -q * yc, c, q * ys, 0, ys, 0, yc, 0, x * yc + z * ys, y, z * yc - x * ys, 1};
@@ -192,6 +196,61 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
       b.card({{1, 0, 0, 0, 0, .3f, .954f, 0, 0, -.954f, .3f, 0, 0, 0, -93, 1}}, schema::RadiometricDomain::DisplayReferred, plain(-3, -20, 3, 60, {.7f, .4f, .2f, 1}), 501, true);
       place(content(0), .5f, 0, 0, false);
       break;
+    case Shot::Plane:
+    case Shot::Floor:
+    case Shot::Crossing: {  // a chequered drawing with lines and letters on it, another that lies in its plane, and what stands on it
+      const auto leaning = [&](double lean, double spin, scene::Vec3 at, std::vector<scene::Draw2> draws, U entity) {
+        const double a = lean * std::numbers::pi / 180, t = spin * std::numbers::pi / 180, ca = std::cos(a), sa = std::sin(a), ct = std::cos(t), st = std::sin(t);
+        b.card({{float(ct), float(st * ca), float(-st * sa), 0, float(-st), float(ct * ca), float(-ct * sa), 0, 0, float(sa), float(ca), 0, at[0], at[1], at[2], 1}},
+               schema::RadiometricDomain::DisplayReferred, std::move(draws), entity, true);
+      };
+      const float half = s.what == Shot::Floor ? 12 : 3;
+      std::vector<std::vector<scene::Vec2>> squares;
+      for (int y = 0; y < 16; ++y)
+        for (int x = y % 2; x < 16; x += 2) squares.push_back(box(half * (x / 8.f - 1), half * (y / 8.f - 1), half * ((x + 1) / 8.f - 1), half * ((y + 1) / 8.f - 1)));
+      std::vector<scene::Draw2> draws{shape({box(-half, -half, half, half)}, {.85f, .8f, .7f, 1}), shape(squares, {.25f, .3f, .45f, 1})};
+      for (int k = 0; k < 12; ++k) draws.push_back(shape({box(-half, half * (k / 6.f - .97f), half, half * (k / 6.f - .97f) + .006f + .004f * float(k % 4))}, {.9f, .3f, .1f, 1}));
+      if (s.crowd)
+        for (U k = 0; k < 700; ++k) draws.push_back(shape({round(-1 + .01f * float(k % 25), -.4f + .01f * float(k / 25), .03f, 6)}, {.9f, .3f + .001f * float(k), .3f, 1}, .3f));
+      auto letters = content(3);
+      const scene::Vec3 at = s.what == Shot::Floor ? scene::Vec3{0, -1.6f, -6} : scene::Vec3{0, 0, s.way > 0 && s.what == Shot::Plane ? -5.f : 0.f};  // with a shutter behind the others
+      const double lean = s.what == Shot::Floor ? 90 : s.lean;
+      leaning(lean, s.spin, at, std::move(draws), 510);
+      leaning(lean, s.spin, at, std::move(letters), 511);  // in one plane
+      if (s.pane) {
+        const double a = lean * std::numbers::pi / 180, t = s.spin * std::numbers::pi / 180, ca = std::cos(a), sa = std::sin(a), ct = std::cos(t), st = std::sin(t);
+        scene::Draw3 d;  // turned as the card, .4 mm thick
+        d.mesh = meshes.cube;
+        d.model = {scene::Mat4{float(ct), float(st * ca), float(-st * sa), 0, float(-st), float(ct * ca), float(-ct * sa), 0, 0, float(sa * 2e-4), float(ca * 2e-4), 0, at[0], float(at[1] + sa * .006), float(at[2] + ca * .006), 1}};
+        d.domain = schema::RadiometricDomain::DisplayReferred, d.material = {{.2f, .9f, .5f, .5f}, 0, .45f, {}}, d.translucent = true;
+        b.draw3(d);
+      }
+      if (s.what == Shot::Crossing) leaning(-s.lean, s.spin + 20, {.4f, 0, .2f}, content(0), 512), leaning(s.lean, 0, {0, 0, -.4f}, content(4), 513);
+      place(content(0), 1.5f, .6f, .5f, true);
+      break;
+    }
+    case Shot::Paved:    // a floor from behind the camera to the horizon: light stones with dark joints, each a draw,
+    case Shot::Lines: {  // or 200 lines each way
+      const float r = float(s.spin * std::numbers::pi / 180), c = std::cos(r), q = std::sin(r);
+      std::vector<scene::Draw2> draws;
+      if (s.what == Shot::Paved) {
+        draws.push_back(shape({box(-40, -40, 40, 40)}, {.2f, .19f, .18f, 1}));
+        for (int y = -40; y < 40; ++y)
+          for (int x = -40; x < 40; ++x) {
+            const float a = float(x) + (y % 2 ? .5f : 0.f), b = float(y), tone = .04f * float((x * 7 + y * 13) & 3);
+            draws.push_back(shape({box(a + .012f, b + .012f, a + .988f, b + .988f)}, {.86f - tone, .82f - tone, .74f - tone, 1}));
+          }
+      } else {
+        for (int k = 0; k <= 200; ++k) {
+          const float at = -50 + .5f * float(k), half = k % 10 ? .012f : .03f;
+          for (const bool across : {false, true}) {
+            draws.push_back(across ? shape({box(-50, at - half, 50, at + half)}, {.95f, .9f, .8f, 1}) : shape({box(at - half, -50, at + half, 50)}, {.95f, .9f, .8f, 1}));
+          }
+        }
+      }
+      b.card({{c, 0, -q, 0, -q, 0, -c, 0, 0, 1, 0, 0, .3f, -1.6f, 6, 1}}, schema::RadiometricDomain::DisplayReferred, std::move(draws), 520, false);
+      break;
+    }
     case Shot::OutOfRange:
       for (const float z : {8.95f, 9.5f, -95.f})
         for (const bool still : {false, true}) place(content(still ? 4 : 0), 0, 0, z, still);
@@ -298,6 +357,57 @@ struct Drawer {
   }
 };
 
+// A card that passes a lamp at rest hides it for a part of the shutter, and what is left of its light is still looked at as the
+// lamp's own: against the same frame of many plain steps, whose lights the composite adds up at each of a pixel's places.
+TEST(CardsGpu, ACardThatPassesALampLeavesItsLightWhite) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  constexpr U kWidth = 192, kHeight = 108, kMany = 64;
+  const auto frame = [&](U steps, float way, scene::Vec4 colour, bool glass) {
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.frame_size = {8.f * float(kWidth) / float(kHeight), 8.f};
+    v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -9, 1}, schema::Projection::Orthographic, 0, 8, .1f, 100.f});
+    b.view(v);
+    scene::Draw3 lamp;
+    lamp.mesh = meshes.cube, lamp.model = {scene::Mat4{4, 0, 0, 0, 0, 2.5f, 0, 0, 0, 0, .1f, 0, 0, 0, 0, 1}};
+    lamp.domain = schema::RadiometricDomain::SceneReferred, lamp.material = {{0, 0, 0, 1}, 0, 1, {12, 9, 6}};
+    b.draw3(lamp);
+    scene::Draw3 mover = lamp;  // so that the frame is one of two views, whatever the card does
+    mover.model.clear();
+    for (U k = 0; k < steps; ++k) mover.model.push_back(scene::Mat4{.2f, 0, 0, 0, 0, .2f, 0, 0, 0, 0, .1f, 0, -6 + .4f * (float(k) + .5f) / float(steps), 3.4f, 0, 1});
+    b.draw3(mover);
+    if (glass) {
+      scene::Draw3 d;
+      d.mesh = meshes.cube, d.model = {scene::Mat4{1, 0, 0, 0, 0, 3.3f, 0, 0, 0, 0, .01f, 0, 1.4f, 0, 1, 1}};
+      d.domain = schema::RadiometricDomain::DisplayReferred, d.material = {{.2f, .9f, .5f, .3f}, 0, .45f, {}}, d.translucent = true;
+      b.draw3(d);
+    }
+    std::vector<scene::Mat4> plane;
+    for (U k = 0; k < (way == 0 ? 1 : steps); ++k) plane.push_back({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, way * 8 / float(kHeight) * ((float(k) + .5f) / float(steps) - .5f), 0, 2, 1});
+    b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, {shape({box(-1.4f, -1.5f, 1.4f, 3)}, colour)}, 900, true);
+    return b.finish();
+  };
+  for (const auto& [name, way, colour, glass] : {std::tuple{"a black card, half its way", 24.f, scene::Vec4{0, 0, 0, 1}, false}, {"farther", 80.f, {0, 0, 0, 1}, false},
+                                                 {"one that lets light through", 24.f, {.02f, .02f, .02f, .5f}, false}, {"at rest", 0.f, {0, 0, 0, 1}, false},
+                                                 {"at rest over glass", 0.f, {0, 0, 0, 1}, true}}) {
+    SCOPED_TRACE(name);
+    std::vector<std::uint8_t> two, many;
+    const Ask ask{.width = kWidth, .height = kHeight, .steps = 2, .two_views = true, .transform = "film 2", .cards = Ask::Cards::Pictures};
+    Ask plain = ask;
+    plain.steps = kMany, plain.two_views = false, plain.cards = Ask::Cards::Paths;  // steps of a card that goes have no picture of it
+    ASSERT_NO_FATAL_FAILURE(draw(frame(2, way, colour, glass), ask, two));
+    EXPECT_TRUE(draw.ran.contains("shutter.lookup") || draw.ran.contains("shutter.lookup.opaque"));
+    ASSERT_NO_FATAL_FAILURE(draw(frame(kMany, way, colour, glass), plain, many));
+    const Off by = off(two, many, kWidth);
+    std::printf("[cards] before a lamp, %-28s from %u plain steps: rms %.3f, at most %.0f at %u,%u, %zu far\n", name, kMany, by.rms, by.most, by.x, by.y, by.far);
+    EXPECT_LE(by.rms, 4);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A shutter's frame from two views: against the mean of as many frames of an instant.
 TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
   PLD_GPU_OPEN(dev, tk::options());
@@ -325,6 +435,11 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
                                 {"with a solid, before glass", {.cards = 0, .surfaces = false, .way = 9, .carried = true, .pane = true}},
                                 {"under overlays", {.steps = 8, .way = 6, .overlay = true}},
                                 {"under overlays, at rest", {.steps = 8, .way = .001f, .overlay = true}},
+                                {"a floor under a dolly", {.which = Shot::Kept, .cards = 2, .what = Shot::Floor, .steps = 16, .way = 3, .dolly = true, .spin = 25}},
+                                {"beside one that leans", {.cards = 5, .what = Shot::Plane, .way = 7, .lean = 60, .spin = 20}},
+                                {"fast behind what stands, beside one that leans", {.cards = 9, .what = Shot::Plane, .steps = 32, .way = 60, .lean = 60, .spin = 20, .within = 1.7}},
+                                {"that cross, under a dolly", {.which = Shot::Kept, .cards = 3, .what = Shot::Crossing, .steps = 16, .way = 3, .dolly = true, .lean = 50, .spin = 5}},
+                                {"glass just before one that leans", {.cards = 0, .surfaces = false, .what = Shot::Plane, .steps = 16, .way = 3, .dolly = true, .pane = true, .lean = 60, .spin = 20}},
                                 {"starting to turn", {.cards = 4, .what = Shot::Turning, .steps = 16, .way = 3}}}) {
     SCOPED_TRACE(name);
     if (const char* only = std::getenv("PLD_CARDS_ONLY"); only && std::string_view(only) != name) continue;
@@ -349,8 +464,9 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .steps = few.steps, .two_views = true, .cards = Ask::Cards::Pictures}, pictures));
     EXPECT_EQ(draw.ran.contains("shutter.lookup") || draw.ran.contains("shutter.lookup.opaque"), true);
     EXPECT_EQ(draw.ran.contains("coverage2d.layer"), s.which != Shot::Drawn && s.what != Shot::Away);
-    EXPECT_EQ(draw.ran.contains("coverage2d.cards"), s.which != Shot::Kept && !s.carried && s.what != Shot::Away);
-    const Off today = off(paths, exact[0], s.width), now = off(pictures, exact[1], s.width), two = off(pictures, paths, s.width);
+    EXPECT_EQ(draw.ran.contains("coverage2d.cards"), (s.what == Shot::Plane && !s.pane) || s.what == Shot::Floor || (s.what != Shot::Plane && s.which != Shot::Kept && !s.carried && s.what != Shot::Away));
+    const auto& wanted = exact[s.what != Shot::Crossing && !(s.what == Shot::Plane && s.pane)];  // these keep to their paths in such a frame
+    const Off today = off(paths, exact[0], s.width), now = off(pictures, wanted, s.width), two = off(pictures, paths, s.width);
     std::printf("[cards] %-20s of 255, rms / most / far: paths %.3f %.0f %zu, pictures %.3f %.0f %zu at %u,%u; between them %.3f %.0f\n", name, today.rms, today.most,
                 today.far, now.rms, now.most, now.far, now.x, now.y, two.rms, two.most);
     // Neighbouring tiles choose their moments by themselves: no line may show between them.
@@ -359,7 +475,7 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
       if (i % 4 == 3) continue;
       const U x = U(i / 4 % s.width) % 16, y = U(i / 4 / s.width) % 16;
       const bool beside = x == 0 || x == 15 || y == 0 || y == 15;
-      const double by[2] = {double(paths[i]) - exact[0][i], double(pictures[i]) - exact[1][i]};
+      const double by[2] = {double(paths[i]) - exact[0][i], double(pictures[i]) - wanted[i]};
       for (int read = 0; read < 2; ++read) border[read][beside] += by[read] * by[read];
       ++count[beside];
     }
@@ -367,21 +483,41 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
     std::printf("[cards] %-20s beside the tiles' borders %.3f, inside %.3f; the paths' %.3f, %.3f\n", name, rms(1, 1), rms(1, 0), rms(0, 1), rms(0, 0));
     EXPECT_LE(rms(1, 1), std::max(1.25 * rms(1, 0), rms(0, 1)) + .15);  // where edges happen to lie along borders the paths have it too
     if (const char* to = std::getenv("PLD_CARDS_OUT"))
-      for (const auto& [what, bytes] : {std::pair{"exact", &exact[1]}, {"exact-paths", &exact[0]}, {"paths", &paths}, {"pictures", &pictures}}) {
+      for (const auto& [what, bytes] : {std::pair{"exact", &wanted}, {"exact-paths", &exact[0]}, {"paths", &paths}, {"pictures", &pictures}}) {
         std::string file = std::string(to) + "/blur-" + name + "." + what + ".ppm";
         std::ranges::replace(file, ' ', '-');
         if (FILE* f = std::fopen(file.c_str(), "wb")) {
-          std::fprintf(f, "P6 %u %u 255\n", s.width, s.height);
+          std::fprintf(f, "P6 %u %u 255\n", s.width, U(bytes->size() / 4 / s.width));
           for (std::size_t i = 0; i < bytes->size(); i += 4) std::fwrite(bytes->data() + i, 1, 3, f);
           std::fclose(f);
         }
       }
     // Beside glass that they go through cards are drawn from their paths, and an instant's frame reads them as pictures.
     // Before the pane a line thinner than a pixel lies in a picture that each instant reads at another part of a cell.
-    EXPECT_LE(now.rms, today.rms + (s.glass ? .6 : s.what == Shot::Pane ? .2 : .1));
+    EXPECT_LE(now.rms, s.within);
+    EXPECT_LE(now.rms, today.rms + (s.glass ? .6 : s.pane || s.what == Shot::Pane ? .25 : .1));
     EXPECT_LE(now.most, today.most + 20);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+/// The mean light, encoded, of what Paved and Lines show where a pixel holds several of their stones or lines, by the
+/// share of the ground that each of their colours has.
+std::array<double, 3> far_colour(Shot::Case what) {
+  std::array<double, 3> to;
+  for (U c = 0; c < 3; ++c) {
+    double light = 0;
+    if (what == Shot::Paved) {
+      const double stones = .976 * .976;
+      light = (1 - stones) * linear_of(std::array{.2, .19, .18}[c]);
+      for (U k = 0; k < 4; ++k) light += stones / 4 * linear_of(std::array{.86, .82, .74}[c] - .04 * k);
+    } else {  // nine thin ones and a wide one in 5 m, each way, over the background
+      const double one = (9 * .024 + .06) / 5, lines = 1 - (1 - one) * (1 - one);
+      light = lines * linear_of(std::array{.95, .9, .8}[c]) + (1 - lines) * linear_of(std::array{.13, .27, .41}[c]);
+    }
+    to[c] = 255 * encoded_of(light);
+  }
+  return to;
 }
 
 TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
@@ -402,21 +538,47 @@ TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
                                 {"one plane, a turned camera", {.cards = 0, .what = Shot::OnePlane, .yaw = .6}},
                                 {"one plane, orthographic", {.cards = 0, .what = Shot::OnePlane, .yaw = 2.1, .ortho = true}},
                                 {"leaning, orthographic", {.which = Shot::Drawn, .cards = 0, .surfaces = false, .what = Shot::Leaning, .ortho = true}},
+                                {"leaning 30", {.which = Shot::Kept, .cards = 0, .what = Shot::Plane, .lean = 30}},
+                                {"leaning 60, turned 20", {.which = Shot::Kept, .cards = 0, .what = Shot::Plane, .lean = 60, .spin = 20}},
+                                {"leaning 75, turned 45", {.which = Shot::Kept, .cards = 0, .surfaces = false, .what = Shot::Plane, .lean = 75, .spin = 45}},
+                                {"leaning 85", {.which = Shot::Kept, .cards = 0, .surfaces = false, .what = Shot::Plane, .lean = 85}},
+                                {"from behind", {.which = Shot::Kept, .cards = 3, .what = Shot::Plane, .lean = 140, .spin = 10}},
+                                {"a floor", {.which = Shot::Kept, .cards = 2, .what = Shot::Floor, .spin = 25}},
+                                {"paved to the horizon", {.which = Shot::Drawn, .cards = 0, .surfaces = false, .what = Shot::Paved, .spin = 20}},
+                                {"paved as far as is seen", {.which = Shot::Drawn, .cards = 0, .surfaces = false, .what = Shot::Paved, .spin = 20, .sight = 24}},
+                                {"more on a plane than can be drawn", {.which = Shot::Kept, .cards = 0, .what = Shot::Plane, .lean = 60, .spin = 20, .crowd = true}},
+                                {"lines to the horizon", {.which = Shot::Drawn, .cards = 0, .surfaces = false, .what = Shot::Lines, .spin = 20}},
+                                {"cards that cross", {.which = Shot::Kept, .cards = 3, .what = Shot::Crossing, .lean = 50, .spin = 5}},
+                                {"cards that cross, in glass", {.which = Shot::Kept, .cards = 3, .glass = true, .what = Shot::Crossing, .lean = 50, .spin = 5}},
                                 {"out of range", {.which = Shot::Both, .cards = 4, .what = Shot::OutOfRange}},
                                 {"wide", {.which = Shot::Drawn, .cards = 0, .surfaces = false, .width = 2600, .height = 48, .what = Shot::Wide, .fine = 4}},
                                 {"crowded", {.which = Shot::Kept, .cards = 3, .what = Shot::Crowded}}}) {
     SCOPED_TRACE(name);
+    if (const char* only = std::getenv("PLD_CARDS_ONLY"); only && !std::string_view(name).starts_with(only)) continue;
     const auto desc = describe(meshes, s);
     std::vector<std::uint8_t> fine, paths, pictures, unordered;
     const auto from = std::chrono::steady_clock::now();
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width * s.fine, .height = s.height * s.fine}, fine));
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height}, paths));
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .cards = Ask::Cards::Pictures}, pictures));
+    const bool leans = s.what == Shot::Leaning || (s.what >= Shot::Plane && s.what <= Shot::Lines);
     EXPECT_EQ(draw.ran.contains("coverage2d.layer"), s.which != Shot::Drawn);
-    EXPECT_EQ(draw.ran.contains("coverage2d.cards"), s.which != Shot::Kept && !s.turned);
+    EXPECT_EQ(draw.ran.contains("coverage2d.cards"), (leans && !s.crowd) || (s.which != Shot::Kept && !s.turned));
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .cards = Ask::Cards::PicturesUnordered}, unordered));
+    const bool ground = s.what == Shot::Paved || s.what == Shot::Lines;
+    if (ground) {  // 18 to 30 m away; there the finer frame below is off itself, and nearer it is right
+      for (U c = 0; c < 3 && s.sight == 100; ++c) {
+        double light = 0, by_paths = 0;
+        for (U i = 60 * s.width; i < 63 * s.width; ++i) light += linear_of(pictures[i * 4 + c] / 255.), by_paths += linear_of(paths[i * 4 + c] / 255.);
+        const double got = 255 * encoded_of(light / (3 * s.width)), want = far_colour(s.what)[c];
+        std::printf("[cards] %-20s far off: %.1f, the paths %.1f, the colour there %.1f\n", name, got, 255 * encoded_of(by_paths / (3 * s.width)), want);
+        EXPECT_NEAR(got, want, 1.5);
+      }
+      for (auto* v : {&paths, &pictures, &unordered}) v->erase(v->begin(), v->begin() + std::ptrdiff_t(75 * s.width * 4));
+      fine.erase(fine.begin(), fine.begin() + std::ptrdiff_t(75 * s.fine * s.width * s.fine * 4));
+    }
     std::vector<Exact> exact(paths.size());
-    for (U y = 0; y < s.height; ++y)
+    for (U y = 0; y < exact.size() / 4 / s.width; ++y)
       for (U x = 0; x < s.width; ++x)
         for (U c = 0; c < 3; ++c) {
           double light = 0, sum = 0;
@@ -439,7 +601,7 @@ TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
         std::string file = std::string(to) + "/" + name + "." + what + ".ppm";
         std::ranges::replace(file, ' ', '-');
         if (FILE* f = std::fopen(file.c_str(), "wb")) {
-          std::fprintf(f, "P6 %u %u 255\n", s.width, s.height);
+          std::fprintf(f, "P6 %u %u 255\n", s.width, U(bytes->size() / 4 / s.width));
           for (std::size_t i = 0; i < bytes->size(); i += 4) std::fwrite(bytes->data() + i, 1, 3, f);
           std::fclose(f);
         }

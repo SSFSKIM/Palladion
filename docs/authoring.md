@@ -70,11 +70,11 @@ The axes take new ranges and steps, and a third point gets its mark, its colour,
 
 Start with a `ValueTracker` even where `Rotating` or `MoveAlongPath` would do. The next request is usually an arc, a number or a label that depends on the same motion. What else there is, by what you want to do, is [listed at the end](#what-there-is).
 
-**Run it.** From a checkout with the release tools built, `tools/env python3 scene.py --encode --lint --out preview` writes `preview/scene.mp4`, and with a narration its captions, `scene.vtt`. For the finished video add `--preset master-1080p` or `--preset master-4k`: its samples have 10 bits, so slow gradients show no bands. `--bits 8` makes one for a player that can't show HEVC Main 10. `--output-transform` with `Rec.709`, `"Display P3"` or `PQ` (HDR10) makes the video, but no still, for a place that asks for that instead of sRGB: the same colours, in other samples. While you are changing a scene, `tools/env build/release/bin/palladion preview scene.py --at 1.5` writes the full-size frame at 1.5 s, `scene.out/scene.frame.png`, before it builds the rest of the scene, then a contact sheet (`--no-sheet` leaves it out). An error elsewhere in the scene comes after the picture.
+**Run it.** From a checkout with the release tools built, `tools/env python3 scene.py --encode --lint --out preview` writes `preview/scene.mp4`, and with a narration its captions, `scene.vtt`. For the finished video add `--preset master-1080p` or `--preset master-4k`: its samples have 10 bits, so slow gradients show no bands. `--bits 8` makes one for a player that can't show HEVC Main 10. `--output-transform` with `Rec.709`, `"Display P3"` or `PQ` (HDR10) makes the video, but no still, for a place that asks for that instead of sRGB: the same colours, in other samples. In `PQ` a lit 3D scene opens up as well: what is brighter than a middle grey stands higher, lamps and glints up to 1,000 nits. While you are changing a scene, `tools/env build/release/bin/palladion preview scene.py --at 1.5` writes the full-size frame at 1.5 s, `scene.out/scene.frame.png`, before it builds the rest of the scene, then a contact sheet (`--no-sheet` leaves it out). An error elsewhere in the scene comes after the picture.
 
 On Linux the finished video (a `master` preset) has motion blur in every frame with 3D in it, or with a drawing [in the world](#a-drawn-scene-with-depth), by a film camera's shutter, 180 degrees; frames of flat 2D alone are sharp, and so is all that the other commands and presets write. `--shutter-angle 180` gives any of these commands motion blur of that shutter length, in degrees: 360 is the whole frame. `--shutter-steps 1` is no blur anywhere, and `--shutter-steps N` a certain number of plain steps.
 
-`P.Scene(look="vivid")` says how the light on 3D surfaces becomes colour: `film`, the default, has contrast; `vivid` keeps a surface close to the colour you gave it; `soft` is low in contrast, as 3D was drawn before there were looks. Flat 2D colours are the same in all three. `P.Film(..., look=)` is for every scene of a film that states none, and `--look` on any of these commands shows them all in one look, whatever they state.
+`P.Scene(look="vivid")` says how the light on 3D surfaces becomes colour: `film`, the default, has contrast; `vivid` keeps a surface close to the colour you gave it; `soft` is low in contrast, as 3D was drawn before there were looks. A strong colour that carries a meaning, blood or a coded part, stays itself in strong light in `film` and in `vivid`; in `soft` it goes pale. In `film` the orange of skin and firelight turns golden as it brightens. Flat 2D colours are the same in all three. `P.Film(..., look=)` is for every scene of a film that states none, and `--look` on any of these commands shows them all in one look, whatever they state.
 
 ## Small scenes too
 
@@ -375,9 +375,10 @@ P.run(scene)
 - **What has no distance is flat**: a title, a caption, a diagram, over the world and sharp, where it always was. `x.at_distance(None)` makes a thing flat again; after a play it stays where it is seen. `camera.label(words, at=walker)` keeps words beside a far thing as it moves; `camera.project(walker)` is where it is seen, for an arrow.
 - **What a thing turns into takes its place**: give the target of a `ReplacementTransform` no distance.
 - **`camera.animate.travel(forward, aside, up)`** goes through the world, past what is near. Moves of the camera that overlap go together as an object's do: a travel goes on while the camera turns, and a `set(look_at=...)` ends there. `camera.frame.animate.scale(.5)` zooms the flat things too, and moves in by 10 units: what stands nearer than that is passed.
-- **`camera.focus`** is what is sharp: an object, which it then follows, or a distance, counted as all are: 24 is where a thing `at_distance(24)` stands, however far the camera has travelled. **`camera.aperture`** is how soft the rest is; 0, as it starts, is all sharp, .1 is gentle, .4 strong, and more so the nearer the focus. In a finished video what the camera moves past also blurs by its movement; a figure that moves by itself stays sharp. `at_distance(d, motion_blur=True)` or `False` says otherwise.
+- **`camera.focus`** is what is sharp: an object, which it then follows, or a distance, counted as all are: 24 is where a thing `at_distance(24)` stands, however far the camera has travelled. **`camera.aperture`** is how soft the rest is; 0, as it starts, is all sharp, .1 is gentle, .4 strong, and more so the nearer the focus. To have a group sharp from front to back, `camera.sharp_between(girl, 40)` sets both, by things or distances. In a finished video what the camera moves past also blurs by its movement; a figure that moves by itself stays sharp. `at_distance(d, motion_blur=True)` or `False` says otherwise.
 - **Half-transparent things in the world mix as light does**, so mist or a glass pane looks lighter there than flat. Give it less opacity.
 - Drawings at a distance and 3D solids do not share a scene yet.
+- **Solids have no lens yet**: `camera.aperture` and `.set_blur()` are refused for them. Paint the background soft, or put it on a card and blur that.
 
 ## A scene in 3D
 
@@ -409,19 +410,21 @@ scene.play(view.animate.orbit(-50 * P.DEGREES), run_time=4)
 P.run(scene)
 ```
 
-- **The camera** looks at `look_at` (a point, or an object to follow) from `distance`, `azimuth` round and `elevation` up. Set them, animate them (`view.animate.set(look_at=ball, distance=12)`, `.orbit(azimuth, elevation)`), or give them a value: `view.azimuth = X.time() * .1` goes slowly round. A smaller distance with a wider `fov` makes near things larger beside far ones.
+- **The camera** looks at `look_at` (a point, or an object to follow) from `distance`, `azimuth` round and `elevation` up. Set them, animate them (`view.animate.set(look_at=ball, distance=12)`, `.orbit(azimuth, elevation)`), or give them a value: `view.azimuth = X.time() * .1` goes slowly round. **`at`** puts it at a place instead, `P.Camera(at=(0, -10, 2), look_at=ship)`: there it stays and turns after the ship. `view.animate.set(at=(4, -6, 3))` goes straight there, a move of the angles goes round, and each goes on from where the last one ended. `view.at + 3*P.OUT` is 3 higher than now. To glance aside on the way, play two moves at once: `travel = view.animate(run_time=6).travel(9)`, `scene.play(travel, view.animate.set(look_at=ship).at(travel.start + 2))`. Straight above what it looks at, the azimuth stated last says which way is up; with none, x runs to the right. `view.roll` leans the picture, counterclockwise. For a camera flown or tracked, `at=` and `turn=` take the data's place and its four numbers x, y, z, w. A smaller distance with a wider `fov` makes near things larger beside far ones.
 - **2D things lie in the frame, in front.** Titles, formulas and layouts need nothing said. `view.label(words, at=ball)` keeps words beside a thing of the scene, upright and sharp; `view.project(point)` is the place in the frame for an arrow or a brace. `P.InWorld(mob)` puts a flat thing into the scene itself, as a sign on a wall.
 - **Solids:** `Sphere`, `Box(width, depth, height, bevel=.1)`, `Cylinder`, `Cone`, `Torus`, `Dot3D`, `Line3D(a, b)`, `Arrow3D(a, b)`. `P.Extrusion(shape, depth)` draws a flat shape up, its holes too; `P.SolidOfRevolution(profile, axis=P.RIGHT, angle=turned.value)` sweeps one about an axis. `P.Tetrahedron(edge_length)`, `Octahedron`, `Dodecahedron`, `Icosahedron`, `P.ConvexHull3D(*points)` and `P.Polyhedron(corners, faces)`, a face as the numbers of its corners, have parts of their own: `body.faces[2]`, the ball `body.graph[0]` and the rod `body.graph.edges[0, 1]`, seen with `graph_config={"edge_config": {"stroke_width": 2}}`. They move, turn about any axis (`P.Rotate(gear, P.PI, axis=P.RIGHT)`) and are placed as 2D things are. A radius, a height or an end follows a value: `P.Line3D(a.live.get_center(), b.live.get_center())`.
+- **Inside a solid:** a camera in a ball, a box or a tube sees its inside, with nothing said: a room is a `P.Box` with a lamp in it (`P.Box(10, 8, 4)`), and a film may go in through its wall. From outside only the outside is drawn. `double_sided=True` draws both sides always, `double_sided=False` the outside alone, also of a see-through solid. The copies of a solid (`P.Copies`) show their outsides alone.
+- **A painted sky** is a ball round everything: `P.Sphere(radius=400, material=sky, casts_shadows=False)`. Without `casts_shadows=False` it shuts out the sun and every other lamp outside it that throws shadows, the one that is there without a word too; a `Light(kind="sky")` beside it goes without shadows as well. The `sky` is a [material of your own](#a-surface-of-your-own) that ends in `.emitting(colour)`, which is seen as bright as you say. An image, `color=P.ImagePaint("sky.png")`, takes the lamps' light as a wall does, brighter on the side across from the sun, and is seen from inside left for right. For a photograph, or an array of linear light that should also light the scene, take `P.SkyPicture`, described below: it stands behind everything and needs no ball.
 - **Curves and surfaces:** `P.Curve3D(lambda t: (X.cos(t), X.sin(t), t/4), t_range=(0, 12))`, or `P.Curve3D(points)` through the points of a simulation; `P.ParametricSurface(f, u_range=, v_range=)`; `P.Mesh(vertices, faces)`; on axes `ax.plot_surface(lambda x, y: x*y)`. `Create` draws curves, lines, axes and formula surfaces on; a closed solid comes with `GrowFromCenter` or `FadeIn`.
 - **Colour that says something:** a formula's surface is coloured by its height, with thin lines along u and v, until you say otherwise: `color=P.BLUE` gives it one colour and no lines, `lines=(10, 36)` so many cells each way, `lines=False` none, `lines=P.SurfaceLines(color=P.RED, stroke_width=3)` others. `color_by="x"` or `"y"`, or `color_by=lambda u, v: ...`, any number that is a formula of u and v and may follow a value; `palette="viridis"` and `color_range=(low, high)` say which colour a number has. `P.Mesh(vertices, faces, color_by=numbers)` takes a number for each vertex, `vertex_colors=` a colour for each.
-- **A mesh that bends as data says:** `P.Mesh.from_samples(24, points, faces)` draws water, cloth, a simulation or any surface you solved yourself: `points` are moments by points by x, y, z, 24 moments a second, and `faces` hold for them all. Between two moments each point goes along a curve, so a frame may lie anywhere between them. Give `dict(place=points, velocity=v, foam=foam)` for more: with the solver's own speeds, a second, motion blur and slow motion are right where things turn or hit, and any other name is a number at each point for `color_by="foam"`. `sliding=True` says that the points are a grid's through which the thing moves, a height field over fixed x and y. `time=.25*X.time()` plays it slowly, `time=tracker.value` holds it or runs it back; after its last moment it stays. For long or large ones give a generator that yields one moment at a time: each is packed and stored as it comes, a million points in 10 to 15 MB. Its place in the scene, its colours and its light are as any mesh's; what is asked of its size is answered for the first moment.
+- **A mesh that bends as data says:** `P.Mesh.from_samples(24, points, faces)` draws water, cloth, a simulation or any surface you solved yourself: `points` are moments by points by x, y, z, 24 moments a second, and `faces` hold for them all. Between two moments each point goes along a curve, so a frame may lie anywhere between them. Give `dict(place=points, velocity=v, foam=foam)` for more: with the solver's own speeds, a second, motion blur and slow motion are right where things turn or hit, and any other name is a number at each point for `color_by="foam"`. `sliding=True` says that the points are a grid's through which the thing moves, a height field over fixed x and y. `time=.25*X.time()` plays it slowly, `time=tracker.value` holds it or runs it back; after its last moment it stays. For long or large ones give a generator that yields one moment at a time: each is packed and stored as it comes, a million points in 10 to 15 MB. Its place in the scene, its colours and its light are as any mesh's, and with `uvs=` so are its images: `normal=`, and the holes of one with `alpha_cutoff=`; what is asked of its size is answered for the first moment.
 - **An image on a surface:** `P.Sphere(color=P.ImagePaint("earth.jpg"))` wears a picture beside the script, or an array of pixels, once round and upright, its left edge at +x (a map of the Earth that begins at 180° W wants `.rotate(P.PI)`); so do a `Box` on each face, a `Cylinder`, a `Cone`, a `Torus`, a `ParametricSurface` over its domain and a `Mesh` by its `uvs=`. `repeat=(14, 20)` lays it so many times across and up, `angle=` turns it and `offset=` slides it, 1 a whole picture on, and each may follow a value (on a flat shape it does [more](#paper-cloth-a-photograph-on-a-shape)): `P.ImagePaint("stripes.png", repeat=8, offset=(X.time() / 4, 0))`. Where the picture is not opaque the surface lets light through; with `alpha_cutoff=.5` it has holes there instead, as leaves, a fence or lace need: `P.ImagePaint("leaf.png", alpha_cutoff=.5)`. `roughness=` and `metalness=` take one too, white for 1 and black for 0; `normal=P.ImagePaint("bricks_normal.png")` gives a flat wall its joints in the light, and `occlusion=` darkens what lies deep. Afterwards they are said by the same words, `ball.set(roughness=.2)`, `ball.set_color(P.ImagePaint(...))`, and a roughness or metalness that is a number is animated, `ball.animate.set(roughness=.9)`.
 - **A model from a file:** `robot = P.Model("robot.glb", height=2)` reads a glTF file beside the script, 2 high along z, its front towards you. `print(robot.parts())` lists its parts, and `robot["left arm/hand"]` is one of them, an object like any other: `robot["head"].animate.shift(P.OUT)`, `P.Rotate(robot["lid"], P.PI/2, axis=P.RIGHT)`, which turns about its middle, or about `about_point=`. `robot.made_of("paint").set_color(P.RED)` takes all parts in one material of the file. The images on it come with it. A file that has what is not drawn yet, a coat of lacquer or thick glass, stops the build and says what to write to go without. Its own cameras and lamps are not brought. `scene.play(robot.motion("walk", times=3), robot.animate.shift(4*P.RIGHT))` plays an animation of the file, three times over, while the whole of it moves; `print(robot.motions())` lists them. One that bends a body on a skeleton is refused by name: only parts that move as they are can be animated yet.
 - **Numbers and names of axes** (`numbers=True`, `names=`) face the camera and are never hidden, so leave the numbers off where a surface covers the axes.
 - **Light in the air:** `glow=True` on a solid, or `ball.set_glow()`, is light round it in its own colour, as wide as the solid is, and the solid shines in that colour itself, so that it is no darker on the side away from the lamps; `P.Glow(color=, size=, strength=, white=)` says more, as it does [in 2D](#shadows-glows-focus). `P.Halo((0, 4, 3), radius=1.5, color="#ffd9a0", strength=2)` is such a light round a bare point. It adds to what is seen through it, and solids hide the part that is behind them. A lamp that is on looks nearly white itself: `glow=P.Glow(white=1)`. None of this lights what stands around it: that takes a `Light` at the same place. In a lit scene the colour is a luminance, as a surface's own light is, and `strength` above 1 makes it brighter than white paper.
 - **Light that goes one way:** `P.LightCone((0, 0, 3), (0, 0, 0), radius=1.2, color="#ffe2b0")` is a lamp's light seen in dusty air, from the lamp to where it ends softly, 1.2 wide there; with `lamp=1` it is a beam, as wide everywhere. `P.LightShaft(window, direction=(1, 0, -1), length=6, color="#ffd9a0")` falls through a window, which is a thin `P.Box` or its four corners. `strength=` makes either brighter. Nothing that stands in one throws a shadow into it.
 - **Mist:** `P.Haze(half_at=40)` hides half of what is 40 away from the camera and three quarters at 80, in the scene's background unless it has a `color=`, or under a photograph as the sky in the light of its horizon, so that things fade into the distance. `P.Haze(half_at=12, color="#8fa3bd", floor=0, height=1)` lies on the ground and is a third as thick 1 above it. `haze.animate.set(half_at=10)` draws it closer. Both move, fade and change colour as solids do, throw no shadow and are not seen in a mirror. In a lit scene their colours are light, which the scene's look develops; `unlit=True` shows them as you gave them. Scripts to start from: `examples/street_lamps` (bulbs that glow, their cones, a haze and a mist on the ground) and `examples/church_window`. A Mac doesn't draw light and mist in the air yet, and says so; a Linux machine with an NVIDIA card does.
-- **Light** is there without a word: three large lamps that fit what the camera first sees, a warm one from the side that casts the shadows and two softer ones, with a little light from all round (`P.Scene(fill_light=0)` leaves that out). Any lamp of your own (`from palladion.core import Light`) takes their place, and throws shadows where it says `casts_shadows=True`; so does a sky or an environment, `Light(kind="sky", casts_shadows=True)`, which things then darken where they shut it out. `casts_shadows=False` takes the shadow of one thing away, `metalness=` and `roughness=` say how it shines, `P.Scene(look=)` how the picture is developed.
+- **Light** is there without a word: three large lamps that fit what the camera first sees, a warm one from the side that casts the shadows and two softer ones, with a little light from all round (`P.Scene(fill_light=0)` leaves that out). Any lamp of your own (`from palladion.core import Light`) takes their place, and throws shadows where it says `casts_shadows=True`; so does a sky or an environment, `Light(kind="sky", casts_shadows=True)`, which things then darken where they shut it out. `casts_shadows=False` takes the shadow of one thing away (it keeps no light out, a lamp's or the sky's, so a dome behind a scene states it), `metalness=` and `roughness=` say how it shines, `P.Scene(look=)` how the picture is developed.
 - **A photograph as the sky:** `P.Scene(sky="harbour_dusk.hdr")` lights the scene with a picture of all directions and shows it behind everything, moving with the camera as the world would. It takes the place of the lamps that are there without a word, and the picture's sun is a lamp of its own that throws shadows. The file is a `.hdr` or an `.exr`, twice as wide as high (search for "HDRI"). `P.SkyPicture("harbour_dusk.hdr", ...)` in its place says more: `turn=30*P.DEGREES` brings another part of it before the camera, `strength=.5` dims it and `color=` tints it, `seen=False` leaves your `background` behind the scene and keeps the light. Later it is `scene.sky`: `scene.play(scene.sky.animate.set(strength=.2, turn=90*P.DEGREES))`, and `scene.sky.remove(scene.sky.suns[0])` takes the sun out of the light. Two things are not there yet: matte things are lit by how high the light comes from and not from which side, but for the sun, and shiny things don't mirror the picture. `P.Scene(sky="#9db8d8")` is a clear sky of a colour, which gives light alone.
 
 ### Thousands of one thing
@@ -450,7 +453,7 @@ P.run(scene)
 ```
 
 - **`P.Rows(name=values, ...)`** has a column for each name: an array with a value a row, one value for all, or a function of the row, worked out at every moment: `place=lambda r: (r.x, r.y, .2*X.sin(X.time() + r.x))`. A row has its columns, `r.tint`, its `r.number` and the `r.count` of them all. The names are yours but for those that say where a copy stands: `place`, `turn` (an angle about z, or `P.quaternion(angle, axis)`), `size` (one number, or three), `shown`, and `which`.
-- **What each has of its own:** make the thing by a function of the row, as here. A colour, a `roughness`, a `metalness` and a light may differ. The shape is one for all: scale it by `size`, or copy a list of things and say `which`, from 0, each row is: `P.Copies([oak, birch], P.Rows(place=spots, which=kinds))`.
+- **What each has of its own:** make the thing by a function of the row, as here. A colour, a `roughness`, a `metalness`, an `opacity` and a light may differ, and so may what a material of [your own](#a-surface-of-your-own) or a [painted](#a-surface-that-is-painted) one is given: `lambda r: P.Cube(material=P.PaintedMaterial(r.tint, fill=r.fill))`. The shape is one for all: scale it by `size`, or copy a list of things and say `which`, from 0, each row is: `P.Copies([oak, birch], P.Rows(place=spots, which=kinds))`.
 - **A simulation** is `P.Rows.from_samples(fps, dict(place=positions, turn=turns), size=sizes)`, each array moment by row by numbers. Between two moments a copy goes straight on, or by its `velocity=` and `spin=` where they are among the samples: with them 24 a second look smooth. `there=` says which rows exist at a moment, and `time=.25*X.time()` plays it slowly.
 - **The whole field** is an object: move it, turn it, fade it, `P.FadeIn(field)`. One copy, `field[17]`, is there to be read: a label stands beside it, the camera follows it, `field[17].get_center()` places something else.
 - A row may read another, `nodes[r.start].place`, so that the edges of a network follow its nodes.
@@ -489,7 +492,7 @@ P.run(scene)
 - **A tracker may stand for any of its numbers**: a colour, its place, its opacity, an end.
 - A linear gradient does not turn into a radial one: lay a second shape over the first and fade it in. Letters take one colour each: `text.set_color_by_gradient(a, b)`.
 - **`blend=`**, or `.set_blend(...)`, says how a thing meets what lies below: `"plus"` and `"screen"` add light, `"multiply"` darkens as a shadow does, `"overlay"` and `"soft-light"` tint. It holds for the whole scene.
-- **`brightness=`**, or `.set_brightness(...)`, multiplies the light of a shape, a line, words or a layer: `.4` dims it and leaves what is behind it covered, where an opacity would let that through. In [a scene with depth](#a-drawn-scene-with-depth) it goes above 1: a flame, a spark, a wave of light, `P.Line(a, b, brightness=6, blend="plus")`, are brighter than white paper, and where such lines cross their light adds up. What lies flat on the frame ends at white. `it.animate.set_brightness(9)` flares up.
+- **`brightness=`**, or `.set_brightness(...)`, multiplies the light of a shape, a line, words or a layer: `.4` dims it and leaves what is behind it covered, where an opacity would let that through. In [a scene with depth](#a-drawn-scene-with-depth) it goes above 1: a flame, a spark, a wave of light, `P.Line(a, b, brightness=6, blend="plus")`, are brighter than white paper, and where such lines cross their light adds up. What lies flat on the frame shines like that too once the camera has [a finish](#glow-colour-and-grain-of-the-whole-picture), `scene.camera.set(bloom=1)`: without one it ends at white, and a number above 1 is refused. `it.animate.set_brightness(9)` flares up.
 
 ### Paper, cloth, a photograph on a shape
 
@@ -540,6 +543,35 @@ P.run(scene)
 - **Layers in layers** are how a figure is built: a hand in an arm in a body. Turn the arm about its shoulder while the body walks. What you say of a part is in the scene's coordinates, whatever layer holds it; what joins or leaves a layer stays where it was drawn.
 - An object is in one layer. Use a `P.VGroup` for a handful of things to change together.
 
+### On twos, round and round, slower
+
+What a layer holds may keep time of its own. A walk that comes round, in twelve drawings, under a camera that goes on at every frame:
+
+```python
+import palladion as P
+from palladion import expr as X
+
+scene = P.Scene()
+swing = 25*P.DEGREES * X.sin(2*P.PI * X.time() / 1.2)
+body = P.RoundedRectangle(corner_radius=.3, width=.8, height=1.6, fill_color="#c65d3b", fill_opacity=1, stroke_width=0)
+legs = [P.Line(P.ORIGIN, 1.1*P.DOWN, stroke_width=16, color="#7d3520").shift(.8*P.DOWN).rotate(a, about_point=.8*P.DOWN) for a in (swing, -swing)]
+walker = P.Layer(*legs, body, loop=1.2, drawings=12).shift(4*P.LEFT)
+
+scene.play(P.FadeIn(walker), run_time=.5)
+friend = walker.copy().set(delay=.3).shift(1.6*P.LEFT)
+scene.play(P.FadeIn(friend), walker.animate(rate_func=P.linear, run_time=3).shift(6*P.RIGHT))
+friend.set(speed=.5)
+scene.play(walker.animate.set(speed=0))
+scene.wait(1)
+P.run(scene)
+```
+
+- **`frames_held=2`** draws a thing on twos, where it stands included, as drawn animation is: `walker.set(frames_held=2)`. A list of holds comes round, `frames_held=[2, 2, 4]`. A layer in it may go on ones: `walker["face"].set(frames_held=1)`.
+- **`loop=1.2`** begins again every 1.2 s, and `drawings=12` holds a round to twelve pictures. **`delay=.3`** is that much later, and `speed=.5` half as fast.
+- **`time=lambda t: ...`** is any other time in place of these, a function of the scene's seconds: `clouds.set(time=lambda t: 3*X.sin(t/3))` goes to and fro.
+- These go by what the layer *holds*. The layer itself is moved, faded and turned by the film as ever, so a walker that comes round walks on. A play that moves a part is in the layer's time: in a round, say it before the round is over.
+- After a play, `friend.set(speed=.5)` is from that line on, and nothing jumps; `walker.animate.set(speed=0)` slows it to a stop. A new `delay`, `loop` or `drawings` counts at once. What is put beside a part, or follows it (`always`, `.live`), goes by where that is drawn.
+
 ### Artwork from an SVG file
 
 ```python
@@ -576,7 +608,25 @@ P.run(scene)
 ```
 
 - PNG, JPEG, WebP and GIF, or an array of numbers from 0 to 255, height by width, grey or with 3 or 4 colours. Transparent stays transparent. `height=` or `width=` sizes it; `pixelated=True` keeps its pixels square. A picture has its own colours: no `set_color` changes them. It turns into another with `P.FadeTransform`.
+- `crop=(x, y, width, height)`, in pixels, takes one part of a sheet, and `.at_pixel(x, y)` is where a pixel of the picture is in the scene.
 - Give a picture you push in on more pixels than the frame has: at twice the size it needs twice as many.
+
+### A generated shot
+
+```python
+import palladion as P
+
+scene = P.Scene()
+title = P.Text("Why lakes freeze from the top").to_edge(P.DOWN)
+lake = scene.video("lake/dawn", "a still lake at dawn, the camera drifting forward", duration_s=6)
+scene.play(lake, P.Succession(P.Wait(1), P.FadeIn(title), P.Wait(3)))
+scene.play(P.FadeOut(title))
+P.run(scene)
+```
+
+- The clip fills the frame while it plays, wherever the camera is, over what is on screen then. What comes on after it lies over it, so it takes titles, arrows and formulas. Its sound plays with it.
+- **Until it is bought** a striped plate stands in for it, for as long, so nothing moves when the clip comes. `palladion-materializer run scene.py` buys a draft; `first=True` and `last=True` give the model the scene's frames before and after it, which join it to them without a jump.
+- Of a clip with another shape than the frame's the edges are cut away.
 
 ### A drawn picture as shapes
 
@@ -642,7 +692,7 @@ P.run(scene)
 - **`shadow=True`** and **`glow=True`** go with what the object draws: they move, fade, morph and come on with it, and a curve that `P.Create` draws lights up as it is drawn. They count in no width, so `next_to` and layouts go by the shape.
 - How strong either is, is yours: `shadow=P.Shadow(strength=2)` is twice as dark, `glow=P.Glow(strength=.5)` half as bright. `P.Shadow(color=, opacity=, blur=, offset=)` and `P.Glow(color=, size=)` say more, in units of the scene; `glow=P.RED` is a red one, and `P.Glow(white=.65)` turns the object itself nearly white, as a neon tube is. `.set_shadow(blur=.5)` and `.set_glow(strength=2)` change what they name, and take the place of the keyword on anything made without it. `False` takes one away. Any number may follow a tracker: `strength=1 + .2*X.sin(9*X.time())` flickers.
 - A shadow is two: a wide one, which the numbers are of, and a narrow one that holds the thing to what it lies on and keeps its proportion to the wide one. In a list each is one, as it says: `shadow=[P.Shadow(blur=.1)]`.
-- The offset is the scene's: a card that turns keeps its shadow on the same side. `P.Shadow(inner=True)` falls inside the shape, as if it were cut out of the page; a see-through fill has it as an opaque one does, as faint as the fill.
+- The offset is the scene's: a card that turns keeps its shadow on the same side. `P.Shadow(inner=True)` falls inside the shape, as if it were cut out of the page; a see-through fill has it as an opaque one does, as faint as the fill. `P.Shadow(atop=True)` falls only on what its layer or figure has drawn below it.
 - **`P.CastShadow(man, lamp)`** is the shadow he throws on the wall behind him: his outline, `size=1.36` times as large, seen from the lamp, an object or a point. Put it between the wall and him, `scene.add(wall, shadow, man, lamp)`: it follows both, whatever they do, fades with him, and goes on with what he turns into. A shift of the shadow itself does nothing: `offset=` pushes it. `clip=shelves.copy()` holds it to a shape.
 - **`P.CastShadow(girl, ground=girl.get_bottom()[1])`** lies on the ground from that height on: `lean=.6` to the right for each unit she is high, `length=.35` up the picture for each, or towards us where that is negative. `color=`, `opacity=`, `blur=` are as a shadow's.
 - A room lit by the lamp, with his shadow in the light: [below](#a-room-that-a-lamp-lights). The lamp's light on him: [below too](#light-on-a-drawing).
@@ -701,13 +751,14 @@ P.run(scene)
 ```
 
 - **`P.Lamp(candle, front=1.4)`** is where the candle is, that far in front of the picture: near it, and it lights an edge; further, and it lights the front. **`P.Lamp(direction=(-.8, .5, .3))`** is far away on that side, a moon or a sun. A lamp isn't seen, and needn't be added to the scene: draw the flame.
-- **`fox.set_light(lamp, moon)`** lights every filled shape of a drawing, a group or an artwork you brought in. The first lamp counts: from it come a border where light turns, the light, and hot light. The colours follow from each shape's own, so `set_color` goes on working, and an eye stays dark.
+- **`fox.set_light(lamp, moon)`** lights every filled shape of a drawing, a group or an artwork you brought in. The first lamp counts: from it come a border where light turns, the light, and hot light. The colours follow from each shape's own, at every place of it, so a gradient, a picture or a brush texture is lit as it is painted, `set_color` goes on working, and an eye stays dark. A second lamp that is far away also draws a thin edge on its side.
 - `color=` is the lamp's and `shade=` the colour of what no lamp reaches. `lamp.front`, `.strength` and `.reach` (where it is half as strong) are trackers, and a lamp fades and moves as a dot does.
-- `fox.light.more` brings the light further round him, `fox.light.edge` makes its borders wider; both are trackers. `grain=0, brush=0` gives clean borders.
+- **`stuff="skin"`**, `"hair"`, `"cloth"` or `"fur"` has the borders painted as on that: wide and calm on skin, in flat dabs on hair and cloth, in fine hairs on fur. For a drawing of several colours say it for each: `stuff={"#c98a5a": "skin", "#efe7d6": "hair"}`. `palette=` and `form=` take that too, and the drawing stays one body.
+- `fox.light.more` brings the light further round him, `fox.light.edge` makes its borders wider; both are trackers. `grain=` and `brush=` make them rougher; `grain=0, brush=0` gives clean borders.
 - By hand: `palette=P.Palette(shade="#46263f", seam="#b23f1e", light="#ea8a42", hot="#ffc684")`, and a form of what the drawing doesn't say, `form=P.Form(P.Ball(head, .5), P.Capsule(chin, nose, (.2, .08), height=(.3, .5)), P.Dent(eye, .12, .1), melt=.06)`. A piece's place is a point or an object, which it follows.
-- A group is lit as one body, as it stands when you say it. An arm that will swing in front of the rest is a body of its own: `body.set_light(lamp)` and `arm.set_light(lamp)`.
+- A group is lit as one body, as it stands when you say it; what grows out of nothing by a value, as what it grows to. An arm that will swing in front of the rest is a body of its own: `body.set_light(lamp)` and `arm.set_light(lamp)`. Each body brings a picture of its brush marks, up to 2 MB, or 5 of fur (`grain=0, brush=0`: none): light by itself only what moves by itself. The marks are as fine as a frame shows them as the film begins and as it ends, with the camera at its nearest; what is large only in between, light at that size. A figure with joints (`P.Rig`), a `P.Face` and `P.Drawings` see to that themselves: `boy.set_light(lamp)` takes each limb, his head and what lies on it for bodies of their own, and the light, its brush marks included, bends with them.
 - A lit drawing is moved, scaled, turned and copied like any other, and its light goes with it. A copy stands under the same lamp; copied in one group with the lamp, it has a lamp of its own.
-- A part may be lit by itself after its group was, or not at all: `flame.set_light(None)`. A text, an image, a shape with a gradient and one that turns into another have no such light yet.
+- A part may be lit by itself after its group was, or not at all: `flame.set_light(None)`. A text and a shape that turns into another have no such light yet.
 
 ### Soft edges, washes, grain
 
@@ -747,6 +798,131 @@ P.run(scene)
 - `shape.edge.soft` and `.grain` are trackers: `shape.edge.soft.animate.set_value(.5)`. Where you named places, `soft` multiplies them, 1 as you said them. For an edge that gets soft later, say `set_edge(0)` first.
 - A drawing or an artwork takes one edge for all its shapes. A copy shares it until it gets its own, and `set_edge(None)` ends it.
 - A text or an image has none: `.set_blur(.05)`, or a layer's `mask=`, which may be soft. A shape that turns into another has none either: fade from one to the other.
+
+### Glow, colour and grain of the whole picture
+
+What a camera's lens, its film and the developing do is said once, to the camera, and is done to everything in the picture, 2D and 3D:
+
+```python
+import palladion as P
+
+scene = P.Scene(background="#0b1026")
+moon = P.Circle(.8, fill_color="#fff6da", fill_opacity=1, stroke_width=0, brightness=4).move_to((3.5, 1.8, 0))
+sea = P.Rectangle(width=16, height=3, fill_color=P.LinearGradient("#1d3a63", "#0a1430"), fill_opacity=1, stroke_width=0).to_edge(P.DOWN, buff=0)
+boat = P.Polygon((-1, 0, 0), (1, 0, 0), (.6, -.45, 0), (-.6, -.45, 0), fill_color="#c9773d", fill_opacity=1, stroke_width=0).move_to((-3, -1, 0))
+caption = P.Text("Nobody was awake").to_edge(P.DOWN).fix_in_frame()
+
+scene.camera.set(bloom=1, grain=1, contrast=1.1, tint_darks=P.TEAL, tint_lights=P.ORANGE)
+scene.add(sea, moon, boat, caption)
+scene.play(boat.animate(run_time=3).shift(4*P.RIGHT))
+scene.play(scene.camera.animate(run_time=2).set(exposure=-12))
+P.run(scene)
+```
+
+- **1 is the natural amount, 0 none, 2 twice that**, of `bloom` (what is bright glows round itself), `halation` (a red rim round what is brighter than white) and `grain`.
+- **`bloom` begins above `bloom_from`**, 1 as it starts, which is white: a lamp glows and a page doesn't. A light needs something darker round it to be seen: on white paper it is lost. In a flat drawing a lamp is a thing with a `brightness`: at 2 it begins to glow, 4 is a lamp, 8 a strong one, and its middle is the brightest place. `glow=` alone lays light round a thing that keeps its own colour, brighter at the rim than inside. Light that is added passes white too, `blend="plus"` over something bright; a plain colour ends there. For bright colours to bloom too give it `bloom_from=.7`, and less for a haze over everything. Thin lines of light need a `brightness` of 5 to 10, or `bloom_from=.4`, which also keeps their glow steady while things move fast.
+- **`contrast`** and **`saturation`** leave the picture at 1. `contrast` turns about a middle grey, `contrast_around=.18`; on white paper write `contrast_around=.9`, so that the paper stays white and the ink deepens.
+- **`tint_darks`** and **`tint_lights`** lean the dark and the light parts towards a colour, and `tint=.3` leans them farther; white paper turns slightly cream under an orange, half as much at `tint=.08`. They change no brightness.
+- **`exposure`** is in stops: 1 is twice the light, -1 half. Animated to -12 it is a fade to black.
+- **To find the exposure of a lit scene, measure it.** `python3 scene.py --at 4 --measure-exposure=clock` prints the line to paste, `scene.camera.exposure = 2.9`, by which the script's `clock` is a middle grey at 4 s, how far from one it stands as it is, and how much of the frame is then burnt out or black. Without a name it measures what is in focus, or else the middle of the frame, and says which. It changes no picture. What a dark scene is about belongs one or two stops under a middle grey, a face by candlelight say: take the printed number less that.
+- **What `fix_in_frame()` holds lies over all of this**, so a caption keeps its colours, and stays when the picture fades.
+- Each is a value as any other: `scene.camera.animate.set(bloom=2)`, `scene.camera.exposure = -glow.value`. A film takes them for all its scenes, `P.Film(..., grain=1, contrast=1.1)`, and a scene's own win, word by word.
+
+## A figure that acts
+
+A figure is drawings on joints. You say where the joints are and which drawing goes with what; from then on it is moved by poses.
+
+```python
+import palladion as P
+
+D, flat = P.DEGREES, dict(fill_opacity=1, stroke_width=0)
+girl = P.Rig(joints={"hips": (0, 1.9), "chest": (0, 2.8), "neck": (0, 3.25), "head": (0, 3.8),
+                     "shoulder": (.4, 3), "elbow": (.8, 2.4), "hand": (.95, 1.7), "hip": (.2, 1.8), "knee": (.24, 1), "foot": (.22, .12)},
+             chains={"body": "hips chest neck head", "arm": "chest shoulder elbow hand", "leg": "hips hip knee foot"},
+             sides=("arm", "leg"), alive=1)                                                       # typed once, there are two
+for side in ("left", "right"):
+    girl.add(P.Limb(width=(.36, .28, .2), color="#27304f"), on=f"{side} leg")                     # bends along the leg
+    girl.add(P.Limb(width=(.28, .23, .17), color="#d8573c"), on=f"{side} arm")
+girl.add(P.Limb(width=(.85, .75, .3), color="#d8573c"), on="body")
+girl.add(P.Circle(.5, color="#f2c3a0", **flat).move_to((0, 3.9, 0)), on="head")                   # goes whole with the head
+girl.shift(2.6*P.DOWN + 5*P.LEFT)
+
+UP = girl.pose({"right shoulder": 110*D, "right elbow": 40*D, "head": 8*D})                       # a pose is a value
+OUT = UP | {"right elbow": 5*D}
+ball = P.Dot((2.6, .2, 0), radius=.15, color="#f0c040")
+
+scene = P.Scene(fps=24, background="#f3e6cf")
+scene.add(girl, ball)
+scene.play(P.Walk(girl, to=ball.get_left() + P.LEFT, mood="happy"))
+scene.play(P.Act(girl, {.4: UP, .65: OUT, .9: UP, 1.15: OUT, 1.7: girl.rest}))                    # waves
+scene.play(girl["left hand"].animate.reach(ball.live.get_center()))                               # and holds on to it from here
+scene.play(ball.animate.shift(.8*P.UP))
+P.run(scene)
+```
+
+- **Say the acting in poses at their seconds**, `P.Act(girl, {.4: UP, 1.7: girl.rest})`, not joint by joint. It draws back before it goes and passes where it stops, and the hand comes after the elbow. `push=0` takes that out, `push=1.5` says it louder; `overlap=` is how much later each joint is. A pose names only what it moves, so a walk and a wave go together. A moment may be a spoken word, `{voice.cue("hello"): UP}`. A pose at 0 is how the act begins, from its first frame.
+- **`P.Act(value, {.3: 1, .8: .2, 1.4: 0})`** takes a `P.ValueTracker` through numbers in the same way, resting where two neighbours are equal: a blink, a flame, how far a door is open. `push` is 0 for it unless you say it.
+- `UP | {...}` changes a pose, `P.mix(A, B, .5)` is one between, `UP.mirrored()` the same on the other side, `UP.only("right arm")` a part of it.
+- **`{"hips": {"shift": (0, -.4)}}`** in a pose takes the body down and her knees bend: her feet stay where they stand whatever the body does. So she crouches before a jump, sits, leans over to one side. What takes her with her feet is `girl.shift(...)`.
+- **`P.Walk(girl, to=door)`** or `by=-3`: her feet don't slide, at any speed. `mood=` is "usual", "tired", "proud", "sneaky", "happy", "shy", "old", "hurried", "jog", "run" and others; some of several, `{"tired": .4, "sneaky": .3}`; or one after the other on the way, `["sneaky", "run"]`. `stride=.9, bounce=.1, lean=.2` change one thing of it, `push=` all of it.
+- **Four legs go as two do.** A figure drawn from the side with two pairs of legs, `P.Rig(..., profile="right", chains={"back": "hips loin chest neck head", "hindleg": "hips hip knee hock paw", "foreleg": "chest shoulder elbow wrist hoof"}, sides=("hindleg", "foreleg"))`, has `mood=` "walk", "trot", "canter", "gallop", "bound" and the moods, and `["walk", "trot", "gallop"]` on the way.
+- **`P.Act(bird, {.18: DOWN, .4: UP}, times=9)`** goes round and round: wings that beat, their tips trailing by `overlap=`, a tail that wags, a fish whose bend runs down its back.
+- **`girl["right hand"]`** is a point: read it, turn it (`.animate.set_angle`), follow it, put another thing on it. `.reach(point)` puts a hand or a foot there and keeps it there, `.release()` lets go. In a pose, `{"right hand": {"at": "mouth"}}` is a hand at a place, and `{"right hand": {"at": boy["left hand"]}}` one that stays on another figure's. Its `turn` there is told against the forearm, `{"at": "mouth", "turn": 20*D}`.
+- `{"right arm": {"stretch": .7}}` in a pose is an arm that comes towards us: its bones are that long.
+- **Put a figure together in any order**: a part stays where it is seen and goes with the figure from there, one that was moved, posed or goes by a value too.
+- `alive=1` lets her breathe and shift her weight by herself.
+- What hangs comes after: `loose={"tail": P.Spring(1.7, .25)}` for a chain, a braid, a sash. `P.Spring(2, .3).follow(x.value)` is the same for anything else.
+- **`P.Drawings({"open": hand, "fist": fist})`** is several drawings of one part, shown one at a time or, where they have the same paths, blended: `on="right hand"`, then `{"right hand": "fist"}` in a pose. `P.Drawings(..., along="turn")` is one value along a row of views, `P.Drawings("art/splash/*.png", height=2.4)` a row of files. `marks=` names the same places in each, by which one bends toward the next.
+- **`P.Face(head, eyes=..., brows=..., mouth=...)`** is a head that turns and a face that acts, on places you read off the drawing: `P.Act(face, {.2: {"surprised": 1, "nod": 5*D}, 1.4: "happy"})`, `face.animate.look_at(bird)`.
+
+### Your own drawings, traced or painted
+
+Have each part drawn whole, apart from the others, limbs straight: one sheet, every piece once, nothing touching, on nothing. A joint is a place you read off the picture.
+
+```python
+def part(box, height=4):                                           # x, y, width, height on the sheet, in pixels
+    return P.ImageMobject("boy.png", crop=box, height=height*box[3]/864)
+
+arm = part((140, 400, 85, 400))
+shoulder, elbow, hand = (arm.at_pixel(x, y)[:2] for x, y in ((176, 439), (170, 576), (183, 691)))
+boy = P.Rig(joints={"shoulder": shoulder, "elbow": elbow, "hand": hand}, chains={"arm": "shoulder elbow hand"})
+boy.add(arm, on="arm")                                             # the painting bends with the arm
+```
+
+- A painted part, `P.ImageMobject`, bends by what is painted of it: leave what is round it empty. A drawing, `P.trace("boy.png", crop=..., ground="white")` or `P.SVGMobject`, bends path by path, can be lit (`boy.set_light(lamp)`) and follows a theme. The same rig takes either, or both.
+- Type the joints straight where the drawing is straight. `boy["elbow"].bend = -1` says to which side the elbow goes as the hand reaches: right of the way from shoulder to hand, 1 left of it.
+- Where a limb goes under another part, draw it on under there: the end of a thigh is seen when the leg swings.
+- A forearm out of a sleeve is a stretch of the arm: `chains={"arm": "shoulder elbow hand", "fore": "elbow hand"}`, the forearm `on="fore"` and over it the sleeve `on="arm", round=.3`, which bends close about the elbow and keeps that inside.
+- A painted head turns and acts as a drawn one does: have the bald head without eyes, brows and mouth, and the hair apart, painted in register, then `face = P.Face(head, eyes=..., brows=..., mouth=..., ink={"white": P.LinearGradient("#b99a86", "#f3e6d6"), "iris": P.LinearGradient("#1c0a08", "#8a4a24"), "brow": "#4a2412"})` and `face.add(hair, over=1.32, loose=P.Spring(2.4, .26))`. What is behind the hair, seen as he turns, is a dark shape `behind=True`.
+- **A head that turns all the way is drawn from several sides**, a `P.Face` for each with its own hair, and is then one face: `head = P.Head(front, quarter, side)`, `P.Act(head, {.4: {"turn": 1.57, "happy": 1}, 2: {"turn": -1.57}})`, `head.animate.look_at(bird)`. `turn` is 0 at us and 1.57 at positive x, and the other side is the mirror picture. Say `view=` of each, .6 for three quarters, 1.57 from the side, where a face has one eye and brow, `eyes={"right": ...}, brows={"right": ...}`, and `mouth=` goes from its corner to the edge of the face. Views some 30 degrees apart, painted to one size, change without a jump.
+- **`hair.set_shadow(P.Shadow(atop=True, color="#4a1420", opacity=.55, blur=.09, offset=(-.12, -.2)))`** before it is added: its shadow falls on what of the figure lies below, the brow and the ear, and on nothing beyond. So does an arm's on the coat, a belt's, a hat's. It works in any `P.Layer`.
+- Cloth and hair bend by places on them: `boy.mark({"hem": (.2, .5)}, on="hips", loose=P.Spring(4, .5))`, then `boy.add(tunic, on=("collar", "waist", "hem"))`.
+
+## One scene by day and by night
+
+A theme names what a picture is made of: colours, line widths, corners, sizes of type, typefaces, the film's own shadow. A shape says the name.
+
+```python
+DAY = P.Theme(ink="#2b1d2f", coat="#d8573c", sky=("#8fd0ee", "#fdf3da"), line=3, corner=.12, title=P.Font("fonts/Fraunces.ttf"),
+              edge=lambda theme: theme["coat"].darker(.3), background="#fdf3da", color="ink", stroke_width="line", shadow=P.Shadow(color="ink", opacity=.25))
+NIGHT = DAY.but(coat="#6a3357", sky=("#0b1030", "#3b2a5e"), background="#0b1030", line=4)
+
+scene = P.Scene(theme=DAY)
+hill = P.Rectangle(fill_color=P.LinearGradient("sky"), stroke_width=0)
+card = P.RoundedRectangle(corner_radius="corner", fill_color="coat", stroke_color="edge", shadow=True)
+name = P.Text("Mira", font="title", font_size=60)            # told no colour, it has the theme's
+ring = P.Circle(stroke_width=P.token("line") * 2)            # P.token(...) is the value, for arithmetic
+
+scene.play(scene.animate.set_theme(NIGHT), run_time=4)       # dusk falls over everything that names a token
+scene.set_theme(coat="#ffffff")                              # and from this line on another coat
+```
+
+- `python3 scene.py --theme NIGHT` draws the whole scene in the other theme, into `scene.NIGHT.out/`.
+- A drawing that came with plain colours follows the theme by `boy.recolor({"#e46b40": "coat", "#37210a": "ink"}, near=.3)`; `near=` takes the shades of each colour along.
+- A theme that stays costs a frame nothing. In one that changes, two values go into each other when they are alike: a colour and a colour, two gradients of as many colours. A typeface, a size of type and the theme's `fill_opacity` are set once, and a theme with others is refused as a goal.
+- What was played on a shape before goes along too: an accent, a fill set to another token, a `Transform`. Only the outline a `Transform` leaves can't: a card whose corners a token says comes in by `ReplacementTransform`. What can't go along is refused by its name.
+- A layer with [time of its own](#on-twos-round-and-round-slower) goes over into the other theme with the film, on twos with each of its drawings, where it is late or slower all through (`delay=`, `speed=`). One that goes round or changes its speed can't, and is refused by its name: give what is in it plain colours, `DAY["coat"]`, which stay.
+- `theme["coat"]` is the plain colour of a theme; `DAY.but(...)` works what is a function out again.
 
 ## A look of your own
 
@@ -813,9 +989,89 @@ scene.play(marble.animate.set(grain=.3))
 
 - **It goes on any surface**: a solid, a `Mesh`, a `ParametricSurface`, `robot["head"].material = marble`. Many share one, and move with its values; `marble.copy()` goes its own way.
 - **Return `metalRough(colour, metal, roughness)`**, and where you like `.emitting(light)`, `.withNormal(direction)` and `.occluded(share)`.
-- **`at.own` is the place on the thing itself**, so a pattern moves and turns with it. A solid is made in one size and stretched: `own` runs over a ball from -1 to 1 whatever its radius. `at.position` is in the scene, `at.normal` faces the viewer, and `...X` and `...Y` are the change to the next pixel.
+- **`at.own` is the place on the thing itself**, so a pattern moves and turns with it. A solid is made in one size and stretched: `own` runs over a ball from -1 to 1 whatever its radius. `at.position` is in the scene, `at.normal` faces the viewer already, so never turn it round (`if (dot(n, e) < 0) n = -n` draws a dark line along outlines, where a round thing's normal leans a little past the viewer), and `...X` and `...Y` are the change to the next pixel.
 - **`reads = kReadsUv`** gives `at.uv`, and `at.sample(p.picture, p.smooth)` a picture by it; `at.tangentNormal(texel * 2 - 1)` turns a normal map's texel for `withNormal`.
-- It is all of the surface's look, so no `color_by=`, image or `roughness=` beside it. A `color=` beside it is the one colour of the light it throws on its neighbours. It cannot cut holes, move the surface or let light through, so it comes on by `GrowFromCenter`, not `FadeIn`. It is drawn on Linux so far.
+- **Soft edges, veils, brush strokes:** `.withOpacity(share)` says how much of what is behind a place covers, from 0 to 1, for an `ISurfaceMaterial` and an `IPaintedSurface` (`shown(colour).withOpacity(share)`) alike. Laid over one another in any order, near before far, they are mixed right, and a stroke's picture, its colour from the row and its dry end are one material on `P.Copies`. A surface whose material can do so throws no shadow; what faded in with `FadeIn` or an `opacity=` throws a fainter one.
+- **Numbers of your own on a mesh:** `reads = kReadsColor` gives `at.color`, the mesh's `vertex_colors=`, and `kReadsValue` gives `at.value`, a number for each vertex from `P.Mesh(vertices, faces, values=numbers, material=...)`; both are mixed between the vertices. On a mesh whose points are given over time (`P.Mesh.from_samples`) `at.value` is the first of the numbers that each moment names, as it is at that moment.
+- **`at.base` is the surface's own `color=`**, so one material goes on many things, each in its colour: `P.Sphere(color=P.RED, material=clay)`, and `ball.animate.set_color(...)` moves it.
+- It is all of the surface's look, so no `color_by=`, image or `roughness=` beside it. Where it does not read `at.base`, a `color=` beside it is the one colour of the light it throws on its neighbours. It cannot move the surface. It is drawn on Linux so far.
+
+### A surface that is painted
+
+A painter chooses the colour of the shade as freely as that of the light. `P.PaintedMaterial` gives a 3D surface such colours, each going over into the next at an edge, and the light and shadow of the scene say where:
+
+```python
+sun = P.Mobject(Light(kind="directional", casts_shadows=True))   # from palladion.core import Light
+scene.add(sun, P.Sphere(material=P.PaintedMaterial("#d96a4a", lamp=sun)))                      # shade and light follow from one colour
+scene.add(P.Cube(color="#3f8fc4", material=P.PaintedMaterial(shade="#463e73")))                # or from the thing's own `color=`
+wall.material = P.PaintedMaterial(["#6a5c90", "#8f7cab", "#c79db4", "#ffd9a6", "#ffeec4"],      # or all are yours, the deepest first
+                                  edges=[.10, .36, .62, .93], grain=.08, lamp=sun)
+scene.play(wall.material.animate.set(fill=.4))
+```
+
+- **The colours are shown as you write them**, whatever the scene's look and exposure, as those of a thing with `unlit=True`. A 3D thing then sits beside flat drawings in one picture.
+- `softness` is how far each edge goes over (small for cut paper, .3 for wash), `fill` how light the shade is, `grain` a little unevenness of the edges, `lamp` the one lamp that it follows; without it, all together.
+
+**A rule of your own** is an `IPaintedSurface`: told how much light arrives at each point, it answers with what the picture shows there.
+
+```slang
+struct Hatched : IPaintedSurface {
+    struct Params { [Color] float3 ink, paper; [Range(0.02, 1)] float gap; };
+    static const uint reads = 0;
+    static const uint lamps = 1;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const Amount shade = 1.0 - light.lamps[0].lit;
+        const float3 along = float3(2.0 / p.gap);
+        const float across = abs(frac(0.5 * dot(at.own, along)) * 2.0 - 1.0);
+        const Amount from = Amount(across, float2(dot(at.ownX, along), dot(at.ownY, along)));  // how it changes to the next pixel
+        const float line = step(shade - from, 0.0, 0.05), seen = resolved(2.0, from.change);  // finer than pixels, lines are a tone
+        return shown(lerp(p.paper, p.ink, lerp(shade.value, line, seen)));
+    }
+};
+```
+
+```python
+P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ecd8", gap=.12)
+```
+
+- `light.lamps[k]` is the lamp that `lamps=[...]` names in that place: `arrives` (the shadow alone), `facing` (the angle alone), `lit` (both), `light` and `toLamp`. `light.together` is all lamps, `light.open` how much of what is all round a place sees, `light.around`, `light.rest`, `light.unshaded` and `light.highlight` light in cd/m2. `light.shine` is how bright the highlight is, 1 being as bright as white paper square to the strongest lamp: `step(light.shine, 1, .3)` is where metal or water flashes, with a clean edge.
+- **An `Amount` knows how fast it changes from pixel to pixel**, and `step(amount, edge, width)` draws an edge that is smooth at any size and in motion. Keep sums and products in `Amount`s until then, and give a pattern of your own its change, as `from` above.
+- `asLight(amount)` in place of `shown(colour)` hands back light of the scene, which exposure and look then make a colour of, as of all light.
+
+### Something in space of your own
+
+A nebula, a flame, northern light, the air round a planet, the cloud of an electron: what has no surface is drawn by a shader that says what a line of sight meets. Camera, solids before it, in it and behind it, glass, focus, exposure, bloom and blur are the engine's.
+
+```slang
+import palladion.space;
+
+struct Nebula : IAlongRay {
+    struct Params { [Color] float3 glow, edge; float density, drift; };
+    static Along eval(Params p, Ray ray, uint seed) {
+        March m = march(ray.inBall(0.0, 1.0), 96);
+        for (int i = 0; i < 96 && m.goes; ++i) {
+            const float3 at = 3.0 * m.place + float3(0.0, 0.0, p.drift);
+            const float cloud = max(noise(seed, at, 3.0 * m.width, 6) - 0.25 - 0.7 * dot(m.place, m.place), 0.0);
+            const float heart = exp(-12.0 * dot(m.place, m.place));  // it glows from its middle
+            m.add(p.density * cloud * (p.edge + 6.0 * heart * p.glow), p.density * cloud);
+        }
+        return m.along;
+    }
+};
+```
+
+```python
+nebula = P.ShaderVolume("space.slang", "Nebula", size=2, density=7, drift=0, glow="#ff8a4a", edge="#4a5bd6").scale(2)
+scene.play(FadeIn(nebula))
+scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_time=4)
+```
+
+- **It is an object as any other**: moved, turned, scaled, faded, copied. Its fields are numbers of its own, `nebula.density`, `nebula.animate.set(density=9)`. A field `color` is its colour; one named like something else that every object has goes into `values={"width": .1}`.
+- **`march(ray, 96)`** walks through it in 96 steps. `m.place` is where it is, in the thing's own space, and `m.add(light, takes)` says what a unit of the way there sends and how much it takes of what lies behind: `takes=0` only shines, light 0 only darkens, and by colour, `float3(.2, .5, 1)`, what comes through turns red. Too few steps look grainy; walk less far first (`ray.inBall`, `ray.inBox`, `ray.within`), then take more.
+- **What has a formula needs no steps**: return `Along(light, through)`, the light of the whole way and the share of what lies behind that comes through. Mist of one thickness is `exp(-thick * (ray.far - ray.near))`.
+- **`noise(seed, place, width, octaves)`** makes clouds, 0 to 1. Give it how wide a step or a pixel is there (`m.width`), in the same units, and what is too fine to see fades out in place of shimmering. It serves surfaces as well.
+- **`size=` is the box it lies in**, before it is scaled; make it as small as the thing. Without one it is everywhere, for a formula that says how far mist reaches. `detail=.5` draws what is soft at half the size, at a third of the cost.
+- Its light is the scene's, in cd/m2; `unlit=True` shows its colours as they are written. It throws no shadow and no light on other things yet: put a lamp into a flame. It is drawn on Linux so far.
 
 ## What there is
 
@@ -859,13 +1115,21 @@ scene.play(marble.animate.set(grain=.3))
 | light a drawing by a lamp | `drawing.set_light(P.Lamp(candle))`: [above](#light-on-a-drawing) |
 | let a fill end softly, in one place more than in another, or in grain | `shade.set_edge([(P.LEFT, 0), (P.DOWN, .3)], grain=.6)`: [above](#soft-edges-washes-grain) |
 | throw a shadow on the wall or the ground | `P.CastShadow(man, lamp)`, `P.CastShadow(man, ground=y)`: [above](#shadows-glows-focus) |
+| let a figure walk, wave, take things, look | `P.Rig`, `P.Walk`, `P.Act`, `P.Face`: [above](#a-figure-that-acts) |
 | draw a leaf, a cloud, a face: any curved shape | `P.SVGPath("M 0 -1 C -.9 -.3 -.6 .7 0 1.2 C .6 .7 .9 -.3 0 -1 Z", fill_color="#5a9e4b")`: SVG's path data, in units of the scene, y upwards; it bends, morphs and is lit as any shape |
 | bring in drawn artwork and move its parts | `fox = P.SVGMobject("fox.svg", height=3)`, `fox["arm"]`: [above](#artwork-from-an-svg-file) |
 | take a drawn or painted picture apart and move its parts | `fox = P.trace("fox.png", height=4)`, `fox.select(inside=shape)`: [above](#a-drawn-picture-as-shapes) |
 | show a photograph or a painted picture | `P.ImageMobject("lake.jpg", width=16)`: [above](#a-picture-from-a-file) |
+| fill the frame with a generated clip | `scene.play(scene.video("dawn", "a lake at dawn", duration_s=6))`: [above](#a-generated-shot) |
 | join, cut, grow or round shapes | `P.Union(a, b)`, `P.Difference(a, b)`, `P.Outset(a, .1)`, `a.round_corners(.2)`: [above](#shapes-from-shapes) |
+| let bright light bloom, add grain, grade the colours, fade all to black | `scene.camera.set(bloom=1, grain=1, contrast=1.1)`, `scene.camera.animate.set(exposure=-12)`: [above](#glow-colour-and-grain-of-the-whole-picture) |
+| brighten or darken a lit scene to the right amount | `python3 scene.py --at 4 --measure-exposure=clock` prints the `scene.camera.exposure` for it: [above](#glow-colour-and-grain-of-the-whole-picture) |
+| draw on twos, repeat a walk, slow a thing down, let it go on later | `P.Layer(..., frames_held=2)`, `loop=1.2, drawings=12`, `speed=.5`, `delay=.4`: [above](#on-twos-round-and-round-slower) |
 | give the whole picture a look of your own | `scene.camera.add_effects(P.ShaderEffect("look.slang", "Vignette", amount=.8))`: [above](#a-look-of-your-own) |
+| put the camera in a room, or under a painted sky | a `P.Box`; `P.Sphere(radius=400, material=sky, casts_shadows=False)`: [above](#a-scene-in-3d) |
 | make a 3D surface of a material of your own | `P.Sphere(material=P.ShaderMaterial("look.slang", "Marble", grain=.7))`: [above](#a-surface-of-your-own) |
+| fill a part of space by a rule of your own: a nebula, a flame, an electron's cloud | `P.ShaderVolume("space.slang", "Nebula", size=2, density=2)`: [above](#something-in-space-of-your-own) |
+| paint a 3D thing in chosen colours of shade and light | `P.Sphere(material=P.PaintedMaterial("#d96a4a", lamp=sun))`, `P.PaintedMaterial(["#6a5c90", "#c79db4", "#ffeec4"])`: [above](#a-surface-that-is-painted) |
 | **On screen** | |
 | lay one thing over another | `z_index=1`, `.set_z_index(-1)`, `.set_order("front")` or `"back"`, at any moment; else what comes on later lies on top, and what comes back lies under what still lies over it |
 | show something at once | `scene.add(mob)` between plays, `P.Add(mob)` in one |
@@ -879,6 +1143,7 @@ scene.play(marble.animate.set(grain=.3))
 | turn, or run along a path | `P.Rotating(mob, angle, about_point=p)`; `P.MoveAlongPath(dot, ax.plot(f))` |
 | move the view | `scene.camera.frame.animate.set(width=6).move_to(dot)`; following: `frame.move_to(dot.live.get_center())` before the first play; a cut: `frame.animate(run_time=0).set(width=4)` |
 | go round a 3D scene | `scene.camera.animate.orbit(60*P.DEGREES)`; for as long as it lasts: `scene.camera.azimuth = .1*X.time()` |
+| put the 3D camera at a place, or fly it | `scene.camera.at = (0, -10, 2)`; `scene.camera.animate.set(at=(4, -6, 3), look_at=clock)`; Manim's `gamma`: `scene.camera.roll = 10*P.DEGREES` |
 | hold a title or a counter still while the view moves | `title.to_corner(P.UL).fix_in_frame()`; after a play it holds from that line on, where it is seen, until `title.unfix_from_frame()`; axes hold what they draw too |
 | give a drawn scene depth, focus and a moving camera | `hills.at_distance(60)`, `scene.camera.animate.travel(8).set(focus=girl)`: [above](#a-drawn-scene-with-depth) |
 | know the frame | `P.config.frame_width`, `P.config.frame_height`: 14.2 by 8 |

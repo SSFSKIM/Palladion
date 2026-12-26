@@ -5,12 +5,15 @@
 #include <cstdio>
 #include <limits>
 #include <memory>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "palladion/eval/properties.h"
 #include "palladion/eval/step_bake.h"
 #include "palladion/ir/diagnostics.h"
+#include "own_time.h"
 #include "scene_impl.h"
 
 namespace palladion::eval::step_stage {
@@ -77,7 +80,9 @@ struct StateScene {
   std::vector<std::uint32_t> ran;
   std::int64_t frame = std::numeric_limits<std::int64_t>::min();
 
-  void reset(const SceneEvaluator::Impl& e, std::int64_t f) {
+  /// At frame `f` of domain `domain`'s own time (own_time.h; the scene's where the package has none), in the state that
+  /// `activation` gives.
+  void reset(const SceneEvaluator::Impl& e, std::int64_t f, std::uint32_t domain = 0, const Activation& activation = {}) {
     if (!scene) {
       scene = std::make_unique<EvaluatedScene>(e.blank_scene(e.grid.frame_start(f)));
       done.assign(e.order.size(), 0);
@@ -91,21 +96,47 @@ struct StateScene {
       scene->in_frame.clear();
     }
     ran.clear();
-    scene->time = e.grid.frame_start(f);
+    e.stand_at(*scene, e.grid.frame_start(f), activation, domain);
     frame = f;
   }
 };
 
 /// Refusal 7 for one node (step_bake.h): whether it reaches a bake made after this stage (a
 /// Morph without its bake), its subtree too for a box read. A node is taken with what it reaches
-/// (its ancestors and its values' reads: NodeReach), not its children. Adds each diagnostic to
-/// `why`; true when it reaches none.
-inline bool reaches_no_later_bake(const SceneEvaluator& evaluator, std::uint32_t node, bool subtree,
+/// (its ancestors and its values' reads: NodeReach), not its children; and with what says at which
+/// time the nodes of `reader`'s domain find all that (own_time.h). Adds each diagnostic to `why`;
+/// true when it reaches none.
+inline bool reaches_no_later_bake(const SceneEvaluator& evaluator, std::uint32_t reader, std::uint32_t node, bool subtree,
                                   ir::Diagnostics& why) {
   const SceneEvaluator::Impl& e = impl_of(evaluator);
   if (e.unbaked.empty()) return true;
-  const std::uint32_t one[1] = {node};
-  return subtree ? evaluator.bakes_available(one, why) : e.missing_bakes(one, why);
+  const auto none_later = [&](std::uint32_t n, bool box) {
+    const std::uint32_t one[1] = {n};
+    return box ? evaluator.bakes_available(one, why) : e.missing_bakes(one, why);
+  };
+  if (!none_later(node, subtree)) return false;
+  if (e.domains.empty()) return true;
+  std::set<std::pair<std::uint32_t, bool>> asked{{node, subtree}};
+  std::vector<std::pair<std::uint32_t, bool>> ask{{node, subtree}};
+  while (!ask.empty()) {
+    const auto [n, box] = ask.back();
+    ask.pop_back();
+    std::vector<std::uint32_t> all{n};
+    for (std::size_t k = 0; box && k < all.size(); ++k) all.insert(all.end(), e.content[all[k]].begin(), e.content[all[k]].end());
+    for (std::size_t k = all.size(); k-- > 0;)
+      if (const auto reached = e.reach->reached(all[k], why)) all.insert(all.end(), reached->begin(), reached->end());
+    for (const std::uint32_t m : all)
+      for (std::uint32_t d = e.domain_of[m]; !TimeDomains::holds(e, d, e.domain_of[reader]); d = e.domains[d].parent)
+        for (const auto* reads : {&e.domains[d].shown_reads, &e.domains[d].own_reads})
+          for (const std::uint32_t r : *reads) {
+            const auto& read = e.read_entries[r];
+            const std::pair next{read.node, read.channel == S::ReadChannel::AnchorBox || read.channel == S::ReadChannel::PointsBox};
+            if (!asked.insert(next).second) continue;
+            if (!none_later(next.first, next.second)) return false;
+            ask.push_back(next);
+          }
+  }
+  return true;
 }
 
 /// The reads a step clip's start (sample 0) takes: its track's base value's, or its predecessor's

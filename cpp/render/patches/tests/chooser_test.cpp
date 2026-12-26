@@ -109,6 +109,24 @@ TEST(Chooser, OnlyWhatAskedIsGivenTriangles) {
   EXPECT_LT(by_the_picture(frame, all.find, {1080, 40})->scene3->draw(1).kernel.patches->count, given.kernel.patches->count);
 }
 
+// A ray asks an image that lets light through by the numbers of an even grid (rays/let_by.slang).
+TEST(Chooser, WhatLetsLightThroughByAnImageKeepsItsGrid) {
+  Scenes all;
+  const Shape sphere = shape("sphere");
+  const auto given = [&](schema::SurfaceMapKind kind, bool alpha, bool translucent) {
+    scene::Draw3 d = all.draw(sphere, 0);
+    scene::SurfaceMap m;
+    m.kind = kind, m.alpha = alpha;
+    d.maps = {m}, d.translucent = translucent;
+    return bool(by_the_picture(all.frame({d}, sphere.flight(0)), all.find, {1080})->scene3->draw(0).kernel.patches);
+  };
+  EXPECT_FALSE(given(schema::SurfaceMapKind::Cut, false, false));
+  EXPECT_FALSE(given(schema::SurfaceMapKind::Color, true, true));
+  EXPECT_TRUE(given(schema::SurfaceMapKind::Color, true, false));
+  EXPECT_TRUE(given(schema::SurfaceMapKind::Color, false, true));
+  EXPECT_TRUE(given(schema::SurfaceMapKind::Normal, false, false));
+}
+
 // A model that is ten times as large and ten times as far off is the same picture.
 TEST(Chooser, AModelStandsWhereItsDrawPutsIt) {
   Scenes all;

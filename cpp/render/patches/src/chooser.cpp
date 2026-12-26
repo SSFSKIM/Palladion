@@ -172,7 +172,12 @@ std::shared_ptr<const scene::Patches> chosen(const scene::Draw3& d, const eval::
   return std::make_shared<const scene::Patches>(packed(grid_of(*of->misses, now, *kept, stand_of(d, origin), eye, rule, numbers)));
 }
 
-bool asked(const scene::Draw3& d) { return d.kind == scene::Draw3::Kind::Kernel && d.kernel.bases[0] && !d.kernel.patches; }
+/// One with an image that lets light through keeps its grid: a ray that asks the image finds its place by the grid's numbers
+/// (rays/let_by.slang), and a patch's places are known on the card alone.
+bool asked(const scene::Draw3& d) {
+  return d.kind == scene::Draw3::Kind::Kernel && d.kernel.bases[0] && !d.kernel.patches &&
+         std::ranges::none_of(d.maps, [&](const scene::SurfaceMap& m) { return scene::lets_light(d, m); });
+}
 }  // namespace
 
 bool asks(const scene::Scene3& s) {

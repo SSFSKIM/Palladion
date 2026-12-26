@@ -102,9 +102,6 @@ void require_output(const ChunkAsk& a, const std::string& by, bool cache_write) 
   if (a.bits == 8) refuse("has samples of 10 bits, not 8");
   if (by == kPresent) refuse("is the frame loop's to draw; the present renderer draws sRGB alone");
   if (cache_write) refuse("fills no frame cache, which holds the present renderer's sRGB pictures");
-  if (output != ir::OutputTransform::Pq) return;
-  for (const ChunkPackage& p : a.packages)
-    if (p.facts.light) refuse("cannot show the 3D light of " + p.file.path.string() + ": " + std::string(ir::kNoPqSceneLight));
 }
 
 // `stand_in`: whether the present renderer is asked where the loop refuses; else there is no path then.
@@ -487,7 +484,7 @@ JobReply film_encode_job(const JobRequest& q, const W::ChunkEncodeRequest& r) {
   PlannedFiles files(*plan, parts, shelf, [&] { return makes_room(q, start); });
   ChunkCounts counts;
   try {
-    counts = path.draw_planned(files);
+    counts = path.draw_planned(files, d);
   } catch (const LoopRefusal& e) {
     // Every part's plan is asked for next, and then the loop again, which refuses it by name and says whose frames it is about.
     const bool shorter = e.of_bits && drawn.may_shorten;

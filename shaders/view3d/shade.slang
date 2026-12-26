@@ -49,6 +49,7 @@ Chunk* chunkIn(Shaded* v, uint id) {
 }
 Chunk chunkOf(Shaded* v, uint id) { return *chunkIn(v, id); }
 uint drawOf(Shaded* v, uint id) { return chunkIn(v, id)->draw; }
+bool isCopy(Shaded* v, uint id) { return (id - 1u) >> v->bits >= v->count + v->pictures; }  // whose chunk's place is its own
 
 #ifdef SHADED
 #include "shading.slang"
@@ -100,6 +101,8 @@ void sampleColours(uint id[4], int2 p, float3 background, out float4 colour[4]) 
     while (todo != 0u) {
         const uint first = firstbitlow(todo), which = id[first];
         const float4 c = triangleColour(which, p);
+        colour[first] = c;
+        todo &= ~(1u << first);  // whatever the target reads the second time: a loop without an end hangs the card
         [ForceUnroll] for (uint s = 0; s < 4; ++s)
             if (id[s] == which) {
                 colour[s] = c;

@@ -1712,6 +1712,18 @@ void World::execPool(Core& core, const Effect& e) {
         // a published product queues its producer unit. Keep continues
         // through the inputs in this unit. Each shared key is asked once.
         std::vector<Key> walk = pp.reads;
+        if (!resume) {
+          // The engine's list of what the position may read is Described's: all it draws, also what is under a product.
+          std::vector<Key> all = pp.reads;
+          all.insert(all.end(), pp.passedBy.begin(), pp.passedBy.end());
+          for (std::size_t i = 0; i < all.size(); ++i)
+            if (const auto in = cfg.productInputs.find(all[i]); in != cfg.productInputs.end())
+              for (const Key k : in->second)
+                if (std::ranges::find(all, k) == all.end()) all.push_back(k);
+          const auto gens = core.readAhead(e.att, state, all);
+          for (std::size_t i = 0; i < all.size(); ++i)
+            if (gens[i]) inst.ahead.emplace(all[i], gens[i]);
+        }
         std::set<Key> seen;
         accepted = inst.reads;
         for (const auto& [k, gen] : inst.reads) {
@@ -1739,7 +1751,14 @@ void World::execPool(Core& core, const Effect& e) {
             inputs(true);
             continue;
           }
-          const auto step = ask(key);
+          ProductStep step;
+          if (const auto a = state.waiting ? inst.ahead.end() : inst.ahead.find(key); a != inst.ahead.end()) {
+            step = {.answer = Resolved::Read, .gen = a->second, .pin = true};
+            core.productAccepted(state, key, step, {heldBytes({key, a->second}, 0)}, 1);
+            accepted.emplace_back(key, a->second);
+            inst.ahead.erase(a);
+            ++witness_.readAhead;
+          } else step = ask(key);
           const auto gen = step.gen;
           if (!step.pin) {
             inputs(true);
@@ -1756,6 +1775,7 @@ void World::execPool(Core& core, const Effect& e) {
         }
         if (cfg.delayWorkerReturn)
           workerTails[e.req] = cfg.core.mutation == Mutation::HandlesAfterPost ? inst.reads : std::vector<Generation>{};
+        for (const auto& [k, gen] : std::exchange(inst.ahead, {})) d.leftOut.push_back(k), ++witness_.leftOut;
         if (core.productResult(state, cfg.derivedLimit, d) != Answer::Granted) {
           if (resume) insts.erase(e.att);  // the resolver returned no instance
           post(d);
@@ -4060,6 +4080,10 @@ std::string World::check(const Core& core) const {
   if (std::string v = checkDry(core); !v.empty()) return v;
   if (const auto left = core.finishedClaims(); !left.empty())
     return "claims: key " + std::to_string(left.front()) + "'s generation has ended and no attempt names it, and its claim stands";
+  for (const auto& [id, inst] : insts)
+    for (const Key k : core.waitsOn(id))
+      if (std::ranges::find(inst.reads, k, &Generation::first) == inst.reads.end())
+        return "reads: attempt " + std::to_string(id) + " waits for key " + std::to_string(k) + ", which its instance doesn't read";
   if (cfg.requireKeptRetry && counters(core).cold) return "device retry: judged final before a completed return's Room";
   if (errorCount != injected) return "no refusal: the layer counted an error no world injected";
   // A commit cannot be recalled once its check has run: a position whose commit won is delivered by an attempt that
@@ -4720,6 +4744,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
   for (const auto& [a, i] : insts) {
     w.push_back(a | std::uint64_t(i.cold) << 60 | std::uint64_t(i.learned) << 61);
     for (const auto& [k, g] : i.reads) w.push_back(k << 32 | g);
+    for (const auto& [k, g] : i.ahead) w.push_back((k << 32 | g) ^ 0xa4ead00000000000ull);
     for (const UnitPlan& p : i.plans) w.push_back(p.bytes | std::uint64_t(p.overflow) << 60);
     if (!i.units.empty() && !i.units.back().producer)
       for (const Generation& g : i.units.back().writes) w.push_back((g.first << 32 | g.second) ^ 0x4057000000000000ull);

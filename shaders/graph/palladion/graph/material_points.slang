@@ -1,8 +1,10 @@
 // A surface's points as an author's material is handed them (C12 N6, M7): engine.materials' first pass writes each in a pool
 // of words, and the kernel round the author's code reads them. A package's code reads this layout, and is drawn by engines
-// built after it: what changes it is another version, in the kernel's name (cpp/shaderc/src/wrapper.cpp).
+// built after it: what changes it is another version, in the kernel's name (cpp/shaderc/src/wrapper.cpp). A painted surface's
+// point is followed by what arrives there, for a kernel of a name of its own.
 module material_points;
 import palladion.shader;
+#include "palladion/light_colour.slang"
 
 // Of a view: where its lines of sight run (shaders/view3d/surfaces.slang, SurfaceCamera), and where the space that its
 // positions are in begins in the scene.
@@ -12,7 +14,7 @@ public struct MaterialView {
     public float3 ahead;
     public float exposure;
     public float3 across;
-    public uint pad0;
+    public float high;  // the picture, in pixels
     public float3 down;
     public uint pad1;
     public float3 scene;
@@ -20,10 +22,11 @@ public struct MaterialView {
 };
 // Of a surface.
 public struct MaterialLook {
-    public float4 own[3];  // rows: from a way in the scene to one in the surface's own space
+    public float4 own[3];  // rows: from a way in the scene to one in the surface's own space; and in w its own colour, linear
     public uint values;    // where its values lie, in words from the first look
     public uint code;      // whose material it is, among the frame's
-    public uint2 pad;
+    public uint lamps;     // that a painted surface names: their places among the frame's, eight bits each
+    public uint pad;
 };
 // Points of one material, one after another.
 public struct MaterialRun {
@@ -34,7 +37,7 @@ public static const uint kRunPoints = 64u;
 
 // How many words a point has: what the material reads of the mesh comes after the rest, in the order of the bits.
 public uint materialPointWords(uint reads) {
-    return 13u + ((reads & kReadsUv) != 0u ? 5u : 0u) + ((reads & kReadsUv2) != 0u ? 4u : 0u);
+    return 13u + ((reads & kReadsUv) != 0u ? 5u : 0u) + ((reads & kReadsUv2) != 0u ? 4u : 0u) + ((reads & kReadsColor) != 0u ? 2u : 0u) + ((reads & kReadsValue) != 0u ? 1u : 0u);
 }
 // Where a point's record goes: the first surface of a pixel, or another by its place among the others.
 public static const uint kOfRest = 1u << 31;
@@ -82,8 +85,12 @@ public void writeMaterialPoint(uint* to, uint reads, uint target, uint look, Mat
         to[n + 4u] = octahedral(at.tangent.xyz) | (at.tangent.w > 0.0 ? 1u : at.tangent.w < 0.0 ? 2u : 0u) << 28;
         n += 5u;
     }
-    if ((reads & kReadsUv2) != 0u)
+    if ((reads & kReadsUv2) != 0u) {
         to[n] = asuint(at.uv2.x), to[n + 1u] = asuint(at.uv2.y), to[n + 2u] = halves(at.uv2X.x, at.uv2X.y), to[n + 3u] = halves(at.uv2Y.x, at.uv2Y.y);
+        n += 4u;
+    }
+    if ((reads & kReadsColor) != 0u) to[n] = halves(at.color.x, at.color.y), to[n + 1u] = halves(at.color.z, at.color.w), n += 2u;
+    if ((reads & kReadsValue) != 0u) to[n] = asuint(at.value);
 }
 
 float3 own(MaterialLook look, float3 way) { return float3(dot(look.own[0].xyz, way), dot(look.own[1].xyz, way), dot(look.own[2].xyz, way)); }
@@ -102,7 +109,10 @@ public MaterialPoint completed(MaterialPoint at, MaterialView view, MaterialLook
     at.positionY = y - way * (dot(y, at.flatNormal) / edge);
     at.ownX = own(look, at.positionX), at.ownY = own(look, at.positionY);
     at.toEye = -normalize(way);
+    at.frame = length(x) * view.high;
+    at.steps = 1.0;
     at.position += view.scene;
+    at.base = float3(look.own[0].w, look.own[1].w, look.own[2].w);
     return at;
 }
 // The view's axis: square to a pixel's two ways, of unit length.
@@ -127,6 +137,59 @@ public MaterialPoint readMaterialPoint(uint* from, uint reads, MaterialView* vie
         n += 5u;
     }
     if ((reads & kReadsUv2) != 0u)
-        at.uv2 = asfloat(uint2(from[n], from[n + 1u])), at.uv2X = fromHalves(from[n + 2u]), at.uv2Y = fromHalves(from[n + 3u]);
+        at.uv2 = asfloat(uint2(from[n], from[n + 1u])), at.uv2X = fromHalves(from[n + 2u]), at.uv2Y = fromHalves(from[n + 3u]), n += 4u;
+    if ((reads & kReadsColor) != 0u) at.color = float4(fromHalves(from[n]), fromHalves(from[n + 1u])), n += 2u;
+    if ((reads & kReadsValue) != 0u) at.value = asfloat(from[n]);
     return completed(at, *view, look);
+}
+
+// ---- What arrives at a point of a painted surface: 9 words, and 4 for each lamp that its shader names ----------------------
+
+public uint arrivingWords(uint lamps) { return 9u + 4u * lamps; }
+// `at`'s lights as the frame has them, exposed; the lamps' `facing` is not written.
+// All but the lamps that a shader names, each of which is written as it is found: a kernel would keep a list in its slowest memory.
+public void writeArriving(uint* to, Arriving at) {
+    to[0] = halves(at.together.value, at.together.slope.x), to[1] = halves(at.together.slope.y, at.open.value), to[2] = halves(at.open.slope.x, at.open.slope.y);
+    to[3] = sharedExponent(at.around), to[4] = sharedExponent(at.rest), to[5] = sharedExponent(at.highlight);
+    to[6] = sharedExponent(at.unshaded), to[7] = halves(at.shine.value, at.shine.slope.x), to[8] = halves(at.shine.slope.y, 0.0);
+}
+public void writeArrivingLamp(uint* to, uint k, Amount arrives, float3 light, float3 toLamp) {
+    uint* l = to + (9u + 4u * k);
+    l[0] = halves(arrives.value, arrives.slope.x), l[1] = halves(arrives.slope.y, 0.0);
+    l[2] = sharedExponent(light), l[3] = octahedral(toLamp);
+}
+public struct MaterialNormals { public float3 normal, x, y; };
+public MaterialNormals fromMaterialNormals(uint* point) {
+    const float2 a = fromHalves(point[10]), b = fromHalves(point[11]), c = fromHalves(point[12]);
+    const MaterialNormals n = { fromOctahedral(point[9]), float3(a, b.x), float3(b.y, c) };
+    return n;
+}
+public Arriving nothingArrives() {
+    Arriving o;
+    const ArrivingLamp none = { Amount(0.0), Amount(0.0), 0.0, 0.0 };
+    [ForceUnroll] for (uint k = 0u; k < kMostLamps; ++k) o.lamps[k] = none;
+    o.together = o.open = o.shine = Amount(0.0);
+    o.around = o.rest = o.highlight = o.unshaded = 0.0;
+    return o;
+}
+// The frame's light has primaries of its own; a shader is told all of it in sRGB's.
+float3 told(uint light, float back) { return fromLight(fromSharedExponent(light) * back); }
+public Arriving readArriving(uint* from, uint lamps, MaterialNormals n, float exposure) {
+    Arriving at = nothingArrives();
+    const float2 a = fromHalves(from[0]), b = fromHalves(from[1]), c = fromHalves(from[2]);
+    const float back = exposure > 0.0 ? 1.0 / exposure : 0.0;
+    at.together = Amount(a.x, float2(a.y, b.x)), at.open = Amount(b.y, c);
+    at.around = told(from[3], back), at.rest = told(from[4], back), at.highlight = told(from[5], back), at.unshaded = told(from[6], back);
+    const float2 shine = fromHalves(from[7]);
+    at.shine = Amount(shine.x, float2(shine.y, fromHalves(from[8]).x));
+    for (uint k = 0u; k < lamps; ++k) {
+        uint* l = from + (9u + 4u * k);
+        const float2 share = fromHalves(l[0]);
+        const float3 to = fromOctahedral(l[3]);
+        at.lamps[k].arrives = Amount(share.x, float2(share.y, fromHalves(l[1]).x));
+        at.lamps[k].light = told(l[2], back);
+        at.lamps[k].toLamp = to;
+        at.lamps[k].facing = Amount(dot(n.normal, to), float2(dot(n.x, to), dot(n.y, to)));
+    }
+    return at;
 }

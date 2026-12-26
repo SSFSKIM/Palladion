@@ -59,6 +59,23 @@ This is all of each layer; a frame of the pan sees about half.
 
 What the graph asks of a layer in every frame (whether it folds, its counts, place and room) is kept by the layer's name across frames, so a frame that only reads one lays nothing out (N3's lead, 2026-12-23). The scratch for a part's cells is 16 bytes each, so the first frame of a 4K shot needs up to about 1.6 GB for what is in view: to check on a 16 GB Mac.
 
+**An edge at the pixel's sides instead of a slope in every cell** (2026-12-24, the read as it is now; the tables above are of the one before). The same 14 layers, 6 frames of each clip and 3 at 4K, the CPU's read (`pld-n5-layer-frames -1`); the kernel's bytes are the CPU's. Times: NVIDIA L4, the frame's one pass that lays the layers.
+
+| | mean | off by more than 4 | by more than 12 | the most | changing from frame to frame | cells held | time |
+|---|---|---|---|---|---|---|---|
+| pan, 1080p, a slope in every cell | 0.065 | 0.33% | 0.01% | 28 | 0.093 | 99 MB | 0.51 ms |
+| **pan, 1080p, edges at the sides** | **0.048** | **0.23%** | **0.009%** | **24** | **0.069** | **99 MB** | **0.54 ms** |
+| zoom, 1080p, a slope in every cell | 0.057 | 0.21% | 0.002% | 20 | 0.093 | 168 MB | 0.71 to 0.82 ms |
+| **zoom, 1080p, edges at the sides** | **0.041** | **0.18%** | **0.001%** | **24** | **0.068** | **168 MB** | **0.58 to 0.64 ms** |
+| pan, 4K, 2 cells a pixel, a slope in every cell | not measured | | | | | 303 MB | 1.68 ms |
+| **pan, 4K, 1.41 cells, edges at the sides** | **0.050** | **0.33%** | **0.035%** | **40** | **0.076** | **168 MB** | **1.76 to 1.80 ms** |
+| zoom, 4K, from 2 cells with slopes to 1.41 with edges | | | | | | | 2.38 to 1.87–2.03 ms |
+| turn, 4K, 1.41 cells, a slope in every cell | 0.083 | 0.77% | 0.075% | 44 | 0.15 | 168 MB | 2.73 to 2.78 ms (2 cells: 2.77 ms) |
+
+The new read's times are three runs of the read as it is (2025 MHz at the least). A side's correction is a share of the two colours beside its cell and of nothing else, so it is none at both ends of the cell. Before that a line one cell wide jumped by 31 of 255 as it crossed from cell to cell. Deciding for every cell by itself instead (separable, each channel alone) comes nearer still (0.042, at most 23) and takes 2.5 times as long. At 1080p fewer cells cost too much: 1.41 a pixel has 0.69% of the pixels off by more than 4.
+
+A kernel counts a tile's cells from its first word on. Counted from the pixel's own first cell, the lines before it had indices below zero, and an L4 did not read those cells there; lavapipe did, so only the battery on the card showed it.
+
 ## The design
 
 **1. A kept picture is a product of the render graph** (binding). It is the output of a node whose kind is shared between frames, so the frame loop's store of products already gives what is needed: one maker, readers in later frames that wait for it, eviction, and failure that reaches its readers. Its hash is of the layer's content, the size of its cells, the part of the layer and the format's version. Nothing of the frame, the camera or the job is in it. Whether the store holds it decides only whether the work is skipped.
@@ -67,11 +84,11 @@ The blurred pictures that the CPU draws are not products: hundreds of small ones
 
 One node makes one part: the front passes of the 2D function draw into scratch of the node's own, and one pass more packs it. So the overlay's node knows nothing of it.
 
-**2. The grid is the layer's own** (binding). Cells a unit are taken from a ladder of steps of √2 that starts at 2 cells a pixel for a layer at rest: the first at which a pixel is at least 2 cells wide in this frame. The grid starts at the layer's origin. A layer is cut into parts of 2016 x 2016 cells (126 tiles; 253 is the most that the passes take at once, and a frame that zooms made twice as many cells by those, see below), each drawn alone, so that its bytes don't depend on which parts the frame sees.
+**2. The grid is the layer's own** (binding). Cells a unit are taken from a ladder of steps of √2 that starts at 2 cells a pixel for a layer at rest: the first at which a pixel is at least 2 cells wide in this frame, or 1.41 in a frame of more than 2560 x 1600 pixels, which are smaller to the eye (`fine_frame`, of the frame itself, whatever part of it asks; layers in the world, and kept pictures inside them, keep 2). The grid starts at the layer's origin. A layer is cut into parts of 2016 x 2016 cells (126 tiles; 253 is the most that the passes take at once, and a frame that zooms made twice as many cells by those, see below), each drawn alone, so that its bytes don't depend on which parts the frame sees.
 
 **3. Tiles of 16 x 16 cells, by kind** (provisional). A word a tile: empty; one value; smooth, held at 9 points with a parabola through them along each axis; or full, 8 bits a channel between the tile's least and most, with 3 more cells on each side. What a tile is said to be holds for those 3 cells too. So a pixel reads the one tile its middle lies in, and an empty, plain or opaque tile is settled by its word.
 
-**4. The read.** The mean over the pixel, with a slope in every cell that keeps its mean: 5 x 5 cells in a pan, up to 6 x 6 in a zoom. In a smooth tile, the value at the pixel's middle. A turned layer: every cell by the same weight along both of the pixel's own axes, over their sum (measured above).
+**4. The read.** The cells by the shares of them that the pixel covers, up to 4 x 4, summed in whole numbers; and at each of the pixel's four sides, what the side cuts off its cell other than by the share. For that the cells are summed across the pixel to a line of eight, and five of the line say what the cell at the side holds: an edge between the two colours beside it, which lies where the cell's mean says, a slope, or some of each. All four channels have one edge, and a cell of a third colour has none. So an edge that lies along the cells is read as exactly as it was drawn, wherever it lies in its cell. In a smooth tile, the value at the pixel's middle. A turned layer: every cell by the same weight along both of the pixel's own axes, over their sum (measured above).
 
 **5. In the frame the kept layers lie about what is drawn anew.** A step's other draws are cut into runs, each of the draws with no layer between them, and each run is drawn as a step of its own, over nothing. Then a pixel is laid from the front: the layers, and each run's one colour in its place among them, up to the first that is opaque. That is the same sum as drawing one over another, because a normal blend and `plus` take one factor of all that lies below. (One difference is meant: light that a `plus` adds past white is cut off when the pixel is done, not before a half transparent draw above it takes its part.) A draw that multiplies or screens what is below it is one run with all of that, and the layers there are among its paints. `C4`'s blend of layers as light takes the same read and mixes otherwise.
 
@@ -94,7 +111,7 @@ One node makes one part: the front passes of the 2D function draw into scratch o
 
 - **Scene.** `scene::PictureUse::kept`: above zero, the draw's picture is kept, and this is the size it rests at. It is in the step's hash. A picture without a blur and without it is drawn on the frame's own pixels: the exact form of the same draw, and what a renderer that keeps none does with both.
 - **Who reads what.** `frame_layers` (`layer_view.h`), a function of the package, the frame and its size alone, says for each kept draw whether it can be read from its layer, at how many cells a unit, and which parts the frame sees. A draw that is sheared, turned and squashed at once, or over 3D is drawn on the frame's own pixels.
-- **Cells along x and along y are counted apart**, each by the ladder, so a layer that is squashed or stretched has 2 to 2.83 cells a pixel both ways. A turned layer has the same number along both.
+- **Cells along x and along y are counted apart**, each by the ladder, so a layer that is squashed or stretched has the same 2 to 2.83 cells a pixel both ways. A turned layer has the same number along both.
 - **Nodes.** `engine.layer2d` (the content's hash, the two numbers of cells, the part) makes a part. `engine.overlay2d` has a list port `layers`, in `frame_layers`' order; the caller of `build_today` fills it. The front member and the records member read them the same way.
 - **A part that the front passes refuse** (they take about 64 draws that cover all of a part, and 512 that share a tile) is drawn and packed once by the CPU and uploaded, by a member of its own: the same words, a slower first frame. Later: a part this deep in smaller pieces on the GPU.
 - **Paint.** `PAINT_LAYER`, one draw a layer. Its place lies among the paint table's words: what the cell's coordinates gain by a pixel along x and y, where pixel 0 lies, and the parts in view, each with its first tile, its size and its place in the port.
@@ -238,13 +255,12 @@ Not there yet: which entity each cell shows (a second product, wanted by picks),
 |---|---|
 | Does a kept layer look right in motion? | the advisor saw no difference in enlarged frames; the owner can overrule on the clips |
 | The host's count of the tiles that need room is 1.7 times what they take (1.0 to 4.0 by layer) | what makes it large: edges under opaque draws, and blurs that turn out smooth. The pack's own count comes back with the frame, so a layer that is made again after an eviction can ask for just that |
-| 9 cells of a spline at 1.5 cells a pixel, on a picture sharpened once (`cinematic-2d`'s test) | the same table; it would nearly halve memory and reads |
 | A zoom makes the layers again at each step of √2: `orbits` zooms 1 : 28 in 600 frames, about ten times | smaller parts, so that only what a frame sees is made; and leaving out what an opaque draw hides |
 | Scratch and time of the frames that make layers in a 4K video | the loop's row on work ahead of a frame. Off by default until then |
 | What one picture alone pays | measured above: too much, so it decides whether layers are switched on |
 | Many layers made in one run of the passes | the picture alone: the whole frame at that size takes 7 ms in one run, 14 in fourteen |
 | The 1.5 GB counts the parts at the size first asked for | a part that takes more is made again, and with it all that the frame's unit makes, each with the room of the largest: a spike of memory and a frame drawn twice. Counting by what the pack passes report, or room by part, cures it |
-| A straight edge that lies level or upright breathes by 0.07 to 0.09 of a pixel's cover as a slow pan carries it across the cells (`C4`, `pld-world2d edge 270 TILT DIR`) | cells of 1/1.5 pixel with a spline, or a read that is sharpened along the edge; `world_frames.cpp` has the scene |
+| A straight edge that lies level or upright breathed by 0.07 to 0.09 of a pixel's cover as a slow pan carried it across the cells (`C4`, `pld-world2d edge 270 TILT DIR`) | by the CPU's test it is now within 2.5 of 255 wherever it lies, corners included (`Layers.AnEdgeAlongTheCellsIsExactWhereverItLies`); one that leans still moves by what its cells hold |
 | Layers under a draw that multiplies or screens, as a film's shadows do | the other draws' overlay would have to hold a factor by channel, not one; until then those layers are binned, as before |
 
 ## Order of building

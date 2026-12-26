@@ -20,7 +20,7 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-MODULES = ROOT / "shaders" / "package"
+MODULES, COMMON, GRAPH = (ROOT / "shaders" / name for name in ("package", "common", "graph"))
 spec = importlib.util.spec_from_file_location("pld_shaderc", HERE.parent / "pld_shaderc.py")
 shaderc = importlib.util.module_from_spec(spec)
 sys.modules["pld_shaderc"] = shaderc
@@ -112,7 +112,7 @@ def gpu(tmp_path: Path, name: str, text: str) -> tuple[bytes, str]:
     (tmp_path / "brick.slang").write_text(BRICK)
     src = tmp_path / f"{name}.slang"
     src.write_text(text)
-    shaderc.compile_gpu_module(src, tmp_path / "out", "x", [str(MODULES), str(tmp_path)], SLANGC, SPIRV_VAL, None, True)
+    shaderc.compile_gpu_module(src, tmp_path / "out", "x", [str(MODULES), str(COMMON), str(tmp_path)], SLANGC, SPIRV_VAL, None, True)
     return (tmp_path / "out" / f"{name}.spv").read_bytes(), (tmp_path / "out" / f"{name}.metal").read_text()
 
 
@@ -198,7 +198,7 @@ def test_a_fields_marks_can_be_read(tmp_path, target):
     src.write_text("import palladion.shader;\nimport brick;\nstruct Push { BrickParams p; float4* o; };\n"
                    "[[vk::push_constant]] ConstantBuffer<Push> g;\n"
                    '[shader("compute")] [numthreads(1, 1, 1)] void csRead() { *g.o = float4(g.p.base, g.p.rough); }\n')
-    r = subprocess.run([SLANGC, str(src), "-I", str(MODULES), "-I", str(tmp_path), "-target", target,
+    r = subprocess.run([SLANGC, str(src), "-I", str(MODULES), "-I", str(COMMON), "-I", str(GRAPH), "-I", str(tmp_path), "-target", target,
                         "-o", str(tmp_path / "read.out"), "-reflection-json", str(tmp_path / "read.json")],
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -236,7 +236,7 @@ RWStructuredBuffer<uint4> o;
 def test_a_material_is_made_by_the_module_alone(tmp_path, body, said):
     src = tmp_path / "m.slang"
     src.write_text(MISUSE % body)
-    r = subprocess.run([SLANGC, str(src), "-I", str(MODULES), "-target", "spirv", "-warnings-as-errors", "41016",
+    r = subprocess.run([SLANGC, str(src), "-I", str(MODULES), "-I", str(COMMON), "-I", str(GRAPH), "-target", "spirv", "-warnings-as-errors", "41016",
                         "-o", str(tmp_path / "m.spv")], capture_output=True, text=True)
     text = r.stdout + r.stderr
     if said is None:
@@ -254,21 +254,30 @@ export __extern_cpp void roundTrip(float* in, float* out, uint* words) {
     const float3 n = float3(in[8], in[9], in[10]);
     Material m = metalRough(base, in[3], in[4]).emitting(light).occluded(in[12]);
     if (in[13] != 0.0) m = m.withNormal(n, in[11]);
+    if (in[14] < 1.0) m = m.withOpacity(in[14]);
     const uint4 w = m.packed(1.0);
     const MaterialRecord r = unpackMaterial(w, float3(0.0, 0.0, 1.0));
     const float o[14] = { r.base.x, r.base.y, r.base.z, r.metal, r.roughness, r.emitted.x, r.emitted.y, r.emitted.z,
-                          r.normal.x, r.normal.y, r.normal.z, r.spread, r.open, 0.0 };
+                          r.normal.x, r.normal.y, r.normal.z, r.spread, r.open, r.opacity };
     for (uint i = 0u; i < 14u; ++i) out[i] = o[i];
     for (uint i = 0u; i < 4u; ++i) words[i] = w[i];
 }
 """
 
 
+# Rec. 2020's primaries by sRGB's (shaders/common/palladion/light_colour.slang), which a package's side turns colours to.
+LIGHT = ((0.627403896, 0.329283038, 0.043313066), (0.069097289, 0.919540395, 0.011362316), (0.016391439, 0.088013308, 0.895595253))
+
+
+def as_light(c) -> list[float]:
+    return [sum(m * x for m, x in zip(row, c)) for row in LIGHT]
+
+
 def on_the_cpu(tmp_path: Path, text: str, name: str):
     """The function `name` of a Slang module, compiled for this processor."""
     src, lib = tmp_path / f"{name}.slang", tmp_path / f"lib{name}.so"
     src.write_text(text)
-    r = subprocess.run([SLANGC, str(src), "-I", str(MODULES), "-target", "shader-sharedlib", "-o", str(lib)],
+    r = subprocess.run([SLANGC, str(src), "-I", str(MODULES), "-I", str(COMMON), "-I", str(GRAPH), "-target", "shader-sharedlib", "-o", str(lib)],
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
     return getattr(ctypes.CDLL(str(lib)), name)
@@ -278,29 +287,32 @@ def test_a_packed_material_reads_back(tmp_path):
     call = on_the_cpu(tmp_path, ROUND_TRIP, "roundTrip")
 
     def through(values: list[float]) -> tuple[list[float], list[int]]:
-        i, o, w = (ctypes.c_float * 14)(*values), (ctypes.c_float * 14)(), (ctypes.c_uint32 * 4)()
+        i, o, w = (ctypes.c_float * 15)(*values, *[1.0] * (15 - len(values))), (ctypes.c_float * 14)(), (ctypes.c_uint32 * 4)()
         call(i, o, w)
         return list(o), list(w)
 
     rnd = random.Random(6)
     worst = 0.0
     for case in range(4000):
+        cover = rnd.choice([0.0, 0.5, rnd.random()]) if case % 3 == 0 else 1.0
         base = [rnd.random() for _ in range(3)]
         light = [rnd.random() * 10 ** rnd.uniform(-4, 4) for _ in range(3)]
         n = [rnd.gauss(0, 1) for _ in range(3)]
         size = math.sqrt(sum(x * x for x in n))
         bends = float(case % 4 != 0)
         spread = rnd.random() ** 4
-        o, _ = through([*base, rnd.random(), rnd.random(), *light, *n, spread, rnd.random(), bends])
-        for a, b in zip(base, o):
-            assert abs(math.sqrt(a) - math.sqrt(b)) <= 0.501 / 1023
+        o, _ = through([*base, rnd.random(), rnd.random(), *light, *n, spread, rnd.random(), bends, cover])
+        assert abs(o[13] - cover) <= (0.501 / 127 if bends else 0.501 / 65535) if cover < 1 else o[13] == 1.0
+        for a, b in zip(as_light(base), o):
+            assert abs(math.sqrt(a) - math.sqrt(b)) <= 0.502 / 1023
+        light = as_light(light)
         top = max(light)
         for a, b in zip(light, o[5:8]):
             assert abs(a - b) <= max(top / 510, 2 ** -24)
         if bends:
             dot = min(1.0, sum(a / size * b for a, b in zip(n, o[8:11])))
             cross = math.dist([a / size for a in n], o[8:11])
-            worst = max(worst, cross)
+            worst = max(worst, cross if cover == 1.0 else cross / 4)  # 12 bits a side beside an opacity
             assert dot > 0
             assert abs(math.sqrt(spread) - math.sqrt(o[11])) <= 0.501 / 255
         else:
@@ -313,15 +325,19 @@ def test_a_packed_material_reads_back(tmp_path):
     for axis in range(3):
         for sign in (-1.0, 1.0):
             n = [sign * float(k == axis) for k in range(3)]
-            o, _ = through([0.5] * 5 + [0] * 3 + n + [0, 1, 1])
-            assert o[8:11] == n
+            for cover in (1.0, 0.25):
+                o, _ = through([0.5] * 5 + [0] * 3 + n + [0, 1, 1, cover])
+                assert o[8:11] == n
     # No direction, or none that is a number: the point's own normal.
     for n in ([0.0] * 3, [math.nan, 0.0, 1.0], [math.inf, 0.0, 0.0]):
         o, w = through([0.5] * 5 + [0] * 3 + n + [0.5, 1, 1])
         assert o[8:12] == [0.0, 0.0, 1.0, 0.0] and w[3] == 0
-    # What lies outside a value's meaning is held to it, and light past the largest the record holds is the largest.
-    o, _ = through([-1, 2, 0.5, 3, -1, 1e9, -5, 0, 0, 0, 1, 9, 7, 1])
-    assert o[:2] == [0.0, 1.0] and o[3:8] == [1.0, 0.0, 65408.0, 0.0, 0.0] and o[11:13] == [1.0, 1.0]
+    # What lies outside a value's meaning is held to it, a colour as the light it is: one past sRGB may be none past that. And
+    # light past the largest the record holds is the largest.
+    o, _ = through([-2, 2, 0.5, 3, -1, 1e9, -1e10, 0, 0, 0, 1, 9, 7, 1])
+    assert o[:2] == [0.0, 1.0] and o[3:8] == [1.0, 0.0, 0.0, 0.0, 0.0] and o[11:13] == [1.0, 1.0]
+    o, _ = through([-0.05, 0.4, 0.4, 0, 1, 1e9, 0, 0, 0, 0, 1, 0, 1, 1])
+    assert o[:3] == pytest.approx(as_light([-0.05, 0.4, 0.4]), abs=1e-3) and o[5:8] == [65408.0] * 3
 
 
 TANGENT = """
@@ -343,8 +359,8 @@ export __extern_cpp void tangentNormal(float* in, float* out) {
 
 
 def test_a_normal_map_turns_the_normal_the_way_its_uv_lies(tmp_path):
-    """A plane seen from anywhere, its (u, v) turned, stretched, skewed and mirrored, with and without the mesh's own tangent, from
-    in front and from behind: x of the map leans along rising u, y along falling v, and the back is the front reversed."""
+    """A plane seen from anywhere, its (u, v) turned, stretched, skewed and mirrored, from in front and from behind: x of the map
+    leans along rising u, y along rising v, which is upwards in the picture, and the back is the front reversed."""
     call = on_the_cpu(tmp_path, TANGENT, "tangentNormal")
     rnd = random.Random(7)
     dot = lambda a, b: sum(x * y for x, y in zip(a, b))
@@ -354,7 +370,7 @@ def test_a_normal_map_turns_the_normal_the_way_its_uv_lies(tmp_path):
         n = unit([rnd.gauss(0, 1) for _ in range(3)])  # the front's normal
         u = unit(cross(n, [rnd.gauss(0, 1) for _ in range(3)]))
         hand = rnd.choice((1.0, -1.0))
-        minus_v = [hand * x for x in cross(n, u)]  # along falling v
+        up_v = [hand * x for x in cross(n, u)]  # along rising v: a mesh's tangents have this hand (core/meshes.py)
         front = case % 3 != 0
         shown = n if front else [-x for x in n]
         # The camera looks against the shown normal, slanted, its pixels right and down.
@@ -366,12 +382,12 @@ def test_a_normal_map_turns_the_normal_the_way_its_uv_lies(tmp_path):
         px, py = on_plane(right), on_plane(down)
         # Stretched and skewed: u rises across the lines of equal v, too.
         su, sv, skew = rnd.uniform(0.2, 9.0), rnd.uniform(0.2, 9.0), rnd.uniform(-3.0, 3.0)
-        uv = lambda d: (su * dot(d, u) + skew * dot(d, minus_v), -sv * dot(d, minus_v))
+        uv = lambda d: (su * dot(d, u) + skew * dot(d, up_v), sv * dot(d, up_v))
         m = unit([rnd.uniform(-1, 1), rnd.uniform(-1, 1), 1.5])
-        want = [m[0] * a + m[1] * b + m[2] * c for a, b, c in zip(u, minus_v, n)]
+        want = [m[0] * a + m[1] * b + m[2] * c for a, b, c in zip(u, up_v, n)]
         if not front:
             want = [-x for x in want]
-        tangent = [*u, hand] if case % 2 else [0.0] * 4
+        tangent = [*u, hand]
         out = (ctypes.c_float * 4)()
         call((ctypes.c_float * 21)(*px, *py, *shown, *uv(px), *uv(py), *tangent, float(front), *m), out)
         assert math.dist(want, out[:3]) < 2e-3, (case, front, tangent, want, out[:3])
@@ -407,6 +423,44 @@ def test_random_numbers_differ_by_seed_number_and_cell(tmp_path):
             assert abs(alike(a, b)) < 0.08
 
 
+NOISE = """
+import palladion.shader;
+export __extern_cpp void draw(float* in, float* out) {
+    for (uint i = 0u; i < 8192u; ++i) {
+        const float3 at = float3(in[0], in[1], in[2]) + float(i) * float3(in[3], in[4], in[5]);
+        out[i] = noise(uint(in[6]), at, in[7], int(in[8]));
+    }
+}
+"""
+
+
+def test_noise_is_smooth_even_and_fades_where_it_is_finer_than_a_pixel(tmp_path):
+    call = on_the_cpu(tmp_path, NOISE, "draw")
+
+    def line(step, seed=3, width=0.0, octaves=1, start=(0.3, -40.2, 7.1), way=(0.48, 0.6, 0.64)) -> list[float]:
+        out = (ctypes.c_float * 8192)()
+        call((ctypes.c_float * 9)(*start, *(step * w for w in way), seed, width, octaves), out)
+        return list(out)
+
+    def spread(a) -> float:
+        m = sum(a) / len(a)
+        return math.sqrt(sum((x - m) ** 2 for x in a) / len(a))
+
+    for octaves in (1, 5):
+        far = line(1.37, octaves=octaves)
+        assert all(0 <= x <= 1 for x in far) and abs(sum(far) / 8192 - 0.5) < 0.01
+        assert 0.12 < spread(far) < 0.22
+        assert max(far) > 0.9 and min(far) < 0.1
+        assert far != line(1.37, seed=4, octaves=octaves)
+        near = line(0.001, octaves=octaves)
+        assert max(abs(a - b) for a, b in zip(near, near[1:])) < 0.006 * octaves  # no step where a cell ends
+    # Along an axis as across it.
+    assert abs(spread(line(1.37, way=(1, 0, 0))) - spread(line(1.37))) < 0.02
+    whole, fades = line(1.37, octaves=5), line(1.37, octaves=5, width=0.07)
+    assert spread([a - b for a, b in zip(whole, fades)]) < 0.05  # the finest two, half as strong each time
+    assert set(line(1.37, octaves=5, width=0.6)) == {0.5}
+
+
 FRAME_POINT = """
 import palladion.shader;
 export __extern_cpp void framePoint(int* in, float* out) {
@@ -431,3 +485,84 @@ def test_a_frame_point_is_in_the_same_place_at_every_size(tmp_path):
     # Four pixels of the master lie round the preview's one.
     four = [at(x, y, 3840, 2160) for x in (1000, 1001) for y in (400, 401)]
     assert [sum(p[k] for p in four) / 4 for k in (0, 1)] == pytest.approx(at(500, 200, 1920, 1080)[:2], abs=1e-6)
+
+
+SHOWN = """
+import palladion.shader;
+export __extern_cpp void stepped(float* in, float* out) {
+    const Amount a = 0.25 + 0.5 * Amount(in[0], float2(in[1], in[2])) - (1.0 - Amount(0.75));
+    out[0] = a.value; out[1] = a.change; out[2] = step(a, in[3], in[4]);
+}
+export __extern_cpp void alone(float* in, float* out) {
+    const MaterialRecord r = unpackMaterial(Material::lightOnly(float3(in[0], in[1], in[2])).packed(0.5), float3(0.0, 0.0, 1.0));
+    out[0] = r.emitted.x; out[1] = r.emitted.y; out[2] = r.emitted.z; out[3] = float(r.alone); out[4] = float(r.shown);
+}
+export __extern_cpp void answered(float* in, float* out) {
+    const float3 c = float3(in[0], in[1], in[2]);
+    const Answer a = in[3] > 0.0 ? asLight(c) : shown(c);
+    const MaterialRecord r = unpackMaterial(a.packed(0.5), float3(0.0, 0.0, 1.0));
+    out[0] = r.emitted.x; out[1] = r.emitted.y; out[2] = r.emitted.z; out[3] = float(r.alone); out[4] = float(r.shown);
+}
+"""
+
+
+def test_a_step_is_as_soft_as_its_amount_changes(tmp_path):
+    call = on_the_cpu(tmp_path, SHOWN, "stepped")
+
+    def at(*v: float) -> list[float]:
+        out = (ctypes.c_float * 3)()
+        call((ctypes.c_float * 5)(*v), out)
+        return [round(x, 5) for x in out]
+
+    assert at(0.8001, 0.0, 0.0, 0.4, 0.0)[1:] == [0.0, 1.0] and at(0.79, 0.0, 0.0, 0.4, 0.0)[2] == 0.0
+    assert at(0.8, 0.0, 0.0, 0.4, 0.1) == [0.4, 0.0, 0.5]
+    assert at(0.9, 0.3, 0.4, 0.4, 0.1)[1:] == [0.25, 0.784]  # 0.05 over the edge of one that changes by 0.25 a pixel
+
+
+def test_an_answer_keeps_its_parts(tmp_path):
+    out = (ctypes.c_float * 5)()
+    want = pytest.approx([x / 2 for x in as_light([200.0, 0.003, 0.0])] + [1.0, 0.0], rel=1e-6)
+    on_the_cpu(tmp_path, SHOWN, "alone")((ctypes.c_float * 3)(200.0, 0.003, 0.0), out)
+    assert list(out) == want
+    answered = on_the_cpu(tmp_path, SHOWN, "answered")
+    answered((ctypes.c_float * 4)(200.0, 0.003, 0.0, 1.0), out)
+    assert list(out) == want  # light has the exposure on it
+    answered((ctypes.c_float * 4)(1.5, 0.25, 0.0, 0.0), out)
+    assert list(out) == [1.5, 0.25, 0.0, 1.0, 1.0]  # a shown colour hasn't
+
+
+ARRIVING = """
+import palladion.shader;
+import palladion.graph.material_points;
+export __extern_cpp void told(float* in, float* out) {
+    const float3 light = float3(in[0], in[1], in[2]);
+    Arriving at = nothingArrives();
+    at.around = at.rest = at.highlight = at.unshaded = light;
+    uint words[13];
+    writeArriving(&words[0], at);
+    writeArrivingLamp(&words[0], 0u, Amount(1.0), light, float3(0.0, 0.0, 1.0));
+    MaterialNormals n = { float3(0.0, 0.0, 1.0), 0.0, 0.0 };
+    const Arriving o = readArriving(&words[0], 1u, n, 0.5);
+    const float3 v[5] = { o.around, o.rest, o.highlight, o.unshaded, o.lamps[0].light };
+    for (uint k = 0u; k < 15u; ++k) out[k] = v[k / 3u][k % 3u];
+}
+"""
+
+
+def test_a_painted_surface_is_told_of_light_in_its_own_primaries(tmp_path):
+    """What arrives is turned back once, whatever part of it; and a light that sRGB's primaries do not hold is told as it is, with a
+    part below 0, and not held."""
+    call = on_the_cpu(tmp_path, ARRIVING, "told")
+
+    def told(light) -> list[float]:
+        out = (ctypes.c_float * 15)()
+        call((ctypes.c_float * 3)(*light), out)
+        assert list(out) == list(out[:3]) * 5
+        return list(out[:3])
+
+    for c in ([4.0, 4.0, 4.0], [1.0, 0.3, 0.02], [0.05, 0.42, 0.40]):
+        assert told([x / 2 for x in as_light(c)]) == pytest.approx(c, abs=0.006 * max(c))
+    assert told([4.0, 4.0, 4.0]) == [8.0, 8.0, 8.0]
+    # A lamp as red as Rec. 2020's own red on paint of that colour.
+    red = told([1.0, 0.0, 0.0])
+    assert red == pytest.approx([2 * 1.660491, -2 * 0.124550, -2 * 0.018151], abs=1e-3)

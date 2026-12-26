@@ -37,9 +37,10 @@ struct Pipelines {
 bool fits(const graph::FitContext&);
 /// The work counts of `pass`, on a frame that fits.
 std::vector<graph::Count> counts(const void* frame, std::uint32_t width, std::uint32_t height);
-/// The bytes of the slots, or why this frame's view cannot be drawn. No counts.
-graph::Sizes sizes(const graph::SizeContext&);
-void upload(const graph::CpuContext&);
+/// The bytes of the slots, or why this frame's view cannot be drawn. No counts. `shades`: whether the raster's own fragments
+/// light the surfaces (pipeline()'s, and not id_step.h's), which then are given lamps that addLight does not know.
+graph::Sizes sizes(const graph::SizeContext&, bool shades);
+void upload(const graph::CpuContext&, bool shades);
 void record(graph::RecordContext&, const Pipelines&);
 
 /// The same for a node that draws several views of a frame, each with slots like these, in passes whose first uses are

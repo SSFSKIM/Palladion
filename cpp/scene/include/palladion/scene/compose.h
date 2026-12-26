@@ -57,4 +57,11 @@ Anchored anchored(const Affine2d& composed, const Vec2& anchor);
 /// composing.
 std::optional<Draw2> composed_draw(const Draw2& d, const std::optional<OverlayHeader>& header);
 
+/// The frame with its layers in the world as draws of its overlay, below the overlay's own and from back to front, each
+/// where the scene's camera sees it at the frame's one instant: what a consumer shows that asks which draw is where. The
+/// lens's blur, the shutter's, and a layer's own opacity, brightness and blend are not in it. `d` itself where it has none.
+std::shared_ptr<const FrameDescription> laid_flat(std::shared_ptr<const FrameDescription> d);
+/// The frame with all it draws, no light on it and no surface of an author's shader. `d` itself where it has neither.
+std::shared_ptr<const FrameDescription> without_light(std::shared_ptr<const FrameDescription> d);
+
 }  // namespace palladion::scene

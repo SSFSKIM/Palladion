@@ -13,6 +13,7 @@
 #include "palladion/eval/morph_bake.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/resources.h"
+#include "palladion/eval/scene.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/step_bake.h"
 #include "palladion/eval/time.h"
@@ -359,7 +360,15 @@ std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
     }
     return std::nullopt;
   }
-  return closed_so_far(diagnostics);
+  auto built = closed_so_far(diagnostics);
+  // A time of its own (Node.shown_frame, own_time) is an expression of anything, and what it gives is known here.
+  const auto own = [](const auto& n) { return n->shown_frame || n->own_time; };
+  if (built && std::any_of(nodes.begin(), nodes.end(), own)) {
+    const auto container = parse_container(built->file, Verify::Structure, diagnostics);
+    const auto evaluator = container ? eval::SceneEvaluator::create(*container, diagnostics) : std::nullopt;
+    if (!evaluator || !evaluator->own_times_hold(diagnostics)) return std::nullopt;
+  }
+  return built;
 }
 
 namespace {
@@ -394,11 +403,12 @@ bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
   const bool narrations = eval::check_narrations(build.view(), diagnostics);
   const bool generated = eval::check_generated(build.view(), diagnostics);
   const bool sounds = eval::check_sounds(build.view(), diagnostics);
+  const bool footage = eval::check_footage(build.view(), diagnostics);
   // Before any bake: a spring's track that reads a morph (C3 AD8) or a stepped value (C3 AD13):
   // springs bake before both.
   const bool springs = eval::check_springs_before_morphs(build.view(), diagnostics);
   const bool steps = eval::check_springs_before_steps(build.view(), diagnostics);
-  return expressions && tracks && resources && narrations && generated && sounds && springs && steps;
+  return expressions && tracks && resources && narrations && generated && sounds && footage && springs && steps;
 }
 
 bool solve_stage(PackageBuild& build, Diagnostics& diagnostics) {

@@ -213,9 +213,9 @@ class Body : public Target {
     code_.w.insert(code_.w.end(), args);
     return {r, t};
   }
-  // The core arithmetic: rounded once an operation, and never two as one, where `exact_`.
+  // The core arithmetic: rounded once an operation, and never two as one (kernels.h).
   V rounded(V v) {
-    if (exact_ && v.ty == Ty::F) deco_.op(OpDecorate, {v.id, DecNoContraction});
+    if (v.ty == Ty::F) deco_.op(OpDecorate, {v.id, DecNoContraction});
     return v;
   }
   V core(ExprOp op, Ty t, V a, V b) { return rounded(inst(find_lowering(static_cast<std::uint32_t>(op))->spirv, t, {a.id, b.id})); }
@@ -227,7 +227,6 @@ class Body : public Target {
     return {r, Ty::F};
   }
 
-  bool exact_ = false;
   std::uint32_t next_ = 1;
   std::uint32_t glsl_ = 0, tBool_ = 0, tU32_ = 0, tF32_ = 0, pBufU_ = 0, pBufF_ = 0;
   std::uint32_t pFnF_ = 0, pFnU_ = 0, pFnB_ = 0;

@@ -1,0 +1,4 @@
+#!/bin/bash
+# s5eng_build.sh <version> ["BAKED=0 MARKS=1 ..."]: the package out/<version>/shot5_engine.pldn on palladion-eng4, without a card
+cd "$(dirname "$0")"; H=palladion-eng4; rsync -a shot5_engine*.py shot5_engine*.slang $H:c1/cin3d-s5-eng/
+ssh -o ConnectTimeout=120 $H "cd ~/c1/cin3d-s5-eng; [ -f s5/s5_sky2.png ] || cp bay/s5_sky2.png s5/; d=\$HOME/c1/cin3d-engine-50; eval \"\$(\$d/tools/env --print)\"; export PYTHONDONTWRITEBYTECODE=1 PALLADION_BLOB_ROOT=\$HOME/c1/cin3d-s5-eng/blobs PALLADION_DAEMON=\$d/build/release/bin/palladiond PALLADION_RUNTIME_DIR=/tmp/cin3d-s5-e PALLADION_CACHE_DIR=\$HOME/c1/cin3d-s5-eng/cache PALLADION_DAEMON_IDLE_EXIT=25 PATH=\$d/build/release/bin:\$PATH $2; mkdir -p -m700 \$PALLADION_RUNTIME_DIR; time timeout 900 nice -n 5 python3 shot5_engine.py --build --out out/$1; ls -la out/$1" 2>&1 | cut -c1-900 | tail -${TAILN:-30}

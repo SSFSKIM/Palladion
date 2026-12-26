@@ -181,4 +181,107 @@ TapeResult run_tape(std::span<const std::uint32_t> t, float u, float v, std::spa
   return out;
 }
 
+std::array<TapePlaces, 3> run_tape_over(std::span<const std::uint32_t> t, const TapePlaces& u, const TapePlaces& v, std::span<const float> leaves) {
+  struct Lanes {
+    TapePlaces v;
+    bool one;  // the same at all places: the first says it, and the others may hold nothing
+    void spread() {
+      if (one) v.fill(v[0]), one = false;
+    }
+  };
+  std::array<Lanes, kTapeRegisters> reg;
+  for (Lanes& r : reg) r.v[0] = 0, r.one = true;
+  std::uint32_t counter[kTapeCounters] = {};
+  std::array<TapePlaces, 3> out{};
+  const std::uint32_t n = t[0];
+  std::uint32_t pc = 1;
+  while (pc <= n) {
+    const std::uint32_t* w = &t[4 * pc];
+    const std::uint32_t op = w[0] & 255u, d = (w[0] >> 8) & (kTapeRegisters - 1);
+    Lanes &A = reg[w[1] & (kTapeRegisters - 1)], &B = reg[w[2] & (kTapeRegisters - 1)], &C = reg[w[3] & (kTapeRegisters - 1)], &to = reg[d];
+    ++pc;
+    const auto same = [&](float value) { to.v[0] = value, to.one = true; };
+    const auto one = [&](const auto& f) {
+      if (A.one) return same(f(A.v[0]));
+      for (std::size_t i = 0; i < kTapePlaces; ++i) to.v[i] = f(A.v[i]);
+      to.one = false;
+    };
+    const auto two = [&](const auto& f) {
+      if (A.one && B.one) return same(f(A.v[0], B.v[0]));
+      A.spread(), B.spread();
+      for (std::size_t i = 0; i < kTapePlaces; ++i) to.v[i] = f(A.v[i], B.v[i]);
+      to.one = false;
+    };
+    switch (static_cast<TapeOp>(op)) {
+      case TapeOp::Const: same(std::bit_cast<float>(w[1])); continue;
+      case TapeOp::Leaf: same(leaves[w[1]]); continue;
+      case TapeOp::Param: to.v = w[1] == 0 ? u : v, to.one = false; continue;
+      case TapeOp::LoopIndex: same(static_cast<float>(counter[w[1] & (kTapeCounters - 1)])); continue;
+      case TapeOp::LoopBegin:
+        counter[w[2] & (kTapeCounters - 1)] = 0;
+        if (w[1] == 0) pc = w[3];
+        continue;
+      case TapeOp::LoopEnd:
+        if (++counter[w[1] & (kTapeCounters - 1)] < w[3]) pc = w[2];
+        continue;
+      case TapeOp::Mov: one([](float a) { return a; }); continue;
+      case TapeOp::Out:
+        if (d < 3) A.spread(), out[d] = A.v;
+        continue;
+      default: break;
+    }
+    switch (static_cast<ExprOp>(op)) {
+      case ExprOp::Add: two([](float a, float b) { return a + b; }); break;
+      case ExprOp::Sub: two([](float a, float b) { return a - b; }); break;
+      case ExprOp::Mul: two([](float a, float b) { return a * b; }); break;
+      case ExprOp::Div: two([](float a, float b) { return a / b; }); break;
+      case ExprOp::Neg: one([](float a) { return -a; }); break;
+      case ExprOp::Pow: two(pow_value); break;
+      case ExprOp::Sin: one(fsin); break;
+      case ExprOp::Cos: one(fcos); break;
+      case ExprOp::Tan: one([](float a) { return std::tan(a); }); break;
+      case ExprOp::Asin: one([](float a) { return std::asin(a); }); break;
+      case ExprOp::Acos: one([](float a) { return std::acos(a); }); break;
+      case ExprOp::Atan: one([](float a) { return std::atan(a); }); break;
+      case ExprOp::Atan2: two(atan2_value); break;
+      case ExprOp::Sinh: one([](float a) { return std::sinh(a); }); break;
+      case ExprOp::Cosh: one([](float a) { return std::cosh(a); }); break;
+      case ExprOp::Tanh: one([](float a) { return std::tanh(a); }); break;
+      case ExprOp::Exp: one([](float a) { return std::exp(a); }); break;
+      case ExprOp::Log: one([](float a) { return std::log(a); }); break;
+      case ExprOp::Sqrt: one([](float a) { return std::sqrt(a); }); break;
+      case ExprOp::Abs: one([](float a) { return std::fabs(a); }); break;
+      case ExprOp::Floor: one([](float a) { return std::floor(a); }); break;
+      case ExprOp::Ceil: one([](float a) { return std::ceil(a); }); break;
+      case ExprOp::Mod: two([](float a, float b) { float k = 0; return mod_value(a, b, k); }); break;
+      case ExprOp::Min:
+        two([](float a, float b) { return std::isnan(a) ? a : std::isnan(b) ? b : a < b || (a == b && std::signbit(a)) ? a : b; });
+        break;
+      case ExprOp::Max:
+        two([](float a, float b) { return std::isnan(a) ? a : std::isnan(b) ? b : b < a || (a == b && !std::signbit(a)) ? a : b; });
+        break;
+      case ExprOp::Sampled: one([&](float a) { return sampled(t, &t[w[2]], {a}).v; }); break;
+      case ExprOp::Lt: two([](float a, float b) { return a < b ? 1.0f : 0.0f; }); break;
+      case ExprOp::Le: two([](float a, float b) { return a <= b ? 1.0f : 0.0f; }); break;
+      case ExprOp::Eq: two([](float a, float b) { return a == b ? 1.0f : 0.0f; }); break;
+      case ExprOp::Not: one([](float a) { return a != 0.0f ? 0.0f : 1.0f; }); break;
+      case ExprOp::And: two([](float a, float b) { return a != 0.0f && b != 0.0f ? 1.0f : 0.0f; }); break;
+      case ExprOp::Or: two([](float a, float b) { return a != 0.0f || b != 0.0f ? 1.0f : 0.0f; }); break;
+      case ExprOp::Select: {
+        if (A.one) {
+          const Lanes& from = A.v[0] != 0.0f ? B : C;
+          if (from.one) same(from.v[0]);
+          else to = from;
+          break;
+        }
+        A.spread(), B.spread(), C.spread();
+        for (std::size_t i = 0; i < kTapePlaces; ++i) to.v[i] = A.v[i] != 0.0f ? B.v[i] : C.v[i];
+        to.one = false;
+      } break;
+      default: break;
+    }
+  }
+  return out;
+}
+
 }  // namespace palladion::render::expr

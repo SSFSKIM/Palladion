@@ -119,6 +119,26 @@ head = P.Drawings({"reading": reading, "rising": rising, "front": front}, marks=
 scene.play(P.Act(scholar, {0: READING, .5: LIFTED, .9: LOOKING}))      # the marks go smoothly, the drawing changes once
 ```
 
+- The files stand in a row by the numbers in their names. Without `trace=True` they are pictures, which bend as well, by what is painted of them.
 - A drawing is bent by its marks, and what lies between follows smoothly; it needs no bones. A mark is a named part like a joint: it moves, follows a value, is in a pose, springs.
 - Between two poses with different drawings the marks go from one to the other, and the drawing changes at the fastest frame; `P.Act(..., change="blink")` waits for the eyes.
 - `palladion parts` draws a sheet of the bends between two drawings and says where one folds. The answer to a fold is another drawing between them.
+
+## The same words for a solid figure
+
+Settled 2026-12-25 by `C2-rigs` and the root's writer, for `PC-characters-3d`: a film's drawn girl and its solid one are directed with one vocabulary. Angles are radians (`20*P.DEGREES`), as everywhere in the SDK.
+
+**Words of the figure,** the same for both: `P.Act(who, {second: pose})` with `push`, `overlap` and `times`; a pose as a value (`|`, `P.mix`, `.mirrored()`, `.only()`); expressions by name with amounts (`{"happy": 1, "surprised": .6}`); `blink`; `look_at(thing, head=.8)`; `turn`, `nod`, `tilt`; `alive` (breathes, shifts its weight, blinks); `P.Walk(who, to=, mood=, stride=, bounce=, lean=)`; `hand.reach(point)` and `.release()`, `{"right hand": {"at": "mouth"}}`; `P.Spring` for what hangs. To come for both: holding a thing with named fingers, a breath that is directed (a sigh, a held one), and speech, which follows bodies, faces and animals.
+
+**Words of the drawing,** which a solid figure has no use for: `P.Drawings`, `along=`, `marks=`, `over=`, `behind=`, `ink=`, `view=`, and `eyes=`, `brows=`, `mouth=` as places read off a picture.
+
+**Where a drawn figure's word doesn't fit a solid one.** Today's words stay; the figure's own come beside them, and no scene breaks:
+
+| Written today | What it means | The figure's word |
+|---|---|---|
+| `{"right shoulder": 110*D}` | a turn in the picture's plane from how it was drawn | where the limb points, in the body's own directions: forward, up, aside |
+| `{"right arm": {"stretch": .7}}` | drawn shorter, so that it comes towards us | the same word: a part of the arm's direction is forward. A drawing seen from the front shows that part as shortening, so one word may give both of these two |
+| `elbow.bend = -1` | a side of the picture | where the elbow points, in the same directions |
+| `turn` of a `P.Face`, from how it was drawn; of a `P.Head`, from facing us | | from the body's own front; towards us is a target, `look_at(camera)` |
+
+`look=(.5, .1)`, a share of the eye's travel, stays as an amount; `look_at` is the word to teach.

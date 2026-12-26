@@ -1,10 +1,14 @@
-// A Mac's surfaces under lamps that addLight (tier1_geometry.slang) does not know: a rectangle, a sun of a stated width. Each
+// A Mac's surfaces under lamps that addLight (tier1_geometry.slang) does not know: a rectangle, a ball, a sun of a stated width. Each
 // lamp of such a view by its own function, as engine.lit3d has it, with all of its light arriving; what comes from all round
 // as sceneRadiance has it.
 #pragma once
 #include "light/lamps.slang"
+#include "light/reach.slang"
 
-float3 wholeRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
+static uint sThing = 0u;  // whose fragment it is: a draw's or a card's number
+void shadingThing(uint thing) { sThing = thing; }
+
+PER_PIXEL float3 wholeRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
     __target_switch {
     case metal:
         if (gScene.step.whole != 0u) {
@@ -19,8 +23,12 @@ float3 wholeRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front)
             }
             float3 light = s.emitted + evenLight(s, lobe, openLight(n) * (1.0 - d.params.z)).total();
             Lamp* lamps = (Lamp*)(uint64_t(gScene.draws) + uint64_t(gScene.step.whole));
+            const PixelOn pixel = { ddx(world), ddy(world) };  // for the rim of a ball's cone
+            uint2 mine = ~0u;
+            if (gScene.step.reach != 0u) mine = lampsThatLight((uint*)(uint64_t(gScene.draws) + uint64_t(gScene.step.reach)), sThing);
             for (uint k = 0; k < gScene.step.band.y; ++k) {
-                const LampLight one = lampLight<1u << kLampDirectional | 1u << kLampSun | 1u << kLampRectangle>(s, lobe, lamps[k]);
+                if (!hasLamp(mine, k)) continue;
+                const LampLight one = lampLight<1u << kLampDirectional | 1u << kLampSun | 1u << kLampRectangle | 1u << kLampSphere>(s, lobe, lamps[k], pixel);
                 if (one.cosine > 0.0) light += one.total();
             }
             return light;
