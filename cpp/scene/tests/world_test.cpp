@@ -69,7 +69,7 @@ TEST(SceneWorld, ItsContentHoldsWhateverTheCameraDoes) {
 TEST(SceneWorld, AnOpenShutterGivesThreeMapsAndOneInstantOfEverythingElse) {
   World w;
   const auto l = w.layer(10), sharp = w.layer(15), still = w.square(l), flat = w.square(w.view);
-  w.square(sharp);
+  w.square(sharp), w.square(l);
   w.node(sharp).world[0]->shutter = S::LayerShutter::Sharp;
   w.s.tween(w.camera, P::Translation, w.span(0, 10), constant({0, 0, 20}), constant({10, 0, 20}));
   w.s.tween(flat, P::Translation, w.span(0, 10), constant({0, 0, 0}), constant({10, 0, 0}));
@@ -91,6 +91,51 @@ TEST(SceneWorld, AnOpenShutterGivesThreeMapsAndOneInstantOfEverythingElse) {
   const auto rest = described(o, 15, 8);
   ASSERT_EQ(rest->world.size(), 2u);
   EXPECT_EQ(rest->world[1].seen.size(), 1u) << "nothing moves";
+}
+
+// A move of a group is written on each of its parts: one that takes all of them along is the layer's.
+TEST(SceneWorld, AMoveOfAllItsPartsIsTheLayersAndSmearsIt) {
+  const auto seen = [](bool all, bool own, double shift, void (*also)(World&, std::uint32_t) = nullptr) {
+    World w;
+    const auto l = w.layer(20), a = w.square(l), inner = w.s.group(l), c = w.square(l);
+    w.square(inner, 0, 2);
+    if (also) also(w, c);
+    if (own) w.s.tween(l, P::Translation, w.span(0, 10), constant({0, 0, 0}), constant({10, 0, 0}));
+    for (const auto n : {a, inner, c})
+      if (n != c || all) {
+        w.s.tween(n, P::Translation, w.span(0, 10), constant({0, 0, 0}), constant({shift, 0, 0}));
+        w.s.tween(n, P::Angle, w.span(0, 10), constant({0}), constant({shift}));
+      }
+    const Opened o = opened(w, 20);
+    const auto d = described(o, 4, 8);
+    std::vector<std::array<double, 6>> out;
+    if (d && d->world.size() == 1)
+      for (const auto& m : d->world[0].seen) out.push_back(m.transform);
+    return out;
+  };
+  EXPECT_EQ(seen(false, false, 1).size(), 1u) << "one stays behind";
+  EXPECT_EQ(seen(false, false, 1, [](World& w, std::uint32_t c) { w.s.base(c, P::Visible, constant({0})); }).size(), 3u) << "and isn't shown";
+  const auto turned = seen(true, false, 1);
+  ASSERT_EQ(turned.size(), 3u);
+  // From where they stand in the middle, at 4.25, to where they stood as it opened, at 4: back by .025 radians about (.425, 0).
+  EXPECT_NEAR(turned[0][1], std::sin(-0.025), 1e-7);
+  EXPECT_NEAR(turned[0][0] * 0.425 + turned[0][4], 0.4, 1e-7);
+  EXPECT_NEAR(turned[1][4], 0, 1e-9);
+  EXPECT_NEAR(turned[2][1], std::sin(0.025), 1e-6);
+  const auto both = seen(true, true, 1);
+  ASSERT_EQ(both.size(), 3u);
+  EXPECT_NEAR(both[0][0] * 0.425 + both[0][4], 4.4, 1e-7);
+
+  // Deeper parts of a tilted group move across as they move ahead.
+  World w;
+  const auto l = w.layer(20), tilted = w.s.group(l), c = w.square(tilted);
+  w.s.base(tilted, P::Rotation, constant({0, std::sin(0.25), 0, std::cos(0.25)}));
+  w.s.tween(c, P::Translation, w.span(0, 10), constant({0, 0, 0}), constant({0, 0, 10}));
+  const Opened o = opened(w, 20);
+  const auto d = described(o, 4, 8);
+  ASSERT_TRUE(d && d->world.size() == 1);
+  ASSERT_EQ(d->world[0].seen.size(), 3u);
+  EXPECT_NEAR(d->world[0].seen[0].transform[4], -0.25 * std::sin(0.5), 1e-7);
 }
 
 // Under a finish a layer lies over it while it is fixed to the frame, and under it before; a frame with a world has its

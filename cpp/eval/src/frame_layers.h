@@ -130,6 +130,9 @@ class FrameLayers {
   std::optional<Drawing> drawing(std::uint32_t l, double width);
   /// Plane::map from the places at each moment, or at the middle for one that is sharp.
   std::vector<Mat4> over_the_shutter(bool sharp, const std::function<std::optional<Mat4>(std::int64_t)>& map_at);
+  /// The one move, in the layer's own space, that takes all of what layer l shows from where it stands in the middle of the shutter to
+  /// where it stands at `t`: a group's, which is written on each of its parts. The identity where they part.
+  std::array<double, 6> together(std::uint32_t l, std::int64_t t);
 
   const SceneEvaluator::Impl& e_;
   const bool whole_;
