@@ -667,7 +667,8 @@ TEST(Jobs, TheLaneOfEachJob) {
   EXPECT_EQ(of[Lane::Device], (Names{"chunk_encode", "chunk_plan", "render"}));
 }
 
-/// A slide with an equation and a label over it, as the builder sends it.
+/// A slide with an equation and a label over it, as the builder sends it. `line`: both painted, the label at that line of the
+/// script, so that lint finds the one on the other and says where.
 Bytes captioned_square(std::int64_t frames, const std::string& equation, std::uint32_t line = 0) {
   et::Package p;
   const std::uint32_t sq = p.path(0, et::unit_square());
@@ -685,9 +686,11 @@ Bytes captioned_square(std::int64_t frames, const std::string& equation, std::ui
   t.source = "about " + equation;
   t.style = std::make_unique<S::TextStyleT>(style);
   text.Set(std::move(t));
-  p.add(std::move(math), 0, "MathTex");
-  const std::uint32_t caption = p.add(std::move(text), 0, "Text");
-  if (line) p.pkg->composition->nodes[caption]->provenance = et::at_line(line);
+  const std::uint32_t formula = p.add(std::move(math), 0, "MathTex"), caption = p.add(std::move(text), 0, "Text");
+  if (line) {
+    for (const std::uint32_t n : {formula, caption}) p.base(n, S::PropertyId::FillOpacity, et::constant({1.0}));
+    p.pkg->composition->nodes[caption]->provenance = et::at_line(line);
+  }
   const std::uint32_t slide = p.frames(frames, "slide");
   p.t().root = slide;
   p.tween(sq, S::PropertyId::Translation, slide, et::constant({-3, 0, 0}), et::constant({3, 0, 0}));
@@ -747,13 +750,11 @@ TEST(Jobs, WhatNeedsNoDeviceRunsSideBySide) {
   for (std::thread& t : threads) t.join();
 }
 
-// Two requests that name one path: whichever ends first, the later one's file stays, as it did when jobs ran one after
-// another. Each is answered for its own.
 // A package's hash is that of what it shows, without the lines of the script; what lint finds names them.
 TEST(Jobs, FindingsOfOnePictureNameTheLinesOfTheScriptThatAsks) {
   Daemon daemon;
-  std::map<std::string, std::string> first = edit(daemon, captioned_square(20, "x^2", 11)),
-                                     moved = edit(daemon, captioned_square(20, "x^2", 23));
+  std::map<std::string, std::string> first = edit(daemon, captioned_square(180, "x^2", 11)),
+                                     moved = edit(daemon, captioned_square(180, "x^2", 23));
   EXPECT_EQ(first["build"], moved["build"]);
   EXPECT_NE(first["lint"].find("TEXT_OVERLAP"), std::string::npos) << first["lint"];
   EXPECT_NE(first["storyboard"].find(":11: "), std::string::npos) << first["storyboard"];
@@ -761,6 +762,8 @@ TEST(Jobs, FindingsOfOnePictureNameTheLinesOfTheScriptThatAsks) {
   EXPECT_EQ(moved["storyboard"].find(":11: "), std::string::npos);
 }
 
+// Two requests that name one path: whichever ends first, the later one's file stays, as it did when jobs ran one after
+// another. Each is answered for its own.
 TEST(Jobs, TheLatestRequestsFileStays) {
   Daemon daemon;
   const fs::path out = daemon.dir / "scene.pldn";

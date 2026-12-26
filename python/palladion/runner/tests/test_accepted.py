@@ -181,7 +181,7 @@ def test_the_checks_go_on_beside_the_pictures_and_are_told_whatever_becomes_of_t
         assert name == "lint" and self.label == "lint" and self.package_hash == ""
         assert drawing.wait(20), "the sheet waited for the checks"
         if sheet == "both lost":
-            raise runner.JobFailed("the checks were lost too")
+            raise DaemonError("the checks were lost too")
         if sheet == "stopped":
             hold.wait(20)
         b = flatbuffers.Builder(64)
