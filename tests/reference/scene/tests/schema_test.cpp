@@ -54,6 +54,9 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                  "lights", "casts", "picture", "unseen", "caps"}},  // of the picture the rest
       {"Lines", {"table", "place", "line", "dots", "closed", "width_in", "cap", "covers", "casts_shadows", "most_smear", "width", "color", "light", "shown", "start", "end", "along"}},
       {"Things", {"only", "but"}},
+      {"SampledField", {"axes", "columns", "samples", "sample_step", "flow"}},
+      {"Column", {"name", "kind", "width", "source", "data", "formula", "rate",
+                  "maker", "least", "greatest"}},  // refused
       {"SkyCap", {"direction", "half_angle", "level"}},
   };
   for (const auto& [table, names] : known) EXPECT_EQ(fields(table), names) << table;
@@ -62,6 +65,7 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
 TEST(ExactSceneSchema, EveryValueIsKnown) {
   const std::map<std::string, Names> known = {
       {"LineWidth", {"Frame", "Space"}},
+      {"ColumnSource", {"Constant", "Sampled", "Formula", "Made"}},
       {"LineCap", {"Butt", "Round", "Square"}},
       {"LightKind", {"Directional", "Environment", "Rectangle", "Sky", "Fill", "Ball"}},
       {"SurfaceSource", {"NONE", "ParametricSurface", "MeshResource", "SampledMesh", "SkinnedMesh"}},
