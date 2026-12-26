@@ -102,6 +102,12 @@ inline std::string roomWaitsLine(const RoomWaits& w) {
   return b;
 }
 
+// The slots of the process's recordings that shared memory with another (gpu.h, Recording::sharedSlots).
+inline std::atomic<std::uint64_t>& slotsThatShared() {
+  static std::atomic<std::uint64_t> n{0};
+  return n;
+}
+
 inline const char* obstacleName(gpu::RoomObstacle o) {
   switch (o) {
     case gpu::RoomObstacle::None: return "none";
@@ -570,7 +576,10 @@ inline Recorded recordWaiting(gpu::Device& d, std::shared_ptr<gpu::Frame>& frame
         });
         !e.empty())
       return done(e);
-    if (out.rec->state() == gpu::RecordingState::Recording) return done({});
+    if (out.rec->state() == gpu::RecordingState::Recording) {
+      slotsThatShared() += out.rec->sharedSlots();
+      return done({});
+    }
     const gpu::Refusal r = out.rec->refused();
     const std::string text = out.rec->refusal();
     out.rec.reset();  // the refused recording goes before the next call
