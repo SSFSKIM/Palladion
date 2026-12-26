@@ -117,6 +117,9 @@ void expect_laid(const OverlayStep& layered, const OverlayStep& plain, const std
     if (g.mask == MaskKind::Alpha)
       for (std::size_t n = g.mask_first; n < g.last; ++n) unseen.insert(n);
   }
+  for (const DrawGroup& g : b.groups)  // but one by luminance shows its own, wherever it lies
+    if (g.mask == MaskKind::Luminance)
+      for (std::size_t n = g.mask_first; n < g.last; ++n) unseen.erase(n);
   for (std::size_t n = 0; n < b.draws.size(); ++n)
     if (b.draws[n].color[3] == 0 || b.draws[n].opacity == 0) unseen.insert(n);
   for (std::size_t n = 0; n < a.draws.size(); ++n) {
@@ -338,6 +341,25 @@ TEST(SceneLayers, AGroupThatFadesIsOnePictureThatFades) {
     EXPECT_EQ(got[30], (by == P::Opacity ? Sizes{3, 4} : Sizes{3, 4, 2})) << "two draws that lie over each other don't fade as one";
     EXPECT_EQ(got[50], (by == P::Opacity ? Sizes{6} : Sizes{9})) << "what an opacity of 0 hides is not drawn";
   }
+}
+
+// A mask by alpha that is masked by light itself keeps that light, though all that shows has one colour.
+TEST(SceneLayers, AMaskInAMaskKeepsItsLight) {
+  Package s;
+  Spans span{s, {}};
+  auto& nodes = s.pkg->composition->nodes;
+  const auto page = s.group();
+  s.tween(page, P::Translation, span(0, 30), constant({0, 0, 0}), constant({3, 1, 0}));
+  s.tween(page, P::LayerOpacity, span(0, 30), constant({1}), constant({0.2}));
+  for (int k = 0; k < 4; ++k) sheet(s, page);
+  const auto mask = s.group(page), light = s.group(mask);
+  nodes[mask]->part = S::Part::Mask, nodes[page]->mask_kind = S::MaskKind::Alpha;
+  nodes[light]->part = S::Part::Mask, nodes[mask]->mask_kind = S::MaskKind::Luminance;
+  sheet(s, mask);
+  s.base(sheet(s, light), P::FillColor, constant({1, 0.5, 0.25}));
+  const auto got = frames_of(told(s, span, 30), "a mask in a mask");
+  ASSERT_EQ(got.size(), 30u);
+  for (const Sizes& f : got) EXPECT_EQ(f, Sizes{6});
 }
 
 // A shot of several planes, each with its own speed, that an iris opens on and that fades: its planes are kept, and are
