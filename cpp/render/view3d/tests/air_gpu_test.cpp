@@ -592,6 +592,9 @@ struct CloudShot {
   U width = 160, height = 90;
   float divide = 1;
   bool light = false;  // it sends light, which the look develops, and is no colour as shown
+  struct Bulb { D3 at; float lumens; };
+  std::vector<Bulb> bulbs;
+  std::uint64_t lamps = ~std::uint64_t{0};
 };
 std::shared_ptr<const scene::FrameDescription> describe(const CloudShot& s) {
   const auto unit = [](D3 v) { return 1 / std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) * v; };
@@ -607,6 +610,15 @@ std::shared_ptr<const scene::FrameDescription> describe(const CloudShot& s) {
                      schema::Projection::Perspective, float(s.fov), 0, float(far * 1e-6), float(far)});
   b.view(v);
   b.light({{float(s.sun_at[0]), float(s.sun_at[1]), float(s.sun_at[2])}, s.sun, 1});
+  for (const auto& bulb : s.bulbs) {
+    scene::Lamp l{.kind = schema::LightKind::Ball};
+    l.angular_size = 0, l.casts_shadows = false;
+    scene::LampValue v;
+    v.direction = {0, 0, 1}, v.color = {1, 1, 1}, v.strength = bulb.lumens, v.angle = 2 * std::numbers::pi_v<float>;
+    for (std::size_t k = 0; k < 3; ++k) v.at[k] = float(bulb.at[k] - s.eye[k]);
+    l.value.values = {v};
+    b.lamp(std::move(l));
+  }
   scene::Within<scene::SkyValue> sky;
   sky.values = {{s.overhead, s.horizon, s.ground}};
   b.sky(sky);
@@ -614,7 +626,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const CloudShot& s) {
   cloud->hash = scene::cloud_hash(*cloud);
   scene::Pose at = placed({}, {1, 1, 1});
   scene::Density d = density(Kind::Cloud, true, s.light ? kScene : kShown, s.colour, s.amount, at, s.divide);
-  d.cloud = cloud, d.lit = true;
+  d.cloud = cloud, d.lit = true, d.lamps = s.lamps;
   b.density(d);
   b.origin({s.eye[0], s.eye[1], s.eye[2]});
   b.overlay_step({});
@@ -692,6 +704,31 @@ TEST(AirGpu, ThroughACloudsEdgeThePageKeepsItsColour) {
   std::printf("[air] a cloud before a page of its sky's colour: rms %.2f of 255, at most %.1f\n", std::sqrt(sum / double(3 * got.size() / 4)), most);
   EXPECT_LT(std::sqrt(sum / double(3 * got.size() / 4)), 1.5);
   EXPECT_LT(most, 8);
+}
+// A bulb beside a cloud lights the side that it stands on, and nothing of a cloud that it is told to leave out.
+TEST(AirGpu, ABulbLightsTheNearSideOfACloudAndLeavesOutWhatItIsTold) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  CloudShot s;
+  s.cloud.balls = {{{0, 0, .1f}, 1}, {{-1.15f, .1f, -.1f}, .75f}, {{1.1f, -.1f, -.05f}, .8f}, {{.35f, -.3f, .75f}, .7f}};
+  s.cloud.billow = .45f, s.amount = 40;
+  s.eye = {0, -9, .3}, s.look = {0, 0, .2}, s.fov = .45;
+  s.bulbs = {{{-3.5, -1.5, .4}, 40}};
+  const auto halves = [&](std::array<double, 2>& mean) {
+    std::vector<std::uint8_t> got;
+    draw(describe(s), {.width = s.width, .height = s.height}, got);
+    for (std::size_t i = 0; i < got.size() / 4; ++i) mean[i % s.width >= s.width / 2] += linear(got[4 * i + 1] / 255.) / double(got.size() / 8);
+  };
+  std::array<double, 2> lit{}, out{};
+  ASSERT_NO_FATAL_FAILURE(halves(lit));
+  s.lamps = 1;  // the sun, which is dark
+  ASSERT_NO_FATAL_FAILURE(halves(out));
+  std::printf("[air] a cloud beside a bulb: %.4f on its side, %.4f on the other; left out %.5f\n", lit[0], lit[1], out[0] + out[1]);
+  EXPECT_GT(lit[0], .01);
+  EXPECT_GT(lit[0], 2 * lit[1]);
+  EXPECT_LT(out[0] + out[1], 1e-4);
 }
 // Scenes of the study (docs/doperpowers/ledgers/2026-12-25-clouds), for a look and its numbers: PLD_CLOUD_SCENES names their files.
 TEST(AirGpu, CloudsOfTheStudy) {
