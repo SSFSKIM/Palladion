@@ -75,7 +75,7 @@ const tile_sort::Where kTiles = {.values = SlotRef::own(Values), .own = {}, .lis
                                  .queue = SlotRef::own(Queue), .second = {}, .finished = {}, .overlays = SlotRef::own(Refs)};
 
 lines_step::Where lines_at(const Member& m, U product) {
-  const U first = m.lines_slots(), own = first + (m.lined ? 0 : U(lines_step::kSlots));
+  const U first = m.lines_slots(), own = first + (m.lined ? 2 * lines_step::kParts : U(lines_step::kSlots));
   return {SlotRef::own(Tables), SlotRef::own(Values), SlotRef::own(Refs), motion(ViewLists), motion(ViewKinds), {SlotRef::own(own), SlotRef::own(own + 1)},
           std::nullopt, SlotRef::input(Formulas, std::int32_t(product)), first, m.lined};
 }
