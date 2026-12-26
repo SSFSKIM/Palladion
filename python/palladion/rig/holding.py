@@ -541,7 +541,7 @@ class Hands:
             acts = [(w, plans) for w, plans in of.plans.items() if w is not when and w.play == when.play]
             return [(n, when.own(w.seconds(t)), lambda s, where=where, w=w: where(w.own(when.seconds(s))), lambda s, where=where, w=w: where.hand(w.own(when.seconds(s)))) for w, plans in acts for n, t, where in plans if of.hands[n - 1][0]() is not it]
 
-        taken = {}  # when a hand took what it has
+        known = {}  # since when this figure knows where a thing lies: as a hand of its own took it or put it down
         told, takes, theirs, since = takes, [], dict(has), {}  # a hand that is said again to hold what it has goes on holding it as it did
         for t, hand, what in told:
             of = None if what is None else holding(what.of)
@@ -583,18 +583,21 @@ class Hands:
             comes = late(hand, t)
             stands = ahead.then(comes, lies)
             if (old := has.pop(hand, None)) is not None:
-                if not any(o[1] <= comes for o in of_others(old)):
+                if not any(known.get(old, -1.0) < o[1] <= comes for o in of_others(old)):  # nobody has it from this one
                     lies[old] = on(ahead.at(hand, stands), pose(value(old, hand, IN)))
                     step(comes, old, hand, AT, [*lies[old][0], *lies[old][1]])
                     step(comes, old, hand, LEFT, value(old, hand, TOOK))
+                    known[old] = comes
                 step(comes, old, hand, TOOK, [0])
             if what is None:
                 continue
             of = holding(what.of)
             n, number = of.number(it, hand), number_of(of, comes)
             of.takings[when].setdefault(n, []).append(number)
-            if (other := next((h for h, o in has.items() if o is of), None)) is not None and any(taken.get(other, -1.0) < o[1] <= comes for o in of_others(of)):
-                del has[other]  # another figure took it from that one meanwhile, and has it
+            other = next((h for h, o in has.items() if o is of), None)
+            if any(known.get(of, -1.0) < o[1] <= comes for o in of_others(of)):  # another figure has or had it meanwhile
+                if other is not None:
+                    del has[other]
                 other = None
                 lies.pop(of, None)
             if other is not None:  # out of its other hand
@@ -618,7 +621,7 @@ class Hands:
             step(comes, of, hand, GRIP, self._gripped(stands, hand, what, of, hand_at, there))
             step(comes, of, hand, USE, REST[USE])
             step(comes, of, hand, TOOK, [number])
-            lies[of], has[hand], taken[hand] = there, of, comes
+            lies[of], has[hand], known[of] = there, of, comes
             self._taken_at[hand, t] = of, there
             on_its_way(hand, of, t, next_of(hand, of, t))
             had.append((comes, of, hand))

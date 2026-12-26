@@ -1047,8 +1047,8 @@ class Figure(Hands, Posable, SpaceHandle):
                 of = of or holding.holding(thing)
                 own = self._tip_of(of, told)
                 tip = inv @ np.array(holding.turned((by_then.get((of, hand)) or of.now())[1], tuple(own)), float)
-            if way is not None and np.linalg.norm(tip) > 1e-9:
-                aimed = _least_turn(aimed @ (tip - inv @ np.array(holding.turned((by_then.get((of, hand)) or of.now())[1], tuple(self._weight_of(of))), float)), way) @ aimed
+            if way is not None and (told is not None or np.linalg.norm(tip) > 1e-9) and np.linalg.norm(line := tip - inv @ np.array(holding.turned((by_then.get((of, hand)) or of.now())[1], tuple(self._weight_of(of))), float)) > 1e-6:
+                aimed = _least_turn(aimed @ line, way) @ aimed
                 round_ = self._ways_round(of, own, way, False)
             goal = next((c[1][1] for c, v in says.items() if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" and v > .5), last if told is not None or way is not None else None)
             last = goal or last
@@ -1140,10 +1140,10 @@ class Figure(Hands, Posable, SpaceHandle):
             turn = np.array(grip[3:9], float) if its is None or (hand, t) in self._rid else its[3:]
             if way is not None:
                 weight = np.array(holding.turned(lies[3:], tuple(self._weight_of(of))), float) / size
-                turn = self._aimed(hand, shape, turn, by - grip[:3], weight, way)
+                turn = self._aimed(hand, shape, turn, by - grip[:3], weight, way, tip is not None)
                 if stands is not None:
                     own = np.array(holding.turned((lies[3], *(-v for v in lies[4:])), tuple(size * (by - grip[:3]))), float)
-                    turn = self._easiest(hand, shape, turn, by, goals[0], stands(t), T.unit(np.array(holding.turned(lies[3:], (0.0, 0.0, 1.0)), float)[None])[0], self._ways_round(of, own, way, was is not None))
+                    turn = self._easiest(hand, shape, turn, by, stands(t), T.unit(np.array(holding.turned(lies[3:], (0.0, 0.0, 1.0)), float)[None])[0], self._ways_round(of, own, way, was is not None))
             turn = np.array([says.get(c, v) for c, v in zip(ways, turn)], float)
             its = np.r_[by, turn] if tip is not None or way is not None or its is not None and (hand, t) not in self._rid else None
             if its is not None or was is not None:
@@ -1162,22 +1162,23 @@ class Figure(Hands, Posable, SpaceHandle):
                 says |= {(hand, ("with", w)): grip[9 + k] for k, w in enumerate(("fingers", "pinch", "wrist"))}
         return out
 
-    def _aimed(self, hand, shape, turn, by, weight, way) -> np.ndarray:
+    def _aimed(self, hand, shape, turn, by, weight, way, told: bool) -> np.ndarray:
         """How a hand is turned, its fingers and its palm, that has what it holds look a way, turned as little as that takes from how it was: `by` looks that way from `weight`, both from the
-        thing's middle and as the hand has them."""
+        thing's middle and as the hand has them. `told`: which place, which may be the middle."""
         if shape is None or not np.any(turn):
             raise ValueError(f"{hand}: what it has can't be aimed, for this hand doesn't turn by itself")
-        if not np.linalg.norm(by) > 1e-6:
+        if not np.linalg.norm(by - weight) > 1e-6 or not told and not np.linalg.norm(by) > 1e-6:
             raise ValueError(f"{hand}: `aims` is the way from the weight of what it has to a place on that, so say which: `\"with\"` a point of the scene on it as it is now, or a part of it")
         f, p = turn.reshape(2, 3) * (1, -1, 1)
         R = np.stack([f, np.cross(p, f), p], 1) @ shape.frame.T
         return (_least_turn(R @ (by - weight), way) @ np.stack([f, p], 1)).T.ravel() * np.tile((1, -1, 1), 2)
 
-    def _easiest(self, hand, shape, turn, by, goal, stands, stood, round_) -> np.ndarray:
+    def _easiest(self, hand, shape, turn, by, stands, stood, round_) -> np.ndarray:
         """Of the ways round that a hand may have what it aims, the one that is best for its arm and has the thing stand as it `stood`, both from the hand as it has it; as `grasp.used` counts
         when the thing is taken."""
         F, (values, S, _) = self.plain, stands
-        if (arm := self._arm_there(hand, shape, S)) is None:
+        goal = next((w[1][1] for w in values if w[0] == hand and isinstance(w[1], tuple) and w[1][0] == "on" and values[w] > .5), None)
+        if goal is None or (arm := self._arm_there(hand, shape, S)) is None:
             return turn
         (shoulder, upper, lower, way, head, room), up = arm, T.unit(np.linalg.solve(self._stands_at()[0], (0.0, 0.0, 1.0))[None])[0]
         about = turned(*(float(values.get((hand, k), 0.0)) for k in ("turn", "nod", "tilt")))[0]

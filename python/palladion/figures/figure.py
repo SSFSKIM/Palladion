@@ -1577,21 +1577,28 @@ class Figure:
         usual = WITHIN if self._controls.has - self._controls.words else {**WITHIN, **dict.fromkeys(self._controls.words, WITHIN[...])}  # the words of one without a face are of its body
         within = {n: v for n, v in _by_part(usual, within).items() if n != "hands" or hands}
         overlap = {n: v for n, v in _by_part(OVERLAP, overlap).items() if n != "hands" or hands}
-        ways = act(keys, start, overlap=overlap, push=push, within=within, begins=self._waits(keys, begins or {}, laden, gives)) if any(len(p) for p in keys.values()) else {}
+        ways = act(keys, start, overlap=overlap, push=push, within=within, begins=begins) if any(len(p) for p in keys.values()) else {}
+        ways = self._waits(ways, begins or {}, laden, gives)
         place = place or self._place_now
         ways = self._onward(ways if told else self._by_how_far(ways, begins or {}, place, laden, gives), place, stops)
         ways = self._sits_down(ways)
         return carried(ways, {*self._controls.limbs, *self.chains, "left elbow", "right elbow"}, hands)
 
-    def _waits(self, keys, begins, laden, gives):
-        """When limbs that aren't hands leave what they have out for another: once that one has it (`_by_how_far` does it for hands)."""
-        out = dict(begins)
+    def _waits(self, ways, begins, laden, gives):
+        """Limbs that aren't hands stay with what they have out for another until that one has it (`_by_how_far` sees to hands), unless a pose says when they set out."""
+        out, said = dict(ways), [t[0] if isinstance(t, tuple) else t for t in begins]
         for limb, us in (gives or {}).items():
-            for c in dict.fromkeys(c for says in keys.values() for c in says if c[0] == limb) if us and limb not in self._controls.hands else ():
-                own = sorted({0.0, *(float(t) for t, says in keys.items() if c in says)})
-                for a, b in zip(own, own[1:]):
-                    if (waits := [min(u, b - .25) for u in us if a - .5 < u < b]) and laden(limb, a) and max(waits) > a:
-                        out.setdefault((b, c), max(waits))
+            for c, w in ways.items() if us and limb not in self._controls.hands else ():
+                if c[0] != limb or type(w) is not Way:
+                    continue
+                x, y, m = (list(v) for v in (w.times, w.values, w.slopes))
+                for i in reversed(range(len(x) - 1)):
+                    a, b = float(x[i]), float(x[i + 1])
+                    if y[i] != y[i + 1] and (waits := [u for u in (min(u, b - .25) for u in us if a < u < b) if u > a]) and laden(limb, a) and not any(abs(b - t) < .11 for t in said):
+                        x.insert(i + 1, max(waits)), y.insert(i + 1, y[i]), m.insert(i + 1, 0.0)
+                        m[i] = 0.0
+                if len(x) != len(w.times):
+                    out[c] = Way(numpy.array(x), numpy.array(y), numpy.array(m), w.first)
         return out
 
     def _round(self, keys, start, begins, place, there, off):
