@@ -77,9 +77,11 @@ def so_far(h) -> Way:
 def note(h, L) -> None:
     """An edit has mapped `h` and all it holds by `L`. A mirror, as of `flip`, is no turn of a drawing: that is turned the other way
     from then on, and stays mirrored."""
-    along = along_axes(L) if not isinstance(L, Turned) else None
-    if along is not None and (is_live(*along) or min(along) >= 0):
-        return
+    if (plane := _turns(L)) is None:
+        along = along_axes(L) if not isinstance(L, Turned) else None
+        if along is not None and (is_live(*along) or min(along) >= 0):
+            return
+        plane = in_plane(L)
     family, stack = {}, [h]
     while stack:
         m = stack.pop()
@@ -96,12 +98,21 @@ def note(h, L) -> None:
     had = [(m, so_far(m)) for i, m in family.items() if i not in made and (
         "_turn" in m.__dict__ or (o := owner_of(m)) is None or id(o) not in family)]
     for m, way in had:
-        if (now := _after(way, L, _flat(m))) is not way:
+        if (now := _after(m, way, L, plane)) is not way:
             m._turn = now
 
 
-def _after(way, L, flat) -> Way:
-    if way.q is None and (plane := in_plane(L)) is not None and (flat or plane[2] is None and plane[3] > 0):
+def _turns(L) -> tuple | None:
+    """`in_plane(L)` of what `rotate(angle)` gives, which most edits that turn a thing are; None for another."""
+    if type(L) is not np.ndarray or L.dtype != np.float64:
+        return None
+    (a, b, u), (c, d, v), (x, y, z) = L.tolist()
+    return (math.atan2(c, a), 1.0, None, 1.0) if not (u or v or x or y) and z == 1.0 and a == d and b == -c and (
+        abs(math.hypot(a, c) - 1.0) <= _TOL) else None
+
+
+def _after(h, way, L, plane) -> Way:
+    if way.q is None and plane is not None and (plane[2] is None and plane[3] > 0 or _flat(h)):
         return Way(None, add(plane[0], way.angle if plane[2] is None else mul(-1.0, way.angle)))
     if (spun := _turn_in_space(L)) is None:
         return way  # a stretch, or a lean

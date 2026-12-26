@@ -254,10 +254,11 @@ def test_wherever_it_goes_meanwhile(pld_ir, tmp_path) -> None:
         np.testing.assert_allclose(shown(ev, "a", f), (1 - f / 10) * about(A, at) + f / 10 * about(B, at), atol=1e-6, err_msg=str(f))
 
 
-def test_in_a_group_that_was_placed_sized_and_turned(pld_ir, tmp_path) -> None:
+@pytest.mark.parametrize("holds", [P.VGroup, P.Layer])
+def test_in_what_was_placed_sized_and_turned(pld_ir, tmp_path, holds) -> None:
     def film(motion):
         s, a = P.Scene(fps=10), poly(A, key="a")
-        g = P.VGroup(a, P.Square()).scale(.5).rotate(1).shift(P.UP)
+        g = holds(a, P.Square()).scale(.5).rotate(1).shift(P.UP)
         s.add(g)
         s.play(g.animate.shift(P.LEFT).scale(2))
         if motion:
@@ -267,9 +268,9 @@ def test_in_a_group_that_was_placed_sized_and_turned(pld_ir, tmp_path) -> None:
             s.wait(1)
         s.wait(.2)
         (tmp_path / str(motion)).mkdir()
-        return shown(Evaluated(pld_ir, s, tmp_path / str(motion)), "a", 21), middle(flat(poly(A).get_vertices())), a
+        return shown(Evaluated(pld_ir, s, tmp_path / str(motion)), "a", 21), a
 
-    (played, _, a), (placed, _, b) = film(True), film(False)
+    (played, a), (placed, b) = film(True), film(False)
     np.testing.assert_allclose(played, placed, atol=1e-6)
     np.testing.assert_allclose(a.get_vertices(), b.get_vertices(), atol=1e-9)
     np.testing.assert_allclose(played - middle(played), about(B, (0, 0)), atol=1e-6)  # as large as `b` is

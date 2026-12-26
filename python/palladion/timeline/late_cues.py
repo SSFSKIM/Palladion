@@ -207,12 +207,8 @@ def _pulled_by(c, item, span):
 
 def _longer(item, seconds: float) -> str:
     """How `item` is to last so many `seconds` more."""
-    from palladion.animation import Succession
-
     if not hasattr(item, "length"):
         return f"Let what is in it last {seconds:.4g} s longer"
-    if isinstance(item, Succession):  # its frames are fixed where it is written
-        return "Write it as a Sequential, one action of which has a least and a most to last, run_time=(1, 5)"
     kind, least, *most = item.length
     lasts = math.ceil((float((most or [least])[0]) + seconds) * 10 - 1e-6) / 10
     how = f"run_time=({float(least):g}, {lasts:g})"

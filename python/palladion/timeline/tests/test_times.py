@@ -331,7 +331,7 @@ def _plays(*items):
                                       P.Wait(.1).delay(-.9))), r"delay\(-0\.9\) would start"),
     (_plays(lambda a, b: _on(a).until(3)), r"'a'\.until\(3\) ends 2\.5 s too early\..*run_time=\(0\.5, 3\).*Hold"),
     (_plays(lambda a, b: _on(a, (1, 2)).until(5)), r"'a'\.until\(5\) .*run_time=\(1, 5\)"),
-    (_plays(lambda a, b: P.Succession(_on(a), _on(b)).until(3)), r"Write it as a Sequential"),
+    (_plays(lambda a, b: P.LaggedStart(_on(a), _on(b), lag_ratio=1).until(3)), r"run_time=\(1, 3\)"),
     (_plays(lambda a, b: _on(a).at(.5).until(4)), r"To keep both moments, give it a least and a most to last, run_time=\(0\.5, 3\.5\)")])
 def test_a_moment_that_is_never_met_is_refused_in_a_line(play, said):
     s, a, b = _scene(*"ab")
