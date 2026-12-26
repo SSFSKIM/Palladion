@@ -2168,7 +2168,7 @@ class ScriptState:
 
     def _played_on(self, item, *hs) -> None:
         """`item` changed what a layer may draw at another time than the script's line (`_refuse_own_time`)."""
-        self.in_layers.update((id(h), (h, item)) for h in hs if any(hasattr(o, "_say_time") for o in _owners_above(h)))
+        self.in_layers.update((id(h), (h, item)) for h in hs if any(hasattr(o, "_say_time") for o in _owners_of_all(h)))
 
     def _edited(self, item, target, pairs) -> None:
         """Each object of `pairs` is from here on as the one beside it, of the family of `target`: what a line drew as
@@ -2561,7 +2561,7 @@ class ScriptState:
         this line's."""
         from palladion.mobject.own_time import shown
 
-        for o in _owners_above(x):
+        for o in _owners_of_all(x):
             if hasattr(o, "_say_time") and shown(self.state(o)):
                 _refuse_unknown(h, name, x, _Unknown(self.in_layers[id(x)][1], f"changes a part of {o!r}: that keeps time of its "
                                 "own for what it holds, so the change is drawn at another time than this line's"))
@@ -2777,6 +2777,15 @@ def _owners_above(h) -> list:
         out.append(o)
         h = o
     return out
+
+
+def _owners_of_all(h) -> list:
+    """`_owners_above` it, or, of a group that no node stands for, above any of its members."""
+    from palladion.mobject.membership import reachable
+
+    if h.node is not None:
+        return _owners_above(h)
+    return [*{id(o): o for m in reachable([h]) for o in _owners_above(m)}.values()]
 
 
 def _avoids(h) -> bool:
