@@ -3717,6 +3717,21 @@ def cmd_run(a) -> int:
                 return
             n.status, n.reason = "pass", "resumed"
 
+    def build_again(hosts: set[str]) -> None:
+        """A build's pass says what its tree held when it ended, and a run of another commit may have built
+        there since (a precheck of the next candidate, before this one's gate goes on). So a tree that a node
+        still to run reads is built again: ninja's few seconds when nothing has."""
+        todo, seen = [n for n in nodes.values() if n.host in hosts and n.status == "pending"], set()
+        while todo:
+            n = todo.pop()
+            for d in n.deps:
+                if d in seen or d in n.inputs or d[1] != n.host:
+                    continue
+                seen.add(d)
+                todo.append(nodes[d])
+                if nodes[d].reason == "resumed" and presets_built([e.run for e in nodes[d].entries]):
+                    nodes[d].status, nodes[d].reason = "pending", ""
+
     cut_seen: dict[str, set[str]] = {}
 
     def cut_trees(machine: str) -> set[str]:
@@ -3768,6 +3783,7 @@ def cmd_run(a) -> int:
         n.machine = machine_of[k]
         machine(machine_of[k])
         resume(n)
+    build_again({n.host for n in nodes.values() if n.host not in role_pick})
 
     print(f"gate: run {run_id}  commit {head[:12]}{' (dirty)' if dirty else ''}  log {run_dir}", flush=True)
     cv = threading.Condition()
@@ -3921,10 +3937,13 @@ def cmd_run(a) -> int:
         extra = f"  {n.reason}" if n.reason else ""
         print(f"gate: [{tag}] {n.job}@{n.host}{where} {n.seconds:.0f}s{ran}{extra}", flush=True)
 
+    passed_over: set[str] = set()  # machines a pick of this attempt probed and did not take
+
     def probe(name: str, roles: list[str], notes: list[str]) -> float | None:
         """The pick's probe of one machine: its seconds when it answered without a prompt, with the
         lock's install and a slot free (it is then contacted, and its nodes start without another
-        first contact); None, with the reason in `notes`, when it is passed over."""
+        first contact); None, with the reason in `notes`, when it is passed over. Its hold is gone then, so
+        no other pick of the attempt asks it again: the contact could wake a paid machine that nothing holds."""
         m = machine(name)
         t0 = time.monotonic()
         try:
@@ -3936,6 +3955,7 @@ def cmd_run(a) -> int:
                     if m.used_gb is not None else f"{m.free_gb:.0f} GB free")
             notes.append(f"reached in {time.monotonic() - t0:.0f} s; {disk}; install ok; a slot free")
             return round(time.monotonic() - t0, 1)
+        passed_over.add(name)
         if kind == "lost":
             m.mark_lost(why)  # nothing else in this run contacts it
         else:
@@ -3987,6 +4007,8 @@ def cmd_run(a) -> int:
                 continue
             if name in prior_lost or machine(name).lost:
                 notes.append(f"{name} was lost")
+            elif name in passed_over:
+                notes.append(f"{name} was passed over for the others")
             elif (s := probe(name, roles, notes)) is not None:
                 rec.update(machine=name, how="apart", probe_s=s)
                 return
@@ -4094,11 +4116,13 @@ def cmd_run(a) -> int:
                     if n.host in roles and machine_of[k] is None and n.status == "pending":
                         machine_of[k] = n.machine = rec["machine"]
                         resume(n)
-                        if n.reason == "resumed":
-                            report(n)
-                        elif rec["machine"] in closed:
-                            n.status, n.reason = closed[rec["machine"]]
-                            report(n)
+                build_again(set(roles))
+                for n in nodes.values():
+                    if n.host in roles and n.status == "pending" and rec["machine"] in closed:
+                        n.status, n.reason = closed[rec["machine"]]
+                        report(n)
+                    elif n.host in roles and n.reason == "resumed":
+                        report(n)
                 if len(picks) == len(groups):
                     open_to.clear()
                 cv.notify_all()
@@ -4150,6 +4174,10 @@ def cmd_run(a) -> int:
 
     for job, of, role in halved:  # both halves passed: were they the whole?
         pair = [nodes[(job, of)], nodes[(job, role)]]
+        for n in pair:
+            if n.status == "unfetched":  # a job run whole has passed; a half has not said what it ran
+                n.status, n.reason = "lost" if n.cause == "lost" else "fail", f"which half it ran is not known: {n.reason}"
+                report(n)
         if all(n.status == "pass" for n in pair) and (bad := halves_problems(run_dir, job, of, role)):
             for n in pair:
                 n.status, n.reason = "fail", f"its two halves are not the whole job: {'; '.join(bad)}"

@@ -441,7 +441,8 @@ landing is admitted on.
      `others` is evidence, not a status, and the run says so (that landing passes `--owe l4`);
      a posted run in which a job failed for a reason outside the change (a known intermittent
      failure, a lost machine) is finished at the same commit with
-     `--post --resume --run-dir <its directory>`, which reruns only what did not pass; give the
+     `--post --resume --run-dir <its directory>`, which reruns only what did not pass and builds
+     again the tree it reads (seconds, when nothing else has been built there); give the
      same `--machine`, and name the job and its reason in the landing message;
    - wait for the hosted check `premerge (linux)`.
 3. Land: `tools/land <branch> --message "<body, ending with your session line>"`. It refuses:

@@ -261,7 +261,7 @@ def whole_suite(args: list[str], log: Path | None) -> int:
     import unchanged  # here: the root conftest.py loads this module alone, by path
 
     build = build_dir(preset_of(args))
-    if unchanged.asked() or build is None or not unchanged.programs():
+    if not unchanged.kept_here() or build is None or not unchanged.programs():
         if log is None:
             os.execvp("ctest", ["ctest", *args])
         return run_ctest(args, log)
@@ -279,6 +279,7 @@ def whole_suite(args: list[str], log: Path | None) -> int:
     with tempfile.TemporaryDirectory(prefix="ctest-") as tmp:
         junit = Path(tmp) / "ran.xml"
         only = ["--tests-from-file", names_file(mine, f"{tmp}/run")] if un.left_out else []
+        un.forget()
         rc = run_ctest([*args, *only, "--output-junit", str(junit)], log)
         with contextlib.suppress(Exception):  # a record not made costs a later run its time, and nothing else
             un.passed(ran_and_passed(junit))

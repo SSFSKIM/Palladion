@@ -43,11 +43,9 @@ def pytest_xdist_setupnodes():
 
 
 def pytest_configure(config):
-    global _made, _screen
+    global _made
     worker = os.environ.get("PYTEST_XDIST_WORKER")
     if not worker:
-        if os.environ.get("PALLADION_GATE_JOB"):
-            _screen = config.pluginmanager.get_plugin("terminalreporter")
         return
     # mkdtemp: a directory this worker made (mode 700), never another invocation's worker of the
     # same name (gw0 recurs in every run)
@@ -61,10 +59,15 @@ def pytest_configure(config):
     _made = rt
 
 
+def pytest_sessionstart(session):
+    global _screen
+    if os.environ.get("PALLADION_GATE_JOB") and not os.environ.get("PYTEST_XDIST_WORKER"):
+        _screen = session.config.pluginmanager.get_plugin("terminalreporter")
+
+
 def pytest_runtest_logreport(report):
     if _screen is not None and report.failed:
-        _screen.ensure_newline()
-        _screen.write_line(f"FAILED {report.nodeid}", flush=True)
+        _screen.write_line(f"\nFAILED {report.nodeid}", flush=True)  # after the row of dots, which -q leaves open
 
 
 def pytest_unconfigure(config):

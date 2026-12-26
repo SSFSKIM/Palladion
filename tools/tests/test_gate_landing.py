@@ -2,6 +2,8 @@
 faults said as they come, and a gate that goes on from its precheck. The machines are test_gate_hosts'."""
 
 import json
+import os
+import shutil
 import subprocess
 import sys
 
@@ -65,7 +67,7 @@ run = 'echo slow >> "$HOME/order"'
 name = "build"
 hosts = ["g", "m"]
 groups = ["premerge"]
-run = 'cmake() { :; }; cmake --preset rel; echo "build $PALLADION_GATE_HOST" >> "$HOME/order"; touch built'
+run = 'cmake() { :; }; cmake --preset rel; echo "build $PALLADION_GATE_HOST" >> "$HOME/order"; cp suite.py built'
 
 [[job]]
 name = "gpu"
@@ -85,7 +87,7 @@ name = "compare"
 hosts = ["x"]
 groups = ["premerge"]
 consumes = [{ job = "feed", hosts = ["m"] }]
-run = 'cmake() { :; }; cmake --build --preset rel; test -e built; echo compare >> "$HOME/order"; cat "$PALLADION_GATE_INPUTS/feed/m/fed"'
+run = 'cmake() { :; }; cmake --build --preset rel; cmp suite.py built; echo compare >> "$HOME/order"; cat "$PALLADION_GATE_INPUTS/feed/m/fed"'
 """
 
 SUITE = """
@@ -96,6 +98,8 @@ import shard
 names = ["a", "b", "c", "d"]
 k, n = shard.from_env() or (1, 1)
 mine = shard.by_hash(names, k, n) if not Path("lose-one").exists() else ["a", "b"][:k]
+if n == k and Path("cut").exists():
+    (Path(os.environ["FAKE_MACHINES"]) / "pref.fetch-down").touch()
 if n > 1:
     shard.write_manifest(Path(os.environ["PALLADION_ARTIFACTS"]), shard.manifest("suite", k, n, names, mine))
 print("ran", *mine)
@@ -184,6 +188,30 @@ def test_two_halves_that_are_not_the_whole_fail(cards, tmp_path):
         assert nodes(s)[k]["status"] == "fail" and "not the whole job" in nodes(s)[k]["reason"]
 
 
+def test_a_half_that_has_not_said_what_it_ran_is_no_pass(cards, tmp_path):
+    """A job run whole whose artifacts do not come back has passed; a half has not shown that it is one."""
+    checkout, _, _ = cards
+    r, s, _ = run(cards, tmp_path, "premerge", "--landing", extra={"FAKE_RSYNC_FAIL_FETCH": "1"})
+    ns = nodes(s)
+    assert r.returncode == 1 and ns[("gpu", "m")]["status"] == "unfetched", r.stdout + r.stderr
+    for k in (("gpu", "g"), ("gpu", "x")):
+        assert ns[k]["status"] == "fail" and "which half it ran is not known" in ns[k]["reason"], ns[k]
+    # cut off by the loss of the machine: that half is lost and runs again; the other's pass stands
+    write(checkout, "cut", "")
+    r, s, _ = run(cards, tmp_path, "premerge", "--landing", run_dir="two")
+    ns = nodes(s)
+    assert r.returncode == 75 and ns[("gpu", "x")]["status"] == "lost" and ns[("gpu", "g")]["status"] == "pass", r.stdout + r.stderr
+
+
+def test_a_card_passed_over_for_the_first_role_is_not_asked_again_for_the_second(cards, tmp_path):
+    _, machines, _ = cards
+    (machines / "main.down").touch()
+    shutil.rmtree(machines / "pref/.local/share/palladion-deps")  # it answers, without the install
+    r, s, _ = run(cards, tmp_path, "premerge", "--landing", "--host", "g,x")
+    assert s["picks"][1]["how"] == "beside" and "pref was passed over" in s["picks"][1]["reason"], r.stdout + r.stderr
+    assert sum(" df " in c for c in ssh_calls(machines, "pref")) == 1, ssh_calls(machines, "pref")
+
+
 def test_a_machine_is_let_go_when_the_run_has_nothing_left_for_it(cards, tmp_path):
     checkout, machines, _ = cards
     for m in ("main", "pref"):
@@ -247,11 +275,28 @@ while [ ! -e ~/go ]; do sleep .1; done; exit 1'''
                       "FAILED python/t.py::test_a"], "".join(said)
 
 
+@pytest.mark.parametrize("workers", [[], ["-n", "2"]])
+def test_pytest_names_a_failure_as_it_comes_in_a_gate_job(tmp_path, workers):
+    """The root conftest's line, in a copy of it beside a few tests, is one the gate says at once."""
+    root = tmp_path / "proj"
+    root.mkdir()
+    shutil.copy(REPO / "conftest.py", root / "conftest.py")
+    (root / "pytest.ini").write_text("[pytest]\naddopts = -p no:cacheprovider\n")
+    (root / "test_x.py").write_text("def test_a():\n    assert 0\ndef test_b():\n    pass\n")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PALLADION_") and k != "PYTEST_XDIST_WORKER"}
+    for job, times in ((None, 1), ("unit", 2)):  # in the summary, and before it
+        r = subprocess.run([sys.executable, "-m", "pytest", "-q", *workers], cwd=root, capture_output=True, text=True,
+                           env={**env, **({"PALLADION_GATE_JOB": job} if job else {})})
+        said = [i for i, x in enumerate(r.stdout.splitlines()) if gate_lib().FAULT_RE.search(x)]
+        assert len(said) == times, r.stdout + r.stderr
+    assert said[0] < next(i for i, x in enumerate(r.stdout.splitlines()) if "FAILURES" in x)
+
+
 # ------------------------------------------------------------------ the gate goes on from the precheck
 
 def test_the_gate_goes_on_from_a_precheck_of_the_same_commit(cards, tmp_path):
     checkout, machines, env = cards
-    commit_all(checkout, env)
+    head = commit_all(checkout, env)
     bindir = tmp_path / "bin"
     bindir.mkdir()
     (bindir / "gh").write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$GH_LOG"\n')
@@ -267,11 +312,19 @@ def test_the_gate_goes_on_from_a_precheck_of_the_same_commit(cards, tmp_path):
     rd = next(x.split("--run-dir ")[1].split()[0] for x in r.stdout.splitlines() if "goes on from here" in x)
     first = {m: order(machines, m) for m in ("main", "pref", "cpu")}
     assert first == {"main": ["build g", "gpu g 1"], "pref": ["build g", "gpu g 2"], "cpu": ["build m", "gpu m whole"]}
+    # meanwhile the next candidate's precheck builds in the same checkouts
+    write(checkout, "suite.py", SUITE + "# the next one\n")
+    commit_all(checkout, env)
+    r = go("precheck", "--landing", "--run-dir", str(tmp_path / "next"))
+    assert r.returncode == 0, r.stdout + r.stderr
+    subprocess.run(["git", "checkout", "-q", head], cwd=checkout, env=env, check=True)
+    for m in machines.glob("*/order"):
+        m.unlink()
     r = go("premerge", "--post", "--resume", "--run-dir", rd)
     assert r.returncode == 0, r.stdout + r.stderr
-    # nothing of it ran again, and the rest ran on the same cards
-    assert order(machines, "main") == first["main"] and order(machines, "pref") == [*first["pref"], "compare"]
-    assert order(machines, "cpu") == [*first["cpu"], "feed", "slow"]
+    # no test of it ran again, and the rest ran on the same cards, in trees built again of this commit
+    assert order(machines, "main") == [] and order(machines, "pref") == ["build g", "compare"]
+    assert order(machines, "cpu") == ["feed", "slow"]
     posts = [x for x in gh_log.read_text().splitlines() if "/statuses/" in x]
     assert len(posts) == 3 and all("state=success" in x for x in posts), posts
 

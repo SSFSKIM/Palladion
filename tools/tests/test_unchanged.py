@@ -43,7 +43,7 @@ def tree(checkout, tmp_path):
     return checkout, tmp_path
 
 
-def ctest(tree, *args, root=None, **env):
+def ctest(tree, *args, root=None, build=True, **env):
     checkout, tmp = tree
     root = root or checkout
     art = tmp / "artifacts"
@@ -52,7 +52,7 @@ def ctest(tree, *args, root=None, **env):
     base = {k: v for k, v in os.environ.items() if not k.startswith(("PALLADION", "GITHUB", "PLD_"))}
     base.update({"HOME": str(tmp / "home"), "PALLADION_GATE_RUN_ID": "r1", "PALLADION_GATE_JOB": "unit",
                  "PALLADION_ARTIFACTS": str(art), "PALLADION_NO_SCCACHE": "1", **env})
-    for cmd in (["cmake", "--preset", "rel"], ["cmake", "--build", "--preset", "rel"]):
+    for cmd in (["cmake", "--preset", "rel"], ["cmake", "--build", "--preset", "rel"]) if build else ():
         r = subprocess.run(cmd, cwd=root, env=base, capture_output=True, text=True)
         assert r.returncode == 0, r.stdout + r.stderr
     r = subprocess.run([str(root / "tools/lib/py"), str(root / "tools/lib/shard.py"), "ctest", *args, "--preset", "rel"],
@@ -80,7 +80,9 @@ def test_a_test_that_passed_here_is_left_out_until_something_it_reads_changes(tr
     for rel, text, says in (("pure.h", '#include "places.h"\nint pure();  // now\n', "<checkout>/pure.h changed"),
                             ("pure.cpp", '#include "pure.h"\nint pure() { return 2 - 1; }\n', "<checkout>/pure.cpp changed"),
                             ("CMakeLists.txt", flagged, "its commands"),
-                            ("CMakeLists.txt", flagged.replace("pure_test two", "pure_test twice"), "have not passed here as they are")):
+                            ("CMakeLists.txt", flagged.replace("pure_test two", "pure_test twice"), "have not passed here as they are"),
+                            # a limit it might not keep, whatever the property is
+                            ("CMakeLists.txt", flagged + 'set_tests_properties(pure.Two PROPERTIES TIMEOUT 9)\n', "have not passed here as they are")):
         write(checkout, rel, text)
         r, ran, left = ctest(tree)
         assert r.returncode == 0 and "pure.Two" in ran and "pure.Two" not in left and says in r.stdout, (rel, r.stdout)
@@ -94,6 +96,26 @@ def test_another_checkout_of_the_same_files_reads_the_same(tree):
     shutil.copytree(checkout, twin, ignore=shutil.ignore_patterns("build"))
     r, _, left = ctest(tree, root=twin)
     assert left == PURE, r.stdout
+
+
+def test_a_failure_takes_away_an_older_pass(tree):
+    ctest(tree)
+    assert ctest(tree)[2] == PURE
+    r, ran, _ = ctest(tree, PALLADION_ALL_TESTS="1", BREAK="1")
+    assert r.returncode and ran == ALL and "the run was asked for every test" in r.stdout, r.stdout
+    assert ctest(tree)[1:] == (ALL, [])  # the older pass does not stand for it
+    assert ctest(tree)[2] == PURE
+
+
+def test_a_program_that_is_not_built_from_the_files_as_they_are_records_nothing(tree):
+    """A checkout that holds another commit's build (a resumed build's pass) and this commit's files."""
+    checkout, _ = tree
+    ctest(tree)
+    write(checkout, "pure.cpp", '#include "pure.h"\nint pure() { return 2; }\n')
+    r, ran, left = ctest(tree, build=False)
+    assert (r.returncode, ran, left) == (0, ALL, []) and "pure_test is not built from the checkout as it is" in r.stdout, r.stdout
+    r, ran, left = ctest(tree)
+    assert r.returncode and ran == ALL and left == []
 
 
 def test_what_has_not_passed_or_cannot_be_told_or_is_asked_for_runs(tree):
@@ -122,7 +144,7 @@ def test_what_has_not_passed_or_cannot_be_told_or_is_asked_for_runs(tree):
                         "t = [{'name': 'pure.One', 'command': [str(u.ROOT / 'build/rel/pure_test'), 'one']}]\n"
                         "x = u.Unchanged(t, u.ROOT / 'build/rel', 'rel', {'PALLADION_GATE_RUN_ID': 'r'}); print(x.left_out, x.lines)"],
                        cwd=checkout, env={**os.environ, "HOME": str(tmp / "home")}, capture_output=True, text=True)
-    assert r.stdout.startswith("{}") and "no record of the headers" in r.stdout or "deps not found" in r.stdout, r.stdout + r.stderr
+    assert r.stdout.startswith("{}") and "runs 1 tests whatever passed here before" in r.stdout, r.stdout + r.stderr
 
 
 def test_a_log_apart_shows_only_what_did_not_pass(tree):

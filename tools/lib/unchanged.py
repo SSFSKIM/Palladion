@@ -14,17 +14,20 @@ Paths inside the checkout count by their place in it, so another checkout of the
 That is all of it only for a program that opens no file and asks no other process, which is why the programs
 are named one by one, each with the reason, and never inferred. The rule errs toward running: a test runs
 unless this machine holds a record that the same reading passed here within KEEP_DAYS, and whatever cannot be
-told (no record of an object's headers, a stale one, a file that is gone, any error at all) runs everything.
-Nothing is left out on a hosted runner, in a shard, outside a gate job, or in a run given `--all-tests`.
+told (a program older than what it is made from, no record of an object's headers, a stale one, a file that is
+gone, any error at all) runs everything. Nothing is left out on a hosted runner, in a shard, outside a gate
+job, or in a run given `--all-tests`.
 
 The records are ~/.local/share/palladion-gate/unchanged/<preset>/<program>.json, written by the gate job in
-which the tests passed. tools/lib/shard.py asks before it starts ctest, says what it leaves out and why, and
-tells `passed` of what ran.
+which the tests passed. A test that is about to run loses its record first (`forget`), so one that then fails,
+or never ends, runs again next time, whatever it did before. tools/lib/shard.py asks before it starts ctest,
+says what it leaves out and why, and tells `passed` of what ran.
 """
 
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -52,13 +55,9 @@ class CannotTell(Exception):
     """Why the tests of a program run whatever the records say."""
 
 
-def asked(env=os.environ) -> str:
-    """Why this run leaves nothing out, or "" when it may."""
-    if env.get("PALLADION_ALL_TESTS"):
-        return "the run was asked for every test"
-    if not env.get("PALLADION_GATE_RUN_ID") or env.get("GITHUB_ACTIONS") == "true" or env.get("PALLADION_GATE_SHARDS"):
-        return "not a whole job of the gate on one of its machines"
-    return ""
+def kept_here(env=os.environ) -> bool:
+    """Whether this run is a whole job of the gate on one of its machines: nothing else reads or makes a record."""
+    return bool(env.get("PALLADION_GATE_RUN_ID")) and env.get("GITHUB_ACTIONS") != "true" and not env.get("PALLADION_GATE_SHARDS")
 
 
 def programs() -> set[str]:
@@ -131,6 +130,8 @@ class Reader:
         """What the program at `exe` is made from: place -> content, and its commands."""
         name = str(exe.resolve().relative_to(self.build))
         if name not in self.of_program:
+            if "no work to do" not in ninja(self.build, "-n", name):  # else it was made from other files than these
+                raise CannotTell(f"{name} is not built from the checkout as it is")
             files = [x for x in ninja(self.build, "-t", "inputs", name).splitlines() if x.strip()]
             objects = [x for x in files if x.endswith((".o", ".obj"))]
             if not objects:
@@ -165,10 +166,8 @@ class Reader:
     def test(self, t: dict) -> tuple[str, dict[str, str]]:
         """(the digest of a ctest test's reading, its parts by name)."""
         parts = {**self.common, **self.program(Path(t["command"][0])),
-                 "its test": self.placed(json.dumps([t["command"], sorted(
-                     (p for p in t.get("properties", []) if p["name"] in ("ENVIRONMENT", "WORKING_DIRECTORY", "SKIP_RETURN_CODE",
-                                                                          "PASS_REGULAR_EXPRESSION", "WILL_FAIL")),
-                     key=lambda p: p["name"])], sort_keys=True))}
+                 "its test": self.placed(json.dumps([t["command"], sorted(t.get("properties", []), key=lambda p: p["name"])],
+                                                    sort_keys=True))}
         return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest(), parts
 
 
@@ -184,6 +183,21 @@ def load(path: Path) -> dict:
     return {"passed": {}}
 
 
+def store(path: Path, rec: dict) -> None:
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(rec) + "\n")
+    os.replace(tmp, path)
+
+
+@contextlib.contextmanager
+def alone(path: Path):
+    """Two jobs of the machine's slots change a record one after the other."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.with_suffix(".lock"), "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
 def fresh(passed: dict, now: float) -> dict:
     return {k: v for k, v in passed.items() if 0 <= now - float(v["at"]) < KEEP_DAYS * 86400}
 
@@ -196,14 +210,16 @@ class Unchanged:
         self.left_out: dict[str, dict] = {}
         self.lines: list[str] = []
         self.keys: dict[str, tuple[str, str, dict]] = {}  # test -> (program, digest, parts)
-        self.tests = [t for t in tests if t.get("command") and Path(t["command"][0]).name in programs()]
-        if not self.tests or asked(env):
-            self.tests = []
+        self.tests = [t for t in tests if t.get("command") and Path(t["command"][0]).name in programs()] if kept_here(env) else []
+        if not self.tests:
             return
         try:
             self.keys = self.read()
         except Exception as e:  # noqa: BLE001  the rule errs toward running, whatever is wrong
             self.lines.append(f"runs {len(self.tests)} tests whatever passed here before: {e or type(e).__name__}")
+            return
+        if env.get("PALLADION_ALL_TESTS"):
+            self.lines.append(f"runs {len(self.tests)} tests whatever passed here before: the run was asked for every test")
             return
         why: dict[str, list[str]] = {}
         for t, (program, key, parts) in self.keys.items():
@@ -237,6 +253,16 @@ class Unchanged:
         names = [x for x in names if x != "its test"]
         return f"{', '.join(names[:4])}{f' and {len(names) - 4} more' if len(names) > 4 else ''} changed since they last passed here"
 
+    def forget(self) -> None:
+        """Before ctest starts: no record of what it is about to run stands, until it passes again."""
+        for program in {k[0] for k in self.keys.values()}:
+            keys = {k[1] for t, k in self.keys.items() if k[0] == program and t not in self.left_out}
+            path = record_path(self.preset, program)
+            with alone(path):
+                rec = load(path)
+                if keys & set(rec["passed"]):
+                    store(path, {**rec, "passed": {k: v for k, v in rec["passed"].items() if k not in keys}})
+
     def passed(self, names: set[str]) -> None:
         """Record the tests of `names` (those ctest ran and passed), if what they read is still what it was."""
         mine = {t: k for t, k in self.keys.items() if t in names}
@@ -247,16 +273,13 @@ class Unchanged:
             by_program.setdefault(program, []).append((key, parts, t))
         for program, found in by_program.items():
             path = record_path(self.preset, program)
-            rec = load(path)
-            keep = fresh(rec["passed"], now)
-            for key, _, t in found:
-                keep[key] = {"test": t, "at": now, "commit": commit(), "run": self.env.get("PALLADION_GATE_RUN_ID", "")}
-            tests = len({v["test"] for v in keep.values()})
-            newest = sorted(keep.items(), key=lambda kv: -kv[1]["at"])[:KEEP_READINGS * max(1, tests)]
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-            tmp.write_text(json.dumps({"passed": dict(newest), "last": found[0][1]}) + "\n")
-            os.replace(tmp, path)
+            with alone(path):
+                keep = fresh(load(path)["passed"], now)
+                for key, _, t in found:
+                    keep[key] = {"test": t, "at": now, "commit": commit(), "run": self.env.get("PALLADION_GATE_RUN_ID", "")}
+                tests = len({v["test"] for v in keep.values()})
+                newest = sorted(keep.items(), key=lambda kv: -kv[1]["at"])[:KEEP_READINGS * max(1, tests)]
+                store(path, {"passed": dict(newest), "last": found[0][1]})
 
 
 def commit() -> str:
