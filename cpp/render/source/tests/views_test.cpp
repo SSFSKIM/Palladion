@@ -322,13 +322,14 @@ Workers deep(bool world) {
     square(p, group, {-1, -1}, {1, 1}, {.9, .9, .2});
     return opened(p);
   }
+  p.base(camera, P::VerticalFov, constant({1.5}));  // wide, so that the way through the mist is longer at the sides
   const U lamp = p.light();
   p.base(lamp, P::Rotation, constant({std::sin(0.3), 0.1, 0, std::cos(0.3)}));
   const auto u = p.b.param(0), v = p.b.param(1);
   const U hills = p.surface(0, u * 7.0 - 3.5, v * 2.4 - 2.4, eval::sin(u * 9.0) * eval::sin(v * 5.0) * 0.5, 60);
   p.base(hills, P::BaseColor, constant({.8, .5, .3}));
   const U mist = p.density(schema::DensityKind::Haze, true);
-  p.base(mist, P::Strength, constant({.4}));
+  p.base(mist, P::Strength, constant({.12}));
   p.base(mist, P::LightColor, constant({.3, .5, .9}));
   square(p, 0, {1, 1.5}, {1.5, .4}, {.2, .9, .4});
   return opened(p);
