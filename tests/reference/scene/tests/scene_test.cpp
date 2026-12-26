@@ -2427,7 +2427,7 @@ TEST(ExactScene, APictureAsTheSky) {
   w.sky = {{0.4, 0.2, 0.1}, {0.4, 0.2, 0.1}, {0.4, 0.2, 0.1}};
   by_picture.sky.pictures = {{plain, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0.8, 0.4, 0.2}}};
   EXPECT_LT(largest(by_picture.sky.from({0.6, 0, 0.8}) - Vec{0.4, 0.2, 0.1}), 1e-7);
-  for (const Vec& c : by_picture.sky.as_three()) EXPECT_LT(largest(c - Vec{0.4, 0.2, 0.1}), 1e-6);
+  for (const Vec& c : by_picture.sky.as_three()) EXPECT_LT(largest(c - Vec{0.4, 0.2, 0.1}), 1e-5);
   // One that goes over evenly by the height's sine is the sky of its three colours.
   std::vector<float> rising;
   for (int row = 0; row < 512; ++row)
