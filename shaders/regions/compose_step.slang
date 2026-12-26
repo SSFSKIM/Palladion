@@ -99,6 +99,7 @@ struct StoredPlaces : IPlaces {
         const float2 sbc = unpackHalf2(v.w);
         return placeWith(float4(unpackHalf2(v.x), unpackHalf2(v.y)), float3(unpackHalf2(v.z), sbc.x), sbc.y);
     }
+    bool one() { return false; }
 };
 Parts wholeOf(View view, uint2 xy) {
     const float4 s = view.s.Load(int3(xy, 0));

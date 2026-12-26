@@ -87,10 +87,12 @@ void gather(inout Places to, Places p, float share = 1.0) {
 bool alike(float3 low, float3 high, float m) { return alikeLight(low, high, m / exposureOfLook()); }
 // A pixel's four places one after another: a kernel holds one at a time, for with all of them in registers fewer of its threads run at
 // once, and that costs more than the reads and the views of all four.
-interface IPlaces { Parts place(uint j); }
+// `one`: whether the view knows without them that all are the first.
+interface IPlaces { Parts place(uint j); bool one(); }
 struct Held : IPlaces {
     Places p;
     Parts place(uint j) { return placeAt(p, j); }
+    bool one() { return !p.apart; }
 };
 // A pixel's light as one, and from what to what its places have of it: `may` where it can stand for them if those are near enough.
 struct Mean {
@@ -103,6 +105,7 @@ Mean onlyOf(Parts p) { return { p, float3(0), float3(0), true }; }
 // what a place covers less of counts for less. Of anything else none, but where all four are one.
 Mean meanOf<P : IPlaces>(P p, float4 q, float m) {
     const Parts first = p.place(0u);
+    if (p.one()) return onlyOf(first);
     Mean mean = { { float4(0), float4(0) }, float3(1e30), float3(0), m == 1.0 };
     bool same = true;
     [ForceUnroll] for (uint j = 0; j < 4; ++j) {
