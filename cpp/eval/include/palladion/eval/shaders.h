@@ -74,8 +74,8 @@ inline constexpr const char *kSecondsField = "at.seconds", *kInsideWayField = "i
 /// A surface's own space in that of its body at rest, in metres, three rows of four: what `inside.rest` gives, by which a kernel makes
 /// `at.place` and `at.width` of a surface's own. The one place where a body's metres come in: the trial's box goes through it too. Every
 /// surface's is this until it can state one (Surface.at_rest).
-using AtRest = std::array<double, 12>;
-inline constexpr AtRest kAtRest{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+using WayToRest = std::array<double, 12>;
+inline constexpr WayToRest kAtRest{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
 /// The kernel in BakedShader.codes that asks a painted surface where its light is asked (palladion.shader's ILitAtPlace); only one
 /// that says has it. cpp/shaderc's wrapper.h.
 inline constexpr const char* kPlaceKernel = "light_place.v1";

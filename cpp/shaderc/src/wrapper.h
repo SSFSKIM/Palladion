@@ -90,7 +90,7 @@ constexpr struct {
   const char* name;
   std::uint32_t size, word;
 } kInsideFields[] = {{"at.seconds", 1, kInSeconds}, {"inside.way", 3, kInWay}, {"inside.light", 3, kInLight}};
-/// And of one that looks at its place or its width, how the surface that asks lies in the body at rest: three rows of a matrix (eval::AtRest).
+/// And of one that looks at its place or its width, how the surface that asks lies in the body at rest: three rows of a matrix (eval::WayToRest).
 constexpr const char* kRestField = "inside.rest";
 inline bool engines(const wire::FieldT& f) {
   bool of = f.name == kRestField;

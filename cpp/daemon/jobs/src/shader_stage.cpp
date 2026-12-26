@@ -453,7 +453,7 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     return at->second;
   };
   // Of a shader that draws in space, the box round those of all things that it draws; none where one of them is everywhere. Of what
-  // bodies are made of the box round those whose reach is known, at rest and in metres (eval::AtRest); `known` is false where one's is not.
+  // bodies are made of the box round those whose reach is known, at rest and in metres (eval::WayToRest); `known` is false where one's is not.
   const auto box_of = [&](std::uint32_t row, bool& known) {
     std::vector<float> box;
     for (std::uint32_t node = 0; node < comp.nodes()->size(); ++node) {
@@ -465,7 +465,7 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
           continue;
         }
         if (box.empty()) box = {INFINITY, INFINITY, INFINITY, -INFINITY, -INFINITY, -INFINITY};
-        const eval::AtRest rest = eval::kAtRest;
+        const eval::WayToRest rest = eval::kAtRest;
         for (int corner = 0; corner < 8; ++corner)
           for (int r = 0; r < 3; ++r) {
             double at = rest[std::size_t(4 * r + 3)];
