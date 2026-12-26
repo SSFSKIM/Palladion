@@ -157,7 +157,7 @@ Rewrite either sentence and every action moves with its word. Watch the scene wi
 - **A phrase said twice.** `voice.cue("the area", 2)` is the second place. Without a number it is the first, with a warning that shows both. In a loop over cases the cue comes from the case: `voice.cue(f"{n} people")`.
 - **Actions on one object may overlap.** Two shifts add up, a figure goes on turning while it walks, and a move to a place ends there whatever else runs. Of two that change one colour, opacity or value, the later goes on from where the first is, and what comes back while it leaves stays. What two actions can't do together is refused at its line: put one after the other, in one `Sequential` or by `.at(first.end)`.
 - **A sound effect** is `scene.add_sound("knock.wav", at=knock.end, gain=-6)`, the gain in decibels. Nothing waits for it.
-- **Which equation is on screen.** `TransformMatchingTex(a, b)` and `Transform(a, b)` keep `a`, now looking like `b`: rewrite and fade `a`. `ReplacementTransform(a, b)` leaves `b`.
+- **Which equation is on screen.** `TransformMatchingTex(a, b)` and `Transform(a, b)` keep `a`, now looking like `b`: rewrite and fade `a`. `ReplacementTransform(a, b)` leaves `b`. While `a` turns into `b` it can be moved, turned and painted, and a second `Transform` of it may begin.
 - **After a play**, a plain read such as `dot.get_center()` or `note.next_to(dot)` answers where the plays so far left the object, so later parts can be made and placed between plays. A plain line acts at that moment: `scene.add(mark)`, `note.set_color(P.RED)`, `x.set_value(3)`. Within a play the same is written `P.Do(note.set_color, P.RED).at(cue)`.
 
 ## Name each curve beside itself
@@ -320,7 +320,7 @@ rule = P.Underline(words)                       # under the text as it broke
 
 ## Values that change
 
-- **At every frame:** the `.value` of a `ValueTracker` (which need not be added to the scene) in a constructor, `P.interpolate(a, b, x.value)`, `dot.live.get_center()`, `label.always.next_to(dot)`. Shapes, arcs, polygons, colours and opacities take such values; Python's `if`, `max` and `math.sin` do not: use `X.where`, `X.maximum` and `X.sin` from `palladion.expr` (`from palladion import expr as X`).
+- **At every frame:** the `.value` of a `ValueTracker` (which need not be added to the scene) in a constructor, `P.interpolate(a, b, x.value)`, `dot.live.get_center()`, `label.always.next_to(dot)`. Shapes, arcs, polygons, colours and opacities take such values; Python's `if`, `max` and `math.sin` do not: use `X.where`, `X.maximum` and `X.sin` from `palladion.expr` (`from palladion import expr as X`). `X.smoothstep(1, 3, x)` is 0 up to 1 and 1 from 3 on, as in a shader.
 - **Turn, size or place anything by a value**, a group too: `wheel.rotate(-way.value / R)`, `balloon.scale(1 + x.value, about_point=knot)`. A tracker added to a group, `girl.add(wave)`, is copied with it, so `girl.copy()` waves by a tracker of its own, `copy.trackers[0]`.
 - **Through values at given seconds:** `P.stops({0: 1, voice.cue("two"): 3, go.end + .5: 5})`, numbers, points or colours. A stop is a second of the scene, a word, or an action's start or end; [a whole shot](#a-shot-of-a-few-seconds) can hang on it.
 - **Once, at a moment:** a second tracker set at that moment. `saved.animate(run_time=0).set_value(x.value).at(fade.end)` keeps what `x` was when the fade finished.
@@ -1094,7 +1094,7 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 | To | Write |
 |---|---|
 | **Text and numbers** | |
-| put changing numbers in a line of words that stands still | `P.Readout("angle ", P.DecimalNumber(v.value, num_decimal_places=0, value_range=(0, 180)), "°")` |
+| put changing numbers in a line of words that stands still | `P.Readout("angle ", P.DecimalNumber(v.value, num_decimal_places=0, value_range=(0, 180)), "°", font_size=36)`, all in one face and size |
 | show one changing number | `P.DecimalNumber(v.value, value_range=(0, 100), edge_to_fix=P.RIGHT)`; placed in an area or given to a `Flex`, it keeps the room of its widest value, and its digits stand still as it counts |
 | set text on a background | `P.Text(...).add_background_rectangle()`; for a number `include_background_rectangle=True` |
 | make a table or a matrix | `P.Table(rows, col_labels=[...])`, `.get_rows()`, `.get_cell((2, 1))`, drawn on by `scene.play(table.create())`; `P.Matrix(rows)`, `.get_entries()`, `.get_columns()`; for a list to reveal by rows, `P.Grid(*cells, columns=2)` |
