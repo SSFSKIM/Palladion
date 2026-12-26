@@ -207,7 +207,7 @@ def skin_of_face(m, face):
     rough(m, .53 - .06 * np.clip(oily, 0, 1) - .17 * lips)
 
 
-def deepened(m, front, far, dark=.16):
+def deepened(m, front, far, dark=.10, shadow=(74, 20, 18)):
     """What lies in the mouth darker the further back it lies: from `front` on, all of it `far` behind that."""
     im = m.pictures[m.look["picture"]]
     if im.shape[0] < 256:
@@ -218,4 +218,5 @@ def deepened(m, front, far, dark=.16):
     shade = np.ones(h * w)
     shade[at] = 1 - (1 - dark) * x * x * (3 - 2 * x)
     d, (i, j) = distance_transform_edt(np.bincount(at, minlength=h * w).reshape(h, w) == 0, return_indices=True)
-    m.pictures = {**m.pictures, m.look["picture"]: np.clip(im[..., :3] * shade.reshape(h, w)[i, j][..., None], 0, 255).astype(np.uint8)}
+    k = shade.reshape(h, w)[i, j][..., None]
+    m.pictures = {**m.pictures, m.look["picture"]: np.clip(im[..., :3] * k + (1 - k) * np.array(shadow, float), 0, 255).astype(np.uint8)}

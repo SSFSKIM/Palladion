@@ -132,7 +132,7 @@ def teeth(m, size, drawn=False, tone="#ece5da"):
         rows.append(1 - .15 * np.exp(-(far / .016) ** 2) - .05 * np.exp(-(far / .05) ** 2))
     shade = np.repeat(np.stack([rows[0]] * 32 + [rows[1]] * 32), 1, 0)[..., None] if drawn else .84 * np.ones((64, 1024, 1))
     shade = shade * (1 - .84 * STEP(1.04 * (1 - np.cos(x))))[None, :, None]  # and darker to the back, as `paint.deepened` has the teeth behind it
-    row = Mesh(V, F, np.concatenate(U), {"head": np.ones(len(V))}, {k: np.concatenate(v) for k, v in keys.items()}, dict(m.look, picture="color", rough=.35), {"color": (shade * hexed(tone) * 255 + .5).astype(np.uint8)}, divide=0)
+    row = Mesh(V, F, np.concatenate(U), {"head": np.ones(len(V))}, {k: np.concatenate(v) for k, v in keys.items()}, dict(m.look, picture="color", rough=.35), {"color": ((shade * hexed(tone) + (1 - np.minimum(shade / .8, 1)) * np.array([.29, .08, .07])) * 255 + .5).astype(np.uint8)}, divide=0)
     return row
 
 

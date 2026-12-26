@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import functools
 import pickle
+import re
 import time
 from pathlib import Path
 
@@ -282,8 +283,9 @@ class Collar:
     """Where the head ends and what is worn below it begins, on the figure `M` and on the head `HM` that was generated close: the shortest way round the
     neck that keeps to creases and to where the colour changes. What is below is the body's, so that two pictures of one collar never lie in each other."""
 
-    def __init__(self, M, HM, face, top, hair, height):
+    def __init__(self, M, HM, face, top, hair, height, long=True):
         """`top(X)`: above 0 where the head's mesh may be the one that shows; `hair(mesh)`: how much like hair each point is."""
+        self.long = long
         self.face, self.height, self.chin, L = face, height, face.at[152][2], face.at
         self.bare = np.median(W._lab(face.colours[face.skin > .9]), 0)
         self.heads, self.trees = {}, {}
@@ -301,6 +303,8 @@ class Collar:
 
     def grown(self, m, hair):
         """The hair of a mesh as far as it hangs together with that of the scalp: a white shirt is like white hair."""
+        if not self.long:
+            return hair * (self.below(m.P) < 0)
         A, lab = S.joined(m).tocoo(), W._lab(face_colours(m))
         step = np.linalg.norm((lab[A.row] - lab[A.col]) / (1.6, 1, 1), axis=1) > 5
         edge = np.bincount(A.row, step, len(m.P)) > 0  # it doesn't grow over a border of colours
@@ -540,7 +544,7 @@ def face_colours(m):
     return f.colours
 
 
-def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=None, wear="", log=print, **how):
+def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=None, wear="", who="", log=print, **how):
     """A figure that acts from a generated one, `figure`, and its head generated close: the meshes, the bones, and the person with its card."""
     M, H = glb.static(figure, height, turn=turn, log=log), glb.static(head, 1.0, log=log)
     if whole_picture:
@@ -597,8 +601,10 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     if locks is not None:
         tone = np.median(W._lab(face.colours[locks > .9]), 0)
         HM = finish.combed(HM, np.clip(1.8 - np.linalg.norm((W._lab(face_colours(HM)) - tone) / (30, 14, 14), axis=1), 0, 1), face.wide, face.mesh, log)
+    # A white shirt is like white hair, a brown cloak like brown hair: whether any hangs below the chin the author's sentence says.
+    long_ = not who or bool(re.search(r"braid|plait|pigtail|ponytail|tresses|dreadlock|long[^,;]* hair|hair[^,;]{0,10} (long|loose|down|over (her|his|the)|to (her|his|the)) ?(shoulder|waist|back|chest)?|shoulder-length", who.lower()))
     likes_ = np.median(W._lab(face.colours[locks > .9]), 0) if locks is not None else None
-    worn = Collar(M, HM, face, lambda X: of_top(X, of_head(X)), lambda m: 0 * m.P[:, 0] if likes_ is None else np.clip(1.8 - np.linalg.norm((W._lab(face_colours(m)) - likes_) / (30, 14, 14), axis=1), 0, 1), height)
+    worn = Collar(M, HM, face, lambda X: of_top(X, of_head(X)), lambda m: 0 * m.P[:, 0] if likes_ is None else np.clip(1.8 - np.linalg.norm((W._lab(face_colours(m)) - likes_) / (30, 14, 14), axis=1), 0, 1), height, long_)
     unit = .3 * half
     fH = worn.far(HM.P, "HM") / unit
     t = np.clip(1.1 - 1.1 * fH, 0, 1)
@@ -614,11 +620,11 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     # Hair has the head's bones and its own, the rest that of our body as far as the figure's inside leads to it; where head and body meet they go alike.
     tone = np.median(W._lab(face.colours[locks > .9]), 0) if locks is not None else None
     like = lambda m: np.clip(1.8 - np.linalg.norm((W._lab(face_colours(m)) - tone) / (30, 14, 14), axis=1), 0, 1) if tone is not None else np.zeros(len(m.P))  # noqa: E731
-    more = bound.braids((HM, M), (like(HM), like(M)), face.at[152], face.at[[234, 454]].mean(0), height, log)
+    more = [] if not long_ else bound.braids((HM, M), (like(HM), like(M)), face.at[152], face.at[[234, 454]].mean(0), height, log)
     bare = np.median(W._lab(h.face.pictures["skin"][::64, ::64].reshape(-1, 3) / 255.0), 0)
     inside, M0 = bound.Inside(M, height), M
     fleshy = lambda m: np.clip(1.6 - np.linalg.norm((W._lab(face_colours(m)) - bare) / (40, 11, 11), axis=1), 0, 1)  # noqa: E731
-    M.W = {"#bones": np.zeros((len(M.P), 1)), "#hair": like(M), "#skin": fleshy(M), "#on": np.full(len(M.P), -1)}
+    M.W = {"#bones": np.zeros((len(M.P), 1)), "#hair": worn.grown(M, like(M)), "#skin": fleshy(M), "#on": np.full(len(M.P), -1)}
     told = np.zeros(len(M.P), int)
     for s_ in "LR":
         arm = bound.Arm(M, *bound.by_surface(M, Q, W.skin_triangles(), D, names, inside, ask=True), joints, s_)
@@ -628,7 +634,7 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
             told = np.r_[told, np.zeros(len(M.P) - len(told), int)] + arm.told(M.P, M.W["#on"] == 9, height)
             log(f"the {'left' if s_ == 'L' else 'right'} arm taken off the flank along {a} faces, {b} holes closed")
     for m in (M, HM):
-        m.W = {"#bones": bound.by_surface(m, Q, W.skin_triangles(), D, names, inside, np.clip(told, -1, 1) if m is M else None), "#hair": like(m), "#skin": fleshy(m), "#on": np.full(len(m.P), -1)}
+        m.W = {"#bones": bound.by_surface(m, Q, W.skin_triangles(), D, names, inside, np.clip(told, -1, 1) if m is M else None), "#hair": worn.grown(m, like(m)) if not long_ else like(m), "#skin": fleshy(m), "#on": np.full(len(m.P), -1)}
         # Clothes at the neck stand on the shoulders: a collar, a tie, a helmet's ring don't stretch when the head goes up.
         necks = [at[n] for n in ("neck01", "neck02", "neck03", "head")]
         go = m.W["#bones"][:, necks] * (.9 * worn.of(m, "M" if m is M else "HM", m.W["#hair"]))[:, None]
@@ -723,12 +729,12 @@ def main():
     for n, v in (("height", 1.7), ("age", 30), ("gender", .5), ("weight", .5), ("turn", 0)):
         a.add_argument("--" + n, type=float, default=v)
     a.add_argument("--picture", help="what the head was made from"), a.add_argument("--whole-picture", help="what the figure was made from"), a.add_argument("--iris"), a.add_argument("--lashes")
-    a.add_argument("--keep", help="a file for the figure before it is thinned")
+    a.add_argument("--who", default="", help="who it is, in the author's words"), a.add_argument("--keep", help="a file for the figure before it is thinned")
     a.add_argument("--wear", default="", help="what they have on, in the author's words"), a.add_argument("--much", type=float, default=1.0, help="so many times the usual triangles; 0: all of them")
     a = a.parse_args()
     t = time.time()
     say = lambda *x: print(f"{time.time() - t:5.1f} s", *x, flush=True)  # noqa: E731
-    p, meshes, sk, face = whole(a.figure, a.head, dict(age=a.age, gender=a.gender, weight=a.weight), a.height, a.turn, picture=a.picture, whole_picture=a.whole_picture, wear=a.wear, iris=a.iris, lashes=a.lashes, log=say)
+    p, meshes, sk, face = whole(a.figure, a.head, dict(age=a.age, gender=a.gender, weight=a.weight), a.height, a.turn, picture=a.picture, whole_picture=a.whole_picture, wear=a.wear, who=a.who, iris=a.iris, lashes=a.lashes, log=say)
     a.out.mkdir(parents=True, exist_ok=True)
     names, ups, heads, _ = p.rig
     surface = np.concatenate([meshes[k].P for k in ("face", "head", "figure")])
