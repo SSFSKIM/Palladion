@@ -288,14 +288,18 @@ PackedMesh packed_mesh(const loop::ResidentLayout& layout) {
   return {m.index_offset, m.index_count, m.bounds, m.skin};
 }
 
-std::shared_ptr<const loop::ResidentSet> resident_meshes(loop::ResidentStore& store, std::vector<ir::Hash> meshes,
-                                                         const ResourceFn& resources, std::vector<loop::ResidentRequest> also) {
+loop::ResidentRequest mesh_request(std::vector<ir::Hash> meshes, const ResourceFn& resources) {
   loop::ResidentRequest req;
   req.layout = kLayout;
   req.version = kVersion;
   req.contents = std::move(meshes);
   req.loader = std::make_shared<Loader>(resources);
-  also.insert(also.begin(), std::move(req));
+  return req;
+}
+
+std::shared_ptr<const loop::ResidentSet> resident_meshes(loop::ResidentStore& store, std::vector<ir::Hash> meshes,
+                                                         const ResourceFn& resources, std::vector<loop::ResidentRequest> also) {
+  also.insert(also.begin(), mesh_request(std::move(meshes), resources));
   return store.request(also);
 }
 

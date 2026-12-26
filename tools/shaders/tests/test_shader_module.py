@@ -423,6 +423,44 @@ def test_random_numbers_differ_by_seed_number_and_cell(tmp_path):
             assert abs(alike(a, b)) < 0.08
 
 
+NOISE = """
+import palladion.shader;
+export __extern_cpp void draw(float* in, float* out) {
+    for (uint i = 0u; i < 8192u; ++i) {
+        const float3 at = float3(in[0], in[1], in[2]) + float(i) * float3(in[3], in[4], in[5]);
+        out[i] = noise(uint(in[6]), at, in[7], int(in[8]));
+    }
+}
+"""
+
+
+def test_noise_is_smooth_even_and_fades_where_it_is_finer_than_a_pixel(tmp_path):
+    call = on_the_cpu(tmp_path, NOISE, "draw")
+
+    def line(step, seed=3, width=0.0, octaves=1, start=(0.3, -40.2, 7.1), way=(0.48, 0.6, 0.64)) -> list[float]:
+        out = (ctypes.c_float * 8192)()
+        call((ctypes.c_float * 9)(*start, *(step * w for w in way), seed, width, octaves), out)
+        return list(out)
+
+    def spread(a) -> float:
+        m = sum(a) / len(a)
+        return math.sqrt(sum((x - m) ** 2 for x in a) / len(a))
+
+    for octaves in (1, 5):
+        far = line(1.37, octaves=octaves)
+        assert all(0 <= x <= 1 for x in far) and abs(sum(far) / 8192 - 0.5) < 0.01
+        assert 0.12 < spread(far) < 0.22
+        assert max(far) > 0.9 and min(far) < 0.1
+        assert far != line(1.37, seed=4, octaves=octaves)
+        near = line(0.001, octaves=octaves)
+        assert max(abs(a - b) for a, b in zip(near, near[1:])) < 0.006 * octaves  # no step where a cell ends
+    # Along an axis as across it.
+    assert abs(spread(line(1.37, way=(1, 0, 0))) - spread(line(1.37))) < 0.02
+    whole, fades = line(1.37, octaves=5), line(1.37, octaves=5, width=0.07)
+    assert spread([a - b for a, b in zip(whole, fades)]) < 0.05  # the finest two, half as strong each time
+    assert set(line(1.37, octaves=5, width=0.6)) == {0.5}
+
+
 FRAME_POINT = """
 import palladion.shader;
 export __extern_cpp void framePoint(int* in, float* out) {
@@ -500,11 +538,12 @@ export __extern_cpp void told(float* in, float* out) {
     const float3 light = float3(in[0], in[1], in[2]);
     Arriving at = nothingArrives();
     at.around = at.rest = at.highlight = at.unshaded = light;
-    uint words[13];
-    writeArriving(&words[0], at);
-    writeArrivingLamp(&words[0], 0u, Amount(1.0), light, float3(0.0, 0.0, 1.0));
+    uint words[15];
+    const uint reads = 0x7fu << 16 | 1u << 8;
+    writeArriving(&words[0], reads, at, 0u);
+    writeArrivingLamp(arrivingLamp(&words[0], reads, 0u), Amount(1.0), light, float3(0.0, 0.0, 1.0), 0.5);
     MaterialNormals n = { float3(0.0, 0.0, 1.0), 0.0, 0.0 };
-    const Arriving o = readArriving(&words[0], 1u, n, 0.5);
+    const Arriving o = readArriving(&words[0], reads, n, 0.5);
     const float3 v[5] = { o.around, o.rest, o.highlight, o.unshaded, o.lamps[0].light };
     for (uint k = 0u; k < 15u; ++k) out[k] = v[k / 3u][k % 3u];
 }

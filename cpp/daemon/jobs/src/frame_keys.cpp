@@ -386,6 +386,7 @@ std::string loop_only(const schema::ScenePackage& package) {
     if (const auto* s = n.kind_as_Surface(); s && s->color_by() && s->color_by()->value() > schema::SurfaceValue::Z)
       return it(i, " has a colour by a number of its own");
     if (const auto* s = n.kind_as_Surface(); s && s->lines()) return it(i, " has lines drawn on it");
+    if (n.cut_by() && n.cut_by()->size()) return it(i, " is cut open");
     if (n.properties())
       for (const schema::Property* p : *n.properties()) {
         if (p->id() == schema::PropertyId::LayerOpacity && !is_one(*p)) return it(i, fades);
