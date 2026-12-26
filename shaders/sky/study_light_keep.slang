@@ -80,19 +80,22 @@ void packed(Arrives a, out uint4 shares, out uint4 round) {
     round = uint4(packAround(a.part), packOpens(q));
 }
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void csKeep(uint3 id : SV_DispatchThreadID) {
+// Behind the records, by level two maps of the view's tiles of 8 x 8, a bit a part: where a level's two keys differ (csKeep, then
+// csClose's own), and that grown over a reach (csGrow). What lies between places that differ was passed by an edge meanwhile, though
+// both keys agree on it: a strip of sun over a thing that runs through it.
+uint* tilesOf(uint level, uint which) {
+    const uint2 tiles = (uint2(g.f->width, g.f->height) + 7u) / 8u;
+    return g.outRest + 8u * g.room + tiles.x * tiles.y * (2u * level + which);
+}
+uint atTile(uint level, uint which, uint2 tile) { return tilesOf(level, which)[tile.y * ((g.f->width + 7u) / 8u) + tile.x]; }
+groupshared uint differ[10];
+// Takes the surfaces of pixel `p` from the level's two keys, or leaves it; the parts they differ in by as much as an edge that goes by.
+uint keep(int2 p, uint level, uint first, uint second, uint before) {
     Keep* f = g.f;
-    const int2 p = int2(id.xy);
-    if (any(id.xy >= uint2(f->width, f->height))) return;
-    const uint level = g.which & 255u, first = g.which >> 8 & 255u, second = g.which >> 16 & 255u;
-    const bool begins = g.which >> 24 != 0u;
-    if (!begins && g.kept.Load(p).a > 0.0) return;
     const Surfaces v = { g.others, g.k, g.s, g.more };
     const uint count = surfaceCount(v, p);
     bool every = count != 0u;
-    uint off = 0u;
+    uint off = 0u, passed = 0u;
     for (uint n = 0; n < count; ++n) {
         const Surface s = surfaceAt(v, p, n);
         if (!s.lit) continue;
@@ -104,11 +107,15 @@ void csKeep(uint3 id : SV_DispatchThreadID) {
             if (a.weight > 0.0 && b.weight > 0.0) {
                 const float t = f->level[level].x;
                 off |= apart(a, b, f->threshold);
+                passed |= apart(a, b, f->least);
                 if (off != 0u) continue;
                 [ForceUnroll] for (uint k = 0; k < 9; ++k) a.share[k] = lerp(a.share[k], b.share[k], t);
                 a.part = lerp(a.part, b.part, t);
                 a.a = lerp(a.a, b.a, t);
                 a.b = lerp(a.b, b.b, t);
+            } else if (f->level[level].z == 0.0) {
+                off |= kUnseen;  // one alone says nothing of how it goes on
+                continue;
             } else if (b.weight > 0.0) {
                 a = b;
             }
@@ -131,8 +138,70 @@ void csKeep(uint3 id : SV_DispatchThreadID) {
         }
     }
     every = every && off == 0u;
-    // Not taken: which parts the last and nearest two differ in.
-    g.kept.Store(p, float4(0, float(off), 0, every ? 1.0 + float(level) : 0.0));
+    // Not taken: which parts the last and nearest two differ in, or were passed over there.
+    g.kept.Store(p, float4(0, float(off != 0u ? off : before), 0, every ? 1.0 + float(level) : 0.0));
+    return passed;
+}
+static const uint kBetween = 1u << 11;  // the keys agree, and those about it don't
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csKeep(uint3 id : SV_DispatchThreadID, uint3 tile : SV_GroupID, uint lane : SV_GroupIndex) {
+    if (lane < 10u) differ[lane] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    Keep* f = g.f;
+    const int2 p = int2(id.xy);
+    const uint level = g.which & 255u;
+    const bool begins = g.which >> 24 != 0u;
+    if (all(id.xy < uint2(f->width, f->height))) {
+        const uint taken = begins ? 0u : uint(g.kept.Load(p).a + .5);
+        // What the level before took is given back where its tile lies between places that differ.
+        const uint between = taken == level && level != 0u && f->level[level - 1u].y > 0.0 ? atTile(level - 1u, 0u, tile.xy) : 0u;
+        if (taken == 0u || between != 0u) {
+            const uint off = keep(p, level, g.which >> 8 & 255u, g.which >> 16 & 255u, between);
+            for (uint k = 0; k < 10u; ++k) if ((off >> k & 1u) != 0u) InterlockedAdd(differ[k], 1u);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (lane != 0u || f->level[level].y <= 0.0) return;
+    uint bits = 0u;
+    for (uint k = 0; k < 10u; ++k) if (differ[k] >= max(f->sharp, 1u)) bits |= 1u << k;
+    tilesOf(level, 0u)[tile.y * ((f->width + 7u) / 8u) + tile.x] = bits;
+}
+// The map grown by the level's reach in tiles, a thread each; and shrunk by it again, less `w` that stay: closed.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csGrow(uint3 id : SV_DispatchThreadID) {
+    const uint level = g.which & 255u;
+    const int2 tiles = int2((uint2(g.f->width, g.f->height) + 7u) / 8u), p = int2(id.xy);
+    if (any(p >= tiles)) return;
+    const int reach = int(g.f->level[level].y);
+    uint bits = 0u;
+    for (int y = max(p.y - reach, 0); y <= min(p.y + reach, tiles.y - 1); ++y)
+        for (int x = max(p.x - reach, 0); x <= min(p.x + reach, tiles.x - 1); ++x) bits |= atTile(level, 0u, uint2(x, y));
+    tilesOf(level, 1u)[p.y * tiles.x + p.x] = bits;
+}
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csClose(uint3 id : SV_DispatchThreadID) {
+    const uint level = g.which & 255u;
+    const int2 tiles = int2((uint2(g.f->width, g.f->height) + 7u) / 8u), p = int2(id.xy);
+    if (any(p >= tiles)) return;
+    const int reach = max(int(g.f->level[level].y) - int(g.f->level[level].w), 0);
+    uint bits = 1023u;
+    for (int y = max(p.y - reach, 0); y <= min(p.y + reach, tiles.y - 1); ++y)
+        for (int x = max(p.x - reach, 0); x <= min(p.x + reach, tiles.x - 1); ++x) bits &= atTile(level, 1u, uint2(x, y));
+    tilesOf(level, 0u)[p.y * tiles.x + p.x] = bits;
+}
+// After the last level: what it took is given back where its tile lies between places that differ, and is the frame's own.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csSettle(uint3 id : SV_DispatchThreadID, uint3 tile : SV_GroupID) {
+    const uint level = g.which & 255u;
+    if (any(id.xy >= uint2(g.f->width, g.f->height)) || g.f->level[level].y <= 0.0) return;
+    const float4 o = g.kept.Load(int2(id.xy));
+    const uint bits = uint(o.a + .5) == level + 1u ? atTile(level, 0u, tile.xy) : 0u;
+    if (bits != 0u) g.kept.Store(int2(id.xy), float4(0, float(bits | kBetween), 0, 0));
 }
 
 // The frame's own light at one place in 4 x 4, against what was read there. A tile whose witnesses speak against it is the frame's own.
@@ -147,7 +216,7 @@ struct DecidePush {
     DescriptorHandle<RWTexture2D<float4>> outKept;
     uint width, height, nodes, hasRound;
     float threshold;      // of one witness; 0: none is asked
-    uint reach;           // how many tiles about it a witness speaks for
+    uint reach;           // how many tiles about it a witness speaks for; over 8 bits how many must speak against it
     uint turn;            // which of the sixteen places are asked: the frame's
     uint pattern;         // 0, or what is asked whatever the keys say, to learn its price: 1 nothing, 2 everything, 3 | n << 8 one tile in n, 4 | n << 8 one pixel in n
 };
@@ -175,17 +244,17 @@ void csDecide(uint3 id : SV_DispatchThreadID, uint3 tile : SV_GroupID, uint lane
     if (lane == 0u) failed = 0u;
     GroupMemoryBarrierWithGroupSync();
     // The witnesses of this tile and of those within `reach`: a thread each.
-    const int across = int(2u * (2u * d.reach + 1u));
+    const int around = int(d.reach & 255u), across = 2 * (2 * around + 1);
     if (d.threshold > 0.0)
         for (int n = int(lane); n < across * across; n += 64) {
-            const int2 cell = int2(tile.xy) * 2 - int(2u * d.reach) + int2(n % across, n / across);
+            const int2 cell = int2(tile.xy) * 2 - 2 * around + int2(n % across, n / across);
             const uint h = (uint(cell.x) * 0x9e3779b1u ^ uint(cell.y) * 0x85ebca77u ^ d.turn * 0xc2b2ae3du) >> 13;
-            if (witness(cell * 4 + int2(h & 3u, h >> 2 & 3u)) > d.threshold) InterlockedOr(failed, 1u);
+            if (witness(cell * 4 + int2(h & 3u, h >> 2 & 3u)) > d.threshold) InterlockedAdd(failed, 1u);
         }
     GroupMemoryBarrierWithGroupSync();
     if (any(id.xy >= uint2(d.width, d.height))) return;
     float4 o = d.kept.Load(int3(int2(id.xy), 0));
-    if (failed != 0u && o.a > 0.0) o = float4(1.0, 0.0, 0.0, 0.0);  // x: by its witnesses
+    if (failed >= max(d.reach >> 8, 1u) && o.a > 0.0) o = float4(1.0, 0.0, 0.0, 0.0);  // x: by its witnesses
     if (d.pattern != 0u) {
         const uint kind = d.pattern & 255u;
         const uint2 of = kind == 3u ? id.xy / 8u : id.xy;

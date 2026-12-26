@@ -228,6 +228,7 @@ void csCount(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
             const bool unseen = (off >> 10 & 1u) != 0u;
             for (uint k = 0; k < 11u; ++k) if (unseen || (off >> k & 1u) != 0u) InterlockedAdd(had[12u + k], 1u);
             if (kept.x > .5) InterlockedAdd(had[23], 1u);
+            if ((off >> 11 & 1u) != 0u) InterlockedAdd(had[8], 1u);  // between places that differ
         }
     }
     GroupMemoryBarrierWithGroupSync();
