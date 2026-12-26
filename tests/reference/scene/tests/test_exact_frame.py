@@ -55,7 +55,7 @@ def draw(tmp_path, *content, options=(), size=(8, 4)):
                           "--surface", "matte", "--look", "none", *options], capture_output=True, text=True)
     if run.returncode:
         return run, None, None
-    return run, np.fromfile(out / "picture.f32", "f4").reshape(size[1], size[0], 3), json.loads((out / "record.json").read_text())
+    return run, np.fromfile(out / "picture.f32", "f4").reshape(-1, size[0], 3), json.loads((out / "record.json").read_text())
 
 
 def encoded(x):
@@ -991,3 +991,113 @@ def test_the_finish(tmp_path):
     assert np.allclose(np.fromfile(tmp_path / "joined" / "picture.f32", "f4").reshape(-1, 32, 3), whole, atol=1e-3)
     (both / "value.f32").write_bytes(parts[0]["value.f32"])  # a part is missing
     assert subprocess.run([os.environ["PLD_EXACT_FRAME"], "--finish-of", tmp_path / "both", "--out", tmp_path / "joined"], capture_output=True).returncode
+
+
+def finished(lights, words, size, over=None):
+    """The finish's page by itself, for even rectangles that lie apart on black: `lights` are colours as sRGB has them, times what light,
+    the pixels from (x0, y0) to (x1, y1) of each, and for how much of the shutter it is there (1). No outcome of the renderer is in it."""
+    w, h = size
+    b, f, k = .28 * words.get("bloom", 0), words.get("bloom_from", 1), .15 * words.get("halation", 0)
+    e = 2 ** words.get("exposure", 0)
+    enc = lambda v: np.where(v <= .0031308, 12.92 * v, 1.055 * np.maximum(v, .0031308) ** (1 / 2.4) - .055)
+    dec = lambda v: np.where(v <= .04045, v / 12.92, ((np.maximum(v, .04045) + .055) / 1.055) ** 2.4)
+    covers = lambda a, z, n: np.clip(np.minimum(np.arange(n) + 1, z) - np.maximum(np.arange(n), a), 0, 1)
+    erf = np.vectorize(math.erf)
+    fine = (np.arange(64) + .5) / 64
+
+    def along(a, z, n, s):  # of the Gaussian about each place of a pixel, what lies between a and z: the mean over the pixel
+        at = np.arange(n)[:, None] + fine
+        return ((erf((z - at) / (s * 2 ** .5)) - erf((a - at) / (s * 2 ** .5))) / 2).mean(1)
+
+    x = np.zeros((h, w, 3))
+    for color, (x0, y0, x1, y1), *some in lights:
+        there = some[0] if some else 1
+        whole = dec(np.array(color)) * e  # what each place shows
+        cover = covers(y0, y1, h)[:, None] * covers(x0, x1, w)[None]
+        x += there * dec(cover[..., None] * np.array(color)) * e
+        m = whole.max()
+        g, r = there * whole * max(m - f, 0) / m, there * max(m - max(f, 1), 0)
+        x -= b * cover[..., None] * g
+        for much, light, widths in ((b, g, ((5, .4), (22, .33), (95, .27))), (k, r * np.array([1, .22, .04]), ((7, .7), (20, .3)))):
+            came = lambda s: along(y0, y1, h, s)[:, None] * along(x0, x1, w, s)[None]
+            inside = lambda s: along(0, h, h, s)[:, None] * along(0, w, w, s)[None]
+            last = widths[-1][0] / 1080 * h
+            for wide, share in widths:
+                s = wide / 1080 * h
+                x += (much * share * (came(s) + (1 - inside(s)) * came(last) / inside(last)))[..., None] * light
+    c, z = words.get("contrast", 1), words.get("contrast_around", .18)
+    if c > 1:
+        a, j = enc(x), float(enc(np.array(z)))
+        held = np.clip(a, 1e-9, 1 - 1e-9)
+        o = (held / (1 - held)) ** c * (j / (1 - j)) ** (1 - c)
+        x = np.where((a > 0) & (a < 1), dec(o / (1 + o)), x)
+    y = (x @ [.2126, .7152, .0722])[..., None]
+    x = y + words.get("saturation", 1) * (x - y)
+    m = x.max(-1, keepdims=True)
+    o = np.maximum(m - 1, 0)
+    u = np.maximum(x, 0)
+    keep = .5 * np.exp(-o / 3)
+    bent = (1 - keep) * np.minimum(u + .035 * o * np.exp(-o / 40), 1) + keep * (1 - (1 - u / np.where(m > 0, m, 1)) * np.exp(-.35 * o))
+    return enc(np.clip(np.where(m > 1, bent, x), 0, 1))
+
+
+def test_the_finish_of_a_frame_without_3d(tmp_path):
+    import palladion as P
+
+    size = (96, 54)  # 6.75 pixels a unit
+    def drawn(content, options=(), play=None, **words):
+        scene = P.Scene(fps=60, background=(0.0, 0.0, 0.0))
+        if words:
+            scene.camera.set(**words)
+        scene.add(*content)
+        if play:
+            scene.play(*play(scene))
+        else:
+            scene.timeline = Wait(1.0, key="length")
+        wire, package, out = tmp_path / "a.wire", tmp_path / "a.pldn", tmp_path / "out"
+        wire.write_bytes(scene.to_wire())
+        subprocess.run([os.environ["PLD_IR"], "build", wire, "-o", package], check=True)
+        run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "0", "--size", "%dx%d" % size, "--threads", "4", "--out", out, *options], capture_output=True, text=True)
+        if run.returncode:
+            return run, None, None
+        return np.fromfile(out / "picture.f32", "f4").reshape(-1, size[0], 3), json.loads((out / "record.json").read_text()), np.fromfile(out / "error.f32", "f4")
+
+    def box(color, at, key, light=1.0):
+        s = square(color, key=key).move_to((*at, 0))
+        return s.set_brightness(light) if light != 1 else s
+    where = lambda x, y: (48 + 6.75 * (x - 1), 27 - 6.75 * (y + 1), 48 + 6.75 * (x + 1), 27 - 6.75 * (y - 1))
+    lamp = float(encoded(4.0))
+    lights = [((1.0, 0.6, 0.2), where(-4.2, .3)), ((lamp,) * 3, where(2.1, -1.1)), ((0.3, 0.4, 0.5), where(5.5, 2.4))]
+    content = lambda: [box((1.0, 0.6, 0.2), (-4.2, .3), "a"), box((1.0, 1.0, 1.0), (2.1, -1.1), "b", 4.0), box((0.3, 0.4, 0.5), (5.5, 2.4), "c")]
+    for words in (dict(bloom=1, bloom_from=.6), dict(bloom=2, bloom_from=0, halation=1, exposure=.5), dict(halation=2), dict(bloom=1, bloom_from=.6, contrast=1.175, contrast_around=.214, saturation=1.075, exposure=-1),
+                  dict(exposure=-2)):
+        seen, record, error = drawn(content(), **words)
+        off = 255 * np.abs(seen - finished(lights, words, size))
+        assert off.max() < .2, (words, off.max(), np.unravel_index(off.argmax(), off.shape))
+        assert record["finish"]["is"] == "finish-1" and record["flat"] and error.max() < .5, (words, error.max())
+    # A caption lies over it as it is, in a frame of several instants too.
+    caption = lambda: square((0.2, 0.6, 0.4), key="caption").move_to((-4.2, .3, 0)).fix_in_frame()
+    seen = drawn([*content(), caption()], bloom=1, bloom_from=.6, options=("--shutter", "4"))[0]
+    expected = finished(lights, dict(bloom=1, bloom_from=.6), size)
+    assert np.allclose(seen[25, 19], [.2, .6, .4], atol=1e-5) and np.allclose(seen[:, 40:], expected[:, 40:], atol=4e-4)
+    # The shutter averages what is given and what is taken: a lamp that goes eight units in a frame is at two places in two steps, a quarter and three quarters of the way.
+    mover = box((1.0, 1.0, 1.0), (-1, 0), "b", 4.0)
+    words = dict(bloom=1, bloom_from=1, exposure=-1)
+    seen = drawn([mover], options=("--shutter", "2"), play=lambda scene: [mover.animate(run_time=1 / 60, rate_func=P.linear).shift((8, 0, 0))], **words)[0]
+    assert np.abs(seen - finished([((lamp,) * 3, where(1, 0), .5), ((lamp,) * 3, where(5, 0), .5)], words, size)).max() * 255 < .2
+    # In two parts, finished together, it is the same as whole.
+    words = dict(bloom=1, bloom_from=.6, halation=1)
+    whole = drawn([*content(), caption()], **words)[0]
+    both = tmp_path / "both" / "unfinished"
+    both.mkdir(parents=True)
+    for y in (0, 27):
+        _, record, _ = drawn([*content(), caption()], options=("--crop", f"0,{y},96x27"), **words)
+        assert record["finish"]["is"].startswith("not laid")
+        for f in (tmp_path / "out" / "unfinished").iterdir():
+            (both / f.name).write_bytes(f.read_bytes() if f.name == "about.txt" or y == 0 else (both / f.name).read_bytes() + f.read_bytes())
+    subprocess.run([os.environ["PLD_EXACT_FRAME"], "--finish-of", tmp_path / "both", "--out", tmp_path / "joined"], check=True)
+    assert np.allclose(np.fromfile(tmp_path / "joined" / "picture.f32", "f4").reshape(-1, 96, 3), whole, atol=1e-5)
+    # Without one: only a layer in the world and what a finish lets shine may be brighter than white.
+    dull = [content()[0], content()[2]]
+    seen, record, _ = drawn(dull)
+    assert record.get("finish") is None and np.allclose(seen, finished([lights[0], lights[2]], {}, size), atol=1e-4)
