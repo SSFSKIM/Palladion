@@ -45,6 +45,7 @@ def sheet(key="sheet", **kw):
 
 def draw(tmp_path, *content, options=(), size=(8, 4)):
     scene = Scene(fps=60, background=(0.0, 0.0, 0.0))
+    scene.camera.finish = None  # the light itself
     scene.add(*(c if not isinstance(c, (Surface, Light, Camera, Copies)) else Mobject(c) for c in content))
     scene.timeline = Wait(1.0, key="length")
     wire, package, out = tmp_path / "a.wire", tmp_path / "a.pldn", tmp_path / "out"
@@ -696,6 +697,7 @@ stripes = P.ShaderMaterial("stripes.slang", "Stripes", a="#ff8040", b=(1.0, 1.0,
 sun = Light(kind="directional", angular_size=0.0, casts_shadows=True)
 sun.color, sun.illuminance = (1.0, 1.0, 1.0), 2
 scene = P.Scene(fps=60, background="#000000")
+scene.camera.finish = None
 scene.add(P.Mesh([(-9, -9, 0), (9, -9, 0), (9, 9, 0), (-9, 9, 0)], [(0, 1, 2), (0, 2, 3)], material=stripes, color=(0.5, 0.5, 0.5)), P.Mobject(sun))
 scene.camera.set(look_at=(0, 0, 0), distance=3, azimuth=-90 * P.DEGREES, elevation=90 * P.DEGREES, fov=2 * math.atan(1 / 3))
 scene.wait(1)
@@ -762,6 +764,7 @@ heat.sample({"t": np.arange(9) / 8})
 strip = P.ShaderTexture("look.slang", "Steps", size=(8, 1), by=0.0625, seed=P.ShaderTexture("look.slang", "Seed", size=(1, 1), unused=0))
 look = P.ShaderMaterial("look.slang", "Reads", strip=strip, way=P.ShaderSampler(smooth=False), heat=heat.column("t"))
 scene = P.Scene(fps=4, background="#000000")
+scene.camera.finish = None
 scene.add(P.Mesh([(-9, -9, 0), (9, -9, 0), (9, 9, 0), (-9, 9, 0)], [(0, 1, 2), (0, 2, 3)], material=look))
 scene.camera.set(look_at=(0, 0, 0), distance=3, azimuth=-90 * P.DEGREES, elevation=90 * P.DEGREES, fov=2 * math.atan(1 / 3))
 scene.wait(1)
@@ -926,6 +929,7 @@ def test_the_finish(tmp_path):
 
     def drawn(caption=None, options=(), comes=None, **words):
         scene = P.Scene(fps=60, background=(0.0, 0.0, 0.0))
+        scene.camera.finish = None  # whatever a lit scene has where nobody says otherwise
         if words:
             scene.camera.set(**words)
         scene.add(*(P.Mobject(n) for n in (sheet(), sun(), camera())))
