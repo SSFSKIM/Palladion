@@ -192,7 +192,7 @@ enum OpFlag : std::uint32_t {
   kVariadic = 1u << 4,    // operands in ExprNode.args (Loop)
   kResource = 1u << 5,    // reads a resource the graph binds (Sampled)
   kOfRow = 1u << 6,       // Column, a leaf that may have an operand all the same, the row that it asks for
-  kOfKernel = 1u << 8,    // kFetch and kHeld
+  kOfKernel = 1u << 9,    // kFetch and kHeld
   kOfGrid = 1u << 7,      // Field, whose operands are in ExprNode.args, one more than its grid has axes
   kOptional = 1u << 8,    // Random, whose operands past its arity may be absent, the last first; they are F64 and then 0
 };
