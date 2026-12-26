@@ -1,10 +1,8 @@
 # From a saved edit to a correct picture in 0.1 seconds
 
-> **Status, 2026-12-24:** with the 48th landing, on an Apple M2 Pro, an edit's correct picture is there after 67 to 140 ms on seven of the eight scenes, and after 266 on 10,000 shapes. Three are under 0.1 s, three more between 114 and 129. Steps 1, 2, 3 and 5 are built, as are edits beside a running master (#819) and films written as a list of shots (`2026-12-22-film-of-shots-design.md`): a five-minute film's finished 1080p video is there 0.89 s after an edit to one shot's picture. Step 4 was tried and is closed. The whole authoring core in C++ is set aside.
+> **Status, 2026-12-26:** in the 50th landing, on an Apple M2 Pro, an edit's correct picture is there after 80 to 145 ms on seven of the eight scenes, and after 350 on 10,000 shapes: slower than the 48th's 67 to 140 and 266 (why, below). Of whole shots as agents write them, those of up to ten seconds take a median of 78 ms on a slower machine, and the lesson-length ones 251, most of it the running of their script. Steps 1, 2, 3 and 5 are built, as are edits beside a running master (#819) and films written as a list of shots (`2026-12-22-film-of-shots-design.md`): a five-minute film's finished 1080p video is there 0.89 s after an edit to one shot's picture. Step 4 was tried and is closed. The whole authoring core in C++ is set aside.
 >
-> **In the 50th landing,** not yet timed on the Mac: a picture that starts while its script still runs, a one-frame compile without what comes after the frame, and a film's frame drawn by its own scene's run (all below).
->
-> **What we aim at next:** every one of the eight scenes under 0.1 s on that machine, which means 15 to 40 ms less script and compile in the lesson scenes and a flat scene of 10,000 shapes drawn from what the last edit left; and a film's edit within 0.5 s, 1 s where its sound moves (C7's encoder, #857, and a master drawn while it is planned, C12's N4, are the next two steps there). Reaching one is a reason to set the next.
+> **What we aim at next:** *every lesson-length shot that agents write* under 0.1 s on that machine. Our eight scenes were the aim before, and they are kinder than what authors do: the edit there changes one colour and moves no line. The way there is the script, 50 to 85% of such a shot's wait. #1050 takes a third off it where an edit moves the lines and a tenth where it doesn't, and #1074 another eighth. The profile is flat after them, so the next gain asks for a design: placed texts and equations that keep their boxes until something writes to them (reads of boxes are a seventh of the script), then the state after each play (a ninth). For a flat scene of 10,000 shapes it is a picture drawn from what the last edit left; for a film's edit 0.5 s, 1 s where its sound moves. Reaching one is a reason to set the next.
 
 **The owner's rulings, 2026-12-22.**
 1. *May one ready Python process stay in memory between runs?* "Yes, keep one ready (Recommended)". As asked: the SDK loaded and no scene in it, each edit still built in a clean process, gone when the daemon goes, about 100 MB, with `python3 scene.py` unchanged and used when the ready one is missing. The root spec's `I5` says so.
@@ -17,25 +15,40 @@
 
 ## Where the time goes
 
-**On the Mac mini (Apple M2 Pro),** the nearest we have to the owner's machine: save to correct picture, one 1080p frame, the mini to itself, medians of 7 in ms (`perf/c11/edit_preview.py`). "46th" is 9130c9071, "47th" that landing's tree with #819, "48th" 154f93ee9:
+**On the Mac mini (Apple M2 Pro),** the nearest we have to the owner's machine: save to correct picture, one 1080p frame, the mini to itself, medians of 7 in ms (`perf/c11/edit_preview.py`). "46th" is 9130c9071, "47th" that landing's tree with #819, "48th" 154f93ee9, "50th" 4b3ac101a:
 
-| Scene | 46th | 47th | **48th** | 48th, a fresh Python instead | script | compile | build | frame |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| expr_surface | 95 | 78 | **67** | 202 | 22 | 10 | 1 | 10 |
-| vertex_form | 124 | 85 | **71** | 216 | 26 | 13 | 4 | 5 |
-| live_tangent | 129 | 102 | **87** | 230 | 38 | 18 | 3 | 5 |
-| illustration | 182 | 133 | **114** | 256 | 37 | 19 | 15 | 19 |
-| classroom (3D) | 166 | 161 | **116** | 272 | 66 | 7 | 11 | 10 |
-| recap | 168 | 149 | **129** | 272 | 42 | 55 | 4 | 4 |
-| formula | 208 | 204 | **140** | 289 | 62 | 47 | 3 | 6 |
-| 10,000 shapes | 437 | 288 | **266** | 422 | 68 | 57 | 51 | 65 |
+| Scene | 46th | 47th | 48th | **50th** | 50th, a fresh Python instead | script | compile | build | frame |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| expr_surface | 95 | 78 | 67 | **80** | 258 | 19 | 12 | 2 | 10 |
+| vertex_form | 124 | 85 | 71 | **90** | 267 | 33 | 14 | 4 | 8 |
+| live_tangent | 129 | 102 | 87 | **105** | 278 | 49 | 16 | 3 | 6 |
+| illustration | 182 | 133 | 114 | **145** | 317 | 46 | 19 | 14 | 33 |
+| classroom (3D) | 166 | 161 | 116 | **135** | 318 | 76 | 7 | 10 | 12 |
+| recap | 168 | 149 | 129 | **111** | 290 | 54 | 21 | 4 | 4 |
+| formula | 208 | 204 | 140 | **144** | 316 | 82 | 23 | 3 | 7 |
+| 10,000 shapes | 437 | 288 | 266 | **350** | 527 | 78 | 61 | 54 | 126 |
+| fourier, by a new author | | | | **166** | 344 | 141 | 20 | 3 | 10 |
+| vector_spaces, by a new author | | | | **222** | 419 | 128 | 42 | 29 | 17 |
+| kirchhoff (3D), by a new author | | | | **248** | 429 | 164 | 72 | 11 | 18 |
 
-- **What is left is Python:** the script, a third to over half of every row, and the compile of the lesson scenes. Building the package and drawing the frame are 7 to 15 ms together on most. Of the Classroom's 66 ms of script most is its own reading of 4.5 MB of JSON.
+- **The 50th is slower than the 48th** in most rows. The compile of recap and formula is half of what it was (what comes after the frame is left out). But nearly every script takes 7 to 20 ms longer, a run in a fresh Python 18 to 61, and flat scenes with many shapes take twice as long to draw. Of the script, one part was a fault of ours: since the 47th the ready process threw away the modules of the run that it had loaded. #1050 mends that. Of the drawing, the frame loop, which draws there since the 50th, worked out one frame's tiles on one processor: 37 ms for illustration and 165 for the 10,000 shapes on a build machine, 9 and 23 on ten. #1056 gives an edit's frame all of them. The mini may have been slower that day too.
+- **What is left is Python:** the script, a third to over half of every row, and the compile of the lesson scenes. Building the package and drawing the frame are 7 to 15 ms together on most. Of the Classroom's script most is its own reading of 4.5 MB of JSON.
 - About 20 ms belong to none of the four. About 12 of them are the hand-over from the save to the script's first line, traced on the mini: half of it is starting the command, 3 to 6 the ready process's copy, 2 the keeper's look at the files. At most 4 or 5 of those could go, for more parts to go wrong, so they stay.
-- The contact sheet is there 65 to 95 ms after the picture (illustration 185, the shapes 230).
+- In the 48th the contact sheet was there 65 to 95 ms after the picture (illustration 185, the shapes 230).
 - A film of eleven shots (11 minutes) builds in 0.68 s, its sheet in 0.92 and one frame of it in 0.69; the shots one by one take 3.0 s.
 - **The machine matters.** The L4 host's processor (Xeon, 2.2 GHz) runs this Python about 2.5 times slower than palladion-cpu's (EPYC 9B45), so its figures can't be read as the owner's; the Mac's are the ones to judge by.
 - **Heavy scripts are another matter.** Four of thirteen shots by new authors computed for 17 to 80 s in their own NumPy. `@P.cached` and the smaller costs of large arrays (`c12/script-time`) are for those; no step here helps them.
+
+**Shots as agents write them** are what the goal is for, so they are timed too: 79 shots that agents wrote for C3's comparison of ways to write shapes, each at two fifths of its length. On `palladion-l4`, whose processor runs this Python at about half the Mac's speed, medians in ms (the 51st's line, 1080p, a ready process; `edit_preview.py --folder`):
+
+| | shots | picture | script | compile | build | frame | under 0.1 s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| up to 10 s long | 38 | **78** | 43 | 14 | 2 | 9 | 25 |
+| 11 to 120 s | 41 | **251** | 183 | 52 | 8 | 10 | 1 |
+
+- The slowest are two: 1,652 ms, of which 1,397 are its script, and 1,225 with a thousand bands over each other, which take 528 to draw.
+- **#1074** (some twenty small savings, no package changed): the script of 43 of these lessons 82.6 → 72.3 ms on palladion-cpu, a mean ratio of 0.886.
+- **An edit that moves the lines** costs more than one that changes a colour, since what is kept by its place in the file is not found again. The lessons' scripts on palladion-cpu, before and with #1050, means in ms: 96 → 87 where the lines stay, 123 → 82 where they move. `edit_preview.py --moved` times every scene that way.
 
 **On Linux the frame loop draws the previews,** without exception. The two renderers by turns on a quiet L4 host (the 49th's line at 76ce51ffe, 1080p, medians in ms, a ready process; its processor is much slower than the Mac's):
 
@@ -51,6 +64,7 @@
 | 10,000 shapes | 669 | **603** | 1192 | **673** |
 
 - A new daemon's very first picture is the one place where the loop is slower, by 20 to 45 ms of 750 to 1,200; the sheet behind it is there sooner all the same.
+- **The first picture after a new build of ours** is a row of its own, for it is not an edit's: the daemon first compiles its GPU programs. On an L4 it took up to 40 s, and about 150 s of two processors went on beside the first films. With #1047 (incremental-animation) a new daemon has them in 2 s, but for the first time on a machine, with a driver or with changed programs. Next there: only the programs the open film asks for, about 125 of 596.
 - On a Mac a scene under 20 or more see-through 3D layers stays with the present renderer, for its picture too (#886).
 
 ## The steps
@@ -107,7 +121,8 @@
 - *It does nothing for* a scene that sets `scene.timeline` itself (`formula`, `recap`), since no play says how far the script is. It is left out for `--scene` and `--rehearse`, a second scene made before the first play, and a play whose length depends on what comes later.
 
 **A film's frame** (#959, the 50th landing). `--at` on a film used to wait for every scene's run, since only then is it known what the film shows at that moment. Now the lengths of the scenes' last runs say which scene it most likely is; that one goes first and draws the film's picture inside its own run, beside the others. When the film is known the right frame is asked for all the same, so only time depends on the guess.
-- *Save to picture on a busy build machine with the software renderer, in ms:* eleven lesson scenes, a file each, 1,040 to 1,310 → 230 to 375; four scenes in one script 730 to 850 → 420 to 540. The Mac's figures are to come.
+- *Save to picture on a busy build machine with the software renderer, in ms:* eleven lesson scenes, a file each, 1,040 to 1,310 → 230 to 375; four scenes in one script 730 to 850 → 420 to 540.
+- *On the Mac mini, in ms, medians of 8:* the eleven lesson scenes 612 → 210, the film of cats 432 → 279.
 - *The old way still:* a first run, a frame inside a dissolve or a fade, and a film whose shots don't fit.
 
 **An edit beside a running master** (#819). `palladiond` ran one job at a time, so an edit waited for whole stretches of a master's video. Now what needs no GPU (measuring, building, checking) runs beside the drawing, a master lets an edit's frame go first, and once masters have been held up for 10 s in all they get as long a turn.
@@ -122,3 +137,4 @@
 - **Building in sections,** one per cue or play. It skips most of the compile and none of the setup every section shares (308 of formula's 312 ms), and the author has to write the scene that way. It waits until a long scene needs it.
 - **The daemon keeping what is unchanged,** as a step of its own: with step 3 the package is small.
 - **A smaller first picture** (960x540). It saves 15–30 ms (70 on the 10,000 shapes). Keep it as the existing `--size`, not the default.
+- **Waking the GPU at the save,** while the script still runs. An L4 that has nothing to do lets its clock fall within two seconds, and the picture is then drawn at the low one. Keeping it busy from the save on didn't bring the picture forward on the L4. On the Mac the one trial was too uneven to show a gain (the machine had other load), and another looks at what a pause costs there.

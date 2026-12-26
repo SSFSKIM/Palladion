@@ -245,6 +245,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
   f.judged = {{"front passes", {Found}}};
   f.abreast = what == What::Step;  // a shutter's steps; of layers the scratch of one serves the next (layer_sizes)
   if (layer) plan_pack(f, pc, folds, what == What::Cards);
+  f.node_capacities = what == What::Layer;  // what one part needs says nothing of another, and learned from it would fill the store
   if (several)
     for (PassTemplate& each : f.passes) {
       const U room = shapes.front().param(kCardsRoom)->u;
@@ -316,8 +317,7 @@ bool fits_layer(const FitContext& c, bool folds) {
     return c.within("invalid frame data", 1, 0);
   }
 }
-// The words its product has room for: as counted on the host, or as a pass found, which the largest of another node's may
-// be too, so no more than it can take.
+// The words its product has room for: as counted on the host, or as its own pass found.
 uint64_t layer_words(const SizeContext& c, const LayerFacts& in) {
   return in.packed ? in.words : std::min<uint64_t>(in.most_words, std::max<uint64_t>(in.words, c.demand(0).value_or(0)));
 }
