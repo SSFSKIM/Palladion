@@ -75,4 +75,4 @@
 # 72 (likewise): a surface that shuts a space in, which a camera inside sees from within: Surface.closed, closed_box.
 # 73 (likewise): triangles by the picture: ParametricSurface.u_patches and v_patches.
 version = 73
-fingerprint = "9c126338a4b2d9a3a0f3092ebd9484209ec72deb52c1073fc180b701b6587917"
+fingerprint = "898a1f6afb9633e9d5ffa1f7f8c951c63864f78784fd1c25e4450424f097266a"

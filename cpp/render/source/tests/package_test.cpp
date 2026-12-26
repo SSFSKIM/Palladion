@@ -18,6 +18,7 @@
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/node.h"
+#include "palladion/render/exprnodes/kind.h"
 #include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/loop/finish.h"
@@ -548,8 +549,8 @@ TEST_F(PackageTest, AScenesKernelsJoinTheRegistryUnderOnePreset) {
   // Its own: those that evaluate it, and those that find a view's hits on it and move them, once for every kind of a view's surfaces.
   EXPECT_EQ(other->group("engine.surfaces"), exprnodes::kKernelGroup);
   EXPECT_EQ(more->of("engine.surfaces", "surfaces.ids.kernel")->size(), shared->of("engine.surfaces", "surfaces.ids.kernel")->size() + 1);
-  EXPECT_EQ(more->created(), more->of(graph::kExprSurface, exprnodes::kKernelImplementation)->size() + more->of(exprnodes::kPatchesKind, exprnodes::kKernelImplementation)->size() -
-                                 shared->of(exprnodes::kPatchesKind, exprnodes::kKernelImplementation)->size() + 2);
+  // The node of surfaces cut by the picture has the formula's kernel in common with the other.
+  EXPECT_EQ(more->created(), more->of(graph::kExprSurface, exprnodes::kKernelImplementation)->size() + more->of(exprnodes::kPatchesKind, exprnodes::kKernelImplementation)->size() - 1 + 2);
 }
 
 // Squares at rest in a layer that moves; `stands`: flat until frame 5, and in the world from there on. `shines`: the
