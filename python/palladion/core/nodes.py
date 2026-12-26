@@ -2503,6 +2503,7 @@ class Light(Node):
         # The nodes that its shadows are of; none: everything; None: what it lights.
         self.casters: tuple[Node, ...] | None = () if isinstance(casts_shadows, str) else _things("casts_shadows", casts_shadows) if listed else None
         self.casts_shadows = True if listed else bool(casts_shadows)
+        self.casts_not: tuple[Node, ...] = ()  # nodes that throw none of its shadow (`default_light`)
         self.stands_in = stands_in
         if radius is not None:
             self.radius = radius

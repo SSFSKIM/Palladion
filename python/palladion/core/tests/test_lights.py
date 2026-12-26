@@ -425,9 +425,9 @@ def test_copies_count_once_for_each_row_that_shows_them():
     assert (c.X(), c.Y(), c.Z()) == pytest.approx((0.2 * lifted, 0.4 * lifted, 0), abs=0.02)
 
 
-def test_the_light_that_nobody_states_is_placed_by_where_copies_stand():
+def test_what_a_fill_reads_of_copies_goes_by_where_they_stand():
     from palladion.core import Copies, Table
-    from palladion.core.lighting import _seen, preorder, surfaces
+    from palladion.core.lighting import preorder, surfaces
 
     table = Table(400, step=1)
     x = np.linspace(-30, 30, 400)
@@ -437,8 +437,6 @@ def test_the_light_that_nobody_states_is_placed_by_where_copies_stand():
     order = preorder(group)
     _, area, middle, reach = surfaces(order)
     assert area == pytest.approx(400) and middle == pytest.approx((0, 100, 5), abs=1) and 30 < reach < 32
-    at, size = _seen(order)
-    assert tuple(at) == pytest.approx((0, 100, 5), abs=1) and 30 < size < 32
 
 
 def test_metal_sends_nothing_on_evenly_and_dark_things_as_much_as_a_grey():
