@@ -830,7 +830,7 @@ void csApart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
             const float4 v = aroundOf(knotsOf().knot(low + on).xy);
             least = min(least, v), most = max(most, v);
         }
-        if (!even && any(most - least > g.frame->fine)) InterlockedOr(groupFine, 1u << at);
+        if (any(most - least > (even ? g.frame->fine : .04))) InterlockedOr(groupFine, 1u << at);
         const Between o = { float3(m.ahead, m.x, m.y), m.at, m.tolerance, flat ? one.y : 0u };
         groupBetween[at] = o;
     }
