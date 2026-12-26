@@ -81,6 +81,9 @@ struct Shot {
   D3 stand{};                                    // where the table stands
   double floor = 0;                              // they lie flat so far below the camera, up to 4 mm one over another; 0: they fly
   bool everywhere = false;                       // the batches are not used, however many there are
+  bool opaque = false, mixed = false;            // plain opaque cards; or of the two draws the second one alone
+  bool matte = false;                            // what is light sends that of the lamps, by colours of its own
+  bool wall = false;                             // they lie edge to edge in one plane, `from` away, and go together
   U width = 160, height = 96;
   U moments = 12, places = 3;                    // of the truth, in a slice and a side of a pixel
 };
@@ -93,26 +96,29 @@ struct Flock : table::Rows {
   Flock(const Shot& s, double half_w, double half_h) {
     using eval::test::Kind;
     table = table::Rows::table(s.rows);
+    const U across = std::max(U(std::ceil(std::sqrt(s.rows * half_w / half_h))), 1u);  // of a wall
     std::mt19937 rng(5);
     std::uniform_real_distribution<double> u(-1, 1);
     column(table, "place", Kind::Place, 3, S::ColumnSource::Sampled);
     column(table, "turn", Kind::Turn, 4, S::ColumnSource::Sampled);
     std::vector<float> size, tint;
     for (U r = 0; r < s.rows; ++r) {
-      size.push_back(float(s.large * (1 + .5 * u(rng))));
+      size.push_back(float(s.large * (s.wall ? 1 : 1 + .5 * u(rng))));
       for (int k = 0; k < 3; ++k) tint.push_back(float(.55 + .45 * u(rng)));
     }
     constants(table, "size", Kind::Number, 1, size);
     constants(table, "tint", Kind::Color, 3, tint);
     std::vector<double> at, turn, at2, turn2;
     for (U r = 0; r < s.rows; ++r) {
-      const double z = s.from + (s.to - s.from) * (.5 + .5 * u(rng));
+      const double z = s.wall ? s.from : s.from + (s.to - s.from) * (.5 + .5 * u(rng));
       double p[3] = {1.1 * half_w * z * u(rng), 1.1 * half_h * z * u(rng), -z};
       if (s.floor > 0) p[1] = -s.floor + .002 * (1 + u(rng));
-      for (const double& x : p) at.push_back(x), at2.push_back(x + (s.moves && !(s.floor > 0 && &x == p + 1) ? s.shift * z / s.to * u(rng) : 0));
+      if (s.wall) p[0] = 2 * s.large * (r % across - .5 * (across - 1)), p[1] = 2 * s.large * (r / across - .5 * ((s.rows - 1) / across));
+      for (const double& x : p) at.push_back(x), at2.push_back(x + (s.wall ? &x == p ? s.shift : &x == p + 1 ? s.shift * .37 : 0 : s.moves && !(s.floor > 0 && &x == p + 1) ? s.shift * z / s.to * u(rng) : 0));
       double q[4], n = 0;
       for (double& x : q) x = &x == q + 3 ? u(rng) + 1.5 : s.lean * u(rng), n += x * x;
       for (double& x : q) x /= std::sqrt(n);
+      if (s.wall) q[0] = q[1] = q[2] = 0, q[3] = 1;
       if (s.floor > 0) {  // on its back, turned about the upright
         const double b = std::numbers::pi / 2 * u(rng), half = std::sqrt(.5);
         q[0] = -std::cos(b) * half, q[1] = std::sin(b) * half, q[2] = std::sin(b) * half, q[3] = std::cos(b) * half;
@@ -120,7 +126,7 @@ struct Flock : table::Rows {
       // By a turn about an axis of its own.
       double w[4], m = 0;
       for (int k = 0; k < 3; ++k) w[k] = s.floor > 0 ? k == 1 : u(rng), m += w[k] * w[k];
-      const double a = s.moves ? s.spin * u(rng) / 2 : 0;
+      const double a = s.moves && !s.wall ? s.spin * u(rng) / 2 : 0;
       for (int k = 0; k < 3; ++k) w[k] *= std::sin(a) / std::sqrt(m);
       w[3] = std::cos(a);
       const double r2[4] = {w[3] * q[0] + w[0] * q[3] + w[1] * q[2] - w[2] * q[1], w[3] * q[1] - w[0] * q[2] + w[1] * q[3] + w[2] * q[0],
@@ -202,6 +208,8 @@ struct Flocked {
       m.kind = S::SurfaceMapKind::Color, m.alpha = true, m.image = image, m.to_image = {1, 0, 0, -1, 0, 1};
       d.maps.push_back(m);
       if (which) m.kind = S::SurfaceMapKind::Emission, m.alpha = false, d.maps.push_back(m);
+      if (which && s.matte) d.material = {{1, 1, 1, float(s.opacity)}, .3f, .4f, {}}, copied->own[0] = 0, d.maps.resize(1);
+      if (s.opaque || (s.mixed && which)) d.translucent = false, d.maps.clear(), d.material.base_color[3] = 1;
       d.entity = U(10 + which);
     }
     return out;

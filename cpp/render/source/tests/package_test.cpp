@@ -629,11 +629,16 @@ TEST_F(PackageTest, ALampsShadowsAreInTheGraphOfADeviceWithRays) {
 // its own motion where anything moves. Of a frame with copies of something else, and of a sharp one, each step has them in it.
 TEST_F(PackageTest, CopiesOfAFlatPictureAreLaidOnOneView) {
   struct Leaves : eval::test::Rows {
-    Leaves(bool moves, bool pane, bool solid, schema::Projection seen) {
+    Leaves(bool moves, bool pane, bool solid, schema::Projection seen, std::uint32_t cards) {
       camera(0, seen);
-      const auto rows = table(2);
+      const std::uint32_t count = std::max(cards, 2u);
+      const auto rows = table(count);
       column(rows, "at", eval::test::Kind::Place, 3, schema::ColumnSource::Sampled);
-      for (int k = 0; k < 2; ++k) samples(rows, {{0, 0, moves ? .1 * k : 0, 1, 1, 0}});
+      for (int k = 0; k < 2; ++k) {
+        std::vector<double> at;
+        for (std::uint32_t r = 0; r < count; ++r) at.insert(at.end(), {double(r), double(r), moves ? .1 * k : 0});
+        samples(rows, {at});
+      }
       schema::CopiesT c;
       c.table = rows, c.place = 0;
       if (solid) constants(rows, "which", eval::test::Kind::Whole, 1, {0, 1}), c.which = 1;
@@ -641,7 +646,7 @@ TEST_F(PackageTest, CopiesOfAFlatPictureAreLaidOnOneView) {
       u.Set(std::move(c));
       const auto copies = add(std::move(u), 0, "Copies");
       const auto leaf = square(copies);
-      base(leaf, schema::PropertyId::Opacity, eval::test::constant({.5}));
+      if (!cards) base(leaf, schema::PropertyId::Opacity, eval::test::constant({.5}));
       if (solid) mesh(copies);
       mesh(0);
       if (pane) base(square(0), schema::PropertyId::Opacity, eval::test::constant({.5}));
@@ -653,8 +658,8 @@ TEST_F(PackageTest, CopiesOfAFlatPictureAreLaidOnOneView) {
       return node;
     }
   };
-  const auto of = [&](bool moves, bool pane, bool solid = false, bool blurred = true, schema::Projection seen = schema::Projection::Perspective) {
-    Leaves p(moves, pane, solid, seen);
+  const auto of = [&](bool moves, bool pane, bool solid = false, bool blurred = true, schema::Projection seen = schema::Projection::Perspective, std::uint32_t cards = 0) {
+    Leaves p(moves, pane, solid, seen, cards);
     const auto [refusal, nodes] = graph_of(p, cls, false, {}, blurred);
     EXPECT_EQ(refusal, "");
     EXPECT_EQ(nodes.contains(view3d::kCrowdList), nodes.contains(view3d::crowd_kind(true, false)) || nodes.contains(view3d::crowd_kind(true, true)));
@@ -668,7 +673,14 @@ TEST_F(PackageTest, CopiesOfAFlatPictureAreLaidOnOneView) {
       EXPECT_EQ(nodes.contains(view3d::kCrowdHides), moves) << pane;
       EXPECT_FALSE(nodes.contains(view3d::kCopies)) << moves << pane;
     }
-  for (const auto& nodes : {of(true, false, true), of(true, false, false, false), of(true, false, false, true, schema::Projection::Orthographic)}) {
+  for (const auto& nodes : {of(true, false, true), of(true, false, false, true, schema::Projection::Perspective, 100)}) {  // beside other copies, and opaque ones, whose large ones a view has
+    EXPECT_TRUE(nodes.contains(view3d::kCrowdList));
+    EXPECT_TRUE(nodes.contains(view3d::kCopies));
+  }
+  EXPECT_TRUE(of(true, false, false, true, schema::Projection::Perspective, 100).contains(view3d::cards_kind(false, false)));
+  // A sharp frame; an orthographic camera; opaque ones that rest, or are few.
+  for (const auto& nodes : {of(true, false, false, false), of(true, false, false, true, schema::Projection::Orthographic), of(false, false, false, true, schema::Projection::Perspective, 100),
+                            of(true, false, false, true, schema::Projection::Perspective, 10)}) {
     EXPECT_FALSE(nodes.contains(view3d::kCrowdList));
     EXPECT_TRUE(nodes.contains(view3d::kCopies));
   }

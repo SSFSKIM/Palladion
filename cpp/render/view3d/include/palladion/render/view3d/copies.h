@@ -18,6 +18,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -36,7 +37,8 @@ inline constexpr std::uint32_t kMostCopyUnits = 65536;
 
 struct Copies {
   /// What the node works out for this view of the frame. Throws std::invalid_argument for copies that it cannot draw.
-  static std::shared_ptr<const Copies> of(std::shared_ptr<const FrameData> view, std::uint32_t margin);
+  /// `crowded`: the node has engine.crowd.list's product, and leaves out what that takes (CrowdListTaken).
+  static std::shared_ptr<const Copies> of(std::shared_ptr<const FrameData> view, std::uint32_t margin, bool crowded = false);
 
   /// The one that a recording's frame holds of this view (regions::Producers::copies). Throws std::invalid_argument where there is none.
   static const Copies& of_frame(const void* frame, const FrameData& view);
@@ -66,7 +68,8 @@ struct Copies {
 };
 
 /// The node for a view of a description that copies something, of a picture of this size, with the tables' values that it reads.
-graph::NodeRef add_copies(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::uint32_t margin);
+graph::NodeRef add_copies(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::uint32_t margin,
+                          std::optional<graph::NodeRef> crowd = {});
 /// Declares the kind and its form.
 void register_copies_kind(graph::Registry&);
 void register_copies(graph::Registry&);

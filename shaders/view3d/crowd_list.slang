@@ -16,10 +16,10 @@ struct Push {
     uint2* pieces;      // each one's row and its square (cellWord)
     uint* ranks;        // of each row that is seen, which of them it is,
     uint* seen;         // and of each of those a place in `copies` that has it
+    uint* taken;        // of each unit a bit for each row: it is opaque and in the list, and the view leaves it out
     uint base, end;
 };
 [[vk::push_constant]] ConstantBuffer<Push> gPush;
-static const uint kFlagDisplay = 2u;  // of a look: shown as it is
 CrowdDraw* draws() { return gPush.draws; }
 CrowdFound* found() { return crowdFound(gPush.head); }
 
@@ -39,7 +39,8 @@ Leaf leafOf(CrowdDraw d, uint row, uint pose) {
     CrowdHead* head = gPush.head;
     Stands s = stands(d, row, 0);
     if (d.rowSteps > 1) {
-        const float at = float(pose) / float(max(head->poses - 1, 1u)) * float(d.rowSteps) - 0.5;
+        const float when = float(pose) / float(max(head->poses - 1, 1u));
+        const float at = d.fourths != 0 ? 4.0 * when - 1.0 : when * float(d.rowSteps) - 0.5;
         const uint k = uint(clamp(floor(at), 0.0, float(d.rowSteps - 2)));
         s = between(stands(d, row, k), stands(d, row, k + 1), at - float(k));
     }
@@ -84,11 +85,20 @@ bool lookOf(CrowdDraw d, uint flags, uint row, out Look look) {
 }
 float2 onto(float3 p) { return crowdOnto(gPush.head, p); }
 static const uint kPiece = 0x80000000u;  // of a pair's row: before the pieces are known, that it is to be cut; and then the number of one
-static const uint kCoarseKey = 1u << 30;
+static const uint kCoarseKey = 1u << 30, kOpaqueKey = 2u << 30;
 uint keyOf(float distance, bool coarse) { return (coarse ? kCoarseKey : 0) | asuint(distance) >> 1 & 0x3FFFFFFFu; }
 
+groupshared uint gTaken[2];
 [numthreads(64, 1, 1)]
 void crowdKeys(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
+    if (thread.x < 2) gTaken[thread.x] = 0;
+    GroupMemoryBarrierWithGroupSync();
+    keyOfRow(group, thread);
+    GroupMemoryBarrierWithGroupSync();
+    const uint unit = gPush.base + group.y * kFold + group.x;
+    if (thread.x < 2 && unit < gPush.end) gPush.taken[2 * unit + thread.x] = gTaken[thread.x];
+}
+void keyOfRow(uint3 group, uint3 thread) {
     const uint unit = gPush.base + group.y * kFold + group.x;
     if (unit >= gPush.end) return;
     CrowdPair* to = gPush.pairs + 64 * unit + thread.x;
@@ -134,13 +144,22 @@ void crowdKeys(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const float most = saturate(look.base.w) * wear.most;
     if (!(most * area > 1e-6)) return;
     const float distance = max(middle.corner.z + 0.5 * (middle.across.z + middle.up.z), head.near);
+    const bool opaque = (wear.flags & kCrowdOpaque) != 0;
+    if (opaque) {
+        if (crosses || longest > head.largest) return;
+        InterlockedOr(gTaken[thread.x / 32], 1u << thread.x % 32);
+    }
     // To the coarse layer goes what has nothing finer than its texels, whose edges are none, and what stays about where it is.
     const float finest = wear.soft * size;
     const bool coarse = head.coarse != 0 && !crosses && finest >= float(head.coarse) && max(shift.x, shift.y) <= 2 * finest;
-    to->key = keyOf(distance, coarse);
+    to->key = opaque ? kOpaqueKey | keyOf(distance, false) : keyOf(distance, coarse);
     uint rank;
     InterlockedAdd(found()->seen, 1u, rank);
     gPush.ranks[to->row] = rank;
+    if (opaque) {
+        InterlockedAdd(found()->cards, 1u);
+        return;
+    }
     if (!coarse && most >= 0.5) InterlockedAdd(found()->heavy, 1u);
     if (crosses || longest >= kCrowdCut && deep > kCrowdDeep * distance) {
         to->row |= kPiece;
@@ -217,7 +236,7 @@ void crowdPieces(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
 [numthreads(64, 1, 1)]
 void crowdWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const uint i = (gPush.base + group.y * kFold + group.x) * 64 + thread.x, fine = found()->fine;
-    if (i >= fine + found()->coarse) return;
+    if (i >= fine + found()->coarse + found()->cards) return;
     const CrowdHead head = *gPush.head;
     CrowdPair p = gPush.pairs[i];
     uint cell = 0;
@@ -270,6 +289,7 @@ void crowdArguments() {
     const uint fine = f->fine, coarse = f->coarse;
     f->all = uint4(6 * fine, head.slices, 0, 0);
     f->low = uint4(6 * coarse, 1, 0, 0);
+    f->drawn = uint4(6 * f->cards, 8, 0, 0);
     f->lit = uint4(min((f->seen + 63) / 64, 1024u), (f->seen + 65535) / 65536, 1, 0);
     // The nearest that have weight are drawn before all others where there are any. Where all of them together cover the picture
     // several times, those behind are drawn a part at a time, so that what is full by then costs nothing more.

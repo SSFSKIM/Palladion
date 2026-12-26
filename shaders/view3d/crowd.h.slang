@@ -32,7 +32,9 @@ struct CrowdHead {
     uint room;                         // for pieces, past the rows' own places
     float exposure;                    // of what they give off
     float4 scene[3];                   // the camera's space in the middle of the shutter to the scene's (StepUniforms)
-    DescriptorHandle<SamplerState> between, unused;
+    DescriptorHandle<SamplerState> between;
+    float largest;                     // px: the longest side of an opaque one that the crowd takes; the view has the others
+    uint pad;
 };
 static const uint kHoldsLight = 1u, kHoldsShown = 2u, kHoldsSecond = 4u;  // copies of either kind of light; a second slab
 struct CrowdDraw {
@@ -43,7 +45,7 @@ struct CrowdDraw {
     uint rows, child, rowSteps;
     uint firstUnit, units, firstPose;
     uint own[5];                       // copies.slang's
-    uint pad;
+    uint fourths;                      // 1: of three steps, which are at the shutter's fourths
     float4 base, emission, params;     // the look's
 };
 struct CrowdWear {                     // what the copies of a draw show
@@ -55,6 +57,7 @@ struct CrowdWear {                     // what the copies of a draw show
     DescriptorHandle<Texture2D<float4>> picture, glow;
     DescriptorHandle<SamplerState> read, readGlow;
 };
+static const uint kCrowdOpaque = 1u << 27;  // nothing shows through it: it is seen where it is the nearest (crowd_cards.slang), if it is small
 static const uint kCrowdPicture = 1u << 28, kCrowdGlow = 1u << 29, kCrowdSame = 1u << 30, kCrowdOneSided = 1u << 31;  // it has one, another for what it gives off, the same
 struct CrowdPose {                     // of a draw at a pose
     float4 over[3];                    // from the space that rows' matrices lead to, to the camera's
@@ -71,7 +74,8 @@ struct CrowdFound {                    // after the head
     float2 levels[kCrowdLevels];       // the nearest and the farthest distance of a level's copies; of an empty one the last's
     uint area[kCrowdBins];
     uint cells[kCrowdGrids];           // how many pieces there would be on each of the grids, at most
-    uint pieces, noPieces[2];          // and how many there are
+    uint pieces, cards, nothing;       // and how many there are; and how many opaque copies, which come after the others in `copies`
+    uint4 drawn;                       // indirect draws of those, one for each picture of crowd_cards.slang's
     uint4 lit;                         // a dispatch over the copies seen, 64 a group and 1024 groups a row
 };
 // What engine.crowd.light leaves: the most that any copy shows, a float, and three words of nothing; then for each copy that is
@@ -79,7 +83,14 @@ struct CrowdFound {                    // after the head
 // sends besides wherever it shows.
 static const uint kCrowdLightHead = 4u, kCrowdLightEach = 3u;
 uint* crowdLightAt(uint* light, uint slices, uint copy, uint slice) { return light + kCrowdLightHead + kCrowdLightEach * (slices * copy + slice); }
-struct CrowdPair { uint key, row; };   // a key: 0 for a copy drawn sharp, 1 in the coarse layer, 3 for none, over the distance's bits
+struct CrowdSent { float3 by, beside; };
+CrowdSent crowdSent(uint* light, uint slices, uint copy, uint slice) {
+    uint* at = crowdLightAt(light, slices, copy, slice);
+    CrowdSent o;
+    o.by = f16tof32(uint3(at[0], at[0] >> 16, at[1])), o.beside = f16tof32(uint3(at[1] >> 16, at[2], at[2] >> 16));
+    return o;
+}
+struct CrowdPair { uint key, row; };   // a key: 0 for a copy drawn sharp, 1 in the coarse layer, 2 for an opaque one, 3 for none, over the distance's bits
 static const uint kCrowdNone = 0xFFFFFFFFu;
 CrowdFound* crowdFound(CrowdHead* head) { return (CrowdFound*)(head + 1); }
 CrowdWear* crowdWears(CrowdHead* head) { return (CrowdWear*)(crowdFound(head) + 1); }

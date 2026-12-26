@@ -9,7 +9,7 @@
 //                      `step`, the one of the description that they show.
 //                      Output, form crowd_list.v1: `head`, crowd.h.slang's CrowdHead, CrowdFound and a CrowdWear for each
 //                      draw; `copies`, crowdStride words each, a large one's once for each piece that it is drawn in; `seen`, of each copy
-//                      a place there that has it. Its handles are the frame's, so it is never kept for another.
+//                      a place there that has it; `taken`, see engine.crowd.cards. Its handles are the frame's, so it is never kept for another.
 //   engine.crowd.light what light each copy that is seen sends, for each slice of the shutter (crowdLightAt): it is lit at its middle, by the
 //                      lamps' own functions, as it stands at both ends of the slice. Inputs: the list; `shares`, how much of each lamp
 //                      arrives at them (shadows.h's placed_light.v1, in the order in which they are seen), or none: all of it.
@@ -27,6 +27,12 @@
 //   ....parted         either with a slab, or two, more: `under`, of the copies that stand behind a pane of glass, a card or
 //                      whatever else lets them through at a pixel, of several the nearest. Input `parts`: where nothing moves the
 //                      view's transparent layer (kGlassForm), whose GlassNear says how near that is, else engine.crowd.hides'.
+//   engine.crowd.cards in a frame where something moves, opaque copies that are small in it, each seen where and when it is the nearest:
+//                      four places of a pixel by eight moments of a slice (crowd_cards.slang). Opaque draws have copies of any size, so the
+//                      list says which it takes (`taken`), and engine.copies leaves those out of the views. Inputs: the list; the light; the
+//                      coarse layer or none; engine.crowd.hides or none. Output: engine.crowd.hides' two, by these copies too, and a slab for each
+//                      slice, laid as engine.crowd's: `light`, and with things that part them `under`; each with a second one of those that
+//                      are shown as they are, in a frame with both kinds. engine.crowd lays them behind its own copies.
 //   engine.crowd.hides from one view in the middle of a shutter in which something moves, what stands before copies and what parts them
 //                      in each slice, by the things' own motion (shaders/regions/shutter_hides.slang). Inputs: the view's
 //                      engine.shutter.need, and its engine.shutter.glass or none. Output, form crowd_hides.v1: `then`, the frame's size for a
@@ -62,20 +68,25 @@
 namespace palladion::render::view3d {
 
 inline constexpr char kCrowdList[] = "engine.crowd.list", kCrowdLow[] = "engine.crowd.low", kCrowd[] = "engine.crowd";
-inline constexpr char kCrowdHides[] = "engine.crowd.hides", kCrowdLight[] = "engine.crowd.light";
+inline constexpr char kCrowdHides[] = "engine.crowd.hides", kCrowdLight[] = "engine.crowd.light", kCrowdCards[] = "engine.crowd.cards";
 inline constexpr char kCrowdListForm[] = "crowd_list.v1", kCrowdLowForm[] = "crowd_low.v1", kCrowdHidesForm[] = "crowd_hides.v1", kCrowdLightForm[] = "crowd_light.v1";
 /// Of the slabs, one kind for each way of them: "engine.crowd", and what it has besides; the form of its product is likewise.
 std::string crowd_kind(bool more, bool parted);
 std::string crowd_form(bool more, bool parted);
-enum CrowdListComponent : std::uint32_t { CrowdListHead, CrowdListCopies, CrowdListSeen };
+/// Likewise of engine.crowd.cards, by whether copies of both kinds of light are in the frame.
+std::string cards_kind(bool both, bool parted);
+std::string cards_form(bool both, bool parted);
+enum CrowdListComponent : std::uint32_t { CrowdListHead, CrowdListCopies, CrowdListSeen, CrowdListTaken };
 enum CrowdHidesComponent : std::uint32_t { HidesThen, HidesAbout };
+enum CrowdCardsComponent : std::uint32_t { CardsThen, CardsAbout, CardsSlabs };
+constexpr std::uint32_t card_slab(bool parted, bool under, bool shown) { return CardsSlabs + under + (shown ? 1 + parted : 0); }
 /// A slab's component of the product.
 constexpr std::uint32_t crowd_slab(bool more, bool under, bool second) { return (under ? (more ? 2 : 1) : 0) + (second ? 1 : 0); }
 
 namespace abi {
 // crowd.h.slang's.
 inline constexpr std::uint32_t kCrowdPoses = 5, kCrowdBatches = 4, kCrowdLevels = 16, kCrowdBins = 256, kCrowdLook = 12, kCrowdGrids = 5, kCrowdLightHead = 4, kCrowdLightEach = 3;
-inline constexpr std::uint32_t kCrowdPicture = 1u << 28, kCrowdGlow = 1u << 29, kCrowdSame = 1u << 30, kCrowdOneSided = 1u << 31;
+inline constexpr std::uint32_t kCrowdOpaque = 1u << 27, kCrowdPicture = 1u << 28, kCrowdGlow = 1u << 29, kCrowdSame = 1u << 30, kCrowdOneSided = 1u << 31;
 inline constexpr std::uint32_t kHoldsLight = 1, kHoldsShown = 2, kHoldsSecond = 4;
 struct CrowdHead {
   std::uint32_t draws, rows, slices, poses;
@@ -91,7 +102,9 @@ struct CrowdHead {
   std::uint32_t room;
   float exposure;
   float scene[3][4];
-  std::uint64_t between, unused;
+  std::uint64_t between;
+  float largest;
+  std::uint32_t pad;
 };
 static_assert(sizeof(CrowdHead) == 176);
 struct CrowdFound {
@@ -100,10 +113,10 @@ struct CrowdFound {
   std::uint32_t first[kCrowdBatches];
   float levels[kCrowdLevels][2];
   std::uint32_t area[kCrowdBins];
-  std::uint32_t cells[kCrowdGrids], pieces, no_pieces[2];
-  std::uint32_t lit[4];
+  std::uint32_t cells[kCrowdGrids], pieces, cards, nothing;
+  std::uint32_t drawn[4], lit[4];
 };
-static_assert(sizeof(CrowdFound) == 1392);
+static_assert(sizeof(CrowdFound) == 1408);
 struct CrowdWear {
   float u[4], v[4], u2[4], v2[4];
   float most, soft;
@@ -117,7 +130,7 @@ struct CrowdDraw {
   std::uint32_t rows, child, row_steps;
   std::uint32_t first_unit, units, first_pose;
   std::uint32_t own[5];
-  std::uint32_t pad;
+  std::uint32_t fourths;
   float base[4], emission[4], params[4];
 };
 static_assert(sizeof(CrowdDraw) == 128);
@@ -128,8 +141,8 @@ struct CrowdPose {
 static_assert(sizeof(CrowdPose) == 96);
 }  // namespace abi
 
-/// Which draws engine.crowd takes: copies of a flat parallelogram that let light through, of a constant or an image's
-/// colour and opacity, with the light that they give off, and no more. Kept by the meshes and images, for the frames of a job.
+/// Which draws engine.crowd takes: copies of a flat parallelogram, of a constant or an image's colour and opacity, with the light
+/// that they give off, and no more; of opaque ones those copies that are small (CrowdHead::largest). Kept by the meshes and images, for the frames of a job.
 /// Thread-safe.
 class FlatPictures {
  public:
@@ -177,19 +190,23 @@ struct Crowd {
 
 /// How the nodes are asked for: what of them a frame has.
 struct CrowdPlan {
-  bool low = false, more = false, parted = false, light = false;  // light: some of them are
+  bool low = false, more = false, parted = false, light = false, shown = false, cards = false;  // whether some are light, shown as they are, and opaque
   std::uint32_t slices = 1;
   std::array<std::uint32_t, 2> size{}, low_size{};  // of their targets
   /// Of a description that with_crowds gave.
   static CrowdPlan of(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, bool parted = false);
 };
+/// The first unit of 64 rows of each draw that Crowd has, by its number in the scene.
+std::vector<std::pair<std::uint32_t, std::uint32_t>> crowd_units(const scene::Scene3&);
 /// The nodes of a frame.
 struct CrowdNodes {
   graph::NodeRef list, crowd;
-  std::optional<graph::NodeRef> low, hides;  // engine.crowd.hides, where something moves
+  std::optional<graph::NodeRef> low, hides, cards;  // engine.crowd.hides, where something moves
 };
 /// Adds what says how much of the lamps arrives at the copies of a list: the products for engine.crowd.light, by share_nodes.
 using CrowdShares = std::function<std::vector<graph::NodeRef>(graph::GraphBuilder&, graph::NodeRef list)>;
+/// The list alone, as add_crowd has it.
+graph::NodeRef add_crowd_list(graph::GraphBuilder&, const scene::FrameDescription&, const CrowdView& hides);
 CrowdNodes add_crowd(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, const CrowdView& hides,
                      std::optional<graph::NodeRef> solids, std::optional<graph::NodeRef> parts = {}, const CrowdShares& shares = {});
 /// The same behind one view of the whole shutter, by whatever the frame asks for: `need` is its engine.shutter.need.

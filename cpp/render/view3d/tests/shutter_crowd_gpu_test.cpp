@@ -71,7 +71,14 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
         return std::shared_ptr<const scene::FlatPicture>(std::move(fine));
       });
       ASSERT_TRUE(desc);
-      desc = scene::scene3_steps(*desc) == 1 ? scene::middle_of_still(*desc) : scene::with_middle(*desc);
+      std::shared_ptr<const scene::FrameDescription> three;  // the opaque copies of a view are described in the middle too
+      if (copies && (c.shot.opaque || c.shot.mixed)) {
+        Shutter at = s;
+        at.steps = 3, at.from = .125f, at.to = .875f;
+        three = shutter_frame(meshes_, at, c.shot.width, c.shot.height);
+      }
+      desc = scene::scene3_steps(*desc) == 1 ? scene::middle_of_still(*desc) : scene::with_middle(*desc, three.get());
+      ASSERT_TRUE(desc);
     }
     Ask ask{.width = c.shot.width, .height = c.shot.height, .steps = steps, .two_views = how == How::OneView, .wide = how == How::OneView, .lit = true};
     ask.pools = {{"nodes", A(c.shot.width) * c.shot.height * (fine > 1 ? 24 : 64)}, {"tail32", 60'000 * fine * fine}, {"tail128", 60'000 * fine * fine}, {"tail512", 20'000 * fine * fine}, {"lists", 4 * A(c.shot.width) * c.shot.height}};
@@ -87,6 +94,10 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
         return;
       }
       const CrowdView hides{producers.shutter->margin, 1};
+      if (c.shot.opaque || c.shot.mixed) {
+        producers.copies = Copies::of(producers.view, hides.margin, true);
+        roots.copies = [this, d, c, hides](GraphBuilder& b) { return add_copies(b, *d, c.shot.width, c.shot.height, hides.margin, add_crowd_list(b, *d, hides)); };
+      }
       producers.crowd = Crowd::of(producers.view, hides);
       roots.crowd = [this, d, c, hides](GraphBuilder& b, NodeRef surfaces, NodeRef need, std::optional<NodeRef> glass) {
         const CrowdNodes n = add_crowd_on(b, *d, c.shot.width, c.shot.height, hides, surfaces, need, glass);
@@ -206,6 +217,13 @@ TEST_P(CopiesOverAShutter, AreThePictureOfManySteps) {
 
 Shot still(Shot s = {}) { return s.moves = false, s; }
 Shot lit(Shot s = {}) { return s.shown = false, s.light = true, s; }
+Shot cards(Shot s = {}) { return s.opaque = true, s; }
+INSTANTIATE_TEST_SUITE_P(Cards, CopiesOverAShutter,
+                         ::testing::Values(Case{"few", cards({.rows = 200}), {}}, Case{"dense", cards({.rows = 2000, .large = .25}), {}}, Case{"turning", cards({.rows = 600, .spin = 3, .shown = false, .light = true, .matte = true}), {}},
+                                           Case{"wall", cards({.rows = 2000, .large = .1, .shift = .3, .from = 8, .wall = true}), {.way = 0}}, Case{"wall_slow", cards({.rows = 2000, .large = .1, .shift = .02, .from = 8, .wall = true}), {.way = 0}},
+                                           Case{"small", cards({.rows = 4000, .large = .03}), {}}, Case{"large", cards({.rows = 60, .large = 1}), {}}, Case{"cards_glass", cards({.rows = 400}), {.glass = true}},
+                                           Case{"mixed", {.rows = 200, .light = true, .mixed = true, .matte = true}, {}}, Case{"mixed_glass", {.rows = 200, .light = true, .mixed = true, .matte = true}, {.glass = true}}),
+                         [](const auto& p) { return std::string(p.param.name); });
 INSTANTIATE_TEST_SUITE_P(Rooms, CopiesOverAShutter,
                          ::testing::Values(Case{"still", still(), {.way = 0}}, Case{"still_light", still(lit({.opacity = .7})), {.way = 0}}, Case{"still_glass", still(), {.way = 0, .glass = true}},
                                            Case{"moving", {}, {}}, Case{"over_things_at_rest", {}, {.way = 0}}, Case{"glass", {}, {.glass = true}}, Case{"cards", {}, {.cards = true}}, Case{.name = "gate", .shot = {.large = .5}, .shutter = {.way = 0}, .gate = 2.5}, Case{.name = "clear_gate", .shot = {.large = .5}, .shutter = {.way = 0}, .gate = 2.5, .clear = true},

@@ -162,10 +162,16 @@ static bool light_of_two(const scene::FrameDescription& d) {
 }
 
 // Sets the frame's copies of flat pictures apart, where one view in the middle of the shutter can have them laid over it: under a
-// camera with perspective.
+// camera with perspective. Opaque ones only where they move and are many: a view has them right where they stand, and a few of them cost
+// it little.
+constexpr std::uint32_t kFewCards = 64;
 bool Describer::crowd_apart(std::shared_ptr<const scene::FrameDescription>& d, const Blur& blur) {
   if (!d->view || std::ranges::any_of(d->view->steps, [](const auto& s) { return s.projection != schema::Projection::Perspective; })) return false;
-  auto apart = scene::with_crowds(*d, [&](const scene::Draw3& draw) { return flat_pictures_->of(draw, resources_of(scene_)); });
+  const bool still = scene::scene3_steps(*d) == 1;
+  auto apart = scene::with_crowds(*d, [&](const scene::Draw3& draw) -> std::shared_ptr<const scene::FlatPicture> {
+    if (!draw.translucent && (still || rows::layout_of(*draw.copied->places).rows < kFewCards)) return nullptr;
+    return flat_pictures_->of(draw, resources_of(scene_));
+  });
   if (!apart || !view3d::shutter_draws(*apart, blur.size[0], blur.size[1])) return false;
   d = std::move(apart);
   return true;
@@ -814,7 +820,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       return out;
     };
   roots.copies = [&](graph::GraphBuilder& b) {
-    return *(copied = view3d::add_copies(b, *description, settings.output_width, settings.output_height, margin));
+    // Of opaque cards the small ones are the crowd's, which says which they are.
+    const bool shared = std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->crowd && std::ranges::any_of(p.run->draws, [](const scene::Draw3& w) { return w.flat && !w.apart(); }); });
+    return *(copied = view3d::add_copies(b, *description, settings.output_width, settings.output_height, margin, shared ? std::optional(view3d::add_crowd_list(b, *description, hides)) : std::nullopt));
   };
   roots.bodies = [&](graph::GraphBuilder& b, std::uint32_t step) { return view3d::add_bodies(b, *description, step); };
   roots.walk_of = [&](std::uint32_t body, std::uint32_t step) { return view3d::walk_of(*description, body, step); };
@@ -861,7 +869,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       if (node.kind->id == coverage2d::kLayerKind) parts.push_back(coverage2d::layer_name(node.params));
       if (node.kind->id == coverage2d::kCardsKind) data.drawn = pictures->drawn;
       if (node.kind->id == view3d::kCrowdList) data.crowd = view3d::Crowd::of(data.view, hides);
-      if (node.kind->id == view3d::kCopies) data.copies = view3d::Copies::of(data.view, margin);
+      if (node.kind->id == view3d::kCopies) data.copies = view3d::Copies::of(data.view, margin, !node.inputs[1].empty());
       if (node.kind->id == graph::kWorld2d) data.world = world.world;
       if (node.kind->id == graph::kExprSurface && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, brought.formulas);

@@ -29,5 +29,5 @@ void csCrowdPlaces(uint3 id : SV_DispatchThreadID) {
     p.at = float3(dot(head.scene[0], float4(middle, 1)), dot(head.scene[1], float4(middle, 1)), dot(head.scene[2], float4(middle, 1)));
     p.normal = octahedral(normalize(float3(dot(head.scene[0].xyz, n), dot(head.scene[1].xyz, n), dot(head.scene[2].xyz, n))), 16);
     p.clear = 1e-3 * max(length(l.across), length(l.up));  // it itself lies in the plane that they start beside
-    (&gPush.places->first)[copy] = p;
+    ((LightPlace*)(uint64_t(gPush.places) + 32))[copy] = p;  // LightPlaces::first
 }

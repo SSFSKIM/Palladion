@@ -30,6 +30,7 @@ struct Draw {
     uint own[5];      // of the first row, words in `values`: its colour, metalness, roughness, emission, opacity; kNone: it is the look's
     uint params, paramCount;  // what its shader is called with by the row, among the Params
     Look look;
+    uint taken;       // of its first unit two words in Push::taken: a bit for each row that who else draws; kNone: there are none
 };
 struct Step {
     float4 clip[4];    // from the space its rows' matrices lead to, to clip space, by columns
@@ -56,6 +57,7 @@ struct Push {
     Head* head;     // then the steps, at 16 bytes' places
     uint* scratch;  // of each unit two words of rows, two counts; then of each block two counts; then before each unit two
     uint* out;
+    [MayBeNull] uint* taken;  // engine.crowd.list's
     uint base, end;
 };
 [[vk::push_constant]] ConstantBuffer<Push> gPush;
@@ -132,7 +134,8 @@ void copiesTest(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         const Draw d = drawOfUnit(unit);
         const uint row = (unit - d.firstUnit) * 64 + thread.x;
         bool shown = false;
-        for (uint s = 0; row < d.rows && s < head.steps && !shown; ++s) {
+        const bool taken = d.taken != kNone && (gPush.taken[d.taken + 2 * (unit - d.firstUnit) + thread.x / 32] >> (thread.x % 32) & 1u) != 0u;
+        for (uint s = 0; row < d.rows && s < head.steps && !shown && !taken; ++s) {
             if (d.which[s * d.whichStride + row] != d.child) continue;
             float4 r[3];
             rowOf(d, s, row, r);

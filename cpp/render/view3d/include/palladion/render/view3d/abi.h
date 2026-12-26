@@ -67,6 +67,7 @@ struct CopyDraw {
   std::uint32_t own[5];  // words in `values` of the first row's colour, metalness, roughness, emission and opacity; UINT32_MAX: `look`'s
   std::uint32_t params, param_count;  // among the CopyParams after the steps
   Look look;             // which every copy has but for these
+  std::uint32_t taken;   // of its first unit two words of CrowdListTaken; UINT32_MAX: the view has all of them
 };
 static_assert(sizeof(CopyDraw) == 184);
 struct CopyStep {
@@ -98,7 +99,7 @@ struct CopiedPlaces {
 };
 static_assert(sizeof(CopiedPlaces) == 80);
 struct CopiesPush {
-  std::uint64_t draws, head, scratch, out;
+  std::uint64_t draws, head, scratch, out, taken;
   std::uint32_t base, end;
 };
 inline constexpr std::uint32_t kCardChunk = UINT32_MAX;  // Chunk::mesh of a card's picture, whose CardPicture is `indices`

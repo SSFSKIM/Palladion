@@ -34,7 +34,7 @@ static const uint kParted = 8u;    // something among them lets others through
 static const uint kFlagDisplay = 2u;  // of a look: shown as it is
 
 static const float2 kPlaces[4] = { float2(.375, .125), float2(.875, .375), float2(.125, .625), float2(.625, .875) };
-static const uint kMomentOf[8] = { 0u, 5u, 2u, 7u, 4u, 1u, 6u, 3u };  // of a slice's eighths, by its places: no two neighbours are one after the other
+static const uint kMomentOf[8] = { 0u, 2u, 1u, 3u, 2u, 0u, 3u, 1u };  // of a half's four, by the places in the first half and in the second
 uint2 tileAt(uint sample) { return uint2(sample & 3u, sample >> 2); }
 
 struct Varying {
@@ -52,9 +52,7 @@ Varying vsCards(uint vertex : SV_VertexID, uint sample : SV_InstanceID) {
     const uint i = crowdFound(head)->fine + crowdFound(head)->coarse + vertex / 6, c = vertex % 6, e = c < 3 ? c : c == 3 ? 2 : c == 4 ? 1 : 3;
     float* words = gDraw.copies + i * crowdStride(head->poses) + 9 * head->poses;
     const Leaf from = leafAt(gDraw.copies, head->poses, i, gDraw.slice), to = leafAt(gDraw.copies, head->poses, i, gDraw.slice + 1);
-    // Halves of the slice are tiles above one another: a half's moments are its own.
-    const uint half = sample >> 2, moment = kMomentOf[sample] >> 1;
-    const float t = 0.5 * (float(half) + (float(moment) + 0.5) / 4.0);
+    const float t = 0.5 * (float(sample >> 2) + (float(kMomentOf[sample]) + 0.5) / 4.0);  // of the slice
     Varying o;
     o.uv = float2((e & 1) != 0 ? 1.0 : 0.0, (e & 2) != 0 ? 1.0 : 0.0);
     const float3 p = lerp(from.corner, to.corner, t) + lerp(from.across, to.across, t) * o.uv.x + lerp(from.up, to.up, t) * o.uv.y;
@@ -62,7 +60,8 @@ Varying vsCards(uint vertex : SV_VertexID, uint sample : SV_InstanceID) {
     const float2 onto = p.xy * head->focal + p.z * (head->middle + 0.5 - kPlaces[sample & 3u] + size * float2(tileAt(sample)));  // px, times p.z
     o.at = float4((2.0 * onto / all - p.z) * float2(1, -1), head->depth.x * p.z + head->depth.y, p.z);
     o.tint = float3At(words), o.glow = float3At(words + 8);
-    crowdLightIn(gDraw.light, head->slices, asuint(words[5]), gDraw.slice, o.by, o.beside);
+    const CrowdSent sent = crowdSent(gDraw.light, head->slices, asuint(words[5]), gDraw.slice);
+    o.by = sent.by, o.beside = sent.beside;
     o.what = uint2(asuint(words[4]) & ~kCrowdShown, sample);
     return o;
 }
@@ -89,11 +88,11 @@ void crowdCardsSum(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uin
     const uint2 size = head->size;
     const uint slice = gSum.slice;
     const bool there = all(id.xy < size), parted = (gSum.flags & kParted) != 0u;
-    const int2 in = int2(min(id.xy, size - 1)), out = in + int2(size * uint2(slice & 1u, slice >> 1));
+    const int2 px = int2(min(id.xy, size - 1)), slab = px + int2(size * uint2(slice & 1u, slice >> 1));
     float2 solid = 0.0, pane = 0.0;
-    const int2 row3 = in + int2(size * uint2(slice >> 1, 2));
+    const int2 row3 = px + int2(size * uint2(slice >> 1, 2));
     if ((gSum.flags & kSolids) != 0u) {
-        solid = gSum.then.Load(int3(out, 0));
+        solid = gSum.then.Load(int3(slab, 0));
         if (parted) pane = gSum.then.Load(int3(row3, 0));
     }
     // Before what parts them and behind it: their light, that of those shown as they are, how many samples, and how far away.
@@ -103,7 +102,7 @@ void crowdCardsSum(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uin
         uint n = 0u;
         float nearest = 0.0;
         [ForceUnroll] for (uint s = 0; s < 4u; ++s) {
-            const int2 at = in + int2(size * uint2(s, half));
+            const int2 at = px + int2(size * uint2(s, half));
             const float4 c = gSum.colour.Load(int3(at, 0));
             if (c.a <= 0.0) continue;
             const float d = gSum.depth.Load(int3(at, 0));
@@ -119,16 +118,16 @@ void crowdCardsSum(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uin
             if (k == 1u && !parted) continue;
             float4 l = float4(light[k] / 8.0, 1.0 - cover[k] / 8.0), v = float4(shown[k] / 8.0, l.a);
             if ((gSum.flags & kUnderLow) != 0u && cover[k] > 0.0) {
-                const float4 before = crowdLowBetween(head, gSum.low, float2(in) + 0.5, k == 1u ? crowdDistance(head, pane[slice & 1u]) : 0.0, far[k] / cover[k]);
-                l.rgb = l.rgb * before.a + ((gSum.flags & kBoth) != 0u ? float3(0) : before.rgb * (1.0 - l.a)), v.rgb = v.rgb * before.a;
+                const float4 before = crowdLowBetween(head, gSum.low, float2(px) + 0.5, k == 1u ? crowdDistance(head, pane[slice & 1u]) : 0.0, far[k] / cover[k]);
+                l.rgb = l.rgb * before.a + before.rgb * (1.0 - l.a);  // never of both kinds
             }
-            if (k == 0u) gSum.light[out] = l;
-            else gSum.under[out] = l;
+            if (k == 0u) gSum.light[slab] = l;
+            else gSum.under[slab] = l;
             if ((gSum.flags & kBoth) == 0u) continue;
-            if (k == 0u) gSum.shown[out] = v;
-            else gSum.underShown[out] = v;
+            if (k == 0u) gSum.shown[slab] = v;
+            else gSum.underShown[slab] = v;
         }
-        gSum.thenOut[out] = solid;
+        gSum.thenOut[slab] = solid;
         if (parted && (slice & 1u) == 0u) gSum.thenOut[row3] = pane;
     }
     gLeast[index] = min(solid.x, solid.y), gMost[index] = max(solid.x, solid.y);

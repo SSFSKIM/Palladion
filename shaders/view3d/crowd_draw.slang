@@ -8,6 +8,7 @@
 // The slices lie beside one another in one target, an instance each. All passes have one vertex shader, so that a copy's
 // depth is the same number in all of them.
 #include "crowd_over.slang"
+#include "crowd_colour.slang"
 struct Push {
     CrowdHead* head;
     float* copies;
@@ -79,9 +80,8 @@ Varying vsCrowd(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
         // Its light in its slice; in the coarse layer, which has none, over all of them.
         const uint slices = head->slices, first = coarse ? 0 : instance, count = coarse ? slices : 1;
         for (uint k = first; k < first + count; ++k) {
-            uint* const light = crowdLightAt(gPush.light, slices, asuint(words[5]), k);
-            o.by += f16tof32(uint3(light[0], light[0] >> 16, light[1])) / float(count);
-            o.beside += f16tof32(uint3(light[1] >> 16, light[2], light[2] >> 16)) / float(count);
+            const CrowdSent sent = crowdSent(gPush.light, slices, asuint(words[5]), k);
+            o.by += sent.by / float(count), o.beside += sent.beside / float(count);
         }
     }
     const float2 size = float2(head->size);
@@ -189,8 +189,6 @@ float partsAt(float2 at, uint slice) {
 
 // A piece is no more of the copy than what lies in its square.
 bool mine(Varying i, float2 at) { return i.what.z == 0 || all(uint2(int2(floor(at))) >> i.what.w == cellOf(i.what.z)); }
-float2 pictureAt(float4 u, float4 v, float2 p) { return float2(dot(u.xy, p) + u.z, dot(v.xy, p) + v.z); }
-float2 pictureBy(float4 u, float4 v, float2 p) { return float2(dot(u.xy, p), dot(v.xy, p)); }
 struct Shown {
     float4 light;    // times how much of the pixel it covers, and that
     float touched;   // how much of the pixel it stands on
@@ -215,12 +213,10 @@ Shown shown(Varying i, float2 at, bool hides) {
     float4 c = 1.0;
     if ((flags & kCrowdPicture) != 0)
         c = nonuniform(d->picture).SampleGrad(nonuniform(d->read), pictureAt(d->u, d->v, s.at), pictureBy(d->u, d->v, s.along), pictureBy(d->u, d->v, s.across));
-    float3 light = c.rgb * i.tint.rgb;
-    if (lookTurnsAtPixel(flags)) light = toLight(light);
-    light = light * i.by + c.a * i.beside;
-    if ((flags & kCrowdSame) != 0) light += toLight(c.rgb * i.glow);
+    float3 gives = 0.0;
     if ((flags & kCrowdGlow) != 0)
-        light += toLight(c.a * i.glow * nonuniform(d->glow).SampleGrad(nonuniform(d->readGlow), pictureAt(d->u2, d->v2, s.at), pictureBy(d->u2, d->v2, s.along), pictureBy(d->u2, d->v2, s.across)).rgb);
+        gives = (nonuniform(d->glow).SampleGrad(nonuniform(d->readGlow), pictureAt(d->u2, d->v2, s.at), pictureBy(d->u2, d->v2, s.along), pictureBy(d->u2, d->v2, s.across)).rgb);
+    const float3 light = crowdSends(flags, c, gives, i.tint.rgb, i.by, i.beside, i.glow);
     // Of one that stands still, of how much of the pixel its light is all there is: where its opacity changes over the pixel, less.
     const float vary = ddx(c.a) * ddx(c.a) + ddy(c.a) * ddy(c.a);
     r.touched = s.cover * c.a * c.a / max(c.a * c.a + vary / 12.0, 1e-12);

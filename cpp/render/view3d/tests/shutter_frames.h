@@ -48,7 +48,6 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
   std::vector<float> times, own;
   for (U k = 0; k < s.steps; ++k)
     if (s.only < 0 || int(k) == s.only) own.push_back(s.from + (s.to - s.from) * (float(k) + .5f) / float(s.steps)), times.push_back(s.way * own.back());
-  for (float t : s.pan ? times : std::vector{0.f}) {
   for (float t : s.pan || s.fence ? times : std::vector{0.f}) {
     const float a = .12f * t;
     if (s.fence) {  // 2 px right and 3.6 down, or .9 left and .7 up

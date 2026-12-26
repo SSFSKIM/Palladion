@@ -120,9 +120,11 @@ TEST(FlatPictures, AndWhatIsMoreThanAColourAndAGlow) {
   EXPECT_TRUE(s.of(copied(mesh, {map(Color, image, true), map(Emission, other, false)})));
   EXPECT_FALSE(s.of(copied(mesh, {map(Color, image, false)})));  // the views have the opacity of its colour alone
   EXPECT_FALSE(s.of(copied(mesh, {map(Color, image, true), map(Normal, other, false)})));
-  auto opaque = copied(mesh), once = copied(mesh), lined = copied(mesh);
-  opaque.translucent = false, once.copied = nullptr, lined.lines.emplace();
-  EXPECT_FALSE(s.of(opaque));
+  auto opaque = copied(mesh), worn = copied(mesh, {map(Color, image, false)}), pane = copied(mesh), once = copied(mesh), lined = copied(mesh);
+  opaque.translucent = worn.translucent = false, pane.glass = true, once.copied = nullptr, lined.lines.emplace();
+  EXPECT_TRUE(s.of(opaque));
+  EXPECT_TRUE(s.of(worn)) << "an opaque one shows nothing of its picture's opacity";
+  EXPECT_FALSE(s.of(pane));
   EXPECT_FALSE(s.of(once));
   EXPECT_FALSE(s.of(lined));
 }
@@ -177,8 +179,11 @@ TEST(Crowds, AreOutOfTheViewsAndInTheScene) {
   EXPECT_TRUE(std::ranges::any_of(some->scene3->runs, [](const auto& p) { return p.run->seen_through(); })) << "a view has the other one";
   const auto all = scene::with_crowds(*d, [](const scene::Draw3&) { return std::make_shared<const scene::FlatPicture>(); });
   ASSERT_TRUE(all);
-  EXPECT_EQ(count(*all, true), 2u);
+  EXPECT_EQ(count(*all, true), 3u);
   EXPECT_FALSE(std::ranges::any_of(all->scene3->runs, [](const auto& p) { return p.run->seen_through(); }));
+  std::size_t apart = 0;
+  all->scene3->each_draw([&](U, const scene::Draw3& x) { apart += x.apart(); });
+  EXPECT_EQ(apart, 2u) << "a view has those of an opaque one that are large";
 }
 
 }  // namespace

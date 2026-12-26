@@ -1,5 +1,6 @@
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/bodies.h"
+#include "palladion/render/view3d/crowd.h"
 
 #include <algorithm>
 #include <cstring>
@@ -48,11 +49,14 @@ Fragment plan(const NodeShape& node) {
     if (axis) p.cut = CutAxis{axis, 1, std::nullopt};
     f.passes.push_back(std::move(p));
   };
+  const bool taken = node.inputs.size() > 1 && !node.inputs[1].empty();
   const auto with_rows = [&](std::vector<UseTemplate> uses) {  // last, each work once: there are no two alike (rows::works_of)
     for (U k = 0; k < node.inputs[0].size(); ++k) uses.push_back({SlotRef::input(0, std::int32_t(k)), Read, cs});
     return uses;
   };
-  pass("copies.test", with_rows({in(Input), in(Draws), {SlotRef::own(Scratch), Write, cs}}), "units", 48'000'000);
+  std::vector<UseTemplate> test{in(Input), in(Draws), {SlotRef::own(Scratch), Write, cs}};
+  if (taken) test.push_back({SlotRef::input(1, 0, CrowdListTaken), Read, cs});
+  pass("copies.test", with_rows(std::move(test)), "units", 48'000'000);
   pass("copies.blocks", {in(Input), {SlotRef::own(Scratch), ReadWrite, cs}}, "blocks", 24'000'000);
   pass("copies.starts", {in(Input), {SlotRef::own(Scratch), ReadWrite, cs}}, nullptr, 0);
   pass("copies.before", {in(Input), {SlotRef::own(Scratch), ReadWrite, cs}}, "blocks", 24'000'000);
@@ -95,7 +99,7 @@ void record(RecordContext& c) {
     const auto it = std::ranges::find(c.tmpl.uses, slot, &UseTemplate::slot);
     return it == c.tmpl.uses.end() ? Bytes(0) : e->address(c.uses[std::size_t(it - c.tmpl.uses.begin())][0]);
   };
-  abi::CopiesPush push{0, address(SlotRef::own(Input)), address(SlotRef::own(Scratch)), address(SlotRef::output(Port::Main)), U(c.chunk.begin), U(c.chunk.end)};
+  abi::CopiesPush push{0, address(SlotRef::own(Input)), address(SlotRef::own(Scratch)), address(SlotRef::output(Port::Main)), address(SlotRef::input(1, 0, CrowdListTaken)), U(c.chunk.begin), U(c.chunk.end)};
   if (pass == Test || pass == Write) {
     const TableRow row = c.table(*e);
     if (row.bytes.empty()) return;  // the recording is refused
@@ -141,7 +145,7 @@ abi::CopiedPlaces Copies::seen_at(U now, std::span<const U> then) const {
   return out;
 }
 
-std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, U margin) {
+std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, U margin, bool crowded) {
   auto out = std::make_shared<Copies>();
   const FrameData& f = *view;
   const scene::Scene3& s = *f.source->scene3;
@@ -154,6 +158,7 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
   h.steps = out->steps, h.bits = bits, h.size[0] = f.width, h.size[1] = f.height;
   h.reach[0] = 1 + 2 * float(margin) / f.width, h.reach[1] = 1 + 2 * float(margin) / f.height;
   std::vector<std::pair<U, regions::Box>> boxes;
+  const auto crowd = crowded ? crowd_units(s) : std::vector<std::pair<U, U>>{};
   Bytes units = 0, chunks = 0, places = 0;
   U kind = 0;
   for (const DrawList::Copied& c : list.copied) {
@@ -189,6 +194,8 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
         out->params.push_back({U(l.kept.at(p.value) + p.component), plan.values[plan.wanted.at(p.value)].width});
     }
     if (draw.shader) h.own_stride = std::max(h.own_stride, 1 + d.draw.param_count);
+    d.draw.taken = UINT32_MAX;
+    if (draw.flat && crowded) d.draw.taken = 2 * std::ranges::find(crowd, c.draw, [](const auto& x) { return x.first; })->second;
     d.draw.chunks = U((Bytes(triangles) + (Bytes(1) << bits) - 1) >> bits);
     units += d.draw.units, chunks += Bytes(c.rows) * d.draw.chunks, places += c.rows;
     if (units > kMostCopyUnits || ((chunks + f.chunk_count()) << bits) > UINT32_MAX / 3)  // an indirect draw counts corners
@@ -210,14 +217,14 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
   return out;
 }
 
-NodeRef add_copies(GraphBuilder& b, const scene::FrameDescription& d, U width, U height, U margin) {
+NodeRef add_copies(GraphBuilder& b, const scene::FrameDescription& d, U width, U height, U margin, std::optional<NodeRef> crowd) {
   std::vector<graph::Input> rows;
   for (const auto& w : rows::works_of(*d.scene3)) rows.push_back(graph::Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
   // The list says of each copy which run its material is in, and the scene's hash doesn't tell where a run ends.
   std::vector<U> runs;
   for (const auto& placed : d.scene3->runs) runs.push_back(U(placed.first));
   return b.add(kCopies, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::of(ir::blake3({reinterpret_cast<const std::uint8_t*>(runs.data()), runs.size() * sizeof(U)})),
-                         Value::u32(width), Value::u32(height), Value::u32(margin)}, {rows});
+                         Value::u32(width), Value::u32(height), Value::u32(margin)}, {rows, crowd ? std::vector{graph::Input::of(*crowd)} : std::vector<graph::Input>{}});
 }
 
 void register_copies_kind(Registry& r) {
@@ -231,7 +238,9 @@ void register_copies_kind(Registry& r) {
   rows.domain = Domain::Data;
   rows.structure = Structure::Records;
   rows.list = true;
-  k.inputs = {rows};
+  PortDecl crowd = rows;
+  crowd.name = "crowd";
+  k.inputs = {rows, crowd};
   const auto param = [](std::string name, ParamType type) {
     ParamDecl p;
     p.name = std::move(name), p.type = type;
@@ -269,6 +278,7 @@ void register_copies(Registry& r) {
   i.group = "copies";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   i.forms = {kCopiesForm, "", {std::vector<std::string>{rows::kForm}}};
+  if (r.form(kCrowdListForm)) i.forms.inputs.push_back({kCrowdListForm});
   i.exec.modules = {module};
   for (const char* entry : {"copiesTest", "copiesBlocks", "copiesStarts", "copiesBefore", "copiesWrite", "copiesArguments"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, entry});
