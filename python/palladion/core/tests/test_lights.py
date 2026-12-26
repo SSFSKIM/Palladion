@@ -518,7 +518,7 @@ def test_what_of_a_light_glints_and_what_is_matte_are_numbers_of_their_own():
 
 def test_a_word_that_nothing_draws_yet_is_refused_by_name():
     ball = Surface(positions=[[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices=[[0, 1, 2]])
-    for node, word in ((ball, "coat"), (ball, "lights_others"), (ball, "strand")):
+    for node, word in ((ball, "coat"), (ball, "strand")):
         with pytest.raises(TypeError, match=f"{word}: nothing draws this yet"):
             setattr(node, word, 1)
         with pytest.raises(TypeError):

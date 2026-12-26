@@ -2343,6 +2343,9 @@ table SentLight {
   frames:[long] (id: 3);         // the moments, ascending. Of two that are neighbours the first holds until the second
   numbers:ResourceRef (id: 4);   // a ColumnData of singles: by moment, then light, then place, then colour, then a, b and c
   near:double = 1.2 (id: 5);     // above 0: what stands nearer to a surface than this keeps some of it off
+  /// Of each stretch in which nothing that they follow moves its first and its last frame, ascending and apart. There the
+  /// numbers keep still until the last one ends, and the way from a moment to the next is even in the time that is left.
+  rests:[long] (id: 6);
 }
 
 /// What a field of a shader's Params holds.

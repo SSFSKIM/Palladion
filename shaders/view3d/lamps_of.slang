@@ -17,7 +17,7 @@ static const float kFillDeep = .1;  // less open than this, a surface gets of wh
 // arrives there on a surface that faces `way`: for a colour x + dot(yzw, way).
 struct FillPlace { float4 red, green, blue, less; };
 struct AroundLight {
-    float4 overhead, horizon, ground, fill;  // fill.w: how many places there are
+    float4 overhead, horizon, ground, fill;  // overhead.w: how many places there are; fill.w: how far off things take from the fill
     // Slabs across x, y and z, finer about the middle of the places: slab (asinh((x - middle) finer) - first) slabs.
     float4 middle, finer, first, slabs;
     uint2 near[3u * kFillSlabs];  // by axis, then slab: a bit for each place that reaches there
@@ -29,7 +29,9 @@ struct AroundLight {
 struct LitRound {
     uint4* rest;   // 0: all of the light arrives
     DescriptorHandle<Texture2D<float4>> part, a, b;
-    uint room, pad;  // records of `rest`
+    uint room;       // records of `rest`
+    uint size;       // of the picture, width | height << 16
+    uint4* knots;    // Knots::at, or 0: every pixel's light is in the textures
 };
 
 // And where what rays along their lobes have found is (view3d/mirror.slang): the mean, over what a surface mirrors, of what the
@@ -68,8 +70,13 @@ Round roundIn(LitRound at, int2 p, Surface s, bool leans, float up) {
     Round o = (Round)0;
     o.about = facing(s.normal, s.flat);
     if (s.index == kFirstSurface) {
-        const int3 t = int3(p, 0);
-        o.part = at.part.Load(t), o.opens.a = at.a.Load(t), o.opens.b = at.b.Load(t);
+        const Knots knots = { at.knots, uint2(at.size & 0xffffu, at.size >> 16) };
+        if (uint64_t(at.knots) != 0u && !knots.apart(p)) {
+            knots.between(p, o.part, o.opens);
+        } else {
+            const int3 t = int3(p, 0);
+            o.part = at.part.Load(t), o.opens.a = at.a.Load(t), o.opens.b = at.b.Load(t);
+        }
     } else if (s.index < at.room) {
         const uint4 r = at.rest[s.index];
         o.part = aroundOf(r.xy), o.opens = opensOf(r.zw);
@@ -169,7 +176,7 @@ void sentBack(AroundLight* c, float3 at, float3 toward, float3 r, float open, fl
             all += w, red += w * f.red, green += w * f.green, blue += w * f.blue, lacks += w * f.less.rgb;
         }
     if (all == 0.0) {  // beyond them all, where no camera looked when they were made
-        [loop] for (uint k = 0; k < uint(c->fill.w); ++k) {
+        [loop] for (uint k = 0; k < uint(c->overhead.w); ++k) {
             const float3 d = c->at[k].xyz - at;
             const float t = 1.0 / (1.0 + dot(d, d) * c->at[k].w), w = c->at[k].w * t * t * t * t;
             const FillPlace f = c->place[k];
@@ -202,7 +209,7 @@ NearBy nearBy(Round round, float3 normal) {
 float3 filled(AroundLight* c, Round round, float3 at, float3 normal, float3 color) {
     const float3 keeps = openByBounces(round.part.w, color);
     float3 facing = 0.0, from;
-    if (c->fill.w > 0.0) sentBack(c, at, nearBy(round, normal).toward, normal, round.part.w, keeps, facing, from);
+    if (c->overhead.w > 0.0) sentBack(c, at, nearBy(round, normal).toward, normal, round.part.w, keeps, facing, from);
     return c->fill.rgb * keeps + facing;
 }
 
@@ -224,7 +231,7 @@ float3 allRound(AroundLight* c, bool apart, GlintLight* glints, Scattering s, Lo
     const float3 keeps = openByBounces(part.w, s.diffuse);
     const float3 stated = apart ? glints->fill.rgb : c->fill.rgb;
     float3 fill = c->fill.rgb * keeps, glossy = stated * glossily;
-    if (c->fill.w > 0.0) {
+    if (c->overhead.w > 0.0) {
         float3 facing, from;
         sentBack(c, s.position, close.toward, s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, part.w, keeps, facing, from);
         fill += facing, glossy += from * glossily;
