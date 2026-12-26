@@ -50,10 +50,11 @@ Seen seenOf(uint id, Chunk chunk) {
     if (dot(o.flat, toCamera(o.place.point(o.t.pa))) < 0.0) o.flat = -o.flat;
     return o;
 }
+bool behind(Seen v) { return v.t.front == v.place.mirrored; }
 // The shading normal, turned as sceneRadiance turns it.
 float3 normalOf(Seen v, float3 shares) {
     const float3 n = normalize(v.place.normal(v.t.normal(shares)));
-    return v.t.front == v.place.mirrored ? -n : n;
+    return behind(v) ? -n : n;
 }
 
 float2 middle(uint samples) {
@@ -94,7 +95,7 @@ bool findOne(int2 p) {
     const Seen v = seenOf(one, chunkOf(g.shaded, one));
     const float3 w = v.t.shares(float2(p) + middle(covered), pictureSize());
     g.k.Store(p, packK(depthAt(v.place.point(v.t.point(w))), v.flat, 1u));
-    g.s.Store(p, packS(normalOf(v, w), covered, 0u, v.lit, one));
+    g.s.Store(p, packS(normalOf(v, w), covered, 0u, v.lit, behind(v), one));
     return true;
 }
 
@@ -105,7 +106,7 @@ void find(int2 p) {
     // Each triangle is read once, for all of its samples, which stay together.
     float3 at[4], flat[4];
     Found found[4];
-    uint count = 0, todo = covered, lit = 0;
+    uint count = 0, todo = covered, lit = 0, back = 0;
     while (todo != 0u) {
         const uint which = id[firstbitlow(todo)];
         const Chunk chunk = chunkOf(g.shaded, which);
@@ -122,6 +123,7 @@ void find(int2 p) {
             }
         todo &= ~(t.samples | 1u << t.first);  // with its own, whatever the target reads the second time: a loop without an end hangs the card
         if (v.lit) lit |= t.samples;
+        if (behind(v)) back |= t.samples;
         const float3 mean = t.at / float(countbits(t.samples)), normal = normalize(t.normal);
         const float near = kNear * camera->pixel * (camera->perspective != 0.0 ? depthAt(mean) : 1.0);
         uint k = 0;
@@ -170,7 +172,7 @@ void find(int2 p) {
             depth = depthAt(at[of]), up = flat[of];
         }
         const uint2 a = packK(depth, up, k == 0u ? count : 0u);
-        const uint2 b = packS(normalize(f.normal), f.samples, named, (lit >> of & 1u) != 0u, id[of]);
+        const uint2 b = packS(normalize(f.normal), f.samples, named, (lit >> of & 1u) != 0u, (back >> of & 1u) != 0u, id[of]);
         if (k == 0u) g.k.Store(p, a), g.s.Store(p, b);
         else g.rest[rest + k - 1u] = uint4(a, b);
     }
@@ -189,5 +191,5 @@ void csFindSurfaces(uint3 t : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
 [numthreads(64, 1, 1)]
 void csFindLeft(uint3 t : SV_DispatchThreadID) {
     int2 p;
-    if (leftPixel(g.left, t.xy, p)) find(p);
+    if (leftPixel(g.left, t.xy, g.end.x, g.origin.y, p)) find(p);
 }

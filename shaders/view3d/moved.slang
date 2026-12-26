@@ -95,7 +95,8 @@ bool nearestAt(int2 xy, out uint chunk, out float away, out uint samples) {
     chunk = (triangle - 1u) >> (g.chunks[0] & 31u);
     return true;
 }
-float2 moved<let shapes : bool>(int2 xy, uint i = 0u) {
+float2 moved<let shapes : bool>(int2 xy, out bool changing, uint i = 0u) {
+    changing = false;  // POSED: one view has no other light to read
     uint2 near = uint2(0);
     float2 motion = float2(0);
     uint chunk, samples;
@@ -121,7 +122,8 @@ float2 moved<let shapes : bool>(int2 xy, uint i = 0u) {
         }
         near = uint2(asuint(1.0 / max(away, 1e-6)), thing + 1u);
         const DrawMotion d = g.draws[draw];
-        if (shapes && changes(d)) motion = shapeMotion(g.shapes, xy, drawCode(draw, false));
+        changing = shapes && changes(d);
+        if (changing) motion = shapeMotion(g.shapes, xy, drawCode(draw, false));
         else motion = motionOf(d, xy, g.depth.x + ((g.flags & 1u) != 0u ? g.depth.y / away : g.depth.y * away), g.scale);
 #endif
         motion = resting(motion);
@@ -143,14 +145,18 @@ void tile<let shapes : bool>(uint2 group, uint2 place, uint i) {
 #endif
     const uint2 xy = group * 16u + place;
     const bool ours = all(xy < sizeOf());
-    if (i == 0u) sharedGlass = 0u;
+    if (i == 0u) sharedFlags = 0u;
     sharedMotion[i] = 0u;
 #ifdef POSED
     if (i < 8u) sharedBent[i] = 0u;
     GroupMemoryBarrierWithGroupSync();
 #endif
-    if (ours) sharedMotion[i] = packed(moved<shapes>(int2(xy), i));
+    bool changing = false;
+    if (ours) sharedMotion[i] = packed(moved<shapes>(int2(xy), changing, i));
     GroupMemoryBarrierWithGroupSync();
+    // The views drawn and lit separately can show different light even at the same place. csNeed reads
+    // this flag only on the first view. The first barrier in distinct completes the group OR.
+    if (changing) InterlockedOr(sharedFlags, kChanging);
     const uint at = group.y * tiles.x + group.x;
 #ifdef POSED
     listThings(i, ours, (sharedBent[i / 32u] >> (i % 32u) & 1u) != 0u, float2(group) * 16.0 + 8.0, g.posed, g.own + at);
@@ -184,7 +190,8 @@ void csMovedUnder(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
 #else
 void under<let shapes : bool>(uint group, uint2 place) {
     const uint2 xy = underAt(group, place);
-    if (all(xy < g.size)) moved<shapes>(int2(xy));
+    bool changing;
+    if (all(xy < g.size)) moved<shapes>(int2(xy), changing);
 }
 [shader("compute")]
 [numthreads(16, 16, 1)]

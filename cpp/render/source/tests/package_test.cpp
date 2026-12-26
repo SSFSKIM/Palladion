@@ -20,6 +20,7 @@
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/node.h"
+#include "palladion/render/coverage2d/on_processor.h"
 #include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/loop/finish.h"
@@ -28,6 +29,8 @@
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/rows/rows.h"
+#include "palladion/render/sky/mirror.h"
+#include "palladion/render/sky/sky.h"
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
@@ -119,6 +122,23 @@ TEST(PackageRegistry, EveryPartIsRegisteredBesideTheOthers) {
       }
 }
 
+// Parts::mirrors: without, what is polished has no node that finds the things beside it, as on a Mac, and nothing else goes.
+TEST(PackageRegistry, WhatIsMirroredMayBeLeftOut) {
+  Parts parts{.rays = true};
+  const auto whole = make_registry(gpu::DeviceClass::VulkanCore, parts), mac = make_registry(gpu::DeviceClass::AppleTile, parts);
+  parts.mirrors = false;
+  const auto without = make_registry(gpu::DeviceClass::VulkanCore, parts), mac_without = make_registry(gpu::DeviceClass::AppleTile, parts);
+  EXPECT_NE(whole->kind(sky::kSkyMirror), nullptr);
+  EXPECT_EQ(mac->kind(sky::kSkyMirror), nullptr);
+  EXPECT_NE(whole->content_hash(), without->content_hash());
+  EXPECT_EQ(mac->content_hash(), mac_without->content_hash());
+  for (const auto& registry : {without, add_layers(*without), add_two_views(*without), add_world(*without), add_all_light(*without)}) {
+    ASSERT_TRUE(registry);
+    EXPECT_EQ(registry->kind(sky::kSkyMirror), nullptr);
+    EXPECT_NE(registry->kind(sky::kSkyLight), nullptr);
+  }
+}
+
 // What the closed-form fixtures rest on (closedform.cpp): a frame given as a snapshot, with no package, is made as the
 // package's own frame is. A snapshot holds its 3D draws as the camera sees them and not where the camera stands
 // (Scene3::origin), so what it gives is another description of the same picture, under a key of its own.
@@ -130,18 +150,18 @@ TEST_F(PackageTest, AFrameGivenAsASnapshotIsMadeAsThePackagesIs) {
   ASSERT_TRUE(own->refusal.empty()) << own->refusal;
   const auto snapshot = scene::to_snapshot(*own->contexts[0]->description);
   const FrameMaker maker(registry, preset, engine.residents(), {{graph::OutputKind::Rgba8}, false, false});
-  const auto given = maker.make("a snapshot", [&](ir::Diagnostics& d) { return scene::describe_snapshot(snapshot, d); },
+  const auto given = maker.make("a snapshot", [&](ir::Diagnostics& d, std::span<const ir::Hash>) { return scene::describe_snapshot(snapshot, d); },
                                 own->contexts[0]->resources, workers->brought);
   ASSERT_TRUE(given->refusal.empty()) << given->refusal;
   EXPECT_EQ(given->name, "a snapshot");
   EXPECT_EQ(scene::to_snapshot(*given->contexts[0]->description), snapshot);
-  const auto same = maker.make("the package's description", [&](ir::Diagnostics&) { return own->contexts[0]->description; },
+  const auto same = maker.make("the package's description", [&](ir::Diagnostics&, std::span<const ir::Hash>) { return own->contexts[0]->description; },
                                own->contexts[0]->resources, workers->brought);
   ASSERT_TRUE(same->refusal.empty()) << same->refusal;
   EXPECT_EQ(same->frameKey, own->frameKey);
   EXPECT_EQ(graph::frame_key(*same->graph), graph::frame_key(*own->graph));
   EXPECT_EQ(given->residents, own->residents);
-  const auto broken = maker.make("half of one", [&](ir::Diagnostics& d) {
+  const auto broken = maker.make("half of one", [&](ir::Diagnostics& d, std::span<const ir::Hash>) {
     return scene::describe_snapshot(std::span(snapshot).first(snapshot.size() / 2), d);
   }, {}, workers->brought);
   EXPECT_TRUE(broken->refusal.starts_with("half of one: frame description failed") && broken->refusal.contains("SNAPSHOT_INVALID"))
@@ -565,10 +585,18 @@ struct Drawn : IPaintedSurface {
         ctx.registry = registry;
         ctx.preset = preset.get();
         ctx.frame = frame->contexts[0]->context();
+        ctx.frame_at = [&](std::int32_t offset) -> const void* {  // what a package's material mirrors is shared with the frames beside this one
+          return frame->neighbours.empty() || !frame->neighbours[0].contains(offset) ? nullptr : frame->neighbours[0].at(offset)->context();
+        };
         ctx.node_frame = [&](const ir::Hash& node) -> const void* {
           const auto it = frame->others.find(node);
           return it == frame->others.end() ? nullptr : it->second->context();
         };
+        if (!frame->neighbours.empty())  // what its glossy things mirror is told by the frames beside it too
+          ctx.frame_at = [&](std::int32_t offset) -> const void* {
+            const auto it = frame->neighbours[0].find(offset);
+            return it == frame->neighbours[0].end() ? nullptr : it->second->context();
+          };
         std::string why;
         ctx.pipelines = graph::Pipelines::warm(*registry, device, nullptr, &why);
         ASSERT_TRUE(ctx.pipelines) << why;
@@ -600,7 +628,7 @@ struct Drawn : IPaintedSurface {
 }
 
 // A lamp that casts puts its shadows into the graph where the device has rays. A Vulkan device without refuses the frame by
-// name; a Mac's registry has no such nodes, and draws the lamp as it did before.
+// name; a Mac's registry has no such nodes then, and draws the lamp as it did before.
 TEST_F(PackageTest, ALampsShadowsAreInTheGraphOfADeviceWithRays) {
   eval::test::Package p;
   p.camera();
@@ -613,6 +641,11 @@ TEST_F(PackageTest, ALampsShadowsAreInTheGraphOfADeviceWithRays) {
   const auto [without, unasked] = graph_of(p, gpu::DeviceClass::VulkanCore, false);
   EXPECT_EQ(without, "");
   EXPECT_FALSE(unasked.contains("engine.scene_rays") || unasked.contains("engine.lamp_shares"));
+  const auto [too, on_a_mac] = graph_of(p, gpu::DeviceClass::AppleTile, true);  // whose lit view cleans no edges yet, so its raster is of the surfaces alone
+  EXPECT_EQ(too, "");
+  auto same = nodes;
+  same.erase(view3d::kLitClean), same.insert(view3d::kLit), same.erase("engine.surfaces.drawn"), same.insert("engine.surfaces");
+  EXPECT_EQ(on_a_mac, same);
   const auto [mac, there] = graph_of(p, gpu::DeviceClass::AppleTile, false);
   EXPECT_EQ(mac, "");
   EXPECT_TRUE(there.contains("engine.view3d") && !there.contains("engine.lit3d"));
@@ -667,6 +700,9 @@ TEST_F(PackageTest, TheLightFromAllRoundIsInTheGraphOfADeviceWithRays) {
     p.base(p.light(0, kind), schema::PropertyId::Illuminance, eval::test::constant({1}));
     const auto [with, nodes] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
     EXPECT_EQ(with, "");
+    auto on_a_mac = nodes;  // whose lit view cleans no edges yet
+    on_a_mac.erase(view3d::kLitClean), on_a_mac.insert("engine.lit3d");
+    EXPECT_EQ(graph_of(p, gpu::DeviceClass::AppleTile, true).second, on_a_mac);
     for (const char* one : {"engine.sky_light", "engine.key_light", "engine.surfaces.drawn", "engine.surfaces.front", view3d::kLitClean}) EXPECT_TRUE(nodes.contains(one)) << one;
     EXPECT_FALSE(nodes.contains("engine.lamp_shares") || nodes.contains("engine.surfaces"));
     for (const auto c : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
@@ -817,9 +853,12 @@ TEST_F(PackageTest, OnlyAWorldsOwnSceneReadsKeptPicturesForIt) {
     std::set<std::string> kinds;
     ir::Hash content;
   };
-  const auto drawn = [&](const std::shared_ptr<SceneWorkers>& of, std::int64_t frame, const std::shared_ptr<const graph::RegistrySnapshot>& r) {
+  const auto drawn = [&](const std::shared_ptr<SceneWorkers>& of, std::int64_t frame, const std::shared_ptr<const graph::RegistrySnapshot>& r, Kept whose = Kept::Worlds,
+                         std::uint64_t layer_bytes = 0) {
+    OverlayStores stores;
+    stores.layer_bytes = layer_bytes;
     PackageSource source(of, {frame}, r, make_preset("preview", *r, *device), engine.residents(), {{graph::OutputKind::Rgba8}, false, false},
-                         ViewBounds::Whole, Positions::Runs, {}, {}, {}, {}, Kept::Worlds);
+                         ViewBounds::Whole, Positions::Runs, {}, stores, {}, {}, whose);
     const auto made = source.describe(0, 0);
     Drawn out{made->refusal, {}, {}};
     if (!made->graph) return out;
@@ -841,10 +880,105 @@ TEST_F(PackageTest, OnlyAWorldsOwnSceneReadsKeptPicturesForIt) {
   EXPECT_EQ(Describer(flat->scene).describe(6, {.kept = Kept::Worlds}, diag)->digest, Describer(flat->scene).describe(6, {}, diag)->digest);
   EXPECT_NE(Describer(flat->scene).describe(6, {.kept = Kept::All}, diag)->digest, Describer(flat->scene).describe(6, {}, diag)->digest)
       << "the case is one that a preset with kept layers draws otherwise";
+  const auto layers = add_kept_layers(*usual);
+  const Drawn kept = drawn(flat, 6, layers, Kept::All), kept_beside = drawn(flat, 6, add_world(*layers), Kept::All);
+  EXPECT_EQ(kept.refusal + kept_beside.refusal, "");
+  EXPECT_TRUE(kept.kinds.contains("engine.layer2d") || kept.kinds.contains("engine.parts2d"));
+  EXPECT_NE(kept.content, alone.content);
+  EXPECT_EQ(kept.kinds, kept_beside.kinds);
+  EXPECT_EQ(kept.content, kept_beside.content);
+  // Kept pictures that take more than a frame may read are not read: it is the frame that a preset without them draws.
+  const Drawn over = drawn(flat, 6, layers, Kept::All, 1);
+  EXPECT_EQ(over.refusal, "");
+  EXPECT_EQ(over.kinds, alone.kinds);
+  EXPECT_EQ(over.content, alone.content);
+
+  // Nor does it wait for what draws layers on planes, which is as much again to compile.
+  EXPECT_FALSE(world->brought.planes);
+  std::string why;
+  const auto held = [&](const std::shared_ptr<const graph::RegistrySnapshot>& r) {
+    const auto preset = make_preset("preview", *r, *device);
+    const auto all = graph::Pipelines::warm(*r, *device, nullptr, &why, 1, &*preset);
+    if (!all) throw std::runtime_error(why);
+    const auto of = [&](const char* kind) { return all->of(kind, "world2d") ? all->of(kind, "world2d")->size() : 0; };
+    return std::array{all->size(), of(graph::kWorld2d), of(graph::kWorld2dPlanes) + of(graph::kPlanes2d) + of(graph::kLens2dPlane)};
+  };
+  const auto upright = held(more), both = held(add_planes(*more));
+  EXPECT_EQ(upright[1], 9u);
+  EXPECT_EQ(upright[2], 0u);
+  EXPECT_EQ(both[1], 9u);
+  EXPECT_EQ(both[0], upright[0] + both[2]);
 
   // Where they are not, such a frame is refused by name, and the others of its scene are drawn.
   EXPECT_NE(drawn(world, 6, usual).refusal.find("LAYER_UNSUPPORTED"), std::string::npos);
   EXPECT_EQ(drawn(world, 4, usual).refusal, "");
+}
+
+// A scene whose only layer lies on a plane has nothing among the upright ones, and is drawn as they are: its plane sharp, in one
+// picture, through the lens where the camera has one.
+TEST_F(PackageTest, ALayerOnAPlaneIsDrawnByTheNodesOfTheWorld) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  const auto scene = [&](double aperture, bool finish = false) {
+    eval::test::Package p;
+    if (finish) {
+      const auto f = p.picture_finish({});
+      p.base(f, P::Bloom, constant({.25})), p.base(f, P::Halation, constant({.2}));
+    }
+    const auto whole = p.frames(10);
+    p.t().root = whole;
+    const auto camera = p.camera();
+    p.base(camera, P::VerticalFov, constant({0.4})), p.tween(camera, P::Translation, whole, constant({-1, 0, 20}), constant({1, 0, 20}));
+    p.base(camera, P::Aperture, constant({aperture})), p.base(camera, P::FocusDistance, constant({14}));
+    const auto view = p.group(), layer = p.group(view), square = p.path(layer, eval::test::unit_square());
+    p.pkg->composition->view_group = view;
+    p.base(square, P::FillOpacity, constant({1}));
+    auto entry = std::make_unique<schema::WorldLayerT>();
+    entry->laid_out_at = std::make_unique<schema::TimeAnchor>(schema::TimeAnchorKind::SceneStart, 0);
+    entry->plane = schema::LayerPlane::InPlan, entry->anchor = std::make_unique<schema::Vec2>(0, 0);
+    p.pkg->composition->nodes[layer]->world.push_back(std::move(entry));
+    p.base(layer, P::Distance, constant({10})), p.base(layer, P::WorldChoice, constant({1}));
+    p.base(layer, P::PlaneTurn, constant({0, std::sin(.4), 0, std::cos(.4)}));
+    const auto package = eval::test::build(p);
+    ir::Diagnostics diag;
+    auto out = package ? scene::OpenedScene::open(package->file, diag) : nullptr;
+    if (!out) ADD_FAILURE() << eval::test::messages(diag);
+    return out;
+  };
+  const auto in_steps = std::make_shared<InSteps>();
+  const auto made = [&](const std::shared_ptr<const scene::OpenedScene>& of, gpu::DeviceClass on) -> std::pair<std::string, std::set<std::string>> {
+    auto device = gpu::trace::TraceDevice::running(on);
+    loop::Engine engine(*device, {});
+    Parts parts;
+    parts.overlay = "coverage2d";
+    auto registry = add_finish(*make_registry(on, parts));
+    if (on == gpu::DeviceClass::VulkanCore) registry = add_two_views(*add_planes(*add_world(*registry)));
+    PackageSource source(std::make_shared<SceneWorkers>(of), {4}, registry, make_preset("preview", *registry, *device, [](schema::PresetT& x) { x.settings->shutter_steps = 8, x.settings->shutter_angle = 180; }), engine.residents(),
+                         {{graph::OutputKind::Rgba8}, false, false, true}, ViewBounds::Whole, Positions::Runs, {}, {}, {}, {}, Kept::Worlds, in_steps);
+    const auto described = source.describe(0, 0);
+    std::set<std::string> kinds;
+    if (described->graph)
+      for (const auto& n : described->graph->nodes()) kinds.insert(n.kind->id);
+    return {described->refusal, kinds};
+  };
+  const auto sharp = scene(0), soft = scene(.5), glowing = scene(0, true);
+  ASSERT_TRUE(sharp && soft && glowing);
+  ASSERT_TRUE(sharp->shows_world(4));
+  const auto [no, of_sharp] = made(sharp, gpu::DeviceClass::VulkanCore);
+  const auto [none, of_soft] = made(soft, gpu::DeviceClass::VulkanCore);
+  EXPECT_EQ(no + none, "");
+  EXPECT_EQ(made(glowing, gpu::DeviceClass::VulkanCore).first, "") << "its glow is found in the world's picture, as one of upright layers is";
+  EXPECT_TRUE(SceneWorkers(sharp).brought.planes);
+  for (const auto* kinds : {&of_sharp, &of_soft}) {
+    EXPECT_TRUE(kinds->contains("engine.cards2d") && kinds->contains(graph::kPlanes2d) && kinds->contains(graph::kWorld2dPlanes) && !kinds->contains(graph::kWorld2d));
+    EXPECT_FALSE(kinds->contains("engine.composite"));
+  }
+  EXPECT_TRUE(!of_sharp.contains(graph::kLens2dPlane) && of_soft.contains(graph::kLens2dPlane));
+  ir::Diagnostics told;
+  in_steps->tell(told);
+  EXPECT_TRUE(told.items().empty()) << "a shutter over planes is one picture, not one for each step: " << eval::test::messages(told);
+  // Where no pass draws it, it is refused by name.
+  EXPECT_NE(made(sharp, gpu::DeviceClass::AppleTile).first.find("LAYER_UNSUPPORTED"), std::string::npos);
 }
 
 // The 3D view reads a card from a picture where nothing is asked for: on Vulkan by "coverage2d", with no kept layer of the
@@ -1300,7 +1434,7 @@ TEST_F(PackageTest, EveryNumberOfAFinishIsInTheKey) {
   using eval::test::constant;
   using P = schema::PropertyId;
   const std::pair<P, std::vector<double>> said[] = {
-      {P::Bloom, {.25}}, {P::Bloom, {.5}}, {P::BloomFrom, {.5}}, {P::Halation, {.25}}, {P::Contrast, {2}}, {P::ContrastAround, {.5}}, {P::Saturation, {.5}}, {P::Exposure, {-1}},
+      {P::Bloom, {.25}}, {P::Bloom, {.5}}, {P::BloomFrom, {.5}}, {P::Halation, {.25}}, {P::Glare, {.25}}, {P::Vignette, {.5}}, {P::Contrast, {2}}, {P::ContrastAround, {.5}}, {P::Saturation, {.5}}, {P::Exposure, {-1}},
       {P::TintDarks, {0, 0, .125}}, {P::TintDarks, {0, .125, 0}}, {P::TintLights, {0, 0, .125}}, {P::TintLights, {.125, 0, 0}}, {P::FilmGrain, {.125}}};
   for (const bool mesh : {false, true}) {
     std::map<std::uint64_t, std::string> keys;
@@ -1397,7 +1531,8 @@ TEST_F(PackageTest, IdsAloneAreTheFirstStepsOnly) {
 TEST_F(PackageTest, SourcesOfSeveralPackagesShareWhatTheCallerKeeps) {
   const auto before = flat_scene(), after = flat_scene();
   ASSERT_TRUE(before && after && before != after);
-  const auto kept = OverlayStores::make();
+  auto kept = OverlayStores::make();
+  kept.refused = std::make_shared<coverage2d::ProcessorTally>();
   const auto laid_out = [&](const loop::Described& f) {
     const auto& step = f.contexts[0]->description->overlay[0]->hash;
     EXPECT_TRUE(f.contexts[0]->producers.coverage->build(step, *f.contexts[0]));  // the CPU's member too, whose outlines are kept
@@ -1421,6 +1556,9 @@ TEST_F(PackageTest, SourcesOfSeveralPackagesShareWhatTheCallerKeeps) {
   EXPECT_EQ(kept.outlines->built(), outlines);
   EXPECT_EQ(kept.paths->bytes(), bytes);
   EXPECT_EQ(laid_out(*described(after, {3})[0]), first);  // and what a source of its own makes
+  // Its frames tell the caller what the processor drew, where it asks.
+  EXPECT_TRUE(described(after, {3}, with)[0]->contexts[0]->producers.on_processor);
+  EXPECT_FALSE(described(after, {3})[0]->contexts[0]->producers.on_processor);
 }
 
 // N5's group of the same kind: the source makes that group's data in place of today's, and its frames share the
@@ -1472,6 +1610,7 @@ TEST_F(PackageTest, RefusesAResolvedOutputTransformTheEncoderCannotWrite) {
   loop::Engine engine(*device, {});
   auto store = engine.residents();
   auto of = workers;
+  const auto in_steps = std::make_shared<InSteps>();
   const auto refusal = [&](const char* output, graph::OutputKind kind, bool chosen = true, bool cache_write = false, const char* view = "") {
     auto input = graph::builtin_preset("preview", *registry).value();
     input.settings->view_transform = view;
@@ -1480,7 +1619,7 @@ TEST_F(PackageTest, RefusesAResolvedOutputTransformTheEncoderCannotWrite) {
     auto resolved = graph::resolve_preset(input, *registry, cls, device->facts());
     EXPECT_TRUE(resolved);
     PackageSource source(of, {0}, registry, std::make_shared<const graph::ResolvedPreset>(std::move(*resolved)), store,
-                         {{kind}, cache_write, false});
+                         {{kind}, cache_write, false}, ViewBounds::Whole, Positions::Runs, {}, {}, {}, {}, Kept::All, in_steps);
     const auto frame = source.describe(0, 0);
     if (!frame->refusal.empty()) EXPECT_TRUE(frame->refusal.contains(output)) << frame->refusal;
     return frame->refusal;
@@ -1512,6 +1651,44 @@ TEST_F(PackageTest, RefusesAResolvedOutputTransformTheEncoderCannotWrite) {
     of = std::make_shared<SceneWorkers>(air);
     EXPECT_EQ(refusal("PQ", Surface10), "");
     EXPECT_TRUE(refusal("PQ", Surface10, true, false, "ACES 2.1").contains("on PQ, 3D light is shown by the looks film, vivid and soft"));
+    of = workers;
+  }
+  {
+    // A view of light is made as for an sRGB screen, which each transform is for, and that it ends there is told once.
+    using eval::test::constant;
+    eval::test::Package p;
+    p.t().root = p.frames(4);
+    const auto eye = p.camera();
+    p.base(eye, schema::PropertyId::Translation, constant({0, 0, 9}));
+    const auto halo = p.density(schema::DensityKind::Halo);
+    p.base(halo, schema::PropertyId::LightColor, constant({4, 2, 1}));
+    schema::ViewT v;
+    v.camera = p.camera();
+    p.base(v.camera, schema::PropertyId::Translation, constant({0, 0, 7}));
+    const auto footage = p.view(std::move(v));
+    auto from = std::make_unique<schema::ProvenanceT>();
+    from->file = "inset.py", from->line = 7;
+    p.pkg->composition->nodes[footage]->provenance = std::move(from);
+    const auto inset = p.path(0, eval::test::unit_square());
+    p.base(inset, schema::PropertyId::FillOpacity, constant({1}));
+    p.paint_with(inset, true, p.video_paint(footage), schema::PaintUnit::Box);
+    auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const auto shown = scene::OpenedScene::open(std::move(package->file), diag);
+    ASSERT_TRUE(shown) << eval::test::messages(diag);
+    of = std::make_shared<SceneWorkers>(shown);
+    EXPECT_EQ(refusal("PQ", Surface10), "");
+    ir::Diagnostics told;
+    in_steps->tell(told);
+    ASSERT_EQ(told.items().size(), 1u) << eval::test::messages(told);
+    EXPECT_EQ(told.items()[0].code->code, "VIEW_ENDS_AT_WHITE");
+    EXPECT_EQ(told.items()[0].file, "inset.py");
+    EXPECT_EQ(told.items()[0].line, 7u);
+    EXPECT_EQ(refusal("Display P3", Surface10), "");
+    ir::Diagnostics none;
+    in_steps->tell(none);
+    EXPECT_TRUE(none.items().empty());
     of = workers;
   }
   EXPECT_TRUE(refusal("HLG", Surface10).contains("Display P3")) << "the names there are";

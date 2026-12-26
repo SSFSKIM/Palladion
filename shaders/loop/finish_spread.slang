@@ -13,29 +13,11 @@
 // Every width is a Gaussian's: each step adds a known variance, and the blur on a grid is what is left of the width's. The
 // kernels vanish at their grid's own frequency, or a light's glow would change as it moves across the cells.
 #include "palladion/glow_source.slang"
-import palladion.graph.forms;
-
-static const int PAD = 2;
-static const uint REACH = 12u;
-
-struct Kernel {  // from the middle out; x of red, green and blue, y of the fourth number
-    uint reach, pad;
-    float2 at[REACH + 1u];
-};
-struct Spread {
-    uint2 extent;    // the picture, px
-    uint2 cells;     // the small picture's records
-    int2 grid[3];    // the cells inside the picture of the narrow grid, and of those 4 and 16 times as coarse
-    uint cell;       // px of the narrow grid's
-    float bloom;
-    float halation;
-    uint pad;
-    float2 across[5];  // 1 / (sqrt 2 times each width in the narrow grid's cells), x: bloom's 5, 22, 95 and halation's 7, 20
-    Kernel narrow, middle, wide;
-};
-
-uint2 padded(int2 grid) { return uint2(grid + 2 * PAD); }
-float4 kept(float4 v) { return float4(formHalf(v.x), formHalf(v.y), formHalf(v.z), formHalf(v.w)); }
+#include "palladion/look_light.slang"
+#include "../regions/overlay_record.slang"
+#include "../regions/overlay_over.slang"
+#include "../regions/overlay_lamp.slang"
+#include "finish_grids.slang"
 
 // ---- The small picture
 
@@ -45,38 +27,43 @@ struct SourcePush {
     uint row0, rows;  // the chunk, in cells
     float level;
     float exposure;
+    uint4* overlay;       // where it may be brighter than white: the overlay over an even background or layers in the world
+    uint4* overlayTiles;
     DescriptorHandle<Texture2D<float4>> picture;
 };
 [[vk::push_constant]] ConstantBuffer<SourcePush> gSource;
 
-[shader("compute")]
-[numthreads(16, 4, 1)]
-void csGlowSource(uint3 t : SV_DispatchThreadID) {
+float3 lightAt(uint2 xy) {
+    const float3 shown = gSource.picture.Load(int3(int2(xy), 0)).rgb;
+    if (gSource.overlay == nullptr || !(max(max(shown.x, shown.y), shown.z) > 1.0 / 128.0)) return shown;
+    const uint4 record = overlayRecord(gSource.overlay, gSource.overlayTiles, xy, gSource.width);
+    const float2 ba = unpackHalf2(record.y);
+    return lampLight(gSource.overlay, gSource.overlayTiles, int2(xy), int2(int(gSource.width), int(gSource.height)), float3(unpackHalf2(record.x), ba.x), ba.y, shown);
+}
+
+void source<let VEIL : bool>(uint3 t) {
     const uint across = (gSource.width + 3u) / 4u;
     if (t.x >= across || t.y >= gSource.rows) return;
     const uint2 cell = uint2(t.x, gSource.row0 + t.y);
-    GlowCell sum = GlowCell();
+    GlowCell sum = GlowCell(), veil = GlowCell();
     for (uint k = 0; k < 16u; ++k) {
         const uint2 at = uint2(k & 3u, k >> 2u), xy = cell * 4u + at;
-        if (all(xy < uint2(gSource.width, gSource.height)))
-            sum.add(at, glowOf(gSource.picture.Load(int3(int2(xy), 0)).rgb * gSource.exposure, gSource.level));
+        if (any(xy >= uint2(gSource.width, gSource.height))) continue;
+        const float3 light = lightAt(xy) * gSource.exposure;
+        sum.add(at, glowOf(light, gSource.level));
+        if (VEIL) veil.add(at, glareOf(light, light));
     }
     gSource.records[cell.y * across + cell.x] = sum.record();
+    if (VEIL) gSource.records[((gSource.height + 3u) / 4u + cell.y) * across + cell.x] = veil.record();
 }
+[shader("compute")]
+[numthreads(16, 4, 1)]
+void csGlowSource(uint3 t : SV_DispatchThreadID) { source<false>(t); }
+[shader("compute")]
+[numthreads(16, 4, 1)]
+void csGlowSourceVeil(uint3 t : SV_DispatchThreadID) { source<true>(t); }
 
 // ---- Onto the narrow grid
-
-struct GridPush {
-    Spread* spread;
-    uint3* records;
-    uint from, to;     // which grids, 0 to 2
-    uint pad0, pad1;
-    DescriptorHandle<Texture2D<float4>> input;
-    DescriptorHandle<Texture2D<float4>> middle;
-    DescriptorHandle<Texture2D<float4>> wide;
-    DescriptorHandle<RWTexture2D<float4>> output;
-};
-[[vk::push_constant]] ConstantBuffer<GridPush> g;
 
 // The spline of the fourth degree and its first two derivatives, at x cells from its middle.
 float3 spline4(float x) {
@@ -218,26 +205,6 @@ void csBlur(uint3 t : SV_DispatchThreadID) {
 
 // ---- All together
 
-// How four cells read a place t past the second of them (finish.h, glow_read): a cubic spline, a little wider.
-float4 readWeights(float t) {
-    const float u = 1.0 - t;
-    return float4(u * u * u * (1.0 / 6.0), 2.0 / 3.0 - t * t * (1.0 - 0.5 * t), 2.0 / 3.0 - u * u * (1.0 - 0.5 * u), t * t * t * (1.0 / 6.0)) +
-           (1.0 / 24.0) * float4(u, 3.0 * t - 2.0, 1.0 - 3.0 * t, t);
-}
-// A coarse grid at a cell of the narrow one, `ratio` of whose cells make one of its own.
-float4 readUp(DescriptorHandle<Texture2D<float4>> of, int2 grid, int2 cell, float ratio) {
-    const int2 last = int2(padded(grid)) - 1;
-    const float2 at = (float2(cell) + 0.5) / ratio - 0.5 + float(PAD), low = floor(at);
-    const float4 wx = readWeights(at.x - low.x), wy = readWeights(at.y - low.y);
-    const int2 first = int2(low) - 1;
-    float4 sum = float4(0.0);
-    for (int j = 0; j < 4; ++j) {
-        float4 row = float4(0.0);
-        for (int i = 0; i < 4; ++i) row += wx[i] * of.Load(int3(clamp(first + int2(i, j), int2(0), last), 0));
-        sum += wy[j] * row;
-    }
-    return sum;
-}
 // The error function of x of either sign, to 5e-4 (Abramowitz and Stegun, 7.1.27).
 float erf(float x) {
     const float a = abs(x), d = 1.0 + a * (0.278393 + a * (0.230389 + a * (0.000972 + a * 0.078108))), q = d * d;
@@ -250,9 +217,13 @@ float insideOf(float2 at, float2 extent, float per) {
     return max(0.25 * (erf(low.x) + erf(high.x)) * (erf(low.y) + erf(high.y)), 1e-3);
 }
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void csGather(uint3 t : SV_DispatchThreadID) {
+// The veil (finish_veil.slang) at a cell of the narrow grid, `from` of which make one of the veil's along each axis.
+float3 readVeil(int2 cell) {
+    const uint of = g.spread.cell * g.from;
+    return readUp(g.veil, int2((g.spread.extent + of - 1u) / of), cell, float(g.from)).rgb;
+}
+
+void gather<let VEIL : bool>(uint3 t) {
     const int2 has = int2(padded(g.spread.grid[0]));
     if (any(int2(t.xy) >= has)) return;
     const int reach = int(g.spread.narrow.reach);
@@ -274,5 +245,16 @@ void csGather(uint3 t : SV_DispatchThreadID) {
     const float pastHot = middle.a / inside[4];
     const float3 bloom = (0.40 * (narrow.rgb + (1.0 - inside[0]) * past) + 0.33 * (middle.rgb + (1.0 - inside[1]) * past)) + 0.27 * (wide + (1.0 - inside[2]) * past);
     const float hot = 0.7 * (narrow.a + (1.0 - inside[3]) * pastHot) + 0.3 * (middle.a + (1.0 - inside[4]) * pastHot);
-    g.output[t.xy] = kept(float4(g.spread.bloom * bloom + (g.spread.halation * hot) * float3(1.0, 0.22, 0.04), 1.0));
+    float3 all = g.spread.bloom * bloom + (g.spread.halation * hot) * float3(1.0, 0.22, 0.04);
+    if (VEIL) all += readVeil(cell);
+    // What bloom takes of the light near there: the grid's before any width, whose spline has the variance 5/12 of a cell of its source.
+    const float3 near = g.near.Load(int3(int2(t.xy), 0)).rgb;
+    const float own = max(max(near.r, near.g), near.b) / insideOf(clamp(at, 0.5, extent - 0.5), extent, 1.0954451 / float(max(GLOW_CELL / g.spread.cell, 1u)));
+    g.output[t.xy] = kept(float4(all, own));
 }
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csGather(uint3 t : SV_DispatchThreadID) { gather<false>(t); }
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csGatherVeil(uint3 t : SV_DispatchThreadID) { gather<true>(t); }

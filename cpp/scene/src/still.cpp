@@ -16,7 +16,7 @@ constexpr std::int64_t kMin = std::numeric_limits<std::int64_t>::min(), kMax = s
 /// What places a draw in its content's order, and fades its group as a whole.
 constexpr P kOrderProps[] = {P::ZIndex, P::PaintRank, P::LayerOpacity};
 // What of a layer's own node is said beside its picture, and not in it.
-constexpr P kOfTheLayer[] = {P::Visible, P::Opacity, P::Brightness, P::ZIndex, P::PaintRank, P::LayerOpacity, P::WorldChoice, P::Distance};
+constexpr P kOfTheLayer[] = {P::Visible, P::Opacity, P::Brightness, P::ZIndex, P::PaintRank, P::LayerOpacity, P::WorldChoice, P::Distance, P::PlaneTurn};
 /// What the linear part of a node's place is made of: a curve is sampled by the scale it stands at in the scene
 /// (run_geometry), and its other places do not reach it.
 constexpr P kLinearProps[] = {P::Rotation, P::Angle, P::Skew, P::Scale, P::Choice};

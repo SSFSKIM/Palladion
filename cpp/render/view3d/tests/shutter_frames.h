@@ -185,7 +185,7 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
     }
     if (s.pane) {  // its edge lies in the middle of a tile, at 344 px, and in the second goes from 239 px to 286
       const bool goes = s.pane == 2;
-      box({goes ? 0 : .6f, 0, 0}, {goes ? 16 : 2.4f, goes ? 10 : 3, .1f}, {.95f, .95f, .9f, 1}, goes ? 0 : .6f);
+      box({goes ? 0 : .6f, 0, 0}, {goes ? 16 : 2.4f, goes ? 10.f : 3.f, .1f}, {.95f, .95f, .9f, 1}, goes ? 0 : .6f);
       box({goes ? -2.73f : -1.488f, 0, 1}, {goes ? 1.f : 2.f, 3, .05f}, {.05f, .1f, .3f, .85f}, goes ? 1.f : 0, 0, true);
       for (int k = 0; k < 13; ++k) {
         const float at = -3.2f + .5f * float(k);

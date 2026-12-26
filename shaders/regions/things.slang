@@ -141,6 +141,6 @@ void listThings(uint i, bool ours, bool curved, float2 middle, Posed* posed, Thi
     if (ours && curved) InterlockedOr(sharedCurved, kCurved << mine);
     GroupMemoryBarrierWithGroupSync();
     if (i < n) to->near[i] = asfloat(sharedNear[i]);
-    if (i == 0u) { to->longest = asfloat(sharedLongest); to->n = n | sharedCurved | more | sharedGlass << 31u; }
+    if (i == 0u) { to->longest = asfloat(sharedLongest); to->n = n | sharedCurved | more | sharedFlags; }
 }
 #endif

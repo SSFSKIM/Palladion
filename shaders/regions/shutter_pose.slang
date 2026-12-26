@@ -284,6 +284,11 @@ Edge edgeFrom(ViewRef r, PosedRef q, float2 at, float2 x, float t) {
 // The place, or up to 2 px farther on that way: the first whose light has nothing transparent in it. The pixel in which something solid
 // ends has what is transparent behind that in its own light, and not apart from it (kNone), which would go along with what is
 // farther there. False where all of them have it.
+#ifdef GIVEN
+bool mayBeMixed(ViewRef r) { return r.layered != 0u; }
+#else
+bool mayBeMixed(ViewRef r) { return false; }  // there each sample has the transparent things over it apart
+#endif
 bool clearOf(ViewRef r, float2 back, inout float2 at) {
     const float2 one = back / max(max(abs(back.x), abs(back.y)), 1.0);
     [loop] for (uint i = 0u; i < 3u; ++i) {
@@ -309,7 +314,7 @@ Found beside(uint k, uint slot, float2 x, float t) {
     Shown s = shownAt<0>(r, q, int2(floor(f.at)));
     bool through = e.through;
     float2 on = f.at;
-    if (r.layered != 0u && clearOf(r, hidden ? -e.back : e.back, on) && any(int2(floor(on)) != int2(floor(f.at)))) {
+    if (mayBeMixed(r) && clearOf(r, hidden ? -e.back : e.back, on) && any(int2(floor(on)) != int2(floor(f.at)))) {
         const Shown clear = shownAt<0>(r, q, int2(floor(on)));
         if (hidden ? clear.set == s.set : clear.z < e.own.s.z) { f.at = on; s = clear; through = false; }  // else another thing begins there
     }
