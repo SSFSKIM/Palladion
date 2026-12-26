@@ -205,29 +205,48 @@ float3 byAngle(float3 middle, float2 half, float2 on, out float angle) {
     const float h0 = low.y / sqrt(away + low.y * low.y), h1 = high.y / sqrt(away + high.y * high.y), h = lerp(h0, h1, u.y);
     return float3(x, h * h < .999999 ? clamp(h * sqrt(away / (1.0 - h * h)), low.y, high.y) : (h < 0.0 ? low.y : high.y), middle.z);
 }
+// A point of a round lamp that the surface's horizon cuts, moved into what is above it, which begins at `from` of its radius along
+// `rise`: points that say nothing would leave some pixels without one. `share` is what the points there stand for of its area.
+float2 aboveHorizon(float2 on, float from, float2 rise, inout float share) {
+    if (!(from > -1.0 && from < 1.0)) return on;
+    const float2 up = normalize(rise), along = float2(-up.y, up.x);
+    const float x = clamp(dot(on, up), -1.0, 1.0), at = lerp(from, 1.0, x * .5 + .5);
+    const float narrows = sqrt(max(1.0 - at * at, 0.0) / max(1.0 - x * x, 1e-6));
+    share *= (1.0 - from) * .5 * narrows;
+    return up * at + along * (dot(on, along) * narrows);
+}
 // Towards a point of the lamp: the direction, the distance, and the weight of its light on the surface.
 float3 towards(CastLamp l, float3 from, float2 on, float3 normal, out float far, out float weight) {
     if (l.kind == kCastSun) {
+        const float2 rise = float2(dot(l.u, normal) * l.halfU, dot(l.v, normal) * l.halfV);
+        float share = 1.0;
+        on = aboveHorizon(on, dot(l.away, normal) / max(length(rise), 1e-12), rise, share);
         const float3 d = normalize(l.u * (on.x * l.halfU) + l.v * (on.y * l.halfV) - l.away);
         far = 1e6;
-        weight = max(dot(normal, d), 0.0);
+        weight = max(dot(normal, d), 0.0) * share;
         return d;
     }
     if (l.kind == kCastBall) {
         // The ways to the part of it that is seen, evenly by their angle: a disc of them about the way to its middle.
         const float3 to = l.at - from;
         const float real2 = max(dot(to, to), 1e-30), one = rsqrt(real2), square = max(real2, l.halfU * l.halfU * 1.0001);
-        const float s2 = max(l.halfU * l.halfU / square, 1e-10), chord2 = 2.0 * s2 / (1.0 + sqrt(1.0 - s2)), out2 = dot(on, on);
+        const float s2 = max(l.halfU * l.halfU / square, 1e-10), chord2 = 2.0 * s2 / (1.0 + sqrt(1.0 - s2));
         const float3 mid = to * one, w = cross(l.away, l.u);
         // Any two ways across it that turn only slowly from place to place: by the lamp's own, with the one place where
         // they can't behind it.
         const float x = dot(mid, l.u), y = dot(mid, w), z = -dot(mid, l.away), a = 1.0 / max(1.0 + z, 1e-6), b = -x * y * a;
         const float3 across = l.u * (1.0 - x * x * a) + w * b + l.away * x, down = l.u * b + w * (1.0 - y * y * a) + l.away * y;
+        // Its rim is where the horizon cuts the most of one whose middle is below, and its middle of one whose middle is above.
+        const float high = dot(mid, normal), rim = high > 0.0 ? 1.0 : (1.0 - 0.5 * chord2) / sqrt(1.0 - 0.25 * chord2);
+        const float2 rise = float2(dot(across, normal), dot(down, normal));
+        float share = 1.0;
+        on = aboveHorizon(on, -high * rim / max(length(rise) * sqrt(chord2), 1e-12), rise, share);
+        const float out2 = dot(on, on);
         const float less = 0.5 * out2 * chord2, aside = sqrt(chord2 * max(1.0 - 0.25 * out2 * chord2, 0.0));
         const float3 d = mid * (1.0 - less) + (across * on.x + down * on.y) * aside;
         const float away = sqrt(square);
         far = max(away * (1.0 - less) - sqrt(max(l.halfU * l.halfU - square * out2 * aside * aside, 0.0)), 0.0);
-        weight = max(dot(normal, d), 0.0) / square;
+        weight = max(dot(normal, d), 0.0) / square * share;
         return d;
     }
     // Of a panel that the surface's horizon cuts, the least rectangle that holds what is above it: points that say nothing

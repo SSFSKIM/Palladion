@@ -33,7 +33,7 @@ struct Case {
   Vec3 normal{0, 0, 1};
   float roughness = .5f;
   Vec3 eye{0, 0, 1};
-  U pad = 0;
+  float more = 0;  // what its Specular is over 1
   Vec3 base{1, 1, 1};
   U pad1 = 0;
   LampRecord lamp;
@@ -249,6 +249,9 @@ TEST_F(LampsGpu, ADirectionalLampIsTheModelInFloat64) {
     const V colour{r.in(0, 1), r.in(0, 1), r.in(0, 1)};
     const double lux = r.in(0, 9), exposed = exposure(r.in(-2, 2));
     c.lamp = directional(single(l), single(colour), lux, 0, exposed);
+    const double gloss = i % 4 ? 1 : i % 8 ? r.in(0, 1) : r.in(1, 30);  // the usual one, less and more
+    c.more = float(gloss - 1);
+    const double edge90 = std::min(1. + c.more, 1.) * (1 - c.metal) + c.metal;
 
     ref::Surface s;
     s.n = ref::unit(twice(c.normal));
@@ -263,9 +266,10 @@ TEST_F(LampsGpu, ADirectionalLampIsTheModelInFloat64) {
     const double edge = ref::mirrored(s, 160, even);
     s.f0 = 1;
     const double whole = ref::mirrored(s, 160, even), leaves = std::sqrt(whole);
+    s.f90 = edge90;
     for (int k = 0; k < 3; ++k) {
-      s.f0 = .04 + (c.base[k] - .04) * c.metal;
-      const double once = edge + s.f0 * (whole - edge), more = 1 + s.f0 * (1 / whole - 1) * leaves / (1 - s.f0 * (1 - leaves));
+      s.f0 = std::min(.04 * (1. + c.more), 1.) * (1 - c.metal) + c.base[k] * c.metal;
+      const double once = edge * s.f90 + s.f0 * (whole - edge), more = 1 + s.f0 * (1 / whole - 1) * leaves / (1 - s.f0 * (1 - leaves));
       const double matte = c.base[k] * (1. - c.metal) * (1 - once);
       const double lamp = (matte / ref::pi * std::max(ref::dot(s.n, toward), 0.) + ref::answer(s, toward) * more) *
                           twice(single(colour)).*(k == 0 ? &V::x : k == 1 ? &V::y : &V::z) * lux * exposed;

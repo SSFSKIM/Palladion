@@ -7,6 +7,7 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/render/rays/parts.h"
 #include "palladion/render/rays/rays.h"
+#include "palladion/render/sky/mirror.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -33,7 +34,7 @@ inline float of_half(std::uint16_t h) {
 struct ReadBackPush {  // shaders/sky/read_back.slang
   A light, a, b;
   U width, height;
-  A from, open_a, open_b;
+  A knots, from, open_a, open_b;
 };
 static_assert(sizeof(ReadBackPush) == check::push::read_back::g::size);
 
@@ -59,16 +60,17 @@ inline void register_reader(Registry& r) {
   Implementation i;
   i.kind = kRead, i.id = "read";
   i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
-  i.forms = {kRow, "", {{view3d::kAroundForm}}};
+  i.forms = {kRow, "", {{view3d::kAroundForm, view3d::kKnottedForm}}};
   i.exec.modules = {check::read_back()};
   i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "csReadBack", "check.read_around"}};
-  i.exec.plan = [](std::span<const NodeShape>, const PlanContext& pc) {
+  i.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext& pc) {
     Fragment f;
     PassTemplate p;
     p.name = "read back";
     if (rays::parts::held(pc.device_class)) p.cost = Cost{Cost::Fs::fs(20'000'000'000), {}, {}, 4096};  // not what it takes
     for (const U part : {view3d::AroundLightPart, view3d::AroundA, view3d::AroundB})
       p.uses.push_back({SlotRef::output(Port::Main, part), gpu::Access::Write, gpu::kStageCompute}), p.uses.push_back({SlotRef::input(0, 0, part), gpu::Access::Read, gpu::kStageCompute});
+    if (nodes.front().inputs[0][0].form == view3d::kKnottedForm) p.uses.push_back({SlotRef::input(0, 0, view3d::AroundKnots), gpu::Access::Read, gpu::kStageCompute});
     f.passes.push_back(std::move(p));
     return f;
   };
@@ -81,6 +83,7 @@ inline void register_reader(Registry& r) {
     p.light = e->address(c.uses[0].at(0)), p.a = e->address(c.uses[2].at(0)), p.b = e->address(c.uses[4].at(0));
     p.from = e->handle(c.uses[1].at(0)), p.open_a = e->handle(c.uses[3].at(0)), p.open_b = e->handle(c.uses[5].at(0));
     p.width = c.width, p.height = c.height;
+    if (c.uses.size() > 6) p.knots = e->address(c.uses[6].at(0));
     e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
     e->end();
   };
@@ -174,7 +177,7 @@ struct World {
     view3d::register_lit_kind(r);
     rays::register_rays(r);
     view3d::register_key_surfaces(r);
-    register_sky(r);
+    register_sky(r), register_mirror(r);
     register_reader(r);
     std::string why;
     registry = r.freeze(&why);
