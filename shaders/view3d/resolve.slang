@@ -1,5 +1,6 @@
 // One per view, shared by every row range. Pack the pointer once so a
 // dispatch can supply its origin without growing the 128-byte push.
+import palladion.gpu.push;
 struct ResolveReport {
     BumpCounter samples;
     Atomic<uint> layers;
@@ -71,7 +72,7 @@ struct Resolve {
     DrawRec* draws;
     uint* heads;
     uint* nodes;
-    uint* entities;
+    [MayBeNull] uint* entities;
     ResolveReport* report;
     uint* store;
     uint firstRow;

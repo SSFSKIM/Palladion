@@ -11,6 +11,11 @@ namespace palladion.schema;
 
 enum Backend : ubyte { Vulkan = 0, Metal = 1 }
 enum ExprEvaluator : ubyte { Tape = 0, Kernel = 1 }
+/// Where 3D moves under an open shutter, whether each of a pixel's four places goes through the look by itself where their light
+/// differs (root I4, "The picture at a place of the pixel"): `resting`: where things go less than two pixels
+/// meanwhile, the less the more of them; `full`: everywhere; `none`: nowhere, what the look sees is the pixel's mean. In all three light
+/// is averaged over the shutter first, and what rests is as in a frame without motion blur.
+enum MovingPlaces : ubyte { resting = 0, full = 1, none = 2 }
 enum Tier0Mode : ubyte { Hybrid64 = 0, Mask64 = 1, Analytic = 2 }
 
 /// Output-affecting settings: every field is in the preset key.
@@ -24,6 +29,7 @@ table PresetSettings {
   expr_evaluator:ExprEvaluator (id: 6);
   tier0_mode:Tier0Mode (id: 7);
   shutter_angle:uint = 360 (id: 8);  // how much of the frame the steps cover, 1 to 360: 360 is all of it
+  moving_places:MovingPlaces (id: 9);
 }
 
 table PassPreference {

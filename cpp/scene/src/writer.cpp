@@ -387,13 +387,18 @@ eval::Mat4 Writer::below(const Scene& sc, std::uint32_t i, std::uint32_t above) 
   return m;
 }
 
+void Writer::step(eval::RowWorking& rows, const Scene& sc, std::uint32_t copies) const {
+  const Scene its = e_.seen_by(sc, copies);
+  const auto& along = node(sc, copies).along;
+  rows.step({its.time, its.reads, along ? std::span<const double>(*along) : std::span<const double>{}});
+}
+
 Writer::Rows3 Writer::rows3(const Scene& sc, std::uint32_t copies) const {
   const eval::NodePrep::CopiesPrep& c = *prep(copies).copies;
   Rows3 out{copies, {e_.rows, c.places}, nullptr};
   if (c.looks) {
     eval::RowWorking looks(e_.rows, c.looks);
-    const Scene its = e_.seen_by(sc, copies);
-    looks.step({its.time, its.reads});
+    step(looks, sc, copies);
     out.looks = std::make_shared<const eval::RowWork>(looks.done());
   }
   return out;
@@ -429,10 +434,7 @@ void Writer::sections_at(const Scene& sc) {
     for (std::size_t j = 0; j < own3_.size(); ++j) hold(boxes3_[j], node(sc, own3_[j]).local_bounds);
   }
   for (Kernel3& kd : kernels3_) kernel_slice(sc, kd.node, kd.params);
-  for (Rows3& r : rows3_) {
-    const Scene its = e_.seen_by(sc, r.node);
-    r.places.step({its.time, its.reads});
-  }
+  for (Rows3& r : rows3_) step(r.places, sc, r.node);
   for (Copied3& c : copied3_) c.below.push_back(mat4f(below(sc, c.node, rows3_[c.rows].node)));
   for (Placed& p : cards3_) p.per_step.push_back(mat4f(relative(world(at(sc, p.node), Reader::W9))));
   for (std::size_t k = 0; k < airs3_.size(); ++k) scene3_->densities[k].pose.push_back(pose(sc, airs3_[k]));
@@ -474,7 +476,7 @@ void Writer::paint(const Scene& sc, std::span<const std::uint32_t> siblings, Emi
                        [&](std::uint32_t i) {
                          if (!at(i).visible) return false;
                          if (!stands_apart(i)) return true;
-                         apart(i);  // nothing is ordered beside it, or beside what it holds from outside (check_layers)
+                         apart(i);  // nothing outside it is ordered beside what it holds (check_layers)
                          return false;
                        },
                        emit);
@@ -3251,8 +3253,7 @@ const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
         auto at = std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r.first.node == std::uint32_t(over); });
         if (at == rows.end()) {
           at = rows.insert(at, {rows3(sc, std::uint32_t(over)), nullptr});
-          const Scene its = e_.seen_by(sc, std::uint32_t(over));
-          at->first.places.step({its.time, its.reads});
+          step(at->first.places, sc, std::uint32_t(over));
           at->second = std::make_shared<const eval::RowWork>(at->first.places.done());
         }
         auto c = copied(i, at->first);
@@ -3288,9 +3289,8 @@ void Writer::tier1_opening(const Scene& s0) {
   // Nothing of it changes in the frame.
   scene3_ = std::make_shared<Scene3>();
   boxes_ = std::ranges::any_of(o_.lights, [&](std::uint32_t i) {
-    const S::LightKind kind = prep(i).light;
-    return kind != S::LightKind::Directional && kind != S::LightKind::Rectangle;
-  });
+    return !ir::is_lamp(prep(i).light) || prep(i).stands_in >= 0;
+  }) || !e_.lamp_reach.sort.empty();
   Scene3& t = *scene3_;
   for (std::uint32_t x = 0; x < o_.parts3.parts.size(); ++x) {
     if (shares_run3(x)) {
@@ -3467,9 +3467,18 @@ std::shared_ptr<const Scene3> Writer::tier1() {
   if (t.develops()) t.air_look = e_.look;
   if (shows_light(t)) {
     if (sky3_.empty()) light = light_->done();
+    if (eval::FrameReach reach(e_, light.lamps); reach.asks()) {
+      t.each_draw([&](std::uint32_t k, const Draw3& d) { reach.add(drawn_[k].node, d.domain == S::RadiometricDomain::SceneReferred, d.casts_shadows); });
+      for (std::size_t c = 0; c < t.cards.size(); ++c) reach.add(cards3_[c].node, t.cards[c].domain == S::RadiometricDomain::SceneReferred, false);
+      reach.done();
+      t.draw_lamps = std::move(reach.rows), t.lamps_of = std::move(reach.of);
+    }
     for (eval::FrameLight::Lamp& l : light.lamps) {
       const eval::NodePrep& p = prep(l.node);
       t.lamps.push_back({p.light, p.angular_size, p.width, p.height, p.two_sided, p.casts_shadows, std::move(l.value)});
+      if (p.stands_in >= 0 && p.casts_shadows)
+        for (std::uint32_t k = 0; k < drawn_.size(); ++k)
+          if (eval::is_under(e_.nodes, drawn_[k].node, p.stands_in)) t.lamps.back().stands_in.push_back(k);
       if (o_.shaders)
         if (const auto named = o_.shaders->lamps.find(l.node); named != o_.shaders->lamps.end()) t.lamps.back().named = named->second;
     }

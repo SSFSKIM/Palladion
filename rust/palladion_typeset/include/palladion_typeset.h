@@ -75,6 +75,11 @@
  *     10 (opsz), else the font's default.
  *   font-feature-settings: "ss01", "liga" 0
  *     OpenType features by tag, on where no number follows.
+ *   letter-spacing: 0.05
+ *     What is added between two letters, in em of the size they are set in; above -1, and 0 as the face has them.
+ *     Kerning stays. Letters set apart are not joined to one glyph (liga, clig, dlig and calt are off, unless
+ *     font-feature-settings names them), and those of a joined script, Arabic for one, are not set apart. A
+ *     cluster is one letter. Nothing follows the letter a line ends with, in the text's width as in its breaks.
  *   line-height: 1.2
  *     From one line's baseline to the next, in em; 0.975 where it is not said.
  *   text-align: center

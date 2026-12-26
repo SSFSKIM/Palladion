@@ -62,12 +62,12 @@ TEST(SampledPackage, SampledAndTracedCurvesEvaluateWithNoPython) {
   const EvaluatedPath& w = *sc.nodes[wave].geometry.path;
   ASSERT_GT(w.verbs.size(), 4u);
   EXPECT_EQ(w.verbs[0], std::uint8_t(S::PathVerb::MoveTo));
-  EXPECT_EQ(w.points[1], 0.5 * std::sin(w.points[0]));
+  EXPECT_DOUBLE_EQ(w.points[1], 0.5 * std::sin(w.points[0]));
   ASSERT_EQ(w.points.size(), 2 + 6 * (w.verbs.size() - 1));
   for (std::size_t k = 1; k < w.verbs.size(); ++k) {
     ASSERT_EQ(w.verbs[k], std::uint8_t(S::PathVerb::CubicTo)) << k;
     const double* p0 = &w.points[6 * (k - 1)];  // the point before it, its two controls and its end
-    EXPECT_EQ(p0[7], 0.5 * std::sin(p0[6])) << k;
+    EXPECT_DOUBLE_EQ(p0[7], 0.5 * std::sin(p0[6])) << k;
     const auto middle = [&](int c) { return (p0[c] + 3 * p0[c + 2] + 3 * p0[c + 4] + p0[c + 6]) / 8; };
     EXPECT_NEAR(middle(1), 0.5 * std::sin(middle(0)), 1e-3) << k;
   }

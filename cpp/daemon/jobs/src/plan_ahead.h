@@ -83,7 +83,7 @@ class PlanAhead {
 
  private:
   using Clock = std::chrono::steady_clock;
-  // Frames to describe, one after another.
+  // Frames to describe, one after another: a part's, and those that they are made from (graph/neighbours.h).
   struct Stretch {
     std::uint32_t part = 0, package = 0;
     std::int64_t first = 0, count = 0;
@@ -91,6 +91,15 @@ class PlanAhead {
   struct Block : Stretch {
     std::uint64_t order = 0;  // its first frame's place among all that are described
     bool keep = false;
+    bool goes_on = false;  // the frame before its first is of its stretch too
+  };
+  class Running;  // a block that a thread is at
+  // What frames of a package take to describe, as far as is known: a block's first, for which a worker looks at more than what
+  // changed since the frame before, and those that follow one another.
+  struct Cost {
+    std::atomic<std::int64_t> first_ns{0}, firsts{0}, next_ns{0}, nexts{0};
+    double first() const { return firsts ? double(first_ns) / double(firsts) : 0; }  // 0: not known
+    double next() const { return nexts ? double(next_ns) / double(nexts) : 0; }
   };
   struct Progress {
     Part of;
@@ -111,9 +120,10 @@ class PlanAhead {
 
   void work(std::size_t thread);
   void open(std::uint32_t package);
-  bool describe(const Block&, std::unique_ptr<Describing>&, Failure&);
+  bool describe(Running&, std::unique_ptr<Describing>&, Failure&);
   // Under m_:
   std::optional<Block> next(std::size_t thread);
+  std::optional<Block> share();  // of a block that somebody is at, the later half of what is left
   void advance();
   void settle(Chunk&, bool there);
   void fail(Failure);
@@ -143,6 +153,9 @@ class PlanAhead {
   std::size_t stretch_ = 0;                     // the next frame to be described: in it, `at_` on
   std::int64_t at_ = 0;
   std::uint64_t order_ = 0;
+  std::int64_t to_describe_ = 0;    // frames in no block yet
+  std::vector<Running*> running_;
+  std::unique_ptr<Cost[]> costs_;  // by package
   std::size_t busy_ = 0;  // threads at something
   std::map<std::string, const Chunk*> named_;
   std::deque<Chunk*> looks_;         // to be looked up

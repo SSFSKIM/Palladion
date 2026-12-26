@@ -26,11 +26,12 @@
 //   palladion blob-root
 //   palladion daemon start|stop|status [--wait SECONDS]
 //
-// BLUR is [--shutter-angle DEGREES] [--shutter-steps N]. --shutter-angle draws motion blur of that shutter length, 1 to
+// BLUR is [--shutter-angle DEGREES] [--shutter-steps N] [--moving-places NAME]. --shutter-angle draws motion blur of that shutter length, 1 to
 // 360 degrees: 180 is a film camera's, 360 the whole frame. --shutter-steps, 1 to 8, asks for plain steps instead, for
 // whoever wants a certain number of them: over the angle, or over 180 degrees with none given. One step is no blur. With
 // neither, master and chunks of a finished preset (master-1080p, master-4k) draw the frames that have 3D in them with 180
-// degrees, what lies over the 3D included, where the frame loop draws them on Linux. All else is sharp.
+// degrees, what lies over the 3D included, where the frame loop draws them on Linux. All else is sharp. --moving-places says
+// where the edges of what moves in 3D are developed place by place (preset.fbs, MovingPlaces).
 //
 // render writes raw frames to DIR/frames/ and DIR/frames.json (default <package>.render/).
 // Each entry of frames.json names its frame, file, frame_key, render_key and BLAKE3 (with "same_as" for a
@@ -50,7 +51,8 @@
 // package's); --package-hash refuses a file that holds another package than the caller built, and
 // --build-id a palladiond of another build. --hold makes everything and gives the files their names only at the line
 // "publish" on standard input, which stays open; at any other, or at its end before that, the run stops and an earlier
-// video stays (master.h).
+// video stays (master.h). What it says on standard error may wait for its end, but for the lines that begin with "note"
+// and a tab: why it takes long.
 // Both take a film as well (cpp/daemon/cli/film.h), a list of packages: one video, its frames counted from the first
 // shot's first, its sound mixed once.
 // --bits: of the video's samples. 10 (HEVC Main 10) shows slow gradients without bands, on players that know it, and is
@@ -60,8 +62,8 @@
 // are the loop's or fail.
 // --output-transform: what the video's samples are, and its tags with them: sRGB (the default), Rec.709 (gamma 2.4, for
 // whoever is told to deliver that), "Display P3" or PQ (HDR10: graphics white at 203 nits, the peak at 1,000). All but sRGB
-// have 10 bits, come from the hardware sink and are the frame loop's or fail, and PQ of a scene with 3D light is refused
-// until its looks are made. The picture is the same one in each: no colour outside sRGB can be written yet.
+// have 10 bits, come from the hardware sink and are the frame loop's or fail. The picture is the same one in each but for
+// 3D light on PQ: from a middle grey up its looks open to the display's peak (docs/doperpowers/specs/2026-12-25-c4-film-look.md).
 // The frame loop draws master's video, or the present renderer where the loop does not (FRAME_LOOP_REFUSED says why, and
 // --json's "renderer" who drew); $PALLADION_FRAME_PATH=loop or =present names one, and chunks goes by the same rule
 // (ipc/frame_path.h). --cache-write asks for the present one, whose frame cache it fills.
@@ -167,7 +169,9 @@ const char* kUsageText =
     "LOOK:  [--look film|vivid|soft] how 3D light becomes colour (default: each scene's own); flat 2D colours are the same in all\n"
     "BLUR:  [--shutter-angle DEGREES] motion blur of that shutter length, 1 to 360 (360: the whole frame)\n"
     "       [--shutter-steps N] plain steps, 1 to 8, for a certain number of them (over 180 degrees without an angle);\n"
-    "       1: no blur. With neither, frames with 3D or a layer in the world have 180 degrees in a video of a master preset on Linux, no others\n";
+    "       1: no blur. With neither, frames with 3D or a layer in the world have 180 degrees in a video of a master preset on Linux, no others\n"
+    "       [--moving-places resting|full|none] whether the pixel at a bright edge in 3D is developed place by place: only where it\n"
+    "       moves by little (the default), everywhere (smoother streaks for finals, slower), or not at all\n";
 
 struct Usage : std::runtime_error {
   using std::runtime_error::runtime_error;
@@ -183,6 +187,7 @@ struct Args {
   std::uint32_t bits = 0;  // master, chunks; 0: the preset's
   std::string output_transform;  // master, chunks; empty: sRGB
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // 0: not given
+  std::string moving_places;  // empty: the preset's
   bool reuse = true, entity = false, preset_given = false;
   double wait = 10;
   double every = 0;  // storyboard; 0: the frames the scene settles into
@@ -274,6 +279,11 @@ Args parse(int argc, char** argv) {
       a.height = positive(v.substr(x + 1), "--size");
     } else if (s == "--shutter-angle") a.shutter_angle = up_to(360, value(), s);
     else if (s == "--shutter-steps") a.shutter_steps = up_to(8, value(), s);
+    else if (s == "--moving-places") {
+      a.moving_places = value();
+      if (!palladion::ir::moving_places_of(a.moving_places))
+        throw Usage("--moving-places takes one of " + std::string(palladion::ir::kMovingPlacesNames) + ", got " + a.moving_places);
+    }
     else if (s == "--out") a.out = value();
     else if (s == "--blob-root") a.blob_root = value();
     else if (s == "--frame") {
@@ -406,7 +416,7 @@ std::string write_json(const cli::json::Value& v) {
 
 flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& b, const Args& a) {
   return W::CreateRenderSettingsDirect(b, a.preset.c_str(), a.width, a.height, palladion::daemon::ipc::overlay_from_env().c_str(),
-                                       a.shutter_angle, a.shutter_steps, a.look.c_str());
+                                       a.shutter_angle, a.shutter_steps, a.look.c_str(), nullptr, a.moving_places.c_str());
 }
 
 fs::path project_of(const fs::path& p) {
@@ -551,7 +561,7 @@ int chunks(cli::Client& c, const Args& a, const fs::path& cache_root) {
   }
   o.preset = a.preset, o.look = a.look, o.sink = a.sink, o.width = a.width, o.height = a.height;
   o.shutter_angle = a.shutter_angle, o.shutter_steps = a.shutter_steps, o.bits = a.bits;
-  o.output_transform = a.output_transform;
+  o.output_transform = a.output_transform, o.moving_places = a.moving_places;
   o.cache = a.cache, o.cache_write = a.cache_write;
   if (a.cache) o.store = cache_root / "chunks";
   o.out = fs::absolute(a.out).lexically_normal();
@@ -764,6 +774,9 @@ int main(int argc, char** argv) {
   }
   try {
     cli::ClientOptions o;
+    o.note = [&](const std::string& what) {
+      std::fprintf(stderr, "%spalladion: %s: %s\n", a.hold ? "note\t" : "", a.command.c_str(), what.c_str());
+    };
     if (!a.package.empty())
       o.roots = cli::Roots::for_project(a.project.empty() ? project_of(a.package) : a.project,
                                         a.package.parent_path(), a.blob_root);
@@ -791,7 +804,7 @@ int main(int argc, char** argv) {
       m.build_id = a.expected_build;
       m.preset = a.preset, m.look = a.look, m.width = a.width, m.height = a.height;
       m.shutter_angle = a.shutter_angle, m.shutter_steps = a.shutter_steps, m.bits = a.bits;
-      m.output_transform = a.output_transform;
+      m.output_transform = a.output_transform, m.moving_places = a.moving_places;
       m.sink = a.sink, m.cache = a.cache, m.cache_write = a.cache_write;
       m.loudness = a.loudness, m.json = a.json, m.hold = a.hold;
       m.chunk_dirs = a.chunk_dirs, m.accepted_builds = a.accepted_builds;
