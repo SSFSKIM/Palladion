@@ -35,6 +35,13 @@ class Set(ctypes.Structure):
 DEFAULT = dict(open=.35, soft=0., corners=0., finest=0, rays=4, own=32, ratio=1, reach=.5, least=3., widest=8, still=1, frame=0, filter=1, colour=1, groups=1, classic=0, settle=1, few=24., held=1, sharp=1.2, astride=2.5, close=.16, even=.1, bend=0., sure=2., dense=0., apart=0, fair=0., fairMost=3., fairLeast=1.5)
 
 
+COARSE = dict(rays=4, own=16, early=4, dense=20., bend=.1, sure=1., alike=.9, reach=.2, widest=24., closer=.15, alone=16)
+
+
+class Coarse(ctypes.Structure):
+    _fields_ = [(n, ctypes.c_int if type(v) is int else ctypes.c_float) for n, v in COARSE.items()]
+
+
 class World:
     def __init__(self, scene, W=480, H=270, crop=(0, 0, 1, 1), order=1, block=64, gloss=None, framed=True):
         self.gloss, self.framed = gloss, framed
@@ -122,6 +129,14 @@ class World:
         self.stats = dict(zip(("rays", "steps", "looked", "own", "need", "lit", "pieces"), st))
         self.share = sh
         return (m, l) if lobes else m
+
+    def coarse(self, finest=0, maps=1, maprays=16, how={}, **k):
+        self.cells_make(finest, maps, maprays)
+        m, st = self.zeros(), np.zeros(8)
+        self.kind = np.zeros((self.H, self.W), np.uint8)
+        L.lit_coarse(self.w, P(self.s), self.W, self.H, ctypes.byref(self.set(**k)), ctypes.byref(Coarse(**{**COARSE, **how})), P(m), P(self.kind), P(st))
+        self.stats = dict(zip(("rays", "steps", "looked", "own", "need", "lit", "pieces"), st))
+        return m
 
     def balls(self, count, n=64):
         m = self.zeros()

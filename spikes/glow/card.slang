@@ -19,7 +19,8 @@ struct Args {
     uint cells, own, ways, kept, atlas, raysOfMap;
     float open, corners, astride, close, near, fair, fairMost, fairLeast;
     uint rays, ownRays;
-    float reach, widest, bend, sure, dense, least, few;
+    float reach, widest, bend, sure, dense, least, alike;
+    uint tile, placeRays, early, part, listed;
     float3 from, right, up, ahead;
 };
 ConstantBuffer<Args> g;
@@ -37,30 +38,37 @@ SamplerState linear_;
 Texture2D<float4> tAt, tG, tN;  // place and whether anything is there, true and smooth normal
 Texture2D<float> tDeep;         // depth along the camera's axis, 0 where nothing is
 Texture2D<float4> tTurn;        // the smooth normal in 8 bits
-RWStructuredBuffer<uint2> tileOut;  // of a tile of 8 x 8: where its list of cells starts, how many
+RWStructuredBuffer<uint2> tileOut;  // of a tile: where its list of cells starts, how many
 RWStructuredBuffer<uint> tileCells;
 StructuredBuffer<uint2> tile;
 StructuredBuffer<uint> tileList;
-RWTexture2D<float4> oFlag;      // of one pixel in four: whether light came, whether rays were stopped, how narrow edges are and of how many
-Texture2D<float4> tFlag;
-RWStructuredBuffer<uint> tileState; // 0: nothing, 1: all rays about arrive, 2: none, 3: they disagree
-StructuredBuffer<uint> tileSays;
-RWTexture2D<float4> oWhole;     // matte light
-RWTexture2D<float4> oNear;      // how much of it is close; how wide its light is seen, by the pixel's step to the right and down, in steps
-RWTexture2D<float4> oAsked, oSeen;  // of the rays, by channel; with the first how many
-Texture2D<float4> tWhole, tNear, tAsked, tSeen;
-RWTexture2D<float2> oWide;      // the filter's half widths
+// Of the places, one in 2 x 2 pixels.
+RWTexture2D<float4> oWhole;     // matte light with nothing in the way; 1 + which of the four pixels it is of, 0: none
+RWTexture2D<float4> oWay;       // the mean way of its light; how many rays
+RWTexture2D<float4> oAsked, oSeen;  // of its rays, by channel; how narrow edges are, and of how many rays
+RWTexture2D<float2> oWide;      // the filter's half widths in pixels; the first below 0 where the pixels there ask for themselves
+Texture2D<float4> tWhole, tWay, tAsked, tSeen;
 Texture2D<float2> tWide;
-RWTexture2D<float4> oLit;
 struct Block { float3 at; float asked; float3 n; float seen; float count, is, narrow, stopped; };
 RWStructuredBuffer<Block> blocksOut;
 StructuredBuffer<Block> blocks;
 RWTexture2D<float2> oBend;
 Texture2D<float2> tBend;
+RWTexture2D<float4> oShare;     // what part arrives, by channel
+Texture2D<float4> tShare;
+// Of the pixels.
+RWTexture2D<float4> oLit;
+RWTexture2D<uint> oIndex;       // where in the list a pixel is, plus one
+Texture2D<uint> tIndex;
+struct Own { float3 whole; uint asked[2], seen[2]; };  // 16-bit floats
+RWStructuredBuffer<Own> ownOut;
+StructuredBuffer<Own> ownIn;
+RWStructuredBuffer<uint4> sumOut;
+StructuredBuffer<uint4> sumIn;
 RWStructuredBuffer<float4> mapOut;
 RWStructuredBuffer<uint> counts;
-RWStructuredBuffer<uint> list;
-StructuredBuffer<uint> listed;
+RWStructuredBuffer<uint2> list;   // x | y << 16; which surface of the pixel (bits 0, 1), step (2, 3), part (4 to 11)
+StructuredBuffer<uint2> listed;
 
 float2 halves(uint x) { return float2(f16tof32(x & 0xffff), f16tof32(x >> 16)); }
 struct Box { float3 off, half_; };
@@ -151,58 +159,97 @@ float3 side(int2 p, int2 by, float3 at, float3 n) {
     return 0;
 }
 // The cells of a tile: one cut of the tree, fine enough for each of its pixels.
-static const uint kMost = 192;
+static const uint kMost = 192, kQueue = 1024;
+groupshared float4 gLow, gHigh;
+groupshared uint gQueue[kQueue], gTo[64], gOut[kMost], gHead, gTail, gMany;
+groupshared float gTotal[64];
+// The cells of a tile: one cut of the tree, fine enough for each of its pixels. The group works through the tree together, 64 cells a round, each lane's in the order of its number: so the list is the same however the lanes run.
 [shader("compute")] [numthreads(64, 1, 1)]
-void csTiles(uint3 id : SV_DispatchThreadID) {
-    const uint2 across = (g.size + 7) / 8;
-    if (id.x >= across.x * across.y) return;
-    const uint2 t = uint2(id.x % across.x, id.x / across.x) * 8;
-    float3 low = 1e9, high = -1e9, n = 0;
-    uint some = 0;
-    for (uint k = 0; k < 64; ++k) { const uint2 p = t + uint2(k & 7, k >> 3); if (any(p >= g.size)) continue; const float4 a = tAt[p]; if (a.w == 0) continue; low = min(low, a.xyz), high = max(high, a.xyz), n += tN[p].xyz, ++some; }
-    if (some == 0 || g.cells == 0) { tileOut[id.x] = 0; return; }
+void csTiles(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+    const uint2 across = (g.size + g.tile - 1) / g.tile;
+    const uint me = group.x;
+    if (me >= across.x * across.y) return;
+    const uint2 t = uint2(me % across.x, me / across.x) * g.tile;
+    const uint step = g.tile / 8;
+    const uint2 p = t + uint2(lane & 7, lane >> 3) * step + (lane * 5 + (lane >> 3)) % step;
+    float4 at = 0;
+    if (all(p < g.size)) at = tAt[p];
+    const float3 turn = at.w > 0 ? tN[p].xyz : 0;
+    const float3 low = WaveActiveMin(at.w > 0 ? at.xyz : 1e9), high = WaveActiveMax(at.w > 0 ? at.xyz : -1e9);
+    const float3 way = WaveActiveSum(turn);
+    // waves of 32 lanes: the two halves by way of the group's memory
+    const uint half_ = lane / 32;
+    static const uint kAt = 0;
+    if (lane % 32 == 0) for (uint k = 0; k < 3; ++k) gQueue[half_ * 9 + k] = asuint(low[k]), gQueue[half_ * 9 + 3 + k] = asuint(high[k]), gQueue[half_ * 9 + 6 + k] = asuint(way[k]);
+    GroupMemoryBarrierWithGroupSync();
+    float3 lo, hi, n;
+    for (uint k = 0; k < 3; ++k) lo[k] = min(asfloat(gQueue[k]), asfloat(gQueue[9 + k])), hi[k] = max(asfloat(gQueue[3 + k]), asfloat(gQueue[12 + k])), n[k] = asfloat(gQueue[6 + k]) + asfloat(gQueue[15 + k]);
     n = normalize(n + 1e-9);
+    gTotal[lane] = at.w > 0 ? dot(n, turn) : 1;
+    GroupMemoryBarrierWithGroupSync();
+    if (lo.x > hi.x || g.cells == 0) { if (lane == 0) tileOut[me] = 0; return; }
     float even = 1;
-    for (uint k = 0; k < 64; ++k) { const uint2 p = t + uint2(k & 7, k >> 3); if (any(p >= g.size)) continue; if (tAt[p].w > 0) even = min(even, dot(n, tN[p].xyz)); }
+    for (uint k = 0; k < 64; ++k) even = min(even, gTotal[k]);
     const float turned_ = sqrt(saturate(1 - even * even)) + (even < 0 ? 1 : 0);
-    const float3 mid = (low + high) * .5, half_ = (high - low) * .5;
-    float total = 0;
-    for (uint i = 0; i < g.cells;) {
-        const Walk k = walk[i];
-        const float3 d = k.mid - mid;
-        const float d2 = max(dot(d, d), 1e-8);
-        if ((k.map >> 31) == 0 && k.size * k.size > .16 * d2) { ++i; continue; }
-        total += k.w / (d2 + k.size * k.size), i = k.skip;
-    }
-    uint found[kMost], many = 0;
-    float open = g.open;
-    for (uint again = 0; again < 6; ++again) {
-        many = 0;
-        for (uint i = 0; i < g.cells && many <= kMost;) {
-            const Walk k = walk[i];
-            if (k.w <= 0) { i = k.skip; continue; }
-            if ((k.map >> 31) == 0) {
-                const float3 d = max(abs(k.mid - mid) - half_, 0);
-                const float d2 = dot(d, d);
-                float ratio = k.size / sqrt(max(d2, 1e-12)) * clamp(sqrt(k.w / (d2 + k.size * k.size) / (total * g.fair)), 1 / g.fairMost, g.fairLeast);
-                if (ratio <= open && ratio * g.astride > open) {
-                    const Box b = boxOf(k.box, k.size);
-                    const float3 c = k.mid + b.off - mid;
-                    if (abs(dot(c, n)) < dot(abs(n), b.half_ + half_) + turned_ * (length(c) + length(b.half_))) ratio *= g.astride;
+    const float3 mid = (lo + hi) * .5, reach = (hi - lo) * .5;
+    // about how much light there is in all, by a coarse cut; then the cut itself, coarser until it fits
+    float total = 0, open = g.open;
+    [loop] for (uint turnOf = 0; turnOf < 8; ++turnOf) {
+        GroupMemoryBarrierWithGroupSync();
+        if (lane == 0) gQueue[0] = 0, gHead = 0, gTail = 1, gMany = 0;
+        gTotal[lane] = 0;
+        GroupMemoryBarrierWithGroupSync();
+        [loop] for (;;) {
+            const uint from = gHead, to = gTail, many = gMany;
+            GroupMemoryBarrierWithGroupSync();
+            if (from >= to || many > kMost) break;
+            uint what = 0, i = 0, right = 0;  // 1: taken whole, 2: its halves
+            if (from + lane < to) {
+                i = gQueue[(from + lane) % kQueue];
+                const Walk k = walk[i];
+                const bool leaf = (k.map >> 31) != 0;
+                const float3 d = k.mid - mid;
+                if (turnOf == 0) {
+                    const float d2 = max(dot(d, d), 1e-8);
+                    if (!leaf && k.size * k.size > .16 * d2) what = 2; else gTotal[lane] += k.w / (d2 + k.size * k.size);
+                } else if (k.w > 0) {
+                    what = 1;
+                    if (!leaf) {
+                        // while the cut doesn't fit, the tile counts for less and less of its own size
+                        const float3 off = max(abs(d) - reach / float(1u << (2 * (turnOf - 1))), 0);
+                        const float d2 = dot(off, off);
+                        float ratio = k.size / sqrt(max(d2, 1e-12)) * clamp(sqrt(k.w / (d2 + k.size * k.size) / (total * g.fair)), 1 / g.fairMost, g.fairLeast);
+                        if (ratio <= open && ratio * g.astride > open) {
+                            const Box b = boxOf(k.box, k.size);
+                            const float3 c = d + b.off;
+                            if (abs(dot(c, n)) < dot(abs(n), b.half_ + reach) + turned_ * (length(c) + length(b.half_))) ratio *= g.astride;
+                        }
+                        if (ratio > open) what = 2;
+                    }
                 }
-                if (ratio > open) { ++i; continue; }
+                if (what == 2) right = walk[i + 1].skip;
             }
-            if (many < kMost) found[many] = i;
-            ++many, i = k.skip;
+            gTo[lane] = what;
+            GroupMemoryBarrierWithGroupSync();
+            uint halves_ = 0, whole = 0;
+            for (uint k = 0; k < lane; ++k) halves_ += gTo[k] == 2, whole += gTo[k] == 1;
+            if (what == 2) gQueue[(to + 2 * halves_) % kQueue] = i + 1, gQueue[(to + 2 * halves_ + 1) % kQueue] = right;
+            if (what == 1 && many + whole < kMost) gOut[many + whole] = i;
+            GroupMemoryBarrierWithGroupSync();
+            if (lane == 63) gHead = min(from + 64, to), gTail = to + 2 * (halves_ + (what == 2 ? 1 : 0)), gMany = many + whole + (what == 1 ? 1 : 0);
+            GroupMemoryBarrierWithGroupSync();
+            if (gTail - gHead > kQueue - 128) { if (lane == 0) gMany = kMost + 1; GroupMemoryBarrierWithGroupSync(); break; }
         }
-        if (many <= kMost) break;
-        open *= 1.5;
+        GroupMemoryBarrierWithGroupSync();
+        if (turnOf == 0) { for (uint k = 0; k < 64; ++k) total += gTotal[k]; continue; }
+        if (gMany <= kMost) break;
+        open *= 1.4;
     }
-    many = min(many, kMost);
-    uint at;
-    InterlockedAdd(counts[0], many, at);
-    for (uint k = 0; k < many; ++k) tileCells[at + k] = found[k];
-    tileOut[id.x] = uint2(at, many);
+    const uint many = min(gMany, kMost);
+    if (lane == 0) { uint at_; InterlockedAdd(counts[0], many, at_); gHead = at_; }
+    GroupMemoryBarrierWithGroupSync();
+    for (uint k = lane; k < many; k += 64) tileCells[gHead + k] = gOut[k];
+    if (lane == 0) tileOut[me] = uint2(gHead, many);
 }
 
 float brings(uint i, float3 x, float3 n) {
@@ -254,12 +301,33 @@ float meets(RaytracingAccelerationStructure s, float3 o, float3 d, float near, f
     q.Proceed();
     return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? q.CommittedRayT() : 1e30;
 }
-struct Heard { float3 m, asked, seen; float narrow, stopped, count, close; float2 wide; };
-// A place's light with nothing else in the way, and of its cells about `many` asked by rays; as sumCells and ask in glow.cpp. The cells a pixel asks are those whose part lies over a number that belongs to pixel and cell.
-Heard look(uint2 px, uint many, uint salt, bool any_, bool spread) {
+struct Heard { float3 m, way, asked, seen; float narrow, stopped, count, close; float2 wide; };
+struct Pick { uint cell; float u, weight, few; };
+// What a ray to a cell finds: how far it came (1e30: all the way) and what part of the light it lets by.
+float2 sent(Pick a, float3 at, float3 n, float3 gn, bool any_, out float far, out bool under) {
+    const float3 from = at + gn * 1e-4;
+    const Cell q = cells[a.cell];
+    const float dist = length(q.mid - at), near = (q.map & 0x3fffffff) < g.own ? saturate(2 - 2 * dist / g.close) : 0;
+    const float3 to = placeIn(a.cell, a.u, at, n, near > 0) - from;
+    far = length(to);
+    const float3 d = to / far;
+    under = dot(d, n) <= 0;
+    if (under) return 0;
+    const float gl = dot(gn, d);
+    const float3 e = gl > 0 ? d : normalize(d - gn * (gl - 1e-4));
+    float hit = meets(rest, from, e, 1e-4, max(far - (near > 0 ? .0002 * far : g.near), 2e-4), any_);
+    float open = hit < 1e29 ? 0 : 1;
+    if (open > 0 && near > 0) {
+        const float self = meets(body, from, e, 0, far * .9998 - 1e-5, any_);
+        if (self < 1e29) { hit = self, open = 0; if (near < 1) { const Part p = part(q, at, n); open = p.out * (1 - near) / (p.out + (1 - p.out) * near); } }
+    }
+    return float2(hit, open);
+}
+// A place's light with nothing else in the way, and of its cells about `many` asked by rays; as sumCells and ask in glow.cpp. The cells it asks are those whose part lies over a number that belongs to place and cell. early: so many first; where they all say `about`, no more.
+Heard look(uint2 px, uint sh, uint many, uint early, float about, uint salt, bool first) {
     Heard o = {};
     const float3 at = tAt[px].xyz, n = tN[px].xyz, gn = tG[px].xyz;
-    const uint2 l = tile[px.y / 8 * ((g.size.x + 7) / 8) + px.x / 8];
+    const uint2 l = tile[px.y / g.tile * ((g.size.x + g.tile - 1) / g.tile) + px.x / g.tile];
     float c[kMost];
     float all = 0, close = 0;
     float3 way = 0, w0 = 0, w1 = 0;
@@ -267,114 +335,90 @@ Heard look(uint2 px, uint many, uint salt, bool any_, bool spread) {
         const Cell q = cells[tileList[l.x + k]];
         const Part p = part(q, at, n);
         c[k] = p.c, all += p.c, o.m += p.m;
-        close += p.close * p.c;
-        if (spread) {
+        if (first) {
             const float f = p.c * q.size * q.size / max(p.far * p.far, 1e-9);
             const float2 x = halves(q.cov[0]), y = halves(q.cov[1]), z = halves(q.cov[2]);
-            way += p.to * p.c, w0 += p.to * p.to * p.c + float3(x, y.x) * f, w1 += p.to.xxy * p.to.yzz * p.c + float3(y.y, z) * f;
+            close += p.close * p.c, way += p.to * p.c, w0 += p.to * p.to * p.c + float3(x, y.x) * f, w1 += p.to.xxy * p.to.yzz * p.c + float3(y.y, z) * f;
         }
     }
     if (all <= 0) return o;
     const float by = 1 / all;
-    o.close = close * by;
-    if (spread) {
-        way *= by, w0 = w0 * by - way * way, w1 = w1 * by - way.xxy * way.yzz;
+    if (first) {
+        o.close = close * by, o.way = way *= by, w0 = w0 * by - way * way, w1 = w1 * by - way.xxy * way.yzz;
         const float3 ax = side(int2(px), int2(1, 0), at, gn), ay = side(int2(px), int2(0, 1), at, gn);
         const float lx = length(ax), ly = length(ay);
         const float3 x = ax / max(lx, 1e-9), y = ay / max(ly, 1e-9);
         o.wide = float2(lx > 0 ? 3.46 * sqrt(max(dot(w0, x * x) + 2 * dot(w1, x.xxy * x.yzz), 1e-10)) / lx : 0, ly > 0 ? 3.46 * sqrt(max(dot(w0, y * y) + 2 * dot(w1, y.xxy * y.yzz), 1e-10)) / ly : 0);
     }
-    if (many == 0) return o;
-    const uint sh = share(px);
     const float r0 = radical(sh), r1 = second(sh);
-    const float3 from = at + gn * 1e-4;
-    struct Pick { uint cell; float u, weight; };
-    Pick pick[24];
+    Pick pick[16];
     uint picks = 0;
     for (uint k = 0; k < l.y; ++k) {
-        const float part_ = c[k] * by, want = many * part_;
+        const float part_ = c[k] * by, want = many * part_, want1 = early * part_;
         const uint i = tileList[l.x + k], id = ids[i] ^ salt;
         const float t = frac(r0 + turned(id));
         if (t >= want) continue;
-        const float weight = part_ / min(want, 1) / (want > 1 ? ceil(want - t) : 1), u = r1 + turned(id + 7);
-        for (uint r = 0; float(r) + t < want && picks < 24; ++r) { pick[picks].cell = i, pick[picks].u = frac(u + r * .618034), pick[picks].weight = weight; ++picks; }
+        const float weight = part_ / min(want, 1) / (want > 1 ? ceil(want - t) : 1), few = part_ / min(want1, 1) / (want1 > 1 ? ceil(want1 - t) : 1), u = r1 + turned(id + 7);
+        for (uint r = 0; float(r) + t < want && picks < 16; ++r) { Pick a; a.cell = i, a.u = frac(u + r * .618034), a.weight = weight, a.few = float(r) + t < want1 ? few : 0; pick[picks++] = a; }
     }
-    for (uint k = 0; k < picks; ++k) {
-        const Cell q = cells[pick[k].cell];
-        const float dist = length(q.mid - at), near = (q.map & 0x3fffffff) < g.own ? saturate(2 - 2 * dist / g.close) : 0;
-        const float3 to = placeIn(pick[k].cell, pick[k].u, at, n, near > 0) - from;
-        const float far = length(to);
-        const float3 d = to / far;
-        if (dot(d, n) <= 0) continue;
-        const float gl = dot(gn, d);
-        const float3 e = gl > 0 ? d : normalize(d - gn * (gl - 1e-4));
-        float hit = meets(rest, from, e, 1e-4, max(far - (near > 0 ? .0002 * far : g.near), 2e-4), any_);
-        float open = hit < 1e29 ? 0 : 1;
-        if (open > 0 && near > 0) { const float self = meets(body, from, e, 0, far * .9998 - 1e-5, any_); if (self < 1e29) { hit = self, open = 0; if (near < 1) { const Part p = part(q, at, n); open = p.out * (1 - near) / (p.out + (1 - p.out) * near); } } }
-        const float3 tint = q.light / max(grey(q.light), 1e-20) * pick[k].weight;
-        o.asked += tint, o.seen += tint * open, o.count += 1;
-        if (hit < 1e29) o.narrow += 1 / max(hit, 1e-4) - 1 / far, o.stopped += 1;
+    // the first ones first
+    float open[16];
+    [ForceUnroll] for (uint turn = 0; turn < 2; ++turn) {
+        for (uint k = 0; k < picks; ++k) {
+            if ((pick[k].few > 0) == (turn == 1)) continue;
+            float far;
+            bool under;
+            const float2 x = sent(pick[k], at, n, gn, !first, far, under);
+            open[k] = under ? -1 : x.y;
+            if (under) continue;
+            o.count += 1;
+            if (x.x < 1e29) o.narrow += 1 / max(x.x, 1e-4) - 1 / far, o.stopped += 1;
+        }
+        const bool done = turn == 1 || (o.count > 0 && (o.stopped == 0 || o.stopped == o.count) && abs((o.stopped == 0 ? 1 : 0) - about) < .02);
+        if (!done) continue;
+        for (uint k = 0; k < picks; ++k) {
+            const float w = turn == 1 ? pick[k].weight : pick[k].few;
+            if (w <= 0 || open[k] < 0) continue;
+            const float3 light = cells[pick[k].cell].light, tint = light / max(grey(light), 1e-20) * w;
+            o.asked += tint, o.seen += tint * open[k];
+        }
+        break;
     }
     return o;
 }
-uint2 sparse(uint2 h) { return h * 2 + uint2((h.x ^ h.y) & 1, h.y & 1 ^ h.x >> 1 & 1); }
-// First one pixel in four, to know where rays disagree.
+// About one and a half pixels' step on a surface, for the test whether a neighbour lies on it; and where a pixel lies.
+float3 through(uint2 p) { const float2 q = (float2(p) + .5) / float2(g.size) * 2 - 1; return g.ahead + g.right * q.x - g.up * q.y; }
+float stepAt(uint2 p) { const float3 v = through(p); return 3 * tDeep[p] * length(g.right) / float(g.size.x) * length(v) / max(abs(dot(normalize(v), tG[p].xyz)), .1) + 1e-4; }
+uint2 pixelOf(uint2 place, float which) { const uint k = uint(which + .5) - 1; return place * 2 + uint2(k & 1, k >> 1); }
 [shader("compute")] [numthreads(8, 8, 1)]
-void csSparse(uint3 id : SV_DispatchThreadID) {
-    const uint2 p = sparse(id.xy);
-    float4 o = 0;
-    if (all(p < g.size) && tAt[p].w > 0) { const Heard h = look(p, 4, 0, false, false); o = float4(h.seen.y > 0 ? 1 : 0, h.stopped > 0 ? 1 : 0, h.narrow, h.stopped); if (h.count == 0) o.x = 1; }
-    oFlag[id.xy] = o;
-}
-[shader("compute")] [numthreads(64, 1, 1)]
-void csNeed(uint3 id : SV_DispatchThreadID) {
-    const uint2 across = (g.size + 7) / 8;
-    if (id.x >= across.x * across.y) return;
-    if (tile[id.x].y == 0) { tileState[id.x] = 0; return; }
-    const int2 t = int2(id.x % across.x, id.x / across.x) * 4, size = int2(g.size) / 2;
-    float2 any_ = 0;
-    for (int y = -3; y < 7; ++y) for (int x = -3; x < 7; ++x) { const int2 p = t + int2(x, y); if (any(p < 0) || any(p >= size)) continue; any_ = max(any_, tFlag[p].xy); }
-    tileState[id.x] = any_.x > 0 ? (any_.y > 0 ? 3 : 1) : any_.y > 0 ? 2 : 1;
-}
-// Then each: its light, and where they disagree its rays.
-[shader("compute")] [numthreads(8, 8, 1)]
-void csLight(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID) {
-    const uint state = tileSays[group.y * ((g.size.x + 7) / 8) + group.x];
+void csPlaces(uint3 id : SV_DispatchThreadID) {
+    const uint first = ((id.x ^ id.y) & 1) + 2 * ((id.y & 1) ^ (id.x >> 1 & 1));
+    float which = 0;
+    for (uint k = 0; k < 4 && which == 0; ++k) { const uint2 p = id.xy * 2 + uint2((first ^ k) & 1, (first ^ k) >> 1); if (all(p < g.size) && tDeep[p] > 0) which = 1 + (first ^ k); }
     Heard h = {};
-    if (state != 0 && state != 2 && tAt[id.xy].w > 0) h = look(id.xy, state == 3 ? g.rays : 0, 0, true, state == 3 && g.rays > 0);
-    if (state != 3) h.asked = h.seen = h.count = any(h.m > 0) ? 1 : 0;
-    oWhole[id.xy] = float4(h.m, 1), oNear[id.xy] = float4(h.close, h.wide, state == 3 ? 1 : 0), oAsked[id.xy] = float4(h.asked, h.count), oSeen[id.xy] = float4(h.seen, 0);
-}
-[shader("compute")] [numthreads(64, 1, 1)]
-void csOwn(uint3 id : SV_DispatchThreadID) {
-    const uint t = listed[id.x];
-    if (t == ~0u) return;
-    const uint2 p = uint2(t & 0xffff, t >> 16);
-    const Heard h = look(p, g.ownRays, 0x9e37u, true, false);
-    oAsked[p] = float4(h.asked, h.count), oSeen[p] = float4(h.seen, 0);
+    if (which > 0) h = look(pixelOf(id.xy, which), share(id.xy), g.placeRays, g.placeRays, 2, 0, true);
+    oWhole[id.xy] = float4(h.m, which), oWay[id.xy] = float4(h.way, h.count), oAsked[id.xy] = float4(h.asked, h.narrow), oSeen[id.xy] = float4(h.seen, h.stopped), oWide[id.xy] = h.wide;
 }
 
-// How far a share may be told, as the rays themselves say. By blocks of 4 x 4 pixels: what was asked and seen on the block's own surface.
-// About one and a half pixels' step on a surface, for the test whether a neighbour lies on it.
-float stepAt(uint2 p) { const float z = tDeep[p]; const float2 q = (float2(p) + .5) / float2(g.size) * 2 - 1; const float3 v = g.ahead + g.right * q.x - g.up * q.y; return 3 * z * length(g.right) / float(g.size.x) * length(v) / max(abs(dot(normalize(v), tG[p].xyz)), .1); }
-static const uint2 kFrom[4] = {uint2(1, 1), uint2(2, 2), uint2(3, 0), uint2(0, 3)};
+// How far a share may be told, as the rays themselves say. By blocks of 2 x 2 places: what was asked and seen on the block's own surface.
 [shader("compute")] [numthreads(8, 8, 1)]
 void csBlocks(uint3 id : SV_DispatchThreadID) {
     Block o = {};
     float step = 0;
-    for (uint k = 0; k < 4 && o.is == 0; ++k) {
-        const uint2 p = id.xy * 4 + kFrom[k];
-        if (any(p >= g.size) || tAt[p].w == 0 || tAsked[p].w == 0) continue;
-        o.is = 1, o.at = tAt[p].xyz, o.n = tN[p].xyz, step = stepAt(p) + 1e-4;
+    const uint2 half_ = (g.size + 1) / 2;
+    for (uint k = 0; k < 4; ++k) {
+        const uint2 q = id.xy * 2 + uint2(k & 1, k >> 1);
+        if (any(q >= half_)) continue;
+        const float which = tWhole[q].w, n = tWay[q].w;
+        if (which == 0 || n == 0) continue;
+        const uint2 p = pixelOf(q, which);
+        const float4 a = tAsked[q], s = tSeen[q];
+        const float3 at = tAt[p].xyz, turn = tN[p].xyz;
+        o.narrow += a.w, o.stopped += s.w;
+        if (o.is == 0) o.is = 1, o.at = at, o.n = turn, step = stepAt(p);
+        else if (abs(dot(at - o.at, o.n)) > step || dot(turn, o.n) < .9) continue;
+        o.asked += grey(a.rgb), o.seen += grey(s.rgb), o.count += n;
     }
-    for (uint k = 0; k < 16; ++k) {
-        const uint2 p = id.xy * 4 + uint2(k & 3, k >> 2);
-        if (any(p >= g.size)) continue;
-        const float4 a = tAsked[p], s = tSeen[p];
-        if (o.is == 0 || tAt[p].w == 0 || abs(dot(tAt[p].xyz - o.at, o.n)) > step || dot(tN[p].xyz, o.n) < .9) continue;
-        o.asked += grey(a.rgb), o.seen += grey(s.rgb), o.count += a.w;
-    }
-    for (uint k = 0; k < 4; ++k) { const float4 f = tFlag[id.xy * 2 + uint2(k & 1, k >> 1)]; o.narrow += f.z, o.stopped += f.w; }
     blocksOut[id.y * ((g.size.x + 3) / 4) + id.x] = o;
 }
 // asked, seen, count over blocks lo to hi away along an axis and `across` to its sides
@@ -412,17 +456,24 @@ float wideAlong(int2 at, Block o, int2 along) {
 }
 [shader("compute")] [numthreads(8, 8, 1)]
 void csBend(uint3 id : SV_DispatchThreadID) {
-    const Block o = blocks[id.y * ((g.size.x + 3) / 4) + id.x];
-    // where all rays about agree there is nothing to hold
-    oBend[id.xy] = o.is == 0 ? 0 : 1 / float2(wideAlong(int2(id.xy), o, int2(1, 0)), wideAlong(int2(id.xy), o, int2(0, 1)));
+    const int2 size = (int2(g.size) + 3) / 4;
+    const Block o = blocks[id.y * size.x + id.x];
+    float2 by = 0;
+    if (o.is > 0) {
+        // where all rays about agree there is nothing to hold
+        float3 t = 0;
+        for (int y = -3; y <= 3; ++y) for (int x = -3; x <= 3; ++x) { const int2 p = int2(id.xy) + int2(x, y); if (any(p < 0) || any(p >= size)) continue; const Block q = blocks[p.y * size.x + p.x]; t += float3(q.stopped, q.count, 0); }
+        by = t.x == 0 || t.x == t.y ? 1.0 / 24 : 1 / float2(wideAlong(int2(id.xy), o, int2(1, 0)), wideAlong(int2(id.xy), o, int2(0, 1)));
+    }
+    oBend[id.xy] = by;
 }
-// Each pixel's widths, and the pixels that ask for themselves.
+// Each place's widths in pixels, and whether the pixels there ask for themselves.
+Texture2D<float2> tSpread;
 [shader("compute")] [numthreads(8, 8, 1)]
 void csWide(uint3 id : SV_DispatchThreadID) {
-    const int2 b = int2(id.xy / 4), size = (int2(g.size) + 3) / 4;
-    const float4 near = tNear[id.xy];
+    const int2 b = int2(id.xy / 2), size = (int2(g.size) + 3) / 4;
     float2 sum = 0, narrow = 0;
-    float by = 0, count = 0, n = 0;
+    float by = 0;
     for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
         const int2 p = b + int2(x, y);
         if (any(p < 0) || any(p >= size)) continue;
@@ -431,52 +482,164 @@ void csWide(uint3 id : SV_DispatchThreadID) {
         narrow += float2(q.narrow, q.stopped);
         if (w.x <= 0) continue;
         const float t = (2 - abs(x)) * (2 - abs(y));
-        sum += t * w, by += t, count += q.count, n += 1;
+        sum += t * w, by += t;
     }
     const float2 bends = by > 0 ? by / sum : 1e9;
     const float fast = narrow.y > 0 ? narrow.x / narrow.y : 0;
-    const float2 wide = select(near.yz <= 0, 0, fast > 0 ? near.yz / fast : float2(1e9));
+    const float2 wide = fast > 0 ? tSpread[id.xy] / fast : float2(1e9);
     const bool dense = min(bends.x, bends.y) < g.dense;
     const float2 win = max(min(clamp(g.reach * wide, 1, g.widest), bends * (dense ? .5 : 1)), 1);
-    oWide[id.xy] = win;
-    if (near.w == 0 || tAsked[id.xy].w == 0) return;
-    const float have = count / max(n * 16, 1) * (win.x + 1) * (win.y + 1);
-    if (!dense && min(wide.x, wide.y) >= g.least && have >= g.few && near.x < .15) return;
-    uint i;
-    InterlockedAdd(counts[0], 1, i);
-    list[i] = id.x | id.y << 16;
+    oWide[id.xy] = float2(narrow.y > 0 && tWay[id.xy].w > 0 && (dense || min(wide.x, wide.y) < g.least) ? -win.x : win.x, win.y);
 }
-// The filter: rows, then columns. A neighbour counts where it lies on the pixel's plane and faces the same way; the plane's depth runs along a line of pixels as one over a line.
+// The places' filter: rows, then columns. A neighbour counts where it lies on the place's plane and faces the same way.
 struct Sum { float3 asked, seen; };
-Sum along(uint2 px, int2 by, float width) {
+Sum along(uint2 id, int2 by, float width) {
     Sum o = {};
-    const float z = tDeep[px];
+    const uint2 px = pixelOf(id, tWhole[id].w);
+    const float z = tDeep[px], tol = 2 * stepAt(px);
     const float3 n = tTurn[px].xyz, gn = tG[px].xyz;
-    const float2 q = (float2(px) + .5) / float2(g.size) * 2 - 1, dq = float2(by) / float2(g.size) * 2;
-    const float a = dot(g.ahead + g.right * q.x - g.up * q.y, gn), b = dot(g.right * dq.x - g.up * dq.y, gn), tol = stepAt(px) + 1e-4;
-    const int R = int(ceil(width));
+    const float a = dot(through(px), gn) * z;
+    const float wide = max(width * .5, 1);
+    const int R = int(ceil(wide));
+    const int2 half_ = int2(g.size + 1) / 2;
     for (int u = -R; u <= R; ++u) {
-        const int2 p = int2(px) + by * u;
-        if (any(p < 0) || any(p >= int2(g.size))) continue;
-        const float k = 1 - abs(u) / (width + 1), y = tDeep[p];
-        if (k <= 0 || y == 0 || abs(y * (a + b * u) - z * a) > tol || dot(tTurn[p].xyz, n) < .9) continue;
-        o.asked += tAsked[p].rgb * k, o.seen += tSeen[p].rgb * k;
+        const int2 q = int2(id) + by * u;
+        if (any(q < 0) || any(q >= half_)) continue;
+        const float k = 1 - abs(u) / (wide + 1), which = tWhole[q].w;
+        if (k <= 0 || which == 0) continue;
+        const uint2 p = pixelOf(q, which);
+        if (abs(dot(through(p), gn) * tDeep[p] - a) > tol || dot(tTurn[p].xyz, n) < .9) continue;
+        o.asked += tAsked[q].rgb * k, o.seen += tSeen[q].rgb * k;
     }
     return o;
 }
 [shader("compute")] [numthreads(8, 8, 1)]
-void csRows(uint3 id : SV_DispatchThreadID) {
+void csAcross(uint3 id : SV_DispatchThreadID) {
     Sum o = {};
-    if (tDeep[id.xy] > 0) o = along(id.xy, int2(1, 0), tWide[id.xy].x);
+    if (tWhole[id.xy].w > 0) o = along(id.xy, int2(1, 0), abs(tWide[id.xy].x));
     oAsked[id.xy] = float4(o.asked, 0), oSeen[id.xy] = float4(o.seen, 0);
 }
 [shader("compute")] [numthreads(8, 8, 1)]
-void csColumns(uint3 id : SV_DispatchThreadID) {
-    if (tDeep[id.xy] == 0) { oLit[id.xy] = 0; return; }
-    const Sum o = along(id.xy, int2(0, 1), tWide[id.xy].y);
-    oLit[id.xy] = float4(tWhole[id.xy].rgb * select(o.asked > 1e-20, o.seen / max(o.asked, 1e-20), 0), 1);
+void csDown(uint3 id : SV_DispatchThreadID) {
+    float3 o = 0;
+    if (tWhole[id.xy].w > 0) { const Sum s = along(id.xy, int2(0, 1), tWide[id.xy].y); o = select(s.asked > 1e-20, s.seen / max(s.asked, 1e-20), 0); }
+    oShare[id.xy] = float4(o, 0);
 }
-// The maps: for each cell of 8 cm and each of 64 directions, what is sent there and what of it gets out.
+// Each pixel: read from the places about it that lie on its surface, each turned to the pixel's own normal; or put on the list, where none does or where the places say that it asks for itself.
+float readAt(uint2 px, out float3 light, out float share_, out bool alone) {
+    light = 0, share_ = 0, alone = false;
+    const float z = tDeep[px], tol = stepAt(px);
+    const float3 n = tTurn[px].xyz, gn = tG[px].xyz;
+    const float a = dot(through(px), gn) * z;
+    const int2 half_ = int2(g.size + 1) / 2;
+    float sum = 0;
+    for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
+        const int2 q = int2(px / 2) + int2(x, y);
+        if (any(q < 0) || any(q >= half_)) continue;
+        const float4 m = tWhole[q];
+        if (m.w == 0) continue;
+        const uint2 p = pixelOf(q, m.w);
+        const float2 d = max(2.5 - abs(float2(p) - float2(px)), 0);
+        const float f = d.x * d.y;
+        if (f <= 0) continue;
+        const float3 turn = tTurn[p].xyz;
+        if (abs(dot(through(p), gn) * tDeep[p] - a) > tol || dot(turn, n) < g.alike) continue;
+        alone |= tWide[q].x < 0;
+        const float3 way = tWay[q].xyz, s = tShare[q].rgb;
+        const float k = clamp((max(dot(way, n), 0) + .1) / (max(dot(way, turn), 0) + .1), .3, 3);
+        light += m.rgb * s * (f * k), share_ += grey(s) * f, sum += f;
+    }
+    if (sum > 0) light /= sum, share_ /= sum;
+    return sum;
+}
+groupshared uint found;
+[shader("compute")] [numthreads(8, 8, 1)]
+void csRead(uint3 id : SV_DispatchThreadID, uint index : SV_GroupIndex) {
+    if (index == 0) found = 0;
+    GroupMemoryBarrierWithGroupSync();
+    const bool some = all(id.xy < g.size) && tDeep[id.xy] > 0;
+    float3 light = 0;
+    bool mine = false;
+    uint at = 0;
+    if (some) { float s; bool alone; mine = readAt(id.xy, light, s, alone) <= 0 || alone; if (mine) InterlockedAdd(found, 1, at); }
+    GroupMemoryBarrierWithGroupSync();
+    uint many = found;
+    if (index == 0 && many > 0) { uint from; InterlockedAdd(counts[0], many, from); found = from; }
+    GroupMemoryBarrierWithGroupSync();
+    if (any(id.xy >= g.size)) return;
+    if (mine) list[found + at] = uint2(id.x | id.y << 16, g.part << 4);
+    oIndex[id.xy] = mine ? found + at + 1 : 0;
+    oLit[id.xy] = float4(light, some ? 1 : 0);
+}
+uint pack(float a, float b) { return f32tof16(a) | f32tof16(b) << 16; }
+[shader("compute")] [numthreads(64, 1, 1)]
+void csOwn(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= g.listed) return;
+    const uint at = listed[id.x].x;
+    const uint2 p = uint2(at & 0xffff, at >> 16);
+    float3 light;
+    float about;
+    bool alone;
+    if (readAt(p, light, about, alone) <= 0) about = 2;
+    const Heard h = look(p, share(p), about > 1.5 ? g.early : g.ownRays, g.early, about, 0x9e37u, false);
+    Own o;
+    o.whole = h.m, o.asked[0] = pack(h.asked.x, h.asked.y), o.asked[1] = pack(h.asked.z, h.count), o.seen[0] = pack(h.seen.x, h.seen.y), o.seen[1] = pack(h.seen.z, h.stopped);
+    ownOut[id.x] = o;
+}
+// Among the listed pixels: rows, then columns.
+float2 widthsAt(uint2 px, out float tol) {
+    const float z = tDeep[px], step = stepAt(px);
+    const float3 n = tTurn[px].xyz, gn = tG[px].xyz;
+    const float a = dot(through(px), gn) * z;
+    const int2 half_ = int2(g.size + 1) / 2;
+    float2 o = 24;
+    tol = step;
+    bool some = false;
+    for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
+        const int2 q = int2(px / 2) + int2(x, y);
+        if (any(q < 0) || any(q >= half_) || tWhole[q].w == 0) continue;
+        const uint2 p = pixelOf(q, tWhole[q].w);
+        if (abs(dot(through(p), gn) * tDeep[p] - a) > 2 * step || dot(tTurn[p].xyz, n) < .9) continue;
+        o = min(o, abs(tWide[q])), some = true;
+    }
+    return some ? min(o, 12) : 2;
+}
+Sum mineAlong(uint2 px, int2 by, float width, float tol, bool rows) {
+    Sum o = {};
+    const float3 n = tTurn[px].xyz, gn = tG[px].xyz;
+    const float a = dot(through(px), gn) * tDeep[px];
+    const int R = int(ceil(width));
+    for (int u = -R; u <= R; ++u) {
+        const int2 p = int2(px) + by * u;
+        if (any(p < 0) || any(p >= int2(g.size))) continue;
+        const float k = 1 - abs(u) / (width + 1);
+        const uint i = tIndex[p];
+        if (k <= 0 || i == 0 || abs(dot(through(p), gn) * tDeep[p] - a) > tol || dot(tTurn[p].xyz, n) < .9) continue;
+        if (rows) { const Own q = ownIn[i - 1]; o.asked += float3(halves(q.asked[0]), halves(q.asked[1]).x) * k, o.seen += float3(halves(q.seen[0]), halves(q.seen[1]).x) * k; }
+        else { const uint4 q = sumIn[i - 1]; o.asked += float3(halves(q.x), halves(q.y).x) * k, o.seen += float3(halves(q.y).y, halves(q.z)) * k; }
+    }
+    return o;
+}
+[shader("compute")] [numthreads(64, 1, 1)]
+void csOwnAcross(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= g.listed) return;
+    const uint at = listed[id.x].x;
+    const uint2 p = uint2(at & 0xffff, at >> 16);
+    float tol;
+    const Sum o = mineAlong(p, int2(1, 0), widthsAt(p, tol).x, tol, true);
+    sumOut[id.x] = uint4(pack(o.asked.x, o.asked.y), pack(o.asked.z, o.seen.x), pack(o.seen.y, o.seen.z), 0);
+}
+[shader("compute")] [numthreads(64, 1, 1)]
+void csOwnDown(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= g.listed) return;
+    const uint at = listed[id.x].x;
+    const uint2 p = uint2(at & 0xffff, at >> 16);
+    float tol;
+    const Sum o = mineAlong(p, int2(0, 1), widthsAt(p, tol).y, tol, false);
+    oLit[p] = float4(ownIn[id.x].whole * select(o.asked > 1e-20, o.seen / max(o.asked, 1e-20), 0), 1);
+}
+
+// The maps: for each cell of the maps' size and each of 64 directions, what is sent there and what of it gets out.
 struct MapCell { float3 mid; uint first; uint count; uint3 pad; };
 StructuredBuffer<MapCell> mapCells;
 [shader("compute")] [numthreads(64, 1, 1)]

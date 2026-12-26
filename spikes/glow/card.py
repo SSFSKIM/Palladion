@@ -8,7 +8,7 @@ here = Path(__file__).parent
 d = spy.create_device(type=spy.DeviceType.vulkan, include_paths=[str(here)])
 print(d.info.adapter_name, flush=True)
 U, FM = spy.BufferUsage, spy.Format
-prog = {n: d.create_compute_kernel(d.load_program("card.slang", [n])) for n in ("csMaps", "csTiles", "csSparse", "csNeed", "csLight", "csBlocks", "csBend", "csWide", "csOwn", "csRows", "csColumns")}
+prog = {n: d.create_compute_kernel(d.load_program("card.slang", [n])) for n in ("csMaps", "csTiles", "csPlaces", "csBlocks", "csBend", "csWide", "csAcross", "csDown", "csRead", "csOwn", "csOwnAcross", "csOwnDown")}
 
 
 def buf(a, stride):
@@ -142,19 +142,16 @@ def run(z):
     R = dict(cells=buf(cells, 96), walk=buf(walk, 40), ids=buf(cell.view(np.uint32)[:, 28].copy(), 4), tris=buf(np.concatenate([z["tri"], z["light"]], 1), 48), points=buf(z["points"].reshape(-1, 3), 12), npoints=buf(z["count"].astype(np.uint32).ravel(), 4), rest=rest[0], body=body[0],
              sends=tex(side, side, FM.rgba16_float, atlas(bordered(sends), side).astype(np.float16)), hidden=tex(side, side, FM.r16_float, atlas(bordered(z["hidden"][..., 1].reshape(-1, 8, 8)), side).astype(np.float16)), full=tex(160, 160, FM.r16_float, short()), linear_=linear,
              tAt=tex(W, H, FM.rgba32_float, f4(z["at"], on)), tG=tex(W, H, FM.rgba32_float, f4(z["g"], on)), tN=tex(W, H, FM.rgba32_float, f4(z["n"], on)), tDeep=tex(W, H, FM.r32_float, deep), tTurn=tex(W, H, FM.rgba8_snorm, np.round(np.clip(f4(z["n"], on), -1, 1) * 127).astype(np.int8)), mapCells=buf(mc, 32))
-    g = dict(size=[W, H], cells=n, own=own, ways=8, kept=8, atlas=side, raysOfMap=16, open=.15, corners=.35, astride=2.5, close=.16, near=.02, fair=.05, fairMost=4, fairLeast=3, rays=2 if FAST else 4, ownRays=8 if FAST else 16, reach=.2, widest=24, bend=.1, sure=1, dense=20, least=3, few=24)
+    g = dict(size=[W, H], cells=n, own=own, ways=8, kept=8, atlas=side, raysOfMap=16, open=.15, corners=.35, astride=2.5, close=.16, near=.02, fair=.05, fairMost=4, fairLeast=3, reach=.2, widest=24, bend=.1, sure=1, dense=20, least=3, alike=.6, tile=8 if "--small" in FLAGS else 16, placeRays=4 if FAST else 8, ownRays=8, early=4, part=0, listed=0)
     g |= {k: [float(x) for x in v] for k, v in zip(("from", "right", "up", "ahead"), cam)}
-    half = FM.rgba16_float
-    whole, near, asked, seen, asked2, seen2, lit_ = (tex(W, H, half) for _ in range(7))
-    flag, wide = tex(W // 2, H // 2, half), tex(W, H, FM.rg16_float)
-    BW, BH, TW, TH = (W + 3) // 4, (H + 3) // 4, (W + 7) // 8, (H + 7) // 8
-    bend = tex(BW, BH, FM.rg16_float)
+    half, HW, HH, BW, BH = FM.rgba16_float, (W + 1) // 2, (H + 1) // 2, (W + 3) // 4, (H + 3) // 4
+    whole, way, asked, seen, asked2, seen2, share = (tex(HW, HH, half) for _ in range(7))
+    spread, wide, bend, lit_, index = tex(HW, HH, FM.rg16_float), tex(HW, HH, FM.rg16_float), tex(BW, BH, FM.rg16_float), tex(W, H, half), tex(W, H, FM.r32_uint)
+    TW, TH = (W + g["tile"] - 1) // g["tile"], (H + g["tile"] - 1) // g["tile"]
     U2 = U.shader_resource | U.unordered_access
-    block = d.create_buffer(size=BW * BH * 48, struct_size=48, usage=U2)
-    zero = lambda k, s=4: buf(np.zeros(k * s // 4, np.uint32), s)
-    counts, counts2, own_ = zero(4), zero(4), zero(W * H)
-    tile, tiles, state = zero(TW * TH, 8), zero(TW * TH * 192), zero(TW * TH)
-    maps_ = d.create_buffer(size=max(own, 1) * 64 * 32, struct_size=16, usage=U2)
+    room = lambda k, s: d.create_buffer(size=k * s, struct_size=s, usage=U2)
+    block, counts, counts2, list_ = room(BW * BH, 48), room(4, 4), room(4, 4), room(W * H, 8)
+    tile, tiles, maps_ = room(TW * TH, 8), room(TW * TH * 192, 4), room(max(own, 1) * 128, 16)
     q = d.create_query_pool(type=spy.QueryType.timestamp, count=64)
     times, least = {}, {}
 
@@ -177,36 +174,35 @@ def run(z):
         least[called or name] = min(t)
 
     T = dict(tile=tile, tileList=tiles)
-    first = dict(tWhole=whole, tNear=near, tAsked=asked, tSeen=seen, tFlag=flag)
     if own:
         go("csMaps", (own * 64, 1), mapOut=maps_)
-    go("csTiles", ((TW * TH + 63) // 64 * 64, 1), reset=counts, tileOut=tile, tileCells=tiles, counts=counts)
-    go("csSparse", (W // 2, H // 2), oFlag=flag, **T)
-    go("csNeed", ((TW * TH + 63) // 64 * 64, 1), tileState=state, tile=tile, tFlag=flag)
-    parts = dict(tileSays=state, oWhole=whole, oNear=near, oAsked=asked, oSeen=seen, **T)
-    if "--parts" in FLAGS:  # what of it is the sum, what one ray more
-        for k in (0, 1, 2):
-            go("csLight", (W, H), called=f"(light with {k} rays)", but=dict(rays=k), **parts)
-    go("csLight", (W, H), tileSays=state, oWhole=whole, oNear=near, oAsked=asked, oSeen=seen, **T)
-    go("csBlocks", (BW, BH), blocksOut=block, **first)
+    go("csTiles", (TW * TH * 64, 1), reset=counts, tileOut=tile, tileCells=tiles, counts=counts)
+    if "--parts" in FLAGS:
+        for k in (1, 4):
+            go("csPlaces", (HW, HH), called=f"(places with {k} rays)", but=dict(placeRays=k), oWhole=whole, oWay=way, oAsked=asked, oSeen=seen, oWide=spread, **T)
+    go("csPlaces", (HW, HH), oWhole=whole, oWay=way, oAsked=asked, oSeen=seen, oWide=spread, **T)
+    of = dict(tWhole=whole, tWay=way, tAsked=asked, tSeen=seen)
+    go("csBlocks", (BW, BH), blocksOut=block, **of)
     go("csBend", (BW, BH), blocks=block, oBend=bend)
-    go("csWide", (W, H), reset=counts2, blocks=block, tBend=bend, oWide=wide, counts=counts2, list=own_, **first)
+    go("csWide", (HW, HH), blocks=block, tBend=bend, tSpread=spread, oWide=wide)
+    go("csAcross", (HW, HH), tWide=wide, oAsked=asked2, oSeen=seen2, **of)
+    of |= dict(tAsked=asked2, tSeen=seen2, tWide=wide)
+    go("csDown", (HW, HH), oShare=share, **of)
+    of |= dict(tShare=share)
+    go("csRead", ((W + 7) // 8 * 8, (H + 7) // 8 * 8), reset=counts2, counts=counts2, list=list_, oIndex=index, oLit=lit_, **of)
     few = int(counts2.to_numpy().view(np.uint32)[0])
-    if few:  # in the order of the picture, as a list by tiles would have them
-        l = own_.to_numpy().view(np.uint32)[:few]
-        l = l[np.lexsort((l & 7, l >> 16 & 7, (l & 0xffff) >> 3, l >> 19))]
-        l = np.concatenate([l, np.full(-len(l) % 64, 0xffffffff, np.uint32)])
-        go("csOwn", (len(l), 1), listed=buf(l, 4), oAsked=asked, oSeen=seen, **T)
-    go("csRows", (W, H), tWide=wide, **{**first, "oAsked": asked2, "oSeen": seen2})
-    go("csColumns", (W, H), tWide=wide, **{**first, "tAsked": asked2, "tSeen": seen2}, oLit=lit_)
-    x, a, f = lit_.to_numpy().astype(np.float32), asked.to_numpy().astype(np.float32), flag.to_numpy()
-    st, tl = state.to_numpy().view(np.uint32), tile.to_numpy().view(np.uint32).reshape(-1, 2)[:, 1]
+    if few:
+        g["listed"], full = few, ((few + 63) // 64 * 64, 1)
+        own_, sums = room(few, 28), room(few, 16)
+        go("csOwn", full, listed=list_, ownOut=own_, **T, **of)
+        go("csOwnAcross", full, listed=list_, ownIn=own_, sumOut=sums, tIndex=index, **of)
+        go("csOwnDown", full, listed=list_, ownIn=own_, sumIn=sums, tIndex=index, oLit=lit_, **of)
+    x, tl = lit_.to_numpy().astype(np.float32), tile.to_numpy().view(np.uint32).reshape(-1, 2)[:, 1]
     e = np.abs(x[..., :3] - z["lit"]).sum(-1)[lit] / np.maximum(z["lit"].sum(-1)[lit], z["lit"].sum(-1).max() * 1e-2)
     mp = maps_.to_numpy().view(np.float32).reshape(-1, 64, 2, 4)[:own]
     em = np.abs(mp[:, :, 0, :3] - z["sends"][:own]).sum() / z["sends"][:own].sum()
-    ask = st[np.arange(H)[:, None] // 8 * TW + np.arange(W) // 8] == 3
-    rays = (a[..., 3] * (ask & lit)).sum() / lit.sum() + lit[::2, ::2].mean() * 4 / 4 / lit.mean()
-    print(f"{z['name']}{' fast' if FAST else ''}: {n} cells, {own} maps, {len(z['tri'])} triangles; {lit.mean():.2f} of the picture lit; tiles: all {np.mean(st == 1):.2f}, none {np.mean(st == 2):.2f}, disagree {np.mean(st == 3):.2f}; cells a tile {tl[tl > 0].mean():.1f}, most {tl.max()}, at the bound {np.mean(tl == 192):.3f}; own {few / lit.sum():.3f} (processor {(z['own'] > 0)[lit].mean():.3f}); rays a lit pixel {rays:.1f}")
+    rays = way.to_numpy()[..., 3].astype(float).sum() + (own_.to_numpy().view(np.uint32).reshape(-1, 7)[:, 4:5].copy().view(np.float16)[:, 1].astype(float).sum() if few else 0)
+    print(f"{z['name']}{' fast' if FAST else ''}: {n} cells, {own} maps, {len(z['tri'])} triangles; {lit.mean():.2f} of the picture lit; cells a tile {tl[tl > 0].mean():.1f}, most {tl.max()}, at the bound {np.mean(tl == 192):.3f}; listed {few / lit.sum():.3f} (processor {(z['own'] > 0)[lit].mean():.3f}); places asked a lit pixel {rays / lit.sum():.1f}")
     print("   ms: " + ", ".join(f"{k} {v:.2f}" for k, v in times.items()), f"; all {sum(v for k, v in times.items() if k[0] != '('):.2f}")
     print("   least ms: " + ", ".join(f"{k} {v:.2f}" for k, v in least.items()), f"; all {sum(v for k, v in least.items() if k[0] != '('):.2f}")
     print(f"   MB: cells {(cells.nbytes + walk.nbytes) / 1e6:.1f}, maps {side ** 2 * 10 / 1e6:.1f}, places {z['points'].nbytes / 1e6:.1f}")
