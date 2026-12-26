@@ -91,7 +91,7 @@ SCRIPT_READS = ("get_color", "get_colors", "get_fill_color", "get_fill_colors", 
                 "get_nth_curve_length_pieces", "get_curve_functions", "get_curve_functions_with_lengths",
                 "get_direction", "proportion_from_point", "get_subcurve", "get_gradient_start_and_end_points",
                 "_plot_pose", "_plot_data", "_words_height")
-PROPERTY_READS = ("color", "fill_color", "stroke_color", "points", "emission", "emission_strength", "roughness", "metalness")
+PROPERTY_READS = ("color", "fill_color", "stroke_color", "points", "emission", "emission_strength", "roughness", "metalness", "motion_blur")
 # The play form's script state while a play-form scene answers reads (`script_state.ScriptState`),
 # else None: set by the scene at its first play.
 HOOK: list = [None]

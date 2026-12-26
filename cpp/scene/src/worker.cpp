@@ -1129,6 +1129,11 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
         ok = ok && std::isfinite(a.amount) && std::ranges::all_of(a.color, [](float v) { return std::isfinite(v); });
         for (const Pose& place : a.pose) ok = ok && finite(seen_from(place, d->scene3->origin));
       }
+      for (const Lines& l : d->scene3->lines) {
+        ok = ok && std::isfinite(l.width) && std::ranges::all_of(l.color, [](float v) { return std::isfinite(v); });
+        for (const Pose& place : l.pose) ok = ok && finite(seen_from(place, d->scene3->origin));
+        for (std::size_t k = 0; l.copied && k < l.copied->below.size(); ++k) ok = ok && finite(l.copied->below[k]);
+      }
       for (const Lamp& l : d->scene3->lamps)
         for (const LampValue& v : l.value.values)
           ok = ok && ir::finite_light(v) && (l.kind != schema::LightKind::Rectangle || ir::square_panel(v.place));
@@ -1147,7 +1152,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
         }
       ok = ok && w.effects_finite() && w.overlay_finite() && w.cards_finite();  // every 2D record's, checked where it was written
       if (!ok && !o.e->has_snapshots()) {  // no snapshot holds them, to name the field
-        own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a transform, a light, a gradient, a picture as paint (its place, its blur or what it shows) or a glow's or a mist's colour or strength is not finite, or a shader's value or reach is no number");
+        own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a transform, a light, a gradient, a picture as paint (its place, its blur or what it shows), a glow's or a mist's colour or strength or lines' colour or width is not finite, or a shader's value or reach is no number");
       } else if (!ok) {
         const std::vector<std::uint8_t> bytes = to_snapshot(*d);
         const ir::Diagnostics invalid = ir::validate_snapshot(bytes, shutter.steps, ir::producer_snapshot_checks());

@@ -163,7 +163,7 @@ void add_roots(GraphBuilder& b, NodeRef picture, const TodayRoots& roots, std::o
 
 bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots) {
   const scene::Scene3& s3 = *d.scene3;
-  if (!roots.two_views || roots.ids || (s3.runs.empty() && s3.cards.empty() && !scene::lit(s3))) return false;
+  if (!roots.two_views || roots.ids || (s3.runs.empty() && s3.cards.empty() && s3.lines.empty() && !scene::lit(s3))) return false;
   const std::size_t steps = scene::scene3_steps(d);
   const std::size_t over = d.overlay.size();
   return (steps == 2 || (steps >= 4 && steps % 4 == 0)) && scene::moving_steps(d) > 1 && (over < 3 || over == 4 || over == 8);
@@ -184,6 +184,10 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const std::size_t steps3 = lamps_alone || roots.ids_alone ? 1 : all;
   std::vector<std::optional<NodeRef>> v3(steps3);
   std::vector<Input> surfaces = formula_surfaces(b, s3);
+  if (!s3.lines.empty()) {
+    if (!roots.lines) throw std::invalid_argument("lines in space: who made this frame's graph draws none");
+    surfaces.push_back(Input::of(roots.lines(b)));
+  }
   if (std::ranges::any_of(s3.runs, [](const scene::Scene3::Placed& p) { return p.run->copied; })) {
     if (!roots.copies) throw std::invalid_argument("copies of things in 3D: who made this frame's graph draws none");
     surfaces.push_back(Input::of(roots.copies(b)));
@@ -392,8 +396,11 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     const Input below = lit(under, first);
     // The first view, which is drawn whole, about a quarter into the shutter.
     seen = {{}, light, layered ? glass[0] : Input::absent(), over(ov.size() / 4), need};
-    comp = b.add("engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},
+    // What glows begins from the lines' pictures too.
+    const bool lined = !s3.lines.empty() && finish && d.finish && (d.finish->bloom > 0 || d.finish->halation > 0);
+    comp = b.add(lined ? "engine.shutter.lookup.lined" : "engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},
                  {surfaces, {need, motion}, {light, later, below}, {Input::of(under)}, std::move(overlay_in), std::move(glass)});
+    if (lined) seen->lined = Input::of(comp);
   } else if (pair) {
     comp = b.add("engine.shutter", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash),
                                     Value::of(s3.hash), Value::u32(std::uint32_t(steps3))},

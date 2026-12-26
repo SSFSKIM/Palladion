@@ -99,6 +99,8 @@ struct TodayRoots {
   /// Adds the node that says which copies of its things the view shows (view3d::kCopies), of a frame that has some: every
   /// reader of the frame's surfaces reads it after them.
   std::function<NodeRef(GraphBuilder&)> copies{};
+  /// And the one that says where its lines are in the view (view3d::kLines), of a frame that has some.
+  std::function<NodeRef(GraphBuilder&)> lines{};
   /// Adds what is laid over the frame's finished picture, and gives that back; `view`: its 3D, by the shutter's step. For
   /// tests of what frames share, by kinds of their own. None: nothing.
   std::function<NodeRef(GraphBuilder&, const scene::FrameDescription&, std::span<const Input> view, NodeRef picture)> over{};
@@ -146,6 +148,8 @@ struct Seen {
   /// Of `view`: what engine.view3d is given of it, its parameters and the scene's surfaces, for who draws the same view for more.
   Params what{};
   std::vector<Input> surfaces{};
+  /// The picture itself, where it holds the pictures of the frame's lines, which are in none of the views (engine.shutter.lookup.lined).
+  Input lined = Input::absent();
 };
 /// What finishes a frame's picture (loop::add_finish over the description's): given the composite, what adds the package's
 /// effects over a picture, and what the composite saw, it returns what is shown. None is seen of a frame without 3D, nor of

@@ -21,6 +21,7 @@
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/lights.h"
 #include "palladion/eval/finish.h"
+#include "palladion/eval/lines.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
 #include "palladion/eval/morph_bake.h"
@@ -437,6 +438,9 @@ bool shows_in_2d(schema::NodeKind kind) {
          kind == K::Text || kind == K::Equation || kind == K::Glyph;
 }
 
+/// Whether a node of this kind is content of the 3D scene by itself, on no card: what no 2D picture can hold.
+bool shows_in_3d(schema::NodeKind kind) { return kind == schema::NodeKind::Surface || kind == schema::NodeKind::Lines; }
+
 /// Whether property `id` is one valid on some node kinds only, and `n` is of none of them.
 bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
   const schema::NodeKind kind = n.kind_type();
@@ -444,7 +448,7 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::TrimStart:
     case schema::PropertyId::TrimEnd: {
       const schema::Surface* s = n.kind_as_Surface();
-      return kind != schema::NodeKind::Path2D && kind != schema::NodeKind::Glyph && !(s && s->lines());
+      return kind != schema::NodeKind::Path2D && kind != schema::NodeKind::Glyph && kind != schema::NodeKind::Lines && !(s && s->lines());
     }
     case schema::PropertyId::Choice: return kind != schema::NodeKind::Glyph && !is_slot(n) && !is_switch(n);
     case schema::PropertyId::StopOffset: return kind != schema::NodeKind::GradientStop;
@@ -489,6 +493,7 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::LightAt:
     case schema::PropertyId::LightSoftness: return kind != schema::NodeKind::FormLight;
     case schema::PropertyId::Strength: return kind != schema::NodeKind::Density;
+    case schema::PropertyId::MotionBlur: return kind != schema::NodeKind::Lines;
     case schema::PropertyId::WorldChoice:
     case schema::PropertyId::Distance: return !n.world() || n.world()->size() == 0;
     case schema::PropertyId::FocusDistance:
@@ -514,8 +519,8 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
 
 /// The properties valid on some node kinds only, set or animated (a track holding a clip) on any
 /// other, where they would do nothing: refused, a typeset node pointed at its glyphs. TrimStart and
-/// TrimEnd are a path's visible range (C3 AD8), a Path2D's or a Glyph's outline, or the shares of its u range a
-/// surface's lines were counted over; Choice selects the
+/// TrimEnd are a path's visible range (C3 AD8), a Path2D's or a Glyph's outline, the shares of its u range a
+/// surface's lines were counted over, or the share of each line of a Lines; Choice selects the
 /// item a Glyph draws (C3 AD9), and a read of it names a Glyph too. Each property a node states is
 /// checked; one diagnostic per node, for the first it states on the wrong kind.
 bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
@@ -563,6 +568,10 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     }
     if (id == P::Strength) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): strength", " is a Density's", "");
+      continue;
+    }
+    if (id == P::MotionBlur) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): motion_blur", " is of lines in space alone yet; what else moves is blurred as filmed", "");
       continue;
     }
     if (id == P::FieldOffset || id == P::FieldSoftness || id == P::FieldWeight) {
@@ -697,7 +706,7 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     const std::int32_t up = parent(i);
     card[i] = n.embedding() == schema::Embedding::Inherit ? up >= 0 && card[std::size_t(up)]
                                                           : n.embedding() == schema::Embedding::PlanarInWorld;
-    if (!solid && (kind(i) == K::Surface || (card[i] && draws(i)))) solid = i;
+    if (!solid && (shows_in_3d(kind(i)) || (card[i] && draws(i)))) solid = i;
   }
   // Per node: a node with 3D content at or below it, or -1; its clip and its mask; whether it shows as one with its
   // draws blending among themselves alone, whatever blend mode it has itself, and whether it lies inside one that does.
@@ -706,7 +715,7 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   const std::vector<char> skewed = skewed_nodes(*comp);
   for (std::uint32_t i = count; i-- > 0;) {
     const std::int32_t up = parent(i);
-    if (kind(i) == K::Surface || (card[i] && draws(i))) solid_in[i] = i;
+    if (shows_in_3d(kind(i)) || (card[i] && draws(i))) solid_in[i] = i;
     if (up >= 0 && solid_in[i] >= 0) solid_in[std::size_t(up)] = solid_in[i];
   }
   for (std::uint32_t i = 0; i < count; ++i)
@@ -1140,7 +1149,7 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     const std::int64_t up = parent(i);
     card[i] = n.embedding() == schema::Embedding::Inherit ? up >= 0 && card[std::size_t(up)]
                                                           : n.embedding() == schema::Embedding::PlanarInWorld;
-    if (kind(i) == K::Surface || (card[i] && kind(i) != K::Group && shows_in_2d(kind(i)))) {
+    if (shows_in_3d(kind(i)) || (card[i] && kind(i) != K::Group && shows_in_2d(kind(i)))) {
       solid_in[i] = i;
       if (!solid) solid = i;
     }
@@ -1955,7 +1964,7 @@ bool check_orders(const schema::ScenePackage& pkg, ir::Diagnostics& d, const Pac
     screen[i] = own != schema::Embedding::Inherit ? own == schema::Embedding::Screen : up < 0 || screen[std::size_t(up)];
   }
   for (std::uint32_t i = count; i-- > 0;) {
-    solid[i] = solid[i] || !screen[i] || nodes->Get(i)->kind_type() == K::Surface;
+    solid[i] = solid[i] || !screen[i] || shows_in_3d(nodes->Get(i)->kind_type());
     if (const std::int32_t up = parent(i); up >= 0 && solid[i]) solid[std::size_t(up)] = 1;
   }
   const auto why_not = [&](std::uint32_t i) -> const char* {
@@ -3171,7 +3180,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   }
   if (!check_column_reads(pkg, graph, diagnostics)) return false;
   std::vector<std::int32_t> copied;  // by node: the Copies above it
-  if (!check_copies(pkg, graph, diagnostics, copied)) return false;
+  if (!check_copies(pkg, graph, diagnostics, copied) || !check_lines(pkg, graph, diagnostics)) return false;
   // Binding times through reads (reads.h), and the order they need: a cycle of
   // reads is EXPR_READ_CYCLE.
   auto through = facts_through_reads(pkg, graph, to.facts, diagnostics);

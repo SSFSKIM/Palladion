@@ -562,7 +562,7 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   const auto& s = *desc.scene3;
   if (s.lamps.size() > kMaxLights) throw std::invalid_argument("tier1.lamps: more than 8 lamps");
   // The high 16 bits of a fragment key are the draw; 0xFFFFFFFF means no draw.
-  if (s.draw_count + s.cards.size() + (s.densities.empty() ? 0 : 1) > 65535) throw std::invalid_argument("tier1: more than 65535 mesh and card draws");
+  if (s.draw_count + s.cards.size() + (asks_air(desc) ? 1 : 0) > 65535) throw std::invalid_argument("tier1: more than 65535 mesh and card draws");
   const auto width = settings.output_width, height = settings.output_height;
   if (!width || !height) throw std::invalid_argument("view3d: empty output extent");
   if (!s.cards.empty() && (width > 65536 || height > 65536)) throw std::invalid_argument("view3d: card anchor exceeds 16 bits");
@@ -571,7 +571,7 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   if (p.steps3d > 2 && !s.middle && p.steps3d != settings.shutter_steps) throw std::invalid_argument("view3d: shutter step count mismatch");
   p.lights = uint32_t(s.lamps.size());
   p.draw_count = s.draw_count + uint32_t(s.cards.size());
-  if (!s.densities.empty()) p.air_draw = p.draw_count, p.air_look = air_look(desc, settings);
+  if (asks_air(desc)) p.air_draw = p.draw_count, p.air_look = air_look(desc, settings);
   p.list = list ? std::move(list) : std::make_shared<const DrawList>(DrawList::of(s, p.steps3d));
   const auto slots = pack_cards(p, s, resources, shapes, pictured);
   if (p.air_draw) p.entities.push_back(0);
@@ -924,9 +924,10 @@ std::vector<DrawList::Surface> DrawList::surfaces_of(const scene::Scene3& s, uin
   std::ranges::sort(out, {}, &Surface::draw);
   return out;
 }
-// Light of the other kind in the air before a film would make it one of two fragments (see_through.slang).
+// Light of the other kind in the air before a film would make it one of two fragments (see_through.slang); and a line may lie
+// before it.
 bool DrawList::takes_films(const scene::Scene3& s) {
-  return std::ranges::none_of(s.densities, [](const scene::Density& d) { return d.domain == schema::RadiometricDomain::DisplayReferred; });
+  return s.lines.empty() && std::ranges::none_of(s.densities, [](const scene::Density& d) { return d.domain == schema::RadiometricDomain::DisplayReferred; });
 }
 DrawList::Part DrawList::part(const scene::Draw3& d) const {
   if (!d.translucent) return Part::Opaque;
@@ -949,7 +950,7 @@ uint32_t DrawList::rows_of(const scene::Draw3& d) {
 
 DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
   DrawList l;
-  l.films_taken = takes_films(s);
+  l.films_taken = takes_films(s), l.lines = !s.lines.empty();
   l.meshes.reserve(s.draw_count), l.entities.reserve(s.draw_count), l.parts_.reserve(s.draw_count), l.flags.reserve(s.draw_count);
   l.display.resize((s.draw_count + 31) / 32), l.runs.reserve(s.runs.size());
   for (const auto& placed : s.runs) l.runs.push_back(placed.first);

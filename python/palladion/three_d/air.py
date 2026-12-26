@@ -240,6 +240,9 @@ def half_sizes(h) -> tuple:
 def refuse_glow(h) -> None:
     from .curve import Curve3D
 
+    if h._is_line():
+        raise NotImplementedError(f"{h!r} has no glow of its own: give it light, emission=P.YELLOW with emission_strength=4, and what is "
+                                  "above 1 blooms, where the frame has a bloom; or lay a P.Halo(center, radius) where it should shine")
     if isinstance(h, Curve3D):
         raise NotImplementedError(f"{h!r} has no glow yet, which would follow it along its length: lay a P.Halo(center, radius) where "
                                   "it should shine")

@@ -33,7 +33,7 @@ enum class Reader : std::uint8_t {
   W6,   // the unresolved gate (stroke_width of a path that is not complete)
   W7,   // the width of a direct or own stroke (stroke_width)
   W8,   // the header (the view group's world and stroke scale)
-  W9,   // the camera, a Tier-1 surface, a card's root, a light
+  W9,   // the camera, a Tier-1 surface, lines in space, a card's root, a light
   W10,  // the self-check's comparisons with the full evaluation
   Direct,  // a draw outside the view group, or a card's (its transform): never under the group
 };

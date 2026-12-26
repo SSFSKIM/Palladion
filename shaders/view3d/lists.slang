@@ -23,7 +23,7 @@ uint foldSeen(uint start, uint count, uint s, inout Acc acc) {
     }
     uint layers = 0u;
     [ForceUnroll] for (uint k = 0u; k < kReg; ++k)
-        if (k < n && (k == 0u || !sameKey(a[k], a[k - 1u]))) under(acc, a[k]), ++layers;
+        if (k < n && (k == 0u || !sameKey(a[k], a[k - 1u]))) layerOn(acc, a[k]), ++layers;
     return layers;
 }
 #endif
@@ -72,13 +72,13 @@ void csLists(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     GroupMemoryBarrierWithGroupSync();
     if (count != 0u) {
-        Acc acc = emptyAcc();
+        Acc acc = startSample(p, s);
         const uint layers = foldSeen(8u * local, count, s, acc);
         front = finishSample(20u * local, p, s, acc, layers);
     }
 #else
     if (head != 0u) {
-        Acc acc = emptyAcc();
+        Acc acc = startSample(p, s);
         bool cut;
         const uint layers = compositeList(head, s, acc, cut);
         if (cut) gRes.report->truncated.max(1u);

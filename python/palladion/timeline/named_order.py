@@ -26,6 +26,7 @@ from palladion.mobject import in_frame
 from palladion.mobject import named_order as words
 
 _GROUPS = {fb.NodeKind.Group, fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer}
+_IN_SPACE = {fb.NodeKind.Surface, fb.NodeKind.Lines}  # drawn in the 3D scene, by depth
 _DRAWN = {fb.NodeKind.Path2D, fb.NodeKind.Text, fb.NodeKind.Equation, fb.NodeKind.Glyph}  # in the picture's 2D layer
 
 
@@ -424,7 +425,7 @@ class NamedOrder:
                 "Move it nearer the camera or away from it; among what one plane holds, `x.set_order(\"front\")` and "
                 "`x.set_z_index(n)` say the order")
         held = _subtree(n)
-        if any(m.KIND == fb.NodeKind.Surface or m.embedding not in flat for m in held):
+        if any(m.KIND in _IN_SPACE or m.embedding not in flat for m in held):
             return f"holds what is drawn in the 3D world, {world}", "Name what is drawn on the screen alone"
         if n.group_part in (fb.Part.Clip, fb.Part.Mask):
             return f"is the {'clip' if n.group_part == fb.Part.Clip else 'mask'} of a layer, which is not drawn", "Name the layer"
@@ -566,10 +567,10 @@ class NamedOrder:
         if a.isolate or a.blend != fb.BlendMode.Normal or opacity == 1. and not isinstance(opacity, Expr) and not a.clips("opacity"):
             return
         for m in _subtree(a)[1:]:
-            solid = m.KIND == fb.NodeKind.Surface
+            solid = m.KIND in _IN_SPACE
             if solid or m.blend != fb.BlendMode.Normal and m.casts is None:
                 raise _refusal(o.said, o.node, f"y lies in {_name(a)}, which fades, and {_name(m)} in it is "
-                               f"{'a solid' if solid else 'blended with what lies below it'}, so the two can't fade as one picture.",
+                               f"{'a thing of the 3D scene' if solid else 'blended with what lies below it'}, so the two can't fade as one picture.",
                                f"Take {_name(m)} out of it." if solid else f"Put what {_name(a)} holds in a `P.Layer(...)`.")
         if a.KIND == fb.NodeKind.Group:
             a.isolate = True

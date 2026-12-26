@@ -46,7 +46,7 @@ _stepping.register(globals())
 _WHOLE = {int(p.pid): name for name in ("opacity", "layer_opacity", "z_index", "paint_rank", "paint_order", "brightness") for p in [getattr(Group, name)]}
 _SOLID = frozenset((fb.NodeKind.Surface, fb.NodeKind.SubdivMesh, fb.NodeKind.VolumeField, fb.NodeKind.PointSplatCloud,
                     fb.NodeKind.ImplicitExpr, fb.NodeKind.Sliced4D, fb.NodeKind.Camera, fb.NodeKind.Light, fb.NodeKind.Density,
-                    fb.NodeKind.Tracker))
+                    fb.NodeKind.Lines, fb.NodeKind.Tracker))
 _CONTAINERS = (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
 _LEAST = .02  # of an object's own size: under it a blur gets smaller with it, for a picture has some size
 _DRAWS = 8
@@ -676,7 +676,7 @@ def _refuse(h, kind: str) -> None:
         raise ValueError(f"{h!r} has no picture of its own to {'blur' if kind == 'blur' else 'give a ' + kind}: put its members "
                          f"in a `P.Layer(...)`, which has one, or say it of each member")
     if h.node.KIND in _SOLID:
-        if kind != "glow" or h.node.KIND != fb.NodeKind.Surface:
+        if kind != "glow" or h.node.KIND not in (fb.NodeKind.Surface, fb.NodeKind.Lines):
             _refuse_solid(h, kind, h)
         from palladion.three_d.air import refuse_glow
 

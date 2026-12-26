@@ -46,7 +46,7 @@ _PAINT_READS = frozenset({
     "get_color", "get_colors", "get_fill_color", "get_fill_colors", "get_fill_opacity", "get_fill_opacities",
     "get_stroke_color", "get_stroke_colors", "get_stroke_width", "get_stroke_opacity", "get_stroke_opacities",
     "get_opacity", "get_brightness", "get_sheen_direction", "get_sheen_factor", "get_style", "color", "fill_color",
-    "stroke_color", "emission", "emission_strength", "roughness", "metalness"})
+    "stroke_color", "emission", "emission_strength", "roughness", "metalness", "motion_blur"})
 _BOX_READS = frozenset({
     "get_gradient_start_and_end_points", "get_critical_point", "get_edge_center", "get_corner", "get_center",
     "get_bounding_box", "get_top", "get_bottom", "get_right", "get_left", "get_zenith", "get_nadir",
@@ -55,7 +55,7 @@ _BOX_READS = frozenset({
 _PAINT, _POINTS = frozenset({"paint"}), frozenset({"points"})
 # The properties of a node that say nothing of where it is, how large or of what shape.
 _PAINTED = frozenset({"fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width", "opacity", "layer_opacity",
-                      "base_color", "emission", "roughness", "metalness", "visible", "z_index", "brightness"})
+                      "base_color", "emission", "roughness", "metalness", "motion_blur", "visible", "z_index", "brightness"})
 _PLACING = frozenset({"box", "points"})  # what a placement moves: every read but paint
 # The reads a translation leaves as they were: on an object placed by avoidance as a whole (it,
 # or an owner above it, avoids) they answer, since a placement only translates (package.fbs Avoid).
@@ -516,6 +516,8 @@ class _Unknown:
                 return f"{prop}s" in self.fields
             if prop in ("fill_opacity", "fill_color") and "opacity" in self.fields:
                 return True
+            if h._is_line() and prop == "stroke_opacity":
+                return "opacity" in self.fields
             if prop in ("fill_opacity", "stroke_opacity", "stroke_width", "background_stroke_opacity",
                         "background_stroke_width"):
                 return prop in self.fields
@@ -2637,7 +2639,7 @@ def _remedy(h, name: str) -> str:
                 "For a changing formula, animate a tracker in one plot instead")
     place = (f"To place another object where {h!r} stands at this line, have the scene hold it first (`scene.add(other)`): "
              f"`other.next_to({h!r}, UP)` is then worked out by the film, when it is there")
-    if name in ("emission", "emission_strength", "roughness", "metalness"):
+    if name in ("emission", "emission_strength", "roughness", "metalness", "motion_blur"):
         return f"`{h!r}.live.{name}` reads it as it is at each instant, as the timeline plays"
     if name in LIVE_READS:
         return f"{place}; `{h!r}.live.{_read(name)}` reads where it is at each instant, as the timeline plays"

@@ -121,7 +121,7 @@ TEST(Copies, WhatIsWrongIsRefusedByName) {
          k.Set(std::move(c));
          s.add(std::move(k), 0, "Copies");
        }},
-      {"only 3D surfaces and groups of them can be copied yet", [](Field& s) { s.camera(s.copies); }, "NOT_DRAWN_YET"},
+      {"only 3D surfaces, lines in space and groups of them can be copied yet", [](Field& s) { s.camera(s.copies); }, "NOT_DRAWN_YET"},
       {"is a surface given by a formula below", [](Field& s) { s.surface(s.copies, s.b.param(0), s.b.param(1), s.b.constant(0)); }, "NOT_DRAWN_YET"},
       {"wears a package's shader below", [](Field& s) { s.pkg->composition->nodes[s.first]->kind.AsSurface()->shader = s.shader(S::ShaderPoint::SurfaceMaterial, "Stone", "stone"); }, "NOT_DRAWN_YET"},
       {"has a BaseColor of the row of", [](Field& s) {

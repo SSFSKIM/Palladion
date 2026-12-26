@@ -819,10 +819,18 @@ def between(to, first, last, share) -> None:
             setattr(n, prop, v if len(v) > 1 else v[0])
 
 
-class LightPart(Tracker):
-    """Red and green, or blue, or the strength, of the light that the surface it lies below gives (`three_d/emission.py`)."""
+class Part(Tracker):
+    """A value that says something of how the node it lies below looks: no value of the author's."""
 
     takes_over = False
+
+
+class LightPart(Part):
+    """Red and green, or blue, or the strength, of the light that the surface it lies below gives (`three_d/emission.py`)."""
+
+
+class SharePart(Part):
+    """The two shares of the curve it lies below between which that is there (`three_d/lines.py`)."""
 
 
 def lights(node) -> list:
@@ -830,8 +838,18 @@ def lights(node) -> list:
     return [c for c in node.children if isinstance(c, LightPart)]
 
 
+def share_part(node) -> SharePart | None:
+    return next((c for c in node.children if isinstance(c, SharePart)), None)
+
+
+def parts_below(node) -> list:
+    """Its `Part`s, in one order."""
+    share = share_part(node)
+    return lights(node) + ([] if share is None else [share])
+
+
 def nodes_of(node, parts=PARTS) -> list:
-    """The nodes of `node`'s gradients, and an author's pictures, that a clip may write, and the values of a surface's light."""
+    """The nodes of `node`'s gradients, and an author's pictures, that a clip may write, and the values that say how it looks (`Part`)."""
     out = []
     for part in parts:
         use = paint_of(node, part)
@@ -839,7 +857,7 @@ def nodes_of(node, parts=PARTS) -> list:
             out += [use.node, *use.node.stop_list().children]
         elif _pictured(use):
             out.append(use.node)
-    return out + lights(node)
+    return out + parts_below(node)
 
 
 def part_with(node, inner) -> str:
@@ -854,17 +872,29 @@ def light_with(node, inner) -> tuple | None:
 
 
 def as_said(node, prop: str) -> tuple:
-    """`node` and its `prop` as an author says them: a value of a surface's light is that surface's `emission`."""
-    return (node.parent, light_with(node.parent, node)[0]) if isinstance(node, LightPart) and node.parent is not None else (node, prop)
+    """`node` and its `prop` as an author says them: a value of a surface's light is that surface's `emission`, and how much there
+    is of a curve in space is that curve's."""
+    if isinstance(node, Part) and node.parent is not None:
+        return node.parent, light_with(node.parent, node)[0] if isinstance(node, LightPart) else "pointwise_become_partial"
+    return node, prop
 
 
-def alike(node, other) -> None:
-    """Gives `node`, a copy of `other` made before an animation found it another gradient, as many colours, and its light the
-    values an animation has found it."""
+def alike_below(node, other) -> None:
+    """Gives `node`, a copy of `other`, the `Part`s that an animation has found the other since."""
     if lights(other):
         from palladion.three_d.emission import like
 
         like(node, other)
+    if share_part(other) is not None:
+        from palladion.three_d.lines import divide
+
+        divide(node)
+
+
+def alike(node, other) -> None:
+    """Gives `node`, a copy of `other` made before an animation found it another gradient, as many colours, and the
+    values below it that an animation has found the other."""
+    alike_below(node, other)
     for part in PARTS:
         like, now = read(other, part), read(node, part)
         if isinstance(like, Gradient) and (now is None or len(now.stops) != len(like.stops)):

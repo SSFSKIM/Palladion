@@ -12,6 +12,7 @@
 
 #include "palladion/eval/copies.h"
 #include "palladion/eval/fields.h"
+#include "palladion/eval/lines.h"
 #include "palladion/eval/time.h"
 
 namespace palladion::eval {
@@ -873,7 +874,7 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
   return out;
 }
 
-RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint32_t copies) {
+RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint32_t node) {
   const auto& nodes = *comp.nodes();
   RowSources out;
   std::set<std::pair<std::uint32_t, std::uint32_t>> met;
@@ -892,13 +893,19 @@ RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint
     if (c >= size_of(of.columns()) || !met.insert({t, c}).second) return;
     if (of.columns()->Get(c)->source() == S::ColumnSource::Formula) take(of.columns()->Get(c)->formula());
   };
-  const S::Copies& c = *nodes[copies]->kind_as_Copies();
-  table(c.table());
-  for (const std::uint32_t k : {c.place(), c.turn(), c.size(), c.shown(), c.which()}) column(c.table(), k);
-  std::vector<char> below(nodes.size(), 0);
-  for (std::uint32_t i = copies + 1; i < nodes.size(); ++i) {  // parents precede children
+  const S::Copies* copies = nodes[node]->kind_as_Copies();
+  if (copies) {
+    table(copies->table());
+    for (const std::uint32_t k : {copies->place(), copies->turn(), copies->size(), copies->shown(), copies->which()}) column(copies->table(), k);
+  } else {
+    const S::Lines& l = *nodes[node]->kind_as_Lines();
+    table(l.table());
+    for (const std::uint32_t k : line_columns(l)) column(l.table(), k);
+  }
+  std::vector<char> below(copies ? nodes.size() : 0, 0);
+  for (std::uint32_t i = node + 1; i < below.size(); ++i) {  // parents precede children
     const std::int32_t up = nodes[i]->parent();
-    below[i] = up >= std::int32_t(copies) && (std::uint32_t(up) == copies || below[std::size_t(up)]);
+    below[i] = up >= std::int32_t(node) && (std::uint32_t(up) == node || below[std::size_t(up)]);
     if (!below[i] || !nodes[i]->kind_as_Surface()) continue;
     for (std::uint32_t k = 0; k < size_of(nodes[i]->properties()); ++k) {
       const S::Property& p = *nodes[i]->properties()->Get(k);
@@ -1060,12 +1067,14 @@ RowAsk RowTables::placing(const S::Copies& c, std::uint32_t children) const {
   return out;
 }
 
-RowAsk RowTables::keeping(std::uint32_t table, std::span<const std::uint32_t> columns) const {
+RowAsk RowTables::keeping(std::uint32_t table, std::span<const std::uint32_t> columns, std::uint32_t place) const {
   RowAsk out;
   out.table = table;
   std::vector<std::pair<std::uint32_t, std::uint32_t>> wanted;
   for (const std::uint32_t c : columns) wanted.push_back({table, c});
   out.plan = plan(wanted);
+  if (place != kNone && out.plan.values[out.plan.wanted[place]].of == RowPlan::Value::Of::Stored)
+    if (const auto& from = tables_.at(table).rows->origin(columns[place]); from != std::array<double, 3>{}) out.counted = place, out.origin = from;
   return out;
 }
 
@@ -1092,6 +1101,10 @@ void RowWorking::step(const RowTables::Instant& at) {
   for (const std::uint32_t v : plan.wanted) {
     const RowPlan::Value& x = plan.values[v];
     p.hash(x.of == RowPlan::Value::Of::Row ? made_.tables->rows_key(x.table, at) : made_.tables->key(x.table, x.column, w));
+    // Where a row is not there it has no value, of constants and of a formula too, whose keys do not say which there are.
+    const RowTable& rows = *made_.tables->table(x.table);
+    if (rows.ever_absent() && (x.of == RowPlan::Value::Of::Formula || (x.of == RowPlan::Value::Of::Stored && !rows.sampled(x.column))))
+      p.hash(rows.rows_key(w.moment(*made_.tables, x.table)));
   }
   keys_.push_back(p.done());
   for (const std::uint32_t t : made_.of) made_.moments.push_back(made_.tables->moment(t, at));
@@ -1113,6 +1126,7 @@ RowWork RowWorking::done() {
     whole.u32(p->children);
     for (const double x : p->origin) whole.f64(x);  // what its places are counted from
   }
+  if (made_.ask->counted != kNone) whole.u32(made_.ask->counted);  // whose key says from where
   for (std::uint32_t s = 0; s < made_.steps; ++s) whole.hash(keys_[s]);
   made_.hash = whole.done();
   return std::move(made_);

@@ -106,6 +106,7 @@ constexpr PropertyInfo kRows[] = {
     {P::AnisotropyTurn, "anisotropy_turn", 1, {0}},
     {P::Sheen, "sheen", 3, {0, 0, 0}},
     {P::SheenRoughness, "sheen_roughness", 1, {0.3}},
+    {P::MotionBlur, "motion_blur", 1, {1}},
 };
 
 constexpr bool in_order() {

@@ -211,8 +211,8 @@ std::vector<OpenedScene::Formula> OpenedScene::formulas() const {
 std::vector<std::shared_ptr<const eval::RowAsk>> OpenedScene::row_asks() const {
   std::vector<std::shared_ptr<const eval::RowAsk>> out;
   for (const auto& n : impl_->e->nodes)
-    if (n.copies)
-      for (const auto& ask : {n.copies->places, n.copies->looks})
+    if (const eval::NodePrep::RowsPrep* rows = n.by_rows())
+      for (const auto& ask : {rows->places, rows->looks})
         if (ask) out.push_back(ask);
   return out;
 }
@@ -327,6 +327,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     if (p.card == std::int32_t(i)) o.card_roots.push_back(i);
     if (p.kind == schema::NodeKind::Light) o.lights.push_back(i);
     if (p.kind == schema::NodeKind::Density) o.densities.push_back(i);
+    if (p.space_lines) o.lines.push_back(i);
   }
   const std::span<const char> varying = o.varies->nodes_varying();
   std::vector<char> drawn_varying(varying.begin(), varying.end());  // what is copied, with the rows that it is copied for

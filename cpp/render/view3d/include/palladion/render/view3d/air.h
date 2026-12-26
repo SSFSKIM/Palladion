@@ -38,6 +38,8 @@ struct AirPicture {
 /// developed.slang's number, 0 where the air holds none. `asked`: the preset's view transform. One that has no formula there
 /// (ACES) is taken for the default look.
 std::uint32_t air_look(const scene::FrameDescription&, const schema::PresetSettingsT&);
+/// Whether a view of the frame asks what lies before a thing: light and mist, or lines (lines.h).
+inline bool asks_air(const scene::FrameDescription& d) { return d.scene3 && !(d.scene3->densities.empty() && d.scene3->lines.empty()); }
 /// A multiple of 16; 0 where the frame's air holds nothing.
 std::uint64_t air_bytes(const scene::FrameDescription&, const AirPicture&);
 /// The air at a step of the shutter. `own`, `look`: PreparedView's air_draw and air_look.

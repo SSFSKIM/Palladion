@@ -444,9 +444,9 @@ def _as_it_is(h, given):
     from palladion.core.nodes import ReadTarget
     from palladion.expr.containers import expressions, mapped
 
-    from palladion.paint.node import lights
+    from palladion.paint.node import parts_below
 
-    mine = {id(n) for m in h.get_family() if m.node is not None for n in (m.node, *lights(m.node))}
+    mine = {id(n) for m in h.get_family() if m.node is not None for n in (m.node, *parts_below(m.node))}
     exprs = expressions(given, [])
     if not any(e.op == X.Op.Read and id(getattr(e.owner, "node", None)) in mine for x in exprs for e in X.leaves(x)):
         return None
@@ -460,22 +460,19 @@ def _as_it_is(h, given):
 
 def _paints_what_follows(chain) -> bool:
     """Whether the chain gives a paint to what has one that follows a value now."""
-    from palladion.paint.node import LightPart
+    from palladion.paint.node import Part
     from palladion.timeline.compile import _follows
-
-    from .animate import MATERIAL_PAINT
 
     state = script()
     for v in chain._views.views.values():
         if v._real.node is None:
             continue
         node = (v._real if state is None else state.state(v._real)).node
-        own = v._material()
-        if any(_follows(node, MATERIAL_PAINT.get(p, p) if own else p) for p in v._paint if p in _PAINT) or \
-                own and any(_follows(node, p) for p in v._values):
+        kept = v._kept_in()
+        if any(_follows(node, kept.get(p, p)) for p in v._paint if p in _PAINT) or kept and any(_follows(node, p) for p in v._values):
             return True
-        light = [n for n, *_ in v.__dict__.get("_cast_ends", {}).values() if isinstance(n, LightPart)]
-        if any(_follows(n if state is None else state.inner(v._real, n), "value") for n in light):
+        below = [n for n, *_ in v.__dict__.get("_cast_ends", {}).values() if isinstance(n, Part)]
+        if any(_follows(n if state is None else state.inner(v._real, n), "value") for n in below):
             return True
     return False
 
@@ -498,7 +495,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     from palladion import expr as X
     from palladion.animation.follows import Follows, From
     from palladion.core.nodes import ReadTarget
-    from palladion.paint.node import LightPart, alike, lights
+    from palladion.paint.node import Part, alike, parts_below
     from palladion.tex.changing import ChangeDecimalToValue
     from palladion.tex.numbers import DecimalNumber
     from palladion.timeline.mapped import _apart, _numbers, _Some
@@ -516,9 +513,13 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
 
         for s in surfaces(h):
             apart(s.node, type(s).__name__)
+    if name == "pointwise_become_partial" and h.node is not None:
+        from palladion.three_d.lines import divide
+
+        divide(h.node)
     if state is not None:
         for m in h.get_family():
-            if m.node is not None and lights(m.node):  # the copies below have these values too
+            if m.node is not None and parts_below(m.node):  # the copies below have these values too
                 alike(state.touch(m).node, m.node)
     if name in _CASTS:  # what it casts lies beside it, and a chain makes that
         chain = getattr(h.animate(run_time=0), name)(*args, **kwargs)
@@ -592,7 +593,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     name = f"{'always.' if always else ''}{name}"
     item = Follows(h, sets, now, list(zip(families[0], families[2])), name)
     item._unknown, item._unplaced = unknown, kept
-    item = _found(item, h, name, (), {}, of=("look" if prop in _PAINT or isinstance(n, LightPart) else "place" for _, n, prop, *_ in sets))
+    item = _found(item, h, name, (), {}, of=("look" if prop in _PAINT or isinstance(n, Part) else "place" for _, n, prop, *_ in sets))
     return item if joins is None else Regrouped(item if sets else None, h, joins, _named(now, names, of, joins))
 
 

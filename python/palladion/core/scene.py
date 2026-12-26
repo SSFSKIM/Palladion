@@ -1279,7 +1279,7 @@ class _Emitter:
             return grids.write(self, n)
         if isinstance(n, footage.Footage):
             return footage.write(self, n, {g[0]: i for i, g in enumerate(self.s._generated)})
-        if isinstance(n, (tables.Table, tables.Copies)):
+        if isinstance(n, (tables.Table, tables.Copies, tables.Lines)):
             return tables.write(self, n)
         if isinstance(n, finish.FrameFinish):
             return finish.write(b, sorted(self.node_index[id(x)] for x in self.s.in_frame if id(x) in self.node_index))

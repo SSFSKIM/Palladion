@@ -873,6 +873,7 @@ TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
   EXPECT_NE(what([&](et::Package& p, std::uint32_t) { node(p, p.mesh(0)).kind.AsSurface()->shader = 0; }).find("wears a shader"),
             std::string::npos);
   EXPECT_NE(what([&](et::Package& p, std::uint32_t i) { node(p, i).kind.Set(S::CopiesT{}); }).find("('it') draws copies"), std::string::npos);
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t i) { node(p, i).kind.Set(S::LinesT{}); }).find("('it') is lines in space"), std::string::npos);
   EXPECT_NE(what([](et::Package& p, std::uint32_t) { p.light(0, S::LightKind::Rectangle); }).find("is a rectangle that shines"), std::string::npos);
   EXPECT_NE(what([&](et::Package& p, std::uint32_t) {
               node(p, p.mesh(0)).kind.AsSurface()->lines = std::make_unique<S::SurfaceLinesT>();

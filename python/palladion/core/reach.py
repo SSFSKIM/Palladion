@@ -29,7 +29,7 @@ from . import nodes as N
 from . import timing as T
 from .bounds import Bounds
 from .shaders import Shader
-from .tables import Copies, Table, may_read
+from .tables import Copies, Lines, Table, may_read
 
 ALL = -1  # as an instant: every one of the timeline
 _BEFORE = -2  # any frame before the scene's first: nothing has begun
@@ -411,7 +411,7 @@ class Reached:
                 self._need_seen(n, c, t)
         if isinstance(n, Table):  # which is written whole, a column that nothing reads too
             self._read(n, n.expressions(), t, t)
-        elif isinstance(n, Copies):  # and worked out at the time of what copies by it
+        elif isinstance(n, (Copies, Lines)):  # and worked out at the time of what copies by it, or is a line through it
             self._read(n, n.table.expressions(), t, t)
         if n.NAMES:  # what paints it; of a picture, all that its source draws
             for c in n.named():

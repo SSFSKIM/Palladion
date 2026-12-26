@@ -266,6 +266,7 @@ class PropertyId(object):
     AnisotropyTurn = 83
     Sheen = 84
     SheenRoughness = 85
+    MotionBlur = 86
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -557,6 +558,11 @@ class ColumnSource(object):
     Formula = 2
 
 
+class LineWidth(object):
+    Frame = 0
+    Space = 1
+
+
 class NodeKind(object):
     NONE = 0
     Group = 1
@@ -600,6 +606,7 @@ class NodeKind(object):
     Density = 39
     FrameFinish = 40
     Footage = 41
+    Lines = 42
 
 
 # How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -8381,6 +8388,224 @@ def CopiesAddWhich(builder, which):
     builder.PrependUint32Slot(5, which, 4294967295)
 
 def CopiesEnd(builder):
+    return builder.EndObject()
+
+
+
+# Lines in a 3D scene, and points of light: so thin that they have a width and a colour and no other shape. A row of `table`
+# is a point; rows that follow one another in a line are joined by straight pieces, whose corners show when a camera comes
+# close: how many rows there are is their maker's to choose, up to 2^20 of all lines and their copies in a frame, and 2^24 of
+# all its shutter steps. Between two rows a width runs evenly, and a colour as its
+# column's kind mixes two samples: a Color in the encoded values, a Light in linear light; the node's own multiplies after.
+# One narrower than a pixel is a pixel wide, its light and its cover spread over that (root I4).
+# Where two cross, the nearer piece lies over the farther by where the middles of the two are, so a long straight line that
+# others pass behind and before takes several rows. Where the two touch in space, as lines of one plane
+# do, the later in the scene lies over the earlier; of one node, the later row.
+#
+# DisplayReferred, it is a drawing: StrokeColor times StrokeOpacity is what is shown, no light, look or haze on it. Else it is
+# light of its own, Emission; with a BaseColor over 0 it is lit too, as a round thread. StrokeWidth, Opacity, TrimStart to
+# TrimEnd (the share of every line that is there) and MotionBlur are both kinds'. Solids hide it.
+class Lines(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Lines()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsLines(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def LinesBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Lines
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Lines
+    def Table(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Lines
+    def Place(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Lines
+    def Line(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # Lines
+    def Dots(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # Lines
+    def Closed(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # Of Frame, the width is of the frame that its camera shows, a second camera's too, and no scale changes it, a copy's
+    # neither. Of Space it is scaled as all of its space is.
+    # Lines
+    def WidthIn(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # Lines
+    def Cap(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 1
+
+    # Lines
+    def Covers(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return True
+
+    # Lines
+    def CastsShadows(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # How far motion may smear it across itself, in its own widths, its light staying the same; 0: as far as it goes. At a
+    # point of a line let d be the way across itself that it goes within its share of the shutter, and w its width after "at
+    # least a pixel": its poses then move about the middle by the factor min(1, most_smear * w / |d|).
+    # Lines
+    def MostSmear(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # Lines
+    def Width(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # Lines
+    def Color(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # Lines
+    def Light(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # Lines
+    def Shown(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # Lines
+    def Start(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # Lines
+    def End(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # Lines
+    def Along(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+def LinesStart(builder):
+    builder.StartObject(17)
+
+def LinesAddTable(builder, table):
+    builder.PrependUint32Slot(0, table, 0)
+
+def LinesAddPlace(builder, place):
+    builder.PrependUint32Slot(1, place, 0)
+
+def LinesAddLine(builder, line):
+    builder.PrependUint32Slot(2, line, 4294967295)
+
+def LinesAddDots(builder, dots):
+    builder.PrependBoolSlot(3, dots, 0)
+
+def LinesAddClosed(builder, closed):
+    builder.PrependBoolSlot(4, closed, 0)
+
+def LinesAddWidthIn(builder, widthIn):
+    builder.PrependUint8Slot(5, widthIn, 0)
+
+def LinesAddCap(builder, cap):
+    builder.PrependUint8Slot(6, cap, 1)
+
+def LinesAddCovers(builder, covers):
+    builder.PrependBoolSlot(7, covers, 1)
+
+def LinesAddCastsShadows(builder, castsShadows):
+    builder.PrependBoolSlot(8, castsShadows, 0)
+
+def LinesAddMostSmear(builder, mostSmear):
+    builder.PrependFloat64Slot(9, mostSmear, 0.0)
+
+def LinesAddWidth(builder, width):
+    builder.PrependUint32Slot(10, width, 4294967295)
+
+def LinesAddColor(builder, color):
+    builder.PrependUint32Slot(11, color, 4294967295)
+
+def LinesAddLight(builder, light):
+    builder.PrependUint32Slot(12, light, 4294967295)
+
+def LinesAddShown(builder, shown):
+    builder.PrependUint32Slot(13, shown, 4294967295)
+
+def LinesAddStart(builder, start):
+    builder.PrependUint32Slot(14, start, 4294967295)
+
+def LinesAddEnd(builder, end):
+    builder.PrependUint32Slot(15, end, 4294967295)
+
+def LinesAddAlong(builder, along):
+    builder.PrependUint32Slot(16, along, 4294967295)
+
+def LinesEnd(builder):
     return builder.EndObject()
 
 

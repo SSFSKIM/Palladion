@@ -21,7 +21,7 @@ def refuse_beside(what: str, name: str, material) -> None:
 
 def worn_material(node):
     """The `ShaderMaterial` that `node` is made of, or None."""
-    return None if node.shader is None else node.shader.__dict__.get("_from")
+    return None if getattr(node, "shader", None) is None else node.shader.__dict__.get("_from")
 
 
 def refuse_color(what: str, node) -> None:

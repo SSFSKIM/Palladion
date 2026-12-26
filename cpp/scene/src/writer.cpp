@@ -71,6 +71,12 @@ void collapse(std::vector<Mat4>& v) {
   if (std::all_of(v.begin(), v.end(), [&](const Mat4& m) { return same_bits(m, v[0]); })) v.resize(1);
 }
 
+/// A drawn colour's channel in linear light, held to 0 .. 1 as a stroke's is.
+float decoded(double v) {
+  v = v >= 0 ? std::min(v, 1.0) : v < 0 ? 0.0 : v;
+  return f32(v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4));
+}
+
 /// The surface's u, v on an image that `place` puts there, its first row at 0. One with no width or height is its middle.
 Affine2 to_image(const Affine2d& p) {
   const double det = p[0] * p[3] - p[1] * p[2];
@@ -387,10 +393,9 @@ eval::Mat4 Writer::below(const Scene& sc, std::uint32_t i, std::uint32_t above) 
   return m;
 }
 
-void Writer::step(eval::RowWorking& rows, const Scene& sc, std::uint32_t copies) const {
-  const Scene its = e_.seen_by(sc, copies);
-  const auto& along = node(sc, copies).along;
-  rows.step({its.time, its.reads, along ? std::span<const double>(*along) : std::span<const double>{}});
+void Writer::step(eval::RowWorking& rows, const Scene& sc, std::uint32_t i) const {
+  const Scene its = e_.seen_by(sc, i);
+  rows.step(eval::rows_at(its.time, its.reads, node(sc, i).along));
 }
 
 Writer::Rows3 Writer::rows3(const Scene& sc, std::uint32_t copies) const {
@@ -438,6 +443,13 @@ void Writer::sections_at(const Scene& sc) {
   for (Copied3& c : copied3_) c.below.push_back(mat4f(below(sc, c.node, rows3_[c.rows].node)));
   for (Placed& p : cards3_) p.per_step.push_back(mat4f(relative(world(at(sc, p.node), Reader::W9))));
   for (std::size_t k = 0; k < airs3_.size(); ++k) scene3_->densities[k].pose.push_back(pose(sc, airs3_[k]));
+  for (std::size_t k = 0; k < lines3_.size(); ++k) {
+    Lines& l = scene3_->lines[k];
+    const EvaluatedNode& n = node(sc, lines3_[k].node);
+    step(lines3_[k].places, sc, lines3_[k].node);
+    l.pose.push_back(pose(sc, lines3_[k].node));
+    l.part.push_back({f32(clamp01(n[P::TrimStart][0])), f32(clamp01(n[P::TrimEnd][0]))});
+  }
   if (shows3_) {
     const std::uint32_t cam = std::uint32_t(e_.camera);
     const eval::NodePrep& p = prep(cam);
@@ -3310,11 +3322,7 @@ void Writer::tier1_opening(const Scene& s0) {
       }
       if (d->kind == Draw3::Kind::Kernel)
         kernels3_.push_back({i, std::uint32_t(runs3_.size()), std::uint32_t(draws.size()), {}});
-      if (const std::int32_t over = prep(i).copied; over >= 0) {
-        auto at = std::find_if(rows3_.begin(), rows3_.end(), [&](const Rows3& r) { return r.node == std::uint32_t(over); });
-        if (at == rows3_.end()) at = rows3_.insert(at, rows3(s0, std::uint32_t(over)));
-        copied3_.push_back({i, std::uint32_t(runs3_.size()), std::uint32_t(draws.size()), std::uint32_t(at - rows3_.begin()), {}});
-      }
+      if (prep(i).copied >= 0) copied3_.push_back({i, std::uint32_t(runs3_.size()), std::uint32_t(draws.size()), rows_over(s0, i), {}});
       own3_.push_back(i);
       draws.push_back(std::move(*d));
     }
@@ -3330,6 +3338,20 @@ void Writer::tier1_opening(const Scene& s0) {
   }
   for (const std::uint32_t i : o_.densities)
     if (auto a = density(s0, i)) airs3_.push_back(i), t.densities.push_back(std::move(*a));
+  for (const std::uint32_t i : o_.lines) {
+    auto l = lines(s0, i);
+    if (!l) continue;
+    if (prep(i).copied >= 0) copied3_.push_back({i, Copied3::kLines, std::uint32_t(t.lines.size()), rows_over(s0, i), {}});
+    lines3_.push_back({i, {e_.rows, prep(i).space_lines->places}});
+    t.lines.push_back(std::move(*l));
+  }
+}
+
+std::uint32_t Writer::rows_over(const Scene& s0, std::uint32_t i) {
+  const std::uint32_t over = std::uint32_t(prep(i).copied);
+  auto at = std::find_if(rows3_.begin(), rows3_.end(), [&](const Rows3& r) { return r.node == over; });
+  if (at == rows3_.end()) at = rows3_.insert(at, rows3(s0, over));
+  return std::uint32_t(at - rows3_.begin());
 }
 
 void Writer::tier1_first() {
@@ -3346,12 +3368,14 @@ void Writer::tier1_first() {
   for (Copied3& c : copied3_) c.below.clear();
   for (Placed& p : cards3_) p.per_step.clear();
   for (Density& a : scene3_->densities) a.pose.clear();
+  for (Lines3& l : lines3_) l.places = {e_.rows, prep(l.node).space_lines->places};
+  for (Lines& l : scene3_->lines) l.pose.clear(), l.part.clear();
   camera_steps_.clear();
   sky3_.clear();
   for (Run& r : runs3_)
     if (r.part >= 0 && !r.shared)
       if (const auto& shown = shared_run3(std::uint32_t(r.part))->made) r.shared = {shown, shown->run.get()}, r.drawn = &shown->drawn;
-  shows3_ = !scene3_->cards.empty() || !scene3_->densities.empty() || sees_sky(*scenes_[0]) || std::ranges::any_of(runs3_, &Run::shows);
+  shows3_ = !scene3_->cards.empty() || !scene3_->densities.empty() || !scene3_->lines.empty() || sees_sky(*scenes_[0]) || std::ranges::any_of(runs3_, &Run::shows);
   if (!shows3_) return;
   if (light_) light_->clear();
   else light_.emplace(e_, o_.lights);
@@ -3366,7 +3390,7 @@ void Writer::tier1_first() {
 
 namespace {
 
-/// Ink is drawn unlit: what light there is, and its look, shows on scene-referred draws, cards and densities alone.
+/// Ink is drawn unlit: what light there is, and its look, shows on scene-referred draws, cards, densities and lines alone.
 bool shows_light(const Scene3& s) {
   return std::any_of(s.runs.begin(), s.runs.end(), [](const Scene3::Placed& p) { return p.run->lit; }) ||
          std::any_of(s.cards.begin(), s.cards.end(), [](const Card& c) { return c.domain == S::RadiometricDomain::SceneReferred; }) ||
@@ -3394,7 +3418,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     made->places = places[c.rows];
     collapse(c.below);
     made->below = std::move(c.below);
-    runs3_[c.run].draws[c.draw].copied = std::move(made);
+    (c.run == Copied3::kLines ? t.lines[c.draw].copied : runs3_[c.run].draws[c.draw].copied) = std::move(made);
   }
   std::size_t at = 0;  // the draw's place in own3_
   FrameBlock* const memory = ctx_.blocks && n ? &block() : nullptr;
@@ -3456,9 +3480,17 @@ std::shared_ptr<const Scene3> Writer::tier1() {
       if (boxes_) drawn_.push_back({std::uint32_t(e_.sky_picture), {}});
     }
   }
-  if (!t.runs.empty() || !t.densities.empty()) t.origin = origin_;
-  for (Density& a : t.densities)
-    if (std::ranges::all_of(a.pose, [&](const Pose& p) { return same_bits(seen_from(p, origin_), seen_from(a.pose[0], origin_)); })) a.pose.resize(1);
+  if (!t.runs.empty() || !t.densities.empty() || !t.lines.empty()) t.origin = origin_;
+  const auto stands = [&](std::vector<Pose>& pose) {
+    if (std::ranges::all_of(pose, [&](const Pose& p) { return same_bits(seen_from(p, origin_), seen_from(pose[0], origin_)); })) pose.resize(1);
+  };
+  for (Density& a : t.densities) stands(a.pose);
+  for (std::size_t k = 0; k < t.lines.size(); ++k) {
+    Lines& l = t.lines[k];
+    l.places = std::make_shared<const eval::RowWork>(lines3_[k].places.done());
+    stands(l.pose);
+    if (std::ranges::all_of(l.part, [&](const Vec2& p) { return same_bits(p, l.part[0]); })) l.part.resize(1);
+  }
   for (std::size_t c = 0; c < t.cards.size(); ++c) {
     collapse(cards3_[c].per_step);
     t.cards[c].plane = std::move(cards3_[c].per_step);
@@ -3577,6 +3609,36 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
   a.entity = p.entity;
   if (!(a.amount > 0) || (!a.covers && a.color == Vec3{})) return std::nullopt;  // a NaN shows nothing
   return a;
+}
+
+std::optional<Lines> Writer::lines(const Scene& s0, std::uint32_t i) {
+  // At the opening; its places, its poses and its parts per step are added by sections_at, and what it is copied for by tier1().
+  static_assert(std::size_t(Lines::kOf) == eval::kLineValues && int(Lines::Line) == int(eval::LineValue::Line) && int(Lines::Along) == int(eval::LineValue::Along) &&
+                Lines::kNone == eval::kNone);
+  const eval::NodePrep& p = prep(i);
+  const eval::NodePrep::SpaceLinesPrep& said = *p.space_lines;
+  const EvaluatedNode& n = node(s0, i);
+  if (!n.visible) return std::nullopt;
+  Lines l;
+  l.domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;
+  const bool drawn = l.domain == S::RadiometricDomain::DisplayReferred;
+  const auto& color = n[drawn ? P::StrokeColor : P::Emission];
+  for (std::size_t c = 0; c < 3; ++c) l.color[c] = drawn ? decoded(color[c]) : std::max(f32(color[c]), 0.f);
+  l.opacity = f32(clamp01(n.opacity) * (drawn ? clamp01(n[P::StrokeOpacity][0]) : 1));
+  l.width = f32(stroke_width(at(s0, i), Reader::W9));
+  l.covers = said.covers;
+  if (!(l.opacity > 0) || !(l.width > 0) || (!l.covers && l.color == Vec3{})) return std::nullopt;  // a NaN shows nothing
+  l.values = said.values, l.origin = said.origin, l.rows = said.rows;
+  l.color_width = said.color_width, l.color_encoded = said.color_encoded;
+  l.dots = said.dots, l.closed = said.closed, l.in_space = said.in_space, l.cap = said.cap;
+  l.most_smear = said.most_smear, l.blur = f32(clamp01(n[P::MotionBlur][0]));
+  l.entity = p.entity;
+  if (said.looks) {
+    eval::RowWorking looks(e_.rows, said.looks);
+    step(looks, s0, i);
+    l.looks = std::make_shared<const eval::RowWork>(looks.done());
+  }
+  return l;
 }
 
 std::optional<Card> Writer::card(const Scene& s0, std::size_t k) {

@@ -67,6 +67,11 @@ inline constexpr char kFinishSource[] = "engine.finish.source", kFinish[] = "eng
 /// The composed light and its small picture in one product, for a drawing step that writes both: RGBA16Float, then
 /// glow_source.slang's records, ceil(width / 4) a row, glow_source_bytes in all.
 inline constexpr char kFinishLight[] = "finish.light.v1";
+/// The composed light beside pictures of what lines there are in 3D, for engine.finish.source3d, which begins the lines' glow from them: a frame
+/// whose shutter is looked up in few views has its lines in none of those (view3d's lines_step.h). Of the lines that are light, their light with the
+/// cover over the whole shutter, and its shares; and the same of those that are shown as they are. The finish reads the light.
+inline constexpr char kLinedPicture[] = "picture.lines.v1";
+inline constexpr std::uint32_t kLinedPictures = 4;
 /// The small picture alone.
 inline constexpr char kGlowSource[] = "finish.glow-source.v1";
 std::uint64_t glow_source_bytes(std::uint32_t width, std::uint32_t height);

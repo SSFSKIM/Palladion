@@ -4,6 +4,7 @@ a colour reads of the scene's surfaces; and the looks by name."""
 
 from __future__ import annotations
 
+import contextlib
 import math
 from collections.abc import Callable
 from contextvars import ContextVar
@@ -11,7 +12,7 @@ from contextvars import ContextVar
 import numpy as np
 
 from palladion.core import nodes as N
-from palladion.core.tables import NUMBER, ROW, Copies
+from palladion.core.tables import NUMBER, ROW, Copies, Lines
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import MOMENTS, STOPS, Expr, Op, _Eval
 from palladion.ir import schema_fb as fb
@@ -485,6 +486,21 @@ def _rows_of(order: list[tuple[N.Node, int]], n: N.Node, parent: int, copied: li
     return copied[parent] if parent >= 0 else None
 
 
+def _along_line(n: Lines, most: int = 64) -> np.ndarray:
+    """Points of a line in space, enough to tell how far it reaches: the corners of the box about its rows, or where a formula says
+    them, some of the rows; without those that the authored values do not give."""
+    place = next(k for k, c in enumerate(n.table.columns) if c.name == n.by["place"])
+    if (values := n.table.columns[place].values) is not None:
+        low, high = values.min(axis=0), values.max(axis=0)
+        return np.array([[(low, high)[i >> k & 1][k] for k in range(3)] for i in range(8)], float)
+    out = []
+    for r in np.unique(np.linspace(0, n.table.rows - 1, min(n.table.rows, most)).astype(int)):
+        with contextlib.suppress(_Unknown, RecursionError):
+            of = _OfRow(n.table, int(r))
+            out.append([float(of.read(place, k)) for k in range(3)])
+    return np.array(out, float).reshape(-1, 3)
+
+
 def _in(above: np.ndarray | None, place: np.ndarray) -> np.ndarray:
     if above is None:  # nobody can say yet where it stands
         raise _Unknown
@@ -493,10 +509,10 @@ def _in(above: np.ndarray | None, place: np.ndarray) -> np.ndarray:
 
 def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
     """The middle and the size, from there to the rim, of the lit surfaces that the first camera has in its picture as the
-    scene starts: of all of them where none is, or where the authored values do not say what it sees. One that they do not
-    place is left out. With none at all, the middle of the drawings that light falls on, whose sizes are not known here: as
-    large as half the camera's picture is at their distance."""
-    start, places, inherited, points, drawn, copied, camera = _Start(), [], [], [], [], [], None
+    scene starts, and of the lines in space among them, along which things go: of all of them where none is, or where the authored
+    values do not say what it sees. One that they do not place is left out. With no surface at all, the middle of the drawings
+    that light falls on, whose sizes are not known here: as large as half the camera's picture is at their distance."""
+    start, places, inherited, points, drawn, copied, camera, lined = _Start(), [], [], [], [], [], None, []
     for n, parent in order:
         above = inherited[parent] if parent >= 0 else (0, 0)
         inherited.append((n.embedding or above[0], n.domain or above[1]))
@@ -510,6 +526,8 @@ def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
             camera = n, place
         if place is not None and _drawing_in_light(n, *inherited[-1]):
             drawn.append(place[:3, 3])
+        if place is not None and isinstance(n, Lines) and copied[-1] is None:
+            lined.append(_along_line(n) @ place[:3, :3].T + place[:3, 3])
         if place is None or not isinstance(n, N.Surface) or inherited[-1][1] == fb.RadiometricDomain.DisplayReferred:
             continue
         try:
@@ -528,7 +546,7 @@ def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
         inside = lambda at: _in_picture(at @ back[:3, :3].T + back[:3, 3], half, wide)  # noqa: E731
     except (TypeError, _Unknown, RecursionError, np.linalg.LinAlgError):
         place = None
-    at = np.concatenate(points) if points else np.zeros((0, 3))
+    at = np.concatenate(points + lined) if points else np.zeros((0, 3))
     at = at[np.isfinite(at).all(axis=1)]
     if inside is not None and (seen := inside(at)).any():
         at = at[seen]

@@ -419,7 +419,7 @@ class Preparer {
   bool pictures_seen();
   void groups();
   void lamp_reach();
-  void copies();
+  void rows();
   void layers(const S::ScenePackage& pkg);
   void shared_curves();
   void timed_curves();
@@ -604,7 +604,7 @@ bool Preparer::run() {
   typeset_.emplace(pkg);
   for (std::uint32_t i = 0; i < count; ++i)
     if (comp_->nodes()->Get(i)->kind_type() == S::NodeKind::Glyph) glyph_parents_.insert(comp_->nodes()->Get(i)->parent());
-  if (const auto* nodes = comp_->nodes(); nodes && std::any_of(nodes->begin(), nodes->end(), [](const S::Node* n) { return n->kind_as_Copies(); })) {
+  if (const auto* nodes = comp_->nodes(); nodes && std::any_of(nodes->begin(), nodes->end(), [](const S::Node* n) { return n->kind_as_Copies() || n->kind_as_Lines(); })) {
     std::string error;
     auto rows = RowTables::open(pkg, e_.graph, resources, error);
     if (!rows) return invalid(error);
@@ -689,7 +689,7 @@ bool Preparer::run() {
     }
   }
   if (!tracks()) return false;
-  copies();
+  rows();
   for (NodePrep& p : e_.nodes) {
     p.clipped_curve = p.clipped_curve && clips_curve(p);
     // Below a layer a curve is drawn whole: what the camera shows of it is not what its place in the layout would.
@@ -785,17 +785,17 @@ bool Preparer::run() {
   bool three_d = e_.sees_sky();
   for (std::uint32_t i = 0; i < count; ++i) {
     const NodePrep& n = e_.nodes[i];
-    if (n.kind == S::NodeKind::Surface || n.kind == S::NodeKind::Density || (n.draws_2d() && n.card >= 0)) three_d = true;
+    if (n.in_space() || (n.draws_2d() && n.card >= 0)) three_d = true;
   }
   if (three_d && e_.camera < 0)
-    return unsupported("the scene has 3D content (a Surface, a Density, an in-world card or a sky's picture) and no Camera; add a Camera node", -1);
+    return unsupported("the scene has 3D content (a Surface, a Density, a Lines, an in-world card or a sky's picture) and no Camera; add a Camera node", -1);
   if (!e_.unbaked.empty()) {
     // What the realizer reads (frame_snapshot.cpp): the 2D draws, the surfaces and the
     // in-world cards; and only where Tier 1 can hold a draw or a card, the camera it
     // uses (the first) and the lights.
     for (std::uint32_t i = 0; i < count; ++i) {
       const NodePrep& p = e_.nodes[i];
-      if (p.kind == S::NodeKind::Surface || p.kind == S::NodeKind::Density || p.card == std::int32_t(i) || p.draws_2d()) e_.snapshot_nodes.push_back(i);
+      if (p.in_space() || p.card == std::int32_t(i) || p.draws_2d()) e_.snapshot_nodes.push_back(i);
       p.each_paint([&](const NodePrep::PaintPrep& use) {
         e_.snapshot_nodes.push_back(use.node);
         e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use.stops.begin(), use.stops.end());
@@ -1125,7 +1125,19 @@ bool Preparer::node(std::uint32_t i) {
       return true;
     case S::NodeKind::Copies: {
       const S::Copies& c = *n.kind_as_Copies();
-      p.copies = std::make_shared<const NodePrep::CopiesPrep>(NodePrep::CopiesPrep{c.table(), nullptr, nullptr, {}});  // copies() has the rest
+      auto made = std::make_shared<NodePrep::CopiesPrep>();
+      made->table = c.table();
+      p.copies = std::move(made);  // rows() has the rest
+      return true;
+    }
+    case S::NodeKind::Lines: {
+      const S::Lines& l = *n.kind_as_Lines();
+      auto made = std::make_shared<NodePrep::SpaceLinesPrep>();
+      made->table = l.table(), made->lines = &l;
+      made->dots = l.dots(), made->closed = l.closed(), made->covers = l.covers(), made->in_space = l.width_in() == S::LineWidth::Space;
+      made->cap = l.cap(), made->most_smear = float(l.most_smear());
+      p.space_lines = std::move(made);  // rows() has the rest
+      e_.space_lines = true;
       return true;
     }
     case S::NodeKind::Form: {  // its marks, as an ExprPath's points
@@ -1401,8 +1413,36 @@ bool Preparer::paints(std::uint32_t i) {
   return ok;
 }
 
-/// What each Copies asks of its table's rows, once every node is there.
-void Preparer::copies() {
+/// What each Copies and each Lines asks of its table's rows, once every node is there.
+void Preparer::rows() {
+  const auto follow = [&](std::uint32_t i, NodePrep::RowsPrep& made) {
+    RowSources from = row_sources(*comp_, e_.graph, i);
+    made.time = timed(from.outputs);
+    made.outputs = std::move(from.outputs);
+    for (const std::uint32_t t : from.tables)
+      if (e_.rows->table(t)->samples()) made.tables.push_back(t);
+  };
+  for (std::uint32_t i = 0; e_.space_lines && i < e_.nodes.size(); ++i) {
+    if (!e_.nodes[i].space_lines) continue;
+    auto made = std::make_shared<NodePrep::SpaceLinesPrep>(*e_.nodes[i].space_lines);
+    const auto columns = line_columns(*comp_->nodes()->Get(i)->kind_as_Lines());
+    std::vector<std::uint32_t> places, looks;
+    for (std::size_t v = 0; v < kLineValues; ++v) {
+      if (columns[v] == kNone) continue;
+      auto& ask = line_value_moves(LineValue(v)) ? places : looks;
+      made->values[v] = std::uint32_t(ask.size());
+      ask.push_back(columns[v]);
+    }
+    made->places = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, places, made->values[std::size_t(LineValue::Place)]));
+    if (!looks.empty()) made->looks = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, looks));
+    const RowTable& table = *e_.rows->table(made->table);
+    made->rows = table.rows();
+    const std::uint32_t color = columns[std::size_t(LineValue::Color)];
+    made->origin = made->places->origin;
+    if (color != kNone) made->color_width = std::uint8_t(e_.rows->width(made->table, color)), made->color_encoded = e_.rows->kind(made->table, color) == S::ColumnKind::Color;
+    follow(i, *made);
+    e_.nodes[i].space_lines = std::move(made);
+  }
   for (std::uint32_t i = 0; e_.rows && i < e_.nodes.size(); ++i) {
     if (!e_.nodes[i].copies) continue;
     auto made = std::make_shared<NodePrep::CopiesPrep>(*e_.nodes[i].copies);
@@ -1413,11 +1453,7 @@ void Preparer::copies() {
         if (e_.nodes[k].copied == std::int32_t(i))
           if (const std::uint32_t column = e_.rows->own(k, id); column != kNone) columns.push_back(column), made->look_of.push_back({k, id});
     if (!columns.empty()) made->looks = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, columns));
-    RowSources from = row_sources(*comp_, e_.graph, i);
-    made->time = timed(from.outputs);
-    made->outputs = std::move(from.outputs);
-    for (const std::uint32_t t : from.tables)
-      if (e_.rows->table(t)->samples()) made->tables.push_back(t);
+    follow(i, *made);
     e_.nodes[i].copies = std::move(made);
   }
 }
@@ -2719,11 +2755,17 @@ std::array<double, 6> SceneEvaluator::Impl::read_box(const ReadEntry& e, const S
   // frame: R(m) of each node of the subtree, one product of locals per node
   // (relative continues from its parent's, which this state holds).
   if (!box_masked.empty() && box_masked[e.node]) return {nan, nan, nan, nan, nan, nan};
-  std::vector<double> grid;  // a formula surface's points, until the next node's
+  std::vector<double> grid;  // a formula surface's points or a Lines', until the next node's
   return subtree_box(
       e.node, e.channel == S::ReadChannel::AnchorBox, scene, content,
       [&](std::uint32_t m) -> std::optional<LocalPath> {
         const NodeGeometry& g = scene.node(m).geometry;
+        if (nodes[m].space_lines) {
+          const auto trim = [&](S::PropertyId id) { return scene.node(m).properties[std::size_t(id)][0]; };
+          const StepScene its = seen_by(scene, m);
+          line_points(*nodes[m].space_lines->lines, *rows, rows_at(its.time, its.reads, scene.node(m).along), trim(S::PropertyId::TrimStart), trim(S::PropertyId::TrimEnd), grid);
+          return LocalPath{{}, {}, grid};
+        }
         if (g.kind == NodeGeometry::Kind::Path && g.path)
           return LocalPath{g.path->verbs, g.path->points, {},
                            nodes[m].drawn(scene.node(m)).curve && curve_form(*this, nodes[m]) == CurveForm::Cubics};
@@ -3273,18 +3315,18 @@ auto taken_at(const SceneEvaluator::Impl& e, const StepScene& scene, std::uint32
   return take(StepScene(state.views->scene(c, e.domain(state, scene.reader), steps)));
 }
 
-/// EvaluatedNode::along of a Copies.
-std::shared_ptr<const std::vector<double>> tables_stand(const SceneEvaluator::Impl& e, const NodePrep::CopiesPrep& copies, const StepScene& scene) {
+/// EvaluatedNode::along of a Copies or a Lines, whose rows these are.
+std::shared_ptr<const std::vector<double>> tables_stand(const SceneEvaluator::Impl& e, const NodePrep::RowsPrep& of, const StepScene& scene) {
   constexpr S::PropertyId stands[] = {S::PropertyId::SampleTime};
   return taken_at(
-      e, scene, copies.seen_from, copies.further_in,
+      e, scene, of.seen_from, of.further_in,
       [&](auto&& values, auto&&, auto&&) {
-        for (const std::uint32_t t : copies.tables) values(t, stands);
+        for (const std::uint32_t t : of.tables) values(t, stands);
       },
       [&](const StepScene& at) {
         const std::vector<std::uint32_t>& all = e.rows->nodes();
         auto out = std::make_shared<std::vector<double>>(all.size(), 0.0);
-        for (const std::uint32_t t : copies.tables)
+        for (const std::uint32_t t : of.tables)
           (*out)[std::size_t(std::ranges::lower_bound(all, t) - all.begin())] = at.node(t)[S::PropertyId::SampleTime][0];
         return std::shared_ptr<const std::vector<double>>(std::move(out));
       });
@@ -3409,7 +3451,7 @@ void SceneEvaluator::Impl::run_step_at(const StepScene& scene, std::size_t s, st
       Bounds box;
       const std::shared_ptr<EvaluatedPath>* points = formulas ? formulas->path(std::uint32_t(s), t, box) : nullptr;
       run_geometry(scene, std::uint32_t(i), t, activation, true, points, &box);
-      if (const auto& c = nodes[i].copies; c && !c->tables.empty()) n.along = tables_stand(*this, *c, scene);
+      if (const auto* rows = nodes[i].by_rows(); rows && !rows->tables.empty()) n.along = tables_stand(*this, *rows, scene);
       break;
     }
     case EvalStep::Kind::Gradient:
@@ -3843,7 +3885,7 @@ std::int64_t SceneEvaluator::duration() const { return impl_->duration; }
 bool SceneEvaluator::draws_3d() const {
   if (impl_->sees_sky()) return true;
   for (std::size_t i = 0; i < impl_->nodes.size(); ++i)
-    if (const NodePrep& p = impl_->nodes[i]; p.kind == schema::NodeKind::Surface || p.kind == schema::NodeKind::Density || p.card == std::int32_t(i)) return true;
+    if (const NodePrep& p = impl_->nodes[i]; p.in_space() || p.card == std::int32_t(i)) return true;
   return false;
 }
 std::int32_t SceneEvaluator::colored_by_vertices() const {

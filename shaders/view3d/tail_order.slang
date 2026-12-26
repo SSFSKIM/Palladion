@@ -106,7 +106,7 @@ uint tailFold(uint s, uint limit, TAIL_ACC acc) {
         if ((tailMask(n) & (1u << s)) == 0) continue;
         Frag f = tailFrag(n, s);
         if (!sameKey(prev, f)) {
-            under(acc, f);
+            layerOn(acc, f);
             ++layers;
             prev = f;
         }

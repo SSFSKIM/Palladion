@@ -43,7 +43,7 @@ enum PropertyId : ushort {
   StrokeColor = 9,    // 3: sRGB-encoded
   StrokeOpacity = 10, // 1
   StrokeWidth = 11,   // 1: frame units, applied after the transform
-  BaseColor = 12,     // 3: linear reflectance, sRGB primaries
+  BaseColor = 12,     // 3: linear reflectance, sRGB primaries. A Lines that states none reflects nothing
   Metalness = 13,     // 1
   Roughness = 14,     // 1
   Emission = 15,      // 3: scene-linear radiance
@@ -161,6 +161,8 @@ enum PropertyId : ushort {
                       // moves with u) towards the way across it. Base 0
   Sheen = 84,         // 3: the soft bright rim that fibres standing off it give, as velvet's, a linear colour held to [0, 1]. Base 0
   SheenRoughness = 85, // 1: how wide that is, held to [0, 1]. Base 0.3
+  MotionBlur = 86,    // 1: the share of the shutter, about its middle, that the node is seen for: 1 as filmed, 0 sharp. What
+                      // it sends is still the whole shutter's: only the way is shorter. Base 1; held between 0 and 1.
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -1446,6 +1448,55 @@ table Copies {
   which:uint = 4294967295 (id: 5);
 }
 
+enum LineWidth : ubyte {
+  Frame = 0,  // units of the frame, as every stroke's: as wide on the screen wherever the line stands
+  Space = 1,  // units of the node's own space, across: a round thread of that thickness
+}
+
+/// Lines in a 3D scene, and points of light: so thin that they have a width and a colour and no other shape. A row of `table`
+/// is a point; rows that follow one another in a line are joined by straight pieces, whose corners show when a camera comes
+/// close: how many rows there are is their maker's to choose, up to 2^20 of all lines and their copies in a frame, and 2^24 of
+/// all its shutter steps. Between two rows a width runs evenly, and a colour as its
+/// column's kind mixes two samples: a Color in the encoded values, a Light in linear light; the node's own multiplies after.
+/// One narrower than a pixel is a pixel wide, its light and its cover spread over that (root I4).
+/// Where two cross, the nearer piece lies over the farther by where the middles of the two are, so a long straight line that
+/// others pass behind and before takes several rows. Where the two touch in space, as lines of one plane
+/// do, the later in the scene lies over the earlier; of one node, the later row.
+///
+/// DisplayReferred, it is a drawing: StrokeColor times StrokeOpacity is what is shown, no light, look or haze on it. Else it is
+/// light of its own, Emission; with a BaseColor over 0 it is lit too, as a round thread. StrokeWidth, Opacity, TrimStart to
+/// TrimEnd (the share of every line that is there) and MotionBlur are both kinds'. Solids hide it.
+table Lines {
+  table:uint (id: 0);               // the node; the columns below are its own, 0xFFFFFFFF for none
+  place:uint (id: 1);               // a Place 3 wide, in this node's space
+  line:uint = 4294967295 (id: 2);   // a Whole 1 wide: rows that follow one another and have the same are one line.
+                                    // None: all rows are one. A row that is not there parts its line in two
+  dots:bool (id: 3);                // no row is joined to another: stars, sparks. StrokeWidth is how large each is
+  closed:bool (id: 4);              // the last row of each line is joined to its first, where all of its rows are there
+  /// Of Frame, the width is of the frame that its camera shows, a second camera's too, and no scale changes it, a copy's
+  /// neither. Of Space it is scaled as all of its space is.
+  width_in:LineWidth (id: 5);
+  cap:LineCap = Round (id: 6);
+  covers:bool = true (id: 7);       // it hides what is behind it by its opacity. False: it adds its light; a drawn one then
+                                    // adds as the blend mode Screen does
+  casts_shadows:bool (id: 8);
+  /// How far motion may smear it across itself, in its own widths, its light staying the same; 0: as far as it goes. At a
+  /// point of a line let d be the way across itself that it goes within its share of the shutter, and w its width after "at
+  /// least a pixel": its poses then move about the middle by the factor min(1, most_smear * w / |d|).
+  most_smear:double (id: 9);
+  // Of each row; the node's own multiplies them.
+  width:uint = 4294967295 (id: 10); // a Number 1 wide, times StrokeWidth
+  color:uint = 4294967295 (id: 11); // a Color or a Light 3 or 4 wide, times StrokeColor or Emission in linear light; a fourth
+                                    // is an opacity
+  light:uint = 4294967295 (id: 12); // a Number 1 wide, times Emission; not of a drawn one
+  shown:uint = 4294967295 (id: 13); // a Number or a Whole 1 wide: at 0 the row is not there
+  // Of each line, read at its first row.
+  start:uint = 4294967295 (id: 14); // Numbers 1 wide, in place of TrimStart and TrimEnd
+  end:uint = 4294967295 (id: 15);
+  along:uint = 4294967295 (id: 16); // a Number 1 wide, 0 at a line's first row to 1 at its last, never falling: how the two are
+                                    // counted. None: by the rows, evenly
+}
+
 // Reserved for Phases 2-5 (root I2): tagged slots, empty until their phase.
 table SubdivMesh {}
 table VolumeField {}
@@ -1478,6 +1529,7 @@ union NodeKind {
   Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
   Edge, EdgePlace, Copies, SampledField,
   Density, FrameFinish, Footage,
+  Lines,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that

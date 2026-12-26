@@ -114,7 +114,7 @@ _PART = {"roughness": 1, "metalness": 2}
 
 
 def _map(node, kind: str):
-    return next((m for m in node.maps if m.kind == kind), None)
+    return next((m for m in getattr(node, "maps", ()) if m.kind == kind), None)  # a line has none
 
 
 def worn(node, kind: str):

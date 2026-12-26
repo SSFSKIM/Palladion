@@ -676,8 +676,9 @@ def test_marks_grow_with_the_changes_of_each_pair_alone(film):
                                                            ["s0", "s1", "s2", "s3"]]
 
 
-def test_solids_and_values_have_no_such_place():
-    ball, disc = P.Sphere(), shape("disc")
+@pytest.mark.parametrize("ball", [P.Sphere, lambda: P.Line3D(stroke_width=2)], ids=["a ball", "a drawn line"])
+def test_solids_and_values_have_no_such_place(ball):
+    ball, disc = ball(), shape("disc")
     for say in (lambda: ball.set_order(behind=disc), lambda: disc.set_order(behind=ball)):
         with pytest.raises(NotImplementedError, match="nearer the camera"):
             say()

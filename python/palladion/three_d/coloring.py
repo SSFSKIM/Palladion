@@ -114,18 +114,26 @@ class SurfaceHandle(SpaceHandle):
         shares = self.__dict__.get("_shares")
         if shares is None:
             shares = ValueTracker(0), ValueTracker(1)
-            uncover(self.node, repr(self), *(s.value for s in shares))
-            if self.node.lines is not None:  # they stay where they are on what is there
-                self.node.trim_start, self.node.trim_end = (s.value for s in shares)
-            part = X.trace(self._part(shares[0].value, shares[1].value), 2)
-            self._whole = self.node.whole = self.node.components
-            self._shares, self.node.components = shares, part
+            self._uncovers(*(s.value for s in shares))
+            self._shares = shares
         return [Change(t.node, "value", lambda p, cur, f=f: (f(p), 0.0))
                 for t, f in zip(shares, (start, end), strict=True) if f is not None]
+
+    def _uncovers(self, start, end) -> None:
+        """Has it be there from the share `start` of its u range to `end`."""
+        uncover(self.node, repr(self), start, end)
+        if self.node.lines is not None:  # they stay where they are on what is there
+            self.node.trim_start, self.node.trim_end = start, end
+        part = X.trace(self._part(start, end), 2)
+        self._whole = self.node.whole = self.node.components
+        self.node.components = part
 
     def _copied(self) -> None:
         super()._copied()
         renew(self.node)
+
+    def _of_a_surface(self, name: str) -> None:
+        """Refuses `name`, a word for surfaces, on what is drawn as none (`lines.LineHandle`)."""
 
     def _shine(self, name: str):
         image = shone(self.node, name)
@@ -146,7 +154,7 @@ class SurfaceHandle(SpaceHandle):
     def color_by(self):
         """What number it is coloured by: "height", "x" or "y", "formula" for a function of u and v, "vertex" for a mesh's
         own, or None for one that has a colour."""
-        by = self.node.color_by
+        by = getattr(self.node, "color_by", None)
         return by and {"z": "height"}.get(by.value, by.value)
 
     @color_by.setter
@@ -156,6 +164,7 @@ class SurfaceHandle(SpaceHandle):
         if is_view(self) or _IN_CALL and stepping.CALL.get() is not None:
             raise NotImplementedError("a surface keeps the number it is coloured by while the scene plays: give it `color_by=` a function "
                                       "of u and v that reads a `ValueTracker`, and animate that")
+        self._of_a_surface("color_by")
         _guard_edit(self)
         if self.node.shader is not None:
             refuse_beside(type(self).__name__, "color_by", self.node.shader)
@@ -231,6 +240,8 @@ class SurfaceHandle(SpaceHandle):
         from palladion.mobject.at_line import FilmHolds
         from palladion.mobject.handle import _guard_edit, is_view
 
+        if value:
+            self._of_a_surface("casts_shadows")
         if is_view(self):
             raise FilmHolds(f"{self._real!r}: whether it throws a shadow holds for the whole film: say casts_shadows= where it "
                             "is made, or show a copy that says otherwise in its place")

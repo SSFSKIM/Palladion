@@ -598,12 +598,13 @@ struct OpenedScene::Impl {
   detail::EvaluatedScene resident;
   std::int64_t resident_time = 0;
 
-  // Tier 1's nodes, each in node order: the Surfaces in their parts, the cards' roots (a node may be both), lights, and Densities.
+  // Tier 1's nodes, each in node order: the Surfaces in their parts, the cards' roots (a node may be both), lights, Densities and Lines.
   detail::Parts3 parts3;
   std::vector<std::uint32_t> card_roots;
   std::shared_ptr<const std::vector<detail::StillTimes>> card_times;  // when what each shows changes, in its own space
   std::vector<std::uint32_t> lights;
   std::vector<std::uint32_t> densities;
+  std::vector<std::uint32_t> lines;
   /// The Footage nodes, each with what is made again where its picture is another: by draw_slot and picture_slot, all that
   /// a step which follows it writes. A frame shows the picture of its opening at every step, and what is kept of a
   /// step may have been written after the picture had changed already, so no step that runs tells when it is to be written again.

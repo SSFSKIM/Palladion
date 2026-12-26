@@ -499,8 +499,10 @@ class Writer {
     std::shared_ptr<const eval::RowWork> looks;
   };
   Rows3 rows3(const Scene& sc, std::uint32_t copies) const;
-  /// `rows`, of node `copies`, at the scene's instant as that node sees it, each table where it then stands along its samples.
-  void step(eval::RowWorking& rows, const Scene& sc, std::uint32_t copies) const;
+  /// The place in rows3_ of those that node i is copied for, put there at its first.
+  std::uint32_t rows_over(const Scene& s0, std::uint32_t i);
+  /// `rows`, of node i, a Copies or a Lines, at the scene's instant as that node sees it, each table where it then stands along its samples.
+  void step(eval::RowWorking& rows, const Scene& sc, std::uint32_t i) const;
   /// Node i's transform in the space of `above`, one of its ancestors or itself: the locals between, never an inverse.
   eval::Mat4 below(const Scene& sc, std::uint32_t i, std::uint32_t above) const;
   bool sees_sky(const Scene&) const;  // whether the camera does, a picture
@@ -512,6 +514,7 @@ class Writer {
   template <class Paint>
   std::shared_ptr<const Rest> at_rest(const Paint& g, const std::array<double, 2>* q0);
   std::optional<Density> density(const Scene& s0, std::uint32_t i);
+  std::optional<Lines> lines(const Scene& s0, std::uint32_t i);
   std::optional<Card> card(const Scene& s0, std::size_t k);  // of Impl::card_roots
   std::shared_ptr<const CardContent> card_content(const Scene& s0, std::uint32_t root);  // null: nothing of it shows
   std::shared_ptr<const View> view(const Scene3& scene3) const;
@@ -612,8 +615,9 @@ class Writer {
     std::vector<float> params;
   };
   std::vector<Kernel3> kernels3_;
-  std::vector<Rows3> rows3_;  // of the frame's own draws
+  std::vector<Rows3> rows3_;  // of the frame's own draws, and of its lines
   struct Copied3 {
+    static constexpr std::uint32_t kLines = 0xFFFFFFFFu;  // in place of a run: `draw` is of scene3_'s lines
     std::uint32_t node = 0, run = 0, draw = 0, rows = 0;  // rows: in rows3_
     std::vector<Mat4> below;
   };
@@ -625,9 +629,14 @@ class Writer {
   };
   std::vector<Placed> cards3_;  // parallel to scene3_'s cards
   std::vector<std::uint32_t> airs3_;  // the nodes of scene3_'s densities, whose poses are taken step by step
+  struct Lines3 {
+    std::uint32_t node = 0;
+    eval::RowWorking places;
+  };
+  std::vector<Lines3> lines3_;  // parallel to scene3_'s lines
   bool cards_finite_ = true;
   std::vector<CameraStep> camera_steps_;
-  bool shows3_ = false;  // a 3D draw, a card or a density
+  bool shows3_ = false;  // a 3D draw, a card, a density or lines
   float exposure_ = 0;
   Vec3 background_{};  // the first step's, as the exposure is
   std::vector<std::shared_ptr<const ShaderCall>> effects_;  // at the opening

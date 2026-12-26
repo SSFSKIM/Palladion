@@ -70,5 +70,7 @@
 #     Coat, CoatRoughness, Anisotropy, AnisotropyTurn, Sheen and SheenRoughness with their images, and Surface.strand and scale_tilt.
 #     What surfaces send on of the light: SentLight, Baked.sent_light and Surface.lights_others. In a snapshot the same.
 #     And where the edges of what moves in 3D are developed place by place: PresetSettings.moving_places (preset.fbs).
-version = 70
-fingerprint = "7f38034ff2e7730c0009a712298b2c12b0c3a2e201281e566bd17c8da4db8346"
+# 71: lines in a 3D scene and points of light: Lines with its LineWidth, and MotionBlur. The rows of its table are taken where the
+#     table stands, as a Copies' are.
+version = 71
+fingerprint = "8bf221012f8f97f2679ccc0021547164588842b2dcadbbb49c669e95ac6197ce"

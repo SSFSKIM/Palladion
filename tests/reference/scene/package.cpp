@@ -672,6 +672,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         break;
       }
       case schema::NodeKind::Copies: refuse("copies of what stands below it, for the rows of a table"); break;
+      case schema::NodeKind::Lines: refuse("lines in space or points of light"); break;
       case schema::NodeKind::Density: refuse("light and mist in the air"); break;
       default: refuse("node of a kind this renderer does not know");
     }

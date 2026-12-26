@@ -383,16 +383,14 @@ def own_values(handle, memo: dict, own: bool) -> list:
 
 
 def _alias(real, new, memo: dict):
-    from palladion.paint.node import lights
+    from palladion.paint.node import alike_below, parts_below
 
     memo[id(real)] = new
     if real.node is not None and new.node is not None:
         memo[id(real.node)] = new.node
-        if parts := lights(real.node):  # which what goes by its light reads
-            from palladion.three_d.emission import like
-
-            like(new.node, real.node)
-            memo.update(zip(map(id, parts), lights(new.node), strict=True))
+        if parts := parts_below(real.node):  # which what goes by its light reads
+            alike_below(new.node, real.node)
+            memo.update(zip(map(id, parts), parts_below(new.node), strict=True))
 
 
 def _share_declarations(family, memo: dict):
@@ -569,7 +567,7 @@ def rebind_reads(memo: dict) -> None:
     Internal shadows and compiler copies are not new authoring graphs.
     """
     from palladion import expr as X
-    from palladion.core.tables import Table, of_copies
+    from palladion.core.tables import Lines, Table, of_copies
     from palladion.expr.containers import PLAIN, expressions, mapped
 
     leaf = read_in_copy(memo)
@@ -578,6 +576,8 @@ def rebind_reads(memo: dict) -> None:
         if not (isinstance(obj, (Mobject, Node)) or hasattr(type(obj), "in_copy")) or id(obj) in seen or k == id(obj):
             continue
         seen.add(id(obj))
+        if isinstance(obj, Lines):  # what a line runs through is a formula in a table, which a line and its copy share
+            obj.table = obj.table.reading(leaf)
         for name in obj._FOLLOWS if isinstance(obj, Mobject) else ():  # copied with it after all, by the same `copy.deepcopy`
             vars(obj)[name] = memo.get(id(vars(obj)[name]), vars(obj)[name])
         for name, value in vars(obj).items():

@@ -411,6 +411,9 @@ class DrawBorderThenFill(_Prepared):
         what = type(self).__name__
         out = []
         for i, m in enumerate(members):
+            if m._material():
+                raise NotImplementedError(f"{what} of {m!r}, a solid, which has no outline to draw and no inside to fill: FadeIn(it) or "
+                                          "GrowFromCenter(it) brings it in, and Create(it) draws on a curve or a formula's surface")
             made = list(_revealed(m, None, _border_end, what, self.site))
             source = holder.get(id(m), m)
             for node in m._paint_nodes():
@@ -439,8 +442,9 @@ class DrawBorderThenFill(_Prepared):
                 return tuple(_where(second, _lerp(o, c, t), o) for o, c in zip(outline(cur), cur, strict=True))
             return value
 
-        out = [Change(node, "fill_opacity", styled(lambda cur: (0.0,))),
-               Change(node, "stroke_width", styled(lambda cur: (width,)))]
+        out = [Change(node, "stroke_width", styled(lambda cur: (width,)))]
+        if hasattr(type(node), "fill_opacity"):  # a line in space has no inside
+            out.insert(0, Change(node, "fill_opacity", styled(lambda cur: (0.0,))))
         if self.stroke_color is not None:
             color = tuple(float(c) for c in _paint_color(self.stroke_color))
             out.append(Change(node, "stroke_color", styled(lambda cur: color)))

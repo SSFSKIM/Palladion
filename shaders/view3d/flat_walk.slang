@@ -50,6 +50,9 @@ struct Flat {
 #endif
     float depth(uint s) { return s < 4u ? sampleDepthAt(z.x, z.yz, s) : z.x; }
 };
+#ifdef VIEW_AIR
+static float flatFrom = -1.0, flatTo = 2.0;  // only those whose depth lies between are asked for
+#endif
 // Its own opaque tiles hold their samples themselves.
 Flat flatAt(uint k, int2 p, FlatGround ground) {
     CardPicture* cards = cardPictures(gRes.shaded);
@@ -61,6 +64,9 @@ Flat flatAt(uint k, int2 p, FlatGround ground) {
 #endif
     if ((f.spot.word & 7u) == LAYER_EMPTY) return f;
     f.z = c.depthThere(float2(p) + 0.5);
+#ifdef VIEW_AIR
+    if (!(f.z.x >= flatFrom && f.z.x < flatTo)) return f;
+#endif
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         const float at = f.depth(s);
         if (!(at >= 0.0 && at <= 1.0)) continue;  // nearer or farther than the camera sees

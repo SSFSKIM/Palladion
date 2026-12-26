@@ -1211,9 +1211,12 @@ class Placement:
 
     def set(self, **kwargs) -> Placement:
         light = {w: kwargs.pop(w) for w in ("emission", "emission_strength", "unlit") if w in kwargs}
+        # Together, in whatever order they are written; and a line that is light takes a colour once it is a drawing.
+        if drawn := light.get("emission", "") is None:
+            self._shines(**light)
         for attr, value in kwargs.items():
             setattr(self, attr, value)
-        if light:  # together, in whatever order they are written
+        if light and not drawn:
             self._shines(**light)
         return self
 

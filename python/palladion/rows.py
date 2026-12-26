@@ -20,7 +20,7 @@ from palladion.theme.colors import Color, LiveColor, ManimColor
 from palladion.theme.colors import color as _color
 
 # The kinds that go with a name; every other column holds numbers or colours, by what it is given.
-_KINDS = {"place": "place", "turn": "turn", "shown": "whole", "which": "whole"}
+_KINDS = {"place": "place", "turn": "turn", "shown": "whole", "which": "whole", "line": "whole"}
 _TAKEN = ("row", "number", "count", "source", "unit")
 _RATES = {"velocity": "place", "spin": "turn"}  # of samples: what each is the change per second of
 

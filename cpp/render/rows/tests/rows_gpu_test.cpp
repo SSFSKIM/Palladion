@@ -360,6 +360,16 @@ TEST_F(RowsOnTheGpu, FarFromTheOriginAPlaceKeepsItsBits) {
   EXPECT_EQ(std::bit_cast<float>(got[12 + 3]), .0015f);
   EXPECT_EQ(std::bit_cast<float>(got[24 + 3]), 1.f);
   EXPECT_EQ(got[layout_of(w).which], 0u);
+  // So does one that is kept, where it is asked for so; what reads it has it from 0 on.
+  const auto kept = std::make_shared<const RowAsk>(o.tables->keeping(t, std::array{1u, 0u}, 1));
+  EXPECT_EQ(kept->origin[0], 1e6);
+  const auto places = run(o, kept, instants({.5}), &w);
+  ASSERT_FALSE(places.empty());
+  const Layout l = layout_of(w);
+  EXPECT_EQ(std::bit_cast<float>(places[l.kept[1] + 3]), .0015f);
+  EXPECT_EQ(std::bit_cast<float>(places[l.kept[1] + 6]), 1.f);
+  EXPECT_EQ(std::bit_cast<float>(places[l.kept[0]]), 1e6f);
+  EXPECT_NE(w.hash, RowTables::work(o.tables, std::make_shared<const RowAsk>(o.tables->keeping(t, std::array{1u, 0u})), instants({.5})).hash);
 }
 
 TEST_F(RowsOnTheGpu, ItsHashSaysWhatChanges) {

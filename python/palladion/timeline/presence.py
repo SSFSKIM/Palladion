@@ -2483,14 +2483,14 @@ def _stated_exprs(n: Node) -> list:
 
 
 def _bring_tables(root: Node, extra, of: Node | None = None) -> list[Node]:
-    """Puts on the scene the tables and the fields that it reads or copies by, and those that they read: they draw nothing.
+    """Puts on the scene the tables and the fields that it reads, copies by or draws lines of, and those that they read: they draw nothing.
     `of`: what is read under this node alone. Gives those it put there."""
     if not row_tables.made:
         return []
     exprs, tables, brought = list(extra), [], []
     for n in _subtree(root if of is None else of):
         exprs.extend(_exprs_of(n))
-        if isinstance(n, row_tables.Copies):
+        if isinstance(n, (row_tables.Copies, row_tables.Lines)):
             tables.append(n.table)
     seen: set[int] = set()
     while exprs or tables:
