@@ -1120,6 +1120,8 @@ TEST_F(Encode, TheLoopsSinkWritesKeyFramesAndStandingPicturesFiner) {
     if (!kCells) GTEST_SKIP() << "this encoder's quality is its own for every picture";
     CellsVideo v{10, 1920, 1080, {}, {}};
     for (uint32_t i = 0; i < 9; ++i) v.add({v.all()});
+    for (size_t i = 0; i < v.nv12.size(); ++i)  // grain of each picture's own: nothing predicts it, so each has its quantiser's error
+        v.nv12[i] = uint8_t(std::clamp(int(v.nv12[i]) + int((i * 2654435761u ^ (i / v.size() * 40503u + i) * 2246822519u) >> 13 & 31) - 16, 16, 235));
     const std::vector<uint32_t> counts{1, 1, 1, 11, 1, 1, 12, 1, 1}, shows = [&] {
         std::vector<uint32_t> s;
         for (uint32_t i = 0; i < counts.size(); ++i) s.insert(s.end(), counts[i], i);
@@ -1136,7 +1138,7 @@ TEST_F(Encode, TheLoopsSinkWritesKeyFramesAndStandingPicturesFiner) {
         std::array<double, 9> worst;
         for (size_t n = 0; n < shows.size(); ++n) worst[shows[n]] = std::ranges::min(areas[n]);
         for (const uint32_t still : {0u, 6u})
-            for (const uint32_t other : {2u, 3u, 4u, 5u, 8u}) EXPECT_GT(worst[still], worst[other] + 4) << still << " against " << other;
+            for (const uint32_t other : {2u, 3u, 4u, 5u, 8u}) EXPECT_GT(worst[still], worst[other] + 5) << still << " against " << other << ": " << worst[still] << ", " << worst[other];
     }
     // Whole pictures of an encoder that ended its stream before at either quantiser are those of a new one.
     CellsVideo small{10, 1280, 720, {}, {}}, other{10, 1280, 720, {}, {}};
