@@ -163,6 +163,8 @@ enum PropertyId : ushort {
   SheenRoughness = 85, // 1: how wide that is, held to [0, 1]. Base 0.3
   CutColor = 86,      // 3: linear: of a Surface that is a body, the colour of its cut faces. Where it is not stated: its
                       // BaseColor times the mean of its colour image, in linear light and weighted by its alpha
+  RestSize = 87,      // 3: of a Surface, what Surface.at_rest gives is multiplied by these along the axes of its body at rest: the
+                      // sizes that follow a value while its shape is made of them. Base 1
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -885,6 +887,7 @@ table Shader {
   lamps:[uint] (id: 9);
 }
 
+/// (Or a value of an Inside, which says of what.)
 /// The value of a field of a shader's Params, or of one element of a field that is a matrix or an array: `m[element]`, a
 /// row of a matrix; the rows of an array of matrices follow one another. A child of its Shader. ShaderElement holds it, in
 /// `size` numbers, 1 to 4, which is how many the field's type has. An integer takes the nearest, a bool whether it is
@@ -1208,6 +1211,29 @@ table Surface {
   /// (CUT_INVALID). While the first is not drawn, the first that is stands for it: the
   /// faces look as that one says, by its own BaseColor.
   body_with:uint = 4294967295 (id: 13);
+  /// An Inside, of a Surface that states `body`: what the body is made of below its skin; else 0xFFFFFFFF.
+  inside:uint = 4294967295 (id: 14);
+  /// How its own space lies in that of the body at rest, which has metres: three columns and a place, 12 numbers; absent: the
+  /// two are one. The place at rest of p is RestSize times (at_rest of p). What makes a thing is its shape, and is in here: a box's sides,
+  /// a model's height; what is done to it later stretches it and isn't. One without a determinant is refused.
+  at_rest:[double] (id: 15);
+}
+
+/// What a body is made of below its skin, by the place in the body at rest. A definition, as a Shader is: only what names it uses
+/// it (Surface.inside), and many may. Its ShaderValue children, each of three numbers and one at most of a field, hold for the whole
+/// body and may change in time:
+///   color   linear, as a material's: what a thick piece of it sends back of even light. Absent: the surface's CutColor,
+///           where that is not stated what its skin has
+///   way     how far light goes in it before it meets something, by channel, in metres of the body at rest; 0, or absent: opaque
+///   light   linear: what it sends itself; opaque, as an Emission. Absent: as the skin glows
+/// By place they come from `shader`, and what that leaves unsaid is as they say.
+table Inside {
+  shader:uint = 4294967295 (id: 0);  // a Shader of point Matter; else 0xFFFFFFFF
+  /// How far what is thrown on inside keeps its direction, from -1 to 1 and neither: 0 to all sides alike.
+  forward:double (id: 1);
+  /// With a shader: the shortest way, in metres of the body at rest, on which what it says changes, which a march steps by; 0 for
+  /// a 64th of the body's longest side.
+  finest:double (id: 2);
 }
 
 /// Takes away what lies inside it from the solids whose nodes name it (Node.cut_by). It draws nothing. Its node carries it:
@@ -1521,7 +1547,7 @@ union NodeKind {
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
   Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
   Edge, EdgePlace, Copies, SampledField,
-  Density, FrameFinish, Footage, Cutter,
+  Density, FrameFinish, Footage, Cutter, Inside,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that
