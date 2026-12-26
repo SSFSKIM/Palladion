@@ -4,7 +4,8 @@
 [shader("compute")] [numthreads(64, 1, 1)]
 void rebase(uint v : SV_DispatchThreadID) {               // exact: what the new place can't hold stays in u
     if (v >= G.cloth) return;
-    State s = now()[v]; const float3 a = G.X[v], b = s.u, x = a + b, bb = x - a; s.u = (a - (x - bb)) + (b - bb); G.X[v] = x; now()[v] = s;
+    State s = now()[v]; if (any(abs(s.u) > 2e-5)) { const float3 a = G.X[v], b = s.u, x = a + b, bb = x - a; s.u = (a - (x - bb)) + (b - bb); G.X[v] = x; now()[v] = s; }
+    G.from[v] = s.u;
 }
 float3 along(float3 p0, float3 v0, float3 p1, float3 v1, float h, float t) {
     const float t2 = t * t, t3 = t2 * t; return p0 + (p1 - p0) * (3 * t2 - 2 * t3) + (v0 * (t3 - 2 * t2 + t) + v1 * (t3 - t2)) * h;

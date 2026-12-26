@@ -23,6 +23,7 @@ struct Scene {
     Contact* before; uint* table;                          // the pairs of the last period (the two lists take turns), and where each lies: a hash of its four points gives its number + 1
     float3* way;                                           // each cloth point's mean speed over the last period, which `find` takes it to go on with: the momentary one quivers
     float3* stirs; float3* slip; float3* flow; Stir* stir;   // of each cloth point the air it pushes (m3/s, across its face) and the air's speed along it; the potential's jump there, how fast that changes, 1 once it is known; the same of each piece
+    float3* from;                                          // where in u each cloth point began the period: u is only taken into X when it is worth it, so what lies still keeps its bytes
     float* turn;                                           // what a cloth point's speed is multiplied by at the period's start, see `feel`
     float3* face1;                                         // each cloth point's way across the cloth, times the root of the air's share: |f|^2 is what the air takes of a push that way
     uint tableN; uint points, cloth, tileN, clothTiles, faceN, edgeN, bodies, maxPairs, maxHits, base;
@@ -31,7 +32,7 @@ struct Scene {
     uint run, stirN;                                       // how many points a piece of the sheet has for the air, and how many pieces there are
     float gap, slack, mu, hard, soak;                      // contact: metres kept, looked ahead, friction, stiffness and damping as shares
     float3 gravity; float airN, airT, thick, calmer;       // calmer: how much of the air's whole speed counts for what drags a wave that moves little; air: rho / 2 times a plate's numbers; metres of air near a sheet that go along with it whatever the wave's length
-    float3 wind; float gust, gustSize; float quantum; float calm;      // calm: the fastest a point may go, 0 no limit: for a start that is under strain
+    float3 wind; float gust, gustSize; float quantum; float still, calm;      // still: what cloth loses by rubbing in itself, m/s2 against its way whatever its speed: it brings to rest what is nearly at rest, bit for bit. calm: the fastest a point may go, 0 no limit: for a start that is under strain
 };
 struct Push { Scene* g; uint flip; uint sub; float t; float4 a, b, c; uint4 i; };
 [[vk::push_constant]] ConstantBuffer<Push> P;
