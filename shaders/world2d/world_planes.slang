@@ -329,7 +329,7 @@ void addTo(uint at, float v) {  // in whole numbers, so that the order in which 
     if ((at & 1u) != 0u) InterlockedAdd(sRead[at >> 1].y, n);
     else InterlockedAdd(sRead[at >> 1].x, n);
 }
-static const float kOne = 65536.0f, kOneLight = 4096.0f, kMostLight = 4096.0f;  // a look's light is told in parts of the pixel's own
+static const float kPart = 65536.0f, kPartLight = 4096.0f, kMostLight = 4096.0f;  // a look's light is told in parts of the pixel's own
 
 // What a look sees of a pixel's things, of which it is told by the pixel's own lane.
 struct AtLook {
@@ -403,7 +403,7 @@ struct AtLook {
             const float steep = length(grows), room = max(min(v, 1.0f - v), 1e-3f);
             const float2 n = steep > 1e-4f ? grows * (saturate(steep / room) / steep) : float2(0.0f);
             edge[i] = packHalf2(n.x, n.y);
-            addTo(sumAt(slot, i, 0u), kOne * v), addTo(sumAt(slot, i, 1u), kOne * v * (1.0f - v));
+            addTo(sumAt(slot, i, 0u), kPart * v), addTo(sumAt(slot, i, 1u), kPart * v * (1.0f - v));
         }
     }
     // So many looks are a few hundredths off of what all rays would find covered, which would stand as bars in a wide soft edge over
@@ -425,7 +425,7 @@ struct AtLook {
             const float v = e[i];
             if (whole >= 0.9995f) e[i] = 1.0f, edge[i] = 0u;
             else if (whole > 1e-3f) {
-                const float all = float(shared(sumAt(slot, i, 0u))) / kOne, gives = float(shared(sumAt(slot, i, 1u))) / kOne;
+                const float all = float(shared(sumAt(slot, i, 0u))) / kPart, gives = float(shared(sumAt(slot, i, 1u))) / kPart;
                 const float odds = exp(clamp((looks * whole - all) / max(gives, 1e-3f), -2.0f, 2.0f));
                 e[i] = v * odds / (1.0f + v * (odds - 1.0f));
             }
@@ -490,11 +490,11 @@ struct AtLook {
             seen[b] = own * (1.0f / 3.0f) * (v.x + v.y + v.z);
             if (!bare) taken += (a.covers / whole) * own * v;
             e[i] = own * stays;  // of a ground, for all that lie behind it
-            const float3 part = light * (kOneLight / max(a.light, 1e-9f));
-            addTo(sumAt(slot, i, 2u), kOne * own);
+            const float3 part = light * (kPartLight / max(a.light, 1e-9f));
+            addTo(sumAt(slot, i, 2u), kPart * own);
             [ForceUnroll] for (uint k = 0u; k < 3u; ++k) {
-                const float of = min(part[k], kOneLight * kMostLight);
-                addTo(sumAt(slot, i, 3u + k), kOne * own * v[k]);
+                const float of = min(part[k], kPartLight * kMostLight);
+                addTo(sumAt(slot, i, 3u + k), kPart * own * v[k]);
                 addTo(sumAt(slot, i, 6u + k), of * v[k]), addTo(sumAt(slot, i, 9u + k), of);
             }
         }
