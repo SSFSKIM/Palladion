@@ -290,7 +290,7 @@ TEST(SceneLightScene, ItTellsWhatStraysBetweenTwoKeys) {
     EXPECT_EQ(all->all.size(), 1u) << from;
     return all->all.empty() ? Strays::One{} : all->all[0];
   };
-  const Strays::One slid = one(0, 16), turned = one(32, 48), blinked = one(64, 80), came = one(80, 95), swung = one(96, 112);
+  const Strays::One slid = one(0, 16), turned = one(32, 48), blinked = one(64, 80), swung = one(96, 112);
   EXPECT_EQ(slid.node, slides);
   EXPECT_GE(slid.astray, 3 - 1e-9);  // the middle of its way, or more by as much as the rules over intervals add
   EXPECT_LT(slid.astray, 4.5);
@@ -300,8 +300,7 @@ TEST(SceneLightScene, ItTellsWhatStraysBetweenTwoKeys) {
   EXPECT_EQ(blinked.node, blinks);
   EXPECT_TRUE(std::isinf(blinked.astray));
   EXPECT_FALSE(blinked.why.empty());
-  EXPECT_EQ(came.node, comes);
-  EXPECT_LT(came.astray, 1e-6);
+  EXPECT_TRUE(scenes.between(80, 95)->all.empty()) << "what comes and rests is where the second end shows it";
   EXPECT_TRUE(swung.lamp);
   EXPECT_GE(swung.astray, 2 * std::sin(turn / 16) - 1e-9);
   EXPECT_TRUE(scenes.between(120, 136)->all.empty());

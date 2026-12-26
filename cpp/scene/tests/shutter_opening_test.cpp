@@ -182,7 +182,9 @@ TEST(SceneOpening, OneStepMayStandAtTheMiddle) {
     EXPECT_EQ(draw(*one).model[0], draw(*three).model[1]);
     EXPECT_FALSE(draw(*one).model[0] == draw(*start).model[0]);
     ASSERT_EQ(one->view->steps.size(), 1u);
-    EXPECT_EQ(one->view->steps[0].view_from_world, three->view->steps[1].view_from_world);
+    const auto &at = one->view->steps[0].view_from_world, &middle = three->view->steps[1].view_from_world;  // each from its own origin
+    for (std::size_t k = 0; k < 12; ++k) EXPECT_EQ(at[k], middle[k]);
+    for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(one->scene3->origin[k] - at[12 + k], three->scene3->origin[k] - middle[12 + k], 1e-6);
     EXPECT_EQ(draw(*one).material.base_color, draw(*start).material.base_color);
   }
 }

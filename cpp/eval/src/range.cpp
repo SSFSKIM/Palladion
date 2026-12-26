@@ -132,7 +132,6 @@ Interval rule(ExprOp op, const Interval& a, const Interval& b = {}) {
 Interval add(const Interval& a, const Interval& b) { return rule(ExprOp::Add, a, b); }
 Interval sub(const Interval& a, const Interval& b) { return rule(ExprOp::Sub, a, b); }
 Interval mul(const Interval& a, const Interval& b) { return rule(ExprOp::Mul, a, b); }
-Interval div(const Interval& a, const Interval& b) { return rule(ExprOp::Div, a, b); }
 Interval neg(const Interval& a) { return rule(ExprOp::Neg, a); }
 
 /// One ulp outward: what time, progress and seconds are widened by, so that an
@@ -395,20 +394,23 @@ Vec4i turned(const Vec4& from, const Vec4& to, const Interval& r) {
     d = -d;
   }
   if (a == b) return points(a);  // to rounding: what a thing that isn't turned by its tween shows
-  const Interval left = sub(Interval::point(1), r);
-  Interval wa = left, wb = r;
-  double least = 1, most = 1;
-  if (d < 0.9995) {
-    const double theta = std::acos(d), s = std::sin(theta);
-    wa = div(trig(mul(left, Interval::point(theta)), true), Interval::point(s));
-    wb = div(trig(mul(r, Interval::point(theta)), true), Interval::point(s));
-  } else {  // of a chord: its length squared is 1 - 2 r (1 - r) (1 - d)
-    const Interval off = mul(mul(r, left), Interval::point(2 * (1 - std::min(d, 1.0))));
-    least = std::sqrt(std::max(0.0, 1 - off.hi)), most = std::sqrt(1 - off.lo);
-  }
   Vec4i out;
+  if (d < 0.9995) {
+    // On the arc each component is a cosine: a cos x + e sin x, with x the way gone and e at a right angle to a.
+    const double theta = std::acos(d), s = std::sin(theta);
+    const Interval way = mul(r, Interval::point(theta));
+    for (std::size_t j = 0; j < 4; ++j) {
+      const double e = (b[j] - a[j] * d) / s;
+      const Interval v = mul(trig(sub(way, Interval::point(std::atan2(e, a[j]))), false), Interval::point(std::hypot(a[j], e)));
+      out[j] = finite(v) ? of_unit(v.lo - 0x1p-46, v.hi + 0x1p-46, v.may_jump) : of_unit(-1, 1, true, v.may_be_nan);
+    }
+    return out;
+  }
+  // Of a chord: its length squared is 1 - 2 r (1 - r) (1 - d).
+  const Interval off = mul(mul(r, sub(Interval::point(1), r)), Interval::point(2 * (1 - std::min(d, 1.0))));
+  const double least = std::sqrt(std::max(0.0, 1 - off.hi)), most = std::sqrt(1 - off.lo);
   for (std::size_t j = 0; j < 4; ++j) {
-    const Interval v = add(mul(wa, Interval::point(a[j])), mul(wb, Interval::point(b[j])));
+    const Interval v = add(Interval::point(a[j]), mul(r, sub(Interval::point(b[j]), Interval::point(a[j]))));
     if (!finite(v) || !(least > 0) || !std::isfinite(most)) out[j] = of_unit(-1, 1, true, v.may_be_nan);
     else out[j] = of_unit(v.lo / (v.lo < 0 ? least : most), v.hi / (v.hi < 0 ? most : least), v.may_jump);
   }

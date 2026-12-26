@@ -118,8 +118,9 @@ TEST(Over, ATurnInSpaceIsHeldAlongItsArc) {
     s.tween(rig, P::Rotation, b, turn(axis(), 1), turn(axis(), any(rng)));
     if (trial % 2) s.base(n, P::Rotation, turn(axis(), 2 * any(rng)));
     const Shown scene(s);
-    const auto h = scene.held(n, 5 * s.frame, 25 * s.frame, 16);
+    const auto h = scene.held(n, 5 * s.frame, 25 * s.frame - 1, 16);  // it jumps where the next turn begins
     if (h.apart > .001) least = std::max(least, h.said.apart / h.apart);
+    if (h.said.apart > 1.6 * h.apart) ADD_FAILURE() << trial << ": " << angle << " " << h.said.apart << " " << h.apart;
     scene.held(n, 0, 50 * s.frame, 7);
     scene.held(n, 24 * s.frame, 26 * s.frame, 1);
   }
@@ -154,7 +155,8 @@ TEST(Over, WhatGoesByFormulaOrStepIsHeld) {
   const Shown scene(s);
   EXPECT_EQ(scene.held(swings, 0, 40 * s.frame, 40).said.does, Does::Returns);
   EXPECT_EQ(scene.held(steps, 0, 40 * s.frame, 40).said.does, Does::Goes);
-  EXPECT_EQ(scene.held(spins, 0, 40 * s.frame, 40).said.does, Does::Returns);
+  const auto h = scene.held(spins, 0, 40 * s.frame, 40);
+  EXPECT_EQ(h.said.does, Does::Returns) << h.said.ends << " " << h.said.astray << " " << h.astray << " " << h.said.apart;
   scene.held(steps, 3 * s.frame + 5, 7 * s.frame + s.frame / 3, 2);
   scene.held(spins, 3 * s.frame + 5, 7 * s.frame + s.frame / 3, 2);
 }
