@@ -55,13 +55,18 @@ uint piecesOf(uint4* L, float2 corner, float grain) {
     return 8u;
 }
 
+// How long a pixel's way is over the whole shutter, in what is finest of the layer, and so into how many parts it is told
+// apart, half of that each at least. The pixels of a tile share their reads where it is longer than kAlone.
+float pathIn(uint4* L, float2 q, float grain) { return (length(gain(L, 0u, q)) + length(gain(L, 1u, q))) * (1.0f / grain); }
+uint stepsFor(float path) { return path <= 0.6f ? 2u : path <= 2.0f ? 4u : path <= 8.0f ? 8u : 16u; }
+static const float kAlone = 2.0f;
+
 struct Path {
     float2 centre, ahead;  // the middle of the tile, and the direction of the movement there
     float s0, r0, ds, dr;  // the grid: along it, and across
     uint cols, rows, blocks, each;  // `each`: reads for a column
-    bool shared;           // by the grid; else each pixel reads
-    uint steps;            // 2, 4, 8 or 16: into how many parts of the shutter its reads tell it apart
 };
+groupshared Path sPath[8];              // of each piece
 // The same in all of a tile's lanes. `grain`: px, the finest that can be seen of the layer.
 Path pathOf(uint4* L, float2 corner, float grain, uint which, uint many) {
     Path p = {};
@@ -105,14 +110,14 @@ Path pathOf(uint4* L, float2 corner, float grain, uint which, uint many) {
     p.cols = min(uint(ceil((s.y - p.s0) / p.ds + 0.499f)), fits);
     p.blocks = (p.cols + kBlock - 1u) / kBlock;
     p.each = min(max(uint(ceil(p.ds / grain - 0.01f)), 1u), max(kMostReads / (p.rows * p.cols), 1u));
-    p.steps = path <= 0.6f ? 2u : path <= 2.0f ? 4u : path <= 8.0f ? 8u : 16u;  // half a pixel each at least
-    p.shared = path > 2.0f;
     return p;
 }
 
-// The tile's lanes read what their pixels share, of one layer or of neighbours that move alike (`together`).
-void readShared<let TURNS : bool, let BLURS : bool>(uint top, uint mask, Path p, uint lane) {
+// The tile's lanes read what their pixels share, of one layer or of neighbours that move alike (`together`), over one piece
+// of the shutter. Lane i has written sPath[i] for each piece before: working out where to read costs as much as a read or two.
+Path readShared<let TURNS : bool, let BLURS : bool>(uint top, uint mask, uint piece, uint lane) {
     GroupMemoryBarrierWithGroupSync();  // the layer before may still be read from
+    const Path p = sPath[piece];
     const float2 side = float2(-p.ahead.y, p.ahead.x);
     for (uint i = lane; i < p.rows * p.cols; i += 256u) {
         const uint row = i / p.cols, col = i % p.cols;
@@ -140,6 +145,7 @@ void readShared<let TURNS : bool, let BLURS : bool>(uint top, uint mask, Path p,
         for (uint b = 1u; b <= p.blocks; ++b) sum += sSum[first + b], sSum[first + b] = sum;
     }
     GroupMemoryBarrierWithGroupSync();
+    return p;
 }
 
 // A half of the shutter as a pixel sees it: straight, from one place along the movement to another.

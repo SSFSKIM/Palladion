@@ -116,6 +116,8 @@ void record(RecordContext& c, const Options& o) {
     const U rows = U((groups - 1) / 65535 + 1);
     p.columns = U((groups - 1) / rows + 1);
     e->dispatch(c.pipelines[lay ? lay_pipeline(w) : 0], &p, sizeof p, p.columns, rows);
+    // Each tile is laid by one of the two: this one's groups hold what a tile reads for all its pixels.
+    if (lay && w.smeared) e->dispatch(c.pipelines[lay_pipeline(w) + 4], &p, sizeof p, p.columns, rows);
   }
   e->end();
 }
@@ -306,7 +308,8 @@ void register_world2d(Registry& r, const Options& options) {
   i.forms = {regions::kWorldPicture, "", {{coverage2d::kLayerForm}, {kCopyForm}, {coverage2d::kLayersForm}}};
   const auto module = shaders::world2d();
   i.exec.modules = {module};
-  for (const char* e : {"find", "lay", "layTurned", "layBlurred", "layBlurredTurned", "laySmeared", "laySmearedTurned", "laySmearedBlurred", "laySmearedBlurredTurned"})
+  for (const char* e : {"find", "lay", "layTurned", "layBlurred", "layBlurredTurned", "laySmeared", "laySmearedTurned", "laySmearedBlurred", "laySmearedBlurredTurned",
+                        "layShared", "laySharedTurned", "laySharedBlurred", "laySharedBlurredTurned"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "world2d." + std::string(e)});
   if (options.exact) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, "layExact", "world2d.layExact"});
   i.exec.plan = plan;

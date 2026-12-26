@@ -31,9 +31,8 @@ uint across() { return (g.width + kTile - 1u) / kTile; }
 uint wordsEach() { return (g.layers + 7u) / 8u; }
 
 #include "world_shutter.slang"
-// Into how many parts a way so long is read, in what is finest of the layer: half of that each at least.
-uint partsFor(float path) { return path <= 2.0f ? 4u : path <= 8.0f ? 8u : 16u; }
-// And how often in one of them: a read takes sixteen cells of the finest copy. On a very long way they lie further apart.
+// How often a lens's copies are read in a part of the shutter: a read takes sixteen cells of the finest one. On a very long
+// way they lie further apart.
 uint readsFor(uint4* L, float way) {
     float most = 0.0f;  // cells to a pixel, squared
     for (uint c = 0u; c < 2u; ++c)
@@ -126,7 +125,9 @@ uint found(uint k, uint2 tile) {
     }
     if (!look.shows) return 0u;
     const bool over = (flags & (WORLD_IS_PLUS | WORLD_IS_MULTIPLY)) == 0u && asfloat(head.z) == 1.0f;
-    return SEEN_SHOWS | (look.fine ? SEEN_FINE : 0u) | (look.hides && over ? SEEN_HIDES : 0u);
+    const float2 middle = float2(kTile * tile) + 7.5f;
+    const bool far = (flags & WORLD_IS_SMEARED) != 0u && pathIn(L, middle, asfloat(L[WORLD_SHARE / 4].y)) > kAlone;
+    return SEEN_SHOWS | (far ? SEEN_FAR : 0u) | (look.fine ? SEEN_FINE : 0u) | (look.hides && over ? SEEN_HIDES : 0u);
 }
 
 [shader("compute")]
@@ -189,60 +190,79 @@ struct Laid {
     }
 };
 
-void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool>(uint3 group, uint lane) {
+// The next of a tile's layers from the front, with the neighbours that move as it does. `k`: where the last one ended.
+struct Group {
+    uint top, mask, is, flags;  // the first one, and which below it show; what the tile's words say of them together
+    bool pictures;              // one shows itself, and not the lens's copies alone
+    bool there;
+    bool shares() { return pictures && (is & (SEEN_FINE | SEEN_FAR)) == (SEEN_FINE | SEEN_FAR); }  // its pixels read together
+    __init(uint* found, inout uint k) {
+        top = mask = is = flags = 0u, pictures = there = false;
+        while (k > 0u) {
+            const uint word = found[(k - 1u) / 8u];
+            if (word == 0u) {  // nothing of these eight
+                k = (k - 1u) / 8u * 8u;
+                continue;
+            }
+            top = --k, flags = flagsOf(k), is = word >> (4u * (k % 8u));
+            mask = (is & SEEN_SHOWS) != 0u ? 1u : 0u, pictures = mask != 0u && (flags & WORLD_IS_SHARP) != 0u;
+            while ((flagsOf(k) & WORLD_IS_WITH) != 0u && (is & SEEN_HIDES) == 0u) {
+                --k;
+                const uint next = found[k / 8u] >> (4u * (k % 8u));
+                if ((next & SEEN_SHOWS) != 0u) mask |= 1u << (top - k), is |= next, pictures = pictures || (flagsOf(k) & WORLD_IS_SHARP) != 0u;
+            }
+            if (mask == 0u) continue;
+            there = true;
+            return;
+        }
+    }
+};
+
+// `SHARES`: a tile where a picture itself moves, which its pixels read together, and no other; without it, all others.
+void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let SHARES : bool>(uint3 group, uint lane) {
     const uint slot = group.y * g.columns + group.x;
     if (slot >= g.count) return;
     const uint tile = g.begin + slot, each = wordsEach();
     const uint2 corner = kTile * uint2(tile % across(), tile / across()), pixel = corner + uint2(lane & 15u, lane >> 4);
     const bool inside = pixel.x < g.width && pixel.y < g.height;
-    if (!SMEARS && !inside) return;
+    if (!SHARES && !inside) return;
     const float2 q = float2(pixel);
     uint* found = g.seen + tile * each;
     bool several = false;
-    if (SMEARS && g.alone == 0u) {
+    if (SMEARS) {
         uint moving = 0u;
-        bool counted = false;  // the neighbours that this layer moves with
-        for (uint k = 0u; k < g.layers; ++k) {
-            const uint is = found[k / 8u] >> (4u * (k % 8u)), flags = flagsOf(k);
-            if ((flags & WORLD_IS_WITH) == 0u) counted = false;
-            if ((is & SEEN_HIDES) != 0u) moving = 0u, counted = false;
-            if ((is & SEEN_FINE) == 0u || (flags & WORLD_IS_SMEARED) == 0u || counted) continue;
-            ++moving, counted = true;
+        bool shares = false;
+        for (uint k = g.layers; k > 0u;) {
+            const Group of = Group(found, k);
+            if (of.there && (of.flags & WORLD_IS_SMEARED) != 0u && (of.is & SEEN_FINE) != 0u) {
+                ++moving;
+                shares = shares || of.shares();
+            }
+            if ((of.is & SEEN_HIDES) != 0u) break;
         }
-        several = moving > 1u;
+        if (shares != SHARES) return;
+        several = moving > 1u && g.alone == 0u;
     }
     Laid s = Laid();
     if (!inside) s.left = float3(0.0f);
-    for (uint k = g.layers; k-- > 0u;) {
-        const uint word = found[k / 8u];
-        if (word == 0u) {  // nothing of these eight
-            k = k / 8u * 8u;
-            continue;
-        }
-        const uint top = k, flags = flagsOf(k);
-        uint is = word >> (4u * (k % 8u)), mask = (is & SEEN_SHOWS) != 0u ? 1u : 0u;
-        bool pictures = mask != 0u && (flags & WORLD_IS_SHARP) != 0u;  // it shows one itself, and not the lens's copies alone
-        while ((flagsOf(k) & WORLD_IS_WITH) != 0u && (is & SEEN_HIDES) == 0u) {
-            --k;
-            const uint next = found[k / 8u] >> (4u * (k % 8u));
-            if ((next & SEEN_SHOWS) != 0u) mask |= 1u << (top - k), is |= next, pictures = pictures || (flagsOf(k) & WORLD_IS_SHARP) != 0u;
-        }
-        if (mask == 0u) continue;
-        const bool open = any(s.left > 0.0f) && s.mean > 0.0f, multiplies = (flags & WORLD_IS_MULTIPLY) != 0u;
-        if (!SMEARS || (flags & WORLD_IS_SMEARED) == 0u) {
+    for (uint k = g.layers; k > 0u;) {
+        const Group of = Group(found, k);
+        if (!of.there) break;
+        const uint top = of.top, mask = of.mask;
+        const bool open = any(s.left > 0.0f) && s.mean > 0.0f, multiplies = (of.flags & WORLD_IS_MULTIPLY) != 0u;
+        if (!SMEARS || (of.flags & WORLD_IS_SMEARED) == 0u) {
             if (open) s.lay(together<TURNS, BLURS, false>(top, mask, q), multiplies);
         } else {
             uint4* L = layerOf(top);
             const float2 back = gain(L, 0u, q), on = gain(L, 1u, q);
-            const bool fine = (is & SEEN_FINE) != 0u;
+            const bool fine = (of.is & SEEN_FINE) != 0u, apart = fine && several;  // the same in the tile
             const float grain = asfloat(L[WORLD_SHARE / 4].y);
-            const Path whole = pathOf(L, float2(corner), grain, 0u, 1u);
-            const bool shares = pictures && fine && whole.shared, apart = fine && several;  // the same in the tile
-            if (!shares) {
+            if (!SHARES || !of.shares()) {
                 if (open) {
                     // Alone, along its own way: a picture itself in a few reads, and the lens's copies by the card's filter.
-                    const uint parts = pictures ? (fine ? whole.steps : 4u) : partsFor(fine ? (length(back) + length(on)) / grain : 0.0f);
-                    const uint reads = pictures || !fine ? 1u : readsFor(L, (length(back) + length(on)) / float(parts));
+                    const float path = (length(back) + length(on)) / grain;
+                    const uint parts = of.pictures ? (fine ? stepsFor(min(pathIn(L, float2(corner) + 7.5f, grain), 8.0f)) : 4u) : fine ? max(stepsFor(path), 4u) : 4u;
+                    const uint reads = of.pictures || !fine ? 1u : readsFor(L, (length(back) + length(on)) / float(parts));
                     const float step = 1.0f / float(parts * reads);
                     float4 mean = float4(0.0f);
                     float3 factors = float3(0.0f);
@@ -250,7 +270,7 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool>(uint3 group,
                     float2 from = q + back;
                     for (uint i = 0u; i < parts; ++i) {
                         float4 v = float4(0.0f);
-                        if (pictures) v = together<TURNS, BLURS, true>(top, mask, along(q, back, on, (float(i) + 0.5f) / float(parts)));
+                        if (of.pictures) v = together<TURNS, BLURS, true>(top, mask, along(q, back, on, (float(i) + 0.5f) / float(parts)));
                         else
                             for (uint r = 0u; r < reads; ++r) {
                                 const float2 to = along(q, back, on, float(i * reads + r + 1u) * step);
@@ -264,13 +284,13 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool>(uint3 group,
                     else s.lay(mean, multiplies);
                 }
             } else {
-                const uint pieces = piecesOf(L, float2(corner), grain), parts = max(whole.steps, 2u * pieces), each = parts / pieces;
+                const uint pieces = piecesOf(L, float2(corner), grain), parts = max(stepsFor(pathIn(L, float2(corner) + 7.5f, grain)), 2u * pieces), each = parts / pieces;
+                if (lane < pieces) sPath[lane] = pathOf(L, float2(corner), grain, lane, pieces);
                 float4 mean = float4(0.0f);
                 float3 factors = float3(0.0f);
                 bool opened = false;
                 for (uint n = 0u; n < pieces; ++n) {
-                    const Path p = pieces == 1u ? whole : pathOf(L, float2(corner), grain, n, pieces);
-                    readShared<TURNS, BLURS>(top, mask, p, lane);
+                    const Path p = readShared<TURNS, BLURS>(top, mask, n, lane);
                     if (!open) continue;
                     const Piece at = Piece(back, on, n, pieces);
                     const float2 o = q + at.middle - p.centre;
@@ -304,7 +324,7 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool>(uint3 group,
                 else if (open) s.lay(mean, multiplies);
             }
         }
-        if ((is & SEEN_HIDES) != 0u) {
+        if ((of.is & SEEN_HIDES) != 0u) {
             s.left = float3(0.0f);
             break;
         }
@@ -339,15 +359,19 @@ void layExact(uint3 t : SV_DispatchThreadID) {
     g.picture[t.xy] = roundHalf4(float4(light * (1.0f / float(g.exact)), 1.0f));
 }
 
-#define LAY(NAME, TURNS, BLURS, SMEARS)         \
+#define LAY(NAME, TURNS, BLURS, SMEARS, SHARES) \
     [shader("compute")] [numthreads(256, 1, 1)] \
-    void NAME(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { layTile<TURNS, BLURS, SMEARS>(group, lane); }
+    void NAME(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { layTile<TURNS, BLURS, SMEARS, SHARES>(group, lane); }
 
-LAY(lay, false, false, false)
-LAY(layTurned, true, false, false)
-LAY(layBlurred, false, true, false)
-LAY(layBlurredTurned, true, true, false)
-LAY(laySmeared, false, false, true)
-LAY(laySmearedTurned, true, false, true)
-LAY(laySmearedBlurred, false, true, true)
-LAY(laySmearedBlurredTurned, true, true, true)
+LAY(lay, false, false, false, false)
+LAY(layTurned, true, false, false, false)
+LAY(layBlurred, false, true, false, false)
+LAY(layBlurredTurned, true, true, false, false)
+LAY(laySmeared, false, false, true, false)
+LAY(laySmearedTurned, true, false, true, false)
+LAY(laySmearedBlurred, false, true, true, false)
+LAY(laySmearedBlurredTurned, true, true, true, false)
+LAY(layShared, false, false, true, true)
+LAY(laySharedTurned, true, false, true, true)
+LAY(laySharedBlurred, false, true, true, true)
+LAY(laySharedBlurredTurned, true, true, true, true)

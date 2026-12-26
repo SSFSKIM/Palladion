@@ -37,9 +37,10 @@
 #define WORLD_TOGETHER 32
 
 // What a layer is under a tile of the frame, four bits each, eight to a word: whether it shows, whether anything finer
-// than a smooth change does, and whether it hides all behind it.
+// than a smooth change does, whether it moves farther than a pixel reads for itself, and whether it hides all behind it.
 #define SEEN_SHOWS 1
 #define SEEN_FINE 2
+#define SEEN_FAR 4
 #define SEEN_HIDES 8
 
 // A lens copy (engine.lens2d): a word for each of its tiles, as above; and its cells, a texture of halves, premultiplied
