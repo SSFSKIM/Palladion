@@ -57,6 +57,34 @@ A first form: `P.Loose(things, of="wood")` around solids, meshes and groups that
 
 *Solver:* `cpp/sim/src/stiff/`, kernels `shaders/sim/stiff_*.slang`, behind the same `Plan`/`Solver` door as cloth and gas; names, kept states, redone steps and bounds of a dispatch as theirs. First on the processor's driver with the guard. The study's program is the reference: the same scenes, the same numbers within what single steps allow.
 
-*Asked of `C3-Manim-Advisor`* (2026-12-27): `P.Loose(things, of=, touches=, held=)` as a group, `release`, `P.Push`, `P.Stuff`, loose Copies.
+*The words, settled with `c3-core-advisor`* (2026-12-26):
 
-*Order:* 1 solver with the study's tower, cup, spill, wall as tests; 2 schema (StiffSolver, its parts, what it reads), the job, the table that is given; 3 the words, the guide, scenes on the card; 4 cloth and stiff bodies in one run; 5 broken things; 6 hinges and strings.
+- `P.Loose(things, touches=, held=)` is a Group of them; loose things meet each other without a word. `.release()` lets go of what is `held`, `P.Do(x.release).at(cue)` too; `.hold()` takes a thing into the hand from where it is, after which it moves by hand again. A move by hand of what is loose is refused, and the message names `hold`; its size too. Colour, opacity, light and names stay free.
+- `kind="oak"` says what things are, or a dict by thing, `kind={ball: "steel"}`; beside it `mass=` (kilograms, of one thing; else the kind's times the volume), `bounce=` 0 to 1, `friction=`. A start is `velocity=(x, y, z)` and `spin=` (radians a second, about a vector). `P.Push` as for cloth.
+- Loose Copies: `P.Rows` columns `velocity`, `spin`, `mass`, `kind` give each its own.
+- `P.Scene(gravity=9.81)`, a number downward or a vector, for cloth and smoke as well.
+- What rests, rests: a stacked tower stands to the bit as it was placed, and what is `held` pushes others from the first frame. Two that overlap where the scene begins: a warning that names both, and they are parted without being shot apart.
+- Later: `P.Shards(vase, 40, seed=)`, a group like any other, and `P.Loose(P.Shards(vase, 40), together=…)`; drawings (letters of a title, along -y in the picture's plane, by their outlines): a body with one free axis of turning and an outline that is filled in depth. Refused by name until then.
+
+*Order:* 1 the solver with the study's scenes as tests (**done**, see "The solver as built"); 2 schema, the job, the table that is given; 3 the words, the guide, scenes on the card; 4 cloth and stiff bodies in one run; 5 broken things; 6 hinges and strings.
+
+## The solver as built
+
+`cpp/sim/include/palladion/sim/stiff.h`, `cpp/sim/src/stiff/{solid,stiff}.cpp`, `shaders/sim/stiff_{scene,touch,move}.slang`; tests `pld_sim_stiff_test`, `pld_sim_stiff_gpu_test`; `pld_sim_stiff` works out a scene that the study's program writes (`dump=`), which draws what comes of it (`poses=`). What differs from the study, and why:
+
+- **What touches is balls as large as the skin holds, rods, and arcs.** A rim is eight arcs of a circle and a rounded skin a few inscribed balls, so cans, coins, marbles and eggs roll instead of clattering from corner to corner; flat faces have none, as of two skins that meet one is always an edge, a corner or round. A box has 40 parts where the study's had over a hundred.
+- **Rubbing is a way added up, not a place kept**: the material of a rolling ball stands still where it touches while that place goes on, and a spring from the first place would brake it. A ball that is thrown skidding ends with five sevenths of its speed.
+- **Shapes** may be of several pieces that reach into each other (a stool) and have hollows (a pot with a lid); an open sheet gets a back, away from the side on which the loose things begin.
+- **Rest.** What has gone slower than 1.5 mm/s for .4 s rests, and nothing of it changes, to the bit, until something faster than 5 mm/s touches it or the push on one of its touches changes by .5 m/s². While all rest a step costs nothing. Before the story's first moment 24 steps are tried: what is still where it was put rests there as it was put, and all else begins from its place anew.
+- **Who may be hit** by something fast is looked for as far as that goes, or in a dense fall most periods would be done twice.
+- The small steps of all periods of a step are sent at once; after one that was too long, a body that strayed or a list that ran over, the card does nothing of the rest, and the processor goes on from the last good period.
+- **Overlaps** at the start push softly and are parted at a tenth of a metre a second. Two that reach far into each other may stay so: which way is out can't be told from corners. Hence the warning.
+
+Speed on an L4 beside other jobs: twenty blocks and a ball, 4 s of film in 2.5 s; 313 bricks and a ball, 3 s of film in 3.7 s.
+
+## The schema and the job, as planned
+
+- `StiffSolver { things:[StiffThing] }` in `BakeSolver`; `StiffThing { looks:[uint]` the Surfaces it is made of, `like:uint` or an earlier thing whose shape it has, `lead:uint` a node that isn't drawn and has the thing's own transform tracks: where it is until it is let go, `loose:long` the flicks from which it is, `mass, density, friction, bounce, roll, speed, spin }`.
+- `Bake.space` is the Loose group, whose children the things are, so that a thing's Translation and Rotation are its row's in that space. What stays (`touches=`) comes as `BakeBody`, posed by the scene.
+- What the run gives is a Table with the Sampled columns place (Place, 3), turn (Turn, x y z w, 4), speed and spin (Numbers, the rates of the two). The solver's sample is one block of thirteen numbers a row; the job cuts the samples that there are into `ColumnData` of 64 moments each, as a table is loaded in pieces.
+- A thing's shape in its own space: the scene's meshes under it at the first moment, by the inverse of its own pose there, its scale kept; welded, as `body_of` does it for cloth. Kinds that are told by numbers (Ball, Can, Box) where the Surface is one.
