@@ -18,7 +18,8 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import Group, Surface, Tracker, rigs
 from palladion.core.nodes import P, ReadTarget
-from palladion.expr import read
+from palladion.expr import call_site, read
+from palladion.ir.diagnostics import warn_at
 from palladion.mobject.copying import SHADOW
 from palladion.mobject.owner import Owner
 from palladion.mobject.tracker import ValueTracker
@@ -106,8 +107,18 @@ def _dressed(plain, name, says, meshes, all_=()):
     cloth.numbers_said(what, **{k: says[k] for k in ("inertia", "hem", "spacing") if k in says})
     where = {k: says[k] for k in ("mesh", "part") if k in says}
     beside = tuple(sorted(o["part"] for o in all_ if o is not says and "part" in o and "part" in says and o.get("mesh") == says.get("mesh")))
-    by = (plain.file.key, name, where, beside, meshes, repr(fabric), spacing, cloth.spaced_for(1e6, fabric, spacing), Path(cloth.__file__).with_name("even.py").read_bytes())
-    got = _kept("garment", by, lambda: garments.dressed(plain, name, where, lambda area: cloth.spacing_for(what, area, fabric, spacing), meshes, beside))
+    by = (plain.file.key, name, where, beside, meshes, repr(fabric), spacing, cloth.spaced_for(1e6, fabric, spacing), *(Path(cloth.__file__).with_name(n).read_bytes() for n in ("even.py", "solid.py")))
+
+    def make():
+        try:
+            return garments.dressed(plain, name, where, lambda area: cloth.spacing_for(what, area, fabric, spacing), meshes, beside)
+        except garments.Unfit as why:
+            return str(why)
+
+    got = _kept("garment", by, make)
+    if isinstance(got, str):  # it goes with its bones, as it would if nothing were said
+        warn_at(garments.GarmentWarning(f"P.Figure({plain.name!r}, cloth={{{name!r}: ...}}): it isn't worked out as cloth and goes with the figure's bones: {got}."), *call_site())
+        return None
     for n, (A, meta) in got.unseen.items():
         if n not in plain.file.skins.unseen:
             plain.file.skins.hide(n, A, meta)
@@ -240,6 +251,7 @@ class Figure(Hands, Posable, SpaceHandle):
         self._drawn, worn = [], getattr(F.file, "worn", {})
         says = garments.said_of(cloth, F.card, self.meshes, F.name)
         self._clothes = {n: _dressed(F, n, of, self.meshes, says.values()) for n, of in says.items()}
+        self._clothes = {n: w for n, w in self._clothes.items() if w is not None}
         unseen, self.meshes = len(self.meshes), [*self.meshes, *dict.fromkeys(n for w in self._clothes.values() for n in (w.guide[0], *(m for m, *_ in w.meets)) if n not in self.meshes)]
 
         def bent(name, triangles, levels):
