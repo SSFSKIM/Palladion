@@ -2802,14 +2802,14 @@ const graph::Form* surfaceRoot(const Described& d, const graph::RegistrySnapshot
 }
 }  // namespace
 
-graph::InstanceContext Engine::contextOf(const JobRt& j, const Described& d) const {
+graph::InstanceContext Engine::contextOf(const EngineJob& j, const Described& d) const {
   graph::InstanceContext c;
   c.graph = d.graph.get();
   c.canonical = d.canonical.get();
   c.plan = d.plan.get();
-  c.registry = j.job.registry;
-  c.preset = d.preset ? d.preset.get() : j.job.preset.get();
-  c.render_epoch = j.job.renderEpoch;
+  c.registry = j.registry;
+  c.preset = d.preset ? d.preset.get() : j.preset.get();
+  c.render_epoch = j.renderEpoch;
   for (const auto& context : d.contexts) {
     const void* data = context ? context->context() : nullptr;
     if (&context == d.contexts.data()) c.frame = data;
@@ -2823,19 +2823,23 @@ graph::InstanceContext Engine::contextOf(const JobRt& j, const Described& d) con
       const auto it = others.find(node);
       return it == others.end() ? nullptr : it->second->context();
     };
-  c.pipelines = j.job.pipelines;
+  c.pipelines = j.pipelines;
   c.device = &dev_;
   return c;
 }
+
+namespace {
+struct KeepsAll final : graph::Resolver {
+  graph::Resolution resolve(const graph::ProductRequest&) override { return {}; }
+};
+}  // namespace
 
 // The nodes lay their input out as an instantiation asks whether they fit and how much they need, and find it in the frame's
 // data from then on. So the position is instantiated once with every product kept, which comes to each of its nodes, and the
 // instance, which has no surface and no frame, is dropped.
 void Engine::layOut(const Ahead& a) {
   if (stopped(a.job)) return;
-  struct KeepsAll final : graph::Resolver {
-    graph::Resolution resolve(const graph::ProductRequest&) override { return {}; }
-  } resolver;
+  KeepsAll resolver;
   InSource in{*this};
   std::shared_ptr<const Described> desc;
   graph::InstanceContext ctx;
@@ -2846,7 +2850,7 @@ void Engine::layOut(const Ahead& a) {
     const auto it = in.job->described.find({a.stream, a.pos});
     if (it == in.job->described.end() || !it->second || !it->second->graph || !it->second->canonical || !it->second->plan) return;
     desc = it->second;
-    ctx = contextOf(*in.job, *desc);
+    ctx = contextOf(in.job->job, *desc);
     sized.own = in.job->ownSizes;
   }
   if (std::ranges::any_of(desc->plan->nodes, [](const graph::PlanNode& n) { return n.frame != 0; })) return;
@@ -2865,6 +2869,30 @@ void Engine::layOut(const Ahead& a) {
     }
   }
   if (options_.onLayout) options_.onLayout(a.job, a.pos, false);
+}
+
+std::vector<gpu::Pipeline*> Engine::unmade(const EngineJob& job, std::uint32_t pos) const {
+  if (!job.pipelines || job.pipelines->complete()) return {};
+  const std::shared_ptr<const Described> desc = describe(*job.source, 0, pos);
+  const Described& d = *desc;
+  if (!d.refusal.empty() || !d.graph || !d.canonical || !d.plan) return {};
+  if (std::ranges::any_of(d.plan->nodes, [](const graph::PlanNode& n) { return n.frame != 0; })) return {};
+  graph::InstanceContext ctx = contextOf(job, d);
+  KeepsAll resolver;
+  ViewsChooser chooser(severalSteps(ctx));
+  ctx.resolver = &resolver;
+  ctx.chooser = &chooser;
+  // Any of the ring's will do: nothing is written.
+  if (!job.sinks.empty() && job.sinks.front())
+    if (auto surface = job.sinks.front()->surface(0)) ctx.surfaces.push_back(std::move(surface));
+  Builders& own = builders();
+  const regions::WorkerScope scope(&own.strips, &own.shapes, &own.coverage);
+  try {
+    const graph::Instantiated made = graph::instantiate(ctx);
+    return made.instance ? graph::unmade(*made.instance, dev_) : std::vector<gpu::Pipeline*>{};
+  } catch (...) {  // the frame's own walk throws it too, and answers for it
+    return {};
+  }
 }
 
 gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unmade& unmade) {
@@ -2909,7 +2937,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
         rt->resolver = std::make_unique<Resolver>(*this, e.att);
         const Described& ds = *rt->described;
         graph::InstanceContext& c = rt->ctx;
-        c = contextOf(j, ds);
+        c = contextOf(j.job, ds);
         c.resolver = rt->resolver.get();
         rt->chooser = std::make_unique<ViewsChooser>(severalSteps(c));
         c.chooser = rt->chooser.get();
