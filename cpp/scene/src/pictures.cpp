@@ -63,9 +63,10 @@ bool all_there(const Draw2& d) {
 }
 
 /// What a form's lights lie on in its place, where they leave its alpha as it is: its light says nothing then for its alpha.
-/// A light in colours of its own over what is clear counts there itself. (An edge keeps the net that it is read on.)
+/// A light in colours of its own over what is clear counts there itself. An edge keeps the net that it is read on, and a field
+/// at rest its light: under one it is read by how the net leans from corner to corner, and without by each triangle's own lean.
 bool unlit(Draw2& d) {
-  if (!d.form || !d.form->surface || (d.edge && d.rest && !d.form->surface->at_rest)) return false;
+  if (!d.form || !d.form->surface || (d.edge && d.rest && !d.form->surface->at_rest) || (d.form->surface->field && d.form->surface->at_rest)) return false;
   if (!std::ranges::all_of(d.form->lights, [](const FormLight& l) { return l.add || l.on_base; })) return false;
   const std::shared_ptr<const FormSurface> under = d.form->surface;
   d.paint = under->paint, d.color[3] *= under->color[3], d.gradient = under->gradient, d.picture = under->picture, d.field = under->field, d.form = nullptr;
@@ -160,7 +161,7 @@ std::shared_ptr<const PictureContent> silhouette(const std::shared_ptr<const Pic
     if (seen[i] != Seen::Shown || d.color[3] == 0) continue;
     if (d.form && d.form->surface) {  // light leaves the alpha of what it lies on
       const std::shared_ptr<const FormSurface> under = d.form->surface;
-      d.paint = under->paint, d.color = under->color, d.gradient = under->gradient, d.picture = under->picture, d.field = under->field, d.form = nullptr;
+      d.paint = under->paint, d.color = {0, 0, 0, d.color[3] * under->color[3]}, d.gradient = under->gradient, d.picture = under->picture, d.field = under->field, d.form = nullptr;
       if (!under->at_rest) d.rest = nullptr;
       same = false;
       if (d.color[3] == 0) continue;

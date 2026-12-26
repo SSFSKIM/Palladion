@@ -342,6 +342,28 @@ TEST(ScenePictures, ContentsThatShowTheSameAreOnePicture) {
   EXPECT_NE(inverse({graded({{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 0}}})}), inverse({graded({{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 1}}})}));
   EXPECT_NE(inverse({red}), inverse({red, pictured({red, white}, Vec4{0, 0, 0, 0.5f})}));
   EXPECT_NE(inverse({pictured({red, white}, Vec4{0, 0, 0, 0.5f})}), inverse({pictured({red, white}, Vec4{0, 0, 0, 1})}));
+  // A field counts there by what is painted of it, a fill of half by half: under any light as without one.
+  FieldUse cells;
+  cells.sets = {{.picture = {}, .high = 1}}, cells.sets[0].picture.bytes[0] = 3;
+  cells.stops = make_stop_list({{0, {0, 0, 0, 1}}, {1, {0, 0, 0, 0}}}, S::Interpolation::Encoded, false);
+  const auto grain = make_field(cells);
+  Draw2 dabs = square(1);
+  dabs.paint = PaintKind::Field, dabs.color = {0, 0, 0, 0.5f}, dabs.field = grain;
+  auto brushed = std::make_shared<FormSurface>();
+  brushed->paint = PaintKind::Field, brushed->color = {0, 0, 0, 1}, brushed->field = grain;
+  form.surface = brushed;
+  Draw2 half = lit, whole = dabs;
+  whole.color[3] = 1;
+  EXPECT_NE(inverse({dabs}), inverse({whole}));
+  for (const bool on_base : {true, false}) {  // the light goes before the inverse is asked for, or with that
+    form.lights[0].on_base = on_base, half.form = make_form_use(form);
+    EXPECT_EQ(bool(soft({half}, true).picture->content->draws[0].form), !on_base);
+    EXPECT_EQ(inverse({half}), inverse({dabs}));
+  }
+  // At rest it is read otherwise with a light on it than without: that light stays.
+  brushed->at_rest = true, form.lights[0].on_base = true, half.form = make_form_use(form);
+  half.rest = make_rest(make_rest_net({{0, 0}, {1, 0}, {0, 1}}, {0, 1, 2}), {{0, 0}, {1, 0}, {0, 1}});
+  EXPECT_TRUE(soft({half}, true).picture->content->draws[0].form);
   Draw2 going = red;
   going.opacity = 0.5f;
   EXPECT_NE(inverse({red}), inverse({going}));

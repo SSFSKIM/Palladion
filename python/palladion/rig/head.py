@@ -52,7 +52,7 @@ from .pose import Controls, follows
 from .posed import Posed
 from .reads import Pair, both, by_itself, now, place_of, write
 from .sees import Sees
-from .sheet import Sheet
+from .sheet import Laid, Sheet
 from .skeleton import SIDES, Placed
 from .skin import Added, Jaw, Later, Pull, Swung, Together
 from .spring import Spring, following
@@ -1219,12 +1219,13 @@ class Face(Acting):
         """The inside of its hair lies under that and throws nothing."""
         return path is not self._cut and not any(path is s for inside, _ in self._linings for s in inside.shapes)
 
-    def _layer(self, path) -> tuple | None:
+    def _layer(self, path) -> Laid | None:
         """What is laid before the head lies over it and its features, hair over a brow. Behind the head, and on what it stands on, are no layers."""
         what, how = path._bent.how
         if what == "body" or what == "art" and (how[1] or how[2] == "body" or not self._throws(path)):
             return None
-        return (how, max(how[0] - 1, 0.0) * float(self.form.radii[2])) if what == "art" else (self._on_skin, 0.0)
+        how = how if what == "art" else self._on_skin
+        return Laid(how, max(how[0] - 1, 0.0) * float(self.form.radii[2]), how == self._on_skin)
 
     def _overhang(self) -> float:
         return CHIN * float(self.form.radii[0])
