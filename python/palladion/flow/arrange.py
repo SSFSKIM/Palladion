@@ -24,18 +24,41 @@ class Placed:
     begins: np.ndarray
     across: np.ndarray | None
     period: np.ndarray
+    net: Net
+    which: np.ndarray | None = None  # of `at=`, which of the things said each is: one has a row on every way that it comes along
+    spare: np.ndarray | None = None  # those that are never seen, where the things of ways in step don't come out at the count said
+
+
+@dataclass(eq=False)
+class Net:
+    """Which ways go on from another: a way that begins on another is in step with it. Of each way its group, the first way of its own
+    route, how much later than that one's start it begins, in the measure and in scene units, how far what leaves it still goes on
+    others, and whether its start, and its end, go on from or into another."""
+
+    group: np.ndarray
+    root: np.ndarray
     phase: np.ndarray
+    late: np.ndarray
+    after: np.ndarray
     joined: np.ndarray  # ways by 2
-    group: np.ndarray  # of ways that go on from one another
+
+    @classmethod
+    def apart(cls, n: int) -> Net:
+        """Ways of which each is by itself."""
+        return cls(np.arange(n), np.arange(n), np.zeros(n), np.zeros(n), np.zeros(n), np.zeros((n, 2), bool))
+
+    def turned(self, length: np.ndarray) -> Net:
+        """The same for what goes the other way: it comes in at a way's end, that much later than at its group's last."""
+        phase = -(self.phase + length)
+        phase = phase - np.array([phase[self.group == g].min() for g in self.group])
+        return Net(self.group, self.root, phase, self.late, self.phase, self.joined[:, ::-1])
 
 
-def joints(tracks: list) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Which ways go on from another: a way that begins on another is in step with it. Gives each one's group, how much later
-    than that group's first start it begins, and whether its start, and its end, go on from or into another."""
+def joints(tracks: list) -> Net:
     n = len(tracks)
-    group, phase, joined = np.arange(n), np.zeros(n), np.zeros((n, 2), bool)
+    net = Net.apart(n)
     if n == 1:
-        return group, phase, joined
+        return net
     first, last = (np.array([t.there[k] for t in tracks]) for k in (0, -1))
     near = 1e-3 * max(1.0, float(np.ptp(np.vstack((first, last)), 0).max()))
     lows, highs = (np.array([f(t.there, 0) for t in tracks]) for f in (np.min, np.max))
@@ -49,117 +72,180 @@ def joints(tracks: list) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
             d = np.linalg.norm(tracks[j].there - first[k], axis=1)
             i = int(np.argmin(d))
             step = tracks[j].long / tracks[j].samples
-            if d[i] > near + step / 2 or i == 0:  # two that begin at one place begin together, neither on the other
+            if d[i] > near + step / 2 or i == 0 and not tracks[j].way.closed:  # two that begin at one place begin together, neither on the other
                 continue
-            onto[k] = int(j), i / tracks[j].samples * tracks[j].length, i >= tracks[j].samples - 1
+            onto[k] = int(j), i, i >= tracks[j].samples - 1
     for k in range(n):
-        at, late, seen = k, 0.0, {k}
+        at, seen, above = k, {k}, []
         while at in onto and onto[at][0] not in seen:
-            j, far, end = onto[at]
-            late += far
-            at = j
-            seen.add(j)
+            above.append(onto[at][:2])
+            at = onto[at][0]
+            seen.add(at)
         if at in onto:  # they go round one another: each by itself
             continue
-        group[k], phase[k] = at, late
+        net.group[k] = net.root[k] = at
+        so_far = tracks[k].length
+        for j, i in above:  # and how far those before it reach through this one
+            net.phase[k] += i / tracks[j].samples * tracks[j].length
+            net.late[k] += tracks[j].distance[i]
+            so_far += i / tracks[j].samples * tracks[j].length
+            net.after[j] = max(net.after[j], so_far - tracks[j].length)
         if k in onto:
-            joined[k, 0] = True
-            joined[onto[k][0], 1] |= onto[k][2]
+            net.joined[k, 0] = True
+            net.joined[onto[k][0], 1] |= onto[k][2]
     same = {}
-    for k in range(n):  # and those that begin where another does
+    for k in (k for k in range(n) if not tracks[k].way.closed):  # and those that begin where another does
         for j in same.get(tuple(np.round(first[k] / near)), ()):
-            if group[k] == k and k not in onto:
-                group[group == k] = group[j]
+            if net.group[k] == k and k not in onto:
+                net.group[net.group == k] = net.group[j]
         same.setdefault(tuple(np.round(first[k] / near)), []).append(k)
-    return group, phase, joined
+    return net
 
 
-def arrange(tracks: list, *, count, gap, at, evenly: bool, seed: int, size: float, size_across: float, width: bool, solid: bool, back: bool, margin: float) -> Placed:
-    """`size`, `size_across`: of one thing, along the line and across it; `back`: they go from the end to the start;
-    `margin`: scene units of an open line in which none is seen, between where one leaves and where it comes in again."""
-    group, phase, joined = joints(tracks)
+def arrange(tracks: list, *, count, gap, at, evenly: bool, seed: int, size: float, size_across: float, width: bool, solid: bool, back: bool,
+            margin: float, paced: bool) -> Placed:
+    """`size`, `size_across`: of one thing, along the line and across it; `back`: they go from the end to the start; `margin`: scene
+    units of an open line in which none is seen, between where one leaves and where it comes in again; `paced`: each has a speed of its
+    own."""
+    count = None if count is None else int(count)
+    net = Net.apart(len(tracks)) if paced and at is None else joints(tracks)  # those of many speeds are in no step
     long, length = np.array([t.long for t in tracks]), np.array([t.length for t in tracks])
     closed = np.array([t.way.closed for t in tracks])
     per = length / long  # of the measure in a scene unit, on the whole
     whole = np.where(closed, length, length + margin * per)
-    if back:  # what comes in at the end: a way's end lies that much later than its group's last
-        phase = -(phase + length)
-        phase = phase - np.array([phase[group == g].min() for g in group])
-        joined = joined[:, ::-1]
+    if back:
+        net = net.turned(length)
     if at is not None:
-        return _as_said(at, tracks, group, phase, joined, whole, back)
+        return _as_said(at, tracks, net, whole, closed, back)
     rng = np.random.default_rng(seed)
     if width:
-        return _scattered(tracks, group, phase, joined, whole, count, gap, size, size_across, solid, rng)
+        return _scattered(tracks, net, whole, count, gap, size, size_across, solid, rng)
+    groups = [np.flatnonzero(net.group == g) for g in np.unique(net.group)]
     if count is None:
         g = (2 * size if gap is None else gap) * float(length.sum() / long.sum())
         if not g > 0:
             _refuse(f"gap={gap}: how far one is from the next, in scene units above 0.")
-        each = np.where(closed, np.maximum(1, np.round(length / g)), np.maximum(1, np.ceil(whole / g - 1e-9))).astype(int)
-        apart = np.where(closed, length / each, g)
-    elif len(np.unique(group)) < len(tracks):  # some go on from others: one distance for all, that they stay in step
-        g = float(whole.sum()) / count
-        each, apart = np.maximum(1, np.ceil(whole / g - 1e-9)).astype(int), np.full(len(tracks), g)
+        many = [None] * len(groups)
     else:
-        each = _shared(count, whole)
-        apart = whole / np.maximum(each, 1)
-    if each.sum() > _MOST:
-        _refuse(f"{each.sum()} things, and at most {_MOST} are drawn.")
-    period = each * apart
-    if evenly:
-        begins = [np.mod(np.arange(m) * a - f, max(p, 1e-300)) for m, a, f, p in zip(each, apart, phase, period, strict=True)]
-        begins = [np.sort(b) for b in begins]
-    else:
-        begins, period = _at_random(tracks, group, phase, period, each, size, per, rng)
-        each = np.array([len(b) for b in begins])
-    return Placed(np.repeat(np.arange(len(tracks)), each), np.concatenate(begins), None, period, phase, joined, group)
+        g, many = None, _shares(count, [whole[ks].sum() for ks in groups], [len(ks) if len(ks) > 1 else 0 for ks in groups], tracks, groups)
+    way, begins, period, spare = [], [], np.ones(len(tracks)), []
+    for ks, n in zip(groups, many, strict=True):
+        if n == 0:
+            continue
+        rounds, s, left = _in_step(whole[ks], closed[ks], n, g) if evenly else _at_random(tracks, ks, whole, closed, n, g, size, rng)
+        if (total := sum(r * len(s) for r in rounds[0]) + sum(way_.size for way_ in way)) > _MOST:
+            _refuse(f"{total} things, and at most {_MOST} are drawn.")
+        for k, r in zip(ks, rounds[0], strict=True):
+            period[k] = r * rounds[1]
+            b = np.mod((s + rounds[1] * np.arange(r)[:, None]).reshape(-1) - net.phase[k], max(period[k], 1e-300))
+            way.append(np.full(len(b), k)), begins.append(np.sort(b)), spare.append(np.zeros(len(b), bool))
+        if left:
+            way.append(np.full(left, ks[-1])), begins.append(np.zeros(left)), spare.append(np.ones(left, bool))
+    spare = np.concatenate(spare)
+    return Placed(np.concatenate(way), np.concatenate(begins), None, period, net, spare=spare if spare.any() else None)
 
 
 def _shared(count: int, by: np.ndarray) -> np.ndarray:
     """`count` whole things, in the shares of `by`."""
+    by = np.asarray(by, float)
     want = count * by / by.sum()
     each = np.floor(want).astype(int)
     each[np.argsort(each - want, kind="stable")[:count - each.sum()]] += 1
     return each
 
 
-def _as_said(at, tracks, group, phase, joined, whole, back) -> Placed:
+def _shares(count: int, by: list, least: list, tracks, groups) -> list:
+    """`count` things for groups of ways, in the shares of how long those are; ways in step have one each at `least`."""
+    if count < sum(least):
+        said = tracks[groups[int(np.argmax(least))][0]].way.said
+        _refuse(f"count={count}: {max(least)} strokes go on from one another at {said}, and what flows needs one for each of them, "
+                f"{sum(least)} in all.", "Say more of them, or where they are as the scene begins, `at=[0]`: that one goes all the way.")
+    each = _shared(count, by)
+    while (short := np.flatnonzero(each < least)).size:
+        each[short[0]] += 1
+        each[np.argmax(each - least)] -= 1
+    return each.tolist()
+
+
+def _in_step(whole: np.ndarray, closed: np.ndarray, count, gap) -> tuple:
+    """Evenly over ways that go on from one another, `count` in all or with `gap` between: ((how many rounds of one distance each
+    way has, that distance), the one thing in it, 0)."""
+    def each(g) -> np.ndarray:
+        return np.where(closed, np.round(whole / g), np.maximum(1, np.ceil(whole / g - 1e-9))).astype(int)
+
+    ring = float(whole[closed][0]) if closed.any() else None  # a closed way comes round by whole steps
+    if count is None:
+        g = gap if ring is None else ring / max(1, round(ring / gap))
+        return (each(g), g), np.zeros(1), 0
+    if len(whole) == 1:
+        return (np.array([count]), float(whole[0]) / count), np.zeros(1), 0
+    steps = np.unique((np.array([ring]) if ring is not None else whole)[:, None] / np.arange(1, count + 1))
+    low, high = 0, len(steps) - 1  # the more apart the fewer: the nearest at which there are no more than said
+    while low < high:
+        at = (low + high) // 2
+        low, high = (low, at) if each(steps[at]).sum() <= count else (at + 1, high)
+    n = each(steps[low])
+    still = np.flatnonzero(~closed)
+    for i in range(count - int(n.sum())):  # what is over waits outside, one more to come on ways that are open
+        n[still[i % len(still)]] += 1
+    return (n, float(steps[low])), np.zeros(1), 0
+
+
+def _at_random(tracks, ks, whole, closed, count, gap, size, rng) -> tuple:
+    """At random along ways that go on from one another, no nearer to one another than their size wherever they come. All of them
+    have the same things in the same order, so that what leaves one enters the next: ((how many rounds of these each way has, how long
+    one is), where they are in it, how many are left over)."""
+    round_ = float(whole[ks][closed[ks]][0] if closed[ks].any() else whole[ks].max())
+    if gap is not None and len(ks) == 1 and not closed[ks[0]]:
+        round_ = math.ceil(round_ / gap - 1e-9) * gap
+    rounds = np.maximum(1, np.ceil(whole[ks] / round_ - 1e-9)).astype(int)
+    n = max(1, round(round_ / gap)) if count is None else count // int(rounds.sum())
+    if n == 0:
+        _refuse(f"count={count}: strokes that go on from one another have the same things, {rounds.sum()} at least here.",
+                "Say more of them, or where they are as the scene begins, `at=[0]`: that one goes all the way.")
+    least = _CLEAR * size * max(1 / tracks[k].slowest for k in ks)
+    if n * least > round_:
+        _refuse(f"{n} things {size:.3g} long at random along {tracks[ks[0]].way.said}, {tracks[ks[0]].long:.4g} long: they would "
+                f"lie on one another; at most {int(round_ // least)} have room.", "Fewer, smaller, or evenly spaced ones, which may overlap.")
+    s = np.sort(rng.uniform(0, round_ - n * least, n)) + least * np.arange(n) + rng.uniform(0, least)
+    return (rounds, round_), s, 0 if count is None else count - n * int(rounds.sum())
+
+
+def _as_said(at, tracks, net: Net, whole, closed, back) -> Placed:
+    """Each where it is said to be. One goes all along the ways that go on from the first, and comes in again at that one's start when
+    the longest of them is behind it; so it has a row on each, of which that is seen where it is."""
     at = np.asarray(at, dtype=float).reshape(-1)
     if not len(at) or not np.isfinite(at).all():
-        _refuse("at= says how far from the start of the line each is when the scene begins, in scene units: numbers, one at least.")
-    way, begins, period = [], [], np.empty(len(tracks))
-    for k, t in enumerate(tracks):
-        if (bad := at[(at < 0) | (at > t.long * (1 + 1e-9))]).size and k == 0:
-            _refuse(f"at={bad[0]:g}: {t.way.said} is {t.long:.4g} long.", "Distances from its start, in scene units.")
-        d, fine, *_ = t.fine
-        far = np.interp(at, fine, d)
-        period[k] = whole[k]
-        far = np.mod((t.length - far if back else far) - (phase[k] if k else 0), period[k])
-        way.append(np.full(len(at), k)), begins.append(far)
-    return Placed(np.concatenate(way), np.concatenate(begins), None, period, phase, joined, group)
+        _refuse("at= says how far from the start of the line each is when it comes on the scene, in scene units: numbers, one at least.")
+    way, begins, which, period = [], [], [], np.empty(len(tracks))
+    for g in np.unique(net.group):
+        its = np.flatnonzero(net.group == g)
+        ring = its[closed[its]]
+        round_ = float(whole[ring[0]] if ring.size else (net.phase[its] + whole[its]).max())
+        for r in np.unique(net.root[its]):
+            ks = its[net.root[its] == r]
+            s = np.full(len(at), np.nan)
+            for k in (r, *ks[ks != r]):  # the first of them that is so far from the start
+                d, fine, *_ = tracks[k].fine
+                here = np.isnan(s) & (at >= net.late[k] - 1e-9) & (at <= (net.late[k] + tracks[k].long) * (1 + 1e-9))
+                far = np.interp(at[here] - net.late[k], fine, d)
+                s[here] = net.phase[k] + (tracks[k].length - far if back else far)
+            if np.isnan(s).any():
+                longest = max(net.late[k] + tracks[k].long for k in ks)
+                _refuse(f"at={at[np.isnan(s)][0]:g}: {tracks[r].way.said} is {longest:.4g} long{', with what goes on from it' if len(ks) > 1 else ''}.",
+                        "Distances from its start, in scene units.")
+            for k in ks:
+                rounds = max(1, math.ceil(whole[k] / round_ - 1e-9))
+                period[k] = rounds * round_
+                for i in range(rounds):
+                    way.append(np.full(len(at), k)), which.append(np.arange(len(at)))
+                    begins.append(np.mod(s + i * round_ - net.phase[k], period[k]))
+    return Placed(np.concatenate(way), np.concatenate(begins), None, period, net, which=np.concatenate(which))
 
 
-def _at_random(tracks, group, phase, period, each, size, per, rng) -> tuple[list, np.ndarray]:
-    """At random along each way, no nearer to one another than their size wherever they come. Ways that go on from one
-    another have the same things in the same order, so that what leaves one enters the next."""
-    begins, period = [None] * len(tracks), period.copy()
-    for g in np.unique(group):
-        ks = np.flatnonzero(group == g)
-        round_ = float(period[ks[0]] if len(ks) == 1 else max(period[ks].max(), float(np.max(np.abs(phase[ks]) + period[ks]))))
-        n = int(round(round_ * each[ks].sum() / period[ks].sum()))
-        least = _CLEAR * size * max(1 / tracks[k].slowest for k in ks)
-        if n * least > round_:
-            _refuse(f"{n} things {size:.3g} long at random along {tracks[ks[0]].way.said}, {tracks[ks[0]].long:.4g} long: they would "
-                    f"lie on one another; at most {int(round_ // least)} have room.", "Fewer, smaller, or evenly spaced ones, which may overlap.")
-        s = np.sort(rng.uniform(0, round_ - n * least, n)) + least * np.arange(n) + rng.uniform(0, least)
-        for k in ks:
-            begins[k] = np.sort(np.mod(s - phase[k], round_))
-            period[k] = round_
-    return begins, period
-
-
-def _scattered(tracks, group, phase, joined, whole, count, gap, size, size_across, solid, rng) -> Placed:
-    """Over the width of each way, no two on one another wherever they come: each keeps its share of the width."""
+def _scattered(tracks, net: Net, whole, count, gap, size, size_across, solid, rng) -> Placed:
+    """Over the width of each way, no two on one another wherever they come: each keeps its share of the width. A crowd is no other's:
+    where a way goes on from another its own grow in as those shrink."""
     room, looks = [], []
     for t in tracks:
         d, fine, slow, half = t.fine
@@ -187,7 +273,8 @@ def _scattered(tracks, group, phase, joined, whole, count, gap, size, size_acros
                     f"about {len(at)} have room.", "Fewer or smaller ones, or a wider way.")
         way.append(np.full(n, k)), begins.append(at)
         across.append(q)
-    return Placed(np.concatenate(way), np.concatenate(begins), np.vstack(across), whole.copy(), phase, joined, group)
+    net.joined[:] = False
+    return Placed(np.concatenate(way), np.concatenate(begins), np.vstack(across), whole.copy(), net)
 
 
 def _apart(n: int, period: float, looks, size: float, size_across: float, solid: bool, rng) -> tuple[np.ndarray, np.ndarray]:

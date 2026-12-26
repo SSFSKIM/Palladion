@@ -13,20 +13,25 @@ from palladion.core import Tracker
 from palladion.core.nodes import Updater
 from palladion.expr import Expr
 from palladion.mobject import at_line
-from palladion.mobject.frame import inverse
+from palladion.mobject.frame import add, inverse, map_rows, mul
 from palladion.mobject.handle import Mobject, is_view
+from palladion.mobject.plain_reads import line
 from palladion.mobject.tracker import ValueTracker
-from palladion.mobject.values import fold, is_expr, point
+from palladion.mobject.values import Lin, fold, is_expr, lin_reduce, point
 from palladion.rows import Row, Rows, of_a_row
 from palladion.three_d.copies import Copies, Copy
 
 from . import course as C
 from .arrange import arrange
-from .start import starts
+from .start import stands, starts
 from .ways import _refuse, ways
 
-_TAKEN = ("place", "which")
+_TAKEN = {"place": ("where each is, the line says.", "Its distance from the start is `at=`, that from the line `offset=`."),
+          **{name: ("how far along the line each is, goes on by itself, and `c.share` and `c.distance` say it.",
+                    "Where they are as they come on the scene is `at=`, in scene units; a column of your own takes another name.")
+             for name in ("share", "distance")}}
 _PIECES = 192  # in which a line is measured whose width changes
+_LEAST = .25  # of the length it was made with: on a line drawn shorter they go no faster along it than on one so long
 _SHARE, _DISTANCE, _PLACE, _ROW = 0, 1, 2, 5  # the parameters that stand for what a function of a place asks
 
 
@@ -110,8 +115,8 @@ class Flow(Copies):
                  seed: int = 0, width=None, offset=0.0, turn="along", size=1.0, shown=True, grow: float | None = None, full: bool = True,
                  key: str | None = None, **columns):
         for name in columns:
-            if name in _TAKEN and name != "which":
-                _refuse(f"Flow({name}=...): where each is, the line says.", "Its distance from the start is `at=`, that from the line `offset=`.")
+            if name in _TAKEN:
+                _refuse(f"Flow({name}=...): {_TAKEN[name][0]}", _TAKEN[name][1])
         if (count is not None) + (gap is not None) + (at is not None) > 1:
             _refuse("Flow: count= says how many there are, gap= how far apart they are, at= where each of them is: one of the three.")
         if count is not None and (isinstance(count, bool) or int(count) != count or count < 1):
@@ -196,6 +201,7 @@ class Course:
             _refuse(f"{off.said} leaves the plane of the picture, and what flows is a drawing, which has no place in space.",
                     "Let a solid flow there, P.Sphere(radius=.1), or draw the line flat.")
         self.columns, self.own = columns, dict(size=size, shown=shown, offset=offset, turn=turn)
+        self.past, self.author, self.kept = None, self, None  # of a copy (`_made_from`, `kept_by`)
         if how["count"] is None and how["gap"] is None and how["at"] is None:  # as many as there are rows of a column
             how["count"] = next((len(v) for v in (*columns.values(), *self.own.values()) if isinstance(v, (list, np.ndarray)) and np.ndim(v)), None)
         self.width = width
@@ -204,16 +210,22 @@ class Course:
         self.back = self._first(base) < 0
         self.pace = ValueTracker(base)
         half, slow = self._widths(width)
-        reach = self.length / 2 if turn == "along" else 0.0
+        self.ends = self.length / 2 if turn == "along" else 0.0  # of a thing, before and behind its middle
         self.wide = self.half is not None and any(x.op != X.Op.Param and x.has_time for x in X.leaves(self.half))
         self.searched = self.wide or any(w.formula is not None for w in self.ways)
-        self.how_track = lambda s, d, p: slow(s, d, p) * by_place(s, d, p), by_place, half, reach, not self.flat
-        self.tracks = [C.Track(w, *self.how_track, _PIECES if self.wide else None) for w in self.ways]
+        if how["count"] is None or self.placed_by or width is not None:  # by what is said in scene units
+            for w in self.ways:
+                if w.lost is not None:
+                    raise w.lost
+        self.tracks = [C.Track(w, lambda s, d, p: slow(s, d, p) * by_place(s, d, p), by_place, half, self.ends, not self.flat,
+                               _PIECES if self.wide else None) for w in self.ways]
+        if (t := next((t for t in self.tracks if t.guessed), None)) is not None and how["count"] is None:
+            _refuse(f"{t.way.said} follows what only the build knows, and so does how long it is.", "Say how many flow, count=.")
         grow = self.length if grow is None else fold(grow)
         if is_expr(grow) or not grow >= 0:
             _refuse(f"grow={grow}: over how much of an open line they grow in and shrink out, scene units, 0 or more.")
         self.placed = arrange(self.tracks, **how, size=self.length, size_across=self.across, width=width is not None, solid=not self.flat,
-                              back=self.back, margin=max(1e-3, .05 * abs(self._first(base)) / float(self.tracks[0].slow[0])))
+                              back=self.back, margin=max(1e-3, .05 * abs(self._first(base)) / float(self.tracks[0].slow[0])), paced=by_row is not None)
         self.by_row = by_row
         self._tables(grow)
 
@@ -262,6 +274,9 @@ class Course:
         k = self.asked.setdefault(name, len(self.asked))
         return X.param(_ROW + k)
 
+    placed_by = False  # whether the speed goes by the place
+    settled = None  # the compile that is settling it (`settle.py`)
+
     def _speed(self, speed) -> tuple:
         """The speed as a product: a value of the time, a function of the place (how much slower it is there), and a number a row."""
         still = lambda s, d, p: np.ones(np.shape(s))  # noqa: E731
@@ -279,6 +294,7 @@ class Course:
         e = self._asked(speed, "speed=", True)
         params = {x.index for x in X.leaves(e) if x.op == X.Op.Param}
         by_place, by_row, live = any(p < _ROW for p in params), bool(self.asked), e.has_time and any(x.op != X.Op.Param and x.has_time for x in X.leaves(e))
+        self.placed_by = by_place
         if not by_place and not by_row:
             return e, still, None
         columns = self._numbers(self.asked) if by_row else []
@@ -318,7 +334,7 @@ class Course:
 
         rng = np.random.default_rng(1)
         d = np.concatenate(([0.0], rng.uniform(0, 1, 6)))
-        way = C._made(self.ways[0]) if self.ways[0].points is None else self.ways[0].points
+        way = C._made(self.ways[0])[0] if self.ways[0].points is None else self.ways[0].points
         some = C.even(np.linspace(0, 1, len(way)), way, d)
         k = np.concatenate(([0], rng.integers(0, len(columns[0]), 6))) if columns else np.zeros(1, int)
         rows = [c[k][None, :] for c in columns]
@@ -394,6 +410,7 @@ class Course:
         first = np.cumsum([0, *many])[:-1]
         stack = lambda name: np.concatenate([getattr(k, name) for k in t])  # noqa: E731
         self.first = [int(f) for f in first]
+        net = self.placed.net
         track = {"place": stack("place"), "ahead": stack("ahead").astype(np.float32), "share": stack("share"), "distance": stack("distance")}
         if not self.flat:
             track["up"] = stack("up").astype(np.float32)
@@ -401,17 +418,18 @@ class Course:
             track["half"] = stack("half")
         if self.searched:
             track |= {"made at": track["place"].copy(), "slow": stack("slow"), "apart": stack("apart")}
+        if self.wide:
+            track["there"] = stack("there")
         per = np.array([k.length / k.long for k in t])
-        joined, closed = self.placed.joined, np.array([k.way.closed for k in t])
-        ends = np.where(closed[:, None] | joined, 0.0, grow * per[:, None])
+        closed = np.array([k.way.closed for k in t])
+        ends = np.where(closed[:, None] | net.joined, 0.0, grow * per[:, None])
         ends = np.minimum(ends, np.array([k.length for k in t])[:, None] / 2)
         self.grows = bool(ends.any())
-        phase = self.placed.phase
         roads = {"first": first, "pieces": np.array([k.samples for k in t]), "length": np.array([k.length for k in t]),
-                 "period": self.placed.period, "ins": ends[:, 0], "outs": ends[:, 1], "opens": phase, "gone": np.zeros(n), "closed": closed.astype(float),
+                 "period": self.placed.period, "ins": ends[:, 0], "outs": ends[:, 1], "opens": net.phase, "over": np.array([k.length for k in t]) + net.after, "gone": np.zeros(n), "closed": closed.astype(float),
                  "total": np.zeros(n), "long": np.array([k.long for k in t]), "own": np.ones(n), "across": np.zeros((n, 4)), "along": np.zeros((n, 4)), "high": np.zeros((n, 4))}
         self.track, self.roads = Rows(sum(many), **track), Rows(n, **roads)
-        self.steps, self.eased = self.placed.group.tolist(), [1.0] * n
+        self.steps = net.group.tolist()
         self.gones, self.goings, self.totals = [], [], []
         if self.searched:
             self._totals()
@@ -426,13 +444,24 @@ class Course:
     def _rows(self) -> None:
         p, own = self.placed, self.own
         n = len(p.way)
+        said = n if p.which is None else int(p.which.max()) + 1
+
+        def each(name: str, v):  # a column: a row of it for each thing said, which `at=` has on every way that it comes along
+            if np.ndim(v) == 0 or isinstance(v, str) or len(v) != said:
+                return v
+            if p.which is None:
+                return v
+            return np.asarray(v)[p.which] if not isinstance(v, (list, tuple)) else [v[k] for k in p.which]
+
         named = {"way": p.way.astype(np.int32), "begins": p.begins}
         if p.across is not None:
             named["aside"] = p.across
+        if p.spare is not None:
+            named["spare"] = p.spare.astype(np.int32)
         if self.by_row is not None:
-            if len(self.by_row) != n:
-                _refuse(f"speed= has {len(self.by_row)} rows, and {n} things flow.")
-            named["pace"] = self.by_row
+            if len(self.by_row) != said:
+                _refuse(f"speed= has {len(self.by_row)} rows, and {said} things flow.")
+            self.by_row = named["pace"] = np.asarray(each("speed", self.by_row))
         for name in ("size", "shown", "offset", "turn"):
             v = own[name]
             if isinstance(v, str):
@@ -442,12 +471,12 @@ class Course:
                 continue
             if is_expr(fold(v)) if np.ndim(v) == 0 and not callable(v) else False:
                 v = lambda c, v=v: v  # noqa: E731
-            if name == "offset" and isinstance(v, tuple) and len(v) == 2 and n != 2:
+            if name == "offset" and isinstance(v, tuple) and len(v) == 2 and said != 2:
                 v = np.broadcast_to(np.asarray(v, float), (n, 2)) if not any(is_expr(fold(q)) for q in v) else (lambda c, v=v: v)
-            named["turn" if name == "turn" else f"own {name}"] = v
+            named["turn" if name == "turn" else f"own {name}"] = each(name, v)
         for name, v in self.columns.items():
-            if np.ndim(v) and not isinstance(v, str) and len(v) != n and not (np.ndim(v) == 1 and len(v) in (2, 3, 4) and not isinstance(v[0], str)):
-                _refuse(f"{name}= has {len(v)} rows, and {n} things flow.", None if self.how["count"] else "count= says how many flow.")
+            if np.ndim(v) and not isinstance(v, str) and len(v) != said and not (np.ndim(v) == 1 and len(v) in (2, 3, 4) and not isinstance(v[0], str)):
+                _refuse(f"{name}= has {len(v)} rows, and {said} things flow.", None if self.how["count"] else "count= says how many flow.")
         formulas = {"gone so far": self._gone, "share": self._share, "distance": self._distance,
                     "in the scene": self._in_scene, "place": self._place, "size": self._size, "shown": self._shown}
         if self.searched:
@@ -456,22 +485,21 @@ class Course:
             formulas["turn"] = self._turned
         self.formulas = formulas
         self.frame = _frames(self.flat)
-        self.rows = Rows(n, **{(f"its {k}" if k in ("way", "begins", "aside", "pace") else k): v for k, v in named.items()}, **self.columns, **formulas)
+        self.rows = Rows(n, **{(f"its {k}" if k in ("way", "begins", "aside", "pace", "spare") else k): v for k, v in named.items()},
+                         **{k: each(k, v) for k, v in self.columns.items()}, **formulas)
 
     # each formula is of the row `c`; `getattr(c, "its way")` is a column that an author does not see
     def _way(self, c):
         return self.roads[0 if len(self.tracks) == 1 else getattr(c, "its way")]
 
     def _gone(self, c) -> tuple:
-        """How far along its way it is, in the way's measure; what `gone` was when it came in; and, where the samples stand
-        still, the one before it and its share of the way to the next."""
+        """How far along its way it is, in the way's measure; how far it had come when nothing had been gone, before its start or past
+        its end where it was not on it; and, where the samples stand still, the one before it and its share of the way to the next."""
         w = self._way(c)
-        raw = getattr(c, "its begins") + w.gone * (getattr(c, "its pace") if self.by_row is not None else 1.0) * (-1.0 if self.back else 1.0)
+        raw = getattr(c, "its begins") + w.gone * self._pace_of(c)
         turns = X.floor(raw / w.period)
         far = raw - turns * w.period
-        came = turns * w.period - getattr(c, "its begins")
-        if self.by_row is not None and (self.by_row < 0).any():  # those that go the other way come in at the end
-            came = came + X.where(getattr(c, "its pace") < 0, w.length, 0.0)
+        came = getattr(c, "its begins") - turns * w.period
         at = X.minimum(w.length, far)
         at = w.length - at if self.back else at
         if self.searched:
@@ -479,6 +507,9 @@ class Course:
         x = at / w.length * w.pieces
         k = X.floor(X.minimum(x, w.pieces - .5))
         return far, came, w.first + k, x - k
+
+    def _pace_of(self, c):
+        return (getattr(c, "its pace") if self.by_row is not None else 1.0) * (-1.0 if self.back else 1.0)
 
     def _share(self, c):
         """Of the line as it is now, of which a value may make one part longer and not another."""
@@ -526,6 +557,8 @@ class Course:
 
     def _in_scene(self, c) -> tuple:
         at, _, left, up = self._basis(c)
+        if self.half is None and "own offset" not in self.rows_said(c):
+            return (*at, 0.0)[:3]
         left_by, up_by = 0.0, 0.0
         if "own offset" in self.rows_said(c):
             v = getattr(c, "own offset")
@@ -534,10 +567,22 @@ class Course:
             half, q = self._on("half", c), getattr(c, "its aside")
             left_by = left_by + half * (q if self.flat else q[0])
             up_by = up_by if self.flat else up_by + half * q[1]
+        left = self._sized(left)
         out = [a + left_by * b for a, b in zip(at, left, strict=True)]
         if up is not None and not (not is_expr(up_by) and up_by == 0):
-            out = [a + up_by * b for a, b in zip(out, up, strict=True)]
+            out = [a + up_by * b for a, b in zip(out, self._sized(up), strict=True)]
         return (*out, 0.0)[:3]
+
+    def _sized(self, way: list) -> list:
+        """A step of one that way across the line, as large as the flow is drawn: lanes and a vessel's walls are as wide as the group in
+        which it stands makes them, and in a drawing that is mirrored they change sides."""
+        back = self.frame.back
+        u = [C._dot(row, way) for row in back]
+        by = X.sqrt(C._dot(u, u))
+        by = X.where(by > 0, 1 / X.where(by > 0, by, 1.0), 0.0)
+        if self.flat:
+            by = by * X.where(back[0][0] * back[1][1] - back[0][1] * back[1][0] < 0, -1.0, 1.0)
+        return [by * v for v in way]
 
     def _found(self, c) -> tuple:
         """Where the thing is among the samples, found by going along them: of a line whose shape or width changes. The sample
@@ -574,10 +619,15 @@ class Course:
         """Half the width at a share of the samples, as it is now."""
         t = self.tracks[k]
         share, far = (X.sampled(X.SampledTable(0, 1, v), u) for v in (t.share, t.distance))
-        M = C.world(t.way.node)
-        p = self._sample(k)(u)
-        place = [C._dot(M[r][:3], p) + M[r][3] for r in range(3)]
+        place = [X.sampled(X.SampledTable(0, 1, t.first.there), u, d) for d in range(3)] if t.way.formula is None else self._made_at(t, self._sample(k)(u))
         return X.substitute((self.half,), {_SHARE: share, _DISTANCE: far, **{_PLACE + d: X.lift(place[d]) for d in range(3)}})[0]
+
+    @staticmethod
+    def _made_at(t: C.Track, p) -> list:
+        """A point of a line that follows values, as a function of the place is given it: in the scene as the flow was made in it, wherever
+        its line has been moved to since. What is said of a place goes with the line."""
+        M = t.first.way.base
+        return [X.lift(v) for v in p] if not np.isfinite(M).all() else [C._dot(M[r][:3].tolist(), p) + float(M[r][3]) for r in range(3)]
 
     def _slow(self, k: int, u) -> Expr | float:
         """How much slower it goes there than at the start."""
@@ -633,20 +683,24 @@ class Course:
     def _shown(self, c):
         w, (far, came, *_) = self._way(c), getattr(c, "gone so far")
         there = far <= w.length
+        if self.placed.spare is not None:
+            there = X.logical_and(there, getattr(c, "its spare") < .5)
         if "own shown" in self.rows_said(c):
             own = getattr(c, "own shown")
             there = X.logical_and(there, X.lift(own) >= .5)
         if self.full and not self.gates:
             return there
-        lag = came - w.opens  # how far had been gone when it left the start
-        if self.by_row is not None:
-            pace = getattr(c, "its pace")
-            lag = X.where(X.eq(pace, 0.0), -1.0, lag / X.where(X.eq(pace, 0.0), 1.0, pace))
+        def under_way(gone, near: float):  # on this way, or on one before or after it, when so much had been gone
+            at = came + gone * self._pace_of(c)
+            return X.logical_and(at + w.opens > near, at - w.over < -near)
+
         if not self.full:
-            there = X.logical_and(there, lag >= -1e-6)
-        for k in range(len(self.gates)):
-            shut, opened = getattr(w, f"shut {k}"), getattr(w, f"opened {k}")
-            there = X.logical_and(there, X.logical_not(X.logical_and(lag > shut + 1e-6, lag < opened - 1e-6)))
+            there = X.logical_and(there, X.logical_not(under_way(0.0, 1e-6)))
+        for k, (_, opened) in enumerate(self.gates):  # what left while it was shut is not seen, up to its end
+            left = X.logical_not(under_way(getattr(w, f"shut {k}"), -1e-6 if self.full else 1e-6))
+            if opened is not None:
+                left = X.logical_and(left, under_way(getattr(w, f"opened {k}"), 1e-6))
+            there = X.logical_and(there, X.logical_not(left))
         return there
 
     # -- as the whole is made ----------------------------------------------------------------------------------------------------
@@ -655,7 +709,7 @@ class Course:
         from . import settle
 
         settle._ANY[0] = True
-        flow.node.course = self
+        flow.node.course, self.seen = self, flow.node
         flow._pace, flow._leaving = self.pace, ValueTracker(1.0)
         flow.add(flow._pace, flow._leaving)
         self.values, self.seats = (flow._pace.node, flow._leaving.node), {}
@@ -663,7 +717,6 @@ class Course:
         self.lay()
         for gone, longer in self.gones:
             gone.value = (fold(self.pace.node.read("value") * X.time() / longer), 0.0)
-
 
     def lay(self, still=lambda node: False) -> None:
         """Writes the columns that follow the path: where its nodes stand, how far has been gone, and the samples of a line whose
@@ -688,8 +741,8 @@ class Course:
         if any(w.formula is not None for w in self.ways):
             C.put(self.track, "place", formula=[_among(road, [p[d] for p in shape]) for d in range(3)])
         if self.wide:
-            here = [table.read("place", d) for d in range(3)]
-            place = [_among(road, [C._dot(M[r][:3], here) + M[r][3] for M in worlds]) for r in range(3)]
+            made_at, here = ([table.read(name, d) for d in range(3)] for name in ("there", "place"))
+            place = [_among(road, list(v)) for v in zip(*(made_at if k.way.formula is None else self._made_at(k, here) for k in t), strict=True)]
             half = X.substitute((self.half,), {_SHARE: table.read("share"), _DISTANCE: table.read("distance"),
                                                **{_PLACE + d: X.lift(place[d]) for d in range(3)}})
             C.put(self.track, "half", formula=half)
@@ -704,22 +757,25 @@ class Course:
         longer, self.group, self.gones, self.longer = {}, [], [], []  # `longer`: how many times as long each way is now
         joined = {}
         for k, (t, M) in enumerate(zip(self.tracks, worlds, strict=True)):
-            by = grown = fold(C.grown(t, M))
+            grown = fold(C.grown(t, M))
+            by = fold(grown * (t.long / t.first.long))
             if self.searched:
                 measure, own = (self.totals[k].read("value", j) for j in range(2))
                 by = fold(grown * measure * (t.unit / t.length))
                 grown = grown if t.way.formula is None else fold(grown * own * (t.unit / t.long))
+            if is_expr(by):
+                by = X.maximum(by, _LEAST)
             self.longer.append(grown)
             at = self.steps[k]
             g = joined.get(at)
             if g is None:
-                g = longer.get(by if is_expr(by) else float(by) * self.eased[k])
+                g = longer.get(by if is_expr(by) else float(by))
             if g is None:
                 g = len(self.gones)
                 while len(self.goings) <= g:
                     self.goings.append(self._tracker("FlowGone"))
-                self.gones.append((self.goings[g], by * self.eased[k]))
-            joined[at] = longer[by if is_expr(by) else float(by) * self.eased[k]] = g
+                self.gones.append((self.goings[g], by))
+            joined[at] = longer[by if is_expr(by) else float(by)] = g
             self.group.append(g)
         return self.gones
 
@@ -732,26 +788,26 @@ class Course:
         """`gates`: from where to where on the way gone none has left, by group of ways; the second None where it stays shut."""
         if not gates and not self.gates:
             return
-        self.gates, sign = gates, -1.0 if self.back else 1.0
-        for k, (a, b) in enumerate(gates):
-            for name, by in ((f"shut {k}", a), (f"opened {k}", b)):
-                C.put(self.roads, name, formula=[_among(X.param(0), [sign * by[g] if by else 1e30 for g in self.group])])
+        self.gates = gates
+        for k, gate in enumerate(gates):
+            for name, by in zip((f"shut {k}", f"opened {k}"), gate, strict=True):
+                if by is not None:
+                    C.put(self.roads, name, formula=[_among(X.param(0), [by[g] for g in self.group])])
         with of_a_row():
             C.put(self.rows, "shown", formula=[X.where(self._shown(Row(self.rows)), 1.0, 0.0)])
 
     # -- a path that an edit has changed, and a copy -------------------------------------------------------------------------------
-    def refresh(self) -> None:
+    def refresh(self, node) -> None:
         """Takes the path as it is now: an edit of its points since the flow was made has moved, turned or sized it."""
-        now = ways(self.along)
-        if all(_same(a, b) for a, b in zip(now, self.ways, strict=False)) and len(now) == len(self.ways):
-            self.ways = now  # its node may stand elsewhere
-            return
+        now = self._ways_now()
         if len(now) != len(self.ways) or [w.closed for w in now] != [w.closed for w in self.ways] or any(
                 (a.formula is None) != (b.formula is None) for a, b in zip(now, self.ways, strict=True)):
             _refuse(f"{self.ways[0].said} has another line than when the flow along it was made.", "Make the flow after the path is as it shall be.")
-        old, self.ways = self.tracks, now
-        self.tracks = [C.Track(w, *self.how_track, t.samples) for w, t in zip(now, old, strict=True)]
-        self.eased = [e * a.long / b.long for e, a, b in zip(self.eased, self.tracks, old, strict=True)]
+        self.ways = now  # its node may stand elsewhere
+        if all(map(_same, now, (t.way for t in self.tracks))):
+            return
+        reach = self.ends * self._drawn_at(node).max()
+        self.tracks = [t if _same(w, t.way) else t.first if _same(w, t.first.way) else t.again(w, reach) for w, t in zip(now, self.tracks, strict=True)]
         for name in ("made at" if self.searched else "place", "ahead", *([] if self.flat else ["up"])):
             a = np.concatenate([getattr(t, "place" if name == "made at" else name) for t in self.tracks])
             C.put(self.track, name, values=a if name in ("place", "made at") else a.astype(np.float32))
@@ -759,9 +815,19 @@ class Course:
             C.put(self.track, "place", values=np.concatenate([t.place for t in self.tracks]))
             self._totals()
 
-    def copied(self, node, memo: dict) -> None:
-        """Gives `node`, the copy of its flow's, values and tables of its own, and the copy of the path where that was copied
-        with it. `memo`: the copies by the id of what they are of; asked again where more of them are made."""
+    def _ways_now(self) -> list:
+        """The ways as they are now; of what was kept beside an edit (`kept_by`) those that were kept with it."""
+        found = ways(self.along)
+        if self.kept is not None:
+            for w in found:
+                w.node = self.kept.get(id(w.node), w.node)
+                w.base = stands(w.node)
+                if (formula := w.formula) is not None:
+                    w.formula = lambda u, f=formula: C.under(tuple(map(X.lift, f(u))), self.kept)
+        return found
+
+    def _own(self, memo: dict) -> tuple[Course, dict]:
+        """This one again, with tables and values of its own, which read what `memo` has copies of of the copies; and `memo` with them."""
         new = object.__new__(Course)
         new.__dict__.update(self.__dict__)
         own = {}
@@ -780,18 +846,35 @@ class Course:
         for n in (*new.goings, *new.totals):
             n.value = C.under(n.base("value"), both)
         new.frame = self.frame.again(own)
-        new.along = _copied(self.along, memo)
-        if any(w.node is not None and id(w.node) in memo for w in self.ways):
-            new.ways = ways(new.along)
         new.values = tuple(memo.get(id(n), n) for n in self.values)
         new.seats, new.updaters = {}, [Updater(), Updater()]
+        new.formulas = {n: getattr(new, fn.__name__) if getattr(fn, "__self__", None) is self else fn for n, fn in self.formulas.items()}
+        return new, both
+
+    def copied(self, node, memo: dict) -> None:
+        """Gives `node`, the copy of its flow's, values and tables of its own, and the copy of the path where that was copied
+        with it. `memo`: the copies by the id of what they are of; asked again where more of them are made."""
+        from palladion.mobject.copying import SHADOW
+
+        new, both = self._own(memo)
+        if SHADOW[0]:  # how the flow stands at a line of the script, along the author's own line as that stands there
+            new.author = self.author
+        else:
+            new.along = _copied(self.along, memo)
+            if any(w.of is not None and id(w.of) in memo for w in self.ways):
+                new.ways = ways(new.along)
+            new.author = new
+            if ("flow", id(self)) in memo:  # a first copy of these, of which this is the whole
+                new.past = self.past
+            elif (state := line()) is not None:
+                new.past = self.author, state._scene()._plays[-1].end
+            memo["flow", id(new)] = new
         for (_, what), (row, width, nodes) in self.seats.items():
             row = C.under((row,), both)[0] if is_expr(row) else row
             nodes = [memo.setdefault(id(n), n.copy()) for n in nodes]
             new.seats[id(row) if is_expr(row) else row, what] = row, width, nodes
             new._goes(what, nodes)
-        new.formulas = {n: getattr(new, fn.__name__) if getattr(fn, "__self__", None) is self else fn for n, fn in self.formulas.items()}
-        node.course, node.table = new, new.rows.table
+        node.course, node.table, new.seen = new, new.rows.table, node
         for v in list(memo.values()):
             if isinstance(v, Flow) and v.node is node:
                 v.rows = new.rows
@@ -803,6 +886,16 @@ class Course:
                 n.replace_stated_properties({k: C.under(v, {id(self.rows.table): new.rows.table}) if isinstance(v, tuple) and any(map(is_expr, v)) else v
                                              for k, v in said.items()})
             stack.extend(n.children)
+
+    def kept_by(self, node, keep, copies: dict) -> None:
+        """Gives `node`, a copy of the flow's that is kept off stage as an edit at a line finds it (`timeline/mapped.py`), a course of its
+        own, by the line as that edit finds it: `keep` has what the edit moves of these expressions copied too, into `copies`."""
+        follows = [e for w in self.ways if w.node is not None for row in C.world(w.node) for e in row]
+        follows += [e for w in self.ways if w.formula is not None for e in map(X.lift, w.formula(X.param(0)))]
+        follows += [n.read("value") for n in self.values] + ([] if self.half is None else [self.half])
+        keep(tuple(map(X.lift, follows)))
+        node.course, _ = self._own(copies)
+        node.course.kept, node.course.seen, node.table = copies, self.seen, node.course.rows.table
 
     def seat(self, row, what: str) -> tuple:
         """What a row's thing has of `what`, one of `formulas`, as values of its own that anything of the scene may follow: said
@@ -847,35 +940,97 @@ class Course:
 
     # -- reads ---------------------------------------------------------------------------------------------------------------------
     def reach(self, flow) -> list:
-        """The corners of a box about the ways and all that goes along them, in the coordinates that `flow` is drawn in."""
-        aside = max(self.length, self.across) / 2
-        v = self.own["offset"]
-        aside += 0 if callable(v) or any(is_expr(fold(x)) for x in np.ravel(np.asarray(v, dtype=object))) else float(np.abs(np.asarray(v, float)).max())
+        """A box about each of the ways and all that goes along it, as they stand at this line of the script, in the coordinates that
+        `flow` is drawn in."""
         out = []
-        for t, w in zip(self.tracks, self.ways, strict=True):
-            p = t.place
-            side = aside + (0.0 if t.half is None else float(t.half.max()) - self.across / 2)
-            lo, hi = p.min(0), p.max(0)
-            grow = np.array([side, side, 0.0 if self.flat else side])
-            if w.node is not None:
-                M = w.base[:, :3] if np.isfinite(w.base).all() else np.eye(3)
-                size = np.maximum(np.linalg.norm(M, axis=0), 1e-9)
-                grow = grow / size
-            lo, hi = lo - grow, hi + grow
-            corners = np.array([[(lo, hi)[i >> k & 1][k] for k in range(3)] for i in range(4 if self.flat else 8)])
-            out.extend(self._stood(w, corners))
+        for k, w in enumerate(ways(self.along)):
+            if w.lost is not None:
+                raise w.lost
+            groups, side = [(w.points if w.points is not None else C._made(w)[0], _NONE)], self._side(k) * self._drawn_at(flow.node)
+            if w.of is not None:
+                groups = _stood(w.of, flow, groups)
+            for a, off in groups:
+                if isinstance(a, np.ndarray) and a.dtype != object:
+                    lo, hi = a.min(0) - side, a.max(0) + side
+                    out.append((_corners(lo, hi, self.flat), off))
+                    continue
+                size = np.maximum(np.linalg.norm(w.base[:, :3], axis=0), 1e-9) if np.isfinite(w.base).all() else 1.0
+                p = w.points if w.points is not None else C._made(w)[0]
+                out += _stood(w.of, flow, [(_corners(p.min(0) - side / size, p.max(0) + side / size, self.flat), _NONE)])
         return out
 
-    @staticmethod
-    def _stood(w, corners: np.ndarray) -> list:
-        """Points of a way's own coordinates in the scene."""
-        from palladion.mobject.frame import frame_of
-        from palladion.mobject.membership import to_scene
+    def box(self, view, which: str) -> tuple[list, list]:
+        """The same as a view of the flow reads it, `.animate` as its animation finds them and `.live` at each moment: `(least, greatest)`
+        by dimension. So a label beside what flows stands still, and what an edit goes by is the same in the script and in the film."""
+        lows, highs = [], []
+        size = [_norm([view._real.node.read_world(4 * c + r, captured=view._vs.captured) for c in range(3)]) for r in range(3)]
+        for op in view._ops:
+            if op[0] == "affine":
+                size = [_norm([fold(op[1][r, c]) for c in range(3)]) * s for r, s in enumerate(size)]
+        for k, w in enumerate(self.ways):
+            if w.of is not None:
+                lo, hi = view._vs.view(w.of)._box(which)
+            else:
+                lo, hi = ([Lin.of(float(v)) for v in f(w.points, 0)] for f in (np.min, np.max))
+            by = [0.0 if self.flat and d == 2 else fold(self._side(k) * size[d]) for d in range(3)]
+            lows.append([Lin.of(add(x.value(), mul(-1.0, b))) for x, b in zip(lo, by, strict=True)])
+            highs.append([Lin.of(add(x.value(), b)) for x, b in zip(hi, by, strict=True)])
+        return [lin_reduce([v[d] for v in lows], True) for d in range(3)], [lin_reduce([v[d] for v in highs], False) for d in range(3)]
 
-        none = (None, None, None)
-        if w.of is None:
-            return [(corners, none)]
-        return to_scene(w.of, frame_of(w.of).map_groups([(corners, none)]))
+    def _side(self, k: int) -> float:
+        """How far from the way's middle line what goes along it reaches, as the flow was made."""
+        rows = np.arange(len(self.rows))
+        of = {}
+        for name in ("own size", "own offset"):
+            column = next((c for c in self.rows.table.columns if c.name == name), None)
+            got = None if column is None else starts([self.rows.table.read(name, i) for i in range(column.width)], (rows, rows))
+            of[name] = 0.0 if got is None or not np.isfinite(got).all() else float(np.abs(got).max())
+        half = self.tracks[k].half
+        aside = max(self.length, self.across) / 2 * (of["own size"] or 1.0) + of["own offset"]
+        return aside + (0.0 if half is None else float(half.max()) - self.across / 2)
+
+    def _drawn_at(self, node) -> np.ndarray:
+        """How many times as large as it was made the flow is drawn at this line, by the scene's axes."""
+        M = stands(node)[:, :3]
+        return np.linalg.norm(M, axis=1) if np.isfinite(M).all() else np.ones(3)
+
+
+_NONE = (None, None, None)
+
+
+def _corners(lo, hi, flat: bool) -> np.ndarray:
+    return np.array([[(lo, hi)[i >> k & 1][k] if k < 2 or not flat else (lo[k] + hi[k]) / 2 for k in range(3)] for i in range(4 if flat else 8)])
+
+
+def _norm(v):
+    """How long a vector is, by its numbers where it has no others."""
+    v = [fold(x) for x in v]
+    some = [x for x in v if is_expr(x) or x != 0]
+    return 0.0 if not some else abs(some[0]) if len(some) == 1 and not is_expr(some[0]) else X.sqrt(C._dot(some, some))
+
+
+def _stood(of, flow, groups: list) -> list:
+    """Points of a line's own coordinates in those that `flow` is drawn in, the line `of` as it stands at this line of the script."""
+    from palladion.mobject.frame import frame_of
+    from palladion.mobject.membership import owner_of, scene_affine
+
+    state, own = line(), owner_of(flow)
+    of = of if state is None else state.state(of)
+    groups = frame_of(of).map_groups(groups)
+    while (o := owner_of(of)) is not None and o is not own:
+        groups, of = o._member_groups(of, groups), o
+    if own is None or o is own:
+        return groups
+    A, b = scene_affine(flow)
+    A, b = inverse(A), [mul(-1.0, v) for v in b]
+    return [(map_rows(a, A), tuple(_plus(A, b, off, i) for i in range(3))) for a, off in groups]
+
+
+def _plus(A, b, off, i: int):
+    v = 0.0
+    for j in range(3):
+        v = add(v, mul(A[i, j], b[j] if off[j] is None else add(off[j], b[j])))
+    return v if is_expr(v) or v else None
 
 
 def _numbers_of(e: Expr, params: list, seed: int | None):
@@ -932,9 +1087,7 @@ def _where(row, first: list):
 
 
 def _same(a, b) -> bool:
-    """Whether a way is as it was."""
-    if a.node is not b.node or (a.formula is None) != (b.formula is None):
-        return False
+    """Whether a way is as it was in the coordinates of its node."""
     if a.formula is None:
         return a.points.shape == b.points.shape and np.array_equal(a.points, b.points)
     u = X.param(0)
@@ -1005,10 +1158,20 @@ class _frames:
             det = X.where(X.eq(det, 0.0), 1.0, det)
             back = [A[1][1] / det, -A[0][1] / det, -A[1][0] / det, A[0][0] / det]
         else:
-            back = [v for row in inverse(A) for v in row]
+            back = [v for row in _inverse(A) for v in row]
         flat = [*back, *(M[r][3] for r in range(n))]
         for t, i in zip(self.nodes, range(0, len(flat), 2), strict=True):
             t.value = (*flat[i:i + 2], 0.0)[:2]
+
+
+def _inverse(A) -> list:
+    """The inverse of three by three expressions, by its adjugate; of what is drawn as large as nothing, none."""
+    cross = lambda p, q: C.cross(p, q)  # noqa: E731
+    a, b, c = (list(A[:, k]) for k in range(3))
+    rows = [cross(b, c), cross(c, a), cross(a, b)]
+    det = C._dot(a, rows[0])
+    det = X.where(X.eq(det, 0.0), 1.0, det)
+    return [[v / det for v in row] for row in rows]
 
 
 __all__ = ["Flow"]

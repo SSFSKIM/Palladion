@@ -57,21 +57,15 @@ class Place:
 
 
 class Track:
-    """One way, measured: `length` in its measure, `long` in scene units, and its samples' columns."""
+    """One way, measured: `length` in its measure, `long` in scene units, and its samples' columns. `first`: as the flow was made, by
+    which all of the measure goes; an edit of the line since then moves the samples of that (`again`)."""
 
     def __init__(self, way: Way, rate, apart, half, reach: float, solid: bool, samples: int | None = None):
         """`rate(share, distance, place)`: how much slower than at the start it goes there, an array; `half`: half the width,
         the same, or None, and `apart` what is no width's of the rate; `reach`: how far before and behind a thing's middle its
         ends are."""
-        self.way = way
-        base = way.base
-        p = way.points if way.points is not None else _made(way)
-        there = p if not np.isfinite(base).all() else p @ base[:, :3].T + base[:, 3]
-        s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(there, axis=0), axis=1))]
-        self.long = float(s[-1])
-        self.unit = self.long / max(float(np.linalg.norm(np.diff(p, axis=0), axis=1).sum()), 1e-300)  # scene units in one of its own
-        if not self.long > 0:
-            _refuse(f"{way.said} has no length to go along.")
+        self.first, self.solid = self, solid
+        s, p, there = self._read(way)
         n = self.samples = samples or (int(np.clip(math.ceil(self.long / FINE), *_SAMPLES)) if way.formula is None else way.knots)
         fine = np.unique(np.r_[s, np.linspace(0, self.long, 4 * n + 1)])
         fine = fine[np.r_[True, np.diff(fine) > 1e-12 * self.long]]
@@ -80,7 +74,8 @@ class Track:
         if not np.isfinite(slow).all() or not (slow > 0).all():
             k = int(np.flatnonzero(~(np.isfinite(slow) & (slow > 0)))[0])
             _refuse(f"what flows along {way.said} comes to a place that it does not pass: at {fine[k]:.3g} from its start its speed is "
-                    "0, turns round or is not finite.", "A speed by place has one sign everywhere; to stop all of them, `flow.set(speed=0)`.")
+                    "0, turns round or is not finite.", "A speed by place has one sign everywhere; to stop all of them, put a value into it, "
+                    "`speed=lambda c: k.value * (...)`, and change that, `k.animate.set_value(0)`.")
         t = np.r_[0.0, np.cumsum(np.diff(fine) * (slow[1:] + slow[:-1]) / 2)]
         self.length = float(t[-1])
         far = np.interp(np.linspace(0, self.length, n + 1), t, fine)  # of each sample, in scene units
@@ -90,18 +85,40 @@ class Track:
         self.distance, self.share = far, far / self.long
         self.slow = np.interp(far, fine, slow)
         self.apart = np.broadcast_to(np.asarray(apart(self.share, far, even(s, there, far)), float), far.shape).copy()
-        self.place = even(s, p, far)
-        there_ = even(s, there, far)
-        ahead, up = self._ahead(s, there, far, reach), None
-        inverse = np.linalg.inv(base[:, :3]) if np.isfinite(base).all() and abs(np.linalg.det(base[:, :3])) > 1e-12 else np.eye(3)
-        self.ahead = ahead @ inverse.T
-        if solid:
-            up = _up(ahead, way.closed)
-            self.up = up @ inverse.T
-        self.there = there_
         self.slowest = float((1 / slow).min())  # the least way gone for one of the measure
         wall = None if half is None else np.broadcast_to(np.asarray(half(fine / self.long, fine, at), float), fine.shape)
         self.fine, self.half = (t, fine, slow, wall), None if wall is None else np.interp(far, fine, wall)
+        self._lay(s, p, there, reach)
+
+    def _read(self, way: Way) -> tuple:
+        """Takes `way` for its line: how far along it each of its points is, these in its node's coordinates, and in the scene."""
+        self.way, base = way, way.base
+        p, self.guessed = (way.points, False) if way.points is not None else _made(way)
+        there = p if not np.isfinite(base).all() else p @ base[:, :3].T + base[:, 3]
+        s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(there, axis=0), axis=1))]
+        self.long = float(s[-1])
+        self.unit = self.long / max(float(np.linalg.norm(np.diff(p, axis=0), axis=1).sum()), 1e-300)  # scene units in one of its own
+        if not self.long > 0:
+            _refuse(f"{way.said} has no length to go along.")
+        return s, p, there
+
+    def _lay(self, s, p, there, reach: float) -> None:
+        """Where each sample lies, and which way the line goes there."""
+        base, far = self.way.base, self.share * self.long
+        self.place, self.there = even(s, p, far), even(s, there, far)
+        ahead = self._ahead(s, there, far, reach)
+        inverse = np.linalg.inv(base[:, :3]) if np.isfinite(base).all() and abs(np.linalg.det(base[:, :3])) > 1e-12 else np.eye(3)
+        self.ahead = ahead @ inverse.T
+        if self.solid:
+            self.up = _up(ahead, self.way.closed) @ inverse.T
+
+    def again(self, way: Way, reach: float) -> Track:
+        """The same samples on the line as an edit has left it, `way`: each at its share of the way, so that what was said of a place,
+        a speed or a width, goes with the line, and what goes along it keeps its share."""
+        new = object.__new__(Track)
+        new.__dict__.update(self.first.__dict__)
+        new._lay(*new._read(way), reach)
+        return new
 
     def _ahead(self, s, there, far, reach: float) -> np.ndarray:
         """The direction in which a rigid thing stands whose two ends, `reach` before and behind its middle, are on the line."""
@@ -121,13 +138,14 @@ class Track:
         return _units(d)
 
 
-def _made(way: Way) -> np.ndarray:
-    """The points of a way that changes, as the scene starts; a straight stand-in where only the engine knows them."""
+def _made(way: Way) -> tuple[np.ndarray, bool]:
+    """The points of a way that changes, as they are at this line of the script; a straight stand-in, and True, where only the engine knows
+    them."""
     u = np.linspace(0, 1, 8 * way.knots + 1)
     got = starts(way.formula(X.param(0)), [u])
     if got is None or not all(np.isfinite(g).all() for g in got):
-        return np.column_stack((u, 0 * u, 0 * u))
-    return np.column_stack([np.broadcast_to(g, u.shape) for g in got])
+        return np.column_stack((u, 0 * u, 0 * u)), True
+    return np.column_stack([np.broadcast_to(g, u.shape) for g in got]), False
 
 
 def _up(ahead: np.ndarray, closed: bool) -> np.ndarray:
@@ -163,7 +181,7 @@ def world(node) -> list[list]:
 
 
 def grown(track: Track, M) -> Expr | float:
-    """How much longer the way is under the transform `M` than it was when it was made: 1 where nothing has sized it."""
+    """How much longer the way is under the transform `M` than under that by which it was measured: 1 where nothing has sized it."""
     p = track.there if not np.isfinite(track.way.base).all() else track.place
     k = np.unique(np.linspace(0, len(p) - 1, _CHORDS + 1).astype(int))
     d = np.diff(p[k], axis=0)

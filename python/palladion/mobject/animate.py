@@ -1204,6 +1204,8 @@ class _View:
         """The box (`"anchor"` or `"points"`) of this carrier's node and descendants as the
         chain has it so far: captured at the start, then the recorded edits, its own and the
         moves of the owners it is drawn inside, in the order written."""
+        if (course := self._real.node.__dict__.get("course")) is not None:  # what flows along a line is where that is
+            return course.box(self, which)
         ops, node = self._edits_so_far(), self._real.node
         if self._turned:
             return self._turned_box(which, ops)

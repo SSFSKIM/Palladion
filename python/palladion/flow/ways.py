@@ -16,7 +16,9 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.expr import Expr
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.handle import Mobject
+from palladion.mobject.plain_reads import line
 from palladion.mobject.values import fold, is_expr
 
 from .start import stands, starts
@@ -41,18 +43,19 @@ class Way:
     formula: Callable | None = None
     knots: int = 0
     of: object = None
-    base: np.ndarray = field(default=None, repr=False)  # 3 by 4: where the node stands as the scene is made
+    base: np.ndarray = field(default=None, repr=False)  # 3 by 4: where the node stands at the line of the script that asks
+    lost: Exception | None = field(default=None, repr=False)  # why that is not known there, where it isn't
 
 
 def _refuse(message: str, fix: str | None = None):
     from palladion.expr import call_site
-    from palladion.ir.diagnostics import DiagnosticError
 
     raise DiagnosticError("FLOW_INVALID", message, *call_site(), fix=fix)
 
 
 def ways(along) -> list[Way]:
-    """The ways of `along`: an object, a group or a list of objects, or points as rows of two or three numbers."""
+    """The ways of `along`, an object, a group or a list of objects, or points as rows of two or three numbers, as it stands at this
+    line of the script."""
     if isinstance(along, Mobject):
         found = _of_object(along)
     elif _listed(along):
@@ -61,9 +64,32 @@ def ways(along) -> list[Way]:
         found = [_of_points(along)]
     if not found:
         _refuse(f"{along!r} has no line to go along.")
+    if (state := line()) is not None:
+        _as_left(found, state)
     for w in found:
         w.base = stands(w.node)
     return found
+
+
+def _as_left(found: list[Way], state) -> None:
+    """Looks whether the plays before this line leave it known where each line is, and refuses one that they gave another shape."""
+    for of in {id(w.of): w.of for w in found if w.of is not None}.values():
+        its = [w for w in found if w.of is of]
+        try:
+            state.answer(of, "get_center")
+        except DiagnosticError as e:
+            for w in its:
+                w.lost = e
+            continue
+        if (now := state.state(of)) is not of and its[0].points is not None and not alike(its, _of_object(now)):
+            _refuse(f"a play before this line gave {its[0].said} another shape, and things flow along the points it was made with.",
+                    "Let them flow along `line.copy()`, which has the shape it has now and need not be on the scene.")
+
+
+def alike(a: list[Way], b: list[Way]) -> bool:
+    """Whether two readings of a line find the same strokes, by the same points in the coordinates of their nodes."""
+    return len(a) == len(b) and all((x.points is None) == (y.points is None) and x.closed == y.closed and (
+        x.points is None or x.points.shape == y.points.shape and np.array_equal(x.points, y.points)) for x, y in zip(a, b, strict=True))
 
 
 def _listed(along) -> bool:

@@ -124,8 +124,9 @@ def test_several_strokes_are_ways_of_their_own_and_one_that_begins_on_another_go
         gone = 1.5 * k / 60
         want = [np.arange(gone, -1e-9, -.8)] + [np.arange(gone - 3, -1e-9, -.8)] * 2
         for w, far in enumerate(want):
+            long = [3, 2 * 2**.5, 2 * 2**.5][w] - 1e-6
             there = np.sort(got["distance"][k][(way == w) & (got["shown"][k] > .5)])
-            far = np.sort(far[(far <= [3, 2 * 2**.5, 2 * 2**.5][w] - 1e-6)])
+            there, far = there[there <= long], np.sort(far[far <= long])
             assert there == pytest.approx(far, abs=1e-6), (k, w)
     size = got["size"][200]
     assert (size[(way == 0) & (got["distance"][200] > 2)] == 1).all()  # none shrinks where the line goes on
@@ -576,7 +577,7 @@ def test_in_a_layer_with_time_of_its_own_they_go_by_that(words, at, steady, film
         s.wait(1.5)
     else:
         s.play(f.animate.set(speed=2), run_time=1.5, rate_func=P.linear)
-    one, middle = f[0].get_center()[0], f.live.get_center()[0]
+    one, middle = f[0].get_center()[0], (f.node.read_box("anchor", 0) + f.node.read_box("anchor", 3)) / 2
     assert s.to_wire() == s.to_wire()
     got = film(s, one=one, middle=middle)
     t = at(np.arange(len(got["one"])) / 60)

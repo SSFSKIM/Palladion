@@ -4,7 +4,11 @@ The way gone is the sum of the speed over the film, divided by how much longer t
 changes it is their product with the time, and nothing is stepped. Else it is stepped a frame at a time as the package is
 built, by the trapezium between two frames, and a frame reads what was found (`Node.step`): how far each thing has come is
 then a number of the scene's time, whatever the speed follows. What takes a film from one speed to another in 20 frames is
-summed 20 times, exactly for a change that is even and to a part in 10,000 of the way for an eased one."""
+summed 20 times, exactly for a change that is even and to a part in 10,000 of the way for an eased one.
+
+A course has one owner in the tree, the node of its flow. A copy that a script makes has one of its own, which up to that line
+of the script has gone as the original's had (`Course.past`), and so has what an edit keeps of a flow off stage, as it finds it
+(`Course.kept_by`)."""
 
 from __future__ import annotations
 
@@ -40,6 +44,7 @@ def settle(compiler) -> None:
             keepers.add(id(n.of))
         stack.extend(n.children)
     # All of a film's updaters have a key or none has (`Updater`): these have one unless an updater without is there.
+    found.sort(key=_forebears)  # a copy after what it is of
     keyed = found and all(c.updater.key is not None for n in _subtree(compiler.core.root) for c in n.clips() if c.kind == "step")
     for k, n in enumerate(found):  # before what an updater of the author's steps, which may follow one of them
         _settle(compiler, n, n.course, [Updater(key=(-_AWAY, 2 * k + j)) for j in range(2)] if keyed else n.course.updaters)
@@ -50,38 +55,75 @@ def settle(compiler) -> None:
                     m.parent.children[:] = [c for c in m.parent.children if c is not m]
                     m.parent = None
                 keeper.add(m)
+    for n in found:
+        n.course.settled = None
+
+
+def _forebears(node) -> int:
+    n, course = 0, node.course
+    while course.past is not None:
+        n, course = n + 1, course.past[0]
+    return n
+
+
+def _past(compiler, course) -> tuple | None:
+    """What a course is a copy of and the frame of its line, where the film has that too."""
+    while course.past is not None:
+        of, point = course.past
+        if (interval := compiler.intervals.get(id(point.item))) is None:
+            return None
+        if of.settled is compiler:
+            frames, _ = interval_frames(compiler.core, compiler.table_frames, compiler.known_frames)
+            return of, frames[id(interval)][1]
+        course = of  # which is not in the film: what that one is of
+    return None
 
 
 def _settle(compiler, node, course, updaters: list) -> None:
-    course.refresh()
+    course.refresh(node)
     if compiler.only is None:
-        for w in course.ways:
-            _refuse_bent(compiler, w)
+        _refuse_bent(compiler, course)
     course.frame.of(node if not _stands_still(node) or not _as_made(node) else None)
     course.lay(_stands_still)
+    course.settled = compiler
     pace, leaving = course.values
-    core, line = compiler.core, compiler.core.timeline
-    shut = _shuts(compiler, leaving) if line is not None else []
-    seen = None if course.full else _seen(node)
-    how = []  # the rate of each where it never changes, else None
-    for gone, longer in course.groups():
+    core, line, seconds = compiler.core, compiler.core.timeline, compiler.core.frame / FLICKS_PER_SECOND
+    of, since = _past(compiler, course) or (None, 0) if line is not None else (None, 0)
+    if of is not None and [g for g in of.group] != [g for g in course.group]:
+        of = None
+    course.shuts = _shuts(compiler, leaving, of, since) if line is not None else []
+    seen = X.lift(True)
+    if not course.full or course.how["at"] is not None:  # they begin as they come on the scene
+        seen = _seen(course.seen)
+    waits = seen.has_time
+    course.rates = []  # of each its value where that is so much a second and what it was at the start, else None
+    for g, (gone, longer) in enumerate(course.groups()):
         rate = fold(X.lift(pace.read("value") if not _still_node(pace) else _now(pace.read("value"))) / longer)
         core.enroll(gone)
-        if line is None or course.full and not _moves(rate):
-            how.append(_now(rate))
-            gone.value = (fold(how[-1] * X.time()) if course.full else 0.0, 0.0)
+        was = None if of is None else of.rates[g]
+        if line is None or not waits and not _moves(rate) and (of is None or was is not None):
+            rate = _now(rate)
+            begins = 0.0 if of is None else was[1] + (was[0] - rate) * since * seconds
+            course.rates.append((rate, begins))
+            gone.value = (fold(rate * X.time() + begins), 0.0)
             continue
-        now = X.lift(rate) if course.full else X.where(seen, rate, _AWAY)
+        now = X.where(seen, rate, _AWAY) if waits else X.lift(rate)
+        course.rates.append(None)
         gone.value = (0.0, now)
-        gone.step("value", lambda s, now=now: (s.value[0] + _between(s.value[1], now, course.full) * s.dt, now), during=line, updater=updaters[0])
-        how.append(None)
+
+        def step(s, now=now, before=None if of is None else of.gones[g][0]):
+            so_far = s.value[0] + _between(s.value[1], now, waits) * s.dt
+            return (so_far if before is None else X.where(s.elapsed < (since + .5) * seconds, before.read("value"), so_far)), now
+
+        gone.step("value", step, during=line, updater=updaters[0])
 
     def mark(frame: int) -> list:
         """How far had been gone at a frame, by group of ways, held from there on."""
-        got, seconds = [], core.frame / FLICKS_PER_SECOND
-        for (gone, _), rate in zip(course.groups(), how, strict=True):
-            if rate is not None and not is_expr(rate):
-                got.append(rate * frame * seconds)
+        got = []
+        for g, ((gone, _), rate) in enumerate(zip(course.groups(), course.rates, strict=True)):
+            if rate is not None and not any(map(is_expr, rate)):
+                rate = rate if of is None or frame >= since else of.rates[g]
+                got.append(rate[0] * frame * seconds + rate[1])
                 continue
             t = Tracker(type_name="FlowMark")
             t.value = (0.0, 0.0)
@@ -91,7 +133,7 @@ def _settle(compiler, node, course, updaters: list) -> None:
             got.append(t.read("value"))
         return got
 
-    course.shut([(mark(a), None if b is None else mark(b)) for a, b in shut])
+    course.shut([(mark(a), None if b is None else mark(b)) for a, b in course.shuts])
     course.reseat()
     course.rows.table.begins = Begins(course.rows.table)
 
@@ -101,15 +143,17 @@ def _above(node):
         yield node
 
 
-def _between(was, now, full: bool):
+def _between(was, now, waits: bool):
     """The rate from one frame to the next: none until the flow is there."""
     mean = (was + now) / 2
-    return mean if full else X.where(X.logical_or(was >= _AWAY, now >= _AWAY), 0.0, mean)
+    return mean if not waits else X.where(X.logical_or(was >= _AWAY, now >= _AWAY), 0.0, mean)
 
 
-def _shuts(compiler, leaving) -> list:
-    """From which frame to which none leaves the start; the last may have no end."""
+def _shuts(compiler, leaving, of, line: int) -> list:
+    """From which frame to which none leaves the start; the last may have no end. `of`: what this is a copy of, made at the frame `line`."""
     said = [(0, fold(leaving.base("value")[0]))]
+    if of is not None:
+        said = [(0, 1.0), *(at for a, b in of.shuts for at in ((a, 0.0), (b, 1.0)) if at[0] is not None and at[0] < line), (line, said[0][1])]
     if clips := leaving.clips("value"):
         frames, _ = interval_frames(compiler.core, compiler.table_frames, compiler.known_frames)
         said += sorted(((frames[id(c.interval)][0], fold(c.end[0]) if getattr(c, "end", None) is not None else None) for c in clips), key=lambda s: s[0])
@@ -199,22 +243,46 @@ def _seen(node) -> Expr:
     return out
 
 
-def _refuse_bent(compiler, way) -> None:
-    """Refuses a path whose shape an animation changes: Python has the shape it was made with."""
-    node = way.node
-    if node is None:
-        return
-    writers = compiler.writers(node, "geometry") if hasattr(compiler, "authors") else []
-    for it in getattr(compiler, "items", ()):
-        if not getattr(it, "animations", None) and hasattr(it, "replaces"):
-            writers += [it for _, new in it.replaces() if getattr(new, "node", None) is node] + \
-                [it for old, _ in it.replaces() if getattr(old, "node", None) is node]
-    if writers:
-        w = writers[0]
-        at = f" at {w.site[0]}:{w.site[1]}" if getattr(w, "site", None) else ""
-        _refuse(f"things flow along {way.said}, and {type(w).__name__}{at} changes its shape: how far along it each is would be known "
-                "only once that is worked out.", "Draw the line by values that change, `P.Line(a.live.get_center(), b.live.get_center())` or "
-                "`ax.plot(lambda x: k.value * x**2)`, and what flows follows it; a move, a turn and a size need nothing.")
+def _refuse_bent(compiler, course) -> None:
+    """Refuses a path whose shape an animation changes while things flow along it, or before that: Python has the shape it was made
+    with."""
+    shown = None
+    for way in course.ways:
+        writers = [] if way.node is None else [(it, True) for it in compiler.writers(way.node, "geometry")] if hasattr(compiler, "authors") else []
+        for it in getattr(compiler, "items", ()) if way.node is not None else ():
+            if not getattr(it, "animations", None) and hasattr(it, "replaces") and any(h is not None and h.node is way.node for h in _bends(it)):
+                writers.append((it, type(it).__name__ == "Transform"))  # any other leaves another object in its place, which has its own shape
+        for w, stays in writers:
+            interval = compiler.intervals.get(id(w))
+            if interval is not None:
+                frames, _ = interval_frames(compiler.core, compiler.table_frames, compiler.known_frames)
+                shown = _shown(course.seen, frames) if shown is None else shown
+                since, until = frames[id(interval)]
+                if not any(b > since and (stays or a < until) for a, b in shown):
+                    continue
+            at = f" at {w.site[0]}:{w.site[1]}" if getattr(w, "site", None) else ""
+            _refuse(f"things flow along {way.said}, and {type(w).__name__}{at} changes its shape: how far along it each is would be known "
+                    "only once that is worked out.", "Let them flow along `line.copy()`, which keeps the shape and need not be on the scene. For "
+                    "a line that bends while they flow, draw it by values that change, `P.Line(a.live.get_center(), b.live.get_center())` or "
+                    "`ax.plot(lambda x: k.value * x**2)`: they follow it. A move, a turn and a size need nothing.")
+
+
+def _bends(item) -> list:
+    """The objects whose shapes an animation changes into one another."""
+    return [h for pair in item.replaces() for h in pair] + ([item.mobject, item.target_mobject] if hasattr(item, "target_mobject") and item.replaces() else [])
+
+
+def _shown(node, frames: dict) -> list:
+    """From which frame to which, that one not included, a node is on the scene, as far as Python can tell."""
+    out = [(0, np.inf)]
+    while node is not None:
+        base, clips = fold(node.base("visible")), node.clips("visible")
+        if not is_expr(base) and all(c.start == c.end and not any(map(is_expr, c.end or (None,))) for c in clips):
+            steps = [(0, float(base)), *sorted(((frames[id(c.interval)][0], float(c.end[0])) for c in clips), key=lambda s: s[0])]
+            spans = [(a, b) for (a, v), (b, _) in zip(steps, [*steps[1:], (np.inf, 0.0)], strict=True) if v > 0 and b > a]
+            out = [(max(a, c), min(b, d)) for a, b in out for c, d in spans if max(a, c) < min(b, d)]
+        node = node.parent
+    return out
 
 
 __all__ = ["settle"]
