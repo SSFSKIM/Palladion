@@ -158,6 +158,7 @@ table SheetPart {
   // In place of `package`, `package_hash` and `frames`: cells that are each made of two pictures of these packages.
   packages: [PackageRef];
   mixed: [MixedFrame];
+  new_row: bool;        // its first cell begins a row: what is left of the one before stays empty
 }
 table SheetRequest {
   jobs_schema: string;
@@ -453,6 +454,29 @@ table StoryboardReply {
   out: string;
   frames: [long];
   page: uint;              // cells of a sheet, as the text divides them
+  job_seconds: double;
+}
+
+// motion: how fast the picture moves from a frame to the next, and its fastest part (lint/motion.h), between two frames of
+// the scene. Reply only.
+table MotionRequest {
+  jobs_schema: string;
+  package: string;
+  package_hash: string;
+  first_frame: long = 0;
+  last_frame: long = -1;   // the scene's last; the first again: that one frame's speed
+}
+table MotionPart {
+  name: string;
+  where: string;           // "scene.py:88", or empty
+}
+table MotionReply {
+  outcome: Outcome;
+  frames: [long];          // each step's frame; the four lists are as long as each other
+  picture: [float];        // widths of the picture a second; NaN where nothing is seen at the places looked at
+  part: [float];           // the fastest part's
+  which: [int];            // of `parts`; -1: none moves
+  parts: [MotionPart];
   job_seconds: double;
 }
 

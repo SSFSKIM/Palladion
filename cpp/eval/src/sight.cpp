@@ -482,6 +482,31 @@ bool Seeing::open(const Now& now, const Part& part, const Spot& s, const Vec3& t
   return true;
 }
 
+std::optional<Seeing::Hit> Seeing::first(const Now& now, const Vec3& from, const Vec3& to) const {
+  const Barrier* wall = nullptr;
+  double front = 1;
+  std::uint32_t row = 0;
+  for (const Barrier& b : now.walls) {
+    if (b.lets_by >= .5) continue;
+    if (!b.copies) {
+      if (const double at = first_of(b, from, to, -1); at < front) front = at, wall = &b;
+      continue;
+    }
+    const Vec3 p = through(b.inside, from), q = through(b.inside, to);
+    b.copies->crowd.along(p, q, [&](std::uint32_t r) {
+      if (const double at = b.body->first(through(b.copies->inside[r], p), through(b.copies->inside[r], q)); at < front) front = at, wall = &b, row = r;
+      return false;
+    });
+  }
+  if (!wall) return std::nullopt;
+  Hit out;
+  out.share = front;
+  out.spot.node = things_[wall->surface].node;
+  out.spot.at = through(wall->inside, between(from, to, front));
+  if (wall->copies) out.spot.copied = std::int32_t(wall->surface), out.spot.row = row, out.spot.at = through(wall->copies->inside[row], out.spot.at);
+  return out;
+}
+
 std::pair<Vec3, Vec3> Seeing::box(const Now& now, const std::vector<std::uint32_t>& surfaces, std::int32_t copy) const {
   Vec3 low{1e300, 1e300, 1e300}, high{-1e300, -1e300, -1e300};
   for (const std::uint32_t k : surfaces) {

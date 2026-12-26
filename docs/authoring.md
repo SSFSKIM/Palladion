@@ -1296,4 +1296,10 @@ one = P.MathTex("1", key="one")  # lint: ok TEXT_STRUCK the needle comes to rest
 
 The comment accepts one finding at that statement. Where a statement makes many elements, name the one you mean by words of the message, `# lint: ok TEXT_STRUCK[mark12] why`, or accept them all with `# lint: ok TEXT_STRUCK[*] why`. A comment that no longer accepts anything is itself reported. A helper that several scenes of a film call may carry one too: a scene that does not need it does not report it.
 
-The stills do not show motion. For a movement, take its frames from the table of actions and run `tools/env python3 scene.py --strip 832-870`: `<stem>.strip.png` holds at most twelve even frames of that run, the first and the last among them, each with its frame and time. An element that jumps, lags behind what it belongs to or passes through a label shows there. Then watch the encoded film.
+The stills do not show motion. **`palladion preview scene.py --strip`** does, for the whole scene or, with `--strip 832-870`, for a run of its frames: `<stem>.strip.png` holds at most twelve even frames, the first and the last among them, each with its frame, its time and how fast the picture moves there. The run says the pace in a line:
+
+```
+palladion: the picture moves 0.12 widths a second (by thirds 0.04, 0.25, 0.08), at most 0.41 at 3.10 s (it was 0.77); the fastest part is Sphere (scene.py:14), 0.52 at 3.25 s
+```
+
+A speed is of what is seen, in widths of the picture a second: the middle one of 15 places over the picture, so that a camera that goes fast past what is far counts as slow, and one that creeps past what is near as fast. State a camera's pace so, not in metres. `<stem>.strip.json` has it frame by frame. After an edit `<stem>.strip.both.png` shows the last strip's rows, each above the same moments now. So the camera, the staging and the pace are found in seconds, before any light. An element that jumps, lags behind what it belongs to or passes through a label shows in a short run. Then watch the encoded film.

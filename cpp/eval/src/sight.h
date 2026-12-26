@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -141,6 +142,13 @@ class Seeing {
   bool taken(const Now& now, const Spot& s, const Vec3& at) const;
   /// Whether it is seen, now at `to`.
   bool open(const Now& now, const Part& part, const Spot& s, const Vec3& to) const;
+
+  /// The first point of anything on the way that lets less than half of the light by, and how far along it is.
+  struct Hit {
+    Spot spot;
+    double share = 1;
+  };
+  std::optional<Hit> first(const Now& now, const Vec3& from, const Vec3& to) const;
 
   /// The corners of the box about surfaces, in the world; the first beyond the second for none.
   /// `copy`: of copied ones only that row's.
