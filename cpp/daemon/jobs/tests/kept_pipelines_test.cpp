@@ -1,0 +1,73 @@
+// What a user's daemons keep for each other (src/kept_pipelines.cpp): where, and what goes when it is too much.
+#include <gtest/gtest.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "render_job.h"
+
+namespace palladion::daemon::jobs::detail {
+namespace {
+
+using namespace std::chrono_literals;
+
+struct Folder {
+  fs::path at = fs::path(::testing::TempDir()) / ("kept-pipelines-" + std::to_string(::getpid()));
+  Folder() { fs::remove_all(at), fs::create_directories(at); }
+  ~Folder() { fs::remove_all(at); }
+};
+
+TEST(KeptPipelines, WhatWasLongestNotUsedGoesFirst) {
+  const Folder dir;
+  const auto now = fs::file_time_type::clock::now();
+  // Of two drivers, a file a day old and so on back; each 100 bytes.
+  std::vector<fs::path> files;
+  for (int i = 0; i < 10; ++i) {
+    files.push_back(dir.at / (i % 2 ? "one" : "other") / (std::to_string(i) + ".bin"));
+    fs::create_directories(files.back().parent_path());
+    std::ofstream(files.back()) << std::string(100, 'x');
+    fs::last_write_time(files.back(), now - 24h * i);
+  }
+  const auto there = [&] {
+    std::set<int> out;
+    for (int i = 0; i < 10; ++i)
+      if (fs::exists(files[std::size_t(i)])) out.insert(i);
+    return out;
+  };
+  let_go_of_old(dir.at, 1000);
+  EXPECT_EQ(there().size(), 10u) << "no more than it may be";
+  let_go_of_old(dir.at, 800);
+  EXPECT_EQ(there(), (std::set<int>{0, 1, 2, 3, 4, 5}));
+  let_go_of_old(dir.at / "nowhere", 0);
+}
+
+#ifndef __APPLE__
+TEST(KeptPipelines, AreTheUsersAndOfNoProject) {
+  const Folder dir;
+  std::map<std::string, std::string> before;
+  for (const char* n : {"HOME", "XDG_CACHE_HOME"}) {
+    if (const char* v = std::getenv(n)) before[n] = v;
+    ::unsetenv(n);
+  }
+  EXPECT_EQ(kept_pipelines(), "") << "no place to be had";
+  ::setenv("HOME", dir.at.c_str(), 1);
+  EXPECT_EQ(kept_pipelines(), (dir.at / ".cache/palladion/pipelines").string());
+  EXPECT_TRUE(fs::is_directory(kept_pipelines()));
+  ::setenv("XDG_CACHE_HOME", (dir.at / "x").c_str(), 1);
+  EXPECT_EQ(kept_pipelines(), (dir.at / "x/palladion/pipelines").string());
+  for (const char* n : {"HOME", "XDG_CACHE_HOME"}) {
+    ::unsetenv(n);
+    if (before.count(n)) ::setenv(n, before[n].c_str(), 1);
+  }
+}
+#endif
+
+}  // namespace
+}  // namespace palladion::daemon::jobs::detail

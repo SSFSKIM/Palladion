@@ -615,7 +615,6 @@ public:
     }
     std::string manifest() const override { return manifest_; }
     ValidationState validationState() const override { return validationRead; }
-    bool savePipelines() override;
     CacheStats cacheStats() const override {
         CacheStats c;
         c.hits = cacheHits.load(), c.misses = cacheMisses.load();
@@ -623,8 +622,8 @@ public:
         c.hitBuilds = hitBuilds.load(), c.hitBuildNs = hitBuildNs.load();
         c.missBuilds = missBuilds.load(), c.missBuildNs = missBuildNs.load();
         c.driverNs = driverNs.load();
-        c.initialReported = true, c.initialAccepted = cacheAccepted;
-        c.initialBytes = cacheOffered, c.initialHeldBytes = cacheHeld;
+        c.initialReported = true, c.initialBytes = cacheOffered.load(), c.initialHeldBytes = cacheHeld.load();
+        c.initialAccepted = c.initialBytes && !cacheRefused.load();
         return c;
     }
     uint64_t submissionTimingWork() const override { return timingWork.load(); }
@@ -696,10 +695,7 @@ public:
     VkSemaphore timeline = VK_NULL_HANDLE;
     ExportFacts exportFacts_;                    // whether MemKind::Surface buffers are exportable
     PFN_vkGetMemoryFdKHR getMemoryFd = nullptr;  // set exactly when they are
-    std::string cachePath;
-    std::atomic<uint64_t> cacheAdded{0};  // pipelines the cache did not have
-    std::mutex cacheSaveM;                // savePipelines': one at a time
-    uint64_t cacheSaved = 0;              // cacheAdded as of the file, under cacheSaveM
+    std::string cacheDir;  // where each pipeline's file is; empty: none is kept
     std::atomic<uint64_t> cacheHits{0}, cacheMisses{0}, full{0};
     // testkit::CacheStats' costs. A shader module is made for each pipeline and destroyed once it is made (it is not
     // kept), so the front end counts per pipeline here, per module on Metal. The creation feedback is read only when its
@@ -708,19 +704,20 @@ public:
     // disk cache shows as a miss with a small duration, and driverNs is the figure that exposes it.
     std::atomic<uint64_t> frontEnds{0}, frontEndNs{0}, hitBuilds{0}, hitBuildNs{0}, missBuilds{0}, missBuildNs{0};
     std::atomic<uint64_t> driverNs{0};
-    // testkit::CacheStats' initial fields, set once at open: the cache file's bytes offered to the driver, whether it
-    // took them, and the cache's size once made.
-    uint64_t cacheOffered = 0, cacheHeld = 0;
-    bool cacheAccepted = false;
+    // testkit::CacheStats' initial fields: the files' bytes offered to the driver, their caches' sizes once made, and
+    // how many it did not take.
+    std::atomic<uint64_t> cacheOffered{0}, cacheHeld{0}, cacheRefused{0};
+    // One pipeline's own cache, while it is made (DeviceOptions::pipelineCache): what the driver made of it before, from
+    // its file. Without such a directory it is the device's, which lasts as long as that and is written nowhere.
+    struct Kept;
     // Times the module's creation, the pipeline's and the driver's own figure for it.
     VkShaderModule timedModule(const ShaderModule& m);
     void countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb);
-    // Whether the pipeline cache had it. A driver that does not say is taken to have added it.
+    // Whether the pipeline cache had it, as far as the driver says.
     void countLookup(const VkPipelineCreationFeedback& fb) {
         const bool said = fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT;
         const bool hit = said && (fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT);
-        if (said && !cachePath.empty()) ++(hit ? cacheHits : cacheMisses);
-        if (!hit) ++cacheAdded;
+        if (said && !cacheDir.empty()) ++(hit ? cacheHits : cacheMisses);
     }
     RayCalls ray;
     double tsPeriod = 1.0;
@@ -1490,33 +1487,18 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     sci.pNext = &st;
     if (vkCreateSemaphore(dev, &sci, nullptr, &timeline) != VK_SUCCESS) return fail("no timeline semaphore");
 
-    // The pipeline cache (DeviceOptions::pipelineCache): one file per device and driver (its pipelineCacheUUID).
-    // It is made without VK_PIPELINE_CACHE_CREATE_EXTERNALLY_SYNCHRONIZED_BIT, so the driver synchronizes it and
-    // pipelines may be created into it from many threads at once with no lock of ours, and read back beside them
-    // (savePipelines, which the close calls too).
-    VkPipelineCacheCreateInfo pci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-    std::vector<char> blob;
-    if (!opt.pipelineCache.empty()) {
+    // Pipelines are kept in a file each (DeviceOptions::pipelineCache, Kept), in this device and driver's folder. One
+    // cache object of all of them would have to be written whole to keep one more, by one process at a time.
+    if (opt.pipelineCache.empty()) {
+        const VkPipelineCacheCreateInfo pci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+        vkCreatePipelineCache(dev, &pci, nullptr, &cache);
+    } else {
         char uuid[33];
         for (int i = 0; i < 16; ++i) std::snprintf(uuid + 2 * i, 3, "%02x", props.pipelineCacheUUID[i]);
-        cachePath = opt.pipelineCache + "/vulkan-" + std::to_string(props.vendorID) + "-" +
-                    std::to_string(props.deviceID) + "-" + uuid + ".bin";
-        blob = readCacheFile(cachePath);
-        pci.initialDataSize = blob.size();
-        pci.pInitialData = blob.empty() ? nullptr : blob.data();
-    }
-    cacheOffered = pci.initialDataSize;
-    const VkResult made = vkCreatePipelineCache(dev, &pci, nullptr, &cache);
-    if (made != VK_SUCCESS) {
-        pci.initialDataSize = 0, pci.pInitialData = nullptr;  // a stale or foreign file: start empty
-        vkCreatePipelineCache(dev, &pci, nullptr, &cache);
-    } else if (cacheOffered) {
-        // What the driver kept of what it was offered (testkit::CacheStats), once, at open: a driver may succeed on
-        // data it finds incompatible and start empty all the same, so accepted means the cache holds more than its
-        // header (VkPipelineCacheHeaderVersionOne).
-        size_t held = 0;
-        if (vkGetPipelineCacheData(dev, cache, &held, nullptr) == VK_SUCCESS) cacheHeld = held;
-        cacheAccepted = cacheHeld > sizeof(VkPipelineCacheHeaderVersionOne);
+        cacheDir = opt.pipelineCache + "/vulkan-" + std::to_string(props.vendorID) + "-" + std::to_string(props.deviceID) +
+                   "-" + uuid;
+        std::error_code ec;  // without it nothing is kept, and each file says so by itself
+        std::filesystem::create_directories(cacheDir, ec);
     }
 
     completer = std::thread([this] { complete(); });
@@ -1545,7 +1527,6 @@ VkBackend::~VkBackend() {
         return;
     }
     lostOnError(vkDeviceWaitIdle(dev), 0, "the close's wait for the device to go idle failed");
-    savePipelines();
     for (CmdSet& s : freeSets) {
         if (s.queries) vkDestroyQueryPool(dev, s.queries, nullptr);
         if (s.sizes) vkDestroyQueryPool(dev, s.sizes, nullptr);
@@ -1569,27 +1550,6 @@ VkBackend::~VkBackend() {
         if (destroy) destroy(instance, messenger, nullptr);
     }
     vkDestroyInstance(instance, nullptr);
-}
-
-bool VkBackend::savePipelines() {
-    if (!cache || cachePath.empty()) return false;
-    std::lock_guard<std::mutex> l(cacheSaveM);
-    const uint64_t added = cacheAdded.load();  // read before the data, so what is added meanwhile counts as new again
-    if (added == cacheSaved) return true;
-    // Another thread's pipeline may come between the size and the data (VK_INCOMPLETE), hence the room and the tries.
-    std::vector<char> data;
-    VkResult r = VK_INCOMPLETE;
-    for (int i = 0; i < 4 && r == VK_INCOMPLETE; ++i) {
-        size_t size = 0;
-        if (vkGetPipelineCacheData(dev, cache, &size, nullptr) != VK_SUCCESS || !size) return false;
-        data.resize(size + size / 4);
-        size = data.size();
-        r = vkGetPipelineCacheData(dev, cache, &size, data.data());
-        data.resize(size);
-    }
-    if (r != VK_SUCCESS || !writeCacheFile(cachePath, data)) return false;
-    cacheSaved = added;
-    return true;
 }
 
 void VkBackend::shutdown() {
@@ -2144,6 +2104,52 @@ void VkBackend::countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb) {
     if (valid) driverNs += fb.duration;
 }
 
+struct VkBackend::Kept {
+    // `what`: all that the pipeline is made from beside the module's code. A driver looks for the pipeline by itself in
+    // the data it is given, so two that shared a name would only miss each other's.
+    Kept(VkBackend& by, const ShaderModule& m, const std::string& what) : b(by), cache(by.cache) {
+        if (b.cacheDir.empty()) return;
+        path = b.cacheDir + "/" + detail::cacheNameOf(m.spirv, what) + ".bin";
+        found = detail::readCacheFile(path);
+        VkPipelineCacheCreateInfo pci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+        pci.initialDataSize = found.size(), pci.pInitialData = found.empty() ? nullptr : found.data();
+        if (vkCreatePipelineCache(b.dev, &pci, nullptr, &cache) != VK_SUCCESS) {
+            pci.initialDataSize = 0, pci.pInitialData = nullptr;  // a stale or foreign file: start empty
+            if (vkCreatePipelineCache(b.dev, &pci, nullptr, &cache) != VK_SUCCESS) cache = VK_NULL_HANDLE;
+        }
+        if (found.empty()) return;
+        // A driver may succeed on data it finds incompatible and start empty all the same: then it holds its header alone.
+        size_t held = 0;
+        if (cache) vkGetPipelineCacheData(b.dev, cache, &held, nullptr);
+        b.cacheOffered += found.size(), b.cacheHeld += held;
+        if (held <= sizeof(VkPipelineCacheHeaderVersionOne)) ++b.cacheRefused;
+    }
+    ~Kept() {
+        if (!path.empty()) vkDestroyPipelineCache(b.dev, cache, nullptr);
+    }
+    // The pipeline is there: writes what the driver has of it now, or marks the file as used where that is what it had.
+    void made() const {
+        size_t size = 0;
+        if (path.empty() || !cache || vkGetPipelineCacheData(b.dev, cache, &size, nullptr) != VK_SUCCESS ||
+            size <= sizeof(VkPipelineCacheHeaderVersionOne))
+            return;
+        std::vector<char> data(size);
+        if (vkGetPipelineCacheData(b.dev, cache, &size, data.data()) != VK_SUCCESS) return;
+        data.resize(size);
+        if (data != found) {
+            detail::writeCacheFile(path, data);
+            return;
+        }
+        std::error_code ec;
+        const auto now = std::filesystem::file_time_type::clock::now();
+        if (now - std::filesystem::last_write_time(path, ec) > std::chrono::hours(1) && !ec) std::filesystem::last_write_time(path, now, ec);
+    }
+    VkBackend& b;
+    VkPipelineCache cache;
+    std::string path;
+    std::vector<char> found;
+};
+
 std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& d, std::string& error) {
     const ShaderModule& m = *d.module;
     if (std::none_of(m.entries.begin(), m.entries.end(),
@@ -2168,7 +2174,8 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
     ci.layout = layout;
     VkPipeline p = VK_NULL_HANDLE;
     const uint64_t t0 = nowNs();
-    const VkResult r = vkCreateComputePipelines(dev, cache, 1, &ci, nullptr, &p);
+    const Kept kept(*this, m, "compute " + d.entry);
+    const VkResult r = vkCreateComputePipelines(dev, kept.cache, 1, &ci, nullptr, &p);
     countBuild(t0, fb);
     vkDestroyShaderModule(dev, sm, nullptr);
     if (r != VK_SUCCESS) {
@@ -2176,6 +2183,7 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
         return nullptr;
     }
     countLookup(fb);
+    kept.made();
     return std::make_shared<VkPipe>(d.module, d.label, p, true, dev, groupThreadsOf(*d.module, d.entry));
 }
 
@@ -2266,7 +2274,14 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     ci.layout = layout;
     VkPipeline p = VK_NULL_HANDLE;
     const uint64_t t0 = nowNs();
-    const VkResult r = vkCreateGraphicsPipelines(dev, cache, 1, &ci, nullptr, &p);
+    std::string what = "render " + d.vertex + " " + d.fragment + " " + std::to_string(uint32_t(d.depth)) + " " +
+                       std::to_string(uint32_t(d.depthCompare)) + " " + std::to_string(d.depthWrite) + " " + std::to_string(d.samples) + " " +
+                       std::to_string(d.depthBias) + " " + std::to_string(d.depthSlope);
+    for (const ColorTargetDesc& c : d.colors)
+        what += " " + std::to_string(uint32_t(c.format)) + (c.blend ? " blend " : " over ") + std::to_string(uint32_t(c.src)) + " " +
+                std::to_string(uint32_t(c.dst)) + " " + std::to_string(c.writeMask);
+    const Kept kept(*this, m, what);
+    const VkResult r = vkCreateGraphicsPipelines(dev, kept.cache, 1, &ci, nullptr, &p);
     countBuild(t0, fb);
     vkDestroyShaderModule(dev, sm, nullptr);
     if (r != VK_SUCCESS) {
@@ -2274,6 +2289,7 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
         return nullptr;
     }
     countLookup(fb);
+    kept.made();
     return std::make_shared<VkPipe>(d.module, d.label, p, false, dev);
 }
 

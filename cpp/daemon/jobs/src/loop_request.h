@@ -41,8 +41,9 @@ struct Drawing {
   bool two_views = false;
   std::shared_ptr<const graph::RegistrySnapshot> registry;  // every scene's part, which names the frames' epoch
   std::shared_ptr<const graph::RegistrySnapshot> plain;     // with no formula's kernels: a scene's that has none
-  // The plain one's by the groups a preset chose, being made since the first request for one that will draw, beside the
-  // frames (graph::Pipelines::begin). The process's end waits for no thread of it (palladiond.cpp).
+  // The plain one's by the groups a preset chose, being made since the first request for one that will draw: what frames
+  // ask for beside them, and the rest while no request is there (graph::Pipelines::begin). The process's end waits for no
+  // thread of it (palladiond.cpp).
   std::map<std::string, std::shared_ptr<const graph::Pipelines>> pipelines;
 };
 
@@ -54,6 +55,9 @@ class Presence {
   void leave(bool video);
   std::uint32_t videos() const { return videos_; }
   std::uint32_t pictures() const { return pictures_; }
+  // Whether nobody is in, and nobody has been for half a second: one command asks in several requests. For work that would
+  // take processors from who draws (graph::Pipelines::begin).
+  bool idle() const;
   // Alone at once, or not at all: from outside, or from a request (`inside`), which stays in.
   bool try_alone(bool inside);
   // From outside: alone once those in it have left, or not at all where one of them makes a video.
@@ -71,9 +75,10 @@ class Presence {
  private:
   void step_out();
   void step_in();
-  std::mutex m_;
+  mutable std::mutex m_;
   std::condition_variable cv_;
   std::uint32_t in_ = 0, wanted_ = 0;
+  std::chrono::steady_clock::time_point left_ = {};  // when the last one did
   std::atomic<std::uint32_t> pictures_{0};
   std::atomic<std::uint32_t> videos_{0};  // one that is out for a moment is one still
   bool alone_ = false;
@@ -81,7 +86,6 @@ class Presence {
 
 struct LoopGpu {
   std::unique_ptr<gpu::Device> device;
-  std::string kept_in;  // where the device's pipelines wait for the next daemon; empty: nowhere
   Presence presence;  // each request is in for its whole life
   std::atomic<std::chrono::steady_clock::duration> last_video{};  // when it had made one (loop_draws_pictures)
   std::atomic<const char*> held{nullptr};  // the job that the load guard may hold back, which the log then names

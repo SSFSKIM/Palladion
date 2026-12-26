@@ -27,6 +27,7 @@
 #include "palladion/rhi/vulkan/native.h"
 #include "palladion/rhi/vulkan/sync_trace.h"
 
+#include <unistd.h>
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
@@ -424,10 +425,11 @@ public:
     std::vector<SharedPool> descPools;
     std::unordered_set<VkDescriptorPool> groupPools;  // large groups' own pools, until the group is destroyed
     std::vector<uint32_t> sharingFamilies;  // with a copy queue: resources are shared concurrently by these
-    // The pipeline cache (DeviceOptions::pipelineCache): read at creation, written at destruction.
+    // The pipeline cache (DeviceOptions::pipelineCache): read at creation, written by savePipelines and at destruction.
     VkPipelineCache pipelineCache = VK_NULL_HANDLE;
     std::string cachePath;
     std::atomic<uint64_t> cacheHits{0}, cacheMisses{0};
+    uint64_t cacheSaved = 0;  // cacheMisses as of the file
     // Hand-off (Caps::externalMemory).
     PFN_vkGetMemoryFdKHR getMemoryFd = nullptr;
     PFN_vkGetSemaphoreFdKHR getSemaphoreFd = nullptr;
@@ -617,6 +619,26 @@ public:
     ExportedMemory exportMemory(Buffer*) override;
     int exportTimeline() override;
     PipelineCacheStats pipelineCacheStats() const override { return {cacheHits.load(), cacheMisses.load()}; }
+    void savePipelines() override {
+        size_t size = 0;
+        const uint64_t compiled = cacheMisses.load();
+        if (cachePath.empty() || compiled == cacheSaved || vkGetPipelineCacheData(dev, pipelineCache, &size, nullptr) != VK_SUCCESS)
+            return;
+        std::vector<char> data(size);
+        if (vkGetPipelineCacheData(dev, pipelineCache, &size, data.data()) != VK_SUCCESS) return;
+        // Written beside, then moved over the old file: a reader never sees half of one, nor does another process.
+        const std::string tmp = cachePath + "." + std::to_string(::getpid()) + "-" + std::to_string(uintptr_t(this)) + ".tmp";
+        // A failed write or move keeps the old cache; the message names no path.
+        std::ofstream out(tmp, std::ios::binary);
+        out.write(data.data(), std::streamsize(size));
+        out.close();
+        if (!out || std::rename(tmp.c_str(), cachePath.c_str()) != 0) {
+            std::remove(tmp.c_str());
+            std::fprintf(stderr, "[rhi][vulkan] pipeline cache not saved: writing or replacing it failed\n");
+            return;
+        }
+        cacheSaved = compiled;
+    }
     // Counts a pipeline as found in the cache or compiled, from its creation feedback.
     void countCache(const VkPipelineCreationFeedback& f) {
         if (!pipelineCache || cachePath.empty()) return;
@@ -1528,23 +1550,7 @@ VkDev::~VkDev() {
     for (VkDescriptorPool p : groupPools) vkDestroyDescriptorPool(dev, p, nullptr);
     if (queryPool) vkDestroyQueryPool(dev, queryPool, nullptr);
     if (pipelineCache) {
-        size_t size = 0;
-        std::vector<char> data;
-        if (!cachePath.empty() && vkGetPipelineCacheData(dev, pipelineCache, &size, nullptr) == VK_SUCCESS) {
-            data.resize(size);
-            if (vkGetPipelineCacheData(dev, pipelineCache, &size, data.data()) == VK_SUCCESS) {
-                // Written beside, then moved over the old file: a reader never sees half of one.
-                const std::string tmp = cachePath + "." + std::to_string(uintptr_t(this)) + ".tmp";
-                // A failed write or move keeps the old cache; the message names no path.
-                std::ofstream out(tmp, std::ios::binary);
-                out.write(data.data(), std::streamsize(size));
-                out.close();
-                if (!out || std::rename(tmp.c_str(), cachePath.c_str()) != 0) {
-                    std::remove(tmp.c_str());
-                    std::fprintf(stderr, "[rhi][vulkan] pipeline cache not saved: writing or replacing it failed\n");
-                }
-            }
-        }
+        savePipelines();
         vkDestroyPipelineCache(dev, pipelineCache, nullptr);
     }
     vkDestroyDevice(dev, nullptr);

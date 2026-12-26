@@ -23,6 +23,10 @@ class PresentPictures final : public PicturePath {
     m_.height = preset_.table.settings->output_height;
   }
 
+  ~PresentPictures() override {
+    if (delegate_) KeepsPipelines{g_};
+  }
+
   const PictureMaker& maker() const override { return m_; }
   std::uint32_t errors() const override { return backend_errors(g_) - errors_; }
 

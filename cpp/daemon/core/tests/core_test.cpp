@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "palladion/daemon/core/build_id.h"
+#include "palladion/daemon/core/driver_cache.h"
 #include "palladion/daemon/core/item_outline.h"
 #include "palladion/daemon/core/jobs.h"
 #include "palladion/daemon/core/measure.h"
@@ -170,6 +171,30 @@ TEST(BuildId, FollowsTheBytesOfTheFile) {
   EXPECT_EQ(hex.find_first_not_of("0123456789abcdef"), std::string::npos);
   EXPECT_EQ(pd::build_id_of_self(), pd::build_id_of_self());
 }
+
+#ifndef __APPLE__
+TEST(DriverCache, IsOffUnlessSomebodySaidOtherwise) {
+  const std::vector<std::string> names{"__GL_SHADER_DISK_CACHE", "__GL_SHADER_DISK_CACHE_PATH"};
+  std::map<std::string, std::string> before;
+  for (const std::string& n : names)
+    if (const char* v = std::getenv(n.c_str())) before[n] = v;
+  const auto after = [&](const std::map<std::string, std::string>& set) {
+    for (const std::string& n : names) ::unsetenv(n.c_str());
+    for (const auto& [n, v] : set) ::setenv(n.c_str(), v.c_str(), 1);
+    pd::no_driver_cache();
+    std::map<std::string, std::string> out;
+    for (const std::string& n : names)
+      if (const char* v = std::getenv(n.c_str())) out[n] = v;
+    return out;
+  };
+  EXPECT_EQ(after({}), (std::map<std::string, std::string>{{names[0], "0"}}));
+  for (const std::map<std::string, std::string>& said :
+       {std::map<std::string, std::string>{{names[0], "1"}}, {{names[1], "/elsewhere"}}})
+    EXPECT_EQ(after(said), said);
+  for (const std::string& n : names) ::unsetenv(n.c_str());
+  for (const auto& [n, v] : before) ::setenv(n.c_str(), v.c_str(), 1);
+}
+#endif
 
 TEST(JobRegistry, RefusesDuplicatesAndListsNamesSorted) {
   pd::JobRegistry r;

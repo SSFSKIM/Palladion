@@ -5,7 +5,7 @@
 //   pld-source-warm each | THREADS
 // each: one after another, the time of each, the slowest first. THREADS: all of them as the daemon makes them, on that
 // many. On the device that $PALLADION_GPU_ADAPTER names, or the default one. $PLD_PIPELINE_CACHE: the directory of the
-// GPU layer's own cache, saved once they are made, as the daemon does; without it that cache is off. $PLD_OVERLAY: the
+// GPU layer's own cache, where each is kept as it is made; without it that cache is off. $PLD_OVERLAY: the
 // 2D function by name (Parts::overlay), where it is not the usual one.
 #include <algorithm>
 #include <chrono>
@@ -65,8 +65,6 @@ int main(int argc, char** argv) try {
   }
   std::printf("%s: %s: %.0f ms", device->facts().adapter.c_str(), how.c_str(), ms(start));
   std::printf(how == "each" ? " for %zu pipelines\n" : "\n", each.size());
-  if (const auto from = Clock::now(); !options.pipelineCache.empty() && device->savePipelines())
-    std::printf("their cache was saved in %.0f ms\n", ms(from));
   std::ranges::sort(each, std::greater{});
   for (const auto& [t, label] : each) std::printf("%8.1f  %s\n", t, label.c_str());
   device->wait(device->mark());
