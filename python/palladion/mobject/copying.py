@@ -22,6 +22,7 @@ from dataclasses import replace
 import numpy as np
 
 from palladion.core import Node, PaintUse
+from palladion.expr import Expr
 
 from . import stepping as _stepping
 from .stepping import CALL
@@ -56,7 +57,12 @@ def copy_node(node: Node, memo: dict) -> Node:
     return new
 
 
+_PLAIN = frozenset((float, int, str, bool, type(None), Expr))  # what a copy shares, told by its type alone
+
+
 def _copy_value(v, memo: dict):
+    if type(v) in _PLAIN:
+        return v
     if isinstance(v, Mobject):
         return v if id(v) in memo.get(_SHARED, ()) and id(v) not in memo else _copy_handle(v, memo)
     if isinstance(v, Node):
@@ -70,8 +76,10 @@ def _copy_value(v, memo: dict):
     if isinstance(v, list):
         return [_copy_value(x, memo) for x in v]
     if isinstance(v, tuple):
-        values = tuple(_copy_value(x, memo) for x in v)
-        if all(a is b for a, b in zip(values, v, strict=True)):
+        if _PLAIN.issuperset(map(type, v)):
+            return v
+        values = tuple([_copy_value(x, memo) for x in v])
+        if all([a is b for a, b in zip(values, v, strict=True)]):
             return v
         return type(v)(*values) if hasattr(v, "_fields") else values
     if isinstance(v, dict):

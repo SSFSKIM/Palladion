@@ -33,7 +33,7 @@ from . import baseline
 from . import manim_math as mm
 from . import at_line, plain_reads
 from .frame import Placed, add, affine_vector, inverse, less, mul, taken_in, turned
-from .membership import (item_group, item_group_above, keeps_shape, member_read, members_now, owner_of, reachable,
+from .membership import (held, item_group, item_group_above, keeps_shape, member_read, members_now, owner_of, reachable,
                          scene_affine, scene_linear, steady, to_scene)
 from . import stepping as _stepping
 from .slots import note_edit, note_shift
@@ -219,8 +219,6 @@ class Placement:
         """Raises the message of the first handle this read reaches that gives a box and
         refuses to hand its points out (`_refuses_point_reads`): through the family and,
         under a rigid owner, what it draws."""
-        from .membership import held
-
         seen, stack = set(), [self]
         while stack:
             h = stack.pop()
@@ -522,11 +520,11 @@ class Placement:
         if call is None:
             _guard_family(self)
         total = reduce(lambda a, b: a + b, [as_point(v, "shift") for v in vectors])
-        from .handle import is_view
-        from .typeset import refuse_bent_glyph_edit
+        from palladion.mobject.typeset import refuse_bent_glyph_edit
 
         moved: list = []
-        if call is None and not is_view(self):
+        own = call is None and not _handle.is_view(self)
+        if own:
             moved = _items_whole(self)
         carriers = self._carriers()
         if moved:
@@ -536,8 +534,7 @@ class Placement:
             refuse_bent_glyph_edit(m)  # each before any moves
         for _, group in moved:
             group.offset(total)
-        along = Followers(carriers, [c for item, _ in moved for c in item._carriers()], v=total) \
-            if call is None and not is_view(self) else None
+        along = Followers(carriers, [c for item, _ in moved for c in item._carriers()], v=total) if own else None
         for m in carriers:
             if call is not None:  # journalled in the scene's coordinates, once per carrier
                 call.shift(m, total)
@@ -597,15 +594,14 @@ class Placement:
         L = None if linear is None else np.asanyarray(linear)  # a turn by a value keeps its angle (`frame.Turned`)
         if L is not None and L.dtype != object:
             L = L.astype(float)
-        from .handle import is_view
-        from .typeset import refuse_bent_glyph_edit
+        from palladion.mobject.typeset import refuse_bent_glyph_edit
 
         carriers = self._carriers()
         for m in carriers:
             refuse_bent_glyph_edit(m)  # each before any moves
         # Mapped before any moves: in a layout, where a part stands changes as the ones before it do.
         edits = None
-        if call is None and not is_view(self):
+        if call is None and not _handle.is_view(self):
             along = Followers(carriers, L=np.identity(3) if L is None else L)
             edits = []
             for m in carriers:
@@ -626,7 +622,7 @@ class Placement:
     @plain_scale
     def scale(self, scale_factor, *, about_point=None, about_edge=None) -> Placement:
         k = _value(scale_factor, "scale")
-        L = k * np.identity(3) if not is_expr(k) else np.diag(np.array([k, k, k], dtype=object))
+        L = k * np.eye(3) if not is_expr(k) else np.diag(np.array([k, k, k], dtype=object))
         return self.apply_points_function_about_point(lambda points: k * points, about_point, about_edge, linear=L)
 
     def rotate_about_origin(self, angle, axis=C.OUT) -> Placement:
@@ -663,7 +659,7 @@ class Placement:
             points[:, dim] *= f
             return points
 
-        L = np.identity(3) if not is_expr(f) else np.identity(3).astype(object)
+        L = np.eye(3) if not is_expr(f) else np.eye(3).astype(object)
         L[dim, dim] = f
         return self.apply_points_function_about_point(func, about_point, about_edge, linear=L)
 
@@ -712,11 +708,10 @@ class Placement:
         """Placed at `target`: fades with it at the edge of a live plot, on the same nodes as the
         placement, and no longer with what it stood at before. A played move ends at a place
         that holds, so it only leaves the fade before it."""
-        from .handle import is_view
-
-        opacity = None if is_view(self) else getattr(target, "_plot_opacity", None)
+        opacity = None if _handle.is_view(self) else target.__dict__.get("_plot_opacity") if isinstance(target, Placement) \
+            else getattr(target, "_plot_opacity", None)
         if opacity is None:
-            if getattr(self, "_plot_opacity", None) is None:
+            if self.__dict__.get("_plot_opacity") is None:
                 return
             if not (mask[0] and mask[1]):
                 return self._off_plot_point(np.flatnonzero(mask))
@@ -1219,9 +1214,7 @@ at_line.install(Placement)
 def put(h) -> None:
     """`h` was moved to a place: what it, and each that moved with it, was shifted by before is no
     offset any more."""
-    from .handle import is_view
-
-    if not is_view(h):
+    if not _handle.is_view(h):
         for m in h._carriers():
             note_shift(m)
 
@@ -1401,13 +1394,15 @@ def _with(v: Lin, o) -> Lin:
     return Lin(v.c, o if v.e is None else (v.e if o is None else v.e + o))
 
 
+_LEAST, _GREATEST = np.minimum.reduce, np.maximum.reduce
+
+
 def _end(a: np.ndarray, off, dim: int, take_min: bool) -> Lin:
     if isinstance(a, Placed):
         return _with(a.end(dim, take_min), off[dim])
+    if a.dtype != object:
+        return Lin((_LEAST if take_min else _GREATEST)(np.asarray(a)[:, dim]), off[dim])
     col = a[:, dim]
-    if col.dtype != object:
-        col = np.asarray(col)
-        return Lin(col.min() if take_min else col.max(), off[dim])
     # An expression path's points: exact among values that share an expression, by
     # expression min/max across the rest; the translation added to each.
     o = off[dim]

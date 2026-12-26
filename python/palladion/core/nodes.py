@@ -455,9 +455,14 @@ class OwnTime:
         vars(node)[self.name] = e
 
 
+_SHARED = frozenset((float, int, str, bool, type(None), Expr))
+
+
 def _copied_value(v):
     """`v` with its containers and arrays new, nested ones included; anything else
     (an Expr, a number, a frozen style, a node it names) shared."""
+    if type(v) in _SHARED:
+        return v
     if isinstance(v, np.ndarray):
         return v.copy() if v.flags.writeable else v  # one nobody writes (a picture's pixels) is shared
     if isinstance(v, list):
@@ -467,7 +472,7 @@ def _copied_value(v):
     if isinstance(v, set):
         return set(v)
     if isinstance(v, tuple) and type(v) is tuple:
-        return tuple(_copied_value(x) for x in v)
+        return tuple([_copied_value(x) for x in v])
     return v
 
 

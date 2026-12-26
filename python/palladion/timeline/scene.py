@@ -1447,15 +1447,17 @@ class _ManimLists:
                 self.members[key] = (h, members, len(h.__dict__.setdefault("_member_log", [])))
 
     def of(self, h) -> list:
-        from palladion.mobject import manim_math as mm
-        from palladion.mobject.handle import _without
-
         got = self.members.get(id(h))
         if got is None:
             return list(h._submobjects)
         members, since = list(got[1]), got[2]
         log = h.__dict__.get("_member_log", ()) if since is not None else ()
-        for op in log[since:] if since is not None else ():
+        if since is None or len(log) <= since:
+            return members
+        from palladion.mobject import manim_math as mm
+        from palladion.mobject.handle import _without
+
+        for op in log[since:]:
             if op[0] == "add":
                 members = mm.list_update(members, mm.remove_list_redundancies(list(op[1])))
             elif op[0] == "add_to_back":

@@ -249,12 +249,15 @@ def _one_subpath(k: int) -> tuple[np.ndarray, np.ndarray]:
     return got
 
 
+_ALL = np.logical_and.reduce  # an array's own `all`, less a call of Python's around it
+
+
 def _unbroken(P: np.ndarray) -> bool:
     """Whether each curve of the numbers `P` starts on the last one's end, to the bit, in the plane."""
     if P.dtype == object or len(P) < 4:
         return False
     ends = P[3:-1:4, :2]
-    return bool((ends == P[4::4, :2]).all()) and bool(np.isfinite(ends).all())
+    return bool(_ALL(ends == P[4::4, :2], axis=None)) and bool(_ALL(np.isfinite(ends), axis=None))
 
 
 def _subpaths(P: np.ndarray, breaks, tolerance: float, alias: frozenset = frozenset()) -> list:

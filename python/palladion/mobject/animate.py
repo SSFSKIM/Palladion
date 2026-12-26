@@ -88,7 +88,7 @@ from .spin import lie_flat
 from .placement import OWN_READS_LIVE
 from .style import STROKE_WIDTH_UNIT, _is_zero, _one_value, _paint_color, undrawn_field
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
-from .membership import members_now
+from .membership import members_now, owner_of
 from .handle import Mobject
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
@@ -1155,8 +1155,6 @@ class _View:
     def _edits_so_far(self) -> list:
         """The chain's edits that carry this carrier's box, in the order written: its own and the moves of the
         owners it is drawn inside. Refuses those after which no box of it is known."""
-        from .membership import owner_of
-
         tree, h = set(), self._real
         while (o := owner_of(h)) is not None:
             tree.add(id(o))
@@ -1244,8 +1242,6 @@ class _View:
     def _owner_views(self) -> list:
         """The chain's views of the owners above this one: by the scene's tree, and by the
         chain's own adoptions (a container's view that holds this one, `_pose_members`)."""
-        from .membership import owner_of
-
         out, seen, frontier = [], set(), [self]
         while frontier:
             x = frontier.pop()

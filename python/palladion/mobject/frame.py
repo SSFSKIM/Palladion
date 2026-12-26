@@ -29,7 +29,11 @@ from palladion.core.properties import UNSET, unit_quaternion
 from palladion.ir import schema_fb as fb
 from palladion.ir.schema_fb import ExprOp
 
-from .values import Lin, fold, is_expr, lin_reduce, objects, split_constant
+from . import stepping as _stepping
+from .values import _NUMBERS, Lin, fold, is_expr, lin_reduce, objects, split_constant
+
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
 
 _TOL = 1e-12
 _EYE = np.eye(3)
@@ -69,6 +73,8 @@ def matrix_quaternion(R: np.ndarray) -> tuple[float, float, float, float]:
 
 def add(a, b):
     """`a + b` for numbers and expressions, adding no node for a zero."""
+    if type(a) is float and type(b) is float:
+        return b if a == 0 else a if b == 0 else a + b
     a, b = fold(a), fold(b)
     if not is_expr(a) and a == 0:
         return b
@@ -79,6 +85,8 @@ def add(a, b):
 
 def mul(a, b):
     """`a * b` for numbers and expressions, adding no node for a factor 0 or 1."""
+    if type(a) is float and type(b) is float:
+        return 0.0 if a == 0 or a != 1 and b == 0 else a * b
     a, b = fold(a), fold(b)
     for x, y in ((a, b), (b, a)):
         if not is_expr(x):
@@ -209,7 +217,7 @@ def authored(node, name: str):
 
 
 def is_live(*values) -> bool:
-    return any(is_expr(fold(v)) for v in values)
+    return not _NUMBERS.issuperset(map(type, values)) and any([is_expr(fold(v)) for v in values])
 
 
 def numbers(node) -> bool:
@@ -293,8 +301,10 @@ def linear_of(node) -> np.ndarray:
     (whatever clips the compile has written on them: those are the engine's); in a baked
     call, from the frame's (`Node.current`). Numbers, or an object matrix where its turn or
     its size follows a value."""
+    if not _IN_CALL and node.is_unturned():
+        return _EYE.copy()
     q, a, size = node.current("rotation"), node.current("angle"), node.current("scale")
-    if not numbers(node):
+    if is_live(*q, a, *size):
         turn = _EYE if not is_live(*q) and not any(q[:3]) else matrix(q) if is_live(*q) else quaternion_matrix(q)
         a = fold(a)
         if is_expr(a) or a != 0:

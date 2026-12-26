@@ -61,11 +61,14 @@ plays at the wrapper's rate and length, so progress is read in `changes()` (or
 
 from __future__ import annotations
 
+from palladion.expr import Expr
+from palladion.mobject.animate import _recorded
+from palladion.mobject.handle import Mobject
 from palladion.mobject.lag import is_typeset
+from palladion.mobject.values import as_point
 from palladion.rate import smooth
 from palladion.timeline.animation import Animation
 from palladion.timeline.composition import Succession
-from palladion.mobject.animate import _recorded
 
 
 class ScoreValue:
@@ -91,12 +94,6 @@ class ScoreValue:
         return _recorded(value)
 
     def __set__(self, item, value):
-        from palladion.mobject.animate import _recorded
-
-        from palladion.expr import Expr
-        from palladion.mobject.handle import Mobject
-        from palladion.mobject.values import as_point
-
         if self.vector and value is not None and not isinstance(value, (Mobject, Expr)):
             value = as_point(value, self.name)
         vars(item)[self.name] = _recorded(value)

@@ -21,36 +21,42 @@ _NONE = (0.0, 0.0, 0.0)
 
 
 def _slotted(handle) -> bool:
-    if getattr(handle, "_PATH", False):  # boxed wherever its points are
+    if handle._PATH:  # boxed wherever its points are
         return False
-    from .typeset import Typeset
+    from palladion.mobject.typeset import Typeset  # a relative name costs more here: it is asked of every edit
 
     return handle.node is not None and (isinstance(handle, Typeset) or (handle._owns_members() and handle.RIGID))
 
 
 def _stands(handle) -> tuple:
     """`handle`'s translation without a typeset's automatic centring."""
-    from .typeset import Typeset
+    from palladion.mobject.typeset import Typeset
 
     t = authored(handle.node, "translation")
     centring = handle._correction_now() if isinstance(handle, Typeset) else None
-    return tuple(t) if centring is None else tuple(add(a, mul(-1.0, c)) for a, c in zip(t, centring, strict=True))
+    return tuple(t) if centring is None else tuple([add(a, mul(-1.0, c)) for a, c in zip(t, centring, strict=True)])
 
 
 def _less(a, b) -> float | None:
     """`a - b` where it is a number: both numbers, or what they follow is one."""
+    if type(a) is float and type(b) is float:
+        return a - b
     (f, x), (g, y) = split_constant(a), split_constant(b)
     return x - y if f is g else None
 
 
 def _apart(at, now) -> bool:
-    return any((d := _less(a, b)) is None or abs(d) > 1e-9 for a, b in zip(at, now, strict=True))
+    return any([(d := _less(a, b)) is None or abs(d) > 1e-9 for a, b in zip(at, now, strict=True)])
 
 
 def shifted(handle) -> tuple:
     """What `handle`'s author shifted it by since it was last put somewhere, in its own coordinates."""
+    return _shifted_from(handle, _stands(handle))
+
+
+def _shifted_from(handle, now: tuple) -> tuple:
+    """`shifted`, where the caller has where `handle` stands `now`."""
     v, at = handle.__dict__.get("_shifted", (None, None))
-    now = _stands(handle)
     return now if v is None or _apart(at, now) else v
 
 
@@ -60,13 +66,15 @@ def note_edit(handle, edit, v=None, L=None) -> None:
     if not _slotted(handle) or getattr(type(handle), "_IS_VIEW", False):  # `handle.is_view`
         edit()
         return
-    was, at = shifted(handle), _stands(handle)
+    at = _stands(handle)
+    was = _shifted_from(handle, at)
     edit()
+    now = _stands(handle)
     if v is not None:
-        was = tuple(add(a, b) for a, b in zip(was, v, strict=True))
-    elif L is not None and any(is_expr(x) or x != 0 for x in was) and _apart(at, _stands(handle)):
-        was = tuple(affine_vector(L, was, np.zeros(3)))
-    note_shift(handle, was)
+        was = [add(a, b) for a, b in zip(was, v, strict=True)]
+    elif L is not None and any([is_expr(x) or x != 0 for x in was]) and _apart(at, now):
+        was = affine_vector(L, was, np.zeros(3))
+    handle._shifted = tuple(was), now
 
 
 def note_shift(handle, v=_NONE) -> None:
@@ -86,7 +94,8 @@ def to_slot(handle):
 
     if in_slot(handle) or not _slotted(handle):
         return None
-    v, t = shifted(handle), _stands(handle)
+    t = _stands(handle)
+    v = _shifted_from(handle, t)
     place = [_less(a, b) for a, b in zip(t[:2], v[:2], strict=True)]  # a layout says x and y; a depth is the item's own
     if None in place:
         place = [0.0, 0.0]  # it follows something, as its author wrote: no layout has a slot that moves

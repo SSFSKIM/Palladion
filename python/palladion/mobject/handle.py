@@ -54,7 +54,7 @@ from palladion.core.nodes import Morph, _Path2D
 from . import at_line, in_frame
 from . import manim_math as mm
 from .effects import EffectsMixin
-from .membership import linked
+from .membership import follow, link, linked
 from .placement import Placement
 from . import stepping as _stepping
 from .stepping import CALL
@@ -93,6 +93,9 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
     _base_warp_scene = None
     _layout_method = None
     _held_handles = MappingProxyType({})
+    _PATH = LAYS_OUT = KEEPS_ROOM = False
+    _grows_within = None
+    _outlined = None
 
     def __init__(self, node: Node | None = None, **manim_kwargs):
         """`Mobject(node)` wraps a core node. Manim's bare `Mobject()`, a container, is
@@ -244,8 +247,6 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
             raise RuntimeError(f"internal: the members of {self!r} changed while the timeline's clips were being "
                                "written; members (an equation's glyphs) are declared before emission starts, at "
                                "the hand-over, so every clip written after sees them: what needs them asks there")
-        from .membership import link
-
         old, self._submobjects = self._submobjects, members
         self._sync_members_view()  # the hook reads the members it settles, by either name
         link(self, old, members)
@@ -319,8 +320,6 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
     def _members_changed(self) -> None:
         """What follows a change of the members: the owners at or above this handle settle
         (`membership.follow`), so a member's node is under its owner at once."""
-        from .membership import follow
-
         follow(self)
 
     def _assert_valid_submobjects(self, mobjects) -> None:
@@ -1078,7 +1077,8 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     else:
         ro, taken = _marked(handle, "_read_only", read_only_node), _marked(handle, "_taken_by", _taken_node)
     if ro is None and taken is None:
-        _record_named(handle, membership)
+        if "_named" in held:
+            _record_named(handle, membership)
         return
     from .animate import FAMILY_METHODS
 
