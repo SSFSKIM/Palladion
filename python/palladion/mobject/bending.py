@@ -61,6 +61,23 @@ def _refuse(message: str, site=None):
     raise DiagnosticError("BEND_UNSUPPORTED", message, *(call_site() if site is None else site)[:2])
 
 
+def _reads_a_field_there(outputs) -> bool:
+    """Whether one of `outputs` reads a field at a place that a Param says."""
+    of_the_place, stack = {}, list(outputs)
+    while stack:
+        e = stack[-1]
+        if id(e) in of_the_place:
+            stack.pop()
+        elif waits := [a for a in e.args if id(a) not in of_the_place]:
+            stack += waits
+        else:
+            stack.pop()
+            of_the_place[id(e)] = here = e.op == Op.Param or any(of_the_place[id(a)] for a in e.args)
+            if here and e.op == Op.Field:
+                return True
+    return False
+
+
 # -- what an author says -----------------------------------------------------------------------------
 def bent_by(h, f, stiff=None):
     from .handle import guard_family, is_view
@@ -89,6 +106,9 @@ def bent_by(h, f, stiff=None):
     if len(to) != 3:
         raise ValueError(f"bent_by(f): f gives the place where what is at x, y, z goes, as x, y and z, and gives {len(to)} number"
                          f"{'' if len(to) == 1 else 's'}")
+    if _reads_a_field_there(to):
+        _refuse("bent_by(f): f reads a sampled field at x, y or z, which nothing that bends draws yet. A curve of numbers it may read: "
+                "`X.sampled(X.SampledTable(low, high, numbers), x)`, or two of them, one along x and one along y, multiplied")
     parts = _stiff(real, stiff)
     stood = _stands(real)
     _MADE[0] += 1

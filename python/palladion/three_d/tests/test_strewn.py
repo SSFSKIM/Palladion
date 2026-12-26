@@ -101,6 +101,93 @@ def test_up_and_along():
         np.testing.assert_allclose(T[:, 0], (np.cos(1), np.sin(1), 0), atol=1e-9)
 
 
+def test_what_is_combed_goes_with_the_thing():
+    ball = P.Sphere()
+    combed, live = P.Rows.on(ball, 5, along=P.IN), P.Rows.on(ball, 5, along=lambda r: P.IN)
+    T = [turn(of(combed, "turn", k)) for k in range(5)]
+    np.testing.assert_allclose(T, [turn(of(live, "turn", k)) for k in range(5)], atol=1e-6)
+    ball.rotate(np.pi / 2, P.RIGHT)
+    for k in range(5):
+        np.testing.assert_allclose(turn(of(combed, "turn", k)), [[1, 0, 0], [0, 0, -1], [0, 1, 0]] @ T[k], atol=1e-6)
+        x, n = turn(of(live, "turn", k))[:, 0], of(live, "normal", k)
+        assert x[2] == pytest.approx(-np.sqrt(1 - n[2] ** 2), abs=1e-6)
+
+
+@pytest.mark.parametrize("mirrored", [1, -1])
+def test_along_its_own_u_and_v(mirrored):
+    # On a sheared sheet u and v don't cross at right angles.
+    sheet = P.Mesh([(0, 0, 0), (2, 0, 0), (1, 1, 0)], [(0, 1, 2)], uvs=[(0, 0), (mirrored, 0), (0, 1)])
+    hill = P.ParametricSurface(lambda u, v: (2 * u + v, v, 0 * u), u_range=(0, 1), v_range=(0, 1), resolution=4)
+    for thing, u in (sheet, (mirrored, 0, 0)), (hill, (1, 0, 0)):
+        for name, way in ("u", u), ("v", (np.sqrt(.5), np.sqrt(.5), 0)):
+            rows = P.Rows.on(thing, 4, along=name)
+            for k in range(4):
+                np.testing.assert_allclose(turn(of(rows, "turn", k))[:, 0], way, atol=1e-6)
+    with pytest.raises(DiagnosticError, match="has no u and v"):
+        P.Rows.on(P.Mesh([(0, 0, 0), (2, 0, 0), (1, 1, 0)], [(0, 1, 2)]), 5, along="u")
+    with pytest.raises(DiagnosticError, match="'u' or 'v'"):
+        P.Rows.on(sheet, 5, along="w")
+
+
+def test_places_that_the_author_has():
+    globe = P.Sphere((0, 0, 1), 2)
+    lon, lat = np.radians([0, 90, -120, 45]), np.radians([0, 45, -60, 90])
+    way = np.stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], 1)
+    cities = P.Rows.on(globe, uv=np.stack([lon / (2 * np.pi) % 1, lat / np.pi + .5], 1), name=[1, 2, 3, 4])
+    near = P.Rows.on(globe, at=(0, 0, 1) + 5 * way)
+    for k in range(4):
+        np.testing.assert_allclose(of(cities, "place", k), (0, 0, 1) + 2 * way[k], atol=5e-3)
+        np.testing.assert_allclose(of(near, "place", k), (0, 0, 1) + 2 * way[k], atol=5e-3)
+    np.testing.assert_allclose(of(cities, "uv", 1), (.25, .75))
+    dome = P.ParametricSurface(lambda u, v: (X.cos(u) * v, X.sin(u) * v, 1 - v * v), u_range=(0, 6), v_range=(0, 1), resolution=9)
+    np.testing.assert_allclose(of(P.Rows.on(dome, uv=[(1.1, .013)]), "place", 0), (np.cos(1.1) * .013, np.sin(1.1) * .013, 1 - .013 ** 2), atol=1e-9)
+    for ask in (lambda: P.Rows.on(globe, uv=[(1.2, .5)]), lambda: P.Rows.on(globe, 3, at=way), lambda: P.Rows.on(globe, at=way, gap=1),
+                lambda: P.Rows.on(P.Group(globe, P.Sphere()), uv=[(0, 0)]), lambda: P.Rows.on(globe, at=(0, 0, 1))):
+        with pytest.raises(DiagnosticError):
+            ask()
+
+
+def test_the_nearest_place_of_a_triangle():
+    from palladion.three_d.strewn import _nearest
+
+    g = np.random.default_rng(3)
+    corners, points = g.normal(size=(40, 3, 3)), 2 * g.normal(size=(60, 3))
+    corners[7] = corners[7, :1]  # one without an area
+    s = np.stack(np.meshgrid(np.linspace(0, 1, 60), np.linspace(0, 1, 60)), -1).reshape(-1, 2)
+    s = s[s.sum(1) <= 1]
+    s = np.column_stack([1 - s.sum(1), s])
+    t, shares, far = _nearest(points, corners)
+    np.testing.assert_allclose(np.linalg.norm(np.einsum("ni,nij->nj", shares, corners[t]) - points, axis=1), far, atol=1e-9)
+    tried = np.linalg.norm(np.einsum("si,tij->stj", s, corners)[None] - points[:, None, None], axis=3).min((1, 2))
+    assert (far <= tried + 1e-9).all() and (far > tried - .08).all()
+
+
+def test_the_side_that_is_seen_and_an_offset_by_the_place():
+    s = P.Scene()
+    leaf = P.Mesh([(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)], [(0, 1, 2), (0, 2, 3)], double_sided=True)
+    s.camera.set(look_at=(0, 0, 0), distance=5, azimuth=0, elevation=-.5)
+    for side in (s.camera, (0, 0, -3)):
+        rows = P.Rows.on(leaf, 4, side=side, offset=.1, along=P.RIGHT)
+        for k in range(4):
+            np.testing.assert_allclose(of(rows, "normal", k), (0, 0, -1), atol=1e-9)
+            assert of(rows, "place", k)[2] == pytest.approx(-.1)
+            np.testing.assert_allclose(turn(of(rows, "turn", k)), np.diag([1., -1, -1]), atol=1e-9)
+    s.add(leaf, eye := P.Dot3D((1, 0, -2)), P.Copies(P.Cone(.1, .2), P.Rows.on(leaf, 4, side=eye)), P.Copies(P.Cone(.1, .2), rows))
+    s.play(eye.animate.shift(4 * P.OUT))
+    s.to_wire()
+    rows = P.Rows.on(leaf, 4, offset=lambda r: .1 * r.place[0] * r.normal[2])
+    assert of(rows, "place", 2)[2] == pytest.approx(.1 * rows.stood[2, 0], abs=1e-6)
+
+
+def test_one_size_of_three_for_all():
+    assert of(P.Rows.on(P.Sphere(), 5, size=(.5, .06, 1)), "size", 3) == pytest.approx((.5, .06, 1))
+    rows = P.Rows(place=np.zeros((4, 3)), size=(.5, .06, 1))
+    assert of(rows, "size", 3) == pytest.approx((.5, .06, 1))
+    assert P.Rows(size=(1, 2, 3)).table.columns[0].width == 1  # three rows
+    with pytest.raises(DiagnosticError, match="its count 5,.* size 4"):
+        P.Rows.on(P.Sphere(), 5, size=[1, 2, 3, 4])
+
+
 def test_a_stated_column_may_read_ours():
     rows = P.Rows.on(P.Sphere(), 5, place=lambda r: r.place + .5 * r.normal, size=lambda r: 2 + 0 * r.chance, far=lambda r: r.place[0])
     assert np.linalg.norm(of(rows, "place", 0)) == pytest.approx(1.5, abs=2e-3)

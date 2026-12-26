@@ -260,7 +260,8 @@ class Rows:
         return self
 
     @staticmethod
-    def on(thing, count=None, *, gap=None, where=None, up=None, along=None, offset=0.0, seed: int = 0, source=None, unit=None, **columns) -> Rows:
+    def on(thing, count=None, *, gap=None, where=None, at=None, up=None, along=None, offset=0.0, side=None, seed: int = 0, source=None,
+           unit=None, **columns) -> Rows:
         """Rows that lie on a thing, strewn over it by its area, and stay on it as it moves, turns, grows and bends:
 
             hairs = P.Rows.on(bear, 60_000, tint=lambda r: P.interpolate_color(LIGHT, DARK, r.chance))
@@ -270,9 +271,15 @@ class Rows:
 
         `thing` is a solid, a mesh, a model or a part of it, a formula's surface, or a group of them, as it stands at this line.
         `gap`: how near two may come; without a count as many as fit. `where`: a condition, or a share from 0 to 1.
-        By itself each stands along the normal, turned at random about it: `up=` is another way to stand, and `along=` the way its
-        x lies, `along=P.IN` combs downwards. Both are a direction, or a function of the row, which may follow the time.
-        `offset=.02` lifts them off it. `seed` deals anew; the first of a larger count are always the same ones.
+        Places that you have take the count's place: `at=points`, the nearest on the thing to points of the scene, or `uv=pairs`,
+        by the surface's own u and v, as `r.uv` has them.
+        By itself each stands along the normal, turned at random about it. `up=` is another way to stand, a direction of the scene:
+        `up=P.OUT` stays upright. `along=` is the way its x lies: a direction as the thing stands at this line, `along=P.IN` combs
+        downwards, or `along="u"` or `"v"`, the way in which the surface's own grows. It then goes with the thing. Either may be a
+        function of the row, which is of the scene at each moment and may follow the time.
+        `offset=.02` lifts them off it, along the normal. Of a sheet that both sides are seen of, `side=scene.camera` has the normals,
+        and what stands along them, on the side that the camera is on. `seed` deals anew; the first of a larger count are always
+        the same ones.
 
         A row has `place`, `turn`, `normal`, `uv`, `chance` (its own number from 0 to 1), `grown` (how much the thing has grown
         since this line), the `value` and `color` that the thing has there, and the values of a `P.Mesh.from_samples` by their
@@ -281,7 +288,7 @@ class Rows:
         `place=lambda r: r.place + r.chance * r.normal`."""
         from palladion.three_d.strewn import on
 
-        return on(thing, count, gap=gap, where=where, up=up, along=along, offset=offset, seed=seed, source=source, unit=unit, **columns)
+        return on(thing, count, gap=gap, where=where, at=at, up=up, along=along, offset=offset, side=side, seed=seed, source=source, unit=unit, **columns)
 
     def _make(self, count, numbers, columns: dict, sampled, source, unit) -> None:
         given = dict(columns)
@@ -304,8 +311,11 @@ class Rows:
             lengths["numbers"] = len(numbers)
         if count is not None:
             lengths = {"its count": int(count), **lengths}
+        if (size := next((n for n in lengths if self._word(n) == "size" and n in arrays and arrays[n][1].shape == (3,)), None)) and len(lengths) > 1:
+            if 3 not in [k for n, k in lengths.items() if n != size]:  # one size for all, along x, y and z
+                del lengths[size]
         if len(set(lengths.values())) > 1:
-            _refuse("Rows: its columns disagree on how many rows there are: " + ", ".join(f"{n} {k}" for n, k in lengths.items()) + ".")
+            _refuse("Rows: its columns disagree on how many rows there are: " + ", ".join(f"{self._word(n)} {k}" for n, k in lengths.items()) + ".")
         if not lengths:
             _refuse("Rows: nothing says how many rows there are.", "Give the number first, Rows(4000, place=lambda r: ...), or a "
                     "column as an array.")
