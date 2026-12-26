@@ -97,10 +97,11 @@ class Frames {
       s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps;
       if (ask.steps > 1) s.shutter_angle = ask.angle;
     }, parts);
-    const auto of = [&](std::uint32_t sums) -> std::shared_ptr<loop::JobSource> {
+    // A source of sums asks for them while the job runs.
+    const auto of = [this, frames, samples = ask.samples, registry = job.registry, preset = job.preset](std::uint32_t sums) -> std::shared_ptr<loop::JobSource> {
       graph::TodayRoots roots{{graph::OutputKind::Rgba8}};
-      roots.samples = ask.samples, roots.sums = sums;
-      return std::make_shared<source::PackageSource>(workers_, frames, job.registry, job.preset, engine_->residents(), roots, source::ViewBounds::Whole, source::Positions::Frames, std::span<const ir::Hash>{}, kept_, plans_);
+      roots.samples = samples, roots.sums = sums;
+      return std::make_shared<source::PackageSource>(workers_, frames, registry, preset, engine_->residents(), roots, source::ViewBounds::Whole, source::Positions::Frames, std::span<const ir::Hash>{}, kept_, samples ? nullptr : plans_);
     };
     if (ask.samples) {
       const auto standing = [this, preset = job.preset, registry = job.registry, epoch = job.renderEpoch](const loop::Described& d) { return engine_->standing(d, *preset, *registry, epoch); };

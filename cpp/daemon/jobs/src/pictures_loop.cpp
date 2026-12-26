@@ -196,7 +196,8 @@ class LoopPictures final : public PicturePath {
     const std::shared_ptr<loop::ResidentStore> store = engine.residents();
     if (roots.samples) {
       if (!mixed_.empty()) throw LoopRefusal("ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a picture made of two");
-      auto s = by_.in_parts(by, [&](std::uint32_t sums) -> std::shared_ptr<loop::JobSource> {
+      // It asks for them while it runs, when this call is over; `by` lasts as long as the request.
+      auto s = by_.in_parts(by, [this, frames, roots, store, &by](std::uint32_t sums) -> std::shared_ptr<loop::JobSource> {
         graph::TodayRoots first = roots;
         first.sums = sums;
         return std::make_shared<source::PackageSource>(scene(), frames, by.registry, by.preset, store, first, source::ViewBounds::Whole, source::Positions::Frames,

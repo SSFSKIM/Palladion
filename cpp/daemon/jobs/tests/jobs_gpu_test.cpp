@@ -603,7 +603,7 @@ TEST(JobsGpu, APickFindsWhatStandsInTheWorldWhereTheCameraSeesIt) {
 }
 
 // A triangle that a rectangle lights, which no pass but the lit view's draws light of, and which casts a shadow.
-std::vector<std::uint8_t> lit_by_a_panel(bool in_mist = false) {
+std::vector<std::uint8_t> lit_by_a_panel(bool in_mist = false, bool under_a_sky = false) {
   using P = S::PropertyId;
   et::Package p;
   p.t().root = p.frames(2);
@@ -616,6 +616,11 @@ std::vector<std::uint8_t> lit_by_a_panel(bool in_mist = false) {
   auto& of = *p.pkg->composition->nodes[panel]->kind.AsLight();
   of.width = of.height = 1;
   if (in_mist) p.density(S::DensityKind::Ball, true);
+  if (under_a_sky) {
+    const auto sky = p.light(0, S::LightKind::Sky);
+    p.base(sky, P::LightColor, et::constant({.8, .1, 0})), p.base(sky, P::HorizonColor, et::constant({.2, .3, .4})), p.base(sky, P::GroundColor, et::constant({.05, .05, .1}));
+    p.base(sky, P::Illuminance, et::constant({1}));
+  }
   ir::Diagnostics d;
   std::optional<ir::BuiltPackage> built = ir::build_package(p.wire(), d);
   if (!built) throw std::runtime_error("the test package does not build: " + et::messages(d));
@@ -684,7 +689,7 @@ TEST(JobsGpu, AllTheLightIsForPicturesAndNamesWhatItCannotFollow) {
   }
   Daemon daemon;
   const fs::path plain = daemon.dir / "plain.pldn", mist = daemon.dir / "mist.pldn", out = daemon.dir / "picture.png";
-  const std::string plain_hash = write_package(plain, lit_by_a_panel()), mist_hash = write_package(mist, lit_by_a_panel(true));
+  const std::string plain_hash = write_package(plain, lit_by_a_panel(false, true)), mist_hash = write_package(mist, lit_by_a_panel(true));
   const auto settings = [](flatbuffers::FlatBufferBuilder& b, std::uint32_t samples) {
     return W::CreateRenderSettingsDirect(b, "preview", 320, 180, nullptr, 0, 0, nullptr, nullptr, samples);
   };
@@ -700,6 +705,15 @@ TEST(JobsGpu, AllTheLightIsForPicturesAndNamesWhatItCannotFollow) {
   };
   const auto few = draw(plain, plain_hash, 16), more = draw(plain, plain_hash, 64), again = draw(plain, plain_hash, 16), without = draw(plain, plain_hash, 0, "loop");
   EXPECT_EQ(again, few);
+  draw(plain, plain_hash, 2048);  // of many parts, more than are described at once
+  {  // several frames are described by another worker than one: with the same light
+    flatbuffers::FlatBufferBuilder b;
+    const std::vector frames{W::CreateFrameDescriptor(b, 0), W::CreateFrameDescriptor(b, 1)};
+    b.Finish(W::CreateKeysRequestDirect(b, schema_id(), plain.c_str(), settings(b, 16), &frames, plain_hash.c_str()));
+    const auto* r = daemon.call<W::KeysReply>("keys", b);
+    ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    EXPECT_EQ(r->render_keys()->Get(0)->str(), few.first);
+  }
   EXPECT_EQ((std::set{few.first, more.first, without.first}).size(), 3u);
   EXPECT_EQ((std::set{few.second, more.second, without.second}).size(), 3u);
   fs::remove(out);
