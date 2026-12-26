@@ -46,3 +46,9 @@ add_executable(pld-gpu-handover tools/pld_gpu_handover.cpp)
 target_compile_options(pld-gpu-handover PRIVATE -Wall -Wextra ${_pld_gpu_prefix_map})
 target_link_libraries(pld-gpu-handover PRIVATE pld_gpu_trace)
 set_target_properties(pld-gpu-handover PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+# What a driver reads for each pipeline of a kernel; not a test.
+add_executable(pld-gpu-entries tools/pld_gpu_entries.cpp)
+target_compile_options(pld-gpu-entries PRIVATE -Wall -Wextra ${_pld_gpu_prefix_map})
+target_link_libraries(pld-gpu-entries PRIVATE pld_gpu)
+set_target_properties(pld-gpu-entries PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
