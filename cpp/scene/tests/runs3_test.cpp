@@ -10,6 +10,7 @@
 
 #include "palladion/eval/resources.h"
 #include "corpus.h"
+#include "lens.h"
 #include "program.h"
 
 namespace palladion::scene::test {
@@ -132,6 +133,36 @@ TEST(SceneRuns3, WhatNeverMovesIsOneRunWhateverTheCameraDoes) {
       EXPECT_EQ(d->scene3->draw_count, number);
     }
   EXPECT_EQ(sections.size(), std::size_t(kFrames)) << "the camera stands elsewhere in each";
+}
+
+// So what holds the places as the frame has them, a list for rays say, is the same one from frame to frame.
+TEST(SceneRuns3, PlacesAreCountedFromOnePlaceWhileTheCameraGoes) {
+  const Yard y = yard();
+  ASSERT_TRUE(y.scene);
+  Worker w(y.scene);
+  std::set<Vec3d> from, eyes;
+  for (std::int64_t f = 0; f < kFrames; ++f)
+    for (std::uint32_t steps : {1u, 8u}) {
+      const auto d = described(w, f, steps);
+      const Vec3d& origin = d->scene3->origin;
+      const Mat4& v = d->view->steps[0].view_from_world;  // the camera isn't turned
+      const Vec3d eye{origin[0] - v[12], origin[1] - v[13], origin[2] - v[14]};
+      for (int k = 0; k < 3; ++k) EXPECT_LE(std::fabs(v[12 + k]), 2) << "frame " << f;
+      const double t = steps == 1 ? double(f) / kFrames : -1;
+      if (t >= 0) EXPECT_NEAR(eye[0], 0.1 + 1.2 * t, 1e-6), EXPECT_NEAR(eye[1], -0.2 + 0.9 * t, 1e-6), EXPECT_NEAR(eye[2], 9 - 1.1 * t, 1e-6);
+      from.insert(origin), eyes.insert(eye);
+    }
+  EXPECT_EQ(eyes.size(), std::size_t(2 * kFrames));
+  EXPECT_LE(from.size(), 3u);
+}
+
+TEST(SceneRuns3, ThatPlaceIsAWholeNumberOfCellsAsLargeAsThePictureAllows) {
+  const auto from = [](double x, double y, double z, double high) { return eval::counted_from({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1}, high); };
+  EXPECT_EQ(from(1.9, -2.1, 1e6 + 5, .1), (Vec3d{0, -4, 1e6 + 4}));  // of 4: 64 pictures of .1 are 6.4
+  EXPECT_EQ(from(1.9, -2.1, 1e6 + 5, 1. / 64), (Vec3d{2, -2, 1e6 + 5}));
+  EXPECT_EQ(from(1.9, -2.1, 1e6 + 5, 8), (Vec3d{0, 0, 999936}));  // of 512
+  // Where no picture has a size, the place itself.
+  for (const double none : {0., -1., std::nan(""), double(INFINITY)}) EXPECT_EQ(from(1.9, -2.1, 3, none), (Vec3d{1.9, -2.1, 3})) << none;
 }
 
 TEST(SceneRuns3, WhatStopsMovingIsSharedFromThenOn) {

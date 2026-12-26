@@ -25,4 +25,25 @@ inline Lens lens_of(schema::Projection projection, const EvaluatedNode& camera, 
   return out;
 }
 
+/// How high the picture is where the camera sees nearest: what is nearer than that is in none.
+inline double nearest_height(schema::Projection projection, double fov, double near, double height) {
+  return projection == schema::Projection::Perspective ? 2 * near * std::tan(fov / 2) : height;
+}
+inline double nearest_height(schema::Projection projection, const EvaluatedNode& camera) {
+  using P = schema::PropertyId;
+  return nearest_height(projection, camera[P::VerticalFov][0], camera[P::NearClip][0], camera[P::OrthoHeight][0]);
+}
+/// What a frame's places in 32 bits are counted from: not the camera's own place but the whole number of cells next to it, a
+/// cell being a power of two, up to 64 of its nearest pictures (nearest_height). While the camera goes through one cell, what
+/// stands has the same numbers in every frame, and so has what is made of them, the structure that rays go through first of
+/// all. A place is off by at most 1 / 250 of a pixel of 1080 rows there, and by less the farther it is. The camera's own place
+/// where its picture has no size.
+inline std::array<double, 3> counted_from(const Mat4& camera, double nearest) {
+  std::array<double, 3> out{camera[12], camera[13], camera[14]};
+  if (!(nearest > 0) || !std::isfinite(64 * nearest)) return out;
+  const double cell = std::ldexp(1.0, std::ilogb(64 * nearest));
+  for (double& x : out) x = cell * std::nearbyint(x / cell);
+  return out;
+}
+
 }  // namespace palladion::eval
