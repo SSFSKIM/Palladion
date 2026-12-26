@@ -564,31 +564,6 @@ bool lamps(PackageBuild& build, Diagnostics& diagnostics) {
   return eval::check_lamps(*package, diagnostics);
 }
 
-/// What the surfaces send on of the scene's light (sent_light.h), on the package with every other bake: writes `baked.sent_light`.
-bool sent_light(PackageBuild& build, Diagnostics& diagnostics, unsigned threads) {
-  if (!eval::wants_sent_light(build.view())) return true;
-  const auto so_far = build.closed_so_far(diagnostics);
-  if (!so_far) return false;
-  std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
-  if (!package) return false;
-  package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-  const auto sent = eval::bake_sent_light(*package, diagnostics, {.threads = threads});
-  if (!sent) return false;
-  if (sent->places.empty()) return true;
-  auto out = std::make_unique<schema::SentLightT>();
-  for (const auto& p : sent->places) out->places.push_back(schema::Vec3(p[0], p[1], p[2]));
-  out->reaches = sent->reaches, out->near = sent->near, out->frames = sent->frames;
-  for (const eval::SentLight::Light& l : sent->lights) out->lights.push_back(schema::SentLightKey(schema::SentLightOf(l.of), l.node));
-  schema::ColumnDataT numbers;
-  numbers.singles.resize(3 * eval::SentLight::kNumbers * sent->numbers.size());
-  std::memcpy(numbers.singles.data(), sent->numbers.data(), numbers.singles.size() * sizeof(float));
-  flatbuffers::FlatBufferBuilder fbb;
-  fbb.Finish(schema::ColumnData::Pack(fbb, &numbers));
-  out->numbers = std::make_unique<schema::ResourceRef>(build.add_resource({fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()}));
-  baked(build).sent_light = std::move(out);
-  return true;
-}
-
 }  // namespace
 
 bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, eval::StepCallout* step_callout,
@@ -604,7 +579,6 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
   if (!morph_bakes(build, diagnostics)) return false;
   if (!color_ranges(build, diagnostics)) return false;
   if (!lamps(build, diagnostics)) return false;
-  if (!sent_light(build, diagnostics, threads)) return false;
 
   // A glyph's constant choice that reads a world or a box, which validation could not evaluate
   // (C3 AD9): on the package laid out and typeset, with the bakes written.
@@ -618,6 +592,30 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
     if (!eval::check_deferred_choices(*package, build.deferred_choices, diagnostics, &unchecked)) return false;
     build.deferred_choices = std::move(unchecked);  // finish() refuses a build that leaves one unchecked
   }
+  return true;
+}
+
+bool light_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, const eval::OpenSurfaceAnswers& answers) {
+  if (!(answers ? eval::may_want_sent_light(build.view()) : eval::wants_sent_light(build.view()))) return true;
+  const auto so_far = build.closed_so_far(diagnostics);
+  if (!so_far) return false;
+  std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
+  if (!package) return false;
+  package->verified = Verify::Full;  // its hashes were computed from these bytes just now
+  const auto sent = eval::bake_sent_light(*package, diagnostics, {.threads = threads, .answers = answers});
+  if (!sent) return false;
+  if (sent->places.empty()) return true;
+  auto out = std::make_unique<schema::SentLightT>();
+  for (const auto& p : sent->places) out->places.push_back(schema::Vec3(p[0], p[1], p[2]));
+  out->reaches = sent->reaches, out->near = sent->near, out->frames = sent->frames;
+  for (const eval::SentLight::Light& l : sent->lights) out->lights.push_back(schema::SentLightKey(schema::SentLightOf(l.of), l.node));
+  schema::ColumnDataT numbers;
+  numbers.singles.resize(3 * eval::SentLight::kNumbers * sent->numbers.size());
+  std::memcpy(numbers.singles.data(), sent->numbers.data(), numbers.singles.size() * sizeof(float));
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.Finish(schema::ColumnData::Pack(fbb, &numbers));
+  out->numbers = std::make_unique<schema::ResourceRef>(build.add_resource({fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()}));
+  baked(build).sent_light = std::move(out);
   return true;
 }
 
@@ -656,6 +654,7 @@ std::optional<BuiltPackage> build_package(std::span<const std::uint8_t> wire, Di
   if (!resolve_stage(*build, diagnostics)) return std::nullopt;
   if (!bake_stage(*build, diagnostics, options.threads, options.step_callout, options.step_outcome))
     return std::nullopt;
+  if (!light_stage(*build, diagnostics, options.threads)) return std::nullopt;
   if (!entity_stage(*build, diagnostics)) return std::nullopt;
   return build->finish(diagnostics);
 }

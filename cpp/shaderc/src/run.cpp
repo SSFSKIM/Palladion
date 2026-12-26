@@ -249,7 +249,7 @@ struct RunnerOps {
         const float x = real(g, 0) * float(t.width), y = real(g, 1) * float(t.height);
         rho = std::max(rho, std::sqrt(x * x + y * y));
       }
-      lod = rho > 0 ? std::log2(rho) : 0;
+      lod = rho > 0 ? float(std::log2(double(rho))) : 0;
       at += 2;
     }
     std::array<std::int64_t, 2> offset{};
@@ -353,25 +353,27 @@ void RunnerOps::standard(std::uint32_t f) {
     case GLSLstd450Fract: return floats1([](float x) { return x - std::floor(x); });
     case GLSLstd450Radians: return floats1([](float x) { return x * kDegree; });
     case GLSLstd450Degrees: return floats1([](float x) { return x / kDegree; });
-    case GLSLstd450Sin: return floats1([](float x) { return std::sin(x); });
-    case GLSLstd450Cos: return floats1([](float x) { return std::cos(x); });
-    case GLSLstd450Tan: return floats1([](float x) { return std::tan(x); });
-    case GLSLstd450Asin: return floats1([](float x) { return std::asin(x); });
-    case GLSLstd450Acos: return floats1([](float x) { return std::acos(x); });
-    case GLSLstd450Atan: return floats1([](float x) { return std::atan(x); });
-    case GLSLstd450Sinh: return floats1([](float x) { return std::sinh(x); });
-    case GLSLstd450Cosh: return floats1([](float x) { return std::cosh(x); });
-    case GLSLstd450Tanh: return floats1([](float x) { return std::tanh(x); });
-    case GLSLstd450Asinh: return floats1([](float x) { return std::asinh(x); });
-    case GLSLstd450Acosh: return floats1([](float x) { return std::acosh(x); });
-    case GLSLstd450Atanh: return floats1([](float x) { return std::atanh(x); });
-    case GLSLstd450Atan2: return floats2([](float y, float x) { return std::atan2(y, x); });
+    // Worked out in doubles and rounded once: the last bit of a C library's own floats differs from one machine to another, and of these
+    // it does for one number in some hundred millions.
+    case GLSLstd450Sin: return floats1([](float x) { return float(std::sin(double(x))); });
+    case GLSLstd450Cos: return floats1([](float x) { return float(std::cos(double(x))); });
+    case GLSLstd450Tan: return floats1([](float x) { return float(std::tan(double(x))); });
+    case GLSLstd450Asin: return floats1([](float x) { return float(std::asin(double(x))); });
+    case GLSLstd450Acos: return floats1([](float x) { return float(std::acos(double(x))); });
+    case GLSLstd450Atan: return floats1([](float x) { return float(std::atan(double(x))); });
+    case GLSLstd450Sinh: return floats1([](float x) { return float(std::sinh(double(x))); });
+    case GLSLstd450Cosh: return floats1([](float x) { return float(std::cosh(double(x))); });
+    case GLSLstd450Tanh: return floats1([](float x) { return float(std::tanh(double(x))); });
+    case GLSLstd450Asinh: return floats1([](float x) { return float(std::asinh(double(x))); });
+    case GLSLstd450Acosh: return floats1([](float x) { return float(std::acosh(double(x))); });
+    case GLSLstd450Atanh: return floats1([](float x) { return float(std::atanh(double(x))); });
+    case GLSLstd450Atan2: return floats2([](float y, float x) { return float(std::atan2(double(y), double(x))); });
     case GLSLstd450Pow:
-      return floats2([](float x, float y) { return x < 0 || (x == 0 && y <= 0) ? std::numeric_limits<float>::quiet_NaN() : std::pow(x, y); });
-    case GLSLstd450Exp: return floats1([](float x) { return std::exp(x); });
-    case GLSLstd450Log: return floats1([](float x) { return std::log(x); });
-    case GLSLstd450Exp2: return floats1([](float x) { return std::exp2(x); });
-    case GLSLstd450Log2: return floats1([](float x) { return std::log2(x); });
+      return floats2([](float x, float y) { return x < 0 || (x == 0 && y <= 0) ? std::numeric_limits<float>::quiet_NaN() : float(std::pow(double(x), double(y))); });
+    case GLSLstd450Exp: return floats1([](float x) { return float(std::exp(double(x))); });
+    case GLSLstd450Log: return floats1([](float x) { return float(std::log(double(x))); });
+    case GLSLstd450Exp2: return floats1([](float x) { return float(std::exp2(double(x))); });
+    case GLSLstd450Log2: return floats1([](float x) { return float(std::log2(double(x))); });
     case GLSLstd450Sqrt: return floats1([](float x) { return std::sqrt(x); });
     case GLSLstd450InverseSqrt: return floats1([](float x) { return 1.0f / std::sqrt(x); });
     case GLSLstd450Determinant: {

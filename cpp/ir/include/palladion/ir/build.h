@@ -10,6 +10,7 @@
 //   //   K3/K9: lay out key poses
 //   bake_stage(*build, d, threads);                 // 7. the bakes: stateful domains, then
 //                                                   //    morphs on the scene so far (C3 AD8)
+//   light_stage(*build, d, threads);                //    and the light that its surfaces send on
 //   //   K9: check every named blob
 //   entity_stage(*build, d);                        //    the entity table (FD5)
 //   build->finish(d);                               // 8. the .pldn bytes
@@ -29,6 +30,7 @@
 #include <span>
 #include <vector>
 
+#include "palladion/eval/surface_answers.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
@@ -153,6 +155,11 @@ bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics);
 /// moves) or a refusal returns false and writes nothing.
 bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads = 0,
                 eval::StepCallout* step_callout = nullptr, eval::ExternalOutcome* step_outcome = nullptr);
+
+/// The light that the scene's surfaces send on (cpp/eval's sent_light.h), measured on the package with every other bake where a light of
+/// the scene, or what shines, asks for it; writes `baked.sent_light`. After the shaders' compile: `answers` says what the
+/// surfaces that wear one are like, and without it each is its one BaseColor. The bytes do not depend on `threads`.
+bool light_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads = 0, const eval::OpenSurfaceAnswers& answers = {});
 
 /// The entity table (FD5) as far as evaluation needs it: entry 0 the null entity,
 /// then one entry per node in node order (entry i + 1 names node i, sub-element -1,

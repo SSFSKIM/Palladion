@@ -1,6 +1,7 @@
 # cpp/shaderc/ — C12 N6: the compiler of a package's shaders.
 #   pld_shaderc_code   what the engine reads of compiled code: the scan, the runner, and how often a shader runs (no
 #                      compiler in it)
+#   pld_shaderc_answers  what a surface's shader answers at points of it, run by that (no compiler either)
 #   pld-shaderc        the process that holds the Slang compiler (build/<preset>/bin, beside palladiond)
 #   pld_shaderc        the client the build job links, which starts and asks it
 find_package(flatbuffers CONFIG REQUIRED)
@@ -41,9 +42,12 @@ target_include_directories(pld_shaderc_messages SYSTEM PUBLIC $<TARGET_PROPERTY:
 target_include_directories(pld_shaderc_messages PUBLIC "${_gen}")
 target_include_directories(pld_shaderc_messages PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
-add_executable(pld-shaderc src/main.cpp src/wrapper.cpp src/compile.cpp src/check.cpp)
+pld_library(pld_shaderc_answers SOURCES src/wrapper.cpp src/answers.cpp PUBLIC_DEPS pld_shaderc_code pld_shaderc_messages)
+target_include_directories(pld_shaderc_answers PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+
+add_executable(pld-shaderc src/main.cpp src/compile.cpp src/check.cpp)
 target_compile_options(pld-shaderc PRIVATE -Wall -Wextra)
-target_link_libraries(pld-shaderc PRIVATE pld_shaderc_code pld_shaderc_messages slang::slang)
+target_link_libraries(pld-shaderc PRIVATE pld_shaderc_answers pld_shaderc_code pld_shaderc_messages slang::slang)
 set_target_properties(pld-shaderc PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 pld_library(pld_shaderc SOURCES src/client.cpp PUBLIC_DEPS pld_shaderc_messages)

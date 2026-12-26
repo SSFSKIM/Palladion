@@ -7,10 +7,15 @@
 #include <string>
 #include <vector>
 
+#include "palladion/eval/surface_answers.h"
 #include "palladion/ir/build.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
 #include "palladion/shaderc/client.h"
+
+namespace palladion::scene {
+struct ShaderCall;
+}
 
 namespace palladion::daemon::jobs::detail {
 
@@ -25,6 +30,10 @@ class ShaderStage {
   /// filter, the form of a texture's texels, and a sampler (smooth, held at the edge) for each the scene does not state.
   /// SHADER_SOURCE at the shader's own line; SHADER_COMPILER where a shader ended the compiler or none could be asked.
   bool write(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
+
+  /// What the materials among them answer at points of their surfaces, once write() has them; empty where there is none. It keeps this in
+  /// view, which outlives it. Every answer is worked out in this process (shader_answers.cpp).
+  eval::OpenSurfaceAnswers answers() const;
 
   /// Each shader run on what the built scene gives it at moments of it, and over its fields' ranges (cpp/shaderc check.h).
   bool check(const ir::BuiltPackage& built, ir::Diagnostics& diagnostics) const;
@@ -43,6 +52,10 @@ class ShaderStage {
     std::future<std::shared_ptr<const shaderc::wire::ReplyT>> reply;
     std::shared_ptr<const shaderc::wire::ReplyT> got;
   };
+  class Answers;
+  /// The source that a call in the built package is of, or null.
+  const Source* source_of(const ir::Container& package, const scene::ShaderCall& call) const;
+
   std::vector<Source> sources_;
 };
 

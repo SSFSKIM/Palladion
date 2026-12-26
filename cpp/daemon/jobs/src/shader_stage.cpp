@@ -261,6 +261,15 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
   return true;
 }
 
+const ShaderStage::Source* ShaderStage::source_of(const ir::Container& package, const scene::ShaderCall& c) const {
+  const S::BakedShader& row = *package.package()->baked()->shaders()->Get(c.shader);
+  const auto i = std::find_if(sources_.begin(), sources_.end(), [&](const Source& x) {
+    return x.type == row.type_name()->string_view() && x.texel == (c.point == S::ShaderPoint::DataTexel) && x.full == (x.texel && full(c.format)) &&
+           x.material == eval::on_surface(c.point) && x.space == (c.point == S::ShaderPoint::AlongRay) && x.hash == package.resources[row.source()->index()].hash;
+  });
+  return i == sources_.end() ? nullptr : &*i;
+}
+
 bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const {
   if (sources_.empty()) return true;
   auto container = ir::parse_container(built.file, ir::Verify::Structure, d);
@@ -276,13 +285,6 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
   const auto tried = [&](std::uint32_t height) { return std::pair(std::clamp(2 * std::uint32_t(std::lround(height * frame_width / frame_height / 2)), 2u, 4096u), height); };
 
   const auto row_of = [&](const scene::ShaderCall& c) -> const S::BakedShader& { return *pkg.baked()->shaders()->Get(c.shader); };
-  const auto source_of = [&](const scene::ShaderCall& c) {
-    return std::find_if(sources_.begin(), sources_.end(), [&](const Source& x) {
-      return x.type == row_of(c).type_name()->string_view() && x.texel == (c.point == S::ShaderPoint::DataTexel) && x.full == (x.texel && full(c.format)) &&
-             x.material == eval::on_surface(c.point) && x.space == (c.point == S::ShaderPoint::AlongRay) &&
-             x.hash == container->resources[row_of(c).source()->index()].hash;
-    });
-  };
   const auto resource = [&](const ir::Hash& r) {
     const auto i = std::ranges::find(container->resources, r, [](const auto& x) { return x.hash; }) - container->resources.begin();
     return container->resource(std::size_t(i));
@@ -330,7 +332,7 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
   // The question of one call; what others give the same shader joins it.
   const auto question = [&](auto&& self, const scene::ShaderCall& c, Tables& tables) -> std::unique_ptr<W::CheckT> {
     auto q = std::make_unique<W::CheckT>();
-    const auto x = source_of(c);
+    const Source* x = source_of(*container, c);
     const W::CompiledT& code = *x->got->compiled;
     q->examined = code.examined;
     q->point = code.point;
@@ -390,7 +392,7 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     auto q = question(question, *c, tables);
     if (!whole) {
       whole = std::make_shared<W::RequestT>();
-      source = std::size_t(source_of(*c) - sources_.begin());
+      source = std::size_t(source_of(*container, *c) - sources_.data());
       whole->check = std::move(q);
     } else {
       whole->check->scene.push_back(std::move(q->scene[0]));

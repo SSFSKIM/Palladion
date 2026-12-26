@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "palladion/eval/surface_answers.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/schema.h"
@@ -51,14 +52,18 @@ struct SentLight {
 
 struct SentLightOptions {
   unsigned threads = 0;
+  /// Who answers for the surfaces that wear a shader. Without one, and where it has no answer, each is its BaseColor, all over and matte.
+  OpenSurfaceAnswers answers = {};
   std::uint32_t most_places = 64;
   std::uint32_t most_moments = 24;
   std::uint32_t still = 16384, moving = 2048, rays = 16;  // the points of a scene that keeps still, those of each moment of another, and the rays of a point
   std::uint32_t check = 0;                               // rays of each of a few thousand other points, by which `times->against` is found
   /// Seconds that each part took, for who times a build.
   struct Times {
-    double gathered = 0, traced = 0, fitted = 0;
+    double gathered = 0, asked = 0, traced = 0, fitted = 0;
     std::uint32_t triangles = 0, points = 0, moments = 0;
+    std::uint32_t answers = 0;    // points that shaders were asked at,
+    std::uint64_t steps = 0;      // and the steps it took (SurfaceAnswer)
     double middle = 0;            // of the ways from a surface to what is there, the middle one
     std::vector<double> nears;    // what is missing with 16 places, by the shares of that which `near` was tried at
     std::vector<double> lacked;   // about how many codes of 255 are missing with 1, 4, 16, ... places, the rays' own chance with them
@@ -68,6 +73,8 @@ struct SentLightOptions {
 
 /// Whether a package's lights ask for it: one with an automatic fill, or a sky or an environment that casts shadows.
 bool wants_sent_light(const schema::ScenePackage& package);
+/// Or may, by a surface whose shader gives light of its own: what that says is asked for then, and none is measured where it gives none.
+bool may_want_sent_light(const schema::ScenePackage& package);
 /// Of a package with its other bakes. No places where the camera sees nothing that is lit.
 std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagnostics& diagnostics, const SentLightOptions& options = {});
 

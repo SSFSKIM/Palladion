@@ -17,6 +17,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/ir/light.h"
 #include "palladion/ir/light_colour.h"
+#include "answer_cells.h"
 #include "frame_light.h"
 #include "rays.h"
 #include "scene_impl.h"
@@ -38,6 +39,12 @@ constexpr Mat4 kIdentity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 // own chance is in all that is compared, so it is squares that are taken from each other, and at points that no number was found by.
 constexpr double kHeld = .01, kSmooth = 3;  // how firmly numbers are held to those of fewer places, and to those of places near by
 constexpr double kSteep = 1.2;           // how much more or less light than evenly comes from the way that has the most or the least
+// Of surfaces that wear a shader, at one moment: rays that find where their colours are asked for, and how often each goes on; points spread over
+// each evenly, for what gives light of its own; and how many cells their answers are kept by.
+constexpr std::uint32_t kAskRays = 1024, kAskDeep = 3, kAskSpread = 512, kAskCells = 512, kAskLeast = 4;
+// The steps that the shaders of one scene are run for in all (the runner's; some 40 million are a second of one processor), and the part of
+// what is left that one moment may take: a dear shader is asked at fewer points, and at last at none but what it said before.
+constexpr std::uint64_t kAskSteps = 32'000'000, kAskShare = 4;
 constexpr float kDullest = .3f;           // the square of a roughness
 constexpr double kEnough = 2.5, kNoStep = 4;
 constexpr float kTone = .5f;  // how far apart black and white are, for what shares a place, against the picture's width
@@ -100,7 +107,10 @@ struct Look {
   int shine = -1;     // which Shine its glow is counted with, for each unit of it: the glow is then 1
   float strong = 0;   // about how strongly it glows in the film
   std::shared_ptr<const Pressed> pressed, glows, metals, holes;
-  bool open() const { return opacity < 1 || alpha || holes; }
+  int worn = -1;         // which of the instant's shaders it wears
+  bool through = false;  // and that one lets light through somewhere
+  std::shared_ptr<const std::vector<SurfaceAnswers::Own>> own;  // the numbers of it that this copy has of its own
+  bool open() const { return opacity < 1 || alpha || holes || through; }
   /// Whether it is in no light's way: rays go on through it, and take along what it shines with.
   bool passed() const { return !shades || unlit; }
   bool shines() const { return !unlit && (glow.x > 0 || glow.y > 0 || glow.z > 0); }
@@ -126,6 +136,12 @@ struct Eye {
   float exposure = 1;
 };
 struct Sky3 { std::array<V3, 3> part; };
+/// A surface that wears a package's shader, and what that answered.
+struct Worn {
+  std::uint32_t node = 0;
+  std::shared_ptr<const SurfaceAnswers::Call> call;
+  AnswerCells cells;
+};
 struct Instant {
   std::int64_t frame = 0;
   std::vector<Look> looks;
@@ -138,6 +154,7 @@ struct Instant {
   Eye eye;
   std::size_t stamp = 0;                                  // of all that the numbers follow
   std::map<std::uint32_t, float> shown;  // how much of each surface shows
+  std::vector<Worn> worn;
 };
 
 std::size_t stir(std::size_t h, std::size_t v) { return (h ^ v) * 0x100000001b3ull + (h >> 29); }
@@ -145,8 +162,8 @@ std::size_t stir(std::size_t h, V3 v) { return stir(stir(stir(h, std::bit_cast<s
 
 class Gatherer {
  public:
-  Gatherer(const ir::Container& package, const SceneEvaluator& evaluator, unsigned threads)
-      : package_(package), evaluator_(evaluator), e_(impl_of(evaluator)), threads_(threads) {
+  Gatherer(const ir::Container& package, const SceneEvaluator& evaluator, unsigned threads, const OpenSurfaceAnswers& answers)
+      : package_(package), evaluator_(evaluator), e_(impl_of(evaluator)), threads_(threads), answers_(answers ? answers(package, evaluator) : nullptr) {
     const auto& nodes = *package.package()->composition()->nodes();
     if (const auto* size = package.package()->composition()->frame_size(); size && size->y() > 0) aspect_ = size->x() / size->y();
     for (std::uint32_t i = 0; i < nodes.size(); ++i)
@@ -156,6 +173,7 @@ class Gatherer {
       if (ir::is_lamp(e_.nodes[i].light)) lamps_.push_back(i);
     // What changes how it shines has numbers of its own, up to so many; the rest of them are Glow's, moment by moment.
     for (const std::uint32_t i : surfaces_) {
+      if (e_.nodes[i].shader >= 0) continue;  // its Emission is not read
       const bool changes = e_.nodes[i].base[std::size_t(P::Emission)].program ||
                            std::ranges::any_of(e_.tracks, [&](const TrackEval& t) { return t.node == i && t.property == P::Emission; });
       if (changes && e_.nodes[i].lights_others > 0 && !stood_for(i) && e_.nodes[i].domain == S::RadiometricDomain::SceneReferred && shines_.size() < kShines) shines_.push_back(i);
@@ -205,6 +223,13 @@ class Gatherer {
     for (const Lamp& l : out.lamps) out.stamp = stir(stir(stir(stir(stir(out.stamp, l.at), l.x), l.y), l.way), std::size_t(l.lit)), out.stamp = stir(out.stamp, V3{l.radius, l.angle, l.softness});
     for (const Look& l : out.looks)
       out.stamp = stir(stir(stir(stir(stir(out.stamp, l.color), l.glow), V3{l.metal, l.opacity, l.share}), l.cut), std::size_t(l.unlit) | std::size_t(l.shades) << 1);
+    const auto stir_in = [&](const auto& v) {
+      for (const auto& x : v) out.stamp = stir(out.stamp, std::bit_cast<std::conditional_t<sizeof(x) == 1, std::uint8_t, std::uint64_t>>(x));
+    };
+    for (const Worn& w : out.worn) stir_in(w.call->follows.bytes);
+    for (const Look& l : out.looks)
+      if (l.own)
+        for (const auto& [node, numbers] : *l.own) out.stamp = stir(out.stamp, node), stir_in(numbers);
     for (const Body& b : out.bodies) {
       out.stamp = stir(stir(out.stamp, std::size_t(reinterpret_cast<std::uintptr_t>(b.shape))), b.look);
       for (const float v : b.to_world.m) out.stamp = stir(out.stamp, std::bit_cast<std::uint32_t>(v));
@@ -222,6 +247,13 @@ class Gatherer {
       if (!finite(boxes[i].lo) || !finite(boxes[i].hi)) boxes[i] = {};
     });
     in.tree.build(boxes, threads_);
+  }
+  /// What the shaders that surfaces wear answer where the picture's light asks for it.
+  void ask(Instant& in, std::span<const Eye> eyes);
+  /// Whether one of them gives light of its own.
+  bool shader_shines(Instant& in);
+  /// What shines, by how much.
+  void shine(Instant& in) const {
     double all = 0;
     std::vector<double> power(in.bodies.size(), 0);
     for (std::size_t i = 0; i < in.bodies.size(); ++i) {
@@ -240,6 +272,8 @@ class Gatherer {
     for (std::size_t i = 0; i < in.bodies.size(); ++i)
       if (power[i] > 0) in.bodies[i].chance = float(power[i] / all), until += power[i] / all, in.shining.push_back({until, std::uint32_t(i)});
   }
+  std::uint64_t asked_steps() const { return kAskSteps - left_; }
+  std::size_t asked() const { return asked_; }
   std::size_t triangles() const {
     std::size_t n = 0;
     for (const auto& s : shapes_) n += s->triangles.size();
@@ -445,13 +479,11 @@ class Gatherer {
     out.unlit = n.domain == S::RadiometricDomain::DisplayReferred, out.shades = p.casts_shadows;
     out.throws = p.lights_others;
     if (out.unlit || stood_for(i)) out.glow = {};
-    strong_[i] = std::max(strong_[i], luminance(to_light(out.glow)));
+    if (p.shader < 0) strong_[i] = std::max(strong_[i], luminance(to_light(out.glow)));
     if (out.shine >= 0) out.glow = {1, 1, 1};
     if (p.color_by) out.palette = true, out.share = std::clamp(float(n[P::ColorByShare][0]), 0.f, 1.f);
-    if (p.shader >= 0) {  // what a shader draws isn't known here: as bright as its stand-in, and no colour
-      const float grey = luminance(to_light(out.color));
-      out.color = {grey, grey, grey}, out.glow = {}, out.metal = 0;
-    }
+    // Of what wears a shader this is what is known where that has no answer: the one colour that its light is said to have.
+    if (p.shader >= 0) out.glow = {}, out.metal = 0, out.rough = 1, out.shades = p.casts_shadows && !p.lets_through;
     auto& pressed = pressed_[i];
     if (pressed.size() != p.maps.size()) {
       pressed.clear();
@@ -482,6 +514,8 @@ class Gatherer {
       if (!shape) continue;
       out.looks.push_back(look(i, p, n));
       const std::uint32_t l = std::uint32_t(out.looks.size() - 1);
+      if (p.shader >= 0 && answers_)
+        if (auto call = answers_->call(i, out.frame, {})) out.looks[l].worn = int(out.worn.size()), out.worn.push_back({i, std::move(call), {}});
       if (p.copied >= 0) copied[std::uint32_t(p.copied)].push_back({i, l}), worn[i] = shape;
       else wear(shape, l, i, n.world);
     }
@@ -505,12 +539,16 @@ class Gatherer {
     struct Part {
       std::uint32_t surface, look, child, color, glow, metal;
       Mat4 below;
+      std::vector<std::pair<std::uint32_t, std::uint32_t>> own;  // the numbers of its shader that each copy has, and their columns
     };
     std::vector<Part> parts;
     for (const auto& [i, l] : of) {
       Mat4 below = kIdentity;
       for (std::uint32_t j = i; j != node; j = std::uint32_t(e_.nodes[j].parent)) below = multiply(now.nodes[j].local, below);
-      parts.push_back({i, l, e_.nodes[i].child, e_.rows->own(i, P::BaseColor), e_.rows->own(i, P::Emission), e_.rows->own(i, P::Metalness), below});
+      parts.push_back({i, l, e_.nodes[i].child, e_.rows->own(i, P::BaseColor), e_.rows->own(i, P::Emission), e_.rows->own(i, P::Metalness), below, {}});
+      if (out.looks[l].worn >= 0)
+        for (const std::uint32_t v : e_.nodes[std::size_t(e_.nodes[i].shader)].children)
+          if (const std::uint32_t column = e_.rows->own(v, P::ShaderElement); column != kNone) parts.back().own.push_back({v, column});
     }
     for (std::uint32_t row = 0; row < table->rows(); ++row) {
       const auto value = [&](std::uint32_t column, std::span<double> to) { return column == kNone || e_.rows->value(c->table(), column, row, at, to); };
@@ -543,15 +581,34 @@ class Gatherer {
           if (!out.looks[look].unlit && !stood_for(p.surface)) other().glow = {float(own[0]), float(own[1]), float(own[2])}, strong_[p.surface] = std::max(strong_[p.surface], luminance(to_light(out.looks[look].glow)));
         }
         if (p.metal != kNone && e_.rows->value(c->table(), p.metal, row, at, {own.data(), 1})) other().metal = std::clamp(float(own[0]), 0.f, 1.f);
+        if (!p.own.empty()) {
+          std::vector<SurfaceAnswers::Own> all;
+          for (const auto& [node, column] : p.own)
+            if (std::array<double, 4> v{}; e_.rows->value(c->table(), column, row, at, std::span(v).first(e_.rows->width(c->table(), column)))) all.push_back({node, v});
+          other().own = std::make_shared<const std::vector<SurfaceAnswers::Own>>(std::move(all));
+        }
         wear(worn.at(p.surface), look, p.surface, multiply(there, p.below));
       }
     }
   }
 
+  /// Of a body that wears a shader, a point spread evenly over it: the `k`-th.
+  static Hit spread(const Instant& in, std::uint32_t body, std::uint32_t k);
+  bool closed(const Shape& shape);
+  SurfacePoint point(const Instant& in, const Hit& h, float wide, const Eye& eye);
+  /// Asks each of `hits` of its shader, and says what finding that took.
+  std::vector<SurfaceAnswer> answers(const Instant& in, std::span<const Hit> hits, std::span<const float> wide, const Eye& eye);
+
   const ir::Container& package_;
   const SceneEvaluator& evaluator_;
   const SceneEvaluator::Impl& e_;
   unsigned threads_;
+  std::unique_ptr<SurfaceAnswers> answers_;
+  std::uint64_t left_ = kAskSteps;  // of the steps
+  std::size_t asked_ = 0;           // points
+  std::map<std::uint32_t, double> cost_;       // by surface: the steps that a point of it took last
+  std::map<std::uint32_t, AnswerCells> said_;  // and all that it said then
+  std::map<const Shape*, bool> closed_;
   double aspect_ = 16. / 9;
   bool placed_ = false;
   std::array<double, 3> origin_{};
@@ -630,7 +687,8 @@ class Tracer {
   Matter matter(const Hit& h) const {
     const Look& l = look(h);
     const Body& b = in_.bodies[h.body];
-    V3 color = l.color, glow = l.glow;
+    if (const SurfaceAnswer* a = answer(h); a && a->known) return {lit(a->matte), lit(a->mirror), lit(a->glow), a->rough};
+    V3 color = l.color, glow = l.worn < 0 ? l.glow : V3{};
     float metal = l.metal, rough = l.rough;
     if (!b.shape->colors.empty()) {
       const auto& [i, j, k] = b.shape->triangles[h.triangle];
@@ -687,10 +745,27 @@ class Tracer {
     float out = l.opacity;
     if (l.alpha && l.pressed) out *= texel(*l.pressed, h)[3];
     if (l.holes && texel(*l.holes, h)[0] < l.cut) out = 0;
+    if (l.through)
+      if (const SurfaceAnswer* a = answer(h); a && a->known) out *= a->opacity;
     return out;
+  }
+  /// Where it is, and the way its triangle faces by its corners' order.
+  std::pair<V3, V3> place(const Hit& h) const {
+    const Body& b = in_.bodies[h.body];
+    const auto& [i, j, k] = b.shape->triangles[h.triangle];
+    const V3 p = b.to_world.point(b.shape->points[i]), q = b.to_world.way(b.shape->points[j] - b.shape->points[i]), r = b.to_world.way(b.shape->points[k] - b.shape->points[i]);
+    return {p + q * h.b + r * h.c, unit(cross(q, r))};
   }
 
  private:
+  static V3 lit(const std::array<float, 3>& v) { return {v[0], v[1], v[2]}; }
+  /// What its shader said about there.
+  const SurfaceAnswer* answer(const Hit& h) const {
+    const int worn = look(h).worn;
+    if (worn < 0 || in_.worn[std::size_t(worn)].cells.empty()) return nullptr;
+    const auto [x, n] = place(h);
+    return &in_.worn[std::size_t(worn)].cells.at(x, n);
+  }
   const Look& look(const Hit& h) const { return in_.looks[in_.bodies[h.body].look]; }
   std::array<float, 4> texel(const Pressed& p, const Hit& h) const {
     const Shape& s = *in_.bodies[h.body].shape;
@@ -702,6 +777,228 @@ class Tracer {
   }
   const Instant& in_;
 };
+
+// -- what shaders say of the surfaces that wear them ------------------------------------------------------------------------
+
+Hit Gatherer::spread(const Instant& in, std::uint32_t body, std::uint32_t k) {
+  const Shape& s = *in.bodies[body].shape;
+  const auto part = [&](double by) { return (k + .5) * by - std::floor((k + .5) * by); };
+  const auto at = std::ranges::upper_bound(s.areas, part(.8191725133961645) * (s.areas.empty() ? 0 : s.areas.back()));
+  const float r = float(std::sqrt(part(.6710436067037893))), u = float(part(.5497004779019703));
+  return {0, body, std::uint32_t(std::min<std::ptrdiff_t>(at - s.areas.begin(), std::ptrdiff_t(s.triangles.size()) - 1)), r * (1 - u), r * u};
+}
+
+bool Gatherer::closed(const Shape& s) {
+  const auto [at, fresh] = closed_.try_emplace(&s);
+  if (!fresh) return at->second;
+  std::array<double, 3> sum{};
+  double all = 0;
+  for (const auto& [i, j, k] : s.triangles) {
+    const V3 n = cross(s.points[j] - s.points[i], s.points[k] - s.points[i]);
+    sum[0] += double(n.x), sum[1] += double(n.y), sum[2] += double(n.z), all += double(std::sqrt(dot(n, n)));
+  }
+  return at->second = std::sqrt(sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]) < 1e-3 * all;
+}
+
+SurfacePoint Gatherer::point(const Instant& in, const Hit& h, float wide, const Eye& eye) {
+  const Body& b = in.bodies[h.body];
+  const Shape& shape = *b.shape;
+  const NodePrep& p = e_.nodes[b.node];
+  const auto& at = shape.triangles[h.triangle];
+  const std::array<float, 3> w{1 - h.b - h.c, h.b, h.c};
+  const V3 own = shape.points[at[0]] * w[0] + shape.points[at[1]] * w[1] + shape.points[at[2]] * w[2], x = b.to_world.point(own);
+  const V3 e = b.to_world.way(shape.points[at[1]] - shape.points[at[0]]), f = b.to_world.way(shape.points[at[2]] - shape.points[at[0]]);
+  const auto& m = b.to_world.m;
+  const V3 turned = unit(cross(e, f));
+  V3 n = dot(cross(V3{m[0], m[4], m[8]}, V3{m[1], m[5], m[9]}), V3{m[2], m[6], m[10]}) < 0 ? turned * -1.f : turned;
+  SurfacePoint out;
+  // Of a sheet the side that is seen; of what is closed the outside.
+  if (dot(eye.lens ? x - eye.from : eye.ahead, n) > 0 && !closed(shape)) out.front = false, n = n * -1.f;
+  const float tall = std::sqrt(dot(eye.down, eye.down));
+  out.frame = eye.lens ? std::max(tall * std::fabs(dot(x - eye.from, unit(cross(eye.across, eye.down)))), 1e-6f) : tall;
+  const V3 size = b.to_world.way(shape.box.hi - shape.box.lo);
+  wide = std::max(std::min(wide, .5f * std::sqrt(dot(size, size))), out.frame / 1080);
+  const V3 one = unit(e) * wide, two = cross(n, unit(e)) * wide;
+  const auto three = [](V3 v) { return std::array{v.x, v.y, v.z}; };
+  out.position = {float(double(x.x) + origin_[0]), float(double(x.y) + origin_[1]), float(double(x.z) + origin_[2])};
+  out.x = three(one), out.y = three(two), out.normal = three(n);
+  out.own = three(own), out.own_x = three(b.to_own.way(one)), out.own_y = three(b.to_own.way(two));
+  const Look& look = in.looks[b.look];
+  out.base = three(look.color);
+  // How far each way goes along the triangle's two sides, by which what its corners have changes along it.
+  const float ee = dot(e, e), ef = dot(e, f), ff = dot(f, f), square = ee * ff - ef * ef;
+  const auto along = [&](V3 v) {
+    const float a = dot(v, e), c = dot(v, f);
+    return square > 0 ? std::array{(ff * a - ef * c) / square, (ee * c - ef * a) / square} : std::array{0.f, 0.f};
+  };
+  const auto go = std::array{along(one), along(two)};
+  const auto pair = [&](auto&& corner, std::array<float, 2>& to, std::array<float, 2>& to_x, std::array<float, 2>& to_y) {
+    for (std::size_t c = 0; c < 2; ++c) {
+      const float p0 = corner(at[0], c), p1 = corner(at[1], c), p2 = corner(at[2], c);
+      to[c] = p0 * w[0] + p1 * w[1] + p2 * w[2];
+      to_x[c] = (p1 - p0) * go[0][0] + (p2 - p0) * go[0][1], to_y[c] = (p1 - p0) * go[1][0] + (p2 - p0) * go[1][1];
+    }
+  };
+  if (p.surface) {
+    const std::uint32_t across = std::clamp(p.kernel.u_samples, 2u, kGrid), down = std::clamp(p.kernel.v_samples, 2u, kGrid);
+    pair([&](std::uint32_t i, std::size_t c) { return c ? float(i / across) / float(down - 1) : float(i % across) / float(across - 1); }, out.uv, out.uv_x, out.uv_y);
+    return out;
+  }
+  const S::MeshData& mesh = *p.mesh;
+  const std::size_t corners = shape.points.size();
+  const auto uvs = [&](const auto* v, auto&... to) {
+    if (v && v->size() == 2 * corners) pair([&](std::uint32_t i, std::size_t c) { return float((*v)[2 * i + std::uint32_t(c)]); }, to...);
+  };
+  uvs(mesh.uvs(), out.uv, out.uv_x, out.uv_y), uvs(mesh.uvs2(), out.uv2, out.uv2_x, out.uv2_y);
+  if (const auto* c = mesh.colors(); c && corners && c->size() >= 3 * corners) {
+    const std::uint32_t parts = c->size() >= 4 * corners ? 4 : 3;
+    out.color[3] = parts == 4 ? 0 : 1;
+    for (std::uint32_t k = 0; k < parts; ++k)
+      for (std::size_t i = 0; i < 3; ++i) out.color[k] += w[i] * float((*c)[at[i] * parts + k]);
+  }
+  if (const auto* v = mesh.values(); v && v->size() == corners)
+    for (std::size_t i = 0; i < 3; ++i) out.value += w[i] * float((*v)[at[i]]);
+  return out;
+}
+
+std::vector<SurfaceAnswer> Gatherer::answers(const Instant& in, std::span<const Hit> hits, std::span<const float> wide, const Eye& eye) {
+  constexpr std::size_t kAtOnce = 32;
+  std::vector<SurfacePoint> points;
+  std::vector<SurfaceAnswer> out(hits.size());
+  for (std::size_t i = 0; i < hits.size(); ++i) points.push_back(point(in, hits[i], wide[i], eye));
+  struct Part {
+    std::shared_ptr<const SurfaceAnswers::Call> call;
+    std::size_t from = 0, count = 0;
+  };
+  std::vector<Part> parts;
+  std::map<std::uint32_t, std::shared_ptr<const SurfaceAnswers::Call>> copies;  // by look, with the copy's own numbers
+  for (std::size_t i = 0; i < hits.size(); ++i) {
+    const std::uint32_t l = in.bodies[hits[i].body].look;
+    const Worn& worn = in.worn[std::size_t(in.looks[l].worn)];
+    std::shared_ptr<const SurfaceAnswers::Call> call = worn.call;
+    if (const auto& own = in.looks[l].own) {
+      const auto [at, fresh] = copies.try_emplace(l);
+      if (fresh) at->second = answers_->call(worn.node, in.frame, *own);
+      call = at->second;
+    }
+    if (!parts.empty() && parts.back().call == call && parts.back().count < kAtOnce) ++parts.back().count;
+    else parts.push_back({call, i, 1});
+  }
+  each(parts.size(), threads_, [&](std::size_t k) {
+    const Part& p = parts[k];
+    if (p.call) p.call->at(std::span(points).subspan(p.from, p.count), std::span(out).subspan(p.from, p.count));
+  });
+  for (std::size_t i = 0; i < hits.size(); ++i) {
+    const std::uint32_t node = in.bodies[hits[i].body].node;
+    if (stood_for(node)) out[i].glow = {};
+    left_ -= std::min(left_, out[i].steps);
+  }
+  asked_ += hits.size();
+  return out;
+}
+
+void Gatherer::ask(Instant& in, std::span<const Eye> eyes) {
+  if (in.worn.empty()) return;
+  const Tracer tracer(in);
+  std::vector<Hit> met(kAskRays * kAskDeep);
+  each(kAskRays / 64, threads_, [&](std::size_t part) {
+    for (std::size_t i = part * 64; i < (part + 1) * 64; ++i) {
+      Random r(0xa5c0 + i);
+      const Eye& eye = eyes[i % eyes.size()];
+      const double fx = double(i) * .7548776662466927, fy = double(i) * .5698402909980532;
+      const V3 aside = eye.across * (float(fx - std::floor(fx)) - .5f) + eye.down * (float(fy - std::floor(fy)) - .5f);
+      V3 way = unit(eye.lens ? eye.ahead + aside : eye.ahead), o = eye.lens ? eye.from : eye.from + aside;
+      for (std::uint32_t k = 0; k < kAskDeep; ++k) {
+        const Hit h = tracer.meet(o, way, Extent::kFar, k ? Tracer::Of::Back : Tracer::Of::Seen, r);
+        if (!h.any()) break;
+        if (in.looks[in.bodies[h.body].look].worn >= 0) met[i * kAskDeep + k] = h;
+        const V3 n = tracer.normal(h, way), x = o + way * h.t;
+        V3 to;
+        do to = {2 * r() - 1, 2 * r() - 1, 2 * r() - 1};
+        while (dot(to, to) > 1 || !(dot(to, to) > 1e-6f));
+        o = x + n * (2e-5f + 5e-6f * std::max({std::fabs(x.x), std::fabs(x.y), std::fabs(x.z)})), way = unit(n + unit(to) * .999f);
+      }
+    }
+  });
+  std::erase_if(met, [](const Hit& h) { return !h.any(); });
+  std::vector<std::uint32_t> wearing;
+  for (std::uint32_t i = 0; i < in.bodies.size(); ++i)
+    if (in.looks[in.bodies[i].look].worn >= 0 && !in.bodies[i].shape->triangles.empty()) wearing.push_back(i), in.bodies[i].shape->measure();
+  for (std::uint32_t k = 0; k < kAskSpread && !wearing.empty(); ++k)
+    met.push_back(spread(in, wearing[wearing.size() > kAskSpread ? std::size_t(k) * wearing.size() / kAskSpread : k % wearing.size()], k / std::uint32_t(std::max<std::size_t>(std::min<std::size_t>(wearing.size(), kAskSpread), 1))));
+
+  struct Asked {
+    std::vector<Hit> hits;
+    std::vector<AnswerCells::Place> places;
+  };
+  std::vector<Asked> of(in.worn.size());
+  for (const Hit& h : met) {
+    Asked& a = of[std::size_t(in.looks[in.bodies[h.body].look].worn)];
+    const auto [x, n] = tracer.place(h);
+    if (finite(x) && finite(n)) a.hits.push_back(h), a.places.push_back({x, n});
+  }
+  // What a point of each costs, where that isn't known: a few of them tell.
+  std::vector<Hit> hits;
+  std::vector<float> wide;
+  std::vector<std::size_t> whose;
+  for (std::size_t w = 0; w < of.size(); ++w)
+    for (std::size_t k = 0; k < kAskLeast && !cost_.contains(in.worn[w].node) && !of[w].hits.empty(); ++k)
+      hits.push_back(of[w].hits[(2 * k + 1) * of[w].hits.size() / (2 * kAskLeast)]), wide.push_back(0), whose.push_back(w);
+  if (!hits.empty()) {
+    std::map<std::uint32_t, double> sum;
+    const auto said = answers(in, hits, wide, eyes[0]);
+    for (std::size_t i = 0; i < said.size(); ++i) sum[in.worn[whose[i]].node] += double(said[i].steps) / kAskLeast;
+    cost_.insert(sum.begin(), sum.end());
+  }
+  hits.clear(), wide.clear(), whose.clear();
+  const double may = double(left_ / kAskShare);
+  for (std::size_t w = 0; w < of.size(); ++w) {
+    Worn& worn = in.worn[w];
+    if (of[w].hits.empty()) continue;
+    const double share = double(of[w].hits.size()) / double(met.size()), cells = std::min(kAskCells * share, may * share / std::max(cost_[worn.node], 1.));
+    if (const auto before = said_.find(worn.node); cells < 1 && before != said_.end()) {
+      worn.cells = before->second;
+      continue;
+    }
+    worn.cells.divide(of[w].places, std::max<std::size_t>(std::size_t(cells), kAskLeast));
+    for (const AnswerCells::Cell& c : worn.cells.cells) hits.push_back(of[w].hits[c.place]), wide.push_back(c.wide), whose.push_back(w);
+  }
+  const auto said = answers(in, hits, wide, eyes[0]);
+  std::vector<double> steps(of.size(), 0);
+  for (std::size_t i = 0; i < said.size(); ++i) in.worn[whose[i]].cells.answers.push_back(said[i]), steps[whose[i]] += double(said[i].steps);
+  for (std::size_t w = 0; w < of.size(); ++w) {
+    Worn& worn = in.worn[w];
+    if (worn.cells.empty()) continue;
+    if (steps[w] > 0) cost_[worn.node] = steps[w] / double(worn.cells.answers.size());
+    said_[worn.node] = worn.cells;
+    V3 glow;
+    bool through = false;
+    for (const SurfaceAnswer& a : worn.cells.answers) {
+      if (!a.known) continue;
+      glow = glow + V3{a.glow[0], a.glow[1], a.glow[2]} * (1 / float(worn.cells.answers.size()));
+      through = through || a.opacity < .999f;
+    }
+    strong_[worn.node] = std::max(strong_[worn.node], luminance(glow));
+    for (Look& l : in.looks)
+      if (l.worn == int(w)) l.glow = glow, l.through = through;
+  }
+}
+
+bool Gatherer::shader_shines(Instant& in) {
+  std::vector<Hit> hits;
+  std::map<int, std::uint32_t> had;
+  for (std::uint32_t i = 0; i < in.bodies.size(); ++i) {
+    const Look& l = in.looks[in.bodies[i].look];
+    if (l.worn < 0 || !(l.throws > 0) || in.bodies[i].shape->triangles.empty()) continue;
+    in.bodies[i].shape->measure();
+    for (std::uint32_t& k = had[l.worn]; k < 16;) {
+      hits.push_back(spread(in, i, k++));
+      if (l.own && k % 4 == 0) break;  // of copies some of each
+    }
+  }
+  const auto said = answers(in, hits, std::vector<float>(hits.size(), 0), in.eye);
+  return std::ranges::any_of(said, [](const SurfaceAnswer& a) { return a.known && std::ranges::max(a.glow) > 0; });
+}
 
 /// Points that the camera sees, and what comes to them.
 struct Seen {
@@ -1306,6 +1603,17 @@ bool wants_sent_light(const S::ScenePackage& package) {
   return camera && asked;
 }
 
+bool may_want_sent_light(const S::ScenePackage& package) {
+  if (wants_sent_light(package)) return true;
+  const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
+  bool camera = false, wears = false;
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    const S::Surface* f = nodes->Get(i)->kind_as_Surface();
+    camera = camera || nodes->Get(i)->kind_type() == S::NodeKind::Camera, wears = wears || (f && f->shader() != kNone && f->lights_others() > 0);
+  }
+  return camera && wears;
+}
+
 std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagnostics& diagnostics, const SentLightOptions& options) {
   const auto evaluator = SceneEvaluator::create(package, diagnostics);
   if (!evaluator) return std::nullopt;
@@ -1317,7 +1625,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     const auto now = Clock::now();
     of += std::chrono::duration<double>(now - began).count(), began = now;
   };
-  Gatherer gather(package, *evaluator, threads);
+  Gatherer gather(package, *evaluator, threads, options.answers);
   SentLight out;
   out.lights = gather.lights();
   const std::size_t lights = out.lights.size();
@@ -1332,6 +1640,9 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   const auto trace = [&](Moment& m, std::span<const Eye> eyes, std::uint32_t points) {
     gather.grow(m.in);
     took(times.gathered);
+    gather.ask(m.in, eyes);
+    gather.shine(m.in);
+    took(times.asked);
     // Where most of the picture is empty more of it is looked at, until about as many points are seen.
     std::uint32_t from = 0;
     for (std::uint32_t round = 0, of = points; round < 3 && of; ++round) {
@@ -1348,6 +1659,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   const std::int64_t count = std::min<std::int64_t>(frames, kLooks);
   for (std::int64_t k = 0; k < count; ++k) looks.push_back({gather.at(count > 1 ? k * (frames - 1) / (count - 1) : 0), {}, {}, {}});
   if (!looks[0].in.eye.any) return out;
+  if (options.answers && !wants_sent_light(*package.package()) && std::ranges::none_of(looks, [&](Moment& m) { return gather.shader_shines(m.in); })) return out;
   std::vector<V3> much = looks[0].in.much;  // the most of each light, so that one which comes on later counts
   for (const Moment& m : looks)
     for (std::size_t l = 0; l < lights; ++l) much[l] = {std::max(much[l].x, m.in.much[l].x), std::max(much[l].y, m.in.much[l].y), std::max(much[l].z, m.in.much[l].z)};
@@ -1484,6 +1796,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
       closer.open_by(near);
       times.against.push_back(lacks(places, m.numbers, closer, much, 0, 1));
     }
+  times.answers = std::uint32_t(gather.asked()), times.steps = gather.asked_steps();
   times.triangles = std::uint32_t(gather.triangles()), times.moments = std::uint32_t(kept.size());
   if (options.times) *options.times = times;
   return out;

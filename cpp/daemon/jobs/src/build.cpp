@@ -845,6 +845,7 @@ std::optional<ir::BuiltPackage> build_package(std::span<const std::uint8_t> wire
   if (!timed("layout", [&] { return layout_stage(*build, d); })) return std::nullopt;
   if (!timed("bake", [&] { return ir::bake_stage(*build, d, options.threads); })) return std::nullopt;
   if (!timed("shaders", [&] { return shaders.write(*build, d); })) return std::nullopt;
+  if (!timed("light", [&] { return ir::light_stage(*build, d, options.threads, shaders.answers()); })) return std::nullopt;
   if (!timed("blob", [&] { return blob_stage(*build, options.blob_root, d); })) return std::nullopt;
   if (!timed("entity", [&] { return ir::entity_stage(*build, d); })) return std::nullopt;
   std::optional<ir::BuiltPackage> built = timed("finish", [&] { return build->finish(d); });
