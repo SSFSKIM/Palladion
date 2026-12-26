@@ -42,12 +42,12 @@ def room(kind: str, body: str | None) -> tuple:
 
 
 def stands(kind: str, body: str | None) -> dict:
-    """How it stands in its picture, for the recipe that stands it up: by its rest, and turned from its front by so many degrees."""
+    """How it stands in its picture, for the recipe that stands it up: by its rest, and turned to its left from its front by so many degrees (one seen from its left looks to our left: below 0)."""
     if kind == "person" or body == "upright":
         return {}
     if body in ("fish", "snake"):
-        return {"turned": "90", "faced": True}
-    return {"level": "rest", "turned": "70" if kind == "creature" else "40", "faced": True}
+        return {"turned": "-90", "faced": True}
+    return {"level": "rest", "turned": "-65" if kind == "creature" else "40", "faced": True}
 
 
 
