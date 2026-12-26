@@ -371,6 +371,18 @@ def test_what_comes_and_goes_throws_a_shadow_while_it_is_there(made) -> None:
             assert sum(c.picture is not None and not c.shadow for c in paint.casters) == 1
 
 
+def test_who_stays_when_the_floor_has_gone_stands_where_it_was(made) -> None:
+    lamp = P.Lamp((0, 2), front=1)
+    floor, wall, ground, girl = upright(lamp)
+    scene = P.Scene()
+    scene.add(floor, girl)
+    scene.play(P.FadeOut(floor), run_time=1)
+    scene.wait(1)
+    for at in (None, Fraction(3, 2)):
+        c, = made(scene, girl[0], at=at)
+        assert marks(c.stands)[0][3] == pytest.approx(-np.mean([ground.drawn(*p)[2] for p in FEET]))
+
+
 def test_a_group_with_a_line_in_it_is_lit(made) -> None:
     ground, girl = P.Ground(-2.6, horizon=.9), pane(.8, 1.4).move_to((0, -1.4, 0))
     floor = pane(14, 3.2, color=FLOOR).move_to((0, -2.7, 0))
@@ -423,20 +435,20 @@ def test_a_lamp_over_a_town_is_as_much_nearer_as_it_is_higher(made) -> None:
     lamp = P.Lamp(bulb, front=town.under(foot), reach=3)
     land.set_light(lamp, form=town, casts=house)
     house.set_light(lamp)
-    room = P.Layer(land, house, bulb, foot).shift(t.value * P.UP)
+    room = P.Layer(land, house, bulb, foot).scale(1 + t.value, about_point=(0, 0, 0)).shift(t.value * P.UP)
     scene = P.Scene()
     scene.add(room)
     where = []
-    a, b = made(scene, land, house, look=lambda: where.append((lamp._lamp.base("translation"), lamp.front.node.base("value"))))
+    a, b = made(scene, land, house, look=lambda: where.append((lamp._lamp.base("translation"), lamp.front.node.base("value"), lamp._lamp.base("reach"))))
     up, over = town.up[1], town.up[2]
     p = np.array(town.drawn(1, .5)) + np.array([0, up, over]) * 1.5 / up  # so far up the post as is drawn 1.5 long
     assert p[1] == pytest.approx(2)
-    (at, (front, _)), = where
+    (at, (front, _), reach), = where
     for k in (0, 1.5):
         own = {t.node: k, lamp.front.node: value(front, {t.node: k})}
         m = scene_of(lamp.node, own)
         x, y, _ = m @ [value(at[0], own), value(at[1], own), 1]
-        assert (x, y - k, value(at[2], own)) == pytest.approx(tuple(p))  # and goes with the town
+        assert np.array((x, y - k, value(at[2], own))) / (1 + k) == pytest.approx(p) and value(reach, own) == pytest.approx(3 * (1 + k))  # and goes with the town
     z = town.drawn(0, 1.5)[2]
     (*_, r), eye = marks(b.stands)
     assert r == pytest.approx(-z) and eye[2] == 0 and z < -1  # she stands as far back though her eye is no nearer to it

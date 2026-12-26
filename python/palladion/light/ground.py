@@ -452,7 +452,7 @@ class Front(ValueTracker):
 
 def hang(lamp, floors: list[Floor], middle: tuple, number: Callable) -> tuple | None:
     """Puts a lamp of a ground where it is in that space, by its drawn `middle` in its own coordinates, and gives where that is in the scene as the film begins, None
-    if that isn't known. It goes with the first of the `floors` that it lights."""
+    if that isn't known. It goes with the first of the `floors` that it lights, and its reach is in the lengths of that."""
     over, node = lamp.over, lamp.front.node
     space = over.ground.space()
     floor = next((f for f in floors if alike(f.space, space)), None) or Floor(None, space)
@@ -475,7 +475,10 @@ def hang(lamp, floors: list[Floor], middle: tuple, number: Callable) -> tuple | 
         node.value = (front, 0.0)
         node.__dict__["hung"] = hung
     x, y, z = out(own, of, at, lamp.front.value)
-    lamp._lamp.translation = (*_undo(own, x, y), fold(z / X.maximum(_size(own), 1e-9)))
+    long = X.maximum(_size(own), 1e-9)
+    lamp._lamp.translation = (*_undo(own, x, y), fold(z / long))
+    if floor.node is not None:  # its light reaches as far in a room that has grown small
+        lamp._lamp.reach = fold(lamp.reach.value * _size(floor.inner) * _size(of) / long)
     try:
         own, foot = _paint._scene_from_local(lamp.node), None
         if hung is not None:

@@ -1332,14 +1332,14 @@ def _in_spaces(core, nodes: list, *tops) -> None:
                     sheets.setdefault(id(n), []).append(sheet)
             for light in (c for c in paint.children if isinstance(c, FormLight)) if lit.things else ():
                 light.shadowed = lit.said.shadow.value
-        at: dict = {}
+        at, floor_of = {}, {id(floor.node): floor for floor in floors}
         for node in nodes:
             if id(node) not in laid and (sheet := _stands_in(node, sheets, floors, stands)) is not None:
                 at[id(node)] = sheet
                 _paint_of(node).stands = sheet.stood(core.root)
         for lamp, some in by_lamp.values():
             if not lamp.far and lamp.over is not None or lamp._screens:
-                _shine(core, lamp, some, [f for f in floors if any(lamp is of for of in f.node.lit.lamps)], at, number)
+                _shine(core, lamp, some, {id(n): floor_of[id(n)] for n in some if id(n) in floor_of}, at, number)
 
 
 def _stands_in(node, sheets: dict, floors: list, stands: Callable) -> Sheet | None:
@@ -1357,13 +1357,13 @@ def _stands_in(node, sheets: dict, floors: list, stands: Callable) -> Sheet | No
     return sheets[key]
 
 
-def _shine(core, lamp, nodes: list, floors: list, at: dict, number: Callable) -> None:
-    """Hangs a lamp over its place of the ground, and has what stands before it take its light from the `nodes` that it lights in a space, by what lies there. `at`: the
-    sheets in which some of them stand."""
+def _shine(core, lamp, nodes: list, floors: dict, at: dict, number: Callable) -> None:
+    """Hangs a lamp over its place of the ground, and has what stands before it take its light from the `nodes` that it lights in a space, by what lies there. `floors`: those
+    of them that do, and `at`: the sheets in which some others stand, by the nodes' ids."""
     middle, where = _middle(lamp) or (0.0, 0.0), None
     if not lamp.far and lamp.over is not None:
         core.enroll(_top(lamp.node))
-        where = hang(lamp, floors, middle, number)
+        where = hang(lamp, list(floors.values()), middle, number)
     for screen in lamp._screens:
         away = screen.away if isinstance(screen.away, Surface) else None
         by = away or (lamp.over if where is not None else None)
@@ -1374,7 +1374,7 @@ def _shine(core, lamp, nodes: list, floors: list, at: dict, number: Callable) ->
             x, y, z = (number(v) for v in (lamp._lamp.base("translation") if lamp.far else (*middle, lamp.front.value)))  # as the engine has a lamp stand in what holds it
             where = *(applied((*m[:4], 0.0, 0.0), x, y) if lamp.far else applied(m, x, y)), z * _size_of(m)
         rooms: dict = {}  # what one eye sees
-        for floor in floors:
+        for floor in floors.values():
             rooms.setdefault(tuple(np.round((floor.eye.x, floor.eye.y, floor.eye.k), 6)), []).append(floor)
         rooms = [some for some in rooms.values() if away is None or alike(some[0].space, away.ground.space())] or [[Floor(None, by.ground.space())]]
         points = np.array([[number(v) for v in p] for p in screen.get_all_points()[:, :2]]).reshape(-1, 2)
@@ -1383,10 +1383,13 @@ def _shine(core, lamp, nodes: list, floors: list, at: dict, number: Callable) ->
         in_room |= {id(n): in_room.get(id(at[id(n)].floor.node), 0) for n in nodes if id(n) in at}
         for k, room in enumerate(rooms):
             those, eye = [n for n in nodes if in_room.get(id(n), 0) == k], room[0].eye
-            floor_of = {id(f.node): f for f in floors}
-            lights = [lit_places(floor_of[id(n)], _some(n)) if id(n) in floor_of else _as_it_lies(n, at.get(id(n)), eye, those, number) for n in those]
+            figures: dict = {}
+            for n in those:
+                figures.setdefault(id(n.lit.figure), []).append(n.lit)
+            highs = {figure: _high(some) for figure, some in figures.items()}
+            lights = [lit_places(floors[id(n)], _some(n)) if id(n) in floors else _as_it_lies(n, highs[id(n.lit.figure)], at.get(id(n)), eye, number) for n in those]
             write, of = shone(core.root, lamp, where, screen, away and room[0].began(away.plane), eye, points, soft, lights, plain, made)
-            forms = {id(n): write(n, floor_of[id(n)].begins) for n in those if id(n) in floor_of}
+            forms = {id(n): write(n, floors[id(n)].begins) for n in those if id(n) in floors}
             shared = next(iter(forms.values()), None) or write(core.root, STILL)  # what isn't of the room doesn't take it along
             for n in those:
                 paint = _paint_of(n)
@@ -1400,10 +1403,10 @@ def _some(node) -> np.ndarray:
     return p[np.unique(np.linspace(0, len(p) - 1, 33).astype(int))]
 
 
-def _as_it_lies(node, sheet: Sheet | None, eye, nodes: list, number: Callable) -> Lights:
-    """What a lamp lights that is no floor, as the film begins: as high as its middle is over the picture, or over the sheet it stands in."""
+def _as_it_lies(node, high: float, sheet: Sheet | None, eye, number: Callable) -> Lights:
+    """What a lamp lights that is no floor, as the film begins: as `high` as its middle is over the picture, or over the sheet it stands in."""
     goes = maps_of(node)[2]
-    z = number(node.lit.form.height) if isinstance(node.lit.form, Flat) else _high([n.lit for n in nodes if n.lit.figure is node.lit.figure])
+    z = number(node.lit.form.height) if isinstance(node.lit.form, Flat) else high
     p, z = np.stack(applied(goes, *_some(node).T), 1), z * _size_of(goes)
     if sheet is not None:
         z += sheet.began * _size_of(sheet.floor.goes)
