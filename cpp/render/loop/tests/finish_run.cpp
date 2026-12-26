@@ -1,10 +1,11 @@
 // The finish over a composed light from a file, by hand: its picture, and what each of its passes takes on the GPU.
 //
-//   pld-finish-run LIGHT WIDTH HEIGHT [out=FILE] [laps=N] [scale=K] [output=NAME] [exposure=1] [bloom=.28] [from=1.35] [halation=.16] [glare=1] [vignette=.724] [contrast=1.22] [pivot=.92]
-//                  [saturation=1.05] [shadows=r,g,b] [lights=r,g,b] [grain=.007] [frame=N] [half_height=.2] [look=1, of 3D light]
+//   pld-finish-run LIGHT WIDTH HEIGHT [out=FILE] [light=FILE] [laps=N] [scale=K] [output=NAME] [exposure=1] [bloom=.28] [from=1.35] [halation=.16] [glare=1] [vignette=.724] [contrast=1.22] [pivot=.92]
+//                  [saturation=1.05] [shadows=r,g,b] [lights=r,g,b] [grain=.007] [frame=N] [half_height=.2] [bits=8] [look=1, of 3D light]
 //
 // LIGHT: WIDTH x HEIGHT pixels of four halves (display-linear, white 1, exposure in it), row by row; `scale` makes a picture K
-// times as large of it. `out`: 8-bit RGBA. With `laps`, a line for each pass: least, median and p90 in microseconds, of a
+// times as large of it. `out`: 8-bit RGBA. `light`: the finished picture before its codes, display-linear, four floats a pixel
+// (tests/reference/finish.py reads it); `bits`: of the samples it is dithered for, 24 for next to no dither. With `laps`, a line for each pass: least, median and p90 in microseconds, of a
 // video's two planes, with the finish and without; then run it alone, with the clocks held (tools/measure --hold-clocks) and
 // without validation (PALLADION_GPU_NO_VALIDATION=1).
 #include <cstdio>
@@ -22,8 +23,8 @@ int main(int argc, char** argv) try {
   U width = U(std::stoul(argv[2])), height = U(std::stoul(argv[3])), scale = 1;
   Finish f;
   FinishFrame frame{finish_seed(0)};
-  std::string out;
-  int laps = 0;
+  std::string out, linear;
+  int laps = 0, bits = 0;
   for (int i = 4; i < argc; ++i) {
     const std::string arg = argv[i], name = arg.substr(0, arg.find('=')), value = arg.substr(arg.find('=') + 1);
     const std::map<std::string, float*> numbers{{"exposure", &f.exposure}, {"bloom", &f.bloom}, {"from", &f.bloom_from}, {"halation", &f.halation}, {"glare", &f.glare}, {"vignette", &f.vignette}, {"contrast", &f.contrast}, {"pivot", &f.pivot}, {"saturation", &f.saturation}, {"grain", &f.grain}};
@@ -35,6 +36,8 @@ int main(int argc, char** argv) try {
     else if (name == "lights") three(f.lights);
     else if (name == "half_height") frame.half_height = std::stof(value);
     else if (name == "out") out = value;
+    else if (name == "light") linear = value;
+    else if (name == "bits") bits = std::stoi(value);
     else if (name == "laps") laps = std::stoi(value);
     else if (name == "scale") scale = U(std::stoul(value));
     else if (name == "look") frame.look = U(std::stoul(value));
@@ -70,6 +73,11 @@ int main(int argc, char** argv) try {
   shot.prepare();
   const bool wide = frame.output != ir::OutputTransform::Srgb;
   if (wide) shot.frame.bits = 10;
+  if (bits) shot.frame.bits = U(bits);
+  if (!linear.empty()) {
+    const auto picture = test::FinishRun(*device, {.light = true})(shot, graph::OutputKind::Rgba8);
+    std::ofstream(linear, std::ios::binary).write(reinterpret_cast<const char*>(picture.data()), std::streamsize(picture.size()));
+  }
   test::FinishRun run(*device, {.wide = wide});
   if (!out.empty()) {
     const auto picture = run(shot, graph::OutputKind::Rgba8);
