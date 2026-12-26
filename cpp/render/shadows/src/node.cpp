@@ -1,5 +1,7 @@
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -51,6 +53,11 @@ struct Step {
 constexpr U kList = 1000;
 using rays::parts::Over;
 Over over_of(const Step& s) { return s.over >= kList ? Over::List : s.over == 8 ? Over::Rows : Over::Whole; }
+// The trial's: one pixel in 2 x 2 sends the first ray. The number is how many blocks more a tile looks about itself.
+int by_some() {
+  static const int said = [] { const char* v = std::getenv("PLD_BY_SOME"); return v ? std::atoi(v) : -1; }();
+  return said;
+}
 const std::vector<Step>& steps() {
   using enum Of;
   static const std::vector<Step> all = [] {
@@ -59,7 +66,7 @@ const std::vector<Step>& steps() {
     const auto with = [](std::vector<Used> a, const std::vector<Used>& b) { return a.insert(a.end(), b.begin(), b.end()), a; };
     const auto rest = with(seen, {{Tiles, Read, true}, {Spare, ReadWrite}, {Width, ReadWrite}, {Edge, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}});
     const auto own = with(seen, {{Own, Read, true}, {Tiles, ReadWrite}, {Spare, ReadWrite}, {Width, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}});
-    return std::vector<Step>{
+    std::vector<Step> out{
         {"first", "csFirst", 8, with(seen, {{Tiles, ReadWrite}, {Own, ReadWrite}, {Spare, Write}, {Width, Write}, {Seen, Write}, {Light, Write}, {Rest, Write}}), false, false, Edge},
         {"through", "csThrough", kList + 16, with(seen, {{Tiles, Read, true}, {Spare, ReadWrite}, {Width, ReadWrite}, {Seen, Write}, {Light, ReadWrite}, {Rest, ReadWrite}}), true, true, Edge},
         {"need", "csNeed", 64, {{Values, Read}, {Seen, Read}, {Tiles, ReadWrite}, {Edge, Write}}},
@@ -71,6 +78,12 @@ const std::vector<Step>& steps() {
         {"own_through", "csOwn", kList + kOwnThrough, own, true, true, Seen},
         {"across", "csAcross", kList + 8, with(keys, {{Tiles, Read, true}, {Spare, ReadWrite}, {Width, Read}, {Between, Write}, {Light, Read}, {Rest, Read}}), false, false, Seen},
         {"down", "csDown", kList + 4, with(keys, {{Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Between, Read}, {Light, ReadWrite}, {Rest, ReadWrite}}), false, false, Seen}};
+    if (by_some() >= 0) {
+      out[0].entry = "csSome", out[0].over = 16;
+      out.insert(out.begin() + 1, {{"lacking", "csLacking", 64, {{Values, Read}, {Seen, Read}, {Tiles, ReadWrite}}},
+                                   {"lacked", "csLacked", kList + 20, with(seen, {{Tiles, Read, true}, {Own, ReadWrite}, {Spare, ReadWrite}, {Width, ReadWrite}, {Seen, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}}), false, false, Edge}});
+    }
+    return out;
   }();
   return all;
 }
@@ -139,7 +152,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
     const bool sized = !rays::parts::held(pc.device_class);  // by its list
     for (const Used& u : uses_of(s, scenes)) uses.push_back({slot(u.what), u.access, gpu::kStageCompute | (u.sizes && sized ? U(gpu::kStageIndirect) : 0u)});
     if (copies && std::ranges::any_of(s.uses, [](const Used& u) { return u.what == Of::Scene; })) uses.push_back({SlotRef::input(kCopies), Read, gpu::kStageCompute});
-    if (both && (s.glass || k == 0)) uses.push_back({slot(Of::Glass), Read, gpu::kStageCompute});
+    if (both && (s.glass || k == 0 || std::string_view(s.entry) == "csLacked")) uses.push_back({slot(Of::Glass), Read, gpu::kStageCompute});
     pass(s.name, gpu::PassKind::Compute, std::move(uses));
     rays::parts::tell(f.passes.back(), pc.device_class, over_of(s));
   }
@@ -215,7 +228,7 @@ Sizes sizes(const SizeContext& c, const Rays& rays) {
   const A tiles = A((c.width + 7) / 8) * ((c.height + 7) / 8), own = own_room(c), rest = rest_room(c);
   // After what it holds of the pixels' other surfaces, of every surface what glass lets by (shared_rays.slang, letsAt).
   const A lets = behind(*c.nodes[0], c.frame) ? 4 * (A(c.width) * c.height + rest) : 0;
-  s.slots = {values_room(*c.nodes[0], c.frame), kTileHead + 5 * 4 * tiles, kOwnHead + 8 * own, 8 * rest + lets, 0, 0, 0, 0, kOwnHead};
+  s.slots = {values_room(*c.nodes[0], c.frame), kTileHead + 6 * 4 * tiles, kOwnHead + 8 * own, 8 * rest + lets, 0, 0, 0, 0, kOwnHead};
   s.extents.resize(s.slots.size());
   {
     using namespace rays::parts;
@@ -223,6 +236,7 @@ Sizes sizes(const SizeContext& c, const Rays& rays) {
     const A ray = lamps * kRay * (some_glass(*c.nodes[0]) ? 2 : 1);
     const auto say = [&](const char* pass, A many, A each) { count(s, std::string("shadows.") + pass, many, each); };
     say("first", down, across * 64 * (kPixel + ray));
+    if (by_some() >= 0) say("lacked", tiles, 64 * (kPixel + ray)), say("lacking", 1, tiles * kTile);
     say("need", 1, tiles * kTile), say("edges", 1, tiles * kTile);
     for (const char* pass : {"rest", "rest_through"}) say(pass, tiles, 64 * (kPixel + (rays.shared - 1) * ray));
     for (const char* pass : {"own", "own_through"}) say(pass, own / 64, 64 * (kPixel + rays.own * ray));
@@ -266,6 +280,7 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U cop
   }
   const Movers m = some_moves(n) ? movers_of(n, d) : Movers{};
   if (some_glass(n) && sheer_moves(m, taken)) f.sheer |= 2;
+  if (by_some() > 0) f.sheer |= U(by_some()) << 8;
   A more = some_moves(n) ? put_after(d, &view, a.step, taken, m, view3d::chunk_draws(view), copies_of(n, c.frame, view, copies), f, c.stream[0].data())
                                : put_after(d, &view, a.step, taken, {}, {}, nullptr, f, c.stream[0].data());
   if (const auto in = insides(*d.scene3, a.lamps); !in.empty()) {
@@ -362,6 +377,8 @@ void record(RecordContext& c) {
 Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   std::array<U, kOwnHead / 4> w{};
   std::memcpy(w.data(), words[0].data(), kOwnHead);
+  static const bool say = std::getenv("PLD_SAY_SHARES") != nullptr;  // the trial's
+  if (say) std::fprintf(stderr, "tiles need %u edge %u near %u need_through %u through %u lacking %u own %u\n", w[8], w[9], w[10], w[11], w[12], w[14], w[kOwnCount] + w[kOwnThrough + kOwnCount]);
   Judgement j;
   const auto hold = [&](U capacity, U demand, U given) {
     if (demand > given) j.overflowed(capacity, demand);

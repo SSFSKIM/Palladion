@@ -8,6 +8,9 @@
 //
 //   csFirst   one ray a surface and lamp, over the whole picture; each 4 x 4's word of which lamps some ray reached and some
 //             missed
+//             Or, by the frame's word (kBySome of `sheer`), in three kernels: csSome has one pixel in 2 x 2 ask, and the others on
+//             its plane take what it found; csLacking lists the tiles where that isn't enough, by what those rays found in them and
+//             about them; and csLacked has all of such a tile's others ask. What follows can't tell the difference there
 //   csThrough what is translucent takes of those rays, in the tiles where one of them met any
 //   csNeed    the tiles of 8 x 8 where first rays near by disagree
 //   csRest    the other rays there, and how wide the edges are, by 4 x 4
@@ -93,7 +96,7 @@ void setEdge(int2 b, float3 v) { write(edge, b, float4(v, 0.0)); }
 uint* copies() { return (uint*)(uint64_t(g.between.x) | uint64_t(g.between.y) << 32); }
 #endif
 
-static const uint kNeed = 0u, kEdge = 1u, kNear = 2u, kNeedThrough = 3u, kThrough = 4u;  // the lists, their arguments 4 words each
+static const uint kNeed = 0u, kEdge = 1u, kNear = 2u, kNeedThrough = 3u, kThrough = 4u, kLacks = 5u;  // the lists, their arguments 4 words each
 uint2 size() { return uint2(g.frame->camera.width, g.frame->camera.height); }
 uint2 blocks() { return (size() + 3u) / 4u; }
 uint2 tilesOf() { return (size() + 7u) / 8u; }
@@ -117,6 +120,7 @@ float3 widthOf(uint w) { return float3(h2f((w & 1023u) << 5), h2f((w >> 10 & 102
 // shares are put together by. Two rays to the dim side of a near lamp say less of it than two to its bright side, and a plain
 // mean of the shares made shadows there lighter than they are. A lamp that the surface has asked for itself has none.
 static const uint kWeighs = 1u << 30;
+static const uint kTaken = 1u << 31;  // the first ray's word: it is another pixel's, whose plane the surface lies on
 static const float kUnknown = 1e-9;  // packed as the least that is more than none, 2e-6
 // `none`: of a surface that has no such word, or a lamp that has no weight there.
 float3 weighs(uint w, float3 none) {
@@ -270,6 +274,143 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at :
         if (groupThrough != 0u) list(kThrough, group.xy);
     }
     setSeen(group.xy, at, low, high, groupThrough != 0u ? kSeenThrough : 0u);
+}
+// Of a surface's first ray to each lamp: what arrives, and how wide the edge is that it met.
+struct FirstRays { float3 light, width; bool through; };
+FirstRays firstRays(uint2 id, Surface s, inout float3 low, inout float3 high) {
+    ShadowFrame* f = g.frame;
+    FirstRays r = { float3(1.0), float3(0.0), false };
+    if (!s.lit) return r;
+    const uint share = shareOf(id), k0 = pointOf(share, firstOf(share, f->rays));
+    const Spot spot = spotOf(f, id, s);
+    const uint mine = lightsOf(f, s.triangle);
+    for (uint j = 0; j < f->lamps; ++j) {
+        if (!everFaces(f, j, spot)) continue;
+        Asked o = {};
+        ask<Asks::Both, true, true>(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, k0), o);
+        r.through = r.through || o.glass;
+        if (o.sent <= 0.0) continue;
+        r.light[j] = o.arrived / o.sent, r.width[j] = o.width;
+        if ((mine >> j & 1u) != 0u) low[j] = min(low[j], r.light[j]), high[j] = max(high[j], r.light[j]);
+    }
+    return r;
+}
+// Which pixel of a 2 x 2 asks: it turns from one to the next, so that every row and column of a tile has two.
+uint2 asksOf(uint2 quad) { return uint2(quad.y & 1u, quad.x & 1u); }
+groupshared uint groupThroughs;
+// A group is 16 x 16 pixels, a thread a 2 x 2: all of a wave's threads send a ray at once.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csSome(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
+    if (at == 0u) groupRest = 0u, groupThroughs = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    if (all(id.xy == 0u)) {
+        [ForceUnroll] for (uint k = 0; k < 6; ++k) g.tiles[4u * k + 1u] = g.tiles[4u * k + 2u] = 1u;
+        g.own[1] = g.own[2] = g.own[kOwnThrough + 1u] = g.own[kOwnThrough + 2u] = 1u;
+        g.own[kOwnGiven] = g.frame->list, g.own[kOwnGiven + 1u] = g.frame->room;
+    }
+    float3 low = 1.0, high = 0.0;
+    const SurfaceCamera c = g.frame->camera;
+    Surface of = {};
+    FirstRays its = {};
+    float3 ways = 0.0;  // the plane's normal by the camera's ways
+    float lies = 0.0, near = 0.0;
+    bool some = false, through = false;
+    const uint2 first = asksOf(id.xy);
+    for (uint n = 0; n < 4; ++n) {
+        const uint2 pixel = id.xy * 2u + (first ^ uint2(n & 1u, n >> 1));
+        if (any(pixel >= size())) continue;
+        const int2 p = int2(pixel);
+        const Pixel x = pixelAt(p);
+        if (x.count > 1u) InterlockedMax(groupRest, x.more + x.count - 1u);
+        if (x.count == 0u) write(light, p, packLight(1.0)), write(width, p, 0u);
+        for (uint k = 0; k < x.count; ++k) {
+            const Surface s = surfaceIn(x, p, k);
+            const float2 px = float2(p) + s.place;
+            if (some && s.lit && s.back == of.back && dot(s.flat, of.flat) > .99 && dot(s.normal, of.normal) > .95) {
+                const float aside = ways.x * px.x + ways.y * px.y;
+                if (abs((c.perspective != 0.0 ? s.depth * (ways.z + aside) : s.depth * ways.z + aside) - lies) < near && lightsOf(g.frame, s.triangle) == lightsOf(g.frame, of.triangle)) {
+                    keepLight(p, s.index, packLight(its.light)), keepWord(p, s.index, packWidth(its.width) | kTaken);
+                    continue;
+                }
+            }
+            const FirstRays r = firstRays(pixel, s, low, high);
+            through = through || r.through;
+            keepLight(p, s.index, packLight(r.light)), keepWidth(p, s.index, r.width);
+            if (n == 0u && k == 0u && s.lit) {
+                some = true, of = s, its = r, ways = float3(dot(c.across, s.flat), dot(c.down, s.flat), dot(c.ahead, s.flat));
+                const float aside = ways.x * px.x + ways.y * px.y;
+                lies = c.perspective != 0.0 ? s.depth * (ways.z + aside) : s.depth * ways.z + aside;
+                near = c.pixel * (c.perspective != 0.0 ? s.depth : 1.0);
+            }
+        }
+    }
+    if (through) InterlockedOr(groupThroughs, 1u << (id.x >> 2 & 1u | (id.y >> 2 & 1u) << 1));
+    groupLow[at] = low, groupHigh[at] = high;
+    GroupMemoryBarrierWithGroupSync();
+    if (at == 0u && groupRest != 0u) InterlockedMax(g.own[kOwnRest], groupRest);
+    if (at >= 16u) return;
+    const uint2 block = uint2(at & 3u, at >> 2), b = group.xy * 4u + block;
+    if (any(b >= blocks())) return;
+    low = 1.0, high = 0.0;
+    for (uint q = 0; q < 4; ++q) {
+        const uint i = block.x * 2u + (q & 1u) + (block.y * 2u + (q >> 1)) * 8u;
+        low = min(low, groupLow[i]), high = max(high, groupHigh[i]);
+    }
+    const uint mark = (groupThroughs >> (block.x >> 1 | (block.y >> 1) << 1) & 1u) != 0u ? kSeenThrough : 0u;
+    write(seen, int2(b), packSeen(low.x, high.x) | packSeen(low.y, high.y) << 10 | packSeen(low.z, high.z) << 20 | mark);
+}
+// By csNeed's own rule, of fewer rays and so from a little further about; and where one near by met what is translucent.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csLacking(uint3 id : SV_DispatchThreadID) {
+    if (any(id.xy >= tilesOf())) return;
+    const int2 b = int2(id.xy) * 2, last = int2(blocks()) - 1;
+    const int about = 1 + int(g.frame->sheer >> 8 & 7u);
+    uint3 low = kNone, high = 0u;
+    uint marks = 0u;
+    for (int y = -about; y <= 1 + about; ++y)
+        for (int x = -about; x <= 1 + about; ++x) {
+            const uint w = read(seen, clamp(b + int2(x, y), 0, last));
+            const uint3 v = uint3(w & 1023u, w >> 10 & 1023u, w >> 20 & 1023u);
+            if (all(int2(x, y) >= -1) && all(int2(x, y) <= 2)) marks |= w;
+            low = min(low, v), high = max(high, select(v == kNone, uint3(0u), v));
+        }
+    const bool3 needs = low != kNone && (high == kDiffer || high > low + 2u);
+    if ((marks & kSeenThrough) != 0u) list(kThrough, id.xy);
+    if (any(needs) || (marks & kSeenThrough) != 0u) list(kLacks, id.xy);
+}
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csLacked(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) {
+    if (group.x == 0u && at == 0u) g.own[kOwnSaid + 6u] = g.tiles[4u * kLacks];
+    const uint2 tile = tileAt(kLacks, group.x), id = tile * 8u + lane.xy;
+    if (at == 0u) groupThrough = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    float3 low = 1.0, high = 0.0;
+    if (at < 4u && all(tile * 2u + uint2(at & 1u, at >> 1) < blocks()) && (readBack(seen, int2(tile * 2u + uint2(at & 1u, at >> 1))) & kSeenThrough) != 0u) InterlockedOr(groupThrough, 1u);
+    if (all(id < size())) {
+        const int2 p = int2(id);
+        const Pixel x = pixelAt(p);
+        for (uint k = 0; k < x.count; ++k) {
+            const Surface s = surfaceIn(x, p, k);
+            if (!s.lit) continue;
+            const uint word = k == 0u ? readBack(width, p) : roomFor(s.index) ? g.spare[2u * s.index + 1u] : 0u;
+            if ((word & kTaken) != 0u) {
+                const FirstRays r = firstRays(id, s, low, high);
+                if (r.through) InterlockedOr(groupThrough, 1u);
+                keepLight(p, s.index, packLight(r.light)), keepWidth(p, s.index, r.width);
+                continue;
+            }
+            const float3 v = lightOf(ownLight(p, s.index));
+            const Spot spot = spotOf(g.frame, id, s);
+            const uint mine = lightsOf(g.frame, s.triangle);
+            for (uint j = 0; j < g.frame->lamps; ++j)
+                if ((mine >> j & 1u) != 0u && everFaces(g.frame, j, spot)) low[j] = min(low[j], v[j]), high[j] = max(high[j], v[j]);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    setSeen(tile, at, low, high, groupThrough != 0u ? kSeenThrough : 0u);
 }
 #else
 [shader("compute")]
