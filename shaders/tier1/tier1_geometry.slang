@@ -72,14 +72,14 @@ static const int kLightsSpecialised = 2;
 
 // One directional light's term added to L. `matte` and `bounces`: matteShare and manyBounces, of the surface.
 [ForceInline]
-void addLight(inout float3 L, uint k, float3 n, float3 v, float nv, float a, float3 f0, float3 matte, float3 bounces) {
+void addLight(inout float3 L, uint k, float3 n, float3 v, float nv, float a, float3 f0, float f90, float3 matte, float3 bounces) {
     float3 l = gScene.step.lightDir[k].xyz;
     float nl = dot(n, l);
     if (!(nl <= 0.0)) {
         float3 h = normalize(v + l);
         float nh = saturate(dot(n, h));
         float vh = saturate(dot(v, h));
-        float3 F = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+        float3 F = f0 + (f90 - f0) * pow(1.0 - vh, 5.0);
         float3 brdf = bothParts(matteOfLamp(matte), withBounces(F * (ggxD(nh, a) * smithV(nv, nl, a)), bounces));
         L += brdf * gScene.step.lightE[k].rgb * nl;
     }
@@ -89,22 +89,23 @@ void addLight(inout float3 L, uint k, float3 n, float3 v, float nv, float a, flo
 [ForceInline]
 float3 sceneRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
     float3 n = normalize(nIn);
-    if (front == (d.meta.y != 0u)) n = -n;  // seen from behind (a mirroring model winds its front faces clockwise)
+    if (front == mirrors(d)) n = -n;  // seen from behind (a mirroring model winds its front faces clockwise)
     float3 v = gScene.step.camPos.w > 0.5 ? normalize(gScene.step.camPos.xyz - world) : gScene.step.camBack.xyz;
     float metal = d.params.x;
     float r = d.emission.w;
     float a = max(r * r, 0.002);
     float3 cDiff = d.base.rgb * (1.0 - metal);
-    float3 f0 = mirroredStraight(d.base.rgb, metal);
+    float3 f0 = mirroredStraight(d.base.rgb, metal, specularOf(d));
+    float f90 = mirroredEdge(metal, specularOf(d));
     float nv = viewCosine(n, v);
     MirrorShares shares = mirrorShares(nv, a);
-    float3 once = mirroredOnce(shares, f0), bounces = manyBounces(shares, f0);
+    float3 once = mirroredOnce(shares, f0, f90), bounces = manyBounces(shares, f0);
     float3 matte = matteShare(cDiff, once);
     float3 L = d.emission.rgb + openLight(n) * (1.0 - d.params.z) * bothParts(matte, withBounces(once, bounces));
     if (NL == kLightsDynamic) {
-        for (uint k = 0; k < gScene.step.band.y; ++k) addLight(L, k, n, v, nv, a, f0, matte, bounces);
+        for (uint k = 0; k < gScene.step.band.y; ++k) addLight(L, k, n, v, nv, a, f0, f90, matte, bounces);
     } else {
-        [ForceUnroll] for (int k = 0; k < NL; ++k) addLight(L, uint(k), n, v, nv, a, f0, matte, bounces);
+        [ForceUnroll] for (int k = 0; k < NL; ++k) addLight(L, uint(k), n, v, nv, a, f0, f90, matte, bounces);
     }
     return L;
 }
@@ -132,7 +133,7 @@ float3 surfaceColour(Look d, float place) {
 void holdMaterial(inout Look d) {
     if ((d.meta.x & (kFlagDisplay | kFlagGlass)) == kFlagDisplay) d.base.rgb = saturate(d.base.rgb);
     d.base.a = saturate(d.base.a);
-    d.params.x = saturate(d.params.x);
+    d.params.x = saturate(d.params.x), d.params.w = max(d.params.w, -1.0);
     d.emission = float4(max(d.emission.rgb, 0.0), saturate(d.emission.w));
 }
 

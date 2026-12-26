@@ -3395,7 +3395,7 @@ void Writer::tier1_first() {
   shows3_ = !scene3_->cards.empty() || !scene3_->densities.empty() || sees_sky(*scenes_[0]) || std::ranges::any_of(runs3_, &Run::shows);
   if (!shows3_) return;
   if (light_) light_->clear();
-  else light_.emplace(e_, o_.lights);
+  else light_.emplace(e_, o_.lights, ctx_.all_light);
   // Nothing needs these two to be the opening's, so they cost no evaluation there: every place in the frame counts from the
   // one origin, and the exposure is one number.
   const Scene& s0 = *scenes_[0];
@@ -3573,6 +3573,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   d.material.base_color = {f32(base[0]), f32(base[1]), f32(base[2]), alpha};
   d.material.metalness = f32(n[P::Metalness][0]);
   d.material.roughness = f32(n[P::Roughness][0]);
+  d.material.specular = f32(std::max(n[P::Specular][0], 0.0));
   d.material.emission = {f32(emission[0]), f32(emission[1]), f32(emission[2])};
   if (const float share = p.color_by ? f32(clamp01(n[P::ColorByShare][0])) : 0; share > 0) {
     const eval::NodePrep::ColorByPrep& by = *p.color_by;
@@ -3606,6 +3607,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   if (d.domain == S::RadiometricDomain::DisplayReferred) {  // drawn unlit: these show nothing
     d.material.metalness = 0;
     d.material.roughness = 0;
+    d.material.specular = 1;
     d.material.emission = {0, 0, 0};
   }
   d.double_sided = p.double_sided;

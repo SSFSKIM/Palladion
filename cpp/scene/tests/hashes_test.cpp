@@ -851,6 +851,11 @@ TEST(SceneHashes, LightBeyondStillSunsIsHashedByEachStepsValues) {
       {"horizon", [](Scene3& s) { s.sky.values[0].horizon = {1, 1, 1}; }},
       {"ground", [](Scene3& s) { s.sky.values[0].ground = {1, 1, 1}; }},
       {"fill", [](Scene3& s) { s.fill.values = {{1, 1, 1}}; }},
+      {"specular", [](Scene3& s) { s.lamps[1].value.values[0].specular = 0; }},
+      {"diffuse", [](Scene3& s) { s.lamps[1].value.values[0].diffuse = 0; }},
+      {"the sky's mirrored part", [](Scene3& s) { s.sky.values[0].apart = 1; }},
+      {"another mirrored part", [](Scene3& s) { s.sky.values[0].apart = 1, s.sky.values[0].mirrored[2] = {1, 0, 0}; }},
+      {"the fill's mirrored part", [](Scene3& s) { s.fill.values = {{{1, 1, 1}, {}, {0, 1, 0}, 1}}; }},
       {"a picture", [](Scene3& s) { s.picture = SkyPicture{filled(3), true, {}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
       {"another", [](Scene3& s) { s.picture = SkyPicture{filled(4), true, {}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
       {"unseen", [](Scene3& s) { s.picture = SkyPicture{filled(3), false, {}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
@@ -927,6 +932,23 @@ TEST(SceneHashes, ALookIsInTheFramesDigestAlone) {
   View v = w.v;
   v.look = S::Look::Vivid;
   EXPECT_EQ(view_hash(v), w.v.hash);
+}
+
+/// A gloss of its own is in a draw's hash, and at 1 the draw has the bytes from before there was one.
+TEST(SceneHashes, ASurfacesGlossIsInItsHash) {
+  World w;
+  Draw3 d = w.m;
+  Bytes usual, without;
+  draw3_hash(d, &usual);
+  std::set<Hash> seen = {draw3_hash(d)};
+  for (const float s : {0.f, .5f, 2.f}) {
+    d.material.specular = s;
+    EXPECT_TRUE(seen.insert(draw3_hash(d, &without)).second);
+    EXPECT_EQ(without.size(), draw3_length(d));
+  }
+  d.material.specular = 1;
+  EXPECT_EQ(draw3_hash(d, &without), draw3_hash(w.m));
+  EXPECT_EQ(without, usual);
 }
 
 /// A surface that throws no shadow is another draw.

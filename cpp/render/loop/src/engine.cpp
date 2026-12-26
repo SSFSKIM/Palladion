@@ -499,6 +499,9 @@ class Engine::Resolver final : public graph::Resolver {
   void readAhead(std::vector<Key> keys) {
     std::lock_guard l(e_.coreM_);
     std::lock_guard el(e_.eM_);
+    // Of what is for later the last alone, as a walk has no use for those that it was made from: held, they could not make
+    // room for the next (makeRoom).
+    e_.leaveLast(keys);
     // One whose structures name what has gone is of use to nobody, and the walk that asks for it makes it again once
     // nobody holds it (ask).
     std::erase_if(keys, [&](Key k) {
@@ -1832,7 +1835,13 @@ bool Engine::keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool
     const auto above = picks.keep.find(over);
     under = over && above != picks.keep.end() && above->second.stored() && (!again || before->second->over == over) &&
             std::all_of(first, last, [&](const auto& w) { return w.second.over == over; });
-    keep = under || (!again && std::all_of(first, last, [&](const auto& w) { return w.second.at == at; }));
+    // What is for later is found by what is made from it next, under which the one here above it does not lie.
+    const bool later = own != last && own->second.chain;
+    if (later) {
+      const auto [from, to] = wants_.equal_range(over);
+      under = under && std::any_of(from, to, [&](const auto& w) { return w.second.at == at && w.second.chain == own->second.chain; });
+    }
+    keep = under || (!again && !later && std::all_of(first, last, [&](const auto& w) { return w.second.at == at; }));
   }
   picks.keep[key] = {keep, under};
   if (keep) {
@@ -1875,8 +1884,9 @@ struct SharedKey {
   ir::Hash key;
   std::string form;
   std::uint32_t over = ~0u;
+  std::uint32_t chain = ~0u, before = 0;  // of a form that is for later (Want's)
 };
-std::vector<SharedKey> sharedKeys(const Described& d, const graph::ResolvedPreset* preset, const ir::Hash& epoch) {
+std::vector<SharedKey> sharedKeys(const Described& d, const graph::ResolvedPreset* preset, const ir::Hash& epoch, const graph::RegistrySnapshot* registry) {
   std::vector<SharedKey> out;
   if (!d.graph || !d.canonical || !d.plan || !preset) return out;
   const std::uint64_t limit = preset->tuning("slot_bytes_limit").value_or(0);
@@ -1889,6 +1899,16 @@ std::vector<SharedKey> sharedKeys(const Described& d, const graph::ResolvedPrese
       out.push_back({graph::product_key(d.graph->nodes()[d.canonical->graph_node[p.node]].hash, p.port, preset->key, epoch,
                                         graph::stored_layout(p.form, limit)), p.form});
     }
+  for (std::uint32_t n = 0; n < nodes; ++n) {
+    const graph::Form* form = shared[n] != kNone && registry ? registry->form(out[shared[n]].form) : nullptr;
+    if (!form || !form->for_later) continue;
+    SharedKey& own = out[shared[n]];
+    own.chain = shared[n];
+    for (const auto& port : d.plan->nodes[n].wiring)
+      for (const graph::ShapeInput& in : port)
+        if (in.from == graph::InputShape::From::Node && shared[in.node] != kNone && out[shared[in.node]].form == own.form)
+          own.chain = out[shared[in.node]].chain, own.before = out[shared[in.node]].before + 1;
+  }
   if (out.size() < 2) return out;
   for (const graph::PlanProduct& p : d.plan->products)
     if (p.root) over[p.node] = kNone;
@@ -1910,6 +1930,24 @@ std::vector<SharedKey> sharedKeys(const Described& d, const graph::ResolvedPrese
   return out;
 }
 }  // namespace
+
+std::uint32_t Engine::standing(const Described& d, const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, const ir::Hash& epoch) const {
+  const auto shared = sharedKeys(d, d.preset ? d.preset.get() : &preset, epoch, &registry);
+  std::map<std::uint32_t, std::uint32_t> come;  // of each chain
+  std::lock_guard core(coreM_);
+  std::lock_guard l(eM_);
+  for (const SharedKey& k : shared) {
+    if (k.chain == ~0u) continue;
+    std::uint32_t& far = come[k.chain];
+    const auto key = keys_.find(k.key);
+    if (key == keys_.end()) continue;
+    for (auto p = products_.lower_bound({key->second, 0}); p != products_.end() && p->first.first == key->second; ++p)
+      if (core_.trusted(p->first.first, p->first.second)) far = std::max(far, k.before + 1);
+  }
+  std::uint32_t least = come.empty() ? 0 : ~0u;
+  for (const auto& [chain, far] : come) least = std::min(least, far);
+  return least;
+}
 
 // Drop an instance after its final trust check (commit reads the job's description, not the instance)
 // or when its attempt is gone, a passed product generation (a reader holds it through its instance),
@@ -2108,17 +2146,45 @@ void Engine::reapJob(JobId job) {
   std::erase(accepted_, job);
 }
 
+void Engine::leaveLast(std::vector<Key>& keys) const {
+  const auto later = [&](Key k) {
+    const auto w = wants_.find(k);
+    return w == wants_.end() || !w->second.chain ? nullptr : &w->second;
+  };
+  std::map<Key, std::uint32_t> come;  // how far each chain has
+  for (const Key k : keys)
+    if (const Want* w = later(k)) {
+      const auto c = core_.claims().find(k);
+      if (c == core_.claims().end() || c->second.state != ClaimState::Trusted || !products_.contains({k, c->second.gen})) continue;
+      std::uint32_t& far = come[w->chain];
+      far = std::max(far, w->before);
+    }
+  if (!come.empty()) std::erase_if(keys, [&](Key k) {
+    const Want* w = later(k);
+    const auto far = w ? come.find(w->chain) : come.end();
+    return far != come.end() && w->before < far->second;
+  });
+}
+
 Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at, bool ahead) {
-  std::vector<std::tuple<bool, std::uint64_t, std::pair<Key, std::uint64_t>>> order;  // wanted, last used, which
+  std::vector<std::tuple<std::uint32_t, std::uint64_t, std::pair<Key, std::uint64_t>>> order;  // how much wanted, last used, which
   std::uint64_t now = 0, later = 0;
+  // Of those that are for later, how far each chain has come.
+  std::map<Key, std::uint32_t> come;
+  for (const auto& [which, p] : products_)
+    if (const auto w = wants_.find(which.first); w != wants_.end() && w->second.chain && core_.trusted(which.first, which.second)) {
+      std::uint32_t& far = come[w->second.chain];
+      far = std::max(far, w->second.before);
+    }
   for (const auto& [which, p] : products_) {
     const auto [first, last] = wants_.equal_range(which.first);
-    if (std::any_of(first, last, [&](const auto& w) { return w.second.at == at; })) continue;  // its own
-    if (ahead && first != last) continue;
+    const bool passed = first != last && first->second.chain && first->second.before < come[first->second.chain];
+    if (!passed && std::any_of(first, last, [&](const auto& w) { return w.second.at == at; })) continue;  // its own
+    if (ahead && first != last && !passed) continue;
     later += p.charge;
     if (p.product.use_count() != 1) continue;
     now += p.charge;
-    order.emplace_back(first != last, p.used, which);
+    order.emplace_back(passed ? 0 : first == last ? 1 : 2, p.used, which);
   }
   Room room;
   room.later = later >= bytes;
@@ -2168,6 +2234,8 @@ void Engine::letGoIdle() {
   evictProducts();
 }
 
+// What is for later and the last of its kind, which a described position is to go on from, goes only where nothing else does: then
+// what was made of it is made again from the beginning. Whoever waits for the room is woken by either, and asks for more by itself.
 void Engine::evictProducts() {
   {
     std::unique_lock l(inbox_->m);
@@ -2181,15 +2249,22 @@ void Engine::evictProducts() {
     // between the eviction decision and its removal. Destroy the products outside both locks.
     std::lock_guard coreLock(coreM_);
     std::lock_guard storeLock(eM_);
-    for (auto it = products_.begin(); it != products_.end();) {
-      const auto [key, gen] = it->first;
-      if (it->second.product.use_count() == 1 && core_.evictProduct(key, gen)) {
-        over.products.push_back(std::move(it->second.product));
-        ++dropping_;
-        it = products_.erase(it);
-      } else {
-        ++it;
+    std::vector<Key> last;
+    for (const auto& [which, p] : products_)
+      if (const auto w = wants_.find(which.first); w != wants_.end() && w->second.chain) last.push_back(which.first);
+    leaveLast(last);
+    for (const bool all : {false, true}) {
+      for (auto it = products_.begin(); it != products_.end();) {
+        const auto [key, gen] = it->first;
+        if (it->second.product.use_count() == 1 && (all || std::ranges::find(last, key) == last.end()) && core_.evictProduct(key, gen)) {
+          over.products.push_back(std::move(it->second.product));
+          ++dropping_;
+          it = products_.erase(it);
+        } else {
+          ++it;
+        }
       }
+      if (over.products.size()) break;
     }
   }
   if (over.size()) destroy(std::move(over));
@@ -2612,24 +2687,28 @@ void Engine::execPool(const Effect& e) {
         if (refusal.empty() && desc->residents && !(d.set = residents_->rangeSet(desc->residents)))
           fault = true, refusal = "its resident set is not of this engine's store";
         d.text = desc->name;
-        std::vector<Key> wants, over;
+        std::vector<Key> wants, over, chain;
+        std::vector<std::uint32_t> before;
         std::map<Key, std::string> forms;
         auto names = std::make_shared<HashedKeys>();
         if (refusal.empty()) {
-          auto shared = sharedKeys(*desc, desc->preset ? desc->preset.get() : preset.get(), epoch);
+          auto shared = sharedKeys(*desc, desc->preset ? desc->preset.get() : preset.get(), epoch, in.job->job.registry.get());
           std::vector<ir::Hash> hashes;
           for (const SharedKey& k : shared) hashes.push_back(k.key);
           wants = keysOf(hashes);
           for (std::size_t k = 0; k < wants.size(); ++k) names->emplace_back(hashes[k], wants[k]);
           std::ranges::sort(*names);
-          for (const SharedKey& k : shared) over.push_back(k.over < wants.size() ? wants[k.over] : 0);
+          for (const SharedKey& k : shared) {
+            over.push_back(k.over < wants.size() ? wants[k.over] : 0);
+            chain.push_back(k.chain < wants.size() ? wants[k.chain] : 0), before.push_back(k.before);
+          }
           if (options_.hostProducts)
             for (std::size_t k = 0; k < shared.size(); ++k) forms.emplace(wants[k], std::move(shared[k].form));
         }
         {
           std::lock_guard l(eM_);
           if (!in.job->ended) {
-            for (std::size_t k = 0; k < wants.size(); ++k) wants_.emplace(wants[k], Want{Where{e.job, e.stream, e.pos}, over[k]});
+            for (std::size_t k = 0; k < wants.size(); ++k) wants_.emplace(wants[k], Want{Where{e.job, e.stream, e.pos}, over[k], chain[k], before[k]});
             JobRt::Picks& picks = in.job->picks[{e.stream, e.pos}];
             picks.wants = std::move(wants), picks.forms = std::move(forms), picks.names = std::move(names);
           }
@@ -3807,7 +3886,7 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
       }
     }
   }
-  const std::uint32_t frames = source ? std::max(1u, source->frames(s.local, e.pos)) : 1;
+  const std::uint32_t frames = source ? std::max(s.sink && s.sink->ring() ? 1u : 0u, source->frames(s.local, e.pos)) : 1;
   source.reset();
   if (onCommitChecked_) onCommitChecked_(e.pos, e.att, c.commit);
   c.ns = now();
@@ -3842,7 +3921,9 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
       o.bytes = std::move(held);
     }
     try {
-      if (s.sink->ring() || s.sink->takesCounts()) {
+      if (!frames) {
+        // Nobody is shown it: it was made for what it leaves in the store.
+      } else if (s.sink->ring() || s.sink->takesCounts()) {
         o.position = s.given;
         o.count = frames;
         s.given += frames;

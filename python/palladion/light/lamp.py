@@ -71,9 +71,14 @@ _NOT_OF = {
         "size": f"a lamp is what it was made as: say size= where it is made, {_PANEL}",
         "angular_size": f"angular_size= is of a lamp far away, {_FAR[:-2]}, angular_size=.05)`",
         "power": _NO_UNITS, "illuminance": _NO_UNITS,
-        "casts_shadows": f"a lamp without a size= lights drawings, which cast none. For solids, {_PANEL}"},
+        "casts_shadows": f"a lamp without a size= lights drawings, which cast none. For solids, {_PANEL}",
+        **dict.fromkeys(("specular", "diffuse", "only", "exclude"), f"a lamp without a size= lights the drawings it is given to, "
+                        f"`fox.set_light(lamp)`, and this is said of one for solids, {_PANEL}")},
 }
 _UNITS = ("strength", "power", "illuminance")
+_SHARES = ("diffuse", "specular")  # numbers that multiply a part of its light on solids
+_THINGS = ("only", "exclude")
+_CONSTANT = ("angular_size", "casts_shadows", *_THINGS)
 
 
 def _word(name: str, doc: str) -> property:
@@ -102,13 +107,18 @@ class Lamp(Dot):
     What it lights casts shadows, the softer the larger the lamp is; `casts_shadows=False` leaves them out, for the whole film. A
     little light from all round, which `P.Scene(fill_light=0)` takes away, keeps them from being black.
 
+    `specular=` and `diffuse=` multiply, each by itself, what glints of its light and what of it lights matte things: with
+    `diffuse=0` it only sets glints, as an eye light does, and with `specular=0` it fills without a spot on what is polished.
+    `only=[her, chair]` lights those and all that is in them, `exclude=floor` everything but it; its shadows on them are then thrown by
+    those that it lights. Solids alone are lit so.
+
     It is moved, coloured, faded, grouped and copied as a dot is, and its light goes with it. Every number is its own:
     `lamp.strength = 2`, `lamp.set(size=(3, 1))`, `lamp.animate.set(strength=.5)`, `lamp.set(strength=1 + .1 * X.sin(9 * P.time()))`;
     `lamp.strength` itself is a tracker. Its `direction` and `size` are those it lights with, however it was turned and sized
     before. What draws it with a place of its own, a `P.Layer` or a figure, turns and sizes that further."""
 
     def __init__(self, at=None, *, direction=None, size=None, aim=None, color=None, strength=None, power=None, illuminance=None,
-                 front=None, reach=None, angular_size=None, casts_shadows=None, key: str | None = None, **later):
+                 front=None, reach=None, angular_size=None, casts_shadows=None, specular=None, diffuse=None, only=None, exclude=None, key: str | None = None, **later):
         for word in later:
             if word in ("radius", "angle"):
                 raise NotImplementedError(f"P.Lamp({word}=...) comes with the local lamps, which are not built yet. Until then a small "
@@ -116,7 +126,8 @@ class Lamp(Dot):
             raise TypeError(f"Lamp.__init__() got an unexpected keyword argument {word!r}")
         said = {name: v for name, v in (("direction", direction), ("size", size), ("aim", aim), ("strength", strength), ("power", power),
                                         ("illuminance", illuminance), ("front", front), ("reach", reach), ("angular_size", angular_size),
-                                        ("casts_shadows", casts_shadows)) if v is not None}
+                                        ("casts_shadows", casts_shadows), ("specular", specular), ("diffuse", diffuse), ("only", only),
+                                        ("exclude", exclude)) if v is not None}
         if at is None and size is not None and direction is None:
             raise ValueError(f"a panel stands at a place: {_PANEL}")
         if (at is None) == (direction is None):
@@ -138,16 +149,22 @@ class Lamp(Dot):
             self.always.move_to(at)
         elif kind == "panel":
             self.shift(as_point(at, "a lamp's place"))
-        self._angular_size = self._casts_shadows = None
+        self._angular_size = self._casts_shadows = self._only = self._exclude = None
         if angular_size is not None:
             self._constant("angular_size", angular_size)
         if kind != "near":
             self._constant("casts_shadows", casts_shadows)
+            for word in _THINGS:
+                if word in said:
+                    self._constant(word, said[word])
         self._unit = next((u for u in _UNITS if u in said), "strength")
         self._much = ValueTracker(_number(f"a lamp's {self._unit}", said.get(self._unit, 1.0)))
         self._stands_at, self._shines_at = _Things(*([at] if follows else [])), _Things()
         lamp = self._lamp = FormLamp(far=self.far)
         values = [self._much]
+        if kind != "near":
+            self._diffuse, self._specular = (ValueTracker(_number(f"a lamp's {word}", said.get(word, 1.0))) for word in _SHARES)
+            values += [self._diffuse, self._specular]
         if kind == "near":
             self._front = ValueTracker(_number("how far a lamp is before the picture", 1.5 if front is None else front, None))
             self._reach = ValueTracker(0.0 if reach is None else _number("a lamp's reach", reach))
@@ -186,18 +203,24 @@ class Lamp(Dot):
     size = _word("size", "A panel's (width, height), its own size included.")
     aim = _word("aim", "The point a panel shines at, or None where nobody said one. Set to a point, a value, or an object, which it "
                        "follows.")
+    specular = _word("specular", "How much of its light glints on solids: 1 what there is, 0 none, a tracker.")
+    diffuse = _word("diffuse", "How much of its light falls on the matte part of solids: 1 what there is, 0 none, a tracker.")
+    only = _word("only", "The solids that it lights, over the whole film, all that is in them too; None: every one.")
+    exclude = _word("exclude", "The solids that it doesn't light, over the whole film; None.")
     angular_size = _word("angular_size", "How wide a lamp far away looks, in radians, over the whole film.")
     casts_shadows = _word("casts_shadows", "Whether what it lights casts shadows, over the whole film: yes unless it says not to, or was put in place by "
                                            "`mirror_in`.")
 
     def _read_word(self, name: str):
-        if name in ("angular_size", "casts_shadows"):
+        if name in _THINGS:
+            return self.__dict__["_" + name]
+        if name in _CONSTANT:
             v, what = self.__dict__["_" + name], vars(vars(self).get("_real", self))
             if v is None and name == "casts_shadows" and self._kind != "near":
                 return "_mirrored" not in what
             return N.SUN_SIZE if v is None and self.far else v
         values = () if name == "aim" and not self.__dict__.get("_aimed") else self._values_of(name)
-        if name in _UNITS + ("front", "reach"):
+        if name in _UNITS + _SHARES + ("front", "reach"):
             return values[0] if values else None
         now = [t.value for t in values]
         if name in ("direction", "size") and now:
@@ -233,14 +256,14 @@ class Lamp(Dot):
         """The trackers of a word: none where this lamp has no such word."""
         held = self.__dict__
         values = ((held["_much"],) if name == held["_unit"] else () if name in _UNITS else
-                  (held["_" + name],) if "_" + name in held and name in ("front", "reach") else
+                  (held["_" + name],) if "_" + name in held and name in ("front", "reach", *_SHARES) else
                   held.get({"direction": "_toward", "size": "_sides", "aim": "_aim"}.get(name), ()))
         return tuple(self._vs.view(vars(t).get("_real", t)) for t in values) if is_view(self) else values
 
     def _write_word(self, name: str, value) -> None:
         if (why := _NOT_OF[self._kind].get(name)) is not None:
             raise ValueError(why)
-        if name in ("angular_size", "casts_shadows"):
+        if name in _CONSTANT:
             self._constant(name, value)
             return
         whole = is_view(self) or _IN_CALL and CALL.get() is not None
@@ -307,6 +330,12 @@ class Lamp(Dot):
                 raise ValueError(f"angular_size={value!r}: how wide the lamp looks, a number in radians, `2 * P.DEGREES`")
         if name == "casts_shadows" and value is not None and not isinstance(value, (bool, np.bool_)):
             raise ValueError(f"casts_shadows={value!r}: whether what the lamp lights casts shadows, True or False")
+        if name in _THINGS and value is not None:
+            value = tuple(value) if isinstance(value, (tuple, list)) else (value,)
+            if not value or not all(isinstance(v, Mobject) for v in value):
+                raise ValueError(f"{name}={value!r}: a thing of the scene, or a list of them")
+            if self.__dict__["_" + _THINGS[name == "only"]] is not None:
+                raise ValueError("only= and exclude= each say what a lamp lights: say one of them")
         _guard_edit(self)
         self.__dict__["_" + name] = value
 
@@ -499,7 +528,8 @@ def stand(compiler) -> None:
             lamp._lamp.translation = _unit([_now(t) for t in lamp._toward])
         elif lamp._unit != "strength":
             lamp._lamp.gain = lamp._lamp.base("gain") / (ONE if lamp._unit == "illuminance" else _flat_power(lamp))
-        for t in (*getattr(lamp, "_toward", ()), *getattr(lamp, "_sides", ()), *getattr(lamp, "_aim", ())):
+        for t in (*getattr(lamp, "_toward", ()), *getattr(lamp, "_sides", ()), *getattr(lamp, "_aim", ()),
+                  *(getattr(lamp, "_" + word) for word in _SHARES if "_" + word in vars(lamp))):
             if t.node.parent is lamp.node:  # one that something reads comes back by itself
                 lamp.node.children.remove(t.node)
                 t.node.parent = None
@@ -661,18 +691,22 @@ class _Place:
     def light(self) -> Light:
         lamp, (on, fades) = self.lamp, self._shown()
         much = mul(_now(lamp._much), fades)
+        things = {word: [x.node for m in them for x in vars(m).get("_real", m).get_family() if x.node is not None] for word in _THINGS if (them := getattr(lamp, "_" + word)) is not None}
         if lamp.far:
-            out = Light(kind="directional", angular_size=lamp._angular_size, casts_shadows=lamp.casts_shadows)
+            out = Light(kind="directional", angular_size=lamp._angular_size, casts_shadows=lamp.casts_shadows, **things)
             out.illuminance = mul(much, ONE if lamp._unit == "strength" else 1.0)
         else:
             sides, grown = [_now(t) for t in lamp._sides], self._larger()
             sides = [mul(v, grown) for v in sides]
             fixed = not any(map(is_expr, sides))
-            out = Light(kind="rectangle", size=sides if fixed and min(sides) > 0 else (1.0, 1.0), casts_shadows=lamp.casts_shadows)
+            out = Light(kind="rectangle", size=sides if fixed and min(sides) > 0 else (1.0, 1.0), casts_shadows=lamp.casts_shadows, **things)
             if not fixed:
                 out.scale = (*(X.maximum(v, 1e-4) for v in sides), 1.0)
             out.translation = tuple(self.at)
             out.power = much if lamp._unit == "power" else mul(much, mul(ONE if lamp._unit == "strength" else 1.0, self._measured()))
+        for word in _SHARES:
+            if is_expr(share := _now(getattr(lamp, "_" + word))) or share != 1:
+                setattr(out, word, share)
         self._turn(out)
         if is_expr(on) or on != 1:
             out.visible = on

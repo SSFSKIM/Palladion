@@ -13,9 +13,11 @@
 
 #include "choose.h"
 #include "exact.h"
+#include "palladion/graph/neighbours.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
+#include "palladion/render/sky/mirror.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/lit.h"
@@ -32,6 +34,8 @@ struct FramesAsk {
   std::optional<float> edges{};  // one of view.h's kEdgeContrasts; else the engine's
   float angle = 180;  // of a film's shutter
   bool pictures = false;  // cards in the world are read as pictures, by N5's 2D function
+  std::string mirror{};  // one of mirror.h's qualities; the engine's own where empty
+  bool beside = true;    // what is mirrored is shared with the frames beside each
 };
 struct FramesMade {
   std::string failure;            // "" where all came out
@@ -53,15 +57,25 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
       loop::register_output_kinds(r), loop::register_fused_outputs(r), view3d::register_raster_outputs(r);
       register_exact(r, many);
     };
-  loop::EngineJob job = source::make_job(device, ir::blake3(std::span<const std::uint8_t>()), "preview", [&](schema::PresetT& preset) {
+  const std::function<void(schema::PresetT&)> change = [&](schema::PresetT& preset) {
     auto& s = *preset.settings;
     s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps, s.shutter_angle = ask.film ? ask.angle : s.shutter_angle;
-    for (auto& line : preset.class_preferences)
+    for (auto& line : preset.class_preferences) {
+      if (!ask.mirror.empty() && (line->node == kSkyMirror || line->node == kMirrorRays)) line->implementations = {ask.mirror};
       if (ask.edges && view3d::cleans(line->node)) line->implementations = {view3d::edge_group(*ask.edges)};
+      if (line->node == graph::kRecord && !ask.beside) line->implementations.clear();
+      if (line->node == graph::kRecord && ask.beside && !ask.mirror.empty()) line->implementations = {ask.mirror};
+    }
     if (!many) return choose(preset, ask.group);
     for (auto& line : preset.class_preferences)
       if (line->node == kSkyLight) line->implementations = {ask.group};
-  }, parts);
+  };
+  loop::EngineJob job = source::make_job(device, ir::blake3(std::span<const std::uint8_t>()), "preview", change, parts);
+  if (const auto shaders = workers->brought.shaders) {
+    job.registry = source::add_shaders(*job.registry, shaders);
+    job.preset = source::make_preset("preview", *job.registry, device, change);
+    job.pipelines = source::warm_pipelines(*job.registry, *job.preset, device, job.pipelines.get());
+  }
   loop::EngineOptions options;
   options.poolThreads = ask.workers;
   std::mutex m;

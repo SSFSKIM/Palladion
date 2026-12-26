@@ -612,7 +612,7 @@ TEST(JobsGpu, APickFindsWhatStandsInTheWorldWhereTheCameraSeesIt) {
 }
 
 // A triangle that a rectangle lights, which no pass but the lit view's draws light of, and which casts a shadow.
-std::vector<std::uint8_t> lit_by_a_panel() {
+std::vector<std::uint8_t> lit_by_a_panel(bool in_mist = false, bool under_a_sky = false) {
   using P = S::PropertyId;
   et::Package p;
   p.t().root = p.frames(2);
@@ -624,6 +624,12 @@ std::vector<std::uint8_t> lit_by_a_panel() {
   p.base(panel, P::Power, et::constant({900}));
   auto& of = *p.pkg->composition->nodes[panel]->kind.AsLight();
   of.width = of.height = 1;
+  if (in_mist) p.density(S::DensityKind::Ball, true);
+  if (under_a_sky) {
+    const auto sky = p.light(0, S::LightKind::Sky);
+    p.base(sky, P::LightColor, et::constant({.8, .1, 0})), p.base(sky, P::HorizonColor, et::constant({.2, .3, .4})), p.base(sky, P::GroundColor, et::constant({.05, .05, .1}));
+    p.base(sky, P::Illuminance, et::constant({1}));
+  }
   ir::Diagnostics d;
   std::optional<ir::BuiltPackage> built = ir::build_package(p.wire(), d);
   if (!built) throw std::runtime_error("the test package does not build: " + et::messages(d));
@@ -679,6 +685,55 @@ std::vector<std::uint8_t> traded_squares() {
 }
 
 // Frames that look the same share a key, a picture and what the loop keeps for it. Whose pixels they are is each frame's own.
+// All the light of a frame (RenderSettings.light_samples) is the loop's to draw, in pictures alone; each count of samples is a picture of
+// its own, and what isn't followed yet is named, with no other picture in its place.
+TEST(JobsGpu, AllTheLightIsForPicturesAndNamesWhatItCannotFollow) {
+  if (!have_loop_device()) GTEST_SKIP();
+  {
+    palladion::gpu::DeviceOptions o;
+    if (const char* name = std::getenv("PALLADION_GPU_ADAPTER")) o.adapter = name;
+    o.rays = true;
+    const auto device = palladion::gpu::Device::create(o);
+    if (!device || !device->facts().rays.enabled) GTEST_SKIP() << "the device traces no rays";
+  }
+  Daemon daemon;
+  const fs::path plain = daemon.dir / "plain.pldn", mist = daemon.dir / "mist.pldn", out = daemon.dir / "picture.png";
+  const std::string plain_hash = write_package(plain, lit_by_a_panel(false, true)), mist_hash = write_package(mist, lit_by_a_panel(true));
+  const auto settings = [](flatbuffers::FlatBufferBuilder& b, std::uint32_t samples) {
+    return W::CreateRenderSettingsDirect(b, "preview", 320, 180, nullptr, 0, 0, nullptr, nullptr, samples);
+  };
+  const auto draw = [&](const fs::path& of, const std::string& hash, std::uint32_t samples, const char* renderer = nullptr) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateFrameRequestDirect(b, schema_id(), of.c_str(), hash.c_str(), settings(b, samples), 0, out.c_str(), false, renderer));
+    const auto* r = daemon.call<W::FrameReply>("frame", b);
+    EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    EXPECT_EQ(r->renderer()->str(), "loop");
+    EXPECT_EQ(r->backend_errors(), 0u);
+    std::ifstream file(out, std::ios::binary);
+    return std::pair{r->render_key()->str(), std::string(std::istreambuf_iterator<char>(file), {})};
+  };
+  const auto few = draw(plain, plain_hash, 16), more = draw(plain, plain_hash, 64), again = draw(plain, plain_hash, 16), without = draw(plain, plain_hash, 0, "loop");
+  EXPECT_EQ(again, few);
+  draw(plain, plain_hash, 2048);  // of many parts, more than are described at once
+  {  // several frames are described by another worker than one: with the same light
+    flatbuffers::FlatBufferBuilder b;
+    const std::vector frames{W::CreateFrameDescriptor(b, 0), W::CreateFrameDescriptor(b, 1)};
+    b.Finish(W::CreateKeysRequestDirect(b, schema_id(), plain.c_str(), settings(b, 16), &frames, plain_hash.c_str()));
+    const auto* r = daemon.call<W::KeysReply>("keys", b);
+    ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    EXPECT_EQ(r->render_keys()->Get(0)->str(), few.first);
+  }
+  EXPECT_EQ((std::set{few.first, more.first, without.first}).size(), 3u);
+  EXPECT_EQ((std::set{few.second, more.second, without.second}).size(), 3u);
+  fs::remove(out);
+  expect_refused([&] { draw(mist, mist_hash, 16); }, "ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a frame with light or mist in the air");
+  EXPECT_FALSE(fs::exists(out));
+  expect_refused([&] { draw(plain, plain_hash, 16, "present"); }, "ALL_LIGHT_UNSUPPORTED");
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateEncodeRequestDirect(b, schema_id(), plain.c_str(), plain_hash.c_str(), settings(b, 16), (daemon.dir / "video.mkv").c_str(), "readback"));
+  expect_refused([&] { daemon.call<W::EncodeReply>("encode", b); }, "ALL_LIGHT_UNSUPPORTED");
+}
+
 TEST(JobsGpu, FramesThatLookTheSameHaveIdsOfTheirOwn) {
   if (!have_device()) GTEST_SKIP();
   Daemon daemon;

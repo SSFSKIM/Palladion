@@ -305,7 +305,12 @@ struct KeptRound : IKept {
         if (s.index == kFirstSurface) return first(p);
         return s.index < round.room ? dot(aroundOf(round.rest[s.index].xy), weight) : 0.0;
     }
-    float first(int2 q) { return dot(round.part.Load(int3(q, 0)), weight); }
+    Knots knots() {
+        const Knots o = { round.knots, uint2(round.size & 0xffffu, round.size >> 16) };
+        return o;
+    }
+    bool between(int2 q) { return uint64_t(round.knots) != 0u && !knots().apart(q); }
+    float first(int2 q) { return between(q) ? knots().between(q, weight).x : dot(round.part.Load(int3(q, 0)), weight); }
     float least() { return 1e-3; }
 }
 #endif
@@ -318,6 +323,10 @@ Amount openness<let Longer : bool>(Lit* lit, int2 p, Surface s, inout Near near,
     AroundLight* c = aroundOf(lit);
     const float fill = lightLuminance(c->fill.rgb) * max(1.0 + dot(c->lean.xyz, s.normal), 0.0);
     const KeptRound kept = { lit->around, float4(lightLuminance(c->overhead.rgb), lightLuminance(c->horizon.rgb), lightLuminance(c->ground.rgb), fill) / whole };
+    if (s.index == kFirstSurface && kept.between(p)) {  // which has no grain, and says itself how it changes
+        const float3 v = kept.knots().between(p, kept.weight);
+        return Amount(v.x, v.yz).held(0.0, 1.0);
+    }
     return fitted<KeptRound, Longer>(lit, p, s, near, kept, 2u, 0.05, fits).held(0.0, 1.0);
 #else
     return Amount(1.0);

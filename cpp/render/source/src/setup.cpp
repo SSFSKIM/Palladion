@@ -6,6 +6,7 @@
 #include <thread>
 #include <utility>
 
+#include "palladion/eval/shaders.h"
 #include "palladion/gpu/gpu.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/key.h"
@@ -27,7 +28,9 @@
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/materials/materials.h"
 #include "palladion/render/materials/space.h"
+#include "palladion/render/sky/mirror.h"
 #include "palladion/render/sky/sky.h"
+#include "palladion/render/traced/traced.h"
 #include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/glow.h"
@@ -99,6 +102,9 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
     view3d::register_lit_kind(r), view3d::register_lit(r, view3d::ViewStorage::Stored, view3d::TileResolve::PerFrame, cards);
     if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r);
+    // Its kernels are not on Metal yet: there polished things mirror the sky and the lamps alone.
+    if (parts.rays && cls == gpu::DeviceClass::VulkanCore) sky::register_mirror(r);
+    if (parts.rays && parts.traced) traced::register_traced(r);
   }
   if (parts.folds) {
     parts.folds(r);
@@ -136,7 +142,8 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
   graph::Registry r(base);
   package::add_shaders(r, shaders);
   materials::add_space(r, shaders);
-  materials::add_materials(r, std::move(shaders), reads_cards(base));
+  materials::add_materials(r, shaders, reads_cards(base));
+  if (shaders && std::ranges::any_of(shaders->shaders(), [](const auto& s) { return eval::on_surface(s.point); })) sky::add_mirror_materials(r);
   return r.freeze();
 }
 
@@ -175,6 +182,13 @@ std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::Regist
   graph::Registry r(base);
   const view3d::ShutterOptions with{.cards = reads_cards(base)};
   register_two_views(r, with), view3d::register_shutter_codes(r, with);
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_all_light(const graph::RegistrySnapshot& base) {
+  if (!base.kind(rays::kSceneRays)) return nullptr;
+  graph::Registry r(base);
+  traced::register_traced(r);
   return r.freeze();
 }
 

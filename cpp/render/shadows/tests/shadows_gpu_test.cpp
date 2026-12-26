@@ -125,6 +125,29 @@ TEST(ShadowsGpu, ABallsShadowIsWhatHidesIt) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A lamp nearly all of which is under a surface's horizon still says of every pixel whether what shows of it is hidden: behind a
+// wall none of the floor is lit, and behind half a wall half of it.
+TEST(ShadowsGpu, OfALampUnderTheHorizonWhatIsAboveItIsAsked) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 640, w.ask->height = 360;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  const Box floor{{0, 0, -.5f}, {1.2f, .9f, .5f}}, whole{{1.4f, 0, 0}, {.01f, 4, 2}}, half{{1.4f, 2, 0}, {.01f, 2, 2}};
+  const std::vector<scene::Lamp> lamps{ball({3, 0, -.11f}, .12f), ball({2.4f, .2f, -.35f}, .5f), sun({1, 0, -.045f}, .1f)};
+  for (const Box& wall : {whole, half}) {
+    const auto d = above({box(floor), box(wall)}, lamps);
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    for (U j = 0; j < lamps.size(); ++j) {
+      const CastLamp l = cast_lamp(lamps[j], 0);
+      const Off o = off(w, [&](std::array<double, 2> at) { return summed(l, at, [&](const double (&v)[3]) { return std::abs(at[1] + v[1] * (wall.at[0] - at[0]) / v[0] - wall.at[1]) < wall.half[1] ? 0. : 1.; }); }, j);
+      std::printf("[shadows] %s wall, lamp %u: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", wall.at[1] == 0 ? "a whole" : "half a", j, o.mean, o.worst, o.pixels, o.half);
+      EXPECT_LT(o.mean, .01);
+      EXPECT_LT(o.worst, .25);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A lamp in a box of its own, solid or glass: the box is in no way of this lamp's light and in that of another, and a plate
 // beyond it is in both.
 TEST(ShadowsGpu, WhatALampStandsInTakesNoneOfItsLight) {
@@ -795,6 +818,7 @@ TEST(ShadowsGpu, AHeapIsNearWhatManyRaysFind) {
 // as if they were for all.
 TEST(ShadowsGpu, LampsForSomeThingsAreNearWhatManyRaysFind) {
   PLD_SHADOWS_OPEN(dev);
+  if (dev->deviceClass() == gpu::DeviceClass::AppleTile && std::getenv("MTL_SHADER_VALIDATION")) GTEST_SKIP() << "with checked shaders 256 rays a surface outlast the watchdog";
   const auto all = heap(11, 4, 5);
   const std::vector<ir::DrawLamps> rows{{0b10111, 0b10101}, {0b01101, 0b01111}, {0b11010, 0b11010}};
   std::vector<std::uint16_t> of(all->scene3->draw_count);
@@ -1125,6 +1149,35 @@ TEST(LampChanges, AreTheLeastAndTheGreatestShare) {
     EXPECT_LT(unseen, changing / 5);
     EXPECT_LT(over / changing, .15);  // it says how wide a step is, no more
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A lamp that turns within the shutter throws a shadow that is there and gone though no thing moves.
+TEST(LampChanges, GoByTheLampToo) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 320, w.ask->height = 180, w.ask->whole = true, w.ask->changes = true;
+  ASSERT_NO_FATAL_FAILURE(w.open(8));
+  auto lamp = sun({.5f, 0, 1}, .02f);
+  std::vector<scene::LampValue> at(8, lamp.value.values[0]);
+  for (U k = 0; k < 4; ++k) at[k].direction = {-.5f, 0, 1};
+  lamp.value = decltype(lamp.value)::of(at);
+  const auto answers = std::make_shared<scene::ShaderCall>();
+  answers->point = schema::ShaderPoint::PaintedSurface;
+  std::vector<scene::Draw3> draws{box(kFloor), box({{0, 0, .5f}, {.2f, .2f, .01f}})};
+  draws[0].shader = answers;
+  const auto d = above(draws, {lamp});
+  ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+  ASSERT_EQ(w.changed.size(), 2 * w.seen.size());
+  U comes = 0, half = 0;
+  for (std::size_t k = 0; k < w.seen.size(); ++k) {
+    if (std::abs(w.seen[k].arrives[0] - .5f) > .02f) continue;
+    const U word = w.changed[2 * k];  // half of the time all of the lamp, and half none
+    ++half, comes += (word >> 19 & 3) == 3 && std::abs(int(word & 127) - 63) < 4 && std::abs(int(word >> 7 & 127) - 63) < 4;
+  }
+  std::printf("[shadows] a lamp that turns: %u places in its shadow for half the time, %u are told so\n", half, comes);
+  EXPECT_GT(half, 300u);
+  EXPECT_GT(comes, half * 9 / 10);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

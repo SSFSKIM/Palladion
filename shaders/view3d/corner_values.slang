@@ -11,7 +11,8 @@ struct ImageHead {
     uint color;          // as uv: linear r, g, b and opacity at each corner, or 0
     uint value, stride;  // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
     float scale, shift;  // which make its place in the colours of it
-    uint sky;            // whether the image is a sky's, which is read by the direction from the middle of what shows it
+    uint kinds;          // 1 where its image is a sky's, which is read by the direction from the middle of what shows it; and 1 << the
+                         // kind of each of its images whose kind comes after Cut, for which a look's flags have no room
 };
 
 PER_PIXEL float2 cornerUv(ImageHead h, uint* vertices, uint i, uint set) {
@@ -46,4 +47,15 @@ PER_PIXEL float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, o
     const float3 w = n * s;
     wx = (nx - w * (nx.x + nx.y + nx.z)) * s, wy = (ny - w * (ny.x + ny.y + ny.z)) * s;
     return w;
+}
+// The shares at the place of the triangle that is nearest in the picture to a place `w` just outside of it, where the middle of a
+// pixel may lie that sees it. Setting to nothing the shares below nothing would slide it along a long thin triangle, by as much of
+// the triangle's length as it lies outside by of its width.
+PER_PIXEL float3 nearestIn(float3 w, float3 wx, float3 wy) {
+    [ForceUnroll] for (uint i = 0u; i < 3u; ++i) {
+        const float2 up = float2(wx[i], wy[i]);  // the way in which this share grows
+        w += (up.x * wx + up.y * wy) * (max(-w[i], 0.0) / max(dot(up, up), 1e-30));
+    }
+    w = max(w, 0.0);  // past a corner
+    return w / max(w.x + w.y + w.z, 1e-30);
 }

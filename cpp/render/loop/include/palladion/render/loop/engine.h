@@ -45,8 +45,11 @@
 // wanted, unless it was last kept under a different one. Everything else is kept: drawn into the frame's own slots, where
 // views are recycled and scratch is shared, and gone with the frame. What a position chose holds for its later
 // attempts, so a replay has the units it had, unless the store has the key by then. A key the store holds or an attempt
-// is making is read, whatever the job. A product the store has no room for takes the place of those nothing pins,
-// before it is asked for and no more of them than it needs: first what no described position wants, then the rest, each
+// is making is read, whatever the job. A product of a form that is for later (graph::Form::for_later), such as a sum that
+// more is added to, is stored though nobody wants it yet, but for one that the position itself goes on from. After its job was stopped
+// no described position wants the last one either, and it leaves as others do. A product the store has no room for takes the place of those nothing pins,
+// before it is asked for and no more of them than it needs: first what is for later and has one after it, stored and trusted,
+// that was made from it, also where the frame that asks could want it; then what no described position wants, then the rest, each
 // least recently used first, and never what its own frame may still ask for. Where that makes no room, and nothing in
 // flight could make it, it is kept rather than waited for. Two limits override the choice: a product that would take
 // what one frame pins past the derived budget is kept, and a master's frame that its budget, or the
@@ -129,7 +132,8 @@ class JobSource {
   virtual ~JobSource() = default;
   // An exception it throws, or a null return, is a refusal of the position (Described::refusal).
   virtual std::shared_ptr<const Described> describe(std::uint32_t stream, std::uint32_t pos) = 0;
-  // How many equal frames in a row the position stands for: it is described and drawn once, and put out that many times.
+  // How many equal frames in a row the position stands for: it is described and drawn once, and put out that many times. 0,
+  // where the stream's sink reads bytes: it is made for what it leaves in the store, and nobody is shown it.
   // The same answer for the whole job, from any thread, and it throws nothing. Only a proof that nothing drawn changes
   // over the whole of them (scene::OpenedScene::runs), or an equal key at every one of them, makes a run, never equal
   // keys at its ends alone.
@@ -294,6 +298,11 @@ class Engine {
   // Failure::Instantiation, by name).
   Failure failure(JobId job);
   std::string failureText(JobId job);
+  // How much of what a description makes for later (graph::Form::for_later) is there to go on from: how many products were made,
+  // each from the one before, up to the last one that is stored and trusted; 0: none is. Of several such chains, the least.
+  // `preset`, `registry`, `epoch`: its job's. For a source whose positions leave such products to the next one (frames() is 0):
+  // of a job that was stopped and is asked for again, those before that one have nothing left to make. Any thread.
+  std::uint32_t standing(const Described& d, const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, const ir::Hash& epoch) const;
   // Whether an error of the kind that can end a job as Impossible or Instantiation came up in it: an answer the layer's
   // contract rules out, state the engine should have had, or a source or a loader that threw. Where none did, what the job
   // asked for is what ended it, and another renderer may well draw it.
@@ -455,6 +464,8 @@ class Engine {
     bool later = false;
   };
   Room makeRoom(std::uint64_t bytes, const Where& at, bool ahead = false);
+  // Under coreM_ and eM_: takes out of `keys` what is for later (Want::chain) and has one after it among them, stored and trusted.
+  void leaveLast(std::vector<Key>& keys) const;
   void makeRoomAhead();  // on the reaper's thread: what is missing of a quarter of the store, free for the next request
   void evictProducts();  // Device pressure: retire store-only generations before the layer's reclaim
   void doSubmit(const Effect& e);
@@ -579,6 +590,9 @@ class Engine {
   struct Want {
     Where at;
     Key over = 0;  // the nearest product that every reader of this one there is under; 0: none
+    // Of a form that is for later: the first of those that it was made from one after another, or itself, and how many they are.
+    Key chain = 0;
+    std::uint32_t before = 0;
   };
   std::multimap<Key, Want> wants_;  // the products each described position not yet committed can ask for
   // Products kept of late and who kept them, oldest first: as many as this, or twice what the described positions can ask

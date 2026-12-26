@@ -172,6 +172,8 @@ def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool) -> ModelSurfa
     node = Surface(mesh=piece.mesh, uvs=uvs, uvs2=uvs2, tangents=tangents, double_sided=m.double_sided, key=key, type_name="ModelSurface")
     node.base_color, node.opacity, node.metalness, node.roughness = (
         m.color, 0.0 if hidden else m.opacity, m.metalness, m.roughness)
+    if m.specular != 1:
+        node.specular = m.specular
     node.closed, node.skin = piece.body, piece.together
     if any(m.emission):
         put(node, m.emission, m.strength)

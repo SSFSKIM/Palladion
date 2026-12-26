@@ -200,6 +200,16 @@ class SurfaceHandle(Deep, SpaceHandle):
         self._set_shine("metalness", value)
 
     @property
+    def specular(self):
+        """How much white gloss lies on what of it is no metal: 1 as on paint, glass or skin, 0 none at any angle, as on velvet
+        or dry earth, above 1 more than those have, up to 25, a mirror. A number, or an `ImagePaint`."""
+        return self._shine("specular")
+
+    @specular.setter
+    def specular(self, value) -> None:
+        self._set_shine("specular", value)
+
+    @property
     def normal(self):
         """The `ImagePaint` that says which way it faces at each place, or None."""
         return worn(self.node, "normal")
@@ -401,17 +411,18 @@ def _value(node, color_by, what: str) -> str:
 
 
 def surface_look(node, what: str, *, material, color, default, color_by=None, palette=None, color_range=None, metalness=0.0,
-                 roughness=0.5, normal=None, occlusion=None, emission=None, emission_strength=1, unlit: bool = False,
+                 roughness=0.5, specular=1.0, normal=None, occlusion=None, emission=None, emission_strength=1, unlit: bool = False,
                  closes=(False, False)) -> None:
     """What `node` is made of: a `ShaderMaterial`, or its colour and how it shines, each a number or an image."""
     if material is None:
         surface_color(node, what, color=color, default=default, color_by=color_by, palette=palette, color_range=color_range, closes=closes)
-        finish(node, what, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion, emission=emission,
+        finish(node, what, metalness=metalness, roughness=roughness, specular=specular, normal=normal, occlusion=occlusion, emission=emission,
                emission_strength=emission_strength, unlit=unlit, closes=closes)
         return
     beside = {"color": isinstance(color, ImagePaint), "color_by": color_by is not None, "palette": palette is not None,
               "color_range": color_range is not None, "metalness": isinstance(metalness, ImagePaint) or metalness != 0.0,
               "roughness": isinstance(roughness, ImagePaint) or roughness != 0.5, "normal": normal is not None,
+              "specular": isinstance(specular, ImagePaint) or specular != 1.0,
               "occlusion": occlusion is not None, "emission": emission is not None, "unlit": unlit}
     if (stated := [name for name, is_stated in beside.items() if is_stated]):
         refuse_beside(what, stated[0], material)

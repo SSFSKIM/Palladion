@@ -244,7 +244,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
   given.output = fixed({Domain::Data, Structure::Records, Coverage::None, {}});
   ASSERT_TRUE(r.add_kind(std::move(given), &why)) << why;
   Implementation g;
-  g.kind = kCheckPlaces, g.id = "given", g.classes = {gpu::DeviceClass::VulkanCore}, g.forms = {kLightPlacesForm, "", {}};
+  g.kind = kCheckPlaces, g.id = "given", g.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}, g.forms = {kLightPlacesForm, "", {}};
   g.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
     Fragment f;
     f.cpu = true;
@@ -269,7 +269,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
   };
   g.exec.record = [size](RecordContext& c) { c.list.copy(c.pass, 0, 0, size()); };
   ASSERT_TRUE(r.add_implementation(std::move(g), &why)) << why;
-  ASSERT_TRUE(r.prefer(kCheckPlaces, gpu::DeviceClass::VulkanCore, {"given"}, &why)) << why;
+  for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) ASSERT_TRUE(r.prefer(kCheckPlaces, cls, {"given"}, &why)) << why;
 }
 
 /// A device with what stays on it from frame to frame: the pipelines, the meshes and what is learned.
