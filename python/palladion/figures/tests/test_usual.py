@@ -101,6 +101,21 @@ def test_an_arm_keeps_out_of_a_body_and_from_between_a_face_and_the_camera():
     assert arms.ease(plain, 1.0, zero, one, was=1.5)[1][0, 0] >= by[0, 0]  # it stays nearer to where it was
 
 
+def test_a_limb_without_an_elbow_has_the_same_reasons():
+    row = (np.array((-3.5, 0, 0)), np.zeros(3), np.array((0, 0, 1.0)), (0.0, 0.0), 0.0, 0.0, np.array([(-.9, 0, 0, .4)]), np.array([(.5, -3, 0, 0, 1, 0, .5)]), (0, 0, 0))
+    places = arms.Places.of([row, row], 0.0)
+    cost, by = arms.ease(places, 1.0, np.zeros((3, 3)), np.repeat(np.eye(3)[None], 3, 0))
+    free, _ = arms.ease(arms.Places.of([(*row[:6], row[6][:0], row[7][:0], row[8])], 0.0), 1.0, np.zeros((1, 3)), np.eye(3)[None])
+    assert cost.shape == (3, 2) and np.all(by == 0) and np.all(cost > free[0, 0] + .5)
+
+
+def test_a_thing_before_a_face_costs_as_an_arm_does():
+    sheet, line = np.random.default_rng(0).uniform(-1, 1, (24, 3)) * (1, .01, 1), np.array([(0, 2.0, 0, 0, -1.0, 0, .5)])
+    none = np.zeros((0, 4))
+    assert arms.thing_in_way(sheet, none, line, 1.0) > .5
+    assert arms.thing_in_way(sheet + (4, 0, 0), none, line, 1.0) == arms.thing_in_way(sheet + (0, 5, 0), none, line, 1.0) == 0
+
+
 def test_the_side_of_a_thing_that_a_place_is_on():
     head = skin.of(P.Group(P.Box(.04, .09, .04, bevel=.004), P.Cylinder(radius=.011, height=.25, direction=(1, 0, 0)).shift((-.14, 0, 0))))
     assert np.allclose(np.abs(skin.side_of(head, np.array((0, -.045, 0)))), (0, 1, 0), atol=.02)
@@ -124,6 +139,33 @@ def test_a_hammer_strikes_with_its_face_level(file):
     assert np.allclose(way, (0, 0, -1), atol=.02)
 
 
+def test_a_place_far_out_on_a_cover_looks_straight_out(file):
+    from palladion.rig import holding
+
+    s, girl, at = P.Scene(), P.Figure(file, alive=0), np.array((-.2, -.38, 1.1))
+    book = P.Box(.16, .02, .22).move_to(at)
+    s.add(girl, book)
+    s.play(P.Act(girl, {.8: {R: {"at": book, "holds": book}}, 1.6: {R: {"at": (-.1, -.42, 1.2), "with": tuple(at + (.06, -.01, .09)), "aims": "up"}}}))
+    assert np.allclose(holding.turned(holding.holding(book).now()[1], (0.0, -1.0, 0.0)), (0, 0, 1), atol=.03)
+
+
+def test_an_elbow_that_went_out_by_itself_comes_home_and_one_that_was_told_stays(file):
+    names = [("right elbow", k) for k in "xyz"]
+    for told in (False, True):
+        s, girl = P.Scene(), P.Figure(file, alive=0)
+        ball = P.Sphere(radius=.03).move_to((.25, -.3, 1.25))
+        s.add(girl, ball)
+        s.play(P.Act(girl, {.8: {R: {"at": ball, "holds": ball}, **({"right elbow": "out"} if told else {})}, 1.6: {R: {"at": (.3, -.25, 1.3), "holds": None}}}))
+        went = girl._starts([])
+        s.play(P.Act(girl, {.8: {R: {"at": (-.2, -.4, 1.2)}}}))
+        now = girl._starts([])
+        assert now.get((R, ("eased",)), 0) == 0
+        if told:
+            assert [went.get(n, 0) for n in names] == [now.get(n, 0) for n in names] and any(now.get(n) for n in names)
+        else:
+            assert went.get((R, ("eased",)), 0) == 1 and not any(now.get(n) for n in names)
+
+
 def _two(file):
     s, boy, girl = P.Scene(), P.Figure(file, alive=0, key="boy").shift((-.45, 0, 0)), P.Figure(file, alive=0, key="girl").shift((.45, 0, 0))
     mug = P.Cylinder(radius=.032, height=.09).move_to((-.35, -.36, 1.05))
@@ -139,6 +181,17 @@ def test_what_is_given_is_held_out_between_the_two_below_their_faces(file):
     assert -.2 < x < .25 and y < -.1 and .8 < z < face - .25, (x, y, z)
     s.play(P.Act(girl, {.7: {R: {"at": mug, "holds": mug}}, 1.6: {R: {"at": (.3, -.3, 1.2)}}}), P.Act(boy, {1.2: {L: None}}))
     assert np.allclose(mug.get_center(), (.3, -.3, 1.2), atol=5e-3)
+
+
+def test_what_is_given_is_moved_by_the_givers_own_ways_and_where_they_stand_then(file):
+    ends = []
+    for by in ((0, 0, 0), (.1, 0, 0)):
+        s, boy, girl, mug = _two(file)
+        group = P.Group(boy, girl, mug).rotate(P.PI / 2, axis=(0, 0, 1), about_point=P.ORIGIN)
+        s.add(group)
+        s.play(P.Act(boy, {.8: {L: {"at": mug, "holds": mug}}, 1.6: {L: {"gives": girl, "by": by}}}))
+        ends.append(np.array(mug.get_center()))
+    assert np.allclose(ends[1] - ends[0], (0, .1, 0), atol=.004)
 
 
 def test_giving_needs_a_thing_and_somebody(file):
@@ -157,6 +210,11 @@ def test_a_field_leaves_no_part_out(hand):
     far = np.min([f(q) for f in each], 0)
     near = far < .05  # further out a field only says about how far
     assert near.sum() > 50 and np.allclose(whole(q)[near], far[near], atol=.012)
+
+
+def test_a_thin_part_does_not_hide_how_deep_a_place_is_in_a_thick_one():
+    both = skin.Field(skin.of(P.Group(P.Box(.3, .3, .01), P.Box(.08, .08, .08))), (0.0, 0.0, 0.0), .3)
+    assert both(np.array([0, 0, .001])) < -.03
 
 
 def test_two_hands_bow_a_body_no_further_than_one(file):

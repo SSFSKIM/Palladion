@@ -116,7 +116,7 @@ def ease(places: Places, long: float, at, L, clear: bool = True, some=ROUND_TO, 
         whole = [shoulder[:, :, None] + k * (elbow - shoulder[:, :, None]) for k in UPPER] if places.side else []
         whole += [elbow + k * (0.0 - elbow) for k in LOWER]
         spots = np.stack([*whole, *(np.broadcast_to(np.array([k * long, 0.0, .1 * long]), elbow.shape) for k in HAND)], 3)  # m x n x by x spots x 3
-        thick = np.where(np.arange(spots.shape[3]) < len(whole), .5 * THICK * (upper + lower)[:, None] / 2 if places.side else .3 * long, .15 * long)
+        thick = np.where(np.arange(spots.shape[3]) < len(whole), .5 * THICK * (upper + lower)[:, None] / 2 if places.side else np.full((n, 1), .3 * long), .15 * long)  # n x spots
         for k in range(places.balls.shape[1]):
             r = places.balls[:, k, 3]
             if not (r > 0).any():
@@ -143,12 +143,19 @@ def ease(places: Places, long: float, at, L, clear: bool = True, some=ROUND_TO, 
     return np.take_along_axis(cost, best[..., None], -1)[..., 0] + over + places.dear, by[best]
 
 
-def thing_in_way(points, balls, long: float) -> float:
-    """What it costs that a thing itself, by some points of its skin, is in what an arm keeps out of."""
-    if not len(balls) or not len(points):
+def thing_in_way(points, balls, lines, long: float) -> float:
+    """What it costs that a thing itself, by some points of its skin, is in what an arm keeps out of (`balls`, k x 4), or before a face (`lines`, k x 7, as `Places` has them)."""
+    if not len(points):
         return 0.0
-    deep = .9 * balls[:, 3] - np.linalg.norm(points[:, None] - balls[None, :, :3], axis=-1)
-    return IN_WAY * float(np.maximum(deep, 0.0).max()) / long
+    cost = 0.0
+    if len(balls):
+        cost += IN_WAY * float(np.maximum(.9 * balls[:, 3] - np.linalg.norm(points[:, None] - balls[None, :, :3], axis=-1), 0.0).max()) / long
+    if len(lines):
+        q, r = points[:, None] - lines[None, :, :3], np.maximum(lines[:, 6], 1e-9)
+        along = (q * lines[:, 3:6]).sum(-1)
+        off = np.linalg.norm(q - along[..., None] * lines[:, 3:6], axis=-1)
+        cost += HIDES * float((np.clip(1.1 - off / r, 0.0, 1.0) * (along > .3 * r)).max())
+    return cost
 
 
 def cost(places: Places | None, long: float, at, L, clear: bool = True, some=ROUND_TO) -> np.ndarray:

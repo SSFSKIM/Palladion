@@ -133,8 +133,8 @@ class Field:
         best = np.full(len(grid), np.inf)
         for t, closed in sorted(bits, key=lambda b: -np.ptp(b[0].reshape(-1, 3), 0).max()):  # the largest first: most of the others are only near for a few cells
             p = t.reshape(-1, 3)
-            away = np.maximum(np.maximum(p.min(0) - grid, grid - p.max(0)), 0.0)
-            some = np.nonzero((away * away).sum(1) < best * np.abs(best))[0] if np.isfinite(best[0]) else np.arange(len(grid))
+            away = (np.maximum(np.maximum(p.min(0) - grid, grid - p.max(0)), 0.0) ** 2).sum(1)
+            some = np.nonzero((away < best * np.abs(best)) | (away == 0))[0] if np.isfinite(best[0]) and (closed or seen_from is None) else np.arange(len(grid))  # in a box it may be deeper in this body than in another
             if len(some):
                 best[some] = np.minimum(best[some], _far(t, closed, grid[some], seen_from))
         self.values = best.reshape(CELLS, CELLS, CELLS)
