@@ -36,7 +36,7 @@ inline constexpr char kLampSharesKind[] = "engine.lamp_shares";
 /// The same product for the second view of a shutter, at about a quarter of the cost: each surface takes the light of the
 /// first view's where it stood there, and only one that finds none asks rays.
 inline constexpr char kLampSharesFromFirst[] = "engine.lamp_shares.from_first";
-inline constexpr char kCoarser[] = "engine.surfaces.coarser";
+inline constexpr char kCoarser[] = "engine.surfaces.coarser", kJoins[] = "engine.surfaces.joins", kJoinsForm[] = "surface_joins.v1", kLampSharesFromCoarser[] = "engine.lamp_shares.from_coarser";
 /// The product's form, and what its reader takes of it, are view3d/lit.h's.
 using view3d::casting_lamps, view3d::kLampSharesForm, view3d::kMostNodes, view3d::kNodeLamps;
 

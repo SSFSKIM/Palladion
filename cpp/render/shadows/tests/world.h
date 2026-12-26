@@ -253,7 +253,7 @@ struct World {
     p->settings->output_width = ask->width, p->settings->output_height = ask->height;
     p->settings->samples_3d = 4;
     for (auto& line : p->class_preferences)
-      if (line->node == kLampSharesKind || line->node == kLampSharesFromFirst) line->implementations = {group_of(ask->rays)};
+      if (line->node == kLampSharesKind || line->node == kLampSharesFromFirst || line->node == kLampSharesFromCoarser) line->implementations = {group_of(ask->rays)};
     settings = std::make_shared<const schema::PresetSettingsT>(*p->settings);
     preset = resolve_preset(*p, *registry, d.deviceClass(), d.facts(), &why);
     ASSERT_TRUE(preset) << why;

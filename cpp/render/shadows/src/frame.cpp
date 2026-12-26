@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <numbers>
@@ -301,12 +300,9 @@ void put_carries(const scene::Scene3& s, std::uint32_t step, std::uint32_t from,
 }
 
 void put_was(const view3d::SurfaceCamera& first, const scene::Scene3& s, std::uint32_t step, std::uint32_t from,
-             std::span<const std::uint32_t> chunks, const view3d::Copies* copies, std::byte* to, std::uint32_t by) {
+             std::span<const std::uint32_t> chunks, const view3d::Copies* copies, std::byte* to) {
   Was w{};
-  w.camera = first, w.by = by;
-  // Of the light, between the four places about a surface: past it their edge is narrower than some four of them.
-  static const char* said = std::getenv("PLD_COARSER_SPREAD");  // the trial's
-  w.spread = said ? std::strtof(said, nullptr) : .25f;
+  w.camera = first;
   const auto three = [](const float (&v)[3]) { return D3{v[0], v[1], v[2]}; };
   const D3 columns[3]{three(first.across), three(first.down), three(first.ahead)};
   D3 rows[3];
@@ -319,7 +315,6 @@ void put_was(const view3d::SurfaceCamera& first, const scene::Scene3& s, std::ui
   w.moves = moved(s, step, from), w.draws = w.moves ? s.draw_count : 0;
   if (copies) w.copies = copies->seen_at(step, {&from, 1});
   std::memcpy(to, &w, sizeof w), to += sizeof w;
-  if (by != 1) std::memcpy(to, chunks.data(), chunks.size_bytes());
   if (!w.moves) return;
   put_carries(s, step, from, to), to += 48 * s.draw_count;
   std::memcpy(to, chunks.data(), chunks.size_bytes());
