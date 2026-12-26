@@ -1355,7 +1355,8 @@ bool Preparer::paints(std::uint32_t i) {
   const std::uint32_t inside = inside_of(*comp_->nodes()->Get(i));
   if (const std::uint32_t material = material_of(*comp_->nodes()->Get(i)); material != 0xFFFFFFFFu) e_.nodes[i].shader = std::int32_t(material);
   if (const std::uint32_t matter = matter_of(*comp_, *comp_->nodes()->Get(i)); matter != 0xFFFFFFFFu) e_.nodes[i].matter = std::int32_t(matter);
-  if (const auto shaders = shaders_worn(*comp_, i); !shaders.empty() || inside != 0xFFFFFFFFu) {
+  const std::uint32_t scale = scale_of(*comp_->nodes()->Get(i));
+  if (const auto shaders = shaders_worn(*comp_, i); !shaders.empty() || inside != 0xFFFFFFFFu || scale != 0xFFFFFFFFu) {
     NodePrep& p = e_.nodes[i];
     const auto values = [&](std::uint32_t of) {
       for (const std::uint32_t c : e_.nodes[of].children)
@@ -1366,7 +1367,7 @@ bool Preparer::paints(std::uint32_t i) {
       for (const std::uint32_t s : shaders_of(*comp_, of)) values(s);
       for (const std::uint32_t f : fields_of(*comp_, of)) p.shader_values.push_back(f);
     };
-    if (shader != 0xFFFFFFFFu) p.shader = std::int32_t(shader), takes(shader);
+    for (const std::uint32_t shader : shaders) takes(shader);
     if (inside != 0xFFFFFFFFu) {
       p.inside = std::int32_t(inside), values(inside);
       for (const std::uint32_t c : e_.nodes[inside].children)
@@ -1374,11 +1375,11 @@ bool Preparer::paints(std::uint32_t i) {
           for (std::size_t k = 0; k < 3; ++k)
             if (v->field() && v->field()->string_view() == std::array{"color", "way", "light"}[k]) p.inside_values[k] = c;
     }
-    if (const std::uint32_t matter = matter_of(*comp_, *comp_->nodes()->Get(i)); matter != 0xFFFFFFFFu) p.matter = std::int32_t(matter), takes(matter);
+    if (scale != 0xFFFFFFFFu) p.shader_values.push_back(scale);
     std::sort(p.shader_values.begin(), p.shader_values.end());
     p.shader_values.erase(std::unique(p.shader_values.begin(), p.shader_values.end()), p.shader_values.end());
+    if (scale != 0xFFFFFFFFu) p.scale_value = p.value_at(scale);
   }
-  if (const std::uint32_t scale = scale_of(*comp_->nodes()->Get(i)); scale != 0xFFFFFFFFu) e_.nodes[i].shader_values = {scale};
   if (KernelInfo& k = e_.nodes[i].kernel; !k.fields.empty()) {
     e_.materials = true;
     for (const KernelInfo::Field& f : k.fields) {

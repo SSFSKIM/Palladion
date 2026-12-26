@@ -850,9 +850,11 @@ struct NodePrep : SourcePrep {
   float cut = 0;
   /// The Shader node of a Surface's material (package.fbs Surface.shader), and what this one or those a path paints with are
   /// given: the ShaderValue nodes of them and of those whose textures they read, and the SampledField nodes they read, ascending.
-  /// Of a surface coloured by a scale the ColorScale alone.
+  /// And of a surface coloured by a scale the ColorScale.
   std::int32_t shader = -1;
   std::vector<std::uint32_t> shader_values;
+  std::size_t value_at(std::uint32_t node) const { return std::size_t(std::lower_bound(shader_values.begin(), shader_values.end(), node) - shader_values.begin()); }
+  std::size_t scale_value = 0;  // where among them its ColorScale is, if it has one
   /// The Inside of its body, or -1, and that one's Shader node, or -1; what both are given is among `shader_values`. And how its own
   /// space lies in the body at rest, before RestSize: three rows of four (package.fbs Surface.at_rest).
   std::int32_t inside = -1, matter = -1;

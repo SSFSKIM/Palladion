@@ -31,7 +31,7 @@ bool triangles_of(const ir::Container& package, const SceneEvaluator::Impl& e, c
                   std::vector<BodyDepth::Triangle>& out) {
   const NodePrep& p = e.nodes[node];
   const auto& size = now.nodes[node][schema::PropertyId::RestSize];
-  const AtRest rest = at_rest_of(p.at_rest, size[0], size[1], size[2]);
+  const RestPlace rest = at_rest_of(p.at_rest, size[0], size[1], size[2]);
   std::vector<Point3> points;
   const auto add = [&](double x, double y, double z) {
     Point3& o = points.emplace_back();

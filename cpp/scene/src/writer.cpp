@@ -1175,7 +1175,7 @@ void Writer::edged(Draw2& d, const eval::EvaluatedEdge& from, const std::array<d
 /// The call of Shader node `shader`, by the values that `n`, node `p`, has of what it wears.
 std::shared_ptr<const ShaderCall> Writer::worn(const EvaluatedNode& n, const eval::NodePrep& p, std::uint32_t shader) const {
   return material_at(*o_.shaders, shader, [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
-    return n.paints->shader[std::size_t(std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v) - p.shader_values.begin())][x];
+    return n.paints->shader[p.value_at(v)][x];
   });
 }
 
@@ -4112,7 +4112,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     for (const auto& [place, rgb] : by.stops) stops.push_back({place, {rgb[0], rgb[1], rgb[2], 1}});
     d.color_by = ValueColor{by.value, by.low, by.high, nullptr, share, p.shape ? p.shape_value : p.kernel.value, {}};
     if (by.scale) {
-      const double low = n.paints->shader[0][0], high = n.paints->shader[0][1];
+      const double low = n.paints->shader[p.scale_value][0], high = n.paints->shader[p.scale_value][1];
       d.color_by->low = f32(low), d.color_by->high = f32(high);
       d.color_by->scale = scale_of(*by.scale, low, high, stops);
       if (const auto& none = by.scale->none(); !none)
@@ -4140,7 +4140,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   }
   d.translucent = d.translucent || p.lets_through;
   const auto given = [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
-    return n.paints->shader[std::size_t(std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v) - p.shader_values.begin())][x];
+    return n.paints->shader[p.value_at(v)][x];
   };
   const auto& size = n[P::RestSize];
   const auto rest = [&] { return eval::at_rest_of(p.at_rest, size[0], size[1], size[2]); };
@@ -4208,7 +4208,7 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
     a.boxed = p.density.boxed, a.low = p.density.low, a.high = p.density.high;
     if (!(a.amount > 0)) return std::nullopt;
     a.shader = material_at(*o_.shaders, std::uint32_t(p.shader), [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
-      return n.paints->shader[std::size_t(std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v) - p.shader_values.begin())][x];
+      return n.paints->shader[p.value_at(v)][x];
     });
     return a;
   }

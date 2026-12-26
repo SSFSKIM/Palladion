@@ -12,7 +12,7 @@ class SceneEvaluator;
 struct EvaluatedScene;
 
 struct BodyPlace {
-  float at[3], depth;  // in the body at rest, in metres (shaders.h, AtRest), and how far below its skin
+  float at[3], depth;  // in the body at rest, in metres (shaders.h, RestPlace), and how far below its skin
 };
 /// `count` places that Surface node `first` has something at in `now`, each on its skin or, with `inside`, in the body that it bounds,
 /// itself or with those that name it, near the skin and deep. They lie on the triangles that are drawn, or among them. None where nothing
