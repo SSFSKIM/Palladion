@@ -182,8 +182,9 @@ struct DeviceOptions {
     //  - textures, whose access is by index, and samplers;
     //  - an exportable surface's plane past its end, where its memory has no gap.
     bool guard = false;
-    // Whether Device::need gives frames a share of the queue's memory (Budget, "The queue's memory"). None given: where it
-    // has been measured to pay, which is Vulkan. Never under poison or guard, whose memory is each slot's own.
+    // Whether Device::need gives frames a share of the queue's memory (Budget, "The queue's memory"). It takes less memory
+    // and waits more: every frame's work there for the frame before it. None given: off, or on under
+    // PALLADION_GPU_QUEUE_MEMORY=1 (to measure it). Never under poison or guard, whose memory is each slot's own.
     std::optional<bool> queueMemory;
     // How many chunks of each kind it has, 1 to 4, which the frames take in turn. With one, every frame's work there waits
     // for the frame before it; with more, for the one that many before, which costs as many chunks' memory.
@@ -195,8 +196,11 @@ struct DeviceOptions {
     bool rays = false;
     bool transferQueue = false;  // staged copies above the route's threshold go to the transfer queue, where one exists
     BudgetLimits budgets;
-    // A directory, which is there, for the pipeline cache by content hash; empty: none. A file cut short, damaged or
-    // another driver's costs what no file costs.
+    // A directory, which is there, for the pipelines by what they are; empty: none. On Vulkan a file for each, in a folder
+    // for each device and driver: written as the pipeline is made, so nothing is lost with a process that ends any way,
+    // and what one process has made the next finds, those beside it too, of this build or another. When a file is read
+    // its time says so, to the hour, for who takes away the ones that nobody uses. A file cut short, damaged or another
+    // driver's costs what no file costs. On Metal one archive, written as the device closes.
     std::string pipelineCache;
     std::string adapter;        // pick a device by name (the CPU driver is asked for by name, never fallen to)
     // Which API: none given, Metal on macOS and Vulkan elsewhere (Vulkan on macOS is the KosmicKrisp pre-flight).
@@ -229,6 +233,9 @@ struct DeviceOptions {
     // own (timing it orders its queue), and Metal reads no interval. Tests and tools that read the interval turn it on;
     // a rate is measured with it off (the plan's residue 37).
     bool submissionTiming = false;
+    // DeviceLimits::textureBorder as a test gives it, a power of two of at least 64 KiB, or 0 for none, in place of the
+    // device's own. A small one lets a device with little memory show what a large frame meets.
+    std::optional<uint64_t> textureBorder;
     // Vulkan: how many timestamps one command list may write; those past it are not written. More only for a program that
     // times every dispatch of a frame, which may have hundreds.
     uint32_t timestampsPerList = 64;
@@ -494,8 +501,7 @@ public:
     RoomObstacle obstacle() const { return RoomObstacle(obstacle_); }
     // The request's bytes, as the budget it was refused under charges them (0 for an empty ticket):
     //  - an admission: the most it would add to one budget on its chain. That is its frame charge (Device::frameCharge,
-    //    each part at its chunk size), what a frame admitted without loans has to reserve of its share as its own included;
-    //    and what its share's charge (Device::queueCharge) is above the most that a frame there is charged already for the
+    //    each part at its chunk size), and what its share's charge (Device::queueCharge) is above the most that a frame there is charged already for the
     //    chunk it would join, or all of it for a chunk to be made or taken from the idle;
     //  - a creation: a range's or a texture's aligned bytes, a product's components' total, a surface's planes' total;
     //    Product::resize, the component's new aligned size; a staged copy, its staging charge;
@@ -982,10 +988,13 @@ struct SurfaceAnswer {
 //    the same chunk again, unless it is more than twice what is asked, or leaves no room for the rest of its request.
 //  - A share may join a larger chunk than it is charged for, which is then as a loan is: where its frame alone holds that
 //    chunk, and a request of the frame's would fit the pool without what is beyond its charge, the answer is
-//    OwnEvent(LoansEnd). A frame admitted without loans (Reservation::noLoan) joins, or takes from the idle, a chunk of
-//    its own share's size class alone. Where a larger one stands it has no share, and what it asked for is reserved as
-//    its own memory, charged with the rest (so Frame::reserved is then more than Device::frameCharge of what it asked);
-//    but it joins one that a frame beside it holds (Reservation::beside), which stays for as long as it would wait.
+//    OwnEvent(LoansEnd).
+//  - A frame admitted without loans (Reservation::noLoan) is never answered so. It joins, or takes from the idle, a chunk of
+//    its share's own size class alone. Where a larger one stands, its admission takes or makes one of that size class for
+//    this frame: it stands for no other share, and neither waits for another's make nor keeps one waiting. It is charged
+//    as any share is, and since no other frame holds it, that is in full. It is idle from the frame's finish on. Under a
+//    lowered limit of the system's ("The system's budget") it counts as any chunk of the frame's: with the request that asks
+//    for it, then among the memory in use, and as an asker's own where that names this frame (Reservation::beside).
 // Room. One rule decides a frame pool's room, for a whole request (an admission's parts, with the chunk it makes of the
 // queue's memory, if it makes one; or a placement's one chunk), under the device's lock. With `held` the pool's physical bytes (every chunk lent to a frame, idle, taken by a call,
 // reserved for a make, or on its way to its free), `retiring` those whose free has started and L its root's limit: each
@@ -1345,6 +1354,14 @@ constexpr uint32_t kPushBytes = 128;
 // an entry that reads no block records 0, and only a 0-byte push passes it.
 constexpr uint32_t kPushBytesUnknown = ~0u;
 
+// A typed pointer in a pushed block: the byte its 8 bytes begin at, and its name from the block on ("kinds",
+// "steps[2].overlay").
+struct PushPointer {
+    uint32_t offset = 0;
+    std::string name;
+};
+using PushPointers = std::vector<PushPointer>;
+
 // A shader module as its builder made it: code for both targets, its entry points' declared interfaces, and two marks
 // the builder set. A pipeline is made from a module and one of its entry points (the design's 4.11: one source type,
 // whatever its origin). A module from any builder other than the layer's shader tool has neither mark.
@@ -1363,6 +1380,19 @@ struct ShaderEntry {
     // function takes every block of the module, pushMask, and the backend binds the same bytes at each, so the block
     // read is the same one); 0 when it reads none; kPushBytesUnknown when the module does not record it.
     uint32_t pushBytes = kPushBytesUnknown;
+    // The pointers of that block that must not be null: each typed pointer field, nested ones and each element of an array
+    // too, that the entry's code reads (the tool follows its SPIR-V, or an entry in Metal's language by the fields its text
+    // names, and where it cannot tell, a field counts as read),
+    // but one its author marked `[MayBeNull]` (palladion/gpu/push.slang), which the kernel tests or reads under a flag
+    // alone. A dispatch or draw that pushes one of them as zero refuses the recording, by the pass and the field: a kernel
+    // that reads through it reaches memory at zero, which hangs a GPU, and no validation layer tells of it. A push that
+    // ends before one of them is refused the same way (it can be, where pushBytes is not recorded). A draw's are its two
+    // entries' together.
+    // Not among them, so not checked: a DescriptorHandle, an address pushed as a uint64_t, a pointer in memory that the
+    // push points to. Nor does the layer check a dispatch of zero groups or a draw of zero vertices, indices or instances,
+    // which record nothing, a pass of PassKind::Native, whose work it does not see, or an entry with no record (nullopt):
+    // one made by hand, as a package's kernels and exprnodes' are.
+    std::optional<PushPointers> pointers;
     // Written in the Metal Shading Language beside the module's Slang (tools/shaders, `//! metal`): the module's SPIR-V
     // has no such entry, and a Vulkan device refuses a pipeline of it by name.
     bool metalOnly = false;
@@ -1392,6 +1422,13 @@ inline uint32_t pushBytesOf(const ShaderModule& m, std::string_view entry) {
     for (const ShaderEntry& e : m.entries)
         if (e.name == entry) return e.pushBytes;
     return kPushBytesUnknown;
+}
+
+// An entry's pointers that must not be null; null when the module does not record them or does not describe the entry.
+inline const PushPointers* pushPointersOf(const ShaderModule& m, std::string_view entry) {
+    for (const ShaderEntry& e : m.entries)
+        if (e.name == entry) return e.pointers ? &*e.pointers : nullptr;
+    return nullptr;
 }
 
 // A compute entry's threads per group, from the module's reflection; 0 when the module does not describe the entry.
@@ -1469,7 +1506,8 @@ struct TilePipelineDesc {
 #endif
 class Pipeline;
 namespace detail {
-void setPushBytes(Pipeline&, uint32_t);  // the device that made it
+// The device that made it: its pushed block's bytes, and those of its pointers that must not be null.
+void setPush(Pipeline&, uint32_t bytes, PushPointers);
 void setTileShape(Pipeline&, std::vector<Format> colors, uint32_t samples);
 }
 
@@ -1498,12 +1536,16 @@ public:
     // sizes is refused when made); kPushBytesUnknown, unchecked, when its module does not record it. Set by the device
     // that made it.
     uint32_t pushBytes() const { return pushBytes_; }
+    // Those of its pointers that a dispatch or draw may not push as zero (ShaderEntry::pointers, of a render pipeline's
+    // two entries together), by offset; empty where its module does not record them.
+    const PushPointers& pushPointers() const { return pushPointers_; }
     const TileShape& tileShape() const { return tile_; }
 
 private:
-    friend void detail::setPushBytes(Pipeline&, uint32_t);
+    friend void detail::setPush(Pipeline&, uint32_t, PushPointers);
     friend void detail::setTileShape(Pipeline&, std::vector<Format>, uint32_t);
     uint32_t pushBytes_ = kPushBytesUnknown;
+    PushPointers pushPointers_;
     TileShape tile_;
 };
 
@@ -1647,7 +1689,8 @@ public:
     virtual ~PassEncoder() = default;
     // The GPU address of the slot a declared use names (its first byte): the only way to an address for a slot. Zero
     // for a texture slot, a refused slot, or a kPassNoAddress pass. Zero (and handle() zero, location() empty, native()
-    // null) once the recording has stopped: a stopped recording's pass records nothing more (Recording).
+    // null) once the recording has stopped: a stopped recording's pass records nothing more (Recording). A `use` that is
+    // not one of the pass's refuses the recording by name, here and in handle(), location() and stream().
     virtual uint64_t address(uint32_t use) const = 0;
     // The 8-byte value a shader's DescriptorHandle<T> takes for a texture slot a use names (sampled for a Read, storage
     // for a write); for a Structure slot a Compute pass reads, the top-level structure in it, as
@@ -2329,6 +2372,8 @@ public:
     // needOf for this device: a texture as the backend places it (its size and alignment there, which needOf, knowing
     // no device, counts as the texture's bytes), never less than its bytes: need(g) >= needOf(g, class) part by part,
     // a share of the queue's memory counted with its kind's part (needOf names none).
+    // Where the device has a border no texture lies across (DeviceLimits::textureBorder), the textures' part also holds
+    // what record's placement of them leaves free before each, so a frame admitted for it needs no growth for them.
     // A multisampled texture the facts deny (msaaRefusal) is counted at its bytes without asking the driver, and that
     // figure is no promise it can be made: a recording that binds it is refused by name.
     virtual Reservation need(const PassGraph&) = 0;
@@ -2430,11 +2475,6 @@ public:
     virtual std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) = 0;
     // Null, with an error counted, on a device without tile kernels too (DeviceFacts::tile).
     virtual std::shared_ptr<Pipeline> tilePipeline(const TilePipelineDesc&) = 0;
-    // Writes the pipeline cache's file now, for an owner that never closes its device: a close writes it by itself. From
-    // any thread, beside creations and frames. Writes nothing where every pipeline made since the last time was found in
-    // the cache. False where there is no such file: none asked for, a write that failed, and on Metal, whose archive is
-    // written only at the close.
-    virtual bool savePipelines() { return false; }
 
     // The reclaim step, on the calling thread (Budget, "Release"): what is retired is freed, what a batch or a lowered
     // limit sent to its free (Release, "Room") among it; on a device's refusal, and while a wait on the device stands,

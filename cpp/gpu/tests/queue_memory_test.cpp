@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <map>
 #include <memory>
+#include <optional>
 #include <random>
 #include <string>
 #include <thread>
@@ -136,6 +137,24 @@ TEST(QueueMemory, IsOffWhereEachSlotHasItsOwnMemoryAndWhereADependencyIsDropped)
     EXPECT_EQ(frame->reserved(), 3 * MiB);
     EXPECT_EQ(frame->queued()[kBytes].chunk, 0u);
     frame->release();
+}
+
+TEST(QueueMemory, IsOffUnlessAskedFor) {
+    const auto shares = [](std::optional<bool> asked, const char* env) {
+        DeviceOptions o;
+        o.queueMemory = asked;
+        const char* was = std::getenv("PALLADION_GPU_QUEUE_MEMORY");
+        const std::string before = was ? was : "";
+        env ? setenv("PALLADION_GPU_QUEUE_MEMORY", env, 1) : unsetenv("PALLADION_GPU_QUEUE_MEMORY");
+        auto t = TraceDevice::create(DeviceClass::VulkanCore, o);
+        was ? setenv("PALLADION_GPU_QUEUE_MEMORY", before.c_str(), 1) : unsetenv("PALLADION_GPU_QUEUE_MEMORY");
+        return t->device().need(blur(1 * MiB)).queueScratch != 0;
+    };
+    EXPECT_FALSE(shares({}, nullptr));
+    EXPECT_FALSE(shares({}, "0"));
+    EXPECT_TRUE(shares({}, "1"));
+    EXPECT_TRUE(shares(true, nullptr));
+    EXPECT_FALSE(shares(false, "1"));
 }
 
 // Two frames in flight, each with its own recording: the same bytes, the same images, one charge.
@@ -559,63 +578,177 @@ TEST(QueueMemory, AnImageTheDeviceRefusesIsARecordingsRefusalAndLeavesNone) {
     a->release();
 }
 
+// With a border no texture may lie across (DeviceLimits::textureBorder), none in the queue's memory does; the share counts
+// what the border leaves free, so a frame admitted for a graph records it there, and a smaller graph beside it too.
+TEST(QueueMemory, NoTextureLiesAcrossABorder) {
+    std::mt19937 rng(20251227);
+    uint64_t moved = 0;
+    for (int round = 0; round < 200; ++round) {
+        const uint64_t border = uint64_t(64 * 1024) << (rng() % 5);
+        DeviceOptions o;
+        o.textureBorder = border;
+        Fixture f(256 * MiB, DeviceClass::VulkanCore, o);
+        const auto draw = [&](size_t most) {
+            Builder b;
+            for (size_t n = 1 + rng() % most; n--;)
+                b.compute({{b.texture(kTexStorage, Format::R8Unorm, 1024, 1 + uint32_t(rng() % (border / 1024))), W, kStageCompute}});
+            return b.build();
+        };
+        const PassGraph g = draw(12), few = draw(2);
+        Reservation need = f.d().need(g);
+        moved += need.queueTextures > needOf(g, f.d().deviceClass()).textures;
+        EXPECT_EQ(need.textures, 0u);
+        need.also(f.d().need(few));
+        auto a = f.admit(need);
+        ASSERT_TRUE(a);
+        const uint64_t held = f.held();
+        for (const PassGraph* x : {&g, &few}) {
+            EXPECT_EQ(a->shortfall(*x), 0u);
+            auto r = f.record(a, *x);
+            ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+            f.submit(r);
+        }
+        EXPECT_EQ(f.held(), held) << "a texture went to other memory than the share";
+        for (const TraceDevice::TexturePlace& p : f.t->texturePlaces())
+            EXPECT_EQ(p.offset / border, (p.offset + p.bytes - 1) / border)
+                << p.bytes << " bytes at " << p.offset << " lie across a multiple of " << border;
+        EXPECT_GE(f.t->texturePlaces().size(), g.slots.size());
+        a->release();
+        if (HasFailure()) FAIL() << "round " << round << ", border " << border;
+    }
+    EXPECT_GT(moved, 50u);
+}
+
+// One larger than the border as the device places it has no share, and its recording is refused by name.
+TEST(QueueMemory, ATextureLargerThanTheBorderIsRefusedByName) {
+    DeviceOptions o;
+    o.textureBorder = 64 * 1024;
+    Fixture f(64 * MiB, DeviceClass::VulkanCore, o);
+    f.t->scriptFootprint(65 * 1024);
+    Builder b;
+    b.compute({{b.texture(kTexStorage, Format::R8Unorm, 1024, 4), W, kStageCompute}});
+    const PassGraph g = b.build();
+    EXPECT_EQ(f.d().need(g).queueTextures, 0u);
+    auto a = f.admit(share(0, 1 * MiB));
+    auto r = f.d().record(a, g);
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_NE(r->refusal().find("a border no texture may lie across"), std::string::npos) << r->refusal();
+    f.t->scriptFootprint(0);
+    a->release();
+}
+
 // ---- Without loans, and a share as a loan ---------------------------------------------------------------------------
 
-// A frame admitted without loans shares a chunk of its own size class alone; where a larger one stands it reserves what it
-// asked to share as its own.
+// A frame admitted without loans shares a chunk of its own size class alone. Where a larger one stands it has one of its own
+// size, which no other frame joins and which changes nothing for them.
 TEST(QueueMemory, AFrameWithoutLoansJoinsNoLargerChunk) {
     Fixture f;
     Reservation r = share(1 * MiB);
     r.noLoan = true;
-    auto a = f.admit(share(4 * MiB));
-    auto b = f.admit(r);
-    EXPECT_EQ(b->reserved(), 1 * MiB);
-    EXPECT_EQ(b->queued()[kBytes].chunk, 0u);
+    const auto chunk = [](const std::shared_ptr<Frame>& x) { return x->queued()[kBytes].chunk; };
+    auto a = f.admit(share(4 * MiB)), b = f.admit(r);
+    EXPECT_EQ(b->reserved(), 0u);
+    EXPECT_EQ(b->queued()[kBytes].bytes, 1 * MiB);
+    EXPECT_NE(chunk(b), 0u);
+    EXPECT_NE(chunk(b), chunk(a));
+    EXPECT_EQ(f.root().used(), 5 * MiB);
     auto rec = f.record(b, blur(1 * MiB));
     EXPECT_EQ(rec->state(), RecordingState::Recording) << rec->refusal();
     rec->drop();
-    b->release(), a->release();
-    auto c = f.admit(r);
-    EXPECT_EQ(c->reserved(), 0u) << "with no larger chunk standing it has a share";
+    auto other = f.admit(share(1 * MiB)), again = f.admit(r);
+    EXPECT_EQ(chunk(other), chunk(a)) << "the chunk of a frame without loans took the larger one's place";
+    EXPECT_NE(chunk(again), chunk(a));
+    EXPECT_NE(chunk(again), chunk(b)) << "two frames share a chunk that is one's own";
+    EXPECT_EQ(f.root().used(), 6 * MiB);
+    b->release(), again->release(), other->release(), a->release();
+    // With no larger chunk standing its chunk is as any other's.
+    auto c = f.admit(r), d = f.admit(r), e = f.admit(share(1 * MiB));
     EXPECT_EQ(c->queued()[kBytes].bytes, 1 * MiB);
-    auto d = f.admit(r);
-    EXPECT_EQ(d->queued()[kBytes].chunk, c->queued()[kBytes].chunk);
-    c->release(), d->release();
+    EXPECT_EQ(chunk(d), chunk(c));
+    EXPECT_EQ(chunk(e), chunk(c));
+    EXPECT_EQ(f.root().used(), 1 * MiB);
+    EXPECT_EQ(f.held(), 6 * MiB) << "a chunk was made where idle ones of its size were";
+    c->release(), d->release(), e->release();
 }
 
-// A budget that could hold the share but not the same bytes twice over: the frame waits for the larger chunk to go.
-TEST(QueueMemory, AFrameWithoutLoansThatCouldNeverHoldItsShareAsItsOwnWaitsToShare) {
+// The chunk that stands is no obstacle to a frame without loans: a budget that can hold what it asks for serves it at once.
+TEST(QueueMemory, AFrameWithoutLoansIsServedBesideALargerChunkInTheRoomItAsksFor) {
     Fixture f;
     constexpr uint64_t kUnit = 128 * 1024;
-    // 17 units take a chunk of 18, beside one of 16: 34. As one part they are 33, which takes 36.
-    Budget* job = f.root().child("job", 34 * kUnit);
+    Budget* job = f.root().child("job", 34 * kUnit);  // 17 units take a chunk of 18, beside one of 16
     auto a = f.admit(share(8 * MiB));
     Reservation r = share(16 * kUnit + 1, 0, 16 * kUnit);
     r.noLoan = true;
     Admission w = f.ask(r, job);
-    ASSERT_TRUE(w.refused.waits()) << w.what;
-    EXPECT_EQ(w.refused.bytes(), 34 * kUnit);
-    int calls = 0;
-    ASSERT_TRUE(job->whenRoom(w.refused.ticket(), [&] { ++calls; }));
-    a->release();
-    EXPECT_EQ(calls, 1);
-    w = f.ask(r, job);
     ASSERT_TRUE(w.frame) << w.what;
     EXPECT_EQ(job->used(), 34 * kUnit);
+    EXPECT_EQ(w.frame->reserved(), 16 * kUnit);
+    Admission second = f.ask(r, job);
+    EXPECT_TRUE(second.refused.waits());
     w.frame->release();
+    second = f.ask(r, job);
+    EXPECT_TRUE(second.frame) << second.what;
+    second.frame->release(), a->release();
 }
 
-// A frame admitted without loans joins a larger chunk that a frame beside it holds: that one ends after it, so neither
-// waiting for the chunk to go nor the same bytes twice over would do.
-TEST(QueueMemory, AFrameWithoutLoansJoinsALargerChunkThatAFrameBesideItHolds) {
-    Fixture f;
-    auto a = f.admit(share(8 * MiB));
-    Reservation r = share(1 * MiB);
+// Admitted without loans beside the holder of a larger chunk, a frame has none of it: it is never told that its loans end,
+// which it was admitted to be spared.
+TEST(QueueMemory, AFrameWithoutLoansIsNeverToldThatItsLoansEnd) {
+    Fixture f(11 * MiB);
+    auto a = f.admit(share(4 * MiB));
+    Reservation r = share(1 * MiB, 0, 4 * MiB);
     r.noLoan = true, r.beside = {nullptr, a};
     auto b = f.admit(r);
-    EXPECT_EQ(b->reserved(), 0u);
-    EXPECT_EQ(b->queued()[kBytes].chunk, a->queued()[kBytes].chunk);
-    a->release(), b->release();
+    EXPECT_NE(b->queued()[kBytes].chunk, a->queued()[kBytes].chunk);
+    a->release();
+    Frame::StreamAnswer s = b->stream(1, 4 * MiB);
+    for (int i = 0; i < 3 && s.bytes.empty(); ++i) {
+        ASSERT_TRUE(s.refused.waits()) << "action " << int(s.refused.action());
+        f.d().reclaim(), s = b->stream(1, 4 * MiB);
+    }
+    EXPECT_FALSE(s.bytes.empty()) << "the larger chunk is idle, and its room was not given";
+    b->release();
+}
+
+// The last chunk that stood is taken again, larger than the share, only where the whole request fits beside it. Nothing else
+// is in flight here, so a request that waited for it would wait for good.
+TEST(QueueMemory, AnIdleLargerChunkNeverKeepsARequestThatFitsWithoutIt) {
+    struct Asked {
+        Reservation before, then;
+        const char* what;
+    };
+    Reservation three = share(5 * MiB, 4 * MiB);
+    three.textures = 3 * MiB;
+    const Asked cases[] = {{share(8 * MiB, 4 * MiB), share(5 * MiB, 6 * MiB), "the other kind's share is a chunk to be made"},
+                           {share(8 * MiB, 4 * MiB), three, "the other kind's share is idle, and it has memory of its own"},
+                           {share(4 * MiB, 8 * MiB), share(6 * MiB, 5 * MiB), "the textures' is the larger one"}};
+    for (const Asked& c : cases) {
+        SCOPED_TRACE(c.what);
+        Fixture f(12 * MiB);
+        f.admit(c.before)->release();
+        ASSERT_EQ(f.held(), 12 * MiB);
+        Admission a = f.ask(c.then);
+        for (int i = 0; i < 4 && !a.frame; ++i) {
+            ASSERT_TRUE(a.refused.waits()) << a.what;
+            f.d().reclaim(), a = f.ask(c.then);
+        }
+        ASSERT_TRUE(a.frame) << a.what;
+        EXPECT_LE(f.held(), 12 * MiB);
+        a.frame->release();
+    }
+}
+
+// The next share takes the chunk that stood last, whichever went idle last: one that a larger had replaced before is not it.
+TEST(QueueMemory, AReplacedChunkThatOutlivesItsSuccessorIsNotTheLastThatStood) {
+    Fixture f;
+    auto a = f.admit(share(1 * MiB)), b = f.admit(share(4 * MiB));
+    const uint64_t larger = b->queued()[kBytes].chunk;
+    ASSERT_NE(larger, a->queued()[kBytes].chunk);
+    b->release(), a->release();
+    auto c = f.admit(share(3 * MiB));
+    EXPECT_EQ(c->queued()[kBytes].chunk, larger);
+    EXPECT_EQ(f.held(), 5 * MiB) << "a chunk was made where the last that stood would have served";
+    c->release();
 }
 
 // The system leaves less than one frame needs, and a picture is made of two that share. The chunk that the first holds is no

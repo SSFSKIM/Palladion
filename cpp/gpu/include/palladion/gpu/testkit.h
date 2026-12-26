@@ -47,7 +47,6 @@ bool appleGpu();
 // synchronisation validation and its shader-access heuristic, or Metal's debug layer and shader validation (read from
 // the environment when the process started). PALLADION_GPU_API_VALIDATION_ONLY=1 (the script's pipeline-cache run on
 // Metal) asks for no shader validation; PALLADION_GPU_NO_VALIDATION=1 (the script's cost run) for none.
-// PALLADION_GPU_QUEUE_MEMORY=1 or 0: the queue's memory on or off (DeviceOptions::queueMemory); unset, the device's own choice.
 DeviceOptions options();
 // A device of this process's executor with `o` (its backend, adapter and validation set from options() unless the
 // caller set them). Null, with `why`, when none opens. The first device a process opens prints its header: the device,
@@ -183,12 +182,12 @@ struct CacheStats {
     uint64_t hitBuilds = 0, hitBuildNs = 0, missBuilds = 0, missBuildNs = 0;
     uint64_t archiveLookups = 0, archiveLookupNs = 0;
     uint64_t driverNs = 0;
-    // The cache the device opened with, as the backend reports it (Vulkan; Metal and the trace device report none:
-    // initialReported false). initialBytes: the bytes read from the cache file and offered to the driver (0: no file,
-    // or an empty one). initialHeldBytes: the cache's own size (vkGetPipelineCacheData) once made with them.
-    // initialAccepted: the driver took them, vkCreatePipelineCache succeeding with them and the cache holding more than
+    // What the pipelines made so far found in their files, as the backend reports it (Vulkan; Metal and the trace device
+    // report none: initialReported false), summed over them. initialBytes: the bytes read and offered to the driver (0:
+    // no file). initialHeldBytes: the size of their caches (vkGetPipelineCacheData) once made with them.
+    // initialAccepted: the driver took them, vkCreatePipelineCache succeeding with them and each cache holding more than
     // its header (a driver may make an empty cache from data it finds incompatible and still succeed; refused, the
-    // device falls back to an empty cache, which is otherwise silent). What the device does is the same either way.
+    // pipeline falls back to an empty cache, which is otherwise silent). What the device does is the same either way.
     bool initialReported = false, initialAccepted = false;
     uint64_t initialBytes = 0, initialHeldBytes = 0;
 };

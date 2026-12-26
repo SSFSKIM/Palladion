@@ -41,10 +41,12 @@ def wear_material(node, what: str, material, color=None) -> None:
         return
     if not isinstance(material, ShaderMaterial) or is_view(material):
         raise TypeError(f"{what}: a material is a P.ShaderMaterial, not {type(material).__name__}")
+    from .emission import clear
     from .images import tidy
 
     node.color_by, node.maps, node.cut, node.lines = None, (), 0.0, None
     tidy(node)
+    clear(node)
     node.shader = material.node
     if not material._own and (given := material._bounces):
         node.base_color = tuple(float(v) for v in np.mean([srgb_to_linear(c) for c in given], axis=0))

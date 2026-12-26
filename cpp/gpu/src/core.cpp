@@ -758,6 +758,7 @@ struct QueueChunk {
     Allocation alloc;    // id 0: not made yet
     uint64_t bytes = 0;  // the chunk's
     uint32_t turn = 0;   // whose (FramePool::OfQueue)
+    bool stands = true;  // new shares join it, from when it is made; false: a frame's admitted without loans, of its own size, beside a larger one
     // The frames that hold it, by the budget each was admitted under and what its share is charged.
     struct Holder {
         const BudgetImpl* budget = nullptr;
@@ -1184,15 +1185,18 @@ enum class AllocFail : uint8_t { None, Reservation, Credit, Bound, Gate, Physica
 
 // Placement's one definition, shared by FrameImpl::allocBlock and the dry run of a growth for a graph
 // (FrameImpl::placeAt). A block takes the first free range, in a usable arena of its kind, that holds it at an
-// offset aligned as the backend places it (what lies before that offset stays free); the range is taken from `arenas`.
-bool takeFit(std::vector<Arena>& arenas, MemKind kind, uint64_t size, uint64_t align, int& arena, uint64_t& offset) {
+// offset aligned as the backend places it (what lies before that offset stays free), a texture across no multiple of
+// `border` (DeviceLimits::textureBorder, clearOfBorder; no other kind has one); the range is taken from `arenas`.
+bool takeFit(std::vector<Arena>& arenas, MemKind kind, uint64_t size, uint64_t align, uint64_t border, int& arena,
+             uint64_t& offset) {
+    if (kind != MemKind::Textures) border = 0;
     for (size_t a = 0; a < arenas.size(); ++a) {
         if (arenas[a].alloc.kind != kind || arenas[a].held()) continue;  // a held chunk takes nothing new
         std::map<uint64_t, uint64_t>& free = arenas[a].free;
         for (auto it = free.begin(); it != free.end(); ++it) {
             const uint64_t start = it->first, len = it->second;
-            const uint64_t at0 = (start + align - 1) / align * align;
-            if (at0 + size > start + len) continue;
+            const uint64_t at0 = clearOfBorder((start + align - 1) / align * align, size, border);
+            if (satAdd(at0, size) > start + len) continue;
             const uint64_t rest = start + len - (at0 + size), at = at0 + size;
             free.erase(it);
             if (at0 > start) free[start] = at0 - start;
@@ -1584,6 +1588,9 @@ public:
     };
     Share queue_[QueueChunk::kKinds];
     uint64_t queueCharge() const { return queue_[0].charge + queue_[1].charge; }
+    std::string besideShare() const {
+        return queueCharge() ? " beside its share of the queue's memory of " + std::to_string(queueCharge()) + " bytes" : std::string();
+    }
     // Whether the frame could ever hold `bytes` of its own beside its share.
     bool everFits(uint64_t bytes) const { return budget_->everFits(satAdd(bytes, queueCharge())); }
     // Whether a chunk of the queue's, larger than this frame's share is charged and held by no other frame, is what keeps
@@ -1749,6 +1756,11 @@ public:
     void settleBuild(const char* call) const;
 
     bool check(Pipeline*, uint32_t pushBytes, std::optional<uint32_t> indirectUse, const char* call, const uint32_t* groups = nullptr);
+    // Refuses a push that holds null where the pipeline's entries read a pointer (ShaderEntry::pointers). Of a call that
+    // check() passed and that records something. A pipeline whose block's size is not known (kPushBytesUnknown) may be
+    // pushed too few bytes to hold a pointer: that is refused too, and only the bytes pushed are read.
+    bool pointers(const Pipeline&, const void* push, uint32_t pushBytes, const char* call);
+    bool isUse(uint32_t use, const char* call) const;  // refuses one past the pass's
     // The bump helper's check at a dispatch; `groups` null for an indirect one.
     bool bumpLoad(Pipeline&, const uint32_t* groups, const char* call);
     SlotView view(uint32_t use) const;
@@ -2192,7 +2204,6 @@ public:
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&) override;
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) override;
     std::shared_ptr<Pipeline> tilePipeline(const TilePipelineDesc&) override;
-    bool savePipelines() override { return backend_->savePipelines(); }
     uint64_t errorCount() const override { return errors_.load(); }
     uint64_t budgetUnderruns_ = 0;  // credits past what a budget had charged (BudgetImpl::credit), under the lock
     size_t recordingsAlive_ = 0;    // recordings made and not yet destroyed (a closing device's check), under the lock
@@ -2220,13 +2231,33 @@ public:
     // Whether record places a frame-local slot in new memory of the frame's: not one bound to a stream region, nor a
     // carried one (the frame keeps it).
     static bool placed(const SlotDecl& sd) { return sd.own == Ownership::FrameLocal && !regional(sd) && !sd.carried; }
-    // The first frame-local texture of the graph that this device does not make (msaaRefusal), and why; `why` left empty
+    // Why no texture of `bytes` is placed or made here: it is larger than the border no texture lies across
+    // (DeviceLimits::textureBorder), so it would lie across one wherever it went. Empty: none.
+    std::string borderRefusal(uint64_t bytes) const {
+        const uint64_t border = facts_.limits.textureBorder;
+        if (!border || bytes <= border) return {};
+        return "a texture of " + std::to_string(bytes) + " bytes is larger than " + std::to_string(border) +
+               ", a border no texture may lie across on this device (DeviceLimits::textureBorder)";
+    }
+    // Why this device makes no texture of `d`, whatever memory it has: msaaRefusal, borderRefusal. Empty: it does. Of a
+    // frame's texture its bytes are asked here, and what the backend places, which can be more, where it is placed
+    // (FrameImpl::allocBlock).
+    std::string textureRefusal(const TextureDesc& d) const {
+        std::string why = msaaRefusal(facts_, d);
+        return why.empty() ? borderRefusal(textureBytes(d)) : why;
+    }
+    // The same of a texture in memory of its own (a resident one, a product's, a surface's), at the backend's size too.
+    std::string ownTextureRefusal(const TextureDesc& d) const {
+        std::string why = textureRefusal(d);
+        return why.empty() && facts_.limits.textureBorder ? borderRefusal(backend_->footprint(d).bytes) : why;
+    }
+    // The first frame-local texture of the graph that this device does not make (textureRefusal), and why; `why` left empty
     // when it makes them all. A product's component or a surface's plane was checked where it was made, as it is (a slot
     // may bind a plane for part of its usage).
     uint32_t deniedSlot(const PassGraph& g, std::string& why) const {
         for (uint32_t s = 0; s < g.slots.size(); ++s)
             if (g.slots[s].own == Ownership::FrameLocal && g.slots[s].kind == SlotKind::Texture)
-                if (why = msaaRefusal(facts_, g.slots[s].texture); !why.empty()) return s;
+                if (why = textureRefusal(g.slots[s].texture); !why.empty()) return s;
         return 0;
     }
     // Such a slot as record places it; and what a graph has placed on its frame (Frame::shortfall's dry run): its stream
@@ -2241,15 +2272,13 @@ public:
     bool queueOn_ = false;  // DeviceOptions::queueMemory, as this device takes it
     uint32_t queueTurns_ = 1;  // DeviceOptions::queueChunks
     // Per slot of a graph, whether it can be placed there; empty: none can.
-    std::vector<uint8_t> queueSlots(const PassGraph& g) const;
+    std::vector<uint8_t> queueSlots(const PassGraph& g);
     // Of them, those that frame `f` places there: a kind's all or none (`offsets`: each one's place). Empty: none.
     std::vector<uint8_t> queuePlaces(const PassGraph& g, const FrameImpl& f, std::vector<uint64_t>* offsets = nullptr);
-    // One more slot of kind `p` behind `top` bytes: its place, `top` moved past it.
-    static uint64_t queueNext(uint64_t& top, const Place& p) {
-        const uint64_t align = std::max<uint64_t>(p.align, kAlign), at = (top + align - 1) / align * align;
-        top = satAdd(at, alignUpSat(p.bytes));
-        return at;
-    }
+    // Where the slots `in` names lie from the chunks' start, one behind another in the graph's order, no texture across a
+    // border (DeviceLimits::textureBorder): each one's offset, and how much of a chunk each kind takes. So the share that
+    // need asks for is what record places.
+    std::array<uint64_t, 2> layInQueue(const PassGraph& g, const std::vector<uint8_t>& in, std::vector<uint64_t>* offsets = nullptr);
     // The chunk's image of this place and description, bound by one more recording; 0 when the device refuses it.
     uint64_t queueImage(QueueChunk& c, uint64_t offset, const TextureDesc& d);
     void queueImageDone(QueueChunk& c, uint64_t offset, uint64_t texture);
@@ -4221,13 +4250,15 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
         return nullptr;
     };
     reqChunk_ = {};  // none, until the request reaches a new chunk
+    const uint64_t border = dev_->facts_.limits.textureBorder;
+    if (kind == MemKind::Textures && !(why = dev_->borderRefusal(size)).empty()) return failed(AllocFail::Never, TA::never());
     if (used_ + size > reserved_) {
         // A real local deficit: a grow answers it (a Frame ticket on the frame's room), unless the frame could never
         // hold it (its grow is refused as larger than the budget could ever hold).
         if (!everFits(satAdd(used_, size))) {
             why = DeviceImpl::tooLarge("a reservation of " + std::to_string(satAdd(used_, size)) +
-                                           " bytes for the frame's placements",
-                                       budget_, satAdd(used_, size));
+                                           " bytes for the frame's placements" + besideShare(),
+                                       budget_, satAdd(satAdd(used_, size), queueCharge()));
             return failed(AllocFail::Never, TA::never());
         }
         why = "the frame has " + std::to_string(reserved_ - used_) + " bytes free and needs " + std::to_string(size) +
@@ -4241,7 +4272,7 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
         // First fit in an arena of the kind (takeFit); else a new arena of the kind, inside the reservation (newChunk).
         int arena = -1;
         uint64_t offset = 0;
-        if (takeFit(arenas, kind, size, align, arena, offset)) b->arena = arena, b->offset = offset;
+        if (takeFit(arenas, kind, size, align, border, arena, offset)) b->arena = arena, b->offset = offset;
         if (b->arena < 0) {
             // Where the frame's arenas already hold the whole reservation (its room is in an arena of another kind, or
             // in free ranges none of which holds the block), the budget is charged what the new chunk adds, so that a
@@ -4258,8 +4289,8 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
             if (!everFits(needs)) {
                 why = DeviceImpl::tooLarge("a new " + std::string(memKindName(kind)) + " arena of " +
                                                std::to_string(chunk) + " bytes for the frame (" +
-                                               std::to_string(needs) + " bytes reserved)",
-                                           budget_, needs);
+                                               std::to_string(needs) + " bytes reserved)" + besideShare(),
+                                           budget_, satAdd(needs, queueCharge()));
                 return failed(AllocFail::Never, TA::never());
             }
             // The frame's own loan as the obstacle at the pool or its credit (the model's ownLoan): the request fits
@@ -4582,6 +4613,11 @@ Grow FrameImpl::grow(const PassGraph& graph, std::function<void(bool, const std:
         if (!released_ && denied.empty()) {
             const FrameCall fc(*dev_, this);
             std::vector<Place> places = dev_->placesOf(graph, *this);
+            // As the backend places it, a texture can be larger than its bytes: record's to name too (allocBlock).
+            if (std::ranges::any_of(places, [&](const Place& p) {
+                    return p.kind == MemKind::Textures && !dev_->borderRefusal(alignUpSat(p.bytes)).empty();
+                }))
+                return Grow::Refused;
             const uint64_t size = shortfallOf(places);
             // None short: granted at once, nothing charged, a growth waiting on the budget not overtaken (nothing is
             // taken from it) and the frame's own waiting growth left as it is. Else refused while the frame's growth
@@ -4597,8 +4633,8 @@ Grow FrameImpl::grow(const PassGraph& graph, std::function<void(bool, const std:
 Grow FrameImpl::growLocked(uint32_t key, uint64_t size, std::vector<Place> places,
                            std::function<void(bool, const std::string&)>& done, Deferred& d) {
     if (!everFits(satAdd(reserved_, size))) {
-        refuseStreams(key, "a growth of " + std::to_string(size) + " bytes is larger than budget '" + budget_->name() +
-                               "' could ever hold",
+        refuseStreams(key, "a growth of " + std::to_string(size) + " bytes" + besideShare() + " is larger than budget '" +
+                               budget_->name() + "' could ever hold",
                       d);
         roomChanged();  // refused: its Frame ticket's retry answers
         return Grow::Refused;
@@ -4639,6 +4675,7 @@ Grow FrameImpl::growLocked(uint32_t key, uint64_t size, std::vector<Place> place
 
 FrameImpl::PlaceTrial FrameImpl::placeAt(const std::vector<Place>& places, uint64_t reservedAt) const {
     std::vector<Arena> sim = arenas;  // a copy: the dry run takes its ranges from the copy's free lists
+    const uint64_t border = dev_->facts_.limits.textureBorder;
     uint64_t physical = physical_, used = used_, most = used_;
     PlaceTrial t;
     for (const Place& p : places) {
@@ -4659,7 +4696,7 @@ FrameImpl::PlaceTrial FrameImpl::placeAt(const std::vector<Place>& places, uint6
         };
         int arena = -1;
         uint64_t offset = 0;
-        if (takeFit(sim, p.kind, size, std::max<uint64_t>(p.align, kAlign), arena, offset)) {
+        if (takeFit(sim, p.kind, size, std::max<uint64_t>(p.align, kAlign), border, arena, offset)) {
             returned();
             continue;
         }
@@ -4771,7 +4808,7 @@ void DeviceImpl::serveGrowths(Deferred& d) {
         // at once.
         if (!f->everFits(satAdd(f->reserved_, f->waitBytes))) {
             f->setWaiting(false);
-            std::string why = "a growth of " + std::to_string(f->waitBytes) + " bytes is larger than budget '" +
+            std::string why = "a growth of " + std::to_string(f->waitBytes) + " bytes" + f->besideShare() + " is larger than budget '" +
                               f->budget_->name() + "' could ever hold";
             if (f->waitDone) d.push_back([done = std::move(f->waitDone), why = std::move(why)] { done(false, why); });
             f->waitDone = nullptr;
@@ -5633,7 +5670,7 @@ void RecordingImpl::drop() {
 uint64_t PassImpl::address(uint32_t use) const {
     RecordingImpl& r = *list->rec;
     const PassDecl& pd = r.graph->passes[pass];
-    if (!open || !r.live() || use >= pd.useCount || (pd.flags & kPassNoAddress)) return 0;
+    if (!open || !r.live() || !isUse(use, "address") || (pd.flags & kPassNoAddress)) return 0;
     const uint32_t slot = r.graph->uses[pd.firstUse + use].slot;
     if (r.graph->slots[slot].kind != SlotKind::Bytes) return 0;
     return r.slots[slot].address;
@@ -5642,7 +5679,7 @@ uint64_t PassImpl::address(uint32_t use) const {
 std::span<std::byte> PassImpl::stream(uint32_t use) const {
     RecordingImpl& r = *list->rec;
     const PassDecl& pd = r.graph->passes[pass];
-    if (!open || !r.live() || use >= pd.useCount) return {};
+    if (!open || !r.live() || !isUse(use, "stream")) return {};
     const uint32_t slot = r.graph->uses[pd.firstUse + use].slot;
     const SlotDecl& sd = r.graph->slots[slot];
     std::byte* cpu = r.slots[slot].cpu;
@@ -5653,7 +5690,7 @@ std::span<std::byte> PassImpl::stream(uint32_t use) const {
 uint64_t PassImpl::handle(uint32_t use) const {
     RecordingImpl& r = *list->rec;
     const PassDecl& pd = r.graph->passes[pass];
-    if (!open || !r.live() || use >= pd.useCount) return 0;
+    if (!open || !r.live() || !isUse(use, "handle")) return 0;
     const UseDecl& u = r.graph->uses[pd.firstUse + use];
     if (r.graph->slots[u.slot].kind == SlotKind::Structure) {
         if (pd.kind != PassKind::Compute || !list->nat) return 0;
@@ -5693,7 +5730,7 @@ void* PassImpl::native() {
 Location PassImpl::location(uint32_t use) const {
     RecordingImpl& r = *list->rec;
     const PassDecl& pd = r.graph->passes[pass];
-    if (!open || !r.live() || use >= pd.useCount || (pd.flags & kPassNoAddress)) return {};
+    if (!open || !r.live() || !isUse(use, "location") || (pd.flags & kPassNoAddress)) return {};
     const SlotBind& sb = r.slots[r.graph->uses[pd.firstUse + use].slot];
     return {sb.buffer, sb.offset};
 }
@@ -5731,6 +5768,33 @@ bool PassImpl::check(Pipeline* p, uint32_t pushBytes, std::optional<uint32_t> in
         return true;
     }
     r.refuseOnRecorder(std::string(call) + ": pass " + r.passName(pass) + ": " + why, true);
+    return false;
+}
+
+bool PassImpl::pointers(const Pipeline& p, const void* push, uint32_t pushBytes, const char* call) {
+    for (const PushPointer& f : p.pushPointers()) {
+        const bool ends = f.offset + sizeof(uint64_t) > pushBytes;
+        uint64_t v = 0;
+        if (!ends) std::memcpy(&v, static_cast<const std::byte*>(push) + f.offset, sizeof v);
+        if (v) continue;  // a pointer
+        RecordingImpl& r = *list->rec;
+        std::string why = std::string(call) + ": pass " + r.passName(pass) + ": pipeline '" + p.label() + "'";
+        why += ends ? ": a push of " + std::to_string(pushBytes) + " bytes ends before pointer " + f.name
+                    : " is pushed a null pointer in " + f.name;
+        why += ", at byte " + std::to_string(f.offset) + ", which its entry reads";
+        r.refuseOnRecorder(std::move(why), true);
+        return false;
+    }
+    return true;
+}
+
+bool PassImpl::isUse(uint32_t use, const char* call) const {
+    RecordingImpl& r = *list->rec;
+    const uint32_t n = r.graph->passes[pass].useCount;
+    if (use < n) return true;
+    std::string why = std::string(call) + ": pass " + r.passName(pass) + ": use " + std::to_string(use) + " is not one of the pass's " +
+                      std::to_string(n);
+    r.refuseOnRecorder(std::move(why), true);
     return false;
 }
 
@@ -5837,23 +5901,24 @@ bool PassImpl::bumpLoad(Pipeline& p, const uint32_t* groups, const char* call) {
 void PassImpl::dispatch(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t x, uint32_t y, uint32_t z) {
     RoleScope role_(Role::Recording);
     const std::array<uint32_t, 3> groups{x, y, z};
-    if (!check(p, pushBytes, {}, "dispatch", groups.data()) || !bumpLoad(*p, groups.data(), "dispatch") || !list->nat) return;
-    if (x && y && z) list->nat->dispatch(*p, push, pushBytes, x, y, z);
+    if (!check(p, pushBytes, {}, "dispatch", groups.data()) || !bumpLoad(*p, groups.data(), "dispatch")) return;
+    if (x && y && z && pointers(*p, push, pushBytes, "dispatch") && list->nat) list->nat->dispatch(*p, push, pushBytes, x, y, z);
 }
 void PassImpl::dispatchIndirect(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) {
     RoleScope role_(Role::Recording);
-    if (!check(p, pushBytes, use, "dispatchIndirect") || !bumpLoad(*p, nullptr, "dispatchIndirect") || !list->nat)
+    if (!check(p, pushBytes, use, "dispatchIndirect") || !bumpLoad(*p, nullptr, "dispatchIndirect") ||
+        !pointers(*p, push, pushBytes, "dispatchIndirect") || !list->nat)
         return;
     list->nat->dispatchIndirect(*p, push, pushBytes, view(use), offset);
 }
 void PassImpl::draw(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t vertices, uint32_t instances) {
     RoleScope role_(Role::Recording);
-    if (!check(p, pushBytes, {}, "draw") || !list->nat) return;
-    if (vertices && instances) list->nat->draw(*p, push, pushBytes, vertices, instances);
+    if (!check(p, pushBytes, {}, "draw") || !vertices || !instances || !pointers(*p, push, pushBytes, "draw") || !list->nat) return;
+    list->nat->draw(*p, push, pushBytes, vertices, instances);
 }
 void PassImpl::drawIndirect(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) {
     RoleScope role_(Role::Recording);
-    if (!check(p, pushBytes, use, "drawIndirect") || !list->nat) return;
+    if (!check(p, pushBytes, use, "drawIndirect") || !pointers(*p, push, pushBytes, "drawIndirect") || !list->nat) return;
     list->nat->drawIndirect(*p, push, pushBytes, view(use), offset);
 }
 // Metal checks a tile kernel against its pass in its validation layer only, so what it would find is found here.
@@ -5879,7 +5944,7 @@ void PassImpl::tile(Pipeline* p, const void* push, uint32_t pushBytes) {
               std::to_string(pd.tileWidth) + " x " + std::to_string(pd.tileHeight) + " has " +
               std::to_string(pd.tileWidth * pd.tileHeight);
     if (!why.empty()) return r.refuseOnRecorder("tile: pass " + r.passName(pass) + ": " + why, true);
-    if (list->nat) list->nat->tile(*p, push, pushBytes, pd.tileWidth, pd.tileHeight);
+    if (pointers(*p, push, pushBytes, "tile") && list->nat) list->nat->tile(*p, push, pushBytes, pd.tileWidth, pd.tileHeight);
 }
 // The source is resolved to the range the recording holds (by the Pin's buffer among its Index pins), and the address
 // and extent are that range's, never the caller's Pin fields. Checked in 64 bits: the offset within the range, then the
@@ -5937,7 +6002,7 @@ void PassImpl::drawIndexed(Pipeline* p, const void* push, uint32_t pushBytes, co
         r.refuseOnRecorder("drawIndexed: pass " + r.passName(pass) + ": " + why, true);
         return;
     }
-    if (indices && instances && list->nat)
+    if (indices && instances && pointers(*p, push, pushBytes, "drawIndexed") && list->nat)
         list->nat->drawIndexed(*p, push, pushBytes, v, src.offset, indices, instances);
 }
 
@@ -6721,7 +6786,8 @@ DeviceImpl::DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, D
     if (const char* v = std::getenv("PALLADION_GPU_QUEUE_MEMORY"); v && *v && !opts_.queueMemory) opts_.queueMemory = *v != '0';
     if (const char* v = std::getenv("PALLADION_GPU_QUEUE_CHUNKS"); v && *v) opts_.queueChunks = uint32_t(std::atoi(v));
     queueTurns_ = std::clamp(opts_.queueChunks, 1u, DeviceOptions::kMostQueueChunks);
-    queueOn_ = asIs && opts_.queueMemory.value_or(api_ == Api::Vulkan && !backend_->runsNoKernel());
+    const char* queue = std::getenv("PALLADION_GPU_QUEUE_MEMORY");
+    queueOn_ = asIs && opts_.queueMemory.value_or(queue && std::string_view(queue) == "1");
     window_.resize(completions::kWindow);
     failures_.resize(completions::kFailures);
     // What the system leaves is met before the first frame: the limits say nothing of it.
@@ -7494,23 +7560,42 @@ Reservation DeviceImpl::need(const PassGraph& g) {
     Reservation r = needOf(g, class_);
     r.textures = 0;
     const std::vector<uint8_t> shared = queueSlots(g);
-    for (size_t s = 0; s < shared.size(); ++s)
-        if (shared[s] && g.slots[s].kind == SlotKind::Bytes) r.scratch -= alignUp(g.slots[s].bytes), r.queueScratch += alignUp(g.slots[s].bytes);
+    const auto own = [&](const SlotDecl& sd) { return shared.empty() || !shared[size_t(&sd - g.slots.data())]; };
+    const std::array<uint64_t, 2> share = layInQueue(g, shared);
+    r.queueScratch = share[0], r.queueTextures = share[1];
     for (const SlotDecl& sd : g.slots) {
-        if (sd.own != Ownership::FrameLocal || sd.carried || sd.kind != SlotKind::Texture) continue;
+        if (sd.kind == SlotKind::Bytes && !own(sd)) r.scratch -= alignUp(sd.bytes);
+        if (sd.own != Ownership::FrameLocal || sd.carried || sd.kind != SlotKind::Texture || !own(sd)) continue;
         if ((sd.texture.usage & kTexTransient) && class_ == DeviceClass::AppleTile) continue;
         const TextureFootprint fp = backend_->footprint(sd.texture);
         // At least its bytes, so need >= needOf part by part (no API promises a driver's size is at least the texels').
         // Placed at its alignment: at most align - 1 bytes before it stay free in the arena.
-        (!shared.empty() && shared[size_t(&sd - g.slots.data())] ? r.queueTextures : r.textures) +=
-            alignUp(std::max(fp.bytes, textureBytes(sd.texture))) + (std::max<uint64_t>(fp.align, kAlign) - kAlign);
+        r.textures += alignUp(std::max(fp.bytes, textureBytes(sd.texture))) + (std::max<uint64_t>(fp.align, kAlign) - kAlign);
+    }
+    // Within the border no texture is moved for it. Past it, record places them in this order in the frame's one chunk of
+    // them (takeFit), so what it needs is the end of the last of them there: a chunk that holds it places each where one
+    // without end does.
+    const uint64_t border = facts_.limits.textureBorder;
+    if (border && r.textures > border) {
+        std::vector<Arena> chunk(1);
+        chunk[0].alloc.kind = MemKind::Textures, chunk[0].free[0] = UINT64_MAX;
+        for (const SlotDecl& sd : g.slots) {
+            if (!placed(sd) || sd.kind != SlotKind::Texture || !own(sd)) continue;
+            const Place p = placeOf(sd);
+            const uint64_t size = alignUpSat(p.bytes);
+            int arena = -1;
+            uint64_t offset = 0;
+            if (!size) continue;
+            const bool fits = takeFit(chunk, p.kind, size, std::max<uint64_t>(p.align, kAlign), border, arena, offset);
+            r.textures = fits ? std::max(r.textures, offset + size) : UINT64_MAX;
+        }
     }
     return r;
 }
 
 // ---- The queue's memory ---------------------------------------------------------------------------------------------
 
-std::vector<uint8_t> DeviceImpl::queueSlots(const PassGraph& g) const {
+std::vector<uint8_t> DeviceImpl::queueSlots(const PassGraph& g) {
     std::vector<uint8_t> in;
     if (!queueOn_) return in;
     for (size_t s = 0; s < g.slots.size(); ++s) {
@@ -7519,6 +7604,8 @@ std::vector<uint8_t> DeviceImpl::queueSlots(const PassGraph& g) const {
         if (sd.kind == SlotKind::Texture ? (sd.texture.usage & kTexTransient) && class_ == DeviceClass::AppleTile
                                          : sd.kind != SlotKind::Bytes || sd.memory != Memory::Scratch || !sd.bytes)
             continue;
+        // One that no border would let through goes to the frame's own memory, where it is refused by name.
+        if (sd.kind == SlotKind::Texture && facts_.limits.textureBorder && !borderRefusal(alignUpSat(placeOf(sd).bytes)).empty()) continue;
         if (in.empty()) in.resize(g.slots.size());
         in[s] = 1;
     }
@@ -7535,18 +7622,26 @@ std::vector<uint8_t> DeviceImpl::queueSlots(const PassGraph& g) const {
     return in;
 }
 
+std::array<uint64_t, 2> DeviceImpl::layInQueue(const PassGraph& g, const std::vector<uint8_t>& in, std::vector<uint64_t>* offsets) {
+    std::array<uint64_t, 2> top{};
+    if (offsets) offsets->assign(in.size(), 0);
+    for (size_t s = 0; s < in.size(); ++s) {
+        if (!in[s]) continue;
+        const Place p = placeOf(g.slots[s]);
+        const bool texture = p.kind == MemKind::Textures;
+        const uint64_t size = alignUpSat(texture ? std::max(p.bytes, textureBytes(g.slots[s].texture)) : p.bytes), align = std::max<uint64_t>(p.align, kAlign);
+        const uint64_t at = clearOfBorder((top[texture] + align - 1) / align * align, size, texture ? facts_.limits.textureBorder : 0);
+        if (offsets) (*offsets)[s] = at;
+        top[texture] = satAdd(at, size);
+    }
+    return top;
+}
+
 std::vector<uint8_t> DeviceImpl::queuePlaces(const PassGraph& g, const FrameImpl& f, std::vector<uint64_t>* offsets) {
     std::vector<uint8_t> in;
     if (!f.queue_[0].chunk && !f.queue_[1].chunk) return in;
     in = queueSlots(g);
-    if (offsets) offsets->assign(in.size(), 0);
-    uint64_t top[QueueChunk::kKinds] = {};
-    for (size_t s = 0; s < in.size(); ++s)
-        if (in[s]) {
-            const Place p = placeOf(g.slots[s]);
-            const uint64_t at = queueNext(top[p.kind == MemKind::Textures], p);
-            if (offsets) (*offsets)[s] = at;
-        }
+    const std::array<uint64_t, 2> top = layInQueue(g, in, offsets);
     bool any = false;
     for (size_t s = 0; s < in.size(); ++s)
         if (in[s]) {
@@ -7591,9 +7686,8 @@ void DeviceImpl::dropShare(FrameImpl& f, int i, bool undone) {
     f.budget_->leave(*s.chunk, s.charge, undone);
     if (!s.chunk->holders.empty()) return;
     FramePool::OfQueue::Turn& q = root->pool.queue[i].turns[s.chunk->turn];
-    if (q.stands == s.chunk) q.stands.reset();
+    if (q.stands == s.chunk) q.stands.reset(), q.last = s.chunk->alloc.id;
     if (!s.chunk->alloc.id) return;  // never made
-    q.last = s.chunk->alloc.id;
     std::vector<KeptImage>* kept = s.chunk->imageCount ? &keptImages_[s.chunk->alloc.id] : nullptr;
     for (const auto& [at, v] : s.chunk->images)
         for (const QueueChunk::Image& m : v) kept->push_back({at, m.desc, m.texture});
@@ -7743,6 +7837,7 @@ std::shared_ptr<FrameImpl> DeviceImpl::finishCommit(Commit& c) {
         FramePool::OfQueue& q = c.frame->budget_->root()->pool.queue[i];
         c.frame->queue_[i].chunk->alloc = std::exchange(c.chunk[4 + i], {});
         const std::shared_ptr<QueueChunk>& made = c.frame->queue_[i].chunk;
+        if (!made->stands) continue;
         q.turns[made->turn].stands = made, q.making = false;
         c.frame->budget_->marked();
     }
@@ -7768,7 +7863,7 @@ void DeviceImpl::rollBackCommit(BudgetImpl* b, Commit& c, uint64_t& spec, size_t
     for (int k = 0; k < Commit::kParts; ++k) p.unhold(Commit::kindOf(k), std::exchange(c.unmade[k], 0));
     p.growing -= c.growing, c.growing = 0;
     for (int i = 0; i < QueueChunk::kKinds; ++i) {
-        if (c.step[4 + i] == needplan::Step::Fresh) p.queue[i].making = false;
+        if (c.step[4 + i] == needplan::Step::Fresh && f.queue_[i].chunk->stands) p.queue[i].making = false;
         dropShare(f, i, true);
     }
     bool surfaceBack = false;
@@ -7811,46 +7906,34 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     DeviceLock l(m_);
     Admission out;
     BudgetImpl* root = b->root();
-    // Its share of the queue's memory (gpu.h), by QueueChunk's kinds. What a frame admitted without loans would share of a
-    // larger chunk it asks for as its own; so does any where this device has no such memory.
+    // Its share of the queue's memory (gpu.h), by QueueChunk's kinds. Where this device has no such memory it is asked for as
+    // the frame's own.
     uint64_t share[QueueChunk::kKinds] = {r.queueScratch, r.queueTextures};
     Reservation own;  // of `r`, the bytes
     own.scratch = r.scratch, own.stream = r.stream, own.readback = r.readback, own.textures = r.textures;
-    uint64_t asked[4];
+    if (!queueOn_)
+        own.scratch = satAdd(own.scratch, std::exchange(share[0], 0)), own.textures = satAdd(own.textures, std::exchange(share[1], 0));
     const std::array<uint64_t, 2> whole = queueCharge(r);
-    const uint64_t sharing = satAdd(charges::frame(own, asked), satAdd(whole[0], whole[1]));  // what it needs, sharing as it asks
-    // A chunk that a frame beside this one holds stays while this one waits: it is joined, whatever its size.
-    const auto besideHolds = [&](const QueueChunk* c) {
-        return std::ranges::any_of(r.beside, [&](const std::shared_ptr<Frame>& o) {
-            const auto* f = static_cast<const FrameImpl*>(o.get());
-            return f && f->dev_ == this && (f->queue_[0].chunk.get() == c || f->queue_[1].chunk.get() == c);
-        });
-    };
-    bool alone = false;
-    for (int i = 0; i < QueueChunk::kKinds; ++i) {
-        const QueueChunk* stands = root->pool.queue[i].turn().stands.get();
-        if (!share[i] || (queueOn_ && !(r.noLoan && stands && stands->bytes > framepool::chunkSize(share[i]) && !besideHolds(stands)))) continue;
-        uint64_t& bytes = i ? own.textures : own.scratch;
-        bytes = satAdd(bytes, std::exchange(share[i], 0)), alone = true;
-    }
     // Each kind is one chunk of the frame pool, of the part's size class, which the budget charges (core.h, charges).
     const uint64_t total = charges::frame(own, c.parts);
     c.total = total;
     uint64_t charge[QueueChunk::kKinds], needs = total;
     for (int i = 0; i < QueueChunk::kKinds; ++i) charge[i] = share[i] ? whole[size_t(i)] : 0, needs = satAdd(needs, charge[i]);
     // The chunk that stands, for each share it is large enough for; any other share comes to one that nothing is charged yet.
+    // Without loans no share joins a larger one: it has a chunk of its own size, beside the one that stands (`apart`).
     std::vector<std::pair<const QueueChunk*, uint64_t>> joins;
     const QueueChunk nothing;
     bool makes = false;  // another call makes the chunk this one would need
+    bool apart[QueueChunk::kKinds] = {};
     for (int i = 0; i < QueueChunk::kKinds; ++i) {
         if (!share[i]) continue;
         const QueueChunk* c = root->pool.queue[i].turn().stands.get();
-        if (c && c->bytes < charge[i]) c = nullptr;
-        makes |= !c && root->pool.queue[i].making;
+        apart[i] = r.noLoan && c && c->bytes > charge[i];
+        if (c && (c->bytes < charge[i] || apart[i])) c = nullptr;
+        makes |= !c && !apart[i] && root->pool.queue[i].making;
         joins.push_back({c ? c : &nothing, charge[i]});
     }
-    const bool untilGone = alone && !b->everFits(needs);  // it waits to share, until the larger chunk has gone
-    c.asks = untilGone ? sharing : satAdd(total, b->addedAtMost(joins));
+    c.asks = satAdd(total, b->addedAtMost(joins));
     // A wait: the obstacle met first, its ticket built in this hold (gpu.h, "Room").
     auto wait = [&](needplan::Obstacle o, bool scheduled) {
         noteAnswer(root, !scheduled);
@@ -7862,7 +7945,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
         out.what = std::move(why);
         return std::move(out);
     };
-    if (!b->everFits(needs) && !(alone && queueOn_ && b->everFits(sharing)))
+    if (!b->everFits(needs))
         return never(tooLarge("a reservation of " + std::to_string(needs) + " bytes", b, needs));
     for (size_t i = 0; i < r.surfaces.size(); ++i) {
         if (!r.surfaces[i])  // nothing would ever free it: refused for good, by name
@@ -7891,11 +7974,6 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
                      std::to_string(c->bytes) + " that stands";
         return s;
     };
-    if (untilGone) {
-        out.what = "the frame, admitted without loans, waits for the end of the frames that hold a larger chunk of the queue's memory "
-                   "than its own share";
-        return wait(needplan::Obstacle::Bound, false);
-    }
     if (!b->fitsBeside(total, joins)) {
         if (const std::string h = held(); !h.empty()) out.what = "budget '" + b->name() + "' has no room for the reservation yet" + h;
         return wait(needplan::Obstacle::Budget, false);
@@ -7905,7 +7983,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
         return wait(needplan::Obstacle::Bound, true);  // that call's end marks the root
     }
     // Of each share: the chunk that stands where it is large enough; else one of the idle, the last that stood unless it
-    // is more than twice what is asked or no room is left beside it, or one of the share's size; else one to be made.
+    // is more than twice what is asked, or one of the share's size; else one to be made.
     struct Want {
         std::shared_ptr<QueueChunk> chunk;
         FramePool::Chunk idle;  // taken for it, and given back unless the request commits
@@ -7920,33 +7998,40 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
                 if (w.idle.alloc.id) p.idle.restore(w.idle);
         }
     } giveBack{root->pool, want};
-    for (int i = 0; i < QueueChunk::kKinds; ++i) {
-        if (!share[i]) continue;
-        const FramePool::OfQueue::Turn& turn = root->pool.queue[i].turn();
-        if (turn.stands && turn.stands->bytes >= charge[i]) {
-            want[i].chunk = turn.stands;
-            continue;
-        }
-        const MemKind kind = QueueChunk::kindOf(i);
+    // `larger`: the last that stood may be larger than its share. True when one is.
+    const auto choose = [&](bool larger) {
         FramePool& p = root->pool;
-        Want& w = want[i];
-        const uint64_t most = r.noLoan ? charge[i] : satAdd(charge[i], charge[i]);
-        uint64_t last = 0;  // the size of the last that stood, if it is idle and may serve
-        if (turn.last)
-            p.idle.forEach([&](const FramePool::Chunk& x) {
-                if (x.alloc.id == turn.last && x.alloc.kind == kind && x.alloc.bytes >= charge[i] && x.alloc.bytes <= most) last = x.alloc.bytes;
-            });
-        if (last) {
-            p.idle.takeId(kind, last, turn.last, w.idle);
-            if (last > charge[i] &&
-                needplan::decide(c.parts, IdleLookup{&p.idle, p.idle.bytes()}, p.held, p.retiring, root->limit(), !r.noLoan, make).outcome !=
-                    needplan::Outcome::Commit)
-                p.idle.restore(std::exchange(w.idle, {}));  // idle, it may go for the room of one that fits
+        bool any = false;
+        make = 0;
+        for (int i = 0; i < QueueChunk::kKinds; ++i) {
+            if (!share[i]) continue;
+            Want& w = want[i];
+            if (w.idle.alloc.id) p.idle.restore(std::exchange(w.idle, {}));
+            const FramePool::OfQueue::Turn& turn = p.queue[i].turn();
+            if (turn.stands && turn.stands->bytes >= charge[i] && !apart[i]) {
+                w.chunk = turn.stands;
+                continue;
+            }
+            const MemKind kind = QueueChunk::kindOf(i);
+            const uint64_t most = larger && !r.noLoan ? satAdd(charge[i], charge[i]) : charge[i];
+            uint64_t last = 0;  // the size of the last that stood, if it is idle and may serve
+            if (turn.last)
+                p.idle.forEach([&](const FramePool::Chunk& x) {
+                    if (x.alloc.id == turn.last && x.alloc.kind == kind && x.alloc.bytes >= charge[i] && x.alloc.bytes <= most) last = x.alloc.bytes;
+                });
+            if (last) p.idle.takeId(kind, last, turn.last, w.idle);
+            else p.idle.takeExact(kind, charge[i], FramePool::Asked{}, w.idle);
+            any |= w.idle.alloc.bytes > charge[i];
+            w.make = !w.idle.alloc.id;
+            taken[size_t(kind)] = w.idle.alloc.bytes, fresh[size_t(kind)] = w.make ? charge[i] : 0, make += fresh[size_t(kind)];
         }
-        if (!w.idle.alloc.id) p.idle.takeExact(kind, charge[i], FramePool::Asked{}, w.idle);
-        if (w.idle.alloc.id) taken[size_t(kind)] += w.idle.alloc.bytes;
-        else w.make = true, fresh[size_t(kind)] += charge[i], make += charge[i];
-    }
+        return any;
+    };
+    // One larger than its share is taken only where the whole request fits beside it. Idle, it may go for the room of what
+    // fits; taken, it would leave a request to wait that nothing else can end.
+    if (choose(true) && needplan::decide(c.parts, IdleLookup{&root->pool.idle, root->pool.idle.bytes()}, root->pool.held, root->pool.retiring,
+                                         root->limit(), !r.noLoan, make).outcome != needplan::Outcome::Commit)
+        choose(false);
     const needplan::Plan pl = withinSystem(root, c.parts, !r.noLoan, decideRoom(root, c.parts, !r.noLoan, make), fresh, taken, r.beside);
     const uint64_t bound = root->bound();
     if (pl.outcome != needplan::Outcome::Commit) {
@@ -7985,7 +8070,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
             Want& w = want[i];
             if (!w.chunk) {
                 w.chunk = std::make_shared<QueueChunk>();
-                w.chunk->bytes = w.make ? charge[i] : w.idle.alloc.bytes, w.chunk->turn = root->pool.queue[i].next;
+                w.chunk->bytes = w.make ? charge[i] : w.idle.alloc.bytes, w.chunk->turn = root->pool.queue[i].next, w.chunk->stands = !apart[i];
             }
             w.chunk->holders.reserve(w.chunk->holders.size() + 1);
         }
@@ -8017,14 +8102,14 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
         FramePool::OfQueue& q = p.queue[i];
         f->queue_[i] = {w.chunk, share[i], charge[i]};
         b->join(*w.chunk, charge[i]);
-        q.next = (q.next + 1) % queueTurns_;
+        if (w.chunk->stands) q.next = (q.next + 1) % queueTurns_;
         if (w.make) {
             c.step[4 + i] = needplan::Step::Fresh, c.parts[4 + i] = c.unmade[4 + i] = charge[i], ++c.growing;
-            q.making = true;
+            if (w.chunk->stands) q.making = true;
         } else if (const FramePool::Chunk from = std::exchange(w.idle, {}); from.alloc.id) {
             if (!from.fresh) ++p.reused;
             w.chunk->alloc = from.alloc, w.chunk->alloc.speculative = false;
-            q.turns[w.chunk->turn].stands = w.chunk;
+            if (w.chunk->stands) q.turns[w.chunk->turn].stands = w.chunk;
             backend_->becomesQueue(from.alloc);
             if (auto it = keptImages_.find(from.alloc.id); it != keptImages_.end()) {
                 for (const KeptImage& m : it->second) w.chunk->images[m.offset].push_back({m.desc, m.texture, ++w.chunk->ticks, 0});
@@ -8365,8 +8450,8 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                     if (g.passes[p].kind == PassKind::BuildStructures)
                         why = "pass " + r->passName(p) + " builds acceleration structures, and " + rayRefusal(facts_);
             }
-            // Multisampled textures this recording makes (its frame-local ones): each format, use and count one
-            // DeviceFacts::msaa states, before any is made.
+            // The textures this recording makes (its frame-local ones), before any is made: each multisampled one's
+            // format, use and count one DeviceFacts::msaa states, and none larger than the device's border.
             if (why.empty()) {
                 std::string denied;
                 if (const uint32_t s = deniedSlot(g, denied); !denied.empty())
@@ -9500,7 +9585,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
         if (!b) return refuse(foreign(budget), TA::never());
         // A texture of no texels: the budget would charge nothing for what the device allocates.
         if (bytes == 0) return refuse("texture '" + r->label_ + "' has no bytes", TA::never());
-        if (std::string m = msaaRefusal(facts_, t); !m.empty())  // a multisampled texture no fact states
+        if (std::string m = ownTextureRefusal(t); !m.empty())  // a texture this device makes none of
             return refuse("texture '" + r->label_ + "': " + m, TA::never());
         if (!b->everFits(size))
             return refuse(tooLarge("texture '" + r->label_ + "' of " + std::to_string(size) + " bytes", b, size),
@@ -9767,8 +9852,8 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
     for (const ComponentDesc& c : p->comps_)
         if (std::string m = c.kind == SlotKind::Structure ? rayRefusal(facts_) : std::string(); !m.empty())
             return refuse("component '" + c.label + "' holds acceleration structures, and " + m, TA::never());
-    for (const ComponentDesc& c : p->comps_)  // a multisampled texture no fact states
-        if (std::string m = c.kind == SlotKind::Texture ? msaaRefusal(facts_, c.texture) : std::string(); !m.empty())
+    for (const ComponentDesc& c : p->comps_)  // a texture this device makes none of
+        if (std::string m = c.kind == SlotKind::Texture ? ownTextureRefusal(c.texture) : std::string(); !m.empty())
             return refuse("component '" + c.label + "': " + m, TA::never());
     if (!b->everFits(total))
         return refuse(tooLarge("product '" + p->label_ + "' of " + std::to_string(total) + " bytes", b, total),
@@ -9809,10 +9894,10 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
 // Reserved under the lock, made with no lock held, published under it (the threading model).
 detail::SurfaceAnswer DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std::string label, Lineage retryOf) {
     detail::SurfaceAnswer out;
-    // A multisampled plane no fact states: refused by name to the caller, for good (nothing to wait for). Nothing is
+    // A plane this device makes no texture of: refused by name to the caller, for good (nothing to wait for). Nothing is
     // raised: with no recording in scope an error would reach submissions that have nothing to do with it.
     for (size_t i = 0; i < planes.size(); ++i)
-        if (std::string m = planes[i].kind == SlotKind::Texture ? msaaRefusal(facts_, planes[i].texture) : std::string();
+        if (std::string m = planes[i].kind == SlotKind::Texture ? ownTextureRefusal(planes[i].texture) : std::string();
             !m.empty()) {
             out.refused = TA::never();
             out.what = "surface '" + label + "' plane " + std::to_string(i) + ": " + m;
@@ -9941,6 +10026,17 @@ std::string lacksCode(const DeviceFacts& f, const ShaderModule& m, const std::st
 }
 }  // namespace
 
+// The pointers that a pipeline of these entries is not pushed null, by offset, each once.
+static PushPointers pointersOf(const ShaderModule& m, std::initializer_list<std::string_view> entries) {
+    PushPointers out;
+    for (const std::string_view e : entries)
+        if (const PushPointers* some = pushPointersOf(m, e)) out.insert(out.end(), some->begin(), some->end());
+    std::ranges::stable_sort(out, {}, &PushPointer::offset);
+    const auto same = std::ranges::unique(out, {}, &PushPointer::offset);
+    out.erase(same.begin(), same.end());
+    return out;
+}
+
 std::shared_ptr<Pipeline> DeviceImpl::computePipeline(const ComputePipelineDesc& desc) {
     std::string error;
     std::shared_ptr<Pipeline> p;
@@ -9959,7 +10055,7 @@ std::shared_ptr<Pipeline> DeviceImpl::computePipeline(const ComputePipelineDesc&
         p = backend_->computePipeline(desc, error);
     }
     if (!p && !desc.ahead) raise(layerIncident(LayerRule::Pipeline, error));
-    else if (p) detail::setPushBytes(*p, pushBytesOf(*desc.module, desc.entry));
+    else if (p) detail::setPush(*p, pushBytesOf(*desc.module, desc.entry), pointersOf(*desc.module, {desc.entry}));
     return p;
 }
 
@@ -9986,7 +10082,8 @@ std::shared_ptr<Pipeline> DeviceImpl::renderPipeline(const RenderPipelineDesc& d
         parkAt(ParkPoint::PipelineCreate);  // testing: a creation held in the driver
         p = backend_->renderPipeline(desc, error);
         if (p)
-            detail::setPushBytes(*p, v == kPushBytesUnknown || f == kPushBytesUnknown ? kPushBytesUnknown : std::max(v, f));
+            detail::setPush(*p, v == kPushBytesUnknown || f == kPushBytesUnknown ? kPushBytesUnknown : std::max(v, f),
+                            pointersOf(*desc.module, {desc.vertex, desc.fragment}));
     }
     if (!p) raise(layerIncident(LayerRule::Pipeline, error));
     return p;
@@ -10009,7 +10106,10 @@ std::shared_ptr<Pipeline> DeviceImpl::tilePipeline(const TilePipelineDesc& desc)
         p = backend_->tilePipeline(desc, error);
     }
     if (!p) raise(layerIncident(LayerRule::Pipeline, error));
-    else detail::setPushBytes(*p, pushBytesOf(*desc.module, desc.entry)), detail::setTileShape(*p, desc.colors, desc.samples);
+    else {
+        detail::setPush(*p, pushBytesOf(*desc.module, desc.entry), pointersOf(*desc.module, {desc.entry}));
+        detail::setTileShape(*p, desc.colors, desc.samples);
+    }
     return p;
 }
 
@@ -10160,6 +10260,10 @@ std::unique_ptr<Device> makeDevice(std::unique_ptr<BackendImpl> backend, const D
     DeviceFacts facts = backend->facts();
     if (options.guard && !backend->guards()) {
         if (error) *error = "DeviceOptions::guard: '" + facts.adapter + "' reports no access past the end of a kernel's memory";
+        return nullptr;
+    }
+    if (const uint64_t b = facts.limits.textureBorder; b && (!std::has_single_bit(b) || b < (uint64_t(64) << 10))) {
+        if (error) *error = "DeviceOptions::textureBorder: " + std::to_string(b) + " is no power of two of at least 64 KiB";
         return nullptr;
     }
     const std::optional<DeviceClass> c = forced ? forced : classOf(facts);
@@ -10416,7 +10520,10 @@ bool deviceLockHeld(Device& d) {
     return !free;
 }
 
-void setPushBytes(Pipeline& p, uint32_t bytes) { p.pushBytes_ = bytes; }
+void setPush(Pipeline& p, uint32_t bytes, PushPointers pointers) {
+    p.pushBytes_ = bytes;
+    p.pushPointers_ = std::move(pointers);
+}
 void setTileShape(Pipeline& p, std::vector<Format> colors, uint32_t samples) { p.tile_ = {std::move(colors), samples}; }
 
 }  // namespace palladion::gpu::detail

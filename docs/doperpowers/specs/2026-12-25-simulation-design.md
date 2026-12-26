@@ -1,6 +1,6 @@
 # Simulation, first slice: the bake job, and cloth
 
-The design of `P3`'s first slice. Written 2026-12-25 by `P3-simulation`. For reading by `Palladion-advisor`, `palladion-architecture-design` (the record, and where a cloth doesn't fit [the contract of a bake](2026-12-25-bakes.md)), `C5-3d-content` (what a cloth writes), `C3-Manim-Advisor` (words), `PC-characters-3d` (a body in the way). Status: **read by all of them, their changes in; the solver study runs.**
+The design of `P3`'s first slice. Written 2026-12-25 by `P3-simulation`. For reading by `Palladion-advisor`, `palladion-architecture-design` (the record, and where a cloth doesn't fit [the contract of a bake](2026-12-25-bakes.md)), `C5-3d-content` (what a cloth writes), `C3-Manim-Advisor` (words), `PC-characters-3d` (a body in the way). Status: **read by all of them, their changes in; the solver is chosen (explicit small steps, 2026-12-26, [why](../ledgers/2026-12-25-cloth-study.md)); steps 1 and 2 are done.**
 
 ## What it is for
 
@@ -39,7 +39,7 @@ Settled with `palladion-architecture-design` on 2026-12-25 and written in [the p
 - **`carry`:** in the space of a ship that moves, a point of the cloth feels what is left of the ship's own motion: its acceleration, its turning (Coriolis, centrifugal, the change of the turning) and the way that "down" turns, all times `carry`. The wind is the world's, seen from the ship, times `carry` too: the ship's own way makes wind at 1 and none at 0.
 - **The sample's step** is the film's frame. The solver knows its own middle between two samples, measures how far the drawn curve misses it, and the build says so where a sample more would show.
 - **The spacing comes from the fabric and the thing's own size,** never from the picture: a camera that moves must not start a new run. For a close shot the author says `spacing=`.
-- **At rest it is at rest.** A piece that has not moved by more than a few hundredths of a millimetre for a while, and that nothing given to it disturbs, sleeps: its bytes stay, so the sample is the same blob and the frame is not drawn again. It wakes when a wind, a push, a body or a neighbour moves. The study says at what speed and after how long.
+- **At rest it is at rest.** A sample whose points all lie within .02 mm of the last stored one is that one: the same blob, and the frame is not drawn again. When that has held for a second and nothing given to the run changes, its steps aren't worked out any more; the state stays, and the first change of anything given wakes it. Linen over a table gets there after 6 s, silk after 4.5.
 - **Contact counts at the surface that is drawn.** The card makes a cloth finer between its points ("triangles by the picture", `gpu-driven-rendering`), and a figure's body too. So the distance that contact keeps is the fabric's thickness and what both refined surfaces can lie off the solver's triangles. First rule for a figure, with `PC`: its cage divided once and moved to the places of the limit surface, and a gap of at least half a millimetre.
 
 The solver's own tables, for schema with step 3:
@@ -66,11 +66,62 @@ The words are `C3-Manim-Advisor`'s (2026-12-25).
 scene.add(P.Wind((7, 0, 0), gusts=.5))                                  # metres a second; blows on all that gives way
 
 flag   = P.Cloth(width=3, height=2, fabric="nylon", pinned=P.LEFT)
-spread = P.Cloth(width=1.8, height=1.8, fabric="linen", touches=[table, floor]).move_to((0, 0, 1))
+spread = P.Cloth(width=1.8, depth=1.8, fabric="linen", touches=[table, floor]).move_to((0, 0, 1))
 sail   = P.Cloth(outline, fabric="canvas", pinned=P.UP)                 # any closed 2D shape, or a mesh, as the cut
 sail.pin(corner, to=yard, slack=.02)
 shirt  = P.Cloth(pattern, fabric="cotton", worn_by=girl, settle=2)      # two seconds to fall into place before the film
 ```
+
+The first slice's three scenes, whole, as a new author would write them from the guide alone. What each leaves out, the engine has to choose well: spacing, steps, contact, light, the start.
+
+```python
+import palladion as P
+
+scene = P.Scene(sky="noon.hdr")                                         # a flag in the wind
+pole = P.Cylinder(radius=.03, height=6, color=P.GREY_B)
+flag = P.Cloth(width=3, height=2, fabric="nylon", pinned={P.LEFT: pole}, color=P.ImagePaint("flag.png"))
+flag.next_to(pole, P.RIGHT, buff=0, aligned_edge=P.OUT)
+scene.add(P.Wind((7, 0, 0), gusts=.5), pole, flag)
+scene.camera.set(look_at=flag, distance=7)
+scene.wait(6)
+P.run(scene)
+```
+
+```python
+import palladion as P
+
+scene = P.Scene()                                                       # a cloth falls over a table
+floor = P.Box(6, 6, .1, color=P.GREY_D).shift(.05 * P.IN)
+table = P.Cylinder(radius=.5, height=.75, bevel=.02, color="#6b4a2f").next_to(floor, P.OUT, buff=0)
+cloth = P.Cloth(width=1.8, depth=1.8, fabric="linen", touches=[table, floor], color="#d9cfb8")
+cloth.next_to(table, P.OUT, buff=.3)
+scene.add(floor, table, cloth)
+scene.wait(3)
+P.run(scene)
+```
+
+```python
+import palladion as P
+
+scene = P.Scene(sky="noon.hdr")                                         # a sail: it fills, the wind turns, a corner tears loose
+mast, boom = P.Cylinder(radius=.05, height=6), P.Cylinder(radius=.04, height=3, direction=P.RIGHT)
+sail = P.Cloth(P.Polygon((0, 0, 0), (2.8, 0, 0), (0, 0, 5.4)), fabric="canvas", pinned={P.LEFT: mast})
+boom.next_to(mast, P.RIGHT, buff=0, aligned_edge=P.IN)
+clew = sail.pin((2.8, 0, 0), to=boom, slack=.05)
+wind = P.Wind((3, 6, 0), gusts=.3)
+scene.add(wind, mast, boom, sail)
+scene.wait(3)
+scene.play(wind.animate.set(velocity=(-2, 8, 0)), run_time=2)
+sail.release(clew)
+scene.wait(3)
+P.run(scene)
+```
+
+Ruled by `C3-Manim-Advisor` (2026-12-25) after these scripts:
+
+- **How a cloth stands is said by its measures,** the kit's own: `width` along x, `depth` along y, `height` along z. `width, height` stands with its front to the viewer, `width, depth` lies; one or three are refused. A shape or a mesh as the cut stands where its own points say. `pinned=` says nothing about it, for a hammock or a sheet held at four corners would lie the wrong way.
+- **`pinned={P.LEFT: pole}`** holds that edge to the pole and goes along with it; `pinned=P.LEFT` alone holds it to the group it is in; a list pins several places.
+- **`pin` gives back the pin.** `release` takes a pin, a corner or place, or nothing for all; `clew.animate.set(slack=.3)` and `clew.to` belong to it. `P.Do` is for a cue inside a play.
 
 And what a director says next, each a line:
 
@@ -112,6 +163,18 @@ What a viewer sees first is the size of the folds, life in the small ones, and n
 2. *Drape:* 1.8 m of linen falls onto a round table and lies on itself and on the floor.
 3. *Sleeve:* a tight sleeve on an arm that bends to 140 degrees, twists and straightens, so that cloth is caught in the bend of the elbow, where there is no room for it. Then a figure's own shirt.
 
+**What films ask that none of the three scenes shows.** The scenes are there to find errors by and to choose with; they aren't the aim (the owner, 2026-12-25). The method that is taken has to leave room for these, and for each it is said what that room is:
+
+| | What it asks of the method |
+|---|---|
+| a dress in a dance | layers over layers in quick turns, cloth driven by a body at several metres a second, seams and gathers in the cut |
+| a tent in a storm, a sail that bursts | stiff cloth under great load, ropes and poles in the same run, a tear: faces that part while it runs |
+| a knot, a scarf that is wound | contact under pull that holds for seconds, rubbing that sticks and doesn't creep |
+| a bag, a balloon, a cushion that fills | pressure from a closed volume, shared by all its faces |
+| paper, foil, leather that keeps its crease | a bend that stays once it was bent too far; nearly no stretch at all |
+| knitted things, fur-lined, quilted | another answer to stretch than woven cloth, more than one layer sewn together |
+| a cloth that somebody grips and pulls | a hand as a body and as a pin, by turns |
+
 **What is measured:**
 
 | | |
@@ -152,6 +215,7 @@ The method that is taken is the quickest of those that pass by eye and let nothi
 
 ## Open
 
-- Thickness and hems: the producer of the finer points makes them later (`C5`), not the solver.
+- Thickness: the producer of the finer points makes it later (`C5`), not the solver. **A hem, seam, collar or cuff** is the solver's: layers along an edge or a line, as numbers beside the cloth's own (`Palladion-advisor`, 2026-12-25; built in the study). Its words are asked of `C3` with step 5.
+- **Thin cloth passes light.** The fabric's card states how much, so that nylon, silk and paper glow before the sun without the author asking. Needs the surface light of `3d-light`.
 - Whether the final must look like the coarse run. The study says how far the two agree by themselves; if not enough, the coarse run becomes a guide, which the contract allows.
-- Whether a flag needs air that answers it (its own eddies), beyond a wind that turns by itself. With smoke the air is there anyway.
+- Whether a flag needs air that answers it: answered, no. Plain drag with a wind that turns by itself looks better than a flow that the sheet parts (the study).

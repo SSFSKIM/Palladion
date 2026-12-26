@@ -1,5 +1,5 @@
-// The pipeline cache's file (src/cache_file.h): whole or nothing. What a device does with none of it is the battery's
-// PipelineCache.SavedByAnOpenDeviceAndNothingWhereItsFileIsDamaged.
+// A kept pipeline's file (src/cache_file.h): whole or nothing. What a device does with none of it is the battery's
+// PipelineCache.KeptByAnOpenDeviceAndMadeAnewWhereAFileIsDamaged.
 #include "../src/cache_file.h"
 
 #include <gtest/gtest.h>
@@ -46,6 +46,15 @@ TEST(CacheFile, ReadsWhatWasWrittenWholeAndNothingElse) {
 
     fs::remove_all(dir);
     EXPECT_FALSE(writeCacheFile(path, data)) << "the directory is gone";
+}
+
+TEST(CacheFile, IsNamedByAllItsPipelineIsMadeFrom) {
+    const std::vector<uint8_t> code{1, 2, 3}, other{1, 2, 4};
+    const std::string name = cacheNameOf(code, "compute csMain");
+    EXPECT_EQ(cacheNameOf(std::vector<uint8_t>{1, 2, 3}, "compute csMain"), name);
+    EXPECT_NE(cacheNameOf(other, "compute csMain"), name);
+    EXPECT_NE(cacheNameOf(code, "compute csOther"), name);
+    EXPECT_EQ(name.find_first_not_of("0123456789abcdef"), std::string::npos) << name;
 }
 
 }  // namespace

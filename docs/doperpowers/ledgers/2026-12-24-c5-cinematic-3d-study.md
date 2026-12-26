@@ -106,11 +106,24 @@ About 80 walls over the five shots, each with its exact message, minutes and own
 | 2 | **No lens, no light before the look, no depth for an effect:** focus, glow and air were made by hand | all | lens and finish: `C4`, `C12-lens-3d`; densities: with the 51st (`C12-densities`) |
 | 3 | **Shapes that change by data:** sails, sea, sleeves, face, leaves. Two ways work and no page names them: a formula surface that reads a table (with true motion blur, 134 MB a frame), a mesh for each frame (61 MB). Skeletons and shape keys are refused by name | storm, apprentice, clock, bay | [shapes by samples](../specs/2026-12-25-shapes-by-samples.md), `P.Mesh.from_samples`: 23 MB a frame for the storm; to be built |
 | 4 | **Metal, wet eyes and water mirror nothing near them** | clock, apprentice, storm, bay | mirrored rays: `3d-light` |
-| 5 | **A material of one's own** can't sit on copies, has no opacity or holes, gets no values from vertices, can't ask how much of a lamp arrives | bay, storm | Light in one's own material, cast shadows included, is drawn: the bay with live shadow beside its exact picture can't be told apart (#1000, for the 51st). Asked at the middle of a brush mark, so that a mark is lit as a whole: 52nd. On copies with opacity: being built |
+| 5 | **A material of one's own** couldn't sit on copies, had no opacity or holes, got no values from vertices, couldn't ask how much of a lamp arrives | bay, storm | **All of it is there on the head for the 52nd** (`c12/n6-light-at-place`), down to a brush mark that is lit as a whole at its own place: [the bay, the second time](#the-bay-the-second-time) |
 | 6 | **No say over the white gloss** that every material carries: dark hair by a candle turns blond | apprentice, storm | `specular=`, then a hair surface |
 | 7 | Small words: a font from a file, a line n pixels wide, `look=None`, exposure whose sign is guessed wrong | all | `C3-Manim-Advisor`, `C4` |
 
 What needed no word: every solid of the clock; 84,000 lit threads by one table and fifteen lines; the air by 45 lines of shader; 311 lines of Slang for the whole painted look, right at the first package. The messages were praised more often than cursed; the best one named the line in which a vector of length 0 is normalized.
+
+## The bay, the second time
+
+![Frame 84. Left: the reference picture. Middle: the engine, every stroke lit by the scene's own lamp. Right: the same script with the lamp moved 240 m to the left](2026-12-24-cinematic-3d/bay-lit-at-place.jpg)
+
+*Frame 84. Left the reference, in the middle the engine on the head for the 52nd, right the same script with the lamp moved 240 m to the left.*
+
+2026-12-26. The first time (December 24) the engine got the bay's light and the colour of every stroke worked out beforehand, frame by frame, since a material couldn't ask for either. Now nothing is baked but the mirror's four pictures. A stroke is a copy of a card: its row says what it lies on and how thick its paint is, its material picks the colour, and it asks the scene's lamp once, at its own place on the cliff or the leaf. Two things follow:
+
+- **It is nearer to the reference than before:** feathered strokes in the sky, leaves of the right green, a softer mirror. What is left is small: glints a little sharp, far palms that stand still.
+- **The painting answers.** Move the lamp, and 15,000 strokes choose their colours anew, each as a whole, none flickering. That was the point of the exercise: a painted look that is a way of *drawing a scene*, not a picture of one moment.
+
+What it asked of an author, and what became of it: [notes](2026-12-24-cinematic-3d/notes/shot5-placed.md). The build tried a stroke's material with zeros in place of its row (mended the same day); three sentences the guide now has; one limit: 19,000 soft strokes with the shutter's eight steps want 19 GB, more than an L4 gives a frame, so blur is held to four steps for now; and one thing missing from the engine altogether, which four of the wide set's twelve films had written by hand too: **strewing many things over a surface so that they stay on it when it bends** (`P.Rows.on(surface, count)`, agreed with `C3` and `C5-3d-content`, to be built).
 
 ## What it costs
 
@@ -125,10 +138,11 @@ Milliseconds of GPU a frame on an L4 at 1080p with blur unless said otherwise. *
 | Mirrored neighbours, two to four steps with a fill | | not measured yet (`3d-light`) |
 | Every light path followed, with samples shared between frames | 155: 46 min for a five-minute film (M, `C12-film-light`) | |
 | **The bay in the engine**, job with encoding, L40S, shutter closed | 5.9 (S) | |
+| **The bay, the second time**, L4, shutter closed: without strokes / with 19,000 soft strokes that work out their own colour and light | 14 / 54 (S) | |
 | **The Earth**, one call a frame | under 1 s, 45 to 160 ms of it drawing, L40S (S) | |
 | **The clock**, `main` / with soft shadows | 212 / 177 to 254 (S) | |
 | **The apprentice**, 5 M triangles of hair and cloth | 600, L40S (S) | |
-| **The storm**, 3.8 M triangles anew each frame | 6,300; 900 with one shutter step, L40S (S). Found since: the processor read whole tables to bound the shape, and eight copies didn't fit the card. A stand-in with 8.3 M triangles then takes 49 with the shutter open (`gpu-driven-rendering`, `c12/n4-dense-shapes`). The storm itself is drawn there with two moments in place of eight: in motion they can't be told apart; its time on an L4 is still to be taken | 30 (A) |
+| **The storm**, 3.8 M triangles anew each frame | 6,300; 900 with one shutter step, L40S (S). Found since: the processor read whole tables to bound the shape, and eight copies didn't fit the card. A stand-in with 8.3 M triangles then takes 49 with the shutter open (`gpu-driven-rendering`, `c12/n4-dense-shapes`). The storm itself is drawn there with two moments in place of eight: in motion they can't be told apart. On an L4 with nothing beside it (M), 1080p: **253 for the large still, 194 a frame in the clip with the shutter open, 130 and 99 with one step**; of the 253 the lamps take 136, the sky's light 44, the sea's shape 27 | 30 (A) |
 | The same five as targets in Cycles, L40S | 8,000 to 50,000 (S) | |
 
 ## What to build, in this order

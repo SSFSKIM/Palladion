@@ -35,6 +35,11 @@ else()
   set_tests_properties(pld_gpu_core_model_smoke PROPERTIES PROCESSORS 8 ENVIRONMENT "PALLADION_ROOM_MODEL=smoke")
 endif()
 
+# A generated module holds the code the shader tool wrote, whole, and a damaged one is refused.
+pld_test(pld_gpu_packed_module_test SOURCES packed_module_test.cpp DEPS pld_gpu pld_gpu_battery_shaders)
+target_compile_options(pld_gpu_packed_module_test PRIVATE ${_pld_gpu_prefix_map})
+pld_source_paths(packed_module_test.cpp PLD_BATTERY_CODE=${CMAKE_BINARY_DIR}/shaders/gpu/pld_gpu_battery_shaders)
+
 # Acceleration structures' refusals, identity and memory (rays_test.cpp).
 pld_test(pld_gpu_rays_test SOURCES rays_test.cpp DEPS pld_gpu_trace)
 target_compile_options(pld_gpu_rays_test PRIVATE ${_pld_gpu_prefix_map})
@@ -76,6 +81,13 @@ set_source_files_properties(battery/validation_test.cpp battery/vk_copy_order_te
 target_compile_options(pld_gpu_battery PRIVATE -Wall -Wextra ${_pld_gpu_prefix_map})
 target_link_libraries(pld_gpu_battery PRIVATE pld_gpu_testkit pld_gpu_battery_shaders Vulkan::Vulkan GTest::gtest_main
   pld_gpu_test_guard)
+# A formula's functions on a device against the processor's, word for word (shaders/formula). Run through
+# cpp/gpu/testkit/run_battery.sh, never by ctest (job formula-words, ci/jobs.d/n1.toml).
+add_executable(pld_formula_gpu_test formula_gpu_test.cpp)
+target_compile_options(pld_formula_gpu_test PRIVATE -Wall -Wextra ${_pld_gpu_prefix_map})
+target_link_libraries(pld_formula_gpu_test PRIVATE pld_formula pld_formula_check_shaders pld_gpu_testkit pld_gpu_battery_shaders
+  GTest::gtest_main pld_gpu_test_guard)
+
 # battery/import_test.cpp's consumer: a pixel-buffer pool's IOSurfaces, read by the CPU.
 set(_pld_import_frameworks "")
 if(APPLE)
@@ -154,7 +166,7 @@ foreach(_cls apple vulkan)
   add_test(NAME pld_gpu_battery_flow_${_cls} COMMAND pld_gpu_battery_flow)
   set_tests_properties(pld_gpu_battery_flow_${_cls} PROPERTIES
     ENVIRONMENT "PALLADION_GPU_EXECUTOR=trace-${_cls}")
-  # The same with frames in flight in the queue's memory, as a GPU's device has it by its own choice.
+  # The same with frames in flight in the queue's memory.
   add_test(NAME pld_gpu_battery_flow_${_cls}_queue COMMAND pld_gpu_battery_flow)
   set_tests_properties(pld_gpu_battery_flow_${_cls}_queue PROPERTIES
     ENVIRONMENT "PALLADION_GPU_EXECUTOR=trace-${_cls};PALLADION_GPU_QUEUE_MEMORY=1")

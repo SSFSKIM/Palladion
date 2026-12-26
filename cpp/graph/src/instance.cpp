@@ -217,6 +217,7 @@ struct Carry {
   std::map<CapacityId, std::uint64_t> demands;
   std::vector<std::uint32_t> picks;
   std::vector<Instance::Settled> settled;
+  std::optional<std::vector<std::uint32_t>> only;  // Instance::only
   std::map<Instance::WorkId, std::vector<std::uint32_t>> absent;
 };
 
@@ -444,6 +445,7 @@ void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const st
   gpu::PassGraph out;
   out.slots = std::move(g.slots);
   out.segments = std::move(g.segments);
+  out.pieces = g.pieces;
   std::vector<UsePart> parts;
   std::vector<std::string> labels;
   std::vector<PassSite> sites;
@@ -698,6 +700,14 @@ class Build {
       I_.picks = carry_->picks;  // with it: a node this attempt does not reach keeps its pick for the next
       I_.absent = carry_->absent;
     }
+    if (carry_) I_.only = carry_->only;
+    else if (!ctx_.only.empty()) I_.only = ctx_.only;
+    if (I_.only)
+      for (std::uint32_t q : *I_.only)
+        if (q >= Q || P.products[q].storage != Storage::Shared)
+          return fail(refuse(Refusal::Kind::Defect, q < Q ? P.products[q].node : Refusal::kUnknown,
+                             "the instance is asked for product " + std::to_string(q) + " alone (InstanceContext::only), " +
+                                 (q < Q ? "which the plan does not store" : "and the plan has " + std::to_string(Q))));
     unfit_match_.assign(P.chains.size(), 0);
     elidable_ = elidable_products(P);
     for (const FusedForm* f : ctx_.registry->fused_forms()) {
@@ -728,6 +738,7 @@ class Build {
     for (const auto& [k, ids] : ctx_.preset->runnable) runnable_.emplace(k, &ids);
     permitted_.assign(Q, 0);
     hosted_.assign(Q, 0);
+    bound_.assign(Q, 0);
     if (std::string e = choose_hosts(); !e.empty()) return fail(e);
     if (std::string e = units(); !e.empty()) return fail(e);
     // Each chunk emitted, per repetition, of a pass over the bound at its finest chunk (PassCut::over) whose own single
@@ -795,7 +806,7 @@ class Build {
     return it->second;
   }
   const void* data_of(std::uint32_t node) {
-    if (ctx_.plan->nodes[node].frame == 0 && ctx_.node_frame)
+    if (ctx_.node_frame)
       if (const void* own = ctx_.node_frame(gnode(node)->hash)) return own;
     return frame_of(node);
   }
@@ -1299,7 +1310,9 @@ class Build {
   }
 
   /// Whether the main walk can come to node `v`, whatever is answered: from the picture and every root but an ids root,
-  /// through the inputs. The rest of the plan is made for ids alone, by shadow productions.
+  /// through the inputs. The rest of the plan is made for ids alone, by shadow productions. The same of an
+  /// instance for chosen products, whose resolver is told what the frame's is told; a match that such an instance doesn't
+  /// come to is one that it comes to by what is named or published in it, if at all, and that rules the match out.
   bool comes_to(std::uint32_t v) {
     const Plan& P = *ctx_.plan;
     if (main_side_.empty()) {
@@ -1538,19 +1551,48 @@ class Build {
   std::string walk() {
     const Plan& P = *ctx_.plan;
     std::deque<std::pair<std::uint32_t, std::vector<std::uint32_t>>> todo;  // (unit, its start products)
+    std::set<std::uint32_t> queued;
+    // Asks for product `q`, once.
+    const auto come_to = [&](std::uint32_t q) -> std::string {
+      if (std::string e = ensure(P.products[q].node); !e.empty()) return e;
+      // Of structures that name its inputs', those first: what they are decides what it can be (Form::names_inputs).
+      for (const std::uint32_t in : named_by(q)) {
+        if (std::string e = ensure(P.products[in].node); !e.empty()) return e;
+        if (std::string e = ask(in); !e.empty()) return e;
+        const ProductAnswer& a = I_.answers[in];
+        if (a.asked && a.answer == Answer::Publish && !hosted_[in] && queued.insert(in).second) todo.push_back({in, {in}});
+      }
+      return ask(q);
+    };
     if (!carry_ || !carry_->frame_done) {
       std::vector<std::uint32_t> f;
-      if (const std::optional<std::uint32_t> q = picture_start()) f.push_back(*q);
-      for (const Root& r : P.roots)
-        if (r.kind != RootKind::Ids)
-          if (const std::optional<std::uint32_t> q = P.nodes[r.node].main) f.push_back(*q);
+      if (I_.only) {
+        // Asked before anything they are made from; those answered Read or Keep are no start.
+        for (std::uint32_t q : *I_.only) {
+          if (std::string e = come_to(q); !e.empty()) return e;
+          if (I_.answers[q].answer == Answer::Publish) f.push_back(q);
+        }
+        made_alone_ = f;
+        // A retry: what a unit of its own failed to make was promised to the store, whether or not what is named reads it.
+        if (carry_)
+          for (const auto& [id, ui] : carry_->continues)
+            if (id != kFrameUnit)
+              if (std::string e = come_to(id); !e.empty()) return e;
+      } else {
+        if (const std::optional<std::uint32_t> q = picture_start()) f.push_back(*q);
+        for (const Root& r : P.roots)
+          if (r.kind != RootKind::Ids)
+            if (const std::optional<std::uint32_t> q = P.nodes[r.node].main) f.push_back(*q);
+      }
       todo.push_back({kFrameUnit, std::move(f)});
     } else {
       // The frame's unit completed: only the producers that did not are made again.
-      for (const auto& [id, ui] : carry_->continues)
-        if (id != kFrameUnit) todo.push_back({id, {id}});
+      for (const auto& [id, ui] : carry_->continues) {
+        if (id == kFrameUnit) continue;
+        if (!I_.only) todo.push_back({id, {id}});
+        else if (std::string e = come_to(id); !e.empty()) return e;  // a unit only where it is to be published (left)
+      }
     }
-    std::set<std::uint32_t> queued;
     for (const auto& t : todo) queued.insert(t.first);
     std::vector<std::uint8_t> made(P.products.size(), 0);  // per product: the walk went below it in the unit that writes it
     std::vector<std::uint8_t> seen;
@@ -1575,20 +1617,17 @@ class Build {
         const std::uint32_t q = stack.back();
         stack.pop_back();
         const std::uint32_t v = P.products[q].node;
-        if (std::string e = ensure(v); !e.empty()) return e;
-        // Of structures that name its inputs', those first: what they are decides what it can be (Form::names_inputs).
-        for (const std::uint32_t in : named_by(q)) {
-          if (std::string e = ensure(P.products[in].node); !e.empty()) return e;
-          if (std::string e = ask(in); !e.empty()) return e;
-          const ProductAnswer& a = I_.answers[in];
-          if (a.asked && a.answer == Answer::Publish && !hosted_[in] && queued.insert(in).second) todo.push_back({in, {in}});
-        }
-        if (std::string e = ask(q); !e.empty()) return e;
+        if (std::string e = come_to(q); !e.empty()) return e;
         const ProductAnswer& a = I_.answers[q];
         // It comes before the frame's unit, so what it reads cannot be made there; and what that reads in turn.
         if (hosted_[q] && unit != kFrameUnit) apart(q, "the unit of " + product_text(unit) + " reads it");
         if (a.asked && a.answer == Answer::Publish && !hosted_[q] && queued.insert(q).second) todo.push_back({q, {q}});
-        if (read_here(q, unit) || carried_in(unit, q) || seen[v]) continue;
+        if (read_here(q, unit)) {
+          for (const std::uint32_t in : named_by(q)) bound_[in] = 1;  // rays asked of it read those too
+          bound_[q] = 1;
+          continue;
+        }
+        if (carried_in(unit, q) || seen[v]) continue;
         seen[v] = 1;
         reached_[v] = 1;
         made[q] = 1;
@@ -1626,8 +1665,9 @@ class Build {
       unsettled_ = false;
       std::ranges::fill(reached_, 0);
       if (std::string e = walk(); !e.empty()) return e;
-      if (untrusted_ && any())  // so that a frame which hosts waits for no other's product, and no circle of waits closes
-        none_hosted("the instance reads " + product_text(*untrusted_) + ", which is not trusted yet (Resolution::trusted)");
+      const auto untrusted = std::ranges::find_if(early_, [&](std::uint32_t q) { return bound_[q] != 0; });
+      if (untrusted != early_.end() && any())  // so that a frame which hosts waits for no other's product, and no circle of waits closes
+        none_hosted("the instance reads " + product_text(*untrusted) + ", which is not trusted yet (Resolution::trusted)");
       if (unsettled_) continue;
       take_chains();
       if (std::string e = works(); !e.empty()) return e;
@@ -1635,19 +1675,8 @@ class Build {
       // The unit's works, its ids' and shadow productions' included, are those units() then records.
       std::vector<std::uint32_t> frame = needed(kFrameUnit, frame_starts());
       if (std::string e = ids_side(frame); !e.empty()) return "the frame's unit: " + e;
-      std::set<std::uint32_t> caps;
-      for (std::uint32_t w : frame)
-        if (const Work& W = I_.works[w]; !W.fragment->judged.empty()) caps.insert(W.capacities.begin(), W.capacities.end());
-      if (caps.size() <= kMaxCapacitiesPerSegment) {
-        frame_works_ = std::move(frame);
-        break;
-      }
-      none_hosted("the frame's unit, one segment where it hosts, could report " + std::to_string(caps.size()) +
-                  " capacities, past the " + std::to_string(kMaxCapacitiesPerSegment) +
-                  " a verdict holds (kMaxCapacitiesPerSegment)");
-      // Its works are drafted anew: none was sized.
-      I_.works.clear();
-      I_.capacities.clear();
+      frame_works_ = std::move(frame);
+      break;
     }
     for (std::size_t v = 0; v < work_of_.size(); ++v)
       if (work_of_[v] != kNone) {
@@ -1718,7 +1747,7 @@ class Build {
     req.offset_read = pp.offset_read;
     req.place_read = pp.place_read;
     for (const std::uint32_t in : names) req.names.push_back(I_.answers[in].product);
-    if (elidable_[q])
+    if (elidable_[q] && !(I_.only && std::ranges::find(*I_.only, q) != I_.only->end()))
       if (std::string e = would_elide(q, req.elidable); !e.empty()) return e;
     Resolution r = ctx_.resolver->resolve(req);
     if (r.answer != Answer::Keep && !r.product) return who(pp.node) + ": the resolver answered " + name(r.answer) + " with no product";
@@ -1727,7 +1756,7 @@ class Build {
     a.asked = true;
     a.answer = r.answer;
     a.product = r.product;
-    if (r.answer == Answer::Read && !r.trusted && !untrusted_) untrusted_ = q;
+    if (r.answer == Answer::Read && !r.trusted) early_.push_back(q);
     if (r.answer == Answer::Publish && !r.own_unit) {
       permitted_[q] = 1;
       if (carry_ && carry_->frame_done) apart_[q] = "the frame's unit completed in an earlier attempt";
@@ -1924,7 +1953,7 @@ class Build {
       demanded.assign(P.nodes.size(), 0);
       seen.assign(P.nodes.size(), 0);
       for (const Root& r : P.roots)
-        if (r.kind == RootKind::Ids) stack.push_back(r.node);
+        if (r.kind == RootKind::Ids && !I_.only) stack.push_back(r.node);
       while (!stack.empty()) {
         const std::uint32_t v = stack.back();
         stack.pop_back();
@@ -2020,7 +2049,8 @@ class Build {
     return {};
   }
 
-  /// What the frame's unit is made for: the picture and every root but an ids root, where it neither reads nor carries it.
+  /// What the frame's unit is made for: the picture and every root but an ids root, or what the instance makes alone
+  /// (InstanceContext::only), where it neither reads nor carries it.
   std::vector<std::uint32_t> frame_starts() const {
     const Plan& P = *ctx_.plan;
     std::vector<std::uint32_t> out;
@@ -2029,6 +2059,10 @@ class Build {
       if (read_here(*q, kFrameUnit) || carried_in(kFrameUnit, *q)) return;
       out.push_back(P.products[*q].node);
     };
+    if (I_.only) {
+      for (std::uint32_t q : made_alone_) root(q);
+      return out;
+    }
     root(picture_start());
     for (const Root& r : P.roots)
       if (r.kind != RootKind::Ids) root(P.nodes[r.node].main);
@@ -2067,6 +2101,7 @@ class Build {
                                                             : "the unit of product " + std::to_string(want.id) + ": ";
       if (u.kind == Unit::Kind::Frame && !chosen)
         if (std::string e = ids_side(u.works); !e.empty()) return where + e;
+      if (I_.only && u.works.empty()) continue;  // nothing is left for it, not even a bracket's timestamps
       for (std::uint32_t w : u.works)
         if (std::string e = sized(w); !e.empty()) return where + e;
       std::sort(u.works.begin(), u.works.end(), [&](std::uint32_t a, std::uint32_t b) {
@@ -2088,7 +2123,31 @@ class Build {
       for (std::uint32_t q : u.products) I_.answers[q].unit = std::uint32_t(I_.units.size());
       I_.units.push_back(std::move(u));
     }
+    if (std::string e = reads_hold(); !e.empty()) return e;
     return hosts_hold();
+  }
+
+  /// What the finished units read: of an instance for chosen products, what was answered Read and none reads is left out
+  /// (ProductAnswer::left_out), with no hold on it here. And an internal check of choose_hosts: where the frame's unit
+  /// hosts, no unit reads a product that is not trusted.
+  std::string reads_hold() {
+    std::vector<std::uint8_t> read(I_.answers.size(), 0);
+    for (const Unit& u : I_.units)
+      for (std::uint32_t s = 0; s < u.slots.size(); ++s)
+        if (u.slots[s].role == SlotSite::Role::Product && u.graph.slots[s].own == gpu::Ownership::SharedDerived)
+          read[u.slots[s].index] = 1;
+    if (std::ranges::find(hosted_, 1) != hosted_.end())
+      for (std::uint32_t q : early_)
+        if (read[q])
+          return refuse(Refusal::Kind::Defect, ctx_.plan->products[q].node,
+                        "internal: a unit reads " + product_text(q) + ", which is not trusted yet, and the frame's unit hosts others");
+    if (I_.only)
+      for (std::uint32_t q = 0; q < I_.answers.size(); ++q)
+        if (ProductAnswer& a = I_.answers[q]; a.asked && a.answer == Answer::Read && !read[q]) {
+          a.left_out = true;
+          a.product.reset();
+        }
+    return {};
   }
 
   /// An internal check of choose_hosts: every hosted product is written by the frame's unit, and no unit before it reads
@@ -2758,9 +2817,7 @@ class Build {
     std::map<std::string, std::vector<std::uint32_t>> alike;  // implementation -> its works not in a row yet
     for (std::uint32_t w : u.works) {
       const Work& W = I_.works[w];
-      // A row is one segment, and judges with capacities of each node's own could report more than one holds
-      // (kMaxCapacitiesPerSegment).
-      if (W.fragment->abreast && !W.fragment->node_capacities && !run_of(u, w)) alike[W.implementation].push_back(w);
+      if (W.fragment->abreast && !run_of(u, w)) alike[W.implementation].push_back(w);
     }
     const auto scratch = [&](std::uint32_t w) {
       std::uint64_t bytes = 0;
@@ -3828,7 +3885,7 @@ class Build {
       // anew, and this is made again over them.
       const Form* form = ctx_.registry->form(P.products[site.index].form);
       if (form && (form->names_inputs || form->lies_as_inputs)) continue;
-      d.kept = d.carried || root || (!member.count(s) && site.last_segment >= 0 && site.last_segment < last_seg);
+      d.kept = d.carried || root || (!ctx_.keep_roots_only && !member.count(s) && site.last_segment >= 0 && site.last_segment < last_seg);
     }
     for (std::uint32_t w : u.works) {
       const Fragment& f = *I_.works[w].fragment;
@@ -3844,23 +3901,25 @@ class Build {
           at = std::max(at, last_write[slot]);
         }
         js.segment = seg_of[std::size_t(at)];
+        if (const std::optional<std::uint32_t>& q = P.nodes[I_.works[w].node].main; q && !I_.works[w].shadow && std::ranges::binary_search(u.products, *q))
+          js.product = *q;
         u.judged.push_back(std::move(js));
       }
     }
-    // The verdict holds each capacity a segment's judges can report in fixed storage (judge allocates nothing), so a
-    // segment whose judged works could report more than it holds is refused here rather than have a demand dropped.
+    // What a verdict on each segment needs room for, and where each judge's reports go in it.
+    u.reported.resize(g.segments.size());
     for (const JudgedSegment& j : u.judged) {
-      std::set<std::uint32_t> caps;
-      for (const JudgedSegment& k : u.judged)
-        if (k.segment == j.segment) caps.insert(I_.works[k.work].capacities.begin(), I_.works[k.work].capacities.end());
-      if (caps.size() > kMaxCapacitiesPerSegment) {
-        const std::string e = "L5.readback: judged segment " + std::to_string(j.segment) + " can report " +
-                              std::to_string(caps.size()) + " capacities, past the " +
-                              std::to_string(kMaxCapacitiesPerSegment) +
-                              " a verdict holds without allocating (kMaxCapacitiesPerSegment)";
-        return refuse(Refusal::Kind::Defect, Refusal::kUnknown, e);
-      }
+      const std::vector<std::uint32_t>& caps = I_.works[j.work].capacities;
+      u.reported[j.segment].insert(u.reported[j.segment].end(), caps.begin(), caps.end());
     }
+    for (std::vector<std::uint32_t>& all : u.reported) {
+      std::ranges::sort(all);
+      const auto rest = std::ranges::unique(all);
+      all.erase(rest.begin(), rest.end());
+    }
+    for (JudgedSegment& j : u.judged)
+      for (const std::uint32_t c : I_.works[j.work].capacities)
+        j.places.push_back(std::uint32_t(std::ranges::lower_bound(u.reported[j.segment], c) - u.reported[j.segment].begin()));
     // Lifetime-local slots (SlotTemplate::lifetime_local): each lifetime begins with a whole Write, checked here on the
     // unit's own slots before reuse merges any, since after it an earlier lifetime's Write would stand for a later
     // one's (as L5 sees them). A Write by rows is a part.
@@ -4273,7 +4332,9 @@ class Build {
   std::vector<std::uint8_t> permitted_;           // answered publish, with no unit of its own asked for
   std::vector<std::uint8_t> hosted_;              // of those, still hosted
   std::map<std::uint32_t, std::string> apart_;    // of those, why it has a unit of its own
-  std::optional<std::uint32_t> untrusted_;        // the first product read that is not trusted
+  std::vector<std::uint32_t> early_;              // answered Read and not trusted, in the order asked
+  std::vector<std::uint8_t> bound_;               // per product: a walk came to a unit that reads it
+  std::vector<std::uint32_t> made_alone_;         // of Instance::only, those answered Publish (walk)
   bool unsettled_ = false;                        // a rule changed `hosted_` since the walk began
   std::optional<std::vector<std::uint32_t>> frame_works_;  // where anything is hosted: the frame unit's works
   std::vector<std::uint8_t> reached_;    // per node: a unit holds it (its main product is produced by a unit)
@@ -5152,7 +5213,8 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
         if (!Pipelines::fill(now)) {
           std::vector<gpu::Pipeline*> used;
           (void)see_pass(u, p, work, now, device, used);
-          if (const std::string refused = inst.pipelines->await(used); !refused.empty()) return fail(pass_name(u, p) + ": " + refused);
+          if (!used.empty())
+            if (const std::string refused = inst.pipelines->await(used); !refused.empty()) return fail(pass_name(u, p) + ": " + refused);
           Pipelines::fill(now);
           for (gpu::Pipeline*& x : now)
             if (Pipelines::stands_in(x)) x = nullptr;  // none that the pass uses; the layer refuses a null one by name
@@ -5255,9 +5317,24 @@ bool record(const Instance& inst, std::uint32_t ui, gpu::Recording& rec, const g
 
 // ---- The verdict and the retry ------------------------------------------------------------------------------
 
-Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, const gpu::Recording& rec) noexcept {
+Verdict room(const Unit& u, std::uint32_t segment) {
   Verdict v;
+  if (segment < u.reported.size()) v.demands.reserve(u.reported[segment].size()), v.needs.reserve(u.reported[segment].size());
+  v.smaller.reserve(std::size_t(std::ranges::count_if(u.judged, [&](const JudgedSegment& j) { return j.segment == segment && j.product; })));
+  return v;
+}
+
+void judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, const gpu::Recording& rec, Verdict& v) noexcept {
   const Unit& u = inst.units[ui];
+  using Reports = std::vector<std::pair<std::uint32_t, std::uint64_t>>;
+  constexpr std::uint32_t kUnreported = ~0u;
+  Reports demands = std::move(v.demands), needs = std::move(v.needs);
+  std::vector<Verdict::Smaller> smaller = std::move(v.smaller);
+  smaller.clear();
+  v = {};
+  // One place for each capacity that can be reported, until all judges are heard.
+  const std::size_t places = segment < u.reported.size() ? u.reported[segment].size() : 0;
+  demands.assign(places, {kUnreported, 0}), needs.assign(places, {kUnreported, 0});
   for (const JudgedSegment& j : u.judged) {
     if (j.segment != segment) continue;
     const Work& w = inst.works[j.work];
@@ -5267,6 +5344,10 @@ Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, con
     const std::size_t n = std::min<std::size_t>(j.readbacks.size(), words.size());
     for (std::size_t k = 0; k < n; ++k) words[k] = rec.readback(j.readbacks[k]);
     const Judgement r = w.exec->judge(j.point, std::span<const std::span<const std::byte>>(words.data(), n));
+    const auto put = [&](Reports& in, std::uint32_t capacity, std::uint64_t amount) {
+      auto& [at, most] = in[j.places[capacity]];
+      at = w.capacities[capacity], most = std::max(most, amount);
+    };
     if (r.broken) {
       v.retry = true;
       if (!v.broken_fit) v.broken_fit = Verdict::BrokenFit{j.work, r.broken->what.text(), r.broken->promised, r.broken->reported};
@@ -5282,20 +5363,12 @@ Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, con
         }
         continue;
       }
-      const std::uint32_t cap = w.capacities[r.overflows[k].capacity];
-      std::size_t at = 0;
-      while (at < v.count && v.demands[at].first != cap) ++at;
-      if (at < v.count) v.demands[at].second = std::max(v.demands[at].second, r.overflows[k].demand);
-      else if (v.count < Verdict::kMax) v.demands[v.count++] = {cap, r.overflows[k].demand};  // room: checked at lowering
+      put(demands, r.overflows[k].capacity, r.overflows[k].demand);
     }
-    for (std::size_t k = 0; k < r.needed_count; ++k) {
-      if (r.needs[k].capacity >= w.capacities.size()) continue;
-      const std::uint32_t cap = w.capacities[r.needs[k].capacity];
-      std::size_t at = 0;
-      while (at < v.needed && v.needs[at].first != cap) ++at;
-      if (at < v.needed) v.needs[at].second = std::max(v.needs[at].second, r.needs[k].demand);
-      else if (v.needed < Verdict::kMax) v.needs[v.needed++] = {cap, r.needs[k].demand};
-    }
+    for (std::size_t k = 0; k < r.needed_count; ++k)
+      if (r.needs[k].capacity < w.capacities.size()) put(needs, r.needs[k].capacity, r.needs[k].demand);
+    if (r.less && j.product && r.less->capacity < w.capacities.size())
+      smaller.push_back({*j.product, w.capacities[r.less->capacity], r.less->demand});
     // An index the judge's fixed storage could not hold (Judgement::dropped): outside the capacities too, terminal.
     if (r.dropped) {
       v.retry = true;
@@ -5306,9 +5379,16 @@ Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, con
       }
     }
   }
-  if (v.broken_fit) v.count = 0;  // what a frame with a wrong promise demanded is not learned
-  if (v.retry) v.needed = 0;
+  if (v.broken_fit) demands.clear(), smaller.clear();  // what a frame with a wrong promise demanded is not learned
+  if (v.retry) needs.clear();
+  for (Reports* all : {&demands, &needs}) std::erase_if(*all, [](const auto& p) { return p.first == kUnreported; });
+  v.demands = std::move(demands), v.needs = std::move(needs), v.smaller = std::move(smaller);
   v.reject = v.retry && !u.products.empty();  // their last writes lie in the unit's last segment, this one or a later
+}
+
+Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, const gpu::Recording& rec) {
+  Verdict v = room(inst.units[ui], segment);
+  judge(inst, ui, segment, rec, v);
   return v;
 }
 
@@ -5490,14 +5570,20 @@ Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, 
   carry.demands = prev.demands;
   carry.picks = prev.picks;
   carry.settled = prev.settled;
+  if (prev.only) {  // but those left out, read from the store or refused room in it, and those made
+    carry.only.emplace();
+    for (std::uint32_t q : *prev.only)
+      if (const ProductAnswer& a = prev.answers[q];
+          (a.asked ? a.answer == Answer::Publish : !a.names_private) && !(a.unit && !cutoff(outcomes[*a.unit])))
+        carry.only->push_back(q);
+  }
   carry.absent = prev.absent;
   for (const Unit& u : prev.units)
     for (std::uint32_t w : u.works) carry.absent.insert_or_assign(work_id(prev.works[w]), prev.works[w].sizes.absent);
   for (std::uint32_t ui = 0; ui < prev.units.size(); ++ui) {
     const Unit& u = prev.units[ui];
     for (const SegmentOutcome& o : outcomes[ui])
-      for (std::size_t k = 0; k < o.verdict.count; ++k) {
-        const auto& [cap, demand] = o.verdict.demands[k];
+      for (const auto& [cap, demand] : o.verdict.demands) {
         std::uint64_t& d = carry.demands[prev.capacities[cap]];
         d = std::max(d, demand);
       }
@@ -5508,6 +5594,12 @@ Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, 
       continue;
     }
     carry.continues[id] = ui;
+    for (const SegmentOutcome& o : outcomes[ui])  // rejected with their unit, they are made again: at once at that size
+      for (const Verdict::Smaller& s : o.verdict.smaller) {
+        if (prev.capacities[s.capacity].node.is_zero()) continue;  // others' too, who may need more of it
+        std::uint64_t& d = carry.demands[prev.capacities[s.capacity]];
+        d = std::max(d, s.demand);
+      }
     // The stream regions the unit leaves written on its frame: what the units it continued left, and its own Stream
     // slots once any of its segments was submitted (so prepare ran its CPU work). With none submitted, prepare may or
     // may not have rewritten them, so neither writer is known: they are written again.
@@ -5655,10 +5747,16 @@ std::string Instance::print() const {
       if (works[w].cuts[t].axis == PassCut::Axis::Own && works[w].cuts[t].extent == 0)
         o += "work " + std::to_string(w) + " node " + std::to_string(works[w].node) + " pass '" +
              works[w].fragment->passes[t].name + "': 0 chunks\n";
+  if (only) {
+    o += "alone";
+    for (std::uint32_t q : *only) o += " " + std::to_string(q);
+    o += "\n";
+  }
   for (std::size_t q = 0; q < answers.size(); ++q)
     if (answers[q].asked || answers[q].carried || answers[q].held || answers[q].names_private)
       o += "product " + std::to_string(q) + " " + (answers[q].carried ? std::string("carried") : name(answers[q].answer)) +
-           (answers[q].names_private ? " names-private" : "") + (answers[q].elided ? " elided" : "") + (answers[q].offset_read ? " offset-read" : "") + "\n";
+           (answers[q].names_private ? " names-private" : "") + (answers[q].elided ? " elided" : "") +
+           (answers[q].left_out ? " left-out" : "") + (answers[q].offset_read ? " offset-read" : "") + "\n";
   if (!chains.empty()) {
     o += "chains";
     for (std::uint32_t c : chains) o += " " + std::to_string(c);

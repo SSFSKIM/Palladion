@@ -63,3 +63,22 @@ My own mistakes, for the count: a race in my exporter (12 threads over one dicti
 3. The sky as a picture that lights, stands behind and is mirrored (6), with what stands in the way.
 4. Depth in effects, and light before the look (8, 10).
 5. A thin medium (7).
+
+## Later the same day: the dense-shape work of `c12/n4-dense-shapes`
+The same script, unchanged, on the head meant for the 52nd (00ef412581). It draws a dense shape that changes at two moments of the open shutter in place of eight, and finds the shape's bounds from its tables by blocks, where the processor used to read them whole.
+
+**Look at** `clips/shot1-engine-52nd-beside.mp4` (last night's clip left, new right), `clips/shot1-engine-52nd.mp4`, `frames/shot1-engine-52nd-pair.jpg` (still 140), `frames/shot1-engine-52nd-strips-138-141.jpg` and `-170-173.jpg` (consecutive frames, old | eight moments | two | their difference times 8).
+
+| L4, nothing else on the card, 1080p | Shutter open | One step |
+|---|---|---|
+| Still, sea 2250 x 1900: GPU a frame, warm | 253 ms | 130 ms |
+| Still: from the call to the PNG, warm | 1.65 to 1.8 s (6.3 to 6.7 s last night, on a busy card) | 1.6 s |
+| Still: the first picture of a cold engine | 6.8 s | |
+| Clip, sea 1500 x 1270: GPU a frame, warm | 194 ms (241 ms at eight moments) | 99 ms |
+| Card's memory at its highest | 14.8 GB the still, 13.4 GB the clip | 12.6 GB, 5.7 GB |
+
+The package didn't change: 573 MB for the still, 3.4 + 3.1 GB for 48 frames. Of the 1.55 s the engine spends on a still, .9 s reads the package and .4 s the scene, again in each call; .3 to .4 s is the picture. The clip's two halves took 40 s and 25 s through the daemon on a shared L40S, opening the packages and writing the pictures included, still at eight moments (last night 9 min 18 s and 11 min 22 s).
+
+**Two moments or eight:** not to be told apart in motion. The water moves 4 px a frame (median), 9 in the fastest tenth. What differs is the lantern's gold glints on the water below the ship: single ones sit a pixel aside or split in two; .7 to 1.4 % of the picture's pixels differ by more than 8 codes of 255. Spray, foam and crest: nothing. Frame 171, where the lightning begins inside the shutter, was 1.4 codes darker; mended on that branch after this. Small bright things faster than about 9 px a frame are not in this shot, so it doesn't test them.
+
+**What costs now is light, not shape:** the lamps' shares take 136 of the still's 253 ms and the sky's light 44; the sea's shape 27.
