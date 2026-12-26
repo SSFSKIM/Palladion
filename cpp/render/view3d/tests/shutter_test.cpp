@@ -413,12 +413,30 @@ TEST(Shutter, SharedBitsReachPastTheTwoViews) {
     for (float x : {-100.f, 100.f}) plane.push_back({1, 0, .01f, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 30 * float(i) - 480, float(i), 1});
     b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, {d}, i, false);
   }
-  const auto cards = card_pictures(*b.finish(), 1920, 1080, {}, std::make_shared<coverage2d::LayerCells>(), {}, {}, true, true);
+  const Meshes meshes;
+  scene::Draw3 cube;
+  cube.mesh = meshes.cube, cube.material = {{1, 1, 1, 1}, 0, .5f, {}};
+  for (float x : {-20.f, 20.f}) cube.model.push_back(scene::Mat4{2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, x, 0, 40, 1});
+  b.draw3(cube);
+  const auto desc = b.finish();
+  const auto cards = card_pictures(*desc, 1920, 1080, {}, std::make_shared<coverage2d::LayerCells>(), {}, {}, true, true);
   ASSERT_TRUE(cards);
   ASSERT_EQ(cards->planes.size(), 33u);
   for (const auto& plane : cards->planes) {
     EXPECT_LE(plane.box[0], 960 - 175);
     EXPECT_GE(plane.box[2], 960 + 175);
+  }
+  const auto device = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+  TestStore store(*device);
+  schema::PresetSettingsT s;
+  s.output_width = 1920, s.output_height = 1080, s.shutter_steps = 8, s.samples_3d = 4;
+  const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
+  const ShutterData shutter(std::make_shared<const FrameData>(desc, s, resources, store, std::vector<loop::ResidentRequest>{}, cards));
+  const auto& planes = (shutter.shared_bits ? shutter.shared_bits : cards)->planes;
+  ASSERT_EQ(planes.size(), 33u);
+  for (const auto& plane : planes) {
+    EXPECT_LE(plane.box[0], 960 - 200 - 60);
+    EXPECT_GE(plane.box[2], 960 + 200 + 60);
   }
 }
 
