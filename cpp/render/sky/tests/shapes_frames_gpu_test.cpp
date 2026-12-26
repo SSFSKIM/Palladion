@@ -298,9 +298,9 @@ TEST(ShapesFrames, FineHolesLetTheLightThrough) { same_film(512); }
 enum class Bent { Written, Formula, Mesh };
 std::shared_ptr<const scene::OpenedScene> bent(Film& f, Bent how) {
   auto& b = f.b;
-  const auto wave = [&](eval::test::E x, eval::test::E y, eval::test::E z) {
+  const auto wave = [&](auto x, auto y, auto z) {
     const auto t = b.time();
-    return std::array{x, y + b.constant(.3) * eval::sin(b.constant(2) * x + b.constant(3) * t), z + b.constant(.35) * eval::sin(b.constant(4) * x + b.constant(5) * t) * eval::cos(b.constant(3) * y)};
+    return std::array{x, y + b.constant(.3) * sin(b.constant(2) * x + b.constant(3) * t), z + b.constant(.35) * sin(b.constant(4) * x + b.constant(5) * t) * cos(b.constant(3) * y)};
   };
   const auto eye = f.camera();
   f.base(eye, P::Translation, constant({0, 0, 9})), f.base(eye, P::ExposureEv100, constant({0}));
