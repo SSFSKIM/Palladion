@@ -20,8 +20,8 @@ from palladion.expr import call_site
 from palladion.mobject import at_line
 from palladion.mobject.bending import _cross, _dot, _inverse
 from palladion.mobject.frame import add, mul, multiplied
-from palladion.mobject.values import as_point, fold, is_expr
-from palladion.rows import Rows, of_a_row
+from palladion.mobject.values import as_point, fold, is_expr, point
+from palladion.rows import Row, Rows, of_a_row
 
 _MOST_PARTS = 64  # that move each by itself
 _TRIES = 64  # candidates a row, before a count is said not to fit
@@ -292,6 +292,66 @@ def _dealt(thing, parts: list[_Part], count: int | None, gap: float | None, wher
     return out if count is None else _kept(out, slice(count))
 
 
+def _nearest(points: np.ndarray, corners: np.ndarray) -> tuple:
+    """Of each point the triangle (n x 3 x 3) that is nearest to it, the shares of its corners at the place there, and how far it is."""
+    middle = corners.mean(1)
+    reach = np.sqrt(((corners - middle[:, None]) ** 2).sum(2).max(1))
+    triangle, shares, far = np.zeros(len(points), int), np.zeros((len(points), 3)), np.zeros(len(points))
+    a, e, f = corners[:, 0], corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
+    ee, ef, ff = (e * e).sum(1), (e * f).sum(1), (f * f).sum(1)
+    det = ee * ff - ef * ef
+    along = lambda x, y: np.clip(x / np.where(y > 0, y, 1), 0, 1)  # noqa: E731
+    for i, p in enumerate(points):
+        away = np.sqrt(((middle - p) ** 2).sum(1))
+        t = np.flatnonzero(away - reach <= (away + reach * 1e-9).min())  # a middle is a place on its triangle
+        d = p - a[t]
+        de, df, E, F, G = (d * e[t]).sum(1), (d * f[t]).sum(1), ee[t], ff[t], ef[t]
+        safe = np.where(det[t] > 1e-14 * E * F, det[t], 1)
+        inner = np.stack([(de * F - df * G) / safe, (df * E - de * G) / safe], 1)
+        good = (det[t] > 1e-14 * E * F) & (inner >= 0).all(1) & (inner.sum(1) <= 1)
+        zero, one = np.zeros(len(t)), along(df - de + E - G, E - 2 * G + F)  # along each edge, where the foot is outside
+        by = np.stack([np.where(good[:, None], inner, 0), np.stack([along(de, E), zero], 1), np.stack([zero, along(df, F)], 1), np.stack([1 - one, one], 1)])
+        gone = ((by[..., :1] * e[t] + by[..., 1:] * f[t] - d) ** 2).sum(2)
+        gone[0] = np.where(good, gone[0], np.inf)
+        k, j = np.unravel_index(np.argmin(gone), gone.shape)
+        triangle[i], far[i] = t[j], math.sqrt(gone[k, j])
+        shares[i] = 1 - by[k, j].sum(), *by[k, j]
+    return triangle, shares, far
+
+
+def _stated(thing, parts: list[_Part], count: int | None, at, uv, seed: int) -> _Dealt:
+    """Rows at places that the author has: the nearest on the thing to points of the scene, or by a surface's own u and v."""
+    name, width = ("at", 3) if uv is None else ("uv", 2)
+    try:
+        given = np.array(at if uv is None else uv, float)
+    except (TypeError, ValueError):
+        given = np.zeros(0)
+    if given.ndim != 2 or given.shape[1] != width or not len(given) or not np.isfinite(given).all():
+        _refuse("TABLE_INVALID", f"Rows.on({name}=...): {'points of the scene, a row of x, y, z' if uv is None else 'places as rows of u and v'} "
+                f"for each{'' if uv is None else ', or a function of the row, which is a column'}.")
+    if count not in (None, len(given)):
+        _refuse("TABLE_INVALID", f"Rows.on({thing!r}, {count}, {name}=...): {name}= has {len(given)} places, and so many rows there are.", "Leave the count out.")
+    deal = _Deal(parts, seed)
+    if uv is None:
+        t, shares, _ = _nearest(given, deal.corners)
+    else:
+        if len(parts) > 1 or parts[0].uvs is None:
+            _refuse("TABLE_INVALID", f"Rows.on({thing!r}, uv=...): " + (f"it has {len(parts)} parts, each with a u and v of its own." if len(parts) > 1 else "it has no u and v."),
+                    "Name the part that they are on." if len(parts) > 1 else "Give the places by at=points.")
+        flat = np.pad(parts[0].uvs, ((0, 0), (0, 0), (0, 1)))
+        t, shares, far = _nearest(np.pad(given, ((0, 0), (0, 1))), flat)
+        low, high = parts[0].uvs.min((0, 1)), parts[0].uvs.max((0, 1))
+        # Beside a pole its triangles leave gaps in u and v; a place far from any is on no part of the surface.
+        off = np.flatnonzero((far > .05 * (high - low).max()) | (np.maximum(low - given, given - high) > 1e-6 * (high - low)).any(1))
+        if len(off):
+            k = off[0]
+            _refuse("TABLE_INVALID", f"Rows.on({thing!r}, uv=...): row {k}, at ({given[k, 0]:g}, {given[k, 1]:g}), is not on it: its u goes from "
+                    f"{low[0]:g} to {high[0]:g} and its v from {low[1]:g} to {high[1]:g}.")
+    n = np.einsum("ni,nij->nj", shares, deal.normals[t])
+    long = np.linalg.norm(n, axis=1, keepdims=True)
+    return _Dealt(deal.part[t], t, shares, np.einsum("ni,nij->nj", shares, deal.corners[t]), n / np.where(long > 0, long, 1), deal.random.random((len(t), 5))[:, 3:])
+
+
 def _wanted(thing, parts: list[_Part], d: _Dealt, where) -> np.ndarray:
     """Whom `where` leaves."""
     names = {"place": d.place, "normal": d.normal, "chance": d.chance[:, :1], **{n: a for n, a in _laid(parts, d).items()}}
@@ -440,22 +500,41 @@ def _by_samples(part: _Part, triangle: np.ndarray, shares: np.ndarray, way: np.n
     return tuple(np.array(a, np.float32) if a else None for a in out)
 
 
+class _Bare(Row):
+    """The row that `offset=` is asked with: its place is the one on the thing."""
+
+    @property
+    def place(self):
+        return point(self._rows._own()[0])
+
+
 class OnRows(Rows):
     """What `Rows.on` gives."""
 
     _rates = {"its speed": "its place"}
 
-    def __init__(self, thing, count, *, gap, where, up, along, offset, seed, source, unit, columns: dict):
-        self._up, self._along, self._offset, self._stated = up, along, offset, set(columns)
+    def __init__(self, thing, count, *, gap, where, at, up, along, offset, side, seed, source, unit, columns: dict):
+        uv = columns.pop("uv") if "uv" in columns and not callable(columns["uv"]) else None
+        self._up, self._along, self._offset, self._side, self._stated = up, along, offset, _seen_from(side), set(columns)
         parts = self._parts = _parts(thing)
-        d = _dealt(thing, parts, count, gap, where, seed)
+        if at is not None or uv is not None:
+            if at is not None and uv is not None or gap is not None or where is not None:
+                _refuse("TABLE_INVALID", f"Rows.on({thing!r}): the places are given by {'at=' if uv is None else 'uv='}, so nothing is left for "
+                        f"{'at=' if at is not None and uv is not None else 'gap=' if gap is not None else 'where='}.")
+            d = _stated(thing, parts, count, at, uv, seed)
+        else:
+            d = _dealt(thing, parts, count, gap, where, seed)
         self.lies_on, self.stood = tuple(p.node for p in parts), d.place
         ours, first = _laid(parts, d), np.cumsum([0] + [len(p.corners) for p in parts])
         ours = {n: a[:, 0] if a.shape[1] == 1 else a for n, a in ours.items()}
         ours["chance"] = d.chance[:, 0]
+        if uv is not None:
+            ours["uv"] = uv = np.asarray(uv, float)
         # In the space of its part: where it is, the normal, and a way that lies across, by which its turn about its own up holds.
         way = _across(d.normal, d.chance[:, 1] * 2 * math.pi)
-        places, normals, ways, uv = (np.zeros((len(d.part), k)) for k in (3, 3, 3, 2))
+        if (combed := _combed(thing, parts, d, first, along)) is not None:
+            way, self._along = combed, None
+        places, normals, ways, own_uv = (np.zeros((len(d.part), k)) for k in (3, 3, 3, 2))
         for k, p in enumerate(parts):
             mine = d.part == k
             t = d.triangle[mine] - first[k]
@@ -464,7 +543,7 @@ class OnRows(Rows):
             normals[mine] = np.einsum("ni,nij->nj", d.shares[mine], p.normals[t])
             ways[mine] = way[mine] @ back.T
             if p.formula:
-                uv[mine] = np.einsum("ni,nij->nj", d.shares[mine], p.uvs[t])
+                own_uv[mine] = np.einsum("ni,nij->nj", d.shares[mine], p.uvs[t]) if uv is None else uv
         long = np.linalg.norm(normals, axis=1, keepdims=True)
         normals /= np.where(long > 0, long, 1)
         if len(parts) > 1:
@@ -475,14 +554,14 @@ class OnRows(Rows):
         elif any(not p.formula for p in parts):
             ours |= {"its place": places, "its normal": normals, "its way": ways}
         if any(p.formula for p in parts):
-            a, b = self._along_slopes(parts, d, uv, ways)
-            ours |= {"its u and v": uv, "its slopes": np.stack([a, b], 1)}
+            a, b = self._along_slopes(parts, d, own_uv, ways)
+            ours |= {"its u and v": own_uv, "its slopes": np.stack([a, b], 1)}
         made = {_OURS[n]: f for n, f in (("place", self._place), ("normal", self._normal), ("turn", self._turn))}
         # How large one is said to be is how large it is on the thing as it stands now; it grows with the thing.
         said = columns.pop("size", None)
-        made |= {"grown": self._grown, "size": lambda r: r.grown if said is None else _times(self._read("size said"), r.grown)}
+        made |= {"grown": self._grown, "size": lambda r: r.grown if said is None else _times(self._read("size on it"), r.grown)}
         if said is not None:
-            columns["size said"] = said
+            columns["size on it"] = said
         # A name that the author states is theirs; ours of that name is what theirs may read.
         given = {n if n not in columns else f"{n} of the thing": a for n, a in ours.items()}
         self._make(len(d.part), None, {**given, **made, **{n: (lambda r, n=n: getattr(r, f" {n}")) for n in _OURS if n not in columns}, **columns},
@@ -577,13 +656,17 @@ class OnRows(Rows):
 
     def _place(self, r) -> tuple:
         place = self._own()[0]
-        off = self._offset(r) if callable(self._offset) else self._offset
+        off = self._offset(_Bare(self)) if callable(self._offset) else self._offset
         if not is_expr(off) and off == 0:
             return place
         return tuple(add(p, mul(mul(off, r.grown), n)) for p, n in zip(place, self._read(_OURS["normal"]), strict=True))
 
     def _normal(self, r) -> tuple:
-        return _unit(self._own()[1], (0.0, 0.0, 1.0))
+        n = _unit(self._own()[1], (0.0, 0.0, 1.0))
+        if self._side is None:
+            return n
+        there = X.lift(_dot(n, tuple(add(c, mul(-1.0, p)) for c, p in zip(self._side, self._own()[0], strict=True)))) < 0
+        return tuple(X.where(there, mul(-1.0, c), c) for c in n)
 
     def _way_said(self, said, r, what: str) -> tuple:
         if callable(said):
@@ -615,6 +698,46 @@ class OnRows(Rows):
             c = [tuple(A[i][j] for i in range(3)) for j in range(3)]
             grown.append(abs(_dot(_cross(c[0], c[1]), c[2])) / float(abs(np.linalg.det(p.stands[:3, :3]))))
         return _by_part(part, list(range(len(grown))), grown) ** (1 / 3)
+
+
+def _seen_from(side) -> tuple | None:
+    """The point of the scene towards which `side=` has the normals look: a camera's, a thing's, or itself."""
+    from .camera import Camera, _seen_point
+
+    if side is None:
+        return None
+    return tuple(side.node.read_world(12 + k) for k in range(3)) if isinstance(side, Camera) else tuple(_seen_point(side))
+
+
+def _combed(thing, parts: list[_Part], d: _Dealt, first, along) -> np.ndarray | None:
+    """The way that each lies, in the scene at this line, which then goes with the thing: a direction, or the way in which its own
+    `u` or `v` grows there. None for what the scene says at each moment."""
+    if along is None or callable(along):
+        return None
+    if not isinstance(along, str):
+        v = as_point(along, "Rows.on(along=...)")
+        if any(map(is_expr, v)):
+            return None
+        if not any(map(float, v)):
+            _refuse("TABLE_INVALID", "Rows.on(along=...): a direction, not a point without one.")
+        return np.broadcast_to(np.array(v, float), (len(d.part), 3))
+    if along not in ("u", "v"):
+        _refuse("TABLE_INVALID", f"Rows.on({thing!r}, along={along!r}): a direction, 'u' or 'v', along which the surface's own u or v grows, or a "
+                "function of the row.")
+    if any(p.uvs is None for p in parts):
+        _refuse("TABLE_INVALID", f"Rows.on({thing!r}, along={along!r}): it has no u and v.", "Give a direction, along=P.IN, or the mesh its uvs=.")
+    out = np.zeros((len(d.part), 3))
+    for k, p in enumerate(parts):
+        mine = d.part == k
+        t = d.triangle[mine] - first[k]
+        q, w = p.corners[t] @ p.stands[:3, :3].T, p.uvs[t]
+        a, b = q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]
+        (x, z), (y, u) = ((w[:, i] - w[:, 0]).T for i in (1, 2))
+        # The way in which this one grows and the other does not; a mirrored triangle's goes with its own.
+        out[mine] = ((u * np.sign(x * u - y * z))[:, None] * a - (z * np.sign(x * u - y * z))[:, None] * b if along == "u" else
+                     (x * np.sign(x * u - y * z))[:, None] * b - (y * np.sign(x * u - y * z))[:, None] * a)
+    long = np.linalg.norm(out, axis=1, keepdims=True)
+    return np.where(long > 0, out / np.where(long > 0, long, 1), _across(d.normal, d.chance[:, 1] * 2 * math.pi))
 
 
 def _times(v: tuple, by) -> tuple:
@@ -671,21 +794,22 @@ def in_the_copies(rows: OnRows, node, by: dict) -> dict:
     return out
 
 
-def on(thing, count=None, *, gap=None, where=None, up=None, along=None, offset=0.0, seed: int = 0, source=None, unit=None, **columns) -> OnRows:
+def on(thing, count=None, *, gap=None, where=None, at=None, up=None, along=None, offset=0.0, side=None, seed: int = 0, source=None, unit=None, **columns) -> OnRows:
     from palladion.mobject.handle import Mobject
 
     if not isinstance(thing, Mobject):
         raise TypeError(f"Rows.on({thing!r}): a thing of the 3D scene for the rows to lie on: a solid, a mesh, a model, a group")
-    if count is None and gap is None:
-        raise TypeError("Rows.on(thing): say how many, Rows.on(thing, 400), or how near two may come, gap=.1, which gives as many as fit")
+    if count is None and gap is None and at is None and callable(columns.get("uv", len)):
+        raise TypeError("Rows.on(thing): say how many, Rows.on(thing, 400), or how near two may come, gap=.1, which gives as many as fit, or "
+                        "which places, at=points or uv=pairs")
     if count is not None and (isinstance(count, bool) or int(count) != count or count < 1):
         raise ValueError(f"Rows.on(thing, {count!r}): how many, a whole number of at least 1")
     if gap is not None and not (isinstance(gap, (int, float, np.floating)) and 0 < gap < math.inf):
         raise ValueError(f"Rows.on(gap={gap!r}): how near two may come, a number above 0")
     if where is not None and not callable(where):
         raise TypeError("Rows.on(where=...): a function of a row that gives a condition or a share, where=lambda r: r.normal[2] > .8")
-    return OnRows(thing, None if count is None else int(count), gap=None if gap is None else float(gap), where=where, up=up, along=along,
-                  offset=offset, seed=int(seed), source=source, unit=unit, columns=columns)
+    return OnRows(thing, None if count is None else int(count), gap=None if gap is None else float(gap), where=where, at=at, up=up, along=along,
+                  offset=offset, side=side, seed=int(seed), source=source, unit=unit, columns=columns)
 
 
 __all__ = ["OnRows", "in_the_copies", "on"]
