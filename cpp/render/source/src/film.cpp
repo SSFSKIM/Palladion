@@ -4,9 +4,11 @@
 #include <stdexcept>
 #include <utility>
 
+#include "palladion/render/coverage2d/on_processor.h"
 #include "palladion/render/loop/mix.h"
 #include "palladion/render/regions/context.h"
 #include "planned.h"
+#include "views.h"
 
 namespace palladion::render::source {
 
@@ -132,7 +134,8 @@ FilmSource::Opened FilmSource::open(const Shot& s, const std::vector<std::int64_
   if (!workers || workers->scene->duration() != s.duration)
     throw std::runtime_error("its package is not the one that its " + std::to_string(s.duration) + " frames were planned from");
   // What its two sources keep is one, where the caller keeps nothing.
-  const OverlayStores kept = with_.kept.outlines || asked.empty() ? with_.kept : OverlayStores::make();
+  OverlayStores kept = with_.kept.outlines || asked.empty() ? with_.kept : OverlayStores::make();
+  kept.refused = with_.kept.refused;
   const auto in_steps = with_.in_steps ? std::make_shared<InSteps>(with_.in_steps, s.name) : nullptr;
   const auto source = [&](const std::vector<std::int64_t>& frames, Positions positions, std::span<const ir::Hash> keys) {
     return frames.empty() ? nullptr
@@ -190,7 +193,7 @@ std::shared_ptr<loop::Described> FilmSource::mixed(const Passage& p, const std::
   graph::GraphBuilder b(*with_.registry);
   std::array<graph::Input, 2> pictures{graph::Input::absent(), graph::Input::absent()};
   std::vector<std::shared_ptr<const loop::ResidentSet>> residents;
-  std::array<bool, 2> flat{};  // by context: nothing of it is in 3D
+  std::vector<bool> flat;  // by context: nothing of it is in 3D
   for (const int side : {0, 1}) {
     const std::optional<Mix::Frame>& shown = side ? m.second : m.first;
     if (!shown) continue;
@@ -201,9 +204,11 @@ std::shared_ptr<loop::Described> FilmSource::mixed(const Passage& p, const std::
       continue;  // the second is described all the same: its shot is let go of after its last frame
     }
     pictures[side] = graph::Input::of(b.graft(*frame->graph, std::uint32_t(out->contexts.size())));
-    flat[out->contexts.size()] = frame->preset != nullptr;
-    out->contexts.push_back(frame->contexts.at(0));
-    out->neighbours.push_back(frame->neighbours.empty() ? decltype(frame->neighbours)::value_type{} : frame->neighbours[0]);
+    const std::size_t first = out->contexts.size();
+    out->contexts.insert(out->contexts.end(), frame->contexts.begin(), frame->contexts.end());  // its own, and those of the views in it
+    flat.resize(out->contexts.size(), frame->preset != nullptr);
+    out->neighbours.resize(out->contexts.size());  // of its own alone
+    std::ranges::copy(frame->neighbours, out->neighbours.begin() + std::ptrdiff_t(first));
     // By the nodes' hashes, which a graft keeps; a node that both have is one, made from either's.
     out->others.insert(frame->others.begin(), frame->others.end());
     // Two pictures are sized as a pair. Their views are drawn in turn, and the pool of see-through layers is one memory for
@@ -224,13 +229,13 @@ std::shared_ptr<loop::Described> FilmSource::mixed(const Passage& p, const std::
                                    {{pictures[0]}, {pictures[1]}});
   b.picture(mix);
   graph::add_roots(b, mix, with_.roots);
+  if (out->contexts.size() == 2)
+    if (const auto& a = out->contexts[0]->producers.on_processor, &b = out->contexts[1]->producers.on_processor; a && b) b->of_one_frame_with(*a);
   // One preset for both pictures. A flat one beside one in 3D is still through the shutter, as it is in a job of steps.
   const std::size_t shown = out->contexts.size();
   if (with_.flat && std::size_t(std::ranges::count(flat, true)) == shown) out->preset = with_.flat;
   for (std::size_t i = 0; i < shown && !out->preset; ++i)
-    if (const regions::FrameContext& c = *out->contexts[i]; flat[i])
-      out->contexts[i] = std::make_shared<const regions::FrameContext>(c.description, *with_.preset->table.settings, c.resources,
-                                                                       c.producers, regions::Footprint{}, true);
+    if (flat[i]) out->contexts[i] = through_shutter(out->contexts[i], *with_.preset->table.settings);
   out->refusal = plan_into(*out, b.build(), *plans_, out->preset ? *out->preset : *with_.preset, *with_.registry);
   if (!out->refusal.empty()) out->refusal = out->name + ": " + out->refusal;
   return out;

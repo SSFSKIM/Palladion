@@ -93,6 +93,12 @@ struct KeptPicture {
   /// Of a layer (eval NodePrep::layered): the content as the step of a SeenLayer, and which node wrote which of its draws.
   std::shared_ptr<const OverlayStep> step;
   std::vector<LayerRule::Listed> listed;
+  /// The same as the content of a card, of a layer on a plane, made at the advance `card_at` under this transform with its
+  /// strokes widened so much.
+  std::shared_ptr<const CardContent> card;
+  std::uint64_t card_at = 0;
+  std::optional<Affine2d> stretch;
+  double width = 1;
 };
 
 /// What a worker keeps of one shutter step between frames (D17): the records it wrote at that step's
@@ -260,6 +266,8 @@ struct FrameContext {
   std::span<const EvaluatedScene> full;
   LayerRule* layers = nullptr;  // layered() will be asked for
   StillCards* cards = nullptr;  // whose Card::still is said
+  /// Frame `frame` of the scene that Footage `node` sees; null: it is refused. None: what shows a view is nothing's to draw.
+  std::function<std::shared_ptr<const FrameDescription>(std::uint32_t node, std::int64_t frame)> view;
   eval::FrameLayers* stand = nullptr;  // how the scene's layers stand in this frame; null in a package without any
   /// The instant the frame's shutter opens: its start. Where something that the frame reads there (eval::read_at_opening)
   /// is another at the first step, `opening` gives the scene there, up to date in what those reads need, to be read before
@@ -309,6 +317,8 @@ class Writer {
   bool effects_finite() const { return effects_finite_; }
   /// The name of a number of the scene's finish that is none at the frame's start, or nothing.
   const std::string& finish_fault() const { return finish_fault_; }
+  /// What is wrong with the size of the camera's frame at the first step where something is (eval::frame_size_fault), or nothing.
+  const std::string& frame_size_fault() const { return frame_size_fault_; }
 
  private:
   static constexpr std::size_t kResident = std::size_t(-1);  // a scene index: the resident scene
@@ -594,6 +604,7 @@ class Writer {
   // The frame's sections, taken step by step (run()).
   std::vector<std::shared_ptr<const OverlayStep>> steps_;
   std::vector<SeenLayer> world_;
+  std::vector<Card> planes_;  // the layers on planes
   std::vector<std::shared_ptr<const OverlayStep>> world_kept_;  // the same of world_: by layer the kept content, or null
   std::vector<std::shared_ptr<const OverlayStep>> layered_;  // with FrameContext::layers, per step: the same with layers, or null
   std::size_t overlay_first_ = 0;  // incomplete_ before the overlay's first step
@@ -630,6 +641,7 @@ class Writer {
   struct Shape3 {  // likewise of one whose points are data over time: where it stands along its samples
     std::uint32_t node = 0, run = 0, draw = 0;
     std::vector<double> along;
+    std::vector<std::shared_ptr<const std::vector<float>>> bent;  // or, of one that a rig bends, by what
   };
   std::vector<Shape3> shapes3_;
   std::vector<Rows3> rows3_;  // of the frame's own draws
@@ -659,15 +671,25 @@ class Writer {
   };
   std::vector<Sky3> sky3_;  // by step, of a frame whose camera sees one
   std::optional<eval::FinishNumbers> finish_;  // at the opening
-  std::string finish_fault_;
-  std::vector<std::pair<std::uint32_t, Hash>> footage_;  // at the opening too: each Footage node, and its picture there
+  std::string finish_fault_, frame_size_fault_;
+  struct Shown {  // at the opening too: a Footage node, and its picture there; of a view the frame of it, once something shows it
+    std::uint32_t node = 0;
+    Hash picture;
+    std::int64_t frame = 0;
+    std::shared_ptr<const ViewUse> view;
+  };
+  std::vector<Shown> footage_;
+  void describe_view(Shown& s) const;
   /// Has what shows a Footage written again where the picture of this opening is not the last frame's.
   void footage_moved();
   /// The image that `g` paints with: of one that is footage the picture of the frame's opening, whatever the step.
-  const Hash& shown(const eval::EvaluatedPaint& g) const {
-    for (const auto& [node, picture] : footage_)
-      if (node == g.footage) return picture;
-    return g.image;
+  Shown shown(const eval::EvaluatedPaint& g) {
+    for (Shown& s : footage_)
+      if (s.node == g.footage) {
+        if (prep(s.node).footage->view && !s.view) describe_view(s);
+        return s;
+      }
+    return {eval::kNone, g.image, 0, {}};
   }
   std::optional<eval::LightSteps> light_;  // a frame that shows3_: its light, step by step
   std::vector<std::optional<EvaluatedScene>> own_full_;  // full_node's, by scene, when the frame lends none
@@ -690,10 +712,11 @@ class Writer {
   /// `light`: what the node's Brightness and all above it give.
   bool painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, S::PropertyId color, float alpha,
                const std::array<double, 2>* q0, double light, LightOf light_of = LightOf::Overlay);
-  bool painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::array<double, 4>& own, std::uint32_t i, float alpha,
+  bool painted_by(Draw2& d, const eval::EvaluatedPaint& g, const EvaluatedNode& n, const std::array<double, 4>& own, std::uint32_t i, float alpha,
                   const std::array<double, 2>* q0);
   bool coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, S::PropertyId color, float alpha,
                 const std::array<double, 2>* q0, double light, LightOf light_of);
+  std::shared_ptr<const ShaderCall> worn(const EvaluatedNode& n, const eval::NodePrep& p, std::uint32_t shader) const;
   void edged(Draw2& d, const eval::EvaluatedEdge& from, const std::array<double, 2>* q0);
   /// painted() with a SoftPicture: `place` its use's, over the geometry as re-based; `sc`: the scene of the draw.
   void blurred(Draw2& d, std::uint32_t i, const eval::EvaluatedPaint& g, const Affine2d& place, const std::array<double, 4>& color,
@@ -708,7 +731,6 @@ class Writer {
   /// The last advance that changed something the picture of `source` follows (Clock::content_at).
   std::uint64_t content_ran(std::uint32_t source) const;
   /// All that `source` holds, drawn in its own space into `out`; its groups.
-  std::vector<DrawGroup> content_drawn(std::uint32_t source, const Scene& sc, KeptPicture* kept, std::vector<Draw2>& out);
   /// What goes down the tree to a node of a content: its place in the content's space, and what multiplies its alphas, its
   /// light and its stroke's width. `light_of`: where a light above 1 goes.
   struct Passed {
@@ -728,8 +750,17 @@ class Writer {
   template <class Drawn>
   void apart_draws(std::uint32_t top, std::size_t k, const Scene& sc, std::vector<Draw2>& out, Drawn&& drawn);
   /// The layers in the world, each with its content (FrameContext::stand); of step 0's scene, the frame's one instant.
+  /// The draws of `source`'s content and its groups; of a card's under `stretch`, with its strokes widened.
+  std::vector<DrawGroup> content_drawn(std::uint32_t source, const Scene& sc, KeptPicture* kept, std::vector<Draw2>& out,
+                                       const std::optional<Affine2d>& stretch = std::nullopt, double width = 1);
   std::vector<SeenLayer> world_layers(const Scene& sc);
   std::shared_ptr<const OverlayStep> layer_content(std::uint32_t node, const Scene& sc);
+  /// The layers on planes, which are the frame's cards, and the eye that sees them (camera_steps_).
+  void plane_eyes();
+  void plane_layers(const Scene& sc);
+  /// A card more of planes_, unless it shows nothing.
+  bool add_plane(const eval::FrameLayers::Plane& p, const CardLayer& layer, const Scene& sc);
+  std::shared_ptr<const CardContent> card_layer(const eval::FrameLayers::Plane& p, const Scene& sc);
   const Scene* picture_scene_ = nullptr;  // the scene of the draws being written, which their pictures read
   std::map<ir::Hash, std::weak_ptr<const StopList>> stop_lists_;  // those of the draws written
   /// The drawings at rest that this frame's draws lie on, by the corners an instant gives them: many draws share one.

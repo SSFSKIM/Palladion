@@ -530,9 +530,10 @@ std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const
   const eval::SceneEvaluator::Impl& e = eval::impl_of(scene);
   const auto plan = detail::shader_plan(e, diagnostics);
   if (!plan) return std::nullopt;
-  std::set<std::uint32_t> materials;  // the Shader nodes of surfaces
-  for (const eval::NodePrep& p : e.nodes)
-    if (p.shader >= 0) materials.insert(std::uint32_t(p.shader));
+  std::set<std::uint32_t> materials;  // the Shader nodes of surfaces, and those that paths paint with
+  const S::Composition& comp = *e.pkg->composition();
+  for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i)
+    for (const std::uint32_t s : eval::shaders_worn(comp, i)) materials.insert(s);
   std::set<std::uint32_t> makers;  // of the fields that surfaces' formulas read, by their places in the plan
   for (const auto& [node, reads] : plan->surfaces)
     for (const detail::KernelField& f : reads)
@@ -633,6 +634,14 @@ std::vector<std::uint32_t> params_words(const S::BakedShader& shader, const Shad
   std::vector<std::uint32_t> out = call.values;
   std::size_t at = 0;
   if (!shader.fields()) return out;
+  if (call.point == S::ShaderPoint::Paint) {  // works on sRGB-encoded colours: those of its fields stay as they are, and so do a column's
+    std::size_t grids = 0;
+    for (const S::ShaderField* f : *shader.fields())
+      if (eval::holds_numbers(f->type())) grids += std::size_t(f->size()) * f->elements();
+    for (const S::ShaderField* f : *shader.fields())
+      if (const std::uint32_t axes = eval::grid_axes(f->type())) out.at(grids + 3 * axes) &= ~std::uint32_t(kFieldEncoded), grids += field_words(axes);
+    return out;
+  }
   for (const S::ShaderField* f : *shader.fields()) {
     if (!eval::holds_numbers(f->type())) continue;
     const std::size_t n = std::size_t(f->size()) * f->elements();

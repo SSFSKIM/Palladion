@@ -40,10 +40,10 @@ const EvaluatedScene& OnScreen::scene(const Frame& f) { return *f.now.scene; }
 std::shared_ptr<const OnScreen::Frame> OnScreen::frame(std::int64_t frame) const {
   auto out = std::make_shared<Frame>(Frame{impl_->seeing.now(frame), {}, {}});
   const SceneEvaluator::Impl& e = impl_->e;
-  EvaluatedScene scene = *out->now.scene;  // which StepScene may write
+  const EvaluatedScene& scene = *out->now.scene;
   if (e.camera >= 0) out->frame = scene.nodes[std::size_t(e.camera)].world;
   for (const LayerPrep& l : e.layers) {
-    const std::array<double, 7> at = e.seen(l.node, StepScene(scene));
+    const std::array<double, 7> at = e.seen(l.node, StepScene(const_cast<EvaluatedScene&>(scene)));  // which only reads it
     const std::optional<std::uint32_t> choice = e.choice_of(std::uint32_t(&l - e.layers.data()), scene.nodes[l.node]);
     std::optional<Flat>& flat = out->layers.emplace_back();
     if (!choice || !std::isfinite(at[0] + at[1] + at[2] + at[3] + at[4] + at[5])) continue;
@@ -68,7 +68,7 @@ namespace {
 /// The ray at (x, y) of the picture, in the world.
 std::pair<Vec3, Vec3> ray(const Eye& eye, const Mat4& frame, double x, double y) {
   const double k = eye.flat ? 1 / eye.lens : kFar / eye.lens;
-  const Vec3 to = through(frame, {x * k, y * k, -kFar});
+  const Vec3 to = through(frame, {(x - eye.shift[0]) * k, (y - eye.shift[1]) * k, -kFar});
   return {eye.from(to), to};
 }
 }  // namespace

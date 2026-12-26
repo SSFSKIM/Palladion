@@ -29,6 +29,7 @@ from . import nodes as N
 from . import timing as T
 from .bounds import Bounds
 from .fields import SampledField
+from .rigs import Bent, Rig
 from .shaders import Shader
 from .tables import Copies, Table, may_read
 
@@ -419,6 +420,13 @@ class Reached:
                 self._need_seen(n, c, t)
         elif isinstance(n, Copies):  # and worked out at the time of what copies by it
             self._read(n, n.table.expressions(), t, t)
+        if isinstance(n, Rig):
+            self._read(n, _exprs(n.expressions()), t, t)
+        if isinstance(bent := getattr(n, "bent", None), Bent):
+            self.need(bent.rig, t)
+        if isinstance(n, N.Camera) and n.upright is not None:  # the build finds it by where the camera comes from and goes
+            for x in n.upright.nodes()[:-1]:
+                self.need(x, ALL)
         if n.NAMES:  # what paints it; of a picture, all that its source draws
             for c in n.named():
                 self._need_seen(n, c, t, inside=isinstance(n, N.SoftPicture))
@@ -475,6 +483,8 @@ class Reached:
             self.need(n, t)
             if t > 0:
                 self.need(n, t - 1)
+            if e.on is not None:  # a ground is one whether it is shown or not
+                self.need(e.on, ALL)
         if isinstance(n, N.StepTrail):
             self.need(n.holder, ALL)
         if isinstance(n, N.Surface):

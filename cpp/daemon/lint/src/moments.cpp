@@ -74,6 +74,8 @@ std::uint64_t look(const eval::EvaluatedNode& n) {
     for (const auto* g : {&n.paints->fill, &n.paints->stroke}) h = *g ? mix(h, **g) : mix(h, std::uint64_t(0));
     for (const eval::EvaluatedPaint& image : n.paints->maps) h = mix(h, image);
     if (n.paints->edge) h = mix(h, *n.paints->edge);
+    for (const auto& given : n.paints->shader)  // what a shader makes of them is not known, so any other number is another look
+      for (double v : given) h = mix(h, v);
   }
   if (n.geometry.path) {
     for (double v : n.geometry.path->points) h = mix(h, v);

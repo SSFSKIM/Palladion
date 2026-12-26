@@ -1,20 +1,22 @@
 // A mesh whose points are data over time, at a moment (cpp/render/shapes): where each vertex is between two samples, which
-// are read as they lie in their files (cpp/ir shape_block.h), and the normals of its triangles there. Both passes are a line
+// are read as they lie in their files (cpp/ir shape_block.h), or among a skin's points by its shares of them, and the normals
+// of its triangles there. Both passes are a line
 // of units of 64 vertices that goes through the records one after another.
 static const uint kFold = 32768;  // workgroups along x
 static const uint kNone = 0xFFFFFFFFu;
+static const uint kCarried = 1, kPoints = 2;  // Posed.way
 
 // A mesh at one step.
 struct Posed {
-    uint* from;    // the samples round the moment: the same at one of them
-    uint* to;
+    uint* from;    // the samples round the moment: the same at one of them. Of kPoints: x, y and z of each point,
+    uint* to;      // and what shares each of the mesh's points has of those; null where they are its own
     uint* faces;   // what holds at every moment (faces.h)
     uint* out;     // six words a vertex: its place and its normal; then a number a vertex
     float share, seconds;  // of the way between them, and how long that is
     uint vertices, first;  // how many; and its first unit
     uint ofPoint, ofShare, starts, corners;  // words in `faces`, 0 for none
-    uint value;    // which of the samples' numbers follows, kNone for none
-    uint carried;  // points go along the curve of both samples' speeds; else straight
+    uint value;    // which of the samples' numbers follows, kNone for none; of kPoints, how many points have shares
+    uint way;      // between samples: straight, or along the curve of both samples' speeds
 };
 struct Pass {
     Posed* records;
@@ -83,6 +85,13 @@ float valueIn(uint* block, uint point, uint which) {
     return low + share * (asfloat(block[kValueHigh + which]) - low);
 }
 
+// Where a point is that has its shares of others: where they begin, for each point and at the end; then a point and its share.
+float3 sharedAt(Posed m, uint count, uint point) {
+    float3 sum = 0;
+    for (uint k = m.to[point], end = m.to[point + 1]; k < end; ++k) sum += floats(m.from + 3 * m.to[count + 1 + 2 * k]) * asfloat(m.to[count + 2 + 2 * k]);
+    return sum;
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void shapesPlaces(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
@@ -90,6 +99,12 @@ void shapesPlaces(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     if (!findVertex(group, thread, record, vertex)) return;
     const Posed m = gPass.records[record];
     const uint point = m.ofPoint != 0 ? m.faces[m.ofPoint + vertex] : vertex;
+    if (m.way == kPoints) {
+        const float3 at = m.to == nullptr ? floats(m.from + 3 * point) : sharedAt(m, m.value, point);
+        uint* to = m.out + 6 * vertex;
+        to[0] = asuint(at.x), to[1] = asuint(at.y), to[2] = asuint(at.z);
+        return;
+    }
     const float w = m.share;
     const Place a = placeIn(m.from, point);
     precise float3 at = a.low + a.off;
@@ -97,7 +112,7 @@ void shapesPlaces(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         const Place b = placeIn(m.to, point);
         const float3 way = (b.low - a.low) + (b.off - a.off);
         float3 gone = way * w;
-        if (m.carried != 0)
+        if (m.way == kCarried)
             gone = way * (w * w * (3 - 2 * w)) + (speedIn(m.from, point) * (1 - w) - speedIn(m.to, point) * w) * (w * (1 - w) * m.seconds);
         at = a.low + (a.off + gone);
     }
@@ -125,7 +140,7 @@ void shapesNormals(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     uint record, vertex;
     if (!findVertex(group, thread, record, vertex)) return;
     const Posed m = gPass.records[record];
-    if (m.from[kNormals] != 0) return;  // the samples brought them
+    if (m.way != kPoints && m.from[kNormals] != 0) return;  // the samples brought them
     const uint share = m.ofShare != 0 ? m.faces[m.ofShare + vertex] : vertex;
     float3 sum = 0, one = float3(0, 0, 1);
     float largest = 0, all = 0;

@@ -27,7 +27,8 @@ from dataclasses import dataclass, field
 from functools import cmp_to_key, reduce
 from operator import mul
 
-from palladion.core import Density, Morph, Node, Surface, object_of
+from palladion.core import Camera, Density, Morph, Node, Surface, object_of
+from palladion.core import rigs
 from palladion.core import tables as row_tables
 from palladion.core import timing as T
 from palladion.core.finish import FrameFinish
@@ -2450,8 +2451,14 @@ def _changes(target, memo: dict) -> bool:
 
 
 def _materials(nodes) -> list:
-    """The shaders that surfaces among `nodes` are made of, and that draw things in space."""
-    return [n.shader for n in nodes if isinstance(n, (Surface, Density)) and n.shader is not None]
+    """The shaders that surfaces among `nodes` are made of and that draw things in space, those that paths among them are painted with, and what a camera's roll
+    is found by (`Upright`)."""
+    from palladion.core import Shader
+
+    worn = [n.shader for n in nodes if isinstance(n, (Surface, Density)) and n.shader is not None]
+    return worn + [u.node for n in nodes for u in (getattr(n, "fill_paint", None), getattr(n, "stroke_paint", None))
+                   if u is not None and isinstance(u.node, Shader)] + [
+        x for n in nodes if isinstance(n, Camera) and n.upright is not None for x in n.upright.nodes()]
 
 
 def _reads_in_scene(root: Node, extra) -> list:
@@ -2484,7 +2491,7 @@ def _stated_exprs(n: Node) -> list:
         if isinstance(v, tuple):
             exprs.extend(x for x in v if isinstance(x, Expr))
     exprs.extend(e for e in (n.shown_frame, n.own_time) if e is not None)
-    if isinstance(n, row_tables.Table):
+    if isinstance(n, (row_tables.Table, rigs.Rig)):
         exprs.extend(n.expressions())
     return exprs
 

@@ -16,6 +16,7 @@ from palladion.expr import call_site
 from palladion.mobject import frame, stepping
 from palladion.mobject.handle import Mobject
 from palladion.mobject.owner import Owner
+from palladion.paint.node import shaded
 from palladion.theme.colors import srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
@@ -555,6 +556,8 @@ def surface_color(node, what: str, *, color, default, color_by, palette, color_r
             color_by = "height"
         else:
             color = default
+    if shaded(color):
+        _refuse(f"{what}(color={color!r}): a ShaderPaint is for a flat shape. A surface wears a ShaderMaterial, `material=`")
     if isinstance(color, ImagePaint):
         node.base_color = (1.0, 1.0, 1.0)
         lay(node, what, color, "color", closes=closes)

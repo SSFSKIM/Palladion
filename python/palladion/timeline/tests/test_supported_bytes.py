@@ -55,20 +55,22 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # foundation_seams' was retaken when its sun got casts_shadows=False, when an environment that states
 # none came to say so in its wire, and when the sun was said with P.Lamp, whose light has the lamp's
 # place, a bare group, beside it.
+# And again when a camera in perspective came to see to any distance: its far end is stated, and nothing else moved.
 # ranked_dice's and birthday's were retaken when a text took the arrow its face lacks from Noto Sans Math,
 # whose strokes are as heavy as its letters, and no longer from the equations' face.
 # live_tangent's, orbit's and tangent_zoom's were retaken when the registers of a number that counts came to be worked out
 # at a frame's opening (tex/following.py), in one group of their own; without that each gives the digest this replaced.
+# tangent_zoom's again when the camera's frame came to move evenly.
 DIGESTS = {
     "linux": {
-        "foundation_seams": "4fb71b103b795f9b4dcd0b92f3bd5f3b136f5ec79484c47c71ca09f3dcc57327",
+        "foundation_seams": "781d623d675d1f9501cdb8e7fa5325f92fb7322da77649a20304324264df9c42",
         "expr_surface": None,  # its wire follows the host's BLAS kernel (the note above)
         # Native expressions stay live through the fades. Compared with the previous wire, the
         # only tracks removed were the released translation holds for vertex and rider and the
         # identity warps for drop and tangent. No other track changed.
         "vertex_form": "97a1cff67de434a57348ba0806e8e2f67bb28a3d41d2f45860439ffb8d7fd347",
         "circle_area": "4f3f717732933ea9db9e56059324ae9c4f1c1322c001e8729df1535e38931cb5",
-        "camera_pixels": "d7bf87e478b208a85473e9c366c2c501a83e260f273172e4467490a5db6d0947",
+        "camera_pixels": "c11452da82c324919dd5c6f1a5099f7dd1cead536c1df7e920cff1bf4f10e412",
         # The comparison's independent wait and capture add two timing intervals;
         # all 207 default frames keep their snapshot hashes.
         "live_tangent": "90876550e66f921f01173a4be8db1f341900400af3d4a87a453452527fcf303f",
@@ -79,7 +81,7 @@ DIGESTS = {
         "birthday": "ecebf2519123bc4f4f29d2b86b5be64146e5d001e2819e839c5e8635cc56e45c",
         "one_stroke": "d467c44d208dea255bff7d2fba2ba8bff8666ac2d11a8e326fbe536dc6fb769e",
         "orbit": "b56c4942a2e761ab3ea2814ddd32ce0361e4b7ab4db174e78ac4f926c714a44f",
-        "tangent_zoom": "845af2a29d54683e600926842455ecad6994665d3b29ea262e669d22b4d6132c",
+        "tangent_zoom": "62a13f16c8a645cb632f488f27d7fcd7b4bd9c9a63348afacc64a53e5d94f74a",
         "routes": "290a88134dd6f7d7731f78f0e1c6b809a23e6d1b74372b4eca9e0b4846b6e9e6",
         "shear": "0d798d70af169a9f7654c7f6b625febbc857068067242a2e06bffd45d2629e8a",
         # A strip takes its width from the partition, not the sampled point.
