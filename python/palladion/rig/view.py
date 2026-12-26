@@ -635,10 +635,10 @@ class View:
     def moved(self, path) -> np.ndarray:
         """`Posed._moved`: a path that is drawn by itself goes to its like in the view beside, and an ear behind the cheek, which where they lie does not say. So it
         is read by what bends the path itself."""
-        node, shape = path.node, next(shape for h, shape, *_ in self.art[path._bent.how[1]] if h is path)
+        node = path.node
         outline = np.asarray(node.terms[0][0], float)
         goes = sum((np.asarray(m, float) @ now(values, f"where {path!r} is").reshape(-1, 2) for m, values in node.terms[1:]), np.zeros_like(outline))
-        return as_drawn(path._pts[:, :2], shape, outline, goes)
+        return as_drawn(path._pts[:, :2], path._bent.shape, outline, goes)
 
 
 def as_drawn(points: np.ndarray, shape: Bendable, outline: np.ndarray, goes: np.ndarray) -> np.ndarray:

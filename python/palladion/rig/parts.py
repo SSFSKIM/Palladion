@@ -147,14 +147,14 @@ def _curves(verbs, points):
 
 class Bent:
     """What bends an outline: `by`, a figure or a set of drawings, which says where the outline's points are at a line of the
-    script (`_posed`), by the name `how` it keeps the outline's way of bending under; and the map from the outline's own
-    coordinates to those of `by`."""
+    script (`_posed`), by the name `how` it keeps the outline's way of bending under; the map from the outline's own
+    coordinates to those of `by`; and the `shape` it was cut in, once it is bent (`bend`)."""
 
-    def __init__(self, by, how, M: np.ndarray, t: np.ndarray):
-        self.by, self.how, self.M, self.t = weakref.ref(by), how, M, t
+    def __init__(self, by, how, M: np.ndarray, t: np.ndarray, shape: Bendable | None = None):
+        self.by, self.how, self.M, self.t, self.shape = weakref.ref(by), how, M, t, shape
 
     def to(self, by) -> "Bent":
-        return Bent(by, self.how, self.M, self.t)
+        return Bent(by, self.how, self.M, self.t, self.shape)
 
     def posed(self, path: VMobject) -> np.ndarray:
         """The path's points at this line, in the path's own coordinates."""
@@ -311,7 +311,7 @@ def due(path: VMobject, by: Bent) -> None:
 def bend(path: VMobject, by: Bent, shape: Bendable, columns: np.ndarray, values: Sequence[tuple], put: Callable = setattr) -> None:
     """Makes the path's outline `shape.points` plus the `columns` times the `values`, one (x, y) each, all told in the
     coordinates of what bends it."""
-    node, Mi = path.node, np.linalg.inv(by.M)
+    node, Mi, by.shape = path.node, np.linalg.inv(by.M), shape
     if not np.array_equal(Mi, np.identity(2)):
         values = [(Mi[0, 0] * x + Mi[0, 1] * y, Mi[1, 0] * x + Mi[1, 1] * y) for x, y in values]
     if type(node) is Path:
