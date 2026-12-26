@@ -266,9 +266,12 @@ def even(points: np.ndarray, faces: np.ndarray, spacing: float, lines: np.ndarra
         G = to[F]
         whole = (G[:, 0] != G[:, 1]) & (G[:, 1] != G[:, 2]) & (G[:, 2] != G[:, 0])
         before, after = _across(P, F), _across(Q, G)
+        long = lambda P, F: np.linalg.norm(P[F] - P[np.roll(F, 1, 1)], axis=2).max(1)  # noqa: E731
         # How a needle lies says nothing: what it turns to doesn't matter.
-        bad = whole & ~needles() & ((before * after).sum(1) < .2 * np.linalg.norm(before, axis=1) * np.linalg.norm(after, axis=1))
-        if bad.any():  # those that would turn a triangle over don't
+        bad = (before * after).sum(1) < .2 * np.linalg.norm(before, axis=1) * np.linalg.norm(after, axis=1)
+        bad |= long(Q, G) > np.maximum(_LONG * spacing, 1.001 * long(P, F))  # nor may it make what would only be split again
+        bad &= whole & ~needles()
+        if bad.any():  # what would turn a triangle over isn't done
             wrong = np.zeros(n, bool)
             wrong[F[bad].reshape(-1)] = True
             again = ~(wrong[keep[go]] | wrong[gone[go]])

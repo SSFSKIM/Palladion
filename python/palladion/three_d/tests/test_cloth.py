@@ -292,7 +292,7 @@ def test_a_mesh_as_the_cut_is_drawn_as_it_is_over_an_even_one():
     assert .47 < off.min() and off.max() < .505
     edge = np.linalg.norm(said.start[said.faces] - said.start[np.roll(said.faces, 1, 1)], axis=2)
     low, high = np.quantile(edge, (.01, .99))
-    assert .025 < low and high < .085 and edge.max() < .13  # whatever the ball's own at its poles are
+    assert .03 < low and high < .07 and edge.max() < .075  # whatever the ball's own at its poles are
     assert np.bincount(np.unique(np.sort(np.concatenate([said.faces[:, k] for k in ((0, 1), (1, 2), (2, 0))]), 1), axis=0, return_inverse=True)[1].reshape(-1)).tolist() == [2] * (3 * len(said.faces) // 2)
     drawn = sack.node.mesh[0].reshape(-1, 3)
     assert np.abs(np.linalg.norm(drawn - (0, 0, 2), axis=1) - .5).max() < .01
