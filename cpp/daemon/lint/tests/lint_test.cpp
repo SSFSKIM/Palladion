@@ -844,6 +844,53 @@ TEST(Lint, ASilenceIsToldWhereOnlyAShaderMovesAndSaysSo) {
   }
 }
 
+TEST(Lint, CopiesThatGoTheirWayAreMotionAndStandNowhereElse) {
+  // A mark copied for the rows of a table, itself far outside the frame, whose place along the way is a formula of the time.
+  const auto flow = [](bool moves) {
+    return quiet(9, [&](et::Package& p) {
+      S::TableT t;
+      t.rows = 5;
+      auto at = std::make_unique<S::ColumnT>();
+      at->name = "at", at->kind = S::ColumnKind::Place, at->width = 2, at->source = S::ColumnSource::Formula;
+      at->formula = std::make_unique<S::ExprRefT>();
+      at->formula->outputs = {(p.b.param(0) - 30. + (moves ? p.b.time() * .1 : p.b.constant(0))).id, p.b.constant(-3).id};
+      t.columns.push_back(std::move(at));
+      S::NodeKindUnion k, u;
+      k.Set(std::move(t));
+      S::CopiesT c;
+      c.table = p.add(std::move(k), 0, "Table"), c.place = 0;
+      u.Set(std::move(c));
+      const std::uint32_t copies = p.add(std::move(u), 0, "Copies");
+      const std::uint32_t mark = p.path(copies, box(0.2, 0.2));
+      paint(p, mark, 1, 0);
+      p.base(mark, P::Translation, constant({30, 0, 0}));
+    });
+  };
+  EXPECT_EQ(codes(flow(true)), "");
+  EXPECT_EQ(codes(flow(false)), "DEAD_AIR");
+}
+
+TEST(Lint, ACutThatGoesThroughABodyIsMotion) {
+  const auto cut = [](double to, bool recoloured) {
+    return quiet(9, [&](et::Package& p) {
+      p.camera();
+      const std::uint32_t mesh = p.surface(0, p.b.param(0), p.b.param(1), p.b.param(0));
+      S::NodeKindUnion k;
+      k.Set(S::CutterT{});
+      const std::uint32_t cutter = p.add(std::move(k), 0, "HalfSpace");
+      p.pkg->composition->nodes[mesh]->cut_by = {cutter}, p.pkg->composition->nodes[mesh]->kind.AsSurface()->body = true;
+      p.base(mesh, P::CutColor, constant({1, 0, 0}));
+      const std::uint32_t all = p.frames(10 * kSecond), rest = p.elastic(0);
+      p.t().intervals[p.t().root]->children.push_back(p.seq({all, rest}));
+      p.tween(cutter, P::Translation, all, constant({0, 0, 0}), constant({0, 0, to}));
+      p.tween(mesh, P::CutColor, all, constant({1, 0, 0}), constant({1, recoloured ? 1.0 : 0.0, 0}));
+    });
+  };
+  EXPECT_EQ(codes(cut(1, false)), "");
+  EXPECT_EQ(codes(cut(0, true)), "");
+  EXPECT_EQ(codes(cut(0, false)), "DEAD_AIR");
+}
+
 TEST(Lint, ATextInAGroupFadedAsOneTouchesNothing) {
   const auto under = [](double outer, double inner) {
     et::Package p;

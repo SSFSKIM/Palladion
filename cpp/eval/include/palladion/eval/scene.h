@@ -665,6 +665,10 @@ class SceneEvaluator {
   /// each draw of it (package.fbs Opacity).
   bool fades_as_one(std::uint32_t node) const;
 
+  /// Of a Copies (package.fbs), what decides at `scene`'s instant where its copies stand and what each has of its own: two
+  /// instants with one are alike in that. Zero for any other node.
+  ir::Hash copied_rows(std::uint32_t node, const EvaluatedScene& scene) const;
+
   /// Lets go of the storage kept for the next frames (their steps' scenes, the builders, the instants' states), which grows
   /// with the scene and the steps: hundreds of MB for a large one. For an evaluator kept with nobody asking it. It changes
   /// no value, and is safe beside other calls, which keep what they hold.

@@ -1,7 +1,10 @@
 #include "palladion/eval/properties.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <functional>
+#include <type_traits>
 
 namespace palladion::eval {
 
@@ -93,23 +96,37 @@ constexpr PropertyInfo kRows[] = {
     {P::TintLights, "tint_lights", 3, {0, 0, 0}},
     {P::FilmGrain, "film_grain", 1, {0}},
     {P::Exposure, "exposure", 1, {0}},
+    {P::LampRadius, "lamp_radius", 1, {0}},
+    {P::ConeAngle, "cone_angle", 1, {6.283185307179586}},
+    {P::ConeSoftness, "cone_softness", 1, {0}},
+    {P::LightSpecular, "light_specular", 1, {1}},
+    {P::LightDiffuse, "light_diffuse", 1, {1}},
+    {P::Specular, "specular", 1, {1}},
+    {P::Coat, "coat", 1, {0}},
+    {P::CoatRoughness, "coat_roughness", 1, {0}},
+    {P::Anisotropy, "anisotropy", 1, {0}},
+    {P::AnisotropyTurn, "anisotropy_turn", 1, {0}},
+    {P::Sheen, "sheen", 3, {0, 0, 0}},
+    {P::SheenRoughness, "sheen_roughness", 1, {0.3}},
+    {P::CutColor, "cut_color", 3, {0, 0, 0}},
     {P::ScaleRange, "scale_range", 2, {0, 1}},
 };
 
-constexpr std::size_t kGone = 28;  // an id the change of shape left empty (package.fbs PropertyId)
-constexpr bool in_order() {
-  for (std::size_t i = 0; i < std::size(kRows); ++i)
-    if (std::size_t(kRows[i].id) != i + (i >= kGone)) return false;
-  return true;
-}
-static_assert(in_order(), "one row per PropertyId, in id order");
-static_assert(std::size(kRows) == std::size_t(schema::PropertyId::MAX), "every PropertyId has a row");
+// Its place in kRows plus one, or 0: some ids have no property (package.fbs PropertyId).
+constexpr auto kRowOf = [] {
+  std::array<std::uint8_t, std::size_t(P::MAX) + 1> at{};
+  for (std::size_t i = 0; i < std::size(kRows); ++i) at[std::size_t(kRows[i].id)] = std::uint8_t(i + 1);
+  return at;
+}();
+static_assert(std::ranges::is_sorted(kRows, std::less{}, &PropertyInfo::id) && std::ranges::count_if(kRowOf, [](auto at) { return at != 0; }) == std::ssize(kRows),
+              "one row per PropertyId, in id order");
+static_assert(std::size(kRows) == std::extent_v<std::remove_reference_t<decltype(schema::EnumValuesPropertyId())>>, "every PropertyId has a row");
 
 }  // namespace
 
 const PropertyInfo* property_info(schema::PropertyId id) {
   const auto i = std::size_t(id);
-  return i == kGone || i > std::size(kRows) ? nullptr : &kRows[i - (i > kGone)];
+  return i >= std::size(kRowOf) || !kRowOf[i] ? nullptr : &kRows[kRowOf[i] - 1];
 }
 
 std::span<const PropertyInfo> properties() { return kRows; }

@@ -214,11 +214,12 @@ class Morphing(ManimAnimation):
         builds for its kind: a tracker's value animated, the shapes they hold morphed one
         by one where a form of them applies, else a fade."""
         from palladion.animation._warp import NO_GEOMETRY, _value, shapes_form
-        from palladion.core import Surface, Tracker
+        from palladion.core import Copies, Surface, Tracker
+        from palladion.ir.diagnostics import DiagnosticError
 
         what = type(self).__name__
         tracker = next(((side, h) for side, h in bare if isinstance(h.node, Tracker)), None)
-        forms = {side: shapes_form(h, side if h is self._end_root(side) else "x") for side, h in bare}
+        forms = {side: None if isinstance(h.node, Copies) else shapes_form(h, side if h is self._end_root(side) else "x") for side, h in bare}
         empty = next(((side, h) for side, h in bare if forms[side] is None), None)
         if tracker is not None:
             side, h = tracker

@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -147,7 +148,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
       geometry_time_[i] = 1;
       std::vector<TimeChange> changes;
       // Where the time itself is in a formula, the GPU works it out, and what it is given is each instant's own (as of a
-      // surface's formula, above), even where a clamp holds the value.
+      // surface's formula, above), even where a clamp holds the value. Of 2D nodes the values themselves are written.
       const auto by_time = [](const std::shared_ptr<const eval::RowAsk>& ask) {
         return ask && std::ranges::any_of(ask->plan.values, [](const eval::RowPlan::Value& v) { return std::ranges::count(v.leaves, eval::kNone) > 0; });
       };
@@ -496,10 +497,25 @@ std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> n
     if (const Kind k = e_.order[s].kind; k == Kind::Transform || k == Kind::Paint || k == Kind::Geometry ||
         (k == Kind::Gradient && std::ranges::any_of(e_.nodes[e_.order[s].node].maps, thins)))
       own[e_.order[s].node].push_back(s);
+  // Surfaces that bound one body together have its cut faces from all of them, by the first.
+  std::map<std::uint32_t, std::vector<std::uint32_t>> bodies;
+  for (std::uint32_t i = 0; i < e_.nodes.size(); ++i)
+    if (const std::uint32_t first = e_.nodes[i].body_with; first != eval::kNone) {
+      auto& all = bodies[first];
+      if (all.empty()) all.push_back(first);
+      all.push_back(i);
+    }
   std::vector<std::uint32_t> seen(e_.order.size(), 0), stack, placed;
   ChangesByTime found = times_.found();
   for (std::uint32_t n = 0; n < nodes.size(); ++n) {
     stack = own[nodes[n]];
+    const auto& own_cuts = e_.nodes[nodes[n]].cut_by;
+    for (const std::uint32_t c : own_cuts) stack.insert(stack.end(), own[c].begin(), own[c].end());
+    if (!own_cuts.empty() && !bodies.empty()) {
+      const std::uint32_t with = e_.nodes[nodes[n]].body_with;
+      if (const auto body = bodies.find(with != eval::kNone ? with : nodes[n]); body != bodies.end())
+        for (const std::uint32_t other : body->second) stack.insert(stack.end(), own[other].begin(), own[other].end());
+    }
     if (const std::int32_t over = e_.nodes[nodes[n]].copied; over >= 0)  // the rows that it is copied for
       stack.insert(stack.end(), own[std::size_t(over)].begin(), own[std::size_t(over)].end());
     found.clear();

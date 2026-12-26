@@ -95,6 +95,7 @@ class Table(Tracker):
 
     KIND = fb.NodeKind.Table
     READS = True
+    begins = None  # its formulas' values as the scene starts, where who made it has them (`flow/start.py`)
     value = Prop(fb.PropertyId.SampleTime, 1)  # seconds along the samples
 
     def __init__(self, rows: int, *, numbers=None, step: int = 0, time=None, **kw):

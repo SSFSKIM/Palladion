@@ -1304,6 +1304,8 @@ class _Before:
         for prop, _ in node.authored_exprs():
             setattr(node, prop, before(node.base(prop)))
         _redraw(node, before)
+        if (course := old.__dict__.get("course")) is not None:
+            course.kept_by(node, before, self.copies)
         for clip in node.clips():
             for name in ("start", "end", "expr"):
                 v = getattr(clip, name)

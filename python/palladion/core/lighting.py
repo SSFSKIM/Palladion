@@ -96,7 +96,7 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) ->
         return []
     if stated := [n for n, _ in order if isinstance(n, N.Light)]:
         if fill == 0 or not (DEFAULT_FILL or all(n.filled for n in stated)) or {n.light_kind for n in stated} - {
-                fb.LightKind.Directional, fb.LightKind.Rectangle}:
+                fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball}:
             return []
         automatic = N.Light(kind="fill", key=KEY + "fill")
         automatic.site = lit.site
@@ -174,7 +174,7 @@ class _Start(_Eval):
                 continue
             done.add(id(x))
             stack.pop()
-            if x.has_loop or id(x) in self.memo or id(x) in self.unknown:
+            if x.has_loop or x.op == Op.Loop or id(x) in self.memo or id(x) in self.unknown:
                 continue
             try:
                 self.value(x, None)
@@ -310,8 +310,8 @@ def power_under(lamp: N.Light, power: AimedPower) -> tuple:
 
 def aim(lamp: N.Light, point, illuminance: float | None) -> None:
     """`Light.aim`."""
-    if lamp.light_kind not in (fb.LightKind.Directional, fb.LightKind.Rectangle):
-        raise TypeError("aim: a rectangle or a directional light shines somewhere; this kind comes from all round")
+    if lamp.light_kind not in (fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball):
+        raise TypeError("aim: a rectangle, a ball or a directional light shines somewhere; this kind comes from all round")
 
     def fixed(value, count, what):
         value = N.coerce(value, count, f"Light.aim: {what}")
@@ -346,6 +346,9 @@ def aim(lamp: N.Light, point, illuminance: float | None) -> None:
         return
     if lamp.light_kind == fb.LightKind.Directional:
         lamp.illuminance = float(illuminance)
+        return
+    if lamp.light_kind == fb.LightKind.Ball:
+        lamp._props[strength.pid] = AimedPower((float(illuminance * 4 * math.pi * distance * distance),))
         return
     width, height = lamp.size[0] * abs(scale[0]), lamp.size[1] * abs(scale[1])
     luminance = illuminance / on_the_axis(width, height, distance)
@@ -388,6 +391,8 @@ class _OfRow(_Start):
         c = self.table.columns[column]
         if c.values is not None:
             return np.float64(c.values[self.row, component])
+        if (begins := self.table.begins) is not None and (known := begins.of(column, component)) is not None:
+            return np.float64(known[self.row])
         if c.formula is not None:
             return _OfRow(self.table, self.row).at_start(c.formula[component])
         return np.float64(self.sampled(c)[component])

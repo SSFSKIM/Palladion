@@ -50,6 +50,8 @@ bool allowed_under_group(const eval::NodePrep& p) {
     case S::NodeKind::FlexContainer:
     case S::NodeKind::GridContainer:
       return p.embedding == S::Embedding::Screen;
+    case S::NodeKind::Copies:
+      return p.embedding == S::Embedding::Screen && p.flat_copies();
     default:
       return false;
   }

@@ -88,6 +88,7 @@ class _Reading(threading.local):
     """What `steady` holds, for each thread its own: a scene may read from any."""
 
     trees: dict | None = None  # by `id` of the root container: (it, its core nodes, the result, the boxes by core node)
+    groups: dict | None = None  # what `looking` holds, by `(id(handle), anchors)`: (`handle.MEMBERSHIP`, its groups, it)
 
 
 reading = _Reading()
@@ -109,11 +110,28 @@ class steady:
         reading.trees = self.outer
 
 
+class looking(steady):
+    """`steady`, for one asker who reads one object several ways in a row, as its width and its height, or two of its
+    corners: what each handle in it is reduced to is worked out for the first of them (`placement._groups`)."""
+
+    __slots__ = ("held",)
+
+    def __enter__(self):
+        super().__enter__()
+        self.held = reading.groups
+        if self.held is None:
+            reading.groups = {}
+
+    def __exit__(self, *exc):
+        reading.groups = self.held
+        super().__exit__()
+
+
 def member_read(handle) -> None:
     """Asks each owner up the chain above `handle` whether its member may be read now
     (`Owner._member_read`), before the member's own geometry is evaluated; a read of an
     outline an edit before the timeline maps is refused (`typeset.refuse_bent_read`)."""
-    from .typeset import refuse_bent_read
+    from palladion.mobject.typeset import refuse_bent_read  # not a relative name, which costs more: every read asks
 
     refuse_bent_read(handle)
     h = handle
@@ -172,7 +190,7 @@ def undone(edits: list) -> list:
 
 def _affine(a, off):
     """`(A, b)` from the probe (`_PROBE`) mapped to `a`, with offset `off`."""
-    from .frame import Placed, add
+    from palladion.mobject.frame import Placed, add
 
     A = a.M if isinstance(a, Placed) else (a[1:] - a[0]).T
     return A, [a[0][i] if off[i] is None else add(off[i], a[0][i]) for i in range(3)]
@@ -217,7 +235,7 @@ def scene_linear(handle):
     """The linear part of the chain above `handle` (each owner's `_member_linear`), or
     None when no owner holds it: what a vector needs, so a shift of a member of a layout
     still open moves it from its slot."""
-    from .frame import matmul3
+    from palladion.mobject.frame import matmul3
 
     A, h = None, handle
     while (o := owner_of(h)) is not None:
@@ -237,9 +255,11 @@ def _targets(h) -> list:
 
 def is_item_group(owner) -> bool:
     """Whether `owner` is the group a layout container made over an item of it (`Owner.LAYS_OUT`)."""
+    if not getattr(owner, "LAYS_OUT", False):
+        return False
     from .owner import LayoutOwner
 
-    return getattr(owner, "LAYS_OUT", False) and not isinstance(owner, LayoutOwner)
+    return not isinstance(owner, LayoutOwner)
 
 
 def item_group(handle):
@@ -633,7 +653,7 @@ def _resolve(reach: list, what: str):
     """Who holds what among the owners `reach` holds: each owner's claims (its members'
     family nodes), and each claimed node's owner, the innermost claimant. Refuses
     owners that hold one another and a node two unrelated owners claim."""
-    from .handle import family_nodes
+    from palladion.mobject.handle import family_nodes
 
     owners = {id(h.node): h for h in reach if h._owns_members()}
     claims: dict[int, list[Node]] = {}
@@ -683,7 +703,7 @@ def held(owner) -> list:
     for h in reach:
         if h.node is not None and parent.get(id(h.node)) == oid:
             by_node.setdefault(id(h.node), h)
-    from .handle import family_nodes
+    from palladion.mobject.handle import family_nodes
 
     return [by_node[id(n)] for n in family_nodes(owner._placed_members(), type(owner).__name__) if id(n) in by_node]
 
@@ -828,8 +848,8 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
         for n in claimed_by_root:
             if id(n) in parent:
                 o = n
-                while id(o) in parent:
-                    o = owner_of(id(o))
+                while id(o) in parent or id(o) not in top_level and getattr(o, _OWNER, None) is not None and o.parent is not None:
+                    o = owner_of(id(o)) if id(o) in parent else o.parent  # what goes along with a solid (`cuts.Holder`)
                 if id(o) not in top_level:
                     held_by, whole = _holder(n, owner_of(id(n)))
                     raise ValueError(f"{what}: {held_by}, which is not added with it: "

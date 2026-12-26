@@ -53,8 +53,10 @@ from palladion.core.nodes import _Path2D
 
 from . import at_line, in_frame
 from . import manim_math as mm
+from . import cuts
+from .cuts import CutsMixin
 from .effects import EffectsMixin
-from .membership import linked
+from .membership import follow, link, linked, reading
 from .placement import Placement
 from . import stepping as _stepping
 from .stepping import CALL
@@ -71,7 +73,7 @@ def shown_base(value):
     return where(value, 1., 0.) if isinstance(value, Expr) else float(value)
 
 
-class Mobject(Placement, StyleMixin, EffectsMixin):
+class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
     """A handle standing for one node; `Mobject(node)` wraps a core node.
 
     A wrapped node's geometry is the build's: Python edits its transform (a shift
@@ -95,6 +97,9 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
     _base_warp_scene = None
     _layout_method = None
     _held_handles = MappingProxyType({})
+    _PATH = LAYS_OUT = KEEPS_ROOM = False
+    _grows_within = None
+    _outlined = None
 
     def __init__(self, node: Node | None = None, **manim_kwargs):
         """`Mobject(node)` wraps a core node. Manim's bare `Mobject()`, a container, is
@@ -246,8 +251,6 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
             raise RuntimeError(f"internal: the members of {self!r} changed while the timeline's clips were being "
                                "written; members (an equation's glyphs) are declared before emission starts, at "
                                "the hand-over, so every clip written after sees them: what needs them asks there")
-        from .membership import link
-
         old, self._submobjects = self._submobjects, members
         self._sync_members_view()  # the hook reads the members it settles, by either name
         link(self, old, members)
@@ -278,8 +281,8 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
             list.__setitem__(view, slice(None), self._submobjects)
     def _taken_with(self) -> list:
         """Handles that exist beside the members and are taken with this one when the
-        timeline takes it (a lazy equation's parts and glyphs); none by default."""
-        return []
+        timeline takes it (a lazy equation's parts and glyphs); by default what cuts it open."""
+        return cuts.cutters_of(self.node) if self.node is not None and self.node.cut_by else []
 
     def _held_with(self) -> list:
         """What the film holds where it holds this one, though it is no part of it: a joint's figure, which an edit of the
@@ -321,8 +324,6 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
     def _members_changed(self) -> None:
         """What follows a change of the members: the owners at or above this handle settle
         (`membership.follow`), so a member's node is under its owner at once."""
-        from .membership import follow
-
         follow(self)
 
     def _assert_valid_submobjects(self, mobjects) -> None:
@@ -559,8 +560,9 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
         (`remove(collection)`), since an owner's node keeps its members' nodes while it
         holds them, so the collection's nodes are free to go elsewhere. The kernel cannot
         do this for it: only the container knows which owner stood for the collection.
-        The members by default."""
-        return self._submobjects
+        The members by default, and what goes along with it (`mobject/cuts.py`)."""
+        along = self.__dict__.get("_cut_along")
+        return [*self._submobjects, *along] if along else self._submobjects
 
     def _hand_over(self) -> None:
         """Settles, before the scene is compiled, what this handle left until needed."""
@@ -877,14 +879,22 @@ def note_change(handle) -> None:
 _QUIET = [0]  # > 0 while the SDK itself settles a base (the hand-over, a typeset node's centring)
 
 
-@contextlib.contextmanager
-def settling():
-    """Base edits the SDK makes on the author's behalf (the hand-over) are not the author's."""
-    _QUIET[0] += 1
-    try:
-        yield
-    finally:
+class _Settling:
+    """`settling`: a class, as a generator's context costs more than what most of them hold."""
+
+    def __enter__(self) -> None:
+        _QUIET[0] += 1
+
+    def __exit__(self, *exc) -> None:
         _QUIET[0] -= 1
+
+
+_SETTLING = _Settling()  # it holds nothing: one for all
+
+
+def settling() -> _Settling:
+    """Base edits the SDK makes on the author's behalf (the hand-over) are not the author's."""
+    return _SETTLING
 
 
 _EMITTING = [0]  # > 0 while a scene's clips are written, after the hand-over settled its tree
@@ -944,9 +954,10 @@ def _register_taker(h) -> None:
     refs = _TAKEN_NODES.get(node)
     if refs is None:
         refs = _TAKEN_NODES[node] = []
-    refs[:] = [r for r in refs if r() is not None]
-    if any(r() is h for r in refs):
-        return
+    elif refs:
+        refs[:] = [r for r in refs if r() is not None]
+        if any([r() is h for r in refs]):
+            return
     node_ref = weakref.ref(node)
 
     def gone(r, refs=refs, node_ref=node_ref) -> None:
@@ -1010,6 +1021,8 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     `add` converts the incoming node's transform) passes."""
     if _IN_CALL and (call := CALL.get()) is not None:  # a base edit no primitive journals, in a baked call
         call.refuse_edit(handle, "the members" if membership else f"the base ({_authored_method()})")
+    if reading.groups:  # an asker's own way of a read edits something
+        reading.groups.clear()
     if _QUIET[0]:
         return
     at_line.stop(handle)
@@ -1019,7 +1032,8 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     else:
         taken = _marked(handle, "_taken_by", _taken_node)
     if taken is None:
-        _record_named(handle, membership)
+        if "_named" in held:
+            _record_named(handle, membership)
         return
     from .animate import FAMILY_METHODS
 
@@ -1055,7 +1069,7 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     else:
         form = _RECORDED_AS.get(method, f"{method}(...)")
         over = "" if method in ("visible", "z_index", "set_z_index", "set_order", "at_distance", "fix_in_frame",
-                                "unfix_from_frame") else \
+                                "unfix_from_frame", "cut_by") else \
             f", or `mob.animate.{form}` to change it over a time"
         how = (f"to change it at a moment of that timeline, write `{at_once(form)}` there{over}; to change it from the "
                "start, edit it before the first animation of it is made")
@@ -1137,7 +1151,7 @@ def _authored_method() -> str:
     while f is not None and _internal(f.f_code.co_filename):
         inner, f = f, f.f_back
     name = inner.f_code.co_name if inner is not None else "an edit"
-    if name == "update" and isinstance(inner.f_locals.get("name"), str):  # `.animate.<name>(...)`'s recorder
+    if name in ("update", "read") and isinstance(inner.f_locals.get("name"), str):  # `.animate.<name>(...)`'s recorder, `plain_reads`'s
         return inner.f_locals["name"]
     if name == "__init__":  # a constructor: the class the author made
         own = inner.f_locals.get("self")

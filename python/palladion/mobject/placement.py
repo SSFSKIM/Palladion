@@ -33,8 +33,8 @@ from . import baseline
 from . import manim_math as mm
 from . import at_line, plain_reads
 from .frame import Placed, add, affine_vector, inverse, less, mul, taken_in, turned
-from .membership import (item_group, item_group_above, keeps_shape, member_read, members_now, owner_of, reachable,
-                         scene_affine, scene_linear, steady, to_scene)
+from .membership import (held, item_group, item_group_above, keeps_shape, looking, member_read, members_now, owner_of,
+                         reachable, reading, scene_affine, scene_linear, steady, to_scene)
 from . import stepping as _stepping
 from .slots import note_edit, note_shift
 from .stepping import CALL
@@ -42,6 +42,7 @@ from .together import Followers, _reads_another, standing
 from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, pack, point,
                      settled, split_constant, static)
 from . import handle as _handle
+from .cuts import is_cutter
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -123,6 +124,15 @@ class Placement:
         (`VMobject`) to say."""
         return None
 
+    def _plain_end(self, i: int) -> np.ndarray | None:
+        """The first (0) or the last (-1) of `_plain_points`, or None."""
+        return None
+
+    def _is_alone(self) -> bool:
+        """Whether an edit reaches this handle's own points and nothing else, in the scene's coordinates: a new path's
+        (`VMobject._is_new`), which has nothing in it, over it or beside it to ask."""
+        return False
+
     def _has_own_points(self) -> bool:
         return bool(self._carries() and any(len(a) for a, _ in self._point_groups(False)))
 
@@ -149,8 +159,9 @@ class Placement:
         of `anchors` (or of every point) reduces (`_reads_own`): a handle that gives a box
         counts with no points of its own, and a grouping owner that gives one hides none
         of its members (only a rigid owner reads them through its own geometry)."""
-        family = [m for m in self._geometry_family() if (m._reads_own(anchors) if reads else m._carries())]
-        rigid = {id(m) for m in family if m._owns_members() and m.RIGID}
+        family = [m for m in self._geometry_family() if (
+            m._reads_own(anchors) and (m is self or not is_cutter(m)) if reads else m._carries())]
+        rigid = {id(m) for m in family if m._owns_members() and m.RIGID or m.__dict__.get("_cut_along")}  # or a cutter goes along
         if not rigid:
             return family
 
@@ -205,22 +216,20 @@ class Placement:
         with steady():
             if self._BOUNDARY_ANCHORS:  # a VMobject: the anchors of its family
                 return [g for m in (self._carriers(reads=True) if carriers is None else carriers)
-                        for g in m._placed_groups(True)]
+                        for g in _groups(m, True)]
             return self._all_groups()
 
     def _all_groups(self, skip: frozenset = frozenset()) -> list:
         """Manim's `get_all_points`: own points, then each submobject's, a member reached
         twice counted twice (as `get_merged_array` counts it)."""
-        own = self._placed_groups(False) if self._reads_own(False) else []
+        own = _groups(self, False) if self._reads_own(False) else []
         kids, skip = self._geo_kids(skip)
-        return own + [g for s in kids for g in s._all_groups(skip)]
+        return own + [g for s in kids if not is_cutter(s) for g in s._all_groups(skip)]
 
     def _refuse_point_reads(self) -> None:
         """Raises the message of the first handle this read reaches that gives a box and
         refuses to hand its points out (`_refuses_point_reads`): through the family and,
         under a rigid owner, what it draws."""
-        from .membership import held
-
         seen, stack = set(), [self]
         while stack:
             h = stack.pop()
@@ -328,7 +337,8 @@ class Placement:
     def get_bounding_box(self):
         """OpenGL Mobject's: the lower-left, middle and upper-right corners of what
         placement reduces, as a 3×3 array (zeros with no points)."""
-        return pack([self.get_critical_point(d) for d in ((-1, -1, -1), (0, 0, 0), (1, 1, 1))])
+        with looking() if type(self).get_critical_point is Placement.get_critical_point else steady():  # else its own, which may edit
+            return pack([self.get_critical_point(d) for d in ((-1, -1, -1), (0, 0, 0), (1, 1, 1))])
 
     def get_center_of_mass(self):
         self._refuse_point_reads()
@@ -410,8 +420,9 @@ class Placement:
         """Manim's `reduce_across_dimension`: a leaf with no points contributes 0. A
         branch left with nothing only because the walk skipped what it held (another,
         rigid owner draws it) is absent (`None`), not an empty leaf."""
-        own = _joined([g for g in (self._placed_groups(False) if self._reads_own(False) else []) if len(g[0])])
+        own = _joined([g for g in (_groups(self, False) if self._reads_own(False) else []) if len(g[0])])
         kids, skip = self._geo_kids(skip)
+        kids = [k for k in kids if not is_cutter(k)]
         if not own and not self._geometry_children():
             return Lin(0.0)
         rv = lin_reduce([_end(a, off, dim, take_min) for a, off in own], take_min) if own else None
@@ -436,7 +447,7 @@ class Placement:
     def length_over_dim(self, dim: int):
         if (own := self._plain_points()) is not None:
             return float(own[:, dim].max()) - float(own[:, dim].min()) if len(own) else 0.0
-        with steady():
+        with looking():
             return lin_sub(self._reduced(False, dim), self._reduced(True, dim)).value()
 
     @property
@@ -498,11 +509,15 @@ class Placement:
         return self.get_coord(2, direction)
 
     def get_start(self):
+        if (p := self._plain_end(0)) is not None:
+            return p
         self._refuse_point_reads()
         self.throw_error_if_no_points()
         return _row(self._scene_groups(False), 0)
 
     def get_end(self):
+        if (p := self._plain_end(-1)) is not None:
+            return p
         self._refuse_point_reads()
         self.throw_error_if_no_points()
         return _row(self._scene_groups(False), -1)
@@ -516,17 +531,34 @@ class Placement:
     def proportion_from_point(self, point):
         raise NotImplementedError("Please override in a child class.")
 
+    def at(self, *, share=None, distance=None):
+        """A place along the line this draws: `road.at(share=.5)`, from 0 at its start to 1 at its end, or `road.at(distance=2)`,
+        scene units from its start, on a closed line round and round. Of it `.place`, the point; `.turn`, by which a thing that
+        points right points along the line; `.beside(.3)`, a point so far to its left.
+
+            car.always.move_to(road.live.at(distance=1.5*P.expr.time()).place)
+
+        A share's place is Manim's `point_from_proportion`: within one curve of the path it goes by the curve's parameter, so what
+        moves evenly along a bent one goes by `distance`. `road.at` is of the line as it is at this line of the script and
+        `road.live.at` of it at every moment. In a function of a row (`P.Rows`) it takes what the row says."""
+        from palladion.flow.spot import spot
+
+        return spot(self, share, distance)
+
     # -- base edits (the `place` family) -------------------------------------------------
     def shift(self, *vectors) -> Placement:
         call = CALL.get() if _IN_CALL else None
         if call is None:
             _guard_family(self)
         total = reduce(lambda a, b: a + b, [as_point(v, "shift") for v in vectors])
-        from .handle import is_view
-        from .typeset import refuse_bent_glyph_edit
+        if call is None and self._is_alone():
+            self._shift_own(total)
+            return self
+        from palladion.mobject.typeset import refuse_bent_glyph_edit
 
         moved: list = []
-        if call is None and not is_view(self):
+        own = call is None and not _handle.is_view(self)
+        if own:
             moved = _items_whole(self)
         carriers = self._carriers()
         if moved:
@@ -536,8 +568,7 @@ class Placement:
             refuse_bent_glyph_edit(m)  # each before any moves
         for _, group in moved:
             group.offset(total)
-        along = Followers(carriers, [c for item, _ in moved for c in item._carriers()], v=total) \
-            if call is None and not is_view(self) else None
+        along = Followers(carriers, [c for item, _ in moved for c in item._carriers()], v=total) if own else None
         for m in carriers:
             if call is not None:  # journalled in the scene's coordinates, once per carrier
                 call.shift(m, total)
@@ -597,15 +628,17 @@ class Placement:
         L = None if linear is None else np.asanyarray(linear)  # a turn by a value keeps its angle (`frame.Turned`)
         if L is not None and L.dtype != object:
             L = L.astype(float)
-        from .handle import is_view
-        from .typeset import refuse_bent_glyph_edit
+        if call is None and self._is_alone():
+            self._affine_own(func, L, about)
+            return self
+        from palladion.mobject.typeset import refuse_bent_glyph_edit
 
         carriers = self._carriers()
         for m in carriers:
             refuse_bent_glyph_edit(m)  # each before any moves
         # Mapped before any moves: in a layout, where a part stands changes as the ones before it do.
         edits = None
-        if call is None and not is_view(self):
+        if call is None and not _handle.is_view(self):
             along = Followers(carriers, L=np.identity(3) if L is None else L)
             edits = []
             for m in carriers:
@@ -626,7 +659,7 @@ class Placement:
     @plain_scale
     def scale(self, scale_factor, *, about_point=None, about_edge=None) -> Placement:
         k = _value(scale_factor, "scale")
-        L = k * np.identity(3) if not is_expr(k) else np.diag(np.array([k, k, k], dtype=object))
+        L = k * np.eye(3) if not is_expr(k) else np.diag(np.array([k, k, k], dtype=object))
         return self.apply_points_function_about_point(lambda points: k * points, about_point, about_edge, linear=L)
 
     def rotate_about_origin(self, angle, axis=C.OUT) -> Placement:
@@ -663,7 +696,7 @@ class Placement:
             points[:, dim] *= f
             return points
 
-        L = np.identity(3) if not is_expr(f) else np.identity(3).astype(object)
+        L = np.eye(3) if not is_expr(f) else np.eye(3).astype(object)
         L[dim, dim] = f
         return self.apply_points_function_about_point(func, about_point, about_edge, linear=L)
 
@@ -715,11 +748,10 @@ class Placement:
         """Placed at `target`: fades with it at the edge of a live plot, on the same nodes as the
         placement, and no longer with what it stood at before. A played move ends at a place
         that holds, so it only leaves the fade before it."""
-        from .handle import is_view
-
-        opacity = None if is_view(self) else getattr(target, "_plot_opacity", None)
+        opacity = None if _handle.is_view(self) else target.__dict__.get("_plot_opacity") if isinstance(target, Placement) \
+            else getattr(target, "_plot_opacity", None)
         if opacity is None:
-            if getattr(self, "_plot_opacity", None) is None:
+            if self.__dict__.get("_plot_opacity") is None:
                 return
             if not (mask[0] and mask[1]):
                 return self._off_plot_point(np.flatnonzero(mask))
@@ -1211,6 +1243,8 @@ class Placement:
 
     def set(self, **kwargs) -> Placement:
         light = {w: kwargs.pop(w) for w in ("emission", "emission_strength", "unlit") if w in kwargs}
+        if "opacity" in kwargs and not hasattr(self, "opacity"):  # which an attribute of that name would not change
+            self.set_opacity(kwargs.pop("opacity"))
         for attr, value in kwargs.items():
             setattr(self, attr, value)
         if light:  # together, in whatever order they are written
@@ -1226,11 +1260,22 @@ at_line.install(Placement)
 def put(h) -> None:
     """`h` was moved to a place: what it, and each that moved with it, was shifted by before is no
     offset any more."""
-    from .handle import is_view
-
-    if not is_view(h):
+    if not _handle.is_view(h):
         for m in h._carriers():
             note_shift(m)
+
+
+def _groups(m, anchors: bool) -> list:
+    """`m._placed_groups(anchors)`, once while one asker is `looking`, unless some handle's members change on the way (a
+    read may declare an equation's glyphs)."""
+    held = reading.groups
+    if held is None:
+        return m._placed_groups(anchors)
+    got = held.get((id(m), anchors))
+    if got is None or got[0] != _handle.MEMBERSHIP[0]:
+        groups = m._placed_groups(anchors)
+        got = held[id(m), anchors] = _handle.MEMBERSHIP[0], groups, m
+    return got[1]
 
 
 def _items_whole(h) -> list:
@@ -1408,13 +1453,15 @@ def _with(v: Lin, o) -> Lin:
     return Lin(v.c, o if v.e is None else (v.e if o is None else v.e + o))
 
 
+_LEAST, _GREATEST = np.minimum.reduce, np.maximum.reduce
+
+
 def _end(a: np.ndarray, off, dim: int, take_min: bool) -> Lin:
     if isinstance(a, Placed):
         return _with(a.end(dim, take_min), off[dim])
+    if a.dtype != object:
+        return Lin((_LEAST if take_min else _GREATEST)(np.asarray(a)[:, dim]), off[dim])
     col = a[:, dim]
-    if col.dtype != object:
-        col = np.asarray(col)
-        return Lin(col.min() if take_min else col.max(), off[dim])
     # An expression path's points: exact among values that share an expression, by
     # expression min/max across the rest; the translation added to each.
     o = off[dim]

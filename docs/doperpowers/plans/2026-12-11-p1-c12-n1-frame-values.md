@@ -208,15 +208,15 @@ A move above many draws would rewrite every record under it (155 ms a step for a
 | E2 | a paint step: its parent's `visible`, `opacity`, `stroke_scale` | The first two stay exact everywhere. A stale stroke scale has E1's closure. |
 | E3 | a parametric curve's sampling tolerance, and the geometry memo's key for it | Static: every parametric curve is a read node. |
 | E4 | the world bounds a geometry step, or a memo's hit, writes | Written. Only E5 reads them, and E5 does not exist under `G`. |
-| E5 | a declared `World`, `AnchorBox` or `PointsBox` read in the world's frame | None of `G` or a node under it: validation refuses one that is not framed at `G` or below, and `carry.cpp` checks it again at open, with box reads of `G`'s ancestors. |
+| E5 | a declared `World`, `AnchorBox` or `PointsBox` read in the world's frame | None of `G` or a node under it: validation refuses one that is not framed at `G` or below, and `carry.cpp` checks it again at open, with box reads of `G`'s ancestors. What a Copies of 2D nodes draws counts in such a box, each copy from the Copies' own world (`read_box`). |
 | E6 | a warp's capture | Reads locals under `G`, no world. |
 | W1 | `K5.d`'s cheap test (`keeps_plain`) | The switch's bound (below); the exact world only where the bound does not decide. |
 | W2 | a draw past the switch (`decide_rebase`, `rebased_affine`, `stroke_reach`) | On demand. |
-| W3 | a draw in view written own (out of range, or a weld placed apart) | On demand. |
+| W3 | a draw in view written own (out of range, or a weld placed apart), and a Copies of 2D nodes whose map is out of range (`Writer::shape`) | On demand. |
 | W4 | a clipped curve's cut, its memos' keys, the weld's test | Static: every clipped curve is a read node. |
 | W5 | a lattice: its anchor, its lines, its memo's key | Static: every lattice is a read node. |
 | W6 | the unresolved gate: the stroke width of a path that is not complete | On demand, at each step such a node would be drawn, whether or not it has a record. |
-| W7 | the width of a direct or own stroke | On W2's and W3's paths only. |
+| W7 | the width of a direct or own stroke, a copied node's among them | On W2's and W3's paths only. |
 | W8 | the header | `G` and the nodes above it are evaluated and owned whenever they vary. |
 | W9 | the camera, a Tier 1 surface, a card's root, a light | Never under `G`. |
 | W10 | the self-check's comparisons with the full evaluation | Exempt: exactly the three fields of a node that is no read node. |

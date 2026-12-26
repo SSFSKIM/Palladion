@@ -9,8 +9,9 @@ from collections.abc import Mapping, Sequence
 
 import numpy as np
 
+from palladion.core.scales import MOST as _MOST
 from palladion.core.scales import ColorScale as Node
-from palladion.expr import Expr, call_site
+from palladion.expr import Expr, Op, call_site
 from palladion.mobject import stepping
 from palladion.mobject.handle import Mobject, is_taken, is_view
 from palladion.mobject.stepping import CALL
@@ -22,7 +23,6 @@ from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 stepping.register(globals())
 
-_MOST = 1e30  # beyond it the engine takes a number for none
 
 
 def _refuse(message: str, fix: str | None = None):
@@ -75,6 +75,17 @@ def _ends(given, ratio: bool) -> tuple:
     return ends
 
 
+def _known(ends) -> tuple | None:
+    return None if any(isinstance(v, Expr) for v in ends) else tuple(map(float, ends))
+
+
+def _has_holes(value) -> bool:
+    """Whether it is a column of rows some of which have no value there (`Rows`)."""
+    if not isinstance(value, Expr) or value.op is not Op.Column or value.owner.component >= 4:  # beyond them, the row itself
+        return False
+    return value.owner.table.columns[value.owner.column].name in getattr(value.owner.table, "holes", ())
+
+
 class ColorScale(ValueTracker):
     """One scale from value to colour, which everything in a scene can share::
 
@@ -114,6 +125,7 @@ class ColorScale(ValueTracker):
         node = Node(stops, mix=mix, ratio=self._log, missing=self._missing, key=key)
         Mobject.__init__(self, node)
         self._set_tracked(ends)
+        self._given = (_known(ends),)
 
     def _told(self, colors, given, held, mix: str) -> tuple:
         """The stops of the scale, and the ends of its range."""
@@ -136,9 +148,9 @@ class ColorScale(ValueTracker):
         except (ValueError, TypeError) as e:
             _refuse(f"{what}: {e}")
         stops = [(_still(c, "a colour of the scale"), v) for c, v in stops]
-        if not isinstance(held, (bool, int, np.integer)) or held < 0 or isinstance(colors, str) and held is True:
+        if not isinstance(held, (bool, int, np.integer)) or held is not False and held < 1 or isinstance(colors, str) and held is True:
             _refuse(f'{what}: how many steps has it: `P.ColorScale("viridis", (0, 40), held=8)`' if held is True else
-                    f"held={held!r}: True, each colour holds up to the next one, or how many such steps a palette has")
+                    f"held={held!r}: True, each colour holds up to the next one, or how many such steps a palette has, 1 or more")
         if not pairs:
             if isinstance(held, bool):
                 bands = [c for c, _ in stops]
@@ -188,6 +200,9 @@ class ColorScale(ValueTracker):
             value = self.number(value)
         if isinstance(value, Expr):
             value = fold(value)
+            if self._missing is None and _has_holes(value):
+                _refuse(f"{self!r} is asked for the colours of {value.owner!r}, some of whose rows have no value (nan), and has none for "
+                        "that: say it, `missing=P.GRAY`, or leave those rows out")
         elif value is None or _is_number(value):
             value = float("nan") if value is None else float(value)
             if not abs(value) <= _MOST:
@@ -244,7 +259,10 @@ class ColorScale(ValueTracker):
         self._set_tracked(ends)
         self._tell(ends)
 
-    # The bars that show it (`plot.color_bar`), whose numbers are typeset as the script runs: each hears of a range as it is given.
+    # Every range it is given, in order, a pair of numbers each, or None for one that follows a value. The numbers of a bar
+    # (`plot.color_bar`) are typeset as the script runs, for all of these: the bars there are hear of a range as it is given,
+    # and one that is made later reads them here.
+    _given: tuple = ()
     _bars = ()
 
     def _shown_by(self, bar) -> None:
@@ -252,9 +270,13 @@ class ColorScale(ValueTracker):
 
     def _tell(self, ends) -> None:
         real = self._real if is_view(self) else self
+        known = None if _IN_CALL and CALL.get() is not None else _known(ends)  # what a frame's function gives differs by the frame
+        fresh = real is self and not is_taken(self)  # in place of the one it had, which no play has seen
+        if fresh or real._given[-1] != known:
+            real._given = (known,) if fresh else (*real._given, known)
         for bar in real.__dict__.get("_bars", ()):
             if (bar := bar()) is not None:
-                bar._comes_to(ends, fresh=real is self and not is_taken(self))
+                bar._comes_to(known, fresh)
 
     def _copied(self) -> None:
         super()._copied()

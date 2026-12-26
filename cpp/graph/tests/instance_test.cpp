@@ -5246,27 +5246,28 @@ TEST(Judge, ADemandOutsideTheFragmentsCapacitiesIsTerminalNotARetry) {
   }
 }
 
-// A judge's fixed storage holds kMax distinct capacities. On a fragment of eight, a judge reporting indices 0 to 7 and
-// then 8 fills it before 8 arrives: 8 is kept as dropped, never lost, and the verdict treats it as outside the
-// capacities: the frame is withheld and the retry refuses it by name, typed Defect, with the eight demands recorded.
+// A judge's fixed storage holds kMax distinct capacities. On a fragment of so many, a judge reporting each and then
+// one more fills it before that arrives: it is kept as dropped, never lost, and the verdict treats it as outside the
+// capacities: the frame is withheld and the retry refuses it by name, typed Defect, with all the demands recorded.
 TEST(Judge, AnIndexPastTheJudgesStorageIsKeptAndIsTerminal) {
+  constexpr std::uint32_t kAll = kMaxCapacitiesPerFragment;
   {
     Judgement j;
-    for (std::uint32_t c = 0; c < 8; ++c) j.overflowed(c, 100 + c);
-    j.overflowed(8, 999);
-    j.overflowed(9, 999);
-    EXPECT_EQ(j.count, 8u);
-    EXPECT_EQ(j.dropped, std::optional<std::uint32_t>(8)) << "the first dropped index";
+    for (std::uint32_t c = 0; c < kAll; ++c) j.overflowed(c, 100 + c);
+    j.overflowed(kAll, 999);
+    j.overflowed(kAll + 1, 999);
+    EXPECT_EQ(j.count, kAll);
+    EXPECT_EQ(j.dropped, std::optional<std::uint32_t>(kAll)) << "the first dropped index";
     EXPECT_FALSE(j.fits());
   }
   ExecOptions o;
   o.replace = [](const std::string& kind) -> std::optional<Implementation> {
     if (kind != "t.tint") return std::nullopt;
-    Implementation i = many_capacities(8, 1);
+    Implementation i = many_capacities(kAll, 1);
     i.exec.judge = [](std::uint32_t, std::span<const std::span<const std::byte>>) {
       Judgement j;
-      for (std::uint32_t c = 0; c < 8; ++c) j.overflowed(c, 100 + c);
-      j.overflowed(8, 999);
+      for (std::uint32_t c = 0; c < kAll; ++c) j.overflowed(c, 100 + c);
+      j.overflowed(kAll, 999);
       return j;
     };
     return i;
@@ -5288,16 +5289,16 @@ TEST(Judge, AnIndexPastTheJudgesStorageIsKeptAndIsTerminal) {
   ASSERT_EQ(u.judged.size(), 1u);
   const Verdict& v = out[0][u.judged[0].segment].verdict;
   EXPECT_TRUE(v.retry);
-  EXPECT_EQ(v.demands.size(), 8u);
+  EXPECT_EQ(v.demands.size(), kAll);
   EXPECT_TRUE(v.stray);
-  EXPECT_EQ(v.stray_capacity, 8u);
+  EXPECT_EQ(v.stray_capacity, kAll);
   const Instantiated rt = retry(*in.instance, out, ctx);
   run.release();
   ASSERT_FALSE(rt.instance);
   ASSERT_TRUE(rt.refusal) << rt.error;
   EXPECT_EQ(rt.refusal->kind, Refusal::Kind::Defect);
   EXPECT_EQ(rt.refusal->node, node_of(p, "t.tint"));
-  EXPECT_NE(rt.error.find("capacity index 8, and its fragment declares 8"), std::string::npos) << rt.error;
+  EXPECT_NE(rt.error.find("capacity index " + std::to_string(kAll) + ", and its fragment declares " + std::to_string(kAll)), std::string::npos) << rt.error;
 }
 
 // Provenance is per index: a fragment of four capacities, c1 demanded this frame (7) and c2 known from history alone

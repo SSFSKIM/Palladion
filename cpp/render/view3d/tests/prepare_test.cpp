@@ -13,6 +13,7 @@
 
 #include "placed.h"
 #include "plane_proxy.h"
+#include "palladion/ir/light_colour.h"
 #include "palladion/perf/w3d.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/prepare.h"
@@ -150,9 +151,9 @@ TEST(View3dPrepare, AScaleIsHeldOnceAndByItsStops) {
   scene::Draw3 d;
   d.model = {identity};
   d.color_by = scene::ValueColor{schema::SurfaceValue::Z, -2, 6, stops};
-  d.color_by->scale = scene::ValueColor::Scale{};
+  d.color_by->scale = scene::ValueColor::Scale{false, false, {}, {-2, 2, 6}};
   b.draw3(d);
-  d.color_by->value = schema::SurfaceValue::X, d.color_by->high = 9;  // another range: the same colours
+  d.color_by->value = schema::SurfaceValue::X;  // another number: the same colours
   b.draw3(d);
   d.color_by->scale->none = {1, 0, 1};
   b.draw3(d);
@@ -168,7 +169,7 @@ TEST(View3dPrepare, AScaleIsHeldOnceAndByItsStops) {
   for (uint32_t i = 0; i < 3; ++i) EXPECT_FALSE(p.list->flags[i] & kFlagColoured) << i;
   const auto entry = [&](uint32_t e) { return std::span(p.records[p.images[0].scale + e / 4].mvp + 4 * (e % 4), 4); };
   EXPECT_EQ(entry(0)[0], 3);
-  EXPECT_EQ(entry(4)[0], .5f);
+  EXPECT_EQ(entry(4)[0], 2);
   EXPECT_EQ(entry(4)[2], 1);
 }
 
@@ -209,11 +210,15 @@ TEST(View3dPrepare, AColourByValueStaysOnTheSurfaceWhateverItsModel) {
     EXPECT_EQ(r[2].meta[3], 0u);
     EXPECT_EQ(r[2].base[1], 0.25f);
     const auto entry = [&](uint32_t e) { return std::span(table[e / 4].mvp + 4 * (e % 4), 3); };
-    EXPECT_EQ(entry(0)[0], 1);
-    EXPECT_NEAR(entry(51)[1], 0.4f, 1e-6);  // two fifths of the way to green, in linear light
-    EXPECT_GT(entry(127)[1], 0.99f);
-    EXPECT_GT(entry(128)[2], 0.99f);  // the hard stop, one entry wide
-    EXPECT_NEAR(entry(255)[0], 1, 1e-6);
+    const auto is = [&](uint32_t e, std::array<float, 3> srgb) {  // a table holds what the light meets
+      const auto light = ir::to_light(srgb);
+      for (int c = 0; c < 3; ++c) EXPECT_NEAR(entry(e)[c], light[c], 1e-6) << e << ' ' << c;
+    };
+    is(0, {1, 0, 0});
+    is(51, {.6f, .4f, 0});  // two fifths of the way to green, in linear light
+    is(127, {1.f / 255, 254.f / 255, 0});
+    is(128, {1.f / 255, 1.f / 255, 1});  // the hard stop, one entry wide
+    is(255, {1, 1, 1});
   }
 }
 
@@ -249,14 +254,14 @@ TEST(View3dPrepare, WindingIncludesTheViewAndTheMovingModel) {
   EXPECT_EQ(u.band[1], 1u);
   EXPECT_EQ(u.lightDir[0][1], 0.6f);
   EXPECT_EQ(u.lightDir[0][2], 0.8f);
-  EXPECT_EQ(u.lightE[0][1], 2.5f);
+  EXPECT_EQ(u.lightE[0][1], 2.5f);  // a frame's lamps are light already
   const auto r = record_of(p, 1, 0);
   EXPECT_EQ(r.normal[0], -0.5f);
   EXPECT_EQ(r.normal[1], 0.5f);
   EXPECT_EQ(r.normal[4], 0);
   EXPECT_FLOAT_EQ(r.mvp[0], 2.0f / 3);
   EXPECT_FLOAT_EQ(r.mvp[14], 0.5f);
-  EXPECT_FLOAT_EQ(r.emission[2], 1.25f);
+  for (int c = 0; c < 3; ++c) EXPECT_FLOAT_EQ(r.emission[c], ir::to_light(std::array<float, 3>{0, 0, 1.25f})[c]);
   EXPECT_EQ(r.emission[3], 0.75f);
   EXPECT_EQ(r.params[0], 0.25f);
 }
@@ -600,14 +605,14 @@ TEST(View3dPrepare, ImagesOnSurfacesAreEntriesPastTheRecords) {
   EXPECT_TRUE(none.images.empty());
   EXPECT_EQ(none.record_count, 1u);
   ASSERT_EQ(p.images.size(), 2u);
-  EXPECT_EQ(p.record_count, 3u);  // six entries
+  EXPECT_EQ(p.record_count, 3u);  // four entries, and two
   EXPECT_EQ(p.images[0].draw, 0u);
   EXPECT_EQ(p.images[0].first, kImagesARecord);
   EXPECT_EQ(p.images[1].draw, 2u);
-  EXPECT_EQ(p.images[1].first, kImagesARecord + 4);
+  EXPECT_EQ(p.images[1].first, 2 * kImagesARecord);
   EXPECT_EQ(std::memcmp(&p.looks[1], &none.looks[1], sizeof(abi::Look)), 0);
-  EXPECT_EQ(p.looks[0].meta[0] >> kImageKindsFrom, (1u << 0 | 1u << 2 | 1u << 3) | p.images[0].first << (kFirstImageFrom - kImageKindsFrom));
-  EXPECT_EQ(p.looks[2].meta[0] >> kImageKindsFrom, 1u << 1 | p.images[1].first << (kFirstImageFrom - kImageKindsFrom));
+  EXPECT_EQ(p.looks[0].meta[0] >> kImageKindsFrom, (1u << 0 | 1u << 2 | 1u << 3) | 1u << (kFirstImageFrom - kImageKindsFrom));
+  EXPECT_EQ(p.looks[2].meta[0] >> kImageKindsFrom, 1u << 1 | 2u << (kFirstImageFrom - kImageKindsFrom));
   // What is never opaque says so in the same word, and is not taken for a draw with an image.
   auto glass = d, pane = with({Color});
   for (auto* g : {&glass, &pane}) g->translucent = g->glass = true;
@@ -615,7 +620,7 @@ TEST(View3dPrepare, ImagesOnSurfacesAreEntriesPastTheRecords) {
   EXPECT_EQ(q.looks[0].meta[0] >> kImageKindsFrom & 63u, 0u);
   EXPECT_EQ(q.looks[1].meta[0] >> kImageKindsFrom & 63u, 1u);
   for (const int k : {0, 1}) EXPECT_NE(q.looks[std::size_t(k)].meta[0] & kFlagGlass, 0u);
-  EXPECT_EQ(q.looks[1].meta[0] >> kFirstImageFrom, q.images.at(0).first);
+  EXPECT_EQ(q.looks[1].meta[0] >> kFirstImageFrom, q.images.at(0).first / kImagesARecord);
   abi::SurfaceImage e[4];
   std::memcpy(e, reinterpret_cast<const std::byte*>(p.records.data()) + p.images[0].first * sizeof e[0], sizeof e);
   EXPECT_EQ(std::vector(e[1].u, e[1].u + 3), (std::vector<float>{1, 3, 5}));
@@ -696,6 +701,56 @@ TEST(View3dPrepare, WhatLiesInTheAirHasANumberAfterAllDraws) {
   EXPECT_EQ(q.list->order.size(), 1u);
 }
 
+// A lit surface's colours are light where they are written, but where an image or a corner's value is still to be multiplied in
+// (turning.h): for everything that a draw can be, and never for what is shown as it is.
+TEST(View3dPrepare, AColourBecomesLightOnce) {
+  const std::array<float, 3> stated{.05f, .42f, .4f}, light = ir::to_light(stated), glow{1, .1f, .02f}, glow_light = ir::to_light(glow);
+  const auto stops = scene::make_stop_list({{0, {0, 1, 0, 1}}, {1, {1, 0, 0, 1}}}, schema::Interpolation::Linear, false);
+  std::vector<scene::Draw3> draws;
+  for (uint32_t k = 0; k < 64; ++k)
+    for (const auto value : {std::optional<schema::SurfaceValue>{}, std::optional{schema::SurfaceValue::Z}, std::optional{schema::SurfaceValue::Vertex}}) {
+      scene::Draw3 d;
+      d.model = {identity};
+      d.mesh.bytes[0] = 7;
+      d.material = {{stated[0], stated[1], stated[2], 1}, 0, .5f, {glow[0], glow[1], glow[2]}};
+      d.domain = k & 1 ? RadiometricDomain::DisplayReferred : RadiometricDomain::SceneReferred;
+      if (k & 1) d.material.emission = {};
+      for (const auto& [bit, kind] : {std::pair{2u, schema::SurfaceMapKind::Color}, {4u, schema::SurfaceMapKind::MetalRoughness}, {8u, schema::SurfaceMapKind::Emission}}) {
+        if (!(k & bit)) continue;
+        d.maps.emplace_back().kind = kind;
+        d.maps.back().image.bytes[0] = 3;
+      }
+      if (k & 16) d.lines = scene::SurfaceLines{5, 5, {1, 0, .5f, 1}, .02f};
+      d.vertex_colors = k & 32;
+      if (value) d.color_by = scene::ValueColor{*value, 0, 1, stops};
+      draws.push_back(d);
+    }
+  scene::DescriptionBuilder b;
+  b.view(ortho());
+  for (const auto& d : draws) b.draw3(d);
+  const auto p = prepare_view(*b.finish(), preset(), {});
+  uint32_t late = 0;
+  for (uint32_t i = 0; i < draws.size(); ++i) {
+    const scene::Draw3& d = draws[i];
+    const abi::Look& look = p.looks[i];
+    const bool lit = d.domain == RadiometricDomain::SceneReferred;
+    const bool colours = std::ranges::contains(d.maps, schema::SurfaceMapKind::Color, &scene::SurfaceMap::kind) || d.lines || d.vertex_colors ||
+                         (d.color_by && d.color_by->value == schema::SurfaceValue::Vertex);
+    EXPECT_EQ(look_turns_at_pixel(look.meta[0]), lit && colours) << i;
+    EXPECT_EQ(emission_turns_at_pixel(look.meta[0]), lit && std::ranges::contains(d.maps, schema::SurfaceMapKind::Emission, &scene::SurfaceMap::kind)) << i;
+    EXPECT_EQ(look_turns_at_pixel(p.list->flags[i]), look_turns_at_pixel(look.meta[0])) << "a chunk's flags say it too: " << i;
+    late += lit && colours;
+    if (!d.color_by) {
+      EXPECT_EQ(std::vector(look.base, look.base + 3), std::vector(lit && !colours ? light.begin() : stated.begin(), lit && !colours ? light.end() : stated.end())) << i;
+    } else {
+      const float* first = p.records.at(look.meta[3]).mvp;  // the list's first colour, a green
+      EXPECT_EQ(first[0], lit && !colours ? ir::to_light(std::array{0.f, 1.f, 0.f})[0] : 0) << i;
+    }
+    if (lit) EXPECT_EQ(look.emission[0], emission_turns_at_pixel(look.meta[0]) ? glow[0] : glow_light[0]) << i;
+  }
+  EXPECT_EQ(late, 32 * 3 - 4 * 2) << "all of the lit but those of plain colours and of a value by place, with or without other images";
+}
+
 // The lines are one entry more, after the images', in what the shader counts by.
 TEST(View3dPrepare, LinesOnASurfaceAreAnEntryAfterItsImages) {
   scene::Draw3 d;
@@ -713,9 +768,9 @@ TEST(View3dPrepare, LinesOnASurfaceAreAnEntryAfterItsImages) {
   for (const auto* o : {&d, &both, &none}) b.draw3(*o);
   const auto p = prepare_view(*b.finish(), preset(), {});
   ASSERT_EQ(p.images.size(), 2u);
-  EXPECT_EQ(p.images[1].first, p.images[0].first + 2);
-  EXPECT_EQ(p.looks[0].meta[0], kFlagMore | p.images[0].first << kFirstImageFrom);
-  EXPECT_EQ(p.looks[1].meta[0], kFlagMore | 1u << kImageKindsFrom | p.images[1].first << kFirstImageFrom);
+  EXPECT_EQ(p.images[1].first, p.images[0].first + kImagesARecord);
+  EXPECT_EQ(p.looks[0].meta[0], kFlagMore | p.images[0].first / kImagesARecord << kFirstImageFrom);
+  EXPECT_EQ(p.looks[1].meta[0], kFlagMore | 1u << kImageKindsFrom | p.images[1].first / kImagesARecord << kFirstImageFrom);
   EXPECT_EQ(p.looks[2].meta[0], 0u);
   for (const auto at : {p.images[0].first + 1, p.images[1].first + 2}) {
     abi::SurfaceLines l;

@@ -1215,14 +1215,14 @@ Err b_field(const Dual*, const Err*, const Dual&, const OpContext&) { return unb
 double v_scale(const double* x, const OpContext& n) {
   if (!n.scale) return Interval::kNaN;
   const ColourScale& s = *n.scale->scale;
-  return s.at(s.place(x[0], x[1], x[2]))[n.scale->component];
+  return s.colour(x[0], x[1], x[2])[n.scale->component];
 }
 Dual d_scale(const Dual* x, const OpContext& n) {
   if (!n.scale) return {Interval::kNaN, {}};
   const ColourScale& s = *n.scale->scale;
   const double v = x[0].v, low = x[1].v, high = x[2].v, t = s.place(v, low, high);
   std::array<double, 4> slope;
-  Dual r{s.at(t, &slope)[n.scale->component], {}};
+  Dual r{s.colour(v, low, high, &slope)[n.scale->component], {}};
   if (!(t > 0 && t < 1) || low == high || slope[n.scale->component] == 0) return r;  // held at an end, or none
   const bool ratio = s.spacing() == schema::ScaleSpacing::Ratio;
   const double width = ratio ? std::log(high / low) : high - low;
@@ -1245,9 +1245,14 @@ Err b_scale(const Dual*, const Err*, const Dual&, const OpContext&) { return unb
 
 // ------------------------------------------------------------------ chance
 
-/// The nearest whole number, modulo 2^32.
+/// The nearest whole number; x + 0.5 would be rounded itself where x is large.
+double nearest(double x) {
+  const double under = std::floor(x);
+  return x - under >= 0.5 ? under + 1 : under;
+}
+/// It modulo 2^32.
 std::uint32_t whole(double x) {
-  const double n = std::floor(x + 0.5), m = std::fmod(n, 0x1p32);
+  const double m = std::fmod(nearest(x), 0x1p32);
   return std::uint32_t(std::int64_t(m));  // of a negative one, two's complement
 }
 /// palladion.shader random(seed, 0, int3(a, b, c)): PCG's three-dimensional hash.
@@ -1277,7 +1282,7 @@ Interval i_random(const Interval* x, const OpContext& n) {
     marks = inherit(marks, {x[k]});
     at[k] = x[k].lo;
     endless |= !std::isfinite(x[k].lo) || !std::isfinite(x[k].hi);
-    one &= std::floor(x[k].lo + 0.5) == std::floor(x[k].hi + 0.5);
+    one &= nearest(x[k].lo) == nearest(x[k].hi);
   }
   if (one && !endless) return inherit(Interval::point(v_random(at, n)), {marks});
   Interval r{0, 1 - 0x1p-24, true, endless};
