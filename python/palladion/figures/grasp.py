@@ -59,8 +59,9 @@ HANGS = .3
 AT_ONCE = 5
 #: How ill a usual hold may fit a thing, and what it may cost with the force that it takes, so that nothing else is looked for; and of how many that is reckoned.
 USUAL, RECKONED = (1.5, 5.0), 10
-#: What it costs that a hand is at a place of a thing that it is to stay off.
-LEAVES = 1.2
+#: What it costs that a hand is at a place of a thing that it is to stay off; that a place which works, a hammer's face, a knife's point, a cup's rim, is not on the side of its thumb or its fingertips; and that what has its
+#: weight at the end that works isn't held at the other one.
+LEAVES, WORKS, FAR_END = 2.5, .8, 3.0
 #: From how well fingers lie on a thing on that they are no better there.
 ENOUGH = 3.5
 #: What a hand holds a thing by, if a pose doesn't say it: its palm or a hook, with all fingers, or the pads of thumb and forefinger.
@@ -159,6 +160,7 @@ class Task:
     reach: tuple | None = None  # where the shoulder is from the wrist that would have it `at` there, and how long the arm
     later: arms.Places | None = None  # where the hand has it as it takes it, if a pose doesn't say how it is turned there, and where it brings it
     what: tuple | None = None  # how much it is held for each of `usual.FOR`
+    tips: np.ndarray | None = None  # places of it, n x 3, that a later pose puts somewhere: it is used by them
     leaves: np.ndarray | None = None  # places of it, n x 3, that the hand stays off: what of it is put somewhere, and where who is given it would have it
     stays: bool = False  # nobody carries it: it bears the hand, wherever that has hold of it
     other: tuple | None = None  # another hand has it from the other side: a place and the way through that by which the two mirror each other
@@ -168,7 +170,7 @@ class Task:
         turned = lambda f: None if f is None else f.turned(L)  # noqa: E731
         return Task(turned(self.field), self.at @ L, self.weight @ L, self.down @ L, None if self.elbow is None else self.elbow @ L, turned(self.beside), self.heavy, self.told, self.away,
                     None if self.reach is None else (*(np.asarray(self.reach[:3], float) @ L), self.reach[3]),
-                    None if self.later is None else self.later.turned(L), self.what, None if self.leaves is None else self.leaves @ L, self.stays, None if self.other is None else tuple(v @ L for v in self.other))
+                    None if self.later is None else self.later.turned(L), self.what, None if self.tips is None else self.tips @ L, None if self.leaves is None else self.leaves @ L, self.stays, None if self.other is None else tuple(v @ L for v in self.other))
 
     def arm(self, L) -> np.ndarray | None:
         """Spots of the lower arm next to the hand, for its turns: they are no more in a thing than the hand is."""
@@ -612,6 +614,12 @@ def _as_usual(task, hand, ways, free: float) -> tuple | None:
         if task.leaves is not None:
             fingers = rows.of_thing(np.array([[(1.3 * long, 0.0, .4 * long)]]))
             more = more + LEAVES * np.maximum(1.0 - np.linalg.norm(fingers - task.leaves, axis=2).min(1) / long, 0.0)
+        for tip in () if task.tips is None else task.tips:
+            way = rows.at + tip @ rows.L - (.8 * long, 0.0, .2 * long)
+            off = np.linalg.norm(way, axis=1)
+            more = more + WORKS * np.maximum(.35 - way @ (.7, .7 * usual._thumb_side(hand), 0.0) / np.maximum(off, 1e-9), 0.0) * np.minimum(off / long, 1.0) / len(task.tips)
+            whole = float(np.linalg.norm(task.field.near - tip, axis=1).max())
+            more = more + FAR_END * max(1 - 2 * float(np.linalg.norm(task.weight - tip)) / max(whole, 1e-9), 0.0) * np.maximum(1 - off / (.8 * whole), 0.0) / len(task.tips)
         if at_ease:
             return more
         v = _vector(rows.L)
@@ -663,10 +671,10 @@ def solved(task, hand, ways=WAYS, free: float = 0.0) -> tuple | None:
     return one.at[0], angles, v, cost, clear_of(task, one, hand, angles)
 
 
-def found(hand, ways, tris, at, still: bool | str, elbow, weight, down, heavy: float, away: float, beside, free: float, reach=None, flat=(), later=None, stays: bool = False, other=None, what=None, leaves=None) -> tuple | None:
+def found(hand, ways, tris, at, still: bool | str, elbow, weight, down, heavy: float, away: float, beside, free: float, reach=None, flat=(), later=None, stays: bool = False, other=None, what=None, leaves=None, tips=None) -> tuple | None:
     """How a hand has a thing by its triangles, `weight` and what lies `beside` it in the hand's own frame, about the place that is to be `at` in the hand (None: in its palm): the
     new place, the fingers' joints and the hand's own turn. `still`: the hand is not on it, and only its fingers go there; "kept", they do and the thing stays where it is in the hand. `flat`: how much of which drawings a hand is held in that
-    it only lies on; what would fall from it is held. `reach`: where its shoulder is and how long its arm. `later`: where the hand brings it, from its place. `later`, `stays`, `other`, `what`, `leaves`: as a `Task` has them."""
+    it only lies on; what would fall from it is held. `reach`: where its shoulder is and how long its arm. `later`: where the hand brings it, from its place. `later`, `stays`, `other`, `what`, `leaves`, `tips`: as a `Task` has them."""
     long, palm = _long(hand), hand.grip("palm", None)  # of a limb of its own too
     start = np.asarray(at, float) if at is not None else palm
     off = skin.nearest(tris, palm - start) - (palm - start)
@@ -684,7 +692,7 @@ def found(hand, ways, tris, at, still: bool | str, elbow, weight, down, heavy: f
     near = None if beside is None or flat else field(beside)
     task = Task(field(tris), start + middle, weight - middle, down, elbow, near if near is not None and len(near.near) else None, heavy, away > .15, away,
                 None if reach is None or at is None else (*(np.asarray(reach[:3]) - at + start), reach[3]),
-                None if later is None else later.about(middle), what, None if leaves is None else leaves - middle, stays, None if other is None else (other[0] - middle, other[1]))
+                None if later is None else later.about(middle), what, None if tips is None else tips - middle, None if leaves is None else leaves - middle, stays, None if other is None else (other[0] - middle, other[1]))
     if flat:
         if (on_it := lies(task, hand, {f: sum(v * row(d, f, hand) for d, v in flat) for f in hand.bones})) is not None:
             return on_it - middle, {}, nothing

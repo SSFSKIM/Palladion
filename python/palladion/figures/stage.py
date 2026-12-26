@@ -1157,11 +1157,12 @@ class Figure(Hands, Posable, SpaceHandle):
         to = next((to for u, to in sorted(((u, to) for (h, u), to in self._out_to.items() if h == hand and t < u <= until), key=lambda e: e[0])), None) if carries else None
         gives = to is not None or carries and any(o is holding.holding(thing) and t < u <= until + 1e-6 for o, u in self._taken_from(hand, self._all_takes, late, self._when))
         what = usual.what(gives=gives, takes=giver is not None or carries and (its := holding.held(thing)) is not None and its.hands and (who := its.who_now()) and (its.hands[who - 1][0]() is not self._itself or its.hands[who - 1][1] != hand), uses=any(h == hand and t < u <= until for h, u in self._tips))
-        leaves = []  # places of it that the hand stays off: what of it is put somewhere, and where the one would have it who is given it
+        leaves, tips = [], []  # places of it that the hand stays off: what of it is put somewhere, and where the one would have it who is given it
         if carries and hasattr(thing, "live"):
             whole = holding.holding(thing)
-            leaves = [self._tip_of(whole, tip) for (h, u), (tip, _) in self._tips.items() if h == hand and t < u <= until and tip is not None] + ([] if to is None or (p := self._left_to(to, whole)) is None else [p])
-            leaves = [own(np.array(holding.moved(whole.now() if there_ is None else there_, tuple((whole.middle() + p).tolist())), float)) - there for p in leaves]
+            tips = [self._tip_of(whole, tip) for (h, u), (tip, _) in self._tips.items() if h == hand and t < u <= until and tip is not None]
+            leaves = tips + ([] if to is None or (p := self._left_to(to, whole)) is None else [p])
+            tips, leaves = ([own(np.array(holding.moved(whole.now() if there_ is None else there_, tuple((whole.middle() + p).tolist())), float)) - there for p in v] for v in ({tuple(np.round(p, 6)): p for p in tips}.values(), leaves))
         for n in range(3 if chain is None else 8):  # where it then goes it may be turned a little otherwise, and so has it otherwise
             settles = n > 3 and not tells  # one that goes from hold to hold and back keeps where the thing is in it, and its fingers alone go on
             values, S, wants = ahead.then(late(hand, t), by_then)
@@ -1191,7 +1192,7 @@ class Figure(Hands, Posable, SpaceHandle):
                 return None  # it doesn't get there
             got = _gripped_so(self.plain, hand if chain is not None else shape.side, ways, (own(tris) - there) @ turn, at if near else None, "kept" if settles else near and on is None, elbow, (weight - there) @ turn, T.unit(down[None] @ turn)[0], heavy, away if chain is None or n < 2 else 8 * away,
                               None if beside is None else (beside - there) @ turn, 0.0 if was_free is None else was_free, reach, tuple(sorted((d, v) for d, v in of("drawing").items() if v)) if lies else (),
-                              None if later is None else later.turned(turn), stays, self._mirrored(S, weight - there, down, turn) if (hand, t) in self._shared else None, what, np.array(leaves) @ turn if leaves else None)
+                              None if later is None else later.turned(turn), stays, self._mirrored(S, weight - there, down, turn) if (hand, t) in self._shared else None, what, np.array(leaves) @ turn if leaves else None, np.array(tips) @ turn if tips else None)
             if got is None:
                 if settles:
                     break
@@ -1844,13 +1845,13 @@ class Part(Owner):
         return tuple(self.node.read_world(i) for i in (12, 13, 14))
 
 
-def _gripped_so(plain, side: str, ways, tris, at, still: bool, elbow, weight, down, heavy: float, away: float, beside, free: float, reach=None, flat=(), later=None, stays=False, other=None, what=None, leaves=None):
+def _gripped_so(plain, side: str, ways, tris, at, still: bool, elbow, weight, down, heavy: float, away: float, beside, free: float, reach=None, flat=(), later=None, stays=False, other=None, what=None, leaves=None, tips=None):
     """`grasp.found` for one of a figure's hands, kept between runs."""
-    tris, at, elbow, weight, down, beside, other, leaves = (None if v is None else np.round(v, 7) for v in (tris, at, elbow, weight, down, beside, other, leaves))
+    tris, at, elbow, weight, down, beside, other, leaves, tips = (None if v is None else np.round(v, 7) for v in (tris, at, elbow, weight, down, beside, other, leaves, tips))
     later, heavy, reach = None if later is None else later.rounded(), round(heavy, 6), None if reach is None else tuple(round(float(v), 6) for v in reach)
-    keys = [None if v is None else hashlib.sha256(np.asarray(v, float).tobytes()).hexdigest() for v in (tris, at, elbow, weight, down, beside, other, leaves)] + [None if later is None else hashlib.sha256(later.bytes()).hexdigest(), what]
+    keys = [None if v is None else hashlib.sha256(np.asarray(v, float).tobytes()).hexdigest() for v in (tris, at, elbow, weight, down, beside, other, leaves, tips)] + [None if later is None else hashlib.sha256(later.bytes()).hexdigest(), what]
     return _kept("grip", (plain.file.key, side, ways, still, stays, free, heavy, away, reach, flat, *keys),
-                 lambda: grasp.found(plain.hand(side), ways, tris, at, still, elbow, weight, down, heavy, away, beside, free, reach, flat, later, stays, other, what, leaves), GRIPS)
+                 lambda: grasp.found(plain.hand(side), ways, tris, at, still, elbow, weight, down, heavy, away, beside, free, reach, flat, later, stays, other, what, leaves, tips), GRIPS)
 
 
 def _on_whose_side(left, there) -> float:
