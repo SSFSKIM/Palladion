@@ -108,9 +108,15 @@ Judged by fresh eyes that didn't know which of 18 pictures were ours (nine cloud
 | a belly instead of a base, with a bright rim | a base rounded over a third of a head; the page's light behind an edge taken from right behind it | flat, dark, a little ragged; the light that is thrown forward comes from round about |
 | a small cloud like cotton, or like clay | too thin, too soft (an optical depth of 250 over its width) | 400, and an edge of .07 of a head |
 | an anvil like a wing | one smooth wedge | eleven strands of uneven length that bend, torn into threads |
+| an anvil "like motion blur", joined to the tower like a wedge stuck on | the strands: a real one is a single flat body | the tower opens like the mouth of a horn into one sheet, flat above, longer down the wind, thick and lumpy at its rim against the wind, with threads at its far end alone |
+| one size of bump along the whole outline | every dome has the same heads on it | noise many heads wide says which domes are bare and which are all small heads (`cloudBusy`) |
+
+*The third judge,* shown the nine beside nine photographs in one size, told all nine (74 to 98 % sure). Asked what an ordinary viewer would say who sees each for three seconds: four pass, two pass "but feel painted", and the three storms did not. The last two rows of the table are what came of it.
 
 The rim was measured: with the sun out, the walk against paths traced to the end (320 px, 300 paths, sky brighter than the ground), 99 of 100 blocks were within 15.9 codes seen from below and 18.6 from above. With .6 of the light behind an edge taken from round about (the sky's mean and first moment): 10.6 and 12.
 
 Against traced paths, the shapes of today at a side sun (400 px, 400 to 500 paths, so some of it is noise): a heap 9.8, a tower 9.9 codes RMS over the cloud, mean -5 and -6: the parts beside the lit ones are a little too dark, by up to some 25 codes in patches. Side by side the walked one has a little more contrast; nobody would call either the wrong one. Shorter cells of light make it less (a heap's are as long as its form's, a tower's twice); that is the next gain.
 
 A cloud that grows was looked at as a film of 10 s, 30 frames a second: no frame changes more than those beside it (but for the video's own key frames), and heads go up with what carries them.
+
+**Kinds are functions of the script since then.** The same balls, bit for bit within 3e-6 of the cloud's width, come from `python/palladion/three_d/clouds.py` as came from the engine's own code before, for three kinds, three seeds and four ages, at 1 to 3 ms a cloud. So the engine's part is what every billowing thing shares, and a storm's sheet was drawn anew in minutes without a build.

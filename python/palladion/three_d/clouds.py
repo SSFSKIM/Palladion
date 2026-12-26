@@ -217,13 +217,13 @@ def cumulonimbus(c: Puffs) -> None:
         c.puff(head + (x, y, high * z - .6 * radius), radius, life=tower, rises=(up + wind * .12) * high)
     # The tower opens into the sheet on all sides, like the mouth of a horn, more so down the wind.
     down, back, wide, deep = lot(1.5, 2.1), lot(.42, .6), lot(.6, .85), high * lot(.07, .1)
-    rings, round_ = 6, 13
+    rings, round_ = 8, 15
     for j in range(rings):
         k = (j + .5) / rings
         for n in range(round_):
-            t, radius = 2 * math.pi * (n + .5 * (j & 1) + lot(-.3, .3)) / round_, lot(.08, .12)
-            out = np.array([math.cos(t), math.sin(t), 0]) * _mix(.16, .3, k * k) + wind * (.3 * k * k)
-            c.puff(head + out + up * (high * _mix(.66, .93, k) - .5 * radius), radius, flat=lot(.75, 1), heads=_mix(1, .6, k), life=ice, rises=out)
+            t, radius, flat = 2 * math.pi * (n + .5 * (j & 1) + lot(-.3, .3)) / round_, lot(.08, .12) * (1 + .35 * k), _mix(1, .45, k) * lot(.85, 1.1)
+            out = np.array([math.cos(t), math.sin(t), 0]) * _mix(.16, .44, k * k) + wind * (.42 * k * k)
+            c.puff(head + out + up * (high * _mix(.66, .945, k) - .5 * radius * flat), radius, flat=flat, heads=_mix(1, .3, k), life=ice, rises=out)
     # The sheet: one flat body, flat above, thick at the tower and thinner toward its rim, that lies longer down the wind than against
     # it. Its rim is thick and lumpy against the wind, and down the wind it ends in threads.
     many, waves = 230, [(n, .3 / n * lot(.5, 1), lot(0, 2 * math.pi)) for n in (2, 3, 5, 7)]
