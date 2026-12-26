@@ -73,6 +73,8 @@
 # 71: what a shader draws in space: ShaderPoint.AlongRay, DensityKind.Shader, Density.shader, low,
 #     high and detail.
 # 72: solids cut open: Cutter and CutterShape, Node.cut_by, Surface.body, Surface.body_with and CutColor.
-# 73 (the number is given at the merge): clouds: DensityKind.Cloud, CloudOf (balls of mist by the rows of a Table), Density.detail, low and high of one, and Age.
-version = 73
+# 73: names that the build places: Composition.names (Names, Name, NamePlace, NameStand), StepSource.Planned, and
+#     BakedTrackData.first and jumps.
+# 74 (the number is given at the merge): clouds: DensityKind.Cloud, CloudOf (balls of mist by the rows of a Table), Density.detail, low and high of one, and Age.
+version = 74
 fingerprint = "b287d796deed3f003d5be93a5ab82fde6302037f0c411eb494e5c15f75adc1a1"

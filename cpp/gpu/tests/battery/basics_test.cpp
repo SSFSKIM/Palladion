@@ -370,7 +370,8 @@ TEST(Copies, TexturesClearOfABorder) {
         o.textureBorder = border;
         PLD_GPU_OPEN(d, o);
         ASSERT_EQ(d->facts().limits.textureBorder, border);
-        need[border != 0] = d->need(g).textures;
+        const Reservation r = d->need(g);
+        need[border != 0] = r.textures + r.queueTextures;
         got.push_back(runGraph(
             *d, g, [&](List& l, uint32_t p, Frame&) { return l.copy(p, 0, 0, 0); }, back, {},
             [&](Frame& f) {

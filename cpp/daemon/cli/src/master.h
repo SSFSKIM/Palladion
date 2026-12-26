@@ -24,7 +24,7 @@ struct MasterOptions {
   std::string output_transform;  // of the video; empty: sRGB
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // as given; 0: not
   bool cache = true;         // false: neither the frame cache nor the chunk store is read or written
-  bool cache_write = false;  // frames too, as `encode` has it
+  bool cache_write = false;  // the present renderer's frames too, read back for its frame cache
   double loudness = -14;
   std::vector<std::filesystem::path> chunk_dirs;  // of chunks made elsewhere (PictureOptions::from)
   std::vector<std::string> accepted_builds;       // and the engine builds they may be of
@@ -34,7 +34,7 @@ struct MasterOptions {
   bool hold = false;
 };
 
-/// Writes `out`, `out`.json (its frames' render keys, as the encode job lists them, and its chunks)
+/// Writes `out`, `out`.json (its frames' render keys and its chunks)
 /// and, when the package's narration has words, its captions beside it (scene.vtt for scene.mp4,
 /// scene.mkv.vtt for scene.mkv); captions an earlier run left for it go. What the chunk store has
 /// is joined as it is, and what this run makes is kept there, so a run that was killed is gone on
