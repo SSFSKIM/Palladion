@@ -312,7 +312,7 @@ class Posed(Posable, Layer):
     # -- its pose ------------------------------------------------------------------------
     def get_pose(self) -> Pose:
         """The pose at this line, every control in numbers, and of the hands that are at places where these are."""
-        rest, said = self.rest, [c for c in self._all_said() if is_place(c[1]) and "has" not in (c[1], c[1][0]) and c[1] != "level"]
+        rest, said = self.rest, [c for c in self._all_said() if is_place(c[1]) and "has" not in (c[1], c[1][0]) and c[1] not in ("level", "tip x", "tip y")]
         points = [(n, on[1]) for n, on in said if on[0] == "on"]
         places = [*said, *((n, w) for n, what in said if what == "reach" for w in ("at x", "at y")), *((n, (w, p)) for n, p in points for w in ("by x", "by y"))]
         whole = self._pose_of(dict.fromkeys((*rest, *places)))

@@ -115,7 +115,8 @@ STEP = .15                                                      # and the turns 
 strand = lambda x, y, seen=1.0: P.Line((x - .026, y - .035, 0), (x + .026, y + .035, 0), stroke_color="#5b3019", stroke_width=2.4, stroke_opacity=seen)  # noqa: E731
 for k in range(int((PY - FLOOR - .3) / STEP)):
     y = FLOOR + .3 + (k + 1) * STEP - X.mod(rise, STEP)
-    rope.add(strand(at_near[0] + (AX - at_near[0]) * X.clip((y - at_near[1]) / (PY - at_near[1]), 0, 1), y))
+    rope.add(strand(at_near[0] + (at_far[0] - at_near[0]) * X.clip((y - at_near[1]) / (at_far[1] - at_near[1]), 0, 1)
+                    + (AX - at_far[0]) * X.clip((y - at_far[1]) / (PY - at_far[1]), 0, 1), y))
 for k in range(int((PY - ring[1]) / STEP)):
     y = PY - (k + 1) * STEP + X.mod(rise, STEP)
     rope.add(strand(BX, y, X.where(y > ring[1] + rise + .05, 1.0, 0.0)))
@@ -163,12 +164,12 @@ scene.play(
 
 # -- the boy puts the mug back, and the smith hoists the lamp, both fists round the rope
 scene.play(
-    P.Act(boy, {.75: {R_: {"at": (put[0] - .27, put[1] + .19), "holds": None}, "chest": 24 * D, "head": -6 * D, "hips": {"shift": (.03, -.075)}},
+    P.Act(boy, {.75: {R_: {"at": (put[0] - .25, put[1] + .19), "holds": None}, "chest": 28 * D, "head": -8 * D, "hips": {"shift": (.07, -.08)}},
                 1.5: {R_: {"at": None}, "chest": 0, "head": 10 * D, "hips": {"shift": (0, 0)}},
                 3.4: {"head": 24 * D, "chest": 3 * D}}, within=.7),
     P.Act(smith, {.55: {R_: {"at": None}, "chest": 0, "head": 14 * D},
-                  1.5: {R_: {"at": (AX, NEAR), "round": rope}, L_: {"at": (AX, FURTHER), "round": rope}, "chest": 4 * D, "head": 18 * D, "hips": {"shift": (.02, .03)}},
-                  (1.75, 3.1): {R_: {"at": (AX - .12, -.85)}, L_: {"at": (AX - .12, -.17)}, "chest": 7 * D, "head": 9 * D, "hips": {"shift": (-.06, -.26)}},
+                  1.5: {R_: {"at": (AX, NEAR), "round": rope}, L_: {"at": (AX, FURTHER), "round": rope}, "chest": 9 * D, "head": 12 * D, "hips": {"shift": (-.22, .0)}},
+                  (1.75, 3.1): {R_: {"at": (AX - .12, -.85)}, L_: {"at": (AX - .12, -.17)}, "chest": 8 * D, "head": 8 * D, "hips": {"shift": (-.2, -.26)}},
                   3.9: {"head": 13 * D, "chest": 4 * D}}, within=.75, arc=0),
     P.Act(has, {1.5: 1}, within=0), blinks(boy, "eye", 1.2, 3.0), blinks(smith, "eyes", 1.0, 3.6),
     P.Succession(P.Wait(.3), frame.animate(run_time=3, rate_func=P.smooth).set(width=13.3).move_to((-.4, .05, 0))))

@@ -468,7 +468,7 @@ class Figure(Hands, Posable, SpaceHandle):
     def _foresees(self, plain, start, through) -> "_Ahead":
         return _Ahead(self, plain, start, through)
 
-    def _brings(self, plain, hand: str, of, grip, start, after: float, until: float) -> None:
+    def _brings(self, plain, hand: str, of, grip, start, after: float, until: float, lies=None) -> None:
         turns = {k: start.get((hand, k), 0.0) for k in ("turn", "nod", "tilt")}
         for t, says in plain.items():
             turns = {k: says.get((hand, k), v) for k, v in turns.items()}

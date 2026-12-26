@@ -23,7 +23,7 @@ from .skeleton import SIDES, Skeleton, _list, _near
 #: A control's value where nothing says otherwise.
 _REST = {"turn": 0.0, "swing": 0.0, "stretch": 1.0, "x": 0.0, "y": 0.0, "twist": 0.0}
 #: What a pose says of a hand besides its place and its drawing (`Controls._held`).
-HELD = ("holds", "round", "lies", "with", "fingers")
+HELD = ("holds", "round", "lies", "with", "aims", "fingers")
 _ANGLES = {("number", "turn"), ("number", "nod"), ("number", "tilt")}  # of a head
 
 
@@ -105,6 +105,10 @@ class Controls:
                 for part in self.pairs[name]:
                     out.update(self._drawing(part, v, number))
                 continue
+            if name in self.skeleton.rest and isinstance(v, _Mapping) and v.get("hold") and hasattr(v.get("at"), "live") and "holds" not in v and "round" not in v:
+                from .holding import Hold
+
+                out.update(self._held(name, {"round": Hold(v["at"])}))  # closed on what it is on, it has hold of that for as long as it is there
             if name in self.skeleton.rest and isinstance(v, _Mapping) and any(k in v for k in HELD):
                 out.update(self._held(name, {k: x for k, x in v.items() if k in HELD}))
                 v = {k: x for k, x in v.items() if k not in HELD}
@@ -166,17 +170,21 @@ class Controls:
         from . import between
         from .grips import GRIPS as PARTS
         from .hands import LIES
-        from .holding import Thing
+        from .holding import Spot, Thing
 
         out = {}
-        if "with" in says:
-            part, there = says["with"], (*self.parts_of.get(name, ()), "wrist")
+        if "with" in says and not isinstance(says["with"], str):  # a place on what it holds
+            out[name, ("tip", Spot(says["with"]))] = 1.0
+        elif "with" in says:
+            part, there = says["with"], ("palm", *self.parts_of.get(name, ()), "wrist")
             if part not in there:
                 raise ValueError(f"{name!r}: with= is what of the hand is put there, one of {_list(PARTS)}, not {part!r}" if part not in PARTS else
                                  f"{name!r}: nobody has said where its {part!r} is: `figure.hand({name!r}, {part}=(x, y))`, a place in the picture")
             out |= {(name, ("with", k)): float(k == part) for k in PARTS if k != "palm" and k in there}
         if "fingers" in says:
             out |= {(name, "points"): 0.0} if says["fingers"] is None else {(name, "points"): 1.0, (name, "way"): self._points(name, says["fingers"])}
+        if "aims" in says:
+            out[name, "aims"] = self._points(name, says["aims"])
         if "holds" in says:
             thing = says["holds"]
             if thing is not None and not hasattr(thing, "live"):
@@ -184,10 +192,10 @@ class Controls:
             out[name, ("holds", None if thing is None else Thing(thing))] = 1.0
         if "round" in says:
             thing = says["round"]
-            if thing is not None and not hasattr(thing, "live"):
+            if thing is not None and not isinstance(thing, Thing) and not hasattr(thing, "live"):
                 raise ValueError(f"{name!r}: what it closes round is a thing of the scene, or None for nothing any longer, not {thing!r}")
             between.ROUND[0] = True
-            out[name, ("round", None if thing is None else Thing(thing))] = 1.0
+            out[name, ("round", thing if isinstance(thing, Thing) else None if thing is None else Thing(thing))] = 1.0
         if "lies" in says:
             if says["lies"] not in LIES:
                 raise ValueError(f"{name!r}: a thing lies {_list(LIES)} the drawing of the hand that is on it, not {says['lies']!r}")
@@ -393,7 +401,7 @@ class Pose(_Mapping):
             if isinstance(what, tuple) and (is_place(what) or name == gaze.GAZE) and isinstance(what[1], str):
                 what = what[0], swapped(what[1], "turn")
             other_way = what == "x" and (to == name or name in self.of.marks) or what[0] == "by x" or to == name and what in ("turn", "swing") or what[0] == "number" and what[1] in ("turn", "tilt", "look x")
-            if what == "way" and not self.of.skeleton.profile:
+            if what in ("way", "aims") and not self.of.skeleton.profile:
                 v = math.pi - v
             out[to, what] = -v if what == "twist" or other_way and not self.of.skeleton.profile else v
         return Pose(out, self.of, self.figure)

@@ -69,12 +69,12 @@ def warn(act, found: Mapping) -> None:
 
     who, says = act._rig._itself, []
     for (hand, t), (off, long) in found.items():
-        says.append(f"{hand!r} at {t:g} s stops {off:.2g} short of where it is told to be ({off / long:.0%} of its limb)")
+        says.append(f"{hand!r} at {t:g} s stops {off:.2g} short of its place ({off / long:.0%} of its limb)")
     if says:
         its = next(iter(found))[0]
         warnings.warn_explicit(ReachWarning(
-            f"{who!r} does not reach: {'; '.join(says)}. Take the figure nearer, lean it or shift its shoulder or hips towards that, or let the thing come to "
-            f"the hand: what is drawn to `figure[{its!r}].live.get_center()` is where that is"), ReachWarning, *_site(act))
+            f"{who!r}: {'; '.join(says)}. Take the figure nearer, lean it or shift its hips, or have the thing go by the hand, "
+            f"`figure[{its!r}].live.get_center()`"), ReachWarning, *_site(act))
 
 
 __all__ = ["ReachWarning", "misses", "warn"]

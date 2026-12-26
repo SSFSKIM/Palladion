@@ -81,6 +81,32 @@ class Thing:
         return _box(self.of)
 
 
+class Hold(Thing):
+    """What a hand is closed on for as long as it is there (`{"at": rail, "hold": 1}`)."""
+
+
+class Spot:
+    """A place on what a hand holds: a part of that, or a point of the scene on it as it is at the line of the script where it is asked."""
+
+    def __init__(self, at):
+        from palladion.mobject.values import as_point, fold
+
+        self.at = at.__dict__.get("_real", at) if hasattr(at, "live") else tuple(fold(v) for v in as_point(at, "with"))
+        self._by = tuple(id(v) if isinstance(v, X.Expr) else v for v in self.at) if isinstance(self.at, tuple) else id(self.at)
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, Spot) and other._by == self._by
+
+    def __hash__(self) -> int:
+        return hash(self._by)
+
+    def on(self, of: "Held") -> np.ndarray:
+        """Where on the thing that is, in the thing's own place."""
+        if not isinstance(self.at, tuple) and held(self.at) is of:
+            return of.own(self.at.get_center)
+        return np.array(moved(back(of.now()), tuple(now(self.at if isinstance(self.at, tuple) else self.at.get_center(), "a place on a thing").tolist())))
+
+
 PLAY = 1000.0  # the takings of a play are numbered from this times its place in the script on, by their seconds
 
 
@@ -450,8 +476,8 @@ class Hands:
         """How a hand has a thing that it takes, as it `stands` and the thing lies `there`: the numbers `GRIP`."""
         raise NotImplementedError
 
-    def _brings(self, plain: Mapping, hand: str, of: "Held", grip: list, start: Mapping, after: float, until: float) -> None:
-        """Has the poses of `plain` after a second and until another say how the hand is held that has the thing."""
+    def _brings(self, plain: Mapping, hand: str, of: "Held", grip: list, start: Mapping, after: float, until: float, lies: tuple) -> None:
+        """Has the poses of `plain` after a second and until another say how the hand is held that has the thing, which `lies` in it so."""
         raise NotImplementedError
 
     def _takes_apart(self, keys) -> tuple:
@@ -548,7 +574,7 @@ class Hands:
 
         def on_its_way(hand, of, after, until):
             until = min([until, *(t for _, t, _ in of_others(of) if t > after)])  # by then another has it
-            self._brings(plain, hand, of, value(of, hand, GRIP), start, after, until)
+            self._brings(plain, hand, of, value(of, hand, GRIP), start, after, until, pose(value(of, hand, IN)))
 
         def number_of(of, t) -> float:
             """A taking's number, which those after it are above: by the play and its seconds, and where nobody knows those yet one above all."""
