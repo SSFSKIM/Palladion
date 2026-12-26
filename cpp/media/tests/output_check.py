@@ -91,6 +91,7 @@ dark.illuminance = 0.0
 camera = core.Camera(key="camera")
 camera.translation, camera.vertical_fov, camera.exposure = (0.0, 0.0, 10.0), 2 * math.atan(0.225), math.log2(1 / 1.2)
 s.add(P.Mobject(dark), P.Mobject(camera))
+s.camera.finish = None  # which a lit scene has by itself; the look alone is judged here
 s.timeline = P.Wait(0.1)
 if __name__ == "__main__":
     P.run(s)
