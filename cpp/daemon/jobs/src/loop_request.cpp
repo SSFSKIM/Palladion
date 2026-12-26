@@ -132,9 +132,6 @@ LoopGpu& loop_gpu() {
 }  // namespace
 
 bool loop_traces_rays() {
-#ifdef __APPLE__
-  return false;
-#else
   try {
     return loop_gpu().device->facts().rays.enabled;
   } catch (const JobError&) {  // no device: the present renderer draws, or says why not

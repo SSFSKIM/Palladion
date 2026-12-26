@@ -178,8 +178,7 @@ std::optional<dl::FrameCache> cache_of(const JobRequest& q, bool wanted, const i
 dl::RenderOptions render_options(Gpu& g, std::uint32_t errors, const ir::Hash& epoch,
                                  const std::optional<dl::FrameCache>& cache);
 void report_store_errors(const dl::RenderStats& s, ir::Diagnostics& d);
-/// Whether the frame loop's device traces rays, which is what it draws lamps' shadows with. Opens the device, but for a
-/// Mac's, which has none for this yet.
+/// Whether the frame loop's device traces rays, which is what it draws lamps' shadows with. Opens the device.
 bool loop_traces_rays();
 struct PackageFacts;  // frame_keys.h
 /// A warning where a package's lamps cast shadows and its pictures show none.
