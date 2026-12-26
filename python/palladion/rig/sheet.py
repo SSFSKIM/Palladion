@@ -72,9 +72,9 @@ class Nets:
     def __init__(self):
         self._of: dict = {}
 
-    def under(self, name, outlines: Sequence[np.ndarray], make: Callable[[], Net], lit: bool = False) -> Net:
-        """The net under these outlines, bent in the way `name`; `make` gives the first. `lit`: light lies on it."""
-        key = name, lit, *map(id, outlines)
+    def under(self, name, outlines: Sequence[np.ndarray], make: Callable[[], Net]) -> Net:
+        """The net under these outlines, bent in the way `name`; `make` gives the first."""
+        key = name, *map(id, outlines)
         if key not in self._of:
             self._of[key] = make(), tuple(outlines)  # kept, or another could come to have the id of one of them
         return self._of[key][0]
@@ -238,9 +238,8 @@ def _nets(by) -> dict:
     for name, them in paths.items():
         sheet, outlines = by._sheet(name), [h.node.terms[0][0] for h in them]
         lines = ((h.node.verbs, p @ h._bent.M.T + h._bent.t) for h, p in zip(them, outlines))  # for a new net alone
-        lit, rim = any(h.node.__dict__.get("lit") is not None for h in them), any(_picture(h) is not None for h in them)
-        out[name] = by._nets.under(name, outlines, lambda: net(list(lines), sheet.way, moves=sheet.poses, over=sheet.over, seen=sheet.over and _seen(them),
-                                                               rim=rim, lit=lit), lit), sheet
+        rim = any(_picture(h) is not None for h in them)
+        out[name] = by._nets.under(name, outlines, lambda: net(list(lines), sheet.way, moves=sheet.poses, over=sheet.over, seen=sheet.over and _seen(them), rim=rim)), sheet
     return out
 
 
