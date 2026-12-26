@@ -73,6 +73,8 @@ class Card:
         self.fingers, self.limbs = data.get("fingers", {}), limbs.read(data.get("limbs", {}), bones, self.side)
         self.hidden, self.clear, self.inside = (tuple(data.get(k, ())) for k in ("hidden", "clear", "inside"))
         self.places, self.hangs = data.get("places", {}), data.get("hangs", {})
+        #: How high it stands in its own space: 0 but for one whose origin is its middle or its top. And what hangs from others of its kind and not from it.
+        self.ground, self.lacks = float(data.get("ground", 0.0)), tuple(data.get("lacks", ()))
         self.swings = {n: Spring(*of.get("swings", (1.8, .28))) for n, of in self.hangs.items()}
 
     @classmethod

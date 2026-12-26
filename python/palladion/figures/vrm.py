@@ -409,10 +409,11 @@ def draft(s: Source, name: str) -> str:
     else:
         out += [f'left = ["head", {v(eyes["left"])[1:]}', f'right = ["head", {v(eyes["right"])[1:]}']
     fingers = {"index": "Index", "middle": "Middle", "ring": "Ring", "pinky": "Little"}
-    if has("IndexProximal"):
-        out += ["", "[fingers]", *(f'{f} = ["*{n}Proximal", "*{n}Intermediate", "*{n}Distal"]' for f, n in fingers.items() if has(f"{n}Proximal", f"{n}Intermediate", f"{n}Distal"))]
-        if has("ThumbMetacarpal", "ThumbProximal", "ThumbDistal"):
-            out += ['thumb = ["*ThumbMetacarpal", "*ThumbProximal", "*ThumbDistal"]']
+    row = lambda n, *parts: f"[{', '.join(names)}]" if len(names := [f'"*{n}{x}"' for x in parts if has(n + x)]) > 1 else None  # noqa: E731
+    rows = {f: r for f, n in fingers.items() if (r := row(n, "Proximal", "Intermediate", "Distal"))}
+    if {"index", "pinky"} <= set(rows):  # by which a hand knows how it lies
+        rows |= {"thumb": r} if (r := row("Thumb", "Metacarpal", "Proximal", "Distal")) else {}
+        out += ["", "[fingers]", *(f"{f} = {r}" for f, r in rows.items())]
     out += ["", "[places]                                          # a point of the figure at rest, and the bone it goes with"]
     chest, hips = "upperChest" if "upperChest" in B else "chest" if "chest" in B else "spine", B["hips"]
     drop = mid[2] - lips[2]

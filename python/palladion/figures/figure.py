@@ -462,7 +462,7 @@ class Figure:
                     lies = lies * lies * (3 - 2 * lies)
                     p, lap = p + lies * (on - p), (share * lies, fore, down)
                 if kind == "foot" and g is not goals[-1][0] and not isinstance(g.at, str):  # its sole is there, and on top of a thing
-                    p = p + np.array([0.0, 0.0, float(stands[2])]) + np.stack([0.0 * by[:, 0], 0.0 * by[:, 0], np.broadcast_to(np.asarray(values.get((limb, ("half", g, 2)), 0.0), float), (n,))], 1)
+                    p = p + np.array([0.0, 0.0, float(stands[2]) - self.card.ground]) + np.stack([0.0 * by[:, 0], 0.0 * by[:, 0], np.broadcast_to(np.asarray(values.get((limb, ("half", g, 2)), 0.0), float), (n,))], 1)
                 if kind == "foot" and sits is not None and g is goals[-1][0]:  # under the knees
                     p = p + self._before(limb, S, stands, sits)
                 places.append((share[:, 0], p - shoulder, np.linalg.norm(p - shoulder, axis=1)))
@@ -646,7 +646,7 @@ class Figure:
                         p = self.where(g, S, values) + (by if about is None else np.einsum("nij,nj->ni", about, by))
                         half = np.stack([full(values.get((name, ("half", g, i)), 0.0)) for i in range(3)], 1)
                         if limb.stands and not isinstance(g.at, str):
-                            high = float(chain.end[2]) * (1.0 - full(values[name, ("held", g, 3)]) if g in holds else 1.0)
+                            high = (float(chain.end[2]) - self.card.ground) * (1.0 - full(values[name, ("held", g, 3)]) if g in holds else 1.0)
                             p = p + half * np.array([0.0, 0.0, 1.0]) + np.stack([0.0 * total, 0.0 * total, high + 0.0 * total], 1)
                         elif not limb.stands:  # to the side of a thing that it comes from
                             d = T.unit(p - hangs)

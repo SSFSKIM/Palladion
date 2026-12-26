@@ -51,7 +51,7 @@ def _made(name: str, data: bytes, card: dict, by: float, sockets: dict, form: di
     at.parent.parent.mkdir(parents=True, exist_ok=True)
     new = Path(tempfile.mkdtemp(prefix=f"{key}.", dir=at.parent.parent))
     try:
-        _write(new / name, data, card, by, sockets, called)
+        _write(new / name, data, card | ({} if form is None else _without(form, card)), by, sockets, called)
         lost = [] if form is None else _lost(form, new / name)
         (new / name / f"{name}.lost.json").write_text(json.dumps(lost))
         try:
@@ -76,19 +76,33 @@ def _write(at: Path, data: bytes, card: dict, by: float, sockets: dict, called: 
     glb.unlink()
     if not source.human and not card.get("body"):
         raise ValueError(f"P.Figure: {called!r} has no bones that a figure acts with: it was made without a skeleton. P.Model shows it as it stands")
+    source.used |= {j for s in source.file.json.get("skins", ()) for j in s["joints"]}  # its card speaks of each, of a tail's last that moves nothing too
     source.write(at)
     path = at / f"{at.name}.card.toml"
     drafted = path.read_text()
     whole = bodies.laid_over(tomllib.loads(drafted), card)
+    low = min(float(m["points"][:, 2].min()) for m in source.meshes.values())
+    if abs(low) > 1e-3 * max(float(np.ptp(m["points"], axis=0).max()) for m in source.meshes.values()):  # its origin is its middle, its top or a place of it
+        whole["ground"] = round(low, 5)
     if sockets:
         whole["places"] = {**whole.get("places", {}), **{n: [_bone_at(source, p), *p] for n, p in sockets.items()}}
     if whole != tomllib.loads(drafted):
         path.write_text(bodies.toml(whole, *(line[2:] for line in drafted.splitlines()[:1] if source.human)))
 
 
+def _without(form: dict, card: dict) -> dict:
+    """What hangs from its stand-in and not from it, of which a script may go on speaking (`loose=`)."""
+    from palladion_materializer import standin_figures
+
+    gone = [n for n in (standin_figures.card(form) or {}).get("hangs", {}) if n not in card.get("hangs", {})]
+    return {"lacks": gone} if gone else {}
+
+
 def _sockets(form: dict) -> dict:
-    """The points that the author gave names, `places={"badge": (.08, -.1, 1.3)}`: places of the figure like its own."""
-    return {p["name"]: [float(v) for v in p["box"][0]] for p in form["parts"] if "box" in p and p["box"][0] == p["box"][1]}
+    """The points that the author gave names, `places={"badge": (.08, -.1, 1.3)}`: places of the figure like its own, about its origin."""
+    from palladion_materializer.standin_figures import origin
+
+    return {p["name"]: [float(v) - o for v, o in zip(p["box"][0], origin(form))] for p in form["parts"] if "box" in p and p["box"][0] == p["box"][1]}
 
 
 def _bone_at(source, p) -> str:
@@ -109,6 +123,10 @@ def _words(at: Path) -> dict:
     says = {k: v.split(", ") for k, _, v in (line.partition(": ") for line in f.words().splitlines()[1:])}
     if "its own words" in says:  # a word that every body of its kind has shows nothing on one that lacks what it moves
         says["its own words"] = [w for w in says["its own words"] if f.card.face.get(w)]
+    has = f.card.fingers
+    says["a finger alone"] = [w for w in says.get("a finger alone", ()) if w in has or w == "spread" and has]
+    if not has:
+        says.pop("how a hand is held", None)
     if f.card.balls:
         says["eyes that turn by themselves"] = ["gaze"]
     return says
@@ -143,9 +161,9 @@ def _say_lost(asset, at: Path) -> None:
 
 @functools.lru_cache(None)
 def _own() -> str:
-    from palladion_materializer import bodies
+    from palladion_materializer import bodies, standin_figures
 
-    return hashlib.sha256(b"".join(Path(f).read_bytes() for f in (__file__, bodies.__file__))).hexdigest()
+    return hashlib.sha256(b"".join(Path(f).read_bytes() for f in (__file__, bodies.__file__, standin_figures.__file__))).hexdigest()
 
 
 def _home() -> Path:

@@ -38,8 +38,9 @@ def asked(scene, body, name="it", **more):  # noqa: F811
     return scene.creature(name, "an animal", body=body, **{**BODY[body], **more})
 
 
-def made(home, scene, body, lacks=(), grown=1.0):  # noqa: F811
-    """The one that takes the stand-in's place: another file, by the lock. ``lacks``: bones that it hasn't, and no face."""
+def made(home, scene, body, lacks=(), grown=1.0, still=()):  # noqa: F811
+    """The one that takes the stand-in's place: another file, by the lock. ``lacks``: bones that it hasn't, and no face; ``still``: those that
+    move nothing."""
     asset = scene._declared[-1]
     form = {**asset.form, "extent": [f"{float(v) * grown:.4f}".rstrip("0") for v in asset.form["extent"]]}
     b = standin_figures.standing(form)
@@ -47,13 +48,17 @@ def made(home, scene, body, lacks=(), grown=1.0):  # noqa: F811
     for s in b.skins.values():
         s.keys.clear()
         for w in s.weights:
-            for n in [n for n in w if n in gone]:
+            for n in [n for n in w if n in gone or n in still]:
                 up = n
-                while up in gone:
+                while up in gone or up in still:
                     up = b.bones[up][0]
                 w[up] = w.get(up, 0) + w.pop(n)
     for n in gone:
         del b.bones[n]
+    for n, (up, at) in b.bones.items():
+        while up in gone:
+            up = up and next((v[0] for k, v in standin_figures.standing(form).bones.items() if k == up), None)
+        b.bones[n] = up, at
     store = BlobStore(home / "blobs")
     data = standin_figures.glb(b, form)
     if body == "person":
@@ -188,6 +193,55 @@ def test_a_creature_without_ears_says_so_and_keeps_the_words(home, scene):  # no
     it = asked(settled(home, scene, "four-legged", lacks=("left ear", "right ear")), "four-legged")
     with pytest.warns(UserWarning, match="its own words: ears back, ears out"):
         P.Figure(it).plain.state({"ears back": 1})
+
+
+def test_what_is_told_of_ears_and_a_tail_that_it_hasnt_is_passed_over(home, scene):  # noqa: F811
+    asked(scene, "four-legged")
+    it = asked(settled(home, scene, "four-legged", lacks=("left ear", "right ear")), "four-legged")
+    with pytest.warns(UserWarning, match="loose=.*left ear"):
+        fox = P.Figure(it, loose={"left ear": None, "tail": P.Spring(2, .3)})
+    assert set(fox.loose) == {"tail"} and fox.loose["tail"].frequency == 2
+    with pytest.raises(KeyError, match="'tial' is nothing that hangs"):
+        P.Figure(it, loose={"tial": None})
+
+
+def test_a_bone_that_moves_nothing_is_still_one_that_its_card_may_name(home, scene):  # noqa: F811
+    asked(scene, "four-legged")
+    it = asked(settled(home, scene, "four-legged", still=("tail 3", "left ear 1")), "four-legged")
+    S = P.Figure(it).plain.state({"wag": 1, "ears back": 1})
+    assert np.isfinite(S.matrix("tail 3")).all()
+
+
+def test_a_hand_without_all_of_its_fingers_is_said_and_holds_on(home, scene):  # noqa: F811
+    asked(scene, "person")
+    it = asked(settled(home, scene, "person", lacks=("leftRing", "rightRing", "leftLittleDistal")), "person")
+    with pytest.warns(UserWarning, match="a finger alone: ring"):
+        F = P.Figure(it).plain
+    assert set(F.card.fingers) == {"index", "middle", "pinky", "thumb"} and len(F.card.fingers["pinky"]) == 2
+    pose = {"right hand": {"at": "chin", "with": "pinch", "fist": 1}, "left hand": {"ring": 1, "pinky": 1}}
+    assert np.isfinite(F.state(pose).matrix("rightIndexDistal")).all()
+    (home / "ward.lock").rename(home / "first.lock")
+    it = asked(settled(home, scene, "person", lacks=("leftLittle",)), "person")
+    with pytest.warns(UserWarning, match="how a hand is held: relaxed"):
+        F = P.Figure(it).plain
+    assert not F.card.fingers and np.isfinite(F.state(pose).matrix("rightHand")).all()
+
+
+@pytest.mark.parametrize("origin", ["top", "badge"])
+def test_an_origin_above_the_ground_moves_no_act(scene, origin):  # noqa: F811
+    """All of it is lower by as much, a foot on a step and a walk with it."""
+    at = {"places": {"badge": (0, 0, .4)}}
+    up = {"top": .95, "badge": .4}[origin]
+    a, b = (P.Figure(asked(scene, "bird", name, **at, **more)) for name, more in (("a", {}), ("b", {"origin": origin})))
+    act = lambda down: {0: {}, 1: {"left foot": {"at": (.07, -.1, .2 - down)}, "sits": .5}}  # noqa: E731
+    one, other = (f.act(act(d), alive=0).points(next(iter(f.plain.file.skins.meshes)), [0, 1], "skin") for f, d in ((a, 0), (b, up)))
+    assert np.allclose(one[..., 2], other[..., 2] + up, atol=1e-4)
+    assert b.plain.card.places["badge"][3] == pytest.approx(0 if origin == "badge" else .4)  # what is said about a place of it is said about the ground
+    for f, d in ((a, 0), (b, up)):
+        f.shift((0, 0, d))
+        scene.add(f)
+        scene.play(P.Walk(f, by=.8))
+    assert np.allclose(a.get_center(), b.get_center(), atol=1e-3)
 
 
 def test_a_size_that_is_stated_anew_scales_what_stands_and_its_card(home, scene):  # noqa: F811
