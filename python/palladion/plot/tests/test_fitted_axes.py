@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 import random
+import re
 
 import numpy as np
 import pytest
@@ -84,9 +85,14 @@ def test_any_ranges_that_fit_are_clear_and_inside(seed) -> None:
         low = rng.choice((0., -size * rng.random(), size * rng.random(), -size))
         return low, low + size * rng.uniform(.1, 1)
     area = Area(-6, -3.5, -6 + rng.uniform(5, 12), -3.5 + rng.uniform(4, 7))
-    ax = P.Axes(rand_range(), rand_range(), within=area, numbers=True, tips=rng.random() < .5,
-                names=(rng.choice(("t", "seconds", None)), rng.choice(("grams left", "y", None))),
-                axis_config={"font_size": rng.choice((20, 28))})
+    ranges = rand_range(), rand_range()
+    try:
+        ax = P.Axes(*ranges, within=area, numbers=True, tips=rng.random() < .5,
+                    names=(rng.choice(("t", "seconds", None)), rng.choice(("grams left", "y", None))),
+                    axis_config={"font_size": rng.choice((20, 28))})
+    except ValueError as refused:  # numbers of many places, as those of a range of a few millionths, may have no room
+        assert re.search(r"the numbers \S+ and \S+ touch on an axis", str(refused)) and min(map(np.ptp, ranges)) < 1e-4, (refused, ranges)
+        return
     inside(ax, area)
     clear(ax)
     for axis in (ax.x_axis, ax.y_axis):
