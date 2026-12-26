@@ -287,27 +287,25 @@ Amount fitted<K : IKept, let Longer : bool>(Lit* lit, int2 p, Surface s, inout N
     return Amount(lerp(0.5 * (here + close.x / close.y), so.value, plane), lerp(across / max(there, 1.0), so.slope, plane));
 }
 
+// Of a lamp, its share. One kept thing for both of the ways a frame has them: all that `fitted` does with it stands once then.
 struct KeptShare : IQuick {
-    LampShareAt share;
-    float at(int2 p, Surface s) { return share.at(p, s); }
-    float first(int2 q) { return share.first(q); }
-    float least() { return 1.5 / 1023.0; }
-    bool alike(int2 p, int2 last, float here) { return allAlike(this, p, last, here); }
-    void eight(int2 p, uint2 ring, int2 last, uint on, out float share[8]) { eightOf(this, p, ring, last, share); }
-}
-// The same of a frame of many lamps, of which each neighbour costs more to ask: only those that count, one after the other.
-struct KeptMany : IKept {
     Lit* lit;
+    LampShareAt share;  // of a frame with few lamps
+    // Of many each neighbour costs more to ask: only those that count, one after the other.
     Surface own;
     uint lamp;
     bool shines;  // of what the surface mirrors, and not of what it scatters
+    bool many;
     float at(int2 p, Surface s) {
-        const float2 v = shareAt(lit, lamp, p, s);
+        if (!many) return share.at(p, s);
+        const float2 v = manyShareAt(lit, lamp, p, s);
         return shines ? v.y : v.x;
     }
+    float first(int2 q) { return share.first(q); }
     float least() { return 1.5 / 1023.0; }
-    // Where the tiles about it say all or nothing of the lamp.
     bool alike(int2 p, int2 last, float here) {
+        if (!many) return allAlike(this, p, last, here);
+        // Where the tiles about it say all or nothing of the lamp.
         if (here != 0.0 && here != 1.0) return false;
         for (uint k = 0u; k < 16u; ++k) {
             const int2 q = clamp(p + ringAt(ringOf(k >> 3), k & 7u), 0, last);
@@ -319,16 +317,20 @@ struct KeptMany : IKept {
         }
         return true;
     }
-    void eight(int2 p, uint2 ring, int2 last, uint on, out float share[8]) {
-        Surface first = own;
-        first.index = kFirstSurface;
-        [ForceUnroll] for (uint k = 0u; k < 8u; ++k) share[k] = 0.0;
+    void eight(int2 p, uint2 ring, int2 last, uint on, out float share_[8]) {
+        if (!many) {
+            eightOf(this, p, ring, last, share_);
+            return;
+        }
+        Surface first_ = own;
+        first_.index = kFirstSurface;
+        [ForceUnroll] for (uint k = 0u; k < 8u; ++k) share_[k] = 0.0;
         while (on != 0u) {
             const uint k = firstbitlow(on);
             on &= on - 1u;
-            const float v = at(clamp(p + ringAt(ring, k), 0, last), first);
+            const float v = at(clamp(p + ringAt(ring, k), 0, last), first_);
             [ForceUnroll] for (uint j = 0u; j < 8u; ++j)
-                if (j == k) share[j] = v;
+                if (j == k) share_[j] = v;
         }
     }
 }
@@ -340,13 +342,11 @@ Amount lampShare<let Longer : bool>(Lit* lit, int2 p, Surface s, LitSpot spot, i
         return Amount(shines ? v.y : v.x);
     }
     if (!s.lit) return Amount(1.0);
-    if ((lit->kinds & kManyLit) != 0u) {
-        const KeptMany kept = { lit, s, lamp, shines };
-        return fitted<KeptMany, Longer>(lit, p, s, near, kept, kRings, 0.05, fits).held(0.0, 1.0);
-    }
-    const uint place = sharesPlace(lit, lamp);
+    KeptShare kept;
+    kept.lit = lit, kept.own = s, kept.lamp = lamp, kept.shines = shines, kept.many = (lit->kinds & kManyLit) != 0u;
+    const uint place = kept.many ? 1u : sharesPlace(lit, lamp);
     if (place == 0u) return Amount(1.0);
-    const KeptShare kept = { sharesOf(lit, place) };
+    kept.share = sharesOf(lit, place);
     return fitted<KeptShare, Longer>(lit, p, s, near, kept, kRings, 0.05, fits).held(0.0, 1.0);
 }
 
