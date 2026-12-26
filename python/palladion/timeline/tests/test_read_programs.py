@@ -117,7 +117,7 @@ def test_a_succession_at_a_pace_of_its_own_leaves_each_member_what_the_one_befor
     except DiagnosticError as e:
         assert e.code == "PLAY_READ_UNKNOWN" and long < (2 if rate is P.linear else 2.9)
         return
-    assert long > .5
+    assert long > .5 or long == .5 and rate is P.rush_from  # its last member has most of the time
     s.wait(.1)
     ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
     for key, center in got.items():

@@ -966,24 +966,7 @@ class Compiler(PresenceMixin):
                 _, bounds = g.clock(f, frames=n)
                 return list(zip(g._played(), bounds[:-1], bounds[1:], strict=True))
 
-            total = T.to_flicks(g.max_end_time)
-
-            def at(t):
-                return (2 * T.to_flicks(t) * n + total) // (2 * total) if total else 0
-
-            spans = []
-            for a, s, e in branches:
-                if isinstance(a, Succession):
-                    # An independent sequence owns its rounded duration. Only
-                    # branches reaching the enclosing end follow its pin;
-                    # rounding a longer sibling must not retime shorter ones.
-                    start = min(n, self.core.frame_offset(T.to_flicks(s)) // f)
-                    length = self.core.frame_offset(T.to_flicks(a.run_time)) // f
-                    end = n if total and T.to_flicks(e) == total else min(n, start + length)
-                    spans.append((a, start, end))
-                else:
-                    spans.append((a, at(s), at(e)))  # a clip on the shared clock
-            return spans
+            return g.branch_frames(f, branches, frames=n)[1]
 
         short = windows(lo)
         long = short if lo == hi else windows(hi)
@@ -1140,28 +1123,20 @@ class Compiler(PresenceMixin):
         clock (`clock`) is the group's, its window its exact start and end there."""
         found = self._checked_branches(g)
         f = self.core.frame
-        M = Fraction(g.max_end_time)
-        R = Fraction(g.run_time)
-        N = (2 * T.to_flicks(R) + f) // (2 * f)  # the group's clock: its run time in whole frames
+        N, spans = g.branch_frames(f, found)  # the group's clock: its run time in whole frames
         # `Clock.frames`: N only where the group's length is fixed and whole frames (an
         # elastic group's run time is its lower bound)
-        whole = N if g.length[0] == "fixed" and T.to_flicks(R) == N * f else None
-
-        def frame_at(x) -> int:  # a time of the group's own, as a frame of its clock
-            return min(N, (2 * T.to_flicks(Fraction(x) / M * R) + f) // (2 * f)) if M else 0
+        whole = N if g.length[0] == "fixed" and T.to_flicks(g.run_time) == N * f else None
 
         clocked = any(not isinstance(a, Succession) for a, _, _ in found)
         iv = self.beat(g, length=("fixed", T.Flicks(N * f))) if clocked else self.beat(g)
         self.leaves.append((g, iv))
         branches = [iv]
-        for a, start, end in found:
+        for (a, start, end), (_, b0, b1) in zip(found, spans, strict=True):
             if isinstance(a, Succession):
-                offset = float(start) / float(M) * float(R) if M else 0.0
-                flicks = T.to_flicks(offset)
-                wait = self.core.beat(T.Flicks((2 * flicks + f) // (2 * f) * f), label="lag", site=a.site)
+                wait = self.core.beat(T.Flicks(b0 * f), label="lag", site=a.site)
                 branches.append(self.core.seq(wait, self.item(a), label="lagged Succession", site=a.site))
                 continue
-            b0, b1 = frame_at(start), frame_at(end)
             wait = self.core.beat(T.Flicks(b0 * f), label="lag", site=a.site)
             ivm = self.beat(a, length=("fixed", T.Flicks((b1 - b0) * f)))
             self.intervals[id(a)] = ivm

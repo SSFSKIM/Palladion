@@ -218,6 +218,14 @@ def test_a_copy_of_what_has_been_moved_by_a_play(paint) -> None:
     film.to_wire()
 
 
+@pytest.mark.parametrize("move", ["turned", "one after another", "mirrored", "stretched"])
+@pytest.mark.parametrize("paint", PAINTS)
+def test_an_outline_says_itself_where_it_has_gone(paint, move, monkeypatch) -> None:
+    """What moved it is asked only where its points are all on one line, which many maps take there."""
+    monkeypatch.setattr(on, "_known", lambda *_: pytest.fail("the points tell"))
+    MOVES[move](outline().set_fill(PAINTS[paint]()))
+
+
 def test_the_paint_of_a_shape_that_shrank_to_nothing_and_of_one_that_a_value_draws() -> None:
     s = outline().set_fill(PAINTS["a picture at a point, with a size"]())
     s.scale(0)

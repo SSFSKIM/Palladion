@@ -355,14 +355,14 @@ def _outline(points) -> np.ndarray:
 
 def carried(node, old, by=None) -> None:
     """The points of `node` were `old` and were moved to where they are: a paint that goes with it (`InScene.way`) goes along, `by` the linear map
-    that moved them, or by what they tell where that isn't known. One that is given quite another outline keeps it where it is."""
+    that moved them where they don't tell it, as those of a line. One that is given quite another outline keeps it where it is."""
     uses = [(part, use) for part in PARTS if (use := paint_of(node, part)) is not None and isinstance(use.place, InScene) and use.place.way is not None]
     if not uses or len(old) != len(node.points) or not len(old):
         return
     a, b = _outline(old), _outline(node.points)
     if len(a) != len(b) or not len(a):
         return
-    if (m := _known(a, b, by)) is None:
+    if (m := None if _spans(a) else _known(a, b, by)) is None:  # the points say it themselves but where they are all on one line
         if np.array_equal(a, b):
             return
         m = affine(a, b)
@@ -374,6 +374,12 @@ def carried(node, old, by=None) -> None:
         return
     for part, use in uses:
         setattr(node, f"{part}_paint", replace(use, place=use.place._like(use.place.across, way=_through(m, use.place.way))))
+
+
+def _spans(points: np.ndarray) -> bool:
+    """Whether they are not all on one line, by which a map is told from another one (`affine`)."""
+    s = np.linalg.svd(points - points.mean(0), compute_uv=False)
+    return len(s) == 2 and s[1] > 1e-9 * max(s[0], 1e-300)
 
 
 def _known(a: np.ndarray, b: np.ndarray, by) -> tuple | None:

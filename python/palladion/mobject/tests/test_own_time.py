@@ -15,6 +15,7 @@ import palladion as P
 from palladion import expr as X
 from palladion.animation.tests.golden import Evaluated
 from palladion.core.tests.test_lights import package
+from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 
 FPS = 10
@@ -705,6 +706,19 @@ def test_two_angles_in_one_layer_with_a_time_of_its_own_are_refused_by_name() ->
     s.wait(1)
     with pytest.raises(NotImplementedError, match="by 90 and by 180 degrees|by 180 and by 90 degrees"):
         s.to_wire()
+
+
+@pytest.mark.parametrize("role", ["clip", "mask"])
+def test_the_part_a_thing_has_in_what_holds_it_is_its_outermost_groups(pld_ir, role) -> None:
+    """A layer has one clip and one mask, whatever goes round them, and a clip is an outline."""
+    dot, by = P.Dot(key="her").set_motion_blur(), P.Square(fill_opacity=1, key="by")
+    s = scene(w := P.Layer(dot, P.Dot(key="other"), **{role: by}))
+    s.play(w.animate.shift(P.RIGHT), by.animate.scale(.5))
+    comp = package(s).Composition()
+    nodes = [comp.Nodes(i) for i in range(comp.NodesLength())]
+    of = [n for n in nodes if n.Part() == {"clip": fb.Part.Clip, "mask": fb.Part.Mask}[role]]
+    assert len(of) == 1 and (role == "mask" or of[0].Key() == b"by")
+    assert len(places(pld_ir, s, "her")) == FPS
 
 
 @pytest.mark.parametrize("whose", ["her", "other"])
