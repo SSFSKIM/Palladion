@@ -1,6 +1,6 @@
 """The points of the meshes that a rig bends, for many moments: shape keys, skin, lattice, corrective smooth, thickness, subdivision.
 
-`Skins(file, rig)` takes what `blend_skin.py` wrote; `skins.points(name, state, until=)` gives moments x points x 3 at rest in the rig's
+`Skins(arrays, rig)` takes them as `blend_skin.py` writes them; `skins.points(name, state, until=)` gives moments x points x 3 at rest in the rig's
 space. The stages are those of the artist's mesh in the artist's order; the engine's are held against these."""
 import json
 
@@ -20,10 +20,11 @@ class Mesh:
 
 
 class Skins:
-    def __init__(self, path, rig):
-        Z = dict(np.load(path, allow_pickle=False))
-        self.rig, meta, by = rig, json.loads(str(Z.pop("meta"))), {}
-        for k, v in Z.items():
+    def __init__(self, arrays, rig):
+        self.rig, meta, by = rig, json.loads(str(arrays["meta"])), {}
+        for k, v in arrays.items():
+            if k == "meta":
+                continue
             m, a = k.split("/", 1)
             by.setdefault(m, {})[a] = v
         self.meshes = {n: Mesh(n, by[n], m) for n, m in meta.items() if "stages" in m}

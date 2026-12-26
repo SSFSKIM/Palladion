@@ -27,7 +27,7 @@ from .parts import as_it_goes
 from .places import Follow, is_place
 from .points import Place
 from .pose import Controls, Pose, act
-from .reads import Pair, all_captured, current_value, now, place_of, taken
+from .reads import Pair, all_captured, current_value, now, pose_known, place_of, taken
 from .sheet import Nets, Sheet
 from .skeleton import _list, _near
 
@@ -124,6 +124,7 @@ class Posable(Mobject):
         at, all_said = self._at_rest, self._all_said()
         out, said = {c: at(c) for c in controls}, {c: v for c, v in all_said.items() if c in controls}
         if said:
+            pose_known(self._itself)
             out |= dict(zip(said, now([current_value(v) for v in said.values()], "the pose").tolist()))
         return Pose(self._whole_pose(out), self._controls, self._itself)
 

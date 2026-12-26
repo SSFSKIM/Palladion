@@ -60,6 +60,9 @@ class Controls:
         if not isinstance(says, _Mapping):
             raise TypeError(f"the expression {expression!r} says how each feature is, {{'mouth': 'smile', ...}}, not {says!r}")
         for part, how in says.items():
+            if part in self.numbers.get(whole, {}):  # a number of the whole's own: ears that go up as it is glad
+                _number(part, how)
+                continue
             if part not in self.drawings and part not in self.pairs:
                 raise KeyError(f"the expression {expression!r} speaks of {part!r}, which is no part of a {whole}: {_near(part, (*self.pairs, *self.drawings))}")
             try:
@@ -272,7 +275,12 @@ class Controls:
                 over.update({(whole, ("number", f"{n} {k}")): number(n, x) for k, x in zip("xy", much)})
             elif n in names:
                 much = number(whole, much)
+                for part in dict.fromkeys(p for e in names.values() for p in e if p in numbers):  # what another expression has raised goes down again
+                    out.setdefault((whole, ("number", part)), 0.0)
                 for part, says in names[n].items():
+                    if part in numbers:
+                        out[whole, ("number", part)] = out.get((whole, ("number", part)), 0.0) + much * _number(part, says)
+                        continue
                     for p in self.pairs.get(part, (part,)):
                         for c, w in self._drawing(p, says, _number).items():
                             go = w - self.value_at_rest(c)

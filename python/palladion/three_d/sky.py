@@ -86,6 +86,17 @@ def _light(picture: np.ndarray, what: str, width: int) -> np.ndarray:
     return np.ascontiguousarray(_smaller(_smaller(picture, high).transpose(1, 0, 2), 2 * high).transpose(1, 0, 2), np.float32)
 
 
+def _down(colours) -> np.ndarray:
+    """The light of a sky that is `colours` from overhead down to the horizon, which lies nearer to them the lower one looks, as an evening's does; below the
+    horizon is a ground that sends back three tenths of it."""
+    over = np.array([[float(v) for v in LightColor._linear(_color(c))] for c in colours], np.float32)
+    up = np.linspace(1, -1, 256, endpoint=False, dtype=np.float32) - 1 / 256  # a share of the right angle
+    at = (1 - np.sqrt(np.maximum(up, 0))) * (len(over) - 1)
+    rows = np.stack([np.interp(at, np.arange(len(over)), over[:, k]) for k in range(3)], 1)
+    rows[up < 0] = .3 * rows[up >= 0].mean(0)
+    return np.repeat(rows[:, None], 512, 1).astype(np.float32)
+
+
 class _Sun(Mobject):
     """A lamp for a bright spot of a sky's picture."""
 
@@ -133,7 +144,7 @@ class Sky(Owner):
 class SkyPicture(Sky):
     """`P.Scene(sky=P.SkyPicture("harbour_dusk.hdr", turn=30*P.DEGREES))`: a photograph of all directions is the sky. It
     lights the scene, is mirrored in it and stands behind it. A `.hdr` or `.exr` file beside the script, twice as wide as
-    high, or an array of such linear light.
+    high, or an array of such linear light; or colours, from overhead down to the horizon: `P.SkyPicture(("#0f1737", "#75405a", "#d98a5e"))`.
 
     `strength=1` gives an open floor as much light as a scene has that says nothing about light, whatever the file's own
     numbers are; with `measured=True` the file's numbers are the light's. `turn` turns the sky about the vertical, `color`
@@ -148,6 +159,8 @@ class SkyPicture(Sky):
                  resolution: int | None = None, key: str | None = None):
         named = isinstance(picture, (str, bytes, os.PathLike))
         what = f"SkyPicture({os.fsdecode(picture)!r})" if named else "SkyPicture(...)"
+        if isinstance(picture, (tuple, list)) and picture and all(isinstance(c, str) for c in picture):
+            picture, most_suns = _down(picture), 0
         if resolution is not None and not 2 <= int(resolution) <= SEEN:
             raise ValueError(f"{what}: resolution is how many pixels wide the picture is kept, at most {SEEN}, not {resolution!r}")
         if not 0 <= int(most_suns) <= 8:
@@ -194,10 +207,10 @@ class SkyPicture(Sky):
 
 
 def sky_of(said) -> Sky | None:
-    """What `P.Scene(sky=)` is given: a sky, the name of its picture, or a colour."""
+    """What `P.Scene(sky=)` is given: a sky, the name of its picture, a colour, or several from overhead down to the horizon."""
     if said is None or isinstance(said, Sky):
         return said
-    if isinstance(said, os.PathLike) or isinstance(said, str) and "." in said:
+    if isinstance(said, os.PathLike) or isinstance(said, str) and "." in said or isinstance(said, (tuple, list)) and len(said) > 1 and all(isinstance(c, str) for c in said):
         return SkyPicture(said)
     return Sky(said)
 

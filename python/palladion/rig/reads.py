@@ -3,6 +3,7 @@ objects (`figure`, `drawn`, `acting`)."""
 
 from __future__ import annotations
 
+import contextlib
 import functools
 from typing import Mapping
 
@@ -23,6 +24,19 @@ def _script():
 
     state = current()
     return None if state is None or state._scene() is None else state
+
+
+def on_stage(node) -> list:
+    """What this line of the script has on the stage by itself, in the scene that a node is in."""
+    from palladion.timeline.scene import scenes
+
+    if (state := _script()) is not None:
+        facts = state.facts
+        return [state.state(h) for k, h in list(facts.pinned.items()) if k in facts.put and facts.there(h)]
+    while node.parent is not None:
+        node = node.parent
+    made = scenes()
+    return list(next((s for s in made if s.core.root is node), made[-1])._handles) if made else []
 
 
 def now(values, what: str, later: float = 0.0, instead: Mapping | None = None) -> np.ndarray:
@@ -46,6 +60,31 @@ def now(values, what: str, later: float = 0.0, instead: Mapping | None = None) -
         raise ValueError(f"{what} depends on itself: what it follows follows it in turn, as two hands do that are each put on the other. Put one where "
                          "both are to be, `{\"at\": (x, y)}`, and the other on that one") from None
     return np.array(out, dtype=float).reshape(a.shape)
+
+
+_LINE: list = [None]
+
+
+@contextlib.contextmanager
+def at_one_line():
+    """While an act is worked out the script stands at one line, and what is read of others there is read once (`once`)."""
+    before, _LINE[0] = _LINE[0], {} if _LINE[0] is None else _LINE[0]
+    try:
+        yield
+    finally:
+        _LINE[0] = before
+
+
+def once(key, make):
+    """What `make()` gives, kept for as long as the script stands at this line where that is known (`at_one_line`), for what others are being asked meanwhile."""
+    if (kept := _LINE[0]) is None:
+        return make()
+    from . import holding
+
+    key = key, tuple((h.nth, h.bare, *map(str, h.asked)) for h in sorted(holding._HELD, key=lambda h: h.nth) if h.bare or h.asked) if holding._ANY[0] else ()
+    if key not in kept:
+        kept[key] = make(), make  # which holds on to what the key names by its id
+    return kept[key][0]
 
 
 def is_scene(node) -> bool:
@@ -209,6 +248,17 @@ def current_value(t: ValueTracker):
     """What a value is at this line, a number or what it follows."""
     state = _script()
     return (t if state is None else state.state(t)).node.base("value")[0]
+
+
+def pose_known(figure) -> None:
+    """Refuses to read how a figure stands at a line of the script where an act before it has left that unknown."""
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.timeline.script_state import CODE, _where, _written
+
+    state = _script()
+    if state is not None and (mark := state.pose_unknown(figure)) is not None:
+        raise DiagnosticError(CODE, f"how {figure!r} stands isn't known at this line of the script: the {_written(mark.item)} at {_where(getattr(mark.item, 'site', None))} "
+                              f"{mark.why}. {mark.remedy}".rstrip(), *X.call_site())
 
 
 def leaves_of(values) -> dict:

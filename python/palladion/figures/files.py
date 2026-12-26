@@ -1,4 +1,5 @@
-"""A figure's file: its rig, its meshes and how they look, as `tools/figures/blend_*.py` wrote them."""
+"""What a figure is made of: its rig, its meshes, how they look, and its card. `Record` is what the engine and the rehearsal ask for; one maker of it
+reads a folder, as `vrm.py` and `tools/figures/blend_*.py` write them, and another is a script (`made.py`)."""
 import functools
 import json
 import os
@@ -10,6 +11,68 @@ import numpy as np
 from . import draft
 from .bones import Rig
 from .skins import Skins, _around
+
+AT_REST = np.eye(4).tolist()
+
+
+def bone(name, parent, rest, length, **more) -> dict:
+    """A bone as a rig's data has it: `rest` its 4 x 4 at rest in the figure's space."""
+    return dict(name=name, parent=parent, rest=np.asarray(rest, float).tolist(), length=float(length), deform=True, inherit_rotation=True, inherit_scale="FULL", local_location=True, connected=False,
+                mode="QUATERNION", location=[0, 0, 0], quaternion=[1, 0, 0, 0], euler=[0, 0, 0], scale=[1, 1, 1], constraints=[], props={}) | more
+
+
+def rig_data(name, bones, keys, **more) -> dict:
+    """The rig of bones alone. `keys`: the shape keys of each mesh by its name; each is a number of a bone of their own, that drives it in all that have it: "keys", or with
+    a number after that where a bone of the figure is called so."""
+    there, holds = {b["name"] for b in bones}, "keys"
+    while holds in there:
+        holds = f"keys {int(holds[5:] or 1) + 1}"
+    props = {k: 0.0 for of in keys.values() for k in of}
+    drivers = [dict(owner="keys:" + n, path=f'key_blocks["{k}"].value', index=0, type="SCRIPTED", expr="x", mute=False, mods=[], keys=dict(extend="CONSTANT", k=[]),
+                    vars=[dict(name="x", type="SINGLE_PROP", targets=[dict(id=None, path=f'pose.bones["{holds}"]["{k}"]', bone=holds, channel=None, space=None, mode=None)])]) for n, of in keys.items() for k in of]
+    return dict(name=name, world=AT_REST, bones=[*bones, bone(holds, None, AT_REST, bones[0]["length"], deform=False, props=props, holds_keys=True)], actions={}, drivers=drivers, shapes={}, **more)
+
+
+def mesh_data(m: dict, called, material: str, volume=False) -> tuple[dict, dict]:
+    """A mesh's arrays and what is said of it, as `Skins` has them: `m` has points, normals, faces of three, uv for each corner, for each point its bones and their
+    weights, and keys as `[(name, how far each point goes)]`. `called`: the name of a bone."""
+    F, count = m["faces"], len(m["points"])
+    pairs = np.unique(np.sort(np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), 1), axis=0)
+    used = np.unique(m["bones"][m["weights"] > 0])
+    number = {b: i for i, b in enumerate(used)}
+    p, j = np.nonzero(m["weights"] > 0)
+    a = dict(points=m["points"], face_sizes=np.full(len(F), 3, np.int32), corners=F.ravel().astype(np.int32), uv=m["uv"].astype(np.float32), slot=np.zeros(len(F), np.int32), smooth_faces=np.ones(len(F), bool), edges=pairs.astype(np.int32),
+             crease=np.zeros(len(pairs), np.float32), sharp=np.zeros(len(pairs), bool), hidden=np.zeros(count, bool), weight_point=p.astype(np.int32), weight_group=np.array([number[b] for b in m["bones"][p, j]], np.int32), weight=m["weights"][p, j],
+             normals=m["normals"].astype(np.float32))
+    mine = [(k, d) for k, d in m["keys"] if np.abs(d).max() > 1e-6]
+    for i, (_, d) in enumerate(mine):
+        at = np.nonzero(np.abs(d).max(1) > 1e-7)[0]
+        a[f"key{i}.at"], a[f"key{i}.by"] = at.astype(np.int32), d[at]
+    return a, dict(groups=[called(b) for b in used], stages=[dict(kind="skin", volume=volume)], keys=[(k, 0.0, 0.0, 1.0) for k, _ in mine], materials=[material], matrix=AT_REST)
+
+
+def welded(P, N, keys=(), alike=.5, goes=None) -> tuple[np.ndarray, np.ndarray]:
+    """A model has a point once for each corner whose picture or normal differs; here one of one place and one normal is one again, so that its two sides go
+    together and are shaded as one. Which are kept, and which of these each is. `alike`: the cosine up to which two normals are one. `goes`:
+    the share that each bone has in each point; two that go with other bones are two, so that what is laid edge to edge comes apart."""
+    what = np.round(np.concatenate([P, *keys], 1) * 2e4).astype(np.int64)
+    _, of = np.unique(what, axis=0, return_inverse=True)
+    of = of.ravel()
+    order = np.argsort(of, kind="stable")
+    new, cut = np.empty(len(P), int), np.nonzero(np.diff(of[order], prepend=-1))[0]
+    firsts = []
+    for a, b in zip(cut, [*cut[1:], len(order)]):
+        here = []
+        for q in order[a:b]:
+            for r in here:
+                if N[firsts[r]] @ N[q] > alike and (goes is None or np.abs(goes[firsts[r]] - goes[q]).max() < 1e-3):
+                    new[q] = r
+                    break
+            else:
+                new[q] = len(firsts)
+                here.append(len(firsts))
+                firsts.append(q)
+    return np.array(firsts), new
 
 
 def _finer(sizes, uv, levels):
@@ -23,25 +86,22 @@ def _finer(sizes, uv, levels):
     return uv
 
 
-class FigureFile:
-    def __init__(self, folder):
-        self.folder = Path(folder)
-        name = self.folder.name
-        self.rig = Rig(json.load(open(self.folder / f"{name}.rig.json")))
-        self.skins = Skins(self.folder / f"{name}.skin.npz", self.rig)
-        beside, ours = self.folder / f"{name}.card.toml", Path(__file__).parent / "cards" / f"{name}.card.toml"
-        self.card = beside if beside.exists() else ours
-        look = self.folder / f"{name}.look.npz"
-        self.pictures = dict(np.load(look)) if look.exists() else {}
-        self.looks = json.loads(str(self.pictures.pop("meta"))) if self.pictures else {}
+class Record:
+    """A figure's `name`; its `rig` and the `skins` that it bends; `says`, its card's tables; of each mesh its `looks`, and the `pictures` these name; `key`, which is
+    another when any of it is; and `apart`, the meshes that are here for their size and for rehearsal alone, since a scene draws what they stand for."""
+
+    name: str
+    key: tuple
+    rig: Rig
+    skins: Skins
+    says: dict
+    looks: dict
+    pictures: dict
+    apart: tuple = ()
 
     @functools.lru_cache(None)
     def _floats(self, picture):
         return self.pictures[picture].astype(np.float32)
-
-    @functools.cached_property
-    def _clear(self):
-        return tomllib.loads(Path(self.card).read_text()).get("clear", ())
 
     @functools.lru_cache(None)
     def drawn(self, mesh, levels=1):
@@ -65,7 +125,7 @@ class FigureFile:
             of = self.pictures[f"{mesh}/rough"]
             rough = float(of[of > 0].mean()) / 255 if of.any() else rough  # 0 is where no face lies
         kw = dict(rough=min(max(rough, .3), .8))
-        if mesh in self._clear:
+        if mesh in self.says.get("clear", ()):
             kw |= dict(rough=.14, shines=6., clear=True)
         kw |= dict(alpha=look.get("alpha"), tint=look.get("tint", (1, 1, 1, 1)))
         if (own := look.get("picture", f"{mesh}/color")) in self.pictures:
@@ -73,6 +133,25 @@ class FigureFile:
         else:
             kw |= dict(color=np.array([k.get("color", (.5,) * 3) for k in kinds])[slots[fan[:, 0]]])
         return way, draft.Part(corners[fan], **kw)
+
+
+class FigureFile(Record):
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        name = self.name = self.folder.name
+        self.rig = Rig(json.load(open(self.folder / f"{name}.rig.json")))
+        self.skins = Skins(dict(np.load(self.folder / f"{name}.skin.npz", allow_pickle=False)), self.rig)
+        beside, ours = self.folder / f"{name}.card.toml", Path(__file__).parent / "cards" / f"{name}.card.toml"
+        self.card = beside if beside.exists() else ours
+        self.says = tomllib.loads(self.card.read_text())
+        look = self.folder / f"{name}.look.npz"
+        self.pictures = dict(np.load(look)) if look.exists() else {}
+        self.looks = json.loads(str(self.pictures.pop("meta"))) if self.pictures else {}
+
+    @functools.cached_property
+    def key(self):
+        """What the files are, without reading them whole."""
+        return tuple((f.name, f.stat().st_size, f.stat().st_mtime_ns) for f in sorted({*self.folder.iterdir(), self.card}) if f.is_file())
 
 
 @functools.lru_cache(4)

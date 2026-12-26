@@ -435,8 +435,12 @@ def _said(rig, poses, fps: float) -> list[_Said]:
                 p, frames = p if isinstance(p, tuple) and len(p) == 2 else (p, 2)
                 if isinstance(frames, bool) or not isinstance(frames, (int, float, np.integer, np.floating)) or not frames > 0:
                     raise ValueError(f"in an act's list a pose is held for a number of frames, `(\"hits\", 3)`, not for {frames!r}")
-            p = p if isinstance(p, Pose) else rig.pose(p)
-            rig._mine(p)
+            try:
+                p = p if isinstance(p, Pose) else rig.pose(p)
+                rig._mine(p)
+            except (KeyError, TypeError, ValueError) as e:
+                e.add_note(f"in the pose that the act has at {at!r}")
+                raise
             out.append(_Said(t + float(gone / fps) if gone else t, p, begins, float(frames / fps), n))
             gone += frames
     return rig._spelled(out)
@@ -521,7 +525,8 @@ class Walk(Animation):
 
     **A solid figure** (`P.Figure`) walks over the ground of the scene: `to=` a place or a thing, before which it stops with room for its knees (`before=` says how far from its
     middle), `through=` places on the way, which then is a curve. It turns to where it goes, on the spot first where that is behind it, and at last to what it is `facing=`; with
-    `facing=` alone it turns where it stands, and `to=chair, facing="away"` has it stand before the chair with its back to it, to sit down there. `by=` is straight ahead, below 0 backward. `ground`: the ground's height at a place of the scene, `lambda x, y: ...`."""
+    `facing=` alone it turns where it stands, and `to=chair, facing="away"` has it stand before the chair with its back to it, to sit down there. `by=` is straight ahead, below 0 backward. `ground`: the ground's height at a place of the scene, `lambda x, y: ...`.
+    One on wheels, one that hops, flies or crawls goes by what its card says in `[goes]` (`figures.going`), and `through=` and `to=` have heights where it flies."""
 
     _SETS_VALUES = True
     _known = False

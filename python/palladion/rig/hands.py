@@ -596,14 +596,14 @@ class DrawnHands(Hands):
         stands.ahead.grips[of, hand] = (*grip[:3], 1e12 + len(stands.ahead.grips))
         return grip + [0.0] * (len(holding.REST[GRIP]) - len(grip))
 
-    def _brings(self, plain: dict, hand: str, of, grip: list, start: Mapping, after: float, until: float, lies: tuple) -> None:
+    def _brings(self, plain: dict, hand: str, of, grip: list, start: Mapping, after: float, until: float, lies=None, use=None, stands=None) -> None:
         for t, says in plain.items():
             if after < t <= until and says.get((hand, "reach")):
                 says |= {(hand, "has"): 1.0, (hand, "level"): 1.0} | {(hand, ("has", c[1][1])): 1.0 for c in says if c[0] == hand and c[1][0] == "on"}
         if after >= 0:
             then = min((t for t in plain if t > after and (hand, "reach") in plain[t]), default=math.inf)
             plain.setdefault(after + min(LEVEL, .5 * (then - after)) if after else 0.0, {})[hand, "level"] = 1.0
-        self._tipped(plain, hand, of, start, after, until, lies)
+        self._tipped(plain, hand, of, start, after, until, holding.pose(lies))
 
     def _tipped(self, plain: dict, hand: str, of, start: Mapping, after: float, until: float, lies: tuple) -> None:
         """Has them say what of the thing is put at their places, a place on it for as long as no pose names a part of the hand or lets go, and how the hand is
