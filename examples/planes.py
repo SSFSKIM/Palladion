@@ -52,11 +52,16 @@ def _first(value):
     return float(fold(value))
 
 
+def _shows(h):
+    """What says how large it is: a layer's clip, where it has one, for all it holds may reach far past it."""
+    return getattr(h, "clip", None) or h
+
+
 def lay_flat(h, below=None, above=None, near=0.0, motion_blur=None):
     if (below is None) == (above is None):
         raise ValueError("lay_flat(below=1.6) for a floor, or lay_flat(above=3) for a ceiling: how far from the eye it is")
     K, hx, hy = _eye()
-    height, bottom = -below if above is None else above, h.get_bottom()[1]
+    height, bottom = -below if above is None else above, _shows(h).get_bottom()[1]
     # It is anchored where a unit of the plane is a unit of the frame: K ahead of the eye.
     shift = hx, height + hy - (bottom + K - near)
     h.shift((*shift, 0))

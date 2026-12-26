@@ -40,7 +40,7 @@ def shown(light):
     return "#" + "".join(f"{round(float(v) * 255):02x}" for v in c)
 
 
-NIGHT, GLOW = np.array((.045, .065, .15)), np.array((1.0, .56, .23))
+NIGHT, GLOW = np.array((.020, .032, .085)), np.array((1.0, .52, .20))
 
 
 def lit(place, facing, strength=2.4):
@@ -62,13 +62,13 @@ def across(color, place, half, facing=(-.55, .1, -.83), strength=2.4):
     return P.LinearGradient(*(shade(color, (x + s * half, y, z), n, strength) for s, n in zip((-1, 0, 1), ends)), direction=P.RIGHT)
 
 
-def light_on(sheet, middle, height, strength=2.4):
-    """The light on a whole surface: `sheet` covers it, `middle` is the place nearest to the lamp, `height` how far that is."""
+def light_on(middle, height, strength=2.4):
+    """The light on a surface, to lie over it: `middle` is the place nearest to the lamp, `height` how far that is. It is larger
+    than any surface here: cut both by one clip, for two edges at one outline would leave a rim of paint without light."""
     out = 9.0
     r = out * np.linspace(0, 1, 15) ** 1.7
     stops = {float(a / out): shown(NIGHT + GLOW * (1 - np.exp(-strength * height / (height ** 2 + a ** 2) ** 1.5))) for a in r}
-    pool = P.Circle(out, fill_color=P.RadialGradient(stops), **FLAT).move_to((*middle, 0))
-    return P.Layer(pool, clip=sheet, blend="multiply")
+    return P.Circle(out, fill_color=P.RadialGradient(stops), blend="multiply", **FLAT).move_to((*middle, 0))
 
 
 def box(left, right, low, high, color="#ffffff", **more):
@@ -131,6 +131,17 @@ def wheel(radius, teeth, color, hole=.3):
             points.append((radius * r * np.cos(a), radius * r * np.sin(a), 0))
     spokes = [P.Circle(.2 * radius).shift(.5 * radius * np.array((np.cos(a), np.sin(a), 0))) for a in np.arange(4) * P.TAU / 4 + .4]
     return P.Difference(P.Polygon(*points), P.Union(P.Circle(hole * .4 * radius), *spokes), fill_color=color, **FLAT)
+
+
+def coat(z):
+    """A coat, a scarf and a hat on a hook, face on."""
+    cloth = P.Polygon((-.1, 1.78, 0), (.1, 1.78, 0), (.25, 1.66, 0), (.31, 1.1, 0), (.22, 1.08, 0), (.24, .62, 0), (-.24, .6, 0), (-.2, 1.08, 0), (-.3, 1.08, 0), (-.25, 1.66, 0),
+                      fill_color=P.LinearGradient("#31466a", "#41598a", "#2a3a5c", direction=P.RIGHT, grain=.3), **FLAT).round_corners(.05)
+    folds = [P.Line((a, 1.6, 0), (b, .66, 0), stroke_width=2.5, stroke_color="#1e2c48") for a, b in ((-.14, -.12), (.0, .01), (.13, .15))]
+    scarf = P.VGroup(P.RoundedRectangle(corner_radius=.03, width=.09, height=.62, fill_color="#b8453a", **FLAT).move_to((-.07, 1.45, 0)),
+                     *(box(-.115, -.025, y, y + .03, "#e8c890") for y in (1.17, 1.24)))
+    hat = P.Union(P.Ellipse(width=.42, height=.09).move_to((0, 1.93, 0)), P.RoundedRectangle(corner_radius=.05, width=.24, height=.17).move_to((0, 2.0, 0)), fill_color="#4a3426", **FLAT)
+    return [part.shift((z, 0, 0)) for part in (box(-.35, .35, 1.82, 1.89, "#9a6238"), cloth, *folds, scarf, hat)]
 
 
 # -- what stands in it -------------------------------------------------------------------------------------
@@ -203,9 +214,9 @@ def shelf_things(x, y, z):
 def town(floor):
     """What the window shows: a sky, the moon, roofs under snow, and the snow that falls, in three depths."""
     sky = box(-40, 40, -10, 40, P.LinearGradient("#1a2a58", "#4a5e94", "#8a93b8")).stand_on(floor, at=(0, 60), foot=P.ORIGIN, above=0)
-    moon = P.Circle(1.5, fill_color="#fff6e0", brightness=3, **FLAT).stand_on(floor, at=(-9.2, 58), foot=P.ORIGIN, above=11.2)
+    moon = P.Circle(1.15, fill_color="#fff6e0", brightness=3, **FLAT).stand_on(floor, at=(-13.2, 58), foot=P.ORIGIN, above=8.7)
     roofs = []
-    for x, wide, high, color in ((-13, 7, 2.2, "#26305a"), (-7, 5, 3.4, "#2c376a"), (-1.8, 6, 2.5, "#232c54"), (4, 6, 3.6, "#2a3566"), (9.5, 6, 2.6, "#262f5a")):
+    for x, wide, high, color in ((-15, 6, 1.0, "#26305a"), (-9.4, 5, 1.9, "#2c376a"), (-3.6, 6, 1.0, "#232c54"), (3, 6, 2.0, "#2a3566"), (9.5, 6, 1.4, "#262f5a")):
         house = P.Polygon((x - wide / 2, -6, 0), (x + wide / 2, -6, 0), (x + wide / 2, high, 0), (x, high + 1.9, 0), (x - wide / 2, high, 0), fill_color=color, **FLAT)
         snow = P.Polygon((x - wide / 2 - .3, high - .1, 0), (x, high + 2.2, 0), (x + wide / 2 + .3, high - .1, 0), (x + wide / 2, high - .3, 0),
                          (x, high + 1.6, 0), (x - wide / 2, high - .3, 0), fill_color="#b8c4ec", **FLAT)
@@ -234,9 +245,9 @@ def build():
     slant = lambda x, y: (x + .5 * y, BACK - 1.25 * y, 0)  # where the moon through the window's point falls
     mid, half = (WINDOW["left"] + WINDOW["right"]) / 2, (WINDOW["low"] + WINDOW["high"]) / 2
     panes = [(a + .04, b - .04, c + .04, d - .04) for a, b in ((WINDOW["left"], mid), (mid, WINDOW["right"])) for c, d in ((WINDOW["low"], half), (half, WINDOW["high"]))]
-    moonlight = [P.Polygon(slant(a, c), slant(b, c), slant(b, d), slant(a, d), fill_color="#7f9ce8", fill_opacity=.42, stroke_width=0, blend="plus").set_edge(.07).lay_on(floor)
+    moonlight = [P.Polygon(slant(a, c), slant(b, c), slant(b, d), slant(a, d), fill_color="#7f9ce8", fill_opacity=.34, stroke_width=0, blend="plus").set_edge(.07).lay_on(floor)
                  for a, b, c, d in panes]
-    lamplight = light_on(box(LEFT, RIGHT, .3, BACK), LAMP[[0, 2]], LAMP[1], 5).lay_on(floor)
+    lamplight = light_on(LAMP[[0, 2]], LAMP[1], 3).lay_on(floor)
     away = lambda x, z, y=BENCH["top"]: (LAMP[0] + (x - LAMP[0]) * LAMP[1] / (LAMP[1] - y), LAMP[2] + (z - LAMP[2]) * LAMP[1] / (LAMP[1] - y), 0)
     b = BENCH
     corners = [away(x, z) for x, z in ((b["left"], b["near"]), (b["right"], b["near"]), (b["right"], b["far"]), (b["left"], b["far"]))]
@@ -247,23 +258,21 @@ def build():
 
     # The ceiling, and the walls.
     ceiling = P.VGroup(box(LEFT, RIGHT, .3, BACK, "#cdb890"), *(box(LEFT, RIGHT, z, z + .2, P.LinearGradient("#8a5a34", "#5a3820")) for z in np.arange(1.2, BACK, 1.25)))
-    ceiling.lay_flat(above=TOP - EYE, near=.3)
-    above = light_on(box(LEFT, RIGHT, .3, BACK), LAMP[[0, 2]], TOP - LAMP[1], 5).lay_on(ceiling)
-    scene.add(ceiling, above)
+    scene.add(P.Layer(ceiling, light_on(LAMP[[0, 2]], TOP - LAMP[1], 1.5), clip=box(LEFT, RIGHT, .3, BACK)).lay_flat(above=TOP - EYE, near=.3))
     for x, turn in ((LEFT, 1), (RIGHT, -1)):  # drawn face on, along the room; the right one from the far end to us
-        wall = paper(.4, BACK + .3)
+        wall = paper(.4, BACK + .3, high=TOP + .06)
         things = [round_clock(r, c, h, m, z, y) for r, c, h, m, z, y in (
             (.2, "#a8642e", 10, 8, 4.7, 1.75), (.14, "#c89040", 3, 40, 5.35, 2.05), (.24, "#6e4426", 7, 25, 5.85, 1.55), (.13, "#b87840", 1, 15, 4.2, 2.15),
             (.17, "#8a5830", 5, 50, 6.7, 1.95))] if turn > 0 else [box(4.4, 5.5, 0, 2.15, "#8a5532"), box(4.5, 5.4, 0, 2.06, "#6c4026"), box(4.62, 5.28, 1.2, 1.9, "#7d4c2c"),
-                                                                 box(4.62, 5.28, .25, 1.0, "#7d4c2c"), P.Circle(.035, fill_color="#e8b850", **FLAT).move_to((4.58, 1.08, 0))]
-        light = light_on(box(.4, BACK + .3, 0, TOP), LAMP[[2, 1]], abs(LAMP[0] - x), 5)
-        side = P.Layer(wall, *things, light)
+                                                                 box(4.62, 5.28, .25, 1.0, "#7d4c2c"), P.Circle(.035, fill_color="#e8b850", **FLAT).move_to((4.58, 1.08, 0)), *coat(3.75)]
+        light = light_on(LAMP[[2, 1]], abs(LAMP[0] - x), 2.6)
+        side = P.Layer(wall, *things, light, clip=box(.4, BACK + .3, 0, TOP + .06))
         side.stand_on(floor, at=(x, (.7 + BACK) / 2), foot=((.7 + BACK) / 2, TOP / 2, 0), above=TOP / 2).rotate(90 * P.DEGREES, axis=P.UP)
         scene.add(side)
     hole = box(WINDOW["left"], WINDOW["right"], WINDOW["low"], WINDOW["high"])
-    wall = paper(LEFT - .56, RIGHT + .56)
-    light = light_on(box(LEFT - .56, RIGHT + .56, 0, TOP), LAMP[[0, 1]], BACK - LAMP[2], 9)
-    seen = P.Difference(box(LEFT - .56, RIGHT + .56, 0, TOP), hole, fill_color=P.WHITE, **FLAT)
+    wall = paper(LEFT - .56, RIGHT + .56, high=TOP + .06)
+    light = light_on(LAMP[[0, 1]], BACK - LAMP[2], 3.6)
+    seen = P.Difference(box(LEFT - .56, RIGHT + .56, 0, TOP + .06), hole, fill_color=P.WHITE, **FLAT)
     back = P.Layer(wall, light, clip=seen).stand_on(floor, at=(0, BACK), foot=P.ORIGIN, above=0)
     timber = shade("#b98a5a", (mid, 1.6, BACK), None, 3)
     bars = [P.Difference(box(WINDOW["left"] - .09, WINDOW["right"] + .09, WINDOW["low"] - .09, WINDOW["high"] + .09), hole, fill_color=timber, **FLAT),
@@ -285,16 +294,16 @@ def build():
     # The bench, with a top to lie and stand on.
     top = P.VGroup(box(b["left"], b["right"], b["near"], b["far"], P.LinearGradient("#a8683c", "#b87848", "#9c6036", direction=P.RIGHT, grain=.4)),
                    *(P.Line((b["left"], z, 0), (b["right"], z + .02, 0), stroke_width=1, stroke_color="#6a3c20", stroke_opacity=.6) for z in np.arange(b["near"] + .12, b["far"], .21)))
-    bench = top.lay_flat(below=EYE - b["top"], near=b["near"])
     plan = P.VGroup(box(-.33, .33, -.23, .23, "#f0e4c4"), P.Circle(.13, stroke_width=1.2, stroke_color="#3a5a8a"), P.Circle(.07, stroke_width=1.2, stroke_color="#3a5a8a").shift((.17, .05, 0)),
-                    *(P.Line((-.29, y, 0), (-.18, y, 0), stroke_width=1, stroke_color="#6a5a4a") for y in np.arange(-.15, .16, .05))).rotate(.25).move_to((-.45, 3.1, 0)).lay_on(bench)
-    wheels = [wheel(r, n, c).move_to((x, z, 0)).lay_on(bench) for r, n, c, x, z in (
+                    *(P.Line((-.29, y, 0), (-.18, y, 0), stroke_width=1, stroke_color="#6a5a4a") for y in np.arange(-.15, .16, .05))).rotate(.25).move_to((-.5, 3.14, 0))
+    wheels = [wheel(r, n, c).move_to((x, z, 0)) for r, n, c, x, z in (
         (.13, 22, "#f0c060", -1.42, 3.02), (.08, 16, "#e8a848", -1.23, 2.93), (.06, 14, "#d8d0c0", -1.6, 3.2), (.1, 18, "#f4d080", -.32, 3.5), (.045, 12, "#d8c8b0", -.78, 2.92))]
-    on_top = light_on(box(b["left"], b["right"], b["near"], b["far"]), LAMP[[0, 2]], .44, .5).lay_on(bench)
-    foot_of_lamp = P.Ellipse(width=.36, height=.3, fill_color="#1a0c08", fill_opacity=.55, stroke_width=0).set_edge(.12).move_to((LAMP[0], LAMP[2], 0)).lay_on(bench)
+    foot_of_lamp = P.Ellipse(width=.36, height=.3, fill_color="#1a0c08", fill_opacity=.55, stroke_width=0).set_edge(.12).move_to((LAMP[0], LAMP[2], 0))
+    bench = P.Layer(top, plan, *wheels, light_on(LAMP[[0, 2]], .44, .5), foot_of_lamp, clip=box(b["left"], b["right"], b["near"], b["far"]))
+    bench.lay_flat(below=EYE - b["top"], near=b["near"])
     front = P.VGroup(box(b["left"], b["right"], b["top"] - .13, b["top"], "#2c1a18"), box(b["left"], b["right"], b["top"] - .012, b["top"], "#c07a3c"), box(b["left"] + .06, b["left"] + .15, 0, b["top"], "#1e1216"),
                      box(b["right"] - .15, b["right"] - .06, 0, b["top"], "#1e1216")).stand_on(floor, at=(0, b["near"]), foot=P.ORIGIN, above=0)
-    scene.add(bench, plan, *wheels, on_top, foot_of_lamp, front)
+    scene.add(bench, front)
     foot, flame, chimney = oil_lamp()
     here = dict(at=(LAMP[0], LAMP[2]), foot=P.ORIGIN)
     halo = P.Circle(1.1, fill_color=P.RadialGradient(("#ff9a40", .34), ("#ff8030", .1), ("#ff7020", 0)), blend="plus", **FLAT).stand_on(floor, at=(LAMP[0], LAMP[2] + .02), foot=P.ORIGIN, above=LAMP[1])

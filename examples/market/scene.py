@@ -27,7 +27,8 @@ ART = Path(os.environ.get("PALLADION_MARKET_ART", Path.home() / ".local/share/c4
 PLACES = json.loads((ART / "places.json").read_text())
 FPS, FRAMES = 24, 192
 LENS = 1800 / 1920 * 16 / 9  # the focal length in heights of the frame, 33.75 mm on 36
-WELL = dict(x=.2, z=17.0, outer=1.35, inner=1.01, rim=.68, deep=2.2)
+EYE_X = PLACES["camera"][0][0]  # where the camera first stands, to the side: the plans begin under it
+WELL = dict(x=.2 - EYE_X, z=17.0, outer=1.35, inner=1.01, rim=.68, deep=2.2)
 FLAT = dict(fill_opacity=1, stroke_width=0)
 
 
@@ -74,7 +75,7 @@ def painting(name):
 def place_of(name):
     """Where on the square it stands: numbers, or a function of the seconds for one who goes."""
     of = PLACES["layers"][name]
-    x, z = filled(of["x"]), filled(of["depth"])
+    x, z = [v - EYE_X for v in filled(of["x"])], filled(of["depth"])
     if np.ptp(x) < 1e-3 and np.ptp(z) < 1e-3:
         return x[0], z[0]
     xt, zt = over_time(x), over_time(z)
@@ -119,7 +120,7 @@ def build():
         of = PLACES["layers"][name]
         mpp = 1 / 46 if name == "ground-wide" else 1 / 190
         (w, h), (fx, fy) = of["size"], of["foot"]
-        sheet = P.Rectangle(width=w * mpp, height=h * mpp).move_to(((w / 2 - fx) * mpp, (fy - h / 2) * mpp, 0))
+        sheet = P.Rectangle(width=w * mpp, height=h * mpp).move_to(((w / 2 - fx) * mpp - EYE_X, (fy - h / 2) * mpp, 0))
         paint = P.ImagePaint(str(ART / name / "0001.png"), width=w * mpp)
         ground = P.Difference(sheet, hole, fill_color=paint, **FLAT)
         grounds.append(ground.set_brightness(of["peak"]))
@@ -160,11 +161,13 @@ def build():
     camera.focus = things["kid"]
     camera.aperture = .0281
 
-    camera.set(bloom=1, bloom_from=1.35, halation=1, grain=1, contrast=1.22, contrast_around=.92, saturation=1.05, exposure=-.17,
-               tint_lights="#ffeec4", tint=.05)  # the paper's tone; its tooth can't lie over the world yet
+    camera.set(bloom=1, bloom_from=1.35, halation=1, grain=1, contrast=1.22, contrast_around=.92, saturation=1.05, exposure=-.26, tint_darks="#2040ff", tint=.12)
+    # The tooth and the tone of the paper: a shader of our own, for a sheet that multiplies can't lie over the finished world.
+    camera.add_effects(P.ShaderEffect(Path(__file__).parent / "paper.slang", "Sheet", paper=str(ART / "paper.png"), smooth=P.ShaderSampler(smooth=True),
+                                      white=1.034, frame=(8 * 16 / 9, 8)))
     s = 1 / FPS
     scene.play(P.Wait(FRAMES * s),
-               camera.animate(run_time=34 * s).set(exposure=.03).at(20 * s),
+               camera.animate(run_time=34 * s).set(exposure=-.02, tint=.02).at(20 * s),
                camera.animate(run_time=44 * s).set(aperture=.0165).at(48 * s),
                camera.animate(run_time=34 * s).set(focus=WELL["z"]).at(128 * s))
     return scene
