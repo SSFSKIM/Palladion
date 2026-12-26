@@ -174,6 +174,12 @@ def main(folder: Path) -> None:
     deep = lining & ~(S.mean_of(t, n) @ (~lining).astype(float) > 0)
     deep &= ~(S.mean_of(t, n) @ (~deep).astype(float) > .3)
     keep &= ~deep[faces].any(1)
+    # The rest falls apart into the head around, and what only shows from below: the ends of the nostrils, which belong to it.
+    out = ~keep & (of["head"][faces] > .5).all(1) & (np.linalg.norm(p[faces].mean(1)[:, None] - balls[None, :, :3], axis=2) > 1.5 * balls[:, 3]).all(1)
+    of_ = connected_components(coo_matrix((np.ones(3 * out.sum()), (faces[out][:, :3].ravel(), faces[out][:, 1:].ravel())), (n, n)), directed=False)[1]
+    nose = np.linalg.norm(p[faces].mean(1) - at[2], axis=1) < .03
+    keep |= out & nose & (np.bincount(of_[faces[out][:, 0]], minlength=n)[of_[faces[:, 0]]] < 400)
+    inner |= np.isin(np.arange(n), faces[out & nose & keep]) & (way[:, 1] > -.1)
 
     heads = is_skin & (of["head"] + of["neck"] > .02)
     # A cap over the neck's lower end, so far down that a collar hides it.

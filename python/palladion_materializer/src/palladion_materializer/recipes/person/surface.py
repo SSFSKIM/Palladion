@@ -160,6 +160,21 @@ def filled(values: np.ndarray, unknown: np.ndarray, mean) -> np.ndarray:
     return out
 
 
+def laid(aim: np.ndarray, sure: np.ndarray, still: np.ndarray, mean, stiff: float, far: float) -> np.ndarray:
+    """Values near what they aim at, as far as each is ``sure``, that bend little from one place to the next: 0 where they are ``still``. What aims
+    further than ``far`` from what those around it do counts for little."""
+    from scipy.sparse import diags, identity
+    from scipy.sparse.linalg import splu
+
+    q = np.flatnonzero(~still)
+    bend = (identity(len(aim)) - mean).tocsr()[:, q]
+    bend, out, w = (stiff * bend.T @ bend).tocsc(), np.zeros(len(aim)), sure.astype(float)
+    for _ in range(3):
+        out[q] = splu((diags(w[q] + 1e-6) + bend).tocsc()).solve(w[q] * aim[q])
+        w = sure / (1 + ((aim - out) / far) ** 2) ** 2
+    return out
+
+
 class Near:
     """The nearest place on a surface to a point: which triangle, and the shares of its three corners."""
 
@@ -256,6 +271,38 @@ def seen(points: np.ndarray, faces: np.ndarray, rays: Rays | None = None, ways: 
         d = unit(n * 1.02 + w)
         out += rays.free(points + n * off, d)
     return out / ways
+
+
+def finer(s: Surface, where: np.ndarray, long: float, rounds: int = 6) -> tuple[Surface, np.ndarray]:
+    """Every side longer than ``long`` that ends in a point of ``where`` halved, again and again: a line across large triangles needs points of its own.
+    New points come after the old ones; also ``where`` for them."""
+    for _ in range(rounds):
+        f, n = s.faces, len(s.points)
+        a, b = f, np.roll(f, -1, 1)  # side i goes from corner i to the next
+        key = np.minimum(a, b) * n + np.maximum(a, b)
+        many = (where[a] | where[b]) & (np.linalg.norm(s.points[a] - s.points[b], axis=2) > long)
+        new = np.unique(key[many])
+        if not len(new):
+            break
+        at = np.searchsorted(new, key)
+        cut = new[np.minimum(at, len(new) - 1)] == key
+        x, y = new // n, new % n
+        mid, umid = at + n, (s.uv + np.roll(s.uv, -1, 1)) / 2
+        out, uv, count = [f[~cut.any(1)]], [s.uv[~cut.any(1)]], cut.sum(1)
+        for times, first, tris in ((1, lambda c: c.argmax(1), ((0, 3, 2), (3, 1, 2))), (2, lambda c: (c.argmin(1) + 1) % 3, ((3, 1, 4), (0, 3, 4), (0, 4, 2))),
+                                   (3, lambda c: c.argmax(1) * 0, ((0, 3, 5), (3, 1, 4), (5, 4, 2), (3, 4, 5)))):
+            k = np.flatnonzero(count == times)
+            if len(k):
+                r = (np.arange(3)[None] + first(cut[k])[:, None]) % 3
+                p = np.concatenate([np.take_along_axis(f[k], r, 1), np.take_along_axis(mid[k], r, 1)], 1)
+                u = np.concatenate([np.take_along_axis(s.uv[k], r[..., None], 1), np.take_along_axis(umid[k], r[..., None], 1)], 1)
+                for t in tris:
+                    out.append(p[:, t]), uv.append(u[:, t])
+        more = lambda v: np.concatenate([v, (v[x] + v[y]) / 2])  # noqa: B023, E731
+        s = replace(s, points=more(s.points), faces=np.concatenate(out), uv=np.concatenate(uv), bones=None if s.bones is None else more(s.bones),
+                    shapes={k: more(v) for k, v in s.shapes.items()})
+        where = np.concatenate([where, where[x] | where[y]])
+    return s, where
 
 
 def sliced(s: Surface, level: np.ndarray, *values: np.ndarray):
