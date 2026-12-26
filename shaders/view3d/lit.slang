@@ -30,8 +30,8 @@ Scattering scatteringOf(Lit* lit, Surface f, int2 p, out Look d, out bool leans,
         const Placed place = placeOf(chunk);
         const Corners t = cornersOf(f.triangle, chunk, place);
         if (d.meta.w != 0u) {
-            float3 w = max(t.shares(float2(p) + f.place, pictureSize()), 0.0);
-            d.base.rgb = surfaceColour(d, dot(d.base.rgb, t.point(w / (w.x + w.y + w.z))) + d.params.y);
+            float3 wx, wy, w = sharesAt(t, float2(p) + f.place, pictureSize(), wx, wy);
+            d.base.rgb = surfaceColour(d, dot(d.base.rgb, t.point(onto(w, wx, wy))) + d.params.y);
         }
         float3 leant;
         if (hasImages(chunk.looks) && wearImages(d, place, SHADED->draws, t, float2(p) + f.place, pictureSize(), leant)) {

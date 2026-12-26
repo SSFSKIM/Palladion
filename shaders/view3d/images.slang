@@ -80,6 +80,17 @@ PER_PIXEL float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, o
     wx = (nx - w * (nx.x + nx.y + nx.z)) * s, wy = (ny - w * (ny.x + ny.y + ny.z)) * s;
     return w;
 }
+// The shares at the place of the triangle that is nearest in the picture to a place `w` just outside of it, where the middle of a
+// pixel may lie that sees it. Setting to nothing the shares below nothing would slide it along a long thin triangle, by as much of
+// the triangle's length as it lies outside by of its width.
+PER_PIXEL float3 onto(float3 w, float3 wx, float3 wy) {
+    [ForceUnroll] for (uint i = 0u; i < 3u; ++i) {
+        const float2 up = float2(wx[i], wy[i]);  // the way in which this share grows
+        w += (up.x * wx + up.y * wy) * (max(-w[i], 0.0) / max(dot(up, up), 1e-30));
+    }
+    w = max(w, 0.0);  // past a corner
+    return w / max(w.x + w.y + w.z, 1e-30);
+}
 // Past a few images a pixel the smallest copy is read whatever the number.
 PER_PIXEL float2 imageBy(SurfaceImage m, float2 by) { return clamp(float2(dot(m.u.xy, by), dot(m.v.xy, by)), -8.0, 8.0); }
 
@@ -144,8 +155,7 @@ PER_PIXEL float3 skyAlong(SurfaceImage m, float3 way, float3 wx, float3 wy) {
 PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t, float2 p, float2 size, out float3 normal) {
     float3 wx, wy, w = sharesAt(t, p, size, wx, wy);
     const float3 past = w;
-    w = max(w, 0.0);  // a pixel's centre may lie outside of what it sees
-    w /= max(w.x + w.y + w.z, 1e-30);
+    w = onto(w, wx, wy);
     normal = 0.0;
 
     SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
