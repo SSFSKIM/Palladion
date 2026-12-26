@@ -29,7 +29,8 @@ std::string refusal(const graph::SizeContext&, const FrameData&);
 /// Why a view of the frame is engine.lit3d's to draw and not engine.view3d's, or "".
 std::string needed(const FrameData&);
 /// Whether engine.view3d draws the frame's lamps by whole_lamps.slang, on a Mac: it then has `bytes`, written by `put`, after
-/// its records, of which these are the places of the lamps and of the table, 0 where there is none.
+/// its records, of which these are the places of the lamps and of the table, 0 where there is none; the lamps' and 1 where what is
+/// mirrored of the light from all round lies after the table.
 bool whole(const FrameData&);
 struct WholeAt {
   std::uint32_t lamps = 0, lobes = 0, reach = 0;

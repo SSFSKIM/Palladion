@@ -35,8 +35,9 @@ bool has_panel(const scene::Scene3& s) {
   return std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return l.kind != schema::LightKind::Directional; });
 }
 bool needs_lit(const scene::Scene3& s) {
-  return has_panel(s) || reach_bytes(s) || std::ranges::any_of(s.lamps, [](const scene::Lamp& l) {
-           return l.kind == schema::LightKind::Directional && l.angular_size != 0 && l.angular_size != float(ir::kSunAngularSize);
+  return has_panel(s) || reach_bytes(s) || lit_apart(s) || std::ranges::any_of(s.lamps, [](const scene::Lamp& l) {
+           return (l.kind == schema::LightKind::Directional && l.angular_size != 0 && l.angular_size != float(ir::kSunAngularSize)) ||
+                  std::ranges::any_of(l.value.values, [](const scene::LampValue& v) { return v.specular != 1 || v.diffuse != 1; });
          });
 }
 
@@ -140,6 +141,7 @@ struct FrontLit {  // Front there, by a draw's class (surfaces.h, kFrontSurfaces
 static_assert(sizeof(FrontLit) == kFrontWords * sizeof(Bytes));
 constexpr U kCone = 1u << 7;   // of Lit::kinds: a ball is held to a cone
 constexpr U kFront = 1u << 8;  // of Lit::kinds: its class 0, and the next bit its class 1
+constexpr U kApart = 1u << 10;  // of Lit::kinds: what is mirrored of the light from all round is another than the matte parts get
 
 // The classes whose nearest surfaces the frame has, in order: a product each in the port.
 std::vector<U> classes(const FrameData& f) {
@@ -196,19 +198,21 @@ bool lobes(const FrameData& f) { return has_panel(*f.source->scene3) || !f.view3
 }  // namespace
 
 namespace {
-// Before the reach of the lamps, which comes last.
-Bytes plain_bytes(const FrameData& f) {
+// The camera, the lamps and the light from all round, and then the lobes' table.
+Bytes with_lobes(const FrameData& f) {
   return sizeof(SurfaceCamera) + f.view3d.lights * sizeof(light::LampRecord) + (f.view3d.around.empty() ? 0 : sizeof(AroundLight)) +
          (lobes(f) ? light::lobe_table().size_bytes() : 0);
 }
+// And what is mirrored of that light, where it is another; before the reach of the lamps, which comes last.
+Bytes plain_bytes(const FrameData& f) { return with_lobes(f) + (f.view3d.glints.empty() ? 0 : sizeof(AroundLight)); }
 }  // namespace
 Bytes bytes(const FrameData& f) { return plain_bytes(f) + reach_bytes(*f.source->scene3); }
 
 bool whole(const FrameData& f) { return needs_lit(*f.source->scene3); }
 WholeAt whole_at(const FrameData& f, Bytes records) {
   WholeAt out;
-  out.lamps = U(records + sizeof(SurfaceCamera));
-  if (lobes(f)) out.lobes = U(records + plain_bytes(f) - light::lobe_table().size_bytes());
+  out.lamps = U(records + sizeof(SurfaceCamera)) | (f.view3d.glints.empty() ? 0u : 1u);
+  if (lobes(f)) out.lobes = U(records + with_lobes(f) - light::lobe_table().size_bytes());
   if (reach_bytes(*f.source->scene3)) out.reach = U(records + plain_bytes(f));
   return out;
 }
@@ -228,16 +232,18 @@ void put(const FrameData& f, U k, U light, U width, std::byte* to) {
     const scene::LampValue* v = &of.value.at(std::min(light, f.view3d.steps3d - 1));
     if (ir::same_light(*v, scene::LampValue{})) v = &*std::ranges::find_if_not(of.value.values, [](const auto& x) { return ir::same_light(x, scene::LampValue{}); });
     const light::Vec3 much{e[0], e[1], e[2]};
-    const light::LampRecord lamp =
+    const light::LampRecord whole =
         of.kind == schema::LightKind::Rectangle ? light::rectangle(v->place, of.width, of.height, of.two_sided, much, 1, 1)
         : of.kind == schema::LightKind::Ball
             ? light::ball(v->at, v->radius, {-v->direction[0], -v->direction[1], -v->direction[2]}, v->angle, v->softness, much, 1, 1)
             : light::directional({d[0], d[1], d[2]}, much, 1, of.angular_size, 1);
+    const light::LampRecord lamp = light::with_parts(whole, v->diffuse, v->specular);
     std::memcpy(to, &lamp, sizeof lamp);
     to += sizeof lamp;
   }
   if (!f.view3d.around.empty()) std::memcpy(to, &f.view3d.around.at(light), sizeof(AroundLight)), to += sizeof(AroundLight);
   if (const auto table = light::lobe_table(); lobes(f)) std::memcpy(to, table.data(), table.size_bytes()), to += table.size_bytes();
+  if (!f.view3d.glints.empty()) std::memcpy(to, &f.view3d.glints.at(light), sizeof(AroundLight)), to += sizeof(AroundLight);
   put_reach(*f.source->scene3, to);
 }
 
@@ -254,6 +260,7 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   if (std::ranges::any_of(f.source->scene3->lamps, [&](const scene::Lamp& l) { return l.kind == schema::LightKind::Ball && std::ranges::any_of(l.value.values, cone); }))
     lit.kinds |= kCone;
   if (!f.view3d.around.empty()) lit.kinds |= 1u << light::kSky;
+  if (!f.view3d.glints.empty()) lit.kinds |= kApart;
   if (reach_bytes(*f.source->scene3)) lit.reach = U(plain_bytes(f));
   const auto& in = c.nodes.front()->inputs;
   const auto surfaces = [&](U port, U k) {

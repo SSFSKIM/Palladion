@@ -44,10 +44,10 @@ float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
     const float3 toEye = gScene.step.camPos.w > 0.5 ? normalize(gScene.step.camPos.xyz - world) : gScene.step.camBack.xyz;
 #ifdef VIEW_MATERIALS
     if (sBent) n = towardsViewer(sNormal, toEye);
-    Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, world, n, toEye);
+    Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, world, n, toEye, specularOf(d));
     s.width = widthInPixel(s.width, 0.0, sSpread);
 #else
-    const Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, world, n, toEye);
+    const Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, world, n, toEye, specularOf(d));
 #endif
     Lit* lit = litOf(gScene.shaded);
     FrontArrives arriving = {};
