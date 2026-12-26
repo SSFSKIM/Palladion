@@ -356,7 +356,10 @@ TEST(SceneLayers, AMaskInAMaskKeepsItsLight) {
   nodes[mask]->part = S::Part::Mask, nodes[page]->mask_kind = S::MaskKind::Alpha;
   nodes[light]->part = S::Part::Mask, nodes[mask]->mask_kind = S::MaskKind::Luminance;
   sheet(s, mask);
-  s.base(sheet(s, light), P::FillColor, constant({1, 0.5, 0.25}));
+  const auto lamp = s.path(light, unit_square());
+  s.base(lamp, P::Scale, constant({9, 5, 1}));
+  s.base(lamp, P::FillColor, constant({1, 0.5, 0.25}));
+  s.base(lamp, P::FillOpacity, constant({1}));
   const auto got = frames_of(told(s, span, 30), "a mask in a mask");
   ASSERT_EQ(got.size(), 30u);
   for (const Sizes& f : got) EXPECT_EQ(f, Sizes{6});
