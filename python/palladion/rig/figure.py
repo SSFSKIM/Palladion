@@ -502,8 +502,7 @@ class Rig(Sees):
         thick = []
         for leg in legs:
             long = sum(math.hypot(*s.bone(j)) for j in leg[1:])
-            chain = next((c for c, js in s.chains.items() if leg[1] in js), None)
-            wide = [t.across[t.names.index(leg[1])] for (c, _), (_, t, _, _) in self._laid.items() if c == chain and leg[1] in t.names[:len(t.across)]]
+            wide = [t.first for (c, _), (_, t, _, _) in self._laid.items() if t.names[:1] == leg[1:2]]
             thick.append(min(max([THICK * long, *wide]), .2 * long))
         slow = math.sqrt(max(sum(math.hypot(*s.bone(leg[1])) for leg in legs) / len(legs) if legs else hem.deep, 1e-9) * 1.4 / hem.deep)
         return Falling(threads, how, Under.under(threads, legs, s.rest, thick), min(max(slow, .8), 1.8), self._own, Pair)
@@ -893,6 +892,7 @@ class _Takes:
     hem: Hem | None = None  #: what lies past the joint from which it may hang
     pinned: "_Pinned | None" = None  #: and that
     low: float = math.inf  #: how low the drawings go
+    first: float = 0.0  #: how far across they reach along the first bone
 
     @staticmethod
     def of(plain: Chain, names: Sequence[str], reach: Sequence[tuple], limb: bool) -> "_Takes":
@@ -900,6 +900,7 @@ class _Takes:
         either side."""
         bends = tuple(j.split()[-1] in HINGES and plain.asked is None for j in names[1:])
         near = [NEAR * min(plain.lengths[k:k + 2]) if on else h for k, (on, h) in enumerate(zip(bends, [*plain.round, .5 * plain.lengths[-1]]))]
+        first = 0.0
         wide, edges, past = {False: np.zeros(len(near)), True: np.zeros(len(near))}, np.zeros((len(near), 2)), 0.0
         zones = list(enumerate(zip(plain.start[1:], near)))
         if reach:
@@ -907,6 +908,7 @@ class _Takes:
             count = [len(p) for _, p, _, _ in reach]
             hose, drawn, stroke = (np.repeat(v, count) for v in ([h for h, *_ in reach], [p is None for _, _, p, _ in reach], [v for *_, v in reach]))
             past = max(float(s.max(initial=-np.inf) - plain.start[-1]), 0.0)
+            first = float((np.abs(d) + stroke)[(s >= 0) & (s <= plain.start[1])].max(initial=0.0))
             for k, (at, h) in zones:
                 here = np.abs(s - at) <= h
                 for of in wide:
@@ -922,7 +924,7 @@ class _Takes:
                     far = np.maximum(side * d[here], 0)
                     edges[k, i] = max(edges[k, i], min((far[part == b].max() for b in np.unique(part)), default=0.0))
         return _Takes(tuple(wide[False]), tuple(wide[True]), past if limb and past > END * plain.lengths[-1] else 0.0, bends, tuple(map(tuple, edges.tolist())), tuple(names[1:]),
-                      low=min((float(q[:, 1].min()) for _, p, edge, _ in reach for q in (p if edge is None else edge,) if len(q)), default=math.inf))
+                      low=min((float(q[:, 1].min()) for _, p, edge, _ in reach for q in (p if edge is None else edge,) if len(q)), default=math.inf), first=first)
 
     @property
     def hangs(self) -> bool:
@@ -948,7 +950,7 @@ class _Takes:
     def and_(self, more: "_Takes") -> "_Takes":
         return _Takes(tuple(map(max, self.drawn, more.drawn)), tuple(map(max, self.hose, more.hose)), max(self.past, more.past), self.bends,
                       tuple(tuple(map(max, a, b)) for a, b in zip(self.edges, more.edges)), self.names,
-                      more.hem if self.hem is None else self.hem.and_(more.hem, (more.pinned or self.pinned).rise), more.pinned or self.pinned, min(self.low, more.low))
+                      more.hem if self.hem is None else self.hem.and_(more.hem, (more.pinned or self.pinned).rise), more.pinned or self.pinned, min(self.low, more.low), max(self.first, more.first))
 
 
 def _poses(way) -> list[np.ndarray]:

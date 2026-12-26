@@ -352,7 +352,7 @@ class Falling:
             cut = (t.rise + t.knee) / t.long
             half, more = .5 * min(1 - cut, cut - t.rise / t.long), _wrap(swung[1] - swung[0])
         for q in shares.tolist():
-            turn = body + away * _step(q / hangs)
+            turn = body + away * _step(q / joint)
             if share := _step((q - .7 * joint) / (hangs - .7 * joint)):
                 turn = turn + first * share
             if len(swung) > 1 and (share := _step((q - cut + half) / (2 * half))):
