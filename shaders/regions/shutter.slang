@@ -1097,11 +1097,11 @@ void codes(uint2 tile, uint i) {
     uint2 part = uint2(0u);
     if (CODES == 10) {
         Kept42 kept;
-        if (mine) kept = keep42<8>(to.rows, block42(picture, to.extent, false, 4u * block.x, 2u * block.y), place, g.bytes, to.stride, block.y, block.x);
+        if (mine) kept = keep42<8>(to.rows, block42(picture, to.extent, false, 4u * block.x, 2u * block.y), false, place, g.bytes, to.stride, block.y, block.x);
         GroupMemoryBarrierWithGroupSync();
         uint2 words[3];
         if (mine) {
-            write42<8>(kept, place, int2(picture.origin / 2u), int2(even / 2u), g.bytes, to.stride, chroma, block.y, block.x, words);
+            write42<8>(kept, false, place, int2(picture.origin / 2u), int2(even / 2u), g.bytes, to.stride, chroma, block.y, block.x, words);
             part = cellPart10(block, words);
         }
     } else if (mine) part = cellPart(block, nv12Block(picture, to.extent, to.rows, g.bytes, to.stride, chroma, block.y, block.x));

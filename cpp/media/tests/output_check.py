@@ -16,7 +16,7 @@ samples, and taken back to CIE XYZ here, by the standards' formulas and by nothi
 
     python3 cpp/media/tests/output_check.py --out DIR [--size 1920x1080] [--random 4096]
 
-At 3840x2160 NVENC encodes in strips. Runs a daemon of its own. Writes DIR/output-check.json. Exit 0 when everything holds.
+At 3840x2160 NVENC encodes in cells. Runs a daemon of its own. Writes DIR/output-check.json. Exit 0 when everything holds.
 """
 
 from __future__ import annotations
@@ -59,7 +59,7 @@ if plan["world"]:  # ten units before the cards, and as wide there as the frame
     camera = core.Camera(key="camera")
     camera.translation, camera.vertical_fov = (0.0, 0.0, 10.0), 2 * math.atan(0.4)
     s.add(P.Mobject(camera))
-# Then something small moves in the ground below the patches, which NVENC encodes as one strip of the picture.
+# Then something small moves in the ground below the patches, which NVENC encodes as one cell of the picture.
 dot = P.Square(side_length=0.1, fill_color="#FFFFFF", fill_opacity=1, stroke_width=0).move_to((-3, -3.91, 0))
 s.timeline = P.Sequential(*steps, P.Add(dot), dot.animate(run_time=0.5).shift(P.RIGHT * 6))
 if __name__ == "__main__":
@@ -77,8 +77,8 @@ if __name__ == "__main__":
     P.run(s)
 '''
 # range, matrix, transfer, primaries, chroma's place, as ffprobe names them (H.273).
-TAGS = {"sRGB": ("tv", "bt709", "iec61966-2-1", "bt709", "center"), "Rec.709": ("tv", "bt709", "bt709", "bt709", "center"),
-        "Display P3": ("tv", "bt709", "iec61966-2-1", "smpte432", "center"), "PQ": ("tv", "bt2020nc", "smpte2084", "bt2020", "topleft")}
+TAGS = {"sRGB": ("tv", "bt709", "iec61966-2-1", "bt709", "left"), "Rec.709": ("tv", "bt709", "bt709", "bt709", "left"),
+        "Display P3": ("tv", "bt709", "iec61966-2-1", "smpte432", "left"), "PQ": ("tv", "bt2020nc", "smpte2084", "bt2020", "topleft")}
 MASTERING = {"red_x": 0.68, "red_y": 0.32, "green_x": 0.265, "green_y": 0.69, "blue_x": 0.15, "blue_y": 0.06, "white_point_x": 0.3127,
              "white_point_y": 0.329, "min_luminance": 0.0001, "max_luminance": 1000.0}
 
@@ -193,9 +193,13 @@ def pictures(stream: bytes) -> list[tuple[bool, int, int]]:
     return out
 
 
-# PQ's codes are so coarse for an eye that the nearest ones alone are up to .997 off here, and a patch that is coded one or two
-# off is past 1. At each quantiser, and wherever what is encoded moves by a part of a code, a few of the random colours are, others
-# each time, at the same mean: so one in a thousand may be, up to 2, and none of the palette's.
+# PQ's codes are so coarse for an eye that a patch coded one or two off is past 1. That is the encoder's scatter and no wrong
+# conversion: an L40S at 1080p had these many colours past 1 of 4,160 at five settings (luma's quantiser/chroma's), other
+# colours at each, at a mean of 0.19 to 0.21: 14/11 one (1.463), 14/8 one, 15/9 two, 15/9 with key frames 9 finer three, 16/10
+# with key frames 9 finer 22 (3.0). Nobody sees 1.5 on a single colour, so one of the random ones in a thousand may be past 1,
+# up to 2, and none of the palette's. A wrong matrix, range or transfer moves many colours, the palette's too, and is still
+# caught. Don't tighten this for one colour, nor loosen it for more: that many are a quantiser too coarse
+# (docs/doperpowers/plans/2026-12-24-c12-n4-encoder-quality.md, "PQ").
 STRAY = 1000
 
 
@@ -283,7 +287,7 @@ def main() -> int:
                      f"{what}: messages in {sum(n for _, n, _ in units)} units over {sum(key for key, _, _ in units)} key frames, up to "
                      f"{max(s for _, _, s in units)} slices a picture")
                 if sys.platform == "linux" and height == 2160:
-                    hold({1} < {s for _, _, s in units}, f"{what}: whole pictures and pictures of strips")
+                    hold({1} < {s for _, _, s in units}, f"{what}: whole pictures and pictures of cells")
                 far = ciede2000(want, lab(shown(patches(video), stated)))
                 worst = int(far.argmax())
                 best = ciede2000(want, lab(shown(nearest(light, stated), stated)))

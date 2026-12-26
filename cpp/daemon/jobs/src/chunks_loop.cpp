@@ -250,14 +250,14 @@ class LoopChunks final : public ChunkPath {
 #endif
   }
 #ifdef PLD_LOOP_ENCODER
-  // The one the daemon keeps. Strips pay there: their sessions, opened once, serve every video that follows.
+  // The one the daemon keeps. Cells pay there: their sessions, opened once, serve every video that follows.
   media::LoopEncoderOptions session() const {
     constexpr std::uint32_t kEncoderDepth = 16;  // what the encoder may hold beside the job's window
-    constexpr std::uint32_t kStripsRing = 32;    // the least with which every host's strips are chosen alike
+    constexpr std::uint32_t kCellsRing = 32;     // the least with which every host's cells are chosen alike
     media::LoopEncoderOptions o;
     o.format = m_.format;
-    o.ring = std::max(LoopRequest::widest_window() + kEncoderDepth, kStripsRing);
-    o.strips = true;  // from 1080p up; a smaller picture stays whole
+    o.ring = std::max(LoopRequest::widest_window() + kEncoderDepth, kCellsRing);
+    o.cells = true;  // from 1080p up; a smaller picture stays whole
     o.host = g_.host;
     return o;
   }
@@ -647,9 +647,9 @@ class LoopChunks final : public ChunkPath {
     for (const Share& s : shares) {
       if (!s.sink->failure().empty()) throw JobError("the hardware sink failed: " + s.sink->failure());
       const media::LoopEncoderStats stats = s.sink->stats();
-      if (!stats.stripsRefused.empty())
-        std::fprintf(stderr, "palladiond: %s: whole pictures alone, which is slower: no sessions for strips: %s\n", a_.job,
-                     stats.stripsRefused.c_str());
+      if (!stats.cellsRefused.empty())
+        std::fprintf(stderr, "palladiond: %s: whole pictures alone, which is slower: no sessions for cells: %s\n", a_.job,
+                     stats.cellsRefused.c_str());
       out.bitstream_bytes += stats.bitstreamBytes;
     }
     if (!stopped && !left.empty())
