@@ -78,7 +78,7 @@ def note(h, L) -> None:
     """An edit has mapped `h` and all it holds by `L`. A mirror, as of `flip`, is no turn of a drawing: that is turned the other way
     from then on, and stays mirrored."""
     along = along_axes(L) if not isinstance(L, Turned) else None
-    if along is not None and (is_live(*along) or min(along) > 0):
+    if along is not None and (is_live(*along) or min(along) >= 0):
         return
     family, stack = {}, [h]
     while stack:
@@ -96,7 +96,8 @@ def note(h, L) -> None:
     had = [(m, so_far(m)) for i, m in family.items() if i not in made and (
         "_turn" in m.__dict__ or (o := owner_of(m)) is None or id(o) not in family)]
     for m, way in had:
-        m._turn = _after(way, L, _flat(m))
+        if (now := _after(way, L, _flat(m))) is not way:
+            m._turn = now
 
 
 def _after(way, L, flat) -> Way:
@@ -146,13 +147,16 @@ class _Lead(NamedTuple):
 
 def _lies(h) -> Way:
     """How the node of `h`, a handle or what stands for it at the script's line, is turned in the scene."""
-    node = h.node
     if owner_of(h) is None:
-        q, angle = [fold(c) for c in node.current("rotation")], node.current("angle")
-        angle = fold(angle[0] if isinstance(angle, tuple) else angle)
-        return Way(None if all(not is_expr(c) and abs(c) <= _TOL for c in q[:3]) else tuple(q), angle)
-    M, A = linear_of(node), scene_linear(h)
+        return _own_turn(h.node)
+    M, A = linear_of(h.node), scene_linear(h)
     return _read(M if A is None else matmul3(A, M))
+
+
+def _own_turn(node) -> Way:
+    q, angle = [fold(c) for c in node.current("rotation")], node.current("angle")
+    angle = fold(angle[0] if isinstance(angle, tuple) else angle)
+    return Way(None if all(not is_expr(c) and abs(c) <= _TOL for c in q[:3]) else tuple(q), angle)
 
 
 def _read(M) -> Way:
@@ -207,9 +211,17 @@ def _moves(item, h) -> bool:
 
 
 def _mirrored(h):
-    M, A = linear_of(h.node), scene_linear(h)
-    M = np.asarray(M if A is None else matmul3(A, M))[:2, :2]
-    return None if is_live(*M.reshape(-1)) else float(np.linalg.det(M.astype(float))) < 0
+    """Whether `h`, or what holds it, is drawn as in a mirror, whichever way it is turned; None where that follows a value."""
+    out = False
+    while h is not None:
+        if h.node is not None:
+            way, M = _own_turn(h.node), np.asarray(linear_of(h.node))
+            if _live(way) or is_live(*M.reshape(-1)):
+                return None
+            size = quaternion_matrix([float(c) for c in _whole(way)]).T @ M.astype(float)
+            out ^= bool(np.linalg.det(size[:2, :2]) < 0)
+        h = owner_of(h)
+    return out
 
 
 def now(h, state=None) -> Way:

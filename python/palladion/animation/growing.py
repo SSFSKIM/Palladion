@@ -164,6 +164,8 @@ class GrowFromEdge(GrowFromPoint):
     edge = ScoreValue(vector=True)
 
     def __init__(self, mobject, edge, point_color=None, *, stretch: bool = False, **kwargs):
+        if stretch and not any(is_expr(x) or x for x in edge):
+            raise ValueError("GrowFromEdge(stretch=True): the edge it rises from is a direction, P.DOWN, P.LEFT, or P.IN of a solid")
         self.edge, self.stretch = edge, stretch
         super().__init__(mobject, None, point_color, **kwargs)
 
@@ -175,8 +177,6 @@ class GrowFromEdge(GrowFromPoint):
             super()._record(target)
             return
         along = [d for d, x in enumerate(self.edge) if x]
-        if not along:
-            raise ValueError("GrowFromEdge(stretch=True): the edge it rises from is a direction, P.DOWN, P.LEFT, or P.IN of a solid")
         self.__dict__["_by_parts"] = False
         units = _each(self.mobjects[0], self.lag_ratio)
         if self.lag_ratio:

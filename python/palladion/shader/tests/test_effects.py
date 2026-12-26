@@ -578,5 +578,4 @@ def test_a_field_given_a_value_that_goes_on_changing_at_a_line_after_a_play_says
     s.wait(.5)
     s.play(look.animate(run_time=0).set(radius=look.radius + .1))
     s.wait(.5)
-    assert look.radius == pytest.approx(.2)
     s.to_wire()

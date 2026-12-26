@@ -8,6 +8,8 @@ import pytest
 import palladion as P
 from palladion import rate as R
 from palladion.animation.tests.golden import Evaluated
+from palladion.mobject import using_measure_provider
+from palladion.text.tests.conftest import Letters
 from palladion.turns import turn
 
 D = P.DEGREES
@@ -58,7 +60,7 @@ def test_about_a_point_and_an_edge() -> None:
 
 def test_of_a_group_and_of_a_part_that_was_turned_in_it() -> None:
     g = P.VGroup(corner(), corner().shift(3 * P.RIGHT)).rotate(20 * D)
-    g[1].rotate(1).turn_to(20 * D)
+    g[1].turn_to(1).turn_to(20 * D)
     g.turn_to(0)
     np.testing.assert_allclose(g[1].get_vertices() - g[0].get_vertices(), [(3, 0, 0)] * 3, atol=1e-9)
     np.testing.assert_allclose(ways(g[0]), [(2, 0, 0), (0, 1, 0)], atol=1e-12)
@@ -71,6 +73,12 @@ def test_in_space() -> None:
     np.testing.assert_allclose((b.width, b.height, b.depth), (2, 1, 3), atol=1e-9)
     b.turn_to(np.array([[1., 0, 0], [0, 0, -1], [0, 1, 0]]))  # its y stands
     np.testing.assert_allclose((b.width, b.height, b.depth), (1, 3, 2), atol=1e-9)
+
+
+def test_a_line_put_on_two_points_is_turned_by_that() -> None:
+    n = P.Line(P.ORIGIN, P.RIGHT)
+    n.put_start_and_end_on((0, 0, 0), (0, 3, 0))
+    np.testing.assert_allclose(n.turn_to(0).get_vector(), (3, 0, 0), atol=1e-12)
 
 
 def test_a_mirrored_drawing_stays_mirrored() -> None:
@@ -157,6 +165,11 @@ def test_a_solid_and_a_drawing_turn_in_space_and_back() -> None:
 
 
 def test_a_text_and_one_of_its_letters() -> None:
+    with using_measure_provider(Letters()):
+        _a_text_and_one_of_its_letters()
+
+
+def _a_text_and_one_of_its_letters() -> None:
     s = P.Scene(fps=10)
     t = P.Text("needle")
     at, wide = t.get_center(), t.width

@@ -10,6 +10,9 @@ import pytest
 import palladion as P
 from palladion import rate as R
 from palladion.animation.tests.golden import Evaluated
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import using_measure_provider
+from palladion.text.tests.conftest import Letters
 from palladion.turns import turn
 
 D = np.pi / 180
@@ -230,8 +233,7 @@ def test_a_thing_becomes_another_where_it_stands(pld_ir, tmp_path) -> None:
     s, a = P.Scene(fps=10), poly(A, key="a")
     s.add(a)
     s.play(a.animate(rate_func=R.linear).become(poly(B), match_center=True))
-    plain = poly(A).become(poly(B), match_center=True)
-    np.testing.assert_allclose(a.get_vertices(), plain.get_vertices(), atol=1e-9)
+    np.testing.assert_allclose(a.get_vertices()[:, :2], about(B, middle(flat(A))), atol=1e-9)
     s.wait(.2)
     ev, here = Evaluated(pld_ir, s, tmp_path), middle(flat(A))
     for f in range(11):
@@ -325,8 +327,9 @@ def test_bars_rise_each_from_its_own_edge_at_their_full_width(pld_ir, tmp_path, 
 
 def test_a_solid_rises_from_the_ground_and_a_text_letter_by_letter() -> None:
     s = P.Scene(fps=10)
-    s.play(P.GrowFromEdge(P.Box(1, 2, 3), P.IN, stretch=True), P.GrowFromEdge(P.Text("words"), P.DOWN, stretch=True, lag_ratio=.3))
-    s.to_wire()
+    with using_measure_provider(Letters()):
+        s.play(P.GrowFromEdge(P.Box(1, 2, 3), P.IN, stretch=True), P.GrowFromEdge(P.Text("words"), P.DOWN, stretch=True, lag_ratio=.3))
+        s.to_wire()
 
 
 def test_an_edge_to_rise_from_is_a_direction() -> None:
@@ -386,7 +389,7 @@ def test_two_waves_through_one_thing_at_a_time_are_said_at_their_line(gap) -> No
     s, q = P.Scene(fps=10), P.Square()
     s.add(q)
     s.play(P.ApplyWave(q), P.ApplyWave(q, direction=P.RIGHT).delay(gap))
-    with pytest.raises(NotImplementedError, match="(?s)ApplyWave.*test_small_words.py"):
+    with pytest.raises(DiagnosticError, match="(?s)test_small_words.py:.*ApplyWave.* bend the outline of Square at once.*Sequential"):
         s.to_wire()
 
 

@@ -1696,6 +1696,15 @@ class _View:
         turn_to.record(self, turn, about_point, about_edge)
         return self
 
+    @property
+    def become(self):
+        """Of an updater, which moves and paints one shape: another shape is not its to give."""
+        idioms.raise_idiom(idioms.row("Mobject", "become")._replace(
+            form="An updater's function moves, sizes, turns and paints the shape it is given. A shape whose points change is made "
+            "once, from values: `P.Line(a, b.live.get_center())`, `P.Circle(radius=r.value)`, a text of a number "
+            "`P.DecimalNumber(v.value)`. One shape into another is an animation, `scene.play(mob.animate.become(other))`"),
+            idioms.IdiomError)
+
     def scale(self, scale_factor, scale_stroke: bool = False, *, about_point=None, about_edge=None):
         from .vector import VectorFamily
 

@@ -3195,7 +3195,7 @@ ROWS = (
         'classification-vocabulary.txt:59'),
     Row('become', 'animate', 'animate-become', 'same', 'animate', 'has',
         'animate', 'call', 'V3-M3',
-        "`mob.animate.become(other)` is an animation by itself, `Transform(mob, other)`; what else changes `mob` meanwhile stands beside it in the play. With `match_center=True` it goes by where `mob` stands at each moment, where Manim reads that once",
+        '`mob.animate.become(other)` is an animation by itself, `Transform(mob, other)`; what else changes `mob` meanwhile stands beside it in the play. With `match_center=True` it goes by where `mob` stands at each moment, where Manim reads that once',
         'classification-vocabulary.txt:60'),
     Row('change_bar_values', 'animate', 'animate-data', 'same', 'animate', 'has',
         'animate', 'call', 'V9',
