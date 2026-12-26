@@ -16,7 +16,8 @@ struct CrowdRef {
     CrowdHead* head;
     uint flags, pad;  // kCrowdLow...
     DescriptorHandle<Texture2D<float4>> low, light, second, under, underSecond;
-    uint2 pad2[7];
+    DescriptorHandle<Texture2D<float2>> then;  // engine.crowd.hides', where something moves and there is a coarse layer
+    uint2 pad2[6];
 };
 static const uint kCrowdLow = 1u, kCrowdParted = 2u;
 CrowdRef* crowdRef() { return (CrowdRef*)((uint4*)(g.overlays + kOverlays) + 1); }  // behind the Filter
@@ -112,7 +113,7 @@ void crowdAt<let glass : bool>(uint2 xy) {
     float pane = 0.0;
     if (glass && parted) pane = g.views[0].near1.Load(int3(xy, 0)).x;
     Film low = kNoFilm, lowBehind = kNoFilm;
-    if ((ref.flags & kCrowdLow) != 0u) {
+    if ((ref.flags & kCrowdLow) != 0u && still) {
         low = lowBehind = { float4(0), float4(0), 0.0, 0.0 };
         const uint2 own = posedOf(0).shown.Load(int3(xy, 0));
         const float share = own.y == kNothing ? 1.0 : 0.25 * float(countbits(own.x & 15u));
@@ -130,6 +131,15 @@ void crowdAt<let glass : bool>(uint2 xy) {
     [ForceUnroll] for (uint i = 0; i < 4u; ++i) {
         gCrowd.before[i] = gCrowd.behind[i] = kNoFilm;
         if (i >= head->slices) continue;
+        if ((ref.flags & kCrowdLow) != 0u && !still) {  // before what is solid in each half of the slice, by its own motion
+            const float2 solid = ref.then.Load(int3(int2(out + head->size * uint2(i & 1u, i >> 1u)), 0));
+            float parts = 0.0;
+            if (glass && parted) parts = ref.then.Load(int3(int2(out + head->size * uint2(i >> 1u, 2u)), 0))[i & 1u];
+            low = lowBehind = { float4(0), float4(0), 0.0, 0.0 };
+            const bool one = solid.x == solid.y;
+            addLow(ref, at, solid.x, parts, one ? 1.0 : 0.5, low, lowBehind);
+            if (!one) addLow(ref, at, solid.y, parts, 0.5, low, lowBehind);
+        }
         const int3 on = int3(int2(out + head->size * uint2(i % head->beside.x, i / head->beside.x)), 0);
         float4 slab = ref.light.Load(on), second = float4(0);
         if ((holds & kHoldsSecond) != 0u) second = ref.second.Load(on);

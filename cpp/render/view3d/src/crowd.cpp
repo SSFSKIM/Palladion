@@ -286,7 +286,9 @@ CrowdNodes add_crowd_on(GraphBuilder& b, const scene::FrameDescription& d, U wid
   if (CrowdPlan::of(d, width, height).slices == 1) return add_crowd(b, d, width, height, hides, surfaces, glass);
   const NodeRef then = b.add(kCrowdHides, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(hides.margin), Value::u32(hides.step), Value::u32(2 * width), Value::u32((glass ? 3 : 2) * height)},
                              {{graph::Input::of(need)}, glass ? std::vector{graph::Input::of(*glass)} : std::vector<graph::Input>{}});
-  return add_crowd(b, d, width, height, hides, then, glass ? std::optional(then) : std::nullopt);
+  CrowdNodes out = add_crowd(b, d, width, height, hides, then, glass ? std::optional(then) : std::nullopt);
+  out.hides = then;
+  return out;
 }
 
 bool has_crowd(const scene::FrameDescription& d) {

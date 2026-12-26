@@ -517,8 +517,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   if (view3d::has_crowd(*description))
     roots.crowd = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, graph::NodeRef need, std::optional<graph::NodeRef> glass) {
       const view3d::CrowdNodes n = view3d::add_crowd_on(b, *description, settings.output_width, settings.output_height, hides, surfaces, need, glass);
-      graph::TodayRoots::Crowd out{{graph::Input::of(n.list)}, {graph::Input::of(n.crowd)}, {}};
+      graph::TodayRoots::Crowd out{{graph::Input::of(n.list)}, {graph::Input::of(n.crowd)}, {}, {}};
       if (n.low) out.coarse.push_back(graph::Input::of(*n.low));
+      if (n.low && n.hides) out.hides.push_back(graph::Input::of(*n.hides));
       return out;
     };
   roots.copies = [&](graph::GraphBuilder& b) {

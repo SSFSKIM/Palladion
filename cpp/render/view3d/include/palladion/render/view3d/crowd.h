@@ -176,7 +176,7 @@ struct CrowdPlan {
 /// The nodes of a frame.
 struct CrowdNodes {
   graph::NodeRef list, crowd;
-  std::optional<graph::NodeRef> low;
+  std::optional<graph::NodeRef> low, hides;  // engine.crowd.hides, where something moves
 };
 CrowdNodes add_crowd(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, const CrowdView& hides,
                      std::optional<graph::NodeRef> solids, std::optional<graph::NodeRef> parts = {});

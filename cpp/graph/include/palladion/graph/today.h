@@ -108,7 +108,7 @@ struct TodayRoots {
   /// their motion (`need`: the view's engine.shutter.need), and parted by its transparent layer where it has one. What engine.shutter.lookup reads of them: the list, and what is laid, the slabs and the coarse
   /// layer.
   struct Crowd {
-    std::vector<Input> copies, slabs, coarse;
+    std::vector<Input> copies, slabs, coarse, hides;  // the last with a coarse layer where something moves: what stands before it
   };
   std::function<Crowd(GraphBuilder&, NodeRef surfaces, NodeRef need, std::optional<NodeRef> glass)> crowd{};
   /// The cards that can be are read by the 3D view as pictures (view3d::card_pictures), kept or drawn for the frame, and

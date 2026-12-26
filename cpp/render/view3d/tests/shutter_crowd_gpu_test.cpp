@@ -90,8 +90,9 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
       producers.crowd = Crowd::of(producers.view, hides);
       roots.crowd = [this, d, c, hides](GraphBuilder& b, NodeRef surfaces, NodeRef need, std::optional<NodeRef> glass) {
         const CrowdNodes n = add_crowd_on(b, *d, c.shot.width, c.shot.height, hides, surfaces, need, glass);
-        TodayRoots::Crowd to{{Input::of(n.list)}, {Input::of(n.crowd)}, {}};
+        TodayRoots::Crowd to{{Input::of(n.list)}, {Input::of(n.crowd)}, {}, {}};
         if (n.low) to.coarse.push_back(Input::of(*n.low));
+        if (n.low && n.hides) to.hides.push_back(Input::of(*n.hides));
         return to;
       };
     };
