@@ -219,6 +219,8 @@ class AnimationBuilder(Animation):
         token = PLACED_AGAIN.set(tuple(self.__dict__.get("_placed_in", ())))
         if "_placements" in vars(self):  # where `set(placement=...)` found each is to go
             vars(replay).update(_placements_again=(self._placements, self.__dict__.get("_compiler")), _placements_of=self.mobject)
+        if "_turned_to" in vars(self):
+            vars(replay)["_turned_again"] = [t._replace(lead=t.lead._replace(part=operand(t.lead.part))) for t in self._turned_to]
         try:
             for name, args, kwargs in self._calls:
                 getattr(replay, name)(*operand(args), **{k: operand(v) for k, v in kwargs.items()})
@@ -227,6 +229,8 @@ class AnimationBuilder(Animation):
         self._views = replay._views
         self._views.builder = self
         self._ends_nodes = replay._ends_nodes
+        if "_turned_to" in vars(replay):
+            self._turned_to = replay._turned_to
         self._replayed = real
         if "_order" in vars(replay):
             self._order = replay._order
@@ -544,7 +548,8 @@ class AnimationBuilder(Animation):
                            rate_func=self.rate_func, lag_ratio=self.lag_ratio, path_arc=self._path_arc or 0, key=self.key,
                            suspend_mobject_updating=vars(self).get("suspend_mobject_updating"))
         item.length = self.length
-        vars(item).update({k: v for k, v in vars(self).items() if k in ("_at", "_until", "_delay", "_waits")}, _of_a_chain=True)
+        vars(item).update({k: v for k, v in vars(self).items() if k in ("_at", "_until", "_delay", "_waits")}, _of_a_chain=True,
+                          _stays_there=bool(match_center))
         return item
 
     def _refuse_pointwise(self, name: str, args) -> None:

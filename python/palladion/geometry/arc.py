@@ -47,7 +47,7 @@ from palladion import expr as X
 from palladion.expr import Expr
 from palladion.mobject import VGroup, VMobject
 from palladion.mobject.manim_math import onto_ends, put_on_ends, rotation_matrix
-from palladion.mobject.values import Vector, as_point, in_plane
+from palladion.mobject.values import Vector, as_middle, as_point, in_plane
 from palladion.mobject.vmobject import _interleave, straight
 from palladion.paint.node import making
 from palladion.theme.colors import BLACK, BLUE, RED, WHITE

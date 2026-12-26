@@ -2121,8 +2121,6 @@ class ScriptState:
 
         shadow = self.touch(h)
         self._played_on(item, h)
-        if prop in ("angle", "rotation"):
-            self.turned.setdefault(id(h), []).append(item)
         missing = {i for i, v in enumerate(result) if v is None}
         if isinstance(prop, tuple):  # a node of its gradient's, or a value of its light's
             from palladion.paint.node import light_with, part_with

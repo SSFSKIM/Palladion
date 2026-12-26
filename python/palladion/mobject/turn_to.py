@@ -291,12 +291,37 @@ def turn(h, to, about_point=None, about_edge=None):
 
 # -- as an animation ----------------------------------------------------------------------------------
 class _Told(NamedTuple):
-    """What a chain's `turn_to` went by at its line, for `check`: the node of the part it is known by, and whether it turns in the
-    picture's plane."""
+    """What a chain's `turn_to` goes by, found at its line and kept for whenever its calls are recorded again."""
 
-    node: object
     whole: object
-    flat: bool
+    lead: _Lead
+    flat: bool  # whether it turns in the picture's plane
+    own: list | None  # the middle, in the coordinates of the lead's node; None where the box in the scene says it as it starts
+
+
+def _told(h, to, edge) -> _Told | None:
+    from . import spin
+
+    state = at_line.script()
+    if (lead := _lead(h, state)) is None:
+        return None
+    part = lead.part
+    stands = part if state is None else state.state(part)
+    if _live(lead.rest) or _live(_lies(stands)) or _live(way := now(h, state)):
+        raise NotImplementedError(f"`.animate.turn_to` of {h!r}, whose turn follows a value: play what that follows "
+                                  "(`tracker.animate.set_value(...)`)")
+    drawn = [m for m in h._carriers() if m.node is not None]
+    flat = to.q is None and way.q is None and lead.rest.q is None and not any(
+        solid(m.node) or spin._deep(m) or spin.tilted(m.node) for m in drawn)
+    own = _in_part(stands.node, _middle(h, way, edge, state)) if edge is not None and owner_of(part) is None else None
+    was = linear_of(part.node), part.node.base("translation")
+    if not flat:
+        for m in drawn:
+            spin.lie_flat(m)  # a path that numbers had tilted: its node is turned then
+        lead = _lead(h, state)
+    if own is not None:  # in the coordinates that the part has by now
+        own = _in_part(part.node, [add(a, b) for a, b in zip(affine_vector(was[0], own, (0.0, 0.0, 0.0)), was[1])])
+    return _Told(h, lead, flat, own)
 
 
 def record(view, to, about_point=None, about_edge=None) -> None:
@@ -306,44 +331,35 @@ def record(view, to, about_point=None, about_edge=None) -> None:
 
     h, views = view._real, view._vs
     _ready(h)
-    to, state = _asked(to), at_line.script()
+    to = _asked(to)
     if TRACING.traces:
         raise TypeError(f"`turn_to` in an updater's function: {_ALWAYS}")
     if _live(to):
         raise TypeError("`.animate.turn_to` by a value that follows something: an animation ends at a turn that stands. Write "
                         "`x.always.turn_to(value)` at a line, and play what the value follows (`tracker.animate.set_value(...)`)")
-    if (lead := _lead(h, state)) is None:
+    given = views.builder.__dict__.setdefault("_turned_to", [])
+    edge = None if about_point is not None else C.ORIGIN if about_edge is None else about_edge
+    again, told = views.builder.__dict__.get("_turned_again", ()), None
+    if len(again) > len(given):  # on what the film draws by then in the place of the author's objects
+        told = again[len(given)]._replace(whole=h)
+        if not any(m is told.lead.part for m in h._carriers()):
+            told = None
+    if told is None and (told := _told(h, to, edge)) is None:
         return
-    part = lead.part
-    stands = part if state is None else state.state(part)
-    if _live(lead.rest) or _live(_lies(stands)) or _live(way := now(h, state)):
-        raise NotImplementedError(f"`.animate.turn_to` of {h!r}, whose turn follows a value: play what that follows "
-                                  "(`tracker.animate.set_value(...)`)")
+    given.append(told)
+    part, rest = told.lead
     before = [op for v in views.views.values() if v._real is part for op in v._ops]
     if any(op[0] == "affine" and op[3] is not None for op in before):
         raise NotImplementedError(f"`.animate` turns {h!r} before `turn_to(...)` in one chain, which says how it is turned in the "
                                   "end: leave the other turn out, or write it as an animation of its own")
-    drawn = [m for m in h._carriers() if m.node is not None]
-    flat = to.q is None and way.q is None and lead.rest.q is None and not any(
-        solid(m.node) or spin._deep(m) or spin.tilted(m.node) for m in drawn)
-    edge = C.ORIGIN if about_edge is None else about_edge
-    own = _in_part(stands.node, _middle(h, way, edge, state)) if about_point is None and owner_of(part) is None else None
-    was = linear_of(part.node), part.node.base("translation")
-    if not flat:
-        for m in drawn:
-            spin.lie_flat(m)  # a path that numbers had tilted: its node is turned then
-        lead = _lead(h, state)
-    if own is not None:  # in the coordinates that the part has by now
-        own = _in_part(part.node, [add(a, b) for a, b in zip(affine_vector(was[0], own, (0.0, 0.0, 0.0)), was[1])])
-    if about_point is None:
-        about_point = view.get_critical_point(edge) if own is None else _goes(part.node, own, before, views.captured)
-    views.builder.__dict__.setdefault("_turned_to", []).append(_Told(part.node, h, flat))
-    if flat:
-        off = less(to.angle, add(_angle(part, views.captured), lead.rest.angle))
+    if edge is not None:
+        about_point = view.get_critical_point(edge) if told.own is None else _goes(part.node, told.own, before, views.captured)
+    if told.flat:
+        off = less(to.angle, add(_angle(part, views.captured), rest.angle))
         by = add(off, mul(math.tau, X.floor(add(.5 + _HALF, mul(-1.0 / math.tau, off)))))
         _edit(view, turned((0.0, 0.0, 1.0), by), about_point, by)
         return
-    by = multiplied(multiplied(_whole(to), _back(_whole(lead.rest))), _back(_whole(_starts(part, views.captured))))
+    by = multiplied(multiplied(_whole(to), _back(_whole(rest))), _back(_whole(_starts(part, views.captured))))
     side = X.where(X.lift(by[3]) < -_HALF, -1.0, 1.0)
     long = X.sqrt(add(add(mul(by[0], by[0]), mul(by[1], by[1])), mul(by[2], by[2])))
     axis = tuple(fold(mul(side, x) / X.maximum(long, 1e-30)) for x in by[:3])
@@ -394,7 +410,8 @@ def _goes(node, own, before, captured) -> list:
 def check(chain, compiler) -> None:
     """Of a chain with `turn_to`, once every clip is written: whether anything turned the thing in the same play otherwise than its
     line knew."""
-    for node, whole, flat in chain._turned_to:
+    for whole, (part, _), flat, _ in chain._turned_to:
+        node = part.node
         others = [w for prop in ("rotation", "angle") for w in compiler.writers(node, prop) if w is not chain and not compiler.before(chain, w)]
         if apart := next((w for w in others if not _moves(w, whole)), None):
             raise NotImplementedError(f"`.animate.turn_to(...)` of {whole!r}, a part of which {type(apart).__name__} at {apart.site[0]}:"

@@ -255,6 +255,7 @@ class Compiler(PresenceMixin):
         self.slips: dict[int, int] = {}  # id(item) -> how many Flicks after its `.at` it starts
         self.brief: set[int] = set()  # intervals of a fixed length that rounds to no frames
         self.instant_ivs: dict[int, object] = {}  # intervals of length 0: their start is their end
+        self.passed_choices: dict[int, list] = {}  # node id -> (the step written of its choice, those of its frame it passes over)
         self.fixed_flicks: dict[int, int] = {}  # interval id -> its fixed length in flicks (`beat`)
         self.predicates: dict[int, Node] = {}  # node id -> the tracker of its authored visibility predicate
         self.leaf_writers: dict[tuple, list] = {}  # (node id, property) -> the leaves whose clips write it

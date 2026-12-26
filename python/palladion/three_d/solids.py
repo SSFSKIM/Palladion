@@ -22,7 +22,7 @@ from palladion.core.nodes import FILL_RULES
 from palladion.expr import call_site
 from palladion.mobject.frame import Hull, add, direction_turn, is_live, map_live, matrix_quaternion, mul
 from palladion.mobject.owner import Owner
-from palladion.mobject.values import as_point, fold, is_expr, point
+from palladion.mobject.values import as_middle, as_point, fold, is_expr, point
 from palladion.theme import constants as C
 from palladion.theme.colors import BLUE, WHITE
 

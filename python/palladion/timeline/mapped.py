@@ -1274,6 +1274,11 @@ class _Before:
                 if (id(old), prop) in self.now:
                     v = self._base(old, prop)
                     setattr(new, prop, v[0] if len(v) == 1 else v)
+            for step, passed in self.compiler.passed_choices.get(id(old), ()):
+                # Two changes of shape at one frame: what is drawn there is the last one's, what is found between them the first's.
+                if self._after(step) and (its := [(ev, v) for ev, v in passed if not self._after(ev.interval)]):
+                    ev, v = its[-1]
+                    new.tween("choice", start=v, to=v, during=self.compiler._step_at(ev, 0, "placement"), site=ev.item.site)
             self._rewire(old, new)
 
     def _rewire(self, old, node) -> None:

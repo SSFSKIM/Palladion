@@ -840,9 +840,7 @@ def becoming(h, mobject, match_height=False, match_width=False, match_depth=Fals
             now.rescale_to_fit(getattr(h, name), dim, stretch=stretch)
     if match_center:
         now.move_to(h.get_center())
-    item = Transform(h, now, **timing)
-    vars(item)["_stays_there"] = bool(match_center)
-    return item, now
+    return Transform(h, now, **timing), now
 
 
 def _become(h, mobject, match_height=False, match_width=False, match_depth=False, match_center=False, stretch=False):

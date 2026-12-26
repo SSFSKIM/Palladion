@@ -1641,14 +1641,16 @@ class PresenceMixin:
         setattr(n, prop, (base, 0.0) if two else base)
         frames = self._rank_frames([ev for ev, _ in steps])
         collapsed: dict = {}
+        passed: dict = {}  # every step of a frame, in order
         for ev, v in steps:
             c = self.canonical(ev)
             f = frames.get(c)
             key = ("frame", f) if f is not None else ("instant", c)
+            passed.setdefault(key, []).append((ev, v))
             collapsed.pop(key, None)
             collapsed[key] = (ev, v)
         current = base
-        for ev, v in collapsed.values():
+        for key, (ev, v) in collapsed.items():
             if skip_equal and v == current:
                 continue
             item = ev.item
@@ -1656,6 +1658,7 @@ class PresenceMixin:
             step = self._step_at(ev, 0, "placement")
             if prop == "choice":  # asked for by what reads the object at one instant (`mapped._Before`)
                 self.item_of[id(step)] = item
+                self.passed_choices.setdefault(id(n), []).append((step, passed[key][:-1]))
                 if (at := self._solved_pair(ev.interval, ev.interval)) is not None:
                     f = at[0][ev.which == "end"]
                     self.__dict__.setdefault("_span_frames", {})[id(step)] = f, f

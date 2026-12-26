@@ -14,7 +14,7 @@ from palladion import expr as X
 from palladion.core import Density, Tracker
 from palladion.ir import schema_fb as fb
 from palladion.mobject.frame import Hull, is_live, map_points, matrix_quaternion, mul, numbers
-from palladion.mobject.values import as_point, fold, is_expr
+from palladion.mobject.values import as_middle, as_point, fold, is_expr
 from palladion.theme import constants as C
 from palladion.theme.colors import WHITE
 from palladion.theme.colors import color as _color

@@ -590,6 +590,9 @@ class Cut:
             yield h, change.prop, tuple(map(self._number, self._end(h, change))), False
 
     def publish(self):
+        for h in {id(h): h for c, _ in self.changes if c.prop in ("angle", "rotation") and not c.silent
+                  for h in (self.handles[id(c.node)],)}.values():
+            self.state.turned.setdefault(id(h), []).append(self.item)
         with settling(), plain_reads.Off():
             for h, prop, result, style in self.writes:
                 self.state.settle_field(self.item, h, prop, result, style, self.reason)
