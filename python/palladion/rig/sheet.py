@@ -11,7 +11,7 @@ from typing import Callable, Hashable, NamedTuple, Sequence
 
 import numpy as np
 
-from palladion.core import ImagePaint, LinearGradient, PaintUse, RadialGradient, RestMesh, Tracker
+from palladion.core import BentSurface, ImagePaint, LinearGradient, PaintUse, RadialGradient, RestMesh, Tracker
 from palladion.core.linear import AT_REST, moving, outline_columns
 from palladion.paint.node import _through, outline_box
 
@@ -294,7 +294,7 @@ def settle(core, made: dict) -> None:
     while stack:
         node = stack.pop()
         stack.extend(node.children)
-        if node.__dict__.get("bent") is None:
+        if node.__dict__.get("bent") is None or isinstance(node, BentSurface):  # which a solid figure bends
             continue
         if node.rest is None and node.edge is not None and node.edge.grain is not None:
             node.rest = at_rest(core, node, made)
