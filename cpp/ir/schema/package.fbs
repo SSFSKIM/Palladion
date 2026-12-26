@@ -1682,6 +1682,17 @@ table Node {
   /// OWN_TIME_INVALID.
   shown_frame:ExprRef (id: 19);
   own_time:ExprRef (id: 20);
+  /// Whether the node and all below it are worked out once for each frame of the film, at the frame's opening: a domain
+  /// too, whose time over a whole frame, wherever the shutter opens, is the time around it at the start of the film's
+  /// frame, and then its `own_time` of that. So it counts the film's frames, where `shown_frame` counts those of the time
+  /// around the node, which begin at other moments in a layer that is late or slow; and unlike that it leaves a
+  /// `shown_frame` further out in force: in a drawing on twos it is on twos. What a frame's still shows is as if it were
+  /// not said. A reader has it so whatever domain it is in. Where no frame of the film is asked about (what a clip takes
+  /// once, a bake along a domain's own time) every instant is an opening. A number that counts is worked out so: it is
+  /// one number in a frame, while what moves it goes on.
+  /// It is for a Tracker, and for a Group that holds nothing but trackers and such groups: any other node has a place, which
+  /// what is around it can move within a frame, and is PACKAGE_INVALID.
+  at_opening:bool = false (id: 21);
 }
 
 /// A node placed by avoidance (C3 V8 M4, AD11): at frame 0 and at each re-choice pose

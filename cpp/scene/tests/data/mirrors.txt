@@ -63,14 +63,16 @@
 # sees it, and the writer takes the rows there (EvaluatedNode::along, Writer::step).
 # A Ball, and lamps for some things: the realizer names the draws that a lamp stands in and which lamps are for which draw and
 # card, as the writer's tier1 does.
-# C12 lines read (schema 69): a snapshot of a scene with lines in its space is refused, before the copies are; what a Lines
+# C12 lines read (schema 71): a snapshot of a scene with lines in its space is refused, before the copies are; what a Lines
 # shows at the opening (kLineLooks) varies beside its place and its share, and its rows as a Copies' do (varies.cpp).
-# C12 lines with C3 (schema 70; N1's read of it is owed): the rows of a Lines are followed to where their tables stand as a Copies' are,
+# C12 lines with C3 (schema 71; N1's read of it is owed): the rows of a Lines are followed to where their tables stand as a Copies' are,
 # by the same rule in every place named above and in read_graph and run_step's geometry case below.
 frame_snapshot.cpp	0b797c877605987810ae6bc9577f4e17
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
-static_path.cpp	c19d3a69faad0076b784dcd28567a54f
+# C12 (schema 68, varies.cpp written with it): a step that sees outside its domain only what goes by the film's frame
+# (Node.at_opening) does not vary within one; from frame to frame varies.cpp asks whether its own time rests (OwnTimes::rests).
+static_path.cpp	8f4c0a652a9662178b5922b007aed816
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.

@@ -557,6 +557,20 @@ def test_a_frame_alone_is_the_films(tmp_path) -> None:
     assert got["moves"] > 20 and not got["wrong"] and got["whole_same"], got
 
 
+@pytest.mark.usefixtures("needs_solver", "daemon")
+@pytest.mark.parametrize("azimuth", [lambda go: P.stops({-1: 0, go.end: 1}), lambda go: .3 + P.time(since=go.end),
+                                     lambda go: X.ago(1 + P.time() + P.time(since=go.start), .5)], ids=["stops", "since", "ago"])
+def test_a_frame_alone_is_lit_as_the_film_is_where_a_moment_says_what_the_camera_starts_as(tmp_path, azimuth) -> None:
+    """The lamps of a scene without any stand by the camera of its start, which is known once the film's times are."""
+    s = P.Scene(fps=10)
+    go = P.Wait(1)
+    s.camera.set(azimuth=azimuth(go))
+    s.add(P.Sphere())
+    s.play(go)
+    got = compare(s, Builder(tmp_path.resolve()), 3)
+    assert not got["wrong"] and not got["none"] and got["whole_same"]
+
+
 def test_a_layers_own_time_and_a_moment_ago(pld_ir) -> None:
     s = P.Scene(fps=FPS)
     inner = P.Dot([X.time(), 0, 0], key="inner")

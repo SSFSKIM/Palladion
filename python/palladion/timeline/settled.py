@@ -379,7 +379,10 @@ class Cut:
         elif world:
             value = _world(start, t.component)
         elif t.channel in ("points_box", "anchor_box"):
-            value = plain_reads._box_component(start, t.channel, t.component)
+            whole = id(start), t.channel  # read once for its six components, the edit's start being one state
+            if whole not in self.cache:
+                self.cache[whole] = start, plain_reads._box_groups(start, t.channel)
+            value = plain_reads._box_component(start, t.channel, t.component, self.cache[whole][1])
         else:
             raise _UNKNOWN
         self.cache[t] = value = self._as_found(value)

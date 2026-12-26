@@ -101,6 +101,9 @@ struct TodayRoots {
   std::function<NodeRef(GraphBuilder&)> copies{};
   /// And the one that says where its lines are in the view (view3d::kLines), of a frame that has some.
   std::function<NodeRef(GraphBuilder&)> lines{};
+  /// Adds what is laid over the frame's finished picture, and gives that back; `view`: its 3D, by the shutter's step. For
+  /// tests of what frames share, by kinds of their own. None: nothing.
+  std::function<NodeRef(GraphBuilder&, const scene::FrameDescription&, std::span<const Input> view, NodeRef picture)> over{};
   /// The cards that can be are read by the 3D view as pictures (view3d::card_pictures), kept or drawn for the frame, and
   /// not drawn from their paths there, where the registry has the nodes for it. The caller gives build_today what they are
   /// made by.

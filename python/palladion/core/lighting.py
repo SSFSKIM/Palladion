@@ -6,13 +6,15 @@ from __future__ import annotations
 
 import contextlib
 import math
+from collections.abc import Callable
+from contextvars import ContextVar
 
 import numpy as np
 
 from palladion.core import nodes as N
 from palladion.core.tables import NUMBER, ROW, Copies, Lines
 from palladion.core.timing import FLICKS_PER_SECOND
-from palladion.expr import STOPS, Expr, Op, _Eval
+from palladion.expr import MOMENTS, STOPS, Expr, Op, _Eval
 from palladion.ir import schema_fb as fb
 
 # The clean set, three large lamps that shine at the middle of what the camera first sees: where each stands, in degrees
@@ -148,12 +150,18 @@ class _Unknown(Exception):
     """A value that the properties as authored do not give."""
 
 
+# Writes a value at moments of the script out in the film's seconds, given the node that has it, where those are known.
+WRITTEN: ContextVar[Callable[[Expr, N.Node | None], Expr] | None] = ContextVar("written", default=None)
+
+
 class _Start(_Eval):
     """The value of an expression at time 0, a property that it reads being as it was authored."""
 
     def __init__(self) -> None:
         super().__init__()
         self.reading: set = set()
+        self.node: N.Node | None = None  # whose property is being read
+        self.kept: list[Expr] = []  # what `memo` names by its id
         self.unknown: dict[int, str] = {}  # and why, where that is said
 
     def at_start(self, e: Expr) -> np.float64:
@@ -189,6 +197,11 @@ class _Start(_Eval):
             return np.float64(0.0)
         if e.op in (Op.Param, Op.Column) or id(e) in self.unknown:
             raise _Unknown(self.unknown.get(id(e), ""))
+        if e.op in MOMENTS and (written := WRITTEN.get()) is not None:
+            if id(e) not in self.memo:
+                self.kept.append(new := written(e, self.node))
+                self.memo[id(e)] = self.at_start(new)
+            return self.memo[id(e)]
         if e.op == STOPS:
             try:
                 return super().value(e, frame)
@@ -209,7 +222,13 @@ class _Start(_Eval):
         values = node._props.get(prop, N.UNSET[prop])
         if not isinstance(values, tuple):
             raise _Unknown
-        return self.at_start(values[k]) if isinstance(values[k], Expr) else np.float64(values[k])
+        if not isinstance(values[k], Expr):
+            return np.float64(values[k])
+        before, self.node = self.node, node
+        try:
+            return self.at_start(values[k])
+        finally:
+            self.node = before
 
     def placed(self, node: N.Node) -> np.ndarray:
         """Its whole transform, 4 x 4."""

@@ -90,7 +90,7 @@ void tell_refusal(const std::string& why) {
 
 // Whether a package's pictures by the present renderer would leave out shadows that the loop draws here. Then what the loop
 // refuses of it stops.
-bool stops(const ChunkAsk& a, const ChunkPackage& p) { return !p.facts.casts.empty() && loop_traces_rays(a.q.roots.cache); }
+bool stops(const ChunkAsk& a, const ChunkPackage& p) { return !p.facts.casts.empty() && loop_traces_rays(); }
 // What a video of another output than sRGB cannot be asked with, by name. It has 10 bits and is the frame loop's or nobody's.
 void require_output(const ChunkAsk& a, const std::string& by, bool cache_write) {
   const ir::OutputTransform output = output_name(a.settings);
@@ -125,7 +125,7 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   const bool its_overlay = !overlay.empty() && overlay != ipc::kTodaysOverlay;  // a 2D function asked for by name: the loop's or nobody's
   // What only the loop draws goes to it whether or not a frame cache is asked for, and of a film's shots those that hold it.
   const bool needed = by.empty() && std::ranges::any_of(a.packages, [&](const ChunkPackage& p) {
-    return !the_loops_alone(p.facts, [&] { return loop_traces_rays(a.q.roots.cache); }).empty();
+    return !the_loops_alone(p.facts, [&] { return loop_traces_rays(); }).empty();
   });
   const bool ten = a.sink == "hardware" && finished(a.settings);  // its samples' bits, unless the request says
   const bool sooner = !its_overlay && !(ten && chosen_here && !kPresentStreamsTen) &&  // not at the price of two bits
@@ -374,6 +374,11 @@ class PlannedFiles final : public ChunkSupply {
   };
   const std::deque<Made>& made() const { return files_; }
 
+  std::vector<Stretch> film() const override {
+    std::vector<Stretch> out;
+    for (const PlanAhead::Part& p : parts_) out.push_back({p.package, p.first, p.count, p.mixed});
+    return out;
+  }
   std::vector<render::source::Brought> brought() override { return plan_.brought(); }
   std::vector<ChunkFile*> take(std::chrono::milliseconds most) override {
     std::vector<ChunkFile*> out;

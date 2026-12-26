@@ -518,22 +518,32 @@ def _stays_in_its_room(item) -> bool:
     return bool(np.all(needed[:2] >= kept[:2] - 1e-6) and np.all(needed[2:] <= kept[2:] + 1e-6))
 
 
-def _box_component(h, channel: str, component: int):
-    """Component (0-2 min x, y, z; 3-5 max) of the box placement reads reduce for handle `h`
-    at its base, over its anchors ("anchor_box") or every point ("points_box"): what the
-    engine's box read of its node, captured where a clip starts from the base, answers."""
+def _box_groups(h, channel: str) -> list:
+    """What placement reads reduce for handle `h` at its base, over its anchors ("anchor_box") or every point
+    ("points_box")."""
+    from .membership import steady
+
+    groups = []
+    with steady():
+        for m in _drawing(h):
+            try:
+                groups += [g for g in m._placed_groups(channel == "anchor_box") if len(g[0])]
+            except _NotNumbers:
+                if not _stays_in_its_room(m):
+                    raise
+    if not groups:
+        raise _NotNumbers
+    return groups
+
+
+def _box_component(h, channel: str, component: int, groups: list | None = None):
+    """Component (0-2 min x, y, z; 3-5 max) of the box of `_box_groups` (`groups`, where the caller has them): what
+    the engine's box read of its node, captured where a clip starts from the base, answers."""
     from .placement import _end
     from .values import lin_reduce
 
-    groups = []
-    for m in _drawing(h):
-        try:
-            groups += [g for g in m._placed_groups(channel == "anchor_box") if len(g[0])]
-        except _NotNumbers:
-            if not _stays_in_its_room(m):
-                raise
-    if not groups:
-        raise _NotNumbers
+    if groups is None:
+        groups = _box_groups(h, channel)
     d, low = component % 3, component < 3
     return lin_reduce([_end(a, off, d, low) for a, off in groups], low).value()
 
