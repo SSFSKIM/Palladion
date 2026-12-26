@@ -51,13 +51,13 @@ float2 broughtBy(uint2 p) {
 float kept(uint2 p) {
     const float2 mine = broughtBy(p);
     if (mine.y >= kCarried || !(mine.x > 0.0)) return 1.0;
-    float most = 0.0;
+    float most = -1.0;
     for (int y = max(int(p.y) - 1, 0); y <= min(int(p.y) + 1, int(g.height) - 1); ++y)
         for (int x = max(int(p.x) - 1, 0); x <= min(int(p.x) + 1, int(g.width) - 1); ++x) {
             const float2 beside = broughtBy(uint2(x, y));
             if (beside.y >= kCarried) most = max(most, beside.x / float(max(samplesAt(uint2(x, y)), 1u)));
         }
-    return most > 0.0 ? min(most * float(samplesAt(p)) / mine.x, 1.0) : 1.0;
+    return most >= 0.0 ? min(most * float(samplesAt(p)) / mine.x, 1.0) : 1.0;
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
