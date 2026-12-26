@@ -55,7 +55,8 @@ struct AirShot {
   D3 dolly{}, drift{};
   double spin = 0;
   int instant = -1;  // of the steps, this alone
-  std::array<float, 2> shift{};  // of the lens, in heights of the picture
+  std::array<float, 2> shift{};  // of the lens, in heights of the picture,
+  std::array<double, 2> slide{};  // and how far that goes within the shutter
 };
 constexpr double kEye = 9, kFov = .9, kFar = 100, kOrtho = 8.1;  // so that no cube ends right at a sample
 
@@ -100,7 +101,8 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     const double t = when(k), c = std::cos(t * s.pan), q = std::sin(t * s.pan);
     const D3 eye = t * s.dolly + D3{0, 0, kEye};
     v.steps.push_back({{float(c), 0, float(-q), 0, 0, 1, 0, 0, float(q), 0, float(c), 0, float(-(c * eye[0] + q * eye[2])), float(-eye[1]), float(q * eye[0] - c * eye[2]), 1},
-                       s.ortho ? schema::Projection::Orthographic : schema::Projection::Perspective, s.ortho ? 0 : float(kFov), s.ortho ? float(kOrtho) : 0, .1f, float(kFar), s.shift});
+                       s.ortho ? schema::Projection::Orthographic : schema::Projection::Perspective, s.ortho ? 0 : float(kFov), s.ortho ? float(kOrtho) : 0, .1f, float(kFar),
+                       {float(s.shift[0] + t * s.slide[0]), float(s.shift[1] + t * s.slide[1])}});
   }
   b.view(v);
   for (const Cube& c : s.cubes) {
@@ -431,6 +433,8 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
       {"a bright lamp in a shown mist", {with_glass(), {density(Kind::Halo, false, kScene, {1, .8f, .5f}, 30, placed({.4, .2, -1}, {3, 3, 3}), .1f), density(Kind::Haze, true, kShown, {.05f, .06f, .08f}, .22f, {})}}},
       {"a moved lens", {.cubes = with_glass(), .air = {low(kShown), halo(kShown), puff(kShown, 1.6, 1), cone(kShown, .25f)}, .shift = {.2f, -.15f}}},
       {"a moved lens, parallel lines of sight", {.cubes = with_glass(), .air = {low(kShown), halo(kShown), puff(kShown, 1.6, 1)}, .ortho = true, .shift = {-.2f, .1f}}},
+      {"a moved lens, a cloud and glass", {.cubes = with_glass(), .air = {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap)}, .shift = {.2f, -.15f}}},
+      {"a moved lens, a cloud and a mist, parallel lines of sight", {.cubes = with_glass(), .air = {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap, 2), puff(kShown, 1.6, 1)}, .ortho = true, .shift = {-.2f, .1f}}},
       {"both kinds", {with_glass(), {glow(kScene, 1.2, .6), even(kShown), low(kScene), halo(kShown)}}},
       {"a cloud over nothing", {{}, {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap)}}},
       {"a cloud and glass", {with_glass(), {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap)}}},
@@ -518,6 +522,7 @@ TEST(AirGpu, ABlurredCloudIsTheMeanOfItsInstants) {
     U walks;  // at the most
   };
   const auto even = density(Kind::Haze, true, kShown, {.6f, .62f, .7f}, .05f, {});
+  const auto mist = density(Kind::Ball, true, kShown, {.8f, .6f, .5f}, 2, placed({-2.6, -1.2, 1}, {1.3, 1.3, 1.3}));
   for (auto [name, s, walks] : std::vector<Case>{{"at rest", {.cubes = kSolids, .air = {heap()}}, 1},
                                                  {"it goes by", {.cubes = kSolids, .air = {heap()}, .drift = {1.2, .3, 0}}, 1},
                                                  {"dense, and turning", {.cubes = with_glass(), .air = {heap(4)}, .spin = .15}, 2},
@@ -528,6 +533,13 @@ TEST(AirGpu, ABlurredCloudIsTheMeanOfItsInstants) {
                                                  {"the camera turns, glass and haze", {.cubes = with_glass(), .air = {heap(), even}, .pan = .12}, 1},
                                                  {"the camera goes past it", {.cubes = kSolids, .air = {heap()}, .dolly = {.8, 0, 0}}, 1},
                                                  {"the camera goes into it", {.cubes = kSolids, .air = {heap(.3f)}, .dolly = {0, 0, -14}}, 5},
+                                                 {"a moved lens, it goes by", {.cubes = kSolids, .air = {heap(), even, mist}, .drift = {1.2, .3, 0}, .shift = {.2f, -.15f}}, 1},
+                                                 {"a moved lens, the camera goes past", {.cubes = kSolids, .air = {heap(), mist}, .dolly = {.8, 0, 0}, .shift = {.2f, -.15f}}, 1},
+                                                 {"a moved lens, one before another", {.cubes = kSolids, .air = {cloud(kShown, {.9f, .92f, .95f}, 9, {{{-.6f, 0, 2.5f}, 1}, {{.7f, .1f, -3}, 1.4f}}), mist}, .dolly = {1.5, 0, 0}, .shift = {.2f, -.15f}}, 4},
+                                                 {"a lens that moves", {.cubes = kSolids, .air = {heap(), mist}, .shift = {.1f, -.1f}, .slide = {.12, .08}}, 1},
+                                                 {"a lens that moves, the camera turns", {.cubes = kSolids, .air = {heap(), mist}, .pan = .12, .shift = {.1f, -.1f}, .slide = {.1, .08}}, 2},
+                                                 {"parallel, a lens that moves", {.cubes = kSolids, .air = {heap(), mist}, .ortho = true, .drift = {.4, .1, 0}, .shift = {-.15f, .1f}, .slide = {.12, .08}}, 1},
+                                                 {"parallel, a moved lens, turning", {.cubes = kSolids, .air = {heap(2), mist}, .ortho = true, .spin = .15, .shift = {-.15f, .1f}}, 4},
                                                  {"it leaves the picture", {.cubes = kSolids, .air = {cloud(kShown, {.9f, .92f, .95f}, .8f, {{{0, 0, 0}, 1.5f}}, 4, placed({9.72, 0, 0}, {1, 1, 1}))}, .drift = {.1, 0, 0}}, 1}}) {
     SCOPED_TRACE(name);
     s.width = 320, s.height = 180, s.steps = kSteps;
@@ -553,7 +565,7 @@ TEST(AirGpu, ABlurredCloudIsTheMeanOfItsInstants) {
     const double rms = std::sqrt(sum / (.75 * double(light.size())));
     std::printf("[air] blurred, %-32s %zu walks; of 255: rms %.3f, most %.1f at %zu,%zu, %zu over 3\n", name, read.size(), rms, most, at % s.width, at / s.width, far);
     if (const char* to = std::getenv("PLD_AIR_OUT"))
-      if (std::FILE* f = std::fopen((std::string(to) + "/blur-" + std::to_string(read.size()) + "-" + std::string(name).substr(0, 9) + ".ppm").c_str(), "wb")) {
+      if (std::FILE* f = std::fopen((std::string(to) + "/blur-" + std::to_string(read.size()) + "-" + std::string(name) + ".ppm").c_str(), "wb")) {
         std::fprintf(f, "P6 %u %u 255\n", s.width, 2 * s.height);
         for (std::size_t i = 0; i < light.size(); i += 4) std::fwrite(&blurred[i], 1, 3, f);
         for (std::size_t i = 0; i < light.size(); ++i)
