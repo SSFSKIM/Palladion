@@ -58,6 +58,13 @@ bool is_under(const Nodes& nodes, std::uint32_t i, std::int32_t of) {
   while (at >= 0 && at != of) at = nodes[std::size_t(at)].parent;
   return at == of;
 }
+/// Whether a node is hidden, by itself or by what it lies in, at every moment.
+inline bool never_shown(const SceneEvaluator::Impl& e, std::uint32_t i) {
+  constexpr std::size_t kVisible = std::size_t(schema::PropertyId::Visible);
+  for (std::int32_t at = std::int32_t(i); at >= 0; at = e.nodes[std::size_t(at)].parent)
+    if (const NodePrep& p = e.nodes[std::size_t(at)]; p.track[kVisible] < 0 && !p.base[kVisible].program && p.base[kVisible].values[0] == 0) return true;
+  return false;
+}
 /// A sky's picture in some 500 parts, for what is wanted of all of it together.
 std::vector<NodePrep::SkyImage::Part> sky_parts(const schema::ImageData&, std::span<const std::array<double, 5>> caps);
 /// The picture, turned, as the three radiances of a Sky (overhead, at the horizon, from the ground) whose upper half gives as
@@ -133,7 +140,8 @@ class LightSteps {
   /// `lights`: the scene's Light nodes in node order. `all`: for what follows all the light from thing to thing: a sky gives
   /// all of its own, and there is no fill.
   LightSteps(const SceneEvaluator::Impl& e, std::span<const std::uint32_t> lights, bool all = false) : e_(e), sent_on_(e.sent && !all) {
-    for (const std::uint32_t i : lights)
+    for (const std::uint32_t i : lights) {
+      if (never_shown(e, i)) continue;  // a light that a view leaves out: it is there for whoever reads it, and lights nothing
       if (const auto kind = e.nodes[i].light; all && kind == Kind::Fill) continue;
       else if (ir::is_lamp(kind))
         lamps_.push_back({i, {}});
@@ -141,6 +149,7 @@ class LightSteps {
         around_.push_back(i), alone_ = alone_ && kind == Kind::Fill && e.nodes[i].automatic, automatic_ = automatic_ || (kind == Kind::Fill && e.nodes[i].automatic),
         sky_sends_ = sky_sends_ || (kind != Kind::Fill && e.nodes[i].casts_shadows),
         parted_ = parted_ || e.nodes[i].parted || e.nodes[i].track[std::size_t(P::LightSpecular)] >= 0 || e.nodes[i].track[std::size_t(P::LightDiffuse)] >= 0;
+    }
     if (!e.sent || all) return;  // what surfaces send on is among all the light that is followed
     for (const SentLight::Light& l : e.sent->lights)
       if (l.of == SentLight::Of::Lamp) from_.push_back(std::size_t(std::ranges::find(lamps_, l.node, &Lamp::node) - lamps_.begin()));

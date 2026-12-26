@@ -97,6 +97,7 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin, BendMixin):
     _settle_form = None
     _base_warp_scene = None
     _layout_method = None
+    _takes_room = None  # of what is drawn to the room it is given, not scaled to it: `(area) -> itself`
     _held_handles = MappingProxyType({})
 
     def __init__(self, node: Node | None = None, **manim_kwargs):
@@ -426,7 +427,8 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin, BendMixin):
         the same: after `camera.travel(8)`, `at_distance(24)` is 16 ahead of it. `seen_at` names another moment, `move.end` or
         seconds, whose picture you lay it out in; its distance is counted from where the camera is then.
         `motion_blur`: whether motion blurs it; unless said, what only the camera moves blurs, and what moves or changes shape
-        by itself stays sharp.
+        by itself stays sharp. With `True` it is blurred by its own movement too, a group's as well as one object's: `True` on a card
+        with its lettering blurs both as the card turns. Parts that go each its own way are sharp in themselves.
 
         Half-transparent things in the world mix as light does, so mist or a glass pane looks lighter there than flat: give it
         less opacity."""
@@ -534,6 +536,11 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin, BendMixin):
     def _owns_members(self) -> bool:
         """An owner's members' nodes are its node's children: they come with it."""
         return False
+
+    def _room_box(self):
+        """The box (lo, hi) in its own coordinates of an object that an edit under `.animate` may size otherwise than by its node's
+        transform (a map, whose view opens it), as the edits made so far have it; None of every other."""
+        return None
 
     def _base_box(self, which: str):
         """`(lo, hi)`, two 3-lists of numbers in this handle's own coordinates (where its

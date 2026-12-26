@@ -156,6 +156,12 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
 
 // ------------------------------------------------------------------ evaluation
 
+std::size_t Program::graph_nodes() const {
+  std::size_t n = 0;
+  for (const Node& x : nodes_) n = std::max(n, std::size_t(x.graph_index) + 1);
+  return n;
+}
+
 Program::Split Program::split() const {
   Split out{*this, *this};
   // What reads a parameter, itself or through its operands (a loop's include its updates).

@@ -819,7 +819,14 @@ class Runner:
     def sheet(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, cache: bool = True,
               frames: list[int] | None = None, first_cell: int = 1, run: tuple[int, int] | None = None) -> bool:
         """At most twelve even cells; with `run`, from its first frame to its last, or
-        one for each of `frames`: these two captioned, and numbered from `first_cell`."""
+        one for each of `frames`: these two captioned, and numbered from `first_cell`. A run that goes past the
+        scene's end stops there, saying so."""
+        if run and (frames_built := next((j["frames"] for j in reversed(self.report["jobs"]) if j["job"] == "build"), 0)):
+            last = frames_built - 1
+            if run[1] > last:
+                print(f"palladion: --strip {run[0]}-{run[1]} is past the scene's last frame, {last}: this is "
+                      f"{min(run[0], last)}-{last}", file=sys.stderr)
+                run = min(run[0], last), last
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
         ph, by = b.CreateString(self.package_hash), b.CreateString(renderer_asked())
@@ -1932,6 +1939,10 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                     drawn = False
                 if not drawn and not of_film:  # a film asks for its picture again, once it knows what it shows
                     status = EXIT_ERROR
+                if drawn and things is None and not of_film:
+                    from .exposure import suggest, unstated
+                    if unstated(scene):
+                        suggest(runner, package, flags.preset, flags.at)
             if things is not None:
                 try:
                     named = things.nodes(flags.measure_exposure) if flags.measure_exposure else []

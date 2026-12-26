@@ -65,6 +65,9 @@ void each_moving(const SceneEvaluator::Impl& e, std::uint32_t read, F&& take) {
       return;
     }
     case S::ReadChannel::World: up_from(std::int32_t(r.node), r.frame); return;
+    case S::ReadChannel::RigNumber:
+      if (e.nodes[r.node].rig->timed) take(r.node);
+      return;
     case S::ReadChannel::Seen:
     case S::ReadChannel::PlaceIn: {
       // How a layer is laid out is the same at all times (captures.h): what differs is what places the eye or the two nodes,

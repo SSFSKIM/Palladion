@@ -299,6 +299,41 @@ std::string shipped_ray(const Kernel& k, const std::string& values, const std::s
          "}\n";
 }
 
+/// A paint at one point.
+std::string examined_paint(const Kernel& k, const std::string& values, const std::string& fill) {
+  std::string s = "struct PldPush { uint pldPoint[" + std::to_string(std::uint32_t(kPaintWords)) + "]; " + values +
+                  "DescriptorHandle<RWTexture2D<float4>> output; Tex2D input; };\n"
+                  "[[vk::push_constant]] ConstantBuffer<PldPush> pldPush;\n"
+                  "[shader(\"compute\")] [numthreads(1, 1, 1)]\n"
+                  "void " + kEntry + "(uint3 t : SV_DispatchThreadID) {\n"
+                  "    if (pldPush.pldPoint[" + std::to_string(std::uint32_t(kPaintAsks)) + "] != 0u) {\n"
+                  "        pldPush.output[t.xy] = asfloat(uint4(" + k.type_name + "::reads, 0u, 0u, 0u));\n"
+                  "        return;\n"
+                  "    }\n"
+                  "    " + k.type_name + ".Params p;\n" + fill + "    PaintPoint at = PaintPoint(";
+  wire::FieldT two;
+  two.type = kFloat, two.size = 2;
+  for (std::uint32_t part = 0; part < 6; ++part) s += (part ? ", " : "") + value(two, "pldPush.pldPoint", 2 * part);
+  return s + ");\n    pldPush.output[t.xy] = " + k.type_name + "::eval(p, at, pldPush.pldPoint[" + std::to_string(std::uint32_t(kPaintSeed)) + "]);\n}\n";
+}
+
+/// And the picture of it.
+std::string shipped_paint(const Kernel& k, const std::string& values, const std::string& pushed, const std::string& fill) {
+  return "struct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n"
+         "struct PldPush { float4 turn; float4 from; float4 boxTurn; uint width; uint rows; uint first; uint seed; PldValues* pldValues; " + pushed + "uint2* output; };\n"
+         "[[vk::push_constant]] ConstantBuffer<PldPush> pldPush;\n"
+         "[shader(\"compute\")] [numthreads(8, 8, 1)]\n"
+         "void " + kEntry + "(uint3 t : SV_DispatchThreadID) {\n"
+         "    if (t.x >= pldPush.width || t.y >= pldPush.rows) return;\n"
+         "    const uint2 xy = uint2(t.x, pldPush.first + t.y);\n"
+         "    const float4 a = pldPush.turn, b = pldPush.boxTurn, from = pldPush.from;\n"
+         "    " + k.type_name + ".Params p;\n" + fill +
+         "    const PaintPoint at = PaintPoint(a.xy * float(xy.x) + a.zw * float(xy.y) + from.xy, a.xy, a.zw, b.xy * float(xy.x) + b.zw * float(xy.y) + from.zw, b.xy, b.zw);\n"
+         "    const uint4 v = uint4(saturate(" + k.type_name + "::eval(p, at, pldPush.seed)) * 65535.0 + 0.5);\n"
+         "    pldPush.output[xy.y * pldPush.width + xy.x] = uint2(v.x | v.y << 16, v.z | v.w << 16);\n"
+         "}\n";
+}
+
 std::string head(const Kernel& k) { return "import palladion.shader;\nimport palladion.graph.rounding;\nimport palladion.graph.tables;\nimport \"" + k.module_path + "\";\n" + kSetters; }
 
 /// What of a block holds the values and the handles, and the statements that fill Params from it.
@@ -345,20 +380,21 @@ std::string table_type(const wire::FieldT& f, const Table& t) {
 
 Block block_of(const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool repeats, std::uint8_t point) {
   Block b;
-  b.repeats = repeats, b.surface = on_surface(point), b.painted = point == kPainted, b.space = point == kAlongRay;
+  b.repeats = repeats, b.surface = on_surface(point), b.painted = point == kPainted, b.paint = point == kPaint, b.space = point == kAlongRay;
   for (const auto& f : fields) {
     if (numbers(f->type)) b.words += std::uint32_t(f->size) * f->elements;
     else if (grid_axes(f->type)) b.words += grid_words(f->type), b.handles += kGridTextures;
     else ++b.handles, b.textures += f->type != kSampler;
   }
   b.words += b.words & 1;  // a handle lies on 8 bytes
-  b.far = b.surface || b.space || 4 * b.words + 8 * b.handles > b.most_bytes();
+  b.far = b.surface || b.paint || b.space || 4 * b.words + 8 * b.handles > b.most_bytes();
   return b;
 }
 
 const char* kernel_name(Point p, Format f, bool repeats) {
   if (p == kMaterial) return surface_kernel();  // found_points.slang's and material_points.slang's layout
   if (p == kPainted) return "painted_surface.v3";
+  if (p == kPaint) return "paint.v1";
   if (p == kAlongRay) return "along_ray.v1";
   if (repeats) return p != kDataTexel ? "frame_passes" : f <= kHalf4 ? "data_passes.half" : "data_passes";
   return p == kFrameEffect ? "frame_effect" : p == kFrameFilter ? "frame_filter" : f <= kHalf4 ? "data_texel.half" : "data_texel";
@@ -370,6 +406,7 @@ std::string wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::Fie
   const Block b = block_of(fields, k.repeats, k.point);
   const auto [values, pushed, fill] = filling(b, fields, tables, far, surface);
   if (surface) return head(k) + "import palladion.graph.material_points;\n" + (far && k.point == kMaterial ? "import palladion.graph.found_points;\n" : "") + (far ? shipped_surface(k, values, fill) : examined_surface(k, values, fill));
+  if (b.paint) return head(k) + (far ? shipped_paint(k, values, pushed, fill) : examined_paint(k, values, fill));
   if (b.space) return head(k) + "import palladion.graph.space_rays;\n" + (far ? shipped_ray(k, values, pushed, fill) : examined_ray(k, values, fill));
   const std::string texel = k.point == kDataTexel ? texels[k.format] : "float4";
   std::string s = head(k);

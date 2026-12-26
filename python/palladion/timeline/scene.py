@@ -430,6 +430,8 @@ class Scene:
                 a.length = _length(run_time, "s.play(run_time=)")
             if rate_func is not None:
                 a.rate_func = rate_func
+            if hasattr(a, "_takes"):
+                a.length  # noqa: B018 -- of a camera's move by its pace: what is wrong with that is said at this line
         item = animations[0] if len(animations) == 1 else Parallel(*animations)
         if item._delay is not None:
             item = Sequential(item)
@@ -1201,6 +1203,7 @@ class Scene:
         from palladion.mobject.membership import reachable
         from palladion.mobject.spin import stand_apart
 
+        from palladion.mobject import inset
         from palladion.mobject.world import wanted
 
         layers = wanted(self)
@@ -1209,6 +1212,11 @@ class Scene:
             camera._begin(layers)
         if camera is not None and camera._posed and not any(m is camera for m in self._handles):
             self._handles.append(camera)  # there from the first frame, as the scene's own camera is
+        if seen_by := inset.cameras(self):
+            self.camera._posed = True  # among several the package names the scene's own
+            self._handles.extend(c for c in seen_by if not any(m is c for m in self._handles))
+            for c in seen_by[1:]:
+                c._begin_beside(self, layers)
         from palladion.mobject.cuts import standing
 
         self._handles += standing(self._handles, self._timeline_handles())  # as is what cuts from where it stands

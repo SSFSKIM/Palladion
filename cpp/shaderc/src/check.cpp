@@ -210,6 +210,29 @@ RayAsked ray_asked(std::uint32_t k, const std::vector<float>& box) {
   o.where = "along a ray from (" + shown(from[0]) + ", " + shown(from[1]) + ", " + shown(from[2]) + ") towards (" + shown(way[0]) + ", " + shown(way[1]) + ", " + shown(way[2]) + "), between the distances " + shown(words[6]) + " and " + shown(words[7]);
   return o;
 }
+
+/// A place that a shape's paint is asked for: in the middle of its box, at its corners, in it and round it; the shape as large as a
+/// letter or as the frame, near the scene's middle or far from it, upright, turned or mirrored, seen from so close by that a
+/// pixel is nothing of it or so far that it is within one.
+struct PlaceOfPaint {
+  std::array<std::uint32_t, kPaintWords> words{};
+  std::string where;
+};
+PlaceOfPaint paint_place(std::uint32_t k) {
+  Random r{hashed(k, 7, 13)};
+  static constexpr float kSides[] = {2, 0.3f, 8, 0.05f, 100}, kSteps[] = {0.003f, 0.05f, 1e-5f, 0.5f, 2};
+  static constexpr float kFixed[][2] = {{0.5f, 0.5f}, {0, 0}, {1, 1}, {1, 0}, {0, 1}};
+  const float wide = kSides[k % 5], high = k % 3 ? wide * (0.2f + r.unit()) : wide, turn = k % 4 < 2 ? 0 : 6.2831853f * r.unit(), flip = k % 7 == 6 ? -1.0f : 1.0f;
+  const float x0 = k % 3 == 0 ? -wide / 2 : 20 * r.unit() - 10, y0 = k % 3 == 0 ? -high / 2 : 10 * r.unit() - 5;
+  const float u = k < 5 ? kFixed[k][0] : k % 2 ? r.unit() : 2 * r.unit() - 0.5f, v = k < 5 ? kFixed[k][1] : k % 2 ? r.unit() : 2 * r.unit() - 0.5f;
+  const float step = wide * kSteps[(k / 5 + k) % 5], c = std::cos(turn), s = std::sin(turn);
+  const std::array<float, 2> x = {flip * step * c, flip * step * s}, y = {step * s, -step * c};
+  const float all[kPaintSeed] = {x0 + u * wide, y0 + v * high, x[0], x[1], y[0], y[1], u, v, x[0] / wide, x[1] / high, y[0] / wide, y[1] / high};
+  PlaceOfPaint p;
+  for (std::size_t i = 0; i < std::size(all); ++i) p.words[i] = bits(all[i]);
+  p.where = "at (" + shown(all[0]) + ", " + shown(all[1]) + "), which is (" + shown(u) + ", " + shown(v) + ") of the shape's box, with pixels " + shown(step) + " wide";
+  return p;
+}
 constexpr std::uint32_t kLeastFilm = 360;  // rows of the smallest film
 
 class Shader {
@@ -301,7 +324,7 @@ class Shader {
   }
   std::uint64_t spent() const { return spent_; }
 
-  /// Its steps are with those of the textures it had made. `x` of what is on a surface: which point.
+  /// Its steps are with those of the textures it had made. `x` of what is on a surface, or a shape's paint: which point.
   Outcome at(const std::vector<std::uint32_t>& words, std::uint32_t reach, std::uint32_t x, std::uint32_t y, std::uint32_t colour) {
     std::vector<std::uint32_t> push(block_.leaves());
     if (block_.surface) {
@@ -311,6 +334,10 @@ class Shader {
     } else if (block_.space) {
       std::ranges::copy(ray_asked(x, q_.box).words, push.begin());
       push[kRaySeed] = q_.seed;
+      x = y = 0;
+    } else if (block_.paint) {
+      std::ranges::copy(paint_place(x).words, push.begin());
+      push[kPaintSeed] = q_.seed;
       x = y = 0;
     } else {
       push[2] = q_.width;  // the region: the whole
@@ -529,7 +556,7 @@ class Check {
     // The corners and the middle, then anywhere; each on another colour.
     std::vector<std::array<std::uint32_t, 2>> places = {{q_.width / 2, q_.height / 2}, {0, 0}, {q_.width - 1, q_.height - 1}, {q_.width - 1, 0}, {0, q_.height - 1}};
     while (places.size() < 64) places.push_back({random_.below(q_.width), random_.below(q_.height)});
-    if (on_surface(q_.point) || space())
+    if (on_surface(q_.point) || space() || paint())
       for (std::uint32_t k = 0; k < places.size(); ++k) places[k] = {k, 0};
     const bool any = std::any_of(q_.fields.begin(), q_.fields.end(), [](const auto& f) { return f->ranged; });
     // Every moment at a few places before any at more, and the ranges have a part of the steps for themselves. The more moments,
@@ -675,11 +702,12 @@ class Check {
     out_->steps += o.steps;
     ++out_->runs;
     if (shader_.absent()) return;
-    const std::string where = on_surface(q_.point) || space() ? (space() ? ray_asked(p[0], q_.box).where : surface_point(p[0], q_.reads).where) + (with.empty() ? "" : ", with " + with) : "at " + std::string(shader_.effect() ? "pixel " : "texel ") + std::to_string(p[0]) + ", " + std::to_string(p[1]) + " of " + std::to_string(q_.width) + " x " +
+    const std::string where = on_surface(q_.point) || space() || paint() ? (space() ? ray_asked(p[0], q_.box).where : paint() ? paint_place(p[0]).where : surface_point(p[0], q_.reads).where) + (with.empty() ? "" : ", with " + with) : "at " + std::string(shader_.effect() ? "pixel " : "texel ") + std::to_string(p[0]) + ", " + std::to_string(p[1]) + " of " + std::to_string(q_.width) + " x " +
                               std::to_string(q_.height) + (shader_.effect() && colour < kColours ? ", on the colour " + colour_text(p, colour) : "") + (with.empty() ? "" : ", with " + with);
-    judge(o, where, shader_.effect());
+    judge(o, where, shader_.effect() || paint());
   }
   bool space() const { return q_.point == kAlongRay; }
+  bool paint() const { return q_.point == kPaint; }
   void judge(const Outcome& o, const std::string& where, bool colour) {
     if (o.fault) return say(*o.fault, where);
     for (const auto& odd : o.odd)

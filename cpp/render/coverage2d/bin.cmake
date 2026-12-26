@@ -1,4 +1,4 @@
-pld_library(pld_coverage2d_bin SOURCES src/bin.cpp src/paths.cpp PUBLIC_DEPS pld_coverage2d_cpu)
+pld_library(pld_coverage2d_bin SOURCES src/bin.cpp src/seen.cpp src/paths.cpp PUBLIC_DEPS pld_coverage2d_cpu)
 pld_test(pld_coverage2d_bin_test SOURCES tests/bin_test.cpp DEPS pld_coverage2d_bin)
 add_executable(pld_coverage2d_bin_gpu_test tests/bin_gpu_test.cpp)
 target_link_libraries(pld_coverage2d_bin_gpu_test PRIVATE pld_coverage2d_bin pld_coverage2d_bin_shaders

@@ -11,7 +11,7 @@ namespace palladion::shaderc {
 /// The values of schema::ShaderFieldType, ShaderPoint and TexelFormat (cpp/ir/schema/package.fbs), which the build job
 /// asserts are these.
 enum FieldType : std::uint8_t { kFloat, kInt, kUint, kBool, kTexture, kTextureUint, kSampler, kField1, kField2, kField3 };
-enum Point : std::uint8_t { kDataTexel, kFrameEffect, kFrameFilter, kMaterial, kPainted, kAlongRay = 6 };
+enum Point : std::uint8_t { kDataTexel, kFrameEffect, kFrameFilter, kMaterial, kPainted, kPaint, kAlongRay };
 constexpr bool on_surface(std::uint8_t point) { return point == kMaterial || point == kPainted; }
 enum Format : std::uint8_t { kHalf, kHalf2, kHalf4, kFloat1, kFloat2, kFloat4, kUint1, kUint2, kUint4 };
 
@@ -33,6 +33,12 @@ enum Format : std::uint8_t { kHalf, kHalf2, kHalf4, kFloat1, kFloat2, kFloat4, k
 /// (space_rays.slang): it is pushed the addresses of what it is handed and of its records, the values', with the handles of the
 /// samplers and the grids, the picture's handle and those of its textures. The one that is examined is asked for one ray, which
 /// it is pushed (RayWord).
+///
+/// A shape's paint too runs in one of two kernels. The one that is shipped writes a picture, the one that is examined paints one
+/// point, which it is pushed (PaintWord). A picture is 16 bits a number, four to a pixel, row after row in memory, and the 128
+/// bytes pushed are: a float4 of how a place goes with x and with y, one of where the place and its share of the box are at
+/// the first pixel, one of how that share goes with x and y; the picture's width, how many rows and from which, the seed;
+/// the address of the values, with the handles of the samplers and the grids; those of its textures; the picture's address.
 ///
 /// A field that is numbers on a grid is given in words, which follow those of the numbers (scene::field_words), and four
 /// textures, whose handles stand with the samplers': the package holds them, so a frame knows them before it is recorded.
@@ -69,13 +75,15 @@ constexpr std::uint32_t kLampWords = 12, kArrivingWords = kMostLamps * kLampWord
 enum PointWord : std::uint32_t { kPointOwnX = 12, kPointNormal = 18, kPointFront = 33, kPointUv = 34, kPointUv2 = 40, kPointColor = 46, kPointValue = 50, kPointTangent = 51, kPointBase = 55, kPointFrame = 58, kPointCut = 59, kPointInsideGiven = 60, kPointAsks = 61, kPointOne = 62, kPointWords = 63 };
 
 enum RayWord : std::uint32_t { kRayFrom = 0, kRayTowards = 3, kRayNear = 6, kRayFar, kRayWidth, kRaySpread, kRayOpening, kRaySharp, kRayFirst, kRaySeed, kRayAsks, kRayWords };  // kRayAsks: 1 where the kernel is to say whether it is asked once
+/// Of a shape's paint: the place, its share of the box, and what each changes by to the next pixel in x and y; then these.
+enum PaintWord : std::uint32_t { kPaintSeed = 12, kPaintAsks = 13, kPaintWords = 14 };
 
 struct Block {
-  bool repeats = false, surface = false, painted = false, space = false;
+  bool repeats = false, surface = false, painted = false, paint = false, space = false;
   std::uint32_t words = 0;    // of numbers, with one unused where their count is odd
   std::uint32_t handles = 0, textures = 0;  // the textures among them that a frame may have made
   bool far = false;
-  std::uint32_t wrapper_words() const { return painted ? kPointWords + kArrivingWords : surface ? kPointWords : space ? kRayWords : repeats ? kRepeatWords : 8; }
+  std::uint32_t wrapper_words() const { return painted ? kPointWords + kArrivingWords : surface ? kPointWords : paint ? kPaintWords : space ? kRayWords : repeats ? kRepeatWords : 8; }
   std::uint32_t wrapper_handles() const { return repeats ? 3 : 2; }
   std::uint32_t most_bytes() const { return 4 * (kPushedWords - wrapper_words() - 2 * wrapper_handles()); }
   std::uint32_t most_textures() const { return most_bytes() / 8 - 1; }  // beside an address

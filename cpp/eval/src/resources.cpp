@@ -11,6 +11,7 @@
 
 #include "palladion/eval/expr_path.h"
 #include "palladion/eval/linear_path.h"
+#include "palladion/eval/mapped_path.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
 
@@ -269,11 +270,19 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
                  " (node " + std::to_string(i) + ")" + which + ": " + why);
       };
       linear(path->source_as_LinearPath(), "");
+      const auto mapped = [&](const S::MappedPath* m, const std::string& which) {
+        if (!m) return;
+        if (auto why = mapped_path_refusal(*m, count, resource); !why.empty())
+          refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
+                 " (node " + std::to_string(i) + ")" + which + ": " + why);
+      };
+      mapped(path->source_as_MappedPath(), "");
       if (const auto* s = path->source_as_PathSwitch(); s && s->alternates())
         for (std::uint32_t k = 0; k < s->alternates()->size(); ++k) {
           const S::PathAlternate& a = *s->alternates()->Get(k);
           const std::string which = "'s alternate " + std::to_string(k + 1);
           linear(a.source_as_LinearPath(), which);
+          mapped(a.source_as_MappedPath(), which);
           if (const auto* e = a.source_as_ExprPath())
             if (auto why = expr_path_refusal(*e, count, resource); !why.empty())
               refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
@@ -298,6 +307,9 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
     } else if (const S::Surface* s = n.kind_as_Surface()) {
       if (const auto* m = s->source_as_MeshResource()) check(m->data(), "mesh", mesh_data_problem);
       if (const auto* m = s->source_as_SampledMesh()) check(m->mesh(), "mesh", shape_mesh_problem);
+      if (const auto* m = s->source_as_SkinnedMesh()) (m->mesh() ? check(m->mesh(), "mesh", shape_mesh_problem) : void()), check(m->skin(), "skin", skin_data_problem);
+    } else if (const S::Rig* rig = n.kind_as_Rig()) {
+      check(rig->program(), "program", rig_program_problem);
     } else if (const S::ImagePaint* image = n.kind_as_ImagePaint()) {
       if (image->footage() == 0xFFFFFFFFu) check(image->data(), "image", image_data_problem);
     } else if (const S::Light* light = n.kind_as_Light(); light && light->picture()) {

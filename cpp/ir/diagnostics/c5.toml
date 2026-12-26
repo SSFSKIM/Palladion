@@ -103,3 +103,8 @@ fix = "Give what the message asks for; and draw a film that has a glow, a haze o
 severity = "error"
 summary = "Something that bends holds what cannot bend yet: a line drawn in space, an image by a second set of coordinates, or a function that reads a grid of numbers at the place it is told."
 fix = "Give a line in space a thickness, name what is to go along in one piece as stiff=, and read what was measured as curves of numbers, X.sampled(X.SampledTable(low, high, numbers), x)."
+
+[RIG_INVALID]
+severity = "error"
+summary = "A figure's rig, which bends its meshes and moves what it holds, does not hang together: no program, values for other inputs than it is told, or a number asked of it that it has not. The message names the rig and what is wrong."
+fix = "A rig is written by the SDK from a figure's file: import the figure again, and say which figure it was if that does not help."
