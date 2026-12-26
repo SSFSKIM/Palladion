@@ -312,7 +312,7 @@ static const uint kItems = 12u, kNone = 0xFFFFFFFFu;
 
 // The pixels of a tile that ask their looks are answered by all of its lanes together, a look each, a few pixels at a time. What
 // they tell one another lies where the reads of a layer that moves lie else (world_shutter.slang), which are done with by then.
-static const uint kTold = 12u, kSummed = 12u;  // words, of each of a pixel's things: what is told of it, and what comes back
+static const uint kTold = 12u, kSummed = 15u;  // words, of each of a pixel's things: what is told of it, and what comes back
 static const uint kPixels = 16u;               // at once, at the most
 groupshared uint sHard[8];                     // the tile's pixels that ask, a bit each
 groupshared uint sAnyOpen, sWide;
@@ -326,6 +326,11 @@ void share(uint at, uint v) {
 void addTo(uint at, float v) {  // in whole numbers, so that the order in which the lanes come makes no difference
     const uint n = uint(v + 0.5f);
     if (n == 0u) return;
+    if ((at & 1u) != 0u) InterlockedAdd(sRead[at >> 1].y, n);
+    else InterlockedAdd(sRead[at >> 1].x, n);
+}
+void addSigned(uint at, float v) {
+    const uint n = uint(int(round(v)));  // around the clock, if it is below nothing
     if ((at & 1u) != 0u) InterlockedAdd(sRead[at >> 1].y, n);
     else InterlockedAdd(sRead[at >> 1].x, n);
 }
@@ -404,11 +409,13 @@ struct AtLook {
             const float2 n = steep > 1e-4f ? grows * (saturate(steep / room) / steep) : float2(0.0f);
             edge[i] = packHalf2(n.x, n.y);
             addTo(sumAt(slot, i, 0u), kPart * v), addTo(sumAt(slot, i, 1u), kPart * v * (1.0f - v));
+            if (steep > 1e-4f) addSigned(sumAt(slot, i, 12u), kPart * n.x), addSigned(sumAt(slot, i, 13u), kPart * n.y), addTo(sumAt(slot, i, 14u), kPart * length(n));
         }
     }
     // So many looks are a few hundredths off of what all rays would find covered, which would stand as bars in a wide soft edge over
     // another. So the odds of each cover grow by one factor, for all looks of a plane to have its smooth cover together. Edges
-    // that lie over one another then hide just as much as they should, and those that close stay closed.
+    // that lie over one another then hide just as much as they should, and those that close stay closed. What is narrower than
+    // the looks reach has edges that face away from one another, whose errors no one factor mends: it stays as it was read.
     [mutating] void fit(float looks) {
         for (uint i = 0u; i < many; ++i) {
             const Item a = item(i);
@@ -426,7 +433,9 @@ struct AtLook {
             if (whole >= 0.9995f) e[i] = 1.0f, edge[i] = 0u;
             else if (whole > 1e-3f) {
                 const float all = float(shared(sumAt(slot, i, 0u))) / kPart, gives = float(shared(sumAt(slot, i, 1u))) / kPart;
-                const float odds = exp(clamp((looks * whole - all) / max(gives, 1e-3f), -2.0f, 2.0f));
+                const float2 faces = float2(int2(int(shared(sumAt(slot, i, 12u))), int(shared(sumAt(slot, i, 13u))))) / kPart;
+                const float one = saturate(length(faces) / max(float(shared(sumAt(slot, i, 14u))) / kPart, 1e-3f));  // way that all face
+                const float odds = exp(one * one * clamp((looks * whole - all) / max(gives, 1e-3f), -2.0f, 2.0f));
                 e[i] = v * odds / (1.0f + v * (odds - 1.0f));
             }
             if (v > 0.0f) shines(i, halves4(lit[i]).xyz * (e[i] / v));
