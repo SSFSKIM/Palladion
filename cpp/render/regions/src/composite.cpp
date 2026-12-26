@@ -709,8 +709,12 @@ void add_package_picture(graph::Registry& r) {
   c.format = gpu::Format::RGBA16Float;
   c.usage = gpu::kTexStorage | gpu::kTexSampled | gpu::kTexCopySrc;
   std::string error;
+  graph::Form world{kWorldPicture, {c}, "roundHalf"};
+  world.together = true;
   if (!r.form(kPackagePicture) && !r.add_form({kPackagePicture, {c}, "roundHalf"}, &error)) throw std::logic_error(error);
+  if (!r.form(kWorldPicture) && !r.add_form(std::move(world), &error)) throw std::logic_error(error);
 }
+std::vector<std::string> picture_forms() { return {kPicture, kPackagePicture, kWorldPicture}; }
 
 void register_composite(graph::Registry& r, ViewReads views) {
   using namespace graph;

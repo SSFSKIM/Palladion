@@ -155,7 +155,7 @@ struct OverlayStores {
   std::shared_ptr<coverage2d::SoftStore> soft;
   std::shared_ptr<coverage2d::LayerStore> layers;
   std::shared_ptr<cuts::Faced> cuts;
-  std::uint64_t layer_bytes = 0;  // that a frame's overlay may read of kept pictures; 0: coverage2d::kMostLayerBytes
+  std::uint64_t layer_bytes = 0;  // that a frame's overlay may read of kept pictures; 0: coverage2d::most_layer_bytes, less what the world's layers take
   static OverlayStores make();
   std::size_t bytes() const;  // held now
 };

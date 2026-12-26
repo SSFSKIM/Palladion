@@ -18,7 +18,6 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <set>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -106,10 +105,6 @@ struct LoopGpu {
   std::mutex threads_use;
   std::unique_ptr<render::tier0::ThreadPool> threads;  // for a job's own work on a picture (picture_path.h), under the one above
   std::unique_ptr<render::loop::Engine> engine;
-  // The stretches of films that were looked at (film_looks.h, looked_at), under `m`: all that they draw with was asked for
-  // then and is there or kept, so that a film with them again finds each where it asks. None where nothing is kept.
-  std::set<ir::Hash> looked;
-  bool keeps = false;
   render::source::OverlayStores overlay = render::source::OverlayStores::make();
   render::loop::JobId last_job = 0;
   std::uint64_t positions = 0;  // of all the engine's jobs so far

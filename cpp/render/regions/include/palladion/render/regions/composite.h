@@ -40,8 +40,13 @@ graph::Form overlay_tiled_form();
 inline constexpr char kPicture[] = "motion.display-linear.v1";  // RGBA32Float
 // What a package's effect makes of the picture (cpp/render/package), RGBA16Float: whoever reads the picture reads either.
 inline constexpr char kPackagePicture[] = "package.picture.v1";
-/// Its form, for whoever writes or reads it: once in a registry, whichever of them is registered first.
+// And what a frame's layers in the world are laid down in (cpp/render/world2d), the same but for how it is made: in the
+// frame's own unit (graph::Form::together), because all the parts that it reads would else need units before its own.
+inline constexpr char kWorldPicture[] = "world2d.picture.v1";
+/// Both forms, for whoever writes or reads one: once in a registry, whichever of them is registered first.
 void add_package_picture(graph::Registry& r);
+/// All that a reader of the picture reads.
+std::vector<std::string> picture_forms();
 inline constexpr char kPicking[] = "motion.picking.v1";         // uint32 Readback
 
 // Only a Tier 0 resolve with the same settings across the shutter may
