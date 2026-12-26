@@ -592,7 +592,7 @@ class Figure:
                 if walks and kind == "foot" and (g is goals[-1][0] or self._stands_on(g)):
                     p = p + np.stack([walks.get(k, 0.0) + 0.0 * by[:, 0] for k in "xyz"], 1)
                 if kind == "hand" and g.at == f"{side} side":
-                    p = p + self._hangs_easy(side, p - shoulder, S, values, n)
+                    p = p + self._hangs_easy(side, p - shoulder, S, values, n, 1.0 - .8 * steps.get(("held", ""), 0.0))
                 if walks and kind == "hand" and g.at == f"{side} side":
                     way, lower, much = walking.swung(self, side, *(walks.get(k, 0.0) + 0.0 * by[:, 0] for k in ("arm", "elbow")), n)
                     p, swings = p + way, (share * much, lower)
@@ -735,9 +735,9 @@ class Figure:
             way = _else(np.einsum("nij,nj->ni", about, way), usual) if hand is None else elbow
             self._bends(out, S, [top, self.card.side(low, side), bone], to, R, way, np.array([0, 1. if kind == "hand" else -1., 0]), n)
 
-    def _hangs_easy(self, side, d, S, values, n):
+    def _hangs_easy(self, side, d, S, values, n, loose=1.0):
         """What a hand that hangs `d` from its shoulder does over that: it is held in a little, more or less from one time to the next, and comes after a body that turns, on a
-        spring of its own (`stage.Figure._swung`)."""
+        spring of its own (`stage.Figure._swung`), as far as it is `loose`: who walks swings it."""
         by = 0.0 * d
         if ("gaze", ("stands", side, "easy")) in values:
             easy = np.broadcast_to(np.asarray(values["gaze", ("stands", side, "easy")], float), (n,))[:, None]
@@ -745,15 +745,15 @@ class Figure:
             arm = np.linalg.norm(d, axis=1, keepdims=True) / long
             B = S.matrix(self.card.body["chest"])[:, :3, :3] @ self.rig.bones[self.card.body["chest"]]["rest"][:3, :3].T
             by = easy * (-HELD_IN[0] * d + arm * (B @ np.array([HELD_IN[2] * x, -HELD_IN[1], 0.0])))
-        thrown = self._thrown(f"{side} hand", d + by, values, n)
+        thrown = self._thrown(f"{side} hand", d + by, values, n, loose)
         return by if thrown is None else by + np.einsum("nij,nj->ni", thrown, d + by) - d - by
 
-    def _thrown(self, name, way, values, n):
+    def _thrown(self, name, way, values, n, loose=1.0):
         """How far a limb that nothing is said of is turned behind the body that has it, as `("hangs", (its name, 0, axis))` says; None if nothing does. `way`: how it goes."""
         if ("hangs", (name, 0, 0)) not in values:
             return None
         aside = np.stack([np.broadcast_to(np.asarray(values["hangs", (name, 0, k)], float), (n,)) for k in range(3)], 1)
-        return _rolled(np.cross(T.unit(way), aside))
+        return _rolled(np.cross(T.unit(way), aside) * (loose * np.ones(n))[:, None])
 
     @functools.cached_property
     def swinging(self) -> dict:
