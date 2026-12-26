@@ -19,7 +19,8 @@
 // A layer that stands in the world (description.h SeenLayer) is one picture already, however it moves. It is kept where
 // all that it shows holds still in its own space, the blurred drawings in it and what they are made of too,
 // whenever it is blurred, smeared, or worth kLeastSeen reads; and
-// a layer in the frame where it is worth WorkerOptions::layer_least.
+// a layer in the frame where the frame takes less with it (LayerRule::choose): one alone among draws where it is worth
+// WorkerOptions::layer_least, and a lighter one where no draw is left beside it.
 #pragma once
 #include <algorithm>
 #include <array>
@@ -117,10 +118,11 @@ class LayerRule {
  public:
   static constexpr std::int64_t kReach = 12;     // frames that pay for the making
   static constexpr double kLeastSeen = 1.2;      // the same of a layer in the world, which is a picture and read whoever draws it
+  static constexpr double kStretch = .6;
   static constexpr std::size_t kMostLaid = 2;    // groups about a layer that whoever draws the frame lays with it (coverage2d's kMostLaid)
   static constexpr double kDeepest = 48;         // draws over one another in one picture, at the deepest place of it
 
-  /// `least`: WorkerOptions::layer_least.
+  /// `least`: WorkerOptions::layer_least: of it, a stretch of draws between two layers takes kStretch, and a layer the rest.
   LayerRule(const OpenedScene::Impl& o, double least);
 
   /// The shutter of the frames to come: said before the first.
@@ -178,7 +180,13 @@ class LayerRule {
     std::int32_t whole;   // the one group that it is, where that is its space, or -1: what fades it is the draw's
     std::vector<LayerPictures::Draw> draws;         // what they take, from the first frame that asks
     std::shared_ptr<const LayerPictures> pictures;  // made for the first that may read them
-    double under = 0;  // `grown` (LayerPictures::worth) up to which it isn't worth reading
+    double grown = 0, worth = 0;                    // LayerPictures::worth, and of which size
+  };
+  /// What the list is made of, in paint order: runs that may be layers; draws that are none; and a group that isn't whole,
+  /// from where it starts to where it ends, with a step for its clip and one for its mask.
+  struct Step {
+    enum Kind : std::uint8_t { Run, Drawn, Matte, Start, End } kind;
+    std::int32_t group = -1;  // a start's, in Impl::grouped
   };
   /// The runs of the list asked last, and while what they follow from: most frames ask of the same draws, and few of what is
   /// above those change whether it moves. A frame past `frames`, or in which one of `moving` no longer moves, finds them anew.
@@ -195,6 +203,7 @@ class LayerRule {
     };
     std::vector<Widened> widened;
     std::vector<Found> runs;
+    std::vector<Step> steps;
   };
   const Stretch& noted(const StillTimes& times, Held& held, std::int64_t frame);  // about(), for the memo that is being made
   bool all_move(std::int64_t frame);  // memo_.moving
@@ -202,6 +211,10 @@ class LayerRule {
   void find_runs(std::span<const Listed> all, const OverlayStep& step, const Scene& sc, std::int64_t frame);
   /// Of draws [first, last) of the list, all that group `around` holds.
   void find_among(std::span<const Listed> all, std::size_t first, std::size_t last, std::int32_t around, const OverlayStep& step, std::int64_t frame);
+  /// Which of the runs are kept (`keep_`), so that the frame takes least: reading what is kept, drawing what isn't, and what
+  /// each stretch of draws between two that are kept takes besides, whatever it holds. Of the steps from `at` on, to the end
+  /// of the group they are in; what they take. `run`: the next run, that is moved on as well.
+  double choose(std::size_t& at, std::size_t& run, const Scene& sc, std::int64_t frame);
   const Above& above(std::int32_t m, std::int64_t frame);
   const Stretch& widens(std::uint32_t space, bool in_view, const OverlayStep& step, const Scene& sc, std::int64_t frame);
   Affine2d own_place(const Scene& sc, std::int32_t node) const;  // in its parent's space
@@ -257,6 +270,7 @@ class LayerRule {
   std::vector<Above> above_;
   std::vector<Widens> widens_;
   Memo memo_;
+  std::vector<char> keep_;        // by run
   std::vector<Standing> stands_;  // of the list that find_runs has
   std::vector<std::uint16_t> resident_kinds_;  // kind_of_resident's, one above each; 0: not asked yet
   std::vector<std::array<Held, 2>> world_;  // by LayerTimes::world: content, size

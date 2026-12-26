@@ -464,13 +464,35 @@ TEST(SceneLayers, OnlyWhatCostsMoreToDrawThanToReadIsKept) {
   for (const double soft : {0., .3}) {
     Package s;
     Spans span{s, {}};
-    const auto world = s.group();
-    s.tween(world, P::Translation, span(0, 40), constant({0, 0, 0}), constant({3, 1, 0}));
-    for (int k = 0; k < 5; ++k)
-      if (const auto n = sheet(s, world); soft > 0) s.edge_with(n, s.edge(soft));
+    for (int k = 0; k < 5; ++k) {
+      const auto plane = s.group();
+      s.tween(plane, P::Translation, span(0, 40), constant({0, 0, 0}), constant({3. + k, 1, 0}));
+      if (const auto n = sheet(s, plane); soft > 0) s.edge_with(n, s.edge(soft));
+    }
     const Told t = told(s, span, 40);
     Worker w(t.scene);
-    EXPECT_EQ(layers_of(*described(w, 20, true)->overlay[0]), soft > 0 ? Sizes{5} : Sizes{}) << soft;
+    EXPECT_EQ(layers_of(*described(w, 20, true)->overlay[0]), soft > 0 ? (Sizes{1, 1, 1, 1, 1}) : Sizes{}) << soft;
+  }
+}
+
+// A stretch of draws between two layers takes a pass of its own, so a plane that is light by itself is kept where that
+// leaves none, and drawn with a figure that is drawn there anyway.
+TEST(SceneLayers, ALightLayerIsKeptWhereNothingIsDrawnBesideIt) {
+  for (const bool figure : {false, true}) {
+    Package s;
+    Spans span{s, {}};
+    const auto plane = [&](int sheets, bool soft, double by) {
+      const auto g = s.group();
+      s.tween(g, P::Translation, span(0, 40), constant({0, 0, 0}), constant({by, 1, 0}));
+      for (int k = 0; k < sheets; ++k)
+        if (const auto n = sheet(s, g); soft) s.edge_with(n, s.edge(.3));
+    };
+    plane(5, true, 1), plane(1, false, 2);
+    if (figure) s.tween(sheet(s, s.group(), 0, .2), P::Angle, span(0, 40), constant({0}), constant({3}));
+    plane(5, true, 3);
+    const Told t = told(s, span, 40);
+    Worker w(t.scene);
+    EXPECT_EQ(layers_of(*described(w, 20, true)->overlay[0]), figure ? (Sizes{5, 5}) : (Sizes{5, 1, 5}));
   }
 }
 
