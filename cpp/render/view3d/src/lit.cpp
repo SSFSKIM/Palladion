@@ -173,7 +173,7 @@ void uses(PassTemplate& pass, const NodeShape& node) {
   read(pass, node, Shares, kShare, gpu::kStageCompute);
   read(pass, node, AllRound, kRound, gpu::kStageCompute);
   read(pass, node, Mirrored, kMirror, gpu::kStageCompute);
-  if (node.kind != kLit && node.kind != kLitClean) read(pass, node, Materials, kMade, gpu::kStageCompute);  // theirs there is `bodies`
+  if (node.kind != kLit && node.kind != kLitClean) read(pass, node, Materials, kMade, gpu::kStageCompute);  // theirs has what is walked through
 }
 void front_uses(PassTemplate& pass, const NodeShape& node, U stage) {
   read(pass, node, Front, kSeen, stage);
