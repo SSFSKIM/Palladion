@@ -156,7 +156,7 @@ Rewrite either sentence and every action moves with its word. Watch the scene wi
 - **Between two words.** `x.animate(run_time=(2, 12)).set_value(1).at(cue).until(later_cue)` lasts as long as the voice takes, from 2 to 12 s; without such a pair it lasts 1 s, and `.until` is refused. A `LaggedStart` or an `AnimationGroup` can't hold one: give the play its actions one by one. In a `Sequential`, `.at` waits by itself; an action with only `.until(cue)` needs a `P.Hold()` before it.
 - **A phrase said twice.** `voice.cue("the area", 2)` is the second place. Without a number it is the first, with a warning that shows both. In a loop over cases the cue comes from the case: `voice.cue(f"{n} people")`.
 - **Actions on one object may overlap.** Two shifts add up, a figure goes on turning while it walks, and a move to a place ends there whatever else runs. Of two that change one colour, opacity or value, the later goes on from where the first is, and what comes back while it leaves stays. What two actions can't do together is refused at its line: put one after the other, in one `Sequential` or by `.at(first.end)`.
-- **A sound effect** is `scene.add_sound("knock.wav", at=knock.end, gain=-6)`, the gain in decibels, in a scene with a `palladion.json`. It is heard at that moment and nothing waits for it.
+- **A sound effect** is `scene.add_sound("knock.wav", at=knock.end, gain=-6)`, the gain in decibels. Nothing waits for it.
 - **Which equation is on screen.** `TransformMatchingTex(a, b)` and `Transform(a, b)` keep `a`, now looking like `b`: rewrite and fade `a`. `ReplacementTransform(a, b)` leaves `b`.
 - **After a play**, a plain read such as `dot.get_center()` or `note.next_to(dot)` answers where the plays so far left the object, so later parts can be made and placed between plays. A plain line acts at that moment: `scene.add(mark)`, `note.set_color(P.RED)`, `x.set_value(3)`. Within a play the same is written `P.Do(note.set_color, P.RED).at(cue)`.
 
@@ -322,7 +322,7 @@ rule = P.Underline(words)                       # under the text as it broke
 
 - **At every frame:** the `.value` of a `ValueTracker` (which need not be added to the scene) in a constructor, `P.interpolate(a, b, x.value)`, `dot.live.get_center()`, `label.always.next_to(dot)`. Shapes, arcs, polygons, colours and opacities take such values; Python's `if`, `max` and `math.sin` do not: use `X.where`, `X.maximum` and `X.sin` from `palladion.expr` (`from palladion import expr as X`).
 - **Turn, size or place anything by a value**, a group too: `wheel.rotate(-way.value / R)`, `balloon.scale(1 + x.value, about_point=knot)`. A tracker added to a group, `girl.add(wave)`, is copied with it, so `girl.copy()` waves by a tracker of its own, `copy.trackers[0]`.
-- **Through values at given seconds:** `P.stops({0: 1, voice.cue("two"): 3, go.end + .5: 5})`, a number, a point or a colour for whatever takes a value. A stop is a second of the scene, a word, or the start or end of an action. It is smooth and rests at both ends; [a whole shot](#a-shot-of-a-few-seconds) can hang on it.
+- **Through values at given seconds:** `P.stops({0: 1, voice.cue("two"): 3, go.end + .5: 5})`, numbers, points or colours. A stop is a second of the scene, a word, or an action's start or end; [a whole shot](#a-shot-of-a-few-seconds) can hang on it.
 - **Once, at a moment:** a second tracker set at that moment. `saved.animate(run_time=0).set_value(x.value).at(fade.end)` keeps what `x` was when the fade finished.
 - **As the script stands:** a plain `dot.get_center()`. Where the answer would change on screen the build refuses it and names the live form.
 
@@ -506,7 +506,7 @@ P.run(scene)
 
 - **`P.Rows(name=values, ...)`** has a column for each name: an array with a value a row, one value for all, or a function of the row, worked out at every moment: `place=lambda r: (r.x, r.y, .2*X.sin(X.time() + r.x))`. A row has its columns, `r.tint`, its `r.number` and the `r.count` of them all. The names are yours but for those that say where a copy stands: `place`, `turn` (an angle about z, or `P.quaternion(angle, axis)`), `size` (one number, or three), `shown`, and `which`.
 - **What each has of its own:** make the thing by a function of the row, as here. A colour, a `roughness`, a `metalness` and an `emission` may differ. The shape is one for all: scale it by `size`, or copy a list of things and say `which`, from 0, each row is: `P.Copies([oak, birch], P.Rows(place=spots, which=kinds))`.
-- **A simulation** is `P.Rows.from_samples(fps, dict(place=positions, turn=turns), size=sizes)`, each array moment by row by numbers. Between two moments a copy goes straight on, or by its `velocity=` and `spin=` where they are among the samples: with them 24 a second look smooth. `there=` says which rows exist at a moment, and `time=.25*X.time()` plays it slowly; `rows.animate.set(time=3)` runs it to that moment.
+- **A simulation** is `P.Rows.from_samples(fps, dict(place=positions, turn=turns), size=sizes)`, each array moment by row by numbers. Between two moments a copy goes straight on, or by its `velocity=` and `spin=` where they are among the samples: with them 24 a second look smooth. `there=` says which rows exist at a moment, and `time=.25*X.time()` plays it slowly.
 - **The whole field** is an object: move it, turn it, fade it, `P.FadeIn(field)`. One copy, `field[17]`, is there to be read: a label stands beside it, the camera follows it, `field[17].get_center()` places something else.
 - A row may read another, `nodes[r.start].place`, so that the edges of a network follow its nodes.
 
@@ -540,7 +540,7 @@ P.run(scene)
 - **`P.LinearGradient(a, b, ...)`** runs from the top of the shape to its bottom. `direction=P.RIGHT` or `P.UR` turns it. `P.LinearGradient({0: a, .7: b, 1: c})` says where each colour lies, and `(a, .4)`, or `"#ffffff66"`, gives a colour an opacity.
 - **`P.RadialGradient(a, b)`** runs from the middle to the sides. `focus=.4*P.UL` moves the brightest place up and left, as on a ball. One that ends in `(a, 0)` is a soft light.
 - **`grain=.5`** breaks up the ways between the colours in grains, as chalk, a dry brush or a print does: `P.RadialGradient("#ffe9c9", "#d86a55", "#5a2445", focus=.4*P.UL, grain=.5)` is a ball shaded by hand. At 0 there are none, at 1 there is nothing between two colours but grains of them. The colours you name stay clean areas, so give one that is to be seen some room, `{.3: a, .4: a, 1: b}`. Another gradient with another grain animates it.
-- **It lies in the shape's own box**, and goes with the shape, turned and mirrored too; `set_fill` after the turn lays it upright. For one light over several shapes give each the same gradient `across=` their group. `start=` and `end=`, two points of the scene, or `at=` and `radius=`, place it by hand. Both count where things stand before the first play.
+- **It lies in the shape's own box**, and goes with the shape, turned too (`set_fill` after the turn lays it upright). For one light over several shapes give each the same gradient `across=` their group. `start=` and `end=`, two points of the scene, or `at=` and `radius=`, place it by hand. Both count where things stand before the first play.
 - **A tracker may stand for any of its numbers**: a colour, its place, its opacity, an end.
 - A linear gradient does not turn into a radial one: lay a second shape over the first and fade it in. Letters take one colour each: `text.set_color_by_gradient(a, b)`.
 - **`blend=`**, or `.set_blend(...)`, says how a thing meets what lies below: `"plus"` and `"screen"` add light, `"multiply"` darkens as a shadow does, `"overlay"` and `"soft-light"` tint. It holds for the whole scene.
@@ -1003,7 +1003,7 @@ scene.play(look.animate.set(amount=.8))
 ```
 
 - **`IFrameEffect`** changes a pixel from its own colour. **`IFrameFilter`** also reads the pixels round it, `frame.load(int2(dx, dy))`, as far as the `reach=` you give in Python. **`IDataTexel`** makes a texture once (paper, noise, a table): `P.ShaderTexture("look.slang", "Paper", size=(1024, 1024), ...)`, given to a `Tex2D` field of another shader.
-- **`Params` is your own list of values**: numbers, vectors, matrices, `Tex2D` and `Sampler`, in any order. Python gives each by its name, whatever that is, and animates it with `.animate.set(...)`; `look.value("amount")` is one as it moves. One that is called as a word of ours is, `reach` say, can be given in `values={"reach": 2}`. `[Color]` marks a colour, `[Range(low, high)]` holds a value between two numbers. A `Tex2D` takes a picture's file, too, and a `Field2<float> land` a [`P.Field`](#what-there-is), read as `p.land.at(place)` in the field's own units.
+- **`Params` is your own list of values**: numbers, vectors, matrices, `Tex2D` and `Sampler`, in any order. Python gives each by its name, whatever that is, and animates it with `.animate.set(...)`; `look.value("amount")` is one as it moves, and `values={"reach": 2}` gives one that is named as a word of ours. `[Color]` marks a colour, `[Range(low, high)]` holds a value between two numbers. A `Tex2D` takes a picture's file, too, and a `Field2<float> land` a [`P.Field`](#what-there-is), read as `p.land.at(place)` in the field's own units.
 - **Measure in the frame's units, not in pixels**: `at.position` runs from the middle, y up, and `at.step` is a pixel's side. Then a preview and a 4K master look alike. A pattern finer than a pixel fades to its mean with `lerp(mean, pattern, resolved(period, at.step))`.
 - **Colours are linear light.** What should look like ink or paint multiplies the encoded colour: `linear(encoded(colour.rgb) * paper)`.
 - **There is no time.** What moves is a value the scene moves, so a frame that shows the same is drawn once. `random(seed, ...)` holds still from frame to frame; give it a value that moves to make it flicker.
@@ -1140,7 +1140,7 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 | join, cut, grow or round shapes | `P.Union(a, b)`, `P.Difference(a, b)`, `P.Outset(a, .1)`, `a.round_corners(.2)`: [above](#shapes-from-shapes) |
 | let bright light bloom, add grain, grade the colours, fade all to black | `scene.camera.set(bloom=1, grain=1, contrast=1.1)`, `scene.camera.animate.set(exposure=-12)`: [above](#glow-colour-and-grain-of-the-whole-picture) |
 | brighten or darken a lit scene to the right amount | `python3 scene.py --at 4 --measure-exposure=clock` prints the `scene.camera.exposure` for it: [above](#glow-colour-and-grain-of-the-whole-picture) |
-| show one of several drawings, each for so many frames | `mouth = P.Drawings({"shut": a, "oh": b})`, then `for name, n in SHEET: mouth.set(drawing=name); scene.wait(n/24)`; a row of files: `splash = P.Drawings("art/splash/*.png", height=2.4)`, `splash.animate(run_time=.75).set(drawing=8)` |
+| show one of several drawings, each for so many frames | `mouth = P.Drawings({"shut": a, "oh": b})`, then `for name, n in SHEET: mouth.set(drawing=name); scene.wait(n/24)`; a row of files: `P.Drawings("art/splash/*.png", height=2.4)`, `.animate.set(drawing=8)` |
 | draw on twos, repeat a walk, slow a thing down, let it go on later | `P.Layer(..., frames_held=2)`, `loop=1.2, drawings=12`, `speed=.5`, `delay=.4`: [above](#on-twos-round-and-round-slower) |
 | give the whole picture a look of your own | `scene.camera.add_effects(P.ShaderEffect("look.slang", "Vignette", amount=.8))`: [above](#a-look-of-your-own) |
 | make a 3D surface of a material of your own | `P.Sphere(material=P.ShaderMaterial("look.slang", "Marble", grain=.7))`: [above](#a-surface-of-your-own) |
@@ -1155,8 +1155,8 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 | write at another pace | `P.Write(eq, run_time=1)`: it takes 1 s, and 2 s from 15 letters on |
 | let the letters go one after another | `P.FadeIn(text, lag_ratio=.1)`, `text.animate(lag_ratio=.1).set_color(P.RED)`; in a group, a text is one member |
 | bring something back as it was | `saved = mob.copy()` before it changes, then `P.Transform(mob, saved)`; `scene.camera.frame` too; its place and size alone: `home = mob.placement`, later `mob.animate.set(placement=home)` |
-| let many things flow along a line | `cells = P.Flow(cell, along=vessel, count=200, speed=.6)`, on any curve, one that moves too; `cells.animate.set(speed=0)` stops them, `cells[17]` is one to follow |
-| stand something at a place of a line | `spot = curve.at(share=.3)` or `distance=2`: `spot.place`, `spot.turn`, `spot.beside(.2)`; as it moves, `curve.live.at(...)` |
+| let many things flow along a line | `cells = P.Flow(cell, along=vessel, count=200, speed=.6)`; `cells.animate.set(speed=0)` stops them, `cells[17]` is one to follow |
+| stand something at a place of a line | `spot = curve.at(share=.3)`, or `distance=2`; `spot.place`, `spot.turn`, `spot.beside(.2)` |
 | turn, or run along a path | `P.Rotating(mob, angle, about_point=p)`; `P.MoveAlongPath(dot, ax.plot(f))` |
 | move the view | `scene.camera.frame.animate.set(width=6).move_to(dot)`; following: `frame.move_to(dot.live.get_center())` before the first play; a cut: `frame.animate(run_time=0).set(width=4)` |
 | go round a 3D scene | `scene.camera.animate.orbit(60*P.DEGREES)`; for as long as it lasts: `scene.camera.azimuth = .1*X.time()` |
@@ -1166,10 +1166,10 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 | know the frame | `P.config.frame_width`, `P.config.frame_height`: 14.2 by 8 |
 | **Values** | |
 | number an axis in π, in degrees, in percent or in a unit | `numbers=(P.multiples_of(P.PI, r"\pi"), True)`, `P.multiples_of(P.DEGREES, "°")`, `P.multiples_of(.01, "%")`, `P.multiples_of(1, "cm")`; on a `LiveRange` too |
-| go through values at given seconds or words | `view.distance = P.stops({0: 3, 5: 90, 8: 80}, ratio=True)`: [above](#values-that-change) |
+| go through values at given seconds or words | `P.stops({0: 3, 5: 90, 8: 80})`: [above](#values-that-change) |
 | colour by a value | `P.interpolate_color(a, b, x.value)`, `X.where(x.value > 1, a, b)` |
-| let one colour mean one number all through | `heat = P.ColorScale("inferno", (0, 40))`: `color=heat(x.value)`, `heat(r.warmth)` in a copy, `palette=heat` on a surface; `heat.animate.set(range=(0, 60))` takes all of them along. Of names: `P.ColorScale({"ill": P.RED, "well": P.BLUE})` |
-| give light its true colour | `P.color_of(temperature=1900)` in kelvin, `wavelength=532` in nanometres, or `spectrum=values, wavelengths=(380, 780)`: for a lamp, an `emission=` or a shape |
+| let one colour mean one number all through | `heat = P.ColorScale("inferno", (0, 40))`, then `heat(x.value)`, `heat(r.warmth)` in a copy, `palette=heat` on a surface; `heat.animate.set(range=(0, 60))` moves them all. Names: `P.ColorScale({"ill": P.RED, "well": P.BLUE})` |
+| give light its true colour | `P.color_of(temperature=1900)` in kelvin, `wavelength=532` in nanometres, or of a `spectrum=`: for a lamp, an `emission=` or a shape |
 | let chance decide in a formula | `X.random(4, r.number)`, from 0 to 1, the same whenever it is asked |
 | read a list at a moving index | `X.sampled(X.SampledTable(0, len(ys) - 1, ys), i.value)`, straight between entries |
 | a motion worked out before, a value a frame | `body.rotate(X.sampled(X.SampledTable(0, T, angles), X.time()), axis=P.RIGHT, about_point=pivot)`, over the seconds 0 to `T`; `.shift` takes three such values |
