@@ -61,3 +61,11 @@ def test_a_thread_runs_along_the_edge_that_was_drawn(many: int) -> None:
             off = side * t.rest[k, :, 0] - edge(t.rest[k, :, 1])
             assert np.abs(off[:-1]).max() < .012 and np.abs(np.diff(off[:-1], 2)).max() < .012
     assert Hem.of([pocket], (0, 0), 1.0).and_(Hem.of([outline], (0, 0), 1.0)) == hem
+
+
+@pytest.mark.parametrize("thick", (0.0, .2, .4))
+def test_cloth_leaves_the_body_clear_of_a_lifted_thigh(thick: float) -> None:
+    """One that is wide all the way up would begin at the joint, under the round of a thigh that is level."""
+    y = np.linspace(1.1, -.9, 30)
+    hem = Hem.of([np.r_[np.c_[np.full(30, .5), y], np.c_[np.full(30, -.5), y][::-1]]], (0, 0), 1.0)
+    assert Threads((0, 0), 1.0, hem, None, thick).rise > 1.4 * thick

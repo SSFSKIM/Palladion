@@ -515,12 +515,12 @@ class Rig(Sees):
         knee = shin = None
         if legs:
             knee, shin = at[1] - sum(s.rest[leg[1]][1] for leg in legs) / len(legs), math.hypot(*s.bone(legs[0][2]))
-        threads = Threads(at, rise, hem, knee if knee is not None and knee > 0 and hem.deep > knee + SHIN * shin else None)
         thick = []
         for leg in legs:
             long = sum(math.hypot(*s.bone(j)) for j in leg[1:])
             wide = [t.first for (c, _), (_, t, _, _) in self._laid.items() if t.names[:1] == leg[1:2]]
             thick.append(min(max([THICK * long, *wide]), .2 * long))
+        threads = Threads(at, rise, hem, knee if knee is not None and knee > 0 and hem.deep > knee + SHIN * shin else None, max(thick, default=0.0))
         slow = math.sqrt(max(sum(math.hypot(*s.bone(leg[1])) for leg in legs) / len(legs) if legs else hem.deep, 1e-9) * 1.4 / hem.deep)
         return Falling(threads, how, bone, Under.under(threads, legs, s.rest, thick), min(max(slow, .8), 1.8), self._own, Pair)
 

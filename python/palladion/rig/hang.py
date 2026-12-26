@@ -37,6 +37,8 @@ DEEP = .5
 RISE, LEAVES, LETS_GO = 1.0, (.25, .85), .3
 #: It leaves the body where it begins to be wider than where it is narrowest, by so much: a bell at the shoulders, a dress at its waist.
 WIDER = 1.07
+#: And at least so far above the joint, in shares of how thick a thigh is, that it can go over one that is level.
+CLEARS = 1.7
 #: It has a second bone below the knee if so much of the shin is under it.
 SHIN = .12
 #: Places along a thread, at which the drawing is held.
@@ -153,15 +155,16 @@ class Hem(NamedTuple):
 
 class Threads:
     """The way of bending that this is, at rest: `at` the joint, `rise` how far above it the cloth begins to leave the body, `hem` what is drawn past it, `knee`
-    how far below the joint the threads bend, None where they end before that. It leaves the body where it begins to be wider. One value for each place on the left, the middle and the right
+    how far below the joint the threads bend, None where they end before that, `thick` how thick the legs are under it. It leaves the body where it begins to be
+    wider, and high enough to go over a leg that is lifted. One value for each place on the left, the middle and the right
     thread: how far it is from where the back has it."""
 
-    def __init__(self, at: Sequence[float], rise: float, hem: Hem, knee: float | None):
+    def __init__(self, at: Sequence[float], rise: float, hem: Hem, knee: float | None, thick: float = 0.0):
         self.at, self.hem, self.knee, self._from = np.array(tuple(at)[:2], float), hem, knee, float(rise)
         self._heights, self._sides = np.linspace(-self._from, hem.deep, HEIGHTS), hem.edges()
         up = -np.linspace(*LEAVES, 25) * self._from  # from the joint upwards
         wide = np.interp(up, self._heights, self._sides[1] - self._sides[0])
-        rise = -float(up[np.argmax(wide <= WIDER * wide.min())])
+        rise = max(-float(up[np.argmax(wide <= WIDER * wide.min())]), min(CLEARS * thick, LEAVES[1] * self._from))
         # One of the places on the threads is at the joint: what lies there goes as the body does.
         over = min(max(round(PLACES * rise / (rise + hem.deep)), 1), int(PLACES * (most := LEAVES[1] * self._from) / (most + hem.deep)) or 1, PLACES - 2)
         self.rise = hem.deep * over / (PLACES - over)
