@@ -203,3 +203,26 @@ def test_a_part_that_an_earlier_change_took_is_not_known_again() -> None:
     s.play(b.animate.shift(P.UP))
     with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
         h.get_center()
+
+
+@pytest.mark.parametrize("n", (1, 2))
+def test_an_object_that_became_a_group_is_painted_at_a_line(tmp_path, pld_ir, n) -> None:
+    from palladion.animation.tests.ink import ink, run
+
+    s, a = P.Scene(fps=10), P.Square(fill_opacity=1)
+    s.add(a)
+    s.play(P.Transform(a, P.VGroup(*(P.Circle(fill_opacity=1).shift(k * P.RIGHT) for k in range(n)))), run_time=.2)
+    a.set_color(P.RED)
+    s.wait(.1)
+    ev = run(s, tmp_path, pld_ir)
+    seen = ink(ev, len(ev.frames) - 1, a)
+    want = [int(P.RED.to_hex()[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    assert len(seen) == n and all(np.allclose([look[:3], look[4:7]], [want, want], atol=1e-6) for _, _, look in seen)
+
+
+def test_a_group_with_a_member_in_a_layer_of_another_time_is_unread() -> None:
+    s, h = P.Scene(fps=10), P.VGroup(P.Square(), P.Square().shift(P.RIGHT))
+    s.add(P.Layer(h, delay=.2))
+    s.play(P.Transform(h, P.Circle().shift(P.UP)))
+    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+        h.get_center()
