@@ -404,6 +404,9 @@ void csLess(uint3 i : SV_DispatchThreadID) {
         float far_ = 0.0;
         float cn = 0.0, cf = 0.0, wf = 0.0, mostN = 0.0, mostF = 0.0;
         uint2 who = kNothing;
+        // Of what is hidden the cell keeps one thing, the softest: who reads so large a cell is on the way to one as soft.
+        float softest = 0.0;
+        for (uint k = 0; k < 4u; ++k) if (((c[2u * k] > cut && c[2u * k + 1u] <= cut) || cut < -1e8) && w[2u * k] > 0.0 && abs(c[2u * k + 1u]) > abs(softest)) softest = c[2u * k + 1u];
         for (uint k = 0; k < 4u; ++k) {
             const float a = w[2u * k], v = w[2u * k + 1u], ca = c[2u * k], cb = c[2u * k + 1u];
             const bool first = a > 0.0 && ca > cut, second = cb > cut && far[k].a > 0.5;  // the empty background is nobody's near part
@@ -411,18 +414,19 @@ void csLess(uint3 i : SV_DispatchThreadID) {
             else if (a > 0.0) { f += near[k] + float4(shown[k], 0.0); wf += a; cf += ca * a; }
             if (second) { n += float4(far[k].rgb * v, v); cn += cb * v; }
             else { f += far[k] * v; wf += v; cf += cb * v; }
+            const bool hides = ((first && !second) || cut < -1e8) && abs(cb - softest) < 0.5 * float(1u << l) + 0.5;
             if (drawn) {
                 const int2 q = from + int2(2u * i.xy + uint2(k & 1u, k >> 1u)) + below().xy;
                 const float4 one = nears[q], other = fars[q];
                 if (first) drawnN += one; else drawnF += one;
                 if (second) drawnN += other * v; else drawnF += other * v;
-                if ((first && !second) || cut < -1e8) drawnF += other * (a * kHidden);
+                if (hides) drawnF += other * (a * kHidden);
             }
             if (first && a > mostN) { mostN = a; who.x = set[k].x; }
             if (second && v > mostN) { mostN = v; who.x = set[k].y; }
             if (!first && a > mostF) { mostF = a; who.y = set[k].x; }
             if (!second && v > mostF) { mostF = v; who.y = set[k].y; }
-            if ((first && !second) || cut < -1e8) {  // what the near part hides, where nothing shows it
+            if (hides) {  // what the near part hides, where nothing shows it
                 f += far[k] * (a * kHidden); wf += a * kHidden; cf += cb * (a * kHidden);
                 if (a * kHidden > mostF) { mostF = a * kHidden; who.y = set[k].y; }
             }
@@ -778,6 +782,7 @@ Way wayOf(Line n, float spread, float moves, out float in, out float out_) {  //
     in = min(first.x, first.y); out_ = max(last.x, last.y);
     return w;
 }
+static const float kLeastShare = 0.01;  // of a cell that a thing has in it: less is passed by
 static const float kSlack = 0.25;  // of a cell: how far from the line a thing may stand that counts as on it
 // The next thing that the line meets beyond `c`, by cells, large ones first; what lies nearer than `gone` has been counted. At the last
 // level a cell's bounds are its own two discs.
@@ -795,7 +800,7 @@ bool next(In4 discs, In4 bounds, Way w, inout float c, inout uint l, float gone,
         const float2 to = ((float2(at) + half) * size - w.px) * w.per;  // where the way leaves the cell
         const float end = min(max(to.x, to.y), c) - w.eps, slack = (kSlack * 1.4 * least + 0.3) * w.near;  // in px of disc, by which it goes
         const float4 x = leaf ? discs.Load(int3(levelAt(l) + at, 0)) : bounds.Load(int3(boundsAt(l) + at, 0)), b = leaf ? x.xxyy : x;
-        const bool near = b.x >= end && b.y <= min(c, gone - 2.0 * slack) + slack, far = b.z >= end && b.w <= c + slack;
+        const bool near = (!leaf || x.z > kLeastShare) && b.x >= end && b.y <= min(c, gone - 2.0 * slack) + slack, far = b.z >= end && b.w <= c + slack;
         if (near || far) {
             if (leaf) { m = { at, l, near, near ? b.x : b.z, near ? x.z : 1.0, end }; return true; }
             --l;
@@ -1052,6 +1057,7 @@ void asks<let step : uint, let under : bool, let things : bool, let shown : bool
     const uint index = tileIndex(tile);
     const Tile t = r->tiles[index];
     Sum sum = {};
+    float4 seenThere = 0.0;  // trial
     float met = 0.0;
     if ((t.plain & 2u) == 0u) {
         const bool few = t.least >= kFewer && (t.plain & kFast) == 0u;
@@ -1080,6 +1086,8 @@ void asks<let step : uint, let under : bool, let things : bool, let shown : bool
                 }
                 if (!x.some) break;
                 some = true;
+                if (p->trial == 26u && turns == uint(p->pad.x) && k == uint(p->pad.y)) seenThere = float4((x.at - px) / 1024.0 + 0.5, x.c / 128.0 + 0.5, (x.near ? 0.5 : 0.0) + float(x.l) / 16.0 + 0.01);
+                if (p->trial == 27u && turns == uint(p->pad.x) && k == uint(p->pad.y)) seenThere = float4(x.a, float(x.set >> 24u) / 255.0, float(x.set & 255u) / 255.0, 1.0);
                 if (panes && before >= x.c) {
                     sum.add<step>(before, pane * left, 0.0, paneDrawn * left);
                     covers_ += (pane.a - paneDrawn.a) * left;
@@ -1106,6 +1114,7 @@ void asks<let step : uint, let under : bool, let things : bool, let shown : bool
             if (some) met += 1.0;  // what the view doesn't show: the other places stand for it
         }
     }
+    if (p->trial == 26u || p->trial == 27u) { met = 1.0; sum.near = seenThere; sum.far = 0.0; }
     const float by = 1.0 / max(met, 1.0);
     const float4 none = float4(sum.none.xy * by, 0, 0);
     if (step == 0u) { written()->near0.Store(at, sum.near * by); written()->far0.Store(at, sum.far * by); written()->none0.Store(at, none); }
@@ -1534,7 +1543,9 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
     }
     if (p->trial == 40u) {
         const uint2 w = ((uint2*)(p + 1))[i.y * p->picture.x + i.x];
-        o.rgb = max(float3(unpackHalf2(w.x), unpackHalf2(w.y).x) - (p->background.rgb * saturate(o.w) + shown.rgb), 0.0);
+        const uint2 v = ((uint2*)(p + 1))[(i.y + p->picture.y) * p->picture.x + i.x];
+        o.rgb = float3(unpackHalf2(w.x), unpackHalf2(w.y).x);
+        shown.rgb = float3(unpackHalf2(v.x), unpackHalf2(v.y).x) - p->background.rgb * saturate(o.w);
         asItIs = false;
     }
     if (p->trial != 0u && p->trial != 40u) {
@@ -1560,6 +1571,10 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
         if (m == 21u) o.rgb = float3(kind == kEach ? r->near0.Load(q).a * 0.4 : 0.0, float(min(r->come[index].n, 32u)) / 32.0, min(r->tiles[index].least / 32.0, 1.0));
         if (m == 22u) o.rgb = float3(r->first[index].kind, (r->panes & 1u) != 0u && r->paneCome[index].n != 0u ? r->paneFirst[index].kind : 5u, kind) / 8.0;
         if (m == 13u && (r->panes & kThings) != 0u) o.rgb = r->glow.Load(q).rgb;
+        if (m == 26u || m == 27u) {
+            const float4 v = kind == kEach ? r->near0.Load(q) : kind == kHalf ? r->near1.Load(q / int3(2, 2, 1)) : r->near2.Load(q / int3(4, 4, 1));
+            o.rgb = (i.x & 1u) != 0u ? v.www : v.rgb;
+        }
         if (m == 23u) { const float4 a = r->near0.Load(q), b = r->far0.Load(q); o.rgb = float3(all(abs(a) < 1e3) ? 0.0 : 1.0, all(abs(b) < 1e3) ? 0.0 : 1.0, all(abs(n) < 1e3) && all(abs(f) < 1e3) ? 0.0 : 1.0); }
         if (m == 24u) { const float4 a = r->near0.Load(q), b = r->far0.Load(q); o.rgb = float3(max(a.r, max(a.g, a.b)), max(b.r, max(b.g, b.b)), max(n.r, max(n.g, n.b))) / 1000.0; }
     }
