@@ -36,7 +36,7 @@ struct FrontArrives : IArriving {
         if (place == 0u || !at.lit) return 1.0;
         const float there = lampArrives(front->shares[side].part[(place - 1u) / 3u], front->shares[side].room, place, sPixel, at);
         if (!far) return there;
-        return lamps[lamp].within == sThing + 1u ? 1.0 : lerp(1.0, there, alike) * (1.0 - takes);
+        return lamps[lamp].flags >> kLampWithinFrom == sThing + 1u ? 1.0 : lerp(1.0, there, alike) * (1.0 - takes);
     }
     Round around(Lit* lit, float up) {
         if (found) return roundIn(front->around[side], sPixel, at, leans, up);
@@ -53,10 +53,10 @@ struct FrontArrives : IArriving {
 }
 float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
     float3 n = normalize(nIn);
-    const bool back = front == (d.meta.y != 0u);
+    const bool back = front == mirrors(d);
     if (back) n = -n;
     const float3 toEye = gScene.step.camPos.w > 0.5 ? normalize(gScene.step.camPos.xyz - world) : gScene.step.camBack.xyz;
-    const Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, world, n, toEye);
+    const Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, world, n, toEye, specularOf(d));
     Lit* lit = litOf(gScene.shaded);
     FrontArrives arriving = {};
     arriving.side = (d.meta.x & kFlagGlass) != 0u ? 1u : 0u;
@@ -66,7 +66,7 @@ float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
         const TrianglesOf whose = { gScene.shaded };
         arriving.found = frontSurface(arriving.front->surfaces[arriving.side], lit->camera, whose, sPixel, sDraw, sSamples, world, arriving.at);
         Surface before;
-        if (back && d.params.w != 0.0 && nearSideOf(arriving.front->surfaces[arriving.side], whose, sPixel, sDraw, before)) {
+        if (back && (d.meta.y & kCasts) != 0u && nearSideOf(arriving.front->surfaces[arriving.side], whose, sPixel, sDraw, before)) {
             arriving.at = before, arriving.found = false, arriving.far = true;
             arriving.takes = d.base.a, arriving.lamps = (Lamp*)(lit->camera + 1);
             arriving.apart = abs(dot(surfacePoint(lit->camera, sPixel, arriving.at) - world, arriving.at.flat));

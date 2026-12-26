@@ -35,20 +35,22 @@ struct Scattering {
     float nv;         // of the two, at least 1e-4
     float3 diffuse;   // the colour scattered evenly, before what the first bounce mirrors
     float3 f0;        // the share mirrored at normal incidence
+    float f90;        // and at the edge
     float width;      // GGX's alpha, at least 0.002
     float3 emitted;   // radiance, pre-exposed
 };
 
-// The metal and roughness material of today's surfaces.
+// The metal and roughness material of today's surfaces. `specular`: how much white gloss it has, 1 that of glass or of paint.
 [ForceInline]
-Scattering metalRough(float3 base, float metal, float roughness, float3 emitted, float3 position, float3 normal, float3 toEye) {
+Scattering metalRough(float3 base, float metal, float roughness, float3 emitted, float3 position, float3 normal, float3 toEye, float specular = 1.0) {
     Scattering s;
     s.position = position;
     s.normal = normal;
     s.toEye = toEye;
     s.nv = viewCosine(normal, toEye);
     s.diffuse = base * (1.0 - metal);
-    s.f0 = mirroredStraight(base, metal);
+    s.f0 = mirroredStraight(base, metal, specular);
+    s.f90 = mirroredEdge(metal, specular);
     s.width = max(roughness * roughness, 0.002);
     s.emitted = emitted;
     return s;
@@ -95,6 +97,8 @@ static const uint kLampSphere = 5u;
 
 static const uint kLampTwoSided = 1u;  // of a Rectangle
 static const uint kLampCone = 2u;      // of a Sphere: it is held to a cone
+static const uint kLampWithinFrom = 8u;  // over the flags: one more than the number of the see-through draw that it stands in
+static const uint kLampLessMatte = 4u, kLampLessMirrored = 8u;  // one of the two parts gets only the share `less` of its light
 
 // One lamp, 64 bytes; lamps.h's LampRecord. A sky's height above the horizon is along +Z.
 struct Lamp {
@@ -108,7 +112,7 @@ struct Lamp {
     uint flags;
     float3 light;  // Directional, Sun: illuminance. Rectangle: luminance. Sky: the colour overhead. Even: its radiance.
                    // Sphere: illuminance at one metre
-    uint within;   // one more than the number of the see-through draw that a rectangle or a sphere stands in; 0: of none
+    float less;
 };
 
 // What one lamp gives, unblocked: (diffuse + mirrored) * light * cosine.
@@ -148,7 +152,7 @@ struct Lobe {
 Lobe lobeOf(Scattering s) {
     const MirrorShares shares = mirrorShares(s.nv, s.width);
     Lobe o = {};
-    o.reflected = mirroredOnce(shares, s.f0);
+    o.reflected = mirroredOnce(shares, s.f0, s.f90);
     o.bounces = manyBounces(shares, s.f0);
     o.matte = matteShare(s.diffuse, o.reflected);
     return o;
@@ -182,7 +186,7 @@ LampLight directionLight(Scattering s, Lobe lobe, float3 l, float3 illuminance) 
     float3 h = normalize(s.toEye + l);
     float nh = saturate(dot(s.normal, h));
     float vh = saturate(dot(s.toEye, h));
-    float3 F = s.f0 + (1.0 - s.f0) * pow(1.0 - vh, 5.0);
+    float3 F = s.f0 + (s.f90 - s.f0) * pow(1.0 - vh, 5.0);
     LampLight o;
     o.diffuse = matteOfLamp(lobe.matte);
     o.mirrored = withBounces(F * (ggxHeight(nh, s.width) * ggxVisible(s.nv, nl, s.width)), lobe.bounces);
@@ -299,7 +303,7 @@ LampLight discLight(Scattering s, Lobe lobe, float3 l, float chord, float3 illum
     float vh;
     float mirrored = ggxOverDisc(s, l, up, chord, vh);
     float g = 1.0 - vh, g2 = g * g;
-    float3 F = s.f0 + (1.0 - s.f0) * (g2 * g2 * g);
+    float3 F = s.f0 + (s.f90 - s.f0) * (g2 * g2 * g);
     LampLight o;
     o.diffuse = matteOfLamp(lobe.matte) * nl;
     o.mirrored = F * mirrored * lobe.bounces;
@@ -547,7 +551,7 @@ LampLight ballLight(Scattering s, Lobe lobe, Lamp lamp, PixelOn pixel) {
         float vh;
         const float disc = ggxOverDisc(s, l, nl, sqrt(chord2), vh);  // of the disc's own area, which is less than its sine's square says
         const float g = 1.0 - vh, g2 = g * g;
-        o.mirrored = (s.f0 + (1.0 - s.f0) * (g2 * g2 * g)) * lobe.bounces * (disc * (chord2 / s2) * (1.0 - wide));
+        o.mirrored = (s.f0 + (s.f90 - s.f0) * (g2 * g2 * g)) * lobe.bounces * (disc * (chord2 / s2) * (1.0 - wide));
     }
     if (wide > 0.0) {
         const float3 a = normalize(abs(l.x) < 0.7 ? float3(0.0, l.z, -l.y) : float3(-l.z, 0.0, l.x)), b = cross(l, a);
@@ -629,7 +633,7 @@ bool isLamp<let KINDS : uint>(Lamp lamp, uint kind) {
 // The light of one lamp. KINDS names the kinds that can come; the others cost nothing. With one kind alone nothing is
 // asked of lamp.kind. `pixel`: read for a ball's cone alone.
 [ForceInline]
-LampLight lampLight<let KINDS : uint>(Scattering s, Lobe lobe, Lamp lamp, PixelOn pixel) {
+LampLight lampAlone<let KINDS : uint>(Scattering s, Lobe lobe, Lamp lamp, PixelOn pixel) {
     if (isLamp<KINDS>(lamp, kLampDirectional)) return directionLight(s, lobe, lamp.at, lamp.light);
     if (isLamp<KINDS>(lamp, kLampSun)) return discLight(s, lobe, lamp.at, lamp.size, lamp.light);
     if (isLamp<KINDS>(lamp, kLampRectangle))
@@ -638,6 +642,14 @@ LampLight lampLight<let KINDS : uint>(Scattering s, Lobe lobe, Lamp lamp, PixelO
     if (isLamp<KINDS>(lamp, kLampEven)) return evenLight(s, lobe, lamp.light);
     if (isLamp<KINDS>(lamp, kLampSphere)) return ballLight(s, lobe, lamp, pixel);
     return noLight();
+}
+// And with the parts of its light that it gives less of (package.fbs, LightSpecular).
+[ForceInline]
+LampLight lampLight<let KINDS : uint>(Scattering s, Lobe lobe, Lamp lamp, PixelOn pixel) {
+    LampLight o = lampAlone<KINDS>(s, lobe, lamp, pixel);
+    if ((lamp.flags & kLampLessMatte) != 0u) o.diffuse *= lamp.less;
+    if ((lamp.flags & kLampLessMirrored) != 0u) o.mirrored *= lamp.less;
+    return o;
 }
 [ForceInline]
 LampLight lampLight<let KINDS : uint>(Scattering s, Lobe lobe, Lamp lamp) { return lampLight<KINDS>(s, lobe, lamp, pointOn()); }

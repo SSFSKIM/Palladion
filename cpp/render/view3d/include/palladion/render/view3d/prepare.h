@@ -26,20 +26,24 @@ inline constexpr std::uint32_t kMaxLights = ir::kMostLamps;
 inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlass = 256, kFlagDoubleSided = 512;
 // Of a draw's flags beside a chunk's run (abi::kRunFrom), which has no first entry.
 inline constexpr std::uint32_t kFlagColoured = 1u << 10;
-// Whether its entries say more than its images: lines, a colour at each corner, or a number there that its colour follows (ImageHead).
+// Whether its entries say more than its images of the flags' kinds: lines, a colour at each corner, a number there that its colour
+// follows, or an image of a further kind (ImageHead).
 inline constexpr std::uint32_t kFlagMore = 1u << 11;
 // Between the first two and the others, a bit for each kind of image on the surface (schema::SurfaceMapKind); above all, the first of its entries.
 inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 12;
 // Of a look without entries, whose first one has that place: a package's shader gives its material (images.slang, wearsShader).
 inline constexpr std::uint32_t kWearsShader = 1u << kFirstImageFrom;
+// Of a look's meta[1]: the surface is in light's way.
+inline constexpr std::uint32_t kCasts = 2;
 inline bool says_more(const scene::Draw3& d) {
-  return d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z);
+  return d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z) ||
+         (!d.maps.empty() && d.maps.back().kind > schema::SurfaceMapKind::Cut);  // in the order of their kinds
 }
 static_assert(LOOK_SHOWN == kFlagDisplay && LOOK_SAYS_MORE == kFlagMore && LOOK_COLOUR_IMAGE == 1u << kImageKindsFrom << std::uint32_t(schema::SurfaceMapKind::Color) &&
               LOOK_EMISSION_IMAGE == 1u << kImageKindsFrom << std::uint32_t(schema::SurfaceMapKind::Emission));
 constexpr bool look_turns_at_pixel(std::uint32_t flags) { return LOOK_TURNS_AT_PIXEL(flags); }
 constexpr bool emission_turns_at_pixel(std::uint32_t flags) { return EMISSION_TURNS_AT_PIXEL(flags); }
-static_assert(kImageKindsFrom + std::uint32_t(schema::SurfaceMapKind::Cut) < 8);  // those after it are not drawn yet (validate.cpp)
+static_assert(kImageKindsFrom + std::uint32_t(schema::SurfaceMapKind::Cut) < 8);  // those after it are ImageHead::kinds
 
 // Shader records. The band and pool fields not known until recording are zero.
 struct StepUniforms {
@@ -187,6 +191,8 @@ struct DrawList {
 // Of a run of draws, what lies on the device already and is not prepared: bits of what prepare_view is given for each.
 inline constexpr std::uint8_t kKeptPlaces = 1, kKeptLooks = 2;
 abi::Place place_of(const scene::Pose&);
+/// Whether what surfaces mirror of the light from all round is another than what their matte parts get (ir::SkyValue::apart).
+bool lit_apart(const scene::Scene3&);
 abi::Look look_of(const scene::Draw3&);  // but for a surface's colours by value and its images, which a step's records have
 
 struct PreparedView {
@@ -196,6 +202,7 @@ struct PreparedView {
   std::vector<StepUniforms> steps;
   // As many where the frame says how much light arrives from all round (scene::Around), else none.
   std::vector<AroundLight> around;
+  std::vector<AroundLight> glints;  // as many: what is mirrored, where that is another light than the matte parts get; else none
   // The surfaces: of the scene's runs, in their order, the places and the looks that are not kept. The places are `steps3d`
   // times so many, or once where nothing moves.
   struct Run {
