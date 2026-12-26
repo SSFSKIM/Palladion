@@ -33,10 +33,15 @@ void opaqueSamples(int2 p, out uint4 words[4], out uint front) {
 AirHead* viewAir() { return (AirHead*)(gScene.step + 1); }
 BodyAt* viewBodies() { return (BodyAt*)((uint64_t*)(gRes.shaded + 1) + viewAir()->bodies); }
 // A pixel's opaque samples, or the background's, seen through the air. Every kernel that shades has them in halves.
+static AirSum gLineAir;  // what lies before the line that is shown (lines_over.slang), where the pixel has one: asked with its samples
 uint4 shownWords(float3 c) { return uint4(packHalf2(c.r, c.g), packHalf2(c.b, 0.0), 0u, 0u); }
 struct WordsInAir : AirSamples {
     uint4 words[4];
     [mutating] void seen(uint those, AirSum sum) {
+        if (those == 16u) {
+            gLineAir = sum;
+            return;
+        }
         AirHead* air = viewAir();
         uint lit = 0u;
         [ForceUnroll] for (uint i = 0; i < 4; ++i) lit |= uint(unpackHalf2(words[i].y).y > 0.5) << i;
@@ -85,7 +90,7 @@ struct WordsInAir : AirSamples {
         }
     }
 };
-void wordsInAir(int2 p, inout uint4 words[4]) {
+void wordsInAir(int2 p, inout uint4 words[4], float line = 0.0) {
     AirHead* air = viewAir();
     if (air->layers == 0u) return;
     float4 s;
@@ -96,7 +101,7 @@ void wordsInAir(int2 p, inout uint4 words[4]) {
         s[i] = airDistance(air, loadMS(gRes.opaqueDepth, p, int(i)));
 #endif
     WordsInAir those = {words};
-    samplesInAir(air, float2(p) + 0.5, s, those);
+    samplesInAir(air, float2(p) + 0.5, s, those, line);
     words = those.words;
 }
 #endif
@@ -134,10 +139,14 @@ uint4 endSample(inout Acc acc, int2 p, uint s) {
     const float sent = edge != 0u ? l.a : max(-l.a, 0.0);
 #ifdef VIEW_AIR
     walkTo(acc, -1.0);
+    float shown = 0.0;
     if (gWalk.count != 0u) {
         uint4 w = stackOver(acc, ow, l.rgb, sent);
+        [ForceUnroll] for (uint k = 0; k < 2; ++k)
+            if (k < gWalk.count && gWalk.which[k] == 1u) shown = gWalk.line[k].away;
+        if (shown > 0.0 && viewAir()->layers != 0u) gLineAir = airSum(viewAir(), float2(p) + 0.5, shown);
         for (int i = int(gWalk.count) - 1; i >= 0; --i) {
-            lineOn(gWalk.which[i], gWalk.line[i], p, w);
+            lineOn(gWalk.which[i], gWalk.line[i], w);
             Acc over = gWalk.over[i];
             if (over.T == 1.0 && all(over.O == 0.0) && all(over.S == 0.0)) continue;
             const float2 last = unpackHalf2(w.w);
