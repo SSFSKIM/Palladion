@@ -109,13 +109,13 @@ void csCheck(uint3 id : SV_DispatchThreadID) {
     for (uint k = 2; k < 8; ++k) shares.part[k] = shares.part[0];
     Seen o = {};
     const uint count = surfaceCount(surfaces, int2(p));
-    uint covered = 0u, others = 0u;
+    uint covered = 0u, others = 0u, draw = 0u;
     for (uint k = 0; k < count; ++k) {
         const Surface s = surfaceAt(surfaces, int2(p), k);
         const Spot spot = spotOf(f, p, s);
         const float3 base = colours[surfaceDraw(chunks, s)].rgb;
         float3 near = looks->fill, exact = looks->fill;
-        if (k == 0u) o.arrives.w = o.arrived.w = s.depth;
+        if (k == 0u) o.arrives.w = o.arrived.w = s.depth, draw = surfaceDraw(chunks, s);
         const uint mine = lightsOf(f, s.triangle);
         for (uint j = 0; j < f->lamps; ++j) {
             if ((mine >> j & 1u) == 0u) continue;
@@ -137,6 +137,6 @@ void csCheck(uint3 id : SV_DispatchThreadID) {
     }
     const float open = float(4u - countbits(covered)) / 4.0;
     o.picture.rgb += looks->behind * open, o.exact.rgb += looks->behind * open;
-    o.picture.w = float(count), o.exact.w = float(others);
+    o.picture.w = float(count), o.exact.w = float(others + 8u * draw);  // the trial's: whose the first one is
     gCheck.seen[p.y * f->camera.width + p.x] = o;
 }
