@@ -3,6 +3,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <vector>
@@ -29,6 +30,7 @@ class SkinFar {
   std::unique_ptr<Skin_> skin_;
 };
 /// Below 0 inside; of an open skin never. Throws std::runtime_error where the mesh is none.
+Distances distances_of(const std::function<double(const std::array<double, 3>&)>& far, const std::array<double, 3>& low, const std::array<double, 3>& high, float cell);
 Distances distances_of(std::span<const std::array<float, 3>> points, std::span<const std::array<std::uint32_t, 3>> faces, bool open, float cell);
 
 }  // namespace palladion::sim::gas

@@ -82,6 +82,36 @@ TEST(Solid, WhatIsRoundTouchesByRingsAndLargeBalls) {
   EXPECT_EQ(of(cup)[2], 24u) << "the foot's rim, and the lip's two";
 }
 
+// A stool: what its pieces share is inside, and a hollow is not.
+TEST(Solid, PiecesAreOneAndHollowsAreEmpty) {
+  StiffShape s = block(.2, .2, .02, 0);
+  for (const double x : {-.15, .15}) {
+    const StiffShape leg = turned({{0, -.4}, {.02, -.4}, {.02, 0}, {0, 0}}, 24, {3 + x, 0, 0});
+    const std::uint32_t n = std::uint32_t(s.points.size());
+    s.points.insert(s.points.end(), leg.points.begin(), leg.points.end());
+    for (const auto& f : leg.faces) s.faces.push_back({f[0] + n, f[1] + n, f[2] + n});
+  }
+  const Solid q = solid_of(s);
+  const auto at = [&](double x, double y, double z) {  // what the grid says at a corner of its own nearest to there
+    const std::array<double, 3> d{x - q.middle[0], y - q.middle[1], z - q.middle[2]};
+    std::array<std::uint32_t, 3> c{};
+    for (std::size_t k = 0; k < 3; ++k) c[k] = std::uint32_t(std::lround((q.axes[k][0] * d[0] + q.axes[k][1] * d[1] + q.axes[k][2] * d[2] - q.far.low[k]) / (8 * q.far.cell)));
+    const auto& n = q.far.across;
+    return q.far.coarse[c[0] + (n[0] + 1) * (c[1] + (n[1] + 1) * c[2])];
+  };
+  EXPECT_GT(at(3, 0, -.25), 0) << "between the legs";
+  for (const Part& p : q.parts) EXPECT_GT(p.r, 0);
+  EXPECT_NEAR(q.middle[2], -.027, 1e-3);
+  StiffShape shell = block(.1, .1, .1, 0);
+  StiffShape in = block(.09, .09, .09, 0);
+  for (auto& f : in.faces) std::swap(f[1], f[2]);
+  for (const auto& p : in.points) shell.points.push_back(p);
+  for (const auto& f : in.faces) shell.faces.push_back({f[0] + 8, f[1] + 8, f[2] + 8});
+  const Solid h = solid_of(shell);
+  EXPECT_NEAR(h.volume, .008 - .005832, 1e-6);
+  EXPECT_LT(h.soft, .0046f) << "as its wall is thin";
+}
+
 TEST(Solid, WhatHasNoInsideHasNoWeight) {
   StiffShape s = block(.1, .1, .1, 0);
   s.faces.pop_back();

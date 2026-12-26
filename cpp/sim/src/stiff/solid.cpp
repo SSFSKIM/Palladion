@@ -4,7 +4,9 @@
 #include <cmath>
 #include <functional>
 #include <map>
+#include <memory>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -152,8 +154,7 @@ bool weigh(Solid& s, const std::vector<V>& p, std::span<const Face> faces) {
 struct Skin {
   const std::vector<V>& p;
   std::span<const Face> faces;
-  const gas::SkinFar& far;
-  bool open;
+  const std::function<double(const V&)>& far;
   double longest;
   std::vector<V> out;  // of each face
   double soft = 0;
@@ -175,7 +176,6 @@ struct Skin {
     double r;
   };
   std::optional<Ball> put(const V& at, const V& n) const {
-    if (open) return Ball{at, soft};
     for (double r = soft; r > soft / 20; r /= 2)
       for (double t = 0; t < 4 * r; t += r * .05)
         if (const V q = add(at, n, -t); far(q) <= -r * .999) return Ball{q, r};
@@ -218,7 +218,7 @@ void edges_of(Skin& s, std::vector<Part>& out, std::vector<double>& bends) {
   for (const auto& [e, f] : edges) {
     V n{};
     double least = 1;
-    bool convex = f.size() == 1;
+    bool convex = false;
     for (const std::uint32_t i : f) {
       n = add(n, s.out[i]);
       for (const std::uint32_t j : f) {
@@ -228,7 +228,7 @@ void edges_of(Skin& s, std::vector<Part>& out, std::vector<double>& bends) {
           if (v != e.first && v != e.second && dot(s.out[i], unit(sub(s.p[v], s.p[e.first]))) < -1e-4) convex = true, least = std::min(least, c);
       }
     }
-    if (f.size() == 1 ? s.open : convex && least < kCrease) {
+    if (convex && least < kCrease) {
       crease[e] = unit(n), next[e.first].push_back(e.second), next[e.second].push_back(e.first);
     } else if (convex && least < kSmooth) {
       for (const std::uint32_t i : f) {  // how far a corner stands out over a ball that touches the faces beside it
@@ -368,9 +368,68 @@ void rounded(const Skin& s, const std::vector<double>& bends, std::vector<Part>&
   for (const auto& [c, r] : kept) out.push_back(ball(c, r, 1));
 }
 
-Solid mesh(const StiffShape& shape) {
+/// The pieces that hang together by no point: a chair's legs and its seat, a hollow thing's outside and its inside. What is inside of any
+/// of them is inside, but for hollows, which are pieces that look inward.
+struct Pieces {
+  struct Piece {
+    std::vector<Face> faces;
+    std::unique_ptr<gas::SkinFar> far;
+    bool hollow = false;
+  };
+  std::vector<Piece> all;
+
+  Pieces(const std::vector<V>& p, std::span<const V3> points, const std::vector<Face>& faces, std::vector<Face>& closed) {
+    std::vector<std::uint32_t> top(p.size());
+    std::iota(top.begin(), top.end(), 0u);
+    const auto find = [&](std::uint32_t v) {
+      while (top[v] != v) v = top[v] = top[top[v]];
+      return v;
+    };
+    for (const Face& f : faces) top[find(f[1])] = find(f[0]), top[find(f[2])] = find(f[0]);
+    std::map<std::uint32_t, std::vector<Face>> by;
+    for (const Face& f : faces) by[find(f[0])].push_back(f);
+    for (auto& [v, q] : by) {
+      double volume = 0, skin = 0;
+      V open{};
+      for (const Face& f : q) {
+        const V &a = p[f[0]], n = cross(sub(p[f[1]], a), sub(p[f[2]], a));
+        volume += dot(sub(a, p[q[0][0]]), n) / 6, open = add(open, n), skin += len(n);
+      }
+      if (len(open) > 2e-3 * skin || !(std::abs(volume) > 1e-6 * std::pow(skin / 2, 1.5))) continue;  // a label on it, a sheet: no inside
+      closed.insert(closed.end(), q.begin(), q.end());
+      all.push_back({std::move(q), nullptr, volume < 0});
+    }
+    for (Piece& q : all) q.far = std::make_unique<gas::SkinFar>(points, q.faces, false);
+  }
+  double operator()(const V& at) const {
+    double in = 1e300, out = -1e300;
+    for (const Piece& q : all) q.hollow ? out = std::max(out, (*q.far)(at)) : in = std::min(in, (*q.far)(at));
+    return std::max(in, out);
+  }
+};
+
+/// A sheet with a back: a slab whose one side it is.
+StiffShape backed(const StiffShape& s, double thick) {
+  StiffShape out = s;
+  out.open = false;
+  const std::uint32_t n = std::uint32_t(s.points.size());
+  std::vector<V> way(n, V{});
+  std::map<std::pair<std::uint32_t, std::uint32_t>, int> edges;
+  const auto at = [&](std::uint32_t v) { return V{s.points[v][0], s.points[v][1], s.points[v][2]}; };
+  for (const Face& f : s.faces) {
+    const V w = cross(sub(at(f[1]), at(f[0])), sub(at(f[2]), at(f[0])));
+    for (std::size_t k = 0; k < 3; ++k) way[f[k]] = add(way[f[k]], w), ++edges[{f[k], f[(k + 1) % 3]}];
+    out.faces.push_back({f[0] + n, f[2] + n, f[1] + n});
+  }
+  for (std::uint32_t v = 0; v < n; ++v) out.points.push_back(f3(add(at(v), unit(way[v]), -thick)));
+  for (const auto& [e, many] : edges)
+    if (!edges.contains({e.second, e.first})) out.faces.push_back({e.second, e.first, e.first + n}), out.faces.push_back({e.second, e.first + n, e.second + n});
+  return out;
+}
+
+Solid mesh(const StiffShape& shape, double cells) {
   Solid s;
-  s.kind = StiffShape::Kind::Mesh, s.open = shape.open;
+  s.kind = StiffShape::Kind::Mesh;
   if (shape.points.empty() || shape.faces.empty()) throw std::runtime_error("it has no faces");
   std::vector<V> p;
   for (const V3& q : shape.points) {
@@ -380,13 +439,9 @@ Solid mesh(const StiffShape& shape) {
   for (const Face& f : shape.faces)
     for (const std::uint32_t v : f)
       if (v >= p.size()) throw std::runtime_error("one of its faces names a point that there is not");
-  s.axes = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
-  if (shape.open || !weigh(s, p, shape.faces)) {  // its middle is anywhere: nothing turns it but the scene
-    V low{1e300, 1e300, 1e300}, high{-1e300, -1e300, -1e300};
-    for (const V& q : p)
-      for (std::size_t k = 0; k < 3; ++k) low[k] = std::min(low[k], q[k]), high[k] = std::max(high[k], q[k]);
-    for (std::size_t k = 0; k < 3; ++k) s.middle[k] = (low[k] + high[k]) / 2;
-  }
+  std::vector<Face> faces;
+  Pieces(p, shape.points, shape.faces, faces);
+  if (faces.empty() || !weigh(s, p, faces)) throw std::runtime_error("it has no inside: its faces close no space, or look inward");
   std::vector<V3> own;
   double longest = 0;
   s.low.fill(1e30f), s.high.fill(-1e30f);
@@ -399,24 +454,31 @@ Solid mesh(const StiffShape& shape) {
   }
   for (std::size_t k = 0; k < 3; ++k) longest = std::max(longest, double(s.high[k]) - s.low[k]);
   if (!(longest > 0)) throw std::runtime_error("it has no extent");
-  const gas::SkinFar far(own, shape.faces, shape.open);
-  Skin skin{p, shape.faces, far, shape.open, longest, {}};
-  for (const Face& f : shape.faces) skin.out.push_back(unit(cross(sub(p[f[1]], p[f[0]]), sub(p[f[2]], p[f[0]]))));
+  std::vector<Face> again;
+  const Pieces pieces(p, own, faces, again);
+  const std::function<double(const V&)> far = [&](const V& at) { return pieces(at); };
+  Skin skin{p, faces, far, longest, {}};
+  for (const Face& f : faces) skin.out.push_back(unit(cross(sub(p[f[1]], p[f[0]]), sub(p[f[2]], p[f[0]]))));
   skin.soft = kSoft * longest;
-  if (!shape.open) skin.soft = std::clamp(kOfWall * wall_of(skin), .1 * skin.soft, skin.soft);
+  skin.soft = std::clamp(kOfWall * wall_of(skin), .1 * skin.soft, skin.soft);
   s.soft = float(skin.soft);
   std::vector<double> bends;
   edges_of(skin, s.parts, bends);
+  // Where pieces reach into each other, what lies inside of them touches nothing.
+  std::erase_if(s.parts, [&](const Part& q) {
+    const auto at = [&](double t) { return add(add({q.c[0], q.c[1], q.c[2]}, {q.u[0], q.u[1], q.u[2]}, q.bend > 0 ? std::cos(q.bend * t) : t), {q.v[0], q.v[1], q.v[2]}, q.bend > 0 ? std::sin(q.bend * t) : 0); };
+    return far(at(0)) < -1.5 * q.r && far(at(.5)) < -1.5 * q.r && far(at(1)) < -1.5 * q.r;
+  });
   const std::size_t edges = s.parts.size();
-  if (!shape.open) rounded(skin, bends, s.parts);
+  rounded(skin, bends, s.parts);
   share(s.parts, edges);
-  s.far = gas::distances_of(own, shape.faces, shape.open, float(longest / 64));
+  s.far = gas::distances_of(far, {s.low[0], s.low[1], s.low[2]}, {s.high[0], s.high[1], s.high[2]}, float(longest / cells));
   return s;
 }
 
 }  // namespace
 
-Solid solid_of(const StiffShape& shape) {
+Solid solid_of(const StiffShape& shape, bool turned_over) {
   const auto real = [](double v) {
     if (!(v > 0) || !std::isfinite(v)) throw std::runtime_error("it has no extent");
     return v;
@@ -426,7 +488,21 @@ Solid solid_of(const StiffShape& shape) {
     case StiffShape::Kind::Ball: s = round_ball(real(shape.size[0])); break;
     case StiffShape::Kind::Can: s = can(real(shape.size[0]), real(shape.size[1])); break;
     case StiffShape::Kind::Box: s = box({real(shape.size[0]), real(shape.size[1]), real(shape.size[2])}); break;
-    case StiffShape::Kind::Mesh: return mesh(shape);
+    case StiffShape::Kind::Mesh: {
+      if (!shape.open) return mesh(shape, 64);
+      for (const Face& f : shape.faces)
+        for (const std::uint32_t v : f)
+          if (v >= shape.points.size()) throw std::runtime_error("one of its faces names a point that there is not");
+      V low{1e300, 1e300, 1e300}, high{-1e300, -1e300, -1e300};
+      for (const V3& q : shape.points)
+        for (std::size_t k = 0; k < 3; ++k) low[k] = std::min(low[k], double(q[k])), high[k] = std::max(high[k], double(q[k]));
+      StiffShape sheet = shape;
+      if (turned_over)
+        for (Face& f : sheet.faces) std::swap(f[1], f[2]);
+      Solid q = mesh(backed(sheet, .015 * std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]})), 256);
+      q.volume = 0;  // nobody weighs it
+      return q;
+    }
   }
   s.axes = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
   return s;

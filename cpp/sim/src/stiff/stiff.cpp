@@ -95,6 +95,23 @@ State state_of(const Fixed& f, std::uint32_t body, const StiffPose& p, const Sti
 V3 f3(const V& v) { return {float(v[0]), float(v[1]), float(v[2])}; }
 std::array<float, 4> f4(const Q4& v) { return {float(v[0]), float(v[1]), float(v[2]), float(v[3])}; }
 
+/// Whether what may fall on a sheet lies behind it, by what lies nearest.
+bool behind(const Stiff& s, std::uint32_t shape) {
+  if (s.shapes[shape].points.empty() || s.shapes[shape].faces.empty()) return false;
+  const Side side(s.shapes[shape]);
+  double all = 0;
+  for (const StiffBody& b : s.bodies) {
+    if (b.shape != shape) continue;
+    const Q4 turn = whole({b.start.turn[0], b.start.turn[1], b.start.turn[2], b.start.turn[3]});
+    for (const StiffBody& o : s.bodies) {
+      if (!(o.mass > 0)) continue;
+      const V d{double(o.start.place[0]) - b.start.place[0], double(o.start.place[1]) - b.start.place[1], double(o.start.place[2]) - b.start.place[2]};
+      all += side(turned(back(turn), d)) / (std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) + 1e-6);
+    }
+  }
+  return all < 0;
+}
+
 Fixed fixed_of(Stiff s) {
   Fixed out;
   if (s.bodies.empty() || s.shapes.empty()) throw std::runtime_error("there is no body");
@@ -106,7 +123,7 @@ Fixed fixed_of(Stiff s) {
   for (std::size_t i = 0; i < s.shapes.size(); ++i) {
     Solid q;
     try {
-      q = solid_of(s.shapes[i]);
+      q = solid_of(s.shapes[i], s.shapes[i].open && behind(s, std::uint32_t(i)));
     } catch (const std::runtime_error& e) {
       throw std::runtime_error("shape " + std::to_string(i) + ": " + e.what());
     }
@@ -302,7 +319,7 @@ class StiffSolver final : public Solver {
       const Q4 turn = times(q, back(f_.axes[shape]));
       const V arm = turned(turn, f_.solids[shape].middle), spin = turned(q, {m.w[0], m.w[1], m.w[2]}), c = cross(spin, arm);
       for (std::size_t k = 0; k < 3; ++k) all.push_back(float(double(m.X[k]) + m.u[k] - arm[k]));
-      for (const double v : turn) all.push_back(float(v));
+      for (const std::size_t k : {1, 2, 3, 0}) all.push_back(float(turn[k]));
       for (std::size_t k = 0; k < 3; ++k) all.push_back(float(m.v[k] - c[k]));
       for (const double v : spin) all.push_back(float(v));
     }

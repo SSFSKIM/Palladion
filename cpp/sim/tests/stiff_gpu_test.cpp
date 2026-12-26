@@ -165,6 +165,32 @@ TEST(Stiff, MarblesStayInACup) {
   }
 }
 
+// A sheet holds what lies on it, whichever way its faces look.
+TEST(Stiff, ASheetHoldsWhatFallsOnIt) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  for (const bool over : {false, true}) {
+    Stiff s;
+    s.shapes.resize(2);
+    StiffShape& sheet = s.shapes[0];
+    sheet.kind = StiffShape::Kind::Mesh, sheet.open = true;
+    constexpr std::uint32_t n = 12;
+    for (std::uint32_t i = 0; i <= n; ++i)
+      for (std::uint32_t j = 0; j <= n; ++j) sheet.points.push_back({4.f * float(i) / n - 2, 4.f * float(j) / n - 2, 0});
+    for (std::uint32_t i = 0; i < n; ++i)
+      for (std::uint32_t j = 0; j < n; ++j) {
+        const std::uint32_t a = i * (n + 1) + j, b = a + n + 1;
+        sheet.faces.push_back({a, b, a + 1}), sheet.faces.push_back({a + 1, b, b + 1});
+      }
+    if (over)
+      for (auto& f : sheet.faces) std::swap(f[1], f[2]);
+    s.shapes[1] = box(.02f, .02f, .02f);
+    s.bodies = {{0, 0, .5f, .2f, 0, {}, {}}, {1, .05, .5f, .2f, 0, {{.4f, .3f, .1f}}, {}}};
+    s.steps = 60;
+    const auto plan = stiff_plan(s, [](std::uint32_t) { return StiffGiven{}; });
+    EXPECT_NEAR(all_of(*plan, *d).back()[1].at[2], .02, 1e-4) << over;
+  }
+}
+
 // Two that were put into each other are parted, and not shot apart.
 TEST(Stiff, WhatWasPutIntoAnotherIsParted) {
   PLD_GPU_OPEN(d, gpu::testkit::options());

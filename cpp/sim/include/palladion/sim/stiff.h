@@ -15,10 +15,10 @@ namespace palladion::sim {
 struct StiffShape {
   enum class Kind : std::uint32_t { Ball, Can, Box, Mesh } kind = Kind::Ball;
   std::array<float, 3> size{};  // a ball's radius; a can's radius and half its height, along z; a box's half edges
-  // A mesh: triangles that turn their fronts outward, no place twice.
+  // A mesh: triangles that turn their fronts outward, no place twice. It may be of several pieces, which may reach into each other
   std::vector<std::array<float, 3>> points;
   std::vector<std::array<std::uint32_t, 3>> faces;
-  bool open = false;            // it has a rim: a sheet, that has no inside, both sides of which hold. Nothing loose looks so
+  bool open = false;            // it has a rim: a sheet, that has no inside. It holds on the side on which the loose ones begin; nothing loose looks so
 };
 
 struct StiffPose {
@@ -67,7 +67,7 @@ struct Stiff {
 };
 
 /// `given`: by step of the story, from 1; the steps before it are given what the first begins with. A sample is one block: of each
-/// body its place, its turn, its speed and its spin, thirteen numbers, in the shape's own space. Throws std::runtime_error where
+/// body the place, the turn (x y z w), the speed and the spin of its shape's own space, thirteen numbers. Throws std::runtime_error where
 /// the numbers are none that can be worked out, and says why.
 std::unique_ptr<Plan> stiff_plan(Stiff stiff, std::function<StiffGiven(std::uint32_t)> given);
 
