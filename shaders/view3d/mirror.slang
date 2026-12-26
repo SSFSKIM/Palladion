@@ -229,7 +229,8 @@ struct Asking {
     Lobe lobe;
     float3 flat;
     Round round;      // what the sky's node says there
-    float3 at, across, down;  // where the rays begin: on the surface, off itself; and over which part of the pixel
+    float3 at, across, down;  // where the rays begin: on the surface, off itself; the pixel's two sides there
+    Within within;    // and how much of them is the surface's own
     bool moves;       // in the shutter
     bool lone;        // a mirror's own: `alone`
     float bare;       // the width of its lobe, which `s` has as wide as what is bent within the pixel is
@@ -288,13 +289,13 @@ Asking askingOf(uint2 p, Surface f) {
     o.s = s, o.lobe = lobe, o.flat = f.flat, o.round = round;
     const uint thing = drawOf(SHADED, f.triangle);
     o.moves = g.frame->moves != 0u && (words()[g.frame->moves + (thing >> 5)] >> (thing & 31u) & 1u) != 0u;
-    // A ray begins off its surface by eight of the last bits that the place is told in, and a tenth of a pixel, as the
-    // sky's do (sky/around.slang).
+    // A ray begins where the sky's and the lamps' do (surfaces.slang): at a place that the pixel's samples see, and from there a little
+    // towards the eye, on which way nothing stands. Off that, beside a joint, it could begin inside of another body.
     const SurfaceCamera v = *camera();
-    sides(v, sight(v, float2(p) + f.place), f.depth, f.flat, o.across, o.down);
-    const float3 large = max(abs(s.position), abs(v.origin));
-    o.at = s.position + f.flat * max(8.0 / 8388608.0 * max(max(large.x, large.y), max(large.z, f.depth)), .1 * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
-    if (f.samples != 15u) o.across = o.down = 0.0;
+    const float3 way = sight(v, float2(p) + f.place), large = max(abs(s.position), abs(v.origin));
+    sides(v, way, f.depth, f.flat, o.across, o.down);
+    o.within = within(f);
+    o.at = s.position + lifted(way, f.flat, max(8.0 / 8388608.0 * max(max(large.x, large.y), max(large.z, f.depth)), .1 * sqrt(min(dot(o.across, o.across), dot(o.down, o.down)))));
     return o;
 }
 
@@ -858,13 +859,9 @@ Ray rayFor(Asking v, Mirrors m, uint2 p, uint i) {
         o.density = 0.0;
         return o;
     }
-    const float3 aside = v.across * place.x + v.down * place.y;
-    float3 from = v.at + aside;
-    Hit hit = hitOf(from, way, moment, v.s.width);
-    // On a side seen flatly a pixel reaches far, and past the edge of a thin one that place lies in what stands beside it: what is
-    // met as near as that is asked for from the pixel's own place. Beside a corner where two things meet it lies inside of the other.
-    const float far2 = hit.far * hit.far, aside2 = dot(aside, aside);
-    if (far2 < aside2 || far2 < 1024.0 * aside2 && fromBehind(hit, way)) from = v.at, hit = hitOf(from, way, moment, v.s.width);
+    const float2 on = v.within.at(place);
+    const float3 from = v.at + v.across * on.x + v.down * on.y;
+    const Hit hit = hitOf(from, way, moment, v.s.width);
     if (g.frame->steps != 0u && hit.far < 1e6) sent = sentBy(hit, from, way, v.s.width, v.lone, share, moment, u);
     o.way = octahedral(way, 16), o.far = packHalf2(min(hit.far, 6e4), hit.through);
     o.sent = sharedExponent(sent);
