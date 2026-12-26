@@ -255,9 +255,10 @@ _OVER = {Op.Add: np.add, Op.Sub: np.subtract, Op.Mul: np.multiply, Op.Div: np.tr
          Op.Or: np.logical_or, Op.Mod: np.mod, Op.Select: np.where}
 
 
-def over_time(values, times: np.ndarray, moved: set) -> np.ndarray | None:
+def over_time(values, times: np.ndarray, moved: set, box=None) -> np.ndarray | None:
     """`values` at each of `times`, (n, values), as near as a drawing needs; None where one goes by what is known only as the
-    film plays. `moved`: the ids of the nodes that an animation moves."""
+    film plays. `moved`: the ids of the nodes that an animation moves. `box(read)`: what a read of the box of a thing gives, a
+    LookupError where that isn't known; without it none is."""
     from palladion.core import Tracker
 
     memo: dict = {}
@@ -280,6 +281,8 @@ def over_time(values, times: np.ndarray, moved: set) -> np.ndarray | None:
             out = at(e.owner.node.base("value")[e.owner.component])
         elif e.op in _OVER:
             out = _OVER[e.op](*map(at, e.args))
+        elif box is not None and e.op == Op.Read and e.owner.channel in ("points_box", "anchor_box") and e.owner.frame is None:
+            out = box(e.owner)
         else:
             raise LookupError
         memo[id(e)] = e, out

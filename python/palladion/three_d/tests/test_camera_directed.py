@@ -269,3 +269,22 @@ def test_what_is_every_animations_is_the_cameras_too(monkeypatch) -> None:
     turn = s.camera.animate.orbit(60 * D)
     s.play(turn)
     assert turn.run_time == 4 and turn.rate_func is P.linear
+
+
+def test_to_a_thing_it_turns_as_long_as_to_the_point_where_that_stands() -> None:
+    def takes(look, before=lambda s, thing: None) -> float:
+        s = scene(fps=30, at=(0, -9, 0), look_at=(0, 0, 0))
+        ball, held = P.Dot3D(point=(9, 0, 0)), P.Sphere(radius=.3).shift((9, 0, 0))
+        away = P.Sphere(radius=.3)
+        things = dict(point=(9, 0, 0), ball=ball, group=P.Group(held), away=away)
+        s.add(ball, things["group"], away)
+        if look == "away":
+            s.play(away.animate.move_to((9, 0, 0)))
+        turn = s.camera.animate.set(look_at=things[look])
+        s.play(turn)
+        s.wait(.1)
+        s.to_wire()
+        return turn.run_time
+
+    assert takes("point") == pytest.approx(2.25, abs=.1)
+    assert [takes(k) for k in ("ball", "group", "away")] == [takes("point")] * 3

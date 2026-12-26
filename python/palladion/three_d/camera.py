@@ -32,6 +32,7 @@ from palladion.plot.camera import CameraFrame
 from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 from palladion.timeline.animation import Animation, Change
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import smooth, smootherstep
 from palladion.turns import as_turn
 
@@ -946,6 +947,18 @@ class Camera(FrameCamera, Mobject):
         """The nodes that animations of the scene move, by their ids."""
         return {id(h.node) for it in self._scene._timeline_items() for h in getattr(it, "mobjects", ()) if h.node is not None}
 
+    def _box_now(self, read) -> float:
+        """What a read of a thing's box gives as the script has it at this point: where it stands as the next play starts."""
+        from palladion.mobject.membership import reachable
+
+        thing = next((h for h in reachable(list(self._scene._handles)) if h.node is read.node), None)
+        if thing is None:
+            raise LookupError
+        try:
+            return float(thing.get_bounding_box()[0 if read.component < 3 else 2][read.component % 3])
+        except (TypeError, ValueError, NotImplementedError, DiagnosticError) as e:  # it follows a value, or has no one place
+            raise LookupError from e
+
     def _times(self) -> np.ndarray:
         """The moments of the film's frames, up to some while after it can be over."""
         from palladion.timeline.order import Order
@@ -1361,7 +1374,7 @@ class CameraMove(Animation):
             axes, aside = _axes(n.azimuth, n.elevation, add(n.roll, n.lean)), n.aside
             back, right, up = axes if aside is None else L.turned_aside(axes, aside)
             of += [*n.stands, *n.target, n.fov, *right, *up, *back]
-        found = L.over_time(of, np.array([starts]), view._animated())
+        found = L.over_time(of, np.array([starts]), view._animated(), view._box_now if self._unsaid else None)
         if found is None and self._unsaid:
             return 1.0
         if found is None:
