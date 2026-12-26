@@ -30,6 +30,7 @@ struct CardPictures {
   struct Cut {
     std::array<double, 3> first{}, last{};
     bool nearer = true;
+    std::vector<std::array<double, 3>> moments;  // a moving camera edge: its line at each moment
   };
   struct Card {
     std::uint32_t card = 0;                 // in the scene
@@ -50,6 +51,7 @@ struct CardPictures {
     // the third number divides the others; and its depth in each view, as `plane` has it.
     std::array<std::array<double, 9>, 8> bent{};
     std::array<std::array<double, 3>, 2> depth_at{};
+    std::array<double, 4> sweep{1e9, 1e9, -1e9, -1e9};  // box of the whole shutter, before the views' lookup
     std::uint32_t behind = 0;               // and its plane's bit (Plane)
     std::vector<Cut> cuts;                  // one card may have several pieces, each with its place in the order
   };
@@ -83,6 +85,8 @@ struct CardPictures {
   std::vector<double> nearer;
   bool has(std::uint32_t card) const { return pictured.at(card); }
 };
+// More than 32 distinct planes: extend the boxes of any that share a bit by the reach of the views' lookups.
+void allow_lookup(CardPictures&, double pixels);
 // Whether some card of the frame is none of `pictures`, which may be null: it is drawn from its paths.
 inline bool cards_in_views(const scene::Scene3& s, const CardPictures* pictures) {
   return pictures ? std::ranges::find(pictures->pictured, false) != pictures->pictured.end() : !s.cards.empty();

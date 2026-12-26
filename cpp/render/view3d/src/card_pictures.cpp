@@ -22,6 +22,8 @@ using U = std::uint32_t;
 using Affine = scene::Affine2d;
 constexpr double kNearer = 0x1p-20;  // of a depth: more than the raster's rounding of one
 using card_order::kPlane;
+using card_order::Depth;
+constexpr U kMoments = CardPictures::kMoments;
 constexpr double kTile = LAYER_TILE;
 constexpr std::array<double, 3> kAcross{0, 1000, 4000};  // px
 
@@ -226,7 +228,7 @@ using Bent = std::array<double, 9>;
 // The place in the pixels of `map` of what `m` has at a pixel, by columns, times its third, which is below 0 where the one of
 // them is behind the camera and the other is not. Nothing where the frame's corners are not all well before it in both; or
 // with `any` zeros where none is, as of a card that isn't there.
-std::optional<Bent> bent(const coverage2d::PlaneMap& map, const Clip& m, U width, U height, bool any) {
+std::optional<Bent> bent(const coverage2d::PlaneMap& map, const Clip& m, U width, U height, bool any, Bent& drawing, Depth& depth) {
   std::array<std::array<double, 3>, 3> row;  // x, y, w of the drawing's (x, y, 1)
   for (std::size_t k = 0; k < 3; ++k) {
     const std::size_t c = k == 2 ? 12 : 4 * k;
@@ -249,6 +251,10 @@ std::optional<Bent> bent(const coverage2d::PlaneMap& map, const Clip& m, U width
   const bool finite = std::ranges::all_of(out, [](double v) { return std::isfinite(v); });
   if (any && !(finite && most > 0)) return Bent{};
   if (!finite || (!any && !(least > .25 * most))) return std::nullopt;
+  for (std::size_t c = 0; c < 3; ++c) {
+    depth[c] = (m[2] * back[c][0] + m[6] * back[c][1] + m[14] * back[c][2]) / det;
+    for (std::size_t r = 0; r < 3; ++r) drawing[3 * c + r] = back[c][r] / det / most;
+  }
   for (double& v : out) v /= most;
   return out;
 }
@@ -326,17 +332,8 @@ scene::PictureContent content_of(const scene::Card& c) { return {.draws = c.cont
 
 // The pieces' bits (CardPictures::Plane), of `cards` in their order. A plane past those that have one each shares that of
 // planes which are nowhere near it in the picture; and where there is none, of the one that is most like it.
-void put_planes(CardPictures& p, const std::vector<std::array<std::optional<card_order::Lying>, 2>>& lying, U height) {
-  const double away = std::max(8., height / 24.);  // px that what a view shows may go within the shutter, and be asked for at another place
-  const auto box_of = [&](U card) {
-    std::array<double, 4> box{INFINITY, INFINITY, -INFINITY, -INFINITY};
-    for (std::size_t v = 0; v < 2; ++v) {
-      if (!lying[card][v]) continue;
-      for (const auto& o : lying[card][v]->at)
-        for (std::size_t a = 0; a < 2; ++a) box[a] = std::min(box[a], o[a] - away), box[2 + a] = std::max(box[2 + a], o[a] + away);
-    }
-    return box;
-  };
+void put_planes(CardPictures& p, double away) {
+  p.planes.clear();
   struct Plane { U bit; std::array<std::array<double, 3>, 2> depth; std::vector<std::array<double, 4>> boxes; };
   std::vector<Plane> planes;
   std::map<U, U> known;  // the bit, by card
@@ -352,7 +349,8 @@ void put_planes(CardPictures& p, const std::vector<std::array<std::optional<card
       c.behind = it->second;
       continue;
     }
-    const auto box = box_of(c.card);
+    auto box = c.sweep;
+    for (std::size_t a = 0; a < 2; ++a) box[a] -= away, box[2 + a] += away;
     auto own = std::ranges::find_if(planes, [&](const Plane& o) { return one_plane(o.depth[0], c.depth_at[0]) && one_plane(o.depth[1], c.depth_at[1]) && free(o.bit, &o, box); });
     if (own == planes.end()) {
       U bit = U(planes.size());
@@ -417,9 +415,9 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
     alone[c] = scene_cards[c].domain == schema::RadiometricDomain::DisplayReferred && only_as_picture(content.draws, content.groups);
     for (U s = 0; s < (shutter ? steps : 1); ++s) at[c].push_back(placed(d, c, s, width, height));
     leans[c] = !std::ranges::all_of(at[c], &Placed::parallel);
-    if (!leans[c] && shutter && alone[c] && !std::ranges::none_of(at[c], &Placed::seen)) {  // it has no other form
+    if (!leans[c] && shutter && alone[c]) {  // it has no other form
       const auto moments = moments_of(c);
-      leans[c] = !moments || !shown(c, *moments);
+      leans[c] = !moments || !shown(c, *moments) || !between_planes(clip_at(d, c, steps, 0, width, height)) || !between_planes(clip_at(d, c, steps, 1, width, height));
     }
     if (const Placed& p = at[c][seen_at[0]]; !leans[c] && alone[c] && p.seen) leans[c] = !scene::reads_kept(p.to);  // turned and stretched: no kept layer is read so
     if (std::ranges::all_of(at[c], &Placed::parallel)) order.push_back(c);
@@ -436,6 +434,33 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
       if (!v) out->nearer[c] = behind / p.depth;
     }
   }
+  const auto takes = [&](U c) {
+    const auto& card = scene_cards[c];
+    return card.domain == schema::RadiometricDomain::DisplayReferred && !card.content->draws.empty() && (barred.empty() || !barred[c]);
+  };
+  // The planes in the two views go straight on to the shutter's ends. Only an order that holds at
+  // both ends can be a chain of ranks. A card that would break it has a plane bit and may be cut.
+  const auto ends = [&](Depth a, Depth b) {
+    const double span = double(seen_at[1]) - seen_at[0];
+    std::array<Depth, 2> out{a, b};
+    if (span > 0)
+      for (std::size_t i = 0; i < 3; ++i) {
+        const double slope = (b[i] - a[i]) / span;
+        out[0][i] -= (seen_at[0] + .5) * slope, out[1][i] += (steps - seen_at[1] - .5) * slope;
+      }
+    return out;
+  };
+  std::vector<card_order::Sweep> lying(shutter ? n : 0);
+  if (shutter) {
+    std::array<double, 2> last{INFINITY, INFINITY};
+    for (const U c : order) {
+      if (leans[c] || !takes(c) || !at[c][seen_at[0]].seen || !at[c][seen_at[1]].seen) continue;
+      const auto z = ends({0, 0, depths[0][c]}, {0, 0, depths[1][c]});
+      lying[c].depth = z;
+      if (z[0][2] > last[0] || z[1][2] > last[1]) leans[c] = true;
+      else last = {z[0][2], z[1][2]};
+    }
+  }
   std::erase_if(order, [&](U c) { return bool(leans[c]); });
   // One of these that is parallel to the picture all the same keeps its place among those that are read as such.
   const auto leaning_at = [&](U c, std::size_t v) {
@@ -443,15 +468,79 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
     if (lean && depths[v][c] > 0) lean->depth = {0, 0, depths[v][c]};
     return lean;
   };
-  const auto takes = [&](U c) {
-    const auto& card = scene_cards[c];
-    return card.domain == schema::RadiometricDomain::DisplayReferred && !card.content->draws.empty() && (barred.empty() || !barred[c]);
+  struct Motion {
+    std::optional<Leaning> reference;
+    std::array<Depth, 2> views;
+    std::array<Bent, kMoments> bent{};
+    std::vector<CardPictures::Cut> clips;
+    bool refused = false;
+  };
+  std::vector<std::optional<Motion>> motion(shutter ? n : 0);
+  const auto sweep = [&](U c, const std::array<double, 4>& box) {
+    std::array<Bent, kMoments> back{};
+    if (!leans[c]) {
+      const auto moments = moments_of(c);
+      if (!moments) return;
+      for (U k = 0; k < kMoments; ++k) {
+        const auto m = coverage2d::maps::inverse((*moments)[k]);
+        if (!m) return;
+        back[k] = {(*m)[0], (*m)[1], 0, (*m)[2], (*m)[3], 0, (*m)[4], (*m)[5], 1};
+      }
+    } else {
+      auto& moving = motion[c].emplace();
+      auto a = leaning_at(c, 0), b = leaning_at(c, 1);
+      if ((!a || !b) && !alone[c]) return void(moving.refused = true);
+      for (U s = 0; s < steps && !a && !b; ++s) b = leaning(d, c, s, width, height);
+      if (!a && !b) return;
+      moving.views = {(a ? a : b)->depth, (b ? b : a)->depth};
+      lying[c].depth = ends(moving.views[0], moving.views[1]);
+      const auto least = [&](const Depth& row) {
+        return row[2] + row[0] * box[row[0] < 0 ? 2 : 0] + row[1] * box[row[1] < 0 ? 3 : 1];
+      };
+      const auto shows = [&](const Leaning& l) {
+        return std::ranges::all_of(l.map.keep, [&](const Depth& r) { return least({-r[0], -r[1], -r[2]}) <= 0; });
+      };
+      moving.reference = !a || (alone[c] && b && !shows(*a) && shows(*b)) ? b : a;
+      auto& map = moving.reference->map;
+      std::array<Depth, kMoments> z{};
+      std::array<bool, 2> changes{}, outside{};
+      for (U k = 0; k < kMoments; ++k) {
+        const Clip m = clip_at(d, c, steps, (k + .5) / kMoments, width, height);
+        const auto there = bent(map, m, width, height, alone[c], back[k], z[k]);
+        if (!there) return void(moving.refused = true);
+        moving.bent[k] = *there;
+        const Depth near{m[3] - m[2], m[7] - m[6], m[15] - m[14]}, far{m[2], m[6], m[14]};
+        for (std::size_t i = 0; i < 2; ++i) {
+          const Depth& row = i ? far : near;
+          changes[i] |= row != map.keep[i];
+          outside[i] |= least(row) < 0 || least(map.keep[i]) < 0;
+        }
+      }
+      // Draw all that any moment can see. A moving near or far edge cuts that drawing when it is read,
+      // just as another card does. A fixed edge keeps the drawing's own coverage.
+      for (std::size_t i = 2; i-- > 0;) {
+        if (!changes[i]) continue;
+        CardPictures::Cut cut;
+        for (auto line : z) {
+          if (!i) line = {-line[0], -line[1], 1 - line[2]};
+          cut.moments.push_back(line);
+        }
+        for (std::size_t j = 0; j < 3; ++j) {
+          cut.first[j] = 1.5 * cut.moments[0][j] - .5 * cut.moments[1][j];
+          cut.last[j] = 1.5 * cut.moments[kMoments - 1][j] - .5 * cut.moments[kMoments - 2][j];
+        }
+        const auto past = [&](const Depth& r) { return r[2] + std::min(0., r[0] * width) + std::min(0., r[1] * height) < 0; };
+        if (!outside[i] && !past(cut.first) && !past(cut.last)) continue;
+        map.keep.erase(map.keep.begin() + std::ptrdiff_t(i));
+        moving.clips.push_back(std::move(cut));
+      }
+    }
+    lying[c].at = card_order::swept(box, back, width, height);
   };
   std::vector<U> asked = order;
   for (U c = U(n); c-- > 0;)
     if (leans[c]) asked.push_back(c);
   // How often each is there, in the order of the pictures.
-  std::vector<std::array<std::optional<card_order::Lying>, 2>> lying(shutter ? n : 0);
   std::vector<card_order::Piece> pieces;
   if (!shutter) {
     if (!ordered) std::ranges::sort(order, std::ranges::greater{});
@@ -465,19 +554,10 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
     if (!leaning_ones.empty())
       for (const U c : asked) {
         if (!takes(c)) continue;
-        const auto box = cells->box(content_of(scene_cards[c]), resources);
-        for (std::size_t v = 0; box && v < 2; ++v) {
-          if (leans[c]) {
-            if (const auto lean = leaning_at(c, v)) lying[c][v] = {lean->depth, card_order::outline_of(*box, lean->map, width, height)};
-          } else if (const Placed& p = at[c][seen_at[v]]; p.seen) {
-            const coverage2d::PlaneMap map{{p.to[0], p.to[2], p.to[4]}, {p.to[1], p.to[3], p.to[5]}, {0, 0, 1}, {}};
-            lying[c][v] = {{0, 0, p.depth}, card_order::outline_of(*box, map, width, height)};
-          }
-        }
+        if (const auto box = cells->box(content_of(scene_cards[c]), resources)) sweep(c, *box);
       }
-    const auto time = [&](std::size_t v) { return (seen_at[v] + .5) / steps; };
     const std::size_t others = std::size_t(std::ranges::count_if(order, [&](U c) { return !takes(c); }));  // no pictures
-    pieces = card_order::arrange(lying, order, leaning_ones, {width, height, {time(0), time(1)}}, CardPictures::kMost + others);
+    pieces = card_order::arrange(lying, order, leaning_ones, width, height, CardPictures::kMost + others);
   }
   std::ranges::stable_partition(asked, [&](U c) { return bool(alone[c]); });  // what has no other form has room first
   std::vector<U> parts(n);  // pieces of each
@@ -499,29 +579,16 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
   // One at an angle to the picture, as far as it is seen. False: it isn't read as a picture.
   const auto lean_one = [&](U c) {
     const auto& card = scene_cards[c];
-    auto lean = leaning_at(c, 0);
-    if (!lean && !shutter) return true;  // edge on: nothing to see
-    std::array<std::array<double, 3>, 2> depth_at{};
-    if (shutter) {
-      auto later = leaning_at(c, 1);
-      if ((!lean || !later) && !alone[c]) return false;
-      for (U s = 0; s < steps && !lean && !later; ++s) later = leaning(d, c, s, width, height);
-      if (!lean && !later) return true;
-      const auto shows = [&](std::size_t v) { return lying[c][v] && !lying[c][v]->at.empty(); };
-      if (alone[c] && later && !shows(0) && shows(1)) lean = later;  // it comes into view within the shutter
-      depth_at = {(lean ? lean : later)->depth, (later ? later : lean)->depth};
-      if (!lean) lean = later;
-    }
+    if (shutter && !motion[c]) return true;
+    if (shutter && motion[c]->refused) return false;
+    auto lean = shutter ? motion[c]->reference : leaning_at(c, 0);
+    if (!lean) return true;  // edge on: nothing to see
     CardPictures::Card o;
     std::array<int, 2> before{};
     int across = int(width), down = int(height);
     if (shutter) {  // drawn on the first view's pixels, as far as the frame reads it at any moment
-      bool moves = false;
-      for (U k = 0; k < CardPictures::kMoments; ++k) {
-        const auto there = bent(lean->map, clip_at(d, c, steps, (k + .5) / CardPictures::kMoments, width, height), width, height, alone[c]);
-        if (!there) return false;
-        o.bent[k] = *there, moves = moves || o.bent[k] != o.bent[0];
-      }
+      o.bent = motion[c]->bent;
+      const bool moves = std::ranges::any_of(o.bent, [&](const Bent& m) { return m != o.bent[0]; });
       const auto reach = reach_of(o.bent, width, height, alone[c]);
       if (!reach) return false;
       const double round = moves ? 2 : -1e-6;  // as draw_for
@@ -541,7 +608,13 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
     room -= cells_drawn;
     const auto bent_ = o.bent;
     o = read_drawn(one->place, {1, 0, 0, 1, 0, 0}, before, U(drawn.size()));
-    o.depth_at = depth_at;
+    if (shutter) {
+      o.depth_at = motion[c]->views;
+      o.cuts = std::move(motion[c]->clips);
+      for (const auto& q : lying[c].at)
+        for (std::size_t a = 0; a < 2; ++a) o.sweep[a] = std::min(o.sweep[a], q[a]), o.sweep[2 + a] = std::max(o.sweep[2 + a], q[a]);
+      if (lying[c].at.empty()) o.sweep = {0, 0, double(width), double(height)};
+    }
     for (std::size_t k = 0; shutter && k < CardPictures::kMoments; ++k) {
       o.bent[k] = bent_[k];  // to its own cells
       for (std::size_t c3 = 0; c3 < 3; ++c3)
@@ -632,14 +705,16 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
   for (auto& p : pieces) {
     if (!made[p.card]) continue;
     CardPictures::Card& o = out->cards.emplace_back(*made[p.card]);
-    o.cuts = std::move(p.cuts);
+    o.cuts.insert(o.cuts.end(), p.cuts.begin(), p.cuts.end());
     if (!o.leans) ++out->upright;
   }
-  if (shutter) put_planes(*out, lying, height);
+  if (shutter) allow_lookup(*out, 0);
   if (!drawn.empty()) out->drawn = std::make_shared<coverage2d::DrawnCards>(std::move(drawn), std::move(inputs));
   return out;
 }
 }  // namespace
+
+void allow_lookup(CardPictures& p, double pixels) { put_planes(p, pixels + 4); }  // cubic read and the card's own border
 
 std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription& d, U width, U height, const coverage2d::CpuResources& resources,
                                                   const std::shared_ptr<coverage2d::LayerCells>& cells, std::shared_ptr<coverage2d::bin::PathStore> paths,
