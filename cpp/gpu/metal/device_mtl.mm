@@ -1576,7 +1576,7 @@ id<MTLLibrary> MtlBackend::library(const ShaderModule& mod, std::string& error) 
 MTL4FunctionDescriptor* functionOf(id<MTLLibrary> lib, const ShaderModule& m, const std::string& entry, const Constants& of) {
     MTL4LibraryFunctionDescriptor* fd = [MTL4LibraryFunctionDescriptor new];
     fd.library = lib, fd.name = str(entry);
-    if (of.empty()) return fd;
+    if (m.constants.empty()) return fd;  // one that reads any is specialised, though every value be the module's own
     MTLFunctionConstantValues* values = [MTLFunctionConstantValues new];
     for (const ConstantValue& c : of) {
         const auto it = std::ranges::find(m.constants, c.name, &ShaderConstant::name);
