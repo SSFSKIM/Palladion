@@ -100,7 +100,8 @@ The formula is asked once, at `stand(p)`, so points never leave the surface. Thi
 - *A tile's way is not always its two ends' distance.* A formula that goes round once or more between two table points comes back to where it was. Where the bound of an edge is more than that distance, seven places on the way say how fast it goes.
 - *At a range's end that closes,* the edge there has the other end's positions to the bit, and keeps its own normals. At a pole, where the formula's normal is a rounding of nought, stands that of all of a patch's cells round it: one cell alone may be a sliver.
 - *The rays' structure* is refitted in every frame from one of a flat arrangement of so many patches, which no frame has a say in. The list of patches follows Hilbert's curve, on the surface as in the plane, so what lies together there does here.
-- *Smallest cell:* 4 pixels where a preset compiles kernels (the masters), 8 where it interprets (the previews).
+- *Smallest cell:* 4 pixels where a preset compiles kernels (the masters), 8 where it interprets (the previews), but 4 there too for a long formula: its light comes from its triangles' corners, where cells of 8 double the error of a rough sea.
+- *A formula past the moved hit's limit* (16,384 instructions of place and slopes, some 190 waves) has the same cells and its corners' normals. Smooth bodies lose nothing by it; a rough sea has a third more error (2.96 for 2.30 on the storm), which cells of 2 pixels would take away for four times the triangles. An author who wants that states a grid.
 - *They keep an even grid of 129 x 129:* a surface with an image that lets light through (a ray finds the image's place by the grid's numbers), and a formula that can't be bounded.
 - *A surface at rest under a moving camera* is cut, evaluated and refitted anew in each frame, for .1 to .9 ms where a stated grid costs nothing after its first. The stretches of step 4 are for that.
 

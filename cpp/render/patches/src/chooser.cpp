@@ -18,7 +18,7 @@ using eval::Misses;
 // The formulas of waves in time: their bound over half a second is that of an instant (the trial's ledger), so frames share it.
 // One whose shape changes as a whole would get several times the triangles, and is short. The stretches begin at whole numbers
 // of them: which one a frame takes follows from its time alone.
-constexpr std::size_t kWaves = 64;  // steps of a formula
+constexpr std::size_t kWaves = 64;  // steps of a formula: a long one
 constexpr double kStretch = .5;     // seconds
 
 struct Formula {
@@ -168,7 +168,9 @@ std::shared_ptr<const scene::Patches> chosen(const scene::Draw3& d, const eval::
     return std::make_shared<Bounds>(of->misses, std::move(through), range);
   });
   Rule rule;
-  rule.smallest = choice.smallest;
+  // Where formulas are interpreted, the light on a long one comes from its triangles' corners and not from the formula at the
+  // pixel (view3d/src/formula_hits.cpp, kMostInstructions). Cells twice as wide would show there, as a rougher sea.
+  rule.smallest = of->misses->steps() >= kWaves ? std::min(choice.smallest, Rule{}.smallest) : choice.smallest;
   return std::make_shared<const scene::Patches>(packed(grid_of(*of->misses, now, *kept, stand_of(d, origin), eye, rule, numbers)));
 }
 

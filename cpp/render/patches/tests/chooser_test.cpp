@@ -127,6 +127,17 @@ TEST(Chooser, WhatLetsLightThroughByAnImageKeepsItsGrid) {
   EXPECT_TRUE(given(schema::SurfaceMapKind::Normal, false, false));
 }
 
+// A long formula is lit by its triangles' corners where it is interpreted, so its cells aren't coarser there.
+TEST(Chooser, ALongFormulaHasTheFinestCells) {
+  Scenes all;
+  const auto patches = [&](const char* name, double smallest) {
+    const Shape s = shape(name);
+    return by_the_picture(all.frame({all.draw(s, 0)}, s.flight(0)), all.find, {540, smallest})->scene3->draw(0).kernel.patches->count;
+  };
+  EXPECT_EQ(patches("storm", 8), patches("storm", 4));
+  EXPECT_LT(patches("crease", 8), patches("crease", 4));
+}
+
 // A model that is ten times as large and ten times as far off is the same picture.
 TEST(Chooser, AModelStandsWhereItsDrawPutsIt) {
   Scenes all;
