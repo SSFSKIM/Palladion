@@ -1511,7 +1511,8 @@ void draw_lines(RecordContext& c, bool shown) {
   if (all && (shown ? all->shown : all->light)) {
     const U product = surface_uses(c, 4)[f.view3d.list->surface_groups];
     const abi::LinesDrawn push{e->address(c.uses[product][0]), f.source->scene3->densities.empty() ? 0 : e->address(c.uses[0][0]) + sizeof(StepUniforms),
-                               c.nodes.front()->params[2].u, shown, e->handle(c.uses[1][0])};
+                               std::min(c.nodes.front()->params[2].u, all->head.steps - 1),  // past them: the view whose light is the steps' mean, over which no line changes
+                               shown, e->handle(c.uses[1][0])};
     e->draw(c.pipelines.back(), &push, sizeof push, 6 * all->head.points);
     count_draw(6 * all->head.points);
   }

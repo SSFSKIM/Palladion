@@ -59,17 +59,20 @@ struct Drawn {
     LinesHead* head;
     LineDraw* d;
     uint index;
-    // Row `row` of its copy, as the camera sees it at a step; false where it is not there.
-    bool seen(uint copy, uint row, uint step, out float3 p) {
+    // Whether row `row` of its copy is there at a step, wherever that may be.
+    bool stands(uint copy, uint row, uint step) {
+        if (d->at[LINE_SHOWN] != LINE_NONE) {
+            const float s = d->places[d->at[LINE_SHOWN] + step * d->stride[LINE_SHOWN] + row];
+            if (!finite(s) || s == 0.0) return false;
+        }
+        return d->matrices == nullptr || d->which[step * d->whichStride + copy] == d->child;
+    }
+    // Where the camera sees it; false where that is nowhere.
+    bool placed(uint copy, uint row, uint step, out float3 p) {
         float* at = d->places + d->at[LINE_PLACE] + step * d->stride[LINE_PLACE] + 3u * row;
         p = float3(at[0], at[1], at[2]);
         bool there = finite(p.x) && finite(p.y) && finite(p.z);
-        if (d->at[LINE_SHOWN] != LINE_NONE) {
-            const float s = d->places[d->at[LINE_SHOWN] + step * d->stride[LINE_SHOWN] + row];
-            there = there && finite(s) && s != 0.0;
-        }
         if (d->matrices != nullptr) {
-            there = there && d->which[step * d->whichStride + copy] == d->child;
             float* m = d->matrices + step * d->matrixStride + 12u * copy;
             p = mapped(lineSteps(head)[index * head->given + step].below, p);
             p = float3(dot(float3(m[0], m[1], m[2]), p) + m[3], dot(float3(m[4], m[5], m[6]), p) + m[7], dot(float3(m[8], m[9], m[10]), p) + m[11]);
@@ -78,6 +81,26 @@ struct Drawn {
         p = mapped(lineSteps(head)[index * head->given + step].space, p);
         p.xy *= lineCameras(head)[step].focal;
         return there;
+    }
+    // Where one picture has the whole shutter, a row may be there for a part of it: `during` says for which, and `at` where it would be else.
+    bool parts() { return head->steps < head->given && (d->at[LINE_SHOWN] != LINE_NONE || d->matrices != nullptr); }
+    bool seen(uint copy, uint row, uint step, out float3 p) {
+        const bool is = placed(copy, row, step, p);
+        return is && (parts() || stands(copy, row, step));
+    }
+    float2 during(uint copy, uint row) {
+        if (!parts()) return float2(0.0, 1.0);
+        const float n = float(head->given);
+        float2 is = float2(1.0, 0.0);
+        for (uint k = 0; k < head->given; ++k)
+            if (stands(copy, row, k)) is = float2(min(is.x, float(k) / n), float(k + 1u) / n);
+        if (d->blur > 0.0) return saturate((is - 0.5) / d->blur + 0.5);  // of the time that the line is seen for
+        return is.x <= 0.5 && is.y > 0.5 ? float2(0.0, 1.0) : float2(1.0, 0.0);
+    }
+    bool ever(uint copy, uint row, uint step) {
+        float3 p;
+        const float2 is = during(copy, row);
+        return is.y > is.x && seen(copy, row, step, p);
     }
     // At a time of the shutter, 0 to 1: straight on through the two steps next to it.
     bool at(uint copy, uint row, float time, out float3 p) {
@@ -106,8 +129,7 @@ struct Drawn {
     }
     bool follows(uint row) { return row != 0u && row < d->rows && look(LINE_LINE, row, 0.0) == look(LINE_LINE, row - 1u, 0.0); }  // the row before it on its line
     bool joined(uint copy, uint row, uint step) {  // to the row before it, which is there
-        float3 p;
-        return (d->flags & LINE_DOTS) == 0u && follows(row) && seen(copy, row - 1u, step, p);
+        return (d->flags & LINE_DOTS) == 0u && follows(row) && ever(copy, row - 1u, step);
     }
     bool whole(uint first, uint last) { return !follows(first) && !follows(last + 1u); }  // these are all rows of their line
 };
@@ -147,6 +169,9 @@ void linesPoints(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             }
         }
     }
+    const float2 during = l.during(copy, row);
+    there = there && during.y > during.x;
+    o.during = packHalf2(during.x, during.y);
     o.pm = {p.x, p.y, p.z};
     o.p0 = o.pm, o.p1 = o.pm;
     if (moving && blur > 0.0) {
@@ -168,8 +193,7 @@ void linesPoints(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     const uint now = givenAt(h, 0.5 + blur * (middle - 0.5));
     const bool begins = !there || !l.joined(copy, row, now);
     // Whether the next is joined to it says whether it ends its line.
-    float3 r;
-    const bool ends = !there || row + 1u >= d->rows || !l.joined(copy, row + 1u, now) || !l.seen(copy, row + 1u, now, r);
+    const bool ends = !there || row + 1u >= d->rows || !l.joined(copy, row + 1u, now) || !l.ever(copy, row + 1u, now);
     o.first = begins ? i + 1u : 0u, o.last = ends ? i : LINE_NONE;
     o.arc = {0u, 0u};
     linePoints(h)[i] = o;
@@ -384,12 +408,13 @@ void put(LinesHead* h, uint i, LineSlid o) {
 // From one point to the next that may grow or shrink by no more than half of the way between them, or a piece's ends would come too near to one
 // another or change their places. So each point is held to what those about it have.
 static const float kSlidesOn = 0.5;
+static const uint kHeldBy = 128u;  // so many on each side are asked
 float2 heldTo(LinesHead* h, uint i, LinePoint p, bool closed, Line L0, Line L1) {
     float2 to = unpackHalf2(lineSlid(h)[i].slides);
     [loop] for (uint side = 0; side < 2u; ++side) {
         uint j = i;
         float2 far = float2(0.0), here = float2(L0.arc(i), L1.arc(i));
-        [loop] for (uint n = 0; n < 128u; ++n) {
+        [loop] for (uint n = 0; n < kHeldBy; ++n) {
             const uint k = side == 0u ? (j > p.first ? j - 1u : closed ? p.last : j) : (j < p.last ? j + 1u : closed ? p.first : j);
             if (k == j || k == i) break;
             const bool round = (k > j) == (side == 0u);
@@ -399,6 +424,8 @@ float2 heldTo(LinesHead* h, uint i, LinePoint p, bool closed, Line L0, Line L1) 
             if (all(abs(to) <= more)) break;
             const float2 its = unpackHalf2(lineSlid(h)[k].slides);
             to = clamp(to, min(its, 0.0) - more, max(its, 0.0) + more);
+            // Rows that lie so close that others farther on may still hold it: as if the next did not slide at all.
+            if (n == kHeldBy - 1u) to = clamp(to, -more, more);
             j = k, here = there;
         }
     }

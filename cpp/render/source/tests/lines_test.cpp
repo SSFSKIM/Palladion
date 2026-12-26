@@ -76,6 +76,7 @@ struct Strand {
   std::vector<double> alphas = {}, lights = {}, shown = {};  // of each row: beside its colour, times its light, and 0 where it is not there
   bool encoded = false;          // `colours` are written as encoded ones, which mix as such
   D3 off{};                      // its rows are counted from there, where its node stands
+  D2 during{0, 1};               // from when to when of the shutter its rows are there
 };
 /// Where a Copies puts what it copies: turned about z, as large, and there.
 struct Copy {
@@ -101,6 +102,8 @@ struct Shot {
   double mist = 0;                // how much of it a metre; it is light, and covers
   D3 mist_colour{.5, .6, .8};
   double bloom = 0;  // the share of the light that the lens scatters
+  bool veil = false;  // the left half of the picture is grey for the first half of the shutter
+  D2 lamp{0, 0};     // how strong a lamp is as the shutter opens and as it closes, which nothing here shows
 };
 
 struct Drawing : eval::test::Rows {
@@ -122,6 +125,18 @@ struct Drawing : eval::test::Rows {
       if (p.lit) base(n, P::Emission, constant({p.colour[0], p.colour[1], p.colour[2]}));
       if (p.alpha < 1) base(n, P::Opacity, constant({p.alpha}));
       if (p.goes != D3{}) tween_linear(n, p.goes);
+    }
+    if (s.veil) {
+      const U n = path(0, eval::test::unit_square());
+      const double half = 2. * s.shape.width / s.shape.height;
+      base(n, P::FillColor, constant({.4, .4, .4})), base(n, P::StrokeOpacity, constant({0}));
+      base(n, P::Translation, constant({-half, 0, 0})), base(n, P::Scale, constant({half, 4, 1}));
+      expr_clip(n, P::FillOpacity, frames(1), {select(lt(shutter(), b.constant(.5)), b.constant(1.), b.constant(0.)).id});
+    }
+    if (s.lamp != D2{0, 0}) {
+      const U n = light();
+      if (s.lamp[0] == s.lamp[1]) base(n, P::Illuminance, constant({s.lamp[0]}));
+      else tween(n, P::Illuminance, frames(1), constant({s.lamp[0], 0}), constant({s.lamp[1], 0}));
     }
     if (s.mist > 0) {
       const U n = density(S::DensityKind::Haze, true);
@@ -146,6 +161,17 @@ struct Drawing : eval::test::Rows {
     return add(std::move(k), 0, "Copies");
   }
   void tween_linear(U n, D3 goes) { tween(n, P::Translation, frames(1), constant({0, 0, 0}), constant({goes[0], goes[1], goes[2]})); }
+  /// How much of the first frame is over.
+  eval::E shutter() {
+    S::NodeKindUnion k;
+    k.Set(S::TrackerT{});
+    const U way = add(std::move(k), 0, "Tracker");
+    tween(way, P::Value, frames(1), constant({0, 0}), constant({1, 0}));
+    auto r = std::make_unique<S::ReadT>();
+    r->node = way, r->channel = S::ReadChannel::Property, r->property = P::Value, r->component = 0;
+    pkg->composition->reads.push_back(std::move(r));
+    return b.read(U(pkg->composition->reads.size() - 1));
+  }
   void strand(const Shot& s, const Strand& l, U parent) {
     const U rows = U(l.from.size()), t = table(rows);
     of(t).sample_step = frame;
@@ -157,14 +183,7 @@ struct Drawing : eval::test::Rows {
           for (const double c : x) flat.push_back(float(c));
         constants(t, v == &l.from ? "one" : "other", Kind::Place, 3, flat);
       }
-      S::NodeKindUnion k;
-      k.Set(S::TrackerT{});
-      const U way = add(std::move(k), 0, "Tracker");
-      tween(way, P::Value, frames(1), constant({0, 0}), constant({1, 0}));
-      auto r = std::make_unique<S::ReadT>();
-      r->node = way, r->channel = S::ReadChannel::Property, r->property = P::Value, r->component = 0;
-      pkg->composition->reads.push_back(std::move(r));
-      const auto share = b.read(U(pkg->composition->reads.size() - 1));
+      const eval::E share = shutter();
       std::vector<eval::E> at;
       for (U i = 0; i < 3; ++i) {
         const auto one = b.column(reads(t, 0, i)), other = b.column(reads(t, 1, i));
@@ -197,6 +216,10 @@ struct Drawing : eval::test::Rows {
     }
     if (!l.lights.empty()) k.light = next(), constants(t, "l", Kind::Number, 1, singles(l.lights));
     if (!l.shown.empty()) k.shown = next(), constants(t, "is", Kind::Number, 1, singles(l.shown));
+    if (l.during != D2{0, 1}) {
+      const eval::E share = shutter(), one = b.constant(1.0), none = b.constant(0.0);
+      k.shown = next(), formula(t, "is", {select(lt(share, b.constant(l.during[0])), none, select(lt(share, b.constant(l.during[1])), one, none))}, Kind::Number);
+    }
     if (l.off != D3{}) base(line, P::Translation, constant({l.off[0], l.off[1], l.off[2]}));
     k.dots = l.dots, k.closed = l.closed, k.covers = l.covers, k.cap = l.cap, k.most_smear = l.most_smear;
     k.width_in = l.thick ? S::LineWidth::Space : S::LineWidth::Frame;
@@ -408,6 +431,7 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
           for (const U j : mine[k]) {
             const Piece& p = pieces[j];
             const Strand& l = s.strands[p.strand];
+            if (s.steps > 1 && ((k + .5) / instants < l.during[0] || (k + .5) / instants > l.during[1])) continue;
             Point a = now[k].rows[p.strand][p.a], b = now[k].rows[p.strand][p.b];
             double pa = 0, pb = 1;  // the part between the two rows that lies before the camera
             if (a.at[2] < kNear) pa = (kNear - a.at[2]) / (b.at[2] - a.at[2]), a = cut(a, b);
@@ -1144,6 +1168,101 @@ TEST_F(LinesOnTheGpu, ForAShareOfTheShutter) {
   EXPECT_LT(o.mean, 4);
 }
 
+/// Some whose rows are there for a part of the shutter alone, as a spark is that begins in it; they go or rest.
+TEST_F(LinesOnTheGpu, ThatComeAndGoWithinTheShutter) {
+  Shot s;
+  s.steps = 8;
+  const auto put = [&](Strand l, D3 goes, D2 during) {
+    if (goes != D3{}) l.to = moved(l.from, [&](D3 p) { return p + goes; });
+    l.during = during, s.strands.push_back(l);
+  };
+  put(fan(s.shape, 24, 24, 18, 9, 1.5), {.9, .3, 0}, {.5, 1});
+  put(curl(s.shape, 74, 24, 18, 70, 1.2), {.5, .4, 0}, {0, .375});
+  put(curl(s.shape, 128, 24, 18, 70, 2), {}, {.5, 1});
+  Strand dots{.px = 3, .dots = true};
+  for (U k = 0; k < 24; ++k) dots.from.push_back(seen_at(s.shape, 10 + 6 * k, 66 + 14 * std::sin(1.7 * k), 9));
+  put(dots, {.8, .2, 0}, {.25, .75});
+  for (D3& p : dots.from) p = p + D3{0, -.6, 0};
+  dots.light = true, dots.colour = {9, 5, 2};
+  put(dots, {0, .9, 0}, {.625, 1});
+  EXPECT_LT(against(s, "come-and-go").mean, 6);
+}
+
+/// The camera goes along them and past them: what lay before it as the shutter opened is behind it as it closes. And lines that turn
+/// round within the shutter, by way of a point.
+TEST_F(LinesOnTheGpu, ThatTheCameraPassesAndThatTurnRound) {
+  Shot s;
+  s.steps = 8, s.camera = {0, 0, -1.6};
+  const auto line = [&](D3 a, D3 b, U rows, double px, D3 colour) {
+    Strand l{.px = px, .colour = colour};
+    for (U k = 0; k < rows; ++k) l.from.push_back(mix(a, b, double(k) / (rows - 1)));
+    s.strands.push_back(l);
+  };
+  line({-.5, -.3, 8.9}, {.5, .3, -4}, 2, 1.5, {.9, .9, .9});
+  line({.7, -.3, 9.5}, {-.6, .5, 0}, 40, 1.5, {.9, .5, .2});
+  line({-.8, .35, 8.4}, {-.1, .3, 3}, 9, 2, {.3, .8, .4});
+  line({.35, .5, 14}, {.8, .1, 2}, 12, 2, {.4, .5, .95});
+  EXPECT_LT(against(s, "passes").mean, 6);
+  Shot turns;
+  turns.steps = 8;
+  for (const U rows : {2u, 7u})
+    for (const double flat : {0., .6}) {
+      Strand l{.px = rows == 2 ? 2. : 1.2};
+      const D2 c{rows == 2 ? 40. : 118., flat == 0 ? 24. : 66.};
+      for (U k = 0; k < rows; ++k) {
+        const double x = 26. * (2. * k / (rows - 1) - 1);
+        l.from.push_back(seen_at(turns.shape, c[0] + x, c[1] + flat * x, 9)), l.to.push_back(seen_at(turns.shape, c[0] - x, c[1] - flat * x, 9));
+      }
+      turns.strands.push_back(l);
+    }
+  EXPECT_LT(against(turns, "turn-round").mean, 6);
+}
+
+/// Under what lies over the picture for a part of the shutter, a line shows for what it does in the rest of it.
+TEST_F(LinesOnTheGpu, UnderWhatIsThereForAPartOfTheShutter) {
+  Shot s;
+  s.steps = 8, s.veil = true;
+  Shot bare = s;
+  Strand l{.px = 3, .colour = {.9, .9, .9}};
+  l.from = {seen_at(s.shape, -5, 20, 9), seen_at(s.shape, 165, 20, 9)}, l.to = {seen_at(s.shape, -5, 70, 9), seen_at(s.shape, 165, 70, 9)};
+  s.strands.push_back(l);
+  std::vector<std::uint8_t> steps, views, without;
+  ASSERT_NO_FATAL_FAILURE(draw(s, steps));
+  ASSERT_NO_FATAL_FAILURE(draw(s, views, nullptr, true));
+  ASSERT_NO_FATAL_FAILURE(draw(bare, without));
+  const auto code = [&](const std::vector<std::uint8_t>& of, U x, U y) { return int(of[(std::size_t(y) * s.shape.width + x) * (of.size() / (std::size_t(s.shape.width) * s.shape.height))]); };
+  int off = 0, leaks = 0, least = 255;
+  for (U y = 26; y < 64; ++y)
+    for (const U x : {30u, 50u, 110u, 130u}) {
+      off = std::max(off, std::abs(code(steps, x, y) - code(views, x, y)));
+      if (x < 80 && y < 41) leaks = std::max(leaks, std::abs(code(views, x, y) - code(without, x, y)));
+      else if (y < 41 || y > 49) least = std::min(least, code(views, x, y) - code(without, x, y));
+    }
+  std::printf("under a veil                 off %d, leaks %d, shows by %d at least\n", off, leaks, least);
+  EXPECT_LE(off, 4);
+  EXPECT_LE(leaks, 1);
+  EXPECT_GE(least, 5);
+}
+
+/// While a lamp grows dim over them, in one view whose light is the mean of the shutter's.
+TEST_F(LinesOnTheGpu, UnderALampThatDims) {
+  Shot s = crossing(false, 8);
+  for (U k = 0; k < s.strands.size(); ++k) {
+    s.strands[k].to.clear();
+    if (k % 2) s.strands[k].light = true, s.strands[k].colour = {4, 3, 1.5};
+  }
+  for (Panel& p : s.panels) p.goes = {};
+  std::vector<std::uint8_t> still, dims;
+  s.lamp = {2, 2};
+  ASSERT_NO_FATAL_FAILURE(draw(s, still, nullptr, true));
+  s.lamp = {3, 1};
+  ASSERT_NO_FATAL_FAILURE(draw(s, dims, nullptr, true));
+  int most = 0;
+  for (std::size_t i = 0; i < still.size() && i < dims.size(); ++i) most = std::max(most, std::abs(int(still[i]) - int(dims[i])));
+  EXPECT_EQ(still.size(), dims.size());
+  EXPECT_LE(most, 1);
+}
+
 /// A curve that turns into another while it is drawn on, and a line between two things that go.
 TEST_F(LinesOnTheGpu, WhoseRowsAreWorkedOut) {
   Shot s;
@@ -1200,55 +1319,75 @@ TEST_F(LinesOnTheGpu, OfLightInMotion) {
   EXPECT_LT(against(crowd, "crowd").mean, 12);
 }
 
-/// What glows about lines that go, beside the mean of many pictures of them at rest; and that lines which go behind something glow as much less.
+/// What glows about lines where no view has them. Those that rest glow as in a picture of one instant, while something else goes by; and those
+/// that go glow with as much light along all of their way.
 TEST_F(LinesOnTheGpu, WithAGlow) {
-  constexpr U kInstants = 16;
-  const auto shot = [](double from, double to, double bloom) {
+  enum Kinds { Both, Light, Shown };
+  const auto shot = [](bool panel, double way, double bloom, Kinds kinds = Both) {
     Shot s;
-    s.bloom = bloom, s.steps = from == to ? 1 : 8;
+    s.bloom = bloom, s.steps = panel || way != 0 ? 8 : 1;
     const auto put = [&](std::vector<D3> rows, D3 go, double px, D3 colour, bool light) {
-      Strand l{.from = moved(rows, [&](D3 p) { return p + from * go; }), .px = px, .colour = colour, .light = light};
-      if (from != to) l.to = moved(rows, [&](D3 p) { return p + to * go; });
+      if (kinds != Both && light != (kinds == Light)) return;
+      Strand l{.from = rows, .px = px, .colour = colour, .light = light};
+      if (way != 0) l.from = moved(rows, [&](D3 p) { return p - .5 * way * go; }), l.to = moved(rows, [&](D3 p) { return p + .5 * way * go; });
       s.strands.push_back(l);
     };
-    put({seen_at(s.shape, 20, 20, 9), seen_at(s.shape, 50, 35, 9)}, {1.6, 0, 0}, 1.5, {60, 25, 8}, true);
-    put({seen_at(s.shape, 20, 70, 9), seen_at(s.shape, 60, 62, 9)}, {0, .2, 0}, 1, {10, 20, 60}, true);
+    put({seen_at(s.shape, 30, 20, 9), seen_at(s.shape, 60, 35, 9)}, {1.6, 0, 0}, 1.5, {60, 25, 8}, true);
+    put({seen_at(s.shape, 20, 60, 9), seen_at(s.shape, 60, 52, 9)}, {0, .2, 0}, 1, {10, 20, 60}, true);
     put({seen_at(s.shape, 100, 10, 9), seen_at(s.shape, 140, 80, 9)}, {.5, 0, 0}, 1.5, {20, 60, 20}, true);  // a part of it behind the panel
     put({seen_at(s.shape, 90, 20, 5), seen_at(s.shape, 150, 30, 5)}, {0, -.2, 0}, 2, {.9, .9, .9}, false);
-    const D3 a = seen_at(s.shape, 112, 85, 7), b = seen_at(s.shape, 150, 85, 7), c = seen_at(s.shape, 112, 50, 7);
-    s.panels.push_back({a, b - a, c - a, {.1, .1, .12}});
+    const auto stands = [&](double x0, double y0, double x1, double y1, D3 goes) {
+      const D3 a = seen_at(s.shape, x0, y1, 7), b = seen_at(s.shape, x1, y1, 7), c = seen_at(s.shape, x0, y0, 7);
+      s.panels.push_back({a, b - a, c - a, {.1, .1, .12}, 1, goes});
+    };
+    stands(112, 50, 150, 85, {});
+    if (panel) stands(4, 80, 14, 88, {.3, 0, 0});
     return s;
   };
   const Shape size;
   const auto light_of = [&](const std::vector<std::uint8_t>& of, std::size_t i, int c) { return linear(of[i * (of.size() / (std::size_t(size.width) * size.height)) + std::size_t(c)] / 255.); };
-  std::vector<double> want(std::size_t(3) * size.width * size.height), bare(want.size());
-  for (U k = 0; k < kInstants; ++k)
-    for (const bool glows : {false, true}) {
-      std::vector<std::uint8_t> one;
-      ASSERT_NO_FATAL_FAILURE(draw(shot((k + .5) / kInstants, (k + .5) / kInstants, glows ? .3 : 0), one));
-      for (std::size_t i = 0; i < want.size(); ++i) (glows ? want : bare)[i] += light_of(one, i / 3, int(i % 3)) / kInstants;
-    }
-  std::vector<std::uint8_t> got, plain;
-  ASSERT_NO_FATAL_FAILURE(draw(shot(0, 1, .3), got, nullptr, true));
-  ASSERT_NO_FATAL_FAILURE(draw(shot(0, 1, 0), plain, nullptr, true));
-  // Where the lines aren't, a glow is all that there is to see.
-  double most = 0, sum = 0, all[2]{};
+  std::vector<std::uint8_t> want, got, goes, bare;
+  ASSERT_NO_FATAL_FAILURE(draw(shot(false, 0, .3), want));
+  ASSERT_NO_FATAL_FAILURE(draw(shot(true, 0, .3), got, nullptr, true));
+  ASSERT_NO_FATAL_FAILURE(draw(shot(true, 1, .3), goes, nullptr, true));
+  ASSERT_NO_FATAL_FAILURE(draw(shot(true, 1, 0), bare, nullptr, true));
+  std::vector<std::uint8_t> plain;
+  ASSERT_NO_FATAL_FAILURE(draw(shot(false, 0, 0), plain));
+  double most = 0, sum = 0, glow[2]{};
   std::size_t pixels = 0;
-  for (std::size_t i = 0; i < want.size(); i += 3) {
+  for (std::size_t i = 0; i < std::size_t(size.width) * size.height; ++i) {
+    const std::size_t x = i % size.width, y = i / size.width;
     double at = 0;
-    bool line = false;
     for (int c = 0; c < 3; ++c) {
-      const double g = light_of(got, i / 3, c), p = light_of(plain, i / 3, c), w = want[i + std::size_t(c)], b = bare[i + std::size_t(c)];
-      line |= std::fabs(b - linear(srgb(c == 0 ? .02 : c == 1 ? .03 : .05))) > .004;
-      at = std::max(at, 255 * std::fabs(srgb(g) - srgb(w))), all[0] += g - p, all[1] += w - b;
+      at = std::max(at, 255 * std::fabs(srgb(light_of(want, i, c)) - srgb(light_of(got, i, c))));
+      // Far from both, where the look bends neither.
+      if (y > 40 && x > 66 && x < 96) glow[0] += light_of(want, i, c) - light_of(plain, i, c), glow[1] += light_of(goes, i, c) - light_of(bare, i, c);
     }
-    if (line) continue;
+    if (x < 26 && y > 72) continue;  // what goes by
     most = std::max(most, at), sum += at, ++pixels;
   }
-  std::printf("glow.views                   most %5.1f  mean %5.2f of %zu; the glow's light %.3f of the exact\n", most, sum / double(pixels), pixels, all[0] / all[1]);
-  EXPECT_GT(all[1], 20);
-  EXPECT_NEAR(all[0] / all[1], 1, .1);
-  EXPECT_LT(sum / double(pixels), 2);
+  // Of one kind alone: the pictures of the other are none.
+  for (const Kinds one : {Light, Shown}) {
+    std::vector<std::uint8_t> rest, by;
+    ASSERT_NO_FATAL_FAILURE(draw(shot(false, 0, .3, one), rest));
+    ASSERT_NO_FATAL_FAILURE(draw(shot(true, 0, .3, one), by, nullptr, true));
+    double far = 0;
+    for (std::size_t i = 0; i < std::size_t(size.width) * size.height; ++i)
+      if (i % size.width >= 26 || i / size.width <= 72)
+        for (int c = 0; c < 3; ++c) far += 255 * std::fabs(srgb(light_of(rest, i, c)) - srgb(light_of(by, i, c)));
+    EXPECT_LT(far / (3. * size.width * size.height), 1) << one;
+  }
+  if (const char* dir = std::getenv("PLD_LINES_PICTURES"))
+    for (const auto& [what, of] : {std::pair{"rests.got", &got}, {"rests.want", &want}, {"goes.got", &goes}, {"goes.want", &bare}})
+      if (std::FILE* f = std::fopen((std::string(dir) + "/glow-" + what + ".ppm").c_str(), "wb")) {
+        std::fprintf(f, "P6\n%u %u\n255\n", size.width, size.height);
+        for (std::size_t i = 0; i < 3 * std::size_t(size.width) * size.height; ++i) std::fputc(int((*of)[i / 3 * (of->size() / (std::size_t(size.width) * size.height)) + i % 3]), f);
+        std::fclose(f);
+      }
+  std::printf("glow.views                   most %5.1f  mean %5.2f; of those that go, far away, %.3f of its light\n", most, sum / double(pixels), glow[1] / glow[0]);
+  EXPECT_GT(glow[0], 1);
+  EXPECT_NEAR(glow[1] / glow[0], 1, .15);
+  EXPECT_LT(sum / double(pixels), 1);
   EXPECT_LT(most, 12);
 }
 

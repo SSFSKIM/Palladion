@@ -68,7 +68,7 @@ struct LinesSort {
 };
 static_assert(sizeof(LinesSort) == 56);
 static_assert(sizeof(LinesHead) == 80 && sizeof(LineCamera) == 112 && sizeof(LineDraw) == 160 && sizeof(LineStep) == 112 && sizeof(LinesPush) == 48);
-inline constexpr std::uint32_t kLinePointWords = 18, kLineSlidWords = 10;  // LinePoint, LineSlid
+inline constexpr std::uint32_t kLinePointWords = 19, kLineSlidWords = 10;  // LinePoint, LineSlid
 inline constexpr std::uint32_t kLineDots = 1, kLineClosed = 2, kLineCovers = 4, kLineSpace = 8, kLineLit = 16, kLineEncoded = 32, kLineAlpha = 64, kLineCapFrom = 8;
 /// lines_draw.slang's.
 struct LinesDrawn {

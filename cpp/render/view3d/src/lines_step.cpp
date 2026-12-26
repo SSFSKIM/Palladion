@@ -93,8 +93,9 @@ void sizes(const SizeContext& c, const Where& at, bool given, Sizes& s) {
   }
   const U end = at.own() + (given ? U(kViews) : 0);
   s.slots.resize(end, 0), s.extents.resize(end, {0, 0});
+  // Where the shares are given out they are as large as the picture, whether there is anything in them or not, and all of a pass's targets are alike.
   for (U k = 0; k < kSlots; ++k)
-    if (const SlotRef slot = at.picture(k); slot.space == SlotRef::Space::Own) s.extents[slot.index] = there(*all, k >= Shown) ? std::array<U, 2>{c.width, c.height} : std::array<U, 2>{1, 1};
+    if (const SlotRef slot = at.picture(k); slot.space == SlotRef::Space::Own) s.extents[slot.index] = at.given_out || there(*all, k >= Shown) ? std::array<U, 2>{c.width, c.height} : std::array<U, 2>{1, 1};
   for (U v = 0; given && v < kViews; ++v) s.slots[at.own() + v] = motion_bytes(*regions::FrameContext::from(c.frame).producers.shutter, v);
   s.counts.push_back({"line quads", 2 * Address(all->head.points), std::nullopt});
 }
