@@ -492,7 +492,7 @@ class Face(Acting):
         self._bending: list = []
         self._art: dict[tuple, list] = {}  # the paths bent in each way: their outlines, and the maps to its coordinates
         # As one view of a head: those beside it, by which it goes toward them, and what each feature was last bent by.
-        self._next_views, self._shared, self._bent_as, self._endings = (), {}, {}, {}
+        self._next_views, self._by_side, self._bent_as, self._endings = (), {}, {}, {}
         self._comes: dict[tuple, tuple] = {}  # where each feature comes to in all that it does
         self._pairs: dict = {}
         self._live: dict = {}  # the values of each feature that anything moves, as its outlines are made for them
@@ -679,9 +679,9 @@ class Face(Acting):
         is left of a value of its own that goes to those `sides`; `("to", side, whether the other's, what, c)`; `("much", side, x or y)`; `("flat", side, what,
         c)`, what of it is aside and goes as it gets narrower, None for a place itself; and as `Ending` counts it,
         `("all", ...)` and `("ahead", ...)` like `"to"`, and `("steps", side, x or y)`."""
-        if key not in self._shared:
-            self._shared[key] = self._own(Pair())
-        return self._shared[key]
+        if key not in self._by_side:
+            self._by_side[key] = self._own(Pair())
+        return self._by_side[key]
 
     def _raw(self, what, c: int) -> Pair:
         """The value of a way of bending or of a feature, whatever is beside it."""
@@ -689,7 +689,7 @@ class Face(Acting):
 
     def _go(self, near: Sequence, lean=0.0) -> None:
         """`near`: how much of the way it goes to each of the views beside it; `lean`: how far its upright line is tilted."""
-        for (kind, *key), v in self._shared.items():
+        for (kind, *key), v in self._by_side.items():
             if kind in ("much", "steps"):
                 side, k = key
                 much = near[side] if kind == "much" else self._endings[side].steps(near[side]) - sum(self._endings[side].far)

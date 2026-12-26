@@ -10,9 +10,9 @@ is in all of them as late, on one spring: at a change nothing starts anew.
 **Nobody sees the one drawing replaced by the other.** All turn about one neck, and on the way to where two change, each goes toward the other
 (`meets`): skin and hair to where the other has the same places, which are found by laying the two pictures over each other, an eye, a brow and a mouth
 into the other's shape, and what only one of them shows, a far eye, a far ear, the hair of the nape, out of sight. In the middle both are one shape,
-whatever the head and the face do, and each is as it was drawn when it is seen from its own side. There the one's paint goes over into the other's: the
-upper one comes on over the lower one, and then that goes, so nothing is seen through. It takes a quarter of a second at most and is held by nothing: two
-paintings half and half are none, and a head may stop anywhere (`Head._goes_over`). So the frame of a change goes by the frames before it, as hair on a
+whatever the head and the face do, and each is as it was drawn when it is seen from its own side. There the one's paint goes over into the other's, so
+much of the one and the rest of the other in one cover, so nothing is seen through and no edge grows. It takes a quarter of a second at most and is held
+by nothing: two paintings half and half are none, and a head may stop anywhere (`Head._goes_over`). So the frame of a change goes by the frames before it, as hair on a
 spring does."""
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from typing import Mapping, NamedTuple, Sequence
 import numpy as np
 
 from palladion import expr as X
+from palladion.ir import schema_fb as fb
 from palladion.mobject.copying import SHADOW
 from palladion.mobject.handle import Mobject
 from palladion.mobject.tracker import ValueTracker
@@ -51,8 +52,8 @@ STRAIGHT = .2
 LESS = .2
 #: Views farther from one another than this change at once: there is nothing to say where the one would have what the other shows.
 APART = 2.2
-#: How far to each side of a change both views are there, in radians, and in how much of that the upper one comes; then the lower one goes.
-OVER, COMES = .06, .65
+#: How far to each side of a change the two are one shape and may both be there, in radians.
+OVER = .06
 #: How long that takes at most, in seconds, and how much farther than the middle of the change, as a share of it, a head turns before it begins: one that
 #: sways there does not go to and fro between the two.
 LASTS, STAYS = .25, .1
@@ -123,6 +124,7 @@ class Head(Acting):
             one = One(v)
             super().add(one)
             one.visible, one.node.layer_opacity = self._is_there(i)
+            one.node.blend = fb.BlendMode.PlusLighter  # what there is of the one and of the other is all there is: nothing is ever seen through
         for n in self._where:
             self._places[n] = Spot(self, n, self._rest(n))
         self._bind()
@@ -279,9 +281,7 @@ class Head(Acting):
             on = (now >= 2.0 * k) & (now <= 2.0 * k + 1)
             if view not in (i, j):
                 continue
-            come = now - 2.0 * k if view == j else 2.0 * k + 1 - now
-            # The one that lies above comes on over the other, and only then does that go: nothing is ever seen through.
-            its = X.smoothstep(come, over=(0, COMES) if view == max(i, j) else (0, 1 - COMES))
+            its = X.smoothstep(now - 2.0 * k if view == j else 2.0 * k + 1 - now, over=(0, 1))
             there, much = X.where(on, its > 0, there), X.where(on, its, much)
         return there, much
 
