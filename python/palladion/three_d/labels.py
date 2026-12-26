@@ -17,6 +17,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Group as GroupNode
+from palladion.core import Lines
 from palladion.core import Tracker
 from palladion.core import nodes as N
 from palladion.expr import call_site
@@ -67,8 +68,13 @@ def point_at(thing, at) -> Spot:
     if any(map(is_expr, p)):
         _refuse(f"{type(thing).__name__}.point_at(...): a point of the thing itself, which stays on it: three numbers")
     thing = vars(thing).get("_real", thing)
-    own, node = tuple(map(float, thing._made_at(p))), thing.node
-    made = Spot([functools.reduce(add, [mul(node.read_world(4 * c + r), own[c]) for c in range(3) if own[c]] + [node.read_world(12 + r)])
+    return _spot_on(thing, thing._made_at(p))
+
+
+def _spot_on(thing, own) -> Spot:
+    """The point `own` in the space of `thing`'s node."""
+    own, node = tuple(map(fold, own)), thing.node
+    made = Spot([functools.reduce(add, [mul(node.read_world(4 * c + r), own[c]) for c in range(3) if is_expr(own[c]) or own[c]] + [node.read_world(12 + r)])
                  for r in range(3)])
     made._on = thing, own
     return made
@@ -102,19 +108,19 @@ class _Place:
             if is_expr(self.copy):
                 _refuse(f"{who} leads to a copy whose number changes: a name stays with one, field[17]")
         elif _is_point(of):
-            self.node = GroupNode(type_name="Spot")
-            self.node.translation = tuple(as_point(of, "what a name leads to"))
-            self.point, self.at_rest = (0.0, 0.0, 0.0), of
-            self.given.append(self.node)
+            self._at_point(as_point(of, "what a name leads to"))
+            self.at_rest = of
         elif isinstance(of, Mobject):
             of = vars(of).get("_real", of)
             nodes = [of.node] if of.node is not None else family_nodes([of], "labels")
-            solid = [n for n in nodes if _has_surface(n)]
+            solid = [n for n in nodes if _has_surface(n) or _has_line(n)]
             if len(solid) > 1:
                 _refuse(f"{who} leads to {of!r}, a group of {len(solid)} things: give one of them, or several as a tuple, "
                         "{(wheel_1, wheel_2): \"Wheels\"}, for a leader to each")
-            if solid:
+            if solid and _has_surface(solid[0]):
                 self.node, self.whole = solid[0], _outermost(of)
+            elif solid:  # lines in space, of which nothing has a surface that the build could look for: the middle of the first
+                self._at_point(_spot_on(line := next(m for m in of.get_family() if m._is_line()), line._middle()))
             elif nodes:
                 self._by_formula(_in_frame(camera, world.seen_node(of), of.live.get_center()), 1.0, 0.0)
             else:
@@ -122,6 +128,11 @@ class _Place:
         else:
             _refuse(f"{who} leads to {of!r}: give a thing of the scene, a part of one, a point of it (thing.point_at((x, y, z))) "
                     "or a point of the world")
+
+    def _at_point(self, p) -> None:
+        self.node, self.point = GroupNode(type_name="Spot"), (0.0, 0.0, 0.0)
+        self.node.translation = tuple(p)
+        self.given.append(self.node)
 
     def _by_formula(self, at, seen, room) -> None:
         self.at, self.there = Tracker(label="place"), Tracker(label="there")
@@ -140,11 +151,15 @@ def _in_frame(camera, node, p) -> tuple:
 
 
 def _in_space(node) -> bool:
-    return isinstance(node, N.Surface | N.Camera) or node.embedding == N.Node.EMBEDDINGS["planar_in_world"] or any(map(_in_space, node.children))
+    return isinstance(node, N.Surface | N.Camera | Lines) or node.embedding == N.Node.EMBEDDINGS["planar_in_world"] or any(map(_in_space, node.children))
 
 
 def _has_surface(node) -> bool:
     return hasattr(type(node), "base_color") or any(map(_has_surface, node.children))
+
+
+def _has_line(node) -> bool:
+    return isinstance(node, Lines) or any(map(_has_line, node.children))
 
 
 def _outermost(h):

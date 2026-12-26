@@ -65,17 +65,13 @@ def test_a_live_follower_cannot_keep_reading_the_original_list(which):
 
 def test_reading_the_final_members_from_the_start_builds_and_follows_the_target(pld_ir):
     # Manim 0.20.1, Cairo, 10 fps: dot.add_updater(lambda d: d.next_to(owner, UP)).
-    # Dot centres from the renderer immediately before drawing. The remedy
-    # gives up the motion during the replacement, but not the later tracking.
+    # Dot centres from the renderer immediately before drawing.
     ev = Evaluated(pld_ir.exe, _follow("final"), pld_ir.tmp)
     release = {0: (0.5, 1.33), 5: (0.7834936490538901, 2.33), 10: (1.0669872981077806, 3.33),
                15: (1.0669872981077806, 3.83), 19: (1.0669872981077806, 4.318553420461303)}
     for frame, expected in release.items():
         pts = ev.points("dot", frame)
         centre = (pts.max(0)[:2] + pts.min(0)[:2]) / 2
-        if frame < 10:
-            assert not np.allclose(centre, expected)
-            expected = release[10]
         np.testing.assert_allclose(centre, expected, atol=1e-6)
 
 
@@ -105,9 +101,9 @@ def test_a_live_paint_read_uses_the_replaced_member_not_the_owners_paint(pld_ir)
     with pytest.raises(NotImplementedError, match="LIVE_OWNER.*paint.*read the replacement target.*in-flight"):
         make(False).to_wire()
     ev = Evaluated(pld_ir.exe, make(True), pld_ir.tmp)
-    for frame in (0, 5, 10):
+    for frame, paint in ((0, 0.2), (5, 0.5), (10, 0.8), (15, 0.8)):
         pts = ev.points("follower", frame)
-        assert (pts.max(0)[1] + pts.min(0)[1]) / 2 == pytest.approx(0.8)
+        assert (pts.max(0)[1] + pts.min(0)[1]) / 2 == pytest.approx(paint)
 
 
 def test_an_equation_read_before_its_parts_are_declared_also_refuses():

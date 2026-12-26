@@ -95,6 +95,29 @@ def test_one_copy_is_named_as_any_thing() -> None:
     assert one.Copy() == 2 and every.Copy() == 0xFFFFFFFF and one.Point() is None
 
 
+def test_a_line_that_is_drawn_is_named_at_its_middle_wherever_it_goes() -> None:
+    from palladion.three_d.labels import _spot_on
+
+    k = P.ValueTracker(2)
+    path = P.Curve3D(lambda t: (t, 0, t * t), (0, 2), stroke_width=3).shift((0, 0, 1))
+    edge = P.Line3D((0, 1, 0), (0, 3, 0), stroke_width=3)
+    live = P.Curve3D(lambda t: (t, k.value * t, 0), (0, 2), stroke_width=3)
+    s = P.Scene()
+    s.add(path, edge, live)
+    s.add(s.camera.labels({path: "Path", edge: "Edge", live: "Live", edge.point_at((0, 1, 0)): "Start"}))
+    (entry,), c = asked(s)
+    places = [entry.Names(i).Places(0) for i in range(4)]
+    kinds = [c.Nodes(p.Node()).KindType() for p in places]
+    assert kinds == [fb.NodeKind.Group] * 3 + [fb.NodeKind.Lines]  # a spot in the scene, and no place of the frame
+    assert all(p.Point() is not None for p in places)
+    OF[:] = path, edge
+    assert at(_spot_on(path, path._middle())) == pytest.approx([1, 0, 2])
+    assert at(_spot_on(edge, edge._middle())) == pytest.approx([0, 2, 0]) == at(edge.point_at((0, 2, 0)))
+    assert isinstance(live._middle()[1], X.Expr)
+    with pytest.raises(DiagnosticError, match="follows a value"):
+        P.Line3D((0, 0, 0), (0, k.value, 0), stroke_width=3).point_at((0, 0, 0))
+
+
 def test_only_what_shows_is_asked_for_and_in_the_order_it_was_made() -> None:
     s = P.Scene()
     a, b, c = (P.Sphere(radius=.3).shift(x * P.RIGHT) for x in (-2, 0, 2))

@@ -20,7 +20,7 @@ from palladion import expr as X
 from palladion.core import Group, Surface
 from palladion.core.nodes import FILL_RULES
 from palladion.expr import call_site
-from palladion.mobject.frame import Hull, add, direction_turn, is_live, map_live, matrix_quaternion, mul
+from palladion.mobject.frame import Frame, Hull, add, direction_turn, is_live, matrix_quaternion, mul
 from palladion.mobject.owner import Owner
 from palladion.mobject.values import as_point, fold, is_expr, point
 from palladion.theme import constants as C
@@ -28,6 +28,7 @@ from palladion.theme.colors import BLUE, WHITE
 
 from . import depth, shapes
 from .coloring import SpaceHandle, SurfaceHandle, surface_look
+from .lines import PIECES, LineHandle, refuse_of_a_line, refuse_two_widths, table_of
 from .shapes import Shape
 
 _LIVE_SIDES = 128  # of a round thing whose size is not known when it is made
@@ -88,7 +89,7 @@ class _Closed(SurfaceHandle):
 
     def set_fill(self, color=None, opacity=None, family: bool = True):
         super().set_fill(color, opacity, family)
-        if opacity is not None:
+        if opacity is not None and self._material():
             _see_through(self.__dict__.get("_real", self).node, opacity)
         return self
 
@@ -281,11 +282,16 @@ def _between(start, end, what: str):
     return a, b, direction_turn(v, length), X.maximum(length, _SHORT), v
 
 
-def _end(solid, z: float):
-    """Where the middle of a line's or a tip's foot (`z` 0) or top (1) stands in the scene."""
+_FOOT, _TOP = (0.0, 0.0, 0.0), (0.0, 0.0, 1.0)  # of what stands on its foot, one high
+
+
+def _end(solid, at):
+    """Where a point of its own stands in the scene, numbers or expressions: the middle of a line's foot, (0, 0, 0)."""
     from palladion.mobject.membership import to_scene
 
-    (a, off), = to_scene(solid, map_live(solid.node, np.array([(0., 0., z)])))
+    at = [fold(v) for v in at]
+    own = np.array([[0.0 if is_expr(v) else v for v in at]]), tuple(v if is_expr(v) else None for v in at)
+    (a, off), = to_scene(solid, Frame(solid.node).map_groups([own]))
     return point([a[0][k] if off[k] is None else add(a[0][k], off[k]) for k in range(3)])
 
 
@@ -335,22 +341,41 @@ class Solids(depth.Deep, Owner):
         return False
 
 
-class Line3D(_Rod):
-    """A round rod from `start` to `end`, `thickness` its radius, as in Manim. Its ends may follow what moves:
-    `Line3D(a.live.get_center(), b.live.get_center())`. `Create` draws it on."""
+class Line3D(LineHandle, _Rod):
+    """A round rod from `start` to `end`, `thickness` its radius, as in Manim: `.02` of a unit unless said, lit, with a shadow and
+    the words of every `Solid`.
 
-    def __init__(self, start=C.LEFT, end=C.RIGHT, thickness=0.02, color=WHITE, *, resolution=None, **kwargs):
+    With `stroke_width=4` in its place it is drawn as a line, as `Curve3D` draws one: in its `color` as that is written, or as light
+    of its own by `emission=`, as wide on the screen wherever it stands, with no lamp on it and no shadow of it; and `blend=`,
+    `motion_blur=`, `smears=` and `cap_style=` are as there.
+
+    Its ends may follow what moves: `Line3D(a.live.get_center(), b.live.get_center())`. `Create` draws it on."""
+
+    def __init__(self, start=C.LEFT, end=C.RIGHT, thickness=None, color=None, *, stroke_width=None, resolution=None, blend=None,
+                 motion_blur=None, smears: bool | None = None, cap_style=None, **kwargs):
         what = type(self).__name__
-        r = _size(thickness, what, "thickness")
+        if stroke_width is not None:
+            if thickness is not None:
+                refuse_two_widths(what)
+            a, _, turn, length, _ = _between(start, end, what)
+            points = np.linspace((0., 0., 0.), (0., 0., 1.), PIECES)
+            self._draw(table_of(points), color=color, default=WHITE, stroke_width=stroke_width, blend=blend, motion_blur=motion_blur,
+                       smears=smears, cap_style=cap_style, resolution=resolution, **kwargs)
+            self._made = self._stood = tuple(a), tuple(turn), (1., 1., length)
+            self.node.translation, self.node.rotation, self.node.scale = self._stood
+            self._HULL = Hull(((0., 0., 0.), (1., 0., 0.)))
+            return
+        refuse_of_a_line(what, blend=blend, motion_blur=motion_blur, smears=smears, cap_style=cap_style)
+        r = _size(0.02 if thickness is None else thickness, what, "thickness")
         a, _, turn, length, _ = _between(start, end, what)
         super().__init__(shapes.standing(shapes.cylinder, _sides(resolution, r, what)), place=a, turn=turn, size=(r, r, length),
-                         color=color, **kwargs)
+                         color=WHITE if color is None else color, **kwargs)
 
     def get_start(self):
-        return _end(self, 0.)
+        return _end(self, self._at_share(0) if self._is_line() else _FOOT)
 
     def get_end(self):
-        return _end(self, 1.)
+        return _end(self, self._at_share(1) if self._is_line() else _TOP)
 
     def get_start_and_end(self):
         return self.get_start(), self.get_end()
@@ -379,10 +404,10 @@ class Arrow3D(Solids):
         super().__init__(Group(key=key, type_name=what), self.rod, self.tip)
 
     def get_start(self):
-        return _end(self.rod, 0.)
+        return _end(self.rod, _FOOT)
 
     def get_end(self):
-        return _end(self.tip, 1.)
+        return _end(self.tip, _TOP)
 
     def get_start_and_end(self):
         return self.get_start(), self.get_end()

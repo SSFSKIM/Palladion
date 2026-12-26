@@ -317,7 +317,7 @@ Implementation stored() {
   i.id = "loop.finish";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   std::vector<std::string> pictures = regions::picture_forms();
-  pictures.push_back(kFinishLight);
+  pictures.push_back(kFinishLight), pictures.push_back(kLinedPicture);
   i.forms = {regions::kPackagePicture, "", {pictures, {kGlowSource}, {regions::kOverlay, regions::kOverlayTiled}}};
   add_pipelines(i.exec, i.id);
   const auto module = shaders::finish_store();
@@ -468,6 +468,11 @@ void register_finish(Registry& r, const std::function<bool(FusedForm&)>& fit) {
   records.name = "glow source", records.kind = gpu::SlotKind::Bytes, records.record_bytes = 12;
   require(r.add_form({kFinishLight, {light, records}, ""}, &error), error);
   require(r.add_form({kGlowSource, {records}, ""}, &error), error);
+  std::vector<Component> lined{light};
+  Component lines = light;
+  lines.usage = gpu::kTexColorTarget | gpu::kTexStorage | gpu::kTexSampled;
+  for (U k = 0; k < kLinedPictures; ++k) lines.name = "lines." + std::to_string(k), lined.push_back(lines);
+  require(r.add_form({kLinedPicture, std::move(lined), ""}, &error), error);
 
   const ProductType table{Domain::Data, Structure::Records, Coverage::None, {}};
   Raster frame;

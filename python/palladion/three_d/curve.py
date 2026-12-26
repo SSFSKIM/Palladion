@@ -1,28 +1,34 @@
-"""`Curve3D`: a curve in space, drawn as a thin round tube, lit as everything there is (C5).
+"""`Curve3D`: a curve in space, a round tube that is lit as every solid is, or by the words of a stroke drawn as a line
+(`lines.py`; which of the two it is where nothing says so: `lines.DRAWN`) (C5).
 
-A function that traces is a formula's surface about it (`_formula`): it may follow a value, and it is drawn on by the
-share of its range (`Create`). Points, or a function that needs numbers, make a mesh (`tubes.py`)."""
+A line's rows are its points: numbers where it stands still, a formula of the row where it changes. The tube of a function that
+traces is a formula's surface about it (`_formula`): it may follow a value, and it is drawn on by the share of its range
+(`Create`). Points, or a function that needs numbers, make a mesh (`tubes.py`)."""
 
 from __future__ import annotations
 
 import math
+from typing import NamedTuple
 
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Surface
+from palladion.core import Surface, Table
 from palladion.mobject.frame import add, is_live, matrix_quaternion, mul
 from palladion.mobject.values import as_point, fold, is_expr
 from palladion.theme.colors import PURE_YELLOW
 
-from . import shapes, tubes
-from .coloring import SurfaceHandle, surface_color
+from . import lines, shapes, tubes
+from .coloring import surface_color
 from .images import finish
+from .lines import PIECES, LineHandle, fine, refuse_of_a_line, refuse_two_widths, table_of
 from .solids import _number, _refuse, _size
 
+_TUBE = 0.02  # the radius of one that nobody says how wide is
 _LOOKS = 2048  # places a function is looked at to find how finely it bends
 _MOST = 2048  # pieces along a curve
 _LIVE = 192  # the fewest along one that changes: it may bend more later than it does at the start
+_CLOSER = 2  # as many times the pieces for a line as for a tube, whose rows cost little: a camera may come four times as near
 _ENDS = 3  # rings of each round end
 _BLUNT = 0.98 * math.pi / 2  # how far a round end closes: at its very tip a surface has no direction
 
@@ -46,108 +52,219 @@ def _pieces_for(points: np.ndarray) -> int:
     return int(min(_MOST, max(4, math.ceil(away), math.ceil(turn))))
 
 
-class Curve3D(SurfaceHandle):
-    """`Curve3D(lambda t: (cos(t), sin(t), t/4), t_range=(0, TAU))`, or `Curve3D(points)`: a curve in space, a round line of
-    radius `thickness`.
+class _Traced(NamedTuple):
+    """A function of one number as an author gave it, looked at."""
 
-    A function may follow a value, and the curve changes with it. The curve through points runs smoothly past those where
-    it bends and has a corner where it turns by more than 30 degrees; `smooth=False` joins them by straight lines, and
-    `closed=True` joins the last to the first. `Create` draws either on.
-    `samples=` states how many pieces a function is drawn in; not stated, as many as keep it smooth in a 4K picture.
-    The thickness may follow a value on a curve given by a function.
-    `color=P.BLACK, emission=P.YELLOW, emission_strength=4` makes it a thread of light, and `unlit=True` a line in its colour as
-    written, whatever light there is."""
+    traced: tuple | None  # its point as expressions of param 0; None for one that needs numbers
+    at: object  # the function's number at a share of the range
+    ends: tuple | None  # its first and its last as the scene starts, where they are known
+    live: bool  # whether it changes as the scene plays
+    found: np.ndarray | None  # its points at even shares
+    span: tuple  # the numbers or values it goes from and to
 
-    def __init__(self, curve, t_range=(0, 1), thickness=0.02, color=PURE_YELLOW, *, closed: bool = False, smooth: bool = True,
-                 samples: int | None = None, metalness: float = 0.0, roughness: float = 0.5, emission=None, emission_strength=1,
-                 unlit: bool = False, casts_shadows: bool = True, inside=None, key: str | None = None):
+    def closes(self, n: int) -> bool:
+        """Whether its last point is its first, whatever the values are that it follows; not of fewer than three pieces."""
+        if n < 3:
+            return False
+        if self.traced is None or not self.live:
+            if self.found is None:
+                return False
+            ends, size = self.found[[0, -1]], np.ptp(self.found, 0).max()
+            return bool(np.abs(ends[1] - ends[0]).max() <= 1e-6 * size)
+        from palladion.timeline.mapped import _numbers as numbers
+        from palladion.timeline.mapped import _Some
+
+        for seed in (1, 2):
+            try:
+                points = [X.substitute(self.traced, {0: self.at(s)}) for s in (0.0, 0.37, 1.0)]
+                first, middle, last = numbers([X.lift(c) for p in points for c in p], _Some(seed).leaf).reshape(3, 3)
+            except Exception:  # noqa: BLE001 -- it reads what no number stands for here
+                return False
+            if not np.abs(last - first).max() <= 1e-6 * np.abs(middle - first).max():
+                return False
+        return True
+
+    def pieces(self, samples: int | None) -> int:
+        n = samples or (_pieces_for(self.found) if self.found is not None and len(self.found) > 2 else _LIVE)
+        return min(_MOST, max(_LIVE, 2 * n)) if self.live and samples is None else n
+
+
+def _trace(fn, t_range, what: str) -> _Traced:
+    try:
+        low, high = (fold(v) for v in tuple(t_range)[:2])
+    except (TypeError, ValueError):
+        _refuse(f"{what}(t_range={t_range!r}): (first, last), where the function's number starts and ends")
+    if low is high or not is_live(low, high) and not (math.isfinite(low) and math.isfinite(high) and low != high):
+        _refuse(f"{what}(t_range={t_range!r}): (first, last), two different numbers, or values that change")
+    try:
+        traced = tuple(X.lift(c) for c in as_point(fn(X.param(0)), "a point of the curve"))
+    except Exception:  # noqa: BLE001 -- it needs a number (math, an if): looked at with numbers below, where an error shows
+        traced = None
+    ends = (low, high) if not is_live(low, high) else _at_start((X.lift(low), X.lift(high)), np.zeros(1))
+    ends = None if ends is None else tuple(float(v) for v in np.ravel(ends))
+    live = is_live(low, high) or traced is not None and any(c.has_time for c in traced)
+    if traced is None and live:
+        _refuse(f"{what}(t_range=...) follows a value, and this function needs numbers: write it with palladion's functions "
+                "(P.expr.sin, P.expr.where), not math's or an if")
+    ts = None if ends is None else ends[0] + (ends[1] - ends[0]) * np.linspace(0, 1, _LOOKS + 1)
+    found = _numbers(fn, ts) if traced is None else None if ts is None else _at_start(traced, ts)
+    if found is not None and not np.isfinite(found).all():
+        if not live:
+            i = int(np.nonzero(~np.isfinite(found).all(1))[0][0])
+            _refuse(f"{what}(...): the function has no finite value at {ts[i]:.4g}: give it a t_range "
+                    "that leaves that out")
+        found = found[np.isfinite(found).all(1)]
+    return _Traced(traced, lambda s: add(low, mul(s, add(high, mul(-1.0, low)))), ends, live, found, (low, high))
+
+
+def _line_between(points, closed: bool, smooth: bool, what: str, finer: float = 1.0) -> tuple[np.ndarray, np.ndarray, int]:
+    """The straight pieces of the curve through points, and the share of it that each of their ends stands at: as many points
+    as were given, evenly; and how many those are. A closed one's first point is not said again, and its shares have one more,
+    the last."""
+    try:
+        p = np.array([[float(c) for c in as_point(q, "a point of the curve")] for q in points])
+    except TypeError:
+        _refuse(f"{what}(...): a function of one number that gives a point, or a list of points, numbers all")
+    if not np.isfinite(p).all():
+        _refuse(f"{what}(...): point {int(np.nonzero(~np.isfinite(p).all(1))[0][0])} is not finite")
+    if closed and len(p) > 1 and np.linalg.norm(p[0] - p[-1]) <= 1e-9 * np.ptp(p, 0).max():
+        p = p[:-1]
+    apart = tubes.distinct(p) if len(p) else np.zeros(0, int)
+    if len(apart) < (3 if closed else 2):
+        _refuse(f"{what}(...): at least {'three' if closed else 'two'} points in different places")
+    shares = np.append(apart, len(p)) / len(p) if closed else apart / apart[-1]
+    if not smooth:
+        return p[apart], shares, len(p)
+    line, at = tubes.bent(p[apart], closed, finer * shapes.OUTLINE_ERROR / shapes.PIXELS_PER_UNIT)
+    return line, np.interp(np.append(at, len(apart)) if closed else at, np.arange(len(shares)), shares), len(p)
+
+
+class Curve3D(LineHandle):
+    """`Curve3D(fn, t_range=(0, 1))`: the points `fn(t) -> (x, y, z)`, or `Curve3D(points)`: a curve through them that is
+    smooth where they bend and keeps the corners; `smooth=False` joins them with straight pieces, `closed=True` the last
+    to the first.
+
+    It is one of three things:
+
+    - With `stroke_width=4`, the width of every stroke, it is a drawing: a line in its `color` as that is written, on which no lamp
+      shines and which throws no shadow, as wide on the screen wherever it stands and however it is scaled.
+    - With `emission=P.YELLOW` it is light of its own, `emission_strength=` how much: at 1 as bright as white paper in full light,
+      and what is above it blooms, where the frame has a bloom. The film's look develops it as it develops all light.
+    - With `thickness=.02`, a radius in the units of the scene, and as it stands, it is a thing: a round tube that is lit and throws
+      a shadow, with `roughness=` and `metalness=`.
+
+    Solids hide each of the three. The two lines are drawn on Linux, not on a Mac yet. Of a line, and asking for one:
+    `blend="plus"` or `"screen"` has it add to what is behind it, `motion_blur=` is the share of the shutter it is seen for (1 as
+    filmed, 0 sharp; it sends as much light either way), and `cap_style=` how it ends: "round", "butt" or "square". Motion smears a
+    drawing over three times its width at most, so that it can be followed, and a light as far as it goes; `smears=False` holds a
+    light to that too, a field line, an axis of light, and `smears=True` frees a drawing.
+
+    A function may follow a value: `Curve3D(lambda t: (t, k.value * t, 0))`. One that needs numbers (`math.sin`, an
+    `if`) is drawn as it stands when it is made. `samples` is how many pieces it is drawn in, along its range, and by
+    itself follows how much the curve bends; how thin a tube is, or where it goes later, may ask for more.
+
+    `Create` draws it on, and a tube through points too, from its start alone. `track.pointwise_become_partial(track, 0,
+    share.value)` keeps as much of it as a value says."""
+
+    def __init__(self, curve, t_range=(0, 1), thickness=None, color=None, *, stroke_width=None, closed: bool = False, smooth: bool = True,
+                 samples: int | None = None, metalness=None, roughness=None, emission=None, emission_strength=1, unlit: bool | None = None,
+                 blend: str | None = None, motion_blur=None, smears: bool | None = None, cap_style=None, casts_shadows: bool | None = None,
+                 inside=None, key: str | None = None):
         what = type(self).__name__
-        r = _size(thickness, what, "thickness")
         if samples is not None and (isinstance(samples, bool) or not isinstance(samples, (int, np.integer)) or samples < 1):
             _refuse(f"{what}(samples={samples!r}): how many pieces it is drawn in, a whole number of at least 1")
-        look = dict(casts_shadows=casts_shadows, key=key, type_name=what)
+        if callable(curve) and closed:
+            _refuse(f"{what}(closed=True) is for a list of points: a function is closed where it comes back to its start")
         self._formula = self._line = None
-        if callable(curve):
-            if closed:
-                _refuse(f"{what}(closed=True) is for a list of points: a function is closed where it comes back to its start")
-            node = self._of_function(curve, t_range, r, samples, look, what)
-        else:
-            node = self._of_points(curve, r, closed, smooth, look, what)
+        of_a_line = stroke_width, emission, blend, motion_blur, smears, cap_style
+        if thickness is None and not lines.DRAWN and all(word is None for word in of_a_line):
+            thickness = _TUBE
+        if thickness is None:
+            rows, closed = self._rows_of(curve, t_range, samples, what) if callable(curve) else self._rows_through(curve, closed, smooth, what)
+            self._draw(rows, closed=closed, color=color, default=PURE_YELLOW, stroke_width=stroke_width, emission=emission,
+                       emission_strength=emission_strength, unlit=unlit, blend=blend, motion_blur=motion_blur, smears=smears, cap_style=cap_style,
+                       casts_shadows=casts_shadows, key=key, roughness=roughness, metalness=metalness, inside=inside)
+            return
+        if stroke_width is not None:
+            refuse_two_widths(what)
+        refuse_of_a_line(what, blend=blend, motion_blur=motion_blur, smears=smears, cap_style=cap_style)
+        r = _size(thickness, what, "thickness")
+        look = dict(casts_shadows=casts_shadows is None or casts_shadows, key=key, type_name=what)
+        node = self._of_function(curve, t_range, r, samples, look, what) if callable(curve) else self._of_points(curve, r, closed, smooth, look, what)
         surface_color(node, what, color=color, default=PURE_YELLOW, color_by=None, palette=None, color_range=None)
-        finish(node, what, metalness=metalness, roughness=roughness, emission=emission, emission_strength=emission_strength, unlit=unlit)
+        finish(node, what, metalness=0.0 if metalness is None else metalness, roughness=0.5 if roughness is None else roughness,
+               emission=emission, emission_strength=emission_strength, unlit=bool(unlit))
         super().__init__(node)
         if inside is not None:
             self.inside = inside
 
+    # What goes along it (`flow/ways.py`) reads one of these: its formula and what that goes from and to, or its points in the
+    # scene's numbers and whether it is closed.
+    _curve = _through = None
+
+    def _rows_of(self, fn, t_range, samples, what: str):
+        """The rows of a line by a function: numbers where it stands still, else a formula of the row. They are even in its
+        parameter, and so is what is there of it at each share, as Manim's is. And whether it comes back to its start: its last
+        piece then leads there, so that it has no two ends that lie on each other."""
+        t = _trace(fn, t_range, what)
+        n = samples or max(t.pieces(None) * _CLOSER, PIECES)
+        closed = t.closes(n)
+        if t.traced is None:
+            line = _numbers(fn, np.linspace(*t.ends, n + 1))[:n + 1 - closed]
+            self._through = line, closed
+            return table_of(line), closed
+        self._curve = t.traced, *t.span
+        if any(e.op == X.Op.Column and not e.args for e in X.leaves(*t.traced)):
+            _refuse(f"{what}(...): its function reads the row of a copy, and what is drawn as a line has rows of its own: draw it as a "
+                    "round tube, thickness=, which each copy may have in a shape of its own")
+        still = None if t.live else _at_start(t.traced, t.ends[0] + (t.ends[1] - t.ends[0]) * np.linspace(0, 1, n + 1))
+        if still is not None:
+            return table_of(still[:n + 1 - closed]), closed
+        return table_of(X.substitute(t.traced, {0: t.at(mul(1 / n, Table.row()))}), rows=n + 1 - closed), closed
+
+    def _rows_through(self, points, closed: bool, smooth: bool, what: str):
+        """The rows of a line through points, each of those at an even share of it."""
+        line, shares, given = _line_between(points, closed, smooth, what, 1 / _CLOSER**2)
+        self._through = line, closed
+        if not closed:
+            line, shares = fine(line, shares)
+            return table_of(line, along=shares), False
+        # Its rows are even in the share, since a table's own shares have none for the piece that leads back.
+        most = int(np.bincount(np.minimum(shares[:-1] * given + 1e-9, given - 1).astype(int)).max())
+        count = given * max(min(2 * most, max(8, _MOST * 4 // given)), -(-PIECES // given))
+        line = np.vstack([line, line[:1]])
+        return table_of(np.stack([np.interp(np.arange(count) / count, shares, line[:, k]) for k in range(3)], 1)), True
+
     def _of_points(self, points, r, closed: bool, smooth: bool, look: dict, what: str):
         r = _number(r, what, "thickness", "the curve is a fixed shape; animate its colour or opacity, or give the curve as "
                     "a function")
-        try:
-            p = np.array([[float(c) for c in as_point(q, "a point of the curve")] for q in points])
-        except TypeError:
-            _refuse(f"{what}(...): a function of one number that gives a point, or a list of points, numbers all")
-        if not np.isfinite(p).all():
-            _refuse(f"{what}(...): point {int(np.nonzero(~np.isfinite(p).all(1))[0][0])} is not finite")
-        if closed and len(p) > 1 and np.linalg.norm(p[0] - p[-1]) <= 1e-9 * np.ptp(p, 0).max():
-            p = p[:-1]
-        return self._through(p, r, closed, look, what, smooth)
+        return self._tube_of(*_line_between(points, closed, smooth, what)[:2], r, closed, look)
 
-    def _through(self, p: np.ndarray, r: float, closed: bool, look: dict, what: str, smooth: bool = False):
-        """The mesh of a tube through points."""
-        apart = tubes.distinct(p) if len(p) else np.zeros(0, int)
-        if len(apart) < (3 if closed else 2):
-            _refuse(f"{what}(...): at least {'three' if closed else 'two'} points in different places")
-        # The share of the curve each point stands at: as many as were given, evenly.
-        shares = np.append(apart, len(p)) / len(p) if closed else apart / apart[-1]
-        line = p[apart]
-        if smooth:
-            line, at = tubes.bent(line, closed, shapes.OUTLINE_ERROR / shapes.PIXELS_PER_UNIT)
-            shares = np.interp(np.append(at, len(apart)) if closed else at, np.arange(len(shares)), shares)
+    def _tube_of(self, line: np.ndarray, shares: np.ndarray, r: float, closed: bool, look: dict):
+        """The mesh of a tube along straight pieces."""
         self._line = line, r, shapes.sides_for(r), closed, shares
+        self._through = line, closed
         node = Surface(mesh=tubes.tube(*self._line[:4]).mesh, **look)
         node.closed = True
         return node
 
     def _of_function(self, fn, t_range, r, samples, look: dict, what: str):
-        try:
-            low, high = (fold(v) for v in tuple(t_range)[:2])
-        except (TypeError, ValueError):
-            _refuse(f"{what}(t_range={t_range!r}): (first, last), where the function's number starts and ends")
-        if low is high or not is_live(low, high) and not (math.isfinite(low) and math.isfinite(high) and low != high):
-            _refuse(f"{what}(t_range={t_range!r}): (first, last), two different numbers, or values that change")
-        at = lambda s: add(low, mul(s, add(high, mul(-1.0, low))))  # noqa: E731
-        try:
-            traced = tuple(X.lift(c) for c in as_point(fn(X.param(0)), "a point of the curve"))
-        except Exception:  # noqa: BLE001 -- it needs a number (math, an if): looked at with numbers below, where an error shows
-            traced = None
-        ends = (low, high) if not is_live(low, high) else _at_start((X.lift(low), X.lift(high)), np.zeros(1))
-        live = is_live(low, high) or traced is not None and any(c.has_time for c in traced)
-        if traced is None and live:
-            _refuse(f"{what}(t_range=...) follows a value, and this function needs numbers: write it with palladion's functions "
-                    "(P.expr.sin, P.expr.where), not math's or an if")
-        looks = np.linspace(0, 1, _LOOKS + 1)
-        ts = None if ends is None else float(np.ravel(ends)[0]) * (1 - looks) + float(np.ravel(ends)[1]) * looks
-        found = _numbers(fn, ts) if traced is None else None if ts is None else _at_start(traced, ts)
-        if found is not None and not np.isfinite(found).all():
-            if not live:
-                i = int(np.nonzero(~np.isfinite(found).all(1))[0][0])
-                _refuse(f"{what}(...): the function has no finite value at {ts[i]:.4g}: give it a t_range "
-                        "that leaves that out")
-            found = found[np.isfinite(found).all(1)]
-        n = samples or (_pieces_for(found) if found is not None and len(found) > 2 else _LIVE)
-        if live and samples is None:
-            n = min(_MOST, max(_LIVE, 2 * n))
+        t = _trace(fn, t_range, what)
+        n = t.pieces(samples)
         sides = shapes.sides_for(r) if not is_expr(r) else 32
-        if traced is None:
+        if t.traced is None:
             if is_expr(r):
                 _refuse(f"{what}(thickness=...) follows a value, and this function needs numbers: write it with palladion's "
                         "functions (P.expr.sin, P.expr.where), not math's or an if")
-            return self._through(_numbers(fn, np.linspace(low, high, n + 1)), r, False, look, what)
-        away = _away(np.diff(found, axis=0)) if found is not None and len(found) > 2 else (0.0, 0.0, 1.0)
-        slope = _slope(traced, None if ts is None else ts[0] + (ts[-1] - ts[0]) * np.linspace(0, 1, n + 1))
-        self._formula = lambda start, end: _tube(traced, slope, at, r, n, away, start, end)
-        return Surface(self._formula(0.0, 1.0), u_range=(0, 1), v_range=(0, 1), samples=(n + 2 * _ENDS + 1, sides + 1),
+            return self._tube_of(*_line_between(_numbers(fn, np.linspace(*t.ends, n + 1)), False, False, what)[:2], r, False, look)
+        away = _away(np.diff(t.found, axis=0)) if t.found is not None and len(t.found) > 2 else (0.0, 0.0, 1.0)
+        slope = _slope(t.traced, None if t.ends is None else t.ends[0] + (t.ends[1] - t.ends[0]) * np.linspace(0, 1, n + 1))
+        self._curve = t.traced, *t.span
+        self._formula = lambda start, end: _tube(t.traced, slope, t.at, r, n, away, start, end)
+        node = Surface(self._formula(0.0, 1.0), u_range=(0, 1), v_range=(0, 1), samples=(n + 2 * _ENDS + 1, sides + 1),
                        double_sided=False, **look)
+        node.tube = self._formula  # what a part of it is made by (`lines.bind`)
+        return node
 
     def _part(self, start, end):
         return self._formula(start, end)

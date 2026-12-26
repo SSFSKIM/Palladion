@@ -49,7 +49,7 @@ void csMeter(uint3 t : SV_DispatchThreadID) {
         light = float3(0.0);
         [ForceUnroll] for (uint j = 0; j < 4u; ++j) {
             const Parts at = placeAt(places, j);
-            light += shares[j] * (at.ow.xyz + fromLight(at.s.xyz));
+            light += shares[j] * (at.ow.xyz + fromLight(at.s.xyz));  // what is shown is linear sRGB, and so what this measures
         }
         if (ov.a != 0.0 || any(ov.o != 0.0)) light = overlayOver(ov.o, ov.a, light, (gMeter.flags & ABOVE) != 0u);
         if (ov.a <= 0.5) distance = gMeter.distance.Load(int3(int2(xy), 0));

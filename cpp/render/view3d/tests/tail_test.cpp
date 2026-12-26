@@ -25,7 +25,7 @@ bool inFront(Frag a, Frag b) {
   return std::tie(a.z, a.id, a.ba, a.rg) > std::tie(b.z, b.id, b.ba, b.rg);
 }
 bool sameKey(Frag a, Frag b) { return a.z == b.z && a.id == b.id; }
-void under(Acc& a, Frag f) { a.seen.push_back(f); }
+void layerOn(Acc& a, Frag f) { a.seen.push_back(f); }
 float asfloat(uint u) { return std::bit_cast<float>(u); }
 uint asuint(float f) { return std::bit_cast<uint>(f); }
 struct float2 { float x, y; };

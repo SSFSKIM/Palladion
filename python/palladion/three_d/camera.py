@@ -1322,12 +1322,12 @@ def camera_of(scene) -> Camera:
 def default_pose(tree) -> CameraNode | None:
     """The camera written for a scene that shows 3D content and poses none: `tree` is its nodes, each with its parent's
     place among them."""
-    from palladion.core import Light, Node, Surface
+    from palladion.core import Light, Lines, Node, Surface
 
     nodes = [n for n, _ in tree]
     if any(isinstance(n, CameraNode) for n in nodes):
         return None
-    of = next((n for n in nodes if isinstance(n, Surface) or n.embedding == Node.EMBEDDINGS["planar_in_world"]),
+    of = next((n for n in nodes if isinstance(n, (Surface, Lines)) or n.embedding == Node.EMBEDDINGS["planar_in_world"]),
               next((n for n in nodes if isinstance(n, Light) and n.picture is not None and not n.unseen), None))
     if of is None:
         return None

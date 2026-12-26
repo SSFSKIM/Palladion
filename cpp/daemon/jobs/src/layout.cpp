@@ -28,7 +28,8 @@
 //   the glyphs if they preserve a common upright baseline; otherwise use the bottom edge.
 // - A Path2D with a PathData source: its control points through the linear part, strokes not
 //   included, as the evaluator's bounds are. Its own points only, as in K9's stage: a path
-//   item's children are drawn but not measured (a Group measures its subtree).
+//   item's children are drawn but not measured (a Group measures its subtree). Of a PathSwitch,
+//   the drawing its base Choice picks: what changes its shape keeps the place its own shape has.
 // - A Group: one box over its subtree. Each node beneath it is taken under its own constant
 //   base transform, translation included (inside the group it is position), composed down the
 //   tree, then under the group's measured linear part. A Path2D with path data contributes its

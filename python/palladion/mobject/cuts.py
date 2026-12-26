@@ -38,7 +38,8 @@ _BLADE = "_palladion_blade"
 _COPIED = "_palladion_blade_copied"  # on the copy of a Cutter, until the whole copy is there: what is known of the original
 MOST = 4  # Cutters that act on one surface (cpp/eval/src/validate.cpp, check_cuts)
 _FLAT = {fb.NodeKind.Path2D: "a drawing", fb.NodeKind.Text: "words", fb.NodeKind.Equation: "a formula", fb.NodeKind.Glyph: "words",
-         fb.NodeKind.VolumeField: "a density", fb.NodeKind.Density: "light or mist in the air", fb.NodeKind.Copies: "one solid drawn many times"}
+         fb.NodeKind.VolumeField: "a density", fb.NodeKind.Density: "light or mist in the air", fb.NodeKind.Copies: "one solid drawn many times",
+         fb.NodeKind.Lines: "a line in space"}
 
 
 @dataclass(eq=False)
@@ -211,7 +212,7 @@ def _covered(x, leave) -> list:
             m, what = flat
             _refuse(f"cut_by(...): {_named(x, m)}{'' if m is getattr(x, "node", None) else f' in {x!r}'} is {what}, and only solids can be cut yet: "
                     + ("cut the solids of it, or leave it whole, `x.cut_by(..., leave=that)`" if m is not getattr(x, "node", None) else
-                       "a drawing is shown in part by a layer, `P.Layer(x, clip=shape)`" if m.KIND not in (fb.NodeKind.Copies, fb.NodeKind.VolumeField, fb.NodeKind.Density)
+                       "a drawing is shown in part by a layer, `P.Layer(x, clip=shape)`" if m.KIND not in (fb.NodeKind.Copies, fb.NodeKind.VolumeField, fb.NodeKind.Density, fb.NodeKind.Lines)
                        else "cut what stands beside it"))
     if not any(m.KIND == fb.NodeKind.Surface for n in out for m in _inside(n)):
         raise ValueError(f"cut_by(...): {x!r} holds no solid{' but what leave= names' if stay else ''}")

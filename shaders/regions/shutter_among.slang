@@ -83,6 +83,7 @@ struct CardPlaces {
         return min(32u * k + firstbitlow(at[1u + k]), until);
     }
 };
+#ifndef THREADS
 // Light, with its own share of the pixel in it, and how much of what lies behind goes on.
 struct Part {
     float4 ow;
@@ -376,6 +377,7 @@ bool alongCards<let again : bool, L : ILight>(uint tile, uint2 xy, uint steps, i
     }
     return !hidden;
 }
+#endif
 #else
 struct MeanLight { Parts all; };
 struct LightOfSteps { Parts at[kOverlays]; };

@@ -67,7 +67,7 @@ uint foldOrder(uint start, uint count, uint s, TAIL_ACC acc) {
         if ((groupNode[at] & (1u << s)) == 0) continue;
         const Frag f = fragmentAt(at, s);
         if (sameKey(last, f)) continue;
-        under(acc, f);
+        layerOn(acc, f);
         ++layers;
         last = f;
     }

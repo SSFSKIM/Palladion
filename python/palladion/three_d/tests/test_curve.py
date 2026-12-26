@@ -75,7 +75,7 @@ def test_the_smooth_curve_through_points():
     assert np.abs(np.linalg.norm(ring, axis=1) - 1).max() < 2e-4 and len(ring) > 60 and at[-1] < 24
     square = np.array([(0, 0, 0), (1, 0, 0), (1, 1, 0)], float)
     assert np.allclose(tubes.bent(square, False, 1e-4)[0], square)
-    straight = P.Curve3D([(0, 0, 0), (1, 0.1, 0), (2, 0, 0)], smooth=False)
+    straight = P.Curve3D([(0, 0, 0), (1, 0.1, 0), (2, 0, 0)], smooth=False, thickness=.02)
     assert len(straight._line[0]) == 3
 
 
@@ -166,14 +166,14 @@ def test_a_function_that_follows_a_value_and_one_that_needs_numbers():
     assert 3 < top < 3.02
     with pytest.raises(TypeError, match="live"):
         live.get_center()
-    plain = P.Curve3D(lambda t: (math.cos(t), math.sin(t), 0), t_range=(0, math.pi))
+    plain = P.Curve3D(lambda t: (math.cos(t), math.sin(t), 0), t_range=(0, math.pi), thickness=.02)
     assert plain.node.mesh is not None and np.allclose(plain.width, 2.04, atol=0.01)
-    grown = P.Curve3D(lambda t: (t, 0, 0), t_range=(0, k.value))
+    grown = P.Curve3D(lambda t: (t, 0, 0), t_range=(0, k.value), thickness=.02)
     assert np.allclose(surface(grown, [(k, 2.0)])[:, 0].max(), 2.02, atol=0.01)
 
 
 def test_drawing_on():
-    made = P.Curve3D(lambda t: (t, X.sin(t), 0), t_range=(0, 4))
+    made = P.Curve3D(lambda t: (t, X.sin(t), 0), t_range=(0, 4), thickness=.02)
     box = made.width
     points = P.Curve3D([(0, 0, 0), (1, 0, 0), (1, 1, 0), (2, 1, 0)], thickness=0.1)
     scene = P.Scene(fps=10)

@@ -14,8 +14,12 @@ pld_test(pld_materials_gpu_test SOURCES tests/materials_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_eval_testing pld_gpu_testkit pld_loop_engine pld_loop_sinks pld_daemon_build
   LABELS gpu)
 target_include_directories(pld_materials_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
+pld_test(pld_lines_gpu_test SOURCES tests/lines_test.cpp
+  DEPS pld_package_source pld_exprnodes pld_ir_build pld_eval_testing pld_gpu_testkit pld_loop_engine pld_loop_sinks pld_daemon_build
+  LABELS gpu)
+target_include_directories(pld_lines_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 if(APPLE)  # Metal reads its validation switches when the process starts
-  set_tests_properties(pld_materials_gpu_test PROPERTIES ENVIRONMENT
+  set_tests_properties(pld_materials_gpu_test pld_lines_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()
 # Frames that share their light with those beside them.

@@ -287,7 +287,7 @@ const Stretch& LayerRule::widens(std::uint32_t space, bool in_view, const Overla
 
 LayerRule::Standing LayerRule::standing(const Listed& l, const OverlayStep& step, const Scene& sc, std::int64_t frame) {
   const eval::NodePrep& p = e_.nodes[l.node];
-  if (p.lattice || p.clipped_curve || l.apart || e_.fixed(p.entity)) return {};  // fixed: it may lie over a finish
+  if (p.lattice || p.clipped_curve || p.copies || l.apart || e_.fixed(p.entity)) return {};  // fixed: it may lie over a finish
   bool strokes = false;
   for (const Draw2* d : step.draws.subspan(l.first, l.count)) {
     if (d->place == Place::Own || d->brightness > 1) return {};  // a kept part ends at white
@@ -326,9 +326,11 @@ std::array<double, 4> LayerRule::covered(std::uint32_t node, const Affine2d& m, 
   if (!e_.nodes[node].whole || !n.paints || !n.paints->fill) return box_of(n.local_bounds, m, grown);
   const eval::EvaluatedPaint& blurred = *n.paints->fill;
   eval::Bounds all;
+  bool copies = false;  // how far they reach is known where their rows are worked out alone
   const auto below = [&](const auto& self, std::uint32_t x) -> void {
     const eval::NodePrep& p = e_.nodes[x];
     if (x != blurred.source && p.part != S::Part::Content) return;
+    if (copies = copies || p.flat_copies(); copies) return;
     if (p.draws_2d()) {
       const auto own = covered(x, eval::affine2(relative(sc, x, blurred.source)), sc, sc.node(x)[P::StrokeWidth][0] / 2);
       for (std::size_t k = 0; k < 2; ++k) all.min[k] = std::min(all.min[k], own[k]), all.max[k] = std::max(all.max[k], own[k + 2]);
@@ -336,6 +338,7 @@ std::array<double, 4> LayerRule::covered(std::uint32_t node, const Affine2d& m, 
     for (const std::uint32_t c : p.children) self(self, c);
   };
   below(below, blurred.source);
+  if (copies) return {-INFINITY, -INFINITY, INFINITY, INFINITY};
   for (std::size_t k = 0; k < 2; ++k) all.min[k] -= ir::kSoftReach * blurred.sigma[k], all.max[k] += ir::kSoftReach * blurred.sigma[k];
   return box_of(all, composed_affine(m, blurred.place), 0);
 }
@@ -458,7 +461,7 @@ std::shared_ptr<const OverlayStep> LayerRule::kept_content(std::uint32_t node, c
   const OverlayStep& step = *seen.content;
   Stretch still = about(times().world[l].content, world_[l][0], frame);
   if (still.length() <= kReach || all.empty() || !std::ranges::all_of(seen.seen, [](const OverlayHeader& m) { return reads_kept(m.transform); })) return nullptr;
-  if (std::ranges::any_of(all, [&](const Listed& x) { return beside(x.node, sc); })) return nullptr;
+  if (std::ranges::any_of(all, [&](const Listed& x) { return e_.nodes[x.node].copies || beside(x.node, sc); })) return nullptr;
   if (may_pass_white(step)) return nullptr;  // light past white is more than a kept part's words hold
   bool strokes = false;
   for (const Draw2* d : step.draws) strokes = strokes || d->stroke;

@@ -110,7 +110,7 @@ Hash stop_list_hash(const StopList& l, Bytes* preimage) {
 std::size_t draw3_length(const Draw3& d) {
   std::size_t n = 8 + kDraw3Domain.size() + 1 + 32 + 8 + sizeof(Pose) * d.model.size() + 36 + 3;
   if (d.kind != Draw3::Kind::Mesh) n += 8 + 4 * d.kernel.outputs.size() + 4 + 8 + 4 * d.kernel.params.size() + 8 + 16;
-  if (d.color_by) n += 1 + 8 + 32 + 4 + (d.color_by->value == schema::SurfaceValue::Formula ? 4 : 0);
+  if (d.color_by) n += 1 + 8 + 32 + 4 + (d.color_by->value == schema::SurfaceValue::Formula ? 4 : 0) + (d.color_by->scale ? 2 + 12 + 8 + 4 * d.color_by->scale->edges.size() : 0);
   if (d.lines) n += 8 + 16 + 4 + 8;
   if (!d.maps.empty()) n += 8 + 4 + (1 + 32 + 5 + 4 + sizeof(Affine2)) * d.maps.size();
   if (!d.cut_by.empty()) n += 8 + 4 * d.cut_by.size() + 1 + 12 + 4 + 8 + sizeof(CutterPlace) * d.exact.size();
@@ -145,8 +145,9 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   byte((d.double_sided ? 1u : 0u) | (d.casts_shadows ? 2u : 0u) | (d.color_by ? 4u : 0u) | (d.maps.empty() ? 0u : 8u) | (d.glass ? 16u : 0u) |
        (d.lines ? 32u : 0u) | (d.vertex_colors ? 64u : 0u) | (d.copied ? 128u : 0u));
   if (const auto& c = d.color_by) {
-    byte(unsigned(c->value)), put(c->low), put(c->high), put(c->stops ? c->stops->hash : Hash{}), put(c->share);
+    byte(unsigned(c->value) | (c->scale ? 16u : 0u)), put(c->low), put(c->high), put(c->stops ? c->stops->hash : Hash{}), put(c->share);
     if (c->value == schema::SurfaceValue::Formula) put(c->output);
+    if (c->scale) byte(c->scale->ratio), byte(c->scale->falls), put(c->scale->none), vec(c->scale->edges);
   }
   if (!d.maps.empty()) {
     put(std::uint64_t(d.maps.size())), put(d.cut);
@@ -259,6 +260,23 @@ Hash densities_hash(std::span<const Density> all, schema::Look look, Bytes* prei
   return e.done();
 }
 
+Hash lines_hash(std::span<const Lines> all, schema::Look look, Bytes* preimage) {
+  Encoder e(kLinesDomain, preimage);
+  e.u8(std::uint8_t(look)).count(all);
+  for (const Lines& l : all) {
+    e.hash(l.places ? l.places->hash : Hash{}).present(bool(l.looks));
+    if (l.looks) e.hash(l.looks->hash);
+    for (const std::uint32_t v : l.values) e.u32(v);
+    e.raw(l.origin.data(), sizeof l.origin).u8(l.color_width).u8(l.color_encoded).u32(l.rows);
+    e.u8(l.dots).u8(l.closed).u8(l.covers).u8(l.in_space).u8(std::uint8_t(l.cap)).u8(std::uint8_t(l.domain));
+    e.f32s(l.color).f32(l.opacity).f32(l.width).f32(l.most_smear).f32(l.blur).count(l.pose);
+    for (const Pose& p : l.pose) e.f32s(p.turn).raw(p.at.data(), sizeof p.at);
+    e.count(l.part).raw(l.part.data(), sizeof(Vec2) * l.part.size()).present(bool(l.copied));
+    if (const auto& c = l.copied) e.hash(c->places ? c->places->hash : Hash{}).u32(c->child).count(c->below).raw(c->below.data(), sizeof(Mat4) * c->below.size());
+  }
+  return e.done();
+}
+
 namespace {
 Hash uncut_scene_hash(const Scene3& s, Bytes* preimage) {
   PieceList list;
@@ -280,6 +298,7 @@ Hash uncut_scene_hash(const Scene3& s, Bytes* preimage) {
     for (std::size_t k = 0; k < steps; ++k) e.hash(light_step_hash(s, k));
   }
   if (!s.densities.empty()) e.hash(densities_hash(s.densities, s.air_look));  // the lights before it say how many hashes are theirs
+  if (!s.lines.empty()) e.hash(lines_hash(s.lines, s.air_look));              // of another domain than the one before
   if (!s.lamps_of.empty()) {
     Encoder of(kDrawLampsDomain);
     of.count(s.draw_lamps);

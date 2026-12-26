@@ -43,7 +43,7 @@ enum PropertyId : ushort {
   StrokeColor = 9,    // 3: sRGB-encoded
   StrokeOpacity = 10, // 1
   StrokeWidth = 11,   // 1: frame units, applied after the transform
-  BaseColor = 12,     // 3: linear reflectance, sRGB primaries
+  BaseColor = 12,     // 3: linear reflectance, sRGB primaries. A Lines that states none reflects nothing
   Metalness = 13,     // 1
   Roughness = 14,     // 1
   Emission = 15,      // 3: scene-linear radiance
@@ -64,7 +64,8 @@ enum PropertyId : ushort {
                       // u range they are counted over, which is then not the surface's own.
   TrimEnd = 26,       // 1: the end of that range
   DashOffset = 27,    // 1: shifts a Path2D's dash pattern along the path (Path2D.dash)
-  MorphProgress = 28, // 1: a Morph path's progress from its source (0) to its target (1)
+                      // 28 was a Morph's progress: since the change of shape nothing has a property of that kind (LinearPath).
+                      // The ids after it keep their numbers, so no package without one changed.
   Geometry = 29,      // 0: a node's geometry; only a Warp clip writes it, and it has no base value
   Choice = 30,        // 1: which item a Glyph draws (C3 AD9): a value that is finite and equal to an
                       // integer k with 0 <= k <= the number of its alternates selects choice k; any
@@ -163,6 +164,9 @@ enum PropertyId : ushort {
   SheenRoughness = 85, // 1: how wide that is, held to [0, 1]. Base 0.3
   CutColor = 86,      // 3: linear: of a Surface that is a body, the colour of its cut faces. Where it is not stated: its
                       // BaseColor times the mean of its colour image, in linear light and weighted by its alpha
+  MotionBlur = 89,    // 1: the share of the shutter, about its middle, that the node is seen for: 1 as filmed, 0 sharp. What
+                      // it sends is still the whole shutter's: only the way is shorter. Base 1; held between 0 and 1.
+  ScaleRange = 95,    // 2: of a ColorScale, the numbers of its first and its last colour. Base (0, 1)
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -235,6 +239,12 @@ table Read {
   /// validation (PACKAGE_INVALID) on a Property read and when `frame` is not the node or
   /// an ancestor of it. Of a PlaceIn read it is the part, any node.
   frame:uint = 4294967295 (id: 5);
+  /// (Since the change of shape) On an AnchorBox or a PointsBox: the drawing whose box is read, by the number the node's Choice picks it
+  /// with, whatever it holds: that drawing's outline and the warps that began on it, untrimmed and undashed, of this node
+  /// alone and none of its descendants. Such a read follows nothing of the node's Choice, nor of its other drawings, so an
+  /// outline may be captured, or mixed, from the box of another drawing of its own node. 0xFFFFFFFF (the default): what the
+  /// node and its descendants draw. Refused (PACKAGE_INVALID) on another channel and where the node has no such drawing.
+  drawing:uint = 4294967295 (id: 6);
 }
 
 // ---------------------------------------------------------------- node kinds
@@ -293,20 +303,55 @@ enum MorphRule : ubyte {
   Topology = 1,  // the topology-aware rule, no self-intersection pop (opt-in)
 }
 
-/// A morph (C3 AD8) from node `source`'s geometry and style at the start of timing
-/// interval `interval`, taken before activation (C3 AD7), to node `target`'s
-/// evaluated at its end, both expressed in this node's parent space. The build aligns them by `rule` into
-/// Baked.morphs; MorphProgress interpolates points (straight, or along an arc of
-/// `path_arc` radians) and style (in encoded sRGB). That style is the base value of
-/// this node's FillColor, FillOpacity, StrokeColor, StrokeOpacity and StrokeWidth (C3
-/// AD15): its own clips of those five apply over it, and each starts at or after the
-/// interval's end.
-table Morph {
-  source:uint (id: 0);
-  target:uint (id: 1);
+/// An outline a change of shape goes from or to (OutlineCapture): what node `node` draws, in its own coordinates, its
+/// warps, dash and trim applied (but for the node that draws the LinearPath, whose trim goes on cutting what it draws, so
+/// its own end is taken untrimmed, and undashed where the LinearPath's drawing is dashed), at the start of the capture's
+/// interval as the instant's steps leave it (C3 AD7), or with `at_end` in the left limit of its end. `choice` is the
+/// drawing taken, by the number the node's Choice picks it with, whatever it holds then (the warps of that drawing with
+/// it); without it, the one it picks then. A Glyph's items are outlines like any other. With `point`, one curve of no
+/// length at the middle of the anchor box of the node and all it holds, or at the origin of the scene (of the view group
+/// under it) where `node` is 0xFFFFFFFF, which only `point` may be. A drawing that is empty is such a point: at its node's
+/// own origin where its Choice picks nothing, and of an outline without a point at the scene's.
+///
+/// `move`: two outputs in the scene's coordinates (the view group's under it, the card's plane on a card), read at the
+/// interval's start as its steps leave it, which the end's points come less, since the way of the node that draws them
+/// adds it back. Absent: none.
+table OutlineEnd {
+  node:uint = 4294967295 (id: 0);
+  choice:uint = 4294967295 (id: 1);
+  at_end:bool (id: 2);
+  point:bool (id: 3);
+  move:ExprRef (id: 4);
+}
+
+/// Two outlines paired by the build (C3's change of shape), which a LinearPath mixes: `source` and `target`, aligned by
+/// `rule` by the curves their authors drew (PathVerbs.pieces), in the coordinates of the node that draws the LinearPath.
+/// An end's points go through inverse(W) (V q - move), W and V the plane parts of the transforms of that node and of the
+/// end's at the interval's start, both in the scene (in the view group, under it; on a card, in its plane), so that they
+/// lie where they lay; where V is W, bit for bit, and nothing moves, as they are. For an end that is that node's own V is
+/// W, whatever W is: without a `move` it keeps its points to the last bit.
+///
+/// `place`: the node whose transform is W, where given, in place of the one that draws the LinearPath: one that stands
+/// where that one stood when the change was called for, before what the same instant's later steps make of it. It is in
+/// the same coordinates (in the view group, under it, or on the same card). A Glyph's outlines, and a Glyph as `place`,
+/// stand in the place of the Glyph's own item.
+///
+/// Layers (Node.world): an end is taken where the layout has it, and the outline is seen as the node that draws it is. A
+/// target that is plain flat at the interval's start so lends its shape to the layer it is drawn in. Every other end, and
+/// `place`, is seen there as that node is, by one layer or by two that stand alike, and a target with a layer at the
+/// interval's end too, or the build refuses it (MORPH_ENDPOINT); but for what no instant shows, whose Visible is a constant
+/// 0 or that stands under such a node, which has its place in the layout alone, as an end and as what draws the outline.
+///
+/// The matrix has 4 columns: x and y of the source, x and y of the target. With `turned`, 4 more: the same after a quarter
+/// turn, counterclockwise in the scene, inverse(W) J W. So the values (1 - a, 0), (0, 1 - a), (a, 0), (0, a) are the
+/// straight way at progress a, and those of two complex numbers with the sum 1 an arc.
+table OutlineCapture {
+  source:OutlineEnd (id: 0);
+  target:OutlineEnd (id: 1);
   interval:uint (id: 2);
-  path_arc:double (id: 3);
-  rule:MorphRule (id: 4);
+  rule:MorphRule (id: 3);
+  turned:bool (id: 4);
+  place:uint = 4294967295 (id: 5);
 }
 
 /// What a LatticeLines node draws of its lattice (C3 V7).
@@ -382,7 +427,7 @@ enum LatticePart : ubyte {
 ///
 /// Refused: a node that is not screen content or lies on an in-world card; a node
 /// outside the view group when one is marked; a ratio below 2; TrimStart or
-/// TrimEnd off their defaults, a Dash, a clip on Geometry, and a Morph that names the node.
+/// TrimEnd off their defaults, a Dash, a clip on Geometry, and an OutlineEnd that names the node.
 table LatticeLines {
   /// Where the plane's axes cross, in the node's local units: line 0 of each family
   /// passes through it.
@@ -452,7 +497,7 @@ struct PathAlt {
 /// Refused at load (PACKAGE_INVALID): an alternate whose PathData has no points; a
 /// non-finite value in an alternate's points or in its `place`; on the Path2D, a `dash`,
 /// a non-default `trim_mode`, or a TrimStart, TrimEnd, DashOffset or Geometry track (a
-/// path operation or a warp on a slot); a Morph whose source or target is such a node;
+/// path operation or a warp on a slot); an OutlineEnd that names such a node;
 /// on such a node's Choice property, a base value that is not a Constant integer k with
 /// 0 <= k <= the number of alternates (an expression is refused, even one that folds), a
 /// clip that is not a StepClip, or a StepClip
@@ -482,9 +527,13 @@ table LinearTerm {
 /// the snapshot's inline path, made once when no value varies, a point that is not finite no error, trims, dashes and
 /// warps on the points. Refused: a term whose LinearData has another number of rows than the verbs consume points, or
 /// whose values are not two per column; a path with points and no term.
+///
+/// With `captured` (since the change of shape) the build writes the verbs and the matrix, into Baked.outlines: `verbs` is absent, and the
+/// one term has no `data`. Such a path stands only as an alternate of a PathSwitch or among a Glyph's outlines.
 table LinearPath {
   verbs:ResourceRef (id: 0);
   terms:[LinearTerm] (id: 1);
+  captured:OutlineCapture (id: 2);
 }
 
 /// One of several sources of a path in one node. The node's Choice property selects alternates[k - 1] at an instant
@@ -497,27 +546,40 @@ table LinearPath {
 /// Choice holds for whole frames, so that a frame's shutter steps show one drawing. Its base is a Constant, its clips are
 /// zero-length Tweens to a value (an instant's write) and StepClips; a write whose value is an expression stands where a
 /// StepClip starts, and gives its sample 0. Refused at load (PACKAGE_INVALID): any other clip there; a constant, or a
-/// StepClip's sample, that is not an integer from 0 to the number of alternates; an alternate that is a Morph,
-/// LatticeLines, a StepTrail, a PathChoice or a PathSwitch, whose geometry is made for the node it stands in; a Geometry
-/// track on a node whose Choice has a track (a warp takes the points at its clip's start, which are one alternate's); a
-/// Morph whose source or target is such a node with a tracked Choice.
+/// StepClip's sample, that is not an integer from 0 to the number of alternates; an alternate that is
+/// LatticeLines, a StepTrail, a PathChoice or a PathSwitch, whose geometry is made for the node it stands in.
+///
+/// A warp belongs to the drawing it began on (since the change of shape): it stands while Choice keeps the value it had at the warp's
+/// start, and another choice draws its own outline, unwarped until a warp begins on it.
 table PathSwitch {
   alternates:[PathAlternate] (id: 0);
 }
 
 /// Geometry sources are an extensible union (FD4): a path deformed through ExprIR
-/// is an appended member, and what a path is does not change.
+/// is an appended member, and what a path is does not change. 5 was Morph, until the change of shape.
 union PathSource {
-  PathResource, ParametricCurve, SampledCurve, ExprPath, Morph, LatticeLines, StepTrail, PathChoice, LinearPath, PathSwitch
+  PathResource = 1, ParametricCurve = 2, SampledCurve = 3, ExprPath = 4, LatticeLines = 6, StepTrail = 7, PathChoice = 8,
+  LinearPath = 9, PathSwitch = 10
 }
 
-/// An alternate of a PathSwitch. What it has of the rest is in place of the Path2D's own while it is chosen; absent, the
-/// Path2D's counts.
+/// How an outline is drawn, apart from its colours and width.
+table PathLook {
+  fill_rule:FillRule (id: 0);
+  join:LineJoin (id: 1);
+  cap:LineCap (id: 2);
+  miter_limit:double = 4.0 (id: 3);
+  dash:Dash (id: 4);
+}
+
+/// An alternate of a PathSwitch, or one of a Glyph's outlines. What it has of the rest is in place of the node's own
+/// while it is drawn; absent, the node's counts. `look` stands in the place of the node's own fill rule, join, cap, miter
+/// limit and dash, a dash it does not state included. A Glyph's outline has only a source and a look.
 table PathAlternate {
   source:PathSource (id: 1);
   rest:uint = 4294967295 (id: 2);
   fill_paint:PaintUse (id: 3);
   stroke_paint:PaintUse (id: 4);
+  look:PathLook (id: 5);
 }
 
 /// How TrimStart and TrimEnd measure a path (C3 AD8). Both clamp to [0, 1]. The path is drawn whole where
@@ -526,7 +588,7 @@ table PathAlternate {
 /// TrimEnd = TrimStart; NaN stays empty.
 enum TrimMode : ubyte {
   /// A proportion of the source's own curves: Manim's proportion of curves (pointwise_become_partial), for
-  /// a source whose curves are its verbs (a PathResource, an ExprPath, a Morph, a SampledCurve's segments). Where the
+  /// a source whose curves are its verbs (a PathResource, an ExprPath, a LinearPath, a SampledCurve's segments). Where the
   /// source's PathVerbs says how many pieces each curve was cut into, the curves counted are the ones before the cut.
   ///
   /// (schema 32) A ParametricCurve has no curves of its own: its chords are the evaluator's (FD11) and
@@ -616,6 +678,28 @@ table LinearGradient {
   interpolation:Interpolation (id: 2);
   premultiplied:bool (id: 3);  // interpolate colours multiplied by their alpha
   grain:PaintUse (id: 4);
+}
+
+/// How far a number lies along a ColorScale: evenly between the ends of its range, or by its ratio to them.
+enum ScaleSpacing : ubyte { Even = 0, Ratio = 1 }
+
+/// One colour for one number, for everything that names it: a definition, as a gradient is. The colour of a value v is its
+/// StopList's at the place
+///   t = (v - low) / (high - low),   with Ratio log(v / low) / log(high / low),
+/// low and high its ScaleRange, held between 0 and 1; 1/2 where the range has no width. Where two stops lie at one place
+/// the number there, low + t (high - low) or low (high / low)^t in 64 bits brought to 32, is told from v in 32 bits, and has
+/// the colour on the side of the greater ones: the second's, or in a range that falls the first's.
+/// There is no t where v is no number or one larger than 1e30, where the range has such an end, and with Ratio where the two
+/// ends, or v and they, lie on two sides of 0 or an end is 0; a v of 0 lies beyond the end that is nearer to it. The colour
+/// is then the scale's own FillColor with its own Opacity, 0 or 1: with 0 there is no colour, and what has no other is not
+/// drawn there. ScaleRange alone may move: the stops and the scale's own colour are constants, and refused otherwise.
+///
+/// Who has one value reads it by a ScaleColor leaf (expr.fbs). Who mixes between places, a surface (ColorBy.scale), mixes the
+/// numbers and names the scale, since the way from one colour to another leads through colours that aren't on it.
+table ColorScale {
+  stops:uint = 4294967295 (id: 0);  // a StopList, its own or another's
+  interpolation:Interpolation = OkLab (id: 1);
+  spacing:ScaleSpacing (id: 2);
 }
 
 /// Coordinate t lies on the circle whose centre and radius are GradientFrom's and GradientTo's mixed by t; where
@@ -898,7 +982,7 @@ table ShaderValue {
 enum PaintUnit : ubyte {
   User = 0,  // the user's local coordinates
   Box = 1,   // (0, 0) to (1, 1) is the user's box, from its lowest x and y: the tight box of its source's points at that
-             // instant, morphed and warped but not trimmed or dashed, without its stroke. For a gradient a side of
+             // instant, warped but not trimmed or dashed, without its stroke. For a gradient a side of
              // nothing, a level line's, is as long as the other, about the line
   Rest = 2,  // the user's coordinates while its drawing is at rest: Path2D.rest says where each place of it is now. Not of a
              // SoftPicture. Of a FormPaint only its strokes and its pictures of heights lie there, the pictures through
@@ -1134,12 +1218,15 @@ table ColorBy {
   value:SurfaceValue (id: 0);
   formula:uint = 4294967295 (id: 1);  // SurfaceValue.Formula of a ParametricSurface: a node of the scene's graph, of
                                       // Param 0 = u and Param 1 = v; else 0xFFFFFFFF
-  palette:[PaletteStop] (id: 2);      // one at least
+  palette:[PaletteStop] (id: 2);      // one at least; none beside a scale
   interpolation:Interpolation = OkLab (id: 3);
   /// The build finds the range (Baked.color_ranges), and low and high hold zero.
   automatic:bool (id: 4);
   low:double (id: 5);
   high:double (id: 6);
+  /// A ColorScale in place of a palette, an interpolation and a range of its own, which are then none, OkLab and 0. Where the
+  /// number is none the scale's own colour lies over BaseColor by its opacity, so there is never a hole.
+  scale:uint = 4294967295 (id: 7);
 }
 
 /// Thin lines of constant u and v on a ParametricSurface, evenly spaced over its domain with both ends: `u` of the
@@ -1247,11 +1334,11 @@ table Tracker {
 /// 0's placement. Every item of the request is named exactly once over its glyph
 /// nodes, as a node's own key or as one alternate. A box read of the node is over the
 /// chosen item at the instant read; at the empty choice the node contributes nothing
-/// to a box. A Morph endpoint that is this node takes the item chosen at the
-/// endpoint's instant (the Morph's start for `source`, its end for `target`), and
-/// an endpoint at the empty choice is an empty path at choice 0's placement, so the
-/// Morph grows from or shrinks to that point. With no alternates the node draws its own
-/// item.
+/// to a box. With no alternates the node draws its own item.
+///
+/// `outlines` (since the change of shape): choice 1 + the number of alternates + k draws outlines[k], as a PathSwitch's node draws an
+/// alternate, in the coordinates choice 0's outline has: at choice 0's placement, before its item's linear part. The
+/// refusals of a PathSwitch's alternates are theirs.
 table Glyph {
   source_start:uint (id: 0);
   source_end:uint (id: 1);
@@ -1261,6 +1348,7 @@ table Glyph {
   /// Proportion counts curves of the chosen outline. ArcLength measures distance
   /// along that outline in its own coordinates, as for a PathResource (see TrimMode).
   trim_mode:TrimMode (id: 5);
+  outlines:[PathAlternate] (id: 6);
 }
 
 /// A further item a Glyph may draw (C3 AD9), declared by the same key as the Glyph's
@@ -1464,9 +1552,10 @@ table SampledField {
 }
 
 /// What a Column leaf (expr.fbs) reads, a component of a column. A component of 0xFFFFFFFE is the row itself and one of
-/// 0xFFFFFFFF its author's number, of any column. What a Field leaf reads: a component of a SampledField's column.
+/// 0xFFFFFFFF its author's number, of any column. What a Field leaf reads: a component of a SampledField's column. What a
+/// ScaleColor leaf reads: of a ColorScale, whose column is 0, components 0 to 2 the colour and 3 its opacity.
 table ColumnRead {
-  table:uint (id: 0);             // the node, a Table; of a Field leaf a SampledField
+  table:uint (id: 0);             // the node, a Table; of a Field leaf a SampledField, of a ScaleColor leaf a ColorScale
   column:uint (id: 1);
   component:uint (id: 2);
 }
@@ -1485,6 +1574,55 @@ table Copies {
   /// A Whole or a Number 1 wide: which child that is content, from 0, a Number to the nearest; one that is none of them,
   /// no copy. None: the first, which is then the only one.
   which:uint = 4294967295 (id: 5);
+}
+
+enum LineWidth : ubyte {
+  Frame = 0,  // units of the frame, as every stroke's: as wide on the screen wherever the line stands
+  Space = 1,  // units of the node's own space, across: a round thread of that thickness
+}
+
+/// Lines in a 3D scene, and points of light: so thin that they have a width and a colour and no other shape. A row of `table`
+/// is a point; rows that follow one another in a line are joined by straight pieces, whose corners show when a camera comes
+/// close: how many rows there are is their maker's to choose, up to 2^20 of all lines and their copies in a frame, and 2^24 of
+/// all its shutter steps. Between two rows a width runs evenly, and a colour as its
+/// column's kind mixes two samples: a Color in the encoded values, a Light in linear light; the node's own multiplies after.
+/// One narrower than a pixel is a pixel wide, its light and its cover spread over that (root I4).
+/// Where two cross, the nearer piece lies over the farther by where the middles of the two are, so a long straight line that
+/// others pass behind and before takes several rows. Where the two touch in space, as lines of one plane
+/// do, the later in the scene lies over the earlier; of one node, the later row.
+///
+/// DisplayReferred, it is a drawing: StrokeColor times StrokeOpacity is what is shown, no light, look or haze on it. Else it is
+/// light of its own, Emission; with a BaseColor over 0 it is lit too, as a round thread. StrokeWidth, Opacity, TrimStart to
+/// TrimEnd (the share of every line that is there) and MotionBlur are both kinds'. Solids hide it.
+table Lines {
+  table:uint (id: 0);               // the node; the columns below are its own, 0xFFFFFFFF for none
+  place:uint (id: 1);               // a Place 3 wide, in this node's space
+  line:uint = 4294967295 (id: 2);   // a Whole 1 wide: rows that follow one another and have the same are one line.
+                                    // None: all rows are one. A row that is not there parts its line in two
+  dots:bool (id: 3);                // no row is joined to another: stars, sparks. StrokeWidth is how large each is
+  closed:bool (id: 4);              // the last row of each line is joined to its first, where all of its rows are there
+  /// Of Frame, the width is of the frame that its camera shows, a second camera's too, and no scale changes it, a copy's
+  /// neither. Of Space it is scaled as all of its space is.
+  width_in:LineWidth (id: 5);
+  cap:LineCap = Round (id: 6);
+  covers:bool = true (id: 7);       // it hides what is behind it by its opacity. False: it adds its light; a drawn one then
+                                    // adds as the blend mode Screen does
+  casts_shadows:bool (id: 8);
+  /// How far motion may smear it across itself, in its own widths, its light staying the same; 0: as far as it goes. At a
+  /// point of a line let d be the way across itself that it goes within its share of the shutter, and w its width after "at
+  /// least a pixel": its poses then move about the middle by the factor min(1, most_smear * w / |d|).
+  most_smear:double (id: 9);
+  // Of each row; the node's own multiplies them.
+  width:uint = 4294967295 (id: 10); // a Number 1 wide, times StrokeWidth
+  color:uint = 4294967295 (id: 11); // a Color or a Light 3 or 4 wide, times StrokeColor or Emission in linear light; a fourth
+                                    // is an opacity
+  light:uint = 4294967295 (id: 12); // a Number 1 wide, times Emission; not of a drawn one
+  shown:uint = 4294967295 (id: 13); // a Number or a Whole 1 wide: at 0 the row is not there
+  // Of each line, read at its first row.
+  start:uint = 4294967295 (id: 14); // Numbers 1 wide, in place of TrimStart and TrimEnd
+  end:uint = 4294967295 (id: 15);
+  along:uint = 4294967295 (id: 16); // a Number 1 wide, 0 at a line's first row to 1 at its last, never falling: how the two are
+                                    // counted. None: by the rows, evenly
 }
 
 // Reserved for Phases 2-5 (root I2): tagged slots, empty until their phase.
@@ -1519,6 +1657,8 @@ union NodeKind {
   Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
   Edge, EdgePlace, Copies, SampledField,
   Density, FrameFinish, Footage, Cutter,
+  ColorScale,
+  Lines,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -2220,9 +2360,9 @@ table Composition {
   /// kind other than Group, Tracker, Path2D, Text, Equation, Glyph, FlexContainer or
   /// GridContainer; and when a node placed by avoidance holds it, or is not on the same
   /// side of it as an obstacle it names (both under it, or neither under it nor holding
-  /// it); and when a Morph is on the other side of it from its source or its target (the
-  /// three all under it, or none of them), or its source or its target holds it (the
-  /// Morph's cases under MORPH_ENDPOINT); and when it, or a node that holds it, has a
+  /// it); and when a node that draws a captured outline (OutlineCapture) is on the other
+  /// side of it from one of its ends (all under it, or none of them), or an end holds it
+  /// (under MORPH_ENDPOINT); and when it, or a node that holds it, has a
   /// Rotation other than the constant identity: the camera turns its content in the
   /// frame's plane, by Angle. So is a World, AnchorBox or PointsBox read of it or of
   /// anything under it whose frame (Read.frame) is none or an ancestor of the view group:
@@ -2395,11 +2535,14 @@ table LayoutBox {
   origin:Vec2 (id: 5);
 }
 
-/// A Morph's aligned endpoints and both styles, baked by the morph stage (C3 AD8):
-/// `data` names a MorphData resource.
-table MorphBake {
+/// A captured outline as the build paired it (OutlineCapture): alternate `alternate` (from 0) of node `node`'s PathSwitch,
+/// or that one of its Glyph's outlines. `verbs` names a PathVerbs resource, its curves the pairs of the author's with the
+/// pieces they were cut into; `data` a LinearData, wide, of 4 or 8 columns.
+table OutlineBake {
   node:uint (id: 0);
-  data:ResourceRef (id: 1);
+  alternate:uint (id: 1);
+  verbs:ResourceRef (id: 2);
+  data:ResourceRef (id: 3);
 }
 
 /// A StepTrail node's polyline, written by the build's trail stage from its track's baked
@@ -2524,9 +2667,9 @@ table Baked {
   tracks:[BakedTrack] (id: 2);
   typeset:[TypesetResult] (id: 3);
   layout:[LayoutBox] (id: 4);
-  morphs:[MorphBake] (id: 5);        // by node
+  outlines:[OutlineBake] (id: 5);        // by node, then alternate, unique
   layout_travel:[LayoutTravel] (id: 6);  // by node, then start
-  trails:[BakedTrail] (id: 7);           // by node, unique, as morphs
+  trails:[BakedTrail] (id: 7);           // by node, unique
   color_ranges:[ColorRange] (id: 8);     // by node, unique
   shaders:[BakedShader] (id: 9);
   shader_build:ShaderBuild (id: 10);     // present where `shaders` is

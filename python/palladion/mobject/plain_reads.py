@@ -81,7 +81,7 @@ SCRIPT_READS = ("get_color", "get_colors", "get_fill_color", "get_fill_colors", 
                 "get_fill_opacities", "get_stroke_color", "get_stroke_colors", "get_stroke_width",
                 "get_stroke_opacity", "get_stroke_opacities", "get_opacity", "get_brightness", "get_sheen_direction",
                 "get_sheen_factor", "get_style", "get_all_points", "get_anchors", "get_start_anchors",
-                "get_end_anchors", "get_vertices", "get_arc_length", "point_from_proportion", "get_angle",
+                "get_end_anchors", "get_vertices", "get_arc_length", "point_from_proportion", "at", "get_angle",
                 "get_length", "get_vector", "get_unit_vector", "get_slope", "get_projection", "get_arc_center",
                 "get_first_handle", "get_last_handle", "get_num_points", "c2p", "coords_to_point", "p2c",
                 "point_to_coords", "n2p", "number_to_point", "p2n", "point_to_number", "i2gp",
@@ -91,7 +91,7 @@ SCRIPT_READS = ("get_color", "get_colors", "get_fill_color", "get_fill_colors", 
                 "get_nth_curve_length_pieces", "get_curve_functions", "get_curve_functions_with_lengths",
                 "get_direction", "proportion_from_point", "get_subcurve", "get_gradient_start_and_end_points",
                 "_plot_pose", "_plot_data", "_words_height")
-PROPERTY_READS = ("color", "fill_color", "stroke_color", "points", "emission", "emission_strength", "roughness", "metalness")
+PROPERTY_READS = ("color", "fill_color", "stroke_color", "points", "emission", "emission_strength", "roughness", "metalness", "motion_blur")
 # The play form's script state while a play-form scene answers reads (`script_state.ScriptState`),
 # else None: set by the scene at its first play.
 HOOK: list = [None]
@@ -264,11 +264,12 @@ def deepcopy_at_line(handle, memo, own=None):
     from palladion.core import Node
     from palladion.layout.measure import forget_plays
 
-    from .copying import LATER, SHADOW, copy_placed, own_values, plans_in_copy, rebind_reads
+    from .copying import LATER, LINE, SHADOW, copy_placed, own_values, plans_in_copy, rebind_reads
 
     if _OFF or _IN_CALL or "_real" in handle.__dict__:
         return copy_placed(handle, memo)
     own = not _internal(sys._getframe(2).f_code.co_filename) if own is None else own
+    memo.setdefault(LINE, line())
     values = own_values(handle, memo, own)
     LATER.append([] if own else None)
     try:
@@ -539,8 +540,8 @@ def _box_groups(h, channel: str) -> list:
 def _box_component(h, channel: str, component: int, groups: list | None = None):
     """Component (0-2 min x, y, z; 3-5 max) of the box of `_box_groups` (`groups`, where the caller has them): what
     the engine's box read of its node, captured where a clip starts from the base, answers."""
-    from .placement import _end
-    from .values import lin_reduce
+    from palladion.mobject.placement import _end
+    from palladion.mobject.values import lin_reduce
 
     if groups is None:
         groups = _box_groups(h, channel)

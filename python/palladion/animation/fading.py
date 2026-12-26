@@ -17,8 +17,10 @@ faded end.
 
 from __future__ import annotations
 
+import numbers
 from dataclasses import replace
 
+from palladion import expr as X
 from palladion.core import PLACING
 from palladion.mobject.lag import lag_units
 from palladion.mobject.values import is_expr
@@ -207,8 +209,6 @@ def unwrapped(v):
 def shown(v) -> str:
     """`v` as a refusal shows it: an expression by its bounded rendering (deep or shared
     graphs included), anything else by `repr`."""
-    from palladion import expr as X
-
     v = unwrapped(v)
     return v._shown() if isinstance(v, X.Expr) else repr(v)
 
@@ -218,10 +218,6 @@ def known_number(v) -> float | None:
     NumPy real (`np.float32(0)` included), or an expression of no free variable (no time,
     parameter or loop leaf: a constant); else None. Judged the same whether `==` of
     an expression is identity or a traced condition (C1's K1.j)."""
-    import numbers
-
-    from palladion import expr as X
-
     v = unwrapped(v)
     if isinstance(v, X.Expr):
         if v.has_time or v.has_param or v.has_loop:

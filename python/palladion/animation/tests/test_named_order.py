@@ -1,7 +1,6 @@
 """The place beside a named object, `x.set_order(in_front_of=y)` and `x.set_order(behind=y)` (rule 5 of the core's design
 page, 2026-12-23), as an author sees it: what the engine draws at a frame, from the back to the front."""
 
-import contextlib
 import json
 import math
 import os
@@ -315,9 +314,9 @@ def test_what_takes_its_place_takes_its_part(make, which, film):
     s.play(P.FadeIn(shape("late")))
     s.wait(.1)
     draws = film(s)
-    left = "to" if make is P.Transform else "new"
+    left = which if make is P.Transform else "new"
     for f in (5, 25):
-        got = [left if k in ("to", "Morph", "Square") else k for k in draws(f).split()]
+        got = [left if k in ("to", "Square") else k for k in draws(f).split()]
         got = [k for i, k in enumerate(got) if k != "late" and got[i - 1:i] != [k]]
         kept = {"x": f"y {left} c", "y": f"{left} x c"}[which]
         assert " ".join(got) in (kept, {"x": f"y x {left} c", "y": f"y {left} x c"}[which] if f == 5 else kept), f
@@ -345,12 +344,13 @@ def test_two_that_lie_by_name_become_two_others_together(make, film):
         for f in first, half, last:
             assert f[-2:] == ["c", "d"], (order, f)
         fades = make.startswith("Fade")
+        want = {"Transform": ["b", "a"] if turned else ["a", "b"], "one": ["p"], "a copy": ["?"], "FadeTransform": ["p", "q"]}.get(
+            make, ["q", "p"] if turned else ["p", "q"])
         if not fades:
-            assert first[:2] == half[:2] == (["pair1", "pair0"] if turned else ["pair0", "pair1"])
+            assert first[:-2] == half[:-2] == want
         else:
             assert [k for k in half if k in "ab"] == (["b", "a"] if turned else ["a", "b"])
-        ends = {"Transform": first[:2], "one": ["p"], "a copy": ["?"], "FadeTransform": ["p", "q"]}
-        assert last[:-2] == ends.get(make, ["q", "p"] if turned else ["p", "q"]), (order, last)
+        assert last[:-2] == want, (order, last)
 
 
 def test_a_word_said_of_what_a_pair_becomes_while_it_does(film):
@@ -361,20 +361,19 @@ def test_a_word_said_of_what_a_pair_becomes_while_it_does(film):
                P.Do(its[order[0]].set_order, in_front_of=its[order[1]]).at(.3))
         s.wait(.1)
         draws = film(s)
-        assert [draws(f) for f in (1, 5, 10)] == ["pair0 pair1 c d", *(("pair0 pair1 c d", "p q c d") if order == "qp" else
-                                                                       ("pair1 pair0 c d", "q p c d"))]
+        assert [draws(f) for f in (1, 5, 10)] == ["p q c d", *(["p q c d"] if order == "qp" else ["q p c d"]) * 2]
 
 
 def test_neighbours_by_name_are_drawn_together(film):
     """`c` lies between the places of `a` and `b`, and not between where they are drawn."""
-    for x, y, want in ("b", "a", "pair0 pair1 c d"), ("a", "b", "c pair1 pair0 d"):
+    for x, y, want in ("b", "a", "p c d"), ("a", "b", "c p d"):
         its = dict(zip("abcdp", shapes("abcdp")))
         s = stage(*(its[k] for k in "acbd"))
         its[x].set_order(in_front_of=its[y])
         s.play(P.ReplacementTransform(P.VGroup(its["a"], its["b"]), its["p"], key="pair"))
         s.wait(.1)
         draws = film(s)
-        assert [draws(1), draws(10)] == [want, "p c d" if x == "b" else "c p d"]
+        assert [draws(1), draws(10)] == [want] * 2
 
 
 def test_what_is_said_while_one_becomes_another_is_said_of_what_is_seen(film):
@@ -384,18 +383,23 @@ def test_what_is_said_while_one_becomes_another_is_said_of_what_is_seen(film):
         s.play(P.ReplacementTransform(x, new, key="to", run_time=.6), P.Do(named.set_order, in_front_of=y).at(.3))
         s.wait(.1)
         draws = film(s)
-        assert [draws(f) for f in (1, 4, 6)] == ["to y z", "y to z", "y new z"]
+        assert [draws(f) for f in (1, 4, 6)] == ["new y z", "y new z", "y new z"]
 
 
-def test_what_replaces_it_keeps_a_word_of_its_own(film):
+@pytest.mark.parametrize("meanwhile", [None, "in_front_of", "behind"])
+@pytest.mark.parametrize("ordered", [False, True])
+def test_what_replaces_it_has_a_word_of_its_own_once_it_is_itself(ordered, meanwhile, film):
+    """As it has a `z_index` of its own: until then it lies where the one it comes out of lay, or where it is told meanwhile."""
     a, b, c, new = shapes(["a", "b", "c", "new"])
     s = stage(a, b, c)
-    a.set_order(in_front_of=b)
+    if ordered:
+        a.set_order(in_front_of=b)
     new.set_order(in_front_of=c)
-    s.play(P.ReplacementTransform(a, new, key="to"))
+    s.play(P.ReplacementTransform(a, new, key="to"), *([] if meanwhile is None else [P.Do(new.set_order, **{meanwhile: b}).at(.6)]))
     s.wait(.1)
     draws = film(s)
-    assert [draws(5), draws(10)] == ["b to c", "b c new"]
+    then = {"in_front_of": "b new c", "behind": "new b c"}.get(meanwhile, "b c new")
+    assert [draws(5), draws(10)] == ["b new c" if ordered else "new b c", then]
 
 
 @pytest.mark.parametrize("late", [False, True])
@@ -676,8 +680,9 @@ def test_marks_grow_with_the_changes_of_each_pair_alone(film):
                                                            ["s0", "s1", "s2", "s3"]]
 
 
-def test_solids_and_values_have_no_such_place():
-    ball, disc = P.Sphere(), shape("disc")
+@pytest.mark.parametrize("ball", [P.Sphere, lambda: P.Line3D(stroke_width=2)], ids=["a ball", "a drawn line"])
+def test_solids_and_values_have_no_such_place(ball):
+    ball, disc = ball(), shape("disc")
     for say in (lambda: ball.set_order(behind=disc), lambda: disc.set_order(behind=ball)):
         with pytest.raises(NotImplementedError, match="nearer the camera"):
             say()
@@ -724,7 +729,7 @@ class Refused(Exception):
 
 class Picture:
     """The rules on lists of names. `kids`: what each group draws, from the back to the front, `""` the scene. A pair that
-    becomes another by one morph is drawn in one group till that ends."""
+    becomes another by a change of shape does so each in the place of one."""
 
     def __init__(self, kids, z, there):
         self.kids, self.z = {k: list(v) for k, v in kids.items()}, z
@@ -736,7 +741,6 @@ class Picture:
         self.its = {}  # x -> the names of the one of them it is by, once that has begun
         self.by = {}  # x -> (one name, whether behind), as it is
         self.far = {}  # x -> how it stands before the camera: a distance, "fixed", or None for flat
-        self.apart = False  # whether a morph was asked for that may be refused, for drawing in one place what lies in several
 
     # where things lie: the path from the scene down, each step `(side, z_index, place)`
     def path(self, n) -> list:
@@ -858,25 +862,15 @@ class Picture:
                 self.unsaid(old)
 
     def pair_begins(self, group, new, old):
-        """A morph draws `new`, in one group, in the place of the first of `old` that has one of its own."""
-        row = self.kids[""]
-        own = [x for x in old if not self.named(x)]
-        at = sorted(row.index(x) for x in own)
-        self.apart = self.apart or len({self.z.get(x, 0) for x in own}) > 1 or len(own) > 1 and at[1] - at[0] > 1
-        first = (own or old)[0]
-        self._comes_over([group], first, self.z.get(first, 0))
-        self.there -= set(old)
-        self.kids[group] = list(new)
+        """Each of `new` comes on in the place of one of `old`."""
+        self.over.update({x: self._over(x) for x in old})
         for n, x in zip(new, old):
-            self.home[n], self.z[n] = group, self.z.get(x, 0)
+            self._comes_over([n], x, self.z.get(x, 0))
+        self.there -= set(old)
         self._takes({x: [n] for x, n in zip(old, new)})
 
     def pair_ends(self, group, new, old):
-        self._comes_over(new, group)
-        self.z.update((n, self.z[group]) for n in new if not self.named(n))
-        self.there.discard(group)
-        self.kids[""].remove(group)
-        del self.kids[group], self.home[group]
+        pass
 
     def named(self, x) -> bool:
         """Whether `x` lies beside another, or does once all of this moment has happened."""
@@ -1105,7 +1099,7 @@ def test_random_films_against_the_rules(seed, film):
             alpha = {x: a + (b - a) * (f - start) / long for x, start, long, a, b in fading if start <= f < start + long}
             want.append([(x, round(math.prod(alpha.get(n, 1) for n in now.fades(x)), 4)) for x in now.picture()])
     except Refused:
-        with pytest.raises(DiagnosticError, match="ORDER_INVALID") if not now.apart else contextlib.suppress(DiagnosticError, NotImplementedError):
+        with pytest.raises(DiagnosticError, match="ORDER_INVALID"):
             s.to_wire()
         return
     with warnings.catch_warnings():
@@ -1113,7 +1107,7 @@ def test_random_films_against_the_rules(seed, film):
         try:
             got = film(s)
         except (DiagnosticError, NotImplementedError) as e:
-            assert now.apart or "goes both ways through two groups" in str(e), script
+            assert "goes both ways through two groups" in str(e), script
             return
     for f in (frames := [f for f in range(end) if f not in unseen]):
         assert [(k, round(o, 4)) for k, o in got.at(f)] == want[f], f"{f}: {got(f)}, not {' '.join(k for k, _ in want[f])}; {script}"

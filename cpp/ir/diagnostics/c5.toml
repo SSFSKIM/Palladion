@@ -94,3 +94,8 @@ fix = "Take closed=True away, or turn the surface's faces round, counter-clockwi
 severity = "error"
 summary = "Light or mist in the air was given what it cannot have: a halo without a core, a cone that covers, a height that is below 0 or no number, or a field of another kind of it. Or a renderer was asked for it that draws none."
 fix = "Give what the message asks for; and draw a film that has a glow, a haze or a cloud with the frame loop, which is the default."
+
+[LINES_INVALID]
+severity = "error"
+summary = "Lines in space were given what they cannot have: a table that is none, or of more than 2^20 rows; no place; a column that there is not, or of another kind or width than what it is for; dots that are closed; a brightness by the row on lines that are drawn and send no light; or a limit to their smear that is below 0 or no number. The message names the node and the column. Or a renderer was asked for them that draws none."
+fix = "Give a table of at most 2^20 rows with a place (3 numbers a row), and each other column in the kind and width that the message asks for; and draw a film that has lines in space with the frame loop, which is the default."

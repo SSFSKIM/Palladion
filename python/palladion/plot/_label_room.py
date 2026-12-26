@@ -17,6 +17,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from palladion import expr as X
+from palladion.mobject.membership import looking
 from palladion.mobject.plain_reads import placing
 from palladion.theme.constants import DL, UR
 
@@ -45,7 +46,8 @@ class Part:
 def box_of(mob) -> np.ndarray | None:
     """Where an object is drawn, None where that follows a value or cannot be told."""
     try:
-        corners = [*mob.get_corner(DL)[:2], *mob.get_corner(UR)[:2]]
+        with looking():
+            corners = [*mob.get_corner(DL)[:2], *mob.get_corner(UR)[:2]]
     except (NotImplementedError, ValueError):
         return None
     return None if contains_expr(corners) else np.array(corners, dtype=float)

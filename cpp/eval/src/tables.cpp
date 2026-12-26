@@ -12,6 +12,8 @@
 
 #include "palladion/eval/copies.h"
 #include "palladion/eval/fields.h"
+#include "palladion/eval/lines.h"
+#include "palladion/eval/scales.h"
 #include "palladion/eval/time.h"
 
 namespace palladion::eval {
@@ -297,9 +299,11 @@ bool check_column_reads(const S::ScenePackage& pkg, const Graph& graph, ir::Diag
   const auto* nodes = comp ? comp->nodes() : nullptr;
   const auto* reads = comp ? comp->column_reads() : nullptr;
   bool ok = true;
-  const auto wrong = [&](std::uint32_t node, const std::string& what, bool grid = false) {
-    if (node < size_of(nodes) && nodes->Get(node)->kind_as_SampledField()) grid = true;
-    refuse(d, grid ? ir::code("FIELD_INVALID") : ir::code("TABLE_INVALID"), *comp, node, what);
+  const auto wrong = [&](std::uint32_t node, const std::string& what, ExprOp of = ExprOp::Column) {
+    const S::NodeKind kind = node < size_of(nodes) ? nodes->Get(node)->kind_type() : S::NodeKind::NONE;
+    if (kind == S::NodeKind::SampledField) of = ExprOp::Field;
+    if (kind == S::NodeKind::ColorScale) of = ExprOp::ScaleColor;
+    refuse(d, of == ExprOp::Field ? ir::code("FIELD_INVALID") : of == ExprOp::ScaleColor ? ir::code("SCALE_INVALID") : ir::code("TABLE_INVALID"), *comp, node, what);
     ok = false;
   };
   for (std::uint32_t r = 0; r < size_of(reads); ++r) {
@@ -313,6 +317,10 @@ bool check_column_reads(const S::ScenePackage& pkg, const Graph& graph, ir::Diag
       else if (x.component() >= f->columns()->Get(x.column())->width())
         wrong(x.table(), what + "reads component " + std::to_string(x.component()) + " of " + named(*comp, x.table()) + "'s " +
                              column_name(*f->columns(), x.column()) + ", which is " + std::to_string(f->columns()->Get(x.column())->width()) + " wide");
+    } else if (x.table() < size_of(nodes) && nodes->Get(x.table())->kind_as_ColorScale()) {
+      if (x.column() != 0 || x.component() > 3)
+        wrong(x.table(), what + "reads component " + std::to_string(x.component()) + " of column " + std::to_string(x.column()) + " of " +
+                             named(*comp, x.table()) + ", a ColorScale: it has one column, a colour and its opacity");
     } else if (!t) {
       wrong(x.table(), what + "reads " + named(*comp, x.table()) + " which is no Table");
     } else if (x.column() >= size_of(t->columns()) && x.component() != kRowItself && x.component() != kRowNumber) {
@@ -325,16 +333,19 @@ bool check_column_reads(const S::ScenePackage& pkg, const Graph& graph, ir::Diag
   }
   for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
     const ExprNode& n = graph.nodes[i];
-    if (n.op != ExprOp::Column && n.op != ExprOp::Field) continue;
+    if (n.op != ExprOp::Column && n.op != ExprOp::Field && n.op != ExprOp::ScaleColor) continue;
     const std::string what = "expression node " + std::to_string(i) + " reads ";
     if (n.index >= size_of(reads)) {
-      wrong(kNone, what + "Composition.column_reads[" + std::to_string(n.index) + "], which does not exist", n.op == ExprOp::Field);
+      wrong(kNone, what + "Composition.column_reads[" + std::to_string(n.index) + "], which does not exist", n.op);
       continue;
     }
     const std::uint32_t of = reads->Get(n.index)->table();
     if (of >= size_of(nodes)) continue;  // said above
     const S::SampledField* f = nodes->Get(of)->kind_as_SampledField();
-    if ((f != nullptr) != (n.op == ExprOp::Field))
+    const bool scale = nodes->Get(of)->kind_type() == S::NodeKind::ColorScale;
+    if (scale != (n.op == ExprOp::ScaleColor))
+      wrong(of, what + (scale ? "a row or a place of " + named(*comp, of) + ", which has colours by value" : "a colour of " + named(*comp, of) + ", which is no ColorScale"), n.op);
+    else if ((f != nullptr) != (n.op == ExprOp::Field))
       wrong(of, what + (f ? "a row of " : "a place of ") + named(*comp, of) + ", which has " + (f ? "places" : "rows"));
     else if (f && n.args.size() != size_of(f->axes()) + 1)
       wrong(of, what + named(*comp, of) + " by " + std::to_string(n.args.size()) + " numbers; it takes one for each of its " +
@@ -712,6 +723,33 @@ void RowTable::value(std::uint32_t column, std::uint32_t row, Moment m, std::spa
   for (std::uint32_t j = 0; j < c.width; ++j) out[j] = x[j];
 }
 
+void RowTable::values(std::uint32_t column, Moment m, std::span<double> out) const {
+  const Column& c = columns_[column];
+  const std::size_t w = c.width, n = std::size_t(rows_) * w;
+  const bool mixes = c.sampled != kNone && m.share > 0 && c.kind != S::ColumnKind::Whole && m.k + 1 < samples_;
+  const bool every = samples_ == 0 || (entry(m.k).all && (!mixes || entry(m.k + 1).all));
+  if (every && c.kind != S::ColumnKind::Turn && !(mixes && (c.rate != kNone || c.kind == S::ColumnKind::Light))) {
+    const auto widen = [&](const Numbers& v, double* to) {
+      if (v.f) std::copy_n(v.f, n, to);
+      else if (v.d) std::copy_n(v.d, n, to);
+      else for (std::size_t j = 0; j < n; ++j) to[j] = v[j];
+    };
+    widen(sample(column, m.k), out.data());
+    if (!mixes) return;
+    const Numbers after = sample(column, m.k + 1);
+    for (std::size_t row = 0; row < n; row += w) {
+      double y[4], *x = out.data() + row;
+      bool still = true;  // what stands still has one value all the way, to the last bit (value())
+      for (std::size_t j = 0; j < w; ++j) y[j] = after[row + j], still = still && x[j] == y[j];
+      for (std::size_t j = 0; !still && j < w; ++j) x[j] = between(x[j], y[j], m.share);
+    }
+    return;
+  }
+  for (std::uint32_t row = 0; row < rows_; ++row)
+    if (const auto to = out.subspan(row * w, w); there(row, m)) value(column, row, m, to);
+    else std::ranges::fill(to, NAN);
+}
+
 RowTable::Slice RowTable::slice(const Column& c, std::uint32_t k) const {
   const std::pair at{c.sampled, k};
   {
@@ -823,13 +861,39 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
         case ExprOp::Time: break;
         case ExprOp::Read: leaf = {Leaf::Kind::Read, n.index, {}}; break;
         case ExprOp::Column: leaf = {Leaf::Kind::Column, n.index, {}}; break;
-        case ExprOp::Sampled: leaf = {Leaf::Kind::Table, 0, ir::blake3(resources.bytes(n.resource))}; break;
-        case ExprOp::Field: leaf = {Leaf::Kind::Table, 0, graph.fields.at(n.index)->key()}; break;  // the program is compiled
+        case ExprOp::Sampled: leaf = {Leaf::Kind::Table, n.resource, ir::blake3(resources.bytes(n.resource))}; break;
+        case ExprOp::Field: leaf = {Leaf::Kind::Table, n.index, graph.fields.at(n.index)->key()}; break;  // the program is compiled
         default: return;
       }
       (n.op == ExprOp::Sampled ? n.resource : n.index) = std::uint32_t(formula->leaves.size());
       formula->leaves.push_back(leaf);
     });
+    part.scales = graph.scales;  // by the package's numbers, which go with the leaves: a kernel and a key have the colours
+    std::vector<std::uint32_t> ahead;
+    part = without_scales(part, formula->outputs, &ahead);
+    if (!ahead.empty()) {
+      std::vector<std::uint32_t> outputs;
+      const Graph alone = part_of(part, ahead, outputs, [&](ExprNode& n) {
+        if (n.op == ExprOp::Read) n.index = formula->leaves[n.index].index;
+      });
+      auto program = Program::compile(alone, outputs, 0, error);
+      if (!program) return false;
+      formula->ahead = std::make_shared<const Program>(std::move(*program));
+      const std::vector<std::uint32_t> of = formula->outputs;
+      const std::vector<Leaf> had = std::exchange(formula->leaves, {});
+      const auto leaf = [&](ExprNode& n) {
+        if (n.op != ExprOp::Time && n.op != ExprOp::Read && n.op != ExprOp::Column && n.op != ExprOp::Sampled && n.op != ExprOp::Field) return;
+        std::uint32_t& at = n.op == ExprOp::Sampled ? n.resource : n.index;
+        formula->leaves.push_back(had[at]);
+        at = std::uint32_t(formula->leaves.size() - 1);
+      };
+      part = part_of(part, of, formula->outputs, leaf, [&](std::uint32_t x) -> std::optional<ExprNode> {
+        const auto k = std::find(ahead.begin(), ahead.end(), x);
+        if (k == ahead.end()) return std::nullopt;
+        formula->leaves.push_back({Leaf::Kind::Ahead, std::uint32_t(k - ahead.begin()), {}});
+        return ExprNode{.op = ExprOp::Read, .type = ExprType::F64, .index = std::uint32_t(formula->leaves.size() - 1)};
+      });
+    }
     Preimage whole("palladion.table.formula");
     for (std::uint32_t o : formula->outputs) whole.u32(o);
     formula->graph = whole.hash(ir::blake3(serialize(part))).done();
@@ -853,23 +917,25 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
       if (x.source() == S::ColumnSource::Formula && !work_out(formula, *x.formula(), 2)) return std::nullopt;
     }
   }
-  // What a copied surface has by the row: one more column each, after the table's own.
+  // What a copied node has by the row: one more column each, after the table's own.
   std::vector<std::int32_t> over(size_of(nodes), -1);
   for (std::uint32_t i = 0; i < size_of(nodes); ++i) {
     const std::int32_t up = nodes->Get(i)->parent();
     if (up >= 0 && up < std::int32_t(i)) over[i] = nodes->Get(std::uint32_t(up))->kind_as_Copies() ? up : over[std::size_t(up)];
-    if (over[i] < 0 || !nodes->Get(i)->kind_as_Surface()) continue;
+    if (over[i] < 0) continue;
     const std::uint32_t table = nodes->Get(std::uint32_t(over[i]))->kind_as_Copies()->table();
     for (std::uint32_t k = 0; k < size_of(nodes->Get(i)->properties()); ++k) {
       const S::Property& p = *nodes->Get(i)->properties()->Get(k);
       const S::ExprRef* e = p.value_as_ExprRef();
-      if (!own_of_each_copy(p.id()) || !e || !e->outputs() || !of_the_row(graph, {e->outputs()->data(), e->outputs()->size()})) continue;
+      if (!own_of_each_copy(nodes->Get(i)->kind_type(), p.id()) || !e || !e->outputs() || !of_the_row(graph, {e->outputs()->data(), e->outputs()->size()})) continue;
       Held& held = out.tables_.at(table);
       out.own_[{i, p.id()}] = std::uint32_t(held.formulas.size());
       held.kinds.push_back(S::ColumnKind::Number), held.widths.push_back(e->outputs()->size());
       if (!work_out(held.formulas.emplace_back(), *e, 0)) return std::nullopt;
     }
-    for (const std::uint32_t v : values_of_the_row(*comp, graph, nodes->Get(i)->kind_as_Surface()->shader()))
+    const S::Surface* worn = nodes->Get(i)->kind_as_Surface();
+    if (!worn) continue;
+    for (const std::uint32_t v : values_of_the_row(*comp, graph, worn->shader()))
       for (const S::Property* p : *nodes->Get(v)->properties()) {
         if (p->id() != S::PropertyId::ShaderElement || out.own_.count({v, p->id()})) continue;
         const S::ExprRef* e = p->value_as_ExprRef();
@@ -882,7 +948,7 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
   return out;
 }
 
-RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint32_t copies) {
+RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint32_t node) {
   const auto& nodes = *comp.nodes();
   RowSources out;
   std::set<std::pair<std::uint32_t, std::uint32_t>> met;
@@ -901,20 +967,28 @@ RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint
     if (c >= size_of(of.columns()) || !met.insert({t, c}).second) return;
     if (of.columns()->Get(c)->source() == S::ColumnSource::Formula) take(of.columns()->Get(c)->formula());
   };
-  const S::Copies& c = *nodes[copies]->kind_as_Copies();
-  table(c.table());
-  for (const std::uint32_t k : {c.place(), c.turn(), c.size(), c.shown(), c.which()}) column(c.table(), k);
-  std::vector<char> below(nodes.size(), 0);
-  for (std::uint32_t i = copies + 1; i < nodes.size(); ++i) {  // parents precede children
+  const S::Copies* copies = nodes[node]->kind_as_Copies();
+  if (copies) {
+    table(copies->table());
+    for (const std::uint32_t k : {copies->place(), copies->turn(), copies->size(), copies->shown(), copies->which()}) column(copies->table(), k);
+  } else {
+    const S::Lines& l = *nodes[node]->kind_as_Lines();
+    table(l.table());
+    for (const std::uint32_t k : line_columns(l)) column(l.table(), k);
+  }
+  std::vector<char> below(copies ? nodes.size() : 0, 0);
+  for (std::uint32_t i = node + 1; i < below.size(); ++i) {  // parents precede children
     const std::int32_t up = nodes[i]->parent();
-    below[i] = up >= std::int32_t(copies) && (std::uint32_t(up) == copies || below[std::size_t(up)]);
-    if (!below[i] || !nodes[i]->kind_as_Surface()) continue;
+    below[i] = up >= std::int32_t(node) && (std::uint32_t(up) == node || below[std::size_t(up)]);
+    if (!below[i]) continue;
     for (std::uint32_t k = 0; k < size_of(nodes[i]->properties()); ++k) {
       const S::Property& p = *nodes[i]->properties()->Get(k);
       const S::ExprRef* e = p.value_as_ExprRef();
-      if (own_of_each_copy(p.id()) && e && e->outputs() && of_the_row(graph, {e->outputs()->data(), e->outputs()->size()})) take(e);
+      if (own_of_each_copy(nodes[i]->kind_type(), p.id()) && e && e->outputs() && of_the_row(graph, {e->outputs()->data(), e->outputs()->size()})) take(e);
     }
-    for (const std::uint32_t v : values_of_the_row(comp, graph, nodes[i]->kind_as_Surface()->shader()))
+    const S::Surface* worn = nodes[i]->kind_as_Surface();
+    if (!worn) continue;
+    for (const std::uint32_t v : values_of_the_row(comp, graph, worn->shader()))
       for (const S::Property* p : *nodes[v]->properties())
         if (p->id() == S::PropertyId::ShaderElement) take(p->value_as_ExprRef());
   }
@@ -964,6 +1038,13 @@ bool RowTables::value(std::uint32_t node, std::uint32_t column, std::uint32_t ro
   return true;
 }
 
+void RowTables::values(std::uint32_t node, std::uint32_t column, const Instant& at, std::span<double> out) const {
+  Working w{at, {}, {}, {}};
+  const std::size_t width = tables_.at(node).widths[column];
+  for (std::uint32_t row = 0; row < tables_.at(node).rows->rows(); ++row)
+    if (const auto to = out.subspan(row * width, width); !value(node, column, row, w, to)) std::ranges::fill(to, NAN);
+}
+
 ir::Hash RowTables::key(std::uint32_t node, std::uint32_t column, const Instant& at) const {
   Working w{at, {}, {}, {}};
   return key(node, column, w);
@@ -977,12 +1058,15 @@ ir::Hash RowTables::key(std::uint32_t node, std::uint32_t column, Working& w) co
   Preimage p("palladion.table.worked_out");
   p.u32(t.rows->rows()).u32(std::uint32_t(t.kinds[column])).u32(t.widths[column]).hash(f.graph);
   if (f.numbers) p.hash(t.rows->numbers_key());
+  std::vector<double> ahead(f.ahead ? f.ahead->output_count() : 0);
+  if (f.ahead) f.ahead->evaluate(Point{.time = FrameGrid::seconds(w.at.flicks), .reads = w.at.reads}, ahead);
   for (const Leaf& leaf : f.leaves) {
     p.u32(std::uint32_t(leaf.kind));
     switch (leaf.kind) {
       case Leaf::Kind::Time: p.f64(FrameGrid::seconds(w.at.flicks)); break;
       case Leaf::Kind::Read: p.f64(w.at.reads[leaf.index]); break;
       case Leaf::Kind::Table: p.hash(leaf.hash); break;
+      case Leaf::Kind::Ahead: p.f64(ahead[leaf.index]); break;
       case Leaf::Kind::Column: {
         const S::ColumnReadT& r = reads_[leaf.index];
         const RowTable& of = *tables_.at(r.table).rows;
@@ -1018,7 +1102,7 @@ RowPlan RowTables::plan(std::span<const std::pair<std::uint32_t, std::uint32_t>>
     if (of == Of::Stored) v.width = t.widths[column], v.kind = t.kinds[column];
     if (of == Of::Formula) {
       const Formula& f = *t.formulas[column];
-      v.width = t.widths[column], v.kind = t.kinds[column], v.outputs = f.outputs;
+      v.width = t.widths[column], v.kind = t.kinds[column], v.outputs = f.outputs, v.ahead = f.ahead;
       auto graph = std::make_shared<Graph>(*f.part);
       const auto use = [&](std::uint32_t made, std::uint32_t component) {
         const RowPlan::Value::Use u{made, component};
@@ -1034,7 +1118,8 @@ RowPlan RowTables::plan(std::span<const std::pair<std::uint32_t, std::uint32_t>>
           n.index = 0;
           if (!t.rows->numbers().empty()) n.op = ExprOp::Column, n.index = use(value(Of::Number, table, 0), 0);
         } else if (n.op == ExprOp::Time || n.op == ExprOp::Read) {
-          v.leaves.push_back(n.op == ExprOp::Time ? kNone : f.leaves[n.index].index);
+          const Leaf& leaf = f.leaves[n.index];
+          v.leaves.push_back(leaf.kind == Leaf::Kind::Time ? kNone : leaf.kind == Leaf::Kind::Ahead ? RowPlan::Value::kAhead | leaf.index : leaf.index);
         } else if (n.op == ExprOp::Column) {
           const S::ColumnReadT& r = reads_[f.leaves[n.index].index];
           const bool itself = r.component == kRowItself, number = r.component == kRowNumber;
@@ -1072,12 +1157,14 @@ RowAsk RowTables::placing(const S::Copies& c, std::uint32_t children) const {
   return out;
 }
 
-RowAsk RowTables::keeping(std::uint32_t table, std::span<const std::uint32_t> columns) const {
+RowAsk RowTables::keeping(std::uint32_t table, std::span<const std::uint32_t> columns, std::uint32_t place) const {
   RowAsk out;
   out.table = table;
   std::vector<std::pair<std::uint32_t, std::uint32_t>> wanted;
   for (const std::uint32_t c : columns) wanted.push_back({table, c});
   out.plan = plan(wanted);
+  if (place != kNone && out.plan.values[out.plan.wanted[place]].of == RowPlan::Value::Of::Stored)
+    if (const auto& from = tables_.at(table).rows->origin(columns[place]); from != std::array<double, 3>{}) out.counted = place, out.origin = from;
   return out;
 }
 
@@ -1104,11 +1191,20 @@ void RowWorking::step(const RowTables::Instant& at) {
   for (const std::uint32_t v : plan.wanted) {
     const RowPlan::Value& x = plan.values[v];
     p.hash(x.of == RowPlan::Value::Of::Row ? made_.tables->rows_key(x.table, at) : made_.tables->key(x.table, x.column, w));
+    // Where a row is not there it has no value, of constants and of a formula too, whose keys do not say which there are.
+    const RowTable& rows = *made_.tables->table(x.table);
+    if (rows.ever_absent() && (x.of == RowPlan::Value::Of::Formula || (x.of == RowPlan::Value::Of::Stored && !rows.sampled(x.column))))
+      p.hash(rows.rows_key(w.moment(*made_.tables, x.table)));
   }
   keys_.push_back(p.done());
   for (const std::uint32_t t : made_.of) made_.moments.push_back(made_.tables->moment(t, at));
-  for (const RowPlan::Value& v : plan.values)
-    for (const std::uint32_t leaf : v.leaves) made_.leaves.push_back(float(leaf == kNone ? FrameGrid::seconds(at.flicks) : at.reads[leaf]));
+  std::vector<double> ahead;
+  for (const RowPlan::Value& v : plan.values) {
+    ahead.resize(v.ahead ? v.ahead->output_count() : 0);
+    if (v.ahead) v.ahead->evaluate(Point{.time = FrameGrid::seconds(at.flicks), .reads = at.reads}, ahead);
+    for (const std::uint32_t leaf : v.leaves)
+      made_.leaves.push_back(float(leaf == kNone ? FrameGrid::seconds(at.flicks) : leaf & RowPlan::Value::kAhead ? ahead[leaf & ~RowPlan::Value::kAhead] : at.reads[leaf]));
+  }
 }
 
 RowWork RowWorking::done() {
@@ -1125,6 +1221,7 @@ RowWork RowWorking::done() {
     whole.u32(p->children);
     for (const double x : p->origin) whole.f64(x);  // what its places are counted from
   }
+  if (made_.ask->counted != kNone) whole.u32(made_.ask->counted);  // whose key says from where
   for (std::uint32_t s = 0; s < made_.steps; ++s) whole.hash(keys_[s]);
   made_.hash = whole.done();
   return std::move(made_);

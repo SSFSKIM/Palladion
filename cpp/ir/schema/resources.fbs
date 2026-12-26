@@ -116,6 +116,10 @@ table PathVerbs {
   pieces:[uint] (id: 1);
   /// The stroke's width at each point, as PathData.widths has it: it stays while the points move.
   widths:[float] (id: 2);
+  /// Of a captured outline (package.fbs OutlineCapture) whose two ends differ in them: `widths` are the source's, and these
+  /// the target's. What is drawn lies between the two at the weight its LinearPath's values give x of the target, in 0 .. 1
+  /// (the change's progress on the straight way).
+  widths_to:[float] (id: 3);
 }
 
 /// The constant matrix of a LinearTerm (package.fbs): `rows` by `columns` finite real entries, a column after another,
@@ -132,16 +136,4 @@ table LinearData {
 table RestPlaces {
   places:[float] (id: 0);    // x, y a corner
   triangles:[uint] (id: 1);
-}
-
-/// A Morph's bake (package.fbs MorphBake, C3 AD8): the source and target aligned to
-/// one verb list, x and y interleaved in the morph node's parent space, and each
-/// endpoint's style as fill colour (3, sRGB-encoded), fill opacity, stroke colour
-/// (3), stroke opacity and stroke width: 9 values.
-table MorphData {
-  verbs:[ubyte] (id: 0);
-  source_points:[double] (id: 1);
-  target_points:[double] (id: 2);
-  source_style:[double] (id: 3);
-  target_style:[double] (id: 4);
 }

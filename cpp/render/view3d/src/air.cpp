@@ -636,12 +636,12 @@ U air_look(const scene::FrameDescription& d, const schema::PresetSettingsT& s) {
 
 std::uint64_t air_bytes(const scene::FrameDescription& d, const AirPicture& p) {
   const auto n = d.scene3 ? layers_of(*d.scene3) : 0;
-  if (!n) return 0;
+  if (!asks_air(d)) return 0;
   return (sizeof(abi::AirHead) + n * (sizeof(abi::AirLayer) + sizeof(abi::AirRow)) + bit_words(*d.scene3, p) * sizeof(U) + 15) & ~std::uint64_t(15);
 }
 
 void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U own, U look, U table, std::span<std::byte> to) {
-  if (!d.scene3 || d.scene3->densities.empty()) return;
+  if (!asks_air(d)) return;
   const scene::Scene3& s = *d.scene3;
   if (to.size() < air_bytes(d, p)) throw std::invalid_argument("view3d: no room for the air");
   const auto order = in_order(s);
@@ -733,6 +733,7 @@ AirTiles air_tiles(const scene::FrameDescription& d, const AirPicture& p, U step
   }
   AirTiles out;
   const auto put = [&](U x, U y) { (has[y / 2 * across + x / 2] ? out.some : out.none).push_back(y * columns + x); };
+  if (!d.scene3->lines.empty()) has.assign(has.size(), true);  // where they are is known on the GPU alone
   if (among.empty())
     for (U y = 0; y < rows; ++y)
       for (U x = 0; x < columns; ++x) put(x, y);

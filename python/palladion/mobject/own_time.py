@@ -25,7 +25,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import FormLamp, FormLight, Group, Tracker
 from palladion.core.fields import SampledField
-from palladion.core.tables import Copies, Table, worked_out
+from palladion.core.tables import Copies, Lines, Table, worked_out
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr.containers import expressions, mapped
 from palladion.ir import schema_fb as fb
@@ -409,7 +409,7 @@ def _bring_in(root) -> None:
         else:
             own = [e for e in _stated_exprs(n) if e is not n.shown_frame and e is not n.own_time]
         own += [x for c in n.clips() for v in (c.start, c.end, c.rate, *c.expr) for x in (v if isinstance(v, tuple) else (v,)) if is_expr(x)]
-        tables, formulas = worked_out(own, [n.table] if isinstance(n, Copies) else ())
+        tables, formulas = worked_out(own, [n.table] if isinstance(n, (Copies, Lines)) else ())
         lamp = [n.lamp] if isinstance(n, FormLight) else []
         rows = [t for t in tables if not isinstance(t, SampledField)]  # a read of a field has its moment by it
         return [*(r.node for r in _read_targets([*own, *formulas])), *rows, *lamp]

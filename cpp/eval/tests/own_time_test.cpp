@@ -812,12 +812,8 @@ TEST(OwnTime, EveryKindOfNodeIsAsInTheSceneWithoutItsOwnTime) {
                    {value_of(s, in), s.b.constant(0), s.b.time() * 2.0, s.b.constant(1)}));
   const auto from = s.path(g, unit_square()), to = s.path(g, path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close}, {0, 0, 2, 0, 1, 3}));
   s.base(to, P::Translation, expr({s.b.time().id, s.b.constant(0).id, s.b.constant(0).id}));
-  S::MorphT m;
-  m.source = from, m.target = to, m.interval = second;
-  S::PathSourceUnion morph;
-  morph.Set(std::move(m));
-  const auto turned = keep(s.path2d(g, std::move(morph), "Morph"));
-  s.tween(turned, P::MorphProgress, second, constant({0}), constant({1}));
+  const auto turned = keep(s.mixture(g, from, to, second));
+  s.tween(turned, P::Value, second, constant({0, 0}), constant({1, 0}));
   const auto holder = tracker(s, g);
   s.base(holder, P::Value, constant({0.25, -0.5}));
   s.step(holder, P::Value, whole, {(s.b.param(1) + s.b.param(4)).id, (s.b.param(2) * 0.5 + value_of(s, out)).id});
@@ -998,14 +994,10 @@ TEST(OwnTime, WhatStandsOutsideIsLitByALampInALayerWhereThatIsDrawn) {
   }
 }
 
-/// The morph of one into the other over `iv`.
-std::uint32_t morph(Package& s, std::uint32_t from, std::uint32_t to, std::uint32_t iv) {
-  S::MorphT m;
-  m.source = from, m.target = to, m.interval = iv;
-  S::PathSourceUnion source;
-  source.Set(std::move(m));
-  const auto n = s.path2d(0, std::move(source), "Morph");
-  s.tween(n, P::MorphProgress, iv, constant({0}), constant({1}));
+/// The change of one shape into the other over `iv`.
+std::uint32_t change(Package& s, std::uint32_t from, std::uint32_t to, std::uint32_t iv) {
+  const auto n = s.mixture(0, from, to, iv);
+  s.tween(n, P::Value, iv, constant({0, 0}), constant({1, 0}));
   return n;
 }
 auto wide_square() {  // of half width 3
@@ -1019,8 +1011,8 @@ double right_of(const EvaluatedScene& sc, std::uint32_t n) {
   return right;
 }
 
-TEST(OwnTime, AMorphOfAThingWhoseTimeIsSaidByAnotherMorphIsBakedAfterThatOne) {
-  // The first morph turns a square of half width 1 into one of 3, and the layer's time is how wide it is. The second takes
+TEST(OwnTime, AChangeOfShapeFromAThingWhoseTimeIsSaidByAnotherIsMadeAfterThatOne) {
+  // The first change turns a square of half width 1 into one of 3, and the layer's time is how wide it is. The second takes
   // its source from that layer: where its own begins, the source is drawn as at 3 s.
   Package s(24);
   s.camera();
@@ -1028,7 +1020,7 @@ TEST(OwnTime, AMorphOfAThingWhoseTimeIsSaidByAnotherMorphIsBakedAfterThatOne) {
   s.t().root = s.seq({one, two});
   const auto small = s.path(0, unit_square()), large = s.path(0, wide_square()), late = s.group();
   const auto from = square(s, late, s.b.time() * 10.0), to = s.path(0, unit_square());
-  const auto second = morph(s, from, to, two), first = morph(s, small, large, one);
+  const auto second = change(s, from, to, two), first = change(s, small, large, one);
   own_time(s, late, read(s, first, C::PointsBox, 3));
   auto built = build(s);
   ASSERT_TRUE(built);
@@ -1038,22 +1030,19 @@ TEST(OwnTime, AMorphOfAThingWhoseTimeIsSaidByAnotherMorphIsBakedAfterThatOne) {
   EXPECT_NEAR(e->time_of(from, sc), 3 * kFlicksPerSecond, 2);
   EXPECT_NEAR(right_of(sc, second), 31, 1e-6);
 
-  // A step is made before any morph: one that reads what is in the layer is refused, and one in it doesn't ask for its time.
+  // A step that reads what is in the layer finds it as that change has the layer's time, and one in it doesn't ask for its time.
   for (const bool inside : {true, false}) {
     const auto step = tracker(s, inside ? late : 0);
     s.base(step, P::Value, constant({0, 0}));
     s.step(step, P::Value, two, {read(s, from, C::World, 12, P::Translation, false, inside ? late : 0xFFFFFFFFu).id, s.b.param(2).id});
-    if (inside) {
-      EXPECT_TRUE(build(s));
-      continue;
-    }
-    const auto d = refused(s);
-    ASSERT_TRUE(d.contains("BAKE_INPUT_UNAVAILABLE")) << messages(d);
-    EXPECT_NE(messages(d).find("Morph (node " + std::to_string(first) + ")"), std::string::npos) << messages(d);
+    const auto shows = square(s, 0, value_of(s, step));
+    const auto stepped = build(s);
+    ASSERT_TRUE(stepped);
+    if (!inside) EXPECT_NEAR(evaluator(*stepped)->evaluate(20 * s.frame).nodes[shows].world[12], 30, 1e-6);
   }
 }
 
-TEST(OwnTime, AMorphOfAThingThatFollowsAnotherMorphAtATimeOfItsOwnIsBakedAfterThatOne) {
+TEST(OwnTime, AChangeOfShapeFromAThingThatFollowsAnotherAtATimeOfItsOwnIsMadeAfterThatOne) {
   // The source of the second is in a layer that shows what is a second and a half ahead. There a clip has been, by which it
   // follows the first; at the scene's own time that hasn't begun.
   Package s(24);
@@ -1062,7 +1051,7 @@ TEST(OwnTime, AMorphOfAThingThatFollowsAnotherMorphAtATimeOfItsOwnIsBakedAfterTh
   s.t().root = s.seq({one, two, three});
   const auto small = s.path(0, unit_square()), large = s.path(0, wide_square()), early = s.group();
   const auto from = s.path(early, unit_square()), to = s.path(0, unit_square());
-  const auto second = morph(s, from, to, two), first = morph(s, small, large, one);
+  const auto second = change(s, from, to, two), first = change(s, small, large, one);
   own_time(s, early, s.b.time() + 1.5);
   const auto still = s.b.constant(0);
   go(s, from, P::Translation, three, {{still, read(s, first, C::PointsBox, 3) * 10.0}, {still, still}, {still, still}});

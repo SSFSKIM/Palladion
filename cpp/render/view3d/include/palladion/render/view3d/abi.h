@@ -134,6 +134,7 @@ static_assert(sizeof(Addresses) == 24);
 inline constexpr std::uint32_t kAddressWords = 64;  // a group's
 
 // images.slang: a draw's images are entries of this size among the step's records, the first of them what its corners hold.
+inline constexpr std::uint32_t kSky = UINT32_MAX;  // of ImageHead::list
 struct ImageHead {
   std::uint32_t uv[2], tangent;  // in words from the draw's vertices
   std::uint32_t across, down;    // the samples of a formula's grid; 0 for a mesh
@@ -142,7 +143,9 @@ struct ImageHead {
   std::uint32_t color;           // as uv: linear r, g, b and opacity at each corner, or 0
   std::uint32_t value, stride;   // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
   float scale, shift;            // which make its place in the colours of it
-  std::uint32_t sky;             // whether its image is a sky's (scene::shows_sky)
+  std::uint32_t list;            // the first record of a scale's colours, or 0. With one and no `value`, `stride` is the
+                                 // coordinate before the model that it takes for its number. Or kSky: its image is a sky's
+                                 // (scene::shows_sky)
 };
 struct SurfaceImage {
   float u[3], strength, v[3];
@@ -195,11 +198,18 @@ inline constexpr std::uint32_t kPixelsSide = 8;
 struct Resolve {
   std::uint64_t step, draws, heads, nodes, entities, report, store;
   std::uint32_t first_row, width;
+  std::uint64_t lines;  // a LinesSeen, or 0
   std::uint64_t opaque_color /* where the kernel shades: Shaded's address */, opaque_draw;
   std::uint64_t ow, s, edge, entity;
   std::uint64_t opaque_depth;  // where cards are read as pictures
 };
-static_assert(sizeof(Resolve) == 120);
+static_assert(sizeof(Resolve) == 128);
+// lines_over.slang: the picture of a view's lines, of those that are light and of those that are shown as they are.
+struct LinesSeen {
+  std::uint64_t light[2], more[2];  // handles
+  std::uint32_t pictures, pad;      // a bit for each that there is
+};
+static_assert(sizeof(LinesSeen) == 40);
 
 // edge_types.slang: of the passes that clean the edges of a sharp view (edge_step.h). EdgeFrame follows the step's records;
 // then an EdgeRing for each mesh and each formula's surface, and the tables of the look.

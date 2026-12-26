@@ -13,14 +13,14 @@ from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.core.nodes import CAPS, JOINS
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
-from palladion.ir.diagnostics import DiagnosticError
 
 ROUND = {"cap_style": "round", "joint_type": "round"}
 WORD = {**{("cap", v): k for k, v in CAPS.items()}, **{("join", v): k for k, v in JOINS.items()}}
 
 
 def drawn(*mobs, play=()) -> Counter:
-    """(cap, joint) of each path in the package of a scene of `mobs`."""
+    """(cap, joint) of each path in the package of a scene of `mobs`, and ("morph " + cap, joint) of each outline one
+    draws on its way into another."""
     s = P.Scene(fps=30)
     s.add(*mobs)
     for p in play:
@@ -32,9 +32,20 @@ def drawn(*mobs, play=()) -> Counter:
         if n.KindType() == fb.NodeKind.Path2D:
             path = fb.Path2D()
             path.Init(n.Kind().Bytes, n.Kind().Pos)
-            kind = "morph " if path.SourceType() == fb.PathSource.Morph else ""
-            found[kind + WORD["cap", path.Cap()], WORD["join", path.Join()]] += 1
+            found[WORD["cap", path.Cap()], WORD["join", path.Join()]] += 1
+            for look in changes(path):
+                found["morph " + WORD["cap", look.Cap()], WORD["join", look.Join()]] += 1
     return found
+
+
+def changes(path):
+    """How each outline that `path` draws while its shape changes is drawn: as said of it, else as the path."""
+    if path.SourceType() == fb.PathSource.PathSwitch:
+        switch = fb.PathSwitch()
+        switch.Init(path.Source().Bytes, path.Source().Pos)
+        for alternate in map(switch.Alternates, range(switch.AlternatesLength())):
+            if alternate.SourceType() == fb.PathSource.LinearPath:
+                yield alternate.Look() or path
 
 
 def zigzag(**kw):
@@ -109,7 +120,7 @@ def test_an_arrows_shaft_and_an_axis_take_them():
     assert all(lat.node.cap == CAPS["round"] for part, lat in plane._lattices.items() if part == "grid")
 
 
-def test_a_morph_wears_the_ends_of_what_it_ends_as():
+def test_a_change_of_shape_wears_the_ends_of_what_it_ends_as():
     a, b = P.Line(stroke_width=30), P.Line(P.DOWN, P.UP, stroke_width=30, **ROUND)
     got = drawn(a, play=[P.Transform(a, b)])
     assert got["morph round", "round"] == 1 and not got["morph butt", "miter"]

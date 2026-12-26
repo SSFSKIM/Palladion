@@ -13,7 +13,7 @@ import pytest
 
 from palladion import expr as E
 from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, Group, LatticeLines, Light,
-                            LinearPath, Morph, ParametricCurve, Path, PathSwitch, SampledCurve, Scene, Surface, Table, Copies, Text,
+                            LinearPath, Lines, ParametricCurve, Path, PathSwitch, SampledCurve, Scene, Surface, Table, ColorScale, Copies, Text,
                             Tracker)
 from palladion.core import nodes as N
 from palladion.core import timing as T
@@ -157,7 +157,7 @@ def a_field() -> SampledField:
 
 def one_of(cls: type) -> N.Node:
     """An instance of each node class: a class missing here fails the test below."""
-    from palladion.paint.node import LightPart
+    from palladion.paint.node import LightPart, Part, SharePart
 
     s = Scene()
     makers = {
@@ -165,11 +165,10 @@ def one_of(cls: type) -> N.Node:
         ExprPath: lambda: ExprPath([V.MoveTo, V.LineTo], [(0, 0), (E.time(), 1)]),
         LinearPath: lambda: LinearPath([V.MoveTo, V.LineTo], [(np.eye(2), [(1, 0), (E.time(), 1)])], pieces=[1]),
         PathSwitch: lambda: PathSwitch([Path(*SQUARE), ExprPath([V.MoveTo], [(E.time(), 1)])]),
-        Morph: lambda: Morph(Path(*SQUARE), Path(*SQUARE), during=s.beat(1)),
         ParametricCurve: lambda: ParametricCurve(lambda t: (t, t), (0.0, 1.0)),
         SampledCurve: lambda: SampledCurve(lambda x: x, (0.0, 1.0), 4),
         Text: lambda: Text("a"), Equation: lambda: Equation("x"), Glyph: lambda: Glyph((0, 1)),
-        Tracker: lambda: Tracker(), LightPart: lambda: LightPart(), Flex: lambda: Flex(), Grid: lambda: Grid(columns=2),
+        Tracker: lambda: Tracker(), Part: lambda: Part(), LightPart: lambda: LightPart(), SharePart: lambda: SharePart(), Flex: lambda: Flex(), Grid: lambda: Grid(columns=2),
         Surface: lambda: Surface(lambda u, v: (u, v, u * v)), Camera: lambda: Camera(), Light: lambda: Light(), N.Density: lambda: N.Density(),
         LatticeLines: lambda: LatticeLines(first=(-2, -1), last=(2, 1), domain_min=(-3, -2), domain_max=(3, 2),
                                            follows_view=True, ratios=(2, 5)),
@@ -188,7 +187,8 @@ def one_of(cls: type) -> N.Node:
         N.FormLight: lambda: N.FormLight(N.FormLamp(), N.StopList()),
         Table: lambda: a_table(), SampledField: lambda: a_field(), Footage: lambda: Footage(clip="gen/clip"),
         Word: lambda: Word(Group(), "speed"),
-        Copies: lambda: Copies(Table(1)),
+        Copies: lambda: Copies(Table(1)), Lines: lambda: Lines(Table(1), place="at"),
+        ColorScale: lambda: ColorScale([((0, 0, 0), 0), ((1, 1, 1), 1)], missing=(1, 0, 0)),
         ShaderValue: lambda: ShaderValue("tint", 0, 3), FrameFinish: lambda: FrameFinish(),
         Shader: lambda: Shader((("a.slang", "struct A {}"),), "A", textures={"grain": np.zeros((2, 3, 4), np.uint8)}, size=(4, 4)),
     }
