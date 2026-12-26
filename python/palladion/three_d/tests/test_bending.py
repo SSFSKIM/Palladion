@@ -144,7 +144,8 @@ def test_straight_again_and_bit_by_bit(monkeypatch) -> None:
     shares = [m for m in nodes if m.type_name == "Tracker" and m.clips("value")]
     assert len(shares) == 1 and len(shares[0].clips("value")) == 2
     share, = shares
-    share._clips = []
+    for c in share.clips():
+        share.drop_clip(c)
     share.value = (.5, 0)
     assert np.allclose(bent(n, (.2, .3, .4), .3), (np.array((.2, .3, .4)) + by_hand((.2, .3, .4), .3)) / 2)
 
@@ -215,7 +216,7 @@ def test_one_copy_is_read_where_it_has_gone(monkeypatch) -> None:
     scene.add(wood, ball)
     nodes = written(scene, monkeypatch)
     n = next(n for n in nodes if isinstance(n, Copies))
-    leaves = {e.owner.column for v in ball.node._props[0] for e in bending._reads([v]) if e.op == Op.Column}
+    leaves = {e.owner.column for v in ball.node.stated_properties()["translation"] for e in bending._reads([v]) if e.op == Op.Column}
     assert leaves == {[c.name for c in n.table.columns].index(n.by["place"])}
 
 
@@ -248,11 +249,26 @@ def test_who_looks_at_a_bent_thing_sees_it_where_it_is(monkeypatch) -> None:
     scene.add(town, follower)
     nodes = written(scene, monkeypatch)
     outside, inside = (next(n for n in nodes if n is m.node) for m in (follower, within))
-    reads = lambda n: [e for e in n._props[0] if isinstance(e, X.Expr)]  # noqa: E731
-    assert any(X.holds(e, Op.Read) for e in reads(outside))
-    boxed = lambda e: float(X.replace_leaves([e], lambda leaf: {0: .5, 1: -.5, 2: -.5, 3: 1.5, 4: .5, 5: .5}[leaf.owner.component]  # noqa: E731
-                                             if leaf.op == Op.Read else None)[0])
-    assert boxed(outside._props[0][2]) == pytest.approx(3) and boxed(inside._props[0][2]) == pytest.approx(0)
+    asked = lambda n: {e.owner.node for e in bending._reads(n.stated_properties()["translation"])}  # noqa: E731
+    assert asked(outside) == {ball.node}  # the engine's box is the bent ball's
+    (twin,) = asked(inside)  # which is bent afterwards itself, so it goes by the ball at rest
+    assert twin is not ball.node and np.allclose(At().world(twin), At().world(ball.node))
+    shape, = twin.children
+    assert np.array_equal(shape.mesh[0], ball.node.mesh[0]) and not shape.bend and shape.shape is None
+    assert twin.parent.base("visible") == 0
+
+
+def test_a_rod_between_two_that_bend_with_it(monkeypatch) -> None:
+    scene = P.Scene()
+    a, b = P.Sphere(radius=.2), P.Sphere(radius=.2).shift(2 * P.RIGHT)
+    whole = P.Group(a, b, P.Line3D(a.live.get_center(), b.live.get_center()))
+    scene.add(whole)
+    scene.play(b.animate.shift(P.UP), run_time=1)
+    whole.bent_by(wave)
+    nodes = written(scene, monkeypatch)
+    rod = next(n for n in nodes if n is whole[2].node)
+    asked = {e.owner.node for v in rod.stated_properties().values() for e in bending._reads(v)}
+    assert asked and not asked & {a.node, b.node}
 
 
 def test_a_mesh_is_cut_finer_without_gaps() -> None:
@@ -319,7 +335,8 @@ def test_after_a_play_it_begins_there_and_a_copy_too(monkeypatch) -> None:
     single.wait(1)
     n = surface(written(single, monkeypatch), "Box")
     share = next(e.owner.node for e in bending._reads(n.bend) if e.owner.channel == "property")
-    share._clips = []
+    for c in share.clips():
+        share.drop_clip(c)
     share.value = (1.0, 0)
     to = [At(0, (0, 0, 0)).at_start(e) for e in n.bend]
     assert np.allclose(to, (0, 0, 1))

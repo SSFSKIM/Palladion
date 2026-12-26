@@ -3,7 +3,7 @@ docs/doperpowers/specs/2026-12-25-bending.md).
 
 - **What an author says:** `f(x, y, z)` gives the place where what is at x, y, z goes, in the scene's coordinates as the thing
   stands at that line. From there on the bending goes along with the thing: moved, turned and grown as it is.
-- **What a handle holds**, on itself as its distance is (`world.py`), so that a copy has its own: `_bends`, a `Bend` for each
+- **What a handle holds**, on itself as its distance is (`world.py`), so that a copy has its own: `_bent_by`, a `Bend` for each
   statement, and in each a `share`, an ordinary value: 0 before its line, 1 from it on, what an `.animate` runs through and
   what `bent_by(None)` takes back to 0. A `P.Group` has no node, so it is given one that draws nothing, which every move of the
   group reaches as it reaches a member (`collection.Group._carries`): where that stands is where the group's space has gone.
@@ -17,6 +17,7 @@ docs/doperpowers/specs/2026-12-25-bending.md).
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from typing import NamedTuple
 
 import numpy as np
@@ -24,10 +25,10 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import Camera as CameraNode
 from palladion.core import Group as GroupNode
-from palladion.core import Light, Node, Surface
+from palladion.core import Light, Node, PLACING, Surface
 from palladion.core import meshes, shapes
 from palladion.core.lighting import _Start, _Unknown
-from palladion.core.nodes import _PLACED, Density
+from palladion.core.nodes import Density
 from palladion.core.tables import ColumnTarget, Copies
 from palladion.expr import Expr, Op, call_site
 from palladion.ir import schema_fb as fb
@@ -69,7 +70,7 @@ def bent_by(h, f, stiff=None):
     if f is None:
         if stiff is not None:
             raise TypeError("bent_by(None, stiff=...): what is straight has nothing stiff in it")
-        for b in list(real.__dict__.get("_bends", ())):
+        for b in list(real.__dict__.get("_bent_by", ())):
             if view:
                 h._vs.view(b.share).set_value(0)
             else:
@@ -92,7 +93,7 @@ def bent_by(h, f, stiff=None):
     _MADE[0] += 1
     b = Bend(tuple(to), ValueTracker(0 if view else 1), stood, parts, call_site(), _MADE[0])
     ANY[0] = True
-    real.__dict__["_bends"] = [*real.__dict__.get("_bends", ()), b]
+    real.__dict__["_bent_by"] = [*real.__dict__.get("_bent_by", ()), b]
     _in_shadow(real, b)
     for m in real.get_family()[1:]:  # which is what the film holds where `scene.add(*town)` is written: they keep it
         held = m.__dict__.setdefault("_bent_in", [])
@@ -114,7 +115,7 @@ def _in_shadow(h, b: Bend) -> None:
     with Off(), shadowing():
         if seen.node is None and h.node is not None:
             seen.node = copy_node(h.node, state.memo)
-        seen.__dict__["_bends"] = [*seen.__dict__.get("_bends", ()), _copy_value(b, state.memo)]
+        seen.__dict__["_bent_by"] = [*seen.__dict__.get("_bent_by", ()), _copy_value(b, state.memo)]
 
 
 def _stiff(h, stiff) -> tuple:
@@ -226,7 +227,7 @@ def _bent(compiler) -> list:
         if id(h) in seen:
             continue
         seen.add(id(h))
-        if h.__dict__.get("_bends"):
+        if h.__dict__.get("_bent_by"):
             out.append(h)
         stack.extend(h.__dict__.get("_bent_in", ()))
         stack.extend(up for ref in h.__dict__.get("_parents", {}).values() if (up := ref()) is not None)
@@ -354,7 +355,7 @@ def _matrix(q) -> list:
 class _Placing:
     def __init__(self, core, handles: list):
         self.core, self.root = core, core.root
-        said = sorted(((len(h.get_family()), b.order, h, b) for h in handles for b in h._bends), key=lambda s: s[:2])
+        said = sorted(((len(h.get_family()), b.order, h, b) for h in handles for b in h._bent_by), key=lambda s: s[:2])
         self.acts: list[_Act] = []
         self.on: dict[int, list] = {}  # by a node, the acts that are said of it
         for _, _, h, b in said:
@@ -365,6 +366,9 @@ class _Placing:
         self.spaces: dict = {}
         self.slopes: dict = {}
         self.fine: dict = {}
+        self.rest: dict[int, Node] = {}  # by a node, what stands where it would unbent
+        self.formulas: list = []
+        self.shapes: set[int] = set()  # and those that have their shape there too
         self.more: dict = {}  # by a table, how many columns it will have
         self.moved: dict = {}  # by a table and its column of places or turns, the column of them bent
 
@@ -460,9 +464,10 @@ class _Placing:
         got = self.places.get(id(n), self)
         if got is self:
             got = None
-            if id(n) not in self.rides and not any(c.prop.pid in _PLACED for c in n._clips) and all(
-                    type(v) is tuple and not any(isinstance(x, Expr) for x in v) for p in _PLACED if (v := n._props.get(p)) is not None):
-                got = _SELF if n._props.keys().isdisjoint(_PLACED) else tuple(map(tuple, _Start().placed(n)[:3].tolist()))
+            stated = {k: v for k, v in n.stated_properties().items() if k in PLACING}
+            if id(n) not in self.rides and not any(n.clips(p) for p in PLACING) and all(
+                    type(v) is tuple and not any(isinstance(x, Expr) for x in v) for v in stated.values()):
+                got = tuple(map(tuple, _Start().placed(n)[:3].tolist())) if stated else _SELF
                 got = _SELF if got == _SELF else got
             self.places[id(n)] = got
         return got
@@ -549,7 +554,9 @@ class _Placing:
         self.core.enroll(*(t for t in self.tops if t is not self.root))
 
     def _tell(self) -> None:
-        """Has what reads where a bent thing is, and does not bend with it, read where it is seen."""
+        """Has what reads where a bent thing is read where it is seen from there. The engine answers with the bent thing for a box,
+        and for the place of what rides, and with the place at rest for that of a surface or a group. What bends together with
+        the thing it reads takes that at rest (`_at_rest`), since it is bent afterwards itself."""
         from palladion.timeline.view import replace_reads
 
         made: dict = {}
@@ -561,14 +568,24 @@ class _Placing:
                 if e.op != Op.Read or isinstance(e.owner.node, Copies):
                     return None
                 r = e.owner
-                if r.channel not in ("world", "points_box", "anchor_box") or r.captured or r.frame not in (None, self.root):
+                box = r.channel in ("points_box", "anchor_box")
+                if not box and r.channel != "world" or (theirs := self.bends.get(id(r.node), ())) == ():
                     return None
-                acts = tuple(k for k in self.bends.get(id(r.node), ()) if k not in mine)
-                if not acts or self._rides(r.node):
+                seen = box or self._rides(r.node)  # as it is drawn
+                acts = tuple(k for k in theirs if k not in mine)
+                if len(acts) == len(theirs):
+                    if seen or r.captured or r.frame not in (None, self.root):
+                        return None
+                elif not seen and (not acts or r.captured or r.frame not in (None, self.root)):
                     return None
                 key = r, acts
                 if key not in made:
-                    made[key] = self._seen(e, acts)
+                    got = e
+                    if seen:
+                        frame = None if r.frame is None or r.frame is self.root else self._at_rest(r.frame)
+                        got = Expr(e.op, e.type, e.args, e.value, e.index, replace(r, node=self._at_rest(r.node, whole=box), frame=frame))
+                    whole = r.captured or r.frame not in (None, self.root)
+                    made[key] = got if not acts or whole else self._seen(got, acts)
                 return made[key]
 
             return leaf
@@ -585,6 +602,41 @@ class _Placing:
 
         for top in self.tops:
             replace_reads(top, of_node=of_node, known=of_one_row)
+        if self.rest:
+            for shape, n in self.formulas:  # as they were just told
+                shape.components = n.components[:3]
+            self.root.add(self.rest[id(self.root)])
+
+    def _at_rest(self, n: Node, whole: bool = False) -> Node:
+        """A node that stands where `n` would if nothing were bent, and is not drawn; `whole`, with the shapes of all that `n`
+        holds, for its box."""
+        got = self.rest.get(id(n))
+        if got is None:
+            if n is self.root:
+                got = GroupNode(key="at rest, unbent")
+                got.visible = 0.0
+            else:
+                got = GroupNode()
+                self._at_rest(n.parent).add(got)
+                for name in PLACING:
+                    if name in n.stated_properties() or n.clips(name):
+                        v = n.base(name)
+                        v = v if isinstance(v, tuple) else (v,)
+                        now = tuple(n.read(name, k) for k in range(len(v))) if n.clips(name) or any(map(is_expr, v)) else v
+                        setattr(got, name, now if len(now) > 1 else now[0])
+            self.rest[id(n)] = got
+        if whole and id(n) not in self.shapes:
+            self.shapes.add(id(n))
+            if isinstance(n, Surface):
+                shape = Surface(mesh=n.mesh) if n.mesh is not None else Surface(lambda u, v: (u, v, 0.0), u_range=n.u_range, v_range=n.v_range,
+                                                                                samples=n.samples)
+                if n.shape is not None:
+                    shape.shape, shape.sample_time = n.shape, n.read("sample_time")
+                got.add(shape)
+                self.formulas += [(shape, n)] if n.mesh is None else []
+            for c in n.children:
+                self._at_rest(c, whole=True)
+        return got
 
     def _rides(self, n: Node) -> bool:
         """Whether where `n` is needs no word: it goes with a group that this puts in."""
@@ -596,14 +648,13 @@ class _Placing:
         return False
 
     def _seen(self, e: Expr, acts: tuple):
-        from dataclasses import replace
-
+        """Where the acts put a place that `e` reads a part of, or a box about it, whose size it keeps."""
         r = e.owner
         part = lambda c: Expr(e.op, e.type, e.args, e.value, e.index, replace(r, component=c))  # noqa: E731
         to, slope = self._with_slope(self.root, acts)
         if r.channel == "world":
             if r.component % 4 == 3:
-                return None
+                return e
             at = {i: part(12 + i) for i in range(3)}
             j, i = divmod(r.component, 4)
             if j == 3:
@@ -645,8 +696,6 @@ class _Placing:
         n.sample_time = 0.0
         by = n.color_by
         if by is not None and by.range is None:
-            from dataclasses import replace
-
             v = values[:, 0] if by.value == "vertex" else points[:, "xyz".index(by.value)]
             low, high = map(float, np.quantile(v, (.03, .97)))
             n.color_by = replace(by, range=(low, high if high > low else low + 1))

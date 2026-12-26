@@ -724,7 +724,7 @@ class Mobject(Placement, StyleMixin, EffectsMixin, BendMixin):
         places the family, so the copy sits where the original is: a subclass whose
         attributes reach such a handle names it here. The values that belong to it are among them."""
         distance = self.__dict__.get("_distance")
-        return [*self.trackers, *(() if distance is None else (distance,)), *(b.share for b in self.__dict__.get("_bends", ()))]
+        return [*self.trackers, *(() if distance is None else (distance,)), *(b.share for b in self.__dict__.get("_bent_by", ()))]
 
     def _copied(self) -> None:
         """Called on a copy once its attributes are copied (not on an unpickled handle,
