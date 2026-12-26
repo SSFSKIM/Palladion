@@ -1,7 +1,10 @@
 #include "package.h"
 
 #include <atomic>
+#include <bit>
+#include <regex>
 #include <stdexcept>
+#include <utility>
 #include <thread>
 
 #include "palladion/eval/expr_program.h"
@@ -9,7 +12,7 @@
 #include "palladion/eval/inside.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/sent_light.h"
-#include "palladion/ir/light_colour.h"
+#include "palladion/eval/tables.h"
 #include "palladion/reference/overlay.h"
 #include "palladion/reference/scene_picture.h"
 
@@ -265,11 +268,11 @@ SurfaceImage image_of(const schema::SurfaceMap& map, const eval::EvaluatedPaint&
     case schema::SurfaceMapKind::Occlusion: out.kind = Kind::Occlusion; break;
     case schema::SurfaceMapKind::Emission: out.kind = Kind::Emission; break;
     case schema::SurfaceMapKind::Cut: out.kind = Kind::Cut; break;
-    case schema::SurfaceMapKind::Specular:
-    case schema::SurfaceMapKind::Coat:
-    case schema::SurfaceMapKind::CoatNormal:
-    case schema::SurfaceMapKind::Anisotropy:
-    case schema::SurfaceMapKind::Sheen: throw Refused("an image of a surface's white gloss, coat, drawn-out gloss or sheen");
+    case schema::SurfaceMapKind::Specular: out.kind = Kind::Specular; break;
+    case schema::SurfaceMapKind::Coat: out.kind = Kind::Coat; break;
+    case schema::SurfaceMapKind::CoatNormal: out.kind = Kind::CoatNormal; break;
+    case schema::SurfaceMapKind::Anisotropy: out.kind = Kind::Anisotropy; break;
+    case schema::SurfaceMapKind::Sheen: out.kind = Kind::Sheen; break;
     default: throw Refused("an image of a kind this renderer does not know");
   }
   const auto wrap = [](schema::Spread s) {
@@ -287,6 +290,242 @@ SurfaceImage image_of(const schema::SurfaceMap& map, const eval::EvaluatedPaint&
   out.image = image;
   return out;
 }
+
+eval::PackageResources resources_of(const ir::Container& package) {
+  return {.bytes = [&package](std::uint32_t r) { return package.resource(r); }, .count = std::uint32_t(package.resources.size())};
+}
+
+/// The package's shaders, with the values that `nodes` gives them at an instant.
+struct Shaders {
+  struct Kept {
+    std::map<std::pair<std::uint32_t, std::string>, std::shared_ptr<const Code>> codes;  // by source and type
+    std::map<std::uint32_t, std::shared_ptr<const eval::RowTable>> grids;                // by node
+    struct Made {
+      std::string by;  // the values that it was made with
+      std::vector<std::shared_ptr<const void>> of;  // what those name by their place in memory
+      std::shared_ptr<const Numbers> texture;
+    };
+    std::map<std::uint32_t, Made> made;  // by node, as at the last instant read
+    std::map<ir::Hash, std::shared_ptr<const Numbers>> numbers;
+  };
+  const schema::ScenePackage& package;
+  const std::vector<eval::EvaluatedNode>& nodes;
+  const ir::Container& container;
+  Kept& kept;
+  std::map<ir::Hash, std::shared_ptr<const Image>>& images;
+  Reading::Shaders& told;
+  int threads;
+
+  const schema::Shader& shader(std::uint32_t node) const { return *package.composition()->nodes()->Get(node)->kind_as_Shader(); }
+  auto held(const schema::ResourceRef& r) const { return container.resource(r.index()); }
+  const schema::BakedShader& built(const schema::Shader& shader) const {
+    const schema::Baked* baked = package.baked();
+    if (!baked || !baked->shaders() || !baked->shader_build()) throw Refused("a shader that the package does not hold built");
+    for (const schema::BakedShader* b : *baked->shaders())
+      if (b->source()->index() == shader.source()->index() && b->type_name()->str() == shader.type_name()->str()) return *b;
+    throw std::runtime_error(shader.type_name()->str() + ": a shader that was not built");
+  }
+
+  /// What `node` says of a surface.
+  std::shared_ptr<const Written> written(std::uint32_t node) {
+    const schema::ShaderPoint point = shader(node).point();
+    if (point != schema::ShaderPoint::PaintedSurface && point != schema::ShaderPoint::SurfaceMaterial) throw Refused("a surface whose shader is no material");
+    return code(node).with(values(node));
+  }
+
+  const Code& code(std::uint32_t node) {
+    const schema::Shader& s = shader(node);
+    const schema::BakedShader& b = built(s);
+    const std::string type = s.type_name()->str();
+    const auto& files = *flatbuffers::GetRoot<schema::ShaderSource>(held(*s.source()).data())->files();
+    const auto module = held(*package.baked()->shader_build()->module_());
+    told.types.insert(type), told.module = ir::blake3(module).hex();
+    for (const schema::ShaderFile* f : files)
+      for (const char* function : {"resolved", "random", "random3", "noise", "encoded", "linear", "tangentNormal", "tones", "held", "power", "between"})
+        if (std::regex_search(f->text()->str(), std::regex("\\b" + std::string(function) + "\\s*\\("))) told.shared.insert(function);
+    std::shared_ptr<const Code>& code = kept.codes[{s.source()->index(), type}];
+    if (code) return *code;
+    using Type = Code::Field::Type;
+    std::vector<Code::Field> fields;
+    if (b.fields())
+      for (const schema::ShaderField* f : *b.fields()) {
+        unsigned axes = 0;
+        const Type is = [&] {
+          switch (f->type()) {
+            case schema::ShaderFieldType::Float: return Type::Float;
+            case schema::ShaderFieldType::Int: return Type::Int;
+            case schema::ShaderFieldType::Uint: return Type::Uint;
+            case schema::ShaderFieldType::Bool: return Type::Bool;
+            case schema::ShaderFieldType::Texture: return Type::Texture;
+            case schema::ShaderFieldType::TextureUint: return Type::Whole;
+            case schema::ShaderFieldType::Sampler: return Type::Sampler;
+            case schema::ShaderFieldType::Field1: axes = 1; return Type::Grid;
+            case schema::ShaderFieldType::Field2: axes = 2; return Type::Grid;
+            case schema::ShaderFieldType::Field3: axes = 3; return Type::Grid;
+          }
+          throw Refused("a shader with a field of a kind this renderer does not know");
+        }();
+        fields.push_back({is, f->name()->str(), f->size(), f->elements(), axes});
+      }
+    using Kind = Code::Kind;
+    Kind kind = Kind::Material;
+    Code::Texel texel;
+    if (s.point() == schema::ShaderPoint::PaintedSurface) kind = Kind::Painted;
+    if (s.point() == schema::ShaderPoint::DataTexel) {
+      kind = b.passes() ? Kind::Passes : Kind::Texel;
+      texel = texel_of(s.format());
+    }
+    std::vector<Code::File> texts;
+    for (const schema::ShaderFile* f : files) texts.push_back({f->path()->str(), f->text()->str()});
+    code = std::make_shared<const Code>(flatbuffers::GetRoot<schema::ShaderSource>(module.data())->files()->Get(0)->text()->str(), texts, type, fields, kind, texel);
+    return *code;
+  }
+
+  static Code::Texel texel_of(schema::TexelFormat format) {
+    switch (format) {
+      case schema::TexelFormat::Half: return {1, false, true};
+      case schema::TexelFormat::Half2: return {2, false, true};
+      case schema::TexelFormat::Half4: return {4, false, true};
+      case schema::TexelFormat::Float: return {1, false, false};
+      case schema::TexelFormat::Float2: return {2, false, false};
+      case schema::TexelFormat::Float4: return {4, false, false};
+      case schema::TexelFormat::Uint: return {1, true, false};
+      case schema::TexelFormat::Uint2: return {2, true, false};
+      case schema::TexelFormat::Uint4: return {4, true, false};
+    }
+    throw Refused("a texture of a format this renderer does not know");
+  }
+
+  /// The texture that `node`, a DataTexel, makes at this instant.
+  std::shared_ptr<const Numbers> made(std::uint32_t node) {
+    const schema::Shader& s = shader(node);
+    Code::Values v = values(node);
+    std::string by(reinterpret_cast<const char*>(v.numbers.data()), v.numbers.size() * sizeof(double));
+    std::vector<std::shared_ptr<const void>> of;
+    const auto names = [&](std::shared_ptr<const void> p) { by += std::to_string(reinterpret_cast<std::uintptr_t>(p.get())) + ",", of.push_back(std::move(p)); };
+    for (const Code::Texture& t : v.textures) t.numbers ? names(t.numbers) : names(t.image);
+    const bool grids = !v.grids.empty();  // a grid's moment is not looked into
+    Kept::Made& at = kept.made[node];
+    if (at.texture && !grids && at.by == by) return at.texture;
+    // One number for a shader: by the page, of its source's hash and its type's name, each word's length before it.
+    std::vector<std::uint8_t> bytes;
+    const auto put = [&](const auto& what) { bytes.insert(bytes.end(), what.begin(), what.end()); };
+    const auto word = [&](const std::string& what) {
+      for (std::size_t k = 0; k < 8; ++k) bytes.push_back(std::uint8_t(std::uint64_t(what.size()) >> 8 * k));
+      put(what);
+    };
+    word("palladion.scene.shader-seed.v1"), put(ir::blake3(held(*s.source())).bytes), word(s.type_name()->str());
+    const ir::Hash hash = ir::blake3(bytes);
+    std::uint32_t seed = 0;
+    for (std::size_t k = 0; k < 4; ++k) seed |= std::uint32_t(hash.bytes[k]) << 8 * k;
+    at = {std::move(by), std::move(of), code(node).make(std::move(v), seed, s.width(), s.height(), threads)};
+    return at.texture;
+  }
+
+  /// A column of `node`, a SampledField, at the moment that its SampleTime says.
+  std::shared_ptr<const Grid> grid(std::uint32_t node, std::uint32_t column) {
+    const schema::SampledField& field = *package.composition()->nodes()->Get(node)->kind_as_SampledField();
+    if (field.columns()->Get(column)->source() == schema::ColumnSource::Made) throw Refused("a shader that reads numbers on a grid that a shader makes");
+    std::shared_ptr<const eval::RowTable>& table = kept.grids[node];
+    if (!table) table = std::make_shared<const eval::RowTable>(field, resources_of(container));
+    const schema::Column& c = *field.columns()->Get(column);
+    auto out = std::make_shared<Grid>();
+    for (const schema::FieldAxis* a : *field.axes())
+      out->axes.push_back({std::int64_t(a->count()), a->past() == schema::Spread::Pad ? Grid::Axis::Past::Pad : a->past() == schema::Spread::Repeat ? Grid::Axis::Past::Repeat : Grid::Axis::Past::Reflect, a->first(), a->step()});
+    out->width = c.width();
+    switch (c.kind()) {
+      case schema::ColumnKind::Number: break;
+      case schema::ColumnKind::Whole: out->nearest = true; break;
+      case schema::ColumnKind::Color: out->encoded = true; break;
+      case schema::ColumnKind::Light: out->weighed = c.width() == 4; break;
+      default: throw Refused("numbers on a grid of a kind this renderer does not know");
+    }
+    const auto of = [&](std::uint32_t which, std::uint32_t k) -> Grid::Of { return [table, v = table->sample(which, k)](std::size_t i) { return v[i]; }; };
+    const bool sampled = table->sampled(column);
+    const eval::RowTable::Moment moment = sampled ? table->after(nodes[node][PropertyId::SampleTime][0]) : eval::RowTable::Moment{};
+    out->now = of(column, moment.k);
+    if (moment.share > 0 && !out->nearest) {
+      out->next = of(column, moment.k + 1), out->share = moment.share, out->seconds = table->seconds(), out->between = Grid::Between::Mixed;
+      const std::uint32_t change = field.flow() != UINT32_MAX ? field.flow() : c.rate();
+      if (change != UINT32_MAX) out->from = of(change, moment.k), out->to = of(change, moment.k + 1), out->between = field.flow() != UINT32_MAX ? Grid::Between::Followed : Grid::Between::Cubic;
+    }
+    return out;
+  }
+
+  Code::Values values(std::uint32_t node) {
+    const auto& all = *package.composition()->nodes();
+    const schema::Shader& s = shader(node);
+    const schema::BakedShader& b = built(s);
+    const std::string type = s.type_name()->str();
+    Code::Values values;
+    if (!b.fields()) return values;
+    for (const schema::ShaderField* f : *b.fields()) {
+      const std::string name = f->name()->str();
+      const bool on_grid = f->type() == schema::ShaderFieldType::Field1 || f->type() == schema::ShaderFieldType::Field2 || f->type() == schema::ShaderFieldType::Field3;
+      if (on_grid || f->type() == schema::ShaderFieldType::Texture || f->type() == schema::ShaderFieldType::TextureUint) {
+        const schema::ShaderTexture* texture = nullptr;
+        if (s.textures())
+          for (const schema::ShaderTexture* t : *s.textures())
+            if (t->field()->str() == name) texture = t;
+        if (!texture) throw std::runtime_error(type + "." + name + ": no texture");
+        if (on_grid) values.grids.push_back(grid(texture->node(), texture->column()));
+        else if (texture->image()) values.textures.push_back(image(*texture->image(), f->color()));
+        else if (all.Get(texture->node())->kind_as_Shader()) values.textures.push_back({.image = {}, .numbers = made(texture->node())});
+        else throw Refused("a shader that reads a clip's frame");
+      } else if (f->type() == schema::ShaderFieldType::Sampler) {
+        const schema::ShaderSampler* sampler = nullptr;
+        if (s.samplers())
+          for (const schema::ShaderSampler* t : *s.samplers())
+            if (t->field()->str() == name) sampler = t;
+        if (!sampler) throw std::runtime_error(type + "." + name + ": no sampler");
+        const auto wrap = [](schema::TextureWrap w) { return w == schema::TextureWrap::Clamp ? Code::Sampler::Wrap::Clamp : w == schema::TextureWrap::Repeat ? Code::Sampler::Wrap::Repeat : Code::Sampler::Wrap::Mirror; };
+        values.samplers.push_back({sampler->smooth(), wrap(sampler->wrap_u()), wrap(sampler->wrap_v())});
+      } else {
+        const std::size_t first = values.numbers.size();
+        values.numbers.resize(first + std::size_t(f->size()) * f->elements());
+        std::size_t met = 0;
+        for (std::uint32_t i = node + 1; i < all.size(); ++i) {
+          const schema::ShaderValue* v = all.Get(i)->kind_as_ShaderValue();
+          if (!v || all.Get(i)->parent() != std::int64_t(node) || v->field()->str() != name) continue;
+          const bool clear = f->color() && f->size() == 3 && v->size() == 4;  // a colour of the scene's, whose alpha the field has no place for
+          if ((v->size() != f->size() && !clear) || v->element() >= f->elements()) throw std::runtime_error(type + "." + name + ": a value of another size than its field");
+          ++met;
+          for (std::size_t k = 0; k < f->size(); ++k) {
+            double x = nodes[i][PropertyId::ShaderElement][k];
+            if (f->color() && k < 3) x = decode(x);
+            if (f->range()) x = std::clamp(x, f->range()->x(), f->range()->y());
+            values.numbers[first + v->element() * f->size() + k] = x;
+          }
+        }
+        if (met != f->elements()) throw std::runtime_error(type + "." + name + ": not all of it is given");
+      }
+    }
+    return values;
+  }
+
+  Code::Texture image(const schema::ResourceRef& ref, bool color) {
+    const auto bytes = held(ref);
+    const ir::Hash hash = ir::blake3(bytes);
+    const schema::ImageData& data = *flatbuffers::GetRoot<schema::ImageData>(bytes.data());
+    if (data.pixels()) {
+      std::shared_ptr<const Image>& image = images[hash];
+      if (!image) image = std::make_shared<const Image>(Image{data.width(), data.height(), {data.pixels()->begin(), data.pixels()->end()}});
+      return {image, color};
+    }
+    std::shared_ptr<const Numbers>& numbers = kept.numbers[hash];
+    if (!numbers) {  // each of 65535, or 16-bit floats
+      Numbers n{.width = data.width(), .height = data.height(), .channels = data.channels(), .words = {}};
+      const auto put = [&](double v) { n.words.push_back(std::bit_cast<std::uint32_t>(float(v))); };
+      if (data.numbers())
+        for (const std::uint16_t v : *data.numbers()) put(v / 65535.0);
+      else if (data.halves())
+        for (const std::uint16_t v : *data.halves()) put(eval::half_value(v));
+      if (n.words.size() != std::size_t(n.width) * n.height * n.channels) throw std::runtime_error("a picture of numbers that lacks some");
+      numbers = std::make_shared<const Numbers>(std::move(n));
+    }
+    return {.image = {}, .numbers = numbers};
+  }
+};
 
 Palette palette_of(const schema::ColorBy& by, double share, const schema::ScenePackage& package, std::uint32_t node) {
   Palette p{.low = by.low(), .high = by.high(), .share = std::clamp(share, 0.0, 1.0)};
@@ -316,13 +555,17 @@ class Laid : public Over {
   const Drawing& picture() const { return overlay_.picture(); }
   Paint mean(int x, int y) const override {
     const double* v = &image_.rgba[at(x, y)];
-    return {{v[0], v[1], v[2]}, v[3] > 1 - 1e-9 ? 1 : v[3]};
+    return {{v[0], v[1], v[2]}, v[3] > 1 - 1e-9 ? 1 : v[3], picture().above_white};
   }
   double error(int x, int y) const override {
     const float* e = &image_.error[at(x, y)];
     return double(std::max({e[0], e[1], e[2]}) + e[3]);
   }
   double alpha(double x, double y) const override { return overlay_.alpha(x, y); }
+  Paint at(double x, double y) const override {
+    const Rgba c = overlay_.at(x, y);
+    return {{c.r, c.g, c.b}, c.a, picture().above_white};
+  }
 
  private:
   std::size_t at(int x, int y) const { return (std::size_t(y) * std::size_t(image_.width) + std::size_t(x)) * 4; }
@@ -339,7 +582,7 @@ class Drawn : public Sheet {
   bool is(const Drawing& picture, P2 origin, double scale) const { return origin == origin_ && scale == scale_ && picture == overlay_.picture(); }
   Paint at(double x, double y) const override {
     const Rgba c = overlay_.at(origin_.x + scale_ * x, origin_.y - scale_ * y);
-    return {{c.r, c.g, c.b}, c.a};
+    return {{c.r, c.g, c.b}, c.a, overlay_.picture().above_white};
   }
 
  private:
@@ -411,6 +654,7 @@ const std::map<std::string, std::string>& may_leave_out() {
       {"overlay", "2D over the 3D view"},
       {"card", "2D in the world"},
       {"mirrored-card", "with --mirror neighbours: 2D in the world as surfaces mirror it"},
+      {"mirrored-line", "with --mirror neighbours: lines and points in space as surfaces mirror them"},
       {"curve-in-space", "lines in the world that face the viewer"},
       {"fading-lines", "surfaces with lines whose own opacity is another than stated: the package does not say what of it fades the lines"},
       {"frame-effect", "shaders over the whole frame"},
@@ -421,6 +665,16 @@ const std::map<std::string, std::string>& may_leave_out() {
 }
 
 namespace {
+/// Whether node `i` says a property at all, itself or by a track.
+bool says(const schema::Node& n, std::uint32_t i, const schema::Composition& scene, PropertyId id) {
+  if (n.properties())
+    for (const schema::Property* p : *n.properties())
+      if (p->id() == id) return true;
+  if (scene.tracks())
+    for (const schema::Track* t : *scene.tracks())
+      if (t->node() == i && t->property() == id && t->clips() && t->clips()->size()) return true;
+  return false;
+}
 /// The node's own Opacity as it is stated, or none where that is a formula.
 std::optional<double> stated_opacity(const schema::Node& n) {
   if (n.properties())
@@ -436,69 +690,102 @@ bool draws_flat(schema::NodeKind k) {
   return k == schema::NodeKind::Path2D || k == schema::NodeKind::Text || k == schema::NodeKind::Equation || k == schema::NodeKind::Glyph;
 }
 /// Of what draws in 2D.
+/// Whether a ColorScale gives the colour, where the schema has them.
+bool by_scale(const auto& by) {
+  if constexpr (requires { by.scale(); }) return by.scale() != UINT32_MAX;
+  return false;
+}
 bool shows_ink(const eval::EvaluatedNode& e) {
   return e.visible && e.geometry.kind != eval::NodeGeometry::Kind::None && eval::opacity_shows(e.opacity) &&
          (e.paints || eval::fill_shows(e[PropertyId::FillOpacity][0]) || eval::stroke_shows(eval::stroke_width(e), e[PropertyId::StrokeOpacity][0]));
 }
-/// What the scene's surfaces send on at an instant of the light that `world` has: the package's numbers (package.fbs SentLight),
-/// each light's times that light. `scale`: of the lamps' and the skies', the automatic fill's. `daylight`: with suns alone an
-/// eighth of what they give comes from far off as well, evenly and in a sky's colour.
-void sent_on(World& world, const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& now,
-             const std::vector<eval::EvaluatedNode>& then, double scale, bool daylight) {
-  Vec even;
-  if (daylight)
-    for (const Lamp& l : world.lamps)
-      if (l.kind == Lamp::Kind::Sun) even += Vec{0.70, 1.036, 1.53} * (luminance(l.color) * l.lux * scale / (8 * kPi));
-  if (world.all_light) {  // its paths find what is sent on; the daylight is a sky that is the same on all sides
-    world.sky.overhead += even, world.sky.horizon += even, world.sky.ground += even;
-    return;
-  }
+/// Lays what the package's surfaces send on (SentLight) into `world` at an instant: `given` is the light of each lamp by its
+/// node, lux or lumens times its colour; `scale` how much of the lamps' and the sky's counts; `far` comes evenly from far off.
+void sent_on(World& world, const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& now, const std::vector<eval::EvaluatedNode>& then,
+             const std::map<std::uint32_t, Vec>& given, double scale, const Vec& far) {
   std::string error;
   const auto sent = eval::held_sent_light(package, error);
   if (!error.empty()) throw std::runtime_error(error);
-  if (!sent) {
-    world.fill.radiance += even;
+  if (!sent || sent->places.empty()) {
+    world.fill.radiance += far * scale;
     return;
   }
   world.fill.reach = sent->near;
-  for (std::size_t k = 0; k < sent->places.size(); ++k) world.fill.places.push_back({{sent->places[k][0], sent->places[k][1], sent->places[k][2]}, sent->reaches[k], {}});
-  // Where between two moments it is.
-  const auto [from, to, on] = sent->between(evaluator.grid(), now.time);
-  using Of = eval::SentLight::Of;
+  // The numbers are of light over Rec. 2020's primaries.
+  const bool srgb = world.primaries == Primaries::Srgb;
+  const std::array<Vec, 3> sky = world.sky.as_three();
+  const auto [one, next, share] = sent->between(evaluator.grid(), now.time);
+  std::vector<Fill::Sent> sums(sent->places.size());
   for (std::size_t l = 0; l < sent->lights.size(); ++l) {
-    const auto& light = sent->lights[l];
+    using Of = eval::SentLight::Of;
+    const auto [of, node] = sent->lights[l];
     Vec much;
-    switch (light.of) {
-      case Of::Lamp: {
-        const eval::EvaluatedNode& n = now.nodes[light.node];
-        const bool sun = package.package()->composition()->nodes()->Get(light.node)->kind_as_Light()->kind() == schema::LightKind::Directional;
-        if (n.visible) much = vec(n[PropertyId::LightColor]) * (n[sun ? PropertyId::Illuminance : PropertyId::Power][0] * scale);
-        break;
-      }
-      case Of::Overhead: much = world.sky.overhead * scale; break;
-      case Of::Horizon: much = world.sky.horizon * scale; break;
-      case Of::Ground: much = world.sky.ground * scale; break;
-      case Of::Even: much = even; break;
-      case Of::Glow: much = {1, 1, 1}; break;
-      case Of::Shine:
-        if (then[light.node].visible) much = vec(then[light.node][PropertyId::Emission]);
-        break;
-    }
-    const auto by = ir::to_light(std::array{much.x, much.y, much.z});
-    for (std::size_t k = 0; k < sent->places.size(); ++k)
+    if (of == Of::Lamp) much = given.contains(node) ? given.at(node) * scale : Vec{};
+    else if (of == Of::Overhead) much = sky[0] * scale;
+    else if (of == Of::Horizon) much = sky[1] * scale;
+    else if (of == Of::Ground) much = sky[2] * scale;
+    else if (of == Of::Even) much = far * scale;
+    else if (of == Of::Glow) much = {1, 1, 1};
+    else if (of == Of::Shine) much = then[node].visible ? lit_in(world.primaries, vec(then[node][PropertyId::Emission])) : Vec{};
+    else throw std::runtime_error("light sent on of a light that this renderer does not know");
+    if (srgb && of != Of::Glow) much = to_rec2020(much);
+    const std::array<double, 3> by{much.x, much.y, much.z};
+    for (std::size_t p = 0; p < sums.size(); ++p)
       for (std::size_t c = 0; c < 3; ++c)
-        for (std::size_t x = 0; x < 5; ++x)
-          world.fill.places[k].light[c][x] += by[c] * (double(sent->at(from, l, k)[c][x]) * (1 - on) + double(sent->at(to, l, k)[c][x]) * on);
+        for (std::size_t k = 0; k < 5; ++k) sums[p][c][k] += by[c] * std::lerp(double(sent->at(one, l, p)[c][k]), double(sent->at(next, l, p)[c][k]), share);
   }
-  // The package's numbers are light over Rec. 2020 (ir/light_colour.h), and this renderer's light is linear sRGB.
-  for (auto& p : world.fill.places)
-    for (std::size_t x = 0; x < 5; ++x) {
-      const auto here = ir::from_light(std::array{p.light[0][x], p.light[1][x], p.light[2][x]});
-      for (std::size_t c = 0; c < 3; ++c) p.light[c][x] = here[c];
-    }
+  for (std::size_t p = 0; p < sums.size(); ++p) {
+    if (srgb)
+      for (std::size_t k = 0; k < 5; ++k) {
+        const Vec here = from_rec2020({sums[p][0][k], sums[p][1][k], sums[p][2][k]});
+        sums[p][0][k] = here.x, sums[p][1][k] = here.y, sums[p][2][k] = here.z;
+      }
+    const auto& at = sent->places[p];
+    world.fill.places.push_back({{at[0], at[1], at[2]}, sent->reaches[p], sums[p]});
+  }
 }
 
 }  // namespace
+
+void seen_within(World& world, const std::set<std::uint32_t>& around) {
+  for (Body& b : world.bodies) b.double_sided = b.double_sided || around.contains(b.node);
+}
+
+bool has_solids(const ir::Container& package) {
+  for (const schema::Node* n : *package.package()->composition()->nodes()) {
+    if (const schema::Light* light = n->kind_as_Light(); light && light->picture() && !light->unseen()) return true;
+    if (n->kind_type() == schema::NodeKind::Surface || n->kind_type() == schema::NodeKind::Density) return true;
+    if (n->embedding() == schema::Embedding::PlanarInWorld || n->embedding() == schema::Embedding::Curve3D) return true;
+  }
+  return false;
+}
+
+std::optional<Finish> finish_of(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t opens, bool pq, bool flat) {
+  const schema::Composition& scene = *package.package()->composition();
+  if (!scene.nodes() || scene.finish() >= scene.nodes()->size() || !scene.nodes()->Get(scene.finish())->kind_as_FrameFinish()) return {};
+  const eval::EvaluatedScene now = evaluator.evaluate(opens);
+  const eval::EvaluatedNode& node = now.nodes[scene.finish()];
+  std::string fault;
+  const auto said = eval::finish_at([&](PropertyId id, std::size_t k) { return node[id][k]; }, opens, &fault);
+  if (!fault.empty()) throw std::runtime_error("the finish's " + fault + " is no finite number");
+  if (!said) {
+    // On PQ a scene has the bend that has a finish at some time: whose words, at rest now, may move.
+    const schema::Node& words = *scene.nodes()->Get(scene.finish());
+    pq = pq && ((words.properties() && std::any_of(words.properties()->begin(), words.properties()->end(), [](const auto* p) { return !p->value_as_Constant(); })) ||
+                (scene.tracks() && std::any_of(scene.tracks()->begin(), scene.tracks()->end(), [&](const auto* t) { return t->node() == scene.finish(); })));
+  }
+  if (!said) return pq || eval::may_shine(scene) || eval::may_pass_white(scene) ? std::optional(Finish{}) : std::nullopt;
+  const auto of = [&](const auto& n) {
+    const auto vec = [](const auto& v) { return Vec{v[0], v[1], v[2]}; };
+    Finish f{.exposure = n.exposure, .bloom = n.bloom, .bloom_from = n.bloom_from, .halation = n.halation, .contrast = n.contrast, .contrast_around = n.contrast_around,
+             .saturation = n.saturation, .darks = vec(n.tint_darks), .lights = vec(n.tint_lights), .grain = n.grain};
+    if constexpr (requires { n.glare; }) f.glare = n.glare;  // of the schema that states them
+    if constexpr (requires { n.vignette; }) f.corners = n.vignette;
+    if (flat && has_solids(package)) f.bloom_from = std::max(f.bloom_from, 1.0);
+    return f;
+  };
+  return of(*said);
+}
 
 bool is_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::span<const std::int64_t> times) {
   const auto& nodes = *package.package()->composition()->nodes();
@@ -506,7 +793,8 @@ bool is_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator
     const eval::EvaluatedScene now = evaluator.evaluate(t);
     for (std::uint32_t i = 0; i < nodes.size(); ++i) {
       const eval::EvaluatedNode& e = now.nodes[i];
-      if (nodes.Get(i)->kind_type() == schema::NodeKind::Surface ? e.visible && eval::opacity_shows(e.opacity)
+      if (const schema::Light* light = nodes.Get(i)->kind_as_Light(); light && light->picture() && !light->unseen() && e.visible) return false;
+      if (nodes.Get(i)->kind_type() == schema::NodeKind::Surface || nodes.Get(i)->kind_type() == schema::NodeKind::Density || nodes.Get(i)->kind_type() == schema::NodeKind::Lines ? e.visible && eval::opacity_shows(e.opacity)
                                                                  : e.embedding != schema::Embedding::Screen && shows_ink(e))
         return false;
     }
@@ -516,8 +804,18 @@ bool is_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator
 
 struct Reader::Kept {
   std::map<ir::Hash, std::shared_ptr<const Image>> images;
+  Shaders::Kept shaders;
+  std::map<std::uint32_t, std::shared_ptr<const SkyPicture>> skies;  // by node
   std::optional<eval::Graph> graph;
   std::vector<eval::NodeFacts> facts;
+  void open(const ir::Container& package) {
+    graph = eval::package_graph(*package.package(), resources_of(package));
+    std::string error;
+    facts = eval::validate(*graph, error);
+    if (!error.empty()) throw std::runtime_error(error);
+    eval::find_made(*graph, facts);
+  }
+  std::optional<eval::RowTables> rows;
   std::map<std::pair<ir::Hash, std::uint32_t>, std::shared_ptr<const Shape>> meshes;  // the node where a colour reads its numbers, else ~0
   struct Traced {
     std::vector<double> inputs;
@@ -527,15 +825,20 @@ struct Reader::Kept {
     double departure = 0;
   };
   eval::EvaluatedScene held;
+  std::map<std::int64_t, eval::EvaluatedScene> moments;  // of the frame's shutter, which held lines are asked at
   std::optional<std::int64_t> held_at;
   std::map<std::uint32_t, Traced> formulas;  // by node, as it was at the last instant read
   std::map<std::pair<std::uint32_t, std::size_t>, std::shared_ptr<const Drawn>> sheets;  // by node and part of it
-  std::shared_ptr<const Laid> overlay;
+  std::shared_ptr<const Laid> overlay, fixed;
 };
 
 Reader::Reader(const ir::Container& package, const eval::SceneEvaluator& evaluator, const Choices& choices)
     : package_(package), evaluator_(evaluator), choices_(choices), kept_(std::make_unique<Kept>()) {}
 Reader::~Reader() = default;
+
+namespace {
+Place after(const Place& a, const Place& b) { return {a.direction(b.x), a.direction(b.y), a.direction(b.z), a.point(b.at)}; }
+}  // namespace
 
 Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   const ir::Container& package = package_;
@@ -562,37 +865,105 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   if (scene.generated() && scene.generated()->size()) out.undrawn["generated-video"].push_back("the composition's generated clips");
 
   std::vector<std::pair<std::uint32_t, std::size_t>> formulas;  // the node, and which body
+  std::vector<const schema::Light*> lamps;                      // by World::lamps
+  std::vector<std::uint32_t> of_node;                           // by World::bodies: the surface's
+  // What surfaces mirror of the light from all round, beside World's sky and fill, which are what their matte parts are given.
+  Sky sky_mirrored;
+  Vec fill_mirrored;
+  bool weighed = false;  // one of them is other light
   std::vector<std::string> over, carded;                        // 2D that shows
   if (scene.effects())
     for (const std::uint32_t i : *scene.effects())
       if (now.nodes[i][PropertyId::Visible][0] != 0) out.undrawn["frame-effect"].push_back(name_of(*nodes.Get(i), i));
   const schema::Light* automatic = nullptr;
-  std::size_t automatic_node = 0;
-  bool skies = false, skies_send = false;  // a sky or an environment; one whose light things keep off
-  bool stated_fill = false;
+  std::optional<std::uint32_t> automatic_node;  // where it shows
   const std::int32_t eye = eval::scene_camera(scene);
+  std::map<std::uint32_t, Vec> given;  // by lamps, their nodes: lux or lumens times colour, of which what is sent on is
+  // Of the surfaces below a Copies: which, which of its children they are of, counted among those that are content, and the
+  // number of their first copy among all bodies, which their nodes' come before.
+  struct Below {
+    std::uint32_t copies = ~0u, child = ~0u, first = 0;
+  };
+  std::vector<Below> below(nodes.size());
+  {
+    std::map<std::uint32_t, std::uint32_t> children;
+    std::uint32_t next = nodes.size();
+    for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+      const schema::Node& n = *nodes.Get(i);
+      if (n.parent() < 0) continue;
+      const std::uint32_t up = std::uint32_t(n.parent());
+      const auto defines = [&] {
+        switch (n.kind_type()) {
+          case schema::NodeKind::Surface:
+          case schema::NodeKind::Lines:
+          case schema::NodeKind::Group: return false;
+          default: return true;
+        }
+      };
+      if (nodes.Get(up)->kind_as_Copies()) {
+        below[i].copies = up;
+        if (!defines() && n.part() == schema::Part::Content) below[i].child = children[up]++;
+      } else below[i].copies = below[up].copies, below[i].child = below[up].child;
+      if (below[i].copies != ~0u && n.kind_as_Surface()) below[i].first = next, next += nodes.Get(nodes.Get(below[i].copies)->kind_as_Copies()->table())->kind_as_Table()->rows();
+    }
+    const bool lined = std::any_of(nodes.begin(), nodes.end(), [](const auto* n) { return n->kind_type() == schema::NodeKind::Lines; });
+    if ((lined || !children.empty()) && !kept_->rows) {
+      if (!kept_->graph) kept_->open(package);
+      std::string error;
+      kept_->rows = eval::RowTables::open(*package.package(), *kept_->graph, resources_of(package), error);
+      if (!kept_->rows) throw std::runtime_error(error);
+    }
+  }
+  /// Where a copy of a node below a Copies stands: the child that the row names, sized, turned and put at its place in the space of
+  /// the Copies. None where the row is not there. `from`: the node in the space of the Copies.
+  const auto copied = [&](std::uint32_t i, std::uint32_t row, const Place& in, const Place& from, const eval::RowTables::Instant& at) -> std::optional<Place> {
+    const schema::Copies& c = *nodes.Get(below[i].copies)->kind_as_Copies();
+    const eval::RowTables& tables = *kept_->rows;
+    // The column's numbers there, or what is given where there is no column. False where the row is not there.
+    const auto of = [&](std::uint32_t column, std::span<double> to) { return column == eval::kNone || tables.value(c.table(), column, row, at, to); };
+    double which = 0, shown = 1;
+    std::array<double, 3> place{}, size{1, 1, 1};
+    std::array<double, 4> turn{0, 0, 0, 1};
+    const std::uint32_t sizes = c.size() == eval::kNone ? 3 : tables.width(c.table(), c.size());
+    if (!of(c.which(), {&which, 1}) || !of(c.shown(), {&shown, 1}) || !of(c.place(), place) || !of(c.turn(), turn) || !of(c.size(), std::span(size).first(sizes))) return {};
+    if (sizes == 1) size[1] = size[2] = size[0];
+    if (!(shown != 0) || std::round(which) != below[i].child) return {};
+    const Vec axis{turn[0], turn[1], turn[2]};
+    const auto turned = [&](const Vec& v) { return v + cross(axis, cross(axis, v) + v * turn[3]) * 2.0; };
+    return after(after(in, {turned({size[0], 0, 0}), turned({0, size[1], 0}), turned({0, 0, size[2]}), {place[0], place[1], place[2]}}), from);
+  };
+  /// The way back from the world into the space of a Copies, which there is none of where that is flat.
+  const auto back_of = [](const Place& in) -> std::optional<Place> {
+    const Place back = in.inverse();
+    const double much = std::fabs(in.determinant()), sides = length(in.x) * length(in.y) * length(in.z);
+    if (!finite(back.x) || !finite(back.y) || !finite(back.z) || !(much > 1e-9 * sides)) return {};
+    return back;
+  };
+  std::vector<std::uint32_t> lined;  // Lines that show
+  const eval::RowTables::Instant instant{flicks, now.reads}, opened{opening.value_or(flicks), opening ? std::span<const double>(kept_->held.reads) : std::span<const double>(now.reads)};
   std::vector<char> grouped(nodes.size(), 0);  // under a picture of its own: a blend mode, a mask, a clip, a LayerOpacity
-  std::vector<char> opened(nodes.size(), 0);   // under a node that names a Cutter
+  std::vector<char> cut_open(nodes.size(), 0);  // under a node that names a Cutter
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
     const schema::Node& node = *nodes.Get(i);
     const eval::EvaluatedNode& e = now.nodes[i];
     const std::string name = name_of(node, i);
-    opened[i] = (node.parent() >= 0 && opened[std::size_t(node.parent())]) || (node.cut_by() && node.cut_by()->size());
+    cut_open[i] = (node.parent() >= 0 && cut_open[std::size_t(node.parent())]) || (node.cut_by() && node.cut_by()->size());
     const auto refuse = [&](const char* kind) { out.undrawn[kind].push_back(name); };
     grouped[i] = (node.parent() >= 0 && grouped[std::size_t(node.parent())]) || node.blend() != schema::BlendMode::Normal || node.isolate() ||
                  node.part() != schema::Part::Content || e[PropertyId::LayerOpacity][0] != 1;
     const Place place = Place::of(e.world);
-    if (std::int32_t(i) == eye) {
+    if (node.kind_type() == schema::NodeKind::Camera && std::int32_t(i) == eye) {
       if (!rigid(place)) throw std::runtime_error(name + ": a camera whose transform is not rigid");
       Camera& c = world.camera;
       c.place = place;
       c.perspective = node.kind_as_Camera()->projection() == schema::Projection::Perspective;
       c.height = c.perspective ? 2 * std::tan(e[PropertyId::VerticalFov][0] / 2) : e[PropertyId::OrthoHeight][0];
+      c.pixel = 1.0 / std::max(choices.height, 1);
       c.near = e[PropertyId::NearClip][0], c.far = e[PropertyId::FarClip][0], c.ev100 = then[i][PropertyId::ExposureEv100][0];
       if (c.perspective) c.aperture = e[PropertyId::Aperture][0], c.focus = e[PropertyId::FocusDistance][0];
       for (std::size_t k = 0; k < 2; ++k) c.shift[k] = e[PropertyId::LensShift][k] / scene.frame_size()->y();
     }
-    const bool surface_node = node.kind_type() == schema::NodeKind::Surface;
+    const bool surface_node = node.kind_type() == schema::NodeKind::Surface || node.kind_type() == schema::NodeKind::Lines;
     // What the opening's values are held of shows as it did then: a surface, and a card's drawings.
     const eval::EvaluatedNode& shown = surface_node || e.embedding != schema::Embedding::Screen ? then[i] : e;
     if (!(surface_node || draws_flat(node.kind_type()) ? shown : e).visible) continue;
@@ -619,14 +990,14 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::EdgePlace:
       case schema::NodeKind::Table:
       case schema::NodeKind::SampledField:
-      case schema::NodeKind::ColorScale:
       case schema::NodeKind::Footage:
       case schema::NodeKind::Cutter:
       case schema::NodeKind::Rig:
+      case schema::NodeKind::ColorScale:
       case schema::NodeKind::Shader:
       case schema::NodeKind::ShaderValue: break;  // definitions, which draw nothing by themselves
       case schema::NodeKind::FrameFinish:
-        if (eval::finish_at([&](PropertyId id, std::size_t k) { return shown[id][k]; }, flicks)) refuse("finish");
+        if (!choices.finished && eval::finish_at([&](PropertyId id, std::size_t k) { return shown[id][k]; }, flicks)) refuse("finish");
         break;
       case schema::NodeKind::Path2D:
       case schema::NodeKind::Text:
@@ -639,41 +1010,77 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       }
       case schema::NodeKind::Light: {
         const schema::Light& light = *node.kind_as_Light();
-        if (light.picture()) refuse("picture as the sky");
-        if (light.lights() || light.casts()) refuse("lamp for some things alone, or whose shadows only some throw");
-        if (e[PropertyId::LightDiffuse][0] != 1 || e[PropertyId::LightSpecular][0] != 1) refuse("light of which what surfaces scatter and what they mirror is weighed");
-        const Vec color = vec(e[PropertyId::LightColor]);
+        const auto of = [&](PropertyId id) { return lit_in(choices.primaries, vec(e[id])); };
+        const Vec color = of(PropertyId::LightColor);
         const double strength = e[PropertyId::Illuminance][0];
-        Lamp lamp{.name = name, .color = color, .casts_shadows = light.casts_shadows()};
+        const double matte = std::max(e[PropertyId::LightDiffuse][0], 0.0), glint = std::max(e[PropertyId::LightSpecular][0], 0.0);
+        const auto lies_in = [&](const Vec& overhead, const Vec& horizon, const Vec& ground) {
+          for (const auto& [sky, much] : {std::pair{&world.sky, matte}, std::pair{&sky_mirrored, glint}})
+            sky->overhead += overhead * (strength * much), sky->horizon += horizon * (strength * much), sky->ground += ground * (strength * much);
+          weighed = weighed || matte != glint;
+        };
+        const auto shines = [&](const Lamp& lamp) {
+          lamps.push_back(&light), world.lamps.push_back(lamp);
+          given[i] = color * (matte * (lamp.kind == Lamp::Kind::Sun ? lamp.lux : lamp.lumens));
+        };
+        Lamp lamp{.name = name, .color = color, .casts_shadows = light.casts_shadows(), .diffuse = matte, .specular = glint};
         switch (light.kind()) {
           case schema::LightKind::Directional:
             lamp.to = unit(place.z), lamp.lux = strength, lamp.across = light.angular_size();
-            if (lamp.lux > 0) world.lamps.push_back(lamp);
+            if (lamp.lux > 0) shines(lamp);
             break;
           case schema::LightKind::Rectangle:
             lamp.kind = Lamp::Kind::Panel;
             lamp.middle = place.at, lamp.right = place.x * light.width(), lamp.up = place.y * light.height();
             lamp.way = -unit(place.z), lamp.lumens = e[PropertyId::Power][0], lamp.two_sided = light.two_sided();
-            if (lamp.lumens > 0) world.lamps.push_back(lamp);
+            if (lamp.lumens > 0) shines(lamp);
             break;
-          case schema::LightKind::Environment:
-            skies = true, skies_send = skies_send || light.casts_shadows();
-            world.sky.overhead += color * strength, world.sky.horizon += color * strength, world.sky.ground += color * strength;
+          case schema::LightKind::Ball: {
+            lamp.kind = Lamp::Kind::Ball, lamp.middle = place.at, lamp.way = -unit(place.z), lamp.lumens = e[PropertyId::Power][0];
+            lamp.radius = std::max(e[PropertyId::LampRadius][0], 0.0) * std::cbrt(std::fabs(place.determinant()));
+            lamp.angle = std::clamp(e[PropertyId::ConeAngle][0], 0.0, 2 * kPi), lamp.softness = std::clamp(e[PropertyId::ConeSoftness][0], 0.0, 1.0);
+            if (lamp.lumens > 0) shines(lamp);
             break;
+          }
+          case schema::LightKind::Environment: {
+            if (!light.picture()) {
+              lies_in(color, color, color);
+              break;
+            }
+            // Of its transform the turn alone counts.
+            const Vec x = unit(place.x), y = unit(place.y), z = unit(place.z);
+            if (!(finite(x) && finite(y) && finite(z)) || std::fabs(dot(x, y)) > 1e-6 || std::fabs(dot(y, z)) > 1e-6 || std::fabs(dot(z, x)) > 1e-6 || !(dot(cross(x, y), z) > 0)) {
+              refuse("picture as the sky whose node is mirrored or sheared");
+              break;
+            }
+            std::shared_ptr<const SkyPicture>& picture = kept_->skies[i];
+            if (!picture) {
+              const schema::ImageData& data = *flatbuffers::GetRoot<schema::ImageData>(package.resource(light.picture()->index()).data());
+              if (!data.halves() || data.channels() != 3) throw Refused("a picture as the sky that is none of light");
+              std::vector<float> colors;
+              for (const std::uint16_t v : *data.halves()) colors.push_back(eval::half_value(v));
+              std::vector<SkyPicture::Cap> caps;
+              if (light.caps())
+                for (const schema::SkyCap* c : *light.caps()) caps.push_back({vec(&c->direction()), c->half_angle(), c->level()});
+              picture = std::make_shared<const SkyPicture>(data.width(), data.height(), std::move(colors), caps);
+            }
+            const Vec own = vec(e[PropertyId::LightColor]) * strength;
+            if (largest(own) > 0) {
+              world.sky.pictures.push_back({picture, x, y, z, own * matte, choices.primaries}), sky_mirrored.pictures.push_back({picture, x, y, z, own * glint, choices.primaries});
+              weighed = weighed || matte != glint;
+            }
+            if (!light.unseen()) world.behind.push_back({picture, x, y, z, own, choices.primaries});
+            break;
+          }
           case schema::LightKind::Sky:
-            skies = true, skies_send = skies_send || light.casts_shadows();
-            world.sky.overhead += color * strength;
-            world.sky.horizon += vec(e[PropertyId::HorizonColor]) * strength;
-            world.sky.ground += vec(e[PropertyId::GroundColor]) * strength;
+            lies_in(color, of(PropertyId::HorizonColor), of(PropertyId::GroundColor));
             break;
           case schema::LightKind::Fill:
-            if (light.automatic()) automatic = &light, automatic_node = i;
+            if (light.automatic()) automatic_node = i;
             else if (choices.all_light) {
-              stated_fill = true;
               if (largest(color * strength) > 0) out.stated_fills.push_back(name);
-            } else stated_fill = true, world.fill.radiance += color * strength;
+            } else world.fill.radiance += color * (strength * matte), fill_mirrored += color * (strength * glint), weighed = weighed || matte != glint;
             break;
-          case schema::LightKind::Ball: refuse("lamp that is a ball"); break;
           default: refuse("light of a kind this renderer does not know");
         }
         break;
@@ -691,17 +1098,21 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         bool drawn = true;
         const auto not_drawn = [&](const char* kind) { refuse(kind), drawn = false; };
         if (grouped[i]) not_drawn("surface in a group that shows as one picture");
-        if (opened[i]) not_drawn("surface that a cutter cuts open");
-        if (m[PropertyId::Specular][0] != 1) not_drawn("surface whose white gloss is weighed");
-        if (m[PropertyId::Coat][0] > 0) not_drawn("clear coat");
-        if (m[PropertyId::Anisotropy][0] > 0) not_drawn("gloss drawn out one way");
-        if (largest(vec(m[PropertyId::Sheen])) > 0) not_drawn("sheen of a cloth");
-        if (surface.strand()) not_drawn("hair");
-        if (surface.lights_others() != 1) not_drawn("surface that throws other light than it shows");
-        if (surface.shader() != UINT32_MAX) not_drawn("surface whose material is a package's shader");
-        if (surface.color_by() && surface.color_by()->scale() != UINT32_MAX) not_drawn("surface with the colours of a scale");
+        if (cut_open[i]) not_drawn("surface that a cutter cuts open");
+        if (surface.source_type() == schema::SurfaceSource::SampledMesh) not_drawn("mesh that changes over time");
+        if (surface.source_type() > schema::SurfaceSource::SampledMesh) not_drawn("surface of a kind this renderer does not know");
+        if (surface.color_by() && by_scale(*surface.color_by())) not_drawn("surface coloured by a scale");
         const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel;
         if (!formula && e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
+        if (const schema::ParametricSurface* p = surface.source_as_ParametricSurface(); formula && p) {
+          if (!kept_->graph) kept_->open(package);
+          const auto made = [&](std::uint32_t k) { return k < kept_->facts.size() && kept_->facts[k].made; };
+          if (made(p->x()) || made(p->y()) || made(p->z()) || (surface.color_by() && surface.color_by()->value() == schema::SurfaceValue::Formula && made(surface.color_by()->formula())))
+            not_drawn("surface whose formula reads numbers that a shader makes");
+        }
+        const bool layered = m[PropertyId::Coat][0] > 0 || m[PropertyId::Anisotropy][0] > 0 || largest(vec(m[PropertyId::Sheen])) > 0 || surface.strand();
+        if (surface.strand() && world.surfaces != Surfaces::Defined) not_drawn("hair, whose matte part and mirror are not drawn apart");
+        if (layered && surface.shader() != UINT32_MAX) not_drawn("coat, sheen, drawn-out gloss or hair of a material that is a package's shader");
         if (!drawn) break;
         Body body{.name = name,
                   .color = vec(m[PropertyId::BaseColor]),
@@ -709,11 +1120,25 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
                   .roughness = m[PropertyId::Roughness][0],
                   .emission = vec(m[PropertyId::Emission]),
                   .double_sided = surface.double_sided(),
-                  .casts_shadows = surface.casts_shadows()};
+                  .casts_shadows = surface.casts_shadows(),
+                  .specular = m[PropertyId::Specular][0],
+                  .lights_others = surface.lights_others()};
         body.opacity = m.opacity, body.fade = fade, body.cut = surface.cut();
+        body.coat = m[PropertyId::Coat][0], body.coat_roughness = m[PropertyId::CoatRoughness][0];
+        body.anisotropy = m[PropertyId::Anisotropy][0], body.anisotropy_turn = m[PropertyId::AnisotropyTurn][0];
+        body.sheen = vec(m[PropertyId::Sheen]), body.sheen_roughness = m[PropertyId::SheenRoughness][0];
+        body.strand = surface.strand(), body.scale_tilt = surface.scale_tilt();
         for (std::uint32_t k = 0; surface.maps() && k < surface.maps()->size(); ++k)
           body.images.push_back(image_of(*surface.maps()->Get(k), m.paints->maps.at(k), [&](const ir::Hash& h) -> std::shared_ptr<const Image>& { return kept_->images[h]; }, evaluator));
         body.display_referred = e.domain == schema::RadiometricDomain::DisplayReferred;
+        if (surface.shader() != UINT32_MAX) {
+          try {
+            body.written = Shaders{*package.package(), then, package, kept_->shaders, kept_->images, out.shaders, choices.threads}.written(surface.shader());
+          } catch (const Refused& e) {
+            out.undrawn[e.what()].push_back(name);
+            break;
+          }
+        }
         const schema::ColorBy* by = surface.color_by();
         if (by) body.palette = palette_of(*by, m[PropertyId::ColorByShare][0], *package.package(), i);
         body.node = i, body.place = place;
@@ -740,13 +1165,96 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
             kept = std::move(shape);
           }
           body.shape = kept;
+          if ((body.anisotropy > 0 || body.strand) && kept->tangents.size() != kept->points.size()) {
+            refuse(body.strand ? "hair on a mesh without tangents" : "gloss drawn out one way on a mesh without tangents");
+            break;
+          }
         }
-        world.bodies.push_back(std::move(body));
+        if (below[i].copies == ~0u) {
+          world.bodies.push_back(std::move(body)), of_node.push_back(i);
+          break;
+        }
+        if (formula) {
+          formulas.pop_back(), refuse("copies of a surface given by a formula");
+          break;
+        }
+        // One for each row that is there.
+        const schema::Copies& c = *nodes.Get(below[i].copies)->kind_as_Copies();
+        const Place in = Place::of(now.nodes[below[i].copies].world);
+        const std::optional<Place> back = back_of(in);
+        const eval::RowTables& tables = *kept_->rows;
+        const std::uint32_t rows = nodes.Get(c.table())->kind_as_Table()->rows();
+        if (!back) {
+          refuse("copies that are pressed flat");
+          break;
+        }
+        const Place from = after(*back, place);
+        for (std::uint32_t row = 0; row < rows; ++row) {
+          const std::optional<Place> stands = copied(i, row, in, from, instant);
+          if (!stands) continue;
+          Body one = body;
+          one.name += " row " + std::to_string(row), one.node = below[i].first + row, one.of = i, one.row = row;
+          one.place = *stands;
+          bool there = true;
+          const auto own = [&](PropertyId id, auto&& take) {
+            const std::uint32_t column = tables.own(i, id);
+            if (column == eval::kNone) return;
+            std::array<double, 4> v{};
+            // As the shutter opens, or now of a row that comes in while it is open.
+            const auto to = std::span(v).first(tables.width(c.table(), column));
+            if (tables.value(c.table(), column, row, opened, to) || tables.value(c.table(), column, row, instant, to)) take(v);
+            else there = false;
+          };
+          own(PropertyId::BaseColor, [&](const auto& v) { one.color = vec(v); });
+          own(PropertyId::Emission, [&](const auto& v) { one.emission = vec(v); });
+          own(PropertyId::Metalness, [&](const auto& v) { one.metalness = v[0]; });
+          own(PropertyId::Roughness, [&](const auto& v) { one.roughness = v[0]; });
+          if (there) world.bodies.push_back(std::move(one)), of_node.push_back(i);
+        }
         break;
       }
-      case schema::NodeKind::Copies: refuse("copies of what stands below it, for the rows of a table"); break;
-      case schema::NodeKind::Lines: refuse("lines in space or points of light"); break;
-      case schema::NodeKind::Density: refuse("light and mist in the air"); break;
+      case schema::NodeKind::Density: {
+        const schema::Density& d = *node.kind_as_Density();
+        if (choices.leave_out.contains("air")) {
+          refuse("air");
+          break;
+        }
+        if (grouped[i]) {
+          refuse("light or mist in a group that shows as one picture");
+          break;
+        }
+        const double strength = std::max(e[PropertyId::Strength][0], 0.0), opacity = std::clamp(double(e.opacity), 0.0, 1.0);
+        using Kind = Density::Kind;
+        Density air{.name = name, .place = place, .covers = d.covers(), .display_referred = e.domain == schema::RadiometricDomain::DisplayReferred,
+                    .color = vec(e[PropertyId::LightColor]), .core = d.core(), .height = d.height()};
+        if (!air.display_referred) air.color = lit_in(choices.primaries, air.color);
+        switch (d.kind()) {
+          case schema::DensityKind::Ball: air.kind = Kind::Ball; break;
+          case schema::DensityKind::Halo: air.kind = Kind::Halo; break;
+          case schema::DensityKind::Haze: air.kind = Kind::Haze, air.covers = true; break;
+          case schema::DensityKind::Cone: air.kind = Kind::Cone; break;
+          case schema::DensityKind::Shaft: air.kind = Kind::Shaft; break;
+          default: refuse("light or mist of a kind this renderer does not know"); continue;
+        }
+        air.amount = strength * (air.covers && air.kind != Kind::Haze ? -std::log1p(-std::min(opacity, 0.9999)) : opacity);
+        air.node = i;
+        if (air.amount > 0) world.air.push_back(air);
+        break;
+      }
+      case schema::NodeKind::Copies: break;  // its surfaces bring one for each row
+      case schema::NodeKind::Lines: {
+        const schema::Lines& lines = *node.kind_as_Lines();
+        const bool drawn = e.domain == schema::RadiometricDomain::DisplayReferred;
+        if (!eval::opacity_shows(shown.opacity * (drawn ? shown[PropertyId::StrokeOpacity][0] : 1))) break;
+        if (grouped[i]) refuse("lines in a group that shows as one picture");
+        else if (lines.casts_shadows()) refuse("lines in space that cast shadows");
+        else if (!drawn && says(node, i, scene, PropertyId::BaseColor) && largest(vec(shown[PropertyId::BaseColor])) > 0) refuse("lines in space that lamps light");
+        else {
+          lined.push_back(i);
+          if (choices.mirror_steps || choices.all_light) out.undrawn["mirrored-line"].push_back(name);
+        }
+        break;
+      }
       default: refuse("node of a kind this renderer does not know");
     }
   }
@@ -767,16 +1275,42 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     if (picture.draws.empty()) return;
     out.traced += picture.traced.size();
     if (!picture.traced.empty()) out.traced_departure = std::max(out.traced_departure, choices.height * 0x1p-16);
-    if (!kept_->overlay || !(kept_->overlay->picture() == picture)) kept_->overlay = std::make_shared<const Laid>(std::move(picture), choices.threads);
-    out.overlay = kept_->overlay;
+    const auto laid = [&](std::shared_ptr<const Laid>& kept, Drawing&& picture) -> std::shared_ptr<const Over> {
+      if (picture.draws.empty()) return nullptr;
+      if (!kept || !(kept->picture() == picture)) kept = std::make_shared<const Laid>(std::move(picture), choices.threads);
+      return kept;
+    };
+    if (choices.under_finish && scene.finish() < nodes.size() && nodes.Get(scene.finish())->kind_as_FrameFinish()) {
+      const auto* over = nodes.Get(scene.finish())->kind_as_FrameFinish()->over();
+      const auto fixed = [&](std::size_t k) {
+        for (std::int64_t i = picture.draws[k].node; over && i >= 0; i = nodes.Get(std::uint32_t(i))->parent())
+          if (std::find(over->begin(), over->end(), std::uint32_t(i)) != over->end()) return true;
+        return false;
+      };
+      const std::size_t from = eval::over_finish(picture.draws.size(), fixed, [&](auto&& take) {
+        for (std::uint32_t g = 1; g < picture.groups.size(); ++g) {
+          std::size_t first = picture.draws.size(), last = 0;
+          for (std::size_t k = 0; k < picture.draws.size(); ++k)
+            for (std::uint32_t in = picture.draws[k].group; in; in = picture.groups[in].parent)
+              if (in == g) first = std::min(first, k), last = k + 1;
+          if (first < last) take(first, last);
+        }
+      });
+      // What is fixed to the frame ends at white; what lies under the finish does not.
+      Drawing above = std::exchange(picture, screen_picture(package, evaluator, now, choices.width, choices.height, true));
+      if (above.draws.size() != picture.draws.size()) throw std::logic_error("a picture that is not held at white has other drawings");
+      above.draws.erase(above.draws.begin(), above.draws.begin() + std::ptrdiff_t(from)), picture.draws.resize(from);
+      out.fixed = laid(kept_->fixed, std::move(above));
+    }
+    out.overlay = laid(kept_->overlay, std::move(picture));
   });
   flat("card", carded, [&] {
     if (eye < 0) throw std::runtime_error("a scene with cards and no camera");
     const eval::EvaluatedScene& drawings = opening ? kept_->held : now;
     // Their boxes tell how large each is seen; then each is drawn four times as large, so that its chords cannot show.
     std::map<double, std::vector<std::uint32_t>> scales;
-    for (const reference::Card& c : cards(package, evaluator, drawings, 1)) {
-      if (choices.mirror_steps || choices.all_light) out.undrawn["mirrored-card"].push_back(name_of(*nodes.Get(c.node), c.node));  // also behind the camera
+    for (const reference::Card& c : cards(package, evaluator, drawings, 1, choices.under_finish)) {
+      if (!choices.cards_mirror && (choices.mirror_steps || choices.all_light)) out.undrawn["mirrored-card"].push_back(name_of(*nodes.Get(c.node), c.node));  // also behind the camera
       const double seen = seen_scale(c, Place::of(now.nodes[c.node].world), world.camera, choices);
       if (!(seen > 0) || !std::isfinite(seen)) continue;
       if (const double unit = std::max(length(Place::of(now.nodes[c.node].world).x), length(Place::of(now.nodes[c.node].world).y)); !c.picture.traced.empty()) {
@@ -791,7 +1325,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     std::map<std::pair<std::uint32_t, std::size_t>, std::shared_ptr<const Drawn>> sheets;
     std::map<std::uint32_t, std::vector<scene::Card>> found;
     for (const auto& [scale, these] : scales)
-      for (reference::Card& c : cards(package, evaluator, drawings, scale)) {
+      for (reference::Card& c : cards(package, evaluator, drawings, scale, choices.under_finish)) {
         if (std::find(these.begin(), these.end(), c.node) == these.end()) continue;
         std::vector<Drawing> parts;
         if (choices.card_paths) parts = parted(c.picture);
@@ -815,29 +1349,193 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     kept_->sheets = std::move(sheets);
     for (auto& [node, some] : found) world.cards.insert(world.cards.end(), some.begin(), some.end());
     // Drawings mirror and annotations do not, and nothing in a package tells which of them a card is.
-    if (choices.mirror_steps || choices.all_light)
+    if (!choices.cards_mirror && (choices.mirror_steps || choices.all_light))
       for (scene::Card& c : world.cards) c.mirrored = false;
   });
-  if (eye < 0 && !world.bodies.empty()) throw std::runtime_error("a scene with surfaces and no camera");
-  for (Body& body : world.bodies) {  // one that shuts the camera in is seen from within
-    const eval::EvaluatedNode &e = now.nodes[body.node], &c = now.nodes[std::size_t(eye)];
-    const schema::Surface& surface = *nodes.Get(body.node)->kind_as_Surface();
-    eval::Bounds box = e.local_bounds;
-    if (surface.closed_box() && surface.closed_box()->size())
-      for (std::uint32_t k = 0; k < 3; ++k) box.min[k] = surface.closed_box()->Get(k), box.max[k] = surface.closed_box()->Get(k + 3);
-    if (!body.double_sided && surface.closed())
-      body.double_sided = eval::holds_eye(box, e.world, eval::eye_box(c, c.world, nodes.Get(std::uint32_t(eye))->kind_as_Camera()->projection(), {scene.frame_size()->x(), scene.frame_size()->y()}));
+  // One that shuts the camera in is seen from within.
+  for (std::size_t b = 0; b < world.bodies.size() && eye >= 0; ++b) {
+    const std::uint32_t node = of_node[b];
+    const schema::Surface& surface = *nodes.Get(node)->kind_as_Surface();
+    if (!surface.closed() || surface.double_sided() || below[node].copies != ~0u) continue;
+    eval::Bounds box = now.nodes[node].local_bounds;
+    if (const auto* whole = surface.closed_box(); whole && whole->size() == 6)
+      for (std::uint32_t k = 0; k < 3; ++k) box.min[k] = whole->Get(k), box.max[k] = whole->Get(k + 3);
+    const eval::EvaluatedNode& c = now.nodes[std::size_t(eye)];
+    const auto from = eval::eye_box(c, c.world, nodes.Get(std::uint32_t(eye))->kind_as_Camera()->projection(), {scene.frame_size()->x(), scene.frame_size()->y()});
+    if (eval::holds_eye(box, now.nodes[node].world, from)) out.around_the_eye.insert(world.bodies[b].node);
+  }
+  if (eye < 0 && !(world.bodies.empty() && world.air.empty() && lined.empty())) throw std::runtime_error("a scene with surfaces and no camera");
+  for (const std::uint32_t i : lined) {
+    const schema::Lines& of = *nodes.Get(i)->kind_as_Lines();
+    const eval::RowTables& tables = *kept_->rows;
+    const eval::EvaluatedNode& look = then[i];
+    const std::uint32_t rows = nodes.Get(of.table())->kind_as_Table()->rows(), copies = below[i].copies;
+    const bool in_picture = of.width_in() == schema::LineWidth::Frame;
+    Line made;
+    made.name = name_of(*nodes.Get(i), i), made.node = i, made.in_picture = in_picture, made.covers = of.covers();
+    made.cap = of.cap() == schema::LineCap::Butt ? Line::Cap::Butt : of.cap() == schema::LineCap::Square ? Line::Cap::Square : Line::Cap::Round;
+    made.display_referred = now.nodes[i].domain == schema::RadiometricDomain::DisplayReferred;
+    made.times = made.display_referred ? decode(vec(look[PropertyId::StrokeColor])) : vec(look[PropertyId::Emission]);
+    made.encoded = of.color() != eval::kNone && tables.kind(of.table(), of.color()) == schema::ColumnKind::Color;
+    const double opacity = look.opacity * (made.display_referred ? look[PropertyId::StrokeOpacity][0] : 1);
+
+    // Seen for a share of the shutter about its middle, it stands where it does at a moment that much nearer to that. And with a
+    // limit to its smear its poses in the picture stay about the middle one.
+    struct Moment {
+      const eval::EvaluatedScene* scene;
+      eval::RowTables::Instant at;
+      Camera camera;
+    };
+    const auto moment = [&](std::int64_t t) -> Moment {
+      const eval::EvaluatedScene* s = &now;
+      if (t != flicks) {
+        const auto [it, fresh] = kept_->moments.try_emplace(t);
+        if (fresh) it->second = evaluator.evaluate(t);
+        s = &it->second;
+      }
+      const eval::EvaluatedNode& c = s->nodes[std::size_t(eye)];
+      Camera camera = world.camera;
+      camera.place = Place::of(c.world), camera.height = camera.perspective ? 2 * std::tan(c[PropertyId::VerticalFov][0] / 2) : c[PropertyId::OrthoHeight][0];
+      for (std::size_t k = 0; k < 2; ++k) camera.shift[k] = c[PropertyId::LensShift][k] / scene.frame_size()->y();
+      return {s, {t, s->reads}, camera};
+    };
+    const auto& shutter = choices.shutter;
+    const double share = std::clamp(look[PropertyId::MotionBlur][0], 0.0, 1.0), middle = shutter ? (double((*shutter)[0]) + double((*shutter)[1])) / 2 : double(flicks);
+    const auto nearer = [&](double t) { return std::int64_t(std::llround(middle + share * (t - middle))); };
+    const std::int64_t seen_at = shutter ? nearer(double(flicks)) : flicks;
+    const bool held = shutter && of.most_smear() > 0;
+    if (kept_->moments.size() > 64) kept_->moments.clear();  // not later: what is gathered here points into them
+    std::vector<Moment> moments{moment(seen_at)};
+    if (held)
+      for (const double t : {middle, double((*shutter)[0]), double((*shutter)[1])}) moments.push_back(moment(nearer(t)));
+
+    struct Pose {
+      bool there = false;
+      Vec world;
+      double x = 0, y = 0, deep = 0;  // in the picture, in its heights
+    };
+    std::uint32_t number = 0;  // of the node's lines, its copies' too
+    for (std::uint32_t copy = 0; copy < (copies == ~0u ? 1 : nodes.Get(nodes.Get(copies)->kind_as_Copies()->table())->kind_as_Table()->rows()); ++copy) {
+      const auto stands = [&](const Moment& m) -> std::optional<Place> {
+        const Place own = Place::of(m.scene->nodes[i].world);
+        if (copies == ~0u) return own;
+        const Place in = Place::of(m.scene->nodes[copies].world);
+        const std::optional<Place> back = back_of(in);
+        if (!back) throw Refused("lines whose copies are pressed flat");
+        return copied(i, copy, in, after(*back, own), m.at);
+      };
+      std::vector<std::vector<Pose>> poses;
+      double grown = 1;
+      for (const Moment& m : moments) {
+        const std::optional<Place> place = stands(m);
+        if (&m == &moments[0] && place) grown = std::cbrt(std::fabs(place->determinant()));
+        std::vector<Pose> all(rows);
+        for (std::uint32_t row = 0; row < rows && place; ++row) {
+          std::array<double, 3> at{};
+          double shown = 1;
+          if (!tables.value(of.table(), of.place(), row, m.at, at)) continue;
+          if (of.shown() != eval::kNone && (!tables.value(of.table(), of.shown(), row, m.at, {&shown, 1}) || shown == 0)) continue;
+          Pose& p = all[row];
+          p.there = true, p.world = place->point({at[0], at[1], at[2]});
+          const Vec in = p.world - m.camera.place.at;
+          p.deep = -dot(in, m.camera.place.z);
+          const double size = m.camera.height * (m.camera.perspective ? p.deep : 1);
+          p.x = dot(in, m.camera.place.x) / size + m.camera.shift[0], p.y = dot(in, m.camera.place.y) / size + m.camera.shift[1];
+        }
+        poses.push_back(std::move(all));
+      }
+      const std::vector<Pose>& here = poses[0];
+      // What a row says as the shutter opens, or now of one that comes in while it is open.
+      const auto says = [&](std::uint32_t column, std::uint32_t row, std::span<double> to) { return column == eval::kNone || tables.value(of.table(), column, row, opened, to) || tables.value(of.table(), column, row, instant, to); };
+      const auto line_of = [&](std::uint32_t row) {
+        double v = 0;
+        says(of.line(), row, {&v, 1});
+        return v;
+      };
+      const auto point = [&](std::uint32_t row, std::uint32_t first, std::uint32_t last, bool closed) {  // of the part from `first` to `last`
+        Line::Point p;
+        double width = 1, light = 1;
+        std::array<double, 4> color{1, 1, 1, 1};
+        says(of.width(), row, {&width, 1}), says(of.light(), row, {&light, 1});
+        if (of.color() != eval::kNone) says(of.color(), row, std::span(color).first(tables.width(of.table(), of.color())));
+        p.width = width * look[PropertyId::StrokeWidth][0] * look.stroke_scale * (in_picture ? 1 / scene.frame_size()->y() : grown);
+        p.color = made.encoded ? decode(vec(color)) : vec(color), p.opacity = color[3] * opacity, p.much = light;
+        const Pose& now_ = here[row];
+        double x = now_.x, y = now_.y;
+        if (held && poses[1][row].there && poses[2][row].there && poses[3][row].there) {
+          const Pose &mid = poses[1][row], &from = poses[2][row], &to = poses[3][row];
+          const bool perspective = world.camera.perspective;
+          double dx = to.x - from.x, dy = to.y - from.y, across = std::hypot(dx, dy);
+          const std::uint32_t left = row > first ? row - 1 : closed ? last : row, right = row < last ? row + 1 : closed ? first : row;
+          const std::uint32_t before = poses[1][left].there ? left : row, next = poses[1][right].there ? right : row;
+          const double tx = poses[1][next].x - poses[1][before].x, ty = poses[1][next].y - poses[1][before].y, along = std::hypot(tx, ty);
+          if (!of.dots() && along > 0) across = std::fabs(dx * ty - dy * tx) / along;
+          const double wide = std::max(in_picture ? p.width : p.width / (moments[1].camera.height * (perspective ? mid.deep : 1)), world.camera.pixel);
+          if (const double f = of.most_smear() * wide / across; f < 1 && (!perspective || std::min({mid.deep, from.deep, to.deep, now_.deep}) > 0)) x = mid.x + f * (x - mid.x), y = mid.y + f * (y - mid.y);
+        }
+        p.at = now_.world;
+        if (x != now_.x || y != now_.y || seen_at != flicks) {
+          // Where this instant's camera has that place of the picture, as deep.
+          const double size = world.camera.height * (world.camera.perspective ? now_.deep : 1);
+          p.at = world.camera.place.point({(x - world.camera.shift[0]) * size, (y - world.camera.shift[1]) * size, -now_.deep});
+        }
+        if (!in_picture) p.width *= world.camera.height / moments[0].camera.height;  // as wide in the picture as at the moment it is seen at
+        return p;
+      };
+      const eval::EvaluatedNode& moves = moments[0].scene->nodes[i];
+      for (std::uint32_t first = 0; first < rows;) {
+        if (!here[first].there) {
+          ++first;
+          continue;
+        }
+        // The rows that hang together from here on; each part is a line of its own.
+        std::uint32_t last = first;
+        if (!of.dots())
+          while (last + 1 < rows && here[last + 1].there && line_of(last + 1) == line_of(first)) ++last;
+        const bool whole = (first == 0 || line_of(first - 1) != line_of(first)) && (last + 1 == rows || line_of(last + 1) != line_of(last));
+        const std::uint32_t many = last - first + 1, start_row = first;
+        first = last + 1;
+        double from = moves[PropertyId::TrimStart][0], to = moves[PropertyId::TrimEnd][0];
+        if (of.start() != eval::kNone) tables.value(of.table(), of.start(), start_row, moments[0].at, {&from, 1});
+        if (of.end() != eval::kNone) tables.value(of.table(), of.end(), start_row, moments[0].at, {&to, 1});
+        from = std::clamp(from, 0.0, 1.0), to = std::clamp(to, 0.0, 1.0);
+        if (!(to > from)) continue;
+        Line line = made;
+        line.row = number++;
+        if (many == 1) {
+          line.dot = true, line.points = {point(start_row, start_row, start_row, false)};
+          world.lines.push_back(std::move(line));
+          continue;
+        }
+        const bool closed = of.closed() && whole && many > 2;
+        std::vector<double> at;
+        std::vector<Line::Point> points;
+        for (std::uint32_t k = 0; k < many; ++k) {
+          double v = double(k) / (closed ? many : many - 1);
+          if (of.along() != eval::kNone) says(of.along(), start_row + k, {&v, 1});
+          at.push_back(v), points.push_back(point(start_row + k, start_row, last, closed));
+        }
+        if (closed && from <= 0 && to >= 1) line.closed = true, line.points = std::move(points);
+        else {
+          if (closed) at.push_back(1), points.push_back(points.front());
+          for (std::size_t k = 0; k + 1 < points.size(); ++k) {
+            if (at[k + 1] < from || at[k] > to) continue;
+            const double width = at[k + 1] - at[k], a = width > 0 ? std::max(0.0, (from - at[k]) / width) : 0, b = width > 0 ? std::min(1.0, (to - at[k]) / width) : 1;
+            if (!(b > a)) continue;
+            if (line.points.empty()) line.points.push_back(a > 0 ? between(line, points[k], points[k + 1], a) : points[k]);
+            line.points.push_back(b < 1 ? between(line, points[k], points[k + 1], b) : points[k + 1]);
+          }
+          if (line.points.size() < 2) continue;
+        }
+        world.lines.push_back(std::move(line));
+      }
+    }
   }
   for (const auto& [node, at] : formulas) {
     const schema::Surface& surface = *nodes.Get(node)->kind_as_Surface();
     const schema::ParametricSurface& p = *surface.source_as_ParametricSurface();
     const schema::ColorBy* by = surface.color_by();
-    if (!kept_->graph) {
-      kept_->graph = eval::package_graph(*package.package(), {.bytes = [&](std::uint32_t r) { return package.resource(r); }, .count = std::uint32_t(package.resources.size())});
-      std::string error;
-      kept_->facts = eval::validate(*kept_->graph, error);
-      if (!error.empty()) throw std::runtime_error(error);
-    }
+    if (!kept_->graph) kept_->open(package);
     const bool numbered = by && by->value() == schema::SurfaceValue::Formula;
     Reader::Kept::Traced& kept = kept_->formulas[node];
     std::vector<double> inputs = evaluator.surface_inputs(node, now);
@@ -866,9 +1564,77 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     world.bodies[at].shape = shape;
   }
   out.formulas = formulas.size();
-  world.all_light = choices.all_light;
-  sent_on(world, package, evaluator, now, then, automatic ? now.nodes[automatic_node][PropertyId::Illuminance][0] : skies_send ? 1 : 0, automatic && !skies && !stated_fill);
-  world.fill.reach = choices.fill_reach ? *choices.fill_reach : world.fill.reach, world.fill.whole = choices.fill_whole, world.steps = choices.mirror_steps;
+  // Whether a node is `above`, or lies below it.
+  const auto below_of = [&](std::uint32_t node, std::uint32_t above) {
+    for (std::int64_t k = node; k >= 0; k = nodes.Get(std::uint32_t(k))->parent())
+      if (k == above) return true;
+    return false;
+  };
+  const auto things = [&](const schema::Things& t) {
+    if (!t.only() && !t.but()) return Things{};
+    const auto among = [&](std::uint32_t node) {
+      const auto one_of = [&](const auto* list) { return std::any_of(list->begin(), list->end(), [&](std::uint32_t above) { return below_of(node, above); }); };
+      return (!t.only() || one_of(t.only())) && !(t.but() && one_of(t.but()));
+    };
+    Things out{.all = false};
+    for (std::uint32_t b = 0; b < of_node.size(); ++b)
+      if (among(of_node[b])) out.bodies.push_back(b);
+    for (std::uint32_t c = 0; c < world.cards.size(); ++c)
+      if (among(world.cards[c].node)) out.cards.push_back(c);
+    for (std::uint32_t a = 0; a < world.air.size(); ++a)
+      if (among(world.air[a].node)) out.air.push_back(a);
+    return out;
+  };
+  for (std::size_t b = 0; b < world.bodies.size(); ++b)
+    if (Body& body = world.bodies[b]; body.written && body.written->painted())
+      if (const auto* named = nodes.Get(nodes.Get(of_node[b])->kind_as_Surface()->shader())->kind_as_Shader()->lamps())
+        for (const std::uint32_t node : *named) {
+          const auto at = std::find(lamps.begin(), lamps.end(), nodes.Get(node)->kind_as_Light());
+          body.told_of.push_back(at == lamps.end() ? ~0u : std::uint32_t(at - lamps.begin()));
+        }
+  for (std::size_t k = 0; k < lamps.size(); ++k) {
+    const schema::Light& light = *lamps[k];
+    Lamp& lamp = world.lamps[k];
+    if (light.lights()) lamp.lights = things(*light.lights());
+    lamp.casts = light.casts() ? things(*light.casts()) : lamp.lights;
+    for (std::uint32_t b = 0; b < of_node.size() && light.stands_in() != UINT32_MAX; ++b)
+      if (below_of(of_node[b], light.stands_in())) lamp.stands_in.push_back(b);
+    for (std::uint32_t a = 0; a < world.air.size() && light.stands_in() != UINT32_MAX; ++a)
+      if (below_of(world.air[a].node, light.stands_in())) lamp.stands_in_air.push_back(a), world.air[a].pictures = true;
+  }
+  world.all_light = choices.all_light, world.primaries = choices.primaries;
+  // A sky or an environment that casts sends light on though no fill asks for it. And under suns with nothing else about them an
+  // automatic fill has a little light of its own, from far off. What a scene has counts here whether it shows at the instant or not.
+  bool skies = false, casts = false, stated = false;
+  for (const schema::Node* n : nodes)
+    if (const schema::Light* l = n->kind_as_Light()) {
+      const bool sky = l->kind() == schema::LightKind::Sky || l->kind() == schema::LightKind::Environment, fill = l->kind() == schema::LightKind::Fill;
+      skies = skies || sky, casts = casts || (sky && l->casts_shadows()), stated = stated || (fill && !l->automatic());
+      if (fill && l->automatic()) automatic = l;
+    }
+  const eval::EvaluatedNode* own = automatic_node ? &now.nodes[*automatic_node] : nullptr;
+  const double scale = automatic ? own ? (*own)[PropertyId::Illuminance][0] : 0 : casts ? 1 : 0;
+  Vec far;
+  if (automatic && !skies && !stated) {
+    double suns = 0;
+    for (const Lamp& l : world.lamps)
+      if (l.kind == Lamp::Kind::Sun) suns += luminance(l.color, choices.primaries) * l.lux * l.diffuse;
+    far = lit_in(choices.primaries, {0.70, 1.036, 1.53}) * (suns / 8 / kPi);
+  }
+  if (choices.all_light) {
+    for (Sky* sky : {&world.sky, &sky_mirrored}) sky->overhead += far * scale, sky->horizon += far * scale, sky->ground += far * scale;
+  } else {
+    const Vec stated_light = world.fill.radiance;
+    sent_on(world, package, evaluator, now, then, given, scale, far);
+    fill_mirrored += world.fill.radiance - stated_light;
+    // A sky that casts nothing is everywhere, while nothing else comes from all round.
+    const auto shines = [](const Fill::Place& p) { return p.sent != Fill::Sent{}; };
+    world.sky_kept_off = casts || largest(world.fill.radiance) > 0 || largest(fill_mirrored) > 0 || std::any_of(world.fill.places.begin(), world.fill.places.end(), shines);
+  }
+  if (weighed) world.sky_mirrored = sky_mirrored, world.fill_mirrored = fill_mirrored;
+  if (choices.fill_reach) world.fill.reach = *choices.fill_reach;
+  seen_within(world, out.around_the_eye);
+  world.fill.whole = choices.fill_whole, world.steps = choices.mirror_steps;
   return out;
 }
 

@@ -313,6 +313,7 @@ struct Maker {
       }
       case Kind::Mesh:
       case Kind::Kernel: refuse(i, "a surface: 3D");
+      default: refuse(i, "a shape of a kind that isn't drawn here");  // which this schema may have or not
     }
     return {};
   }
@@ -618,6 +619,7 @@ struct Maker {
         if (!lies()) return std::nullopt;
         return fielded(i, *used, std::move(p));
       case Kind::Shader: refuse(i, "a paint by a shader of the package");
+      default: refuse(i, "a paint of a kind that isn't drawn here");  // which this schema may have or not
     }
     p.kind = used->kind == Kind::Linear ? Paint::Kind::Linear : Paint::Kind::Radial;
     p.spread = spread_of(used->spread);
