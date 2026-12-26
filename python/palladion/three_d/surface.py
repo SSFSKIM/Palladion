@@ -9,6 +9,7 @@ three_dimensions.py of Manim CE 0.20.1): a count of faces along u and along v, a
 number or a pair, 32 by default, sampled at `faces + 1` points each way
 (`np.linspace(*u_range, u_res + 1)`). The core node counts those samples. A count below
 one face, or one that is not a whole number, is refused here (SURFACE_RESOLUTION_INVALID).
+`resolution="auto"` leaves the triangles to each picture.
 """
 
 from __future__ import annotations
@@ -69,6 +70,10 @@ def _lines(node, what: str, lines, by_value: bool) -> nodes.SurfaceLines | None:
 class ParametricSurface(SurfaceHandle):
     """`fn(u, v)` over a grid, coloured by its height.
 
+    `resolution=` is how many faces the grid has along u and along v, 32 each unless stated. `resolution="auto"` leaves that to
+    the picture: each frame has triangles where it shows the surface, as small as its waves and bends need from there, so it is
+    smooth near by, far off and as the camera closes in. State a number for a surface that is meant to show its faces.
+
     `color=` gives it one colour, or an `ImagePaint` over its domain, as `roughness=`, `metalness=`, `normal=` and
     `occlusion=` take one. `color_by=` names the number a point is coloured by: "height" (its
     own z), "x" or "y", before the surface is moved, turned or stretched; or it is a function of u and v, which gives that number.
@@ -88,9 +93,12 @@ class ParametricSurface(SurfaceHandle):
             refuse_checkerboard(f"{type(self).__name__}(checkerboard_colors=...)")
         if material is not None and lines:
             refuse_beside(type(self).__name__, "lines", material)
-        nu, nv = surface_counts(resolution, 1, "resolution",
-                                written=f"{type(self).__name__}(..., resolution={resolution!r})")
-        node = Surface(fn, u_range=u_range, v_range=v_range, samples=(nu + 1, nv + 1), double_sided=double_sided,
+        samples = "auto"
+        if not (isinstance(resolution, str) and resolution == "auto"):
+            nu, nv = surface_counts(resolution, 1, "resolution",
+                                    written=f"{type(self).__name__}(..., resolution={resolution!r})")
+            samples = nu + 1, nv + 1
+        node = Surface(fn, u_range=u_range, v_range=v_range, samples=samples, double_sided=double_sided,
                        casts_shadows=casts_shadows, key=key, type_name="ParametricSurface")
         surface_look(node, type(self).__name__, material=material, color=color, default="height", color_by=color_by,
                      palette=palette, color_range=color_range, metalness=metalness, roughness=roughness, normal=normal,

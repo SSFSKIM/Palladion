@@ -637,6 +637,17 @@ def _grid(n: N.Surface, cells: int = 8) -> tuple[np.ndarray, np.ndarray]:
     return np.array(points), np.concatenate([np.stack([a, b, d], axis=1), np.stack([a, d, c], axis=1)])
 
 
+def coarsest_patches(n: N.Surface) -> tuple[int, int]:
+    """Of a function's surface with triangles by the picture, how many of the coarsest patches it has along u and along v: a
+    patch is about square as the scene starts, and stays that part of the range whatever becomes of the surface."""
+    try:
+        along_u, along_v, _ = curve_lengths(n)
+        longer = round(math.log2(along_u / along_v))
+    except (ValueError, ZeroDivisionError, OverflowError):  # of no size, or one that nobody can tell
+        longer = 0
+    return 2 ** min(max(longer, 0), 6), 2 ** min(max(-longer, 0), 6)
+
+
 def curve_lengths(n: N.Surface, cells: int = 8) -> tuple[float, float, float]:
     """Of a function's surface as the scene starts: how long its curves along u are and those along v, on average, and the
     longest side of the box about it. ValueError where the authored values do not say."""

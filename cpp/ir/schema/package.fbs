@@ -1051,6 +1051,11 @@ table ParametricSurface {
   v_max:double (id: 6);
   u_samples:uint (id: 7);   // grid vertices along u
   v_samples:uint (id: 8);
+  /// Of a surface that asks for triangles by the picture, how many of the coarsest patches it has along u and along v: powers
+  /// of two, at most 64, about as the sides of the surface are long, so that a patch is about square; else noughts. Each frame
+  /// then has as many triangles as its picture shows of the surface, and the samples are an even grid's, for who can't cut it so.
+  u_patches:uint (id: 9);
+  v_patches:uint (id: 10);
 }
 
 /// A triangle mesh: a MeshData resource.

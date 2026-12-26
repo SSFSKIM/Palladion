@@ -56,5 +56,6 @@
 # 61: a picture as the sky: Light.picture, unseen and caps, and pictures of linear light in 16-bit floats (ImageData.halves).
 # 62: a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh, ColorBy.of,
 #     and a Surface's SampleTime.
-version = 62
-fingerprint = "b7479ea61f1c910b94a002ebd2915ce413de35bce6898ceaaffd565040d13cf5"
+# 63: triangles by the picture: ParametricSurface.u_patches and v_patches.
+version = 63
+fingerprint = "382e2d0e765c6e44b4dad8ee428e7bd8b410f6bd0b7113a656bec478cef2b1bd"

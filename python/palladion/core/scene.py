@@ -1148,6 +1148,7 @@ class _Emitter:
                 st, src = shapes.write(self, n)
             elif n.mesh is None:
                 idx = [self.expr_index(e) for e in n.components[:3]]
+                patches = lighting.coarsest_patches(n) if n.by_picture else None
                 fb.ParametricSurfaceStart(b)
                 for add, v in zip((fb.ParametricSurfaceAddX, fb.ParametricSurfaceAddY, fb.ParametricSurfaceAddZ), idx):
                     add(b, v)
@@ -1157,6 +1158,9 @@ class _Emitter:
                 fb.ParametricSurfaceAddVMax(b, n.v_range[1])
                 fb.ParametricSurfaceAddUSamples(b, n.samples[0])
                 fb.ParametricSurfaceAddVSamples(b, n.samples[1])
+                if patches is not None:
+                    fb.ParametricSurfaceAddUPatches(b, patches[0])
+                    fb.ParametricSurfaceAddVPatches(b, patches[1])
                 st, src = fb.SurfaceSource.ParametricSurface, fb.ParametricSurfaceEnd(b)
             else:
                 # What images and a shader lie by, where there are some: the same mesh without any keeps its bytes.

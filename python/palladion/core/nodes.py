@@ -2049,7 +2049,8 @@ class Surface(Node):
     what Manim's `Surface(resolution=)` and the SDK's `ParametricSurface(resolution=)`
     count), or a mesh (positions n x 3, indices m x 3) as a resource. `resolution=` is
     taken as `samples=` with a warning (SURFACE_RESOLUTION_KEYWORD): that name counts faces
-    everywhere else.
+    everywhere else. `samples="auto"`: triangles by the picture, as many in each frame as it shows of the surface, none of
+    whose edges is over a quarter of a pixel off it as far as triangles of 4 pixels go. A mesh keeps the triangles it has.
 
     A function's surface is shaded by the derivatives of its function, `fn(u, v) -> (x, y, z)`, which returns a fourth number
     where a `color_by` of "formula" colours it by that. A mesh is shaded flat, a
@@ -2081,6 +2082,7 @@ class Surface(Node):
     maps: tuple[SurfaceMap, ...] = ()
     shader: Node | None = None
     cut = 0.0
+    by_picture = False  # a function's surface has its triangles by the picture: `samples` is then for who can't draw such
     whole = None  # a function's components from before it was drawn on bit by bit: what the default lamps are fitted to
     uvs = uvs2 = tangents = values = colors = None  # of a mesh, flat arrays
     # Of a mesh whose points are data over time (`core/shapes.py`): its record, and which of its values `color_by` "vertex" is.
@@ -2126,7 +2128,8 @@ class Surface(Node):
                 raise ValueError("a surface has 3 components, and a fourth, the number its colour follows, with a color_by of \"formula\"")
             self.u_range = (float(u_range[0]), float(u_range[1]))
             self.v_range = (float(v_range[0]), float(v_range[1]))
-            self.samples = surface_counts((32, 32) if samples is None else samples, 2, "samples")
+            self.by_picture = isinstance(samples, str) and samples == "auto"
+            self.samples = BY_PICTURE if self.by_picture else surface_counts((32, 32) if samples is None else samples, 2, "samples")
             self.mesh = None
         else:
             if positions is None or indices is None:
@@ -2160,7 +2163,12 @@ class Surface(Node):
     def resolution(self, value) -> None:
         written = f"surface.resolution = {value!r}"
         _warn_resolution_keyword(written)
-        self.samples = surface_counts(value, 2, "samples", written=written)
+        self.by_picture = isinstance(value, str) and value == "auto"
+        self.samples = BY_PICTURE if self.by_picture else surface_counts(value, 2, "samples", written=written)
+
+
+# The grid of a surface with triangles by the picture where a picture is drawn without them.
+BY_PICTURE = (129, 129)
 
 
 class SurfaceKeywordWarning(UserWarning):
@@ -2202,7 +2210,7 @@ def surface_counts(value, least: int, keyword: str, *, written: str | None = Non
         if isinstance(n, bool) or not isinstance(n, (int, np.integer)):
             file, line = call_site()
             raise DiagnosticError("SURFACE_RESOLUTION_INVALID", f"{written}: {keyword} is a whole number of {unit}, "
-                                  f"or a pair of them along u and v, not {value!r}.", file, line)
+                                  f"a pair of them along u and v, or \"auto\", not {value!r}.", file, line)
     short = [(name, int(n)) for name, n in (("u", nu), ("v", nv)) if n < least]
     if short:  # the count it names raises every short one, so it builds as written
         file, line = call_site()

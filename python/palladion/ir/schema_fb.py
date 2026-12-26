@@ -6102,8 +6102,25 @@ class ParametricSurface(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
 
+    # Of a surface that asks for triangles by the picture, how many of the coarsest patches it has along u and along v: powers
+    # of two, at most 64, about as the sides of the surface are long, so that a patch is about square; else noughts. Each frame
+    # then has as many triangles as its picture shows of the surface, and the samples are an even grid's, for who can't cut it so.
+    # ParametricSurface
+    def UPatches(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # ParametricSurface
+    def VPatches(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
 def ParametricSurfaceStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(11)
 
 def ParametricSurfaceAddX(builder, x):
     builder.PrependUint32Slot(0, x, 0)
@@ -6131,6 +6148,12 @@ def ParametricSurfaceAddUSamples(builder, uSamples):
 
 def ParametricSurfaceAddVSamples(builder, vSamples):
     builder.PrependUint32Slot(8, vSamples, 0)
+
+def ParametricSurfaceAddUPatches(builder, uPatches):
+    builder.PrependUint32Slot(9, uPatches, 0)
+
+def ParametricSurfaceAddVPatches(builder, vPatches):
+    builder.PrependUint32Slot(10, vPatches, 0)
 
 def ParametricSurfaceEnd(builder):
     return builder.EndObject()
