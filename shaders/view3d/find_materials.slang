@@ -52,9 +52,10 @@ struct Find {
 #ifdef VIEW_TILES
     CrowdTiles* tiles;
     uint room, looks;   // texels, tiles
+    uint64_t unused;
     uint* blocks;
     TileDraw* draws;
-    uint64_t unused, unusedToo;
+    uint64_t unusedToo;
 #else
     uint4* rest;        // the view's Surfaces; VIEW_THROUGH: the entries, whose pool's counter is the second at `pool`, and the
                         // handles say nothing
