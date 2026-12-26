@@ -313,6 +313,116 @@ FormUse shaded(std::vector<FormPiece> pieces, std::array<double, 3> lamp, bool f
   return f;
 }
 
+// Trace rays through the drawing to a floor (or turned wall), then from there to the lamp.
+TEST(Form, PlanesMeetRaysFromTheEye) {
+  for (const bool floor : {false, true})
+    for (const bool ortho : {false, true})
+      for (const bool far : {false, true}) {
+        const std::array<double, 3> n = floor ? (ortho ? std::array{0., .8, .6} : std::array{0., 1., 0.}) : std::array{.6, 0., .8};
+        const double r = floor ? -20 : -38;
+        const auto lamp = far ? std::array{0., .6, -.8} : std::array{88., 156., -60.};
+        FormUse f;
+        f.form = scene::make_form(0, {{.shape = Shape::Plane, .from = {n[0], n[1], n[2], r}, .to = {80, 100, ortho ? 0. : .005, 0}}});
+        f.lights = {shows_q(lamp, far)};
+        f.lights[0].reach = 140;
+        const auto shot = shoot(lit(f));
+        double most = 0;
+        for (int y = 2; y < H; y += 3)
+          for (int x = 2; x < W; x += 3) {
+            std::array<double, 3> p{x + .5, y + .5, 0}, ray{ortho ? 0. : p[0] - 80, ortho ? 0. : p[1] - 100, -200};
+            const double along = -(dot(p, n) + r) / std::min(dot(n, ray), -.001);
+            auto v = lamp;
+            if (!far)
+              for (size_t i = 0; i < 3; ++i) v[i] -= p[i] + along * ray[i];
+            const double value = far ? dot(n, v) : dot(n, v) / std::sqrt(dot(v, v)), fall = far ? 1 : 1 / (1 + dot(v, v) / (140 * 140));
+            most = std::max(most, std::fabs(red(shot, x, y) - .5 * (1 + value) * fall));
+          }
+        EXPECT_LT(most, .004) << floor << ortho << far;
+      }
+}
+
+scene::FormCaster pane(double high, bool tinted = true) {
+  scene::Draw2 box = bare();
+  box.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{55, 0}, {105, 0}, {105, 120}, {55, 120}}));
+  box.color = {1, .5, 0, 1};
+  auto content = scene::make_picture_content({box});
+  const auto at = [&](double s) {
+    auto pic = std::make_shared<scene::PictureUse>();
+    pic->soft = scene::make_soft_picture(content, {s, s}, schema::Interpolation::Encoded, tinted, false, !tinted).picture;
+    pic->tinted = tinted;
+    return pic;
+  };
+  scene::FormCaster c;
+  c.lamp = 0, c.shadow = tinted, c.picture = at(1), c.softer = {at(2), at(4), at(8)};
+  c.stands = std::make_shared<const std::array<double, 20>>(std::array<double, 20>{
+      0, 0, 1, -high, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, .8, 1, .04, .5});
+  return c;
+}
+
+TEST(Form, TheSheetAndItsLimbsDarkenOnceAndGlassHasItsOwnColour) {
+  const FormPiece wall{.shape = Shape::Plane, .from = {0, 0, 1, 0}, .to = {}};
+  const auto ball = capsule({80, 60, 30, 10}, {80, 60, 30, 10});
+  auto f = shaded({wall}, {0, 0, 1}, true, {{scene::make_form(0, {ball})}, pane(30)});
+  f.lights[0].shadowed = .5;
+  EXPECT_NEAR(red(shoot(lit(f)), 80, 60), .5, .003);
+  f.casters = {pane(30, false)};
+  const auto glass = shoot(lit(f))[size_t(60 * W + 80)];
+  for (size_t i = 0; i < 3; ++i) EXPECT_NEAR(glass[i], .6 - .2 * double(i), .004);
+  f.lights[0].far = false, f.lights[0].lamp = {80, 60, 20};
+  EXPECT_NEAR(red(shoot(lit(f)), 80, 60), 1, .003);  // beyond the lamp
+}
+
+TEST(Form, AShadowFollowsTheGroundUnderAnOverheadLamp) {
+  const FormPiece floor{.shape = Shape::Plane, .from = {0, 1, 0, -20}, .to = {80, 100, .005, 0}};
+  const auto ball = capsule({125, 80, -200, 14}, {125, 80, -200, 14});
+  auto f = shaded({floor}, {0, 1, 0}, true, {{scene::make_form(0, {ball})}});
+  f.shadow_softness = 4;
+  const auto shot = shoot(lit(f));
+  double most = 0, dark = 0;
+  for (int y = 0; y < 100; ++y)
+    for (int x = 0; x < W; ++x) {
+      const double s = 80 / (99.5 - y), d = std::hypot(s * (x - 79.5) - 45, 400 - 200 * s);
+      const double takes = std::clamp(.5 + (14 - d) / 4, 0., 1.);
+      most = std::max(most, std::fabs(red(shot, x, y) - (1 - takes))), dark += takes;
+    }
+  EXPECT_LT(most, .003);
+  EXPECT_GT(dark, 10);
+}
+
+TEST(Form, SheetBetweenTheFloorAndTheLamp) {
+  const FormPiece floor{.shape = Shape::Plane, .from = {0, 1, 0, -20}, .to = {80, 100, .005, 0}};
+  for (const bool far : {true, false})
+    for (const double side : {-1., 1.}) {
+      const auto lamp = far ? std::array{.15, .6, side} : std::array{98., 124., side * 85};
+      auto f = shaded({floor}, lamp, far, {pane(0)});
+      f.lights[0].shadowed = .5;
+      const auto shot = shoot(lit(f));
+      double most = 0, dark = 0;
+      for (int y = 2; y < 52; y += 2)
+        for (int x = 8; x < W; x += 3) {
+          const double scale = 80 / (100 - y - .5);
+          const std::array<double, 3> p{80 + scale * (x + .5 - 80), 20, 200 * (1 - scale)};
+          auto v = lamp;
+          if (!far)
+            for (size_t i = 0; i < 3; ++i) v[i] -= p[i];
+          const double t = -p[2] / v[2];
+          double takes = 0;
+          if (t > 0 && (far || t < 1)) {
+            const double u = p[0] + t * v[0], w = p[1] + t * v[1], blur = std::clamp(.04 * t * std::sqrt(dot(v, v)), 1., 8.);
+            const auto at = [&](double s) {
+              const auto cdf = [&](double x) { return .5 * std::erfc(-x / (s * std::sqrt(2.))); };
+              return (cdf(105 - u) - cdf(55 - u)) * (cdf(120 - w) - cdf(-w));
+            };
+            const double a = std::exp2(std::floor(std::log2(blur)));
+            takes = .4 * std::lerp(at(a), at(a * 2), blur / a - 1);
+          }
+          most = std::max(most, std::fabs(red(shot, x, y) - (1 - takes))), dark += takes;
+        }
+      EXPECT_LT(most, .014) << far << side;
+      EXPECT_GT(dark, 2);
+    }
+}
+
 TEST(Form, ItsShadowIsThatOfThePagesFormulas) {
   std::mt19937 rng(11);
   const auto unit = [&] { return std::uniform_real_distribution<double>(0, 1)(rng); };
