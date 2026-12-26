@@ -36,8 +36,8 @@ struct Parts {
   // Whether the device has rays (gpu::RayFacts::enabled), for the nodes of the lamps' shadows. Without, such a source
   // refuses a frame with one, by name.
   bool rays = false;
-  // And whether polished surfaces mirror what stands about them (sky::kSkyMirror, Vulkan alone). Without, they show the
-  // sky, the lamps and the mean of the measured light at their place, as on a Mac.
+  // And whether polished surfaces mirror what stands about them (sky::kSkyMirror). Without, they show the sky, the lamps
+  // and the mean of the measured light at their place.
   bool mirrors = true;
   // And those that one with TodayRoots::cards asks for (Vulkan alone, with "coverage2d").
   bool cards = true;
