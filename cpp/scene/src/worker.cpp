@@ -341,6 +341,7 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
     }
     if (geometry_stale) continue;
     if (!bits(x.paint_box, y.paint_box)) return at + "paint box";
+    if (!x.along != !y.along || (x.along && !std::ranges::equal(*x.along, *y.along, same))) return at + "where its tables stand";
     if (x.embedding != y.embedding || x.domain != y.domain) return at + "embedding";
     if ((!exempt && !transform_stale && !same_bounds(x.bounds, y.bounds)) || !same_bounds(x.local_bounds, y.local_bounds))
       return at + "bounds";
@@ -454,6 +455,7 @@ struct Worker::State {
   bool stretch_bound = true;
   bool formulas = true;
   bool memo_gate = true;
+  double layer_least = 0;
   eval::FormulaTable table;             // the formulas' values at the instants expected
   std::vector<std::int64_t> expected;   // those instants
 
@@ -477,7 +479,7 @@ struct Worker::State {
   State(std::shared_ptr<const OpenedScene> s, const WorkerOptions& options)
       : scene(std::move(s)), o(scene->impl()), scratch(o.varies->scratch()), resident_view(o),
         time_steps(options.time_steps), stretch_bound(options.stretch_bound), formulas(options.formulas),
-        memo_gate(options.memo_gate) {
+        memo_gate(options.memo_gate), layer_least(options.layer_least) {
     memos.geometry.bound(options.memo_entries, options.memo_bytes);
     memos.narrow.bound(options.memo_entries, options.memo_bytes);
     memos.cut.bound(options.memo_entries, options.memo_bytes);
@@ -1004,6 +1006,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
                                                                    ir::Diagnostics& diagnostics, bool layers, bool cards) {
   const OpenedScene::Impl& o = s.o;
   const eval::SceneEvaluator& ev = *o.evaluator;
+  if (layers) o.begin_layers();
   ir::Diagnostics own;
   std::shared_ptr<const FrameDescription> out, layered;
   std::vector<std::int64_t> times;
@@ -1081,7 +1084,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     if (s.pictures.size() < o.picture_slots) s.pictures.resize(o.picture_slots);
     ctx.pictures = s.pictures;
     ctx.inline_guess = &s.inline_guess;
-    if (layers && !s.layers) s.layers = std::make_unique<detail::LayerRule>(o);
+    if (layers && !s.layers) s.layers = std::make_unique<detail::LayerRule>(o, s.layer_least);
     if (layers) s.layers->under(shutter), ctx.layers = s.layers.get();
     if ((layers || cards) && !o.card_roots.empty()) {
       if (!s.cards) s.cards = std::make_unique<detail::StillCards>(o);
@@ -1123,7 +1126,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       for (const Card& c : d->scene3->cards)
         for (const Mat4& m4 : c.plane) ok = ok && finite(m4);
       for (const Density& a : d->scene3->densities) {
-        ok = ok && std::isfinite(a.amount) && std::ranges::all_of(a.color, [](float v) { return std::isfinite(v); });
+        ok = ok && std::isfinite(a.amount) && std::ranges::all_of(a.color, [](float v) { return std::isfinite(v); }) && (!a.shader || a.shader->finite);
         for (const Pose& place : a.pose) ok = ok && finite(seen_from(place, d->scene3->origin));
       }
       for (const Lamp& l : d->scene3->lamps)
@@ -1138,9 +1141,6 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
           const Draw3& x = p.run->draws[k];
           if (!x.shader) continue;
           ok = ok && x.shader->finite;
-          if (x.translucent)
-            own.add(ir::code("SHADER_INVALID"), "frame " + std::to_string(frame) + ": a surface with a shader's material (\"" + shader_name(o, *x.shader) + "\") lets light through there (its opacity is " +
-                                                     two_digits(x.material.base_color[3]) + "), and such a material is drawn on what is opaque alone yet: bring it in without a fade, by its size or its place");
         }
       ok = ok && w.effects_finite() && w.overlay_finite() && w.cards_finite();  // every 2D record's, checked where it was written
       if (!ok && !o.e->has_snapshots()) {  // no snapshot holds them, to name the field
@@ -1160,6 +1160,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
         if (!d->around) own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a view of what stands still about it could not be described");
         else d->digest = digest_with(d->digest, *d->around);
       }
+      d->keeps_none = !w.keeps_overlay();
       if (!own.has_errors()) out = std::move(d);
     }
     if (out && (layers || cards)) layered = w.layered(out);
@@ -1190,7 +1191,12 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     }
   }
   for (const ir::Diagnostic& x : own.items()) diagnostics.add(*x.code, {}) = x;
-  return layered ? layered : out;
+  const auto& told = layered ? layered : out;
+  if (ir::self_check() && told && told->keeps_none)
+    for (const auto& step : told->overlay)
+      if (std::ranges::any_of(step->draws, [](const Draw2* q) { return q->picture && q->picture->kept > 0; }))
+        defect(frame, shutter.steps, "a draw reads a kept picture where the frame says none does");
+  return told;
 }
 
 }  // namespace palladion::scene

@@ -269,7 +269,7 @@ class _Over(X._Eval):
                 v = _base(*key)
                 got = self.value(v, None) if isinstance(v, Expr) else v
             return got
-        rule = _RULES.get(e.op) if e.op != Op.Sampled else partial(_sampled, e)
+        rule = partial(_sampled, e) if e.op == Op.Sampled else partial(_of_a_field, e) if e.op == Op.Field else _RULES.get(e.op)
         if rule is None:
             return super().value(e, frame)
         memo = frame[2] if e.has_loop else self.memo
@@ -281,6 +281,10 @@ class _Over(X._Eval):
 def _sampled(e, x):
     t = e.owner
     return np.interp(x, np.linspace(t.domain_min, t.domain_max, len(t.values)), t.values[:, e.index])
+
+
+def _of_a_field(e, *place):
+    return e.owner.table.values(e.owner.column, place[:-1], place[-1])[..., e.owner.component]
 
 
 _RULES = {

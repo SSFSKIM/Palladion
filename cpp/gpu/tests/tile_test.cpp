@@ -10,6 +10,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -21,10 +22,10 @@ using trace::TraceDevice;
 
 bool has(const std::string& s, const std::string& part) { return s.find(part) != std::string::npos; }
 
-std::shared_ptr<const ShaderModule> tiles(uint32_t push = 8) {
+std::shared_ptr<const ShaderModule> tiles(uint32_t push = 8, std::optional<PushPointers> pointers = {}) {
     auto m = std::make_shared<ShaderModule>();
     m->id = "tiles";
-    m->entries = {{"tk", EntryStage::Tile, {1, 1, 1}, 0, 1, push, true}, {"fs", EntryStage::Fragment, {1, 1, 1}, 0, 1, push, true},
+    m->entries = {{"tk", EntryStage::Tile, {1, 1, 1}, 0, 1, push, pointers, true}, {"fs", EntryStage::Fragment, {1, 1, 1}, 0, 1, push, {}, true},
                   {"vs", EntryStage::Vertex, {1, 1, 1}, 0, 1, push}};
     return m;
 }
@@ -156,6 +157,11 @@ TEST(Tile, AKernelMadeForAnotherPassIsRefusedByName) {
                         r.e->tile(r.made.back().get(), &push, 8);
                     }),
                     "pipeline 'draws' is no tile kernel's"));
+    EXPECT_TRUE(has(why([](Opened& r, const uint64_t& push) {
+                        r.made.push_back(r.t->device().tilePipeline({tiles(8, PushPointers{{0, "dst"}}), "tk", kTwo, 4, "fold"}));
+                        r.e->tile(r.made.back().get(), &push, 8);
+                    }),
+                    "tile: pass 'see-through': pipeline 'fold' is pushed a null pointer in dst, at byte 0, which its entry reads"));
 }
 
 TEST(Tile, AResolveGoesFromADepthTargetToOneOfItsExtentAndNowhereElse) {

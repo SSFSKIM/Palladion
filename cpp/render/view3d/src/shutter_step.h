@@ -38,9 +38,10 @@ struct Params {
   float range[2];
   float depth[4];
   float time[2][4];
+  float apart_on_screen, slow, unused[2];
 };
 inline constexpr U kLayered = 1, kFollows = 2;  // Params' flags
-static_assert(sizeof(Params) == 112);
+static_assert(sizeof(Params) == 128);
 struct Push {
   Address tables = 0, params = 0, views = 0, counts = 0, over = 0, given = 0, lists = 0, kinds = 0, overlay = 0, queue = 0;
   U flags = 0, which = 0;
@@ -125,9 +126,14 @@ static_assert(sizeof(Moved) == 128);
 inline U tiles(U pixels) { return (pixels + kTile - 1) / kTile; }
 // The widest margin of a view, 256 px at 4K, in whole tiles, and what one has that a surface of unknown extent is in.
 inline U usual_margin(U height) { return tiles((48 * height + 1079) / 1080) * kTile; }
-inline float tolerance(U height) { return 4 * float(height) / 2160; }  // px between motions that count as one
-// Whether a pixel's light fits one texture, the rest of it being background (shutter.slang's ONE_LIGHT).
-bool one_light(const void* frame);
+// px between motions that count as one, over a view's half of the shutter: twice as much took a fence and the sky behind it for
+// one thing, and its bars went the sky's way.
+inline float tolerance(U height) { return 2 * float(height) / 2160; }
+// Which lights a frame's surfaces send: radiance and what is shown as it is; or radiance alone (shutter.slang's ONE_LIGHT)
+// or the other alone (NO_LIGHT), and then a pixel's fits one texture.
+enum class Lights : U { Two, Lit, Shown };
+Lights lights_of(const void* frame);
+inline bool one_light(const void* frame) { return lights_of(frame) == Lights::Lit; }
 // Whether the views have a layer of transparent surfaces and cards.
 inline bool has_layer(const scene::Scene3& s) {
   return !s.cards.empty() || std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });

@@ -39,6 +39,7 @@
 
 #include "palladion/daemon/core/alone.h"
 #include "palladion/daemon/core/build_id.h"
+#include "palladion/daemon/core/driver_cache.h"
 #include "palladion/daemon/core/jobs.h"
 #include "palladion/daemon/core/measure.h"
 #include "palladion/daemon/core/server.h"
@@ -222,6 +223,7 @@ int main(int argc, char** argv) {
   }
   // The starter waits for this process to exit and reads the ready line the new one writes.
   if (detach && !print_build_id) return start_detached(argc, argv, options.ready_fd, options.lock_fd);
+  if (!print_build_id) no_driver_cache();
 
   std::string build_id;
   try {

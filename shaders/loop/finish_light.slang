@@ -94,13 +94,13 @@ Light composed(uint2 at, uint2 xy, bool inFrame, float least) {
         to.plain = false;
         return to;
     }
+    const float4 shares = sampleShares(ov);
     Places places;
     // Two calls: threads of one group that take one view and the other must not share a texture's handle.
     if ((gLight.flags & GLASS) != 0u && gLight.glassNear.Load(int3(at, 0)).y != 0.0) {
         const View whole = { gLight.glassSamples, gLight.glassStored, 1u, gLight.glassOw, gLight.glassS, gLight.glassEdge };
-        places = contribution(whole, at);
-    } else places = contribution(solidView(), at);
-    const float4 shares = sampleShares(ov);
+        places = contribution(whole, at, shares);
+    } else places = contribution(solidView(), at, shares);
     const float2 bright = mostOf(places, shares);
     // What can't glow is most of a frame.
     if ((bright.x + LOOK_MOST * bright.y) * gLight.exposure <= least && all(ov.o == 0.0)) return to;
@@ -147,7 +147,7 @@ void light<let VEIL : bool>(uint3 t) {
         const uint2 at = uint2(k & 3u, k >> 2u), xy = cell * 4u + at;
         if (any(xy >= extent)) continue;
         const Light one = lightAt(xy + gLight.margin, xy, true, VEIL ? min(gLight.level, 1.0) : gLight.level);
-        sum.add(at, glowOf(one.all, levelOf(one.ink)));
+        sum.add(at, glowOf(one.all, levelOf(one.ink), 1.0 - one.ink));
         if (VEIL) veil.add(at, glareOf(one.all, one.allBare));
     }
     gLight.records[cell.y * across + cell.x] = sum.record();
@@ -281,10 +281,10 @@ void moved<let VEIL : bool>(uint3 t) {
         if (any(on < 0) || any(on >= view)) continue;
         const Light light = lightAt(uint2(on), uint2(xy), all(xy >= 0) && all(xy < extent), VEIL ? min(gLight.level, 1.0) : gLight.level);
         // Over 200 is brighter than any look is.
-        const float4 glow = min(glowOf(light.all, levelOf(light.ink)), 200.0);
+        const float4 glow = min(glowOf(light.all, levelOf(light.ink), 1.0 - light.ink), 200.0);
         const float4 veil = VEIL ? glareOf(light.all, light.allBare) : float4(0.0);
         if (all(glow == 0.0) && (!VEIL || all(veil == 0.0))) continue;
-        const float4 seen = light.plain ? glow : min(glowOf(light.seen, levelOf(light.seenInk)), glow);
+        const float4 seen = light.plain ? glow : min(glowOf(light.seen, levelOf(light.seenInk), 1.0 - light.seenInk), glow);
         const float4 seenVeil = !VEIL ? float4(0.0) : light.plain ? veil : min(glareOf(light.seen, light.seenBare), veil);
         if (!light.plain) {
             still.add(at, glow - seen, float2(0.0), float2(0.0));

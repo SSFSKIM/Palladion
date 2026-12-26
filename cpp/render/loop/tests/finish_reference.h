@@ -36,11 +36,11 @@ double half_value(std::uint32_t bits);
 std::vector<std::uint32_t> halves_of(const Light& l);
 void round_to_halves(Light& l);
 
-/// What of a light glows above `level`: bloom's colour and halation's share.
-Glowing glowing(const Rgb3& light, double level);
+/// What of a light glows above `level`: bloom's colour and halation's share. `lit`: of a lit thing (glowBegins).
+Glowing glowing(const Rgb3& light, double level, bool lit = false);
 /// The small picture's records of what glows in each pixel, row by row.
 std::vector<std::uint32_t> records_of(std::uint32_t width, std::uint32_t height, const std::vector<Glowing>& px);
-std::vector<Glowing> glowing(const Light& l, double level);
+std::vector<Glowing> glowing(const Light& l, double level, bool lit = false);
 
 Light glow_defined(std::uint32_t width, std::uint32_t height, const std::vector<Glowing>& px, double bloom, double halation);
 /// What a veil of `glare` adds at every `every`-th pixel of every `every`-th row: finish.h's rule itself, light by light.

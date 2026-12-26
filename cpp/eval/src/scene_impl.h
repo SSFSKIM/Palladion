@@ -78,6 +78,7 @@ class BaseValues {
   /// The value of `property`, to be written: its unset value when first asked for. Another property's reference does
   /// not outlive this, unless room was reserved.
   ValueSource& set(std::size_t property);
+  bool states(std::size_t property) const { return at_[property] != 0; }
   void reserve(std::size_t n) { set_.reserve(n); }
   std::size_t bytes() const { return set_.capacity() * sizeof(ValueSource); }  // of heap
 
@@ -141,14 +142,16 @@ struct Activation {
   /// The clips that give the values, and a layout's pose or travel, are those in force at this instant, whichever one is
   /// evaluated (ReadsAhead).
   std::optional<std::int64_t> as_of = std::nullopt;
+  /// DomainState::opening; without it, of the scene's own time the start of the frame, and of another domain's the instant.
+  std::optional<std::int64_t> opening = std::nullopt;
   bool leaves_out(const ClipEval& c) const;
 };
 
 /// A domain's instant as an activation, and the reverse.
-inline Activation activation_of(const DomainState& d) { return {d.before, d.self, d.steps, d.as_of}; }
+inline Activation activation_of(const DomainState& d) { return {d.before, d.self, d.steps, d.as_of, d.opening}; }
 inline DomainState state_of(std::int64_t t, const Activation& a) {
   DomainState out;
-  out.time = t, out.before = a.before, out.self = a.self, out.steps = a.steps, out.as_of = a.as_of, out.made = true;
+  out.time = t, out.opening = a.opening.value_or(t), out.before = a.before, out.self = a.self, out.steps = a.steps, out.as_of = a.as_of, out.made = true;
   return out;
 }
 
@@ -249,6 +252,8 @@ struct TimeDomain {
   std::vector<std::uint32_t> chain;
   std::int32_t held = -1;
   bool by_reads = false;
+  bool at_opening = false;      // package.fbs Node.at_opening
+  bool under_opening = false;   // that, or below one
   /// Per read, of those its nodes take: kHere where any scene in which this domain stands at the reader's time holds the
   /// value; else the outermost domain from which the read looks as it does from here. Empty where every one is kHere.
   std::vector<std::uint32_t> seen_from;
@@ -399,17 +404,25 @@ struct SourcePrep {
   // same bits takes it again; any other samples and replaces it. The slot holds the
   // sampling only: what run_geometry does with it after (morph, warp, trim, dash,
   // bounds) runs at every use, and the snapshot cuts it to the view at every draw
-  // (drawn_path), never here. A source keeps one entry. The lock covers the lookup and
+  // (drawn_path), never here. A source keeps one entry; those of one formula, drawn by several
+  // strokes, keep theirs together (Preparer::shared_curves), so that a frame samples it once. The lock covers the lookup and
   // the store, never the sampling, so instants on several threads sample in parallel;
   // with different values they may replace each other's entry (time only: each gets
   // its own values' sampling).
   struct TimedCuts;
   struct LastSampling {
+    struct Kept {
+      int exponent = 0;
+      std::vector<double> values;  // the instant's
+      std::shared_ptr<const TimedCuts> cuts;  // it is cut as, or none
+      Sampling sampling;
+      std::uint64_t used = 0;
+    };
     std::mutex mutex;
-    int exponent = 0;
-    std::vector<double> values;  // the instant's
-    std::shared_ptr<const TimedCuts> cuts;  // it is cut as, or none
-    Sampling sampling;           // no path until the first
+    std::size_t sources = 1;  // that keep theirs here
+    std::uint64_t uses = 0;
+    std::vector<Kept> kept;
+    const Kept& latest() const { return *std::ranges::max_element(kept, {}, &Kept::used); }
   };
   std::shared_ptr<LastSampling> last;
   /// Where a curve that moves is cut (plot.h cut_curve), once for a run of frames (ReadsAhead): for all that its
@@ -483,13 +496,15 @@ struct NodePrep : SourcePrep {
     std::uint32_t table = kNone;
     std::shared_ptr<const RowAsk> places;
     /// What the surfaces below it have by the row, one for all of them: null for nothing. The k-th value wanted is a
-    /// surface's property.
+    /// surface's property, or the ShaderElement of a value of its shader.
     std::shared_ptr<const RowAsk> looks;
     std::vector<std::pair<std::uint32_t, S::PropertyId>> look_of;
     // What its Geometry step follows: the rows, as another node's follows its shape (row_sources).
     std::vector<std::uint32_t> outputs;
-    std::int64_t sampled_until = 0;  // the last sample of a table that is read by the scene's own time
-    bool time = false;               // the rows change by themselves as time goes on
+    std::vector<std::uint32_t> tables;  // and where each of these stands along its samples: its SampleTime
+    bool time = false;                  // the time itself is in what works the rows out
+    std::uint32_t seen_from = kHere;    // as PaintPrep::seen_from, of where they stand
+    bool further_in = false;
   };
   std::shared_ptr<const CopiesPrep> copies;
   /// A Footage (package.fbs): its file and the names of its pictures. `own_clock`: it states no SampleTime, and its slot's
@@ -539,6 +554,8 @@ struct NodePrep : SourcePrep {
   };
   std::shared_ptr<const ColorByPrep> color_by;
   bool vertex_colors = false;  // its mesh has a colour at each vertex
+  /// Of a surface: it lets light through where its shader or a copy's row says so, which no ray asks, so it throws no shadow.
+  bool lets_through = false;
   /// Thin lines on a ParametricSurface (package.fbs SurfaceLines): how many, sRGB-encoded with straight alpha, frame units.
   struct LinesPrep {
     std::uint32_t u = 0, v = 0;
@@ -739,6 +756,10 @@ struct NodePrep : SourcePrep {
   S::LineCap cap = S::LineCap::Butt;
   double miter_limit = 4.0;
   bool double_sided = false;
+  bool body = false;                   // a Surface that bounds a body, or is the first of those that do together
+  std::uint32_t body_with = kNone;     // of another of them, that first one
+  std::vector<std::uint32_t> cut_by;   // the Cutters that act on the node, by itself and all above it, ascending
+  S::CutterShape cutter = S::CutterShape::HalfSpace;
   S::Projection projection = S::Projection::Perspective;
   S::LightKind light = S::LightKind::Directional;
   bool casts_shadows = false;  // a Surface or a Light: package.fbs
@@ -761,6 +782,9 @@ struct NodePrep : SourcePrep {
     S::DensityKind kind = S::DensityKind::Ball;
     bool covers = false;
     float core = 0, height = 0;
+    std::uint32_t divide = 1;  // of what a shader draws, the pixels to a line of sight along a side; and its box, if it has one
+    bool boxed = false;
+    std::array<float, 3> low{}, high{};
   } density;  // a Density's
 
   bool draws_2d() const {
@@ -1253,19 +1277,23 @@ struct SceneEvaluator::Impl {
   /// Whether the camera sees it, wherever it is visible.
   bool draws_3d() const;
   bool sees_sky() const { return sky_picture >= 0 && nodes[std::size_t(sky_picture)].sky_image->seen; }
-  /// It has a Density, which none holds either.
+  /// It has a Density, or a Cutter, which none holds either.
   bool densities = false;
+  bool cutters = false;
   /// Whether node i is a density that is drawn. A point of light is one in a scene in space; in a flat one, and among layers in the
   /// world, the drawing under it is.
   bool holds_density(std::size_t i) const { return nodes[i].kind == schema::NodeKind::Density && (nodes[i].density.kind != schema::DensityKind::Point || (camera >= 0 && !in_world)); }
   /// A surface's material is a shader's, which none holds either.
   bool materials = false;
-  bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !densities && sky_picture < 0; }
+  bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !densities && !cutters && sky_picture < 0; }
   /// The scene's FrameFinish node, or -1; and by entity, whether that is of what it says is fixed to the frame (finish.h
   /// over_finish), empty for none.
   std::int32_t finish = -1;
   std::vector<char> fixed_entity;
   bool fixed(std::uint32_t entity) const { return entity < fixed_entity.size() && fixed_entity[entity]; }
+  /// Whether what is fixed to the frame lies over the finish in the frames too in which that rests: over light above white it
+  /// mixes otherwise there than under the bend, and would jump as the finish comes in.
+  bool captions_over() const { return finish >= 0 && (above_white || draws_3d()); }
   /// By entity, the layer it is of, counted from 1, where one of the layer's entries fixes it to the frame (frame_layers.h
   /// fixed); empty for none.
   std::vector<std::uint32_t> fixes_entity;
@@ -1496,6 +1524,14 @@ struct SceneEvaluator::Impl {
   std::uint32_t taken_from(const StepScene& scene, std::uint32_t seen_from, bool further_in) const;
   /// Where domain `d` stands in a scene that domain `from` sees at `at`.
   DomainState carried(const DomainState& at, std::uint32_t from, std::uint32_t d, DomainViews& views) const;
+  /// Where domain `d` stands as the film shows instant `t`.
+  DomainState shown_in(std::int64_t t, std::uint32_t d, DomainViews& views) const;
+  bool by_openings = false;             // whether a domain is at_opening
+  /// What a step takes from outside its own domain of what goes by the film's frame: nothing, something, or all that it
+  /// takes from there, which is then the same over a whole frame.
+  enum class Opened : char { None, Some, All };
+  Opened opened(std::size_t s) const { return opened_outside.empty() ? Opened::None : opened_outside[s]; }
+  std::vector<Opened> opened_outside;   // per step, or empty
   /// Per domain, what of its own time the scene's own time from `t0` to `t1` shows. Empty without domains.
   std::vector<TimeSpan> domain_spans(std::int64_t t0, std::int64_t t1) const;
   /// The instants of domain `d`'s own time that `times` of the scene's show, each once and in their order: none where one

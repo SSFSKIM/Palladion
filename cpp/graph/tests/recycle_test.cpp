@@ -2580,22 +2580,22 @@ TEST(RecycleNeeded, WithTheFillOffInstancesWithAGrantArePinned) {
                     short_hash(m->in.instance->print()) + " " + short_hash(recorded(frame_unit(*m->in.instance))));
     }
   const std::vector<std::string> pinned{
-      "granted vulkan_core 24d687bc8b63cf33 1979e3e30f91f704 064a35210ffced36",
-      "granted apple_tile 8c4b6b17cd6f6ab3 1979e3e30f91f704 064a35210ffced36",
-      "granted lists vulkan_core a987ca3b50eff503 d1550f35a1dd8972 4c7d81cbd3b3185a",
-      "granted lists apple_tile 83f5beb79bef96ab d1550f35a1dd8972 4c7d81cbd3b3185a",
-      "acc ids vulkan_core f8cc930de25db728 5dc0ff21d3d5861d 3a7e1597bf1d01b7",
-      "acc ids apple_tile 7e0999878f4dfc11 5dc0ff21d3d5861d 3a7e1597bf1d01b7",
-      "judged ids vulkan_core 5aa12390f7ef0cac b713594fe74548bf 4558f9d0c308e1da",
-      "judged ids apple_tile 911907bf67c98fc0 b713594fe74548bf 4558f9d0c308e1da",
-      "cut vulkan_core a68958760ffd8034 908fa813fdda4246 c4b57063eed7e9d7",
-      "cut apple_tile b5ae27b8b55b4ee3 908fa813fdda4246 c4b57063eed7e9d7",
-      "undeclared vulkan_core b3bd3fd77fd4f497 335fd0e8d8291fc5 653e1a160d35f1e3",
-      "undeclared apple_tile f409ae076ca86991 335fd0e8d8291fc5 653e1a160d35f1e3",
-      "reverse vulkan_core 26bb29b0973a93e3 479402091606bdbf ddb871a9f916d164",
-      "reverse apple_tile 796a493f4aa47423 479402091606bdbf ddb871a9f916d164",
-      "nothing stated vulkan_core 24d687bc8b63cf33 0b02309d4b04e59e 45df77e15194594f",
-      "nothing stated apple_tile 8c4b6b17cd6f6ab3 0b02309d4b04e59e 45df77e15194594f",
+      "granted vulkan_core 325339339d375d8d 1979e3e30f91f704 064a35210ffced36",
+      "granted apple_tile 6f5e3291b2b37a3e 1979e3e30f91f704 064a35210ffced36",
+      "granted lists vulkan_core a8c2162f115a0c3d d1550f35a1dd8972 4c7d81cbd3b3185a",
+      "granted lists apple_tile d7f3c6f8f4a91401 d1550f35a1dd8972 4c7d81cbd3b3185a",
+      "acc ids vulkan_core 196ce753e1bf7662 5dc0ff21d3d5861d 3a7e1597bf1d01b7",
+      "acc ids apple_tile c9a53d9bb0cc4843 5dc0ff21d3d5861d 3a7e1597bf1d01b7",
+      "judged ids vulkan_core 186e8c6f9c3a4564 b713594fe74548bf 4558f9d0c308e1da",
+      "judged ids apple_tile 2b24703c64b3099b b713594fe74548bf 4558f9d0c308e1da",
+      "cut vulkan_core 53eae53205c72e0a 908fa813fdda4246 c4b57063eed7e9d7",
+      "cut apple_tile 1b01ce8a68d81aa3 908fa813fdda4246 c4b57063eed7e9d7",
+      "undeclared vulkan_core 72ad489395ef15ad 335fd0e8d8291fc5 653e1a160d35f1e3",
+      "undeclared apple_tile b009ce42692a3f84 335fd0e8d8291fc5 653e1a160d35f1e3",
+      "reverse vulkan_core 7cf32f1edde86097 479402091606bdbf ddb871a9f916d164",
+      "reverse apple_tile 4dadb4b19f8f7851 479402091606bdbf ddb871a9f916d164",
+      "nothing stated vulkan_core 325339339d375d8d 0b02309d4b04e59e 45df77e15194594f",
+      "nothing stated apple_tile 6f5e3291b2b37a3e 0b02309d4b04e59e 45df77e15194594f",
   };
   EXPECT_EQ(got, pinned);
 }
@@ -3133,28 +3133,28 @@ TEST(RecycleUndeclared, PlansAndInstancesWithNoStatedReadsArePinned) {
                     short_hash(m->in.instance->print()));
     }
   const std::vector<std::string> pinned{
-    "recycled vulkan_core 24d687bc8b63cf33 0b02309d4b04e59e",
-    "recycled apple_tile 8c4b6b17cd6f6ab3 0b02309d4b04e59e",
-    "recycled lists vulkan_core a987ca3b50eff503 a61e6cbb5a5d7b17",
-    "recycled lists apple_tile 83f5beb79bef96ab a61e6cbb5a5d7b17",
-    "undeclared vulkan_core b3bd3fd77fd4f497 cc121efd78c3d9b3",
-    "undeclared apple_tile f409ae076ca86991 cc121efd78c3d9b3",
-    "acc ids vulkan_core f8cc930de25db728 bb297a2f27264158",
-    "acc ids apple_tile 7e0999878f4dfc11 bb297a2f27264158",
-    "judged ids vulkan_core 5aa12390f7ef0cac 880ea2c50e58064b",
-    "judged ids apple_tile 911907bf67c98fc0 880ea2c50e58064b",
-    "cut vulkan_core a68958760ffd8034 af6f586a9e718735",
-    "cut apple_tile b5ae27b8b55b4ee3 af6f586a9e718735",
-    "run vulkan_core 703a0a4331d6d3f8 3b5fa579728680b4",
-    "run apple_tile 443b1618cde6a833 3b5fa579728680b4",
-    "extra reader vulkan_core f131298eb61c2c92 d0d05711aaeee0cc",
-    "extra reader apple_tile e9e39f3ebbd7b8de d0d05711aaeee0cc",
-    "reverse vulkan_core 26bb29b0973a93e3 7db93f7a4af92c76",
-    "reverse apple_tile 796a493f4aa47423 7db93f7a4af92c76",
-    "unlike vulkan_core 24d687bc8b63cf33 f40cb6444d990779",
-    "unlike apple_tile 8c4b6b17cd6f6ab3 f40cb6444d990779",
-    "copy vulkan_core 5faa49caff0340df 41b62d379f8c7e7b",
-    "copy apple_tile 1f44bdec54ac9a6a 3da944668157c631",
+    "recycled vulkan_core 325339339d375d8d 0b02309d4b04e59e",
+    "recycled apple_tile 6f5e3291b2b37a3e 0b02309d4b04e59e",
+    "recycled lists vulkan_core a8c2162f115a0c3d a61e6cbb5a5d7b17",
+    "recycled lists apple_tile d7f3c6f8f4a91401 a61e6cbb5a5d7b17",
+    "undeclared vulkan_core 72ad489395ef15ad cc121efd78c3d9b3",
+    "undeclared apple_tile b009ce42692a3f84 cc121efd78c3d9b3",
+    "acc ids vulkan_core 196ce753e1bf7662 bb297a2f27264158",
+    "acc ids apple_tile c9a53d9bb0cc4843 bb297a2f27264158",
+    "judged ids vulkan_core 186e8c6f9c3a4564 880ea2c50e58064b",
+    "judged ids apple_tile 2b24703c64b3099b 880ea2c50e58064b",
+    "cut vulkan_core 53eae53205c72e0a af6f586a9e718735",
+    "cut apple_tile 1b01ce8a68d81aa3 af6f586a9e718735",
+    "run vulkan_core 61901e0e1e1d8713 3b5fa579728680b4",
+    "run apple_tile 1f2dd47b9efb5d86 3b5fa579728680b4",
+    "extra reader vulkan_core a33657b572e5e052 d0d05711aaeee0cc",
+    "extra reader apple_tile 1c1b040939546206 d0d05711aaeee0cc",
+    "reverse vulkan_core 7cf32f1edde86097 7db93f7a4af92c76",
+    "reverse apple_tile 4dadb4b19f8f7851 7db93f7a4af92c76",
+    "unlike vulkan_core 325339339d375d8d f40cb6444d990779",
+    "unlike apple_tile 6f5e3291b2b37a3e f40cb6444d990779",
+    "copy vulkan_core d3ec92d45b32bc64 41b62d379f8c7e7b",
+    "copy apple_tile 2c307ab4a621e615 3da944668157c631",
   };
   EXPECT_EQ(got, pinned);
 }
@@ -3945,19 +3945,16 @@ TEST(HostingChoice, TwoFramesThatReadEachOthersProductsHostNeither) {
   }
 }
 
-// One verdict holds sixteen capacities, and a unit that hosts has one. A frame whose own works could report more hosts
-// nothing, whichever of them are published: a kept one's capacity counts, and so does one of a view drawn again for its
-// ids alone. At sixteen everything is hosted.
-TEST(HostingChoice, AFrameOfMoreCapacitiesThanAVerdictHoldsHostsNothing) {
-  constexpr std::uint32_t kMost = kMaxCapacitiesPerSegment;
-  const std::string why = "the frame's unit, one segment where it hosts, could report " + std::to_string(kMost + 1) +
-                          " capacities, past the " + std::to_string(kMost) + " a verdict holds (kMaxCapacitiesPerSegment)";
+// How many capacities a frame's works could report doesn't bear on what it hosts: not where one is kept, nor with those of a
+// view drawn again for its ids alone.
+TEST(HostingChoice, AFrameHostsHoweverManyCapacitiesItsWorksCouldReport) {
+  constexpr std::uint32_t kMost = 40;
   for (const DeviceClass cls : kBoth) {
     SCOPED_TRACE(gpu::className(cls));
     Options o;
-    o.links = kMost + 1, o.links_judged = true, o.fuse = true;
+    o.links = kMost, o.links_judged = true, o.fuse = true;
     RWorld w(cls, o);
-    for (const std::uint32_t links : {kMost, kMost + 1})
+    for (const std::uint32_t links : {16u, kMost})
       for (const bool one_kept : {false, true}) {
         SCOPED_TRACE(std::to_string(links) + " links" + (one_kept ? ", one kept" : ""));
         Wishes wishes, own;
@@ -3967,28 +3964,18 @@ TEST(HostingChoice, AFrameOfMoreCapacitiesThanAVerdictHoldsHostsNothing) {
         const Instantiated in = answered(*m, wishes), separate = answered(*s, own);
         ASSERT_TRUE(in.instance) << in.error;
         ASSERT_TRUE(separate.instance) << separate.error;
-        const bool fits = links == kMost;
         const Instance& I = *in.instance;
-        ASSERT_EQ(I.units.size(), fits ? 1 : wishes.size() + 1);
+        ASSERT_EQ(I.units.size(), 1u);
         EXPECT_EQ(I.chains.size(), 1u);
-        EXPECT_EQ(I.units.back().products.size(), fits ? wishes.size() : 0u);
-        for (const auto& [kind, wish] : wishes) EXPECT_EQ(apart_for(I, product_of(*m, kind)), fits ? "" : why) << kind;
-        if (!fits) {  // the very instance separate units give, but for what it reports
-          Instance quiet = I;
-          EXPECT_EQ(quiet.reports.size(), wishes.size());
-          quiet.reports.clear();
-          EXPECT_EQ(quiet.print(), separate.instance->print());
-          EXPECT_EQ(quiet.capacities, separate.instance->capacities);
-          EXPECT_EQ(quiet.settled, separate.instance->settled);
-          EXPECT_EQ(quiet.works.size(), separate.instance->works.size());
-        }
+        EXPECT_EQ(I.units.back().products.size(), wishes.size());
+        for (const auto& [kind, wish] : wishes) EXPECT_EQ(apart_for(I, product_of(*m, kind)), "") << kind;
         Model a, b;
         const Left left = run_through(w, *m, I, a), want = run_through(w, *s, *separate.instance, b);
         EXPECT_EQ(left.picture, want.picture);
         EXPECT_EQ(left.stored, want.stored);
         EXPECT_EQ(left.stored.size(), wishes.size());
       }
-    // Sixteen links and the views read: the frame draws a view only for its ids, which adds the views' capacity.
+    // The views read: the frame draws a view only for its ids, which adds the views' capacity.
     Options v = o;
     v.judged = true;
     RWorld x(cls, v);
@@ -3998,10 +3985,10 @@ TEST(HostingChoice, AFrameOfMoreCapacitiesThanAVerdictHoldsHostsNothing) {
       for (std::uint32_t k = 0; k < kMost; ++k) wishes[link(k)] = kPermitted;
       const Instantiated in = answered(*m, wishes);
       ASSERT_TRUE(in.instance) << in.error;
-      EXPECT_EQ(in.instance->units.size(), ids ? kMost + 1 : 1u);
-      EXPECT_EQ(apart_for(*in.instance, product_of(*m, link(0))), ids ? why : "");
+      EXPECT_EQ(in.instance->units.size(), 1u);
+      EXPECT_EQ(apart_for(*in.instance, product_of(*m, link(0))), "");
     }
-    // One link fewer fits with the ids, and the works are those of the frame that keeps its links: each made once.
+    // With the ids, the works are those of the frame that keeps its links: each made once.
     const auto one = [&](Wish links) {
       const auto m = make_of(x, linked(*x.snap, kMost - 1, false, 2, true), 2, {});
       Wishes wishes{{"engine.view3d", kReadTrusted}};

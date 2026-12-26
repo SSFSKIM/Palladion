@@ -7,6 +7,7 @@ import numpy as np
 from palladion.core import Copies as CopiesNode
 from palladion.core import Group
 from palladion.expr import call_site
+from palladion.mobject.cuts import refuse_copied
 from palladion.mobject.frame import add, is_live, mul
 from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.membership import to_scene
@@ -93,6 +94,8 @@ class Copies(Owner):
         if len(things) > 1 and "which" not in names:
             _refuse("COPIES_INVALID", f"Copies: {len(things)} things, and no column says which of them a row is.",
                     "Give the rows which=, whole numbers from 0.")
+        for m in things:
+            refuse_copied(m)
         self.rows = rows
         from .air import PointSource
 
@@ -137,6 +140,7 @@ class Copies(Owner):
     def __len__(self) -> int:
         return len(self.rows)
 
+    _FOLLOWS = ("rows",)
     _spread = _points = False
 
     def _drawn_groups(self, anchors: bool, placed: bool = False) -> list:

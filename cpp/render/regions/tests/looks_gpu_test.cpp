@@ -6,7 +6,9 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <random>
 #include <vector>
 
@@ -119,6 +121,25 @@ TEST(LooksGpu, EachViewIsWithinItsDefinition) {
     std::printf("[looks] %-28s up to %.4f codes of %d bits off, at %g %g %g; the brightest channel %.3f\n", name.c_str(), worst, pq ? 10 : 8, light[at][0], light[at][1], light[at][2], top);
     EXPECT_LE(worst, pq ? .1 : .5);
     EXPECT_LE(top, pq ? 1000. / 203 + 1e-4 : 1.0001);
+  }
+  // For tests/reference/vivid_soft.py: how many colours, the light, then film, vivid and soft at each of three peaks.
+  if (const char* path = std::getenv("PALLADION_LOOKS_OUT")) {
+    std::ofstream file(path, std::ios::binary);
+    const auto put = [&](const std::vector<Four>& v) { file.write(reinterpret_cast<const char*>(v.data()), std::streamsize(v.size() * sizeof(Four))); };
+    const float count = float(light.size());
+    file.write(reinterpret_cast<const char*>(&count), sizeof count);
+    put(light);
+    std::vector<U> ids;
+    for (const char* name : {"film 2", "Khronos PBR Neutral", "AgX", "film 2 on PQ", "Khronos PBR Neutral on PQ", "AgX on PQ"})
+      for (std::size_t k = 0; k < table.count; ++k)
+        if (std::string(table.views[k].name) == name) ids.push_back(table.views[k].shader_id);
+    ASSERT_EQ(ids.size(), 6u);
+    for (U look = 0; look < 3; ++look) ids.push_back(1000 + look);  // what bloom starts from
+    for (const U id : ids) {
+      std::vector<Four> got;
+      ASSERT_NO_FATAL_FAILURE(shown_by(*d, pipe.get(), id, light, got));
+      put(got);
+    }
   }
   EXPECT_TRUE(tk::noErrors(*d));
 }

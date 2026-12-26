@@ -61,6 +61,28 @@ def test_paper_has_a_size_and_lies_across_a_group_or_at_a_point() -> None:
     assert np.allclose(corners(P.Square(2, fill_color=P.ImagePaint(picture(), width=3, height=3))), [[-1.5, -1.5], [1.5, -1.5], [-1.5, 1.5]])
 
 
+def test_a_part_of_a_picture_is_taken_as_if_it_were_the_whole(tmp_path, monkeypatch) -> None:
+    from palladion.three_d.tests.gltf_maker import png
+
+    sheet = np.dstack([picture(30, 40), np.full((30, 40), 255, np.uint8)])
+    monkeypatch.setattr("palladion.files.beside", lambda site: tmp_path / "scene.py")
+    (tmp_path / "sheet.png").write_bytes(png(sheet))
+    one = P.ImagePaint("sheet.png", crop=(10, 4, 20, 10), width=3)
+    assert (one.pixels == sheet[4:14, 10:30]).all() and one.ratio == 2 and one.scale == (3, 1.5)  # from the upper left
+    assert not one.pixels.flags.writeable and one.pixels.base is None  # nothing of the rest is kept
+    assert one == P.ImagePaint(sheet, crop=(10.2, 3.8, 20, 10), width=3) != P.ImagePaint(sheet, crop=(11, 4, 20, 10), width=3)
+    shape = P.Square(2, fill_color=P.ImagePaint(sheet, crop=(0, 0, 40, 20)), fill_opacity=1)
+    assert np.allclose(corners(shape), [[-2, -1], [2, -1], [-2, 1]])
+    assert P.ImagePaint(picture(4, 4, 255), crop=(0, 0, 2, 4), color=P.RED).pixels.shape == (4, 2, 4)
+    ball = P.Sphere(color=P.ImagePaint(sheet, crop=(10, 4, 20, 10)))
+    assert (ball.node.maps[0].paint.node.pixels == sheet[4:14, 10:30]).all()
+    for wrong in ((0, 0, 4), (0, 0, 0, 4), (-1, 0, 4, 4), 3, "a"):
+        with pytest.raises(ValueError, match="x, y, width and height in pixels"):
+            P.ImagePaint(sheet, crop=wrong)
+    with pytest.raises(ValueError, match="40 pixels wide and 30 high"):
+        P.ImagePaint("sheet.png", crop=(30, 0, 20, 10))
+
+
 def test_a_picture_in_one_colour() -> None:
     dark = np.zeros((2, 2, 3), np.uint8)
     dark[0] = 255

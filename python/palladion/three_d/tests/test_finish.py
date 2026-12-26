@@ -241,6 +241,22 @@ def test_a_picture_of_lit_things_has_a_films_finish_and_mathematics_on_a_bare_pa
     assert {**first, "fixed": 0} == {**got, "fixed": 0}
 
 
+def test_a_look_of_ones_own_is_finished_by_its_author(tmp_path):
+    (tmp_path / "look.slang").write_text("""import palladion.shader;
+struct Darker : IFrameEffect {
+    struct Params {}
+    static float4 eval(Params p, FramePoint at, float4 colour, uint seed) { return float4(colour.rgb * .9, colour.a); }
+};""")
+
+    def has(**words):
+        s = scene(stone())
+        s.camera.add_effects(P.ShaderEffect(str(tmp_path / "look.slang"), "Darker"))
+        s.camera.set(**words)
+        return "FrameFinish" in Model(s.to_wire()).types
+
+    assert not has() and has(finish="film")
+
+
 def test_before_a_pale_page_the_corners_stay(finishes):
     def corners(background, *things):
         s = P.Scene(fps=10, background=background)

@@ -546,6 +546,7 @@ Sizes sizes(const SizeContext& c) {
   return s;
 }
 
+std::span<const float> look_tables(U view) { return {kOcio.table, view >= 2 ? kOcio.table_floats : 0}; }
 Address table_bytes(const CompositeFrame& f) { return 16 + (f.view() >= 2 ? kOcio.table_floats * sizeof(float) : 0); }
 
 void upload(const CpuContext& c, U slot, Address spare) {

@@ -85,7 +85,9 @@ void add_pipelines(Executable& x, U bits, bool given) {
   const auto two = given ? (bits == 10 ? shutter_given_codes10() : shutter_given_codes8()) : bits == 10 ? shutter_codes10() : shutter_codes8();
   const auto one = given ? (bits == 10 ? shutter_given_one_codes10() : shutter_given_one_codes8()) : bits == 10 ? shutter_one_codes10() : shutter_one_codes8();
   const std::string of = std::string(given ? "shutter.given.codes" : "shutter.codes") + std::to_string(bits) + ".";
-  for (const auto& [module, lights] : {std::pair{two, ""}, {one, "one."}}) {
+  std::vector forms{std::pair{two, ""}, std::pair{one, "one."}};
+  if (!given) forms.emplace_back(bits == 10 ? shutter_shown_codes10() : shutter_shown_codes8(), "shown.");
+  for (const auto& [module, lights] : forms) {
     x.modules.push_back(module);
     for (U k = 0; k < 3; ++k) x.pipelines.push_back(gpu::ComputePipelineDesc{module, tile_sort::kPictures[k], of + lights + tile_sort::kPictures[k]});
   }

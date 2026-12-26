@@ -26,7 +26,9 @@
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/materials/materials.h"
+#include "palladion/render/materials/space.h"
 #include "palladion/render/sky/sky.h"
+#include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/glow.h"
 #include "palladion/render/view3d/lit.h"
@@ -80,10 +82,13 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   view3d::register_copies_kind(r), view3d::register_copies(r);
   graph::register_engine_forms(r);
   graph::register_graph_tuning(r);
+  view3d::register_bodies(r);
   view3d::register_view3d(r, parts.reads == regions::ViewReads::ActiveTiles ? view3d::ViewStorage::Recyclable
                                                                             : view3d::ViewStorage::Stored,
                           view3d::CountLinks::Granted, view3d::TileResolve::PerFrame, cards,
                           parts.tile_layers ? view3d::Layers::TileMemory : view3d::Layers::Lists);
+  if (cls == gpu::DeviceClass::VulkanCore)
+    view3d::register_clean(r, parts.reads == regions::ViewReads::ActiveTiles ? view3d::ViewStorage::Recyclable : view3d::ViewStorage::Stored, parts.cards);
   if (parts.lit && cls == gpu::DeviceClass::VulkanCore) {
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
     view3d::register_lit_kind(r), view3d::register_lit(r);
@@ -124,6 +129,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
                                                            std::shared_ptr<const package::Package> shaders) {
   graph::Registry r(base);
   package::add_shaders(r, shaders);
+  materials::add_space(r, shaders);
   materials::add_materials(r, std::move(shaders));
   return r.freeze();
 }
@@ -178,6 +184,11 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
   }
   if (change) change(*preset);
   loop::choose_output(*preset);
+  // A master has every edge clean that a viewer can see.
+  if (name.starts_with("master-"))
+    for (auto& line : preset->class_preferences)
+      if (view3d::cleans(line->node) && line->implementations == std::vector{view3d::edge_group(view3d::kEdgeContrasts[0])})
+        line->implementations = {view3d::edge_group(2)};
   std::string why;
   auto resolved = graph::resolve_preset(*preset, registry, device.deviceClass(), device.facts(), &why);
   if (!resolved) throw std::runtime_error(why);
@@ -185,11 +196,7 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
 }
 
 namespace {
-std::shared_ptr<const graph::Pipelines> pipelines_by(decltype(graph::Pipelines::warm)& make, const graph::RegistrySnapshot& registry,
-                                                     const graph::ResolvedPreset& preset, gpu::Device& device,
-                                                     const graph::Pipelines* base, std::uint32_t threads) {
-  std::string why;
-  auto pipelines = make(registry, device, base, &why, threads, &preset);
+std::shared_ptr<const graph::Pipelines> there(std::shared_ptr<const graph::Pipelines> pipelines, const std::string& why) {
   if (!pipelines) throw std::runtime_error(why);
   return pipelines;
 }
@@ -199,14 +206,19 @@ std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnap
                                                        const graph::ResolvedPreset& preset, gpu::Device& device,
                                                        const graph::Pipelines* base, std::uint32_t threads) {
   // All of them from cold on an M2 Pro: 12.2 s on one thread, 5.1 on four, 3.9 on eight.
-  return pipelines_by(graph::Pipelines::warm, registry, preset, device, base, threads ? threads : std::clamp(std::thread::hardware_concurrency(), 1u, 8u));
+  std::string why;
+  return there(graph::Pipelines::warm(registry, device, base, &why, threads ? threads : std::clamp(std::thread::hardware_concurrency(), 1u, 8u), &preset), why);
 }
 
 std::shared_ptr<const graph::Pipelines> begin_pipelines(const graph::RegistrySnapshot& registry,
                                                         const graph::ResolvedPreset& preset, gpu::Device& device,
-                                                        const graph::Pipelines* base, std::uint32_t threads) {
+                                                        const graph::Pipelines* base, std::uint32_t threads,
+                                                        std::function<bool()> idle) {
   // Few, for the running frames lose them: on an L4's 16 processors a video drew 1% slower beside 2, and 7% beside 8.
-  return pipelines_by(graph::Pipelines::begin, registry, preset, device, base, threads ? threads : std::max(std::thread::hardware_concurrency() / 8, 1u));
+  // More where they are made while none run: then only those under way are in the next frame's way.
+  if (!threads) threads = std::max(std::thread::hardware_concurrency() / (idle ? 4 : 8), 1u);
+  std::string why;
+  return there(graph::Pipelines::begin(registry, device, base, &why, threads, &preset, std::move(idle)), why);
 }
 
 ir::Hash render_epoch(const ir::Hash& build, const graph::RegistrySnapshot& registry, gpu::Device& device) {

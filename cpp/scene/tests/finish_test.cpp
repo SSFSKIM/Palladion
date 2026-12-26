@@ -18,7 +18,7 @@ struct Shot {
   Package s;
   std::uint32_t plate, square, title;
 };
-Shot shot(bool finish = true, bool grain = true, bool camera = true) {
+Shot shot(bool finish = true, bool grain = true, bool camera = true, double title = 0) {  // `title`: its opacity as the shot opens
   Shot x;
   Package& s = x.s;
   Spans span{s, {}};
@@ -30,8 +30,8 @@ Shot shot(bool finish = true, bool grain = true, bool camera = true) {
   styled(s, x.square);
   s.tween(x.square, P::Translation, span(0, 4), constant({0, 0, 0}), constant({1, 0, 0}));
   const auto titles = s.group();  // fades as one
-  s.base(titles, P::LayerOpacity, constant({0}));
-  s.tween(titles, P::LayerOpacity, span(8, 4), constant({0}), constant({1}));
+  s.base(titles, P::LayerOpacity, constant({title}));
+  s.tween(titles, P::LayerOpacity, span(8, 4), constant({title}), constant({1}));
   x.title = s.path(titles, unit_square());
   styled(s, x.title);
   s.tween(x.title, P::Translation, span(20, 4), constant({0, 0, 0}), constant({0, 1, 0}));
@@ -100,7 +100,7 @@ TEST(SceneFinish, WhatIsFixedToTheFrameLiesOverItAndTheRestUnderIt) {
 // drawings have no such light.
 TEST(SceneFinish, ADrawingMayShineUnderItAndNothingOverItDoes) {
   for (const bool shines : {true, false}) {
-    Shot x = shot();
+    Shot x = shot(true, true, true, shines ? 0.5 : 0);
     Spans span{x.s, {x.s.t().root}};
     if (shines) x.s.tween(x.square, P::Brightness, span(12, 4), constant({1}), constant({9})), x.s.base(x.title, P::Brightness, constant({3}));
     else x.s.base(x.square, P::Brightness, constant({0.5}));
@@ -108,6 +108,7 @@ TEST(SceneFinish, ADrawingMayShineUnderItAndNothingOverItDoes) {
     const auto b = build(x.s);
     ASSERT_TRUE(b);
     expect_same(shines ? "a lamp" : "no lamp", *b);
+    ir::Hash rests{};
     const auto o = open(*b);
     ASSERT_TRUE(o);
     Worker w(o);
@@ -118,6 +119,13 @@ TEST(SceneFinish, ADrawingMayShineUnderItAndNothingOverItDoes) {
         EXPECT_EQ(d->above_white, shines) << f;
         EXPECT_EQ(d->overlay_above, shines) << f;
         for (const auto& step : d->overlay) EXPECT_EQ(step->above, shines) << f;
+        // Over light above white a caption mixes otherwise over the bend than under it, so it is over it before the finish comes in.
+        if (f <= 6) {
+          EXPECT_EQ(bool(d->finish), shines) << f;
+          if (shines && f == 0 && d->finish) rests = d->finish->hash;
+          if (shines && d->finish) EXPECT_EQ(d->finish->hash, rests) << f << ": it rests, whatever the time";
+        }
+        if (shines && f < 8) ASSERT_TRUE(d->finish && d->finish->fixed) << f;
         if (!shines || f < 17) continue;
         EXPECT_EQ(d->overlay[0]->draws[2]->brightness, 9.0f) << f;  // after the plate, which other drawings lie over
         ASSERT_TRUE(d->finish && d->finish->fixed) << f;

@@ -24,13 +24,15 @@ _SPACE = re.compile(r"\s")
 
 
 class Style(NamedTuple):
-    """How letters are set: `size` in the text's own, and `rise` over the line in the text's em."""
+    """How letters are set: `size` in the text's own, `rise` over the line in the text's em, and `spacing` between two of
+    them in their own."""
 
     font: Font
     weight: float
     slant: str
     size: float = 1.0
     rise: float = 0.0
+    spacing: float = 0.0
 
 
 class Mark(NamedTuple):
@@ -120,6 +122,8 @@ def run_text(s: Style, base: Style, font_size: float) -> tuple[str, str]:
         says.append(f"font-style: {'italic' if i else 'normal'}")
     if s.size != 1:
         says.append(f"font-size: {s.size:.6g}")
+    if s.spacing != base.spacing:
+        says.append(f"letter-spacing: {s.spacing:.6g}")
     if s.rise:
         says.append(f"baseline-shift: {s.rise:.6g}")
     return "; ".join(says), lacks

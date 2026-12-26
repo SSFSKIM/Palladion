@@ -99,16 +99,16 @@ void round_to_halves(Light& l) {
     for (double& c : p) c = half(c);
 }
 
-Glowing glowing(const Rgb3& l, double level) {
-  const double m = std::max({l[0], l[1], l[2]});
+Glowing glowing(const Rgb3& l, double level, bool lit) {
+  const double m = std::max({l[0], l[1], l[2]}), over = m - level;
   if (!(m > level)) return {};
-  const double k = (m - level) / m;
+  const double k = (lit ? over * over / (over + 4) : over) / m;
   return {l[0] * k, l[1] * k, l[2] * k, std::max(m - std::max(level, 1.0), 0.0)};
 }
-std::vector<Glowing> glowing(const Light& l, double level) {
+std::vector<Glowing> glowing(const Light& l, double level, bool lit) {
   std::vector<Glowing> out;
   out.reserve(l.px.size());
-  for (const Rgb3& p : l.px) out.push_back(glowing(p, level));
+  for (const Rgb3& p : l.px) out.push_back(glowing(p, level, lit));
   return out;
 }
 

@@ -107,6 +107,8 @@ Gpu& gpu() {
     o.onError = [](const char* m) {
       if (g.errors.fetch_add(1) < 20) std::fprintf(stderr, "palladiond: backend error: %s\n", m);
     };
+    const std::string kept = kept_pipelines();
+    o.pipelineCache = kept.c_str();
     g.device = rhi::createDevice(backend, o);
     if (!g.device)
       throw JobError(std::string("no ") + rhi::backendName(backend) +
@@ -198,7 +200,7 @@ PackageFacts known_facts(const dl::PackageFrames& pkg) {
 }
 // What only the loop draws in the package, here.
 std::string loop_only_in(const JobRequest& q, const dl::PackageFrames& pkg) {
-  return the_loops_alone(known_facts(pkg), [&] { return loop_traces_rays(q.roots.cache); });
+  return the_loops_alone(known_facts(pkg), [&] { return loop_traces_rays(); });
 }
 
 void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s) {
@@ -214,6 +216,14 @@ void set_look(schema::PresetSettingsT& settings, const W::RenderSettings* s) {
   const std::string_view view = ir::look_view_transform(look);
   if (view.empty()) throw JobError("no look \"" + look.substr(0, 40) + "\": " + std::string(ir::kLookNames));
   settings.view_transform = view;
+}
+
+void set_moving_places(schema::PresetSettingsT& settings, const W::RenderSettings* s) {
+  const std::string asked = s && s->moving_places() ? s->moving_places()->str() : "";
+  if (asked.empty()) return;
+  const ir::MovingPlacesName* const named = ir::moving_places_of(asked);
+  if (!named) throw JobError("no moving places \"" + asked.substr(0, 40) + "\": " + std::string(ir::kMovingPlacesNames));
+  settings.moving_places = named->id;
 }
 
 ir::OutputTransform output_name(const W::RenderSettings* s) {
@@ -234,7 +244,7 @@ rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s, bool open
   std::string error;
   std::optional<rhi::ResolvedPreset> preset = dl::resolve_builtin(
       name, g.device->caps(), w, h, &error, [&](schema::PresetSettingsT& p) {
-        set_shutter(p, s), set_look(p, s);
+        set_shutter(p, s), set_look(p, s), set_moving_places(p, s);
         if (opening) eval::choose_shutter(p, 1, 0);
       });
   if (!preset) throw JobError("preset " + name + ": " + error);
@@ -387,14 +397,14 @@ constexpr const char* kNoShadows = "this device traces no rays";
 #endif
 
 void tell_shadows(const JobRequest& q, const PackageFacts& f, bool by_the_loop, ir::Diagnostics& d) {
-  if (f.casts.empty() || (by_the_loop && loop_traces_rays(q.roots.cache))) return;
+  if (f.casts.empty() || (by_the_loop && loop_traces_rays())) return;
   d.add(ir::code("LAMP_SHADOWS_NOT_DRAWN"), f.casts + ", which these pictures do not show: " +
                                                 (by_the_loop ? kNoShadows : "the present renderer drew them"));
 }
 
 // Every frame-making job needs a frame to make (frame 0 of an empty scene is not one).
 void require_frames(const dl::PackageFrames& pkg, const char* job) {
-  if (pkg.frame_count() <= 0) throw JobError(std::string(job) + ": the package has no frames (its scene lasts 0 frames)");
+  if (pkg.frame_count() <= 0) throw JobError(std::string(job) + ": the package has no frames: its scene plays and waits for no time at all, and `scene.wait(1)` holds it for a second");
 }
 
 // ------------------------------------------------------------------ frames into a sink
@@ -611,7 +621,7 @@ Painter usual_painter(const JobRequest& q, const dl::PackageFrames& pkg, const W
 
 // Before the present renderer draws what the loop refused: it would leave out the shadows that the loop draws here.
 void keep_shadows(const JobRequest& q, const dl::PackageFrames& pkg) {
-  if (const PackageFacts f = known_facts(pkg); !f.casts.empty() && loop_traces_rays(q.roots.cache))
+  if (const PackageFacts f = known_facts(pkg); !f.casts.empty() && loop_traces_rays())
     throw JobError(f.casts + ", which only the frame loop draws");
 }
 
@@ -1051,8 +1061,7 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
     if (first < 0 || last < first || last >= open_now[0]->frame_count())
       throw JobError("frames " + std::to_string(first) + " to " + std::to_string(last) + " are not a run of the scene's " +
                      std::to_string(open_now[0]->frame_count()) + " frames");
-    const std::uint32_t even = std::max(1u, r.cells());
-    asked = named ? r.frames()->size() : ranged ? std::uint64_t(std::min<std::int64_t>(even, last - first + 1)) : even;
+    asked = named ? r.frames()->size() : std::uint64_t(std::min<std::int64_t>(std::max(1u, r.cells()), last - first + 1));
   }
   const std::uint32_t cw = std::max(8u, r.cell_width());
   if (asked > kSheetCells || cw > kSheetSide)
@@ -1551,7 +1560,7 @@ JobReply dump_job(const JobRequest& q) {
   require_frames(*pkg, "dump");
   const fs::path out = resolve(q, r.out(), "dump");
   const std::vector<std::int64_t> frames =
-      r.frames() && r.frames()->size() ? frames_of(r.frames(), *pkg) : spread(pkg->frame_count(), 12);
+      r.frames() && r.frames()->size() ? frames_of(r.frames(), *pkg) : spread(pkg->frame_count(), std::uint32_t(std::min<std::int64_t>(12, pkg->frame_count())));
   write_in_order(q, out, bytes_of(lint::layout_dump(pkg->container(), pkg->evaluator(), frames)));
   const auto oc = outcome(fbb, true, d);
   const auto o = fbb.CreateString(out.string());

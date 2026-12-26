@@ -290,6 +290,8 @@ class Writer {
   /// run()'s frame `d` with its kept layers in place of their draws (layers.h), and what of its cards stands still; null
   /// where it has none of either.
   std::shared_ptr<const FrameDescription> layered(const std::shared_ptr<const FrameDescription>& d) const;
+  /// Whether layered()'s overlay has a kept picture.
+  bool keeps_overlay() const { return std::ranges::any_of(layered_, [](const auto& s) { return s != nullptr; }); }
   /// The curves a draw of run() read while they were incomplete, in the order the snapshot names
   /// them: each path read from the scene of its shutter step while it was the frame's (a held
   /// frame's one scene).
@@ -491,6 +493,7 @@ class Writer {
   /// Null: the frame writes its own.
   template <class T, class Holds, class Make>
   const Standing<T>* shared(Standing<T>& held, SharedStanding<T>& all, WorkerCounts::Shared& counts, std::int64_t t1, Holds&& holds, Make&& make);
+  eval::Mat4 placed(const Scene& sc, std::uint32_t i) const;
   Pose pose(const Scene& sc, std::uint32_t i) const;
   /// What a Copies' draws share: its rows worked out once for the frame, their looks at its instant alone.
   struct Rows3 {
@@ -499,6 +502,8 @@ class Writer {
     std::shared_ptr<const eval::RowWork> looks;
   };
   Rows3 rows3(const Scene& sc, std::uint32_t copies) const;
+  /// `rows`, of node `copies`, at the scene's instant as that node sees it, each table where it then stands along its samples.
+  void step(eval::RowWorking& rows, const Scene& sc, std::uint32_t copies) const;
   /// Node i's transform in the space of `above`, one of its ancestors or itself: the locals between, never an inverse.
   eval::Mat4 below(const Scene& sc, std::uint32_t i, std::uint32_t above) const;
   bool sees_sky(const Scene&) const;  // whether the camera does, a picture
@@ -602,6 +607,7 @@ class Writer {
   std::vector<Run> runs3_;
   std::vector<std::uint32_t> own3_;  // the nodes of the frame's own draws, run after run
   std::vector<Pose> poses3_;         // and their poses, step after step, each in that order
+  std::vector<CutterPlace> exacts3_;  // where the scene has cutters: the same poses in binary64
   bool boxes_ = false;               // whether the scene has a light that asks for drawn_: one from all round, or a ball in a thing
   std::vector<eval::Bounds> boxes3_;  // where so: what holds each of own3_ in its own space over the steps so far
   std::vector<Drawn3> drawn_;
@@ -626,6 +632,7 @@ class Writer {
   bool cards_finite_ = true;
   std::vector<CameraStep> camera_steps_;
   std::vector<eval::Mat4> eyes_;  // the camera's own transforms, as many
+  std::vector<Cutter> cutters3_;
   bool shows3_ = false;  // a 3D draw, a card or a density
   float exposure_ = 0;
   Vec3 background_{};  // the first step's, as the exposure is
@@ -637,6 +644,7 @@ class Writer {
   };
   std::vector<Sky3> sky3_;  // by step, of a frame whose camera sees one
   std::optional<eval::FinishNumbers> finish_;  // at the opening
+  bool finish_rests_ = false;                  // it changes nothing there, and is only what a caption lies over
   std::string finish_fault_;
   std::vector<std::pair<std::uint32_t, Hash>> footage_;  // at the opening too: each Footage node, and its picture there
   /// Has what shows a Footage written again where the picture of this opening is not the last frame's.

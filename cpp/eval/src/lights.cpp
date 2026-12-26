@@ -6,6 +6,7 @@
 #include <numbers>
 #include <numeric>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "frame_light.h"
@@ -127,6 +128,16 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       if (!(a->height() >= 0) || !std::isfinite(a->height())) wrong(kDensity, "has a height that is not a finite number of at least 0");
       if (!haze && a->height() != 0) wrong(kDensity, "states a height, which only a Haze has");
       if (haze && !a->covers()) wrong(kDensity, "is a Haze that covers nothing");
+      if (const bool shader = a->kind() == S::DensityKind::Shader; !shader) {
+        if (a->shader() != 0xFFFFFFFFu || a->low() || a->high() || a->detail() != 1) wrong(kDensity, "states a shader, a box or a detail, which only what a shader draws has");
+      } else {
+        if (!a->covers()) wrong(kDensity, "is drawn by a shader and covers nothing: the shader says what it lets through");
+        if (a->core() != S::DensityT().core) wrong(kDensity, "states a core, which what a shader draws does not have");
+        if (a->detail() != 1 && a->detail() != .5 && a->detail() != .25) wrong(kDensity, "has a detail that is not 1, 0.5 or 0.25");
+        const S::Vec3 *lo = a->low(), *hi = a->high();
+        const auto between = [](double x, double y) { return x < y && std::isfinite(x) && std::isfinite(y); };
+        if (!lo != !hi || (lo && !(between(lo->x(), hi->x()) && between(lo->y(), hi->y()) && between(lo->z(), hi->z())))) wrong(kDensity, "has a box that is not from low to high along each axis");
+      }
       return;
     }
     const S::Light* l = n.kind_as_Light();
@@ -293,11 +304,24 @@ bool check_lamps(const ir::Container& package, ir::Diagnostics& d) {
       if (n.visible && much != 0 && (color[0] != 0 || color[1] != 0 || color[2] != 0)) shine.push_back(i);
     }
     if (shine.size() > ir::kMostLamps) {
-      std::string all;
+      // Each by its key, else by the line of the script that made it; those of one line, as a loop makes them, as one.
+      std::vector<std::pair<std::string, int>> named;
       for (const std::uint32_t i : shine) {
-        const auto* key = pkg.composition()->nodes()->Get(i)->key();
-        all += (all.empty() ? "" : ", ") + (key && key->size() ? "\"" + key->str() + "\"" : "node " + std::to_string(i));
+        const S::Node& n = *pkg.composition()->nodes()->Get(i);
+        const auto* at = n.provenance();
+        std::string name = "node " + std::to_string(i);
+        if (n.key() && n.key()->size()) {
+          name = "\"" + n.key()->str() + "\"";
+        } else if (at && at->file() && at->file()->size() && at->line() > 0) {
+          const std::string file = at->file()->str();
+          name = file.substr(file.find_last_of('/') + 1) + ":" + std::to_string(at->line());
+        }
+        const auto same = std::ranges::find(named, name, &std::pair<std::string, int>::first);
+        same == named.end() ? void(named.emplace_back(name, 1)) : void(++same->second);
       }
+      std::string all;
+      for (const auto& [name, count] : named)
+        all += (all.empty() ? "" : ", ") + name + (count > 1 ? " makes " + std::to_string(count) : "");
       const std::string most = std::to_string(ir::kMostLamps);
       refuse(d, ir::code("LIGHT_INVALID"), pkg, shine[ir::kMostLamps],
              "is one of " + std::to_string(shine.size()) + " lamps that shine at frame " + std::to_string(frame) + " (" + all +

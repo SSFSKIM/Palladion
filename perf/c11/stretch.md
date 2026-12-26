@@ -85,12 +85,39 @@ same frames out of its finished files. How much is lost hangs on how the player 
 
 - **Thin coloured things go pale:** orange letters on dark blue, a line of lights two pixels high. A dark hairline between two blues turns blue. It is what every ordinary video does (4:2:0), and a file that kept the colour whole would play in few places.
 - **The encoder itself adds little,** 0.04 to 0.25 at the worst place, but for `reading_room` (0.4) and `saddle` (0.4). `saddle`'s is no loss: its ground is made of thousands of facets of one colour each, and the encoder smooths them.
-- **From the fiftieth on the colour is [sharpened before it is halved](https://github.com/SSFSKIM/Palladion/pull/963),** for the player that spreads it again. The same shots are scored once more on it.
-- **At 4K the colour has the size of a 1080p picture.** Whoever watches on a 1080p screen then sees none of this.
 - **Our files say that the colour lies in the middle of its four pixels, and a player that doesn't read that takes it to lie on the left,** as in files that say nothing. Then the worst place of `accumulation` falls from 9.17 to 8.49,
   of `orbits` from 8.82 to 8.57 and of `kirchhoff` from 9.01 to 8.85.
 
 So the renderer's own error and the file's have to be told apart, and a scene is judged by its drawn pictures. [Record](stretch/files.json).
+
+**Since the fiftieth the colour is [sharpened before it is halved](https://github.com/SSFSKIM/Palladion/pull/963), and the worst places are nearer by 0.1 to 0.5 where thin coloured things made them; not one shot is within the floor by it.** The pictures drawn are the fiftieth's own:
+
+| Twelve frames of | the forty-ninth's file: worst place | **the fiftieth's** | of that, half-size colour alone |
+|---|---:|---:|---:|
+| `accumulation` | 9.17 | **9.43** | 9.40 |
+| `fourier` | 9.33 | **9.46** | 9.58 |
+| `vector_spaces` | 9.61 | **9.65** | 9.64 |
+| `ivt` | 9.41 | **9.57** | 9.51 |
+| `orbits` | 8.82 | **8.92** | 8.92 |
+| `kirchhoff` | 9.01 | **9.48** | 9.21 |
+| `forces` | 9.53 | **9.60** | 9.62 |
+| `rotation` | 9.67 | **9.69** | 9.87 |
+| `saddle` | 9.36 | **9.33** | 9.80 |
+| `hub_gear` | 9.48 | **9.71** | 9.60 |
+| `reading_room` | 8.62 | **8.94** | 9.13 |
+| `container_port` | 9.11 | **9.34** | 9.10 |
+| `cats` | 9.21 | **9.30** | 9.29 |
+
+**A 4K file is within the floor of 9.75 on an ordinary 1080p screen, where no 1080p file is.** At 4K the colour has the size of a 1080p picture. It takes 2.2 to 3.1 times as long to make and 2.1 to 2.4 times the bytes:
+
+| The same moments | 1080p file, 1080p screen | **4K file, 1080p screen** | 4K file, 4K screen of the same size |
+|---|---:|---:|---:|
+| `reading_room` | 8.94 | **9.81** | 9.50 |
+| `orbits` | 8.92 | **9.83** | 9.82 |
+| `kirchhoff` | 9.48 | **9.84** | 9.89 |
+
+[Record](stretch/files-50.json). From the fifty-first on the colour lies on the left ([#1013](https://github.com/SSFSKIM/Palladion/pull/1013)), so that a player that doesn't read the mark shows it right too: on the same twelve frames `accumulation` then stands at 9.42 in both kinds of player, for 9.43 and 8.86,
+`orbits` at 8.92, for 8.92 and 8.59, and `kirchhoff` at 9.41, for 9.51 and 9.17.
 
 ## The two numbers
 

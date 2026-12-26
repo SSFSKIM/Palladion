@@ -174,11 +174,17 @@ void partsOf(Found found, uint v, CardPlaces places, out CardParts to) {
     to.place[0] = keySheet, to.place[1] = keyLow, to.place[2] = keyHigh;
     to.of[0] = uint4(0u), to.of[1] = uint4(0u);
     if (sheet == low && low == high) {  // nearly everywhere
+        const Source from = sourceOf(r, found.at, found.over, found.layer, found.near, kNowhere);
         float4 c;
-        float3 d;
-        float3 across, down;
-        bool shows;
-        readAt<true>(sourceOf(r, found.at, found.over, found.layer, found.near, kNowhere), found.at, c, d, across, down, shows);
+        float3 d = float3(0);
+#ifdef NO_LIGHT
+        float all_;
+        c = float4(shownOf<true>(from, found.at, float2(0), {Take.All, float2(0), 0.0}, all_), 0);
+#else
+        float across, down;
+        bool shows, bare;
+        readAt<true>(from, found.at, c, d, across, down, shows, bare);
+#endif
         to.of[2] = Part(c, d, 0.0).packed();
         return;
     }
@@ -261,6 +267,16 @@ void partsOf(Found found, uint v, CardPlaces places, out CardParts to) {
 // What is seen in the exposure or in each step, of the moments' lights (place_picture.slang: each with its own C). One light for
 // all four of the pixel's places.
 interface ILight { [mutating] void add(uint step, Parts of, float share); }
+#ifdef NO_LIGHT
+struct MeanLight : ILight {
+    float3 all;
+    [mutating] void add(uint step, Parts of, float share) { all += share * of.ow.xyz; }
+};
+struct LightOfSteps : ILight {
+    float3 at[kOverlays];
+    [mutating] void add(uint step, Parts of, float share) { at[step] += share * float(kOverlays) * of.ow.xyz; }
+};
+#else
 struct MeanLight : ILight {
     Parts all;
     [mutating] void add(uint step, Parts of, float share) { gather(all, of, share); }
@@ -269,6 +285,7 @@ struct LightOfSteps : ILight {
     Parts at[kOverlays];
     [mutating] void add(uint step, Parts of, float share) { gather(at[step], of, share * float(kOverlays)); }
 };
+#endif
 // The light of each of `steps` equal parts of the shutter. `moved` becomes true where something of the views moves here.
 // False: both views hide what is here at some moment (never with `again`).
 bool alongCards<let again : bool, L : ILight>(uint tile, uint2 xy, uint steps, inout bool moved, inout L light) {
