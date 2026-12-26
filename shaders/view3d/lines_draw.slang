@@ -175,6 +175,12 @@ Piece vsLine(uint vid : SV_VertexID) {
     o.way = float4(dot(ja.xy, sB0 - Bm), dot(ja.xy, sB1 - Bm), dot(jb.xy, sC0 - Cm), dot(jb.xy, sC1 - Cm));
     o.ja = float4(ja, distance(Bm, Cm)), o.jb = float4(jb, distance(sB0, sC0)), o.lm = float4(nm, dot(nm, Bm), dot(um, Bm));
     o.ends = float4(sb.whole[0], sb.whole[1], sb.arc[0], sb.arc[1]);
+    // What of the piece lies behind the camera is no part of its line's length: it begins as far before its other end as it shows.
+    if (opens.cut.x) o.ends.z += pieceLength(h, v3(b.p0), v3(c.p0), near) - distance(sB0, sC0);
+    if (shuts.cut.x) o.ends.w += pieceLength(h, v3(b.p1), v3(c.p1), near) - distance(sB1, sC1);
+    // One that is behind it all then has as much of its line before it and after it as it has at the other end of the time.
+    if (opens.late > 0.0) o.ends.xz = float2(sb.whole[1] - distance(sB1, sC1) + distance(sB0, sC0), o.ends.w);
+    else if (shuts.late > 0.0) o.ends.yw = float2(sb.whole[0] - distance(sB0, sC0) + distance(sB1, sC1), o.ends.z);
     o.z = float4(bm.z, cm.z, 0.5 * b.width, 0.5 * c.width);
     const float step = 1.0 / float(h->steps), blur = 0.5 * (b.blur + c.blur);
     o.more = float4(distance(sB1, sC1), 0.5 * (shuts.z - opens.z), 0.5 + blur * ((float(g.step) + 0.5) * step - 0.5), 0.5 * blur * step);
@@ -319,9 +325,9 @@ Cover covers(Piece i, float2 x) {
     // While the line's own ends are past the pixel it is not there.
     const float a0 = s0 + i.ends.z, a1 = s1 + i.ends.w, e0 = i.ends.x - a0, e1 = i.ends.y - a1, R = r + 0.5;
     if ((a0 + R < 0.0 && a1 + R < 0.0) || (e0 + R < 0.0 && e1 + R < 0.0)) return o;
-    // How long the line is in the middle: as half-way between, but where the piece's end is the line's.
-    const bool toLast = max(abs(i.ends.x - i.ends.z - i.jb.w), abs(i.ends.y - i.ends.w - i.more.x)) < 0.01;
-    const float begins = 0.5 * (i.ends.z + i.ends.w), whole_ = toLast ? begins + i.ja.w : 0.5 * (i.ends.x + i.ends.y);
+    // In the middle the line is as much shorter than half-way between as this piece of it is; one without ends has none then either.
+    const float shorter = max(i.ends.x, i.ends.y) >= kEndless ? 1.0 : clamp(i.ja.w / max(0.5 * (i.jb.w + i.more.x), 1e-3), 0.0, 4.0);
+    const float begins = 0.5 * (i.ends.z + i.ends.w) * shorter, whole_ = 0.5 * (i.ends.x + i.ends.y) * shorter;
     const float fromStart = sm + begins, toEnd = whole_ - fromStart;
     const float2 begun = above(a0 + R, fromStart + R, a1 + R), over_ = above(e0 + R, toEnd + R, e1 + R);
     const float l0 = max(max(begun.x, over_.x), i.during.x), l1 = min(min(begun.y, over_.y), i.during.y);
@@ -351,14 +357,19 @@ Cover covers(Piece i, float2 x) {
     }
     if (p1 < p0) p0 = p1 = near;
     if (twice && p0 < gap.x) p1 = min(p1, gap.x);
+    // One that turns round, or goes through a point, shows as it is in the longer part of that time before the middle or after it.
+    float2 then_ = float2(p0, p1);
+    if (bends && p0 < 0.5 && p1 > 0.5) then_ = 1.0 - p0 >= p1 ? float2(p0, 0.5) : float2(0.5, p1);
 #else
     float p0 = t0, p1 = t1;
     if (abs(d1 - d0) > 1e-3) {
         const float q0 = (-R - d0) / (d1 - d0), q1 = (R - d0) / (d1 - d0);
         p0 = clamp(min(q0, q1), t0, t1), p1 = clamp(max(q0, q1), t0, t1);
     }
+    const float2 then_ = float2(p0, p1);
 #endif
-    const float tm = 0.5 * (p0 + p1), at_ = then(s0, sm, s1, tm, bends), am = at_ + lerp(i.ends.z, i.ends.w, tm), len = max(then(i.ends.x, whole_, i.ends.y, tm, bends), 0.0), reach = 0.5 * max(1.0, abs(a1 - a0) * (p1 - p0));
+    const float lasts = then_.y - then_.x, tm = 0.5 * (then_.x + then_.y), side = bends ? sideOf(tm < 0.5 ? i.l0.xy : i.l1.xy, i) : 1.0;  // its way along itself is the other one, too, where it has turned
+    const float at_ = then(s0, side * sm, s1, tm, bends), am = at_ + then(i.ends.z, begins, i.ends.w, tm, bends), len = max(then(i.ends.x, whole_, i.ends.y, tm, bends), 0.0), reach = 0.5 * max(1.0, abs(a1 - a0) * lasts);
     const uint kind = len < 1.0 ? 1u : i.flags >> LINE_CAP & 3u;  // a point is round
     float w = 2.0 * r, share = 1.0, disc = -1.0, wide = 0.0;
     float past = am < 0.0 ? am : max(am - len, 0.0), left = 1.0, round = 1.0;  // which way, too
@@ -377,7 +388,7 @@ Cover covers(Piece i, float2 x) {
     // Of a thin round end the line is thinner there and the pixel has less along it, both together as much (a third and two
     // thirds are nearest to a round end); a wide one that hardly moves is a disc past the line's end.
     if (left < 1.0) {
-        wide = smoothstep(0.7, 1.4, r) * (1.0 - smoothstep(0.25, 1.0, max(abs(a1 - a0), abs(d1 - d0)) * (p1 - p0)));
+        wide = smoothstep(0.7, 1.4, r) * (1.0 - smoothstep(0.25, 1.0, max(abs(a1 - a0), abs(d1 - d0)) * lasts));
         const float third = pow(max(left, 0.0), 1.0 / 3.0), full = past != 0.0 ? 0.0 : wide;
         w *= lerp(1.0, lerp(third, 1.0, full), round), share *= lerp(1.0, lerp(third * third, 1.0, full), round);
         wide *= round;
@@ -398,7 +409,7 @@ Cover covers(Piece i, float2 x) {
             const float part = swept(b, h.x + h.y * from, h.x + h.y * to, 0.5 * w) * 4.0 * (to - from);
             // Its line's other pieces pass there before it and after it. Over one another they leave what the line as a whole leaves, of which this
             // piece has its share.
-            const float first = max(l0, 0.25 * float(q)), last = min(l1, 0.25 * float(q + 1u));
+            const float first = max(max(l0, 0.25 * float(q)), q >= 2u ? gap.y : 0.0), last = min(min(l1, 0.25 * float(q + 1u)), q < 2u ? gap.x : 1.0);
             const float whole = last - first > to - from ? min(swept(b, h.x + h.y * first, h.x + h.y * last, 0.5 * w) * 4.0 * (last - first), 0.98) : part;
             o.parts[q] = whole > part ? 1.0 - pow(1.0 - whole, part / whole) : part;
         }
