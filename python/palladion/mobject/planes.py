@@ -213,17 +213,21 @@ def refuse_paints(h, word: str, site) -> None:
     from .world import _below
 
     tops = [] if isinstance(h, _Level) else family_nodes([h], word)
+    only = tops[0] if len(tops) == 1 else None  # whose light and blend are the layer's
     for n in [n for top in tops for n in _below(top)]:
         part = next((m for m in h.get_family()[1:] if m.node is n), None)
-        for use in (getattr(n, "fill_paint", None), getattr(n, "stroke_paint", None), getattr(n, "shader", None), getattr(n, "edge", None)):
+        light = [fold(v) for v in (n.base("brightness"), *(c.end[0] for c in n.clips("brightness") if isinstance(c.end, tuple)))
+                 ] if n is not only and hasattr(type(n), "brightness") else []
+        shines = "brightness" if any(is_expr(v) or v > 1 for v in light) else None
+        for use in (getattr(n, "fill_paint", None), getattr(n, "stroke_paint", None), getattr(n, "shader", None), getattr(n, "edge", None), shines):
             if use is None:
                 continue
-            kind = type(getattr(use, "node", use)).__name__
+            kind = use if use == "brightness" else type(getattr(use, "node", use)).__name__
             what, instead = _NOT_YET.get(kind, (None, None))
             if what is not None:
                 from .world import _refuse
 
-                _refuse(f"{word}(...): {named(h)}{'' if part is None else f', by {named(part)} in it,'} is drawn with {what}, and on a plane only fills and strokes of one colour are drawn yet: {instead}. "
+                _refuse(f"{word}(...): {named(h)}{'' if part is None else f', by {named(part)} in it,'} is drawn with {what}, and on a plane only fills and strokes of one colour, no brighter than white, are drawn yet: {instead}. "
                         "Upright, `x.at_distance(d)` and `x.stand_on(ground)`, it is drawn as it is", site)
 
 

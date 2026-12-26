@@ -399,6 +399,11 @@ def test_what_a_layer_holds_is_looked_at_and_its_blend_is_that_of_the_whole() ->
     assert held is not node and (node.blend, held.blend) == (fb.BlendMode.Multiply, fb.BlendMode.Normal)
     with pytest.raises(DiagnosticError, match="blend"):
         scene(P.Layer(card(), blend="screen").lay_flat(below=1)).to_wire()
+    pool = card().set_brightness(2.5).lay_flat(below=1)
+    r = Record(scene(pool))
+    assert (r.layer(pool).base("brightness"), pool.node.base("brightness")) == (2.5, 1)
+    with pytest.raises(DiagnosticError, match="brighter than white"):
+        P.VGroup(card(), card().set_brightness(2)).lay_flat(below=1)
 
 
 def test_a_copy_of_a_part_begins_where_the_whole_has_come() -> None:
