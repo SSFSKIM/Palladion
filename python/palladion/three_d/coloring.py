@@ -218,8 +218,7 @@ class SurfaceHandle(Deep, SpaceHandle):
         self.node.cut_color, self._style["cut_color"], self.node.inside = srgb_to_linear(color), color, None
 
     def _put_matter(self, matter) -> None:
-        self.node.inside = matter._inside()
-        self.node._props.pop(self.node.__class__.cut_color.pid, None)
+        self.node.made_inside(matter._inside())
         self._style.pop("cut_color", None)
 
     @property
