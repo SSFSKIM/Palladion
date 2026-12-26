@@ -92,7 +92,7 @@ frame_snapshot.cpp	d416028412cd3e972fbc1be17e267c8a
 # C12-densities (schema 77): a Cloud stands by the rows of its table as a Copies does (NodePrep::uses_rows), in static_path.cpp, the
 # read graph, varies.cpp and presence.cpp alike; and its Age and its rows are read at the opening like all of a Density.
 # C5 (schema 82): RestSize and InsideShare are read at the opening like the rest of a Surface's look; varies.cpp asks read_at_opening.
-static_path.cpp	84a5e3be31f08777c1b3a3fabe52204c
+static_path.cpp	2d13fb1e8cb9c533c880f60ae8ca6894
 # PC read (schema 76): a read of a rig's number waits for the inputs that reach it (rig_waits), and a surface that a rig bends for all that
 # its rig is told; varies.cpp takes such a read as one that varies always.
 # C7 (schema 76): a Seen read waits for the eye that it asks of, a view's where it names one (Read.frame); what varies takes a
@@ -141,7 +141,7 @@ facts_through_reads	68c9757661347612169bef00115c0211
 # C12-densities (schema 77): a Cloud's step waits for its table's rows and for where the table stands, as a Copies' does (uses_rows).
 # C5 (schema 82): a Surface's paint waits for the values of its Inside and of that one's Matter, as for its own Shader's; varies.cpp
 # follows them by the same graph.
-read_graph	6269c606e107f7388e236e4caf0a0d49
+read_graph	84aaee1e80074ca99f2e717385790b6f
 point_frames	101ec5061942aee0956cf735db185722
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

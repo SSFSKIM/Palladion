@@ -109,4 +109,4 @@
 #     that Params doesn't declare. And what a body names as its inside: Inside, Surface.inside, Surface.at_rest and RestSize,
 #     and InsideShare with its image, SurfaceMapKind.Inside.
 version = 82
-fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"
+fingerprint = "888eef3319785a8f5c2f701b65dd2ad3f594829ba557056b84386fad56cf1b67"
