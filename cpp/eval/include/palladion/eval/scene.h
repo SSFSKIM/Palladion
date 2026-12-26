@@ -209,6 +209,7 @@ struct NodeGeometry {
                    // the scene sees the whole curve
     Mesh,          // a MeshData resource of the package
     Kernel,        // a ParametricSurface: an ExprGraph resource the evaluator derived (resource())
+    Shape,         // a SampledMesh: `resource` is its ShapeMesh, and `along` where it stands along its samples
     Trail,         // a StepTrail (C3 V7, trail.h): a range of its polyline (`resource`, Baked.trails'), not
                    // its points: segments `first`..`last` (nothing when `last` is 0), then the head point's
                    // LineTo where `head` is set; drawn by its hash where whole, else materialised
@@ -223,6 +224,7 @@ struct NodeGeometry {
   bool head = false;
   std::array<double, 2> head_point{};
   Bounds window_bounds{};
+  double along = 0;  // Shape: in samples from the first; between two of them the share of the way is its fraction
 };
 
 /// A definition as its user paints with it at an instant (package.fbs PaintUse), a gradient's degenerate cases taken as

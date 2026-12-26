@@ -40,6 +40,7 @@
 #include "palladion/eval/reads.h"
 #include "palladion/eval/scales.h"
 #include "palladion/eval/scene.h"
+#include "palladion/eval/sent_light.h"
 #include "palladion/eval/tables.h"
 #include "palladion/eval/trail.h"
 #include "palladion/ir/footage.h"
@@ -60,7 +61,7 @@ inline constexpr std::span<const S::PropertyId> kLinearProps = std::span(kTransf
 /// The properties that can change a node's points besides its Choice: with its world transform and its geometry's own
 /// expressions, what a box read depends on.
 inline constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
-                                                   S::PropertyId::DashOffset, S::PropertyId::Geometry};
+                                                   S::PropertyId::DashOffset, S::PropertyId::Geometry, S::PropertyId::SampleTime};
 inline constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::Opacity,
                                                 S::PropertyId::StrokeScale, S::PropertyId::Brightness};
 
@@ -291,15 +292,6 @@ struct TimeDomain {
   std::vector<std::uint32_t> takes;
 };
 inline constexpr std::uint32_t kHere = 0xFFFFFFFFu;
-
-/// What an automatic fill reads of the scene's surfaces as it starts (package.fbs Light).
-struct FillSurfaces {
-  bool automatic = false;
-  std::array<double, 3> color{};
-  double area = 0;
-  std::array<double, 3> middle{};
-  double reach = 0;
-};
 
 /// The definition that a fill, a stroke or a surface's map uses (package.fbs PaintUse), and whether it lies in the node's box.
 struct PaintPrep {
@@ -629,6 +621,22 @@ struct NodePrep : SourcePrep {
   bool surface_varies = false;
   bool surface_time = false;  // it reads time, itself or through a read (K1.e)
   KernelInfo kernel;
+  /// A mesh whose points are given over time (package.fbs SampledMesh).
+  struct ShapePrep {
+    std::vector<ir::Hash> blocks;  // the blobs' SHA-256, sample after sample
+    std::vector<Bounds> boxes;
+    std::vector<std::array<double, 3>> fastest;  // ShapeSample.fastest of each
+    std::int64_t step = 0;         // flicks
+    bool carried = false;
+    float uv_area = 0;             // SampledMesh.uv_area
+    std::uint32_t points = 0, vertices = 0, triangles = 0;
+    /// Where it stands so many seconds along its samples, counted in samples; at the first before it, and the last after it.
+    double along(double seconds) const;
+    /// The box round it there: between two samples as far between their boxes, and wider by what their speeds carry it past.
+    Bounds box(double along) const;
+  };
+  std::shared_ptr<const ShapePrep> shape;
+  std::uint32_t shape_value = kNone;  // which of its values its colour by value follows
   /// A Surface coloured by value (package.fbs ColorBy), its range found where the build found it.
   struct ColorByPrep {
     S::SurfaceValue value = S::SurfaceValue::Z;
@@ -650,6 +658,7 @@ struct NodePrep : SourcePrep {
     float width = 0;
   };
   std::optional<LinesPrep> lines;
+  bool overlaid = false;  // a Surface that states what lies over it or how its gloss is drawn out (Coat to SheenRoughness), or an image of it
 
   bool glyph = false;  // a Glyph node (glyph_nodes.h)
   std::vector<GlyphPrep> glyph_prep;  // per choice: [0] its own item, [k] alternates[k - 1]'s
@@ -824,6 +833,7 @@ struct NodePrep : SourcePrep {
   bool pictured = false, sourced = false, whole = false;
   bool layered = false;   // it has entries in Node.world (LayerPrep)
   bool in_layer = false;  // it or a node above it has
+  bool stood_for = false;  // it lies under a point of light that is drawn as a density: never visible
   bool in_paint_box() const {
     return any_paint([](const PaintPrep& use) { return use.box; });
   }
@@ -844,7 +854,10 @@ struct NodePrep : SourcePrep {
   std::int32_t clip = -1, mask = -1;
   S::BlendMode draw_blend() const { return picture ? S::BlendMode::Normal : blend; }
 
-  bool double_sided = false;
+  bool double_sided = false, closed = false;  // a Surface's; closed only where it is not double_sided (inside.h)
+  Bounds closed_box;                          // of a closed one that is a side of something: round the whole; else empty
+  /// The box that the camera is in or not, of a closed one, `n`.
+  const Bounds& closed_in(const EvaluatedNode& n) const { return closed_box.empty() ? n.local_bounds : closed_box; }
   bool body = false;                   // a Surface that bounds a body, or is the first of those that do together
   std::uint32_t body_with = kNone;     // of another of them, that first one
   std::vector<std::uint32_t> cut_by;   // the Cutters that act on the node, by itself and all above it, ascending
@@ -852,11 +865,13 @@ struct NodePrep : SourcePrep {
   S::Projection projection = S::Projection::Perspective;
   S::LightKind light = S::LightKind::Directional;
   bool casts_shadows = false;  // a Surface or a Light: package.fbs
+  float lights_others = 1;     // a Surface
   float angular_size = 0, width = 0, height = 0;
   bool two_sided = false;
+  bool parted = false;          // a Light that states its LightSpecular or LightDiffuse; a track may move them as well
   std::int32_t stands_in = -1;  // a Ball's, a node; or -1
   bool houses = false;          // some Ball stands in the node
-  FillSurfaces surfaces;  // a Fill's
+  bool automatic = false;  // a Fill's
   struct SkyImage {
     ir::Hash image;
     bool seen = true;
@@ -1243,6 +1258,7 @@ struct SceneEvaluator::Impl {
   std::shared_ptr<const RowTables> rows;  // of a package with copies or lines in space
   /// Of a package with copies whose rows are worked out here: `content` without what lies below them, whose box is the copies'.
   std::vector<std::vector<std::uint32_t>> uncopied;
+  std::shared_ptr<const SentLight> sent;  // what the surfaces send on, where the build measured it
   std::vector<NodeFacts> facts;  // of the graph's nodes (validate)
   std::vector<NodePrep> nodes;
   LampReach lamp_reach;
@@ -1379,16 +1395,22 @@ struct SceneEvaluator::Impl {
   /// A light with a picture, or -1: no snapshot holds one.
   std::int32_t sky_picture = -1;
   /// Whether the camera sees it, wherever it is visible.
+  bool draws_3d() const;
   bool sees_sky() const { return sky_picture >= 0 && nodes[std::size_t(sky_picture)].sky_image->seen; }
   /// It has a Density, a Lines (which has `rows`), or a Cutter, and none holds any of them either.
   bool densities = false, space_lines = false;
   bool cutters = false;
+  /// Whether node i is a density that is drawn. A point of light is one in a scene in space; in a flat one, and among layers in the
+  /// world, the drawing under it is.
+  bool holds_density(std::size_t i) const { return nodes[i].kind == schema::NodeKind::Density && (nodes[i].density.kind != schema::DensityKind::Point || (camera >= 0 && !in_world)); }
   /// A surface's material is a shader's, which none holds either.
   bool materials = false;
+  /// A mesh whose points are given over time, which none holds either.
+  bool shapes = false;
   /// It has a ColorScale, whose colours on a surface none holds either; and one of which some value has no colour, so that a
   /// colour that is no number is one that nothing is painted in.
   bool scales = false, colourless = false;
-  bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !densities && !cutters && !scales && sky_picture < 0; }
+  bool has_snapshots() const { return !pictures && !effects && !materials && !shapes && !rows && !densities && !cutters && !scales && sky_picture < 0; }
   /// The scene's FrameFinish node, or -1; and by entity, whether that is of what it says is fixed to the frame (finish.h
   /// over_finish), empty for none.
   std::int32_t finish = -1;
@@ -1399,6 +1421,7 @@ struct SceneEvaluator::Impl {
   std::vector<std::uint32_t> fixes_entity;
   /// The mark of every frame of the scene (finish.h may_pass_white), and whether one may have grain.
   bool above_white = false, grain = false;
+  bool overlaid = false;  // some surface is (NodePrep::overlaid)
   /// The mark of its overlays (finish.h may_shine); and the light of a draw in one: no more than white without it, and never
   /// more of what is fixed over the finish.
   bool shines = false;

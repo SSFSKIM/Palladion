@@ -167,9 +167,9 @@ class Curve3D(LineHandle):
     share.value)` keeps as much of it as a value says."""
 
     def __init__(self, curve, t_range=(0, 1), thickness=None, color=None, *, stroke_width=None, closed: bool = False, smooth: bool = True,
-                 samples: int | None = None, metalness=None, roughness=None, emission=None, emission_strength=1, unlit: bool | None = None,
+                 samples: int | None = None, metalness=None, roughness=None, specular=None, emission=None, emission_strength=1, unlit: bool | None = None,
                  blend: str | None = None, motion_blur=None, smears: bool | None = None, cap_style=None, casts_shadows: bool | None = None,
-                 inside=None, key: str | None = None):
+                 lights_others: float | None = None, inside=None, key: str | None = None):
         what = type(self).__name__
         if samples is not None and (isinstance(samples, bool) or not isinstance(samples, (int, np.integer)) or samples < 1):
             _refuse(f"{what}(samples={samples!r}): how many pieces it is drawn in, a whole number of at least 1")
@@ -183,17 +183,20 @@ class Curve3D(LineHandle):
             rows, closed = self._rows_of(curve, t_range, samples, what) if callable(curve) else self._rows_through(curve, closed, smooth, what)
             self._draw(rows, closed=closed, color=color, default=PURE_YELLOW, stroke_width=stroke_width, emission=emission,
                        emission_strength=emission_strength, unlit=unlit, blend=blend, motion_blur=motion_blur, smears=smears, cap_style=cap_style,
-                       casts_shadows=casts_shadows, key=key, roughness=roughness, metalness=metalness, inside=inside)
+                       casts_shadows=casts_shadows, key=key, roughness=roughness, metalness=metalness, specular=specular, lights_others=lights_others,
+                       inside=inside)
             return
         if stroke_width is not None:
             refuse_two_widths(what)
         refuse_of_a_line(what, blend=blend, motion_blur=motion_blur, smears=smears, cap_style=cap_style)
         r = _size(thickness, what, "thickness")
-        look = dict(casts_shadows=casts_shadows is None or casts_shadows, key=key, type_name=what)
+        look = dict(casts_shadows=casts_shadows is None or casts_shadows, lights_others=1 if lights_others is None else lights_others, key=key,
+                    type_name=what)
         node = self._of_function(curve, t_range, r, samples, look, what) if callable(curve) else self._of_points(curve, r, closed, smooth, look, what)
         surface_color(node, what, color=color, default=PURE_YELLOW, color_by=None, palette=None, color_range=None)
         finish(node, what, metalness=0.0 if metalness is None else metalness, roughness=0.5 if roughness is None else roughness,
-               emission=emission, emission_strength=emission_strength, unlit=bool(unlit))
+               specular=1.0 if specular is None else specular, emission=emission, emission_strength=emission_strength, unlit=bool(unlit))
+        node.mathematics = "formula" if callable(curve) else "body"
         super().__init__(node)
         if inside is not None:
             self.inside = inside
@@ -244,7 +247,7 @@ class Curve3D(LineHandle):
         """The mesh of a tube along straight pieces."""
         self._line = line, r, shapes.sides_for(r), closed, shares
         self._through = line, closed
-        node = Surface(mesh=tubes.tube(*self._line[:4]).mesh, **look)
+        node = Surface(mesh=tubes.tube(*self._line[:4]).mesh, shuts=True, **look)
         node.closed = True
         return node
 
@@ -262,7 +265,7 @@ class Curve3D(LineHandle):
         self._curve = t.traced, *t.span
         self._formula = lambda start, end: _tube(t.traced, slope, t.at, r, n, away, start, end)
         node = Surface(self._formula(0.0, 1.0), u_range=(0, 1), v_range=(0, 1), samples=(n + 2 * _ENDS + 1, sides + 1),
-                       double_sided=False, **look)
+                       shuts=True, **look)
         node.tube = self._formula  # what a part of it is made by (`lines.bind`)
         return node
 
@@ -304,13 +307,14 @@ class Curve3D(LineHandle):
         self._all_points = self._points()
         start, rest, pieces = tubes.stretches(*line)
         whole = {name: tuple(node.read(name, i) for i in range(n)) for name, n in
-                 (("base_color", 3), ("emission", 3), ("metalness", 1), ("roughness", 1))}
+                 (("base_color", 3), ("emission", 3), ("metalness", 1), ("roughness", 1), ("specular", 1))}
 
         def below(shape, key):
-            part = Surface(mesh=shape.mesh, casts_shadows=node.casts_shadows, key=key, type_name="Stretch")
+            part = Surface(mesh=shape.mesh, shuts=True, casts_shadows=node.casts_shadows, lights_others=node.lights_others, key=key, type_name="Stretch")
             part.base_color, part.emission = whole["base_color"], whole["emission"]
-            part.metalness, part.roughness = whole["metalness"][0], whole["roughness"][0]
-            part.shader = node.shader
+            for name in ("metalness", "roughness", "specular"):
+                setattr(part, name, whole[name][0])
+            part.shader, part.mathematics = node.shader, node.mathematics
             node.add(part)
             return part
 
@@ -320,6 +324,13 @@ class Curve3D(LineHandle):
             part.translation, part.rotation = tuple(piece.place), matrix_quaternion(piece.turn)
             part.scale = (0.0, 0.0, 0.0)
             self._stretches.append((shares[int(piece.first)], shares[int(piece.last)], part))
+        # The camera is in the tube or not, and in no part of it alone: each has the box round all of it.
+        low, high = self._all_points.min(axis=0), self._all_points.max(axis=0)
+        corners = np.array([[(low, high)[k >> a & 1][a] for a in range(3)] for k in range(8)])
+        node.closed_box = self._rest.closed_box = (*low, *high)
+        for piece, (*_, part) in zip(pieces, self._stretches, strict=True):
+            own = (corners - np.asarray(piece.place)) @ np.asarray(piece.turn)
+            part.closed_box = (*own.min(axis=0), *own.max(axis=0))
         node.mesh, node.closed = start.mesh, False  # it is drawn in parts from here on, none of them shut
 
 

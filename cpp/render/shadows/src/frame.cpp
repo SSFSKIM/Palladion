@@ -194,7 +194,8 @@ Movers movers(const scene::FrameDescription& d, std::uint32_t step) {
         if (scene::rows_move(w) || by_place) out.any = out.copies = true;
         continue;
       }
-      const bool by_shape = w.kind == scene::Draw3::Kind::Kernel && w.kernel.params.size() > w.kernel.leaf_count;
+      const bool by_shape = (w.kind == scene::Draw3::Kind::Kernel && w.kernel.params.size() > w.kernel.leaf_count) ||
+                            (w.kind == scene::Draw3::Kind::Shape && w.shape->at.size() > 1);
       if (by_shape) out.shapes.push_back(first + k);
       else if (by_place) out.draws.push_back(first + k);
       out.any |= by_place || by_shape;
@@ -264,11 +265,22 @@ std::vector<std::uint32_t> lights_of(const scene::Scene3& s, std::span<const std
   return out;
 }
 
+bool lamps_move(const scene::FrameDescription& d) {
+  return std::ranges::any_of(d.scene3->lamps, [&](const scene::Lamp& l) {
+    if (!l.casts_shadows) return false;
+    const CastLamp first = cast_lamp(l, 0);
+    for (std::uint32_t k = 1; k < scene::scene3_steps(d); ++k)
+      if (const CastLamp then = cast_lamp(l, k); std::memcmp(&then, &first, sizeof first) != 0) return true;
+    return false;
+  });
+}
 std::vector<std::uint32_t> answering(const scene::Scene3& s) {
   std::vector<std::uint32_t> out;
+  bool copies = false;
   s.each_draw([&](std::uint32_t i, const scene::Draw3& d) {
-    if (scene::answers_light(d)) out.push_back(i);
+    if (scene::answers_light(d)) out.push_back(i), copies |= bool(d.copied);
   });
+  if (copies) out.push_back(s.draw_count);  // what view3d::chunk_draws says of every copy, whichever draw's it is
   return out;
 }
 std::size_t answers_bytes(std::size_t chunks) { return aligned(4 * chunks); }

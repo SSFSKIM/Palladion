@@ -187,6 +187,7 @@ std::vector<ir::Hash> OpenedScene::meshes() const {
 }
 
 bool OpenedScene::may_finish() const { return impl_->e->finish >= 0 || impl_->e->above_white; }
+bool OpenedScene::may_layer() const { return impl_->e->overlaid; }
 bool OpenedScene::has_finish() const { return impl_->e->finish >= 0; }
 bool OpenedScene::draws_3d() const { return impl_->evaluator->draws_3d(); }
 bool OpenedScene::has_world() const { return impl_->e->in_world; }
@@ -328,7 +329,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     if (p.kind == schema::NodeKind::Light) o.lights.push_back(i);
     if (p.kind == schema::NodeKind::Cutter) o.cutters.push_back(i);
     if (p.body_with != eval::kNone && !std::ranges::binary_search(o.joints, p.body_with)) o.joints.insert(std::ranges::upper_bound(o.joints, p.body_with), p.body_with);
-    if (p.kind == schema::NodeKind::Density) o.densities.push_back(i);
+    if (e.holds_density(i)) o.densities.push_back(i);
     if (p.space_lines) o.lines.push_back(i);
   }
   const std::span<const char> varying = o.varies->nodes_varying();
@@ -769,6 +770,7 @@ std::shared_ptr<const detail::ResidentHold> OpenedScene::Impl::hold(std::shared_
   epoch = resident_epoch.load(std::memory_order_relaxed);
   h->generation = resident_set;
   h->held3.resize(parts3.parts.size());
+  h->inside3.resize(parts3.parts.size());
   h->held_cards.resize(card_roots.size());
   resident_holds.push_back(h);
   return h;

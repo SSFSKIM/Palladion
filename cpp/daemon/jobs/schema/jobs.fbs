@@ -45,6 +45,9 @@ table RenderSettings {
   // Where the edges of things that move in 3D are developed place by place (preset.fbs, MovingPlaces: "resting", "full",
   // "none"); empty is the preset's.
   moving_places: string;
+  // Not 0: a 3D picture with all of its light, each way of it followed to its end, by so many samples a pixel (cpp/render/traced).
+  // By the frame loop on Vulkan with rays; a frame that has what isn't followed yet is refused by name. No video job takes it yet.
+  light_samples: uint;
 }
 
 // A package by its file. `hash` as BuildReply.package_hash reports it.

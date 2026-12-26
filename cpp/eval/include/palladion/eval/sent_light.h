@@ -1,0 +1,88 @@
+// The light that a scene's surfaces send on, measured when its package is built: rays from what the camera sees gather, over
+// every bounce, how much of each lamp's, of the sky's and of what shines by itself comes back from things there.
+//
+// What a frame shades by is a few places in the world, each with five numbers a colour: what a surface that faces `n` there
+// gets is x + yzw . n, and between the places it is the nearer ones' most (sent_weight). The numbers are for each light by
+// itself and for one unit of it, so a lamp that dims or changes its colour needs no measuring again; what moves does, at a few
+// moments, and between two of them the numbers go over evenly.
+//
+// That is for a surface that is wholly open. The fifth number is what a hollow lacks of it, times what it doesn't keep of light
+// that is even (lifted): how dark hollows are is measured too, as places in one already are in its shade.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "palladion/ir/container.h"
+#include "palladion/ir/diagnostics.h"
+#include "palladion/ir/schema.h"
+#include "palladion/eval/time.h"
+
+namespace palladion::eval {
+
+struct SentLight {
+  /// What a column of numbers is for one unit of.
+  enum class Of : std::uint8_t {
+    Lamp,                       // `node`: a sun's lux, a panel's lumens, of each colour
+    Overhead, Horizon, Ground,  // what the skies and environments have there together
+    Glow,                       // what shines by itself, but for each Shine, as it does at the moment
+    Even,                       // light that comes evenly from far off, of which this counts what arrives too
+    Shine,                      // `node`: a surface whose emission changes, for each unit of it
+  };
+  struct Light {
+    Of of = Of::Glow;
+    std::uint32_t node = 0;
+    bool operator==(const Light&) const = default;
+  };
+  static constexpr std::size_t kNumbers = 5;
+  using Place = std::array<std::array<float, kNumbers>, 3>;  // for red, green and blue
+
+  std::vector<std::array<double, 3>> places;  // in the world
+  std::vector<float> reaches;                 // how far each of them does, about
+  double near = 1.2;                          // within which what stands near a surface keeps some of it off, in the world's units
+  std::vector<Light> lights;
+  std::vector<std::int64_t> frames;  // the moments, ascending
+  std::vector<Place> numbers;        // by moment, then light, then place
+  /// Stretches in which nothing that the numbers follow moves, the first and the last frame of each, ascending: there they keep
+  /// still, so that frames which are alike are alike in this light, too.
+  std::vector<std::array<std::int64_t, 2>> rests;
+
+  /// The moments between which a time lies, and how far on it is from the first to the next: by the time in which something moves.
+  struct Between {
+    std::size_t one = 0, next = 0;
+    double share = 0;
+  };
+  Between between(const FrameGrid& grid, std::int64_t time) const;
+
+  const Place& at(std::size_t moment, std::size_t light, std::size_t place) const { return numbers[(moment * lights.size() + light) * places.size() + place]; }
+};
+
+struct SentLightOptions {
+  unsigned threads = 0;
+  std::uint32_t most_places = 64;
+  std::uint32_t most_moments = 24;
+  std::uint32_t still = 16384, moving = 2048, rays = 16;  // the points of a scene that keeps still, those of each moment of another, and the rays of a point
+  std::uint32_t check = 0;                               // rays of each of a few thousand other points, by which `times->against` is found
+  /// Seconds that each part took, for who times a build.
+  struct Times {
+    double gathered = 0, traced = 0, fitted = 0;
+    std::uint32_t triangles = 0, points = 0, moments = 0;
+    double middle = 0;            // of the ways from a surface to what is there, the middle one
+    std::vector<double> nears;    // what is missing with 16 places, by the shares of that which `near` was tried at
+    std::vector<double> lacked;   // about how many codes of 255 are missing with 1, 4, 16, ... places, the rays' own chance with them
+    std::vector<double> against;  // and with `check` of each moment by itself, with nearly none of that
+  }* times = nullptr;
+};
+
+/// Whether a package's lights ask for it: one with an automatic fill, or a sky or an environment that casts shadows.
+bool wants_sent_light(const schema::ScenePackage& package);
+/// Of a package with its other bakes. No places where the camera sees nothing that is lit.
+std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagnostics& diagnostics, const SentLightOptions& options = {});
+
+/// The one that a built package holds; null where it has none. An error where it is not one that a build writes.
+std::shared_ptr<const SentLight> held_sent_light(const ir::Container& package, std::string& error);
+
+}  // namespace palladion::eval

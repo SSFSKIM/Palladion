@@ -33,10 +33,11 @@ namespace palladion::render::loop::test {
 inline constexpr char kLightRead[] = "loop.check.light";
 
 /// What is drawn. `records`: the small picture as the drawing step gives it; without, engine.finish.source makes it.
-/// `fixed`: motion.overlay.v1's four words a pixel.
+/// `fixed`: motion.overlay.v1's four words a pixel; and `over`, of what lies over the light, whose lamps the small picture is
+/// made from too.
 struct FinishShot {
   const reference::Light* light = nullptr;
-  std::vector<std::uint32_t> records, fixed;
+  std::vector<std::uint32_t> records, fixed, over;
   Finish finish;
   FinishFrame frame;
   bool halves = false;      // an author's effect that changes nothing stands between the finish's halves
@@ -120,7 +121,11 @@ inline graph::Implementation light_fixture(bool joined) {
   };
   return i;
 }
-// What is fixed to the frame.
+inline const ir::Hash kOver = {1};  // of the two overlays' nodes
+inline const std::vector<std::uint32_t>& overlay_of(const graph::Node& n, const void* frame) {
+  return n.params[0] == graph::Value::of(kOver) ? shot_of(frame).over : shot_of(frame).fixed;
+}
+// What is fixed to the frame, and what lies over the light.
 inline graph::Implementation fixed_fixture() {
   using namespace graph;
   Implementation i;
@@ -144,14 +149,17 @@ inline graph::Implementation fixed_fixture() {
   };
   i.exec.sizes = [](const SizeContext& c) {
     Sizes s;
-    s.slots = {shot_of(c.frame).fixed.size() * 4};
+    s.slots = {overlay_of(*c.nodes[0], c.frame).size() * 4};
     return s;
   };
-  i.exec.cpu = [](const CpuContext& c) { std::memcpy(c.stream[0].data(), shot_of(c.frame).fixed.data(), shot_of(c.frame).fixed.size() * 4); };
+  i.exec.cpu = [](const CpuContext& c) {
+    const auto& words = overlay_of(*c.nodes[0], c.frame);
+    std::memcpy(c.stream[0].data(), words.data(), words.size() * 4);
+  };
   i.exec.record = [](RecordContext& c) {
     auto* e = c.open();
     if (!e) return;
-    const std::uint32_t words = std::uint32_t(shot_of(c.frame).fixed.size());
+    const std::uint32_t words = std::uint32_t(overlay_of(*c.nodes[0], c.frame).size());
     const LightPush p{0, e->address(c.uses[0][0]), e->address(c.uses[1][0]), c.width, c.height, words, 0, 0};
     e->dispatch(c.pipelines[0], &p, sizeof p, (words + 63) / 64);
     e->end();
@@ -334,7 +342,8 @@ struct FinishRun {
     NodeRef shown = light;
     if (shot.finished) {
       std::optional<NodeRef> source, fixed;
-      if (shot.finish.spreads() && shot.records.empty()) source = add_finish_source(b, light, shot.finish);
+      if ((shot.finish.spreads() || shot.finish.veils()) && shot.records.empty())
+        source = add_finish_source(b, light, shot.finish, shot.over.empty() ? Input::absent() : Input::of(b.add("engine.overlay2d", {Value::of(kOver), Value::f32s(size)})));
       if (!shot.fixed.empty()) fixed = b.add("engine.overlay2d", {Value::of(ir::Hash{}), Value::f32s(size)});
       shown = add_finish(b, light, source, fixed, shot.finish, shot.frame, shot.halves ? [](NodeRef x) { return x; } : std::function<NodeRef(NodeRef)>{});
     }

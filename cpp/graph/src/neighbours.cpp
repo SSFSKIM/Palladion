@@ -27,14 +27,15 @@ Params with_set(const Node& record, std::uint32_t set) {
 
 bool has_record(const Graph& g) { return record_of(g).has_value(); }
 
-BuildResult beside(const Graph& g, const RegistrySnapshot& registry, std::span<const Neighbour> beside) {
+BuildResult beside(const Graph& g, const RegistrySnapshot& registry, std::span<const Neighbour> beside, std::int64_t frame) {
   const std::optional<std::uint32_t> at = record_of(g);
   if (!at) throw std::invalid_argument("a frame that has no record reads none of the frames beside it");
   const Node& record = g.nodes()[*at];
   GraphBuilder b(registry);
   std::vector<NodeRef> added;
   bool read = false;
-  std::vector<Input> same, other;  // of this frame's content, but its own record; of others'
+  std::vector<Input> same, other;  // of this frame's content; of others'
+  const auto set_at = [&](std::int32_t offset) { return std::uint32_t(((frame + offset) % kRecordSets + kRecordSets) % kRecordSets); };
   for (const Node& n : g.nodes()) {
     if (n.frame || n.context) throw std::invalid_argument("a frame's own graph holds a node of another");
     std::vector<std::vector<Input>> inputs = n.inputs;
@@ -52,11 +53,11 @@ BuildResult beside(const Graph& g, const RegistrySnapshot& registry, std::span<c
     if (own && others) {
       if (!read) {  // for the first of them: all read the same
         read = true;
-        std::map<ir::Hash, std::uint32_t> had{{record.hash, 1}};
+        std::map<std::uint32_t, Input> sets{{set_at(0), Input::of(added[*at])}};
         for (const Neighbour& f : beside) {
           const std::optional<std::uint32_t> theirs = f.graph ? record_of(*f.graph) : std::nullopt;
           const Node& content = theirs ? f.graph->nodes()[*theirs] : record;
-          const std::uint32_t set = had[content.hash]++;
+          const std::uint32_t set = set_at(f.offset);
           if (content.hash != record.hash) {
             other.push_back(Input::frame(f.offset, kRecordPlace, b.graft(*f.graph, kRecordPlace, f.offset, 0, with_set(content, set))));
             continue;
@@ -65,14 +66,15 @@ BuildResult beside(const Graph& g, const RegistrySnapshot& registry, std::span<c
           for (auto& port : reads)
             for (Input& in : port)
               if (in.from == Input::From::Node) in.node = added[in.node.index];
-          same.push_back(Input::of(b.add(record.kind->id, with_set(record, set), std::move(reads))));
+          sets.emplace(set, Input::of(b.add(record.kind->id, with_set(record, set), std::move(reads))));
         }
+        for (const auto& [set, in] : sets) same.push_back(in);
       }
       auto& port = inputs[own->first];
-      port.insert(port.begin() + std::ptrdiff_t(own->second) + 1, same.begin(), same.end());
+      port.insert(port.erase(port.begin() + std::ptrdiff_t(own->second)), same.begin(), same.end());
       inputs[*others] = other;
     }
-    added.push_back(b.add(n.kind->id, n.params, std::move(inputs), n.place));
+    added.push_back(b.add(n.kind->id, &n == &record ? with_set(n, set_at(0)) : n.params, std::move(inputs), n.place));
   }
   if (!read) throw std::invalid_argument("nothing that reads a frame's record reads other frames");
   b.picture(added[g.picture_index()]);

@@ -440,7 +440,7 @@ def _followed(cls: str, lamp):
     """The node of a lamp that a material is told of: a `P.Lamp`'s own, for which its light on solids then stands (`light/lamp.py`)."""
     from palladion.light.lamp import FAR, PANEL, Lamp, told_of
 
-    these = f"of the lamps that light solids: one far away, {FAR}, or a panel, {PANEL}"
+    these = f"of the lamps that light solids: one far away, {FAR}, a panel, {PANEL}, or a ball, `Light(kind=\"ball\")`"
     node = lamp.node if isinstance(lamp, Mobject) else lamp
     if isinstance(lamp, Lamp):
         if lamp._kind == "near":

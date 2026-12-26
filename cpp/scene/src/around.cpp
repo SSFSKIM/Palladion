@@ -50,6 +50,8 @@ AroundTimes::AroundTimes(const OpenedScene::Impl& o, const AroundRules& rules) :
   const eval::FrameGrid& grid = o.evaluator->grid();
   const std::int64_t frames = std::max<std::int64_t>(o.evaluator->duration(), 1);
   per_frame_ = eval::FrameGrid::seconds(grid.frame_start(1)) * 60;
+  sky_ = std::ranges::any_of(o.e->nodes, [](const eval::NodePrep& n) { return n.light == S::LightKind::Sky || n.light == S::LightKind::Environment; });
+  sky_casts_ = std::ranges::any_of(o.e->nodes, [](const eval::NodePrep& n) { return (n.light == S::LightKind::Sky || n.light == S::LightKind::Environment) && n.casts_shadows; });
   place_.assign(o.e->nodes.size(), -1);
   for (const std::uint32_t i : o.parts3.nodes) {
     place_[i] = std::int32_t(surfaces_.size());
@@ -249,7 +251,7 @@ std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, st
     const float alpha = w.translucent ? w.material.base_color[3] : 1;  // what gets through it
     w.material = {};
     w.material.base_color[3] = alpha;
-    w.color_by.reset(), w.lines.reset(), w.vertex_colors = false, w.shader = {}, w.cut_color.reset(), w.inside_of.reset();
+    w.color_by.reset(), w.lines.reset(), w.layers.reset(), w.vertex_colors = false, w.shader = {}, w.cut_color.reset(), w.inside_of.reset();
     // Of its images those that let light through, as Varies::changes_of takes them for its shape: another colour is no other key view.
     std::erase_if(w.maps, [&](const SurfaceMap& m) { return m.kind != S::SurfaceMapKind::Cut && !(w.translucent && m.alpha && m.kind == S::SurfaceMapKind::Color); });
     if (w.copied && w.copied->looks) {
