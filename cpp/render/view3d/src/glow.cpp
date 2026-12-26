@@ -13,10 +13,10 @@
 #include "palladion/ir/look.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_loop_light_shaders.h"
-#include "lines_step.h"
 #include "shutter_step.h"
 
 namespace palladion::render::view3d {
@@ -38,22 +38,16 @@ struct Params {
   float past[2]{};
   std::uint64_t ow = 0, s = 0, edge = 0, glass_near = 0, glass_ow = 0, glass_s = 0, glass_edge = 0, motion = 0, glass_motion = 0, near = 0, away = 0, glass_light = 0, glass_display = 0;
   float range = 0;
-  U pad = 0;
-  std::uint64_t lined = 0;
+  U lines = 0;
+  std::uint64_t lined[loop::kLinedPictures]{};
 };
-static_assert(sizeof(Params) == 224);
-struct LinedRef {  // lined.slang's
-  std::uint64_t light[8], more[2];
-  U pictures = 0, parallel = 0;
-  std::uint64_t depth = 0;
-};
-static_assert(sizeof(LinedRef) == lines_step::kRefBytes && 8 + 2 == loop::kLinedPictures && lines_step::kSlots == loop::kLinedPictures);
+static_assert(sizeof(Params) == 248);
 struct Push {
   std::uint64_t params = 0;
   U row0 = 0, rows = 0;
 };
 static_assert(sizeof(Push) == loop::shaders::push::finish_light::gPush::size);
-constexpr U kHasOverlay = 2, kGlass = 4, kGlassMoves = 8, kAbove = 16, kGlassDisplay = 32, kLines = 64, kLookShift = 8;  // finish_light.slang's
+constexpr U kHasOverlay = 2, kGlass = 4, kGlassMoves = 8, kAbove = 16, kGlassDisplay = 32, kLookShift = 8;  // finish_light.slang's
 constexpr std::uint64_t kSumWords = 10;
 
 constexpr U groups(std::uint64_t n, U size) { return U((n + size - 1) / size); }
@@ -122,7 +116,7 @@ Implementation implementation(bool two) {
   i.exec.sizes = [](const SizeContext& c) {
     Sizes z;
     const std::uint64_t cells = std::uint64_t(groups(c.width, 4)) * groups(c.height, 4);
-    z.slots = {sizeof(Params) + sizeof(LinedRef)};
+    z.slots = {sizeof(Params)};
     if (c.fragment.slots.size() > Sums) z.slots.push_back(cells * kSumWords * 4), z.slots.push_back(std::max<std::size_t>(1, regions::FrameContext::from(c.frame).producers.shutter->motions[0].size()) * 16);
     z.counts = {{"glow.rows", groups(c.height, 4), 1}, {"glow.texels", std::uint64_t(c.width) * c.height, std::uint64_t(c.width) * 4}, {"glow.cells", cells, std::nullopt}};
     return z;
@@ -187,15 +181,9 @@ Implementation implementation(bool two) {
       }
     }
     if (moves) p.sums = e->address(c.uses[use++][0]);
-    LinedRef lined{};
     if (pass == Light && given(Lined)) {
-      const ViewLines& all = *f.producers.lines;
-      for (U which = 0; which < 2; ++which) {
-        for (U k = 0; k < lines_step::kParts; ++k) lined.light[lines_step::kParts * which + k] = handle();
-        lined.more[which] = handle();
-      }
-      lined.pictures = U(all.light) | U(all.shown) << 1, lined.parallel = !all.head.perspective;
-      p.flags |= kLines;
+      for (std::uint64_t& h : p.lined) h = handle();
+      p.lines = U(f.producers.lines->light) | U(f.producers.lines->shown) << 1;
     }
     if (use < c.uses.size()) p.records = e->address(c.uses[use][0]);
     const std::string_view shown = ir::shown_by(f.settings.view_transform, f.description->view->look);
@@ -206,8 +194,7 @@ Implementation implementation(bool two) {
     p.level = n.params[0].f[0], p.exposure = n.params[1].f[0];
     const TableRow row = c.table(*e);
     if (row.bytes.empty()) return e->end();
-    if (p.flags & kLines) p.lined = row.address + sizeof p;
-    std::memcpy(row.bytes.data(), &p, sizeof p), std::memcpy(row.bytes.data() + sizeof p, &lined, sizeof lined);
+    std::memcpy(row.bytes.data(), &p, sizeof p);
     const U across = groups(c.width, 4), down = groups(c.height, 4);
     Push push{row.address, 0, down};
     if (pass == Clear) {

@@ -24,8 +24,8 @@ using shutter_step::U;
 /// it (lines.h.slang's LINE_PARTS); and in a node whose views are given, how the draws move in them.
 inline constexpr U kParts = 4;
 enum Slot : U { Light, LightMore = Light + kParts, Shown, ShownMore = Shown + kParts, kSlots, Motions = kSlots, kGivenSlots = Motions + shutter_step::kViews };
-enum Which : U { DrawLight, DrawShown, Refs, kPasses };
-constexpr const char* kNames[] = {"lines.light", "lines.shown", "lines.refs"};
+enum Which : U { DrawLight, DrawShown, Refs, Mean, kPasses };  // Mean: where the pictures are given out
+constexpr const char* kNames[] = {"lines.light", "lines.shown", "lines.refs", "lines.mean"};
 /// Which of the surfaces' products is the lines'; none where the frame has none.
 std::optional<U> product_of(const graph::NodeShape&, U port);
 inline bool has(const graph::NodeShape& n, U port) { return product_of(n, port).has_value(); }
@@ -37,9 +37,14 @@ struct Where {
   std::optional<std::array<graph::SlotRef, 2>> depths;  // of the views' samples; none where the views are given
   graph::SlotRef lines;                   // the product
   U first = 0;                            // of the slots above
-  bool given_out = false;                 // the pictures are the node's product (loop::kLinedPicture), and none of its slots
-  graph::SlotRef picture(U s) const { return given_out ? graph::SlotRef::output(graph::Port::Main, 1 + s) : graph::SlotRef::own(first + s); }
-  U own() const { return first + (given_out ? 0 : U(kSlots)); }  // the first of the other slots
+  bool given_out = false;                 // the pictures of the whole shutter are the node's product (loop::kLinedPicture), and none of its slots
+  graph::SlotRef picture(U s) const {
+    if (!given_out) return graph::SlotRef::own(first + s);
+    const U kind = s < Shown ? 0 : 1, part = s - (kind ? U(Shown) : U(Light));
+    return part < kParts ? graph::SlotRef::own(first + kParts * kind + part) : graph::SlotRef::output(graph::Port::Main, 2 + 2 * kind);
+  }
+  graph::SlotRef mean(bool shown) const { return graph::SlotRef::output(graph::Port::Main, shown ? 3 : 1); }
+  U own() const { return first + (given_out ? 2 * kParts : U(kSlots)); }  // the first of the other slots
 };
 void add_slots(graph::Fragment&, const Where&, bool given);
 /// `reads`: what the kernels look the views up in, and the cards; their stage is set here.
@@ -49,7 +54,7 @@ void picture_uses(graph::PassTemplate&, const Where&);
 void sizes(const graph::SizeContext&, const Where&, bool given, graph::Sizes&);
 /// Of a node whose views are given.
 void upload(const graph::CpuContext&, const Where&);
-/// `pipeline`: for a drawing pass one of pipelines(), for the other csOverlays.
+/// `pipeline`: for a drawing pass one of pipelines(), for Refs csOverlays, for Mean csLinesMean.
 void record(graph::RecordContext&, Which, const Where&, gpu::Pipeline* pipeline, U flags);
 
 inline constexpr Address kRefBytes = 96;  // shutter.slang's LinedRef, after its CardsRef

@@ -27,17 +27,18 @@ struct Piece {
     float4 at : SV_Position;
     nointerpolation float4 l0 : A0;    // the line at the opening: its normal, how far the normal's line is off, and how far along the piece begins
     nointerpolation float4 l1 : A1;    // at the close
-    nointerpolation float4 lm : A2;    // at the middle; and how the first joint moves
-    nointerpolation float4 ja : A3;    // the planes of its joints, in the middle of the way that they go; how the second one moves
-    nointerpolation float4 jb : A4;    // and how long the piece is, on the mean of the opening and the close
+    nointerpolation float4 lm : A2;    // at the middle
+    nointerpolation float4 ja : A3;    // the planes of its joints at the middle; how long the piece is then,
+    nointerpolation float4 jb : A4;    // and at the opening
     nointerpolation float4 ends : A5;  // the whole line's length at the opening and the close, and the way from its start to this piece's
     nointerpolation float4 z : A6;     // the distance at both ends, and half of the width there
-    nointerpolation float4 more : A7;  // its length at the middle; how its distance changes; when, of the shutter, the middle is, and how long half of it takes
+    nointerpolation float4 more : A7;  // and at the close; how its distance changes; when, of the shutter, the middle is, and how long half of it takes
     nointerpolation float4 ca : A8;    // the colour as its column has it, and its opacity, at both ends
     nointerpolation float4 cb : A9;
     nointerpolation float4 tint : A10; // the node's own, and its opacity
     nointerpolation float4 light : A11; // its light at both ends, and which part of the way between the two rows it is
     nointerpolation uint flags : A12;
+    nointerpolation float4 way : A13;  // how far from there its joints are at the opening and at the close: the first, and the second
 };
 float2 across(float2 u) { return float2(-u.y, u.x); }
 float2 way(float2 a, float2 b, float2 other) {
@@ -128,21 +129,19 @@ Piece vsLine(uint vid : SV_VertexID) {
     if (spot) um = still;
     const float2 u0 = spot ? um : way(sB0, sC0, um), u1 = spot ? um : way(sB1, sC1, um), n0 = across(u0), n1 = across(u1), nm = across(um);
     o.l0 = float4(n0, dot(n0, sB0), dot(u0, sB0)), o.l1 = float4(n1, dot(n1, sB1), dot(u1, sB1));
-    const float2 k1 = sB1 - sB0, k2 = sC1 - sC0;  // along the line where a point keeps to its own place, and across it where the line slides through
     const bool same = distance(Bm, Cm) < kSame;  // then the piece's two joints are one
     const float2 onB = same ? F : Cm, toC = same ? A : Bm;
     const bool openB = first || returns(A, Bm, onB), openC = last || returns(toC, Cm, F);
     const float3 ja = openB ? float3(0.0, 0.0, -1e9) : joint(A, Bm, onB), jb = openC ? float3(0.0, 0.0, 1e9) : joint(toC, Cm, F);
-    // A joint is where its point stands at the opening and at the close, and goes straight on between: past the place it has at the middle where
-    // the point goes farther along the line before that than after it.
-    const float2 besideB = float2(dot(ja.xy, sB0 - Bm), dot(ja.xy, sB1 - Bm)), besideC = float2(dot(jb.xy, sC0 - Cm), dot(jb.xy, sC1 - Cm));
-    o.ja = float4(ja.xy, ja.z + 0.5 * (besideB.x + besideB.y), dot(jb.xy, k2)), o.jb = float4(jb.xy, jb.z + 0.5 * (besideC.x + besideC.y), 0.5 * (distance(sB0, sC0) + distance(sB1, sC1))), o.lm = float4(nm, dot(nm, Bm), dot(ja.xy, k1));
+    // A joint is where its point stands at the opening and at the close, and goes straight on between.
+    o.way = float4(dot(ja.xy, sB0 - Bm), dot(ja.xy, sB1 - Bm), dot(jb.xy, sC0 - Cm), dot(jb.xy, sC1 - Cm));
+    o.ja = float4(ja, distance(Bm, Cm)), o.jb = float4(jb, distance(sB0, sC0)), o.lm = float4(nm, dot(nm, Bm), dot(um, Bm));
     o.ends = float4(sb.whole[0], sb.whole[1], sb.arc[0], sb.arc[1]);
     // What of the piece lies behind the camera is no part of its line's length: it begins as far before its other end as it shows.
     if (cutB) o.ends += float4(0.0, 0.0, pieceLength(h, v3(b.p0), v3(c.p0), near) - distance(B0, C0), pieceLength(h, v3(b.p1), v3(c.p1), near) - distance(B1, C1));
     o.z = float4(bm.z, cm.z, 0.5 * b.width, 0.5 * c.width);
     const float step = 1.0 / float(h->steps), blur = 0.5 * (b.blur + c.blur);
-    o.more = float4(distance(Bm, Cm), 0.5 * (b1.z + c1.z - b0.z - c0.z), 0.5 + blur * ((float(g.step) + 0.5) * step - 0.5), 0.5 * blur * step);
+    o.more = float4(distance(sB1, sC1), 0.5 * (b1.z + c1.z - b0.z - c0.z), 0.5 + blur * ((float(g.step) + 0.5) * step - 0.5), 0.5 * blur * step);
     o.ca = float4(unpackHalf2(b.color[0]), unpackHalf2(b.color[1])), o.cb = float4(unpackHalf2(c.color[0]), unpackHalf2(c.color[1]));
     o.tint = float4(d.color[0], d.color[1], d.color[2], d.color[3]), o.flags = d.flags | (first ? 0u : JOINED_FIRST) | (last ? 0u : JOINED_LAST);
     o.light = float4(b.light, c.light, part);
@@ -155,7 +154,7 @@ Piece vsLine(uint vid : SV_VertexID) {
     // Its corners lie on the joints' planes; of one that lies along the piece rather than across it, as far out as the line reaches.
     float x0 = openB ? -vl : ta.x > 0.71 ? -side * ta.y / ta.x - 0.01 : -va;
     float x1 = openC ? vl : tb.x > 0.71 ? -side * tb.y / tb.x + 0.01 : va;
-    x0 -= max(abs(besideB.x), abs(besideB.y)) / max(ta.x, 0.71), x1 += max(abs(besideC.x), abs(besideC.y)) / max(tb.x, 0.71);
+    x0 -= max(abs(o.way.x), abs(o.way.y)) / max(ta.x, 0.71), x1 += max(abs(o.way.z), abs(o.way.w)) / max(tb.x, 0.71);
     // No farther than the picture's own size beside it: a piece may be longer than any picture.
     const float far = 2.0 * (h->size.x + h->size.y), from = dot(0.5 * h->size - Bm, um), len = dot(Cm - Bm, um);
     x0 = clamp(x0, from - far, from + far), x1 = clamp(len + x1, from - far, from + far);
@@ -230,46 +229,76 @@ struct Cover {
     float off;        // from its axis then, px
     float goes, slides;  // while it is there: how far across the pixel, px, and what share of the piece passes along it
 };
+// When of the time from `from` to `to` the pixel is this piece's: it is `a` before the first of its joints and `b` past the second, which go on
+// evenly by `wa` and `wb` meanwhile. Two pieces have the same numbers of the joint between them.
+float2 ownedIn(float from, float to, float a, float2 wa, float b, float2 wb) {
+    float2 t = float2(from, to);
+    const float2 p = a - wa, q = wb - b;
+    if (max(p.x, p.y) < 0.0 || max(q.x, q.y) <= 0.0) return float2(from, from);
+    if (p.x < 0.0) t.x = max(t.x, from + (to - from) * p.x / (p.x - p.y));
+    else if (p.y < 0.0) t.y = min(t.y, from + (to - from) * p.x / (p.x - p.y));
+    if (q.x <= 0.0) t.x = max(t.x, from + (to - from) * q.x / (q.x - q.y));
+    else if (q.y <= 0.0) t.y = min(t.y, from + (to - from) * q.x / (q.x - q.y));
+    return t;
+}
+// What is a, b and c at the opening, the middle and the close, at a time between.
+float then(float a, float b, float c, float t) { return a + t * (4.0 * b - 3.0 * a - c + 2.0 * t * (a + c - 2.0 * b)); }
+// From when to when it is not below 0, as it goes evenly from a to b and on to c.
+float2 above(float a, float b, float c) {
+    return float2(a >= 0.0 ? 0.0 : b >= 0.0 ? 0.5 * a / (a - b) : c >= 0.0 ? 0.5 + 0.5 * b / (b - c) : 1.0,
+                  c >= 0.0 ? 1.0 : b >= 0.0 ? 0.5 + 0.5 * b / (b - c) : a >= 0.0 ? 0.5 * a / (a - b) : 0.0);
+}
 Cover covers(Piece i, float2 x) {
     Cover o = (Cover)0;
-    float t0 = 0.0, t1 = 1.0;  // when the pixel is this piece's: all the time, or while its joints, which move, have it between them
-    {
-        const float p = dot(i.ja.xy, x) - i.ja.z, v = i.lm.w;
-        if (abs(v) < 0.01) {
-            if (p < 0.0) return o;
-        } else if (v > 0.0) t1 = min(t1, 0.5 + p / v);
-        else t0 = max(t0, 0.5 + p / v);
-    }
-    {
-        const float p = dot(i.jb.xy, x) - i.jb.z, v = i.ja.w;
-        if (abs(v) < 0.01) {
-            if (p >= 0.0) return o;
-        } else if (v > 0.0) t0 = max(t0, 0.5 + p / v);
-        else t1 = min(t1, 0.5 + p / v);
-    }
+    const float ownA = dot(i.ja.xy, x) - i.ja.z, ownB = dot(i.jb.xy, x) - i.jb.z;
+#ifdef THREADS
+    // Over the middle, since what goes far may go there and back: in each half of the time.
+    const float2 owned[2] = { ownedIn(0.0, 0.5, ownA, float2(i.way.x, 0.0), ownB, float2(i.way.z, 0.0)), ownedIn(0.5, 1.0, ownA, float2(0.0, i.way.y), ownB, float2(0.0, i.way.w)) };
+    float t0 = owned[0].y > owned[0].x ? owned[0].x : owned[1].x, t1 = owned[1].y > owned[1].x ? owned[1].y : owned[0].y;
+#else
+    const float2 owned = ownedIn(0.0, 1.0, ownA, i.way.xy, ownB, i.way.zw);
+    float t0 = owned.x, t1 = owned.y;
+#endif
     if (t1 <= t0) return o;
     const float dm = dot(i.lm.xy, x) - i.lm.z, d0 = dot(i.l0.xy, x) - i.l0.z, d1 = dot(i.l1.xy, x) - i.l1.z;
-    const float s0 = dot(float2(i.l0.y, -i.l0.x), x) - i.l0.w, s1 = dot(float2(i.l1.y, -i.l1.x), x) - i.l1.w;
-    const float f = saturate(0.5 * (s0 + s1) / max(i.more.x, 1e-3)), hw = lerp(i.z.z, i.z.w, f), r = max(hw, 0.5);
+    const float s0 = dot(float2(i.l0.y, -i.l0.x), x) - i.l0.w, s1 = dot(float2(i.l1.y, -i.l1.x), x) - i.l1.w, sm = dot(float2(i.lm.y, -i.lm.x), x) - i.lm.w;
+    const float f = saturate(sm / max(i.ja.w, 1e-3)), hw = lerp(i.z.z, i.z.w, f), r = max(hw, 0.5);
     o.s = f;
     const Box b = square(normalize(i.l0.xy + i.l1.xy));
     // While the line's own ends are past the pixel it is not there.
     const float a0 = s0 + i.ends.z, a1 = s1 + i.ends.w, e0 = i.ends.x - a0, e1 = i.ends.y - a1, R = r + 0.5;
     if ((a0 + R < 0.0 && a1 + R < 0.0) || (e0 + R < 0.0 && e1 + R < 0.0)) return o;
-    float l0 = 0.0, l1 = 1.0;
-    if (a0 + R < 0.0) l0 = (-R - a0) / (a1 - a0);
-    else if (a1 + R < 0.0) l1 = (-R - a0) / (a1 - a0);
-    if (e0 + R < 0.0) l0 = max(l0, (-R - e0) / (e1 - e0));
-    else if (e1 + R < 0.0) l1 = min(l1, (-R - e0) / (e1 - e0));
+    const float fromStart = sm + 0.5 * (i.ends.z + i.ends.w), toEnd = 0.5 * (i.ends.x + i.ends.y) - fromStart;
+    const float2 begun = above(a0 + R, fromStart + R, a1 + R), over_ = above(e0 + R, toEnd + R, e1 + R);
+    const float l0 = max(begun.x, over_.x), l1 = min(begun.y, over_.y);
     t0 = max(t0, l0), t1 = min(t1, l1);
     if (t1 <= t0) return o;
     // From when to when it is about the pixel: it may come from far off.
+#ifdef THREADS
+    // Where it is at each quarter of the time, on the parabola through the three.
+    const float at[5] = { d0, 0.375 * d0 + 0.75 * dm - 0.125 * d1, dm, 0.375 * d1 + 0.75 * dm - 0.125 * d0, d1 };
+    const float least = min(min(d0, d1), min(min(at[1], at[3]), dm)), most = max(max(d0, d1), max(max(at[1], at[3]), dm));
+    float p0 = 2.0, p1 = -1.0, nearest = 1e30, near = 0.5 * (t0 + t1);
+    float2 when_[4];
+    [ForceUnroll] for (uint q = 0; q < 4u; ++q) {
+        const float2 w = float2(max(max(owned[q / 2u].x, l0), 0.25 * float(q)), min(min(owned[q / 2u].y, l1), 0.25 * float(q + 1u)));
+        when_[q] = w;
+        if (w.y <= w.x) continue;
+        const float v = 4.0 * (at[q + 1u] - at[q]), from = at[q] + v * (w.x - 0.25 * float(q)), to = from + v * (w.y - w.x);
+        if (min(abs(from), abs(to)) < nearest) nearest = min(abs(from), abs(to)), near = abs(from) < abs(to) ? w.x : w.y;
+        if (max(from, to) <= -R || min(from, to) >= R) continue;
+        const float2 cross = abs(v) > 1e-3 ? w.x + clamp((float2(-R, R) - from) / v, 0.0, w.y - w.x) : w;
+        p0 = min(p0, min(cross.x, cross.y)), p1 = max(p1, max(cross.x, cross.y));
+    }
+    if (p1 < p0) p0 = p1 = near;
+#else
     float p0 = t0, p1 = t1;
     if (abs(d1 - d0) > 1e-3) {
         const float q0 = (-R - d0) / (d1 - d0), q1 = (R - d0) / (d1 - d0);
         p0 = clamp(min(q0, q1), t0, t1), p1 = clamp(max(q0, q1), t0, t1);
     }
-    const float tm = 0.5 * (p0 + p1), am = lerp(a0, a1, tm), len = lerp(i.ends.x, i.ends.y, tm), reach = 0.5 * max(1.0, abs(a1 - a0) * (p1 - p0));
+#endif
+    const float tm = 0.5 * (p0 + p1), at_ = then(s0, sm, s1, tm), am = at_ + lerp(i.ends.z, i.ends.w, tm), len = lerp(i.ends.x, i.ends.y, tm), reach = 0.5 * max(1.0, abs(a1 - a0) * (p1 - p0));
     const uint kind = len < 1.0 ? 1u : i.flags >> LINE_CAP & 3u;  // a point is round
     float w = 2.0 * r, share = 1.0, disc = -1.0, wide = 0.0;
     float past = am < 0.0 ? am : max(am - len, 0.0), left = 1.0, round = 1.0;  // which way, too
@@ -279,8 +308,8 @@ Cover covers(Piece i, float2 x) {
         if (kind != 1u) share = left, left = 1.0;
     }
     if (past == 0.0) {  // where a line turns it is round, as a thread is
-        const float sm = lerp(s0, s1, tm);
-        past = sm < 0.0 && (i.flags & JOINED_FIRST) != 0u ? sm : sm > i.jb.w && (i.flags & JOINED_LAST) != 0u ? sm - i.jb.w : 0.0;
+        const float to = then(i.jb.w, i.ja.w, i.more.x, tm);
+        past = at_ < 0.0 && (i.flags & JOINED_FIRST) != 0u ? at_ : at_ > to && (i.flags & JOINED_LAST) != 0u ? at_ - to : 0.0;
         round = smoothstep(0.0, 0.5, abs(past));
         if (round > 0.0) left = (upto(1u, reach - abs(past), 1e3, r) - upto(1u, -reach - abs(past), 1e3, r)) / (4.0 * reach * r);
         else past = 0.0;
@@ -293,19 +322,20 @@ Cover covers(Piece i, float2 x) {
         w *= lerp(1.0, lerp(third, 1.0, full), round), share *= lerp(1.0, lerp(third * third, 1.0, full), round);
         wide *= round;
         if (past != 0.0 && wide > 0.0) {
-            const float2 to = float2(lerp(d0, d1, tm), past);
+            const float2 to = float2(then(d0, dm, d1, tm), past);
             const float far = length(to);
             const float2 n = normalize(i.l0.xy + i.l1.xy);
             disc = area1(square((n * to.x + float2(n.y, -n.x) * to.y) / max(far, kTiny)), r - far);
         }
     }
 #ifdef THREADS
-    if (t0 <= 0.0 && t1 >= 1.0 && max(abs(d1 - d0), abs(dm - 0.5 * (d0 + d1))) < 0.25) o.parts = float4(swept(b, d0, d1, 0.5 * w));
+    if (when_[0].x <= 0.0 && when_[0].y >= 0.25 && when_[1].y >= 0.5 && when_[2].x <= 0.5 && when_[2].y >= 0.75 && when_[3].x <= 0.75 && when_[3].y >= 1.0 && max(abs(d1 - d0), abs(dm - 0.5 * (d0 + d1))) < 0.25) o.parts = float4(swept(b, d0, d1, 0.5 * w));
     else
         [ForceUnroll] for (uint q = 0; q < LINE_PARTS; ++q) {  // each on one side of the middle
-            const float from = max(t0, 0.25 * float(q)), to = min(t1, 0.25 * float(q + 1u));
+            const float from = when_[q].x, to = when_[q].y;
             if (to <= from) continue;
-            const float2 h = q < 2u ? float2(d0, 2.0 * (dm - d0)) : float2(2.0 * dm - d1, 2.0 * (d1 - dm));  // its way in that half
+            const float v = 4.0 * (at[q + 1u] - at[q]);
+            const float2 h = float2(at[q] - 0.25 * float(q) * v, v);  // its way in that quarter
             const float part = swept(b, h.x + h.y * from, h.x + h.y * to, 0.5 * w) * 4.0 * (to - from);
             // Its line's other pieces pass there before it and after it. Over one another they leave what the line as a whole leaves, of which this
             // piece has its share.
@@ -313,7 +343,7 @@ Cover covers(Piece i, float2 x) {
             const float whole = last - first > to - from ? min(swept(b, h.x + h.y * first, h.x + h.y * last, 0.5 * w) * 4.0 * (last - first), 0.98) : part;
             o.parts[q] = whole > part ? 1.0 - pow(1.0 - whole, part / whole) : part;
         }
-    if (disc >= 0.0) o.parts = lerp(share * o.parts, disc * saturate(4.0 * (min(float4(t1), float4(0.25, 0.5, 0.75, 1.0)) - max(float4(t0), float4(0.0, 0.25, 0.5, 0.75)))), wide);
+    if (disc >= 0.0) o.parts = lerp(share * o.parts, disc * saturate(4.0 * float4(when_[0].y - when_[0].x, when_[1].y - when_[1].x, when_[2].y - when_[2].x, when_[3].y - when_[3].x)), wide);
     else o.parts *= share;
     o.c = dot(o.parts, float4(0.25));
 #else
@@ -337,14 +367,22 @@ Cover covers(Piece i, float2 x) {
     o.much = o.high = 1.0;
     if (thin > 0.0) {
         float both;
-        inAll(b, 0.5 * (d0 + d1), d1 - d0, 0.5 * (a0 + a1), a1 - a0, 0.5 * (i.ends.x + i.ends.y), r, kind, o.c / thin, o.area, both, o.high);
+#ifndef THREADS
+        const float least = min(d0, d1), most = max(d0, d1);
+#endif
+        inAll(b, 0.5 * (least + most), d1 < d0 ? least - most : most - least, 0.5 * (a0 + a1), a1 - a0, 0.5 * (i.ends.x + i.ends.y), r, kind, o.c / thin, o.area, both, o.high);
         if (g.head->steps > 1u) o.much = o.c / thin / both;
     }
     // What a line is thinner than a pixel, light has less of at each place, and what is shown has fewer places.
     if (g.shown != 0u) o.area *= thin;
-    o.during = float2(p0, p1), o.when = 0.5 * (p0 + p1), o.off = lerp(d0, d1, o.when);
-    o.s = saturate(lerp(s0, s1, o.when) / max(i.more.x, 1e-3));
-    o.goes = abs(d1 - d0), o.slides = (s1 - s0) / max(i.more.x, 1e-3);
+    o.during = float2(p0, p1), o.when = 0.5 * (p0 + p1), o.off = then(d0, dm, d1, o.when);
+    o.s = saturate(at_ / max(then(i.jb.w, i.ja.w, i.more.x, tm), 1e-3));
+#ifdef THREADS
+    o.goes = most - least;
+#else
+    o.goes = abs(d1 - d0);
+#endif
+    o.slides = s1 / max(i.more.x, 1e-3) - s0 / max(i.jb.w, 1e-3);
     return o;
 }
 // How much of it is in sight, and of the pixel's places how many see it as long as any does; of its light, what comes through lit glass before it;

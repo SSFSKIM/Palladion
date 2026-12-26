@@ -36,8 +36,8 @@ struct LightParams {
     DescriptorHandle<Texture2D<float4>> glassLight;    // the transparent layer alone: its radiance, and the coverage of what has it
     DescriptorHandle<Texture2D<float4>> glassDisplay;  // with GLASS_DISPLAY, its display-linear light, and what it takes of the light behind it
     float range;                                       // what makes glassNear's depth the raster's (view3d/draw_code.slang)
-    uint pad;
-    LinedRef* lined;                                   // the lines, which are in none of the views; with LINED
+    uint lines;                                        // the lines, which are in none of the views: 1, some are light; 2, some are shown as they are
+    DescriptorHandle<Texture2D<float4>> linesLight, linesLightMore, linesShown, linesShownMore;  // cpp's loop::kLinedPicture
 };
 struct LightPush {
     uint64_t p;       // LightParams: Metal takes no pushed pointer to handles
@@ -45,7 +45,7 @@ struct LightPush {
 };
 [[vk::push_constant]] ConstantBuffer<LightPush> gPush;
 #define gLight (*(LightParams*)gPush.p)
-static const uint GLASS = 4u, GLASS_MOVES = 8u, ABOVE = 16u, GLASS_DISPLAY = 32u, LINED = 64u;  // above: overlayOver's
+static const uint GLASS = 4u, GLASS_MOVES = 8u, ABOVE = 16u, GLASS_DISPLAY = 32u;  // above: overlayOver's
 
 // What compose_step.slang asks of its kernel: its look is this one, of light that is exposed, which it gives back as light that isn't.
 // Its background is not used here.
@@ -74,6 +74,13 @@ float2 mostOf(Places p, float4 q) {
     return sum;
 }
 View solidView() { const View v = { gLight.samples, gLight.stored, 1u, gLight.ow, gLight.s, gLight.edge }; return v; }
+LineSpot linesAt(uint which, int2 p) {
+    if ((gLight.lines >> which & 1u) == 0u) return (LineSpot)0;
+    const int3 at = int3(p, 0);
+    const float4 m = which == 0u ? gLight.linesLightMore.Load(at) : gLight.linesShownMore.Load(at);
+    if (m.a <= 0.0) return (LineSpot)0;
+    return lineSpot(which == 0u ? gLight.linesLight.Load(at) : gLight.linesShown.Load(at), m);
+}
 // `lined`: with the lines, of which `drawn` are shown as they are.
 Light lightAt(uint2 at, uint2 xy, bool inFrame, bool lined, LineSpot lines, LineSpot drawn) {
     const uint width = gLight.extent & 0xffffu;
@@ -254,10 +261,9 @@ void csGlowMoved(uint3 t : SV_DispatchThreadID) {
         float4 glow = min(glowOf(light.all, gLight.level), 200.0);
         // The lines' pictures are of the whole shutter, as far as they go in it: what they add stays where they are, and what they hide of the rest
         // goes on without it.
-        if ((gLight.flags & LINED) != 0u && all(xy >= 0) && all(xy < extent)) {
-            LineSpot lines, drawn;
-            const bool any = lineSpot(gLight.lined, 0u, xy, lines), other = lineSpot(gLight.lined, 1u, xy, drawn);
-            if (any || other) {
+        if (gLight.lines != 0u && all(xy >= 0) && all(xy < extent)) {
+            const LineSpot lines = linesAt(0u, xy), drawn = linesAt(1u, xy);
+            if (lines.area > 0.0 || drawn.area > 0.0) {
                 const float4 whole = min(glowOf(lightAt(uint2(on), uint2(xy), true, true, lines, drawn).all, gLight.level), 200.0);
                 still.add(at, max(whole - glow, 0.0), float2(0.0), float2(0.0));
                 glow = min(glow, whole);

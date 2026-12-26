@@ -34,8 +34,8 @@ enum Param : U { Background, FrameSize, Look, View, Scene, Steps };
 enum LitComponent : U { Ow, S, Edge, Store };  // graph::kStoredView's
 // In the member for draws that change their shape, last, what draws the motion of those in the layer under the nearest.
 enum Slot : U { Tables, Values, Refs, Motions, Chunks, BelowMotion, BelowNear, Varied, Queue, FinishedOw, FinishedS, kPlain, Shapes = kPlain, ShapeDepth, ShapeMeshes, kShaped };
-enum Pass : U { ShapesBelow, MoveBelow, Finish, Views, ClearQueue, File, ClearVaried, Shade, ShadeOver, Codes, LinesLight, LinesShown, LinesRefs };
-constexpr const char* kNames[] = {"shapes.under", "moved.under", "finish", "views.given", "clear.queue", "tiles", "clear.varied", "picture", "overlays", "codes", lines_step::kNames[0], lines_step::kNames[1], lines_step::kNames[2]};
+enum Pass : U { ShapesBelow, MoveBelow, Finish, Views, ClearQueue, File, ClearVaried, Shade, ShadeOver, Codes, LinesLight, LinesShown, LinesRefs, LinesMean };
+constexpr const char* kNames[] = {"shapes.under", "moved.under", "finish", "views.given", "clear.queue", "tiles", "clear.varied", "picture", "overlays", "codes", lines_step::kNames[0], lines_step::kNames[1], lines_step::kNames[2], lines_step::kNames[3]};
 enum Pipeline : U { CsRefs, CsOverlays, CsMovedUnder, CsFinish, CsFinishOne, Tiles, Pictures = Tiles + tile_sort::kPipelines /* one for each kind, by the lights and then for bare tiles */,
                     CsOver = Pictures + 4 * tile_sort::kBoth, CsOverGlass, CsPlaces, CsPlacesGlass, CsOverOne, CsOverGlassOne, CsPlacesOne, CsPlacesGlassOne, DrawShape, DrawShapeCopies, kPipelines };
 
@@ -49,9 +49,9 @@ struct Member {
   U lines_slots() const { return codes_slots() + (bits ? codes_step::kSlots : 0); }
 };
 struct Asked {
-  bool below, glass, shapes, codes, lines;
+  bool below, glass, shapes, codes, lines, lined;
   template <class N>
-  Asked(const N& n, const Member& m, bool lined) : below(!n.inputs[Below].empty()), glass(!n.inputs[Layer].empty()), shapes(m.shapes), codes(m.bits > 0), lines(lined) {}
+  Asked(const N& n, const Member& m, bool lined) : below(!n.inputs[Below].empty()), glass(!n.inputs[Layer].empty()), shapes(m.shapes), codes(m.bits > 0), lines(lined), lined(m.lined) {}
 };
 std::vector<Pass> order(const Asked& a) {
   std::vector<Pass> out;
@@ -60,6 +60,7 @@ std::vector<Pass> order(const Asked& a) {
   if (a.glass) out.push_back(Finish);
   for (Pass p : {Views, ClearQueue, File}) out.push_back(p);
   if (a.lines) for (Pass p : {LinesLight, LinesShown, LinesRefs}) out.push_back(p);
+  if (a.lines && a.lined) out.push_back(LinesMean);
   for (Pass p : {ClearVaried, Shade, ShadeOver}) out.push_back(p);
   if (a.codes) out.push_back(Codes);
   return out;
@@ -187,6 +188,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
       }
       case LinesLight:
       case LinesShown:
+      case LinesMean:
       case LinesRefs: {
         PassTemplate reads;
         seen(reads);
@@ -290,9 +292,10 @@ void record(RecordContext& c, const Member& member, U lines_first) {
     case ShapesBelow: return record_shapes(c, c.pipelines[DrawShape], c.pipelines[DrawShapeCopies], 0, steps, width, height, false, 2);
     case LinesLight:
     case LinesShown:
+    case LinesMean:
     case LinesRefs: {
       const auto which = lines_step::Which(pass - LinesLight);
-      return lines_step::record(c, which, lines_at(member, data.view->view3d.list->surface_groups), which == lines_step::Refs ? c.pipelines[CsOverlays] : c.pipelines[lines_first + one_light(c.frame)],
+      return lines_step::record(c, which, lines_at(member, data.view->view3d.list->surface_groups), which == lines_step::Refs ? c.pipelines[CsOverlays] : c.pipelines[lines_first + (which == lines_step::Mean ? 2 : U(one_light(c.frame)))],
                                 kKept | (asked.glass && display_glass(c.frame) ? kDisplayGlass : 0));
     }
     default: break;
@@ -429,6 +432,7 @@ Executable lookup_executable(bool shapes, const ShutterOptions& with, U bits, bo
   const std::shared_ptr<const gpu::ShaderModule> lines[] = {regions::shaders::shutter_given_lines(), regions::shaders::shutter_given_one_lines()};
   x.modules.insert(x.modules.end(), std::begin(lines), std::end(lines));
   std::ranges::copy(lines_step::pipelines(lines), std::back_inserter(x.pipelines));
+  if (lined) x.modules.push_back(shaders::lines_mean()), x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules.back(), "csLinesMean", "shutter.lines.mean"});
   x.record = [member, lines_first](RecordContext& c) { record(c, member, lines_first); };
   x.fits = [shapes](const FitContext& c) {
     const auto& f = regions::FrameContext::from(c.frame);

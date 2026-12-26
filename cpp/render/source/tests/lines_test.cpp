@@ -100,12 +100,14 @@ struct Shot {
   std::vector<Copy> copies = {};  // of the first strand
   double mist = 0;                // how much of it a metre; it is light, and covers
   D3 mist_colour{.5, .6, .8};
+  double bloom = 0;  // the share of the light that the lens scatters
 };
 
 struct Drawing : eval::test::Rows {
   explicit Drawing(const Shot& s) {
     t().root = frames(4);
     pkg->composition->frame_size = std::make_unique<S::Vec2>(8.0 * s.shape.width / s.shape.height, 8.0);
+    if (s.bloom > 0) base(picture_finish({}), P::Bloom, constant({s.bloom}));
     pkg->composition->background = std::make_unique<S::Vec3>(srgb(s.ground[0]), srgb(s.ground[1]), srgb(s.ground[2]));
     const U cam = camera();
     if (s.camera == D3{}) base(cam, P::Translation, constant({0, 0, kEye}));
@@ -565,12 +567,14 @@ class LinesOnTheGpu : public ::testing::Test {
   static void SetUpTestSuite() { device = gpu::testkit::open().release(); }
   static void TearDownTestSuite() { delete std::exchange(device, nullptr); }
   void SetUp() override {
+    if (!device && std::getenv("PLD_LINES_EXACT")) return;  // the exact pictures ask for none
     if (!device) GTEST_SKIP() << "no device";
     if (device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on Vulkan alone so far";
   }
 
   /// The first frame, in RGB of 8 bits. `views`: a shutter looked up in few views of the solid things, as a film's is; else each step drawn.
   static void draw(const Shot& s, std::vector<std::uint8_t>& out, double* exposure = nullptr, bool views = false) {
+    out.assign(std::size_t(3) * s.shape.width * s.shape.height, 0);
     Drawing drawing(s);
     ir::Diagnostics d;
     std::shared_ptr<const scene::OpenedScene> scene;
@@ -582,11 +586,13 @@ class LinesOnTheGpu : public ::testing::Test {
       ASSERT_TRUE(desc) << eval::test::messages(d);
       *exposure = 1 / (1.2 * std::exp2(double(desc->view->exposure_ev100)));
     }
+    if (!device) return;
     const auto workers = std::make_shared<SceneWorkers>(scene);
     Parts parts;
     parts.rays = device->facts().rays.enabled, parts.two_views = views, parts.lit = parts.lit || views;
     auto registry = make_registry(device->deviceClass(), parts);
     if (workers->brought.rows) registry = add_rows(*registry, workers->brought.rows);
+    if (workers->brought.finish) registry = add_finish(*registry);
     const auto preset = make_preset("preview", *registry, *device, [&](S::PresetT& p) {
       p.settings->output_width = s.shape.width, p.settings->output_height = s.shape.height;
       p.settings->shutter_steps = s.steps, p.settings->shutter_angle = 360;
@@ -626,10 +632,9 @@ class LinesOnTheGpu : public ::testing::Test {
     for (const bool views : {false, true})
       if (wanted(views)) draw(s, got[views], &exposure, views);
     if (::testing::Test::HasFatalFailure()) return worst;
-    const auto want = exact(s, exposure, s.steps == 1 ? 1 : instants);
     Shot bare = s;
     bare.strands.clear(), bare.copies.clear();
-    const auto without = exact(bare, exposure, s.steps == 1 ? 1 : 8);
+    const auto want = kept(name, [&] { return exact(s, exposure, s.steps == 1 ? 1 : instants); }, s.shape), without = kept(name + ".without", [&] { return exact(bare, exposure, s.steps == 1 ? 1 : 8); }, s.shape);
     for (const bool views : {false, true}) {
       if (!wanted(views)) continue;
       std::vector<std::uint8_t> plain;
@@ -641,6 +646,21 @@ class LinesOnTheGpu : public ::testing::Test {
       if (o.bad >= worst.bad) worst.bad = o.bad, worst.pixels = o.pixels;
     }
     return worst;
+  }
+  /// With PLD_LINES_EXACT=<directory> an exact picture is worked out once, and read from there after that: of a scene that has not changed.
+  static std::vector<D3> kept(const std::string& name, const std::function<std::vector<D3>()>& make, const Shape& shape) {
+    const char* dir = std::getenv("PLD_LINES_EXACT");
+    if (!dir) return make();
+    const std::string path = std::string(dir) + "/" + name + ".exact";
+    std::vector<D3> v(std::size_t(shape.width) * shape.height);
+    if (std::FILE* f = std::fopen(path.c_str(), "rb")) {
+      const bool all = std::fread(v.data(), sizeof v[0], v.size(), f) == v.size();
+      std::fclose(f);
+      if (all) return v;
+    }
+    v = make();
+    if (std::FILE* f = std::fopen(path.c_str(), "wb")) std::fwrite(v.data(), sizeof v[0], v.size(), f), std::fclose(f);
+    return v;
   }
   static Off compared(const Shot& s, const std::string& name, const std::vector<std::uint8_t>& got, const std::vector<std::uint8_t>& plain, const std::vector<D3>& want, const std::vector<D3>& without) {
     Off o;
@@ -1178,6 +1198,58 @@ TEST_F(LinesOnTheGpu, OfLightInMotion) {
   l.to = moved(l.from, [](D3 p) { return p + D3{1.2, 0, 0}; });
   crowd.strands.push_back(l);
   EXPECT_LT(against(crowd, "crowd").mean, 12);
+}
+
+/// What glows about lines that go, beside the mean of many pictures of them at rest; and that lines which go behind something glow as much less.
+TEST_F(LinesOnTheGpu, WithAGlow) {
+  constexpr U kInstants = 16;
+  const auto shot = [](double from, double to, double bloom) {
+    Shot s;
+    s.bloom = bloom, s.steps = from == to ? 1 : 8;
+    const auto put = [&](std::vector<D3> rows, D3 go, double px, D3 colour, bool light) {
+      Strand l{.from = moved(rows, [&](D3 p) { return p + from * go; }), .px = px, .colour = colour, .light = light};
+      if (from != to) l.to = moved(rows, [&](D3 p) { return p + to * go; });
+      s.strands.push_back(l);
+    };
+    put({seen_at(s.shape, 20, 20, 9), seen_at(s.shape, 50, 35, 9)}, {1.6, 0, 0}, 1.5, {60, 25, 8}, true);
+    put({seen_at(s.shape, 20, 70, 9), seen_at(s.shape, 60, 62, 9)}, {0, .2, 0}, 1, {10, 20, 60}, true);
+    put({seen_at(s.shape, 100, 10, 9), seen_at(s.shape, 140, 80, 9)}, {.5, 0, 0}, 1.5, {20, 60, 20}, true);  // a part of it behind the panel
+    put({seen_at(s.shape, 90, 20, 5), seen_at(s.shape, 150, 30, 5)}, {0, -.2, 0}, 2, {.9, .9, .9}, false);
+    const D3 a = seen_at(s.shape, 112, 85, 7), b = seen_at(s.shape, 150, 85, 7), c = seen_at(s.shape, 112, 50, 7);
+    s.panels.push_back({a, b - a, c - a, {.1, .1, .12}});
+    return s;
+  };
+  const Shape size;
+  const auto light_of = [&](const std::vector<std::uint8_t>& of, std::size_t i, int c) { return linear(of[i * (of.size() / (std::size_t(size.width) * size.height)) + std::size_t(c)] / 255.); };
+  std::vector<double> want(std::size_t(3) * size.width * size.height), bare(want.size());
+  for (U k = 0; k < kInstants; ++k)
+    for (const bool glows : {false, true}) {
+      std::vector<std::uint8_t> one;
+      ASSERT_NO_FATAL_FAILURE(draw(shot((k + .5) / kInstants, (k + .5) / kInstants, glows ? .3 : 0), one));
+      for (std::size_t i = 0; i < want.size(); ++i) (glows ? want : bare)[i] += light_of(one, i / 3, int(i % 3)) / kInstants;
+    }
+  std::vector<std::uint8_t> got, plain;
+  ASSERT_NO_FATAL_FAILURE(draw(shot(0, 1, .3), got, nullptr, true));
+  ASSERT_NO_FATAL_FAILURE(draw(shot(0, 1, 0), plain, nullptr, true));
+  // Where the lines aren't, a glow is all that there is to see.
+  double most = 0, sum = 0, all[2]{};
+  std::size_t pixels = 0;
+  for (std::size_t i = 0; i < want.size(); i += 3) {
+    double at = 0;
+    bool line = false;
+    for (int c = 0; c < 3; ++c) {
+      const double g = light_of(got, i / 3, c), p = light_of(plain, i / 3, c), w = want[i + std::size_t(c)], b = bare[i + std::size_t(c)];
+      line |= std::fabs(b - linear(srgb(c == 0 ? .02 : c == 1 ? .03 : .05))) > .004;
+      at = std::max(at, 255 * std::fabs(srgb(g) - srgb(w))), all[0] += g - p, all[1] += w - b;
+    }
+    if (line) continue;
+    most = std::max(most, at), sum += at, ++pixels;
+  }
+  std::printf("glow.views                   most %5.1f  mean %5.2f of %zu; the glow's light %.3f of the exact\n", most, sum / double(pixels), pixels, all[0] / all[1]);
+  EXPECT_GT(all[1], 20);
+  EXPECT_NEAR(all[0] / all[1], 1, .1);
+  EXPECT_LT(sum / double(pixels), 2);
+  EXPECT_LT(most, 12);
 }
 
 TEST_F(LinesOnTheGpu, InMist) {

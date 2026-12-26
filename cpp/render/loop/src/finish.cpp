@@ -468,7 +468,7 @@ void register_finish(Registry& r, const std::function<bool(FusedForm&)>& fit) {
   require(r.add_form({kGlowSource, {records}, ""}, &error), error);
   std::vector<Component> lined{light};
   Component lines = light;
-  lines.usage = gpu::kTexColorTarget | gpu::kTexSampled;
+  lines.usage = gpu::kTexColorTarget | gpu::kTexStorage | gpu::kTexSampled;
   for (U k = 0; k < kLinedPictures; ++k) lines.name = "lines." + std::to_string(k), lined.push_back(lines);
   require(r.add_form({kLinedPicture, std::move(lined), ""}, &error), error);
 

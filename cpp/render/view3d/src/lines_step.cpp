@@ -5,6 +5,7 @@
 
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
+#include "palladion/shaders/pld_view3d_shaders.h"
 
 namespace palladion::render::view3d::lines_step {
 namespace {
@@ -19,6 +20,12 @@ struct DrawPush {  // shutter.slang's, with THREADS
   Address depth[2];
 };
 static_assert(sizeof(DrawPush) == regions::shaders::push::shutter_lines::g::size && sizeof(DrawPush) <= gpu::kPushBytes);
+
+struct MeanPush {  // lines_mean.slang's
+  U width, height;
+  Address parts[kParts], to;
+};
+static_assert(sizeof(MeanPush) == shaders::push::lines_mean::g::size);
 
 const ViewLines& lines_of(const void* frame) {
   const auto& l = regions::FrameContext::from(frame).producers.lines;
@@ -35,8 +42,8 @@ std::optional<U> product_of(const NodeShape& n, U port) {
 }
 
 void add_slots(Fragment& f, const Where& at, bool given) {
-  for (U s = 0; !at.given_out && s < kSlots; ++s)
-    f.slots.push_back({s < LightMore ? "lines.light" : s == LightMore ? "lines.light.shares" : s < ShownMore ? "lines.shown" : "lines.shown.shares", gpu::SlotKind::Texture, gpu::Memory::Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled});
+  for (U s = 0; s < kSlots; ++s)
+    if (at.picture(s).space == SlotRef::Space::Own) f.slots.push_back({s < LightMore ? "lines.light" : s == LightMore ? "lines.light.shares" : s < ShownMore ? "lines.shown" : "lines.shown.shares", gpu::SlotKind::Texture, gpu::Memory::Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled});
   for (U v = 0; given && v < kViews; ++v) f.slots.push_back({"lines.motions", gpu::SlotKind::Bytes, gpu::Memory::Stream});
 }
 
@@ -47,6 +54,13 @@ PassTemplate pass(Which which, const Where& at, std::vector<UseTemplate> reads) 
     for (U s = 0; s < kSlots; ++s) p.uses.push_back({at.picture(s), Read, gpu::kStageCompute});
     if (at.depths) p.uses.push_back({(*at.depths)[0], Read, gpu::kStageCompute});
     p.cost = Cost{fixed, {}, {}, kRefBytes / kOverlayRef};
+    return p;
+  }
+  if (which == Mean) {
+    PassTemplate p{"", gpu::PassKind::Compute, 0, Axis::None, {{at.mean(false), Write, gpu::kStageCompute}, {at.mean(true), Write, gpu::kStageCompute}}, {}, {}};
+    for (const U first : {U(Light), U(Shown)})
+      for (U k = 0; k < kParts; ++k) p.uses.push_back({at.picture(first + k), Read, gpu::kStageCompute});
+    p.cost = Cost{fixed, {}, {{"pixels", Cost::Fs::fs(30'000)}}, 2};
     return p;
   }
   PassTemplate p{"", gpu::PassKind::Render, 0, Axis::None, {}, {}, {}};
@@ -79,7 +93,8 @@ void sizes(const SizeContext& c, const Where& at, bool given, Sizes& s) {
   }
   const U end = at.own() + (given ? U(kViews) : 0);
   s.slots.resize(end, 0), s.extents.resize(end, {0, 0});
-  for (U k = 0; !at.given_out && k < kSlots; ++k) s.extents[at.first + k] = there(*all, k >= Shown) ? std::array<U, 2>{c.width, c.height} : std::array<U, 2>{1, 1};
+  for (U k = 0; k < kSlots; ++k)
+    if (const SlotRef slot = at.picture(k); slot.space == SlotRef::Space::Own) s.extents[slot.index] = there(*all, k >= Shown) ? std::array<U, 2>{c.width, c.height} : std::array<U, 2>{1, 1};
   for (U v = 0; given && v < kViews; ++v) s.slots[at.own() + v] = motion_bytes(*regions::FrameContext::from(c.frame).producers.shutter, v);
   s.counts.push_back({"line quads", 2 * Address(all->head.points), std::nullopt});
 }
@@ -105,6 +120,18 @@ void record(RecordContext& c, Which which, const Where& at, gpu::Pipeline* pipel
     for (U k = 0; 2 * k < words.size(); ++k) {
       const OverlayPush p{to + k * kOverlayRef, words[2 * k], words[2 * k + 1]};
       e->dispatch(pipeline, &p, sizeof p, 1);
+    }
+    e->end();
+    return;
+  }
+  if (which == Mean) {
+    auto* e = c.open();
+    if (!e) return;
+    for (const bool shown : {false, true}) {
+      if (!there(all, shown)) continue;
+      MeanPush p{c.width, c.height, {}, c.handle(*e, at.mean(shown))};
+      for (U k = 0; k < kParts; ++k) p.parts[k] = c.handle(*e, at.picture((shown ? U(Shown) : U(Light)) + k));
+      e->dispatch(pipeline, &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
     }
     e->end();
     return;
