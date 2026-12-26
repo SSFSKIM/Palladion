@@ -44,7 +44,8 @@ Spot spotAt(ShadowFrame* f, LightPlace p) {
 #ifdef MOVES
     uint4* moves = (uint4*)(uint64_t(f) + uint64_t(f->moves));
     o.only = kMoments;
-    if (p.whose >= kCopied) {
+    if (p.whose >= kSheetPlace) {  // placeMoment
+    } else if (p.whose >= kCopied) {
         // Copies that all rest have no table of where they are (frame.cpp, put_after).
         if (moves->z != 0u) o.mover = (copyAt(copies(), placesOf(f)->now, p.whose & ~kCopied)->word & kCopyMoves) != 0u ? p.whose : 0u;
     } else if (p.whose != 0u) {
@@ -55,17 +56,21 @@ Spot spotAt(ShadowFrame* f, LightPlace p) {
 #endif
     return o;
 }
+// The one moment that all of a place's rays are of, or kMoments.
+uint placeMoment(LightPlace p) { return p.whose >= kSheetPlace ? min(sheetMoment(p.whose), kMoments) : kMoments; }
 // Point k of n: of a sun or a ball a spiral over its disc, of a panel a lattice over it. Both are evener than a sequence that must be even at
 // every length; the moments go by a third step that lies even against either.
-CastPoint pointOf(uint kind, uint k, uint n) {
+// Of a place that is asked at one moment the eight moments' points lie between each other's, so that all of them together are as good as
+// so many more: `among` is where the moment's lie between one and the next, and `by` how far they are moved the other way.
+CastPoint pointOf(uint kind, uint k, uint n, float among = .5, float by = 0.0) {
     CastPoint a = {};
-    const float part = (float(k) + .5) / float(n);
+    const float part = (float(k) + among) / float(n);
     if (kind == kCastSun || kind == kCastBall) {
         float2 turn;
-        sincos(float(k) * 2.39996323, turn.y, turn.x);
+        sincos(float(k) * 2.39996323 + by * 6.28318531, turn.y, turn.x);
         a.lamp = turn * sqrt(part);
     } else {
-        a.lamp = float2(part, frac(float(k) * .618033989 + .5)) * 2.0 - 1.0;
+        a.lamp = float2(part, frac(float(k) * .618033989 + .5 + by)) * 2.0 - 1.0;
     }
     a.moment = frac(float(k) * .5497004779 + .5);
     return a;
@@ -82,11 +87,14 @@ float2 startOf(uint k, uint n, uint turn) {
     return frac(at + float2(word >> 20 & 1023u, word >> 10 & 1023u) / 1024.0) - .5;
 }
 // One ray: the light that could come its way, and what does; and how wide the edge is of what it met, or 0.
-float3 asked(ShadowFrame* f, uint lamp, Spot s, uint k, uint n, uint turn = ~0u) {
-    CastPoint a = pointOf(f->lamp[lamp].kind, k, n);
+float3 asked(ShadowFrame* f, uint lamp, Spot s, uint moment, uint k, uint n, uint turn = ~0u) {
+    float among = .5, by = 0.0;
+    if (moment < kMoments) among = (float(reversebits(moment) >> 29) + .5) / float(kMoments), by = float(moment) * .381966011;
+    CastPoint a = pointOf(f->lamp[lamp].kind, k, n, among, by);
 #ifdef MOVES
     if (s.only < kMoments) a.moment = (float(s.only) + .5) / float(kMoments);
 #endif
+    if (moment < kMoments) a.moment = (float(moment) + .5) / float(kMoments);
     const float2 start = startOf(k, n, turn);
     s.at += s.across * start.x + s.down * start.y;
     s.across = s.down = 0.0;
@@ -121,7 +129,7 @@ void csPlaced(uint3 id : SV_DispatchThreadID) {
         bool some = false, less = false;
         float narrow = 1e30;
         for (uint k = 0; k < few; ++k) {
-            const float3 v = asked(f, j, s, k, few, i);
+            const float3 v = asked(f, j, s, placeMoment(place), k, few, i);
             all += v.xy;
             if (v.z > 0.0) narrow = min(narrow, v.z);
             some = some || v.y > 0.0, less = less || v.y < v.x;
@@ -153,11 +161,12 @@ void csMany(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
     float narrow = 1e30, side = 0.0;
     if (on) {
         ShadowFrame* f = gPlaced.frame;
-        const Spot s = spotAt(f, placeList(gPlaced.places)[i]);
+        const LightPlace place = placeList(gPlaced.places)[i];
+        const Spot s = spotAt(f, place);
         side = sqrt(max(dot(s.across, s.across), dot(s.down, s.down)));
-        const uint many = manyRays();
+        const uint many = manyRays(), moment = placeMoment(place);
         for (uint k = 0; k < many / 64u; ++k) {
-            const float3 v = asked(f, j, s, thread + 64u * k, many);
+            const float3 v = asked(f, j, s, moment, thread + 64u * k, many, moment < kMoments ? i : ~0u);
             part += v.xy;
             if (v.z > 0.0) narrow = min(narrow, v.z);
         }

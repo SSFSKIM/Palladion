@@ -13,7 +13,7 @@
 namespace palladion::render::view3d::moment_step {
 namespace {
 constexpr U kMoments = CardPictures::kMoments;
-constexpr Bytes kRefBytes = 112;  // moment_cards.slang's Cards, before the products' addresses
+constexpr Bytes kRefBytes = 144;  // moment_cards.slang's Cards, before the products' addresses
 struct Card {
   float turn[kMoments][4], from[kMoments][2];
   U place, leans, cuts, pad;
@@ -46,6 +46,7 @@ Bytes places_at(const CardPictures& p) {
   for (const auto& c : p.cards) cuts += c.cuts.size();
   return cuts_at(p) + cuts * sizeof(Cut);
 }
+Bytes swept_at(const CardPictures& p) { return (places_at(p) + p.words.size() * sizeof(U) + 15) & ~Bytes(15); }
 }  // namespace
 
 std::vector<graph::SlotTemplate> slots() {
@@ -73,7 +74,7 @@ Bytes bin_bytes(const CardPictures& p, const Shape& s) {
 
 void sizes(const CardPictures& p, const Shape& s, U base, graph::Sizes& to) {
   to.slots.resize(base + kSlots), to.extents.resize(base + kSlots, {0, 0});
-  to.slots[base + Stream] = places_at(p) + p.words.size() * sizeof(U);
+  to.slots[base + Stream] = swept_at(p) + p.swept.size() * sizeof(CardPictures::Swept);
   to.slots[base + Ref] = kRefBytes + p.products() * sizeof(Bytes);
   to.slots[base + Table] = to.slots[base + Ref];
   to.slots[base + Bins] = bin_bytes(p, s);
@@ -126,24 +127,13 @@ void upload(const CardPictures& p, const Shape& s, std::span<std::byte> to) {
         to.first[3] = cut.nearer ? 1.f : 0.f;
       }
     }
-    if (c.leans) {
+    if (c.leans) o.leans = c.behind + 1;
+    if (c.leans || !c.shown.empty())
       for (U k = 0; k < kMoments; ++k) {
-        auto to_cells = c.bent[k];
-        for (std::size_t r = 0; r < 3; ++r) {
-          to_cells[6 + r] += .5 * (to_cells[r] + to_cells[3 + r]);
-          o.bend[k][r] = float(to_cells[3 * r + 2]);
-        }
-        for (std::size_t a = 0; a < 2; ++a) o.turn[k][a] = float(to_cells[a]), o.turn[k][2 + a] = float(to_cells[3 + a]), o.from[k][a] = float(to_cells[6 + a]);
+        const CellsAt at = cells_at(c, k);
+        std::ranges::copy(at.turn, o.turn[k]), std::ranges::copy(at.from, o.from[k]);
+        if (c.leans) std::ranges::copy(at.bend, o.bend[k]);
       }
-      o.leans = c.behind + 1;
-    } else if (!c.shown.empty()) {
-      for (U k = 0; k < kMoments; ++k) {
-        const auto cells = coverage2d::maps::inverse(c.moments[k]);
-        if (!cells) continue;
-        for (int a = 0; a < 4; ++a) o.turn[k][a] = float((*cells)[std::size_t(a)]);
-        for (std::size_t a = 0; a < 2; ++a) o.from[k][a] = float(.5 * ((*cells)[a] + (*cells)[2 + a]) + (*cells)[4 + a]);
-      }
-    }
     o.place = c.table;
     std::memcpy(to.data() + i * sizeof o, &o, sizeof o);
     // Two cards that pass each other in depth within the shutter stay in the first view's order. Those that lean have no
@@ -161,6 +151,7 @@ void upload(const CardPictures& p, const Shape& s, std::span<std::byte> to) {
   std::memcpy(to.data() + planes_at(p), planes.data(), planes.size() * sizeof(Plane));
   std::memcpy(to.data() + cuts_at(p), cuts.data(), cuts.size() * sizeof(Cut));
   std::memcpy(to.data() + places_at(p), p.words.data(), p.words.size() * sizeof(U));
+  std::memcpy(to.data() + swept_at(p), p.swept.data(), p.swept.size() * sizeof(CardPictures::Swept));
 }
 
 std::vector<std::shared_ptr<const gpu::ShaderModule>> modules() { return {shaders::addresses(), shaders::card_moments()}; }
@@ -171,10 +162,11 @@ std::vector<gpu::ComputePipelineDesc> pipelines(bool given) {
   return out;
 }
 
-void record_addresses(gpu::PassEncoder& e, gpu::Pipeline* pipeline, const graph::TableRow& row, const CardPictures& p, const Shape& s, std::span<const Bytes> at, std::span<const Bytes> products, std::span<const float> range) {
+void record_addresses(gpu::PassEncoder& e, gpu::Pipeline* pipeline, const graph::TableRow& row, const CardPictures& p, const Shape& s, std::span<const Bytes> at, std::span<const Bytes> products, std::span<const float> range, const std::array<Bytes, 3>& light) {
   std::vector<Bytes> all{at[Stream], at[Ref] + kRefBytes, at[Stream] + places_at(p), at[Stream] + depths_at(p), at[Bins], at[Tiles], at[Light], at[Spans], at[Stream] + planes_at(p), at[Stream] + cuts_at(p)};
   const auto pair = [&](U a, U b) { all.push_back(a | Bytes(b) << 32); };
   pair(s.width, s.height), pair(U(p.cards.size()), words(p)), pair(std::bit_cast<U>(range[0]), std::bit_cast<U>(range[1])), pair(U(p.planes.size()), 0);
+  all.push_back(p.swept.empty() ? 0 : at[Stream] + swept_at(p)), all.insert(all.end(), light.begin(), light.end());
   all.insert(all.end(), products.begin(), products.end());
   if (row.bytes.empty()) return;  // the recording has stopped
   std::memcpy(row.bytes.data(), all.data(), all.size() * sizeof(Bytes));

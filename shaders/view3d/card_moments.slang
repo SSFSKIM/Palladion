@@ -8,6 +8,7 @@ import palladion.gpu.push;
 #include "palladion/msaa.slang"
 #include "draw_code.slang"
 #include "moment_cards.slang"
+#include "cards_over.slang"
 
 struct BinPush {
     Cards* cards;
@@ -316,46 +317,4 @@ struct LightPush {
 [[vk::push_constant]] ConstantBuffer<LightPush> l;
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csCardLight(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
-    Cards* cards = l.cards;
-    const uint tile = l.listed[4u + gid.x];
-    const uint2 xy = uint2(tile % l.tiles.x, tile / l.tiles.x) * 16u + lid.xy - l.margin;
-    if (any(xy >= cards->size)) return;
-    const CardWord word = CardWord(cards->tiles[tile]);
-    const uint n = word.moments(), until = word.until(), each = min(n, kMoments), runs = n / each;
-    const bool still = word.still();
-    float3 light = float3(0);
-    float through[kMoments];
-    [ForceUnroll] for (uint i = 0; i < kMoments; ++i) through[i] = 0.0;
-    // More moments than eight by several runs, each all along the shutter.
-    for (uint run = 0; run < runs; ++run) {
-        float left[kMoments];
-        [ForceUnroll] for (uint i = 0; i < kMoments; ++i) left[i] = i < each ? 1.0 : 0.0;
-        CardBits bits = CardBits(cards, xy);
-        while (bits.more()) {
-            const uint k = bits.next();
-            if (k >= until) break;
-            CardReader card = CardReader(cards, k);
-            bool open = false, had = false;
-            float4 v = float4(0);
-            for (uint i = 0; i < each; ++i) {
-                if (left[i] <= 1.0 / 1024.0) continue;
-                open = true;
-                const float t = (float(i * runs + run) + 0.5) / float(n);
-                if (!card.there(cards, xy, t)) continue;
-                if (!still || !had) v = card.whole(cards, xy, t, still);  // at rest it is the same at all
-                had = true;
-                light += left[i] * v.rgb;
-                left[i] *= 1.0 - v.a;
-            }
-            if (!open) break;
-        }
-        [ForceUnroll] for (uint i = 0; i < kMoments; ++i) through[i] += left[i] / float(runs);
-    }
-    float sum = 0.0;
-    [ForceUnroll] for (uint i = 0; i < kMoments; ++i) sum += through[i];
-    const float by = 1.0 / float(n);
-    uint2 w = uint2(0u);  // fewer moments than eight each for a whole run of them
-    [ForceUnroll] for (uint i = 0; i < kMoments; ++i) w[i / 4u] |= uint(through[i * each / kMoments] * 255.0 + 0.5) << (8u * (i % 4u));
-    cards->light[xy.y * cards->size.x + xy.x] = uint4(packHalf2(light.r * by, light.g * by), packHalf2(light.b * by, sum / float(each)), w);
-}
+void csCardLight(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { cardsOverTile(l.cards, l.listed[4u + gid.x], l.tiles.x, l.margin, lid.xy); }

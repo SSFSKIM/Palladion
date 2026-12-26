@@ -351,11 +351,8 @@ void put(const FrameData& f, U k, U light, U width, std::byte* to) {
   if (f.pictures && !f.pictures->sheets.empty()) std::memcpy(to + reach_bytes(*f.source->scene3), f.pictures->sheets.data(), f.pictures->sheets.size() * sizeof(CardPictures::Sheet));
 }
 
-std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const FrameData& f, Bytes camera) {
-  const auto use = [&](U port, U element, U component) {
-    const auto it = std::ranges::find(c.tmpl.uses, SlotRef::input(port, std::int32_t(element), component), &UseTemplate::slot);
-    return c.uses[std::size_t(it - c.tmpl.uses.begin())].at(0);
-  };
+// All of it but what arrives and at what.
+static Lit lamps_of(const FrameData& f, Bytes camera) {
   Lit lit;
   lit.camera = camera, lit.lamps = f.view3d.lights;
   if (has(*f.source->scene3, schema::LightKind::Rectangle)) lit.kinds |= 1u << light::kRectangle;
@@ -367,6 +364,23 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   if (!f.view3d.glints.empty()) lit.kinds |= kApart;
   if (drawn_out(*f.source->scene3)) lit.kinds |= kDrawn;
   if (reach_bytes(*f.source->scene3)) lit.reach = U(plain_bytes(f));
+  return lit;
+}
+std::vector<Bytes> head_of_places(const FrameData& f, Bytes camera, std::span<const Bytes> shares) {
+  Lit lit = lamps_of(f, camera);
+  if (!shares.empty()) lit.shares.where = shares_where(*f.source->scene3);
+  for (std::size_t k = 0; k < shares.size() && k < kMostNodes; ++k) lit.sheet_shares[k][0] = shares[k];
+  std::vector<Bytes> words(kLitWords);
+  std::memcpy(words.data(), &lit, sizeof lit);
+  return words;
+}
+
+std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const FrameData& f, Bytes camera) {
+  const auto use = [&](U port, U element, U component) {
+    const auto it = std::ranges::find(c.tmpl.uses, SlotRef::input(port, std::int32_t(element), component), &UseTemplate::slot);
+    return c.uses[std::size_t(it - c.tmpl.uses.begin())].at(0);
+  };
+  Lit lit = lamps_of(f, camera);
   const auto& in = c.nodes.front()->inputs;
   const auto surfaces = [&](U port, U k) {
     return Surfaces{e.address(use(port, k, SurfacesRest)), e.handle(use(port, k, SurfacesK)), e.handle(use(port, k, SurfacesS)), e.handle(use(port, k, SurfacesMore))};

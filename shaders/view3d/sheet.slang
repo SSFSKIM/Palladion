@@ -4,8 +4,7 @@
 // tile, each of its pixels that shows the sheet asks for itself. Who has the places is sheet_places.slang, who asks shadows/placed.slang.
 #pragma once
 #include "surfaces.slang"
-#include "shadows/light_place.slang"
-static const uint kSheetTile = 8u;
+#include "sheet_table.slang"
 
 struct Sheet {            // CardPictures::Sheet
     float3 normal;        // unit
@@ -30,20 +29,6 @@ bool sheetPoint(SurfaceCamera c, Sheet s, float2 px, out float3 at, out float3 w
     at = c.origin + from + way * depth;
     return abs(into) > 1e-7 * length(way) && isfinite(depth) && (c.perspective == 0.0 || depth > 0.0);
 }
-// Of a tile whose pixels ask: which do, by eights from the upper left, and the first one's place; the others' follow in that order.
-struct SheetTile { uint2 bits; uint first, pad; };
-uint sheetLane(uint2 p) { return (p.y & 7u) << 3 | p.x & 7u; }
-bool sheetAsks(SheetTile t, uint lane) { return (t.bits[lane >> 5] >> (lane & 31u) & 1u) != 0u; }
-uint sheetRank(SheetTile t, uint lane) {
-    const uint below = (1u << (lane & 31u)) - 1u;
-    return lane < 32u ? countbits(t.bits.x & below) : countbits(t.bits.x) + countbits(t.bits.y & below);
-}
-// The table lies after the pixels' places, for which there is so much room.
-SheetTile* sheetTiles(LightPlaces* pixels, uint room) { return (SheetTile*)(placeList(pixels) + room); }
-uint sheetRoom(LightPlaces* pixels) { return pixels->pad[0]; }
-
-// How much of a node's lamp arrives at a place.
-float placeShare(uint* shares, uint place, uint lamp) { return float(shares[2u * place + (lamp >> 1)] >> (16u * (lamp & 1u)) & 0xffffu) / 65535.0; }
 // Which places answer for a pixel, and how far it lies between them.
 struct SheetSpot {
     uint4 place;

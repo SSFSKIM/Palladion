@@ -78,6 +78,20 @@ struct CardPictures {
   };
   static constexpr std::uint32_t kSheetTile = 8;
   std::vector<Sheet> sheets;                // of a frame that has some, one for each of `cards`
+  // With a shutter the same at each of its moments (shaders/view3d/sheet_table.slang's SweptSheet and SheetThen). The pieces of one card
+  // have the same numbers.
+  struct Swept {
+    std::uint32_t places = 0, tiles = 0, corner = 0, size = 0;
+    std::uint32_t first = 0, table = 0, pad[2]{};
+    std::uint32_t across() const { return size & 0xffff; }
+    std::uint32_t down() const { return size >> 16; }
+  };
+  struct Then {
+    float across[4]{}, down[4]{}, from[4]{}, eye[4]{}, turn[4]{}, cells[4]{}, bend[4]{};
+  };
+  std::vector<Swept> swept;                 // one for each of `cards`, in the place of `sheets`
+  std::vector<Then> thens;
+  bool lit() const { return !sheets.empty() || !swept.empty(); }
   std::uint32_t sheet_places = 0, sheet_tiles = 0;  // of them all
   std::vector<Card> cards;
   std::vector<Plane> planes;                // with a shutter
@@ -96,13 +110,19 @@ struct CardPictures {
   std::vector<double> nearer;
   bool has(std::uint32_t card) const { return pictured.at(card); }
 };
+// A place in the frame's pixels, counted by their middles from 0 on, to one in the cells of a card's picture at one of the shutter's
+// moments: `turn` times it plus `from`; of a card that leans over `bend` times it and 1. moment_cards.slang's MomentCard.
+struct CellsAt {
+  float turn[4]{}, from[2]{}, bend[4]{};
+};
+CellsAt cells_at(const CardPictures::Card&, std::uint32_t moment);
 // Whether some card of the frame is none of `pictures`, which may be null: it is drawn from its paths.
 inline bool cards_in_views(const scene::Scene3& s, const CardPictures* pictures) {
   return pictures ? std::ranges::find(pictures->pictured, false) != pictures->pictured.end() : !s.cards.empty();
 }
 
 // Those of the frame's cards that are of display-referred light, parallel to the picture or at any angle to it; and `lit`, of a
-// sharp frame with nothing in its air, those that stand in the scene's light, which are sheets then. Null: none.
+// frame with nothing in its air, those that stand in the scene's light, which are sheets then. Null: none.
 // An upright card whose content stands still for long enough (scene::Card::still) is read from kept parts, one that changes
 // is drawn for the frame, or left to its paths where the 2D function's front passes don't take it. `ordered`: false has
 // each pixel put them in order by itself, as cards at an angle to one another need, for a test.

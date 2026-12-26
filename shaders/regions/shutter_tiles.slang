@@ -349,9 +349,9 @@ void open(Params* p, uint* queue, uint tile) {
         for (uint k = 0; k < kTileLists; ++k) openTileList(queue, k, kTileLists, countOf(p));
 }
 // A tile's word with what it has of the cards that are read as pictures: moment_cards.slang's CardWord, whose sixth bit says
-// that they are still, and the eighteenth that one is cut.
+// that they are still, the eighteenth that one is cut, and the next that the light on one changes.
 uint amongCards(uint word, uint own) {
-    const uint cards = (own & (35u | 1u << 17u)) == 35u && (word & 0xffffu) == 0u ? 4u : own & 3u;
+    const uint cards = (own & (35u | 3u << 17u)) == 35u && (word & 0xffffu) == 0u ? 4u : own & 3u;
     return (word & ~(0xfu << kKindAt)) | withCards(kindIn(word), cards) << kKindAt | (cards == 1u ? kOverCards : 0u);
 }
 // The instants lie `apart` px from each other, and closer where they are few, down to a px of a 1080p picture.

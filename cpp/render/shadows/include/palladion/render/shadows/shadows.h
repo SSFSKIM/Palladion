@@ -113,7 +113,8 @@ struct LightPlace {
   float at[3];           // in the frame's space, whose origin is Scene3::origin, at the step of the view
   std::uint32_t normal;  // unit, octahedral, 16 bits a side (surfaces.slang's `octahedral`)
   float clear;           // metres along the normal, on the lamp's side, from where its rays start: what is nearer shades nothing
-  std::uint32_t whose;   // what it moves with over the shutter: 0 nothing; 1 + a draw; kPlaceOfCopy | a copy, as engine.copies counts; ~0: not asked
+  std::uint32_t whose;   // what it moves with over the shutter: 0 nothing; 1 + a draw; kPlaceOfCopy | a copy, as engine.copies counts; ~0: not asked;
+                         // or a sheet's of a moment (shaders/shadows/light_place.slang)
   std::uint32_t sides[2];  // 0, or the two sides of the piece of a plane that it stands for (shaders/shadows/light_place.slang)
 };
 static_assert(sizeof(LightPlace) == 32);
@@ -144,6 +145,13 @@ inline constexpr char kSheetCells[] = "engine.sheet_light.cells", kSheetPixels[]
 /// all of their light arrives on its cards.
 std::vector<graph::Input> add_sheet_light(graph::GraphBuilder&, const scene::FrameDescription&, const view3d::CardPictures& pictures, const std::vector<graph::Input>& cards,
                                           graph::NodeRef seen, std::span<const CastScenes> scenes, std::uint32_t step, bool whole);
+
+/// The same of a frame with a shutter (CardPictures::swept): the places at each of its eight moments, and what the light there makes of paper
+/// (view3d::add_sheet_paper), for engine.shutter.lookup's last port: the light at the corners, the pixels' places, and the light at those.
+/// `scenes` as add_shares has them, or none; `light`: the step whose lamps shine.
+inline constexpr char kSweptCells[] = "engine.sheet_light.swept.cells", kSweptPixels[] = "engine.sheet_light.swept.pixels";
+std::vector<graph::Input> add_swept_light(graph::GraphBuilder&, const scene::FrameDescription&, const view3d::CardPictures& pictures, const std::vector<graph::Input>& cards,
+                                          std::span<const CastScenes> scenes, std::uint32_t step, std::uint32_t light);
 
 /// The kinds and their implementations. After view3d::register_lit_kind and rays::register_rays.
 void register_shadows(graph::Registry&);

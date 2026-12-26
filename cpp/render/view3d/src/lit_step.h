@@ -1,6 +1,7 @@
 // What engine.lit3d's kernels read beside engine.view3d's (shaders/view3d/lit.slang), for view.cpp, whose passes they are.
 #pragma once
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -58,5 +59,7 @@ inline constexpr std::uint32_t kLitWords = 65, kFrontWords = 68;
 template <class Node>
 std::uint32_t head_words(const Node& n) { return kLitWords + (n.inputs.size() <= Front || n.inputs[Front].empty() ? 0 : kFrontWords + (makes_through(kind_of(n)) ? 2 * kLitWords : 0)); }
 std::vector<std::uint64_t> head(const graph::RecordContext&, const gpu::PassEncoder&, const FrameData&, std::uint64_t camera);
+/// The Lit alone, of a kernel that lights places of its own: `shares` of those places, a node of lamps each, or none: all arrives.
+std::vector<std::uint64_t> head_of_places(const FrameData&, std::uint64_t camera, std::span<const std::uint64_t> shares);
 
 }  // namespace palladion::render::view3d::lit_step

@@ -57,6 +57,9 @@ static const Unused g = { nullptr, 0u };
 float3 viewLight(uint view, float3 x) { return x; }
 #define OWN_LOOK
 float3 toneMap(float3 x) { return lookLight(gLight.flags >> 8, x * gLight.exposure) / gLight.exposure; }
+#ifdef LIT_CARDS  // of a frame some of whose cards stand in the scene's light
+float3 sheetLook(float3 light) { return toneMap(light); }
+#endif
 float exposureOfLook() { return gLight.exposure; }
 #include "../regions/compose_step.slang"
 #include "../view3d/draw_code.slang"
@@ -249,8 +252,10 @@ bool hidden(float2 to, float f, float near, bool behindLayer) {
 }
 
 // The cards at a pixel of the frame at a moment of the shutter, 0 to 1, that lie before what is `near` (0: all): their light,
-// and what they let through of what is behind them. Their order and that thing's depth are the view's.
-float4 cardsBefore(Cards* cards, uint2 pixel, float t, float near) {
+// and what they let through of what is behind them; and of the light the part that is the scene's, by the look above. Their order and
+// that thing's depth are the view's.
+float4 cardsBefore(Cards* cards, uint2 pixel, float t, float near, out float3 lit) {
+    lit = 0.0;
     float4 sum = float4(0, 0, 0, 1);
     if (cards->words == 0u) return sum;
     uint until = cards->count, behind = 0u;
@@ -264,6 +269,9 @@ float4 cardsBefore(Cards* cards, uint2 pixel, float t, float near) {
         if (leans != 0u ? (behind >> (leans - 1u) & 1u) != 0u : k >= until) continue;
         CardReader card = CardReader(cards, k);
         const float4 v = card.time(cards, pixel, t, false);
+#ifdef LIT_CARDS
+        if (card.sheet.lit()) lit += sum.w * v.xyz;
+#endif
         sum = float4(sum.xyz + sum.w * v.xyz, sum.w * (1.0 - v.w));
     }
     return sum;
@@ -314,7 +322,8 @@ void spread<let cards : bool>(Glowing it, int2 corner, bool behindLayer, bool ve
         if (length(all) > 4.0 && seen.x > 0.0 && hidden(to, f, after(seen.x, seen.y, f), behindLayer)) continue;
         float2 share = 1.0 / float(n);
         if (cards) {
-            const float open = cardsBefore(gLight.cards, uint2(to), momentOf(f), after(seen.x, seen.y, f)).w;
+            float3 lit;
+            const float open = cardsBefore(gLight.cards, uint2(to), momentOf(f), after(seen.x, seen.y, f), lit).w;
             if (open < 1.0) share *= dimmed(bright, open, veil);
         }
         const float4 its = sum.sum * float4(share.xxx, share.y);
@@ -346,18 +355,26 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
         const Light light = lightAt(uint2(on), uint2(xy), all(xy >= 0) && all(xy < extent), VEIL ? min(gLight.level, 1.0) : gLight.level);
         // Over 200 is brighter than any look is.
         if (cards && all(xy >= 0) && all(xy < extent)) {  // what glows of the cards themselves, under the overlay; the moments' turn goes round the cell
-            // They are shown without a look, as paper is. A veil's light begins at white wherever the bloom's does.
-            const float level = (VEIL ? 1.0 : levelOf(1.0)) / gLight.exposure, t = (float((5u * k) % 16u) + 0.5) / 16.0, solidNear = solidAt(float2(on) + 0.5).x;
-            float3 own = cardsBefore(gLight.cards, uint2(xy), t, solidNear).xyz;
+            // They are shown without a look, as paper is, but for those that stand in the scene's light, which glow as other lit things do. A
+            // veil's light begins at white wherever the bloom's does.
+            const float t = (float((5u * k) % 16u) + 0.5) / 16.0, solidNear = solidAt(float2(on) + 0.5).x;
+            float3 lit;
+            float3 own = cardsBefore(gLight.cards, uint2(xy), t, solidNear, lit).xyz;
+#ifdef LIT_CARDS
+            const float ink = 1.0 - saturate(most(lit) / max(most(own), 1e-6));
+#else
+            const float ink = 1.0;
+#endif
+            const float level = (VEIL ? min(levelOf(ink), 1.0) : levelOf(ink)) / gLight.exposure;
             const float pane = layered ? layerAt(float2(on) + 0.5).x : 0.0;
             if (pane > solidNear && most(own) > level) {  // the layer dims what lies behind it
-                const float3 before = cardsBefore(gLight.cards, uint2(xy), t, pane).xyz;
+                const float3 before = cardsBefore(gLight.cards, uint2(xy), t, pane, lit).xyz;
                 own = before + max(through(int3(on, 0)), 0.0) * max(own - before, float3(0.0));
             }
             if (most(own) > level) {
                 float left = gLight.exposure;
                 if ((gLight.flags & HAS_OVERLAY) != 0u) left *= 1.0 - unpackOverlay(overlayRecord(gLight.overlay, gLight.overlayTiles, uint2(xy), uint(extent.x))).a;
-                still.add(at, min(glowOf(left * own, levelOf(1.0)), 200.0), float2(0.0), float2(0.0), float3(0.0));
+                still.add(at, min(glowOf(left * own, levelOf(ink), 1.0 - ink), 200.0), float2(0.0), float2(0.0), float3(0.0));
                 if (VEIL) stillVeil.add(at, glareOf(left * own, left * own), float2(0.0), float2(0.0), float3(0.0));
             }
         }

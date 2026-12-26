@@ -4,10 +4,17 @@ struct LightPlace {
     float3 at;     // in the space of the frame's points
     uint normal;   // octahedral, 16 bits a side (surfaces.slang)
     float clear;   // metres along the normal, towards the lamp, from where rays start
-    uint whose;    // what it moves with over the shutter: 0 nothing; 1 + a draw; or kCopied | a copy, by its place in engine.copies; or kNotAsked
+    uint whose;    // what it moves with over the shutter: 0 nothing; 1 + a draw; or kCopied | a copy, by its place in engine.copies; or
+                   // kNotAsked; or a sheet's, ofSheet
     uint2 sides;   // 0, or the two sides of what it stands for: its rays then start all over that, about `at`
 };
 static const uint kNotAsked = 0xffffffffu;  // nobody reads it: its shares are 0
+// A place on a sheet of a frame with a shutter (view3d/sheet.slang) is where the sheet is at one of the shutter's eight moments, and all of
+// its rays are of that one. `thing`: the card's number behind the draws', for which lamps light it.
+static const uint kSheetPlace = 0xff000000u;
+uint ofSheet(uint thing, uint moment) { return kSheetPlace | thing << 4 | moment; }
+uint sheetThing(uint whose) { return whose >> 4 & 0xfffffu; }
+uint sheetMoment(uint whose) { return whose & 15u; }
 // `groups`: of 64 places, and where they are more than kPlaceRow groups in rows of so many. `rays`: a place's and lamp's, the few and,
 // in the upper half, the many, multiples of 64; or 0 for placed.slang's own.
 struct LightPlaces { uint3 groups; uint count; uint rays; uint pad[3]; };  // and then the places

@@ -16,6 +16,9 @@
 //
 // UPRIGHT: csCovered and the kernels among cards alone, for a frame whose cards are all parallel to the picture.
 //
+// LIT_CARDS: those kernels, and csCardLightLit in the place of card_moments.slang's csCardLight, for a frame some of whose cards
+// stand in the scene's light (view3d/sheet.slang). ONLY_CARDS: no others.
+//
 // GIVEN: the views are products of other nodes (view3d/shutter.h's engine.shutter.lookup): their light in the stored view's
 // form, and each pixel's surfaces, from which their motion and nearness come. MOTION: the part that needs no light.
 //
@@ -26,6 +29,9 @@
 // written so by csStill, csAlong and csAlongGlass, all others by csCodes from the picture that their kernels stored. The
 // samples are the same either way, but for a code here and there where a driver rounds one kernel's last places otherwise.
 import palladion.gpu.push;
+#if defined(UPRIGHT) || defined(LIT_CARDS)
+#define ONLY_CARDS
+#endif
 #ifdef MOTION
 #define GIVEN
 #endif
@@ -51,6 +57,10 @@ struct Coding {  // after Params
 #endif
 #include "../view3d/moment_cards.slang"
 #include "../view3d/lined.slang"
+#ifdef LIT_CARDS
+#include "../view3d/cards_over.slang"
+float3 sheetLook(float3 light) { return toneMap(light); }
+#endif
 
 static const float kStill = 0.02;  // px
 static const uint kOverlays = 8u;  // the moments of a shutter that an overlay is laid over: one of each, or fewer that stand for as many each
@@ -266,7 +276,7 @@ void csCards(uint3 id : SV_DispatchThreadID) {
     const bool leaning = cards->leaningCount != 0u;
     uint until = leaning ? cards->count : ranks.y, last = ~0u;
     float farthest = 0.0;
-    bool hides = false, among = false, gap = false, cut = false;
+    bool hides = false, among = false, gap = false, cut = false, turns = false;
     uint* bins[4];
     [ForceUnroll] for (uint b = 0; b < 4u; ++b) {
         const uint2 at = min(lo / 8u + uint2(b & 1u, b >> 1u), (cards->size - 1u) / 8u);
@@ -293,7 +303,7 @@ void csCards(uint3 id : SV_DispatchThreadID) {
                 among = among || gap || (own != 0u && (ranks.z >> (own - 1u) & 1u) != 0u);
                 if (own == 0u) among = among || k >= ranks.x;
             } else among = k >= ranks.x;
-            last = k;
+            last = k, turns = turns || cards->turns(k);
             // As far as it would at the fastest that it goes: it may turn back.
             for (uint j = 0; j + 1u < kMoments; ++j) {
                 const float4 a = card->turn[j], z = card->turn[j + 1u];
@@ -311,9 +321,9 @@ void csCards(uint3 id : SV_DispatchThreadID) {
     // Close together as far as eight go, half as far as a view's instants, of which there are two at least: a line that goes
     // by a pixel is not as sharp as one at rest. What goes faster is a wider smear, which hides wider steps.
     const uint least = uint(clamp(ceil(min(2.0 * farthest / g.p->close, max(float(kMoments), farthest / g.p->apart))), 1.0, 64.0));
-    const uint n = max(least == 1u ? 1u : 2u << firstbithigh(least - 1u), cut ? kMoments : 1u);
+    const uint n = max(least == 1u ? 1u : 2u << firstbithigh(least - 1u), cut || turns ? kMoments : 1u);
     const CardTile kind = among ? CardTile::AMONG : hides ? CardTile::COVER : CardTile::OVER;
-    cards->tiles[tile] = CardWord(kind, n, farthest < kStill, last + 1u, cut).word;
+    cards->tiles[tile] = CardWord(kind, n, farthest < kStill, last + 1u, cut, turns).word;
     if (kind == CardTile::AMONG) return;
     uint place;
     InterlockedAdd(listed[0], 1u, place);
@@ -1327,7 +1337,7 @@ uint finer<let kind : uint>(uint k, uint tile, Starts starts, float lasts, uint 
 // The part of the shutter that a view is looked up for in a tile: its own half, or all of it.
 float2 partOf(uint k, uint tile) { return onlyFirst(tile) ? float2(0.0, 1.0) : g.views[k].time.yz; }
 #include "shutter_among.slang"
-bool cardsMove(uint tile) { const CardWord word = CardWord(cardsOf()->tiles[tile]); return word.word != 0u && (!word.still() || word.cut()); }
+bool cardsMove(uint tile) { const CardWord word = CardWord(cardsOf()->tiles[tile]); return word.word != 0u && (!word.fixed() || word.cut()); }
 
 #ifndef THREADS
 // The whole shutter at once, where one view is enough and all moves as one: an image that moves along a line leaves in a pixel
@@ -1723,7 +1733,7 @@ void shadeTile<let kind : uint>(uint3 gid, uint3 lid, uint i) {
 #endif
 }
 #ifndef MOTION
-#ifndef UPRIGHT
+#ifndef ONLY_CARDS
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csStill(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<STILL>(gid, lid, i); }
@@ -1803,7 +1813,7 @@ void shadePlaces<let kind : uint>(uint first, uint i) {
 }
 #endif
 #ifndef GIVEN
-#ifndef UPRIGHT
+#ifndef ONLY_CARDS
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csHidden(uint3 id : SV_DispatchThreadID) { shadeListed<GENERAL, true, ONE_READ>(g.counts, id.x); }
@@ -1814,6 +1824,11 @@ void csHiddenGlass(uint3 id : SV_DispatchThreadID) { shadeListed<GLASS, true, ON
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csHiddenCards(uint3 id : SV_DispatchThreadID) { shadeListed<AMONG_CARDS, true, ONE_READ>(g.counts, id.x); }
+#endif
+#ifdef LIT_CARDS
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csCardLightLit(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { cardsOverTile(cardsOf(), cardsOf()->tiles[tileCount() + 4u + gid.x], g.p->tiles.x, g.p->margin, lid.xy); }
 #endif
 [shader("compute")]
 [numthreads(16, 16, 1)]
@@ -1827,7 +1842,7 @@ void csAmongStill(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i :
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csOverCards(uint3 id : SV_DispatchThreadID) { shadeListed<AMONG_CARDS, false, BOTH>(g.varied, id.x); }
-#ifndef UPRIGHT
+#ifndef ONLY_CARDS
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csOver(uint3 id : SV_DispatchThreadID) { shadeListed<GENERAL, false, BOTH>(g.varied, id.x); }

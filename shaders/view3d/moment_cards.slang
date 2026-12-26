@@ -15,6 +15,7 @@
 #pragma once
 #include "card_cells.slang"
 #include "draw_code.slang"
+#include "sheet_table.slang"
 
 static const uint kMoments = 8u;  // at (k + 0.5) / 8 of the shutter
 #ifdef UPRIGHT
@@ -81,6 +82,14 @@ struct Cards {
     uint count, words;
     float2 range;   // draw_code.slang's, of the two views
     uint leaningCount, pad;
+    // Of a frame some of whose cards stand in the scene's light, or null: a SweptSheet for each card; the light at the corners of their
+    // tiles, paperRecord's; the places of the pixels that ask for themselves, with the table that says which; and the light at those.
+    uint64_t sheets;
+    uint4* cellLight;
+    LightPlaces* pixelPlaces;
+    uint4* pixelLight;
+    // Whether what a card shows at a place of its picture may change within the shutter, as the light on it does.
+    bool turns(uint k) { return sheets != 0u && ((SweptSheet*)sheets)[k].lit(); }
     uint stride() { return words > 1u ? words + 1u : words; }
 };
 static const uint kRankBits = 11u, kRankMask = (1u << kRankBits) - 1u;
@@ -154,9 +163,11 @@ struct CardWord {
     uint moments() { return 1u << (word >> 2u & 7u); }  // of the shutter, at which they are asked
     bool still() { return (word & 32u) != 0u; }      // so that they are read as in a frame without a shutter
     uint until() { return word >> 6u & kRankMask; }  // none from this one on is seen
-    bool cut() { return (word >> 17u) != 0u; }       // one is cut there, which is asked at every moment even if all is still
+    bool cut() { return (word >> 17u & 1u) != 0u; }  // one is cut there, which is asked at every moment even if all is still
+    bool turns() { return (word >> 18u) != 0u; }     // the light on one changes, so that it is too
+    bool fixed() { return still() && !turns(); }     // one read of a card does for all of them
     __init(uint w) { word = w; }
-    __init(CardTile kind, uint moments, bool still, uint until, bool cut) { word = uint(kind) | firstbithigh(moments) << 2u | (still ? 32u : 0u) | until << 6u | (cut ? 1u << 17u : 0u); }
+    __init(CardTile kind, uint moments, bool still, uint until, bool cut, bool turns) { word = uint(kind) | firstbithigh(moments) << 2u | (still ? 32u : 0u) | until << 6u | (cut ? 1u << 17u : 0u) | (turns ? 1u << 18u : 0u); }
 };
 
 // The cards of a pixel's bin in their order.
@@ -183,7 +194,7 @@ struct CardBits {
 
 // A tile's word in a card's picture, `part` with what it names; LAYER_EMPTY where there is none.
 struct CardWords { uint word; uint part; uint* words; };
-CardWords cardTile(Cards* cards, uint4* place, uint2 tile) {
+CardWords cardTile(uint64_t* products, uint4* place, uint2 tile) {
     CardWords to;
     to.word = LAYER_EMPTY, to.part = ~0u, to.words = nullptr;
     const uint4 grid = place[LAYER_ACROSS / 4];
@@ -194,10 +205,11 @@ CardWords cardTile(Cards* cards, uint4* place, uint2 tile) {
     const uint4 where = of[0];
     const uint2 own = tile - where.xy;
     if (own.x >= where.z || own.y >= where.w) return to;
-    to.words = (uint*)cards->products[of[1].x];
+    to.words = (uint*)products[of[1].x];
     to.word = to.words[own.y * where.z + own.x], to.part = part;
     return to;
 }
+CardWords cardTile(Cards* cards, uint4* place, uint2 tile) { return cardTile(cards->products, place, tile); }
 // Whether a card hides all of the pixels from `lo` up to `hi` throughout the shutter.
 bool cardHides(Cards* cards, uint k, uint2 lo, uint2 hi) {
     MomentCard* card = cards->of + k;
@@ -227,6 +239,47 @@ bool cardHides(Cards* cards, uint k, uint2 lo, uint2 hi) {
     return true;
 }
 
+#ifdef LIT_CARDS
+// The look of the picture, that the includer has: scene light to display-linear light.
+float3 sheetLook(float3 light);
+// The light on a sheet at a pixel and a moment of the shutter: between two moments, each as the pixel asked for itself, or between the
+// corners of its tile. A pixel that shows the sheet between two moments and at neither of them has the corners' too.
+PaperLight sheetLight(Cards* cards, SweptSheet s, uint2 pixel, float t) {
+    const uint2 tile = pixel / kSheetTile;
+    const uint lane = sheetLane(pixel);
+    PaperLight sum = PaperLight();
+    if (!s.within(tile)) return sum;
+    const float at = clamp(t * float(kSheetMoments) - 0.5, 0.0, float(kSheetMoments - 1u));
+    const uint before = min(uint(at), kSheetMoments - 2u);
+    const float f = at - float(before);
+    const float2 u = (float2(pixel % kSheetTile) + 0.5) / float(kSheetTile);
+    [loop] for (uint k = 0; k < 2u; ++k) {
+        const float share = k == 0u ? 1.0 - f : f;
+        if (share == 0.0) continue;
+        const uint m = before + k;
+        const SheetTile asks = sheetTiles(cards->pixelPlaces, sheetRoom(cards->pixelPlaces))[s.tile(tile, m)];
+        if (sheetAsks(asks, lane)) {
+            sum.add(cards->pixelLight[asks.first + sheetRank(asks, lane)], share);
+            continue;
+        }
+        const float weight = any(asks.bits != 0u) ? 1e-3 * share : share;
+        [ForceUnroll] for (uint c = 0; c < 4u; ++c) {
+            const float2 w = select(uint2(c, c >> 1u) & 1u != 0u, u, 1.0 - u);
+            sum.add(cards->cellLight[s.place(tile + uint2(c & 1u, c >> 1u), m)], weight * w.x * w.y);
+        }
+    }
+    return sum;
+}
+// What paper of these colours shows under it, `shown` being display-linear light times alpha. As in sheet_lit.slang light that was
+// added beyond the alpha is taken for colour of the paper.
+float4 sheetShown(PaperLight light, float4 shown) {
+    const float much = max(shown.a, max(shown.r, max(shown.g, shown.b)));
+    if (!(much > 0.0) || !(light.weight > 0.0)) return float4(0.0, 0.0, 0.0, shown.a);
+    const float3 sent = (light.black + toLight(shown.rgb / much) * light.colour) / light.weight;
+    return float4(much * sheetLook(sent), shown.a);
+}
+#endif
+
 // One card at a pixel, at one moment after another: light times alpha, and alpha. Where a tile has one colour the moments
 // that stay in it cost no read.
 struct CardReader {
@@ -236,16 +289,30 @@ struct CardReader {
     uint had;       // the last such tile
     uint hadPart;
     float4 value;
+#ifdef LIT_CARDS
+    SweptSheet sheet;
+#endif
     __init(Cards* cards, uint k) {
         card = cards->of + k;
         place = (uint4*)(cards->places + card->place);
         cuts = kMayLean ? card->cuts : 0u;
         had = 0u, hadPart = ~0u, value = float4(0);
+#ifdef LIT_CARDS
+        sheet = ((SweptSheet*)cards->sheets)[k];
+#endif
     }
     // At a moment of the shutter, 0 to 1.
-    [mutating] float4 time(Cards* cards, uint2 pixel, float t, bool still) { return there(cards, pixel, t) ? whole(cards, pixel, t, still) : float4(0); }
+    [mutating] float4 time(Cards* cards, uint2 pixel, float t, bool still) { return there(cards, pixel, t) ? shows(cards, pixel, t, whole(cards, pixel, t, still)) : float4(0); }
     // Whether it is on its side of what it is cut along; and all of the card that it is a piece of.
     bool there(Cards* cards, uint2 pixel, float t) { return !kMayLean || cuts == 0u || cardThere(cards, cuts, float2(pixel), t); }
+    // What that shows in the light of the moment: a card that isn't in the scene's shows itself.
+    float4 shows(Cards* cards, uint2 pixel, float t, float4 paper) {
+#ifdef LIT_CARDS
+        if (sheet.lit() && any(paper > 0.0)) return sheetShown(sheetLight(cards, sheet, pixel, t), paper);
+#endif
+        return paper;
+    }
+    // Its picture there, in no light.
     [mutating] float4 whole(Cards* cards, uint2 pixel, float t, bool still) {
         const float2 q = MomentPlace(card, t).at(float2(pixel));
         if (!(q.x >= 0.0 && q.y >= 0.0)) return float4(0);

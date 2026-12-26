@@ -390,8 +390,9 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_shade_cards", ids + "#define VIEW_CARDS\n#define VIEW_RESOLVE\n" + shallow)
     emit("view_shade_cards_metal", ids + whole + "#define VIEW_CARDS\n#define VIEW_CARD_ROWS\n#define VIEW_RESOLVE\n" + shallow)
     # What joins cards that stand in light to a view that engine.lit3d draws, and where their light is asked.
-    for name in ("sheet", "sheet_lit", "sheet_places"):
+    for name in ("sheet", "sheet_lit", "sheet_places", "sheet_moments", "sheet_light"):
         emit(name, (here / f"{name}.slang").read_text())
+    emit("sheet_table", replace((here / "sheet_table.slang").read_text(), '"../shadows/light_place.slang"', '"shadows/light_place.slang"'))
     emit("view_lit_sheets", ids + "#define VIEW_CARDS\n#define VIEW_SHEETS\n#define VIEW_LIT_THROUGH\n#define VIEW_RESOLVE\n" + shallow)
     # The same of frames whose air holds light or mist (air.slang).
     emit("air", (here / "air.slang").read_text())
@@ -416,7 +417,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("layer_layout", layout.read_text())
     emit("coverage2d_layer", replace((here / "../coverage2d/coverage2d_layer.slang").read_text(),
                                      '"../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"', '"layer_layout.slang"'))
-    for name in ("card_cells", "card_picture", "moment_cards", "card_moments"):
+    for name in ("card_cells", "card_picture", "moment_cards", "cards_over", "card_moments"):
         emit(name, (here / f"{name}.slang").read_text())
     emit("flat_walk", (here / "flat_walk.slang").read_text())
     emit("sort_cards", (here / "sort_cards.slang").read_text())

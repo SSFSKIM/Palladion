@@ -59,8 +59,10 @@ inline constexpr U kMostSorts = 4096;  // dispatches of the pass that fills the 
 U rank_of_nothing(const CardPictures&);
 Bytes bin_bytes(const CardPictures&, const Shape&);
 /// `row`: the pass's table, Slot's Table. Their addresses by Slot, as far as Spans; `products`: of the pictures' products, in
-/// the order of their numbers.
-void record_addresses(gpu::PassEncoder&, gpu::Pipeline*, const graph::TableRow& row, const CardPictures&, const Shape&, std::span<const Bytes> slots, std::span<const Bytes> products, std::span<const float> range);
+/// the order of their numbers; `light`: of a frame some of whose cards stand in the scene's light (CardPictures::swept) what is told of it:
+/// at the corners of their tiles, where else it was asked, and there (shadows::add_swept_light's products).
+void record_addresses(gpu::PassEncoder&, gpu::Pipeline*, const graph::TableRow& row, const CardPictures&, const Shape&, std::span<const Bytes> slots, std::span<const Bytes> products, std::span<const float> range,
+                      const std::array<Bytes, 3>& light = {});
 void record_bins(gpu::PassEncoder&, gpu::Pipeline*, const CardPictures&, Bytes ref);
 struct RankPush {  // card_moments.slang's
   Bytes cards, tiles;  // `tiles`: those that the dispatch is for, or null for all

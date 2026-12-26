@@ -36,7 +36,7 @@ foreach(name lit_around opaque_lit_around lit_left_around lit_materials_around o
              lit_around_air opaque_lit_around_air lit_materials_around_air opaque_lit_materials_around_air lit_see_air)  # bind.py's LAYERED
   list(APPEND _layered "${_gen}/view_${name}_layers.slang")
 endforeach()
-list(APPEND _modules "${_gen}/find_surfaces.slang" "${_gen}/sheet_places.slang" "${_gen}/sort_cards.slang" "${_gen}/card_moments.slang" "${_gen}/find_materials.slang" "${_gen}/find_painted.slang" "${_gen}/find_through.slang" "${_gen}/gather_painted.slang" "${_gen}/gather_through.slang" "${_gen}/merge_places.slang" "${_gen}/merge_through.slang" "${_gen}/worn_through.slang")
+list(APPEND _modules "${_gen}/find_surfaces.slang" "${_gen}/sheet_places.slang" "${_gen}/sheet_moments.slang" "${_gen}/sheet_light.slang" "${_gen}/sort_cards.slang" "${_gen}/card_moments.slang" "${_gen}/find_materials.slang" "${_gen}/find_painted.slang" "${_gen}/find_through.slang" "${_gen}/gather_painted.slang" "${_gen}/gather_through.slang" "${_gen}/merge_places.slang" "${_gen}/merge_through.slang" "${_gen}/worn_through.slang")
 set(_mirror "")
 foreach(name mirror_layers mirror_glass_layers mirror_materials_layers mirror_materials_glass_layers)
   list(APPEND _layered_mirror "${_gen}/${name}.slang")
@@ -71,7 +71,7 @@ add_custom_command(OUTPUT ${_modules} ${_layered} ${_edges} ${_mirror} ${_layere
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
   DEPENDS ${_sources} bind.py places.slang raster.slang resolve.slang tail.slang tail_order.slang tail_fours.slang fours_order.slang pixels.slang left_over.slang lists.slang samples.slang resolve_pixel.slang
           tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang triangles.slang corners.slang corner_values.slang images.slang cutter.slang surface_image.slang surfaces.slang find_surfaces.slang find_materials.slang mirror.slang traced.slang traced_show.slang found_point.slang found_points.slang worn_through.slang through.slang painted_points.slang painted_asks.slang through_surface.slang gather_painted.slang merge_places.slang lit.slang lamps_of.slang around_light.slang arriving.slang lit_through.slang whole_lamps.slang air.slang ../package/palladion/body.slang developed.slang lines_over.slang lines_laid.slang its_own.slang motion.slang moves.slang moved.slang draw_code.slang
-          card_cells.slang card_picture.slang moment_cards.slang card_moments.slang flat_walk.slang sheet.slang sheet_lit.slang sheet_places.slang card_tiles.slang sort_cards.slang ../coverage2d/coverage2d_layer.slang
+          card_cells.slang card_picture.slang moment_cards.slang card_moments.slang flat_walk.slang sheet.slang sheet_lit.slang sheet_places.slang sheet_moments.slang sheet_light.slang sheet_table.slang cards_over.slang card_tiles.slang sort_cards.slang ../coverage2d/coverage2d_layer.slang
           ../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h
           ../../cpp/render/view3d/include/palladion/render/view3d/turning.h
           edge_types.slang edges.slang edges_plane.slang edges_pick.slang edges_name.slang edges_areas.slang edges_store.slang finished.slang
