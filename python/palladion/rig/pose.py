@@ -21,6 +21,8 @@ from .places import told as _place
 from .skeleton import SIDES, Reach, Skeleton, _list, _near
 
 #: A control's value where nothing says otherwise.
+#: What a pose calls the side from which a figure is seen that is drawn from several.
+TURN = "turn"
 _REST = {"turn": 0.0, "swing": 0.0, "stretch": 1.0, "x": 0.0, "y": 0.0, "twist": 0.0}
 _ANGLES = {("number", "turn"), ("number", "nod"), ("number", "tilt")}  # of a head
 
@@ -46,6 +48,7 @@ class Controls:
         self.parts = {n: tuple(self.drawings) for n in self.whole}
         self.marks: tuple[str, ...] = ()  # places a drawing bends by: a pose says how far each is out of its own
         self.stances: dict[str, dict] = {}  # how a figure stands in the drawings it has besides its first ones (`stances`): the controls that have it stand so
+        self.view: float | None = None  # from which side a figure is seen as it was drawn first, of one that turns
         self.left: tuple[str, ...] = ()  # parts whose drawing follows from how the figure stands, where no pose says one
         if both := {*self.drawings, *self.pairs, *self.whole} & {*self.skeleton.rest, *self.skeleton.chains}:
             raise ValueError(f"{sorted(both)[0]!r} is a joint or a chain and a part with drawings: a pose would not say which it means")
@@ -106,6 +109,9 @@ class Controls:
         if gaze.GAZE in says and self.sees:  # it is the face's, and said beside it
             says = {**{n: v for n, v in says.items() if n != gaze.GAZE}, self.sees: {**_told(says.get(self.sees)), gaze.GAZE: says[gaze.GAZE]}}
         for name, v in says.items():
+            if name == TURN and self.view is not None:
+                out[TURN, "view"] = number(name, v)
+                continue
             if name in self.whole:
                 out.update(self._expression(name, v, number, own))
                 continue
@@ -173,14 +179,14 @@ class Controls:
     def names(self) -> list[str]:
         """All that a pose may speak of."""
         s = self.skeleton
-        looks = [gaze.GAZE] if self.sees else []
+        looks = [gaze.GAZE] * bool(self.sees) + [TURN] * (self.view is not None)
         return [n for n in (*s.rest, *s.chains, *self.marks, *self.whole, *looks, *self.pairs, *self.drawings) if n != "root" or len(s.rest) > 1]
 
     def named(self, name: str) -> tuple[str, ...]:
         """The joints and parts a name stands for, any name a pose may say; for one of a whole's numbers its controls."""
         if name in self.whole:
             return (*self.parts[name], *([name] if name in self.numbers else ()))
-        if name in self.marks or name == gaze.GAZE and self.sees:
+        if name in self.marks or name == gaze.GAZE and self.sees or name == TURN and self.view is not None:
             return (name,)
         if name in self.pairs or name in self.drawings:
             return self.pairs.get(name, (name,))
@@ -275,6 +281,8 @@ class Controls:
         for p in self.drawings:
             out |= self._drawing(p, None if p in self.left else self.drawings[p][0], _number)
         out |= {(w, ("number", n)): float(v) for w, among in self.numbers.items() for n, v in among.items()}
+        if self.view is not None:
+            out[TURN, "view"] = self.view
         return Pose(out, self)
 
     def value_at_rest(self, control) -> float:
@@ -282,7 +290,7 @@ class Controls:
         if is_place(what) or name == gaze.GAZE:
             return Reach.soft if what == "soft" else 0.0
         if isinstance(what, str):
-            return _REST[what]
+            return self.view if what == "view" else _REST[what]
         if what[0] == "number":
             return float(self.numbers[name][what[1]])
         return next(iter(self.rows[name][1].values())) if what[0] == "along" else float(name not in self.left and self.drawings[name][0] == what[1])

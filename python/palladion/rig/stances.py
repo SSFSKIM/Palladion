@@ -15,7 +15,7 @@ None of it says anything of the joints, which never read it."""
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import reduce
 from typing import Iterable, Mapping, Sequence
 
@@ -32,6 +32,8 @@ from .skeleton import Skeleton, _near
 GOOD = .5
 #: How far past that the figure goes before the other is shown, as a share of the way.
 PAST = .06
+#: How much a turn by one radian counts against bones that are elsewhere, as a share of how large the figure is.
+AROUND = .35
 #: How long the paint of the one takes at the most to go over into the other's, in seconds, and what share of that the upper one takes to come.
 LASTS, COMES = .25, .65
 #: In what share of the way, gone through past the change, it is over sooner: at once in a fast move.
@@ -42,7 +44,8 @@ SOON = .2
 class Stance:
     """`rest`: where each joint and mark of the figure is in the drawings of this stance; `turn`: how far what hangs from each joint is turned there
     from how the figure's own drawing has it; `off`: how far a mark is out of its place on what carries it; `told`: the joints and marks whose places were said, the others being where these carry them; `by`: which
-    of them say how near the figure is to it; `good`: up to which share of the way to the next its drawings are good."""
+    of them say how near the figure is to it; `good`: up to which share of the way to the next its drawings are good. Of one from another side
+    (`views.Views`), `view`: how the figure is turned there, `flat`: where its joints are in the plane in which it is posed, and `out`: how far out of where they are seen the drawing has them."""
 
     name: object
     rest: Mapping[str, tuple[float, float]]
@@ -51,6 +54,14 @@ class Stance:
     by: tuple[str, ...] | None = None
     good: float | None = None
     off: Mapping[str, tuple[float, float]] = field(default_factory=dict)
+    view: float | None = None
+    flat: Mapping[str, tuple[float, float]] | None = None
+    out: Mapping[str, tuple[float, float]] = field(default_factory=dict)
+
+    @property
+    def stands(self) -> Mapping[str, tuple[float, float]]:
+        """Where the joints are in the plane in which the figure is posed."""
+        return self.rest if self.flat is None else self.flat
 
 
 def _carried(at, on: Mapping[str, float], places: Mapping, turn: Mapping, s: Skeleton, marks: Mapping, off=(0.0, 0.0)) -> tuple:
@@ -171,6 +182,7 @@ def halfway(s: Skeleton, a: Stance, b: Stance, marks: Mapping[str, tuple], share
     """Where the joints and marks are on the way from one stance to another, and how far what hangs from them is turned: the bones turned, and as long, by so much."""
     out: dict = {}
     turn: dict[str, float] = {}
+    a, b = (replace(st, rest=st.stands) for st in (a, b))
     for j in s.order:
         p = s.parent[j]
         turn[j] = a.turn[j] + share * _round(b.turn[j] - a.turn[j])
@@ -197,7 +209,7 @@ class Between:
     """How far a figure is on the way from the stance `a` (0) to `b` (1): of each bone that differs, `bones[(from, to)]`, how much a unit of it aside and up tells,
     as what carries the whole figure is turned, and `less`, what they come to at `a`."""
 
-    def __init__(self, s: Skeleton, a: Stance, b: Stance, loose: Iterable[str] = ()):
+    def __init__(self, s: Skeleton, a: Stance, b: Stance, loose: Iterable[str] = (), views: tuple[float, float] = (0.0, 0.0)):
         self.root, self.bones, self.less = s.root, {}, 0.0
         both = [st for st in (a, b) if st.name is not None]
         by = None if all(st.by is None for st in both) else {n for st in both for n in st.by or st.told}
@@ -207,35 +219,41 @@ class Between:
             p = next((a for a in list(_up(s, j))[1:] if a in told), s.root)  # a hip that isn't told leaves the knee to be told from the back
             if j == s.root or j not in told or j in loose or by is not None and not {j, p} & by:
                 continue
-            u, v = (_turned(np.subtract(st.rest[j], st.rest[p]), -st.turn[s.root]) for st in (a, b))
+            u, v = (_turned(np.subtract(st.stands[j], st.stands[p]), -st.turn[s.root]) for st in (a, b))
             d = v - u
             if np.hypot(*d) > .02 * max(np.hypot(*u), np.hypot(*v)):
                 self.bones[p, j] = d
                 whole += float(d @ d)
                 self.less += float(d @ u)
+        # A turn counts as well, by as much as a figure is wide that is as tall.
+        first, second = (v * AROUND * float(np.ptp(list(s.rest.values()), axis=0).max()) for v in views)
+        self.view = 0.0
+        if abs(second - first) > 1e-9:
+            whole, self.less = whole + (second - first) ** 2, self.less + (second - first) * first
+            self.view = (second - first) * (second - first) / (views[1] - views[0])
         if not whole > 0:
             names = " and ".join(repr(st.name) if st.name is not None else "the figure's own drawing" for st in (a, b))
             raise ValueError(f"the figure stands alike in {names}: say in `drawn(...)` where the joints are that are elsewhere there")
-        self.bones, self.less = {k: d / whole for k, d in self.bones.items()}, self.less / whole
+        self.bones, self.less, self.view = {k: d / whole for k, d in self.bones.items()}, self.less / whole, self.view / whole
 
-    def told(self, places: Mapping[str, tuple], turn, m=X):
-        """The share, 0 to 1, where the joints are at `places` and what carries the figure is turned by `turn`."""
+    def told(self, places: Mapping[str, tuple], turn, view=0.0, m=X):
+        """The share, 0 to 1, where the joints are at `places`, what carries the figure is turned by `turn` in their plane, and the figure is turned to `view`."""
         along = across = 0.0
         for (p, j), (dx, dy) in self.bones.items():
             x, y = places[j][0] - places[p][0], places[j][1] - places[p][1]
             along, across = along + float(dx) * x + float(dy) * y, across + float(dx) * y - float(dy) * x
-        v = m.cos(turn) * along + m.sin(turn) * across - self.less
+        v = m.cos(turn) * along + m.sin(turn) * across + self.view * view - self.less
         return np.clip(v, 0.0, 1.0) if m is np else X.clip(v, 0.0, 1.0)
 
 
-def _features(s: Skeleton, st: Stance, bones: Sequence[tuple]) -> np.ndarray:
-    return np.concatenate([_turned(np.subtract(st.rest[j], st.rest[p]), -st.turn[s.root]) for p, j in bones]) if bones else np.zeros(0)
+def _features(s: Skeleton, st: Stance, bones: Sequence[tuple], view: float) -> np.ndarray:
+    return np.concatenate([*(_turned(np.subtract(st.stands[j], st.stands[p]), -st.turn[s.root]) for p, j in bones), [view * AROUND * float(np.ptp(list(s.rest.values()), axis=0).max())]])
 
 
-def neighbours(s: Skeleton, stances: Sequence[Stance]) -> list[tuple[int, int]]:
+def neighbours(s: Skeleton, stances: Sequence[Stance], views: Sequence[float] | None = None) -> list[tuple[int, int]]:
     """Which of several stances go over into one another: two that have no third between them, nearer to the middle of their way than they are."""
     shown = [j for j in s.order if s.parent[j] is not None and any(j in st.told for st in stances)]
-    f = np.array([_features(s, st, [(s.parent[j], j) for j in shown]) for st in stances])
+    f = np.array([_features(s, st, [(s.parent[j], j) for j in shown], view) for st, view in zip(stances, views or [0.0] * len(stances))])
     out = []
     for i in range(len(stances)):
         for k in range(i + 1, len(stances)):
@@ -259,9 +277,9 @@ class Chooser:
     def __init__(self, rig, names: tuple):
         self.names = names
         self.stances = [rig._stance(n) for n in names]
-        self.pairs = neighbours(rig.skeleton, self.stances)
-        loose = rig._loose
-        self.between = {(i, k): Between(rig.skeleton, self.stances[i], self.stances[k], loose) for i, k in self.pairs}
+        views = [0.0 if rig._views is None else rig._views.of(st) for st in self.stances]
+        self.pairs = neighbours(rig.skeleton, self.stances, views)
+        self.between = {(i, k): Between(rig.skeleton, self.stances[i], self.stances[k], rig._loose, (views[i], views[k])) for i, k in self.pairs}
         pair = lambda x=0.0, y=0.0: rig._own(Pair(x, y))  # noqa: E731
         self.parts = [pair(float(i == 0), float(i == 0)) for i in range(len(names))]  # of each, as the figure stands, and as the shapes go
         self.shown, self.comes, self.over = pair(), pair(), pair(0.0, 1.0)  # which is seen; which before it, and how far the one has gone over into the other
@@ -287,12 +305,11 @@ class Chooser:
 
     def write(self, rig, said: Mapping[object, object]) -> None:
         """Its values follow the figure. `said`: how much its poses say of each stance, by name."""
-        places = {j: tuple(rig._places[j].node.read("translation", i) for i in (0, 1)) for j in rig.skeleton.rest}
-        turn = rig._places[rig.skeleton.root].node.read("angle")
+        places, turn, view = rig._stands_now()
         n, by_word = len(self.names), [said.get(name, 0.0) for name in self.names]
         words = any(isinstance(w, X.Expr) or w for w in by_word)
         free = X.maximum(1.0 - sum(by_word, 0.0), 0.0) if words else 1.0
-        far = {p: b.told(places, turn) for p, b in self.between.items()}
+        far = {p: b.told(places, turn, view) for p, b in self.between.items()}
 
         def parts(way) -> list:
             """Of each stance its part, where `way(u)` is how far the figure is said to be on the ways."""

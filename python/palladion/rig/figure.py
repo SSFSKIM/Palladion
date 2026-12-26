@@ -454,7 +454,7 @@ class Rig(Stages, Sees):
         rest = self._rest if st is None else st.rest.__getitem__
         s, way, nodes = self.skeleton, Marks({n: rest(n) for n in names}), [self._places[n].node for n in names]
         moves = [(n.read("translation", 0) - float(x), n.read("translation", 1) - float(y)) for n, (x, y) in zip(nodes, way.rest)]
-        body = {n for n in names if self._on_body({*(self._marks[n].by if n in self._marks else (n,))})}
+        body = {n for n in names if self._on_body({*(self._marks[n].by if n in self._marks else (n,))})} if st is None or st.view is None else set()
         if body:  # what the body does there is in where a mark is, and a drawing goes through its marks
             limbs = s.limbs()
             for i, n in enumerate(names):
@@ -551,13 +551,25 @@ class Rig(Stages, Sees):
             write(node, "angle", v[0])
             return (node.read("angle"),)
 
+        def flat(kind, name, v):
+            """Where a joint is in the plane in which the figure is posed, of one that is seen from other sides."""
+            if kind == "moved":
+                return keep(kind, name, v)
+            node, n = self._flat[name][kind == "angle"].node, len(v)
+            write(node, "value", (*v, 0.0)[:2])
+            return tuple(node.read("value", i) for i in range(n))
+
         moves = self._moves()
-        placed = s.placed(moves, keep=keep, loose={j: loose(j, *how) for j, how in self._loose.items()})
+        placed = s.placed(moves, keep=keep if self._views is None else flat, loose={j: loose(j, *how) for j, how in self._loose.items()})
+        aside, stands = 1.0, placed
+        if self._views is not None:
+            placed = self._seen_from(stands, moves.at, keep)
+            aside = s.profile * self._facing.node.read("value", 0)
         if self._goes_by:
-            for t, v in zip(self._goes_by, self._trunk.taken(moves, out_by, placed)):
-                write(t.node, "value", v)
+            for t, (x, y) in zip(self._goes_by, self._trunk.taken(moves, out_by, stands)):
+                write(t.node, "value", (aside * x, y))
         for n, m in self._marks.items():
-            placed[n] = Placed(*keep("place", n, self._mark_at(n, m, placed, stage)), 0.0)
+            placed[n] = Placed(*keep("place", n, self._mark_at(n, m, placed, stage, stands, aside)), 0.0)
         self._write_stances()
 
     def _stage(self) -> Stage:
@@ -568,15 +580,19 @@ class Rig(Stages, Sees):
         return Stage(lambda p, q: (a * p + c * q + x, b * p + d * q + y), lambda p, q: ((d * p - c * q) / size, (a * q - b * p) / size),
                      X.where(det < 0, -1.0, 1.0) * X.arctan2(-c, d))
 
-    def _mark_at(self, name: str, m: "_Hung", placed: Mapping[str, Placed], stage: Stage) -> tuple:
-        """Where a mark is: with what it is on, moved in it as the pose says, on what it reaches for, and after all that if it is loose."""
+    def _mark_at(self, name: str, m: "_Hung", placed: Mapping[str, Placed], stage: Stage, stands: Mapping[str, Placed], aside) -> tuple:
+        """Where a mark is: with what it is on, moved in it as the pose says, on what it reaches for, and after all that if it is loose. `stands`: how the figure
+        stands in the plane in which it is posed, of which so much is seen `aside`."""
         read = lambda t, i=0: t.node.read("value", i)  # noqa: E731
-        ox, oy = (read(self._said[name, k]) + v if (name, k) in self._said else v for k, v in zip("xy", self._off_there(name)))
-        x = y = 0.0
+        ox, oy = (read(self._said[name, k]) if (name, k) in self._said else 0.0 for k in "xy")
+        off = self._off_there(name)
+        if self._views is None:
+            (ox, oy), off = (ox + off[0], oy + off[1]), (0.0, 0.0)
+        x, y = off
         for on, share in m.by.items():
-            j, (rx, ry) = placed[on], self._rest(on)
-            dx, dy, c, s = m.at[0] - rx + ox, m.at[1] - ry + oy, _cos(j.turn, X), _sin(j.turn, X)
-            x, y = x + share * (j.x + c * dx - s * dy), y + share * (j.y + s * dx + c * dy)
+            j, turn, (rx, ry) = placed[on], stands[on].turn if on in stands else placed[on].turn, self._rest(on)
+            dx, dy, c, s = m.at[0] - rx + ox, m.at[1] - ry + oy, _cos(turn, X), _sin(turn, X)
+            x, y = x + share * (j.x + aside * (c * dx - s * dy)), y + share * (j.y + s * dx + c * dy)
         if self._on_body({*m.by}):
             x, y = (v + by for v, by in zip((x, y), self._body_goes(m.at)))
         x, y = self._reached(name, (x, y))
