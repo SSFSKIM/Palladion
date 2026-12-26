@@ -272,6 +272,7 @@ TEST(ShaderStage, WhatABodyIsMadeOfIsTriedInTheBody) {
     Film f;
     et::Package& s = f.s;
     s.camera();
+    s.t().root = s.frames(60);
     const std::uint32_t of = s.shader(At::Matter, "In", kIn(says));
     s.shader_value(of, "reach", {1});
     const auto u = s.b.param(0) * 6.283185307179586;
