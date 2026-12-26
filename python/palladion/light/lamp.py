@@ -277,6 +277,7 @@ class Lamp(Dot):
     behind = _word("behind", "What it shines past, or None: an object like any other.")
     picture = _word("picture", "What is drawn that it is, or None: the object it was given, to be changed as any other.")
     sky = _word("sky", "The colours of a sky, in the form they were given: one, one above and one at the horizon, or ways with their colours.")
+    away = _word("away", "How far before the picture that stands, or the surface it or a lamp's own `picture` stands in, as it was made; None where nobody said it.")
     size = _word("size", "A panel's (width, height), its own size included.")
     aim = _word("aim", "The point a panel shines at, or None where nobody said one. Set to a point, a value, or an object, which it "
                        "follows.")
@@ -294,6 +295,9 @@ class Lamp(Dot):
             return None if (shows := self.node.__dict__.get("shows")) is None else shows.handle
         if name in ("through", "behind"):
             return next((s._submobjects[0] for s in self._screens if s.word == name), None)
+        if name == "away":
+            shows = self.node.__dict__.get("shows")
+            return next((s.away for s in self._screens), None if shows is None else shows.away)
         if name == "direction" and not self.far:
             raise AttributeError("a lamp that is at a place has no direction: it shines to all sides, `lamp.animate.shift(...)` moves it"
                                  if self._kind == "near" else _NOT_OF[self._kind]["direction"])
@@ -353,6 +357,8 @@ class Lamp(Dot):
             return
         if name == "picture":
             raise NotImplementedError("what a lamp is a picture of is given where it is made, `P.Lamp(picture=...)`: that moves, changes and fades as any object does")
+        if name == "away":
+            raise NotImplementedError("how far before the picture what a lamp shines through stands is said where it is made, `P.Lamp((2, 3), through=..., away=1)`")
         if name in ("through", "behind"):
             raise NotImplementedError(f"what a lamp shines {name} is given where it is made, `P.Lamp((2, 3), {name}=...)`: "
                                       f"`lamp.{name}` moves, grows and fades as any object does")
@@ -440,6 +446,17 @@ class Lamp(Dot):
     def spreads(self):
         """What the edge of a shadow in a space gains for each unit it comes (`ground.Sheet`)."""
         return SPREADS if self._screens or self._soft is None else self._soft.value
+
+    def spreads_most(self, number) -> float:
+        """The most of that in the film, as far as numbers say, `number` what a value is as the film begins: of a play the end, and of what goes otherwise
+        what most lamps have."""
+        most = number(self.spreads)
+        if self._screens or self._soft is None:
+            return most
+        ends = [c.end if c.kind == "tween" else None for c in self._soft.node._clips]
+        if is_expr(self._soft.node.base("value")):
+            ends.append(None)
+        return max([most, *(float(v) if isinstance(v := e[0] if isinstance(e, tuple) and e else e, (int, float)) else SPREADS for e in ends)])
 
     def begins(self) -> None:
         """Has the light of one far away come from where it does as the film begins, by its numbers as the script left them: what stands before it is

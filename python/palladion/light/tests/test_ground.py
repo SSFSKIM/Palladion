@@ -542,6 +542,20 @@ def test_what_a_lamp_of_the_ground_shines_through_stands_before_it(made) -> None
     assert picture(alone).lamp is lamp._lamp and picture(b).stands is picture(a).stands
 
 
+def test_a_shadow_that_begins_sharp_can_get_soft(made) -> None:
+    for goes in (False, True):
+        lamp = P.Lamp(direction=(-.5, .6, .8), soft=0)
+        girl = pane(.5, 1.5).move_to((0, -1.6, 0))
+        floor, wall, ground = room(lamp, casts=girl)
+        scene = P.Scene()
+        scene.add(wall, floor, girl)
+        if goes:
+            scene.play(lamp.soft.animate.set_value(.04))
+        a, _ = made(scene, floor, wall)
+        by, = (c for c in a.casters if c.picture is not None)
+        assert len(by.softer) == (6 if goes else 0) and (a.shadow[3] > 0) is goes
+
+
 def test_a_lamp_far_away_has_a_window_and_leaves_before_it(made) -> None:
     lamp = P.Lamp(direction=(.3, 1, .5), through=pane(3, 3).move_to((0, -2, 0)), behind=pane(.4, .4).move_to((1, -1.9, 0)))
     floor, wall, ground = room(lamp)

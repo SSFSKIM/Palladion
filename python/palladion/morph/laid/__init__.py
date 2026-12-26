@@ -17,8 +17,9 @@ import numpy as np
 
 from . import inside as _painted
 from . import kept
+from .dense import smoothed
 from .flow import STRIDE, Flow, Way
-from .outline import Move, Side, Walk, along, area, at, halved, inside, lines, smoothed, together
+from .outline import Move, Side, Walk, along, area, at, halved, inside, lines, together
 
 #: How many squares the drawings are looked at on along the longer side.
 SQUARES = 512
@@ -60,7 +61,8 @@ class Picture:
             whole = np.pad(self.pixels, ((0, -h % k), (0, -w % k), (0, 0)))
             self._few[k] = np.pad(whole.reshape(-(-h // k), k, -(-w // k), k, 4).mean((1, 3)), ((1, 1), (1, 1), (0, 0)))  # with nothing round it
         y, x = np.mgrid[:size[1], :size[0]] + .5
-        p = (np.stack([low[0] + x * cell, low[1] + y * cell], -1).reshape(-1, 2) - self.t) @ np.linalg.inv(self.M).T / k + .5
+        x, y = (low[0] + x * cell - self.t[0]).ravel(), (low[1] + y * cell - self.t[1]).ravel()
+        p = np.stack([a * x + b * y for a, b in np.linalg.inv(self.M)], 1) / k + .5
         return np.stack([ndimage.map_coordinates(c, p.T[::-1], order=1) for c in np.moveaxis(self._few[k], 2, 0)], 1).reshape(size[1], size[0], 4)
 
 

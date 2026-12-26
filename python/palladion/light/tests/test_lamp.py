@@ -413,12 +413,16 @@ def test_what_shapes_light_on_drawings_is_refused_on_solids() -> None:
     fox = P.Circle(1, color=P.RED, fill_opacity=1)
     assert scene_of(P.Box(), fox.set_light(P.Lamp(direction=(0, 0, 1), through=pane()))).to_wire()  # it lights the drawing alone
     panel, sun = P.Lamp((0, 0, 3), size=1), P.Lamp(direction=(0, 0, 1))
-    for word in ("through", "behind", "soft"):
-        with pytest.raises(ValueError, match="size="):
+    for word in ("through", "behind", "away", "soft"):
+        with pytest.raises(ValueError, match="size=|shape"):
             panel.set(**{word: .1})
         assert getattr(panel, word) is None and getattr(sun, word) is None
     with pytest.raises(NotImplementedError, match="where it is made"):
         sun.through = pane()
+    window = P.Lamp(direction=(0, 0, 1), through=pane(), away=2)
+    with pytest.raises(NotImplementedError, match="where it is made"):
+        window.set(away=1)
+    assert window.away == 2
     sun.soft = .1
     s = scene_of(P.Circle(1, color=P.RED, fill_opacity=1).set_light(sun))
     s.play(sun.animate.set(soft=.2))
