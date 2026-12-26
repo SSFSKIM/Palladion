@@ -212,13 +212,14 @@ TEST(MirrorGpu, FewRaysShowWhatManyDo) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// Of a larger picture one place in several pixels sends rays, and those between take theirs of the places about them. Where a thing
-// stands on what mirrors it, some of those have met it close by and some have met nothing: no place's own pixel stands out for that.
+// Of a larger picture one place in several pixels sends rays, and those between take theirs of the places about them. A few pixels
+// from a thing that stands just off what mirrors it, some of those have met it close by and some have met nothing: no place's own
+// pixel stands out for that. (107 did here, one in each square of two by two, while each place was weighed by how near its own ray's end was.)
 TEST(MirrorGpu, NoPixelStandsOutFromAllAboutIt) {
   PLD_MIRROR_OPEN(dev);
   Room room;
-  room.floor(.22);
-  for (int k = 0; k < 5; ++k) room.block({-2. + k, Room::kFloor + .15, .6 * (k % 2)}, {.12, .15, .12}, {.02, .02, .02}, 0, .9);
+  room.block({0, .4, 2}, {1.4, .8, .05}, {1, 1, 1}, 1, .15);
+  for (int k = 0; k < 60; ++k) room.block({-1.2 + .2 * (k % 12), .2 * (k / 12), 2.08}, {.05, .05, .03}, {.02, .02, .02}, 0, .9);
   const auto scene = room.open();
   ASSERT_TRUE(scene);
   constexpr std::uint32_t kWider = 1440, kHigher = 810;
