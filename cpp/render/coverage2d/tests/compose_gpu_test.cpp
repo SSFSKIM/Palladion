@@ -97,8 +97,19 @@ std::vector<Input> made() {
     deep.push_back(star(i % 7 ? 60.f : 9.f, .01f * float(i), i % 2 ? .25f : -.4f, 0,
                         {float(i % 11) / 11, float(i % 13) / 13, float(i % 17) / 17, i % 2 ? .01f : .3f}, i + 1));
   one("deep", std::move(deep), {33, 32});
-  for (auto& s : testing::PaintScenes::all())
-    out.push_back({s.name, s.frame, 1, {uint32_t(s.width), uint32_t(s.height)}, testing::scene_images});
+  for (auto& s : testing::PaintScenes::all()) {
+    const Size size{uint32_t(s.width), uint32_t(s.height)};
+    out.push_back({s.name, s.frame, 1, size, testing::scene_images});
+    if (s.name != "pools of light" && s.name != "stripes of four pixels" && s.name != "ramps on one another") continue;
+    std::vector<scene::Draw2> draws;  // in a group too: only then is a tile laid from all of its paints together
+    for (const scene::Draw2* d : s.frame->overlay.at(0)->draws) draws.push_back(*d);
+    scene::DrawGroup fade;
+    fade.first = 1, fade.last = uint32_t(draws.size()), fade.opacity = .9f;
+    scene::DescriptionBuilder b;
+    b.view(*s.frame->view);
+    b.overlay_step(std::move(draws), std::nullopt, std::nullopt, {fade});
+    out.push_back({"groups, " + s.name, b.finish(), 1, size, testing::scene_images});
+  }
   for (auto& s : testing::KeptScenes::all())
     out.push_back({s.name, s.frame, 1, {uint32_t(s.width), uint32_t(s.height)}, testing::scene_images});
   for (uint32_t seed = 0; seed < 80; ++seed) {
@@ -406,6 +417,7 @@ struct Arm {
   bool stepped = false;  // the stepped capture, which has no ids
   bool resident = false;  // the pictures lie in resident memory
   bool alone = false;     // the frame makes what it reads of kept layers by itself
+  bool ids = true;
 };
 
 // One registry and its pipelines on a device, for many frames.
@@ -414,12 +426,12 @@ struct Bench {
   std::shared_ptr<const graph::RegistrySnapshot> reg;
   std::shared_ptr<const graph::Pipelines> pipelines;
   Tuning tuning;
-  bool stepped, alone;
+  bool stepped, alone, ids;
   std::string error;
   std::optional<view3d::TestStore> store;
   uint64_t roomed = 0;  // runs again for a step's room
 
-  Bench(gpu::Device& d, const Arm& arm) : device(d), reg(registry(arm.options, arm.stepped)), tuning(arm.tuning), stepped(arm.stepped), alone(arm.alone) {
+  Bench(gpu::Device& d, const Arm& arm) : device(d), reg(registry(arm.options, arm.stepped)), tuning(arm.tuning), stepped(arm.stepped), alone(arm.alone), ids(arm.ids && !arm.stepped) {
     if (arm.resident) store.emplace(device);
     pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
   }
@@ -427,7 +439,7 @@ struct Bench {
   template <class F>
   void frame(const Input& in, F&& after) {
     ASSERT_TRUE(pipelines) << error;
-    NodeFrame f(device, reg, in.frame, in.resources, in.size, in.steps, tuning, nullptr, pipelines, !stepped, LightSteps::Cpu, store ? &*store : nullptr, {}, alone);
+    NodeFrame f(device, reg, in.frame, in.resources, in.size, in.steps, tuning, nullptr, pipelines, ids, LightSteps::Cpu, store ? &*store : nullptr, {}, alone);
     ASSERT_TRUE(f.error.empty()) << in.name << ": " << f.error;
     auto made = graph::instantiate(f.ic);
     ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
@@ -496,6 +508,47 @@ TEST(CoverageCompose, TheFrontPassesGiveTheCpusPixelsAndIds) {
   const Differences diff = against_cpu(*d, "front", arm, true);
   EXPECT_EQ(diff.all(), 0u);
   EXPECT_EQ(diff.fronted != 0, d->deviceClass() == gpu::DeviceClass::VulkanCore);
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// Without Options::exact a paint that is even in a tile is taken from 25 of its points: what that changes no eye sees, no
+// alpha at a point, and no id but where such a paint begins, a few pixels off; and it is the same to the bit whether ids are asked for or not.
+TEST(CoverageCompose, PaintsFromAFewPointsAreTheSamePicture) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  const auto real = [](uint32_t half) {
+    const uint32_t e = half >> 10 & 31, m = half & 1023;
+    return (half >> 15 ? -1. : 1.) * (e ? std::ldexp(1024. + m, int(e) - 25) : std::ldexp(double(m), -24));
+  };
+  for (Options options : {fronted(), records()}) {
+    options.exact = false;
+    Arm arm;
+    arm.options = options;
+    Bench bench(*d, arm);
+    arm.ids = false;
+    Bench without(*d, arm);
+    size_t differ = 0, all = 0;
+    double most = 0;
+    for (const Input& in : made())
+      bench.frame(in, [&](const NodeFrame& f, const graph::Instance&, const Pixels& got) {
+        const auto want = finished(f);
+        ASSERT_EQ(got.y5.size(), want.y5.size()) << in.name;
+        double off = 0;
+        for (size_t i = 0; i < got.y5.size(); ++i)
+          for (const uint32_t at : {0u, 16u}) {
+            const double by = std::fabs(real(got.y5[i] >> at & 0xffff) - real(want.y5[i] >> at & 0xffff));
+            ++all, differ += by != 0, off = std::max(off, by);
+          }
+        EXPECT_LE(off, 1. / 1023) << in.name;
+        most = std::max(most, off);
+        size_t others = 0;
+        for (size_t i = 0; i < got.ids.size(); ++i) others += got.ids[i] != want.ids[i];
+        EXPECT_LE(others, in.name == "groups, pools of light" ? got.ids.size() / 50 : 0) << in.name;
+        without.frame(in, [&](const NodeFrame&, const graph::Instance&, const Pixels& other) { EXPECT_TRUE(other.y5 == got.y5) << in.name << ", without ids"; });
+      });
+    std::printf("{\"arm\": \"%s\", \"values\": %zu, \"differ\": %zu, \"most\": %.6f}\n", options.members == Options::Members::Both ? "front" : "records", all, differ, most);
+    if (!std::getenv("PLD_N5_ONLY")) EXPECT_GT(differ, 1000u);  // it was tried
+  }
   EXPECT_TRUE(tk::noErrors(*d));
 }
 

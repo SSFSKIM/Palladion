@@ -35,7 +35,8 @@ struct Compose {
     uint columns;    // groups in a row of the dispatch
     uint base;       // 1 + the row that the draws lie on; 0: on nothing. With PAINTS, whose kernels write the ids or not as
                      // this says and are made once, the highest bit is that they do,
-                     // and the next that colours are held lower than their alphas (paint_layout.h, ABOVE_BITS)
+                     // the next that colours are held lower than their alphas (paint_layout.h, ABOVE_BITS), and the next that
+                     // no paint is taken from a few of its points (coverage2d_lean.slang)
     uint ends;       // the groups' ends' first word in `paints`
     uint one;        // of the levels' kernels, not 0: the list's tiles have one value each, which goes to `records`, 256 tiles
                      // a group; and this is the word of `tiles` that says how many
@@ -118,13 +119,13 @@ bool unseen(Row row, Drawn d) {
     return false;
 #endif
 }
-bool based() { return PAINTS != 0 && (g.base & 0x3FFFFFFFu) != 0u; }
+bool based() { return PAINTS != 0 && (g.base & 0x1FFFFFFFu) != 0u; }
 uint4 recordOf(uint4 c, float4 keep) {
     return packY5(PAINTS != 0 && (g.base & COMPOSE_ABOVE) != 0u ? uint4(c.xyz << ABOVE_BITS, c.w) : c, keep);
 }
 uint4 baseColor() {
     if (!based()) return uint4(0u);
-    return rowOf((g.base & 0x3FFFFFFFu) - 1u).color;
+    return rowOf((g.base & 0x1FFFFFFFu) - 1u).color;
 }
 
 // What the draws so far leave at the four 3D positions, and the last draw
@@ -317,6 +318,11 @@ struct ComplexPixels {
             total += countbits(rows[k]);
         }
     }
+    // Those of a tile's group `z`, 32: a tile of many would hold up the pass alone. The check build has one group count for all.
+    uint2 part(uint z) {
+        if (kCheck) return uint2(0u, z == 0u ? total : 0u);
+        return uint2(32u * z, min(total, 32u * z + 32u));
+    }
     uint at(uint n) {
         uint r = 0u, in_ = rows[0], start = 0u;
         [ForceUnroll] for (uint k = 1u; k < 8u; ++k)
@@ -344,11 +350,13 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
     let pair = g.tiles + g.list + 2u * (g.begin + slot);
     const uint tile = pair[0];
     const ComplexPixels pixels = ComplexPixels(g.words + pair[1]);
+    const uint2 part = pixels.part(group.z);
+    if (part.x >= part.y) return;
 #ifdef COVERAGE2D_FOUND
     foundStart(lane);
     uint read = 0u, most = 0u, trips = 0u, batches = 0u;
 #endif
-    for (uint n = lane; n < pixels.total; n += 32u) {
+    for (uint n = part.x + lane; n < part.y; n += 32u) {
         const uint q = pixels.at(n);
         const uint2 p = pixelOf(tile, q);
         if (!kCheck && !inside(p)) continue;

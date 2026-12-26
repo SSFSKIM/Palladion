@@ -69,7 +69,7 @@ struct Operand {
 };
 enum Kernel : U { BinDraws, BinPrep, BinCurves, BinCount, BinRows, BinScan, BinPlace, Records, FineOne, FineBatch, FineAny, FlatIds, kKernels,
                   // The further ones of steps that fold.
-                  FoldTiles = kKernels, FoldDeep, CoverDraws, CoverPixels, CoverDeep, LayTiles, Edged, EdgedComplex, Few, FewComplex, Many, ManyComplex, DrawnPaint, DrawnComplex, PicturePlaces,
+                  FoldTiles = kKernels, FoldDeep, CoverDraws, CoverPixels, CoverDeep, LayTiles, Edged, EdgedComplex, Few, Many, ManyComplex, DrawnPaint, DrawnComplex, Values, PicturePlaces,
                   FoldAny, RunsDraws, RunsCount, RunsRows, RunsPlace, kAllKernels,
                   PackLayer = kAllKernels, GatherReport };  // a layer's node's and that of several pictures, their last pipelines
 // Of the cards' node, after P6's: the pack pass, that of a drawing in strips, and P6's three for drawings on planes.
@@ -700,7 +700,7 @@ void cpu(const CpuContext& c) {
 // The lists of layTiles, by the records member's kernels. Each writes tiles or pixels that no other does. `at`: the slots'
 // addresses by role, where the drawing's own bytes are; `cover`: the first of those in the cover's slot.
 void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, const std::array<U, Ids + 1>& use, const uint64_t (&at)[Ids + 1],
-               uint64_t cover, uint64_t products) {
+               uint64_t cover, uint64_t products, bool exact) {
   const Upload& u = d.upload;
   ComposePush p;
   p.tiles = p.words = at[Cover];
@@ -713,19 +713,18 @@ void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, co
   p.count = UINT32_MAX, p.columns = 1;
   p.points = point_samples();
   if (const U* w = &u.constants[C_WINDOW]; w[2]) p.empties = w[0] | w[1] << 16, p.flats = w[2] - w[0];
-  p.base = (u.constants[C_BASE + 3] ? u.constants[C_ROWS] + u.rows + 1 : 0) | (u.constants[C_ABOVE] ? COMPOSE_ABOVE : 0) | U(ids) << 31;
+  p.base = (u.constants[C_BASE + 3] ? u.constants[C_ROWS] + u.rows + 1 : 0) | (u.constants[C_ABOVE] ? COMPOSE_ABOVE : 0) | (exact ? COMPOSE_EXACT : 0) | U(ids) << 31;
   p.ends = u.constants[C_ENDS];
   const U tiles = u.constants[C_TX] * u.constants[C_TY];
   const auto draw = [&](Kernel k, U args, U list) {
     p.list = u.constants[C_COVER + V_LISTS] + 2 * list * tiles;
     e.dispatchIndirect(c.pipelines[k], &p, sizeof p, use[Cover], cover + 12ull * args);
   };
-  constexpr Kernel kinds[2 * V_KINDS] = {Edged, Few, Many, DrawnPaint, EdgedComplex, FewComplex, ManyComplex, DrawnComplex};
+  constexpr Kernel kinds[2 * V_KINDS] = {Edged, Few, Many, DrawnPaint, EdgedComplex, ManyComplex, ManyComplex, DrawnComplex};
   for (U k = 0; k < 2 * V_KINDS; ++k) draw(kinds[k], k, k);
-  const Kernel values = u.constants[C_ABOVE] || u.further ? DrawnPaint : Many;  // which alone blends what may pass white
-  if (ids) draw(values, V_VALUES + 1, V_VALUES);  // their ids; no reader takes the pixels
+  if (ids) draw(u.constants[C_ABOVE] || u.further ? DrawnPaint : Many, V_VALUES + 1, V_VALUES);  // their ids; no reader takes the pixels
   p.one = V_FIRST - 1;
-  draw(values, V_VALUES, V_VALUES);
+  draw(Values, V_VALUES, V_VALUES);
 }
 
 void record_pack(RecordContext& c, const std::vector<Drawing>& all) {
@@ -791,7 +790,7 @@ void record(RecordContext& c, const Options& o) {
       at[role] = role == Ids ? e->handle(use[role]) : e->address(use[role]) + own[role];
     }
     if (s.kernel == Edged) {
-      composite(*e, c, d, use, at, own[Cover], products[size_t(&d - all.data())]);
+      composite(*e, c, d, use, at, own[Cover], products[size_t(&d - all.data())], o.exact);
       continue;
     }
     // (A card's step has no walk: drawn_cards.cpp.)
@@ -944,7 +943,7 @@ void add_folds(Implementation& i, const Options& o) {
   }
   i.exec.modules.push_back(levels);
   // As the records member names them, which has them made already.
-  for (const std::string e : {"coverage_edged_ids.paint", "coverage_complex_ids.paint", "coverage_few", "coverage_few_complex", "coverage_many", "coverage_many_complex", "coverage_drawn", "coverage_drawn_complex"})
+  for (const std::string e : {"coverage_edged_ids.paint", "coverage_complex_ids.paint", "coverage_few", "coverage_many", "coverage_many_complex", "coverage_drawn", "coverage_drawn_complex", "coverage_values"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{levels, e.substr(0, e.find('.')), "coverage2d." + e});
   i.exec.pipelines.push_back(places_kernel(i.exec.modules));
   const auto runs = coverage2d_bin_runs(), any = coverage2d_fold_any();

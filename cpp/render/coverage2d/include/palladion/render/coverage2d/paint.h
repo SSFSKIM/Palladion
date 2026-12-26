@@ -69,6 +69,10 @@ struct PlacedGradient {
   std::vector<float> stops;
 };
 
+// Whether every pixel of a tile has its centre's colour, though the gradient is PAINT_RARE: no hard stop and no bend past what
+// a cell holds comes near (paint_layout.h EVEN_*). Then the tile is drawn as if it were not.
+bool even_gradient(uint32_t what, const PlacedGradient& g, uint32_t tile_x, uint32_t tile_y);
+
 // What a picture is read from, by the name of all that it depends on. It is made when it is first asked for, by whoever
 // asks, on any thread: a frame's upload, a device's resident store, or a reader on the CPU.
 class PictureWords {

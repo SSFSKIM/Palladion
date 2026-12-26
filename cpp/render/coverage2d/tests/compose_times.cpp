@@ -76,7 +76,7 @@ int main(int argc, char** argv) try {
   std::vector<Warm> warm;
   for (const Arm& a : arms) {
     Options o;
-    o.members = a.members, o.front_from = 0;
+    o.members = a.members, o.front_from = 0, o.exact = std::getenv("PLD_N5_EXACT") != nullptr;
     auto reg = test::registry(o);
     auto pipelines = graph::Pipelines::warm(*reg, *device, nullptr, &why);
     if (!pipelines) throw std::runtime_error(why);

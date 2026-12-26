@@ -475,6 +475,71 @@ class PaintScenes {
       db.overlay_step({d});
       out.push_back({kind == scene::PaintKind::Linear ? "a sky" : "a sun", db.finish(), 200, 120});
     }
+    {  // light in pools and soft shadows, wide enough for a tile's points to say what it is
+      const auto box = [](float x, float y, float half) { return scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{x - half, y - half}, {x + half, y - half}, {x + half, y + half}, {x - half, y + half}})); };
+      std::vector<scene::Draw2> all;
+      const auto add = [&]() -> scene::Draw2& {
+        scene::Draw2& d = all.emplace_back();
+        d.geometry = box(0, 0, 900), d.transform = {1, 0, 0, 1, 0, 0}, d.color = {0, 0, 0, 1}, d.opacity = 1, d.entity = uint32_t(all.size());
+        return d;
+      };
+      const auto light = [&](bool radial, std::array<double, 2> from, std::array<double, 2> to, double reach, scene::Vec4 first, scene::Vec4 last, schema::BlendMode blend) {
+        scene::Draw2& d = add();
+        scene::Gradient g;
+        g.stops = scene::make_stop_list({{0, first}, {.45f, {.5f * (first[0] + last[0]), .5f * (first[1] + last[1]), .5f * (first[2] + last[2]), .4f * first[3] + .6f * last[3]}}, {1, last}}, schema::Interpolation::OkLab, true);
+        g.from = {from[0], from[1]}, g.to = {to[0], to[1]}, g.to_radius = reach;
+        d.paint = radial ? scene::PaintKind::Radial : scene::PaintKind::Linear, d.blend = blend, d.gradient = std::make_shared<scene::Gradient>(g);
+      };
+      light(false, {-90, 300}, {40, -280}, 0, {.1f, .15f, .4f, 1}, {.9f, .5f, .3f, 1}, schema::BlendMode::Normal);
+      for (const float at : {-1.f, 0.f, 1.f}) light(true, {170. * at, 40}, {170. * at, 40}, 430 + 50 * at, {1, .8f, .5f, .5f}, {1, .5f, .2f, 0}, at ? schema::BlendMode::Screen : schema::BlendMode::Normal);
+      for (const double at : {-210., -70., 60., 190.}) {  // veils that begin so slightly that a tile's points may miss by how much
+        light(false, {at - 260, 0}, {at + 260, 40 + .3 * at}, 0, {1, .9f, .8f, 0}, {1, .9f, .8f, .1f}, schema::BlendMode::Normal);
+        auto g = std::make_shared<scene::Gradient>(*all.back().gradient);
+        g->stops = scene::make_stop_list({{0, {1, .9f, .8f, 0}}, {.5f, {1, .9f, .8f, 0}}, {1, {1, .9f, .8f, .08f}}}, schema::Interpolation::Encoded, true);
+        all.back().gradient = std::move(g);
+      }
+      for (const bool tinted : {false, true}) {
+        scene::Draw2 inner;
+        inner.geometry = box(tinted ? 90.f : -60.f, 10, 120), inner.transform = {1, 0, 0, 1, 0, 0}, inner.color = {.8f, .3f, .2f, 1}, inner.opacity = 1;
+        scene::Draw2& d = add();
+        d.geometry = scene::GeometryRef::whole();
+        scene::paint_with(d, scene::make_soft_picture(scene::make_picture_content({inner}), {tinted ? 50. : 34., tinted ? 50. : 34.}, schema::Interpolation::Encoded, tinted), {1, 0, 0, 1, 0, 0},
+                          tinted ? std::optional(scene::Vec4{.05f, 0, .1f, .6f}) : std::nullopt, 1.f, false);
+        if (tinted) d.blend = schema::BlendMode::Multiply;
+      }
+      scene::DescriptionBuilder db;
+      scene::View view;
+      view.frame_size = {640, 400};
+      db.view(view);
+      db.overlay_step(std::move(all));
+      out.push_back({"pools of light", db.finish(), 640, 400});
+    }
+    // What pixels 0, 4, 8, 12 and 16 of a tile do not show: stripes of as many pixels, and what ramps come to on one another.
+    for (const bool ramps : {false, true}) {
+      std::vector<scene::Draw2> all;
+      for (uint32_t i = 0; i < (ramps ? 8u : 3u); ++i) {
+        scene::Draw2 d;
+        d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-90, -90}, {90, -90}, {90, 90}, {-90, 90}}));
+        d.transform = {1, 0, 0, 1, 0, 0};
+        d.color = {0, 0, 0, 1}, d.opacity = 1, d.entity = i + 1, d.paint = scene::PaintKind::Linear;
+        std::vector<scene::GradientStop> stops{{0, {1, 1, 1, 0}}, {1, {1, 1, 1, .9f}}};
+        if (!ramps) stops.clear();
+        for (uint32_t k = 0; !ramps && k <= 8; ++k) stops.push_back({float(k) / 8, {1, 1, 1, k % 2 ? 0 : i ? .02f : .4f}});
+        scene::Gradient g;
+        g.stops = scene::make_stop_list(std::move(stops), schema::Interpolation::Encoded, true);
+        g.spread = ramps ? schema::Spread::Pad : schema::Spread::Repeat;
+        const double x = ramps ? -40 : -49.5 + i, y = i == 2 ? 32 : 0;  // the first two of its pixels are two before a tile
+        g.from = {x, 0}, g.to = {x + (ramps ? 64 : 32), y};
+        d.gradient = std::make_shared<scene::Gradient>(g);
+        all.push_back(std::move(d));
+      }
+      scene::DescriptionBuilder db;
+      scene::View view;
+      view.frame_size = {96, 64};
+      db.view(view);
+      db.overlay_step(std::move(all));
+      out.push_back({ramps ? "ramps on one another" : "stripes of four pixels", db.finish(), 96, 64});
+    }
     {  // forms and solids, and no paint but these; whole tiles lie in a form
       std::vector<scene::Draw2> all;
       for (uint32_t i = 0; i < 4; ++i) {

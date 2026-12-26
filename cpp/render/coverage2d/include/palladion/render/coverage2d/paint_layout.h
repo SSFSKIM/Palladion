@@ -42,6 +42,15 @@
 // Of those with PAINT_RARE, the ones that the kernels for images and blurred pictures don't know either: a net, a field, a
 // form, a soft edge, and a gradient with a light of its own or a grain. And of any draw a blend that few have (BLEND_FURTHER).
 #define PAINT_DRAWN(what) (((what) & 15u) >= PAINT_FIELD || ((what) & (PAINT_BENT | PAINT_EDGE | PAINT_PLACED)) != 0u || BLEND_FURTHER(PAINT_BLEND(what)))
+// Those that `coverage_few` knows, which draws the tiles that have no other: a solid, a gradient or a blurred picture that is
+// not PAINT_RARE, and an image with IMAGE_ROWS.
+#define PAINT_LEAN(what) (((what) & PAINT_RARE) == 0u || (((what) & 15u) == PAINT_IMAGE && ((what) & (IMAGE_ROWS | PAINT_BENT | PAINT_EDGE)) == IMAGE_ROWS))
+// A PAINT_RARE gradient may be as one that is not, all over a tile: with EVEN_NEEDS and none of EVEN_BUT, where the cells are
+// plain that lie within EVEN_REACH times its reach of the tile's middle, as every pixel's centre does: EVEN_CELLS at most.
+#define EVEN_NEEDS PLACE_PLAIN
+#define EVEN_BUT (PLACE_OUTSIDE | PLACE_BELOW | PLACE_ABOVE | PAINT_BENT | PAINT_EDGE | PAINT_PLACED)
+#define EVEN_REACH 22.0f
+#define EVEN_CELLS 48u
 #define PAINT_BITS(what) (((what) >> 12) & 15u)  // a gradient's list has 1 << that many cells
 // A gradient whose light isn't what its colours say, or whose ways between them are broken up in grain: its place then has
 // PLACE_LIGHT and PLACE_STOPS, a linear one's too. What else can have a light has room for it in its row, where the factor
@@ -91,6 +100,7 @@
 // these modes, which then go by names of their own, and the luminance of a mask.
 #define ABOVE_BITS 6
 #define COMPOSE_ABOVE 0x40000000u  // of the compose kernels' `base`
+#define COMPOSE_EXACT 0x20000000u  // the same
 #define BLEND_ABOVE(mode) ((mode) == BLEND_SCREEN || (mode) == BLEND_MULTIPLY || (mode) == BLEND_OVERLAY || (mode) == BLEND_SOFT_LIGHT || ((mode) > BLEND_ATOP && (mode) != BLEND_DIFFERENCE) ? (mode) + 32u : (mode))
 #define BLEND_IS_ABOVE(mode) ((mode) >= 32u)
 // Is the mean of blends the blend of the means, where one side varies? Under any other a tile's pixels are complex from one
@@ -143,6 +153,8 @@
 // premultiplied and encoded.
 #define LIST_HEADER 8
 #define LIST_ENTRIES 0
+#define LIST_NARROW 1        // f32: the least way between two of its places that are apart
+#define LIST_BEND 2          // f32: the most that its slope changes at a place; infinite where a place has two colours
 #define LIST_MEAN 4          // f32: the colour over the whole period
 #define CELL_NOT_PLAIN 0xffffu  // a cell of no single straight piece: red with no alpha, as no colour is
 #define ENTRY_WORDS 8
@@ -321,6 +333,9 @@
 // An image's. Its copies are each half as wide and high as the one before, rounded up: a pixel a word, premultiplied,
 // encoded, eight bits a channel from red up, with IMAGE_BEFORE pixels of what lies before it and IMAGE_AFTER of what lies
 // past it along both axes. It is read from two copies that follow each other, the finer and the coarser. f32: a binary32.
+// In an image's `what`: it is upright, read once from its finer copy, no smaller than there, and at least 16 pixels high and wide
+// if it repeats: so a tile sees at most 25 rows of it, on two sides of one border at most.
+#define IMAGE_ROWS 0x10000u
 #define IMAGE_BEFORE 2
 #define IMAGE_AFTER 3
 #define IMAGE_PITCH 2      // the finer copy's words a row, and

@@ -134,8 +134,8 @@ void layTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     }
   }
   if (lid != 0u) return;
-  uint any_ = 0u;
-  [ForceUnroll] for (uint k=0u; k<8u; ++k) any_ |= sComplex[k];
+  uint pixels = 0u;
+  [ForceUnroll] for (uint k=0u; k<8u; ++k) pixels += countbits(sComplex[k]);
   const uint nt = cU(C_TX)*cU(C_TY), kind = H_KIND(what);
   if ((what&H_VALUE) != 0u) {
     uint slot;
@@ -148,10 +148,11 @@ void layTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     return;
   }
   [unroll] for (uint k=0u; k<2u; ++k) {
-    if (k == 1u && any_ == 0u) break;
+    if (k == 1u && pixels == 0u) break;
     const uint list = kind+k*V_KINDS;
     uint slot;
     InterlockedAdd(g.cover[3u*list],1u,slot);
+    if (k == 1u) InterlockedMax(g.cover[3u*list+2u],(pixels+31u)/32u);  // a group for each 32 of its complex pixels
     const uint w = cover_at(V_LISTS)+2u*(list*nt+slot);
     g.cover[w] = tile;
     g.cover[w+1u] = sHead;
