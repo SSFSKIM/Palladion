@@ -236,7 +236,10 @@ TEST(TracedFrames, TheSameBytesHoweverASumIsMade) {
       want = made.bytes;
       EXPECT_NE(want[0], want[1]);
       ASSERT_EQ(made.states.size(), 2u);
-      for (const State& s : made.states) each.push_back(s.parts), EXPECT_GE(s.samples, 512);
+      for (const State& s : made.states) {
+        each.push_back(s.parts);
+        EXPECT_GE(s.samples, 512);
+      }
       ASSERT_GE(each[0], 5u);
       EXPECT_LE(engine.sums(1), each[0] + each[1] + 2) << "a sum did not go on from the one before";  // two that begin at once may both make the first
       made = engine.draw(2, two, ask);

@@ -9,33 +9,35 @@
 **What has to be true**
 - `classroom` 300 agrees with `C9`'s exact picture of all the light (`--light all --look-at place`, 480x270) within the errors that both state. That scene closes the step: a room, most of whose light is thrown back. `gearbox` and `diorama` 300 are drawn the same way and not tuned on.
 - A frame of several seconds goes to the card in submissions of 0.1 to 0.25 s, no dispatch longer than one of them. Stopped, asked for again, and with an edit drawn in between, it gives the same bytes. An edit waits for one submission at most.
-- The picture states its own error. (*Open:* the sum holds what it takes, `Told.squares` and `parts`; nothing reduces and reports it yet.)
+- The picture states its own error, and ends by it (below, "How many samples").
 - A label over it, a moving one and a moving camera under the shutter are looked at, and the pictures go to the owner (design, section 9, 6a).
 - Nothing in the package is made for it. What it can't draw yet it refuses by name.
 
 **The form**
-- *Two kinds.* `engine.light_sum` holds, for each quarter of a pixel, the light found so far, how much of the quarter shows light at all, what is shown as written, and the squares of the parts' means. Its one input of its own kind is the sum before it; its parameters say which samples it adds. It is data, and shared. `engine.traced3d` makes the 3D view's product of the last sum, in the form the composite reads today (`y10.v2`, a quarter a sample), so labels, look, output and the overlay's steps are what they are.
-- *A partial frame is a product:* the key of a sum ends in its range of samples. The total is in no key, so more samples go on from where fewer ended. How many samples a pixel has is in the product, which its readers divide by: a sum may some day pass by the pixels that are sure enough (below, "How many samples"), and no interface moves for it.
+- *Two kinds.* `engine.light_sum` holds, for each quarter of a pixel, the light found so far, how much of the quarter shows light at all, what is shown as written; for each pixel the squares of its samples' brightness; and for each place of 8x8 pixels how many samples it has and by how much it is off. Its one input of its own kind is the sum before it, whose places say where its samples go. It is data, and shared. `engine.traced3d` makes the 3D view's product of the last sum, in the form the composite reads today (`y10.v2`, a quarter a sample), so labels, look, output and the overlay's steps are what they are.
+- *A partial frame is a product:* the key of a sum ends in how many came before it. How good the picture is to be is in no sum's key, so a better one goes on from where that ended.
 - *A sample* stands for a quarter, a moment of the shutter and, once the lens is on `main`, a place on it. Its numbers come from the view's hash, the pixel and the sample's index, so a still stretch is one picture and no kernel is told a frame's number.
 - *What a ray meets* is `metAt`'s (`shaders/view3d/met.slang`, cut from the mirrored rays by 3d-light): the raster's own looks, places, images and holes, made into `lamps.slang`'s `Scattering`. That record is `B14`'s description of scattering; the mirrored rays, the measured fill and the path tracer read the one function. A package's shader at a hit is added there.
 - *Transport:* at each surface one lamp by what it brings and one way along matte or mirrored light, each weighed against the other; what is see-through is passed by chance; a path ends by chance once it carries little. So the mean is right and only noise is left. No fill, no share of a sky sent on; a stated fill is left out and said, as `C9` does.
 - *The numbers* are Sobol's first two dimensions scrambled in Owen's way, a pair for each choice of a path (`shaders/common/palladion/even_numbers.slang`): right in the mean after every sample, and nearer than chance.
-- *Bounds:* a node's samples are counted in units, one for each pixel of a sixteenth of the rows, so one node of a 4K picture may add a part of a sample. Each node adds about a million samples in one dispatch, whatever the picture's size. That is the bound: Vulkan has none by default. How many sums a part has is measured below.
+- *Bounds:* a node adds about 16 million samples, whatever the picture's size: 60 to 130 ms of an L4, which is what an edit waits for. It has four dispatches with no barrier between them.
+- *One thread, one pixel, many paths:* as one path ends the next begins, so threads side by side don't wait for the longest path of each sample. A thread follows 32 samples at most. A place that gets more is cut in pieces, each a group's, summed by themselves and added in order: the last places to be good are few, and without this most of the card had nothing to do.
 
 **What the core didn't do** (read from the code, 2026-12-25; this is what the step was meant to find)
 - *One frame's units are one submission.* A chain of sums in one graph goes out as one submission of seconds. No edit gets in between, nothing in it can be kept before its end, so a stop loses all, and past 20 s the watchdog ends the daemon.
 - *All products of an attempt are held together*, 5 to 8 GB for a long chain.
 - The daemon runs one device job at a time beside a video, and no client can stop a running one.
 
-**How it is cured: a part of a frame is a position of its own.** A frame's sum is made in parts of a few sums each. A source (`source::SumsSource`) gives each part a position in the job's stream; it goes on from the sum that the part before left in the store and leaves its own. Only the last part of a frame has a picture to give. The loop has four rules for it, none of which names light:
+**How it is cured: a part of a frame is a position of its own.** A source (`source::SumsSource`) gives each sum of a frame a position in the job's stream; it goes on from the sum that the position before left in the store and leaves its own. Only the last position of a frame has a picture to give. The loop has five rules for it, none of which names light:
 - a product whose form is `for_later` is stored though nobody in its own graph's end wants it (`graph::Form`);
 - within a chain of them, the older ones make room first once a later one is stored and trusted, and the newest is let go last, when nothing else gives room;
 - reading ahead pins no sum that a described position already goes on from;
-- a source may ask which sum of a chain already stands (`Engine::standing`), so that a picture asked for again, or with more samples, begins there.
+- a source may ask which sum of a chain already stands (`Engine::standing`), so that a picture asked for again, or a better one, begins there;
+- a node may have words for whoever asked for the frame (`graph::kToldPoint`): they are read back with it and come to the source as the position is committed (`JobSource::told`), and an open stream gets its next positions from them.
 
 The loop's own next row, "What many frames read is made ahead of them, by work of its own", replaces the source's positions without a trace: graphs, keys and bytes are the same under both. The form with several graphs a frame (`M4`) is not needed for this.
 
-**From the command line** as `palladion frame|sheet|render|storyboard|keys … --light all [--light-samples N]` (1,024 where nothing is said). It is the frame loop's alone and has no stand-in: what can't be followed fails the job with `ALL_LIGHT_UNSUPPORTED` and names everything in the frame that stands in the way. Fills are left out. The sample count is in the picture's key and in no product's, so more samples go on from where fewer ended.
+**From the command line** as `palladion frame|sheet|render|storyboard|keys … --light all [--light-grain CODES] [--light-samples N]` (a grain of 2 codes where nothing is said). It is the frame loop's alone and has no stand-in: what can't be followed fails the job with `ALL_LIGHT_UNSUPPORTED` and names everything in the frame that stands in the way. Fills are left out. What was asked for is in the picture's key and in no product's. The reply says how far off the picture is and how many samples it took.
 
 **What is refused, and what comes next** (2026-12-26). The wide set's twelve films, built on the 52nd's schema and asked for at frames 60, 200, 240 and 400: two are drawn. Ten are refused in every frame tried, all for one thing alone, *a surface with a shader of the package*. So that comes next (below); cards, text in the world and mist, which were to come first, stand in the way of none of those frames.
 
@@ -59,7 +61,13 @@ Copies that have a colour, a finish or a glow of their own are met with it, by t
 - *A shader that is dear* is cut in slabs, as a view's are, each within the bound on a dispatch.
 - *Judged by* the exact renderer's `materials` scene with all the light, by a scene where a shader answers just what an engine's surface has (the same picture, but for the record's rounding), and by the ten films of the wide set.
 
-**How many samples** an author never states. The frame ends where the error it states, seen through the look and at the size of the picture, is under what an eye finds; that error is itself a function of package and time, so the bytes stay the same. Step one takes a count; the rule comes with slice 2's sums, each of which reads the one before.
+**How many samples** an author never states: a picture is made until it is good enough. (Built 2026-12-26, for the 53rd.)
+- *The measure* is by how many of 255 codes a place of 8x8 pixels is off, as the picture shows it: the spread of each pixel's samples, as a step of brightness through the look and sRGB's curve, and the root of the mean square over the place. It is 0 where a pixel is fully lit or dark in any case. Samples that lie evenly are off by less than this says of samples at random, so nine tenths of it is what is stated.
+- *How far that is true:* MEASURED
+- *Where samples go:* to the places that are furthest off, each as many as bring it down to one level, the same for all, and as low as a node's samples reach (found exactly, by counting places). No place gets more at once than it had, and none less than a quarter of what a place beside it needs, which may have met what it has not yet. So a picture on its way is equally good everywhere.
+- *When it ends:* when no place but one in a thousand is off by more than was asked for. The picture is the sum after the first that is so: two are always on their way, or the card would wait. The bytes hang on the sums alone, wherever a frame was stopped and whatever came between.
+- *2 codes where nothing is said.* By eye, in a crop of `gearbox` at its own size, grain is barely found at 2.3 and plain at 5. A picture of a 2-code grain costs four times one of 4.
+- *What it leaves out:* light that no sample has met yet is in no spread. Each place has 8 samples a pixel at least and a quarter of its neighbours', and that is all that guards against it.
 
 **Slices**
 1. *Done.* The two kinds and their kernel on Vulkan; a program that draws a package's frame (`pld-traced-frames`); `classroom` against `C9`: over 43,200 pixels, 480x270 and 16,384 samples, squares of 8x8 pixels differ by .64 codes rms, 1.96 at the 99th percentile and 2.57 at most; the mean by .54, of which `C9` states .33 as its own look's.
