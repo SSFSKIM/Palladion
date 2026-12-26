@@ -10,7 +10,7 @@
 //
 // The view draws a quad for each point from it (shaders/view3d/lines_draw.slang), six corners each, and nothing where no piece
 // begins. In a frame of many steps each step's view has the lines smeared over its own part, so that all of them together are
-// one even smear.
+// one even smear. Where the shutter is looked up in few views no view has them, and one picture has all of it (`whole`; lines_step.h).
 #pragma once
 #include <cstdint>
 #include <memory>

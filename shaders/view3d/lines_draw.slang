@@ -2,18 +2,19 @@
 // 2026-12-25-3d-picture-study-lines.md. A pixel's middle belongs to one piece of a line, by the planes that halve the angles at
 // its joints, so a line neither doubles nor gaps. The piece answers for how much of the pixel and of the time its line covers:
 // the pixel's square, the line's width and its way across itself are three boxes laid over one another, whose integral is a
-// cubic by pieces. Where the line ends, the ends cut the time.
+// cubic by pieces. Where the line ends, the ends cut the time. The way goes over where the line is at the middle.
 //
-// THREADS: the same over a shutter that is looked up in few views (regions/shutter_lines.slang), once for all of it. That file says
-// what hides a line then.
+// THREADS: the same over a shutter that is looked up in few views (regions/shutter_lines.slang), once for all of it, in four parts of the
+// time. That file says what hides a line then.
 #include "lines.h.slang"
 #include "../tier1/half16.slang"
 #include "../common/palladion/msaa.slang"
 #ifndef THREADS
+import palladion.gpu.push;
 #include "air.slang"
 struct Push {
     LinesHead* head;
-    AirHead* air;    // null: nothing lies in it
+    [MayBeNull] AirHead* air;    // null: nothing lies in it
     uint step, shown;  // which picture: of light, or of what is shown as it is
     DescriptorHandle<Texture2DMS<float>> depth;
 };

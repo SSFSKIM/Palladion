@@ -8,6 +8,7 @@
 //
 // linesLying and linesOver: how near each piece counts as, where it lies on an earlier line. linesCount, linesTotal and
 // linesPlace, twice: the pieces in the order that they are drawn in, what is farther first.
+import palladion.gpu.push;
 #include "../tier1/half16.slang"
 #include "lines.h.slang"
 struct Sum { uint arc[2], first, last; };  // `first`: one more than the last point so far that begins a line; `last`: the next that ends one
@@ -26,7 +27,7 @@ struct SortPush {
     uint2* from;      // a key and a point of its step
     uint2* to;
     uint* counts;     // of each step, of each digit, of each block of keys; and the sums of blocks of those
-    Lying* lying;     // of each step; and then twice how near they count as
+    [MayBeNull] Lying* lying;     // of each step; and then twice how near they count as; null where no line lies on another
     uint base, end;
     uint level;       // linesTotal's; and how often linesOver has looked
     uint round;

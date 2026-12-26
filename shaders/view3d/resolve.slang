@@ -77,7 +77,7 @@ struct Resolve {
     uint* store;
     uint firstRow;
     uint width;
-    uint* lines;  // lines_over.slang's LinesSeen, or null
+    [MayBeNull] uint* lines;  // lines_over.slang's LinesSeen, or null
 #ifdef VIEW_IDS
     Shaded* shaded;
     uint2 entity;  // the entities' texture; where `entities` is null, the films' (see_through.slang), or all ones

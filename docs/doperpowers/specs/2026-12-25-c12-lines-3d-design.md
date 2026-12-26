@@ -84,4 +84,15 @@ Each piece is drawn once for a shutter step's whole part of the shutter, as one 
 
 **Where it can't be divided.** Two pieces that meet share their pixels by the plane that halves their angle. A line that goes back the way it came has no such plane: both pieces end round there, and where they lie on each other the line is there twice, as where it crosses itself.
 
-A frame with lines draws a view for each step of the shutter, each at its step's middle; `engine.shutter`, which draws two for all of them, does not take it yet. Films (surfaces that let nearly all through, folded without a list) are off in such a frame, since a line may lie before one.
+Films (surfaces that let nearly all through, folded without a list) are off in a frame with lines, since a line may lie before one.
+
+### Where a shutter is looked up in few views
+
+A moving frame on Vulkan is drawn from two views and not from eight steps (`engine.shutter`, `engine.shutter.lookup`). None of those views has the lines. A line's place at a moment is known, so it needs no view of its own: each piece is drawn **once for the whole shutter**, and what hides it at a moment is looked up in the views, as the picture itself is (`cpp`'s `lines_step.h`, `shaders/regions/shutter_lines.slang`).
+
+- **A piece's way.** `engine.lines` gives each point where its line stands on the point's cross-section at the opening, at the middle and at the close, and a piece goes from one to the next as a parabola. The pieces share a pixel by joints that go with their points. How far a line has run along itself may change from one point to the next by no more than half of the way between them (`linesAlong`, `linesSlide`), or the ends of a piece would change places where a tight curl goes farther than it is wide.
+- **Four parts of the time.** What a line covers is kept for each quarter of the shutter. Two lines that pass one after the other do not hide one another then, and those that lie there together do. The pieces of one line that pass a pixel within one quarter add up to what the line as a whole covers.
+- **What hides it.** While a line passes a pixel, the views are asked at several moments what is there: how much of the line is seen, how much of its light comes through glass, and how much of all that the pixel shows meanwhile is of what the line hides. So a line behind a bright ball that goes past takes nothing of the ball.
+- **Its glow.** Bloom and halation begin from a view, and no view has the lines. `engine.shutter.lookup.lined` gives the lines' pictures out beside its own, and `engine.finish.source3d` adds what they glow, along all of their way.
+
+Known there: what is transparent at a pixel lies wholly before a line or wholly behind it; lit views keep one depth a pixel, so at the edge of a solid thing a line may end up to a pixel early; two different lines that pass within the same quarter of the shutter are laid over one another as if there together, which makes the middle of a dense, fast fan a little dim.
