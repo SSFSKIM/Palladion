@@ -229,7 +229,9 @@ TEST(ShadowsGpu, WhatAnswersLightIsAskedFromTheLampsSide) {
   World w(*dev);
   w.ask->width = 640, w.ask->height = 360;
   ASSERT_NO_FATAL_FAILURE(w.open());
-  const Box sheet{{0, 0, -1e-4f}, {8, 8, 1e-4f}}, under{{.1f, .05f, -.8f}, {.3f, .2f, 1e-4f}}, over{{.1f, .05f, .8f}, {.3f, .2f, 1e-4f}};
+  // The sheet has to be thinner than how far past a surface a ray to its other side begins, a fiftieth of a pixel (startOf).
+  const Box sheet{{0, 0, -1e-5f}, {8, 8, 1e-5f}}, under{{.1f, .05f, -.8f}, {.3f, .2f, 1e-4f}}, over{{.1f, .05f, .8f}, {.3f, .2f, 1e-4f}};
+  const scene::Vec3 below{.3f, -.2f, -1}, above_{.3f, -.2f, 1};
   const auto answers = std::make_shared<scene::ShaderCall>();
   answers->point = schema::ShaderPoint::PaintedSurface;
   const auto lamp = [](bool round, float side) { return round ? ball({.3f, -.2f, 2 * side}, .2f) : sun({.3f, -.2f, side}, .2f); };
