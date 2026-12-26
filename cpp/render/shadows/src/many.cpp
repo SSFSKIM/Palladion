@@ -370,7 +370,7 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
 }  // namespace
 
 NodeRef add_many(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const CastScenes> scenes, U step, bool whole, float opacity) {
-  if (scenes.size() > kSets) throw std::invalid_argument("shadows: lamps that have " + std::to_string(scenes.size()) + " different sets of things in their way, past the " + std::to_string(kSets) + " that a frame holds");
+  if (scenes.size() > kSets) throw std::invalid_argument("the scene's lamps cast shadows of " + std::to_string(scenes.size()) + " different sets of things, and a frame holds " + std::to_string(kSets) + ": let more of the lamps have the same things in their way");
   std::vector<Input> asked, copies;
   U solids = 0, glasses = 0;
   for (U k = 0; k < scenes.size(); ++k) {

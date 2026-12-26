@@ -69,7 +69,7 @@ ManyPlaces ManyPlaces::of(U width, U height) {
 }
 bool many_lamps(const scene::Scene3& s) {
   // By the lamps that there are and not by those that shine now, so that a frame in which one goes on is made as the one before.
-  if (casting_lamps(s).empty()) return false;
+  if (!kManyDrawn || casting_lamps(s).empty()) return false;
   return has(s, schema::LightKind::Ball) || s.lamps.size() > kMaxLights || share_nodes(s).size() > kMostNodes;
 }
 

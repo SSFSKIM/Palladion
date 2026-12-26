@@ -23,6 +23,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/exprnodes/node.h"
+#include "palladion/render/rays/parts.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/lit.h"
@@ -114,11 +115,11 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
   ASSERT_TRUE(r.add_form({"check.seen", {c}, ""}, &why)) << why;
   Implementation i;
   i.kind = kCheck, i.id = "check";
-  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
   i.forms = {"check.seen", "", {{view3d::kSurfacesForm}, {rays::kSceneForm}, {kLampSharesForm, view3d::kManySharesForm}}};
   i.exec.modules = {check::check(), check::check_glass(), check::check_moves(), check::check_glass_moves()};
   for (const auto& m : i.exec.modules) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{m, "csCheck", "check"});
-  i.exec.plan = [](std::span<const NodeShape> n, const PlanContext&) {
+  i.exec.plan = [](std::span<const NodeShape> n, const PlanContext& pc) {
     using enum gpu::Access;
     constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
     Fragment f;
@@ -131,6 +132,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     for (U e = 0; e < n[0].inputs[2].size(); ++e)
       for (U k = 0; k < (n[0].inputs[2][e].form == view3d::kManySharesForm ? 3 : 2); ++k) p.uses.push_back({SlotRef::input(2, std::int32_t(e), k), Read, cs});
     for (U k = 0; k < n[0].inputs[1].size(); ++k) p.uses.push_back({SlotRef::input(1, std::int32_t(k)), Read, cs});
+    if (rays::parts::held(pc.device_class)) p.cost = Cost{Cost::Fs::fs(20'000'000'000), {}, {}, 4096};  // not what it takes
     q.name = "back", q.kind = gpu::PassKind::Copy;
     q.uses = {{SlotRef::own(2), Read, copy}, {SlotRef::output(), Write, copy}};
     f.passes = {p, q};
@@ -216,7 +218,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     e->end();
   };
   ASSERT_TRUE(r.add_implementation(std::move(i), &why)) << why;
-  ASSERT_TRUE(r.prefer(kCheck, gpu::DeviceClass::VulkanCore, {"check"}, &why)) << why;
+  for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) ASSERT_TRUE(r.prefer(kCheck, cls, {"check"}, &why)) << why;
 }
 
 /// A device with what stays on it from frame to frame: the pipelines, the meshes and what is learned.
@@ -358,6 +360,7 @@ struct World {
       ASSERT_TRUE(record(inst, n, *rec, d, ctx, &why)) << why;
       rec->onSegment([&, raw = rec.get()](gpu::SegmentEvent& event) {
         SegmentOutcome& o = outcomes[n][event.segment()];
+        if (event.completion().outcome != gpu::Outcome::Completed) return;  // the wait says why
         if (!unit.judged.empty()) o.verdict = judge(inst, n, event.segment(), *raw);
         if (o.verdict.reject) event.reject("to be made again");
         for (U s = 0; s < unit.slots.size(); ++s) {

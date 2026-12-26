@@ -32,6 +32,7 @@ TEST(Shadows, OnlyAFrameWithALampAndASurfaceThatCastHasAny) {
 // A ball, or a ninth lamp; and one that is out counts as one that burns.
 TEST(Shadows, ManyLampsAreAskedByTheScenesLampsAndNotByThoseThatBurn) {
   const Box thing{{0, 0, 1}, {.1f, .1f, .1f}};
+  if (!view3d::kManyDrawn) GTEST_SKIP() << "a Mac asks lamps by nodes of three";
   const auto many = [&](std::vector<scene::Lamp> lamps) { return view3d::many_lamps(*above({box(thing)}, lamps)->scene3); };
   auto out = ball({0, 0, 2}, .1f);
   out.value.values = {{}};

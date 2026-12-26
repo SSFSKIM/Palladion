@@ -77,7 +77,13 @@ struct ManyPlaces {
 };
 /// Whether a frame's lamps are asked that way: some of them is a ball, whose shadow in what a surface mirrors lies elsewhere than in what
 /// it scatters, so that a surface needs two shares of it; or there are more, or they meet more different things, than the other can hold.
+/// Not on a Mac, whose lit view asks lamps by nodes of three alone (kManyDrawn): eight there, a ball as any other.
 bool many_lamps(const scene::Scene3&);
+#ifdef __APPLE__
+inline constexpr bool kManyDrawn = false;
+#else
+inline constexpr bool kManyDrawn = true;
+#endif
 
 /// The lamps of a frame that cast and give light, by their places in Scene3::lamps, ascending.
 std::vector<std::uint32_t> casting_lamps(const scene::Scene3&);
@@ -125,6 +131,8 @@ enum MaterialsComponent : std::uint32_t { MaterialsFirst, MaterialsRest };
 /// The kinds and their forms; after register_surfaces_kind.
 void register_lit_kind(graph::Registry&);
 /// Their implementations, for Vulkan alone, as register_view3d's.
+/// engine.lit3d's implementation that draws any frame; ".opaque" after it is the one of a frame that nothing is transparent in.
+std::string lit_implementation(gpu::DeviceClass);
 void register_lit(graph::Registry&, ViewStorage storage = ViewStorage::Stored, TileResolve tiles = TileResolve::PerFrame);
 /// Those of kMaterialLit and kWideMaterialLit, for a registry of a package that has such a shader.
 void register_material_lit(graph::Registry&, ViewStorage storage = ViewStorage::Stored, TileResolve tiles = TileResolve::PerFrame);
