@@ -347,6 +347,8 @@ std::shared_ptr<const Later<ImageCopy>> ImageStore::chain(const ImageSides& imag
     }
     return std::shared_ptr<const ImageCopy>(std::move(out));
   });
+}
+
 namespace {
 // How far a draw's paint reaches past its geometry, in pixels: half a stroke's width, a soft edge.
 double reach(const scene::Draw2& d, const Affine2d& px, const CpuResources& resources) {
