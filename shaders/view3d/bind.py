@@ -202,7 +202,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("edge_types", "edges", "edges_plane", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "around_light", "arriving", "lit_through", "whole_lamps", "corners", "corner_values", "triangles", "images", "cutter", "found_point", "found_points", "find_materials", "mirror", "traced", "traced_show", "painted_points", "painted_asks", "through_surface"):
+    for name in ("edge_types", "edges", "edges_plane", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "around_light", "arriving", "lit_through", "whole_lamps", "corners", "corner_values", "triangles", "images", "cutter", "found_point", "found_points", "find_materials", "mirror", "traced", "traced_show", "painted_points", "painted_asks", "through_surface", "surface_place", "formula_table", "formula_tiles", "formula_place", "formula_hits", "formula_hits_tape", "place_check", "place_check_tape", "moved_place", "shares"):
         emit(name, (here / f"{name}.slang").read_text())
     emit("find_painted", "#define VIEW_PAINTED\n" + (here / "find_materials.slang").read_text())
     emit("find_through", "#define VIEW_PAINTED\n#define VIEW_THROUGH\n" + (here / "find_materials.slang").read_text())
@@ -254,6 +254,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     distinct = (here / "../regions/distinct.slang").read_text()
     emit("distinct", replace(distinct, '"../tier1/half16.slang"', '"half16.slang"'))
     emit("moves", (here / "moves.slang").read_text())
+    emit("way_of", (here / "way_of.slang").read_text())
     emit("view_motion", (here / "motion.slang").read_text())
     emit("view_moved", (here / "moved.slang").read_text())
     emit("view_shape", (here / "shape.slang").read_text())
@@ -389,6 +390,8 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("air", (here / "air.slang").read_text())
     emit("body", (here.parent / "package" / "palladion" / "body.slang").read_text())
     emit("developed", (here / "developed.slang").read_text())
+    for name in ("its_own", "lines_laid", "lines_over"):
+        emit(name, (here / f"{name}.slang").read_text())
     airy = ids + "#define VIEW_AIR\n#define VIEW_RESOLVE\n"
     emit("view_shade_air", airy + shallow)
     emit("view_shade_cards_air", "#define VIEW_CARDS\n" + airy + shallow)
@@ -446,6 +449,9 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_shaded_tail_parallel128", ids + middle)
     emit("view_tail_parallel32", fours)
     emit("view_shaded_tail_parallel32", ids + fours)
+    # Where a frame has something in its air, lines may be among a list's layers.
+    for name in ("lists", "tail_512", "tail_4096", "tail_32", "tail_128", "tail_parallel32", "tail_parallel128"):
+        emit(f"view_shaded_{name}_air", "#define VIEW_AIR\n" + (out / f"view_shaded_{name}.slang").read_text())
     # The same lists of a view of engine.shutter, and of one that engine.shutter.glass is given: only what a pixel keeps
     # differs.
     for name, glass in (("glass", "#define VIEW_GLASS\n#define VIEW_PLACES\n"), ("given", "#define VIEW_GLASS\n#define VIEW_GIVEN\n#define VIEW_PLACES\n")):

@@ -170,7 +170,7 @@ constexpr const char* kSurfacePush =
     "[[vk::push_constant]] ConstantBuffer<PldPush> pldPush;\n";
 /// The same of a surface whose points nobody writes: with what found_points.slang looks at.
 constexpr const char* kFoundPush =
-    "struct PldPush { uint* points; MaterialRun* runs; MaterialLook* looks; MaterialView* view; uint4* rest; uint4* slab; uint* shaded; uint* draws; uint4* surfaces; "
+    "struct PldPush { uint* points; MaterialRun* runs; MaterialLook* looks; MaterialView* view; uint4* rest; uint4* slab; uint* shaded; uint* draws; uint4* surfaces; uint* moved; "
     "DescriptorHandle<Texture2D<uint2>> k; DescriptorHandle<Texture2D<uint2>> s; DescriptorHandle<Texture2D<uint>> more; DescriptorHandle<RWTexture2D<uint4>> first; };\n"
     "[[vk::push_constant]] ConstantBuffer<PldPush> pldPush;\n";
 /// The `reads` that the points of its passes are written with.
@@ -212,7 +212,7 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
                                       "    if (pldRun >= pldPush.slab[0].w) return;\n"
                                       "    const MaterialRun run = pldPush.runs[pldRun];\n"
                                       "    if (i >= pointsIn(pldPush.view, run)) return;\n"
-                                      "    const FoundPoint pldFound = foundPoint(pldPush.shaded, pldPush.view, pldPush.points, pldPush.draws, run, i, " + reads + ", pldPush.surfaces, pldPush.k, pldPush.s, pldPush.more);\n"
+                                      "    const FoundPoint pldFound = foundPoint(pldPush.shaded, pldPush.view, pldPush.points, pldPush.draws, run, i, " + reads + ", pldPush.surfaces, pldPush.k, pldPush.s, pldPush.more, pldPush.moved);\n"
                                       "    const MaterialLook look = pldPush.looks[pldFound.look];\n"
                                       "    PldValues* pldValues = (PldValues*)((uint*)pldPush.looks + look.values);\n"
                                       "    const uint pldTo = pldFound.target;\n";

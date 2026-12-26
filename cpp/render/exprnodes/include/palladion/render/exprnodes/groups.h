@@ -23,6 +23,7 @@
 #include "palladion/ir/hash.h"
 #include "palladion/render/exprnodes/layout.h"
 #include "palladion/scene/description.h"
+#include "palladion/scene/hashes.h"
 
 namespace palladion::render::exprnodes {
 
@@ -65,7 +66,8 @@ inline std::uint32_t rest_words(const scene::Draw3& d, const StreamsLayout& own)
 /// Whether the evaluation reads the same of both, bit for bit: copies of an object in several places do.
 inline bool same_surface(const scene::Kernel& a, const scene::Kernel& b) {
   return a.kernel == b.kernel && a.outputs == b.outputs && a.u_samples == b.u_samples && a.v_samples == b.v_samples &&
-         a.leaf_count == b.leaf_count && a.params.size() == b.params.size() && !std::memcmp(&a.domain, &b.domain, sizeof a.domain) &&
+         a.leaf_count == b.leaf_count && a.texture_count == b.texture_count &&
+         std::ranges::equal(a.textures, b.textures, {}, scene::texture_hash, scene::texture_hash) && a.params.size() == b.params.size() && !std::memcmp(&a.domain, &b.domain, sizeof a.domain) &&
          (a.params.empty() || !std::memcmp(a.params.data(), b.params.data(), a.params.size() * 4));
 }
 
@@ -110,7 +112,8 @@ inline std::vector<Group> groups_of(const scene::Scene3& s) {
       out[group].members.push_back({i, member.layout, member.offset, true});
       return;
     }
-    std::size_t& at = open[k.leaf_count == 0];
+    const bool changes = k.leaf_count || std::ranges::any_of(k.textures, [](const scene::FrameTexture& t) { return t.maker() != nullptr; });
+    std::size_t& at = open[!changes];
     if (at == kNone || out[at].bytes + bytes > kGroupBytes) at = out.size(), out.emplace_back();
     m.offset = out[at].bytes;
     out[at].members.push_back(m);
@@ -121,6 +124,21 @@ inline std::vector<Group> groups_of(const scene::Scene3& s) {
     for (std::uint32_t k = 0; run->formula && k < run->draws.size(); ++k)
       if (evaluated(run->draws[k])) put(first + k, run->draws[k].kernel);
   return out;
+}
+
+/// The textures that the frame makes for a group's surfaces, each once, in the order of the first that reads it.
+inline std::vector<scene::FrameTexture> made_of(const scene::Scene3& s, const Group& g) {
+  std::vector<scene::FrameTexture> out;
+  for (const Member& m : g.members) {
+    if (m.again) continue;
+    for (const scene::FrameTexture& t : s.draw(m.draw).kernel.textures)
+      if (t.maker() && std::ranges::none_of(out, [&](const auto& x) { return scene::texture_hash(x) == scene::texture_hash(t); })) out.push_back(t);
+  }
+  return out;
+}
+/// Whether a surface of it reads a field, made or stored.
+inline bool textured(const scene::Scene3& s, const Group& g) {
+  return std::ranges::any_of(g.members, [&](const Member& m) { return s.draw(m.draw).kernel.texture_count > 0; });
 }
 
 /// Everything that a group's evaluation reads, bit for bit (no -0.0 or NaN payload is made another), and nothing of where
@@ -143,6 +161,7 @@ inline ir::Hash group_hash(const scene::Scene3& s, const Group& g) {
     put(outputs_of(s.draw(m.draw), m));
     put(k.domain);
     put(k.params);
+    for (const scene::FrameTexture& t : k.textures) put(scene::texture_hash(t).bytes);
   }
   const auto bytes = std::as_bytes(std::span(words));
   return ir::blake3({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()});
