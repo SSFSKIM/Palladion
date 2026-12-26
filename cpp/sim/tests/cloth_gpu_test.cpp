@@ -3,6 +3,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -418,6 +419,26 @@ TEST(Cloth, NothingHangsOnWhatTheMemoryHeld) {
     EXPECT_EQ(d->errorCount(), 0u) << told(*d);
   }
   EXPECT_EQ(drawn(a.at, *plan), drawn(b.at, *plan));
+}
+
+// For a changed kernel's first run on a card that others use: one period alone, all of whose dispatches together end soon.
+TEST(Cloth, OnePeriodIsShort) {
+  if (!std::getenv("PLD_SIM_FIRST")) GTEST_SKIP() << "PLD_SIM_FIRST=1 asks for it";
+  using Clock = std::chrono::steady_clock;
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  const auto plan = cloth_plan(spread(2), [](std::uint32_t) {
+    ClothGiven g;
+    g.holds = {{raised(0, -.175f), {}, raised(0, -.175f), {}, 1}, {raised(0, -.25f), {}, raised(0, -.25f), {}, 1}};
+    return g;
+  });
+  Clock::time_point from = Clock::now();
+  int asked = 0;
+  const Folder f;
+  EXPECT_FALSE(go(f.at, *plan, *d, [&] { return from = asked++ ? from : Clock::now(), asked > 2; }).whole);
+  const double ms = std::chrono::duration<double, std::milli>(Clock::now() - from).count();
+  std::printf("one period: %.1f ms\n", ms);
+  EXPECT_LT(ms, 50);
+  EXPECT_EQ(d->errorCount(), 0u) << told(*d);
 }
 
 // Every access that a kernel makes, held to what it was given: Vulkan's validation layer, asked for by the environment, as it
