@@ -1,0 +1,43 @@
+# The shader modules over 3 MB of SPIR-V (kernel_sizes.py), each with its size in megabytes, rounded up. The list only gets
+# shorter: a module that grew past its size here fails, and so does one that is under the limit again and still named. State the
+# smaller size where one shrank and is still over. A new module over the limit is made smaller, not named here.
+
+[[group]]
+why = "each of three entry points has the light in the air inlined, 3.3 MB of it, and the cards' twice that"
+[group.mb]
+"pld_view3d_shaders/view_shade_cards_air_images" = 24.85
+"pld_view3d_shaders/view_shade_cards_air" = 24.71
+"pld_view3d_layers_shaders/view_lit_materials_around_air_layers" = 12.40
+"pld_view3d_layers_shaders/view_lit_around_air_layers" = 12.39
+"pld_view3d_shaders/view_lit_materials_around_air_images" = 11.73
+"pld_view3d_shaders/view_lit_around_air_images" = 11.71
+"pld_view3d_shaders/view_lit_materials_air_images" = 11.64
+"pld_view3d_shaders/view_lit_air_images" = 11.62
+"pld_view3d_shaders/view_lit_materials_around_air" = 11.58
+"pld_view3d_shaders/view_shaded_lists_air" = 11.56
+"pld_view3d_shaders/view_lit_around_air" = 11.55
+"pld_view3d_shaders/view_lit_materials_air" = 11.49
+"pld_view3d_shaders/view_lit_air" = 11.47
+"pld_view3d_shaders/view_shade_air_images" = 11.25
+"pld_view3d_shaders/view_shade_air" = 11.10
+"pld_view3d_layers_shaders/view_opaque_lit_materials_around_air_layers" = 3.12
+"pld_view3d_layers_shaders/view_opaque_lit_around_air_layers" = 3.10
+
+[[group]]
+why = "20 entry points in one module (12 in the two that are given their samples), none of which reaches more than 1 MB"
+[group.mb]
+"pld_shutter_shaders/shutter_one" = 8.45
+"pld_shutter_shaders/shutter" = 8.45
+"pld_shutter_shaders/shutter_shown" = 3.55
+"pld_shutter_shaders/shutter_given_one" = 3.23
+"pld_shutter_shaders/shutter_given" = 3.23
+
+[[group]]
+why = "a tile laid with and without turns, blurs and smears: ten entry points of up to 1 MB in one module"
+[group.mb]
+"pld_world2d_shaders/world2d_planes" = 5.78
+
+[[group]]
+why = "two entry points, of 2 MB and 1.4: the lamps' light and its shares fitted anew, at the painted points seen through others"
+[group.mb]
+"pld_view3d_shaders/gather_through" = 3.90
