@@ -136,7 +136,7 @@ struct Drawing : eval::test::Rows {
     if (s.lamp != D2{0, 0}) {
       const U n = light();
       if (s.lamp[0] == s.lamp[1]) base(n, P::Illuminance, constant({s.lamp[0]}));
-      else tween(n, P::Illuminance, frames(1), constant({s.lamp[0], 0}), constant({s.lamp[1], 0}));
+      else tween(n, P::Illuminance, frames(1), constant({s.lamp[0]}), constant({s.lamp[1]}));
     }
     if (s.mist > 0) {
       const U n = density(S::DensityKind::Haze, true);
@@ -1192,7 +1192,7 @@ TEST_F(LinesOnTheGpu, ThatComeAndGoWithinTheShutter) {
 /// round within the shutter, by way of a point.
 TEST_F(LinesOnTheGpu, ThatTheCameraPassesAndThatTurnRound) {
   Shot s;
-  s.steps = 8, s.camera = {0, 0, -1.6};
+  s.steps = 8, s.camera = {0, 0, -.35};
   const auto line = [&](D3 a, D3 b, U rows, double px, D3 colour) {
     Strand l{.px = px, .colour = colour};
     for (U k = 0; k < rows; ++k) l.from.push_back(mix(a, b, double(k) / (rows - 1)));
@@ -1320,7 +1320,7 @@ TEST_F(LinesOnTheGpu, OfLightInMotion) {
 }
 
 /// What glows about lines where no view has them. Those that rest glow as in a picture of one instant, while something else goes by; and those
-/// that go glow with as much light along all of their way.
+/// that go glow with as much light as in eight views.
 TEST_F(LinesOnTheGpu, WithAGlow) {
   enum Kinds { Both, Light, Shown };
   const auto shot = [](bool panel, double way, double bloom, Kinds kinds = Both) {
@@ -1351,8 +1351,9 @@ TEST_F(LinesOnTheGpu, WithAGlow) {
   ASSERT_NO_FATAL_FAILURE(draw(shot(true, 0, .3), got, nullptr, true));
   ASSERT_NO_FATAL_FAILURE(draw(shot(true, 1, .3), goes, nullptr, true));
   ASSERT_NO_FATAL_FAILURE(draw(shot(true, 1, 0), bare, nullptr, true));
-  std::vector<std::uint8_t> plain;
-  ASSERT_NO_FATAL_FAILURE(draw(shot(false, 0, 0), plain));
+  std::vector<std::uint8_t> steps, plain;  // of those that go, as eight views have them
+  ASSERT_NO_FATAL_FAILURE(draw(shot(true, 1, .3), steps));
+  ASSERT_NO_FATAL_FAILURE(draw(shot(true, 1, 0), plain));
   double most = 0, sum = 0, glow[2]{};
   std::size_t pixels = 0;
   for (std::size_t i = 0; i < std::size_t(size.width) * size.height; ++i) {
@@ -1361,7 +1362,7 @@ TEST_F(LinesOnTheGpu, WithAGlow) {
     for (int c = 0; c < 3; ++c) {
       at = std::max(at, 255 * std::fabs(srgb(light_of(want, i, c)) - srgb(light_of(got, i, c))));
       // Far from both, where the look bends neither.
-      if (y > 40 && x > 66 && x < 96) glow[0] += light_of(want, i, c) - light_of(plain, i, c), glow[1] += light_of(goes, i, c) - light_of(bare, i, c);
+      if (y > 40 && x > 66 && x < 96) glow[0] += light_of(steps, i, c) - light_of(plain, i, c), glow[1] += light_of(goes, i, c) - light_of(bare, i, c);
     }
     if (x < 26 && y > 72) continue;  // what goes by
     most = std::max(most, at), sum += at, ++pixels;
@@ -1378,15 +1379,15 @@ TEST_F(LinesOnTheGpu, WithAGlow) {
     EXPECT_LT(far / (3. * size.width * size.height), 1) << one;
   }
   if (const char* dir = std::getenv("PLD_LINES_PICTURES"))
-    for (const auto& [what, of] : {std::pair{"rests.got", &got}, {"rests.want", &want}, {"goes.got", &goes}, {"goes.want", &bare}})
+    for (const auto& [what, of] : {std::pair{"rests.got", &got}, {"rests.want", &want}, {"goes.got", &goes}, {"goes.want", &steps}})
       if (std::FILE* f = std::fopen((std::string(dir) + "/glow-" + what + ".ppm").c_str(), "wb")) {
         std::fprintf(f, "P6\n%u %u\n255\n", size.width, size.height);
         for (std::size_t i = 0; i < 3 * std::size_t(size.width) * size.height; ++i) std::fputc(int((*of)[i / 3 * (of->size() / (std::size_t(size.width) * size.height)) + i % 3]), f);
         std::fclose(f);
       }
-  std::printf("glow.views                   most %5.1f  mean %5.2f; of those that go, far away, %.3f of its light\n", most, sum / double(pixels), glow[1] / glow[0]);
+  std::printf("glow.views                   most %5.1f  mean %5.2f; of those that go, far away, %.3f of the light of eight views\n", most, sum / double(pixels), glow[1] / glow[0]);
   EXPECT_GT(glow[0], 1);
-  EXPECT_NEAR(glow[1] / glow[0], 1, .15);
+  EXPECT_NEAR(glow[1] / glow[0], 1, .1);
   EXPECT_LT(sum / double(pixels), 1);
   EXPECT_LT(most, 12);
 }

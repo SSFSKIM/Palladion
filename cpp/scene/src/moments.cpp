@@ -8,6 +8,7 @@
 
 #include <flatbuffers/flatbuffers.h>
 
+#include "palladion/eval/tables.h"
 #include "palladion/scene/compose.h"
 #include "palladion/scene/hashes.h"
 
@@ -315,6 +316,37 @@ double largest_side(const std::array<double, 16>& m) {
   return most;
 }
 
+// Whether a value of a work's plan may be another at another step.
+static bool changes(const eval::RowWork& w, std::uint32_t value) {
+  using Of = eval::RowPlan::Value::Of;
+  if (w.steps < 2 || value == eval::kNone) return false;
+  const auto& values = w.ask->plan.values;
+  const eval::RowPlan::Value& v = values[value];
+  if (v.of == Of::Stored) {
+    const eval::RowTable* const t = w.tables->table(v.table);
+    if (!t || !t->sampled(v.column)) return false;
+    const auto first = w.moment(0, v.table);
+    for (std::uint32_t k = 1; k < w.steps; ++k)
+      if (const auto m = w.moment(k, v.table); m.k != first.k || m.share != first.share) return true;
+    return false;
+  }
+  if (v.of != Of::Formula) return false;
+  std::size_t from = 0;
+  for (std::uint32_t k = 0; k < value; ++k) from += values[k].leaves.size();
+  const std::size_t all = w.leaves.size() / w.steps;
+  for (std::uint32_t k = 1; k < w.steps; ++k)
+    for (std::size_t n = from; n < from + v.leaves.size(); ++n)
+      if (w.leaves[k * all + n] != w.leaves[n]) return true;
+  return std::ranges::any_of(v.uses, [&](const auto& u) { return changes(w, u.value); });
+}
+// Whether a row of theirs may be there at one step and not at another: by what says so of it, or of its copies.
+static bool rows_come_or_go(const Lines& l) {
+  const auto is = [](const std::shared_ptr<const eval::RowWork>& w, std::uint32_t value) { return w && value != eval::kNone && (changes(*w, value) || changes(*w, w->ask->plan.values[value].itself)); };
+  if (l.places && l.values[Lines::Shown] != Lines::kNone && is(l.places, l.places->ask->plan.wanted[l.values[Lines::Shown]])) return true;
+  if (!l.copied || !l.copied->places || !l.copied->places->ask->placing) return false;
+  const eval::Placing& p = *l.copied->places->ask->placing;
+  return is(l.copied->places, p.shown) || is(l.copied->places, p.which);
+}
 bool comes_or_goes(const Scene3& s) {
   const auto one = [](const auto& places, const auto& turn) {
     double least = INFINITY, most = 0;
@@ -328,7 +360,8 @@ bool comes_or_goes(const Scene3& s) {
   };
   return std::ranges::any_of(s.runs, [&](const Scene3::Placed& placed) {
            return placed.run->steps > 1 && std::ranges::any_of(placed.run->draws, [&](const Draw3& d) { return one(d.model, [](const Pose& p) -> const auto& { return p.turn; }); });
-         }) || std::ranges::any_of(s.cards, [&](const Card& c) { return one(c.plane, [](const Mat4& m) -> const auto& { return m; }); });
+         }) || std::ranges::any_of(s.cards, [&](const Card& c) { return one(c.plane, [](const Mat4& m) -> const auto& { return m; }); }) ||
+         std::ranges::any_of(s.lines, rows_come_or_go);
 }
 
 static Between::Place place_of(const Pose& p) {
