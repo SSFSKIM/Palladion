@@ -185,8 +185,9 @@ void sentBack(AroundLight* c, float3 at, float3 toward, float3 r, float open, fl
     }
     const float3 a = float3(red.x, green.x, blue.x), along = float3(dot(red.yzw, toward), dot(green.yzw, toward), dot(blue.yzw, toward));
     const float4 b = float4(1.0, r);
-    facing = max(a + along * keeps / max(open, 1e-4) - lacks * (1.0 - keeps), 0.0) / all * min(open / kFillDeep, 1.0);
-    from = max(float3(dot(red, b), dot(green, b), dot(blue, b)), 0.0) / all;
+    facing = max(a + along * keeps / max(open, 1e-4) - lacks * (1.0 - keeps), .1 * a * keeps) / all * min(open / kFillDeep, 1.0);
+    // No way is as dark as four numbers have those from which least comes, and what is left of three colours there is none of the scene's.
+    from = max(float3(dot(red, b), dot(green, b), dot(blue, b)), .3 * a) / all;
 }
 
 // How much of what stands about a surface is near enough to keep off a fill's light, and by which way that light comes to it.
