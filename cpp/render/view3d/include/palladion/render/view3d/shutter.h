@@ -44,7 +44,11 @@
 //   - What the view hides is taken from beside the thing that hides it, also a pane that something solid passes.
 //   - What is 1 to 3 px thick and goes fast has the four samples of one moment and not eight of two: drops of rain or spray are rougher
 //     (in animals_and_people, frame 279, .22 of 255 over the whole frame).
-//   - Light that is another one from moment to moment on a surface, as a gleam while the camera turns, stands still on it.
+//   - Light that is another one from moment to moment on a surface, as a gleam while the camera turns or the glints of moving water,
+//     stands still on it.
+//   - Copies that are read softly are a little farther from the long exposure than at eight steps, most at the edges of what moves
+//     before or behind them (1.8 of 255 for 1.7, with overlays 2.3 for 1.9).
+//   - Copies that move and cast shadows, and cards in space drawn from their paths, have no such view: their frames are drawn as without it.
 //
 // A frame that has no such view is drawn from two, or at every step, and says why (scene::FrameDescription::not_one).
 //

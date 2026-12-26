@@ -6,6 +6,7 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/render/loop/finish.h"
 #include "palladion/render/view3d/glow.h"
+#include "palladion/scene/moments.h"
 #include "raster_frames.h"
 
 namespace palladion::render::view3d::raster_test {
@@ -53,8 +54,9 @@ struct Drawer {
   std::shared_ptr<const Pipelines> pl;
   Meshes meshes;
   TestStore store;
-  explicit Drawer(gpu::Device& device) : d(device), store(device) {
-    Registry r(*registry(false));
+  bool one;  // what moves is drawn from one view in the middle of the shutter, and not from two
+  explicit Drawer(gpu::Device& device, bool one_view = false) : d(device), store(device), one(one_view) {
+    Registry r(*registry(false, true, false, {.middle = one}));
     loop::register_finish(r, [](FusedForm&) { return false; });
     register_glow_light(r);
     std::string why;
@@ -66,7 +68,8 @@ struct Drawer {
   // The picture in light, three numbers a pixel.
   std::vector<double> operator()(const Shot& shot, const std::vector<float>& times, const loop::Finish& f) {
     const bool two = times.size() > 1;
-    const auto desc = frame(meshes, shot, times);
+    auto desc = frame(meshes, shot, times);
+    if (one && two) desc = scene::with_middle(*desc);
     Ask ask{.width = kWidth, .height = kHeight, .steps = U(times.size()), .two_views = two, .wide = two, .lit = true};
     ask.finish = [&](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>& seen) {
       std::optional<NodeRef> source;
@@ -97,7 +100,7 @@ struct Drawer {
   }
   std::vector<double> blurred(const Shot& shot, const loop::Finish& f) {
     std::vector<float> times;
-    for (int k = 0; k < 8; ++k) times.push_back((float(k) + .5f) / 8);
+    for (int k = 0, n = one ? 2 : 8; k < n; ++k) times.push_back((float(k) + .5f) / float(n));
     return (*this)(shot, times, f);
   }
   std::vector<double> moments(const Shot& shot, const loop::Finish& f) {
@@ -131,10 +134,12 @@ constexpr scene::Vec4 kWhite{1, 1, 1, 1}, kBlack{0, 0, 0, 1};
 // before a wall and behind a post; one that comes in late in the shutter, from farther than a view's own half needs; a wide
 // one that goes away; what the overlay gives, which stands still over a wall that moves; a pane that stands still and glows
 // before one; and one that moves behind a still pane.
-TEST(GlowGpu, OfWhatMovesIsTheMeanOfItsMoments) {
+class GlowGpu : public testing::TestWithParam<bool> {};
+INSTANTIATE_TEST_SUITE_P(Views, GlowGpu, testing::Bool(), [](const auto& i) { return i.param ? "One" : "Two"; });
+TEST_P(GlowGpu, OfWhatMovesIsTheMeanOfItsMoments) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
-  Drawer draw(*dev);
+  Drawer draw(*dev, GetParam());
   loop::Finish f;
   f.bloom = 1, f.bloom_from = .1f;
   const Box wall{{-2, 0, -1}, {9, 5, .1f}, {4, 0, 0}, kBlack};
@@ -164,11 +169,11 @@ TEST(GlowGpu, OfWhatMovesIsTheMeanOfItsMoments) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// An exposure that a half cannot tell from 1 is none, in a frame of one step and in one from two views.
-TEST(GlowGpu, AnExposureNextToOneChangesNoLight) {
+// An exposure that a half cannot tell from 1 is none, in a frame of one step and in one that moves.
+TEST_P(GlowGpu, AnExposureNextToOneChangesNoLight) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
-  Drawer draw(*dev);
+  Drawer draw(*dev, GetParam());
   const Shot shot{{{{-1.5f, .5f, 0}, {1, 1, 1}, {1, 0, 0}, kBlack, .7f}}};
   loop::Finish next;
   next.exposure = 1.0002f;
