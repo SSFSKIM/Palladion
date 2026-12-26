@@ -313,7 +313,7 @@ struct Maker {
         return runs_of(verbs, verbs.size(), points, points.size());
       }
       case Kind::Mesh:
-      case Kind::Kernel: refuse(i, "a surface: 3D");
+      case Kind::Kernel: refuse(i, std::string("a ") + S::EnumNameNodeKind(s.kind_type()) + ": 3D");
       default: refuse(i, "a shape of a kind that isn't drawn here");  // which this schema may have or not
     }
     return {};
@@ -1309,7 +1309,9 @@ struct Maker {
       case S::NodeKind::FrameFinish: return;
       case S::NodeKind::Surface:
       case S::NodeKind::Copies:  // of surfaces
-        if (of == Of::Soft || ((of == Of::Flat || of == Of::Layer) && n.opacity > 0)) refuse(i, "a surface: 3D");
+      case S::NodeKind::Density:
+      case S::NodeKind::Lines:
+        if (of == Of::Soft || ((of == Of::Flat || of == Of::Layer) && n.opacity > 0)) refuse(i, std::string("a ") + S::EnumNameNodeKind(s.kind_type()) + ": 3D");
         break;
       default:
         if (n.opacity > 0) refuse(i, std::string("a ") + S::EnumNameNodeKind(s.kind_type()));

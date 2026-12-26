@@ -457,6 +457,10 @@ def test_light_and_mist_in_the_air(tmp_path):
     assert record["air"] == {"light": 1, "mist": 1, "dims": "what is seen"} and record["left_out"] == {"gloss": 0}
     _, picture, record = draw(tmp_path, sheet(), sun(), *air(), wide(), size=(65, 65), options=("--unchecked", "--leave-out", "air"))
     assert np.allclose(picture[32, 32], encoded(np.full(3, 1 / math.pi)), atol=1e-3) and record["left_out"] == {"air": 2, "gloss": 0} and "air" not in record
+    # A square that is fixed to the frame lies over all of it.
+    _, picture, record = draw(tmp_path, sheet(), sun(), *air(), square(opacity=0.5), wide(), size=(65, 65), options=("--unchecked",))
+    behind = encoded(seen(3) + np.array([0.3, 0.1, 0.2]) * math.exp(-0.15))
+    assert np.allclose(picture[32, 32], 0.5 * behind + [0.5, 0, 0], atol=3e-3) and record["overlay"], picture[32, 32]
     # A written puff that hides three quarters, and a glow over it, on nothing else.
     puff = density(kind="ball", covers=True, color=(0.8, 0.8, 0.8), opacity=0.75, domain="display", place=(0, 0, 1))
     glow = density(kind="halo", core=0.1, color=(0.5, 0.5, 0.5), domain="display", place=(0, 0, 2.2), size=.3)
@@ -963,6 +967,47 @@ P.run(scene)
         v = [k ^ k >> 16 for k in v] if turn == 0 else v
     assert np.allclose(picture[..., 1], encoded((v[0] >> 8) / 2**24), atol=2e-3), (picture[0, 0, 1], v)
     assert json.loads((out / "record.json").read_text())["shaders"]["types"] == "Reads Seed Steps"
+
+
+@pytest.mark.skipif("PLD_PALLADIOND" not in os.environ, reason="a shader is built by the engine's own build (PLD_PALLADIOND names palladiond)")
+def test_a_surface_moved_by_numbers_that_a_shader_makes(tmp_path):
+    # Numbers half a metre apart, 0 and 1 in turn, a thousandth of a metre high and shown as they are: over two of them the mean
+    # is a half everywhere, and over a quarter of a metre the tent between them with its corners cut.
+    (tmp_path / "look.slang").write_text("""
+import palladion.shader;
+struct Turns : IDataTexel {
+    struct Params { int unused; };
+    typealias Texel = float;
+    static float eval(Params p, uint2 xy, uint2 extent, uint seed) { return float(xy.x & 1u); }
+};
+struct Height : IPaintedSurface {
+    struct Params { int unused; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(float3(1000.0 * at.own.z)); }
+};
+""")
+    package = built(tmp_path, """
+import math
+import palladion as P
+turns = P.ShaderField("look.slang", "Turns", x=(0, 8, "repeat"), y=(0, 2, "repeat"), cells=(16, 4), range=(0, 1), unused=0)
+scene = P.Scene(fps=4, background="#000000")
+scene.camera.finish = None
+look = P.ShaderMaterial("look.slang", "Height", unused=0)
+scene.add(P.ParametricSurface(lambda u, v: (u, v, .001 * turns(u, v, width=1)), u_range=(-9, 0), v_range=(-9, 9), material=look))
+scene.add(P.ParametricSurface(lambda u, v: (u, v, .001 * turns(u, v, width=.25)), u_range=(0, 9), v_range=(-9, 9), material=look))
+scene.camera.set(look_at=(0, 0, 0), distance=3, azimuth=-90 * P.DEGREES, elevation=90 * P.DEGREES, fov=2 * math.atan(1 / 3))
+scene.wait(1)
+P.run(scene)
+""")
+    out = tmp_path / "out"
+    run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "0", "--shutter", "1", "--size", "32x8", "--threads", "2", "--out", out, "--look", "none", "--unchecked"], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    picture = np.fromfile(out / "picture.f32", "<f4").reshape(8, 32, 3)[..., 0]
+    assert np.allclose(picture[:, :16], encoded(0.5), atol=2e-3), picture[2]
+    x = np.arange(4096) / 1024 + 1 / 2048  # of four metres, a pixel 256 of them
+    tent = np.mean([1 - np.abs(1 - 2 * ((x + d) % 1)) for d in (np.arange(256) + .5) / 1024 - .125], axis=0)
+    assert np.allclose(picture[:, 16:], encoded(tent.reshape(16, 256).mean(1)), atol=3e-3), picture[2]
 
 
 # ---------------------------------------------------------------- coat, brushed metal, cloth and hair, summed here by the page
