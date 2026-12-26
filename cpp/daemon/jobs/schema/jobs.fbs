@@ -51,6 +51,9 @@ table RenderSettings {
   // Not 0: a 3D picture with all of its light, each way of it followed to its end, by so many samples a pixel (cpp/render/traced).
   // By the frame loop on Vulkan with rays; a frame that has what isn't followed yet is refused by name. No video job takes it yet.
   light_samples: uint;
+  // How much of its light 3D is drawn with otherwise: "full", as when empty, or "quick": what is polished mirrors none of the
+  // things about it, and shows the sky, the lamps and the light's mean at its place. The two are pictures of their own.
+  light: string;
 }
 
 // A package by its file. `hash` as BuildReply.package_hash reports it.

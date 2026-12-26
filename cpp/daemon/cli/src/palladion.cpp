@@ -6,11 +6,11 @@
 //                    [--no-reuse] [--entity] [--no-cache]
 //   palladion sheet  <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] [--out PNG] [--frames LIST] [--cells N]
 //                    [--no-cache]
-//   palladion master <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [--out FILE] [--sink hardware|readback]
+//   palladion master <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] [--out FILE] [--sink hardware|readback]
 //                    [--bits 8|10] [--output-transform NAME] [--loudness LUFS] [--no-cache] [--cache-write] [--json]
 //                    [--project DIR] [--package-hash HEX] [--build-id HEX]
 //                    [--chunks DIR ...] [--accept-build HEX ...]
-//   palladion chunks <package> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH] [LOOK] [BLUR]
+//   palladion chunks <package> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT]
 //                    [--sink hardware|readback] [--bits 8|10] [--output-transform NAME] [--no-cache] [--cache-write]
 //                    [--package-hash HEX]
 //   palladion frame  <package> --preset NAME [--size WxH] [LOOK] [BLUR] [LIGHT] --frame DESCRIPTOR --png PATH [--no-cache]
@@ -19,7 +19,7 @@
 //   palladion storyboard <package> [--every SECONDS] [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] [--out DIR] [--no-cache]
 //   palladion dump   <package> [--out FILE] [--frames LIST]
 //   palladion blobs  <package>
-//   palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH] [LOOK] [BLUR]
+//   palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT]
 //   palladion preview <script> [--at SECONDS] [--no-sheet] [the script's other flags]
 //   palladion blob-root
 //   palladion daemon start|stop|status [--wait SECONDS]
@@ -31,7 +31,11 @@
 // degrees, what lies over the 3D included, where the frame loop draws them on Linux. All else is sharp. --moving-places says
 // where the edges of what moves in 3D are developed place by place (preset.fbs, MovingPlaces).
 //
-// LIGHT is [--light all [--light-samples N]]. It draws 3D with all of its light: every way that light takes from surface to surface is
+// LIGHT is [--light quick|full] or [--light all [--light-samples N]]. quick leaves out what polished surfaces mirror of the
+// things beside them: metal and gloss then show the sky, the lamps and the light's mean at their place, as on a Mac. It is for
+// looks while working; its frames and chunks are never full's. full is what is drawn where nothing is said.
+//
+// --light all draws 3D with all of its light: every way that light takes from surface to surface is
 // followed to its end, by N samples a pixel, 1024 where nothing is said. A picture takes seconds to minutes and has a grain that
 // goes as N grows; four times as many leave half of it. Fill lights, which stand for that light, are left out. A frame that
 // shows what isn't followed yet is refused by name (ALL_LIGHT_UNSUPPORTED). For render, frame, sheet and storyboard, by the frame loop on
@@ -153,10 +157,10 @@ const char* kUsageText =
     "usage: palladion render <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] [--out DIR] [--frames LIST] [--no-reuse] "
     "[--entity] [--no-cache]\n"
     "       palladion sheet  <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] [--out PNG] [--frames LIST] [--cells N] [--no-cache]\n"
-    "       palladion master <package|film> [--preset NAME] [--size WxH] [LOOK] [BLUR] [--out FILE] [--sink hardware|readback] "
+    "       palladion master <package|film> [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] [--out FILE] [--sink hardware|readback] "
     "[--bits 8|10] [--output-transform NAME] [--loudness LUFS] [--no-cache] [--cache-write] [--json] [--hold] [--project DIR] [--package-hash HEX] [--build-id HEX] "
     "[--chunks DIR ...] [--accept-build HEX ...]\n"
-    "       palladion chunks <package|film> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH] [LOOK] [BLUR] "
+    "       palladion chunks <package|film> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] "
     "[--sink hardware|readback] [--bits 8|10] [--output-transform NAME] [--no-cache] [--cache-write] [--package-hash HEX]\n"
     "       palladion frame  <package> --preset NAME [--size WxH] [LOOK] [BLUR] [LIGHT] --frame DESCRIPTOR --png PATH [--no-cache]\n"
     "       palladion keys   <package> --preset NAME [--size WxH] [LOOK] [BLUR] [LIGHT] --frames FILE\n"
@@ -164,7 +168,7 @@ const char* kUsageText =
     "       palladion storyboard <package> [--every SECONDS] [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT] [--out DIR] [--no-cache]\n"
     "       palladion dump   <package> [--out FILE] [--frames LIST]\n"
     "       palladion blobs  <package>\n"
-    "       palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH] [LOOK] [BLUR]\n"
+    "       palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH] [LOOK] [BLUR] [LIGHT]\n"
     "       palladion preview <script> [--at SECONDS] [--no-sheet] [the script's other flags]\n"
     "       palladion blob-root\n"
     "       palladion daemon start|stop|status [--wait SECONDS]\n"
@@ -176,8 +180,9 @@ const char* kUsageText =
     "       1: no blur. With neither, frames with 3D or a layer in the world have 180 degrees in a video of a master preset on Linux, no others\n"
     "       [--moving-places resting|full|none] whether the pixel at a bright edge in 3D is developed place by place: only where it\n"
     "       moves by little (the default), everywhere (smoother streaks for finals, slower), or not at all\n"
-    "LIGHT: [--light all [--light-samples N]] 3D with every way of its light followed to its end, by N samples a pixel (1024): seconds\n"
-    "       to minutes a picture, on Linux with a GPU that traces rays\n";
+    "LIGHT: [--light quick|full] quick: metal and gloss mirror none of the things beside them, for looks while working (default: full)\n"
+    "       [--light all [--light-samples N]] 3D with every way of its light followed to its end, by N samples a pixel (1024): seconds\n"
+    "       to minutes a picture, on Linux with a GPU that traces rays; not for encode, master, chunks and pick\n";
 
 struct Usage : std::runtime_error {
   using std::runtime_error::runtime_error;
@@ -195,6 +200,7 @@ struct Args {
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // 0: not given
   std::string moving_places;  // empty: the preset's
   std::string edges;          // empty: a picture's or a video's (jobs.fbs)
+  std::string light;          // "full", as when empty, or "quick"
   bool all_light = false;
   std::uint32_t light_samples = 0;  // 0: not given
   bool reuse = true, entity = false, preset_given = false;
@@ -295,8 +301,9 @@ Args parse(int argc, char** argv) {
       a.edges = value();
       if (!palladion::ir::edges_of(a.edges)) throw Usage("--edges takes one of " + std::string(palladion::ir::kEdgesNames) + ", got " + a.edges);
     } else if (s == "--light") {
-      if (const std::string v = value(); v != "all") throw Usage("--light takes all, got " + v);
-      a.all_light = true;
+      const std::string v = value();
+      if (v != "all" && v != "quick" && v != "full") throw Usage("--light takes all, quick or full, got " + v);
+      a.all_light = v == "all", a.light = a.all_light ? "" : v;
     } else if (s == "--light-samples") a.light_samples = up_to(1 << 20, value(), s);
     else if (s == "--out") a.out = value();
     else if (s == "--blob-root") a.blob_root = value();
@@ -434,7 +441,7 @@ std::string write_json(const cli::json::Value& v) {
 flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& b, const Args& a) {
   return W::CreateRenderSettingsDirect(b, a.preset.c_str(), a.width, a.height, palladion::daemon::ipc::overlay_from_env().c_str(),
                                        a.shutter_angle, a.shutter_steps, a.look.c_str(), nullptr, a.moving_places.c_str(), a.edges.c_str(),
-                                       a.all_light ? a.light_samples ? a.light_samples : 1024 : 0);
+                                       a.all_light ? a.light_samples ? a.light_samples : 1024 : 0, a.light.c_str());
 }
 
 fs::path project_of(const fs::path& p) {
@@ -555,7 +562,7 @@ int chunks(cli::Client& c, const Args& a, const fs::path& cache_root) {
   }
   o.preset = a.preset, o.look = a.look, o.sink = a.sink, o.width = a.width, o.height = a.height;
   o.shutter_angle = a.shutter_angle, o.shutter_steps = a.shutter_steps, o.bits = a.bits;
-  o.output_transform = a.output_transform, o.moving_places = a.moving_places, o.edges = a.edges;
+  o.output_transform = a.output_transform, o.moving_places = a.moving_places, o.edges = a.edges, o.light = a.light;
   o.cache = a.cache, o.cache_write = a.cache_write;
   if (a.cache) o.store = cache_root / "chunks";
   o.out = fs::absolute(a.out).lexically_normal();
@@ -796,7 +803,7 @@ int main(int argc, char** argv) {
       m.build_id = a.expected_build;
       m.preset = a.preset, m.look = a.look, m.width = a.width, m.height = a.height;
       m.shutter_angle = a.shutter_angle, m.shutter_steps = a.shutter_steps, m.bits = a.bits;
-      m.output_transform = a.output_transform, m.moving_places = a.moving_places, m.edges = a.edges;
+      m.output_transform = a.output_transform, m.moving_places = a.moving_places, m.edges = a.edges, m.light = a.light;
       m.sink = a.sink, m.cache = a.cache, m.cache_write = a.cache_write;
       m.loudness = a.loudness, m.json = a.json, m.hold = a.hold;
       m.chunk_dirs = a.chunk_dirs, m.accepted_builds = a.accepted_builds;

@@ -20,6 +20,7 @@ struct MasterOptions {
   std::string preset, look, sink;
   std::string moving_places;  // empty: the preset's
   std::string edges;          // empty: a video's (jobs.fbs)
+  std::string light;          // "full", as when empty, or "quick"
   std::uint32_t width = 0, height = 0;
   std::uint32_t bits = 0;    // of the picture's samples (PictureOptions::bits)
   std::string output_transform;  // of the video; empty: sRGB

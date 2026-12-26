@@ -33,7 +33,7 @@ def test_the_2d_function_asked_for_is_in_the_request(monkeypatch):
     for value in ("", "coverage2d"):
         monkeypatch.setenv("PALLADION_2D", value)
         b = flatbuffers.Builder(64)
-        b.Finish(runner.Runner._settings(SimpleNamespace(shutter=(90, 0), look="", moving_places="", edges=""), b, "preview", (64, 36)))
+        b.Finish(runner.Runner._settings(SimpleNamespace(shutter=(90, 0), look="", moving_places="", edges="", light=""), b, "preview", (64, 36)))
         settings = runner.J.RenderSettings.GetRootAs(bytes(b.Output()), 0)
         assert (settings.Overlay().decode(), settings.Preset(), settings.Height(), settings.ShutterAngle()) == (value, b"preview", 36, 90)
 
@@ -64,6 +64,14 @@ def test_how_edges_are_drawn_is_in_the_request():
         run = runner.Runner(Path(), "", Path(), edges=runner.main_flags(flags).edges or "")
         b.Finish(run._settings(b, "preview", (64, 36)))
         assert runner.J.RenderSettings.GetRootAs(bytes(b.Output()), 0).Edges().decode() == edges
+
+
+def test_the_light_asked_for_is_in_the_request():
+    for flags, light in (([], ""), (["--light", "full"], "full"), (["--light", "quick"], "quick")):
+        b = flatbuffers.Builder(64)
+        run = runner.Runner(Path(), "", Path(), light=runner.main_flags(flags).light or "")
+        b.Finish(run._settings(b, "preview", (64, 36)))
+        assert runner.J.RenderSettings.GetRootAs(bytes(b.Output()), 0).Light().decode() == light
 
 
 def test_the_looks_are_the_engines():
