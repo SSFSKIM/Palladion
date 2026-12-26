@@ -126,7 +126,7 @@ static_assert(std::size(kRows) == std::size_t(schema::PropertyId::MAX) + 1, "eve
 
 const PropertyInfo* property_info(schema::PropertyId id) {
   const auto i = std::size_t(id);
-  return i < std::size(kRows) && kRows[i].components ? &kRows[i] : nullptr;
+  return i < std::size(kRows) && !kRows[i].name.empty() ? &kRows[i] : nullptr;
 }
 
 std::span<const PropertyInfo> properties() { return kRows; }
