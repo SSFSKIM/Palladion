@@ -182,7 +182,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             light.settle(core, nets)  # it takes the place of what the others settle
             light.lamp.settle(core, compiler)
             view_of_scene.emit(scene, compiler)
-            if (held := sys.modules.get("palladion.figures.holding")) is not None and held._FIGURES:
+            if (stage := sys.modules.get("palladion.figures.stage")) is not None and any(isinstance(f, stage.Figure) for f in stage.holding._FIGURES):
                 from palladion.figures import glints
 
                 glints.settle(core)  # by the camera and the lamps as they are now
@@ -824,9 +824,11 @@ class Compiler(PresenceMixin):
         from palladion.mobject.world import place
 
         if membership.HELD[0]:
-            from palladion.figures import holding
+            from palladion.rig import holding
 
             holding.place(self)
+        if (between := sys.modules.get("palladion.rig.between")) is not None and between.ROUND[0]:
+            between.place_round(self.core)
         place(self)
         light.stand(self)
 
