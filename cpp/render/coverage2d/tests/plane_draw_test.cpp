@@ -255,8 +255,14 @@ TEST(PlaneDraw, APaintInThePicturesPlaneIsAsFlat) {
       const auto drawing = plane_drawing(*content, map, {0, 0, W, H}, images);
       const bool colour = d->picture && !d->picture->soft && !d->picture->tinted;
       const auto linear = colour ? in_light(d->picture->image) : std::vector<uint8_t>{};
+      if (colour) {  // A grain may read the original image as numbers.
+        auto copy = std::make_shared<scene::PictureUse>(*d->picture);
+        copy->image.bytes[1] = 0x99;
+        content->draws[0].picture = std::move(copy);
+        content->hash = scene::card_content_hash(content->draws, {});
+      }
       const CpuResources flat_images = [&](const ir::Hash& h) {
-        return colour && h == d->picture->image ? std::span<const uint8_t>(linear) : testing::scene_images(h);
+        return h.bytes[1] == 0x99 ? std::span<const uint8_t>(linear) : testing::scene_images(h);
       };
       const Cells flat = draw_cells({content, {c, -s, -s, -c, .5 * W, .5 * H}, W, H, {true, false, 0}, {}, {}}, flat_images, soft);
       const Cells got = draw_cells({drawing->content, {1, 0, 0, 1, 0, 0}, W, H, {true, false, 0}, {}, {}}, images, soft);
