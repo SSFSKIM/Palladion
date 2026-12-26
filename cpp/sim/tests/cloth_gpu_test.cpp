@@ -250,6 +250,28 @@ TEST(Cloth, ItLiesOverATableAndOnTheFloorAndIsLifted) {
   EXPECT_GT(low, .001);
 }
 
+// As a flag of nylon does: in a wind that one hardly feels it hangs from its pole, its folds one behind the other, and in a fresh
+// one it stands out. Were each fold to meet the whole wind, it would fly in both.
+TEST(Cloth, AFlagHangsInALightWindAndFliesInAFreshOne) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  constexpr std::uint32_t kLong = 150;
+  const Cloth cut = flag(3, 2, .08, kLong);  // 1.84 m by 1.2 m
+  const auto out = [&](float speed) {  // how far the middle of it is from the pole, of how far it could be, in the mean over the last second
+    const Folder f;
+    const auto plan = cloth_plan(cut, [=](std::uint32_t n) { return windy(n, speed); });
+    EXPECT_TRUE(go(f.at, *plan, *d).whole);
+    const auto all = drawn(f.at, *plan);
+    double sum = 0;
+    for (std::uint32_t n = kLong - 60; n < kLong; n += 6)
+      for (const ir::ShapePoint& q : points(f.at, all[n])) sum += q.place[0] / (10 * double(cut.mesh.points) * .92);
+    return sum;
+  };
+  const double light = out(1), fresh = out(8);
+  std::printf("the middle of the flag stands %.2f of the way out at 1 m/s and %.2f at 8 m/s\n", light, fresh);
+  EXPECT_LT(light, .55);
+  EXPECT_GT(fresh, .85);
+}
+
 // A table whose top swells and leans while a cloth lies on it, beside a floor that doesn't bend: where it is is asked for by name,
 // each name once, and gone on with it is the same.
 TEST(Cloth, WhatBendsCarriesItAndIsAskedForOnce) {

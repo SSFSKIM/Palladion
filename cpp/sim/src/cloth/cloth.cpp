@@ -36,7 +36,7 @@ constexpr double kAhead = .5;       // of the spacing: how far a point may leave
 constexpr double kAir = 1.2;        // kg/m3
 constexpr double kAcross = .5 * kAir * 1.6, kAlong = .5 * kAir * .05;  // clothFeel says what becomes of the first at larger angles
 constexpr double kLean = .5, kStand = .9;  // how a wind presses on a sheet by what it is in the large: by the angle, and by its square
-constexpr double kEven = .7;  // how much of a wind goes by the cloth in the large, against the trianglex27s own face
+constexpr double kEven = .7;  // how much of a wind goes by the cloth in the large, against the triangle's own face
 constexpr double kCrowd = .15, kMostCrowd = .4;  // the side of the cubes in which layers share the wind: of the side of a square as large as the cloth, and metres at most
 constexpr std::uint32_t kCrowdEvery = 4;  // periods
 constexpr std::uint64_t kCrowdBytes = 12ull * 4 * 32 * 32 * 32;
