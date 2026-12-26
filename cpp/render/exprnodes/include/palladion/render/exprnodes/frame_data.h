@@ -10,6 +10,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "palladion/graph/kind.h"
@@ -18,6 +19,7 @@
 #include "palladion/render/exprnodes/cost.h"
 #include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/exprnodes/package.h"
+#include "palladion/render/shapes/layout.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::exprnodes {
@@ -53,7 +55,7 @@ struct FrameData {
     std::uint32_t step = 0;    // the one that its record is for
     std::uint64_t words = 0;   // where the words of its patches start, among the group's
     std::uint64_t places = 0;  // and the u and v of its samples, in words
-    bool number = false;       // it is the number that a surface's colour follows, asked at the same places
+    bool beside = false;       // it is not the surface but a number or a place that goes with it (Member::Of), asked at the same places
   };
   struct Prepared {
     ir::Hash hash;               // the node's `surfaces`
@@ -67,13 +69,17 @@ struct FrameData {
     bool cut = false;
     std::vector<std::shared_ptr<const scene::Patches>> patches;
     std::uint64_t patch_words = 0, places = 0;
+    /// Of meshes that bend (engine.bend): an entry for each one's each step, with its leaves of that step alone. A record's `uv`
+    /// is where in what it goes on from the step's points lie, in words. Entries point at these, so it moves and is never copied.
+    std::vector<std::unique_ptr<const scene::Kernel>> steps{};
   };
+  static_assert(std::is_nothrow_move_constructible_v<Prepared>);  // so that `groups_` moves them as it grows
 
   static std::shared_ptr<const FrameData> make(const scene::FrameDescription& d, std::shared_ptr<const Package> package);
 
   const Package* package() const { return package_.get(); }
   const std::vector<Prepared>& groups() const { return groups_; }
-  /// The group a node names, or null.
+  /// The group a node names, of either kind, or null.
   const Prepared* find(const ir::Hash& surfaces) const;
 
  private:

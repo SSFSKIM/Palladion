@@ -694,6 +694,18 @@ TEST(Shaderc, AMaterialCompilesForBothTargets) {
   EXPECT_NE(metal.find("csPackage"), metal.npos);
 }
 
+TEST(Shaderc, AMaterialThatLooksAtItsOwnWaysIsToldThem) {
+  const auto of = [](const std::string& body) { return surface(material("return metalRough(" + body + ", 0.0, p.x);", "float x;", "0u", "float wide(MaterialPoint at) { return length(at.ownX); }\n"), true); };
+  const auto looks = of("resolved(0.1, wide(at))"), names = of("p.x");
+  ASSERT_EQ(said(looks->compiled->messages) + said(names->compiled->messages), "");
+  EXPECT_EQ(looks->compiled->reads, 16u);
+  EXPECT_EQ(names->compiled->reads, 0u);  // the text has it, and the code does not run it
+  EXPECT_EQ(names->compiled->codes.size(), 2u);
+  // What is shipped is then what a text without the name gives.
+  const auto plain = surface(material("return metalRough(p.x, 0.0, p.x);", "float x;", "0u", "float wide(MaterialPoint at) { return length(at.positionX); }\n"), true);
+  EXPECT_EQ(names->compiled->codes[0]->code, plain->compiled->codes[0]->code);
+}
+
 TEST(Shaderc, AMaterialIsHeldToWhatItSaysItReads) {
   const auto why = [](const std::string& text) { return said(surface(text)->compiled->messages); };
   EXPECT_EQ(why(material("return metalRough(at.uv.xyx, 0.0, p.x);")), "look.slang:2: reads the point's uv, and its `reads` is without kReadsUv: it would be 0\n");

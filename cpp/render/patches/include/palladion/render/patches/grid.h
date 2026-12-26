@@ -64,9 +64,11 @@ struct Rule {
 class Bounds {
  public:
   static constexpr int kWidths = eval::Misses::kWidths;
-  /// `now`: an instant or a stretch of time. The first three outputs are the surface; a fourth is a number that its colour follows.
+  /// `now`: an instant or a stretch of time. The first three outputs are the surface. A number that its colour follows comes next,
+  /// and at last three that say where its point is at rest, where it is bent and somebody asks: each alone, or both, or none.
   Bounds(std::shared_ptr<const eval::Misses> m, eval::Misses::Instant now, const Range& range);
-  /// Of a tile what its longest edges miss at most, over the ways and over x, y and z together, and the number's the same: of
+  /// Of a tile what its longest edges miss at most, over the ways and over x, y and z together, of the place at rest too, and the
+  /// number's the same: of
   /// an edge of four tiles, two, and so on, as logarithms to base 2. A wider one never misses less.
   struct Tile {
     std::array<float, kWidths> off, number;

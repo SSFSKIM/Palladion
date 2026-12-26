@@ -781,10 +781,13 @@ class Compiler(PresenceMixin):
     # through `Sequential`s from the root flattened into them (plays in sequence); a root that
     # is not a `Sequential` is one child. Each as played.
     def _stand(self) -> None:
-        """How each object stands before the camera, once every clip is written (`mobject/world.py`)."""
+        """How each object stands before the camera, and what is bent, once every clip is written (`mobject/world.py`,
+        `mobject/bending.py`)."""
+        from palladion.mobject import bending
         from palladion.mobject.world import place
 
         place(self)
+        bending.place(self)
 
     def _root_children(self) -> tuple[list, set]:
         """`(children, flattened)`: the root children in order, and the ids of the root and

@@ -74,3 +74,8 @@ fix = "Give each column one value a row, all finite, under a name of its own; na
 severity = "error"
 summary = "Light or mist in the air was given what it cannot have: a halo without a core, a cone that covers, a height that is below 0 or no number, or a field of another kind of it. Or a renderer was asked for it that draws none."
 fix = "Give what the message asks for; and draw a film that has a glow, a haze or a cloud with the frame loop, which is the default."
+
+[BEND_UNSUPPORTED]
+severity = "error"
+summary = "Something that bends holds what cannot bend yet: a line drawn in space, an image by a second set of coordinates, or a function that reads a grid of numbers at the place it is told."
+fix = "Give a line in space a thickness, name what is to go along in one piece as stiff=, and read what was measured as curves of numbers, X.sampled(X.SampledTable(low, high, numbers), x)."

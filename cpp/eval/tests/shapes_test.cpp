@@ -4,6 +4,7 @@
 
 #include <functional>
 
+#include "../src/scene_impl.h"
 #include "shape_build.h"
 
 namespace palladion::eval::test {
@@ -122,6 +123,72 @@ TEST(Shapes, AMeshThatKeepsItsShapeHasNoSampleTime) {
   ir::Diagnostics d;
   EXPECT_FALSE(ir::build_package(s.wire(), d));
   EXPECT_NE(messages(d).find("whose points are given over time"), std::string::npos) << messages(d);
+}
+
+// Where its points go from where its source puts them (Surface.bend): the box goes along, and a formula's kernel says both places.
+TEST(Bends, ABoxGoesWhereThePointsGo) {
+  for (const bool formula : {false, true}) {
+    Sheet s;
+    std::uint32_t n = s.mesh;
+    s.along(expr({s.b.constant(1).id}));
+    if (formula) n = s.Package::surface(0, s.b.param(0), s.b.param(1), s.b.constant(0));
+    auto& of = *s.pkg->composition->nodes[n]->kind.AsSurface();
+    of.bend = std::make_unique<S::ExprRefT>();
+    of.bend->outputs = {(2.0 * s.b.param(0) + s.b.time()).id, s.b.param(1).id, (s.b.param(2) - s.b.param(0)).id};
+    const auto built = build(s);
+    ASSERT_TRUE(built && built->container);
+    const auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const auto scene = e->evaluate(30 * s.frame);
+    const EvaluatedNode& at = scene.nodes[n];
+    EXPECT_NEAR(at.local_bounds.min[0], (formula ? 0 : 2) + .5, 1e-9) << formula;
+    EXPECT_NEAR(at.local_bounds.max[0], (formula ? 2 : 4) + .5, 1e-9) << formula;
+    EXPECT_NEAR(at.local_bounds.min[2], formula ? -1 : -2, 1e-9) << formula;
+  }
+}
+
+// A mesh's point stays where the bend gives it no finite place, and a formula's shows nothing; the camera is in a closed side of
+// something where it is in the bent whole.
+TEST(Bends, ABoxHoldsWhatStaysAndTheWholeIsBentToo) {
+  for (const bool formula : {false, true}) {
+    Sheet s;
+    std::uint32_t n = s.mesh;
+    s.along(expr({s.b.constant(0).id}));
+    if (formula) n = s.Package::surface(0, 2.0 * s.b.param(0) - 1.0, s.b.param(1), s.b.constant(0));
+    auto& of = *s.pkg->composition->nodes[n]->kind.AsSurface();
+    of.closed = true, of.closed_box = {-1, -1, -1, 1, 1, 1};
+    of.bend = std::make_unique<S::ExprRefT>();
+    of.bend->outputs = {sqrt(s.b.param(0) - 0.5).id, s.b.param(1).id, (s.b.param(2) + 10.0).id};
+    const auto built = build(s);
+    ASSERT_TRUE(built && built->container);
+    const auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const auto scene = e->evaluate(0);
+    const EvaluatedNode& at = scene.nodes[n];
+    EXPECT_NEAR(at.local_bounds.min[0], 0, 1e-9) << formula;
+    EXPECT_NEAR(at.local_bounds.max[0], std::sqrt(.5), 1e-9) << formula;
+    EXPECT_NEAR(at.local_bounds.min[2], formula ? 10 : 0, 1e-9) << formula;
+    const Bounds whole = impl_of(*e).nodes[n].closed_in(at, 0, {});
+    EXPECT_NEAR(whole.max[2], 11, 1e-9) << formula;
+    if (formula) EXPECT_NEAR(whole.min[2], 9, 1e-9);
+    ir::Diagnostics d;
+    EXPECT_FALSE(e->snapshot(0, {}, d));
+  }
+}
+
+TEST(Bends, WhatIsWrongIsRefusedByName) {
+  for (const bool mesh : {false, true}) {
+    Sheet s;
+    s.along(expr({s.b.constant(0).id}));
+    const std::uint32_t n = mesh ? s.Package::mesh(0) : s.Package::surface(0, s.b.param(0), s.b.param(1), s.b.constant(0));
+    auto& of = *s.pkg->composition->nodes[n]->kind.AsSurface();
+    of.bend = std::make_unique<S::ExprRefT>();
+    of.bend->outputs = {s.b.param(0).id, s.b.param(1).id};
+    if (mesh) of.bend->outputs.push_back(s.b.param(2).id);
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.wire(), d)) << mesh;
+    EXPECT_NE(messages(d).find(mesh ? "is a mesh that is bent" : "gives an x, a y and a z"), std::string::npos) << messages(d);
+  }
 }
 
 }  // namespace

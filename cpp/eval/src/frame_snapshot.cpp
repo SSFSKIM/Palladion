@@ -1164,7 +1164,8 @@ class Realizer {
     const std::uint32_t cam = std::uint32_t(e_.camera);
     for (std::size_t k = 0; k < steps_.size(); ++k) {
       const EvaluatedNode &n = steps_.node(k, i), &c = steps_.node(k, cam);
-      if (holds_eye(prep(i).closed_in(n), n.world, eye_box(c, c.world, prep(cam).projection, e_.frame_size))) return true;
+      const auto [time, reads] = e_.taken_by(i, steps_.scenes[k]);
+      if (holds_eye(prep(i).closed_in(n, time, reads), n.world, eye_box(c, c.world, prep(cam).projection, e_.frame_size))) return true;
     }
     return false;
   }
@@ -1791,6 +1792,11 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   if (impl_->rows) {
     diagnostics.add(ir::code("COPIES_INVALID"),
                     "a FrameSnapshot holds no copies; the frame program (cpp/scene) describes this package's frames");
+    return std::nullopt;
+  }
+  if (impl_->bends) {
+    diagnostics.add(ir::code("PACKAGE_INVALID"),
+                    "a FrameSnapshot holds no surface that is bent; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
   if (impl_->effects || impl_->materials) {

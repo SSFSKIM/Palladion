@@ -24,7 +24,11 @@ inline constexpr char kKind[] = "engine.expr_surface";
 /// hash covers, this one's covers its patches. Its samples are placed before they are evaluated, so it has a pass more.
 inline constexpr char kPatchesKind[] = "engine.expr_patches";
 
-/// Declares both kinds. Throws std::logic_error when the registry refuses one.
+/// Where the points of a frame's meshes go from where engine.shapes puts them (scene::Shape::bend), by the same evaluators: its
+/// input and its output are posed.points.v1, and its parameter what shapes::group_hash says of the group.
+inline constexpr char kBend[] = "engine.bend";
+
+/// Declares the three kinds. Throws std::logic_error when the registry refuses one.
 void register_kind(graph::Registry& r);
 
 }  // namespace palladion::render::exprnodes

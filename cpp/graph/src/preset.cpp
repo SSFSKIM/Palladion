@@ -107,20 +107,21 @@ std::optional<schema::PresetT> builtin_preset(std::string_view name, const Regis
     } else {
       const std::string tape(expr_group(schema::ExprEvaluator::Tape));
       for (const schema::ClassPreferenceT& line : registry.preferences()) {
-        if (line.node == kExprSurface) continue;
+        if (by_evaluator(line.node)) continue;
         auto own = std::make_unique<schema::ClassPreferenceT>(line);
         if (own->implementations == std::vector{tape}) own->implementations = {std::string(expr_group(b.evaluator))};
         p.class_preferences.push_back(std::move(own));
       }
-      for (gpu::DeviceClass c : kClasses) {
-        if (std::ranges::none_of(registry.implementations(), [&](const auto& i) { return i->kind == kExprSurface && i->runs_on(c); }))
-          continue;
-        auto line = std::make_unique<schema::ClassPreferenceT>();
-        line->node = kExprSurface;
-        line->device_class = schema_class(c);
-        line->implementations = {std::string(expr_group(b.evaluator))};
-        p.class_preferences.push_back(std::move(line));
-      }
+      for (const std::string_view kind : {kExprSurface, kExprBend})
+        for (gpu::DeviceClass c : kClasses) {
+          if (std::ranges::none_of(registry.implementations(), [&](const auto& i) { return i->kind == kind && i->runs_on(c); }))
+            continue;
+          auto line = std::make_unique<schema::ClassPreferenceT>();
+          line->node = kind;
+          line->device_class = schema_class(c);
+          line->implementations = {std::string(expr_group(b.evaluator))};
+          p.class_preferences.push_back(std::move(line));
+        }
     }
     p.tuning = std::make_unique<schema::TuningT>();
     p.tuning->frames_in_flight = 3;
@@ -169,7 +170,7 @@ std::optional<ResolvedPreset> admit_class_preset(std::span<const std::uint8_t> b
                                                                         : "is out of order after '" +
                                                                               t.implementations[k - 1]->node + "'"));
     const std::string_view named = expr_group(t.settings->expr_evaluator);
-    const bool evaluates = i.node == kExprSurface || i.group == expr_group(schema::ExprEvaluator::Tape) || i.group == expr_group(schema::ExprEvaluator::Kernel);
+    const bool evaluates = by_evaluator(i.node) || i.group == expr_group(schema::ExprEvaluator::Tape) || i.group == expr_group(schema::ExprEvaluator::Kernel);
     if (evaluates && i.group != named)
       return fail(error, name + ": kind '" + i.node + "' resolved to group '" + i.group + "', and the settings' expr_evaluator names '" +
                              std::string(named) + "': the two differ in bytes, and one preset draws one of them");

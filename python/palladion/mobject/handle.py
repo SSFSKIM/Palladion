@@ -53,6 +53,7 @@ from palladion.core.nodes import Morph, _Path2D
 
 from . import at_line, in_frame
 from . import manim_math as mm
+from .bending import BendMixin
 from .effects import EffectsMixin
 from .membership import linked
 from .placement import Placement
@@ -71,7 +72,7 @@ def shown_base(value):
     return where(value, 1., 0.) if isinstance(value, Expr) else float(value)
 
 
-class Mobject(Placement, StyleMixin, EffectsMixin):
+class Mobject(Placement, StyleMixin, EffectsMixin, BendMixin):
     """A handle standing for one node; `Mobject(node)` wraps a core node.
 
     A wrapped node's geometry is the build's: Python edits its transform (a shift
@@ -179,6 +180,10 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
     def _carries(self) -> bool:
         """Whether a base edit of the family reaches this handle's own geometry."""
         return self.node is not None
+
+    def _shaped(self) -> bool:
+        """Whether what an edit reaches of it is there to be seen, and not a place alone (`bending.py`)."""
+        return True
 
     def _shift_own(self, v) -> None:
         if _IN_CALL and (call := CALL.get()) is not None:  # reached around the placement verbs, which journal
@@ -719,7 +724,7 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
         places the family, so the copy sits where the original is: a subclass whose
         attributes reach such a handle names it here. The values that belong to it are among them."""
         distance = self.__dict__.get("_distance")
-        return [*self.trackers, *(() if distance is None else (distance,))]
+        return [*self.trackers, *(() if distance is None else (distance,)), *(b.share for b in self.__dict__.get("_bent_by", ()))]
 
     def _copied(self) -> None:
         """Called on a copy once its attributes are copied (not on an unpickled handle,

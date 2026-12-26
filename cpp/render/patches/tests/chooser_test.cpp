@@ -154,6 +154,24 @@ TEST(Chooser, WideCellsAreThePreviews) {
   EXPECT_EQ(patches("crease", true, 4), patches("crease", false, 8));
 }
 
+// A bend may lay flat what is rough at rest, and its shader look at that place: the cells are as fine as either asks.
+TEST(Chooser, WhatAShaderIsToldOfThePlaceAtRestIsAsNearAsTheSurface) {
+  Scenes all;
+  Shape rough = shape("crease");
+  const eval::Builder::E flat = rough.graph.constant(0);
+  rough.outputs.push_back(flat.id);
+  scene::Draw3 d = all.draw(rough, 0);
+  const std::vector<std::uint32_t> at = d.kernel.outputs;
+  const auto patches = [&](std::vector<std::uint32_t> outputs, std::vector<std::uint32_t> rest) {
+    d.kernel.outputs = std::move(outputs), d.kernel.rest = std::move(rest);
+    return by_the_picture(all.frame({d}, rough.flight(0)), all.find, {540})->scene3->draw(0).kernel.patches->count;
+  };
+  const std::vector<std::uint32_t> own(at.begin(), at.begin() + 3), laid{at[0], at[1], at[3]};
+  EXPECT_LT(4 * patches(laid, {}), patches(own, {}));
+  EXPECT_GT(4 * patches(laid, own), 3 * patches(own, {}));
+  EXPECT_EQ(patches(own, laid), patches(own, {}));
+}
+
 // A model that is ten times as large and ten times as far off is the same picture.
 TEST(Chooser, AModelStandsWhereItsDrawPutsIt) {
   Scenes all;

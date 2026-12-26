@@ -388,7 +388,10 @@ struct Kernel {
   std::array<std::uint32_t, 2> bases{};
   bool wide_cells = false;  // and its smallest cells may be twice as wide as a best picture's
   std::shared_ptr<const Patches> patches;
+  std::vector<std::uint32_t> rest;  // of a surface that is bent and has a shader: where its point is at rest, among the outputs' graph
 };
+/// 1 where the leaves are the same at every shutter step, or there are none; else the frame's shutter steps.
+inline std::uint32_t leaf_steps(const Kernel& k) { return k.leaf_count ? std::uint32_t(k.params.size() / k.leaf_count) : 1; }
 
 /// A mesh whose points are data over time (package.fbs SampledMesh), at each shutter step.
 struct Shape {
@@ -409,9 +412,16 @@ struct Shape {
   bool carried = false;       // schema::ShapeBetween::Carried
   float uv_area = 0;          // SampledMesh.uv_area
   std::uint32_t value = 0xFFFFFFFFu;  // which of the numbers at each point the draw's shader reads, which says itself whether it does
+  /// Where its points go from there (package.fbs Surface.bend): a kernel of the place, whose leaves have steps of their own. No
+  /// outputs: they stay.
+  Kernel bend;
   /// Of the mesh: how many there are of each.
   std::uint32_t points = 0, vertices = 0, triangles = 0;
 };
+
+inline bool bent(const Shape& s) { return !s.bend.outputs.empty(); }
+/// At how many of the frame's steps its points are told: 1 where they are the same at them all.
+inline std::uint32_t shape_steps(const Shape& s) { return std::max(std::uint32_t(s.at.size()), bent(s) ? leaf_steps(s.bend) : 1u); }
 
 struct Material {
   Vec4 base_color{};
@@ -426,8 +436,10 @@ struct ValueColor {
   float low = 0, high = 0;
   std::shared_ptr<const StopList> stops;
   float share = 1;
-  std::uint32_t output = 0xFFFFFFFFu;  // Formula: the number's place among the outputs of the draw's own kernel; Vertex of a Shape: which of its values; no FrameSnapshot holds it
+  std::uint32_t output = 0xFFFFFFFFu;  // Formula: the number's place among the outputs of the draw's own kernel; Vertex of a Shape: which of its values, or from kRestPlace on the x, y or z of the place at rest; no FrameSnapshot holds it
 };
+
+inline constexpr std::uint32_t kRestPlace = 0xFFFFFFFCu;
 
 /// An image on a surface (package.fbs SurfaceMap), and where on it a point of the surface is.
 struct SurfaceMap {

@@ -110,7 +110,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
       }
       base_time_[i * eval::kPropertyCount + k] = time;
     }
-    if (p.source_timed() || (p.surface && p.surface_time)) {
+    if (p.source_timed() || p.surface_time) {
       bool time = true;
       if (node) {
         if (const auto* path = node->kind_as_Path2D()) {
@@ -120,13 +120,13 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
           });
           time = timed(geometry_at(i), roots);
         } else if (const auto* sf = node->kind_as_Surface()) {
-          if (const auto* ps = sf->source_as_ParametricSurface()) {
+          std::vector<std::uint32_t> all;
+          eval::each_surface_root(*sf, [&](std::uint32_t o) { all.push_back(o); });
+          if (!all.empty()) {
             // What a record holds of the formula are the values of what reads a table (KernelInfo::values). Where the time is
             // in it besides, that is for the GPU to work out in binary32, whose clamps and comparisons turn at other
             // instants, and each frame's record is its own.
-            const auto* by = sf->color_by();
-            const std::uint32_t all[4] = {ps->x(), ps->y(), ps->z(), by && by->value() == schema::SurfaceValue::Formula ? by->formula() : ps->x()};
-            const auto& leaves = p.kernel.leaves;
+            const auto& leaves = p.surface ? p.kernel.leaves : p.bend_kernel.leaves;
             time = std::find(leaves.begin(), leaves.end(), eval::kTimeLeaf) != leaves.end() ? own.of(all) : timed(geometry_at(i), all);
           }
         } else if (const auto* form = node->kind_as_Form()) {

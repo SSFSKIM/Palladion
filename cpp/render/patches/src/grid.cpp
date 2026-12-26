@@ -46,7 +46,8 @@ void Bounds::make(U j, std::span<const At> tiles, Tile* out) const {
       for (int way = 0; way < Misses::kWays; ++way) {
         const auto at = [&](std::size_t o) { return e[Misses::place(n, t, o, way, k)]; };
         off = std::max(off, std::sqrt(at(0) * at(0) + at(1) * at(1) + at(2) * at(2)));
-        if (n > 3) number = std::max(number, at(3));
+        if (n >= 6) off = std::max(off, std::sqrt(at(n - 3) * at(n - 3) + at(n - 2) * at(n - 2) + at(n - 1) * at(n - 1)));
+        if (n % 3) number = std::max(number, at(3));
       }
       out[t].off[std::size_t(k)] = std::log2(std::max(off, 1e-30f)), out[t].number[std::size_t(k)] = std::log2(std::max(number, 1e-30f));
     }

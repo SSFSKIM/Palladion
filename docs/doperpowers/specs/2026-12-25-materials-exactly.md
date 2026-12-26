@@ -18,7 +18,7 @@
 |---|---|
 | `position` | `x`, in the scene |
 | `positionX`, `positionY` | `right − x`, `down − x` |
-| `own`; `ownX`, `ownY` | `M⁻¹ x`; the linear part of `M⁻¹` on `positionX`, `positionY` |
+| `own`; `ownX`, `ownY` | `M⁻¹ x`; the linear part of `M⁻¹` on `positionX`, `positionY`. Of a surface that bends or wears a skin: the place at rest of `x` on its triangle, and how that changes along `positionX`, `positionY` there |
 | `normal` | `n`, unit |
 | `normalX`, `normalY` | how `n`, made unit at each place, changes along `positionX`, `positionY` on this triangle or this formula, to first order |
 | `flatNormal` | `g` |

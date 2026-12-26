@@ -142,6 +142,7 @@ std::shared_ptr<const scene::Patches> chosen(const scene::Draw3& d, const eval::
   std::vector<std::uint32_t> outputs = k.outputs;
   double numbers = 0;
   if (d.color_by && d.color_by->value == schema::SurfaceValue::Formula) outputs.push_back(d.color_by->output), numbers = std::fabs(double(d.color_by->high) - d.color_by->low);
+  outputs.insert(outputs.end(), k.rest.begin(), k.rest.end());
   const auto of = formulas().get((Name() << k.kernel.bytes << outputs).done(), [&] { return std::make_shared<const Formula>(formula_of(k.kernel, outputs, resources)); });
   if (!of->misses || of->leaves.size() != k.leaf_count || k.outputs.size() != 3) return nullptr;
   double time = 0;

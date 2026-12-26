@@ -37,6 +37,7 @@ struct Asked {
   std::vector<double> times;  // of the shutter's steps
   double height = 540;
   std::array<bool, 2> backwards{};
+  std::vector<U> rest{};  // of a bent one, the nodes that say where its point is at rest
 };
 
 class Patches : public ::testing::Test {
@@ -64,11 +65,13 @@ class Patches : public ::testing::Test {
     std::vector<std::vector<U>> products;
     Words words() const { return Words(products.at(0)).first(layout.bytes() / 4); }
     Words number() const { return Words(products.at(0)).subspan(layout.bytes() / 4); }
+    Words rest() const { return Words(products.at(0)).subspan(exprnodes::rest_words(draw, layout)); }
   };
   static scene::Draw3 draw_of(const Asked& of, expr_test::Resources& res, std::uint32_t number = ~0u) {
     const Shape& s = *of.shape;
     std::vector<std::uint32_t> all = s.outputs, renumbered;
     if (number != ~0u) all.push_back(s.outputs[number]);
+    all.insert(all.end(), of.rest.begin(), of.rest.end());
     const eval::Graph kernel = eval::part_of(s.graph.graph, all, renumbered, [](eval::ExprNode&) {});
     scene::Draw3 d;
     d.kind = scene::Draw3::Kind::Kernel;
@@ -79,6 +82,7 @@ class Patches : public ::testing::Test {
       by.value = schema::SurfaceValue::Formula, by.low = -1, by.high = 1, by.share = 1, by.output = renumbered[3];
       d.color_by = by;
     }
+    if (!of.rest.empty()) d.kernel.rest = {renumbered.end() - 3, renumbered.end()};
     d.kernel.leaf_count = U(std::ranges::count(kernel.nodes, eval::ExprOp::Time, &eval::ExprNode::op));
     for (const double t : of.times)
       if (d.kernel.leaf_count) d.kernel.params.push_back(float(t));
@@ -114,7 +118,7 @@ class Patches : public ::testing::Test {
     EXPECT_EQ(got.error, "");
     out.products = got.words;
     out.layout = setup.surfaces.at(0).layout;
-    EXPECT_EQ(out.products.at(0).size() * 4, out.layout.bytes() * (number == ~0u ? 1 : 2));
+    EXPECT_EQ(out.products.at(0).size() * 4, out.layout.bytes() * ((number == ~0u ? 1 : 2) + (of.rest.empty() ? 0 : 1)));
     return out;
   }
   /// Several in one frame: each one's words, as its reader finds them.
@@ -325,6 +329,32 @@ TEST_F(Patches, TheNumberOfItsColour) {
 }
 
 // At a sphere's poles the formula has no normal: the ones there point outwards as the mesh's do.
+// Where a bent surface's points are at rest lies behind it, at its own places: past the number of its colour, where it has one. A
+// flat sheet that is rolled into a tube closes, and at rest its two ends are as far apart as ever.
+TEST_F(Patches, WhereItsPointsAreAtRest) {
+  Shape rolled = shape("torus");
+  using E = eval::Builder::E;
+  const E u = rolled.graph.param(0), v = rolled.graph.param(1);
+  rolled.outputs.push_back((u * 2).id);
+  const std::vector<U> rest{(u * 3).id, (v * 5).id, (u + v).id};
+  for (const U number : {~0u, 3u})
+    for (const Evaluator e : {Evaluator::Tape, Evaluator::Kernel}) {
+      Asked of{&rolled, {0}, 270};
+      of.rest = rest;
+      const Drawn d = drawn(of, e, {}, {}, number);
+      const Corners s{d.words(), d.layout, 0}, own{d.rest(), d.layout, 0};
+      std::size_t ends = 0;
+      double off = 0;
+      for (U i = 0; i < d.draw.kernel.patches->count * kPoints; ++i) {
+        const double at[] = {std::lerp(rolled.u0, rolled.u1, double(s.share(i)[0])), std::lerp(rolled.v0, rolled.v1, double(s.share(i)[1]))}, want[] = {3 * at[0], 5 * at[1], at[0] + at[1]};
+        for (std::size_t k = 0; k < 3; ++k) off = std::max(off, std::fabs(own.vec(i, 0)[k] - want[k]));
+        ends += s.share(i)[0] == 1 || s.share(i)[1] == 1;
+      }
+      EXPECT_LT(off, 1e-4);
+      EXPECT_GT(ends, 50u);
+    }
+}
+
 TEST_F(Patches, APoleHasTheMeshesNormal) {
   // From far and near, so that the row beside a pole stands where it is, part of the way, and at the pole itself.
   for (const double height : {60., 270., 540., 1080., 4320.}) {

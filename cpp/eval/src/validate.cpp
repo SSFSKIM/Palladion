@@ -230,6 +230,7 @@ class WalkPlan {
       if (t.name == "WarpClip" && field == "map") out.params = 3, out.captures = true;  // progress, x, y
       if (t.name == "Column" && field == "formula") out.params = 2, out.of_row = true;  // the row, its author's number
       if (t.name == "Property" && field == "value") out.of_property = true;
+      if (t.name == "Surface" && field == "bend") out.params = 3;  // the place that its source gives
       // Progress, the previous sample's components, elapsed seconds, the frame period (C3 AD13).
       if (t.name == "StepClip" && field == "step") out.params = 3, out.with_components = out.captures = true;
       t.fields.push_back(std::move(out));
@@ -1421,6 +1422,26 @@ bool check_shapes(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       if (const schema::Vec3* v = at.fastest(); v && !(below(0, v->x()) && below(0, v->y()) && below(0, v->z()))) refuse(which + "goes at a speed that is none");
       if (!ok) break;
     }
+  }
+  return ok;
+}
+
+/// Where a surface's points go from its source's (package.fbs Surface.bend).
+bool check_bends(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
+  bool ok = true;
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    const schema::Surface* s = nodes->Get(i)->kind_as_Surface();
+    if (!s || !s->bend()) continue;
+    const auto refuse = [&](const ir::DiagnosticCode& code, const std::string& what) {
+      Context ctx;
+      ctx.node = i;
+      locate(d.add(code, "node " + std::to_string(i) + what), pkg, ctx);
+      ok = false;
+    };
+    if (!s->bend()->outputs() || s->bend()->outputs()->size() != 3) refuse(ir::code("PACKAGE_INVALID"), ": a surface's bend gives an x, a y and a z");
+    if (s->source_as_MeshResource())
+      refuse(ir::code("NOT_DRAWN_YET"), " is a mesh that is bent, which is drawn from a SampledMesh of one sample, the same points in a block: write it as one");
   }
   return ok;
 }
@@ -3187,6 +3208,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_places(pkg, diagnostics) && members;
   members = check_colors(pkg, diagnostics) && members;
   members = check_shapes(pkg, diagnostics) && members;
+  members = check_bends(pkg, diagnostics) && members;
   members = check_maps(pkg, diagnostics) && members;
   members = check_not_drawn_yet(pkg, diagnostics) && members;
   members = check_lights(pkg, diagnostics) && members;

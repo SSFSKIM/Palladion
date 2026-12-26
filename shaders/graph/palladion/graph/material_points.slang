@@ -35,9 +35,13 @@ public struct MaterialRun {
 };
 public static const uint kRunPoints = 64u;
 
+// Beside the interface's kReads*, of a kernel whose code looks at `ownX` or `ownY`: the point says them where its triangle's
+// corners have been moved, each by its own way (a bend, a skin), so that they don't follow from its plane; else they are 0.
+public static const uint kReadsOwnWays = 16u;
+
 // How many words a point has: what the material reads of the mesh comes after the rest, in the order of the bits.
 public uint materialPointWords(uint reads) {
-    return 13u + ((reads & kReadsUv) != 0u ? 5u : 0u) + ((reads & kReadsUv2) != 0u ? 4u : 0u) + ((reads & kReadsColor) != 0u ? 2u : 0u) + ((reads & kReadsValue) != 0u ? 1u : 0u);
+    return ((reads & kReadsOwnWays) != 0u ? 16u : 13u) + ((reads & kReadsUv) != 0u ? 5u : 0u) + ((reads & kReadsUv2) != 0u ? 4u : 0u) + ((reads & kReadsColor) != 0u ? 2u : 0u) + ((reads & kReadsValue) != 0u ? 1u : 0u);
 }
 // Where a point's record goes: the first surface of a pixel, or another by its place among the others.
 public static const uint kOfRest = 1u << 31;
@@ -70,8 +74,8 @@ float2 fromHalves(uint v) {
     }
 }
 
-// `at.position` in the view's space, not the scene's; the changes of the two positions, `toEye`, and what `reads` leaves out are
-// not written.
+// `at.position` in the view's space, not the scene's; the changes of `position`, `toEye`, and what `reads` leaves out are not
+// written, and those of `own` where kReadsOwnWays asks.
 public void writeMaterialPoint(uint* to, uint reads, uint target, uint look, MaterialPoint at) {
     to[0] = target;
     to[1] = look | (at.front ? 1u << 31 : 0u);
@@ -90,7 +94,8 @@ public void writeMaterialPoint(uint* to, uint reads, uint target, uint look, Mat
         n += 4u;
     }
     if ((reads & kReadsColor) != 0u) to[n] = halves(at.color.x, at.color.y), to[n + 1u] = halves(at.color.z, at.color.w), n += 2u;
-    if ((reads & kReadsValue) != 0u) to[n] = asuint(at.value);
+    if ((reads & kReadsValue) != 0u) to[n] = asuint(at.value), n += 1u;
+    if ((reads & kReadsOwnWays) != 0u) to[n] = halves(at.ownX.x, at.ownX.y), to[n + 1u] = halves(at.ownX.z, at.ownY.x), to[n + 2u] = halves(at.ownY.y, at.ownY.z);
 }
 
 float3 own(MaterialLook look, float3 way) { return float3(dot(look.own[0].xyz, way), dot(look.own[1].xyz, way), dot(look.own[2].xyz, way)); }
@@ -139,8 +144,13 @@ public MaterialPoint readMaterialPoint(uint* from, uint reads, MaterialView* vie
     if ((reads & kReadsUv2) != 0u)
         at.uv2 = asfloat(uint2(from[n], from[n + 1u])), at.uv2X = fromHalves(from[n + 2u]), at.uv2Y = fromHalves(from[n + 3u]), n += 4u;
     if ((reads & kReadsColor) != 0u) at.color = float4(fromHalves(from[n]), fromHalves(from[n + 1u])), n += 2u;
-    if ((reads & kReadsValue) != 0u) at.value = asfloat(from[n]);
-    return completed(at, *view, look);
+    if ((reads & kReadsValue) != 0u) at.value = asfloat(from[n]), n += 1u;
+    at = completed(at, *view, look);
+    if ((reads & kReadsOwnWays) != 0u && (from[n] | from[n + 1u] | from[n + 2u]) != 0u) {
+        const float2 d = fromHalves(from[n]), e = fromHalves(from[n + 1u]), f = fromHalves(from[n + 2u]);
+        at.ownX = float3(d, e.x), at.ownY = float3(e.y, f);
+    }
+    return at;
 }
 
 // ---- What arrives at a point of a painted surface: 9 words, and 4 for each lamp that its shader names ----------------------
