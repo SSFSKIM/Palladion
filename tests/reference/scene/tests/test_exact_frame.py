@@ -257,7 +257,8 @@ def test_a_picture_as_the_sky(tmp_path):
     edge = [min(1, max(0, .5 + a * 8 / np.pi)) for a in (np.arange(4000) + .5) / 4000 * np.pi / 2]
     share = np.mean([e * np.sin(2 * a) for e, a in zip(edge, (np.arange(4000) + .5) / 4000 * np.pi / 2, strict=True)]) * np.pi / 2
     assert np.allclose(lit, encoded(np.array([.4, .2, .05]) * share), atol=4e-3)
-    _, dim, _ = scene(floor(), caps=[((0, 0, 1), .17, 0.0)], options=("--sky-sent-on", "0", "--tolerance", "0.4"))
+    # A cap as wide as the middles of the upper row, .196 from straight up.
+    _, dim, _ = scene(floor(), caps=[((0, 0, 1), .25, 0.0)], options=("--sky-sent-on", "0", "--tolerance", "0.4"))
     assert (dim < lit).all()
 
 
