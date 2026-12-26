@@ -1,6 +1,8 @@
 """Cloth and wind (`P.Cloth`, `P.Wind`): the cut, what a script says of them and what the package then holds. What the engine makes of
 it is cpp/daemon/jobs/tests/bakes_test.cpp's and bake_job_gpu_test.cpp's."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -267,6 +269,23 @@ def test_what_it_touches_is_every_surface_of_what_is_named():
         P.Cloth(width=1, depth=1, touches="table")
 
 
+def test_a_draft_is_coarser_and_says_so(monkeypatch):
+    def flag():
+        scene = P.Scene(fps=24)
+        big, small = P.Cloth(width=3, height=2, spacing=.02), P.Cloth(width=1, height=1, spacing=.05)
+        scene.add(big, small)
+        scene.wait(1)
+        p = Package(scene)
+        return [len(c.node.cloth.start) for c in (big, small)], [p.of("Bake", k)[1].Draft() for k in range(2)]
+
+    final, told = flag()
+    assert told == [False, False]
+    monkeypatch.setattr("sys.argv", ["scene.py", "--draft"])
+    draft, told = flag()
+    assert told == [True, False]  # the small one has few points as it is
+    assert final[0] > 15_000 and 4_000 < draft[0] < 5_500 and draft[1] == final[1]
+
+
 def test_a_shape_is_a_cut():
     sail = P.Cloth([(0, 0, 0), (2, 0, 0), (0, 0, 3)], spacing=.1, fabric=P.Fabric("canvas", weight=.3))
     start, faces = sail.node.cloth.start, sail.node.shape.constant
@@ -295,6 +314,16 @@ def test_points_come_from_how_the_fabric_folds_and_from_how_large_it_is():
     count = lambda **k: len(P.Cloth(**k).node.cloth.start)  # noqa: E731
     small, silk, tent = count(width=.2, height=.2, fabric="canvas"), count(width=1, height=1, fabric="silk"), count(width=20, height=10, fabric="nylon")
     assert 2_500 < small < 4_000 and small < silk <= 55_000 and 40_000 < tent < 55_000
+
+
+@pytest.mark.parametrize("which, reads", [(0, ["BakeWind", "BakePin"]), (1, ["BakeBody", "BakeBody"])])
+def test_what_the_guide_says_is_a_scene(monkeypatch, which, reads):
+    text = (Path(__file__).resolve().parents[4] / "docs/authoring.md").read_text().split("### Cloth and wind")[1]
+    ran = []
+    monkeypatch.setattr(P, "run", ran.append)
+    exec(compile(text.split("```python\n")[1 + which].split("```")[0], "guide.py", "exec"), {"__name__": "guide"})
+    p = Package(ran[0])
+    assert [type(r).__name__ for r in p.reads(p.of("Bake")[1])] == reads
 
 
 def test_a_scene_without_cloth_has_nothing_of_it(monkeypatch):

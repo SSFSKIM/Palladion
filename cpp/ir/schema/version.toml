@@ -76,4 +76,4 @@
 # 73 (likewise): simulations: Bake with its BakeSolver (ClothSolver, ClothPart, Fabric) and what it reads (BakeRead, BakeInput,
 #     BakeWind, BakePin, BakeBody), Wind and Pin with Velocity, Gusts and Slack, and a Pin's Strength.
 version = 73
-fingerprint = "e80783a60d1e7e5593cbb293ceb70c894ff87c2972cefa1074d6fb4cc42244c5"
+fingerprint = "23519b1fc8a31e4cedc5c969d37532d839510bc79ddefe17de059375a9b2a6d1"

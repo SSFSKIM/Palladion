@@ -110,6 +110,14 @@ TEST(BakeJob, ItGoesNoFurtherThanAskedAndAnEditCostsWhatFollowsIt) {
   EXPECT_TRUE(has_code(plan->outcome(), "BAKE_UNFINISHED")) << diagnostics(plan->outcome());
 
   EXPECT_EQ(s.bake().worked_out(), 6u);
+  // Nor a finished one of a draft.
+  flag.run().draft = true;
+  s.build(flag);
+  flatbuffers::FlatBufferBuilder f;
+  f.Finish(W::CreateChunkPlanRequestDirect(f, schema_id(), s.pkg.c_str(), s.hash.c_str(), W::CreateRenderSettingsDirect(f, "master-1080p", 64, 36), "readback", "present"));
+  const auto* finished = s.daemon.call<W::ChunkPlanReply>("chunk_plan", f);
+  EXPECT_TRUE(has_code(finished->outcome(), "BAKE_DRAFT")) << diagnostics(finished->outcome());
+  flag.run().draft = false;
   s.build(flag);
   const auto before = s.drawn(flag);
   Flag turned(s.start(), 64, 12, 3);

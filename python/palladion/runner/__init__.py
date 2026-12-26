@@ -11,11 +11,12 @@ the usage status unless it is given the script it means, `run(scene, script=...)
                      [--shutter-steps N] [--sink hardware|readback] [--bits 8|10]
                      [--output-transform NAME] [--out DIR]
                      [--no-cache] [--cache-write] [--blob-root DIR] [--rehearse] [--strict]
-                     [--at SECONDS [--measure-exposure[=THING]]] [--scene NAME] [--theme NAME]
+                     [--at SECONDS [--measure-exposure[=THING]]] [--scene NAME] [--theme NAME] [--draft]
 
 `palladion.run(P.Film(...))` runs a list of scenes instead (palladion/film), and `--scene NAME` one of
 them. Everything below that is named after the script's stem is then named after `<stem>.NAME`.
 
+`--draft` works simulations out coarsely, for a quick look at a wind, a pin or a timing, into `<stem>.draft.out/`.
 `--theme NIGHT` draws the scene in the script's theme of that name, in place of the one it gives, into `<stem>.NIGHT.out/`.
 
 `--build` is implied by every other flag and is the default. Python talks to the daemon and
@@ -339,6 +340,9 @@ def _parser(strict: bool) -> _Parser:
     p.add_argument("--theme", default=None, metavar="NAME",
                    help="the script's theme of this name (`NIGHT = P.Theme(...)`) in place of the one it gives its scenes "
                         "(default --out <stem>.NAME.out)")
+    p.add_argument("--draft", action="store_true",
+                   help="works simulations out coarsely, in a fraction of the time: their large shapes go as they will, their folds are not "
+                        "those of the final; for trying out wind, pins and timing (default --out <stem>.draft.out)")
     p.add_argument("--blob-root", default=None,
                    help="the blob store the build checks the package's blobs in; it may not bind the "
                         "scene's speech differently from the store the scene used (default: the "
@@ -397,7 +401,7 @@ def _invocation(argv: list[str] | None, script, *, strict: bool = True) -> tuple
         raise SystemExit(EXIT_USAGE)
     script_path = invocation.named(found.resolve(), flags.scene)
     out = Path(flags.out).resolve() if flags.out else script_path.with_name(
-        f"{script_path.stem}{f'.{flags.theme}' if flags.theme else ''}{'.rehearsal' if flags.rehearse else ''}.out")
+        f"{script_path.stem}{f'.{flags.theme}' if flags.theme else ''}{'.rehearsal' if flags.rehearse else ''}{'.draft' if flags.draft else ''}.out")
     return flags, script_path, out
 
 
@@ -714,7 +718,7 @@ class Runner:
 
     def _bake(self, package: Path, until: Fraction | None) -> bool:
         """Works out the simulations of a package. The job makes room for others now and then, so it is asked until it is done."""
-        began, told, steps, differed = time.monotonic(), 0.0, 0, 0
+        began, told, steps, differed, hinted = time.monotonic(), 0.0, 0, 0, False
         while True:
             b = flatbuffers.Builder(256)
             sid, pkg, ph = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(self.package_hash)
@@ -739,7 +743,9 @@ class Runner:
                 told = now
                 print("palladion: working out " + ", ".join(f"{x['called']}, {x['before'] * x['step'] / _FLICKS:.1f} s of its settling to go" if x["before"] else
                                                             f"{x['called']} {_reached(x, x['done']):.1f} of {_reached(x, min(x['of'], _needed(x, until))):.1f} s"
-                                                            for x in bakes if x["done"] < _needed(x, until)), file=sys.stderr)
+                                                            for x in bakes if x["done"] < _needed(x, until))
+                      + ("" if hinted or invocation.draft() else " (--draft shows its large shapes sooner)"), file=sys.stderr)
+                hinted = True
         if differed:
             print(f"palladion: {differed} steps of a simulation came out otherwise than they had before on the way from where it was left "
                   "(another card or driver, or a fault); what there was is kept", file=sys.stderr)

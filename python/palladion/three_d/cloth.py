@@ -11,7 +11,7 @@ from dataclasses import replace
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Node, Surface, bakes, shapes
+from palladion.core import Node, Surface, bakes, invocation, shapes
 from palladion.core.bakes import Fabric as FabricNumbers
 from palladion.core.meshes import triangles
 from palladion.mobject import at_line
@@ -37,6 +37,7 @@ FABRICS = {
 HEMS = {"silk": .008, "chiffon": .005, "nylon": .025, "cotton": .02, "linen": .025, "wool": .03, "denim": .02, "canvas": .04}
 _HEM = (3., 8.)
 _MOST, _LEAST = 50_000, 3_000  # points of a cloth whose spacing nobody says
+_DRAFT = 4_500  # of a draft: its large shapes then go as the final's do, at a fraction of the time (the cloth study)
 
 
 class Fabric:
@@ -181,7 +182,7 @@ class Cloth(SurfaceHandle):
         if hem is not None and (is_expr(hem) or not (math.isfinite(hem) and hem >= 0)):
             _refuse(f"P.{what}(hem={hem!r}): metres, a number not below 0")
         self.fabric = fabric if isinstance(fabric, Fabric) else Fabric(fabric)
-        start, faces, pattern = _cut(what, cut_out, width, height, depth, spacing, self.fabric)
+        start, faces, pattern, draft = _cut(what, cut_out, width, height, depth, spacing, self.fabric)
         low = pattern.min(0)
         size = np.maximum(pattern.max(0) - low, 1e-9)
         uvs = (pattern - low) / size
@@ -192,13 +193,13 @@ class Cloth(SurfaceHandle):
                        uvs=held.uvs.reshape(-1).astype(float), double_sided=True, key=key, type_name=what)
         node.shape, node.sample_time = shape, X.time()
         node.cloth = bakes.Cloth(pattern, start, self.fabric.numbers, float(inertia), None if settle is None else float(settle),
-                                 layers=_hemmed(pattern, faces, min(HEMS.get(self.fabric.name, 0), size.min() / 16) if hem is None else float(hem)), touches=tuple(touched))
+                                 layers=_hemmed(pattern, faces, min(HEMS.get(self.fabric.name, 0), size.min() / 16) if hem is None else float(hem)), touches=tuple(touched), draft=draft)
         surface_look(node, what, material=material, color=color, default=WHITE, color_by=None, palette=None, color_range=None, metalness=metalness,
                      roughness=roughness, normal=normal, occlusion=occlusion)
         if opacity is not None:
             node.opacity = opacity
         super().__init__(node)
-        self._spaced = spacing or float(np.sqrt(2 / 3**.5 * _area(pattern, faces) / len(faces) * 2))
+        self._spaced = float(np.sqrt(2 / 3**.5 * _area(pattern, faces) / len(faces) * 2))
         self.pins: list[Pin] = []
         for place, to in _pins(pinned):
             self.pin(place, to=to)
@@ -342,8 +343,8 @@ def _area(pattern: np.ndarray, faces: np.ndarray) -> float:
     return float(np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum() / 2)
 
 
-def _cut(what: str, shape, width, height, depth, spacing, fabric: Fabric) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Its points in space, its triangles, and its points in the plane of the cloth, warp along x."""
+def _cut(what: str, shape, width, height, depth, spacing, fabric: Fabric) -> tuple[np.ndarray, np.ndarray, np.ndarray, bool]:
+    """Its points in space, its triangles, its points in the plane of the cloth, warp along x, and whether it is a draft."""
     if spacing is not None and not (isinstance(spacing, (int, float)) and math.isfinite(spacing) and spacing > 0):
         _refuse(f"P.{what}(spacing={spacing!r}): metres, a number above 0")
     if shape is None:
@@ -375,10 +376,13 @@ def _cut(what: str, shape, width, height, depth, spacing, fabric: Fabric) -> tup
         spacing = min(max(.6 * fabric.fold, math.sqrt(each / _MOST)), math.sqrt(each / _LEAST))
     elif 2 / 3**.5 * area / spacing**2 > 2_000_000:
         _refuse(f"P.{what}(spacing={spacing:g}): that is more than two million points")
+    draft = invocation.draft() and 2 / 3**.5 * area / spacing**2 > 1.2 * _DRAFT
+    if draft:
+        spacing = math.sqrt(2 / 3**.5 * area / _DRAFT)
     pattern, faces = cut.cut(rims, spacing)
     start = np.zeros((len(pattern), 3))
     start[:, axes] = pattern
     if shape is not None:
         start[:, 3 - sum(axes)] = middle[3 - sum(axes)]
-    return start, faces, pattern
+    return start, faces, pattern, draft
 

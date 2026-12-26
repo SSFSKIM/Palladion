@@ -82,6 +82,7 @@ struct PackageFacts {
   bool sooner_by_present = false;         // the other way round, and only by time (sooner_by_present below)
   bool draws_3d = false;
   std::string unfinished = {};            // the first simulation that isn't worked out to its end, and how far it is; "": none
+  std::string draft = {};                 // the first that is a draft (Bake.draft); "": none
 };
 PackageFacts facts_of(const dl::PackageFrames&);
 std::optional<PackageFacts> facts_of(const ir::Hash& package);  // one of the last few thousand

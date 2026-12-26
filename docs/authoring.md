@@ -417,7 +417,7 @@ P.run(scene)
 - **A painted sky** is a ball round everything: `P.Sphere(radius=400, material=sky, casts_shadows=False)`. Without `casts_shadows=False` it shuts out the sun and every other lamp outside it that throws shadows, the one that is there without a word too; a `Light(kind="sky")` beside it goes without shadows as well. The `sky` is a [material of your own](#a-surface-of-your-own) that ends in `.emitting(colour)`, which is seen as bright as you say. An image, `color=P.ImagePaint("sky.png")`, takes the lamps' light as a wall does, brighter on the side across from the sun, and is seen from inside left for right. For a photograph, or an array of linear light that should also light the scene, take `P.SkyPicture`, described below: it stands behind everything and needs no ball.
 - **Curves and surfaces:** `P.Curve3D(lambda t: (X.cos(t), X.sin(t), t/4), t_range=(0, 12))`, or `P.Curve3D(points)` through the points of a simulation; `P.ParametricSurface(f, u_range=, v_range=)`; `P.Mesh(vertices, faces)`; on axes `ax.plot_surface(lambda x, y: x*y)`. `Create` draws curves, lines, axes and formula surfaces on; a closed solid comes with `GrowFromCenter` or `FadeIn`.
 - **Colour that says something:** a formula's surface is coloured by its height, with thin lines along u and v, until you say otherwise: `color=P.BLUE` gives it one colour and no lines, `lines=(10, 36)` so many cells each way, `lines=False` none, `lines=P.SurfaceLines(color=P.RED, stroke_width=3)` others. `color_by="x"` or `"y"`, or `color_by=lambda u, v: ...`, any number that is a formula of u and v and may follow a value; `palette="viridis"` and `color_range=(low, high)` say which colour a number has. `P.Mesh(vertices, faces, color_by=numbers)` takes a number for each vertex, `vertex_colors=` a colour for each.
-- **A mesh that bends as data says:** `P.Mesh.from_samples(24, points, faces)` draws water, cloth, a simulation or any surface you solved yourself: `points` are moments by points by x, y, z, 24 moments a second, and `faces` hold for them all. Between two moments each point goes along a curve, so a frame may lie anywhere between them. Give `dict(place=points, velocity=v, foam=foam)` for more: with the solver's own speeds, a second, motion blur and slow motion are right where things turn or hit, and any other name is a number at each point for `color_by="foam"`. `sliding=True` says that the points are a grid's through which the thing moves, a height field over fixed x and y. `time=.25*X.time()` plays it slowly, `time=tracker.value` holds it or runs it back; after its last moment it stays. For long or large ones give a generator that yields one moment at a time: each is packed and stored as it comes, a million points in 10 to 15 MB. Its place in the scene, its colours and its light are as any mesh's, and with `uvs=` so are its images: `normal=`, and the holes of one with `alpha_cutoff=`; what is asked of its size is answered for the first moment.
+- **A mesh that bends as data says:** `P.Mesh.from_samples(24, points, faces)` draws water, a simulation or any surface you solved yourself ([cloth](#cloth-and-wind) the engine works out): `points` are moments by points by x, y, z, 24 moments a second, and `faces` hold for them all. Between two moments each point goes along a curve, so a frame may lie anywhere between them. Give `dict(place=points, velocity=v, foam=foam)` for more: with the solver's own speeds, a second, motion blur and slow motion are right where things turn or hit, and any other name is a number at each point for `color_by="foam"`. `sliding=True` says that the points are a grid's through which the thing moves, a height field over fixed x and y. `time=.25*X.time()` plays it slowly, `time=tracker.value` holds it or runs it back; after its last moment it stays. For long or large ones give a generator that yields one moment at a time: each is packed and stored as it comes, a million points in 10 to 15 MB. Its place in the scene, its colours and its light are as any mesh's, and with `uvs=` so are its images: `normal=`, and the holes of one with `alpha_cutoff=`; what is asked of its size is answered for the first moment.
 - **An image on a surface:** `P.Sphere(color=P.ImagePaint("earth.jpg"))` wears a picture beside the script, or an array of pixels, once round and upright, its left edge at +x (a map of the Earth that begins at 180° W wants `.rotate(P.PI)`); so do a `Box` on each face, a `Cylinder`, a `Cone`, a `Torus`, a `ParametricSurface` over its domain and a `Mesh` by its `uvs=`. `repeat=(14, 20)` lays it so many times across and up, `angle=` turns it and `offset=` slides it, 1 a whole picture on, and each may follow a value (on a flat shape it does [more](#paper-cloth-a-photograph-on-a-shape)): `P.ImagePaint("stripes.png", repeat=8, offset=(X.time() / 4, 0))`. Where the picture is not opaque the surface lets light through; with `alpha_cutoff=.5` it has holes there instead, as leaves, a fence or lace need: `P.ImagePaint("leaf.png", alpha_cutoff=.5)`. `roughness=` and `metalness=` take one too, white for 1 and black for 0; `normal=P.ImagePaint("bricks_normal.png")` gives a flat wall its joints in the light, and `occlusion=` darkens what lies deep. Afterwards they are said by the same words, `ball.set(roughness=.2)`, `ball.set_color(P.ImagePaint(...))`, and a roughness or metalness that is a number is animated, `ball.animate.set(roughness=.9)`.
 - **A model from a file:** `robot = P.Model("robot.glb", height=2)` reads a glTF file beside the script, 2 high along z, its front towards you. `print(robot.parts())` lists its parts, and `robot["left arm/hand"]` is one of them, an object like any other: `robot["head"].animate.shift(P.OUT)`, `P.Rotate(robot["lid"], P.PI/2, axis=P.RIGHT)`, which turns about its middle, or about `about_point=`. `robot.made_of("paint").set_color(P.RED)` takes all parts in one material of the file. The images on it come with it. A file that has what is not drawn yet, a coat of lacquer or thick glass, stops the build and says what to write to go without. Its own cameras and lamps are not brought. `scene.play(robot.motion("walk", times=3), robot.animate.shift(4*P.RIGHT))` plays an animation of the file, three times over, while the whole of it moves; `print(robot.motions())` lists them. One that bends a body on a skeleton is refused by name: only parts that move as they are can be animated yet.
 - **Numbers and names of axes** (`numbers=True`, `names=`) face the camera and are never hidden, so leave the numbers off where a surface covers the axes.
@@ -457,6 +457,48 @@ P.run(scene)
 - **A simulation** is `P.Rows.from_samples(fps, dict(place=positions, turn=turns), size=sizes)`, each array moment by row by numbers. Between two moments a copy goes straight on, or by its `velocity=` and `spin=` where they are among the samples: with them 24 a second look smooth. `there=` says which rows exist at a moment, and `time=.25*X.time()` plays it slowly.
 - **The whole field** is an object: move it, turn it, fade it, `P.FadeIn(field)`. One copy, `field[17]`, is there to be read: a label stands beside it, the camera follows it, `field[17].get_center()` places something else.
 - A row may read another, `nodes[r.start].place`, so that the edges of a network follow its nodes.
+
+### Cloth and wind
+
+`P.Cloth` is worked out by the engine: say what it is, what holds it, what it touches and what blows, and the folds come by themselves. Lengths are metres, so make things in their real size. A flag:
+
+```python
+import palladion as P
+
+scene = P.Scene()
+pole = P.Cylinder(radius=.03, height=4, color=P.GREY_B)
+flag = P.Cloth(width=3, height=2, fabric="nylon", pinned=(P.LEFT, pole), color="#b03020")
+flag.next_to(pole, P.RIGHT, buff=0, aligned_edge=P.OUT)
+scene.add(P.Wind((7, 0, 0), gusts=.5), pole, flag)
+scene.camera.set(look_at=flag, distance=7)
+scene.wait(6)
+P.run(scene)
+```
+
+And a cloth that falls over a table and lies still:
+
+```python
+import palladion as P
+
+scene = P.Scene()
+floor = P.Box(6, 6, .1, color=P.GREY_D).shift(.05 * P.IN)
+table = P.Cylinder(radius=.5, height=.75, color="#6b4a2f").next_to(floor, P.OUT, buff=0)
+cloth = P.Cloth(width=1.8, depth=1.8, fabric="linen", touches=[table, floor], color="#d9cfb8")
+cloth.next_to(table, P.OUT, buff=.1)
+scene.add(floor, table, cloth)
+scene.camera.set(look_at=table, distance=4, elevation=25 * P.DEGREES)
+scene.wait(3)
+P.run(scene)
+```
+
+- **How it stands:** `width` and `height` stand up with their front to you, `width` and `depth` lie flat. Or give a closed flat shape, or its corners, as its cut: `P.Cloth([(0, 0, 0), (2.8, 0, 0), (0, 0, 5.4)], fabric="canvas")` is a sail.
+- **`fabric`** says how heavy and how stiff it is, and so how wide its folds are: silk, chiffon, nylon, cotton, linen, wool, denim, canvas, leather, rubber, paper. `print(P.Fabric("silk"))` shows its numbers, and `P.Fabric("silk", weight=.12)` changes one. How it looks is yours, as on any mesh: `color=`, an `ImagePaint` over the whole piece, `roughness=`. Its edges are hemmed as such a fabric is sewn; `hem=0` leaves them raw, `hem=.05` makes them wide.
+- **`pinned`** holds an edge or a corner, `P.LEFT`, `P.LEFT + P.OUT`, or a place on it; with something, `(P.LEFT, pole)`, it goes along with that; a list pins several. `clew = sail.pin((2.8, 0, 0), to=boom, slack=.05)` ties it on a rope of 5 cm, before the first play; `scene.play(clew.animate.set(slack=.5))` pays the rope out, and `sail.release(clew)` lets go at that line of the story, `sail.release()` everything.
+- **`touches`** names all that it lies on or meets: solids, meshes, groups of them, as they move. What isn't named it falls through, the floor too. It meets itself in any case. It has to begin outside of what it touches. Whatever it touches isn't pushed by it.
+- **`P.Wind(velocity, gusts=.3, lumps=1.5)`** blows on every cloth in the scene (`only=`, `exclude=`). 2 metres a second stir a curtain, 7 fly a flag, 15 are a storm. `scene.play(wind.animate.set(velocity=(12, 3, 0)), run_time=2)` turns and freshens it.
+- **On a ship or a cart,** put it in the group that moves: it feels the way as wind, and every start, stop and turn. `inertia=0` leaves that out.
+- **When it begins:** a pinned cloth in a wind has been flying for two seconds already, anything else starts from where you put it. `settle=3` lets it move three seconds before the scene does, so that a tablecloth lies there from the first frame.
+- **What it costs:** it is worked out once, and kept. A colour, a camera or a lamp costs nothing again, and a wind that turns at second 4 works out what follows second 4. `--draft` works it out coarsely in a fraction of the time, for trying out winds, pins and timing: its large shapes are right, its small folds are not those of the final. No finished video is made of a draft. For a close shot `spacing=.008` puts its points 8 mm apart; else they lie as close as the fabric folds.
 
 ## Graphs and flowcharts
 

@@ -69,6 +69,7 @@ class Cloth:
     settle: float | None = None  # seconds before the scene begins; None: some, where a wind blows on it
     layers: np.ndarray | None = None  # faces x 2, in the author's order
     pins: list[Pin] = field(default_factory=list)
+    draft: bool = False  # its points lie further apart than its fabric asks, for a quick look
     touches: tuple[Node, ...] = ()  # what it can't go through: every surface of each
 
 
@@ -215,6 +216,7 @@ def write(emitter, n: Tracker) -> tuple[int, int]:
     fb.BakeAddGravity(b, fb.CreateVec3(b, *GRAVITY))
     fb.BakeAddBegin(b, 0)
     fb.BakeAddStep(b, n.step)
+    fb.BakeAddDraft(b, n.surface.cloth.draft)
     fb.BakeAddSettle(b, n.settle)  # and as many steps as the scene is long: the build counts them
     fb.BakeAddMoments(b, 1)
     fb.BakeAddGives(b, gives)

@@ -8985,8 +8985,15 @@ class Bake(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
 
+    # Bake
+    def Draft(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def BakeStart(builder):
-    builder.StartObject(14)
+    builder.StartObject(15)
 
 def BakeAddSolverType(builder, solverType):
     builder.PrependUint8Slot(0, solverType, 0)
@@ -9035,6 +9042,9 @@ def BakeAddRun(builder, run):
 
 def BakeAddDone(builder, done):
     builder.PrependUint32Slot(13, done, 0)
+
+def BakeAddDraft(builder, draft):
+    builder.PrependBoolSlot(14, draft, 0)
 
 def BakeEnd(builder):
     return builder.EndObject()

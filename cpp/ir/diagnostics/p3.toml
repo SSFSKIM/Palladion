@@ -15,6 +15,11 @@ severity = "error"
 summary = "A film was asked for of a scene whose simulation is not worked out to its end: from there on what it moves would stand still."
 fix = "Run the script again: it goes on where the simulation was left, and makes the film when it is whole."
 
+[BAKE_DRAFT]
+severity = "error"
+summary = "A finished video was asked for of a scene whose simulation is a draft: its large shapes go as they will, and its folds are not the ones that the fabric makes."
+fix = "Run the script without --draft, which works the simulation out as it will be seen, and make the video of that. A video of the preview preset may be made of a draft."
+
 [BAKE_FAILED]
 severity = "error"
 summary = "A simulation could not be worked out: what it moves was torn away at a speed that nothing has, again and again, or there was no room to keep it. The text names the step."

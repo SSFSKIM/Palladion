@@ -1528,6 +1528,7 @@ table Bake {
   settle:uint (id: 9);            // before it
   moments:ubyte = 1 (id: 10);     // into how many equal parts a step is cut, at whose ends the scene is read
   gives:[uint] (id: 11);          // the nodes that it makes the samples of, as many as its solver has parts
+  draft:bool (id: 14);            // its points lie further apart than what it is made of asks: a look at its large shapes, of which no finished video is made
   // Written by the build.
   run:Hash256 (id: 12);           // the name of the start, by which the store lists what was worked out
   done:uint (id: 13);             // samples that are there; all are at steps + 1

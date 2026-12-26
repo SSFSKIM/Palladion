@@ -248,6 +248,33 @@ sim::ClothBody body_of(const Setup& u, std::uint32_t node, const Mat4& to) {
   return out;
 }
 
+/// How many of the points, evenly taken, lie inside a closed body: a cloth that begins there has no way out.
+std::pair<std::size_t, std::size_t> inside(const sim::ClothBody& body, const std::vector<std::array<float, 3>>& points, const std::vector<char>& pinned) {
+  std::array<float, 3> low = body.points[0], high = low;
+  for (const auto& p : body.points)
+    for (std::size_t k = 0; k < 3; ++k) low[k] = std::min(low[k], p[k]), high[k] = std::max(high[k], p[k]);
+  const std::size_t every = std::max<std::size_t>(1, points.size() / std::clamp<std::size_t>(20'000'000 / body.faces.size(), 64, 4000));
+  std::size_t in = 0, asked = 0;
+  for (std::size_t v = 0; v < points.size(); v += every) {
+    if (pinned[v]) continue;
+    ++asked;
+    const auto& p = points[v];
+    if (p[0] <= low[0] || p[1] <= low[1] || p[2] <= low[2] || p[0] >= high[0] || p[1] >= high[1] || p[2] >= high[2]) continue;
+    double round = 0;  // the angle under which the body is seen, over all its faces
+    for (const auto& f : body.faces) {
+      V3 q[3];
+      for (int j = 0; j < 3; ++j)
+        for (std::size_t k = 0; k < 3; ++k) q[j][k] = double(body.points[f[std::size_t(j)]][k]) - p[k];
+      const auto dot = [](const V3& a, const V3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+      const double a = length(q[0]), b = length(q[1]), c = length(q[2]);
+      const V3 n{q[1][1] * q[2][2] - q[1][2] * q[2][1], q[1][2] * q[2][0] - q[1][0] * q[2][2], q[1][0] * q[2][1] - q[1][1] * q[2][0]};
+      round += 2 * std::atan2(dot(q[0], n), a * b * c + dot(q[0], q[1]) * c + dot(q[1], q[2]) * a + dot(q[2], q[0]) * b);
+    }
+    in += round > 6.283185307;  // half of all round it
+  }
+  return {in, asked};
+}
+
 std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solver) {
   const S::Bake& b = u.bake;
   if (solver.parts()->size() != 1) not_yet("works out several cloths that touch each other, which is not done yet; give each a run of its own");
@@ -435,6 +462,16 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
       from_start[p] = *turned;
     }
   for (std::size_t q = 0; q < bodies.size(); ++q) cloth.bodies.push_back(body_of(u, bodies[q], seen_from(pins.size() + q, before)));
+  if (!bodies.empty()) {
+    std::vector<char> pinned(points, 0);
+    for (const sim::ClothPin& p : cloth.pins)
+      for (const std::uint32_t v : p.points) pinned[v] = 1;
+    for (std::size_t q = 0; q < bodies.size(); ++q)
+      if (!cloth.bodies[q].open)
+        if (const auto [in, asked] = inside(cloth.bodies[q], cloth.mesh.start, pinned); in)
+          refuse("begins with " + std::to_string(std::max<std::size_t>(1, 100 * in / asked)) + " % of it inside " + called(u.comp, bodies[q]) +
+                 ", which it touches and so can't get out of. Begin with it outside, as by cloth.next_to(table, P.OUT, buff=.1)");
+  }
   const auto rows = [](const Mat4& m, double grain) {
     std::array<float, 12> out;
     for (int r = 0; r < 3; ++r)

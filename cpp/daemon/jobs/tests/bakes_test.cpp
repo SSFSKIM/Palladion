@@ -202,6 +202,7 @@ TEST(Bakes, WhatItTouchesActsOnItAsItMovesAndByItsShapeAlone) {
   // All of it stands elsewhere.
   EXPECT_EQ(plain, names_with([](Flag& f) { f.set(body(f, false), P::Translation, {8, 4, 2}), f.set(f.pole, P::Translation, {7, 4, 4}), f.set(f.cloth, P::Translation, {7, 4, 4}); }));
   const auto refused_with = [](const std::function<void(Flag&)>& change) { Flag f(kStart); change(f); return refused(f); };
+  EXPECT_NE(refused_with([](Flag& f) { f.set(body(f, false), P::Translation, {-.4, 0, 2.2}); }).find("% of it inside Box"), std::string::npos);
   EXPECT_NE(refused_with([](Flag& f) { f.set(body(f, false), P::Scale, {0, 0, 0}); }).find("has no size when it begins"), std::string::npos);
   EXPECT_NE(refused_with([](Flag& f) { body(f, false), f.run().reads[2]->what.AsBakeBody()->node = f.pole; }).find("which is no surface"), std::string::npos);
   EXPECT_NE(refused_with([](Flag& f) { body(f, false), f.run().reads[2]->what.AsBakeBody()->node = f.cloth; }).find("which goes where the run itself goes"), std::string::npos);
