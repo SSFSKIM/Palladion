@@ -401,6 +401,10 @@ requirements and never relaxes a plan.
 - `examples` runs every scene in `examples/SUPPORTED` as
   `python3 examples/<dir>/scene.py --all --preset preview --out <dir>`. Add a line there,
   not a job.
+- `mixes` records every one, two and three of the things that the engine draws, on the GPU layer's
+  trace devices: no GPU, two minutes. It finds null pointers, missing registrations and things that
+  no pass draws, so run it before GPU tests. Whoever teaches the engine to draw a new thing adds
+  its line to `cpp/render/source/tests/mixes/things.py`.
 - A timed job runs under `tools/measure <command>`, which serialises Palladion's own timed runs on
   that machine and nothing else (other projects take their own locks), and records the load average
   beside its rows. Calls do not nest: a script that holds it across a matrix runs the benchmarks
