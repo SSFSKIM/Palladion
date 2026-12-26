@@ -273,10 +273,8 @@ using P = S::PropertyId;
 /// A walk back from what is asked for, through all that it is made of, to the first thing that a run gives.
 struct Walk {
   const RunReach::Impl& e;
-  /// The run of a thing and the thing: what leads it may go by it if it is held at first, and by others of the run that are, which `along`
-  /// then names.
-  std::uint32_t run = 0xFFFFFFFFu, own = 0xFFFFFFFFu;
-  std::vector<std::uint32_t>* along = nullptr;
+  /// The run of a thing: what leads it may go by it if it is held at first, and by others of the run that are (led_by_others).
+  std::uint32_t run = 0xFFFFFFFFu;
 
   std::map<std::uint32_t, std::int64_t> from{};  // of each step that is needed, what needs it; -1 - k: what was asked for k-th
   std::deque<std::uint32_t> next{};
@@ -309,11 +307,7 @@ struct Walk {
       const bool place = step.kind == K::Property && (step.property == P::Translation || step.property == P::Rotation), stands = step.kind == K::Transform || place;
       auto of = step.kind == K::Geometry || stands ? e.given.find(step.node) : e.given.end();
       if (of != e.given.end() && stands != e.stiff(of->second)) of = e.given.end();
-      bool passes = false;
-      if (of != e.given.end() && of->second == run && e.held.count(step.node)) {
-        passes = true;
-        if (step.node != own && along) along->push_back(step.node);
-      }
+      const bool passes = of != e.given.end() && of->second == run && e.held.count(step.node);
       if (of != e.given.end() && !passes) return met(at, of->second, false);
       for (const std::uint32_t w : e.order.waits[at]) need(w, at);
       std::uint32_t rows = 0;
@@ -360,19 +354,39 @@ std::optional<std::string> RunReach::from(std::span<const std::uint32_t> positio
   return met ? std::optional(goes_by(*impl_, *met)) : std::nullopt;
 }
 
-std::vector<std::vector<std::uint32_t>> led_by_others(const SceneEvaluator& scene, std::uint32_t run) {
+std::vector<std::vector<LedBy>> led_by_others(const SceneEvaluator& scene, std::uint32_t run) {
   const SceneEvaluator::Impl& of = impl_of(scene);
   const S::Composition& comp = *of.pkg->composition();
   const auto& things = *comp.nodes()->Get(run)->kind_as_Bake()->solver_as_StiffSolver()->things();
-  std::vector<std::vector<std::uint32_t>> out(things.size());
+  std::vector<std::vector<LedBy>> out(things.size());
   if (!of.clip_graph || of.clip_graph->steps().waits.empty()) return out;
-  const ReadGraph& order = of.clip_graph->steps();
+  const ClipGraph& clips = *of.clip_graph;
+  const ReadGraph& order = clips.steps();
   const RunReach::Impl e(comp, of.graph, order);
   for (std::uint32_t k = 0; k < things.size(); ++k) {
     if (things.Get(k)->lead() >= comp.nodes()->size()) continue;
-    Walk walk{e, run, things.Get(k)->within(), &out[k]};
-    walk.need(order.position[step_index(things.Get(k)->lead(), K::Transform)], -1);
-    walk.go();
+    std::map<std::uint32_t, std::int64_t> until;  // of each step that it goes by, up to when: what a clip takes once, as it starts
+    std::deque<std::uint32_t> next;
+    const auto need = [&](std::uint32_t step, std::int64_t when) {
+      const auto [at, fresh] = until.try_emplace(step, when);
+      if (!fresh && at->second >= when) return;
+      at->second = when, next.push_back(step);
+    };
+    need(order.position[step_index(things.Get(k)->lead(), K::Transform)], LedBy::kAlways);
+    while (!next.empty()) {
+      const std::uint32_t at = next.front();
+      next.pop_front();
+      const EvalStep& step = order.order[at];
+      const std::int64_t when = until.at(at);
+      for (const std::uint32_t w : order.waits[at]) need(w, when);
+      const std::int32_t t = step.kind == K::Property ? clips.track_of(step.node, step.property) : -1;
+      if (t < 0) continue;
+      for (const ClipGraph::Clip& c : clips.tracks()[std::size_t(t)].clips)
+        for (const std::uint32_t r : c.captured)
+          for (const std::uint32_t w : order.read_steps[r]) need(w, std::min(when, of.grid.frame_start(c.start)));
+    }
+    for (const auto& [step, when] : until)
+      if (const EvalStep& s = order.order[step]; s.kind == K::Transform && s.node != things.Get(k)->within() && e.held.count(s.node) && e.given.at(s.node) == run) out[k].push_back({s.node, when});
   }
   return out;
 }
@@ -442,7 +456,7 @@ bool check_bake_reads(const S::ScenePackage& pkg, const Graph& graph, const Read
         }
         if (t.lead() >= nodes.size()) continue;
         // While it is held it goes with its lead, so that may go by it: a move from where it is.
-        Walk lead{e, i, t.within()};
+        Walk lead{e, i};
         asked.push_back({t.lead(), K::Transform, {}, false});
         lead.need(order.position[step_index(t.lead(), K::Transform)], -std::int64_t(asked.size()));
         one = refused(lead.go());
@@ -473,12 +487,12 @@ bool check_bake_reads(const S::ScenePackage& pkg, const Graph& graph, const Read
     for (std::uint32_t c = 0; track.clips() && c < track.clips()->size() && !steps; ++c)
       if (track.clips()->Get(c)->content_as_StepClip() || track.clips()->Get(c)->content_as_Spring()) steps = track.clips()->Get(c);
     if (!steps || track.node() >= nodes.size()) continue;
-    std::uint32_t run = 0xFFFFFFFFu, own = run;  // of what is held at first, the way it is led
+    std::uint32_t run = 0xFFFFFFFFu;  // of what is held at first, the way it is led
     for (const auto& [within, by] : e.given)
       if (e.held.count(within))
         for (const S::StiffThing* thing : *nodes.Get(by)->kind_as_Bake()->solver_as_StiffSolver()->things())
-          if (thing->lead() == track.node()) run = by, own = thing->within();
-    Walk walk{e, run, own};
+          if (thing->lead() == track.node()) run = by;
+    Walk walk{e, run};
     std::optional<Walk::Met> met;
     const auto holds = [&](std::span<const std::uint32_t> of) {
       if (const std::uint32_t r = walk.expressions(of, -1); r && !met) met = {r - 1, track.node(), 0, true, {}};

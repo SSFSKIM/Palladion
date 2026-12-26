@@ -1481,10 +1481,10 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
   {  // What leads one may go by where another is, as long as that is held too.
     std::map<std::uint32_t, std::uint32_t> body_of_thing;
     for (const Lead& l : leads) body_of_thing[l.within] = l.body;
-    const std::vector<std::vector<std::uint32_t>> others = eval::led_by_others(u.evaluator, u.node);
+    const std::vector<std::vector<eval::LedBy>> others = eval::led_by_others(u.evaluator, u.node);
     for (const Lead& l : leads)
-      for (const std::uint32_t other : others[l.thing])
-        if (const std::uint32_t by = body_of_thing.at(other); let_go[by] < let_go[l.body])
+      for (const auto& [other, asked] : others[l.thing])
+        if (const std::uint32_t by = body_of_thing.at(other); let_go[by] < let_go[l.body] && let_go[by] <= asked)
           not_yet("has " + called(u.comp, l.within) + " among its things, which is held until " + std::to_string(eval::FrameGrid::seconds(let_go[l.body])) + " s and led by where " + called(u.comp, other) + " is, and that is let go at " +
                   std::to_string(eval::FrameGrid::seconds(let_go[by])) + " s: what is held goes by nothing that falls yet");
   }

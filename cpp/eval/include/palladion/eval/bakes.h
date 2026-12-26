@@ -1,6 +1,8 @@
 // Simulations (package.fbs Bake, Wind, Pin): what a package may state of them. What a run is made of and how it is worked out:
 // cpp/sim, which knows no package, and cpp/daemon/jobs, which reads one for it.
 #pragma once
+#include <limits>
+
 #include "palladion/eval/reads.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/schema.h"
@@ -19,9 +21,15 @@ bool check_bakes(const schema::ScenePackage& package, ir::Diagnostics& diagnosti
 /// held: led_by_others. And no track that takes steps goes by a run, all of which are worked out after it (BAKE_NOT_DONE_YET).
 bool check_bake_reads(const schema::ScenePackage& package, const Graph& graph, const ReadGraph& order, ir::Diagnostics& diagnostics);
 
-/// Of each thing of the run of stiff bodies that node `run` is, which others of it the way that it is led goes by (their StiffThing.within):
-/// right as long as those are held.
-std::vector<std::vector<std::uint32_t>> led_by_others(const SceneEvaluator& scene, std::uint32_t run);
+/// Another thing of the same run by which the way goes that one is led: right as long as that is held. `until`, Flicks: nothing later of
+/// it is asked, as a clip took it once, when it started.
+struct LedBy {
+  static constexpr std::int64_t kAlways = std::numeric_limits<std::int64_t>::max();
+  std::uint32_t within = 0;  // its StiffThing.within
+  std::int64_t until = kAlways;
+};
+/// Of each thing of the run of stiff bodies that node `run` is.
+std::vector<std::vector<LedBy>> led_by_others(const SceneEvaluator& scene, std::uint32_t run);
 
 /// Whether what is evaluated goes by what a run gives.
 class RunReach {

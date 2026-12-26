@@ -818,6 +818,28 @@ TEST(Loose, WhatIsHeldMayBeMovedFromWhereItIs) {
   EXPECT_EQ(moved(1, true), "");
   EXPECT_EQ(moved(2, true), "");
   EXPECT_NE(moved(2, false).find("is let go at"), std::string::npos) << moved(2, false);
+  // Where the other was as the move began is enough, as long as it was held then.
+  const auto after = [](std::int64_t other, std::int64_t from) {
+    Blocks f(3, 30, 20);
+    f.led(1), f.led(2);
+    const std::uint32_t pin = f.pin;
+    S::NodeKindUnion k;
+    k.Set(S::PinT{});
+    f.pin = f.add(std::move(k), 0, "Hold"), f.turns(f.pin, P::Strength, {1}, {0}, other, other);
+    f.led(2), f.held().points = nullptr, f.run().reads.pop_back(), f.hold(0, {2});
+    f.pin = pin, f.hold(0, {1});
+    const std::uint32_t way = f.frames(5);
+    f.t().root = f.par({f.t().root, f.seq({f.frames(from), way})});
+    S::ProgressClipT to;
+    to.value = std::make_unique<S::ExprRefT>();
+    to.value->outputs = {f.b.param(1).id, f.b.param(2).id, (f.b.param(3) + f.b.param(0) * f.read(f.blocks[2], S::ReadChannel::PointsBox, 2, P::Translation, true)).id};
+    S::ClipContentUnion u;
+    u.Set(std::move(to));
+    f.clip(f.leads[1], P::Translation, way, std::move(u), S::ClipMode::Absolute);
+    return refused(f);
+  };
+  EXPECT_EQ(after(10, 5), "");
+  EXPECT_NE(after(10, 12).find("is let go at"), std::string::npos) << after(10, 12);
 }
 
 // Steps are taken before any run is there.
