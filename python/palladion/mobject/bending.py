@@ -430,12 +430,15 @@ class _Placing:
     def run(self) -> None:
         if not self.acts and not OF_COPIES[0]:
             return
-        surfaces, copies, riders = [], [], []
+        surfaces, copies, riders, lying = [], [], [], []
         stack = [(self.root, ())]
         while stack:
             n, acts = stack.pop()
             if (own := self.on.get(id(n))) is not None:
                 acts = tuple(sorted({*acts, *own}))
+            if isinstance(n, Copies) and n.lies_on:  # which go by what they lie on
+                lying.append(n)
+                continue
             if not acts:
                 stack.extend((c, ()) for c in n.children)
                 continue
@@ -462,6 +465,17 @@ class _Placing:
             if isinstance(n, Surface) and acts:
                 surfaces.append((n, acts))
             stack.extend((c, acts) for c in n.children)
+        for n in lying:
+            by = {self.bends.get(id(m), ()) for m in n.lies_on}
+            if len(by) > 1:
+                _refuse("bent_by: rows lie on several parts of a thing (P.Rows.on), and not all of them are bent alike: make rows on "
+                        "each part by itself", self.acts[max(by)[0]].site)
+            if acts := by.pop():
+                if any(id(m) in self.acts[k].stiff for m in n.lies_on for k in acts):
+                    continue  # it rides, and is read where it then is
+                copies.append((n, acts))
+                self.copied[id(n)] = self.bends[id(n)] = acts
+                self.bends.setdefault(id(n.table), acts)
         for n, _ in riders:
             self._below(n)
         self._across = self._extents(surfaces)

@@ -20,7 +20,7 @@ from palladion.theme.colors import color as _color
 
 # The kinds that go with a name; every other column holds numbers or colours, by what it is given.
 _KINDS = {"place": "place", "turn": "turn", "shown": "whole", "which": "whole"}
-_TAKEN = ("row", "number", "count", "source", "unit")
+_TAKEN = ("row", "number", "count", "source", "unit", "random")
 _RATES = {"velocity": "place", "spin": "turn"}  # of samples: what each is the change per second of
 
 
@@ -36,6 +36,11 @@ def of_a_row():
         yield
     finally:
         _working -= 1
+
+
+def chances(count: int, seed: int, name: str) -> np.ndarray:
+    """A number from 0 to 1 for each row, the first ones the same however many there are."""
+    return np.random.Generator(np.random.PCG64([seed, *name.encode()])).random(count).astype(np.float32)
 
 
 def _refuse(message: str, fix: str | None = None):
@@ -196,6 +201,11 @@ class Row:
     def count(self) -> int:
         return len(self._rows)
 
+    def random(self, name: str = "") -> Expr:
+        """A number of its own from 0 to 1, another for every name: `r.random("tilt")`. The first rows of a longer table have
+        the same ones."""
+        return self._read(self._rows._random(name))
+
     def _read(self, name, component: int = 0) -> Expr:
         read = self._rows.table.read(name, component, row=self._at)
         return read if self._at is None or _working else X.lift(_told(read.owner.table, read.owner.column, read.owner.component, self._at))
@@ -203,6 +213,7 @@ class Row:
     def __getattr__(self, name: str):
         if name.startswith("_"):
             raise AttributeError(name)
+        name = self._rows._named(name)
         kind, width = self._rows._column(name)
         values = [self._read(name, k) for k in range(width)]
         if kind == "color":
@@ -232,12 +243,18 @@ class Rows:
     Copies take some names by themselves: `place`; `turn`, an angle about z or the four numbers that `quaternion(angle, axis)`
     gives; `size`, one number or one along each axis; `shown`; `which`, of several things, from 0.
 
+    `row.random("tilt")` is a number of its own from 0 to 1, another for every name.
+
     `rows[17]` is one row, to read from anywhere: `rows[17].place`. In a function of an edge between two things it is
     `nodes[edge.start].place`. `numbers=` gives the rows numbers of your own, by which they are then named.
 
     `source="USGS Earthquake Catalog"`, or a `P.Source`, says where the numbers are from, and `unit=dict(depth="km")` what
     columns are in: the storyboard lists them, and nothing drawn depends on them. `rows["depth"]` names a column, for
     `scene.claim(..., about=rows["depth"])`."""
+
+    _rates = _RATES
+    _seed = 0
+    lies_on: tuple = ()  # the surfaces that its places are on (`on`)
 
     def __init__(self, count: int | None = None, *, numbers=None, source=None, unit=None, **columns):
         self._make(count, numbers, columns, None, source, unit)
@@ -254,6 +271,39 @@ class Rows:
         self = cls.__new__(cls)
         self._make(None, numbers, columns, (fps, samples, there, time), source, unit)
         return self
+
+    @staticmethod
+    def on(thing, count=None, *, gap=None, where=None, at=None, up=None, along=None, offset=0.0, side=None, seed: int = 0, source=None,
+           unit=None, **columns) -> Rows:
+        """Rows that lie on a thing, strewn over it by its area, and stay on it as it moves, turns, grows and bends:
+
+            hairs = P.Rows.on(bear, 60_000, tint=lambda r: P.interpolate_color(LIGHT, DARK, r.chance))
+            fur = P.Copies(lambda r: P.Mesh(*blade, color=r.tint), hairs)
+            grass = P.Rows.on(hill, gap=.03, where=lambda r: r.normal[2] > .8)   # as many as fit, none on the cliffs
+            trees = P.Rows.on(hill, 400, gap=2, up=P.OUT)                        # upright on a slope
+
+        `thing` is a solid, a mesh, a model or a part of it, a formula's surface, or a group of them, as it stands at this line.
+        `gap`: how near two may come; without a count as many as fit. `where`: a condition, or a share from 0 to 1.
+        Places that you have take the count's place: `at=points`, the nearest on the thing to points of the scene, or `uv=pairs`,
+        by the surface's own u and v, as `r.uv` has them.
+        By itself each stands along the normal, turned at random about it. `up=` is another way to stand, a direction of the scene:
+        `up=P.OUT` stays upright. `along=` is the way its x lies: a direction as the thing stands at this line, `along=P.IN` combs
+        downwards, a function of the row, or `along="u"` or `"v"`, the way in which the surface's own grows. It is laid in and goes
+        with the thing; one that reads the time, or another thing, is of the scene at each moment, and so is `up=`.
+        `offset=.02` lifts them off it, along the normal. Of a sheet that both sides are seen of, `side=scene.camera` has the normals,
+        and what stands along them, on the side that the camera is on. `seed` deals anew; the first of a larger count are always
+        the same ones.
+
+        A row has `place`, `turn`, `normal`, `uv`, `chance` (its own number from 0 to 1) and more of them by names of yours,
+        `r.random("tilt")`, `grown` (how much the thing has grown since this line), `part` (which of a group's things it lies on,
+        from 0), `own` (its place in that thing's own space), the `value` and `color` that the thing has there, and the values of
+        a `P.Mesh.from_samples` by their names, `r.foam`. `where=` may ask `r.inside`, whether it lies within another of the
+        group's things. The other columns are as in `Rows`. `size=` says how large each is on the thing as it stands now: it
+        grows with it. A `place=`, `turn=` or `normal=` of yours takes the place of ours, which it may read:
+        `place=lambda r: r.place + r.chance * r.normal`."""
+        from palladion.three_d.strewn import on
+
+        return on(thing, count, gap=gap, where=where, at=at, up=up, along=along, offset=offset, side=side, seed=seed, source=source, unit=unit, **columns)
 
     def _make(self, count, numbers, columns: dict, sampled, source, unit) -> None:
         given = dict(columns)
@@ -276,8 +326,14 @@ class Rows:
             lengths["numbers"] = len(numbers)
         if count is not None:
             lengths = {"its count": int(count), **lengths}
+        if (size := next((n for n in lengths if self._word(n) == "size" and n in arrays and arrays[n][1].shape == (3,)), None)) and len(lengths) > 1:
+            if 3 not in [k for n, k in lengths.items() if n != size]:  # one size for all, along x, y and z
+                del lengths[size]
+            elif isinstance(given[size], tuple):
+                _refuse("Rows(size=...): three numbers for three rows are a size for each, or one size along x, y and z.",
+                        "Write a list for a size each, [1, 2, 3]; three times the same for one along x, y and z, [(1, .1, 1)] * 3.")
         if len(set(lengths.values())) > 1:
-            _refuse("Rows: its columns disagree on how many rows there are: " + ", ".join(f"{n} {k}" for n, k in lengths.items()) + ".")
+            _refuse("Rows: its columns disagree on how many rows there are: " + ", ".join(f"{self._word(n)} {k}" for n, k in lengths.items()) + ".")
         if not lengths:
             _refuse("Rows: nothing says how many rows there are.", "Give the number first, Rows(4000, place=lambda r: ...), or a "
                     "column as an array.")
@@ -332,7 +388,7 @@ class Rows:
         if both := [n for n in moved if n in arrays or n in self._formulas]:
             _refuse(f"Rows.from_samples: {both[0]!r} is among the samples and a column beside them.")
         moments, table, values = len(next(iter(moved.values()))), self.table, {}
-        rate_of = {of: name for name, of in _RATES.items() if name in moved and of in moved}
+        rate_of = {of: name for name, of in self._rates.items() if name in moved and of in moved}
         for name, a in moved.items():
             a = _formed("place" if rate_of.get("place") == name else name, a.reshape(moments, self.count, -1))
             if rate_of.get("turn") == name and moved["turn"].reshape(moments, self.count, -1).shape[2] == 1:
@@ -372,12 +428,28 @@ class Rows:
             _refuse(f"these rows have no column {name!r}: they have {', '.join(self.columns()) or 'none'}.")
         return c.kind, c.width
 
+    def _random(self, name: str) -> str:
+        """The column of the random numbers of that name, made where it is first read."""
+        column = f"random {name}"
+        if all(c.name != column for c in self.table.columns):
+            self.table.constant(column, chances(self.count, self._seed, name)[:, None], "number")
+        return column
+
+    def _named(self, name: str) -> str:
+        """The column that a row reads by `name`."""
+        return name
+
     def columns(self) -> list[str]:
         """The names of its columns."""
         return [c.name for c in self.table.columns if " " not in c.name] + [n for n in self._formulas if n not in self._making]
 
+    def _word(self, name: str) -> str:
+        """The word that says what is in the column `name`."""
+        return name
+
     def _formula(self, name: str, v) -> None:
-        kind = _KINDS.get(name, "number")
+        word = self._word(name)
+        kind = _KINDS.get(word, "number")
         if _is_color(v):
             v = _color(v)
             if isinstance(v, ManimColor) and v.to_rgba()[3] < 1:
@@ -385,9 +457,9 @@ class Rows:
             kind, v = "color", tuple(v)[:3]
         elif not isinstance(v, (tuple, list, np.ndarray)):
             v = (v,)
-        v = [X.lift(x) for x in (as_point(v, f"Rows({name}=...)") if name == "place" else v)]
+        v = [X.lift(x) for x in (as_point(v, f"Rows({name}=...)") if word == "place" else v)]
         v = [X.where(x, 1.0, 0.0) if x.type == Type.Bool else x for x in v]
-        if name == "turn" and len(v) == 1:
+        if word == "turn" and len(v) == 1:
             v = list(quaternion(v[0]))
         if not 1 <= len(v) <= 4:
             _refuse(f"Rows({name}=...) gives {len(v)} numbers for a row; at most 4.")

@@ -1,0 +1,336 @@
+"""Rows that lie on a thing and stay on it (`three_d/strewn.py`), against the thing's own points."""
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion import expr as X
+from palladion.core.lighting import _Start
+from palladion.expr import Op
+from palladion.ir.diagnostics import DiagnosticError
+
+
+class _Now(_Start):
+    """A row's formula by numbers: one moment, and where each node stands then."""
+
+    def __init__(self, table, row: int, time: float = 0.0):
+        super().__init__()
+        self.table, self.row, self.time = table, row, time
+
+    def value(self, e, frame):
+        if e.op == Op.Time:
+            return np.float64(self.time)
+        if e.op == Op.Column:
+            c = self.table.columns[e.owner.column]
+            return np.float64(c.values[self.row, e.owner.component]) if c.values is not None else self.at_start(c.formula[e.owner.component])
+        if e.op == Op.Read and e.owner.channel == "world":
+            M, n = np.eye(4), e.owner.node
+            while n is not None:
+                M, n = self.placed(n) @ M, n.parent
+            j, i = divmod(e.owner.component, 4)
+            return M[i, j]
+        return super().value(e, frame)
+
+
+def of(rows, name, row, time=0.0):
+    now = _Now(rows.table, row, time)
+    asked = [X.lift(rows.table.read(name, k)) for k in range(rows._column(name)[1])]  # held: an evaluator knows them by identity
+    return np.array([float(now.at_start(e)) for e in asked])
+
+
+def turn(q):
+    x, y, z, w = q
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                     [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                     [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+
+
+def test_they_lie_on_a_ball_and_stay_there():
+    ball = P.Sphere((1, 0, 0), 2)
+    rows = P.Rows.on(ball, 40)
+    ball.scale(.5).rotate(1, P.UP).shift((0, 3, 0))
+    for k in range(5):
+        at, n = of(rows, "place", k) - (1, 3, 0), of(rows, "normal", k)
+        assert np.linalg.norm(at) == pytest.approx(1, abs=2e-3)
+        assert n @ at == pytest.approx(1, abs=2e-3)
+        np.testing.assert_allclose(turn(of(rows, "turn", k)) @ (0, 0, 1), n, atol=1e-6)
+        assert of(rows, "size", k) == pytest.approx(.5)
+
+
+def test_they_lie_on_a_formula_as_it_moves():
+    hill = P.ParametricSurface(lambda u, v: (u, v, u * X.time() + .1 * v * v), u_range=(-1, 1), v_range=(-1, 1)).shift(P.OUT)
+    rows = P.Rows.on(hill, 20)
+    for k in range(5):
+        for t in (0.0, 1.5):
+            x, y, z = of(rows, "place", k, t)
+            assert z == pytest.approx(1 + x * t + .1 * y * y, abs=1e-9)
+            n = np.array([-t, -.2 * y, 1])
+            np.testing.assert_allclose(of(rows, "normal", k, t), n / np.linalg.norm(n), atol=1e-9)
+
+
+def test_a_larger_count_begins_with_the_same_ones():
+    ball = P.Sphere()
+    few, many = (P.Rows.on(ball, n, gap=.05, where=lambda r: r.normal[2] > 0) for n in (30, 300))
+    assert (few.stood == many.stood[:30]).all()
+    assert (many.stood[:, 2] > 0).all()
+    assert not (P.Rows.on(ball, 30, seed=1).stood == few.stood).any()
+
+
+def test_no_two_come_nearer_than_the_gap():
+    at = P.Rows.on(P.Box(2, 2, .1), gap=.1).stood
+    top = at[at[:, 2] > .049]
+    apart = np.linalg.norm(top[:, None] - top[None], axis=2) + 9 * np.eye(len(top))
+    assert apart.min() >= .1
+    assert len(top) > .9 * .547 * 4 / (np.pi * .05 ** 2)  # as thick as places dealt by chance come
+    with pytest.raises(DiagnosticError, match="fit the gap of 0.5"):
+        P.Rows.on(P.Box(1, 1, 1), 1000, gap=.5)
+
+
+def test_by_area_over_all_of_a_group():
+    parts = P.Group(P.Box(1, 1, 1), P.Box(1, 1, 1).scale(3).shift(9 * P.RIGHT))
+    at = P.Rows.on(parts, 4000).stood
+    assert (at[:, 0] > 4).mean() == pytest.approx(.9, abs=.03)
+
+
+def test_up_and_along():
+    slope = P.Box(1, 1, .1).rotate(.5, P.RIGHT)
+    rows = P.Rows.on(slope, 5, up=P.OUT, along=lambda r: (X.cos(X.time()), X.sin(X.time()), 0))
+    for k in range(5):
+        T = turn(of(rows, "turn", k, 1.0))
+        np.testing.assert_allclose(T[:, 2], (0, 0, 1), atol=1e-9)
+        np.testing.assert_allclose(T[:, 0], (np.cos(1), np.sin(1), 0), atol=1e-9)
+
+
+def test_what_is_combed_goes_with_the_thing():
+    ball = P.Sphere()
+    combed, live = P.Rows.on(ball, 5, along=P.IN), P.Rows.on(ball, 5, along=lambda r: (0 * X.time(), 0, -1))
+    T = [turn(of(combed, "turn", k)) for k in range(5)]
+    np.testing.assert_allclose(T, [turn(of(live, "turn", k)) for k in range(5)], atol=1e-6)
+    ball.rotate(np.pi / 2, P.RIGHT)
+    for k in range(5):
+        np.testing.assert_allclose(turn(of(combed, "turn", k)), [[1, 0, 0], [0, 0, -1], [0, 1, 0]] @ T[k], atol=1e-6)
+        x, n = turn(of(live, "turn", k))[:, 0], of(live, "normal", k)
+        assert x[2] == pytest.approx(-np.sqrt(1 - n[2] ** 2), abs=1e-6)
+
+
+@pytest.mark.parametrize("mirrored", [1, -1])
+def test_along_its_own_u_and_v(mirrored):
+    # On a sheared sheet u and v don't cross at right angles.
+    sheet = P.Mesh([(0, 0, 0), (2, 0, 0), (1, 1, 0)], [(0, 1, 2)], uvs=[(0, 0), (mirrored, 0), (0, 1)])
+    hill = P.ParametricSurface(lambda u, v: (2 * u + v, v, 0 * u), u_range=(0, 1), v_range=(0, 1), resolution=4)
+    for thing, u in (sheet, (mirrored, 0, 0)), (hill, (1, 0, 0)):
+        for name, way in ("u", u), ("v", (np.sqrt(.5), np.sqrt(.5), 0)):
+            rows = P.Rows.on(thing, 4, along=name)
+            for k in range(4):
+                np.testing.assert_allclose(turn(of(rows, "turn", k))[:, 0], way, atol=1e-6)
+    with pytest.raises(DiagnosticError, match="has no u and v"):
+        P.Rows.on(P.Mesh([(0, 0, 0), (2, 0, 0), (1, 1, 0)], [(0, 1, 2)]), 5, along="u")
+    with pytest.raises(DiagnosticError, match="'u' or 'v'"):
+        P.Rows.on(sheet, 5, along="w")
+
+
+def test_a_comb_by_the_row_is_told_once():
+    ball = P.Sphere()
+    of_place = lambda r: r.place[2] * P.RIGHT + r.lean * P.UP + .2 * r.random("stray") * P.OUT  # noqa: E731
+    rows = P.Rows.on(ball, 5, lean=lambda r: r.own[0], along=of_place)
+    listed = P.Rows.on(ball, 5, along=np.stack([rows.stood[:, 2], rows.stood[:, 0], .2 * rows_random(rows)], 1))
+    T = [turn(of(rows, "turn", k)) for k in range(5)]
+    np.testing.assert_allclose(T, [turn(of(listed, "turn", k)) for k in range(5)], atol=1e-6)
+    ball.rotate(np.pi / 2, P.RIGHT)
+    np.testing.assert_allclose([turn(of(rows, "turn", k)) for k in range(5)], np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]]) @ T, atol=1e-6)
+
+
+def rows_random(rows, name="stray"):
+    from palladion.rows import chances
+
+    return chances(len(rows), 0, name)
+
+
+def test_a_row_knows_its_part_and_its_own_place_and_numbers():
+    near, far = P.Sphere(), P.Group(P.Box(1, 1, 1), P.Sphere()).shift(5 * P.RIGHT)
+    rows = P.Rows.on(P.Group(near, far), 40, which=lambda r: r.part, a=lambda r: r.random("a"), b=lambda r: r.random("b") + 2 * r.random("a"))
+    for k in range(6):
+        there = rows.stood[k, 0] > 3
+        assert of(rows, "which", k) == there
+        np.testing.assert_allclose(of(rows, "own", k), rows.stood[k] - (5 * there, 0, 0), atol=1e-6)
+        assert of(rows, "b", k) != 3 * of(rows, "a", k)
+    assert of(P.Rows(3, a=lambda r: r.random("a")), "a", 2) == of(P.Rows(9, a=lambda r: r.random("a")), "a", 2)
+    assert (P.Rows.on(P.Group(near, far), 40, where=lambda r: r.part < .5).stood[:, 0] < 2).all()
+
+
+def test_none_grows_within_another_of_the_things():
+    a, b = P.Sphere(), P.Cylinder(radius=.6, height=3)
+    hidden = P.Rows.on(P.Group(a, b), 4000, where=lambda r: r.inside)
+    seen = P.Rows.on(P.Group(a, b), 4000, where=lambda r: ~r.inside)
+    for rows, inside in (hidden, True), (seen, False):
+        p, part = rows.stood, np.concatenate([of(rows, "part", k) for k in range(400)])
+        r, z = np.hypot(p[:400, 0], p[:400, 1]), abs(p[:400, 2])
+        within = np.where(part == 0, (r < .6) & (z < 1.5), np.hypot(r, z) < 1)
+        sure = np.where(part == 0, abs(r - .6) > .01, abs(np.hypot(r, z) - 1) > .01)
+        assert sure.sum() > 300 and (within == inside)[sure].all()
+
+
+def test_what_a_part_lacks_is_said():
+    square = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [(0, 1, 2), (0, 2, 3)]
+    pair = P.Group(P.Mesh(*square, uvs=[(.5, .5)] * 4, values=[3, 3, 3, 3], color=P.RED), P.Mesh(*square).shift(3 * P.RIGHT))
+    with pytest.raises(DiagnosticError, match="its part 1, a Mesh, has no u and v"):
+        P.Rows.on(pair, 5, long=lambda r: r.uv[0])
+    assert of(P.Rows.on(pair[0], 5, long=lambda r: r.value), "long", 1) == pytest.approx(3)
+    bright = P.Rows.on(P.Mesh(*square, vertex_colors=np.full((4, 3), 2.5)), 5, mine=lambda r: tuple(r.color)[0])
+    assert of(bright, "mine", 0) > 1.4
+    with pytest.raises(DiagnosticError, match="one size along x, y and z"):
+        P.Rows.on(P.Mesh(*square), 3, size=(1, .1, 1))
+
+
+def test_places_that_the_author_has():
+    globe = P.Sphere((0, 0, 1), 2)
+    lon, lat = np.radians([0, 90, -120, 45]), np.radians([0, 45, -60, 90])
+    way = np.stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], 1)
+    cities = P.Rows.on(globe, uv=np.stack([lon / (2 * np.pi) % 1, lat / np.pi + .5], 1), name=[1, 2, 3, 4])
+    near = P.Rows.on(globe, at=(0, 0, 1) + 5 * way)
+    for k in range(4):
+        np.testing.assert_allclose(of(cities, "place", k), (0, 0, 1) + 2 * way[k], atol=5e-3)
+        np.testing.assert_allclose(of(near, "place", k), (0, 0, 1) + 2 * way[k], atol=5e-3)
+    np.testing.assert_allclose(of(cities, "uv", 1), (.25, .75))
+    dome = P.ParametricSurface(lambda u, v: (X.cos(u) * v, X.sin(u) * v, 1 - v * v), u_range=(0, 6), v_range=(0, 1), resolution=9)
+    np.testing.assert_allclose(of(P.Rows.on(dome, uv=[(1.1, .013)]), "place", 0), (np.cos(1.1) * .013, np.sin(1.1) * .013, 1 - .013 ** 2), atol=1e-9)
+    for ask in (lambda: P.Rows.on(globe, uv=[(1.2, .5)]), lambda: P.Rows.on(globe, 3, at=way), lambda: P.Rows.on(globe, at=way, gap=1),
+                lambda: P.Rows.on(P.Group(globe, P.Sphere()), uv=[(0, 0)]), lambda: P.Rows.on(globe, at=(0, 0, 1))):
+        with pytest.raises(DiagnosticError):
+            ask()
+
+
+def test_the_nearest_place_of_a_triangle():
+    from palladion.three_d.strewn import _nearest
+
+    g = np.random.default_rng(3)
+    corners, points = g.normal(size=(40, 3, 3)), 2 * g.normal(size=(60, 3))
+    corners[7] = corners[7, :1]  # one without an area
+    s = np.stack(np.meshgrid(np.linspace(0, 1, 60), np.linspace(0, 1, 60)), -1).reshape(-1, 2)
+    s = s[s.sum(1) <= 1]
+    s = np.column_stack([1 - s.sum(1), s])
+    t, shares, far = _nearest(points, corners)
+    np.testing.assert_allclose(np.linalg.norm(np.einsum("ni,nij->nj", shares, corners[t]) - points, axis=1), far, atol=1e-9)
+    tried = np.linalg.norm(np.einsum("si,tij->stj", s, corners)[None] - points[:, None, None], axis=3).min((1, 2))
+    assert (far <= tried + 1e-9).all() and (far > tried - .08).all()
+
+
+def test_the_side_that_is_seen_and_an_offset_by_the_place():
+    s = P.Scene()
+    leaf = P.Mesh([(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)], [(0, 1, 2), (0, 2, 3)], double_sided=True)
+    s.camera.set(look_at=(0, 0, 0), distance=5, azimuth=0, elevation=-.5)
+    for side in (s.camera, (0, 0, -3)):
+        rows = P.Rows.on(leaf, 4, side=side, offset=.1, along=P.RIGHT)
+        for k in range(4):
+            np.testing.assert_allclose(of(rows, "normal", k), (0, 0, -1), atol=1e-9)
+            assert of(rows, "place", k)[2] == pytest.approx(-.1)
+            np.testing.assert_allclose(turn(of(rows, "turn", k)), np.diag([1., -1, -1]), atol=1e-9)
+    s.add(leaf, eye := P.Dot3D((1, 0, -2)), P.Copies(P.Cone(.1, .2), P.Rows.on(leaf, 4, side=eye)), P.Copies(P.Cone(.1, .2), rows))
+    s.play(eye.animate.shift(4 * P.OUT))
+    s.to_wire()
+    rows = P.Rows.on(leaf, 4, offset=lambda r: .1 * r.place[0] * r.normal[2])
+    assert of(rows, "place", 2)[2] == pytest.approx(.1 * rows.stood[2, 0], abs=1e-6)
+
+
+def test_one_size_of_three_for_all():
+    assert of(P.Rows.on(P.Sphere(), 5, size=(.5, .06, 1)), "size", 3) == pytest.approx((.5, .06, 1))
+    rows = P.Rows(place=np.zeros((4, 3)), size=(.5, .06, 1))
+    assert of(rows, "size", 3) == pytest.approx((.5, .06, 1))
+    assert P.Rows(size=(1, 2, 3)).table.columns[0].width == 1  # three rows
+    with pytest.raises(DiagnosticError, match="its count 5,.* size 4"):
+        P.Rows.on(P.Sphere(), 5, size=[1, 2, 3, 4])
+
+
+def test_a_stated_column_may_read_ours():
+    rows = P.Rows.on(P.Sphere(), 5, place=lambda r: r.place + .5 * r.normal, size=lambda r: 2 + 0 * r.chance, far=lambda r: r.place[0])
+    assert np.linalg.norm(of(rows, "place", 0)) == pytest.approx(1.5, abs=2e-3)
+    assert of(rows, "size", 0) == pytest.approx(2)
+    assert of(rows, "far", 0) == pytest.approx(of(rows, "place", 0)[0])
+
+
+def test_their_size_and_their_offset_grow_with_it():
+    ball = P.Sphere()
+    rows = P.Rows.on(ball, 5, size=lambda r: .5 + r.chance, offset=.1)
+    fixed = P.Rows.on(ball, 5, size=lambda r: 1 / r.grown)
+    before = of(rows, "size", 1)
+    ball.scale(3)
+    assert of(rows, "size", 1) == pytest.approx(3 * before)
+    assert np.linalg.norm(of(rows, "place", 1)) == pytest.approx(3.3, abs=6e-3)
+    assert of(fixed, "size", 1) == pytest.approx(1)
+
+
+def test_what_lies_there_comes_along():
+    sheet = P.Mesh([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)], uvs=[(0, 0), (1, 0), (0, 1)])
+    rows = P.Rows.on(sheet, 5)
+    np.testing.assert_allclose(of(rows, "uv", 2), rows.stood[2, :2], atol=1e-6)
+    assert set(rows.columns()) >= {"place", "turn", "normal", "uv", "chance", "size", "color"}
+
+
+def test_copies_go_by_the_thing_alone():
+    ball = P.Sphere()
+    fur = P.Copies(P.Cone(.1, .2), P.Rows.on(ball, 10))
+    P.Group(ball, fur).shift(P.UP).scale(2)
+    by, table = fur.node.by, fur.rows.table
+    for k in range(3):
+        now = _Now(table, k)
+        asked = [table.read(by["place"], i) for i in range(3)] + [table.read(by["size"], 0)]
+        *at, size = (float(now.at_start(e)) for e in asked)
+        M = now.placed(fur.node)
+        scene = M[:3, :3] @ at + M[:3, 3]
+        np.testing.assert_allclose(scene, of(fur.rows, "place", k), atol=1e-6)
+        assert size * np.cbrt(np.linalg.det(M[:3, :3])) == pytest.approx(2)
+    s = P.Scene()
+    s.add(ball, fur)
+    s.play(ball.animate.shift(P.OUT))
+    s.to_wire()
+
+
+@pytest.mark.parametrize("ask", [lambda: P.Rows.on(P.Circle(), 5), lambda: P.Rows.on(P.Sphere(), 5, where=lambda r: r.tint),
+                                 lambda: P.Rows.on(P.Sphere(), 5, where=lambda r: r.place)])
+def test_what_has_no_meaning_is_refused(ask):
+    with pytest.raises(DiagnosticError):
+        ask()
+    with pytest.raises(TypeError):
+        P.Rows.on(P.Sphere())
+
+
+@pytest.mark.parametrize("sliding", [False, True])
+def test_they_lie_on_a_mesh_by_samples(sliding, tmp_path, monkeypatch):
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path))
+    x, y = (a.ravel() for a in np.meshgrid(np.linspace(-1, 1, 20), np.linspace(-1, 1, 20)))
+    at = lambda t: np.stack([x + .3 * t, y, .2 * np.sin(3 * x + 5 * t)], 1)  # noqa: E731
+    k = np.arange(19 * 20).reshape(19, 20)[:, :-1].ravel()
+    faces = np.concatenate([np.stack([k, k + 1, k + 21], 1), np.stack([k, k + 21, k + 20], 1)])
+    cloth = P.Mesh.from_samples(10, dict(place=np.array([at(t / 10) for t in range(8)]), foam=np.array([3 * y + t for t in range(8)])), faces, sliding=sliding).shift(P.OUT)
+    rows = P.Rows.on(cloth, 50)
+    c = {c.name: k for k, c in enumerate(rows.table.columns)}
+    got = rows.table.samples[0].values
+    assert ("its speed" in c) == (not sliding)
+    places = got["its place"].reshape(8, 50, 3)
+    for t in (0, 5):
+        s = places[t]
+        np.testing.assert_allclose(s[:, 2], .2 * np.sin(3 * (s[:, 0] - .03 * t) + .5 * t), atol=4e-3)
+    assert (got["foam"].reshape(8, 50) == pytest.approx(3 * places[..., 1] + np.arange(8)[:, None], abs=1e-3))
+    np.testing.assert_allclose(places[:, :, 1], np.broadcast_to(places[0, :, 1], (8, 50)), atol=1e-4)  # each stays on its triangle
+    assert (P.Rows.on(cloth, 50, where=lambda r: r.foam > 0).stood[:, 1] > 0).all()
+    s = P.Scene()
+    s.add(cloth, P.Copies(P.Cone(.02, .1), rows))
+    s.wait(1)
+    s.to_wire()
+
+
+def test_a_joint_of_the_cores_nodes():
+    from palladion.core import Group
+
+    joint = Group(P.Mesh([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)]).node)
+    joint.translation = (4, 0, 0)
+    assert (P.Rows.on(P.Mobject(joint), 9).stood[:, 0] >= 4).all()
+
+
+def test_eighty_thousand_hairs_are_dealt_in_a_moment():
+    import time
+
+    body = P.Group(P.Sphere(radius=1), P.Sphere(radius=.6).shift(P.RIGHT))
+    before = time.process_time()
+    P.Rows.on(body, 80_000, where=lambda r: ~r.inside, along=lambda r: r.place - 3 * P.OUT)
+    assert time.process_time() - before < 5

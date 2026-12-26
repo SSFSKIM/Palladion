@@ -16,14 +16,16 @@ TAU = 2 * math.pi
 
 # How many sides a round thing has: few numbers, so that like solids share a mesh.
 SIDES = (24, 32, 48, 64, 96, 128, 192, 256, 384, 512)
-PIXELS_PER_UNIT = 2160 / 8  # in a 4K picture eight units high
+LIVE_SIDES = 128  # of a round thing whose size is not known when it is made
+PICTURE = 2160  # pixels, the height of a 4K picture
+PIXELS_PER_UNIT = PICTURE / 8  # in one eight units high; what is seen from nearer is made again (`roundness.py`)
 OUTLINE_ERROR = 0.1  # pixels between the polygon's side and the circle
 
 
-def sides_for(radius: float) -> int:
-    """The fewest sides whose outline, a circle of `radius` in a 4K picture eight units high, is nowhere further than
+def sides_for(radius: float, pixels: float = PIXELS_PER_UNIT) -> int:
+    """The fewest sides whose outline, a circle of `radius` where a unit takes so many `pixels`, is nowhere further than
     OUTLINE_ERROR from the circle: a side of `n` misses it by r (1 - cos(pi/n))."""
-    r = abs(radius) * PIXELS_PER_UNIT
+    r = abs(radius) * pixels
     need = math.pi / math.acos(1 - OUTLINE_ERROR / r) if r > OUTLINE_ERROR else 0
     return next((n for n in SIDES if n >= need), SIDES[-1])
 

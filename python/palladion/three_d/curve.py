@@ -17,6 +17,7 @@ from palladion.theme.colors import PURE_YELLOW
 
 from . import shapes, tubes
 from .coloring import SurfaceHandle, surface_color
+from .roundness import remeshed, rounded
 from .solids import _number, _refuse, _size
 
 _LOOKS = 2048  # places a function is looked at to find how finely it bends
@@ -94,12 +95,15 @@ class Curve3D(SurfaceHandle):
             _refuse(f"{what}(...): at least {'three' if closed else 'two'} points in different places")
         # The share of the curve each point stands at: as many as were given, evenly.
         shares = np.append(apart, len(p)) / len(p) if closed else apart / apart[-1]
-        line = p[apart]
+        line = through = p[apart]
         if smooth:
             line, at = tubes.bent(line, closed, shapes.OUTLINE_ERROR / shapes.PIXELS_PER_UNIT)
             shares = np.interp(np.append(at, len(apart)) if closed else at, np.arange(len(shares)), shares)
         self._line = line, r, shapes.sides_for(r), closed, shares
-        return Surface(mesh=tubes.tube(*self._line[:4]).mesh, closed=True, **look)
+        node = Surface(mesh=tubes.tube(*self._line[:4]).mesh, closed=True, **look)
+        rounded(node, r, r, remeshed(lambda k: tubes.tube(tubes.bent(through, closed, shapes.OUTLINE_ERROR / k)[0] if smooth else through,
+                                                          r, shapes.sides_for(r, k), closed)))
+        return node
 
     def _of_function(self, fn, t_range, r, samples, look: dict, what: str):
         try:
@@ -139,8 +143,11 @@ class Curve3D(SurfaceHandle):
         away = _away(np.diff(found, axis=0)) if found is not None and len(found) > 2 else (0.0, 0.0, 1.0)
         slope = _slope(traced, None if ts is None else ts[0] + (ts[-1] - ts[0]) * np.linspace(0, 1, n + 1))
         self._formula = lambda start, end: _tube(traced, slope, at, r, n, away, start, end)
-        return Surface(self._formula(0.0, 1.0), u_range=(0, 1), v_range=(0, 1), samples=(n + 2 * _ENDS + 1, sides + 1),
+        node = Surface(self._formula(0.0, 1.0), u_range=(0, 1), v_range=(0, 1), samples=(n + 2 * _ENDS + 1, sides + 1),
                        closed=True, **look)
+        if not is_expr(r):
+            rounded(node, r, r, lambda node, k: setattr(node, "samples", (node.samples[0], shapes.sides_for(r, k) + 1)))
+        return node
 
     def _part(self, start, end):
         return self._formula(start, end)
@@ -202,7 +209,7 @@ class Curve3D(SurfaceHandle):
         for piece, (*_, part) in zip(pieces, self._stretches, strict=True):
             own = (corners - np.asarray(piece.place)) @ np.asarray(piece.turn)
             part.closed_box = (*own.min(axis=0), *own.max(axis=0))
-        node.mesh = start.mesh
+        node.mesh, node.rounder = start.mesh, None
 
 
 def _at_start(traced, at: np.ndarray) -> np.ndarray | None:

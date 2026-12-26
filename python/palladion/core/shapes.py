@@ -281,6 +281,38 @@ def block(c: Constant, place: np.ndarray, speed: np.ndarray | None, normal: np.n
     return head.tobytes() + b"".join(parts), *box, error, ranges
 
 
+def moment(sample: Written) -> dict[str, np.ndarray]:
+    """What `block` wrote, in the order it keeps the points: `place`, and `speed`, `normal` and `values`, n by how many, where it
+    has them."""
+    path = kept.get(sample.digest)
+    data = np.fromfile(path if path is not None else store().get("sha256:" + sample.digest), np.uint8)
+    head = data[: HEAD.itemsize].view(HEAD)[0]
+    n = int(head["points"])
+    part = lambda name, kind, width=1: data[int(head[name]): int(head[name]) + n * width * np.dtype(kind).itemsize].view(kind).reshape(n, -1)  # noqa: E731
+    groups = np.repeat(data[int(head["groups_at"]):][: GROUPS.itemsize * -(-n // GROUP)].view(GROUPS), GROUP)[:n] if head["groups_at"] else None
+    if head["places"] == 2:
+        out = {"place": part("places_at", "<f4", 3)}
+    else:
+        out = {"place": groups["low"] + part("places_at", "<u2", 3).astype(np.float32) * groups["step"][:, None]}
+    if head["speeds"] == 2:
+        out["speed"] = part("speeds_at", "<f4", 3)
+    elif head["speeds"]:
+        w = part("speeds_at", "<u4")[:, 0]
+        n3 = np.stack([(w & 2047).astype(np.float32) - 1024, (w >> 11 & 2047).astype(np.float32) - 1024, ((w >> 22).astype(np.float32) - 512) * 2], 1)
+        out["speed"] = groups["middle"] + n3 * groups["speed_step"][:, None]
+    if head["normals"]:
+        xy = part("normals_at", "<i2", 2) / np.float32(32767)
+        z = 1 - np.abs(xy).sum(1)
+        flat = np.where((z < 0)[:, None], (1 - np.abs(xy[:, ::-1])) * np.where(xy >= 0, 1, -1), xy)
+        m = np.column_stack([flat, z])
+        out["normal"] = m / np.linalg.norm(m, axis=1, keepdims=True)
+    if count := int(head["values"]):
+        top = 255 if head["value_form"] == 1 else 65535
+        low, high = head["value_low"][:count], head["value_high"][:count]
+        out["values"] = low + part("values_at", "u1" if top == 255 else "<u2", count).astype(np.float32) * ((high - low) / top)
+    return out
+
+
 def spoken_size(n: float) -> str:
     return f"{n / 1e9:.1f} GB" if n >= 1e9 else f"{n / 1e6:.0f} MB" if n >= 1e6 else f"{n / 1e3:.0f} kB"
 

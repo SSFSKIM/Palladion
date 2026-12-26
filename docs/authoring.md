@@ -414,6 +414,7 @@ P.run(scene)
 - **2D things lie in the frame, in front.** Titles, formulas and layouts need nothing said. `view.label(words, at=ball)` keeps words beside a thing of the scene, upright and sharp; `view.project(point)` is the place in the frame for an arrow or a brace. `P.InWorld(mob)` puts a flat thing into the scene itself, as a sign on a wall.
 - **Solids:** `Sphere`, `Box(width, depth, height, bevel=.1)`, `Cylinder`, `Cone`, `Torus`, `Dot3D`, `Line3D(a, b)`, `Arrow3D(a, b)`. `P.Extrusion(shape, depth)` draws a flat shape up, its holes too; `P.SolidOfRevolution(profile, axis=P.RIGHT, angle=turned.value)` sweeps one about an axis. `P.Tetrahedron(edge_length)`, `Octahedron`, `Dodecahedron`, `Icosahedron`, `P.ConvexHull3D(*points)` and `P.Polyhedron(corners, faces)`, a face as the numbers of its corners, have parts of their own: `body.faces[2]`, the ball `body.graph[0]` and the rod `body.graph.edges[0, 1]`, seen with `graph_config={"edge_config": {"stroke_width": 2}}`. They move, turn about any axis (`P.Rotate(gear, P.PI, axis=P.RIGHT)`) and are placed as 2D things are. A radius, a height or an end follows a value: `P.Line3D(a.live.get_center(), b.live.get_center())`.
 - **Inside a solid:** a camera in a ball, a box or a tube sees its inside, with nothing said: a room is a `P.Box` with a lamp in it (`P.Box(10, 8, 4)`), and a film may go in through its wall. From outside only the outside is drawn. `double_sided=True` draws both sides always, `double_sided=False` the outside alone, also of a see-through solid. The copies of a solid (`P.Copies`) show their outsides alone.
+- **Round things are round from near too:** a solid is cut into as many sides as its size on the screen needs, by how near the camera comes to it in the scene. Say nothing about it; `resolution=` states a number, for a pencil of six sides.
 - **A painted sky** is a ball round everything: `P.Sphere(radius=400, material=sky, casts_shadows=False)`. Without `casts_shadows=False` it shuts out the sun and every other lamp outside it that throws shadows, the one that is there without a word too; a `Light(kind="sky")` beside it goes without shadows as well. The `sky` is a [material of your own](#a-surface-of-your-own) that ends in `.emitting(colour)`, which is seen as bright as you say. An image, `color=P.ImagePaint("sky.png")`, takes the lamps' light as a wall does, brighter on the side across from the sun, and is seen from inside left for right. For a photograph, or an array of linear light that should also light the scene, take `P.SkyPicture`, described below: it stands behind everything and needs no ball.
 - **Curves and surfaces:** `P.Curve3D(lambda t: (X.cos(t), X.sin(t), t/4), t_range=(0, 12))`, or `P.Curve3D(points)` through the points of a simulation; `P.ParametricSurface(f, u_range=, v_range=)`; `P.Mesh(vertices, faces)`; on axes `ax.plot_surface(lambda x, y: x*y)`. `Create` draws curves, lines, axes and formula surfaces on; a closed solid comes with `GrowFromCenter` or `FadeIn`.
 - **Colour that says something:** a formula's surface is coloured by its height, with thin lines along u and v, until you say otherwise: `color=P.BLUE` gives it one colour and no lines, `lines=(10, 36)` so many cells each way, `lines=False` none, `lines=P.SurfaceLines(color=P.RED, stroke_width=3)` others. `color_by="x"` or `"y"`, or `color_by=lambda u, v: ...`, any number that is a formula of u and v and may follow a value; `palette="viridis"` and `color_range=(low, high)` say which colour a number has. `P.Mesh(vertices, faces, color_by=numbers)` takes a number for each vertex, `vertex_colors=` a colour for each.
@@ -457,6 +458,31 @@ P.run(scene)
 - **A simulation** is `P.Rows.from_samples(fps, dict(place=positions, turn=turns), size=sizes)`, each array moment by row by numbers. Between two moments a copy goes straight on, or by its `velocity=` and `spin=` where they are among the samples: with them 24 a second look smooth. `there=` says which rows exist at a moment, and `time=.25*X.time()` plays it slowly.
 - **The whole field** is an object: move it, turn it, fade it, `P.FadeIn(field)`. One copy, `field[17]`, is there to be read: a label stands beside it, the camera follows it, `field[17].get_center()` places something else.
 - A row may read another, `nodes[r.start].place`, so that the edges of a network follow its nodes.
+
+### Scatter things over a surface
+
+`P.Rows.on(thing, count)` gives rows that lie on a solid, a mesh, a model, a formula's surface or a group of them, and stay on it as it moves, grows, bends or changes shape: hair, scales, grass, trees, rivets, drops, lights, brush strokes.
+
+```python
+import palladion as P
+from palladion import expr as X
+
+scene = P.Scene()
+hill = P.ParametricSurface(lambda u, v: (u, v, .5 * X.sin(.9 * u + X.time()) * X.cos(.8 * v)), u_range=(-4, 4), v_range=(-3, 3), color=P.GREEN_E)
+trees = P.Rows.on(hill, 260, gap=.22, up=P.OUT, size=lambda r: .7 + .6 * r.chance, where=lambda r: r.normal[2] > .85)
+wood = P.Copies(P.Cone(.08, .35, color=P.TEAL).shift(.17 * P.OUT), trees)
+ball = P.Sphere(radius=.7).move_to((0, 0, 1.8))
+hairs = P.Rows.on(ball, 9000, up=lambda r: r.normal + 1.1 * P.IN, tint=lambda r: P.interpolate_color(P.MAROON_A, P.MAROON_D, r.chance))
+fur = P.Copies(lambda r: P.Cone(.012, .24, color=r.tint).shift(.12 * P.OUT), hairs)
+scene.add(hill, wood, ball, fur)
+scene.play(ball.animate.shift(P.RIGHT), run_time=2)
+P.run(scene)
+```
+
+- **How many:** a count, or `gap=`, how near two may come, or both. A gap alone gives as many as fit. `where=` is a condition on the row, or a share from 0 to 1. Try a film with 300 and make it with 60,000: the first ones stay the same. `seed=` deals anew. **Places that you have** need no count: `at=points` takes the nearest on the thing to points of the scene, `uv=pairs` the places by the surface's own u and v, as `r.uv` has them: on a sphere u goes round and v from its lower pole to its upper, both from 0 to 1.
+- **How they stand:** along the normal, turned at random. `up=P.OUT` keeps trees upright on a slope, `up=lambda r: r.normal + P.IN` combs fur down, and `along=` says which way each one's x lies. A direction, `along=P.IN`, is laid in as the thing stands at that line and goes with it; `along="u"` or `"v"` runs along the surface's own, the grain of a plank or the veins of a leaf. A function of the row is of the scene at every moment. What is copied stands on its own origin, so shift a cone up by half its height. `offset=.02` lifts them all off the surface. On a leaf or a sail that is seen from both sides, `side=scene.camera` keeps them on the side that the camera is on.
+- **What a row has:** `place`, `normal`, `turn`, `uv`, `chance` (its own number from 0 to 1), `grown` (how much the thing has grown since that line), the thing's `value` and `color` there, and a simulation's own numbers by name, `r.foam`. `size=` is how large each is as the thing stands at that line, and it grows with the thing. State `place`, `turn` or `normal` and it takes the place of ours: `place=lambda r: r.place + r.chance * r.normal`.
+- **They go by the thing alone:** add both to the scene and move the thing. They lie on it as it stands at that line, so make the rows after it has its shape.
 
 ### Bend all of it at once
 

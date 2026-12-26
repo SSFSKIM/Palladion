@@ -2218,6 +2218,7 @@ class Surface(Node):
     # Where what its source puts at x, y, z goes, in its own space (package.fbs Surface.bend): three expressions of param(0) to
     # param(2). A mesh has it where its points are a `shape`'s.
     bend: tuple = ()
+    rounder = None  # of a round thing: how it is cut finer where the camera comes near it (three_d/roundness.py)
     whole = None  # a function's components from before it was drawn on bit by bit: what the default lamps are fitted to
     uvs = uvs2 = tangents = values = colors = None  # of a mesh, flat arrays
     # Of a mesh whose points are data over time (`core/shapes.py`): its record, and which of its values `color_by` "vertex" is.
