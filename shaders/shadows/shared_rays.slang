@@ -797,7 +797,7 @@ void csDown(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
         if (o >= f->list) continue;
         if ((o & 63u) == 0u) InterlockedAdd(g.own[kKeeps], 1u);
         const uint to = kOwnHead + 2u * o, left = bitsOf(asks), head = (marks & kSeenThrough) != 0u ? kOwnThrough : 0u;
-        g.own[to] = id.x | id.y << 16, g.own[to + 1u] = k | (some ? 1u << 7 : 0u) | mixed << 8;
+        g.own[to] = id.x | id.y << 16, g.own[to + 1u] = k | (some ? 1u << 7 : 0u) | mixed << 8 | bitsOf(high - low > .3 && width < 2.0 * max(side.x, side.y)) << 11;
         g.spare[asksAt(o)] = packLight(select(asks, float3(0.0), light));
         InterlockedAdd(g.own[kOwnSaid + 5u], countbits(left));
         InterlockedAdd(g.own[head + kOwnCount], countbits(left), n);
@@ -810,7 +810,7 @@ void csDown(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     }
 }
 // The queue of lamps, after the surfaces' two words each: where it is and which of its pixel's; and whether glass is about it, and of which
-// lamps an edge there is wide (Block::mixed). From the front those that
+// lamps an edge there is wide (Block::mixed) or narrower than two pixels. From the front those that
 // ask what is opaque alone, and from the back those that ask what is translucent too.
 uint queueAt(bool back, uint n) { return kOwnHead + 2u * g.frame->list + (back ? 3u * g.frame->list - 1u - n : n); }
 
@@ -830,7 +830,7 @@ void ownRays<let behind : bool>() {
 #endif
     const uint many = g.own[(back ? kOwnThrough : 0u) + kOwnCount], until = g.part.y != 0u ? g.part.x : ~0u;
     uint next = 0u, j = 0u, asked = 0u, asks = 0u, all = 0u, to = 0u;
-    bool alone = false;
+    bool alone = false;  // few that agree say too little
     Spot spot = {};
     float light = 0.0, lets = 1.0;
     Asked o = {}, by = {};
@@ -853,7 +853,8 @@ void ownRays<let behind : bool>() {
             }
             widen(p, x, what & 3u, s, spot.within);
             // In a wide edge a few rays that agree say little, and what neighbours would tell of it is lost here: as many as they have.
-            alone = (what >> (8u + j) & 1u) != 0u, asks = alone ? 64u : f->own;
+            // And an edge narrower than two pixels that cuts off a tenth of this one meets none of the first four: all of them there too.
+            alone = (what >> (8u + j) & 1u) != 0u, asks = alone ? 64u : f->own, alone = alone || (what >> (11u + j) & 1u) != 0u;
             all = asks + (back && !behind ? f->apart : 0u);
             asked = 0u, o = {}, by = {};
         }
