@@ -41,10 +41,10 @@ scene::Draw2 lit(scene::FieldUse f) {  // its first row at the frame's top
 double red(const auto& shot, int x, int y) { return shot[size_t(y * W + x)][0]; }
 
 TEST(Rest, ALongGroundTakesABoundedGrid) {
-  constexpr int side = 12288;
+  constexpr int side = 1 << 20;
   const auto rest = grid(1, side / 2, [](Point p) { return Point{p[0] + side / 2, p[1] + side / 2}; });
   Nets nets;
-  ASSERT_EQ(nets.add(*rest, {1, 0, 0, 1, 0, 0}, side, side), 1u);
+  ASSERT_EQ(nets.add(*rest, {1, 0, 0, 1, 0, 0}, side, side, 1920 * 1080), 1u);
   const auto& w = nets.placed[0].words;
   EXPECT_LT(w.size(), 1u << 20);
   EXPECT_NEAR(rest_at(w, side - 2, 1).x, side / 2 - 2, .01);
