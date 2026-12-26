@@ -67,15 +67,17 @@ def test_what_flows_is_sized_by_itself_at_any_line(film) -> None:
 
 def test_in_a_layer_an_edit_finds_the_whole_of_it(film) -> None:
     wire = line()
-    f = P.Flow(DOT(), along=wire, count=4, speed=1.5, full=False)
+    f = P.Flow(DOT(), along=wire, count=4, speed=1.5, full=False, offset=.7)
     layer, s = P.Layer(P.Group(wire, f)), P.Scene()
     s.add(layer)
     s.wait(.5)
     s.play(f.animate.set(speed=.5), run_time=.2)
     layer.scale(.5).to_edge(P.DOWN)
+    said = wire.get_center()
     s.wait(.2)
     got = film(s, **each(f), ends=ends(wire))
-    assert got["scene"] == pytest.approx(on_line(got), abs=1e-6)
+    assert np.asarray(said, float) == pytest.approx(got["ends"][-1].mean(0), abs=1e-6)
+    assert got["scene"][-1] - [0, .35, 0] == pytest.approx(on_line(got)[-1], abs=1e-6)
     assert np.linalg.norm(got["ends"][-1, 1] - got["ends"][-1, 0]) == pytest.approx(3)
 
 

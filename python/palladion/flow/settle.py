@@ -20,6 +20,7 @@ from palladion.core.nodes import Updater
 from palladion.core.reach import interval_frames
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import Expr, Op
+from palladion.mobject.animate import FLOWS
 from palladion.mobject.own_time import Word
 from palladion.mobject.values import fold, is_expr
 from palladion.timeline.presence import _subtree
@@ -28,12 +29,11 @@ from .start import Begins, stands
 from .ways import _refuse
 
 _AWAY = 1e30  # the rate of a flow that is not on the scene
-_ANY = [False]  # whether this process has made a Flow: until then no tree is searched for one
 
 
 def settle(compiler) -> None:
     """Settles every flow of the scene; asked once a compile, before what the scene reads is put on it."""
-    if not _ANY[0]:
+    if not FLOWS[0]:
         return
     stack, found, keepers = [compiler.core.root], [], set()
     while stack:

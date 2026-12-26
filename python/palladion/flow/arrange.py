@@ -74,7 +74,7 @@ def joints(tracks: list) -> Net:
             step = tracks[j].long / tracks[j].samples
             if d[i] > near + step / 2 or i == 0 and not tracks[j].way.closed:  # two that begin at one place begin together, neither on the other
                 continue
-            onto[k] = int(j), i, i >= tracks[j].samples - 1
+            onto[k] = int(j), _beside(tracks[j].there, first[k], i), i >= tracks[j].samples - 1
     for k in range(n):
         at, seen, above = k, {k}, []
         while at in onto and onto[at][0] not in seen:
@@ -87,7 +87,7 @@ def joints(tracks: list) -> Net:
         so_far = tracks[k].length
         for j, i in above:  # and how far those before it reach through this one
             net.phase[k] += i / tracks[j].samples * tracks[j].length
-            net.late[k] += tracks[j].distance[i]
+            net.late[k] += float(np.interp(i, np.arange(tracks[j].samples + 1), tracks[j].distance))
             so_far += i / tracks[j].samples * tracks[j].length
             net.after[j] = max(net.after[j], so_far - tracks[j].length)
         if k in onto:
@@ -100,6 +100,17 @@ def joints(tracks: list) -> Net:
                 net.group[net.group == k] = net.group[j]
         same.setdefault(tuple(np.round(first[k] / near)), []).append(k)
     return net
+
+
+def _beside(points: np.ndarray, at: np.ndarray, i: int) -> float:
+    """How many samples along a line the point `at` is, that is nearest to the sample `i` of them."""
+    found = []
+    for a in (i - 1, i):
+        if 0 <= a < len(points) - 1:
+            d = points[a + 1] - points[a]
+            share = float(np.clip((at - points[a]) @ d / max(float(d @ d), 1e-300), 0, 1))
+            found.append((float(np.linalg.norm(points[a] + share * d - at)), a + share))
+    return min(found)[1]
 
 
 def arrange(tracks: list, *, count, gap, at, evenly: bool, seed: int, size: float, size_across: float, width: bool, solid: bool, back: bool,

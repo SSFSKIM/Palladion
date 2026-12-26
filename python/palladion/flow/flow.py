@@ -13,6 +13,7 @@ from palladion.core import Tracker
 from palladion.core.nodes import Updater
 from palladion.expr import Expr
 from palladion.mobject import at_line
+from palladion.mobject.animate import FLOWS
 from palladion.mobject.frame import add, inverse, map_rows, mul
 from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.plain_reads import line
@@ -708,9 +709,7 @@ class Course:
     # -- as the whole is made ----------------------------------------------------------------------------------------------------
     def settle(self, flow: Flow) -> None:
         """The values of its own, and the frame of its node, once there is one."""
-        from . import settle
-
-        settle._ANY[0] = True
+        FLOWS[0] = True
         flow.node.course, self.seen = self, flow.node
         flow._pace, flow._leaving = self.pace, ValueTracker(1.0)
         flow.add(flow._pace, flow._leaving)
