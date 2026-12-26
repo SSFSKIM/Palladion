@@ -1,0 +1,310 @@
+"""Meshes as numbers, in the engine's axes (x to its left, y behind it, z up, metres), and what is asked of them all over this
+recipe: the nearest place on one, its colours, how it looks from a side, values spread over it, a cut along a smooth line."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+import numpy as np
+
+from ..bake import _nearest_on, opened
+from ..clean import cleaned, places
+from ..glb import Glb, textures
+from ..rays import Rays, across, dot, in_parts, unit
+
+OURS = np.array([[1.0, 0, 0], [0, 0, -1], [0, 1, 0]])  # glTF's axes to the engine's
+
+
+@dataclass
+class Surface:
+    points: np.ndarray  # (n, 3)
+    faces: np.ndarray  # (m, 3)
+    uv: np.ndarray  # (m, 3, 2) by corner, v downwards
+    pictures: dict[str, np.ndarray] = field(default_factory=dict)  # "colour" (h, w, 3), "rough" (h, w): 8 bits
+    bones: np.ndarray | None = None  # (n, bones)
+    shapes: dict[str, np.ndarray] = field(default_factory=dict)  # (n, 3) each
+
+    def by_point(self, value: np.ndarray) -> np.ndarray:
+        """Values of corners as the mean at each point."""
+        n, f = len(self.points), self.faces.ravel()
+        v = value.reshape(len(f), -1)
+        out = np.stack([np.bincount(f, v[:, k], n) for k in range(v.shape[1])], 1) / np.maximum(np.bincount(f, minlength=n), 1)[:, None]
+        return out if value.ndim > 2 else out[:, 0]
+
+    @property
+    def colours(self) -> np.ndarray:
+        """The colour at each point, sRGB from 0 to 1."""
+        return self.by_point(looked_up(self.pictures["colour"], self.uv)) / 255
+
+    def only(self, keep: np.ndarray, *values: np.ndarray):
+        """Some of its triangles, with the points that they need; and values of its points for those."""
+        used, faces = np.unique(self.faces[keep], return_inverse=True)
+        out = replace(self, points=self.points[used], faces=faces.reshape(-1, 3), uv=self.uv[keep], bones=None if self.bones is None else self.bones[used],
+                      shapes={k: v[used] for k, v in self.shapes.items()})
+        return (out, *(v[used] for v in values)) if values else out
+
+
+def read(path: Path) -> Surface:
+    """A mesh as a model made it: one skin, its points one where its texture coordinates part, without what is there twice or hangs loose."""
+    g = Glb.read(path)
+    points, faces, uv, pieces, shift = [], [], [], [], 0
+    worn = None
+    for d in g.drawn():
+        if not len(d.faces):
+            continue
+        a = d.primitive["attributes"]
+        points.append(d.points), faces.append((d.faces[:, ::-1] if d.mirrored else d.faces) + shift)
+        t = g.table(a["TEXCOORD_0"]).astype(float) if "TEXCOORD_0" in a else np.zeros((len(d.points), 2))
+        uv.append((t[d.faces[:, ::-1]] if d.mirrored else t[d.faces]))
+        pieces.append(np.full(len(d.faces), len(pieces)))
+        shift += len(d.points)
+        worn = worn if worn is not None else d.primitive.get("material")
+    points, faces, uv, piece = np.concatenate(points), np.concatenate(faces), np.concatenate(uv), np.concatenate(pieces)
+    m, _ = cleaned(points, faces, piece, piece * 0, clear=np.zeros(piece.max() + 1, bool), acts=True, faces_too=True, holes=0.0, shells=False, specks=0.03)
+    uv = np.where(m.turned[:, None, None], uv[m.source][:, ::-1], uv[m.source])
+    one = places(m.points)
+    _, first = np.unique(one, return_index=True)
+    out = Surface(m.points[first] @ OURS.T, one[m.faces], uv)
+    pictures = {}
+    if worn is not None:
+        for name, use in textures(g.doc["materials"][worn]):
+            t = g.doc["textures"][use["index"]]
+            source = t.get("source", next((e["source"] for e in t.get("extensions", {}).values() if "source" in e), None))
+            if source is not None and name in ("baseColorTexture", "metallicRoughnessTexture"):
+                pictures[name] = opened(g.picture(source))
+    out.pictures["colour"] = pictures["baseColorTexture"][..., :3] if "baseColorTexture" in pictures else np.full((4, 4, 3), 160, "u1")
+    if "metallicRoughnessTexture" in pictures:
+        out.pictures["rough"] = pictures["metallicRoughnessTexture"][..., 1]
+    return out.only(np.arange(len(out.faces)))
+
+
+# -- colours ------------------------------------------------------------------------------------------------------------------
+def looked_up(picture: np.ndarray, uv: np.ndarray) -> np.ndarray:
+    """A picture's values, 0 to 255, between the four points about each place."""
+    h, w = picture.shape[:2]
+    x, y = np.clip(uv[..., 0], 0, 1) * w - .5, np.clip(uv[..., 1], 0, 1) * h - .5
+    i, j = np.floor(x).astype(np.int64), np.floor(y).astype(np.int64)
+    a, b = (x - i)[..., None], (y - j)[..., None]
+    p = picture if picture.ndim == 3 else picture[..., None]
+    at = lambda j, i: p[np.clip(j, 0, h - 1), np.clip(i, 0, w - 1)].astype(float)  # noqa: E731
+    return (at(j, i) * (1 - a) + at(j, i + 1) * a) * (1 - b) + (at(j + 1, i) * (1 - a) + at(j + 1, i + 1) * a) * b
+
+
+_XYZ = np.array([[.4124, .3576, .1805], [.2126, .7152, .0722], [.0193, .1192, .9505]]).T / (.9505, 1, 1.089)
+
+
+def linear(c):
+    c = np.asarray(c, float)
+    return np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4)
+
+
+def lab(c: np.ndarray) -> np.ndarray:
+    """sRGB from 0 to 1 as CIE Lab, black to white 100."""
+    x = linear(c) @ _XYZ
+    f = np.where(x > .008856, np.cbrt(np.maximum(x, 0)), 7.787 * x + 16 / 116)
+    return np.stack([116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]), 200 * (f[..., 1] - f[..., 2])], -1)
+
+
+def rgb(v: np.ndarray) -> np.ndarray:
+    y = (v[..., 0] + 16) / 116
+    f = np.stack([y + v[..., 1] / 500, y, y - v[..., 2] / 200], -1)
+    x = np.where(f > 6 / 29, np.maximum(f, 0) ** 3, (f - 4 / 29) * 3 * (6 / 29) ** 2)
+    out = np.clip(x @ np.linalg.inv(_XYZ), 0, 1)
+    return np.where(out <= .0031308, 12.92 * out, 1.055 * out ** (1 / 2.4) - .055)
+
+
+# -- over a surface ---------------------------------------------------------------------------------------------------------------
+def step(x, low=0.0, high=1.0):
+    t = np.clip((np.asarray(x, float) - low) / (high - low), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def normals(points: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    n, c, f = len(points), np.repeat(across(points, faces), 3, 0), faces.ravel()
+    return unit(np.stack([np.bincount(f, c[:, k], n) for k in range(3)], 1))
+
+
+def edges(faces: np.ndarray) -> np.ndarray:
+    k = faces.shape[1]
+    e = np.sort(np.concatenate([faces[:, [i, (i + 1) % k]] for i in range(k)]), 1)
+    return np.unique(e[e[:, 0] != e[:, 1]], axis=0)
+
+
+def mean_of(faces: np.ndarray, n: int, long: np.ndarray | None = None):
+    """The matrix that gives each point the mean of its neighbours; ``long``: the points, whose near neighbours count more."""
+    from scipy.sparse import coo_matrix, diags
+
+    e = edges(faces)
+    w = np.ones(len(e)) if long is None else 1 / np.maximum(np.linalg.norm(long[e[:, 0]] - long[e[:, 1]], axis=1), 1e-6)
+    a = coo_matrix((np.r_[w, w], (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (n, n)).tocsr()
+    return diags(1 / np.maximum(np.asarray(a.sum(1)).ravel(), 1e-12)) @ a
+
+
+def smoothed(values: np.ndarray, mean, rounds: int) -> np.ndarray:
+    for _ in range(rounds):
+        values = .5 * values + .5 * (mean @ values)
+    return values
+
+
+def filled(values: np.ndarray, unknown: np.ndarray, mean) -> np.ndarray:
+    """Values where they are ``unknown``, as a skin of soap hangs between those around."""
+    from scipy.sparse import identity
+    from scipy.sparse.linalg import splu
+
+    q, out = np.flatnonzero(unknown), values.astype(float).copy()
+    if len(q):
+        g = (identity(len(out)) * 1.0001 - mean).tocsr()[q]
+        out[q] = 0
+        out[q] = splu(g[:, q].tocsc()).solve(-np.asarray(g @ out))
+    return out
+
+
+class Near:
+    """The nearest place on a surface to a point: which triangle, and the shares of its three corners."""
+
+    def __init__(self, points: np.ndarray, faces: np.ndarray, normal: np.ndarray | None = None):
+        from scipy.spatial import cKDTree
+
+        self.points, self.faces, self.normal = points, faces, normal
+        self.tree = cKDTree(points[faces].mean(1))
+
+    def __call__(self, q: np.ndarray, among: int = 10, facing: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+        """``facing``: which way the skin at ``q`` looks; what looks the other way is another skin."""
+        among = min(among, len(self.faces))
+
+        def some(s: slice):
+            p = q[s]
+            _, near = self.tree.query(p, k=among)
+            near = near.reshape(-1)
+            a, b, far = _nearest_on(self.points[self.faces[near]], np.repeat(p, among, 0))
+            if facing is not None:
+                far = far + 10 * (dot(self.normal[near], np.repeat(facing[s], among, 0)) < .1)
+            best = far.reshape(-1, among).argmin(1) + np.arange(len(p)) * among
+            return near[best], a[best], b[best]
+
+        parts = in_parts(some, len(q), 1 << 15)
+        if not parts:
+            return np.zeros(0, np.int64), np.zeros((0, 3))
+        f, a, b = (np.concatenate(c) for c in zip(*parts))
+        return f, np.stack([1 - a - b, a, b], 1)
+
+    def at(self, values: np.ndarray, found: tuple[np.ndarray, np.ndarray]) -> np.ndarray:
+        """Values of the surface's points at places that were found."""
+        f, share = found
+        v = values[self.faces[f]]
+        return (v * (share if v.ndim == 2 else share[..., None])).sum(1)
+
+
+class View:
+    """What is seen of surfaces from in front, straight, or ``turn`` degrees round to its left: ``wide`` metres about ``middle``."""
+
+    def __init__(self, surfaces: list[Surface], middle, wide: float, size: int = 1024, turn: float = 0.0, *, back: bool = False, rays: Rays | None = None, tilt: float = 0.0):
+        a, t = np.radians(turn), np.radians(tilt)
+        across_, ahead = np.array([np.cos(a), np.sin(a), 0]), np.array([-np.sin(a), np.cos(a), 0])
+        up = np.array([0, 0, 1.0])
+        ahead, up = np.cos(t) * ahead + -np.sin(t) * up, np.cos(t) * up + np.sin(t) * ahead
+        if back:
+            across_, ahead = -across_, -ahead
+        self.axes, self.middle, self.k, self.size = np.stack([across_, ahead, up]), np.asarray(middle, float), size / wide, size
+        self.surfaces, shift = surfaces, np.cumsum([0, *(len(s.points) for s in surfaces)])
+        self.points = np.concatenate([s.points for s in surfaces])
+        self.faces = np.concatenate([s.faces + k for s, k in zip(surfaces, shift)])
+        self.of = np.repeat(np.arange(len(surfaces)), [len(s.faces) for s in surfaces])
+        self.rays = rays or Rays(self.points, self.faces)
+        far = 4 * float(np.linalg.norm(np.ptp(self.points, axis=0)))
+        y, x = np.mgrid[:size, :size]
+        start = self.middle + ((x.ravel() + .5 - size / 2) / self.k)[:, None] * across_ - ((y.ravel() + .5 - size / 2) / self.k)[:, None] * up - far * ahead
+        hit = self.rays.cast(start, np.broadcast_to(ahead, start.shape))
+        self.face, self.share, self.far = hit.face, np.stack([1 - hit.second - hit.third, hit.second, hit.third], 1), hit.far - far
+
+    def pixels(self, points: np.ndarray) -> np.ndarray:
+        q = (points - self.middle) @ self.axes.T
+        return np.stack([self.size / 2 + q[..., 0] * self.k, self.size / 2 - q[..., 2] * self.k, q[..., 1]], -1)
+
+    def picture(self, light: float = .45, ground: int = 150) -> np.ndarray:
+        on = np.flatnonzero(self.face >= 0)
+        f, s = self.face[on], self.share[on]
+        c, first = np.zeros((len(on), 3)), 0
+        for i, surface in enumerate(self.surfaces):
+            k = self.of[f] == i
+            c[k] = looked_up(surface.pictures["colour"], (surface.uv[f[k] - first] * s[k][..., None]).sum(1))
+            first += len(surface.faces)
+        n = unit((normals(self.points, self.faces)[self.faces[f]] * s[..., None]).sum(1))
+        lamp = unit(np.array([-.4, -.8, .45]) @ self.axes)
+        shade = 1 - light + light * 1.35 * np.clip(np.abs(n @ self.axes[1]) * .35 + .65 * np.clip(n @ lamp, 0, 1), 0, 1)
+        out = np.full((self.size ** 2, 3), float(ground))
+        out[on] = c * shade[:, None]
+        return np.clip(out, 0, 255).astype(np.uint8).reshape(self.size, self.size, 3)
+
+    def lift(self, pixels: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The places that pixels show, which triangle each is on, and how many pixels off the nearest one shown lay."""
+        from scipy.ndimage import distance_transform_edt
+
+        d, (j, i) = distance_transform_edt((self.face < 0).reshape(self.size, self.size), return_indices=True)
+        x, y = (np.clip(np.round(pixels[:, k] - .5).astype(int), 0, self.size - 1) for k in (0, 1))
+        at = j[y, x] * self.size + i[y, x]
+        return (self.points[self.faces[self.face[at]]] * self.share[at][..., None]).sum(1), self.face[at], d[y, x]
+
+
+def seen(points: np.ndarray, faces: np.ndarray, rays: Rays | None = None, ways: int = 40, off: float = 1e-4) -> np.ndarray:
+    """The share of the sky over each point that can be seen from it: 0 inside a mouth, a sleeve, a skull."""
+    n, rays = normals(points, faces), rays or Rays(points, faces)
+    rng = np.random.default_rng(0)
+    out = np.zeros(len(points))
+    for w in unit(rng.normal(size=(ways, 3))):
+        d = unit(n * 1.02 + w)
+        out += rays.free(points + n * off, d)
+    return out / ways
+
+
+def sliced(s: Surface, level: np.ndarray, *values: np.ndarray):
+    """A surface cut along the line where ``level``, a number for each point, is 0, so that the line is smooth and not one of its old edges.
+    New points come after the old ones. Also ``level`` and other values of its points, as far as the new ones have them."""
+    g, f, uv = level.astype(float).copy(), s.faces, s.uv
+    e = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
+    for a, b in (e.T, e[:, ::-1].T):  # a line that passes beside a point goes through it
+        k = (g[a] * g[b] < 0) & (np.abs(g[a]) < .15 * np.abs(g[a] - g[b]))
+        g[a[k]] = 0
+    sign = np.sign(g)[f]
+    lone, half = np.full(len(f), -1), np.full(len(f), -1)
+    for i in range(3):
+        a, b, c = sign[:, i], sign[:, (i + 1) % 3], sign[:, (i + 2) % 3]
+        lone[(a * b < 0) & (a * c < 0)] = i
+        half[(a == 0) & (b * c < 0)] = i
+    n, keys = len(s.points), []
+
+    def turned(i, k):
+        r = (np.arange(3)[None] + i[k][:, None]) % 3
+        return np.take_along_axis(f[k], r, 1).T, np.take_along_axis(uv[k], r[..., None], 1).transpose(1, 0, 2)
+
+    def between(a, ua, b, ub):
+        key = np.minimum(a, b) * n + np.maximum(a, b)
+        keys.append(key)
+        w = (g[a] / (g[a] - g[b]))[:, None]
+        return -1 - key, ua * (1 - w) + ub * w
+
+    stay = (lone < 0) & (half < 0)
+    out, places_ = [f[stay]], [uv[stay]]
+    k = np.flatnonzero(lone >= 0)
+    (a, b, c), (ua, ub, uc) = turned(lone, k)
+    (p, up), (q, uq) = between(a, ua, b, ub), between(a, ua, c, uc)
+    for t, u in (((a, p, q), (ua, up, uq)), ((p, b, c), (up, ub, uc)), ((p, c, q), (up, uc, uq))):
+        out.append(np.stack(t, 1)), places_.append(np.stack(u, 1))
+    k = np.flatnonzero(half >= 0)
+    (a, b, c), (ua, ub, uc) = turned(half, k)
+    p, up = between(b, ub, c, uc)
+    for t, u in (((a, b, p), (ua, ub, up)), ((a, p, c), (ua, up, uc))):
+        out.append(np.stack(t, 1)), places_.append(np.stack(u, 1))
+    f, uv = np.concatenate(out), np.concatenate(places_)
+    keys = np.unique(np.concatenate(keys))
+    x, y = keys // n, keys % n
+    w = g[x] / np.where(g[x] == g[y], 1, g[x] - g[y])
+    f = np.where(f < 0, n + np.searchsorted(keys, -1 - f), f)
+
+    def more(v):
+        t = w.reshape(-1, *[1] * (v.ndim - 1))
+        return np.concatenate([v, v[x] & v[y] if v.dtype == bool else v[x] * (1 - t) + v[y] * t])
+
+    new = replace(s, points=more(s.points), faces=f, uv=uv, bones=None if s.bones is None else more(s.bones), shapes={k: more(v) for k, v in s.shapes.items()})
+    return new, np.concatenate([g, np.zeros(len(keys))]), *(more(v) for v in values)

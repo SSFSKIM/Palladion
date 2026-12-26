@@ -1,0 +1,185 @@
+"""The plain person: MakeHuman's face, with the shapes that its artists gave it, teeth, a tongue, two eyes and two hands (CC0,
+``person.npz``, written by ``scripts/make_person_data.py``). Whatever acts is made right here once, on this one face whose eyes are
+true balls, and only then laid on others: ``Face`` is the dense skin of it with its lids posed as an eye asks, ``fit.py`` lays it on."""
+
+from __future__ import annotations
+
+import functools
+from pathlib import Path
+
+import numpy as np
+
+from ..rays import dot, unit
+from .surface import Near, filled, mean_of, normals, step
+
+LIDS = {"left": ([263, 466, 388, 387, 386, 385, 384, 398, 362], [263, 249, 390, 373, 374, 380, 381, 382, 362]),
+        "right": ([33, 246, 161, 160, 159, 158, 157, 173, 133], [33, 7, 163, 144, 145, 153, 154, 155, 133])}  # upper and lower, from the outer corner
+IRIS = {"left": range(473, 478), "right": range(468, 473)}
+BROWS = {"left": ([300, 293, 334, 296, 336], [276, 283, 282, 295, 285]), "right": ([70, 63, 105, 66, 107], [46, 53, 52, 65, 55])}  # upper and lower edge, from outside
+OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127,
+        162, 21, 54, 103, 67, 109]
+LIPS_IN = [78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191]
+LIPS_OUT = [61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185]
+MEET = [(191, 95), (80, 88), (81, 178), (82, 87), (13, 14), (312, 317), (311, 402), (310, 318), (415, 324)]  # upper and lower
+SIDES = ("left", "right")
+
+
+@functools.cache
+def data() -> dict[str, np.ndarray]:
+    with np.load(Path(__file__).with_name("person.npz"), allow_pickle=False) as z:
+        return {k: z[k] for k in z.files}
+
+
+def moves(name: str, of: str = "") -> np.ndarray:
+    """How far each point goes with a shape: of the skin, or of the ``teeth/`` or ``tongue/``."""
+    d = data()
+    out = np.zeros((len(d[f"{of}points"]), 3))
+    out[d[f"{of}{name}.at"]] = d[f"{of}{name}.by"] * 1e-5
+    return out
+
+
+def three(quads: np.ndarray) -> np.ndarray:
+    t = np.concatenate([quads[:, :3], quads[:, [0, 2, 3]]])
+    return t[(t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 2] != t[:, 0])]
+
+
+def finer(quads: np.ndarray, uv: np.ndarray):
+    """Each face in four with the new points on a smooth skin (Catmull and Clark's; its edge stays): the matrix from the old points
+    to the new, the faces, and their corners' places in a picture."""
+    from scipy.sparse import coo_matrix, diags, identity
+
+    n = int(quads.max()) + 1
+    e = np.concatenate([np.stack([quads[:, i], quads[:, (i + 1) % 4]], 1) for i in range(4)])
+    u, back, times = np.unique(np.sort(e, 1), axis=0, return_inverse=True, return_counts=True)
+    back, mid = back.reshape(4, -1).T + n, n + len(u) + np.arange(len(quads))
+    m = n + len(u) + len(quads)
+    rows = np.concatenate([np.arange(n), np.repeat(n + np.arange(len(u)), 2), np.repeat(mid, 4)])
+    cols, much = np.concatenate([np.arange(n), u.ravel(), quads.ravel()]), np.concatenate([np.ones(n), np.full(2 * len(u), .5), np.full(4 * len(quads), .25)])
+    first = coo_matrix((much, (rows, cols)), (m, n)).tocsr()
+    new = np.concatenate([np.stack([quads[:, i], back[:, i], mid, back[:, i - 1]], 1) for i in range(4)])
+    centre = uv.mean(1)
+    where = np.concatenate([np.stack([uv[:, i], (uv[:, i] + uv[:, (i + 1) % 4]) / 2, centre, (uv[:, i] + uv[:, i - 1]) / 2], 1) for i in range(4)])
+    k = np.bincount(new.ravel(), minlength=m)
+    a = coo_matrix((np.ones(new.size), (new.ravel(), np.repeat(np.arange(len(new)), 4))), (m, len(new))).tocsr()
+    a = diags(1 / np.maximum(k, 1)) @ a @ (a.T / 4)
+    edge = np.zeros(m, bool)
+    rim = np.flatnonzero(times == 1)
+    edge[u[rim].ravel()] = edge[n + rim] = True
+    w = np.where(edge | (k == 0), 0, 4 / np.maximum(k, 1))
+    return ((identity(m) + diags(w) @ (a - identity(m))) @ first).tocsr(), new, where
+
+
+class Lids:
+    """One eye of the plain face: its ball, and the skin round it by where it is about the line from corner to corner: how far along that line, how
+    high (an angle about it) and how far from it. A lid turns about that line and lies on the ball where it covers it."""
+
+    def __init__(self, face: "Face", k: int):
+        d = data()
+        self.c, self.r = d["balls"][k, :3].astype(float), float(d["balls"][k, 3])
+        near = Near(face.points, face.three)
+        up, low = (near.at(face.points, near((d["points"][d["rims"][2 * k + i]] * d["rims_share"][2 * k + i][..., None]).sum(1))) for i in (0, 1))
+        self.a = unit((up[-1] + low[-1] - up[0] - low[0]) / 2)
+        f = np.array([0, -1.0, 0])
+        self.f = unit(f - self.a * (self.a @ f))
+        u = np.array([0, 0, 1.0])
+        self.u = unit(u - self.a * (self.a @ u) - self.f * (self.f @ u))
+        self.ends = 0.0, 1.0
+        a, b = (np.mean([self.polar(x[[i]])[0][0] for x in (up, low)]) for i in (0, -1))
+        self.ends = a, b - a
+        self.t = np.linspace(-.4, 1.4, 91)
+        self.high, self.low = (self.rim(x) for x in (up, low))
+        marks = np.concatenate([face.marks_of(BROWS[SIDES[k]][1])])
+        t, h, _ = self.polar(marks)
+        o = np.argsort(t)
+        self.brow = np.maximum(np.interp(self.t, t[o], h[o]), self.high + .35)  # nothing of the skin over it moves with the lid
+
+    def polar(self, x):
+        v = x - self.c
+        y, z = v @ self.f, v @ self.u
+        return (v @ self.a - self.ends[0]) / self.ends[1], np.arctan2(z, y), np.hypot(y, z)
+
+    def back(self, t, h, rho):
+        s = self.ends[0] + t * self.ends[1]
+        return self.c + s[:, None] * self.a + (rho * np.cos(h))[:, None] * self.f + (rho * np.sin(h))[:, None] * self.u
+
+    def rim(self, line):
+        """A lid's edge as an angle at each of ``self.t``."""
+        t, h, _ = self.polar(line)
+        o = np.argsort(t)
+        return np.interp(self.t, t[o], h[o])
+
+    def made(self, face: "Face", name: str) -> None:
+        """Takes up the skin that goes with its lids, at rest and shut."""
+        x, shut = face.points, face.points + face.shape(f"eyeBlink{name}")
+        self.on = np.flatnonzero((np.linalg.norm(x - self.c, axis=1) < 3.4 * self.r) & ((x - self.c) @ self.f > -.6 * self.r))
+        on = self.on
+        self.x, self.soft = x[on], step(3.4 - np.linalg.norm(x[on] - self.c, axis=1) / self.r, 0, .8)
+        self.t0, self.h0, self.rho0 = self.polar(self.x)
+        at = lambda v: np.interp(self.t0, self.t, v)  # noqa: E731
+        self.under = self.h0 < (at(self.high) + at(self.low)) / 2
+        lining = face.lining[on] > .5
+        self.goes = step(face.lining[on], .1, .6)  # what lies behind a lid goes with its edge
+        size = np.linalg.norm(self.x - self.c, axis=1) / self.r
+        self.least = np.where(lining, 1.004, np.clip(size, 1.012, 1.045))
+        self.polar1 = self.polar(self.outside(shut[on], np.where(lining, 1.004, 1.045)))
+        k = np.flatnonzero(np.abs(self.h0 - at(self.high)) < .06)  # the edge of the upper lid, shut
+        k = k[~self.under[k]]
+        self.meets = np.minimum(self._line(self.polar1[0][k], self.polar1[1][k]), self.high)
+
+    def _line(self, t, h):
+        """The mean of angles along the lid."""
+        w = np.exp(-((self.t[:, None] - t) / .03) ** 2) + 1e-9
+        return (w * h).sum(1) / w.sum(1)
+
+    def posed(self, high, low, shut: float = 0.0) -> np.ndarray:
+        """The skin round the eye with the upper lid's edge at the angles ``high`` and the lower one's at ``low`` (over ``self.t``), and from there ``shut``."""
+        at = lambda v: np.interp(self.t0, self.t, v)  # noqa: E731
+        closes = np.clip((self.high - high) / np.maximum(self.high - self.meets, .05), 0, .8)
+        a = at(closes + shut * (1 - closes))
+        up = at(np.maximum(high - self.high, 0)) * (1 - shut) * (1 - step((self.h0 - at(self.high)) / np.maximum(at(self.brow - self.high), .1), .0, 1.0) * (1 - self.goes))
+        down = at(low - self.low) * (1 - shut) * (1 - step((at(self.low) - self.h0) / .8) * (1 - self.goes))
+        t1, h1, rho1 = self.polar1
+        t, h, rho = (p + a * (q - p) for p, q in zip((self.t0, self.h0, self.rho0), (t1, h1, rho1)))
+        h = h + np.where(self.under, down, up) * self.soft
+        x = self.back(t, h, rho)
+        return self.outside(x, self.least + (1.045 - self.least) * np.clip(a, 0, 1) * (self.least > 1.01))
+
+    def outside(self, x, least):
+        """Points kept out of the ball, ``least`` of its size from its middle."""
+        v = x - self.c
+        d = np.sqrt(dot(v, v))
+        go = (d < least * self.r) & (v @ self.f > -.2 * self.r)
+        return np.where(go[:, None], self.c + v * (least * self.r / np.maximum(d, 1e-9))[:, None], x)
+
+
+class Face:
+    """The plain face as a dense skin, and all that its lids do."""
+
+    def __init__(self, levels: int = 2):
+        d = data()
+        self.coarse = d["points"].astype(float)
+        on = d["part"] == 1
+        quads, uv = d["faces"][on].astype(np.int64), d["uv"][d["uv_of"][on]].astype(float)
+        self.used, quads = np.unique(quads, return_inverse=True)
+        quads, m = quads.reshape(-1, 4), None
+        for _ in range(levels):
+            s, quads, uv = finer(quads, uv)
+            m = s if m is None else s @ m
+        self.matrix, self.quads, self.uv = m, quads, uv
+        self.points = m @ self.coarse[self.used]
+        self.three = three(quads)
+        soft = lambda name: np.asarray(m @ d[name][self.used].astype(float))  # noqa: E731
+        self.inner, self.lining, self.edge = soft("inner") > .5, soft("lining"), soft("edge")
+        self.mean = mean_of(quads, len(self.points))
+        self.marks = d["marks"], d["marks_share"].astype(float)
+        self.eyes = [Lids(self, k) for k in (0, 1)]
+        for e, name in zip(self.eyes, ("Left", "Right")):
+            e.made(self, name)
+
+    def marks_of(self, which=slice(None), points=None) -> np.ndarray:
+        """Where the detector's marks lie on it."""
+        corner, share = self.marks
+        return ((self.coarse if points is None else points)[corner[which]] * share[which][..., None]).sum(1)
+
+    def shape(self, name: str) -> np.ndarray:
+        return self.matrix @ moves(name)[self.used]
