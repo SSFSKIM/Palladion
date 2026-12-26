@@ -306,7 +306,6 @@ static const uint kOwnCount = 4u, kOwnRest = 5u, kOwnGiven = 6u;  // of `own`, a
 static const uint kMissing = 8u;                                  // and csMissing's, with how many it has
 static const uint kKnotsLeft = 12u;                               // and csKnotsLeft's
 
-
 uint2 size() { return uint2(g.frame->camera.width, g.frame->camera.height); }
 uint2 blocks() { return (size() + 3u) / 4u; }
 uint2 tilesOf() { return (size() + 7u) / 8u; }
@@ -374,15 +373,6 @@ Found foundAt(uint at) {
 }
 #endif
 #ifndef KEEP
-// What a knot is, by four bits: it has light; what moves changes that unevenly between the key views; it changes evenly about
-// it, by Taken::even; and it asked for itself.
-static const uint kKnot = 1u, kUnevenKnot = 2u, kKnotEven = 4u, kKnotAsked = 8u;
-uint2* knotAt(uint2 k) { return (uint2*)g.work + 4u + k.y * knotsOf().count().x + k.x; }
-uint2* missing() { return knotAt(uint2(0u, knotsOf().count().y)); }
-uint2* left() { return missing() + size().x * size().y + g.frame->room; }
-uint* drawAt(uint2 k) { return (uint*)(left() + size().x * size().y + g.frame->room) + k.y * knotsOf().count().x + k.x; }
-uint* askHead() { return (uint*)g.work + 4u; }
-uint* knotsThatAsk() { return drawAt(uint2(0u, knotsOf().count().y)); }
 float4 productAt(int2 p, uint index) {
     if (index != kFirstSurface) return roomFor(index) ? aroundOf(g.rest[index].xy) : 0.0;
     if (isBetween(p)) {
@@ -813,7 +803,6 @@ Taken takenAt<let Quick : bool>(uint2 id, Surface s, out Stood stood) {
     if (!s.lit) return o;
     const Spot spot = spotOf(id, s);
     const uint draw = drawOf(s);
-    stood.draw = draw;
     if ((f->flags & kFront) != 0u) {
         float3 at = spot.at, flat = spot.flat;
         carried(draw, s.triangle, at, flat);
@@ -845,7 +834,7 @@ Taken takenAt<let Quick : bool>(uint2 id, Surface s, out Stood stood) {
     const float u = (1.0 - t) / max(a.found, 1e-6), v = t / max(b.found, 1e-6);
     o.even = (!first || a.even) && (!second || b.even);
     o.light = a.light * u + b.light * v, o.opens = plus(times(a.opens, u), b.opens, v);
-    stood.at[0] = spot.at, stood.flat[0] = spot.flat, stood.second = t;
+    stood.at[0] = spot.at, stood.flat[0] = spot.flat, stood.second = t, stood.draw = draw;
     [ForceUnroll] for (uint k = 0; k < 2; ++k) stood.at[k + 1u] = there[k].at, stood.flat[k + 1u] = there[k].flat;
     return o;
 }
@@ -967,15 +956,21 @@ Says uneven(Stood s) {
 // or lie where the light changes unevenly from a knot to the next. Those, and the surfaces behind a pixel's first, are listed
 // and look for themselves in csMissing. Both ask the key views' patches alone, and list what those don't tell: csKnotsLeft
 // and csLeft then read the views themselves, which costs many times as much a place. What any of them finds stands while no
-// mover is near: csUneven comes after each two and says where one is. A knot that finds nothing, or that a mover makes uneven,
-// asks for itself in csAskKnots, by as many rays as a block of pixels has together, and stands then as any other.
-//   work: the heads of what csMissing leaves, a dispatch's arguments and how many (the knots' is in `own`), and of the knots
-//   that ask; a knot's surface,
-//   k's first word and its second with what it is in the four upper bits, or 0: none that light falls on; then the pixels that look for
+// mover is near: csUneven comes after each two and says where one is.
+//   work: the head of what csMissing leaves, a dispatch's arguments and how many (the knots' is in `own`); a knot's surface,
+//   k's first word and its second with what it is in the four upper bits, or 0: nothing; then the pixels that look for
 //   themselves, and what is left of the knots, then of those: pixel, or knot, and surface, 8 bytes each; then the knots' draws,
-//   and which of them ask, a word each
+//   a word each
 //   doubts: a dispatch's arguments and how many; and what csUneven is to ask about, 8 bytes each (doubt)
+static const uint kKnot = 1u, kUnevenKnot = 2u, kKnotEven = 4u;  // a mover is near the second, and what lies about it asks; Taken::even
 uint* leftHead(bool knots) { return knots ? g.own + kKnotsLeft : (uint*)g.work; }
+uint2* knotAt(uint2 k) { return (uint2*)g.work + 2u + k.y * knotsOf().count().x + k.x; }
+uint2* missing() {
+    const uint2 n = knotsOf().count();
+    return (uint2*)g.work + 2u + n.x * n.y;
+}
+uint2* left() { return missing() + size().x * size().y + g.frame->room; }
+uint* drawAt(uint2 k) { return (uint*)(left() + size().x * size().y + g.frame->room) + k.y * knotsOf().count().x + k.x; }
 uint2* doubted() { return (uint2*)(g.doubts + 4u); }
 void leave(bool knots, uint2 what) {
     uint* head = leftHead(knots);
@@ -986,17 +981,6 @@ void leave(bool knots, uint2 what) {
         head[1] = head[2] = 1u;
     }
     left()[o] = what;
-}
-void askKnot(uint2 at, uint is) {
-    uint o;
-    InterlockedAdd(askHead()[3], 1u, o);
-    if ((o & 63u) == 0u) {
-        InterlockedAdd(askHead()[0], 1u);
-        askHead()[1] = askHead()[2] = 1u;
-    }
-    knotsThatAsk()[o] = at.x | at.y << 16;
-    uint2* k = knotAt(at);
-    k->y = k->y & 0xfffffffu | (kKnot | kKnotAsked | is) << 28;
 }
 // What a group is in doubt about, in one stretch of the list: what csUneven's groups ask about is then near one another, and so
 // are the movers near any of it. A pixel; and its surface, four bits, whether it is a knot, and Stood's `second` and `apart`,
@@ -1033,13 +1017,12 @@ bool knot<let Quick : bool>(uint2 at, out Stood stood) {  // whether a mover may
     const Surface s = surfaceIn(x, int2(p), 0u);
     if (!s.lit) return false;
     const Taken t = takenAt<Quick>(p, s, stood);
-    const bool has = t.light.x >= 0.0;
-    *knotAt(at) = uint2(x.first.x, x.first.y & 0xfffffffu | (has ? kKnot | (t.even ? kKnotEven : 0u) : 0u) << 28);
+    if (Quick && t.unknown) leave(true, uint2(at.x | at.y << 16, 0u));
+    if (t.light.x < 0.0) return false;
+    *to = uint4(packAround(t.light), packOpens(t.opens));
+    *knotAt(at) = uint2(x.first.x, x.first.y & 0xfffffffu | (kKnot | (t.even ? kKnotEven : 0u)) << 28);
     if (g.frame->boxes != 0u) *drawAt(at) = stood.draw;
-    if (has) *to = uint4(packAround(t.light), packOpens(t.opens));
-    else if (Quick && t.unknown) leave(true, uint2(at.x | at.y << 16, 0u));
-    else askKnot(at, 0u);
-    return has;
+    return true;
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -1103,8 +1086,8 @@ void csUneven(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     const Says says = uneven(stood);
     if (says == Says::Nothing) return;
     if ((what.y & 16u) != 0u) {
-        if (says == Says::Asks) askKnot(px / kApart, kUnevenKnot);
-        else knotAt(px / kApart)->y &= ~(kKnotEven << 28);
+        uint2* k = knotAt(px / kApart);
+        k->y = says == Says::Asks ? k->y & 0xfffffffu | kUnevenKnot << 28 : k->y & ~(kKnotEven << 28);
     } else if (says == Says::Asks) {
         waits(px, index);
     }
@@ -1158,7 +1141,7 @@ void csApart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
                 continue;
             }
             even = even && (k.y >> 28 & kKnotEven) != 0u;
-            flat = flat && (k.y ^ one.y) << 4 == 0u && abs(along(m, float2((low + on) * kApart) + .5, asfloat(k.x)) - m.at) * m.tolerance < .5;
+            flat = flat && (k.y ^ one.y) << 2 == 0u && abs(along(m, float2((low + on) * kApart) + .5, asfloat(k.x)) - m.at) * m.tolerance < .5;
             const float4 v = aroundOf(knotsOf().knot(low + on).xy);
             least = min(least, v), most = max(most, v);
         }
@@ -1224,7 +1207,7 @@ uint besideKnot(uint2 id, uint2 key, uint draw) {
         const uint2 at = low + uint2(c & 1u, c >> 1);
         if (any(at >= n)) continue;
         const uint2 k = *knotAt(at);
-        if ((k.y >> 28 & 3u) > says && *drawAt(at) == draw && ((k.y >> 28 & kKnotAsked) == 0u || (k.y >> 28 & kUnevenKnot) != 0u) && abs(along(m, float2(at * kApart) + .5, asfloat(k.x)) - m.at) * m.tolerance <= 4.0 && dot(fromOctahedral(k.y, 14), m.flat) >= .8) says = k.y >> 28 & 3u;
+        if (k.y != 0u && *drawAt(at) == draw && abs(along(m, float2(at * kApart) + .5, asfloat(k.x)) - m.at) * m.tolerance <= 4.0 && dot(fromOctahedral(k.y, 14), m.flat) >= .8) says = max(says, k.y >> 28 & 3u);
     }
     return says;
 }
@@ -1233,7 +1216,7 @@ bool look<let Quick : bool>(uint2 what, uint2 px, out Stood stood) {  // whether
     const Pixel x = pixelAt(int2(px));
     const Surface s = surfaceIn(x, int2(px), what.y);
     const uint says = g.frame->boxes != 0u && s.lit ? besideKnot(px, keyIn(x, what.y), drawOf(s)) : 0u;
-    if ((says & kUnevenKnot) != 0u) {
+    if (says == kUnevenKnot) {
         waits(px, s.index);
         return false;
     }
@@ -1579,18 +1562,6 @@ void csAskFresh(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at
     if (inList(group.x, kAsk, g.part)) askTile<Ask::Fresh>(tileAt(kAsk, group.x), lane.xy, at);
 }
 
-// A knot that has no light yet, by the rays of a block of pixels.
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void csAskKnots(uint3 id : SV_DispatchThreadID) {
-    id.x += 64u * g.part.x;
-    if (id.x >= askHead()[3]) return;
-    const uint w = knotsThatAsk()[id.x];
-    const uint2 at = uint2(w & 0xffffu, w >> 16), p = at * kApart;
-    const Surface s = surfaceIn(pixelAt(int2(p)), int2(p), 0u);
-    const Rays r = rayed(spotOf(p, s), 0u, 16u * g.frame->rays);
-    knotted()[knotsOf().first() + at.y * knotsOf().count().x + at.x] = uint4(packAround(settled(r.sum, s.normal.z)), packOpens(settledOpens(r.sum)));
-}
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csEdges(uint3 id : SV_DispatchThreadID) {

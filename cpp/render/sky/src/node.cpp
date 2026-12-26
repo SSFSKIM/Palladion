@@ -60,7 +60,7 @@ static_assert(sizeof(Push) == shaders::push::around::g::size && sizeof(PushKeep)
               sizeof(PushTake) == shaders::push::around_take::g::size);
 // around.slang's: a band of the surfaces that ask for themselves is a dispatch, and has its arguments in the head of `own`.
 constexpr U kBands = 16, kFrameBands = 4;
-constexpr A kTilesHead = 64, kReportBytes = 64, kOwnHead = kReportBytes + 16 * kBands, kWorkHead = 32, kDoubtsHead = 16;  // bytes
+constexpr A kTilesHead = 64, kReportBytes = 64, kOwnHead = kReportBytes + 16 * kBands, kWorkHead = 16, kDoubtsHead = 16;  // bytes
 constexpr U kOwnCount = 4, kOwnRest = 5;     // words of the latter
 constexpr U kCellSide = 4, kCellBytes = 2 * 32, kPixelBytes = 24;
 constexpr U kKeptWords = 6;                  // of one of a key view's other surfaces
@@ -82,7 +82,7 @@ struct Step {
 };
 constexpr U kList = 1000;
 using rays::parts::Over;
-constexpr U kAsk = kList, kEdge = kList + 16, kNear = kList + 32, kMissing = kList + 32, kKnotsLeft = kList + 48, kLeft = kList, kAskKnots = kList + 16;  // of `own` twice, and of `work` twice
+constexpr U kAsk = kList, kEdge = kList + 16, kNear = kList + 32, kMissing = kList + 32, kKnotsLeft = kList + 48, kLeft = kList;  // of `own` twice, and of `work`
 constexpr U kOwnBand = kList + kReportBytes;  // and on, of `own`
 constexpr U kKnots = 8 * view3d::kKnotsApart, kCells = 8 * kCellSide;  // `over`, of the knots
 // Past so much from a knot to the next of what there is of a light, the pixels between look for themselves: what is left out is
@@ -154,7 +154,6 @@ std::vector<Step> make(Form form, bool held) {
     out.push_back({"knots", "csKnots", Module::Take, kKnots, with(with(seen, from), {{Work, ReadWrite}, {Own, ReadWrite}, {Knots, Write}, {Doubts, ReadWrite}})});
     out.push_back({"knots left", "csKnotsLeft", Module::Take, kKnotsLeft, with(with(seen, from), {{Own, Read, true}, {Work, ReadWrite}, {Knots, Write}, {Doubts, ReadWrite}})});
     uneven("uneven knots", {{Knots, Read}});
-    out.push_back({"ask knots", "csAskKnots", Module::Rays, kAskKnots, with(seen, {{Scene, Read}, {Work, Read, true}, {Knots, ReadWrite}})});
     out.push_back({"apart", "csApart", Module::Take, 8, with(with(seen, opens), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Work, ReadWrite}, {Knots, ReadWrite}, {Table, Read}, {Doubts, Write}})});
     out.push_back({"missing", "csMissing", Module::Take, kMissing, with(with(with(seen, from), written), {{Own, Read, true}, {Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Work, ReadWrite}, {Knots, Read}, {Doubts, ReadWrite}})});
     out.push_back({"left", "csLeft", Module::Take, kLeft, with(with(with(seen, from), written), {{Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Work, Read, true}, {Knots, Read}, {Doubts, ReadWrite}})});
@@ -345,7 +344,6 @@ Sizes sizes(const SizeContext& c, const Quality& quality) {
       // A place looks closer at a box or two of what moves, and at as many as are near where many are.
       const A closer = 64 * 4 * kPixel;
       say("uneven knots", 2 * ((c.height + kKnots - 1) / kKnots) * knots / 64, closer), say("uneven", (pixels + rest + 63) / 64, closer);
-      say("ask knots", (c.height + kKnots - 1) / kKnots * knots / 64, 64 * (kPixel + 16 * quality.shared * ray));
       say("apart", down, across * 64 * 2 * kPixel), say("missing", (pixels + rest + 63) / 64, 64 * 2 * kPixel), say("left", (pixels + rest + 63) / 64, 64 * 2 * kPixel);
     }
     say("edges", 1, tiles * kTile);
