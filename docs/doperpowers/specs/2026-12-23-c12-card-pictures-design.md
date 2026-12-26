@@ -218,6 +218,7 @@ Each is small in the picture or in time today, and can be changed without anothe
 - *A kept upright card with paints* differs by up to 88 of 255 from the flat drawing at single pixels, where two paths' borders share a pixel.
 - *More than 32 leaning planes over each other* share a bit of the mask, which costs time and not the picture.
 - *Small cards at rest* (axis numbers) are a product each. One product could hold many.
+- *A shader's paint on a card* is refused by name (`PAINT_UNSUPPORTED`), on a layer's plane too: the package's shader makes its pixels for the frame's own, and a card asks for them at the card's cells, whose size changes over a leaning one. What it needs is the shader's place and its change per cell from the card's map, as an image at rest has them.
 - *A leaning painted plane* draws its paths' content per frame from a copy of `card.content->draws`; the copy can go.
 
 ## Accepted when
