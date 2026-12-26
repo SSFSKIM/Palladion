@@ -8,7 +8,7 @@ from typing import Any, Mapping
 
 import numpy as np
 
-from . import Job, NotMade, clean, meshopt, stand, thin
+from . import Job, NotMade, clean, matter, meshopt, stand, thin
 from .glb import Glb, Unread
 
 _AXIS = {"x": 0, "y": 2, "z": 1}  # the engine's axes in glTF's
@@ -22,7 +22,7 @@ def make(job: Job) -> dict:
     try:
         g = Glb.read(job.input("mesh"))
         named(g, job.form)
-        found = within(g, job.form["limits"], ask) | placed(g, job.form, ask)
+        found = matter.mended(g) | within(g, job.form["limits"], ask) | placed(g, job.form, ask)
         g.compact()
     except Unread as e:
         raise NotMade(f"the mesh {e}") from None

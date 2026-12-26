@@ -47,6 +47,7 @@ DEFAULT: Mapping[str, RecipeSpec] = MappingProxyType({
     #   crease "50"     degrees from which an edge is a hard one.
     "thing": RecipeSpec(2, "solid", {"mesh": ("solid", 1, 1)}, _THING),
     # Fits a mesh on bones as ``thing`` does, and has it act: its bones named by where they are, a card with it.
-    # ``body``: "person", or a creature's kind of body (``bodies.BODIES``). The rest is ``thing``'s.
-    "figure": RecipeSpec(1, "solid", {"mesh": ("solid", 1, 1)}, {**_THING, "body": "string"}),
+    # ``body``: "person", or a creature's kind of body (``bodies.BODIES``). The rest is ``thing``'s,
+    # but that ``faced`` goes by its bones, and by the mesh only where they can't say.
+    "figure": RecipeSpec(2, "solid", {"mesh": ("solid", 1, 1)}, {**_THING, "body": "string"}),
 })

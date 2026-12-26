@@ -11,8 +11,8 @@ from typing import Any, Mapping, NamedTuple
 
 import numpy as np
 
-from .. import bodies
-from . import Job, NotMade, bones, thing
+from .. import bodies, standin_figures
+from . import Job, NotMade, bones, matter, thing
 from .clean import places as one_place
 from .glb import Glb, Unread
 from .rays import Rays, unit
@@ -27,10 +27,11 @@ class Piece(NamedTuple):
     node: int
     primitive: dict
     points: np.ndarray
-    turns: np.ndarray  # of each point: what its normal goes through, from the file's axes
+    turns: np.ndarray  # of each point: what it goes through from the mesh's own space, but for the shift; the file's axes
     faces: np.ndarray
     joints: np.ndarray  # numbers of the skeleton's bones
     shares: np.ndarray
+    over: bool  # its node mirrors it, so its triangles are turned over against the file's
 
 
 def make(job: Job) -> dict:
@@ -40,25 +41,28 @@ def make(job: Job) -> dict:
     ask = thing.asked({k: v for k, v in job.parameters.items() if k != "body"})
     form = job.form
     sockets = {p["name"]: p["box"][0] for p in form["parts"] if "box" in p and p["box"][0] == p["box"][1]}
-    form = {**form, "parts": [p for p in form["parts"] if p["name"] not in sockets] or [{"name": "body"}]}
-    if form["origin"][5:] in sockets and form["origin"].startswith("part:"):
-        raise NotMade("a figure stands on the ground: its origin may be ground, middle or top")
+    # Where the stand-in has its origin, a part's too: about the ground under it.
+    origin = np.array(standin_figures.origin(form))
+    form = {**form, "parts": [p for p in form["parts"] if p["name"] not in sockets] or [{"name": "body"}],
+            "origin": "ground" if form["origin"].startswith("part:") else form["origin"]}
     try:
         g = Glb.read(job.input("mesh"))
         if not g.doc.get("skins"):
             raise NotMade("the mesh has no bones: a figure comes from a skeleton step")
         if len(form["parts"]) > 1:  # the one name is all of it, however many meshes that is
             thing.named(g, form)
-        found = thing.within(g, form["limits"], ask) | thing.placed(g, form, ask)
+        found = matter.mended(g) | thing.within(g, form["limits"], ask) | _stood(g, form, ask, body)
         pieces, tree, called = _read(g)
         try:
             its = bones.person(tree, called) if body in bodies.HUMAN_BODIES else bones.creature(tree, body)
         except bones.NotFound as e:
             raise NotMade(f"its bones can't be told apart: {e}. Another seed of the skeleton may do") from None
-        if body in bodies.HUMAN_BODIES:  # as its stand-in does, a person stands with the hips over the origin, whatever is held aside
-            aside = its.places[its.names.index("hips")] * (1, 1, 0)
-            its.places = its.places - aside
-            pieces = [p._replace(points=p.points - aside) for p in pieces]
+        by = origin
+        if body in bodies.HUMAN_BODIES:  # as its stand-in does, a person stands with the hips over the ground's middle, whatever is held aside
+            by = by + its.places[its.names.index("hips")] * (1, 1, 0)
+        its.places = its.places - by
+        pieces = [p._replace(points=p.points - by) for p in pieces]
+        sockets = {n: np.array([float(v) for v in p]) - origin for n, p in sockets.items()}
         lost = _tidied(its, pieces, body)
         card = _card(its, pieces, body)
         _written(g, pieces, its, body, sockets, form)
@@ -73,6 +77,21 @@ def make(job: Job) -> dict:
     said = f"{len(its.names)} named of {len(tree.parents)}"
     return {"main": "figure.glb", "files": files,
             "tools": {**thing.tools(), **found, "bones": said + (f", weights of {lost} points taken from bones that are elsewhere" if lost else "")}}
+
+
+def _stood(g: Glb, form: Mapping[str, Any], ask: Mapping[str, Any], body: str) -> dict[str, str]:
+    """``thing.placed``, but which way it looks its bones say, where they can: a head that is turned makes a mesh alike on no side."""
+    if not ask["faced"]:
+        return thing.placed(g, form, ask)
+    said = [thing.placed(g, form, {**ask, "faced": False, "turned": "0"}).get("stood")]
+    _, tree, called = _read(g)
+    by = bones.facing(tree, body, called, float(ask["turned"]))
+    if by is None:
+        said.append(thing.placed(g, form, {**ask, "level": "none"}).get("stood"))
+    else:
+        thing.placed(g, form, {**ask, "level": "none", "faced": False, "turned": by})
+        said.append(f"turned by {by:.1f} degrees, as its bones have it")
+    return {"stood": ", ".join(s for s in said if s)}
 
 
 # -- reading -------------------------------------------------------------------------------------------------
@@ -125,8 +144,10 @@ def _read(g: Glb) -> tuple[list[Piece], bones.Tree, dict[str, int]]:
                     k = int(np.linalg.norm(at - (points @ here[:3, :3].T + here[:3, 3]).mean(0) @ OURS.T, axis=1).argmin())
                 m = np.repeat(here[None], len(points), 0)
                 which, share = np.full((len(points), 1), k), np.ones((len(points), 1))
+            if over := "skin" not in node and bool(np.linalg.det(here[:3, :3]) < 0):
+                faces = faces[:, ::-1]
             posed = np.einsum("nij,nj->ni", m[:, :3, :3], points) + m[:, :3, 3]
-            pieces.append(Piece(n, p, posed @ OURS.T, m[:, :3, :3], faces, which, share))
+            pieces.append(Piece(n, p, posed @ OURS.T, m[:, :3, :3], faces, which, share, over))
     pieces = [p for p in pieces if len(p.faces)]
     points = np.concatenate([p.points for p in pieces])
     weights = np.zeros((len(points), len(joints)))
@@ -208,6 +229,8 @@ def _persons(skin: Skin) -> dict[str, Any]:
     """Where the features of a face are that the mesh has only as colour: read off its profile."""
     neck, head = skin.at("neck") if "neck" in skin.its.names else skin.at("head") - (0, 0, 0.05 * skin.size), skin.at("head")
     its = skin.of("head", least=0.35)
+    if not len(its):  # its head goes with its neck, and `palladion.figures` guesses from the bones
+        return {}
     crown = float(its[:, 2].max())
     x = float(np.median(its[:, 0]))
     high = np.linspace(neck[2], crown, 161)
@@ -219,6 +242,8 @@ def _persons(skin: Skin) -> dict[str, Any]:
     tall = crown - float(head[2])
     # The nose is what stands out furthest of the middle of the head, over the line of the face about it.
     middle = (high > head[2] + 0.12 * tall) & (high < head[2] + 0.66 * tall)
+    if not middle.any():  # the bone lies at its crown
+        return {}
     around = np.convolve(np.pad(profile, 14, mode="edge"), np.ones(29) / 29, "valid")
     k = int(np.flatnonzero(middle)[np.argmin((profile - 0.55 * around)[middle])])
     nose = high[k]
@@ -252,6 +277,7 @@ def _spots(skin: Skin, body: str) -> dict[str, np.ndarray | None]:
     """The places that a creature's card asks for."""
     its, out = skin.its, {}
     names = set(its.names)
+    out["ground"] = np.array([0.0, 0.0, skin.points[:, 2].min()])
     head = skin.at("head")
     heads = skin.of("head", *(n for n in names if n.startswith("snout")))
     if len(heads) < 4:
@@ -303,10 +329,10 @@ def _spots(skin: Skin, body: str) -> dict[str, np.ndarray | None]:
     out["back"], out["belly"] = skin.toward(mid, (0, 0, 1), far), skin.toward(mid, (0, 0, -1), far)
     out["chest"] = skin.toward(fore - (0, 0, 0.0 if body == "bird" else 0.05 * skin.size), (0, -1, 0), far) if body in ("four-legged", "bird") else None
     if tail := bodies.row({n: 0 for n in names}, "tail"):
-        its_tail = skin.of(tail[-1])
+        its_tail = next((s for s in (skin.of(tail[-1]), skin.of(*tail)) if len(s)), None)  # its last bone may move nothing
         out["tail's end"] = skin.first(skin.at(tail[-1]), (0, 1, 0)) if body == "fish" else None  # between its two halves
-        if out["tail's end"] is None:
-            out["tail's end"] = its_tail[int(np.argmax(np.linalg.norm(its_tail - skin.at(tail[0]), axis=1)))] if len(its_tail) else skin.at(tail[-1])
+        if out["tail's end"] is None and its_tail is not None:
+            out["tail's end"] = its_tail[int(np.argmax(np.linalg.norm(its_tail - skin.at(tail[0]), axis=1)))]
     for s in ("left", "right"):
         if f"{s} ear 1" in names and len(ear := skin.of(*bodies.row({n: 0 for n in names}, f"{s} ear"))):
             out[f"{s} ear's end"] = ear[int(np.argmax(np.linalg.norm(ear - head, axis=1)))]
@@ -341,14 +367,23 @@ def _written(g: Glb, pieces: list[Piece], its: bones.Named, body: str, sockets: 
     for p in pieces:
         some = slice(first, first + len(p.points))
         first += len(p.points)
-        a, turned = p.primitive["attributes"], lambda v, p=p: np.einsum("nij,nj->ni", p.turns, v)
+        a, turned = p.primitive["attributes"], lambda v, by=p.turns: np.einsum("nij,nj->ni", by, v)
         for k in [k for k in a if k.startswith(("JOINTS_", "WEIGHTS_"))]:
             del a[k]
         targets = [{k: g.put(turned(g.table(v)[:, :3].astype(float)).astype("<f4")) for k, v in t.items() if k == "POSITION"} for t in p.primitive.get("targets", ())]
-        for k in ("NORMAL", "TANGENT"):
-            if k in a:
-                v = g.table(a[k]).astype(float)
-                a[k] = g.put(np.concatenate([unit(turned(v[:, :3])), v[:, 3:]], 1).astype("<f4"))
+        side = -1.0 if p.over else 1.0
+        if p.over:
+            p.primitive["indices"] = g.put(p.faces.ravel().astype("<u4"), corners=True)
+        if "NORMAL" in a:  # by the cofactors, so that it stays upright on what is stretched, and on the front of its triangles
+            m = p.turns
+            across = np.stack([np.cross(m[:, i - 2], m[:, i - 1]) for i in range(3)], 1)
+            a["NORMAL"] = g.put((up := unit(side * turned(g.table(a["NORMAL"]).astype(float), across))).astype("<f4"))
+            if "TANGENT" in a:
+                v = g.table(a["TANGENT"]).astype(float)
+                along = turned(v[:, :3])
+                a["TANGENT"] = g.put(np.concatenate([unit(along - up * (along * up).sum(1, keepdims=True)), side * v[:, 3:]], 1).astype("<f4"))
+        else:
+            a.pop("TANGENT", None)  # which mean nothing then
         a["POSITION"] = g.put((p.points @ GLTF.T).astype("<f4"))
         a["JOINTS_0"], a["WEIGHTS_0"] = g.put(order[some].astype("<u2")), g.put(share[some].astype("<f4"))
         if targets:
@@ -364,7 +399,7 @@ def _written(g: Glb, pieces: list[Piece], its: bones.Named, body: str, sockets: 
         nodes.append({"name": name, "mesh": len(meshes) - 1, "skin": 0})
     for name, p in sockets.items():
         roots.append(len(nodes))
-        nodes.append({"name": name, "translation": [round(float(v), 6) + 0.0 for v in GLTF @ np.array([float(v) for v in p])]})
+        nodes.append({"name": name, "translation": [round(float(v), 6) + 0.0 for v in GLTF @ p]})
     doc["nodes"], doc["meshes"], doc["scenes"], doc["scene"] = nodes, meshes, [{"nodes": roots}], 0
     for k in ("animations", "cameras"):
         doc.pop(k, None)

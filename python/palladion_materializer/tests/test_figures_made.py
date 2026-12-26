@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import tomllib
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from palladion_materializer import bodies, recipes, standin_figures
 from palladion_materializer.formats.recipes import DEFAULT
+from palladion_materializer.recipes import bake, bones
 from palladion_materializer.recipes import figure as made
 from palladion_materializer.recipes.glb import Glb
 from palladion_materializer.recipes.measure import measure
@@ -122,6 +124,18 @@ def test_a_stand_in_that_acts_is_its_forms_alone_and_has_its_room(tmp_path, body
     assert Glb.read(tmp_path / "s.glb").box()[1][1] == pytest.approx(room[2], abs=1e-4)
 
 
+@pytest.mark.parametrize("extent, exact", [(("0.5", "0.37", "1.68"), "room"), (("0.9", "0.1", "1.68"), "room"), (("1.2", "0.37", "1.68"), "x"), (("0.924", "0.6", "1.68"), "y")])
+def test_a_persons_stand_in_is_scaled_evenly_to_what_is_to_be_met(tmp_path, extent, exact):
+    (tmp_path / "s.glb").write_bytes(standin(form("person", extent=list(extent), exact=exact, origin="top")))
+    low, high = Glb.read(tmp_path / "s.glb").box()
+    has, room = (high - low)[[0, 2, 1]], np.array(extent, float)
+    if exact == "room":
+        assert (has <= room + 1e-4).all() and np.isclose(has, room, atol=1e-4).any()
+    else:
+        assert has["xyz".index(exact)] == pytest.approx(room["xyz".index(exact)], abs=1e-4)
+    assert high[1] == pytest.approx(0, abs=1e-4)
+
+
 def test_a_persons_stand_in_has_every_bone_and_says_every_expression(tmp_path):
     (tmp_path / "s.glb").write_bytes(standin(form("person")))
     doc = Glb.read(tmp_path / "s.glb").doc
@@ -175,6 +189,43 @@ def test_stray_weights_are_cleared_and_a_bone_moves_what_is_its_own(tmp_path):
     assert set(g.doc["extensions"]["VRMC_vrm"]["humanoid"]["humanBones"]) == set(bodies.HUMAN) - {"leftEye", "rightEye"}
 
 
+@pytest.mark.parametrize("body", ["person", "bird"])
+def test_what_is_made_has_its_origin_and_its_places_where_its_stand_in_has_them(tmp_path, body):
+    own = {"origin": "part:hook", "parts": [{"name": "it"}, *({"name": n, "box": [list(p)] * 2} for n, p in (("hook", ("0.05", "-0.1", "0.8")), ("badge", ("0.08", "-0.1", "0.6"))))]}
+    done = run(tmp_path, rig(body), body, **own)
+    assert done["ok"], done
+    (tmp_path / "s.glb").write_bytes(standin(form(body, **own)))
+    has, stands = ({n["name"]: made.OURS @ m[:3, 3] for _, n, m in Glb.read(p).nodes()} for p in (tmp_path / "out/figure.glb", tmp_path / "s.glb"))
+    for name in ("hook", "badge", "hips", "head"):
+        assert has[name] == pytest.approx(stands[name], abs=5e-3), name
+    assert has["hook"] == pytest.approx((0, 0, 0)) and Glb.read(tmp_path / "out/figure.glb").box()[0][1] == pytest.approx(-0.8, abs=1e-4)
+
+
+def test_what_is_mirrored_and_stretched_shows_its_front(tmp_path):
+    (tmp_path / "rig.glb").write_bytes(rig("bird"))
+    g = Glb.read(tmp_path / "rig.glb")
+    ball = standin_figures.Body({"b": (None, (0.0, 0.0, 0.0))})
+    ball.ball((0.0, 0.0, 0.0), (0.05, 0.05, 0.05), "b")
+    p, f = np.array(ball.skin().points), np.array(ball.skin().faces)
+    way = p / np.linalg.norm(p, axis=1, keepdims=True)
+    along = np.cross(way, (0.3, 0.8, 0.2))
+    along /= np.linalg.norm(along, axis=1, keepdims=True)
+    at = {"POSITION": g.put(p.astype("<f4")), "NORMAL": g.put(way.astype("<f4")), "TANGENT": g.put(np.c_[along, np.ones(len(p))].astype("<f4"))}
+    g.doc["meshes"].append({"primitives": [{"attributes": at, "indices": g.put(f.astype("<u4").ravel(), corners=True), "material": 0}]})
+    g.doc["nodes"].append({"name": "eye", "mesh": 1, "scale": [-1, 2, 1], "rotation": [0, 0, 0.3826834, 0.9238795], "translation": [0, 0.5, 0]})
+    g.doc["scenes"][0]["nodes"].append(len(g.doc["nodes"]) - 1)
+    assert run(tmp_path, g.bytes(), "bird")["ok"]
+    g = Glb.read(tmp_path / "out/figure.glb")
+    q = next(m for m in g.doc["meshes"] if m["name"] == "eye")["primitives"][0]
+    points, up, tangent, faces = (g.table(i).astype(float) for i in (q["attributes"]["POSITION"], q["attributes"]["NORMAL"], q["attributes"]["TANGENT"], q["indices"]))
+    faces = faces.astype(int).reshape(-1, 3)
+    fronts = np.cross(points[faces[:, 1]] - points[faces[:, 0]], points[faces[:, 2]] - points[faces[:, 0]])
+    fronts /= np.maximum(np.linalg.norm(fronts, axis=1, keepdims=True), 1e-12)
+    assert np.einsum("ij,ij->i", fronts, points[faces].mean(1) - points.mean(0)).min() > -1e-6
+    assert np.median(np.einsum("ij,ij->i", fronts, up[faces].mean(1))) > 0.98
+    assert np.abs(np.einsum("ij,ij->i", up, tangent[:, :3])).max() < 1e-5 and (tangent[:, 3] == -1).all()
+
+
 @pytest.mark.parametrize("body", ["four-legged", "bird", "fish", "snake"])
 def test_what_is_made_and_its_stand_in_have_one_card_with_its_own_places(tmp_path, body):
     done = run(tmp_path, rig(body), body)
@@ -196,6 +247,67 @@ def test_a_face_that_is_only_painted_is_found_by_its_profile(tmp_path):
         assert np.linalg.norm(np.subtract(card["eyes"][s][1:], b.bones[f"{s}Eye"][1])[[0, 2]]) < 0.02
 
 
+@pytest.mark.parametrize("origin", ["middle", "top"])
+def test_one_that_lies_does_so_wherever_its_origin_is(origin):
+    card, same = (standin_figures.card(form("four-legged", origin=o)) for o in ("ground", origin))
+    assert card["own"] == same["own"]
+
+
+def test_a_head_without_a_profile_leaves_its_face_to_the_drafted_card(tmp_path):
+    crown = lambda names, parents, at, swap: at["head"].__setitem__(2, 1.6796)  # noqa: E731
+    done = run(tmp_path, rig("person", spoil=crown), "person")
+    assert done["ok"] and [f["role"] for f in done["files"]] == ["model"]
+    held = SimpleNamespace(size=1.68, its=SimpleNamespace(names=["neck", "head"]), at=lambda b: np.zeros(3), of=lambda *names, least: np.zeros((0, 3)))
+    assert made._persons(held) == {}
+
+
+def test_a_hand_of_four_fingers_has_its_outer_ones(tmp_path):
+    def three(names, parents, at, swap):
+        for n in [n for n in names if "Little" in n]:
+            names.remove(n), swap.update({n: n[: n.index("Little")] + "Hand"})
+
+    assert run(tmp_path, rig("person", spoil=three), "person")["ok"]
+    has = {n.removeprefix("left") for n in places(tmp_path / "out/figure.glb") if n.startswith("left") and n.endswith("Proximal")}
+    assert has == {"ThumbProximal", "IndexProximal", "MiddleProximal", "LittleProximal"}
+
+
+def test_a_snake_without_a_back_rears_not_at_all():
+    b = standin_figures.standing(form("snake"))
+    card = bodies.card("snake", {n: v for n, v in b.bones.items() if not n.startswith("spine")}, b.spots)
+    assert card["own"]["rears"] == [] and card["own"]["coils"]
+
+
+def test_a_tail_whose_last_bone_leads_no_skin_ends_where_its_skin_does():
+    b = standin_figures.standing(form("four-legged"))
+    names, skins = list(b.bones), list(b.skins.values())
+    weights = np.array([[w.get(n, 0) for n in names] for s in skins for w in s.weights])
+    two, three = names.index("tail 2"), names.index("tail 3")
+    weights[:, two] += 0.6 * weights[:, three]
+    weights[:, three] *= 0.4
+    its = bones.Named(names, [names.index(up) if up else -1 for up, _ in b.bones.values()], np.array([p for _, p in b.bones.values()]), weights)
+    end = made._spots(made.Skin(its, [SimpleNamespace(points=np.array(s.points), faces=np.array(s.faces)) for s in skins]), "four-legged")["tail's end"]
+    assert end == pytest.approx(b.spots["tail's end"], abs=0.02) and np.linalg.norm(end - b.bones["tail 3"][1]) > 0.1
+
+
+@pytest.mark.parametrize("body, stands", [("bird", 5.0), ("bird", -100.0), ("four-legged", 70.0), ("four-legged", 0.0), ("person", 160.0), ("fish", -100.0)])
+def test_which_way_it_looks_its_bones_say_whatever_its_head_does(tmp_path, body, stands):
+    """A mesh whose head is turned aside is alike on no side, and one leg may be ahead."""
+    def aside(names, parents, at, swap):
+        for n in [n for n in names if n.startswith(("head", "snout", "neck 2"))]:
+            at[n] = at[n] + (0.06, 0.02, 0)
+
+    g = Glb.read(_written(tmp_path / "rig.glb", rig(body, spoil=aside)))
+    half = np.radians(stands) / 2
+    g.doc["nodes"].append({"children": g.roots(), "rotation": [0, np.sin(half), 0, np.cos(half)]})
+    g.doc["scenes"] = [{"nodes": [len(g.doc["nodes"]) - 1]}]
+    done = run(tmp_path, g.bytes(), body, parameters={"faced": True, "turned": "-90" if body == "fish" else "-65"})
+    assert done["ok"] and "as its bones have it" in done["tools"]["stood"], done
+    has, want = places(tmp_path / "out/figure.glb"), standin_figures.standing(form(body)).bones
+    for n in ("hips", "leftUpperLeg", "left hind leg 1", "left leg 1", "tail 1"):
+        if n in want:
+            assert has[n] == pytest.approx(want[n][1], abs=0.03), n
+
+
 def _no_head(names, parents, at, swap):
     for n in ("neck 1", "neck 2", "head", "snout 1", "left ear 1", "right ear 1"):
         names.remove(n), swap.update({n: "spine 3"})
@@ -211,6 +323,29 @@ def test_what_cannot_be_named_is_said_and_makes_nothing(tmp_path, body, spoil, w
     data = rig(body, spoil=spoil) if spoil else rig("bird")
     done = run(tmp_path, data, body)
     assert not done["ok"] and why in done["reason"] and "Another seed" in done["reason"]
+
+
+@pytest.mark.parametrize("picture, factor, metal", [((255, 254, 255), 1.0, 0.0), (None, 1.0, 0.0), ((0, 90, 255), 1.0, 1.0), ((255, 254, 255), 0.3, 1.0)])
+def test_what_is_all_metal_and_all_rough_said_nothing(tmp_path, picture, factor, metal):
+    g = Glb.read(_written(tmp_path / "rig.glb", rig("bird")))
+    pbr = {"roughnessFactor": factor}
+    if picture:
+        pixels = np.zeros((8, 8, 3), "u1")
+        pixels[:, 4:] = picture
+        g.doc["images"], g.doc["textures"] = [{"bufferView": g.hold(bake.written(pixels)), "mimeType": "image/png"}], [{"source": 0}]
+        pbr["metallicRoughnessTexture"] = {"index": 0}
+        p = g.doc["meshes"][0]["primitives"][0]["attributes"]
+        p["TEXCOORD_0"] = g.put(np.full((g.doc["accessors"][p["POSITION"]]["count"], 2), 0.8, "<f4"))
+    g.doc["materials"] = [{"pbrMetallicRoughness": pbr}]
+    done = run(tmp_path, g.bytes(), "bird")
+    assert done["ok"] and ("no metal" in done["tools"].get("of", "")) == (metal == 0)
+    has = Glb.read(tmp_path / "out/figure.glb").doc["materials"][0]["pbrMetallicRoughness"]
+    assert has.get("metallicFactor", 1) == metal and has["roughnessFactor"] == (0.8 if metal == 0 else factor) and ("metallicRoughnessTexture" in has) == (metal == 1)
+
+
+def _written(path, data):
+    path.write_bytes(data)
+    return path
 
 
 def test_a_mesh_without_bones_and_an_unknown_body_are_refused(tmp_path):

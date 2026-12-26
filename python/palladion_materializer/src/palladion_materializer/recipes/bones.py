@@ -187,6 +187,75 @@ class Tree:
         return Named(order, [new.get(tree.parents[i], -1) for i in at], tree.places[at], tree.weights[:, at])
 
 
+# -- which way it looks ----------------------------------------------------------------------------------------
+def facing(tree: Tree, body: str, called: Mapping[str, int], told: float) -> float | None:
+    """By how many degrees to its left a body stands turned from its front, by its bones: its legs hang two and two, and its trunk goes from its hips
+    to where the front ones do, whatever its neck, a wing or its tail does. It is named as it would stand turned by every 30 degrees, and
+    where that can be done its own bones say what is left. Which of its two ends is the front say its feet, which reach further ahead, its head,
+    which it bears higher than its tail, and what was ``told``, to that side or the other. None where the bones can't say."""
+    some = np.random.default_rng(0).permutation(len(tree.points))[:6000]
+    tree, best = Tree(tree.parents, tree.places, tree.weights[some], tree.points[some]), {}
+    for by in np.arange(12) * 30.0 + told:
+        for _ in range(4):
+            back = _about_up(-by)
+            here = Tree(tree.parents, tree.places @ back.T, tree.weights, tree.points @ back.T)
+            try:
+                its = person(here, called) if body in bodies.HUMAN_BODIES else creature(here, body)
+            except (NotFound, StopIteration, ValueError, IndexError):
+                break
+            ahead, agree = _ahead(its)
+            off = float(np.degrees(np.arctan2(ahead[0], -ahead[1])))
+            by = (by + off + 180) % 360 - 180
+            if abs(off) < 1:
+                far = min(abs((by - t + 180) % 360 - 180) + more for t, more in ((told, 0), (-told, 30)))
+                best[round(by)] = 1 - agree - _tread(its, here.points) - _borne(its, here.tall) + far / 360 + abs(by) / 3600, by
+                break
+    return min(best.values())[1] if best else None
+
+
+def _about_up(degrees: float) -> np.ndarray:
+    c, s = np.cos(np.radians(degrees)), np.sin(np.radians(degrees))
+    return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+
+
+def _ahead(its: Named) -> tuple[np.ndarray, float]:
+    """Which way a named body looks, on the ground, and how far its bones agree on it, 1 at most."""
+    at, ways = dict(zip(its.names, its.places[:, :2])), []
+    for of in ("UpperLeg", "UpperArm", " leg 1", " front leg 1", " hind leg 1", " fin 1"):
+        if {"left" + of, "right" + of} <= set(at):
+            x, y = at["left" + of] - at["right" + of]
+            ways.append((y, -x))
+    if (back := bodies.row(at, "spine")) and not any("leg" in n for n in at):  # what has no legs is as long as it is
+        ways.append(at["head"] - at["hips"])
+    elif back:
+        ways.append(at[back[-1]] - at["hips"])
+    if tail := bodies.row(at, "tail") if not any("leg" in n.lower() for n in at) else ():
+        ways.append(at["hips"] - at[tail[-1]])
+    ways = np.array(ways)
+    whole = ways.sum(0)
+    return whole, float(np.linalg.norm(whole) / max(np.linalg.norm(ways, axis=1).sum(), 1e-12))
+
+
+def _tread(its: Named, points: np.ndarray) -> float:
+    """How much further its feet reach ahead of their ankles than behind them, as a share of their length; 0 where that is little."""
+    out = []
+    for i, n in enumerate(its.names):
+        side = n.split(" ")[0]
+        if n.endswith("Foot") or " leg " in n and n == bodies.row(dict.fromkeys(its.names), n.rsplit(" ", 1)[0])[-1]:
+            toes = [k for k, m in enumerate(its.names) if m == n.replace("Foot", "Toes") or m.startswith(n.rsplit(" ", 1)[0].replace("leg", "toes") + " ") and side in m]
+            foot = points[(its.weights[:, sorted({i, *toes})].sum(1) > 0.5) & (points[:, 2] < its.places[i, 2])][:, 1] - its.places[i, 1]
+            if len(foot) > 3 and np.ptp(foot) > 0:
+                out.append(-(foot.min() + foot.max()) / np.ptp(foot))
+    much = float(np.mean(out)) if out else 0.0
+    return much if abs(much) > 0.2 else 0.0
+
+
+def _borne(its: Named, tall: float) -> float:
+    at = dict(zip(its.names, its.places[:, 2]))
+    tail = bodies.row(at, "tail") if any("leg" in n for n in at) else []
+    return 0.3 * float(np.sign(at["head"] - at[tail[-1]])) if tail and abs(at["head"] - at[tail[-1]]) > 0.1 * tall else 0.0
+
+
 # -- a person ------------------------------------------------------------------------------------------------
 FINGERS = ("Index", "Middle", "Ring", "Little")
 
@@ -319,7 +388,8 @@ def _fingers(tree: Tree, hand: int, side: str, said: dict[int, str]) -> None:
     near = np.array([np.linalg.norm(P[c[0]] - P[hand]) for c in chains])
     thumb = int(np.argmax(odd - 0.8 * near / max(near.max(), 1e-12)))
     rest = sorted((c for i, c in enumerate(chains) if i != thumb), key=lambda c: np.linalg.norm(P[c[0]] - P[chains[thumb][0]]))[:4]
-    for name, chain in [("Thumb", chains[thumb]), *zip(FINGERS, rest)]:
+    # The two outermost say how a hand lies, so of a hand of fewer fingers the last is the little one.
+    for name, chain in [("Thumb", chains[thumb]), *zip([*FINGERS[: len(rest) - 1], FINGERS[-1]], rest)]:
         parts = ("Metacarpal", "Proximal", "Distal") if name == "Thumb" else ("Proximal", "Intermediate", "Distal")
         chain = chain if len(chain) <= 3 else chain[1:4] if len(chain) > 4 or name != "Thumb" and np.linalg.norm(P[chain[0]] - P[hand]) < 0.35 * np.linalg.norm(P[chain[1]] - P[hand]) else chain[:3]
         for part, bone in zip(parts, chain):
