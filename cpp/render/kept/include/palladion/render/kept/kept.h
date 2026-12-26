@@ -48,7 +48,8 @@ inline graph::Form kept_form() {
   for (const char* name : {"asked", "shares", "shares_rest", "knots", "round", "round_rest"}) {
     graph::Component c;
     c.name = name, c.kind = gpu::SlotKind::Bytes, c.record_bytes = 4;
-    if (!f.components.empty()) c.defined_by = "asked";  // what stands at an asked place, and past its lists' ends, is nothing: the bits tell
+    // What stands at an asked place, and past its lists' ends, is nothing: the bits tell. The lamps copy their rest whole, whatever stands there.
+    if (!f.components.empty() && c.name != "shares_rest") c.defined_by = "asked";
     f.components.push_back(std::move(c));
   }
   return f;
