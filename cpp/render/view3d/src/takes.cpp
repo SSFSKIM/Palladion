@@ -1,10 +1,12 @@
 #include "palladion/render/view3d/takes.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
 
+#include "palladion/render/shapes/faces.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/cutting.h"
 #include "palladion/scene/encoder.h"
@@ -43,7 +45,7 @@ Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Dra
         if (!lets(d, m)) continue;
         ++out.images;
         images.hash(m.image).u32(U(m.kind)).raw(m.to_image.data(), sizeof m.to_image).u32(U(m.wrap_u)).u32(U(m.wrap_v));
-        images.u32(m.pixelated).u32(m.uv_set).f32(d.cut).f32(d.translucent ? d.material.base_color[3] : 1);
+        images.u32(m.pixelated).u32(m.uv_set).f32(d.cut).f32(d.translucent ? d.material.base_color[3] : 1).f32(d.shape ? d.shape->uv_area : 0);
       }
     const U word = !open(d) ? 0 : out.images > first ? kImaged | first : d.translucent ? takes(d.material.base_color[3]) : kAll;
     if (!open(d) || d.cut_by.empty()) return out.words.push_back(word);
@@ -132,6 +134,10 @@ void FrameData::put_ray_images(U draw, std::byte* to) const {
       const Mesh mesh = this->mesh(draw);
       last.mesh = residents()->address(mesh.place);
       last.uv = m.uv_set ? mesh.skin.uv2 : mesh.skin.uv, last.indices = U(mesh.index_offset / 4);
+    } else if (d.kind == scene::Draw3::Kind::Shape) {
+      const std::uint32_t place = residence->faces.at(d.shape->mesh);
+      last.mesh = residents()->address(place), last.uv = shapes::faces_of(residents()->layout(place)).uv;
+      last.down = std::max(std::bit_cast<U>(d.shape->uv_area), U(1));  // no places there
     } else {
       const auto& domain = d.kernel.domain;
       last.across = d.kernel.u_samples, last.down = d.kernel.v_samples;

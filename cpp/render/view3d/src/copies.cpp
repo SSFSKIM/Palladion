@@ -10,6 +10,8 @@
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
+#include "palladion/render/view3d/lines.h"
+#include "palladion/render/shapes/form.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 
 namespace palladion::render::view3d {
@@ -48,7 +50,7 @@ Fragment plan(const NodeShape& node) {
     if (axis) p.cut = CutAxis{axis, 1, std::nullopt};
     f.passes.push_back(std::move(p));
   };
-  const auto with_rows = [&](std::vector<UseTemplate> uses) {  // last, each work once: there are no two alike (rows::works_of)
+  const auto with_rows = [&](std::vector<UseTemplate> uses) {  // last, each work once: there are no two alike (rows::copies_works_of)
     for (U k = 0; k < node.inputs[0].size(); ++k) uses.push_back({SlotRef::input(0, std::int32_t(k)), Read, cs});
     return uses;
   };
@@ -147,7 +149,7 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
   const scene::Scene3& s = *f.source->scene3;
   const DrawList& list = *f.set->list;
   out->view = view, out->margin = margin, out->steps = f.view3d.steps3d;
-  out->works = rows::works_of(s);
+  out->works = rows::copies_works_of(s);
   const U bits = f.triangle_ids().bits;
   abi::CopyHead& h = out->head;
   h = {};
@@ -159,7 +161,7 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
   for (const DrawList::Copied& c : list.copied) {
     const scene::Draw3& draw = s.draw(c.draw);
     if (draw.kind != scene::Draw3::Kind::Mesh)
-      throw std::invalid_argument("copies: a surface given as a formula is not drawn as copies yet; a mesh is (entity " + std::to_string(draw.entity) + ")");
+      throw std::invalid_argument("copies: a surface given as a formula, or a mesh whose points are data over time, is not drawn as copies yet; a mesh is (entity " + std::to_string(draw.entity) + ")");
     const FrameData::Mesh mesh = f.mesh(c.draw);
     const U triangles = mesh.index_count / 3;
     if (!triangles) continue;
@@ -212,7 +214,7 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
 
 NodeRef add_copies(GraphBuilder& b, const scene::FrameDescription& d, U width, U height, U margin) {
   std::vector<graph::Input> rows;
-  for (const auto& w : rows::works_of(*d.scene3)) rows.push_back(graph::Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
+  for (const auto& w : rows::copies_works_of(*d.scene3)) rows.push_back(graph::Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
   // The list says of each copy which run its material is in, and the scene's hash doesn't tell where a run ends.
   std::vector<U> runs;
   for (const auto& placed : d.scene3->runs) runs.push_back(U(placed.first));
@@ -249,9 +251,9 @@ void register_copies_kind(Registry& r) {
   if (!r.add_kind(std::move(k), &error)) throw std::logic_error("copies: " + error);
 }
 
-std::vector<std::string> surface_forms() { return {exprnodes::kForm, kCopiesForm}; }
+std::vector<std::string> surface_forms() { return {exprnodes::kForm, shapes::kForm, kLinesForm, kCopiesForm}; }
 void ensure_surface_forms(Registry& r) {
-  exprnodes::ensure_streams_form(r), ensure_bodies_form(r);
+  exprnodes::ensure_streams_form(r), shapes::ensure_form(r), ensure_lines_form(r), ensure_bodies_form(r);
   if (r.form(kCopiesForm)) return;
   Component bytes;
   bytes.name = "copies";

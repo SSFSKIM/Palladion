@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "opened_packages.h"
+#include "palladion/graph/today.h"
 #include "palladion/ir/light.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/eval/reads.h"
@@ -131,7 +132,7 @@ void PlannedFrames::name(std::size_t frame) {
     }
   std::uint8_t was = kUnknown;
   if (!state_[frame].compare_exchange_strong(was, kTelling)) return;
-  keys_[frame] = named(shown_[frame], near);
+  keys_[frame] = named(shown_[frame], near, std::int64_t(frame));
   state_[frame].store(kKnown, std::memory_order_release);
   known_.fetch_add(1, std::memory_order_acq_rel);
 }
@@ -148,26 +149,46 @@ std::string scene_name(const std::filesystem::path& package) {
   return package.string();
 }
 
-ir::Hash named(const Shown& own, const Near& near) {
+namespace {
+
+// A frame, or a view that it shows, is true of `is`.
+template <class F>
+bool any_of(const scene::FrameDescription& d, const F& is) {
+  if (is(d)) return true;
+  const auto shown = [&](const std::shared_ptr<const scene::OverlayStep>& step) {
+    return graph::shows_views(*step) && std::ranges::any_of(step->draws, [&](const scene::Draw2* x) { return x->picture && x->picture->view && any_of(*x->picture->view->frame, is); });
+  };
+  return std::ranges::any_of(d.overlay, shown) || (d.finish && d.finish->fixed && shown(d.finish->fixed));
+}
+
+}  // namespace
+
+ir::Hash named(const Shown& own, const Near& near, std::int64_t frame) {
   if (!own.beside) return own.key;
-  constexpr std::string_view kDomain = "palladion.beside.v1";
+  constexpr std::string_view kDomain = "palladion.beside.v2";
   std::vector<std::uint8_t> all(kDomain.begin(), kDomain.end());
   const auto add = [&](const ir::Hash& h) { all.insert(all.end(), h.bytes.begin(), h.bytes.end()); };
   add(own.key);
-  for (const Shown* n : near) add(n && n->beside ? n->key : own.key);
+  bool still = true;
+  for (const Shown* n : near) {
+    const ir::Hash& key = n && n->beside ? n->key : own.key;
+    add(key), still = still && key == own.key;
+  }
+  // Which of the sets is whose, where they aren't all of one content.
+  if (!still) all.push_back(std::uint8_t(frame % graph::kRecordSets));
   return ir::blake3(all);
 }
 
 Shown shown_by(const scene::OpenedScene& scene, const scene::FrameDescription& d, const render::source::Blur& blur) {
   ir::Hash key = scene::sections_digest(d);
   // What the engine that built the package wrote round its shaders (package.fbs, ShaderBuild): the picture does not say it.
-  if (!d.effects.empty() || (d.scene3 && std::ranges::any_of(d.scene3->runs, [](const auto& p) { return p.run->shaded; }))) {
+  if (any_of(d, [](const auto& x) { return !x.effects.empty() || (x.scene3 && std::ranges::any_of(x.scene3->runs, [](const auto& p) { return p.run->shaded; })); })) {
     const auto* generator = scene.container().package()->baked()->shader_build()->generator()->bytes();
     std::vector<std::uint8_t> both(key.bytes.begin(), key.bytes.end());
     both.insert(both.end(), generator->begin(), generator->end());
     key = ir::blake3(both);
   }
-  return {key, render::source::has_3d(d), render::source::reads_beside(d, blur)};
+  return {key, any_of(d, render::source::has_3d), render::source::reads_beside(d, blur)};
 }
 
 // Shared out among threads in blocks, since a shot's frames cost many times another's; a worker describes a frame by what
@@ -190,7 +211,7 @@ static std::optional<std::vector<Shown>> describe_each(const std::shared_ptr<con
   const eval::Shutter shutter = blur.only_3d && !scene->draws_3d() && !scene->has_world() ? eval::Shutter{} : blur.shutter;
   const auto describe = [&](std::size_t t) {
     try {
-      render::source::Describer worker(scene, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20});
+      render::source::Describer worker(scene, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20, .all_light = blur.all_light});
       for (std::size_t first; !failed && (first = next.fetch_add(block)) < frames.size();)
         for (std::size_t i = first; i < std::min(first + block, frames.size()) && !failed; ++i) {
           if (i > first && scene->holds_between(frames[i - 1], frames[i], shutter)) {
@@ -247,7 +268,7 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
     Near near{};
     for (std::size_t k = 0; k < near.size(); ++k)
       if ((*out)[i].beside && inside(frames[i] + graph::kRecordOffsets[k])) near[k] = &shown.at(frames[i] + graph::kRecordOffsets[k]);
-    (*out)[i].key = named(shown.at(frames[i]), near);
+    (*out)[i].key = named(shown.at(frames[i]), near, frames[i]);
   }
   return out;
 }
@@ -363,7 +384,8 @@ std::string loop_only(const schema::ScenePackage& package) {
     return "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "") + does +
            ", which only the frame loop draws";
   };
-  const std::string shines = " has a brightness", fades = " fades what it holds as one picture";
+  const auto finish = [](schema::PropertyId id) { return id == schema::PropertyId::LightSpecular || id == schema::PropertyId::LightDiffuse || (id >= schema::PropertyId::Specular && id <= schema::PropertyId::SheenRoughness); };
+  const std::string parts = " states its gloss by itself", shines = " has a brightness", fades = " fades what it holds as one picture";
   const auto is_one = [](const schema::Property& p) {  // and makes no group (ir::isolates)
     const auto* c = p.value_as_Constant();
     return c && c->values() && c->values()->size() == 1 && c->values()->Get(0) == 1;
@@ -381,6 +403,7 @@ std::string loop_only(const schema::ScenePackage& package) {
       return it(i, " is painted by a gradient or a picture");
     if (const auto* s = n.kind_as_Surface(); s && s->maps() && s->maps()->size()) return it(i, " has an image on it");
     if (n.kind_as_Density()) return it(i, " is light or mist in the air");
+    if (n.kind_as_Lines()) return it(i, " is lines in space");
     if (const auto* s = n.kind_as_Surface(); s && s->shader() != 0xFFFFFFFFu) return it(i, " wears a shader");
     if (n.kind_as_Copies()) return it(i, " draws copies");
     if (n.kind_as_ColorScale()) return it(i, " is a scale from value to colour");
@@ -392,6 +415,7 @@ std::string loop_only(const schema::ScenePackage& package) {
       for (const schema::Property* p : *n.properties()) {
         if (p->id() == schema::PropertyId::LayerOpacity && !is_one(*p)) return it(i, fades);
         if (p->id() == schema::PropertyId::Brightness && !is_one(*p)) return it(i, shines);
+        if (finish(p->id()) && !is_one(*p)) return it(i, parts);
       }
     if (n.world() && n.world()->size()) return it(i, " stands before the camera in a way of its own");
   }
@@ -402,6 +426,7 @@ std::string loop_only(const schema::ScenePackage& package) {
       if (t->node() < nodes->size()) {
         if (t->property() == schema::PropertyId::LayerOpacity) return it(t->node(), fades);
         if (t->property() == schema::PropertyId::Brightness) return it(t->node(), shines);
+        if (finish(t->property())) return it(t->node(), parts);
       }
   return {};
 }

@@ -244,6 +244,7 @@ Err unary(const Dual& A, const Err& EA, const Dual& O, double fp, double ef, dou
 // parameter with its seed tangent, the loop's index or state) and passed as x[0].
 double v_leaf(const double* x, const OpContext&) { return x[0]; }
 Dual d_leaf(const Dual* x, const OpContext&) { return x[0]; }
+Dual d_held(const Dual* x, const OpContext&) { return {x[0].v, {}}; }
 Interval i_leaf(const Interval* x, const OpContext&) { return x[0]; }
 /// Const, Time, Param, LoopIndex: rounded once into f32.
 Err b_input(const Dual* x, const Err*, const Dual&, const OpContext&) { return Err{representation(x[0].v), {}}; }
@@ -615,7 +616,8 @@ Err b_atan(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
   // never exceeds 3 sqrt(3) / 8 < 0.65.
   const double lo = std::max(std::fabs(x[0].v) - e[0].v, 0.0), hi = std::fabs(x[0].v) + e[0].v;
   const double k = 1.0 / (1.0 + lo * lo), kp = std::min(0.65, 2 * hi * k * k);
-  return unary(x[0], e[0], r, k, inverse_trig_error(std::fabs(r.v) + k * e[0].v), k, kp, 3 * kU * k);
+  const double lost = 1.0 / (1.0 + hi * hi) < 0x1p-126 ? k : 0;  // flushed to zero, or 1 + x^2 past f32's range
+  return unary(x[0], e[0], r, k, inverse_trig_error(std::fabs(r.v) + k * e[0].v), k, kp, 3 * kU * k + lost);
 }
 
 double v_atan2(const double* x, const OpContext&) { return std::atan2(x[0], x[1]); }
@@ -1743,6 +1745,8 @@ constexpr std::array kTable = {
     // A scale's colour (Program::Node::scale). A kernel runs it written out (scales.h): no bound of its own in f32.
     OpRow{ExprOp::ScaleColor, "ScaleColor", 3, kF1, O::F64, kResource | kMayJump, v_scale, d_scale, i_scale, b_scale, nullptr, di_scale},
     OpRow{ExprOp::Random, "Random", 1, kF1, O::F64, kOptional | kMayJump, v_random, d_random, i_random, b_random, nullptr, di_zero},
+    OpRow{kFetch, "Fetch", 2, kF1, O::F64, kOfKernel, v_leaf, d_floor, i_floor, b_step, nullptr, di_zero},
+    OpRow{kHeld, "Held", 1, kF1, O::F64, kOfKernel, v_leaf, d_held, i_leaf, b_step, nullptr, di_zero},
 };
 
 #undef LEAF

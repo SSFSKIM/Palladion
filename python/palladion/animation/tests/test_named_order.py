@@ -680,8 +680,9 @@ def test_marks_grow_with_the_changes_of_each_pair_alone(film):
                                                            ["s0", "s1", "s2", "s3"]]
 
 
-def test_solids_and_values_have_no_such_place():
-    ball, disc = P.Sphere(), shape("disc")
+@pytest.mark.parametrize("ball", [P.Sphere, lambda: P.Line3D(stroke_width=2)], ids=["a ball", "a drawn line"])
+def test_solids_and_values_have_no_such_place(ball):
+    ball, disc = ball(), shape("disc")
     for say in (lambda: ball.set_order(behind=disc), lambda: disc.set_order(behind=ball)):
         with pytest.raises(NotImplementedError, match="nearer the camera"):
             say()
@@ -692,6 +693,25 @@ def test_solids_and_values_have_no_such_place():
         disc.set_order("front", behind=shape("a"))
     with pytest.raises(ValueError, match='takes "front" or "back", or an object'):
         disc.set_order("top")
+
+
+@pytest.mark.parametrize("times", (1, 2, 3))
+@pytest.mark.parametrize("change", (P.ReplacementTransform, P.TransformMatchingShapes, P.FadeTransformPieces))
+@pytest.mark.parametrize("pair", (False, True))
+def test_one_that_comes_after_what_it_lies_beside_was_replaced_again_lies_beside_the_last(film, times, change, pair):
+    y, other, top, below, above = shapes(["y", "other", "top", "below", "above"])
+    s = stage(other, y, top)
+    below.set_order(behind=y)
+    above.set_order(in_front_of=y)
+    for k in range(times):
+        new, beside = shapes([f"y{k}", f"other{k}"])
+        s.play(change(P.VGroup(other, y), P.VGroup(beside, new)) if pair else change(y, new), run_time=.2)
+        y, other = new, beside if pair else other
+    s.wait(.1)
+    s.add(below, above)
+    s.wait(.1)
+    drawn = film(s)(2 * times + 1).split()
+    assert drawn == [other.key, "below", y.key, "above", "top"]
 
 
 def test_one_that_never_comes_is_said():

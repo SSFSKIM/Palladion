@@ -180,6 +180,11 @@ std::span<const std::uint8_t> sky_box() {
   return {bytes.data(), bytes.size()};
 }
 
+std::span<const std::uint8_t> bytes_of(const ResourceFn& resources, const ir::Hash& id) {
+  if (id == scene::sky_box()) return sky_box();
+  return resources ? resources(id) : std::span<const std::uint8_t>{};
+}
+
 const std::string kLayout = "view3d.mesh.packed";
 constexpr std::uint32_t kVersion = 3;
 
@@ -207,10 +212,7 @@ class Loader final : public loop::ResidentLoader {
   }
 
  private:
-  std::span<const std::uint8_t> bytes(const ir::Hash& id) const {
-    if (id == scene::sky_box()) return sky_box();
-    return resources_ ? resources_(id) : std::span<const std::uint8_t>{};
-  }
+  std::span<const std::uint8_t> bytes(const ir::Hash& id) const { return bytes_of(resources_, id); }
   const ResourceFn resources_;
 };
 
@@ -230,7 +232,7 @@ class RingLoader final : public loop::ResidentLoader {
   }
 
  private:
-  std::span<const std::uint8_t> bytes(const ir::Hash& id) const { return resources_ ? resources_(id) : std::span<const std::uint8_t>{}; }
+  std::span<const std::uint8_t> bytes(const ir::Hash& id) const { return bytes_of(resources_, id); }
   const ResourceFn resources_;
 };
 

@@ -3,26 +3,27 @@ timing, and the wire form `pld-ir` builds. Vocabulary (MathTex, Axes, ...) is K9
 and C3's, built on these.
 """
 
-from .nodes import (FROM_CURRENT, Avoid, Camera, ColorBy, Dash, Density, Edge, EdgePlace, Equation, ExprPath, Flex, Form, FormLamp, FormLight,
+from .nodes import (FROM_CURRENT, Avoid, Camera, ColorBy, Dash, Density, Edge, EdgePlace, Equation, ExprPath, Flex, Form, FormCaster, FormLamp, FormLight,
                     FormPaint, FormPiece, Glyph, GradientStop, Grid,
-                    GridTrack, Group, ImagePaint, LatticeLines, LayoutPose, Light, LinearGradient, LinearPath, Node,
+                    GridTrack, Group, ImagePaint, LatticeLines, LayoutPose, Light, LinearGradient, LinearPath, MappedPath, Node,
                     PaintUse, ParametricCurve, Path, PathSwitch, RadialGradient, RestMesh, SampledCurve, SoftPicture, StepTrail, StopList,
                     Surface, SurfaceKeywordWarning, SurfaceLines, Text, TextStyle, Tracker, Updater, WholePicture,
                     object_of)
 from .properties import LINEAR, PLACING, UNPLACED
+from .rigs import Bent, BentSurface, Rig
 from .scene import Blob, Scene
 from .shaders import Shader, ShaderValue
 from .scales import ColorScale
 from .fields import SampledField
 from .footage import Footage
-from .tables import Copies, Table
+from .tables import Copies, Lines, Table
 from .timing import SCENE_START, Flicks, to_flicks
 
 __all__ = ["Scene", "Blob", "Node", "Group", "Path", "ParametricCurve", "SampledCurve", "Text", "Equation", "TextStyle",
            "Flex", "Grid", "Surface", "SurfaceLines", "SurfaceKeywordWarning", "Camera", "Light", "Density", "FROM_CURRENT", "Flicks", "to_flicks",
            "SCENE_START",
-           "ExprPath", "LinearPath", "PathSwitch", "LatticeLines", "Dash", "Glyph", "Tracker", "GridTrack", "LayoutPose", "Avoid", "Updater",
+           "ExprPath", "LinearPath", "MappedPath", "PathSwitch", "LatticeLines", "Dash", "Glyph", "Tracker", "GridTrack", "LayoutPose", "Avoid", "Updater",
            "StepTrail", "ColorBy", "PaintUse", "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture",
            "WholePicture", "object_of", "ImagePaint", "LINEAR", "PLACING", "UNPLACED",
-           "Edge", "EdgePlace", "Form", "FormPiece", "FormLamp", "FormPaint", "FormLight", "RestMesh",
-           "SampledField", "Footage", "Shader", "ShaderValue", "Table", "Copies", "ColorScale"]
+           "Edge", "EdgePlace", "Form", "FormPiece", "FormCaster", "FormLamp", "FormPaint", "FormLight", "RestMesh",
+           "SampledField", "Footage", "Shader", "ShaderValue", "Table", "Copies", "Lines", "Rig", "Bent", "BentSurface", "ColorScale"]

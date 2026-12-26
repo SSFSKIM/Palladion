@@ -1,6 +1,7 @@
 // What the folds over several passes share: the running sums they hand from one pass to the next. The including kernel
 // declares its push block `g` with runs, tables, extent and flags.
 #include "compose_step.slang"
+#include "beside.slang"
 
 // A pixel's open run, and what its closed ones have given. The sums of its first place; those of the others lie in a slot of
 // their own, `rest` times 256 bytes from `runs` on, once a step's samples there differed: then the sign of C says so.
@@ -16,7 +17,7 @@ struct OpenRun { float4 ow; float4 s; };
 
 static const uint IDS = 4u, LOCAL = 8u, FIRST = 16u, LAST = 32u, EMPTY = 64u, COMPACT = 128u;
 uint steps() { return g.flags >> 16; }
-Parts* restOf(uint slot) { return (Parts*)((float4*)g.runs + 16 * int64_t(int(g.rest))) + 3u * slot; }
+Parts* restOf(uint slot) { return (Parts*)beside(uint64_t(g.runs), g.rest) + 3u * slot; }
 
 struct Open {
     Places sums;

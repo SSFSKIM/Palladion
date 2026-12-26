@@ -17,7 +17,7 @@ from palladion.core import lighting
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear
 
-from .test_lamp import Film, close
+from .test_lamp import ONE, Film, close
 
 FPS, UP = 4, np.array((0., 0., 1.))
 GROUPS = [{}, {"g": "panel ball"}, {"g": "panel sun"}, {"g": "panel ball", "all": "g sun"}, {"g": "sun"}]
@@ -52,13 +52,13 @@ class Story:
         at, sides, way, much = self.some() + (0, 0, 7), rng.uniform(.3, 2, 2), self.some(), rng.uniform(.5, 3, 2)
         aim = None if rng.random() < .5 else tuple(self.some())
         units = str(rng.choice(["", "power", "illuminance"])), str(rng.choice(["", "illuminance"]))
-        made = [round(float(rng.uniform(100, 900) if unit == "power" else rng.uniform(1, 9)), 2) if unit else 4. for unit in units]
+        made = [round(float(rng.uniform(100, 900) if unit == "power" else rng.uniform(1, 9)), 2) if unit else ONE for unit in units]
         words = [{unit: v} if unit else {} for unit, v in zip(units, made)]
         self.log.append(f"panel in {words[0]}, sun in {words[1]}")
         self.of = {"panel": P.Lamp(tuple(at), size=tuple(sides), aim=aim or ball, strength=much[0], key="panel", **words[0]),
                    "sun": P.Lamp(direction=tuple(way), strength=much[1], key="sun", **words[1]), "ball": ball, "block": block}
-        now["panel"] = Of(at=at, M=np.eye(3), sides=sides, aim=aim or "ball", much=much[0], unit=units[0], made=made[0], on=False)
-        now["sun"] = Of(at=np.zeros(3), M=np.eye(3), way=way, much=much[1], unit=units[1], made=made[1], on=False)
+        now["panel"] = Of(at=at, M=np.eye(3), sides=sides, aim=aim or "ball", much=much[0], unit=units[0], made=made[0], parts={}, on=False)
+        now["sun"] = Of(at=np.zeros(3), M=np.eye(3), way=way, much=much[1], unit=units[1], made=made[1], parts={}, on=False)
         self.held = {name: (name,) for name in self.of}
         for name, inside in GROUPS[rng.integers(len(GROUPS))].items():
             self.of[name] = P.Group(*map(self.of.get, inside.split()))
@@ -145,7 +145,7 @@ class Story:
         lost = any(k in self.lost for k in held)
         do = str(rng.choice(["shift", "scale", "rotate"] if name == "block" else [
             "shift", "scale", "rotate", "flip", "stretch", *["arrange"] * (single is None and first and not lost), *["move_to"] * (not lost),
-            *["set", "strength", "unit", "mirror_in"] * 2 * (name in ("panel", "sun")), *["aim", "aim_at"] * (name == "panel")]))
+            *["set", "strength", "part", "unit", "mirror_in"] * 2 * (name in ("panel", "sun")), *["aim", "aim_at"] * (name == "panel")]))
         if do == "mirror_in" and (played or name not in self.off):
             self.lost.add(name)
         v = tuple(self.some().tolist())
@@ -173,6 +173,8 @@ class Story:
             o = now[name]
             if do == "strength":
                 o.much += s * (much - o.much)
+            elif do == "part":
+                o.parts[part] = o.parts.get(part, 1.) + s * (much - o.parts.get(part, 1.))
             elif do == "unit":
                 o.unit, o.made = told, o.made + s * (made - o.made)
             elif name == "sun":
@@ -219,12 +221,15 @@ class Story:
                 lambda s: np.diag([1 + s * (k - 1) if i == dim else 1. for i in range(3)]))
         if do == "arrange":
             return "arrange()", lambda x: x.arrange(P.RIGHT, buff=.5), None
+        if do == "part":
+            part, much = str(rng.choice(["specular", "diffuse"])), 0. if rng.random() < .3 else round(float(rng.uniform(.2, 2)), 3)
+            return f"set({part}={much})", lambda x: x.set(**{part: much}), said
         if do == "strength":
             much = 0. if rng.random() < .2 else round(float(rng.uniform(.5, 3)), 3)
             return f"set(strength={much})", lambda x: x.set(strength=much), said
         if do == "unit":  # which stays what it is once the film holds the lamp
             told = self.now[name].unit if name not in self.off else str(rng.choice(["power", "illuminance"][name == "sun":]))
-            made = round(float(rng.uniform(100, 900) if told == "power" else rng.uniform(1, 9)), 2) if told else 4.
+            made = round(float(rng.uniform(100, 900) if told == "power" else rng.uniform(1, 9)), 2) if told else ONE
             return f"set({told}={made})", lambda x: x.set(**{told: made} if told else {}), said
         if do == "set":
             sides = tuple(rng.uniform(.3, 2, 2).round(3).tolist())
@@ -320,11 +325,14 @@ class Story:
                 close(sun.illuminance, s.made * s.much)
                 if s.way is not None:
                     close(sun.way, -unit(s.way), 1e-5)
+            for x, o in ((panel, p), (sun, s)):
+                if o.on:
+                    close((x.specular, x.diffuse), [o.parts.get(part, 1.) for part in ("specular", "diffuse")])
             for n in forms:
                 has = film.ev.frames[frame][n]["properties"]
                 at, gain = [float.fromhex(v) for v in has["translation"]], float.fromhex(has["light_gain"][0])
                 o = now[self.lit]
-                close(gain, o.much * o.made / 4 / (o.lumens if o.unit == "power" else 1), 1e-5)
+                close(gain, o.much * o.made / ONE / (o.lumens if o.unit == "power" else 1), 1e-5)
                 if self.lit == "panel":
                     deep = (eye - aim) @ axes[2]
                     k = 4 / (.2 * deep)
@@ -341,7 +349,7 @@ class Alone:
 
 
 def lit(film: Film, frame: int) -> dict:
-    return {x.node["key"]: np.array([*x.at, *x.way, *(x.size if x.size is not None else ()), x.power, x.illuminance])
+    return {x.node["key"]: np.array([*x.at, *x.way, *(x.size if x.size is not None else ()), x.power, x.illuminance, x.specular, x.diffuse])
             for x in film.lights(frame) if x.on}
 
 

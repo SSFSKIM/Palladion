@@ -46,7 +46,7 @@ _stepping.register(globals())
 _WHOLE = {int(p.pid): name for name in ("opacity", "layer_opacity", "z_index", "paint_rank", "paint_order", "brightness") for p in [getattr(Group, name)]}
 _SOLID = frozenset((fb.NodeKind.Surface, fb.NodeKind.SubdivMesh, fb.NodeKind.VolumeField, fb.NodeKind.PointSplatCloud,
                     fb.NodeKind.ImplicitExpr, fb.NodeKind.Sliced4D, fb.NodeKind.Camera, fb.NodeKind.Light, fb.NodeKind.Density,
-                    fb.NodeKind.Tracker))
+                    fb.NodeKind.Lines, fb.NodeKind.Tracker))
 _CONTAINERS = (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
 _LEAST = .02  # of an object's own size: under it a blur gets smaller with it, for a picture has some size
 _DRAWS = 8
@@ -656,7 +656,7 @@ def _refuse(h, kind: str) -> None:
         raise ValueError(f"{h!r} has no picture of its own to {'blur' if kind == 'blur' else 'give a ' + kind}: put its members "
                          f"in a `P.Layer(...)`, which has one, or say it of {f'what it holds, `group[0].set_{kind}(...)`' if one else 'each member'}")
     if h.node.KIND in _SOLID:
-        if kind != "glow" or h.node.KIND != fb.NodeKind.Surface:
+        if kind != "glow" or h.node.KIND not in (fb.NodeKind.Surface, fb.NodeKind.Lines):
             _refuse_solid(h, kind, h)
         from palladion.three_d.air import refuse_glow
 
@@ -759,13 +759,18 @@ class EffectsMixin:
 
 
     def set_light(self, *lamps, form=None, palette=None, stuff=None, shade="#463e73", more=0.0, edge=1.0,
-                  grain=1.0, brush=1.0):
+                  grain=1.0, brush=1.0, torn=1.0, shadow=0.9, casts=None):
         """Lights it as a painter would: `fox.set_light(lamp, moon)`, the first lamp the one that counts. Its colours in the light
         and in the shade follow from its own colour, the lamps' and `shade`'s, or are said by a `P.Palette(...)`; its form is its
-        outline swelled, or a `P.Form(...)`. `stuff="skin"`, "hair", "cloth" or "fur" has them painted as that is; `edge` is how
-        wide the borders of light are, `grain` how rough, `brush` how much they go along brush marks, each a factor on it. For a
-        drawing of several colours `palette`, `stuff` and `form` may each be one for each colour: `stuff={"#c98a5a": "skin",
-        "#efe7d6": "hair"}`. `set_light(None)` ends it. What `fox.light` holds may be animated:
+        outline swelled, or a `P.Form(...)`. `stuff="skin"`, "hair", "cloth" or "fur" has them painted as that is; a `P.Face` is
+        skin unless you say, and hair where something is laid before it, behind it or `loose`. `edge` is how wide the borders of
+        light are, `grain` how rough, `brush` how much they go along brush marks and `torn` how much they end in whole ones, each
+        a factor on it. For a drawing of several colours `palette`, `stuff` and `form` may each be one for each colour:
+        `stuff={"#c98a5a": "skin", "#efe7d6": "hair"}`. `shadow`, from 0 to 1, is how much of the lamps the parts of a drawing
+        take from those drawn before them: a beard from the chest, an arm from the sleeve. Of a figure each limb and the head
+        throw one wherever they go, and of a group its members, each as one, but for a single shape that lies on another.
+        `casts=[arm, beard]` says by hand which do, and may name what isn't lit with it. `set_light(None)` ends it. What
+        `fox.light` holds may be animated:
         `fox.light.more.animate.set_value(.3)`."""
         from palladion.light import lit
 
@@ -775,7 +780,7 @@ class EffectsMixin:
             raise NotImplementedError("set_light is said before it is seen: animate the lamp, `lamp.strength`, or `fox.light.more`")
         _guard_edit(self)
         lamps = tuple(lamp for lamp in lamps if lamp is not None)
-        self.__dict__["_light"] = lit(self, lamps, form, palette, shade, more, edge, grain, brush, stuff)
+        self.__dict__["_light"] = lit(self, lamps, form, palette, shade, more, edge, grain, brush, torn, stuff, shadow, casts)
         return self
 
     @property

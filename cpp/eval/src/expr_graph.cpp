@@ -245,6 +245,8 @@ std::string component_error(const Graph& graph, std::uint32_t i) {
   if (n.op == ExprOp::Field) {
     const auto f = graph.fields.find(n.index);
     if (f == graph.fields.end() || n.args.size() == f->second->operands()) return {};
+    if (n.args.size() == f->second->operands() + 1)
+      return f->second->field->made(f->second->column) ? "" : at(i, n) + ": is the mean of a field whose numbers are given; only a column that a shader makes has its means";
     return at(i, n) + ": has " + std::to_string(n.args.size()) + " operands, and its grid takes " + std::to_string(f->second->operands());
   }
   if (n.op != ExprOp::Sampled) return {};
@@ -262,13 +264,23 @@ std::string sampled_error(const Graph& graph) {
   return {};
 }
 
+void find_made(const Graph& graph, std::span<NodeFacts> facts) {
+  if (std::ranges::none_of(graph.fields, [](const auto& f) { return f.second->field->made(f.second->column); })) return;
+  for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
+    const ExprNode& n = graph.nodes[i];
+    if (n.op == ExprOp::Field)
+      if (const auto f = graph.fields.find(n.index); f != graph.fields.end()) facts[i].made = f->second->field->made(f->second->column);
+    for (const std::uint32_t o : n.operands()) facts[i].made |= facts[o].made;
+  }
+}
+
 std::string shape_error(const ExprNode& n, std::uint32_t i) {
   const OpRow* row = find_op(static_cast<std::uint32_t>(n.op));
   if (row == nullptr) return "expression node " + std::to_string(i) + ": unknown op " + std::to_string(int(n.op));
   auto fail = [&](const std::string& what) { return at(i, n) + ": " + what; };
   if (row->flags & kOfGrid) {
     if (n.a != kNone || n.b != kNone || n.c != kNone) return fail("a field lists its operands in args");
-    if (n.args.size() < 2 || n.args.size() > kMostOperands) return fail("a field takes one to three places and a moment");
+    if (n.args.size() < 2 || n.args.size() > kMostOperands) return fail("a field takes one to three places, a moment and, of at most two places, the width of a mean");
   } else if (row->flags & kVariadic) {
     if (n.a != kNone || n.b != kNone || n.c != kNone) return fail("a loop lists its operands in args");
     if (n.args.empty() || n.args.size() % 2 != 0) return fail("a loop has m initial values and m updates, m >= 1");
@@ -409,6 +421,12 @@ Builder::E Builder::add(ExprNode n) {
   memo_.emplace(std::move(key), id);
   return {this, id};
 }
+
+Builder::E Builder::append(ExprNode n) {
+  graph.nodes.push_back(std::move(n));
+  return {this, std::uint32_t(graph.nodes.size() - 1)};
+}
+Builder::E Builder::texel(std::uint32_t index, E x, E y) { return add({.op = kFetch, .a = x.id, .b = y.id, .index = index}); }
 
 Builder::E Builder::constant(double v) { return add({.op = ExprOp::Const, .value = v}); }
 Builder::E Builder::boolean(bool v) {

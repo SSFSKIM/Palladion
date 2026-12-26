@@ -131,7 +131,7 @@ TEST(Copies, WhatIsWrongIsRefusedByName) {
          k.Set(std::move(c));
          s.add(std::move(k), 0, "Copies");
        }},
-      {"only 3D surfaces and groups of them can be copied yet", [](Field& s) { s.camera(s.copies); }, "NOT_DRAWN_YET"},
+      {"only 3D surfaces, lines in space and groups of them can be copied yet", [](Field& s) { s.camera(s.copies); }, "NOT_DRAWN_YET"},
       {"is a surface given by a formula below", [](Field& s) { s.surface(s.copies, s.b.param(0), s.b.param(1), s.b.constant(0)); }, "NOT_DRAWN_YET"},
       {"wears that shader without being a copy", [&](Field& s) {
          const auto stone = by_row(s, s.table);
@@ -232,7 +232,7 @@ TEST(Copies, WhatCannotBeCopiedIn2DYetIsRefusedByName) {
     return k;
   };
   const Case cases[] = {
-      {"is 2D and stands beside 3D surfaces below", [](Flat& s) { s.camera(), s.mesh(s.inner); }},
+      {"is 2D and stands beside what is of the 3D scene below", [](Flat& s) { s.camera(), s.mesh(s.inner); }},
       {"is a Camera below", [](Flat& s) { s.camera(s.inner); }},
       {"is a Copies below", [&](Flat& s) {
          S::CopiesT c;

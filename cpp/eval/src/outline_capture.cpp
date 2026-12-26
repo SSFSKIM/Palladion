@@ -268,7 +268,7 @@ struct Taking {
   }
   /// Whether node `n` is seen elsewhere before the camera than the node that draws the outline.
   bool seen_elsewhere(std::uint32_t n, EvaluatedScene& scene) const {
-    const auto a = e.seen(n, scene), b = e.seen(o.node, scene);
+    const auto a = e.seen(n, kNone, scene), b = e.seen(o.node, kNone, scene);
     for (std::size_t k = 0; k < a.size(); ++k)  // NaN where a layout is refused by its own name (check_layouts)
       if (std::fabs(a[k] - b[k]) > 1e-9 * std::max({1.0, std::fabs(a[k]), std::fabs(b[k])})) return true;
     return false;

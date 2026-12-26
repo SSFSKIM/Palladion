@@ -19,7 +19,7 @@ import copy
 import heapq
 import weakref
 
-from palladion.expr import call_site
+from palladion.expr import Expr, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.cuts import counted, is_cutter, without_along
 
@@ -61,7 +61,7 @@ _PAINT_READS = frozenset({
     "get_color", "get_colors", "get_fill_color", "get_fill_colors", "get_fill_opacity", "get_fill_opacities",
     "get_stroke_color", "get_stroke_colors", "get_stroke_width", "get_stroke_opacity", "get_stroke_opacities",
     "get_opacity", "get_brightness", "get_sheen_direction", "get_sheen_factor", "get_style", "color", "fill_color",
-    "stroke_color", "emission", "emission_strength", "roughness", "metalness"})
+    "stroke_color", "emission", "emission_strength", "roughness", "metalness", "motion_blur"})
 _BOX_READS = frozenset({
     "get_gradient_start_and_end_points", "get_critical_point", "get_edge_center", "get_corner", "get_center",
     "get_bounding_box", "get_top", "get_bottom", "get_right", "get_left", "get_zenith", "get_nadir",
@@ -70,7 +70,7 @@ _BOX_READS = frozenset({
 _PAINT, _POINTS = frozenset({"paint"}), frozenset({"points"})
 # The properties of a node that say nothing of where it is, how large or of what shape.
 _PAINTED = frozenset({"fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width", "opacity", "layer_opacity",
-                      "base_color", "emission", "roughness", "metalness", "visible", "z_index", "brightness"})
+                      "base_color", "emission", "roughness", "metalness", "motion_blur", "visible", "z_index", "brightness"})
 _PLACING = frozenset({"box", "points"})  # what a placement moves: every read but paint
 # The reads a translation leaves as they were: on an object placed by avoidance as a whole (it,
 # or an owner above it, avoids) they answer, since a placement only translates (package.fbs Avoid).
@@ -566,6 +566,8 @@ class _Unknown:
                 return f"{prop}s" in self.fields
             if prop in ("fill_opacity", "fill_color") and "opacity" in self.fields:
                 return True
+            if h._is_line() and prop == "stroke_opacity":
+                return "opacity" in self.fields
             if prop in ("fill_opacity", "stroke_opacity", "stroke_width", "background_stroke_opacity",
                         "background_stroke_width"):
                 return prop in self.fields
@@ -656,7 +658,7 @@ class ScriptState:
         self.plays = 0  # the plays applied
         self.line = 0  # where the last one stands in the order the script made things (`making_order`)
         self.frame = None  # the camera's frame after them, `((x, y), height)`; None: as authored
-        self.nearest = None  # the least height it had at the end of any
+        self.nearest = None  # the least height it had at the end of any, in numbers
         self.frame_unknown = None  # `(the animation, why)` where that is not known
         self._framing = False  # whether the play being taken moves it
         self._answers: dict[int, tuple] = {}  # id(handle) -> (weakref, version, what a read of it answers)
@@ -1101,6 +1103,9 @@ class ScriptState:
         if (self.controls or self.shows) and len(acting) > 1:
             writing = {id(x.node) for leaf in acting for h in reachable(_touched(leaf.item)) for x in (h, *_own_values(h, leaf.item))}
             writing.update(id(t.node) for leaf in acting if (t := vars(leaf.item).get("tracker")) is not None)
+        for leaf in acting:
+            if (comes := getattr(leaf.item, "_in_play", None)) is not None:
+                comes(self.plays, 0.0 if order is None else self._since(leaf, order), lambda point: self._about(point, order))
         waiting = self._fits(acting, order)
         for unit in units:
             self._found = []
@@ -1207,6 +1212,31 @@ class ScriptState:
                 continue
             to = np.linalg.solve(np.c_[was, np.ones(3)], now)
             self.frames[k] = to[:2].T @ frame[0], to[:2].T @ frame[1] + to[2]
+
+    @staticmethod
+    def _about(point, order) -> float:
+        """How many seconds after its play a word or an item's edge is at the least."""
+        from palladion.core.timing import FLICKS_PER_SECOND
+
+        item = getattr(point, "narration", None) or point.item
+        since = 0 if order is None else order.since(item, getattr(point, "which", "start"))
+        return (since + (getattr(point, "offset", None) or 0)) / FLICKS_PER_SECOND + float(point.later)
+
+    @staticmethod
+    def _since(leaf, order) -> float:
+        """How many seconds after its play a leaf begins at the least."""
+        from palladion.core.timing import FLICKS_PER_SECOND
+
+        from .composition import AnimationGroup
+
+        within = leaf.span[0] * float(leaf.place.run_time or 0) if leaf.span and leaf.span[0] else 0.0
+        item = leaf.place
+        while id(item) in order.places:  # the members of a group share its clock
+            group = order.places[id(item)][0]
+            if isinstance(group, AnimationGroup) and (part := group._part_of(item)) is not None:
+                within += part[0] * float(group.run_time or 0)
+            item = group
+        return order.since(leaf.place) / FLICKS_PER_SECOND + within
 
     def _fits(self, acting, order) -> dict:
         """Checks each motion into an area (`layout/moving_in.py`) that starts from what stands before the play.
@@ -1363,7 +1393,8 @@ class ScriptState:
                 return
             centre, height = leaf.item.ends_at(centre, height, r)
         self.frame = centre, height
-        self.nearest = min(height, self.nearest or height)
+        if not isinstance(height, Expr):  # of one that follows a value nothing is known here
+            self.nearest = min(height, self.nearest or height)
 
     @staticmethod
     def _holds(leaves) -> dict:
@@ -2000,7 +2031,7 @@ class ScriptState:
             if r != 0.0:
                 return _partway(r)
             return _NOOP_DECISION
-        if getattr(kind, "_SETS_VALUES", False):  # values, each with where it is as the play ends (`Change.destination`)
+        if getattr(kind, "_SETS_VALUES", False) or getattr(kind, "_SETS_PLACE", False):  # values, each with where it is as the play ends (`Change.destination`), and a place
             r = _ends(item, 1.0, end)
             return _NOOP_DECISION if r == 0.0 else _partway(r) if r is None or end is not None and r != 1.0 else \
                 _Decision.edit(item.mobjects[0], ())
@@ -2933,7 +2964,7 @@ def _remedy(h, name: str) -> str:
                 "For a changing formula, animate a tracker in one plot instead")
     place = (f"To place another object where {h!r} stands at this line, have the scene hold it first (`scene.add(other)`): "
              f"`other.next_to({h!r}, UP)` is then worked out by the film, when it is there")
-    if name in ("emission", "emission_strength", "roughness", "metalness"):
+    if name in ("emission", "emission_strength", "roughness", "metalness", "motion_blur"):
         return f"`{h!r}.live.{name}` reads it as it is at each instant, as the timeline plays"
     if name in LIVE_READS:
         return f"{place}; `{h!r}.live.{_read(name)}` reads where it is at each instant, as the timeline plays"

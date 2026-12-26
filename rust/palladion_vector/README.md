@@ -16,11 +16,11 @@ Operations on filled shapes whose results are curves, and SVG import, for the 2D
   `masks`, `filter_in`. `source.rs` accounts for the file: whatever the document doesn't carry is a report (codes
   in `cpp/ir/diagnostics/c2.toml`). Nothing outside the file is read. Text is set in the fonts given, which
   should be those of `fonts/` and of `rust/palladion_typeset/fonts`; for a family that isn't among them `fonts.rs`
-  takes one by its name, Liberation's for Arial and Times and Noto's for the others, and says so. `Document::to_svg` writes plain SVG from
+  takes one by its name, of the same widths where there is one (`fonts/README.txt`), and says so. A typeface that is neither in the file nor here is a named limit: its text stays readable in place, in other letters. `Document::to_svg` writes plain SVG from
   the document alone, which is how pictures check the import.
   `Document::lower()` puts it in the terms of the renderer's 2D function (`lower.rs`): fills and strokes in a colour, a
   gradient, a file's pixels or a blurred picture, and groups that fade, clip, mask and blend. Filters are evaluated by
-  what they mean; what can't be said is refused by name. `raise.rs` makes a document of it again, for pictures.
+  what they mean (`colors.rs`: a matrix or a function of the colours goes into the paints, a file's pixels included); what can't be said is refused by name. `raise.rs` makes a document of it again, for pictures.
   `import_parts` keeps what the file hides, as nodes that say so (`Node::hidden`); what is seen is lowered as without them.
   `parts.rs` gives the picture as an author's program takes it: the nodes of a package without a scene, sized and centred
   by what is drawn, each with its element, as JSON beside plain numbers.
