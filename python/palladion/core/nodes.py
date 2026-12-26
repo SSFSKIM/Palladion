@@ -1169,7 +1169,8 @@ class PaintUse:
 
 SURFACE_MAPS = {"color": fb.SurfaceMapKind.Color, "metal_rough": fb.SurfaceMapKind.MetalRoughness,
                 "normal": fb.SurfaceMapKind.Normal, "occlusion": fb.SurfaceMapKind.Occlusion,
-                "emission": fb.SurfaceMapKind.Emission, "cut": fb.SurfaceMapKind.Cut, "specular": fb.SurfaceMapKind.Specular}
+                "emission": fb.SurfaceMapKind.Emission, "cut": fb.SurfaceMapKind.Cut, "specular": fb.SurfaceMapKind.Specular,
+                "translucency": fb.SurfaceMapKind.Translucency, "translucent_color": fb.SurfaceMapKind.TranslucentColor}
 
 
 @dataclass(frozen=True)
@@ -2228,6 +2229,9 @@ class Surface(Node):
     metalness = Prop(P.Metalness, 1)
     roughness = Prop(P.Roughness, 1)
     emission = Prop(P.Emission, 3)
+    translucency = Prop(P.Translucency, 1)  # the share of what it scatters that goes on through it, a thin sheet
+    translucent_color = Prop(P.TranslucentColor, 3)  # and its colour: times the surface's own, or `own_through` False alone
+    own_through = True
     color_by_share = Prop(P.ColorByShare, 1)  # of its colour, what `color_by` gives; the rest is `base_color`
     trim_start = Prop(P.TrimStart, 1)
     trim_end = Prop(P.TrimEnd, 1)

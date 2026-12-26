@@ -26,11 +26,10 @@ _POINTS, _LINES, _LOOP, _STRIP, _TRIANGLES, _TRIANGLE_STRIP, _FAN = range(7)
 _LAYERS = {"clearcoat": ("clearcoatFactor", 0.0, 0.0), "transmission": ("transmissionFactor", 0.0, 0.0),
            "volume": ("thicknessFactor", 0.0, 0.0), "sheen": ("sheenColorFactor", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
            "iridescence": ("iridescenceFactor", 0.0, 0.0), "anisotropy": ("anisotropyStrength", 0.0, 0.0),
-           "dispersion": ("dispersion", 0.0, 0.0), "ior": ("ior", 1.5, 1.5),
-           "diffuse_transmission": ("diffuseTransmissionFactor", 0.0, 0.0)}  # name, its default, without effect
+           "dispersion": ("dispersion", 0.0, 0.0), "ior": ("ior", 1.5, 1.5)}  # name, its default, without effect
 _READ = {"KHR_materials_emissive_strength", "KHR_mesh_quantization", "EXT_mesh_gpu_instancing", "KHR_texture_transform",
          "KHR_materials_specular", "KHR_lights_punctual", "KHR_materials_variants", "KHR_node_visibility",
-         "KHR_texture_basisu", "EXT_texture_webp", "EXT_texture_avif",
+         "KHR_materials_diffuse_transmission", "KHR_texture_basisu", "EXT_texture_webp", "EXT_texture_avif",
          *(f"KHR_materials_{name}" for name in _LAYERS), "KHR_materials_unlit", "KHR_materials_pbrSpecularGlossiness"}
 
 
@@ -63,6 +62,7 @@ class Material(NamedTuple):
     uv_sets: tuple = ()  # the numbers of the coordinates they lie by
     cut: float = 0.0  # the alpha of the colour's image under which it has holes
     specular: float = 1.0
+    through: tuple | None = None  # of the light on a thin one, the share that goes on through it, and its colour
 
 
 class Piece(NamedTuple):
@@ -699,11 +699,22 @@ class _File:
                 image = self._image(self._dict(holder, slot, at), kind, f"{at}.{slot}", uv_sets, called)
                 if image is not None:
                     images.append(image._replace(alpha=kind == "color" and mode == "BLEND"))
+        held = lambda v: min(max(v, 0.0), 1.0)  # noqa: E731
+        through = None
         for x in ext:
             if not isinstance(ext[x], dict):
                 raise GltfError(f"{at}.extensions.{x} is not an object")
             kind = x.removeprefix("KHR_materials_")
-            if kind in _LAYERS:
+            if kind == "diffuse_transmission":
+                through = held(self._number(ext[x], "diffuseTransmissionFactor", 0.0, at)), tuple(
+                    map(held, self._numbers(ext[x], "diffuseTransmissionColorFactor", 3, (1, 1, 1), at)))
+                for slot, what in (("diffuseTransmissionTexture", "translucency"), ("diffuseTransmissionColorTexture", "translucent_color")):
+                    if not bare and through[0] and slot in ext[x]:
+                        image = self._image(self._dict(ext[x], slot, at), what, f"{at}.extensions.{x}.{slot}", uv_sets, called)
+                        if image is not None:
+                            images.append(image)
+                through = through if through[0] else None
+            elif kind in _LAYERS:
                 amount, given, none = _LAYERS[kind]
                 found = (self._numbers(ext[x], amount, 3, given, at) if isinstance(given, tuple)
                          else self._number(ext[x], amount, given, at))
@@ -737,11 +748,10 @@ class _File:
         metal = 0.0 if "metallicRoughnessTexture" in pbr and "metal_rough" not in worn else self._number(pbr, "metallicFactor", 1.0, at)
         light = (0.0, 0.0, 0.0) if "emissiveTexture" in m and "emission" not in worn else self._numbers(m, "emissiveFactor", 3, (0, 0, 0), at)
         strength = self._number(self._dict(ext, "KHR_materials_emissive_strength", at), "emissiveStrength", 1.0, at)
-        held = lambda v: min(max(v, 0.0), 1.0)  # noqa: E731
         out = Material(name, tuple(map(held, color[:3])), held(alpha), held(metal),
                        held(self._number(pbr, "roughnessFactor", 1.0, at)),
                        tuple(max(0.0, c * strength) for c in light),
-                       m.get("doubleSided") is True, tuple(images), tuple(uv_sets), cut, gloss)
+                       m.get("doubleSided") is True, tuple(images), tuple(uv_sets), cut, gloss, through)
         self._materials[key] = out
         return out
 

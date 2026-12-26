@@ -104,6 +104,10 @@ def lean(node, what: str, kind: str, image, closes=(False, False)) -> None:
 _PART = {"roughness": 1, "metalness": 2}
 
 
+# What a thin sheet lets through is a map of its own, in its alpha, as glTF has it: the author's image is grey, white for 1.
+SAID = {"translucency": "translucent"}
+
+
 def _map(node, kind: str):
     return next((m for m in node.maps if m.kind == kind), None)
 
@@ -120,9 +124,12 @@ def shines_by_image(node) -> bool:
 
 
 def shone(node, name: str):
-    """The image that says `node`'s roughness, metalness or specular, or None where a number does."""
+    """The image that says `node`'s roughness, metalness, specular or translucency, or None where a number does."""
     if name == "specular":
         return worn(node, name) or _map(node, name)
+    if name in SAID:
+        on = _map(node, name)
+        return None if on is None else on.paint.node.__dict__.get("_said", on)
     on = _map(node, "metal_rough")
     if on is None or (on.paint.node.pixels[..., _PART[name]] == 255).all():
         return None
@@ -130,9 +137,14 @@ def shone(node, name: str):
 
 
 def shine(node, what: str, closes=(False, False), **given) -> None:
-    """Gives `node` its roughness, its metalness and its specular, each a number or an image; what isn't given stays as it is."""
+    """Gives `node` its roughness, its metalness, its specular and its translucency, each a number or an image; what isn't
+    given stays as it is."""
     if "specular" in given:
         _gloss(node, what, given.pop("specular"), closes)
+    if "translucency" in given:
+        _let_through(node, what, closes, given.pop("translucency"))
+    if not given:
+        return
     images = {k: v for k, v in given.items() if isinstance(v, ImagePaint)}
     kept = {k: shone(node, k) for k in _PART if k not in given}
     kept = {k: v for k, v in kept.items() if v is not None}
@@ -185,6 +197,30 @@ def _gloss(node, what: str, value, closes) -> None:
         node.maps = tuple(m for m in node.maps if m.kind != "specular")
     if is_live(value) or value != 1.0 or "specular" in node.stated_properties():
         node.specular = value
+    tidy(node)
+
+
+def _let_through(node, what: str, closes, value) -> None:
+    said = SAID["translucency"]
+    if not isinstance(value, ImagePaint):
+        if isinstance(value, (int, float)) and not 0 <= value <= 1:
+            _refuse(f"{what}({said}={value!r}): how much of the light goes on through it", "Write a number from 0, none, to 1, all of it.")
+        node.translucency, node.maps = value, tuple(m for m in node.maps if m.kind != "translucency")
+        return tidy(node)
+    node.translucency = 1.0
+    pixels = np.full(value.pixels.shape, 255, np.uint8)
+    pixels[..., 3] = value.pixels[..., 1]
+    lay(node, what, value, "translucency", closes=closes, pixels=pixels)
+    _map(node, "translucency").paint.node._said = value
+    tidy(node)
+
+
+def through_color(node, what: str, value, closes=(False, False)) -> None:
+    """Gives `node` the colour of the light that goes through it: a linear one, an image, or None, the surface's own."""
+    node.maps, node.own_through = tuple(m for m in node.maps if m.kind != "translucent_color"), value is None
+    node.translucent_color = value if value is not None and not isinstance(value, ImagePaint) else (1.0, 1.0, 1.0)
+    if isinstance(value, ImagePaint):
+        lay(node, what, value, "translucent_color", closes=closes)
     tidy(node)
 
 

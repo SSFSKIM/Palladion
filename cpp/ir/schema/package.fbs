@@ -162,6 +162,12 @@ enum PropertyId : ushort {
                       // moves with u) towards the way across it. Base 0
   Sheen = 84,         // 3: the soft bright rim that fibres standing off it give, as velvet's, a linear colour held to [0, 1]. Base 0
   SheenRoughness = 85, // 1: how wide that is, held to [0, 1]. Base 0.3
+  // Of a Surface that is a thin sheet, of paper, cloth or a leaf: what falls on one side is seen, evenly scattered, from the other.
+  Translucency = 86,  // 1: of what it scatters evenly, the share that goes on through it, held to [0, 1]: its colour counts by the
+                      // rest on the side that is lit, and TranslucentColor by this on the other. It is as opaque as before, and
+                      // throws its shadow. Base 0
+  TranslucentColor = 87, // 3: what of the light that goes through is left, a linear colour held to [0, 1]; or what of the surface's
+                      // own colour (Surface.own_through). Base 1, 1, 1
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -1182,8 +1188,9 @@ table SurfaceLines {
 /// opacity, its alpha: the surface is there where that is at least Surface.cut. Specular multiplies Specular by its alpha.
 /// Coat multiplies Coat by its red and CoatRoughness by its green, and CoatNormal leans the coat's normal as Normal the
 /// surface's own. Anisotropy multiplies Anisotropy by its blue, and its red and green, 2 rg - 1, are the way of it, turned by
-/// AnisotropyTurn, in the tangent's plane. Sheen multiplies Sheen by its colour and SheenRoughness by its alpha.
-enum SurfaceMapKind : ubyte { Color = 0, MetalRoughness = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5, Specular = 6, Coat = 7, CoatNormal = 8, Anisotropy = 9, Sheen = 10 }
+/// AnisotropyTurn, in the tangent's plane. Sheen multiplies Sheen by its colour and SheenRoughness by its alpha. Translucency
+/// multiplies Translucency by its alpha, and TranslucentColor multiplies TranslucentColor by its colour.
+enum SurfaceMapKind : ubyte { Color = 0, MetalRoughness = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5, Specular = 6, Coat = 7, CoatNormal = 8, Anisotropy = 9, Sheen = 10, Translucency = 11, TranslucentColor = 12 }
 
 /// An image on a surface: a paint in the plane of the surface's own coordinates, (u, v) with v upwards, so an ImagePaint
 /// whose place is not stated lies upright over (0, 0) to (1, 1). A ParametricSurface has u and v from 0 to 1 over its
@@ -1232,6 +1239,9 @@ table Surface {
   /// time and reads too; normals follow by its slope. One that it gives no finite place shows nothing, or stays. What asks for a place at rest gets
   /// the source's: a colour by X, Y or Z or by a formula, a material's `own`.
   bend:ExprRef (id: 14);
+  /// The light that goes through it (Translucency) takes the colour that the surface has at that place, however it has it (BaseColor,
+  /// an image, color_by, its vertices' colours), times TranslucentColor; else TranslucentColor alone.
+  own_through:bool = true (id: 15);
 }
 
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }

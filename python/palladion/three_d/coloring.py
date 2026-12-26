@@ -13,11 +13,11 @@ from palladion.core import ColorBy
 from palladion.expr import call_site
 from palladion.mobject import frame, stepping
 from palladion.mobject.handle import Mobject
-from palladion.theme.colors import srgb_to_linear
+from palladion.theme.colors import linear_to_srgb, srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
 
-from .images import ImagePaint, finish, lay, lean, shine, shone, uncover, worn
+from .images import ImagePaint, finish, lay, lean, shine, shone, through_color, uncover, worn
 from .materials import refuse_beside, wear_material, worn_material
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
@@ -200,6 +200,34 @@ class SurfaceHandle(SpaceHandle):
         self._set_shine("specular", value)
 
     @property
+    def translucent(self):
+        """How much of the light that it scatters goes on through it, a thin sheet, to its other side, from 0 to 1: a number,
+        or an `ImagePaint` that says it at each place."""
+        return self._shine("translucency")
+
+    @translucent.setter
+    def translucent(self, value) -> None:
+        self._set_shine("translucency", value)
+
+    @property
+    def translucent_color(self):
+        """The colour of the light that goes through it, or an `ImagePaint` of it; None is the surface's own colour."""
+        return self._through_color()
+
+    @translucent_color.setter
+    def translucent_color(self, value) -> None:
+        self._set_through_color(value)
+
+    def _through_color(self):
+        node = self.node
+        return None if node.own_through else worn(node, "translucent_color") or linear_to_srgb(node.base("translucent_color"))
+
+    def _set_through_color(self, value) -> None:
+        self._free("translucent_color")
+        through_color(self.node, type(self).__name__, value if value is None or isinstance(value, ImagePaint) else srgb_to_linear(_color(value)),
+                      getattr(self, "_closes", (False, False)))
+
+    @property
     def normal(self):
         """The `ImagePaint` that says which way it faces at each place, or None."""
         return worn(self.node, "normal")
@@ -314,18 +342,23 @@ def _sampled_range(node, value: str) -> tuple[float, float]:
 
 
 def surface_look(node, what: str, *, material, color, default, color_by=None, palette=None, color_range=None, metalness=0.0,
-                 roughness=0.5, specular=1.0, normal=None, occlusion=None, closes=(False, False)) -> None:
+                 roughness=0.5, specular=1.0, normal=None, occlusion=None, translucent=0.0, translucent_color=None, closes=(False, False)) -> None:
     """What `node` is made of: a `ShaderMaterial`, or its colour and how it shines, each a number or an image."""
     if material is None:
         surface_color(node, what, color=color, default=default, color_by=color_by, palette=palette, color_range=color_range, closes=closes)
         finish(node, what, metalness=metalness, roughness=roughness, specular=specular, normal=normal, occlusion=occlusion,
                closes=closes)
+        if isinstance(translucent, ImagePaint) or frame.is_live(translucent) or translucent:
+            shine(node, what, closes, translucency=translucent)
+        if translucent_color is not None:
+            through_color(node, what, translucent_color if isinstance(translucent_color, ImagePaint) else srgb_to_linear(_color(translucent_color)), closes)
         return
     beside = {"color": isinstance(color, ImagePaint), "color_by": color_by is not None, "palette": palette is not None,
               "color_range": color_range is not None, "metalness": isinstance(metalness, ImagePaint) or metalness != 0.0,
               "roughness": isinstance(roughness, ImagePaint) or roughness != 0.5, "normal": normal is not None,
               "specular": isinstance(specular, ImagePaint) or specular != 1.0,
-              "occlusion": occlusion is not None}
+              "occlusion": occlusion is not None, "translucent": isinstance(translucent, ImagePaint) or frame.is_live(translucent) or translucent != 0,
+              "translucent_color": translucent_color is not None}
     if (stated := [name for name, is_stated in beside.items() if is_stated]):
         refuse_beside(what, stated[0], material)
     wear_material(node, what, material, srgb_to_linear(_color(default)) if getattr(material, "_own", False) and default != "height" else (0.5, 0.5, 0.5))

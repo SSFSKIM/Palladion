@@ -1524,7 +1524,7 @@ bool check_not_drawn_yet(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     locate(d.add(ir::code("NOT_DRAWN_YET"), "node " + std::to_string(i) + what), pkg, ctx);
     ok = false;
   };
-  const auto later = [](P id) { return id >= P::Coat && id <= P::SheenRoughness; };
+  const auto later = [](P id) { return id >= P::Coat && id <= P::TranslucentColor; };
   const auto states = [&](std::uint32_t i, P id) { refuse(i, " states " + std::string(property_info(id)->name) + ", which nothing draws yet"); };
   for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
     if (const auto* props = nodes->Get(i)->properties())
