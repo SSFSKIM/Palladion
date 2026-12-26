@@ -409,6 +409,7 @@ class Engine {
   struct Unmade {
     std::shared_ptr<const graph::Pipelines> of;
     std::vector<gpu::Pipeline*> pipelines;
+    bool edit = false;  // somebody sits before the frame
   };
   gpu::RoomTicket buildInstance(const Effect& e, bool retry, Event& answer, Unmade& unmade);
   void doRecord(const Effect& e);

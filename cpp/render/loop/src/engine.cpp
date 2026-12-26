@@ -2810,7 +2810,7 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
       if (!refused.empty()) d.units.clear(), d.job = job, d.fault = true, d.text = at + ": " + refused;
       in->post(std::move(d));
       --in->callbacks;
-    });
+    }, unmade.edit);
     return;
   }
   post(d);
@@ -3192,7 +3192,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
   // The cold route's interim (L6): what the retry asked for is learned into the loop's table.
   for (const auto& [id, demand] : made.instance->demands) fixed.learn(id, demand);
   auto inst = std::make_shared<const graph::Instance>(std::move(*made.instance));
-  if (inst->pipelines && !inst->pipelines->complete()) unmade = {inst->pipelines, graph::unmade(*inst, dev_)};
+  if (inst->pipelines && !inst->pipelines->complete()) unmade = {inst->pipelines, graph::unmade(*inst, dev_), cls == Class::Edit};
   if (options_.onInstance) options_.onInstance(e.job, e.pos, retry, *inst);
   for (std::uint32_t u = 0; u < inst->units.size(); ++u) {
     const graph::Unit& unit = inst->units[u];
