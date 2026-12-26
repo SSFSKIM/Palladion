@@ -408,7 +408,9 @@ TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
                 sum[2] / pixels, least[2], most[2]);
     for (int c = 0; c < 3; ++c) {
       const double mean = sum[c] / pixels;
-      EXPECT_NEAR(mean, kSky[c], .25) << "channel " << c;  // light off by one in two hundred
+      // Light off by one in two hundred; in the room by one in a hundred: after so few samples it lacks what few paths bring, half of that since
+      // places that seem to be good enough, as they have met none of it, get fewer samples.
+      EXPECT_NEAR(mean, kSky[c], what == Film::Even::Room ? .6 : .25) << "channel " << c;
       EXPECT_LE(most[c] - least[c], what == Film::Even::One ? 6 : what == Film::Even::Many ? 12 : 48) << "channel " << c;  // a path in the room goes twenty times from wall to wall
     }
   }

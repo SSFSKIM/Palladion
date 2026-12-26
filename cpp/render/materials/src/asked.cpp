@@ -5,6 +5,7 @@
 
 #include "id_step.h"
 #include "palladion/eval/shaders.h"
+#include "palladion/graph/graph.h"
 #include "palladion/render/package/node.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
@@ -47,7 +48,7 @@ Lie lie(const FrameData& d, Asked::Room room, Bytes bound_ps, gpu::DeviceClass c
   const Bytes looks = d.looks().size(), codes = d.codes().size(), runs = (room.slots + kRunPoints - 1) / kRunPoints;
   U slabs = 0;
   for (U k = 0; k < codes; ++k) {
-    l.stride = std::max(l.stride, point_words(row_of(d, k).reads()) + kSeenWords);
+    l.stride = std::max(l.stride, written_words(row_of(d, k).reads()) + kSeenWords);
     // As few dispatches as the bound on one allows, 64 runs each at least.
     U shift = 6;
     while ((Bytes(1) << shift) < runs && (((runs - 1) >> shift) + 1 > kMostSlabs / codes || !bound_ps || (kRunPoints * point_ps(d, k, cls) << (shift + 1)) <= bound_ps)) ++shift;

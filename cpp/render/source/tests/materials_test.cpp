@@ -64,6 +64,21 @@ struct Told : ISurfaceMaterial {
         return good ? metalRough(p.base, p.metal, p.rough) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
     }
 };
+// Bright wherever something of a point is wrong that holds from wherever it is seen: with all the light it is asked about from other things too.
+struct Anywhere : ISurfaceMaterial {
+    typealias Params = Told.Params;
+    static const uint reads = kReadsUv;
+    static bool near(float3 a, float3 b, float off) { return all(abs(a - b) <= off); }
+    static Material eval(Params p, MaterialPoint at) {
+        bool good = near(at.position, Told::placed(p, at.own) + p.at, 1e-3) && at.steps == 1024.0;
+        good = good && near(at.positionX * at.steps, Told::placed(p, at.ownX) * at.steps, 2e-3 * (1.0 + at.pixel)) && near(at.positionY * at.steps, Told::placed(p, at.ownY) * at.steps, 2e-3 * (1.0 + at.pixel));
+        good = good && dot(at.flatNormal, at.toEye) >= -1e-3 && abs(length(at.toEye) - 1.0) < 1e-3 && dot(at.normal, at.flatNormal) > 0.8;
+        good = good && abs(dot(at.positionX, at.flatNormal)) <= 1e-3 * length(at.positionX) + 1e-7 && at.pixel > 0.0 && at.frame > 0.0;
+        good = good && near(float3(at.uv * 4.0 - 2.0, 0.0), float3(at.own.xy, 0.0), 2e-3);
+        good = good && near(float3(at.uvX * 4.0, 0.0) * at.steps, float3(at.ownX.xy, 0.0) * at.steps, 4e-3 + 0.01 * length(at.ownX) * at.steps);
+        return good ? metalRough(p.base, p.metal, p.rough) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(2000.0);
+    }
+};
 // The skin of a block has one colour and where it is cut open another, `flesh` or the colour that the block's inside was given,
 // wherever a point there lies as `turn`, `size` and `at` place it, on the cutter's plane.
 struct Open : ISurfaceMaterial {
@@ -258,7 +273,7 @@ struct Look {
 };
 const Look kClay{{root10(800), root10(500), root10(300)}, 0, 153. / 255}, kBrass{{root10(900), root10(760), root10(420)}, 1, 51. / 255};
 
-enum class By { Own, Same, Told };
+enum class By { Own, Same, Told, Anywhere };
 struct Ask {
   By by = By::Own;
   bool moves = false;
@@ -269,6 +284,7 @@ struct Ask {
   bool two_views = false;  // a frame of several steps is blurred from two views of it
   bool rays = true;        // where the device has them
   std::shared_ptr<const shapes::testing::Blobs> blobs = nullptr;  // of the points that are data over time
+  U sums = 0;  // not 0: with all the light (Drawing)
 };
 
 /// `corners`: with a colour and a value of each of its vertices, by which an engine's own surface is coloured too.
@@ -318,7 +334,7 @@ std::shared_ptr<const scene::OpenedScene> built(const Ask& ask) {
       s.base(n, P::Roughness, constant({look.rough}));
       return;
     }
-    const U shader = s.shader(At::SurfaceMaterial, ask.by == By::Same ? "Same" : "Told", kLook);
+    const U shader = s.shader(At::SurfaceMaterial, ask.by == By::Same ? "Same" : ask.by == By::Told ? "Told" : "Anywhere", kLook);
     of.shader = shader;
     s.shader_value(shader, "base", look.base);
     s.shader_value(shader, "metal", {look.metal});
@@ -369,7 +385,7 @@ class Materials : public ::testing::Test {
   static void draw(const std::shared_ptr<const scene::OpenedScene>& scene, const Ask& ask, Pictures& out, std::string* refused = nullptr) {
     ASSERT_TRUE(scene);
     draw_frames(*device, scene, {.width = kWide, .height = kHigh, .steps = ask.steps, .frames = ask.frames, .dispatch_ns = ask.dispatch_ns,
-                                 .rays = ask.rays, .two_views = ask.two_views, .blobs = ask.blobs}, out, refused);
+                                 .rays = ask.rays, .two_views = ask.two_views, .blobs = ask.blobs, .sums = ask.sums}, out, refused);
   }
 
   static inline gpu::Device* device = nullptr;
@@ -389,6 +405,51 @@ TEST_F(Materials, APointHoldsWhatTheInterfaceSays) {
   ASSERT_NO_FATAL_FAILURE(draw({}, own));
   ASSERT_NO_FATAL_FAILURE(draw({.by = By::Told}, told));
   expect_alike(own, told);
+}
+
+using Values = std::vector<std::pair<std::string, std::vector<double>>>;
+// How far a picture's codes are from another's in the mean, and the root of the mean square.
+std::pair<double, double> off(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
+  double sum = 0, squares = 0;
+  for (std::size_t k = 0; k < std::min(a.size(), b.size()); ++k) sum += a[k] - b[k], squares += (a[k] - b[k]) * (a[k] - b[k]);
+  return {sum / double(a.size()), std::sqrt(squares / double(a.size()))};
+}
+// With all the light a shader is asked where paths meet its surface too, and what it says there goes on as an engine's own surface does. The two pictures
+// are made of the same samples: they differ by a record's rounding, which now and then ends another path.
+TEST_F(Materials, AllTheLightAsksWhereARayLands) {
+  if (!device->facts().rays.enabled) GTEST_SKIP() << "no rays";
+  constexpr U kSums = 7;  // 512 samples a pixel
+  const auto plain = [](const char* type, Values values, std::function<void(eval::test::Package&, U)> own) {
+    return [=](eval::test::Package& s, U hills, U card) {
+      for (const U n : {hills, card}) {
+        if (own) own(s, n);
+        if (!type) continue;
+        const U shader = s.shader(At::SurfaceMaterial, type, kLook);
+        for (const auto& [name, value] : values) s.shader_value(shader, name, value);
+        s.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+      }
+    };
+  };
+  const auto thin = [](eval::test::Package& s, U n) { s.base(n, P::Opacity, constant({.5})), s.base(n, P::BaseColor, constant(kClay.base)), s.base(n, P::Metalness, constant({0})), s.base(n, P::Roughness, constant({kClay.rough})); };
+  const auto lamp = [](eval::test::Package& s, U n) { s.base(n, P::BaseColor, constant({0, 0, 0})), s.base(n, P::Specular, constant({0})), s.base(n, P::Emission, constant({2, 1, .5})); };
+  const std::vector<std::tuple<const char*, Ask, Ask>> pairs{
+      {"constants", {.sums = kSums}, {.by = By::Same, .sums = kSums}},
+      {"the point", {.sums = kSums}, {.by = By::Anywhere, .sums = kSums}},
+      {"in motion", {.moves = true, .steps = 4, .sums = kSums}, {.by = By::Same, .moves = true, .steps = 4, .sums = kSums}},
+      {"half there", {.more = plain(nullptr, {}, thin), .sums = kSums}, {.more = plain("Veil", {{"base", kClay.base}, {"metal", {0}}, {"rough", {kClay.rough}}, {"share", {.5}}}, {}), .sums = kSums}},
+      {"light alone", {.more = plain(nullptr, {}, lamp), .sums = kSums}, {.more = plain("Shines", {{"light", {2, 1, .5}}}, {}), .sums = kSums}},
+  };
+  for (const auto& [name, own, by] : pairs) {
+    Pictures a, b;
+    ASSERT_NO_FATAL_FAILURE(draw(own, a)) << name;
+    ASSERT_NO_FATAL_FAILURE(draw(by, b)) << name;
+    ASSERT_EQ(a.size(), b.size());
+    const auto [mean, root] = off(a.at(0), b.at(0));
+    std::printf("[asked] %s: %.3f codes in the mean, %.3f rms\n", name, mean, root);
+    EXPECT_LT(std::abs(mean), .1) << name;
+    EXPECT_LT(root, 1.5) << name;
+    EXPECT_GT(*std::ranges::max_element(a.at(0)) - *std::ranges::min_element(a.at(0)), 60) << name;
+  }
 }
 
 TEST_F(Materials, AMovingFrameIsBlurredAsItsOwn) {
@@ -455,7 +516,6 @@ const auto kPaint = [](const std::string& type, const auto& values, std::vector<
     }
   };
 };
-using Values = std::vector<std::pair<std::string, std::vector<double>>>;
 
 TEST_F(Materials, APaintedSurfaceShowsItsColourWhateverTheExposure) {
   // A sun turned by 0.5 about x and one by 0.7 about y; both shine along their own -z.

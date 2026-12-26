@@ -209,6 +209,9 @@ float brings(Shape as, Lamp l) {
 
 // Where others found light, from where a path is.
 static const float kGuided = .8;  // of the ways that aren't a lobe's, the share that goes there once enough is known
+// How much has to be known for half of that: 64 ways for each part of the square. A guide that is wrong still gives most paths a little less than
+// what is right and few of them many times it, over many things on the way: with 64 ways in all a white room lacked 3 % of its light after 1,024 samples.
+static const float kKnown = 4096.0;
 struct Guide {
     float3x3 axes;
     uint cell;
@@ -220,7 +223,7 @@ Guide guideAt(float3 at, float3 normal, float edge, float3 aside) {
     o.axes = axesAbout(facingOf(side)), o.cell = cellOf(at, side, edge, aside), o.share = 0.0, o.light = 0.0;
     if (g.cells == nullptr) return o;
     const float heard = g.cells[o.cell].heard;
-    o.share = kGuided * heard / (heard + 64.0), o.light = g.cells[o.cell].light;
+    o.share = kGuided * heard / (heard + kKnown), o.light = g.cells[o.cell].light;
     return o;
 }
 // Of a row's or a part's: where its own share of all ways begins and ends.
@@ -474,14 +477,15 @@ struct Waits {
     uint at, index, n;     // whose samples it follows: the list's entry, the pixel's place in it and the sample
     uint pad;
 };
-static const uint kWaits = 64u;  // its words; traced.cpp's
-Waits* waitsAt(uint slot) { return (Waits*)((uint*)g.asks + (g.asks->own + kWaits * slot)); }
+struct Kept { uint4 words[16]; };  // as many as traced.cpp's kWaits: a float3 that begins inside of 16 bytes can't lie in memory as it is
+static const uint kWaits = 64u;
+Kept* keptAt(uint slot) { return (Kept*)((uint*)g.asks + (g.asks->own + kWaits * slot)); }
 static const uint kAskersAcross = 128u;  // traced.cpp's
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csPaths(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint index : SV_GroupIndex) {
-    if (sizeof(Waits) != 4u * kWaits) return;  // and no picture comes of it
+    if (sizeof(Waits) > 4u * kWaits) return;  // and no picture comes of it
     Waits o;
     uint slot = 64u * (group.y * kGroupsAcross + group.x) + index;
     const bool resumes = (g.wave & kResumes) != 0u;
@@ -489,7 +493,7 @@ void csPaths(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint inde
         const uint turn = (g.wave & kTurn) ^ 1u, i = 64u * (group.y * kAskersAcross + group.x) + index;
         if (i >= min(g.asks->counts[turn][g.asks->codes].load(), g.asks->slots)) return;
         slot = listOf(g.asks, turn, g.asks->codes)[i];
-        o = *waitsAt(slot);
+        o = reinterpret<Waits>(*keptAt(slot));
     } else {
         o.at = kRoundOf * g.dispatch + slot / 64u, o.index = index;
         if (o.at >= g.work->count || slot >= g.asks->slots) return;
@@ -518,7 +522,7 @@ void csPaths(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint inde
             const Walk w = o.walk;
             const SurfaceCamera eye = w.path.moment->camera;
             const float long = w.step == 0u && eye.perspective != 0.0 ? o.hit.far * dot(w.way, normalize(cross(eye.down, eye.across))) : w.gone + o.hit.far;
-            *waitsAt(slot) = o;
+            *keptAt(slot) = reinterpret<Kept>(o);
             ask(g.asks, g.wave & kTurn, slot, askedLook(g.asks, o.hit.draw), o.hit, w.from, w.way, eye.pixel * (eye.perspective != 0.0 ? abs(long) : 1.0));
             return;
         }

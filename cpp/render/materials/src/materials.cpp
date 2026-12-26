@@ -19,11 +19,9 @@
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/shadows/placed.h"
-#include "palladion/render/shapes/faces.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
-#include "palladion/scene/cutting.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 #include "records.h"
 
@@ -85,7 +83,7 @@ constexpr U arriving_words(U told) { return std::max<U>(1 + U(std::popcount(told
 constexpr U kThroughWords = 5;  // of a fragment that the author's kernel finds
 constexpr U point_words(U told, bool through) {
   if (!(told & kPainted)) return through ? kThroughWords : 1;  // a pixel's goes on its shader's list, and in the pool where that is full
-  return point_words(told) + arriving_words(told);
+  return written_words(told) + arriving_words(told);
 }
 struct FindPush {
   Bytes shaded, camera, tables, pool, points, counts, slabs, runs;
