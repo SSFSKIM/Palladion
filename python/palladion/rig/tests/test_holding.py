@@ -100,6 +100,22 @@ def test_it_goes_from_hand_to_hand_and_to_another(pld_ir, tmp_path) -> None:  # 
     assert np.linalg.norm(np.diff(x[:, :2], axis=0), axis=1).max() < .2 and np.allclose(x[:, 3:], 1, atol=1e-6)
 
 
+@pytest.mark.parametrize("order", (1, -1))
+def test_what_one_takes_from_another_and_puts_down_in_the_same_play_is_there(order, pld_ir, tmp_path) -> None:  # noqa: F811
+    g, h, s = girl(), girl(), P.Scene(fps=FPS)
+    h.stretch(-1, 0, about_point=P.ORIGIN).shift((-2.3, 0, 0))
+    cup, down = P.Square(.2, key="cup").move_to((-1.2, 2.6, 0)), (-1.2, 2.5)
+    s.add(g, h, cup)
+    s.play(*[P.Act(g, {.8: {R: {"at": cup, "holds": cup}}, 1.6: {R: {"at": (-1, 2.8)}}, 3.4: {R: {"at": None}}}),
+             P.Act(h, {2.6: {R: {"at": cup, "holds": cup}}, 3.2: {R: {"at": down, "holds": None}}, 3.8: {R: {"at": None}}})][::order])
+    assert np.allclose(cup.get_center()[:2], down, atol=2e-3)
+    s.play(cup.animate.shift((.1, 0, 0)), run_time=.5)
+    s.wait(.1)
+    x = frames(s, tmp_path, pld_ir, "cup")[:, 0, :2] + (-1.2, 2.6)
+    assert np.allclose(x[round(3.5 * FPS)], down, atol=2e-3) and np.allclose(x[-1], np.add(down, (.1, 0)), atol=2e-3)
+    assert np.linalg.norm(np.diff(x, axis=0), axis=1).max() < .15
+
+
 def test_a_second_hand_goes_with_it_round_the_first(pld_ir, tmp_path) -> None:  # noqa: F811
     g, s = girl(), P.Scene(fps=FPS)
     tray = P.Rectangle(width=1.2, height=.08, key="tray").move_to((0, 2.4, 0))

@@ -594,7 +594,8 @@ class Hands:
             comes = late(hand, t)
             stands = ahead.then(comes, lies)
             if (old := has.pop(hand, None)) is not None:
-                if not any(u <= comes for _, u, _ in of_others(old)):
+                took = max(u for u, of, h in had if of is old and h == hand)
+                if not any(took < u <= comes for _, u, _ in of_others(old)):  # nobody has it from this hand by then
                     lies[old] = on(ahead.at(hand, stands), pose(value(old, hand, IN)))
                     step(comes, old, hand, AT, [*lies[old][0], *lies[old][1]])
                     step(comes, old, hand, LEFT, value(old, hand, TOOK))
