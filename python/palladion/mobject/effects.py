@@ -265,8 +265,6 @@ def _values(cast: Cast, spec, names=None) -> list:
 # -- how they follow from the numbers --------------------------------------------------------------------------------------
 def tie(h) -> None:
     """Writes how the pictures of `h` follow from its numbers and from where it stands now."""
-    from .embed import _PLANAR_IN_WORLD, _card_above
-
     casts = h.__dict__.get("_casts")
     if not casts or h.node is None:
         return
@@ -278,11 +276,8 @@ def tie(h) -> None:
     for kind in casts:
         if casts[kind]:
             _refuse_apart(h, kind)
-    if src.embedding == _PLANAR_IN_WORLD or _card_above(src) is not None:
-        raise NotImplementedError(f"{h!r} lies on a plane in the 3D world, where there is no shadow, glow or blur yet: take it "
-                                  "away, or lay the object flat on the screen" + (
-                                      "; what is to look soft there is painted so, `fill_color=P.RadialGradient(...)` or "
-                                      "`P.ImagePaint(\"soft.png\")`" if blur is not None else ""))
+    if any(casts.values()) and _is_on_a_card(src):
+        refuse_on_a_card(h, [kind for kind in casts if casts[kind]])
     size = [measure(src, k) for k in (0, 1)]
     away = None
     for cast in _all(casts):
@@ -709,6 +704,20 @@ def _refuse_solid(h, kind: str, solid) -> None:
                               "`set_shadow` is for what is drawn in 2D")
 
 
+def _is_on_a_card(node) -> bool:
+    """Whether a node lies on a plane in the 3D world, or is one, as far as the tree is made."""
+    from .embed import _PLANAR_IN_WORLD, _card_above
+
+    return node.embedding == _PLANAR_IN_WORLD or _card_above(node) is not None
+
+
+def refuse_on_a_card(h, kinds) -> None:
+    raise NotImplementedError(f"{h!r} lies on a plane in the 3D world, where there is no shadow, glow or blur yet: take it away, or "
+                              "lay the object flat on the screen" + (
+                                  "; what is to look soft there is painted so, `fill_color=P.RadialGradient(...)` or "
+                                  "`P.ImagePaint(\"soft.png\")`" if "blur" in kinds else ""))
+
+
 def _refuse_clip(h, kind: str) -> None:
     raise ValueError(f"{h!r} is a clip, which cuts sharply: give the layer the shape as its `mask=`, which may be blurred"
                      if kind == "blur" else f"{h!r} is a clip, which is not drawn: give the {kind} to the layer")
@@ -831,6 +840,8 @@ class EffectsMixin:
                                       f"`set_{kind}({'...' if kind == 'blur' else 'blur=t.value' if kind == 'shadow' else 'strength=t.value'})`")
         real = self._real if is_view(self) else self
         _refuse(real, kind)
+        if given is not False and real.node.KIND not in _SOLID and _is_on_a_card(real.node):
+            refuse_on_a_card(real, (kind,))
         if not is_view(self):
             _guard_edit(self)
         ends = say(real, kind, given, changes, later=is_view(self))

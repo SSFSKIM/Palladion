@@ -359,11 +359,14 @@ def test_a_card_says_that_it_takes_no_blur_at_the_line_that_asks() -> None:
         return P.Rectangle(fill_opacity=1)
 
     for ask in (lambda: P.InWorld(shape()).set_blur(.3), lambda: P.InWorld(P.Layer(shape())).set_blur(.3),
-                lambda: P.InWorld(shape().set_blur(.3)), lambda: P.InWorld(P.Layer(shape())[0].set_blur(.3))):
+                lambda: P.InWorld(shape().set_blur(.3)), lambda: P.InWorld(P.Layer(shape().set_blur(.3))),
+                lambda: P.InWorld(P.VGroup(shape(), shape()))[0][1].set_blur(.3),
+                lambda: P.InWorld(shape()).animate.set_blur(.3)):
         with pytest.raises(NotImplementedError, match=r"lies on a plane in the 3D world.*painted so, `fill_color=P.RadialGradient"):
             ask()
     with pytest.raises(NotImplementedError, match="lies on a plane in the 3D world.*flat on the screen$"):
         P.InWorld(shape()).set_shadow()
+    assert P.InWorld(shape().set_shadow().set_shadow(False)).set_shadow(False) is not None
 
 
 def test_solids_say_what_to_write_in_place_of_a_blur_and_it_works() -> None:
