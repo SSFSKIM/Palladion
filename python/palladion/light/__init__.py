@@ -20,15 +20,13 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Form as FormNode
-from palladion.core import FormCaster, FormLamp, FormLight, FormPaint, FormPiece, GradientStop, Group, ImagePaint, PaintUse, Path, SoftPicture, StopList
+from palladion.core import FormCaster, FormLamp, FormLight, FormPaint, FormPiece, GradientStop, ImagePaint, PaintUse, Path, SoftPicture, StopList
 from palladion.core.nodes import Flex, Grid, Morph
 from palladion.core.scene import SceneInvalid
-from palladion.expr import Expr, call_site, lift
+from palladion.expr import Expr, call_site
 from palladion.geometry.arc import Dot
-from palladion.ir import schema_fb as fb
 from palladion.mobject.effects import _number, _one_color
 from palladion.mobject.handle import Mobject
-from palladion.mobject.layer import Layer
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, is_expr
 from palladion.paint import node as _paint
@@ -36,6 +34,7 @@ from palladion.rig.points import Place
 from palladion.rig.sheet import Lying, _keeper, _top, at_rest, bring, cuts, lying, ride
 
 from . import form as F
+from .through import screens, stood
 
 __all__ = ["Lamp", "Palette", "Form", "Ball", "Capsule", "Dent", "Flat", "Hollow"]
 
@@ -55,9 +54,8 @@ _TEARS = .45  # by how much more of a mark's number counts where borders are tor
 SHADOW_REACH, SHADOW_SOFT, SHADOW_LIFT, SHADOW_SPREAD = 3.0, .025, 1 / 24, .25
 #: How high over what it lies on a part reaches, in its own swell's; the middle of the least of it at this share of its radius.
 SHADOW_STANDS, SHADOW_LIES = 1.2, .2
-#: How wide the edge is of what a lamp shines through, in how thick its shapes are; and how blurred the rim of a hollow at its floor, a
-#: Gaussian's width as a share of the depth.
-SCREEN_SOFT, RIM_SOFT = .12, .12
+#: How blurred the rim of a hollow is at its floor, a Gaussian's width as a share of the depth.
+RIM_SOFT = .12
 #: How much of what lights the shade is left where none of the lamps' light reaches: into a hollow it comes from every side.
 HOLLOW = .4
 #: What lies in a layer over another, hair over a brow, throws its outline there: how high over it at this share of how much farther out it is
@@ -110,11 +108,7 @@ class Lamp(Dot):
             lamp.translation, lamp.reach = (0.0, 0.0, self.front.value), self.reach.value
         lamp.gain = self.strength.value * self.node.read("opacity") * self.node.read("visible") * self.node.read("stroke_opacity")
         self.node.add(lamp, self.strength.node, *(() if self.far else (self.front.node, self.reach.node)))
-        self._screens = tuple(_Screen(what, word, away, soft) for word, what in (("through", through), ("behind", behind)) if what is not None)
-        if not self._screens and (away is not None or soft is not None):
-            raise ValueError("away= and soft= are said of what a lamp shines `through=` or `behind=`")
-        if self.far and self._screens and not is_expr(z) and z <= 0:
-            raise ValueError("what a lamp shines through stands before the picture: say a direction from there, its third number above 0")
+        self._screens = screens(through, behind, away, soft, z if self.far else None)
 
     @property
     def through(self):
@@ -125,22 +119,6 @@ class Lamp(Dot):
     def behind(self):
         """What it shines past, or None."""
         return next((s._submobjects[0] for s in self._screens if s.word == "behind"), None)
-
-
-class _Screen(Layer):
-    """What stands before a lamp: drawn for its picture alone, which takes that lamp from all that it lights."""
-
-    def __init__(self, what, word: str, away, soft):
-        if not isinstance(what, Mobject):
-            raise TypeError(f"a lamp shines {word} something drawn, not {what!r}")
-        if what.node is not None and what.node.parent is not None or isinstance(what, Place):
-            raise ValueError(f"{word}={what!r}: it belongs to the lamp and is not seen, and this is on the scene or in a group already: "
-                             f"give the lamp a copy, `{word}=shape.copy()`")
-        super().__init__(what)
-        self.node.group_part = fb.Part.Source
-        self.word = word
-        self.away = None if away is None else _number("how far away it stands", away)
-        self.soft = SCREEN_SOFT if soft is None else _number("how soft its edge is", soft)
 
 
 @dataclass(frozen=True)
@@ -1013,11 +991,7 @@ def place(core, compiler) -> None:
         if lamp.node.parent is None and id(lamp.node) not in comes:  # what holds one is not shown for it (`settle`)
             core.root.add(lamp.node)
         for screen in lamp._screens:
-            if screen.node.parent is None or screen.node.parent is core.root:
-                if screen.node.parent is core.root:  # a play of what is in it brought it
-                    core.root.children.remove(screen.node)
-                    screen.node.parent = None
-                core.root.add(Group(screen.node, type_name="Screen"))
+            screen.held(core.root)
     core.enroll(*compiler.outside())  # what the lamps follow
 
 
@@ -1216,7 +1190,7 @@ def _let_through(core, nodes: list) -> None:
         lit, casters = node.lit, []
         for lamp in lit.lamps:
             if id(lamp) not in screens:
-                screens[id(lamp)] = [_stood(lamp, screen) for screen in lamp._screens]
+                screens[id(lamp)] = [stood(lamp, screen) for screen in lamp._screens]
             casters += screens[id(lamp)]
         if lit.sunk is not None and (rim := by_place.get((id(lit.figure), id(lit.body), lit.sunk[0]))) is not None:
             if id(rim) not in rims:
@@ -1244,50 +1218,6 @@ def _blurred(node, sigma: float) -> SoftPicture | None:
     up.add(picture := SoftPicture(outline, tinted=True))
     picture.blur_sigma = (sigma * _own_scale(node),) * 2
     return picture
-
-
-def _stood(lamp, screen: _Screen) -> FormCaster:
-    """What takes the light of a lamp for a screen of it, which is put where it throws on the picture, as the film begins, just what is drawn."""
-    from palladion.rig.reads import as_it_begins
-
-    hold = screen.node.parent
-    points = screen.get_all_points()[:, :2]
-    points = np.array([[as_it_begins(v) if isinstance(v, Expr) else float(v) for v in p] for p in points])
-    wide = np.ptp(points, 0) if len(points) else np.ones(2)
-    x, y, z = (float(as_it_begins(lift(lamp._lamp.read_world(k)))) for k in (12, 13, 14))
-    if z <= 0:
-        raise SceneInvalid("what a lamp shines through stands between it and the picture, and as the film begins this one isn't before the picture", lamp.node.site)
-    if lamp.far:
-        away, small = float(max(wide)) if screen.away is None else screen.away, 1.0
-        hold.translation = (x / z * away, y / z * away, 0.0)
-    else:
-        away = z / 2 if screen.away is None else screen.away
-        if not is_expr(away) and away >= z:
-            raise SceneInvalid(f"what a lamp shines through stands between it and the picture: away={away:g} is not less than the lamp's front={z:g}", lamp.node.site)
-        small = 1 - away / z
-        hold.translation, hold.scale = (x * (1 - small), y * (1 - small), 0.0), (small, small)
-    hold.add(picture := SoftPicture(screen.node, tinted=True))
-    soft = screen.soft * _thick(points, screen)
-    picture.blur_sigma = (soft / 2, soft / 2)
-    return FormCaster(screen.node, picture=picture, height=away / small, lamp=lamp._lamp, inverse=screen.word == "through")
-
-
-def _thick(points: np.ndarray, screen: _Screen) -> float:
-    """How thick the shapes of a screen are, the most of them: twice their area by how long they are round."""
-    sizes = []
-    for m in _shapes(screen):
-        node = m.node
-        if isinstance(node, Path) and not isinstance(node.points, tuple):
-            for p in F.flattened(node.verbs, node.points):
-                q = np.vstack([p, p[:1]]) @ np.reshape(_paint._scene_from_local(node, placed=False)[:4], (2, 2))
-                x, y = q[:, 0], q[:, 1]
-                round_ = np.hypot(*np.diff(q, axis=0).T).sum()
-                sizes.append((abs(float(x[:-1] @ y[1:] - x[1:] @ y[:-1])) / 2, 4 * abs(float(x[:-1] @ y[1:] - x[1:] @ y[:-1])) / 2 / max(round_, 1e-9)))
-    if not sizes:
-        return float(min(np.ptp(points, 0))) / 4 if len(points) else 0.0
-    area, thick = np.array(sizes).T
-    order = np.argsort(thick)
-    return float(thick[order][np.searchsorted(np.cumsum(area[order]), area.sum() / 2)])
 
 
 class _Thrown(NamedTuple):
