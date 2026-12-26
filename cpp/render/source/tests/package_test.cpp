@@ -767,8 +767,8 @@ TEST_F(PackageTest, ACardAmongLitSurfacesIsReadAsAPictureHoweverTheFrameIsDrawn)
   using P = schema::PropertyId;
   constexpr auto c = gpu::DeviceClass::VulkanCore;
   struct Case { const char* name; std::uint32_t steps; bool moves, dims; const char* view; bool turned = false; };
-  for (const Case& one : {Case{"sharp", 1, true, true, "engine.lit3d"}, {"moving", 8, true, false, "engine.shutter.lookup"},
-                          {"dimming", 8, false, true, "engine.lit3d"}, {"stretched and turned", 1, false, false, "engine.lit3d", true}}) {
+  for (const Case& one : {Case{"sharp", 1, true, true, view3d::kLitClean}, {"moving", 8, true, false, "engine.shutter.lookup"},
+                          {"dimming", 8, false, true, "engine.lit3d"}, {"stretched and turned", 1, false, false, view3d::kLitClean, true}}) {
     SCOPED_TRACE(one.name);
     eval::test::Package p;
     p.base(p.camera(), P::Translation, constant({0, 0, 10}));
