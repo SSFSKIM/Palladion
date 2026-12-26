@@ -32,7 +32,7 @@ struct ToldWords {
   float at[3], at_x[3], at_y[3], own[3], own_x[3], own_y[3], normal[3], normal_x[3], normal_y[3], flat[3], to_eye[3];
   float uv[2], uv_x[2], uv_y[2], uv2[2], uv2_x[2], uv2_y[2];
   float color[4], tangent[4], base[3], value, frame, steps;
-  std::uint32_t front;
+  std::uint32_t front, cut;
 };
 struct AnsweredWords {
   float base[3], light[3], normal[3], metalness, roughness, open, share, spread;
@@ -109,7 +109,7 @@ struct Told {
     float4 color, tangent;
     float3 base;
     float value, frame, steps;
-    uint front;
+    uint front, cut;
 };
 struct Answered {
     float3 base, light, normal;
@@ -125,6 +125,8 @@ MaterialPoint place(Told* t) {
     p.uv = t.uv; p.uvX = t.uv_x; p.uvY = t.uv_y;
     p.uv2 = t.uv2; p.uv2X = t.uv2_x; p.uv2Y = t.uv2_y;
     p.color = t.color; p.value = t.value; p.base = t.base; p.frame = t.frame; p.tangent = t.tangent; p.steps = t.steps;
+    p.cut = (t.cut & 1u) != 0u;
+    p.insideGiven = (t.cut & 2u) != 0u;
     return p;
 }
 )";
@@ -397,7 +399,7 @@ struct Asked : Written {
     put(w.uv, t.uv[0]), put(w.uv_x, t.uv_x[0]), put(w.uv_y, t.uv_y[0]), put(w.uv2, t.uv[1]), put(w.uv2_x, t.uv_x[1]), put(w.uv2_y, t.uv_y[1]);
     w.color[0] = float(t.color.x), w.color[1] = float(t.color.y), w.color[2] = float(t.color.z), w.color[3] = float(t.alpha);
     w.tangent[0] = float(t.tangent.x), w.tangent[1] = float(t.tangent.y), w.tangent[2] = float(t.tangent.z), w.tangent[3] = float(t.hand);
-    put(w.base, t.base), w.value = float(t.value), w.frame = float(t.frame), w.steps = float(Told::kFiner), w.front = t.front;
+    put(w.base, t.base), w.value = float(t.value), w.frame = float(t.frame), w.steps = float(Told::kFiner), w.front = t.front, w.cut = (t.cut ? 1u : 0u) | (t.inside_given ? 2u : 0u);
     AnsweredWords a{};
     held.ask(arriving, &w, &a);
     return a;
@@ -410,6 +412,24 @@ struct Asked : Written {
           std::isfinite(out.spread) && (!out.normal || finite(*out.normal))))
       throw std::runtime_error("a surface's shader answers with what is no number");
     return out;
+  }
+};
+/// The code is told of a place in the body, in the words of one on a surface: `own` the place at rest, `frame` how wide what is asked
+/// for is there, `value` the time, `steps` the seed's bits, and what is stated of the whole body in `base`, `flat` (the way) and `normal` (light).
+template <class Held>
+struct AskedWithin : Written {
+  Held held;
+  Matter matter;
+  Answered at(const Told& t) const override {
+    ToldWords w{};
+    put(w.own, matter.rest.point(t.own)), put(w.base, t.base), put(w.normal, matter.light);
+    w.frame = float(std::max(length(matter.rest.direction(t.own_x)), length(matter.rest.direction(t.own_y))));
+    w.value = float(matter.seconds), w.steps = std::bit_cast<float>(matter.seed);
+    AnsweredWords a{};
+    held.ask(nullptr, &w, &a);
+    if (!(finite(vec(a.base)) && finite(vec(a.light)) && finite(vec(a.normal)))) throw std::runtime_error("what a body is made of answers with what is no number");
+    if (largest(vec(a.normal)) > 0) throw std::runtime_error("what a body is made of answers with a way for light in it, which is not drawn");
+    return {.base = vec(a.base), .light = vec(a.light), .metalness = matter.metalness, .roughness = matter.roughness};
   }
 };
 }  // namespace
@@ -443,13 +463,22 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
   }
   // Before a point had `steps`, how wide its pixel is followed from its changes alone, which are a 1024th here.
   const bool counted = module.find("float steps;") != std::string::npos;
-  if (!counted && !makes)
+  if (!counted && !makes && kind != Kind::Matter)
     for (const File& f : files)
       if (std::regex_search(f.text, std::regex("\\.\\s*pixel\\b"))) throw Refused("a shader that asks how wide a pixel is, built before a point said how many of its changes go to one");
   std::string caller = "import palladion.shader;\nimport \"" + files[0].path + "\";\n";
   caller += kGiven;
   if (makes) caller += kTexelCaller;
-  else caller += counted ? kCaller : std::regex_replace(kCaller, std::regex(" p\\.steps = t\\.steps;"), "");
+  else {
+    std::string surface = kCaller;
+    const auto lacks = [&](const char* field, const char* line) {
+      if (module.find(field) != std::string::npos) return;
+      const std::size_t at = surface.find(line);
+      surface.erase(at, std::strlen(line));
+    };
+    lacks("float steps;", " p.steps = t.steps;"), lacks("public bool cut;", "    p.cut = (t.cut & 1u) != 0u;\n"), lacks("public bool insideGiven;", "    p.insideGiven = (t.cut & 2u) != 0u;\n");
+    caller += surface;
+  }
   if (painted) caller += kArrives;
   const std::string held = (texel.whole ? "uint" : "float") + (texel.channels > 1 ? std::to_string(texel.channels) : "");
   // A type whose passes have sizes says so by an interface beside its own; one that doesn't has them all as large as the last.
@@ -505,6 +534,9 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
     caller += "}\n";
   } else if (painted)
     caller += "    const Answer a = " + type + ".eval(p, place(t), arriving((ArrivingWords*)g.beside));\n    const float4 c = a.exact_colour();\n    o.base = c.rgb; o.share = c.a; o.alone = a.exact_light() ? 1u : 0u;\n}\n";
+  else if (kind == Kind::Matter)
+    caller += "    InsidePoint at;\n    at.place = t.own; at.width = t.frame; at.seconds = t.value; at.depth = 0.0;\n    const Matter m = " + type +
+              ".at(p, at, asuint(t.steps)).over(t.base, t.flat, t.normal);\n    o.base = m.color; o.light = m.light; o.normal = m.way;\n}\n";
   else caller += "    Material m = " + type + ".eval(p, place(t));\n    const float4 rest = m.exact_rest();\n    const SpreadNormal n = m.exact_normal();\n    const uint2 marks = m.exact_marks();\n"
             "    o.base = m.exact_base(); o.light = m.exact_light(); o.normal = n.direction; o.spread = n.spread;\n"
             "    o.metalness = rest.x; o.roughness = rest.y; o.open = rest.z; o.share = rest.w; o.bends = marks.x; o.alone = marks.y;\n}\n";
@@ -592,6 +624,13 @@ std::unique_ptr<const Written> Code::with(Values values) const {
   if (kind_ != Kind::Material && kind_ != Kind::Painted) throw std::runtime_error("what makes a texture is no surface's look");
   auto out = std::make_unique<Asked<Held>>();
   hold(out->held, std::move(values)), out->paints = kind_ == Kind::Painted;
+  return out;
+}
+
+std::unique_ptr<const Written> Code::with(Values values, const Matter& matter) const {
+  if (kind_ != Kind::Matter) throw std::runtime_error("a shader that says nothing of the inside of a body");
+  auto out = std::make_unique<AskedWithin<Held>>();
+  hold(out->held, std::move(values)), out->matter = matter;
   return out;
 }
 

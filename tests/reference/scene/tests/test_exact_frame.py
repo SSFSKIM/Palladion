@@ -749,6 +749,58 @@ P.run(scene)
 
 
 @pytest.mark.skipif("PLD_PALLADIOND" not in os.environ, reason="a shader is built by the engine's own build (PLD_PALLADIOND names palladiond)")
+def test_what_a_body_is_made_of_inside(tmp_path):
+    # Layers along x in metres of the body as it was made: on a cut face, on the skin of what is carved out of them, and by a
+    # surface's own shader that knows where it is cut.
+    (tmp_path / "ground.slang").write_text("""
+import palladion.shader;
+struct Ground : IMatter {
+    struct Params { [Color] float3 low, high; };
+    static Matter at(Params p, InsidePoint at, uint seed) {
+        return Matter(at.place.x < 0.1 ? p.low : p.high * float3(1.0, at.seconds, at.width < 0.001 ? 1.0 : 0.0));
+    }
+};
+struct Fruit : ISurfaceMaterial {
+    struct Params { [Color] float3 skin; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) {
+        return metalRough(at.cut ? (at.own.y < 0.0 ? at.base : float3(0.0, 0.0, 1.0)) : p.skin, 0.0, 1.0);
+    }
+};
+""")
+    package = built(tmp_path, """
+import math
+import palladion as P
+from palladion.core import Light
+ground = P.ShaderMatter("ground.slang", "Ground", low="#ff0000", high="#ffffff")
+sun = Light(kind="directional", angular_size=0.0, casts_shadows=True)
+sun.color, sun.illuminance = (1.0, 1.0, 1.0), 2
+scene = P.Scene(fps=60, background="#000000")
+scene.camera.finish = None
+ball = P.Sphere(radius=0.3, color="#808080", inside=ground).scale(1.5).move_to((-0.5, 0, 0))
+box = P.Box(0.8, 0.4, 0.4, material=ground, roughness=1).move_to((0.5, 0.5, -0.2))
+fruit = P.Sphere(radius=0.4, material=P.ShaderMaterial("ground.slang", "Fruit", skin="#ffffff"), inside="#00ff00").move_to((0.5, -0.4, 0))
+for one in (ball, fruit): one.cut_by(P.HalfSpace(P.OUT))
+scene.add(ball, box, fruit, P.Mobject(sun))
+scene.camera.set(look_at=(0, 0, 0), distance=3, azimuth=-90 * P.DEGREES, elevation=90 * P.DEGREES, fov=2 * math.atan(1 / 3))
+scene.wait(1)
+P.run(scene)
+""")
+    out = tmp_path / "out"
+    run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "30", "--size", "80x80", "--threads", "2", "--out", out, "--surface", "matte", "--look", "none", "--unchecked"],
+                         capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    picture, lit = np.fromfile(out / "picture.f32", "<f4").reshape(80, 80, 3), 2 / math.pi / 1.2
+    half = float(encoded(np.array(0.5 * lit)))
+    full = float(encoded(np.array(lit)))
+    # On the ball, which is drawn half as large again, the layer ends at .15 from its middle; the time is half a second.
+    red, late = (full, 0, 0), (full, half, full)
+    for (x, y), color in {(-0.45, 0.02): red, (-0.2, 0.02): late, (0.4, 0.5): red, (0.7, 0.5): late, (0.5, -0.5): (0, full, 0), (0.5, -0.3): (0, 0, full)}.items():
+        got = picture[int((1 - y) * 40), int((1 + x) * 40)]
+        assert np.allclose(got, color, atol=5e-3), (x, y, got, color)
+
+
+@pytest.mark.skipif("PLD_PALLADIOND" not in os.environ, reason="a shader is built by the engine's own build (PLD_PALLADIOND names palladiond)")
 def test_what_a_shader_makes_and_numbers_on_a_grid(tmp_path):
     # A strip 8 texels wide that is made in three passes, and in it a number for a shader; and a grid that moves.
     (tmp_path / "look.slang").write_text("""

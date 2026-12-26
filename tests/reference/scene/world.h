@@ -127,11 +127,15 @@ struct Body {
   std::vector<std::uint32_t> cut_by;  // of World::cutters
   bool solid = false;                 // it bounds what lies where it winds around more than zero times: where it is cut a face is left
   Vec cut_color, cut_emission;        // of these faces, linear
+  bool cut_stated = false;            // `cut_color` is stated, and not what its skin makes of it
+  std::shared_ptr<const Written> matter;  // or its faces look as this says, a Matter asked with `cut_color`
   int with = -1;                      // of World::bodies: the first of several that bound one body only together, a solid; their faces look as it says
   double cut = 0;                    // where a Cut's alpha is under it there is no surface
   /// Says what it is made of where it is seen, by the eye and in mirrors: then `metalness`, `roughness` and `emission` count for
   /// nothing, and `color` where light is thrown on evenly.
   std::shared_ptr<const Written> written;
+  /// Of its cut faces too, told that they are cut; but not where their colour is stated and it doesn't look at `base`, which is that colour there.
+  bool looks_at_base = true;
   std::vector<std::uint32_t> told_of;  // of a painted one: the lamps that it is told of apart, of World::lamps, or ~0 for one that gives no light
   double specular = 1;               // times the white gloss of what is no metal, or what a thread's outside mirrors
   double lights_others = 1;          // times its emission where that lights: whole in what is polished, not at all seen straight

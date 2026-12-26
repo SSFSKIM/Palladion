@@ -653,6 +653,11 @@ struct Stage::Eye {
   }
 };
 
+namespace {
+/// Whether the body's shader says how it looks there.
+bool wears(const Body& body, const Meeting& m) { return body.written && (m.cutter < 0 || body.looks_at_base || !(body.cut_stated || body.matter)); }
+}  // namespace
+
 struct Stage::On {
   Vec p, g, n;  // in the world, both towards the front, unit
   Vec own;
@@ -1164,7 +1169,7 @@ bool Stage::shown(const Met& m, const Ray& ray, const Vec& v, const Eye& eye, Sp
   if (!m.card) {
     const Body& body = world_.bodies[m.of];
     opacity = m.opacity, display = body.display_referred;
-    if (body.written && body.written->painted() && !eye.in_mirror && m.surface.cutter < 0) {
+    if (wears(body, m.surface) && body.written->painted() && !eye.in_mirror) {
       const Shown shows = painted(m.surface, v, eye);
       s = {}, s.eye = eye, s.body = m.of, s.alone = true, display = !shows.light;
       (display ? s.color : s.emission) = display ? shows.color : lit_in(world_.primaries, shows.color);
@@ -1535,8 +1540,8 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
 
 double Stage::seen_opacity(const Body& body, const Meeting& m, const Vec& v, const Eye& eye) const {
   const double o = opacity(body, m);
-  if (body.written && body.written->painted() && m.cutter < 0) return o > 0 && !eye.in_mirror ? o * std::clamp(painted(m, v, eye).opacity, 0.0, 1.0) : o;
-  if (body.written && m.cutter < 0) return o > 0 ? o * std::clamp(body.written->at(told(body, m, on(body, m), v, eye)).opacity, 0.0, 1.0) : 0;
+  if (wears(body, m) && body.written->painted()) return o > 0 && !eye.in_mirror ? o * std::clamp(painted(m, v, eye).opacity, 0.0, 1.0) : o;
+  if (wears(body, m)) return o > 0 ? o * std::clamp(body.written->at(told(body, m, on(body, m), v, eye)).opacity, 0.0, 1.0) : 0;
   const auto hole = [&](const SurfaceImage& i) { return i.kind == SurfaceImage::Kind::Cut && read(*body.shape, i, m)[3] < body.cut; };
   if (body.lines && o == 0 && std::any_of(body.images.begin(), body.images.end(), hole)) return 0;  // no surface, and no lines on it
   return !body.lines || m.cutter >= 0 || o >= body.fade ? o : o + (body.fade - o) * inked(body, m, eye);
@@ -1581,6 +1586,7 @@ double Stage::inked(const Body& body, const Meeting& m, const Eye& eye) const {
 }
 
 Stage::On Stage::on(const Body& body, const Meeting& hit) const {
+  if (hit.cutter >= 0) return {.p = hit.on, .g = hit.normal, .n = hit.normal, .own = body.place.inverse().point(hit.on)};
   const Shape& shape = *body.shape;
   const auto& corner = shape.triangles[hit.triangle->index];
   const auto mixed = [&](const auto& of) { return of[corner[0]] * (1 - hit.b - hit.c) + of[corner[1]] * hit.b + of[corner[2]] * hit.c; };
@@ -1605,7 +1611,6 @@ Told Stage::told(const Body& body, const Meeting& hit, const On& o, const Vec& v
   const Shape& shape = *body.shape;
   const Camera& camera = world_.camera;
   const double side = dot(o.g, v) < 0 ? -1 : 1;
-  const auto& corner = shape.triangles[hit.triangle->index];
   Told t{.at = o.p, .own = o.own, .normal = o.n * side, .flat = o.g * side, .to_eye = v, .front = side > 0, .value = shape.values.empty() ? 0 : o.value, .base = body.color};
   // Where the lines of sight a step to the right and below meet the plane through the place square to g.
   const Vec to = o.p - eye.at;
@@ -1623,6 +1628,13 @@ Told Stage::told(const Body& body, const Meeting& hit, const On& o, const Vec& v
   t.at_x = beside(eye.x), t.at_y = beside(-eye.y);
   const Place into = body.place.inverse();
   t.own_x = into.direction(t.at_x), t.own_y = into.direction(t.at_y);
+  if (hit.cutter >= 0) {  // what is told of a mesh is 0 there, and its colour white
+    t.cut = true, t.inside_given = body.cut_stated || body.matter;
+    if (t.inside_given) t.base = body.cut_color;
+    if (body.matter) t.base = body.matter->at(t).base;
+    return t;
+  }
+  const auto& corner = shape.triangles[hit.triangle->index];
   // How far the corners' shares, or a formula's parameters, go with such a step of the place.
   Vec e1, e2;
   if (shape.formula) {
@@ -1677,11 +1689,16 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const 
   const Shape& shape = *body.shape;
   Spot s;
   const auto light = [&](const Vec& c) { return body.display_referred ? c : lit_in(world_.primaries, c); };
-  if (hit.cutter >= 0) {  // what a cutter left: the body's roughness and metalness, a colour and a glow of its own, and no more
+  if (hit.cutter >= 0 && !wears(body, hit)) {  // what a cutter left: the body's roughness and metalness, a colour and a glow of its own, and no more
     s.g = dot(hit.normal, v) < 0 ? -hit.normal : hit.normal;
     s.eye = eye, s.body = hit.body, s.at = hit.on + s.g * (1e-9 * (1 + largest(hit.on))), s.kept = lobes_[hit.body].get(), s.color = light(body.cut_color);
     const double metalness = std::clamp(body.metalness, 0.0, 1.0);
     s.roughness = std::clamp(body.roughness, 0.0, 1.0), s.white = body.specular;
+    if (body.matter) {
+      Told t = told(body, hit, on(body, hit), v, eye);
+      t.base = body.cut_color, made_of(s, body.matter->at(t), s.g, v);
+      return s;
+    }
     if (!s.kept) s.own.emplace(std::clamp(body.roughness, 0.0, 1.0), *widths_);
     if (body.display_referred) s.color = held(s.color);
     else {
@@ -1691,9 +1708,19 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const 
     }
     return s;
   }
+  const On o = on(body, hit);
+  if (hit.cutter >= 0) {
+    const double side = dot(o.g, v) < 0 ? -1 : 1;
+    s.g = o.g * side, s.eye = eye, s.body = hit.body, s.at = o.p + s.g * (1e-9 * (1 + largest(o.p))), s.kept = lobes_[hit.body].get();
+    if (body.written->painted()) {
+      s.color = light(body.matter ? told(body, hit, o, v, eye).base : body.cut_color), s.white = 0, s.roughness = 1;
+      s.own.emplace(1.0, *widths_);
+      made_of(s, s.g, v, 0);
+    } else s.white = body.specular, made_of(s, body.written->at(told(body, hit, o, v, eye)), s.g, v);
+    return s;
+  }
   const auto& corner = shape.triangles[hit.triangle->index];
   const auto mixed = [&](const auto& of) { return of[corner[0]] * (1 - hit.b - hit.c) + of[corner[1]] * hit.b + of[corner[2]] * hit.c; };
-  const On o = on(body, hit);
   Vec n = o.n, g = o.g;
   const Vec p = o.p;
   const double value = o.value;
@@ -2066,7 +2093,7 @@ Shown Stage::painted(const Meeting& m, const Vec& v, const Eye& eye) const {
   thread_local std::size_t next = 0;
   const auto same = [](const Vec& a, const Vec& b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
   for (const Kept& k : kept)
-    if (k.of == id_ && k.m.body == m.body && k.m.triangle == m.triangle && k.m.at == m.at && k.m.b == m.b && k.m.c == m.c && same(k.v, v)) return k.shown;
+    if (k.of == id_ && k.m.body == m.body && k.m.triangle == m.triangle && k.m.cutter == m.cutter && k.m.at == m.at && k.m.b == m.b && k.m.c == m.c && same(k.v, v)) return k.shown;
 
   const Body& body = world_.bodies[m.body];
   const On o = on(body, m);
@@ -2076,7 +2103,7 @@ Shown Stage::painted(const Meeting& m, const Vec& v, const Eye& eye) const {
   // The surface with what it is made of beside its paint, for the highlight; and the side away from the eye.
   Spot front;
   front.eye = eye, front.body = m.body, front.g = g, front.at = o.p + g * (1e-9 * (1 + largest(o.p))), front.place = o.place;
-  front.color = lit_in(world_.primaries, body.color), front.white = body.specular, front.roughness = std::clamp(body.roughness, 0.0, 1.0);
+  front.color = lit_in(world_.primaries, t.base), front.white = body.specular, front.roughness = std::clamp(body.roughness, 0.0, 1.0);
   front.own.emplace(front.roughness, *widths_);
   made_of(front, n, v, std::clamp(body.metalness, 0.0, 1.0));
   Spot back = front, glint = front;

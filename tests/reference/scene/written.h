@@ -23,11 +23,12 @@ struct Told {
   Vec own, own_x, own_y;
   Vec normal, normal_x, normal_y, flat, to_eye;
   bool front = true;
+  bool cut = false, inside_given = false;  // a face that a cutter left; and `base` is the colour stated of what it is made of inside
   std::array<std::array<double, 2>, 2> uv{}, uv_x{}, uv_y{};  // two sets
   Vec color{1, 1, 1};
   double alpha = 1, value = 0;
   Vec base;
-  double frame = 0;
+  double frame = 0;  // metres that the picture's height covers there
   Vec tangent;
   double hand = 0;
 };
@@ -40,6 +41,16 @@ struct Answered {
   std::optional<Vec> normal;       // of any length
   double spread = 0;
   bool alone = false;  // `light` is all it sends
+};
+
+/// What a body is made of below its skin, asked at a place of a surface that lies in it: the cut face that names it, or the skin of what
+/// is carved out of it.
+struct Matter {
+  Place rest;    // from the surface's own space to that of the body at rest, in metres
+  Vec light;     // what is stated for the whole body where the code says nothing of it; its colour is Told's `base`
+  double metalness = 0, roughness = 0.5;  // the body's own
+  double seconds = 0;
+  std::uint32_t seed = 0;
 };
 
 /// How much light arrives at a painted surface, as the page has it; its colours over sRGB's primaries, in cd/m2.
@@ -106,8 +117,8 @@ struct Grid {
 /// A shader's code, made to run here.
 class Code {
  public:
-  /// What calls it: a surface's material, a painted surface, what makes a texture, and what makes one in several passes.
-  enum class Kind : std::uint8_t { Material, Painted, Texel, Passes };
+  /// What calls it: a surface's material, a painted surface, what makes a texture, what makes one in several passes, and what a body is made of.
+  enum class Kind : std::uint8_t { Material, Painted, Texel, Passes, Matter };
   struct File {
     std::string path, text;  // the path as an import finds it
   };
@@ -143,6 +154,7 @@ class Code {
   ~Code();
   Code(const Code&) = delete;
   std::unique_ptr<const Written> with(Values values) const;
+  std::unique_ptr<const Written> with(Values values, const Matter& matter) const;  // of a Matter
   /// The texture that it makes, of a Texel or Passes; each texel by itself.
   std::shared_ptr<const Numbers> make(Values values, std::uint32_t seed, std::uint32_t width, std::uint32_t height, int threads) const;
   /// Whose C++ it is.
