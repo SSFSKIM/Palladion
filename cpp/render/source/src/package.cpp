@@ -18,6 +18,7 @@
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/exprnodes/groups.h"
+#include "palladion/render/exprnodes/kind.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/materials/materials.h"

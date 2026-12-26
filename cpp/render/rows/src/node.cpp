@@ -139,7 +139,7 @@ Prepared prepare(const eval::RowWork& w, const Package& package, U levels) {
         r.job[expr::kRowsHere] = 1, r.job[expr::kRowsItself] = at[v.itself], r.job[expr::kRowsItselfStride] = plan.values[v.itself].rows;
       r.main = groups(v.rows);
       p.formulas.push_back({kernel, v.after, r});
-      p.formulas.back().record.pad = k;  // whose it is, until the sort is done
+      p.formulas.back().record.patches = k;  // which no table has: whose it is, until the sort is done
       continue;
     }
     stored(v, at[k], true);
@@ -159,7 +159,7 @@ Prepared prepare(const eval::RowWork& w, const Package& package, U levels) {
   for (const float f : w.leaves) p.stream.push_back(std::bit_cast<U>(f));
   for (std::size_t f = 0; f < p.formulas.size(); ++f) {
     exprnodes::Record& r = p.formulas[f].record;
-    const auto& v = plan.values[std::exchange(r.pad, 0)];
+    const auto& v = plan.values[std::exchange(r.patches, 0)];
     r.leaves = leaves_at + leaves[std::size_t(&v - plan.values.data())].second;
     r.aux = U(p.stream.size());
     for (const float c : p.formulas[f].kernel->lowered->constants) p.stream.push_back(std::bit_cast<U>(c));
