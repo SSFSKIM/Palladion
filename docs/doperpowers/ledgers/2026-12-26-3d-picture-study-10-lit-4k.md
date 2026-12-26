@@ -1,0 +1,237 @@
+# The 3D picture, study 10: light as fine as the eye can see it, in lit films at 4K
+
+Written as it goes, from 26 December 2026. Branch `c12/n4-light-coarser`, a trial on `c5/lamps-52`. The aim: a lit film at 4K for no more than twice its 1080p time, with a picture no worse by eye.
+
+## 1. Where a 4K frame's time goes
+
+`pld-lit-film` (study 16's) at 3840x2160 over the frames that its 1080p table has, every third run of 12; palladion-l4 alone, the 51st's head. Milliseconds a frame, 1080p / 4K. `hub_gear`, `after_rain` and `lens_aperture` were refused at 4K on that head; I take it for the memory that `c12/n4-memory-by-lifetime` mends, but haven't checked.
+
+| | down_landscape | before_play | saddle | reading_room | container_port | mean | times |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **Whole** | 12.1/33.9 | 20.7/56.2 | 12.0/33.4 | 19.4/69.2 | 13.4/44.7 | 15.5/47.5 | 3.1 |
+| Lamps' shares | 1.9/5.9 | 7.1/21.5 | 1.0/3.0 | 11.1/36.6 | 3.9/13.2 | 5.0/16.0 | 3.2 |
+| of it: a first ray for each pixel | .9/3.5 | 2.0/7.7 | .6/2.2 | 3.3/14.0 | 1.3/5.5 | 1.6/6.6 | 4.1 |
+| Sky and fill | 2.9/5.2 | 6.2/11.9 | 2.7/4.9 | 0 | 3.6/9.3 | 3.1/6.3 | 2.0 |
+| Authors' materials | 2.4/9.3 | 1.3/5.4 | 2.6/10.1 | 1.1/4.6 | 2.2/9.0 | 1.9/7.7 | 4.0 |
+| of it: finding what a pixel shows a second time | 1.3/5.6 | .7/3.3 | .7/2.7 | .6/2.6 | 1.1/5.0 | .9/3.9 | 4.4 |
+| Blur | .7/2.6 | 1.5/4.6 | 1.2/4.5 | 2.0/9.5 | .7/2.9 | 1.2/4.8 | 4.0 |
+| Shading | .8/3.3 | 1.6/5.9 | .8/3.0 | 1.5/5.9 | 1.1/4.2 | 1.2/4.5 | 3.8 |
+| Surfaces | 2.2/5.4 | 1.2/3.7 | 1.0/3.0 | 1.7/5.5 | .9/3.3 | 1.4/4.2 | 3.0 |
+| MHz | 1987/1641 | 1894/1561 | 1790/1667 | 1864/1547 | 1910/1517 | | |
+
+- **Twice is 31 ms, so 16.5 must go.** The lamps at a quarter of the places would give about 9 and a surface found once 3.5; the sky's knots at every 8th pixel in place of every 4th and blur at half the size where things are fast are the next ones. No one of them reaches it alone.
+- Part of the factor is the clock, a sixth lower at 4K. Fewer rays draw less, so some of that comes back.
+
+## 2. How much of the lamps' light is known at coarser places
+
+`pld-light-over-time` at every pixel of three whole 4K frames of eight films, 256 rays a lamp and place, the same directions everywhere, so that what differs is light and not grain. All lamps together, on a matte surface of a half; a step is one of 255. A pixel is answered where the four places about it are on its own thing and plane, and by the light:
+
+- *even*: the four differ by less than a step;
+- *bends*: the rows and columns of places about them bend so little that what lies between is right to half a step.
+
+Percent of the lit pixels answered / off by more than 2 steps, for places at every 2nd, 4th and 8th pixel each way:
+
+| | light in part | 2: even | 2: bends | 4: even | 4: bends | 8: even | 8: bends |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| container_port | 42 | 89.1/.003 | 91.3/.024 | 84.7/.008 | 85.4/.027 | 76.7/.010 | 76.6/.028 |
+| hub_gear | 88 | 91.0/0 | 92.7/.002 | 84.4/0 | 85.5/.001 | 73.7/0 | 74.1/.001 |
+| reading_room | 61 | 76.9/.003 | 80.4/.007 | 65.7/.006 | 69.6/.014 | 53.6/.010 | 57.6/.025 |
+| before_play | 51 | 83.1/.004 | 89.0/.003 | 74.2/.005 | 79.2/.005 | 61.5/.019 | 64.9/.016 |
+| saddle | 1 | 98.5/0 | 99.1/.002 | 97.9/0 | 98.2/.001 | 96.8/0 | 96.7/0 |
+| after_rain | 4 | 84.8/.002 | 85.0/.004 | 76.7/.010 | 76.1/.009 | 65.5/.032 | 64.2/.026 |
+| lens_aperture | 25 | 92.7/0 | 96.3/0 | 88.0/0 | 92.5/0 | 80.5/0 | 86.3/0 |
+| down_landscape | 18 | 96.8/0 | 99.2/.001 | 93.6/0 | 98.1/.002 | 89.4/0 | 95.8/.002 |
+| **mean** | | 89.1/.002 | 91.6/.005 | 83.1/.004 | 85.6/.007 | 74.7/.009 | 77.0/.012 |
+
+- **Agreement of four places on one thing is enough at every 2nd pixel.** What lies between them unseen is .002% of the lit picture. In time that was not so (study 16's wheel).
+- With places at every 2nd pixel some .33 of the places are asked in place of 1, at every 4th .21, at every 8th .25, before a fresh one's higher price is counted. Every 2nd comes first: it loses least to that price.
+
+## 3. The trial
+
+Two nodes and a test, and no new kernel that asks rays:
+
+1. `engine.surfaces.coarser` makes of a view's surfaces the same product at half the size: each of a pixel's four samples there is one of the view's pixels here.
+2. `engine.lamp_shares` runs on that as it is, with a camera of twice the pixel.
+3. The kernel by which a shutter's second view takes the first one's light (`from_first.slang`) takes it from there: a surface gets what lies between the four places about it that are on its own thing and plane. Where a lamp's shares there differ by more than a limit, or none is of its thing, it goes on the list and `csOwn` asks for it.
+
+It must know the thing and not only the plane: rails, seams and painted marks lie on others by less than a pixel, and by the plane alone they took the light of what is beneath (`container_port`: .42% of the picture off by more than 16 codes; by thing .26%; today's 4K .13%).
+
+### Still pictures
+
+Against 256 rays a lamp, one 4K frame each; percent of the pixels off by more than 2, 4 and 8 codes, and in squares of 2 by 2 by more than 4. "Limit": how much of a lamp's light the four places may differ by.
+
+| | today | limit .06 | limit .25 |
+|---|---|---|---|
+| container_port 1750 | 1.35, .70, .37; .71 | 1.71, .92, .45; .88 | 1.76, .96, .52; .96 |
+| hub_gear 1050 | .33, .15, .06; .07 | .31, .14, .05; .07 | .35, .16, .06; .08 |
+| classroom 100 | 1.16, .71, .32; .66 | 1.24, .76, .36; .62 | 1.43, .94, .50; .91 |
+| gearbox 1000 | 3.05, .98, .29; .72 | 3.72, 1.29, .32; .80 | 4.10, 1.57, .48; 1.36 |
+
+### In motion
+
+The error against 192 rays, and how much it changes from a frame to the next, over 8 frames (`hub_gear` 4); limit .12. Tiles are of the same part of the picture at either size. "Ever": tiles of 12 pixels whose error ever jumps by more than 4 codes, of 57,600.
+
+| | today's 4K: rms of a pixel, of 4 px, of 12 px; ever | trial | today's 1080p (a pixel is 2 px) |
+|---|---|---|---|
+| classroom 290 | .80, .36, .15; 4 | .90, .40, .22; 99 | 1.06, .63, .28; 166 |
+| gearbox 1000 | 1.01, .54, .21; 61 | 1.14, .66, .31; 260 | 1.38, 1.00, .42; 670 |
+| hub_gear 1050 | .55, .14, .05; 0 | .55, .17, .06; 0 | .77, .38, .13; 1 |
+
+- **Between today's 4K and today's 1080p by every measure.** At the scale of single pixels it is near the 4K, over 12 pixels about in the middle.
+- Four shared rays at half the size in place of two bring nothing, so what swings most is not the grain of wide edges. The next part says what it is.
+
+### What swung, and why
+
+The tiles of 12 pixels whose error jumps most, looked at beside the exact picture:
+
+1. **Places at half the size agreed because their own filter had made them alike.** Rays that neighbours share are put together by a filter; beside a limb a dark line of four pixels came out as a pale strip of twelve, and its four places agree on the strip. So at half the size all but the widest edges are now asked for by each place alone (`ShadowFrame::open` .95 in place of .5). It costs .05 to .3 ms.
+2. **A shadow narrower than a place, where one thing touches another.** The two places on the farther thing are lit, the other two show the nearer thing, and between them lies one dark pixel that nobody asked. So where a place shows what stands before a surface's plane, that surface asks for itself (a 17th bit of the joins). It costs .2 to .9 ms.
+3. **Wide soft edges**, some 25 pixels and more: a place's points are spread over twice the picture, and what they are uneven by with them. This is what 1080p has today, at less than its size. Left as it is.
+
+12-pixel tiles whose error ever jumps by more than 4 codes, of 57,600, over 8 frames (`hub_gear` 4):
+
+| | today's 4K | limit .12, neither cure | cure 1, limit .12 | cure 1, limit .06 | **both, limit .06** | today's 1080p |
+|---|---:|---:|---:|---:|---:|---:|
+| gearbox 1000 | 61 | 260 | 224 | 128 | **113** | 670 |
+| classroom 290 | 4 | 99 | 90 | 80 | **77** | 166 |
+| container_port 1750 | 54 | | | | **75** | 1823 |
+| hub_gear 1050 | 0 | 0 | | | **0** | 1 |
+
+And the stills, percent of the pixels off by more than 4, 8 and 16 codes:
+
+| | today's 4K | both cures, limit .06 |
+|---|---|---|
+| container_port 1750 | .70, .37, .13 | .82, .35, .12 |
+| hub_gear 1050 | .15, .06, .013 | .13, .04, .009 |
+| gearbox 1000 | .98, .29, .061 | 1.25, .31, .043 |
+| classroom 100 | .71, .32, .068 | .73, .34, .071 |
+
+- **With both cures it is today's 4K picture, but for soft edges, whose error is a little larger and moves over a dozen pixels.** `container_port` was the worst before: twice as many pixels off by more than 16 codes.
+- The card failed once while these ran, most likely by this branch's own loop check of #1019 beside them. A second run with the next build gave today's rows to the last digit, `hub_gear`'s and nearly the others' for the trial.
+- **Tried and left out:** a slope that is only steep, told by the sixteen places about a pixel lying on a line, read in place of asked. It saved 1.7 ms of own rays in `gearbox`, .2 or less elsewhere, cost .8 to 1 ms in the joins, and `gearbox` swung in 165 tiles in place of 113.
+
+Over 24 frames of `forces` (36 to 59, both cures, limit .06), by the brightness of large tiles, against 128 rays, today's 4K / trial: tiles of 24 pixels that swing by more than .34 codes (rms) 49 / 73 of 14,400, and by more than .9 none / none; of 48 pixels none / none, the worst peak to peak .99 / 1.11 codes. `container_port` 2708 to 2731 has today's side alone (155 of 14,400 at 24 pixels, none at 48): the trial's frames asked for more room and the tool that draws them could not make a frame again; mended.
+
+### Times
+
+The lamps' shares alone, one step a frame, palladion-l4, the middle of 40 frames, ms:
+
+| | 1080p | 4K today | limit .25, places looked for by each node | joins, limit .12 | cure 1, limit .06 | both, limit .06 |
+|---|---:|---:|---:|---:|---:|---:|
+| container_port | 3.46 | 9.24 | 6.81 | 6.81 | 7.09 | 7.32 |
+| hub_gear, 3 nodes | 5.13 | 13.62 | 11.47 | 9.55 | 9.70 | 10.61 |
+| classroom | 1.46 | 4.48 | 4.78 | 4.39 | 4.70 | 5.09 |
+| gearbox | 6.13 | 22.27 | 9.52 | 10.25 | 12.71 | 13.35 |
+
+- Of these, once a view: the surfaces at half the size .55 to .74, the joins .68 to .82 (a tile looks up each place once; 1.2 when each pixel did). A node reads in .3 to .4.
+- **One node alone hardly pays for the two passes that are once a view** (`classroom`). They pay when all of a pixel's shading uses them: section 5.
+- Own rays at 4K are now the greatest part: 1.8 to 5.2 ms.
+- **Together 36.4 ms in place of 49.6 over the four, 27% less.** 1080p's four are 16.2, so the lamps alone go from 3.1 times to 2.2.
+
+## 4. Blur: the look-up along the motion is a quarter of it
+
+The same frames as section 1, two views to a frame (the 51st's head), 1080p / 4K, ms:
+
+| | down_landscape | before_play | saddle | reading_room | container_port | mean |
+|---|---:|---:|---:|---:|---:|---:|
+| **All of blur** | .71/2.63 | 1.46/4.57 | 1.16/4.50 | 2.13/10.28 | .70/2.90 | 1.23/4.98 |
+| The look-up itself (`shutter.picture`) | .17/.76 | .24/.98 | .28/1.10 | .23/1.91 | .27/1.20 | .24/1.19 |
+| Things that change their shape, drawn once more for their motion, up to three times | .19/.58 | .82/2.31 | .41/1.79 | 1.32/4.35 | .08/.44 | .56/1.90 |
+| Each pixel's motion (`shutter.moved`) | .25/1.02 | .24/.95 | .23/.89 | .32/.98 | .20/.87 | .25/.94 |
+| Looking for what neither view shows | .03/.07 | .06/.12 | .02/.05 | .02/2.00 | .07/.16 | .04/.48 |
+| The rest | .08/.20 | .09/.22 | .22/.68 | .24/1.03 | .09/.24 | .14/.47 |
+
+- **Coarser steps along the motion can save no more than a part of 1.2 ms** of a 47.5 ms frame. That isn't where 4K's blur goes.
+- More than half is finding the motion, not using it, and most of that is a second to fourth drawing of the same shapes. A motion is known at half the size wherever one thing is seen: it is the smoothest of all that a pixel has. So the same joins as the lamps' (section 3) would do for it, or the triangle that the surfaces already name.
+- The head with one view a frame does without the second view's part. What it leaves is to be measured there.
+
+## 5. All of a pixel's shading by the same rule
+
+Lamps, materials, sky and shading are 33.7 of a 4K frame's 47.5 ms. How much of a finished picture is known at half the size? Six films without blur, three frames each at 4K. A place is two pixels by two, and has for each thing the mean light of its pixels that show that thing alone. A pixel is answered where the places about it that have its thing differ by no more than 4 codes of 255 in any colour.
+
+| | fresh, % of the pixels | 8-pixel tiles that have a fresh one, % | answered but off by >2 / >4 / >8 codes, % of the picture | 12 px tiles that swing by >2 |
+|---|---:|---:|---|---:|
+| classroom | 13.0 | 33 | .38 / .13 / .06 | 98 |
+| container_port | 16.1 | 43 | .36 / .18 / .13 | 1545 |
+| forces | 8.3 | 21 | .15 / .05 / .01 | 0 |
+| hub_gear | 8.1 | 25 | .05 / .01 / .01 | 1 |
+| gearbox | 5.6 | 15 | .06 / .02 / 0 | 0 |
+| near | .3 | 1 | .02 / .01 / .01 | 0 |
+
+- `container_port` is the worst, also when each copy is a thing of its own (measured again, the same to the digit). Its errors are as large as its colours, so I take them for lines and marks narrower than a place, which agreement doesn't see; not looked at.
+- Fresh pixels are scattered: by whole tiles two to three times as much would be asked. So they go by a list, as surfaces do that ask for themselves.
+
+What it would come to, by the means of section 1, ms a 4K frame (an estimate, nothing of it is built):
+
+| | now | |
+|---|---:|---|
+| All shading at half the size, as a 1080p frame has it, at 4K's clock | | 11.9 |
+| Half-size surfaces, joins, reading what lies between | | 1.7 |
+| Materials and shading again for one pixel in ten, at 1.5 times the price | | 1.8 |
+| Lamps' and sky's own rays there | | 3 |
+| **Together** | **33.7** | **18.4** |
+
+That makes the frame some 32 ms, against 31 for twice today's 1080p. Materials found once and the head with one view a frame come on top.
+
+**How it could be built.** The rule needs no kernel of its own for each kind of light:
+
+- **A view's surfaces at half its size are a product like the view's own** (`engine.surfaces.coarser`), so every node that shades from surfaces can be asked for it: its camera has twice the pixel, nothing else changes. The lamps' shares do it already.
+- **A view of which only some pixels are asked is one too:** the same surfaces with nothing in the pixels that are answered. Study 16 measured what the nodes cost on such a view.
+- What is new: the light of each surface at half the size as a product, the mask from it (by how it will look, in codes), and a resolve that takes an answered surface's light in place of shading it.
+
+What it opens beyond these films: any light that a node gives by surface, bounced light and clouds' shadows included, costs a quarter where it is smooth, and 8K costs a 4K frame and its edges. Where it ends: a picture that is all detail (a field of grass, a fine print at its own size) has no smooth pixels and pays for both sizes.
+
+**Settled with the advisor (ee3fc684:1093), and it changes the above:**
+
+1. **Light at half the size, colour at every pixel, first.** Agreement in space proves light and not colour: a line one pixel wide lies between two places that agree, and `container_port` shows it. For our materials a surface's radiance is `base colour * P + Q` exactly, metal included, with P and Q of the light and of what else the material says. So P and Q come from half the size and the colour from the pixel. Where roughness, metal or a bent normal differ from the places', the surface is shaded at the pixel. Materials at half the size are a second step, behind a switch of their own, only where something says that there is no detail.
+2. **Which way a tile goes is told by this frame alone,** never by the last one's count: a frame is a function of its package, number and settings. A tile where most would ask for themselves goes the full way and skips the half one.
+3. The surfaces' product has three parameters from the start: how many pixels one of its pixels is wide, the instant, the margin. Light at key instants (study 16) needs the same product.
+4. To be bounded for 1080p as well, and shown over 48 frames beside the stills, with one film more that has fine print and thin lines on its surfaces.
+
+By 1 the estimate becomes: materials at every pixel as now (7.7, or 3.8 once they are found once), lamps 11, sky 3.5, shading 2.9. That is 21 to 25 ms in place of 33.7, so a frame of 35 to 39.
+
+## 6. The trial: light at half the size, colour at every pixel
+
+Branch `c12/n4-light-by-surface`, on 3d-light's joined head for the 52nd (`c5/light-52`, schema 68), which `c12/on-52nd` doesn't hold yet. `PLD_COARSER=1` turns it on, `PLD_COARSER=shares` has the lamps' shares alone at half the size (section 3), and `PLD_COARSER_CODES` is the limit below.
+
+**What it does,** by nodes:
+
+1. `engine.surfaces.coarser`, `engine.lamp_shares` with `by` 2 and `engine.surfaces.joins`, as in section 3.
+2. `engine.light.places`: each surface of a place gives what it sends back of the light, in two colours of 32 bits without its own: what its matte part sends of white, and what it mirrors for each unit that it mirrors straight on. Beside them its normal and its roughness.
+3. `engine.light.answers`: each surface of the view finds its own colour, roughness and normal as before, and takes the two colours from the places about it that are on its thing. It asks for itself where those places would make it differ by more than the limit in codes of what a screen shows (exposed, but before the look: to be put right), where its nearest place isn't of its thing, or where its roughness or its leant normal is not theirs.
+4. `engine.lamp_shares.from_coarser` lists rays only for what 3 left, and `engine.lit3d` shades only that.
+
+The sky's light is still asked at every pixel (it has knots already), and so is what is mirrored by rays, which wants every surface's shares: in a frame that has it, 4 can't save its rays. Painted surfaces and the second view of a blurred frame go the way they went.
+
+**First stills** say (one step, 4K, against today's 4K):
+
+- The limit matters little: 4 or 2 codes give the same picture but for a tenth of its differences. So what differs comes from the lamps' shares at half the size, not from the new step. The limit is 2 from here on.
+- **Thin shadows go grey:** in `classroom` the shadows of wires, a pixel wide, came out washed, since four places in one agree. C12-cards found the same in its cells (the advisor, ee3fc684:1101). A place's own rays know how far off the thing is that they met, so they know the edge's width. A place that an edge narrower than two places crosses now says so, and all that it would answer asks for itself. A film for it is made: a net and a thread of 6 to 7 mm in thickness, spread fingers, and print of 17 and 30 pixels on a floor.
+
+### What came of it: shading at half the size doesn't pay
+
+Six stills at 4K, one step, the same frame by three ways: as today; with the lamps' shares alone at half the size (section 3); and with the light as well (this section). Milliseconds of the lamps, the passes at half the size, the rays of those that ask for themselves, and shading, together (palladion-l4-spot, other jobs on the card a tenth of the time; the passes that no way changes agreed to 1 or 2% between the three):
+
+| | today | shares at half | light at half too |
+|---|---:|---:|---:|
+| container_port | 20.1 | 18.7 | 20.1 |
+| classroom | 9.2 | 9.6 | 11.5 |
+| gearbox | 28.4 | 22.3 | 22.4 |
+| hub_gear | 20.0 | 17.5 | 21.0 |
+| forces | 8.7 | 8.8 | 9.6 |
+
+- **`light.places` and `light.answers` cost 2.1 to 3.2 ms and save .4 to 2.2 of the resolve's.** A pixel must still find its triangle, its draw and its colour, and that is most of what shading costs. The estimate of section 5 counted authors' materials among what would be saved, and 1 of the advisor's answer took them out, rightly, by the picture.
+- 11 to 37% of the surfaces ask for themselves, where the study's table had 6 to 16. By the rule that made them: 52 to 93% by the limit of 2 codes, 9 to 33% by a narrow edge (.6 in `fine`), 5 to 9 beside another thing, up to 10 on round, glossy things, whose highlight may be narrower than a place (a rule added when `classroom`'s tubes lost theirs).
+- **A tile can't be told beforehand** (condition 2): tiles where most ask are 9 to 36% of all, and what is known before any light, a tile's things and their edges, finds 0 to 600 of those 12,000 to 46,000. They ask for the light's sake and not for the shapes'.
+- The picture holds: off by more than 4 codes from today's 4K .08 to .80% of the pixels (`classroom` 1.03 before the rule for narrow edges), of it .03 to .20 by the light at half the size. Thin shadows, a net's and a thread's are there.
+
+**So it is dropped.** What stays of it: a view's surfaces at another size as a product, the joins that read it, and that a place knows when an edge narrower than itself crosses it.
+
+And of the lamps' part alone: it pays where lamps are dear (`gearbox` 6.1 ms, `hub_gear` 2.4, `container_port` 1.4) and not where they are cheap, since the product and the joins are 1.2 to 1.6 ms a view whatever the lamps cost. 3d-light's mirrored rays (`c5/mirrors-coarse`, in the 52nd) go by places too and need neither: a place is one pixel of the view that stands for those about it, and the pass that spreads it finds for each pixel the places of its own thing. The lamps can go the same way.
+
+## 7. Next
+
+1. `container_port` from 2708 again.
+2. Section 5 as a trial on the 52nd's joined head, light first, with those who own the files.
+3. Whole films at 1080p and 4K by pass on that head, all eight, packages built from the same tree.
+4. Textures at 4K: where the light is smooth but the material has detail, only the material is asked.
