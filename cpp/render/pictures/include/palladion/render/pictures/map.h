@@ -30,7 +30,7 @@ namespace abi {
 /// shaders/pictures/map.slang's push; map.cpp asserts it against the shader tool's.
 struct alignas(16) Map {
   std::uint32_t width, height, row0, rows, level, encoded, from_width, from_height;
-  std::uint64_t from, to, texels, pad;
+  std::uint64_t texels, pad, from, to;
 };
 inline constexpr std::uint32_t kMapGroup = 8;
 }  // namespace abi

@@ -10,10 +10,10 @@ struct MapPush {
     uint encoded;  // its texels are the numbers that sRGB encodes the light to
     uint fromWidth;
     uint fromHeight;
-    DescriptorHandle<Texture2D<float4>> from;
-    DescriptorHandle<RWTexture2D<float4>> to;
     uint2* texels;  // of csHalve: the copy, row after row, four halves each
     uint64_t pad;
+    DescriptorHandle<Texture2D<float4>> from;
+    DescriptorHandle<RWTexture2D<float4>> to;
 };
 [[vk::push_constant]] ConstantBuffer<MapPush> gMap;
 
