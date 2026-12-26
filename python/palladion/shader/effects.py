@@ -442,6 +442,61 @@ def _said_by(text: str, type_name: str, interfaces: str) -> str:
     return text
 
 
+def _gives_color(code: str, name: str) -> bool:
+    """Whether the statements of a Slang block, up to its end, give `name` its colour on every way through them before one returns."""
+    at, left = 0, False
+
+    def skip() -> None:
+        nonlocal at
+        while at < len(code) and code[at].isspace():
+            at += 1
+
+    def closed() -> None:  # past the parentheses that open next
+        nonlocal at
+        depth, at = 0, code.find("(", at)
+        while 0 <= at < len(code):
+            depth += {"(": 1, ")": -1}.get(code[at], 0)
+            at += 1
+            if depth == 0:
+                return
+        at = len(code)
+
+    def block(given: bool) -> bool:
+        nonlocal at
+        skip()
+        while at < len(code) and code[at] != "}":
+            given = statement(given)
+            skip()
+        at += 1
+        return given
+
+    def statement(given: bool) -> bool:
+        nonlocal at, left
+        skip()
+        if code[at:at + 1] == "{":
+            at += 1
+            return block(given)
+        word = re.compile(r"\[?\w*").match(code, at)[0]
+        if word == "if":
+            closed()
+            one = statement(given)
+            skip()
+            if not re.compile(r"else\b").match(code, at):
+                return given
+            at += 4
+            return statement(given) and one
+        if word in ("for", "while", "switch"):
+            closed()
+            statement(given)
+            return given
+        end = code.find(";", at) + 1 or len(code)
+        said, at = code[at:end], end
+        left = left or word == "return" and not given
+        return given or re.match(rf"{name}\s*\.\s*color\s*=[^=]", said) is not None
+
+    return block(False) and not left
+
+
 def _leaves_color(texts, type_name: str) -> bool:
     """Whether the matter `type_name` of these Slang files makes a Matter that may be left without a colour: `Matter m;`, `Matter()`. The build
     finds that out from the code (eval/shaders.h, kUsesBase), and later than the script needs it."""
@@ -449,11 +504,7 @@ def _leaves_color(texts, type_name: str) -> bool:
         if re.search(r"\bMatter\s*\(\s*\)|\(\s*Matter\s*\)", t):
             return True
         for m in re.finditer(r"\bMatter\s+(\w+)\s*(?:[;,\[]|=\s*\{\s*\})", t):
-            # Given its colour further on in the same block, by a statement that nothing passes by.
-            said = re.compile(rf"(?<=[;}}])\s*{m[1]}\s*\.\s*color\s*=[^=]")
-            rest = "; " + t[m.end():].lstrip("; ")
-            if m[0].endswith((",", "[")) or not any(rest.count("{", 0, a.start() + 1) == rest.count("}", 0, a.start() + 1) and "return" not in rest[:a.start()]
-                                                    for a in said.finditer(rest)):
+            if m[0].endswith((",", "[")) or not _gives_color(t[m.end():].lstrip("; \n\t"), m[1]):
                 return True
     return False
 

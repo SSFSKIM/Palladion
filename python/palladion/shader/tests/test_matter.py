@@ -120,6 +120,11 @@ def test_a_copy_is_named_by_what_is_made_of_it_and_a_field_goes_before_the_engin
     ("Matter m; if (at.depth > 0.0) return m; m.color = p.tint; return m;", True),
     ("Matter m; if (at.depth > 0.0) { m.light = 1.0; } m.color = p.tint; return m;", False),
     ("Matter m = {}; m.light = p.tint; m.color = p.tint; return m;", False),
+    ("Matter m; if (at.depth > (0.0)) m.color = p.tint; else m.color = 0.5; return m;", False),
+    ("Matter m; if (at.depth > 0.0) { m.color = p.tint; } else if (at.width > 0.0) { m.color = 0.5; } else m.color = 0.1; return m;", False),
+    ("Matter m; if (at.depth > 0.0) { m.color = p.tint; } else if (at.width > 0.0) { m.color = 0.5; } return m;", True),
+    ("Matter m; for (int k = 0; k < 3; ++k) { m.color = p.tint; } return m;", True),
+    ("Matter m; if (at.depth > 0.0) { m.color = p.tint; return m; } m.color = 0.5; return m;", False),
     ("return Matter(p.tint);", False),
     ("return Matter();", True),
 ])

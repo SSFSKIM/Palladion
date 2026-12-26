@@ -121,6 +121,7 @@ std::vector<BodyPlace> body_places(const ir::Container& package, const SceneEval
     for (std::size_t k = 0; k < 3; ++k) u[k] = b[k] - a[k], v[k] = c[k] - a[k];
     until.push_back(area += std::hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]));
   }
+  if (!(area > 0)) return out;  // nothing of it is drawn, or none that was looked at
   const auto on_skin = [&] {
     const auto& [a, b, c] = all[std::min<std::size_t>(std::size_t(std::ranges::upper_bound(until, unit() * area) - until.begin()), all.size() - 1)];
     const double x = std::sqrt(unit()), y = unit();
