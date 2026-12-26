@@ -63,6 +63,21 @@ constexpr const MovingPlacesName* moving_places_of(std::string_view name) {
   return nullptr;
 }
 
+// How the edges of solids are drawn where a frame is sharp, as a command names it: by the four samples of a pixel; by how much of the pixel each
+// surface has, where a viewer can see the edge; or so at every edge.
+enum class Edges : std::uint8_t { samples, areas, every };
+struct EdgesName {
+  Edges id;
+  std::string_view name;
+};
+inline constexpr std::array kEdges = {EdgesName{Edges::samples, "samples"}, EdgesName{Edges::areas, "areas"}, EdgesName{Edges::every, "every"}};
+constexpr std::string_view kEdgesNames = "samples, areas, every";
+constexpr const EdgesName* edges_of(std::string_view name) {
+  for (const EdgesName& e : kEdges)
+    if (e.name == name) return &e;
+  return nullptr;
+}
+
 // "film, vivid, soft", for a message that refuses another name.
 constexpr std::string_view kLookNames = "film, vivid, soft";
 
