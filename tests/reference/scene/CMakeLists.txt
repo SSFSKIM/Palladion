@@ -2,7 +2,7 @@
 # It takes a package and its evaluated values and nothing of the engine's renderer. Its authors never read cpp/render,
 # cpp/scene, cpp/curve, cpp/rhi, cpp/gpu or shaders: what those approximate, this draws from the documents.
 pld_library(pld_reference_scene
-  SOURCES sample.cpp tree.cpp lobe.cpp look.cpp world.cpp frame.cpp package.cpp
+  SOURCES tree.cpp lobe.cpp look.cpp world.cpp frame.cpp package.cpp
   DEPS OpenColorIO::OpenColorIO pld_eval pld_reference_paint_scene PUBLIC_DEPS pld_ir)
 target_include_directories(pld_reference_scene PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64")

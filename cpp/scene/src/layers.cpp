@@ -139,6 +139,15 @@ bool LayerRule::blends(std::span<const Listed> nodes, const OverlayStep& step, s
   });
 }
 
+bool LayerRule::adds(std::span<const Listed> nodes, const OverlayStep& step) const {
+  return std::ranges::any_of(nodes, [&](const Listed& l) {
+    if (std::ranges::any_of(step.draws.subspan(l.first, l.count), [](const Draw2* d) { return d->blend == S::BlendMode::Plus; })) return true;
+    for (std::int32_t h = e_.grouped.empty() ? -1 : e_.group_of[l.node]; h >= 0; h = e_.group_up[std::size_t(h)])
+      if (e_.nodes[e_.grouped[std::size_t(h)]].blend == S::BlendMode::Plus) return true;
+    return false;
+  });
+}
+
 std::vector<DrawGroup> LayerRule::groups(const eval::GroupRuns& runs, const Scene& sc, std::int64_t frame, std::int32_t alone) const {
   // What fades a group's picture: in the frame as the node has it; in a content of its own from below `alone` down.
   const auto within = [&](std::uint32_t i) {
@@ -155,11 +164,18 @@ std::vector<DrawGroup> LayerRule::groups(const eval::GroupRuns& runs, const Scen
                           within));
 }
 
-const Stretch& LayerRule::about(const StillTimes& times, Held& held, std::int64_t frame) {
-  const bool there = held.frames.length() > 0 ? held.frames.first <= frame && frame < held.frames.end : held.asked == frame;
-  if (!held.known || !there) held = {times.about(frame, shutter_, kFar), frame, true};
-  return held.frames;
+const Stretch& Held::about(const StillTimes& times, const eval::Shutter& shutter, std::int64_t frame) {
+  const bool there = frames.length() > 0 ? frames.first <= frame && frame < frames.end : asked == frame;
+  if (!known || !there) *this = {times.about(frame, shutter, kFar), frame, true};
+  return frames;
 }
+
+void StillCards::under(const eval::Shutter& shutter) {
+  if (!held_.empty() && shutter == shutter_) return;
+  shutter_ = shutter, held_.assign(o_.card_roots.size(), {});
+}
+
+bool StillCards::still(std::size_t k, std::int64_t frame) { return held_[k].about((*o_.card_times)[k], shutter_, frame).length() > LayerRule::kReach; }
 
 bool LayerRule::inside(std::int32_t node, std::uint32_t above) const {
   while (node >= 0 && std::uint32_t(node) != above) node = e_.nodes[std::size_t(node)].parent;
@@ -171,20 +187,18 @@ void LayerRule::under(const eval::Shutter& shutter) {
   shutter_ = shutter;
   links_.assign(e_.nodes.size(), {}), sizes_.assign(e_.nodes.size(), {});
   groups_.assign(times_.groups.size(), {});
-  cards_.assign(o_.card_roots.size(), {}), world_.assign(times_.world.size(), {});
+  world_.assign(times_.world.size(), {});
 }
 
-bool LayerRule::still_card(std::size_t k, std::int64_t frame) { return about((*o_.card_times)[k], cards_[k], frame).length() > kReach; }
-
 std::size_t LayerRule::bytes() const {
-  std::size_t out = sizeof *this + (links_.capacity() + sizes_.capacity() + groups_.capacity() + cards_.capacity() + 2 * world_.capacity()) * sizeof(Held);
+  std::size_t out = sizeof *this + (links_.capacity() + sizes_.capacity() + groups_.capacity() + 2 * world_.capacity()) * sizeof(Held);
   for (const auto* runs : {&last_, &now_})
     for (const Run& r : *runs) out += sizeof(Run) + r.key.capacity() * sizeof(std::uint64_t);
   return out;
 }
 
 eval::Mat4 LayerRule::relative(const Scene& sc, std::uint32_t node, std::uint32_t space) const {
-  const auto local = [&](std::int32_t m) { return e_.local_of(sc.node(std::uint32_t(m)), std::uint32_t(m), sc.time, eval::Activation{}); };
+  const auto local = [&](std::int32_t m) { return e_.local_in(sc, std::uint32_t(m)); };
   if (node == space) return kIdentity;
   eval::Mat4 out = local(std::int32_t(node));
   for (std::int32_t m = e_.nodes[node].parent; m >= 0 && std::uint32_t(m) != space; m = e_.nodes[std::size_t(m)].parent)
@@ -193,7 +207,7 @@ eval::Mat4 LayerRule::relative(const Scene& sc, std::uint32_t node, std::uint32_
 }
 
 Affine2d LayerRule::own_place(const Scene& sc, std::int32_t node) const {
-  return eval::affine2(e_.local_of(sc.node(std::uint32_t(node)), std::uint32_t(node), sc.time, eval::Activation{}));
+  return eval::affine2(e_.local_in(sc, std::uint32_t(node)));
 }
 
 bool LayerRule::beside(std::uint32_t node, const Scene& sc) const {
@@ -205,10 +219,10 @@ bool LayerRule::beside(std::uint32_t node, const Scene& sc) const {
 
 LayerRule::Standing LayerRule::standing(const Listed& l, const OverlayStep& step, const Scene& sc, std::int64_t frame) {
   const eval::NodePrep& p = e_.nodes[l.node];
-  if (p.lattice || p.clipped_curve || l.apart) return {};
+  if (p.lattice || p.clipped_curve || l.apart || e_.fixed(p.entity)) return {};  // fixed: it may lie over a finish
   bool strokes = false;
   for (const Draw2* d : step.draws.subspan(l.first, l.count)) {
-    if (d->place == Place::Own) return {};
+    if (d->place == Place::Own || d->brightness > 1) return {};  // a kept part ends at white
     strokes = strokes || d->stroke;
   }
   Standing out{-1, {std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::max()}};
@@ -451,6 +465,8 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
       }
       // Any but a normal blend stays in a group that is always apart.
       if (at.space >= 0 && blends(all.subspan(n, end - n), *step, -1)) at.space = -1;
+      // Nor does a kept part hold the light above white that sums make where the overlay may have it.
+      if (at.space >= 0 && e_.shines && adds(all.subspan(n, end - n), *step)) at.space = -1;
     }
     if (at.space < 0) {
       open = false;

@@ -35,7 +35,10 @@ TEST(LightColour, IsTheSameLightByOtherPrimaries) {
   const auto srgb = xyz_of({{{.64, .33}, {.30, .60}, {.15, .06}}}), rec2020 = xyz_of({{{.708, .292}, {.170, .797}, {.131, .046}}});
   for (const D3& c : kColours) {
     const D3 light = to_light(c), want = seen(srgb, c), have = seen(rec2020, light), back = from_light(light);
-    for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(have[k], want[k], 1e-9), EXPECT_NEAR(back[k], c[k], 1e-12);
+    for (std::size_t k = 0; k < 3; ++k) {
+      EXPECT_NEAR(have[k], want[k], 1e-9);
+      EXPECT_NEAR(back[k], c[k], 1e-12);
+    }
     EXPECT_NEAR(light_luminance(light), want[1], 2e-3);
   }
 }
@@ -50,13 +53,29 @@ TEST(LightColour, AGreyIsTheSameBits) {
 
 TEST(LightColour, NoColourOfSrgbHasAChannelBelowNone) {
   for (int k = 0; k < 8; ++k)
-    for (const double v : to_light(D3{double(k & 1), double(k >> 1 & 1), double(k >> 2 & 1)})) EXPECT_GE(v, 0), EXPECT_LE(v, 1);
+    for (const double v : to_light(D3{double(k & 1), double(k >> 1 & 1), double(k >> 2 & 1)})) {
+      EXPECT_GE(v, 0);
+      EXPECT_LE(v, 1);
+    }
+}
+
+/// A teal wall under a warm lamp (#1f6f78, #ffd3a3) by the matrices of the primaries' ledger (products.py): some of the red
+/// comes back that a product in sRGB takes away.
+TEST(LightColour, ALampOnAPaintIsAProductOfLights) {
+  const D3 lamp{1.000000000, 0.651405637, 0.366252596}, paint{0.013702083, 0.158960835, 0.187820772};
+  const D3 a = to_light(lamp), b = to_light(paint), seen = from_light(D3{a[0] * b[0], a[1] * b[1], a[2] * b[2]});
+  const D3 want{0.034084213, 0.105677850, 0.070822120};
+  for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(seen[k], want[k], 1e-6);
+  EXPECT_GT(seen[0], 1.2 * lamp[0] * paint[0]);
 }
 
 TEST(LightColour, WhatFollowsAColourStays) {
   float v[4] = {1, 0, 0, .25f};
   turn_to_light(v);
-  EXPECT_FLOAT_EQ(v[0], .627403896f), EXPECT_FLOAT_EQ(v[1], .069097289f), EXPECT_FLOAT_EQ(v[2], .016391439f), EXPECT_EQ(v[3], .25f);
+  EXPECT_FLOAT_EQ(v[0], .627403896f);
+  EXPECT_FLOAT_EQ(v[1], .069097289f);
+  EXPECT_FLOAT_EQ(v[2], .016391439f);
+  EXPECT_EQ(v[3], .25f);
 }
 
 }  // namespace

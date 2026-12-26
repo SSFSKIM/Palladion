@@ -1,0 +1,19 @@
+// The three looks of 3D light (cpp/ir/include/palladion/ir/look.h) as a screen 100 times as bright as white would show them: what
+// bloom and halation start from, the same for every output. At a peak of 1 nothing of a lamp is above white, and the look that
+// ends there takes its glow away.
+//
+// Display-linear light, white at 1, of scene light. Up to a middle grey, and on to white, it is the screen's own look but for its
+// shoulder.
+//
+// Include as "palladion/look_light.slang". It has no push block and no module state.
+#pragma once
+#include "palladion/looks.slang"
+
+static const uint LOOK_FILM = 0u, LOOK_VIVID = 1u, LOOK_SOFT = 2u;  // palladion.schema.Look
+// No light x gives a channel above this times x's largest, which are over other primaries (film the most, 2.63): what is dimmer than a level by it need not be asked.
+static const float LOOK_MOST = 2.7;
+
+float3 lookLight(uint look, float3 light) {
+    if (look == LOOK_VIVID) return vividLook(light, PEAK_GLOW);
+    return look == LOOK_SOFT ? softLook(light, PEAK_GLOW) : filmLook(light, PEAK_GLOW, false);
+}

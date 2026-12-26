@@ -296,6 +296,14 @@ impl Import {
     }
 }
 
+/// Whether the node itself draws something in them.
+fn draws(items: &[Item], id: NodeId) -> bool {
+    items.iter().any(|item| match item {
+        Item::Draw(d) => d.node == id,
+        Item::Group(g) => draws(&g.items, id),
+    })
+}
+
 /// The box of the outlines that are seen, without their strokes and blurred pictures of them.
 fn drawn(doc: &Document, items: &[Item]) -> Option<Rect> {
     let one = |item: &Item| match item {
@@ -312,7 +320,11 @@ fn drawn(doc: &Document, items: &[Item]) -> Option<Rect> {
             Some(d.place.transform_rect_bbox(all))
         }
         Item::Group(g) => {
-            let mut all = drawn(doc, &g.items)?;
+            let mut all = match &doc.nodes[g.node].kind {
+                // A pattern's tiles, whose size is their shape's.
+                Kind::Path(p) if !draws(&g.items, g.node) => p.outline.bounding_box(),
+                _ => drawn(doc, &g.items)?,
+            };
             if let Some(clip) = &g.clip {
                 let clip = clip.path.bounding_box();
                 all = all.overlaps(clip).then(|| all.intersect(clip))?;

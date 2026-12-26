@@ -62,6 +62,7 @@ inline constexpr std::string_view kShaderProgramDomain = "palladion.scene.shader
 inline constexpr std::string_view kShaderSeedDomain = "palladion.scene.shader-seed.v1";
 inline constexpr std::string_view kFieldSampleDomain = "palladion.scene.field-sample.v1";
 inline constexpr std::string_view kShaderCallDomain = "palladion.scene.shader-call.v1";
+inline constexpr std::string_view kFinishDomain = "palladion.scene.finish.v1";
 inline constexpr std::string_view kLeafGroupDomain = "palladion.scene.leaf-group.v1";
 inline constexpr std::string_view kLeafPieceDomain = "palladion.scene.leaf-piece.v1";
 
@@ -194,11 +195,11 @@ Hash scene3_hash(const Scene3& s, Bytes* preimage = nullptr);
 Hash densities_hash(std::span<const Density> all, schema::Look look, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.light-step.v1", vec(u8 kind, f32 angular_size, f32 width, f32 height, u8 two_sided, u8 casts_shadows, f32x3
-///   direction, f32x16 place, f32x3 color, f32 strength, and of a Ball f32x3 at, f32 radius,
-///   f32 angle, f32 softness, vec(u32 stands_in)), f32x9 sky, f32x3 fill, and where the surfaces send light on the places' count,
-///   f32 near and of each f32x3 place, f32 reach and f32x12 what it has): the light at one shutter step, by the
-///   values it has there and not by their places among the frame's, so that two steps' are equal exactly when their
-///   light is.
+///   direction, f32x16 place, f32x3 color, f32 strength, and of a Ball f32x3 at, f32 radius, f32 angle, f32 softness,
+///   vec(u32 stands_in)), f32x9 sky, f32x3 fill, and where the surfaces send light on the places' count, f32 near and of each
+///   f32x3 place, f32 reach and f32x15 what it has, and of a sky's picture where it has one its 7 letters "picture", its hash,
+///   u8 seen, vec(f32x5 cap) and f32x12 its value): the light at one shutter step, by the values it has there and not by their
+///   places among the frame's, so that two steps' are equal exactly when their light is.
 Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage = nullptr);
 
 /// An overlay step's list, L2("palladion.scene.draw2-list.v1", Q(its records in resolved paint
@@ -207,9 +208,9 @@ Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage = nullpt
 Hash overlay_list_hash(std::span<const Draw2* const> draws, Bytes* preimage = nullptr);
 /// H("palladion.scene.overlay-step.v3", opt(f64x6 group transform, f64 group stroke scale),
 ///   list): the step's hash over its header and its list's hash.
-/// `base`, `groups` and `over_scene` (OverlayStep) add to the bytes only where they are present.
+/// `base`, `groups`, `over_scene` and `above` (OverlayStep) add to the bytes only where they are present.
 Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& list, Bytes* preimage = nullptr,
-                       const std::optional<Vec3>& base = std::nullopt, std::span<const DrawGroup> groups = {}, bool over_scene = false);
+                       const std::optional<Vec3>& base = std::nullopt, std::span<const DrawGroup> groups = {}, bool over_scene = false, bool above = false);
 
 /// H("palladion.scene.seen-layer.v1", the content's hash as stored, vec(f64x6 transform, f64 stroke scale), f32 z,
 ///   f32 blur, f32 opacity, f32 brightness, u8 blend).
@@ -231,12 +232,17 @@ std::uint32_t shader_seed(const Hash& source, std::string_view type_name, Bytes*
 ///   reach. The seed follows from the program's own parts, and is not in it.
 Hash shader_call_hash(const ShaderCall& c, Bytes* preimage = nullptr);
 
+/// H("palladion.scene.finish.v1", f32 bloom, f32 bloom_from, f32 halation, f32 contrast, f32 contrast_around, f32 saturation,
+///   f32x3 tint_darks, f32x3 tint_lights, f32 grain, f32 exposure, u64 time, u8 0, or u8 1 and the step of what lies over it).
+Hash finish_hash(const Finish& f, Bytes* preimage = nullptr);
+
 /// H("palladion.scene.sections.v1", view, 3D, vec(overlay step)), and u8 look where it is not Film or anything follows;
-/// then vec(shader call) where there are effects or layers in the world, and vec(seen layer) where there are those.
+/// then vec(shader call) where there is anything after it, vec(seen layer) where there are layers in the world, and where
+/// there is a finish or the mark, u8 above_white and u8 0, or u8 1 and the finish. (By their lengths the two are told apart.)
 Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash> overlay_steps,
                      Bytes* preimage = nullptr, schema::Look look = schema::Look::Film,
-                     std::span<const std::shared_ptr<const ShaderCall>> effects = {},
-                     std::span<const SeenLayer> world = {});
+                     std::span<const std::shared_ptr<const ShaderCall>> effects = {}, std::span<const SeenLayer> world = {},
+                     const Finish* finish = nullptr, bool above_white = false);
 
 /// H("palladion.scene.around.v1", vec(key view's digest, f32x3 origin), f32 weight, vec(u8 still), f32 reach,
 /// vec(u32 draw, f32x3 lo, f32x3 hi, f32 loose)).

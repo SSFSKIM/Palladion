@@ -28,6 +28,7 @@
 #include "palladion/eval/properties.h"
 #include "palladion/eval/range.h"
 #include "palladion/ir/hash.h"
+#include "palladion/ir/light_colour.h"
 #include "palladion/ir/snapshot.h"
 #include "scene_build.h"
 
@@ -1771,8 +1772,9 @@ TEST(FrameSnapshot, AFrameWithNoTier1ContentHoldsTheEmptySection) {
   const S::SkyValue& sky = *snap2.tier1()->sky()->values()->Get(0);
   const S::Vec3f& sent = *snap2.tier1()->fill()->values()->Get(0);  // what things send on of it
   for (const S::Vec3f& side : {sky.overhead(), sky.horizon(), sky.ground()}) {
-    EXPECT_FLOAT_EQ(side.x() + sent.x(), 1);
-    EXPECT_FLOAT_EQ(side.y() + sent.y(), 2);
+    const auto stated = palladion::ir::to_light(std::array<float, 3>{1, 2, 2});
+    EXPECT_FLOAT_EQ(side.x() + sent.x(), stated[0]);
+    EXPECT_FLOAT_EQ(side.y() + sent.y(), stated[1]);
   }
 }
 
@@ -2220,6 +2222,9 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
   using V = S::PathVerb;
   const auto pressed = s.path(0, path_data({V::MoveTo, V::LineTo, V::LineTo}, {0, 0, 1, 0, 1, 1}, {0.5f, 1, 0.25f}));
   s.base(pressed, P::TrimEnd, constant({0.75}));  // cut, so its points are the frame's
+  const auto finish = s.picture_finish({pressed});
+  s.base(finish, P::Bloom, constant({0.25}));
+  s.base(finish, P::FilmGrain, constant({0.01}));  // so that it holds the frame's time
   s.pkg->composition->background = std::make_unique<S::Vec3>(0.1, 0.2, 0.3);
   b = build(s);
   if (!b) return {};

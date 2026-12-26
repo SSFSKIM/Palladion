@@ -60,7 +60,7 @@ fill = Light(kind="fill", key="fill")  # what the room and the gears send back, 
 haze = Light(kind="fill", key="haze", color=(0.95, 0.96, 1.0))  # a little even light beside it, so that the far wall isn't black
 haze.illuminance = 0.10
 eye = view.camera()
-eye.exposure = 0.2
+eye.exposure = 0.5
 
 # ---------------------------------------------------------------- materials
 STEEL = dict(colour="#c2c7cd", metalness=0.9, roughness=0.32)

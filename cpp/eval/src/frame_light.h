@@ -1,11 +1,13 @@
 // A frame's light, taken a shutter step at a time from the evaluated scene: the one place that both writers of a frame
-// (frame_snapshot.cpp, cpp/scene's writer) make it.
+// (frame_snapshot.cpp, cpp/scene's writer) make it. A scene states colours as linear sRGB; what is made here is light, by its
+// own primaries (ir/light_colour.h).
 #pragma once
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <span>
@@ -13,6 +15,7 @@
 
 #include "palladion/ir/light.h"
 #include "palladion/eval/sent_light.h"
+#include "palladion/ir/light_colour.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -24,21 +27,29 @@ inline bool square_sides(const Mat4& m) {
   return along * along <= 1e-12 * x * y;
 }
 
+/// The turn that a transform is but for a scale alike along every axis, column-major, or none where it is more than that:
+/// a shear, a mirror or a scale of 0.
+inline std::optional<std::array<double, 9>> turn_of(const Mat4& m) {
+  std::array<double, 9> out{};
+  std::array<double, 3> length{};
+  for (std::size_t c = 0; c < 3; ++c) {
+    length[c] = std::hypot(m[4 * c], m[4 * c + 1], m[4 * c + 2]);
+    if (!(length[c] > 0) || !std::isfinite(length[c])) return std::nullopt;
+    for (std::size_t r = 0; r < 3; ++r) out[3 * c + r] = m[4 * c + r] / length[c];
+  }
+  const auto dot = [&](std::size_t a, std::size_t b) { return out[3 * a] * out[3 * b] + out[3 * a + 1] * out[3 * b + 1] + out[3 * a + 2] * out[3 * b + 2]; };
+  const double det = out[0] * (out[4] * out[8] - out[5] * out[7]) - out[3] * (out[1] * out[8] - out[2] * out[7]) + out[6] * (out[1] * out[5] - out[2] * out[4]);
+  constexpr double kNear = 1e-6;
+  if (det < 0 || std::fabs(dot(0, 1)) > kNear || std::fabs(dot(1, 2)) > kNear || std::fabs(dot(2, 0)) > kNear) return std::nullopt;
+  return out;
+}
+
 /// Where a scene states suns and nothing that comes from all round, not even a fill of its own, an automatic fill has a little
 /// daylight from far off, all round alike, which things darken and send on as they do a sky's: this much of what its suns give what faces them. What
 /// they alone light would be black in every shadow that nothing stands near.
 inline constexpr double kDaylight = .125;
-/// Its colour, of a luminance of 1: a clear sky's.
+/// Its colour as a scene would state it, of a luminance of 1: a clear sky's.
 inline constexpr std::array<double, 3> kDaylightColor{.70, 1.036, 1.53};
-
-// SPIKE: from hardly any colour (0) to the study's (1).
-inline double daylight_spike(std::size_t k) {
-  static const double share = [] { const char* v = std::getenv("PLD_TINT"); return v ? std::atof(v) : 1; }();
-  constexpr std::array<double, 3> grey{.94, .97, 1.03};
-  return grey[k] + (kDaylightColor[k] - grey[k]) * share;
-}
-
-inline double luminance(const std::array<double, 3>& v) { return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; }
 
 /// Whether node `i` is `of` or below it.
 template <class Nodes>
@@ -47,6 +58,12 @@ bool is_under(const Nodes& nodes, std::uint32_t i, std::int32_t of) {
   while (at >= 0 && at != of) at = nodes[std::size_t(at)].parent;
   return at == of;
 }
+/// A sky's picture in some 500 parts, for what is wanted of all of it together.
+std::vector<NodePrep::SkyImage::Part> sky_parts(const schema::ImageData&, std::span<const std::array<double, 5>> caps);
+/// The picture, turned, as the three radiances of a Sky (overhead, at the horizon, from the ground) whose upper half gives as
+/// much light on the whole and as much to a floor, and whose lower half as much on the whole. It is what a picture lights
+/// with until its own form of matte and of mirrored light is drawn, which has its differences round the horizon too.
+std::array<std::array<double, 3>, 3> as_sky(std::span<const NodePrep::SkyImage::Part>, const std::array<double, 9>& turn);
 
 struct FrameLight {
   struct Lamp {
@@ -57,6 +74,7 @@ struct FrameLight {
   ir::Within<ir::SkyValue> sky;
   ir::Within<ir::FillValue> fill;
   ir::SentAround sent;
+  ir::Within<ir::PictureValue> picture;  // of the scene's sky_picture
 };
 
 /// Which of a frame's lamps have to do with each of its draws and cards, as the frame holds it (snapshot.fbs DrawLamps).
@@ -134,7 +152,7 @@ class LightSteps {
     for (std::size_t k = 0; k < shines_.size(); ++k) {
       const EvaluatedNode& n = node(shines_[k]);
       shining_[k] = {};
-      if (n.visible) std::copy_n(n[P::Emission].begin(), 3, shining_[k].begin());
+      if (n.visible) shining_[k] = light_of(n, P::Emission);
     }
   }
 
@@ -150,7 +168,7 @@ class LightSteps {
       const EvaluatedNode& n = node(i);
       const NodePrep& p = e_.nodes[i];
       const bool sun = p.light == Kind::Directional;
-      const auto& color = n[P::LightColor];
+      const auto color = light_of(n, P::LightColor);
       const double strength = n[sun ? P::Illuminance : P::Power][0];
       ir::LampValue v;
       for (std::size_t k = 0; k < 3; ++k) v.color[k] = float(color[k]);
@@ -173,17 +191,33 @@ class LightSteps {
         for (std::size_t k = 0; k < 16; ++k) v.place[k] = float(k >= 12 && k < 15 ? m[k] - origin[k - 12] : m[k]);
       }
       mine = {color[0] * strength, color[1] * strength, color[2] * strength};
-      if (sun) suns += luminance(mine);
+      if (sun) suns += ir::light_luminance(mine);
       steps.push_back(v);
     }
+    ir::PictureValue seen;
     std::array<double, 3> even{}, horizon{}, ground{}, fill{};  // even: all round, or overhead under a Sky
     for (const std::uint32_t i : around_) {
       const EvaluatedNode& n = node(i);
       if (!n.visible) continue;
       const NodePrep& p = e_.nodes[i];
       const double strength = n[P::Illuminance][0];
+      if (p.sky_image) {
+        for (std::size_t k = 0; k < 3; ++k) seen.color[k] = float(n[P::LightColor][k] * strength);
+        if (!p.sky_image->seen && seen.color == std::array<float, 3>{}) continue;  // one that is seen is black there, and no background
+        const auto turn = turn_of(world(i));
+        for (std::size_t k = 0; k < 9; ++k) seen.turn[k] = turn ? float((*turn)[k]) : std::numeric_limits<float>::quiet_NaN();  // refused with the frame
+        const auto [overhead, level, below] = as_sky(p.sky_image->parts, turn.value_or(std::array<double, 9>{1, 0, 0, 0, 1, 0, 0, 0, 1}));
+        const auto add = [&](std::array<double, 3>& to, std::array<double, 3> part) {  // the picture's by the colour, both as they are stated
+          for (std::size_t k = 0; k < 3; ++k) part[k] *= n[P::LightColor][k] * strength;
+          part = ir::to_light(part);
+          for (std::size_t k = 0; k < 3; ++k) to[k] += part[k];
+        };
+        add(even, overhead), add(horizon, level), add(ground, below);
+        continue;
+      }
       const auto add = [&](std::array<double, 3>& to, P property) {
-        for (std::size_t k = 0; k < 3; ++k) to[k] = to[k] + n[property][k] * strength;
+        const auto color = light_of(n, property);
+        for (std::size_t k = 0; k < 3; ++k) to[k] = to[k] + color[k] * strength;
       };
       if (p.light == Kind::Fill && p.automatic) {
         scale = strength;
@@ -197,7 +231,7 @@ class LightSteps {
     }
     given[lamp] = even, given[lamp + 1] = horizon, given[lamp + 2] = ground, given[lamp + 3] = {1, 1, 1};
     if (automatic_ && alone_)
-      for (std::size_t k = 0; k < 3; ++k) given[lamp + 4][k] = kDaylight * suns / std::numbers::pi * daylight_spike(k);
+      for (std::size_t k = 0; k < 3; ++k) given[lamp + 4][k] = kDaylight * suns / std::numbers::pi * ir::to_light(kDaylightColor)[k];
     if (e_.sent) send(time, given, scale);
     else  // nothing was seen that sends any on or darkens
       for (std::size_t k = 0; k < 3; ++k) fill[k] += scale * given[lamp + 4][k];
@@ -205,6 +239,7 @@ class LightSteps {
     const auto f32 = [](const std::array<double, 3>& v) { return std::array<float, 3>{float(v[0]), float(v[1]), float(v[2])}; };
     sky_.push_back({f32(even), f32(horizon), f32(ground)});
     fill_.push_back({f32(fill)});
+    picture_.push_back(seen);
   }
 
   FrameLight done() const {
@@ -215,6 +250,7 @@ class LightSteps {
     }
     out.sky = ir::Within<ir::SkyValue>::of(sky_);
     out.fill = ir::Within<ir::FillValue>::of(fill_);
+    out.picture = ir::Within<ir::PictureValue>::of(picture_);
     if (!e_.sent || sent_.empty()) return out;
     out.sent.light = ir::Within<ir::SentValue>::of(sent_);
     if (out.sent.light.dark()) return out;
@@ -243,12 +279,14 @@ class LightSteps {
 
   void clear() {
     for (auto& [i, steps] : lamps_) steps.clear();
-    sky_.clear(), fill_.clear(), sent_.clear();
+    sky_.clear(), fill_.clear(), sent_.clear(), picture_.clear();
   }
 
  private:
   using Kind = schema::LightKind;
   using P = schema::PropertyId;
+  /// What a light's colour is as light.
+  static std::array<double, 3> light_of(const EvaluatedNode& n, P property) { return ir::to_light(std::array<double, 3>{n[property][0], n[property][1], n[property][2]}); }
   /// The measured numbers (package.fbs SentLight) at `time`, of all lights together.
   void send(std::int64_t time, const std::vector<std::array<double, 3>>& given, double scale) {
     const SentLight& s = *e_.sent;
@@ -295,6 +333,7 @@ class LightSteps {
   std::vector<ir::SkyValue> sky_;
   std::vector<ir::FillValue> fill_;
   std::vector<ir::SentValue> sent_;
+  std::vector<ir::PictureValue> picture_;
 };
 
 }  // namespace palladion::eval

@@ -17,6 +17,7 @@
 #include "slug.h"
 #include "palladion/eval/expr_graph.h"
 #include "palladion/ir/light.h"
+#include "palladion/ir/light_colour.h"
 #include "palladion/rhi/shader.h"
 #include "palladion/scene/stop_colours.h"
 #include "palladion/shaders/pld_tier1_shaders.h"
@@ -995,6 +996,7 @@ struct Tier1Pass::Impl {
         g.box[0] = float(b[0] - pad), g.box[1] = float(b[1] - pad), g.box[2] = float(b[2] + pad), g.box[3] = float(b[3] + pad);
         for (int a = 0; a < 4; ++a) g.band[a] = shape->band[a];
         for (int a = 0; a < 3; ++a) g.color[a] = float(srgb_decode(double(a == 0 ? col.x() : a == 1 ? col.y() : col.z())));
+        if (card->domain() != S::RadiometricDomain::DisplayReferred) ir::turn_to_light(g.color);
         g.color[3] = col.w() * d->opacity();
         g.loc[0] = it->second.first, g.loc[1] = it->second.second, g.loc[2] = shape->bands;
         g.loc[3] = ndraws + 2 * ncards + uint32_t(p.glyphs.size());  // its pixel map's record (prepare)
@@ -1268,6 +1270,8 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       }
       list.interpolation = c->stops()->interpolation();
       tables.push_back(scene::linear_table(list, c->share(), {base.x(), base.y(), base.z(), 1}, kColours));
+      if (t1.draws()->Get(i)->domain() != S::RadiometricDomain::DisplayReferred)
+        for (auto& rgba : tables.back()) ir::turn_to_light(rgba);
       colours[i] = {{c->value(), c->low(), c->high(), nullptr, 1}, p->record_count};
       p->record_count += kColourRecords;
     }
@@ -1313,9 +1317,12 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       r.base[1] = mat.base_color()->y();
       r.base[2] = mat.base_color()->z();
       r.base[3] = mat.base_color()->w();
+      const bool display = d->domain() == S::RadiometricDomain::DisplayReferred;
+      if (!display) ir::turn_to_light(r.base);
       r.emission[0] = float(double(mat.emission()->x()) * exposure);
       r.emission[1] = float(double(mat.emission()->y()) * exposure);
       r.emission[2] = float(double(mat.emission()->z()) * exposure);
+      ir::turn_to_light(r.emission);
       r.emission[3] = mat.roughness();
       r.params[0] = mat.metalness();
       if (const auto& [by, first] = colours[i]; first) {
@@ -1324,7 +1331,6 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
         r.params[1] = place[3];
         r.meta[3] = first;
       }
-      const bool display = d->domain() == S::RadiometricDomain::DisplayReferred;
       r.meta[0] = (d->translucent() ? kFlagTranslucent : 0u) | (display ? kFlagDisplay : 0u);
       const bool mirrored = det3(mul(V, Mo)) < 0;
       r.meta[1] = mirrored ? 1u : 0u;

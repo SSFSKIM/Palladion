@@ -60,12 +60,12 @@
 // are the loop's or fail.
 // --output-transform: what the video's samples are, and its tags with them: sRGB (the default), Rec.709 (gamma 2.4, for
 // whoever is told to deliver that), "Display P3" or PQ (HDR10: graphics white at 203 nits, the peak at 1,000). All but sRGB
-// have 10 bits, come from the hardware sink and are the frame loop's or fail, and PQ of a scene with 3D light is refused
-// until its looks are made. The picture is the same one in each: no colour outside sRGB can be written yet.
+// have 10 bits, come from the hardware sink and are the frame loop's or fail. The picture is the same one in each but for
+// 3D light on PQ: from a middle grey up its looks open to the display's peak (docs/doperpowers/specs/2026-12-25-c4-film-look.md).
 // The frame loop draws master's video, or the present renderer where the loop does not (FRAME_LOOP_REFUSED says why, and
 // --json's "renderer" who drew); $PALLADION_FRAME_PATH=loop or =present names one, and chunks goes by the same rule
 // (ipc/frame_path.h). --cache-write asks for the present one, whose frame cache it fills.
-// frame, sheet and storyboard go by that rule too, and leave the present renderer's keys and cache to render and keys: the
+// frame, sheet, storyboard and pick go by that rule too, and leave the present renderer's keys and cache to render and keys: the
 // render_key that frame prints is the loop's, and keys gives the same with PALLADION_FRAME_PATH=loop alone, or for a package
 // with something that only the loop draws (a gradient, a group that shows as one, ...), whose render and keys are its too.
 // chunks is a worker's half of master: it encodes into DIR the chunks of the video that start in
@@ -99,7 +99,7 @@
 // Every command takes --blob-root DIR, the blob store (default: C6's, default_blob_root());
 // blob-root prints the root a command would send, and starts no daemon.
 // pick renders frame N with the entity buffer and prints, per output pixel X,Y (from the
-// top-left), what drew it: {"frame", "width", "height", "picked": [{"x", "y", "entity", "node",
+// top-left), what drew it at the frame's opening, whatever BLUR: {"frame", "width", "height", "picked": [{"x", "y", "entity", "node",
 // "node_id", "type", "key", "sub_element", "file", "line"}]}; entity 0 (node -1) is background.
 //
 // Exit status: 0 done; 1 a job reported an error; 2 a usage error; 3 the daemon could not be
@@ -699,7 +699,8 @@ int pick(cli::Client& c, const Args& a) {
   if (a.frame < 0 || a.at.empty()) throw Usage("palladion pick takes --frame N and at least one --at X,Y");
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreatePickRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
-                                      a.frame, &a.at, package_hash(a).c_str()));
+                                      a.frame, &a.at, package_hash(a).c_str(),
+                                      palladion::daemon::ipc::renderer_from_env().c_str()));
   const cli::Reply reply = c.call("pick", bytes(b));
   const auto* r = reply_as<W::PickReply>(reply);
   if (!print_outcome(r->outcome())) return kError;
