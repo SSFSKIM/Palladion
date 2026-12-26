@@ -20,7 +20,7 @@ struct ArrivesAt : IArriving {
     }
 #ifdef VIEW_AROUND
     Round around(Lit* lit, float up) { return roundIn(lit->around, p, at, leans, up); }
-    float4 behind(Lit* lit, float up) { return float4(openSky(up), 1.0); }
+    float4 behind(Lit* lit, float up) { return behindIn(lit->behind, p, at, leans, up); }
     float4 mirrored(Lit* lit) { return mirrorIn(lit->mirror, p, at); }
 #endif
 };

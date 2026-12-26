@@ -51,8 +51,9 @@ static const uint kPoints = 256u, kBoxes = 64u;
 static const uint kMoved = 1u;  // something moves, and `now` holds what it takes and what arrives at it
 static const uint kOpen = 2u;   // nothing that stands still is in anything's way: there are no key views, and none is needed
 static const uint kParts = 4u;  // the product is what an open surface's light is to be multiplied by, not that light
-static const uint kFront = 8u;  // the nearest see-through surfaces, which are in no key view: all of them ask as what moves does
+static const uint kFront = 8u;  // surfaces that are in no key view, a view's nearest see-through ones or kBehind's: all of them ask as what moves does
 static const float4 kWaits = float4(-1, 0, 0, 0), kWaitsMoving = float4(-2, 0, 0, 0), kNoLight = float4(0, 0, 0, -1);
+static const uint kBehind = 32u;  // what arrives at the other side of each thin sheet that light goes through; other surfaces count as not lit
 static const float kOfMoving = 2.0;  // engine.sky_now adds it to the fill's part where it is a moving surface's own light
 
 // A node's values, in stream memory; sky.h's Frame. After it, by `draws` and `through`, two tables: view3d::chunk_draws,
@@ -334,10 +335,16 @@ Pixel pixelAt(int2 p) {
 }
 uint indexIn(Pixel x, uint k) { return k == 0u ? kFirstSurface : x.more + k - 1u; }
 uint2 keyIn(Pixel x, uint k) { return k == 0u ? x.first : g.others[x.more + k - 1u].xy; }
+bool behind() { return (g.frame->flags & kBehind) != 0u; }
+// As the node looks at it: from its other side, where it asks about that. What keys and planes tell stays the seen side's.
+Surface turned(Surface s) {
+    if (behind()) s.flat = -s.flat, s.normal = -s.normal, s.lit = s.lit && s.sheet;
+    return s;
+}
 Surface surfaceIn(Pixel x, int2 p, uint k) {
-    if (k == 0u) return unpackSurface(x.first, g.s.Load(texel(p)), kFirstSurface);
+    if (k == 0u) return turned(unpackSurface(x.first, g.s.Load(texel(p)), kFirstSurface));
     const uint4 r = g.others[x.more + k - 1u];
-    return unpackSurface(r.xy, r.zw, x.more + k - 1u);
+    return turned(unpackSurface(r.xy, r.zw, x.more + k - 1u));
 }
 // Past the room for the others nothing is kept, and the frame is drawn again.
 bool roomFor(uint index) { return index == kFirstSurface || index < g.frame->room; }
@@ -408,10 +415,11 @@ Spot spotOf(uint2 p, Surface s) {
     if (c.perspective == 0.0) o.at += c.across * px.x + c.down * px.y;
     o.flat = s.flat, o.normal = facing(s.normal, s.flat);
     o.within = within(s), o.by = 1.0 / by;
-    sides(c, way, s.depth, s.flat, o.across, o.down);
+    sides(c, way, s.depth, behind() ? -s.flat : s.flat, o.across, o.down);
     const float3 large = max(abs(o.at), abs(c.origin));
     o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), kAside * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
-    o.lift = lifted(way, s.flat, o.off);
+    // Between the point and the other side's air there is the sheet alone.
+    o.lift = behind() ? s.flat * o.off : lifted(way, s.flat, o.off);
     return o;
 }
 
@@ -688,7 +696,7 @@ Taken takenAt<let Quick : bool>(uint2 id, Surface s) {
     if ((f->flags & kMoved) != 0u) {
         const uint draw = drawOf(s);
         done = ofItsOwn(draw);
-        float3 at = spot.at, flat = spot.flat;
+        float3 at = spot.at, flat = behind() ? -spot.flat : spot.flat;
         if (done) carried(draw & 0x7fffffffu, s.triangle, at, flat);
         const FromKey now = fromNow(at, flat, 1.0 / (length(spot.across) * 1.5 * float(((From*)g.from)->nowBy) + spot.off), done);
         if (now.found > .2) {
@@ -868,7 +876,8 @@ void csApart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
                 from = 1u;
             } else {
                 InterlockedOr(groupApart[lane.y >> 2], 1u << (lane.x | (lane.y & 3u) << 3));
-                if (!isLit(g.s.Load(int3(p, 0)))) setProduct(p, kFirstSurface, kNoLight, (Opens)0), from = 1u;
+                const uint2 of = g.s.Load(int3(p, 0));
+                if (!isLit(of) || (behind() && !isThrough(of))) setProduct(p, kFirstSurface, kNoLight, (Opens)0), from = 1u;
             }
             if (count > 1u) InterlockedMax(groupRest, g.more.Load(int3(p, 0)) + count - 1u);
         }

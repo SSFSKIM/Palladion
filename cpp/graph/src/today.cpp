@@ -240,7 +240,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   // shutter; the light from all round as the view's own step has it.
   // `taken`: where a pair's first view leaves what its second one takes from.
   using First = std::optional<TodayRoots::FirstView>;
-  const auto arriving = [&](NodeRef seen, std::uint32_t step, bool whole, First* taken = nullptr, std::optional<float> nearest = {}) {
+  const auto arriving = [&](NodeRef seen, std::uint32_t step, bool whole, First* taken = nullptr, std::optional<float> nearest = {}, bool behind = true) {
     std::pair<std::vector<Input>, std::vector<Input>> out;
     const TodayRoots::FirstView* first = taken && *taken ? &**taken : nullptr;
     std::vector<NodeRef> shares;
@@ -248,6 +248,8 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     for (const NodeRef n : shares) out.first.push_back(Input::of(n));
     if (roots.around)
       if (const auto n = roots.around(b, seen, step, whole && !pair, nearest.value_or(1), nearest.has_value(), first)) out.second.push_back(Input::of(*n));
+    if (!out.second.empty() && behind && roots.behind)
+      if (const auto n = roots.behind(b, seen, step, whole && !pair, nearest.value_or(1), nearest.has_value(), first)) out.second.push_back(Input::of(*n));
     if (taken && !*taken) *taken = {seen, std::move(shares), step};
     return out;
   };
@@ -264,12 +266,14 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   using Opened = std::optional<std::vector<Input>>;
   const auto fronts = [&](const char* kind, NodeRef drawn, const Params& what, std::uint32_t step, bool whole, Fronts* taken = nullptr, const Opened& opened = {}) {
     std::array<std::vector<Input>, 3> out;
+    std::vector<Input> behind;  // sheets that fade have it, which are of the first class: no sheet is glass
     for (const bool glass : {false, true}) {
       float opacity = 0;
+      bool sheets = false;
       for (const auto& placed : s3.runs)
         if (placed.run->opaque < placed.run->draws.size())
           for (const scene::Draw3& d : placed.run->draws)
-            if (d.translucent && d.glass == glass && d.domain == schema::RadiometricDomain::SceneReferred) opacity = std::max(opacity, std::min(d.material.base_color[3], 1.f));
+            if (d.translucent && d.glass == glass && d.domain == schema::RadiometricDomain::SceneReferred) opacity = std::max(opacity, std::min(d.material.base_color[3], 1.f)), sheets = sheets || scene::is_sheet(d);
       if (!(opacity > 0)) continue;
       Params of = what;
       of.push_back(Value::u32(glass));
@@ -277,10 +281,12 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       if (opened) of_view.push_back(*opened);
       of_view.push_back({Input::of(drawn)});
       out[0].push_back(Input::of(b.add(kind, std::move(of), std::move(of_view))));
-      const auto [shares, around] = arriving(out[0].back().node, step, whole, taken ? &(*taken)[glass] : nullptr, opacity);
+      const auto [shares, around] = arriving(out[0].back().node, step, whole, taken ? &(*taken)[glass] : nullptr, opacity, sheets);
       out[1].insert(out[1].end(), shares.begin(), shares.end());
-      out[2].insert(out[2].end(), around.begin(), around.end());
+      if (!around.empty()) out[2].push_back(around[0]);
+      behind.insert(behind.end(), around.begin() + !around.empty(), around.end());
     }
+    out[2].insert(out[2].end(), behind.begin(), behind.end());
     return out;
   };
   // What is walked through, as a step sees it: for the last port of its view.

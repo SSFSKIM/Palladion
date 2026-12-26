@@ -27,7 +27,7 @@ using A = std::uint64_t;
 using enum gpu::Access;
 
 // Parameters: of a key view's node the first two; of what moves without the last two; of a frame's all.
-enum : U { kThrough, kReach, kValues, kStep, kWhole, kOpacity, kAlone, kDivide, kBy, kFrom, kPlaces };
+enum : U { kThrough, kReach, kValues, kStep, kWhole, kOpacity, kAsks, kDivide, kBy, kFrom, kPlaces };
 enum Port : U { Seen, Scenes, Keys, Now, NowSeen, Copied };  // a frame's has all, the others two
 
 // around.slang's, by what a module is built for.
@@ -500,9 +500,9 @@ void put_frame(const CpuContext& c, const Quality& quality) {
   if (form == Form::Key) {
     f.mask = (1u << kMoments) - 1, f.reach = n.params[kReach].f[0];
   } else {
-    const bool alone = n.params[kAlone].u != 0, open = form == Form::Frame && n.inputs[Keys].empty() && !alone && !d.around->keys.empty();
+    const bool alone = (n.params[kAsks].u & kFront) != 0, open = form == Form::Frame && n.inputs[Keys].empty() && !alone && !d.around->keys.empty();
     put_values(d, step, n.params[kWhole].u != 0, open, form == Form::Moving || !n.inputs[Now].empty(), f);
-    if (alone) f.flags |= kFront;
+    f.flags |= n.params[kAsks].u;  // kFront and kBehind
     if (form == Form::Frame && !n.inputs[Keys].empty()) {
       // The key views' sizes are their products'.
       const auto [w, h] = key_size(c.frame, n);
@@ -606,12 +606,13 @@ Lit Lit::of(std::shared_ptr<const scene::FrameDescription> d, const ResolvedPres
   return l;
 }
 
-std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool whole, float opacity, bool nearest, const TodayRoots::FirstView* first, std::optional<NodeRef> copies) {
+std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool whole, float opacity, bool nearest, const TodayRoots::FirstView* first, std::optional<NodeRef> copies, bool behind) {
   if (!all_) return std::nullopt;
   if (!all_at_) all_at_ = rays::add_scene(b, *all_);
   const NodeRef all = *all_at_;
   const ir::Hash through = through_hash(*d_->scene3);
   const bool alone = nearest && still_;
+  const U asks = (alone ? kFront : 0) | (behind ? kBehind : 0);
   // All that upload writes but the camera, which the surfaces' node has, and the rooms.
   const auto values = [&](bool of_frame) {
     Frame f{};
@@ -626,16 +627,16 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
   // What moves, and see-through surfaces whether they do or not: the first view's, or a node of its own.
   std::optional<Moving> now;
   if ((moved_ || alone) && first)
-    if (const auto it = now_.find(first->surfaces.index); it != now_.end()) now = it->second;
+    if (const auto it = now_.find({first->surfaces.index, behind}); it != now_.end()) now = it->second;
   const bool taken = now.has_value();
   if ((moved_ || alone) && !now) {
     if (moving_ && !moving_at_) moving_at_ = still_ ? rays::add_scene(b, *moving_) : all;
     if (still_ && !still_at_) still_at_ = moving_ ? rays::add_scene(b, *still_) : all;
     // Without one of the two nobody asks it.
-    now = Moving{b.add(kSkyNow, {Value::of(through), Value::f32(d_->around->reach), values(false), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::boolean(alone), Value::u32(divide_), Value::u32(by_)},
+    now = Moving{b.add(kSkyNow, {Value::of(through), Value::f32(d_->around->reach), values(false), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::u32(asks), Value::u32(divide_), Value::u32(by_)},
                        {{Input::of(surfaces)}, {Input::of(all), Input::of(moving_at_.value_or(all)), Input::of(still_at_.value_or(all))}}),
                  surfaces, step};
-    now_.emplace(surfaces.index, *now);
+    now_.emplace(std::pair{surfaces.index, behind}, *now);
   }
   std::vector<Input> keys;
   for (Key& k : keys_) {
@@ -673,7 +674,7 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
     }
   }
   return b.add(kSkyLight,
-               {Value::of(through), Value::f32(d_->around->reach), values(true), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::boolean(alone), Value::u32(divide_),
+               {Value::of(through), Value::f32(d_->around->reach), values(true), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::u32(asks), Value::u32(divide_),
                 Value::u32(by_), Value::u32(from), Value::of(places)},
                {{Input::of(surfaces)}, {Input::of(all)}, keys, moving, seen, copied});
 }
@@ -804,7 +805,7 @@ void register_sky(Registry& r) {
       k.params.push_back(p);
     };
     param("through", ParamType::Hash), param("reach", ParamType::F32);
-    if (!key) param("values", ParamType::Hash), param("step", ParamType::U32), param("whole", ParamType::Bool), param("opacity", ParamType::F32), param("alone", ParamType::Bool), param("divide", ParamType::U32), param("by", ParamType::U32);
+    if (!key) param("values", ParamType::Hash), param("step", ParamType::U32), param("whole", ParamType::Bool), param("opacity", ParamType::F32), param("asks", ParamType::U32), param("divide", ParamType::U32), param("by", ParamType::U32);
     if (form == Form::Frame) param("from", ParamType::U32), param("places", ParamType::Hash);
     k.output = as_port(0);  // as large as the surfaces
     if (form == Form::Moving)

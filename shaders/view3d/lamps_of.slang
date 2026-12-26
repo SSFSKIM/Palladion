@@ -48,6 +48,7 @@ struct Lit {
     ThroughEntry* throughEntries;  // entries and
     uint4* throughLooks;    // a record for each
     LitMirror mirror;
+    LitRound behind;        // `around` at the other side of the thin sheets that light goes through
 };
 #ifdef VIEW_ALL_ROUND
 Round allArrives(float up) {
@@ -75,6 +76,11 @@ Round roundIn(LitRound at, int2 p, Surface s, bool leans, float up) {
     if (leans) o.part = leantSky(o.part, s.normal.z, up);
     return o;
 }
+// The parts at a sheet's other side; `up`: its shaded normal's z there.
+float4 behindIn(LitRound at, int2 p, Surface s, bool leans, float up) {
+    s.normal = -s.normal, s.flat = -s.flat;
+    return roundIn(at, p, s, leans, up).part;
+}
 float4 mirrorIn(LitMirror at, int2 p, Surface s) {
     if (uint64_t(at.rest) == 0u) return 0.0;
     return s.index == kFirstSurface ? at.first.Load(int3(p, 0)) : s.index < at.room ? aroundOf(at.rest[s.index]) : 0.0;
@@ -87,6 +93,7 @@ struct FrontLit {
     Surfaces surfaces[2];
     LampShares shares[2];
     LitRound around[2];
+    LitRound behind;  // of the first class: no sheet is glass
 };
 static const uint kFrontLit = 1u << 8;  // of Lit::kinds: class 0's, and the next bit class 1's
 FrontLit* frontOf(Lit* lit) { return (FrontLit*)(uint64_t(lit) - uint64_t(sizeof(FrontLit))); }

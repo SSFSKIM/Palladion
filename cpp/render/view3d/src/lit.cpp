@@ -140,12 +140,13 @@ struct Lit {
   Bytes material_rest = 0, material_first = 0;  // an address, a handle
   Bytes through_heads = 0, through_entries = 0, through_looks = 0;
   Mirror mirror;
+  Round behind;
 };
 static_assert(sizeof(Lit) == kLitWords * sizeof(Bytes));
 struct FrontLit {  // Front there, by a draw's class (surfaces.h, kFrontSurfaces)
   Surfaces surfaces[2];
   LampShares shares[2];
-  Round around[2];
+  Round around[2], behind;
 };
 static_assert(sizeof(FrontLit) == kFrontWords * sizeof(Bytes));
 constexpr U kCone = 1u << 7;   // of Lit::kinds: a ball is held to a cone
@@ -188,7 +189,7 @@ bool makes_through(std::string_view kind) { return kind == kThroughMaterials || 
 
 std::string refusal(const SizeContext& c, const FrameData& f) {
   const std::size_t have = c.nodes.front()->inputs.at(Shares).size(), want = share_nodes(*f.source->scene3).size();
-  if (const std::size_t n = c.nodes.front()->inputs.at(AllRound).size(); n > (f.view3d.around.empty() ? 0u : 1u))
+  if (const std::size_t n = c.nodes.front()->inputs.at(AllRound).size(); n > (f.view3d.around.empty() ? 0u : has_sheet(*f.source->scene3) ? 2u : 1u))
     return "a lit view has " + std::to_string(n) + " products of the light from all round, which its frame does not say it has";
   if (const auto& in = c.nodes.front()->inputs; in.at(Mirrored).size() > in[AllRound].size())
     return "a lit view has " + std::to_string(in[Mirrored].size()) + " products of what is mirrored of the light from all round, and " + std::to_string(in[AllRound].size()) + " of that light";
@@ -196,7 +197,7 @@ std::string refusal(const SizeContext& c, const FrameData& f) {
     const std::size_t front = in[Front].size(), shares = in[FrontShares].size(), around = in[FrontAround].size();
     if (front && front != classes(f).size())
       return "a lit view has " + std::to_string(front) + " products of its nearest transparent surfaces, not one for each class that it has";
-    if ((shares && shares != front * want) || (around && (around != front || f.view3d.around.empty())))
+    if ((shares && shares != front * want) || (around && ((around != front && !(around == front + 1 && classes(f)[0] == 0 && has_sheet(*f.source->scene3))) || f.view3d.around.empty())))
       return "a lit view's transparent surfaces have " + std::to_string(shares) + " products of lamps' shares and " + std::to_string(around) + " of the light from all round, which are not theirs";
   }
   if (!have || (have == want && have <= kMostNodes)) return "";
@@ -354,7 +355,9 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   };
   if (std::ranges::contains(c.tmpl.uses, SlotRef::input(Seen, 0, SurfacesRest), &UseTemplate::slot)) lit.surfaces = surfaces(Seen, 0);  // engine.shutter.glass reads their raster alone
   lit.shares = shares(Shares, 0, U(in.at(Shares).size()));
+  // What arrives at sheets' other sides comes after the rest.
   if (!in.at(AllRound).empty()) lit.around = round(AllRound, 0);
+  if (in[AllRound].size() > 1) lit.behind = round(AllRound, 1);
   if (!in.at(Mirrored).empty()) {
     const U rest = use(Mirrored, 0, MirrorRest);
     lit.mirror = {e.address(rest), e.handle(use(Mirrored, 0, MirrorLight)), U(bytes_of(rest) / kMirrorBytes)};
@@ -379,6 +382,7 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
       front.shares[glass] = shares(FrontShares, k * each, each);
       if (!in.at(FrontAround).empty()) front.around[glass] = round(FrontAround, k);
     }
+    if (in[FrontAround].size() > fronts) front.behind = round(FrontAround, fronts);
     std::memcpy(words.data() + words.size() - kLitWords - kFrontWords, &front, sizeof front);
     for (U glass = 0; glass < 2 && makes_through(kind_of(*c.nodes.front())); ++glass) {
       Lit of = lit;
