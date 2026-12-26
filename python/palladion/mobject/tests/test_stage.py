@@ -159,9 +159,8 @@ def test_only_some_of_a_stage_under_its_own_lamps(pld_ir):
 def test_its_words_face_its_own_camera(pld_ir):
     def place(how):
         s = P.Scene(fps=60)
-        axes = P.ThreeDAxes(x_range=(-2, 2, 1), y_range=(-2, 2, 1), z_range=(-1, 1, 1))
-        axes.add_coordinates()
-        words = axes.numbers[0]
+        axes = P.ThreeDAxes(x_range=(-2, 2, 1), y_range=(-2, 2, 1), z_range=(-1, 1, 1), numbers=True)
+        words = axes.x_axis.numbers[0]
         words.family_members_with_points()[0].node.key = "word"
         if how == "stage":
             cell = P.Stage(axes)
@@ -181,17 +180,15 @@ def test_its_words_face_its_own_camera(pld_ir):
 
 def test_two_cameras_cannot_have_its_words():
     s = P.Scene(fps=60)
-    axes = P.ThreeDAxes(x_range=(-2, 2, 1), y_range=(-2, 2, 1), z_range=(-1, 1, 1))
-    axes.add_coordinates()
+    axes = P.ThreeDAxes(x_range=(-2, 2, 1), y_range=(-2, 2, 1), z_range=(-1, 1, 1), numbers=True)
     cell = P.Stage(axes)
     s.add(P.View(cell, width=4), P.View(P.Camera(distance=9), only=axes, width=4))
     with pytest.raises(ValueError, match="its words face the camera"):
         s.to_wire()
     t = P.Scene(fps=60)
-    axes = P.ThreeDAxes(x_range=(-2, 2, 1), y_range=(-2, 2, 1), z_range=(-1, 1, 1))
-    axes.add_coordinates()
+    axes = P.ThreeDAxes(x_range=(-2, 2, 1), y_range=(-2, 2, 1), z_range=(-1, 1, 1), numbers=True)
     cell = P.Stage(axes)
-    t.add(P.View(cell, width=4), P.View(P.Camera(distance=9), only=axes, exclude=axes.numbers, width=4))
+    t.add(P.View(cell, width=4), P.View(P.Camera(distance=9), only=axes, exclude=[a.numbers for a in axes.axes], width=4))
     t.to_wire()
 
 
