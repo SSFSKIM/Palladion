@@ -29,7 +29,8 @@ Names values(const std::string& name) {
 
 TEST(ExactSceneSchema, EveryFieldIsKnown) {
   // Drawn or refused in package.cpp, but for those said to be no picture's.
-  const std::map<const char*, Names> known = {
+  static const char* kSurface = "Surface";
+  std::map<std::string, Names> known = {
       {"Composition", {"nodes", "background", "background_of", "look", "generated", "effects", "finish", "camera",
                        // read by the evaluator, or of 2D, sound and time
                        "expr", "tracks", "timing", "cues", "frame_size", "narrations", "reads", "layout_poses", "view_group", "sounds", "claims",
@@ -39,10 +40,9 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                 "id", "embedding", "domain", "shown_frame", "own_time", "at_opening",  // as evaluated
                 "provenance", "layout_item", "avoid", "mask_kind",
                 "order_by", "world", "cut_by"}},
-      {"Surface", {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader", "lights_others", "strand", "scale_tilt",
+      {kSurface, {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader", "lights_others", "strand", "scale_tilt",
                    "body", "body_with", "inside", "at_rest",  // of what a Cutter leaves
                    "closed", "closed_box", "clear"}},
-      {"ClearBody", {"ior", "depth", "thin"}},
       {"ColorBy", {"value", "formula", "palette", "interpolation", "automatic", "low", "high",
                    "scale", "of"}},
       {"ColorScale", {"stops", "interpolation", "spacing"}},
@@ -70,7 +70,10 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                   "maker", "least", "greatest"}},  // refused
       {"SkyCap", {"direction", "half_angle", "level"}},
   };
-  for (const auto& [table, names] : known) EXPECT_EQ(fields(table), names) << table;
+  // A schema that has clear bodies, and one from before them.
+  if (palladion::ir::schema().objects()->LookupByKey("palladion.schema.ClearBody")) known["ClearBody"] = {"ior", "depth", "thin"};
+  else known.at(kSurface).erase("clear");
+  for (const auto& [table, names] : known) EXPECT_EQ(fields(table.c_str()), names) << table;
 }
 
 TEST(ExactSceneSchema, EveryValueIsKnown) {
