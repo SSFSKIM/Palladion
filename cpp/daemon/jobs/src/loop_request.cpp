@@ -188,6 +188,8 @@ LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const
 // A registry names the epoch, so the frames and chunks of two functions never share a key.
 // `world`: with the nodes that draw layers in the world. `all_light`: with those of all the light, and none of the other two.
 Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool two_views, bool world = false, bool all_light = false) {
+  if (all_light && g.device->deviceClass() != gpu::DeviceClass::VulkanCore)
+    throw LoopRefusal("ALL_LIGHT_UNSUPPORTED: all the light is followed on Vulkan alone, by a device that traces rays; this Mac draws the picture without --light all");
   // Whose implementations the other shares, and so its pipelines.
   const Drawing* const base = world ? &drawing_of(g, overlay, two_views) : two_views || all_light ? &drawing_of(g, overlay, false) : nullptr;
   // One world's nodes for both forms of blur, or each would have pipelines of its own.
