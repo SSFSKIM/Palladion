@@ -17,6 +17,7 @@ struct AirHead {
   float scale[2], first[2];
   float depth[2], half[2];
   std::uint32_t perspective, own, look, pad0;
+  float beside[2], pad1[2];
 };
 struct AirLayer {
   float colour[3];
@@ -26,7 +27,7 @@ struct AirLayer {
 struct AirRow {
   float p[3], at, px[3], inv, py[3], pad0, d[3], pad1;
 };
-static_assert(sizeof(AirHead) == 64 && sizeof(AirLayer) == 32 && sizeof(AirRow) == 64);
+static_assert(sizeof(AirHead) == 80 && sizeof(AirLayer) == 32 && sizeof(AirRow) == 64);
 inline constexpr std::uint32_t kAirTile = 16;  // px
 }  // namespace abi
 

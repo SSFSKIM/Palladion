@@ -16,6 +16,9 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/coverage2d/frame_data.h"
+#include "palladion/render/loop/finish.h"
+#include "palladion/render/loop/fused_outputs.h"
+#include "palladion/render/loop/outputs.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/shutter.h"
@@ -176,6 +179,7 @@ class Views : public ::testing::TestWithParam<const char*> {
     Parts parts;
     parts.rays = device->facts().rays.enabled;
     parts.overlay = GetParam(), parts.layers = true;
+    parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r), loop::register_finish(r); };
     const auto registry = make_registry(device->deviceClass(), parts);
     const auto preset = make_preset("preview", *registry, *device, [&](schema::PresetT& p) {
       p.settings->output_width = size.width, p.settings->output_height = size.height, p.settings->shutter_steps = size.steps, p.settings->shutter_angle = 360;
@@ -300,36 +304,102 @@ TEST_P(Views, AViewMayShowAView) {
   EXPECT_EQ(apart(themselves.at(0), shown.at(0), 1), "");
 }
 
-// A lit scene in 3D: whole, it is its own picture; moved so that a part is off the frame, that part of its picture.
-TEST_P(Views, AViewOf3DIsItsPictureAlsoWhereAPartOfItIsShown) {
+// A lit scene in 3D with mist in it and a flat thing over it; or flat things, some of which stand in the world.
+Workers deep(bool world) {
   eval::test::Package p;
   p.t().root = p.frames(2);
   const U camera = p.camera();
   p.base(camera, P::Translation, constant({0, 0, 7}));
+  if (world) {
+    const U group = p.group(), far = p.group(group);
+    p.pkg->composition->view_group = group;
+    things(p, far);
+    auto entry = std::make_unique<schema::WorldLayerT>();
+    entry->laid_out_at = std::make_unique<schema::TimeAnchor>(schema::TimeAnchorKind::SceneStart, 0);
+    p.pkg->composition->nodes[far]->world.push_back(std::move(entry));
+    p.base(far, P::Distance, constant({12}));
+    p.base(far, P::WorldChoice, constant({1}));
+    square(p, group, {-1, -1}, {1, 1}, {.9, .9, .2});
+    return opened(p);
+  }
   const U lamp = p.light();
   p.base(lamp, P::Rotation, constant({std::sin(0.3), 0.1, 0, std::cos(0.3)}));
   const auto u = p.b.param(0), v = p.b.param(1);
   const U hills = p.surface(0, u * 7.0 - 3.5, v * 2.4 - 2.4, eval::sin(u * 9.0) * eval::sin(v * 5.0) * 0.5, 60);
   p.base(hills, P::BaseColor, constant({.8, .5, .3}));
-  const Workers inner = opened(p);
-  std::vector<Picture> own, whole, part;
+  const U mist = p.density(schema::DensityKind::Haze, true);
+  p.base(mist, P::Strength, constant({.4}));
+  p.base(mist, P::LightColor, constant({.3, .5, .9}));
+  square(p, 0, {1, 1.5}, {1.5, .4}, {.2, .9, .4});
+  return opened(p);
+}
+
+// Whole, a view of such a scene is its own picture; moved so that a part is off the frame, that part of its picture.
+TEST_P(Views, AViewWithDepthIsItsPictureAlsoWhereAPartOfItIsShown) {
   const double pixel = kW / kWide;
   const Workers outer = with_inset({});
   const Workers aside = with_inset({{60 * pixel, -20 * pixel}, 1});
-  ASSERT_NO_FATAL_FAILURE(draw({inner}, {}, [&](const Blur& b) { return std::vector{described(inner, 0, b)}; }, own));
-  ASSERT_NO_FATAL_FAILURE(draw({outer, inner}, {}, [&](const Blur& b) { return std::vector{shows(described(outer, 0, b), described(inner, 0, b))}; }, whole));
-  ASSERT_NO_FATAL_FAILURE(draw({aside, inner}, {}, [&](const Blur& b) { return std::vector{shows(described(aside, 0, b), described(inner, 0, b))}; }, part));
-  EXPECT_EQ(apart(own.at(0), whole.at(0), 1), "");
-  int most = 0;
-  std::size_t past = 0;
-  for (U y = 20; y < kHigh; ++y)
-    for (U x = 60; x < kWide; ++x)
-      for (U c = 0; c < 3; ++c) {
-        const int off = std::abs(int(part[0][4 * (y * kWide + x) + c]) - int(own[0][4 * ((y - 20) * kWide + x - 60) + c]));
-        most = std::max(most, off), past += off > 2;
-      }
-  EXPECT_LE(past, 40u) << most;
-  EXPECT_GT(*std::ranges::max_element(own[0]) - int(own[0][0]), 60);
+  for (const bool world : {false, true}) {
+    const Workers inner = deep(world);
+    const Frame seen = described(inner, 0, {});
+    ASSERT_TRUE(world ? !seen->world.empty() : seen->scene3 && !seen->scene3->densities.empty());
+    std::vector<Picture> own, whole, part;
+    ASSERT_NO_FATAL_FAILURE(draw({inner}, {}, [&](const Blur& b) { return std::vector{described(inner, 0, b)}; }, own));
+    ASSERT_NO_FATAL_FAILURE(draw({outer, inner}, {}, [&](const Blur& b) { return std::vector{shows(described(outer, 0, b), described(inner, 0, b))}; }, whole));
+    ASSERT_NO_FATAL_FAILURE(draw({aside, inner}, {}, [&](const Blur& b) { return std::vector{shows(described(aside, 0, b), described(inner, 0, b))}; }, part));
+    EXPECT_EQ(apart(own.at(0), whole.at(0), 1), "") << world;
+    int most = 0;
+    std::size_t past = 0;
+    for (U y = 20; y < kHigh; ++y)
+      for (U x = 60; x < kWide; ++x)
+        for (U c = 0; c < 3; ++c) {
+          const int off = std::abs(int(part[0][4 * (y * kWide + x) + c]) - int(own[0][4 * ((y - 20) * kWide + x - 60) + c]));
+          most = std::max(most, off), past += off > 2;
+        }
+    EXPECT_LE(past, 40u) << most << ", " << world;
+    EXPECT_GT(*std::ranges::max_element(own[0]) - int(own[0][0]), 60);
+  }
+}
+
+// One that is larger than the frame and slides over it is of one size all the while, and shows another part of the same: what
+// was kept of its still drawings is of where they were.
+TEST_P(Views, ALargeOneThatSlidesShowsAnotherPart) {
+  const Workers inner = deep(false), outer = with_inset({{0, 0}, 1.5, true, false, 1.3});
+  const auto at = [&](std::vector<std::int64_t> frames) {
+    return [&, frames](const Blur& b) {
+      std::vector<Frame> out;
+      for (const std::int64_t f : frames) out.push_back(shows(described(outer, f, b), described(inner, 0, b)));
+      return out;
+    };
+  };
+  std::vector<Picture> after, alone;
+  ASSERT_NO_FATAL_FAILURE(draw({outer, inner}, {}, at({0, 0, 0, 0, 1}), after));
+  ASSERT_NO_FATAL_FAILURE(draw({outer, inner}, {}, at({1}), alone));
+  EXPECT_EQ(apart(after.at(4), alone.at(0), 0), "");
+  EXPECT_NE(apart(after.at(0), after.at(4), 0), "");
+}
+
+// One held in the frame lies over the scene's finish, which does nothing to it.
+TEST_P(Views, OneThatLiesOverTheFinishIsShown) {
+  eval::test::Package p;
+  p.t().root = p.frames(2);
+  const U group = p.group();
+  p.pkg->composition->view_group = group;
+  const U wall = square(p, group, {0, 0}, {kW, kH}, {.8, .3, .1});
+  schema::ViewT v;
+  v.sees = std::make_unique<schema::ThingsT>();
+  v.sees->only = {wall};
+  const U inset = square(p, 0, {2, 1}, {2, 1.125}, {0, 0, 0});
+  p.paint_with(inset, true, p.video_paint(p.view(std::move(v))), schema::PaintUnit::Box);
+  p.base(p.picture_finish({inset}), P::Saturation, constant({0}));
+  const Workers of = opened(p);
+  std::vector<Picture> out;
+  ASSERT_NO_FATAL_FAILURE(draw({of}, {}, [&](const Blur& b) { return std::vector{described(of, 0, b)}; }, out));
+  const auto pixel = [&](U x, U y) { return std::array<int, 3>{out[0][4 * (y * kWide + x)], out[0][4 * (y * kWide + x) + 1], out[0][4 * (y * kWide + x) + 2]}; };
+  const auto [r, g, b] = pixel(kWide / 2 + 45, kHigh / 2 - 22);
+  EXPECT_LE(std::abs(r - 204) + std::abs(g - 77) + std::abs(b - 26), 3) << r << " " << g << " " << b;
+  const auto grey = pixel(20, 20);
+  EXPECT_LE(std::abs(grey[0] - grey[2]), 1) << grey[0] << " " << grey[2];
 }
 
 // A scene that shows itself through a frame of its own in an inset (package.fbs View): the inset holds what the camera's group

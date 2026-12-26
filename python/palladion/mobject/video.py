@@ -4,6 +4,7 @@ them which second is shown when (`timeline/footage.py`)."""
 
 from __future__ import annotations
 
+import math
 from fractions import Fraction
 
 from palladion.expr import Expr, call_site
@@ -80,6 +81,8 @@ class _Plays(_Picture):
     def end(self) -> VideoEnd:
         """The moment at which it has played to its end: `P.FadeOut(lake).at(lake.end - 1)`. It counts from where the video comes
         on screen, and its speed must be the one it was made with."""
+        if math.isinf(self.duration):
+            raise ValueError(f"{self._what}.end: it goes on as long as the scene does, so it has no end: say which seconds it shows, trim=(2, 4)")
         out = VideoEnd(self)
         self.__dict__.setdefault("_end_asked", call_site())
         return out

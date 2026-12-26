@@ -89,7 +89,7 @@ void register_finish_kind(Registry& r) {
 }
 FinishBy finish_of(const scene::FrameDescription& d) {
   if (!d.finish && !d.above_white) return {};
-  return [&d](GraphBuilder& b, NodeRef light, const auto& effects, const auto&) {
+  return [&d](GraphBuilder& b, NodeRef light, const auto& effects, const auto&, auto) {
     return b.add("t.finish", {Value::of(d.finish ? d.finish->hash : ir::Hash{}), Value::boolean(d.above_white)}, {{Input::of(effects(light))}});
   };
 }

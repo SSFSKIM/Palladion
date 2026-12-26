@@ -159,6 +159,7 @@ struct Sight {
 struct Maker {
   const int width, height;
   const float unit;  // px of a unit of the frame, as coverage2d counts them
+  const std::array<double, 2> aside;  // coverage2d::aside_of
   const CpuResources& resources;
   const std::shared_ptr<LayerCells>& cells;
   std::span<const ir::Hash> afresh;
@@ -172,7 +173,7 @@ struct Maker {
   std::vector<Reads> moved;
 
   Affine2d pixels(const scene::OverlayHeader& h) const {
-    return after({double(unit), 0, 0, -double(unit), .5 * width, .5 * height}, h.transform);
+    return after({double(unit), 0, 0, -double(unit), .5 * width + aside[0], .5 * height + aside[1]}, h.transform);
   }
   // What a lens copy is made of: units, y up, in which it has a box, cells and so many pixels to one.
   struct Source {
@@ -528,13 +529,15 @@ std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& fra
   scene::Encoder e("palladion.world2d.layers.v1");
   e.count(frame.world);
   for (const auto& l : frame.world) e.hash(l.hash);
+  if (const scene::Vec2& at = frame.view->middle; at != scene::Vec2{}) e.f32(at[0]).f32(at[1]);
   out->hash = e.done();
   out->size = {std::uint32_t(width), std::uint32_t(height)};
   for (std::size_t i = 0; i < 3; ++i) {
     const double v = double(frame.view->background[i]);
     out->background[i] = float(v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4));
   }
-  Maker make{width, height, float(width) / frame.view->frame_size[0], resources, cells, afresh, *out, {}, {}, {}, {}, {}};
+  const float unit = float(width) / frame.view->frame_size[0];
+  Maker make{width, height, unit, coverage2d::aside_of(*frame.view, unit), resources, cells, afresh, *out, {}, {}, {}, {}, {}};
   std::vector<Sight> seen;
   for (const auto& l : frame.world)
     if (const auto at = make.sight(l)) seen.push_back(*at);

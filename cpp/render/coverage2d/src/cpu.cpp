@@ -372,6 +372,7 @@ struct CpuReuse::Held {
   };
   std::shared_ptr<const CpuStep> step;
   float frame_width = 0, tolerance = 0;
+  scene::Vec2 middle{};
   std::optional<scene::OverlayHeader> header;
   std::vector<Draw> draws;      // by draw index
   std::vector<uint32_t> table;  // index + 1, open addressing by the name's hash
@@ -1336,12 +1337,13 @@ struct CpuExecutor::Impl {
 
     if (from && !(from->step->width_ == W && from->step->height_ == H &&
                   std::bit_cast<uint32_t>(from->frame_width) == std::bit_cast<uint32_t>(fw) &&
-                  from->tolerance == tolerance))
+                  from->tolerance == tolerance && from->middle == view.middle))
       from = nullptr;
     const bool still = from && same_bits(from->header, step.header);
     size_t next = 0;
     if (keep) {
       keep->frame_width = fw;
+      keep->middle = view.middle;
       keep->tolerance = tolerance;
       keep->header = step.header;
       keep->draws.reserve(step.draws.size());
