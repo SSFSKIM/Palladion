@@ -1108,15 +1108,21 @@ bool Engine::reclaimFreed(const gpu::Reclaimed& r) {
 // checks ("placement"), so the engine counts a contention at the placement call rather than waiting.
 std::uint64_t Engine::growthFor(const graph::Unit& unit, gpu::Frame& frame) { return graph::growth(unit, frame); }
 
-// What a frame is charged, its share of the queue's memory (gpu.h) counted as if it were its own. The frames that share one
-// chunk are charged for it once, so the core's figure is never below the layer's and may be above it.
+// What a frame is charged by itself, its share of the queue's memory (gpu.h) included.
 std::uint64_t Engine::chargeOf(const gpu::Reservation& r) const {
   const auto share = dev_.queueCharge(r);
   return dev_.frameCharge(r) + share[0] + share[1];
 }
-std::uint64_t Engine::chargeOf(const gpu::Frame& f) {
-  const auto share = f.queued();
-  return f.reserved() + share[0].bytes + share[1].bytes;
+Engine::Asks Engine::asksOf(const graph::Instance& frame) const {
+  Asks out;
+  std::array<std::uint64_t, 2> most{};
+  for (const graph::Unit& u : frame.units) {
+    out.own += dev_.frameCharge(u.reservation);
+    const auto share = dev_.queueCharge(u.reservation);
+    for (int k = 0; k < 2; ++k) most[k] = std::max(most[k], share[k]);
+  }
+  out.shared = most[0] + most[1];
+  return out;
 }
 
 bool Engine::fitsAFrame(const graph::Instance& frame, JobId job) const {
@@ -1131,30 +1137,40 @@ bool Engine::fitsAFrame(const graph::Instance& frame, JobId job) const {
       room -= std::min(room, c.reserveBytes);
   }
   const std::uint64_t most = dev_.facts().limits.maxSlotBytes;
-  std::uint64_t whole = 0;
   for (const graph::Unit& u : frame.units) {
     const gpu::Reservation& r = u.reservation;
-    whole += chargeOf(r);
     // Each part is one chunk: its size is the charge of a reservation of that part alone.
     for (const std::uint64_t part : {r.scratch, r.stream, r.readback, r.textures, r.queueScratch, r.queueTextures})
       if (most && dev_.frameCharge({.scratch = part, .surfaces = {}}) > most) return false;
   }
-  return whole <= room;
+  return asksOf(frame).whole() <= room;
 }
 
 bool Engine::fitsNow(const graph::Instance& frame, JobId job) const {
-  std::uint64_t whole = 0;
-  for (const graph::Unit& u : frame.units) whole += dev_.frameCharge(u.reservation);
-  return whole <= dev_.frameBudget().bound() && fitsAFrame(frame, job);
+  return asksOf(frame).whole() <= dev_.frameBudget().bound() && fitsAFrame(frame, job);
 }
 
 bool Engine::fitsLater(const graph::Instance& frame, JobId job, const Resolver& r) const {
   return r.untrusted && r.published && options_.hostProducts && !fitsNow(frame, job);
 }
 
+// The units of a frame run one after another, so they use one chunk of the queue's memory: each asks for the largest share, so
+// that whichever is admitted first brings the chunk that the others join (Reservation::beside).
+graph::Instantiated Engine::sharingOne(graph::Instantiated made) {
+  if (!made.instance) return made;
+  std::uint64_t scratch = 0, textures = 0;
+  for (const graph::Unit& u : made.instance->units)
+    scratch = std::max(scratch, u.reservation.queueScratch), textures = std::max(textures, u.reservation.queueTextures);
+  for (graph::Unit& u : made.instance->units) {
+    if (u.reservation.queueScratch) u.reservation.queueScratch = scratch;
+    if (u.reservation.queueTextures) u.reservation.queueTextures = textures;
+  }
+  return made;
+}
+
 graph::Instantiated Engine::instantiate(const Effect& e, const graph::InstanceContext& ctx, Resolver& r) {
   r.restart(e.req);
-  graph::Instantiated made = graph::instantiate(ctx);
+  graph::Instantiated made = sharingOne(graph::instantiate(ctx));
   if (!made.instance || r.walk.error || !r.denied || fitsNow(*made.instance, e.job)) return made;
   made = {};  // its handles go before the next walk asks
   {
@@ -1162,7 +1178,7 @@ graph::Instantiated Engine::instantiate(const Effect& e, const graph::InstanceCo
     jobs_.at(e.job)->picks[{e.stream, e.pos}].hosts = true;
   }
   r.restart(e.req);
-  return graph::instantiate(ctx);
+  return sharingOne(graph::instantiate(ctx));
 }
 
 // One runs, one is ready behind it, and while the next is made the GPU runs more. Until both times of a frame are known, one
@@ -1189,7 +1205,7 @@ void Engine::worked(const Effect& e, std::uint64_t ns) {
   }
 }
 
-bool Engine::fitsItsFrames(std::uint64_t need, std::uint64_t gpuNs, JobId job) const {
+bool Engine::fitsItsFrames(const Asks& need, std::uint64_t gpuNs, JobId job) const {
   std::lock_guard cl(coreM_);
   std::lock_guard l(eM_);
   const Config& c = core_.config();
@@ -1201,7 +1217,7 @@ bool Engine::fitsItsFrames(std::uint64_t need, std::uint64_t gpuNs, JobId job) c
   std::uint64_t most = 0;  // of its frames at once
   for (const StreamSpec& s : spec.streams) most += s.open ? spec.window : std::min(s.positions, spec.window);
   const std::uint64_t n = std::min<std::uint64_t>(most, enoughFrames(gpuNs, of));
-  return !n || need <= room / n;
+  return !n || (need.shared <= room && need.own <= (room - need.shared) / n);
 }
 
 graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::InstanceContext& ctx, Resolver& resolver,
@@ -1249,24 +1265,24 @@ graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::Instance
   // A walk that failed, or was refused a product, says nothing of what a frame needs: its answer stands.
   // Nor does one that will fit once what it reads is trusted.
   while (made.instance && !resolver.walk.error && !fitsLater(*made.instance, e.job, resolver)) {
-    std::uint64_t need = 0, readback = 0, ns = 0;
+    Asks need = asksOf(*made.instance);
+    std::uint64_t readback = 0, ns = 0;
     timed = worked;
     for (std::uint32_t u = 0; u < made.instance->units.size(); ++u) {
       const gpu::Reservation& r = made.instance->units[u].reservation;
-      need += chargeOf(r);
       readback += r.readback;
       const Estimates::Key key = estimateKey(desc.plan, *made.instance, u);
       std::lock_guard l(estM_);
       timed &= estimate || estimates_.seen(key);
       ns += estimate ? estimate : estimates_.get(key);
     }
-    if (readback) need += dev_.frameCharge({.readback = readback, .surfaces = {}});  // its finished frame's hold, until the sink has it
+    if (readback) need.own += dev_.frameCharge({.readback = readback, .surfaces = {}});  // its finished frame's hold, until the sink has it
     const bool first = !at.views, same = chooser->picked == before;
     // A step down frees memory: a member that needs no less than the one being left is passed over. The one being left is
     // measured in this frame too, since frames of one shape differ in what they need.
-    if (first || same || need < least || options_.core.mutation == Mutation::ViewsByNumber) {
+    if (first || same || need.whole() < least || options_.core.mutation == Mutation::ViewsByNumber) {
       at.views = chooser->picked;
-      least = need;
+      least = need.whole();
       if (!(same && leave) && fitsAFrame(*made.instance, e.job) &&
           ((same && (timedBefore || !timed)) || fitsItsFrames(need, timed ? ns : 0, e.job))) break;
     }
@@ -1687,7 +1703,7 @@ void Engine::readCharge(Event& e) {
     f = it->second;
     e.frame = fi->second;
   }
-  e.reserved = chargeOf(*f);
+  e.reserved = f->reserved();
 }
 
 void Engine::schedulerLoop() {
@@ -2411,10 +2427,9 @@ void Engine::execSched(const Effect& e) {
         if (it == atts_.end() || e.round >= it->second->rounds.size()) return;
         if (e.mayOutgrow) sizes = it->second->sizes;
         res = it->second->rounds[e.round]->units[e.unit].reservation;
-        // What it holds already comes back only once the rest is there too. Asked for where the system leaves less than the limit.
-        if (dev_.frameBudget().bound() < dev_.frameBudget().limit())
-          for (const auto& [at, id] : it->second->frames)
-            if (auto f = frames_.find(id); f != frames_.end()) res.beside.push_back(f->second);
+        // What it holds already comes back only once the rest is there too, and its units use one chunk in turn.
+        for (const auto& [at, id] : it->second->frames)
+          if (auto f = frames_.find(id); f != frames_.end()) res.beside.push_back(f->second);
         // A re-ask after a Wait presents that refusal's lineage (a replay with noLoan has another shape: an arrival).
         if (auto lin = admitLineage_.find(unitKey); lin != admitLineage_.end()) res.retryOf = lin->second;
       }
@@ -2447,7 +2462,9 @@ void Engine::execSched(const Effect& e) {
         std::lock_guard l(eM_);
         a.answer = Answer::Granted;
         a.frame = ++nextFrame_;
-        a.value = chargeOf(*adm.frame);  // what the budget charged: the layer's, not the core's estimate of it
+        const auto shares = adm.frame->queued();
+        a.value = adm.frame->reserved() + shares[0].bytes + shares[1].bytes;  // the layer's, not the core's estimate of it
+        for (int k = 0; k < 2; ++k) a.shares[k] = {shares[k].chunk, shares[k].bytes, shares[k].size, shares[k].stands};
         frames_[a.frame] = adm.frame;
         if (auto it = atts_.find(e.att); it != atts_.end()) {
           it->second->frames[{e.round, e.unit}] = a.frame;
@@ -3315,7 +3332,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
           jobs_.at(e.job)->picks[{e.stream, e.pos}].hosts.reset();
         }
         resolver->restart(e.req);
-        made = graph::instantiate(ctx);
+        made = sharingOne(graph::instantiate(ctx));
       }
       // The last ask: whichever asks for the least, the frame made as its other asks were, with all in it that it may
       // write itself, seen before or not, or with units of their own for all, whose scratch lies beside its own.
@@ -3323,8 +3340,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
         constexpr std::uint64_t kNever = ~0ull;
         const auto asks = [&] {
           if (!made.instance || resolver->walk.error) return kNever;
-          return std::accumulate(made.instance->units.begin(), made.instance->units.end(), std::uint64_t{0},
-                                 [&](std::uint64_t n, const graph::Unit& u) { return n + dev_.frameCharge(u.reservation); });
+          return asksOf(*made.instance).whole();
         };
         const auto again = [&](std::optional<bool> hosts) {
           made = {};  // its handles go before the next walk asks
@@ -3382,7 +3398,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
       const auto& f = *unit.continues < prevFrames.size() ? prevFrames[*unit.continues] : nullptr;
       s.bytes = f ? growthFor(unit, *f) : chargeOf(unit.reservation);  // a growth is charged exactly
     } else {
-      s.bytes = chargeOf(unit.reservation);
+      s.bytes = chargeOf(unit.reservation), s.share = dev_.queueCharge(unit.reservation);
     }
     s.producer = unit.kind == graph::Unit::Kind::Producer;
     for (const std::uint32_t q : unit.products) s.publishes.push_back(resolver->key(inst->answers[q].key));

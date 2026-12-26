@@ -456,6 +456,76 @@ TEST(Mutant, EnoughForEachStream) { expectRed(enough("streams"), Mutation::Enoug
 TEST(Mutant, EnoughForEachJob) { expectRed(enough("jobs"), Mutation::EnoughForEachStream, "window:"); }
 TEST(Mutant, BeginsPastEnough) { expectRed(enough("rises"), Mutation::BeginsPastEnough, "window:"); }
 
+// one-chunk: the frames of a queue use one chunk in turn (gpu.h, "The queue's memory"), which a budget is charged once.
+//  - joined: three fit beside each other where each would have to go alone if it were charged for each.
+//  - larger, and on the masters' own budget beside an edit, edit: the first frame needs a larger one than those behind it hold.
+//    What they keep of the old goes only with the last of them.
+//  - product: a frame's product has a unit and a share of its own. tight, and on the masters' own budget child: these fit only
+//    since they use one chunk.
+//  - older: an edit's second frame needs the room of a master that its gate holds. The master's chunk is an old one, which the
+//    edit's first frame had replaced: nothing joins it, though it is as large as what the second asks for.
+//  - lent: a frame's product joins the larger chunk of a frame behind it and is left alone there. What the chunk is beyond its
+//    share keeps the frame's own unit out, so it begins again without loans, also while a larger chunk stands again.
+WorldConfig oneChunk(const std::string& what) {
+  const auto unit = [](std::uint64_t own, std::uint64_t share) {
+    UnitPlan u;
+    u.bytes = own + share, u.share = share;
+    return u;
+  };
+  const std::map<std::string, std::uint64_t> limits = {{"joined", 6}, {"larger", 9}, {"product", 9}, {"edit", 12},
+                                                       {"tight", 6},  {"child", 10}, {"older", 12},  {"lent", 12}};
+  const auto alone = [&](std::uint64_t reserve) {
+    WorldConfig w = world("one-chunk/" + what, limits.at(what));
+    if (reserve) w.core.reserveForm = ReserveForm::Standing, w.core.reserveBytes = reserve;
+    return w;
+  };
+  const auto frames = [&](std::vector<UnitPlan> plans) {
+    JobPlan j = job(1, std::uint32_t(plans.size()), 1, 0, 3);
+    for (std::uint32_t p = 0; p < plans.size(); ++p) j.positions[p].frame = plans[p];
+    return j;
+  };
+  const auto edit = [&](std::vector<UnitPlan> plans) {
+    JobPlan e = editJob(2, std::uint32_t(plans.size()), 1, true);
+    for (std::uint32_t p = 0; p < plans.size(); ++p) e.positions[p].frame = plans[p];
+    return e;
+  };
+  WorldConfig w = alone(what == "edit" || what == "child" ? 4 : 0);
+  if (what == "joined") w.jobs = {frames({unit(1, 3), unit(1, 3), unit(1, 3)})};
+  if (what == "larger") w.jobs = {frames({unit(1, 6), unit(1, 2), unit(1, 2)})};
+  if (what == "edit") w.jobs = {frames({unit(1, 6), unit(1, 2)}), edit({unit(1, 3)})};
+  if (what == "older") w.jobs = {frames({unit(1, 4)}), edit({unit(1, 6), unit(4, 4)})};
+  const bool tight = what == "tight" || what == "child", lent = what == "lent";
+  if (what == "product" || tight || lent) {
+    w.jobs = {frames(lent ? std::vector{unit(7, 4), unit(1, 6), unit(1, 6)} : tight ? std::vector{unit(1, 4)} : std::vector{unit(1, 5), unit(1, 2)})};
+    w.jobs[0].positions[0].reads = {kK};
+    w.products[kK] = unit(1, what == "product" ? 5 : 4);
+    w.sharesLend = lent;
+  }
+  return w;
+}
+TEST(Model, FramesUseOneChunkInTurn) {
+  for (const std::string what : {"joined", "larger", "product", "edit", "tight", "child", "older", "lent"}) {
+    SCOPED_TRACE(what);
+    WorldConfig w = oneChunk(what);
+    const bool longOne = what == "larger" || what == "edit" || what == "lent";
+    const Result r = run(longOne ? longWorld(w) : w);
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectClosed(r, longOne);
+    if (what != "older") EXPECT_GE(r.witness.sharesTogether, what == "joined" ? 3u : 2u);
+    if (what == "larger" || what == "older") EXPECT_GT(r.witness.revocations, 0u);
+    if (what == "lent") {
+      EXPECT_GT(r.witness.sharesLent, 0u);
+      EXPECT_GT(r.witness.noLoanAdmits, 0u);
+      EXPECT_GT(r.witness.sharesApart, 0u);
+      EXPECT_GT(r.witness.sharesOwn, 0u);
+    }
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{what == "edit" || what == "older" ? "none;none;" : "none;"});
+  }
+}
+TEST(Mutant, SharesCountedEach) { expectRed(oneChunk("joined"), Mutation::SharesCountedEach, "charge:"); }
+TEST(Mutant, SharesUncounted) { expectRed(oneChunk("larger"), Mutation::SharesUncounted, "cover"); }
+TEST(Mutant, OldChunksStand) { expectRed(oneChunk("older"), Mutation::OldChunksStand, "cover:"); }
+
 // frame-waits (Config::mastersAhead, the engine's setting): frames of 3 against a T_q of 4, so that T_q alone sends one
 // at a time. One waits behind the one that runs, and never two (three); a copy goes ahead likewise, one of 5 alone (copy);
 // and beside an edit (edit), or before the quiet after it is over (quiet), T_q alone decides. Each explored from the

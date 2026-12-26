@@ -680,7 +680,11 @@ void World::finishFrame(FrameId f) {
   moved(FrameRoot, &it->second.position);
   if (it->second.master) moved(MasterChild, &it->second.position);
   moved(Device, &it->second.position);
-  frameUsed -= it->second.bytes;
+  const std::uint64_t before = sharesUsed(false);
+  it->second.share = it->second.chunkSize = 0;
+  if (const std::uint64_t c = std::exchange(it->second.chunk, 0); c && std::ranges::none_of(frames, [&](const auto& x) { return x.second.chunk == c; }))
+    if (c == sharedChunk) sharedChunk = sharedBytes = 0;
+  frameUsed -= it->second.bytes + before - sharesUsed(false);
   for (auto& [key, h] : outHolds)
     if (key.second == f) {  // the held chunks stay charged, for themselves
       frameUsed += h.charge();
@@ -838,8 +842,8 @@ void World::serveReturned() {
     return;
   }
   for (auto it = roomWaiters.begin(); it != roomWaiters.end();) {
-    const bool further = !growWaiting && frameUsed + it->second <= cfg.core.frameLimit &&
-                         (!masterWaiters.count(it->first) || masterUsed() + it->second <= masterLim());
+    const auto ask = shareAsks.find(it->first);
+    const bool further = !growWaiting && shareFits(it->second, ask == shareAsks.end() ? ShareAsk{} : ask->second, masterWaiters.count(it->first));
     if (!further) {
       ++it;
       continue;
@@ -849,12 +853,65 @@ void World::serveReturned() {
     e.req = it->first;
     post(e);
     masterWaiters.erase(it->first);
+    shareAsks.erase(it->first);
     it = roomWaiters.erase(it);
   }
 }
 
-std::uint64_t World::masterUsed() const {
+std::uint64_t World::chunkCharge(std::uint64_t chunk, bool master) const {
+  std::uint64_t most = 0;
+  for (const auto& [id, f] : frames)
+    if (f.chunk == chunk && (!master || f.master)) most = std::max(most, f.share);
+  return most;
+}
+
+std::uint64_t World::sharesUsed(bool master) const {
   std::uint64_t b = 0;
+  std::set<std::uint64_t> seen{0};
+  for (const auto& [id, f] : frames)
+    if (seen.insert(f.chunk).second) b += chunkCharge(f.chunk, master);
+  return b;
+}
+
+std::uint64_t World::joins(const ShareAsk& a) const {
+  if (!a.share) return 0;
+  const auto serves = [&](std::uint64_t size) { return a.noLoan ? size == a.share : size >= a.share; };
+  std::uint64_t own = 0, size = 0;
+  for (const auto& [id, f] : frames)
+    if (f.att == a.att && f.chunk && serves(f.chunkSize) && (!own || f.chunkSize < size)) own = f.chunk, size = f.chunkSize;
+  return own ? own : sharedChunk && serves(sharedBytes) ? sharedChunk : 0;
+}
+
+std::uint64_t World::added(std::uint64_t bytes, const ShareAsk& a, bool master) const {
+  const std::uint64_t c = joins(a);
+  return bytes - (c ? std::min(a.share, chunkCharge(c, master)) : 0);
+}
+
+bool World::lent(std::uint64_t bytes, const ShareAsk& a) const {
+  if (!cfg.sharesLend) return false;
+  std::uint64_t held = joins(a) ? bytes - a.share : bytes;
+  std::set<std::uint64_t> seen{0};
+  for (const auto& [id, f] : frames) held += f.bytes + (seen.insert(f.chunk).second ? f.chunkSize : 0);
+  return held > cfg.core.frameLimit;
+}
+
+bool World::shareFits(std::uint64_t bytes, const ShareAsk& a, bool master) const {
+  return !lent(bytes, a) && frameUsed + added(bytes, a, false) <= cfg.core.frameLimit && (!master || masterUsed() + added(bytes, a, true) <= masterLim());
+}
+
+// What the core counts the frames at, once it has heard of all of them: each chunk once, as the layer charges it.
+std::string World::shareCheck(const Core& core) const {
+  if (!nextChunk || cfg.core.mutation == Mutation::SharesUncounted || std::ranges::any_of(frames, [](const auto& f) { return f.second.released; }))
+    return {};
+  for (const Event& e : events)
+    if (e.kind == Event::Kind::Admitted || e.kind == Event::Kind::Released) return {};
+  if (core.heldBytes() == frameUsed && core.childHeldBytes() == (cfg.core.reserveForm == ReserveForm::None ? 0 : masterUsed())) return {};
+  return "charge: the core counts " + std::to_string(core.heldBytes()) + " bytes of frames, " + std::to_string(core.childHeldBytes()) +
+         " of masters, and the layer charges " + std::to_string(frameUsed) + " and " + std::to_string(masterUsed());
+}
+
+std::uint64_t World::masterUsed() const {
+  std::uint64_t b = sharesUsed(true);
   for (const auto& [id, f] : frames)
     if (f.master) b += f.bytes;
   for (const auto& [key, h] : outHolds)
@@ -1131,13 +1188,13 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoin
       }
       // Plain budget: releases credit immediately, with no physical pool.
       const bool master = e.flag;  // admitted on the master class's child budget
+      const ShareAsk ask{insts.contains(e.att) && e.unit < insts.at(e.att).plans.size() ? insts.at(e.att).plans[e.unit].share : 0, e.noLoan, e.att};
       if (e.value > cfg.core.frameLimit || (master && e.value > masterLim())) {
         a.answer = Answer::Never;
         a.text = "larger than the frame budget could ever hold";
-      } else if (!growWaiting && (!master || masterUsed() + e.value <= masterLim()) &&
+      } else if (!growWaiting && shareFits(e.value, ask, master) &&
                  !(cfg.waitsBesideOwn &&
-                   std::ranges::any_of(frames, [&](const auto& f) { return f.second.att == e.att && !f.second.released; })) &&
-                 frameUsed + e.value <= cfg.core.frameLimit) {
+                   std::ranges::any_of(frames, [&](const auto& f) { return f.second.att == e.att && !f.second.released; }))) {
         a.answer = Answer::Granted;
         a.frame = ++nextFrame;
         const std::uint64_t charged = e.value;
@@ -1145,14 +1202,36 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoin
         Frame f;
         f.att = e.att;
         f.position = std::get<1>(ownerOf(e.att, e.unit, nullptr));
-        f.bytes = charged;
+        f.bytes = charged - ask.share;
+        f.noLoan = e.noLoan;
+        if (ask.share) {
+          f.share = ask.share, f.chunk = joins(ask), f.chunkSize = ask.share;
+          if (f.chunk) {
+            for (const auto& [id, o] : frames)
+              if (o.chunk == f.chunk) f.chunkSize = o.chunkSize;
+            witness_.sharesOwn += f.chunk != sharedChunk;
+          } else {
+            f.chunk = ++nextChunk;
+            if (ask.noLoan && sharedBytes > ask.share) ++witness_.sharesApart;
+            else sharedChunk = f.chunk, sharedBytes = ask.share;
+          }
+          a.shares[0] = {f.chunk, f.share, f.chunkSize, f.chunk == sharedChunk};
+        }
         f.master = master;
         f.order = nextFrame;
         acquisition(core, e);
+        const std::uint64_t before = sharesUsed(false);
         frames[a.frame] = f;
-        frameUsed += charged;
+        frameUsed += f.bytes + sharesUsed(false) - before;
+        if (f.chunk)
+          witness_.sharesTogether = std::max<std::uint64_t>(witness_.sharesTogether, std::ranges::count_if(frames, [&](const auto& x) { return x.second.chunk == f.chunk; }));
       } else {
         a.answer = Answer::Wait;
+        if (ask.share) {
+          shareAsks[e.req] = ask, a.obstacle = Obstacle::Root;
+          witness_.sharesLent += !growWaiting && lent(e.value, ask) && frameUsed + added(e.value, ask, false) <= cfg.core.frameLimit;
+          a.value = std::max(added(e.value, ask, false), master ? added(e.value, ask, true) : 0);
+        }
         if (earlyRoom) {
           // The ticket is one the layer no longer keeps: the waiter is called at once, inside whenRoom.
           ++usedEarly;
@@ -1222,6 +1301,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoin
           post(r);
           masterWaiters.erase(it->first);
           waits3.erase(it->first);
+          shareAsks.erase(it->first);
           it = roomWaiters.erase(it);
         }
       }
@@ -1905,6 +1985,7 @@ void World::execPool(Core& core, const Effect& e) {
       for (std::uint32_t u = 0; u < inst.plans.size(); ++u) {
         UnitSpec s;
         s.bytes = inst.plans[u].bytes;
+        s.share[0] = inst.plans[u].share;
         s.segments = inst.plans[u].segments;
         s.estimate = inst.plans[u].estimate;
         s.producer = inst.units[u].producer;
@@ -2976,7 +3057,13 @@ void World::apply(Core& core, const Action& a) {
         if (!cfg.core.leaveRoomAhead) break;
         if (x.kind != Effect::Kind::Admit || x.att == core.winnerAttempt() || !core.lastRound(x.att)) continue;
         const Core::PositionKey asks = positionOf(core, x.att);
-        std::uint64_t ahead = 0;
+        // What frames use in turn counts once: of those ahead and this one, the largest share, where no chunk is as large.
+        const auto shareOf = [&](AttemptId att, std::uint32_t unit) {
+          const auto it = insts.find(att);
+          return it != insts.end() && unit < it->second.plans.size() ? it->second.plans[unit].share : 0;
+        };
+        std::uint64_t ahead = 0, shares = shareOf(x.att, x.unit), most = shares;
+        const auto share = [&](std::uint64_t s) { shares += s, most = std::max(most, s); };
         for (const auto& [o, r] : core.attemptRecords()) {
           const Core::PositionKey at = pk(r.job, r.stream, r.pos);
           if (std::get<0>(at) != std::get<0>(asks) || std::get<1>(at) != std::get<1>(asks) || !(at < asks) || core.attemptDead(o) ||
@@ -2984,14 +3071,16 @@ void World::apply(Core& core, const Action& a) {
               std::ranges::any_of(frames, [&](const auto& f) { return f.second.att == o && !f.second.released; }))
             continue;
           ahead += std::min(positionPlan(r.job, r.pos).frame.bytes, core.lastRound(o));  // at most what the core foresees
+          share(std::min(positionPlan(r.job, r.pos).frame.share, core.lastRound(o)));
         }
         for (const Effect& y : out) {
           if (y.req == x.req) break;
           if (y.kind == Effect::Kind::Admit && y.mayOutgrow && positionOf(core, y.att) < asks && std::get<0>(positionOf(core, y.att)) == std::get<0>(asks) &&
               std::get<1>(positionOf(core, y.att)) == std::get<1>(asks))
-            ahead += y.value;
+            ahead += y.value, share(shareOf(y.att, y.unit));
         }
-        if (ahead && inUse + x.value + ahead > cfg.core.frameLimit)
+        const std::uint64_t once = !most ? 0 : most > sharedBytes ? most : most - std::min(most, chunkCharge(sharedChunk, false));
+        if (ahead && inUse + x.value + ahead - shares + once > cfg.core.frameLimit)
           violation = "turn: a later frame asks for the memory that one still being made ahead of it needs";
       }
       if (e.kind == Event::Kind::Described) described.insert(core.keyOf(e.stream, e.pos));
@@ -3173,6 +3262,7 @@ void World::apply(Core& core, const Action& a) {
           violation = "window: position " + std::to_string(x.pos) + " begins with " + std::to_string(nearer) + " of its class unfinished before it";
       }
       if (e.kind == Event::Kind::Described) witness_.heldByEnough += core.enoughBefore(e.stream, e.pos);
+      if (violation.empty()) violation = shareCheck(core);
       if (violation.empty()) startStep(core, out);
       absorb(out);
       // A cancel counts as first only if it came before its job's stop; after it, the stop decides.
@@ -3218,7 +3308,7 @@ void World::apply(Core& core, const Action& a) {
           violation = "charge: the core counts frame " + std::to_string(e.frame) + " at " + std::to_string(counted) +
                       ", below the " + std::to_string(e.reserved) + " the layer charged";
         // Nor above it: a growth the read already includes is not added again.
-        if (auto fit = frames.find(e.frame); counted && fit != frames.end() && counted > fit->second.bytes)
+        if (auto fit = frames.find(e.frame); counted && fit != frames.end() && counted > fit->second.bytes + fit->second.share)
           violation = "charge: the core counts frame " + std::to_string(e.frame) + " at " + std::to_string(counted) +
                       ", above the " + std::to_string(fit->second.bytes) + " the layer charged";
       }
@@ -3641,6 +3731,7 @@ std::string World::coverCheck(const Core& core) const {
     }
   }
   if (!parked) return {};
+  if (nextChunk) return sharesCovered(core, inFlight, child);
   const std::uint64_t limit = cfg.core.frameLimit, limitC = masterLim();
   const std::uint64_t free = limit > held ? limit - held : 0;
   // The child's room once `back` of its charge has returned: a lowered limit can sit below its charge, and returns pay
@@ -3663,6 +3754,41 @@ std::string World::coverCheck(const Core& core) const {
       return "cover: the winner (attempt " + std::to_string(w) + ") waits for " + std::to_string(need) +
              " bytes, " + std::to_string(free) + " free and " + std::to_string(flight) +
              " in flight, while revocable holders keep " + std::to_string(parked);
+  return {};
+}
+
+// The same where frames use memory in turn: what others leave is judged together, since a chunk goes with its last holder.
+std::string World::sharesCovered(const Core& core, const std::function<bool(AttemptId)>& inFlight, bool child) const {
+  const AttemptId w = core.winnerAttempt();
+  const std::vector<std::uint64_t> needs = core.winnerRoomNeeds();
+  const std::vector<Req> reqs = core.winnerWaitReqs();
+  const auto fits = [&](bool parkedToo, std::uint64_t need, const ShareAsk& ask, bool onChild) {
+    std::uint64_t used = need - ask.share, own = 0, size = ~0ull;
+    bool stands = false;
+    std::map<std::uint64_t, std::uint64_t> chunks;
+    const auto serves = [&](std::uint64_t bytes) { return ask.noLoan ? bytes == ask.share : bytes >= ask.share; };
+    for (const auto& [id, f] : frames) {
+      if (!core.frameCharged(id) || (onChild && !f.master) || (f.att != w && (inFlight(f.att) || !parkedToo))) continue;
+      used += f.bytes;
+      if (!f.chunk) continue;
+      std::uint64_t& c = chunks[f.chunk];
+      c = std::max(c, f.share);
+      stands |= f.chunk == sharedChunk && serves(sharedBytes);
+      if (f.att == w && serves(f.chunkSize) && f.chunkSize < size) own = f.chunk, size = f.chunkSize;
+    }
+    for (const auto& [id, bytes] : chunks) used += bytes;
+    const std::uint64_t joined = own ? own : stands ? sharedChunk : 0;
+    used += ask.share - (joined ? std::min(ask.share, chunks[joined]) : 0);
+    return used <= (onChild ? masterLim() : cfg.core.frameLimit);
+  };
+  for (std::size_t i = 0; i < needs.size() && i < reqs.size(); ++i) {
+    const auto ask = shareAsks.find(reqs[i]);
+    if (ask == shareAsks.end()) continue;  // called already
+    if (fits(false, needs[i], ask->second, false) && (!child || fits(false, needs[i], ask->second, true)) &&
+        !(fits(true, needs[i], ask->second, false) && (!child || fits(true, needs[i], ask->second, true))))
+      return "cover: the winner (attempt " + std::to_string(w) + ") waits for " + std::to_string(needs[i]) + " bytes, " +
+             std::to_string(ask->second.share) + " of them its share of what frames use in turn, while revocable holders keep it out";
+  }
   return {};
 }
 
@@ -3938,11 +4064,11 @@ bool World::enabled(const Core& core, const Ticket& t, bool judging) const {
   };
   if (scope != Derived) {
     if (!freeing.empty() && (cfg.core.reclaimThread || probe(false))) return true;
-    if (!judging && !(freeing.empty() && idle3.empty()))
+    if (!judging && (cfg.sharesLend || !(freeing.empty() && idle3.empty())))
       for (const Event& e : events)
         if (e.kind == Event::Kind::Released || e.kind == Event::Kind::HoldReleased ||
             (e.kind == Event::Kind::SerialFinal && e.serial && !subs.at(e.serial - 1).atts.contains(winner)))
-          return true;  // a posted return still gates the reclaim of retired chunks, and brings one of idle ones
+          return true;  // a posted return still gates the reclaim of retired chunks, and brings one of idle ones (or a judgement)
     if (scope == MasterChild && cfg.core.reserveForm == ReserveForm::WhileLive && masterLim() < cfg.core.frameLimit)
       return true;
     if (scope == Device) {
@@ -4601,6 +4727,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
       w.push_back(e.placementBytes);
     }
     if (e.returning) w.push_back(0x5a17800000000000ull);
+    if (e.shares[0].chunk) w.insert(w.end(), {0x5a17900000000000ull ^ e.shares[0].chunk, e.shares[0].bytes, e.shares[0].size << 1 | e.shares[0].stands});
     if (e.room) {
       const auto& d = *e.room;
       w.insert(w.end(), {0x5a17000000000000ull, d.pendingFrees, d.makersInFlight, d.idleBytes, d.stagingBytes,
@@ -4609,6 +4736,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
     w.push_back(e.units.size());
     for (const UnitSpec& u : e.units) {
       w.push_back(u.bytes << 8 ^ u.continues);
+      if (u.share[0]) w.push_back(u.share[0] ^ 0x4057200000000000ull);
       if (!u.producer)
         for (const Key k : u.publishes) w.push_back(k ^ 0x4057100000000000ull);
     }
@@ -4659,6 +4787,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
                                     std::uint64_t(f.returnsUsed) << 8), f.liveRecs,
                        f.growBytes, f.held});
     if (f.noLoan) w.push_back(0x5a1b000000000000ull);
+    if (f.chunk) w.insert(w.end(), {0x5a1b800000000000ull ^ f.chunk, f.share, f.chunkSize});
     if (f.topped) w.push_back(0x5a21000000000000ull ^ f.topped);
     R(f.growReq);
     R(f.placement);
@@ -4674,6 +4803,8 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
   }
   w.push_back(nextFrame);
   w.push_back(frameUsed);
+  if (nextChunk) w.insert(w.end(), {0x5a1b900000000000ull ^ sharedChunk, sharedBytes, nextChunk});
+  for (const auto& [r, a] : shareAsks) R(r), w.insert(w.end(), {a.share << 1 | a.noLoan, a.att});
   if (cfg.deviceLimit) w.push_back(pendingDevice);
   if (cfg.checkDeviceTurn) w.push_back(waitingForRetryAnswer | splitReturn << 1);
   for (const auto& [req, t] : tickets) {
@@ -5345,10 +5476,10 @@ void walks(const WorldConfig& config, const std::vector<Action>& prefix, const C
 
 }  // namespace
 
-// The plain budget holds no chunks. Every pooled world has no-loan replay.
+// The plain budget holds no chunks but those of the queue's memory. Every world that lends has no-loan replay.
 Config coreConfig(const WorldConfig& w) {
   Config c = w.core;
-  c.noLoanAdmission = w.pooled;
+  c.noLoanAdmission = w.pooled || w.sharesLend;
   return c;
 }
 
