@@ -403,6 +403,15 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
 
         return make_flat(self, "unfix_from_frame")
 
+    def stand_on(self, ground, at=None, *, foot=None) -> Mobject:
+        """Says what the drawing stands on, `girl.stand_on(ground)`, a `P.Ground(...)` or a `ground.level(1.1)`: it stays where it is
+        drawn, and its shadow, and the light that falls on it, go by where that is on the ground. `foot`: what of it touches the ground,
+        a place or an object of it, `foot=shoe`, or two, `foot=(left, right)`, followed at every moment, as for one who walks up the
+        picture; its lowest places as the film begins, if not said."""
+        from palladion.ground import stand
+
+        return stand(self, ground, at, foot)
+
     def at_distance(self, distance, seen_at=None, motion_blur: bool | None = None, *, bottom=None, top=None) -> Mobject:
         """Stands the drawing in the world, `distance` units ahead of where the camera first stood: `hills.at_distance(60)`.
         What is drawn flat is at 20. It looks as it did before: as large, at the same place, its lines as wide. The distance
