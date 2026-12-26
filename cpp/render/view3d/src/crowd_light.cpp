@@ -31,7 +31,7 @@ struct CrowdLit {
   U room = UINT32_MAX, pad = 0;
 };
 struct Push {
-  Bytes head, copies, seen, light, of;
+  Bytes head, copies, seen, light, lit, of;
 };
 static_assert(sizeof(Push) == shaders::push::crowd_light::gPush::size);
 
@@ -95,7 +95,7 @@ void record(RecordContext& c) {
   }
   std::memcpy(row.bytes.data(), &of, sizeof of);
   const SlotRef head = SlotRef::input(List, 0, CrowdListHead);
-  const Push push{at(head), at(SlotRef::input(List, 0, CrowdListCopies)), at(SlotRef::input(List, 0, CrowdListSeen)), at(SlotRef::output()), row.address};
+  const Push push{at(head), at(SlotRef::input(List, 0, CrowdListCopies)), at(SlotRef::input(List, 0, CrowdListSeen)), at(SlotRef::output()), row.address, row.address + sizeof of.lit};
   e->dispatchIndirect(c.pipelines[0], &push, sizeof push, c.use(head), sizeof(abi::CrowdHead) + offsetof(abi::CrowdFound, lit));
   e->end();
 }

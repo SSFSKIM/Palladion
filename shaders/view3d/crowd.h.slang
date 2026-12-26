@@ -6,7 +6,7 @@
 // evenly from its opening to its close. A slice of the shutter lies between two of them.
 #pragma once
 #include "surface_image.slang"
-#include "palladion/light_colour.slang"
+#include "../common/palladion/light_colour.slang"
 static const uint kCrowdPoses = 5;     // the most: four slices
 static const uint kCrowdBatches = 4;   // behind what is nearest and has weight
 static const uint kCrowdLevels = 16;   // depths of the coarse layer
@@ -32,9 +32,9 @@ struct CrowdHead {
     uint room;                         // for pieces, past the rows' own places
     float exposure;                    // of what they give off
     float4 scene[3];                   // the camera's space in the middle of the shutter to the scene's (StepUniforms)
-    DescriptorHandle<SamplerState> between;
     float largest;                     // px: the longest side of an opaque one that the crowd takes; the view has the others
     uint pad;
+    DescriptorHandle<SamplerState> between;
 };
 static const uint kHoldsLight = 1u, kHoldsShown = 2u, kHoldsSecond = 4u;  // copies of either kind of light; a second slab
 struct CrowdDraw {

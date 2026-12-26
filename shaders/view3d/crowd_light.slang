@@ -7,7 +7,6 @@
 #include "lamps_of.slang"
 #include "crowd.h.slang"
 struct CrowdLit {
-    Lit lit;                // first, as Metal takes no address of a member: lamps_of.slang's, of no surfaces: its `shares` says which of the next is a lamp's
     uint* shares[8];        // engine.placed_light's of each group of lamps: two words a copy that is seen
     StepUniforms* step;
     uint room, pad;         // copies in each of those
@@ -17,14 +16,16 @@ struct Push {
     float* copies;
     uint* seen;             // of each copy a place in `copies` that has it
     uint* light;            // crowdLightAt
-    CrowdLit* of;
+    uint* lit;              // lamps_of.slang's Lit, of no surfaces: its `shares` says which of the next is a lamp's
+    CrowdLit* of;           // after it
 };
 [[vk::push_constant]] ConstantBuffer<Push> gPush;
+Lit* lamps() { return (Lit*)gPush.lit; }
 
 struct ComesToCopy : IArriving {
     uint copy;
     float share(uint lamp) {
-        const uint place = sharesPlace((Lit*)gPush.of, lamp);
+        const uint place = sharesPlace(lamps(), lamp);
         if (place == 0u || copy >= gPush.of->room) return 1.0;
         const uint j = (place - 1u) % 3u;
         return float(gPush.of->shares[(place - 1u) / 3u][2u * copy + (j >> 1)] >> (16u * (j & 1u)) & 65535u) * (1.0 / 65535.0);
@@ -65,9 +66,8 @@ void crowdLight(uint3 id : SV_DispatchThreadID) {
         else n = float3(0, 0, 1);
         StepUniforms* step = gPush.of->step;
         const float3 toEye = step->camPos.w > 0.5 ? normalize(step->camPos.xyz - world) : step->camBack.xyz;
-        Lit* lit = (Lit*)gPush.of;
-        beside[k] = litLight(lit, metalRough(0.0, look[7], look[11], 0.0, world, n, toEye), n, step->env.rgb, 1.0, thing, comes);
-        by[k] = (litLight(lit, metalRough(colour, look[7], look[11], 0.0, world, n, toEye), n, step->env.rgb, 1.0, thing, comes) - beside[k]) / colour;
+        beside[k] = litLight(lamps(), metalRough(0.0, look[7], look[11], 0.0, world, n, toEye), n, step->env.rgb, 1.0, thing, comes);
+        by[k] = (litLight(lamps(), metalRough(colour, look[7], look[11], 0.0, world, n, toEye), n, step->env.rgb, 1.0, thing, comes) - beside[k]) / colour;
         if ((flags & (kCrowdSame | kCrowdGlow)) == 0) beside[k] += gives;
     }
     float most = 0;

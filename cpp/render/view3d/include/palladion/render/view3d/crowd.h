@@ -102,9 +102,9 @@ struct CrowdHead {
   std::uint32_t room;
   float exposure;
   float scene[3][4];
-  std::uint64_t between;
   float largest;
   std::uint32_t pad;
+  std::uint64_t between;
 };
 static_assert(sizeof(CrowdHead) == 176);
 struct CrowdFound {

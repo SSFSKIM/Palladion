@@ -582,7 +582,7 @@ void record(RecordContext& c) {
 struct DrawPush {
   Bytes head, copies;
   U batch, flags;
-  Bytes about, solids, then, low, parts, light;
+  Bytes about, light, solids, then, low, parts;
 };
 static_assert(sizeof(DrawPush) == shaders::push::crowd_draw::gPush::size);
 struct LayPush {
@@ -649,7 +649,7 @@ void record(RecordContext& c) {
   const SlotRef head = SlotRef::input(0, 0, CrowdListHead);
   if (c.template_index == Draw) {
     if (holds_images(c)) {
-      const DrawPush push{c.address(*e, head), c.address(*e, SlotRef::input(0, 0, CrowdListCopies)), kWhole, kCoarseFlag, 0, 0, 0, 0, 0, c.address(*e, SlotRef::input(kLight))};
+      const DrawPush push{c.address(*e, head), c.address(*e, SlotRef::input(0, 0, CrowdListCopies)), kWhole, kCoarseFlag, 0, c.address(*e, SlotRef::input(kLight)), 0, 0, 0, 0};
       e->drawIndirect(c.pipelines[0], &push, sizeof push, c.use(head), sizeof(abi::CrowdHead) + offsetof(abi::CrowdFound, low));
     }
   } else {
@@ -748,13 +748,13 @@ void record(RecordContext& c, bool more) {
   constexpr Bytes found = sizeof(abi::CrowdHead);
   const U batch = pass < FirstBatch ? 0 : (pass - FirstBatch) / 2;
   if (pass >= FirstBatch && (pass - FirstBatch) % 2 == 0) {
-    const DrawPush push{c.address(*e, head), 0, 0, 0, 0, 0, 0, c.handle(*e, SlotRef::output(Port::Main, 0)), 0, c.address(*e, SlotRef::input(kLight))};
+    const DrawPush push{c.address(*e, head), 0, 0, 0, 0, c.address(*e, SlotRef::input(kLight)), 0, 0, c.handle(*e, SlotRef::output(Port::Main, 0)), 0};
     e->drawIndirect(c.pipelines[ShutOf], &push, sizeof push, c.use(head), found + offsetof(abi::CrowdFound, shut) + 16 * Bytes(batch));
     return e->end();
   }
   if (holds_images(c)) {
     const bool nearest = pass == Nearest, whole = nearest || pass == Front;
-    DrawPush push{c.address(*e, head), c.address(*e, SlotRef::input(0, 0, CrowdListCopies)), whole ? kWhole : batch, 0, 0, 0, 0, 0, 0, c.address(*e, SlotRef::input(kLight))};
+    DrawPush push{c.address(*e, head), c.address(*e, SlotRef::input(0, 0, CrowdListCopies)), whole ? kWhole : batch, 0, 0, c.address(*e, SlotRef::input(kLight)), 0, 0, 0, 0};
     push.flags = (nearest ? kNearestFlag : 0) | (under ? kUnderLow : 0) | (all.light && all.shown ? kBoth : 0) | (parted ? kParted : 0) | (solids ? kHides : 0);
     if (!nearest) {
       if (then) push.about = c.address(*e, SlotRef::input(hides, 0, HidesAbout)), push.then = c.handle(*e, SlotRef::input(hides, 0, HidesThen));

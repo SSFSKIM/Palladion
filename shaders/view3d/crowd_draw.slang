@@ -14,11 +14,11 @@ struct Push {
     float* copies;
     uint batch, flags;                          // the batch to draw, or kWhole; kNearest...
     float2* about;                              // what hides, by squares (crowdSquare)
+    uint* light;                                // engine.crowd.light's
     DescriptorHandle<Texture2DMS<float, 4>> solids;  // it itself where nothing moves
     DescriptorHandle<Texture2D<float2>> then;   // and else: for each slice two depths, of its halves; then of what parts the crowd, for two slices each
     DescriptorHandle<Texture2D<float4>> low;    // what the coarse layer adds up to; in fsShut the target
     DescriptorHandle<Texture2D<float2>> parts;  // where nothing moves, in x the depths of what stands in the crowd and lets it through; none above 0: nothing
-    uint* light;                                // engine.crowd.light's
 };
 [[vk::push_constant]] ConstantBuffer<Push> gPush;
 static const uint kWhole = 0xFFFFFFFFu;

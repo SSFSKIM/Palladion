@@ -1833,6 +1833,7 @@ void csGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_G
 void csPlain(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<PLAIN>(gid, lid, i); }
 #endif
 #endif
+#endif
 #ifndef BARE
 void shadeListed<let kind : uint, let again : bool, let places : uint>(uint* from, uint i) {
     if (i >= from[3]) return;
