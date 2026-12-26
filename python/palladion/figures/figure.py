@@ -1142,6 +1142,11 @@ class Figure:
             head, much = self._goes(S, last, middle)[0], float(min(size))
         return S.matrix(arm)[0, :3, 3], float(long[0] if low else long[0] / 2), float(long[1] if low else long[0] / 2), out, np.asarray(head, float), much
 
+    def back_at(self, S):
+        """Which way the chest has its back in a rig that stands so, for one moment."""
+        chest = self.card.body["chest"]
+        return S.matrix(chest)[0, :3, :3] @ self.rig.bones[chest]["rest"][:3, :3].T @ np.array([0.0, 1.0, 0.0])
+
     def reach_at(self, S, side) -> tuple | None:
         """Where a shoulder is of a rig that stands so, for one moment, and how far from it a wrist comes; None where the card names no arm."""
         body, rest = self.card.body, self.rig.bones
@@ -1234,7 +1239,7 @@ class Figure:
 
     @functools.cached_property
     def trunk(self) -> list:
-        """The body between its hips and its shoulders, which its arms keep out of, as balls: `[(a bone, where at rest, how large)]`."""
+        """The body from its hips to its shoulders, which its arms keep out of, as balls: `[(a bone, where at rest, how large)]`; the last two are the shoulders."""
         c, B = self.card, self.rig.bones
         if not {"hips", "chest", "arm"} <= set(c.body):
             return []
@@ -1254,11 +1259,16 @@ class Figure:
             r = min(float(back - front) / 2, wide)
             for x in (0.0,) if wide - r < .3 * r else (r - wide, wide - r):
                 out.append((c.body["chest" if k else "hips"], numpy.array([middle[0] + x, (front + back) / 2, z]), r))
-        return out
+        # From shoulder to shoulder, under the neck: an arm would go through there to what is on the other side.
+        skin = P[(abs(P[:, 2] - high) < .15 * half) & (abs(P[:, 0] - middle[0]) < .3 * half) & (abs(P[:, 1] - middle[1]) < 1.5 * half)]
+        front, back = numpy.quantile(skin[:, 1], (.04, .96)) if len(skin) >= 12 else middle[1] + numpy.array([-.5, .5]) * half
+        out.append((c.body["chest"], numpy.array([middle[0], (front + back) / 2, high]), min(float(back - front) / 2, .65 * half)))
+        return [*out, *((c.body["chest"], p, .4 * half) for p in (a, b))]
 
-    def trunk_at(self, S) -> list:
-        """The same of a rig that stands so, for one moment: `[(where, how large)]`."""
-        return [(self._goes(S, bone, p)[0], r) for bone, p, r in self.trunk]
+    def trunk_at(self, S, side) -> list:
+        """The same of a rig that stands so, for one moment, but for the shoulder that the arm on a side has itself: `[(where, how large)]`."""
+        its = self.trunk[:-2] + self.trunk[-1 if side == "left" else -2:][:1]
+        return [(self._goes(S, bone, p)[0], r) for bone, p, r in its]
 
     @functools.cached_property
     def _leg(self):

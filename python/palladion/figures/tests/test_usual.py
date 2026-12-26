@@ -78,8 +78,8 @@ def test_a_hand_stays_off_the_places_of_a_thing_that_are_for_something_else(hand
     assert ends[0] < 0 < ends[1], ends
 
 
-def _places(shoulder, balls=(), lines=(), toward=(0, 0, 0)):
-    return arms.Places.of([(np.array(shoulder, float), np.array((0, 0, -1.0)), np.array((0, 0, 1.0)), (2.5, 2.5), 0.0, 0.0, np.array(balls, float).reshape(-1, 4), np.array(lines, float).reshape(-1, 7), toward)], 1.0)
+def _places(shoulder, balls=(), lines=(), toward=(0, 0, 0), back=(0, 0, 0)):
+    return arms.Places.of([(np.array(shoulder, float), np.array((0, 0, -1.0)), np.array((0, 0, 1.0)), (2.5, 2.5), 0.0, 0.0, np.array(balls, float).reshape(-1, 4), np.array(lines, float).reshape(-1, 7), toward, back)], 1.0)
 
 
 def test_an_arm_keeps_out_of_a_body_and_from_between_a_face_and_the_camera():
@@ -101,11 +101,18 @@ def test_an_arm_keeps_out_of_a_body_and_from_between_a_face_and_the_camera():
     assert arms.ease(plain, 1.0, zero, one, was=1.5)[1][0, 0] >= by[0, 0]  # it stays nearer to where it was
 
 
+def test_an_upper_arm_goes_neither_behind_its_shoulder_nor_through_the_neck_to_the_other_one():
+    """A left arm that goes to its right (x), its elbow to either side of that."""
+    more = lambda back, by: np.subtract(*(arms.ease(_places((-3.5, 0, 0), back=b), 1.0, np.zeros((1, 3)), np.eye(3)[None], some=[by])[0][0, 0] for b in (back, (0, 0, 0))))  # noqa: E731
+    assert more((0, -1, 0), np.pi / 2) > 3 and more((0, -1, 0), -np.pi / 2) < 1e-9 or more((0, -1, 0), -np.pi / 2) > 3 and more((0, -1, 0), np.pi / 2) < 1e-9
+    assert abs(more((0, 1, 0), np.pi / 2)) < 1  # to its own side it goes behind it a little
+
+
 def test_a_limb_without_an_elbow_has_the_same_reasons():
-    row = (np.array((-3.5, 0, 0)), np.zeros(3), np.array((0, 0, 1.0)), (0.0, 0.0), 0.0, 0.0, np.array([(-.9, 0, 0, .4)]), np.array([(.5, -3, 0, 0, 1, 0, .5)]), (0, 0, 0))
+    row = (np.array((-3.5, 0, 0)), np.zeros(3), np.array((0, 0, 1.0)), (0.0, 0.0), 0.0, 0.0, np.array([(-.9, 0, 0, .4)]), np.array([(.5, -3, 0, 0, 1, 0, .5)]), (0, 0, 0), (0, 0, 0))
     places = arms.Places.of([row, row], 0.0)
     cost, by = arms.ease(places, 1.0, np.zeros((3, 3)), np.repeat(np.eye(3)[None], 3, 0))
-    free, _ = arms.ease(arms.Places.of([(*row[:6], row[6][:0], row[7][:0], row[8])], 0.0), 1.0, np.zeros((1, 3)), np.eye(3)[None])
+    free, _ = arms.ease(arms.Places.of([(*row[:6], row[6][:0], row[7][:0], *row[8:])], 0.0), 1.0, np.zeros((1, 3)), np.eye(3)[None])
     assert cost.shape == (3, 2) and np.all(by == 0) and np.all(cost > free[0, 0] + .5)
 
 

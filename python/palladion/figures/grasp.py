@@ -62,6 +62,8 @@ USUAL, RECKONED = (1.5, 5.0), 10
 #: What it costs that a hand is at a place of a thing that it is to stay off; that a place which works, a hammer's face, a knife's point, a cup's rim, is not on the side of its thumb or its fingertips; and that what has its
 #: weight at the end that works isn't held at the other one.
 LEAVES, WORKS, FAR_END = 2.5, .8, 3.0
+#: How much less the force counts that it takes to carry a tool that is swung.
+LIGHT = .8
 #: From how well fingers lie on a thing on that they are no better there.
 ENOUGH = 3.5
 #: What a hand holds a thing by, if a pose doesn't say it: its palm or a hook, with all fingers, or the pads of thumb and forefinger.
@@ -500,6 +502,12 @@ def _over_opening(task, spots, long: float) -> float:
     return float(((np.where(off > 0, deep, 0.0) > .12 * long).any(1) & (task.field(spots) > 0)).mean())
 
 
+def _swung(task, tip) -> tuple:
+    """How far the end of a thing is from a place that works, and how much of a tool that is swung it is, a hammer, a ladle: how much nearer its weight is to that place than to that end, 1 there."""
+    whole = float(np.linalg.norm(task.field.near - tip, axis=1).max())
+    return whole, max(1 - 2 * float(np.linalg.norm(task.weight - tip)) / max(whole, 1e-9), 0.0)
+
+
 def _dear(task, one, hand, angles: dict, idle: bool = True) -> float:
     """What a way of having a thing costs besides how it was found: its effort, bones that go through a skin, fingers that touch nothing."""
     joints = {f: places(hand, f, np.asarray(a, float)[None])[0] for f, a in angles.items()}
@@ -508,7 +516,8 @@ def _dear(task, one, hand, angles: dict, idle: bool = True) -> float:
     b = np.concatenate([roots, roots[1:], *(j[1:] for j in joints.values())])
     t = one.of_thing(np.concatenate([a, b]))[0]
     much, hangs = effort(task, one, hand, angles)
-    cost = 2.5 * much + 1.5 * float(task.field.through(t[:len(a)], t[len(a):]).sum()) + 6 * float(np.maximum(.8 * _thick(hand) - task.field(one.of_thing(roots[None])), 0.0).sum()) / _long(hand)
+    swung = 0.0 if task.tips is None else min(2 * float(np.mean([_swung(task, tip)[1] for tip in task.tips])), 1.0)  # its weight, far from the hand, is what one wants of it
+    cost = 2.5 * much * (1 - LIGHT * swung) + 1.5 * float(task.field.through(t[:len(a)], t[len(a):]).sum()) + 6 * float(np.maximum(.8 * _thick(hand) - task.field(one.of_thing(roots[None])), 0.0).sum()) / _long(hand)
     for f, j in joints.items():
         spots, thick = one.of_thing(np.concatenate(_spots(j[None]), 1)), hand.flesh[f][1]
         off = task.field(spots)
@@ -618,8 +627,8 @@ def _as_usual(task, hand, ways, free: float) -> tuple | None:
             way = rows.at + tip @ rows.L - (.8 * long, 0.0, .2 * long)
             off = np.linalg.norm(way, axis=1)
             more = more + WORKS * np.maximum(.35 - way @ (.7, .7 * usual._thumb_side(hand), 0.0) / np.maximum(off, 1e-9), 0.0) * np.minimum(off / long, 1.0) / len(task.tips)
-            whole = float(np.linalg.norm(task.field.near - tip, axis=1).max())
-            more = more + FAR_END * max(1 - 2 * float(np.linalg.norm(task.weight - tip)) / max(whole, 1e-9), 0.0) * np.maximum(1 - off / (.8 * whole), 0.0) / len(task.tips)
+            whole, swung = _swung(task, tip)
+            more = more + FAR_END * swung * np.maximum(1 - off / (.8 * whole), 0.0) / len(task.tips)
         if at_ease:
             return more
         v = _vector(rows.L)

@@ -974,13 +974,13 @@ class Figure(Hands, Posable, SpaceHandle):
 
     def _arm_there(self, hand: str, shape, S, to) -> tuple | None:
         """The arm of a hand in a rig that stands so, with the hand near a place: where its shoulder is, which way its elbow usually goes out, how long its two parts are, what it keeps out of and between which faces and
-        the camera it does (`arms.Places`), all in the figure's own space. Of a limb of many bones its last one before the hand, from where it comes however the hand is turned."""
+        the camera it does, and where its chest has its back (`arms.Places`), all in the figure's own space. Of a limb of many bones its last one before the hand, from where it comes however the hand is turned."""
         F, to = self.plain, np.asarray(to, float)
         if hand not in F.wrists:
             if (arm := F.arm_at(S, shape.side, to)) is None:
                 return None
             shoulder, upper, lower, out, head, room = arm
-            balls = [(p, r) for p, r in F.trunk_at(S) if np.linalg.norm(to - p) > r + .5 * grasp._long(shape)] + [(head, room)] * (room > 0)
+            balls = [(p, r) for p, r in F.trunk_at(S, shape.side) if np.linalg.norm(to - p) > r + .5 * grasp._long(shape)] + [(head, room)] * (room > 0)
         else:
             shoulder, upper, lower, out, head, room, balls = S.matrix(F.chains[hand].limb.bones[-2])[0, :3, 3], 0.0, 0.0, np.zeros(3), np.zeros(3), 0.0, []
         A, b = self._stands_at()
@@ -992,7 +992,7 @@ class Figure(Hands, Posable, SpaceHandle):
         if (camera := once((self._itself, "camera"), lambda: _camera_now(self._itself))) is not None:
             camera = inv @ (camera - b)
             lines = [(p, T.unit((camera - p)[None])[0], .7 * r) for p, r in [(head, room)] * (room > 0) + heads]
-        return shoulder, out, (upper, lower), np.array([[*p, r] for p, r in balls]).reshape(-1, 4), np.array([[*p, *w, r] for p, w, r in lines]).reshape(-1, 7)
+        return shoulder, out, (upper, lower), np.array([[*p, r] for p, r in balls]).reshape(-1, 4), np.array([[*p, *w, r] for p, w, r in lines]).reshape(-1, 7), np.zeros(3) if hand in F.wrists else F.back_at(S)
 
     def _heads(self) -> list:
         """Where the heads of the other figures on the stage are at this line of the script, and how much room each takes: `[(where, how much)]`."""
@@ -1012,9 +1012,9 @@ class Figure(Hands, Posable, SpaceHandle):
         if hand not in self._controls.hands or (arm := self._arm_there(hand, shape, S, wrist + turn @ (.65 * grasp._long(shape), 0, 0))) is None:
             return {}
         self._elbows.add((hand, t))
-        shoulder, out, long, balls, lines = arm
+        shoulder, out, long, balls, lines, behind = arm
         up = T.unit(np.linalg.solve(self._stands_at()[0], (0.0, 0.0, 1.0))[None])[0]
-        places = arms.Places.of([(shoulder, out, up, long, 0.0, 0.0, balls, lines, (0.0, 0.0, 0.0))], 1.0 if shape.side == "left" else -1.0).about(wrist).turned(turn)
+        places = arms.Places.of([(shoulder, out, up, long, 0.0, 0.0, balls, lines, (0.0, 0.0, 0.0), behind)], 1.0 if shape.side == "left" else -1.0).about(wrist).turned(turn)
         before = max(((u, by) for (h, u), by in self._goes_round.items() if h == hand and u < t), default=(0.0, None))[1]
         by = float(arms.ease(places, grasp._long(shape), np.zeros((1, 3)), np.eye(3)[None], was=before)[1][0, 0])
         self._goes_round[hand, t] = by
@@ -1242,8 +1242,8 @@ class Figure(Hands, Posable, SpaceHandle):
         last, of, tip, aimed, inv, round_ = None, None, np.zeros(3), np.eye(3), np.linalg.inv(self._stands_at()[0]), None
         points = self._points_of(thing)
         if takes is not None and (arm := self._arm_there(hand, shape, ahead.then(late(hand, t), by_then)[1], takes)) is not None:
-            shoulder, way, long, balls, lines = arm
-            out.append((shoulder, way, up, long, 0.0, t, balls, lines, takes, np.eye(3)))
+            shoulder, way, long, balls, lines, behind = arm
+            out.append((shoulder, way, up, long, 0.0, t, balls, lines, takes, np.eye(3), np.zeros(3), behind))
         for u in sorted(u for u in plain if t < u <= until) if hand in self._controls.hands or hand in F.wrists else ():
             says = plain[u]
             told, way = self._tips.get((hand, u), (None, None))
@@ -1266,7 +1266,7 @@ class Figure(Hands, Posable, SpaceHandle):
             p = np.asarray(F.where(g, S, values), float)[0] + [values.get((hand, ("by", g, i)), 0.0) for i in range(3)]
             if (arm := self._arm_there(hand, shape, S, p)) is None:
                 continue
-            shoulder, way, long, balls, lines = arm
+            shoulder, way, long, balls, lines, behind = arm
             about, was = (turned(*(float(v.get((hand, k), 0.0)) for k in ("turn", "nod", "tilt")))[0] for v in (values, {**start, **plain[t]}))
             stood = T.unit((inv @ np.array(holding.turned((by_then.get((of, hand)) or of.now())[1], (0.0, 0.0, 1.0)), float))[None])[0] if round_ is not None else up
             left, there = None, np.zeros(3)
@@ -1279,7 +1279,7 @@ class Figure(Hands, Posable, SpaceHandle):
                 dear = dear + arms.thing_in_way(points @ back.T + q, balls[np.linalg.norm(balls[:, :3] - p, axis=1) > 1.3 * balls[:, 3]], lines, grasp._long(shape))
                 if left is not None:
                     dear = dear + _on_whose_side(back @ left, there)
-                out.append((shoulder, way, up, long, dear + turns[2] * (1 - float(back @ stood @ up)), u, balls, lines, q, back, there))
+                out.append((shoulder, way, up, long, dear + turns[2] * (1 - float(back @ stood @ up)), u, balls, lines, q, back, there, behind))
         return arms.Places.of([_turned_back(*row) for row in out], 0.0 if hand in F.wrists else 1.0 if shape.side == "left" else -1.0)
 
     def _points_of(self, thing) -> np.ndarray:
@@ -1450,7 +1450,7 @@ class Figure(Hands, Posable, SpaceHandle):
         taken. `to`: to whom it is held out, `(who, the thing's `holding`, how the hand has it)`: what is left to that one is on that one's side."""
         if (there := self._there(hand, shape, turn, stands)) is None or (arm := self._arm_there(hand, shape, there[0], there[1])) is None:
             return turn
-        (_, p, its, about), (shoulder, way, long, balls, lines), up = there, arm, T.unit(np.linalg.solve(self._stands_at()[0], (0.0, 0.0, 1.0))[None])[0]
+        (_, p, its, about), (shoulder, way, long, balls, lines, behind), up = there, arm, T.unit(np.linalg.solve(self._stands_at()[0], (0.0, 0.0, 1.0))[None])[0]
         rows, left, goes = [], None, np.zeros(3)
         if to is not None:
             left, goes = self._to_whom(to[0], to[1], p, lambda v: np.array(holding.turned(to[2][3:], tuple(v)), float) @ shape.frame)
@@ -1461,7 +1461,7 @@ class Figure(Hands, Posable, SpaceHandle):
                 dear = dear + _on_whose_side(to_ @ left, goes)
             if points is not None:  # the thing's, from the wrist and as the hand has them
                 dear = dear + arms.thing_in_way(p + (points - by) @ shape.frame @ to_.T, balls_, lines, grasp._long(shape))
-            rows.append(_turned_back(shoulder, way, up, long, dear + round_[2] * (1 - float(to_ @ (stood @ shape.frame) @ up)), k, balls, lines, p, to_, goes))
+            rows.append(_turned_back(shoulder, way, up, long, dear + round_[2] * (1 - float(to_ @ (stood @ shape.frame) @ up)), k, balls, lines, p, to_, goes, behind))
         cost, _ = arms.ease(arms.Places.of(rows, 0.0 if hand in self.plain.wrists else 1.0 if shape.side == "left" else -1.0), grasp._long(shape), (by @ shape.frame)[None], np.eye(3)[None])
         return (round_[0][int(cost[0].argmin())] @ its)[:, [0, 2]].T.ravel() * np.tile((1, -1, 1), 2)
 
@@ -1860,10 +1860,10 @@ def _on_whose_side(left, there) -> float:
     return TO_WHOM * (min(much, 1.0) - float(left @ there) / max(much, 1.0))
 
 
-def _turned_back(shoulder, out, up, long, dear, which, balls, lines, q, back, toward=(0.0, 0.0, 0.0)) -> tuple:
+def _turned_back(shoulder, out, up, long, dear, which, balls, lines, q, back, toward, behind) -> tuple:
     """A row of `arms.Places` from a thing's own place `q` there, turned back by what that is turned."""
     return ((shoulder - q) @ back, out @ back, up @ back, long, dear, which, np.concatenate([(balls[:, :3] - q) @ back, balls[:, 3:]], 1),
-            np.concatenate([(lines[:, :3] - q) @ back, lines[:, 3:6] @ back, lines[:, 6:]], 1), np.asarray(toward, float) @ back)
+            np.concatenate([(lines[:, :3] - q) @ back, lines[:, 3:6] @ back, lines[:, 6:]], 1), np.asarray(toward, float) @ back, behind @ back)
 
 
 def _camera_now(f):

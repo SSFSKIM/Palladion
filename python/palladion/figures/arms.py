@@ -1,7 +1,7 @@
 """An arm that brings a hand to a place, turned so: how easy it has that, and to which side its elbow goes.
 
 A hand and its elbow are chosen together. A wrist bends to the palm and to the back of the hand, less to a side; the lower arm rolls from palm up to
-palm down and no further; the upper arm hangs rather than that it is raised. Between shoulder and wrist the elbow can only go round in a circle, so all places on that are tried, and
+palm down and no further; the upper arm hangs rather than that it is raised, and goes neither far behind its shoulder nor through the chest to the other one. Between shoulder and wrist the elbow can only go round in a circle, so all places on that are tried, and
 an arm keeps out of its own body and face, out of the head of who is beside it, and from between a face and who looks at that, the camera."""
 
 from __future__ import annotations
@@ -16,6 +16,8 @@ ROUND_TO = np.linspace(-1.5, 1.5, 13)
 BENT, ASIDE, ROLLED, ROUND, RAISED = 1.5, 3.5, 2.2, .22, 1.3
 #: How far each of these is easy, in radians.
 EASY_BENT, EASY_ASIDE, EASY_ROLLED = .25, .15, .9
+#: That an upper arm goes further behind its shoulder than one does: by the square of what it is over a share of its length, one where it is level and as much more as it hangs, and less by how much it goes to the other side.
+BEHIND, BEHIND_TO = 6.0, (.45, .40, 1.2)
 #: What a hand's length more than the arm is long costs, one that the arm is in a body, and that it hides a face altogether.
 OUT_OF_REACH, IN_WAY, HIDES = 6.0, 2.5, 1.2
 #: That an elbow goes round from where it was in the pose before; and that who holds a thing out has the hand on the other's side of it.
@@ -25,7 +27,7 @@ THICK = .16
 #: Spots of an arm: along the upper one from the shoulder, along the lower one from the elbow, and along the hand from the wrist, by hands' lengths.
 UPPER, LOWER, HAND = (.55, .8, 1.0), (.3, .6, .9), (.5, 1.1, 1.7)
 #: How many balls and lines at most a place has.
-BALLS, LINES = 12, 3
+BALLS, LINES = 16, 3
 
 
 @dataclass
@@ -41,28 +43,29 @@ class Places:
     balls: np.ndarray  # n x BALLS x 4, what the arm keeps out of, and how large
     lines: np.ndarray  # n x LINES x 7, a face, the way from it to the camera, and how large the face is
     toward: np.ndarray  # n x 3, the way to whom it is held out there, or nothing: the hand is on the other side of it
+    back: np.ndarray  # n x 3, where the chest has its back; nothing for what has none
     side: float = 1.0  # a left arm's or a right one's, -1; 0 of a limb that has no such elbow
 
     @classmethod
     def of(cls, rows, side: float) -> "Places | None":
-        """From rows `(shoulder, out, up, (upper, lower), dear, which, balls, lines, toward)`."""
+        """From rows `(shoulder, out, up, (upper, lower), dear, which, balls, lines, toward, back)`."""
         if not rows:
             return None
         many = lambda v, n, k: np.concatenate([np.reshape(v, (-1, k))[:n], np.zeros((max(n - len(v), 0), k))])  # noqa: E731
-        a, b, c, d, e, f, g, h, i = zip(*rows)
-        return cls(*(np.array(v, float) for v in (a, b, c, d, e, f)), np.array([many(v, BALLS, 4) for v in g]), np.array([many(v, LINES, 7) for v in h]), np.array(i, float), side)
+        a, b, c, d, e, f, g, h, i, j = zip(*rows)
+        return cls(*(np.array(v, float) for v in (a, b, c, d, e, f)), np.array([many(v, BALLS, 4) for v in g]), np.array([many(v, LINES, 7) for v in h]), np.array(i, float), np.array(j, float), side)
 
     def __len__(self):
         return len(self.which)
 
     def __getitem__(self, i) -> "Places":
-        return replace(self, **{k: getattr(self, k)[i] for k in ("shoulder", "out", "up", "long", "dear", "which", "balls", "lines", "toward")})
+        return replace(self, **{k: getattr(self, k)[i] for k in ("shoulder", "out", "up", "long", "dear", "which", "balls", "lines", "toward", "back")})
 
     def turned(self, L) -> "Places":
         """The same for a hand that is another way round, `p @ L`."""
         balls, lines = self.balls.copy(), self.lines.copy()
         balls[..., :3], lines[..., :3], lines[..., 3:6] = balls[..., :3] @ L, lines[..., :3] @ L, lines[..., 3:6] @ L
-        return replace(self, shoulder=self.shoulder @ L, out=self.out @ L, up=self.up @ L, toward=self.toward @ L, balls=balls, lines=lines)
+        return replace(self, shoulder=self.shoulder @ L, out=self.out @ L, up=self.up @ L, toward=self.toward @ L, back=self.back @ L, balls=balls, lines=lines)
 
     def about(self, p) -> "Places":
         """The same from another place of the thing."""
@@ -72,10 +75,10 @@ class Places:
         return replace(self, shoulder=self.shoulder - p, balls=balls, lines=lines)
 
     def rounded(self, digits: int = 7) -> "Places":
-        return replace(self, **{k: np.round(getattr(self, k), digits) for k in ("shoulder", "out", "up", "long", "dear", "which", "balls", "lines", "toward")})
+        return replace(self, **{k: np.round(getattr(self, k), digits) for k in ("shoulder", "out", "up", "long", "dear", "which", "balls", "lines", "toward", "back")})
 
     def bytes(self) -> bytes:
-        return b"".join(np.ascontiguousarray(getattr(self, k)).tobytes() for k in ("shoulder", "out", "up", "long", "dear", "which", "balls", "lines", "toward")) + str((self.balls.shape, self.side)).encode()
+        return b"".join(np.ascontiguousarray(getattr(self, k)).tobytes() for k in ("shoulder", "out", "up", "long", "dear", "which", "balls", "lines", "toward", "back")) + str((self.balls.shape, self.side)).encode()
 
 
 def ease(places: Places, long: float, at, L, clear: bool = True, some=ROUND_TO, was: float | None = None) -> tuple:
@@ -108,6 +111,11 @@ def ease(places: Places, long: float, at, L, clear: bool = True, some=ROUND_TO, 
         palm = np.array([0, 0, 1.0]) - v[..., 2:] * v
         roll = np.abs(np.arctan2((np.cross(h, palm) * v).sum(-1), (h * palm).sum(-1)))
         cost = BENT * np.maximum(bend - EASY_BENT, 0.0) ** 2 + ASIDE * np.maximum(aside - EASY_ASIDE, 0.0) ** 2 + ROLLED * np.maximum(roll - EASY_ROLLED - .8 * (1 - np.minimum(s, 1.0)), 0.0) ** 2
+        behind = turn(places.back)
+        across = np.cross(up, behind) * places.side  # to the other side
+        level, on, over_ = BEHIND_TO
+        far_back = (u * behind[:, :, None]).sum(-1) - level - on * np.maximum(-(u * up[:, :, None]).sum(-1), 0.0) + over_ * np.maximum((u * across[:, :, None]).sum(-1), 0.0)
+        cost = cost + BEHIND * np.maximum(far_back, 0.0) ** 2 * (np.abs(places.back).sum(1) > 0)[:, None]
         cost = cost + RAISED * np.maximum((u * up[:, :, None]).sum(-1) + .5, 0.0) + ROUND * by * by
     else:
         cost = BENT * np.maximum(np.arccos(np.clip(v[..., 0], -1, 1)) - EASY_BENT, 0.0) ** 2
