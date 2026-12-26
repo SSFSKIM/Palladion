@@ -32,6 +32,7 @@ struct Arrives {
     float share[9];
     float4 part, a, b;
     float weight;
+    uint uneven;  // the parts in which the places about it differ in the key itself, where that is looked at
 };
 void add(inout Arrives o, uint4 shares, uint4 round, float weight) {
     [ForceUnroll] for (uint k = 0; k < 9; ++k) o.share[k] += weight * float(shares[k / 3u] >> (10u * (k % 3u)) & 1023u) * (1.0 / 1023.0);
@@ -49,15 +50,28 @@ Arrives readKey(Keep* f, uint key, DescriptorHandle<Texture2D<uint2>> plane, Des
     if (!placed(f, key, draw, point, normal, at, flat, px, side)) return o;
     const int2 size = int2(f->key[key].camera.width, f->key[key].camera.height);
     const float2 t = px - .5, base = floor(t), w = t - base;
+    const float even = f->level[6].x;
+    float low[13], high[13];
+    if (even > 0.0) for (uint k = 0; k < 13u; ++k) { low[k] = 2.0; high[k] = -2.0; }
     for (uint i = 0; i < 4; ++i) {
         const int2 d = int2(i & 1u, i >> 1), q = clamp(int2(base) + d, 0, size - 1);
         const float2 one = select(d == 1, w, 1.0 - w);
         const float weight = max(one.x * one.y, 1e-3);
         const uint2 kk = plane.Load(int3(q, 0));
         if (kk.y >> 28 == 0u || !same(f, key, kk, q, at, flat, side)) continue;
-        add(o, shares.Load(int3(q, 0)), round.Load(int3(q, 0)), weight);
+        const uint4 theirs = shares.Load(int3(q, 0)), sky = round.Load(int3(q, 0));
+        add(o, theirs, sky, weight);
+        if (even > 0.0) {
+            const float4 part = float4(floats(sky.x), floats(sky.y));
+            for (uint k = 0; k < 13u; ++k) {
+                const float value = k < 9u ? float(theirs[k / 3u] >> (10u * (k % 3u)) & 1023u) * (1.0 / 1023.0) : part[k - 9u];
+                low[k] = min(low[k], value);
+                high[k] = max(high[k], value);
+            }
+        }
     }
     if (o.weight < .02) return (Arrives)0;
+    if (even > 0.0) for (uint k = 0; k < 13u; ++k) if (high[k] - low[k] > even) o.uneven |= 1u << min(k, 9u);
     const float by = 1.0 / o.weight;
     [ForceUnroll] for (uint k = 0; k < 9; ++k) o.share[k] *= by;
     o.part *= by;
@@ -105,6 +119,7 @@ uint keep(int2 p, uint level, uint first, uint second, uint before) {
     const uint count = surfaceCount(v, p);
     bool every = count != 0u;
     uint off = 0u, passed = 0u;
+    float rough = level == 0u ? 0.0 : g.kept.Load(p).x;
     for (uint n = 0; n < count; ++n) {
         const Surface s = surfaceAt(v, p, n);
         if (!s.lit) continue;
@@ -116,6 +131,13 @@ uint keep(int2 p, uint level, uint first, uint second, uint before) {
             if (a.weight > 0.0 && b.weight > 0.0) {
                 const float t = f->level[level].x;
                 const uint parts = uint(f->level[7].y);  // that are looked at
+                const uint uneven = (a.uneven | b.uneven) & parts;
+                if (uneven != 0u) {  // the finished form would ask the key itself more finely there
+                    if (level == 0u) rough = .25;
+                    off |= uneven;
+                    passed |= passedBy(a, b, f->least) & (parts | parts << 10);
+                    continue;
+                }
                 off |= apart(a, b, f->threshold) & parts;
                 passed |= passedBy(a, b, f->least) & (parts | parts << 10);
                 if (off != 0u) continue;
@@ -149,7 +171,7 @@ uint keep(int2 p, uint level, uint first, uint second, uint before) {
     }
     every = every && off == 0u;
     // Not taken: which parts the last and nearest two differ in, or were passed over there.
-    g.kept.Store(p, float4(0, float(off != 0u ? off : before), 0, every ? 1.0 + float(level) : 0.0));
+    g.kept.Store(p, float4(rough, float(off != 0u ? off : before), 0, every ? 1.0 + float(level) : 0.0));
     return passed;
 }
 static const uint kBetween = 1u << 11;  // the keys agree, and those about it don't
@@ -285,7 +307,7 @@ void csSettle(uint3 id : SV_DispatchThreadID, uint3 tile : SV_GroupID) {
     if (any(id.xy >= uint2(g.f->width, g.f->height)) || g.f->level[level].y <= 0.0) return;
     const float4 o = g.kept.Load(int2(id.xy));
     const uint bits = uint(o.a + .5) == level + 1u ? atTile(level, 0u, tile.xy) : 0u;
-    if (bits != 0u) g.kept.Store(int2(id.xy), float4(0, float(bits | kBetween), 0, 0));
+    if (bits != 0u) g.kept.Store(int2(id.xy), float4(o.x, float(bits | kBetween), 0, 0));
 }
 
 // The frame's own light at one place in 4 x 4, against what was read there. A tile whose witnesses speak against it is the frame's own.
@@ -557,5 +579,61 @@ void csProve(uint3 id : SV_DispatchThreadID) {
         if (k < 9u ? k >= f->casting : v.hasRound == 0u) continue;
         const uint which = (truth >> k & 1u) | (closed >> k & 1u) << 1 | (passed >> k & 1u) << 2;
         InterlockedAdd(v.words[(goes ? 80u : 0u) + 8u * k + which], 1u);
+    }
+}
+
+// Of the places that the frame has to ask: whether every second one in each direction would do, by the frame's own light at all of them.
+struct CoarsePush {
+    uint* words;      // 10 x 4
+    DescriptorHandle<Texture2D<uint2>> k;
+    DescriptorHandle<Texture2D<float4>> kept;
+    DescriptorHandle<Texture2D<uint>> own0;
+    DescriptorHandle<Texture2D<uint>> own1;
+    DescriptorHandle<Texture2D<uint>> own2;
+    DescriptorHandle<Texture2D<float4>> part;
+    uint width, height, casting, hasRound;
+    float by;
+    uint pad;
+};
+[[vk::push_constant]] ConstantBuffer<CoarsePush> w;
+float4 ownAt(int2 p, uint part) {
+    if (part == 9u) return w.part.Load(int3(p, 0));
+    const uint own = part < 3u ? w.own0.Load(int3(p, 0)) : part < 6u ? w.own1.Load(int3(p, 0)) : w.own2.Load(int3(p, 0));
+    return float(own >> 10u * (part % 3u) & 1023u) / 1023.0;
+}
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csCoarse(uint3 id : SV_DispatchThreadID) {
+    const int2 p = int2(id.xy), size = int2(w.width, w.height);
+    if (any(p >= size)) return;
+    const uint2 kk = w.k.Load(int3(p, 0));
+    const float4 kept = w.kept.Load(int3(p, 0));
+    if (kk.y >> 28 == 0u || kept.a > 0.0) return;
+    const uint off = uint(kept.y + .5);
+    const int2 first = p & ~1;
+    const float2 t = float2(p - first) * .5;
+    bool alike = kk.y >> 28 == 1u;
+    for (uint i = 0; i < 4; ++i) {
+        const uint2 there = w.k.Load(int3(min(first + int2(i & 1u, i >> 1) * 2, size - 1), 0));
+        if (there.y >> 28 != 1u || abs(asfloat(there.x) - asfloat(kk.x)) > .02 * abs(asfloat(kk.x)) || dot(fromOctahedral(there.y & 0xfffffffu, 14), fromOctahedral(kk.y & 0xfffffffu, 14)) < .9) alike = false;
+    }
+    for (uint k = 0; k < 10u; ++k) {
+        if (k < 9u ? k >= w.casting : w.hasRound == 0u) continue;
+        if ((off >> k & 1u) == 0u && (off & kUnseen) == 0u) continue;
+        InterlockedAdd(w.words[4u * k], 1u);
+        if (!alike) continue;
+        InterlockedAdd(w.words[4u * k + 1u], 1u);
+        float4 low = 2.0, high = -2.0, sum = 0.0;
+        for (uint i = 0; i < 4; ++i) {
+            const int2 d = int2(i & 1u, i >> 1);
+            const float4 v4 = ownAt(min(first + d * 2, size - 1), k);
+            const float2 one = select(d == 1, t, 1.0 - t);
+            low = min(low, v4);
+            high = max(high, v4);
+            sum += one.x * one.y * v4;
+        }
+        if (any(high - low > w.by)) continue;
+        InterlockedAdd(w.words[4u * k + 2u], 1u);
+        if (any(abs(sum - ownAt(p, k)) > w.by)) InterlockedAdd(w.words[4u * k + 3u], 1u);
     }
 }
