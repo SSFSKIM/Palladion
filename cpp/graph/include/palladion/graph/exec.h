@@ -210,7 +210,7 @@ struct PlanContext {
 /// The readback slots one judged point names (its judge's `words`).
 inline constexpr std::size_t kMaxReadbacksPerPoint = 8;
 /// The capacities one fragment names (a Judgement's entries: each reported once, at its largest demand).
-inline constexpr std::size_t kMaxCapacitiesPerFragment = 8;
+inline constexpr std::size_t kMaxCapacitiesPerFragment = 10;
 
 /// A repetition axis. A maximal run of consecutive pass templates with the same axis repeats as a whole (for each band:
 /// every template of the run, in order), so a loop body keeps its order.

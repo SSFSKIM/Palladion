@@ -111,6 +111,8 @@ inline void require_drawable(const W::RenderSettings* s, const dl::PackageFrames
 void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 /// The same of the look, where the request names one.
 void set_look(schema::PresetSettingsT& settings, const W::RenderSettings* s);
+/// The same of where what moves is developed place by place, where the request says it.
+void set_moving_places(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 /// The same of the output.
 void set_output(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 /// `opening`: with one step, whatever shutter the request has.

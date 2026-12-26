@@ -15,7 +15,7 @@ struct CompositePush {
     uint flags;    // eight bits of flags, eight of view transform, sixteen of shutter steps
     uint lo;
     uint hi;
-    uint pad;
+    uint rest;     // where the runs' other places lie (compose_common.slang)
     DescriptorHandle<Texture2D<float4>> ow;
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<uint>> edge;
@@ -52,7 +52,7 @@ void compose<let single : bool>(uint3 tid, uint3 gid) {
         held = block == 0u;
         slot = held ? 0u : (block - 1u) * 64u + (xy.y % 8u) * 8u + xy.x % 8u;
         if (first && ((!held && any(xy >= extent)) || ((g.flags & EMPTY) != 0u && all(xy == 0u))))
-            storeRun<single>(slot, (Run)0);
+            storeRun<single>(slot, noRun());
     }
     if (any(xy >= extent)) return;
     if (first && (g.flags & IDS) != 0u) {
@@ -64,43 +64,19 @@ void compose<let single : bool>(uint3 tid, uint3 gid) {
     if (held && !last) return;
     uint4 raw = uint4(0u);
     if ((g.flags & HAS_OVERLAY) != 0u) raw = overlayRecord(g.overlay, g.overlayTiles, xy, extent.x);
-    OverlayRec ov = unpackOverlay(raw);
-    float4 ow;
-    float3 s;
-    View view = {g.samples, g.records, g.flags & HAS_VIEW, g.ow, g.s, g.edge};
-    contribution(view, xy, ov, ow, s);
-
-    Run run;
-    run.ow = ow;
-    run.s = float4(s, 1);
-    run.closed = float4(0);
-    run.overlay = raw;
-    if (held) {
-        // All inputs hold here. Keep the order of additions, even across repeated views.
-        for (uint j = 1u; j < steps(); ++j) {
-            run.ow += ow;
-            run.s += float4(s, 1);
-        }
-    } else if (!first && single) {
-        OpenRun open = ((OpenRun*)g.runs)[slot];
-        run.ow = open.ow + ow;
-        run.s = open.s + float4(s, 1);
-    } else if (!first) {
-        Run prev = g.runs[slot];
-        run.closed = prev.closed;
-        if (any(prev.overlay != raw)) {
-            run.closed.xyz += (prev.s.w / float(steps())) * closeRun(prev.ow, prev.s, unpackOverlay(prev.overlay));
-        } else {
-            run.ow = prev.ow + ow;
-            run.s = prev.s + float4(s, 1);
-        }
+    const View view = {g.samples, g.records, g.flags & HAS_VIEW, g.ow, g.s, g.edge};
+    const Places step = contribution(view, xy, sampleShares(unpackOverlay(raw)));
+    Open run;
+    if (first || held) run = opened(step, raw);
+    else {
+        run = loadRun<single>(slot, raw, 1u);
+        next(run, step, raw, single);
     }
-    if (last) {
-        float3 color = run.closed.xyz + (run.s.w / float(steps())) * closeRun(run.ow, run.s, ov);
-        g.picture[xy] = float4(color, 1);
-    } else {
-        storeRun<single>(slot, run);
-    }
+    // Where all inputs hold, as many additions as elsewhere.
+    if (held)
+        for (uint j = 1u; j < steps(); ++j) next(run, step, raw, true);
+    if (last) g.picture[xy] = float4(finished(run), 1);
+    else storeRun<single>(slot, run);
 }
 
 [shader("compute")]
