@@ -1179,7 +1179,7 @@ class _Emitter:
                 by_normal = [m for m in n.maps if m.kind == "normal"]
                 laid = n.maps or n.shader is not None
                 skin = (n.uvs, n.uvs2, n.tangents if by_normal or n.shader is not None else None) if laid else (None, None, None)
-                skin += (n.values if n.color_by is not None and n.color_by.value == "vertex" else None,
+                skin += (n.values if n.shader is not None or n.color_by is not None and n.color_by.value == "vertex" else None,
                          None if n.colors is None else n.colors.astype(np.float32))
                 made = bool(by_normal and n.tangents is None and (n.uvs, n.uvs2)[by_normal[0].uv_set] is not None)
                 # of arrays that the scene's nodes keep alive
@@ -1283,7 +1283,15 @@ class _Emitter:
             fb.TrackerStart(b)
             return fb.NodeKind.Tracker, fb.TrackerEnd(b)
         if isinstance(n, N.Density):
+            if n.shader is not None and id(n.shader) not in self.node_index:
+                raise SceneInvalid(self._absent("the shader of a thing in space", n.shader), n.site)
             fb.DensityStart(b)
+            if n.shader is not None:
+                fb.DensityAddShader(b, self.node_index[id(n.shader)])
+                fb.DensityAddDetail(b, n.detail)
+                if n.box is not None:
+                    fb.DensityAddLow(b, fb.CreateVec3(b, *n.box[0]))
+                    fb.DensityAddHigh(b, fb.CreateVec3(b, *n.box[1]))
             fb.DensityAddKind(b, n.density_kind)
             fb.DensityAddCovers(b, n.covers)
             if n.core is not None:

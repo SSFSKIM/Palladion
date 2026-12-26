@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -15,6 +16,7 @@
 #include "palladion/render/loop/finish.h"
 #include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/glow.h"
+#include "palladion/scene/hashes.h"
 #include "raster_frames.h"
 
 namespace palladion::render::view3d::raster_test {
@@ -35,6 +37,7 @@ struct Cube {
   scene::Vec4 colour;  // display-linear; shown as it is
   bool lit = false;    // or, where no lamp is, black but for what it
   scene::Vec3 sends{};  // sends out itself
+  bool card = false;    // its near side alone, as a drawing in space: where that is all of it that shows
 };
 const scene::Vec3 kBackground{.13f, .27f, .41f};
 struct AirShot {
@@ -43,6 +46,12 @@ struct AirShot {
   bool ortho = false;
   U width = 160, height = 90;
   scene::Vec3 ground = kBackground;
+  // Of a blurred frame: how far within the shutter the camera turns and goes, and the first thing in the air goes and turns.
+  U steps = 1;
+  double pan = 0;
+  D3 dolly{}, drift{};
+  double spin = 0;
+  int instant = -1;  // of the steps, this alone
 };
 constexpr double kEye = 9, kFov = .9, kFar = 100, kOrtho = 8.1;  // so that no cube ends right at a sample
 
@@ -59,6 +68,14 @@ scene::Density density(Kind kind, bool covers, schema::RadiometricDomain domain,
   d.kind = kind, d.covers = covers, d.domain = domain, d.color = colour, d.amount = amount, d.shape = {a, 0}, d.pose = {pose};
   return d;
 }
+// Balls that add up to no more than one, for a kernel to walk through; `divide`: how many pixels a line of sight has, a side.
+scene::Density cloud(schema::RadiometricDomain domain, scene::Vec3 colour, float amount, std::vector<scene::Cloud::Ball> balls, float divide = 1, scene::Pose pose = placed({}, {1, 1, 1})) {
+  auto c = std::make_shared<scene::Cloud>();
+  c->balls = std::move(balls), c->hash = scene::cloud_hash(*c);
+  auto d = density(Kind::Cloud, true, domain, colour, amount, pose, divide);
+  d.cloud = std::move(c);
+  return d;
+}
 scene::Pose upward(double y) {  // the third axis up, as a haze's height wants it
   scene::Pose p;
   p.turn = {1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1};
@@ -73,10 +90,25 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
   v.frame_size = {8.f * float(s.width) / float(s.height), 8.f};
   if (std::ranges::any_of(s.air, [](const auto& a) { return a.domain == kScene; })) v.look = schema::Look::Vivid;
   v.exposure_ev100 = float(-std::log2(1.2));  // a radiance of one is one
-  v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -float(kEye), 1}, s.ortho ? schema::Projection::Orthographic : schema::Projection::Perspective,
-                     s.ortho ? 0 : float(kFov), s.ortho ? float(kOrtho) : 0, .1f, float(kFar)});
+  const U first = s.instant < 0 ? 0 : U(s.instant), end = s.instant < 0 ? s.steps : first + 1;
+  const auto when = [&](U k) { return s.steps == 1 ? 0 : (k + .5) / s.steps - .5; };
+  for (U k = first; k < end; ++k) {
+    const double t = when(k), c = std::cos(t * s.pan), q = std::sin(t * s.pan);
+    const D3 eye = t * s.dolly + D3{0, 0, kEye};
+    v.steps.push_back({{float(c), 0, float(-q), 0, 0, 1, 0, 0, float(q), 0, float(c), 0, float(-(c * eye[0] + q * eye[2])), float(-eye[1]), float(q * eye[0] - c * eye[2]), 1},
+                       s.ortho ? schema::Projection::Orthographic : schema::Projection::Perspective, s.ortho ? 0 : float(kFov), s.ortho ? float(kOrtho) : 0, .1f, float(kFar)});
+  }
   b.view(v);
   for (const Cube& c : s.cubes) {
+    if (c.card) {
+      const float e = float(c.size);
+      scene::Draw2 side;
+      side.geometry = scene::GeometryRef::generated(scene::make_path32(std::vector<std::uint8_t>{0, 1, 1, 1, 4}, std::vector<scene::Vec2>{{-e, -e}, {e, -e}, {e, e}, {-e, e}}));
+      side.transform = {1, 0, 0, 1, 0, 0}, side.color = c.colour, side.opacity = 1;
+      for (std::size_t k = 0; k < 3; ++k) side.color[k] = 1.055f * std::pow(c.colour[k], 1 / 2.4f) - .055f;  // a drawing's are encoded
+      b.card({scene::Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, float(c.at[0]), float(c.at[1]), float(c.at[2] + c.size), 1}}, kShown, {side}, 700, true);
+      continue;
+    }
     scene::Draw3 d;
     d.mesh = meshes.cube;
     const auto p = placed(c.at, {c.size, c.size, c.size}, c.turn);
@@ -88,8 +120,26 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     d.translucent = c.colour[3] < 1;
     b.draw3(d);
   }
-  for (const auto& a : s.air) b.density(a);
-  b.overlay_step({});
+  for (auto a : s.air) {
+    if (s.steps > 1) {
+      const auto at = a.pose[0].at;
+      const auto turn = a.pose[0].turn;
+      a.pose.clear();
+      for (U k = first; k < end; ++k) {
+        const double t = a.kind == s.air[0].kind ? when(k) : 0, c = std::cos(t * s.spin), q = std::sin(t * s.spin);
+        scene::Pose p;
+        for (std::size_t j = 0; j < 3; ++j) {
+          const double x = turn[4 * j], z = turn[4 * j + 2];
+          p.turn[4 * j] = float(c * x + q * z), p.turn[4 * j + 1] = turn[4 * j + 1], p.turn[4 * j + 2] = float(c * z - q * x), p.turn[4 * j + 3] = 0;
+          p.at[j] = at[j] + t * s.drift[j];
+        }
+        p.turn[15] = 1;
+        a.pose.push_back(p);
+      }
+    }
+    b.density(a);
+  }
+  for (U k = first; k < end; ++k) b.overlay_step({});
   return b.finish();
 }
 
@@ -130,6 +180,15 @@ double thickness(const scene::Density& d, D3 x) {
     u[k] = dot(axis, v) / dot(axis, axis);
   }
   if (d.kind == Kind::Haze) return d.shape[0] > 0 ? std::exp(-std::max(u[2] / d.shape[0], 0.)) : 1;
+  if (d.kind == Kind::Cloud) {
+    double sum = 0;
+    for (const auto& b : d.cloud->balls) {
+      const D3 v = u + D3{-b.at[0], -b.at[1], -b.at[2]};
+      const double left = std::max(1 - dot(v, v) / (double(b.radius) * b.radius), 0.);
+      sum += left * left;
+    }
+    return std::min(sum, 1.);
+  }
   if (d.kind >= Kind::Cone) return along(d, u);
   const double r2 = dot(u, u);
   if (r2 >= 1) return 0;
@@ -170,12 +229,13 @@ D3 seen(const AirShot& s, double px, double py) {
     const auto& a = s.air[k];
     // As much a unit of its own length as makes `amount` through its middle; a haze's is for a metre.
     double middle = 0;
-    for (int i = 0; i < 4000 && a.kind != Kind::Haze; ++i) {
+    const bool metres = a.kind == Kind::Haze || a.kind == Kind::Cloud;  // it is stated for a metre
+    for (int i = 0; i < 4000 && !metres; ++i) {
       const double u = (i + .5) / 2000 - 1;
       middle += (a.kind >= Kind::Cone ? along(a, {u, 0, .5}) : a.kind == Kind::Ball ? (1 - u * u) * (1 - u * u) : halo(u * u, a.shape[0])) / 2000;
     }
     double own = longer;
-    if (a.kind != Kind::Haze) {
+    if (!metres) {
       D3 u;
       for (std::size_t j = 0; j < 3; ++j) {
         const D3 axis{a.pose[0].turn[4 * j], a.pose[0].turn[4 * j + 1], a.pose[0].turn[4 * j + 2]};
@@ -183,7 +243,7 @@ D3 seen(const AirShot& s, double px, double py) {
       }
       own = std::sqrt(dot(u, u));
     }
-    gain[k] = a.amount * own / (a.kind == Kind::Haze ? 1 : middle);
+    gain[k] = a.amount * own / (metres ? 1 : middle);
   }
   double left = 1, lit = 0;  // of the mist: what it lets through, and how much of what it covers with is scene light
   D3 mist_scene{}, mist_shown{};
@@ -334,6 +394,7 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
   };
   // What stands where the light begins hides that it does so all at once: a pixel or two is what the air takes for it.
   const auto lamp = [](std::vector<Cube> all) { return all.push_back({{-2.2, 2.6, .6}, .4, .2, {.1f, .1f, .12f, 1}}), all; };
+  const std::vector<scene::Cloud::Ball> kHeap{{{-1.6f, -.3f, .2f}, 1.5f}, {{0, .2f, -.4f}, 1.9f}, {{1.4f, -.2f, .5f}, 1.4f}, {{.6f, 1.3f, 0}, 1.1f}, {{-.7f, .9f, .8f}, .9f}, {{2.6f, -.5f, -1}, .8f}};
   const std::vector<std::pair<const char*, AirShot>> shots{
       {"solids and glass alone", {with_glass(), {}}},
       {"a glow among solids", {kSolids, {glow(kShown, 1.2, .6)}}},
@@ -354,8 +415,18 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
       {"what shines behind mist and lights of both kinds", {with_shining(), {glow(kScene, 1.2, .6), density(Kind::Halo, false, kShown, {1, .3f, .1f}, 1, placed({-1.2, .2, 1}, {2.5, 2.5, 2.5}), .2f), puff(kShown, -.8, 1), low(kScene)}}},
       {"a bright lamp in a shown mist", {with_glass(), {density(Kind::Halo, false, kScene, {1, .8f, .5f}, 30, placed({.4, .2, -1}, {3, 3, 3}), .1f), density(Kind::Haze, true, kShown, {.05f, .06f, .08f}, .22f, {})}}},
       {"both kinds", {with_glass(), {glow(kScene, 1.2, .6), even(kShown), low(kScene), halo(kShown)}}},
+      {"a cloud over nothing", {{}, {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap)}}},
+      {"a cloud and glass", {with_glass(), {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap)}}},
+      {"drawings in a cloud, and no other thing that lets light through", {{{{0, 0, -2.5}, 1.5, 0, {.9f, .4f, .3f, 1}, false, {}, true}, {{.2, .1, .5}, .6, 0, {.3f, .7f, .9f, 1}, false, {}, true}}, {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap)}}},
+      {"a cloud at half the size, and glass", {with_glass(), {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap, 2)}}},
+      {"a cloud of scene light, a haze and a glow", {with_glass(), {cloud(kScene, {.8f, .7f, .6f}, 1.5f, kHeap), even(kScene), glow(kScene, 1.2, .6)}}},
+      {"clouds in each other, parallel lines of sight", {with_glass(), {cloud(kShown, {.9f, .4f, .2f}, 1, kHeap), cloud(kShown, {.2f, .5f, .9f}, 2, kHeap, 1, placed({.6, .3, -.8}, {.8, .5, 1.2}, .7))}, true}},
+      {"the eye in a cloud that is walked through", {with_glass(), {cloud(kShown, {.7f, .7f, .7f}, .3f, {{{0, 0, float(kEye) - 1}, 5}, {{1, 0, 2}, 3}})}}},
+      {"a thin sheet of cloud", {with_glass(), {cloud(kScene, {.9f, .9f, .9f}, 12, kHeap, 1, placed({0, -.4, 0}, {1.4, 1.2, .05}, .5))}}},
   };
+  const char* only = std::getenv("PLD_AIR_ONLY");
   for (const auto& [name, s] : shots) {
+    if (only && !std::strstr(name, only)) continue;
     SCOPED_TRACE(name);
     const auto desc = describe(meshes, s);
     for (const auto& item : scene::validate_description(*desc, 1).items()) ADD_FAILURE() << item.message;
@@ -394,11 +465,122 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
     // sample or two of the raster's falls beside a cube's edge that the exact line hits, a quarter of what the two sides differ by. A pixel asks the air along one line,
     // so where a cone is but a few pixels wide its sides are as sharp as that, and the four samples a little softer.
     const bool narrow = std::ranges::any_of(s.air, [](const auto& a) { return a.kind == Kind::Cone; });
-    EXPECT_LE(rms, .5);
-    EXPECT_LE(wrong, narrow ? 40u : 4u);
+    // One line of sight for two by two pixels, where a ball is thirty pixels wide.
+    const bool half = std::ranges::any_of(s.air, [](const auto& a) { return a.kind == Kind::Cloud && a.shape[0] > 1; });
+    // Samples within 2% of each other's distance have one answer, and a sheet may be thinner than that where a cube cuts it.
+    const bool sheet = std::strstr(name, "sheet");
+    EXPECT_LE(rms, half || sheet ? .6 : .5);
+    const bool drawn_edge = std::strstr(name, "drawings");  // four lines of sight against how much of a pixel it covers
+    EXPECT_LE(wrong, half ? 150u : narrow || sheet || drawn_edge ? 40u : 4u);
     EXPECT_LE(most, 64);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// One walk through a cloud serves as many steps of the shutter as it may: against the mean of frames that each have their own.
+TEST(AirGpu, ABlurredCloudIsTheMeanOfItsInstants) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  const std::vector<scene::Cloud::Ball> kHeap{{{-1.6f, -.3f, .2f}, 1.5f}, {{0, .2f, -.4f}, 1.9f}, {{1.4f, -.2f, .5f}, 1.4f}, {{.6f, 1.3f, 0}, 1.1f}, {{-.7f, .9f, .8f}, .9f}, {{2.6f, -.5f, -1}, .8f}};
+  const auto heap = [&](float amount = .8f, scene::Vec3 colour = {.9f, .92f, .95f}) { return cloud(kShown, colour, amount, kHeap); };
+  constexpr U kSteps = 8;
+  struct Case {
+    const char* name;
+    AirShot s;
+    U walks;  // at the most
+  };
+  const auto even = density(Kind::Haze, true, kShown, {.6f, .62f, .7f}, .05f, {});
+  for (auto [name, s, walks] : std::vector<Case>{{"at rest", {.cubes = kSolids, .air = {heap()}}, 1},
+                                                 {"it goes by", {.cubes = kSolids, .air = {heap()}, .drift = {1.2, .3, 0}}, 1},
+                                                 {"dense, and turning", {.cubes = with_glass(), .air = {heap(4)}, .spin = .15}, 2},
+                                                 {"turning, a little", {.cubes = with_glass(), .air = {heap(4)}, .spin = .03}, 1},
+                                                 {"dense, one part before another", {.cubes = kSolids, .air = {cloud(kShown, {.9f, .92f, .95f}, 9, {{{-.6f, 0, 2.5f}, 1}, {{.7f, .1f, -3}, 1.4f}})}, .dolly = {1.5, 0, 0}}, 4},
+                                                 {"wider than the picture", {.cubes = kSolids, .air = {cloud(kShown, {.9f, .92f, .95f}, .3f, {{{-9, 0, 0}, 4}, {{-3, .5f, 1}, 4}, {{4, -.5f, -1}, 4}, {{10, 0, 1}, 4}})}, .dolly = {1.2, 0, 0}}, 4},
+                                                 {"round and round", {.cubes = kSolids, .air = {heap(2)}, .spin = 3}, 8},
+                                                 {"the camera turns, glass and haze", {.cubes = with_glass(), .air = {heap(), even}, .pan = .12}, 1},
+                                                 {"the camera goes past it", {.cubes = kSolids, .air = {heap()}, .dolly = {.8, 0, 0}}, 1},
+                                                 {"the camera goes into it", {.cubes = kSolids, .air = {heap(.3f)}, .dolly = {0, 0, -14}}, 5},
+                                                 {"it leaves the picture", {.cubes = kSolids, .air = {cloud(kShown, {.9f, .92f, .95f}, .8f, {{{0, 0, 0}, 1.5f}}, 4, placed({9.72, 0, 0}, {1, 1, 1}))}, .drift = {.1, 0, 0}}, 1}}) {
+    SCOPED_TRACE(name);
+    s.width = 320, s.height = 180, s.steps = kSteps;
+    const auto desc = describe(meshes, s);
+    std::set<U> read;
+    for (U k = 0; k < kSteps; ++k) read.insert(walk_of(*desc, 0, k));
+    EXPECT_LE(read.size(), walks);
+    std::vector<std::uint8_t> blurred, one;
+    ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .steps = kSteps}, blurred));
+    std::vector<double> light(blurred.size());
+    for (U k = 0; k < kSteps; ++k) {
+      s.instant = int(k);
+      ASSERT_NO_FATAL_FAILURE(draw(describe(meshes, s), {.width = s.width, .height = s.height}, one));
+      for (std::size_t i = 0; i < one.size(); ++i) light[i] += linear(one[i] / 255.) / kSteps;
+    }
+    double sum = 0, most = 0;
+    std::size_t far = 0, at = 0;
+    for (std::size_t i = 0; i < light.size(); ++i) {
+      const double by = std::fabs(blurred[i] - 255 * srgb(light[i]));
+      sum += by * by, far += by > 3;
+      if (by > most) most = by, at = i / 4;
+    }
+    const double rms = std::sqrt(sum / (.75 * double(light.size())));
+    std::printf("[air] blurred, %-32s %zu walks; of 255: rms %.3f, most %.1f at %zu,%zu, %zu over 3\n", name, read.size(), rms, most, at % s.width, at / s.width, far);
+    if (const char* to = std::getenv("PLD_AIR_OUT"))
+      if (std::FILE* f = std::fopen((std::string(to) + "/blur-" + std::to_string(read.size()) + "-" + std::string(name).substr(0, 9) + ".ppm").c_str(), "wb")) {
+        std::fprintf(f, "P6 %u %u 255\n", s.width, 2 * s.height);
+        for (std::size_t i = 0; i < light.size(); i += 4) std::fwrite(&blurred[i], 1, 3, f);
+        for (std::size_t i = 0; i < light.size(); ++i)
+          if (i % 4 != 3) std::fputc(int(std::lround(255 * srgb(light[i]))), f);
+        std::fclose(f);
+      }
+    EXPECT_LE(rms, .4);
+    EXPECT_LE(far, s.width * s.height / 100);
+    EXPECT_LE(most, 12);  // beside the edge of what stands in a dense one that turns, or of a dense part before another
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// What a step reads of a body is written: by a walk that has a line of sight in it, and in every tile where another step's lines
+// may fall. A body that slips out of the picture, or behind the eye, within the shutter is there for one step and not for another.
+TEST(AirBodies, AStepReadsNoWalkThatSeesNothing) {
+  const Meshes meshes;
+  const std::vector<scene::Cloud::Ball> ball{{{0, 0, 0}, 1}};
+  auto box = density(Kind::Shader, true, kShown, {1, 1, 1}, 1, placed({}, {1, 1, 1}), 1);
+  box.shader = std::make_shared<scene::ShaderCall>();
+  box.boxed = true, box.low = {-1, -1, -1}, box.high = {1, 1, 1};
+  const double side = kEye * std::tan(kFov / 2) * 16 / 9;  // the picture's, in the plane through the middle
+  U unseen = 0, one = 0, all = 0;
+  const auto look_at = [&](AirShot s) {
+    s.width = 320, s.height = 180, s.steps = 8;
+    const auto desc = describe(meshes, s);
+    std::array<BodyArea, 8> of;
+    for (U k = 0; k < 8; ++k) of[k] = body_areas(*desc, {s.width, s.height}, k).at(0);
+    for (U k = 0; k < 8; ++k) {
+      const BodyArea& walk = of[of[k].step];
+      ASSERT_EQ(walk.step, of[k].step);
+      ASSERT_EQ(walk.list, of[k].list) << k;
+      const bool shows = std::ranges::count(of[k].shows, true);
+      if (shows) ASSERT_GT(walk.walked, 0u) << k;
+      if (shows && of[k].step != k) ASSERT_EQ(walk.list.size(), walk.tiles) << k;
+      unseen += !walk.walked && of[k].step != k, one += shows && of[k].step != k, ++all;
+    }
+  };
+  for (const auto& d : {cloud(kShown, {1, 1, 1}, 1, ball), box})
+    for (double by = -1; by < .5; by += .02)
+      for (const double drift : {.05, .3, -.3}) {
+        AirShot s{.air = {d}, .drift = {drift, 0, 0}};
+        s.air[0].pose[0].at = {side + 1 + by, 0, 0};
+        ASSERT_NO_FATAL_FAILURE(look_at(s)) << by << " " << drift;
+      }
+  for (double by = -.1; by < .1; by += .005) {  // out of the box forwards, by less than a fiftieth of its size
+    AirShot s{.air = {box}, .dolly = {0, 0, -.06}};
+    s.air[0].pose[0].at = {0, 0, kEye + 1 + by};
+    ASSERT_NO_FATAL_FAILURE(look_at(s)) << by;
+  }
+  EXPECT_GT(unseen, 20u);
+  EXPECT_GT(one, 200u);
+  std::printf("[air] of %u steps %u read another's walk, and %u none where that sees nothing\n", all, one, unseen);
 }
 
 // Scene light in the air goes to the composite as light, whatever is behind it: before a black background it is what it is before a black wall, by every look.
@@ -581,6 +763,9 @@ TEST(AirTiming, AFrameWithThisAndThatInTheAir) {
   const auto glow = wide(Kind::Halo, {14, 14, 14}, .1f), ball = wide(Kind::Ball, {14, 14, 14}, 0);
   const auto cone = wide(Kind::Cone, {6, 6, 16}, .1f), shaft = wide(Kind::Shaft, {5, 5, 16}, .2f);
   const auto with = [](std::vector<scene::Density> a, const std::vector<scene::Density>& b) { return a.insert(a.end(), b.begin(), b.end()), a; };
+  const auto heap = [](float divide) {
+    return cloud(kScene, {.8f, .82f, .85f}, .7f, {{{-5.5f, -.5f, 0}, 4}, {{-1, .6f, -1}, 4.5f}, {{4, -.2f, .6f}, 4.2f}, {{7, 1.5f, -.4f}, 3}, {{-3, 2.6f, .8f}, 2.5f}, {{1.5f, -2.8f, 0}, 2.8f}}, divide);
+  };
   std::vector<scene::Density> glows, cones;
   for (int k = 0; k < 8; ++k) glows.push_back(wide(Kind::Halo, {14, 14, 14}, .1f, k * .4 - 1.4)), cones.push_back(wide(Kind::Cone, {6, 6, 16}, .1f, k * .2 - .7));
   struct Shot {
@@ -624,6 +809,10 @@ TEST(AirTiming, AFrameWithThisAndThatInTheAir) {
     add("24 lamps in a haze", with(lamps(24), {haze}));
     add("8 glows everywhere", glows);
     add("8 cones", cones);
+    add("a cloud everywhere", {heap(1)});
+    add("a cloud everywhere, half", {heap(2)});
+    add("that in a haze", {heap(2), haze});
+    add("that, 24 lamps, a haze", with(lamps(24), {heap(2), haze}));
   }
   for (Shot& s : shots) {
     const auto desc = describe(meshes, s.s);

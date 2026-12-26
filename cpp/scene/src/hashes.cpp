@@ -115,7 +115,7 @@ std::size_t draw3_length(const Draw3& d) {
   if (!d.maps.empty()) n += 8 + 4 + (1 + 32 + 5 + 4 + sizeof(Affine2)) * d.maps.size();
   if (d.shader) n += 32;
   if (d.material.specular != 1) n += 4;
-  if (d.copied) n += 32 + 4 + 8 + sizeof(Mat4) * d.copied->below.size() + 1 + (d.copied->looks ? 32 + 16 : 0);
+  if (d.copied) n += 32 + 4 + 8 + sizeof(Mat4) * d.copied->below.size() + 1 + (d.copied->looks ? 32 + sizeof d.copied->own : 0) + (d.copied->params.empty() ? 0 : 8 + sizeof(Copied::Param) * d.copied->params.size());
   return (n + 63) / 64 * 64;
 }
 
@@ -158,8 +158,9 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   if (d.shader) put(d.shader->hash);
   if (m.specular != 1) put(m.specular);
   if (const auto& c = d.copied) {
-    put(c->places->hash), put(c->child), vec(c->below), byte(c->looks ? 1 : 0);
+    put(c->places->hash), put(c->child), vec(c->below), byte((c->looks ? 1u : 0u) | (c->params.empty() ? 0u : 2u));
     if (c->looks) put(c->looks->hash), put(c->own);
+    if (!c->params.empty()) vec(c->params);
   }
   std::memset(q, 0, draw3_length(d) - std::size_t(q - out));
 }
@@ -215,13 +216,44 @@ bool usual_light(const Scene3& s) {
 
 }  // namespace
 
+Hash cloud_hash(const Cloud& c, Bytes* preimage) {
+  Encoder e(kCloudDomain, preimage);
+  e.count(c.balls);
+  for (const Cloud::Ball& b : c.balls) e.f32s(b.at).f32(b.radius);
+  return e.done();
+}
+namespace {
+void put_density(Encoder& e, const Density& d) {
+  e.u8(std::uint8_t(d.kind)).u8(d.covers).u8(std::uint8_t(d.domain)).f32s(d.color).f32(d.amount).f32s(d.shape).count(d.pose);
+  for (const Pose& p : d.pose) e.f32s(p.turn).raw(p.at.data(), sizeof p.at);
+  if (d.cloud) e.hash(d.cloud->hash);
+  if (d.shader) e.hash(d.shader->hash).u8(d.boxed).f32s(d.low).f32s(d.high);
+}
+}  // namespace
+Hash clouds_hash(const Scene3& s) {
+  Encoder e(kCloudsDomain, nullptr);
+  e.raw(s.origin.data(), sizeof s.origin);
+  for (const Density& d : s.densities)
+    if (d.kind == Density::Kind::Cloud) put_density(e, d);
+  return e.done();
+}
+Hash density_hash(const Scene3& s, const Density& d) {
+  Encoder e(kDensityDomain, nullptr);
+  e.raw(s.origin.data(), sizeof s.origin);
+  put_density(e, d);
+  return e.done();
+}
+Hash cloud_shapes_hash(const Scene3& s) {
+  Encoder e(kCloudShapesDomain, nullptr);
+  for (const Density& d : s.densities)
+    if (d.kind == Density::Kind::Cloud) e.hash(d.cloud->hash);
+  return e.done();
+}
+
 Hash densities_hash(std::span<const Density> all, schema::Look look, Bytes* preimage) {
   Encoder e(kDensitiesDomain, preimage);
   e.u8(std::uint8_t(look)).count(all);
-  for (const Density& d : all) {
-    e.u8(std::uint8_t(d.kind)).u8(d.covers).u8(std::uint8_t(d.domain)).f32s(d.color).f32(d.amount).f32s(d.shape).count(d.pose);
-    for (const Pose& p : d.pose) e.f32s(p.turn).raw(p.at.data(), sizeof p.at);
-  }
+  for (const Density& d : all) put_density(e, d);
   return e.done();
 }
 

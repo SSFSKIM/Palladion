@@ -55,7 +55,8 @@ std::string_view text(const flatbuffers::String* s) { return s ? s->string_view(
 /// The kernel that holds the shader where it draws (cpp/shaderc/src/wrapper.h kernel_name).
 const char* kernel_of(S::ShaderPoint p, bool half, bool repeats) {
   if (p == S::ShaderPoint::SurfaceMaterial) return "surface_material.v1";
-  if (p == S::ShaderPoint::PaintedSurface) return "painted_surface.v1";
+  if (p == S::ShaderPoint::PaintedSurface) return "painted_surface.v3";
+  if (p == S::ShaderPoint::AlongRay) return "along_ray.v1";
   if (repeats) return p != S::ShaderPoint::DataTexel ? "frame_passes" : half ? "data_passes.half" : "data_passes";
   return p == S::ShaderPoint::FrameEffect ? "frame_effect" : p == S::ShaderPoint::FrameFilter ? "frame_filter" : half ? "data_texel.half" : "data_texel";
 }
@@ -118,31 +119,38 @@ std::shared_ptr<const Package> Package::open(const ir::Container& container) {
         if (!b) throw std::runtime_error("the package's rule for the passes of \"" + x.name + "\" is no ShaderBinary");
         x.passes = std::make_shared<PassRules>(std::span(b->code()->data(), b->code()->size()), *own, x.name);
       }
+      // The code of a kernel of it; null where it has none.
+      const auto module_of = [&](const std::string& kernel, bool surface) -> std::shared_ptr<const gpu::ShaderModule> {
+        auto module = std::make_shared<gpu::ShaderModule>();
+        std::string entry;
+        std::vector<std::uint8_t> id;
+        for (const S::ShaderCode* c : *row->codes()) {
+          if (text(c->kernel()) != kernel || c->engine()) continue;
+          const ir::Hash code = hash_of(c->code());
+          const S::ShaderBinary* found = binary_of(container, *c->code());
+          if (!found) throw std::runtime_error("the package's code for \"" + x.name + "\" is no ShaderBinary");
+          const S::ShaderBinary& b = *found;
+          entry = text(b.entry());
+          id.insert(id.end(), code.bytes.begin(), code.bytes.end());
+          if (c->target() == S::ShaderTarget::Spirv) module->spirv.assign(b.code()->begin(), b.code()->end());
+          else module->msl.assign(reinterpret_cast<const char*>(b.code()->data()), b.code()->size());
+        }
+        if (id.empty()) return nullptr;
+        if (module->spirv.empty() || module->msl.empty())
+          throw std::runtime_error("the package holds no " + kernel + " of \"" + x.name + "\" for " + (module->spirv.empty() ? "Vulkan" : "Metal") + "; build it again");
+        module->id = "package." + kernel + "." + ir::blake3(id).hex().substr(0, 32);
+        module->noContract = true;
+        gpu::ShaderEntry e;
+        e.name = entry;
+        e.threads[0] = e.threads[1] = 8;
+        if (surface) e.threads[0] = 64, e.threads[1] = 1;
+        module->entries = {e};
+        return module;
+      };
       const std::string kernel = kernel_of(x.point, of_half, row->passes());
-      auto module = std::make_shared<gpu::ShaderModule>();
-      std::string entry;
-      std::vector<std::uint8_t> id;
-      for (const S::ShaderCode* c : *row->codes()) {
-        if (text(c->kernel()) != kernel || c->engine()) continue;
-        const ir::Hash code = hash_of(c->code());
-        const S::ShaderBinary* found = binary_of(container, *c->code());
-        if (!found) throw std::runtime_error("the package's code for \"" + x.name + "\" is no ShaderBinary");
-        const S::ShaderBinary& b = *found;
-        entry = text(b.entry());
-        id.insert(id.end(), code.bytes.begin(), code.bytes.end());
-        if (c->target() == S::ShaderTarget::Spirv) module->spirv.assign(b.code()->begin(), b.code()->end());
-        else module->msl.assign(reinterpret_cast<const char*>(b.code()->data()), b.code()->size());
-      }
-      if (module->spirv.empty() || module->msl.empty())
-        throw std::runtime_error("the package holds no " + kernel + " of \"" + x.name + "\" for " + (module->spirv.empty() ? "Vulkan" : "Metal") + "; build it again");
-      module->id = "package." + kernel + "." + ir::blake3(id).hex().substr(0, 32);
-      module->noContract = true;
-      gpu::ShaderEntry e;
-      e.name = entry;
-      e.threads[0] = e.threads[1] = 8;
-      if (eval::on_surface(x.point)) e.threads[0] = 64, e.threads[1] = 1;
-      module->entries = {e};
-      x.module = std::move(module);
+      x.module = module_of(kernel, eval::on_surface(x.point));
+      if (!x.module) throw std::runtime_error("the package holds no " + kernel + " of \"" + x.name + "\"; build it again");
+      if (x.point == S::ShaderPoint::PaintedSurface) x.place = module_of(eval::kPlaceKernel, true);
       out->shaders_.push_back(std::move(x));
     }
   }

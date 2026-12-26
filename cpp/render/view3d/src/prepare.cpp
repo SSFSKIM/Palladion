@@ -913,7 +913,7 @@ bool DrawList::takes_films(const scene::Scene3& s) {
 DrawList::Part DrawList::part(const scene::Draw3& d) const {
   if (!d.translucent) return Part::Opaque;
   const bool still = d.model.size() == 1 && (d.kind != scene::Draw3::Kind::Kernel || exprnodes::leaf_steps(d.kernel) == 1);
-  const bool film = films_taken && still && d.material.base_color[3] < kFilm && d.domain != schema::RadiometricDomain::DisplayReferred;
+  const bool film = films_taken && still && !d.shader && d.material.base_color[3] < kFilm && d.domain != schema::RadiometricDomain::DisplayReferred;
   if (d.domain != schema::RadiometricDomain::SceneReferred || !(d.material.base_color[3] > 0)) return film ? Part::OtherFilm : Part::Others;
   return d.glass ? film ? Part::GlassFilm : Part::Glass : film ? Part::FadingFilm : Part::Fading;
 }

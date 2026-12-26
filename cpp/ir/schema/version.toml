@@ -66,5 +66,7 @@
 #     Light.stands_in. What a lamp is for: Things, Light.lights and Light.casts. LightSpecular and LightDiffuse. A surface's Specular,
 #     Coat, CoatRoughness, Anisotropy, AnisotropyTurn, Sheen and SheenRoughness with their images, and Surface.strand and scale_tilt.
 #     What surfaces send on of the light: SentLight, Baked.sent_light and Surface.lights_others. In a snapshot the same.
-version = 68
-fingerprint = "efe3e75e7c466d8cea5668f7649680789e899414df11bb387c9868aaa15c3ce0"
+# 69 (the number is given at the merge): what a shader draws in space: ShaderPoint.AlongRay, DensityKind.Shader, Density.shader, low,
+#     high and detail.
+version = 69
+fingerprint = "e628331f972460c64dd60ccb8afa1aac212a707c914d6604f9d203e4e95b3774"

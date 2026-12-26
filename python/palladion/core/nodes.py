@@ -2537,7 +2537,7 @@ class Light(Node):
 
 
 DENSITY_KINDS = {"ball": fb.DensityKind.Ball, "halo": fb.DensityKind.Halo, "haze": fb.DensityKind.Haze, "cone": fb.DensityKind.Cone,
-                 "shaft": fb.DensityKind.Shaft}
+                 "shaft": fb.DensityKind.Shaft, "shader": fb.DensityKind.Shader}
 
 
 class Density(Node):
@@ -2552,6 +2552,8 @@ class Density(Node):
     - "cone": light from a lamp whose radius is `core` at the node's place, along its local +Z to the radius 1 at 1, where it ends
       softly; a beam where `core` is 1.
     - "shaft": light from a window, -1 to 1 along +X and +Y, along +Z to 1; its sides are soft over `core` of that.
+    - "shader": what `shader`, a Shader node that draws in space, says that a line of sight meets, within `box`, its lowest
+      and its highest corner, or everywhere; at the share `detail` of the picture's size, 1, 0.5 or 0.25.
 
     `strength` is of a light how much of its colour is added where one looks through its middle, times `opacity`; of a mist
     how many times as thick it is as one that hides `opacity` of what lies behind its middle; of a haze how thick a metre of
@@ -2565,7 +2567,7 @@ class Density(Node):
     maps, color_by, shader = (), None, None  # what else a surface's colour may come from
 
     def __init__(self, *children: Node, kind: str = "ball", covers: bool = False, core: float | None = None,
-                 height: float | None = None, color=None, **kw):
+                 height: float | None = None, color=None, shader=None, box=None, detail: float = 1, **kw):
         if kind not in DENSITY_KINDS:
             raise ValueError(f"Density(kind={kind!r}): it is one of {', '.join(map(repr, DENSITY_KINDS))}")
         for what, stated, of in (("core", core, ("halo", "cone", "shaft")), ("height", height, ("haze",))):
@@ -2578,7 +2580,8 @@ class Density(Node):
             if stated > 1 and kind in ("cone", "shaft"):
                 raise ValueError(f"Density(kind={kind!r}, {what}={stated!r}): up to 1")
         super().__init__(*children, **kw)
-        self.density_kind, self.covers = DENSITY_KINDS[kind], bool(covers) or kind == "haze"
+        self.density_kind, self.covers = DENSITY_KINDS[kind], bool(covers) or kind in ("haze", "shader")
+        self.shader, self.box, self.detail = shader, box, float(detail)
         self.core, self.height = None if core is None else float(core), None if height is None else float(height)
         if color is not None:
             self.base_color = color

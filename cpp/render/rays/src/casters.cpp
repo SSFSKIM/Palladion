@@ -452,13 +452,17 @@ FrameData::FrameData(std::vector<std::shared_ptr<const Casters>> s, std::shared_
     }
   }
   constexpr float kFar = 1e30f;
-  translucent_.lo.fill(kFar), translucent_.hi.fill(-kFar);
+  for (regions::Box* box : {&translucent_, &moving_}) box->lo.fill(kFar), box->hi.fill(-kFar);
   for (const auto& c : scenes) {
-    if (std::ranges::any_of(c->copies, [&](const CopiesOf& at) { return !c->parts[c->structures[at.what & 0xffffff].part].opaque; }))
-      translucent_.lo.fill(-kFar), translucent_.hi.fill(kFar);  // where they are is the GPU's to know
+    const auto opaque = [&](std::uint32_t what) { return c->parts[c->structures[what & 0xffffff].part].opaque; };
+    const auto moves = [](std::uint32_t index) { return index >> 24 != 0xff; };  // it is there at some moments alone
+    for (const CopiesOf& at : c->copies) {  // where they are is the GPU's to know
+      if (!opaque(at.what)) translucent_.lo.fill(-kFar), translucent_.hi.fill(kFar);
+      if (moves(at.index)) moving_.lo.fill(-kFar), moving_.hi.fill(kFar);
+    }
     for (const Placed& at : c->placed) {
       const Casters::Part& p = c->parts[c->structures[at.what & 0xffffff].part];
-      if (p.opaque) continue;
+      if (p.opaque && !moves(at.index)) continue;
       regions::Box local;
       if (p.mesh) {
         const std::vector<Mesh>& of = meshes_.at(p.meshes);
@@ -477,8 +481,9 @@ FrameData::FrameData(std::vector<std::shared_ptr<const Casters>> s, std::shared_
         }
         // What a ray's floats and the device's own are out by, and never without a thickness.
         const double more = 1e-4 * std::max({std::abs(lo), std::abs(hi), hi - lo}) + 1e-6;
-        translucent_.lo[r] = std::min(translucent_.lo[r], float(std::max(lo - more, -double(kFar))));
-        translucent_.hi[r] = std::max(translucent_.hi[r], float(std::min(hi + more, double(kFar))));
+        const float low = float(std::max(lo - more, -double(kFar))), high = float(std::min(hi + more, double(kFar)));
+        if (!p.opaque) translucent_.lo[r] = std::min(translucent_.lo[r], low), translucent_.hi[r] = std::max(translucent_.hi[r], high);
+        if (moves(at.index)) moving_.lo[r] = std::min(moving_.lo[r], low), moving_.hi[r] = std::max(moving_.hi[r], high);
       }
     }
   }

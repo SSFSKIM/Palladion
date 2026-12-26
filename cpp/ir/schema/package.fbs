@@ -820,6 +820,7 @@ enum ShaderPoint : ubyte {
                     // all of them, in several passes, which states no reach
   SurfaceMaterial = 3,  // ISurfaceMaterial: how each point of a surface scatters light and what it emits (Surface.shader)
   PaintedSurface = 4,   // IPaintedSurface: what each point of a surface shows, from how much light arrives there (likewise)
+  AlongRay = 6,         // IAlongRay: what a line of sight meets of something in space, light and cover (Density.shader)
 }
 
 /// What the texture of a DataTexel holds at each texel. Its Texel type is the one with as many components, of floats or
@@ -835,7 +836,8 @@ enum ReachUnit : ubyte { Frame = 0, Pixel = 1 }
 
 /// The texture a field of a shader's Params reads: an image, or what a DataTexel Shader node makes; one of the two. Or, for a
 /// Field1, Field2 or Field3 of it, a column of the SampledField that `node` is. A texture may be the frame that a Footage
-/// stands at too, `node` being the Footage.
+/// stands at too, `node` being the Footage; and a Tex2D a table: a constant column of a SampledField with two axes, each of
+/// whose places is a texel that holds its numbers as they are.
 /// Whether an image holds colours or numbers is the field's own mark, so it is in the source.
 table ShaderTexture {
   field:string (id: 0);
@@ -1182,7 +1184,8 @@ table Surface {
   /// A Shader node of point SurfaceMaterial or PaintedSurface, which gives the look at every point; else 0xFFFFFFFF. Emission
   /// is then not read, Metalness and Roughness only for the highlight that a PaintedSurface is told of, and BaseColor is the one
   /// colour that a Fill sees. Not on display-referred
-  /// content, nor beside color_by, maps or opacity below 1; a mesh has what the type `reads`.
+  /// content, nor beside color_by or maps; a mesh has what the type `reads`. A shader below a Copies may have values of the row
+  /// (ShaderValue), and one that can answer an opacity below 1 (its Baked row says so) makes a surface that throws no shadow.
   shader:uint = 4294967295 (id: 8);
   /// What it throws over what it shows: its Emission, seen as it is stated, times this in the light that others get of it, matte
   /// and by rough mirrors (docs/doperpowers/specs/2026-12-24-3d-light-definition.md, "What a thing shows and what it throws").
@@ -1328,7 +1331,10 @@ table Light {
 /// Cone and Shaft are light alone, which goes along the node's local +Z from 0 to 1 and ends there softly. Cone: round that axis,
 /// from the radius `core`, a lamp's, to 1, and as much weaker as it is wider; a beam where `core` is 1. Shaft: a window's, from
 /// -1 to 1 along +X and +Y, with sides that are soft over `core` of that.
-enum DensityKind : ubyte { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4 }
+/// Shader: what a shader of the package draws, for each line of sight between two distances. Its light is in cd/m2, or what is
+/// shown where the domain is DisplayReferred; Strength times Opacity, up to 1, is how much of it there is. It covers by what the
+/// shader lets through.
+enum DensityKind : ubyte { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4, Shader = 6 }
 
 /// It is scene light, unless its domain is DisplayReferred: then its colour is what is shown. A light's colour, times
 /// Strength times Opacity, is what a line of sight through its whole middle gets, across it where it goes one way; what is DisplayReferred adds as the blend
@@ -1340,6 +1346,12 @@ table Density {
   covers:bool (id: 1);     // a mist; a Haze always
   core:double = 0.1 (id: 2);  // Halo: over 0; Cone and Shaft: up to 1 too
   height:double (id: 3);   // Haze: metres, or 0: as thick everywhere
+  /// Of a Shader: the Shader node, an AlongRay; the box in the node's own space outside which it is nothing, both or neither, and
+  /// then it is everywhere; and over how much of the picture's side a line of sight is asked for each pixel: 1, 0.5 or 0.25.
+  shader:uint = 4294967295 (id: 4);
+  low:Vec3 (id: 5);
+  high:Vec3 (id: 6);
+  detail:double = 1 (id: 7);
 }
 
 /// How the values of two samples of a Column mix, x the earlier's, y the later's and w the way between them, and what
@@ -1434,8 +1446,9 @@ table ColumnRead {
 
 /// Copies of what its children draw, one for each row of a Table that is there. A copy is the child its row says, sized,
 /// then turned, then put at its place, in this node's space. What moves a child moves it in every copy alike. A Surface
-/// below it may say its BaseColor, Metalness, Roughness and Emission by expressions of the row (a Column leaf without a
-/// row): those are each copy's own. The columns are those of its table, 0xFFFFFFFF for none.
+/// below it may say its BaseColor, Metalness, Roughness, Emission and Opacity by expressions of the row (a Column leaf without a
+/// row), and a Shader that surfaces below it alone wear its values: those are each copy's own. One with an Opacity of its own
+/// throws no shadow. The columns are those of its table, 0xFFFFFFFF for none.
 table Copies {
   table:uint (id: 0);             // the node
   place:uint = 4294967295 (id: 1);  // a Place 3 wide; none: this node's origin
@@ -2388,7 +2401,8 @@ table BakedShader {
                                  // light its code looks at: together, open, around, rest, highlight, shine
   codes:[ShaderCode] (id: 5);    // by kernel, then target, then engine
   /// The most one pixel or texel can take, each loop going round as often as the source allows: operations on one number,
-  /// in additions, and reads of a texture. What a frame's cost is planned with; no pixel depends on it.
+  /// in additions, and reads of a texture; of an AlongRay for as often as a line of sight asks it. What a frame's cost is planned
+  /// with; no pixel depends on it.
   operations:ulong (id: 6);
   texture_reads:ulong (id: 7);
   /// Of a type that runs in several passes, each reading what the one before it wrote (IFramePasses, IDataPasses): its own

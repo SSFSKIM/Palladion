@@ -31,6 +31,8 @@ std::vector<std::uint32_t> fields_of(const schema::Composition& composition, std
 
 /// Whether a surface wears a shader of this point (Surface.shader).
 constexpr bool on_surface(schema::ShaderPoint p) { return p == schema::ShaderPoint::SurfaceMaterial || p == schema::ShaderPoint::PaintedSurface; }
+/// The ShaderValue nodes that give Shader node `node` its fields' numbers, ascending; none of a node that is no Shader.
+std::vector<std::uint32_t> values_of(const schema::Composition& composition, std::uint32_t node);
 /// The Light nodes that Shader node `node` names (Shader.lamps), in its order.
 std::vector<std::uint32_t> lamps_of(const schema::Composition& composition, std::uint32_t node);
 
@@ -40,6 +42,9 @@ enum MaterialReads : std::uint32_t { kReadsUv = 1, kReadsUv2 = 2, kReadsColor = 
 enum ArrivingUses : std::uint32_t { kUsesTogether = 1u << 16, kUsesOpen = 1u << 17, kUsesAround = 1u << 18, kUsesRest = 1u << 19, kUsesHighlight = 1u << 20, kUsesUnshaded = 1u << 21, kUsesShine = 1u << 22 };
 /// And there, of either kind: its code can return an opacity below 1 (Material.withOpacity).
 inline constexpr std::uint32_t kLetsThrough = 1u << 24;
+/// The kernel in BakedShader.codes that asks a painted surface where its light is asked (palladion.shader's ILitAtPlace); only one
+/// that says has it. cpp/shaderc's wrapper.h.
+inline constexpr const char* kPlaceKernel = "light_place.v1";
 
 /// Whether a field holds numbers, which ShaderValue nodes give.
 inline bool holds_numbers(schema::ShaderFieldType t) {

@@ -27,11 +27,13 @@
 #include "palladion/render/package/node.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/rows/rows.h"
+#include "palladion/render/shadows/placed.h"
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/sky/mirror.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/traced/traced.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/shutter.h"
@@ -533,7 +535,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::vector<rays::Scenes> casters;  // of each node of the lamps' shares
   std::vector<shadows::CastScenes> scenes;
   std::optional<graph::NodeRef> copied;  // of the frame's copies, once the graph has their node
-  const auto cast_by = [&](graph::GraphBuilder& b) -> const std::vector<shadows::CastScenes>& {
+  const auto add_casters = [&](graph::GraphBuilder& b) -> const std::vector<shadows::CastScenes>& {
     if (scenes.empty())
       for (const rays::Scenes& s : casters) scenes.push_back(shadows::add_scenes(b, s)), scenes.back().copies = copied;
     return scenes;
@@ -560,7 +562,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       roots.mirrored = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around,
                            const std::vector<graph::Input>& materials, std::uint32_t step, std::uint32_t light, bool whole) {
         std::vector<std::array<std::optional<graph::NodeRef>, 2>> by_node;
-        for (const shadows::CastScenes& s : cast_by(b)) by_node.push_back({s.opaque, s.translucent});
+        for (const shadows::CastScenes& s : add_casters(b)) by_node.push_back({s.opaque, s.translucent});
         return lit->mirror(b, formulas, surfaces, shares, around, materials, step, light, whole, by_node);
       };
   }
@@ -578,17 +580,49 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (!casters.empty())
       roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity,
                           const graph::TodayRoots::FirstView* first) {
-        cast_by(b);
-        if (first) return shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, first->shares, first->step, scenes, opacity);
-        return shadows::add_shares(b, *description, surfaces, scenes, step, whole, opacity);
+        const auto& in_way = add_casters(b);
+        if (first) return shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, first->shares, first->step, in_way, opacity);
+        return shadows::add_shares(b, *description, surfaces, in_way, step, whole, opacity);
+      };
+    if (!casters.empty() && registry_->kind(shadows::kLampChanges))
+      roots.changes = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, std::span<const graph::Input> shares) {
+        std::vector<graph::NodeRef> of;
+        for (const graph::Input& i : shares) of.push_back(i.node);
+        return shadows::add_changes(b, *description, surfaces, of, scenes, step);
       };
   }
   const bool worn = description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->shaded; });
+  const bool asks_shaders = worn || effects || (description->scene3 && !scene::space_calls(*description->scene3).empty());
   if (worn) {
     if (preset.group(view3d::kMaterialLit).empty())
       return refuse("a surface wears a shader of the package (ShaderMaterial), which this engine draws on Vulkan alone so far");
     roots.lit = true;
   }
+  // Whether one that is worn states where its light is asked: so it is with the frame's lamps then, if they cast.
+  const bool places = worn && brought.shaders && std::ranges::any_of(scene::material_calls(*description->scene3), [&](const auto& c) {
+    const std::int64_t at = brought.shaders->find(*c);
+    return at >= 0 && brought.shaders->shaders()[std::size_t(at)].place;
+  });
+  if (places)
+    roots.placed = [&](graph::GraphBuilder& b, std::uint32_t step, bool whole) {
+      graph::TodayRoots::Placed out;
+      out.how = view3d::PlacesStated;
+      if (!roots.shares) return out;
+      const auto how = shadows::placed::how_of(*description, add_casters(b), step, whole);
+      out.how |= view3d::PlacesInShadow | (how.moves ? view3d::PlacesMove : 0u) | (whole ? view3d::PlacesWhole : 0u);
+      std::vector<graph::NodeRef> each;
+      const auto named = [&](const std::optional<graph::NodeRef>& n) {
+        if (!n) return view3d::kNoScene;
+        const auto at = std::ranges::find(each, *n);
+        if (at == each.end()) return each.push_back(*n), out.casts.push_back(graph::Input::of(*n)), std::uint32_t(each.size() - 1);
+        return std::uint32_t(at - each.begin());
+      };
+      out.opaque = out.sheer = 0;
+      for (std::size_t k = 0; k < scenes.size(); ++k) out.opaque |= named(scenes[k].opaque) << 4 * k, out.sheer |= named(scenes[k].translucent) << 4 * k;
+      return out;
+    };
+  if (description->scene3 && !scene::space_calls(*description->scene3).empty() && preset.group(view3d::kSpace).empty())
+    return refuse("a shader of the package draws in space (ShaderVolume), which this engine draws on Vulkan alone so far");
   regions::Producers data;
   const auto failed = [&](const std::exception& e) {
     // The mesh's loader names the content. Add its package draw(s) to the
@@ -654,7 +688,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       for (const auto& w : rows::works_of(*k.seen->scene3))
         if (std::ranges::none_of(works, [&](const auto& x) { return x->hash == w->hash; })) works.push_back(w);
   try {
-    if ((worn || effects) && shaders) also = package::pictures(*description, *shaders, resources);
+    if (asks_shaders && shaders) also = package::pictures(*description, *shaders, resources);
     for (const auto& r : also) before_tables += r.contents.size();
     if (!works.empty()) {
       tables = std::make_shared<rows::Residents>(works, description);
@@ -691,6 +725,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   roots.copies = [&](graph::GraphBuilder& b) {
     return *(copied = view3d::add_copies(b, *description, settings.output_width, settings.output_height, margin));
   };
+  roots.bodies = [&](graph::GraphBuilder& b, std::uint32_t step) { return view3d::add_bodies(b, *description, step); };
+  roots.walk_of = [&](std::uint32_t body, std::uint32_t step) { return view3d::walk_of(*description, body, step); };
   try {
     auto built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn ? &*drawn : nullptr, passes, in_world ? &*in_world : nullptr, finish);
     if (!wrong.empty()) return refuse(wrong);
@@ -760,7 +796,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       });
     }
     if (lit) data.around = lit->around(data.view);
-    if (worn || effects)
+    if (asks_shaders)
       data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_,
                                                                 std::array{std::uint32_t(settings.output_width), std::uint32_t(settings.output_height)});
     if (worn) data.materials = std::make_shared<const materials::FrameData>(data.view, data.shaders);

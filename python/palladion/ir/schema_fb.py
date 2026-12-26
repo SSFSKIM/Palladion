@@ -396,6 +396,7 @@ class ShaderPoint(object):
     FrameFilter = 2
     SurfaceMaterial = 3
     PaintedSurface = 4
+    AlongRay = 6
 
 
 # What the texture of a DataTexel holds at each texel. Its Texel type is the one with as many components, of floats or
@@ -532,12 +533,16 @@ class Projection(object):
 # Cone and Shaft are light alone, which goes along the node's local +Z from 0 to 1 and ends there softly. Cone: round that axis,
 # from the radius `core`, a lamp's, to 1, and as much weaker as it is wider; a beam where `core` is 1. Shaft: a window's, from
 # -1 to 1 along +X and +Y, with sides that are soft over `core` of that.
+# Shader: what a shader of the package draws, for each line of sight between two distances. Its light is in cd/m2, or what is
+# shown where the domain is DisplayReferred; Strength times Opacity, up to 1, is how much of it there is. It covers by what the
+# shader lets through.
 class DensityKind(object):
     Ball = 0
     Halo = 1
     Haze = 2
     Cone = 3
     Shaft = 4
+    Shader = 6
 
 
 # How the values of two samples of a Column mix, x the earlier's, y the later's and w the way between them, and what
@@ -4342,7 +4347,8 @@ def FormLightEnd(builder):
 
 # The texture a field of a shader's Params reads: an image, or what a DataTexel Shader node makes; one of the two. Or, for a
 # Field1, Field2 or Field3 of it, a column of the SampledField that `node` is. A texture may be the frame that a Footage
-# stands at too, `node` being the Footage.
+# stands at too, `node` being the Footage; and a Tex2D a table: a constant column of a SampledField with two axes, each of
+# whose places is a texel that holds its numbers as they are.
 # Whether an image holds colours or numbers is the field's own mark, so it is in the source.
 class ShaderTexture(object):
     __slots__ = ['_tab']
@@ -6790,7 +6796,8 @@ class Surface(object):
     # A Shader node of point SurfaceMaterial or PaintedSurface, which gives the look at every point; else 0xFFFFFFFF. Emission
     # is then not read, Metalness and Roughness only for the highlight that a PaintedSurface is told of, and BaseColor is the one
     # colour that a Fill sees. Not on display-referred
-    # content, nor beside color_by, maps or opacity below 1; a mesh has what the type `reads`.
+    # content, nor beside color_by or maps; a mesh has what the type `reads`. A shader below a Copies may have values of the row
+    # (ShaderValue), and one that can answer an opacity below 1 (its Baked row says so) makes a surface that throws no shadow.
     # Surface
     def Shader(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
@@ -7650,8 +7657,44 @@ class Density(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
+    # Of a Shader: the Shader node, an AlongRay; the box in the node's own space outside which it is nothing, both or neither, and
+    # then it is everywhere; and over how much of the picture's side a line of sight is asked for each pixel: 1, 0.5 or 0.25.
+    # Density
+    def Shader(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # Density
+    def Low(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Density
+    def High(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Density
+    def Detail(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 1.0
+
 def DensityStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(8)
 
 def DensityAddKind(builder, kind):
     builder.PrependUint8Slot(0, kind, 0)
@@ -7664,6 +7707,18 @@ def DensityAddCore(builder, core):
 
 def DensityAddHeight(builder, height):
     builder.PrependFloat64Slot(3, height, 0.0)
+
+def DensityAddShader(builder, shader):
+    builder.PrependUint32Slot(4, shader, 4294967295)
+
+def DensityAddLow(builder, low):
+    builder.PrependStructSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(low), 0)
+
+def DensityAddHigh(builder, high):
+    builder.PrependStructSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(high), 0)
+
+def DensityAddDetail(builder, detail):
+    builder.PrependFloat64Slot(7, detail, 1.0)
 
 def DensityEnd(builder):
     return builder.EndObject()
@@ -8294,8 +8349,9 @@ def ColumnReadEnd(builder):
 
 # Copies of what its children draw, one for each row of a Table that is there. A copy is the child its row says, sized,
 # then turned, then put at its place, in this node's space. What moves a child moves it in every copy alike. A Surface
-# below it may say its BaseColor, Metalness, Roughness and Emission by expressions of the row (a Column leaf without a
-# row): those are each copy's own. The columns are those of its table, 0xFFFFFFFF for none.
+# below it may say its BaseColor, Metalness, Roughness, Emission and Opacity by expressions of the row (a Column leaf without a
+# row), and a Shader that surfaces below it alone wear its values: those are each copy's own. One with an Opacity of its own
+# throws no shadow. The columns are those of its table, 0xFFFFFFFF for none.
 class Copies(object):
     __slots__ = ['_tab']
 
@@ -13500,7 +13556,8 @@ class BakedShader(object):
         return o == 0
 
     # The most one pixel or texel can take, each loop going round as often as the source allows: operations on one number,
-    # in additions, and reads of a texture. What a frame's cost is planned with; no pixel depends on it.
+    # in additions, and reads of a texture; of an AlongRay for as often as a line of sight asks it. What a frame's cost is planned
+    # with; no pixel depends on it.
     # BakedShader
     def Operations(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))

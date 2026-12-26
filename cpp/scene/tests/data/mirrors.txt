@@ -63,7 +63,9 @@
 frame_snapshot.cpp	5ccc28698b6b1b31d79ede0a8169c22e
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
-static_path.cpp	37e057fe09b147004a6b972eba05d861
+# N6 read (schema 69): a Density that a shader draws is read at the opening like any other (Gradient's step), and a snapshot
+# refuses every Density, so varies.cpp has nothing to follow.
+static_path.cpp	b4563f3d67434d377bbdc864f9966cd4
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.

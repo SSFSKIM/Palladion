@@ -482,7 +482,7 @@ P.run(scene)
 ```
 
 - **`P.Rows(name=values, ...)`** has a column for each name: an array with a value a row, one value for all, or a function of the row, worked out at every moment: `place=lambda r: (r.x, r.y, .2*X.sin(X.time() + r.x))`. A row has its columns, `r.tint`, its `r.number` and the `r.count` of them all. The names are yours but for those that say where a copy stands: `place`, `turn` (an angle about z, or `P.quaternion(angle, axis)`), `size` (one number, or three), `shown`, and `which`.
-- **What each has of its own:** make the thing by a function of the row, as here. A colour, a `roughness`, a `metalness` and a light may differ. The shape is one for all: scale it by `size`, or copy a list of things and say `which`, from 0, each row is: `P.Copies([oak, birch], P.Rows(place=spots, which=kinds))`.
+- **What each has of its own:** make the thing by a function of the row, as here. A colour, a `roughness`, a `metalness`, an `opacity` and a light may differ, and so may what a material of [your own](#a-surface-of-your-own) or a [painted](#a-surface-that-is-painted) one is given: `lambda r: P.Cube(material=P.PaintedMaterial(r.tint, fill=r.fill))`. The shape is one for all: scale it by `size`, or copy a list of things and say `which`, from 0, each row is: `P.Copies([oak, birch], P.Rows(place=spots, which=kinds))`.
 - **A simulation** is `P.Rows.from_samples(fps, dict(place=positions, turn=turns), size=sizes)`, each array moment by row by numbers. Between two moments a copy goes straight on, or by its `velocity=` and `spin=` where they are among the samples: with them 24 a second look smooth. `there=` says which rows exist at a moment, and `time=.25*X.time()` plays it slowly.
 - **The whole field** is an object: move it, turn it, fade it, `P.FadeIn(field)`. One copy, `field[17]`, is there to be read: a label stands beside it, the camera follows it, `field[17].get_center()` places something else.
 - A row may read another, `nodes[r.start].place`, so that the edges of a network follow its nodes.
@@ -981,12 +981,13 @@ scene.play(look.animate.set(amount=.8))
 
 - **`IFrameEffect`** changes a pixel from its own colour. **`IFrameFilter`** also reads the pixels round it, `frame.load(int2(dx, dy))`, as far as the `reach=` you give in Python. **`IDataTexel`** makes a texture once (paper, noise, a table): `P.ShaderTexture("look.slang", "Paper", size=(1024, 1024), ...)`, given to a `Tex2D` field of another shader.
 - **`Params` is your own list of values**: numbers, vectors, matrices, `Tex2D` and `Sampler`, in any order. Python gives each by its name, and animates it with `.animate.set(...)`. `[Color]` marks a colour, `[Range(low, high)]` holds a value between two numbers. A `Tex2D` takes a picture's file, too.
+- **A table** of up to 1024 rows is an array in `Params`, `float4 rows[240]`, given as an array of as many rows; a pixel pays for the rows it reads, not for the table. A longer one is a `Tex2D` given an array of floats, height by width by 1, 2 or 4 (`np.stack([times, heights], -1).reshape(50, 100, 2)`): each number arrives as it is, read by `p.table.Load(int3(column, row, 0)).xy`. float16 stays so, any other number has 32 bits.
 - **Measure in the frame's units, not in pixels**: `at.position` runs from the middle, y up, and `at.step` is a pixel's side. Then a preview and a 4K master look alike. A pattern finer than a pixel fades to its mean with `lerp(mean, pattern, resolved(period, at.step))`.
 - **Colours are linear light.** What should look like ink or paint multiplies the encoded colour: `linear(encoded(colour.rgb) * paper)`.
 - **There is no time.** What moves is a value the scene moves, so a frame that shows the same is drawn once. `random(seed, ...)` holds still from frame to frame; give it a value that moves to make it flicker.
 - **Every loop counts to a limit** with a greatest value: `for (int i = 0; i < 64 && more; ++i)`, or `clamp(p.count, 0, 64)`.
 - **A shader may run many times over**, each pass reading all of what the pass before wrote: a wide glow, a flood of distances, a pattern that grows. Write `IFramePasses` for the frame or `IDataPasses` for a texture, and say how often: `static int passes(Params p, int2 extent, float step) { return ...; }`. The count may follow a value the scene moves. With `IPassSize` a pass has a size of its own, so a wide blur can go down to a small picture and up again. Nothing changes in Python, and there is no `reach=`. [`examples/growth`](../examples/growth/scene.py) has one of each.
-- A mistake is told with the file and line, in the Slang or in the script.
+- A mistake is told with the file and line, in the Slang or in the script. Each shader is tried on some pixels with what the scene gives it, at the ends of every animation of its values and between them, so a number that is none is found there, before a blur spreads it.
 
 ### A surface of your own
 
@@ -1020,8 +1021,10 @@ scene.play(marble.animate.set(grain=.3))
 - **Return `metalRough(colour, metal, roughness)`**, and where you like `.emitting(light)`, `.withNormal(direction)` and `.occluded(share)`.
 - **`at.own` is the place on the thing itself**, so a pattern moves and turns with it. A solid is made in one size and stretched: `own` runs over a ball from -1 to 1 whatever its radius. `at.position` is in the scene, `at.normal` faces the viewer already, so never turn it round (`if (dot(n, e) < 0) n = -n` draws a dark line along outlines, where a round thing's normal leans a little past the viewer), and `...X` and `...Y` are the change to the next pixel.
 - **`reads = kReadsUv`** gives `at.uv`, and `at.sample(p.picture, p.smooth)` a picture by it; `at.tangentNormal(texel * 2 - 1)` turns a normal map's texel for `withNormal`.
+- **Soft edges, veils, brush strokes:** `.withOpacity(share)` says how much of what is behind a place covers, from 0 to 1, for an `ISurfaceMaterial` and an `IPaintedSurface` (`shown(colour).withOpacity(share)`) alike. Laid over one another in any order, near before far, they are mixed right, and a stroke's picture, its colour from the row and its dry end are one material on `P.Copies`. A surface whose material can do so throws no shadow; what faded in with `FadeIn` or an `opacity=` throws a fainter one.
+- **Numbers of your own on a mesh:** `reads = kReadsColor` gives `at.color`, the mesh's `vertex_colors=`, and `kReadsValue` gives `at.value`, a number for each vertex from `P.Mesh(vertices, faces, values=numbers, material=...)`; both are mixed between the vertices.
 - **`at.base` is the surface's own `color=`**, so one material goes on many things, each in its colour: `P.Sphere(color=P.RED, material=clay)`, and `ball.animate.set_color(...)` moves it.
-- It is all of the surface's look, so no `color_by=`, image or `roughness=` beside it. Where it does not read `at.base`, a `color=` beside it is the one colour of the light it throws on its neighbours. It cannot cut holes, move the surface or let light through, so it comes on by `GrowFromCenter`, not `FadeIn`. It is drawn on Linux so far.
+- It is all of the surface's look, so no `color_by=`, image or `roughness=` beside it. Where it does not read `at.base`, a `color=` beside it is the one colour of the light it throws on its neighbours. It cannot move the surface. It is drawn on Linux so far.
 
 ### A surface that is painted
 
@@ -1064,6 +1067,64 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 - `light.lamps[k]` is the lamp that `lamps=[...]` names in that place: `arrives` (the shadow alone), `facing` (the angle alone), `lit` (both), `light` and `toLamp`. `light.together` is all lamps, `light.open` how much of what is all round a place sees, `light.around`, `light.rest`, `light.unshaded` and `light.highlight` light in cd/m2. `light.shine` is how bright the highlight is, 1 being as bright as white paper square to the strongest lamp: `step(light.shine, 1, .3)` is where metal or water flashes, with a clean edge.
 - **An `Amount` knows how fast it changes from pixel to pixel**, and `step(amount, edge, width)` draws an edge that is smooth at any size and in motion. Keep sums and products in `Amount`s until then, and give a pattern of your own its change, as `from` above.
 - `asLight(amount)` in place of `shown(colour)` hands back light of the scene, which exposure and look then make a colour of, as of all light.
+
+**A brush mark, a tile, a leaf that has one light from edge to edge** is an `ILitAtPlace`, a painted surface that also says where its light is asked. Every pixel of a mark that says the same place is told the same light, so no shadow's edge runs through a mark, nothing in it flickers, and it turns as a whole when the sun moves.
+
+```slang
+struct Strokes : ILitAtPlace {
+    struct Params { [Range(0.01, 1)] float size; [Color] float3 shade, light; };
+    static const uint reads = 0;
+    static const uint lamps = 1;
+    static LightPlace place(Params p, PlacePoint at) {
+        const float3 middle = (floor(at.own / p.size) + 0.5) * p.size;  // the mark's middle, in the thing's own space,
+        const float3 on = ontoSurface(at, middle, 0.1 * p.size);  // and on the surface, the same for all the mark's pixels
+        return { on, at.normal, 0.02 };  // 0.02: what is nearer than 2 cm throws no shadow on it, the thing itself most of all
+    }
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        return shown(lerp(p.shade, p.light, light.lamps[0].lit.value));
+    }
+};
+```
+
+- `PlacePoint` has `own`, `normal`, `uv`, `uv2`, `color` and `value`: what belongs to the thing. What hangs on who looks isn't there, or the marks would swim as the camera moves.
+- **Put the place on the surface**, as `on` does for a flat face; on a ball it is `normalize(middle)`, and the normal too. A place under the surface lies in the thing's own shadow: single marks go dark in full light.
+- Say the same place from every pixel of a mark: a middle from a grid, a cell or a table, never one worked out from the pixel. A place of its own for each pixel is right too, and dear.
+- `light.open` and `light.around` stay the pixel's own; give the marks' borders a wobble of their own in `eval`.
+
+### Something in space of your own
+
+A nebula, a flame, northern light, the air round a planet, the cloud of an electron: what has no surface is drawn by a shader that says what a line of sight meets. Camera, solids before it, in it and behind it, glass, focus, exposure, bloom and blur are the engine's.
+
+```slang
+import palladion.space;
+
+struct Nebula : IAlongRay {
+    struct Params { [Color] float3 glow, edge; float density, drift; };
+    static Along eval(Params p, Ray ray, uint seed) {
+        March m = march(ray.inBall(0.0, 1.0), 96);
+        for (int i = 0; i < 96 && m.goes; ++i) {
+            const float3 at = 3.0 * m.place + float3(0.0, 0.0, p.drift);
+            const float cloud = max(noise(seed, at, 3.0 * m.width, 6) - 0.25 - 0.7 * dot(m.place, m.place), 0.0);
+            const float heart = exp(-12.0 * dot(m.place, m.place));  // it glows from its middle
+            m.add(p.density * cloud * (p.edge + 6.0 * heart * p.glow), p.density * cloud);
+        }
+        return m.along;
+    }
+};
+```
+
+```python
+nebula = P.ShaderVolume("space.slang", "Nebula", size=2, density=7, drift=0, glow="#ff8a4a", edge="#4a5bd6").scale(2)
+scene.play(FadeIn(nebula))
+scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_time=4)
+```
+
+- **It is an object as any other**: moved, turned, scaled, faded, copied. Its fields are numbers of its own, `nebula.density`, `nebula.animate.set(density=9)`. A field `color` is its colour; one named like something else that every object has goes into `values={"width": .1}`.
+- **`march(ray, 96)`** walks through it in 96 steps. `m.place` is where it is, in the thing's own space, and `m.add(light, takes)` says what a unit of the way there sends and how much it takes of what lies behind: `takes=0` only shines, light 0 only darkens, and by colour, `float3(.2, .5, 1)`, what comes through turns red. Along a ray without an end (a thing without a size, before the sky) the steps grow with the distance, 1000 units far. Too few steps look grainy; walk less far first (`ray.inBall`, `ray.inBox`, `ray.within`), then take more.
+- **What has a formula needs no steps**: return `Along(light, through)`, the light of the whole way and the share of what lies behind that comes through. Mist of one thickness is `exp(-thick * (ray.far - ray.near))`.
+- **`noise(seed, place, width, octaves)`** makes clouds, 0 to 1. Give it how wide a step or a pixel is there (`m.width`), in the same units, and what is too fine to see fades out in place of shimmering. It serves surfaces as well.
+- **`size=` is the box it lies in**, before it is scaled; make it as small as the thing. Without one it is everywhere, for a formula that says how far mist reaches. `detail=.5` draws what is soft at half the size, at a third of the cost.
+- Its light is the scene's, in cd/m2; `unlit=True` shows its colours as they are written. It throws no shadow and no light on other things yet: put a lamp into a flame. It is drawn on Linux so far.
 
 ## What there is
 
@@ -1122,6 +1183,7 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 | draw on twos, repeat a walk, slow a thing down, let it go on later | `P.Layer(..., frames_held=2)`, `loop=1.2, drawings=12`, `speed=.5`, `delay=.4`: [above](#on-twos-round-and-round-slower) |
 | give the whole picture a look of your own | `scene.camera.add_effects(P.ShaderEffect("look.slang", "Vignette", amount=.8))`: [above](#a-look-of-your-own) |
 | make a 3D surface of a material of your own | `P.Sphere(material=P.ShaderMaterial("look.slang", "Marble", grain=.7))`: [above](#a-surface-of-your-own) |
+| fill a part of space by a rule of your own: a nebula, a flame, an electron's cloud | `P.ShaderVolume("space.slang", "Nebula", size=2, density=2)`: [above](#something-in-space-of-your-own) |
 | paint a 3D thing in chosen colours of shade and light | `P.Sphere(material=P.PaintedMaterial("#d96a4a", lamp=sun))`, `P.PaintedMaterial(["#6a5c90", "#c79db4", "#ffeec4"])`: [above](#a-surface-that-is-painted) |
 | **On screen** | |
 | lay one thing over another | `z_index=1`, `.set_z_index(-1)`, `.set_order("front")` or `"back"`, at any moment; else what comes on later lies on top, and what comes back lies under what still lies over it |

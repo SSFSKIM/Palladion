@@ -1,5 +1,5 @@
 # cpp/render/shadows/ — owner C5 (3D light): how much of each lamp arrives at what a view shows.
-pld_library(pld_render_shadows SOURCES src/frame.cpp src/node.cpp
+pld_library(pld_render_shadows SOURCES src/frame.cpp src/node.cpp src/placed.cpp
   PUBLIC_DEPS pld_graph pld_scene pld_view3d pld_render_rays DEPS pld_shadows_shaders pld_render_context)
 # A package's own frames: their shares beside many rays', and what each pass costs. Run by hand (tests/shares_main.cpp).
 add_executable(pld-lamp-shares tests/shares_main.cpp)

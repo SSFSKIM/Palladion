@@ -50,6 +50,10 @@ inline constexpr std::string_view kScene3Domain = "palladion.scene.scene3.v3";
 inline constexpr std::string_view kLightStepDomain = "palladion.scene.light-step.v1";
 inline constexpr std::string_view kDrawLampsDomain = "palladion.scene.draw-lamps.v1";
 inline constexpr std::string_view kDensitiesDomain = "palladion.scene.densities.v1";
+inline constexpr std::string_view kCloudDomain = "palladion.scene.cloud.v1";
+inline constexpr std::string_view kCloudsDomain = "palladion.scene.clouds.v1";
+inline constexpr std::string_view kDensityDomain = "palladion.scene.density.v1";
+inline constexpr std::string_view kCloudShapesDomain = "palladion.scene.cloud-shapes.v1";
 inline constexpr std::string_view kDraw3ListDomain = "palladion.scene.draw3-list.v2";
 inline constexpr std::string_view kCardListDomain = "palladion.scene.card-list.v1";
 inline constexpr std::string_view kOverlayStepDomain = "palladion.scene.overlay-step.v3";
@@ -193,6 +197,13 @@ Hash scene3_hash(const Scene3& s, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.densities.v1", u8 Scene3::air_look, vec(u8 kind, u8 covers, u8 domain, f32x3 color, f32 amount, f32x2 shape, vec(f32x16
 ///   turn, f64x3 at))): light and mist in the air, in the scene's order.
+Hash cloud_hash(const Cloud&, Bytes* preimage = nullptr);
+/// Of the frame's clouds: all that a walk through them reads but the camera.
+Hash clouds_hash(const Scene3&);
+/// Of one of the frame's densities, as a view sees it.
+Hash density_hash(const Scene3&, const Density&);
+/// Of their shapes alone (Cloud::hash), in order.
+Hash cloud_shapes_hash(const Scene3&);
 Hash densities_hash(std::span<const Density> all, schema::Look look, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.light-step.v1", vec(u8 kind, f32 angular_size, f32 width, f32 height, u8 two_sided, u8 casts_shadows, f32x3

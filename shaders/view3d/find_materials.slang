@@ -1,7 +1,8 @@
 // The points of a view's surfaces that wear a package's material, for the kernels round the authors' code (engine.materials;
 // palladion/graph/material_points.slang has the layout): eight by eight pixels a group, whose points of one material lie one
 // after another, in runs of at most 64. VIEW_PAINTED: for a frame where some of them are painted surfaces', whose points are
-// followed by what arrives there; the view's Lit lies before its Shaded then.
+// followed by room for what arrives there (gather_painted.slang). VIEW_THROUGH: of a view's see-through fragments
+// (through.slang) in the place of its pixels, 256 of the list a group.
 import palladion.shader;
 import palladion.graph.material_points;
 import palladion.gpu.bump;
@@ -10,12 +11,8 @@ import palladion.gpu.bump;
 #include "half16.slang"
 #define SHADED g.shaded
 #include "shade.slang"
-#ifdef VIEW_PAINTED
-#include "lamps_of.slang"
-#include "painted_points.slang"
-#else
 #include "surfaces.slang"
-#endif
+#include "painted_asks.slang"
 
 // A material's runs lie in slabs of 1 << shift, each drawn by dispatches of its own, 64 groups to a row.
 struct Code {
@@ -31,14 +28,16 @@ struct Find {
     Shaded* shaded;  // its step's record is followed by the draws' alone
     SurfaceCamera* camera;
     uint* tables;     // {codes, where the looks' materials begin, where their heads do, the runs each code has room for}, in
-                      // words from here; then a Code for each material, a word for each draw, 0 or 1 + its look, and those two
+                      // words from here, and the first of the looks that places of copies have (copied_materials.slang); then from
+                      // kTables on a Code for each material, a word for each draw, 0 or 1 + its look, and those two
     BumpCounter* pool;  // of the points, in blocks of kBlockWords
     uint* points;
     Atomic<uint>* counts;  // of each material's runs; and after them the records of `rest` that the view's would need, past `room`
     Slab* slabs;
     MaterialRun* runs;
     uint2 origin, end;  // px: a multiple of eight, and where the picture or the chunk ends
-    uint4* rest;        // the view's Surfaces
+    uint4* rest;        // the view's Surfaces; VIEW_THROUGH: the entries, whose pool's counter is the second at `pool`, and the
+                        // handles say nothing
     uint room;          // records that there will be for `rest`'s
     uint looks;         // how many: after their materials the lamps that each one's shader names lie, four places of 8 bits
     DescriptorHandle<Texture2D<uint2>> k;
@@ -48,7 +47,7 @@ struct Find {
 [[vk::push_constant]] ConstantBuffer<Find> g;
 
 Surfaces surfacesOf() { const Surfaces v = { g.rest, g.k, g.s, g.more }; return v; }
-Code codeOf(uint k) { return ((Code*)(g.tables + 4))[k]; }
+Code codeOf(uint k) { return ((Code*)(g.tables + kTables))[k]; }
 
 static const uint kNone = 0xffffffffu;
 #ifdef VIEW_PAINTED
@@ -77,7 +76,7 @@ MaterialPoint pointOf(Surface s, int2 p, uint reads, uint look) {
     at.normal = n / size;
     const float3 nx = place.normal(t.normal(wx)) * side / size, ny = place.normal(t.normal(wy)) * side / size;
     at.normalX = nx - at.normal * dot(at.normal, nx), at.normalY = ny - at.normal * dot(at.normal, ny);
-    if ((reads & (kReadsUv | kReadsUv2)) == 0u) return at;
+    if ((reads & (kReadsUv | kReadsUv2 | kReadsColor | kReadsValue)) == 0u) return at;
     const ImageHead head = ((ImageHead*)(g.tables + g.tables[2]))[look];
     [ForceUnroll] for (uint set = 0u; set < 2u; ++set) {
         if ((reads & (set == 0u ? kReadsUv : kReadsUv2)) == 0u) continue;
@@ -85,6 +84,14 @@ MaterialPoint pointOf(Surface s, int2 p, uint reads, uint look) {
         const float2 uv = a + b * w.y + c * w.z, ux = b * wx.y + c * wx.z, uy = b * wy.y + c * wy.z;
         if (set == 0u) at.uv = uv, at.uvX = ux, at.uvY = uy;
         else at.uv2 = uv, at.uv2X = ux, at.uv2Y = uy;
+    }
+    if ((reads & kReadsColor) != 0u) {
+        uint* colours = t.vertices + head.color;
+        at.color = cornerColour(colours, t.at.x) * w.x + cornerColour(colours, t.at.y) * w.y + cornerColour(colours, t.at.z) * w.z;
+    }
+    if ((reads & kReadsValue) != 0u) {
+        uint* values = t.vertices + head.value;
+        at.value = dot(w, float3(asfloat(values[t.at.x]), asfloat(values[t.at.y]), asfloat(values[t.at.z])));
     }
     if ((reads & kReadsUv) != 0u && (head.across != 0u || head.tangent != 0u)) {
         const float4 a = cornerTangent(head, t.vertices, t.at.x), b = cornerTangent(head, t.vertices, t.at.y), c = cornerTangent(head, t.vertices, t.at.z);
@@ -95,21 +102,37 @@ MaterialPoint pointOf(Surface s, int2 p, uint reads, uint look) {
     return at;
 }
 
+#ifdef VIEW_THROUGH
+#include "through_surface.slang"
+static const uint kAcross = 32768u;  // groups in a row
+#endif
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csFindMaterials(uint3 t : SV_DispatchThreadID, uint i : SV_GroupIndex) {
+void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
+#ifdef VIEW_THROUGH
+    ThroughEntry* entries = (ThroughEntry*)g.rest;
+    const uint from = 256u * (g.origin.x + group.y * kAcross + group.x) + 4u * i, all_ = min(min(g.pool[1].used.load(), g.pool[1].capacity), 256u * g.end.x);
+    const uint count = from < all_ ? min(all_ - from, 4u) : 0u;
+#else
     const int2 p = int2(t.xy + g.origin);
     const Surfaces surfaces = surfacesOf();
     const uint count = all(uint2(p) < g.end) ? surfaceCount(surfaces, p) : 0u;
+#endif
     uint look[4], code[4];
     [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
         look[k] = 0u, code[k] = kNone;
         if (k >= count) continue;
+#ifdef VIEW_THROUGH
+        look[k] = g.tables[kTables + 4u * g.tables[0] + drawOf(SHADED, entries[from + k].triangle)];
+        if (look[k] != 0u) code[k] = g.tables[g.tables[1] + look[k] - 1u];
+#else
         const Surface s = surfaceAt(surfaces, p, k);
-        look[k] = g.tables[4u + 4u * g.tables[0] + drawOf(SHADED, s.triangle)];
+        look[k] = g.tables[kTables + 4u * g.tables[0] + drawOf(SHADED, s.triangle)];
         if (look[k] == 0u) continue;
         if (s.index == kFirstSurface || s.index < g.room) code[k] = g.tables[g.tables[1] + look[k] - 1u];
         else g.counts[g.tables[0]].max(s.index + 1u);  // the frame is drawn again
+#endif
     }
     for (uint turn = 0u; turn < 256u; ++turn) {  // a turn for each material that the group shows
         if (i == 0u) {
@@ -129,7 +152,7 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint i : SV_GroupIndex) {
         const uint reads = c.reads & 255u;
 #ifdef VIEW_PAINTED
         const bool painted = (c.reads & kPainted) != 0u;
-        const uint own = materialPointWords(reads), lamps = c.reads >> 8 & 15u, words = own + (painted ? arrivingWords(lamps) : 0u);
+        const uint own = materialPointWords(reads), words = own + (painted ? arrivingWords(c.reads) : 0u);
 #else
         const uint words = materialPointWords(reads);
 #endif
@@ -160,12 +183,22 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint i : SV_GroupIndex) {
             if (code[k] != mine) continue;
             code[k] = kNone;
             if (gFirst == kNone) continue;
+#ifdef VIEW_THROUGH
+            const ThroughEntry e = entries[from + k];
+            const Surface s = throughSurface(e, from + k);
+            const int2 p = int2(e.pixel & 0xffffu, e.pixel >> 16);
+            const uint target = kOfRest | s.index;
+#else
             const Surface s = surfaceAt(surfaces, p, k);
+            const uint target = k == 0u ? materialTarget(p) : kOfRest | s.index;
+#endif
             uint* to = g.points + gFirst + before[k] * words;
             const MaterialPoint at = pointOf(s, p, reads, look[k] - 1u);
-            writeMaterialPoint(to, reads, k == 0u ? materialTarget(p) : kOfRest | s.index, look[k] - 1u, at);
+            const uint worn = isCopy(SHADED, s.triangle) ? g.tables[4] + chunkOf(SHADED, s.triangle).place : look[k] - 1u;
+            writeMaterialPoint(to, reads, target, worn, at);
 #ifdef VIEW_PAINTED
-            if (painted) writeArriving(to + own, arrivingAt(litOf(g.shaded), p, s, at, c.reads, g.tables[g.tables[1] + g.looks + look[k] - 1u], to + own, lamps));
+            const PaintedAsk ask = { p, k, kNone };
+            if (painted) writePaintedAsk(to + own, ask);
 #endif
         }
         GroupMemoryBarrierWithGroupSync();
