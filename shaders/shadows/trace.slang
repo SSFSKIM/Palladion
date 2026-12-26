@@ -35,7 +35,7 @@ static const uint kPoints = 256u;
 // kOwnThrough its dispatch's arguments and their count, the most of `rest` that any pixel names, the room for surfaces and
 // for that, and what was asked, for who measures: the five lists' tiles, and the lamps that surfaces ask for themselves. Of a
 // first view the two counts are of lamps, and the surfaces' own with its dispatch at kKeeps.
-static const uint kTileHead = 32u, kTurn = 24u, kOwnHead = 24u, kOwnThrough = 16u, kOwnCount = 3u, kOwnRest = 4u, kOwnGiven = 6u, kOwnSaid = 8u, kKeeps = 20u;
+static const uint kTileHead = 48u, kTurn = 32u, kOwnHead = 24u, kOwnThrough = 16u, kOwnCount = 3u, kOwnRest = 4u, kOwnGiven = 6u, kOwnSaid = 8u, kKeeps = 20u;
 
 // A node's values, in stream memory; frame.h's Frame. After it, in GLASS, view3d::Takes (let_by.slang): a word for each draw; and
 // from `moves` on, in MOVES, a uint4 whose x is how many things move, for each of them and each moment the three rows that
@@ -68,8 +68,7 @@ struct ShadowFrame {
     uint insides;   // bytes from here to a word for each draw, whose bits are of the lamps that it isn't in the way of; 0: none
     uint answers;   // bytes from here to view3d::chunk_draws' words, but of each chunk whether its draw answers light by colours of
                     // its own (scene::answers_light); 0 where none does. In MANY its ManyThing says so
-    uint asked;     // bytes from here to a list of 8 x 8 tiles, of askedMany (shared_rays.slang, askedAt)
-    uint askedMany, knobs, none1;
+    uint knobs, none0, none1, none2;  // TRIAL
     CastLamp lamp[kNodeLamps * kMoments];
     CastPoint point[2][kPoints];  // for a sun or a ball, over a disc; for a rectangle
 };
@@ -457,14 +456,14 @@ struct Asked {
     float shone, shines;  // of `arrived` and `sent` what the surface mirrors, and of its edges the widths' (as `width`)
     float keen;
 #endif
-    bool glass;           // of a kernel that cannot ask what is translucent (no GLASS): some ray came by its box, and should have
+    bool glass;           // of who looks for it: some ray that nothing opaque ended came by the box about what is translucent
 };
 uint momentOf(CastPoint a) { return min(uint(a.moment * float(kMoments)), kMoments - 1u); }
 CastLamp lampAt(ShadowFrame* f, uint lamp, CastPoint a) { return castLamp(f, momentOf(a), lamp); }
 // Which of the two scenes a ray asks. `near`: its width counts, and not only the light.
 enum Asks { Both, Opaque, Glass };
 // `open`: false where what is opaque is known to end the way.
-// `Look`: in a kernel without GLASS, whether to tell of what is translucent on the way (Asked::glass).
+// `Look`: whether to tell of what is translucent on the way (Asked::glass).
 void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool = false>(CastScene scene, CastScene glass, ShadowFrame* f, uint lamp, Spot shown, CastPoint a, inout Asked o, bool open = true) {
     const CastLamp l = lampAt(f, lamp, a);
 #ifdef MOVES
@@ -498,9 +497,7 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
         const float2 wide = float2(sqrt(min(dot(s.across, s.across), dot(s.down, s.down))), max(l.halfU, l.halfV) * .25 * (l.kind == kCastSun ? 1.0 : 1.0 / max(far, 1e-12)));
         v = letBy(glass, f, l.inside, from, dir, max(far - s.off, 0.0), mask, wide, hit);
     }
-#ifndef GLASS
     if (Look && v > 0.0 && f->sheer != 0u && nearGlass(f, from, dir, far - s.off)) o.glass = true;
-#endif
     if (o.sent == 0.0) o.first = v;
     else if (abs(v - o.first) > 1e-3) o.mixed = true;
     o.arrived += weight * v;
