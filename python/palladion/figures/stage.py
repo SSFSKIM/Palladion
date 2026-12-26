@@ -26,7 +26,7 @@ from palladion.rig import holding, looks
 from palladion.rig.holding import Hands
 from palladion.rig.pose import Pose
 from palladion.rig.posed import Posable
-from palladion.rig.reads import NONE3, _script, at_one_line, current_value, now, once, write
+from palladion.rig.reads import NONE3, _script, at_one_line, current_value, now, on_stage, once, write
 from palladion.rig.spring import SETTLED, Spring, behind, over
 from palladion.three_d.coloring import SpaceHandle, surface_look
 from palladion.three_d.images import ImagePaint
@@ -697,7 +697,7 @@ class Figure(Hands, Posable, SpaceHandle):
                               None if beside is None else (beside - there) @ turn, 0.0 if was_free is None else was_free, tuple(sorted((d, v) for d, v in of("drawing").items() if v)) if lies else ())
             if got is None:
                 return None
-            at, angles, lean = got
+            at, held, lean, angles = got  # as it has it, and as what it takes it from leaves its fingers
             if any(lean):
                 leans = {(hand, ("leans", i)): float(v) for i, v in enumerate(lean)}
                 says |= leans
@@ -718,16 +718,11 @@ class Figure(Hands, Posable, SpaceHandle):
         if (its := holding.held(thing)) is not None and its.hands and its.who_now():
             return None
         state, out = _script(), []
-        now_ = lambda h: h if state is None else state.state(h)  # noqa: E731
-        family = {id(m) for h in (thing, now_(thing)) for m in h.get_family()}
-        top = self._itself.node
-        while top.parent is not None:
-            top = top.parent
-        for node in top.children:
-            h = getattr(node, "_palladion_owner", None)
-            if h is None or isinstance(h, Figure) or state is not None and not state.facts.there(h):
+        family = {id(m) for h in (thing, thing if state is None else state.state(thing)) for m in h.get_family()}
+        for h in on_stage(self._itself.node):
+            if isinstance(h, Figure):
                 continue
-            for m in now_(h).get_family():
+            for m in h.get_family():
                 if id(m) in family or isinstance(m, Figure) or m.node is None or (of := holding.held(m)) is not None and of.hands and of.who_now():
                     continue
                 if (tris := once((id(m), "skin"), lambda m=m: skin.of_one(m))) is None:
@@ -1088,18 +1083,18 @@ def _gripped_so(plain, side: str, ways, tris, at, still: bool, elbow, weight, do
             start = palm - near[far.argmin()]
         middle = palm - start
         field = lambda t: skin.Field(t - middle, (0.0, 0.0, 0.0), 3.2 * long, seen_from=None if t is tris else -down)  # noqa: E731
-        task = grasp.Task(field(tris), start + middle, weight - middle, down, elbow, None if beside is None or flat else field(beside), heavy, away)
+        task = grasp.Task(field(tris), start + middle, weight - middle, down, elbow, None if beside is None or flat else field(beside), heavy, away > .15, away)
         if flat:
-            return grasp.lies(task, hand, {f: sum(v * grasp.row(d, f, hand) for d, v in flat) for f in hand.bones}) - middle, {}, (0.0,) * 3
+            return grasp.lies(task, hand, {f: sum(v * grasp.row(d, f, hand) for d, v in flat) for f in hand.bones}) - middle, {}, (0.0,) * 3, {}
         if still:
-            return start, grasp.round_it(task, hand), (0.0,) * 3
+            return start, (angles := grasp.round_it(task, hand)), (0.0,) * 3, grasp.clear_of(task, grasp.Rows(task.at[None], np.eye(3)[None]), hand, angles)
         got = grasp.wrapped(task, hand) if hand.wraps else grasp.solved(task, hand, ways, free)
         if got is None:
             got = grasp.solved(task, hand)
         if got is None:
             return None
         L = _rolled(np.asarray(got[2], float)[None])[0]
-        return got[0] - middle @ L, got[1], tuple(np.asarray(got[2], float).tolist())
+        return got[0] - middle @ L, got[1], tuple(np.asarray(got[2], float).tolist()), got[4]
 
     keys = [None if v is None else hashlib.sha256(np.asarray(v, float).tobytes()).hexdigest() for v in (tris, at, elbow, weight, down, beside)]
     return _kept("grip", (plain.file.key, side, ways, still, free, round(heavy, 6), away, flat, *keys), make)

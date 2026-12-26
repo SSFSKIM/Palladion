@@ -71,6 +71,17 @@ def _bodies(tris) -> list:
     return out
 
 
+def _round(tris) -> list:
+    """The tightest skin without hollows about a body, as the ways out of its sides and how far those are: one, or none about what is flat."""
+    from scipy.spatial import ConvexHull, QhullError
+
+    try:
+        sides = ConvexHull(tris.reshape(-1, 3)).equations
+    except QhullError:
+        return []
+    return [(sides[:, :3], sides[:, 3])]
+
+
 class Field:
     """How far places are from a skin of `triangles` (n x 3 x 3), within `reach` of a `middle`: an array of places gives one of numbers. `seen_from`: a sheet,
     the ground, is solid beyond its side that this place is on."""
@@ -82,7 +93,9 @@ class Field:
         low, high = np.maximum(tris.reshape(-1, 3).min(0), middle - reach), np.minimum(tris.reshape(-1, 3).max(0), middle + reach)
         size = float(np.linalg.norm(np.maximum(high - low, 0))) if (high >= low).all() else 0.0
         fine = max(size / 40, 1e-9)
-        bits = [(_cut(t, middle, 1.8 * reach, fine), closed) for t, closed in _bodies(tris)]
+        bodies = _bodies(tris)
+        self.round = [h for t, closed in bodies if closed and len(t) > 3 and np.ptp(t.reshape(-1, 3), 0).max() < 2 * reach for h in _round(t)]
+        bits = [(_cut(t, middle, 1.8 * reach, fine), closed) for t, closed in bodies]
         bits = [(t, closed) for t, closed in bits if len(t)]
         self.tris = tris[np.linalg.norm(np.clip(middle, tris.min(1), tris.max(1)) - middle, axis=1) <= reach]
         self.near = np.concatenate([t.mean(1) for t, _ in bits]) if bits else np.zeros((0, 3))
@@ -130,6 +143,7 @@ class Field:
         """The same for places that are told in other ways, `p @ R`."""
         out = copy.copy(self)
         out.near, out.middle, out.ways, out.tris = self.near @ R, self.middle @ R, R.T @ self.ways, self.tris @ R
+        out.round = [(n @ R, d) for n, d in self.round]
         return out
 
     def through(self, a, b) -> np.ndarray:
@@ -143,6 +157,10 @@ class Field:
         q = np.cross(s, u)
         x, y, z = f * (s * h).sum(-1), f * (d * q).sum(-1), f * (v * q).sum(-1)
         return ((np.abs(flat) >= 1e-18) & (x >= 0) & (y >= 0) & (x + y <= 1) & (z > 0) & (z < 1)).any(1)
+
+    def within(self, places) -> np.ndarray:
+        """How deep places are in the room that its bodies have round them, a ring's hole, a cup's hollow; less than 0 out of that."""
+        return np.max([-(places @ n.T + d).max(-1) for n, d in self.round], 0) if self.round else np.full(places.shape[:-1], -np.inf)
 
     def out(self, places, by: float):
         """The way straight out of it at places, by how far it is a little to each side."""
