@@ -41,15 +41,15 @@ constexpr LowerRow kRows[] = {
     {ExprOp::Pow, "Pow", op_tape(ExprOp::Pow), F::Composite, GlslPow, "fast::pow",
      "pow(|a|, b) with C's cases: b = 0 or a = 1 gives 1, a = 0 by the sign of b, a < 0 needs an integer b "
      "(sign by its parity) and is NaN otherwise"},
-    {ExprOp::Sin, "Sin", op_tape(ExprOp::Sin), F::Glsl, GlslSin, "fast::sin", "a - a^3 / 6 where |a| < 2^-5"},
+    {ExprOp::Sin, "Sin", op_tape(ExprOp::Sin), F::Glsl, GlslSin, "fast::sin", "a - a^3 / 6 where |a| < 2^-5 and Lowered::divided"},
     {ExprOp::Cos, "Cos", op_tape(ExprOp::Cos), F::Glsl, GlslCos, "fast::cos", ""},
-    {ExprOp::Tan, "Tan", op_tape(ExprOp::Tan), F::Glsl, GlslTan, "fast::tan", "a + a^3 / 3 where |a| < 2^-5"},
+    {ExprOp::Tan, "Tan", op_tape(ExprOp::Tan), F::Glsl, GlslTan, "fast::tan", "a + a^3 / 3 where |a| < 2^-5 and Lowered::divided"},
     {ExprOp::Asin, "Asin", op_tape(ExprOp::Asin), F::Glsl, GlslAsin, "fast::asin", ""},
     {ExprOp::Acos, "Acos", op_tape(ExprOp::Acos), F::Glsl, GlslAcos, "fast::acos", ""},
     {ExprOp::Atan, "Atan", op_tape(ExprOp::Atan), F::Glsl, GlslAtan, "fast::atan", ""},
     {ExprOp::Atan2, "Atan2", op_tape(ExprOp::Atan2), F::Composite, GlslAtan2, "fast::atan2",
      "atan2(a, b), with the origin, where GLSL leaves it undefined, as C's +-0 or +-pi by the signs"},
-    {ExprOp::Sinh, "Sinh", op_tape(ExprOp::Sinh), F::Glsl, GlslSinh, "fast::sinh", "a + a^3 / 6 where |a| < 2^-5"},
+    {ExprOp::Sinh, "Sinh", op_tape(ExprOp::Sinh), F::Glsl, GlslSinh, "fast::sinh", "a + a^3 / 6 where |a| < 2^-5 and Lowered::divided"},
     {ExprOp::Cosh, "Cosh", op_tape(ExprOp::Cosh), F::Glsl, GlslCosh, "fast::cosh", ""},
     {ExprOp::Tanh, "Tanh", op_tape(ExprOp::Tanh), F::Glsl, GlslTanh, "fast::tanh", ""},
     {ExprOp::Exp, "Exp", op_tape(ExprOp::Exp), F::Glsl, GlslExp, "fast::exp", ""},
@@ -380,6 +380,7 @@ static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const 
   }
   for (std::uint32_t k = 0; k < outputs.size(); ++k) operand(kNone, k, outputs[k]);
   out.structure = ir::blake3(b);
+  out.divided = divided_again(out);
   // Of the graph's order and the lightest, the one whose tape needs fewer registers: `held` counts a formula's numbers, and not
   // where they lie, so a formula that the interpreter can draw in one of the two is drawn.
   const auto put = [&](std::vector<std::vector<std::uint32_t>>& order) {

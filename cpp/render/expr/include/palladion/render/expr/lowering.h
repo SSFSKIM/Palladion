@@ -125,6 +125,7 @@ struct Lowered {
   std::vector<float> constants;            // f32 values per use (a Bool constant is 0 or 1)
   std::vector<Column> columns;             // one per live Sampled node, in node order
   std::vector<std::uint32_t> column_of;    // per graph node: a Sampled node's index in `columns`; else kNone
+  std::vector<std::uint8_t> divided;       // per graph node: divided_again
   std::uint32_t max_depth = 0;             // deepest loop nesting
   ir::Hash structure;                      // the structure key
 
@@ -152,6 +153,14 @@ std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint
 std::vector<std::uint32_t> lightest_order(const Lowered& lowered, std::uint32_t scope);
 /// How many numbers a scope's nodes hold at once at most, in the order that they are in, tangents counted.
 std::uint64_t held_at_once(const Lowered& lowered, std::uint32_t scope);
+
+/// Per graph node: whether what its value is off by may be made visible again, by a quotient, a power, a logarithm or an arctangent
+/// of two. There a sine, a tangent and a sinh, and the slopes of a cosine and a cosh, are worked out to their last digits near 0,
+/// where a card's own are 0 or have lost them: `sin(r) / r` has a hole at a ripple's middle otherwise. That costs a sea of waves
+/// a twentieth of its frame, and what a card is off by is far below anything that a plain sum shows, so elsewhere the card's own
+/// stands. It goes by what a structure says alone, since surfaces of one structure share a kernel: that a divisor is a constant
+/// counts, and which one doesn't, so every power may be a negative one.
+std::vector<std::uint8_t> divided_again(const Lowered& lowered);
 
 /// Whether its derivatives say more of the shape that is meant than the normals at a grid's corners. Not where it reads
 /// samples along the surface (Sampled, at a place that u or v changes): between two of them it goes straight, and its slope is

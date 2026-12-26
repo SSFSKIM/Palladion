@@ -83,11 +83,11 @@ float modValue(float a, float b, out float k) {
 }
 
 // sin, tan and sinh, by the first two terms of their series where x is small and a card's own may be 0 or lose its digits
-// (codegen.cpp's odd_value).
-float oddValue(float x, float third, float own) { return abs(x) < 0x1p-5 ? x * (1.0 + x * x * third) : own; }
-float sinValue(float x) { return oddValue(x, -1.0 / 6.0, sin(x)); }
-float tanValue(float x) { return oddValue(x, 1.0 / 3.0, tan(x)); }
-float sinhValue(float x) { return oddValue(x, 1.0 / 6.0, sinh(x)); }
+// (codegen.cpp's odd_value). `divided`: the instruction's second word, 1 where the tape asks for it.
+float oddValue(float x, float third, float own, uint divided) { return divided != 0u && abs(x) < 0x1p-5 ? x * (1.0 + x * x * third) : own; }
+float sinValue(float x, uint divided) { return oddValue(x, -1.0 / 6.0, sin(x), divided); }
+float tanValue(float x, uint divided) { return oddValue(x, 1.0 / 3.0, tan(x), divided); }
+float sinhValue(float x, uint divided) { return oddValue(x, 1.0 / 6.0, sinh(x), divided); }
 
 // tanh saturated where f32's tanh is 1 (|x| >= 10), so a backend's overflowing form
 // cannot make it NaN; a signed zero and NaN pass through.
@@ -238,9 +238,9 @@ void tapeAt(Sample sm, out float3 P, out float3 Pu, out float3 Pv) {
             float kb = r == 0.0 ? 0.0 : r * log(av);
             ov = r; oa = tm(ka, aa) + tm(kb, ba); ob = tm(ka, ab) + tm(kb, bb);
         } break;
-        case OpSin: { float f = cos(av); ov = sinValue(av); oa = tm(f, aa); ob = tm(f, ab); } break;
-        case OpCos: { float f = -sinValue(av); ov = cos(av); oa = tm(f, aa); ob = tm(f, ab); } break;
-        case OpTan: { float r = tanValue(av); float f = 1.0 + r * r; ov = r; oa = tm(f, aa); ob = tm(f, ab); } break;
+        case OpSin: { float f = cos(av); ov = sinValue(av, B); oa = tm(f, aa); ob = tm(f, ab); } break;
+        case OpCos: { float f = -sinValue(av, B); ov = cos(av); oa = tm(f, aa); ob = tm(f, ab); } break;
+        case OpTan: { float r = tanValue(av, B); float f = 1.0 + r * r; ov = r; oa = tm(f, aa); ob = tm(f, ab); } break;
         case OpAsin: { float f = 1.0 / sqrt(1.0 - av * av); ov = asin(av); oa = tm(f, aa); ob = tm(f, ab); } break;
         case OpAcos: { float f = -(1.0 / sqrt(1.0 - av * av)); ov = acos(av); oa = tm(f, aa); ob = tm(f, ab); } break;
         case OpAtan: { float f = 1.0 / (1.0 + av * av); ov = atan(av); oa = tm(f, aa); ob = tm(f, ab); } break;
@@ -250,8 +250,8 @@ void tapeAt(Sample sm, out float3 P, out float3 Pu, out float3 Pv) {
             oa = tq(tm(bv, aa) - tm(av, ba), s2);
             ob = tq(tm(bv, ab) - tm(av, bb), s2);
         } break;
-        case OpSinh: { float f = cosh(av); ov = sinhValue(av); oa = tm(f, aa); ob = tm(f, ab); } break;
-        case OpCosh: { float f = sinhValue(av); ov = cosh(av); oa = tm(f, aa); ob = tm(f, ab); } break;
+        case OpSinh: { float f = cosh(av); ov = sinhValue(av, B); oa = tm(f, aa); ob = tm(f, ab); } break;
+        case OpCosh: { float f = sinhValue(av, B); ov = cosh(av); oa = tm(f, aa); ob = tm(f, ab); } break;
         case OpTanh: { float r = tanhValue(av); float f = 1.0 - r * r; ov = r; oa = tm(f, aa); ob = tm(f, ab); } break;
         case OpExp: { float r = exp(av); ov = r; oa = tm(r, aa); ob = tm(r, ab); } break;
         case OpLog: { float f = 1.0 / av; ov = log(av); oa = tm(f, aa); ob = tm(f, ab); } break;

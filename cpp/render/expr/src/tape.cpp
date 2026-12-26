@@ -89,6 +89,7 @@ struct Compiler {
           for (int k = 0; k < 3; ++k)
             if (ops[k] != kNone) *regs[k] = operand(s, ops[k]);
           if (n.op == ExprOp::Sampled) i.b = kColumnHeader * L.column_of[x];  // from the first header on
+          if (L.divided[x] && (n.op == ExprOp::Sin || n.op == ExprOp::Cos || n.op == ExprOp::Tan || n.op == ExprOp::Sinh || n.op == ExprOp::Cosh)) i.b = 1;
           i.dst = vreg[s][x] = fresh();
           emit(i);
         }

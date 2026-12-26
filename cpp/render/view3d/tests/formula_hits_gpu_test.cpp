@@ -279,11 +279,11 @@ TEST(FormulaPlaceGpu, BothEvaluatorsAnswerWithTheFormulasPlaceAndSlopes) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// Functions that are nearly their argument where that is small: `sin(r) / r` reads them at the middle of a ripple, and its slope
-// divides what they are off by twice. Without codegen.cpp's odd_value and the interpreter's this fails on NVIDIA alone (an L4
-// with driver 615.71): its sine, tangent and sinh are 0 below 4e-7 and off by 3e-3 of their value at 4e-5; the others are right
-// there. lavapipe passes either way. Its tanh is off, and NVIDIA's is not, so that is left to the driver and not asked here.
-TEST(FormulaPlaceGpu, TheSineOfASmallArgumentKeepsItsDigits) {
+// Where a sine, a tangent or a sinh is divided again it keeps its digits near 0: `sin(r) / r` reads it at the middle of a ripple,
+// and its slope divides what it is off by twice. Without codegen.cpp's odd_value and the interpreter's this fails on NVIDIA alone
+// (an L4 with driver 615.71): its own are 0 below 4e-7 and off by 3e-3 of their value at 4e-5; its arcsine and arctangent are
+// right there. lavapipe passes either way.
+TEST(FormulaPlaceGpu, ASmallSineThatIsDividedKeepsItsDigits) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "for engine.surfaces, which is Vulkan's";
   using Op = eval::ExprOp;
@@ -298,20 +298,29 @@ TEST(FormulaPlaceGpu, TheSineOfASmallArgumentKeepsItsDigits) {
     double (*room)(double) = [](double x) { return 5e-6 * std::abs(x); };
   };
   const auto call = [](Op op) { return [op](eval::Builder& b, eval::E x) { return b.op(op, x); }; };
+  const auto over = [](Op op) { return [op](eval::Builder& b, eval::E x) { return b.op(op, x) / x; }; };  // by its argument
+  const auto sinc = [](double x) { return std::sin(x) / x; };
   const auto near = [](double x) { return 3e-5 * std::abs(x); };  // the drivers' own: lavapipe's are off by 2e-5
+  const auto close = [](double) { return 5e-6; };
   const Row rows[] = {
-      {"sin", call(Op::Sin), [](double x) { return std::sin(x); }, 0},
-      {"the slope of cos", call(Op::Cos), [](double x) { return -std::sin(x); }, 1},
-      {"tan", call(Op::Tan), [](double x) { return std::tan(x); }, 0},
       {"asin", call(Op::Asin), [](double x) { return std::asin(x); }, 0},
       {"atan", call(Op::Atan), [](double x) { return std::atan(x); }, 0, near},
       {"atan2", [](eval::Builder& b, eval::E x) { return b.op(Op::Atan2, x, b.constant(1)); }, [](double x) { return std::atan(x); }, 0, near},
-      {"sinh", call(Op::Sinh), [](double x) { return std::sinh(x); }, 0},
-      {"the slope of cosh", call(Op::Cosh), [](double x) { return std::sinh(x); }, 1},
-      {"sin(r) / r", [](eval::Builder&, eval::E x) { return eval::sin(x) / x; }, [](double x) { return std::sin(x) / x; }, 0, [](double) { return 5e-6; }},
+      {"sin(r) / r", over(Op::Sin), sinc, 0, close},
+      {"tan(r) / r", over(Op::Tan), [](double x) { return std::tan(x) / x; }, 0, close},
+      {"sinh(r) / r", over(Op::Sinh), [](double x) { return std::sinh(x) / x; }, 0, close},
+      {"r / sin(r)", [](eval::Builder&, eval::E x) { return x / eval::sin(x); }, [](double x) { return x / std::sin(x); }, 0, close},
+      {"(sin(r) 3 - r) / 2 / r", [](eval::Builder&, eval::E x) { return (eval::sin(x) * 3.0 - x) / 2.0 / x; },
+       [](double x) { return (std::sin(x) * 3 - x) / 2 / x; }, 0, [](double) { return 1e-5; }},
+      {"sin(r) (1 / r)", [](eval::Builder&, eval::E x) { return eval::sin(x) * (1.0 / x); }, sinc, 0, close},
+      {"sin(r) r^-1", [](eval::Builder& b, eval::E x) { return eval::sin(x) * eval::pow(eval::abs(x), b.constant(-1)); },
+       [](double x) { return std::sin(x) / std::abs(x); }, 0, [](double) { return 5e-5; }},
+      {"a loop's sum of sin(r), / r", [](eval::Builder& b, eval::E x) {
+         return b.loop(2, {b.constant(0)}, [&](eval::E k, std::span<const eval::E> s) { return std::vector<eval::E>{s[0] + eval::sin(x) * (k + 1.0)}; })[0] / x;
+       }, [](double x) { return 3 * std::sin(x) / x; }, 0, [](double) { return 1.5e-5; }},
       // What rounding to 32 bits leaves of it is some 1e-7 / r, and an L4's sine above the bound of odd_value 1e-4; with that sine
       // below it too, the slope is off by 5e-2 at 2e-3 and by 12 at 1e-4.
-      {"the slope of sin(r) / r", [](eval::Builder&, eval::E x) { return eval::sin(x) / x; },
+      {"the slope of sin(r) / r", over(Op::Sin),
        [](double x) { return std::abs(x) < 1e-3 ? -x / 3 : (std::cos(x) - std::sin(x) / x) / x; }, 1, [](double x) { return 1.5e-4 + 3e-7 / std::abs(x); }},
   };
   for (const Row& r : rows) {
