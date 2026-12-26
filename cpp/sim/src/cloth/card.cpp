@@ -100,6 +100,7 @@ void Card::wait(std::uint32_t most) {
 void Card::flush() {
   if (passes_.empty()) return;
   wait(kUnderWay - 1);
+  while (live_.size() >= kUnderWay) live_.pop_front();
 
   gpu::PassGraph g;
   const auto add = [&](gpu::SlotDecl s) {
@@ -201,11 +202,9 @@ void Card::flush() {
   }
   if (!good || !l->end()) throw stopped("a pass");
   if (brings) {
-    r->onSegment([done = done_, of = std::weak_ptr(r), back](gpu::SegmentEvent& e) {
+    r->onSegment([done = done_, of = r.get(), back](gpu::SegmentEvent& e) {
       if (e.completion().outcome != gpu::Outcome::Completed) return;
-      const auto rec = of.lock();
-      if (!rec) return;
-      const std::span<const std::byte> bytes = rec->readback(back);
+      const std::span<const std::byte> bytes = of->readback(back);
       const std::lock_guard lock(done->m);
       done->back.resize(bytes.size());
       std::memcpy(done->back.data(), bytes.data(), bytes.size());
@@ -223,12 +222,14 @@ void Card::flush() {
   });
   const gpu::SegmentRef segment{r, 0};
   if (device_.submit({&segment, 1}) == 0) throw stopped("its submission");
+  live_.push_back(r);
   passes_.clear(), written_ = asked_ = 0, begun_ = true;
 }
 
 std::vector<std::uint8_t> Card::finish() {
   flush();
   wait(0);
+  live_.clear();
   const std::lock_guard lock(done_->m);
   return std::exchange(done_->back, {});
 }

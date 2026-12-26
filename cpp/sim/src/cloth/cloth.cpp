@@ -283,7 +283,7 @@ class ClothSolver final : public Solver {
     push(k_.store, p, {groups});
     card_->read(o_.count, 64);
     Push q;
-    q.sub = kHeadWords + places, q.which = kHeadWords + speeds;
+    q.sub = places, q.which = speeds;
     push(k_.pack, q, {groups}, false, true);
     const Bytes back = card_->finish();
     const auto* words = reinterpret_cast<const std::uint32_t*>(back.data());
@@ -404,7 +404,7 @@ class ClothSolver final : public Solver {
     s.free = fixed(f_.at.free), s.tiles = fixed(f_.at.tiles), s.rim = fixed(f_.at.rim), s.tri = fixed(f_.at.tri), s.hin = fixed(f_.at.hin), s.off = fixed(f_.at.off), s.gat = fixed(f_.at.gat);
     s.otri = fixed(f_.at.otri), s.oedge = fixed(f_.at.oedge), s.near = fixed(f_.at.near), s.face = fixed(f_.at.face), s.fold = fixed(f_.at.fold), s.faces = fixed(f_.at.faces);
     s.fgat = fixed(f_.at.fgat), s.foff = fixed(f_.at.foff), s.pins = fixed(f_.at.pins);
-    s.turns = p.turns, s.out = p.back, s.holds = p.record + sizeof(Scene);
+    s.turns = p.turns, s.out = p.back + 4 * kHeadWords, s.holds = p.record + sizeof(Scene);
     s.tableN = table_, s.points = points_, s.cloth = n_, s.tileN = s.clothTiles = f_.tiles, s.maxPairs = most_pairs_, s.maxHits = most_hits_, s.base = points_, s.subs = subs_;
     s.pinN = given_.holds.empty() ? 0 : f_.pinned, s.windN = std::uint32_t(given_.winds.size());
     const Fabric& b = f_.cloth.fabric;

@@ -2,6 +2,8 @@
 #include <gtest/gtest.h>
 #include <unistd.h>
 
+#include <cmath>
+#include <cstdlib>
 #include <filesystem>
 
 #include "flag.h"
@@ -22,6 +24,11 @@ struct Folder {
   Folder() { fs::remove_all(at), fs::create_directories(at); }
   ~Folder() { fs::remove_all(at); }
 };
+std::string told(gpu::Device& d) {
+  std::string out;
+  for (const gpu::Incident& i : d.errors(0).incidents) out += i.text + "\n";
+  return out.substr(0, 4000);
+}
 std::unique_ptr<Plan> plan_of(std::uint32_t let_go = ~0u) {
   return cloth_plan(flag(4, 3, .04, kSteps), [=](std::uint32_t n) { return windy(n, 7, n >= let_go ? 0.f : 1.f); });
 }
@@ -54,7 +61,7 @@ TEST(Cloth, AFlagIsTheSameInOneGoStoppedAndGoneOnWith) {
   const auto plan = plan_of();
   const Progress p = go(whole.at, *plan, *d);
   EXPECT_TRUE(p.whole);
-  EXPECT_EQ(d->errorCount(), 0u);
+  EXPECT_EQ(d->errorCount(), 0u) << told(*d);
   std::uint32_t turns = 0;
   for (Progress q; !q.whole && turns < 60; ++turns) {
     int asked = 0;
@@ -69,7 +76,7 @@ TEST(Cloth, AFlagIsTheSameInOneGoStoppedAndGoneOnWith) {
   // It flies: the pole's side is where it was, and the rest went its way, with speeds that say so.
   const auto first = points(whole.at, a.front()), before = points(whole.at, a[kSteps - 1]), last = points(whole.at, a.back());
   const Cloth c = flag(4, 3, .04, 1);
-  double held = 0, most = 0, told = 0;
+  double held = 0, most = 0, told = 0;  // the last in the mean
   for (std::uint32_t v = 0; v < last.size(); ++v) {
     const bool pinned = c.mesh.start[v][0] < 1e-6;
     double way = 0, off = 0;
@@ -79,11 +86,11 @@ TEST(Cloth, AFlagIsTheSameInOneGoStoppedAndGoneOnWith) {
       off += std::pow(step - said, 2);
     }
     (pinned ? held : most) = std::max(pinned ? held : most, std::sqrt(way));
-    told = std::max(told, std::sqrt(off));
+    told += std::sqrt(off) / double(last.size());
   }
   EXPECT_LT(held, 1e-5);
   EXPECT_GT(most, .03);
-  EXPECT_LT(told, .05);
+  EXPECT_LT(told, .01);
 }
 
 TEST(Cloth, AHoldThatLetsGoLeavesItToTheWind) {
@@ -112,9 +119,22 @@ TEST(Cloth, NothingHangsOnWhatTheMemoryHeld) {
     o.poison = true, o.poisonPattern = pattern;
     PLD_GPU_OPEN(d, o);
     go(i++ ? b.at : a.at, *plan, *d);
-    EXPECT_EQ(d->errorCount(), 0u);
+    EXPECT_EQ(d->errorCount(), 0u) << told(*d);
   }
   EXPECT_EQ(drawn(a.at, *plan), drawn(b.at, *plan));
+}
+
+// Every access that a kernel makes, held to what it was given: Vulkan's validation layer, asked for by the environment, as it
+// takes minutes.
+TEST(Cloth, NoKernelReachesPastWhatItWasGiven) {
+  if (!std::getenv("PLD_SIM_GUARD")) GTEST_SKIP() << "PLD_SIM_GUARD=1 asks for it";
+  gpu::DeviceOptions o = gpu::testkit::options();
+  o.guard = true;
+  PLD_GPU_OPEN(d, o);
+  const Folder f;
+  const auto plan = cloth_plan(flag(2, 2, .04, 2), [](std::uint32_t n) { return windy(n); });
+  EXPECT_TRUE(go(f.at, *plan, *d).whole);
+  EXPECT_EQ(d->errorCount(), 0u) << told(*d);
 }
 
 }  // namespace

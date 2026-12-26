@@ -84,6 +84,7 @@ class Card {
   const Sizes sizes_;
   const std::shared_ptr<gpu::ResidentRange> constant_;
   std::shared_ptr<gpu::Frame> frame_;
+  std::deque<std::shared_ptr<gpu::Recording>> live_;  // those that may be under way: a hook reads what one brought back
   std::vector<Pass> passes_;
   std::uint64_t written_ = 0, asked_ = 0;  // bytes of what this submission writes from here, and brings back
   bool begun_ = false;    // the state's slot has been written
