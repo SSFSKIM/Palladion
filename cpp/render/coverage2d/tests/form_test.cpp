@@ -359,6 +359,38 @@ scene::FormCaster pane(double high, bool tinted = true) {
   return c;
 }
 
+// A pixel along the width of a narrow pane near its vanishing point sees many
+// divisions. Across it the same pixel still resolves one pane from the next.
+TEST(Form, ALongFootprintReadsAlongItsLengthOnly) {
+  const FormPiece wall{.shape = Shape::Plane, .from = {0, 0, 1, 0}};
+  auto c = pane(30);
+  auto screen = *c.stands;
+  screen[4] = 32, screen[7] = 80 - 32 * 80.5;
+  screen[17] = .5, screen[18] = 0;
+  c.stands = std::make_shared<const std::array<double, 20>>(screen);
+  std::vector<scene::Draw2> blinds;
+  for (int x = 0; x < 160; x += 8) {
+    auto box = bare();
+    const float a = float(x) - 2;
+    box.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{a, 0}, {a + 4, 0}, {a + 4, 60}, {a, 60}}));
+    blinds.push_back(box);
+  }
+  const auto content = scene::make_picture_content(blinds);
+  const auto at = [&](double s) {
+    auto pic = std::make_shared<scene::PictureUse>();
+    pic->soft = scene::make_soft_picture(content, {s, s}, schema::Interpolation::Encoded, true).picture;
+    pic->tinted = true;
+    return pic;
+  };
+  c.picture = at(.5), c.softer = {at(1), at(2), at(4), at(8)};
+  const auto shot = shoot(lit(shaded({wall}, {0, 0, 1}, true, {c})));
+  for (int x = 79; x <= 81; ++x) {
+    EXPECT_NEAR(red(shot, x, 40), .6, .025);  // .8 of the light, blocked half of the way
+    EXPECT_LT(red(shot, x, 57), .65);
+    EXPECT_GT(red(shot, x, 62), .95);
+  }
+}
+
 TEST(Form, TheSheetAndItsLimbsDarkenOnceAndGlassHasItsOwnColour) {
   const FormPiece wall{.shape = Shape::Plane, .from = {0, 0, 1, 0}, .to = {}};
   const auto ball = capsule({80, 60, 30, 10}, {80, 60, 30, 10});

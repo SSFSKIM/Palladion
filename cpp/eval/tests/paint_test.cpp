@@ -516,6 +516,49 @@ TEST(Forms, LightWaitsForWhereThingsStandAndForTheSoftestPicture) {
   }
 }
 
+// One sheet, upright two units behind the drawing. What is drawn at (2,1) stands on
+// the ray from (0,0,8) through it, at (2.5,1.25,-2). The limbs and the picture of it
+// must agree there after the drawing is moved, doubled and turned a right angle.
+TEST(Forms, TheLimbsStandWhereTheSheetIsDrawn) {
+  Package s;
+  const auto z = s.b.constant(0).id, one = s.b.constant(1).id, two = s.b.constant(2).id;
+  const auto room = s.group(), arm = square(s, room), wall = square(s);
+  s.base(room, P::Translation, constant({3, 4, 0}));
+  s.base(room, P::Scale, constant({2, 2, 1}));
+  s.base(room, P::Angle, constant({1.5707963267948966}));
+  S::FormPieceT piece;
+  piece.shape = S::FormShape::Plane, piece.to = 1;
+  const auto sheet = s.form({z, z, one, two,
+                             one, z, z, z, z, one, z, z, z, z, s.b.constant(-.125).id, one,
+                             s.b.constant(.75).id, one, z, z}, {piece}, room);
+  const auto lamp = s.form_lamp({1, 1, 2}), paint = s.form_paint(plane(s, false), kRed);
+  s.base(s.form_light(paint, lamp, s.stop_list(red_to_blue())), P::LightShadowed, constant({1}));
+  s.paint_with(wall, true, paint);
+  const auto limb = s.form({two, one, s.b.constant(.25).id, one}, {S::FormPieceT{}}, room);
+  s.cast(paint, arm, limb).stands = sheet;
+  auto& c = s.cast(paint, arm);
+  c.stands = sheet, c.picture = s.soft_picture(arm, {.1, .1}, true);
+  s.t().root = s.frames(1);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto frame = e->evaluate(0);
+  const auto& casts = frame.nodes[wall].paints->fill->form->casters;
+  ASSERT_EQ(casts.size(), 2u);
+  const auto& mark = casts.front().marks->points;
+  const std::array expected{.5, 9., -4. + .625, 2.5};
+  for (std::size_t k = 0; k < 4; ++k) EXPECT_NEAR(mark[k], expected[k], 1e-10);
+  EXPECT_EQ(casts[0].alpha, .75);
+  ASSERT_TRUE(casts[1].stands);
+  const auto& m = *casts[1].stands;
+  const auto row = [&](std::size_t k) { return m[k] * mark[0] + m[k + 1] * mark[1] - 4 * m[k + 2] + m[k + 3]; };
+  EXPECT_NEAR(row(0), 0, 1e-10);
+  EXPECT_NEAR(row(4) / row(12), 1, 1e-10);
+  EXPECT_NEAR(row(8) / row(12), 8, 1e-10);
+  EXPECT_NEAR(m[17], 2, 1e-10);
+}
+
 // What shades a form: where its form lies and stands there, and how much there is of it.
 TEST(Forms, WhatShadesThemIsTakenAsItStands) {
   Package s;
