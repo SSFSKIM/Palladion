@@ -1514,49 +1514,10 @@ void join_cards(RecordContext& c) {
   e->end();
 }
 
-<<<<<<< HEAD
 void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit, TileResolve choice, Threads threads, U edges) {
+  if (c.template_index-- == 0) return light_step::record_clear(c, c.width, c.height);
   const bool pictures = shaded && lists && reads_pictures(*c.nodes.front(), lit);
   if (const U from = edges_from(lists, lit, pictures); edges && c.template_index >= from) {
-=======
-// Where the kernel that asks for a pixel's lines finds their pictures, whose uses are four from `first` on: in the pass's table.
-// 0 where the recording is refused.
-Bytes put_lines(RecordContext& c, const gpu::PassEncoder& e, bool pictures) {
-  const TableRow row = c.table(e);
-  if (row.bytes.empty()) return 0;
-  const auto& all = regions::FrameContext::from(c.frame).producers.lines;
-  const U first = U(std::ranges::find(c.tmpl.uses, SlotRef::own(line_slot(pictures, 0)), &UseTemplate::slot) - c.tmpl.uses.begin());
-  abi::LinesSeen seen{};
-  for (U k = 0; k < 2; ++k) seen.light[k] = e.handle(c.uses[first + 2 * k][0]), seen.more[k] = e.handle(c.uses[first + 2 * k + 1][0]);
-  seen.pictures = all ? U(all->light) | U(all->shown) << 1 : 0;
-  std::memcpy(row.bytes.data(), &seen, sizeof seen);
-  return row.address;
-}
-void draw_lines(RecordContext& c, bool lit, bool shown) {
-  const auto& f = frame(c.frame);
-  const auto& all = regions::FrameContext::from(c.frame).producers.lines;
-  const gpu::Attachment targets[] = {{.use = 2}, {.use = 3}};
-  auto* e = c.list.render(c.pass, targets, {});
-  if (!e) return;
-  if (all && (shown ? all->shown : all->light)) {
-    const U product = surface_uses(c, 4)[f.view3d.list->surface_groups];
-    const U table = U(std::ranges::find(c.tmpl.uses, SlotRef::own(Shaded), &UseTemplate::slot) - c.tmpl.uses.begin());
-    const Bytes bodies = table == c.tmpl.uses.size() ? 0  // resolve_pixel.slang's viewBodies
-                                                     : e->address(c.uses[table][0]) + sizeof(abi::Shaded) + ((lit ? lit_step::head_words(*c.nodes.front()) : 0) + table_words(f) - body_words(f)) * sizeof(Bytes);
-    const abi::LinesDrawn push{e->address(c.uses[product][0]), f.source->scene3->densities.empty() ? 0 : e->address(c.uses[0][0]) + sizeof(StepUniforms),
-                               bodies, std::min(c.nodes.front()->params[2].u, all->head.steps - 1),  // past them: the view whose light is the steps' mean, over which no line changes
-                               shown, e->handle(c.uses[1][0])};
-    e->draw(c.pipelines.back(), &push, sizeof push, 6 * all->head.points);
-    count_draw(6 * all->head.points);
-  }
-  e->end();
-}
-
-void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit, bool airy, TileResolve choice, Threads threads, U edges) {
-  if (c.template_index-- == 0) return light_step::record_clear(c, c.width, c.height);
-  const bool pictures = shaded && lists && reads_pictures(*c.nodes.front(), lit), lines = airy && lists;
-  if (const U from = edges_from(lists, lit, pictures, lines); edges && c.template_index >= from) {
->>>>>>> 042417a3ac (A stored view says of each tile how bright it is, and the glow passes over the dark ones)
     if (c.template_index < from + edge_step::kPasses) {
       const auto& f = frame(c.frame);
       const auto pipelines = images_step::of_frame(c, !f.view3d.images.empty()).subspan(edges, edge_step::kPipelines);

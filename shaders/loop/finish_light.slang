@@ -3,11 +3,7 @@
 // and the overlay that the composite reads, and gives the 3D light the look of a screen 100 times as bright (look_light.slang).
 #include "palladion/look_light.slang"
 #include "palladion/glow_source.slang"
-<<<<<<< HEAD
-=======
 #include "palladion/tile_light.slang"
-#include "../view3d/lined.slang"
->>>>>>> 042417a3ac (A stored view says of each tile how bright it is, and the glow passes over the dark ones)
 
 struct LightParams {
     uint3* records;
@@ -148,7 +144,7 @@ bool darkTile(uint2 p, uint width, float least) {
     return bright * gLight.exposure <= least;
 }
 bool dark(int2 corner, float least) {
-    if (gLight.lines != 0u || (gLight.flags & 64u) != 0u) return false;
+    if ((gLight.flags & 64u) != 0u) return false;
     const int2 extent = int2(int(gLight.extent & 0xffffu), int(gLight.extent >> 16)), view = extent + 2 * int(gLight.margin);
     const uint2 from = uint2(max(corner + int(gLight.margin), 0)), to = uint2(min(corner + int(gLight.margin) + 3, view - 1));
     if (!darkTile(from, uint(view.x), least)) return false;
@@ -307,29 +303,8 @@ void moved<let VEIL : bool>(uint3 t) {
         if (any(on < 0) || any(on >= view)) continue;
         const Light light = lightAt(uint2(on), uint2(xy), all(xy >= 0) && all(xy < extent), leastOf<VEIL>());
         // Over 200 is brighter than any look is.
-<<<<<<< HEAD
         const float4 glow = min(glowOf(light.all, levelOf(light.ink), 1.0 - light.ink), 200.0);
         const float4 veil = VEIL ? glareOf(light.all, light.allBare) : float4(0.0);
-=======
-        float4 glow = min(glowOf(light.all, levelOf(light.ink), 1.0 - light.ink), 200.0);
-        float4 veil = VEIL ? glareOf(light.all, light.allBare) : float4(0.0);
-        // The lines' pictures are of the whole shutter, as far as they go in it: what they add stays where they are, and what they hide of the rest
-        // goes on without it.
-        if (gLight.lines != 0u && all(xy >= 0) && all(xy < extent)) {
-            const LineSpot lines = linesAt(0u, xy), drawn = linesAt(1u, xy);
-            if (lines.area > 0.0 || drawn.area > 0.0) {
-                const Light lined = lightAt(uint2(on), uint2(xy), true, leastOf<VEIL>(), true, lines, drawn);
-                const float4 whole = min(glowOf(lined.all, levelOf(lined.ink), 1.0 - lined.ink), 200.0);
-                still.add(at, max(whole - glow, 0.0), float2(0.0), float2(0.0));
-                glow = min(glow, whole);
-                if (VEIL) {
-                    const float4 wholeVeil = glareOf(lined.all, lined.allBare);
-                    stillVeil.add(at, max(wholeVeil - veil, 0.0), float2(0.0), float2(0.0));
-                    veil = min(veil, wholeVeil);
-                }
-            }
-        }
->>>>>>> 042417a3ac (A stored view says of each tile how bright it is, and the glow passes over the dark ones)
         if (all(glow == 0.0) && (!VEIL || all(veil == 0.0))) continue;
         const float4 seen = light.plain ? glow : min(glowOf(light.seen, levelOf(light.seenInk), 1.0 - light.seenInk), glow);
         const float4 seenVeil = !VEIL ? float4(0.0) : light.plain ? veil : min(glareOf(light.seen, light.seenBare), veil);
