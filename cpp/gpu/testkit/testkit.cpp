@@ -78,6 +78,9 @@ static void deviceHeader(const Device& d) {
 
 std::unique_ptr<Device> open(DeviceOptions o, std::string* why) {
     const std::string e = executor();
+    // Any battery's binary with a border no texture lies across (DeviceOptions::textureBorder), in MiB.
+    if (const char* v = std::getenv("PALLADION_GPU_TEXTURE_BORDER_MB"); v && *v && !o.textureBorder)
+        o.textureBorder = std::strtoull(v, nullptr, 10) << 20;
     if (e == "trace-apple" || e == "trace-vulkan") {
         if (std::string m = detail::mutationRefusal(o); !m.empty()) {
             if (why) *why = m;

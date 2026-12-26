@@ -130,7 +130,8 @@ struct Form {
   /// may lay its own out in another order (a list that many threads add to at once), and after an overflow the inputs may
   /// be made again though they were clean: they were sent with what failed. So a retry carries no product of the form from
   /// the attempt before it, and makes it again over the inputs that it has. Between frames the kind says the same by its
-  /// reuse, which must be Reuse::Frame (Registry::add_implementation).
+  /// reuse, which must be Reuse::Frame (Registry::add_implementation), and a plan in which another frame or another
+  /// context reads the product, which would store it all the same, is refused by name.
   bool lies_as_inputs = false;
   // A frame that makes such products makes many, each with much scratch: the scheduler lets its own unit write them
   // (Resolution::own_unit), so that they share it, also where other frames wait for them. No key or plan has this.
@@ -198,7 +199,8 @@ struct PlanContext {
 //
 // A judge runs in the layer's Delivering role, inside onSegment, where every later segment of every frame waits
 // behind it, and it allocates nothing: what it is handed and what it returns live in fixed storage. These bound that
-// storage. The lowering refuses, by name, a fragment or a unit past one, so nothing is ever dropped (a dropped demand
+// storage; what a segment's judges report together goes into a verdict whose room is made before the segment is submitted
+// (instance.h, room). The lowering refuses, by name, a fragment past one, so nothing is ever dropped (a dropped demand
 // would size a retry at the capacity that overflowed, and it would overflow again). Raise one, rather than refuse, when
 // a real graph meets it: each costs a few bytes on the Delivering role's stack. M2's and M3's graphs reach 2 of each.
 // What a judge decided is read outside the hook once it has returned: when an Owner's `wait(serial)` returns, every
