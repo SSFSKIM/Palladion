@@ -922,7 +922,7 @@ class Figure(Hands, Posable, SpaceHandle):
             elbow = elbow if elbow is None else (elbow - M[:3, 3]) @ turn
             reach = None if on is None or chain is not None and not wrist else F.reach_at(S, shape.side) if chain is None else (S.matrix(chain.limb.bones[0])[0, :3, 3], .995 * chain.long)
             if reach is not None:  # from the wrist as it is wanted, which may be farther than it comes
-                reach = (*((reach[0] - np.asarray(wants[hand], float)[0]) @ turn), reach[1])
+                reach = (*((reach[0] - np.asarray(wants[hand], float)[0]) @ turn + (0.0 if chain is None else end)), reach[1])
             near = np.linalg.norm(at) < 6 * long or clings and float(np.linalg.norm(skin.nearest((own(tris) - there) @ turn, -at) + at, axis=1).min()) < 3 * long
             if not near and (takes is None or lies) or lies and on is None:
                 return None  # it doesn't get there

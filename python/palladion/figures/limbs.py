@@ -15,7 +15,7 @@ SIDES = ("left", "right")
 @dataclass(frozen=True)
 class Limb:
     name: str
-    #: The bones from where it hangs to its end. Without `to` its end is where the last of them begins, a hand's or a foot's bone; else that point, at rest.
+    #: The bones from where it hangs to its end. Without `to` its end is where the last of them begins, a hand's or a foot's bone; else that point, at rest: of a hand, its palm.
     bones: tuple
     to: tuple | None = None
     #: It stands where it stands until a pose puts it elsewhere, flat as it was.
@@ -31,7 +31,7 @@ class Limb:
     @property
     def ends(self) -> bool | str:
         """What its end does: "hand", it turns by itself, as a hand that closes on things; True, it is a bone that turns; False, a mere point."""
-        return "hand" if self.to is None and self.fingers and len(self.fingers) > 1 and not self.level and not self.stands else self.to is None
+        return "hand" if len(self.bones) > 1 and self.fingers and len(self.fingers) > 1 and not self.level and not self.stands else self.to is None
 
     @property
     def side(self):
@@ -101,8 +101,9 @@ class Chain:
     def __init__(self, limb: Limb, bones):
         self.limb, self.rest = limb, bones
         at = [numpy.asarray(bones[b]["rest"], float)[:3, 3] for b in limb.bones]
-        points = numpy.array(at if limb.to is None else [*at, limb.to], float)
-        self.end = points[-1]
+        points = numpy.array(at if limb.to is None or limb.ends == "hand" else [*at, limb.to], float)
+        self.end = points[-1] if limb.to is None else numpy.array(limb.to, float)
+        self.palm = self.end - points[-1]  # how far beyond its last joint that is: a hand turns there by itself
         self.segments = len(points) - 1
         d = T.unit(points[-1] - points[0])
         off = points - points[0]

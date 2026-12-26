@@ -1020,11 +1020,18 @@ class Figure:
             if limb.level and not limb.stands and not walks:  # as far as nothing is said of it, upright as its own bones turn it
                 own_ = np.swapaxes(E, 1, 2) @ _upright(S.matrix(last)[:, :3, :3] @ B[last]["rest"][:3, :3].T)
                 E = E @ T.about(2, (1.0 - np.minimum(total, 1.0)) * np.arctan2(own_[:, 1, 0], own_[:, 0, 0]))
-            for _ in range(4 if holds and not limb.stands else 1):  # how its end is turned goes by where it is
-                turns = chain.bent(hangs, end_at(E if about is None else about @ E), body, told)
+            palm = limb.ends == "hand" and bool(numpy.abs(chain.palm).max() > 1e-9)
+
+            def last_at(E):
+                """And where its last joint does."""
+                E = E if about is None else about @ E
+                return end_at(E) - E @ chain.palm if palm else end_at(E)
+
+            for _ in range(4 if (holds or palm) and not limb.stands else 1):  # how its end is turned goes by where it is
+                turns = chain.bent(hangs, last_at(E), body, told)
                 E = E if limb.stands or limb.level else held(turns[-1])
             self.wants[name] = end_at(E if about is None else about @ E)
-            if limb.to is None:
+            if limb.ends:
                 turns = [*turns, E if about is None else about @ E]
             self._closes(out, name, values, n)
             row = [last]
