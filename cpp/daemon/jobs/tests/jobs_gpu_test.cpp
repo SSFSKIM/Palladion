@@ -775,7 +775,6 @@ TEST(JobsGpu, QuickLightMirrorsNoThingsAndSharesNoFrames) {
     o.rays = true;
     const auto device = palladion::gpu::Device::create(o);
     if (!device || !device->facts().rays.enabled) GTEST_SKIP() << "the device traces no rays";
-    if (device->deviceClass() != palladion::gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "things are mirrored on Vulkan alone";
   }
   Daemon daemon;
   const fs::path lit = daemon.dir / "lit.pldn", flat = daemon.dir / "flat.pldn", out = daemon.dir / "picture.png";
