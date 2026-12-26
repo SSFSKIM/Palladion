@@ -95,17 +95,17 @@ def test_a_lamp_says_what_it_cannot_shine_through() -> None:
 
 
 def test_glass_gives_the_light_its_colours(shaded) -> None:
-    man, turns = pane(), pane()
+    man, turns, t = pane(), pane(), P.ValueTracker(0)
     lead = P.Square(1, fill_opacity=1, color=P.BLACK, stroke_width=0)
     drawings = {"white": (pane(), True), "black": (P.VGroup(lead.copy(), lead.copy().shift(P.UP)), True), "red": (pane().set_fill("#a02020"), False),
                 "leaded": (P.VGroup(pane(3, 3), lead), False), "turning": (turns, False), "blended": (pane().set_fill((P.RED, P.BLUE)), False),
-                "lines": (pane().set_stroke(P.BLUE, 4), False)}
+                "following": (pane().set_fill(P.interpolate_color(P.WHITE, P.RED, t.value)), False), "lines": (pane().set_stroke(P.BLUE, 4), False)}
     lamps = {name: P.Lamp((0, 2), through=what) for name, (what, _) in drawings.items()}
     leaves = P.Lamp((0, 2), behind=pane().set_fill(P.GREEN))
     man.set_light(*lamps.values(), leaves)
     scene = P.Scene()
     scene.add(man)
-    scene.play(turns.animate.set_fill(P.RED))
+    scene.play(turns.animate.set_fill(P.RED), t.animate.set_value(1))
     casters, = shaded(scene, man)
     by_lamp = {id(c.lamp): c.picture.tinted for c in casters}
     assert {name: by_lamp[id(lamp._lamp)] for name, lamp in lamps.items()} == {name: plain for name, (_, plain) in drawings.items()}

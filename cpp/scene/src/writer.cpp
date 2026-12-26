@@ -1061,7 +1061,7 @@ bool Writer::coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color
   // A blurred picture has the light of its source too; a tinted one, as a glow, that of whoever shows it alone
   // (EvaluatedPaint::brightness is 1).
   if (use && *use && (*use)->kind == eval::EvaluatedPaint::Kind::Soft) light *= (*use)->brightness;
-  d.brightness = covers_ ? 1 : f32(light_of == LightOf::World ? light : light_of == LightOf::Picture ? clamp01(light) : e_.overlay_light(light, e_.fixed(prep(i).entity)));
+  d.brightness = black_ ? 1 : f32(light_of == LightOf::World ? light : light_of == LightOf::Picture ? clamp01(light) : e_.overlay_light(light, e_.fixed(prep(i).entity)));
   const std::array<double, 4>& own = black_ ? kBlack : n[color];
   if (!use || !*use) {
     d.color = held(own, alpha);

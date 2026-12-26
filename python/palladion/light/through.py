@@ -62,8 +62,9 @@ def _plain(screen: _Screen) -> bool:
         for part, shows in (("fill", not _empty(node)), ("stroke", _drawn(node, "stroke_width") and _drawn(node, "stroke_opacity"))):
             if not shows:
                 continue
-            c = _colour_of(node.base(f"{part}_color"))
-            if getattr(node, f"{part}_paint") is not None or node.clips(f"{part}_color") or c is None or max(c) - min(c) > .02:
+            base = node.base(f"{part}_color")
+            c = _colour_of(base)
+            if getattr(node, f"{part}_paint") is not None or node.clips(f"{part}_color") or c is None or is_expr(base) or any(is_expr(v) for v in tuple(base)) or max(c) - min(c) > .02:
                 return False
             greys.add(round(c[0], 2))
     return len(greys) < 2

@@ -817,7 +817,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   // what they cover alone (package.fbs FormCaster), and wait for nothing that lights or shades them, which may be made of it.
   std::vector<char> pictured(count, 0);
   const auto up = [&](std::uint32_t m) { return comp->nodes()->Get(m)->parent(); };
-  std::function<void(std::size_t, std::uint32_t, bool)> takes_paints;
+  enum class Takes { All, Covers, Coloured };
+  std::function<void(std::size_t, std::uint32_t, Takes)> takes_paints;
   const auto is_lit = [&](std::uint32_t m) {
     return std::ranges::any_of(paint_uses(*comp->nodes()->Get(m)), [&](const S::PaintUse* use) { return use->node() < count && comp->nodes()->Get(use->node())->kind_as_FormPaint(); });
   };
@@ -836,7 +837,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     for (const std::uint32_t m : inside) {
       wait(s, m, drawn);
       waits_for(s, geometry(m));
-      if (at != source && is_lit(m)) takes_paints(s, m, true);
+      if (at != source && is_lit(m)) takes_paints(s, m, comp->nodes()->Get(at)->kind_as_SoftPicture()->tinted() ? Takes::Covers : Takes::Coloured);
       else if (uses_paint(*comp->nodes()->Get(m))) waits_for(s, gradient(m));
       if (m != source) wait(s, m, below), wait_place(s, m);
       if (ordered.empty()) continue;
@@ -904,8 +905,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     }
   };
   // What step `s` waits for of the paints of `i`: its own Gradient step for all they are, and one for a picture that shades a
-  // form for what they cover (`covers`).
-  takes_paints = [&](std::size_t s, std::uint32_t i, bool covers) {
+  // form for what they cover, or glass before a lamp for their colours without their lights too.
+  takes_paints = [&](std::size_t s, std::uint32_t i, Takes takes) {
     waits_for(s, geometry(i));
     if (const std::uint32_t shader = material_of(*comp->nodes()->Get(i)); shader < count && comp->nodes()->Get(shader)->kind_as_Shader()) {
       for (const std::uint32_t one : shaders_of(*comp, shader))
@@ -948,7 +949,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       }
       if (const S::FormPaint* lit = comp->nodes()->Get(use->node())->kind_as_FormPaint()) {
         waits_for(s, prop(use->node(), S::PropertyId::Opacity));
-        if (covers) continue;  // its base is a use of its own above
+        if (takes == Takes::Coloured) waits_for(s, prop(use->node(), S::PropertyId::FillColor));
+        if (takes != Takes::All) continue;  // its base is a use of its own above
         wait(s, use->node(), kFormPaintProps);
         if (lit->form() < count) wait(s, lit->form(), kFormProps), waits_for(s, geometry(lit->form()));
         for (std::uint32_t c : children[use->node()]) {
@@ -1038,7 +1040,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     // So is a redraw slot's: its Choice selects the alternate drawn.
     if (is_glyph(*comp->nodes()->Get(i)) || is_slot(*comp->nodes()->Get(i)))
       waits_for(geometry(i), prop(i, S::PropertyId::Choice));
-    if (uses_paint(*comp->nodes()->Get(i))) takes_paints(gradient(i), i, false);
+    if (uses_paint(*comp->nodes()->Get(i))) takes_paints(gradient(i), i, Takes::All);
     if (is_morph(*comp->nodes()->Get(i)))
       for (S::PropertyId p : kMorphStyleProps)
         waits_for(prop(i, p), prop(i, S::PropertyId::MorphProgress));
