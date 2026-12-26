@@ -45,6 +45,11 @@ severity = "warning"
 summary = "The scene's lamps cast shadows, or things stand in the way of its sky, its environment or its fill, and the renderer that made this picture draws no shadow: only the frame loop does, on a device that traces rays, as a render host's NVIDIA GPU and a Mac's own do. Without shadows all of a lamp's light arrives, and all of the light from all round. A film of the scene made on such a device shows the shadows that are missing here."
 fix = "Judge the light on a picture that the frame loop drew on a device that traces rays. A scene that is to look the same everywhere states casts_shadows=False on its lamps, its sky and its environment, and has no fill (fill_light=0)."
 
+[GLOW_LIGHTS_NOTHING]
+severity = "info"
+summary = "A surface shines and lights nothing round it: what surfaces send on is measured where some light of the scene throws shadows, or where the scene states none. The message names the first one."
+fix = "Where it should light what stands around it, have a lamp or the sky throw shadows (casts_shadows=True); beside lamps alone, P.Scene(fill_light=1) does it as well. With lights_others=0 on what shines, nothing is said."
+
 [COPIES_INVALID]
 severity = "error"
 summary = "Copies of an object cannot be made as stated: the table is none, a column for the place, the turn, the size, which is shown or which child is copied is of another kind or width than that needs, there is nothing to copy, or several things and no column that says which. The message names the node and the column."
