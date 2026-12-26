@@ -46,8 +46,79 @@ TEST(World, Still) { agree(random_world, 1, 12, false, 4); }
 TEST(World, Moving) { agree(random_world, 5001, 8, true, 3); }
 TEST(World, SoftEdges) { agree(random_world, 9001, 6, false, 3, true); }
 TEST(World, Lit) { agree(random_world, 12005, 4, false, 3, true); }
+TEST(World, GivenStill) { agree_on_given(random_world, 1, 0, false, 4, 2, 10, 8, false, {239, 247, 250, 248, 249, 244, 223}); }
+TEST(World, GivenMoving) { agree_on_given(random_world, 1, 0, true, 3, 1, 14, 7, false, {5213, 5203, 5204, 5201, 5208, 5206}); }
 
 // ---- by hand ---------------------------------------------------------------------------------------------------
+
+TEST(World, WhatEachPlaceGives) {
+  // Nine by nine pixels; `gives` takes light twice, from 0.6 on, and what is above 1.
+  World w;
+  w.width = w.height = 9;
+  const Picture none = [] {
+    Picture p;
+    p.width = p.height = 9;
+    return p;
+  }();
+  const auto given = [&](const Picture& over) { return give_layers(w, over, {{gives, 0.3}}, 2, std::vector<double>(81, 1e-4), 2).of.front(); };
+  // White covers three tenths of a pixel and gives there what white does, not what the pixel's grey would.
+  w.layers = {still(picture({box(-20, -20, 4.3, 20)}))};
+  auto of = given(none);
+  EXPECT_NEAR(of.mean[(4 * 9 + 4) * 4], 0.3 * 1.4, 1e-6);
+  EXPECT_NEAR(of.mean[(4 * 9 + 4) * 4 + 3], 0.3, 1e-6);
+  EXPECT_NEAR(of.parts[(4 * 9 + 4) * 16], 0.15 * 1.4, 1e-6);
+  EXPECT_NEAR(of.parts[(4 * 9 + 4) * 16 + 4], 0, 1e-6);
+  // Under a flat glass that takes half of the encoded value there is less than 0.6 left: nothing.
+  Picture glass = *picture({box(-20, -20, 20, 20)}, 1, 0.5);
+  glass.width = glass.height = 9;
+  glass.draws[0].paint.color = {0, 0, 0, 1};
+  EXPECT_NEAR(given(glass).mean[(4 * 9 + 2) * 4], 0, 1e-9);
+  // A lamp of 4 on a pixel, whose disc of six across keeps 8 / (9 pi) of twice that, a little above 0.28: it gives nothing, though all of its light is there.
+  w.layers = {still(picture({box(4, 4, 5, 5)}, encoded(4)), 6)};
+  of = given(none);
+  for (const double v : of.mean) EXPECT_EQ(v, 0);
+  // Three times as bright it gives, for each place that sees all of it, what is above 0.6 of 24 / (9 pi).
+  w.layers = {still(picture({box(4, 4, 5, 5)}, encoded(12)), 6)};
+  of = given(none);
+  EXPECT_NEAR(of.mean[(4 * 9 + 4) * 4], 24 / (9 * 3.14159265) - 0.6, 2e-4 + of.off[(4 * 9 + 4) * 4]);
+  EXPECT_LT(of.off[(4 * 9 + 4) * 4], 1e-3);
+}
+
+TEST(World, WhatEachPlaceGivesBesideAnEdgeOutOfFocus) {
+  // White ends where pixel 4 begins, under a disc of two pixels: the light inside falls from 1/2 to nothing, and is above 0.3 for the first 0.3 of it.
+  World w;
+  w.width = w.height = 9;
+  w.layers = {still(picture({box(-20, -20, 4, 20)}), 2)};
+  Picture none;
+  none.width = none.height = 9;
+  std::vector<std::uint8_t> only(81, 0);
+  only[4 * 9 + 4] = 1;
+  const auto of = give_layers(w, none, {{gives, 0.3}}, 1, std::vector<double>(81, 1e-3), 2, {}, only.data()).of.front();
+  double sum = 0;
+  for (int k = 0; k < 10000; ++k) {
+    const double z = -(k + 0.5) / 10000;
+    sum += std::max(0.0, 2 * (0.5 + (z * std::sqrt(1 - z * z) + std::asin(z)) / M_PI) - 0.6) / 10000;
+  }
+  EXPECT_NEAR(of.mean[(4 * 9 + 4) * 4], sum, of.off[(4 * 9 + 4) * 4] + 5e-4);
+  EXPECT_LT(of.off[(4 * 9 + 4) * 4], 2e-3);
+}
+
+TEST(World, WhereInAPixelLightWas) {
+  // A strip a tenth of a pixel wide goes evenly from 0.25 to 0.85 of pixel 4: 5/12 of the time it is in the left half.
+  World w;
+  w.width = w.height = 9;
+  WorldLayer strip = still(picture({box(4.5, -20, 4.6, 20)}));
+  for (std::size_t k = 0; k < 3; ++k) strip.seen[k][4] = -0.3 + 0.3 * double(k);
+  w.layers = {strip};
+  Picture none;
+  none.width = none.height = 9;
+  const auto of = give_layers(w, none, {{gives, 0.3}}, 2, std::vector<double>(81, 1e-3), 2).of.front();
+  const std::size_t at = (4 * 9 + 4) * 16;
+  EXPECT_NEAR(of.mean[(4 * 9 + 4) * 4], 0.14, 1e-4);
+  EXPECT_NEAR(of.parts[at] + of.parts[at + 8], 0.14 * 5 / 12, 5e-3);
+  EXPECT_NEAR(of.parts[at + 4] + of.parts[at + 12], 0.14 * 7 / 12, 5e-3);
+  EXPECT_GT(of.off[(4 * 9 + 4) * 4], 1e-6);
+}
 
 TEST(World, APointOfLightOutOfFocus) {
   // A lamp of 2 by 2 pixels, 70 times as bright as white in light, whose light falls on a disc of 20 pixels.
