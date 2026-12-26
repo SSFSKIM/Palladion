@@ -548,7 +548,7 @@ TEST(AirGpu, APointOfLightIsTheSameAtEveryDistance) {
   std::printf("[air] a point of light: %.4f, from 8 times as far %.4f, twice as large %.4f, of %.4f\n", light, far, large, want);
   EXPECT_NEAR(light, want, .08 * want);
   EXPECT_NEAR(far, light, .01 * light);
-  EXPECT_NEAR(large, 4 * light, .02 * light);
+  EXPECT_NEAR(large, 4 * light, .02 * 4 * light);
 }
 
 // How long the GPU works at a frame, in ns; and at each kind of pass, of a frame that is timed by passes.

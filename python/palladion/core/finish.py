@@ -22,7 +22,7 @@ TINTS = ("tint_darks", "tint_lights")
 SETS = {
     # What twelve authors of 3D films each wrote by hand, nearly alike (ledgers/2026-12-25-c5-wide-set-read-by-a-director.md, "The
     # finish"), laid over eight of their scenes and matched by eye.
-    "film": {"bloom": 1.0, "bloom_from": 0.6, "contrast": 1.175, "contrast_around": 0.214, "saturation": 1.075, "vignette": 1.0, "grain": 0.7},
+    "film": {"bloom": 0.5, "bloom_from": 0.6, "contrast": 1.175, "contrast_around": 0.214, "saturation": 1.075, "vignette": 1.0, "grain": 0.7},
 }
 # The one that a picture of lit things (`lighting.is_a_picture`) has where neither it nor its film names one: a name in SETS, or None.
 # The owner's ruling of 2026-12-26: every lit 3D scene starts with a film's finish; mathematics on a bare page stays clean.
