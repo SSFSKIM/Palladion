@@ -14,6 +14,7 @@ from palladion_materializer.codes import MaterializerError
 from palladion_materializer.formats import (
     LockDirectory, dump_bytes, dump_files, lay_out, made_key, read_files, read_lock, validate_files, validate_manifest,
 )
+from palladion_materializer.formats.recipes import DEFAULT
 from palladion_materializer.recipes.glb import Glb
 from palladion_materializer.recipes.measure import measure
 from palladion_materializer.standins import Box, boxes_glb, standin
@@ -38,7 +39,7 @@ def solid(rid, kind="mesh", conditioning=(), tier="draft", model="recoverable", 
 
 
 def thing(rid="people/nurse", mesh="people/nurse/mesh", form=FORM, **more):
-    return {"id": rid, "kind": "made", "recipe": {"name": "thing", "version": 1, "parameters": {}}, "form": form,
+    return {"id": rid, "kind": "made", "recipe": {"name": "thing", "version": DEFAULT["thing"].version, "parameters": {}}, "form": form,
             "inputs": [asset(mesh, "mesh")], **more}
 
 
@@ -173,7 +174,7 @@ def test_a_newer_recipe_changes_nothing_until_it_is_asked_for(env, tmp_path):
     finished(env, m, lock)
     entry = read_lock(lock).assets["people/nurse"]
     newer = chain()[2]
-    newer["recipe"] = {**newer["recipe"], "version": 2}
+    newer["recipe"] = {**newer["recipe"], "version": DEFAULT["thing"].version + 1}
     store = BlobStore(env.home / "blobs")
     st = binding_status(newer, entry, store, input_fresh=lambda i, pin: True)
     assert st.status == "LOCKED" and st.newer
@@ -609,7 +610,7 @@ def test_the_files_of_an_input_that_was_replaced_since_still_reach_an_empty_remo
     (lambda r: r[1].update(takes=2), "several takes"),
     (lambda r: r[2]["inputs"].clear(), "takes 1 mesh, got 0"),
     (lambda r: r[2]["inputs"][0]["source"].update(id="people/nurse/picture"), "needs a mesh"),
-    (lambda r: r[2]["recipe"].update(version=9), "is at version 1 here"),
+    (lambda r: r[2]["recipe"].update(version=9), "is at version {} here".format(DEFAULT["thing"].version)),
     (lambda r: r[2]["recipe"].update(name="magic"), "no recipe 'magic'"),
     (lambda r: r[2]["recipe"]["parameters"].update(turned="90.0"), "shortest form"),
     (lambda r: r[2].pop("form"), "needs what the thing is fitted to"),
@@ -682,7 +683,7 @@ def test_a_thing_takes_its_stand_ins_place(tmp_path, origin, turned):
 
     form = {**FORM, "origin": origin}
     (tmp_path / "in.glb").write_bytes(boxes_glb([Box("mesh", (3, 5, 7), (5, 6, 11), (1, 0, 0))]))
-    (tmp_path / "job.json").write_text(json.dumps({"recipe": {"name": "thing", "version": 1, "parameters": {"turned": turned}},
+    (tmp_path / "job.json").write_text(json.dumps({"recipe": {"name": "thing", "version": DEFAULT["thing"].version, "parameters": {"turned": turned}},
                                                    "form": form, "inputs": [["mesh", "in.glb"]]}))
     done = recipes.run(tmp_path)
     assert done["ok"], done

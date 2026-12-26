@@ -33,6 +33,7 @@ class Drawn(NamedTuple):
     points: np.ndarray  # (n, 3), glTF's axes, in place
     faces: np.ndarray  # (m, 3)
     primitive: dict
+    mirrored: bool = False  # whether its node turns the triangles' fronts over
 
 
 class Glb:
@@ -92,6 +93,56 @@ class Glb:
         if a.get("normalized") and kind.kind in "iu":
             out = np.maximum(out / np.iinfo(kind).max, -1.0)
         return out
+
+    def put(self, table: np.ndarray, *, corners: bool = False) -> int:
+        """A new table of the file, a row a point (or a number a corner): its accessor."""
+        a = np.ascontiguousarray(table, table.dtype.newbyteorder("<"))
+        kind = next(k for k, t in _TYPES.items() if np.dtype(t) == table.dtype)
+        wide = 1 if a.ndim == 1 else a.shape[1]
+        accessor = {"bufferView": self.hold(a.tobytes(), 34963 if corners else 34962), "componentType": kind, "count": len(a),
+                    "type": {1: "SCALAR", 2: "VEC2", 3: "VEC3", 4: "VEC4"}[wide]}
+        if wide == 3:
+            accessor["min"], accessor["max"] = a.min(0).tolist(), a.max(0).tolist()
+        self.doc["accessors"].append(accessor)
+        return len(self.doc["accessors"]) - 1
+
+    def hold(self, raw: bytes, target: int | None = None) -> int:
+        if not isinstance(self.data, bytearray):
+            self.data = bytearray(self.data)
+        self.data.extend(b"\0" * (-len(self.data) % 4))
+        view = {"buffer": 0, "byteOffset": len(self.data), "byteLength": len(raw)}
+        self.data.extend(raw)
+        self.doc.setdefault("bufferViews", []).append(view if target is None else {**view, "target": target})
+        return len(self.doc["bufferViews"]) - 1
+
+    def compact(self) -> None:
+        """Leaves out the pictures, tables and bytes that nothing names any more."""
+        doc = self.doc
+        worn = [t for m in doc.get("materials", ()) for _, t in textures(m)]
+        _fewer(doc, "textures", [(t, "index") for t in worn])
+        places = [(h, "source") for t in doc.get("textures", ()) for h in (t, *t.get("extensions", {}).values()) if "source" in h]
+        _fewer(doc, "images", places)
+        _fewer(doc, "samplers", [(t, "sampler") for t in doc.get("textures", ()) if "sampler" in t])
+        prims = [p for m in doc.get("meshes", ()) for p in m["primitives"]]
+        tables = [(h, k) for p in prims for h in (p["attributes"], *p.get("targets", ())) for k in h]
+        tables += [(p, "indices") for p in prims if "indices" in p]
+        tables += [(s, "inverseBindMatrices") for s in doc.get("skins", ()) if "inverseBindMatrices" in s]
+        tables += [(s, k) for a in doc.get("animations", ()) for s in a["samplers"] for k in ("input", "output")]
+        for n in doc.get("nodes", ()):
+            many = n.get("extensions", {}).get("EXT_mesh_gpu_instancing", {}).get("attributes", {})
+            tables += [(many, k) for k in many]
+        _fewer(doc, "accessors", tables)
+        views = [(a, "bufferView") for a in doc.get("accessors", ()) if "bufferView" in a]
+        views += [(s[k], "bufferView") for a in doc.get("accessors", ()) if (s := a.get("sparse")) for k in ("indices", "values")]
+        views += [(i, "bufferView") for i in doc.get("images", ()) if "bufferView" in i]
+        _fewer(doc, "bufferViews", views)
+        data = bytearray()
+        for i, v in enumerate(doc.get("bufferViews", ())):
+            raw = self.view(i)
+            data.extend(b"\0" * (-len(data) % 4))
+            v["byteOffset"] = len(data)
+            data.extend(raw)
+        self.data = bytes(data)
 
     def matrix(self, node: dict) -> np.ndarray:
         if "matrix" in node:
@@ -165,7 +216,8 @@ class Glb:
                           else points @ here[:3, :3].T + here[:3, 3])
                 if not np.isfinite(points).all():
                     raise Unread(f"has a point of {node.get('name') or n} that is nowhere")
-                yield Drawn(str(node.get("name") or f"node {n}"), points, faces, p)
+                yield Drawn(str(node.get("name") or f"node {n}"), points, faces, p,
+                            "skin" not in node and bool(np.linalg.det(here[:3, :3]) < 0))
         except (KeyError, IndexError, TypeError, ValueError, AttributeError, ArithmeticError) as e:
             raise Unread(f"is broken: {type(e).__name__}: {e}") from None
 
@@ -182,6 +234,27 @@ class Glb:
         if "bufferView" not in im:
             raise Unread(f"picture {image} is another file")
         return self.view(im["bufferView"])
+
+
+def textures(at: Any, name: str = "") -> Iterator[tuple[str, dict]]:
+    """Each use of a texture in a material, its extensions' too, by the member that it is."""
+    if isinstance(at, dict):
+        if name.endswith("Texture") and "index" in at:
+            yield name, at
+        else:
+            for k, v in at.items():
+                yield from textures(v, k)
+
+
+def _fewer(doc: dict, table: str, uses: list[tuple[dict, str]]) -> None:
+    kept = sorted({holder[k] for holder, k in uses})
+    new = {old: i for i, old in enumerate(kept)}
+    if table in doc:
+        doc[table] = [doc[table][i] for i in kept]
+        if not kept:
+            del doc[table]
+    for holder, k in {(id(h), k): (h, k) for h, k in uses}.values():
+        holder[k] = new[holder[k]]
 
 
 def picture_size(data: bytes) -> tuple[int, int]:

@@ -73,7 +73,7 @@ def _measured(job: Job, done: Mapping[str, Any]) -> dict:
     from .measure import measure
 
     media = measure(main, "files" if many else "glb")
-    if media["unread"]:
+    if media["extent"] is None:
         raise NotMade(f"what came out {media['unread']}")
     if job.form is not None:
         most = job.form["limits"]

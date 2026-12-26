@@ -27,8 +27,23 @@ class RecipeSpec:
 
 
 DEFAULT: Mapping[str, RecipeSpec] = MappingProxyType({
-    # Fits a mesh to its form: its size, origin and front. ``turned``: degrees about up that the file stands turned.
-    "thing": RecipeSpec(1, "solid", {"mesh": ("solid", 1, 1)}, {"turned": "decimal"}),
+    # Mends a mesh, brings it within its limits and fits it to its form. All parameters may be left out. How it stands:
+    #   turned "0"      degrees about up that the file stands turned;
+    #   faced false     finds that angle, near the one told, by the plane it is most alike on both sides of;
+    #   level "none"    "rest" stands it on its widest foot, "flat" lays it the way it is thinnest (a boat, a tray).
+    # What is mended, before anything else:
+    #   faces true      triangles there twice, or turned over;
+    #   holes "0.02"    closes holes up to so wide, as a share of its size; "0" none;
+    #   shells true     leaves out what lies inside and nobody sees (never of a thing with bones or shapes);
+    #   specks "0.01"   leaves out what hangs loose in the air and is smaller than so much of its size; "0" none.
+    # How it is brought within its limits, where it is over them:
+    #   thin true       false: a mesh over its limit is a failure;
+    #   layout "new"    a new layout with all pictures painted anew; "own" keeps the file's, which smears when thinned much;
+    #   relief true     paints what the triangles lose into the normal map;
+    #   crease "50"     degrees from which an edge is a hard one.
+    "thing": RecipeSpec(2, "solid", {"mesh": ("solid", 1, 1)}, {
+        "turned": "decimal", "faced": "boolean", "level": "string", "faces": "boolean", "holes": "decimal", "shells": "boolean",
+        "specks": "decimal", "thin": "boolean", "layout": "string", "relief": "boolean", "crease": "decimal"}),
     # Fits a mesh on bones as ``thing`` does, and has it act: its bones named by where they are, a card with it.
     # ``body``: "person", or a creature's kind of body (``standin_figures.BODIES``). The rest is ``thing``'s.
     "figure": RecipeSpec(1, "solid", {"mesh": ("solid", 1, 1)}, {"turned": "decimal", "faced": "boolean", "level": "string", "body": "string"}),

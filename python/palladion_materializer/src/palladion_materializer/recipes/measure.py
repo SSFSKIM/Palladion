@@ -25,11 +25,13 @@ def length(value: float) -> str:
 
 
 def closed(points: np.ndarray, faces: np.ndarray) -> bool:
-    """Whether the triangles bound a solid: every edge has one triangle on each side, turning the same way. Points at one
-    place are one, since a file splits them where its texture coordinates part."""
+    """Whether the triangles bound a solid: every edge has as many triangles on one side as on the other, turning the same way
+    (two solids may meet along one), and there is room inside. Points at one place are one, since a file splits them where its
+    texture coordinates part."""
     if not len(faces):
         return False
-    fine = max(float(np.ptp(points[faces.ravel()], axis=0).max()), 1e-12) * 1e-7
+    size = max(float(np.ptp(points[faces.ravel()], axis=0).max()), 1e-12)
+    fine = size * 1e-7
     _, one = np.unique(np.round(points / fine).astype(np.int64), axis=0, return_inverse=True)
     f = one.reshape(-1)[faces]
     f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 2] != f[:, 0])]
@@ -37,8 +39,20 @@ def closed(points: np.ndarray, faces: np.ndarray) -> bool:
         return False
     a, b = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]).T
     n = int(f.max()) + 1
-    there, count = np.unique(a * n + b, return_counts=True)
-    return bool((count == 1).all() and np.array_equal(there, np.unique(b * n + a)))
+    if not np.array_equal(np.sort(a * n + b), np.sort(b * n + a)):
+        return False
+    p = (points - points[faces[0, 0]])[faces]
+    return bool(abs(np.einsum("ij,ij->i", p[:, 0], np.cross(p[:, 1], p[:, 2])).sum()) > 6e-9 * size ** 3)
+
+
+def _crosses(points: np.ndarray, faces: np.ndarray) -> tuple[bool | None, str | None]:
+    """Whether it goes through itself; None and why, where that can't be told. It is a measure, and refuses nothing."""
+    from .crossing import crossings  # what it needs is heavy, and only a measuring process loads it
+
+    try:
+        return bool(len(crossings(points, faces))), None
+    except Exception as e:  # noqa: BLE001 - whatever the ray library says of a mesh from outside
+        return None, f"can't tell whether it crosses itself: {type(e).__name__}: {e}"
 
 
 def measure(path: str | Path, container: str = "glb") -> dict:
@@ -58,7 +72,9 @@ def measure(path: str | Path, container: str = "glb") -> dict:
             its = [d for d in drawn if d.part == name]
             shift = np.cumsum([0, *(len(d.points) for d in its)])
             points, faces = np.concatenate([d.points for d in its]), np.concatenate([d.faces + s for d, s in zip(its, shift)])
-            media["parts"].append({"name": name, "triangles": len(faces), "closed": closed(points, faces), "crosses_itself": None})
+            crosses, why = _crosses(points, faces)
+            media["unread"] = media["unread"] or why
+            media["parts"].append({"name": name, "triangles": len(faces), "closed": closed(points, faces), "crosses_itself": crosses})
         media["pictures"] = _pictures(g, drawn)
     except Unread as e:
         return {**empty, "unread": str(e)}  # nothing half measured
