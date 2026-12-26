@@ -30,14 +30,21 @@ from palladion.core import Camera, Density, Node, Shader, Surface, object_of
 from palladion.core import rigs
 from palladion.core import tables as row_tables
 from palladion.core import timing as T
-from palladion.core.finish import FrameFinish
 from palladion.core.nodes import Group, outline_exprs
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.ir.schema_fb import NodeKind
 
 from .animation import Animation, Item, Parallel, Sequential, played
 from .composition import AnimationGroup, Succession, _called, _written
 from palladion.expr import Expr, reads_in
 from .named_order import NamedOrder, is_flat, pairs_of, things_of
+
+# What stands among the scene's nodes and is no picture in their order: it lights them, looks at them, cuts them, is done
+# to the whole picture, or says a value. The engine refuses a place in the order of some of them (a finish, a shader).
+_NOT_PAINTED = frozenset({
+    NodeKind.Camera, NodeKind.Light, NodeKind.Cutter, NodeKind.FrameFinish, NodeKind.Shader, NodeKind.ShaderValue,
+    NodeKind.SampledField, NodeKind.FieldSet, NodeKind.Table, NodeKind.ColorScale, NodeKind.Rig, NodeKind.AudioStemNode,
+    NodeKind.Tracker})
 
 
 class PresenceRefused(DiagnosticError, NotImplementedError):
@@ -1467,7 +1474,7 @@ class PresenceMixin:
         authored = {id(p.owner): p.owner.base("z_index") for p in stack if p.owner is not None}
         for seq in (writes[nid] for nid in written):
             n = seq[0].node
-            if rerank and not isinstance(n, Shader):  # which is done to the picture, or worn, and lies nowhere in it
+            if rerank:
                 steps = [(p.edge, float(rank[p])) for p in seq if p.edge is not None]
                 self.write_ranks(n, float(rank[seq[0]]), steps)
             if id(n) in lent:
@@ -1641,7 +1648,7 @@ class PresenceMixin:
         the build's solve where the compile can read one, else the one the tree proves; a
         step whose frame neither gives keeps its instant (`canonical`). `skip_equal` leaves
         out a number equal to the value before it."""
-        if isinstance(n, FrameFinish):  # it stands among the others and is not painted
+        if prop == "paint_rank" and n.KIND in _NOT_PAINTED:
             return
         two = getattr(type(n), prop).components == 2  # a tracker's
         setattr(n, prop, (base, 0.0) if two else base)
