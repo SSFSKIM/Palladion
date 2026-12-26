@@ -559,6 +559,7 @@ struct Drawn : IPaintedSurface {
         ctx.registry = registry;
         ctx.preset = preset.get();
         ctx.frame = frame->contexts[0]->context();
+        ctx.frame_at = [&](std::int32_t offset) -> const void* { return offset ? frame->neighbours.at(0).at(offset)->context() : ctx.frame; };
         ctx.node_frame = [&](const ir::Hash& node) -> const void* {
           const auto it = frame->others.find(node);
           return it == frame->others.end() ? nullptr : it->second->context();

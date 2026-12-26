@@ -96,6 +96,7 @@ class Neighbours : public ::testing::Test {
     Works counted;
     loop::EngineOptions options;
     counted.hook(options);
+    options.makeAhead = ahead;
     options.publishAll = works;  // each product once in the job, also one that no other frame is known to want when it is made
     loop::Engine engine(*device, options);
     const auto source = make(engine.residents());
@@ -136,6 +137,7 @@ class Neighbours : public ::testing::Test {
   std::shared_ptr<const graph::ResolvedPreset> preset;
   decltype(begin_pipelines(*registry, *preset, *device)) pipelines;
   graph::TodayRoots roots{{graph::OutputKind::Rgba8}, false, false};
+  bool ahead = true;  // loop::EngineOptions::makeAhead
 };
 
 TEST_F(Neighbours, AFramesBytesAreTheSameHoweverItIsAskedFor) {
@@ -161,6 +163,11 @@ TEST_F(Neighbours, AFramesBytesAreTheSameHoweverItIsAskedFor) {
 
   EXPECT_EQ(drawn(scene, frames(0, n)), all) << "as the engine shares them by itself";
   EXPECT_NE(all[0], all[3]);
+  ahead = false;
+  works.clear();
+  EXPECT_EQ(drawn(scene, frames(0, n), Positions::Frames, &works), all) << "each frame makes the records that are not there yet";
+  EXPECT_EQ(works[graph::kRecord], records.size());
+  ahead = true;
   for (std::int64_t f = 0; f < n; ++f) {
     const auto alone = drawn(scene, {f});
     ASSERT_EQ(alone.size(), 1u);

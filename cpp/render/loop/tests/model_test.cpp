@@ -1510,7 +1510,7 @@ WorldConfig aheadTwoJobs() {
 // ahead/taken: an edit takes one of the two products over while two frames wait for it, and is cancelled at any point. The
 // frames wait for whoever makes it, and go on, without walking again and again.
 WorldConfig aheadTaken() {
-  WorldConfig w = aheadOfAll("taken", 2, 2);
+  WorldConfig w = aheadOfAll("taken", 2, 4);
   for (PositionPlan& p : w.jobs[0].positions) p.reads = p.ahead[0].makes = {kK, kK + 1};
   w.products[kK + 1] = UnitPlan{};
   JobPlan e = editJob(2, 1, 1, true);
@@ -1518,7 +1518,7 @@ WorldConfig aheadTaken() {
   w.jobs.push_back(e);
   w.jobCancels = 1, w.cancelOnly = 2;
   w.walksAtMost = 4;
-  return w;
+  return longWorld(w);
 }
 // ahead/stopped: the job is cancelled at any point. ahead/open: its stream grows, and ends, at any. ahead/starts: a later
 // shot's first frame goes ahead of the frames before it; what is made for the frames behind it waits for its verdict as they
@@ -1551,7 +1551,7 @@ TEST(Ahead, Bounds) {
 TEST(Ahead, AnEditThatTakesOneOverMayBeCancelled) {
   const Result r = run(aheadTaken());
   ASSERT_TRUE(r.ok) << r.violation;
-  expectComplete(r);
+  expectClosed(r, true);
 }
 TEST(Mutant, WalksBeforeMade) { expectRed(aheadRecords(false), Mutation::WalksBeforeMade, "ahead"); }
 TEST(Mutant, MakesForItsMaker) { expectRed(aheadChain("one", 1), Mutation::MakesForItsMaker, "progress"); }
