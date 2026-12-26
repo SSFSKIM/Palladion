@@ -23,6 +23,9 @@ from palladion.mobject.bending import _cross, _dot, _inverse
 from palladion.mobject.frame import add, mul, multiplied
 from palladion.mobject.values import as_point, fold, is_expr, point
 from palladion.rows import Row, Rows, chances, of_a_row
+from palladion.theme.colors import LiveColor
+
+from .images import encoded, picture_at, seen_at
 
 _MOST_PARTS = 64  # that move each by itself
 _TRIES = 64  # candidates a row, before a count is said not to fit
@@ -44,9 +47,11 @@ class _Part(NamedTuple):
     corners: np.ndarray  # n x 3 x 3
     normals: np.ndarray
     uvs: np.ndarray | None  # n x 3 x 2: a formula's are its u and v
+    lay: np.ndarray | None  # n x 3 x 2: the square on which its colour's picture lies, where it has one
     values: np.ndarray | None  # n x 3
     colors: np.ndarray  # n x 3 x 3, linear
     member: int  # which of the thing's own it belongs to
+    worn: object = None  # its colour's picture (SurfaceMap)
     keeps: bool = False  # its form: rows within it go along with it whole, whatever it is made by
 
     @property
@@ -100,18 +105,19 @@ def _part(who: str, node: Surface, real: Surface, member: int, code: str) -> _Pa
     except _Unknown:
         _refuse("NOT_DRAWN_YET", f"{who}: where it stands at this line follows a value that is known only as the film plays, so its "
                 "sizes are not known here.", "Say it before it is given that place, to which it then goes along.")
-    colors = None
+    colors, worn = None, _picture(node)
     if node.mesh is None:
         found = _of_formula(node)
         if found is None:
             _refuse(code, f"{who}: the shape of {node.type_name} at this line is known only as the film plays.")
         corners, normals, uvs = found
-        values = None
+        (u0, u1), (v0, v1) = node.u_range, node.v_range
+        lay, values = (uvs - (u0, v0)) / ((u1 - u0) or 1, (v1 - v0) or 1), None
     else:
         points, tri = node.mesh[0].reshape(-1, 3), node.mesh[1].reshape(-1, 3)
         corners = points[tri]
         normals = node.mesh[2].reshape(-1, 3)[tri] if node.mesh[2].size else None
-        uvs = None if node.uvs is None else node.uvs.reshape(-1, 2)[tri]
+        uvs, lay = (None if a is None else a.reshape(-1, 2)[tri] for a in (node.uvs, node.uvs2 if worn is not None and worn.uv_set else node.uvs))
         values = None if node.values is None else node.values.reshape(-1)[tri]
         colors = None if node.colors is None else node.colors.reshape(len(points), -1)[tri][..., :3]
     if not len(corners):
@@ -125,7 +131,12 @@ def _part(who: str, node: Surface, real: Surface, member: int, code: str) -> _Pa
         except _Unknown:
             base = np.ones(3)
         colors = np.broadcast_to(base, (len(corners), 3, 3))
-    return _Part(real, stands, corners, normals, uvs, values, colors, member)
+    return _Part(real, stands, corners, normals, uvs, None if worn is None else lay, values, colors, member, worn=worn)
+
+
+def _picture(node: Surface):
+    """The map that gives it its colour, or None."""
+    return next((m for m in node.maps if m.kind == "color"), None)
 
 
 def _over(values, params: list) -> np.ndarray | None:
@@ -546,6 +557,16 @@ class _Still:
     def _none(self, name: str):
         raise _Live
 
+    def image(self, picture, *, alpha: bool = False):
+        """`Row.image`."""
+        if "uv" not in self._arrays:
+            return self._none("uv")
+        made = self.__dict__.setdefault("_pictures", {})
+        if id(picture) not in made:
+            made[id(picture)] = picture, picture_at(picture, _squared(self._parts, self._d, self._arrays["uv"]), "r.image")
+        got = made[id(picture)][1]
+        return self._put(f" alpha {id(picture)}", got[:, 3:]) if alpha else LiveColor(self._put(f" image {id(picture)}", encoded(got[:, :3])))
+
     def random(self, name: str = ""):
         return self._put(f" {name}", chances(len(self._d.part), self._seed, name))
 
@@ -600,6 +621,18 @@ def _wanted(thing, parts: list[_Part], d: _Dealt, where, filled: _Fill | None = 
     return got[:, 0] > np.modf(d.chance[:, 0] * 7919.0)[0]
 
 
+def _squared(parts: list[_Part], d: _Dealt, uv: np.ndarray | None) -> np.ndarray | None:
+    """`uv` on the square from 0 to 1 that a picture fills: a formula's run over a domain of their own."""
+    if uv is None:
+        return None
+    out = uv.copy()
+    for k, p in enumerate(parts):
+        if p.node.mesh is None:
+            (u0, u1), (v0, v1) = p.node.u_range, p.node.v_range
+            out[d.part == k] = (uv[d.part == k] - (u0, v0)) / ((u1 - u0) or 1, (v1 - v0) or 1)
+    return out
+
+
 def _in_it(p: _Part, d: _Dealt, mine: np.ndarray, first: int) -> np.ndarray:
     """Where the rows `mine` of a part are, in its own space."""
     if len(d.part) and d.triangle[0] == _NO_TRIANGLE:
@@ -633,11 +666,13 @@ def _laid(parts: list[_Part], d: _Dealt) -> tuple[dict, dict]:
             for k, p in enumerate(parts):
                 of = getattr(p, name)
                 if of is not None and (mine := d.part == k).any():
-                    a[mine] = np.einsum("ni,nij->nj", d.shares[mine], of.reshape(-1, 3, width)[d.triangle[mine] - first[k]])
+                    t = d.triangle[mine] - first[k]
+                    a[mine] = np.einsum("ni,nij->nj", d.shares[mine], of.reshape(-1, 3, width)[t])
+                    if name == "colors" and p.lay is not None and (seen := seen_at(p.worn.paint, np.einsum("ni,nij->nj", d.shares[mine], p.lay[t]))) is not None:
+                        a[mine] *= seen[:, :3]
             out[name] = a
     if "colors" in out:
-        c = np.maximum(out["colors"], 0)
-        out["colors"] = np.where(c <= 0.0031308, 12.92 * c, 1.055 * c ** (1 / 2.4) - 0.055)
+        out["colors"] = encoded(out["colors"])
     return {{"uvs": "uv", "values": "value", "colors": "color"}[n]: a for n, a in out.items()}, why
 
 
@@ -771,6 +806,7 @@ class OnRows(Rows):
                             f'{name}=lambda r: r.random("{name}").')
         self.lies_on, self.stood = tuple(p.node for p in parts), d.place
         (ours, self._lacks), first = _laid(parts, d), np.cumsum([0] + [len(p.corners) for p in parts])
+        self._pictures, self._uv = {}, _squared(parts, d, np.asarray(uv, float) if uv is not None else ours.get("uv"))
         ours |= _of_parts(parts, d)
         ours = {n: a[:, 0] if a.shape[1] == 1 else a for n, a in ours.items()}
         ours["chance"] = d.chance[:, 0]
@@ -877,6 +913,18 @@ class OnRows(Rows):
 
     def _word(self, name: str) -> str:
         return name.removesuffix(" on it")
+
+    def _pictured(self, picture, alpha: bool) -> str:
+        """The column of a picture's colours at the rows' u and v, or of how opaque it is there, made where it is first read."""
+        if self._uv is None:
+            _refuse("ROWS_ON_INVALID", f"r.image(...) of {self._who}({self._thing}): {self._lacks['uv']}.")
+        if id(picture) not in self._pictures:
+            self._pictures[id(picture)] = len(self._pictures), picture
+            got = picture_at(picture, self._uv, "r.image")
+            k = self._pictures[id(picture)][0]
+            self.table.constant(f"image {k}", encoded(got[:, :3]), "color")
+            self.table.constant(f"image {k} alpha", got[:, 3:], "number")
+        return f"image {self._pictures[id(picture)][0]}{' alpha' if alpha else ''}"
 
     def _read(self, name: str) -> tuple:
         kind, width = self._column(name)

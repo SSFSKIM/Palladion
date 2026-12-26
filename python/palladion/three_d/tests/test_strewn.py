@@ -406,3 +406,37 @@ def test_how_deep_each_is():
     r = np.linalg.norm(rows.stood, axis=1)
     assert r.max() < 1.5
     assert [of(rows, "depth", k)[0] for k in range(5)] == pytest.approx(2 - r[:5], abs=.02)
+
+
+def _halves():
+    """Red on the left, green on the right half and clear there; 8 by 4 pixels."""
+    a = np.zeros((4, 8, 4), np.uint8)
+    a[:, :4], a[:, 4:] = (255, 0, 0, 255), (0, 255, 0, 0)
+    a[0] = (0, 0, 255, 255)  # its top row
+    return a
+
+
+@pytest.mark.parametrize("thing", [
+    lambda c: P.ParametricSurface(lambda u, v: (u, v, 0), u_range=(-2, 2), v_range=(1, 3), color=c),
+    lambda c: P.Mesh([(-2, 1, 0), (2, 1, 0), (2, 3, 0), (-2, 3, 0)], [(0, 1, 2), (0, 2, 3)], uvs=[(0, 0), (1, 0), (1, 1), (0, 1)], color=c),
+])
+def test_a_picture_and_the_things_own_colour_at_the_rows(thing):
+    picture, paint = _halves(), P.ImagePaint(_halves(), pixelated=True)
+    rows = P.Rows.on(thing(paint), 60, tint=lambda r: r.image(paint), clear=lambda r: r.image(paint, alpha=True))
+    for k in range(60):
+        x, y, _ = rows.stood[k]
+        want = (0, 0, 1) if y > 2.5 else (1, 0, 0) if x < 0 else (0, 1, 0)
+        np.testing.assert_allclose(of(rows, "tint", k), want, atol=1e-6)
+        np.testing.assert_allclose(of(rows, "color", k), want, atol=1e-6)
+        assert of(rows, "clear", k)[0] == (1 if y > 2.5 or x < 0 else 0)
+    left = P.Rows.on(thing(P.RED), 80, where=lambda r: r.image(picture)[0] > .9)
+    assert left.stood[:, 0].max() < .05 and left.stood[:, 1].max() < 2.55
+    twice = P.Rows.on(thing(P.RED), 80, where=lambda r: r.image(P.ImagePaint(picture, repeat=(2, 1), pixelated=True))[0] > .9).stood[:, 0]
+    assert ((twice < -1) | (twice > 0) & (twice < 1)).all() and (twice > 0).any()
+
+
+def test_a_picture_needs_a_thing_with_u_and_v():
+    bare = P.Mesh([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)])
+    for ask in (lambda: P.Rows.on(bare, 3, tint=lambda r: r.image(_halves())), lambda: P.Rows(3, tint=lambda r: r.image(_halves()))):
+        with pytest.raises(DiagnosticError, match="u and v"):
+            ask()

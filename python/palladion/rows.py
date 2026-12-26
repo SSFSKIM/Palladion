@@ -185,6 +185,12 @@ class Row:
         the same ones."""
         return self._read(self._rows._random(name))
 
+    def image(self, picture, *, alpha: bool = False):
+        """The colour that `picture`, a file, an array of pixels or an `ImagePaint`, has at the row's own u and v, as it would lie on
+        the thing: `r.image("spots.png")`. `alpha=True`: how opaque it is there, from 0 to 1. Of rows on a thing (`Rows.on`)."""
+        name = self._rows._pictured(picture, alpha)
+        return self._read(name) if alpha else LiveColor([self._read(name, k) for k in range(3)])
+
     def _read(self, name, component: int = 0) -> Expr:
         read = self._rows.table.cell(name, component, row=self._at)
         return read if self._at is None or _working else X.lift(_told(read.owner.table, read.owner.column, read.owner.component, self._at))
@@ -442,6 +448,10 @@ class Rows(AlongSamples):
         if all(c.name != column for c in self.table.columns):
             self.table.constant(column, chances(self.count, self._seed, name)[:, None], "number")
         return column
+
+    def _pictured(self, picture, alpha: bool) -> str:
+        _refuse("r.image(...): a picture is read where a row lies on a thing, by the thing's u and v, and these rows lie on none.",
+                "Make them by P.Rows.on(thing, ...), or read the array where the columns are made: tint=pixels[y, x] / 255.")
 
     def _named(self, name: str) -> str:
         """The column that a row reads by `name`."""

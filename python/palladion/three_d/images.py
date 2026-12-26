@@ -9,7 +9,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import ImagePaint as ImageNode
 from palladion.core import PaintUse
-from palladion.core.nodes import SURFACE_MAPS, SurfaceMap
+from palladion.core.nodes import SPREADS, SURFACE_MAPS, SurfaceMap
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.frame import is_live
@@ -279,3 +279,58 @@ def wear(handle, image: ImagePaint) -> None:
     handle._style.pop("material_color", None)
     lay(handle.node, type(handle).__name__, image, "color", closes=getattr(handle, "_closes", (False, False)))
     tidy(handle.node)
+
+
+def seen_at(use: PaintUse, uv: np.ndarray) -> np.ndarray | None:
+    """The picture of a map at places of a surface's own square of u and v, n x 2, as the film starts: red, green and blue in
+    linear light and how opaque it is, n x 4. None of a video, or where it lies follows what only the film knows."""
+    from palladion.core.lighting import _Start, _Unknown
+
+    if use.node.pixels is None:
+        return None
+    try:
+        M = _Start().placed(use.node)
+    except _Unknown:
+        return None
+    a, b, c, d, e, f = (1, 0, 0, 1, 0, 0) if use.place is None else use.place
+    lies = np.array([(a, c, e), (b, d, f), (0, 0, 1)]) @ M[np.ix_((0, 1, 3), (0, 1, 3))]
+    if not abs(np.linalg.det(lies)) > 1e-300:
+        return None
+    pixels = use.node.pixels
+    size = np.array(pixels.shape[1::-1])
+    at = np.column_stack([uv, np.ones(len(uv))]) @ np.linalg.inv(lies)[:2].T
+    at = np.column_stack([at[:, 0], 1 - at[:, 1]]) * size
+    at = np.floor(at) if use.node.pixelated else at - .5
+    low, out = np.floor(at), np.zeros((len(uv), 4))
+    part = at - low
+    for dx, dy in ((0, 0),) if use.node.pixelated else np.ndindex(2, 2):
+        cell = [_past(low[:, k].astype(np.int64) + by, int(size[k]), use.node.wrap[k]) for k, by in enumerate((dx, dy))]
+        seen = pixels[cell[1], cell[0]] / 255.0
+        rgb = np.where(seen[:, :3] <= .04045, seen[:, :3] / 12.92, ((seen[:, :3] + .055) / 1.055) ** 2.4)
+        share = 1 if use.node.pixelated else (np.where(dx, part[:, 0], 1 - part[:, 0]) * np.where(dy, part[:, 1], 1 - part[:, 1]))[:, None]
+        out += share * np.column_stack([rgb, seen[:, 3]])
+    return out
+
+
+def _past(i: np.ndarray, n: int, spread: int) -> np.ndarray:
+    """Whole numbers brought to 0 ... n - 1 as `spread` has what lies past an edge."""
+    if spread == SPREADS["repeat"]:
+        return i % n
+    if spread == SPREADS["reflect"]:
+        i = i % (2 * n)
+        return np.where(i < n, i, 2 * n - 1 - i)
+    return np.clip(i, 0, n - 1)
+
+
+def picture_at(image, uv: np.ndarray, who: str) -> np.ndarray:
+    """`image`, a picture or an `ImagePaint` of one, at places of the square of u and v: n x 4, linear."""
+    image = image if isinstance(image, ImagePaint) else ImagePaint(image)
+    got = None if isinstance(image, VideoPaint) else seen_at(PaintUse(_node(image, who, image.pixels, (False, False))), uv)
+    if got is None:
+        _refuse(f"{who}({image!r}): a picture that stands still is read, and this one moves, or is a video", "Give a still picture.")
+    return got
+
+
+def encoded(linear: np.ndarray) -> np.ndarray:
+    c = np.maximum(linear, 0)
+    return np.where(c <= 0.0031308, 12.92 * c, 1.055 * c ** (1 / 2.4) - 0.055)
