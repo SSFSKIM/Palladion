@@ -90,7 +90,20 @@ The measure for speed, at 1080p on an L4: twelve sheets that rest, each with a h
 - *The view reads it* wherever it reads a sheet's picture (what lies over a pixel without a list, and what joins one), by a kernel of its own (`view_lit_sheets`): the lamps as at any surface's place, each times its share between the four corners or the pixel's own; the light from all round as cards have it today, unshaded, until the sky and the fill are asked at places too, which comes next and is the same list with another kernel.
 - *Each card is a sheet.* Cards in one plane mix after they are lit, as cards do; a drawing's own shapes mix before.
 - *A sheet is seen from both sides* and lit from the one that is seen. Light through it is step 7.
-- *Tests* (`cpp/render/shadows/tests/sheets_gpu_test.cpp`): beside a mesh in its place under a column's shadow, a wide lamp, two lamps, turned; threads and a net that a corner sees as grey; without shadows the same as drawn path by path.
+- *Rays start on the sheet itself.* No ray meets a sheet, so there is nothing to step over; a start half a pixel above it moved every shadow by a third of a pixel.
+- *No strip of a tile stays unseen for good.* A corner's 32 starts lie on a lattice that is even along both sides; along other ways every lattice has strips that no ray starts from, up to a pixel and a half wide, so each corner mirrors, turns and moves its own, and a tile asks where any of its four met something narrow.
+- *Tests* (`cpp/render/shadows/tests/sheets_gpu_test.cpp`): against the exact shadow of bars under a lamp of any width, worked out by hand, under a camera that moves too; threads down to a third of a pixel, leaning every way; beside a mesh in its place; without shadows the same as drawn path by path.
+
+## Step 3, how it is to be built
+
+*Provisional, from reading the code of 27 December.* Without it a shadow on a card goes out in the first frame in which something moves, so step 2 is offered only together with this.
+
+- *Where it goes in.* A frame with a shutter reads every card at every moment through one function, `CardReader::whole` (`shaders/view3d/moment_cards.slang`): the card's cell under a pixel at a moment, and its colour. A sheet's colour becomes light there and nowhere else; what orders, cuts and hides cards doesn't know of light. Modules of their own (`LIT_CARDS`) hold it, for frames that have a sheet.
+- *The same eight moments.* A card's place is known at `(k + .5) / 8` of the shutter (`kMoments`), and the shadows' things stand at the same eight. So a sheet's light is asked at the tiles' corners at each of those moments that it needs, with the card, the lamps and the casters where they are then (`Spot::only`), and read between four corners and two moments.
+- *How many moments.* One where neither the sheet in the picture nor its light changes; else eight, with a quarter of the rays each, turned from moment to moment: the shutter's mean is of as many rays as before, and the pixels take the grain out. A pixel that asks for itself asks at each moment too, so that a narrow figure that crosses a column's shadow meets it.
+- *Place and normal* at a moment come from the card's own map then, not from a view's camera: cells to the world is one matrix a moment.
+- *What a pixel makes of it.* The light is taken through the exposure and the look at each moment and mixes with the other cards as display light, by its alpha. In a sharp frame a sheet mixes with what lies behind it as scene light, before the look. The two are the same where the sheet is opaque or hides nothing bright; to be looked at with a see-through sheet before a window, in the frame where a move begins.
+- *Tests:* a blurred frame against the mean of many sharp ones (a column's shadow over a resting sheet, a sheet that goes through it, a camera that moves, a narrow figure that crosses it between the two views); the first and last frame of a move beside the sharp frame next to them.
 
 ## Order
 
