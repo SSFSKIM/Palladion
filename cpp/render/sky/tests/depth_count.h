@@ -2,10 +2,12 @@
 // One line of JSON for each unit of each instance, on standard output.
 //   levels      the longest chain of dependent passes, of the graph before scratch reuse: no order waits fewer times than one less
 //   by_segment  the same with today's segments, each a sequence of its own
+//   drains      those of the waits with work other than a copy or a fill between them and the wait before
 //   waits       passes with a barrier of their own by the layer's own derivation (cpp/gpu/src/derive.h), but for those
 //               that wait only on what an earlier graph wrote, which are `store`
 // Orders, each of the graph before reuse: today; by_depth, as one segment; by_depth_seg, within today's segments;
-// packed, by depth with the copies of a depth last. `reused` is today's graph as it is recorded.
+// late, by depth with each copy and fill as late as what follows from it lets it be. shared: late's waits if a copy
+// could share a barrier (it can't on Vulkan: #343). `reused` is today's graph as it is recorded.
 // live_mb: the most scratch alive at once, by the bytes of the slots from their first use to their last.
 #pragma once
 #include <algorithm>
@@ -26,7 +28,7 @@ namespace depth {
 using U = std::uint32_t;
 
 struct Waits {
-  U waits = 0, store = 0, encoders = 0;
+  U waits = 0, store = 0, encoders = 0, drains = 0;
   std::vector<std::uint8_t> at;  // per pass of the order
   std::string invalid;
 };
@@ -36,10 +38,15 @@ inline Waits waits_of(const gpu::PassGraph& g, gpu::detail::Api api) {
   const auto d = gpu::detail::derive(g, api);
   out.invalid = d->invalid;
   out.at.resize(g.passes.size());
+  bool work = false;
   for (std::size_t p = 0; p < d->passes.size(); ++p) {
     const auto& ps = d->passes[p];
     const bool own = ps.dep[0].any() || ps.dep[1].any() || ps.dep[2].any();
     out.at[p] = own;
+    out.drains += own && work;
+    if (own) work = false;
+    const auto kind = g.passes[p].kind;
+    if (kind != gpu::PassKind::Copy && kind != gpu::PassKind::Fill && kind != gpu::PassKind::HandOff) work = true;
     out.waits += own, out.store += !own && ps.seedCount, out.encoders += ps.beginsEncoder;
   }
   return out;
@@ -139,7 +146,14 @@ inline void depth_count(std::int64_t frame, bool retry, const graph::Instance& i
     };
     const auto copy = [&](U p) { return g.passes[p].kind == gpu::PassKind::Copy || g.passes[p].kind == gpu::PassKind::Fill; };
     const auto by_depth = sorted([&](U p) { return level[p]; });
-    const auto packed = sorted([&](U p) { return std::tuple(level[p], copy(p), U(g.passes[p].kind)); });
+    std::vector<std::pair<U, U>> latest(np);  // a copy stands before the first that waits on it
+    for (U p = np; p-- > 0;) {
+      latest[p] = {level[p], 1};
+      if (!copy(p)) continue;
+      latest[p] = {levels + 1, 0};
+      for (U q : succ[p]) latest[p] = std::min(latest[p], copy(q) ? latest[q] : std::pair(level[q], 0u));
+    }
+    const auto packed = sorted([&](U p) { return latest[p]; });
     const auto in_seg = sorted([&](U p) { return std::tuple(seg[p], level[p]); });
     // On Metal: a pass of the open encoder's kind goes first, then the least place or depth.
     const auto by_encoder = [&](const std::vector<U>& rank) {
@@ -184,7 +198,7 @@ inline void depth_count(std::int64_t frame, bool retry, const graph::Instance& i
                   u.products.size(), u.works.size(), np, copies, g.segments.size(), judged_works, kept, kept_mb, levels, by_segment);
     out += b;
     const auto line = [&](const char* name, const Waits& w, double mb, bool encoders) {
-      std::snprintf(b, sizeof b, "\"%s\":{\"waits\":%u,\"store\":%u,\"live_mb\":%.0f%s%s},", name, w.waits, w.store, mb,
+      std::snprintf(b, sizeof b, "\"%s\":{\"waits\":%u,\"drains\":%u,\"store\":%u,\"live_mb\":%.0f%s%s},", name, w.waits, w.drains, w.store, mb,
                     encoders ? (",\"encoders\":" + std::to_string(w.encoders)).c_str() : "",
                     w.invalid.empty() ? "" : (",\"invalid\":\"" + w.invalid.substr(0, 200) + "\"").c_str());
       out += b;
@@ -193,11 +207,18 @@ inline void depth_count(std::int64_t frame, bool retry, const graph::Instance& i
     Waits deep;
     std::vector<U> segs(np);
     for (U k = 0; k < np; ++k) segs[k] = seg[in_seg[k]];
-    for (const auto& [name, o, s] : {std::tuple("by_depth", &by_depth, &one), {"packed", &packed, &one}, {"by_depth_seg", &in_seg, &segs}}) {
+    for (const auto& [name, o, s] : {std::tuple("by_depth", &by_depth, &one), {"late", &packed, &one}, {"by_depth_seg", &in_seg, &segs}}) {
       const gpu::PassGraph x = ordered(g, *o, *s);
       const Waits w = waits_of(x, Api::Vulkan);
       if (o == &by_depth) deep = w;
       line(name, w, live_mb(x), false);
+    }
+    {
+      gpu::PassGraph x = ordered(g, packed, one);
+      for (auto& use : x.uses)
+        if (use.stages & gpu::kStageCopy) use.stages = gpu::kStageCompute;
+      const Waits w = waits_of(x, Api::Vulkan);
+      line("shared", w, live_mb(x), false);
     }
     for (const auto& [name, o] : {std::pair("metal_today", &metal_today), {"metal_depth", &metal_depth}}) {
       const gpu::PassGraph x = ordered(g, *o, one);

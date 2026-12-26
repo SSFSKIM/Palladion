@@ -42,6 +42,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   FramesMade out;
   const std::uint32_t many = ask.group.starts_with("exact.") ? std::uint32_t(std::stoul(ask.group.substr(6))) : 0;
   source::Parts parts;
+  if (ask.on_instance) parts.overlay = "coverage2d";  // trial: as a master's
   parts.lit = true, parts.two_views = ask.film, parts.rows = workers->brought.rows;
   if (many)
     parts.outputs = [&](graph::Registry& r) {
