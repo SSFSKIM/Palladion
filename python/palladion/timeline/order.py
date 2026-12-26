@@ -84,6 +84,8 @@ class Order:
         self.places: dict[int, tuple] = {}  # id(item) -> (its group, its index there)
         self.edges: dict[tuple, list] = {}  # point -> [(a later point, by at least this many flicks)]
         self._reach: dict[tuple, tuple] = {}  # point -> (how far each point comes after it, the steps to take)
+        self._long: dict[tuple, list] = {}  # an item's start -> [(its end, by the length it is given, on whole frames or not)]
+        self._since: dict[tuple, int] = {}  # point -> how far it comes after the play (`since`)
         self._walk(play, timed=True)
 
     # -- the requirements ------------------------------------------------------------------
@@ -113,8 +115,8 @@ class Order:
                 self._same(start, end, -(-item.duration_flicks // f) * f)
             return
         chain = _chain(item)
-        if timed and chain is None and isinstance(item, Animation):
-            self._length(item, start, end)
+        if timed and isinstance(item, Animation):
+            self._length(item, start, end, chain is None)
         # The members of a lagged group share its one clock: they have no times of their own.
         members = chain if chain is not None else item.items if isinstance(item, Parallel) else ()
         joined = isinstance(item, (Sequential, Parallel, Succession))  # a lag above 1 leaves gaps
@@ -136,13 +138,16 @@ class Order:
             if chain is not None:
                 last = b
 
-    def _length(self, item, start: tuple, end: tuple) -> None:
+    def _length(self, item, start: tuple, end: tuple, one: bool) -> None:
         try:
             kind, lo, *hi = item.length
         except DiagnosticError as e:
             if e.code != "UNMATERIALIZED_EXTERNAL_TEX":
                 raise
             return  # as long as its glyphs are many, which the page says at the build
+        self._long[start] = [(end, T.to_flicks(lo))]
+        if not one:  # its members make it as long as they are
+            return
         if kind == "fixed":  # on whole frames, either side of it
             iv = T.make_interval(lo, frame=self.core.frame, site=item.site)
             lo, hi = iv.min, iv.max
@@ -201,14 +206,32 @@ class Order:
         kind, lo, *_ = item.length
         frame = self.core.frame
         flicks = T.make_interval(lo, frame=frame).min if kind == "fixed" else T.to_flicks(lo)
-        group = self.places.get(id(item), (None,))[0]
+        group, k = self.places.get(id(item), (None, 0))
         if not isinstance(group, AnimationGroup):
             return flicks >= frame
-        while isinstance(group, AnimationGroup):  # a member's bounds are rounded on the group's own clock
-            if not group._linear() or group.run_time != group.max_end_time:
-                return False
-            group = self.places.get(id(group), (None,))[0]
-        return flicks >= 2 * frame
+        margin = 2  # a member's bounds are rounded on the group's own clock
+        while isinstance(group, AnimationGroup):
+            if group._linear():
+                if group.run_time != group.max_end_time:
+                    flicks, margin = float(flicks * group.run_time / group.max_end_time) if group.max_end_time else 0, 3
+            else:  # what its rate makes of the member
+                try:
+                    _, bounds = group.clock(frame)
+                except (AttributeError, NotImplementedError, TypeError, ValueError):  # one with no such clock, or that the build refuses
+                    return False
+                flicks, margin = min(flicks * group.run_time / group.max_end_time, (bounds[k + 1] - bounds[k]) * frame), 3
+            group, k = self.places.get(id(group), (None, 0))
+        return flicks >= margin * frame
+
+    def since(self, item, edge: str = "start") -> int:
+        """How many flicks after the play `item` begins, or ends, at the least and with each animation as long as it is given, a group too: when it
+        comes, to the frame, and no proof of what is before what (`before`)."""
+        if not self._since:
+            start = id(self._play), "start"
+            self._since[start] = 0
+            for _ in self._steps(self._since, {start}, self._long):
+                pass
+        return max(self._since.get((id(item), edge), 0), 0)
 
     def no_sooner(self, a, b) -> bool:
         """Whether `b` starts with `a` or after it does."""
@@ -254,12 +277,12 @@ class Order:
             pass
         return got.get(b, -T.INT64_MAX) >= flicks
 
-    def _steps(self, got: dict, now: set):
-        """Follows the requirements one further at a time, until none puts a point later."""
+    def _steps(self, got: dict, now: set, more: dict = {}):
+        """Follows the requirements, and `more`, one further at a time, until none puts a point later."""
         for _ in range(2 * len(self.edges) + 2):  # requirements that contradict each other never settle
             later = set()
             for a in now:
-                for b, flicks in self.edges.get(a, ()):
+                for b, flicks in (*self.edges.get(a, ()), *more.get(a, ())):
                     if got[a] + flicks > got.get(b, -T.INT64_MAX):
                         got[b] = got[a] + flicks
                         later.add(b)

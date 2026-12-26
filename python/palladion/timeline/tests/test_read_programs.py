@@ -103,6 +103,27 @@ def test_two_edits_that_may_share_a_frame_leave_the_reader_unknown():
     assert "P.Wait of a frame between" in _refused(a.get_center)
 
 
+@pytest.mark.parametrize("rate", [P.linear, P.smooth, P.rush_from], ids=lambda r: r.__name__)
+@pytest.mark.parametrize("long", [.2, .5, .7, 1.1, 1.3, 2, 2.9])
+def test_a_succession_at_a_pace_of_its_own_leaves_each_member_what_the_one_before_left(pld_ir, long, rate):
+    """Where each is on for some frames; the others are not known, or are as the package has them."""
+    s = P.Scene(fps=10)
+    a, b = P.Square(1, key="a").shift(P.LEFT), P.Dot(key="b")
+    s.add(a, b)
+    moves = a.animate(run_time=.4).shift(P.UP).scale(2), b.animate.move_to(a), a.animate(run_time=.6).move_to(b).shift(P.RIGHT)
+    s.play(P.Succession(*moves, run_time=long, rate_func=rate))
+    try:
+        got = {"a": a.get_center(), "b": b.get_center()}
+    except DiagnosticError as e:
+        assert e.code == "PLAY_READ_UNKNOWN" and long < (2 if rate is P.linear else 2.9)
+        return
+    assert long > .5
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for key, center in got.items():
+        np.testing.assert_allclose(_middle(ev, key), center, atol=1e-9, err_msg=key)
+
+
 def test_half_a_frame_is_no_frame(pld_ir):
     s = P.Scene(fps=10)
     a, b = P.Square(1, key="a").shift(P.RIGHT), P.Dot(key="b")

@@ -176,13 +176,13 @@ def refuse_changed(item, by, *, known: bool) -> None:
 
 def check_timeline(scene) -> None:
     """The same of a declared `scene.timeline`, which no play has carried out."""
-    from palladion.timeline.script_state import ScriptState
+    from palladion.timeline.script_state import follow
 
     stack = [scene._timeline]
     while stack:
         item = stack.pop()
         if vars(item).get("_placed_in"):
-            ScriptState(scene).played(scene._timeline)
+            follow(scene)
             return
         stack += [*getattr(item, "items", ()), *getattr(item, "animations", ())]
 

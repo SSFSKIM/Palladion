@@ -960,11 +960,13 @@ class Scene:
         self._run_construct()
         from palladion.layout.fitting import refuse_misfits
         from palladion.layout.moving_in import check_timeline
+        from .script_state import follow_timeline
         try:
             with plain_reads.Off():  # the hand-over and the compile read bases, never the script's state
                 refuse_misfits(lambda: [*self._handles, *self._timeline_handles()])
                 if self._timeline is not None:
                     check_timeline(self)
+                    follow_timeline(self)
                 return self._handed_over(for_build=for_build, at=at, last=last)
         finally:  # the script is over: another scene's reads are its own
             self._let_script_go()
