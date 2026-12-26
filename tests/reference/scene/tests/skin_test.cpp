@@ -118,7 +118,10 @@ TEST(ExactSkin, BeginsWhereAGapGrowsTooWide) {
         if (std::fabs(t.a.z - 1) > 1e-4 || std::fabs(n.z) < .5 * length(n)) continue;
         begins[n.z > 0] = std::min({begins[n.z > 0], t.a.x, t.b.x, t.c.x}), area[n.z > 0] += length(n);
       }
-      for (int k = 0; k < 2; ++k) EXPECT_NEAR(begins[k], limit, 1e-4) << lower << upper << k, EXPECT_NEAR(area[k], 1 - limit, 1e-4) << lower << upper << k;
+      for (int k = 0; k < 2; ++k) {
+        EXPECT_NEAR(begins[k], limit, 1e-4) << lower << upper << k;
+        EXPECT_NEAR(area[k], 1 - limit, 1e-4) << lower << upper << k;
+      }
     }
 }
 
