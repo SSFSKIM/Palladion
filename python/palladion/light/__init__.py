@@ -1446,7 +1446,7 @@ def _stand(core, nodes: list) -> None:
             node.children.remove(form)
             form.parent = None
         big = max(sheet.thing.size for sheet in paint.laid) / _size_of(paint.laid[0].floor.begins)
-        paint.shadow = (0.0, _RAMP * CRISP * big, 0.0, _RAMP * max(_begun(lamp.spreads) for lamp in lit.lamps)) if casters else (0.0,) * 4
+        paint.shadow = (0.0, _RAMP * CRISP * big, 0.0, _RAMP * max(lamp.spreads_most(_begun) for lamp in lit.lamps)) if casters else (0.0,) * 4
         if casters and _top(lit.said.shadow.node) is not core.root:
             core.root.add(lit.said.shadow.node)
         for light in (c for c in paint.children if isinstance(c, FormLight)) if not casters else ():

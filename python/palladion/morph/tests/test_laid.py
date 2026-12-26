@@ -347,3 +347,34 @@ def test_the_oldest_go_when_there_are_too_many(scene, monkeypatch):
     assert scene(.55)[1] == 1
     (second,) = scene.files()
     assert second != first
+
+
+THREADS = """
+import hashlib, time
+import numpy as np
+from palladion.morph.tests.test_laid import Shape, both, disc, lay
+
+wave = lambda p: np.stack([.5 + .3 * np.sin(9 * p[:, 0] + 4 * p[:, 1]), .5 + .3 * np.sin(7 * p[:, 1]), .4 + 0 * p[:, 0]], 1)
+one = both(disc(.6), disc(.25, (0, .75)), disc(.3, (-.7, .4)), disc(.2, (.65, -.4)))  # of discs: a stroke multiplies matrices itself
+other = both(disc(.63, (.05, 0)), disc(.25, (.2, .75)), disc(.28, (-.7, .2)))
+lay(Shape(disc(1)), Shape(disc(.9)))  # and what is loaded by that
+time.sleep(.3)
+own, all_ = time.thread_time(), time.process_time()
+laid = lay(Shape(one, colour=wave), Shape(other, colour=wave))
+own, all_ = time.thread_time() - own, time.process_time() - all_
+print(hashlib.md5(b"".join(x.tobytes() for x in laid.numbers().values())).hexdigest(), all_ / own)
+"""
+
+
+def test_it_is_the_same_with_any_number_of_threads():
+    """The library that multiplies matrices rounds by how it shares them out, though only now and then to other digits: so nothing is to be shared out at all."""
+    import os
+    import subprocess
+    import sys
+
+    runs = [subprocess.Popen([sys.executable, "-c", THREADS], env={**os.environ, "OPENBLAS_NUM_THREADS": n, "OMP_NUM_THREADS": n}, stdout=subprocess.PIPE, text=True)
+            for n in ("1", "4")]
+    (one, _), (four, much) = (p.communicate(timeout=300)[0].split() for p in runs)
+    assert one == four
+    if "openblas" in np.show_config(mode="dicts")["Build Dependencies"]["blas"]["name"]:
+        assert float(much) < 1.2  # of the seconds that one thread takes

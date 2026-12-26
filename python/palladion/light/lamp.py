@@ -218,6 +218,7 @@ class Lamp(Dot):
                          "without that get on a ground for each unit they come: a tracker, or None where nobody said it.")
     through = _word("through", "What it shines through, or None: an object like any other, `lamp.through.animate.shift(...)`.")
     behind = _word("behind", "What it shines past, or None: an object like any other.")
+    away = _word("away", "How far before the picture that stands, or the surface it stands in, as it was made; None where nobody said it.")
     size = _word("size", "A panel's (width, height), its own size included.")
     aim = _word("aim", "The point a panel shines at, or None where nobody said one. Set to a point, a value, or an object, which it "
                        "follows.")
@@ -233,6 +234,8 @@ class Lamp(Dot):
             return N.SUN_SIZE if v is None and self.far else v
         if name in ("through", "behind"):
             return next((s._submobjects[0] for s in self._screens if s.word == name), None)
+        if name == "away":
+            return next((s.away for s in self._screens), None)
         if name == "direction" and not self.far:
             raise AttributeError("a lamp that is at a place has no direction: it shines to all sides, `lamp.animate.shift(...)` moves it"
                                  if self._kind == "near" else _NOT_OF["panel"]["direction"])
@@ -285,6 +288,8 @@ class Lamp(Dot):
         if name in ("angular_size", "casts_shadows"):
             self._constant(name, value)
             return
+        if name == "away":
+            raise NotImplementedError("how far before the picture what a lamp shines through stands is said where it is made, `P.Lamp((2, 3), through=..., away=1)`")
         if name in ("through", "behind"):
             raise NotImplementedError(f"what a lamp shines {name} is given where it is made, `P.Lamp((2, 3), {name}=...)`: "
                                       f"`lamp.{name}` moves, grows and fades as any object does")
@@ -367,6 +372,17 @@ class Lamp(Dot):
     def spreads(self):
         """What the edge of a shadow in a space gains for each unit it comes (`ground.Sheet`)."""
         return SPREADS if self._screens or self._soft is None else self._soft.value
+
+    def spreads_most(self, number) -> float:
+        """The most of that in the film, as far as numbers say, `number` what a value is as the film begins: of a play the end, and of what goes otherwise
+        what most lamps have."""
+        most = number(self.spreads)
+        if self._screens or self._soft is None:
+            return most
+        ends = [c.end if c.kind == "tween" else None for c in self._soft.node._clips]
+        if is_expr(self._soft.node.base("value")):
+            ends.append(None)
+        return max([most, *(float(v) if isinstance(v := e[0] if isinstance(e, tuple) and e else e, (int, float)) else SPREADS for e in ends)])
 
     def begins(self) -> None:
         """Has the light of one far away come from where it does as the film begins, by its numbers as the script left them: what stands before it is

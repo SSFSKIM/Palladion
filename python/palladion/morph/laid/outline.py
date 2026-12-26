@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import functools
 from typing import NamedTuple
 
 import numpy as np
+
+from .dense import product, smoothed
 
 #: How long a step of a walk along an outline is, how many steps there are at the most, and how much of the outline a jump may leave out, against the drawing's size.
 STEP, STEPS, LEAVES = .04, 480, 2.0
@@ -69,7 +70,7 @@ def lines(field: np.ndarray, level: float = .5) -> list[np.ndarray]:
 
 def area(p: np.ndarray) -> float:
     x, y = p.T
-    return .5 * float(x @ np.roll(y, -1) - y @ np.roll(x, -1))
+    return .5 * float((x * np.roll(y, -1) - y * np.roll(x, -1)).sum())
 
 
 def inside(line: np.ndarray, n: int, fine: int = 4) -> np.ndarray:
@@ -107,7 +108,7 @@ class Side:
 
     def smooth(self, wide: float) -> list[np.ndarray]:
         """The outlines of its large pieces without what is thinner than twice this."""
-        found = sorted((p for p in lines(smoothed(self.cover, wide)) if area(p) > 0), key=area, reverse=True)
+        found = sorted((p for p in lines(smoothed(self.cover.astype(float), wide)) if area(p) > 0), key=area, reverse=True)
         return [p for p in found if area(p) > .1 * area(found[0])]
 
     def fewer(self, k: int) -> np.ndarray:
@@ -145,28 +146,10 @@ def halved(field: np.ndarray) -> np.ndarray:
     return (x[..., ::2, :] + x[..., 1::2, :]) / 4
 
 
-@functools.lru_cache(16)
-def _bell(n: int, wide: float, reach: float = 4.0) -> np.ndarray:
-    """What each of n places counts at each of them where a line is smoothed over so many, `reach` times as far to each side and no farther."""
-    d = np.abs(np.subtract.outer(np.arange(n), np.arange(n)))
-    far = int(reach * wide + .5)
-    return np.where(d <= far, np.exp(-.5 * (d / wide) ** 2), 0) / np.exp(-.5 * (np.arange(-far, far + 1) / wide) ** 2).sum()
-
-
-def smoothed(field: np.ndarray, wide: float, reach: float = 4.0) -> np.ndarray:
-    """A field smoothed over so many squares, with nothing round it. As a product, which for a wide one is far quicker than walking along each row."""
-    rows, columns = (np.nonzero(field.any(d))[0] for d in (1, 0))
-    if not len(rows):
-        return np.zeros(field.shape)
-    r, c = slice(rows[0], rows[-1] + 1), slice(columns[0], columns[-1] + 1)
-    up, aside = (_bell(n, wide, reach) for n in field.shape)
-    return up[:, r] @ field[r, c].astype(float) @ aside[c]
-
-
 def _spread(side: Side, which: slice, wide: float):
     """These of a drawing's colours smoothed over so many squares, as a function of places. On larger squares, for as much as nothing is lost by it."""
     k = next(k for k in (8, 4, 2, 1) if wide >= 2.5 * k or k == 1)
-    smooth = [smoothed(c, np.sqrt(max(wide ** 2 - (k * k - 1) / 12, 0)) / k, 3) for c in side.fewer(k)[which]]
+    smooth = [smoothed(c.astype(float), np.sqrt(max(wide ** 2 - (k * k - 1) / 12, 0)) / k, 3) for c in side.fewer(k)[which]]
     return lambda p: [at(c, (p + .5) / k - .5) for c in smooth]
 
 
@@ -252,7 +235,7 @@ def together(a: Walk, b: Walk, far: float | None = None, through: tuple[int, int
     go together. Without `jumps` every place of each goes with one of the other."""
     n, m = a.n, b.n
     off = ((a.p[:, None] - b.p[None]) ** 2).sum(2) / a.size ** 2
-    e = (APART * off + TURNED * (1 - a.t @ b.t.T) + BENT * ((a.like[:, None] - b.like[None]) ** 2).sum(2)
+    e = (APART * off + TURNED * (1 - product(a.t, b.t.T)) + BENT * ((a.like[:, None] - b.like[None]) ** 2).sum(2)
          + COLOURED * np.minimum(((a.colour[:, None] - b.colour[None]) ** 2).sum(2) * 4, 1))
     e = np.minimum(e, MOST) + WALKS * np.maximum(np.reshape(a.bad, (-1, 1)), np.reshape(b.bad, (1, -1)))
     near = np.ones((n, m), bool) if far is None else off < far * far
@@ -422,7 +405,7 @@ def along(p: np.ndarray, q: np.ndarray, band: int, turned: float = 60.0, keep: f
     e = np.empty((n, wide))
     for i in range(0, n, 128):
         x, y = one[i:i + 128], two[i:i + 128 + 2 * band]
-        whole = x @ y[:, :5].T + y[:, 5]
+        whole = product(x, y[:, :5].T) + y[:, 5]
         e[i:i + 128] = np.lib.stride_tricks.as_strided(whole, (len(x), wide), (whole.strides[0] + whole.strides[1], whole.strides[1]))
     cost = np.full((n, wide + 2), np.inf)  # with one more at each end
     cost[0, 1 + band] = e[0, band]
