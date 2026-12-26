@@ -33,11 +33,11 @@ static const float kHolds = 0.125, kAlike = 1.0;
 static const float kFarthest = 500.0;
 // Whether one view is enough for a tile: kHeld, kOne or 0. Of all that its reads meet in it at every moment of the shutter:
 // the longest motion and how far two of them are apart, px over all of it; and whether a read goes past the view's edge.
-uint enoughIn(float longest, float apart, bool leaves, bool changing = false) {
+uint enoughIn(float longest, float apart, bool leaves, bool changing = false, float holds = kHolds, float alike = kAlike, float farthest = kFarthest) {
     // A deforming surface can turn towards a lamp without travelling on screen.
     if (changing) return 0u;
-    if (longest < kHolds) return kHeld;
-    return !leaves && apart < kAlike && longest <= kFarthest ? kOne : 0u;
+    if (longest < holds) return kHeld;
+    return !leaves && apart < alike && longest <= farthest ? kOne : 0u;
 }
 // The kind of a tile by its word so far. Asked only where one view is not enough: that nothing moves after all, and, with a
 // second view, that each has one motion there, whose reads stay inside it.

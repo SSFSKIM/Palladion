@@ -677,7 +677,6 @@ void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3
     }
     close<both>(all, c, d);
 }
-static const float kFarWay = 1.5;  // px
 // An instant's light at a pixel, or at one of its places, which sees the view at `at`: by one read, or for a place by the sample
 // that is there. A sample is of one surface, where a texel's mean or a read between texels has light that no surface has.
 // A place takes the samples on the way that what it sees goes during the instant, a quarter of a pixel apart as they lie.
@@ -704,7 +703,7 @@ void expose<let layered : bool, let places : uint>(Source from, float2 at, Momen
             sum.down += moment.share * moment.through * down;
             // What is display-referred is averaged alike either way. But where it goes farther than a read reaches, one read a moment
             // leaves a comb of whatever is thin.
-            sum.missed = sum.missed || (shows && g.p->slow > 0.0 && dot(moment.way, moment.way) > kFarWay * kFarWay);
+            sum.missed = sum.missed || (shows && g.p->slow > 0.0 && dot(moment.way, moment.way) > g.p->farWay * g.p->farWay);
         }
         gather(sum.all, placeFrom(c, d, moment.through, layered, moment.uneven), moment.share);
     }
@@ -1255,7 +1254,9 @@ float integral(float x) {  // the cubic filter's, from 0 to x
     return x < 0.0 ? -r : r;
 }
 struct Filter { DescriptorHandle<SamplerState> between; };  // after the overlays' records
-static const int kColumns = 512;  // kFarthest's, and what the filter has past both ends
+int columns() { return int(g.p->farthest) + 12; }  // and what the filter has past both ends
+static float3 tell;  // TRIAL: SHOW's
+float3 toldOr(float3 linear) { return (g.p->flags & SHOW) != 0u ? srgbDecode(tell / 255.0) : linear; }
 // What a kernel leaves of a pixel.
 #ifdef CODES
 groupshared float3 groupPicture[kTile * kTile];
@@ -1263,7 +1264,7 @@ groupshared uint groupLate;  // not 0: the tile isn't done yet (askPlaces)
 static float3 left;          // what this thread has left
 void leave(uint2 out, float3 linear) {
     const uint2 at = (out + g.p->margin) % kTile;
-    const float3 kept = roundHalf3(linear);  // what the picture would hold
+    const float3 kept = roundHalf3(toldOr(linear));  // what the picture would hold
     left = kept;
     groupPicture[at.y * kTile + at.x] = CODES == 10 ? encodedValue(kept) : finalValue(kept);
 }
@@ -1298,7 +1299,7 @@ void codes(uint2 tile, uint i) {
     closeCell<kTile * kTile / 8u>(g.cells, part, i, picture.origin.y / kTile * ((even.x + kTile - 1u) / kTile) + picture.origin.x / kTile);
 }
 #else
-void leave(uint2 out, float3 linear) { g.picture[out] = roundHalf4(float4(linear, 1)); }
+void leave(uint2 out, float3 linear) { g.picture[out] = roundHalf4(float4(toldOr(linear), 1)); }
 #endif
 #ifdef NO_LIGHT
 #include "shutter_no_light.slang"
@@ -1323,7 +1324,7 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
     if (a.x > b.x) { const float2 c = a; a = b; b = c; }
     const float way = b.x - a.x, least = 1.0 / 64.0, more = max(least - way, 0.0) * 0.5, slope = way > least ? (b.y - a.y) / way : 0.0;
     const float low = a.x - more, high = b.x + more, row = way > least ? a.y : 0.5 * (a.y + b.y), over = 1.0 / (high - low);
-    const int first = int(floor(low)) - 1, last = min(int(floor(high)) + 2, first + kColumns - 1);
+    const int first = int(floor(low)) - 1, last = min(int(floor(high)) + 2, first + columns() - 1);
     const DescriptorHandle<SamplerState> between = ((Filter*)(g.overlays + kOverlays))->between;
     uint2 room;
     r.s.GetDimensions(room.x, room.y);
@@ -1378,14 +1379,14 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
 // have to wait for that. The list is in one with list()'s, from the end of the room that both have.
 static const uint kPlacesHead = 8u, kPlacesGroup = 64u, kNoneMoved = 1u << 15u;
 uint placeListed(uint n) { const uint2 picture = g.p->size - 2u * g.p->margin; return kPixelHead + picture.x * picture.y - 1u - n; }
-void askPlaces(uint2 xy, bool moved) {
+void askPlaces(uint2 xy, bool moved, bool missed) {
     uint* to = g.varied + kPlacesHead;
     uint n;
     InterlockedAdd(to[3], 1u, n);
     if (n % kPlacesGroup == 0u) InterlockedAdd(to[0], 1u);
     to[1] = 1u;
     to[2] = 1u;
-    g.varied[placeListed(n)] = xy.y << 16u | xy.x | (moved ? 0u : kNoneMoved);
+    g.varied[placeListed(n)] = xy.y << 16u | xy.x | (moved ? 0u : kNoneMoved) | (missed ? 1u << 31u : 0u);
 #ifdef CODES
     InterlockedOr(groupLate, 1u);
 #endif
@@ -1504,7 +1505,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     bool near;
     const float3 picture = onePicture(sum, 1.0, near);
     if (near) leave(out, underOverlay(picture, ov));
-    else askPlaces(xy, moved);
+    else askPlaces(xy, moved, sum.missed);
 }
 // The same of a tile in which nothing moves, whose pixels at the scene's edges the group itself looks at again.
 struct StillSquare : ISquare {
@@ -1604,6 +1605,7 @@ static const bool kAgain = false;
 // `which`: the tiles' list (tile_class.slang's listOf).
 void shadeTile<let kind : uint>(uint3 gid, uint3 lid, uint i) {
     const uint2 tile = tileOf(g.queue, g.which, gid.x);
+    tell = float3(20.0 * float(kind), 20.0, float(g.kinds[tile.y * g.p->tiles.x + tile.x] & 0xffu));
 #ifdef CODES
     left = float3(0);
     if (i == 0u) groupLate = 0u;
@@ -1669,6 +1671,7 @@ void shadeListed<let kind : uint, let again : bool, let places : uint>(uint* fro
     const uint word = from[kPixelHead + i];
     const uint2 xy = uint2(word & 0xffffu, word >> 16u);
     const uint tile = xy.y / kTile * g.p->tiles.x + xy.x / kTile;
+    tell = float3(20.0 * float(kindIn(g.kinds[tile])), again ? 220.0 : 180.0, float(g.kinds[tile] & 0xffu));
 #ifdef NO_LIGHT
     if (again) shade<kind, true>(tile, xy);
     else
@@ -1685,8 +1688,9 @@ void shadePlaces<let kind : uint>(uint first, uint i) {
     const uint mine = i >> 2u, n = first * kPlacesGroup + mine, j = i & 3u;
     const bool is = n < g.varied[kPlacesHead + 3u];
     const uint word = is ? g.varied[placeListed(n)] : 0u;
-    const uint2 xy = uint2(word & (kNoneMoved - 1u), word >> 16u), out = xy - g.p->margin;
+    const uint2 xy = uint2(word & (kNoneMoved - 1u), word >> 16u & 0x7fffu), out = xy - g.p->margin;
     const uint tile = xy.y / kTile * g.p->tiles.x + xy.x / kTile;
+    if (is) tell = float3(20.0 * float(kindIn(g.kinds[tile])), (word & kNoneMoved) != 0u ? 60.0 : (word >> 31u) != 0u ? 100.0 : 140.0, float(g.kinds[tile] & 0xffu));
     if (j == 0u) placeHidden[mine] = 0u;
     GroupMemoryBarrierWithGroupSync();
     float3 shown = float3(0);

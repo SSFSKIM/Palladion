@@ -18,11 +18,14 @@ struct Params {
     // One look at the mean of a pixel's light is its picture where that light lies no farther apart than this (alike.slang), and wherever
     // what is seen goes `slow` px or more while the shutter is open: schema::MovingPlaces, 0 for none.
     float apartOnScreen, slow;
+    // TRIAL: the limits that were plain px: enoughIn's three, and how far a read may go between two instants
+    float holds, alike, farthest, farWay;
     float unused[2];
 };
 static const uint LAYERED = 1u;  // the views have a transparent layer
 // The empty background, one colour wherever it is read, goes along with whatever else a tile has: where one view is all there
 // is, the tiles of a thing that moves in front of it need no search then.
 static const uint FOLLOWS = 2u;
+static const uint SHOW = 4u;  // TRIAL: the picture says what drew each pixel
 // An overlay of one step (overlay_record.slang), or nulls.
 struct OverlayRef { uint4* pixels; uint4* tiles; };
