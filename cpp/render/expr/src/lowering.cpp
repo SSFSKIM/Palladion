@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "palladion/eval/expr_ops.h"
+#include "palladion/render/expr/tape.h"
 
 namespace palladion::render::expr {
 
@@ -379,6 +380,16 @@ static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const 
   }
   for (std::uint32_t k = 0; k < outputs.size(); ++k) operand(kNone, k, outputs[k]);
   out.structure = ir::blake3(b);
+  // Of the graph's order and the lightest, the one whose tape needs fewer registers: `held` counts a formula's numbers, and not
+  // where they lie, so a formula that the interpreter can draw in one of the two is drawn.
+  const auto put = [&](std::vector<std::vector<std::uint32_t>>& order) {
+    for (std::uint32_t s = 0; s < out.scopes.size(); ++s) out.scopes[s].nodes.swap(order[s]);
+  };
+  std::vector<std::vector<std::uint32_t>> order;
+  for (std::uint32_t s = 0; s < out.scopes.size(); ++s) order.push_back(lightest_order(out, s));
+  const std::uint32_t own = rows ? 0 : tape_registers(out);
+  put(order);
+  if (!rows && tape_registers(out) > own) put(order);
   return out;
 }
 
@@ -389,6 +400,13 @@ std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint
 
 std::optional<Lowered> lower_rows(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::string& error) {
   return lowered(graph, outputs, 0, true, error);
+}
+
+bool slopes_are_meant(const Lowered& l) {
+  for (std::uint32_t s = 0; s < l.scopes.size(); ++s)
+    for (const std::uint32_t x : l.scopes[s].nodes)
+      if (l.graph.nodes[x].op == ExprOp::Sampled && l.tangents_of(s, l.graph.nodes[x].a)) return false;
+  return true;
 }
 
 }  // namespace palladion::render::expr
