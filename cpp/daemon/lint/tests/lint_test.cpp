@@ -992,6 +992,26 @@ TEST(Moments, WhatAShaderIsToldRestsAndMovesAsAnElementDoes) {
   EXPECT_EQ(seen(false).size(), 4u);  // 16 s of change: a picture for each five, and the last
 }
 
+TEST(Moments, WhatAShaderIsToldCountsOnlyWhileItDraws) {
+  // Ten seconds in which an effect's number never stands, the effect on or off; or a filter's reach.
+  const auto seen = [](bool on, bool reach) {
+    et::Package p;
+    shape(p, 0, 0, 1, 1);
+    const std::uint32_t amount = tint(p), effect = p.pkg->composition->effects[0], all = p.frames(10 * kSecond);
+    p.t().root = p.seq({all});
+    if (reach) p.shader_of(effect).point = S::ShaderPoint::FrameFilter;
+    p.base(effect, P::Visible, constant({on ? 1.0 : 0.0}));
+    if (reach) p.tween(effect, P::ShaderReach, all, constant({0}), constant({1}));
+    else p.tween(amount, P::ShaderElement, all, constant({0, 0, 0, 0}), constant({9, 0, 0, 0}));
+    auto built = et::build(p, compiled);
+    auto e = et::evaluator(*built);
+    return lint::settled_frames(*built->container, *e).size();
+  };
+  EXPECT_EQ(seen(false, false), 1u);
+  EXPECT_GT(seen(true, false), 2u);
+  EXPECT_GT(seen(true, true), 2u);
+}
+
 TEST(Moments, WhatRestsWhileSomethingElseMovesIsSeen) {
   et::Package p;  // a dot moves for ten seconds; an equation is there from 1 s to 3 s
   const std::uint32_t dot = shape(p, -5, -2, 0.2, 0.2), eq = text(p, 0, 1);

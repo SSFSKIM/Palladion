@@ -174,14 +174,14 @@ std::vector<std::vector<std::string>> passed_between(const Elements& e, const S:
   std::size_t k = 0;
   for (std::size_t cell = 0; cell < cells.size(); ++cell) {
     std::set<std::uint32_t> pictured;
-    for (const Shown& t : texts[cell]) pictured.insert(t.node);
-    if (cell > 0)
-      for (const Shown& t : texts[cell - 1]) pictured.insert(t.node);
+    std::set<std::string> read;  // a copy of what is there anyway is no loss
+    for (std::size_t c = cell > 0 ? cell - 1 : 0; c <= cell; ++c)
+      for (const Shown& t : texts[c]) pictured.insert(t.node), read.insert(t.words);
     std::vector<std::uint32_t> order;
     std::map<std::uint32_t, std::pair<std::string, std::size_t>> there;
     for (; k < at.size() && instants.frame(k) <= cells[cell]; ++k)
       for (Shown& t : at[k]) {
-        if (!t.whole || pictured.contains(t.node)) continue;
+        if (!t.whole || pictured.contains(t.node) || read.contains(t.words)) continue;
         auto [x, fresh] = there.try_emplace(t.node);
         if (fresh) order.push_back(t.node);
         x->second.first = std::move(t.words), ++x->second.second;

@@ -141,19 +141,19 @@ def accept(diagnostics: list[dict], script: Path, own: tuple[Path, range] | None
             return f"`# lint: ok {m.code}[` names no finding: write words of its message and close the bracket, `{m.code}[words]`"
         return None if m.why else f"`# lint: ok {m.code}` gives no reason"
 
-    def told_of(i: int, m: _Comment) -> bool:
-        """Whether finding `i` is about the comment's statement: it stands there, or its message names it."""
-        if where[i] == m.file and diagnostics[i].get("line") in m.lines:
-            return True
-        return any(name == m.file.name and int(line) in m.lines for name, line in _PLACE.findall(diagnostics[i]["message"]))
+    def told_of(m: _Comment) -> list[int]:
+        """The warnings of its code that stand at the comment's statement; where none does, those whose message names it."""
+        mine = [i for i, d in enumerate(diagnostics) if d.get("severity") == "warning" and d["code"] == m.code]
+        return [i for i in mine if where[i] == m.file and diagnostics[i].get("line") in m.lines] or \
+               [i for i in mine if any(name == m.file.name and int(line) in m.lines
+                                       for name, line in _PLACE.findall(diagnostics[i]["message"]))]
 
     accepted: dict[int, str] = {}
     problems = {id(m): why for m in marks if (why := problem(m)) is not None}
     for m in marks:
         if id(m) in problems:
             continue
-        hits = [i for i, d in enumerate(diagnostics) if d.get("severity") == "warning" and d["code"] == m.code
-                and told_of(i, m) and (m.which in (None, "*") or m.which in d["message"])]
+        hits = [i for i in told_of(m) if m.which in (None, "*") or m.which in diagnostics[i]["message"]]
         if len(hits) > 1 and m.which != "*":
             problems[id(m)] = (f"`# lint: ok {m.code}` could mean {len(hits)} findings here: name one by words of its "
                                f"message, `{m.code}[words]`")
@@ -170,8 +170,13 @@ def accept(diagnostics: list[dict], script: Path, own: tuple[Path, range] | None
         if id(m) in problems:
             out.append(about(m, "ACCEPTANCE_INVALID", problems[id(m)]))
         elif not m.used and (own is None or m.file == own[0] and m.line in own[1]):
-            others = dict.fromkeys(f"{Path(d.get('file') or '').name}:{d.get('line')}" for i, d in enumerate(diagnostics)
-                                   if d["code"] == m.code and i not in accepted and d.get("file"))
-            there = f": {m.code} is told of {', '.join(list(others)[:3])}{', and more' * (len(others) > 3)}, and the comment belongs there" if others else ""
-            out.append(about(m, "ACCEPTANCE_UNUSED", f"`# lint: ok {m.code}` accepts nothing: {'none is of this statement' if others else 'no such finding here'}{there}"))
+            others = list(dict.fromkeys(f"{Path(d['file']).name}:{d['line']}" for i, d in enumerate(diagnostics)
+                                        if d["code"] == m.code and i not in accepted and d.get("file") and d.get("line")))
+            why = "no such finding here"
+            if told_of(m):
+                why = f"no {m.code} of this statement has the words \"{m.which}\" in its message"
+            elif others:
+                why += (f". {m.code} is reported at {', '.join(others[:3])}{' and elsewhere' * (len(others) > 3)}: "
+                        "move the comment there only if it was written for that")
+            out.append(about(m, "ACCEPTANCE_UNUSED", f"`# lint: ok {m.code}` accepts nothing: {why}"))
     return out
