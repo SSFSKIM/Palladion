@@ -76,4 +76,4 @@
 # 73: lines in a 3D scene and points of light: Lines with its LineWidth, and MotionBlur, which is 89: 87 and 88 are other branches'
 #     (LightShadowed, PlaneTurn). The rows of its table are taken where the table stands, as a Copies' are.
 version = 73
-fingerprint = "7a13f6282fe83a0bd6ac3561fc35fdfd99548bd8c87ce27ee5d937e380970c40"
+fingerprint = "ee42c9fcc6da3be4f71dde77d05e92484f8c8c6c6057345376580c324595ac40"
