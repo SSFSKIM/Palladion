@@ -733,7 +733,7 @@ void use_bodies(PassTemplate& pass, const NodeShape& view, U stage) {
       for (const U component : {BodiesWhole, BodiesPlaces}) pass.uses.push_back({SlotRef::input(*port, std::int32_t(e), component), Read, stage});
 }
 
-Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool lists, bool lit, bool airy, bool edges) {
+Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool lists, bool shaded, bool lit, bool airy, bool edges) {
   constexpr U color = gpu::kTexColorTarget | gpu::kTexSampled;
   const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
   const U extent = gpu::kTexDepthTarget | (apple ? U(gpu::kTexTransient) : 0u);
@@ -778,7 +778,6 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
       {own(Counters, Read, cs), own(Indirect, Write, cs)}, {}, {}},
     {"tail", Compute, 0, Axis::Band, {}, {}, {}},
     {"report", Copy, 0, Axis::None, {own(Counters, Read, copy), own(Slot::Readback, Write, copy)}, {}, {}}};
-  const bool shaded = lit || shades(pc.device_class);
   if (shaded) {
     f.slots[Shaded] = {"addresses"};
     auto& draw = f.passes[Opaque].uses;
@@ -1200,7 +1199,7 @@ bool drawn_before(const Fragment& fragment) {
   return std::ranges::any_of(fragment.passes, [](const PassTemplate& p) { return std::ranges::contains(p.uses, SlotRef::input(lit_step::Seen, 0, DrawnDepth), &UseTemplate::slot); });
 }
 
-Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve choice, bool airy, bool edges_clean) {
+Sizes sizes(const SizeContext& c, bool apple, bool lists, bool shaded, bool lit, TileResolve choice, bool airy, bool edges_clean) {
   Sizes s;
   const FrameData* data;
   try {
@@ -1211,7 +1210,6 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   }
   const auto& f = *data;
   const auto& v = f.view3d;
-  const bool shaded = lit || !apple;
   s.error = mismatch(c, f);
   if (s.error.empty()) s.error = lit ? lit_step::refusal(c, f) : apple ? "" : lit_step::needed(f);
   if (!s.error.empty()) return s;
@@ -2484,7 +2482,10 @@ std::string lit_implementation(gpu::DeviceClass cls) { return cls == gpu::Device
 static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStorage storage, CountLinks counts,
                              TileResolve tiles, Layers layers, const Variant& of = {}) {
   const auto [lit, cards, materials, edges] = of;
-  const bool metal = cls == gpu::DeviceClass::AppleTile, shaded = lit || shades(cls), clean = edges.has_value();
+  const bool metal = cls == gpu::DeviceClass::AppleTile, shaded = lit || cards || shades(cls), clean = edges.has_value();
+  // The ordinary Metal view stores colours, in tile memory where it can. A view that reads pictures needs triangle
+  // numbers instead: its opaque tiles are surfaces whose colour the resolve reads after hiding has been settled.
+  const bool pictures_only = metal && cards && !lit;
   // Only a recyclable view is granted less than the whole of itself.
   if (clean || storage != ViewStorage::Recyclable || (metal && tiles == TileResolve::PerFrame)) tiles = TileResolve::Never;
   graph::Implementation i;
@@ -2518,7 +2519,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
                shaded ? shaders::view_shaded_tail_4096() : shaders::view_tail_4096()};
   const bool requested = counts == CountLinks::Requested;
   // VulkanCore's fragments are counted before any is refused, in either form.
-  if (requested && metal) x.modules[1] = shaders::view_requested_build_metal(), x.modules[2] = shaders::view_requested_card_build_metal();
+  if (pictures_only) x.modules[1] = shaders::view_see_metal(), x.modules[2] = shaders::view_cards_metal();
+  else if (requested && metal) x.modules[1] = shaders::view_requested_build_metal(), x.modules[2] = shaders::view_requested_card_build_metal();
   if (lit) x.modules[1] = metal ? shaders::view_lit_see_metal() : materials ? shaders::view_lit_materials_see() : shaders::view_lit_see(), x.modules[2] = metal ? shaders::view_lit_cards_metal() : shaders::view_lit_cards();
   auto p = shaded ? id_step::pipeline("view3d.opaque") : raster_step::pipeline("view3d.opaque");
   if (!shaded) p.colors.push_back({gpu::Format::R32Uint});
@@ -2553,7 +2555,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   }
   if (shaded && cards) {
     const std::size_t first = x.modules.size();
-    x.modules.insert(x.modules.end(), {shaders::sort_cards(), shaders::view_card_ids(), shaders::view_shade_cards()});
+    x.modules.insert(x.modules.end(), {shaders::sort_cards(), shaders::view_card_ids(), pictures_only ? shaders::view_shade_cards_metal() : shaders::view_shade_cards()});
     x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[first], "csSortCards", "view3d.sort_cards"});
     auto q = id_step::pipeline("view3d.card.surfaces");
     q.module = x.modules[first + 1], q.vertex = "vsTiles", q.fragment = "fsTileId";
@@ -2587,8 +2589,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   std::string error;
   auto add = [&](Implementation member, bool lists, bool airy) {
     auto& exec = member.exec;
-    exec.plan = [storage, lists, lit, airy, clean](std::span<const NodeShape> nodes, const PlanContext& pc) {
-      auto f = plan(nodes, pc, lists, lit, airy, clean);
+    exec.plan = [storage, lists, shaded, lit, airy, clean](std::span<const NodeShape> nodes, const PlanContext& pc) {
+      auto f = plan(nodes, pc, lists, shaded, lit, airy, clean);
       // The edge bump header is separate; only this view indexes its records.
       f.recyclable = storage == ViewStorage::Recyclable;
       return f;
@@ -2596,7 +2598,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     exec.outputs = [lists, lit](const SizeContext& c) {
       return std::vector<std::vector<Bytes>>{{0, 0, 0, edge_records(c, lists ? 1 : 0, lit) * 64}, {0}};
     };
-    exec.sizes = [metal, lists, lit, tiles, airy, clean](const SizeContext& c) { return sizes(c, metal, lists, lit, tiles, airy, clean); };
+    exec.sizes = [metal, lists, shaded, lit, tiles, airy, clean](const SizeContext& c) { return sizes(c, metal, lists, shaded, lit, tiles, airy, clean); };
     exec.cpu = [lists, lit, tiles, edges](const CpuContext& c) { prepare_step(c, lists, lit, tiles, edges); };
     const auto threads = threads_of(metal, lists, lit);
     const U own = lists ? cleaning : clean ? 5 : 0;  // where the pipelines that clean edges begin
@@ -2642,6 +2644,13 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     images_step::with_images(exec);
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   };
+  if (pictures_only) {
+    i.group = i.id;
+    i.id += ".pictures";
+    i.exec.fits = [](const FitContext& c) { return c.within("a view without card pictures", !reads_pictures(*c.nodes.front()), 0); };
+    add(i, true, false);
+    return;
+  }
   add(i, false, false);
   if (shaded && !metal) add(i, false, true), add(i, true, true);  // a Mac draws no light or mist in the air yet
   if (metal && layers == Layers::TileMemory && !r.add_implementation(tile_step::member(i, storage), &error)) throw std::logic_error(error);
@@ -2658,6 +2667,7 @@ float edge_contrast(const graph::ResolvedPreset& p, bool lit) {
 
 void register_view3d(graph::Registry& r, ViewStorage storage, CountLinks counts, TileResolve tiles, bool cards, Layers layers) {
   register_variant(r, gpu::DeviceClass::VulkanCore, storage, counts, tiles, layers, {.cards = cards});
+  if (cards) register_variant(r, gpu::DeviceClass::AppleTile, storage, counts, tiles, layers, {.cards = true});
   register_variant(r, gpu::DeviceClass::AppleTile, storage, counts, tiles, layers);
 }
 
@@ -2672,7 +2682,7 @@ static void register_lit(graph::Registry& r, ViewStorage storage, TileResolve ti
   if (r.kind(kLitClean))
     for (const float contrast : kEdgeContrasts)
       register_variant(r, gpu::DeviceClass::VulkanCore, storage, CountLinks::Granted, TileResolve::Never, Layers::Lists, {.lit = true, .cards = cards, .materials = materials, .edges = contrast});
-  if (!materials) register_variant(r, gpu::DeviceClass::AppleTile, storage, CountLinks::Granted, tiles, Layers::Lists, {.lit = true});
+  if (!materials) register_variant(r, gpu::DeviceClass::AppleTile, storage, CountLinks::Granted, tiles, Layers::Lists, {.lit = true, .cards = cards});
   // What draws a picture without transparent things draws the opaque part of any.
   const char* kind = materials ? kWideMaterialLit : kWideLit;
   std::string error;

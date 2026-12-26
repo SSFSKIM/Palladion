@@ -82,7 +82,7 @@ void register_two_views(graph::Registry& r, const view3d::ShutterOptions& with) 
 }  // namespace
 
 std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cls, const Parts& parts) {
-  const bool cards = parts.cards && cls == gpu::DeviceClass::VulkanCore && parts.overlay != overlay2d::kGroup;
+  const bool cards = parts.cards && parts.overlay != overlay2d::kGroup;
   graph::Registry r;
   graph::register_today_kinds(r);
   exprnodes::register_kind(r);
@@ -206,7 +206,8 @@ std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistryS
   std::string why;
   if (!base.kind(coverage2d::kCardsKind)) {  // which draw what lies there
     coverage2d::register_cards2d(r);
-    if (!r.prefer(coverage2d::kCardsKind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+    for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+      if (!r.prefer(coverage2d::kCardsKind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
   }
   world2d::register_planes2d(r);
   return r.freeze();
