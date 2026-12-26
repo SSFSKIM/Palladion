@@ -400,7 +400,17 @@ TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
     const auto leaf = square(s, s.group());
     by(s, m, leaf).picture = s.soft_picture(leaf, {0.1, 0.1}, true);
   });
-  says("holds a path painted with it", [&](Pkg& s, const Made& m) { flat(s, m, m.user); });  // itself
+  says("", [&](Pkg& s, const Made& m) { flat(s, m, m.user); });  // itself, by what it covers
+  says("", [&](Pkg& s, const Made& m) { flat(s, m, m.user).inverse = true; });
+  says("", [&](Pkg& s, const Made& m) { flat(s, m, m.user).lamp = m.lamp; });
+  says("which is no FormLamp", [&](Pkg& s, const Made& m) { flat(s, m, m.user).lamp = m.form; });
+  says("whose picture holds a path painted with a picture that the shadow is in", [&](Pkg& s, const Made& m) {
+    const auto all = s.group(), mirror = square(s, all);  // the leaf's picture has a mirror in it, that shows what the leaf shades
+    s.paint_with(mirror, true, s.soft_picture(m.user, {0.1, 0.1}));
+    by(s, m, all).picture = s.soft_picture(all, {0.1, 0.1}, true);
+  });
+  says("as an inverse or from one lamp, and with no picture", [&](Pkg& s, const Made& m) { by(s, m, m.user).inverse = true; });
+  says("as an inverse or from one lamp, and with no picture", [&](Pkg& s, const Made& m) { by(s, m, m.user).lamp = m.lamp; });
   says("which is no tinted SoftPicture of it", [&](Pkg& s, const Made& m) { flat(s, m, square(s, s.group())); });
   says("which is no tinted SoftPicture of it", [&](Pkg& s, const Made& m) { flat(s, m, m.user, false); });
   says("which is no tinted SoftPicture of it", [&](Pkg& s, const Made& m) { flat(s, m, m.user, true, true); });
@@ -491,6 +501,52 @@ TEST(Forms, WhatIsFlatShadesThemByItsPicture) {
       EXPECT_EQ(c.lies, k == 1);
       EXPECT_NEAR(c.far, k ? 0.6 : 0, 1e-12);
     }
+  }
+}
+
+// What is painted, and what holds it, shade it by what they cover, wherever they stand and whatever fades both; one that takes a lamp
+// alone does so without a shadow of the light's; and an opening that is shut lets nothing by.
+TEST(Forms, WhatIsPaintedMayStandInItsOwnLight) {
+  Package s;
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  const auto face = s.group(), mouth = s.group(face), n = square(s, mouth), window = square(s, s.group());
+  s.base(face, P::Translation, constant({3, 1, 0})), s.base(mouth, P::Scale, constant({2, 2, 1})), s.base(mouth, P::Opacity, constant({0.5}));
+  s.base(n, P::Angle, constant({0.5})), s.base(n, P::Opacity, constant({0.25}));
+  const auto shuts = s.frames(60);
+  s.tween(window, P::Scale, shuts, constant({1, 1, 1}), constant({1, 0, 1}));
+  const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {1, 0, 0});
+  const auto moon = s.form_lamp({1, 1, 1}), candle = s.form_lamp({-1, 1, 1}), other = s.form_lamp({0, 1, 1}), stops = s.stop_list(red_to_blue());
+  s.form_light(paint, moon, stops), s.form_light(paint, candle, stops);
+  for (const auto& [node, lamp] : {std::pair{n, moon}, std::pair{mouth, candle}, std::pair{window, moon}, std::pair{window, other}, std::pair{window, 0xFFFFFFFFu}}) {
+    auto& c = s.cast(paint, node);
+    c.picture = s.soft_picture(node, {0.1, 0.1}, true), c.height = 0.5, c.inverse = true, c.lamp = lamp;
+  }
+  s.paint_with(n, true, paint);
+  s.t().root = s.seq({shuts, s.frames(60)});
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  for (const std::int64_t frame : {30, 90}) {
+    const auto sc = e->evaluate(frame * s.frame);
+    const auto& f = *sc.nodes[n].paints->fill->form;
+    ASSERT_EQ(f.casters.size(), 3u);  // no light is of the other lamp, and none has a shadow
+    const auto &own = f.casters[0], &holder = f.casters[1], &shut = f.casters[2];
+    EXPECT_EQ(own.lamp, moon);
+    EXPECT_EQ(holder.lamp, candle);
+    EXPECT_EQ(f.lights[0].node, moon);
+    EXPECT_EQ(f.lights[1].node, candle);
+    for (const auto* c : {&own, &holder}) EXPECT_TRUE(c->inverse && c->alpha == 1);  // what fades it fades its light too
+    EXPECT_EQ(own.picture->source, n);
+    EXPECT_NE(own.picture->shades, EvaluatedPaint::kNone);
+    const std::array<double, 6> back{std::cos(0.5), -std::sin(0.5), std::sin(0.5), std::cos(0.5), 0, 0};
+    for (std::size_t i = 0; i < 6; ++i) {
+      EXPECT_NEAR(own.place[i], i % 3 ? 0. : 1., 1e-12);
+      EXPECT_NEAR(holder.place[i], back[i], 1e-12);
+    }
+    EXPECT_NEAR(own.rise, 0.5, 1e-12);
+    EXPECT_NEAR(holder.rise, 0.5, 1e-12);
+    EXPECT_EQ(shut.picture->source, frame == 90 ? EvaluatedPaint::kNone : window);
   }
 }
 

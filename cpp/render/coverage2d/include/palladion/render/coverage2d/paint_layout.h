@@ -225,8 +225,8 @@
 #define FORM_TORN_PER 53  // 1 / what a border then keeps of its width; 0: not torn
 #define FORM_WAY_WIDE 54  // FORM_WAY's, as one number: a unit of red is that many pixels of the frame that its picture lies in
 #define FORM_CAST_PIXEL 55  // how much of a shadow's edge lies in one of the output's pixels
-#define FORM_FLATS 56     // the flat things that shade it, a whole four of words, and
-#define FORM_FLAT_COUNT 57  // how many
+#define FORM_FLATS 56     // the flat things that shade it, a whole four of words: first those that take every lamp,
+#define FORM_FLAT_COUNT 57  // so many, then those that take one alone (LIGHT_OWN)
 // Two of torn strokes in a pixel are told apart: where the middles of what is there are so far from one another (three times what
 // they scatter, squared, in pixels), a stroke's middle so many pixels away at most, so that strokes are larger than a pixel, and
 // neither takes more than so much of it.
@@ -268,6 +268,7 @@
 #define FLAT_ALPHA 8      // how much of it is there
 #define FLAT_PICTURE 9    // whole: its place in fours of words
 #define FLAT_FAR 10       // 1 / the farthest its shadow goes; 0: as far as the lamp has it go
+#define FLAT_INVERSE 11   // 1: it takes what the picture leaves, however far off, else 0
 // A light.
 #define LIGHT_WORDS 24
 #define LIGHT_LAMP 0      // x, y, z
@@ -287,11 +288,13 @@
 #define LIGHT_FAR 1u
 #define LIGHT_ADD 2u
 #define LIGHT_ON_BASE 4u   // its colour is of the paint under it; its list gives its alpha
-#define LIGHT_SHADED 8u    // LIGHT_SHADOWED and LIGHT_CAST say how much
+#define LIGHT_SHADED 8u    // LIGHT_SHADOWED, LIGHT_CAST and LIGHT_OWN say how much
 #define LIGHT_FACTOR 16    // that colour: red, green and blue times (b + the fourth s), b the paint's own colour in linear light, s = min(1, 20 Y(b))^2
 #define LIGHT_SHADOWED 20  // how much of it a shadow takes
 #define LIGHT_CAST 21      // whole: where the cells begin that say, for each cell of the form's, where the capsules
                            // that can shade it from this lamp begin in the list, and how many they are
+#define LIGHT_OWN 22       // whole: the first of the flat things that take this lamp alone,
+#define LIGHT_OWN_COUNT 23 // and how many
 
 // A soft edge's record: the header; for each square cell of pixels where its pieces begin in the list, and how many they are
 // << 8 | the winding at its middle + 128; the list, in the outline's order; the pieces, two ends each in pixels, y down; and
