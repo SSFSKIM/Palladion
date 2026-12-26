@@ -27,16 +27,6 @@ void put(float (&to)[3], const D3& v) {
   for (int k = 0; k < 3; ++k) to[k] = float(v[k]);
 }
 
-// The unit square onto the disc of radius 1, area for area, neighbours staying so (Shirley and Chiu).
-void onto_disc(float (&p)[2]) {
-  const double x = p[0], y = p[1];
-  if (x == 0 && y == 0) return;
-  constexpr double kQuarter = std::numbers::pi / 4;
-  const bool wide = std::abs(x) > std::abs(y);
-  const double r = wide ? x : y, turn = wide ? kQuarter * (y / x) : 2 * kQuarter - kQuarter * (x / y);
-  p[0] = float(r * std::cos(turn)), p[1] = float(r * std::sin(turn));
-}
-
 }  // namespace
 
 bool shadowed(const scene::FrameDescription& d) {
@@ -123,17 +113,13 @@ void put_insides(std::span<const std::array<std::uint32_t, 2>> of, std::byte* to
 }
 
 void put_points(Frame& f) {
-  for (std::uint32_t k = 0; k < kPoints; ++k) {
-    const std::uint32_t(&p)[5] = kPoints4[k];
-    const auto part = [&](int i) { return float(double(p[i]) / (1 << 24)); };
-    CastPoint c{};
-    c.lamp[0] = 2 * part(0) - 1, c.lamp[1] = 2 * part(1) - 1;
-    c.pixel[0] = part(2) - .5f, c.pixel[1] = part(3) - .5f;
-    c.moment = part(4);
-    f.point[1][k] = c;
-    onto_disc(c.lamp);
-    f.point[0][k] = c;
-  }
+  const auto part = [](auto v) { return float(double(v) / (1 << 24)); };
+  for (std::uint32_t table = 0; table < 2; ++table)
+    for (std::uint32_t k = 0; k < kPoints; ++k) {
+      const std::uint32_t(&p)[5] = kPoints4[k];
+      const std::int32_t(&on)[2] = kOnLamp[table][k];
+      f.point[table][k] = {{part(on[0]), part(on[1])}, {part(p[2]) - .5f, part(p[3]) - .5f}, part(p[4]), {}};
+    }
 }
 
 void put_glass(const rays::FrameData* data, Frame& f) {
