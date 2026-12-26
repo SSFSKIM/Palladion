@@ -1614,6 +1614,7 @@ class _Emitter:
             stated = {p.pid: p.followed(n) for p in (N.Light.horizon, N.Light.ground)} | stated
         elif isinstance(n, N.Light) and isinstance(aimed := stated.get(N.Light.power.pid), lighting.AimedPower):
             stated = stated | {N.Light.power.pid: lighting.power_under(n, aimed)}
+        stated = n.written(stated)
         domain = n.domain
         if isinstance(n, N.Density) and n.of_background:
             sky = None if domain == fb.RadiometricDomain.DisplayReferred else self.sky
@@ -1792,7 +1793,7 @@ class _Emitter:
 
         nodes = [n for n in (self.nodes or [])]
         for n in nodes:
-            values = [x for v in n._props.values() if not isinstance(v, N.FromCurrent) for x in flat(v)]
+            values = [x for v in n.written(n._props).values() if not isinstance(v, N.FromCurrent) for x in flat(v)]
             values += [x for attr in ("points", "components") if isinstance(getattr(n, attr, None), tuple)
                        for x in getattr(n, attr)]
             values += [e for e in (n.shown_frame, n.own_time) if e is not None]

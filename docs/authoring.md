@@ -1070,6 +1070,7 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 | bend a grid | `plane = P.NumberPlane(...).prepare_for_nonlinear_transform()`, `P.ApplyPointwiseFunction(f, plane)`; back: `P.Transform(plane, flat)` with `flat = plane.copy()` made before |
 | fill or stroke with a gradient, light a scene | `fill_color=P.LinearGradient(a, b)`, `P.RadialGradient(a, (a, 0))`, `blend="screen"`: [above](#paint-with-light) |
 | give a shape paper, cloth, a photograph, a brush's texture | `fill_color=P.ImagePaint("paper.png", width=3)`: [above](#paper-cloth-a-photograph-on-a-shape) |
+| dim a light, bring it up, switch it off | `lamp.strength = .4`, `scene.play(lamp.strength.animate.set_value(0))`, over time `lamp.strength = P.where(P.time() < 2, 0, 1)`: 1 is the light as you made it, a lamp, a sky or a fill alike |
 | let a lamp glow in 3D, show its cone of light or the sun's through a window, fill the air with mist | `glow=True`, `P.Halo`, `P.LightCone`, `P.LightShaft`, `P.Haze`: [a scene in 3D](#a-scene-in-3d) |
 | lift a thing off the page, let it glow, blur it | `shadow=True`, `glow=True`, `.set_blur(.2)`: [above](#shadows-glows-focus) |
 | light a drawing by a lamp | `drawing.set_light(P.Lamp(candle))`: [above](#light-on-a-drawing) |

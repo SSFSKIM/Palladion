@@ -625,6 +625,10 @@ class Node:
             c.copied(made)
         return out
 
+    def written(self, stated: dict) -> dict:
+        """What a package holds of the properties that are `stated` of it."""
+        return stated
+
     def named(self) -> list[Node]:
         """The nodes this one names in `NAMES`."""
         held = [getattr(self, name) for name in self.NAMES]
@@ -2428,6 +2432,10 @@ class Light(Node):
     alike. A thing that the lamp doesn't light stands in nobody's way either: it throws no shadow of this lamp.
     `casts_shadows="all"` has everything throw one, whether or not the lamp lights it, and a list of nodes has those.
 
+    `strength` is of every kind how many times as strong it is as its numbers say: a value of its own, 1 unless set and 0 for
+    off, which may change over the film, `lamp.strength = P.stops({0: 0, 2: 1, 6: .3})` or
+    `scene.play(lamp.strength.animate.set_value(0))`. One that gives nothing at a frame costs that frame nothing.
+
     A scene has one sky or environments, and one fill. `casts_shadows=True`: what a sun or a rectangle lights has
     shadows, on the machines that draw them; False: it has none. Of a sky or an environment: things darken what they
     shut it out from, corners, the ground under a table, a room; without it, it arrives everywhere, but for a scene with
@@ -2507,6 +2515,55 @@ class Light(Node):
             self.horizon = horizon
         if ground is not None:
             self.ground = ground
+
+    @property
+    def strength(self):
+        """How many times as strong it is as its numbers say, a `ValueTracker`."""
+        from palladion.mobject.tracker import ValueTracker
+
+        node = self._strength()
+        if node is None:
+            self.add(node := Tracker(type_name="Strength"))
+            node.value = 1.0, 0.0
+        if (held := node.__dict__.get("_held")) is None or held.node is not node:  # none yet, or that of the one this is a copy of
+            node._held = held = ValueTracker.__new__(ValueTracker)
+            super(ValueTracker, held).__init__(node)
+        return held
+
+    @strength.setter
+    def strength(self, value) -> None:
+        held = self.strength
+        if value is held:  # `lamp.strength *= 2`, which has changed it
+            return
+        value = value.value if isinstance(value, type(held)) else value
+        if not isinstance(value, Expr) and not (isinstance(value, (int, float, np.integer, np.floating)) and not isinstance(value, bool)
+                                                and math.isfinite(value) and value >= 0):
+            raise ValueError(f"Light.strength = {value!r}: how many times as strong as its numbers say, 0 or more, or a value that changes")
+        held.set_value(value)
+
+    def _strength(self) -> Tracker | None:
+        """The node that holds it, once it is asked for."""
+        return next((c for c in self.children if isinstance(c, Tracker) and c.type_name == "Strength"), None)
+
+    def written(self, stated: dict) -> dict:
+        node = self._strength()
+        if node is None:
+            return stated
+        much = node.base("value")[0]
+        if node._clips or isinstance(much, Expr):
+            much = node.read("value")
+        elif much == 1:
+            return stated
+        moved = {c.prop.pid for c in self._clips}
+        unit = Light.power.pid if self.light_kind in (fb.LightKind.Rectangle, fb.LightKind.Ball) else Light.illuminance.pid
+        colors = (Light.color.pid, *((Light.horizon.pid, Light.ground.pid) if self.light_kind == fb.LightKind.Sky else ()))
+        # Its clips say what the one is, so the other takes it.
+        for pids in ((unit,), () if self.automatic else colors):
+            if pids and not moved.intersection(pids):
+                return stated | {pid: tuple(v * much for v in stated.get(pid, UNSET[pid])) for pid in pids}
+        from palladion.ir.diagnostics import DiagnosticError
+        raise DiagnosticError("LIGHT_INVALID", "Light.strength: its own numbers and its colour both change, and strength multiplies one that "
+                              "stays: say how it comes and goes by strength alone", *self.site)
 
     @property
     def automatic(self) -> bool:

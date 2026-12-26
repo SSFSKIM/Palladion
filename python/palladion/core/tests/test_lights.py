@@ -116,6 +116,87 @@ def test_what_is_not_stated_is_not_in_the_wire_and_reads_as_the_schemas_own(monk
     assert t.Lines() is None and t.CastsShadows()
 
 
+@pytest.mark.parametrize("kind,unit", [("directional", "illuminance"), ("rectangle", "power"), ("ball", "power"), ("sky", "illuminance"),
+                                       ("environment", "illuminance"), ("fill", "illuminance")])
+def test_strength_is_how_many_times_as_strong_any_light_is(kind, unit):
+    pid = getattr(Light, unit).pid
+
+    def held(edit) -> tuple:
+        lamp = Light(kind=kind, color=(.5, .25, 1.0), **({"size": (2, 1)} if kind == "rectangle" else {}))
+        edit(lamp)
+        return constants(written(lamp)[0][1]).get(pid, (1.0,))
+
+    def at(v):
+        return lambda lamp: setattr(lamp, "strength", v)
+
+    assert held(at(.5)) == (.5,) and held(at(0)) == (0,) and held(at(1)) == held(lambda lamp: lamp.strength) == (1,)
+
+    def twice(lamp):  # beside its own number, whichever is said first
+        lamp.strength = 2
+        setattr(lamp, unit, 30)
+        lamp.strength *= 2
+        assert getattr(lamp, unit) == 30 and lamp.strength.base == 4
+
+    assert held(twice) == (120,)
+    for v in (-1, None, "bright", True, math.inf):
+        with pytest.raises(ValueError, match="how many times as strong"):
+            held(at(v))
+
+
+def test_a_strength_that_changes_multiplies_what_stays():
+    def held(edit) -> dict:
+        s = P.Scene(fps=10)
+        lamp = Light(kind="sky", color=(.5, .25, 1.0))
+        lamp.illuminance = 3
+        s.add(P.Mobject(surface()), P.Mobject(lamp))
+        edit(s, lamp)
+        c = package(s).Composition()
+        node = next(c.Nodes(i) for i in range(c.NodesLength()) if c.Nodes(i).KindType() == fb.NodeKind.Light)
+        return {p.Id(): p.ValueType() for p in (node.Properties(i) for i in range(node.PropertiesLength()))}
+
+    def follows(s, lamp):
+        lamp.strength = P.time()
+        s.wait(1)
+
+    def played(s, lamp):
+        s.play(lamp.strength.animate.set_value(0))
+
+    changes, stays = fb.Value.ExprRef, fb.Value.Constant
+    for edit in (follows, played):
+        got = held(edit)
+        assert got[Light.illuminance.pid] == changes and got[Light.color.pid] == stays
+
+    def both(s, lamp):
+        lamp.tween("illuminance", to=5.0, during=s.core.beat(1))
+        played(s, lamp)
+
+    got = held(both)
+    assert got[Light.illuminance.pid] == stays and {got[p.pid] for p in (Light.color, Light.horizon, Light.ground)} == {changes}
+
+    def all_three(s, lamp):
+        lamp.tween("color", to=(1.0, 1.0, 1.0), during=s.core.beat(1))
+        both(s, lamp)
+
+    with pytest.raises(DiagnosticError, match="by strength alone"):
+        held(all_three)
+
+
+def test_a_lamp_and_its_copy_have_a_strength_each_and_an_aimed_one_keeps_its_lux():
+    from copy import deepcopy
+
+    lamp = Light(kind="rectangle", size=(1, 1))
+    lamp.translation = 0, 0, 3
+    lamp.aim((0, 0, 0), illuminance=8)
+    whole = lamp.power
+    lamp.strength = .5
+    for other in (lamp.copy(), deepcopy(P.Mobject(lamp)).node):
+        other.strength = .25
+        assert lamp.strength.base == .5 and other.strength.base == .25
+        assert [constants(n)[Light.power.pid][0] for _, n in written(Group(lamp), Group(other))] == pytest.approx([.5 * whole, .25 * whole])
+        lamp.parent.children.remove(lamp)
+        lamp.parent = None
+
+
 @pytest.mark.parametrize("kw, what", [
     (dict(kind="lamp"), "'directional', 'environment', 'rectangle', 'sky', 'fill', 'ball'"), (dict(radius=1), "of a ball light"),
     (dict(kind="rectangle"), "size="), (dict(kind="rectangle", size=(1, 0)), "above 0"),
