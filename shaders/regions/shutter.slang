@@ -19,7 +19,7 @@
 // GIVEN: the views are products of other nodes (view3d/shutter.h's engine.shutter.lookup): their light in the stored view's
 // form, and each pixel's surfaces, from which their motion and nearness come. MOTION: the part that needs no light.
 //
-// THREADS: what lines in space (engine.lines) ask of the views, where nothing else of this file is an entry: shutter_lines.slang.
+// SOLIDS: what solid stands at the picture's pixels at moments of the shutter, where nothing else of this file is an entry: solids.slang.
 //
 // CODES, 8 or 10: a frame that nobody reads but an encoder ends in its samples of so many bits, and not in a picture first
 // (engine.out.surface's linear plane, shaders/loop). The tiles that one read at a time answers and no overlay touches are
@@ -104,20 +104,25 @@ struct ViewRef {
 };
 #endif
 #include "../view3d/lines.h.slang"
-#ifdef THREADS
+#ifdef SOLIDS
 #include "../view3d/moves.slang"
-struct LookupPush {  // cpp's lines_step.h
+#include "solids.h.slang"
+struct LookupPush {  // cpp's solids.cpp
     float* tables;
     Params* p;
     ViewRef* views;
     List* lists;
     uint* kinds;
-    LinesHead* head;
-    DrawMotion* draws[2];  // each view's, which say how far away its things are at another moment
+    DrawMotion* draws[2];  // each view's, which say how near its things are at another moment
     float scale;  // of those motions
-    uint flags;   // CARDED too
-    uint step, shown;  // lines_draw.slang's
-    DescriptorHandle<Texture2DMS<float>> depth0, depth1;  // of the views' samples
+    uint flags;
+    float2* spans;     // [view][tile of the views]
+    SolidTile* tiles;  // [tile of the picture]
+    uint* asked;       // [tile of the picture]
+    uint* reader;      // the same, of one of the readers
+    uint* queue;       // the tiles that are asked for
+    DescriptorHandle<RWTexture2D<float2>> solid;
+    DescriptorHandle<RWTexture2D<float4>> veil;
 };
 #else
 struct LookupPush {
@@ -322,7 +327,7 @@ void csCards(uint3 id : SV_DispatchThreadID) {
 // each will read: only there is the layer drawn, between the two.
 static const uint UNDER = 8u, kOpenHead = 8u, kPixelHead = 12u;
 void open(int2 at) {
-#ifndef THREADS
+#ifndef SOLIDS
     const uint2 p = uint2(clamp(at, int2(0), int2(g.p->size) - 1)) / kTile;
     const uint tile = p.y * g.p->tiles.x + p.x;
 #ifdef GIVEN
@@ -358,7 +363,7 @@ void list(uint* to, uint2 xy) {
     to[2] = 1u;
     to[kPixelHead + n] = xy.y << 16u | xy.x;
 }
-#ifndef THREADS
+#ifndef SOLIDS
 void hide(uint2 xy) { list(g.counts, xy); }  // where the counts were
 #endif
 
@@ -929,7 +934,7 @@ Hit place<let layer : uint, let again : bool>(uint k, uint tile, float2 at, floa
 
 // How many overlays the shutter has: with several, one for each step.
 uint overlays() { return g.flags >> 16u; }
-#ifndef THREADS
+#ifndef SOLIDS
 // The one at a moment.
 uint4 overlayOf(uint moment, uint2 out, uint width) {
     const OverlayRef r = g.overlays[moment * overlays() / kOverlays];
@@ -1323,7 +1328,7 @@ float2 partOf(uint k, uint tile) { return onlyFirst(tile) ? float2(0.0, 1.0) : g
 #include "shutter_among.slang"
 bool cardsMove(uint tile) { const CardWord word = CardWord(cardsOf()->tiles[tile]); return word.word != 0u && !word.still(); }
 
-#ifndef THREADS
+#ifndef SOLIDS
 // The whole shutter at once, where one view is enough and all moves as one: an image that moves along a line leaves in a pixel
 // the image's integral along that line, which is a fixed weight for each texel about it. Along the line's longer side a column
 // of texels has exactly the weight that the cubic filter has when it goes along the line; across, the hardware's filter reads
@@ -1911,6 +1916,6 @@ void csOpen(uint3 gid : SV_GroupID, uint i : SV_GroupIndex) {
     }
 }
 #endif
-#else  // THREADS
-#include "shutter_lines.slang"
+#else  // SOLIDS
+#include "solids.slang"
 #endif

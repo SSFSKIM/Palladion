@@ -1,7 +1,8 @@
 // What cpp's lines_tiles.cpp makes of a frame's lines (lines_tiles.slang) and lays by tiles (lines_lay.slang).
 #pragma once
 #include "lines.h.slang"
-static const uint kSide = 16u;  // px, of a tile of the picture
+#include "../regions/solids.h.slang"
+static const uint kSide = kSolidTile;  // px, of a tile of the picture
 
 // What of a piece a pixel asks, for a time in which it goes straight on: four words at a time. All of it goes on evenly from the shutter's opening
 // to its close, where a part of the piece's way would lie if that went on so.
@@ -35,11 +36,6 @@ static const uint QUICK_CAP = 11u, QUICK_CAP2 = 13u;  // the bits from here on: 
 // hide it there; and a bit for each 8 by 4 pixels of the tile that it can touch.
 static const uint ENTRY_PIECE = (1u << 20u) - 1u, ENTRY_TIME = 20u, ENTRY_HIDDEN = 1u << 22u, ENTRY_BLOCKS = 24u;
 struct LineLists { uint entries, times, entriesRoom, timesRoom; };  // how many there are, and how many have room
-// A tile is asked for what stands in it, for each pixel and moment (regions/solids.slang).
-static const uint ASKS_SOLID = 1u, ASKS_VEIL = 2u;
-// What is solid in a tile of the picture over the whole shutter: one over the distance, the least and the most, 0 where at some pixel or moment
-// there is nothing; and whether something is there that is seen through.
-struct SolidTile { float least, most; uint veiled, pad; };
 
 uint2 tilesOf(uint2 size) { return (size + kSide - 1u) / kSide; }
 // A tile's list: bases[tile / 256] and ends[tile] as csScan and csFill leave them.
