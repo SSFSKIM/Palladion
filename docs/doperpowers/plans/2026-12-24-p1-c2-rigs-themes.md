@@ -148,6 +148,20 @@ It is also the 2D animation row of the spec's set of works not seen before. The 
 | Arms that reach round what is in the way; a back that helps a reach | Reaches beyond the arm's length | Two bones cover what the authoring page asks |
 | `perf/tools/rigs/rigmath.py`'s light on a round limb, a drawing on a turning globe, exposures | Light on form, eyes on a turning head | They come with M2; the file goes when nothing of it is left |
 
+## Next: what the rigs still take for granted (2026-12-26)
+
+An audit against the root spec's general goals found where this layer knows a sample and not the general thing. The base (`LinearPath`, `RestMesh`, joints, marks, poses, paces, tokens) is general; these are above it. In the order in which they open the most scenes; each names what it adds, what that opens, and where its own structure would end.
+
+| What is taken for granted | The general thing in its place | Opens | Ends at |
+|---|---|---|---|
+| Only a head turns all the way (`P.Head`) | **Views of anything**: a figure, a part, a creature or a prop drawn from several sides, each with the same named joints or marks. How it is turned and all that it does are decided once and laid out on each view, and where two views change places their named places and outlines meet. `P.Head`'s rule (`turnaround`), taken off the face; `P.Head` becomes one use of it. Limbs change their paint order with the view | A character who turns round while walking, a dog that looks back, a cart that comes about, a hand turned over | Drawn views: between two that are too far apart, what one doesn't show can't be made up; a form with depth of its own takes over there |
+| A bend is a hinge if the joint's name is `elbow` or `knee` | **How a joint bends is said of the joint** in the skeleton: hinge or hose, how far it goes and to which side; by default from its place in the chain and the drawing on it, not from an English word | Hocks, fingers, wings, tentacles, machines, joints named in any language | One way of bending a joint; a joint that slides wants marks |
+| A face is two eyes, two brows and a mouth | **Features on a form**: any number of eyes, a mouth on a snout or a beak, ears that act, none of what a face doesn't have; an expression is a pose of roles, and a feature says which role it plays and how far it goes along | Animals, robots, monsters, a teapot with a face | Features that are lines and fills on a form; a jaw that is a volume of its own is a part with a joint |
+| A body goes with its limbs only when it is upright (`Trunk`) | The same rule for a body that lies along the ground: the shoulder blade slides under the coat as the paw takes the weight, the rump goes with the hips | Cats, horses, creatures close to the camera | What the outline and marks of one drawing can show |
+| A token doesn't reach a solid (`P.Sphere(color="coat")`) | Tokens for the colours, roughness and light of a solid's material, and for lamps | One theme over drawn figures in a room with depth, day to night in both | Textures that go over into others are a matter of their own |
+
+What `look` said beside a gaze does is settled with the solid figures: it is forgotten at the next gaze, on both.
+
 ## Known and left (2026-12-25)
 
 What is in this first table says so as it is written, or stays as it was before; none of it draws a wrong picture without a word.
@@ -166,7 +180,6 @@ What is in this first table says so as it is written, or stays as it was before;
 | Toes over hills and on stairs | They can dip into the ground by a hair where it rises under them | On the level they are held; over a hill the foot is |
 | The locks of two views of one head | The mass meets where they change, each lock is another | A lock that goes on from one view to the next needs the same locks drawn in both |
 | A head seen from behind | Turns on from the profile with no drawing of its own | Wants a picture of the back of his head; `P.Head` takes it (`view=3.14`) |
-| `look` said in a pose together with a gaze, on a drawn face and on a solid one | A drawn face forgets it with the next gaze, a solid one keeps it | One of the two should be chosen when both are on one branch |
 | An exposure sheet at a film's frame rate that its counts don't fall on: twos of 24 at 25 frames a second | Each hold is a whole number of the film's frames, the whole a little quicker or slower | An act is a whole number of frames long |
 | Python's collection of garbage while a scene is built and written | Some 40 ms of a second of script, 80 of `to_wire` (`turnaround.py`) | `gc.freeze()` after the import and a higher threshold in the runner save it for every scene; the runner's, not a figure's |
 | A foot that reaches for a point on a leg as good as straight | It stops short by up to 6 per cent of the leg, as a hand does | What keeps an elbow from snapping |
