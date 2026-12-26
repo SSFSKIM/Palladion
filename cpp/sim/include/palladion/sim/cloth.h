@@ -44,6 +44,7 @@ struct ClothBody {
   std::vector<std::array<float, 3>> points;            // in the body's own space, no place twice
   std::vector<std::array<std::uint32_t, 3>> faces;
   bool open = false;
+  std::int32_t stiff = -1;                             // in a run with stiff bodies (together.h), which of them it is: they go as that does, and `points` are told as its solver has them
   bool bends = false;                                  // its points move by themselves too: `points` are those it starts with
 };
 /// Where the points of a body that bends are at one moment, or those of a pin that is led, in its own space, and how fast each goes there.

@@ -122,7 +122,7 @@ void stiffMove(uint i : SV_DispatchThreadID) {
         const float3 w1 = w0 - cross(w0, I * w0) * II * (h / 2), w = w0 + (t - cross(w1, I * w1) * II) * h;
         m.v = to(v), m.w = to(w), m.u = to(of(m.u) + v * h);
         const float fast = max(length(v), length(w) * reach);
-        m.quiet = fast < kSlow ? m.quiet + h : 0;
+        m.quiet = fast < kSlow && !(stirred && G.straight > 0) ? m.quiet + h : 0;  // what a cloth touches has no rest
         if (m.quiet >= kRest) m.v = to(0), m.w = to(0), m.S = 0;
         if (!(fast < 1e5)) InterlockedAdd(G.count[WRONG], 1u);
     }
@@ -133,6 +133,11 @@ void stiffMove(uint i : SV_DispatchThreadID) {
     const float3 e = r * odd, d = of(m.d), both = d * even + e * sqrt(max(1 - dot(d, d), 0)) + cross(d, e);
     m.d = to(sqrt(max(1 - dot(d, d), 0)) * even - dot(d, e) < 0 ? -both : both);  // past half a turn it is the same as the rest of a whole one the other way
     G.bodies[i] = m;
+    if (G.straight > 0) {  // of its furthest place, against the way that the cloth was told
+        const Motion o = G.before[i];
+        const float t = float(P.which + 1) * h, turn = length(of(o.w)) * t;
+        if (length(of(m.u) - of(o.u) - of(o.v) * t) + (2 * length(of(m.d) - of(o.w) * (.5 * t)) + .5 * turn * turn) * reachOf(i) > G.straight) G.count[BENT] = 1;
+    }
     // Whoever gets further than others were looked for round it: the period is done anew, with room for where it was going.
     const float far = length(of(m.u)) + 2 * length(of(m.d)) * reachOf(i);
     if (far > G.poses[i].go) {
@@ -153,7 +158,7 @@ void stiffEnd(uint i : SV_DispatchThreadID) {
     if (halted()) return;
     if (i == 0) G.count[DONE]++;
     if (i >= G.bodyN) return;
-    G.strayed[i] = 0;
+    if (G.straight == 0) G.strayed[i] = 0;  // beside a cloth a step is begun anew from where it began
     if (P.last == 0) return;  // nothing more is asked but as a step ends
     Motion m = G.bodies[i];
     if (howOf(i) == 2) return;

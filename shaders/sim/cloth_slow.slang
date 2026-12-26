@@ -21,9 +21,16 @@ void clothRebase(uint v : SV_DispatchThreadID) {  // exact: what the new place c
 [numthreads(64, 1, 1)]
 void clothBodies(uint i : SV_DispatchThreadID) {
     if (i >= G.bodies || G.bodyOf[i] == ~0u) return;
-    const float3 a = bodyAt(i, P.a.y), b = bodyAt(i, P.a.z);
     const uint v = G.base + i;
     State s;
+    if ((G.bodyOf[i] >> 30 & 1) != 0) {
+        const uint o = holdOf(i);
+        const float3 arm = armOf(v, o);
+        s.u = to(0), s.v = to(speedOf(o) + cross(spinOf(o), arm));
+        G.X[v] = to(howOf(G.stiff, o) == 2 ? float3(1e30) : of(G.stiff.bodies[o].X) + of(G.stiff.bodies[o].u) + arm), G.S0[v] = s, G.S1[v] = s;
+        return;
+    }
+    const float3 a = bodyAt(i, P.a.y), b = bodyAt(i, P.a.z);
     s.u = to(0), s.v = to((b - a) / P.a.w);
     G.X[v] = to(a), G.S0[v] = s, G.S1[v] = s;
 }

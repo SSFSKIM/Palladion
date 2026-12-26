@@ -7,9 +7,17 @@ groupshared float3 gv[kPoints];
 groupshared float3 gf[2 * kFaces];
 groupshared float3 gh[kHinges];
 
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void clothMove(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
+/// What a push makes of a point's way where it is held between things: `e` as `eases` has it, `w` 1 / its mass.
+float3 eased(int e[6], float w, float3 a) {
+    const float k = G.mass * kEase * w;
+    const float x = 1 + k * float(e[0]), y = 1 + k * float(e[1]), z = 1 + k * float(e[2]), xy = k * float(e[3]), xz = k * float(e[4]), yz = k * float(e[5]);
+    // By its Cholesky's factors: they lose nothing where it is held ten thousand times as hard one way as the others.
+    const float A = 1 / x, p = xy * A, q = xz * A, B = 1 / max(y - p * xy, 1), r = (yz - p * xz) * B, C = 1 / max(z - q * xz - r * (yz - p * xz), 1);
+    const float b1 = a.y - p * a.x, c1 = a.z - q * a.x - r * b1;
+    const float vz = c1 * C, vy = b1 * B - r * vz, vx = a.x * A - p * vy - q * vz;
+    return float3(vx, vy, vz);
+}
+void moved<let Both : bool>(uint3 gid, uint l) {
     const Tile t = tileAt(gid.x);
     State* S = now();
     const float3 o = placeOf(t.own0);
@@ -62,7 +70,11 @@ void clothMove(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
         float3 c = float3(pushed);
         if (G.F[4 * v + 3] >= kWide) c = float3((pushed >> 16) + int3(G.wide[3 * v], G.wide[3 * v + 1], G.wide[3 * v + 2])) * 65536 + float3(pushed & 0xFFFF);
         c *= G.quantum;
-        sv += G.dt * (w * (f + c) + of(G.push[v]));
+        int held[6];
+        if (Both) {
+            for (int k = 0; k < 6; k++) held[k] = G.eases[6 * v + k];
+            sv += eased(held, w, G.dt * (w * (f + c) + of(G.push[v])));
+        } else sv += G.dt * (w * (f + c) + of(G.push[v]));
         const float a = length(sv);
         sv *= a > 0 ? max(0, 1 - G.still * G.dt / a) : 0;
         sv *= 1 - G.rub * G.dt;
@@ -81,7 +93,16 @@ void clothMove(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
             if (r == ~0u) continue;
             int* go = G.ride + 8 * v + 4 * k;
             const float3 ride = go[3] > 0 ? float3(go[0], go[1], go[2]) * (100 * kRide / float(go[3])) : 0;
-            const float far = .45 * (r * (G.gap * 1e-6)), way = G.dt * length(sv - ride);
+            const float far = .45 * (r * (G.gap * 1e-6));
+            if (Both && r < 1000000 && max(held[0], max(held[1], held[2])) > 0) {
+                // What a cup presses on a table is a tenth of the gap from both and slides on as fast as it is pulled: only the way across is so short.
+                const float one = 1 / (float(held[0]) + float(held[1]) + float(held[2]));
+                const float3 rel = sv - ride, across = one * float3(float(held[0]) * rel.x + float(held[3]) * rel.y + float(held[4]) * rel.z, float(held[3]) * rel.x + float(held[1]) * rel.y + float(held[5]) * rel.z, float(held[4]) * rel.x + float(held[5]) * rel.y + float(held[2]) * rel.z);
+                const float way = G.dt * length(across);
+                if (way > far) sv -= across * (1 - far / way);
+                continue;
+            }
+            const float way = G.dt * length(sv - ride);
             if (way > far) sv = ride + (sv - ride) * (far / way);
         }
     }
@@ -89,6 +110,8 @@ void clothMove(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
     if (G.F[4 * v + 3] >= kWide)
         for (uint k = 0; k < 3; k++) G.wide[3 * v + k] = 0;
     for (uint k = 0; k < 4; k++) G.F[4 * v + k] = 0, G.ride[8 * v + k] = 0, G.ride[8 * v + 4 + k] = 0;
+    if (Both)
+        for (uint k = 0; k < 6; k++) G.eases[6 * v + k] = 0;
     su += G.dt * sv;
     State s;
     s.u = to(su), s.v = to(sv);
@@ -102,3 +125,11 @@ void clothMove(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
     if (w > 0 && off > .5 * G.gap + G.loose[2 * v] && G.count[1] <= G.maxPairs && G.count[2] <= G.maxHits) G.count[3] = 1;
     if (P.sub + 1 == G.subs) G.way[v] = to(gone / (G.dt * G.subs));
 }
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void clothMove(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) { moved<false>(gid, l); }
+// Beside stiff bodies in the same run.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void clothMoveBoth(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) { moved<true>(gid, l); }

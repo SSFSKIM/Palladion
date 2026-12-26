@@ -53,8 +53,9 @@ struct Scene {
   V3 gravity;
   float dt, T, allow;
   std::uint32_t most, wake, trying;
+  float straight;
 };
-static_assert(sizeof(Scene) == 21 * 8 + 4 * 4 + 9 * 4 + 4);
+static_assert(sizeof(Scene) == 21 * 8 + 4 * 4 + 10 * 4);
 
 struct Push {
   std::uint64_t scene = 0;

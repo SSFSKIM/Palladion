@@ -4,9 +4,7 @@
 // A cloth's points stand in tiles of 64; bodies' points stand behind them, from a whole tile on. A place is X + u: X is
 // written anew once a period, so that u keeps the small ways of the small steps. Whatever many threads add to is a whole
 // number, so no order shows.
-struct V3 { float x, y, z; };  // twelve bytes on every backend, where a float3 has 12 or 16
-float3 of(V3 v) { return float3(v.x, v.y, v.z); }
-V3 to(float3 v) { V3 o; o.x = v.x, o.y = v.y, o.z = v.z; return o; }
+#include "stiff_body.slang"
 
 struct State { V3 u, v; };  // from the place at the period's start; speed
 struct Tile { uint own0, own, rim0, rim, tri0, tris, hin0, hins, off0, gat0, otri0, otris, oedge0, oedges, none[2]; };
@@ -59,6 +57,7 @@ struct Scene {
     uint* span;       // the box round the cloth as a step begins, low and high as `rank` has them, and its fastest point's speed, squared
     uint* among;      // of each cloth point, how many of this period's pairs it is in
     int* wide;        // three a cloth point: whole 65536ths of the pushes that are given in two parts
+    int* eases;       // six a cloth point, where it meets stiff bodies: how much less it gives way to a push, the closer it is held; in kEase of a point's mass, a symmetric 3 x 3
     // What never changes.
     float* free;      // 1 / mass of each point that nothing holds
     Tile* tiles;
@@ -82,9 +81,11 @@ struct Scene {
     V3* bodyV;        // fast it goes there, and both at the end
     V3* bodyP1;
     V3* bodyV1;
-    uint* bodyOf;     // of each, which of the holds takes it to the cloth's space; bit 31: its skin is open, so both its sides are outside; ~0: there is no such point
+    uint* bodyOf;     // of each, which of the holds takes it to the cloth's space; bit 31: its skin is open, so both its sides are outside; ~0: there is no such point.
+                      // bit 30: of a stiff body in the same run, which, and its points are told from its middle, along its main axes
     uint* turns;      // arguments of indirect dispatches: 0 by pairs, 4 by hits
     uint* out;        // a sample in the common form, but its head
+    StiffScene* stiff;
     uint tableN, points, cloth, tileN, clothTiles, bodies, maxPairs, maxHits, base, subs, pinN, windN, ropes, bends, holdN, spare;
     float kWarp, kWeft, kShear, squeeze, damp, foldDamp;  // N/m; how much less it resists being pressed; seconds
     float dt;
@@ -93,7 +94,9 @@ struct Scene {
     float lean, stand;                 // half the air's density times how a wind presses on a sheet: by the angle, and by its square
     float crowded, even;               // metres: the side of a cube of `crowd`; how much of the wind goes by what the cloth is in the large
     float quantum, still, calm;        // contact's smallest push. still: what cloth loses by rubbing in itself, m/s2 against its way whatever its speed. calm: the fastest a point may go, 0 no limit
-    float rub, unused;                 // the share of all speed that goes in a second, while what it hangs from is brought to where a story begins
+    float rub;                         // the share of all speed that goes in a second, while what it hangs from is brought to where a story begins
+    uint waits;                        // 1: the stiff bodies don't move yet, however fast they will begin
+    float beat, mass;                  // the small step that contact's stiffness goes by, however short they are; a point's
     Space space;
     Gust winds[4];
 };
@@ -123,7 +126,8 @@ State* now() { return P.flip != 0 ? G.S1 : G.S0; }
 State* next() { return P.flip != 0 ? G.S0 : G.S1; }
 float3 placeOf(uint v) { return of(G.X[v]); }
 float looseness(uint v) { return v < G.cloth ? G.loose[2 * v] : .5 * G.slack; }
-uint holdOf(uint i) { return G.bodyOf[i] & 0x7FFFFFFFu; }
+uint holdOf(uint i) { return G.bodyOf[i] & 0x3FFFFFFFu; }
+bool stiffAt(uint v) { return (G.bodyOf[v - G.base] >> 30 & 1) != 0; }  // of a body's point
 bool openAt(uint v) { return (G.bodyOf[v - G.base] >> 31) != 0; }
 float3 along(float3 p0, float3 v0, float3 p1, float3 v1, float h, float t) {
     const float t2 = t * t, t3 = t2 * t;
@@ -144,6 +148,18 @@ float3 bodyAt(uint i, float t) {
 }
 static const int kCrowd = 32;  // cubes along each axis before they come round again: some five times the cloth's own side
 uint cube(int3 c) { return 12 * uint((c.x & (kCrowd - 1)) + kCrowd * ((c.y & (kCrowd - 1)) + kCrowd * (c.z & (kCrowd - 1)))); }
+/// Where a point of a stiff body is at the moment, from the body's middle.
+float3 armOf(uint v, uint body) {
+    const float3 own = of(G.bodyP[v - G.base]), d = of(G.stiff.bodies[body].d);
+    return rows(G.stiff.poses[body].r, own) + rows(G.stiff.poses[body].r, turned(d, own));
+}
+/// How it turns, along the axes of the cloth's space.
+float3 spinOf(uint body) {
+    const float3 w = of(G.stiff.bodies[body].w), d = of(G.stiff.bodies[body].d);
+    return G.waits != 0 ? float3(0) : rows(G.stiff.poses[body].r, w + turned(d, w));
+}
+float3 speedOf(uint body) { return G.waits != 0 ? float3(0) : of(G.stiff.bodies[body].v); }
+static const float kEase = .015625;
 static const float kRide = 1e-3;  // m/s
 static const int kWide = 65536;
 float3 going(uint v) { return v < G.cloth ? of(G.way[v]) : of(G.S0[v].v); }
