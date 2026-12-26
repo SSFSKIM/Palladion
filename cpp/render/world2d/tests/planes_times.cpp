@@ -1,7 +1,9 @@
 // What the pictures of planes cost: the GPU's time by pass, the least of so many laps, and the CPU's for what a frame reads.
 //   pld-world2d-planes LAPS HEIGHT [SCENE]
+//   pld-world2d-planes pack DIR      the scenes as packages of 20 frames, for the whole engine (palladion frame, render)
 // Meant for a machine of its own.
 #include <cstdio>
+#include <fstream>
 
 #include "planes_scenes.h"
 
@@ -39,7 +41,7 @@ void room(Town& t, int planes) {
   }
 }
 
-int run(int laps, int height, const std::string& only) {
+int run(int laps, int height, const std::string& only, const std::string& into = {}) {
   std::vector<Scenery> all{{"nothing on a plane", [](Town& t) { t.box(t.layer(14), 0, 0, 2, 3, kRed); }}};
   static const char* const kNames[4][4] = {{"one plane", "one plane, soft", "one plane, in a travel", "one plane, soft, in a travel"},
                                            {"two planes", "two planes, soft", "two planes, in a travel", "two planes, soft, in a travel"},
@@ -61,6 +63,15 @@ int run(int laps, int height, const std::string& only) {
                          t.box(t.plane(meet || side < 0 ? 14 : 22, {5. * k - 5, 0}, turned(1, side * .8)), 0, 0, 5, 8, side < 0 ? kRed : kBlue);
                      lens(t, 1, 30);
                    }});
+  if (!into.empty()) {
+    for (const Scenery& s : all) {
+      const Filmed film(s);
+      std::ofstream out(into + "/" + s.name + ".pldn", std::ios::binary);
+      out.write(reinterpret_cast<const char*>(film.scene.built->file.data()), std::streamsize(film.scene.built->file.size()));
+      if (!out) return 1;
+    }
+    return 0;
+  }
   Stage stage;
   const int width = (height * 16 / 9 + 1) / 2 * 2;
   for (const Scenery& s : all) {
@@ -103,5 +114,6 @@ int run(int laps, int height, const std::string& only) {
 
 int main(int argc, char** argv) {
   if (argc < 3) return std::fprintf(stderr, "usage: LAPS HEIGHT [SCENE]\n"), 2;
+  if (std::string(argv[1]) == "pack") return palladion::render::world2d::test::run(0, 0, "", argv[2]);
   return palladion::render::world2d::test::run(std::stoi(argv[1]), std::stoi(argv[2]), argc > 3 ? argv[3] : "");
 }
