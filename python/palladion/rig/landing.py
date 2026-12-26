@@ -32,12 +32,17 @@ RATE = 120
 OFTEN = 12
 #: How far from straight up a limb's outside may face and still hold something, as its cosine: some 70 degrees.
 STEEP = .34
+#: How stiff what lies is, of its bones' weight: cloth and rope fall in a bow over an edge, and not in a corner.
+BENDS = .4
 #: How far a bone may be folded back on the one before it (radians).
 FOLD = 2.4
 #: How far off something may be for a bone to be kept from going into it in the same step, and how far a step at most puts it out, both of a bone's length.
 REACH, PUSH = .3, .3
-#: What gives when a push finds nothing that could turn.
-SOFT = 1e-3
+#: What stands end on to a thing gives way as if it leaned by this much, as its sine: a rope that comes down on the floor doesn't stand on it. `SOFT`: what gives when a push finds
+#: hardly anything that could turn.
+LEANS, SOFT = .3, .01
+#: No bone turns faster than this (radians a second), whatever strikes it.
+FASTEST = 30.0
 #: In how many seconds the bones of what lies come to go as fast as those beside them: cloth and rope don't rattle.
 EVENS = .08
 #: In how many seconds what comes to lie on something is limp, and what has left it goes by its springs again: late, for what hangs over a shoulder leaves it for moments, and
@@ -45,6 +50,8 @@ EVENS = .08
 SOON, LATE = .06, .5
 #: A pose that turns a bone so far from how it hangs (radians) has it and what hangs on it: they go as posed, and none of that is limp. A throw is a pose, and what is posed to lie there does.
 ASKS = 1.0
+#: And one that is turned farther than this from where its springs have it (radians) has been thrown: it falls, and they don't pull it back.
+THROWN = 1.5
 #: What lies on something and turns no farther than this in a frame (radians, each bone) stands.
 RESTS = 2e-5
 
@@ -92,13 +99,16 @@ def _chosen(which, among: Sequence[tuple], m) -> tuple:
     return out
 
 
-def _answers(turns: Sequence[tuple], m) -> list[list]:
+def _answers(turns: Sequence[tuple], stiff, m) -> list[list]:
     """How a chain answers when it is turned: by how much each bone turns (first) for a push of 1 on another's turn (second), its bones' lengths kept, and as much weight at
-    the end of each. `turns`: which way the end of a bone goes as it turns. (The inverse of its inertia, by Cholesky's way without roots.)"""
+    the end of each. `turns`: which way the end of a bone goes as it turns; `stiff`: how much two beside each other are kept from bending. (The inverse of its inertia, by Cholesky's way without roots.)"""
     n = len(turns)
     low, own = [[0.0] * n for _ in range(n)], []
     for i in range(n):
         row = [(n - i) * (turns[i][0] * turns[j][0] + turns[i][1] * turns[j][1]) for j in range(i + 1)]
+        row[i] = row[i] + ((i > 0) + (i < n - 1)) * stiff
+        if i:
+            row[i - 1] = row[i - 1] - stiff
         for j in range(i):
             for k in range(j):
                 row[j] = row[j] - row[k] * low[j][k]
@@ -166,8 +176,12 @@ def step(bones: Sequence[tuple], how: Spring, hangs: Hangs, linear: tuple, tilt,
             (wx, wy), turning = way(i, swung[i][0] + speeds[i] * h)
             x, y = x + ux + vx * speeds[i] * h - wx, y + uy + vy * speeds[i] * h - wy
             turns.append(turning), rests.append((x, y))
-        answers = _answers(turns, m)
+        stiff = BENDS * falls * size
+        answers = _answers(turns, stiff, m)
         pushed = [_sum(turns[i][0] * rx + turns[i][1] * ry for rx, ry in rests[i:]) for i in range(n)]
+        for i in range(n - 1):
+            by = stiff * (swung[i + 1][0] + speeds[i + 1] * h - swung[i][0] - speeds[i] * h)
+            pushed[i], pushed[i + 1] = pushed[i] + by, pushed[i + 1] - by
         falling = [swung[i][0] + speeds[i] * h + _sum(answers[i][j] * pushed[j] for j in range(n)) for i in range(n)]
         # As it swings by itself, where it isn't limp.
         carrier, places, free, turned = between(hangs.carrier), [root], [], []
@@ -217,18 +231,24 @@ def step(bones: Sequence[tuple], how: Spring, hangs: Hangs, linear: tuple, tilt,
             co, si, along = m.cos(spun), m.sin(spun), m.where(same, along, s)
             at = tuple(p + along * (q - p) for p, q in zip(a, b))
             hx, hy = m.where(same, x + co * px - si * py, at[0]), m.where(same, y + si * px + co * py, at[1])
-            lying.append((which, now_off, along, hx, hy, x, y, co, si))
+            # What lies along it is held; what stands on its end slides, so that nothing stands as a tent.
+            vx, vy = b[0] - a[0], b[1] - a[1]
+            holds = rub * (vy * first[2] - vx * first[3]) ** 2 / (vx * vx + vy * vy)
+            lying.append((which, now_off, along, hx, hy, x, y, co, si, holds))
             most = PUSH * size
-            for (_, deep, nx, ny, s), slides in ((first, None), (second, None)) if len(ons) > 1 else ((first, None),):
-                rows.append((i, s, nx, ny, m.minimum(deep, most)))
-            rows.append((i, along, -first[3], first[2], (hx - at[0]) * -first[3] + (hy - at[1]) * first[2]))
+            for _, deep, nx, ny, s in (first, second) if len(ons) > 1 else (first,):
+                rows.append((i, s, nx, ny, m.minimum(deep, most), True))
+            rows.append((i, along, -first[3], first[2], (hx - at[0]) * -first[3] + (hy - at[1]) * first[2], False))
         # What a push at each place of it does: so much for one to the right and one up at each joint.
         rights, ups = [[0.0] * n], [[0.0] * n]
         for i in range(n):
             rights.append([v + turns[i][0] * o for v, o in zip(rights[-1], answers[i])]), ups.append([v + turns[i][1] * o for v, o in zip(ups[-1], answers[i])])
         asks, gives, wants = [], [], []
-        for i, s, nx, ny, by in rows:
-            own = s * (nx * turns[i][0] + ny * turns[i][1])
+        for i, s, nx, ny, by, puts_out in rows:
+            own = nx * turns[i][0] + ny * turns[i][1]
+            if puts_out:
+                own = m.where(own < 0, -1.0, 1.0) * m.maximum(abs(own), LEANS * sizes[i] * m.sqrt(abs(det)))
+            own = s * own
             ask = [nx * turns[j][0] + ny * turns[j][1] for j in range(i)] + [own]
             give = [nx * r + ny * u + own * o for r, u, o in zip(rights[i], ups[i], answers[i])]
             asks += ask
@@ -243,14 +263,15 @@ def step(bones: Sequence[tuple], how: Spring, hangs: Hangs, linear: tuple, tilt,
             asks_, more = take(len(asks))
             gives_, more = take(len(gives))
             wants_, more = take(len(wants))
-            bends, answer = take(2 * len(folds))
+            bends, more = take(2 * len(folds))
+            answer, holds = take(n * n)
             at = 0
             for r in range(len(rows)):
                 i = r // each
                 ask, give, at = asks_[at:at + i + 1], gives_[n * r:n * r + n], at + i + 1
                 want, stiff = wants_[2 * r:2 * r + 2]
                 to = press[r] + (want - _sum(a * b for a, b in zip(ask, by))) * stiff
-                to = m.maximum(to, 0.0) if r % each < each - 1 else m.clip(to, -rub * press[r - each + 1], rub * press[r - each + 1])
+                to = m.maximum(to, 0.0) if r % each < each - 1 else m.clip(to, -holds[i] * press[r - each + 1], holds[i] * press[r - each + 1])
                 by = [b + (to - press[r]) * g for b, g in zip(by, give)]
                 press[r] = to
             for i in range(n - 1):
@@ -260,18 +281,18 @@ def step(bones: Sequence[tuple], how: Spring, hangs: Hangs, linear: tuple, tilt,
                 by = [b + off * (answer[n * (i + 1) + j] - answer[n * i + j]) for j, b in enumerate(by)]
             return (*by, *press, *q[n + len(rows):])
 
-        got = m.loop(OFTEN, (*(0.0,) * (n + len(rows)), *asks, *gives, *wants, *(v for f in folds for v in f), *(v for row in answers for v in row)), once)
+        got = m.loop(OFTEN, (*(0.0,) * (n + len(rows)), *asks, *gives, *wants, *(v for f in folds for v in f), *(v for row in answers for v in row), *(at[-1] for at in lying)), once)
         out, kept, on_something, (x, y) = [], [], 0.0, root
         for i in range(n):
-            it, by, (which, now_off, along, hx, hy, ox, oy, co, si) = free[i], got[i], lying[i]
+            it, by, (which, now_off, along, hx, hy, ox, oy, co, si, holds) = free[i], got[i], lying[i]
             press, drag = got[n + each * i], got[n + each * i + each - 1]
             (vx, vy), _ = way(i, it.turn + by)
-            out += [it.turn + by, it.speed + by / h, it.to, *it.was, *it.went]
-            slid = abs(drag) >= rub * press * (1 - 1e-9)
+            out += [it.turn + by, m.clip(it.speed + by / h, -FASTEST, FASTEST), it.to, *it.was, *it.went]
+            slid = abs(drag) >= holds * press * (1 - 1e-9)
             hx, hy, x, y = m.where(slid, x + along * vx, hx), m.where(slid, y + along * vy, hy), x + vx, y + vy
             kept += [m.where(press > 0, which, 0.0) + bits * now_off, co * (hx - ox) + si * (hy - oy), co * (hy - oy) - si * (hx - ox), along]
-            if i or n == 1:  # its first bone always lies on what it hangs from
-                on_something = m.where(press > 0, 1.0, on_something)
+            falls_ = abs(swung[i][0] - swung[i][2]) > THROWN
+            on_something = m.where((press > 0) | falls_ if i or n == 1 else falls_, 1.0, on_something)  # its first bone always lies on what it hangs from
         return (*out, *kept, m.where(on_something > 0, st[-1] + soon * (1 - st[-1]), st[-1] * (1 - late)))
 
     after = m.loop(many, tuple(state), small)
