@@ -57,8 +57,8 @@ FOLDS = .35
 PAST = 1.2
 #: How many heights its edges are looked up at.
 HEIGHTS, ROUND = 24, 3
-#: And how many of what lies above the joint what is drawn is told by.
-STEPS = 8
+#: And in how many of what lies above the joint it is looked at.
+STEPS = 16
 
 
 @dataclass(frozen=True)
@@ -91,24 +91,36 @@ class Hang:
 
 
 class Hem(NamedTuple):
-    """What of the drawings on a chain lies past the joint: how far down, and how far to its two sides they reach at even heights from `rise` above it
-    downwards, as they were drawn. That of several is the same in whatever order they come."""
+    """What of the drawings on a chain lies past the joint, as they were drawn: how far down, and how far out to each side it is at even heights from `rise` above
+    the joint downwards. That of several is the same in whatever order they come."""
 
     deep: float
     rise: float
-    out: tuple[tuple[float, ...], tuple[float, ...]]  # at each height to the left and to the right, -inf where nothing is drawn
+    out: tuple[tuple[float, ...], tuple[float, ...]]  # to the left and to the right, -inf where nothing is drawn
 
     @staticmethod
-    def of(outlines: Sequence[np.ndarray], at: Sequence[float], rise: float) -> "Hem | None":
-        """`outlines`: places along each, of a picture the edge of what is painted; `at` the joint; `rise` how far above it this begins."""
-        p = np.concatenate([np.asarray(o, float).reshape(-1, 2) for o in outlines] or [np.zeros((0, 2))]) - np.asarray(at, float)
-        deep = float(-p[:, 1].min(initial=0.0))
+    def of(outlines: Sequence[np.ndarray], at: Sequence[float], rise: float, painted: Sequence[np.ndarray] = ()) -> "Hem | None":
+        """`outlines`: places one after another along each, n x 2, or along each of its curves, curves x n x 2; `painted`: of each picture the places at the edge of
+        what is painted, close together and in no order; `at` the joint; `rise` how far above it this begins."""
+        lines, clouds = ([q for o in of if (q := np.asarray(o, float) - np.asarray(at, float)).size] for of in (outlines, painted))
+        deep = max((float(-q[..., 1].min()) for q in (*lines, *clouds)), default=0.0)
         if deep <= 0:
             return None
-        k = np.rint((rise - p[:, 1]) / rise * STEPS).astype(int)
-        far = np.full((2, k.max() + 1), -np.inf)
-        for row, side in zip(far, (-1, 1)):
-            np.maximum.at(row, k[k >= 0], side * p[k >= 0, 0])
+        to = np.arange(int(STEPS * (1 + deep / rise)) + 1) * rise / STEPS
+        far = np.full((2, len(to)), -np.inf)
+        for q in lines:  # where it goes over each height
+            (x0, x1), (y0, y1) = ((v[..., :-1].reshape(-1, 1), v[..., 1:].reshape(-1, 1)) for v in (q[..., 0], rise - q[..., 1]))
+            over = (np.minimum(y0, y1) <= to) & (np.maximum(y0, y1) >= to)
+            there = x0 + (x1 - x0) * np.where(y1 == y0, 0.0, (to - y0) / np.where(y1 == y0, 1.0, y1 - y0))
+            for row, side in zip(far, (-1, 1)):
+                np.maximum(row, np.where(over, side * there, -np.inf).max(0, initial=-np.inf), out=row)
+        for q in clouds:  # between the places that are farthest out in each step
+            down = (rise - q[:, 1]) / rise * STEPS
+            for row, side in zip(far, (-1, 1)):
+                on = np.lexsort((down, side * q[:, 0]))
+                most = dict(zip(np.floor(down[on]).tolist(), on.tolist()))
+                on = [most[k] for k in sorted(most)]
+                np.maximum(row, np.interp(to * STEPS / rise, down[on], side * q[on, 0], left=-np.inf, right=-np.inf), out=row)
         return Hem(deep, rise, tuple(map(tuple, far.tolist())))
 
     def and_(self, more: "Hem | None") -> "Hem":
@@ -123,7 +135,7 @@ class Hem(NamedTuple):
         out, to = [], np.linspace(0, STEPS * (1 + self.deep / self.rise), HEIGHTS)
         for side, row in zip((-1, 1), np.array(self.out)):
             known = np.flatnonzero(np.isfinite(row))
-            far = np.interp(to, known, row[known])
+            far = np.interp(to, known, row[known]) if len(known) else np.zeros(HEIGHTS)
             for _ in range(3):  # a notch or a pocket is no edge
                 far = np.maximum(far, np.convolve(np.pad(far, 1, mode="edge"), (.25, .5, .25), "valid"))
             far[-ROUND:] = np.maximum(far[-ROUND:], far[-ROUND - 1])  # nor is the round corner of a hem

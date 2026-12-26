@@ -7,7 +7,7 @@ import math
 import numpy as np
 import pytest
 
-from palladion.rig.hang import NEAR, leans, spreads
+from palladion.rig.hang import NEAR, Hem, Threads, leans, spreads
 
 
 def swept(side: int):
@@ -43,3 +43,21 @@ def test_what_is_too_long_goes_aside() -> None:
     assert spreads(1.2, 1.0, np) < -1
     turns = [spreads(h, 1.0, np) for h in np.linspace(.999, 0, 40)]
     assert turns[0] == pytest.approx(0, abs=.01) and (np.diff(turns) >= -1e-9).all() and turns[-1] == pytest.approx(math.pi / 2)
+
+
+@pytest.mark.parametrize("many", (13, 40, 400))
+def test_a_thread_runs_along_the_edge_that_was_drawn(many: int) -> None:
+    """However densely an outline is told, or a lump would go through the cloth as it swings."""
+    edge = lambda y: .3 + .35 * np.maximum(.4 - y, 0) ** 1.3  # noqa: E731
+    y = np.linspace(1.1, -1.7, many)
+    outline = np.r_[np.c_[edge(y), y], np.c_[-edge(y), y][::-1]]
+    pocket = np.array([(.1, -.3), (.2, -.3), (.2, -.5), (.1, -.5)])
+    hem = Hem.of([outline], (0, 0), 1.0).and_(Hem.of([pocket], (0, 0), 1.0))
+    rows = np.linspace(1.1, -1.7, 20 * many)  # of a picture, its edge pixels row by row
+    picture = Hem.of([], (0, 0), 1.0, [np.stack([np.c_[-edge(rows), rows], np.c_[edge(rows), rows]], 1).reshape(-1, 2)])
+    for h in (hem, picture):
+        t = Threads((0, 0), 1.0, h, .8)
+        for side, k in ((-1, 0), (1, 2)):
+            off = side * t.rest[k, :, 0] - edge(t.rest[k, :, 1])
+            assert np.abs(off[:-1]).max() < .012 and np.abs(np.diff(off[:-1], 2)).max() < .012
+    assert Hem.of([pocket], (0, 0), 1.0).and_(Hem.of([outline], (0, 0), 1.0)) == hem

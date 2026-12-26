@@ -33,7 +33,7 @@ from .hang import THICK, Falling, Hang, Hem, Legs as Under, RISE, SHIN, Threads
 from .head import Acting
 from .loose import Stage, bone
 from .paces import Legs
-from .parts import Bent, Carried, Limb, all_along, bend, bent_by, dots, edge_of, half_stroke, map_of, outline_of, outlines, part_called
+from .parts import AT, Bent, Carried, Limb, all_along, bend, bent_by, dots, edge_of, half_stroke, map_of, outline_of, outlines, part_called
 from .places import is_place
 from .points import Joint, Mark
 from .pose import Controls, Pose
@@ -414,7 +414,7 @@ class Rig(Sees):
         asked = None if round is None else tuple(np.broadcast_to(np.asarray(round, float), (len(names) - 2,)).tolist())
         takes = _Takes.of(Chain([self.skeleton.rest[j] for j in names], round=round), names, reach, chain.startswith(SIDES))
         if (pinned := self._hanging(chain, names)) is not None:
-            takes = replace(takes, hem=Hem.of([p if edge is None else edge for _, p, edge, _ in reach], pinned.at, pinned.rise), pinned=pinned)
+            takes = replace(takes, hem=Hem.of([p.reshape(-1, AT, 2) for _, p, edge, _ in reach if edge is None], pinned.at, pinned.rise, [e for *_, e, _ in reach if e is not None]), pinned=pinned)
         how, had, laid, sets = self._laid.get((chain, asked), (None, None, [], []))
         stops = had is not None and had.hangs and pinned is None  # said of this part, and so of all that lies there
         if stops:
