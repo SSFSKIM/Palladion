@@ -1310,9 +1310,27 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     (g.kept + (g.pass + 1u & 1u) * all.x * all.y)[here] = o;
 }
 
-// STUDY (PLD_NEAR): what comes to a matte surface from all round but the sky, by `n` rays: what a near thing met sends, lit
-// as it is there, and past `reach` the measured light along the ray, with the fill.
+// STUDY (PLD_NEAR): the light from all round of a surface of any roughness, but the sky's on its matte part, by `n` rays for that and
+// `n` along its lobe: what a thing met sends, lit as it is there; past `reach`, if that is not all, the measured light along the ray.
+float3 comesAlong(Hit h, float3 at, float3 from, float3 way, float wide, float3 share, float reach, uint moment, inout Numbers u) {
+    const float counts = h.far < 1e6 ? reach >= 1e6 ? 1.0 : 1.0 - smoothstep(.5, 1.0, h.far / reach) : 0.0;
+    float3 far = 0.0, unused, light = ((GlintLight*)sky())->fill.rgb * h.fill;
+    if (counts < 1.0 && reach < 1e6 && sky()->overhead.w > 0.0) {
+        sentBack(sky(), at, 1.5 * way, way, 1.0, 1.0, far, unused);
+        light += far * (1.0 - counts);
+    }
+    if (counts > 0.0) light += sentBy(h, from, way, wide, share, moment, u) * counts;
+    return light;
+}
 float3 nearLight(uint2 p, Surface f, uint n, float reach) {
+    const LitRound around = { table()->roundRest, table()->part, table()->a, table()->b, table()->roundRoom, table()->roundSize, table()->knots };
+    Look d;
+    bool leans, whole;
+    float open;
+    const Scattering s = scatteringOf(camera(), nullptr, f, int2(p), d, leans, open, whole);
+    Lobe lobe = lobeOf(s);
+    shapeLobe(lobe, s, lobes());
+    const Mirrors m = mirrorsOf(s, f.flat);
     const SurfaceCamera v = *camera();
     const float3 to = sight(v, float2(p) + f.place), at = surfacePoint(camera(), int2(p), f);
     float3 across, down;
@@ -1320,26 +1338,30 @@ float3 nearLight(uint2 p, Surface f, uint n, float reach) {
     const uint thing = drawOf(SHADED, f.triangle);
     const float3 lift = lifted(to, f.flat, rayBegins(v, at, f.depth, across, down, f.lift, g.frame->begins == 0u ? 0.0 : asfloat(words()[g.frame->begins + thing])));
     if (f.samples != 15u) across = down = 0.0;
-    const float3x3 axes = openFrame(f.normal);
+    const float3x3 axes = openFrame(s.normal);
     const uint turn = spreadBits(p.x & 255u) | spreadBits(p.y & 255u) << 1;
-    const GlintLight c = *(GlintLight*)sky();
-    float3 all = 0.0;
-    for (uint i = 0u; i < n; ++i) {
-        Numbers u = { turn * n + i + g.frame->set * 0x1f35a7u, 0u };
+    const GlintLight c = *glints();
+    float3 matte = 0.0, gloss = 0.0;
+    for (uint i = 0u; i < 2u * n; ++i) {
+        Numbers u = { turn * n + i / 2u + g.frame->set * 0x1f35a7u + (i & 1u) * 0x5bd1e995u, 0u };
         const float2 a = u.next(), place = u.next() - .5;
-        const float r = sqrt(a.x), angle = 6.28318531 * a.y;
-        const float3 way = above(normalize(mul(float3(r * cos(angle), r * sin(angle), sqrt(max(1.0 - a.x, 1e-6))), axes)), f.flat), from = at + across * place.x + down * place.y + lift;
         const uint moment = momentOf(u.i * 5u);
-        const Hit h = hitOf(from, way, moment, .3);
-        const float counts = h.far < 1e6 ? 1.0 - smoothstep(.5, 1.0, h.far / reach) : 0.0;
-        float3 far = 0.0, unused;
-        if (counts < 1.0) {
-            if (sky()->overhead.w > 0.0) sentBack(sky(), at, 1.5 * way, way, 1.0, 1.0, far, unused);
-            all += (far + c.fill.rgb) * (1.0 - counts);
+        const float3 from = at + across * place.x + down * place.y + lift;
+        if ((i & 1u) == 0u) {
+            const float r = sqrt(a.x), angle = 6.28318531 * a.y;
+            const float3 way = above(normalize(mul(float3(r * cos(angle), r * sin(angle), sqrt(max(1.0 - a.x, 1e-6))), axes)), f.flat);
+            const Hit h = hitOf(from, way, moment, .3);
+            matte += comesAlong(h, at, from, way, .5, 1.0, reach, moment, u);
+        } else if (any(s.f0 > 0.0)) {
+            float3 way, share;
+            float density;
+            if (!wayOf(m, s, a, way, share, density)) continue;
+            share *= lobe.bounces;
+            const Hit h = hitOf(from, way, moment, s.width);
+            gloss += share * (skyAlong(c, way) * h.through + comesAlong(h, at, from, way, s.width, share, reach, moment, u));
         }
-        if (counts > 0.0) all += sentBy(h, from, way, .5, 1.0, moment, u) * counts;
     }
-    return all / float(n);
+    return (evenLight(s, lobe, 1.0).diffuse * matte + gloss) / float(n);
 }
 
 // Each pixel's own, of the places about it that are of the same thing and mirror the same as it does, by its own normal: as sharp as its
