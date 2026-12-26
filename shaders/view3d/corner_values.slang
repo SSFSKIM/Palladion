@@ -10,12 +10,15 @@ struct ImageHead {
     uint* skin;          // what lies on a mesh, whose points may be the frame's own
     uint value;          // in words from the draw's vertices: a number at each corner that the surface's colour follows; or 0
     uint bits;           // kHead..., from kHeadCuts on how many cutters take part of the draw away, whose CutterShapes and as many
-                         // CutterPlaces come last, from kHeadStride on how many words the numbers are apart, and from kHeadLater on
+                         // CutterPlaces come last, kHeadScale, from kHeadStride on how many words the numbers are apart, and from kHeadLater on
                          // the kinds of its images after Cut (furtherKinds). Of a shader's look another thing (found_point.slang)
-    float scale, shift;  // which make its place in the colours of it
+    uint place[2];       // of the number, as floats: times the first and the second added is its place in the colours of it. Or, with
+                         // kHeadScale, first the first record of a scale's colours (images.slang, ScaleColours); without a `value`
+                         // the stride is then the coordinate before the model that it takes for its number
 };
 static const uint kHeadLines = 1u;  // SurfaceLines come after the images
 static const uint kHeadSky = 2u;    // the image is a sky's, which is read by the direction from the middle of what shows it
+static const uint kHeadScale = 32u;  // a scale gives its colour
 static const uint kHeadCuts = 2u, kHeadStride = 8u, kHeadLater = 16u;
 static const uint kHeadLayers = 1u << 31;  // SurfaceLayers (images.slang) come after the lines
 // 1 << the kind of each of its images whose kind comes after Cut (ImageKind), for which a look's flags have no room.

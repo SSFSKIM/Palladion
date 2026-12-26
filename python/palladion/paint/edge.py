@@ -12,7 +12,6 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 
 from palladion.core import Edge, EdgePlace, GradientStop, Path, StopList
-from palladion.core.nodes import Morph
 from palladion.core.scene import SceneInvalid
 from palladion.expr import Expr
 from palladion.mobject.effects import _number, _one_color
@@ -216,9 +215,14 @@ def settle(core) -> None:
     nodes = _grain.nodes(core.root)
     some = {id(n) for n in nodes if n.__dict__.get("edged") is not None}
     for node in nodes if some else ():
-        if isinstance(node, Morph) and any(id(n) in some for n in (node.source, node.target)):
-            raise SceneInvalid("a shape with a soft edge does not turn into another yet: fade from one to the other, `P.FadeOut(a)` and "
-                               "`P.FadeIn(b)`, or take the edge off, `a.set_edge(None)`", node.site)
+        mine = node.__dict__.get("edged")
+        for d in getattr(node, "drawings", ()):  # the outlines it turns into, and from: its edge is one for all of them
+            for n in (d.source.node, d.target.node):
+                its = None if n is None else n.__dict__.get("edged")
+                if its is not mine and (its is None or mine is None or its.said is not mine.said or mine.places):
+                    raise SceneInvalid(
+                        "a shape with a soft edge does not turn into one without it, or with another: fade from one to the other, "
+                        "`P.FadeOut(a)` and `P.FadeIn(b)`, or take the edge off, `a.set_edge(None)`", d.site)
         if id(node) in some:
             if node.edge is None:
                 _made(node)

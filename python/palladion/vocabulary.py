@@ -38,10 +38,14 @@ from palladion.text import *  # noqa: F401,F403
 from palladion.text import __all__ as _text
 from palladion.three_d import *  # noqa: F401,F403
 from palladion.three_d import __all__ as _three_d
+from palladion.scale import *  # noqa: F401,F403
+from palladion.scale import __all__ as _scale
 from palladion.field import *  # noqa: F401,F403
 from palladion.field import __all__ as _field
 from palladion.rows import *  # noqa: F401,F403
 from palladion.rows import __all__ as _rows
+from palladion.flow import *  # noqa: F401,F403
+from palladion.flow import __all__ as _flow
 from palladion.turns import *  # noqa: F401,F403
 from palladion.turns import __all__ as _turns
 from palladion.claims import *  # noqa: F401,F403

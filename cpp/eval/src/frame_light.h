@@ -189,7 +189,8 @@ class LightSteps {
       const double diffuse = part(n, P::LightDiffuse);
       v.strength = float(strength), v.specular = float(part(n, P::LightSpecular)), v.diffuse = float(diffuse);
       auto& mine = given[lamp++];
-      if (!n.visible || (v.specular == 0 && v.diffuse == 0) || !(v.color[0] * v.strength != 0 || v.color[1] * v.strength != 0 || v.color[2] * v.strength != 0)) {
+      const bool none = e_.colourless && std::isnan(color[0] + color[1] + color[2]);  // where a scale has no colour, no light
+      if (none || !n.visible || (v.specular == 0 && v.diffuse == 0) || !(v.color[0] * v.strength != 0 || v.color[1] * v.strength != 0 || v.color[2] * v.strength != 0)) {
         steps.push_back({});
         continue;
       }
@@ -239,6 +240,7 @@ class LightSteps {
       }
       const auto add = [&](std::array<double, 3> Round::*to, P property) {
         const auto color = light_of(n, property);
+        if (e_.colourless && std::isnan(color[0] + color[1] + color[2])) return;
         for (const auto& [of, times] : parts)
           for (std::size_t k = 0; k < 3; ++k) (of->*to)[k] += color[k] * strength * times;
       };

@@ -105,6 +105,7 @@ struct SampledTable {
 };
 
 struct FieldReading;  // fields.h
+struct ScaleReading;  // scales.h
 
 /// What a rule reads of its node besides its operands.
 struct OpContext {
@@ -116,6 +117,8 @@ struct OpContext {
   const SampledTable* table = nullptr;
   /// Field: the column of its grid, likewise.
   const FieldReading* field = nullptr;
+  /// ScaleColor: the scale and the component of its colour.
+  const ScaleReading* scale = nullptr;
 };
 
 /// A decision op's natural side at a point, and how near the point is to the
@@ -150,6 +153,14 @@ struct OpContext {
 /// that the box touches, of a larger box of blocks of them; its interval derivative the hull of their differences, both sides
 /// of a border at either end of the box. No kernel reads one yet, so it has no f32 bound.
 ///
+/// ScaleColor (package.fbs ColorScale) is a component of the colour at how far a lies from b to c: scales.h ColourScale's.
+/// Its interval is [0, 1] wherever an operand is not one number, which jumps and may be none, and nothing bounds its
+/// derivative over a box. A kernel reads no scale: what one runs has it written out (scales.h without_scales).
+///
+/// Random (expr.fbs) is one hash of three whole numbers and the seed: 0 to 1 over any box that is not one point, and still
+/// (no derivative) between its jumps. In f32 an operand above 2^24 names another whole number, whose value has nothing to
+/// do with this one: exact while no operand can come to the nearest half, of no finite use past it.
+///
 /// Mod's CPU value is fmod(a, b), exact where a and b share a sign; where fmod is nonzero
 /// with b's opposite sign, fmod + b, rounded once (so it can equal b: -1e-20 mod 1 is 1);
 /// a zero result takes b's sign; NaN for b = 0 or an infinite a (expr_ops.cpp). K8's
@@ -182,6 +193,7 @@ enum OpFlag : std::uint32_t {
   kResource = 1u << 5,    // reads a resource the graph binds (Sampled)
   kOfRow = 1u << 6,       // Column, a leaf that may have an operand all the same, the row that it asks for
   kOfGrid = 1u << 7,      // Field, whose operands are in ExprNode.args, one more than its grid has axes
+  kOptional = 1u << 8,    // Random, whose operands past its arity may be absent, the last first; they are F64 and then 0
 };
 
 struct OpRow {

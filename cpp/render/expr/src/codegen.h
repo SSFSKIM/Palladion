@@ -20,10 +20,10 @@ struct V {
 };
 
 enum class Un : std::uint8_t { FNeg, Not, IsNan, IsInf, SignBit, FAbs, UToF, FToU, FloatBits, BitsFloat };
-enum class Bin : std::uint8_t { FAdd, FSub, FMul, FDiv, FLt, FLe, FEq, FMax, And, Or, IAdd, IMul, UDiv, UMod, ULt, UEq };
+enum class Bin : std::uint8_t { FAdd, FSub, FMul, FDiv, FLt, FLe, FEq, FMax, And, Or, IAdd, IMul, UDiv, UMod, ULt, UEq, Xor, Shr };
 enum class Buf : std::uint8_t { Job, Leaves, Aux, Uv, Out };
 
-/// FToU: of a float that is a whole number from 0 to 2^24.
+/// FToU: of a float that is a whole number from 0 to below 2^32.
 class Target {
  public:
   virtual ~Target() = default;

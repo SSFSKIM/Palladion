@@ -11,6 +11,7 @@
 #include "palladion/eval/expr_ops.h"
 
 #include "palladion/eval/fields.h"
+#include "palladion/eval/scales.h"
 
 #include <algorithm>
 #include <bit>
@@ -1209,6 +1210,94 @@ Interval i_field(const Interval* x, const OpContext& n) {
 }
 Err b_field(const Dual*, const Err*, const Dual&, const OpContext&) { return unbounded(); }
 
+// ------------------------------------------------------------------ a scale from value to colour
+
+double v_scale(const double* x, const OpContext& n) {
+  if (!n.scale) return Interval::kNaN;
+  const ColourScale& s = *n.scale->scale;
+  return s.colour(x[0], x[1], x[2])[n.scale->component];
+}
+Dual d_scale(const Dual* x, const OpContext& n) {
+  if (!n.scale) return {Interval::kNaN, {}};
+  const ColourScale& s = *n.scale->scale;
+  const double v = x[0].v, low = x[1].v, high = x[2].v, t = s.place(v, low, high);
+  std::array<double, 4> slope;
+  Dual r{s.colour(v, low, high, &slope)[n.scale->component], {}};
+  if (!(t > 0 && t < 1) || low == high || slope[n.scale->component] == 0) return r;  // held at an end, or none
+  const bool ratio = s.spacing() == schema::ScaleSpacing::Ratio;
+  const double width = ratio ? std::log(high / low) : high - low;
+  for (int k = 0; k < kTangents; ++k) {
+    const double a = tmul(ratio ? 1 / v : 1, x[0].d[k]), b = tmul(ratio ? 1 / low : 1, x[1].d[k]), c = tmul(ratio ? 1 / high : 1, x[2].d[k]);
+    r.d[k] = tmul(slope[n.scale->component], (a - b - tmul(t, c - b)) / width);
+  }
+  return r;
+}
+Interval i_scale(const Interval* x, const OpContext& n) {
+  if (!n.scale || x[0].empty() || x[1].empty() || x[2].empty()) return Interval::nan();
+  const bool may_be_nan = x[0].may_be_nan || x[1].may_be_nan || x[2].may_be_nan;
+  if (x[0].is_point() && x[1].is_point() && x[2].is_point() && !may_be_nan) {
+    const double at[3] = {x[0].lo, x[1].lo, x[2].lo};
+    return Interval::point(v_scale(at, n));
+  }
+  return {0, 1, true, n.scale->component < 3 && !n.scale->scale->none()};
+}
+Err b_scale(const Dual*, const Err*, const Dual&, const OpContext&) { return unbounded(); }
+
+// ------------------------------------------------------------------ chance
+
+/// The nearest whole number; x + 0.5 would be rounded itself where x is large.
+double nearest(double x) {
+  const double under = std::floor(x);
+  return x - under >= 0.5 ? under + 1 : under;
+}
+/// It modulo 2^32.
+std::uint32_t whole(double x) {
+  const double m = std::fmod(nearest(x), 0x1p32);
+  return std::uint32_t(std::int64_t(m));  // of a negative one, two's complement
+}
+/// palladion.shader random(seed, 0, int3(a, b, c)): PCG's three-dimensional hash.
+double v_random(const double* x, const OpContext& n) {
+  if (!std::isfinite(x[0]) || !std::isfinite(x[1]) || !std::isfinite(x[2])) return Interval::kNaN;
+  std::uint32_t a = whole(x[0]) ^ n.index, b = whole(x[1]), c = whole(x[2]) ^ (n.index * 0x85ebca6bu);
+  const auto stir = [&] {
+    const std::uint32_t bc = b * c, ca = c * a, ab = a * b;
+    a += bc, b += ca, c += ab;
+  };
+  a = a * 1664525u + 1013904223u, b = b * 1664525u + 1013904223u, c = c * 1664525u + 1013904223u;
+  stir();
+  a ^= a >> 16, b ^= b >> 16, c ^= c >> 16;
+  stir();
+  return double(a >> 8) * 0x1p-24;
+}
+Dual d_random(const Dual* x, const OpContext& n) {
+  const double at[3] = {x[0].v, x[1].v, x[2].v};
+  return {v_random(at, n), {}};
+}
+Interval i_random(const Interval* x, const OpContext& n) {
+  Interval marks = Interval::of(0, 0);
+  bool one = true, endless = false;
+  double at[3];
+  for (int k = 0; k < 3; ++k) {
+    if (x[k].empty()) return Interval::nan();
+    marks = inherit(marks, {x[k]});
+    at[k] = x[k].lo;
+    endless |= !std::isfinite(x[k].lo) || !std::isfinite(x[k].hi);
+    one &= nearest(x[k].lo) == nearest(x[k].hi);
+  }
+  if (one && !endless) return inherit(Interval::point(v_random(at, n)), {marks});
+  Interval r{0, 1 - 0x1p-24, true, endless};
+  return inherit(r, {marks});
+}
+/// Exact while the rounded operands name the same whole numbers; else any of its values.
+Err b_random(const Dual* x, const Err* e, const Dual&, const OpContext&) {
+  Err o;
+  for (int k = 0; k < 3; ++k) {
+    const double a = x[k].v, to = std::fabs(a + 0.5 - std::nearbyint(a + 0.5));
+    if (std::fabs(a) + e[k].v >= 0x1p24 || to <= e[k].v + 2 * kU * (std::fabs(a) + 1)) o.v = 1;
+  }
+  return o;
+}
+
 // NumPy's minimum and maximum: NaN propagates; at equal values -0 is the smaller
 // (fixed here; NumPy's own choice for zeros differs by host).
 bool min_picks_first(double a, double b) { return a < b || (a == b && std::signbit(a)); }
@@ -1539,6 +1628,10 @@ Interval di_field(const IntervalDual* x, const Interval&, const OpContext& n) {
     if (!zero(x[k].d)) d = iadd(d, ichain(slope[k], x[k].d));
   return d;
 }
+/// A scale's colour: not known over a box, unless nothing moves.
+Interval di_scale(const IntervalDual* x, const Interval&, const OpContext&) {
+  return zero(x[0].d) && zero(x[1].d) && zero(x[2].d) ? kZero : Interval::nan();
+}
 Interval di_sampled(const IntervalDual* x, const Interval&, const OpContext& n) {
   const IntervalDual& a = x[0];
   if (zero(a.d)) return kZero;
@@ -1647,6 +1740,9 @@ constexpr std::array kTable = {
     OpRow{ExprOp::Column, "Column", 0, kNone3, O::F64, kLeaf | kOfRow, v_leaf, d_leaf, i_leaf, b_sampled, nullptr, di_pass},
     // A field at a place and a moment (Program::Node::field). No kernel reads one yet: no bound of its own in f32.
     OpRow{ExprOp::Field, "Field", 0, kNone3, O::F64, kResource | kOfGrid, v_field, d_field, i_field, b_field, nullptr, di_field},
+    // A scale's colour (Program::Node::scale). A kernel runs it written out (scales.h): no bound of its own in f32.
+    OpRow{ExprOp::ScaleColor, "ScaleColor", 3, kF1, O::F64, kResource | kMayJump, v_scale, d_scale, i_scale, b_scale, nullptr, di_scale},
+    OpRow{ExprOp::Random, "Random", 1, kF1, O::F64, kOptional | kMayJump, v_random, d_random, i_random, b_random, nullptr, di_zero},
 };
 
 #undef LEAF
