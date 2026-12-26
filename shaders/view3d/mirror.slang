@@ -534,8 +534,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
                 const Hit met = hitOf(m.from, to, moment, .3);
                 float3 facing, unused;
                 sentOn(m.s.position, m.s.normal, to, facing, unused);
-                // What is near sends some of it on, of the surface's own colour, as openByBounces has it.
-                return light + round * lobe.matte * (skyAlong(c, to) * met.through + (c.fill.rgb + facing) * lerp(.8 * saturate(m.s.diffuse), 1.0, met.fill)) / (1.0 - mirrors);
+                return light + round * lobe.matte * (skyAlong(c, to) * met.through + (c.fill.rgb + facing) * met.fill) / (1.0 - mirrors);
             }
         }
         float3 to;
