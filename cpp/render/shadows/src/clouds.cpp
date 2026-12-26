@@ -179,7 +179,7 @@ void add_kind(Registry& r) {
   NodeKind k;
   k.id = kind, k.stage = Stage::Data;
   PortDecl surfaces, shares, shade;
-  surfaces.name = "surfaces", shares.name = "shares", shares.optional = true, shade.name = "shade";
+  surfaces.name = "surfaces", shares.name = "shares", shares.list = true, shade.name = "shade";
   k.inputs = {surfaces, shares, shade};
   const auto param = [&](const char* name, ParamType type) {
     ParamDecl p;
