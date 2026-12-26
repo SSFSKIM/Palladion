@@ -164,7 +164,7 @@ def test_a_builders_warning_under_a_registered_code_is_recorded_and_shown_as_it_
     assert capsys.readouterr().err.count("moved late") == 1
 
 
-@pytest.mark.parametrize("sheet", ["drawn", "failed", "lost"])
+@pytest.mark.parametrize("sheet", ["drawn", "failed", "lost", "both lost", "stopped"])
 def test_the_checks_go_on_beside_the_pictures_and_are_told_whatever_becomes_of_those(tmp_path, monkeypatch, sheet):
     import threading
 
@@ -175,11 +175,15 @@ def test_the_checks_go_on_beside_the_pictures_and_are_told_whatever_becomes_of_t
     from palladion.runner import jobs_fb as J
     from palladion.timeline import Scene, Wait
 
-    drawing = threading.Event()
+    drawing, hold = threading.Event(), threading.Event()
 
     def job(self, name, payload, resources=(), reply_root="", deadline=None):
         assert name == "lint" and self.label == "lint" and self.package_hash == ""
         assert drawing.wait(20), "the sheet waited for the checks"
+        if sheet == "both lost":
+            raise runner.JobFailed("the checks were lost too")
+        if sheet == "stopped":
+            hold.wait(20)
         b = flatbuffers.Builder(64)
         said = b.CreateString(json.dumps(found("TEXT_STRUCK", 1)))
         J.OutcomeStartDiagnosticsVector(b, 1)
@@ -197,19 +201,30 @@ def test_the_checks_go_on_beside_the_pictures_and_are_told_whatever_becomes_of_t
 
     def draw(self, *args, **kwargs):
         drawing.set()
-        if sheet == "lost":
+        if "lost" in sheet:
             raise DaemonError("the device was lost")
+        if sheet == "stopped":
+            raise KeyboardInterrupt
         return sheet == "drawn"
 
     monkeypatch.setattr(runner.Runner, "build", lambda self, wire, package: True)
     monkeypatch.setattr(runner.Runner, "_job", job)
-    monkeypatch.setattr(runner.Runner, "sheet", draw)
+    monkeypatch.setattr(runner, "make_strip", draw)
     (tmp_path / ".git").mkdir()
     (tmp_path / "scene.py").write_text("x = 1\n")
     s = Scene(fps=30)
     s.timeline = Wait(1)
-    status = runner.run(s, ["--strip", "0-3", "--lint", "--out", str(tmp_path / "out")], script=tmp_path / "scene.py")
-    assert status == {"drawn": 0, "failed": runner.EXIT_ERROR, "lost": runner.EXIT_DAEMON}[sheet]
+    args = ["--strip", "0-3", "--lint", "--out", str(tmp_path / "out")]
+    if sheet == "stopped":  # at once, whatever the checks still do
+        with pytest.raises(KeyboardInterrupt):
+            runner.run(s, args, script=tmp_path / "scene.py")
+        return hold.set()
+    status = runner.run(s, args, script=tmp_path / "scene.py")
+    assert status == {"drawn": 0, "failed": runner.EXIT_ERROR}.get(sheet, runner.EXIT_DAEMON)
+    if sheet == "both lost":
+        report = json.loads((tmp_path / "out" / "report.json").read_text())
+        assert (report["daemon_error"], report["lint_error"]) == ("the device was lost", "the checks were lost too")
+        return
     assert [d["code"] for d in json.loads((tmp_path / "out" / "scene.lint.json").read_text())["diagnostics"]] == ["TEXT_STRUCK"]
 
 

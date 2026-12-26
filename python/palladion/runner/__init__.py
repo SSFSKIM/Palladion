@@ -1223,14 +1223,15 @@ class Runner:
                 got.append(other._job("lint", request, (), "LintReply"))
             except BaseException as e:  # raised where the answer is waited for
                 got.append(e)
+            finally:
+                if other.client is not None:
+                    other.client.close()
 
         asking = threading.Thread(target=ask, name="lint", daemon=True)
         asking.start()
 
         def tell(out: Path, script: Path | None = None, *, strict: bool = False) -> bool:
             asking.join()
-            if other.client is not None:
-                other.client.close()
             if isinstance(got[0], BaseException):
                 raise got[0]
             return self._linted(got[0], out, script, strict=strict)
@@ -1964,10 +1965,17 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                     status = EXIT_ERROR
                 if strip and not make_strip(runner, package, out, flags.preset, size, strip, cache=cache):
                     status = EXIT_ERROR
-            finally:  # what they find is told beside a picture that fails
-                if want_lint and not linted(out / f"{stem}.lint.json", script_path.with_name(runner.report["script"]),
-                                            strict=flags.strict):
-                    status = EXIT_ERROR
+            except Exception:  # what they find is told beside a picture that fails; an interrupt waits for nothing
+                try:
+                    if want_lint:
+                        linted(out / f"{stem}.lint.json", script_path.with_name(runner.report["script"]), strict=flags.strict)
+                except Exception as e:
+                    print(f"palladion: the checks: {e}", file=sys.stderr)
+                    runner.report["lint_error"] = str(e)
+                raise
+            if want_lint and not linted(out / f"{stem}.lint.json", script_path.with_name(runner.report["script"]),
+                                        strict=flags.strict):
+                status = EXIT_ERROR
             if want_render and not runner.render(package, out, flags.preset, size, cache=cache):
                 status = EXIT_ERROR
             # A rehearsal's silence is never taken for a delivery, whatever directory it was sent to.

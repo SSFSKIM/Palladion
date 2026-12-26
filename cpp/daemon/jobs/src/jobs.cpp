@@ -1317,12 +1317,12 @@ JobReply keys_job(const JobRequest& q) {
 std::shared_ptr<const ir::Diagnostics> findings_of(const dl::PackageFrames& pkg) {
   using Found = std::shared_ptr<const ir::Diagnostics>;
   struct Kept {
-    ir::Hash package;
+    ir::Hash package;  // of its bytes: the hash that names a package leaves out the lines of the script, which findings tell of
     std::shared_future<Found> found;
   };
   static std::mutex m;
   static std::vector<Kept> kept;  // the last asked first
-  const ir::Hash package = pkg.container().package_hash;
+  const ir::Hash package = ir::blake3(pkg.container().ir);
   std::promise<Found> mine;
   std::shared_future<Found> theirs;
   {

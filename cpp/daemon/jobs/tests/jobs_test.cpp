@@ -668,7 +668,7 @@ TEST(Jobs, TheLaneOfEachJob) {
 }
 
 /// A slide with an equation and a label over it, as the builder sends it.
-Bytes captioned_square(std::int64_t frames, const std::string& equation) {
+Bytes captioned_square(std::int64_t frames, const std::string& equation, std::uint32_t line = 0) {
   et::Package p;
   const std::uint32_t sq = p.path(0, et::unit_square());
   p.base(sq, S::PropertyId::FillColor, et::constant({0.2, 0.6, 1.0}));
@@ -686,7 +686,8 @@ Bytes captioned_square(std::int64_t frames, const std::string& equation) {
   t.style = std::make_unique<S::TextStyleT>(style);
   text.Set(std::move(t));
   p.add(std::move(math), 0, "MathTex");
-  p.add(std::move(text), 0, "Text");
+  const std::uint32_t caption = p.add(std::move(text), 0, "Text");
+  if (line) p.pkg->composition->nodes[caption]->provenance = et::at_line(line);
   const std::uint32_t slide = p.frames(frames, "slide");
   p.t().root = slide;
   p.tween(sq, S::PropertyId::Translation, slide, et::constant({-3, 0, 0}), et::constant({3, 0, 0}));
@@ -748,6 +749,18 @@ TEST(Jobs, WhatNeedsNoDeviceRunsSideBySide) {
 
 // Two requests that name one path: whichever ends first, the later one's file stays, as it did when jobs ran one after
 // another. Each is answered for its own.
+// A package's hash is that of what it shows, without the lines of the script; what lint finds names them.
+TEST(Jobs, FindingsOfOnePictureNameTheLinesOfTheScriptThatAsks) {
+  Daemon daemon;
+  std::map<std::string, std::string> first = edit(daemon, captioned_square(20, "x^2", 11)),
+                                     moved = edit(daemon, captioned_square(20, "x^2", 23));
+  EXPECT_EQ(first["build"], moved["build"]);
+  EXPECT_NE(first["lint"].find("TEXT_OVERLAP"), std::string::npos) << first["lint"];
+  EXPECT_NE(first["storyboard"].find(":11: "), std::string::npos) << first["storyboard"];
+  EXPECT_NE(moved["storyboard"].find(":23: "), std::string::npos) << moved["storyboard"];
+  EXPECT_EQ(moved["storyboard"].find(":11: "), std::string::npos);
+}
+
 TEST(Jobs, TheLatestRequestsFileStays) {
   Daemon daemon;
   const fs::path out = daemon.dir / "scene.pldn";
