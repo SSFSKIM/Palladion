@@ -22,7 +22,7 @@ MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 p
     const float3 nx = place.normal(t.normal(wx)) * side / size, ny = place.normal(t.normal(wy)) * side / size;
     at.normalX = nx - at.normal * dot(at.normal, nx), at.normalY = ny - at.normal * dot(at.normal, ny);
     if (of->after != 0u) {  // its triangles are too thin to tell a place by
-        const uint* rows = (uint*)of + of->after;
+        let rows = (uint*)of + of->after;
         [ForceUnroll] for (uint r = 0u; r < 3u; ++r)
             at.own[r] = dot(float4(asfloat(rows[4u * r]), asfloat(rows[4u * r + 1u]), asfloat(rows[4u * r + 2u]), asfloat(rows[4u * r + 3u])), float4(at.position, 1.0));
         at.color = 1.0;
