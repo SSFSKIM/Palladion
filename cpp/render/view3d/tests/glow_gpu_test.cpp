@@ -74,6 +74,7 @@ struct Drawer {
         EXPECT_TRUE(seen);
         source = add_glow_light(b, *seen, f, schema::Look::Film);
       }
+      // Without a look: a look is made of the light once it is summed, so only the light is the mean of its moments.
       return loop::add_finish(b, light, source, {}, f, {});
     };
     // The composite sees the light by the exposure that the description states.
@@ -125,7 +126,7 @@ Apart apart(const std::vector<double>& a, const std::vector<double>& b) {
   return out;
 }
 
-constexpr scene::Vec4 kWhite{1, 1, 1, 1}, kBlack{0, 0, 0, 1};
+constexpr scene::Vec4 kBlack{0, 0, 0, 1};
 
 // Light goes with what it is of: what a finish spreads in a frame that moves is the mean of its moments'.
 void as_its_moments(Drawer& draw, const loop::Finish& f, std::initializer_list<std::pair<const char*, Shot>> shots, U moments = kMoments, double most = .1) {
@@ -157,12 +158,12 @@ TEST(GlowGpu, OfWhatMovesIsTheMeanOfItsMoments) {
   bloom.bloom = 1, bloom.bloom_from = .1f;
   const Box wall{{-2, 0, -1}, {9, 5, .1f}, {4, 0, 0}, kBlack};
   as_its_moments(draw, bloom, {
-      {"a lamp crosses behind a post", {{{{-3.4f, .5f, 0}, {.4f, .4f, .15f}, {4, 0, 0}, kWhite}, {{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}}}},
-      {"it comes in late", {{{{-9.4f, .5f, 0}, {.25f, .4f, .15f}, {3.4f, 0, 0}, kWhite}}}},
-      {"it goes away", {{{{0, 0, 0}, {1.6f, 1.6f, .1f}, {0, 0, -5}, kWhite}}}},
+      {"a lamp crosses behind a post", {{{{-3.4f, .5f, 0}, {.4f, .4f, .15f}, {4, 0, 0}, kBlack, 4}, {{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}}}},
+      {"it comes in late", {{{{-9.4f, .5f, 0}, {.25f, .4f, .15f}, {3.4f, 0, 0}, kBlack, 4}}}},
+      {"it goes away", {{{{0, 0, 0}, {1.6f, 1.6f, .1f}, {0, 0, -5}, kBlack, 4}}}},
       {"an overlay over a wall that moves", {{wall}, true}},
-      {"a pane that glows before a wall that moves", {{wall, {{1, .5f, 1}, {.8f, .5f, .05f}, {}, {1, .9f, .7f, .98f}}}}},
-      {"a lamp behind a pane", {{{{-1.5f, .5f, 0}, {.4f, .4f, .15f}, {3, 0, 0}, kWhite}, {{0, .5f, 1}, {3, .8f, .05f}, {}, {.02f, .02f, .02f, .3f}}}}},
+      {"a pane that glows before a wall that moves", {{wall, {{1, .5f, 1}, {.8f, .5f, .05f}, {}, {.02f, .02f, .02f, .98f}, 4}}}},
+      {"a lamp behind a pane", {{{{-1.5f, .5f, 0}, {.4f, .4f, .15f}, {3, 0, 0}, kBlack, 4}, {{0, .5f, 1}, {3, .8f, .05f}, {}, {.02f, .02f, .02f, .3f}}}}},
   });
   EXPECT_TRUE(tk::noErrors(*dev));
 }
