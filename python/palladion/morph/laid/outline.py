@@ -11,7 +11,11 @@ STEP, STEPS, LEAVES = .04, 480, 2.0
 #: What a pair of places costs, by how far apart they are, how unlike their directions, how unlike the bends round them and their colours; and the most.
 APART, TURNED, BENT, COLOURED, MOST = 6.0, 1.2, 14.0, .6, 3.6
 #: What it costs to stretch the one against the other; to jump, by itself, by how much is left out, and by how wide its root is against that.
-STRETCHED, JUMPS, LEFT_OUT, ROOT = 1.5, .05, 1.6, .45
+STRETCHED, JUMPS, LEFT_OUT, ROOT = 1.5, .12, 4.0, 1.1
+#: How much dearer it is to leave out a gap, which opens in the other drawing's paint, than a part that stands out, which goes behind.
+GAP = 2.5
+#: Where a first try has bent the drawing out of shape: from which stretch on and to which, what it costs to walk on there, and how much less to jump.
+BAD, WALKS, LESS = (1.25, 1.8), 1.5, .65
 
 
 def at(field: np.ndarray, places: np.ndarray, order: int = 1) -> np.ndarray:
@@ -91,20 +95,20 @@ class Side:
         from scipy import ndimage
 
         a = rgba[..., 3]
-        self.rgba = rgba
         there = a[a > .02]
         self.cover = np.clip(a / (np.quantile(there, .9) if len(there) else 1.0), 0, 1)  # a drawing that is half clear all over has its outline too
+        self.rgba = rgba * (self.cover / np.maximum(a, 1e-6))[..., None]
         found = lines(ndimage.gaussian_filter(self.cover, .5))
         whole = sum(map(area, found))
         self.lines = sorted((p for p in found if abs(area(p)) > 4e-4 * whole), key=lambda p: -abs(area(p)))
         self.size = float(np.sqrt(max(whole, 0)))
 
-    def smooth(self, wide: float) -> np.ndarray | None:
-        """Its outline without what is thinner than twice this."""
+    def smooth(self, wide: float) -> list[np.ndarray]:
+        """The outlines of its large pieces without what is thinner than twice this."""
         from scipy import ndimage
 
-        found = lines(ndimage.gaussian_filter(self.cover, wide, mode="constant"))
-        return max(found, key=area) if found else None
+        found = sorted((p for p in lines(ndimage.gaussian_filter(self.cover, wide, mode="constant")) if area(p) > 0), key=area, reverse=True)
+        return [p for p in found if area(p) > .1 * area(found[0])]
 
     def around(self) -> tuple[list, np.ndarray]:
         """How much is there on discs of three sizes round each place, and its colours."""
@@ -124,6 +128,7 @@ class Walk:
         steps = np.linalg.norm(np.roll(line, -1, 0) - line, axis=1)
         s = np.r_[0, np.cumsum(steps)]
         self.line, self.size, self._s = line, size, s
+        self.bad = 0.0
         self.n = n = count or int(min(max(24, round(s[-1] / size / STEP)), STEPS))
         self.step = s[-1] / size / n
         self.p = p = self.stretch(np.arange(n) * s[-1] / n)
@@ -144,7 +149,7 @@ class Walk:
         on = at(side.cover, (a * (1 - u) + b * u).reshape(-1, 2)).reshape(9, *self.cut.shape)
         can = np.where(self.cut > 0, on.min(0) > .45, on.max(0) < .55) & (k * self.step > 1.35 * self.chord)
         out = np.abs(self.cut)
-        self.price = np.where(can, JUMPS + LEFT_OUT * out + ROOT * self.chord ** 2 / np.maximum(np.sqrt(out), 1e-3), np.inf)
+        self.price = np.where(can, (JUMPS + LEFT_OUT * out + ROOT * self.chord ** 2 / np.maximum(np.sqrt(out), 1e-3)) * np.where(self.cut > 0, 1, GAP), np.inf)
 
     def stretch(self, s: np.ndarray) -> np.ndarray:
         """The places so far along it."""
@@ -156,10 +161,18 @@ class Walk:
         one = self._s[-1] / self.n
         return self.stretch(np.linspace((i % self.n) * one, (i % self.n + steps) * one, max(2, int(np.ceil(steps * one / fine)) + 1)))
 
-    def moved(self, places: np.ndarray) -> Walk:
-        """The same, lying there."""
+    def moved(self, places: np.ndarray, stretched: np.ndarray | None = None) -> Walk:
+        """The same, lying there. `stretched`: by how much the drawing is out of shape at each place then."""
         out = object.__new__(Walk)
         out.__dict__.update(self.__dict__, p=places, t=_directions(places))
+        if stretched is not None:
+            from scipy import ndimage
+
+            much = ndimage.gaussian_filter1d(np.minimum(stretched, 3), .06 / self.step, mode="wrap")
+            out.bad = np.clip((much - BAD[0]) / (BAD[1] - BAD[0]), 0, 1)
+            sums = np.r_[0, np.cumsum(np.tile(out.bad, 2))]
+            i, k = np.arange(self.n)[:, None] + self.n, np.arange(self.price.shape[1])
+            out.price = self.price * (1 - LESS * (sums[i] - sums[i - k]) / np.maximum(k, 1))
         return out
 
 
@@ -184,20 +197,20 @@ class Move(NamedTuple):
     l: int  # noqa: E741
 
 
-def together(a: Walk, b: Walk, far: float | None = None, through: tuple[int, int] | None = None) -> tuple[float, list[Move]] | None:
+def together(a: Walk, b: Walk, far: float | None = None, through: tuple[int, int] | None = None, jumps: bool = True) -> tuple[float, list[Move]] | None:
     """Two closed walks along together at the least cost, only where they are nearer than `far`; None where there is no such way. `through`: two places known to
-    go together."""
+    go together. Without `jumps` every place of each goes with one of the other."""
     n, m = a.n, b.n
     off = ((a.p[:, None] - b.p[None]) ** 2).sum(2) / a.size ** 2
     e = (APART * off + TURNED * (1 - a.t @ b.t.T) + BENT * ((a.like[:, None] - b.like[None]) ** 2).sum(2)
          + COLOURED * np.minimum(((a.colour[:, None] - b.colour[None]) ** 2).sum(2) * 4, 1))
-    e = np.minimum(e, MOST)
+    e = np.minimum(e, MOST) + WALKS * np.maximum(np.reshape(a.bad, (-1, 1)), np.reshape(b.bad, (1, -1)))
     near = np.ones((n, m), bool) if far is None else off < far * far
     stretched = lambda x, y: STRETCHED * (x - y) ** 2 / (x + y + 1e-6)  # noqa: E731
     small = np.array([(k, l) for k in range(1, 6) for l in range(1, 6) if min(k, l) == 1 or (k, l) in ((2, 3), (3, 2))])
     beside = [np.arange(1, max(1, int(.4 / w.step)) + 1) for w in (a, b)]  # how far the one walks on while the other jumps
-    ka = [np.nonzero(np.isfinite(p))[0] for p in a.price]
-    kb = [np.nonzero(np.isfinite(p))[0] for p in b.price]
+    ka = [np.nonzero(np.isfinite(p) & jumps)[0] for p in a.price]
+    kb = [np.nonzero(np.isfinite(p) & jumps)[0] for p in b.price]
     most = max(1, *map(len, kb))
     lb = np.zeros((m, most), int)
     for j, q in enumerate(kb):

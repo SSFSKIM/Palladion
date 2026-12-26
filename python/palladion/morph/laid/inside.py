@@ -19,11 +19,12 @@ def _structure(rgba: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:
 
     n = rgba.shape[0] // k
     p = rgba.reshape(n, k, n, k, 4).mean((1, 3))
-    c = p[..., :3] / np.maximum(p[..., 3:], .05)
     solid = ndimage.minimum_filter(p[..., 3], 3) > .9
+    p = ndimage.gaussian_filter(p, (.8, .8, 0))
+    c = p[..., :3] / np.maximum(p[..., 3:], 1e-3)  # so the end of the drawing isn't an edge in it
     out = np.zeros((3, n, n))
     for x in (c @ [.3, .6, .1], (c[..., 0] - c[..., 2]) * .7, (c[..., 1] - c[..., 2]) * .7):
-        gy, gx = np.gradient(ndimage.gaussian_filter(x, .8))
+        gy, gx = np.gradient(x)
         out += np.stack([gx * gx - gy * gy, 2 * gx * gy, gx * gx + gy * gy])
     out *= solid
     there = solid.astype(float)
@@ -84,7 +85,7 @@ def alike(one: np.ndarray, two: np.ndarray, k: int = 4, wide: float = 2.5) -> np
     both = (c[..., 3] > .5) & (d[..., 3] > .5)
     if not both.any():
         return np.zeros((n, n))
-    far = c[..., :3] - d[..., :3]
-    far = np.linalg.norm(ndimage.gaussian_filter(far - far[both].mean(0), (wide, wide, 0)), axis=2)
+    far = (c[..., :3] / np.maximum(c[..., 3:], .05) - d[..., :3] / np.maximum(d[..., 3:], .05)) * both[..., None]
+    far = np.linalg.norm(ndimage.gaussian_filter(far - far[both].mean(0) * both[..., None], (wide, wide, 0)), axis=2)
     quiet = ndimage.gaussian_filter((a[0] ** 2).sum(0) + (b[0] ** 2).sum(0), wide) < .15  # nothing is painted there but one colour
     return np.where(quiet, 1, np.clip(2 * (1 - off / chance), 0, 1)) * np.exp(-(far / .2) ** 2) * both

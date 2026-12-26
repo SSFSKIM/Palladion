@@ -5,6 +5,9 @@ from __future__ import annotations
 
 import numpy as np
 
+#: How far a step goes at the most, against how far the flow goes before it is another one.
+STRIDE = .3
+
 
 class Flow:
     """How fast a place moves and where to, on squares of the side `cell` from `low` on, smooth between them (cubic). In time 1 it takes the first drawing's
@@ -20,16 +23,23 @@ class Flow:
         at = ((places - self.low) / self.cell).T[::-1]
         return np.stack([ndimage.map_coordinates(v, at, order=3, mode="nearest", prefilter=False) for v in self.v], 1)
 
-    def go(self, places: np.ndarray, time: float, steps: int = 4, trail: bool = False):
-        """Where these are after this time; with `trail`, all the places on the way, each as often."""
+    def _steps(self, time: float) -> int:
+        """How many steps to take, so that the way back is the way there: the more the flow changes from place to place."""
+        steep = max(float(np.abs(np.diff(self.v, axis=d)).max()) for d in (1, 2)) / self.cell
+        return 4 * int(min(max(1, np.ceil(abs(time) * steep / STRIDE / 4)), 32))
+
+    def go(self, places: np.ndarray, time: float, trail: bool = False):
+        """Where these are after this time; with `trail`, five places on the way, evenly in time."""
+        steps = self._steps(time)
         p, h = np.array(places, float), time / steps
         on = [p]
-        for _ in range(steps):
+        for k in range(steps):
             a = self(p)
             b = self(p + h / 2 * a)
             c = self(p + h / 2 * b)
             p = p + h / 6 * (a + 2 * b + 2 * c + self(p + h * c))
-            on.append(p)
+            if (k + 1) % (steps // 4) == 0:
+                on.append(p)
         return on if trail else p
 
     def finer(self, cell: float, count: int, low: float) -> Flow:
