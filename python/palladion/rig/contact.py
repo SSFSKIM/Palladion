@@ -8,6 +8,7 @@ bends or by itself."""
 
 from __future__ import annotations
 
+import functools
 import math
 from typing import Iterable, NamedTuple, Sequence
 
@@ -21,10 +22,10 @@ from palladion.mobject.values import fold
 
 from .reads import as_it_begins
 
-#: The most capsules that stand for one drawing on which something lies, and how thin one may be, of the thickest: the largest are what one lies on.
-MOST, THIN = 4, .3
-#: One that comes out of the others by less than this, of how thick what lies there is, adds nothing to them.
-OUT = .3
+#: The most capsules that stand for one drawing on which something lies.
+MOST = 4
+#: They follow its outline to so much of how thick what lies there is, and at least to so much of its size.
+CLOSE, SIZE = .3, .008
 #: An edge that something lies on is straight, and at least so long, of the drawing's size.
 EDGE, STRAIGHT = .2, .002
 #: A drawing that bends does so between the ends of a capsule where what moves its middle strays so far from what moves them.
@@ -99,7 +100,7 @@ def at_first(value, instead=None):
 
 
 class Lies(NamedTuple):
-    """A capsule of a drawing, in the scene as expressions: its two ends, how far it has turned, how thick it is there; and whether it is seen, of several drawings one."""
+    """A capsule of a drawing, in the scene as expressions: its two ends, how far it has turned, how thick it is there; whether it is seen, of several drawings one; and which body it is of."""
 
     a: tuple
     b: tuple
@@ -107,6 +108,7 @@ class Lies(NamedTuple):
     ra: object
     rb: object
     seen: object
+    of: int
 
 
 def capsules(paths: Iterable, thick: float = 0.0) -> list[Lies]:
@@ -142,7 +144,7 @@ def capsules(paths: Iterable, thick: float = 0.0) -> list[Lies]:
             continue
         key = id(by), sheet, None if joint is None else joint.name, tuple(map(id, seen))
         groups.setdefault(key, (by, sheet, joint, seen, []))[4].append((lines, bool(getattr(h.node, "fill_rule", 0)), _empty(h), half_stroke(h, None)))
-    return [c for g in groups.values() for c in _of_group(*g, OUT * thick)]
+    return [c for g in groups.values() for c in _of_group(*g, CLOSE * thick)]
 
 
 def _empty(h) -> bool:
@@ -181,7 +183,7 @@ def _of_group(by, sheet, joint, seen: Sequence, outlines: list, fine: float) -> 
             turn = X.arctan2(q[1] - p[1], q[0] - p[0])
         else:  # a ball turns with what it is on
             turn = X.arctan2(b, a) + (joint.node.read("angle") if joint is not None else 0.0)
-        out.append(Lies(p, q, turn, ra * size, rb * size, shows))
+        out.append(Lies(p, q, turn, ra * size, rb * size, shows, id(by)))
     return out
 
 
@@ -206,24 +208,20 @@ def _few(line: np.ndarray, off: float) -> list[int]:
 
 
 def _ways(outlines: list, fine: float = 0.0, weights=None) -> list[tuple]:
-    """The capsules of a body, each (x, y, radius) at both its ends: the few that fill it, and one under each long straight edge, which these would leave round.
-    `fine`: how far one comes out of the others at least; `weights`: by what the places of one that bends go: a capsule is cut where it does."""
+    """The capsules of a body, each (x, y, radius) at both its ends: the few that follow its outline to about `fine`, and one under each long straight edge, which these
+    would leave round. `weights`: by what the places of one that bends go: a capsule is cut where it does."""
     outlines = [(lines, evenodd) for lines, evenodd in outlines if min(np.ptp(np.vstack(lines), 0)) > 1e-6]
     if not outlines:
         return []
-    p = np.vstack([line for lines, _ in outlines for line in lines])
-    grid = F.Grid((*p.min(0), *p.max(0)), 64, 3)
-    inside = np.zeros((grid.rows, grid.cols), bool)
-    for lines, evenodd in outlines:
-        inside |= grid.inside(lines, evenodd)
-    all_of = F.limbs(grid, inside)
+    size = float(np.ptp(np.vstack([line for lines, _ in outlines for line in lines]), 0).max())
+    fine = max(fine, SIZE * size)
+    out, p = _fitted(tuple((tuple(line.tobytes() for line in lines), evenodd) for lines, evenodd in outlines), round(fine, 9))
+    out = list(out)
     if weights is not None:
-        all_of = [piece for way in all_of for piece in _cut(way, weights)]
-    most, out = max((r for w in all_of for *_, r in w), default=0.0), []
-    for way in sorted(all_of, key=lambda w: -(w[0][2] + w[1][2]) * (math.dist(w[0][:2], w[1][:2]) + w[0][2] + w[1][2])):
-        if len(out) < MOST and max(way[0][2], way[1][2]) >= THIN * most and (not out or _beyond(way, out) > max(fine, .05 * most)):
-            out.append(way)
-    size = float(np.ptp(p, 0).max())
+        out = sorted((piece for way in out for piece in _cut(way, weights)), key=lambda w: math.dist(w[0][:2], w[1][:2]))
+        for way in list(out):  # without a piece that the others hold the place of
+            if len(rest := [w for w in out if w is not way]) and np.abs(_off(p, rest)).max() <= 2 * fine:
+                out = rest
     if len(outlines) == 1:
         edges = []
         for line in outlines[0][0]:
@@ -241,8 +239,54 @@ def _ways(outlines: list, fine: float = 0.0, weights=None) -> list[tuple]:
                 a, b = u + way * r + into, v - way * r + into
                 edges.append((long, ((*map(float, a), r), (*map(float, b), r))))
         for _, way in sorted(edges, reverse=True)[:4]:
-            out += [w for w in ([way] if weights is None else _cut(way, weights)) if _beyond(w, out) > max(fine, .05 * most)]
+            out += [w for w in ([way] if weights is None else _cut(way, weights)) if _beyond(w, out) > fine]
     return out
+
+
+@functools.lru_cache(256)
+def _fitted(outlines: tuple, fine: float) -> tuple[list[tuple], np.ndarray]:
+    """Those that follow outlines, given by their bytes, and places along these: begun as the ones that throw its shadow (`light.form.limbs`), then moved and widened until the outline runs along
+    theirs, one more as long as it is off by more than `fine`."""
+    from scipy import ndimage
+    from scipy.optimize import least_squares
+
+    outlines = [([np.frombuffer(b).reshape(-1, 2) for b in lines], evenodd) for lines, evenodd in outlines]
+    p = np.vstack([line for lines, _ in outlines for line in lines])
+    grid = F.Grid((*p.min(0), *p.max(0)), 64, 3)
+    inside = np.zeros((grid.rows, grid.cols), bool)
+    for lines, evenodd in outlines:
+        inside |= grid.inside(lines, evenodd)
+    rings = [np.vstack([line, line[:1]]) for lines, _ in outlines for line in lines]
+    p = np.vstack([_even(ring, 1.5 * grid.cell) for ring in rings])
+    p = p[grid.seen(ndimage.distance_transform_edt(inside), *p.T) < 2]  # the outline of all of them together
+    ways, out = F.limbs(grid, inside), []
+    if not len(p) or not ways:
+        return ways[:1], p
+    while len(out) < MOST and ways:
+        k = max(range(len(ways)), key=lambda k: _beyond(ways[k], out) * math.sqrt(ways[k][0][2] + ways[k][1][2]) if out else -k)
+        out.append(ways.pop(k))
+        off = lambda q: _off(p, q.reshape(-1, 2, 3))  # noqa: E731
+        q = least_squares(off, np.array(out, float).ravel(), x_scale=max(grid.size), max_nfev=40).x
+        out = [((*map(float, a[:2]), abs(float(a[2]))), (*map(float, b[:2]), abs(float(b[2])))) for a, b in q.reshape(-1, 2, 3)]
+        if np.abs(off(q)).max() <= fine:
+            break
+    return out, p
+
+
+def _even(line: np.ndarray, step: float) -> np.ndarray:
+    """Places along a line, `step` apart."""
+    long = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(line, axis=0).T))])
+    at = np.linspace(0, long[-1], max(int(long[-1] / step), 1), endpoint=False)
+    return np.stack([np.interp(at, long, line[:, a]) for a in (0, 1)], 1)
+
+
+def _off(p: np.ndarray, ways) -> np.ndarray:
+    """How far places are outside capsules, less than 0 in one."""
+    a, b = (np.asarray(ways, float)[:, k] for k in (0, 1))
+    d = (b - a)[:, None, :2]
+    q = p - a[:, None, :2]
+    f = np.clip((q * d).sum(2) / np.maximum((d * d).sum(2), 1e-300), 0, 1)
+    return (np.hypot(*np.moveaxis(q - f[..., None] * d, 2, 0)) - np.abs(a[:, None, 2] + f * (b - a)[:, None, 2])).min(0)
 
 
 def _cut(way: tuple, weights) -> list[tuple]:
@@ -257,15 +301,8 @@ def _cut(way: tuple, weights) -> list[tuple]:
 def _beyond(way: tuple, others: Sequence[tuple]) -> float:
     """How far a capsule comes out of others."""
     a, b = (np.array(end) for end in way)
-    q = (a + np.linspace(0, 1, 9)[:, None] * (b - a))[:, None]
-    turn = np.linspace(0, math.tau, 16, endpoint=False)
-    p = (q[..., :2] + q[..., 2:] * np.stack([np.cos(turn), np.sin(turn)], 1)).reshape(-1, 2)
-    off = np.full(len(p), np.inf)
-    for (ax, ay, ra), (bx, by, rb) in others:
-        d = np.array([bx - ax, by - ay])
-        f = np.clip((p - (ax, ay)) @ d / max(float(d @ d), 1e-300), 0, 1)
-        off = np.minimum(off, np.hypot(*(p - (ax, ay) - f[:, None] * d).T) - ra - f * (rb - ra))
-    return float(off.max())
+    q, turn = (a + np.linspace(0, 1, 9)[:, None] * (b - a))[:, None], np.linspace(0, math.tau, 16, endpoint=False)
+    return float(_off((q[..., :2] + q[..., 2:] * np.stack([np.cos(turn), np.sin(turn)], 1)).reshape(-1, 2), others).max())
 
 
 def _goes(by, sheet, joint, points: np.ndarray) -> list[tuple]:

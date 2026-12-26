@@ -5,7 +5,8 @@ into something is put out of it, with the rest of the chain, which keeps its len
 long as it lies on something it is `limp`: each place of it falls by its own weight, as a rope's does.
 
 **It lies on what is under it.** Of a limb it meets what faces up (`STEEP`): past that it goes on down, before the limb or behind it by the order in which the two
-are painted. What lay over a limb as it was drawn, a scarf before the chest, isn't held by it until it has been off it once.
+are painted. What is before one part of a body, as it was drawn or since it went down there, is before all of it, and nothing of that holds it until it has been off
+the whole: a scarf before the chest goes on before an arm.
 
 **It stays where it lies** (`rub`): where a bone first touches, that place of the limb and that place of the bone hold together, and only what pulls harder than it
 presses moves the one along the other. So it goes with a head that nods, and doesn't creep."""
@@ -49,7 +50,7 @@ RESTS = 2e-5
 class On(NamedTuple):
     """Something to lie on, a capsule in the scene, at the frame before (`was`) and at this one (`now`): x, y, x, y of its two ends and how far it has turned. `r`: how thick it is
     at them. `steep`: `STEEP`, or -1 for what holds on all sides. `thick`: how far from it each bone lies, as thick as is what is drawn on it; less where it was drawn nearer. `seen`:
-    whether it is there now, of several drawings one."""
+    whether it is there now, of several drawings one. `of`: which body it is of."""
 
     was: tuple
     now: tuple
@@ -57,6 +58,7 @@ class On(NamedTuple):
     thick: Sequence
     steep: float = STEEP
     seen: object = True
+    of: int = 0
 
 
 class Hangs(NamedTuple):
@@ -147,15 +149,21 @@ def step(bones: Sequence[tuple], how: Spring, hangs: Hangs, linear: tuple, tilt,
             fresh, off = code < 0, m.floor(m.maximum(code, 0.0) / bits)
             was_on, a, b = m.maximum(code, 0.0) - bits * off, places[i], places[i + 1]
             most, best, now_off = 0.0, (0.0, 0.0, 1.0, .5), 0.0
+            near, before = [], {}
             for j, on in enumerate(ons):
                 deep, nx, ny, s = _deep(a, b, there[j], on.r, on.thick[i], m)
+                was_off = m.eq(m.floor(off / 2 ** j) - 2 * m.floor(off / 2 ** (j + 1)), 1.0) & ~fresh
+                near.append((deep, nx, ny, s, was_off))
+                before[on.of] = before.get(on.of, False) | (deep > 0) & ~was_off
+            for j, (on, (deep, nx, ny, s, was_off)) in enumerate(zip(ons, near)):
                 up, held_by_it = ny >= on.steep, m.eq(was_on, j + 1.0)
-                was_off = m.eq(m.floor(off / 2 ** j) - 2 * m.floor(off / 2 ** (j + 1)), 1.0)
-                is_off = (deep <= 0) | was_off & up & ~fresh if on.seen is True else (deep <= 0) | was_off & up & ~fresh & on.seen
+                is_off = (deep <= 0) | was_off & up & (held_by_it | ~before[on.of])
+                if on.seen is not True:
+                    is_off = is_off & on.seen
                 now_off = now_off + m.where(is_off, 1.0, 0.0) * 2.0 ** j
-                meets.append(m.where(is_off if on.seen is True else is_off & on.seen, 1.0, 0.0))
+                meets.append(m.where(is_off, 1.0, 0.0))
                 # What held it goes on holding it while it touches; else what it is deepest in.
-                touches = (is_off if on.seen is True else is_off & on.seen) & up & (deep > m.where(held_by_it, -.02 * long[i], 0.0))
+                touches = is_off & up & (deep > m.where(held_by_it, -.02 * long[i], 0.0))
                 much = m.where(held_by_it, 1e6, deep)
                 better = touches & (much > most)
                 most, best = m.where(better, much, most), tuple(m.where(better, v, o) for v, o in zip((j + 1.0, nx, ny, s), best))
@@ -305,9 +313,9 @@ def writes(chain: Hung, how: Spring, stage: Stage, linear: tuple, ons: Callable[
         lying = [(c, [OVER * v * size for v in its]) for c in ons(OVER * min(its) * at_first(size, 1.0))]
         if (y := floor()) is not None:
             deep = 40.0 * sum(math.hypot(*b) for b in chain.bones)
-            lying.append((Lies((-1e3 * deep, y - deep), (1e3 * deep, y - deep), 0.0, deep, deep, True), [v * size for v in its]))
+            lying.append((Lies((-1e3 * deep, y - deep), (1e3 * deep, y - deep), 0.0, deep, deep, True, -1), [v * size for v in its]))
         joints = _drawn(chain, stage, linear)
-        on = [On((*was([*c.a, *c.b]), was([c.turn])[0]), (*c.a, *c.b, c.turn), (c.ra, c.rb), _as_drawn(joints, c, thick), seen=c.seen) for c, thick in lying]
+        on = [On((*was([*c.a, *c.b]), was([c.turn])[0]), (*c.a, *c.b, c.turn), (c.ra, c.rb), _as_drawn(joints, c, thick), seen=c.seen, of=c.of) for c, thick in lying]
         state, back = [], []
         for i, (at, went, swung) in enumerate(chain.nodes):
             last = Tracker()
