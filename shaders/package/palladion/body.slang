@@ -46,14 +46,8 @@ void bodyBits(uint* r, out uint low[BODY_INNER], out uint high[BODY_INNER]) {
         high[k] = w[k + 2u] >> by & 31u;
     }
 }
-// What a texel has met of it by the distance s.
-float4 bodyBefore(uint* r, float4 end, BodyRange range, float s) {
-    const float first = range.at(r[0] & 0xffffu), last = range.at(r[0] >> 16);
-    if (s >= last) return end;
-    if (s <= first) return float4(0);
-    const float x = 1023.0 * (s - first) / (last - first);
-    uint low[BODY_INNER], high[BODY_INNER];
-    bodyBits(r, low, high);
+// What a texel has met of it by the share x of its way, in 1023rds.
+float4 bodyGrownBy(uint low[BODY_INNER], uint high[BODY_INNER], float4 end, float x) {
     uint2 before = uint2(0u), after = uint2(~0u);
     [ForceUnroll] for (uint k = 0u; k < BODY_INNER; ++k)
         if (float(low[k] & 1023u) <= x) before = uint2(low[k], high[k]);
@@ -62,6 +56,15 @@ float4 bodyBefore(uint* r, float4 end, BodyRange range, float s) {
     const float4 a = bodyShares(before.x, before.y) * end, b = bodyShares(after.x, after.y) * end;
     const float from = float(before.x & 1023u), to = float(after.x & 1023u);
     return lerp(a, b, bodyGrown(a.a, b.a, saturate((x - from) / max(to - from, 1.0))));
+}
+// What a texel has met of it by the distance s.
+float4 bodyBefore(uint* r, float4 end, BodyRange range, float s) {
+    const float first = range.at(r[0] & 0xffffu), last = range.at(r[0] >> 16);
+    if (s >= last) return end;
+    if (s <= first) return float4(0);
+    uint low[BODY_INNER], high[BODY_INNER];
+    bodyBits(r, low, high);
+    return bodyGrownBy(low, high, end, 1023.0 * (s - first) / (last - first));
 }
 // How much of it is seen, cover and light together: a glow covers nothing, and black smoke sends nothing.
 float bodySeen(float4 grown) { return grown.r + grown.g + grown.b + grown.a; }
@@ -117,6 +120,27 @@ struct BodyTexels {
         }
         return sum;
     }
+    // The same by two distances, `a` before `b`, or by the second alone where `a` is not above 0; and by one texel, the `by` of the
+    // way between those that lie nearest: 0 and 1 are they themselves, and many with their `by` spread evenly are their mix.
+    void between(float2 place, float2 by, float a, float b, out float4 first, out float4 second) {
+        const int2 p = clamp(int2(floor(place * scale - 0.5 + by)), int2(0), last);
+        const float4 end = body.whole.Load(int3(p, 0));
+        first = second = float4(0);
+        if (!any(end > 0.0)) return;
+        uint* r = record(p);
+        const float from = range.at(r[0] & 0xffffu), to = range.at(r[0] >> 16);
+        first = a >= to ? end : float4(0), second = b >= to ? end : float4(0);
+        const bool2 within = float2(a, b) > max(from, 0.0) && float2(a, b) < to;
+        if (!any(within)) return;
+        uint low[BODY_INNER], high[BODY_INNER];
+        bodyBits(r, low, high);
+        const float per = 1023.0 / (to - from);
+        if (within.x) first = bodyGrownBy(low, high, end, (a - from) * per);
+        if (within.y) second = bodyGrownBy(low, high, end, (b - from) * per);
+    }
+    // How much of it is seen there in all, by the nearest texel.
+    float seen(float2 place) { return bodySeen(whole(clamp(int2(floor(place * scale)), int2(0), last))); }
+    float4 whole(int2 p) { return body.whole.Load(int3(p, 0)); }
     // Two distances with so much of what is seen of it before them (air.slang's two places). By the nearest texel.
     float2 around(float2 place, float2 share) {
         const int2 p = clamp(int2(floor(place * scale)), int2(0), last);

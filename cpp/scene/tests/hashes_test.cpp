@@ -830,7 +830,7 @@ TEST(SceneHashes, LightBeyondStillSunsIsHashedByEachStepsValues) {
       {"diffuse", [](Scene3& s) { s.lamps[1].value.values[0].diffuse = 0; }},
       {"the sky's mirrored part", [](Scene3& s) { s.sky.values[0].apart = 1; }},
       {"another mirrored part", [](Scene3& s) { s.sky.values[0].apart = 1, s.sky.values[0].mirrored[2] = {1, 0, 0}; }},
-      {"the fill's mirrored part", [](Scene3& s) { s.fill.values = {{{1, 1, 1}, {}, {0, 1, 0}, 1}}; }},
+      {"the fill's mirrored part", [](Scene3& s) { s.fill.values = {{{1, 1, 1}, {0, 1, 0}, 1}}; }},
       {"a picture", [](Scene3& s) { s.picture = SkyPicture{filled(3), true, {}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
       {"another", [](Scene3& s) { s.picture = SkyPicture{filled(4), true, {}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
       {"unseen", [](Scene3& s) { s.picture = SkyPicture{filled(3), false, {}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
@@ -943,6 +943,22 @@ TEST(SceneHashes, WhatGoesThroughASheetIsInItsHash) {
   EXPECT_TRUE(another());
   d.material.through = 0;
   EXPECT_FALSE(another());
+}
+
+/// What lies over a surface is in its draw's hash, each number of it, and without any the draw has the bytes from before.
+TEST(SceneHashes, WhatLiesOverASurfaceIsInItsHash) {
+  World w;
+  Draw3 d = w.m;
+  Bytes bytes;
+  std::set<Hash> seen = {draw3_hash(d)};
+  using L = SurfaceLayers;
+  for (const L& over : {L{}, L{.coat = 1}, L{.coat = 1, .coat_roughness = .5f}, L{.sheen = {0, 1, 0}}, L{.sheen = {0, 0, 1}}, L{.sheen_roughness = .7f}, L{.anisotropy = .5f}, L{.turn = .5f}}) {
+    d.layers = std::make_shared<const L>(over);
+    EXPECT_TRUE(seen.insert(draw3_hash(d, &bytes)).second);
+    EXPECT_EQ(bytes.size(), draw3_length(d));
+  }
+  d.layers = nullptr;
+  EXPECT_EQ(draw3_hash(d), draw3_hash(w.m));
 }
 
 /// A surface that throws no shadow is another draw.
@@ -1070,6 +1086,42 @@ TEST(SceneHashes, TheLinesOnASurfaceAreHashedWhole) {
   for (const std::size_t c : {0, 1, 2, 3}) another([c](SurfaceLines& l) { l.color[c] += .05f; });
   another([](SurfaceLines& l) { l.width = .03f; });
   for (const std::size_t end : {0, 1}) another([end](SurfaceLines& l) { l.part[end] = .5f; });
+}
+
+/// Every field of a cut, and where a cutter stands, makes another scene; one that nothing names too, and a scene without a
+/// cutter is hashed as before there were any (the goldens).
+TEST(SceneHashes, ACutIsHashedWhole) {
+  Draw3 d = World().m;
+  d.cut_by = {0, 2}, d.body = true, d.cut_color = Vec3{.1f, .2f, .3f};
+  std::set<Hash> seen{draw3_hash(World().m), draw3_hash(d)};
+  const auto another = [&](auto change) {
+    Draw3 x = d;
+    change(x);
+    EXPECT_TRUE(seen.insert(draw3_hash(x)).second);
+  };
+  another([](Draw3& x) { x.cut_by = {0, 1}; });
+  another([](Draw3& x) { x.cut_by = {0}; });
+  another([](Draw3& x) { x.body = false; });
+  another([](Draw3& x) { x.joint = 1; });
+  another([](Draw3& x) { x.exact.resize(1); });
+  another([](Draw3& x) { x.cut_color.reset(); });
+  another([](Draw3& x) { x.cut_color = Vec3{}; });
+  another([](Draw3& x) { x.inside_of = 0; });
+  another([](Draw3& x) { x.inside_of = 1; });
+  for (const std::size_t c : {0, 1, 2}) another([c](Draw3& x) { (*x.cut_color)[c] += .1f; });
+  Scene3 s;
+  std::set<Hash> scenes{scene3_hash(s)};
+  const auto with = [&](auto change) {
+    change(s);
+    EXPECT_TRUE(scenes.insert(scene3_hash(s)).second);
+  };
+  with([](Scene3& x) { x.cutters.resize(1), x.cutters[0].place.resize(1); });
+  with([](Scene3& x) { x.cutters[0].shape = S::CutterShape::Ball; });
+  with([](Scene3& x) { x.cutters[0].place[0].at[1] = 1e-9; });
+  with([](Scene3& x) { x.cutters[0].place[0].turn[5] = 1; });
+  with([](Scene3& x) { x.cutters[0].place.push_back(x.cutters[0].place[0]); });
+  with([](Scene3& x) { x.cutters[0].exact.resize(2); });
+  with([](Scene3& x) { x.cutters.push_back(x.cutters[0]); });
 }
 
 TEST(SceneHashes, GoldenBytesOfEveryKind) {

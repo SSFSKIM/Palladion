@@ -14,6 +14,11 @@
 // none chosen, frames are added evenly over the change. A picture standing still adds none. The
 // last frame is always taken.
 //
+// What a shader of the scene's own draws is not known here, only what it is told: each number of its
+// Params counts as an element, which rests while it is the same and moves while it changes. So a film
+// painted in one shader, whose drawings a number picks, is seen drawing by drawing where each is held,
+// and otherwise every `gap` seconds.
+//
 // A function of the package alone: no device and no render; one evaluation each tenth of a second.
 #pragma once
 #include <cstdint>
@@ -35,10 +40,11 @@ std::vector<std::int64_t> settled_frames(const ir::Container& package, const eva
 
 struct Stretch {
   std::int64_t first, last;  // frames
+  bool shaders = false;      // a shader of the scene's own is told something else within it: that may move
 };
 
-/// Where nothing on screen changes in the frames `within`: the whole picture, not one element, and
-/// nothing flat outside the frame. To the frame, and every one of `least` seconds or longer; some
+/// Where nothing on screen changes in the frames `within`, but for what the scene's own shaders draw:
+/// the whole picture, not one element, and nothing flat outside the frame. To the frame, and every one of `least` seconds or longer; some
 /// shorter ones come along.
 std::vector<Stretch> stills(const ir::Container& package, const eval::SceneEvaluator& evaluator, const Stretch& within,
                             double least);

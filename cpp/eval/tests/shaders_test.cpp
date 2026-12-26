@@ -230,6 +230,30 @@ TEST(PackageShader, EachFieldIsGivenOnceInAsManyNumbersAsItsTypeHas) {
   }
 }
 
+TEST(PackageShader, AShortArrayMayBeGivenAsAVectorIs) {
+  const auto said = [](std::vector<double> given, T type, std::uint8_t size, std::uint32_t elements, std::vector<double> second = {}) {
+    Look l = look();
+    l.s.shader_value(l.effect, "speeds", given);
+    if (!second.empty()) l.s.shader_value(l.effect, "speeds", second, 1);
+    auto types = kTypes;
+    types["Tint"].push_back(shader_field("speeds", type, size, elements));
+    ir::Diagnostics d;
+    const std::vector<std::uint8_t> wire = l.s.wire();
+    auto pb = ir::PackageBuild::from_wire(wire, d);
+    if (pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) && ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d)) {
+      add_shaders(*pb, types);
+      pb->finish(d);
+    }
+    return messages(d);
+  };
+  EXPECT_EQ(said({3, 4, 5}, T::Float, 1, 3), "");
+  EXPECT_EQ(said({3, 4}, T::Int, 1, 2), "");
+  EXPECT_EQ(said({3, 4, 5}, T::Float, 3, 1), "");
+  EXPECT_NE(said({3, 4, 5}, T::Float, 1, 4).find("gives \"speeds\", a float[4], 3 numbers"), std::string::npos);
+  EXPECT_NE(said({3, 4}, T::Float, 2, 2).find("gives no value for speeds[1]"), std::string::npos);
+  EXPECT_NE(said({3, 4}, T::Float, 1, 2, {5}).find("in 2 numbers, not 1"), std::string::npos);
+}
+
 TEST(PackageShader, ANumberOfTheSceneAsAFieldHoldsIt) {
   EXPECT_EQ(field_bits(T::Float, 0.5), 0x3f000000u);
   EXPECT_EQ(field_bits(T::Float, -0.0), 0u);

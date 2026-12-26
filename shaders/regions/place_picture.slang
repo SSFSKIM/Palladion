@@ -1,12 +1,12 @@
 #pragma once
 // The picture at a place of the pixel, and a pixel's from its four, the one copy: what the light, its cover and what shows
-// without a look come to on the screen. The including kernel has `float3 toneMap(float3)`, the view transform to linear light.
+// without a look come to on the screen. The including kernel has `float3 toneMap(float3)`, the view transform to linear light, and
+// `float exposureOfLook()`, by which that multiplies its light first.
 //
 // Light is averaged over the shutter, the picture over the pixel's area (root I4, "The picture at a place of the pixel"). So
 // each of the pixel's four 3D samples keeps means of its own over the steps of a run, and the view runs on those.
-//
 #include "../common/palladion/light_colour.slang"
-
+#include "alike.slang"
 // One place's sums over the instants of a run, or an instant's own values.
 struct Parts {
     float4 ow;  // O: what shows there without the view, the background and in-world content; and W: how much the scene covers
@@ -19,6 +19,21 @@ Parts placeWith(float4 ow, float3 s, float stored = 0.0) {
     return { ow, float4(s, stored > 0.0 ? stored : ow.w * lightLuminance(s)) };
 }
 void gather(inout Parts to, Parts p, float share = 1.0) { to.ow += share * p.ow; to.s += share * p.s; }
+// What a pixel shows beside the picture of its mean light: the mean of its places' pictures, less that. A view that has looked at its
+// pixels' places already (view3d/edges_pick.slang) keeps it, and whoever shows such a pixel as it stands takes it, looks once, and
+// asks no place. It lies in the last halves of the samples' records, where a C is never below 0: how much in the first three, and which of
+// them are below 0 in the fourth, behind a mark.
+static const uint kGapMark = 0xc800u;
+uint4 gapWords(float3 gap) {
+    const uint3 much = uint3(packHalf2(abs(gap.x), 0.0), packHalf2(abs(gap.y), 0.0), packHalf2(abs(gap.z), 0.0)), below = uint3(gap < 0.0);
+    return uint4(0x8000u | much, kGapMark | below.x | below.y << 1u | below.z << 2u) << 16u;
+}
+bool gapOf(uint4* samples, out float3 gap) {
+    const uint4 w = uint4(samples[0].w, samples[1].w, samples[2].w, samples[3].w) >> 16u;
+    gap = float3(unpackHalf2(w.x & 0x7fffu).x, unpackHalf2(w.y & 0x7fffu).x, unpackHalf2(w.z & 0x7fffu).x);
+    gap = select((w.w >> uint3(0u, 1u, 2u) & 1u) != 0u, -gap, gap);
+    return (w.w & ~7u) == kGapMark;
+}
 
 // The picture there from the sums over `m` instants. `o` is the cover at which the light was sent. Where a thing was there
 // for a part of the time and nothing shows behind it, that is the thing's own, and all of the exposure goes through the view
@@ -31,11 +46,10 @@ float3 placePicture(Parts p, float m) {
     float3 k = float3(1);
     if (abs(o - W) > 1.0 / 65536.0) k = saturate(shown / max(1.0 - W, 1.0 / 65536.0));
     float3 r = shown;
-    // The two covers in turn, the second one seldom, by one copy of the view.
-    [loop] for (uint i = 0; i < 2u; ++i) {
-        const float3 part = i == 0u ? k * W : (1.0 - k) * o;
-        if (any(part > 0.0)) r += part * toneMap(p.s.xyz / (i == 0u ? p.ow.w : o * m));
-    }
+    // The two covers in turn, the second one seldom, by one copy of the view: a loop whose turns are known before would be two.
+    const float3 whole = k * W, own = (1.0 - k) * o;
+    const uint end = any(own > 0.0) ? 2u : 1u;
+    [loop] for (uint i = any(whole > 0.0) ? 0u : 1u; i < end; ++i) r += (i == 0u ? whole : own) * toneMap(p.s.xyz / (i == 0u ? p.ow.w : o * m));
     return r;
 }
 
@@ -69,36 +83,66 @@ void gather(inout Places to, Places p, float share = 1.0) {
         else gather(to.at[j], p.at[0], share);
     }
 }
-// Whether two places' light can go through the view as one: it differs by so little that the view is a straight line there.
-// Two triangles of one surface mostly are; and where the scene covers neither, what shows is a sum anyway.
-bool together(Parts a, Parts b, float m) {
-    if (abs(a.ow.w - b.ow.w) > m / 1024.0) return false;
-    if (a.ow.w == 0.0 && all(a.s.xyz == 0.0) && all(b.s.xyz == 0.0)) return true;
-    return all(abs(a.s.xyz - b.s.xyz) <= max(max(a.s.xyz, b.s.xyz) / 8.0, m / 1024.0)) && all(abs(a.ow.xyz - b.ow.xyz) <= m / 256.0);
+// Whether light from `low` to `high`, sums over `m`, can go through the view as its mean.
+bool alike(float3 low, float3 high, float m) { return alikeLight(low, high, m / exposureOfLook()); }
+// A pixel's four places one after another: a kernel holds one at a time, for with all of them in registers fewer of its threads run at
+// once, and that costs more than the reads and the views of all four.
+interface IPlaces { Parts place(uint j); }
+struct Held : IPlaces {
+    Places p;
+    Parts place(uint j) { return placeAt(p, j); }
+};
+// A pixel's light as one, and from what to what its places have of it: `may` where it can stand for them if those are near enough.
+struct Mean {
+    Parts p;
+    float3 low, high;
+    bool may;
+};
+Mean onlyOf(Parts p) { return { p, float3(0), float3(0), true }; }
+// Of an instant's places that light of surfaces, sent at the cover they have: nothing is to be chosen between two covers then, and
+// what a place covers less of counts for less. Of anything else none, but where all four are one.
+Mean meanOf<P : IPlaces>(P p, float4 q, float m) {
+    const Parts first = p.place(0u);
+    Mean mean = { { float4(0), float4(0) }, float3(1e30), float3(0), m == 1.0 };
+    bool same = true;
+    [ForceUnroll] for (uint j = 0; j < 4; ++j) {
+        Parts a = first;
+        if (j != 0u) a = p.place(j);
+        same = same && all(a.ow == first.ow) && all(a.s == first.s);
+        gather(mean.p, a, q[j]);
+        mean.may = mean.may && a.s.w == a.ow.w * lightLuminance(a.s.xyz);
+        if (a.ow.w <= 0.0) continue;
+        mean.low = min(mean.low, a.s.xyz / a.ow.w);
+        mean.high = max(mean.high, a.s.xyz / a.ow.w);
+    }
+    if (same) return onlyOf(first);
+    mean.p = placeWith(mean.p.ow, mean.p.s.xyz);
+    return mean;
 }
-// The pixel's, `q` being the places' shares: the view once for each different surface among them.
-float3 pixelPicture(Places p, float4 q, float m) {
+bool nearEnough(Mean a, float m) { return a.may && alike(a.low, a.high, m); }
+// What place j's picture counts for, `q` being the places' shares: for all of them that are the same as it, of which the first counts.
+Parts shareOf<P : IPlaces>(P p, uint j, float4 q, out float share) {
+    const Parts own = p.place(j);
+    share = q[j];
+    bool first = true;
+    [loop] for (uint k = 0; k < 4u; ++k) {
+        if (k == j) continue;
+        const Parts other = p.place(k);
+        if (any(other.ow != own.ow) || any(other.s != own.s)) continue;
+        if (k < j) first = false;
+        else share += q[k];
+    }
+    if (!first) share = 0.0;
+    return own;
+}
+// The pixel's from sums over `m`: by one view of the mean where that is near enough, and else the view once for each different place.
+float3 pixelPicture<P : IPlaces>(P p, float4 q, float m, Mean mean) {
+    if (nearEnough(mean, m)) return placePicture(mean.p, m);
     float3 sum = float3(0);
-    uint left = 15u;
-    [loop] while (left != 0u) {
-        const uint had = left;
-        Parts some = p.at[0];
-        float share = 1.0;
-        left = 0u;
-        if (p.apart) {
-            const Parts first = placeAt(p, firstbitlow(had));
-            some = { float4(0), float4(0) };
-            share = 0.0;
-            left = had;
-            [ForceUnroll] for (uint j = 0; j < 4; ++j)
-                if ((had >> j & 1u) != 0u && ((1u << j) == (had & (0u - had)) || together(first, p.at[j], m))) {
-                    gather(some, p.at[j], q[j]);
-                    share += q[j];
-                    left &= ~(1u << j);
-                }
-            if (had == 15u && left == 0u) share = 1.0;  // but for a rounding
-        }
-        if (share > 0.0) sum += share * placePicture(some, share * m);
+    [loop] for (uint j = 0; j < 4u; ++j) {
+        float share;
+        const Parts own = shareOf(p, j, q, share);
+        if (share > 0.0) sum += share * placePicture(own, m);
     }
     return sum;
 }

@@ -32,6 +32,7 @@ class PictureHistory;
 class SoftStore;
 namespace bin { class PathStore; }
 }  // namespace palladion::render::coverage2d
+namespace palladion::render::cuts { class Faced; }
 namespace palladion::ir { class Blobs; }
 namespace palladion::render::exprnodes { class Package; }
 namespace palladion::render::sky { struct KeptViews; }
@@ -55,6 +56,7 @@ struct Brought {
   bool world = false;                                  // whether a layer of it may stand in the world (add_world)
   bool finish = false;                                 // whether a frame may have a finish: the engine's own (add_finish)
   bool glows = false;                                  // whether the scene states one, whatever it holds
+  bool layers = false;                                 // whether a surface has something over it or its gloss drawn out (add_layers)
   bool measured = false;                               // whether the job measures its frames (add_meter); no scene says so
   std::shared_ptr<const ir::Blobs> blobs;              // where the blobs lie that its frames read; null where nobody said
 };
@@ -85,6 +87,7 @@ struct Blur {
   bool middle = false;
   bool beside = false;  // a frame may share its light with those beside it (graph/neighbours.h)
   bool cards = false;
+  bool all_light = false;  // scene::WorkerOptions'
   bool operator==(const Blur&) const = default;
 };
 bool has_3d(const scene::FrameDescription&);
@@ -105,6 +108,7 @@ class Describer {
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur&, ir::Diagnostics&);
   // The memory of its descriptions, to count once it is gone too.
   std::shared_ptr<const scene::FrameBlocks> blocks() const { return worker_.blocks(); }
+  bool all_light() const { return all_light_; }
 
  private:
   // Null where the frame has to be described at every step.
@@ -114,6 +118,7 @@ class Describer {
   std::shared_ptr<const scene::OpenedScene> scene_;
   scene::Worker worker_;
   std::map<ir::Hash, std::optional<std::array<float, 4>>> extents_;  // of the paths that moved
+  bool all_light_ = false;
   bool flat_ = false;  // the last frame had nothing in the 3D pass: tried first at the next
 };
 
@@ -144,15 +149,16 @@ class SceneWorkers final {
   std::vector<Describer> idle_;
 };
 
-// The strokes' outlines, the packed paths, the blurred pictures and what is known of the kept layers that N5's overlay has made, named by content alone: a
+// The strokes' outlines, the packed paths, the blurred pictures and what is known of the kept layers that N5's overlay has made, and the cut faces of solids, named by content alone: a
 // program that lives on keeps one set for all its sources, of any package and size, beside each other too, and then an edit's first picture
-// makes only what is new in it. Bounded (32, 128 and 256 MB, and 512 MB of images), what was not used lately leaving first. The same bytes with or
+// makes only what is new in it. Bounded (32, 128 and 256 MB, and 512 MB of images; 640 MB for faces), what was not used lately leaving first. The same bytes with or
 // without them.
 struct OverlayStores {
   std::shared_ptr<coverage2d::OutlineStore> outlines;
   std::shared_ptr<coverage2d::bin::PathStore> paths;
   std::shared_ptr<coverage2d::SoftStore> soft;
   std::shared_ptr<coverage2d::LayerStore> layers;
+  std::shared_ptr<cuts::Faced> cuts;
   static OverlayStores make();
   std::size_t bytes() const;  // held now
 };
@@ -204,7 +210,11 @@ class FrameMaker final {
   const graph::TodayRoots& roots() const { return roots_; }
   const schema::PresetSettingsT& settings() const { return *preset_->table.settings; }
   // How a frame that it makes is described.
-  Blur blur() const { return blur_of(*preset_, *registry_, flat_ != nullptr, layers_ ? whose_ : Kept::None, roots_.two_views && !roots_.ids); }
+  Blur blur() const {
+    Blur out = blur_of(*preset_, *registry_, flat_ != nullptr, layers_ ? whose_ : Kept::None, roots_.two_views && !roots_.ids && !roots_.samples);
+    if (roots_.samples) out.all_light = true, out.beside = false;
+    return out;
+  }
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }
 
  private:
@@ -222,6 +232,7 @@ class FrameMaker final {
   std::shared_ptr<coverage2d::bin::PathStore> paths_;
   std::shared_ptr<sky::KeptViews> key_views_;  // the last ones' data
   std::shared_ptr<view3d::DrawSets> draw_sets_;
+  std::shared_ptr<cuts::Faced> cuts_;
   std::shared_ptr<coverage2d::SoftStore> soft_;
   std::shared_ptr<coverage2d::LayerStore> layers_;  // null: the preset's class reads no kept pictures
   std::shared_ptr<coverage2d::PictureHistory> pictures_;

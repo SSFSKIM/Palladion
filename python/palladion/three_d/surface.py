@@ -22,7 +22,7 @@ from palladion.core.nodes import surface_counts
 from palladion.mobject.style import STROKE_WIDTH_UNIT
 from palladion.theme.colors import color as _color
 
-from .coloring import SurfaceHandle, refuse_checkerboard, refuse_lines, surface_look
+from .coloring import SurfaceHandle, refuse_checkerboard, refuse_lines, say_closed, surface_look
 from .materials import refuse_beside
 
 
@@ -79,12 +79,19 @@ class ParametricSurface(SurfaceHandle):
     put while the surface moves. State it where colours are to be read as numbers: a longer scene can have another range.
     `lines=` are thin lines of constant u and of constant v on it: (10, 36) divides it into 10 cells along u and 36 along v,
     True into as many as fit its shape, and a `P.SurfaceLines` says their colour and width too. A surface coloured by value has them, one of a stated colour has none, and `lines=False` takes them away.
+    `closed=True` says that it bounds a body, as a ball or a tube with both ends shut does, its u to the left of its v seen
+    from outside: where it is cut open (`cut_by`) a face in the colour `inside` closes it. Else it is a sheet, whose back shows there.
+    `emission=` is light of its own, a colour or an image, times `emission_strength=`; `unlit=True` shows its colours as written,
+    with no light on them.
+    `coat=`, `coat_roughness=`, `coat_normal=`, `anisotropy=`, `anisotropy_turn=`, `sheen=` and `sheen_roughness=`, a varnish over it,
+    a gloss drawn out one way and the soft rim of cloth, are the properties of these names (`SurfaceHandle`).
     `material=` is a `ShaderMaterial`, which gives all of its look.
     Both sides are drawn unless `double_sided=False`. `casts_shadows=False`: it keeps no light out."""
 
     def __init__(self, fn, *, u_range=(0, 1), v_range=(0, 1), resolution=32, color=None, color_by=None, palette=None,
-                 color_range=None, lines=None, metalness=0.0, roughness=0.5, specular=1.0, normal=None, occlusion=None, translucent=0.0, translucent_color=None, double_sided: bool = True,
-                 casts_shadows: bool = True, material=None, key: str | None = None, checkerboard_colors=None):
+                 color_range=None, lines=None, metalness=0.0, roughness=0.5, specular=1.0, normal=None, occlusion=None, emission=None,
+                 emission_strength=1, unlit: bool = False, double_sided: bool = True, casts_shadows: bool = True, lights_others: float = 1, material=None,
+                 closed: bool = False, inside=None, key: str | None = None, checkerboard_colors=None, **over):
         if checkerboard_colors:
             refuse_checkerboard(f"{type(self).__name__}(checkerboard_colors=...)")
         if material is not None and lines:
@@ -92,10 +99,13 @@ class ParametricSurface(SurfaceHandle):
         nu, nv = surface_counts(resolution, 1, "resolution",
                                 written=f"{type(self).__name__}(..., resolution={resolution!r})")
         node = Surface(fn, u_range=u_range, v_range=v_range, samples=(nu + 1, nv + 1), double_sided=double_sided,
-                       casts_shadows=casts_shadows, key=key, type_name="ParametricSurface")
+                       casts_shadows=casts_shadows, lights_others=lights_others, key=key, type_name="ParametricSurface")
         surface_look(node, type(self).__name__, material=material, color=color, default="height", color_by=color_by,
                      palette=palette, color_range=color_range, metalness=metalness, roughness=roughness, specular=specular, normal=normal,
-                     occlusion=occlusion, translucent=translucent, translucent_color=translucent_color)
+                     occlusion=occlusion, emission=emission, emission_strength=emission_strength, unlit=unlit, **over)
         if material is None:
             node.lines = _lines(node, type(self).__name__, lines, node.color_by is not None)
+        say_closed(node, type(self).__name__, closed)
         super().__init__(node)
+        if inside is not None:
+            self.inside = inside

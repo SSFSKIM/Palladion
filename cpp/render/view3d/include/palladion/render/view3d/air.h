@@ -54,12 +54,21 @@ struct BodyArea {
   std::uint32_t walked = 0;
   float near = 0, far = 0;             // along the view; near > 0
   std::vector<bool> shows;             // the air's tiles (abi::kAirTile) that ask it
+  /// A walk serves several steps of the shutter where it may: that of `step`, whose picture is `wide` times as wide and high as
+  /// the view's. `way`: from the reading step's place and distance to its (air.slang, BodyWay), with `middle`, how far away the
+  /// middle of it is there; 0: the walk is the step's own. By `slabs` between two distances of the reading step, each by its
+  /// middle's place, where one place for all of it would miss (served_by_one).
+  std::uint32_t step = 0;
+  double wide = 1, middle = 0, way[3][4] = {}, from = 0, to = 0;
+  std::uint32_t slabs = 1;
   std::uint64_t places() const { return (std::uint64_t(tiles) + 7) / 8 * 32; }  // bytes, before the first record
   float octaves() const;               // of each of the 65535 steps from near to far
 };
 /// Of a frame, an element for each of a view's bodies; of the clouds, those that are light in the scene before those that are
 /// shown as they are, and then each thing that a shader draws.
 std::uint32_t body_count(const scene::Scene3&);
+/// Of a body, by its place among them: the step whose walk this one reads.
+std::uint32_t walk_of(const scene::FrameDescription&, std::uint32_t body, std::uint32_t step);
 std::vector<BodyArea> body_areas(const scene::FrameDescription&, const AirPicture&, std::uint32_t step);
 
 /// The lines of sight of a step's camera, in the view's own world: at the distance s along the view and the place q of the
@@ -69,6 +78,8 @@ struct AirSight {
   bool perspective;
 };
 AirSight air_sight(const scene::FrameDescription&, const AirPicture&, std::uint32_t step);
+/// Those of the walk through a body.
+AirSight walk_sight(const scene::FrameDescription&, const AirPicture&, const BodyArea&);
 /// From the view's own world to a density's own space, by rows. Zeros where it has no thickness.
 std::array<std::array<double, 4>, 3> air_inverse(const scene::FrameDescription&, const scene::Density&, std::uint32_t step);
 

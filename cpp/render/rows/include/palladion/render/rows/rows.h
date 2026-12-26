@@ -54,7 +54,7 @@ class Package {
  public:
   struct Kernel {
     std::shared_ptr<const expr::Lowered> lowered;
-    std::uint32_t structure = 0;  // its place in structures()
+    std::uint32_t structure = 0;  // its place in this package's structures(), which orders what is dispatched together
     std::uint64_t operations = 0;
     // Its constants and, from word `headers` on, the headers of the sampled functions it reads (expr/columns.h), whose samples
     // these are, one copy for all of the package's formulas.

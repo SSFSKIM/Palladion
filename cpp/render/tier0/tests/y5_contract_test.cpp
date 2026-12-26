@@ -29,7 +29,7 @@ TEST(Y5, HalvesRoundToNearestTiesToEvenWithSubnormals) {
   for (uint32_t h = 0; h < 0x7C00; ++h) EXPECT_EQ(to_half(from_half(uint16_t(h))), h) << h;  // exact round trip
 }
 
-TEST(Y5, BsFollowsTheDeviceSampleOrderAndTheEntityIsSamplePositionZeros) {
+TEST(Y5, BsFollowsTheDeviceSampleOrderAndTheEntityIsOfWhatCoversAnyPosition) {
   // Pixel (2, 1) gets a quarter square over its top left, which holds only sample 0 at (0.375,
   // 0.125); pixel (5, 1) one over its top right, which holds only sample 1 at (0.875, 0.375);
   // pixel (2, 3) its bottom left (sample 2, (0.125, 0.625)); pixel (5, 3) its bottom right
@@ -45,8 +45,7 @@ TEST(Y5, BsFollowsTheDeviceSampleOrderAndTheEntityIsSamplePositionZeros) {
     const int px[4][2] = {{2, 1}, {5, 1}, {2, 3}, {5, 3}};
     for (int k = 0; k < 4; ++k)
       for (int i = 0; i < 4; ++i) EXPECT_EQ(bs(px[k][0], px[k][1], i), i == k ? 0.5f : 0.f) << mode_name(m) << " draw " << k << " b_" << i;
-    EXPECT_EQ(o.entity[1 * 8 + 2], 1u) << mode_name(m);  // sample 0 covered
-    for (int k = 1; k < 4; ++k) EXPECT_EQ(o.entity[size_t(px[k][1]) * 8 + size_t(px[k][0])], 0u) << mode_name(m);
+    for (int k = 0; k < 4; ++k) EXPECT_EQ(o.entity[size_t(px[k][1]) * 8 + size_t(px[k][0])], unsigned(k + 1)) << mode_name(m);
   }
 }
 

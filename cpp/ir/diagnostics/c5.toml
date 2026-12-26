@@ -15,6 +15,11 @@ severity = "error"
 summary = "An image on a surface cannot be read: two of a kind, a definition that is no image, one that is tinted or lies in a box, a number outside its bounds, or a mesh that lacks the texture coordinates or the tangents it needs."
 fix = "Give a surface one image each for color, roughness, metalness, normal, occlusion and emission, and a mesh the uvs they lie by; the engine works out a mesh's tangents from those."
 
+[EMISSION_INVALID]
+severity = "error"
+summary = "The light a thing of the 3D scene gives of its own cannot be had as stated: a strength below 0, a strength of what has no light, a light on what is unlit, on a flat drawing or on nothing, or an animation of a light that goes by the row of a copy."
+fix = "Give emission= a colour or an image and emission_strength= a number from 0; a flat drawing is as bright as its colour, and what is unlit shows its color=."
+
 [SURFACE_LINES_INVALID]
 severity = "error"
 summary = "The lines on a surface cannot be drawn as stated: the surface is a mesh, no line is asked for, a colour or an opacity is outside 0 to 1, or the width is not above 0."
@@ -69,6 +74,21 @@ fix = "Nothing, where the picture does not need it."
 severity = "error"
 summary = "A table of rows does not hold together: no rows, a column without a name or with another's, values of another length than its rows, a value that is not finite, a row or a column that is read and does not exist, or a column that is worked out from itself. The message names the table and the column."
 fix = "Give each column one value a row, all finite, under a name of its own; name the row that another table is read at; and work out in the script what follows from a column's own values, as constants or samples."
+
+[CUT_INVALID]
+severity = "error"
+summary = "Something is cut open by what is no cutter, by one it names twice, or by one whose shape is none of the four: a half space, a box, a ball, a cylinder."
+fix = "Give `cut_by` a P.HalfSpace, or an ordinary P.Box, P.Cube, P.Sphere or P.Cylinder, each once."
+
+[CUT_UNSUPPORTED]
+severity = "error"
+summary = "What is to be cut open holds something that cannot be cut yet: a drawing, a card, a label, a density, copies, or a surface with more than four cutters; or a body whose shape only the GPU knows and that is too fine to be worked out for its cut face. The message names it."
+fix = "Take it out of the group that is cut, or name it in `leave=`; cut with four shapes at most; give the surface fewer samples."
+
+[CUT_NOT_CLOSED]
+severity = "warning"
+summary = "What is cut open gets no face there: a surface said to be closed bounds no volume or faces inwards, or the parts that bound one body together go separate ways."
+fix = "Take closed=True away, or turn the surface's faces round, counter-clockwise as seen from outside. Move, show and cut the parts of one body as a whole."
 
 [DENSITY_INVALID]
 severity = "error"

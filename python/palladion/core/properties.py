@@ -108,6 +108,9 @@ UNSET: dict[int, tuple[float, ...]] = {
     P.AnisotropyTurn: (0.0,),
     P.Sheen: (0.0, 0.0, 0.0),
     P.SheenRoughness: (0.3,),
+    P.CutColor: (0.0, 0.0, 0.0),
+    P.Glare: (0.0,),
+    P.Vignette: (0.0,),
     P.Translucency: (0.0,),
     P.TranslucentColor: (1.0, 1.0, 1.0),
 }

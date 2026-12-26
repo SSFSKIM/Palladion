@@ -59,5 +59,7 @@ LampRecord even(Vec3 luminance, double exposure);
 // The table a shader's ILobeTable reads: kLobeCells x kLobeCells cells of 16 bytes, 16 KiB.
 inline constexpr std::uint32_t kLobeCells = 32;
 std::span<const std::uint16_t> lobe_table();
+/// And of gloss that is drawn out one way (shaders/light/fit_drawn_lobes.py), which layers.slang reads.
+std::span<const std::uint16_t> drawn_table();
 
 }  // namespace palladion::render::light

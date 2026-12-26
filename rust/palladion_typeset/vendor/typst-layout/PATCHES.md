@@ -134,4 +134,12 @@ marked `Palladion:` in the source.
   They are drawn over the body, where Palladion's glyph order (`palladion.glyphs.structure`)
   keeps the library's order of items; the place and size of every line are unchanged.
 
+- **`src/inline/shaping.rs`, `src/inline/line.rs`, `src/lib.rs`: tracking across a text's runs.** Upstream adds
+  `text.tracking` after every cluster of a shaped run but the run's last, so two words in two styles, faces or
+  scripts stood nearer to one another than the letters within each, and a line broken inside a run kept the
+  space after its last letter. It is now added after every cluster (`track_and_space`), and `trim_tracking` takes
+  it from the letter a line ends with and from the spaces after that, before the line is measured: a text fits the
+  width it has. The letters of scripts that are joined (`is_joined`, exported for the library) are never parted.
+  Without tracking layout is unchanged.
+
 These apply whatever math font is set; Palladion Math is the only one the library links.

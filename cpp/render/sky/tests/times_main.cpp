@@ -9,6 +9,8 @@
 //       asked for a frame again, with how much; and what each node of the last frame reported. UNLIT=1: without shadows, as if the device had no rays.
 //       MIRROR: one of mirror.h's qualities. BESIDE=0: what is mirrored is not shared with the frames beside each; else their records are kept
 //       from frame to frame, and each makes the one that is new to it.
+//       PLD_LEAST: goes through FRAMES so many times and counts the least of each frame's times, on a card that others use too.
+//       EDGES: from how much on a sharp frame's edges are cleaned, one of view.h's kEdgeContrasts.
 #include <chrono>
 #include <iostream>
 #include <map>
@@ -19,12 +21,15 @@
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "choose.h"
+#include "palladion/render/view3d/lit.h"
 #include "world.h"
 
 namespace palladion::render::sky::test {
 namespace {
 std::vector<std::string> args;
-double middle(std::vector<double> v) {
+double middle(const std::map<std::size_t, double>& of) {
+  std::vector<double> v;
+  for (const auto& [at, ms] : of) v.push_back(ms);
   std::ranges::sort(v);
   return v.empty() ? 0 : v[v.size() / 2];
 }
@@ -45,8 +50,9 @@ TEST(Package, Times) {
   const char* const asked_warm = std::getenv("PLD_WARM");
   const double warm = asked_warm ? std::stod(asked_warm) : 0;
   const std::size_t range = frames.size();
+  const std::size_t turns = std::getenv("PLD_LEAST") ? std::max(std::stoul(std::getenv("PLD_LEAST")), 1ul) : 1;
   constexpr std::size_t kMostWarm = 20'000;
-  while (warm > 0 && frames.size() < kMostWarm) frames.insert(frames.end(), frames.begin(), frames.begin() + std::ptrdiff_t(range));
+  while ((warm > 0 && frames.size() < kMostWarm) || frames.size() < range * turns) frames.insert(frames.end(), frames.begin(), frames.begin() + std::ptrdiff_t(range));
   const auto begun = std::chrono::steady_clock::now();
   std::size_t first_timed = 0;  // of the range that counts, whose first frame does not
   bool timing = warm <= 0;
@@ -60,7 +66,9 @@ TEST(Package, Times) {
     s.output_width = number(2, 1920), s.output_height = number(3, 1080), s.shutter_steps = steps, s.shutter_angle = steps > 1 ? 180 : s.shutter_angle;
     choose(preset, group);
     const char* const mirror = std::getenv("MIRROR");
+    const char* const edges = std::getenv("EDGES");
     for (auto& line : preset.class_preferences) {
+      if (edges && view3d::cleans(line->node)) line->implementations = {view3d::edge_group(std::strtof(edges, nullptr))};
       if (mirror && (line->node == kSkyMirror || line->node == kMirrorRays)) line->implementations = {mirror};
       if (line->node != graph::kRecord) continue;
       if (const char* const beside = std::getenv("BESIDE"); beside && std::string_view(beside) == "0") line->implementations.clear();
@@ -87,16 +95,21 @@ TEST(Package, Times) {
     void learn(const CapacityId& id, std::uint64_t demand) override { of.learn(id, demand); }
   } capacities;
   std::map<ir::Hash, U> last;  // when a product was last asked for: this resolver puts nothing away by itself
-  std::map<std::string, std::vector<double>> nodes, passes, keys, each;  // by frame
-  std::vector<double> all, every;
+  using Times = std::map<std::size_t, double>;  // by the frame's place in the range, the least where it comes more than once
+  std::map<std::string, Times> nodes, passes, keys, each;
+  Times all, every;
   std::map<std::string, U> why;
   std::map<std::string, std::vector<U>> said;
   std::size_t known = 0;
   std::map<std::string, U> built;  // what is kept from frame to frame, made in all of them
   for (U k = 0; k < frames.size(); ++k) {
-    if (timing && k == first_timed + range) break;
+    if (timing && k == first_timed + range * turns) break;
     if (!timing && k % range == 0 && std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count() >= warm) timing = true, first_timed = k;
-    const bool counts = timing && k > first_timed;
+    const bool counts = timing && (k - first_timed) % range != 0;
+    const auto put = [&](Times& to, double ms) {
+      const auto [at, fresh] = to.try_emplace((k - first_timed) % range, ms);
+      if (!fresh) at->second = std::min(at->second, ms);
+    };
     const auto f = source.describe(0, k);
     ASSERT_TRUE(f->refusal.empty()) << f->refusal;
     InstanceContext ctx;
@@ -109,6 +122,7 @@ TEST(Package, Times) {
       return it == f->others.end() ? nullptr : it->second->context();
     };
     ctx.time_each_pass = true;
+    if (k % range == 0) resolver.forget(), last.clear();  // the range over again, and not what was kept of its last turn
     for (; known < resolver.asked().size(); ++known) last[resolver.asked()[known]] = k;
     std::erase_if(last, [&](const auto& of) { return of.second + 2 < k && (resolver.forget(of.first), true); });
     for (U tries = 0;; ++tries) {
@@ -136,28 +150,28 @@ TEST(Package, Times) {
         one[node + pass] += double(ns) / 1e6;
       }
       const bool lit = std::ranges::any_of(times, [](const auto& t) { return t.first.starts_with(kKeyLight); });
-      for (const auto& [name, ms] : of) (lit ? keys : nodes)[name].push_back(ms);
-      for (const auto& [name, ms] : own) each[name].push_back(ms);
-      every.push_back(sum);
-      if (!lit) all.push_back(sum);
+      for (const auto& [name, ms] : of) put((lit ? keys : nodes)[name], ms);
+      for (const auto& [name, ms] : own) put(each[name], ms);
+      put(every, sum);
+      if (!lit) put(all, sum);
       for (const auto& [name, ms] : one)
-        if (!lit || name.starts_with(kKeyLight)) passes[name].push_back(ms);
+        if (!lit || name.starts_with(kKeyLight)) put(passes[name], ms);
       break;
     }
   }
   ASSERT_TRUE(timing) << "PLD_WARM is longer than " << kMostWarm << " frames take";
   frames.resize(range);
-  const auto say = [](const char* what, const std::map<std::string, std::vector<double>>& of) {
+  const auto say = [](const char* what, const std::map<std::string, Times>& of) {
     std::printf(",\"%s\":{", what);
     bool first = true;
     for (const auto& [name, ms] : of) std::printf("%s\"%s\":[%.3f,%zu]", std::exchange(first, false) ? "" : ",", name.c_str(), middle(ms), ms.size());
     std::printf("}");
   };
   std::printf("{\"frames\":%zu,\"without_a_key_view\":%zu,\"ms\":%.3f,\"mean_of_all\":%.3f", frames.size() - 1, all.size(), middle(all),
-              std::accumulate(every.begin(), every.end(), 0.0) / double(every.size()));
-  const auto slowest = std::ranges::max_element(every);
-  std::printf(",\"slowest\":[%lld,%.3f]", static_cast<long long>(frames[1 + (slowest - every.begin())]), *slowest);
-  for (const auto& [kind, n] : built) std::printf(",\"%s a frame\":%.3f", kind.c_str(), double(n) / double(frames.size() - 1));
+              std::accumulate(every.begin(), every.end(), 0.0, [](double sum, const auto& of) { return sum + of.second; }) / double(every.size()));
+  const auto slowest = std::ranges::max_element(every, {}, &Times::value_type::second);
+  std::printf(",\"slowest\":[%lld,%.3f]", static_cast<long long>(frames[slowest->first]), slowest->second);
+  for (const auto& [kind, n] : built) std::printf(",\"%s a frame\":%.3f", kind.c_str(), double(n) / double((frames.size() - 1) * turns));
   say("nodes", nodes), say("with_a_key_view", keys), say("passes", passes), say("each", each);
   std::printf(",\"again\":{");
   for (bool first = true; const auto& [name, n] : why) std::printf("%s\"%s\":%u", std::exchange(first, false) ? "" : ",", name.c_str(), n);

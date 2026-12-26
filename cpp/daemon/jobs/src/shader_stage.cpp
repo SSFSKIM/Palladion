@@ -7,6 +7,7 @@
 #include <list>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <tuple>
@@ -109,6 +110,95 @@ std::string trouble(const Reply& r, const std::string& type, const char* what) {
   return "the shader compiler " + std::string(r->ended == W::Ended::OutOfTime ? "ran out of its time" : "crashed twice") + " as it " + what + " \"" + type + "\"";
 }
 
+/// The fields of `type` that its text states and never names again: what the scene gives them changes nothing.
+/// By the words alone, so that a field is told of only where nothing could read it.
+struct Unread {
+  std::string field, file;
+  std::uint32_t line = 0;
+};
+std::vector<Unread> unread_fields(const S::ShaderSource& source, std::string_view type, const std::vector<std::unique_ptr<W::FieldT>>& fields) {
+  struct Word {
+    std::string_view text;
+    std::uint32_t file, line;
+    bool directive;  // it stands in one, as in a #define
+  };
+  std::vector<Word> words;  // the names, and { } ; between them
+  const auto letter = [](char c) { return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+  for (std::uint32_t f = 0; f < source.files()->size(); ++f) {
+    const std::string_view t = source.files()->Get(f)->text() ? source.files()->Get(f)->text()->string_view() : "";
+    if (t.find("##") != t.npos) return {};  // a macro may put a field's name together
+    std::uint32_t line = 1;
+    bool directive = false;
+    for (std::size_t i = 0; i < t.size();) {
+      const std::size_t from = i;
+      if (t[i] == '#') directive = true;
+      if (t[i] == '\n' && !t.substr(0, i).ends_with('\\') && !t.substr(0, i).ends_with("\\\r")) directive = false;
+      if (t.substr(i, 2) == "//") i = std::min(t.find('\n', i), t.size());
+      else if (t.substr(i, 2) == "/*") i = std::min(t.find("*/", i + 2), t.size() - 2) + 2;
+      else if (t[i] == '"' || t[i] == '\'') {
+        for (++i; i < t.size() && t[i] != t[from] && t[i] != '\n'; ++i) i += t[i] == '\\' && i + 1 < t.size() && t[i + 1] != '\n';
+        if (i < t.size() && t[i] == t[from]) ++i;
+      } else if (letter(t[i])) {
+        while (i < t.size() && letter(t[i])) ++i;
+        words.push_back({t.substr(from, i - from), f, line, directive});
+      } else {
+        if (t[i] == '{' || t[i] == '}' || t[i] == ';') words.push_back({t.substr(i, 1), f, line, directive});
+        ++i;
+      }
+      line += std::uint32_t(std::count(t.begin() + std::ptrdiff_t(from), t.begin() + std::ptrdiff_t(i), '\n'));
+    }
+  }
+  struct Body {
+    std::size_t name, from, to;  // its name, and its { and }
+    bool has(std::size_t i) const { return i > from && i < to; }
+  };
+  const auto body = [&](std::size_t i) -> std::optional<Body> {  // of the struct that the word at `i` begins
+    if (i + 2 >= words.size() || words[i].text != "struct") return std::nullopt;
+    Body b{i + 1, i + 2, 0};
+    while (b.from < words.size() && words[b.from].text != "{" && words[b.from].text != ";") ++b.from;
+    if (b.from == words.size() || words[b.from].text == ";") return std::nullopt;
+    int depth = 1;
+    for (b.to = b.from + 1; b.to < words.size(); ++b.to)
+      if (depth += words[b.to].text == "{" ? 1 : words[b.to].text == "}" ? -1 : 0; !depth) return b;
+    return std::nullopt;
+  };
+  const auto says = [&](const Body& b, std::string_view w) {  // what it is made from included
+    return std::any_of(words.begin() + std::ptrdiff_t(b.name + 1), words.begin() + std::ptrdiff_t(b.to), [&](const Word& x) { return x.text == w; });
+  };
+  // Another shader's type of the same text has fields of its own, by the same names perhaps: its words are left out where
+  // neither of the two speaks of the other, by its name or by another name given to it.
+  std::optional<Body> own, stated;  // the type, and its own Params
+  std::vector<Body> others;
+  for (std::size_t i = 0; i < words.size(); ++i) {
+    const auto b = body(i);
+    if (!b) continue;
+    (words[b->name].text == type ? own.emplace(*b) : others.emplace_back(*b));
+    i = b->to;
+  }
+  if (own)
+    for (std::size_t i = own->from; i < own->to && !stated; ++i)
+      if (words[i].text == "struct" && words[i + 1].text == "Params") stated = body(i);
+  bool renamed = false;
+  for (std::size_t i = 0; i < words.size(); ++i) {
+    if (words[i].text != "typealias" && words[i].text != "typedef") continue;
+    for (; i < words.size() && words[i].text != ";"; ++i) renamed |= words[i].text == type;
+  }
+  std::erase_if(others, [&](const Body& b) { return !stated || renamed || !says(b, "Params") || says(b, type) || says(*own, words[b.name].text); });
+  std::vector<Unread> all;
+  for (const auto& f : fields) {
+    // A sampler has a value without the scene's; a name that says so is there to fill a place.
+    if (S::ShaderFieldType(f->type) == S::ShaderFieldType::Sampler || f->name.starts_with("unused") || f->name.starts_with("pad") || f->name.starts_with("_")) continue;
+    std::vector<std::size_t> at;
+    for (std::size_t i = 0; i < words.size(); ++i)
+      if (words[i].text == f->name) at.push_back(i);
+    if (std::ranges::any_of(at, [&](std::size_t i) { return words[i].directive; })) continue;  // it may stand for more than itself
+    if (stated && std::ranges::any_of(at, [&](std::size_t i) { return stated->has(i); }))
+      std::erase_if(at, [&](std::size_t i) { return std::ranges::any_of(others, [&](const Body& b) { return b.has(i); }); });
+    if (at.size() == 1) all.push_back({f->name, source.files()->Get(words[at[0]].file)->path()->str(), words[at[0]].line});
+  }
+  return all;
+}
+
 }  // namespace
 
 std::uint64_t ShaderStage::asked() { return g_asked.load(std::memory_order_relaxed); }
@@ -175,6 +265,11 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
       if (!told.emplace(x.hash, m->file, m->line, m->text).second) continue;
       say(d, m->error ? ir::code("SHADER_SOURCE") : ir::code("SHADER_ADVICE"), node, m->text, m->file, m->line);
     }
+    if (!ok) continue;
+    for (const Unread& u : unread_fields(*flatbuffers::GetRoot<S::ShaderSource>(build.resource(x.source).data()), x.type, x.got->compiled->fields)) {
+      const std::string text = "\"" + x.type + "\" is given `" + u.field + "` and never reads it: whatever the scene gives, the picture is the same";
+      if (told.emplace(x.hash, u.file, u.line, text).second) say(d, ir::code("SHADER_FIELD_UNREAD"), node, text, u.file, u.line);
+    }
   }
   if (!ok) return false;
 
@@ -223,6 +318,12 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
     for (const auto& code : c.codes) {
       auto& o = *rows[at->second]->codes.emplace_back(std::make_unique<S::ShaderCodeT>());
       o.kernel = c.kernel;
+      o.target = code->metal ? S::ShaderTarget::Metal : S::ShaderTarget::Spirv;
+      o.code = std::make_unique<S::ResourceRef>(binary(*code));
+    }
+    for (const auto& code : c.places) {
+      auto& o = *rows[at->second]->codes.emplace_back(std::make_unique<S::ShaderCodeT>());
+      o.kernel = eval::kPlaceKernel;
       o.target = code->metal ? S::ShaderTarget::Metal : S::ShaderTarget::Spirv;
       o.code = std::make_unique<S::ResourceRef>(binary(*code));
     }
@@ -277,13 +378,14 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
              x.hash == container->resources[row_of(c).source()->index()].hash;
     });
   };
+  const auto resource = [&](const ir::Hash& r) {
+    const auto i = std::ranges::find(container->resources, r, [](const auto& x) { return x.hash; }) - container->resources.begin();
+    return container->resource(std::size_t(i));
+  };
   std::map<ir::Hash, std::vector<std::array<double, 2>>> known;  // of samples of numbers on a grid
   const auto bounds = [&](const scene::FieldSample& s) -> const std::vector<std::array<double, 2>>& {
     const auto [at, fresh] = known.try_emplace(s.hash);
-    if (fresh) at->second = scene::bounds(s, [&](const ir::Hash& r) {
-      const auto i = std::ranges::find(container->resources, r, [](const auto& x) { return x.hash; }) - container->resources.begin();
-      return container->resource(std::size_t(i));
-    });
+    if (fresh) at->second = scene::bounds(s, resource);
     return at->second;
   };
   // Of a shader that draws in space, the box round those of all things that it draws; none where one of them is everywhere.
@@ -299,8 +401,29 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     }
     return box;
   };
+  // The tables of a question, each once, whatever in it reads them and at however many moments. Of a longer one than kLongest
+  // numbers the first rows, the last and some between.
+  constexpr std::size_t kLongest = 1 << 20, kBands = 4;
+  struct Tables {
+    std::map<ir::Hash, std::uint32_t> had;
+    std::vector<std::unique_ptr<W::CheckTableT>> all;
+  };
+  const auto table = [&](const scene::FieldSample& s, Tables& of) {
+    const auto [at, fresh] = of.had.try_emplace(s.hash, std::uint32_t(of.all.size()) + 1);
+    if (!fresh) return at->second;
+    W::CheckTableT& t = *of.all.emplace_back(std::make_unique<W::CheckTableT>());
+    t.width = s.count[0], t.height = s.count[1], t.parts = std::uint8_t(s.width), t.single = s.bits != 16;
+    const std::size_t row = std::size_t(t.width) * t.parts, bands = row * t.height <= kLongest ? 1 : kBands;
+    t.deep = bands == 1 ? t.height : std::uint32_t(kLongest / kBands / row);
+    for (std::size_t k = 0; k < bands; ++k) {
+      t.bands.push_back(bands == 1 ? 0 : std::uint32_t(k * (t.height - t.deep) / (bands - 1)));
+      const std::vector<float> some = scene::numbers(s, resource, t.bands.back() * row, t.deep * row);
+      t.numbers.insert(t.numbers.end(), some.begin(), some.end());
+    }
+    return at->second;
+  };
   // The question of one call; what others give the same shader joins it.
-  const auto question = [&](auto&& self, const scene::ShaderCall& c) -> std::unique_ptr<W::CheckT> {
+  const auto question = [&](auto&& self, const scene::ShaderCall& c, Tables& tables) -> std::unique_ptr<W::CheckT> {
     auto q = std::make_unique<W::CheckT>();
     const auto x = source_of(c);
     const W::CompiledT& code = *x->got->compiled;
@@ -315,16 +438,24 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     q->operations = code.operations;
     q->reads = code.reads;
     q->lamps = code.lamps;
+    q->examined_place = code.examined_place;
     q->frame_height = frame_height;
     if (c.point == S::ShaderPoint::AlongRay) q->box = box_of(c.shader);
     std::tie(q->width, q->height) = texel ? std::pair(c.width, c.height) : tried(code.passes.empty() ? 360 : 36);
     q->seed = c.seed;
     q->format = std::uint8_t(c.format);
     W::CheckValuesT& given = *q->scene.emplace_back(std::make_unique<W::CheckValuesT>());
-    for (const auto& t : c.textures) {
+    std::vector<bool> grids;  // by texture, whether its field is numbers on a grid
+    for (const auto& f : code.fields)
+      if (f->type == std::uint8_t(S::ShaderFieldType::Texture) || f->type == std::uint8_t(S::ShaderFieldType::TextureUint)) grids.push_back(false);
+      else if (eval::grid_axes(S::ShaderFieldType(f->type))) grids.insert(grids.end(), scene::kFieldTextures, true);
+    for (std::size_t k = 0; k < c.textures.size(); ++k) {
+      const auto& t = c.textures[k];
       given.textures.push_back(std::make_unique<W::CheckTextureT>());
-      if (t.made) given.textures.back()->maker = self(self, *t.made);
-      if (t.sample) {
+      if (t.made) given.textures.back()->maker = self(self, *t.made, tables);
+      if (t.sample && !grids[k]) {
+        given.textures.back()->table = table(*t.sample, tables);
+      } else if (t.sample) {
         auto& to = *given.textures.back();
         const eval::GridTexture shape = eval::GridTexture::of(t.sample->count);
         to.width = shape.width, to.height = shape.height;
@@ -343,10 +474,15 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     std::size_t source;
     std::future<Reply> reply;
   };
-  std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, S::TexelFormat>, std::pair<std::size_t, std::shared_ptr<W::RequestT>>> questions;
+  struct Question {
+    std::size_t source = 0;
+    std::shared_ptr<W::RequestT> whole;
+    Tables tables;
+  };
+  std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, S::TexelFormat>, Question> questions;
   for (const auto& c : *calls) {
-    auto q = question(question, *c);
-    auto& [source, whole] = questions[{c->shader, c->width, c->height, c->format}];
+    auto& [source, whole, tables] = questions[{c->shader, c->width, c->height, c->format}];
+    auto q = question(question, *c, tables);
     if (!whole) {
       whole = std::make_shared<W::RequestT>();
       source = std::size_t(source_of(*c) - sources_.begin());
@@ -355,8 +491,9 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
       whole->check->scene.push_back(std::move(q->scene[0]));
     }
   }
+  for (auto& [_, q] : questions) q.whole->check->tables = std::move(q.tables.all);
   std::vector<Asked> asked;
-  for (auto& [_, q] : questions) asked.push_back({q.first, std::async(std::launch::async, [r = q.second] { return ask(*r); })});
+  for (auto& [_, q] : questions) asked.push_back({q.source, std::async(std::launch::async, [r = q.whole] { return ask(*r); })});
   bool ok = true;
   for (Asked& a : asked) {
     const Source& x = sources_[a.source];

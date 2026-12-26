@@ -168,18 +168,12 @@ def test_animate_apply_function_is_refused_naming_applypointwisefunction_which_b
     _build(ApplyPointwiseFunction(fA, moving, run_time=4, rate_func=linear), moving)
 
 
-def test_animate_apply_matrix_of_a_shear_names_the_method_and_applymatrix_which_builds() -> None:
+@pytest.mark.parametrize("make", [lambda m: m.animate(run_time=4).apply_matrix(MX, about_point=ORIGIN_),
+                                  lambda m: ApplyMatrix(MX, m, about_point=ORIGIN_, run_time=4)], ids=["animate", "ApplyMatrix"])
+def test_a_matrix_of_a_plane_and_shapes_builds(make) -> None:
     plane = _plane()
-    sq, circ = _shapes(plane)
-    moving = VGroup(plane, sq, circ)
-    with pytest.raises(DiagnosticError) as info:
-        moving.animate(run_time=4).apply_matrix(MX, about_point=ORIGIN_)
-    e = info.value
-    assert e.code == "MANIM_FORM_UNSUPPORTED" and e.file == __file__
-    text = str(e)
-    assert "`.animate.apply_matrix` of" in text and "update" not in text
-    assert "Write `ApplyMatrix([[3, 1], [1, 2]], mob, about_point=(1.5, -1.2, 0), run_time=4)` in its place" in text
-    _build(ApplyMatrix([[3, 1], [1, 2]], moving, about_point=(1.5, -1.2, 0), run_time=4), moving)
+    moving = VGroup(plane, *_shapes(plane))
+    _build(make(moving), moving)
 
 
 def test_the_copy_replays_what_the_timeline_did_before_the_warp() -> None:

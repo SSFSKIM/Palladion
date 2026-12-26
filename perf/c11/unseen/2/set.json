@@ -1,0 +1,70 @@
+{
+ "tree": "4b3ac101a749d363127ad0e3eb64d250e6eeca5e",
+ "shots": {
+  "riemann_sums": {
+   "family": "mathematics",
+   "topic": "calcab-u6c02-riemann-sums",
+   "maker": "Claude Opus"
+  },
+  "graphs": {
+   "family": "mathematics",
+   "topic": "linalg-u2c05-graphs",
+   "maker": "Gemini Neon"
+  },
+  "computing_limits": {
+   "family": "mathematics",
+   "topic": "calcab-u1c03-computing-limits",
+   "maker": "Claude Opus"
+  },
+  "asymptotes": {
+   "family": "mathematics",
+   "topic": "calcab-u1c07-asymptotes",
+   "maker": "Gemini Neon"
+  },
+  "1d_motion": {
+   "family": "science",
+   "topic": "ap1-u1c01-vectors-1d-motion",
+   "maker": "Claude Opus"
+  },
+  "atom_spectra": {
+   "family": "science",
+   "topic": "ap2-u15c03-bohr-atom-spectra",
+   "maker": "Gemini Neon"
+  },
+  "molarity_representations": {
+   "family": "science",
+   "topic": "apchem-u3c04-solutions-molarity-representations",
+   "maker": "Claude Opus"
+  },
+  "properties_k": {
+   "family": "science",
+   "topic": "apchem-u7c03-magnitude-properties-of-k",
+   "maker": "Gemini Neon"
+  },
+  "down_landscape": {
+   "family": "3D with light",
+   "topic": "a gradient path down a landscape",
+   "maker": "Claude Opus"
+  },
+  "lens_aperture": {
+   "family": "3D with light",
+   "topic": "a camera lens and its aperture",
+   "maker": "Gemini Neon"
+  },
+  "before_play": {
+   "family": "3D with light",
+   "topic": "a small theatre before the play",
+   "maker": "Claude Opus"
+  },
+  "after_rain": {
+   "family": "3D with light",
+   "topic": "a terraced hillside after rain",
+   "maker": "Gemini Neon"
+  },
+  "life_star": {
+   "family": "illustrated film",
+   "topic": "the life of a star",
+   "maker": "Gemini Neon"
+  }
+ }
+}

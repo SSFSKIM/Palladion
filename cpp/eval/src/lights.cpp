@@ -5,7 +5,9 @@
 #include <cstring>
 #include <numbers>
 #include <numeric>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "frame_light.h"
@@ -99,7 +101,7 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   using K = S::LightKind;
   constexpr const ir::DiagnosticCode &kLines = ir::code("SURFACE_LINES_INVALID"), &kLight = ir::code("LIGHT_INVALID");
   bool ok = true;
-  std::int64_t environment = -1, sky = -1, fill = -1, pictured = -1;  // the first of each
+  std::int64_t environment = -1, sky = -1, fill = -1, automatic = -1, pictured = -1;  // the first of each
   each_node(pkg, [&](std::uint32_t i, const S::Node& n) {
     const auto wrong = [&](const ir::DiagnosticCode& code, const std::string& what) {
       refuse(d, code, pkg, i, what);
@@ -116,13 +118,14 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     }
     if (const S::Density* a = n.kind_as_Density()) {
       const ir::DiagnosticCode& kDensity = ir::code("DENSITY_INVALID");
-      const bool halo = a->kind() == S::DensityKind::Halo, haze = a->kind() == S::DensityKind::Haze, ball = a->kind() == S::DensityKind::Ball;
+      const bool halo = a->kind() == S::DensityKind::Halo, haze = a->kind() == S::DensityKind::Haze, ball = a->kind() == S::DensityKind::Ball, point = a->kind() == S::DensityKind::Point;
       const bool one_way = a->kind() == S::DensityKind::Cone || a->kind() == S::DensityKind::Shaft;
       if (a->kind() > S::DensityKind::MAX) wrong(kDensity, "is a Density of no kind");
       if (halo && (!(a->core() > 0) || !std::isfinite(a->core()))) wrong(kDensity, "is a Halo whose core is not a finite number above 0");
       if (one_way && !(a->core() > 0 && a->core() <= 1)) wrong(kDensity, "is a Cone or a Shaft whose core is not over 0 and up to 1");
       if (one_way && a->covers()) wrong(kDensity, "is a Cone or a Shaft that covers: those are light");
-      if ((ball || haze) && a->core() != S::DensityT().core) wrong(kDensity, "states a core, which a Ball and a Haze do not have");
+      if ((ball || haze || point) && a->core() != S::DensityT().core) wrong(kDensity, "states a core, which a Ball, a Haze and a Point do not have");
+      if (point && a->covers()) wrong(kDensity, "is a Point that covers: it is light");
       if (!(a->height() >= 0) || !std::isfinite(a->height())) wrong(kDensity, "has a height that is not a finite number of at least 0");
       if (!haze && a->height() != 0) wrong(kDensity, "states a height, which only a Haze has");
       if (haze && !a->covers()) wrong(kDensity, "is a Haze that covers nothing");
@@ -147,6 +150,10 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     } else if (l->angular_size() != ir::kSunAngularSize) {
       wrong(kLight, "states an angular_size, which a Directional light has and " + name + " has not");
     }
+    if (kind == K::Fill && l->automatic() && n.properties())
+      for (const S::Property* v : *n.properties())
+        if (v->id() == S::PropertyId::LightSpecular || v->id() == S::PropertyId::LightDiffuse)
+          wrong(kLight, "is an automatic Fill that states a part for matte or for mirrored light: what surfaces send on is light as any, which both get alike");
     if (kind == K::Rectangle) {
       if (!(l->width() > 0 && l->height() > 0) || !std::isfinite(l->width()) || !std::isfinite(l->height()))
         wrong(kLight, "is a rectangle whose width and height are not both finite and above 0");
@@ -205,7 +212,8 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       else wrong(kLight, std::string("is a second ") + what + "; a scene has one, and node " + std::to_string(first) + " is it");
     };
     if (kind == K::Sky) second(sky, "Sky");
-    if (kind == K::Fill) second(fill, "Fill");
+    // What the author gives from all round, and beside it what the surfaces send on of the lamps' light.
+    if (kind == K::Fill) l->automatic() ? second(automatic, "automatic Fill") : second(fill, "Fill");
     if (kind == K::Environment && environment < 0) environment = i;
     if ((kind == K::Sky && environment >= 0) || (kind == K::Environment && sky >= 0))
       wrong(kLight, "stands beside node " + std::to_string(kind == K::Sky ? environment : sky) +
@@ -302,11 +310,26 @@ bool check_lamps(const ir::Container& package, ir::Diagnostics& d) {
       if (n.visible && much != 0 && (color[0] != 0 || color[1] != 0 || color[2] != 0)) shine.push_back(i);
     }
     if (shine.size() > ir::kMostLamps) {
-      std::string all;
+      // Each by its key, else by the line of the script that made it; those of one line, as a loop makes them, as one.
+      std::vector<std::pair<std::string, int>> named;
       for (const std::uint32_t i : shine) {
-        const auto* key = pkg.composition()->nodes()->Get(i)->key();
-        all += (all.empty() ? "" : ", ") + (key && key->size() ? "\"" + key->str() + "\"" : "node " + std::to_string(i));
+        const S::Node& n = *pkg.composition()->nodes()->Get(i);
+        const auto* at = n.provenance();
+        std::string name = "node " + std::to_string(i);
+        if (n.key() && n.key()->size()) {
+          name = "\"" + n.key()->str() + "\"";
+        } else if (at && at->file() && at->file()->size() && at->line() > 0) {
+          const std::string file = at->file()->str();
+          name = file.substr(file.find_last_of('/') + 1) + ":" + std::to_string(at->line());
+        }
+        const auto same = std::ranges::find(named, name, &std::pair<std::string, int>::first);
+        same == named.end() ? void(named.emplace_back(name, 1)) : void(++same->second);
       }
+      std::string all;
+      constexpr std::size_t kSaid = 8;
+      for (const auto& [name, count] : std::span(named).first(std::min(named.size(), kSaid)))
+        all += (all.empty() ? "" : ", ") + name + (count > 1 ? " makes " + std::to_string(count) : "");
+      if (named.size() > kSaid) all += " and " + std::to_string(named.size() - kSaid) + " more";
       const std::string most = std::to_string(ir::kMostLamps);
       refuse(d, ir::code("LIGHT_INVALID"), pkg, shine[ir::kMostLamps],
              "is one of " + std::to_string(shine.size()) + " lamps that shine at frame " + std::to_string(frame) + " (" + all +

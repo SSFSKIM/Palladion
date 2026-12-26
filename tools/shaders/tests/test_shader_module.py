@@ -112,7 +112,7 @@ def gpu(tmp_path: Path, name: str, text: str) -> tuple[bytes, str]:
     (tmp_path / "brick.slang").write_text(BRICK)
     src = tmp_path / f"{name}.slang"
     src.write_text(text)
-    shaderc.compile_gpu_module(src, tmp_path / "out", "x", [str(MODULES), str(COMMON), str(tmp_path)], SLANGC, SPIRV_VAL, None, True)
+    shaderc.compile_gpu_module(src, tmp_path / "out", "x", [str(MODULES), str(COMMON), str(tmp_path)], SLANGC, SPIRV_VAL, None, True, "cat")
     return (tmp_path / "out" / f"{name}.spv").read_bytes(), (tmp_path / "out" / f"{name}.metal").read_text()
 
 
@@ -538,11 +538,12 @@ export __extern_cpp void told(float* in, float* out) {
     const float3 light = float3(in[0], in[1], in[2]);
     Arriving at = nothingArrives();
     at.around = at.rest = at.highlight = at.unshaded = light;
-    uint words[13];
-    writeArriving(&words[0], at);
-    writeArrivingLamp(&words[0], 0u, Amount(1.0), light, float3(0.0, 0.0, 1.0));
+    uint words[15];
+    const uint reads = 0x7fu << 16 | 1u << 8;
+    writeArriving(&words[0], reads, at, 0u);
+    writeArrivingLamp(arrivingLamp(&words[0], reads, 0u), Amount(1.0), light, float3(0.0, 0.0, 1.0), 0.5);
     MaterialNormals n = { float3(0.0, 0.0, 1.0), 0.0, 0.0 };
-    const Arriving o = readArriving(&words[0], 1u, n, 0.5);
+    const Arriving o = readArriving(&words[0], reads, n, 0.5);
     const float3 v[5] = { o.around, o.rest, o.highlight, o.unshaded, o.lamps[0].light };
     for (uint k = 0u; k < 15u; ++k) out[k] = v[k / 3u][k % 3u];
 }
