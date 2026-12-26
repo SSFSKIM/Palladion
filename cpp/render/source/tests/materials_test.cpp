@@ -259,7 +259,7 @@ struct MatterDeep : IMatter {
     struct Params { float3 base, middle, half; };
     static Matter at(Params p, InsidePoint at, uint seed) {
         const float3 to = p.half - abs(at.place - p.middle);
-        return Matter(abs(at.depth - max(min(to.x, min(to.y, to.z)), 0.0)) < 1e-3 && at.depth > 0.0 ? p.base : float3(1.0, 0.0, 1.0));
+        return Matter(abs(at.depth - max(min(to.x, min(to.y, to.z)), 0.0)) < 1e-3 ? p.base : float3(1.0, 0.0, 1.0));
     }
 };
 // Its colour is the surface's own, and so is its light.
@@ -658,14 +658,14 @@ TEST_F(Materials, AnAnswerOfLightIsLight) {
 // A block of a skin and a flesh over the hills, cut open by a plane that leans: by its own two colours, by a shader that has
 // them both, by one that gives the skin alone beside a stated inside, and by one that is told what was stated. And by an Inside: its
 // one colour beside a wrong CutColor, a shader's by place, and one that leaves the colour to what is stated;
-// and by one that is told how deep it lies, below the skin alone and not below a wall that the mesh has inside.
+// and by one that is told how deep it lies: below the skin alone, and not below a wall that the mesh has inside (`walled`).
 enum class Has { Colours, Shader, Skin, Told, Inside, Matter, Left, Deep };
-std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves) {
+std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, bool walled = false) {
   return [=](eval::test::Package& s, U, U) {
     constexpr double kAngle = 0.5, kSize = 0.9, kLean = 0.6, kRough = 1;
     const std::vector<double> skin{root10(500), root10(620), root10(400)}, flesh{root10(900), root10(420), root10(300)}, at{0.1, 0.3, 1.2}, on{0.1, 0.3, 1.25};
     schema::MeshDataT m;
-    for (int side = 0; side < (has == Has::Deep ? 12 : 6); ++side)
+    for (int side = 0; side < (walled ? 12 : 6); ++side)
       for (int k = 0; k < 4; ++k) {
         double p[3];
         const double part = side < 6 ? 1 : 0.6, half[3] = {1 * part, 0.7 * part, 0.5 * part};
@@ -713,7 +713,8 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves) {
           s.base(n, P::RestSize, constant({1, 1, 2}));  // so that x, y, z are 2x + 1, 3y, z / 2
           if (has == Has::Deep) {
             s.shader_value(shader, "base", flesh), s.shader_value(shader, "middle", {1, 0, 0}), s.shader_value(shader, "half", {2, 2.1, .25});
-            return void(s.base(n, P::BaseColor, constant(skin)), s.base(n, P::Metalness, constant({0})), s.base(n, P::Roughness, constant({kRough})));
+            s.base(n, P::BaseColor, constant(skin)), s.base(n, P::Metalness, constant({0})), s.base(n, P::Roughness, constant({kRough}));
+            return;
           }
           const double across = std::sin(kLean), up = std::cos(kLean);
           s.shader_value(shader, "base", flesh), s.shader_value(shader, "low", {-1.01, -2.11, -.251}), s.shader_value(shader, "high", {3.01, 2.11, .251});
@@ -743,9 +744,9 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves) {
 TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
   for (const bool moves : {false, true}) {
     const Ask as{.steps = moves ? 4u : 1u, .frames = moves ? 2u : 1u};
-    const auto drawn = [&](Has has, Pictures& out) {
+    const auto drawn = [&](Has has, Pictures& out, bool walled = false) {
       Ask ask = as;
-      ask.more = block(has, moves);
+      ask.more = block(has, moves, walled);
       draw(ask, out);
     };
     Pictures none, own;
@@ -758,6 +759,10 @@ TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
       ASSERT_NO_FATAL_FAILURE(drawn(has, out));
       expect_alike(own, out);
     }
+    Pictures plain, deep;
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Colours, plain, true));
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Deep, deep, true));
+    expect_alike(plain, deep);
   }
 }
 

@@ -1,5 +1,5 @@
 // How deep the places of cut faces lie in their bodies at rest (palladion.shader's IMatter, `at.depth`), for engine.materials: after
-// find_materials.slang wrote the points, each of which is known to lie inside, and before the authors' code reads them. The skin is
+// find_materials.slang wrote the points, which lie inside but for those of pixels on a face's rim, and before the authors' code reads them. The skin is
 // eval::BodyDepth::words' tree of triangles (cpp/eval/src/depth.cpp), in the space before the sizes that follow a value; those stretch
 // it along its own axes, so boxes stay boxes and what is nearest is asked among the stretched ones.
 import palladion.shader;
@@ -39,8 +39,16 @@ float offEdge(float3 a, float3 b) {
     const float3 along = b - a;
     return squared(a - along * saturate(dot(a, along) / max(dot(along, along), 1e-30)));
 }
-float offTriangle(float3 a, float3 b, float3 c) {
-    const float3 n = cross(b - a, c - a);
+// The nearest of the triangles seen so far: how far it is, squared, and how far before its plane the place lies, above 0 inside.
+struct Nearest {
+    float off, side;
+    // Where two meet in an edge that is nearest, both have the place on one side, or it lies in the plane of one.
+    [mutating] void add(float off, float side) {
+        if (off < this.off * 0.999999 || (off <= this.off * 1.000001 && abs(side) > abs(this.side))) this.side = side;
+        this.off = min(this.off, off);
+    }
+};
+float offTriangle(float3 a, float3 b, float3 c, float3 n) {
     const float nn = dot(n, n);
     if (nn > 0.0 && dot(cross(b - a, n), a) >= 0.0 && dot(cross(c - b, n), b) >= 0.0 && dot(cross(a - c, n), c) >= 0.0) {
         const float off = dot(a, n);
@@ -49,14 +57,13 @@ float offTriangle(float3 a, float3 b, float3 c) {
     return min(offEdge(a, b), min(offEdge(b, c), offEdge(c, a)));
 }
 
+// How deep `place` lies, 0 outside.
 float offSkin(uint* skin, float3 place, float3 size) {
     if (skin[0] == 0u) return 0.0;
     SkinNode* nodes = (SkinNode*)(skin + 4);
     float* corners = (float*)(skin + 4u + 8u * skin[0]);
     const float3 p = place * size;
-    const float3 way = abs(size);  // a negative one turns its boxes round
-    const float3 turn = select(size < 0.0, -1.0, 1.0);
-    float best = 3.4e38;
+    Nearest best = { 3.4e38, 0.0 };
     // Halves of halves, of 2^32 triangles at most, and one at each level waits.
     uint wait[32];
     float off[32];
@@ -66,23 +73,25 @@ float offSkin(uint* skin, float3 place, float3 size) {
         if (n.count != 0u) {
             for (uint k = 0u; k < n.count; ++k) {
                 float* t = corners + 9u * (n.first + k);
-                best = min(best, offTriangle(float3(t[0], t[1], t[2]) * size - p, float3(t[3], t[4], t[5]) * size - p, float3(t[6], t[7], t[8]) * size - p));
+                const float3 a = float3(t[0], t[1], t[2]) * size - p, b = float3(t[3], t[4], t[5]) * size - p, c = float3(t[6], t[7], t[8]) * size - p;
+                const float3 n = cross(b - a, c - a);
+                best.add(offTriangle(a, b, c, n), dot(a, n) / max(length(n), 1e-30));
             }
         } else {
-            const float a = offBox(nodes[n.first], p * turn, way), b = offBox(nodes[n.first + 1u], p * turn, way);
+            const float a = offBox(nodes[n.first], p, size), b = offBox(nodes[n.first + 1u], p, size);
             const float near = min(a, b), far = max(a, b);
             const uint other = b < a ? 1u : 0u;
-            if (far < best) wait[waiting] = n.first + 1u - other, off[waiting] = far, ++waiting;
-            if (near < best) {
+            if (far < best.off) wait[waiting] = n.first + 1u - other, off[waiting] = far, ++waiting;
+            if (near < best.off) {
                 at = n.first + other;
                 continue;
             }
         }
-        while (waiting != 0u && off[waiting - 1u] >= best) --waiting;
+        while (waiting != 0u && off[waiting - 1u] >= best.off) --waiting;
         if (waiting == 0u) break;
         at = wait[--waiting];
     }
-    return sqrt(best);
+    return best.side > 0.0 ? sqrt(best.off) : 0.0;
 }
 
 [shader("compute")]
@@ -98,5 +107,6 @@ void csSkinDepths(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
     const Deep d = g.deeps[look];
     if (d.skin == nullptr) return;
     const float4 own = float4(asfloat(uint3(point[5], point[6], point[7])), 1.0);
-    writeDepth(point, g.reads, offSkin(d.skin, float3(dot(d.rest[0], own), dot(d.rest[1], own), dot(d.rest[2], own)), d.size));
+    // A size below 0 is a mirror of the body, in which every depth is the same.
+    writeDepth(point, g.reads, offSkin(d.skin, float3(dot(d.rest[0], own), dot(d.rest[1], own), dot(d.rest[2], own)), abs(d.size)));
 }

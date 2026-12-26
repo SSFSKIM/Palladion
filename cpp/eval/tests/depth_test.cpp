@@ -239,7 +239,7 @@ TEST(BodyDepth, ItsWordsHoldTheSkinInATree) {
   const std::size_t skin = all.size();
   for (const Triangle& t : box({0, 0, 0}, {.1, .1, .1})) all.push_back(t);  // which lies inside, and is none
   const std::vector<std::uint32_t> w = BodyDepth(std::move(all)).words();
-  ASSERT_EQ(w[1], skin);
+  ASSERT_GE(w[1], skin);
   ASSERT_EQ(w.size(), 4 + 8 * w[0] + 9 * w[1]);
   const auto number = [&](std::size_t k) { return std::bit_cast<float>(w[k]); };
   std::vector<int> met(w[1]);
@@ -250,17 +250,20 @@ TEST(BodyDepth, ItsWordsHoldTheSkinInATree) {
     std::array<float, 6> own;
     for (std::size_t c = 0; c < 3; ++c) {
       own[c] = number(n + c), own[3 + c] = number(n + 4 + c);
-      EXPECT_GE(own[c], in[c]), EXPECT_LE(own[3 + c], in[3 + c]);
+      EXPECT_TRUE(own[c] >= in[c] && own[3 + c] <= in[3 + c]);
     }
     const std::uint32_t first = w[n + 3], count = w[n + 7];
     if (!count) return self(self, first, own, deep + 1), self(self, first + 1, own, deep + 1);
     for (std::uint32_t t = first; t < first + count; ++t) {
       ASSERT_LT(t, w[1]);
       ++met[t];
+      float far = 0;
       for (std::size_t c = 0; c < 9; ++c) {
         const float v = number(4 + 8 * w[0] + 9 * t + c);
-        EXPECT_GE(v, own[c % 3]), EXPECT_LE(v, own[3 + c % 3]);
+        far = std::max(far, std::abs(v));
+        EXPECT_TRUE(v >= own[c % 3] && v <= own[3 + c % 3]);
       }
+      EXPECT_GT(far, .15f);  // none of the box's
     }
   };
   look(look, 0, {-HUGE_VALF, -HUGE_VALF, -HUGE_VALF, HUGE_VALF, HUGE_VALF, HUGE_VALF}, 0);
