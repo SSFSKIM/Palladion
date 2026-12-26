@@ -109,14 +109,13 @@ void Places::Gathered::add(const Gathered& more) {
 }
 void Places::Gathered::write(std::vector<float>& to, double many, double sign, std::size_t most) const {
   Gathered of = *this;
-  while (of.cells.size() > (of.step > kStep ? most / 2 : most)) of.widen();
+  while (of.cells.size() > (of.step > kStep ? most / 3 : most)) of.widen();
   for (const auto& [_, c] : of.cells) {
-    if (of.step > kStep) {
-      for (const Shows& s : c.some) to.push_back(float(sign * (c.places / (2 * many) + 2))), to.insert(to.end(), s.begin(), s.end());
-      continue;
-    }
-    to.push_back(float(sign * c.places / many));
+    const bool two = of.step > kStep;
+    to.push_back(float(sign * (c.places / many + (two ? 2 : 0))));
     for (const double v : c.sum) to.push_back(float(v / c.places));
+    if (!two) continue;
+    for (const Shows& s : c.some) to.push_back(float(sign * c.places / (2 * many))), to.insert(to.end(), s.begin(), s.end());
   }
 }
 void Places::add(const Vec& x, const Vec& y, const std::array<std::pair<Vec, Vec>, 2>* halves) {
@@ -136,8 +135,8 @@ void Places::add(const Places& more) {
 }
 void Places::write(std::vector<float>& to) const {
   if (!(many_ > 0)) return;
-  whole_.write(to, many_, 1, 64);
-  if (told_apart_) halves_.write(to, many_, -1, 32);
+  whole_.write(to, many_, 1, 72);
+  if (told_apart_) halves_.write(to, many_, -1, 36);
 }
 
 Shoulder::Shoulder(const std::function<double(double)>& own, const std::function<double(double)>& bright, double peak) {
@@ -433,27 +432,40 @@ Finished finished(const Unfinished& u, const Finish& f, int threads, const Scree
       Vec by_chance;        // the variance of 1.5 times the one less 0.5 times the other, by which places stand for their cells
     };
     const auto change = [&](const Vec& comes, double brighter, Told* told) {
-      Vec whole, half, first;
-      bool halved = false, second = false;
+      Vec whole, half;
+      bool halved = false;
+      const auto shown = [&](const float* c, Vec& x, Vec& y) {
+        x = {c[1], c[2], c[3]}, y = {c[4], c[5], c[6]};
+        if (brighter == 1) return;  // the light of what is seen, and what is written alike
+        const double before = solids->shoulder.up(top(x)), after = solids->shoulder.up(top(x) * brighter);
+        x = x * brighter, y = y * (before > 0 ? after / before : 1);
+      };
+      const auto by_itself = [&](const Vec& x, const Vec& y) { return placed(solids->shoulder, f, x, y, comes) - x; };
       for (std::size_t k = from[p]; k < from[p + 1]; ++k) {
         const float* c = &u.seen[k * Places::kNumbers];
         const bool two = std::fabs(c[0]) >= 2;
         const double share = std::fabs(double(c[0])) - (two ? 2 : 0);
-        Vec px{c[1], c[2], c[3]}, py{c[4], c[5], c[6]};
-        if (brighter != 1) {  // the light of what is seen, and what is written alike
-          const double before = solids->shoulder.up(top(px)), after = solids->shoulder.up(top(px) * brighter);
-          px = px * brighter, py = py * (before > 0 ? after / before : 1);
+        Vec px, py;
+        shown(c, px, py);
+        Vec own = by_itself(px, py), square = own * own;
+        if (two) {
+          std::array<Vec, 2> of;
+          square = {};
+          for (Vec& o : of) {
+            Vec x, y;
+            shown(&u.seen[++k * Places::kNumbers], x, y);
+            const Vec whole = by_itself(x, y), dx = (x - px) * 1e-3, dy = (y - py) * 1e-3;
+            o = whole - (by_itself(px + dx, py + dy) - by_itself(px - dx, py - dy)) * 500, square += whole * whole * 0.5;
+          }
+          own = (of[0] + of[1]) * 0.5;
+          const Vec apart = (of[0] - of[1]) * (0.5 * share);
+          if (told) told->by_chance += apart * apart * (c[0] < 0 ? 0.25 : 2.25);
         }
-        const Vec own = placed(solids->shoulder, f, px, py, comes) - px, d = own * share;
-        if (c[0] < 0) half += d, halved = true;
-        else whole += d;
-        if (!told) continue;
-        if (c[0] > 0) told->squares += d * own;
-        if (two && second) {
-          const Vec apart = (own - first) * share;
-          told->by_chance += apart * apart * (c[0] < 0 ? 0.25 : 2.25);
+        if (c[0] < 0) half += own * share, halved = true;
+        else {
+          whole += own * share;
+          if (told) told->squares += square * share;
         }
-        first = own, second = two && !second;
       }
       if (told) told->halves = halved ? half : whole;
       return whole;

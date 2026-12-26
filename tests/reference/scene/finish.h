@@ -42,12 +42,12 @@ Vec gives_glare(const Vec& n, const Vec& h);
 
 /// What the places of a pixel show, x on the output's own screen and y on one of 100 times white. Where they fall into few cells of a
 /// 48th of sRGB's curve in each number, each cell's mean stands for it. Where they are more, the cells are twice as wide and so on, and
-/// of each two of its places stand for it, drawn by chance: the mean of any function of a place is then right on average, and by
-/// how much the two differ tells how far it may be off.
+/// beside each one's mean stand two of its places, drawn by chance: they tell how a function of a place departs over the cell from an
+/// even slope, so that its mean is right on average, and by how much the two differ, how far it may be off.
 class Places {
  public:
   /// Of each row: its share of the pixel, x and y. The share is below 0 where the row is of halves of the places' points, and 2 more in
-  /// size where the row and the next are such a two.
+  /// size where it is the mean of a cell whose two places are the next two rows.
   static constexpr std::size_t kNumbers = 7;
   static constexpr std::size_t kCells = 128;  // of either kind at the most, while they are gathered
   /// A place whose light was told by its points; `halves`: by either half of them, where it was.
